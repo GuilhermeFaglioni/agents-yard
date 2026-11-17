@@ -467,7 +467,7 @@ func TestA4PromptIsStdinAndResumeIsAnArgument(t *testing.T) {
 	}
 	argsFile, stdinFile := filepath.Join(t.TempDir(), "args"), filepath.Join(t.TempDir(), "stdin")
 	fake := filepath.Join(t.TempDir(), "claude")
-	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$ARGS_CAPTURE\"\ncat > \"$STDIN_CAPTURE\"\nprintf '%s' '" + strings.ReplaceAll(string(fixture), "'", "'\\''") + "'\n"
+	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$ARGS_CAPTURE\"\nenv > \"$ENV_CAPTURE\"\ncat > \"$STDIN_CAPTURE\"\nprintf '%s' '" + strings.ReplaceAll(string(fixture), "'", "'\\''") + "'\n"
 	if err := os.WriteFile(fake, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -475,10 +475,12 @@ func TestA4PromptIsStdinAndResumeIsAnArgument(t *testing.T) {
 	t.Setenv("RUNNER_HOME", t.TempDir())
 	t.Setenv("ARGS_CAPTURE", argsFile)
 	t.Setenv("STDIN_CAPTURE", stdinFile)
+	envFile := filepath.Join(t.TempDir(), "env")
+	t.Setenv("ENV_CAPTURE", envFile)
 	resume := "resume-123"
 	result := runTurn(context.Background(), brainTurnWire{
 		RunID: "run-1", Agent: brainAgentWire{ID: "agent-12345678", Handle: "helper", Name: "Helper", Model: stringPtr("sonnet")},
-		SessionKey: "agent-12345678:channel-1", ResumeSessionID: &resume, SystemPrompt: "Stable system prompt", Prompt: "prompt only on stdin",
+		SessionKey: "agent-12345678:channel-1", ResumeSessionID: &resume, SystemPrompt: "Stable system prompt", Prompt: "prompt only on stdin", ToolToken: "private-turn-token",
 	}, func(brainEvent) error { return nil })
 	if !result.OK {
 		t.Fatalf("A4: expected successful fake CLI call: %+v", result)
@@ -488,13 +490,23 @@ func TestA4PromptIsStdinAndResumeIsAnArgument(t *testing.T) {
 		t.Fatal(err)
 	}
 	args := strings.Split(strings.TrimSpace(string(argsData)), "\n")
-	for _, required := range []string{"-p", "--input-format", "stream-json", "--output-format", "--verbose", "--include-partial-messages", "--tools", "", "--permission-prompts", "none", "--strict-mcp-config", "--append-system-prompt-file", "--model", "sonnet", "--resume", resume} {
+	for _, required := range []string{"-p", "--input-format", "stream-json", "--output-format", "--verbose", "--include-partial-messages", "--setting-sources", "", "--disable-slash-commands", "--no-chrome", "--tools", "Read,Edit,Write,Glob,Grep,Bash", "--permission-mode", "acceptEdits", "--permission-prompts", "host", "--mcp-config", "--strict-mcp-config", "--allowedTools", "mcp__yard", "--permission-prompt-tool", "mcp__yard__permission", "--append-system-prompt-file", "--model", "sonnet", "--resume", resume} {
 		if !slices.Contains(args, required) {
 			t.Errorf("A4: missing CLI arg %q in %q", required, args)
 		}
 	}
 	if slices.Contains(args, "prompt only on stdin") {
 		t.Fatal("A4: prompt must not be in argv")
+	}
+	if slices.Contains(args, "private-turn-token") {
+		t.Fatal("A10: toolToken leaked into CLI argv")
+	}
+	env, err := os.ReadFile(envFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(env), "private-turn-token") {
+		t.Fatal("A10: toolToken leaked into CLI environment")
 	}
 	stdin, err := os.ReadFile(stdinFile)
 	if err != nil {
@@ -515,6 +527,65 @@ func TestA4PromptIsStdinAndResumeIsAnArgument(t *testing.T) {
 	}
 	if input.Type != "user" || input.Message.Role != "user" || len(input.Message.Content) != 1 || input.Message.Content[0].Text != "prompt only on stdin" {
 		t.Fatalf("A4: unexpected prompt stdin: %+v", input)
+	}
+}
+
+func TestA5CapturedClaudeToolTurnsEmitEventsInOrder(t *testing.T) {
+	for _, tc := range []struct {
+		name, file, tool, origin string
+		listResult               bool
+	}{{"Write", "claude-2.1.323-write.jsonl", "Write", "cli", false}, {"Bash permission", "claude-2.1.323-bash-permission.jsonl", "Bash", "cli", false}, {"ask_user", "claude-2.1.323-ask-user.jsonl", "mcp__yard__ask_user", "native", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			fixture, err := os.ReadFile(filepath.Join("testdata", tc.file))
+			if err != nil {
+				t.Fatal(err)
+			}
+			fake := filepath.Join(t.TempDir(), "claude")
+			script := "#!/bin/sh\ncat >/dev/null\nprintf '%s' '" + strings.ReplaceAll(string(fixture), "'", "'\\''") + "'\n"
+			if err := os.WriteFile(fake, []byte(script), 0700); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("CLAUDE_BIN", fake)
+			t.Setenv("RUNNER_HOME", t.TempDir())
+			var events []brainEvent
+			result := runTurn(context.Background(), brainTurnWire{Agent: brainAgentWire{ID: "agent-12345678", Handle: "helper"}, Prompt: "captured tool"}, func(event brainEvent) error { events = append(events, event); return nil })
+			if !result.OK {
+				t.Fatalf("A5: captured CLI turn failed: %+v", result)
+			}
+			var tools []brainEvent
+			for _, event := range events {
+				if event.Type == "tool_call" || event.Type == "tool_result" {
+					tools = append(tools, event)
+				}
+			}
+			if len(tools) != 2 || tools[0].Type != "tool_call" || tools[0].ToolUseID != "toolu_fixture" || tools[0].Name != tc.tool || tools[0].Origin != tc.origin || tools[1].Type != "tool_result" || tools[1].ToolUseID != "toolu_fixture" || !tools[1].OK {
+				t.Fatalf("A5: expected %s call then result, got %+v", tc.name, tools)
+			}
+			if tc.listResult && tools[1].Output != "Fixture answer" {
+				t.Fatalf("A5: list result content not flattened: %+v", tools[1])
+			}
+		})
+	}
+}
+
+func TestA5PartialToolInputsAndPermissionAreNotReported(t *testing.T) {
+	fixture := `{"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"tool_use","id":"partial","name":"Write","input":{}}}}` + "\n" + `{"type":"assistant","message":{"content":[{"type":"tool_use","id":"permission","name":"mcp__yard__permission","input":{}}]}}` + "\n" + `{"type":"result","result":"done","session_id":"s","usage":{}}` + "\n"
+	fake := filepath.Join(t.TempDir(), "claude")
+	script := "#!/bin/sh\ncat >/dev/null\nprintf '%s' '" + strings.ReplaceAll(fixture, "'", "'\\''") + "'\n"
+	if err := os.WriteFile(fake, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CLAUDE_BIN", fake)
+	t.Setenv("RUNNER_HOME", t.TempDir())
+	var events []brainEvent
+	result := runTurn(context.Background(), brainTurnWire{Agent: brainAgentWire{ID: "agent-12345678", Handle: "helper"}}, func(event brainEvent) error { events = append(events, event); return nil })
+	if !result.OK {
+		t.Fatalf("A5: partial fixture failed: %+v", result)
+	}
+	for _, event := range events {
+		if event.Type == "tool_call" || event.Type == "tool_result" {
+			t.Fatalf("A5: partial input or permission emitted tool event: %+v", event)
+		}
 	}
 }
 

@@ -8,7 +8,7 @@ import (
 )
 
 func TestA8GoV3FramesMatchProtocolSchema(t *testing.T) {
-	turn := brainTurnWire{RunID: "run-1", Agent: brainAgentWire{ID: "agent-1", Handle: "helper", Name: "Helper"}, SessionKey: "agent-1:channel-1", SystemPrompt: "system", Prompt: "prompt"}
+	turn := brainTurnWire{RunID: "run-1", Agent: brainAgentWire{ID: "agent-1", Handle: "helper", Name: "Helper"}, SessionKey: "agent-1:channel-1", SystemPrompt: "system", Prompt: "prompt", ToolToken: "turn-secret"}
 	samples := []struct {
 		name  string
 		value any
@@ -19,6 +19,8 @@ func TestA8GoV3FramesMatchProtocolSchema(t *testing.T) {
 		{"ping", pingFrame{Type: "ping", Ts: 1}, []string{"type", "ts"}},
 		{"pong", pongFrame{Type: "pong", Ts: 1}, []string{"type", "ts"}},
 		{"request", requestFrame{Type: "request", ID: "id-1", Op: "brain.turn", Turn: turn}, []string{"type", "id", "op", "turn"}},
+		{"mcp.call", mcpCallFrame{Type: "mcp.call", ID: "mcp-1", TurnID: "id-1", ToolToken: "secret", Kind: "list", Workdir: "/tmp/work", Home: "/tmp/home"}, []string{"type", "id", "turnId", "toolToken", "kind", "workdir", "home"}},
+		{"mcp.result", mcpResultFrame{Type: "mcp.result", ID: "mcp-1", OK: true, Result: json.RawMessage(`{"tools":[]}`)}, []string{"type", "id", "ok", "result"}},
 		{"event", eventFrame{Type: "event", ID: "id-1", Event: brainEvent{Type: "session", SessionID: "session-1"}}, []string{"type", "id", "event"}},
 		{"result success", resultSuccessFrame{Type: "result", ID: "id-1", Ok: true, Text: "done", SessionID: stringPtr("session-1")}, []string{"type", "id", "ok", "text", "sessionId"}},
 		{"result failure", resultFailureFrame{Type: "result", ID: "id-1", Ok: false, Error: turnError{Code: "crashed", Message: "exited", Retryable: true}}, []string{"type", "id", "ok", "error"}},

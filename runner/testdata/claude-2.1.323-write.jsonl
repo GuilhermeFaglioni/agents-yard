@@ -1,0 +1,3 @@
+{"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "toolu_fixture", "name": "Write", "input": {"file_path": "fixture.txt", "content": "REAL_WRITE_FIXTURE"}}]}}
+{"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_fixture", "content": "File created successfully at: fixture.txt"}]}}
+{"type": "result", "result": "Done. I created `fixture.txt` in the working directory with the content `REAL_WRITE_FIXTURE`. I didn't touch anything outside it.", "session_id": "session_fixture", "model": "claude-sonnet-5-5", "usage": {"input_tokens": 1, "output_tokens": 1}}
