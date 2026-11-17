@@ -5,6 +5,7 @@ import {
   channelReducer,
   emptyChannelState,
 } from './reducer';
+import { groupRows } from './grouping';
 import { buildRows } from './rows';
 import type { MessageDTO, RunDTO, ServerEvent } from './types';
 
@@ -114,7 +115,7 @@ describe('A3b lista de linhas', () => {
     const r = rows(s);
     expect(r).toHaveLength(2);
     expect(r[1]?.avatarState).toBe('blocked');
-    expect(r[1]?.message.body).toBe('A execução parou de responder.');
+    expect(r[1]?.errorText).toBe('A execução parou de responder.');
   });
 
   it('a linha em formação agrupa com a mensagem anterior do mesmo agente', () => {
@@ -135,5 +136,77 @@ describe('A3b lista de linhas', () => {
     const r = rows(s);
     expect(r.map((x) => x.message.id)).toHaveLength(3);
     expect(r[2]?.message.author).toEqual(r[1]?.message.author);
+  });
+
+  it('failed com delta parcial mostra o parcial e o erro legível', () => {
+    const s = apply(
+      base,
+      { type: 'run.updated', run: run('running') },
+      delta('meio'),
+      { type: 'run.updated', run: run('failed', 'timeout') },
+    );
+    const r = rows(s)[1];
+    expect(r?.message.body).toBe('meio');
+    expect(r?.errorText).toBe('A execução demorou demais.');
+  });
+
+  it('canceled tem texto explícito', () => {
+    const s = apply(base, { type: 'run.updated', run: run('canceled') });
+    expect(rows(s)[1]?.errorText).toBe('A execução foi cancelada.');
+  });
+
+  it('statusKey traduzível por estado do avatar', () => {
+    const q = apply(base, { type: 'run.updated', run: run('queued') });
+    expect(rows(q)[1]?.statusKey).toBe('queued');
+    const t = apply(
+      base,
+      { type: 'run.updated', run: run('running') },
+      delta('x'),
+    );
+    expect(rows(t)[1]?.statusKey).toBe('agentTyping');
+    const r = apply(base, { type: 'run.updated', run: run('running') });
+    expect(rows(r)[1]?.statusKey).toBe('agentRunning');
+    const c = apply(base, { type: 'run.updated', run: run('canceled') });
+    expect(rows(c)[1]?.statusKey).toBe('agentCanceled');
+  });
+
+  it('sem gatilho na página: horário determinístico (sem new Date)', () => {
+    const orphan = apply(emptyChannelState, {
+      type: 'run.updated',
+      run: run('running'),
+    });
+    expect(rows(orphan)[0]?.message.createdAt).toBe('');
+    const withLast = apply(
+      emptyChannelState,
+      {
+        type: 'message.created',
+        message: { ...trigger, id: 'm9' },
+      },
+      { type: 'run.updated', run: run('running') },
+    );
+    expect(rows(withLast)[1]?.message.createdAt).toBe(trigger.createdAt);
+  });
+
+  it('groupRows: key do grupo é a da linha (estável) e linha viva/estado não agrupa', () => {
+    const before = apply(
+      base,
+      {
+        type: 'message.created',
+        message: {
+          ...final,
+          id: 'm0',
+          runId: null,
+          createdAt: '2026-01-01T10:00:01.000Z',
+        },
+      },
+      { type: 'run.updated', run: run('running') },
+      delta('x'),
+    );
+    const g1 = groupRows(rows(before));
+    expect(g1).toHaveLength(3);
+    const after = apply(before, { type: 'message.created', message: final });
+    const g2 = groupRows(rows(after));
+    expect(g2.map((g) => g.key)).toEqual(g1.map((g) => g.key));
+    expect(g2[2]?.key).toBe('run:r1');
   });
 });

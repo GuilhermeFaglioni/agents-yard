@@ -89,4 +89,40 @@ describe('lista de mensagens', () => {
       /<p[^>]*class="ay-text"[^>]*aria-live="off"|<p[^>]*aria-live="off"[^>]*class="ay-text"/,
     );
   });
+
+  const withRun = (status: 'running' | 'failed', delta: string) => ({
+    ...base,
+    runs: {
+      r1: {
+        id: 'r1',
+        agentId: 'a1',
+        channelId: 'c1',
+        triggerMessageId: 'm1',
+        status,
+        errorCode: 'timeout' as const,
+        delta,
+      },
+    },
+  });
+
+  it('aria-label do avatar é traduzido', () => {
+    const html = render(<MessageList state={withRun('running', '')} {...props} />);
+    expect(html).toContain(i18n.t('agentRunning'));
+    expect(html).not.toContain('(running)');
+  });
+
+  it('failed com parcial mostra o erro em role=alert, fora de aria-live=off', () => {
+    const html = render(<MessageList state={withRun('failed', 'meio')} {...props} />);
+    expect(html).toContain('meio');
+    expect(html).toMatch(/role="alert"[^>]*>[^<]*A execução demorou demais\./);
+    expect(html).not.toContain('aria-live="off"');
+  });
+
+  it('chat.css: padding do compositor não vale para .ay-msg no mobile', () => {
+    const css = require('node:fs').readFileSync(
+      `${import.meta.dir}/chat.css`,
+      'utf8',
+    );
+    expect(css).not.toMatch(/\.ay-msg,\s*\.ay-comp-wrap/);
+  });
 });
