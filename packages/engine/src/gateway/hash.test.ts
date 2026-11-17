@@ -21,4 +21,10 @@ describe('actionHash', () => {
       actionHash('Read', { file_path: 'notes.md', limit: 10, offset: 1 }),
     ).toBe(actionHash('Read', { offset: 1, file_path: 'notes.md', limit: 10 }));
   });
+
+  it('R11: includes Grep glob in action identity', () => {
+    expect(actionHash('Grep', { path: 'src', pattern: 'TODO', glob: '*.ts' })).not.toBe(
+      actionHash('Grep', { path: 'src', pattern: 'TODO', glob: '*.md' }),
+    );
+  });
 });
