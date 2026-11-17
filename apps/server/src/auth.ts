@@ -9,16 +9,18 @@ export function createAuth({
   baseURL,
   trustedOrigins,
   rateLimit = true,
+  disableSignUp = true,
 }: {
   db: Db;
   secret: string;
   baseURL: string;
   trustedOrigins: string[];
   rateLimit?: boolean;
+  disableSignUp?: boolean;
 }) {
   return betterAuth({
     database: drizzleAdapter(db, { provider: 'pg', schema }),
-    emailAndPassword: { enabled: true, disableSignUp: true },
+    emailAndPassword: { enabled: true, disableSignUp },
     secret,
     baseURL,
     trustedOrigins,

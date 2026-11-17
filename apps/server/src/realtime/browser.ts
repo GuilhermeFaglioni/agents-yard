@@ -175,7 +175,7 @@ export function createBrowserRealtime({
         pending.delete(socket);
       }
     },
-    message(_socket: Socket, _message: string | ArrayBuffer) {},
+    message(_socket: Socket, _message: string | ArrayBuffer | Uint8Array) {},
     close(socket: Socket) {
       pending.delete(socket);
       for (const connection of sockets)
