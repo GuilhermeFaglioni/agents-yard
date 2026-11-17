@@ -4,13 +4,27 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math/rand"
 	"net/url"
+	"os/exec"
 	"runtime"
+	"strings"
+	"sync"
+	"time"
 
 	"github.com/coder/websocket"
 )
 
 const protocolVersion = 2
+const runnerVersion = "dev"
+
+func mustJSON(value any) []byte {
+	result, err := json.Marshal(value)
+	if err != nil {
+		panic(err)
+	}
+	return result
+}
 
 type executorInfo struct {
 	Available bool    `json:"available"`
@@ -91,7 +105,7 @@ func dialAndHandshake(ctx context.Context, address, token string, claude executo
 	conn.SetReadLimit(1 << 20)
 	hello := helloFrame{
 		Type: "hello", Token: token, ProtocolVersion: protocolVersion,
-		OS: runtime.GOOS, Arch: runtime.GOARCH, RunnerVersion: "dev",
+		OS: runtime.GOOS, Arch: runtime.GOARCH, RunnerVersion: runnerVersion,
 	}
 	hello.Executors.Claude = claude
 	if err := conn.Write(ctx, websocket.MessageText, mustJSON(hello)); err != nil {
@@ -109,4 +123,150 @@ func dialAndHandshake(ctx context.Context, address, token string, claude executo
 		return nil, fmt.Errorf("invalid v2 welcome")
 	}
 	return conn, nil
+}
+
+type dialRunner func(context.Context, string, string, executorInfo) (*websocket.Conn, error)
+type sleepRunner func(context.Context, time.Duration) error
+type jitterRunner func(time.Duration) time.Duration
+
+func runSupervisor(ctx context.Context, address, token string, claude executorInfo, dial dialRunner, sleep sleepRunner, jitter jitterRunner) error {
+	backoff := time.Second
+	for {
+		if ctx.Err() != nil {
+			return nil
+		}
+		conn, err := dial(ctx, address, token, claude)
+		if err == nil {
+			_ = runConnection(ctx, conn)
+			_ = conn.Close(websocket.StatusNormalClosure, "connection ended")
+		}
+		if ctx.Err() != nil {
+			return nil
+		}
+		delay := jitter(backoff)
+		if err := sleep(ctx, delay); err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+			return err
+		}
+		backoff *= 2
+		if backoff > 60*time.Second {
+			backoff = 60 * time.Second
+		}
+	}
+}
+
+func sleepContext(ctx context.Context, duration time.Duration) error {
+	timer := time.NewTimer(duration)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+func jitterBackoff(base time.Duration) time.Duration {
+	factor := 0.8 + rand.Float64()*0.4
+	return time.Duration(float64(base) * factor)
+}
+
+func detectClaude(binary string) executorInfo {
+	if binary == "" {
+		binary = "claude"
+	}
+	output, err := exec.Command(binary, "--version").Output()
+	if err != nil {
+		return executorInfo{Available: false, Version: nil}
+	}
+	version := strings.TrimSpace(string(output))
+	if version == "" {
+		return executorInfo{Available: false, Version: nil}
+	}
+	return executorInfo{Available: true, Version: &version}
+}
+
+type protocolWriter struct {
+	conn *websocket.Conn
+	mu   sync.Mutex
+}
+
+func (writer *protocolWriter) write(ctx context.Context, frame any) error {
+	data, err := json.Marshal(frame)
+	if err != nil {
+		return err
+	}
+	writer.mu.Lock()
+	defer writer.mu.Unlock()
+	return writer.conn.Write(ctx, websocket.MessageText, data)
+}
+
+type incomingMessage struct {
+	data []byte
+	err  error
+}
+
+func runConnection(ctx context.Context, conn *websocket.Conn) error {
+	conn.SetReadLimit(1 << 20)
+	writer := &protocolWriter{conn: conn}
+	manager := newTurnManager(ctx, writer)
+	defer manager.close()
+	reads := make(chan incomingMessage, 1)
+	go func() {
+		for {
+			_, data, err := conn.Read(ctx)
+			reads <- incomingMessage{data: data, err: err}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	ticker := time.NewTicker(20 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+			if err := writer.write(ctx, pingFrame{Type: "ping", Ts: float64(time.Now().UnixMilli())}); err != nil {
+				return err
+			}
+		case message := <-reads:
+			if message.err != nil {
+				return message.err
+			}
+			var envelope struct {
+				Type string  `json:"type"`
+				ID   string  `json:"id"`
+				Op   string  `json:"op"`
+				Ts   float64 `json:"ts"`
+			}
+			if err := json.Unmarshal(message.data, &envelope); err != nil {
+				continue
+			}
+			switch envelope.Type {
+			case "ping":
+				if err := writer.write(ctx, pongFrame{Type: "pong", Ts: envelope.Ts}); err != nil {
+					return err
+				}
+			case "pong":
+				continue
+			case "cancel":
+				manager.cancel(envelope.ID)
+			case "request":
+				if envelope.Op != "brain.turn" {
+					continue
+				}
+				var request requestFrame
+				if err := json.Unmarshal(message.data, &request); err != nil || request.ID == "" {
+					continue
+				}
+				manager.dispatch(request)
+			default:
+				continue
+			}
+		}
+	}
 }
