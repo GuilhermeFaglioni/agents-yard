@@ -30,10 +30,16 @@ export function createMemoryEventBus(): EventBus {
 }
 type PgClientLike = {
   query(text: string, values?: unknown[]): Promise<unknown>;
-  on(event: 'notification', listener: (message: { channel?: string; payload?: string }) => void): void;
+  on(
+    event: 'notification',
+    listener: (message: { channel?: string; payload?: string }) => void,
+  ): void;
   on(event: 'error', listener: (error: Error) => void): void;
   on(event: 'end', listener: () => void): void;
-  removeListener(event: 'notification', listener: (message: { channel?: string; payload?: string }) => void): void;
+  removeListener(
+    event: 'notification',
+    listener: (message: { channel?: string; payload?: string }) => void,
+  ): void;
   removeListener(event: 'error', listener: (error: Error) => void): void;
   removeListener(event: 'end', listener: () => void): void;
   release(): void;
@@ -45,7 +51,10 @@ export type PgEventBusOptions = {
 };
 export function createPgEventBus(
   pool: PgPoolLike,
-  { backoff = (attempt) => Math.min(100 * 2 ** attempt, 5_000), sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }: PgEventBusOptions = {},
+  {
+    backoff = (attempt) => Math.min(100 * 2 ** attempt, 5_000),
+    sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  }: PgEventBusOptions = {},
 ): EventBus {
   return {
     async publish(reference) {
@@ -70,7 +79,10 @@ export function createPgEventBus(
         target.release();
       };
       const released = new WeakSet<PgClientLike>();
-      const connectionHandlers = new WeakMap<PgClientLike, { error: (error: Error) => void; end: () => void }>();
+      const connectionHandlers = new WeakMap<
+        PgClientLike,
+        { error: (error: Error) => void; end: () => void }
+      >();
       const onNotification = (message: {
         channel?: string;
         payload?: string;
@@ -130,13 +142,19 @@ export function createPgEventBus(
               // Keep retrying until unsubscribe; the next delay grows via backoff.
             }
           }
-        })().finally(() => { reconnecting = undefined; });
+        })().finally(() => {
+          reconnecting = undefined;
+        });
       };
       onFailure = (target) => {
         if (!target || client !== target) return;
         client = undefined;
         detach(target);
-        try { releaseOnce(target); } catch { /* A dropped client may already be released. */ }
+        try {
+          releaseOnce(target);
+        } catch {
+          /* A dropped client may already be released. */
+        }
         reconnect();
       };
       await connectAndListen();

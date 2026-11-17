@@ -56,13 +56,27 @@ export function createApp({
       const origin = c.req.header('origin');
       if (!origin || !trustedOrigins.includes(origin))
         return c.json(
-          { error: { code: 'forbidden_origin', message: 'Origin is not trusted' } },
+          {
+            error: {
+              code: 'forbidden_origin',
+              message: 'Origin is not trusted',
+            },
+          },
           403,
         );
-      const contentType = c.req.header('content-type')?.split(';', 1)[0]?.trim().toLowerCase();
+      const contentType = c.req
+        .header('content-type')
+        ?.split(';', 1)[0]
+        ?.trim()
+        .toLowerCase();
       if (contentType !== 'application/json')
         return c.json(
-          { error: { code: 'unsupported_media_type', message: 'Expected application/json' } },
+          {
+            error: {
+              code: 'unsupported_media_type',
+              message: 'Expected application/json',
+            },
+          },
           415,
         );
     }

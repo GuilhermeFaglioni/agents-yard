@@ -35,20 +35,32 @@ export function createBrowserRealtime({
     const previous = channelQueues.get(channelId) ?? Promise.resolve();
     const current = previous.catch(() => {}).then(deliver);
     channelQueues.set(channelId, current);
-    void current.finally(() => {
-      if (channelQueues.get(channelId) === current)
-        channelQueues.delete(channelId);
-    }).catch(() => {});
+    void current
+      .finally(() => {
+        if (channelQueues.get(channelId) === current)
+          channelQueues.delete(channelId);
+      })
+      .catch(() => {});
     return current;
   };
 
-  const isAuthorized = async (connection: Connection, orgId: string, channelId: string) => {
+  const isAuthorized = async (
+    connection: Connection,
+    orgId: string,
+    channelId: string,
+  ) => {
     if (!sockets.has(connection) || connection.orgId !== orgId) return false;
     const [membership] = await db
       .select({ id: schema.channelMembers.id })
       .from(schema.channelMembers)
-      .innerJoin(schema.channels, eq(schema.channelMembers.channelId, schema.channels.id))
-      .innerJoin(schema.members, eq(schema.members.id, schema.channelMembers.memberId))
+      .innerJoin(
+        schema.channels,
+        eq(schema.channelMembers.channelId, schema.channels.id),
+      )
+      .innerJoin(
+        schema.members,
+        eq(schema.members.id, schema.channelMembers.memberId),
+      )
       .where(
         and(
           eq(schema.channels.id, channelId),
@@ -73,7 +85,9 @@ export function createBrowserRealtime({
         (await isAuthorized(connection, orgId, channelId)) ? connection : null,
       ),
     );
-    const recipients = authorized.filter((item): item is Connection => item !== null);
+    const recipients = authorized.filter(
+      (item): item is Connection => item !== null,
+    );
     if (recipients.length === 0) return;
     const data = await serialize();
     for (const connection of recipients) {
@@ -89,9 +103,16 @@ export function createBrowserRealtime({
   const ready = eventBus.subscribe(async (reference) => {
     await enqueue(reference.channelId, async () => {
       await sendToChannel(reference.orgId, reference.channelId, async () => {
-        const event = reference.type === 'message.created'
-          ? { type: reference.type, message: await engine.loadMessage(reference.messageId) }
-          : { type: reference.type, run: await engine.loadRun(reference.runId) };
+        const event =
+          reference.type === 'message.created'
+            ? {
+                type: reference.type,
+                message: await engine.loadMessage(reference.messageId),
+              }
+            : {
+                type: reference.type,
+                run: await engine.loadRun(reference.runId),
+              };
         return JSON.stringify(event);
       });
     });
