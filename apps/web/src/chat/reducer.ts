@@ -110,7 +110,7 @@ export function channelReducer(
       for (const m of action.messages) messages = upsert(messages, m);
       let part: RunsPart = state;
       for (const r of action.runs) part = putRun(part, r);
-      return { messages, ...part };
+      return { ...part, messages };
     }
     case 'older': {
       let messages = state.messages;
@@ -143,7 +143,7 @@ export function channelReducer(
     case 'posted': {
       let part: RunsPart = state;
       for (const r of action.runs) part = putRun(part, r);
-      return { messages: upsert(state.messages, action.message), ...part };
+      return { ...part, messages: upsert(state.messages, action.message) };
     }
     case 'event': {
       const e = action.event;
