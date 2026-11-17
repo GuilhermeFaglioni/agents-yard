@@ -1,0 +1,17 @@
+{
+  "$schema": "https://biomejs.dev/schemas/2.6.8/schema.json",
+  "files": {
+    "includes": [
+      "**",
+      "!**/agentes-chat",
+      "!**/node_modules",
+      "!**/dist",
+      "!**/packages/protocol/src/generated.ts"
+    ]
+  },
+  "formatter": { "indentStyle": "space", "indentWidth": 2 },
+  "javascript": {
+    "formatter": { "quoteStyle": "single", "semicolons": "always" }
+  },
+  "linter": { "enabled": true, "rules": { "preset": "recommended" } }
+}

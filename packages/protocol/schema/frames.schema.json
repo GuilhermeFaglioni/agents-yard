@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Agents Yard runner protocol frames",
+  "oneOf": [
+    { "$ref": "#/$defs/hello" },
+    { "$ref": "#/$defs/welcome" },
+    { "$ref": "#/$defs/ping" },
+    { "$ref": "#/$defs/pong" }
+  ],
+  "$defs": {
+    "hello": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "hello" },
+        "version": { "type": "integer" },
+        "token": { "type": "string" },
+        "protocolVersion": { "type": "integer" },
+        "os": { "type": "string" },
+        "arch": { "type": "string" }
+      },
+      "required": ["type", "version", "token", "protocolVersion", "os", "arch"],
+      "additionalProperties": false
+    },
+    "welcome": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "welcome" },
+        "version": { "type": "integer" }
+      },
+      "required": ["type", "version"],
+      "additionalProperties": false
+    },
+    "ping": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "ping" },
+        "version": { "type": "integer" }
+      },
+      "required": ["type", "version"],
+      "additionalProperties": false
+    },
+    "pong": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "pong" },
+        "version": { "type": "integer" }
+      },
+      "required": ["type", "version"],
+      "additionalProperties": false
+    }
+  }
+}

@@ -1,0 +1,31 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: agents_yard
+      POSTGRES_PASSWORD: agents_yard
+      POSTGRES_DB: agents_yard
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U agents_yard -d agents_yard"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgres://agents_yard:agents_yard@postgres:5432/agents_yard
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "3000:3000"
+volumes:
+  postgres_data:
