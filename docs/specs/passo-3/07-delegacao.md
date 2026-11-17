@@ -66,7 +66,8 @@ mensagem atual; não comente suas respostas ou silêncios anteriores. Para pedir
 
 ### D5 Web
 - Bloco da execução em `waiting_agents`: avatar `waiting`, linha "aguardando @x, @y" (filhas ativas) que
-  some quando retoma. Passo `delegate` mostrado como "Delegou a @x: <task>" (recolhível com os passos).
+  some quando retoma. Passo `delegate` mostra `agent` (handle) e `task` no `StepDTO`, com resumo
+  "Delegou a @x: <task>" (recolhível com os passos).
 - Selo da filha: "pedido por @mãe" (substitui "chamado por @x" quando há `parentRunId`).
 - `RunDTO += { parentRunId: string|null, task: string|null }`; status `waiting_agents`.
 

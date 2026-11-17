@@ -145,6 +145,8 @@ async function saveToolEvent(
       kind: ev.type,
       toolUseId: ev.toolUseId,
       name: ev.type === 'tool_call' ? ev.name : null,
+      agent: null,
+      task: null,
       summary,
       ok: ev.type === 'tool_result' ? ev.ok : null,
       createdAt: clock().toISOString(),
@@ -954,7 +956,7 @@ async function commitTurn({
           ? { turnSeq: sql`${schema.agentRuns.turnSeq} + 1` }
           : {}),
         transcript: { version: 1, turns: appended },
-        ...(stayedSilent
+        ...(stayedSilent && status === 'done'
           ? {}
           : (doneSessionId ?? observedSessionId) === null
             ? {}
@@ -1268,7 +1270,12 @@ export function createRunHandlers({
         if (ev.type === 'tool_call' || ev.type === 'tool_result') {
           const hiddenCall =
             ev.type === 'tool_call' &&
-            ['delegate', 'stay_silent'].includes(ev.name);
+            [
+              'delegate',
+              'stay_silent',
+              'mcp__yard__delegate',
+              'mcp__yard__stay_silent',
+            ].includes(ev.name);
           if (hiddenCall) hiddenGatewayToolUseIds.add(ev.toolUseId);
           const hiddenResult =
             ev.type === 'tool_result' &&

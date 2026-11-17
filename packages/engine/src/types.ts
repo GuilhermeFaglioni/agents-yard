@@ -30,6 +30,8 @@ export type StepDTO = {
   kind: 'tool_call' | 'tool_result' | 'delegate';
   toolUseId: string | null;
   name: string | null;
+  agent: string | null;
+  task: string | null;
   summary: string;
   ok: boolean | null;
   createdAt: string;

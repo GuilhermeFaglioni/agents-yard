@@ -71,7 +71,7 @@ MemberRef  = { kind:'member', id, name } | { kind:'agent', id, handle, name, rol
 RunDTO    += { reason: 'mention'|'chief'|'handoff', parentRunId: string|null, task: string|null }
 RunDTO.status += 'waiting_agents'
 MessageDTO += { rootMessageId: string|null }   // author.kind 'system' já previsto
-StepDTO.kind += 'delegate'                       // resumo "Delegou @x: <task>"
+StepDTO.kind += 'delegate'                       // agent (handle), task; resumo "Delegou a @x: <task>"
 ```
 Rotas:
 - `GET  /api/orgs/:orgId/agents` (qualquer membro) → `AgentDTO[]`
