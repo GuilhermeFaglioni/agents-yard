@@ -3,7 +3,7 @@ import { Fragment, useCallback, useLayoutEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChannelAgent } from '../chat/api';
 import { avatarConfig } from '../chat/avatar';
-import { groupMessages } from '../chat/grouping';
+import { groupRows } from '../chat/grouping';
 import type { ChannelState } from '../chat/reducer';
 import { buildRows, type ListRow } from '../chat/rows';
 import { PersonAvatar } from './PersonAvatar';
@@ -30,6 +30,7 @@ function Body({ text }: { text: string }) {
 }
 
 function Avatar({ row }: { row: ListRow }) {
+  const { t } = useTranslation();
   const m = row.message;
   if (m.author.kind === 'agent')
     return (
@@ -39,7 +40,9 @@ function Avatar({ row }: { row: ListRow }) {
         state={row.avatarState}
         size={48}
         label={
-          row.ariaLabel ? `${m.author.name} (${row.ariaLabel})` : m.author.name
+          row.statusKey
+            ? `${m.author.name} (${t(row.statusKey)})`
+            : m.author.name
         }
       />
     );
@@ -66,6 +69,7 @@ function Row({
     <>
       {group.map((row, i) => {
         const m = row.message;
+        const streaming = row.live && !row.errorText;
         return (
           <Fragment key={row.key}>
             <article className={i === 0 ? 'ay-msg first' : 'ay-msg'}>
@@ -74,19 +78,29 @@ function Row({
                 {i === 0 && (
                   <div className="ay-who">
                     <b>{name}</b>
-                    <time dateTime={m.createdAt}>{time(m.createdAt)}</time>
+                    {m.createdAt && (
+                      <time dateTime={m.createdAt}>{time(m.createdAt)}</time>
+                    )}
                   </div>
                 )}
                 {isPlain ? (
-                  <p
-                    className="ay-text"
-                    aria-live={row.live ? 'off' : undefined}
-                  >
-                    <Body text={m.body} />
-                  </p>
+                  m.body || !row.errorText ? (
+                    <p
+                      key={streaming ? 'live' : 'final'}
+                      className="ay-text"
+                      aria-live={streaming ? 'off' : undefined}
+                    >
+                      <Body text={m.body} />
+                    </p>
+                  ) : null
                 ) : (
                   <div className="ay-bubble">
                     <Body text={m.body} />
+                  </div>
+                )}
+                {row.errorText && (
+                  <div className="ay-msg-status failed" role="alert">
+                    {row.errorText}
                   </div>
                 )}
                 {m.status === 'sending' && (
@@ -131,11 +145,7 @@ export function MessageList({
   const prevHeight = useRef(0);
   const prevFirst = useRef<string | undefined>(undefined);
   const rows = buildRows(state, agents, lang);
-  const rowById = new Map(rows.map((r) => [r.message.id, r]));
-  const groups = groupMessages(rows.map((r) => r.message)).map((g) => ({
-    key: g.key,
-    rows: g.messages.map((m) => rowById.get(m.id) as ListRow),
-  }));
+  const groups = groupRows(rows);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: roda quando as mensagens ou execuções mudam
   useLayoutEffect(() => {

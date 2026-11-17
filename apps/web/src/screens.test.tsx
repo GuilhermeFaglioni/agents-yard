@@ -106,13 +106,17 @@ describe('lista de mensagens', () => {
   });
 
   it('aria-label do avatar é traduzido', () => {
-    const html = render(<MessageList state={withRun('running', '')} {...props} />);
+    const html = render(
+      <MessageList state={withRun('running', '')} {...props} />,
+    );
     expect(html).toContain(i18n.t('agentRunning'));
     expect(html).not.toContain('(running)');
   });
 
   it('failed com parcial mostra o erro em role=alert, fora de aria-live=off', () => {
-    const html = render(<MessageList state={withRun('failed', 'meio')} {...props} />);
+    const html = render(
+      <MessageList state={withRun('failed', 'meio')} {...props} />,
+    );
     expect(html).toContain('meio');
     expect(html).toMatch(/role="alert"[^>]*>[^<]*A execução demorou demais\./);
     expect(html).not.toContain('aria-live="off"');

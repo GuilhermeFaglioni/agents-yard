@@ -1,4 +1,5 @@
 import type { ChatMessage } from './reducer';
+import type { ListRow } from './rows';
 
 export type MessageGroup = { key: string; messages: ChatMessage[] };
 
@@ -20,6 +21,31 @@ export function groupMessages(messages: ChatMessage[]): MessageGroup[] {
       Date.parse(m.createdAt) - Date.parse(prev.createdAt) <= GROUP_WINDOW_MS;
     if (joins) group.messages.push(m);
     else groups.push({ key: m.id, messages: [m] });
+  }
+  return groups;
+}
+
+export type RowGroup = { key: string; rows: ListRow[] };
+
+const solo = (r: ListRow) => r.live || r.avatarState !== 'idle';
+
+/** Como groupMessages, sobre linhas; linha ao vivo/com estado nunca agrupa; key = a da linha (estável). */
+export function groupRows(rows: ListRow[]): RowGroup[] {
+  const groups: RowGroup[] = [];
+  for (const row of rows) {
+    const group = groups[groups.length - 1];
+    const prev = group?.rows[group.rows.length - 1];
+    const m = row.message;
+    const joins =
+      group &&
+      prev &&
+      !solo(prev) &&
+      !solo(row) &&
+      authorKey(prev.message) === authorKey(m) &&
+      Date.parse(m.createdAt) - Date.parse(prev.message.createdAt) <=
+        GROUP_WINDOW_MS;
+    if (joins) group.rows.push(row);
+    else groups.push({ key: row.key, rows: [row] });
   }
   return groups;
 }

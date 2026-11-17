@@ -3,14 +3,27 @@ import type { ChannelAgent } from './api';
 import type { ChannelState, ChatMessage, RunView } from './reducer';
 import { agentStateFor, runErrorText } from './runState';
 
+const statusKeyFor = (s: AgentState): string | undefined =>
+  (
+    ({
+      running: 'agentRunning',
+      typing: 'agentTyping',
+      done: 'agentDone',
+      paused: 'agentCanceled',
+      blocked: 'agentFailed',
+    }) as Partial<Record<AgentState, string>>
+  )[s];
+
 export type ListRow = {
   /** Estável entre a linha em formação e a mensagem final (mesmo nó no DOM). */
   key: string;
   message: ChatMessage;
   /** Estado do avatar (R7); só faz sentido para autor agente. */
   avatarState: AgentState;
-  /** Texto acessível do estado (nunca visível como linha). */
-  ariaLabel?: string;
+  /** Chave i18n do estado acessível do avatar (nunca visível como linha). */
+  statusKey?: string | undefined;
+  /** Erro legível (failed/canceled), mostrado no corpo com role="alert". */
+  errorText?: string | undefined;
   /** Linha ainda em formação (sem mensagem final). */
   live: boolean;
 };
@@ -44,27 +57,26 @@ export function buildRows(
       run.status,
       run.delta.length > 0,
     );
-    const body =
-      run.status === 'failed' || run.status === 'canceled'
-        ? run.delta ||
-          runErrorText(
-            run.status === 'failed' ? run.errorCode : 'canceled',
-            lang,
-          )
-        : run.delta;
+    const errorText =
+      run.status === 'failed'
+        ? runErrorText(run.errorCode, lang)
+        : run.status === 'canceled'
+          ? runErrorText('canceled', lang)
+          : undefined;
     return {
       key: `run:${run.id}`,
       live: true,
       avatarState,
-      ariaLabel: queued ? 'queued' : run.status,
+      statusKey: queued ? 'queued' : statusKeyFor(avatarState),
+      errorText,
       message: {
         id: `run-${run.id}`,
         channelId: run.channelId,
-        body,
+        body: run.delta,
         hop: 0,
         createdAt:
           (anchor ?? state.messages[state.messages.length - 1])?.createdAt ??
-          new Date().toISOString(),
+          '',
         clientId: null,
         author: {
           kind: 'agent',
@@ -87,6 +99,7 @@ export function buildRows(
       live: false,
       message: m,
       avatarState: run?.status === 'done' ? 'done' : 'idle',
+      statusKey: run?.status === 'done' ? 'agentDone' : undefined,
     });
     for (const r of byTrigger.get(m.id) ?? []) rows.push(liveRow(r, m));
   }

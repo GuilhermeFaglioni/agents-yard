@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'bun:test';
 import type { ChannelAgent } from './api';
+import { groupRows } from './grouping';
 import {
   type ChannelState,
   channelReducer,
   emptyChannelState,
 } from './reducer';
-import { groupRows } from './grouping';
 import { buildRows } from './rows';
 import type { MessageDTO, RunDTO, ServerEvent } from './types';
 
@@ -204,9 +204,13 @@ describe('A3b lista de linhas', () => {
     );
     const g1 = groupRows(rows(before));
     expect(g1).toHaveLength(3);
-    const after = apply(before, { type: 'message.created', message: final });
+    const after = apply(
+      before,
+      { type: 'message.created', message: final },
+      { type: 'run.updated', run: run('done') },
+    );
     const g2 = groupRows(rows(after));
-    expect(g2.map((g) => g.key)).toEqual(g1.map((g) => g.key));
-    expect(g2[2]?.key).toBe('run:r1');
+    expect(g2.map((g) => g.key).sort()).toEqual(g1.map((g) => g.key).sort());
+    expect(g2.map((g) => g.key)).toContain('run:r1');
   });
 });

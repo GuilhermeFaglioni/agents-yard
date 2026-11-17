@@ -456,7 +456,11 @@ button {
   .ay-chead {
     padding: 10px 14px;
   }
-  .ay-msg,
+  .ay-msg {
+    padding-left: 14px;
+    padding-right: 14px;
+    gap: 10px;
+  }
   .ay-comp-wrap {
     padding: 0 12px calc(12px + env(safe-area-inset-bottom));
   }
