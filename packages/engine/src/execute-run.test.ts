@@ -284,6 +284,50 @@ it('R3: usa as 20 mensagens mais recentes antes do gatilho, com ou sem sessão',
   }
 });
 
+it('R3: ordena gatilhos e contexto pelo id quando created_at empata', async () => {
+  const turns: Array<{ resumeSessionId: string | null; prompt: string }> = [];
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run(turn) {
+      turns.push({ resumeSessionId: turn.resumeSessionId, prompt: turn.prompt });
+      yield { type: 'done', text: 'ok', sessionId: 's1' };
+    },
+  }));
+  try {
+    const createdAt = new Date(Date.UTC(2027, 0, 1));
+    await f.db.insert(schema.messages).values([
+      {
+        id: 'trigger-a', orgId: f.orgId, channelId: f.channelId,
+        authorKind: 'member', authorMemberId: f.memberId, body: 'primeiro', hop: 0, createdAt,
+      },
+      {
+        id: 'trigger-m', orgId: f.orgId, channelId: f.channelId,
+        authorKind: 'member', authorMemberId: f.memberId, body: 'meio', hop: 0, createdAt,
+      },
+      {
+        id: 'trigger-z', orgId: f.orgId, channelId: f.channelId,
+        authorKind: 'member', authorMemberId: f.memberId, body: 'atual', hop: 0, createdAt,
+      },
+    ]);
+    await f.db.insert(schema.agentRuns).values({
+      id: 'run-a', orgId: f.orgId, agentId: f.yardieId, channelId: f.channelId,
+      triggerMessageId: 'trigger-a', status: 'queued', hop: 0, createdAt,
+      transcript: { version: 1, turns: [] },
+    });
+    await f.engine.executeRun('run-a');
+    await f.db.insert(schema.agentRuns).values({
+      id: 'run-z', orgId: f.orgId, agentId: f.yardieId, channelId: f.channelId,
+      triggerMessageId: 'trigger-z', status: 'queued', hop: 0, createdAt,
+      transcript: { version: 1, turns: [] },
+    });
+    await f.engine.executeRun('run-z');
+    expect(turns[1]?.resumeSessionId).toBe('s1');
+    expect(turns[1]?.prompt).toContain('[member] meio');
+  } finally {
+    await f.close();
+  }
+});
+
 it('A8: retentativas usam novo job e falha final publica transições', async () => {
   const f = await createEngineFixture(() => ({
     kind: 'claude_code',
