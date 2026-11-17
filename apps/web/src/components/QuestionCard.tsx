@@ -10,7 +10,7 @@ export function QuestionCard({
 }: {
   question: QuestionDTO;
   error?: 'forbidden' | 'failed' | undefined;
-  onAnswer: (id: string, answer: string) => void;
+  onAnswer: (id: string, answer: string) => void | Promise<void>;
 }) {
   const { t } = useTranslation();
   const [text, setText] = useState('');
@@ -20,15 +20,20 @@ export function QuestionCard({
     const a = answer.trim();
     if (!a) return;
     setBusy(true);
-    onAnswer(question.id, a);
+    void Promise.resolve(onAnswer(question.id, a)).finally(() =>
+      setBusy(false),
+    );
   };
   return (
-    <section className={`ay-card ay-quest ${question.status}`}>
-      <h4>
+    <section
+      className={`ay-card ay-quest ${question.status}`}
+      aria-labelledby={`quest-${question.id}`}
+    >
+      <h4 id={`quest-${question.id}`}>
         <MessageCircleQuestion size={16} aria-hidden="true" />{' '}
         {question.question}
       </h4>
-      {error && (
+      {pending && error && (
         <div className="ay-msg-status failed" role="alert">
           {t('actionFailed')}
         </div>

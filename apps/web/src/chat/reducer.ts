@@ -205,7 +205,7 @@ export function channelReducer(
         const r = m.runId ? part.runs[m.runId] : undefined;
         // run listado pelo GET está ativo agora: a mensagem pode ser a intermediária
         // de uma pausa (§3), não a final.
-        if (r && rank(r.status) < 2 && !action.runs.some((x) => x.id === r.id))
+        if (r && rank(r.status) < 3 && !action.runs.some((x) => x.id === r.id))
           part = putRun(part, { ...r, status: 'done' });
       }
       return {
@@ -215,6 +215,18 @@ export function channelReducer(
         steps: mergeSteps(state.steps, action.steps ?? []),
         approvals: mergeApprovals(state.approvals, action.approvals ?? []),
         questions: mergeQuestions(state.questions, action.questions ?? []),
+        // Cartão já resolvido não carrega erro antigo.
+        cardErrors: Object.fromEntries(
+          Object.entries(state.cardErrors).filter(
+            ([id]) =>
+              !(action.approvals ?? []).some(
+                (a) => a.id === id && a.status !== 'pending',
+              ) &&
+              !(action.questions ?? []).some(
+                (q) => q.id === id && q.status !== 'pending',
+              ),
+          ),
+        ),
       };
     }
     case 'cardError':

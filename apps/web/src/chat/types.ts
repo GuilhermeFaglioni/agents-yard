@@ -57,6 +57,7 @@ export type StepDTO = {
   channelId: string;
   seq: number;
   kind: 'tool_call' | 'tool_result';
+  toolUseId: string | null;
   name: string | null;
   summary: string;
   ok: boolean | null;

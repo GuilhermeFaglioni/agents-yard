@@ -470,6 +470,7 @@ button {
   }
 }
 @media (prefers-reduced-transparency: reduce) {
+  .ay-card,
   .ay-side,
   .ay-chead,
   .ay-comp,
@@ -600,28 +601,12 @@ button {
   color: inherit;
   font: inherit;
 }
-.ay-btn {
+.ay-card .ay-btn {
   min-height: 36px;
-  padding: 0 14px;
-  border-radius: 10px;
-  border: 1px solid var(--ay-line-strong);
-  background: var(--ay-surface);
-  color: inherit;
-  font: inherit;
-  font-weight: 600;
   cursor: pointer;
-}
-.ay-btn.primary {
-  background: var(--ay-accent);
-  border-color: var(--ay-accent);
-  color: var(--ay-on-accent, #fff);
 }
 .ay-btn.danger {
   color: var(--ay-danger);
-}
-.ay-btn:disabled {
-  opacity: 0.55;
-  cursor: default;
 }
 @media (max-width: 767px) {
   /* R7: alvo ≥ 44 px, ações no fim do cartão (ao alcance do polegar) */

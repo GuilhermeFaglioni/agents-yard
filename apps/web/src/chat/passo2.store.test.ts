@@ -145,6 +145,7 @@ describe('passo 2: ações dos cartões na store', () => {
           channelId: 'c1',
           seq: 1,
           kind: 'tool_call',
+          toolUseId: null,
           name: 'Bash',
           summary: 'Bash: ls',
           ok: null,

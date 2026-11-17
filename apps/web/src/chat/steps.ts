@@ -8,17 +8,27 @@ export type StepLine = {
   ok: boolean | null;
 };
 
-/** Junta cada `tool_call` ao próximo `tool_result` ainda sem par (execução sequencial do CLI). */
+/**
+ * Junta cada `tool_result` ao seu `tool_call` pelo `toolUseId` (chamadas podem ser paralelas e
+ * terminar fora de ordem). Sem `toolUseId`, cai para o primeiro `tool_call` ainda sem par.
+ */
 export function stepLines(steps: StepDTO[]): StepLine[] {
   const lines: StepLine[] = [];
+  const byId = new Map<string, StepLine>();
   const open: StepLine[] = [];
   for (const s of steps) {
     if (s.kind === 'tool_call') {
-      const line = { seq: s.seq, name: s.name, summary: s.summary, ok: null };
+      const line: StepLine = {
+        seq: s.seq,
+        name: s.name,
+        summary: s.summary,
+        ok: null,
+      };
       lines.push(line);
-      open.push(line);
+      if (s.toolUseId) byId.set(s.toolUseId, line);
+      else open.push(line);
     } else {
-      const line = open.shift();
+      const line = s.toolUseId ? byId.get(s.toolUseId) : open.shift();
       if (line) line.ok = s.ok ?? true;
     }
   }

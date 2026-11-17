@@ -27,6 +27,7 @@ const step = (seq: number, over: Partial<StepDTO> = {}): StepDTO => ({
   channelId: 'c1',
   seq,
   kind: 'tool_call',
+  toolUseId: null,
   name: 'Bash',
   summary: `Bash: ls ${seq}`,
   ok: null,

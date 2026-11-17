@@ -79,6 +79,7 @@ export function createFakeChat() {
       channelId,
       seq: steps.filter((x) => x.runId === runId).length + 1,
       kind,
+      toolUseId: null,
       name,
       summary,
       ok,

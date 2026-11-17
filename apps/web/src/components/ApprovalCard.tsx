@@ -10,23 +10,29 @@ export function ApprovalCard({
 }: {
   approval: ApprovalDTO;
   error?: 'forbidden' | 'failed' | undefined;
-  onDecide: (id: string, decision: 'approve' | 'deny') => void;
+  onDecide: (id: string, decision: 'approve' | 'deny') => void | Promise<void>;
 }) {
   const { t } = useTranslation();
   const [busy, setBusy] = useState(false);
   const pending = approval.status === 'pending';
   const decide = (d: 'approve' | 'deny') => {
     setBusy(true);
-    onDecide(approval.id, d);
+    // Volta a habilitar quando a ação termina (inclusive se o reload após 409 falhar).
+    void Promise.resolve(onDecide(approval.id, d)).finally(() =>
+      setBusy(false),
+    );
   };
   const who = approval.decidedBy?.name;
   return (
-    <section className={`ay-card ay-appr ${approval.status}`}>
-      <h4>
+    <section
+      className={`ay-card ay-appr ${approval.status}`}
+      aria-labelledby={`appr-${approval.id}`}
+    >
+      <h4 id={`appr-${approval.id}`}>
         <ShieldAlert size={16} aria-hidden="true" /> {approval.title}
       </h4>
       <pre className="ay-card-detail">{approval.detail}</pre>
-      {error && (
+      {pending && error && (
         <div className="ay-msg-status failed" role="alert">
           {error === 'forbidden' ? t('approvalForbidden') : t('actionFailed')}
         </div>

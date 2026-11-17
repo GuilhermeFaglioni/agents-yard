@@ -137,6 +137,7 @@ describe('passo 2: linhas de uma execução pausada', () => {
           channelId: 'c1',
           seq: 1,
           kind: 'tool_call',
+          toolUseId: null,
           name: 'Write',
           summary: 'Write notas.md',
           ok: null,

@@ -59,8 +59,8 @@ function Avatar({ row }: { row: ListRow }) {
 
 type Actions = {
   cardErrors: ChannelState['cardErrors'];
-  onDecide: (id: string, decision: 'approve' | 'deny') => void;
-  onAnswer: (id: string, answer: string) => void;
+  onDecide: (id: string, decision: 'approve' | 'deny') => void | Promise<void>;
+  onAnswer: (id: string, answer: string) => void | Promise<void>;
 };
 
 function Row({
@@ -103,7 +103,7 @@ function Row({
                   />
                 )}
                 {isPlain ? (
-                  m.body || !row.errorText ? (
+                  m.body || streaming ? (
                     <p
                       key={streaming ? 'live' : 'final'}
                       className="ay-text"
