@@ -60,6 +60,8 @@ describe('lista de mensagens', () => {
     lang: 'pt-BR' as const,
     onRetry: () => {},
     onNearTop: async () => false,
+    onDecide: () => {},
+    onAnswer: () => {},
   };
 
   it('mensagem de sistema usa i18n e não tem balão de pessoa', () => {

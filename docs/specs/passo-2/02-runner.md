@@ -3,25 +3,34 @@
 **Dono:** back-end (GPT-6 Luna). **Depende de:** nada. **Branch:** `passo-2-02-runner`.
 
 ## Objetivo
+
 Liberar as ferramentas do próprio Claude Code dentro da pasta do agente, ligar a ponte MCP (HTTP local por
 turno) e reportar cada ferramenta usada como evento (contratos §5, §6).
 
 ## Fora de escopo
+
 A decisão da política (servidor). Isolamento por usuário do SO.
 
 ## Requisitos
+
 - **R1** Protocolo v3 no JSON Schema, tipos TS e Go regenerados; paridade testada; `hello.protocolVersion = 3`.
   `done.waiting` NÃO entra no fio (é só do motor).
 - **R2** Argv do turno:
+
   ```
   -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages
   --setting-sources "" --disable-slash-commands --no-chrome
   --tools Read,Edit,Write,Glob,Grep,Bash --permission-mode acceptEdits
+  --permission-prompts host
   --mcp-config <arquivo> --strict-mcp-config --allowedTools mcp__yard
   --permission-prompt-tool mcp__yard__permission
   --append-system-prompt-file <arquivo> [--model …] [--resume …]
   ```
+
   `cwd` = pasta do agente. Confirme cada flag com `claude --help` (2.1.x) e registre na spec o que mudar.
+  Claude Code 2.1.323 confirma as flags acima em `claude --help`. A spec foi ajustada para incluir
+  `--permission-prompts host`, pois `none` nega os prompts que precisam da ponte.
+  Fixtures reais anonimizadas de 2.1.323 foram gravadas em `runner/testdata/claude-2.1.323-{write,bash-permission,ask-user}.jsonl`; o pedido MCP de permission e a resposta local ficam em `claude-2.1.323-bash-permission-mcp.jsonl`.
 - **R3** **Ponte MCP HTTP no próprio processo do runner**, uma por turno: `net.Listen("tcp", "127.0.0.1:0")`,
   servidor MCP Streamable HTTP mínimo (JSON-RPC 2.0: `initialize`, `notifications/initialized`,
   `tools/list`, `tools/call`, e responder `server/discover` se o CLI mandar) — implementação Go própria e
@@ -42,11 +51,13 @@ A decisão da política (servidor). Isolamento por usuário do SO.
   HTTP do turno fecha em qualquer fim de turno.
 
 ## Seams
+
 `runTurn` com binário falso de Claude que lê o `--mcp-config` e faz chamadas HTTP de verdade à ponte
 (permission, tools/list, tools/call) e emite `tool_use`/`tool_result` em linhas assistant/user; servidor
 WebSocket de teste respondendo `mcp.call`.
 
 ## Critérios de aceite
+
 - **A1** Argv de R2 completo; `--mcp-config` 0600 com `type:"http"`, URL em 127.0.0.1 e header Bearer;
   removido no fim.
 - **A2** `permission` do CLI falso → `mcp.call kind:'permission'` com `workdir` e `toolToken`; resposta volta
@@ -63,4 +74,5 @@ WebSocket de teste respondendo `mcp.call`.
 - **A10** `toolToken` não aparece no argv nem no ambiente do processo do CLI (teste lê o argv/env do binário falso).
 
 ## Verificação
+
 `cd runner && go build -o /dev/null ./... && go test ./... -race && go vet ./...`; na raiz `bun run lint`, `bun run test`.

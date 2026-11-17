@@ -1,6 +1,12 @@
-import type { ChatApi } from './api';
+import { ApiError, type ChatApi } from './api';
 import type { Realtime, RealtimeHandlers } from './realtime';
-import type { MessageDTO, RunDTO } from './types';
+import type {
+  ApprovalDTO,
+  MessageDTO,
+  QuestionDTO,
+  RunDTO,
+  StepDTO,
+} from './types';
 
 /** Dados falsos para `bun run dev` sem servidor (VITE_FAKE=1) e para os testes. */
 const agent = {
@@ -46,6 +52,115 @@ export function createFakeChat() {
     }),
   ];
   const posted: MessageDTO[] = [];
+  const steps: StepDTO[] = [];
+  const approvals = new Map<string, ApprovalDTO>();
+  const questions = new Map<string, QuestionDTO>();
+  const agentMsg = (channelId: string, runId: string, body: string) => {
+    const m = msg(++counter, 0, {
+      author: agent,
+      hop: 1,
+      channelId,
+      runId,
+      body,
+    });
+    posted.push(m);
+    emit({ type: 'message.created', message: m });
+  };
+  const addStep = (
+    runId: string,
+    channelId: string,
+    kind: StepDTO['kind'],
+    name: string | null,
+    summary: string,
+    ok: boolean | null,
+  ) => {
+    const step: StepDTO = {
+      runId,
+      channelId,
+      seq: steps.filter((x) => x.runId === runId).length + 1,
+      kind,
+      toolUseId: null,
+      name,
+      summary,
+      ok,
+      createdAt: new Date().toISOString(),
+    };
+    steps.push(step);
+    emit({ type: 'run.step', step });
+  };
+  const runs = new Map<string, RunDTO>();
+  const status = (run: RunDTO, s: RunDTO['status']) => {
+    const next = { ...run, status: s };
+    runs.set(run.id, next);
+    emit({ type: 'run.updated', run: next });
+  };
+  const doneRuns = new Set<string>();
+  const later = (ms: number, fn: () => void) => setTimeout(fn, ms);
+
+  /** Roteiro: passos → aprovação (pausa) → passos → pergunta (pausa) → resposta final. */
+  const script = (run: RunDTO, channelId: string) => {
+    runs.set(run.id, run);
+    later(600, () => status(run, 'running'));
+    later(1000, () =>
+      addStep(run.id, channelId, 'tool_call', 'Read', 'Read auth.ts', null),
+    );
+    later(1500, () =>
+      addStep(run.id, channelId, 'tool_result', null, 'export function…', true),
+    );
+    later(2000, () => {
+      agentMsg(
+        channelId,
+        run.id,
+        'Preciso da sua aprovação para publicar o ramo.',
+      );
+      const approval: ApprovalDTO = {
+        id: `ap-${run.id}`,
+        runId: run.id,
+        agentId: run.agentId,
+        channelId,
+        title: 'Publicar o ramo fix/safari-cookie',
+        detail: 'git push origin fix/safari-cookie',
+        status: 'pending',
+        decidedBy: null,
+        expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+        createdAt: new Date().toISOString(),
+      };
+      approvals.set(approval.id, approval);
+      emit({ type: 'approval.updated', approval });
+      status(run, 'waiting_approval');
+    });
+  };
+  const resume = (runId: string, then: () => void) => {
+    const run = runs.get(runId);
+    if (!run) return;
+    status(run, 'queued');
+    later(400, () => status(run, 'running'));
+    later(900, then);
+  };
+  const afterApproval = (run: RunDTO) => {
+    addStep(run.id, run.channelId, 'tool_call', 'Bash', 'Bash: git push', null);
+    later(500, () =>
+      addStep(run.id, run.channelId, 'tool_result', null, 'ok', true),
+    );
+    later(900, () => {
+      agentMsg(run.channelId, run.id, 'Publicado. Uma dúvida:');
+      const question: QuestionDTO = {
+        id: `q-${run.id}`,
+        runId: run.id,
+        agentId: run.agentId,
+        channelId: run.channelId,
+        question: 'Abro o PR contra qual ramo?',
+        options: ['main', 'develop'],
+        status: 'pending',
+        answer: null,
+        answeredBy: null,
+        createdAt: new Date().toISOString(),
+      };
+      questions.set(question.id, question);
+      emit({ type: 'question.updated', question });
+      status(run, 'waiting_input');
+    });
+  };
   const api: ChatApi = {
     me: async () => ({
       user: { id: 'm1', name: 'Ana', email: 'ana@example.com' },
@@ -67,8 +182,49 @@ export function createFakeChat() {
         ? { messages: [], runs: [] }
         : {
             messages: [...seed, ...posted].map((m) => ({ ...m, channelId })),
-            runs: [],
+            runs: [...runs.values()].filter(
+              (r) => r.channelId === channelId && !doneRuns.has(r.id),
+            ),
+            steps,
+            approvals: [...approvals.values()],
+            questions: [...questions.values()],
           },
+    decideApproval: async (_o, id, decision) => {
+      const prev = approvals.get(id);
+      if (!prev) throw new ApiError(404);
+      if (prev.status !== 'pending') throw new ApiError(409);
+      const approval: ApprovalDTO = {
+        ...prev,
+        status: decision === 'approve' ? 'approved' : 'denied',
+        decidedBy: { id: 'm1', name: 'Ana' },
+      };
+      approvals.set(id, approval);
+      emit({ type: 'approval.updated', approval });
+      const run = runs.get(prev.runId);
+      if (run) resume(run.id, () => afterApproval(run));
+      return approval;
+    },
+    answerQuestion: async (_o, id, answer) => {
+      const prev = questions.get(id);
+      if (!prev) throw new ApiError(404);
+      if (prev.status !== 'pending') throw new ApiError(409);
+      const question: QuestionDTO = {
+        ...prev,
+        status: 'answered',
+        answer,
+        answeredBy: { id: 'm1', name: 'Ana' },
+      };
+      questions.set(id, question);
+      emit({ type: 'question.updated', question });
+      const run = runs.get(prev.runId);
+      if (run)
+        resume(run.id, () => {
+          agentMsg(run.channelId, run.id, `Abri o PR contra ${answer}.`);
+          doneRuns.add(run.id);
+          status(run, 'done');
+        });
+      return question;
+    },
     post: async (_o, channelId, { body, clientId }) => {
       const message = msg(++counter, 0, { body, clientId, channelId });
       posted.push(message);
@@ -80,32 +236,7 @@ export function createFakeChat() {
         status: 'queued',
         errorCode: null,
       };
-      setTimeout(
-        () => emit({ type: 'run.updated', run: { ...run, status: 'running' } }),
-        600,
-      );
-      for (const [i, text] of [
-        'Certo, ',
-        'estou ',
-        'vendo ',
-        'isso agora.',
-      ].entries())
-        setTimeout(
-          () => emit({ type: 'run.delta', runId: run.id, channelId, text }),
-          1200 + i * 400,
-        );
-      setTimeout(() => {
-        const reply = msg(++counter, 0, {
-          author: agent,
-          hop: 1,
-          channelId,
-          runId: run.id,
-          body: 'Certo, estou vendo isso agora.',
-        });
-        posted.push(reply);
-        emit({ type: 'message.created', message: reply });
-        emit({ type: 'run.updated', run: { ...run, status: 'done' } });
-      }, 3200);
+      script(run, channelId);
       return { message, runs: [run] };
     },
   };

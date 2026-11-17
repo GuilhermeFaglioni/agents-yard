@@ -49,11 +49,28 @@ type TurnCtx = { orgId; runId; agentId; channelId; triggerMemberId: string | nul
 - **R9** `closeRun`: na transação que leva a execução a `failed`/`canceled`, pendências dela → `expired`
   (sem retomada) e publicadas após o commit.
 
+- **R10** Concorrência: toda transação que lê pendências ou cria passo/pendência de uma execução trava a
+  linha da execução (`SELECT … FOR UPDATE` em `agent_runs`) antes de ler; `turn_seq` incrementado com
+  expressão SQL. Eventos de `closeRun` publicados por um gancho pós-commit do chamador (documentado),
+  não por `setTimeout`.
+- **R11** `validPermissionInput` valida só as ferramentas conhecidas; desconhecidas seguem para `evaluate`
+  (que nega com "não disponível nesta versão"). `Grep` inclui `glob` no `target`.
+
 ## Seams
 `evaluate`/`actionHash` puras com tabela de casos; `createToolGateway` com `createTestDb()`, relógio
 injetado, eventos em lista, JobQueue em memória.
 
 ## Critérios de aceite
+
+A tabela A1 segue a política **fail-closed** do contratos §4 (lista permitida). Além dos casos abaixo, o
+teste inclui **todos** os contornos da revisão adversarial do gateway (globs, funções, `if/for/while`,
+`alias`, `\`+quebra de linha, `command -p`, `env -i`, `timeout -k`, `nice -n10`, `time -p`, `builtin`,
+`bash -lc`, `~root`, `..`/`~` isolados, `--flag=path`, `@path`, `>(…)`, `tee/cp/mv` para `.claude/`, Glob
+com `..` no meio e `{…}`, Grep `glob` fora, `ln` sem `-s`, `cp -s`, `rm -rf ~/`, `rm -r -f /`, `git -c`,
+`git config --global`, `git push -o x origin`, `git push origin :main`, `--mirror`, `npm publish`, `npx`,
+`bunx`, `osascript`, `crontab`, `ssh`, `scp`, `open`, `launchctl`, `nc`, `rsync` remoto, `docker`,
+`node -e/-p`, `.env/` com barra) — cada um com o resultado esperado (`ask` ou `deny`, nunca `allow`).
+
 - **A1** Tabela de `evaluate` (workdir `/h/.agents-yard-runner/agents/yardie-abcd1234`, home `/h`):
   Read `notas.md` → allow; Read `/etc/hosts` → ask; Read `~/.ssh/id_rsa` → deny; Write `.claude/settings.json` → deny;
   Write `../fora.txt` → ask; WebFetch → deny; Bash `ls -la` → allow; `cat ~/.ssh/id_rsa` → deny;
@@ -75,6 +92,9 @@ injetado, eventos em lista, JobQueue em memória.
   `run:<id>:<turn_seq>` prioridade 0. Com aprovação **e** pergunta: decidir a aprovação → `waiting_input`
   (sem retomar); responder a pergunta → retoma.
 - **A10** Execução `running`: decidir só grava (sem CAS, sem job).
+- **A10b** Concorrência: `decideApproval` e `answerQuestion` simultâneos das duas últimas pendências de uma
+  execução `waiting_approval` → a execução retoma exatamente uma vez (nunca fica presa); dois `permission`
+  simultâneos no mesmo turno não colidem em `seq` nem passam do limite de 3.
 - **A11** `expirePending` (relógio +24 h) expira e retoma; `closeRun` expira sem retomar.
 
 ## Verificação

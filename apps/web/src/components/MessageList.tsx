@@ -6,7 +6,10 @@ import { avatarConfig } from '../chat/avatar';
 import { groupRows } from '../chat/grouping';
 import type { ChannelState } from '../chat/reducer';
 import { buildRows, type ListRow } from '../chat/rows';
+import { ApprovalCard } from './ApprovalCard';
 import { PersonAvatar } from './PersonAvatar';
+import { QuestionCard } from './QuestionCard';
+import { StepsList } from './StepsList';
 
 const time = (iso: string) =>
   new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -54,12 +57,20 @@ function Avatar({ row }: { row: ListRow }) {
   );
 }
 
+type Actions = {
+  cardErrors: ChannelState['cardErrors'];
+  onDecide: (id: string, decision: 'approve' | 'deny') => void | Promise<void>;
+  onAnswer: (id: string, answer: string) => void | Promise<void>;
+};
+
 function Row({
   group,
   onRetry,
+  actions,
 }: {
   group: ListRow[];
   onRetry: (clientId: string) => void;
+  actions: Actions;
 }) {
   const { t } = useTranslation();
   const first = (group[0] as ListRow).message;
@@ -83,8 +94,16 @@ function Row({
                     )}
                   </div>
                 )}
+                {row.steps.length > 0 && (
+                  <StepsList
+                    steps={row.steps}
+                    active={
+                      row.runStatus === 'running' || row.runStatus === 'queued'
+                    }
+                  />
+                )}
                 {isPlain ? (
-                  m.body || !row.errorText ? (
+                  m.body || streaming ? (
                     <p
                       key={streaming ? 'live' : 'final'}
                       className="ay-text"
@@ -98,6 +117,22 @@ function Row({
                     <Body text={m.body} />
                   </div>
                 )}
+                {row.approvals.map((a) => (
+                  <ApprovalCard
+                    key={a.id}
+                    approval={a}
+                    error={actions.cardErrors[a.id]}
+                    onDecide={actions.onDecide}
+                  />
+                ))}
+                {row.questions.map((q) => (
+                  <QuestionCard
+                    key={q.id}
+                    question={q}
+                    error={actions.cardErrors[q.id]}
+                    onAnswer={actions.onAnswer}
+                  />
+                ))}
                 {row.errorText && (
                   <div className="ay-msg-status failed" role="alert">
                     {row.errorText}
@@ -132,12 +167,16 @@ export function MessageList({
   lang,
   onRetry,
   onNearTop,
+  onDecide,
+  onAnswer,
 }: {
   state: ChannelState;
   agents: ChannelAgent[];
   lang: 'pt-BR' | 'en-US';
   onRetry: (clientId: string) => void;
   onNearTop: () => Promise<boolean>;
+  onDecide: Actions['onDecide'];
+  onAnswer: Actions['onAnswer'];
 }) {
   const { t } = useTranslation();
   const ref = useRef<HTMLDivElement>(null);
@@ -164,7 +203,13 @@ export function MessageList({
     }
     prevFirst.current = first;
     prevHeight.current = el.scrollHeight;
-  }, [state.messages, state.runs]);
+  }, [
+    state.messages,
+    state.runs,
+    state.approvals,
+    state.questions,
+    state.steps,
+  ]);
 
   const onScroll = useCallback(() => {
     const el = ref.current;
@@ -184,7 +229,12 @@ export function MessageList({
       aria-label={t('messagesLive')}
     >
       {groups.map((g) => (
-        <Row key={g.key} group={g.rows} onRetry={onRetry} />
+        <Row
+          key={g.key}
+          group={g.rows}
+          onRetry={onRetry}
+          actions={{ cardErrors: state.cardErrors, onDecide, onAnswer }}
+        />
       ))}
     </div>
   );

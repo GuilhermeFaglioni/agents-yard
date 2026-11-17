@@ -1,0 +1,2 @@
+{"jsonrpc":"2.0","id":"fixture-request","method":"tools/call","params":{"name":"permission","arguments":{"tool_name":"Bash","input":{"command":"python3 -c \"print(1)\"","description":"Run python print command"},"tool_use_id":"toolu_fixture"}}}
+{"jsonrpc":"2.0","id":"fixture-request","result":{"content":[{"type":"text","text":"{\"behavior\": \"allow\", \"updatedInput\": {\"command\": \"python3 -c \\\"print(1)\\\"\", \"description\": \"Run python print command\"}}"}],"isError":false}}

@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import type { Db } from '@agents-yard/db';
 import { newId, schema } from '@agents-yard/db';
 import type { BrainErrorCode } from '@agents-yard/protocol';
@@ -419,6 +420,7 @@ export function createRunHandlers({
       resumeSessionId,
       systemPrompt,
       prompt,
+      toolToken: randomBytes(32).toString('base64url'),
     };
     const turnEvents: BrainEvent[] = [];
     const usageEvents: UsageEvent[] = [];

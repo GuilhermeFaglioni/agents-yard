@@ -26,6 +26,7 @@ describe('RunnerBrain', () => {
       resumeSessionId: null,
       systemPrompt: 'system',
       prompt: 'hello',
+      toolToken: 'fixture-turn-token',
     };
     expect(await events(turn)).toEqual([
       { type: 'done', text: 'ok', sessionId: null },

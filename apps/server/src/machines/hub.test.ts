@@ -25,6 +25,116 @@ afterEach(async () => {
 });
 
 describe('MachineHub', () => {
+  it('A8: relays mcp.call only for the active turn with its token', async () => {
+    const { db, socket, hub } = await connectedHub();
+    cleanup.push(() => db.$client.close());
+    const calls: string[] = [];
+    const relayHub = createMachineHub({
+      db,
+      mcpCall: (call, turn) => {
+        calls.push(`${call.kind}:${call.name ?? ''}:${turn.runId}`);
+        return {
+          type: 'mcp.result',
+          id: call.id,
+          ok: true,
+          result: { tools: [] },
+        };
+      },
+    });
+    const relaySocket = new FakeSocket();
+    relayHub.open(relaySocket);
+    const token = 'secret-token';
+    await relayHub.message(relaySocket, JSON.stringify(hello(token)));
+    const turn = {
+      ...brainTurn(),
+      orgId: 'org',
+      toolToken: 'active-turn-token',
+    };
+    const pending = relayHub
+      .request('machine', turn, new AbortController().signal)
+      [Symbol.asyncIterator]();
+    const pendingNext = pending.next();
+    await waitFor(() =>
+      relaySocket.sent.some((value) => JSON.parse(value).type === 'request'),
+    );
+    const request = JSON.parse(
+      relaySocket.sent.find((value) => JSON.parse(value).type === 'request') ??
+        'null',
+    );
+    await relayHub.message(
+      relaySocket,
+      JSON.stringify({
+        type: 'mcp.call',
+        id: 'bad',
+        turnId: request.id,
+        toolToken: 'wrong',
+        kind: 'list',
+        workdir: '/tmp/agent',
+        home: '/tmp/home',
+      }),
+    );
+    expect(JSON.parse(relaySocket.sent.at(-1) ?? 'null')).toMatchObject({
+      type: 'mcp.result',
+      id: 'bad',
+      ok: false,
+      error: { code: 'forbidden' },
+    });
+    await relayHub.message(
+      relaySocket,
+      JSON.stringify({
+        type: 'mcp.call',
+        id: 'good',
+        turnId: request.id,
+        toolToken: 'active-turn-token',
+        kind: 'list',
+        workdir: '/tmp/agent',
+        home: '/tmp/home',
+      }),
+    );
+    expect(JSON.parse(relaySocket.sent.at(-1) ?? 'null')).toMatchObject({
+      type: 'mcp.result',
+      id: 'good',
+      ok: true,
+      result: { tools: [] },
+    });
+    expect(calls).toEqual(['list::run']);
+    await relayHub.message(
+      relaySocket,
+      JSON.stringify({
+        type: 'event',
+        id: request.id,
+        event: {
+          type: 'tool_call',
+          toolUseId: 'toolu-1',
+          name: 'Write',
+          input: { file_path: 'notes.txt' },
+          origin: 'cli',
+        },
+      }),
+    );
+    expect(await pendingNext).toMatchObject({
+      value: { type: 'tool_call', toolUseId: 'toolu-1' },
+      done: false,
+    });
+    await relayHub.message(
+      relaySocket,
+      JSON.stringify({
+        type: 'result',
+        id: request.id,
+        ok: true,
+        text: 'ok',
+        sessionId: 'session',
+      }),
+    );
+    expect(await pending.next()).toMatchObject({
+      value: { type: 'done', text: 'ok' },
+      done: false,
+    });
+    await pending.next();
+    await relayHub.close(relaySocket);
+    await hub.close(socket);
+  });
+
   it('não despacha request enquanto o hello aguarda a atualização online e welcome', async () => {
     const db = await createTestDb();
     cleanup.push(() => db.$client.close());
@@ -121,19 +231,19 @@ describe('MachineHub', () => {
     expect(rejected.closed[0]?.code).toBe(1008);
     const old = new FakeSocket();
     hub.open(old);
-    await hub.message(old, JSON.stringify(hello(token, 1)));
+    await hub.message(old, JSON.stringify(hello(token, 2)));
     expect(old.closed[0]?.code).toBe(1008);
     const socket1 = new FakeSocket();
     hub.open(socket1);
     await hub.message(socket1, JSON.stringify(hello(token)));
     expect(JSON.parse(socket1.sent[0] ?? 'null')).toEqual({
       type: 'welcome',
-      protocolVersion: 2,
+      protocolVersion: 3,
       machineId: 'machine',
     });
     expect((await db.select().from(schema.machines))[0]).toMatchObject({
       online: true,
-      protocolVersion: 2,
+      protocolVersion: 3,
     });
     now += 1;
     await hub.message(socket1, JSON.stringify({ type: 'ping', ts: 25 }));
@@ -717,7 +827,7 @@ describe('MachineHub', () => {
   });
 });
 
-function hello(token: string, protocolVersion: number = 2) {
+function hello(token: string, protocolVersion: number = 3) {
   return {
     type: 'hello',
     token,
@@ -756,6 +866,7 @@ function brainTurn() {
     resumeSessionId: null,
     systemPrompt: 'stable',
     prompt: 'hello',
+    toolToken: 'fixture-turn-token',
   };
 }
 

@@ -79,18 +79,18 @@ describe('A3b lista de linhas', () => {
     expect(r[1]?.avatarState).toBe('typing');
   });
 
-  it('message.created com o mesmo runId substitui a linha na mesma posição, sem duplicar', () => {
+  it('message.created com runId antes do fim é linha própria; no done vira a linha run:id (passo 2 R1)', () => {
     const running = apply(
       base,
       { type: 'run.updated', run: run('running') },
       delta('Olá'),
     );
-    const before = rows(running);
     const s = apply(running, { type: 'message.created', message: final });
-    const after = rows(s);
-    expect(after).toHaveLength(2);
+    expect(rows(s).map((x) => x.key)).toEqual(['m1', 'm2', 'run:r1']);
+    const done = apply(s, { type: 'run.updated', run: run('done') });
+    const after = rows(done);
+    expect(after.map((x) => x.key)).toEqual(['m1', 'run:r1']);
     expect(after[1]?.message.id).toBe('m2');
-    expect(after[1]?.key).toBe(before[1]?.key);
     expect(after.filter((x) => x.message.author.kind === 'agent')).toHaveLength(
       1,
     );

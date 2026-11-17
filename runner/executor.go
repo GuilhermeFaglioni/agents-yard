@@ -25,6 +25,7 @@ type brainTurnWire struct {
 	ResumeSessionID *string        `json:"resumeSessionId"`
 	SystemPrompt    string         `json:"systemPrompt"`
 	Prompt          string         `json:"prompt"`
+	ToolToken       string         `json:"toolToken"`
 }
 
 type brainAgentWire struct {
@@ -50,6 +51,12 @@ type brainEvent struct {
 	Code             brainErrorCode `json:"code,omitempty"`
 	Message          string         `json:"message,omitempty"`
 	Retryable        bool           `json:"retryable,omitempty"`
+	ToolUseID        string         `json:"toolUseId,omitempty"`
+	Name             string         `json:"name,omitempty"`
+	Input            any            `json:"input,omitempty"`
+	Origin           string         `json:"origin,omitempty"`
+	OK               bool           `json:"ok,omitempty"`
+	Output           string         `json:"output,omitempty"`
 }
 
 type synchronizedBuffer struct {
@@ -114,6 +121,21 @@ func (event brainEvent) MarshalJSON() ([]byte, error) {
 			Message   string `json:"message"`
 			Retryable bool   `json:"retryable"`
 		}{event.Type, string(event.Code), event.Message, event.Retryable})
+	case "tool_call":
+		return json.Marshal(struct {
+			Type      string `json:"type"`
+			ToolUseID string `json:"toolUseId"`
+			Name      string `json:"name"`
+			Input     any    `json:"input"`
+			Origin    string `json:"origin"`
+		}{event.Type, event.ToolUseID, event.Name, event.Input, event.Origin})
+	case "tool_result":
+		return json.Marshal(struct {
+			Type      string `json:"type"`
+			ToolUseID string `json:"toolUseId"`
+			OK        bool   `json:"ok"`
+			Output    string `json:"output"`
+		}{event.Type, event.ToolUseID, event.OK, event.Output})
 	default:
 		return nil, fmt.Errorf("unsupported brain event %q", event.Type)
 	}
@@ -138,6 +160,15 @@ func runTurn(ctx context.Context, turn brainTurnWire, emit func(brainEvent) erro
 	return runTurnWithTimeout(ctx, turn, emit, turnIdleTimeout())
 }
 
+func runTurnWithMCP(ctx context.Context, turn brainTurnWire, emit func(brainEvent) error, exchange func(context.Context, string, string, any, string) (json.RawMessage, error)) turnResult {
+	if exchange == nil {
+		exchange = func(context.Context, string, string, any, string) (json.RawMessage, error) {
+			return nil, fmt.Errorf("MCP server is unavailable")
+		}
+	}
+	return runTurnWithTimeoutAndMCP(ctx, turn, emit, turnIdleTimeout(), exchange)
+}
+
 func turnIdleTimeout() time.Duration {
 	const defaultTimeout = 10 * time.Minute
 	configured := os.Getenv("TURN_IDLE_TIMEOUT")
@@ -152,6 +183,19 @@ func turnIdleTimeout() time.Duration {
 }
 
 func runTurnWithTimeout(ctx context.Context, turn brainTurnWire, emit func(brainEvent) error, idleTimeout time.Duration) turnResult {
+	return runTurnWithMCPTimeout(ctx, turn, emit, idleTimeout, nil)
+}
+
+func runTurnWithMCPTimeout(ctx context.Context, turn brainTurnWire, emit func(brainEvent) error, idleTimeout time.Duration, exchange func(context.Context, string, string, any, string) (json.RawMessage, error)) turnResult {
+	if exchange == nil {
+		exchange = func(context.Context, string, string, any, string) (json.RawMessage, error) {
+			return nil, fmt.Errorf("MCP server is unavailable")
+		}
+	}
+	return runTurnWithTimeoutAndMCP(ctx, turn, emit, idleTimeout, exchange)
+}
+
+func runTurnWithTimeoutAndMCP(ctx context.Context, turn brainTurnWire, emit func(brainEvent) error, idleTimeout time.Duration, exchange func(context.Context, string, string, any, string) (json.RawMessage, error)) turnResult {
 	if ctx.Err() != nil {
 		return failTurn("canceled", "turn canceled", false)
 	}
@@ -189,7 +233,21 @@ func runTurnWithTimeout(ctx context.Context, turn brainTurnWire, emit func(brain
 	if err := systemFile.Close(); err != nil {
 		return failTurn("unknown", "could not close system prompt file", false)
 	}
-	args := []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--tools", "", "--permission-prompts", "none", "--strict-mcp-config", "--append-system-prompt-file", systemPath}
+	var bridge *localMCP
+	if exchange != nil {
+		bridge, err = startLocalMCP(func(kind, name string, input any) (json.RawMessage, error) {
+			return exchange(ctx, kind, name, input, workDir)
+		})
+		if err != nil {
+			return failTurn("unknown", "could not start MCP bridge", false)
+		}
+		defer bridge.close()
+	}
+	args := []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--setting-sources", "", "--disable-slash-commands", "--no-chrome", "--tools", "Read,Edit,Write,Glob,Grep,Bash", "--permission-mode", "acceptEdits", "--permission-prompts", "host"}
+	if bridge != nil {
+		args = append(args, "--mcp-config", bridge.configPath, "--strict-mcp-config", "--allowedTools", "mcp__yard", "--permission-prompt-tool", "mcp__yard__permission")
+	}
+	args = append(args, "--append-system-prompt-file", systemPath)
 	if turn.Agent.Model != nil && *turn.Agent.Model != "" {
 		args = append(args, "--model", *turn.Agent.Model)
 	}
@@ -198,6 +256,7 @@ func runTurnWithTimeout(ctx context.Context, turn brainTurnWire, emit func(brain
 	}
 	cmd := exec.Command(bin, args...)
 	cmd.Dir = workDir
+	cmd.Env = os.Environ()
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -297,6 +356,7 @@ func runTurnWithTimeout(ctx context.Context, turn brainTurnWire, emit func(brain
 		return nil
 	}
 	var hadResult bool
+	skippedToolUse := map[string]struct{}{}
 	for {
 		select {
 		case <-ctx.Done():
@@ -396,6 +456,59 @@ func runTurnWithTimeout(ctx context.Context, turn brainTurnWire, emit func(brain
 				}
 				if err := emit(brainEvent{Type: "usage", Source: "plan", Model: model, InputTokens: usage.Input, OutputTokens: usage.Output, CacheReadTokens: usage.Read, CacheWriteTokens: usage.Write, CostUSD: 0, Partial: false}); err != nil {
 					return failTurn("canceled", "event delivery canceled", false)
+				}
+			case "assistant":
+				var message struct {
+					Content []struct {
+						Type  string `json:"type"`
+						ID    string `json:"id"`
+						Name  string `json:"name"`
+						Input any    `json:"input"`
+					} `json:"content"`
+				}
+				if json.Unmarshal(row["message"], &message) == nil {
+					for _, block := range message.Content {
+						if block.Type != "tool_use" {
+							continue
+						}
+						if block.Name == "mcp__yard__permission" {
+							skippedToolUse[block.ID] = struct{}{}
+							continue
+						}
+						origin := "cli"
+						if strings.HasPrefix(block.Name, "mcp__yard__") {
+							origin = "native"
+						}
+						if err := emit(brainEvent{Type: "tool_call", ToolUseID: block.ID, Name: block.Name, Input: block.Input, Origin: origin}); err != nil {
+							return failTurn("canceled", "event delivery canceled", false)
+						}
+					}
+				}
+			case "user":
+				var message struct {
+					Content json.RawMessage `json:"content"`
+				}
+				if json.Unmarshal(row["message"], &message) == nil {
+					var blocks []struct {
+						Type    string `json:"type"`
+						ID      string `json:"tool_use_id"`
+						Content any    `json:"content"`
+						IsError bool   `json:"is_error"`
+					}
+					if json.Unmarshal(message.Content, &blocks) == nil {
+						for _, block := range blocks {
+							if block.Type != "tool_result" {
+								continue
+							}
+							if _, skip := skippedToolUse[block.ID]; skip {
+								continue
+							}
+							out := truncateToolOutput(toolOutput(block.Content))
+							if err := emit(brainEvent{Type: "tool_result", ToolUseID: block.ID, OK: !block.IsError, Output: out}); err != nil {
+								return failTurn("canceled", "event delivery canceled", false)
+							}
+						}
+					}
 				}
 			}
 		}
@@ -522,6 +635,29 @@ func stringField(raw json.RawMessage) string {
 	return value
 }
 
+func toolOutput(content any) string {
+	switch value := content.(type) {
+	case string:
+		return value
+	case []any:
+		var parts []string
+		for _, item := range value {
+			if block, ok := item.(map[string]any); ok && block["type"] == "text" {
+				if text, ok := block["text"].(string); ok {
+					parts = append(parts, text)
+				}
+			}
+		}
+		return strings.Join(parts, "\n")
+	default:
+		if value == nil {
+			return ""
+		}
+		data, _ := json.Marshal(value)
+		return string(data)
+	}
+}
+
 func classifyCLIError(message, stderr string) turnResult {
 	text := strings.ToLower(message + " " + stderr)
 	switch {
@@ -582,4 +718,17 @@ func truncateResult(text string) string {
 		cutIndex--
 	}
 	return text[:cutIndex] + marker
+}
+
+// truncateToolOutput corta em 16 KiB sem partir um caractere UTF-8 (o hub recusa evento maior).
+func truncateToolOutput(out string) string {
+	const max = 16 * 1024
+	if len(out) <= max {
+		return out
+	}
+	cut := max
+	for cut > 0 && !utf8.RuneStart(out[cut]) {
+		cut--
+	}
+	return out[:cut]
 }
