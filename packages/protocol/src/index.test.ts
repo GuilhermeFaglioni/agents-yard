@@ -10,8 +10,19 @@ it('A8: protocol v3 exports BrainTurnWire and BrainEvent', () => {
     message: 'failure',
     retryable: false,
   };
-  const toolCall: BrainEvent = { type: 'tool_call', toolUseId: 'toolu-1', name: 'Write', input: {}, origin: 'cli' };
-  const toolResult: BrainEvent = { type: 'tool_result', toolUseId: 'toolu-1', ok: true, output: 'created' };
+  const toolCall: BrainEvent = {
+    type: 'tool_call',
+    toolUseId: 'toolu-1',
+    name: 'Write',
+    input: {},
+    origin: 'cli',
+  };
+  const toolResult: BrainEvent = {
+    type: 'tool_result',
+    toolUseId: 'toolu-1',
+    ok: true,
+    output: 'created',
+  };
   const turn: BrainTurnWire = {
     runId: 'run-1',
     agent: { id: 'agent-1', handle: 'helper', name: 'Helper', model: null },
