@@ -1,6 +1,6 @@
 # Fatia 03 — Motor: postar mensagem, despachar e executar
 
-**Dono:** back-end (GPT-6 Luna). **Depende de:** 01 (esquema), 02 (tipos do protocolo, §5). **Branch:** `passo-1/03-motor`.
+**Dono:** back-end (GPT-6 Luna). **Depende de:** 01 (esquema), 02 (tipos do protocolo, §5). **Branch:** `passo-1-03-motor`.
 
 ## Objetivo
 Em `packages/engine`, o caminho completo "mensagem → execução → resposta", independente de HTTP e de

@@ -33,7 +33,7 @@ Como cada passo (`docs/passos/passo-N.md`) vira código.
    a spec de cada uma (SDD). O revisor (Hydrogen) revisa as specs antes de qualquer código: lacunas,
    contradições com os docs, critérios não testáveis. Fatias independentes rodam em paralelo.
 2. **Implementar (TDD).** Cada fatia vai a um subagente num **worktree próprio**, numa branch
-   `passo-N/<fatia>` criada a partir da branch do passo (`passo-N`), com a spec já commitada. O
+   `passo-N-<fatia>` criada a partir da branch do passo (`passo-N`), com a spec já commitada. O
    subagente escreve os testes dos critérios, confirma que falham, implementa até passarem e refatora,
    commitando nessa ordem.
 3. **Revisar.** Um subagente revisor (Hydrogen) lê o diff contra a spec, os docs (`produto.md`,

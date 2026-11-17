@@ -1,6 +1,6 @@
 # Fatia 01 — Dados
 
-**Dono:** back-end (GPT-6 Luna). **Depende de:** nada. **Branch:** `passo-1/01-dados`.
+**Dono:** back-end (GPT-6 Luna). **Depende de:** nada. **Branch:** `passo-1-01-dados`.
 
 ## Objetivo
 Criar o esquema do passo 1 (contratos §2) em `packages/db`, com migração, um acesso ao banco que aceite

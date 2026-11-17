@@ -1,6 +1,6 @@
 # Fatia 06 — UI: tokens, estilos e avatar do agente
 
-**Dono:** frontend (Claude Sonnet 5.5). **Depende de:** nada. **Branch:** `passo-1/06-ui-avatar`.
+**Dono:** frontend (Claude Sonnet 5.5). **Depende de:** nada. **Branch:** `passo-1-06-ui-avatar`.
 
 ## Objetivo
 Preparar `packages/ui` como pacote React com os tokens do design system e entregar o componente do

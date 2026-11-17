@@ -1,7 +1,7 @@
 # Fatia 05 — Web: chat mínimo
 
 **Dono:** frontend (Claude Sonnet 5.5). **Depende de:** contratos §7–§8 (começa contra fakes, antes da
-fatia 04), 06 (avatar e tokens em `packages/ui`). **Branch:** `passo-1/05-web-chat`.
+fatia 04), 06 (avatar e tokens em `packages/ui`). **Branch:** `passo-1-05-web-chat`.
 
 ## Objetivo
 Um chat mínimo em `apps/web`, já com o design system aprovado: login, um canal, lista de mensagens ao

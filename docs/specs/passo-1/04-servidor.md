@@ -1,6 +1,6 @@
 # Fatia 04 — Servidor: hub do runner, API, tempo real, worker e seed
 
-**Dono:** back-end (GPT-6 Luna). **Depende de:** 01, 02, 03. **Branch:** `passo-1/04-servidor`.
+**Dono:** back-end (GPT-6 Luna). **Depende de:** 01, 02, 03. **Branch:** `passo-1-04-servidor`.
 
 ## Objetivo
 Ligar tudo em `apps/server`: o hub que fala com o runner, um `Brain` que usa o hub, as rotas HTTP e o

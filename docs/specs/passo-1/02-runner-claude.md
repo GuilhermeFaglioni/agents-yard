@@ -1,6 +1,6 @@
 # Fatia 02 — Protocolo v2 e runner com Claude Code
 
-**Dono:** back-end (GPT-6 Luna). **Depende de:** nada. **Branch:** `passo-1/02-runner-claude`.
+**Dono:** back-end (GPT-6 Luna). **Depende de:** nada. **Branch:** `passo-1-02-runner-claude`.
 
 ## Objetivo
 Levar o protocolo à versão 2 (contratos §5 e §6) e fazer o runner Go executar turnos `brain.turn` com o
