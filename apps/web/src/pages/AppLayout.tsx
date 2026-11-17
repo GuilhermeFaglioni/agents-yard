@@ -6,9 +6,10 @@ import {
   useRouter,
   useRouterState,
 } from '@tanstack/react-router';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 import { PersonAvatar } from '../components/PersonAvatar';
+import { drawerInert, MOBILE_QUERY } from '../lib/drawer';
 import { applyTheme, readTheme } from '../lib/theme';
 
 export function AppLayout() {
@@ -18,6 +19,15 @@ export function AppLayout() {
   const org = me.orgs[0];
   const [open, setOpen] = useState(false);
   const [theme, setTheme] = useState(readTheme);
+  const isMobile = useSyncExternalStore(
+    (cb) => {
+      const mq = window.matchMedia(MOBILE_QUERY);
+      mq.addEventListener('change', cb);
+      return () => mq.removeEventListener('change', cb);
+    },
+    () => window.matchMedia(MOBILE_QUERY).matches,
+    () => false,
+  );
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const channels = useQuery({
     queryKey: ['channels', org?.id],
@@ -31,7 +41,12 @@ export function AppLayout() {
 
   return (
     <div className="ay-shell" data-open={open}>
-      <nav className="ay-side" id="ay-drawer" aria-label={t('channelsNav')}>
+      <nav
+        className="ay-side"
+        id="ay-drawer"
+        aria-label={t('channelsNav')}
+        inert={drawerInert(isMobile, open)}
+      >
         <div className="ay-ws">
           <div className="ay-logo" aria-hidden="true">
             Y
@@ -72,18 +87,19 @@ export function AppLayout() {
         onClick={() => setOpen(false)}
       />
       <main className="ay-main">
+        <div className="ay-topbar">
+          <button
+            type="button"
+            className="ay-btn ghost ay-menu-btn"
+            aria-expanded={open}
+            aria-controls="ay-drawer"
+            aria-label={t('openMenu')}
+            onClick={() => setOpen(true)}
+          >
+            ☰
+          </button>
+        </div>
         <Outlet />
-        <button
-          type="button"
-          className="ay-btn ghost sm ay-menu-btn"
-          style={{ position: 'fixed', top: 10, right: 10, zIndex: 10 }}
-          aria-expanded={open}
-          aria-controls="ay-drawer"
-          aria-label={t('openMenu')}
-          onClick={() => setOpen(true)}
-        >
-          ☰
-        </button>
       </main>
     </div>
   );

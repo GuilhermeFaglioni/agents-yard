@@ -1,4 +1,4 @@
-import { AgentAvatar, parseAvatarConfig } from '@agents-yard/ui';
+import { AgentAvatar } from '@agents-yard/ui';
 import {
   Fragment,
   type ReactNode,
@@ -8,6 +8,7 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChannelAgent } from '../chat/api';
+import { avatarConfig } from '../chat/avatar';
 import { groupMessages } from '../chat/grouping';
 import type { ChannelState, ChatMessage, RunView } from '../chat/reducer';
 import { indicators } from '../chat/reducer';
@@ -16,15 +17,6 @@ import { PersonAvatar } from './PersonAvatar';
 
 const time = (iso: string) =>
   new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-
-function avatarConfig(raw: unknown) {
-  if (raw == null) return null;
-  try {
-    return parseAvatarConfig(raw);
-  } catch {
-    return null;
-  }
-}
 
 function Body({ text }: { text: string }) {
   const parts = text.split(/(@[a-z0-9_]+)/i);
@@ -49,7 +41,7 @@ function Avatar({ m }: { m: ChatMessage }) {
     return (
       <AgentAvatar
         config={avatarConfig(m.author.avatar)}
-        seed={m.author.handle}
+        seed={m.author.id}
         state="idle"
         size={48}
         label={m.author.name}
@@ -59,7 +51,7 @@ function Avatar({ m }: { m: ChatMessage }) {
   return a.kind === 'member' ? (
     <PersonAvatar id={a.id} name={a.name} />
   ) : (
-    <PersonAvatar id="system" name="·" />
+    <span className="ay-gutter" />
   );
 }
 
@@ -74,8 +66,8 @@ function Row({
 }) {
   const { t } = useTranslation();
   const first = group[0] as ChatMessage;
-  const isAgent = first.author.kind === 'agent';
-  const name = first.author.kind === 'system' ? 'Sistema' : first.author.name;
+  const isPlain = first.author.kind !== 'member';
+  const name = first.author.kind === 'system' ? t('system') : first.author.name;
   return (
     <>
       {group.map((m, i) => (
@@ -89,7 +81,7 @@ function Row({
                   <time dateTime={m.createdAt}>{time(m.createdAt)}</time>
                 </div>
               )}
-              {isAgent ? (
+              {isPlain ? (
                 <p className="ay-text">
                   <Body text={m.body} />
                 </p>
@@ -149,7 +141,7 @@ function RunRow({
     <div className={`ay-run ${run.status}`}>
       <AgentAvatar
         config={avatarConfig(agent?.avatar)}
-        seed={agent?.handle ?? run.agentId}
+        seed={run.agentId}
         state={state}
         size={32}
         label={name}
@@ -159,7 +151,9 @@ function RunRow({
           <b>{name}</b> · {label}
         </div>
         {run.delta && run.status === 'running' && (
-          <p className="ay-delta">{run.delta}</p>
+          <p className="ay-delta" aria-live="off">
+            {run.delta}
+          </p>
         )}
       </div>
     </div>

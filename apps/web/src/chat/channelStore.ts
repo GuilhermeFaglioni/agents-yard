@@ -1,11 +1,11 @@
 import type { ChatApi } from './api';
+import type { Realtime } from './realtime';
 import {
   type ChannelAction,
   type ChannelState,
   channelReducer,
   emptyChannelState,
 } from './reducer';
-import type { Realtime } from './realtime';
 import { DONE_VISIBLE_MS } from './runState';
 import type { MessageAuthor } from './types';
 

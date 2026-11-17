@@ -6,6 +6,7 @@ import {
   type RouterHistory,
   redirect,
 } from '@tanstack/react-router';
+import { useTranslation } from 'react-i18next';
 import type { ChatApi } from './chat/api';
 import type { Realtime } from './chat/realtime';
 import { AppLayout } from './pages/AppLayout';
@@ -41,10 +42,21 @@ const appRoute = createRoute({
     return { session, me };
   },
   component: AppLayout,
+  errorComponent: LoadError,
 });
 
-function NoChannels() {
-  return null;
+export function NoChannels() {
+  const { t } = useTranslation();
+  return <p className="ay-empty">{t('noChannels')}</p>;
+}
+
+export function LoadError() {
+  const { t } = useTranslation();
+  return (
+    <p className="ay-error" role="alert">
+      {t('loadError')}
+    </p>
+  );
 }
 
 const indexRoute = createRoute({

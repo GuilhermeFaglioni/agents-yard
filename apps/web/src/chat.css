@@ -58,6 +58,10 @@ button {
 .ay-btn:hover {
   background: var(--ay-surface-3);
 }
+.ay-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
 .ay-btn.primary {
   background: var(--ay-accent);
   color: var(--ay-accent-fg);
@@ -80,8 +84,9 @@ button {
   color: var(--ay-fg);
   font: inherit;
 }
-.ay-field:focus {
-  outline: none;
+.ay-field:focus-visible {
+  outline: 2px solid var(--ay-accent);
+  outline-offset: 2px;
   border-color: var(--ay-accent);
 }
 .ay-glass {
@@ -226,8 +231,12 @@ button {
   color: var(--ay-fg-muted);
   font-size: var(--ay-text-sm);
 }
-.ay-menu-btn {
+.ay-topbar {
   display: none;
+}
+.ay-empty {
+  padding: 24px;
+  color: var(--ay-fg-muted);
 }
 .ay-scrim {
   display: none;
@@ -349,13 +358,6 @@ button {
   white-space: pre-wrap;
   color: var(--ay-fg);
 }
-.ay-older {
-  text-align: center;
-  color: var(--ay-fg-subtle);
-  font-size: 12px;
-  padding: 6px;
-}
-
 /* compositor */
 .ay-comp-wrap {
   position: relative;
@@ -446,8 +448,15 @@ button {
     z-index: 20;
     border: 0;
   }
+  .ay-topbar {
+    display: flex;
+    padding: 6px 10px 0;
+  }
   .ay-menu-btn {
+    min-width: 40px;
+    min-height: 40px;
     display: inline-grid;
+    place-items: center;
   }
   .ay-chead,
   .ay-comp,
@@ -486,11 +495,13 @@ button {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation: none !important;
-    transition: none !important;
-    scroll-behavior: auto !important;
+  * {
+    animation-duration: 0.001ms;
+    animation-iteration-count: 1;
+    transition-duration: 0.001ms;
+    scroll-behavior: auto;
+  }
+  .ay-side {
+    transition: none;
   }
 }

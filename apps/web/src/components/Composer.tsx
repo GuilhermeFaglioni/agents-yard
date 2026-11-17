@@ -1,7 +1,8 @@
 import { AgentAvatar } from '@agents-yard/ui';
-import { useId, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChannelAgent } from '../chat/api';
+import { avatarConfig } from '../chat/avatar';
 import { applyMention, pressEnter, suggestMentions } from '../chat/mention';
 
 /** Rascunhos por canal, preservados ao trocar de canal (vive enquanto a aba vive). */
@@ -23,6 +24,20 @@ export function Composer({
   const [caret, setCaret] = useState(text.length);
   const [active, setActive] = useState(0);
   const [dismissed, setDismissed] = useState(false);
+
+  const pendingCaret = useRef<number | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reposiciona o cursor após inserir a menção
+  useLayoutEffect(() => {
+    const pos = pendingCaret.current;
+    if (pos === null) return;
+    pendingCaret.current = null;
+    area.current?.setSelectionRange(pos, pos);
+  }, [text]);
+
+  const insertMention = (value: string, pos: number) => {
+    pendingCaret.current = pos;
+    setBoth(value, pos);
+  };
 
   const setBoth = (value: string, pos: number) => {
     setText(value);
@@ -61,13 +76,13 @@ export function Composer({
               onMouseDown={(e) => {
                 e.preventDefault();
                 const r = applyMention(text, caret, a.handle);
-                setBoth(r.text, r.caret);
+                insertMention(r.text, r.caret);
                 area.current?.focus();
               }}
             >
               <AgentAvatar
-                config={null}
-                seed={a.handle}
+                config={avatarConfig(a.avatar)}
+                seed={a.id}
                 state="idle"
                 size={24}
                 label={a.name}
@@ -125,7 +140,7 @@ export function Composer({
                   shift: false,
                   active,
                 });
-                if (r.kind === 'insert') setBoth(r.text, r.caret);
+                if (r.kind === 'insert') insertMention(r.text, r.caret);
                 return;
               }
             }
@@ -139,7 +154,7 @@ export function Composer({
             });
             if (r.kind === 'newline') return;
             e.preventDefault();
-            if (r.kind === 'insert') setBoth(r.text, r.caret);
+            if (r.kind === 'insert') insertMention(r.text, r.caret);
             else submit();
           }}
         />

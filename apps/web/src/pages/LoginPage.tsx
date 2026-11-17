@@ -1,6 +1,7 @@
 import { useRouter } from '@tanstack/react-router';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { attemptSignIn } from '../lib/login';
 
 export function LoginPage() {
   const { t } = useTranslation();
@@ -13,13 +14,17 @@ export function LoginPage() {
     const values = new FormData(event.currentTarget);
     setBusy(true);
     setError(false);
-    const ok = await router.options.context.signIn(
-      String(values.get('email')),
-      String(values.get('password')),
-    );
-    setBusy(false);
-    if (!ok) return setError(true);
-    await router.navigate({ to: '/' });
+    try {
+      const result = await attemptSignIn(
+        router.options.context.signIn,
+        String(values.get('email')),
+        String(values.get('password')),
+      );
+      if (result !== 'ok') return setError(true);
+      await router.navigate({ to: '/' });
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (

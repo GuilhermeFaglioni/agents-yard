@@ -25,7 +25,9 @@ describe('telas', () => {
       throw new Error('network');
     };
     expect(await attemptSignIn(boom, 'a@b.c', 'x')).toBe('error');
-    expect(await attemptSignIn(async () => false, 'a@b.c', 'x')).toBe('invalid');
+    expect(await attemptSignIn(async () => false, 'a@b.c', 'x')).toBe(
+      'invalid',
+    );
     expect(await attemptSignIn(async () => true, 'a@b.c', 'x')).toBe('ok');
   });
 
@@ -83,6 +85,8 @@ describe('lista de mensagens', () => {
       },
     };
     const html = render(<MessageList state={state} {...props} />);
-    expect(html).toMatch(/<p[^>]*class="ay-delta"[^>]*aria-live="off"|<p[^>]*aria-live="off"[^>]*class="ay-delta"/);
+    expect(html).toMatch(
+      /<p[^>]*class="ay-delta"[^>]*aria-live="off"|<p[^>]*aria-live="off"[^>]*class="ay-delta"/,
+    );
   });
 });

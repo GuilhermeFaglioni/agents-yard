@@ -148,25 +148,50 @@ describe('redutor: canal e monotonia (achados da revisão)', () => {
   });
 
   it('R-status: terminal nunca volta, nem por posted nem por loaded atrasados', () => {
-    let s = channelReducer(emptyChannelState, ev({ type: 'run.updated', run: run('done') }));
-    s = channelReducer(s, { type: 'posted', message: msg(), runs: [run('queued')] });
+    let s = channelReducer(
+      emptyChannelState,
+      ev({ type: 'run.updated', run: run('done') }),
+    );
+    s = channelReducer(s, {
+      type: 'posted',
+      message: msg(),
+      runs: [run('queued')],
+    });
     expect(s.runs.r1?.status).toBe('done');
-    s = channelReducer(s, { type: 'loaded', messages: [], runs: [run('running')] });
+    s = channelReducer(s, {
+      type: 'loaded',
+      messages: [],
+      runs: [run('running')],
+    });
     expect(s.runs.r1?.status).toBe('done');
     s = channelReducer(s, ev({ type: 'run.updated', run: run('failed') }));
     expect(s.runs.r1?.status).toBe('done');
   });
 
   it('R-status: posted/loaded atrasados não regridem running para queued', () => {
-    let s = channelReducer(emptyChannelState, ev({ type: 'run.updated', run: run('running') }));
-    s = channelReducer(s, { type: 'posted', message: msg(), runs: [run('queued')] });
+    let s = channelReducer(
+      emptyChannelState,
+      ev({ type: 'run.updated', run: run('running') }),
+    );
+    s = channelReducer(s, {
+      type: 'posted',
+      message: msg(),
+      runs: [run('queued')],
+    });
     expect(s.runs.r1?.status).toBe('running');
-    s = channelReducer(s, { type: 'loaded', messages: [], runs: [run('queued')] });
+    s = channelReducer(s, {
+      type: 'loaded',
+      messages: [],
+      runs: [run('queued')],
+    });
     expect(s.runs.r1?.status).toBe('running');
   });
 
   it('R-status: running → queued por run.updated (retentativa) é aceito e limpa o delta', () => {
-    let s = channelReducer(emptyChannelState, ev({ type: 'run.updated', run: run('running') }));
+    let s = channelReducer(
+      emptyChannelState,
+      ev({ type: 'run.updated', run: run('running') }),
+    );
     s = channelReducer(s, ev(delta('abc')));
     s = channelReducer(s, ev({ type: 'run.updated', run: run('queued') }));
     expect(s.runs.r1?.status).toBe('queued');
@@ -180,24 +205,56 @@ describe('redutor: canal e monotonia (achados da revisão)', () => {
     s = channelReducer(s, ev({ type: 'run.updated', run: run('running') }));
     expect(s.runs.r1?.delta).toBe('Olá');
     const t = channelReducer(emptyChannelState, ev(delta('x')));
-    const u = channelReducer(t, { type: 'posted', message: msg(), runs: [run('running')] });
+    const u = channelReducer(t, {
+      type: 'posted',
+      message: msg(),
+      runs: [run('running')],
+    });
     expect(u.runs.r1?.delta).toBe('x');
   });
 
   it('R-loaded: reconexão mescla por id/clientId e mantém páginas antigas e eventos chegados durante o GET', () => {
     let s = channelReducer(emptyChannelState, {
       type: 'loaded',
-      messages: [msg({ id: 'msg-5', clientId: null, createdAt: '2026-01-01T10:05:00.000Z' })],
+      messages: [
+        msg({
+          id: 'msg-5',
+          clientId: null,
+          createdAt: '2026-01-01T10:05:00.000Z',
+        }),
+      ],
       runs: [],
     });
     s = channelReducer(s, {
       type: 'older',
-      messages: [msg({ id: 'msg-1', clientId: null, createdAt: '2026-01-01T09:00:00.000Z' })],
+      messages: [
+        msg({
+          id: 'msg-1',
+          clientId: null,
+          createdAt: '2026-01-01T09:00:00.000Z',
+        }),
+      ],
     });
-    s = channelReducer(s, ev({ type: 'message.created', message: msg({ id: 'msg-7', clientId: null, createdAt: '2026-01-01T10:07:00.000Z' }) }));
+    s = channelReducer(
+      s,
+      ev({
+        type: 'message.created',
+        message: msg({
+          id: 'msg-7',
+          clientId: null,
+          createdAt: '2026-01-01T10:07:00.000Z',
+        }),
+      }),
+    );
     s = channelReducer(s, {
       type: 'loaded',
-      messages: [msg({ id: 'msg-5', clientId: null, createdAt: '2026-01-01T10:05:00.000Z' })],
+      messages: [
+        msg({
+          id: 'msg-5',
+          clientId: null,
+          createdAt: '2026-01-01T10:05:00.000Z',
+        }),
+      ],
       runs: [],
     });
     expect(s.messages.map((m) => m.id)).toEqual(['msg-1', 'msg-5', 'msg-7']);

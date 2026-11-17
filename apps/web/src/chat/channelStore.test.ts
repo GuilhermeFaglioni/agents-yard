@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'bun:test';
 import type { ChatApi, MessagesPage, PostResult } from './api';
 import { createChannelStore } from './channelStore';
-import { indicators } from './reducer';
 import type { Realtime, RealtimeHandlers } from './realtime';
+import { indicators } from './reducer';
 import type { MessageDTO, RunDTO } from './types';
 
 const me = { kind: 'member', id: 'm1', name: 'Ana' } as const;
@@ -56,11 +56,12 @@ function setup(channelId = 'c1') {
       return d.promise;
     },
   } as unknown as ChatApi;
-  const timers: { fn: () => void; ms: number; id: number; live: boolean }[] = [];
+  const timers: { fn: () => void; ms: number; id: number; live: boolean }[] =
+    [];
   const clock = {
     setTimeout: (fn: () => void, ms: number) => {
       timers.push({ fn, ms, id: timers.length, live: true });
-      return timers.length - 1 as unknown as ReturnType<typeof setTimeout>;
+      return (timers.length - 1) as unknown as ReturnType<typeof setTimeout>;
     },
     clearTimeout: (id: ReturnType<typeof setTimeout>) => {
       const t = timers[id as unknown as number];
@@ -143,6 +144,9 @@ describe('store do canal', () => {
     t.handlers[0]?.onOpen?.(true);
     t.loads[1]?.resolve({ messages: [msg()], runs: [] });
     await tick();
-    expect(t.store.getState().messages.map((m) => m.id)).toEqual(['msg-1', 'msg-2']);
+    expect(t.store.getState().messages.map((m) => m.id)).toEqual([
+      'msg-1',
+      'msg-2',
+    ]);
   });
 });

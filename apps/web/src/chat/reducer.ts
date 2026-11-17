@@ -74,7 +74,8 @@ function putRun(part: RunsPart, run: RunDTO, retry = false): RunsPart {
     };
   }
   if (rank(prev.status) === 2 || rank(run.status) < rank(prev.status)) {
-    const retried = retry && prev.status === 'running' && run.status === 'queued';
+    const retried =
+      retry && prev.status === 'running' && run.status === 'queued';
     if (!retried) return part;
     return {
       runs: { ...part.runs, [run.id]: { ...run, delta: '' } },
