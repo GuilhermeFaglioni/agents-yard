@@ -63,6 +63,7 @@ it('A1: postMessage cria mensagem, execução e job com chave por tentativa', as
     expect(result.runs).toHaveLength(1);
     expect(result.runs[0]?.status).toBe('queued');
     expect(queue.jobs[0]?.jobKey).toBe(`run:${result.runs[0]?.id}:1`);
+    expect((await db.select().from(schema.agentRuns))[0]?.turnSeq).toBe(1);
   } finally {
     await db.$client.close();
   }

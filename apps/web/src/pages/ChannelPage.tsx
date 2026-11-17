@@ -22,13 +22,14 @@ export function ChannelPage() {
     queryKey: ['members', orgId, channelId],
     queryFn: () => api.members(orgId, channelId),
   });
-  const { state, send, retry, loadOlder } = useChannel({
-    api,
-    realtime,
-    orgId,
-    channelId,
-    author: { kind: 'member', id: session.user.id, name: session.user.name },
-  });
+  const { state, send, retry, loadOlder, decideApproval, answerQuestion } =
+    useChannel({
+      api,
+      realtime,
+      orgId,
+      channelId,
+      author: { kind: 'member', id: session.user.id, name: session.user.name },
+    });
   const name = channels.data?.find((c) => c.id === channelId)?.name ?? '';
   const agents = members.data?.agents ?? [];
   const lang = i18n.language === 'en-US' ? 'en-US' : 'pt-BR';
@@ -49,15 +50,17 @@ export function ChannelPage() {
         )}
       </header>
       <MessageList
-        key={channelId}
+        key={`messages-${channelId}`}
         state={state}
         agents={agents}
         lang={lang}
         onRetry={retry}
         onNearTop={loadOlder}
+        onDecide={decideApproval}
+        onAnswer={answerQuestion}
       />
       <Composer
-        key={channelId}
+        key={`composer-${channelId}`}
         channelId={channelId}
         agents={agents}
         onSend={send}

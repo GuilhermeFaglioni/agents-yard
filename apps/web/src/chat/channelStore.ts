@@ -1,4 +1,4 @@
-import type { ChatApi } from './api';
+import { ApiError, type ChatApi } from './api';
 import type { Realtime } from './realtime';
 import {
   type ChannelAction,
@@ -7,7 +7,7 @@ import {
   emptyChannelState,
 } from './reducer';
 import { DONE_VISIBLE_MS } from './runState';
-import type { MessageAuthor } from './types';
+import type { MessageAuthor, ServerEvent } from './types';
 
 type Clock = {
   setTimeout: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>;
@@ -23,6 +23,19 @@ export type ChannelStoreArgs = {
   clock?: Clock;
 };
 
+const eventChannelId = (e: ServerEvent): string =>
+  e.type === 'message.created'
+    ? e.message.channelId
+    : e.type === 'run.updated'
+      ? e.run.channelId
+      : e.type === 'run.step'
+        ? e.step.channelId
+        : e.type === 'approval.updated'
+          ? e.approval.channelId
+          : e.type === 'question.updated'
+            ? e.question.channelId
+            : e.channelId;
+
 /**
  * Estado de UM canal. Uma instância por (orgId, channelId): trocar de canal cria outra,
  * então nada vaza. Depois de `stop()` toda resposta pendente é descartada.
@@ -33,7 +46,12 @@ export function createChannelStore({
   orgId,
   channelId,
   author,
-  clock = { setTimeout, clearTimeout },
+  // Wrappers: no navegador, `clock.setTimeout(...)` com o setTimeout nativo lança
+  // "Illegal invocation" (this errado) — era o que travava o `done` na tela.
+  clock = {
+    setTimeout: (fn: () => void, ms?: number) => setTimeout(fn, ms),
+    clearTimeout: (id: ReturnType<typeof setTimeout>) => clearTimeout(id),
+  },
 }: ChannelStoreArgs) {
   let state: ChannelState = emptyChannelState;
   let active = false;
@@ -49,12 +67,13 @@ export function createChannelStore({
     const next = channelReducer(state, action);
     if (next === state) return;
     state = next;
-    for (const r of Object.values(state.runs)) {
-      if (r.status !== 'done' || scheduled.has(r.id)) continue;
-      scheduled.add(r.id);
+    for (const runId of Object.keys(state.flash)) {
+      if (scheduled.has(runId)) continue;
+      scheduled.add(runId);
       const id = clock.setTimeout(() => {
         timers.delete(id);
-        dispatch({ type: 'expireRun', runId: r.id });
+        scheduled.delete(runId);
+        dispatch({ type: 'clearFlash', runId });
       }, DONE_VISIBLE_MS);
       timers.add(id);
     }
@@ -65,9 +84,32 @@ export function createChannelStore({
     api
       .messages(orgId, channelId)
       .then((page) =>
-        dispatch({ type: 'loaded', messages: page.messages, runs: page.runs }),
+        dispatch({
+          type: 'loaded',
+          messages: page.messages,
+          runs: page.runs,
+          steps: page.steps ?? [],
+          approvals: page.approvals ?? [],
+          questions: page.questions ?? [],
+        }),
       )
       .catch(() => undefined);
+
+  /** 200 → aplica o evento; 403 → mensagem no cartão; 409 → recarrega o estado real. */
+  const act = async (id: string, call: () => Promise<ServerEvent>) => {
+    try {
+      dispatch({ type: 'event', event: await call() });
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 409) await reload();
+      else
+        dispatch({
+          type: 'cardError',
+          id,
+          error:
+            e instanceof ApiError && e.status === 403 ? 'forbidden' : 'failed',
+        });
+    }
+  };
 
   const post = async (clientId: string, body: string) => {
     try {
@@ -90,12 +132,7 @@ export function createChannelStore({
       void reload();
       stopRealtime = realtime.connect(orgId, {
         onEvent: (event) => {
-          const evChannel =
-            event.type === 'message.created'
-              ? event.message.channelId
-              : event.type === 'run.updated'
-                ? event.run.channelId
-                : event.channelId;
+          const evChannel = eventChannelId(event);
           if (evChannel === channelId) dispatch({ type: 'event', event });
         },
         onOpen: (reconnected) => {
@@ -123,6 +160,16 @@ export function createChannelStore({
       });
       void post(clientId, body);
     },
+    decideApproval: (approvalId: string, decision: 'approve' | 'deny') =>
+      act(approvalId, async () => ({
+        type: 'approval.updated' as const,
+        approval: await api.decideApproval(orgId, approvalId, decision),
+      })),
+    answerQuestion: (questionId: string, answer: string) =>
+      act(questionId, async () => ({
+        type: 'question.updated' as const,
+        question: await api.answerQuestion(orgId, questionId, answer),
+      })),
     retry(clientId: string) {
       const m = state.messages.find((x) => x.clientId === clientId);
       if (!m) return;
@@ -138,6 +185,15 @@ export function createChannelStore({
         const page = await api.messages(orgId, channelId, { before: first.id });
         if (page.messages.length === 0) exhausted = true;
         dispatch({ type: 'older', messages: page.messages });
+        // Execuções, passos e cartões da página antiga também entram (sem efeito de 3 s).
+        dispatch({
+          type: 'loaded',
+          messages: [],
+          runs: page.runs,
+          steps: page.steps ?? [],
+          approvals: page.approvals ?? [],
+          questions: page.questions ?? [],
+        });
         return page.messages.length > 0;
       } catch {
         return false;

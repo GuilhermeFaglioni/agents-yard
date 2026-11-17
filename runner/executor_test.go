@@ -460,14 +460,115 @@ func TestA5SystemPromptFileIsPrivateDuringTurnAndRemovedAfterward(t *testing.T) 
 	}
 }
 
+func TestSandboxSettingsArePassedPrivateAndRemovedAfterTurn(t *testing.T) {
+	fixture, err := os.ReadFile(filepath.Join("testdata", "claude-2.1.323-success.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := t.TempDir()
+	runnerHome := filepath.Join(base, "runner-home")
+	if err := os.MkdirAll(runnerHome, 0700); err != nil {
+		t.Fatal(err)
+	}
+	argsFile := filepath.Join(base, "args")
+	settingsPathFile := filepath.Join(base, "settings-path")
+	releaseFile := filepath.Join(base, "release")
+	fake := filepath.Join(base, "claude")
+	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$ARGS_CAPTURE\"\nprevious=''\nfor arg in \"$@\"; do if [ \"$previous\" = '--settings' ]; then printf '%s' \"$arg\" > \"$SETTINGS_PATH_CAPTURE\"; while [ ! -e \"$RELEASE_FILE\" ]; do sleep 0.01; done; fi; previous=\"$arg\"; done\ncat >/dev/null\nprintf '%s' '" + strings.ReplaceAll(string(fixture), "'", "'\\''") + "'\n"
+	if err := os.WriteFile(fake, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CLAUDE_BIN", fake)
+	t.Setenv("RUNNER_HOME", runnerHome)
+	t.Setenv("ARGS_CAPTURE", argsFile)
+	t.Setenv("SETTINGS_PATH_CAPTURE", settingsPathFile)
+	t.Setenv("RELEASE_FILE", releaseFile)
+	finished := make(chan turnResult, 1)
+	go func() {
+		finished <- runTurn(context.Background(), brainTurnWire{
+			RunID: "run-sandbox", Agent: brainAgentWire{ID: "agent-12345678", Handle: "helper"},
+			SessionKey: "agent-12345678:channel-1", SystemPrompt: "system", Prompt: "prompt",
+		}, func(brainEvent) error { return nil })
+	}()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(settingsPathFile); err == nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	pathBytes, err := os.ReadFile(settingsPathFile)
+	if err != nil {
+		t.Fatal("sandbox settings path was not passed to CLI:", err)
+	}
+	settingsPath := string(pathBytes)
+	info, err := os.Stat(settingsPath)
+	if err != nil {
+		t.Fatal("sandbox settings must exist during the turn:", err)
+	}
+	if info.Mode().Perm() != 0600 {
+		t.Fatalf("sandbox settings permissions = %o, want 600", info.Mode().Perm())
+	}
+	settingsData, err := os.ReadFile(settingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var settings struct {
+		Sandbox struct {
+			Enabled                  bool `json:"enabled"`
+			AutoAllowBashIfSandboxed bool `json:"autoAllowBashIfSandboxed"`
+			AllowUnsandboxedCommands bool `json:"allowUnsandboxedCommands"`
+			Filesystem               struct {
+				DenyRead []string `json:"denyRead"`
+			} `json:"filesystem"`
+			Network struct {
+				AllowedDomains []string `json:"allowedDomains"`
+			} `json:"network"`
+		} `json:"sandbox"`
+	}
+	if err := json.Unmarshal(settingsData, &settings); err != nil {
+		t.Fatalf("invalid sandbox settings JSON: %v", err)
+	}
+	if !settings.Sandbox.Enabled || !settings.Sandbox.AutoAllowBashIfSandboxed || !settings.Sandbox.AllowUnsandboxedCommands {
+		t.Fatalf("sandbox flags were not enabled: %+v", settings.Sandbox)
+	}
+	for _, want := range []string{filepath.Join(userHome(), ".ssh"), filepath.Join(runnerHome, "config.json"), filepath.Join(runnerHome, "git"), filepath.Join(runnerHome, "run")} {
+		if !slices.Contains(settings.Sandbox.Filesystem.DenyRead, want) {
+			t.Errorf("denyRead missing expanded path %q: %v", want, settings.Sandbox.Filesystem.DenyRead)
+		}
+	}
+	if !slices.Contains(settings.Sandbox.Network.AllowedDomains, "registry.npmjs.org") {
+		t.Errorf("network allowlist missing registry: %v", settings.Sandbox.Network.AllowedDomains)
+	}
+	argsData, err := os.ReadFile(argsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := strings.Split(strings.TrimSpace(string(argsData)), "\n")
+	settingsArg := slices.Index(args, "--settings")
+	if settingsArg < 0 || settingsArg+1 >= len(args) || args[settingsArg+1] != settingsPath {
+		t.Fatalf("CLI args do not point to settings file: %q", args)
+	}
+	if err := os.WriteFile(releaseFile, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if result := <-finished; !result.OK {
+		t.Fatalf("fake CLI turn failed: %+v", result)
+	}
+	if _, err := os.Stat(settingsPath); !os.IsNotExist(err) {
+		t.Fatalf("sandbox settings should be removed after turn, got stat error %v", err)
+	}
+}
+
 func TestA4PromptIsStdinAndResumeIsAnArgument(t *testing.T) {
 	fixture, err := os.ReadFile(filepath.Join("testdata", "claude-2.1.323-success.jsonl"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	argsFile, stdinFile := filepath.Join(t.TempDir(), "args"), filepath.Join(t.TempDir(), "stdin")
+	configPathFile, configCopy := filepath.Join(t.TempDir(), "config-path"), filepath.Join(t.TempDir(), "config.json")
 	fake := filepath.Join(t.TempDir(), "claude")
-	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$ARGS_CAPTURE\"\ncat > \"$STDIN_CAPTURE\"\nprintf '%s' '" + strings.ReplaceAll(string(fixture), "'", "'\\''") + "'\n"
+	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$ARGS_CAPTURE\"\nenv > \"$ENV_CAPTURE\"\nprevious=''\nfor arg in \"$@\"; do if [ \"$previous\" = '--mcp-config' ]; then cp \"$arg\" \"$CONFIG_COPY\"; printf '%s' \"$arg\" > \"$CONFIG_PATH_CAPTURE\"; fi; previous=\"$arg\"; done\ncat > \"$STDIN_CAPTURE\"\nprintf '%s' '" + strings.ReplaceAll(string(fixture), "'", "'\\''") + "'\n"
 	if err := os.WriteFile(fake, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -475,10 +576,14 @@ func TestA4PromptIsStdinAndResumeIsAnArgument(t *testing.T) {
 	t.Setenv("RUNNER_HOME", t.TempDir())
 	t.Setenv("ARGS_CAPTURE", argsFile)
 	t.Setenv("STDIN_CAPTURE", stdinFile)
+	envFile := filepath.Join(t.TempDir(), "env")
+	t.Setenv("ENV_CAPTURE", envFile)
+	t.Setenv("CONFIG_PATH_CAPTURE", configPathFile)
+	t.Setenv("CONFIG_COPY", configCopy)
 	resume := "resume-123"
 	result := runTurn(context.Background(), brainTurnWire{
 		RunID: "run-1", Agent: brainAgentWire{ID: "agent-12345678", Handle: "helper", Name: "Helper", Model: stringPtr("sonnet")},
-		SessionKey: "agent-12345678:channel-1", ResumeSessionID: &resume, SystemPrompt: "Stable system prompt", Prompt: "prompt only on stdin",
+		SessionKey: "agent-12345678:channel-1", ResumeSessionID: &resume, SystemPrompt: "Stable system prompt", Prompt: "prompt only on stdin", ToolToken: "private-turn-token",
 	}, func(brainEvent) error { return nil })
 	if !result.OK {
 		t.Fatalf("A4: expected successful fake CLI call: %+v", result)
@@ -488,13 +593,44 @@ func TestA4PromptIsStdinAndResumeIsAnArgument(t *testing.T) {
 		t.Fatal(err)
 	}
 	args := strings.Split(strings.TrimSpace(string(argsData)), "\n")
-	for _, required := range []string{"-p", "--input-format", "stream-json", "--output-format", "--verbose", "--include-partial-messages", "--tools", "", "--permission-prompts", "none", "--strict-mcp-config", "--append-system-prompt-file", "--model", "sonnet", "--resume", resume} {
+	for _, required := range []string{"-p", "--input-format", "stream-json", "--output-format", "--verbose", "--include-partial-messages", "--setting-sources", "", "--disable-slash-commands", "--no-chrome", "--tools", "Read,Edit,Write,Glob,Grep,Bash", "--permission-mode", "acceptEdits", "--permission-prompts", "host", "--mcp-config", "--strict-mcp-config", "--allowedTools", "mcp__yard", "--permission-prompt-tool", "mcp__yard__permission", "--append-system-prompt-file", "--model", "sonnet", "--resume", resume} {
 		if !slices.Contains(args, required) {
 			t.Errorf("A4: missing CLI arg %q in %q", required, args)
 		}
 	}
 	if slices.Contains(args, "prompt only on stdin") {
 		t.Fatal("A4: prompt must not be in argv")
+	}
+	if slices.Contains(args, "private-turn-token") {
+		t.Fatal("A10: toolToken leaked into CLI argv")
+	}
+	configPathBytes, err := os.ReadFile(configPathFile)
+	if err != nil {
+		t.Fatalf("A1: fake CLI did not receive mcp config path: %v", err)
+	}
+	if _, err := os.Stat(string(configPathBytes)); !os.IsNotExist(err) {
+		t.Fatalf("A6: turn left MCP config on disk: %s (%v)", configPathBytes, err)
+	}
+	configData, err := os.ReadFile(configCopy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config struct {
+		MCPServers map[string]struct {
+			Type    string            `json:"type"`
+			URL     string            `json:"url"`
+			Headers map[string]string `json:"headers"`
+		} `json:"mcpServers"`
+	}
+	if json.Unmarshal(configData, &config) != nil || config.MCPServers["yard"].Type != "http" || !strings.HasPrefix(config.MCPServers["yard"].URL, "http://127.0.0.1:") || !strings.HasPrefix(config.MCPServers["yard"].Headers["Authorization"], "Bearer ") {
+		t.Fatalf("A1: invalid MCP config captured by fake CLI: %s", configData)
+	}
+	env, err := os.ReadFile(envFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(env), "private-turn-token") {
+		t.Fatal("A10: toolToken leaked into CLI environment")
 	}
 	stdin, err := os.ReadFile(stdinFile)
 	if err != nil {
@@ -515,6 +651,65 @@ func TestA4PromptIsStdinAndResumeIsAnArgument(t *testing.T) {
 	}
 	if input.Type != "user" || input.Message.Role != "user" || len(input.Message.Content) != 1 || input.Message.Content[0].Text != "prompt only on stdin" {
 		t.Fatalf("A4: unexpected prompt stdin: %+v", input)
+	}
+}
+
+func TestA5CapturedClaudeToolTurnsEmitEventsInOrder(t *testing.T) {
+	for _, tc := range []struct {
+		name, file, tool, origin string
+		listResult               bool
+	}{{"Write", "claude-2.1.323-write.jsonl", "Write", "cli", false}, {"Bash permission", "claude-2.1.323-bash-permission.jsonl", "Bash", "cli", false}, {"ask_user", "claude-2.1.323-ask-user.jsonl", "mcp__yard__ask_user", "native", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			fixture, err := os.ReadFile(filepath.Join("testdata", tc.file))
+			if err != nil {
+				t.Fatal(err)
+			}
+			fake := filepath.Join(t.TempDir(), "claude")
+			script := "#!/bin/sh\ncat >/dev/null\nprintf '%s' '" + strings.ReplaceAll(string(fixture), "'", "'\\''") + "'\n"
+			if err := os.WriteFile(fake, []byte(script), 0700); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("CLAUDE_BIN", fake)
+			t.Setenv("RUNNER_HOME", t.TempDir())
+			var events []brainEvent
+			result := runTurn(context.Background(), brainTurnWire{Agent: brainAgentWire{ID: "agent-12345678", Handle: "helper"}, Prompt: "captured tool"}, func(event brainEvent) error { events = append(events, event); return nil })
+			if !result.OK {
+				t.Fatalf("A5: captured CLI turn failed: %+v", result)
+			}
+			var tools []brainEvent
+			for _, event := range events {
+				if event.Type == "tool_call" || event.Type == "tool_result" {
+					tools = append(tools, event)
+				}
+			}
+			if len(tools) != 2 || tools[0].Type != "tool_call" || tools[0].ToolUseID != "toolu_fixture" || tools[0].Name != tc.tool || tools[0].Origin != tc.origin || tools[1].Type != "tool_result" || tools[1].ToolUseID != "toolu_fixture" || !tools[1].OK {
+				t.Fatalf("A5: expected %s call then result, got %+v", tc.name, tools)
+			}
+			if tc.listResult && tools[1].Output != "Fixture answer" {
+				t.Fatalf("A5: list result content not flattened: %+v", tools[1])
+			}
+		})
+	}
+}
+
+func TestA5PartialToolInputsAndPermissionAreNotReported(t *testing.T) {
+	fixture := `{"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"tool_use","id":"partial","name":"Write","input":{}}}}` + "\n" + `{"type":"assistant","message":{"content":[{"type":"tool_use","id":"permission","name":"mcp__yard__permission","input":{}}]}}` + "\n" + `{"type":"result","result":"done","session_id":"s","usage":{}}` + "\n"
+	fake := filepath.Join(t.TempDir(), "claude")
+	script := "#!/bin/sh\ncat >/dev/null\nprintf '%s' '" + strings.ReplaceAll(fixture, "'", "'\\''") + "'\n"
+	if err := os.WriteFile(fake, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CLAUDE_BIN", fake)
+	t.Setenv("RUNNER_HOME", t.TempDir())
+	var events []brainEvent
+	result := runTurn(context.Background(), brainTurnWire{Agent: brainAgentWire{ID: "agent-12345678", Handle: "helper"}}, func(event brainEvent) error { events = append(events, event); return nil })
+	if !result.OK {
+		t.Fatalf("A5: partial fixture failed: %+v", result)
+	}
+	for _, event := range events {
+		if event.Type == "tool_call" || event.Type == "tool_result" {
+			t.Fatalf("A5: partial input or permission emitted tool event: %+v", event)
+		}
 	}
 }
 

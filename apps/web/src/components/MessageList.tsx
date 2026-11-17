@@ -6,7 +6,10 @@ import { avatarConfig } from '../chat/avatar';
 import { groupRows } from '../chat/grouping';
 import type { ChannelState } from '../chat/reducer';
 import { buildRows, type ListRow } from '../chat/rows';
+import { ApprovalCard } from './ApprovalCard';
 import { PersonAvatar } from './PersonAvatar';
+import { QuestionCard } from './QuestionCard';
+import { StepsList } from './StepsList';
 
 const time = (iso: string) =>
   new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -54,12 +57,20 @@ function Avatar({ row }: { row: ListRow }) {
   );
 }
 
+type Actions = {
+  cardErrors: ChannelState['cardErrors'];
+  onDecide: (id: string, decision: 'approve' | 'deny') => void | Promise<void>;
+  onAnswer: (id: string, answer: string) => void | Promise<void>;
+};
+
 function Row({
   group,
   onRetry,
+  actions,
 }: {
   group: ListRow[];
   onRetry: (clientId: string) => void;
+  actions: Actions;
 }) {
   const { t } = useTranslation();
   const first = (group[0] as ListRow).message;
@@ -69,7 +80,6 @@ function Row({
     <>
       {group.map((row, i) => {
         const m = row.message;
-        const streaming = row.live && !row.errorText;
         return (
           <Fragment key={row.key}>
             <article className={i === 0 ? 'ay-msg first' : 'ay-msg'}>
@@ -83,13 +93,45 @@ function Row({
                     )}
                   </div>
                 )}
-                {isPlain ? (
-                  m.body || !row.errorText ? (
-                    <p
-                      key={streaming ? 'live' : 'final'}
-                      className="ay-text"
-                      aria-live={streaming ? 'off' : undefined}
-                    >
+                {row.runId !== undefined ? (
+                  row.parts.map((p, pi) =>
+                    p.kind === 'steps' ? (
+                      <StepsList
+                        // biome-ignore lint/suspicious/noArrayIndexKey: trechos são posicionais e estáveis
+                        key={`s${pi}`}
+                        steps={p.steps}
+                        active={
+                          row.runStatus === 'running' ||
+                          row.runStatus === 'queued'
+                        }
+                      />
+                    ) : p.kind === 'approval' ? (
+                      <ApprovalCard
+                        key={p.approval.id}
+                        approval={p.approval}
+                        error={actions.cardErrors[p.approval.id]}
+                        onDecide={actions.onDecide}
+                      />
+                    ) : p.kind === 'question' ? (
+                      <QuestionCard
+                        key={p.question.id}
+                        question={p.question}
+                        error={actions.cardErrors[p.question.id]}
+                        onAnswer={actions.onAnswer}
+                      />
+                    ) : (
+                      <p
+                        key={p.id}
+                        className="ay-text"
+                        aria-live={p.streaming ? 'off' : undefined}
+                      >
+                        <Body text={p.body} />
+                      </p>
+                    ),
+                  )
+                ) : isPlain ? (
+                  m.body ? (
+                    <p className="ay-text">
                       <Body text={m.body} />
                     </p>
                   ) : null
@@ -132,12 +174,16 @@ export function MessageList({
   lang,
   onRetry,
   onNearTop,
+  onDecide,
+  onAnswer,
 }: {
   state: ChannelState;
   agents: ChannelAgent[];
   lang: 'pt-BR' | 'en-US';
   onRetry: (clientId: string) => void;
   onNearTop: () => Promise<boolean>;
+  onDecide: Actions['onDecide'];
+  onAnswer: Actions['onAnswer'];
 }) {
   const { t } = useTranslation();
   const ref = useRef<HTMLDivElement>(null);
@@ -164,7 +210,13 @@ export function MessageList({
     }
     prevFirst.current = first;
     prevHeight.current = el.scrollHeight;
-  }, [state.messages, state.runs]);
+  }, [
+    state.messages,
+    state.runs,
+    state.approvals,
+    state.questions,
+    state.steps,
+  ]);
 
   const onScroll = useCallback(() => {
     const el = ref.current;
@@ -184,7 +236,12 @@ export function MessageList({
       aria-label={t('messagesLive')}
     >
       {groups.map((g) => (
-        <Row key={g.key} group={g.rows} onRetry={onRetry} />
+        <Row
+          key={g.key}
+          group={g.rows}
+          onRetry={onRetry}
+          actions={{ cardErrors: state.cardErrors, onDecide, onAnswer }}
+        />
       ))}
     </div>
   );

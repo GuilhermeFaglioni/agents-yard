@@ -1,4 +1,12 @@
-import type { MessageAuthor, MessageDTO, RunDTO, ServerEvent } from './types';
+import type {
+  ApprovalDTO,
+  MessageAuthor,
+  MessageDTO,
+  QuestionDTO,
+  RunDTO,
+  ServerEvent,
+  StepDTO,
+} from './types';
 
 export type ChatMessage = MessageDTO & {
   status: 'sent' | 'sending' | 'failed';
@@ -11,16 +19,37 @@ export type ChannelState = {
   runs: Record<string, RunView>;
   /** Deltas que chegaram antes de o run ser conhecido, por runId. */
   pendingDeltas: Record<string, string>;
+  /** Passos (tool_call/tool_result) por runId, ordenados por seq. */
+  steps: Record<string, StepDTO[]>;
+  approvals: Record<string, ApprovalDTO>;
+  questions: Record<string, QuestionDTO>;
+  /** Erro da última ação num cartão (aprovação/pergunta), por id. */
+  cardErrors: Record<string, 'forbidden' | 'failed'>;
+  /** Estado visual efêmero do avatar após terminar (3 s): `done` ou `blocked`, por runId. */
+  flash: Record<string, 'done' | 'blocked'>;
 };
 
 export const emptyChannelState: ChannelState = {
   messages: [],
   runs: {},
   pendingDeltas: {},
+  steps: {},
+  approvals: {},
+  questions: {},
+  cardErrors: {},
+  flash: {},
 };
 
 export type ChannelAction =
-  | { type: 'loaded'; messages: MessageDTO[]; runs: RunDTO[] }
+  | {
+      type: 'loaded';
+      messages: MessageDTO[];
+      runs: RunDTO[];
+      steps?: StepDTO[];
+      approvals?: ApprovalDTO[];
+      questions?: QuestionDTO[];
+    }
+  | { type: 'cardError'; id: string; error: 'forbidden' | 'failed' }
   | { type: 'older'; messages: MessageDTO[] }
   | {
       type: 'optimistic';
@@ -34,7 +63,7 @@ export type ChannelAction =
   | { type: 'retry'; clientId: string }
   | { type: 'posted'; message: MessageDTO; runs: RunDTO[] }
   | { type: 'event'; event: ServerEvent }
-  | { type: 'expireRun'; runId: string };
+  | { type: 'clearFlash'; runId: string };
 
 const byTime = (a: ChatMessage, b: ChatMessage) =>
   a.createdAt === b.createdAt
@@ -55,8 +84,66 @@ function upsert(messages: ChatMessage[], incoming: MessageDTO): ChatMessage[] {
   return next.sort(byTime);
 }
 
+const isWaiting = (status: RunDTO['status']) =>
+  status === 'waiting_approval' || status === 'waiting_input';
+
 const rank = (status: RunDTO['status']) =>
-  status === 'queued' ? 0 : status === 'running' ? 1 : 2;
+  status === 'queued'
+    ? 0
+    : status === 'running'
+      ? 1
+      : isWaiting(status)
+        ? 2
+        : 3;
+
+/** Mescla passos por (runId, seq), ordenados por seq. */
+function mergeSteps(
+  current: Record<string, StepDTO[]>,
+  incoming: StepDTO[],
+): Record<string, StepDTO[]> {
+  const next = { ...current };
+  for (const st of incoming) {
+    const list = next[st.runId] ?? [];
+    if (list.some((x) => x.seq === st.seq)) continue;
+    // Repetição do mesmo passo (retomada após aprovação): mesmo toolUseId, outro seq.
+    if (
+      st.toolUseId &&
+      list.some((x) => x.kind === st.kind && x.toolUseId === st.toolUseId)
+    )
+      continue;
+    next[st.runId] = [...list, st].sort((a, b) => a.seq - b.seq);
+  }
+  return next;
+}
+
+const resolvedApproval = (s: ApprovalDTO['status']) => s !== 'pending';
+const resolvedQuestion = (s: QuestionDTO['status']) => s !== 'pending';
+
+function mergeApprovals(
+  current: Record<string, ApprovalDTO>,
+  incoming: ApprovalDTO[],
+) {
+  const next = { ...current };
+  for (const a of incoming) {
+    const prev = next[a.id];
+    if (prev && resolvedApproval(prev.status)) continue;
+    next[a.id] = a;
+  }
+  return next;
+}
+
+function mergeQuestions(
+  current: Record<string, QuestionDTO>,
+  incoming: QuestionDTO[],
+) {
+  const next = { ...current };
+  for (const q of incoming) {
+    const prev = next[q.id];
+    if (prev && resolvedQuestion(prev.status)) continue;
+    next[q.id] = q;
+  }
+  return next;
+}
 
 type RunsPart = Pick<ChannelState, 'runs' | 'pendingDeltas'>;
 
@@ -67,15 +154,35 @@ type RunsPart = Pick<ChannelState, 'runs' | 'pendingDeltas'>;
 function putRun(part: RunsPart, run: RunDTO, retry = false): RunsPart {
   const prev = part.runs[run.id];
   const { [run.id]: pending, ...pendingDeltas } = part.pendingDeltas;
+  const newer =
+    prev?.updatedAt && run.updatedAt
+      ? run.updatedAt.localeCompare(prev.updatedAt)
+      : 0;
+  // O servidor decide: evento mais antigo nunca vale; mais novo vale mesmo se "regride" (retentativa/retomada).
+  if (prev && newer < 0) return part;
+  if (prev && newer > 0)
+    return {
+      runs: {
+        ...part.runs,
+        [run.id]: {
+          ...run,
+          delta:
+            run.status === 'queued' || isWaiting(run.status) ? '' : prev.delta,
+        },
+      },
+      pendingDeltas: part.pendingDeltas,
+    };
   if (!prev) {
     return {
       runs: { ...part.runs, [run.id]: { ...run, delta: pending ?? '' } },
       pendingDeltas,
     };
   }
-  if (rank(prev.status) === 2 || rank(run.status) < rank(prev.status)) {
+  const resumed = isWaiting(prev.status) && rank(run.status) < 2;
+  if (rank(prev.status) === 3 || rank(run.status) < rank(prev.status)) {
     const retried =
-      retry && prev.status === 'running' && run.status === 'queued';
+      (retry && prev.status === 'running' && run.status === 'queued') ||
+      resumed;
     if (!retried) return part;
     return {
       runs: { ...part.runs, [run.id]: { ...run, delta: '' } },
@@ -83,8 +190,37 @@ function putRun(part: RunsPart, run: RunDTO, retry = false): RunsPart {
     };
   }
   return {
-    runs: { ...part.runs, [run.id]: { ...run, delta: prev.delta } },
+    runs: {
+      ...part.runs,
+      [run.id]: { ...run, delta: isWaiting(run.status) ? '' : prev.delta },
+    },
     pendingDeltas: part.pendingDeltas,
+  };
+}
+
+const lastStepFailed = (steps: StepDTO[] | undefined) => {
+  const results = (steps ?? []).filter((x) => x.kind === 'tool_result');
+  return results[results.length - 1]?.ok === false;
+};
+
+/** putRun + o efeito visual de 3 s quando a execução acaba de terminar (nunca para a carga inicial). */
+function applyRunEvent(state: ChannelState, run: RunDTO): ChannelState {
+  const before = state.runs[run.id];
+  const part = putRun(state, run, true);
+  const after = part.runs[run.id];
+  const next = { ...state, ...part };
+  if (
+    !after ||
+    after === before ||
+    rank(after.status) < 3 ||
+    (before && rank(before.status) === 3)
+  )
+    return next;
+  const bad = after.status === 'failed' || lastStepFailed(state.steps[run.id]);
+  if (after.status === 'canceled') return next;
+  return {
+    ...next,
+    flash: { ...state.flash, [run.id]: bad ? 'blocked' : 'done' },
   };
 }
 
@@ -101,6 +237,11 @@ function setStatus(
   };
 }
 
+function omit<T>(rec: Record<string, T>, key: string): Record<string, T> {
+  const { [key]: _drop, ...rest } = rec;
+  return rest;
+}
+
 export function channelReducer(
   state: ChannelState,
   action: ChannelAction,
@@ -111,15 +252,41 @@ export function channelReducer(
       for (const m of action.messages) messages = upsert(messages, m);
       let part: RunsPart = state;
       for (const r of action.runs) part = putRun(part, r);
-      // O GET não devolve runs `done` (§7): um run que terminou enquanto o WS estava
-      // fora só é visível pela resposta do agente (`runId`). Concluir esse run aqui.
+      // O GET devolve as execuções da página (fatia 06). Fallback: run conhecido que não veio
+      // no GET mas cuja resposta (`runId`) veio é dado como concluído.
       for (const m of action.messages) {
         const r = m.runId ? part.runs[m.runId] : undefined;
-        if (r && rank(r.status) < 2)
+        // run listado pelo GET está ativo agora: a mensagem pode ser a intermediária
+        // de uma pausa (§3), não a final.
+        if (r && rank(r.status) < 3 && !action.runs.some((x) => x.id === r.id))
           part = putRun(part, { ...r, status: 'done' });
       }
-      return { ...part, messages };
+      return {
+        ...state,
+        ...part,
+        messages,
+        steps: mergeSteps(state.steps, action.steps ?? []),
+        approvals: mergeApprovals(state.approvals, action.approvals ?? []),
+        questions: mergeQuestions(state.questions, action.questions ?? []),
+        // Cartão já resolvido não carrega erro antigo.
+        cardErrors: Object.fromEntries(
+          Object.entries(state.cardErrors).filter(
+            ([id]) =>
+              !(action.approvals ?? []).some(
+                (a) => a.id === id && a.status !== 'pending',
+              ) &&
+              !(action.questions ?? []).some(
+                (q) => q.id === id && q.status !== 'pending',
+              ),
+          ),
+        ),
+      };
     }
+    case 'cardError':
+      return {
+        ...state,
+        cardErrors: { ...state.cardErrors, [action.id]: action.error },
+      };
     case 'older': {
       let messages = state.messages;
       for (const m of action.messages) {
@@ -151,14 +318,40 @@ export function channelReducer(
     case 'posted': {
       let part: RunsPart = state;
       for (const r of action.runs) part = putRun(part, r);
-      return { ...part, messages: upsert(state.messages, action.message) };
+      return {
+        ...state,
+        ...part,
+        messages: upsert(state.messages, action.message),
+      };
     }
     case 'event': {
       const e = action.event;
-      if (e.type === 'message.created')
-        return { ...state, messages: upsert(state.messages, e.message) };
-      if (e.type === 'run.updated')
-        return { ...state, ...putRun(state, e.run, true) };
+      if (e.type === 'message.created') {
+        const messages = upsert(state.messages, e.message);
+        const r = e.message.runId ? state.runs[e.message.runId] : undefined;
+        if (r && rank(r.status) < 3 && e.message.author.kind === 'agent')
+          return {
+            ...state,
+            messages,
+            runs: { ...state.runs, [r.id]: { ...r, delta: '' } },
+          };
+        return { ...state, messages };
+      }
+      if (e.type === 'run.step')
+        return { ...state, steps: mergeSteps(state.steps, [e.step]) };
+      if (e.type === 'approval.updated')
+        return {
+          ...state,
+          approvals: mergeApprovals(state.approvals, [e.approval]),
+          cardErrors: omit(state.cardErrors, e.approval.id),
+        };
+      if (e.type === 'question.updated')
+        return {
+          ...state,
+          questions: mergeQuestions(state.questions, [e.question]),
+          cardErrors: omit(state.cardErrors, e.question.id),
+        };
+      if (e.type === 'run.updated') return applyRunEvent(state, e.run);
       const run = state.runs[e.runId];
       if (!run)
         return {
@@ -176,11 +369,9 @@ export function channelReducer(
         },
       };
     }
-    case 'expireRun': {
-      const run = state.runs[action.runId];
-      if (run?.status !== 'done') return state;
-      const { [action.runId]: _removed, ...runs } = state.runs;
-      return { ...state, runs };
+    case 'clearFlash': {
+      if (!state.flash[action.runId]) return state;
+      return { ...state, flash: omit(state.flash, action.runId) };
     }
   }
 }

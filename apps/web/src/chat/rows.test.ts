@@ -79,24 +79,24 @@ describe('A3b lista de linhas', () => {
     expect(r[1]?.avatarState).toBe('typing');
   });
 
-  it('message.created com o mesmo runId substitui a linha na mesma posição, sem duplicar', () => {
+  it('message.created com runId antes do fim fica no bloco; no done o bloco é o mesmo (key run:id)', () => {
     const running = apply(
       base,
       { type: 'run.updated', run: run('running') },
       delta('Olá'),
     );
-    const before = rows(running);
     const s = apply(running, { type: 'message.created', message: final });
-    const after = rows(s);
-    expect(after).toHaveLength(2);
-    expect(after[1]?.message.id).toBe('m2');
-    expect(after[1]?.key).toBe(before[1]?.key);
+    expect(rows(s).map((x) => x.key)).toEqual(['m1', 'run:r1']);
+    const done = apply(s, { type: 'run.updated', run: run('done') });
+    const after = rows(done);
+    expect(after.map((x) => x.key)).toEqual(['m1', 'run:r1']);
+    expect(after[1]?.message.body).toBe(final.body);
     expect(after.filter((x) => x.message.author.kind === 'agent')).toHaveLength(
       1,
     );
   });
 
-  it('done: mensagem final com avatar done; depois de expirar, idle; sem linha "concluído"', () => {
+  it('done: mensagem final com avatar done por 3 s; depois, idle; sem linha "concluído"', () => {
     let s = apply(
       base,
       { type: 'run.updated', run: run('running') },
@@ -105,7 +105,7 @@ describe('A3b lista de linhas', () => {
     );
     expect(rows(s)).toHaveLength(2);
     expect(rows(s)[1]?.avatarState).toBe('done');
-    s = channelReducer(s, { type: 'expireRun', runId: 'r1' });
+    s = channelReducer(s, { type: 'clearFlash', runId: 'r1' });
     expect(rows(s)).toHaveLength(2);
     expect(rows(s)[1]?.avatarState).toBe('idle');
   });
@@ -167,7 +167,7 @@ describe('A3b lista de linhas', () => {
     const r = apply(base, { type: 'run.updated', run: run('running') });
     expect(rows(r)[1]?.statusKey).toBe('agentRunning');
     const c = apply(base, { type: 'run.updated', run: run('canceled') });
-    expect(rows(c)[1]?.statusKey).toBe('agentCanceled');
+    expect(rows(c)[1]?.statusKey).toBeUndefined();
   });
 
   it('sem gatilho na página: horário determinístico (sem new Date)', () => {

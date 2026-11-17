@@ -1,7 +1,11 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { newId, schema } from '@agents-yard/db';
 import { createTestDb } from '@agents-yard/db/testing';
-import { createEngine, MemoryJobQueue } from '@agents-yard/engine';
+import {
+  createEngine,
+  createToolGateway,
+  MemoryJobQueue,
+} from '@agents-yard/engine';
 import { eq } from 'drizzle-orm';
 import { createApp } from './app';
 import { createAuth } from './auth';
@@ -29,16 +33,40 @@ async function fixture() {
   let deltaHandler: (
     event: import('@agents-yard/engine').EngineEvent & { type: 'run.delta' },
   ) => void | Promise<void> = () => {};
+  const queue = new MemoryJobQueue();
   const engine = createEngine({
     db,
-    queue: new MemoryJobQueue(),
+    queue,
     brainFor: () => ({ kind: 'claude_code' as const, async *run() {} }),
     events: createEngineEvents(eventBus, (event) => deltaHandler(event)),
+  });
+  const gateway = createToolGateway({
+    db,
+    queue,
+    events: {
+      publish: async (event) => {
+        if (event.type === 'approval.updated')
+          await eventBus.publish({
+            type: event.type,
+            orgId: event.orgId,
+            channelId: event.channelId,
+            approvalId: event.approval.id,
+          });
+        else if (event.type === 'question.updated')
+          await eventBus.publish({
+            type: event.type,
+            orgId: event.orgId,
+            channelId: event.channelId,
+            questionId: event.question.id,
+          });
+        else await eventBus.publish(event);
+      },
+    },
   });
   const app = createApp({
     db,
     auth,
-    engine,
+    engine: { ...engine, gateway },
     trustedOrigins: ['http://localhost:3000'],
   });
   return {
@@ -306,7 +334,7 @@ describe('server API', () => {
     const failedPage = (await (
       await app.request(`${path}?limit=2`, { headers })
     ).json()) as typeof page;
-    expect(failedPage.runs).toHaveLength(0);
+    expect(failedPage.runs).toMatchObject([{ id: runId, status: 'failed' }]);
     for (const status of ['done', 'canceled'] as const) {
       await db
         .update(schema.agentRuns)
@@ -315,7 +343,7 @@ describe('server API', () => {
       const terminal = (await (
         await app.request(`${path}?limit=2`, { headers })
       ).json()) as typeof page;
-      expect(terminal.runs).toHaveLength(0);
+      expect(terminal.runs).toMatchObject([{ id: runId, status }]);
     }
     await db
       .update(schema.agentRuns)
@@ -340,6 +368,152 @@ describe('server API', () => {
     expect(
       (await app.request(`${path}?before=missing`, { headers })).status,
     ).toBe(400);
+  });
+
+  it('A9: returns waiting runs with tool cards and enforces approval and question decisions', async () => {
+    const { db, app } = await fixture();
+    const session = await createTestSession(db);
+    const { orgId, channelId, memberId } = await addMemberChannel(
+      db,
+      session.user.id,
+      { agent: true },
+    );
+    const headers = {
+      cookie: session.cookie,
+      origin: 'http://localhost:3000',
+      'content-type': 'application/json',
+    };
+    const response = await app.request(
+      `/api/orgs/${orgId}/channels/${channelId}/messages`,
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ body: '@yardie push this' }),
+      },
+    );
+    const post = (await response.json()) as { message: { id: string } };
+    const [run] = await db
+      .select()
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.triggerMessageId, post.message.id));
+    const [agent] = await db
+      .select()
+      .from(schema.agents)
+      .where(eq(schema.agents.orgId, orgId));
+    if (!run || !agent) throw new Error('Expected seeded run and agent');
+    await db
+      .update(schema.agentRuns)
+      .set({ status: 'waiting_approval' })
+      .where(eq(schema.agentRuns.id, run.id));
+    const approvalId = newId();
+    await db.insert(schema.approvals).values({
+      id: approvalId,
+      orgId,
+      runId: run.id,
+      agentId: agent.id,
+      channelId,
+      toolName: 'Bash',
+      input: { command: 'git push origin x' },
+      actionHash: 'hash',
+      title: 'Bash: git push origin x',
+      detail: 'push',
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+    await db.insert(schema.agentRunSteps).values({
+      id: newId(),
+      orgId,
+      runId: run.id,
+      seq: 1,
+      kind: 'tool_call',
+      data: {
+        toolUseId: 'toolu-1',
+        name: 'Bash',
+        input: { command: 'git push origin x' },
+      },
+    });
+    await db.insert(schema.agentRunSteps).values(
+      Array.from({ length: 54 }, (_, index) => ({
+        id: newId(),
+        orgId,
+        runId: run.id,
+        seq: index + 2,
+        kind: 'tool_result' as const,
+        data: {
+          toolUseId: `toolu-${index + 2}`,
+          ok: true,
+          output: `result ${index + 2}`,
+        },
+      })),
+    );
+    const page = (await (
+      await app.request(`/api/orgs/${orgId}/channels/${channelId}/messages`, {
+        headers: { cookie: session.cookie },
+      })
+    ).json()) as {
+      runs: { status: string }[];
+      steps: { toolUseId: string; summary: string }[];
+      approvals: { id: string }[];
+      questions: unknown[];
+    };
+    expect(page.runs[0]?.status).toBe('waiting_approval');
+    expect(page.steps[0]).toMatchObject({
+      toolUseId: 'toolu-1',
+      summary: 'Bash: git push origin x',
+    });
+    expect(page.steps).toHaveLength(50);
+    expect(page.steps.map(({ toolUseId }) => toolUseId)).toEqual(
+      Array.from({ length: 50 }, (_, index) => `toolu-${index + 1}`),
+    );
+    expect(page.approvals.map((a) => a.id)).toContain(approvalId);
+    expect(page.questions).toEqual([]);
+    const decisionPath = `/api/orgs/${orgId}/approvals/${approvalId}/decision`;
+    expect(
+      (
+        await app.request(decisionPath, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ decision: 'approve' }),
+        })
+      ).status,
+    ).toBe(200);
+    const repeated = await app.request(decisionPath, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ decision: 'deny' }),
+    });
+    expect(repeated.status).toBe(409);
+    expect(await repeated.json()).toMatchObject({
+      error: { code: 'already_decided' },
+    });
+    expect(memberId).toBeTruthy();
+    // Execução concluída: o cartão já decidido continua no GET (recarga não some com ele).
+    await db
+      .update(schema.agentRuns)
+      .set({ status: 'done', finishedAt: new Date() })
+      .where(eq(schema.agentRuns.id, run.id));
+    const reloaded = (await (
+      await app.request(`/api/orgs/${orgId}/channels/${channelId}/messages`, {
+        headers: { cookie: session.cookie },
+      })
+    ).json()) as {
+      approvals: { id: string; status: string }[];
+      runs: { id: string; status: string }[];
+      steps: { runId: string; seq: number; summary: string }[];
+    };
+    expect(reloaded.approvals).toMatchObject([
+      { id: approvalId, status: 'approved' },
+    ]);
+    expect(reloaded.runs).toContainEqual(
+      expect.objectContaining({ id: run.id, status: 'done' }),
+    );
+    expect(reloaded.steps).toHaveLength(50);
+    expect(reloaded.steps).toContainEqual(
+      expect.objectContaining({
+        runId: run.id,
+        seq: 1,
+        summary: 'Bash: git push origin x',
+      }),
+    );
   });
 
   it('serves the authenticated profile and only channel members', async () => {
@@ -523,6 +697,7 @@ describe('server API', () => {
       triggerMessageId: message.id,
       status: 'running' as const,
       errorCode: null,
+      updatedAt: new Date().toISOString(),
     };
     let messageLoads = 0;
     const realtime = createBrowserRealtime({

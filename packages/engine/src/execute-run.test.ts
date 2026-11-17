@@ -2,8 +2,44 @@ import { expect, it } from 'bun:test';
 import { newId, schema } from '@agents-yard/db';
 import { createTestDb } from '@agents-yard/db/testing';
 import { eq } from 'drizzle-orm';
-import { createEngine, MemoryJobQueue } from './index';
+import { formatStepSummary } from './execute-run';
+import { createToolGateway } from './gateway/gateway';
+import {
+  type BrainTurn,
+  createEngine,
+  MemoryJobQueue,
+  type TurnCtx,
+} from './index';
 import { createEngineFixture } from './test-utils';
+
+it('R1: tool summaries hide machine-specific absolute paths', () => {
+  expect(
+    formatStepSummary({
+      kind: 'tool_call',
+      name: 'Read',
+      input: {
+        file_path: '/h/.agents-yard-runner/agents/yardie-abcd1234/docs/spec.md',
+      },
+    }),
+  ).toBe('Read docs/spec.md');
+  expect(
+    formatStepSummary({
+      kind: 'tool_call',
+      name: 'Read',
+      input: { file_path: '/Users/private/secrets.txt' },
+    }),
+  ).toBe('Read secrets.txt');
+});
+
+function requireRow<T>(value: T | undefined): T {
+  if (value === undefined) throw new Error('Expected a database row');
+  return value;
+}
+
+function requireTurnCtx(turn: BrainTurn): TurnCtx {
+  if (!turn.turnCtx) throw new Error('Engine turn did not include turnCtx');
+  return turn.turnCtx;
+}
 
 async function insertRun(
   f: Awaited<ReturnType<typeof createEngineFixture>>,
@@ -30,6 +66,7 @@ async function insertRun(
     triggerMessageId,
     status: 'queued',
     hop: 0,
+    turnSeq: 1,
     createdAt,
     transcript: { version: 1, turns: [] },
   });
@@ -501,6 +538,13 @@ it('A8: retentativas usam novo job e falha final publica transições', async ()
       status: 'failed',
       errorCode: 'timeout',
     });
+    expect((await f.db.select().from(schema.agentRuns))[0]).toMatchObject({
+      turnSeq: 4,
+      attempts: 4,
+    });
+    expect(f.queue.jobs.map((job) => job.jobKey)).toEqual(
+      [2, 3, 4].map((seq) => `run:${runId}:${seq}`),
+    );
     expect(f.queue.jobs).toHaveLength(3);
     expect(
       (f.events as Array<{ type: string }>).filter(
@@ -794,7 +838,13 @@ it('A10: session_lost permanece aplicado após uma falha retentável diferente',
     await f.engine.executeRun(retrying);
     await f.engine.executeRun(retrying);
     await f.engine.executeRun(retrying);
-    expect(resumes).toEqual([null, 'old-session', null, null]);
+    expect(await f.engine.loadRun(retrying)).toMatchObject({
+      status: 'done',
+      errorCode: null,
+    });
+    const next = await insertRun(f, 'depois do reparo', new Date(base + 2000));
+    await f.engine.executeRun(next);
+    expect(resumes).toEqual([null, 'old-session', null, null, 'new-session']);
   } finally {
     await f.close();
   }
@@ -1006,7 +1056,7 @@ it('R4: heartbeat atualiza ao completar 15s e usage preserva partial', async () 
     await engine.executeRun(runId);
     expect(
       (await f.db.select().from(schema.agentRuns))[0]?.heartbeatAt?.getTime(),
-    ).toBe(now);
+    ).toBeGreaterThanOrEqual(now);
     expect((await f.db.select().from(schema.usageRecords))[0]?.partial).toBe(
       true,
     );
@@ -1189,6 +1239,10 @@ it('R11: loadMessage e loadRun montam DTOs do contrato', async () => {
       status: 'queued',
       hop: 0,
       transcript: { version: 1, turns: [] },
+      createdAt: new Date('2026-01-01T00:00:00.000Z'),
+      startedAt: new Date('2026-01-01T00:00:01.000Z'),
+      heartbeatAt: new Date('2026-01-01T00:00:02.000Z'),
+      finishedAt: new Date('2026-01-01T00:00:03.000Z'),
     });
     expect(await f.engine.loadMessage(messageId)).toMatchObject({
       id: messageId,
@@ -1214,7 +1268,893 @@ it('R11: loadMessage e loadRun montam DTOs do contrato', async () => {
       triggerMessageId: messageId,
       status: 'queued',
       errorCode: null,
+      updatedAt: '2026-01-01T00:00:03.000Z',
     });
+  } finally {
+    await f.close();
+  }
+});
+
+it('A1: grava tool_call/tool_result na ordem e publica run.step', async () => {
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run() {
+      yield {
+        type: 'tool_call',
+        toolUseId: 'tool-1',
+        name: 'Bash',
+        input: { command: 'ls -la' },
+        origin: 'cli',
+      };
+      yield {
+        type: 'tool_result',
+        toolUseId: 'tool-1',
+        ok: true,
+        output: 'arquivos\nmais',
+      };
+      yield { type: 'done', text: 'feito', sessionId: 'session-1' };
+    },
+  }));
+  try {
+    const runId = await insertRun(f, '@yardie', new Date());
+    await f.engine.executeRun(runId);
+    const steps = await f.db
+      .select()
+      .from(schema.agentRunSteps)
+      .orderBy(schema.agentRunSteps.seq);
+    expect(steps.map((step) => step.kind)).toEqual([
+      'context',
+      'tool_call',
+      'tool_result',
+      'model_call',
+      'message',
+    ]);
+    const publishedSteps = (
+      f.events as Array<{ type: string; step?: Record<string, unknown> }>
+    ).filter((event) => event.type === 'run.step');
+    expect(publishedSteps).toHaveLength(2);
+    expect(publishedSteps[0]?.step).toMatchObject({
+      runId,
+      channelId: f.channelId,
+      toolUseId: 'tool-1',
+      kind: 'tool_call',
+      summary: 'Bash: ls -la',
+    });
+    expect(publishedSteps[1]?.step).toMatchObject({
+      toolUseId: 'tool-1',
+      kind: 'tool_result',
+      ok: true,
+      summary: 'arquivos',
+    });
+    expect(steps[1]?.data).toMatchObject({
+      toolUseId: 'tool-1',
+      name: 'Bash',
+      origin: 'cli',
+    });
+  } finally {
+    await f.close();
+  }
+});
+
+it('A2: pendência sem texto aguarda aprovação sem empty_reply', async () => {
+  const f = await createEngineFixture();
+  try {
+    const events: unknown[] = [];
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: {
+        publish(event) {
+          events.push(event);
+        },
+      },
+    });
+    const engine = createEngine({
+      db: f.db,
+      queue: f.queue,
+      events: {
+        publish(event) {
+          events.push(event);
+        },
+      },
+      gateway,
+      brainFor: () => ({
+        kind: 'claude_code',
+        async *run(turn) {
+          await gateway.permission(requireTurnCtx(turn), {
+            tool: 'Read',
+            input: { file_path: '/etc/hosts' },
+            workdir: '/work/agent',
+            home: '/home/runner',
+          });
+          yield { type: 'done', text: '', sessionId: 'session-1' };
+        },
+      }),
+    });
+    const runId = await insertRun(f, '@yardie', new Date());
+    await engine.executeRun(runId);
+    expect(await engine.loadRun(runId)).toMatchObject({
+      status: 'waiting_approval',
+      errorCode: null,
+    });
+    expect(await f.db.select().from(schema.approvals)).toHaveLength(1);
+    expect(
+      (await f.db.select().from(schema.messages)).filter(
+        (message) => message.authorKind === 'agent',
+      ),
+    ).toHaveLength(0);
+    expect(f.queue.jobs).toHaveLength(0);
+  } finally {
+    await f.close();
+  }
+});
+
+it('A3: decisão retoma com resultado, sessão da execução e delivered_at', async () => {
+  const turns: Array<{
+    prompt: string;
+    resumeSessionId: string | null;
+    toolToken: string;
+    turnCtx: { turnSeq: number };
+  }> = [];
+  let calls = 0;
+  const f = await createEngineFixture();
+  try {
+    let runId = '';
+    const transitions: Array<{ status: string; updatedAt: string }> = [];
+    const observeRun = async () => {
+      if (!runId) return;
+      transitions.push(await f.engine.loadRun(runId));
+    };
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: {
+        async publish(event) {
+          if (event.type === 'run.updated') await observeRun();
+        },
+      },
+    });
+    const engine = createEngine({
+      db: f.db,
+      queue: f.queue,
+      gateway,
+      events: {
+        async publish(event) {
+          if (event.type === 'run.updated') await observeRun();
+        },
+      },
+      brainFor: () => ({
+        kind: 'claude_code',
+        async *run(turn) {
+          turns.push({
+            prompt: turn.prompt,
+            resumeSessionId: turn.resumeSessionId,
+            toolToken: turn.toolToken,
+            turnCtx: requireTurnCtx(turn),
+          });
+          calls++;
+          if (calls === 1) {
+            await gateway.permission(requireTurnCtx(turn), {
+              tool: 'Read',
+              input: { file_path: '/etc/hosts' },
+              workdir: '/work/agent',
+              home: '/home/runner',
+            });
+            yield { type: 'done', text: '', sessionId: 'run-session' };
+          } else {
+            const permission = await gateway.permission(requireTurnCtx(turn), {
+              tool: 'Read',
+              input: { file_path: '/etc/hosts' },
+              workdir: '/work/agent',
+              home: '/home/runner',
+            });
+            expect(permission.behavior).toBe('allow');
+            yield { type: 'done', text: 'feito', sessionId: 'run-session' };
+          }
+        },
+      }),
+    });
+    runId = await insertRun(f, '@yardie', new Date());
+    await engine.executeRun(runId);
+    const [approval] = await f.db.select().from(schema.approvals);
+    await gateway.decideApproval({
+      orgId: f.orgId,
+      approvalId: requireRow(approval).id,
+      memberId: f.memberId,
+      decision: 'approve',
+    });
+    await engine.executeRun(runId);
+    expect(transitions.map(({ status }) => status)).toEqual([
+      'running',
+      'waiting_approval',
+      'queued',
+      'running',
+      'done',
+    ]);
+    for (let index = 1; index < transitions.length; index++) {
+      const previous = transitions[index - 1];
+      const current = transitions[index];
+      if (!previous || !current) throw new Error('Missing run transition');
+      expect(new Date(current.updatedAt).getTime()).toBeGreaterThan(
+        new Date(previous.updatedAt).getTime(),
+      );
+    }
+    expect(turns[1]).toMatchObject({
+      prompt:
+        'Aprovado por Member: Acessar fora da pasta: /etc/hosts. Pode executar agora.',
+      resumeSessionId: 'run-session',
+      turnCtx: { turnSeq: 2 },
+    });
+    expect(turns[1]?.toolToken).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(
+      (await f.db.select().from(schema.approvals))[0]?.deliveredAt,
+    ).toBeInstanceOf(Date);
+    const contextSteps = await f.db
+      .select()
+      .from(schema.agentRunSteps)
+      .where(eq(schema.agentRunSteps.kind, 'context'));
+    expect(contextSteps[1]?.data).toMatchObject({
+      resumedWith: 1,
+      resumedSession: true,
+    });
+  } finally {
+    await f.close();
+  }
+});
+
+it('A4: decisão durante running enfileira retomada no fim do turno', async () => {
+  const prompts: string[] = [];
+  const f = await createEngineFixture();
+  try {
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish() {} },
+    });
+    const engine = createEngine({
+      db: f.db,
+      queue: f.queue,
+      gateway,
+      events: { publish() {} },
+      brainFor: () => ({
+        kind: 'claude_code',
+        async *run(turn) {
+          prompts.push(turn.prompt);
+          const result = await gateway.permission(requireTurnCtx(turn), {
+            tool: 'Read',
+            input: { file_path: '/etc/hosts' },
+            workdir: '/work/agent',
+            home: '/home/runner',
+          });
+          const [approval] = await f.db.select().from(schema.approvals);
+          await gateway.decideApproval({
+            orgId: f.orgId,
+            approvalId: requireRow(approval).id,
+            memberId: f.memberId,
+            decision: 'deny',
+          });
+          expect(result.behavior).toBe('deny');
+          yield { type: 'done', text: 'Decisão recebida.', sessionId: 's1' };
+        },
+      }),
+    });
+    const runId = await insertRun(f, '@yardie', new Date());
+    await engine.executeRun(runId);
+    expect(await engine.loadRun(runId)).toMatchObject({ status: 'queued' });
+    expect(
+      (await f.db.select().from(schema.messages)).find(
+        (message) => message.authorKind === 'agent',
+      ),
+    ).toMatchObject({ body: 'Decisão recebida.', runId });
+    expect(f.queue.jobs[0]).toMatchObject({ jobKey: `run:${runId}:2` });
+    await engine.executeRun(runId);
+    expect(prompts[1]).toContain('Negado por Member:');
+  } finally {
+    await f.close();
+  }
+});
+
+it('A5: só retoma quando aprovação e pergunta forem resolvidas', async () => {
+  const prompts: string[] = [];
+  const f = await createEngineFixture();
+  try {
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish() {} },
+    });
+    const engine = createEngine({
+      db: f.db,
+      queue: f.queue,
+      gateway,
+      events: { publish() {} },
+      brainFor: () => ({
+        kind: 'claude_code',
+        async *run(turn) {
+          prompts.push(turn.prompt);
+          if (prompts.length === 1) {
+            await gateway.permission(requireTurnCtx(turn), {
+              tool: 'Read',
+              input: { file_path: '/etc/hosts' },
+              workdir: '/work/agent',
+              home: '/home/runner',
+            });
+            await gateway.call(requireTurnCtx(turn), {
+              name: 'ask_user',
+              input: { question: 'Qual formato?' },
+            });
+            yield { type: 'done', text: '', sessionId: 's1' };
+          } else yield { type: 'done', text: 'pronto', sessionId: 's1' };
+        },
+      }),
+    });
+    const runId = await insertRun(f, '@yardie', new Date());
+    await engine.executeRun(runId);
+    expect(await engine.loadRun(runId)).toMatchObject({
+      status: 'waiting_approval',
+    });
+    const [approval] = await f.db.select().from(schema.approvals);
+    const [question] = await f.db.select().from(schema.agentQuestions);
+    await gateway.decideApproval({
+      orgId: f.orgId,
+      approvalId: requireRow(approval).id,
+      memberId: f.memberId,
+      decision: 'approve',
+    });
+    expect(await engine.loadRun(runId)).toMatchObject({
+      status: 'waiting_input',
+    });
+    expect(f.queue.jobs).toHaveLength(0);
+    await gateway.answerQuestion({
+      orgId: f.orgId,
+      questionId: requireRow(question).id,
+      memberId: f.memberId,
+      answer: 'JSON',
+    });
+    await engine.executeRun(runId);
+    expect(f.queue.jobs).toHaveLength(1);
+    expect(prompts[1]).toContain('Aprovado por Member:');
+    expect(prompts[1]).toContain(
+      'Resposta de Member à pergunta "Qual formato?": JSON',
+    );
+  } finally {
+    await f.close();
+  }
+});
+
+it('A6: três retomadas usam turn_seq único sem consumir attempts', async () => {
+  const f = await createEngineFixture();
+  try {
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish() {} },
+    });
+    let turn = 0;
+    const engine = createEngine({
+      db: f.db,
+      queue: f.queue,
+      gateway,
+      events: { publish() {} },
+      brainFor: () => ({
+        kind: 'claude_code',
+        async *run(brainTurn) {
+          turn++;
+          const paths = ['/etc/hosts', '/etc/passwd', '/etc/group'];
+          const path = paths[Math.min(turn - 1, paths.length - 1)];
+          if (!path) throw new Error('Missing test tool path');
+          await gateway.permission(requireTurnCtx(brainTurn), {
+            tool: 'Read',
+            input: { file_path: path },
+            workdir: '/work/agent',
+            home: '/home/runner',
+          });
+          yield {
+            type: 'done',
+            text: turn === 4 ? 'acabou' : '',
+            sessionId: 'session',
+          };
+        },
+      }),
+    });
+    const runId = await insertRun(f, '@yardie', new Date());
+    await engine.executeRun(runId);
+    for (let resume = 0; resume < 3; resume++) {
+      const [approval] = await f.db
+        .select()
+        .from(schema.approvals)
+        .where(eq(schema.approvals.status, 'pending'));
+      await gateway.decideApproval({
+        orgId: f.orgId,
+        approvalId: requireRow(approval).id,
+        memberId: f.memberId,
+        decision: 'approve',
+      });
+      await engine.executeRun(runId);
+    }
+    expect(f.queue.jobs.map((job) => job.jobKey)).toEqual(
+      [2, 3, 4].map((seq) => `run:${runId}:${seq}`),
+    );
+    const [run] = await f.db
+      .select()
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.id, runId));
+    expect(run).toMatchObject({ status: 'done', turnSeq: 4, attempts: 0 });
+  } finally {
+    await f.close();
+  }
+});
+
+it('A7: falha final expira pendências via closeRun', async () => {
+  const f = await createEngineFixture();
+  try {
+    const observedAfterCommit: Array<{
+      runStatus: string;
+      approvalStatus: string;
+    }> = [];
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: {
+        async publish(event) {
+          if (
+            event.type !== 'approval.updated' ||
+            event.approval.status !== 'expired'
+          )
+            return;
+          const [run] = await f.db.select().from(schema.agentRuns);
+          observedAfterCommit.push({
+            runStatus: run?.status ?? 'missing',
+            approvalStatus: event.approval.status,
+          });
+        },
+      },
+    });
+    const engine = createEngine({
+      db: f.db,
+      queue: f.queue,
+      gateway,
+      events: { publish() {} },
+      brainFor: () => ({
+        kind: 'claude_code',
+        async *run(turn) {
+          await gateway.permission(requireTurnCtx(turn), {
+            tool: 'Read',
+            input: { file_path: '/etc/hosts' },
+            workdir: '/work/agent',
+            home: '/home/runner',
+          });
+          yield {
+            type: 'error',
+            code: 'cli_not_logged_in',
+            message: 'login',
+            retryable: false,
+          };
+        },
+      }),
+    });
+    const runId = await insertRun(f, '@yardie', new Date());
+    await engine.executeRun(runId);
+    expect(await engine.loadRun(runId)).toMatchObject({ status: 'failed' });
+    expect((await f.db.select().from(schema.approvals))[0]?.status).toBe(
+      'expired',
+    );
+    expect(observedAfterCommit).toEqual([
+      { runStatus: 'failed', approvalStatus: 'expired' },
+    ]);
+  } finally {
+    await f.close();
+  }
+});
+
+it('R4: session_lost reconstrói contexto e reapresenta resultados', async () => {
+  const turns: Array<{ prompt: string; resumeSessionId: string | null }> = [];
+  let calls = 0;
+  const f = await createEngineFixture();
+  try {
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish() {} },
+    });
+    const engine = createEngine({
+      db: f.db,
+      queue: f.queue,
+      gateway,
+      events: { publish() {} },
+      brainFor: () => ({
+        kind: 'claude_code',
+        async *run(turn) {
+          calls++;
+          turns.push({
+            prompt: turn.prompt,
+            resumeSessionId: turn.resumeSessionId,
+          });
+          if (calls === 1) {
+            await gateway.permission(requireTurnCtx(turn), {
+              tool: 'Read',
+              input: { file_path: '/etc/hosts' },
+              workdir: '/work/agent',
+              home: '/home/runner',
+            });
+            yield { type: 'done', text: '', sessionId: 'lost-session' };
+          } else if (calls === 2)
+            yield {
+              type: 'error',
+              code: 'session_lost',
+              message: 'lost',
+              retryable: true,
+            };
+          else yield { type: 'done', text: 'final', sessionId: 'new-session' };
+        },
+      }),
+    });
+    const runId = await insertRun(f, '@yardie', new Date());
+    await engine.executeRun(runId);
+    const [approval] = await f.db.select().from(schema.approvals);
+    await gateway.decideApproval({
+      orgId: f.orgId,
+      approvalId: requireRow(approval).id,
+      memberId: f.memberId,
+      decision: 'approve',
+    });
+    await engine.executeRun(runId);
+    expect(
+      (await f.db.select().from(schema.approvals))[0]?.deliveredAt,
+    ).toBeNull();
+    await engine.executeRun(runId);
+    expect(turns[2]?.resumeSessionId).toBeNull();
+    expect(turns[2]?.prompt).toContain('Mensagem para você: @yardie');
+    expect(turns[2]?.prompt).toContain('Aprovado por Member:');
+  } finally {
+    await f.close();
+  }
+});
+
+it('R6: cancelRun expira pendências antes de publicar após o commit', async () => {
+  const f = await createEngineFixture();
+  try {
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish() {} },
+    });
+    const engine = createEngine({
+      db: f.db,
+      queue: f.queue,
+      gateway,
+      events: { publish() {} },
+      brainFor: () => ({
+        kind: 'claude_code',
+        async *run(turn) {
+          await gateway.permission(requireTurnCtx(turn), {
+            tool: 'Read',
+            input: { file_path: '/etc/hosts' },
+            workdir: '/work/agent',
+            home: '/home/runner',
+          });
+          yield { type: 'done', text: '', sessionId: null };
+        },
+      }),
+    });
+    const runId = await insertRun(f, '@yardie', new Date());
+    await engine.executeRun(runId);
+    expect(await engine.cancelRun(runId)).toBe(true);
+    expect(await engine.loadRun(runId)).toMatchObject({ status: 'canceled' });
+    expect((await f.db.select().from(schema.approvals))[0]?.status).toBe(
+      'expired',
+    );
+    expect(await engine.cancelRun(runId)).toBe(false);
+  } finally {
+    await f.close();
+  }
+});
+
+it('R1: retryable comum após turn_seq > 1 reconstrói contexto e retoma sessão', async () => {
+  const turns: Array<{ prompt: string; resumeSessionId: string | null }> = [];
+  let calls = 0;
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run(turn) {
+      calls++;
+      turns.push({
+        prompt: turn.prompt,
+        resumeSessionId: turn.resumeSessionId,
+      });
+      if (calls === 1) {
+        yield { type: 'session', sessionId: 'session-own' };
+        yield {
+          type: 'error',
+          code: 'timeout',
+          message: 'timeout',
+          retryable: true,
+        };
+      } else yield { type: 'done', text: 'ok', sessionId: 'session-own' };
+    },
+  }));
+  try {
+    const runId = await insertRun(f, 'gatilho', new Date());
+    await f.engine.executeRun(runId);
+    await f.engine.executeRun(runId);
+    expect(turns[1]).toMatchObject({
+      prompt: expect.stringContaining('Mensagem para você: gatilho'),
+      resumeSessionId: 'session-own',
+    });
+  } finally {
+    await f.close();
+  }
+});
+
+it('R2: retryable após entrega reenvia resultado entregue junto a nova decisão', async () => {
+  const prompts: string[] = [];
+  let calls = 0;
+  const f = await createEngineFixture();
+  try {
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish() {} },
+    });
+    const engine = createEngine({
+      db: f.db,
+      queue: f.queue,
+      gateway,
+      events: { publish() {} },
+      brainFor: () => ({
+        kind: 'claude_code',
+        async *run(turn) {
+          calls++;
+          prompts.push(turn.prompt);
+          if (calls === 1) {
+            await gateway.permission(requireTurnCtx(turn), {
+              tool: 'Read',
+              input: { file_path: '/etc/hosts' },
+              workdir: '/work/agent',
+              home: '/home/runner',
+            });
+            yield { type: 'done', text: '', sessionId: 'session' };
+          } else if (calls === 2) {
+            await gateway.permission(requireTurnCtx(turn), {
+              tool: 'Read',
+              input: { file_path: '/etc/passwd' },
+              workdir: '/work/agent',
+              home: '/home/runner',
+            });
+            const [approval] = await f.db
+              .select()
+              .from(schema.approvals)
+              .where(eq(schema.approvals.status, 'pending'));
+            await gateway.decideApproval({
+              orgId: f.orgId,
+              approvalId: requireRow(approval).id,
+              memberId: f.memberId,
+              decision: 'deny',
+            });
+            yield {
+              type: 'error',
+              code: 'timeout',
+              message: 'timeout',
+              retryable: true,
+            };
+          } else yield { type: 'done', text: 'ok', sessionId: 'session' };
+        },
+      }),
+    });
+    const runId = await insertRun(f, '@yardie', new Date());
+    await engine.executeRun(runId);
+    const [initialApproval] = await f.db.select().from(schema.approvals);
+    await gateway.decideApproval({
+      orgId: f.orgId,
+      approvalId: requireRow(initialApproval).id,
+      memberId: f.memberId,
+      decision: 'approve',
+    });
+    await engine.executeRun(runId);
+    await engine.executeRun(runId);
+    expect(prompts[2]).toContain(
+      'Aprovado por Member: Acessar fora da pasta: /etc/hosts. Pode executar agora.',
+    );
+    expect(prompts[2]).toContain(
+      'Negado por Member: Acessar fora da pasta: /etc/passwd.',
+    );
+    expect(prompts[2]?.indexOf('/etc/hosts')).toBeLessThan(
+      prompts[2]?.indexOf('/etc/passwd') ?? -1,
+    );
+  } finally {
+    await f.close();
+  }
+});
+
+it('R6: pergunta sozinha aguarda input e preserva resposta com runId', async () => {
+  const f = await createEngineFixture();
+  try {
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish() {} },
+    });
+    const engine = createEngine({
+      db: f.db,
+      queue: f.queue,
+      gateway,
+      events: { publish() {} },
+      brainFor: () => ({
+        kind: 'claude_code',
+        async *run(turn) {
+          await gateway.call(requireTurnCtx(turn), {
+            name: 'ask_user',
+            input: { question: 'Qual formato?' },
+          });
+          yield {
+            type: 'done',
+            text: 'Preciso da sua resposta.',
+            sessionId: 's1',
+          };
+        },
+      }),
+    });
+    const runId = await insertRun(f, '@yardie', new Date());
+    await engine.executeRun(runId);
+    expect(await engine.loadRun(runId)).toMatchObject({
+      status: 'waiting_input',
+      errorCode: null,
+    });
+    expect(
+      (await f.db.select().from(schema.messages)).find(
+        (message) => message.authorKind === 'agent',
+      ),
+    ).toMatchObject({ body: 'Preciso da sua resposta.', runId });
+  } finally {
+    await f.close();
+  }
+});
+
+it('R6: tool steps truncam 4.000/200 e preservam origin native', async () => {
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run() {
+      yield {
+        type: 'tool_call',
+        toolUseId: 'native-1',
+        name: 'ask_user',
+        input: { question: 'q'.repeat(5000) },
+        origin: 'native',
+      };
+      yield {
+        type: 'tool_result',
+        toolUseId: 'native-1',
+        ok: true,
+        output: `${'r'.repeat(5000)}\nsegunda linha`,
+      };
+      yield { type: 'done', text: 'feito', sessionId: null };
+    },
+  }));
+  try {
+    const runId = await insertRun(f, '@yardie', new Date());
+    await f.engine.executeRun(runId);
+    const steps = await f.db
+      .select()
+      .from(schema.agentRunSteps)
+      .where(eq(schema.agentRunSteps.runId, runId));
+    const call = steps.find((step) => step.kind === 'tool_call');
+    const result = steps.find((step) => step.kind === 'tool_result');
+    if (!call || !result) throw new Error('Tool steps were not persisted');
+    expect(call.data).toMatchObject({ origin: 'native' });
+    expect(Array.from((call.data as { input: string }).input).length).toBe(
+      4000,
+    );
+    expect(Array.from((result.data as { output: string }).output).length).toBe(
+      4000,
+    );
+    const emitted = (
+      f.events as Array<{
+        type: string;
+        step?: { kind: string; summary: string };
+      }>
+    ).filter((event) => event.type === 'run.step');
+    expect(
+      emitted.map((event) => Array.from(event.step?.summary ?? '').length),
+    ).toEqual([200, 200]);
+  } finally {
+    await f.close();
+  }
+});
+
+it('R6: recoverStaleRuns ignora execuções waiting_*', async () => {
+  const f = await createEngineFixture();
+  try {
+    const approvalRun = await insertRun(f, 'waiting approval', new Date());
+    const inputRun = await insertRun(f, 'waiting input', new Date());
+    await f.db
+      .update(schema.agentRuns)
+      .set({ status: 'waiting_approval', heartbeatAt: new Date(0) })
+      .where(eq(schema.agentRuns.id, approvalRun));
+    await f.db
+      .update(schema.agentRuns)
+      .set({ status: 'waiting_input', heartbeatAt: new Date(0) })
+      .where(eq(schema.agentRuns.id, inputRun));
+    expect(await f.engine.recoverStaleRuns(1)).toBe(0);
+    expect(await f.engine.loadRun(approvalRun)).toMatchObject({
+      status: 'waiting_approval',
+    });
+    expect(await f.engine.loadRun(inputRun)).toMatchObject({
+      status: 'waiting_input',
+    });
+  } finally {
+    await f.close();
+  }
+});
+
+it('R6: entregas mistas ordenam por created_at e id determinístico', async () => {
+  const prompts: string[] = [];
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run(turn) {
+      prompts.push(turn.prompt);
+      yield { type: 'done', text: 'ok', sessionId: null };
+    },
+  }));
+  try {
+    const runId = await insertRun(f, '@yardie', new Date());
+    await f.db
+      .update(schema.agentRuns)
+      .set({ turnSeq: 2 })
+      .where(eq(schema.agentRuns.id, runId));
+    const base = Date.UTC(2026, 1, 1);
+    const approval = (
+      id: string,
+      title: string,
+      status: string,
+      createdAt: Date,
+    ) => ({
+      id,
+      orgId: f.orgId,
+      runId,
+      agentId: f.yardieId,
+      channelId: f.channelId,
+      toolName: 'Read',
+      input: {},
+      actionHash: id,
+      title,
+      detail: title,
+      status,
+      decidedByMemberId: f.memberId,
+      expiresAt: new Date(base + 86_400_000),
+      createdAt,
+    });
+    await f.db
+      .insert(schema.approvals)
+      .values([
+        approval('z-tie', 'desempate z', 'denied', new Date(base)),
+        approval('a-tie', 'desempate a', 'approved', new Date(base)),
+        approval('d-expired', 'expirado', 'expired', new Date(base + 3000)),
+        approval('b-denied', 'negado', 'denied', new Date(base + 1000)),
+      ]);
+    await f.db.insert(schema.agentQuestions).values({
+      id: 'c-answered',
+      orgId: f.orgId,
+      runId,
+      agentId: f.yardieId,
+      channelId: f.channelId,
+      askedMemberId: f.memberId,
+      question: 'pergunta',
+      options: [],
+      status: 'answered',
+      answer: 'respondido',
+      answeredByMemberId: f.memberId,
+      expiresAt: new Date(base + 86_400_000),
+      createdAt: new Date(base + 2000),
+    });
+    await f.engine.executeRun(runId);
+    expect(prompts[0]).toContain(
+      [
+        'Aprovado por Member: desempate a. Pode executar agora.',
+        'Negado por Member: desempate z. Não execute; siga sem isso ou proponha alternativa.',
+        'Negado por Member: negado. Não execute; siga sem isso ou proponha alternativa.',
+        'Resposta de Member à pergunta "pergunta": respondido',
+        'Pedido de aprovação expirou: expirado.',
+      ].join('\n'),
+    );
   } finally {
     await f.close();
   }

@@ -426,7 +426,7 @@ it('A7: restringe formato e unicidade de handle e nome de canal', async () => {
   }
 });
 
-it('A8: todas as tabelas novas têm org_id obrigatório no catálogo', async () => {
+it('A5: as tabelas do passo têm org_id obrigatório no catálogo', async () => {
   const db = await createTestDb();
   try {
     const result = await db.$client.query<{ table_name: string }>(`
@@ -444,6 +444,8 @@ it('A8: todas as tabelas novas têm org_id obrigatório no catálogo', async () 
       'messages',
       'agent_runs',
       'agent_run_steps',
+      'approvals',
+      'agent_questions',
       'usage_records',
     ]) {
       expect(tenantTables.has(tableName)).toBe(true);
@@ -484,6 +486,214 @@ it('A10: seedWorkspace é idempotente para um usuário existente', async () => {
     expect(await db.select().from(schema.machines)).toHaveLength(1);
     expect(await db.select().from(schema.agents)).toHaveLength(1);
     expect(await db.select().from(schema.channelMembers)).toHaveLength(2);
+  } finally {
+    await db.$client.close();
+  }
+});
+
+it('A1: aceita estados de espera e inicia turn_seq em zero', async () => {
+  const db = await createTestDb();
+  try {
+    await seedRunContext(db);
+    for (const status of ['waiting_approval', 'waiting_input']) {
+      const messageId = `message-${status}`;
+      await db.insert(schema.messages).values({
+        id: messageId,
+        orgId: 'org-run',
+        channelId: 'channel-run',
+        authorKind: 'system',
+        body: 'trigger',
+        hop: 0,
+      });
+      await db.insert(schema.agentRuns).values({
+        id: `run-${status}`,
+        orgId: 'org-run',
+        agentId: 'agent-run',
+        channelId: 'channel-run',
+        triggerMessageId: messageId,
+        status,
+        hop: 0,
+        transcript: { version: 1, turns: [] },
+      });
+    }
+    const runs = await db.select().from(schema.agentRuns);
+    expect(runs.map((run) => run.turnSeq)).toEqual([0, 0]);
+  } finally {
+    await db.$client.close();
+  }
+});
+
+it('A2: aceita novos tipos de passo e rejeita tipos desconhecidos', async () => {
+  const db = await createTestDb();
+  try {
+    await seedRunContext(db);
+    await db.insert(schema.agentRuns).values({
+      id: 'run-step-kinds',
+      orgId: 'org-run',
+      agentId: 'agent-run',
+      channelId: 'channel-run',
+      triggerMessageId: 'message-run',
+      status: 'queued',
+      hop: 0,
+      transcript: { version: 1, turns: [] },
+    });
+    for (const [seq, kind] of [
+      'tool_call',
+      'tool_result',
+      'approval',
+      'question',
+    ].entries()) {
+      await db.insert(schema.agentRunSteps).values({
+        id: `step-${kind}`,
+        orgId: 'org-run',
+        runId: 'run-step-kinds',
+        seq: seq + 1,
+        kind,
+        data: {},
+      });
+    }
+    await expect(
+      Promise.resolve(
+        db.insert(schema.agentRunSteps).values({
+          id: 'step-unknown',
+          orgId: 'org-run',
+          runId: 'run-step-kinds',
+          seq: 5,
+          kind: 'unknown',
+          data: {},
+        }),
+      ),
+    ).rejects.toThrow();
+  } finally {
+    await db.$client.close();
+  }
+});
+
+it('A3: aceita approvals válidas e rejeita status ou execução inválidos', async () => {
+  const db = await createTestDb();
+  try {
+    await seedRunContext(db);
+    await db.insert(schema.agentRuns).values({
+      id: 'run-approval',
+      orgId: 'org-run',
+      agentId: 'agent-run',
+      channelId: 'channel-run',
+      triggerMessageId: 'message-run',
+      status: 'queued',
+      hop: 0,
+      transcript: { version: 1, turns: [] },
+    });
+    await db.insert(schema.approvals).values({
+      id: 'approval-valid',
+      orgId: 'org-run',
+      runId: 'run-approval',
+      agentId: 'agent-run',
+      channelId: 'channel-run',
+      toolName: 'Write',
+      input: { file_path: 'notes.md' },
+      actionHash: 'hash',
+      title: 'Write notes',
+      detail: 'Create notes.md',
+      expiresAt: new Date('2026-11-18T00:00:00Z'),
+    });
+    const [approval] = await db.select().from(schema.approvals);
+    expect(approval?.deliveredAt).toBeNull();
+    expect(approval?.executedAt).toBeNull();
+    await expect(
+      Promise.resolve(
+        db.insert(schema.approvals).values({
+          id: 'approval-invalid-status',
+          orgId: 'org-run',
+          runId: 'run-approval',
+          agentId: 'agent-run',
+          channelId: 'channel-run',
+          toolName: 'Write',
+          input: {},
+          actionHash: 'hash-2',
+          title: 'Write notes',
+          detail: 'Create notes.md',
+          status: 'waiting',
+          expiresAt: new Date('2026-11-18T00:00:00Z'),
+        }),
+      ),
+    ).rejects.toThrow();
+    await expect(
+      Promise.resolve(
+        db.insert(schema.approvals).values({
+          id: 'approval-missing-run',
+          orgId: 'org-run',
+          runId: 'missing-run',
+          agentId: 'agent-run',
+          channelId: 'channel-run',
+          toolName: 'Write',
+          input: {},
+          actionHash: 'hash-3',
+          title: 'Write notes',
+          detail: 'Create notes.md',
+          expiresAt: new Date('2026-11-18T00:00:00Z'),
+        }),
+      ),
+    ).rejects.toThrow();
+  } finally {
+    await db.$client.close();
+  }
+});
+
+it('A4: aplica padrão de opções e limites de tamanho às perguntas', async () => {
+  const db = await createTestDb();
+  try {
+    await seedRunContext(db);
+    await db.insert(schema.user).values({
+      id: 'question-user',
+      name: 'Question owner',
+      email: 'question@example.test',
+    });
+    await db.insert(schema.members).values({
+      id: 'question-member',
+      orgId: 'org-run',
+      userId: 'question-user',
+      role: 'member',
+    });
+    await db.insert(schema.agentRuns).values({
+      id: 'run-question',
+      orgId: 'org-run',
+      agentId: 'agent-run',
+      channelId: 'channel-run',
+      triggerMessageId: 'message-run',
+      status: 'queued',
+      hop: 0,
+      transcript: { version: 1, turns: [] },
+    });
+    await db.insert(schema.agentQuestions).values({
+      id: 'question-valid',
+      orgId: 'org-run',
+      runId: 'run-question',
+      agentId: 'agent-run',
+      channelId: 'channel-run',
+      askedMemberId: 'question-member',
+      question: 'Qual opção prefere?',
+    });
+    const [question] = await db.select().from(schema.agentQuestions);
+    expect(question?.options).toEqual([]);
+    const invalidQuestions: [string, string][] = [
+      ['question-empty', ''],
+      ['question-too-long', 'q'.repeat(4001)],
+    ];
+    for (const [id, questionText] of invalidQuestions) {
+      await expect(
+        Promise.resolve(
+          db.insert(schema.agentQuestions).values({
+            id,
+            orgId: 'org-run',
+            runId: 'run-question',
+            agentId: 'agent-run',
+            channelId: 'channel-run',
+            askedMemberId: 'question-member',
+            question: questionText,
+          }),
+        ),
+      ).rejects.toThrow();
+    }
   } finally {
     await db.$client.close();
   }

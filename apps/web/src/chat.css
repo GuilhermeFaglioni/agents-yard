@@ -470,6 +470,7 @@ button {
   }
 }
 @media (prefers-reduced-transparency: reduce) {
+  .ay-card,
   .ay-side,
   .ay-chead,
   .ay-comp,
@@ -489,5 +490,135 @@ button {
   }
   .ay-side {
     transition: none;
+  }
+}
+
+/* passos e cartões de aprovação/pergunta (passo 2, R3–R7) */
+.ay-steps {
+  margin-top: 4px;
+  max-width: 640px;
+  font-size: 13.5px;
+  color: var(--ay-fg-muted);
+}
+.ay-steps > summary {
+  cursor: pointer;
+  font-size: 12.5px;
+  color: var(--ay-fg-subtle);
+}
+.ay-steps ul {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0 0 0 4px;
+  display: grid;
+  gap: 3px;
+}
+.ay-steps li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ay-steps li.bad {
+  color: var(--ay-danger);
+}
+.ay-step-text {
+  font-family: var(--ay-font-mono, ui-monospace, monospace);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.ay-step-ok {
+  margin-left: auto;
+  display: inline-flex;
+  color: var(--ay-ok);
+}
+.ay-steps li.bad .ay-step-ok {
+  color: var(--ay-danger);
+}
+.ay-step-spin {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 1.5px solid var(--ay-info);
+  border-top-color: transparent;
+  animation: ay-spin 1s linear infinite;
+}
+@keyframes ay-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.ay-card {
+  margin-top: 8px;
+  max-width: 640px;
+  background: var(--ay-glass);
+  border: 1px solid var(--ay-glass-line);
+  border-radius: var(--ay-radius-bubble);
+  padding: 12px 14px;
+  box-shadow: var(--ay-shadow-glass);
+}
+.ay-card.pending {
+  border-color: var(--ay-warn);
+}
+.ay-card h4 {
+  margin: 0;
+  font-size: 14px;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.ay-appr.pending h4 svg {
+  color: var(--ay-warn);
+}
+.ay-card-detail {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--ay-surface);
+  font-family: var(--ay-font-mono, ui-monospace, monospace);
+  font-size: 12.5px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ay-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.ay-card-result {
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: var(--ay-fg-muted);
+}
+.ay-card-input {
+  flex: 1;
+  min-width: 160px;
+  min-height: 36px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--ay-line-strong);
+  background: var(--ay-surface);
+  color: inherit;
+  font: inherit;
+}
+.ay-card .ay-btn {
+  min-height: 36px;
+  cursor: pointer;
+}
+.ay-btn.danger {
+  color: var(--ay-danger);
+}
+@media (max-width: 767px) {
+  /* R7: alvo ≥ 44 px, ações no fim do cartão (ao alcance do polegar) */
+  .ay-card {
+    max-width: none;
+    background: var(--ay-surface);
+  }
+  .ay-btn,
+  .ay-card-input {
+    min-height: 44px;
+  }
+  .ay-card-actions .ay-btn {
+    flex: 1 1 auto;
   }
 }

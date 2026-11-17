@@ -25,6 +25,7 @@ type brainTurnWire struct {
 	ResumeSessionID *string        `json:"resumeSessionId"`
 	SystemPrompt    string         `json:"systemPrompt"`
 	Prompt          string         `json:"prompt"`
+	ToolToken       string         `json:"toolToken"`
 }
 
 type brainAgentWire struct {
@@ -50,6 +51,12 @@ type brainEvent struct {
 	Code             brainErrorCode `json:"code,omitempty"`
 	Message          string         `json:"message,omitempty"`
 	Retryable        bool           `json:"retryable,omitempty"`
+	ToolUseID        string         `json:"toolUseId,omitempty"`
+	Name             string         `json:"name,omitempty"`
+	Input            any            `json:"input,omitempty"`
+	Origin           string         `json:"origin,omitempty"`
+	OK               bool           `json:"ok,omitempty"`
+	Output           string         `json:"output,omitempty"`
 }
 
 type synchronizedBuffer struct {
@@ -114,6 +121,21 @@ func (event brainEvent) MarshalJSON() ([]byte, error) {
 			Message   string `json:"message"`
 			Retryable bool   `json:"retryable"`
 		}{event.Type, string(event.Code), event.Message, event.Retryable})
+	case "tool_call":
+		return json.Marshal(struct {
+			Type      string `json:"type"`
+			ToolUseID string `json:"toolUseId"`
+			Name      string `json:"name"`
+			Input     any    `json:"input"`
+			Origin    string `json:"origin"`
+		}{event.Type, event.ToolUseID, event.Name, event.Input, event.Origin})
+	case "tool_result":
+		return json.Marshal(struct {
+			Type      string `json:"type"`
+			ToolUseID string `json:"toolUseId"`
+			OK        bool   `json:"ok"`
+			Output    string `json:"output"`
+		}{event.Type, event.ToolUseID, event.OK, event.Output})
 	default:
 		return nil, fmt.Errorf("unsupported brain event %q", event.Type)
 	}
@@ -138,6 +160,15 @@ func runTurn(ctx context.Context, turn brainTurnWire, emit func(brainEvent) erro
 	return runTurnWithTimeout(ctx, turn, emit, turnIdleTimeout())
 }
 
+func runTurnWithMCP(ctx context.Context, turn brainTurnWire, emit func(brainEvent) error, exchange func(context.Context, string, string, any, string) (json.RawMessage, error)) turnResult {
+	if exchange == nil {
+		exchange = func(context.Context, string, string, any, string) (json.RawMessage, error) {
+			return nil, fmt.Errorf("MCP server is unavailable")
+		}
+	}
+	return runTurnWithTimeoutAndMCP(ctx, turn, emit, turnIdleTimeout(), exchange)
+}
+
 func turnIdleTimeout() time.Duration {
 	const defaultTimeout = 10 * time.Minute
 	configured := os.Getenv("TURN_IDLE_TIMEOUT")
@@ -152,6 +183,19 @@ func turnIdleTimeout() time.Duration {
 }
 
 func runTurnWithTimeout(ctx context.Context, turn brainTurnWire, emit func(brainEvent) error, idleTimeout time.Duration) turnResult {
+	return runTurnWithMCPTimeout(ctx, turn, emit, idleTimeout, nil)
+}
+
+func runTurnWithMCPTimeout(ctx context.Context, turn brainTurnWire, emit func(brainEvent) error, idleTimeout time.Duration, exchange func(context.Context, string, string, any, string) (json.RawMessage, error)) turnResult {
+	if exchange == nil {
+		exchange = func(context.Context, string, string, any, string) (json.RawMessage, error) {
+			return nil, fmt.Errorf("MCP server is unavailable")
+		}
+	}
+	return runTurnWithTimeoutAndMCP(ctx, turn, emit, idleTimeout, exchange)
+}
+
+func runTurnWithTimeoutAndMCP(ctx context.Context, turn brainTurnWire, emit func(brainEvent) error, idleTimeout time.Duration, exchange func(context.Context, string, string, any, string) (json.RawMessage, error)) turnResult {
 	if ctx.Err() != nil {
 		return failTurn("canceled", "turn canceled", false)
 	}
@@ -189,15 +233,39 @@ func runTurnWithTimeout(ctx context.Context, turn brainTurnWire, emit func(brain
 	if err := systemFile.Close(); err != nil {
 		return failTurn("unknown", "could not close system prompt file", false)
 	}
-	args := []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--tools", "", "--permission-prompts", "none", "--strict-mcp-config", "--append-system-prompt-file", systemPath}
+	sandboxSettingsPath, err := createSandboxSettingsFile()
+	if err != nil {
+		return failTurn("unknown", "could not create sandbox settings file", false)
+	}
+	defer os.Remove(sandboxSettingsPath)
+	var bridge *localMCP
+	if exchange != nil {
+		bridge, err = startLocalMCP(func(kind, name string, input any) (json.RawMessage, error) {
+			return exchange(ctx, kind, name, input, workDir)
+		})
+		if err != nil {
+			return failTurn("unknown", "could not start MCP bridge", false)
+		}
+		defer bridge.close()
+	}
+	args := []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--setting-sources", "", "--disable-slash-commands", "--no-chrome", "--tools", "Read,Edit,Write,Glob,Grep,Bash", "--permission-mode", "acceptEdits", "--permission-prompts", "host"}
+	if bridge != nil {
+		args = append(args, "--mcp-config", bridge.configPath, "--strict-mcp-config", "--allowedTools", "mcp__yard", "--permission-prompt-tool", "mcp__yard__permission")
+	}
+	args = append(args, "--settings", sandboxSettingsPath, "--append-system-prompt-file", systemPath)
 	if turn.Agent.Model != nil && *turn.Agent.Model != "" {
 		args = append(args, "--model", *turn.Agent.Model)
+	}
+	switch effort := os.Getenv("CLAUDE_EFFORT"); effort {
+	case "low", "medium", "high", "xhigh", "max":
+		args = append(args, "--effort", effort)
 	}
 	if turn.ResumeSessionID != nil && *turn.ResumeSessionID != "" {
 		args = append(args, "--resume", *turn.ResumeSessionID)
 	}
 	cmd := exec.Command(bin, args...)
 	cmd.Dir = workDir
+	cmd.Env = os.Environ()
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -297,6 +365,7 @@ func runTurnWithTimeout(ctx context.Context, turn brainTurnWire, emit func(brain
 		return nil
 	}
 	var hadResult bool
+	skippedToolUse := map[string]struct{}{}
 	for {
 		select {
 		case <-ctx.Done():
@@ -397,6 +466,59 @@ func runTurnWithTimeout(ctx context.Context, turn brainTurnWire, emit func(brain
 				if err := emit(brainEvent{Type: "usage", Source: "plan", Model: model, InputTokens: usage.Input, OutputTokens: usage.Output, CacheReadTokens: usage.Read, CacheWriteTokens: usage.Write, CostUSD: 0, Partial: false}); err != nil {
 					return failTurn("canceled", "event delivery canceled", false)
 				}
+			case "assistant":
+				var message struct {
+					Content []struct {
+						Type  string `json:"type"`
+						ID    string `json:"id"`
+						Name  string `json:"name"`
+						Input any    `json:"input"`
+					} `json:"content"`
+				}
+				if json.Unmarshal(row["message"], &message) == nil {
+					for _, block := range message.Content {
+						if block.Type != "tool_use" {
+							continue
+						}
+						if block.Name == "mcp__yard__permission" {
+							skippedToolUse[block.ID] = struct{}{}
+							continue
+						}
+						origin := "cli"
+						if strings.HasPrefix(block.Name, "mcp__yard__") {
+							origin = "native"
+						}
+						if err := emit(brainEvent{Type: "tool_call", ToolUseID: block.ID, Name: block.Name, Input: block.Input, Origin: origin}); err != nil {
+							return failTurn("canceled", "event delivery canceled", false)
+						}
+					}
+				}
+			case "user":
+				var message struct {
+					Content json.RawMessage `json:"content"`
+				}
+				if json.Unmarshal(row["message"], &message) == nil {
+					var blocks []struct {
+						Type    string `json:"type"`
+						ID      string `json:"tool_use_id"`
+						Content any    `json:"content"`
+						IsError bool   `json:"is_error"`
+					}
+					if json.Unmarshal(message.Content, &blocks) == nil {
+						for _, block := range blocks {
+							if block.Type != "tool_result" {
+								continue
+							}
+							if _, skip := skippedToolUse[block.ID]; skip {
+								continue
+							}
+							out := truncateToolOutput(toolOutput(block.Content))
+							if err := emit(brainEvent{Type: "tool_result", ToolUseID: block.ID, OK: !block.IsError, Output: out}); err != nil {
+								return failTurn("canceled", "event delivery canceled", false)
+							}
+						}
+					}
+				}
 			}
 		}
 	}
@@ -427,6 +549,90 @@ func validAgentIDPrefix(value string) bool {
 		}
 	}
 	return true
+}
+
+func createSandboxSettingsFile() (string, error) {
+	// Sem home absoluta o denyRead viraria relativo e não protegeria nada: falha fechado.
+	if home, err := os.UserHomeDir(); err != nil || !filepath.IsAbs(home) {
+		return "", fmt.Errorf("sandbox: home do usuário indisponível")
+	}
+	runnerHome := os.Getenv("RUNNER_HOME")
+	if runnerHome == "" {
+		runnerHome = filepath.Join(userHome(), ".agents-yard-runner")
+	}
+	runnerHome, err := filepath.Abs(runnerHome)
+	if err != nil {
+		return "", err
+	}
+	// Bloqueia o caminho como configurado e, se for diferente, o resolvido por symlink.
+	runnerHomes := []string{runnerHome}
+	if resolved, e := filepath.EvalSymlinks(runnerHome); e == nil && resolved != runnerHome {
+		runnerHomes = append(runnerHomes, resolved)
+	}
+	denyRead := []string{
+		"~/.ssh", "~/.aws", "~/.config/gcloud", "~/.claude", "~/.gnupg",
+		"~/.netrc", "~/.npmrc", "~/.pypirc", "~/.docker", "~/.kube", "~/.gitconfig", "~/.git-credentials",
+		"<RUNNER_HOME>/config.json", "<RUNNER_HOME>/git", "<RUNNER_HOME>/run",
+	}
+	expanded := make([]string, 0, len(denyRead)+3)
+	for _, path := range denyRead {
+		switch {
+		case strings.HasPrefix(path, "~/"):
+			expanded = append(expanded, filepath.Join(userHome(), strings.TrimPrefix(path, "~/")))
+		case strings.HasPrefix(path, "<RUNNER_HOME>/"):
+			for _, root := range runnerHomes {
+				expanded = append(expanded, filepath.Join(root, strings.TrimPrefix(path, "<RUNNER_HOME>/")))
+			}
+		default:
+			expanded = append(expanded, path)
+		}
+	}
+	denyRead = expanded
+	settings := struct {
+		Sandbox struct {
+			Enabled                  bool `json:"enabled"`
+			AutoAllowBashIfSandboxed bool `json:"autoAllowBashIfSandboxed"`
+			AllowUnsandboxedCommands bool `json:"allowUnsandboxedCommands"`
+			Filesystem               struct {
+				DenyRead []string `json:"denyRead"`
+			} `json:"filesystem"`
+			Network struct {
+				AllowedDomains []string `json:"allowedDomains"`
+			} `json:"network"`
+		} `json:"sandbox"`
+	}{}
+	settings.Sandbox.Enabled = true
+	settings.Sandbox.AutoAllowBashIfSandboxed = true
+	settings.Sandbox.AllowUnsandboxedCommands = true
+	settings.Sandbox.Filesystem.DenyRead = denyRead
+	settings.Sandbox.Network.AllowedDomains = []string{
+		"registry.npmjs.org", "registry.yarnpkg.com", "pypi.org", "files.pythonhosted.org",
+		"proxy.golang.org", "sum.golang.org", "index.crates.io", "static.crates.io",
+	}
+	contents, err := json.Marshal(settings)
+	if err != nil {
+		return "", err
+	}
+	file, err := os.CreateTemp("", "agents-yard-sandbox-*.json")
+	if err != nil {
+		return "", err
+	}
+	path := file.Name()
+	if err := file.Chmod(0600); err != nil {
+		file.Close()
+		os.Remove(path)
+		return "", err
+	}
+	if _, err := file.Write(contents); err != nil {
+		file.Close()
+		os.Remove(path)
+		return "", err
+	}
+	if err := file.Close(); err != nil {
+		os.Remove(path)
+		return "", err
+	}
+	return path, nil
 }
 
 func agentWorkDir(agent brainAgentWire) (string, error) {
@@ -522,6 +728,29 @@ func stringField(raw json.RawMessage) string {
 	return value
 }
 
+func toolOutput(content any) string {
+	switch value := content.(type) {
+	case string:
+		return value
+	case []any:
+		var parts []string
+		for _, item := range value {
+			if block, ok := item.(map[string]any); ok && block["type"] == "text" {
+				if text, ok := block["text"].(string); ok {
+					parts = append(parts, text)
+				}
+			}
+		}
+		return strings.Join(parts, "\n")
+	default:
+		if value == nil {
+			return ""
+		}
+		data, _ := json.Marshal(value)
+		return string(data)
+	}
+}
+
 func classifyCLIError(message, stderr string) turnResult {
 	text := strings.ToLower(message + " " + stderr)
 	switch {
@@ -534,6 +763,7 @@ func classifyCLIError(message, stderr string) turnResult {
 	case strings.Contains(text, "no conversation found"):
 		return failTurn("session_lost", "Claude session was not found", true)
 	default:
+		fmt.Fprintf(os.Stderr, "runner: unrecognized Claude Code error: message=%q stderr=%q\n", truncateToolOutput(message), truncateToolOutput(stderr))
 		return failTurn("unknown", "Claude Code returned an unrecognized error", false)
 	}
 }
@@ -582,4 +812,17 @@ func truncateResult(text string) string {
 		cutIndex--
 	}
 	return text[:cutIndex] + marker
+}
+
+// truncateToolOutput corta em 16 KiB sem partir um caractere UTF-8 (o hub recusa evento maior).
+func truncateToolOutput(out string) string {
+	const max = 16 * 1024
+	if len(out) <= max {
+		return out
+	}
+	cut := max
+	for cut > 0 && !utf8.RuneStart(out[cut]) {
+		cut--
+	}
+	return out[:cut]
 }

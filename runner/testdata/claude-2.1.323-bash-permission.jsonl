@@ -1,0 +1,3 @@
+{"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "toolu_fixture", "name": "Bash", "input": {"command": "python3 -c \"print(1)\"", "description": "Run python print command"}}]}}
+{"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_fixture", "content": "1", "is_error": false}]}}
+{"type": "result", "result": "The Python command printed 1.", "session_id": "session_fixture", "model": "claude-sonnet-5-5", "usage": {"input_tokens": 1, "output_tokens": 1}}

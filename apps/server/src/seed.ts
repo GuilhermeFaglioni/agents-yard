@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import type { Db } from '@agents-yard/db';
 import { schema, seedWorkspace } from '@agents-yard/db';
-import { eq } from 'drizzle-orm';
+import { hashPassword, verifyPassword } from 'better-auth/crypto';
+import { and, eq } from 'drizzle-orm';
 import { createAuth } from './auth';
 
 export async function seedDevWorkspace({
@@ -53,10 +54,34 @@ export async function seedDevWorkspace({
   }
   if (!existing)
     throw new Error('Better Auth did not create the development user');
+  // Senha de dev segue o SEED_PASSWORD atual (trocar no .env e rodar o seed de novo funciona).
+  const [credential] = await db
+    .select()
+    .from(schema.account)
+    .where(
+      and(
+        eq(schema.account.userId, existing.id),
+        eq(schema.account.providerId, 'credential'),
+      ),
+    );
+  if (
+    credential?.password &&
+    !(await verifyPassword({ hash: credential.password, password }))
+  )
+    await db
+      .update(schema.account)
+      .set({ password: await hashPassword(password), updatedAt: new Date() })
+      .where(eq(schema.account.id, credential.id));
   const workspace = await seedWorkspace(db, {
     ownerUserId: existing.id,
     runnerTokenHash: createHash('sha256').update(runnerToken).digest('hex'),
   });
+  const instructions =
+    'Você pode criar e editar arquivos na sua pasta de trabalho e rodar comandos para realizar tarefas. Use ask_user quando faltar uma informação que só a pessoa pode fornecer. Explique brevemente o que estiver fazendo e aguarde aprovação para ações sensíveis.';
+  await db
+    .update(schema.agents)
+    .set({ instructions, model: process.env.SEED_AGENT_MODEL || null })
+    .where(eq(schema.agents.id, workspace.agentId));
   log(`Dev login: ${email} / ${password}`);
   log(
     `Runner: cd runner && RUNNER_TOKEN=${runnerToken} RUNNER_URL=${baseURL.replace(/^http/, 'ws')}/api/runner go run .`,
