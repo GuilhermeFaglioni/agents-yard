@@ -1,6 +1,6 @@
 import { expect, it } from 'bun:test';
 import { sql } from 'drizzle-orm';
-import { newId, schema } from './index';
+import { newId, schema, seedWorkspace } from './index';
 import { createTestDb } from './testing';
 
 it('A1: todas as tabelas do passo aceitam uma linha válida', async () => {
@@ -292,4 +292,23 @@ it('A9: gera UUID v7 únicos e ordenáveis em sequência', () => {
   expect(first).not.toBe(second);
   expect(first).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
   expect(second > first).toBe(true);
+});
+
+it('A10: seedWorkspace é idempotente para um usuário existente', async () => {
+  const db = await createTestDb();
+  try {
+    await db.insert(schema.user).values({ id: 'seed-owner-user', name: 'Owner', email: 'owner@seed.test' });
+    const input = { ownerUserId: 'seed-owner-user', runnerTokenHash: 'c'.repeat(64) };
+    const first = await seedWorkspace(db, input);
+    const second = await seedWorkspace(db, input);
+    expect(second).toEqual(first);
+    expect(await db.select().from(schema.organizations)).toHaveLength(1);
+    expect(await db.select().from(schema.members)).toHaveLength(1);
+    expect(await db.select().from(schema.channels)).toHaveLength(1);
+    expect(await db.select().from(schema.machines)).toHaveLength(1);
+    expect(await db.select().from(schema.agents)).toHaveLength(1);
+    expect(await db.select().from(schema.channelMembers)).toHaveLength(2);
+  } finally {
+    await db.$client.close();
+  }
 });
