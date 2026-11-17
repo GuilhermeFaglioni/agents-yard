@@ -1,0 +1,507 @@
+/* Chat mínimo (fatia 05). Só tokens --ay-*; layout de design/explorations/22 e 23. */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+html,
+body,
+#root {
+  height: 100%;
+}
+body {
+  margin: 0;
+  background:
+    radial-gradient(
+      700px 440px at 6% 0%,
+      color-mix(in srgb, var(--ay-accent) 20%, transparent),
+      transparent 70%
+    ),
+    radial-gradient(
+      600px 480px at 96% 60%,
+      color-mix(in srgb, var(--ay-info) 14%, transparent),
+      transparent 70%
+    ),
+    var(--ay-bg);
+  background-attachment: fixed;
+  color: var(--ay-fg);
+  font: var(--ay-text-base) / var(--ay-leading) var(--ay-font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+:focus-visible {
+  outline: 2px solid var(--ay-accent);
+  outline-offset: 2px;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.ay-btn {
+  border: 1px solid var(--ay-glass-line);
+  background: var(--ay-surface-2);
+  color: var(--ay-fg);
+  padding: 7px 16px;
+  border-radius: var(--ay-radius-pill);
+  font-weight: 600;
+  font-size: 13.5px;
+}
+.ay-btn:hover {
+  background: var(--ay-surface-3);
+}
+.ay-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.ay-btn.primary {
+  background: var(--ay-accent);
+  color: var(--ay-accent-fg);
+  border-color: transparent;
+  box-shadow: 0 0 22px -4px var(--ay-glow);
+}
+.ay-btn.ghost {
+  background: transparent;
+}
+.ay-btn.sm {
+  padding: 4px 12px;
+  font-size: 12.5px;
+}
+.ay-field {
+  width: 100%;
+  background: color-mix(in srgb, var(--ay-bg) 70%, transparent);
+  border: 1px solid var(--ay-line-strong);
+  border-radius: var(--ay-radius-md);
+  padding: 9px 13px;
+  color: var(--ay-fg);
+  font: inherit;
+}
+.ay-field:focus-visible {
+  outline: 2px solid var(--ay-accent);
+  outline-offset: 2px;
+  border-color: var(--ay-accent);
+}
+.ay-glass {
+  background: var(--ay-glass);
+  backdrop-filter: var(--ay-blur);
+  -webkit-backdrop-filter: var(--ay-blur);
+  border: 1px solid var(--ay-glass-line);
+  box-shadow: var(--ay-shadow-glass);
+}
+
+/* login */
+.ay-login {
+  min-height: 100%;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+}
+.ay-login form {
+  width: min(100%, 380px);
+  padding: 24px;
+  border-radius: var(--ay-radius-lg);
+  display: grid;
+  gap: 14px;
+}
+.ay-login h1 {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 600;
+}
+.ay-login label {
+  display: grid;
+  gap: 5px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ay-fg-muted);
+}
+.ay-error {
+  color: var(--ay-danger);
+  font-size: 13px;
+  margin: 0;
+}
+
+/* shell */
+.ay-shell {
+  display: grid;
+  grid-template-columns: 264px minmax(0, 1fr);
+  height: 100%;
+}
+.ay-side {
+  background: color-mix(in srgb, var(--ay-bg-side) 72%, transparent);
+  backdrop-filter: var(--ay-blur);
+  -webkit-backdrop-filter: var(--ay-blur);
+  border-right: 1px solid var(--ay-glass-line);
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+}
+.ay-ws {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 16px 14px 8px;
+}
+.ay-logo {
+  width: 30px;
+  height: 30px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, var(--ay-accent), var(--ay-warn));
+  display: grid;
+  place-items: center;
+  color: var(--ay-accent-fg);
+  font-weight: 700;
+}
+.ay-sec {
+  padding: 12px 14px 4px;
+  font: 500 11px var(--ay-font-mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ay-fg-subtle);
+}
+.ay-nav {
+  list-style: none;
+  margin: 0;
+  padding: 0 8px;
+}
+.ay-nav a {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 6px 10px;
+  border-radius: 12px;
+  color: var(--ay-fg-muted);
+  text-decoration: none;
+}
+.ay-nav a:hover {
+  background: var(--ay-glass);
+  color: var(--ay-fg);
+}
+.ay-nav a[aria-current="page"] {
+  background: linear-gradient(90deg, var(--ay-accent-soft), var(--ay-glass));
+  box-shadow: inset 2px 0 0 var(--ay-accent);
+  border-radius: 4px 14px 14px 4px;
+  color: var(--ay-fg);
+  font-weight: 600;
+}
+.ay-hash {
+  color: var(--ay-fg-subtle);
+  width: 16px;
+  text-align: center;
+  font-family: var(--ay-font-mono);
+}
+.ay-me {
+  margin-top: auto;
+  border-top: 1px solid var(--ay-line);
+  padding: 10px 12px;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.ay-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.ay-chead {
+  padding: 12px 24px;
+  border-bottom: 1px solid var(--ay-glass-line);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: var(--ay-glass);
+  backdrop-filter: var(--ay-blur);
+  -webkit-backdrop-filter: var(--ay-blur);
+}
+.ay-chead h2 {
+  margin: 0;
+  font-size: var(--ay-text-lg);
+  font-weight: 600;
+}
+.ay-chead .meta {
+  color: var(--ay-fg-muted);
+  font-size: var(--ay-text-sm);
+}
+.ay-topbar {
+  display: none;
+}
+.ay-empty {
+  padding: 24px;
+  color: var(--ay-fg-muted);
+}
+.ay-scrim {
+  display: none;
+}
+
+/* mensagens */
+.ay-msgs {
+  flex: 1;
+  overflow-y: auto;
+  padding: 6px 0 16px;
+}
+.ay-msg {
+  display: flex;
+  gap: 14px;
+  padding: 2px 24px;
+}
+.ay-msg.first {
+  padding-top: 10px;
+}
+.ay-msg:hover {
+  background: color-mix(in srgb, var(--ay-surface) 40%, transparent);
+}
+.ay-gutter {
+  width: 48px;
+  flex: none;
+}
+.ay-body {
+  min-width: 0;
+  flex: 1;
+}
+.ay-who {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  flex-wrap: wrap;
+}
+.ay-who b {
+  font-weight: 650;
+}
+.ay-who time {
+  color: var(--ay-fg-subtle);
+  font-size: 12px;
+}
+.ay-person {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: hsl(var(--h, 20) var(--ay-avatar-s) var(--ay-avatar-l));
+  display: grid;
+  place-items: center;
+  color: #fff;
+  font-weight: 700;
+  font-size: 19px;
+  flex: none;
+}
+.ay-person.sm {
+  width: 24px;
+  height: 24px;
+  font-size: 11px;
+}
+.ay-bubble {
+  display: inline-block;
+  background: var(--ay-glass);
+  border: 1px solid var(--ay-glass-line);
+  border-radius: var(--ay-radius-bubble);
+  padding: 9px 14px;
+  margin-top: 3px;
+  max-width: 640px;
+  box-shadow: var(--ay-shadow-glass);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ay-text {
+  margin: 3px 0 0;
+  max-width: 660px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ay-mention {
+  background: var(--ay-accent-soft);
+  color: var(--ay-accent-text);
+  padding: 0 5px;
+  border-radius: 5px;
+  font-weight: 600;
+}
+.ay-msg-status {
+  font-size: 12px;
+  color: var(--ay-fg-subtle);
+  margin-top: 2px;
+}
+.ay-msg-status.failed {
+  color: var(--ay-danger);
+}
+.ay-msg-status button {
+  background: none;
+  border: 0;
+  color: var(--ay-accent-text);
+  text-decoration: underline;
+  padding: 0 4px;
+}
+.ay-run {
+  display: flex;
+  gap: 14px;
+  padding: 6px 24px;
+}
+.ay-run .ay-body {
+  color: var(--ay-fg-muted);
+}
+.ay-run .label {
+  font-size: 12.5px;
+  color: var(--ay-fg-muted);
+}
+.ay-run.failed .label {
+  color: var(--ay-danger);
+}
+.ay-delta {
+  margin: 2px 0 0;
+  max-width: 660px;
+  white-space: pre-wrap;
+  color: var(--ay-fg);
+}
+/* compositor */
+.ay-comp-wrap {
+  position: relative;
+  padding: 0 24px 18px;
+}
+.ay-comp {
+  border: 1px solid var(--ay-glass-line);
+  border-radius: 22px;
+  background: var(--ay-glass);
+  backdrop-filter: var(--ay-blur);
+  -webkit-backdrop-filter: var(--ay-blur);
+  box-shadow: var(--ay-shadow-float);
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  padding: 8px 10px 8px 16px;
+}
+.ay-comp:focus-within {
+  border-color: var(--ay-accent);
+}
+.ay-comp textarea {
+  flex: 1;
+  resize: none;
+  background: none;
+  border: 0;
+  color: var(--ay-fg);
+  font: inherit;
+  padding: 6px 0;
+  max-height: 160px;
+}
+.ay-comp textarea:focus {
+  outline: none;
+}
+.ay-suggest {
+  position: absolute;
+  left: 24px;
+  right: 24px;
+  bottom: 76px;
+  list-style: none;
+  margin: 0;
+  padding: 6px;
+  border-radius: var(--ay-radius-md);
+  max-width: 320px;
+  background: var(--ay-surface);
+  border: 1px solid var(--ay-glass-line);
+  box-shadow: var(--ay-shadow-float);
+  z-index: 5;
+}
+.ay-suggest > div {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 6px 8px;
+  border-radius: 10px;
+  cursor: pointer;
+}
+.ay-suggest > div[aria-selected="true"] {
+  background: var(--ay-accent-soft);
+}
+.ay-suggest small {
+  color: var(--ay-fg-subtle);
+}
+
+/* celular: gaveta, superfícies opacas */
+@media (max-width: 767px) {
+  .ay-shell {
+    grid-template-columns: 1fr;
+  }
+  .ay-side {
+    position: fixed;
+    inset: 0 auto 0 0;
+    width: min(86vw, 300px);
+    z-index: 30;
+    transform: translateX(-100%);
+    transition: transform var(--ay-dur-slow) var(--ay-ease);
+    background: var(--ay-bg-side);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  .ay-shell[data-open="true"] .ay-side {
+    transform: none;
+  }
+  .ay-shell[data-open="true"] .ay-scrim {
+    display: block;
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.5);
+    z-index: 20;
+    border: 0;
+  }
+  .ay-topbar {
+    display: flex;
+    padding: 6px 10px 0;
+  }
+  .ay-menu-btn {
+    min-width: 40px;
+    min-height: 40px;
+    display: inline-grid;
+    place-items: center;
+  }
+  .ay-chead,
+  .ay-comp,
+  .ay-bubble,
+  .ay-glass {
+    background: var(--ay-surface);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  .ay-chead {
+    padding: 10px 14px;
+  }
+  .ay-msg,
+  .ay-run {
+    padding-left: 14px;
+    padding-right: 14px;
+    gap: 10px;
+  }
+  .ay-comp-wrap {
+    padding: 0 12px calc(12px + env(safe-area-inset-bottom));
+  }
+  .ay-suggest {
+    left: 12px;
+    right: 12px;
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .ay-side,
+  .ay-chead,
+  .ay-comp,
+  .ay-bubble,
+  .ay-glass {
+    background: var(--ay-surface);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.001ms;
+    animation-iteration-count: 1;
+    transition-duration: 0.001ms;
+    scroll-behavior: auto;
+  }
+  .ay-side {
+    transition: none;
+  }
+}
