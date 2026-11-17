@@ -1,7 +1,6 @@
 import { newId, schema } from '@agents-yard/db';
-import { eq } from 'drizzle-orm';
 import { createTestDb } from '@agents-yard/db/testing';
-import { createEngine, MemoryJobQueue, type Brain } from './index';
+import { type Brain, createEngine, MemoryJobQueue } from './index';
 
 export async function createEngineFixture(
   brainFor?: (agent: typeof schema.agents.$inferSelect) => Brain,

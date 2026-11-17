@@ -117,43 +117,38 @@ it('A15: resposta do agente que menciona outro não cria execução', async () =
     },
   }));
   try {
-    await f.db
-      .insert(schema.messages)
-      .values({
-        id: newId(),
-        orgId: f.orgId,
-        channelId: f.channelId,
-        authorKind: 'member',
-        authorMemberId: f.memberId,
-        body: '@yardie',
-        hop: 0,
-      });
-    const trigger = (await f.db.select().from(schema.messages))[0]!;
+    await f.db.insert(schema.messages).values({
+      id: newId(),
+      orgId: f.orgId,
+      channelId: f.channelId,
+      authorKind: 'member',
+      authorMemberId: f.memberId,
+      body: '@yardie',
+      hop: 0,
+    });
+    const trigger = (await f.db.select().from(schema.messages))[0];
+    if (!trigger) throw new Error('Trigger message was not created');
     const runId = newId();
-    await f.db
-      .insert(schema.agentRuns)
-      .values({
-        id: runId,
-        orgId: f.orgId,
-        agentId: f.yardieId,
-        channelId: f.channelId,
-        triggerMessageId: trigger.id,
-        status: 'queued',
-        hop: 0,
-        transcript: { version: 1, turns: [] },
-      });
+    await f.db.insert(schema.agentRuns).values({
+      id: runId,
+      orgId: f.orgId,
+      agentId: f.yardieId,
+      channelId: f.channelId,
+      triggerMessageId: trigger.id,
+      status: 'queued',
+      hop: 0,
+      transcript: { version: 1, turns: [] },
+    });
     await f.engine.executeRun(runId);
     expect(await f.db.select().from(schema.agentRuns)).toHaveLength(1);
-    expect(
-      await f.engine.loadMessage(
-        (
-          await f.db
-            .select()
-            .from(schema.messages)
-            .then((rows) => rows.find((row) => row.authorKind === 'agent')!)
-        ).id,
-      ),
-    ).toMatchObject({ author: { kind: 'agent', handle: 'yardie' } });
+    const reply = await f.db
+      .select()
+      .from(schema.messages)
+      .then((rows) => rows.find((row) => row.authorKind === 'agent'));
+    if (!reply) throw new Error('Agent reply was not created');
+    expect(await f.engine.loadMessage(reply.id)).toMatchObject({
+      author: { kind: 'agent', handle: 'yardie' },
+    });
   } finally {
     await f.close();
   }
@@ -184,18 +179,16 @@ it('R11: loadMessage e loadRun montam DTOs do contrato', async () => {
         hop: 0,
       },
     ]);
-    await f.db
-      .insert(schema.agentRuns)
-      .values({
-        id: runId,
-        orgId: f.orgId,
-        agentId: f.yardieId,
-        channelId: f.channelId,
-        triggerMessageId: messageId,
-        status: 'queued',
-        hop: 0,
-        transcript: { version: 1, turns: [] },
-      });
+    await f.db.insert(schema.agentRuns).values({
+      id: runId,
+      orgId: f.orgId,
+      agentId: f.yardieId,
+      channelId: f.channelId,
+      triggerMessageId: messageId,
+      status: 'queued',
+      hop: 0,
+      transcript: { version: 1, turns: [] },
+    });
     expect(await f.engine.loadMessage(messageId)).toMatchObject({
       id: messageId,
       channelId: f.channelId,
@@ -207,7 +200,8 @@ it('R11: loadMessage e loadRun montam DTOs do contrato', async () => {
     });
     const system = (await f.db.select().from(schema.messages)).find(
       (row) => row.authorKind === 'system',
-    )!;
+    );
+    if (!system) throw new Error('System message was not created');
     expect(await f.engine.loadMessage(system.id)).toMatchObject({
       author: { kind: 'system' },
       body: 'system notice',

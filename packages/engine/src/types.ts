@@ -1,11 +1,18 @@
-import type { Db, schema } from '@agents-yard/db';
-import type { BrainEvent, BrainTurnWire } from '@agents-yard/protocol';
+import type { Db } from '@agents-yard/db';
+import type {
+  BrainErrorCode,
+  BrainEvent,
+  BrainTurnWire,
+} from '@agents-yard/protocol';
 import type { JobQueue } from './queue';
 
 export const enginePackage = 'agents-yard-engine';
 export type { BrainEvent, BrainTurnWire };
 export class EngineError extends Error {
-  constructor(public readonly code: 'ValidationError' | 'NotFound' | 'Forbidden', message: string) {
+  constructor(
+    public readonly code: 'ValidationError' | 'NotFound' | 'Forbidden',
+    message: string,
+  ) {
     super(message);
   }
 }
@@ -15,19 +22,54 @@ export interface Brain {
 }
 export type BrainTurn = BrainTurnWire & { orgId: string };
 export type EngineEvent =
-  | { type: 'message.created'; orgId: string; channelId: string; messageId: string }
+  | {
+      type: 'message.created';
+      orgId: string;
+      channelId: string;
+      messageId: string;
+    }
   | { type: 'run.updated'; orgId: string; channelId: string; runId: string }
-  | { type: 'run.delta'; orgId: string; channelId: string; runId: string; text: string };
+  | {
+      type: 'run.delta';
+      orgId: string;
+      channelId: string;
+      runId: string;
+      text: string;
+    };
 export type MessageDTO = {
-  id: string; channelId: string; body: string; hop: number; createdAt: string; clientId: string | null;
-  author: { kind: 'member'; id: string; name: string } | { kind: 'agent'; id: string; name: string; handle: string; avatar: unknown | null } | { kind: 'system' };
+  id: string;
+  channelId: string;
+  body: string;
+  hop: number;
+  createdAt: string;
+  clientId: string | null;
+  author:
+    | { kind: 'member'; id: string; name: string }
+    | {
+        kind: 'agent';
+        id: string;
+        name: string;
+        handle: string;
+        avatar: unknown | null;
+      }
+    | { kind: 'system' };
   runId: string | null;
 };
 export type RunDTO = {
-  id: string; agentId: string; channelId: string; triggerMessageId: string;
-  status: 'queued' | 'running' | 'done' | 'failed' | 'canceled'; errorCode: string | null;
+  id: string;
+  agentId: string;
+  channelId: string;
+  triggerMessageId: string;
+  status: 'queued' | 'running' | 'done' | 'failed' | 'canceled';
+  errorCode: BrainErrorCode | 'stale' | null;
 };
 export type EngineDeps = {
-  db: Db; queue: JobQueue; brainFor: (agent: typeof import('@agents-yard/db').schema.agents.$inferSelect) => Brain;
-  events: { publish(ev: EngineEvent): void | Promise<void> }; clock?: () => Date; retryDelaysMs?: number[];
+  db: Db;
+  queue: JobQueue;
+  brainFor: (
+    agent: typeof import('@agents-yard/db').schema.agents.$inferSelect,
+  ) => Brain;
+  events: { publish(ev: EngineEvent): void | Promise<void> };
+  clock?: () => Date;
+  retryDelaysMs?: number[];
 };
