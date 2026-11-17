@@ -227,13 +227,11 @@ it('A5: exige exatamente um membro ou agente no canal', async () => {
   const db = await createTestDb();
   try {
     await seedRunContext(db);
-    await db
-      .insert(schema.user)
-      .values({
-        id: 'user-channel',
-        name: 'Member',
-        email: 'member@example.test',
-      });
+    await db.insert(schema.user).values({
+      id: 'user-channel',
+      name: 'Member',
+      email: 'member@example.test',
+    });
     await db.insert(schema.members).values({
       id: 'member-channel',
       orgId: 'org-run',
@@ -269,13 +267,11 @@ it('A6: valida o autor condicional e rejeita corpo só com espaços', async () =
   const db = await createTestDb();
   try {
     await seedRunContext(db);
-    await db
-      .insert(schema.user)
-      .values({
-        id: 'user-author',
-        name: 'Member',
-        email: 'author@example.test',
-      });
+    await db.insert(schema.user).values({
+      id: 'user-author',
+      name: 'Member',
+      email: 'author@example.test',
+    });
     await db.insert(schema.members).values({
       id: 'member-author',
       orgId: 'org-run',
@@ -470,13 +466,11 @@ it('A9: gera UUID v7 únicos e ordenáveis em sequência', () => {
 it('A10: seedWorkspace é idempotente para um usuário existente', async () => {
   const db = await createTestDb();
   try {
-    await db
-      .insert(schema.user)
-      .values({
-        id: 'seed-owner-user',
-        name: 'Owner',
-        email: 'owner@seed.test',
-      });
+    await db.insert(schema.user).values({
+      id: 'seed-owner-user',
+      name: 'Owner',
+      email: 'owner@seed.test',
+    });
     const input = {
       ownerUserId: 'seed-owner-user',
       runnerTokenHash: 'c'.repeat(64),
