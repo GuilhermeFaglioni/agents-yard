@@ -187,6 +187,30 @@ it('A17: clientId repetido devolve a mesma mensagem sem criar itens novos', asyn
   }
 });
 
+it('A17: duas postagens concorrentes com o mesmo clientId criam uma única mensagem', async () => {
+  const f = await createEngineFixture();
+  try {
+    const input = {
+      orgId: f.orgId,
+      channelId: f.channelId,
+      author: { kind: 'member' as const, memberId: f.memberId },
+      body: '@yardie',
+      clientId: 'concurrent-client',
+    };
+    const [first, second] = await Promise.all([
+      f.engine.postMessage(input),
+      f.engine.postMessage(input),
+    ]);
+    expect([first.created, second.created].sort()).toEqual([false, true]);
+    expect(first.message.id).toBe(second.message.id);
+    expect(await f.db.select().from(schema.messages)).toHaveLength(1);
+    expect(await f.db.select().from(schema.agentRuns)).toHaveLength(1);
+    expect(f.queue.jobs).toHaveLength(1);
+  } finally {
+    await f.close();
+  }
+});
+
 it('A18: valida corpo, organização do canal e vínculo do autor', async () => {
   const f = await createEngineFixture();
   try {
