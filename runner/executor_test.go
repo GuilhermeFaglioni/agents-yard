@@ -460,6 +460,106 @@ func TestA5SystemPromptFileIsPrivateDuringTurnAndRemovedAfterward(t *testing.T) 
 	}
 }
 
+func TestSandboxSettingsArePassedPrivateAndRemovedAfterTurn(t *testing.T) {
+	fixture, err := os.ReadFile(filepath.Join("testdata", "claude-2.1.323-success.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := t.TempDir()
+	runnerHome := filepath.Join(base, "runner-home")
+	if err := os.MkdirAll(runnerHome, 0700); err != nil {
+		t.Fatal(err)
+	}
+	argsFile := filepath.Join(base, "args")
+	settingsPathFile := filepath.Join(base, "settings-path")
+	releaseFile := filepath.Join(base, "release")
+	fake := filepath.Join(base, "claude")
+	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$ARGS_CAPTURE\"\nprevious=''\nfor arg in \"$@\"; do if [ \"$previous\" = '--settings' ]; then printf '%s' \"$arg\" > \"$SETTINGS_PATH_CAPTURE\"; while [ ! -e \"$RELEASE_FILE\" ]; do sleep 0.01; done; fi; previous=\"$arg\"; done\ncat >/dev/null\nprintf '%s' '" + strings.ReplaceAll(string(fixture), "'", "'\\''") + "'\n"
+	if err := os.WriteFile(fake, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CLAUDE_BIN", fake)
+	t.Setenv("RUNNER_HOME", runnerHome)
+	t.Setenv("ARGS_CAPTURE", argsFile)
+	t.Setenv("SETTINGS_PATH_CAPTURE", settingsPathFile)
+	t.Setenv("RELEASE_FILE", releaseFile)
+	finished := make(chan turnResult, 1)
+	go func() {
+		finished <- runTurn(context.Background(), brainTurnWire{
+			RunID: "run-sandbox", Agent: brainAgentWire{ID: "agent-12345678", Handle: "helper"},
+			SessionKey: "agent-12345678:channel-1", SystemPrompt: "system", Prompt: "prompt",
+		}, func(brainEvent) error { return nil })
+	}()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(settingsPathFile); err == nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	pathBytes, err := os.ReadFile(settingsPathFile)
+	if err != nil {
+		t.Fatal("sandbox settings path was not passed to CLI:", err)
+	}
+	settingsPath := string(pathBytes)
+	info, err := os.Stat(settingsPath)
+	if err != nil {
+		t.Fatal("sandbox settings must exist during the turn:", err)
+	}
+	if info.Mode().Perm() != 0600 {
+		t.Fatalf("sandbox settings permissions = %o, want 600", info.Mode().Perm())
+	}
+	settingsData, err := os.ReadFile(settingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var settings struct {
+		Sandbox struct {
+			Enabled                  bool `json:"enabled"`
+			AutoAllowBashIfSandboxed bool `json:"autoAllowBashIfSandboxed"`
+			AllowUnsandboxedCommands bool `json:"allowUnsandboxedCommands"`
+			Filesystem               struct {
+				DenyRead []string `json:"denyRead"`
+			} `json:"filesystem"`
+			Network struct {
+				AllowedDomains []string `json:"allowedDomains"`
+			} `json:"network"`
+		} `json:"sandbox"`
+	}
+	if err := json.Unmarshal(settingsData, &settings); err != nil {
+		t.Fatalf("invalid sandbox settings JSON: %v", err)
+	}
+	if !settings.Sandbox.Enabled || !settings.Sandbox.AutoAllowBashIfSandboxed || !settings.Sandbox.AllowUnsandboxedCommands {
+		t.Fatalf("sandbox flags were not enabled: %+v", settings.Sandbox)
+	}
+	for _, want := range []string{filepath.Join(userHome(), ".ssh"), filepath.Join(runnerHome, "config.json"), filepath.Join(runnerHome, "git"), filepath.Join(runnerHome, "run")} {
+		if !slices.Contains(settings.Sandbox.Filesystem.DenyRead, want) {
+			t.Errorf("denyRead missing expanded path %q: %v", want, settings.Sandbox.Filesystem.DenyRead)
+		}
+	}
+	if !slices.Contains(settings.Sandbox.Network.AllowedDomains, "registry.npmjs.org") {
+		t.Errorf("network allowlist missing registry: %v", settings.Sandbox.Network.AllowedDomains)
+	}
+	argsData, err := os.ReadFile(argsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := strings.Split(strings.TrimSpace(string(argsData)), "\n")
+	settingsArg := slices.Index(args, "--settings")
+	if settingsArg < 0 || settingsArg+1 >= len(args) || args[settingsArg+1] != settingsPath {
+		t.Fatalf("CLI args do not point to settings file: %q", args)
+	}
+	if err := os.WriteFile(releaseFile, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if result := <-finished; !result.OK {
+		t.Fatalf("fake CLI turn failed: %+v", result)
+	}
+	if _, err := os.Stat(settingsPath); !os.IsNotExist(err) {
+		t.Fatalf("sandbox settings should be removed after turn, got stat error %v", err)
+	}
+}
+
 func TestA4PromptIsStdinAndResumeIsAnArgument(t *testing.T) {
 	fixture, err := os.ReadFile(filepath.Join("testdata", "claude-2.1.323-success.jsonl"))
 	if err != nil {
