@@ -256,6 +256,10 @@ func runTurnWithTimeoutAndMCP(ctx context.Context, turn brainTurnWire, emit func
 	if turn.Agent.Model != nil && *turn.Agent.Model != "" {
 		args = append(args, "--model", *turn.Agent.Model)
 	}
+	switch effort := os.Getenv("CLAUDE_EFFORT"); effort {
+	case "low", "medium", "high", "xhigh", "max":
+		args = append(args, "--effort", effort)
+	}
 	if turn.ResumeSessionID != nil && *turn.ResumeSessionID != "" {
 		args = append(args, "--resume", *turn.ResumeSessionID)
 	}
@@ -759,6 +763,7 @@ func classifyCLIError(message, stderr string) turnResult {
 	case strings.Contains(text, "no conversation found"):
 		return failTurn("session_lost", "Claude session was not found", true)
 	default:
+		fmt.Fprintf(os.Stderr, "runner: unrecognized Claude Code error: message=%q stderr=%q\n", truncateToolOutput(message), truncateToolOutput(stderr))
 		return failTurn("unknown", "Claude Code returned an unrecognized error", false)
 	}
 }
