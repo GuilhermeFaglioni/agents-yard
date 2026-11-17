@@ -137,7 +137,10 @@ export function channelReducer(
       if (!run) return state;
       return {
         ...state,
-        runs: { ...state.runs, [run.id]: { ...run, delta: run.delta + e.text } },
+        runs: {
+          ...state.runs,
+          [run.id]: { ...run, delta: run.delta + e.text },
+        },
       };
     }
     case 'expireRun': {

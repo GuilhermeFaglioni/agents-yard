@@ -51,6 +51,10 @@ export function pressEnter(input: {
   if (input.shift) return { kind: 'newline' };
   const list = suggestMentions(input.text, input.caret, input.agents);
   const pick = list?.[input.active];
-  if (pick) return { kind: 'insert', ...applyMention(input.text, input.caret, pick.handle) };
+  if (pick)
+    return {
+      kind: 'insert',
+      ...applyMention(input.text, input.caret, pick.handle),
+    };
   return { kind: 'send' };
 }

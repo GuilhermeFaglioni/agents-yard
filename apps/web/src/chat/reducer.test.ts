@@ -57,7 +57,10 @@ describe('redutor do canal', () => {
 });
 
 describe('indicadores de execução', () => {
-  const run = (status: RunDTO['status'], errorCode: RunDTO['errorCode'] = null): RunDTO => ({
+  const run = (
+    status: RunDTO['status'],
+    errorCode: RunDTO['errorCode'] = null,
+  ): RunDTO => ({
     id: 'r1',
     agentId: 'a1',
     channelId: 'c1',
@@ -68,9 +71,18 @@ describe('indicadores de execução', () => {
   const ev = (event: ServerEvent) => ({ type: 'event' as const, event });
 
   it('A2: running → deltas → mensagem do agente → done: uma mensagem e nenhum indicador após o tempo de done', () => {
-    let s = channelReducer(emptyChannelState, ev({ type: 'run.updated', run: run('running') }));
-    s = channelReducer(s, ev({ type: 'run.delta', runId: 'r1', channelId: 'c1', text: 'Ol' }));
-    s = channelReducer(s, ev({ type: 'run.delta', runId: 'r1', channelId: 'c1', text: 'á' }));
+    let s = channelReducer(
+      emptyChannelState,
+      ev({ type: 'run.updated', run: run('running') }),
+    );
+    s = channelReducer(
+      s,
+      ev({ type: 'run.delta', runId: 'r1', channelId: 'c1', text: 'Ol' }),
+    );
+    s = channelReducer(
+      s,
+      ev({ type: 'run.delta', runId: 'r1', channelId: 'c1', text: 'á' }),
+    );
     expect(indicators(s)[0]?.delta).toBe('Olá');
     s = channelReducer(
       s,
@@ -81,7 +93,13 @@ describe('indicadores de execução', () => {
           clientId: null,
           runId: 'r1',
           body: 'Olá',
-          author: { kind: 'agent', id: 'a1', name: 'Yardie', handle: 'yardie', avatar: null },
+          author: {
+            kind: 'agent',
+            id: 'a1',
+            name: 'Yardie',
+            handle: 'yardie',
+            avatar: null,
+          },
         }),
       }),
     );
@@ -99,7 +117,9 @@ describe('indicadores de execução', () => {
     const [ind] = indicators(s);
     expect(ind?.status).toBe('failed');
     expect(ind?.errorCode).toBe('stale');
-    expect(runErrorText('stale', 'pt-BR')).toBe('A execução parou de responder.');
+    expect(runErrorText('stale', 'pt-BR')).toBe(
+      'A execução parou de responder.',
+    );
     expect(runErrorText('stale', 'en-US')).toBe('The run stopped responding.');
   });
 });

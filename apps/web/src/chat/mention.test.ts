@@ -16,15 +16,33 @@ describe('menção no compositor', () => {
     expect(suggestMentions('a@ya', 4, agents)).toBeNull();
   });
   it('A5: Enter na sugestão insere "@yardie "', () => {
-    const r = pressEnter({ text: 'oi @ya', caret: 6, agents, shift: false, active: 0 });
+    const r = pressEnter({
+      text: 'oi @ya',
+      caret: 6,
+      agents,
+      shift: false,
+      active: 0,
+    });
     expect(r).toEqual({ kind: 'insert', text: 'oi @yardie ', caret: 11 });
   });
   it('A5: Enter fora da sugestão envia', () => {
-    const r = pressEnter({ text: 'oi', caret: 2, agents, shift: false, active: 0 });
+    const r = pressEnter({
+      text: 'oi',
+      caret: 2,
+      agents,
+      shift: false,
+      active: 0,
+    });
     expect(r).toEqual({ kind: 'send' });
   });
   it('A5: Shift+Enter quebra linha (não envia)', () => {
-    const r = pressEnter({ text: 'oi', caret: 2, agents, shift: true, active: 0 });
+    const r = pressEnter({
+      text: 'oi',
+      caret: 2,
+      agents,
+      shift: true,
+      active: 0,
+    });
     expect(r).toEqual({ kind: 'newline' });
   });
 });

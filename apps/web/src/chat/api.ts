@@ -44,8 +44,11 @@ async function getJson<T>(url: string, init?: RequestInit): Promise<T> {
 export const fetchApi: ChatApi = {
   me: () => getJson('/api/me'),
   channels: async (orgId) =>
-    (await getJson<{ channels: ChannelSummary[] }>(`/api/orgs/${orgId}/channels`))
-      .channels,
+    (
+      await getJson<{ channels: ChannelSummary[] }>(
+        `/api/orgs/${orgId}/channels`,
+      )
+    ).channels,
   members: (orgId, channelId) =>
     getJson(`/api/orgs/${orgId}/channels/${channelId}/members`),
   messages: (orgId, channelId, opts = {}) => {

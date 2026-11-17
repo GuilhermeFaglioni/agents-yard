@@ -7,7 +7,12 @@ const noop = {} as never;
 describe('rotas protegidas', () => {
   it('A7: rota autenticada sem sessão redireciona para /login', async () => {
     const router = createAppRouter(
-      { getSession: async () => null, api: noop, realtime: noop },
+      {
+        getSession: async () => null,
+        signIn: async () => false,
+        api: noop,
+        realtime: noop,
+      },
       createMemoryHistory({ initialEntries: ['/channels/c1'] }),
     );
     await router.load();
@@ -16,7 +21,12 @@ describe('rotas protegidas', () => {
 
   it('A7: raiz sem sessão também vai para /login', async () => {
     const router = createAppRouter(
-      { getSession: async () => null, api: noop, realtime: noop },
+      {
+        getSession: async () => null,
+        signIn: async () => false,
+        api: noop,
+        realtime: noop,
+      },
       createMemoryHistory({ initialEntries: ['/'] }),
     );
     await router.load();
