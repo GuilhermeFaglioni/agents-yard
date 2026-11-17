@@ -81,3 +81,15 @@ describe('layersFor — figurino e props por estado', () => {
     expect(ids({ ...base, head: 'bone' }, 'running')).toContain('head-fone');
   });
 });
+
+describe('layersFor — tamanho', () => {
+  it('A6: size < 36 usa o indicador em ponto; a partir de 36 usa o ícone', () => {
+    const at = (size: number) =>
+      layersFor(base, 'done', { size, outfitByState: true }).map((l) => l.id);
+    expect(at(24)).toContain('indicator-dot');
+    expect(at(24)).not.toContain('indicator-icon');
+    expect(at(35)).toContain('indicator-dot');
+    expect(at(36)).toContain('indicator-icon');
+    expect(at(48)).not.toContain('indicator-dot');
+  });
+});
