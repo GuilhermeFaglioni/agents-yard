@@ -2,7 +2,7 @@
 
 > **Status:** base aprovada para iniciar o desenvolvimento (17 nov 2026). O documento é vivo: ajustes entram conforme a implementação avança.
 > Direção escolhida: **Argila · Cristal Sans** (vidro com luz, sobre base neutra, acento terracota).
-> Tokens em `design/tokens.css` (fonte da verdade). Telas de referência em `design/explorations/`
+> Tokens em `packages/ui/src/styles/tokens.css` (fonte da verdade; `design/tokens.css` virou só um apontamento). Telas de referência em `design/explorations/`
 > (a decidida é `11-argila-cristal-sans.html`; o avatar dos agentes é `21-avatar-builder-vetorial.html`). Ver também `docs/produto.md` e `docs/arquitetura.md`.
 
 ## 1. Princípios
