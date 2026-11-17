@@ -11,7 +11,7 @@
     "typecheck": "bun run --filter '*' typecheck",
     "lint": "biome check apps packages runner package.json tsconfig.json biome.json .editorconfig .gitignore .env.example README.md Dockerfile docker-compose.yml",
     "format": "biome format --write apps packages runner package.json tsconfig.json biome.json .editorconfig .gitignore .env.example README.md Dockerfile docker-compose.yml",
-    "test": "bun run --filter \"*\" test && cd runner && go build ./... && go test ./...",
+    "test": "bun run --filter \"*\" test && cd runner && go build -o /dev/null ./... && go test ./...",
     "db:generate": "cd packages/db && bun run generate",
     "db:migrate": "cd packages/db && bun --env-file=../../.env run migrate",
     "db:seed": "cd apps/server && bun --env-file=../../.env run db:seed",
