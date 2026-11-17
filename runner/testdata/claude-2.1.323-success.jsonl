@@ -1,0 +1,13 @@
+{"type":"system","subtype":"init","session_id":"session-fixture","model":"claude-sonnet-5-5"}
+{"type":"stream_event","session_id":"session-fixture","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Oi! 👋 "}}}
+{"type":"stream_event","session_id":"session-fixture","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Tudo bem?"}}}
+{"type":"stream_event","session_id":"session-fixture","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":" Est"}}}
+{"type":"stream_event","session_id":"session-fixture","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"ou p"}}}
+{"type":"stream_event","session_id":"session-fixture","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"ronto para ajudar"}}}
+{"type":"stream_event","session_id":"session-fixture","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":" no projeto."}}}
+{"type":"stream_event","session_id":"session-fixture","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":" O"}}}
+{"type":"stream_event","session_id":"session-fixture","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":" que você quer"}}}
+{"type":"stream_event","session_id":"session-fixture","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":" f"}}}
+{"type":"stream_event","session_id":"session-fixture","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"azer?"}}}
+{"type":"assistant","session_id":"session-fixture","message":{"role":"assistant","content":[{"type":"text","text":"Oi! 👋 Tudo bem? Estou pronto para ajudar no projeto. O que você quer fazer?"}]}}
+{"type":"result","subtype":"success","session_id":"session-fixture","result":"Oi! 👋 Tudo bem? Estou pronto para ajudar no projeto. O que você quer fazer?","usage":{"input_tokens":2,"output_tokens":42,"cache_read_input_tokens":658,"cache_creation_input_tokens":2979},"total_cost_usd":0}
