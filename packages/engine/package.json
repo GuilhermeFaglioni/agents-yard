@@ -7,5 +7,10 @@
     "build": "tsc --noEmit",
     "typecheck": "tsc --noEmit",
     "test": "bun test src"
+  },
+  "dependencies": {
+    "@agents-yard/db": "workspace:*",
+    "@agents-yard/protocol": "workspace:*",
+    "drizzle-orm": "^0.44.7"
   }
 }

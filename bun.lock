@@ -68,6 +68,11 @@
     },
     "packages/engine": {
       "name": "@agents-yard/engine",
+      "dependencies": {
+        "@agents-yard/db": "workspace:*",
+        "@agents-yard/protocol": "workspace:*",
+        "drizzle-orm": "^0.44.7",
+      },
     },
     "packages/protocol": {
       "name": "@agents-yard/protocol",
