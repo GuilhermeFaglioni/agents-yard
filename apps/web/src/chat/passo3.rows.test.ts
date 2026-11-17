@@ -24,7 +24,13 @@ const fromYardie: MessageDTO = {
   body: '@bolt revise',
   hop: 1,
   createdAt: '2026-01-01T10:00:10.000Z',
-  author: { kind: 'agent', id: 'a1', name: 'Yardie', handle: 'yardie', avatar: null },
+  author: {
+    kind: 'agent',
+    id: 'a1',
+    name: 'Yardie',
+    handle: 'yardie',
+    avatar: null,
+  },
   runId: 'r1',
 };
 const run = (over: Partial<RunDTO>): RunDTO => ({

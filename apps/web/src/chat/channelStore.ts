@@ -7,11 +7,7 @@ import {
   emptyChannelState,
 } from './reducer';
 import { DONE_VISIBLE_MS } from './runState';
-import {
-  type ChannelEvent,
-  isTeamEvent,
-  type MessageAuthor,
-} from './types';
+import { type ChannelEvent, isTeamEvent, type MessageAuthor } from './types';
 
 type Clock = {
   setTimeout: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>;

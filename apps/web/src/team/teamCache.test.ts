@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'bun:test';
 import { QueryClient } from '@tanstack/react-query';
 import type { ChannelMembers, ChannelSummary } from '../chat/api';
-import { applyTeamEvent } from './teamCache';
 import { agentFixture, channelFixture } from './fixtures';
+import { applyTeamEvent } from './teamCache';
 
 const setup = () => {
   const qc = new QueryClient();
@@ -51,7 +51,13 @@ describe('A3: eventos do time no cache', () => {
       members: [
         { kind: 'member', id: 'm1', name: 'Ana' },
         { kind: 'member', id: 'm2', name: 'Bia' },
-        { kind: 'agent', id: 'a2', handle: 'yardie', name: 'Yardie', role: 'workspace_bot' },
+        {
+          kind: 'agent',
+          id: 'a2',
+          handle: 'yardie',
+          name: 'Yardie',
+          role: 'workspace_bot',
+        },
       ],
     });
     const m = qc.getQueryData<ChannelMembers>(['members', 'o1', 'c1']);
@@ -93,8 +99,7 @@ describe('A3: eventos do time no cache', () => {
       qc.getQueryData<ChannelMembers>(['members', 'o1', 'c1'])?.agents,
     ).toHaveLength(0);
     expect(
-      qc.getQueryData<ChannelSummary[]>(['channels', 'o1'])?.[0]
-        ?.chiefAgentId,
+      qc.getQueryData<ChannelSummary[]>(['channels', 'o1'])?.[0]?.chiefAgentId,
     ).toBeNull();
   });
 

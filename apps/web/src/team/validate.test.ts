@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
-import { chiefOptions, MODEL_OPTIONS, validateAgentForm } from './validate';
 import { agentFixture } from './fixtures';
+import { chiefOptions, MODEL_OPTIONS, validateAgentForm } from './validate';
 
 const ok = {
   name: 'Bolt',
@@ -37,7 +37,11 @@ describe('A1: validação do formulário de agente', () => {
 
 describe('A2: chefe só entre agentes membros', () => {
   const bolt = agentFixture();
-  const yardie = agentFixture({ id: 'a2', handle: 'yardie', role: 'workspace_bot' });
+  const yardie = agentFixture({
+    id: 'a2',
+    handle: 'yardie',
+    role: 'workspace_bot',
+  });
   const outro = agentFixture({ id: 'a3', handle: 'outro' });
   it('lista só os membros', () => {
     const r = chiefOptions([bolt, yardie, outro], ['a1', 'a2']);

@@ -81,7 +81,9 @@ describe('A2: painel do canal', () => {
     expect(html).toContain(i18n.t('addAgent'));
   });
   it('a chave "respondem sempre" reflete o canal', () => {
-    expect(render(<ChannelSettings {...props} />)).toContain('aria-checked="true"');
+    expect(render(<ChannelSettings {...props} />)).toContain(
+      'aria-checked="true"',
+    );
   });
 });
 

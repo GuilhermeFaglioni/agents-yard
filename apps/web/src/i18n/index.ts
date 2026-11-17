@@ -78,7 +78,8 @@ void i18n.init({
         close: 'Fechar',
         noAgents: 'Nenhum agente ainda.',
         errNameRequired: 'Informe o nome.',
-        errHandleInvalid: 'Use 2 a 32 caracteres: letras minúsculas, números e _.',
+        errHandleInvalid:
+          'Use 2 a 32 caracteres: letras minúsculas, números e _.',
         errDescriptionLong: 'A descrição passa de 280 caracteres.',
         errHandleTaken: 'Esse handle já está em uso.',
         errAgentBusy: 'O agente está executando algo. Tente de novo depois.',
@@ -172,7 +173,8 @@ void i18n.init({
         close: 'Close',
         noAgents: 'No agents yet.',
         errNameRequired: 'Enter a name.',
-        errHandleInvalid: 'Use 2 to 32 characters: lowercase letters, numbers and _.',
+        errHandleInvalid:
+          'Use 2 to 32 characters: lowercase letters, numbers and _.',
         errDescriptionLong: 'The description is over 280 characters.',
         errHandleTaken: 'That handle is already taken.',
         errAgentBusy: 'The agent is running something. Try again later.',

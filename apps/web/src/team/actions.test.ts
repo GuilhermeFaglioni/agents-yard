@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { ChatApi } from '../chat/api';
-import { toggleAlwaysReply, setChief } from './actions';
+import { setChief, toggleAlwaysReply } from './actions';
 import { channelFixture } from './fixtures';
 
 describe('A2: ações do painel chamam PATCH', () => {
@@ -12,8 +12,16 @@ describe('A2: ações do painel chamam PATCH', () => {
     },
   } as unknown as ChatApi;
   it('liga/desliga "agentes respondem sempre"', async () => {
-    await toggleAlwaysReply(api, 'o1', channelFixture({ agentsAlwaysReply: false }));
-    await toggleAlwaysReply(api, 'o1', channelFixture({ agentsAlwaysReply: true }));
+    await toggleAlwaysReply(
+      api,
+      'o1',
+      channelFixture({ agentsAlwaysReply: false }),
+    );
+    await toggleAlwaysReply(
+      api,
+      'o1',
+      channelFixture({ agentsAlwaysReply: true }),
+    );
     expect(calls[0]).toEqual(['o1', 'c1', { agentsAlwaysReply: true }]);
     expect(calls[1]).toEqual(['o1', 'c1', { agentsAlwaysReply: false }]);
   });
