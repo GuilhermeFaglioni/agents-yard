@@ -1,7 +1,21 @@
-import { boolean, check, index, integer, jsonb, numeric, pgTable, text, timestamp, unique, uniqueIndex } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
+import {
+  type AnyPgColumn,
+  boolean,
+  check,
+  index,
+  integer,
+  jsonb,
+  numeric,
+  pgTable,
+  text,
+  timestamp,
+  unique,
+  uniqueIndex,
+} from 'drizzle-orm/pg-core';
 
-const createdAt = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
+const createdAt = () =>
+  timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
 
 export const user = pgTable('user', {
   id: text('id').primaryKey(),
@@ -56,40 +70,73 @@ export const organizations = pgTable('organizations', {
   createdAt: timestamp('created_at').notNull().defaultNow(),
 });
 
-export const members = pgTable('members', {
-  id: text('id').primaryKey(),
-  orgId: text('org_id').notNull().references(() => organizations.id),
-  userId: text('user_id').notNull().references(() => user.id),
-  role: text('role').notNull(),
-  createdAt: createdAt(),
-}, (table) => [
-  unique('members_org_user_unique').on(table.orgId, table.userId),
-  check('members_role_check', sql`${table.role} in ('owner', 'member')`),
-]);
-export const channels = pgTable('channels', {
-  id: text('id').primaryKey(),
-  orgId: text('org_id').notNull().references(() => organizations.id),
-  name: text('name').notNull(),
-  createdAt: createdAt(),
-}, (table) => [
-  unique('channels_org_name_unique').on(table.orgId, table.name),
-  check('channels_name_check', sql`${table.name} ~ '^[a-z0-9-]{1,80}$'`),
-]);
-export const channelMembers = pgTable('channel_members', {
-  id: text('id').primaryKey(),
-  orgId: text('org_id').notNull().references(() => organizations.id),
-  channelId: text('channel_id').notNull().references(() => channels.id),
-  memberId: text('member_id').references(() => members.id),
-  agentId: text('agent_id').references(() => agents.id),
-  createdAt: createdAt(),
-}, (table) => [
-  check('channel_members_exactly_one_author_check', sql`num_nonnulls(${table.memberId}, ${table.agentId}) = 1`),
-  unique('channel_members_channel_member_unique').on(table.channelId, table.memberId),
-  unique('channel_members_channel_agent_unique').on(table.channelId, table.agentId),
-]);
+export const members = pgTable(
+  'members',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id),
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id),
+    role: text('role').notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    unique('members_org_user_unique').on(table.orgId, table.userId),
+    check('members_role_check', sql`${table.role} in ('owner', 'member')`),
+  ],
+);
+export const channels = pgTable(
+  'channels',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id),
+    name: text('name').notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    unique('channels_org_name_unique').on(table.orgId, table.name),
+    check('channels_name_check', sql`${table.name} ~ '^[a-z0-9-]{1,80}$'`),
+  ],
+);
+export const channelMembers = pgTable(
+  'channel_members',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id),
+    channelId: text('channel_id')
+      .notNull()
+      .references(() => channels.id),
+    memberId: text('member_id').references(() => members.id),
+    agentId: text('agent_id').references(() => agents.id),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    check(
+      'channel_members_exactly_one_author_check',
+      sql`num_nonnulls(${table.memberId}, ${table.agentId}) = 1`,
+    ),
+    unique('channel_members_channel_member_unique').on(
+      table.channelId,
+      table.memberId,
+    ),
+    unique('channel_members_channel_agent_unique').on(
+      table.channelId,
+      table.agentId,
+    ),
+  ],
+);
 export const machines = pgTable('machines', {
   id: text('id').primaryKey(),
-  orgId: text('org_id').notNull().references(() => organizations.id),
+  orgId: text('org_id')
+    .notNull()
+    .references(() => organizations.id),
   name: text('name').notNull(),
   tokenHash: text('token_hash').notNull().unique(),
   online: boolean('online').notNull().default(false),
@@ -97,98 +144,168 @@ export const machines = pgTable('machines', {
   lastSeenAt: timestamp('last_seen_at', { withTimezone: true }),
   createdAt: createdAt(),
 });
-export const agents = pgTable('agents', {
-  id: text('id').primaryKey(),
-  orgId: text('org_id').notNull().references(() => organizations.id),
-  name: text('name').notNull(),
-  handle: text('handle').notNull(),
-  instructions: text('instructions').notNull(),
-  brain: text('brain').notNull(),
-  model: text('model'),
-  machineId: text('machine_id').references(() => machines.id),
-  avatar: jsonb('avatar'),
-  createdAt: createdAt(),
-}, (table) => [
-  unique('agents_org_handle_unique').on(table.orgId, table.handle),
-  check('agents_handle_check', sql`${table.handle} ~ '^[a-z0-9_]{2,32}$'`),
-  check('agents_name_check', sql`char_length(${table.name}) between 1 and 80`),
-  check('agents_brain_check', sql`${table.brain} = 'claude_code'`),
-]);
-export const messages = pgTable('messages', {
-  id: text('id').primaryKey(),
-  orgId: text('org_id').notNull().references(() => organizations.id),
-  channelId: text('channel_id').notNull().references(() => channels.id),
-  authorKind: text('author_kind').notNull(),
-  authorMemberId: text('author_member_id').references(() => members.id),
-  authorAgentId: text('author_agent_id').references(() => agents.id),
-  clientId: text('client_id'),
-  body: text('body').notNull(),
-  hop: integer('hop').notNull(),
-  runId: text('run_id').references(() => agentRuns.id),
-  createdAt: createdAt(),
-}, (table) => [
-  check('messages_author_check', sql`(
+export const agents = pgTable(
+  'agents',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id),
+    name: text('name').notNull(),
+    handle: text('handle').notNull(),
+    instructions: text('instructions').notNull(),
+    brain: text('brain').notNull(),
+    model: text('model'),
+    machineId: text('machine_id').references(() => machines.id),
+    avatar: jsonb('avatar'),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    unique('agents_org_handle_unique').on(table.orgId, table.handle),
+    check('agents_handle_check', sql`${table.handle} ~ '^[a-z0-9_]{2,32}$'`),
+    check(
+      'agents_name_check',
+      sql`char_length(${table.name}) between 1 and 80`,
+    ),
+    check('agents_brain_check', sql`${table.brain} = 'claude_code'`),
+  ],
+);
+export const messages = pgTable(
+  'messages',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id),
+    channelId: text('channel_id')
+      .notNull()
+      .references(() => channels.id),
+    authorKind: text('author_kind').notNull(),
+    authorMemberId: text('author_member_id').references(() => members.id),
+    authorAgentId: text('author_agent_id').references(() => agents.id),
+    clientId: text('client_id'),
+    body: text('body').notNull(),
+    hop: integer('hop').notNull(),
+    runId: text('run_id').references((): AnyPgColumn => agentRuns.id),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    check(
+      'messages_author_check',
+      sql`(
     (${table.authorKind} = 'member' and ${table.authorMemberId} is not null and ${table.authorAgentId} is null) or
     (${table.authorKind} = 'agent' and ${table.authorMemberId} is null and ${table.authorAgentId} is not null) or
     (${table.authorKind} = 'system' and ${table.authorMemberId} is null and ${table.authorAgentId} is null)
-  )`),
-  check('messages_body_check', sql`char_length(${table.body}) between 1 and 20000 and length(btrim(${table.body})) > 0`),
-  check('messages_hop_check', sql`${table.hop} >= 0`),
-  check('messages_client_id_length_check', sql`${table.clientId} is null or char_length(${table.clientId}) <= 64`),
-  index('messages_channel_created_id_index').on(table.channelId, table.createdAt, table.id),
-  uniqueIndex('messages_channel_client_id_unique').on(table.channelId, table.clientId).where(sql`${table.clientId} is not null`),
-]);
-export const agentRuns = pgTable('agent_runs', {
-  id: text('id').primaryKey(),
-  orgId: text('org_id').notNull().references(() => organizations.id),
-  agentId: text('agent_id').notNull().references(() => agents.id),
-  channelId: text('channel_id').notNull().references(() => channels.id),
-  triggerMessageId: text('trigger_message_id').notNull().references(() => messages.id),
-  status: text('status').notNull(),
-  hop: integer('hop').notNull(),
-  attempts: integer('attempts').notNull().default(0),
-  transcript: jsonb('transcript').notNull(),
-  brainSessionId: text('brain_session_id'),
-  errorCode: text('error_code'),
-  errorMessage: text('error_message'),
-  heartbeatAt: timestamp('heartbeat_at', { withTimezone: true }),
-  startedAt: timestamp('started_at', { withTimezone: true }),
-  finishedAt: timestamp('finished_at', { withTimezone: true }),
-  createdAt: createdAt(),
-}, (table) => [
-  unique('agent_runs_trigger_message_agent_unique').on(table.triggerMessageId, table.agentId),
-  check('agent_runs_status_check', sql`${table.status} in ('queued', 'running', 'done', 'failed', 'canceled')`),
-  check('agent_runs_hop_check', sql`${table.hop} >= 0`),
-]);
-export const agentRunSteps = pgTable('agent_run_steps', {
-  id: text('id').primaryKey(),
-  orgId: text('org_id').notNull().references(() => organizations.id),
-  runId: text('run_id').notNull().references(() => agentRuns.id),
-  seq: integer('seq').notNull(),
-  kind: text('kind').notNull(),
-  data: jsonb('data').notNull(),
-  createdAt: createdAt(),
-}, (table) => [
-  unique('agent_run_steps_run_seq_unique').on(table.runId, table.seq),
-  check('agent_run_steps_seq_check', sql`${table.seq} >= 1`),
-  check('agent_run_steps_kind_check', sql`${table.kind} in ('context', 'model_call', 'message', 'error')`),
-]);
-export const usageRecords = pgTable('usage_records', {
-  id: text('id').primaryKey(),
-  orgId: text('org_id').notNull().references(() => organizations.id),
-  agentId: text('agent_id').references(() => agents.id),
-  runId: text('run_id').references(() => agentRuns.id),
-  kind: text('kind').notNull(),
-  source: text('source').notNull(),
-  model: text('model').notNull(),
-  inputTokens: integer('input_tokens').notNull(),
-  outputTokens: integer('output_tokens').notNull(),
-  cacheReadTokens: integer('cache_read_tokens').notNull(),
-  cacheWriteTokens: integer('cache_write_tokens').notNull(),
-  costUsd: numeric('cost_usd').notNull(),
-  partial: boolean('partial').notNull(),
-  createdAt: createdAt(),
-}, (table) => [
-  check('usage_records_kind_check', sql`${table.kind} = 'agent'`),
-  check('usage_records_source_check', sql`${table.source} in ('plan', 'api')`),
-]);
+  )`,
+    ),
+    check(
+      'messages_body_check',
+      sql`char_length(${table.body}) between 1 and 20000 and length(btrim(${table.body})) > 0`,
+    ),
+    check('messages_hop_check', sql`${table.hop} >= 0`),
+    check(
+      'messages_client_id_length_check',
+      sql`${table.clientId} is null or char_length(${table.clientId}) <= 64`,
+    ),
+    index('messages_channel_created_id_index').on(
+      table.channelId,
+      table.createdAt,
+      table.id,
+    ),
+    uniqueIndex('messages_channel_client_id_unique')
+      .on(table.channelId, table.clientId)
+      .where(sql`${table.clientId} is not null`),
+  ],
+);
+export const agentRuns = pgTable(
+  'agent_runs',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id),
+    agentId: text('agent_id')
+      .notNull()
+      .references(() => agents.id),
+    channelId: text('channel_id')
+      .notNull()
+      .references(() => channels.id),
+    triggerMessageId: text('trigger_message_id')
+      .notNull()
+      .references((): AnyPgColumn => messages.id),
+    status: text('status').notNull(),
+    hop: integer('hop').notNull(),
+    attempts: integer('attempts').notNull().default(0),
+    transcript: jsonb('transcript').notNull(),
+    brainSessionId: text('brain_session_id'),
+    errorCode: text('error_code'),
+    errorMessage: text('error_message'),
+    heartbeatAt: timestamp('heartbeat_at', { withTimezone: true }),
+    startedAt: timestamp('started_at', { withTimezone: true }),
+    finishedAt: timestamp('finished_at', { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    unique('agent_runs_trigger_message_agent_unique').on(
+      table.triggerMessageId,
+      table.agentId,
+    ),
+    check(
+      'agent_runs_status_check',
+      sql`${table.status} in ('queued', 'running', 'done', 'failed', 'canceled')`,
+    ),
+    check('agent_runs_hop_check', sql`${table.hop} >= 0`),
+  ],
+);
+export const agentRunSteps = pgTable(
+  'agent_run_steps',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id),
+    runId: text('run_id')
+      .notNull()
+      .references(() => agentRuns.id),
+    seq: integer('seq').notNull(),
+    kind: text('kind').notNull(),
+    data: jsonb('data').notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    unique('agent_run_steps_run_seq_unique').on(table.runId, table.seq),
+    check('agent_run_steps_seq_check', sql`${table.seq} >= 1`),
+    check(
+      'agent_run_steps_kind_check',
+      sql`${table.kind} in ('context', 'model_call', 'message', 'error')`,
+    ),
+  ],
+);
+export const usageRecords = pgTable(
+  'usage_records',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id),
+    agentId: text('agent_id').references(() => agents.id),
+    runId: text('run_id').references(() => agentRuns.id),
+    kind: text('kind').notNull(),
+    source: text('source').notNull(),
+    model: text('model').notNull(),
+    inputTokens: integer('input_tokens').notNull(),
+    outputTokens: integer('output_tokens').notNull(),
+    cacheReadTokens: integer('cache_read_tokens').notNull(),
+    cacheWriteTokens: integer('cache_write_tokens').notNull(),
+    costUsd: numeric('cost_usd').notNull(),
+    partial: boolean('partial').notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    check('usage_records_kind_check', sql`${table.kind} = 'agent'`),
+    check(
+      'usage_records_source_check',
+      sql`${table.source} in ('plan', 'api')`,
+    ),
+  ],
+);

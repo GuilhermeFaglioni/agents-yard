@@ -12,7 +12,12 @@ export async function createTestDb() {
     .sort();
 
   for (const migration of migrations) {
-    await client.exec(await readFile(new URL(`../drizzle/${migration}`, import.meta.url), 'utf8'));
+    await client.exec(
+      await readFile(
+        new URL(`../drizzle/${migration}`, import.meta.url),
+        'utf8',
+      ),
+    );
   }
 
   return drizzle(client, { schema });
