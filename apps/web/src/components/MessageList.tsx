@@ -80,7 +80,6 @@ function Row({
     <>
       {group.map((row, i) => {
         const m = row.message;
-        const streaming = row.live && !row.errorText;
         return (
           <Fragment key={row.key}>
             <article className={i === 0 ? 'ay-msg first' : 'ay-msg'}>
@@ -94,21 +93,45 @@ function Row({
                     )}
                   </div>
                 )}
-                {row.steps.length > 0 && (
-                  <StepsList
-                    steps={row.steps}
-                    active={
-                      row.runStatus === 'running' || row.runStatus === 'queued'
-                    }
-                  />
-                )}
-                {isPlain ? (
-                  m.body || streaming ? (
-                    <p
-                      key={streaming ? 'live' : 'final'}
-                      className="ay-text"
-                      aria-live={streaming ? 'off' : undefined}
-                    >
+                {row.runId !== undefined ? (
+                  row.parts.map((p, pi) =>
+                    p.kind === 'steps' ? (
+                      <StepsList
+                        // biome-ignore lint/suspicious/noArrayIndexKey: trechos são posicionais e estáveis
+                        key={`s${pi}`}
+                        steps={p.steps}
+                        active={
+                          row.runStatus === 'running' ||
+                          row.runStatus === 'queued'
+                        }
+                      />
+                    ) : p.kind === 'approval' ? (
+                      <ApprovalCard
+                        key={p.approval.id}
+                        approval={p.approval}
+                        error={actions.cardErrors[p.approval.id]}
+                        onDecide={actions.onDecide}
+                      />
+                    ) : p.kind === 'question' ? (
+                      <QuestionCard
+                        key={p.question.id}
+                        question={p.question}
+                        error={actions.cardErrors[p.question.id]}
+                        onAnswer={actions.onAnswer}
+                      />
+                    ) : (
+                      <p
+                        key={p.id}
+                        className="ay-text"
+                        aria-live={p.streaming ? 'off' : undefined}
+                      >
+                        <Body text={p.body} />
+                      </p>
+                    ),
+                  )
+                ) : isPlain ? (
+                  m.body ? (
+                    <p className="ay-text">
                       <Body text={m.body} />
                     </p>
                   ) : null
@@ -117,22 +140,6 @@ function Row({
                     <Body text={m.body} />
                   </div>
                 )}
-                {row.approvals.map((a) => (
-                  <ApprovalCard
-                    key={a.id}
-                    approval={a}
-                    error={actions.cardErrors[a.id]}
-                    onDecide={actions.onDecide}
-                  />
-                ))}
-                {row.questions.map((q) => (
-                  <QuestionCard
-                    key={q.id}
-                    question={q}
-                    error={actions.cardErrors[q.id]}
-                    onAnswer={actions.onAnswer}
-                  />
-                ))}
                 {row.errorText && (
                   <div className="ay-msg-status failed" role="alert">
                     {row.errorText}

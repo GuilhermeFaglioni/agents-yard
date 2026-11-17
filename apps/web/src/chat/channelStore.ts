@@ -62,12 +62,13 @@ export function createChannelStore({
     const next = channelReducer(state, action);
     if (next === state) return;
     state = next;
-    for (const r of Object.values(state.runs)) {
-      if (r.status !== 'done' || scheduled.has(r.id)) continue;
-      scheduled.add(r.id);
+    for (const runId of Object.keys(state.flash)) {
+      if (scheduled.has(runId)) continue;
+      scheduled.add(runId);
       const id = clock.setTimeout(() => {
         timers.delete(id);
-        dispatch({ type: 'expireRun', runId: r.id });
+        scheduled.delete(runId);
+        dispatch({ type: 'clearFlash', runId });
       }, DONE_VISIBLE_MS);
       timers.add(id);
     }
@@ -179,6 +180,15 @@ export function createChannelStore({
         const page = await api.messages(orgId, channelId, { before: first.id });
         if (page.messages.length === 0) exhausted = true;
         dispatch({ type: 'older', messages: page.messages });
+        // Execuções, passos e cartões da página antiga também entram (sem efeito de 3 s).
+        dispatch({
+          type: 'loaded',
+          messages: [],
+          runs: page.runs,
+          steps: page.steps ?? [],
+          approvals: page.approvals ?? [],
+          questions: page.questions ?? [],
+        });
         return page.messages.length > 0;
       } catch {
         return false;

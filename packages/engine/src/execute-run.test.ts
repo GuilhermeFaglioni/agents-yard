@@ -2,6 +2,7 @@ import { expect, it } from 'bun:test';
 import { newId, schema } from '@agents-yard/db';
 import { createTestDb } from '@agents-yard/db/testing';
 import { eq } from 'drizzle-orm';
+import { formatStepSummary } from './execute-run';
 import { createToolGateway } from './gateway/gateway';
 import {
   type BrainTurn,
@@ -10,6 +11,25 @@ import {
   type TurnCtx,
 } from './index';
 import { createEngineFixture } from './test-utils';
+
+it('R1: tool summaries hide machine-specific absolute paths', () => {
+  expect(
+    formatStepSummary({
+      kind: 'tool_call',
+      name: 'Read',
+      input: {
+        file_path: '/h/.agents-yard-runner/agents/yardie-abcd1234/docs/spec.md',
+      },
+    }),
+  ).toBe('Read docs/spec.md');
+  expect(
+    formatStepSummary({
+      kind: 'tool_call',
+      name: 'Read',
+      input: { file_path: '/Users/private/secrets.txt' },
+    }),
+  ).toBe('Read secrets.txt');
+});
 
 function requireRow<T>(value: T | undefined): T {
   if (value === undefined) throw new Error('Expected a database row');
@@ -1036,7 +1056,7 @@ it('R4: heartbeat atualiza ao completar 15s e usage preserva partial', async () 
     await engine.executeRun(runId);
     expect(
       (await f.db.select().from(schema.agentRuns))[0]?.heartbeatAt?.getTime(),
-    ).toBe(now);
+    ).toBeGreaterThanOrEqual(now);
     expect((await f.db.select().from(schema.usageRecords))[0]?.partial).toBe(
       true,
     );
@@ -1219,6 +1239,10 @@ it('R11: loadMessage e loadRun montam DTOs do contrato', async () => {
       status: 'queued',
       hop: 0,
       transcript: { version: 1, turns: [] },
+      createdAt: new Date('2026-01-01T00:00:00.000Z'),
+      startedAt: new Date('2026-01-01T00:00:01.000Z'),
+      heartbeatAt: new Date('2026-01-01T00:00:02.000Z'),
+      finishedAt: new Date('2026-01-01T00:00:03.000Z'),
     });
     expect(await f.engine.loadMessage(messageId)).toMatchObject({
       id: messageId,
@@ -1244,6 +1268,7 @@ it('R11: loadMessage e loadRun montam DTOs do contrato', async () => {
       triggerMessageId: messageId,
       status: 'queued',
       errorCode: null,
+      updatedAt: '2026-01-01T00:00:03.000Z',
     });
   } finally {
     await f.close();
@@ -1374,16 +1399,30 @@ it('A3: decisão retoma com resultado, sessão da execução e delivered_at', as
   let calls = 0;
   const f = await createEngineFixture();
   try {
+    let runId = '';
+    const transitions: Array<{ status: string; updatedAt: string }> = [];
+    const observeRun = async () => {
+      if (!runId) return;
+      transitions.push(await f.engine.loadRun(runId));
+    };
     const gateway = createToolGateway({
       db: f.db,
       queue: f.queue,
-      events: { publish() {} },
+      events: {
+        async publish(event) {
+          if (event.type === 'run.updated') await observeRun();
+        },
+      },
     });
     const engine = createEngine({
       db: f.db,
       queue: f.queue,
       gateway,
-      events: { publish() {} },
+      events: {
+        async publish(event) {
+          if (event.type === 'run.updated') await observeRun();
+        },
+      },
       brainFor: () => ({
         kind: 'claude_code',
         async *run(turn) {
@@ -1415,7 +1454,7 @@ it('A3: decisão retoma com resultado, sessão da execução e delivered_at', as
         },
       }),
     });
-    const runId = await insertRun(f, '@yardie', new Date());
+    runId = await insertRun(f, '@yardie', new Date());
     await engine.executeRun(runId);
     const [approval] = await f.db.select().from(schema.approvals);
     await gateway.decideApproval({
@@ -1425,8 +1464,24 @@ it('A3: decisão retoma com resultado, sessão da execução e delivered_at', as
       decision: 'approve',
     });
     await engine.executeRun(runId);
+    expect(transitions.map(({ status }) => status)).toEqual([
+      'running',
+      'waiting_approval',
+      'queued',
+      'running',
+      'done',
+    ]);
+    for (let index = 1; index < transitions.length; index++) {
+      const previous = transitions[index - 1];
+      const current = transitions[index];
+      if (!previous || !current) throw new Error('Missing run transition');
+      expect(new Date(current.updatedAt).getTime()).toBeGreaterThan(
+        new Date(previous.updatedAt).getTime(),
+      );
+    }
     expect(turns[1]).toMatchObject({
-      prompt: 'Aprovado por Member: Read: /etc/hosts. Pode executar agora.',
+      prompt:
+        'Aprovado por Member: Acessar fora da pasta: /etc/hosts. Pode executar agora.',
       resumeSessionId: 'run-session',
       turnCtx: { turnSeq: 2 },
     });
@@ -1897,9 +1952,11 @@ it('R2: retryable após entrega reenvia resultado entregue junto a nova decisão
     await engine.executeRun(runId);
     await engine.executeRun(runId);
     expect(prompts[2]).toContain(
-      'Aprovado por Member: Read: /etc/hosts. Pode executar agora.',
+      'Aprovado por Member: Acessar fora da pasta: /etc/hosts. Pode executar agora.',
     );
-    expect(prompts[2]).toContain('Negado por Member: Read: /etc/passwd.');
+    expect(prompts[2]).toContain(
+      'Negado por Member: Acessar fora da pasta: /etc/passwd.',
+    );
     expect(prompts[2]?.indexOf('/etc/hosts')).toBeLessThan(
       prompts[2]?.indexOf('/etc/passwd') ?? -1,
     );

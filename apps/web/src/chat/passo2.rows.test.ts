@@ -5,7 +5,7 @@ import {
   channelReducer,
   emptyChannelState,
 } from './reducer';
-import { buildRows } from './rows';
+import { buildRows, type ListRow } from './rows';
 import type { MessageDTO, RunDTO, ServerEvent } from './types';
 
 const agents: ChannelAgent[] = [
@@ -63,8 +63,10 @@ const base = apply(emptyChannelState, {
 });
 const uniq = (keys: string[]) => new Set(keys).size === keys.length;
 
-describe('passo 2: linhas de uma execução pausada', () => {
-  it('A4: pausou e retomou → linha da mensagem intermediária (m.id) + linha viva (run:id)', () => {
+const kinds = (r?: ListRow) => r?.parts.map((p) => p.kind);
+
+describe('passo 2: bloco de uma execução pausada', () => {
+  it('pausou e retomou → UM bloco run:id logo abaixo do gatilho, ainda ativo', () => {
     const s = apply(
       base,
       { type: 'run.updated', run: run('running') },
@@ -74,24 +76,24 @@ describe('passo 2: linhas de uma execução pausada', () => {
       { type: 'run.updated', run: run('running') },
     );
     const r = rows(s);
-    expect(r.map((x) => x.key)).toEqual(['m1', 'm2', 'run:r1']);
-    expect(r[1]?.live).toBe(false);
-    expect(r[2]?.live).toBe(true);
+    expect(r.map((x) => x.key)).toEqual(['m1', 'run:r1']);
+    expect(r[1]?.live).toBe(true);
+    expect(kinds(r[1])).toEqual(['text']);
   });
 
-  it('A4: pausada (waiting_*) mostra linha viva waiting depois da mensagem', () => {
+  it('pausada (waiting_*) mostra o bloco com avatar waiting', () => {
     const s = apply(
       base,
       { type: 'message.created', message: mid },
       { type: 'run.updated', run: run('waiting_input') },
     );
     const r = rows(s);
-    expect(r.map((x) => x.key)).toEqual(['m1', 'm2', 'run:r1']);
-    expect(r[2]?.avatarState).toBe('waiting');
-    expect(r[2]?.statusKey).toBe('agentWaiting');
+    expect(r.map((x) => x.key)).toEqual(['m1', 'run:r1']);
+    expect(r[1]?.avatarState).toBe('waiting');
+    expect(r[1]?.statusKey).toBe('agentWaiting');
   });
 
-  it('A4: ao done com 2ª mensagem → m.id da 1ª e run:id na 2ª; keys únicas sempre', () => {
+  it('ao done com 2ª mensagem → as duas ficam no bloco; keys únicas', () => {
     let s = apply(
       base,
       { type: 'run.updated', run: run('running') },
@@ -107,25 +109,25 @@ describe('passo 2: linhas de uma execução pausada', () => {
       { type: 'run.updated', run: run('done') },
     );
     const r = rows(s);
-    expect(r.map((x) => x.key)).toEqual(['m1', 'm2', 'run:r1']);
-    expect(r[2]?.message.id).toBe('m3');
-    expect(r[2]?.avatarState).toBe('done');
-    expect(r[1]?.avatarState).toBe('idle');
+    expect(r.map((x) => x.key)).toEqual(['m1', 'run:r1']);
+    expect(r[1]?.message.body).toBe('Pronto.');
+    expect(kinds(r[1])).toEqual(['text', 'text']);
     expect(uniq(r.map((x) => x.key))).toBe(true);
   });
 
-  it('A4: execução já expirada (sem RunView) mantém a última mensagem como run:id', () => {
-    let s = apply(
+  it('execução terminal sem efeito de 3 s mantém o bloco, idle', () => {
+    const s = apply(
       base,
       { type: 'message.created', message: mid },
       { type: 'message.created', message: last },
       { type: 'run.updated', run: run('done') },
     );
-    s = channelReducer(s, { type: 'expireRun', runId: 'r1' });
-    expect(rows(s).map((x) => x.key)).toEqual(['m1', 'm2', 'run:r1']);
+    const clear = channelReducer(s, { type: 'clearFlash', runId: 'r1' });
+    expect(rows(clear).map((x) => x.key)).toEqual(['m1', 'run:r1']);
+    expect(rows(clear)[1]?.avatarState).toBe('idle');
   });
 
-  it('R3: a linha da execução carrega passos, aprovações e perguntas', () => {
+  it('o bloco carrega passos, aprovações e perguntas na ordem passos → cartões', () => {
     const s = apply(
       base,
       { type: 'message.created', message: mid },
@@ -141,7 +143,7 @@ describe('passo 2: linhas de uma execução pausada', () => {
           name: 'Write',
           summary: 'Write notas.md',
           ok: null,
-          createdAt: mid.createdAt,
+          createdAt: trigger.createdAt,
         },
       },
       {
@@ -160,10 +162,7 @@ describe('passo 2: linhas de uma execução pausada', () => {
         },
       },
     );
-    const live = rows(s)[2];
-    expect(live?.steps).toHaveLength(1);
-    expect(live?.approvals).toHaveLength(1);
-    expect(live?.questions).toHaveLength(0);
-    expect(rows(s)[1]?.steps).toHaveLength(0);
+    expect(rows(s)).toHaveLength(2);
+    expect(kinds(rows(s)[1])).toEqual(['steps', 'text', 'approval']);
   });
 });

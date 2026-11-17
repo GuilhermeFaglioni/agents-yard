@@ -50,6 +50,8 @@ export type RunDTO = {
   triggerMessageId: string;
   status: RunStatus;
   errorCode: RunErrorCode | null;
+  /** ISO do servidor; só o mais novo vale. Opcional até o servidor entregar (contrato §7). */
+  updatedAt?: string;
 };
 
 export type StepDTO = {

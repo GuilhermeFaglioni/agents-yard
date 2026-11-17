@@ -84,6 +84,7 @@ export type RunDTO = {
     | 'failed'
     | 'canceled';
   errorCode: BrainErrorCode | 'stale' | null;
+  updatedAt: string;
 };
 export type EngineDeps = {
   db: Db;

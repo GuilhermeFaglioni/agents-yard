@@ -106,8 +106,10 @@ describe('indicadores de execução', () => {
     );
     s = channelReducer(s, ev({ type: 'run.updated', run: run('done') }));
     expect(s.messages.filter((m) => m.author.kind === 'agent')).toHaveLength(1);
-    s = channelReducer(s, { type: 'expireRun', runId: 'r1' });
-    expect(Object.values(s.runs)).toHaveLength(0);
+    expect(s.flash.r1).toBe('done');
+    s = channelReducer(s, { type: 'clearFlash', runId: 'r1' });
+    expect(s.flash.r1).toBeUndefined();
+    expect(s.runs.r1?.status).toBe('done');
   });
 
   it('A3: failed com stale → indicador em erro com o texto mapeado', () => {

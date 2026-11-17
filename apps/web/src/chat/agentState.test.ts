@@ -20,13 +20,14 @@ describe('mapa RunDTO.status → AgentState', () => {
       queued: false,
     });
   });
-  it('A6: done → done', () => {
-    expect(agentStateFor('done', true).state).toBe('done');
+  it('A6: terminal sem efeito de 3 s → idle; com efeito → done/blocked', () => {
+    expect(agentStateFor('done', true).state).toBe('idle');
+    expect(agentStateFor('done', true, 'done').state).toBe('done');
+    expect(agentStateFor('done', false, 'blocked').state).toBe('blocked');
+    expect(agentStateFor('failed', false).state).toBe('idle');
+    expect(agentStateFor('failed', false, 'blocked').state).toBe('blocked');
   });
-  it('A6: failed → blocked', () => {
-    expect(agentStateFor('failed', false).state).toBe('blocked');
-  });
-  it('A6: canceled → paused', () => {
-    expect(agentStateFor('canceled', false).state).toBe('paused');
+  it('A6: canceled → idle', () => {
+    expect(agentStateFor('canceled', false).state).toBe('idle');
   });
 });

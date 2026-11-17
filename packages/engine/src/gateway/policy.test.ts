@@ -5,6 +5,34 @@ const workdir = '/h/.agents-yard-runner/agents/yardie-abcd1234';
 const home = '/h';
 
 describe('evaluate policy', () => {
+  it('R1: approval detail names the exact action and excludes policy text', () => {
+    const result = evaluate(
+      'Bash',
+      {
+        command: 'curl -sS https://example.com',
+        dangerouslyDisableSandbox: true,
+      },
+      workdir,
+      home,
+    );
+    expect(result.decision).toBe('ask');
+    expect(result.title).toBe(
+      'Rodar fora do sandbox: curl -sS https://example.com',
+    );
+    expect(result.detail).toBe('curl -sS https://example.com');
+    expect(result.detail).not.toContain('Decisão ask');
+    expect(result.message).toContain('Peça aprovação');
+    const exact = evaluate(
+      'Bash',
+      {
+        command: '  curl  -sS https://example.com  ',
+        dangerouslyDisableSandbox: true,
+      },
+      workdir,
+      home,
+    );
+    expect(exact.detail).toBe('  curl  -sS https://example.com  ');
+  });
   it('A1: sandboxed Bash allows; every out-of-sandbox contour asks or hits fixed deny', () => {
     const commands = [
       'ls -la',
@@ -125,7 +153,7 @@ describe('evaluate policy', () => {
         home,
       );
       expect(result.decision, command).toBe('ask');
-      expect(result.title.startsWith('Bash: ')).toBe(true);
+      expect(result.title.startsWith('Rodar fora do sandbox: ')).toBe(true);
       expect(result.title.length).toBeGreaterThan(6);
       expect(result.detail.length).toBeGreaterThan(0);
     }

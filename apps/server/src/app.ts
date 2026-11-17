@@ -318,23 +318,7 @@ export function createApp({
       ? await db
           .select({ id: schema.agentRuns.id })
           .from(schema.agentRuns)
-          .where(
-            and(
-              inArray(schema.agentRuns.triggerMessageId, ids),
-              or(
-                inArray(schema.agentRuns.status, [
-                  'queued',
-                  'running',
-                  'waiting_approval',
-                  'waiting_input',
-                ]),
-                and(
-                  eq(schema.agentRuns.status, 'failed'),
-                  gte(schema.agentRuns.finishedAt, new Date(now - 86_400_000)),
-                ),
-              ),
-            ),
-          )
+          .where(inArray(schema.agentRuns.triggerMessageId, ids))
       : [];
     const loadedRuns = await Promise.all(
       runs.map(({ id }) => engine.loadRun(id)),
@@ -350,7 +334,7 @@ export function createApp({
               inArray(schema.agentRunSteps.kind, ['tool_call', 'tool_result']),
             ),
           )
-          .orderBy(schema.agentRunSteps.seq)
+          .orderBy(schema.agentRunSteps.runId, schema.agentRunSteps.seq)
       : [];
     const steps = stepRows.reduce((acc, row) => {
       const list = acc.get(row.runId) ?? [];
@@ -379,14 +363,7 @@ export function createApp({
       return acc;
     }, new Map<string, Record<string, unknown>[]>());
     // Cartões: de TODAS as execuções da página (inclusive done/canceled), §7.
-    const pageRunIds = ids.length
-      ? (
-          await db
-            .select({ id: schema.agentRuns.id })
-            .from(schema.agentRuns)
-            .where(inArray(schema.agentRuns.triggerMessageId, ids))
-        ).map((row) => row.id)
-      : [];
+    const pageRunIds = runIds;
     const since = new Date(now - 86_400_000);
     const [approvalRows, questionRows] = pageRunIds.length
       ? await Promise.all([

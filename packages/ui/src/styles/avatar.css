@@ -5,7 +5,7 @@
   initial-value: 0deg;
 }
 .ay-avatar {
-  --sc: var(--ay-ok);
+  --sc: var(--ay-fg-subtle);
   --rc: var(--ay-info);
   font-size: var(--s, 48px);
   width: 1em;
@@ -64,6 +64,9 @@
   font-size: 0;
   width: calc(var(--s, 48px) * 0.24);
   height: calc(var(--s, 48px) * 0.24);
+}
+.ay-avatar[data-state="idle"] .ay-sig {
+  display: none;
 }
 .ay-avatar[data-state="running"] {
   --sc: var(--ay-info);
