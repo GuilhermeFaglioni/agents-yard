@@ -210,6 +210,7 @@ export function createMachineHub({
           if (handshake && handshakeGeneration.get(handshake.machineId) === handshake.generation) {
             handshakeGeneration.set(handshake.machineId, handshake.generation + 1);
           }
+          handshakeForSocket.delete(socket);
           socket.close(1008);
           clearHello(socket);
         }
@@ -217,6 +218,9 @@ export function createMachineHub({
     );
   }
   async function message(socket: RunnerSocket, data: unknown) {
+    if (closed.has(socket)) return;
+    const activeMachineId = machineForSocket.get(socket);
+    if (activeMachineId && sockets.get(activeMachineId) !== socket) return;
     let raw: string;
     if (typeof data === 'string') {
       if (Buffer.byteLength(data, 'utf8') > MAX_FRAME_BYTES) {
@@ -303,11 +307,17 @@ export function createMachineHub({
           })
           .where(eq(schema.machines.id, machine.id));
       } catch {
+        closed.add(socket);
+        const shouldMarkOffline =
+          handshakeGeneration.get(machine.id) === generation;
+        if (shouldMarkOffline)
+          handshakeGeneration.set(machine.id, generation + 1);
         handshakeForSocket.delete(socket);
+        protocolForSocket.delete(socket);
         machineForSocket.delete(socket);
         orgForSocket.delete(socket);
         socket.close(1011);
-        if (handshakeGeneration.get(machine.id) === generation) {
+        if (shouldMarkOffline) {
           try {
             await db
               .update(schema.machines)
