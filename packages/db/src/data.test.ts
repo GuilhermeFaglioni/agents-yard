@@ -223,3 +223,23 @@ it('A6: valida o autor condicional e rejeita corpo só com espaços', async () =
     await db.$client.close();
   }
 });
+
+it('A6b: torna token hash e client id únicos nos respectivos escopos', async () => {
+  const db = await createTestDb();
+  try {
+    await seedRunContext(db);
+    await expect(Promise.resolve(db.insert(schema.machines).values({
+      id: 'machine-duplicate-token', orgId: 'org-run', name: 'duplicate', tokenHash: 'b'.repeat(64),
+    }))).rejects.toThrow();
+    const message = (id: string, clientId: string | null) => ({
+      id, orgId: 'org-run', channelId: 'channel-run', authorKind: 'system',
+      body: 'system notice', hop: 0, clientId,
+    });
+    await db.insert(schema.messages).values(message('client-one', 'browser-1'));
+    await expect(Promise.resolve(db.insert(schema.messages).values(message('client-two', 'browser-1')))).rejects.toThrow();
+    await db.insert(schema.messages).values([message('client-null-one', null), message('client-null-two', null)]);
+    expect(await db.select().from(schema.messages)).toHaveLength(4);
+  } finally {
+    await db.$client.close();
+  }
+});
