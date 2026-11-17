@@ -8,7 +8,10 @@ type MachineTurn = BrainTurn & {
 export function createRunnerBrain(hub: Pick<MachineHub, 'request'>): Brain {
   return {
     kind: 'claude_code',
-    async *run(turn: BrainTurn, signal: AbortSignal): AsyncIterable<BrainEvent> {
+    async *run(
+      turn: BrainTurn,
+      signal: AbortSignal,
+    ): AsyncIterable<BrainEvent> {
       const machineId = (turn as MachineTurn).agent.machine_id;
       if (!machineId) {
         yield {
