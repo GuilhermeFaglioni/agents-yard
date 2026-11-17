@@ -2027,3 +2027,78 @@ it('R6: recoverStaleRuns ignora execuções waiting_*', async () => {
     await f.close();
   }
 });
+
+it('R6: entregas mistas ordenam por created_at e id determinístico', async () => {
+  const prompts: string[] = [];
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run(turn) {
+      prompts.push(turn.prompt);
+      yield { type: 'done', text: 'ok', sessionId: null };
+    },
+  }));
+  try {
+    const runId = await insertRun(f, '@yardie', new Date());
+    await f.db
+      .update(schema.agentRuns)
+      .set({ turnSeq: 2 })
+      .where(eq(schema.agentRuns.id, runId));
+    const base = Date.UTC(2026, 1, 1);
+    const approval = (
+      id: string,
+      title: string,
+      status: string,
+      createdAt: Date,
+    ) => ({
+      id,
+      orgId: f.orgId,
+      runId,
+      agentId: f.yardieId,
+      channelId: f.channelId,
+      toolName: 'Read',
+      input: {},
+      actionHash: id,
+      title,
+      detail: title,
+      status,
+      decidedByMemberId: f.memberId,
+      expiresAt: new Date(base + 86_400_000),
+      createdAt,
+    });
+    await f.db
+      .insert(schema.approvals)
+      .values([
+        approval('z-tie', 'desempate z', 'denied', new Date(base)),
+        approval('a-tie', 'desempate a', 'approved', new Date(base)),
+        approval('d-expired', 'expirado', 'expired', new Date(base + 3000)),
+        approval('b-denied', 'negado', 'denied', new Date(base + 1000)),
+      ]);
+    await f.db.insert(schema.agentQuestions).values({
+      id: 'c-answered',
+      orgId: f.orgId,
+      runId,
+      agentId: f.yardieId,
+      channelId: f.channelId,
+      askedMemberId: f.memberId,
+      question: 'pergunta',
+      options: [],
+      status: 'answered',
+      answer: 'respondido',
+      answeredByMemberId: f.memberId,
+      expiresAt: new Date(base + 86_400_000),
+      createdAt: new Date(base + 2000),
+    });
+    await f.engine.executeRun(runId);
+    expect(prompts[0]).toContain(
+      [
+        'Aprovado por Member: desempate a. Pode executar agora.',
+        'Negado por Member: desempate z. Não execute; siga sem isso ou proponha alternativa.',
+        'Negado por Member: negado. Não execute; siga sem isso ou proponha alternativa.',
+        'Resposta de Member à pergunta "pergunta": respondido',
+        'Pedido de aprovação expirou: expirado.',
+      ].join('\n'),
+    );
+  } finally {
+    await f.close();
+  }
+});
