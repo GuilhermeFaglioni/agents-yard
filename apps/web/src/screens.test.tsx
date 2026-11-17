@@ -88,7 +88,7 @@ describe('lista de mensagens', () => {
     };
     const html = render(<MessageList state={state} {...props} />);
     expect(html).toMatch(
-      /<p[^>]*class="ay-text"[^>]*aria-live="off"|<p[^>]*aria-live="off"[^>]*class="ay-text"/,
+      /<div[^>]*class="ay-text ay-text-md"[^>]*aria-live="off"|<div[^>]*aria-live="off"[^>]*class="ay-text ay-text-md"/,
     );
   });
 

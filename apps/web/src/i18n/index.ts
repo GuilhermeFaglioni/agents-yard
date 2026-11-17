@@ -4,6 +4,8 @@ void i18n.init({
   lng: 'pt-BR',
   fallbackLng: 'pt-BR',
   supportedLngs: ['pt-BR', 'en-US'],
+  // o React já escapa na renderização; escapar aqui duplicaria (&quot; visível)
+  interpolation: { escapeValue: false },
   resources: {
     'pt-BR': {
       translation: {
@@ -103,6 +105,7 @@ void i18n.init({
         badgeCalledBy: 'chamado por @{{handle}}',
         badgeRequestedBy: 'pedido por @{{handle}}',
         waitingAgents: 'aguardando {{handles}}',
+        agentWorking: '{{name}} está trabalhando…',
         stepDelegated: 'Delegou a @{{handle}}: {{task}}',
       },
     },
@@ -203,6 +206,7 @@ void i18n.init({
         badgeCalledBy: 'called by @{{handle}}',
         badgeRequestedBy: 'requested by @{{handle}}',
         waitingAgents: 'waiting for {{handles}}',
+        agentWorking: '{{name}} is working…',
         stepDelegated: 'Delegated to @{{handle}}: {{task}}',
       },
     },

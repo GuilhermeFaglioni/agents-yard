@@ -47,6 +47,8 @@ export type ListRow = {
   /** Handles das filhas ativas enquanto a execução está em `waiting_agents`. */
   waitingFor?: string[] | undefined;
   badge?: RowBadge | undefined;
+  /** Execução ativa sem nada visível: renderiza só uma linha compacta de atividade. */
+  activity?: boolean | undefined;
   /** Conteúdo do bloco da execução: passos → cartões → texto, por trecho (vazio em mensagens comuns). */
   parts: RowPart[];
 };
@@ -163,7 +165,15 @@ export function buildRows(
     ...Object.values(state.questions).map((q) => q.runId),
   ]);
 
-  type Block = { row: ListRow; time: string; anchor: string | null };
+  type Block = {
+    row: ListRow;
+    time: string;
+    anchor: string | null;
+    runId: string | undefined;
+    cont: boolean;
+    /** Gatilho conhecido: ordena irmãs pela ordem de criação, não pelo conteúdo. */
+    triggerTime: string;
+  };
   const blocks: Block[] = [];
   const plain = state.messages.filter((m) => !m.runId);
   const isTerminal = (st: string | undefined) =>
@@ -331,7 +341,8 @@ export function buildRows(
       const { state: liveState, queued: liveQueued } = run
         ? agentStateFor(run.status, run.delta.length > 0, state.flash[runId])
         : { state: 'idle' as AgentState, queued: false };
-      const avatarState: AgentState = isHead ? 'done' : liveState;
+      // bloco anterior à retomada: estático (a mãe já não anima ali; quem trabalha é a continuação)
+      const avatarState: AgentState = isHead ? 'idle' : liveState;
       const queued = isHead ? false : liveQueued;
       const errorText = isHead
         ? undefined
@@ -360,7 +371,11 @@ export function buildRows(
         runId,
         status: 'sent',
       };
+      const hasVisible = parts.length > 0 || !!errorText;
       blocks.push({
+        runId,
+        cont: seg.cont,
+        triggerTime: trigger?.createdAt ?? '',
         time: first ?? (seg.cont ? contTime : trigger?.createdAt) ?? '',
         anchor,
         row: {
@@ -374,6 +389,11 @@ export function buildRows(
           runStatus: run?.status,
           waitingFor,
           badge,
+          activity:
+            active &&
+            !isHead &&
+            !hasVisible &&
+            (run?.status === 'queued' || run?.status === 'running'),
           parts,
         },
       });
@@ -393,9 +413,56 @@ export function buildRows(
     return null;
   };
   for (const b of blocks) b.anchor = resolveAnchor(b.anchor);
-  blocks.sort((a, b) => cmp(a.time, b.time) || cmp(a.row.key, b.row.key));
-  const after = (id: string | null) =>
-    blocks.filter((b) => b.anchor === id).map((b) => b.row);
+  // Ordem estável: filhas (parentRunId) ficam logo após o bloco original da mãe, na ordem em que
+  // foram delegadas; a continuação da mãe vem depois das filhas. Independe de timestamps de conteúdo.
+  const runOrder = new Map(Object.keys(state.runs).map((id, i) => [id, i]));
+  const delegateOrder = new Map<string, number>();
+  for (const [rid, list] of Object.entries(state.steps))
+    for (const st of list)
+      if (st.kind === 'delegate' && st.childRunId && st.runId === rid)
+        delegateOrder.set(st.childRunId, st.seq);
+  const withBlocks = new Set(blocks.map((b) => b.runId));
+  const parentOf = (rid: string | undefined) => {
+    const p = rid ? state.runs[rid]?.parentRunId : undefined;
+    return p && withBlocks.has(p) ? p : undefined;
+  };
+  const childOrder = (a: string, b: string) =>
+    (delegateOrder.get(a) ?? Number.MAX_SAFE_INTEGER) -
+      (delegateOrder.get(b) ?? Number.MAX_SAFE_INTEGER) ||
+    (runOrder.get(a) ?? 0) - (runOrder.get(b) ?? 0) ||
+    cmp(a, b);
+  const unitRows = (rid: string): ListRow[] => {
+    const mine = blocks.filter((b) => b.runId === rid);
+    const kids = [...withBlocks]
+      .filter((x): x is string => !!x && parentOf(x) === rid)
+      .sort(childOrder);
+    return [
+      ...mine.filter((b) => !b.cont).map((b) => b.row),
+      ...kids.flatMap(unitRows),
+      ...mine.filter((b) => b.cont).map((b) => b.row),
+    ];
+  };
+  const tops = blocks
+    .filter(
+      (b) =>
+        !parentOf(b.runId) &&
+        (!b.cont || !blocks.some((h) => h.runId === b.runId && !h.cont)),
+    )
+    .sort(
+      (a, b) =>
+        cmp(a.triggerTime || a.time, b.triggerTime || b.time) ||
+        (runOrder.get(a.runId ?? '') ?? 0) -
+          (runOrder.get(b.runId ?? '') ?? 0) ||
+        cmp(a.time, b.time) ||
+        cmp(a.row.key, b.row.key),
+    );
+  const anchorOf = new Map<string | null, ListRow[]>();
+  for (const b of tops)
+    anchorOf.set(b.anchor, [
+      ...(anchorOf.get(b.anchor) ?? []),
+      ...(b.runId ? unitRows(b.runId) : [b.row]),
+    ]);
+  const after = (id: string | null) => anchorOf.get(id) ?? [];
 
   const rows: ListRow[] = after(null);
   for (const m of plain)
