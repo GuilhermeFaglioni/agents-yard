@@ -1,5 +1,5 @@
 import { newId, schema } from '@agents-yard/db';
-import { and, desc, eq, gt, lt, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, lt, or, sql } from 'drizzle-orm';
 import type { BrainEvent, BrainTurn, EngineDeps, EngineEvent } from './types';
 
 export function createRunHandlers({
@@ -40,10 +40,16 @@ export function createRunHandlers({
           eq(schema.agentRuns.agentId, run.agentId),
           eq(schema.agentRuns.channelId, run.channelId),
           eq(schema.agentRuns.status, 'done'),
-          lt(schema.agentRuns.createdAt, run.createdAt),
+          or(
+            lt(schema.agentRuns.createdAt, run.createdAt),
+            and(
+              eq(schema.agentRuns.createdAt, run.createdAt),
+              lt(schema.agentRuns.id, run.id),
+            ),
+          ),
         ),
       )
-      .orderBy(sql`${schema.agentRuns.createdAt} desc`)
+      .orderBy(desc(schema.agentRuns.createdAt), desc(schema.agentRuns.id))
       .limit(1);
     const resumeSessionId =
       run.errorCode === 'session_lost'
@@ -65,12 +71,26 @@ export function createRunHandlers({
         and(
           eq(schema.messages.channelId, run.channelId),
           ...(previousTrigger
-            ? [gt(schema.messages.createdAt, previousTrigger.createdAt)]
+            ? [
+                or(
+                  gt(schema.messages.createdAt, previousTrigger.createdAt),
+                  and(
+                    eq(schema.messages.createdAt, previousTrigger.createdAt),
+                    gt(schema.messages.id, previousTrigger.id),
+                  ),
+                ),
+              ]
             : []),
-          lt(schema.messages.createdAt, trigger.createdAt),
+          or(
+            lt(schema.messages.createdAt, trigger.createdAt),
+            and(
+              eq(schema.messages.createdAt, trigger.createdAt),
+              lt(schema.messages.id, trigger.id),
+            ),
+          ),
         ),
       )
-      .orderBy(desc(schema.messages.createdAt))
+      .orderBy(desc(schema.messages.createdAt), desc(schema.messages.id))
       .limit(20);
     const priorMessages = newestMessages.reverse();
     const prompt = [
