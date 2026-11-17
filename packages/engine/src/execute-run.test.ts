@@ -740,6 +740,78 @@ it('A13: duas chamadas concorrentes fazem exatamente um brain turn', async () =>
   }
 });
 
+it('R7: executeRun não altera execuções done, failed ou canceled', async () => {
+  let calls = 0;
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run() {
+      calls++;
+      yield { type: 'done', text: 'não executar', sessionId: null };
+    },
+  }));
+  try {
+    const runIds = await Promise.all(
+      ['done', 'failed', 'canceled'].map((status, index) =>
+        insertRun(f, `run-${index}`, new Date(Date.UTC(2027, 0, index + 1))),
+      ),
+    );
+    for (let i = 0; i < runIds.length; i++)
+      await f.db.update(schema.agentRuns)
+        .set({ status: ['done', 'failed', 'canceled'][i] as 'done' | 'failed' | 'canceled' })
+        .where(eq(schema.agentRuns.id, runIds[i]!));
+    for (const runId of runIds) await f.engine.executeRun(runId);
+    expect(calls).toBe(0);
+    expect(
+      (await f.db.select().from(schema.agentRuns)).map((run) => run.status),
+    ).toEqual(['done', 'failed', 'canceled']);
+    expect(await f.db.select().from(schema.agentRunSteps)).toHaveLength(0);
+    expect(f.events).toHaveLength(0);
+  } finally {
+    await f.close();
+  }
+});
+
+it('R6: falha ao enfileirar desfaz retry e não publica sua transição', async () => {
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run() {
+      yield { type: 'error', code: 'timeout', message: 'retry', retryable: true };
+    },
+  }));
+  try {
+    const runId = await insertRun(f, '@yardie', new Date());
+    const engine = createEngine({
+      db: f.db,
+      queue: {
+        async enqueue() {
+          throw new Error('queue unavailable');
+        },
+      },
+      brainFor: () => ({
+        kind: 'claude_code',
+        async *run() {
+          yield { type: 'error', code: 'timeout', message: 'retry', retryable: true };
+        },
+      }),
+      events: { publish(event) { f.events.push(event); } },
+    });
+    let rejected = false;
+    try {
+      await engine.executeRun(runId);
+    } catch {
+      rejected = true;
+    }
+    expect(rejected).toBe(true);
+    expect(await engine.loadRun(runId)).toMatchObject({ status: 'running' });
+    expect(await f.db.select().from(schema.agentRunSteps)).toHaveLength(1);
+    expect((f.events as Array<{ type: string }>).filter(
+      (event) => event.type === 'run.updated',
+    )).toHaveLength(1);
+  } finally {
+    await f.close();
+  }
+});
+
 it('A14: stale vence done tardio sem gravar resposta ou passos terminais', async () => {
   let signalStarted: (() => void) | undefined;
   let release: (() => void) | undefined;
