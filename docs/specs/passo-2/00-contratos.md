@@ -97,47 +97,37 @@ arquivos e pedir aprovação ao acessar um workdir vizinho.
 | outras do CLI (WebFetch, WebSearch, Task, …) | `deny` ("não disponível nesta versão") |
 | `ask_user` | `allow` |
 
-**Bash — lista do que é permitido (fail-closed).** Revisão adversarial do gateway mostrou que uma lista
-de proibidos sobre o texto do comando é contornável de muitas formas; o passo 2 inverte: **só passa direto
-o que reconhecemos como trabalho comum de desenvolvimento, com todos os caminhos dentro da pasta**; todo o
-resto pede aprovação. A fronteira forte virá do isolamento por usuário do SO (Linux, passo futuro).
+**Bash — sandbox do sistema operacional como fronteira (revisão de 2026-11-17).** Duas revisões
+adversariais mostraram que nenhuma análise do texto do comando é uma fronteira de segurança (programas
+permitidos têm sublinguagens: `sed e`, `awk system()`, `tar --to-command`, scripts escritos pelo próprio
+agente…). O Claude Code 2.1.x tem **sandbox de SO para o Bash** (Seatbelt no macOS, bubblewrap no Linux),
+verificado: bloqueia escrita fora do `cwd`, leitura de caminhos em `denyRead` e rede fora da lista.
 
-1. **Pré-processamento**: remover continuações `\<quebra de linha>`; depois separar comandos por `;`,
-   `&&`, `||`, `|`, `&` e quebra de linha. Avaliar cada comando; o pior vence.
-2. **`ask` imediato (opaco ou estrutural)** se o comando contém: expansão (`$`, `` ` ``, `<(`, `>(`),
-   glob (`*`, `?`, `[`, `{…}`), palavra-chave ou estrutura de shell (`{`, `}`, `(`, `)`, `if`, `then`,
-   `elif`, `else`, `fi`, `for`, `while`, `until`, `do`, `done`, `case`, `esac`, `function`, `()`),
-   `alias`, `eval`, `exec`, `source`, `.`, `builtin`, `command`, `env`, `nohup`, `nice`, `time`, `timeout`,
-   `xargs`, `sh|bash|zsh|dash|fish` (com ou sem `-c`), `~usuario`, `#` fora de aspas, aspas `$'…'`, barra
-   invertida em nome de programa, ou o parser não entende.
-3. **`deny` fixo** (antes da lista): programa `sudo`, `su`, `doas`, `mkfs*`, `shutdown`, `reboot`, `halt`,
-   `launchctl`, `crontab`, `osascript`; qualquer token que resolva para credencial; `git push` com
-   `--force|-f|--force-with-lease|--mirror|--all|--delete|-d` ou refspec com `+` ou que comece com `:` ou
-   cujo destino seja `main|master|HEAD:main|HEAD:master|refs/heads/main|refs/heads/master`; `git push` sem
-   remoto e ramo explícitos; `ln` (qualquer forma) e `cp -s|--symbolic-link` com qualquer operando fora do
-   `workdir`; `rm` recursivo (`-r`, `-R`, `--recursive`, combinado ou separado) sobre `/`, `~`, `..` ou
-   qualquer caminho fora do `workdir`.
-4. **Lista permitida** (`allow` **se e somente se** todos os operandos que parecem caminho — palavras que
-   não começam com `-`, valores após `=` em flags `--x=valor`, valores colados `-Cvalor`/`-ovalor`, e o que
-   vem depois de `@` — resolvem para **dentro** do `workdir` e nenhum vai para `<workdir>/.claude/`):
-   - leitura/arquivos: `ls`, `cat`, `head`, `tail`, `wc`, `grep`, `rg`, `find` (sem `-exec|-execdir|-ok|-delete|-fprint*`),
-     `tree`, `stat`, `file`, `diff`, `cmp`, `sort`, `uniq`, `cut`, `tr`, `jq`, `echo`, `printf`, `pwd`,
-     `true`, `false`, `test`, `[` não (é glob → ask), `basename`, `dirname`, `realpath`, `which`;
-   - escrita na pasta: `mkdir`, `touch`, `cp` (sem `-s`), `mv`, `rm` (dentro), `tee`, `sed`, `awk`, `chmod`,
-     `tar` (sem `-C`/`--directory` fora), `zip`, `unzip`;
-   - git local: `git` com subcomando em `status`, `diff`, `log`, `show`, `add`, `commit`, `restore`, `reset`
-     (sem `--hard`… `--hard` → ask), `checkout`, `switch`, `branch`, `stash`, `init`, `rev-parse`, `fetch`,
-     `pull`, `merge`, `rebase`, `tag` (sem push); **qualquer** `git -c`, `git -C`, `git --git-dir`,
-     `git --work-tree`, `git config` → `ask`; `git push` (após o deny) → `ask`; `git clone` → `ask`;
-   - toolchains locais: `node <arquivo dentro>` (sem `-e|--eval|-p|--print`), `bun` / `npm` / `pnpm` / `yarn`
-     com subcomando `run`, `test`, `install`, `i`, `ci`, `add`, `remove`, `build`, `exec` não (→ ask),
-     sem `-g|--global`; `python|python3 <arquivo dentro>` (sem `-c`); `pip install` só com `--target`
-     dentro ou dentro de venv da pasta; `go` `build|test|run|vet|fmt|mod`; `cargo` `build|test|run|check|fmt`;
-     `make`, `tsc`, `biome`, `eslint`, `prettier`, `vitest`, `jest`, `pytest`.
-5. **Qualquer outro programa** (incluindo `curl`, `wget`, `ssh`, `scp`, `rsync`, `nc`, `docker`, `npx`,
-   `bunx`, `pnpx`, `open`, `npm publish`, `gh`, …) → `ask`.
-6. Redirecionamentos `>`, `>>`, `<`, `&>`, `2>`: o alvo é tratado como operando-caminho (fora → ask;
-   credencial → deny; `.claude/` → deny).
+1. **O runner liga o sandbox** em todo turno via `--settings` (arquivo 0600, removido no fim):
+   ```json
+   { "sandbox": { "enabled": true, "autoAllowBashIfSandboxed": true, "allowUnsandboxedCommands": true,
+       "filesystem": { "denyRead": [ "~/.ssh", "~/.aws", "~/.config/gcloud", "~/.claude", "~/.gnupg",
+           "~/.netrc", "~/.npmrc", "~/.pypirc", "~/.docker", "~/.kube", "~/.gitconfig", "~/.git-credentials",
+           "<RUNNER_HOME>/config.json", "<RUNNER_HOME>/git", "<RUNNER_HOME>/run" ] },
+       "network": { "allowedDomains": [ "registry.npmjs.org", "registry.yarnpkg.com", "pypi.org",
+           "files.pythonhosted.org", "proxy.golang.org", "sum.golang.org", "index.crates.io",
+           "static.crates.io" ] } } }
+   ```
+   (Nomes exatos das chaves confirmados com o CLI pela fatia que implementa; ajustar aqui se diferirem.)
+2. **Bash dentro do sandbox** roda **sem pedir** (default-allow com fronteira real): ler/escrever na pasta,
+   rodar testes, instalar dependências dos registros acima.
+3. **Bash fora do sandbox** (o modelo pede `dangerouslyDisableSandbox: true` depois de o sandbox bloquear
+   algo — ex.: `git push`, `curl` para outro domínio, escrever fora da pasta) **passa pelo
+   `--permission-prompt-tool`** e o gateway decide: `deny` fixo para a lista abaixo; **`ask` para todo o
+   resto** (a pessoa vê o comando exato no cartão). Nunca `allow` sem aprovação.
+4. **`deny` fixo** (melhor esforço sobre o texto, para não pedir aprovação de algo que nunca deve ser
+   aprovado): `sudo`, `su`, `doas`, `mkfs*`, `shutdown`, `reboot`, `halt`, `launchctl`, `crontab`,
+   `osascript`; `git push` com `--force|-f|--force-with-lease|--mirror|--all|--delete|-d`, refspec com `+`
+   ou iniciada por `:` ou destino `main|master` (`main`, `HEAD:main`, `x:main`, `refs/heads/main`, idem
+   `master`); qualquer menção a caminho de credencial (lista do item 1).
+5. Se algum Bash **sandboxed** chegar ao gateway (não deveria, com `autoAllowBashIfSandboxed`): `allow`.
+
+O parser de comandos fica só para o `deny` fixo e para o título/detalhe do cartão; não é fronteira.
 
 **Limite por turno**: no máximo 3 pendências criadas por turno; acima disso, `ask` vira `deny` com
 "Você já pediu 3 coisas neste turno. Termine sua resposta agora explicando o que está esperando."

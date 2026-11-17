@@ -68,14 +68,11 @@ injetado, eventos em lista, JobQueue em memória.
 
 ## Critérios de aceite
 
-A tabela A1 segue a política **fail-closed** do contratos §4 (lista permitida). Além dos casos abaixo, o
-teste inclui **todos** os contornos da revisão adversarial do gateway (globs, funções, `if/for/while`,
-`alias`, `\`+quebra de linha, `command -p`, `env -i`, `timeout -k`, `nice -n10`, `time -p`, `builtin`,
-`bash -lc`, `~root`, `..`/`~` isolados, `--flag=path`, `@path`, `>(…)`, `tee/cp/mv` para `.claude/`, Glob
-com `..` no meio e `{…}`, Grep `glob` fora, `ln` sem `-s`, `cp -s`, `rm -rf ~/`, `rm -r -f /`, `git -c`,
-`git config --global`, `git push -o x origin`, `git push origin :main`, `--mirror`, `npm publish`, `npx`,
-`bunx`, `osascript`, `crontab`, `ssh`, `scp`, `open`, `launchctl`, `nc`, `rsync` remoto, `docker`,
-`node -e/-p`, `.env/` com barra) — cada um com o resultado esperado (`ask` ou `deny`, nunca `allow`).
+A tabela A1 segue o contratos §4 com **sandbox como fronteira do Bash**: Bash sem
+`dangerouslyDisableSandbox` → `allow`; Bash com `dangerouslyDisableSandbox: true` → `deny` se cair no deny
+fixo, senão **sempre `ask`** (inclusive todos os contornos das revisões anteriores: nenhum deles pode virar
+`allow` fora do sandbox). Read/Glob/Grep/Write/Edit/NotebookEdit seguem a tabela (dentro/fora/credencial/
+`.claude/`), com `{…}` expandido e cada alternativa inspecionada em `Glob.pattern` e `Grep.glob`.
 
 - **A1** Tabela de `evaluate` (workdir `/h/.agents-yard-runner/agents/yardie-abcd1234`, home `/h`):
   Read `notas.md` → allow; Read `/etc/hosts` → ask; Read `~/.ssh/id_rsa` → deny; Write `.claude/settings.json` → deny;
