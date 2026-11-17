@@ -1,5 +1,5 @@
 import { newId, schema } from '@agents-yard/db';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull } from 'drizzle-orm';
 import { loadMessage, loadRun } from './dto';
 import { type EngineDeps, EngineError, type EngineEvent } from './types';
 
@@ -18,6 +18,11 @@ export function createPostMessage({
     const body = input.body.trim();
     if (!body || body.length > 20000)
       throw new EngineError('ValidationError', 'Message body is invalid');
+    if (
+      input.clientId !== undefined &&
+      (input.clientId.length === 0 || input.clientId.length > 64)
+    )
+      throw new EngineError('ValidationError', 'clientId is invalid');
     const emitted: EngineEvent[] = [];
     const result = await db.transaction(async (tx) => {
       const [channel] = await tx
@@ -41,7 +46,7 @@ export function createPostMessage({
         );
       if (!membership)
         throw new EngineError('Forbidden', 'Author is not a channel member');
-      if (input.clientId) {
+      if (input.clientId !== undefined) {
         const [old] = await tx
           .select({ id: schema.messages.id })
           .from(schema.messages)
@@ -59,16 +64,43 @@ export function createPostMessage({
           };
       }
       const id = newId();
-      await tx.insert(schema.messages).values({
-        id,
-        orgId: input.orgId,
-        channelId: input.channelId,
-        authorKind: 'member',
-        authorMemberId: input.author.memberId,
-        clientId: input.clientId ?? null,
-        body,
-        hop: 0,
-      });
+      const [inserted] = await tx
+        .insert(schema.messages)
+        .values({
+          id,
+          orgId: input.orgId,
+          channelId: input.channelId,
+          authorKind: 'member',
+          authorMemberId: input.author.memberId,
+          clientId: input.clientId ?? null,
+          body,
+          hop: 0,
+        })
+        .onConflictDoNothing({
+          target: [schema.messages.channelId, schema.messages.clientId],
+          where: isNotNull(schema.messages.clientId),
+        })
+        .returning({ id: schema.messages.id });
+      if (!inserted) {
+        const clientId = input.clientId;
+        if (clientId === undefined)
+          throw new Error('Conflicting message has no clientId');
+        const [old] = await tx
+          .select({ id: schema.messages.id })
+          .from(schema.messages)
+          .where(
+            and(
+              eq(schema.messages.channelId, input.channelId),
+              eq(schema.messages.clientId, clientId),
+            ),
+          );
+        if (!old) throw new Error('Conflicting message was not found');
+        return {
+          messageId: old.id,
+          runIds: [] as string[],
+          created: false,
+        };
+      }
       const mentionHandles = [
         ...new Set(
           [
@@ -105,7 +137,7 @@ export function createPostMessage({
             hop: 0,
             transcript: { version: 1, turns: [] },
           });
-          await queue.enqueue(tx as never, {
+          await queue.enqueue(tx, {
             name: 'agent_run.execute',
             payload: { runId },
             jobKey: `run:${runId}:1`,

@@ -7,7 +7,7 @@ import type {
 import type { JobQueue } from './queue';
 
 export const enginePackage = 'agents-yard-engine';
-export type { BrainEvent, BrainTurnWire };
+export type { BrainErrorCode, BrainEvent, BrainTurnWire };
 export class EngineError extends Error {
   constructor(
     public readonly code: 'ValidationError' | 'NotFound' | 'Forbidden',
