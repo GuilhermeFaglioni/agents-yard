@@ -39,5 +39,8 @@
     "textDeltaEvent": { "type": "object", "properties": { "type": { "const": "text_delta" }, "text": { "type": "string" } }, "required": ["type", "text"], "additionalProperties": false },
     "usageEvent": { "type": "object", "properties": { "type": { "const": "usage" }, "source": { "enum": ["plan", "api"] }, "model": { "type": "string" }, "inputTokens": { "type": "integer" }, "outputTokens": { "type": "integer" }, "cacheReadTokens": { "type": "integer" }, "cacheWriteTokens": { "type": "integer" }, "costUsd": { "type": "number" }, "partial": { "type": "boolean" } }, "required": ["type", "source", "model", "inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens", "costUsd", "partial"], "additionalProperties": false },
     "limitEvent": { "type": "object", "properties": { "type": { "const": "limit" }, "resetsAt": { "type": ["string", "null"], "format": "date-time" } }, "required": ["type", "resetsAt"], "additionalProperties": false }
+    ,"doneEvent": { "type": "object", "properties": { "type": { "const": "done" }, "text": { "type": "string" }, "sessionId": { "type": ["string", "null"] } }, "required": ["type", "text", "sessionId"], "additionalProperties": false }
+    ,"errorEvent": { "type": "object", "properties": { "type": { "const": "error" }, "code": { "$ref": "#/$defs/brainErrorCode" }, "message": { "type": "string" }, "retryable": { "type": "boolean" } }, "required": ["type", "code", "message", "retryable"], "additionalProperties": false }
+    ,"brainEvent": { "oneOf": [ { "$ref": "#/$defs/sessionEvent" }, { "$ref": "#/$defs/textDeltaEvent" }, { "$ref": "#/$defs/usageEvent" }, { "$ref": "#/$defs/limitEvent" }, { "$ref": "#/$defs/doneEvent" }, { "$ref": "#/$defs/errorEvent" } ] }
   }
 }

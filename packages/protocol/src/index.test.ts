@@ -3,6 +3,8 @@ import { PROTOCOL_VERSION, type BrainEvent, type BrainTurnWire } from './index';
 
 it('A15: protocol v2 exports BrainTurnWire and BrainEvent', () => {
   const event: BrainEvent = { type: 'session', sessionId: 'session-1' };
+  const done: BrainEvent = { type: 'done', text: 'complete', sessionId: null };
+  const brainError: BrainEvent = { type: 'error', code: 'unknown', message: 'failure', retryable: false };
   const turn: BrainTurnWire = {
     runId: 'run-1',
     agent: { id: 'agent-1', handle: 'helper', name: 'Helper', model: null },
@@ -13,5 +15,7 @@ it('A15: protocol v2 exports BrainTurnWire and BrainEvent', () => {
   };
   expect(PROTOCOL_VERSION).toBe(2);
   expect(event.type).toBe('session');
+  expect(done.type).toBe('done');
+  expect(brainError.type).toBe('error');
   expect(turn.prompt).toBe('Turn prompt');
 });
