@@ -1,0 +1,60 @@
+package main
+
+import (
+	"encoding/json"
+	"testing"
+)
+
+func TestA15GoV2FramesMatchProtocolSchema(t *testing.T) {
+	turn := brainTurnWire{RunID: "run-1", Agent: brainAgentWire{ID: "agent-1", Handle: "helper", Name: "Helper"}, SessionKey: "agent-1:channel-1", SystemPrompt: "system", Prompt: "prompt"}
+	samples := []struct {
+		name  string
+		value any
+		keys  []string
+	}{
+		{"hello", helloFrame{Type: "hello", Token: "secret", ProtocolVersion: 2, OS: "darwin", Arch: "arm64", RunnerVersion: "test", Executors: helloExecutors(executorInfo{Available: true, Version: stringPtr("2.1.323")})}, []string{"type", "token", "protocolVersion", "os", "arch", "runnerVersion", "executors"}},
+		{"welcome", welcomeFrame{Type: "welcome", ProtocolVersion: 2, MachineID: "machine-1"}, []string{"type", "protocolVersion", "machineId"}},
+		{"ping", pingFrame{Type: "ping", Ts: 1}, []string{"type", "ts"}},
+		{"pong", pongFrame{Type: "pong", Ts: 1}, []string{"type", "ts"}},
+		{"request", requestFrame{Type: "request", ID: "id-1", Op: "brain.turn", Turn: turn}, []string{"type", "id", "op", "turn"}},
+		{"event", eventFrame{Type: "event", ID: "id-1", Event: brainEvent{Type: "session", SessionID: "session-1"}}, []string{"type", "id", "event"}},
+		{"result success", resultSuccessFrame{Type: "result", ID: "id-1", Ok: true, Text: "done", SessionID: stringPtr("session-1")}, []string{"type", "id", "ok", "text", "sessionId"}},
+		{"result failure", resultFailureFrame{Type: "result", ID: "id-1", Ok: false, Error: turnError{Code: "crashed", Message: "exited", Retryable: true}}, []string{"type", "id", "ok", "error"}},
+		{"cancel", cancelFrame{Type: "cancel", ID: "id-1"}, []string{"type", "id"}},
+	}
+	for _, sample := range samples {
+		t.Run(sample.name, func(t *testing.T) {
+			data, err := json.Marshal(sample.value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var actual map[string]json.RawMessage
+			if err := json.Unmarshal(data, &actual); err != nil {
+				t.Fatal(err)
+			}
+			if len(actual) != len(sample.keys) {
+				t.Fatalf("A15: %s has keys %v, expected %v", sample.name, keys(actual), sample.keys)
+			}
+			for _, key := range sample.keys {
+				if _, ok := actual[key]; !ok {
+					t.Errorf("A15: %s missing key %q", sample.name, key)
+				}
+			}
+			if _, old := actual["version"]; old {
+				t.Errorf("A15: v1 version field remains in %s", sample.name)
+			}
+		})
+	}
+}
+
+func keys(values map[string]json.RawMessage) []string {
+	result := make([]string, 0, len(values))
+	for key := range values {
+		result = append(result, key)
+	}
+	return result
+}
+
+func helloExecutors(claude executorInfo) helloExecutorsWire {
+	return helloExecutorsWire{Claude: claude}
+}
