@@ -32,3 +32,22 @@ describe('layersFor — itens de cabeça', () => {
     }
   });
 });
+
+describe('layersFor — pelos faciais', () => {
+  const full = (c: AvatarConfig) =>
+    layersFor(c, 'idle', { size: 48, outfitByState: true });
+
+  it('A4: com barba, a boca fica acima (por cima) da barba', () => {
+    const r = ids({ ...base, facial: 'barba' });
+    expect(r).toContain('beard');
+    expect(r.indexOf('mouth')).toBeGreaterThan(r.indexOf('beard'));
+  });
+
+  it('A4: com bigode, o bigode fica entre nariz e boca e a boca desce', () => {
+    const r = ids({ ...base, facial: 'bigode' });
+    expect(r.indexOf('mustache')).toBeGreaterThan(r.indexOf('nose'));
+    expect(r.indexOf('mustache')).toBeLessThan(r.indexOf('mouth'));
+    expect(full({ ...base, facial: 'bigode' }).find((l) => l.id === 'mouth')?.dy).toBe(2.5);
+    expect(full(base).find((l) => l.id === 'mouth')?.dy ?? 0).toBe(0);
+  });
+});
