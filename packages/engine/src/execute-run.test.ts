@@ -248,6 +248,30 @@ it('A12: stream sem terminal vira crashed retentável', async () => {
   } finally { await f.close(); }
 });
 
+it('A10: session_lost retenta sem resumeSessionId', async () => {
+  const resumes: Array<string | null> = [];
+  let calls = 0;
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run(turn) {
+      resumes.push(turn.resumeSessionId);
+      calls++;
+      if (calls === 2) yield { type: 'error', code: 'session_lost', message: 'lost', retryable: true };
+      else yield { type: 'done', text: 'ok', sessionId: calls === 1 ? 'old-session' : 'new-session' };
+    },
+  }));
+  try {
+    const base = Date.UTC(2026, 1, 1);
+    const first = await insertRun(f, '@yardie one', new Date(base));
+    await f.engine.executeRun(first);
+    const second = await insertRun(f, '@yardie two', new Date(base + 1000));
+    await f.engine.executeRun(second);
+    expect(await f.engine.loadRun(second)).toMatchObject({ status: 'queued', errorCode: 'session_lost' });
+    await f.engine.executeRun(second);
+    expect(resumes).toEqual([null, 'old-session', null]);
+  } finally { await f.close(); }
+});
+
 it('A15: resposta do agente que menciona outro não cria execução', async () => {
   const f = await createEngineFixture(() => ({
     kind: 'claude_code',
