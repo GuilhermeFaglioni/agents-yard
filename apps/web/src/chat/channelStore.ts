@@ -7,7 +7,7 @@ import {
   emptyChannelState,
 } from './reducer';
 import { DONE_VISIBLE_MS } from './runState';
-import type { MessageAuthor } from './types';
+import type { MessageAuthor, ServerEvent } from './types';
 
 type Clock = {
   setTimeout: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>;
@@ -22,6 +22,19 @@ export type ChannelStoreArgs = {
   author: MessageAuthor;
   clock?: Clock;
 };
+
+const eventChannelId = (e: ServerEvent): string =>
+  e.type === 'message.created'
+    ? e.message.channelId
+    : e.type === 'run.updated'
+      ? e.run.channelId
+      : e.type === 'run.step'
+        ? e.step.channelId
+        : e.type === 'approval.updated'
+          ? e.approval.channelId
+          : e.type === 'question.updated'
+            ? e.question.channelId
+            : e.channelId;
 
 /**
  * Estado de UM canal. Uma instância por (orgId, channelId): trocar de canal cria outra,
@@ -90,12 +103,7 @@ export function createChannelStore({
       void reload();
       stopRealtime = realtime.connect(orgId, {
         onEvent: (event) => {
-          const evChannel =
-            event.type === 'message.created'
-              ? event.message.channelId
-              : event.type === 'run.updated'
-                ? event.run.channelId
-                : event.channelId;
+          const evChannel = eventChannelId(event);
           if (evChannel === channelId) dispatch({ type: 'event', event });
         },
         onOpen: (reconnected) => {
