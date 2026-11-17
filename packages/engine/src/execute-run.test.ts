@@ -1,29 +1,55 @@
 import { expect, it } from 'bun:test';
 import { newId, schema } from '@agents-yard/db';
-import { eq } from 'drizzle-orm';
 import { createTestDb } from '@agents-yard/db/testing';
+import { eq } from 'drizzle-orm';
 import { createEngine, MemoryJobQueue } from './index';
 import { createEngineFixture } from './test-utils';
 
-async function insertRun(f: Awaited<ReturnType<typeof createEngineFixture>>, body: string, createdAt: Date) {
+async function insertRun(
+  f: Awaited<ReturnType<typeof createEngineFixture>>,
+  body: string,
+  createdAt: Date,
+) {
   const triggerMessageId = newId();
   const runId = newId();
   await f.db.insert(schema.messages).values({
-    id: triggerMessageId, orgId: f.orgId, channelId: f.channelId,
-    authorKind: 'member', authorMemberId: f.memberId, body, hop: 0, createdAt,
+    id: triggerMessageId,
+    orgId: f.orgId,
+    channelId: f.channelId,
+    authorKind: 'member',
+    authorMemberId: f.memberId,
+    body,
+    hop: 0,
+    createdAt,
   });
   await f.db.insert(schema.agentRuns).values({
-    id: runId, orgId: f.orgId, agentId: f.yardieId, channelId: f.channelId,
-    triggerMessageId, status: 'queued', hop: 0, createdAt,
+    id: runId,
+    orgId: f.orgId,
+    agentId: f.yardieId,
+    channelId: f.channelId,
+    triggerMessageId,
+    status: 'queued',
+    hop: 0,
+    createdAt,
     transcript: { version: 1, turns: [] },
   });
   return runId;
 }
 
-async function insertChannelMessage(f: Awaited<ReturnType<typeof createEngineFixture>>, body: string, createdAt: Date) {
+async function insertChannelMessage(
+  f: Awaited<ReturnType<typeof createEngineFixture>>,
+  body: string,
+  createdAt: Date,
+) {
   await f.db.insert(schema.messages).values({
-    id: newId(), orgId: f.orgId, channelId: f.channelId,
-    authorKind: 'member', authorMemberId: f.memberId, body, hop: 0, createdAt,
+    id: newId(),
+    orgId: f.orgId,
+    channelId: f.channelId,
+    authorKind: 'member',
+    authorMemberId: f.memberId,
+    body,
+    hop: 0,
+    createdAt,
   });
 }
 
@@ -120,8 +146,14 @@ it('A6: execução bem-sucedida grava resposta, passos e atualizações', async 
     expect(
       (await db.select().from(schema.agentRunSteps)).map((s) => s.kind),
     ).toEqual(['context', 'model_call', 'message']);
-    const modelCall = (await db.select().from(schema.agentRunSteps)).find((step) => step.kind === 'model_call');
-    expect(modelCall?.data).toMatchObject({ source: 'plan', inputTokens: 1, outputTokens: 2 });
+    const modelCall = (await db.select().from(schema.agentRunSteps)).find(
+      (step) => step.kind === 'model_call',
+    );
+    expect(modelCall?.data).toMatchObject({
+      source: 'plan',
+      inputTokens: 1,
+      outputTokens: 2,
+    });
     expect(await db.select().from(schema.usageRecords)).toHaveLength(1);
     expect(events).toEqual([
       'run.updated',
@@ -145,15 +177,27 @@ it('A7/R3: CAS e passo context são atômicos antes de iniciar o cérebro', asyn
     const triggerId = newId();
     const runId = newId();
     await f.db.insert(schema.messages).values({
-      id: triggerId, orgId: f.orgId, channelId: f.channelId,
-      authorKind: 'member', authorMemberId: f.memberId, body: '@yardie', hop: 0,
+      id: triggerId,
+      orgId: f.orgId,
+      channelId: f.channelId,
+      authorKind: 'member',
+      authorMemberId: f.memberId,
+      body: '@yardie',
+      hop: 0,
     });
     await f.db.insert(schema.agentRuns).values({
-      id: runId, orgId: f.orgId, agentId: f.yardieId, channelId: f.channelId,
-      triggerMessageId: triggerId, status: 'queued', hop: 0,
+      id: runId,
+      orgId: f.orgId,
+      agentId: f.yardieId,
+      channelId: f.channelId,
+      triggerMessageId: triggerId,
+      status: 'queued',
+      hop: 0,
       transcript: { version: 1, turns: [] },
     });
-    await f.db.$client.exec(`CREATE FUNCTION reject_context() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'context rejected'; END; $$ LANGUAGE plpgsql; CREATE TRIGGER reject_context BEFORE INSERT ON agent_run_steps FOR EACH ROW WHEN (NEW.kind = 'context') EXECUTE FUNCTION reject_context();`);
+    await f.db.$client.exec(
+      `CREATE FUNCTION reject_context() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'context rejected'; END; $$ LANGUAGE plpgsql; CREATE TRIGGER reject_context BEFORE INSERT ON agent_run_steps FOR EACH ROW WHEN (NEW.kind = 'context') EXECUTE FUNCTION reject_context();`,
+    );
     await f.engine.executeRun(runId).catch(() => undefined);
     expect((await f.engine.loadRun(runId)).status).toBe('queued');
     expect(await f.db.select().from(schema.agentRunSteps)).toHaveLength(0);
@@ -164,19 +208,32 @@ it('A7/R3: CAS e passo context são atômicos antes de iniciar o cérebro', asyn
 });
 
 it('A7: retoma a sessão com mensagens novas e systemPrompt estável', async () => {
-  const turns: Array<{ resumeSessionId: string | null; prompt: string; systemPrompt: string }> = [];
+  const turns: Array<{
+    resumeSessionId: string | null;
+    prompt: string;
+    systemPrompt: string;
+  }> = [];
   let invocation = 0;
   const f = await createEngineFixture(() => ({
     kind: 'claude_code',
     async *run(turn) {
-      turns.push({ resumeSessionId: turn.resumeSessionId, prompt: turn.prompt, systemPrompt: turn.systemPrompt });
+      turns.push({
+        resumeSessionId: turn.resumeSessionId,
+        prompt: turn.prompt,
+        systemPrompt: turn.systemPrompt,
+      });
       invocation++;
-      yield { type: 'done', text: 'resposta', sessionId: invocation === 1 ? 'session-a' : 'session-b' };
+      yield {
+        type: 'done',
+        text: 'resposta',
+        sessionId: invocation === 1 ? 'session-a' : 'session-b',
+      };
     },
   }));
   try {
     const base = Date.UTC(2026, 0, 1);
-    for (let i = 0; i < 20; i++) await insertChannelMessage(f, `anterior-${i}`, new Date(base + i * 1000));
+    for (let i = 0; i < 20; i++)
+      await insertChannelMessage(f, `anterior-${i}`, new Date(base + i * 1000));
     const first = await insertRun(f, 'gatilho-1', new Date(base + 20_000));
     await f.engine.executeRun(first);
     await insertChannelMessage(f, 'nova-a', new Date(base + 21_000));
@@ -198,57 +255,122 @@ it('A7: retoma a sessão com mensagens novas e systemPrompt estável', async () 
 it('A8: retentativas usam novo job e falha final publica transições', async () => {
   const f = await createEngineFixture(() => ({
     kind: 'claude_code',
-    async *run() { yield { type: 'error', code: 'timeout', message: 'try again', retryable: true }; },
+    async *run() {
+      yield {
+        type: 'error',
+        code: 'timeout',
+        message: 'try again',
+        retryable: true,
+      };
+    },
   }));
   try {
     const runId = await insertRun(f, '@yardie', new Date());
     await f.engine.executeRun(runId);
-    expect(await f.engine.loadRun(runId)).toMatchObject({ status: 'queued', errorCode: 'timeout' });
-    expect(f.queue.jobs[0]).toMatchObject({ jobKey: `run:${runId}:2`, priority: 0 });
-    expect(f.queue.jobs[0]?.runAt?.getTime()).toBeGreaterThanOrEqual(Date.now() + 4900);
-    expect(f.queue.jobs[0]?.runAt?.getTime()).toBeLessThanOrEqual(Date.now() + 5100);
-    for (let attempt = 2; attempt <= 4; attempt++) await f.engine.executeRun(runId);
-    expect(await f.engine.loadRun(runId)).toMatchObject({ status: 'failed', errorCode: 'timeout' });
+    expect(await f.engine.loadRun(runId)).toMatchObject({
+      status: 'queued',
+      errorCode: 'timeout',
+    });
+    expect(f.queue.jobs[0]).toMatchObject({
+      jobKey: `run:${runId}:2`,
+      priority: 0,
+    });
+    expect(f.queue.jobs[0]?.runAt?.getTime()).toBeGreaterThanOrEqual(
+      Date.now() + 4900,
+    );
+    expect(f.queue.jobs[0]?.runAt?.getTime()).toBeLessThanOrEqual(
+      Date.now() + 5100,
+    );
+    for (let attempt = 2; attempt <= 4; attempt++)
+      await f.engine.executeRun(runId);
+    expect(await f.engine.loadRun(runId)).toMatchObject({
+      status: 'failed',
+      errorCode: 'timeout',
+    });
     expect(f.queue.jobs).toHaveLength(3);
-    expect((f.events as Array<{ type: string }>).filter((event) => event.type === 'run.updated')).toHaveLength(8);
-  } finally { await f.close(); }
+    expect(
+      (f.events as Array<{ type: string }>).filter(
+        (event) => event.type === 'run.updated',
+      ),
+    ).toHaveLength(8);
+  } finally {
+    await f.close();
+  }
 });
 
 it('A9: cli_not_logged_in é permanente e grava passo error', async () => {
   const f = await createEngineFixture(() => ({
-    kind: 'claude_code', async *run() { yield { type: 'error', code: 'cli_not_logged_in', message: 'login', retryable: false }; },
+    kind: 'claude_code',
+    async *run() {
+      yield {
+        type: 'error',
+        code: 'cli_not_logged_in',
+        message: 'login',
+        retryable: false,
+      };
+    },
   }));
   try {
     const runId = await insertRun(f, '@yardie', new Date());
     await f.engine.executeRun(runId);
-    expect(await f.engine.loadRun(runId)).toMatchObject({ status: 'failed', errorCode: 'cli_not_logged_in' });
-    expect((await f.db.select().from(schema.agentRunSteps)).map((step) => step.kind)).toEqual(['context', 'error']);
-  } finally { await f.close(); }
+    expect(await f.engine.loadRun(runId)).toMatchObject({
+      status: 'failed',
+      errorCode: 'cli_not_logged_in',
+    });
+    expect(
+      (await f.db.select().from(schema.agentRunSteps)).map((step) => step.kind),
+    ).toEqual(['context', 'error']);
+  } finally {
+    await f.close();
+  }
 });
 
 it('A11: done vazio falha como empty_reply sem inserir mensagem', async () => {
   const f = await createEngineFixture(() => ({
-    kind: 'claude_code', async *run() { yield { type: 'done', text: '  ', sessionId: null }; },
+    kind: 'claude_code',
+    async *run() {
+      yield { type: 'done', text: '  ', sessionId: null };
+    },
   }));
   try {
     const runId = await insertRun(f, '@yardie', new Date());
     await f.engine.executeRun(runId);
-    expect(await f.engine.loadRun(runId)).toMatchObject({ status: 'failed', errorCode: 'empty_reply' });
-    expect((await f.db.select().from(schema.messages)).filter((message) => message.authorKind === 'agent')).toHaveLength(0);
-  } finally { await f.close(); }
+    expect(await f.engine.loadRun(runId)).toMatchObject({
+      status: 'failed',
+      errorCode: 'empty_reply',
+    });
+    expect(
+      (await f.db.select().from(schema.messages)).filter(
+        (message) => message.authorKind === 'agent',
+      ),
+    ).toHaveLength(0);
+  } finally {
+    await f.close();
+  }
 });
 
 it('A12: stream sem terminal vira crashed retentável', async () => {
   const f = await createEngineFixture(() => ({
-    kind: 'claude_code', async *run() { yield { type: 'limit', resetsAt: null }; },
+    kind: 'claude_code',
+    async *run() {
+      yield { type: 'limit', resetsAt: null };
+    },
   }));
   try {
     const runId = await insertRun(f, '@yardie', new Date());
     await f.engine.executeRun(runId);
-    expect(await f.engine.loadRun(runId)).toMatchObject({ status: 'queued', errorCode: 'crashed' });
-    const transcript = (await f.db.select().from(schema.agentRuns))[0]?.transcript as { turns: Array<{ events: unknown[] }> };
-    expect(transcript.turns[0]?.events).toEqual([{ type: 'limit', resetsAt: null }]);
-  } finally { await f.close(); }
+    expect(await f.engine.loadRun(runId)).toMatchObject({
+      status: 'queued',
+      errorCode: 'crashed',
+    });
+    const transcript = (await f.db.select().from(schema.agentRuns))[0]
+      ?.transcript as { turns: Array<{ events: unknown[] }> };
+    expect(transcript.turns[0]?.events).toEqual([
+      { type: 'limit', resetsAt: null },
+    ]);
+  } finally {
+    await f.close();
+  }
 });
 
 it('A10: session_lost retenta sem resumeSessionId', async () => {
@@ -259,8 +381,19 @@ it('A10: session_lost retenta sem resumeSessionId', async () => {
     async *run(turn) {
       resumes.push(turn.resumeSessionId);
       calls++;
-      if (calls === 2) yield { type: 'error', code: 'session_lost', message: 'lost', retryable: true };
-      else yield { type: 'done', text: 'ok', sessionId: calls === 1 ? 'old-session' : 'new-session' };
+      if (calls === 2)
+        yield {
+          type: 'error',
+          code: 'session_lost',
+          message: 'lost',
+          retryable: true,
+        };
+      else
+        yield {
+          type: 'done',
+          text: 'ok',
+          sessionId: calls === 1 ? 'old-session' : 'new-session',
+        };
     },
   }));
   try {
@@ -269,47 +402,85 @@ it('A10: session_lost retenta sem resumeSessionId', async () => {
     await f.engine.executeRun(first);
     const second = await insertRun(f, '@yardie two', new Date(base + 1000));
     await f.engine.executeRun(second);
-    expect(await f.engine.loadRun(second)).toMatchObject({ status: 'queued', errorCode: 'session_lost' });
+    expect(await f.engine.loadRun(second)).toMatchObject({
+      status: 'queued',
+      errorCode: 'session_lost',
+    });
     await f.engine.executeRun(second);
     expect(resumes).toEqual([null, 'old-session', null]);
-  } finally { await f.close(); }
+  } finally {
+    await f.close();
+  }
 });
 
 it('A13: duas chamadas concorrentes fazem exatamente um brain turn', async () => {
   let calls = 0;
   const f = await createEngineFixture(() => ({
-    kind: 'claude_code', async *run() { calls++; yield { type: 'done', text: 'ok', sessionId: null }; },
+    kind: 'claude_code',
+    async *run() {
+      calls++;
+      yield { type: 'done', text: 'ok', sessionId: null };
+    },
   }));
   try {
     const runId = await insertRun(f, '@yardie', new Date());
     await Promise.all([f.engine.executeRun(runId), f.engine.executeRun(runId)]);
     expect(calls).toBe(1);
     expect(await f.engine.loadRun(runId)).toMatchObject({ status: 'done' });
-  } finally { await f.close(); }
+  } finally {
+    await f.close();
+  }
 });
 
 it('A14: stale vence done tardio sem gravar resposta ou passos terminais', async () => {
   let signalStarted: (() => void) | undefined;
   let release: (() => void) | undefined;
-  const started = new Promise<void>((resolve) => { signalStarted = resolve; });
-  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const started = new Promise<void>((resolve) => {
+    signalStarted = resolve;
+  });
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
   const f = await createEngineFixture(() => ({
     kind: 'claude_code',
-    async *run() { signalStarted?.(); await gate; yield { type: 'done', text: 'late reply', sessionId: null }; },
+    async *run() {
+      signalStarted?.();
+      await gate;
+      yield { type: 'done', text: 'late reply', sessionId: null };
+    },
   }));
   try {
     const runId = await insertRun(f, '@yardie', new Date());
     const running = f.engine.executeRun(runId);
     await started;
-    await f.db.update(schema.agentRuns).set({ heartbeatAt: new Date(0) }).where(eq(schema.agentRuns.id, runId));
+    await f.db
+      .update(schema.agentRuns)
+      .set({ heartbeatAt: new Date(0) })
+      .where(eq(schema.agentRuns.id, runId));
     expect(await f.engine.recoverStaleRuns(1000)).toBe(1);
     release?.();
     await running;
-    expect(await f.engine.loadRun(runId)).toMatchObject({ status: 'failed', errorCode: 'stale' });
-    expect((await f.db.select().from(schema.messages)).filter((message) => message.authorKind === 'agent')).toHaveLength(0);
-    expect((await f.db.select().from(schema.agentRunSteps)).map((step) => step.kind)).toEqual(['context', 'error']);
-    expect((f.events as Array<{ type: string }>).filter((event) => event.type === 'run.updated')).toHaveLength(2);
-  } finally { release?.(); await f.close(); }
+    expect(await f.engine.loadRun(runId)).toMatchObject({
+      status: 'failed',
+      errorCode: 'stale',
+    });
+    expect(
+      (await f.db.select().from(schema.messages)).filter(
+        (message) => message.authorKind === 'agent',
+      ),
+    ).toHaveLength(0);
+    expect(
+      (await f.db.select().from(schema.agentRunSteps)).map((step) => step.kind),
+    ).toEqual(['context', 'error']);
+    expect(
+      (f.events as Array<{ type: string }>).filter(
+        (event) => event.type === 'run.updated',
+      ),
+    ).toHaveLength(2);
+  } finally {
+    release?.();
+    await f.close();
+  }
 });
 
 it('R4: heartbeat atualiza ao completar 15s e usage preserva partial', async () => {
@@ -318,21 +489,40 @@ it('R4: heartbeat atualiza ao completar 15s e usage preserva partial', async () 
     const runId = await insertRun(f, '@yardie', new Date());
     let now = Date.UTC(2026, 2, 1);
     const engine = createEngine({
-      db: f.db, queue: f.queue, clock: () => new Date(now),
+      db: f.db,
+      queue: f.queue,
+      clock: () => new Date(now),
       brainFor: () => ({
         kind: 'claude_code',
         async *run() {
           now += 15_000;
-          yield { type: 'usage', source: 'api', model: 'm', inputTokens: 4, outputTokens: 2, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0.01, partial: true };
+          yield {
+            type: 'usage',
+            source: 'api',
+            model: 'm',
+            inputTokens: 4,
+            outputTokens: 2,
+            cacheReadTokens: 0,
+            cacheWriteTokens: 0,
+            costUsd: 0.01,
+            partial: true,
+          };
           yield { type: 'limit', resetsAt: '2026-03-01T01:00:00.000Z' };
           yield { type: 'done', text: 'ok', sessionId: null };
         },
-      }), events: { publish() {} },
+      }),
+      events: { publish() {} },
     });
     await engine.executeRun(runId);
-    expect((await f.db.select().from(schema.agentRuns))[0]?.heartbeatAt?.getTime()).toBe(now);
-    expect((await f.db.select().from(schema.usageRecords))[0]?.partial).toBe(true);
-  } finally { await f.close(); }
+    expect(
+      (await f.db.select().from(schema.agentRuns))[0]?.heartbeatAt?.getTime(),
+    ).toBe(now);
+    expect((await f.db.select().from(schema.usageRecords))[0]?.partial).toBe(
+      true,
+    );
+  } finally {
+    await f.close();
+  }
 });
 
 it('A16/R9: transcript preserva turnos e seq não abre buracos nas tentativas', async () => {
@@ -344,40 +534,83 @@ it('A16/R9: transcript preserva turnos e seq não abre buracos nas tentativas', 
       yield { type: 'text_delta', text: 'parcial' };
       if (calls === 1) {
         yield { type: 'limit', resetsAt: null };
-        yield { type: 'error', code: 'timeout', message: 'retry', retryable: true };
+        yield {
+          type: 'error',
+          code: 'timeout',
+          message: 'retry',
+          retryable: true,
+        };
       } else yield { type: 'done', text: 'completo', sessionId: null };
     },
   }));
   try {
     const runId = await insertRun(f, '@yardie', new Date());
     await f.engine.executeRun(runId);
-    const first = structuredClone((await f.db.select().from(schema.agentRuns))[0]?.transcript);
+    const first = structuredClone(
+      (await f.db.select().from(schema.agentRuns))[0]?.transcript,
+    );
     await f.engine.executeRun(runId);
-    const finalTranscript = (await f.db.select().from(schema.agentRuns))[0]?.transcript as { turns: Array<{ attempt: number; events: Array<{ type: string }> }> };
+    const finalTranscript = (await f.db.select().from(schema.agentRuns))[0]
+      ?.transcript as {
+      turns: Array<{ attempt: number; events: Array<{ type: string }> }>;
+    };
     expect(finalTranscript.turns.map((turn) => turn.attempt)).toEqual([1, 2]);
-    const firstTurn = (first as { turns: Array<{ attempt: number; events: Array<{ type: string }> }> } | undefined)?.turns[0];
+    const firstTurn = (
+      first as
+        | { turns: Array<{ attempt: number; events: Array<{ type: string }> }> }
+        | undefined
+    )?.turns[0];
     expect(finalTranscript.turns[0]).toEqual(firstTurn);
-    expect(finalTranscript.turns.flatMap((turn) => turn.events).some((event) => event.type === 'text_delta')).toBe(false);
-    expect(finalTranscript.turns[0]?.events.map((event) => event.type)).toEqual(['limit', 'error']);
-    expect((await f.db.select().from(schema.agentRunSteps).orderBy(schema.agentRunSteps.seq)).map((step) => step.seq)).toEqual([1, 2, 3, 4, 5]);
-  } finally { await f.close(); }
+    expect(
+      finalTranscript.turns
+        .flatMap((turn) => turn.events)
+        .some((event) => event.type === 'text_delta'),
+    ).toBe(false);
+    expect(finalTranscript.turns[0]?.events.map((event) => event.type)).toEqual(
+      ['limit', 'error'],
+    );
+    expect(
+      (
+        await f.db
+          .select()
+          .from(schema.agentRunSteps)
+          .orderBy(schema.agentRunSteps.seq)
+      ).map((step) => step.seq),
+    ).toEqual([1, 2, 3, 4, 5]);
+  } finally {
+    await f.close();
+  }
 });
 
 it('R5: uso faz rollback junto com CAS quando a mensagem final falha', async () => {
   const f = await createEngineFixture(() => ({
     kind: 'claude_code',
     async *run() {
-      yield { type: 'usage', source: 'api', model: 'm', inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0.01, partial: true };
+      yield {
+        type: 'usage',
+        source: 'api',
+        model: 'm',
+        inputTokens: 1,
+        outputTokens: 1,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        costUsd: 0.01,
+        partial: true,
+      };
       yield { type: 'done', text: 'ok', sessionId: null };
     },
   }));
   try {
     const runId = await insertRun(f, '@yardie', new Date());
-    await f.db.$client.exec(`CREATE FUNCTION reject_agent_message() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'message rejected'; END; $$ LANGUAGE plpgsql; CREATE TRIGGER reject_agent_message BEFORE INSERT ON messages FOR EACH ROW WHEN (NEW.author_kind = 'agent') EXECUTE FUNCTION reject_agent_message();`);
+    await f.db.$client.exec(
+      `CREATE FUNCTION reject_agent_message() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'message rejected'; END; $$ LANGUAGE plpgsql; CREATE TRIGGER reject_agent_message BEFORE INSERT ON messages FOR EACH ROW WHEN (NEW.author_kind = 'agent') EXECUTE FUNCTION reject_agent_message();`,
+    );
     await f.engine.executeRun(runId).catch(() => undefined);
     expect(await f.db.select().from(schema.usageRecords)).toHaveLength(0);
     expect(await f.engine.loadRun(runId)).toMatchObject({ status: 'running' });
-  } finally { await f.close(); }
+  } finally {
+    await f.close();
+  }
 });
 
 it('A15: resposta do agente que menciona outro não cria execução', async () => {

@@ -45,17 +45,28 @@ export function createRunHandlers({
       )
       .orderBy(sql`${schema.agentRuns.createdAt} desc`)
       .limit(1);
-    const resumeSessionId = run.errorCode === 'session_lost' ? null : (doneBefore[0]?.brainSessionId ?? null);
-    const previousTrigger = resumeSessionId && doneBefore[0]
-      ? (await db.select().from(schema.messages).where(eq(schema.messages.id, doneBefore[0].triggerMessageId)))[0]
-      : undefined;
+    const resumeSessionId =
+      run.errorCode === 'session_lost'
+        ? null
+        : (doneBefore[0]?.brainSessionId ?? null);
+    const previousTrigger =
+      resumeSessionId && doneBefore[0]
+        ? (
+            await db
+              .select()
+              .from(schema.messages)
+              .where(eq(schema.messages.id, doneBefore[0].triggerMessageId))
+          )[0]
+        : undefined;
     const priorMessages = await db
       .select()
       .from(schema.messages)
       .where(
         and(
           eq(schema.messages.channelId, run.channelId),
-          ...(previousTrigger ? [gt(schema.messages.createdAt, previousTrigger.createdAt)] : []),
+          ...(previousTrigger
+            ? [gt(schema.messages.createdAt, previousTrigger.createdAt)]
+            : []),
           lt(schema.messages.createdAt, trigger.createdAt),
         ),
       )
@@ -75,11 +86,18 @@ export function createRunHandlers({
           startedAt: run.startedAt ?? now,
           heartbeatAt: now,
         })
-        .where(and(eq(schema.agentRuns.id, runId), eq(schema.agentRuns.status, 'queued')))
+        .where(
+          and(
+            eq(schema.agentRuns.id, runId),
+            eq(schema.agentRuns.status, 'queued'),
+          ),
+        )
         .returning({ id: schema.agentRuns.id });
       if (!rows.length) return false;
       const [maxStep] = await tx
-        .select({ n: sql<number>`coalesce(max(${schema.agentRunSteps.seq}), 0)` })
+        .select({
+          n: sql<number>`coalesce(max(${schema.agentRunSteps.seq}), 0)`,
+        })
         .from(schema.agentRunSteps)
         .where(eq(schema.agentRunSteps.runId, runId));
       await tx.insert(schema.agentRunSteps).values({
@@ -140,7 +158,15 @@ export function createRunHandlers({
       )) {
         const tick = clock();
         if (tick.getTime() - lastHeartbeatAt >= 15_000) {
-          await db.update(schema.agentRuns).set({ heartbeatAt: tick }).where(and(eq(schema.agentRuns.id, runId), eq(schema.agentRuns.status, 'running')));
+          await db
+            .update(schema.agentRuns)
+            .set({ heartbeatAt: tick })
+            .where(
+              and(
+                eq(schema.agentRuns.id, runId),
+                eq(schema.agentRuns.status, 'running'),
+              ),
+            );
           lastHeartbeatAt = tick.getTime();
         }
         if (ev.type === 'text_delta') {
@@ -161,14 +187,27 @@ export function createRunHandlers({
             await db
               .update(schema.agentRuns)
               .set({ brainSessionId: ev.sessionId })
-              .where(and(eq(schema.agentRuns.id, runId), eq(schema.agentRuns.status, 'running')));
+              .where(
+                and(
+                  eq(schema.agentRuns.id, runId),
+                  eq(schema.agentRuns.status, 'running'),
+                ),
+              );
           continue;
         }
         if (ev.type === 'error') {
           turnEvents.push(ev);
           fail = ev;
           if (ev.code === 'session_lost')
-            await db.update(schema.agentRuns).set({ brainSessionId: null }).where(and(eq(schema.agentRuns.id, runId), eq(schema.agentRuns.status, 'running')));
+            await db
+              .update(schema.agentRuns)
+              .set({ brainSessionId: null })
+              .where(
+                and(
+                  eq(schema.agentRuns.id, runId),
+                  eq(schema.agentRuns.status, 'running'),
+                ),
+              );
           continue;
         }
         turnEvents.push(ev);
@@ -176,7 +215,12 @@ export function createRunHandlers({
           await db
             .update(schema.agentRuns)
             .set({ brainSessionId: ev.sessionId })
-              .where(and(eq(schema.agentRuns.id, runId), eq(schema.agentRuns.status, 'running')));
+            .where(
+              and(
+                eq(schema.agentRuns.id, runId),
+                eq(schema.agentRuns.status, 'running'),
+              ),
+            );
         if (ev.type === 'usage') usageEvents.push(ev);
       }
     } catch (e) {
@@ -225,12 +269,23 @@ export function createRunHandlers({
           .returning({ id: schema.agentRuns.id });
         if (!cas) return false;
         if (usageEvents.length)
-          await tx.insert(schema.usageRecords).values(usageEvents.map((usage) => ({
-            id: newId(), orgId: run.orgId, agentId: agent.id, runId, kind: 'agent' as const,
-            source: usage.source, model: usage.model, inputTokens: usage.inputTokens,
-            outputTokens: usage.outputTokens, cacheReadTokens: usage.cacheReadTokens,
-            cacheWriteTokens: usage.cacheWriteTokens, costUsd: String(usage.costUsd), partial: usage.partial,
-          })));
+          await tx.insert(schema.usageRecords).values(
+            usageEvents.map((usage) => ({
+              id: newId(),
+              orgId: run.orgId,
+              agentId: agent.id,
+              runId,
+              kind: 'agent' as const,
+              source: usage.source,
+              model: usage.model,
+              inputTokens: usage.inputTokens,
+              outputTokens: usage.outputTokens,
+              cacheReadTokens: usage.cacheReadTokens,
+              cacheWriteTokens: usage.cacheWriteTokens,
+              costUsd: String(usage.costUsd),
+              partial: usage.partial,
+            })),
+          );
         const [mx] = await tx
           .select({
             n: sql<number>`coalesce(max(${schema.agentRunSteps.seq}),0)`,
@@ -275,12 +330,23 @@ export function createRunHandlers({
           .returning({ id: schema.agentRuns.id });
         if (!changed.length) return null;
         if (usageEvents.length)
-          await tx.insert(schema.usageRecords).values(usageEvents.map((usage) => ({
-            id: newId(), orgId: run.orgId, agentId: agent.id, runId, kind: 'agent' as const,
-            source: usage.source, model: usage.model, inputTokens: usage.inputTokens,
-            outputTokens: usage.outputTokens, cacheReadTokens: usage.cacheReadTokens,
-            cacheWriteTokens: usage.cacheWriteTokens, costUsd: String(usage.costUsd), partial: usage.partial,
-          })));
+          await tx.insert(schema.usageRecords).values(
+            usageEvents.map((usage) => ({
+              id: newId(),
+              orgId: run.orgId,
+              agentId: agent.id,
+              runId,
+              kind: 'agent' as const,
+              source: usage.source,
+              model: usage.model,
+              inputTokens: usage.inputTokens,
+              outputTokens: usage.outputTokens,
+              cacheReadTokens: usage.cacheReadTokens,
+              cacheWriteTokens: usage.cacheWriteTokens,
+              costUsd: String(usage.costUsd),
+              partial: usage.partial,
+            })),
+          );
         const [mx] = await tx
           .select({
             n: sql<number>`coalesce(max(${schema.agentRunSteps.seq}),0)`,
@@ -309,10 +375,22 @@ export function createRunHandlers({
             data: {
               model: usageEvents[0]?.model ?? agent.model,
               source: usageEvents[0]?.source ?? null,
-              inputTokens: usageEvents.reduce((sum, usage) => sum + usage.inputTokens, 0),
-              outputTokens: usageEvents.reduce((sum, usage) => sum + usage.outputTokens, 0),
-              cacheReadTokens: usageEvents.reduce((sum, usage) => sum + usage.cacheReadTokens, 0),
-              cacheWriteTokens: usageEvents.reduce((sum, usage) => sum + usage.cacheWriteTokens, 0),
+              inputTokens: usageEvents.reduce(
+                (sum, usage) => sum + usage.inputTokens,
+                0,
+              ),
+              outputTokens: usageEvents.reduce(
+                (sum, usage) => sum + usage.outputTokens,
+                0,
+              ),
+              cacheReadTokens: usageEvents.reduce(
+                (sum, usage) => sum + usage.cacheReadTokens,
+                0,
+              ),
+              cacheWriteTokens: usageEvents.reduce(
+                (sum, usage) => sum + usage.cacheWriteTokens,
+                0,
+              ),
             },
           },
           {
