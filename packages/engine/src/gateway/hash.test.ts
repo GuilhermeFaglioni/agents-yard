@@ -21,7 +21,7 @@ describe('actionHash', () => {
     expect(
       actionHash('Read', { file_path: 'notes.md', limit: 10, offset: 1 }),
     ).toBe(actionHash('Read', { offset: 1, file_path: 'notes.md', limit: 10 }));
-    expect(actionHash('Read', { 'ä': 2, z: 1 })).toBe(
+    expect(actionHash('Read', { ä: 2, z: 1 })).toBe(
       '3ce3b7a36c2f400c5f82371735566c74fd7e73b7acd059fc64e98a20cee4bf6f',
     );
   });

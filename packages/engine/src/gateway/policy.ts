@@ -75,8 +75,9 @@ function pathDecision(
   if (/^~[^/]/.test(value)) return 'ask';
   const path = resolvePath(value, cwd, home);
   if (credential(path, home, runnerHome)) return 'deny';
+  const components = value.replace(/[\\/]+$/, '').split(/[\\/]+/);
   if (
-    /^\.env(?:\.|$)/.test(value.replace(/\/$/, '').split('/').at(-1) ?? '') &&
+    components.some((part) => /^\.env(?:\.|$)/.test(part)) &&
     !inside(path, cwd)
   )
     return 'deny';
@@ -93,9 +94,6 @@ function opOf(x: ParseEntry): string | null {
 function isOp(x: ParseEntry): boolean {
   return opOf(x) !== null;
 }
-const word = (x: ParseEntry | undefined) => (typeof x === 'string' ? x : '');
-const splitOps = new Set([';', '&&', '||', '|', '|&', '&', '\n']);
-const redirs = new Set(['>', '>>', '<', '&>', '&>>', '>&', '<&', '<>']);
 const blockedNames = new Set([
   'sudo',
   'su',
@@ -107,409 +105,147 @@ const blockedNames = new Set([
   'crontab',
   'osascript',
 ]);
-const allowRead = new Set([
-  'ls',
-  'cat',
-  'head',
-  'tail',
-  'wc',
-  'grep',
-  'rg',
-  'find',
-  'tree',
-  'stat',
-  'file',
-  'diff',
-  'cmp',
-  'sort',
-  'uniq',
-  'cut',
-  'tr',
-  'jq',
-  'echo',
-  'printf',
-  'pwd',
-  'true',
-  'false',
-  'test',
-  'basename',
-  'dirname',
-  'realpath',
-  'which',
+const splitOps = new Set([';', '&&', '||', '|', '|&', '&', '\n']);
+const fixedPushFlags = new Set([
+  '--force',
+  '-f',
+  '--force-with-lease',
+  '--mirror',
+  '--all',
+  '--delete',
+  '-d',
 ]);
-const allowWrite = new Set([
-  'mkdir',
-  'touch',
-  'cp',
-  'mv',
-  'rm',
-  'tee',
-  'sed',
-  'awk',
-  'chmod',
-  'tar',
-  'zip',
-  'unzip',
-]);
-const gitAllowed = new Set([
-  'status',
-  'diff',
-  'log',
-  'show',
-  'add',
-  'commit',
-  'restore',
-  'reset',
-  'checkout',
-  'switch',
-  'branch',
-  'stash',
-  'init',
-  'rev-parse',
-  'fetch',
-  'pull',
-  'merge',
-  'rebase',
-  'tag',
-]);
-const packageTools = new Set(['bun', 'npm', 'pnpm', 'yarn']);
-const packageCommands = new Set([
-  'run',
-  'test',
-  'install',
-  'i',
-  'ci',
-  'add',
-  'remove',
-  'build',
-]);
-const goCommands = new Set(['build', 'test', 'run', 'vet', 'fmt', 'mod']);
-const cargoCommands = new Set(['build', 'test', 'run', 'check', 'fmt']);
-const compilers = new Set([
-  'make',
-  'tsc',
-  'biome',
-  'eslint',
-  'prettier',
-  'vitest',
-  'jest',
-  'pytest',
-]);
-const recursiveRm = (args: string[]) =>
-  args.some(
-    (a) =>
-      a === '-r' ||
-      a === '-R' ||
-      a === '--recursive' ||
-      (/^-[^-]/.test(a) && /r/i.test(a.slice(1))),
-  );
 
-function commandDecision(
-  entries: ParseEntry[],
-  cwd: string,
-  home: string,
-  runnerHome: string,
-): Decision {
-  const tokens = entries.filter(
-    (x) => !isOp(x) || !splitOps.has(opOf(x) ?? ''),
-  );
-  const words = tokens
-    .filter((x) => typeof x === 'string')
-    .map((x) => x as string);
-  if (!words.length) return 'allow';
-  const executable = words[0] ?? '';
-  const cmd = executable.split('/').at(-1) ?? executable;
-  const args = words.slice(1);
-
-  // Fixed denials take precedence over opaque syntax and the allowlist.
-  if (blockedNames.has(cmd) || /^mkfs/.test(cmd)) return 'deny';
-  if (cmd === 'git' && args.includes('push')) {
-    const i = args.indexOf('push');
-    const push = args.slice(i + 1);
-    const forbidden = new Set([
-      '--force',
-      '-f',
-      '--force-with-lease',
-      '--mirror',
-      '--all',
-      '--delete',
-      '-d',
-    ]);
-    if (
-      push.some(
-        (x) => forbidden.has(x) || x.startsWith('+') || x.startsWith(':'),
-      )
-    )
-      return 'deny';
-    if (
-      push.some((x) =>
-        [
-          'main',
-          'master',
-          'HEAD:main',
-          'HEAD:master',
-          'refs/heads/main',
-          'refs/heads/master',
-        ].includes(x),
-      )
-    )
-      return 'deny';
-    if (push.filter((x) => !x.startsWith('-')).length < 2) return 'deny';
-  }
-  if (cmd === 'rm' && recursiveRm(args)) {
-    const operands = args.filter((x) => !x.startsWith('-'));
-    if (
-      operands.some(
-        (x) =>
-          x === '/' ||
-          x === '~' ||
-          x === '..' ||
-          pathDecision(x, cwd, home, runnerHome) === 'ask',
-      )
-    )
-      return 'deny';
-  }
-  if (cmd === 'ln') return 'deny';
-  if (cmd === 'cp' && args.some((x) => x === '-s' || x === '--symbolic-link')) {
-    const operands = args.filter((x) => !x.startsWith('-'));
-    if (
-      operands.some(
-        (x) => pathDecision(x, cwd, home, runnerHome, true) !== 'allow',
-      )
-    )
-      return 'deny';
-  }
-
-  let decision: Decision = 'allow';
-  const executableIndex = tokens.findIndex((x) => typeof x === 'string');
-  for (let i = 0; i < tokens.length; i++) {
-    const token = tokens[i];
-    if (token === undefined) continue;
-    if (isOp(token) && redirs.has(opOf(token) ?? '')) {
-      const dest = word(tokens[i + 1]);
-      decision = merge(
-        decision,
-        pathDecision(dest, cwd, home, runnerHome, opOf(token) !== '<'),
-      );
-      continue;
-    }
-    if (isOp(token)) {
-      if (opOf(token) === 'glob') {
-        const pattern = String((token as { pattern?: unknown }).pattern ?? '');
-        decision = merge(decision, 'ask');
-        decision = merge(
-          decision,
-          pathDecision(pattern, cwd, home, runnerHome),
-        );
-      }
-      continue;
-    }
-    if (i === executableIndex) continue;
-    const value = token as string;
-    if (value.startsWith('-')) {
-      const eq = value.indexOf('=');
-      if (eq >= 0 && value.slice(eq + 1))
-        decision = merge(
-          decision,
-          pathDecision(value.slice(eq + 1), cwd, home, runnerHome),
-        );
-      const joined = /^-([Co])(.+)$/.exec(value);
-      if (joined?.[2])
-        decision = merge(
-          decision,
-          pathDecision(joined[2], cwd, home, runnerHome),
-        );
-    } else {
-      const pathValue = value.startsWith('@') ? value.slice(1) : value;
-      if (pathValue)
-        decision = merge(
-          decision,
-          pathDecision(pathValue, cwd, home, runnerHome, allowWrite.has(cmd)),
-        );
-    }
-  }
-
-  if (
-    args.some((x) =>
-      ['-c', '--config', '-C', '--git-dir', '--work-tree'].includes(x),
-    ) &&
-    cmd === 'git'
-  )
-    return merge(decision, 'ask');
-  if (cmd === 'git') {
-    const sub = args.find((x) => !x.startsWith('-'));
-    if (
-      !sub ||
-      args.includes('-c') ||
-      args.includes('-C') ||
-      args.includes('--git-dir') ||
-      args.includes('--work-tree') ||
-      sub === 'config' ||
-      sub === 'clone' ||
-      sub === 'push' ||
-      !gitAllowed.has(sub)
-    )
-      return merge(decision, 'ask');
-    if (sub === 'reset' && args.includes('--hard'))
-      return merge(decision, 'ask');
-  } else if (allowRead.has(cmd) || allowWrite.has(cmd)) {
-    if (
-      cmd === 'find' &&
-      args.some(
-        (x) =>
-          ['-exec', '-execdir', '-ok', '-delete'].includes(x) ||
-          x.startsWith('-fprint'),
-      )
-    )
-      return merge(decision, 'ask');
-    if (cmd === 'cp' && args.some((x) => x === '-s' || x === '--symbolic-link'))
-      return merge(decision, 'ask');
-    if (
-      cmd === 'tar' &&
-      args.some((x) => x === '-C' || x === '--directory' || x.startsWith('-C'))
-    )
-      return merge(decision, 'ask');
-  } else if (packageTools.has(cmd)) {
-    if (
-      !packageCommands.has(args[0] ?? '') ||
-      args.some((x) => x === '-g' || x === '--global')
-    )
-      return merge(decision, 'ask');
-  } else if (cmd === 'node' || cmd === 'python' || cmd === 'python3') {
-    if (args.some((x) => ['-e', '--eval', '-p', '--print', '-c'].includes(x)))
-      return merge(decision, 'ask');
-    if (!args[0] || args[0].startsWith('-')) return merge(decision, 'ask');
-  } else if (cmd === 'pip') {
-    if (args[0] !== 'install' || !args.includes('--target'))
-      return merge(decision, 'ask');
-    const target = args[args.indexOf('--target') + 1] ?? '';
-    decision = merge(
-      decision,
-      pathDecision(target, cwd, home, runnerHome, true),
-    );
-  } else if (cmd === 'go') {
-    if (!goCommands.has(args[0] ?? '')) return merge(decision, 'ask');
-  } else if (cmd === 'cargo') {
-    if (!cargoCommands.has(args[0] ?? '')) return merge(decision, 'ask');
-  } else if (!compilers.has(cmd)) return merge(decision, 'ask');
-  return decision;
-}
-
-function bashDecision(
+function fixedBashDeny(
   command: string,
   cwd: string,
   home: string,
   runnerHome: string,
-): Decision {
-  const prepared = command.replace(/\\\r?\n/g, ' ');
-  if (prepared.includes('~') && /(?:^|\s)~[^/\s]+/.test(prepared)) return 'ask';
+) {
   if (
     /\b(?:sudo|su|doas|mkfs[^\s]*|shutdown|reboot|halt|launchctl|crontab|osascript)\b/.test(
-      prepared,
+      command,
     )
   )
-    return 'deny';
+    return true;
   try {
-    const parsed = parse(prepared, (key) => ({
+    const parsed = parse(command.replace(/\\\r?\n/g, ' '), (key) => ({
       variable: key,
     })) as ParseEntry[];
-    if (parsed.some((x) => typeof x === 'object' && x !== null && !('op' in x)))
-      return 'ask';
-    let decision: Decision = 'allow';
-    let group: ParseEntry[] = [];
+    let group: string[] = [];
+    const groups: string[][] = [];
     for (const entry of parsed) {
       if (isOp(entry) && splitOps.has(opOf(entry) ?? '')) {
-        if (group.length)
-          decision = merge(
-            decision,
-            commandDecision(group, cwd, home, runnerHome),
-          );
+        if (group.length) groups.push(group);
         group = [];
-      } else group.push(entry);
+      } else if (typeof entry === 'string') group.push(entry);
     }
-    if (group.length)
-      decision = merge(decision, commandDecision(group, cwd, home, runnerHome));
-    // Scan only active shell syntax; quoted literal dollars and comments inside strings are data.
-    let quote = '';
-    let escaped = false;
-    let opaque = false;
-    for (let i = 0; i < prepared.length; i++) {
-      const ch = prepared[i] ?? '';
-      if (escaped) {
-        escaped = false;
-        continue;
-      }
-      if (ch === '\\' && quote !== "'") {
-        escaped = true;
-        continue;
-      }
-      if (quote === "'") {
-        if (ch === "'") quote = '';
-        continue;
-      }
-      if (quote === '"') {
-        if (ch === '"') quote = '';
-        else if (ch === '$' || ch === '`') opaque = true;
-        continue;
-      }
-      if (ch === "'" || ch === '"') {
-        quote = ch;
-        continue;
-      }
+    if (group.length) groups.push(group);
+    for (const words of groups) {
       if (
-        ['$', '`', '{', '}', '(', ')', '#', '*', '?', '['].includes(ch) ||
-        (ch === '<' && prepared[i + 1] === '(') ||
-        (ch === '>' && prepared[i + 1] === '(')
+        words.some((value) => {
+          const name = value.split('/').at(-1) ?? value;
+          return blockedNames.has(name) || /^mkfs/.test(name);
+        })
       )
-        opaque = true;
+        return true;
+      if (
+        words.some(
+          (value) =>
+            pathDecision(
+              value.startsWith('@') ? value.slice(1) : value,
+              cwd,
+              home,
+              runnerHome,
+            ) === 'deny',
+        )
+      )
+        return true;
+      const gitIndex = words.findIndex(
+        (value) => (value.split('/').at(-1) ?? value) === 'git',
+      );
+      if (gitIndex < 0) continue;
+      const pushIndex = words.findIndex(
+        (value, index) => index > gitIndex && value === 'push',
+      );
+      if (pushIndex < 0) continue;
+      const args = words.slice(pushIndex + 1);
+      if (
+        args.some(
+          (value) =>
+            fixedPushFlags.has(value) ||
+            value.startsWith('+') ||
+            value.startsWith(':'),
+        )
+      )
+        return true;
+      const refs = args.filter((value) => !value.startsWith('-'));
+      if (refs.length < 2) return true;
+      if (
+        refs.some((value) => {
+          const target = value.includes(':')
+            ? value.slice(value.lastIndexOf(':') + 1)
+            : value;
+          return (
+            target === 'main' ||
+            target === 'master' ||
+            target.endsWith('/main') ||
+            target.endsWith('/master')
+          );
+        })
+      )
+        return true;
     }
-    if (quote || escaped) opaque = true;
-    const keywords = new Set([
-      'if',
-      'then',
-      'elif',
-      'else',
-      'fi',
-      'for',
-      'while',
-      'until',
-      'do',
-      'done',
-      'case',
-      'esac',
-      'function',
-      'alias',
-      'eval',
-      'exec',
-      'source',
-      'builtin',
-      'command',
-      'env',
-      'nohup',
-      'nice',
-      'time',
-      'timeout',
-      'xargs',
-      'sh',
-      'bash',
-      'zsh',
-      'dash',
-      'fish',
-    ]);
-    if (
-      parsed
-        .filter((x): x is string => typeof x === 'string')
-        .some((x) => keywords.has(x)) ||
-      opaque
-    ) {
-      decision = merge(decision, 'ask');
-    }
-    if (/\\/.test(prepared) && !/\\\r?\n/.test(command))
-      decision = merge(decision, 'ask');
-    return decision;
+    return false;
   } catch {
-    return 'ask';
+    return /\b(?:sudo|su|doas|mkfs[^\s]*|shutdown|reboot|halt|launchctl|crontab|osascript)\b/.test(
+      command,
+    );
   }
+}
+
+function expandAlternatives(pattern: string): string[] {
+  const start = pattern.indexOf('{');
+  if (start < 0) return [pattern];
+  let depth = 0;
+  let end = -1;
+  for (let index = start; index < pattern.length; index++) {
+    if (pattern[index] === '{') depth++;
+    else if (pattern[index] === '}' && --depth === 0) {
+      end = index;
+      break;
+    }
+  }
+  if (end < 0) return [pattern];
+  const body = pattern.slice(start + 1, end);
+  const choices: string[] = [];
+  let part = '';
+  depth = 0;
+  for (const char of body) {
+    if (char === '{') depth++;
+    if (char === '}' && depth > 0) depth--;
+    if (char === ',' && depth === 0) {
+      choices.push(part);
+      part = '';
+    } else part += char;
+  }
+  choices.push(part);
+  if (choices.length < 2) return [pattern];
+  return choices.flatMap((choice) =>
+    expandAlternatives(
+      `${pattern.slice(0, start)}${choice}${pattern.slice(end + 1)}`,
+    ),
+  );
+}
+
+function containsNul(value: unknown): boolean {
+  if (typeof value === 'string') return value.includes('\0');
+  if (Array.isArray(value)) return value.some(containsNul);
+  if (value !== null && typeof value === 'object')
+    return Object.entries(value).some(
+      ([key, item]) => key.includes('\0') || containsNul(item),
+    );
+  return false;
 }
 
 export function evaluate(
@@ -518,6 +254,22 @@ export function evaluate(
   workdir: string,
   home: string,
 ): Evaluation {
+  if (
+    tool.includes('\0') ||
+    workdir.includes('\0') ||
+    home.includes('\0') ||
+    containsNul(input)
+  ) {
+    const message =
+      'A entrada contém um byte NUL e não pode ser processada com segurança.';
+    return {
+      decision: 'deny',
+      title: `${tool}: entrada inválida`,
+      detail: message,
+      message,
+      target: input,
+    };
+  }
   const data = rec(input);
   const cwd = resolve(workdir);
   const workdirParent = dirname(cwd);
@@ -545,27 +297,20 @@ export function evaluate(
     for (const p of paths)
       decision = merge(decision, pathDecision(p, cwd, home, runnerHome, write));
     const pattern = str(data.pattern);
-    if (
-      tool === 'Glob' &&
-      pattern &&
-      (pattern.includes('..') ||
-        (pattern.includes('{') && pattern.includes('/')) ||
-        pattern.startsWith('/') ||
-        pattern.startsWith('~'))
-    ) {
-      decision = merge(decision, 'ask');
-      decision = merge(decision, pathDecision(pattern, cwd, home, runnerHome));
-    }
+    if (tool === 'Glob' && pattern)
+      for (const alternative of expandAlternatives(pattern))
+        decision = merge(
+          decision,
+          pathDecision(alternative, cwd, home, runnerHome),
+        );
     if (tool === 'Grep') {
       const glob = str(data.glob);
-      if (
-        glob &&
-        (glob.includes('..') ||
-          glob.startsWith('/') ||
-          glob.startsWith('~') ||
-          glob.includes('/'))
-      )
-        decision = merge(decision, pathDecision(glob, cwd, home, runnerHome));
+      if (glob)
+        for (const alternative of expandAlternatives(glob))
+          decision = merge(
+            decision,
+            pathDecision(alternative, cwd, home, runnerHome),
+          );
     }
     const normalizedPath = path ? resolvePath(path, cwd, home) : cwd;
     if (tool === 'Write')
@@ -576,8 +321,14 @@ export function evaluate(
         old_string: data.old_string,
         new_string: data.new_string,
       };
-    else if (tool === 'Read' || tool === 'NotebookEdit')
-      target = { path: normalizedPath };
+    else if (tool === 'Read') target = { path: normalizedPath };
+    else if (tool === 'NotebookEdit')
+      target = {
+        path: normalizedPath,
+        cell_id: data.cell_id,
+        cell_type: data.cell_type,
+        new_source: data.new_source,
+      };
     else if (tool === 'Glob' || tool === 'Grep')
       target = { path: normalizedPath, pattern: data.pattern, glob: data.glob };
     reason =
@@ -588,9 +339,12 @@ export function evaluate(
           : 'Não leia nem altere credenciais ou configurações protegidas; use uma alternativa segura dentro da pasta do agente.';
   } else if (tool === 'Bash') {
     const command = str(data.command);
-    decision = command.trim()
-      ? bashDecision(command, cwd, home, runnerHome)
-      : 'ask';
+    decision =
+      data.dangerouslyDisableSandbox === true
+        ? fixedBashDeny(command, cwd, home, runnerHome)
+          ? 'deny'
+          : 'ask'
+        : 'allow';
     reason =
       decision === 'allow'
         ? 'Continue com comandos dentro da pasta do agente.'

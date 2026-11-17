@@ -6,7 +6,7 @@ function sorted(value: unknown): unknown {
   if (value !== null && typeof value === 'object') {
     return Object.fromEntries(
       Object.entries(value as Record<string, unknown>)
-        .sort(([a], [b]) => a.localeCompare(b))
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
         .map(([key, item]) => [key, sorted(item)]),
     );
   }
@@ -18,7 +18,7 @@ function canonicalCommand(command: string) {
   let escaped = false;
   let result = '';
   let pendingSpace = false;
-  for (const char of command.trim()) {
+  for (const char of command.replace(/^[ \t]+|[ \t]+$/g, '')) {
     if (escaped) {
       if (pendingSpace && result) result += ' ';
       pendingSpace = false;
@@ -43,7 +43,7 @@ function canonicalCommand(command: string) {
       pendingSpace = false;
       quote = char;
       result += char;
-    } else if (/\s/.test(char)) pendingSpace = true;
+    } else if (char === ' ' || char === '\t') pendingSpace = true;
     else {
       if (pendingSpace && result) result += ' ';
       pendingSpace = false;

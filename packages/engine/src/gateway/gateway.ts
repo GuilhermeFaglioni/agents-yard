@@ -640,14 +640,13 @@ export function createToolGateway(deps: {
           'Forbidden',
           'Member cannot decide this approval',
         );
-      if (
-        row.status === 'expired' ||
-        row.expiresAt.getTime() <= clock().getTime()
-      ) {
+      if (row.status === 'expired') {
         throw new GatewayError('Conflict', 'expired');
       }
       if (row.status !== 'pending')
         throw new GatewayError('Conflict', 'already_decided');
+      if (row.expiresAt.getTime() <= clock().getTime())
+        throw new GatewayError('Conflict', 'expired');
       const [updated] = await tx
         .update(schema.approvals)
         .set({
@@ -730,14 +729,13 @@ export function createToolGateway(deps: {
         );
       if (!membership)
         throw new GatewayError('Forbidden', 'Member is not in the channel');
-      if (
-        row.status === 'expired' ||
-        row.expiresAt.getTime() <= clock().getTime()
-      ) {
+      if (row.status === 'expired') {
         throw new GatewayError('Conflict', 'expired');
       }
       if (row.status !== 'pending')
         throw new GatewayError('Conflict', 'already_answered');
+      if (row.expiresAt.getTime() <= clock().getTime())
+        throw new GatewayError('Conflict', 'expired');
       const [updated] = await tx
         .update(schema.agentQuestions)
         .set({

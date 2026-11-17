@@ -383,29 +383,46 @@ it('checks terminal status before deadline for decided approvals and answered qu
       events: { publish() {} },
     });
     await gateway.permission(ctx, {
-      tool: 'Read', input: { file_path: '/etc/hosts' },
-      workdir: '/work/agent', home: '/home/runner',
+      tool: 'Read',
+      input: { file_path: '/etc/hosts' },
+      workdir: '/work/agent',
+      home: '/home/runner',
     });
-    await gateway.call(ctx, { name: 'ask_user', input: { question: 'Qual opção?' } });
+    await gateway.call(ctx, {
+      name: 'ask_user',
+      input: { question: 'Qual opção?' },
+    });
     const [approval] = await f.db.select().from(schema.approvals);
     const [question] = await f.db.select().from(schema.agentQuestions);
     await gateway.decideApproval({
-      orgId: f.orgId, approvalId: must(approval).id,
-      memberId: f.memberId, decision: 'approve',
+      orgId: f.orgId,
+      approvalId: must(approval).id,
+      memberId: f.memberId,
+      decision: 'approve',
     });
     await gateway.answerQuestion({
-      orgId: f.orgId, questionId: must(question).id,
-      memberId: f.memberId, answer: 'A',
+      orgId: f.orgId,
+      questionId: must(question).id,
+      memberId: f.memberId,
+      answer: 'A',
     });
     now = new Date(now.getTime() + 25 * 60 * 60 * 1000);
-    await expect(gateway.decideApproval({
-      orgId: f.orgId, approvalId: must(approval).id,
-      memberId: f.memberId, decision: 'deny',
-    })).rejects.toMatchObject({ code: 'Conflict', message: 'already_decided' });
-    await expect(gateway.answerQuestion({
-      orgId: f.orgId, questionId: must(question).id,
-      memberId: f.memberId, answer: 'B',
-    })).rejects.toMatchObject({ code: 'Conflict', message: 'already_answered' });
+    await expect(
+      gateway.decideApproval({
+        orgId: f.orgId,
+        approvalId: must(approval).id,
+        memberId: f.memberId,
+        decision: 'deny',
+      }),
+    ).rejects.toMatchObject({ code: 'Conflict', message: 'already_decided' });
+    await expect(
+      gateway.answerQuestion({
+        orgId: f.orgId,
+        questionId: must(question).id,
+        memberId: f.memberId,
+        answer: 'B',
+      }),
+    ).rejects.toMatchObject({ code: 'Conflict', message: 'already_answered' });
   } finally {
     await f.close();
   }
