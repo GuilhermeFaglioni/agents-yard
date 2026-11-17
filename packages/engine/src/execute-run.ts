@@ -837,7 +837,7 @@ async function commitTurn({
     let messageId: string | null = null;
     let systemMessageId: string | null = null;
     let handoffRunIds: string[] = [];
-    if (finalText.trim()) {
+    if (!stayedSilent && finalText.trim()) {
       messageId = newId();
       const rootMessageId = trigger.rootMessageId ?? trigger.id;
       const replyBody = truncateReply(finalText.trim());

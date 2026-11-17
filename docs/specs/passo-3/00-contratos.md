@@ -57,10 +57,10 @@ O system prompt estável ganha, após as instruções:
 
 ## §4 Ferramenta `stay_silent` (gateway)
 
-`listTools` passa a devolver `ask_user` e `stay_silent` (`{}` → `{content:"Ok, sem resposta.", isError:false}`).
+`listTools` passa a devolver `ask_user` e `stay_silent` (`{}` → `{content:"Ok, ficarei em silêncio. Termine agora sem escrever nada.", isError:false}`).
 Grava passo `silent` na execução. Ao concluir o turno com `stay_silent` registrado e sem texto final, a
-execução termina `done` sem mensagem e **sem** erro `empty_reply`. Se houver texto final, o texto vence
-(posta normalmente).
+execução termina `done` sem mensagem e **sem** erro `empty_reply`. Se houver texto final, o **silêncio vence**
+(texto descartado; modelos tendem a narrar depois de chamar a ferramenta — visto no teste real).
 
 ## §5 Protocolo v4
 

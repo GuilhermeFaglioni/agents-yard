@@ -1072,7 +1072,7 @@ it('A5: stay_silent sem texto conclui sem mensagem nem empty_reply', async () =>
   }
 });
 
-it('A5: texto final prevalece sobre stay_silent e cria mensagem', async () => {
+it('A5: stay_silent prevalece sobre texto final e não cria mensagem', async () => {
   const f = await createEngineFixture();
   try {
     const gateway = createToolGateway({
@@ -1108,7 +1108,7 @@ it('A5: texto final prevalece sobre stay_silent e cria mensagem', async () => {
       (await f.db.select().from(schema.messages)).find(
         (message) => message.authorKind === 'agent',
       ),
-    ).toMatchObject({ body: 'Olá!', rootMessageId: expect.any(String) });
+    ).toBeUndefined();
     expect(
       (await f.db.select().from(schema.agentRunSteps)).map((step) => step.kind),
     ).not.toContain('error');

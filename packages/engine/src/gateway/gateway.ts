@@ -536,7 +536,7 @@ export function createToolGateway(deps: {
         return true;
       });
       return recorded
-        ? { content: 'Ok, sem resposta.', isError: false }
+        ? { content: 'Ok, ficarei em silêncio. Termine agora sem escrever nada.', isError: false }
         : {
             content:
               'A execução não está ativa; continue sem enviar outra resposta.',
