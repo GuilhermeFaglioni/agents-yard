@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { createTestDb } from '@agents-yard/db/testing';
 import { newId, schema } from '@agents-yard/db';
 import { createEngine, MemoryJobQueue } from '@agents-yard/engine';
-import { createMemoryEventBus } from './realtime/events';
+import { createEngineEvents, createMemoryEventBus } from './realtime/events';
+import { createBrowserRealtime } from './realtime/browser';
 import { createAuth } from './auth';
 import { createApp } from './app';
 import { createTestSession } from './test-auth';
@@ -22,10 +23,11 @@ async function fixture() {
     trustedOrigins: ['http://localhost:3000'],
     rateLimit: false,
   };
-  const auth = createAuth(options);
-  const engine = createEngine({ db, queue: new MemoryJobQueue(), brainFor: () => ({ kind: 'claude_code' as const, async *run() {} }), events: createMemoryEventBus() });
+  const auth = createAuth(options); const eventBus = createMemoryEventBus();
+  let deltaHandler: (event: import('@agents-yard/engine').EngineEvent & { type: 'run.delta' }) => void | Promise<void> = () => {};
+  const engine = createEngine({ db, queue: new MemoryJobQueue(), brainFor: () => ({ kind: 'claude_code' as const, async *run() {} }), events: createEngineEvents(eventBus, (event) => deltaHandler(event)) });
   const app = createApp({ db, auth, engine });
-  return { db, auth, app, engine };
+  return { db, auth, app, engine, eventBus, setDeltaHandler: (handler: typeof deltaHandler) => { deltaHandler = handler; } };
 }
 
 
@@ -103,5 +105,28 @@ describe('server API', () => {
     const beforeResponse = await app.request(`${path}?before=${second.message.id}&limit=1`, { headers });
     expect((await beforeResponse.json() as typeof page).messages.map((message) => message.id)).toEqual([first.message.id]);
     expect((await app.request(`${path}?before=missing`, { headers })).status).toBe(400);
+  });
+
+
+  it('A10: browser sockets receive hydrated, channel-filtered events and full-sized messages', async () => {
+    const { db, auth, engine, eventBus, setDeltaHandler } = await fixture(); const session = await createTestSession(db); const outsider = await createTestSession(db);
+    const { orgId, channelId, memberId } = await addMemberChannel(db, session.user.id, { agent: true });
+    await db.insert(schema.members).values({ id: newId(), orgId, userId: outsider.user.id, role: 'member' });
+    const realtime = createBrowserRealtime({ db, auth, engine, eventBus }); await realtime.ready; setDeltaHandler((event) => realtime.publishDelta(event));
+    const received: string[] = []; const denied: string[] = [];
+    const memberSocket = { send: (value: string) => received.push(value), close: () => {} };
+    const outsiderSocket = { send: (value: string) => denied.push(value), close: () => {} };
+    const url = `http://localhost/api/ws?orgId=${orgId}`;
+    await realtime.open(memberSocket, new Request(url, { headers: { cookie: session.cookie } }));
+    await realtime.open(outsiderSocket, new Request(url, { headers: { cookie: outsider.cookie } }));
+    const body = `${'x'.repeat(19_992)} @yardie`;
+    expect(body).toHaveLength(20_000);
+    const posted = await engine.postMessage({ orgId, channelId, author: { kind: 'member', memberId }, body });
+    await realtime.publishDelta({ type: 'run.delta', orgId, channelId, runId: posted.runs[0]!.id, text: 'partial' });
+    const events = received.map((value) => JSON.parse(value) as { type: string; message?: { body: string }; run?: { status: string }; text?: string });
+    expect(events.map((event) => event.type)).toEqual(['message.created', 'run.updated', 'run.delta']);
+    expect(events[0]?.message?.body).toHaveLength(20_000); expect(events[1]?.run?.status).toBe('queued'); expect(events[2]?.text).toBe('partial');
+    expect(denied).toHaveLength(0);
+    realtime.close(memberSocket); realtime.close(outsiderSocket); await realtime.closeAll();
   });
 });
