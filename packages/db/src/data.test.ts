@@ -172,3 +172,23 @@ it('A4: rejeita status de execução fora do contrato', async () => {
     await db.$client.close();
   }
 });
+
+it('A5: exige exatamente um membro ou agente no canal', async () => {
+  const db = await createTestDb();
+  try {
+    await seedRunContext(db);
+    await db.insert(schema.user).values({ id: 'user-channel', name: 'Member', email: 'member@example.test' });
+    await db.insert(schema.members).values({
+      id: 'member-channel', orgId: 'org-run', userId: 'user-channel', role: 'member',
+    });
+    await expect(Promise.resolve(db.insert(schema.channelMembers).values({
+      id: 'both-channel', orgId: 'org-run', channelId: 'channel-run',
+      memberId: 'member-channel', agentId: 'agent-run',
+    }))).rejects.toThrow();
+    await expect(Promise.resolve(db.insert(schema.channelMembers).values({
+      id: 'neither-channel', orgId: 'org-run', channelId: 'channel-run',
+    }))).rejects.toThrow();
+  } finally {
+    await db.$client.close();
+  }
+});
