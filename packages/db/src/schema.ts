@@ -76,7 +76,9 @@ export const channelMembers = pgTable('channel_members', {
   memberId: text('member_id').references(() => members.id),
   agentId: text('agent_id'),
   createdAt: createdAt(),
-});
+}, (table) => [
+  check('channel_members_exactly_one_author_check', sql`num_nonnulls(${table.memberId}, ${table.agentId}) = 1`),
+]);
 export const machines = pgTable('machines', {
   id: text('id').primaryKey(),
   orgId: text('org_id').notNull().references(() => organizations.id),
