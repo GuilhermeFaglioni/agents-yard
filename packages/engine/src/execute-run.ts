@@ -39,7 +39,7 @@ function toolSummary(
   ev: Extract<BrainEvent, { type: 'tool_call' | 'tool_result' }>,
 ) {
   if (ev.type === 'tool_result')
-    return truncate(ev.output.split(/\r?\n/, 1)[0] ?? '', 200);
+    return truncate(ev.output.split(/\r?\n/, 1)[0] ?? '', 200).trimEnd();
   const input =
     ev.input && typeof ev.input === 'object'
       ? (ev.input as Record<string, unknown>)
@@ -54,7 +54,7 @@ function toolSummary(
   return truncate(
     `${ev.name === 'Bash' ? 'Bash: ' : `${ev.name} `}${String(detail)}`,
     200,
-  );
+  ).trimEnd();
 }
 
 async function saveToolEvent(
@@ -67,6 +67,9 @@ async function saveToolEvent(
     ev.type === 'tool_call' ? (JSON.stringify(ev.input) ?? 'null') : ev.output;
   const summary = toolSummary(ev);
   const row = await db.transaction(async (tx) => {
+    await tx.execute(
+      sql`select id from agent_runs where id = ${run.id} for update`,
+    );
     const [active] = await tx
       .select({ id: schema.agentRuns.id })
       .from(schema.agentRuns)
@@ -217,7 +220,9 @@ async function collectDeliveries(tx: Tx, runId: string): Promise<Delivery[]> {
     });
   }
   return deliveries.sort(
-    (a, b) => a.createdAt.getTime() - b.createdAt.getTime(),
+    (a, b) =>
+      a.createdAt.getTime() - b.createdAt.getTime() ||
+      (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
   );
 }
 
@@ -269,8 +274,11 @@ async function buildContext(
     )
     .orderBy(desc(schema.agentRuns.createdAt), desc(schema.agentRuns.id))
     .limit(1);
-  const hadSessionLost = transcript.turns.some((turn) =>
-    turn.events.some(
+  const lastSuccessfulTurn = transcript.turns.findLastIndex((turn) =>
+    turn.events.some((event) => event.type === 'done'),
+  );
+  const hadSessionLost = transcript.turns.some((turn, index) =>
+    index > lastSuccessfulTurn && turn.events.some(
       (event) => event.type === 'error' && event.code === 'session_lost',
     ),
   );
@@ -421,7 +429,7 @@ async function commitFailure({
           eq(schema.agentRuns.status, 'running'),
         ),
       )
-      .returning({ id: schema.agentRuns.id });
+      .returning({ id: schema.agentRuns.id, turnSeq: schema.agentRuns.turnSeq });
     if (!cas) return false;
     await insertUsage(tx, run, agent, usageEvents);
     await tx.insert(schema.agentRunSteps).values({
@@ -436,7 +444,7 @@ async function commitFailure({
       await queue.enqueue(tx, {
         name: 'agent_run.execute',
         payload: { runId },
-        jobKey: `run:${runId}:${run.turnSeq + 1}`,
+        jobKey: `run:${runId}:${cas.turnSeq}`,
         priority: 0,
         runAt: new Date(clock().getTime() + (retryDelaysMs[attempt - 1] ?? 0)),
       });
@@ -535,6 +543,8 @@ async function commitTurn({
       .set({
         status,
         finishedAt: status === 'done' || status === 'failed' ? clock() : null,
+        errorCode: null,
+        errorMessage: null,
         ...(emptyReply
           ? {
               errorCode: 'empty_reply' as const,
@@ -702,6 +712,7 @@ export function createRunHandlers({
             eq(schema.agentRuns.status, 'queued'),
             // Leitura obsoleta: outra tentativa já rodou desde que lemos a run.
             eq(schema.agentRuns.attempts, run.attempts),
+            eq(schema.agentRuns.turnSeq, queuedRun.turnSeq),
           ),
         )
         .returning({ id: schema.agentRuns.id });
