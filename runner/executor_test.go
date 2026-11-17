@@ -135,6 +135,17 @@ func TestA9SilentClaudeProcessTimesOut(t *testing.T) {
 	}
 }
 
+func TestA9TurnIdleTimeoutIsConfigurableWithTenMinuteDefault(t *testing.T) {
+	t.Setenv("TURN_IDLE_TIMEOUT", "37ms")
+	if got := turnIdleTimeout(); got != 37*time.Millisecond {
+		t.Fatalf("A9: configured timeout is %s", got)
+	}
+	t.Setenv("TURN_IDLE_TIMEOUT", "not-a-duration")
+	if got := turnIdleTimeout(); got != 10*time.Minute {
+		t.Fatalf("A9: invalid timeout should use 10m default, got %s", got)
+	}
+}
+
 func TestA13InvalidHandleReturnsProtocolWithoutCreatingEscapedPath(t *testing.T) {
 	base := t.TempDir()
 	fake := filepath.Join(base, "claude")
