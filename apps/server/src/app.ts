@@ -556,37 +556,63 @@ export function createApp({
       runs.map(({ id }) => engine.loadRun(id)),
     );
     const runIds = loadedRuns.map((run) => run.id);
-    const [runRows, silentSteps, runMessages] = runIds.length
-      ? await Promise.all([
-          db
-            .select({
-              id: schema.agentRuns.id,
-              status: schema.agentRuns.status,
-              turnSeq: schema.agentRuns.turnSeq,
-            })
-            .from(schema.agentRuns)
-            .where(inArray(schema.agentRuns.id, runIds)),
-          db
-            .select({
-              runId: schema.agentRunSteps.runId,
-              data: schema.agentRunSteps.data,
-            })
-            .from(schema.agentRunSteps)
-            .where(
-              and(
-                inArray(schema.agentRunSteps.runId, runIds),
-                eq(schema.agentRunSteps.kind, 'silent'),
+    const [runRows, silentSteps, runMessages, visibleStepRows, childRows] =
+      runIds.length
+        ? await Promise.all([
+            db
+              .select({
+                id: schema.agentRuns.id,
+                status: schema.agentRuns.status,
+                turnSeq: schema.agentRuns.turnSeq,
+              })
+              .from(schema.agentRuns)
+              .where(inArray(schema.agentRuns.id, runIds)),
+            db
+              .select({
+                runId: schema.agentRunSteps.runId,
+                data: schema.agentRunSteps.data,
+              })
+              .from(schema.agentRunSteps)
+              .where(
+                and(
+                  inArray(schema.agentRunSteps.runId, runIds),
+                  eq(schema.agentRunSteps.kind, 'silent'),
+                ),
               ),
-            ),
-          db
-            .select({ runId: schema.messages.runId })
-            .from(schema.messages)
-            .where(inArray(schema.messages.runId, runIds)),
-        ])
-      : [[], [], []];
+            db
+              .select({ runId: schema.messages.runId })
+              .from(schema.messages)
+              .where(inArray(schema.messages.runId, runIds)),
+            db
+              .select({ runId: schema.agentRunSteps.runId })
+              .from(schema.agentRunSteps)
+              .where(
+                and(
+                  inArray(schema.agentRunSteps.runId, runIds),
+                  inArray(schema.agentRunSteps.kind, [
+                    'tool_call',
+                    'tool_result',
+                    'delegate',
+                  ]),
+                ),
+              ),
+            db
+              .select({ parentRunId: schema.agentRuns.parentRunId })
+              .from(schema.agentRuns)
+              .where(inArray(schema.agentRuns.parentRunId, runIds)),
+          ])
+        : [[], [], [], [], []];
     const runRowById = new Map(runRows.map((row) => [row.id, row]));
     const runsWithMessages = new Set(
       runMessages.flatMap(({ runId }) => (runId ? [runId] : [])),
+    );
+    const runsWithVisibleSteps = new Set(
+      visibleStepRows.map(({ runId }) => runId),
+    );
+    const runsWithChildren = new Set(
+      childRows.flatMap(({ parentRunId }) =>
+        parentRunId ? [parentRunId] : [],
+      ),
     );
     const hiddenSilentRunIds = new Set<string>();
     for (const step of silentSteps) {
@@ -595,6 +621,8 @@ export function createApp({
       if (
         run?.status === 'done' &&
         !runsWithMessages.has(step.runId) &&
+        !runsWithVisibleSteps.has(step.runId) &&
+        !runsWithChildren.has(step.runId) &&
         data !== null &&
         typeof data === 'object' &&
         'turnSeq' in data &&
@@ -605,13 +633,14 @@ export function createApp({
     const visibleRuns = loadedRuns.filter(
       (run) => !hiddenSilentRunIds.has(run.id),
     );
-    const stepRows = runIds.length
+    const visibleRunIds = visibleRuns.map((run) => run.id);
+    const stepRows = visibleRunIds.length
       ? await db
           .select()
           .from(schema.agentRunSteps)
           .where(
             and(
-              inArray(schema.agentRunSteps.runId, runIds),
+              inArray(schema.agentRunSteps.runId, visibleRunIds),
               inArray(schema.agentRunSteps.kind, [
                 'tool_call',
                 'tool_result',
@@ -628,7 +657,7 @@ export function createApp({
         const name = typeof data.name === 'string' ? data.name : null;
         const summary =
           row.kind === 'delegate'
-            ? `Delegou @${String(data.agent ?? 'agente')}: ${String(data.task ?? '')}`
+            ? `Delegou a @${String(data.agent ?? 'agente')}: ${String(data.task ?? '')}`
             : formatStepSummary({
                 kind: row.kind as 'tool_call' | 'tool_result',
                 name,
@@ -643,6 +672,14 @@ export function createApp({
           toolUseId:
             row.kind === 'delegate' ? null : String(data.toolUseId ?? ''),
           name,
+          agent:
+            row.kind === 'delegate' && typeof data.agent === 'string'
+              ? data.agent
+              : null,
+          task:
+            row.kind === 'delegate' && typeof data.task === 'string'
+              ? data.task
+              : null,
           summary,
           ok: typeof data.ok === 'boolean' ? data.ok : null,
           createdAt: row.createdAt.toISOString(),

@@ -114,10 +114,15 @@ it('A1: delegate cria uma execução filha explícita e não roteia por menção
       channelId: f.channelId,
       agentId: delegateId,
     });
+    const events: unknown[] = [];
     const gateway = createToolGateway({
       db: f.db,
       queue: f.queue,
-      events: { publish() {} },
+      events: {
+        publish(event) {
+          events.push(event);
+        },
+      },
     });
 
     expect((await gateway.listTools(ctx)).map((tool) => tool.name)).toEqual([
@@ -151,6 +156,17 @@ it('A1: delegate cria uma execução filha explícita e não roteia por menção
         priority: 1,
       },
     ]);
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: 'run.step',
+        step: expect.objectContaining({
+          kind: 'delegate',
+          agent: 'revisor',
+          task: 'Revise a proposta.',
+          summary: 'Delegou a @revisor: Revise a proposta.',
+        }),
+      }),
+    );
   } finally {
     await f.close();
   }
@@ -235,6 +251,77 @@ it('A2: delegate rejeita self, não membro, apagado, repetido e hop acima do lim
         .where(eq(schema.agentRuns.parentRunId, ctx.runId)),
     ).toHaveLength(0);
     expect(f.queue.jobs).toHaveLength(0);
+  } finally {
+    await f.close();
+  }
+});
+
+it('A2: anti-loop considera runs anteriores ligados pelo root_message_id', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f);
+    const [parent] = await f.db
+      .select()
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.id, ctx.runId));
+    if (!parent) throw new Error('Parent run missing');
+    const targetId = newId();
+    await f.db.insert(schema.agents).values({
+      id: targetId,
+      orgId: f.orgId,
+      name: 'Revisor',
+      handle: 'revisor',
+      instructions: '',
+      brain: 'claude_code',
+    });
+    await f.db.insert(schema.channelMembers).values({
+      id: newId(),
+      orgId: f.orgId,
+      channelId: f.channelId,
+      agentId: targetId,
+    });
+    const earlierTriggerId = newId();
+    await f.db.insert(schema.messages).values({
+      id: earlierTriggerId,
+      orgId: f.orgId,
+      channelId: f.channelId,
+      authorKind: 'member',
+      authorMemberId: f.memberId,
+      body: 'Outra mensagem na mesma conversa',
+      hop: 0,
+      rootMessageId: parent.triggerMessageId,
+    });
+    await f.db.insert(schema.agentRuns).values({
+      id: newId(),
+      orgId: f.orgId,
+      agentId: targetId,
+      channelId: f.channelId,
+      triggerMessageId: earlierTriggerId,
+      status: 'done',
+      hop: 1,
+      transcript: { version: 1, turns: [] },
+    });
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish() {} },
+    });
+
+    const result = await gateway.call(ctx, {
+      name: 'delegate',
+      input: { agent: 'revisor', task: 'Revise o mesmo assunto.' },
+    });
+
+    expect(result).toMatchObject({
+      isError: true,
+      content: '@revisor já participou desta conversa.',
+    });
+    expect(
+      await f.db
+        .select()
+        .from(schema.agentRuns)
+        .where(eq(schema.agentRuns.parentRunId, ctx.runId)),
+    ).toHaveLength(0);
   } finally {
     await f.close();
   }

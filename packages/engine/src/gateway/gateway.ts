@@ -765,7 +765,9 @@ export function createToolGateway(deps: {
           kind: 'delegate',
           toolUseId: null,
           name: null,
-          summary: `Delegou @${target.agent.handle}: ${normalizedTask}`,
+          agent: target.agent.handle,
+          task: normalizedTask,
+          summary: `Delegou a @${target.agent.handle}: ${normalizedTask}`,
           ok: null,
           createdAt: createdAt.toISOString(),
         };
