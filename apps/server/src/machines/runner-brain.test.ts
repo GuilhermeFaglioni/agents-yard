@@ -32,7 +32,14 @@ describe('RunnerBrain', () => {
     ]);
     expect(requests).toEqual(['machine']);
     const noMachine = createRunnerBrain(hub, null);
-    expect(await (async () => { const out: BrainEvent[] = []; for await (const e of noMachine.run(turn, new AbortController().signal)) out.push(e); return out; })()).toEqual([
+    expect(
+      await (async () => {
+        const out: BrainEvent[] = [];
+        for await (const e of noMachine.run(turn, new AbortController().signal))
+          out.push(e);
+        return out;
+      })(),
+    ).toEqual([
       {
         type: 'error',
         code: 'machine_offline',
