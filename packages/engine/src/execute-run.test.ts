@@ -1760,3 +1760,30 @@ it('R6: cancelRun expira pendências antes de publicar após o commit', async ()
     await f.close();
   }
 });
+
+it('R1: retryable comum após turn_seq > 1 reconstrói contexto e retoma sessão', async () => {
+  const turns: Array<{ prompt: string; resumeSessionId: string | null }> = [];
+  let calls = 0;
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run(turn) {
+      calls++;
+      turns.push({ prompt: turn.prompt, resumeSessionId: turn.resumeSessionId });
+      if (calls === 1) {
+        yield { type: 'session', sessionId: 'session-own' };
+        yield { type: 'error', code: 'timeout', message: 'timeout', retryable: true };
+      } else yield { type: 'done', text: 'ok', sessionId: 'session-own' };
+    },
+  }));
+  try {
+    const runId = await insertRun(f, 'gatilho', new Date());
+    await f.engine.executeRun(runId);
+    await f.engine.executeRun(runId);
+    expect(turns[1]).toMatchObject({
+      prompt: expect.stringContaining('Mensagem para você: gatilho'),
+      resumeSessionId: 'session-own',
+    });
+  } finally {
+    await f.close();
+  }
+});
