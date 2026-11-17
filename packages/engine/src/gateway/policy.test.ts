@@ -5,6 +5,19 @@ const workdir = '/h/.agents-yard-runner/agents/yardie-abcd1234';
 const home = '/h';
 
 describe('evaluate policy', () => {
+  it('R1: approval detail names the exact action and excludes policy text', () => {
+    const result = evaluate(
+      'Bash',
+      { command: 'curl -sS https://example.com', dangerouslyDisableSandbox: true },
+      workdir,
+      home,
+    );
+    expect(result.decision).toBe('ask');
+    expect(result.title).toBe('Bash: curl -sS https://example.com');
+    expect(result.detail).toBe('curl -sS https://example.com');
+    expect(result.detail).not.toContain('Decisão ask');
+    expect(result.message).toContain('Peça aprovação');
+  });
   it('A1: sandboxed Bash allows; every out-of-sandbox contour asks or hits fixed deny', () => {
     const commands = [
       'ls -la',

@@ -476,10 +476,16 @@ describe('server API', () => {
       await app.request(`/api/orgs/${orgId}/channels/${channelId}/messages`, {
         headers: { cookie: session.cookie },
       })
-    ).json()) as { approvals: { id: string; status: string }[] };
+    ).json()) as {
+      approvals: { id: string; status: string }[];
+      runs: { id: string; status: string }[];
+      steps: { runId: string; seq: number; summary: string }[];
+    };
     expect(reloaded.approvals).toMatchObject([
       { id: approvalId, status: 'approved' },
     ]);
+    expect(reloaded.runs).toContainEqual(expect.objectContaining({ id: run.id, status: 'done' }));
+    expect(reloaded.steps).toContainEqual(expect.objectContaining({ runId: run.id, seq: 1, summary: 'Bash: git push origin x' }));
   });
 
   it('serves the authenticated profile and only channel members', async () => {

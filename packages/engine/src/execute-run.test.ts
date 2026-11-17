@@ -10,6 +10,24 @@ import {
   type TurnCtx,
 } from './index';
 import { createEngineFixture } from './test-utils';
+import { formatStepSummary } from './execute-run';
+
+it('R1: tool summaries hide machine-specific absolute paths', () => {
+  expect(
+    formatStepSummary({
+      kind: 'tool_call',
+      name: 'Read',
+      input: { file_path: '/h/.agents-yard-runner/agents/yardie-abcd1234/docs/spec.md' },
+    }),
+  ).toBe('Read docs/spec.md');
+  expect(
+    formatStepSummary({
+      kind: 'tool_call',
+      name: 'Read',
+      input: { file_path: '/Users/private/secrets.txt' },
+    }),
+  ).toBe('Read secrets.txt');
+});
 
 function requireRow<T>(value: T | undefined): T {
   if (value === undefined) throw new Error('Expected a database row');
@@ -1219,6 +1237,10 @@ it('R11: loadMessage e loadRun montam DTOs do contrato', async () => {
       status: 'queued',
       hop: 0,
       transcript: { version: 1, turns: [] },
+      createdAt: new Date('2026-01-01T00:00:00.000Z'),
+      startedAt: new Date('2026-01-01T00:00:01.000Z'),
+      heartbeatAt: new Date('2026-01-01T00:00:02.000Z'),
+      finishedAt: new Date('2026-01-01T00:00:03.000Z'),
     });
     expect(await f.engine.loadMessage(messageId)).toMatchObject({
       id: messageId,
@@ -1244,6 +1266,7 @@ it('R11: loadMessage e loadRun montam DTOs do contrato', async () => {
       triggerMessageId: messageId,
       status: 'queued',
       errorCode: null,
+      updatedAt: '2026-01-01T00:00:03.000Z',
     });
   } finally {
     await f.close();
