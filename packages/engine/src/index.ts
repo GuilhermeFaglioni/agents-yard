@@ -16,6 +16,7 @@ export function createEngine(deps: EngineDeps) {
 }
 export type { EngineJob, JobQueue } from './queue';
 export { GraphileWorkerQueue, MemoryJobQueue } from './queue';
+export { createGraphileQueue, graphileTaskList } from './queue-graphile';
 export type {
   Brain,
   BrainEvent,
