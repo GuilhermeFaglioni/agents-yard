@@ -818,7 +818,10 @@ it('A10: session_lost permanece aplicado após uma falha retentável diferente',
     await f.engine.executeRun(retrying);
     await f.engine.executeRun(retrying);
     await f.engine.executeRun(retrying);
-    expect(resumes).toEqual([null, 'old-session', null, null]);
+    expect(await f.engine.loadRun(retrying)).toMatchObject({ status: 'done', errorCode: null });
+    const next = await insertRun(f, 'depois do reparo', new Date(base + 2000));
+    await f.engine.executeRun(next);
+    expect(resumes).toEqual([null, 'old-session', null, null, 'new-session']);
   } finally {
     await f.close();
   }
