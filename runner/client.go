@@ -130,18 +130,32 @@ type sleepRunner func(context.Context, time.Duration) error
 type jitterRunner func(time.Duration) time.Duration
 
 func runSupervisor(ctx context.Context, address, token string, claude executorInfo, dial dialRunner, sleep sleepRunner, jitter jitterRunner) error {
+	return runSupervisorWithTiming(ctx, address, token, claude, dial, sleep, jitter, time.Now, 30*time.Second, runConnectionWithPingInterval)
+}
+
+type connectionRunner func(context.Context, *websocket.Conn, time.Duration) error
+
+func runSupervisorWithTiming(ctx context.Context, address, token string, claude executorInfo, dial dialRunner, sleep sleepRunner, jitter jitterRunner, now func() time.Time, healthyFor time.Duration, run connectionRunner) error {
 	backoff := time.Second
 	for {
 		if ctx.Err() != nil {
 			return nil
 		}
 		conn, err := dial(ctx, address, token, claude)
+		healthy := false
 		if err == nil {
-			_ = runConnection(ctx, conn)
-			_ = conn.Close(websocket.StatusNormalClosure, "connection ended")
+			started := now()
+			_ = run(ctx, conn, 20*time.Second)
+			healthy = now().Sub(started) >= healthyFor
+			if conn != nil {
+				_ = conn.Close(websocket.StatusNormalClosure, "connection ended")
+			}
 		}
 		if ctx.Err() != nil {
 			return nil
+		}
+		if healthy {
+			backoff = time.Second
 		}
 		delay := jitter(backoff)
 		if err := sleep(ctx, delay); err != nil {
@@ -212,17 +226,23 @@ type incomingMessage struct {
 }
 
 func runConnection(ctx context.Context, conn *websocket.Conn) error {
+	return runConnectionWithPingInterval(ctx, conn, 20*time.Second)
+}
+
+func runConnectionWithPingInterval(ctx context.Context, conn *websocket.Conn, pingInterval time.Duration) error {
 	conn.SetReadLimit(1 << 20)
 	writer := &protocolWriter{conn: conn}
-	manager := newTurnManager(ctx, writer)
+	connectionCtx, cancelConnection := context.WithCancel(ctx)
+	defer cancelConnection()
+	manager := newTurnManager(connectionCtx, writer)
 	defer manager.close()
 	reads := make(chan incomingMessage, 1)
 	go func() {
 		for {
-			_, data, err := conn.Read(ctx)
+			_, data, err := conn.Read(connectionCtx)
 			select {
 			case reads <- incomingMessage{data: data, err: err}:
-			case <-ctx.Done():
+			case <-connectionCtx.Done():
 				return
 			}
 			if err != nil {
@@ -230,14 +250,14 @@ func runConnection(ctx context.Context, conn *websocket.Conn) error {
 			}
 		}
 	}()
-	ticker := time.NewTicker(20 * time.Second)
+	ticker := time.NewTicker(pingInterval)
 	defer ticker.Stop()
 	for {
 		select {
-		case <-ctx.Done():
-			return ctx.Err()
+		case <-connectionCtx.Done():
+			return connectionCtx.Err()
 		case <-ticker.C:
-			if err := writer.write(ctx, pingFrame{Type: "ping", Ts: float64(time.Now().UnixMilli())}); err != nil {
+			if err := writer.write(connectionCtx, pingFrame{Type: "ping", Ts: float64(time.Now().UnixMilli())}); err != nil {
 				return err
 			}
 		case message := <-reads:
@@ -255,7 +275,7 @@ func runConnection(ctx context.Context, conn *websocket.Conn) error {
 			}
 			switch envelope.Type {
 			case "ping":
-				if err := writer.write(ctx, pongFrame{Type: "pong", Ts: envelope.Ts}); err != nil {
+				if err := writer.write(connectionCtx, pongFrame{Type: "pong", Ts: envelope.Ts}); err != nil {
 					return err
 				}
 			case "pong":
