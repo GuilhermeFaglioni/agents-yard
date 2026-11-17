@@ -5,6 +5,7 @@ import type {
   BrainTurnWire,
 } from '@agents-yard/protocol';
 import type { JobQueue } from './queue';
+import type { TurnCtx } from './gateway/gateway';
 
 export const enginePackage = 'agents-yard-engine';
 export type { BrainErrorCode, BrainEvent, BrainTurnWire };
@@ -20,7 +21,18 @@ export interface Brain {
   readonly kind: 'claude_code';
   run(turn: BrainTurn, signal: AbortSignal): AsyncIterable<BrainEvent>;
 }
-export type BrainTurn = BrainTurnWire & { orgId: string };
+export type BrainTurn = BrainTurnWire & { orgId: string; turnCtx: TurnCtx };
+export type StepDTO = {
+  runId: string;
+  channelId: string;
+  seq: number;
+  kind: 'tool_call' | 'tool_result';
+  toolUseId: string;
+  name: string | null;
+  summary: string;
+  ok: boolean | null;
+  createdAt: string;
+};
 export type EngineEvent =
   | {
       type: 'message.created';
@@ -29,6 +41,7 @@ export type EngineEvent =
       messageId: string;
     }
   | { type: 'run.updated'; orgId: string; channelId: string; runId: string }
+  | { type: 'run.step'; step: StepDTO }
   | {
       type: 'run.delta';
       orgId: string;
@@ -72,4 +85,5 @@ export type EngineDeps = {
   events: { publish(ev: EngineEvent): void | Promise<void> };
   clock?: () => Date;
   retryDelaysMs?: number[];
+  gateway?: { closeRun(tx: import('./queue').Tx, runId: string): Promise<() => Promise<void>> };
 };

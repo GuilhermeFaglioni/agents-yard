@@ -38,5 +38,6 @@ export type {
   EngineEvent,
   MessageDTO,
   RunDTO,
+  StepDTO,
 } from './types';
 export { EngineError, enginePackage } from './types';

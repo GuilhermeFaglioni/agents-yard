@@ -20,6 +20,41 @@ type Transcript = {
 };
 type UsageEvent = Extract<BrainEvent, { type: 'usage' }>;
 type Failure = { code: BrainErrorCode; message: string; retryable: boolean };
+const truncate = (value: string, max = 4000) => Array.from(value).slice(0, max).join('');
+
+function toolSummary(ev: Extract<BrainEvent, { type: 'tool_call' | 'tool_result' }>) {
+  if (ev.type === 'tool_result') return truncate(ev.output.split(/\r?\n/, 1)[0] ?? '', 200);
+  const input = ev.input && typeof ev.input === 'object' ? ev.input as Record<string, unknown> : {};
+  const detail = input.command ?? input.file_path ?? input.path ?? input.pattern ?? '';
+  return truncate(`${ev.name === 'Bash' ? 'Bash: ' : `${ev.name} `}${String(detail)}`, 200);
+}
+
+async function saveToolEvent(db: Db, run: RunRow, ev: Extract<BrainEvent, { type: 'tool_call' | 'tool_result' }>): Promise<EngineEvent> {
+  const serialized = ev.type === 'tool_call' ? JSON.stringify(ev.input) ?? 'null' : ev.output;
+  const summary = toolSummary(ev);
+  const row = await db.transaction(async (tx) => {
+    const seq = await nextStepSeq(tx, run.id);
+    const step = {
+      runId: run.id,
+      channelId: run.channelId,
+      seq,
+      kind: ev.type,
+      toolUseId: ev.toolUseId,
+      name: ev.type === 'tool_call' ? ev.name : null,
+      summary,
+      ok: ev.type === 'tool_result' ? ev.ok : null,
+      createdAt: new Date().toISOString(),
+    } as const;
+    await tx.insert(schema.agentRunSteps).values({
+      id: newId(), orgId: run.orgId, runId: run.id, seq, kind: ev.type,
+      data: ev.type === 'tool_call'
+        ? { toolUseId: ev.toolUseId, name: ev.name, origin: ev.origin, input: truncate(serialized) }
+        : { toolUseId: ev.toolUseId, ok: ev.ok, output: truncate(serialized) },
+    });
+    return step;
+  });
+  return { type: 'run.step', step: row };
+}
 
 const truncateReply = (text: string) => {
   const suffix = '…[truncado]';
@@ -377,7 +412,6 @@ export function createRunHandlers({
         .update(schema.agentRuns)
         .set({
           status: 'running',
-          attempts: attempt,
           startedAt: run.startedAt ?? now,
           heartbeatAt: now,
         })
@@ -421,6 +455,14 @@ export function createRunHandlers({
       systemPrompt,
       prompt,
       toolToken: randomBytes(32).toString('base64url'),
+      turnCtx: {
+        orgId: run.orgId,
+        runId,
+        agentId: agent.id,
+        channelId: run.channelId,
+        triggerMemberId: trigger.authorMemberId,
+        turnSeq: run.turnSeq,
+      },
     };
     const turnEvents: BrainEvent[] = [];
     const usageEvents: UsageEvent[] = [];
@@ -478,6 +520,8 @@ export function createRunHandlers({
           continue;
         }
         turnEvents.push(ev);
+        if (ev.type === 'tool_call' || ev.type === 'tool_result')
+          await publish(await saveToolEvent(db, run, ev));
         if (ev.type === 'session')
           await db
             .update(schema.agentRuns)
