@@ -113,14 +113,16 @@ it('A6: ask_user creates a valid question for the initiating member and validate
     expect(events).toHaveLength(1);
     for (const input of [
       { question: '' },
+      { question: '   ' },
       { question: 'x'.repeat(4001) },
       { question: 'choose', options: Array.from({ length: 7 }, () => 'x') },
       { question: 'choose', options: ['x'.repeat(201)] },
     ]) {
       expect((await gateway.call(ctx, { name: 'ask_user', input })).isError).toBe(true);
     }
+    expect((await gateway.call(ctx, { name: 'ask_user', input: { question: 'emoji option', options: ['🙂'.repeat(150)] } })).isError).toBe(false);
     expect((await gateway.call({ ...ctx, triggerMemberId: null }, { name: 'ask_user', input: { question: 'No one?' } })).isError).toBe(true);
-    expect(await f.db.select().from(schema.agentQuestions)).toHaveLength(1);
+    expect(await f.db.select().from(schema.agentQuestions)).toHaveLength(2);
   } finally {
     await f.close();
   }
