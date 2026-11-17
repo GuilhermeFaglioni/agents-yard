@@ -27,6 +27,11 @@ export function ChannelPage() {
     queryKey: ['members', orgId, channelId],
     queryFn: () => api.members(orgId, channelId),
   });
+  const orgPeople = useQuery({
+    queryKey: ['orgMembers', orgId],
+    queryFn: () => api.orgMembers(orgId),
+    enabled: !!orgId,
+  });
   const qc = useQueryClient();
   const allAgents = useQuery({
     queryKey: agentsKey(orgId),
@@ -86,6 +91,16 @@ export function ChannelPage() {
           channel: { ...channel, chiefAgentId: null },
         });
     });
+  const addPerson = (id: string) =>
+    guard(async () => {
+      await api.addMember(orgId, channelId, { kind: 'member', id });
+      await refreshMembers();
+    });
+  const removePerson = (id: string) =>
+    guard(async () => {
+      await api.removeMember(orgId, channelId, 'member', id);
+      await refreshMembers();
+    });
   const agents = members.data?.agents ?? [];
   const lang = i18n.language === 'en-US' ? 'en-US' : 'pt-BR';
 
@@ -119,8 +134,10 @@ export function ChannelPage() {
       {settingsOpen && (
         <>
           <ChannelSettings
+            key={channelId}
             channel={channel}
             people={members.data?.members ?? []}
+            orgPeople={orgPeople.data ?? []}
             memberAgents={(allAgents.data ?? []).filter((a) =>
               agents.some((m) => m.id === a.id),
             )}
@@ -128,6 +145,8 @@ export function ChannelPage() {
             onPatch={patch}
             onAddAgent={addAgent}
             onRemoveAgent={removeAgent}
+            onAddPerson={addPerson}
+            onRemovePerson={removePerson}
             onClose={() => setSettingsOpen(false)}
           />
           {settingsError && (

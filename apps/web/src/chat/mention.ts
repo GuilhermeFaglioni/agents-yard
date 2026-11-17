@@ -58,3 +58,34 @@ export function pressEnter(input: {
     };
   return { kind: 'send' };
 }
+
+export type AutocompleteKeyResult =
+  | { kind: 'move'; active: number }
+  | { kind: 'dismiss' }
+  | { kind: 'pick' }
+  | { kind: 'none' };
+
+/** Teclas da lista de sugestões: ↑ ↓ circulam, Esc fecha, Tab escolhe; Enter fica com `pressEnter`. */
+export function autocompleteKey(input: {
+  key: string;
+  open: boolean;
+  count: number;
+  active: number;
+}): AutocompleteKeyResult {
+  if (!input.open || input.count === 0) return { kind: 'none' };
+  switch (input.key) {
+    case 'ArrowDown':
+      return { kind: 'move', active: (input.active + 1) % input.count };
+    case 'ArrowUp':
+      return {
+        kind: 'move',
+        active: (input.active - 1 + input.count) % input.count,
+      };
+    case 'Escape':
+      return { kind: 'dismiss' };
+    case 'Tab':
+      return { kind: 'pick' };
+    default:
+      return { kind: 'none' };
+  }
+}

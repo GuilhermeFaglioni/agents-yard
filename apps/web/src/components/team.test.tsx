@@ -120,3 +120,94 @@ describe('A4: mensagem system', () => {
     expect(html).not.toContain('ay-gutter');
   });
 });
+
+describe('P3: painel — pessoas e tópico', () => {
+  const base = {
+    channel: channelFixture({ topic: 'Novo tópico' }),
+    people: [{ id: 'u1', name: 'Ana' }],
+    orgPeople: [
+      { id: 'u1', name: 'Ana' },
+      { id: 'u2', name: 'Bia' },
+    ],
+    memberAgents: [],
+    allAgents: [],
+    onPatch: noop,
+    onAddAgent: noop,
+    onRemoveAgent: noop,
+    onAddPerson: noop,
+    onRemovePerson: noop,
+    onClose: () => {},
+  };
+  it('mostra o tópico externo atual e pessoas para adicionar/remover', () => {
+    const html = render(<ChannelSettings {...base} />);
+    expect(html).toContain('value="Novo tópico"');
+    expect(html).toContain(i18n.t('removePerson'));
+    expect(html).toContain('Bia');
+    expect(html).toContain(i18n.t('addPerson'));
+  });
+});
+
+describe('P3: selos no MessageList', () => {
+  const run = (reason: 'chief' | 'handoff', triggerMessageId: string) => ({
+    id: 'r1',
+    agentId: 'a1',
+    channelId: 'c1',
+    triggerMessageId,
+    status: 'running' as const,
+    errorCode: null,
+    reason,
+    delta: '',
+  });
+  const msg = (over: object) => ({
+    id: 'm1',
+    channelId: 'c1',
+    body: 'oi',
+    hop: 0,
+    createdAt: '2026-01-01T10:00:00.000Z',
+    clientId: null,
+    author: { kind: 'member' as const, id: 'u1', name: 'Gui' },
+    runId: null,
+    status: 'sent' as const,
+    ...over,
+  });
+  const list = (state: Parameters<typeof MessageList>[0]['state']) =>
+    render(
+      <MessageList
+        state={state}
+        agents={[{ id: 'a1', name: 'Bolt', handle: 'bolt', avatar: null }]}
+        lang="pt-BR"
+        onRetry={() => {}}
+        onNearTop={async () => false}
+        onDecide={() => {}}
+        onAnswer={() => {}}
+      />,
+    );
+  it('"como chefe"', () => {
+    const html = list({
+      ...emptyChannelState,
+      messages: [msg({})],
+      runs: { r1: { ...run('chief', 'm1'), delta: 'x' } } as never,
+    });
+    expect(html).toContain('data-badge="chief"');
+    expect(html).toContain(i18n.t('badgeChief'));
+  });
+  it('"chamado por @x"', () => {
+    const html = list({
+      ...emptyChannelState,
+      messages: [
+        msg({
+          author: {
+            kind: 'agent',
+            id: 'a2',
+            name: 'Yardie',
+            handle: 'yardie',
+            avatar: null,
+          },
+        }),
+      ],
+      runs: { r1: { ...run('handoff', 'm1'), delta: 'x' } } as never,
+    });
+    expect(html).toContain('data-badge="handoff"');
+    expect(html).toContain(i18n.t('badgeCalledBy', { handle: 'yardie' }));
+  });
+});

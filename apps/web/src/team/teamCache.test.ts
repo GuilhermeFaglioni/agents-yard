@@ -127,3 +127,60 @@ describe('A3: eventos do time no cache', () => {
     expect(qc.getQueryData(['agents', 'o1'])).toBeUndefined();
   });
 });
+
+describe('P3: canais da lista lateral', () => {
+  it('channel.members de canal ausente da lista invalida a lista', () => {
+    const qc = setup();
+    applyTeamEvent(
+      qc,
+      'o1',
+      {
+        type: 'channel.members',
+        channelId: 'zz',
+        members: [{ kind: 'member', id: 'm1', name: 'Ana' }],
+      },
+      'm1',
+    );
+    expect(qc.getQueryState(['channels', 'o1'])?.isInvalidated).toBe(true);
+  });
+  it('removido do canal: sai da lista lateral', () => {
+    const qc = setup();
+    applyTeamEvent(
+      qc,
+      'o1',
+      {
+        type: 'channel.members',
+        channelId: 'c1',
+        members: [{ kind: 'member', id: 'outro', name: 'X' }],
+      },
+      'm1',
+    );
+    expect(qc.getQueryData<ChannelSummary[]>(['channels', 'o1'])).toEqual([]);
+  });
+  it('continuando membro, o canal permanece', () => {
+    const qc = setup();
+    applyTeamEvent(
+      qc,
+      'o1',
+      {
+        type: 'channel.members',
+        channelId: 'c1',
+        members: [{ kind: 'member', id: 'm1', name: 'Ana' }],
+      },
+      'm1',
+    );
+    expect(qc.getQueryData<ChannelSummary[]>(['channels', 'o1'])).toHaveLength(
+      1,
+    );
+  });
+  it('channel.created entra na lista', () => {
+    const qc = setup();
+    applyTeamEvent(qc, 'o1', {
+      type: 'channel.created',
+      channel: channelFixture({ id: 'c9', name: 'novo' }),
+    });
+    expect(
+      qc.getQueryData<ChannelSummary[]>(['channels', 'o1'])?.map((c) => c.id),
+    ).toEqual(['c1', 'c9']);
+  });
+});
