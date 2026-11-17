@@ -140,9 +140,12 @@ it('A6: execução bem-sucedida grava resposta, passos e atualizações', async 
     });
     await engine.executeRun(runId);
     expect((await engine.loadRun(runId)).status).toBe('done');
-    expect(
-      (await db.select().from(schema.messages)).map((m) => m.body),
-    ).toContain('olá');
+    const runRow = (await db.select().from(schema.agentRuns)).find((r) => r.id === runId);
+    expect(runRow?.brainSessionId).toBe('s1');
+    const reply = (await db.select().from(schema.messages)).find(
+      (message) => message.authorKind === 'agent',
+    );
+    expect(reply).toMatchObject({ body: 'olá', hop: 1, runId });
     expect(
       (await db.select().from(schema.agentRunSteps)).map((s) => s.kind),
     ).toEqual(['context', 'model_call', 'message']);
@@ -163,6 +166,26 @@ it('A6: execução bem-sucedida grava resposta, passos e atualizações', async 
     ]);
   } finally {
     await db.$client.close();
+  }
+});
+
+it('R5: persiste brainSessionId na mesma transação do CAS running para done', async () => {
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run() {
+      yield { type: 'done', text: 'ok', sessionId: 's1' };
+    },
+  }));
+  try {
+    const runId = await insertRun(f, '@yardie', new Date());
+    await f.db.$client.exec(
+      `CREATE FUNCTION reject_running_session_update() RETURNS trigger AS $$ BEGIN IF NEW.status = 'running' AND NEW.brain_session_id IS DISTINCT FROM OLD.brain_session_id THEN RAISE EXCEPTION 'session update before done CAS'; END IF; RETURN NEW; END; $$ LANGUAGE plpgsql; CREATE TRIGGER reject_running_session_update BEFORE UPDATE ON agent_runs FOR EACH ROW EXECUTE FUNCTION reject_running_session_update();`,
+    );
+    await f.engine.executeRun(runId);
+    expect(await f.engine.loadRun(runId)).toMatchObject({ status: 'done' });
+    expect((await f.db.select().from(schema.agentRuns))[0]?.brainSessionId).toBe('s1');
+  } finally {
+    await f.close();
   }
 });
 
