@@ -238,7 +238,7 @@ async function buildContext(
           (event) => event.type === 'error' && event.code === 'session_lost',
         ),
       );
-    if (!lost)
+    if (!lost && deliveries.length > 0)
       return {
         prompt: deliveries.map((item) => item.line).join('\n'),
         resumeSessionId: run.brainSessionId,
@@ -277,7 +277,7 @@ async function buildContext(
   const resumeSessionId =
     run.errorCode === 'session_lost' || hadSessionLost
       ? null
-      : (doneBefore[0]?.brainSessionId ?? null);
+      : (run.brainSessionId ?? doneBefore[0]?.brainSessionId ?? null);
   const previousTrigger =
     resumeSessionId && doneBefore[0]
       ? (
@@ -365,7 +365,7 @@ async function buildContext(
     prompt: [prompt, ...deliveries.map((item) => item.line)]
       .filter(Boolean)
       .join('\n'),
-    resumeSessionId: run.turnSeq > 1 ? null : resumeSessionId,
+    resumeSessionId,
     messageCount: priorMessages.length + 1,
     resumedWith: deliveries.length,
     deliveryIds: deliveries.map((item) => ({ id: item.id, kind: item.kind })),
