@@ -177,6 +177,7 @@ export function createRunHandlers({
     const usageEvents: Extract<BrainEvent, { type: 'usage' }>[] = [];
     let finalText = '';
     let sawDone = false;
+    let doneSessionId: string | null = null;
     let fail: { code: string; message: string; retryable: boolean } | undefined;
     let lastHeartbeatAt = now.getTime();
     const publish = async (ev: EngineEvent) => events.publish(ev);
@@ -219,16 +220,7 @@ export function createRunHandlers({
           sawDone = true;
           turnEvents.push(ev);
           finalText = ev.text;
-          if (ev.sessionId)
-            await db
-              .update(schema.agentRuns)
-              .set({ brainSessionId: ev.sessionId })
-              .where(
-                and(
-                  eq(schema.agentRuns.id, runId),
-                  eq(schema.agentRuns.status, 'running'),
-                ),
-              );
+          doneSessionId = ev.sessionId;
           continue;
         }
         if (ev.type === 'error') {
@@ -356,6 +348,9 @@ export function createRunHandlers({
             status: 'done',
             finishedAt: clock(),
             transcript: { version: 1, turns: appended },
+            ...(doneSessionId === null
+              ? {}
+              : { brainSessionId: doneSessionId }),
           })
           .where(
             and(
