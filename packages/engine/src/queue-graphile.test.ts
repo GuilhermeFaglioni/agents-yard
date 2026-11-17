@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
+import type { sql } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
-import { sql } from 'drizzle-orm';
 import { createGraphileQueue, graphileTaskList } from './queue-graphile';
 
 describe('createGraphileQueue', () => {
