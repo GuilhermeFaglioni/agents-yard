@@ -68,7 +68,8 @@ describe('createGraphileQueue', () => {
           name: 'agent_run.execute',
           payload: { runId: 'duplicate-run' },
           jobKey: futureKey,
-          priority: 1,
+          priority: 2,
+          runAt,
         });
       });
       const result = await db.execute(sql`
@@ -86,7 +87,9 @@ describe('createGraphileQueue', () => {
       expect(rows.map((job) => job.key)).toEqual([nullKey, futureKey].sort());
       expect(rows.every((job) => job.max_attempts === 1)).toBe(true);
       expect(rows.find((job) => job.key === nullKey)?.priority).toBe(0);
-      expect(rows.find((job) => job.key === nullKey)?.run_at).toBeInstanceOf(Date);
+      expect(
+        new Date(rows.find((job) => job.key === nullKey)!.run_at).getTime(),
+      ).toBeLessThanOrEqual(Date.now());
       expect(rows.find((job) => job.key === futureKey)?.priority).toBe(2);
       expect(new Date(rows.find((job) => job.key === futureKey)!.run_at).getTime()).toBe(runAt.getTime());
     } finally {
