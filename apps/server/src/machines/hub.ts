@@ -491,10 +491,28 @@ export function createMachineHub({
         });
         return;
       }
+      let timeoutHandle: unknown;
       try {
-        const result = mcpCall
-          ? await mcpCall(frame as unknown as McpCall, turn)
-          : ({
+        const timeout = new Promise<McpResult>((resolve) => {
+          timeoutHandle = timers.setTimeout(
+            () =>
+              resolve({
+                type: 'mcp.result',
+                id: frame.id as string,
+                ok: false,
+                error: {
+                  code: 'timeout',
+                  message: 'MCP tool request timed out',
+                },
+              }),
+            30_000,
+          );
+        });
+        const request = mcpCall
+          ? Promise.resolve().then(() =>
+              mcpCall(frame as unknown as McpCall, turn),
+            )
+          : Promise.resolve({
               type: 'mcp.result',
               id: frame.id,
               ok: false,
@@ -503,6 +521,8 @@ export function createMachineHub({
                 message: 'MCP tool gateway is not configured',
               },
             } as McpResult);
+        const result = await Promise.race([request, timeout]);
+        if (timeoutHandle !== undefined) timers.clearTimeout(timeoutHandle);
         if (
           pending.get(frame.turnId) === p &&
           !p.done &&
@@ -521,6 +541,8 @@ export function createMachineHub({
             ok: false,
             error: { code: 'internal', message: 'MCP tool request failed' },
           });
+      } finally {
+        if (timeoutHandle !== undefined) timers.clearTimeout(timeoutHandle);
       }
       return;
     }

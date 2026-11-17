@@ -35,6 +35,7 @@ export type StepDTO = {
   createdAt: string;
 };
 export type EngineEvent =
+  | RunStepEvent
   | {
       type: 'message.created';
       orgId: string;
