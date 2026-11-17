@@ -12,6 +12,7 @@
     "@agents-yard/db": "workspace:*",
     "@agents-yard/protocol": "workspace:*",
     "drizzle-orm": "^0.44.7",
-    "graphile-worker": "^0.18.0"
+    "graphile-worker": "^0.18.0",
+    "shell-quote": "^1.12.0"
   }
 }

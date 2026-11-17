@@ -1,0 +1,2 @@
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_fixture","name":"Bash","input":{"command":"printf 'ok' > marker && cat marker","description":"Create marker file containing ok"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_fixture","content":"ok","is_error":false}]}}

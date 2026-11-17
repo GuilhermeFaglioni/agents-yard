@@ -14,6 +14,17 @@ export function createEngine(deps: EngineDeps) {
     loadRun: (id: string) => loadRun(deps.db, id),
   };
 }
+export type {
+  ApprovalDTO,
+  GatewayEvents,
+  QuestionDTO,
+  ToolDef,
+  TurnCtx,
+} from './gateway/gateway';
+export { createToolGateway, GatewayError } from './gateway/gateway';
+export { actionHash } from './gateway/hash';
+export type { Decision, Evaluation } from './gateway/policy';
+export { evaluate } from './gateway/policy';
 export type { EngineJob, JobQueue, Tx } from './queue';
 export { MemoryJobQueue } from './queue';
 export { createGraphileQueue, graphileTaskList } from './queue-graphile';

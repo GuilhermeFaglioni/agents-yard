@@ -3,10 +3,12 @@
 **Dono:** back-end (GPT-6 Luna). **Depende de:** 01. **Branch:** `passo-2-03-gateway`.
 
 ## Objetivo
+
 Em `packages/engine`, o módulo que decide toda chamada de ferramenta (contratos §4) e mantém aprovações e
 perguntas com as regras de retomada (§3).
 
 ## Interface
+
 ```ts
 evaluate(tool: string, input: unknown, workdir: string, home: string):
   { decision: 'allow' | 'ask' | 'deny'; title: string; detail: string; message: string; target: unknown };
@@ -20,13 +22,14 @@ createToolGateway(deps: { db: Db; queue: JobQueue; events: EngineEvents; clock?:
   decideApproval(i: { orgId; approvalId; memberId; decision: 'approve' | 'deny' }): Promise<ApprovalDTO>;
   answerQuestion(i: { orgId; questionId; memberId; answer: string }): Promise<QuestionDTO>;
   expirePending(): Promise<number>;
-  closeRun(tx: Tx, runId: string): Promise<void>;   // execução failed/canceled → pendências expired
+  closeRun(tx: Tx, runId: string): Promise<() => Promise<void>>; // chame o publisher retornado somente após o commit
 };
 type TurnCtx = { orgId; runId; agentId; channelId; triggerMemberId: string | null; turnSeq: number };
 ```
 `home` = home do usuário do runner (para `~` e credenciais), enviado pelo runner em cada `mcp.call` (§6).
 
 ## Requisitos
+
 - **R1** `evaluate` como função pura com a política completa do §4 (parser Bash com separadores, detecção de
   opacos, desembrulho, scripts locais, deny fixo, ask, credenciais, `ln`, `.claude/` na pasta), sempre com
   mensagem de alternativa.
@@ -53,10 +56,13 @@ type TurnCtx = { orgId; runId; agentId; channelId; triggerMemberId: string | nul
   linha da execução (`SELECT … FOR UPDATE` em `agent_runs`) antes de ler; `turn_seq` incrementado com
   expressão SQL. Eventos de `closeRun` publicados por um gancho pós-commit do chamador (documentado),
   não por `setTimeout`.
+- O chamador de `closeRun` executa o publisher retornado somente depois de confirmar a transação que
+  encerrou a execução. Se a transação abortar, descarte o publisher.
 - **R11** `validPermissionInput` valida só as ferramentas conhecidas; desconhecidas seguem para `evaluate`
   (que nega com "não disponível nesta versão"). `Grep` inclui `glob` no `target`.
 
 ## Seams
+
 `evaluate`/`actionHash` puras com tabela de casos; `createToolGateway` com `createTestDb()`, relógio
 injetado, eventos em lista, JobQueue em memória.
 
@@ -95,4 +101,5 @@ fixo, senão **sempre `ask`** (inclusive todos os contornos das revisões anteri
 - **A11** `expirePending` (relógio +24 h) expira e retoma; `closeRun` expira sem retomar.
 
 ## Verificação
+
 `bun run typecheck`, `bun run lint`, `bun run test`.

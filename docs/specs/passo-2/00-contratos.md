@@ -104,6 +104,14 @@ agente…). O Claude Code 2.1.x tem **sandbox de SO para o Bash** (Seatbelt no m
 verificado: bloqueia escrita fora do `cwd`, leitura de caminhos em `denyRead` e rede fora da lista.
 
 1. **O runner liga o sandbox** em todo turno via `--settings` (arquivo 0600, removido no fim):
+   As chaves exatas foram confirmadas executando Claude Code 2.1.323: `sandbox.enabled`,
+   `sandbox.autoAllowBashIfSandboxed`, `sandbox.allowUnsandboxedCommands`,
+   `sandbox.filesystem.denyRead` e `sandbox.network.allowedDomains`. Bash criou e leu um arquivo
+   dentro do `cwd` sem chamar o permission tool; `ls ~/.ssh` foi bloqueado (`Operation not permitted`),
+   `curl https://example.com` passou e `curl https://iana.org` foi bloqueado pelo allowlist. Fixtures
+   anonimizadas: `runner/testdata/claude-2.1.323-sandboxed-bash.jsonl` e
+   `runner/testdata/claude-2.1.323-bash-unsandboxed-permission.jsonl`.
+
    ```json
    { "sandbox": { "enabled": true, "autoAllowBashIfSandboxed": true, "allowUnsandboxedCommands": true,
        "filesystem": { "denyRead": [ "~/.ssh", "~/.aws", "~/.config/gcloud", "~/.claude", "~/.gnupg",
@@ -113,12 +121,12 @@ verificado: bloqueia escrita fora do `cwd`, leitura de caminhos em `denyRead` e 
            "files.pythonhosted.org", "proxy.golang.org", "sum.golang.org", "index.crates.io",
            "static.crates.io" ] } } }
    ```
-   (Nomes exatos das chaves confirmados com o CLI pela fatia que implementa; ajustar aqui se diferirem.)
 2. **Bash dentro do sandbox** roda **sem pedir** (default-allow com fronteira real): ler/escrever na pasta,
    rodar testes, instalar dependências dos registros acima.
 3. **Bash fora do sandbox** (o modelo pede `dangerouslyDisableSandbox: true` depois de o sandbox bloquear
    algo — ex.: `git push`, `curl` para outro domínio, escrever fora da pasta) **passa pelo
-   `--permission-prompt-tool`** e o gateway decide: `deny` fixo para a lista abaixo; **`ask` para todo o
+   `--permission-prompt-tool`**; a entrada de Bash mantém `dangerouslyDisableSandbox: true` no callback,
+   conforme confirmado em `runner/testdata/claude-2.1.323-bash-unsandboxed-permission.jsonl`. O gateway decide: `deny` fixo para a lista abaixo; **`ask` para todo o
    resto** (a pessoa vê o comando exato no cartão). Nunca `allow` sem aprovação.
 4. **`deny` fixo** (melhor esforço sobre o texto, para não pedir aprovação de algo que nunca deve ser
    aprovado): `sudo`, `su`, `doas`, `mkfs*`, `shutdown`, `reboot`, `halt`, `launchctl`, `crontab`,
