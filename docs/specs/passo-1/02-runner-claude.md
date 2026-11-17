@@ -44,6 +44,17 @@ ferramentas do agente, admissão por memória.
   - aviso de limite do plano → `limit`.
   Os nomes exatos dos campos vêm da saída real do CLI 2.1.x: grave fixtures reais (anonimizadas) rodando
   o CLI uma vez, e teste contra elas.
+
+### Campos observados no Claude Code 2.1.323
+
+Execução real com `--tools "" --permission-prompts none --strict-mcp-config` confirmou: a sessão vem em
+`session_id` (snake_case) nas linhas `system`/`stream_event`; o delta é
+`stream_event.event.type == "content_block_delta"` com `event.delta.type == "text_delta"` e
+`event.delta.text`; a resposta final é a linha `type == "result"`, com `result` textual, `session_id`,
+`usage.input_tokens`, `usage.output_tokens`, `usage.cache_read_input_tokens` e
+`usage.cache_creation_input_tokens`. Como o runner usa a assinatura (plano), o evento `usage` continua
+com `source: "plan"` e `costUsd: 0`, independente de `total_cost_usd` informativo emitido pelo CLI. A
+linha `assistant` contém texto completo e não deve ser emitida como delta.
 - **R7** Classificação de falhas (`result ok: false`), conforme §5:
   binário ausente → `cli_missing`; não logado (detectado pela mensagem de erro/`result` de autenticação do
   CLI) → `cli_not_logged_in`; limite do plano → `plan_limit`; `--resume` de sessão inexistente →
