@@ -360,6 +360,23 @@ it('A16/R9: transcript preserva turnos e seq não abre buracos nas tentativas', 
   } finally { await f.close(); }
 });
 
+it('R5: uso faz rollback junto com CAS quando a mensagem final falha', async () => {
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run() {
+      yield { type: 'usage', source: 'api', model: 'm', inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0.01, partial: true };
+      yield { type: 'done', text: 'ok', sessionId: null };
+    },
+  }));
+  try {
+    const runId = await insertRun(f, '@yardie', new Date());
+    await f.db.$client.exec(`CREATE FUNCTION reject_agent_message() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'message rejected'; END; $$ LANGUAGE plpgsql; CREATE TRIGGER reject_agent_message BEFORE INSERT ON messages FOR EACH ROW WHEN (NEW.author_kind = 'agent') EXECUTE FUNCTION reject_agent_message();`);
+    await f.engine.executeRun(runId).catch(() => undefined);
+    expect(await f.db.select().from(schema.usageRecords)).toHaveLength(0);
+    expect(await f.engine.loadRun(runId)).toMatchObject({ status: 'running' });
+  } finally { await f.close(); }
+});
+
 it('A15: resposta do agente que menciona outro não cria execução', async () => {
   const f = await createEngineFixture(() => ({
     kind: 'claude_code',
