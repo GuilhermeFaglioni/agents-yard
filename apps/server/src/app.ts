@@ -1,6 +1,6 @@
 import type { Db } from '@agents-yard/db';
 import { schema } from '@agents-yard/db';
-import { EngineError } from '@agents-yard/engine';
+import { EngineError, type MessageDTO, type RunDTO } from '@agents-yard/engine';
 import { and, desc, eq, gte, inArray, lt, or } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { z } from 'zod';
@@ -15,9 +15,9 @@ type Engine = {
     author: { kind: 'member'; memberId: string };
     body: string;
     clientId?: string;
-  }) => Promise<{ message: unknown; runs: unknown[]; created: boolean }>;
-  loadMessage: (id: string) => Promise<unknown>;
-  loadRun: (id: string) => Promise<unknown>;
+  }) => Promise<{ message: MessageDTO; runs: RunDTO[]; created: boolean }>;
+  loadMessage: (id: string) => Promise<MessageDTO>;
+  loadRun: (id: string) => Promise<RunDTO>;
 };
 
 const messageInput = z.object({
@@ -29,10 +29,12 @@ export function createApp({
   db,
   auth,
   engine,
+  trustedOrigins,
 }: {
   db: Db;
   auth: Auth;
   engine: Engine;
+  trustedOrigins: string[];
 }) {
   const app = new Hono<{ Variables: { session: Session } }>();
   app.get('/api/health', (c) => c.json({ status: 'ok' }));
@@ -47,6 +49,23 @@ export function createApp({
         401,
       );
     c.set('session', session);
+    if (
+      c.req.path.startsWith('/api/orgs/') &&
+      ['POST', 'PUT', 'PATCH', 'DELETE'].includes(c.req.method)
+    ) {
+      const origin = c.req.header('origin');
+      if (!origin || !trustedOrigins.includes(origin))
+        return c.json(
+          { error: { code: 'forbidden_origin', message: 'Origin is not trusted' } },
+          403,
+        );
+      const contentType = c.req.header('content-type')?.split(';', 1)[0]?.trim().toLowerCase();
+      if (contentType !== 'application/json')
+        return c.json(
+          { error: { code: 'unsupported_media_type', message: 'Expected application/json' } },
+          415,
+        );
+    }
     return next();
   });
   const memberFor = async (orgId: string, userId: string) => {
@@ -201,7 +220,7 @@ export function createApp({
     await requireChannel(orgId, channelId, session.user.id);
     const query = z
       .object({
-        before: z.string().optional(),
+        before: z.string().min(1).optional(),
         limit: z.coerce.number().int().min(1).max(100).default(50),
       })
       .safeParse(c.req.query());
