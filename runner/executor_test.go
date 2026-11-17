@@ -202,6 +202,34 @@ func TestA13InvalidHandleReturnsProtocolWithoutCreatingEscapedPath(t *testing.T)
 	}
 }
 
+func TestA13SymlinkedAgentsRootCannotEscapeRunnerHome(t *testing.T) {
+	base := t.TempDir()
+	home := filepath.Join(base, "home")
+	outside := filepath.Join(base, "outside")
+	if err := os.MkdirAll(home, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(outside, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(home, "agents")); err != nil {
+		t.Fatal(err)
+	}
+	fake := filepath.Join(base, "claude")
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CLAUDE_BIN", fake)
+	t.Setenv("RUNNER_HOME", home)
+	result := runTurn(context.Background(), brainTurnWire{Agent: brainAgentWire{ID: "agent-12345678", Handle: "helper"}}, func(brainEvent) error { return nil })
+	if result.Error == nil || result.Error.Code != "protocol" {
+		t.Fatalf("A13: symlink escape should be protocol error: %+v", result)
+	}
+	if _, err := os.Stat(filepath.Join(outside, "helper-agent-12")); !os.IsNotExist(err) {
+		t.Fatalf("A13: runner wrote outside agents directory: %v", err)
+	}
+}
+
 func TestA14LargeResultIsMarkedAndStaysBelowFrameLimit(t *testing.T) {
 	text := truncateResult(strings.Repeat("x", 512*1024+200))
 	if !strings.HasSuffix(text, "…[truncado]") {
