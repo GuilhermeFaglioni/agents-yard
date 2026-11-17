@@ -13,19 +13,27 @@ type managedTurn struct {
 }
 
 type turnManager struct {
-	ctx      context.Context
-	writer   *protocolWriter
-	mu       sync.Mutex
-	sessions map[string]chan requestFrame
-	turns    map[string]*managedTurn
+	ctx       context.Context
+	cancelCtx context.CancelFunc
+	writer    *protocolWriter
+	mu        sync.Mutex
+	sessions  map[string]chan requestFrame
+	turns     map[string]*managedTurn
+	sessionWG sync.WaitGroup
+	closed    bool
 }
 
 func newTurnManager(ctx context.Context, writer *protocolWriter) *turnManager {
-	return &turnManager{ctx: ctx, writer: writer, sessions: make(map[string]chan requestFrame), turns: make(map[string]*managedTurn)}
+	connectionCtx, cancel := context.WithCancel(ctx)
+	return &turnManager{ctx: connectionCtx, cancelCtx: cancel, writer: writer, sessions: make(map[string]chan requestFrame), turns: make(map[string]*managedTurn)}
 }
 
 func (manager *turnManager) dispatch(request requestFrame) {
 	manager.mu.Lock()
+	if manager.closed {
+		manager.mu.Unlock()
+		return
+	}
 	if _, exists := manager.turns[request.ID]; exists {
 		manager.mu.Unlock()
 		return
@@ -34,6 +42,7 @@ func (manager *turnManager) dispatch(request requestFrame) {
 	if queue == nil {
 		queue = make(chan requestFrame, 256)
 		manager.sessions[request.Turn.SessionKey] = queue
+		manager.sessionWG.Add(1)
 		go manager.runSession(queue)
 	}
 	turnCtx, cancel := context.WithCancel(manager.ctx)
@@ -43,11 +52,15 @@ func (manager *turnManager) dispatch(request requestFrame) {
 }
 
 func (manager *turnManager) runSession(queue <-chan requestFrame) {
+	defer manager.sessionWG.Done()
 	for {
 		select {
 		case <-manager.ctx.Done():
 			return
 		case request := <-queue:
+			if manager.ctx.Err() != nil {
+				return
+			}
 			manager.mu.Lock()
 			turn := manager.turns[request.ID]
 			if turn == nil || turn.replied {
@@ -95,8 +108,20 @@ func (manager *turnManager) cancel(id string) {
 
 func (manager *turnManager) close() {
 	manager.mu.Lock()
-	defer manager.mu.Unlock()
+	if manager.closed {
+		manager.mu.Unlock()
+		return
+	}
+	manager.closed = true
 	for _, turn := range manager.turns {
+		turn.replied = true
 		turn.cancel()
 	}
+	manager.cancelCtx()
+	manager.mu.Unlock()
+	manager.sessionWG.Wait()
+	manager.mu.Lock()
+	manager.sessions = make(map[string]chan requestFrame)
+	manager.turns = make(map[string]*managedTurn)
+	manager.mu.Unlock()
 }

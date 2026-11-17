@@ -152,6 +152,9 @@ func turnIdleTimeout() time.Duration {
 }
 
 func runTurnWithTimeout(ctx context.Context, turn brainTurnWire, emit func(brainEvent) error, idleTimeout time.Duration) turnResult {
+	if ctx.Err() != nil {
+		return failTurn("canceled", "turn canceled", false)
+	}
 	bin := os.Getenv("CLAUDE_BIN")
 	if bin == "" {
 		bin = "claude"
@@ -190,7 +193,7 @@ func runTurnWithTimeout(ctx context.Context, turn brainTurnWire, emit func(brain
 	if turn.Agent.Model != nil && *turn.Agent.Model != "" {
 		args = append(args, "--model", *turn.Agent.Model)
 	}
-	if turn.ResumeSessionID != nil {
+	if turn.ResumeSessionID != nil && *turn.ResumeSessionID != "" {
 		args = append(args, "--resume", *turn.ResumeSessionID)
 	}
 	cmd := exec.Command(bin, args...)
@@ -212,12 +215,27 @@ func runTurnWithTimeout(ctx context.Context, turn brainTurnWire, emit func(brain
 		}
 		return failTurn("crashed", "Claude Code could not start", true)
 	}
+	readerStop := make(chan struct{})
+	processWaited := false
+	var processWaitErr error
+	waitProcess := func() error {
+		if !processWaited {
+			processWaitErr = cmd.Wait()
+			processWaited = true
+		}
+		return processWaitErr
+	}
+	defer func() {
+		close(readerStop)
+		if !processWaited {
+			killProcessGroup(cmd.Process.Pid)
+			_ = waitProcess()
+		}
+	}()
 	input, _ := json.Marshal(map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": []any{map[string]any{"type": "text", "text": turn.Prompt}}}})
 	_, writeErr := stdin.Write(append(input, '\n'))
 	closeErr := stdin.Close()
 	if writeErr != nil || closeErr != nil {
-		killProcessGroup(cmd.Process.Pid)
-		_ = cmd.Wait()
 		return failTurn("crashed", "could not send prompt to Claude Code", true)
 	}
 	type lineResult struct {
@@ -231,9 +249,16 @@ func runTurnWithTimeout(ctx context.Context, turn brainTurnWire, emit func(brain
 		scanner.Buffer(make([]byte, 64*1024), 2*1024*1024)
 		for scanner.Scan() {
 			line := append([]byte(nil), scanner.Bytes()...)
-			lines <- lineResult{line: line}
+			select {
+			case lines <- lineResult{line: line}:
+			case <-readerStop:
+				return
+			}
 		}
-		lines <- lineResult{err: scanner.Err(), done: true}
+		select {
+		case lines <- lineResult{err: scanner.Err(), done: true}:
+		case <-readerStop:
+		}
 	}()
 	timer := time.NewTimer(idleTimeout)
 	defer timer.Stop()
@@ -275,17 +300,11 @@ func runTurnWithTimeout(ctx context.Context, turn brainTurnWire, emit func(brain
 	for {
 		select {
 		case <-ctx.Done():
-			killProcessGroup(cmd.Process.Pid)
-			_ = cmd.Wait()
 			return failTurn("canceled", "turn canceled", false)
 		case <-timer.C:
-			killProcessGroup(cmd.Process.Pid)
-			_ = cmd.Wait()
 			return failTurn("timeout", "Claude Code produced no output before the idle timeout", true)
 		case <-batchChannel:
 			if err := flushText(); err != nil {
-				killProcessGroup(cmd.Process.Pid)
-				_ = cmd.Wait()
 				return failTurn("canceled", "event delivery canceled", false)
 			}
 		case item := <-lines:
@@ -294,8 +313,6 @@ func runTurnWithTimeout(ctx context.Context, turn brainTurnWire, emit func(brain
 				goto finished
 			}
 			if item.err != nil {
-				killProcessGroup(cmd.Process.Pid)
-				_ = cmd.Wait()
 				return failTurn("protocol", "could not read Claude Code output", false)
 			}
 			if len(item.line) == 0 {
@@ -310,8 +327,6 @@ func runTurnWithTimeout(ctx context.Context, turn brainTurnWire, emit func(brain
 			timer.Reset(idleTimeout)
 			var row map[string]json.RawMessage
 			if err := json.Unmarshal(item.line, &row); err != nil {
-				killProcessGroup(cmd.Process.Pid)
-				_ = cmd.Wait()
 				return failTurn("protocol", "Claude Code emitted a non-JSON line", false)
 			}
 			var typ string
@@ -326,8 +341,6 @@ func runTurnWithTimeout(ctx context.Context, turn brainTurnWire, emit func(brain
 				if sid != "" && sessionID == "" {
 					sessionID = sid
 					if err := emit(brainEvent{Type: "session", SessionID: sid}); err != nil {
-						killProcessGroup(cmd.Process.Pid)
-						_ = cmd.Wait()
 						return failTurn("canceled", "event delivery canceled", false)
 					}
 				}
@@ -346,22 +359,16 @@ func runTurnWithTimeout(ctx context.Context, turn brainTurnWire, emit func(brain
 				}
 				if rateLimitDenied(row) {
 					if err := emit(brainEvent{Type: "limit", ResetsAt: rateReset(row)}); err != nil {
-						killProcessGroup(cmd.Process.Pid)
-						_ = cmd.Wait()
 						return failTurn("canceled", "event delivery canceled", false)
 					}
 				}
 			case "result":
 				hadResult = true
 				if err := flushText(); err != nil {
-					killProcessGroup(cmd.Process.Pid)
-					_ = cmd.Wait()
 					return failTurn("canceled", "event delivery canceled", false)
 				}
 				errorResult := boolField(row["is_error"])
 				if raw, ok := row["result"]; !errorResult && (!ok || len(raw) == 0 || raw[0] != '"') {
-					killProcessGroup(cmd.Process.Pid)
-					_ = cmd.Wait()
 					return failTurn("protocol", "Claude Code result omitted textual result", false)
 				}
 				_ = json.Unmarshal(row["result"], &finalText)
@@ -394,7 +401,7 @@ func runTurnWithTimeout(ctx context.Context, turn brainTurnWire, emit func(brain
 		}
 	}
 finished:
-	waitErr := cmd.Wait()
+	waitErr := waitProcess()
 	if resultError != nil {
 		return *resultError
 	}
@@ -413,8 +420,17 @@ finished:
 	return turnResult{OK: true, Text: truncateResult(finalText), SessionID: sessionID}
 }
 
+func validAgentIDPrefix(value string) bool {
+	for _, r := range value {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-') {
+			return false
+		}
+	}
+	return true
+}
+
 func agentWorkDir(agent brainAgentWire) (string, error) {
-	if !validHandle.MatchString(agent.Handle) || len(agent.ID) < 8 {
+	if !validHandle.MatchString(agent.Handle) || len(agent.ID) < 8 || !validAgentIDPrefix(agent.ID[:8]) {
 		return "", fmt.Errorf("invalid agent identity")
 	}
 	home := os.Getenv("RUNNER_HOME")
@@ -511,7 +527,7 @@ func classifyCLIError(message, stderr string) turnResult {
 	switch {
 	case strings.Contains(text, "not logged in"), strings.Contains(text, "please log in"), strings.Contains(text, "authentication required"):
 		return failTurn("cli_not_logged_in", "Claude Code is not logged in", false)
-	case strings.Contains(text, "usage limit"), strings.Contains(text, "plan limit"), strings.Contains(text, "rate limit"):
+	case strings.Contains(text, "usage limit"), strings.Contains(text, "plan limit"), strings.Contains(text, "rate limit"), strings.Contains(text, "hit your limit"), strings.Contains(text, "limit reached"):
 		return failTurn("plan_limit", "Claude plan limit reached", true)
 	case strings.Contains(text, "session") && (strings.Contains(text, "not found") || strings.Contains(text, "does not exist") || strings.Contains(text, "could not be found")):
 		return failTurn("session_lost", "Claude session was not found", true)
@@ -561,9 +577,9 @@ func truncateResult(text string) string {
 	if len(text) <= max {
 		return text
 	}
-	cut := text[:max-len(marker)]
-	for !utf8.ValidString(cut) {
-		cut = cut[:len(cut)-1]
+	cutIndex := max - len(marker)
+	for cutIndex > 0 && !utf8.RuneStart(text[cutIndex]) {
+		cutIndex--
 	}
-	return cut + marker
+	return text[:cutIndex] + marker
 }
