@@ -21,14 +21,6 @@ const messageInput = z.object({
 
 export function createApp({ db, auth, engine }: { db: Db; auth: Auth; engine: Engine }) {
   const app = new Hono<{ Variables: { session: Session } }>();
-  app.onError((error, c) => {
-    if (error instanceof EngineError) {
-      if (error.code === 'ValidationError') return c.json({ error: { code: 'invalid_body', message: error.message } }, 400);
-      if (error.code === 'NotFound') return c.json({ error: { code: 'not_found', message: error.message } }, 404);
-      return c.json({ error: { code: 'not_member', message: error.message } }, 403);
-    }
-    return c.json({ error: { code: 'internal_error', message: 'Internal server error' } }, 500);
-  });
   app.get('/api/health', (c) => c.json({ status: 'ok' }));
   app.on(['GET', 'POST'], '/api/auth/*', (c) => auth.handler(c.req.raw));
   app.use('/api/*', async (c, next) => {
