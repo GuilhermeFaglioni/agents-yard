@@ -252,6 +252,38 @@ it('A7: retoma a sessão com mensagens novas e systemPrompt estável', async () 
   }
 });
 
+it('R3: usa as 20 mensagens mais recentes antes do gatilho, com ou sem sessão', async () => {
+  const prompts: string[] = [];
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run(turn) {
+      prompts.push(turn.prompt);
+      yield { type: 'done', text: 'ok', sessionId: 'session-a' };
+    },
+  }));
+  try {
+    const base = Date.UTC(2027, 0, 1);
+    for (let i = 0; i < 25; i++)
+      await insertChannelMessage(f, `antes-${i}`, new Date(base + i * 1000));
+    const first = await insertRun(f, 'gatilho-inicial', new Date(base + 25_000));
+    await f.engine.executeRun(first);
+    expect(prompts[0]).toContain('antes-5');
+    expect(prompts[0]).toContain('antes-24');
+    expect(prompts[0]).not.toContain('antes-4');
+
+    for (let i = 0; i < 25; i++)
+      await insertChannelMessage(f, `nova-${i}`, new Date(base + 26_000 + i * 1000));
+    const second = await insertRun(f, 'gatilho-retomado', new Date(base + 51_000));
+    await f.engine.executeRun(second);
+    expect(prompts[1]).toContain('nova-5');
+    expect(prompts[1]).toContain('nova-24');
+    expect(prompts[1]).not.toContain('nova-4');
+    expect(prompts[1]).not.toContain('antes-24');
+  } finally {
+    await f.close();
+  }
+});
+
 it('A8: retentativas usam novo job e falha final publica transições', async () => {
   const f = await createEngineFixture(() => ({
     kind: 'claude_code',
