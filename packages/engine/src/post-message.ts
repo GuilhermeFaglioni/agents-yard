@@ -67,14 +67,14 @@ export function createPostMessage({
       const [inserted] = await tx
         .insert(schema.messages)
         .values({
-        id,
-        orgId: input.orgId,
-        channelId: input.channelId,
-        authorKind: 'member',
-        authorMemberId: input.author.memberId,
-        clientId: input.clientId ?? null,
-        body,
-        hop: 0,
+          id,
+          orgId: input.orgId,
+          channelId: input.channelId,
+          authorKind: 'member',
+          authorMemberId: input.author.memberId,
+          clientId: input.clientId ?? null,
+          body,
+          hop: 0,
         })
         .onConflictDoNothing({
           target: [schema.messages.channelId, schema.messages.clientId],
@@ -82,13 +82,16 @@ export function createPostMessage({
         })
         .returning({ id: schema.messages.id });
       if (!inserted) {
+        const clientId = input.clientId;
+        if (clientId === undefined)
+          throw new Error('Conflicting message has no clientId');
         const [old] = await tx
           .select({ id: schema.messages.id })
           .from(schema.messages)
           .where(
             and(
               eq(schema.messages.channelId, input.channelId),
-              eq(schema.messages.clientId, input.clientId!),
+              eq(schema.messages.clientId, clientId),
             ),
           );
         if (!old) throw new Error('Conflicting message was not found');

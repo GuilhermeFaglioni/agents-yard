@@ -5,7 +5,9 @@ import { sql } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import { createGraphileQueue, graphileTaskList } from './queue-graphile';
 
-async function migrateGraphileWorker(db: Awaited<ReturnType<typeof createTestDb>>) {
+async function migrateGraphileWorker(
+  db: Awaited<ReturnType<typeof createTestDb>>,
+) {
   const workerEntry = new URL(import.meta.resolve('graphile-worker'));
   const { migrations } = await import(
     new URL('./generated/sql.js', workerEntry).href
@@ -17,7 +19,7 @@ async function migrateGraphileWorker(db: Awaited<ReturnType<typeof createTestDb>
       breaking boolean not null default false
     );
   `);
-  for (const [filename, migration] of Object.entries(migrations).sort()) {
+  for (const [, migration] of Object.entries(migrations).sort()) {
     const replaced = (migration as string).replace(
       /:GRAPHILE_WORKER_SCHEMA\b/g,
       'graphile_worker',
@@ -76,22 +78,30 @@ describe('createGraphileQueue', () => {
         select key, max_attempts, priority, run_at
         from graphile_worker.jobs
         order by key
-      `)) as { rows: Array<{
-        key: string;
-        max_attempts: number;
-        priority: number;
-        run_at: Date;
-      }> };
+      `)) as {
+        rows: Array<{
+          key: string;
+          max_attempts: number;
+          priority: number;
+          run_at: Date;
+        }>;
+      };
       const rows = result.rows;
       expect(rows).toHaveLength(2);
       expect(rows.map((job) => job.key)).toEqual([nullKey, futureKey].sort());
       expect(rows.every((job) => job.max_attempts === 1)).toBe(true);
-      expect(rows.find((job) => job.key === nullKey)?.priority).toBe(0);
-      expect(
-        new Date(rows.find((job) => job.key === nullKey)!.run_at).getTime(),
-      ).toBeLessThanOrEqual(Date.now());
-      expect(rows.find((job) => job.key === futureKey)?.priority).toBe(2);
-      expect(new Date(rows.find((job) => job.key === futureKey)!.run_at).getTime()).toBe(runAt.getTime());
+      const immediateJob = rows.find((job) => job.key === nullKey);
+      const scheduledJob = rows.find((job) => job.key === futureKey);
+      expect(immediateJob).toBeDefined();
+      expect(scheduledJob).toBeDefined();
+      expect(immediateJob?.priority).toBe(0);
+      expect(new Date(immediateJob?.run_at ?? 0).getTime()).toBeLessThanOrEqual(
+        Date.now(),
+      );
+      expect(scheduledJob?.priority).toBe(2);
+      expect(new Date(scheduledJob?.run_at ?? 0).getTime()).toBe(
+        runAt.getTime(),
+      );
     } finally {
       await db.$client.close();
     }
