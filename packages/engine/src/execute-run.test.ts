@@ -351,6 +351,33 @@ it('R3: ordena gatilhos e contexto pelo id quando created_at empata', async () =
   }
 });
 
+it('R3: mostra nomes de pessoas e handles de agentes no contexto', async () => {
+  const prompts: string[] = [];
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run(turn) {
+      prompts.push(turn.prompt);
+      yield { type: 'done', text: 'ok', sessionId: null };
+    },
+  }));
+  try {
+    const base = Date.UTC(2027, 0, 1);
+    const createdAt = new Date(base);
+    await insertChannelMessage(f, 'fala de pessoa', createdAt);
+    await f.db.insert(schema.messages).values({
+      id: newId(), orgId: f.orgId, channelId: f.channelId,
+      authorKind: 'agent', authorAgentId: f.yardieId, body: 'fala de agente',
+      hop: 1, createdAt: new Date(base + 1000),
+    });
+    const runId = await insertRun(f, 'gatilho', new Date(base + 2000));
+    await f.engine.executeRun(runId);
+    expect(prompts[0]).toContain('[Member] fala de pessoa');
+    expect(prompts[0]).toContain('[@yardie] fala de agente');
+  } finally {
+    await f.close();
+  }
+});
+
 it('A8: retentativas usam novo job e falha final publica transições', async () => {
   const f = await createEngineFixture(() => ({
     kind: 'claude_code',
