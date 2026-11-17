@@ -185,7 +185,9 @@ Quem decide aprovação: dono da org ou quem iniciou a execução. Quem responde
 `GET …/messages` passa a devolver em `runs` também as execuções `waiting_approval`/`waiting_input` da página,
 e mais `steps: StepDTO[]` (só `tool_call`/`tool_result` das execuções em `runs`, máx. 50 por execução),
 `approvals: ApprovalDTO[]` e `questions: QuestionDTO[]` (pendentes ou resolvidas há < 24 h, das execuções da página).
-`RunDTO.status` inclui os dois estados novos.
+`RunDTO.status` inclui os dois estados novos, e `RunDTO` ganha `updatedAt: string` (ISO, do servidor,
+cresce a cada transição; o cliente aplica só o mais novo). `steps` no GET vêm de **todas** as execuções da
+página (fatia 06).
 
 ```ts
 type StepDTO = { runId: string; channelId: string; seq: number; kind: 'tool_call' | 'tool_result';
@@ -197,6 +199,8 @@ type QuestionDTO = { id: string; runId: string; agentId: string; channelId: stri
   options: string[]; status: 'pending' | 'answered' | 'expired'; answer: string | null;
   answeredBy: { id: string; name: string } | null; createdAt: string };
 ```
+`summary` usa caminhos **relativos à pasta do agente** (nunca o absoluto da máquina). `ApprovalDTO.detail` é
+o comando/caminho exato, nunca o texto da política.
 `summary`: `tool_call` → linha legível (`Write notas.md`, `Bash: ls -la`), ≤ 200; `tool_result` → 1ª linha
 da saída, ≤ 200.
 
