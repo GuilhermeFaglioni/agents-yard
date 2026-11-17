@@ -137,7 +137,7 @@ export const agentRunSteps = pgTable('agent_run_steps', {
   kind: text('kind').notNull(),
   data: jsonb('data').notNull(),
   createdAt: createdAt(),
-});
+}, (table) => [unique('agent_run_steps_run_seq_unique').on(table.runId, table.seq)]);
 export const usageRecords = pgTable('usage_records', {
   id: text('id').primaryKey(),
   orgId: text('org_id').notNull().references(() => organizations.id),
