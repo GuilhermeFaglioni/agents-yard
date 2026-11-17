@@ -45,6 +45,35 @@ async function runningContext(
   };
 }
 
+it('A5: stay_silent aparece no gateway e grava um passo por turno', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f);
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish() {} },
+    });
+    const tools = await gateway.listTools(ctx);
+
+    expect(tools.map((tool) => tool.name)).toEqual(['ask_user', 'stay_silent']);
+    expect(tools[1]?.inputSchema).toEqual({
+      type: 'object',
+      additionalProperties: false,
+    });
+    expect(await gateway.call(ctx, { name: 'stay_silent', input: {} })).toEqual(
+      {
+        content: 'Ok, sem resposta.',
+        isError: false,
+      },
+    );
+    const [step] = await f.db.select().from(schema.agentRunSteps);
+    expect(step).toMatchObject({ kind: 'silent', data: { turnSeq: 1 } });
+  } finally {
+    await f.close();
+  }
+});
+
 it('A3: ask creates one pending approval, step and event, and repeated requests reuse it', async () => {
   const f = await createEngineFixture();
   try {

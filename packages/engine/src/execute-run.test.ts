@@ -212,6 +212,326 @@ it('A6: execução bem-sucedida grava resposta, passos e atualizações', async 
   }
 });
 
+it('A3: resposta do chefe repassa para agente mencionado na mesma cadeia', async () => {
+  const prompts: string[] = [];
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run(turn) {
+      prompts.push(turn.prompt);
+      yield { type: 'done', text: 'Pode revisar, @revisor?', sessionId: null };
+    },
+  }));
+  try {
+    const reviewerId = newId();
+    await f.db.insert(schema.agents).values({
+      id: reviewerId,
+      orgId: f.orgId,
+      name: 'Revisor',
+      handle: 'revisor',
+      description: 'Revisa código',
+      instructions: 'Revise.',
+      brain: 'claude_code',
+    });
+    await f.db.insert(schema.channelMembers).values({
+      id: newId(),
+      orgId: f.orgId,
+      channelId: f.channelId,
+      agentId: reviewerId,
+    });
+    const runId = await insertRun(f, 'Revise o PR', new Date());
+    await f.db
+      .update(schema.agentRuns)
+      .set({ reason: 'chief' })
+      .where(eq(schema.agentRuns.id, runId));
+    const [parentRun] = await f.db
+      .select()
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.id, runId));
+
+    await f.engine.executeRun(runId);
+
+    const [reply] = await f.db
+      .select()
+      .from(schema.messages)
+      .where(eq(schema.messages.authorKind, 'agent'));
+    const [handoff] = await f.db
+      .select()
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.triggerMessageId, reply?.id ?? ''));
+    if (!handoff) throw new Error('Handoff run was not created');
+    await f.engine.executeRun(handoff.id);
+    expect(reply).toMatchObject({
+      body: 'Pode revisar, @revisor?',
+      rootMessageId: parentRun?.triggerMessageId,
+      hop: 1,
+    });
+    expect(handoff).toMatchObject({
+      agentId: reviewerId,
+      triggerMessageId: reply?.id,
+      hop: 1,
+      reason: 'handoff',
+      status: 'queued',
+    });
+    expect(prompts[1]).toContain(
+      'Você foi chamado por @yardie. Ao terminar, responda; só mencione outro agente se precisar dele.',
+    );
+    expect(f.queue.jobs).toContainEqual({
+      name: 'agent_run.execute',
+      payload: { runId: handoff?.id },
+      jobKey: `run:${handoff?.id}:1`,
+      priority: 1,
+    });
+  } finally {
+    await f.close();
+  }
+});
+
+it('A4: ciclo entre dois agentes para depois de cada agente executar uma vez', async () => {
+  const f = await createEngineFixture((agent) => ({
+    kind: 'claude_code',
+    async *run() {
+      yield {
+        type: 'done',
+        text: agent.handle === 'yardie' ? '@revisor' : '@yardie',
+        sessionId: null,
+      };
+    },
+  }));
+  try {
+    const reviewerId = newId();
+    await f.db.insert(schema.agents).values({
+      id: reviewerId,
+      orgId: f.orgId,
+      name: 'Revisor',
+      handle: 'revisor',
+      instructions: 'Revise.',
+      brain: 'claude_code',
+    });
+    await f.db.insert(schema.channelMembers).values({
+      id: newId(),
+      orgId: f.orgId,
+      channelId: f.channelId,
+      agentId: reviewerId,
+    });
+    const rootId = newId();
+    await f.db.insert(schema.messages).values({
+      id: rootId,
+      orgId: f.orgId,
+      channelId: f.channelId,
+      authorKind: 'member',
+      authorMemberId: f.memberId,
+      body: 'Faça a revisão',
+      hop: 0,
+    });
+    const firstRunId = newId();
+    await f.db.insert(schema.agentRuns).values({
+      id: firstRunId,
+      orgId: f.orgId,
+      agentId: f.yardieId,
+      channelId: f.channelId,
+      triggerMessageId: rootId,
+      status: 'queued',
+      hop: 0,
+      turnSeq: 1,
+      transcript: { version: 1, turns: [] },
+    });
+
+    await f.engine.executeRun(firstRunId);
+    const [handoff] = await f.db
+      .select()
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.reason, 'handoff'));
+    if (!handoff) throw new Error('Handoff run was not created');
+    await f.engine.executeRun(handoff.id);
+
+    expect(
+      await f.db
+        .select()
+        .from(schema.agentRuns)
+        .where(eq(schema.agentRuns.reason, 'handoff')),
+    ).toHaveLength(1);
+    expect(
+      (await f.db.select().from(schema.messages))
+        .filter((message) => message.authorKind === 'agent')
+        .map((message) => message.rootMessageId),
+    ).toEqual([rootId, rootId]);
+  } finally {
+    await f.close();
+  }
+});
+
+it('A4: hop 4 bloqueia repasses e grava um único aviso system', async () => {
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run() {
+      yield { type: 'done', text: '@revisor @revisor', sessionId: null };
+    },
+  }));
+  try {
+    const reviewerId = newId();
+    await f.db.insert(schema.agents).values({
+      id: reviewerId,
+      orgId: f.orgId,
+      name: 'Revisor',
+      handle: 'revisor',
+      instructions: 'Revise.',
+      brain: 'claude_code',
+    });
+    await f.db.insert(schema.channelMembers).values({
+      id: newId(),
+      orgId: f.orgId,
+      channelId: f.channelId,
+      agentId: reviewerId,
+    });
+    const rootId = newId();
+    const triggerId = newId();
+    const runId = newId();
+    await f.db.insert(schema.messages).values([
+      {
+        id: rootId,
+        orgId: f.orgId,
+        channelId: f.channelId,
+        authorKind: 'member',
+        authorMemberId: f.memberId,
+        body: 'Continue',
+        hop: 0,
+      },
+      {
+        id: triggerId,
+        orgId: f.orgId,
+        channelId: f.channelId,
+        authorKind: 'agent',
+        authorAgentId: f.yardieId,
+        body: 'Passo anterior',
+        hop: 3,
+        rootMessageId: rootId,
+      },
+    ]);
+    await f.db.insert(schema.agentRuns).values({
+      id: runId,
+      orgId: f.orgId,
+      agentId: f.yardieId,
+      channelId: f.channelId,
+      triggerMessageId: triggerId,
+      status: 'queued',
+      hop: 3,
+      turnSeq: 1,
+      transcript: { version: 1, turns: [] },
+    });
+
+    await f.engine.executeRun(runId);
+
+    expect(
+      await f.db
+        .select()
+        .from(schema.agentRuns)
+        .where(eq(schema.agentRuns.reason, 'handoff')),
+    ).toHaveLength(0);
+    expect(
+      (await f.db.select().from(schema.messages)).filter(
+        (message) =>
+          message.authorKind === 'system' && message.rootMessageId === rootId,
+      ),
+    ).toMatchObject([
+      {
+        body: 'Limite de repasses atingido nesta conversa (4). Mencione o agente de novo para continuar.',
+      },
+    ]);
+  } finally {
+    await f.close();
+  }
+});
+
+it('A7: conclusões concorrentes na mesma raiz criam um único repasse', async () => {
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run() {
+      yield { type: 'done', text: '@revisor', sessionId: null };
+    },
+  }));
+  try {
+    const secondAgentId = newId();
+    const reviewerId = newId();
+    const agentIds = [f.yardieId, secondAgentId, reviewerId];
+    const agents = [
+      {
+        id: secondAgentId,
+        orgId: f.orgId,
+        name: 'Segundo',
+        handle: 'segundo',
+        instructions: '',
+        brain: 'claude_code',
+      },
+      {
+        id: reviewerId,
+        orgId: f.orgId,
+        name: 'Revisor',
+        handle: 'revisor',
+        instructions: '',
+        brain: 'claude_code',
+      },
+    ];
+    await f.db.insert(schema.agents).values(agents);
+    await f.db.insert(schema.channelMembers).values(
+      agents.map((agent) => ({
+        id: newId(),
+        orgId: f.orgId,
+        channelId: f.channelId,
+        agentId: agent.id,
+      })),
+    );
+    const rootId = newId();
+    await f.db.insert(schema.messages).values({
+      id: rootId,
+      orgId: f.orgId,
+      channelId: f.channelId,
+      authorKind: 'member',
+      authorMemberId: f.memberId,
+      body: 'Trabalhem em paralelo',
+      hop: 0,
+    });
+    const runIds: string[] = [];
+    for (const [index, agentId] of agentIds.slice(0, 2).entries()) {
+      const triggerId = newId();
+      const runId = newId();
+      await f.db.insert(schema.messages).values({
+        id: triggerId,
+        orgId: f.orgId,
+        channelId: f.channelId,
+        authorKind: 'agent',
+        authorAgentId: agentId,
+        body: `Passo paralelo ${index}`,
+        hop: 0,
+        rootMessageId: rootId,
+      });
+      await f.db.insert(schema.agentRuns).values({
+        id: runId,
+        orgId: f.orgId,
+        agentId,
+        channelId: f.channelId,
+        triggerMessageId: triggerId,
+        status: 'queued',
+        hop: 0,
+        turnSeq: 1,
+        transcript: { version: 1, turns: [] },
+      });
+      runIds.push(runId);
+    }
+
+    await Promise.all(runIds.map((runId) => f.engine.executeRun(runId)));
+
+    expect(
+      await f.db
+        .select()
+        .from(schema.agentRuns)
+        .where(eq(schema.agentRuns.reason, 'handoff')),
+    ).toHaveLength(1);
+    expect(f.queue.jobs.filter((job) => job.priority === 1)).toHaveLength(1);
+  } finally {
+    await f.close();
+  }
+});
+
 it('R5: persiste brainSessionId na mesma transação do CAS running para done', async () => {
   const f = await createEngineFixture(() => ({
     kind: 'claude_code',
@@ -473,6 +793,56 @@ it('R3: mostra nomes de pessoas e handles de agentes no contexto', async () => {
   }
 });
 
+it('A6: prompt do turno inclui elenco e papel sem alterar o system prompt', async () => {
+  const turns: Array<{ prompt: string; systemPrompt: string }> = [];
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run(turn) {
+      turns.push({ prompt: turn.prompt, systemPrompt: turn.systemPrompt });
+      yield { type: 'done', text: 'ok', sessionId: null };
+    },
+  }));
+  try {
+    const reviewerId = newId();
+    await f.db.insert(schema.agents).values({
+      id: reviewerId,
+      orgId: f.orgId,
+      name: 'Revisor',
+      handle: 'revisor',
+      description: 'Revisões de código',
+      instructions: 'Revise.',
+      brain: 'claude_code',
+    });
+    await f.db.insert(schema.channelMembers).values({
+      id: newId(),
+      orgId: f.orgId,
+      channelId: f.channelId,
+      agentId: reviewerId,
+    });
+    const chiefRun = await insertRun(f, 'Pode ajudar?', new Date());
+    await f.db
+      .update(schema.agentRuns)
+      .set({ reason: 'chief' })
+      .where(eq(schema.agentRuns.id, chiefRun));
+    await f.engine.executeRun(chiefRun);
+    const mentionRun = await insertRun(f, '@yardie outra pergunta', new Date());
+    await f.engine.executeRun(mentionRun);
+
+    expect(turns).toHaveLength(2);
+    expect(turns[0]?.prompt).toContain(
+      'Agentes neste canal:\n@revisor — Revisor: Revisões de código',
+    );
+    expect(turns[0]?.prompt).not.toContain('@yardie —');
+    expect(turns[0]?.prompt).toContain(
+      'Você foi chamado como chefe porque ninguém foi mencionado.',
+    );
+    expect(turns[0]?.systemPrompt).not.toContain('Agentes neste canal:');
+    expect(turns[1]?.systemPrompt).toBe(turns[0]?.systemPrompt);
+  } finally {
+    await f.close();
+  }
+});
+
 it('R3: trunca cada mensagem a 2000 caracteres e grava dados do passo context', async () => {
   const turns: Array<{ prompt: string; systemPromptLength: number }> = [];
   const f = await createEngineFixture(() => ({
@@ -652,6 +1022,96 @@ it('A11: done vazio falha como empty_reply sem inserir mensagem', async () => {
         (message) => message.authorKind === 'agent',
       ),
     ).toHaveLength(0);
+  } finally {
+    await f.close();
+  }
+});
+
+it('A5: stay_silent sem texto conclui sem mensagem nem empty_reply', async () => {
+  const f = await createEngineFixture();
+  try {
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish() {} },
+    });
+    const engine = createEngine({
+      db: f.db,
+      queue: f.queue,
+      brainFor: () => ({
+        kind: 'claude_code',
+        async *run(turn) {
+          await gateway.call(requireTurnCtx(turn), {
+            name: 'stay_silent',
+            input: {},
+          });
+          yield { type: 'done', text: '', sessionId: null };
+        },
+      }),
+      events: { publish() {} },
+      gateway: { closeRun: gateway.closeRun },
+    });
+    const runId = await insertRun(f, 'bom dia', new Date());
+
+    await engine.executeRun(runId);
+
+    expect(await engine.loadRun(runId)).toMatchObject({
+      status: 'done',
+      errorCode: null,
+    });
+    expect(
+      (await f.db.select().from(schema.messages)).filter(
+        (message) => message.authorKind === 'agent',
+      ),
+    ).toHaveLength(0);
+    expect(
+      (await f.db.select().from(schema.agentRunSteps)).map((step) => step.kind),
+    ).toContain('silent');
+  } finally {
+    await f.close();
+  }
+});
+
+it('A5: texto final prevalece sobre stay_silent e cria mensagem', async () => {
+  const f = await createEngineFixture();
+  try {
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish() {} },
+    });
+    const engine = createEngine({
+      db: f.db,
+      queue: f.queue,
+      brainFor: () => ({
+        kind: 'claude_code',
+        async *run(turn) {
+          await gateway.call(requireTurnCtx(turn), {
+            name: 'stay_silent',
+            input: {},
+          });
+          yield { type: 'done', text: 'Olá!', sessionId: null };
+        },
+      }),
+      events: { publish() {} },
+      gateway: { closeRun: gateway.closeRun },
+    });
+    const runId = await insertRun(f, 'Oi', new Date());
+
+    await engine.executeRun(runId);
+
+    expect(await engine.loadRun(runId)).toMatchObject({
+      status: 'done',
+      errorCode: null,
+    });
+    expect(
+      (await f.db.select().from(schema.messages)).find(
+        (message) => message.authorKind === 'agent',
+      ),
+    ).toMatchObject({ body: 'Olá!', rootMessageId: expect.any(String) });
+    expect(
+      (await f.db.select().from(schema.agentRunSteps)).map((step) => step.kind),
+    ).not.toContain('error');
   } finally {
     await f.close();
   }
@@ -1157,7 +1617,7 @@ it('R5: uso faz rollback junto com CAS quando a mensagem final falha', async () 
   }
 });
 
-it('A15: resposta do agente que menciona outro não cria execução', async () => {
+it('A15: resposta do agente menciona agente do canal e cria handoff', async () => {
   const f = await createEngineFixture(() => ({
     kind: 'claude_code',
     async *run() {
@@ -1194,15 +1654,26 @@ it('A15: resposta do agente que menciona outro não cria execução', async () =
       transcript: { version: 1, turns: [] },
     });
     await f.engine.executeRun(runId);
-    expect(await f.db.select().from(schema.agentRuns)).toHaveLength(1);
+    expect(await f.db.select().from(schema.agentRuns)).toHaveLength(2);
     const reply = await f.db
       .select()
       .from(schema.messages)
       .then((rows) => rows.find((row) => row.authorKind === 'agent'));
     if (!reply) throw new Error('Agent reply was not created');
     expect(reply.body).toContain('@agente_de_fora');
+    expect(reply.rootMessageId).toBe(trigger.id);
     expect(await f.engine.loadMessage(reply.id)).toMatchObject({
       author: { kind: 'agent', handle: 'yardie' },
+    });
+    const [handoff] = await f.db
+      .select()
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.triggerMessageId, reply.id));
+    if (!handoff) throw new Error('Handoff run was not created');
+    expect(await f.engine.loadRun(handoff.id)).toMatchObject({
+      agentId: f.outsiderAgentId,
+      triggerMessageId: reply.id,
+      reason: 'handoff',
     });
   } finally {
     await f.close();
