@@ -177,8 +177,12 @@ func TestA13InvalidHandleReturnsProtocolWithoutCreatingEscapedPath(t *testing.T)
 		t.Fatal(err)
 	}
 	wantWorkdir := filepath.Join(home, "agents", "helper-agent-12")
-	if strings.TrimSpace(string(workdirData)) != wantWorkdir {
-		t.Fatalf("A13: CLI cwd %q, expected %q", workdirData, wantWorkdir)
+	resolvedWant, err := filepath.EvalSymlinks(wantWorkdir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(string(workdirData)) != resolvedWant {
+		t.Fatalf("A13: CLI cwd %q, expected %q", workdirData, resolvedWant)
 	}
 	info, err := os.Stat(wantWorkdir)
 	if err != nil {

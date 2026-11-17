@@ -371,7 +371,41 @@ func agentWorkDir(agent brainAgentWire) (string, error) {
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return "", fmt.Errorf("agent directory escapes agents root")
 	}
-	return targetAbs, nil
+	if err := os.MkdirAll(agentsAbs, 0700); err != nil {
+		return "", err
+	}
+	rootInfo, err := os.Lstat(agentsAbs)
+	if err != nil {
+		return "", err
+	}
+	if rootInfo.Mode()&os.ModeSymlink != 0 || !rootInfo.IsDir() {
+		return "", fmt.Errorf("agents root must be a real directory")
+	}
+	rootReal, err := filepath.EvalSymlinks(agentsAbs)
+	if err != nil {
+		return "", err
+	}
+	targetInfo, err := os.Lstat(targetAbs)
+	if err == nil {
+		if targetInfo.Mode()&os.ModeSymlink != 0 || !targetInfo.IsDir() {
+			return "", fmt.Errorf("agent work directory must be a real directory")
+		}
+	} else if errors.Is(err, os.ErrNotExist) {
+		if err := os.Mkdir(targetAbs, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+			return "", err
+		}
+	} else {
+		return "", err
+	}
+	targetReal, err := filepath.EvalSymlinks(targetAbs)
+	if err != nil {
+		return "", err
+	}
+	realRel, err := filepath.Rel(rootReal, targetReal)
+	if err != nil || realRel == "." || realRel == ".." || strings.HasPrefix(realRel, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("resolved agent directory escapes agents root")
+	}
+	return targetReal, nil
 }
 
 func userHome() string {
