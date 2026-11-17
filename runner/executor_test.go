@@ -91,6 +91,32 @@ func TestA7AuthenticationPlanLimitAndLostSessionFixtures(t *testing.T) {
 	}
 }
 
+func TestA8NonzeroExitWithoutResultIsRetryableCrash(t *testing.T) {
+	fake := filepath.Join(t.TempDir(), "claude")
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\ncat >/dev/null\necho 'process failed' >&2\nexit 1\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CLAUDE_BIN", fake)
+	t.Setenv("RUNNER_HOME", t.TempDir())
+	result := runTurn(context.Background(), brainTurnWire{Agent: brainAgentWire{ID: "agent-12345678", Handle: "helper"}, Prompt: "x"}, func(brainEvent) error { return nil })
+	if result.Error == nil || result.Error.Code != "crashed" || !result.Error.Retryable {
+		t.Fatalf("A8: expected retryable crash, got %+v", result)
+	}
+}
+
+func TestA9SilentClaudeProcessTimesOut(t *testing.T) {
+	fake := filepath.Join(t.TempDir(), "claude")
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\ncat >/dev/null\nsleep 10\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CLAUDE_BIN", fake)
+	t.Setenv("RUNNER_HOME", t.TempDir())
+	result := runTurnWithTimeout(context.Background(), brainTurnWire{Agent: brainAgentWire{ID: "agent-12345678", Handle: "helper"}, Prompt: "x"}, func(brainEvent) error { return nil }, 100*time.Millisecond)
+	if result.Error == nil || result.Error.Code != "timeout" || !result.Error.Retryable {
+		t.Fatalf("A9: expected retryable timeout, got %+v", result)
+	}
+}
+
 func TestA5SystemPromptFileIsPrivateDuringTurnAndRemovedAfterward(t *testing.T) {
 	fixture, err := os.ReadFile(filepath.Join("testdata", "claude-2.1.323-success.jsonl"))
 	if err != nil {
