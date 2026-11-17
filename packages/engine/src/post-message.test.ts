@@ -185,7 +185,9 @@ it('A1/A2: usa chefe membro, recua ao bot e ignora agente excluído', async () =
       author: { kind: 'member', memberId: f.memberId },
       body: '@agente_de_fora, pode revisar?',
     });
-    expect(deletedMention.runs).toHaveLength(0);
+    expect(deletedMention.runs).toMatchObject([
+      { agentId: botId, reason: 'chief' },
+    ]);
   } finally {
     await f.close();
   }

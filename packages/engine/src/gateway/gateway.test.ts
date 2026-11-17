@@ -67,8 +67,19 @@ it('A5: stay_silent aparece no gateway e grava um passo por turno', async () => 
         isError: false,
       },
     );
-    const [step] = await f.db.select().from(schema.agentRunSteps);
-    expect(step).toMatchObject({ kind: 'silent', data: { turnSeq: 1 } });
+    expect(
+      await gateway.call(ctx, { name: 'stay_silent', input: null }),
+    ).toEqual({ content: 'Ok, sem resposta.', isError: false });
+    expect(
+      await gateway.call(ctx, { name: 'stay_silent', input: undefined }),
+    ).toEqual({ content: 'Ok, sem resposta.', isError: false });
+    const steps = await f.db.select().from(schema.agentRunSteps);
+    expect(steps).toHaveLength(3);
+    expect(steps).toMatchObject([
+      { kind: 'silent', data: { turnSeq: 1 } },
+      { kind: 'silent', data: { turnSeq: 1 } },
+      { kind: 'silent', data: { turnSeq: 1 } },
+    ]);
   } finally {
     await f.close();
   }

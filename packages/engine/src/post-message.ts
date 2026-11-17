@@ -119,8 +119,10 @@ export function createPostMessage({
               and(
                 eq(schema.agents.orgId, input.orgId),
                 inArray(schema.agents.handle, mentionHandles),
+                isNull(schema.agents.deletedAt),
               ),
             )
+            .for('share')
         : [];
       const activeMentionedAgents = mentionedAgents.length
         ? await tx
@@ -138,6 +140,7 @@ export function createPostMessage({
                 inArray(schema.agents.handle, mentionHandles),
               ),
             )
+            .for('share', { of: schema.agents })
         : [];
       const targets: Array<{
         agentId: string;
@@ -163,7 +166,8 @@ export function createPostMessage({
                 eq(schema.channelMembers.channelId, input.channelId),
                 isNull(schema.agents.deletedAt),
               ),
-            );
+            )
+            .for('share', { of: schema.agents });
           chief = memberChief;
         }
         if (!chief) {
@@ -176,7 +180,8 @@ export function createPostMessage({
                 eq(schema.agents.role, 'workspace_bot'),
                 isNull(schema.agents.deletedAt),
               ),
-            );
+            )
+            .for('share');
           chief = workspaceBot;
         }
         if (chief) targets.push({ agentId: chief.id, reason: 'chief' });

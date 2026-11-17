@@ -206,7 +206,8 @@ export async function deleteAgent(
           eq(schema.agents.id, agentId),
           isNull(schema.agents.deletedAt),
         ),
-      );
+      )
+      .for('update');
     if (!agent) throw new TeamError(404, 'not_found', 'Agent not found');
     if (agent.role === 'workspace_bot')
       throw new TeamError(

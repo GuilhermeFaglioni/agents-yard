@@ -8,9 +8,19 @@ import type {
   MessageDTO,
   RunDTO,
 } from '@agents-yard/engine';
+import { TeamError } from '@agents-yard/engine';
 import { and, eq } from 'drizzle-orm';
 import type { createAuth } from '../auth';
 import { createMemoryEventBus, type EventBus } from './events';
+
+async function ignoreMissing<T>(load: () => Promise<T | undefined>) {
+  try {
+    return await load();
+  } catch (error) {
+    if (error instanceof TeamError && error.status === 404) return undefined;
+    throw error;
+  }
+}
 
 type Auth = ReturnType<typeof createAuth>;
 type BrowserEngine = {
@@ -163,9 +173,8 @@ export function createBrowserRealtime({
                 type: reference.type,
                 agentId: reference.agentId,
               });
-            const agent = await engine.loadAgent?.(
-              reference.orgId,
-              reference.agentId,
+            const agent = await ignoreMissing(async () =>
+              engine.loadAgent?.(reference.orgId, reference.agentId),
             );
             return agent ? JSON.stringify({ type: reference.type, agent }) : '';
           });
@@ -190,15 +199,14 @@ export function createBrowserRealtime({
             reference.type === 'channel.created' ||
             reference.type === 'channel.updated'
           ) {
-            const channel = await engine.loadChannel?.(
-              reference.orgId,
-              reference.channelId,
+            const channel = await ignoreMissing(async () =>
+              engine.loadChannel?.(reference.orgId, reference.channelId),
             );
             if (!channel) return '';
             event = { type: reference.type, channel };
           } else if (reference.type === 'channel.members') {
-            const members = await engine.listChannelMembers?.(
-              reference.channelId,
+            const members = await ignoreMissing(async () =>
+              engine.listChannelMembers?.(reference.channelId),
             );
             if (!members) return '';
             event = {

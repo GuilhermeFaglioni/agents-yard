@@ -344,6 +344,16 @@ export function createApp({
       orgs,
     });
   });
+  app.get('/api/orgs/:orgId/members', async (c) => {
+    const orgId = c.req.param('orgId');
+    await requireOrg(orgId, c.get('session').user.id);
+    const members = await db
+      .select({ id: schema.members.id, name: schema.user.name })
+      .from(schema.members)
+      .innerJoin(schema.user, eq(schema.members.userId, schema.user.id))
+      .where(eq(schema.members.orgId, orgId));
+    return c.json({ members });
+  });
   app.get('/api/orgs/:orgId/channels', async (c) => {
     const orgId = c.req.param('orgId');
     const session = c.get('session');
@@ -462,6 +472,8 @@ export function createApp({
       throw new HttpError(400, 'invalid_body', 'Invalid channel member');
     await engine.addChannelMember(orgId, channelId, input.data);
     await publishTeamEvent({ type: 'channel.members', orgId, channelId });
+    if (input.data.kind === 'member')
+      await publishTeamEvent({ type: 'channel.created', orgId, channelId });
     return c.json({ members: await engine.listChannelMembers(channelId) });
   });
   app.delete(

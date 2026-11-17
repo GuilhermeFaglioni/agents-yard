@@ -258,7 +258,8 @@ async function routeAgentReply(
         isNull(schema.agents.deletedAt),
         inArray(schema.agents.handle, handles),
       ),
-    );
+    )
+    .for('share', { of: schema.agents });
   const recipients = targets
     .map(({ agent: target }) => target)
     .filter((target) => target.id !== agent.id);
