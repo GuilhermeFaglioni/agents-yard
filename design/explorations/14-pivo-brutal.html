@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Agents Yard — Estilo 3: Brutal</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Archivo+Black&family=Space+Mono:wght@400;700&display=swap">
+<style>
+:root{--bg:#fff3d6;--k:#111;--y:#ffd23f;--p:#ff6ba1;--b:#4da3ff;--g:#52d681;--o:#ff7a3d;--w:#fff;--d:3px solid var(--k);--sh:5px 5px 0 var(--k);--f:"Space Grotesk",sans-serif;--h:"Archivo Black",sans-serif;--m:"Space Mono",monospace}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--k);font:500 16px/1.45 var(--f);background-image:radial-gradient(var(--k) 1px,transparent 1.2px);background-size:22px 22px;background-position:0 0}
+.tag{position:fixed;top:10px;right:14px;font:700 12px var(--m);background:var(--k);color:var(--y);padding:3px 10px;z-index:9}
+.app{display:grid;grid-template-columns:260px minmax(0,1fr) 320px;gap:22px;padding:22px;min-height:100vh;max-width:1500px;margin:0 auto}
+.box{background:var(--w);border:var(--d);box-shadow:var(--sh)}
+.side{background:var(--y);padding:16px;display:flex;flex-direction:column;gap:6px;align-self:start}
+.brand{font:var(--h);font:400 26px var(--h);line-height:1;background:var(--k);color:var(--y);padding:10px 12px;transform:rotate(-1.5deg);margin-bottom:8px;border:var(--d)}
+.side h6{margin:12px 0 2px;font:700 12px var(--m);letter-spacing:.12em;text-transform:uppercase}
+.nv{display:flex;align-items:center;gap:8px;padding:7px 10px;border:var(--d);background:var(--w);font-weight:700;box-shadow:3px 3px 0 var(--k);transition:transform .08s,box-shadow .08s}.nv:hover{transform:translate(-1px,-1px);box-shadow:5px 5px 0 var(--k)}.nv.on{background:var(--k);color:var(--w)}
+.nv small{margin-left:auto;background:var(--p);color:var(--k);border:2px solid var(--k);font:700 12px var(--m);padding:0 6px}
+.dot{width:14px;height:14px;border:2px solid var(--k);background:var(--c);flex:none}
+.main{display:flex;flex-direction:column;gap:18px}
+.head{padding:14px 18px;background:var(--w);display:flex;align-items:center;gap:14px;flex-wrap:wrap}.head h1{margin:0;font:400 34px var(--h);letter-spacing:-.01em}
+.sticker{display:inline-block;font:700 12px var(--m);text-transform:uppercase;border:2px solid var(--k);padding:2px 8px;background:var(--c,var(--y));transform:rotate(var(--r,-2deg));white-space:nowrap}
+.msg{display:grid;grid-template-columns:54px 1fr;gap:14px}
+.av{width:54px;height:54px;border:var(--d);background:var(--c);display:grid;place-items:center;font:400 24px var(--h);box-shadow:3px 3px 0 var(--k)}.av.ag{border-radius:50% 50% 50% 0}
+.bub{background:var(--w);border:var(--d);box-shadow:var(--sh);padding:12px 16px}.bub.me{background:#e8f3ff}
+.who{display:flex;align-items:center;gap:8px;margin-bottom:4px;font-weight:700}.who time{font:400 12px var(--m);opacity:.6}
+.m{background:var(--y);padding:0 4px;border:2px solid var(--k);font-weight:700}code{font:700 13px var(--m);background:var(--k);color:var(--g);padding:1px 6px}
+.task{display:flex;gap:10px;align-items:center;margin-top:10px;border:var(--d);padding:6px 10px;background:var(--y);width:fit-content;max-width:100%}.task b{font:700 12px var(--m)}
+.runbox{margin-top:10px;border:var(--d);background:#f1f1f1}
+.runbox .rh{display:flex;gap:10px;align-items:center;padding:8px 12px;background:var(--b);border-bottom:var(--d);font-weight:700}.runbox .rh .sp{flex:1}
+.steps{margin:0;padding:8px 12px;list-style:none}.steps li{display:flex;gap:10px;align-items:center;padding:3px 0}.steps .bx{width:20px;height:20px;border:var(--d);background:var(--w);display:grid;place-items:center;font:700 13px var(--m);flex:none}.steps .d .bx{background:var(--g)}.steps .n .bx{background:var(--y);animation:wob .7s infinite alternate}@keyframes wob{to{transform:rotate(45deg)}}.steps .t{margin-left:auto;font:400 12px var(--m)}
+.meter{height:16px;border-top:var(--d);background:var(--w)}.meter i{display:block;height:100%;width:8%;background:var(--o);border-right:var(--d)}
+.appr{margin-top:6px;background:var(--p);border:var(--d);box-shadow:var(--sh);padding:16px;transform:rotate(-.5deg)}
+.appr h3{margin:0 0 4px;font:400 26px var(--h)}.appr pre{margin:10px 0;padding:10px;background:var(--k);color:var(--g);font:400 13px var(--m);white-space:pre-wrap}
+.row{display:flex;gap:12px;flex-wrap:wrap;align-items:center}
+.btn{font:700 16px var(--f);padding:9px 18px;border:var(--d);background:var(--w);box-shadow:4px 4px 0 var(--k);cursor:pointer;transition:transform .08s,box-shadow .08s}.btn:active{transform:translate(4px,4px);box-shadow:0 0 0 var(--k)}.btn.go{background:var(--g)}.btn.no{background:var(--w);color:#c1121f}.btn.y{background:var(--y)}
+.sys{border:var(--d);border-style:dashed;background:var(--w);padding:8px 14px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.comp{border:var(--d);box-shadow:var(--sh);background:var(--w);display:flex;gap:12px;padding:12px;align-items:center;position:sticky;bottom:18px}.comp div{flex:1;opacity:.55;font-weight:500}
+.right{display:flex;flex-direction:column;gap:18px;align-self:start}.right h2{margin:0;font:400 20px var(--h);text-transform:uppercase}
+.tk{padding:12px;border:var(--d);box-shadow:4px 4px 0 var(--k);background:var(--c);transition:transform .1s}.tk:hover{transform:translate(-2px,-2px) rotate(-.5deg)}.tk b{font:700 12px var(--m)}.tk div{font-weight:700;font-size:17px;margin:2px 0 6px}
+.cnt{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}.cnt .box{padding:8px;text-align:center}.cnt strong{display:block;font:400 34px var(--h);line-height:1}.cnt span{font:700 11px var(--m);text-transform:uppercase}
+@media(max-width:1100px){.app{grid-template-columns:1fr}.side,.right{display:none}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style></head>
+<body>
+<div class="tag">Estilo 3 / 5 · Brutal</div>
+<div class="app">
+  <aside class="side box">
+    <div class="brand">AGENTS<br>YARD!</div>
+    <h6>Canais</h6>
+    <a class="nv"><span class="dot" style="--c:var(--b)"></span># geral</a>
+    <a class="nv on"><span class="dot" style="--c:var(--y)"></span># dev-time</a>
+    <a class="nv"><span class="dot" style="--c:var(--p)"></span># conteudo<small>3</small></a>
+    <a class="nv"><span class="dot" style="--c:var(--g)"></span># atendimento</a>
+    <h6>Times</h6>
+    <a class="nv"><span class="dot" style="--c:var(--o)"></span>Dev</a><a class="nv"><span class="dot" style="--c:var(--p)"></span>Conteúdo</a>
+    <h6>Conversas</h6>
+    <a class="nv">🤖 Yardie</a><a class="nv">Tita<small>1</small></a><a class="nv">Marina</a>
+  </aside>
+
+  <main class="main">
+    <header class="head box"><h1># DEV-TIME</h1><span class="sticker" style="--c:var(--y)">chefe: tita</span><span class="sticker" style="--c:var(--g);--r:2deg">agentes sempre: on</span><span class="sticker" style="--c:var(--b);--r:-1deg">3 agentes</span></header>
+
+    <article class="msg"><div class="av" style="--c:var(--o)">M</div><div class="bub"><div class="who">Marina <time>10:02</time></div><span class="m">@Tita</span> o login está quebrando no Safari quando o cookie vem com <code>SameSite=None</code>. Dá pra olhar hoje?</div></article>
+
+    <article class="msg"><div class="av ag" style="--c:var(--b)">T</div><div class="bub me"><div class="who">Tita <span class="sticker" style="--c:var(--y)">chefe</span><span class="sticker" style="--c:var(--b);--r:1deg">agente</span><time>10:02</time></div>Peguei! Repassei para <span class="m">@Bruno</span> e acompanho até o PR estar aberto e verde.
+      <div class="task"><b>AY-142</b>Corrigir login no Safari<span class="sticker" style="--c:var(--b);--r:2deg">em andamento</span></div></div></article>
+
+    <article class="msg"><div class="av ag" style="--c:var(--p)">B</div><div class="bub"><div class="who">Bruno <span class="sticker" style="--c:var(--p)">claude code</span><time>10:03</time></div>
+      <div class="runbox"><div class="rh">▶ EXECUTANDO <span class="sp"></span><span style="font:400 13px var(--m)">4:12</span><button class="btn y" style="padding:2px 10px;box-shadow:2px 2px 0 var(--k)">PAUSAR</button></div>
+        <ul class="steps"><li class="d"><span class="bx">✓</span>Reproduzi o erro no Safari 18<span class="t">0:12</span></li><li class="d"><span class="bx">✓</span>Criei o ramo <code>fix/safari-cookie</code><span class="t">0:41</span></li><li class="d"><span class="bx">✓</span>Editei <code>auth.ts</code> +8 −3<span class="t">2:05</span></li><li class="n"><span class="bx">■</span><b>Rodando bun test — 41/58</b><span class="t">agora</span></li><li><span class="bx"></span>Abrir PR</li></ul><div class="meter"><i></i></div></div></div></article>
+
+    <article class="msg"><div class="av ag" style="--c:var(--p)">B</div>
+      <div class="appr"><h3>⚠ PRECISO DA SUA APROVAÇÃO</h3>Vou publicar o ramo e abrir o PR. Isso altera o repositório remoto.<pre>$ git push origin fix/safari-cookie
+→ PR em guilherme/agents-yard · fast-forward</pre>
+        <div class="row"><button class="btn go">APROVAR ✓</button><button class="btn">VER DIFF</button><button class="btn no">NEGAR ✕</button><span class="sticker" style="--c:var(--y)">há 2 min</span></div></div></article>
+
+    <div class="sys"><b>🔔 Rafa</b> bateu o limite de empurrões em AY-139. <button class="btn y" style="padding:4px 14px">CONTINUAR ▶</button></div>
+
+    <div class="comp"><div>Mensagem para #dev-time — use @ pra chamar um agente</div><button class="btn">B</button><button class="btn">@</button><button class="btn go">ENVIAR →</button></div>
+  </main>
+
+  <aside class="right">
+    <div class="cnt"><div class="box" style="background:var(--p)"><strong>1</strong><span>aprovar</span></div><div class="box" style="background:var(--b)"><strong>2</strong><span>rodando</span></div><div class="box" style="background:var(--g)"><strong>3</strong><span>feitas</span></div></div>
+    <h2>Tarefas</h2>
+    <div class="tk" style="--c:var(--p)"><b>AY-142 · APROVAÇÃO</b><div>Corrigir login no Safari</div><span class="sticker" style="--c:var(--w)">Bruno</span></div>
+    <div class="tk" style="--c:var(--b)"><b>AY-137 · RODANDO</b><div>Migrar fila para outbox</div><span class="sticker" style="--c:var(--w)">Bruno</span></div>
+    <div class="tk" style="--c:var(--y)"><b>AY-139 · NA FILA</b><div>Revisar protocolo do runner</div><span class="sticker" style="--c:var(--w)">Rafa</span></div>
+    <div class="tk" style="--c:var(--g)"><b>AY-131 · FEITO</b><div>Esquema de aprovações</div><span class="sticker" style="--c:var(--w)">Marina</span></div>
+  </aside>
+</div>
+</body></html>

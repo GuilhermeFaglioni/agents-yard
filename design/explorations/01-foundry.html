@@ -1,0 +1,423 @@
+<!doctype html>
+<html lang="pt-BR" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Agents Yard — Foundry</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap">
+<style>
+/* ============ TOKENS ============ */
+:root, :root[data-theme="dark"] {
+  --bg: #0b0c0f;
+  --bg-side: #0e1013;
+  --surface: #14161b;
+  --surface-2: #1a1d23;
+  --surface-3: #21242c;
+  --line: rgba(255,255,255,.07);
+  --line-strong: rgba(255,255,255,.13);
+  --fg: #eceef2;
+  --fg-muted: #9aa1ae;
+  --fg-subtle: #6b7280;
+  --accent: #d4f34a;
+  --accent-fg: #0b0c0f;
+  --accent-soft: rgba(212,243,74,.10);
+  --accent-text: #d4f34a;
+  --ok: #3dd68c;
+  --warn: #f5b544;
+  --danger: #ff6b6b;
+  --info: #6ea8fe;
+  --font-display: "Geist","Inter",system-ui,sans-serif;
+  --font-body: "Geist","Inter",system-ui,sans-serif;
+  --font-mono: "Geist Mono",ui-monospace,Menlo,monospace;
+  --r-sm: 5px; --r-md: 7px; --r-lg: 10px;
+  --r-person: 999px; --r-agent: 7px;
+  color-scheme: dark;
+}
+:root[data-theme="light"] {
+  --bg: #f8f8f5;
+  --bg-side: #f1f1ec;
+  --surface: #ffffff;
+  --surface-2: #f1f1ec;
+  --surface-3: #e8e8e1;
+  --line: rgba(0,0,0,.08);
+  --line-strong: rgba(0,0,0,.16);
+  --fg: #14151a;
+  --fg-muted: #555a66;
+  --fg-subtle: #868b96;
+  --accent: #bde02a;
+  --accent-fg: #14151a;
+  --accent-soft: rgba(150,185,0,.14);
+  --accent-text: #4b6a00;
+  --ok: #12834f;
+  --warn: #a8650a;
+  --danger: #d1363a;
+  --info: #2c62c9;
+  color-scheme: light;
+}
+/* ============ BASE ============ */
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--bg); color: var(--fg); font: 14.5px/1.5 var(--font-body); -webkit-font-smoothing: antialiased; }
+button { font: inherit; color: inherit; cursor: pointer; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.mono { font-family: var(--font-mono); }
+svg.i { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.topbar { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--bg); position: sticky; top: 0; z-index: 5; }
+.topbar b { font-family: var(--font-display); font-weight: 600; }
+.topbar .sp { flex: 1; }
+.topbar .tag { color: var(--fg-muted); font-size: 12.5px; }
+.tbtn { border: 1px solid var(--line-strong); background: var(--surface); border-radius: var(--r-sm); padding: 5px 10px; font-size: 13px; }
+
+/* ============ APP FRAME ============ */
+.app { display: grid; grid-template-columns: 264px minmax(0,1fr) 320px; height: 1080px; border-bottom: 1px solid var(--line); }
+@media (max-width: 1100px) { .app { grid-template-columns: 240px minmax(0,1fr); } .aside { display: none; } }
+@media (max-width: 760px) { .app { grid-template-columns: minmax(0,1fr); height: auto; } .side { display: none; } }
+
+/* Sidebar */
+.side { background: var(--bg-side); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; overflow: auto; }
+.ws { display: flex; align-items: center; gap: 10px; padding: 14px 14px 10px; }
+.ws .logo { width: 28px; height: 28px; background: var(--accent); color: var(--accent-fg); display: grid; place-items: center; border-radius: var(--r-agent); font-family: var(--font-display); font-weight: 700; }
+.ws b { font-family: var(--font-display); font-size: 15px; }
+.ws small { display: block; color: var(--fg-subtle); font-size: 12px; }
+.search { margin: 4px 12px 8px; display: flex; gap: 8px; align-items: center; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); padding: 7px 10px; color: var(--fg-subtle); font-size: 13px; }
+.search kbd { margin-left: auto; font: 11px var(--font-mono); border: 1px solid var(--line-strong); border-radius: 4px; padding: 0 5px; }
+.sec { padding: 12px 14px 4px; font-size: 11.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--fg-subtle); display: flex; justify-content: space-between; }
+.nav { list-style: none; margin: 0; padding: 0 8px; }
+.nav li { display: flex; align-items: center; gap: 9px; padding: 6px 8px; border-radius: var(--r-sm); color: var(--fg-muted); }
+.nav li:hover { background: var(--surface); color: var(--fg); }
+.nav li.on { background: var(--accent-soft); color: var(--fg); font-weight: 600; }
+.nav li.unread { color: var(--fg); font-weight: 600; }
+.nav .n { margin-left: auto; background: var(--accent); color: var(--accent-fg); font-size: 11px; font-weight: 700; padding: 0 6px; border-radius: 999px; min-width: 18px; text-align: center; }
+.nav .hash { color: var(--fg-subtle); width: 16px; text-align: center; font-family: var(--font-mono); }
+.tdot { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+.nav .live { margin-left: auto; font-size: 11.5px; color: var(--ok); display: flex; align-items: center; gap: 5px; }
+.me { margin-top: auto; border-top: 1px solid var(--line); padding: 10px 12px; display: flex; gap: 10px; align-items: center; }
+.me small { display: block; color: var(--fg-subtle); font-size: 12px; }
+
+/* Avatars: pessoas = círculo, agentes = forma própria */
+.av { width: 32px; height: 32px; display: grid; place-items: center; font-weight: 700; font-size: 13px; flex: none; position: relative; color: #fff; background: hsl(var(--h) var(--av-s, 45%) var(--av-l, 42%)); border-radius: var(--r-person); }
+.av.agent { border-radius: var(--r-agent); }
+.av.sm { width: 22px; height: 22px; font-size: 10px; }
+.av.lg { width: 38px; height: 38px; font-size: 15px; }
+.av .st { position: absolute; right: -3px; bottom: -3px; width: 11px; height: 11px; border-radius: 50%; background: var(--ok); border: 2px solid var(--bg-side); }
+.av .st.idle { background: var(--fg-subtle); } .av .st.wait { background: var(--warn); }
+
+/* Main */
+.main { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg); }
+.chead { padding: 12px 20px 0; border-bottom: 1px solid var(--line); }
+.chead .row { display: flex; align-items: center; gap: 10px; }
+.chead h2 { margin: 0; font-family: var(--font-display); font-size: 17px; font-weight: 600; }
+.chead .meta { color: var(--fg-muted); font-size: 12.5px; display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 2px 0 8px; }
+.tabs { display: flex; gap: 18px; }
+.tabs span { padding: 6px 0 8px; color: var(--fg-muted); border-bottom: 2px solid transparent; }
+.tabs .on { color: var(--fg); border-color: var(--accent); font-weight: 600; }
+.msgs { flex: 1; overflow: auto; padding: 8px 0; min-height: 0; }
+.day { text-align: center; color: var(--fg-subtle); font-size: 12px; margin: 10px 0; display: flex; align-items: center; gap: 12px; padding: 0 20px; }
+.day::before, .day::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
+.msg { display: flex; gap: 12px; padding: 10px 20px; animation: up .4s both; }
+.msg:nth-child(3){animation-delay:.05s}.msg:nth-child(4){animation-delay:.1s}.msg:nth-child(5){animation-delay:.15s}.msg:nth-child(6){animation-delay:.2s}.msg:nth-child(7){animation-delay:.25s}
+@keyframes up { from { opacity: 0; transform: translateY(8px); } }
+.msg:hover { background: color-mix(in srgb, var(--surface) 55%, transparent); }
+.msg .body { min-width: 0; flex: 1; }
+.who { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.who b { font-weight: 650; }
+.who time { color: var(--fg-subtle); font-size: 12px; }
+.pill { font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--line-strong); color: var(--fg-muted); }
+.pill.agent { color: var(--accent-text); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
+.pill.chief { background: var(--accent-soft); color: var(--accent-text); border-color: transparent; font-weight: 600; }
+.txt { margin: 2px 0 0; color: var(--fg); }
+.mention { color: var(--accent-text); background: var(--accent-soft); padding: 0 4px; border-radius: 4px; font-weight: 600; }
+.thread { display: inline-flex; align-items: center; gap: 8px; margin-top: 6px; color: var(--accent-text); font-size: 12.5px; }
+code, .code { font-family: var(--font-mono); font-size: 12.5px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px; }
+
+/* Task chip */
+.taskchip { display: flex; align-items: center; gap: 10px; margin-top: 8px; padding: 8px 12px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); max-width: 520px; }
+.taskchip .id { font-family: var(--font-mono); color: var(--fg-subtle); font-size: 12px; }
+.taskchip .t { flex: 1; font-weight: 600; min-width: 0; }
+
+/* Badges de status */
+.badge { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 999px; background: color-mix(in srgb, var(--c) 15%, transparent); color: var(--c); white-space: nowrap; }
+.badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--c); }
+.badge.queued { --c: var(--fg-muted); } .badge.running { --c: var(--info); } .badge.wait { --c: var(--warn); } .badge.done { --c: var(--ok); } .badge.fail { --c: var(--danger); }
+.badge.running::before { animation: pulse 1.4s infinite; }
+@keyframes pulse { 50% { opacity: .25; transform: scale(.7); } }
+
+/* Execução do agente */
+.run { margin-top: 8px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); max-width: 560px; overflow: hidden; }
+.run .rh { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+.run .rh .sp { flex: 1; }
+.run .rh small { color: var(--fg-subtle); }
+.steps { list-style: none; margin: 0; padding: 8px 14px 10px; position: relative; }
+.steps li { display: flex; gap: 10px; align-items: flex-start; padding: 4px 0; color: var(--fg-muted); font-size: 13.5px; }
+.steps li .ic { width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; flex: none; margin-top: 1px; border: 1.5px solid var(--line-strong); }
+.steps li.ok .ic { background: var(--ok); border-color: var(--ok); color: var(--bg); }
+.steps li.now { color: var(--fg); } .steps li.now .ic { border-color: var(--info); border-top-color: transparent; animation: spin 1s linear infinite; }
+.steps li .d { margin-left: auto; font: 12px var(--font-mono); color: var(--fg-subtle); }
+.steps .diff { color: var(--ok); } .steps .diff i { color: var(--danger); font-style: normal; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.budget { height: 4px; background: var(--surface-2); }
+.budget > i { display: block; height: 100%; width: 8%; background: var(--accent); }
+.rf { display: flex; justify-content: space-between; padding: 8px 14px; font-size: 12px; color: var(--fg-subtle); border-top: 1px solid var(--line); }
+
+/* Cartão de ação */
+.card { margin-top: 8px; max-width: 560px; border: 1px solid var(--line-strong); border-radius: var(--r-lg); background: var(--surface); padding: 14px; position: relative; }
+.card.approval { border-color: color-mix(in srgb, var(--warn) 55%, var(--line)); }
+.card h4 { margin: 0 0 4px; font-family: var(--font-display); font-size: 14.5px; display: flex; align-items: center; gap: 8px; }
+.card p { margin: 0 0 10px; color: var(--fg-muted); }
+.cmd { font-family: var(--font-mono); font-size: 12.5px; background: var(--bg); border: 1px solid var(--line); border-radius: var(--r-md); padding: 9px 12px; margin-bottom: 12px; overflow: auto; }
+.cmd .c { color: var(--fg-subtle); }
+.actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.actions .hint { margin-left: auto; color: var(--fg-subtle); font-size: 12px; }
+.btn { border: 1px solid var(--line-strong); background: var(--surface-2); color: var(--fg); padding: 7px 14px; border-radius: var(--r-md); font-weight: 600; font-size: 13.5px; display: inline-flex; gap: 6px; align-items: center; transition: transform .1s, background .15s; }
+.btn:hover { background: var(--surface-3); } .btn:active { transform: translateY(1px); }
+.btn.primary { background: var(--accent); color: var(--accent-fg); border-color: transparent; }
+.btn.primary:hover { filter: brightness(1.08); background: var(--accent); }
+.btn.ghost { background: transparent; } .btn.danger { color: var(--danger); background: transparent; }
+.btn.sm { padding: 3px 10px; font-size: 12.5px; }
+.sys { margin: 4px 20px 4px 66px; padding: 8px 12px; border: 1px dashed var(--line-strong); border-radius: var(--r-md); color: var(--fg-muted); display: flex; align-items: center; gap: 10px; font-size: 13px; }
+.sys .sp { flex: 1; }
+
+/* Compositor */
+.comp { margin: 0 20px 16px; border: 1px solid var(--line-strong); border-radius: var(--r-lg); background: var(--surface); }
+.comp:focus-within { border-color: var(--accent); }
+.comp .in { padding: 12px 14px 4px; color: var(--fg-subtle); min-height: 44px; }
+.comp .tb { display: flex; align-items: center; gap: 4px; padding: 6px 8px 8px; color: var(--fg-muted); }
+.comp .tb .ib { width: 30px; height: 30px; display: grid; place-items: center; border-radius: var(--r-sm); border: 0; background: none; }
+.comp .tb .ib:hover { background: var(--surface-2); color: var(--fg); }
+.comp .tb .sp { flex: 1; }
+.comp .tb small { color: var(--fg-subtle); margin-right: 8px; }
+
+/* Painel direito */
+.aside { background: var(--bg-side); border-left: 1px solid var(--line); overflow: auto; padding: 14px; min-height: 0; }
+.aside h3 { margin: 0 0 8px; font-family: var(--font-display); font-size: 13px; display: flex; justify-content: space-between; align-items: center; }
+.aside h3 span { font: 12px var(--font-body); color: var(--fg-subtle); }
+.col { margin-bottom: 16px; }
+.col .lbl { font-size: 11.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--fg-subtle); margin: 0 0 6px; display: flex; gap: 6px; align-items: center; }
+.tk { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); padding: 10px 12px; margin-bottom: 8px; }
+.tk .t { font-weight: 600; margin-bottom: 6px; }
+.tk .f { display: flex; align-items: center; gap: 8px; color: var(--fg-muted); font-size: 12.5px; }
+.tk .f .sp { flex: 1; }
+.tk .id { font-family: var(--font-mono); color: var(--fg-subtle); }
+.ag { display: flex; align-items: center; gap: 10px; padding: 6px 0; }
+.ag small { display: block; color: var(--fg-subtle); font-size: 12px; }
+
+/* ============ VITRINE DE COMPONENTES ============ */
+.spec { padding: 28px 24px 60px; max-width: 1180px; margin: 0 auto; }
+.spec h2 { font-family: var(--font-display); margin: 0 0 4px; font-size: 20px; }
+.spec > p { color: var(--fg-muted); margin: 0 0 20px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px,1fr)); gap: 16px; }
+.cell { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 16px; }
+.cell h5 { margin: 0 0 12px; font-size: 11.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--fg-subtle); font-weight: 600; }
+.row2 { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.field { width: 100%; background: var(--bg); border: 1px solid var(--line-strong); border-radius: var(--r-md); padding: 8px 12px; color: var(--fg); font: inherit; }
+.field::placeholder { color: var(--fg-subtle); }
+.sw { display: flex; flex-wrap: wrap; gap: 6px; }
+.sw i { width: 44px; height: 44px; border-radius: var(--r-sm); border: 1px solid var(--line-strong); display: block; }
+.sw span { font: 10.5px var(--font-mono); color: var(--fg-subtle); display: block; text-align: center; margin-top: 3px; }
+.type div { margin-bottom: 6px; }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+/* ============ EXTRAS DO ESTILO ============ */
+
+.nav li { padding: 4px 8px; font-size: 13.5px; }
+.msg { padding: 8px 20px; } .av.lg { width: 34px; height: 34px; }
+.who time, .steps .d, .taskchip .id { font-family: var(--font-mono); font-size: 11.5px; }
+/* um único border-beam por tela, no cartão de aprovação */
+@property --a { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
+.beam { border-color: transparent; background: linear-gradient(var(--surface),var(--surface)) padding-box, conic-gradient(from var(--a), transparent 0 70%, var(--warn) 85%, transparent 100%) border-box; border: 1px solid transparent; animation: beam 7s linear infinite; }
+@keyframes beam { to { --a: 360deg; } }
+.card.approval { border-color: transparent; }
+.chead h2 { font-size: 15px; letter-spacing: -.01em; }
+.btn { letter-spacing: -.005em; }
+
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-at" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 006 0v-1a10 10 0 10-4 8"/></symbol>
+  <symbol id="i-clip" viewBox="0 0 24 24"><path d="M21 11l-8.5 8.5a5 5 0 01-7-7L14 4a3.5 3.5 0 015 5l-8.5 8.5a2 2 0 01-3-3L15 7"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4-4"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z"/></symbol>
+  <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 3L5 14h6l-1 7 8-11h-6z"/></symbol>
+  <symbol id="i-thread" viewBox="0 0 24 24"><path d="M5 5h14v10H9l-4 4z"/></symbol>
+  <symbol id="i-bold" viewBox="0 0 24 24"><path d="M7 5h6a3.5 3.5 0 010 7H7zM7 12h7a3.5 3.5 0 010 7H7z"/></symbol>
+  <symbol id="i-code" viewBox="0 0 24 24"><path d="M9 8l-5 4 5 4M15 8l5 4-5 4"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 5l12 7-12 7z"/></symbol>
+</svg>
+
+<div class="topbar">
+  <b>Agents Yard · Foundry</b><span class="tag">Precisão: denso, sóbrio, um único acento lima. Inspirado em dark-saas + minimal-mono.</span><span class="sp"></span>
+  <button class="tbtn" id="theme" type="button">☀ / ☾ tema</button>
+</div>
+
+<div class="app">
+  <!-- SIDEBAR -->
+  <nav class="side" aria-label="Navegação">
+    <div class="ws"><div class="logo">Y</div><div><b>Agents Yard</b><small>Espaço do Guilherme</small></div></div>
+    <div class="search"><svg class="i"><use href="#i-search"/></svg>Buscar<kbd>⌘K</kbd></div>
+
+    <div class="sec">Canais <span>+</span></div>
+    <ul class="nav">
+      <li><span class="hash">#</span>geral</li>
+      <li class="on"><span class="hash">#</span>dev-time</li>
+      <li class="unread"><span class="hash">#</span>conteudo<span class="n">3</span></li>
+      <li><span class="hash">#</span>atendimento</li>
+      <li><span class="hash">#</span>rotinas</li>
+    </ul>
+
+    <div class="sec">Times <span>+</span></div>
+    <ul class="nav">
+      <li><span class="tdot" style="background:hsl(215 70% 60%)"></span>Dev<span class="live"><svg class="i" style="width:12px;height:12px"><use href="#i-bolt"/></svg>3</span></li>
+      <li><span class="tdot" style="background:hsl(330 65% 62%)"></span>Conteúdo e redes<span class="live">1</span></li>
+      <li><span class="tdot" style="background:hsl(150 55% 50%)"></span>Atendimento<span class="live">2</span></li>
+      <li><span class="tdot" style="background:hsl(40 85% 58%)"></span>Pessoal</li>
+    </ul>
+
+    <div class="sec">Mensagens diretas</div>
+    <ul class="nav">
+      <li><span class="av sm agent" style="--h:265">Y</span>Yardie <span class="pill agent" style="margin-left:6px">bot</span></li>
+      <li><span class="av sm" style="--h:20">M</span>Marina</li>
+      <li class="unread"><span class="av sm agent" style="--h:190">T</span>Tita<span class="n">1</span></li>
+      <li><span class="av sm agent" style="--h:330">R</span>Rafa</li>
+    </ul>
+
+    <div class="me"><div class="av" style="--h:35">G<span class="st"></span></div><div><b>Guilherme</b><small>Dono · online</small></div></div>
+  </nav>
+
+  <!-- CHAT -->
+  <main class="main">
+    <header class="chead">
+      <div class="row"><h2># dev-time</h2><span class="pill chief">Time Dev</span></div>
+      <div class="meta"><span>Chefe: <b>@Tita</b></span><span>Agentes respondem sempre: <b>ligado</b></span><span>5 membros · 3 agentes</span></div>
+      <div class="tabs"><span class="on">Mensagens</span><span>Tarefas · 6</span><span>Execuções</span><span>Fixados</span></div>
+    </header>
+
+    <div class="msgs">
+      <div class="day">Hoje</div>
+
+      <article class="msg">
+        <div class="av lg" style="--h:20">M</div>
+        <div class="body">
+          <div class="who"><b>Marina</b><time>10:02</time></div>
+          <p class="txt"><span class="mention">@Tita</span> o login está quebrando no Safari quando o cookie vem com <code>SameSite=None</code>. Dá pra olhar hoje?</p>
+        </div>
+      </article>
+
+      <article class="msg">
+        <div class="av lg agent" style="--h:190">T<span class="st"></span></div>
+        <div class="body">
+          <div class="who"><b>Tita</b><span class="pill chief">Chefe</span><span class="pill agent">Dev</span><time>10:02</time></div>
+          <p class="txt">Peguei. Repassei a investigação para <span class="mention">@Bruno</span> e acompanho até o PR estar aberto e verde.</p>
+          <div class="taskchip"><span class="id">AY-142</span><span class="t">Corrigir login no Safari</span><span class="badge running">Em andamento</span></div>
+          <a class="thread"><svg class="i"><use href="#i-thread"/></svg>3 respostas · última 10:09</a>
+        </div>
+      </article>
+
+      <article class="msg">
+        <div class="av lg agent" style="--h:215">B<span class="st"></span></div>
+        <div class="body">
+          <div class="who"><b>Bruno</b><span class="pill agent">Agente · Claude Code</span><time>10:03</time></div>
+          <div class="run">
+            <div class="rh"><span class="badge running">Executando</span><b>Corrigir login no Safari</b><span class="sp"></span><small class="mono">4 min 12 s</small><button class="btn sm ghost" type="button">Pausar</button></div>
+            <ul class="steps">
+              <li class="ok"><span class="ic"><svg class="i" style="width:11px;height:11px;stroke-width:3"><use href="#i-check"/></svg></span>Reproduzi o erro no Safari 18<span class="d">0:12</span></li>
+              <li class="ok"><span class="ic"><svg class="i" style="width:11px;height:11px;stroke-width:3"><use href="#i-check"/></svg></span>Criei o ramo <code>fix/safari-cookie</code><span class="d">0:41</span></li>
+              <li class="ok"><span class="ic"><svg class="i" style="width:11px;height:11px;stroke-width:3"><use href="#i-check"/></svg></span>Editei <code>auth.ts</code> <span class="diff">+8 <i>−3</i></span><span class="d">2:05</span></li>
+              <li class="now"><span class="ic"></span>Rodando <code>bun test</code> — 41 de 58<span class="d">agora</span></li>
+              <li><span class="ic"></span>Abrir PR no GitHub</li>
+            </ul>
+            <div class="budget"><i></i></div>
+            <div class="rf"><span>Orçamento: R$ 0,42 de R$ 5,00</span><span>MacBook do Guilherme · pasta bruno/</span></div>
+          </div>
+        </div>
+      </article>
+
+      <article class="msg">
+        <div class="av lg agent" style="--h:215">B<span class="st wait"></span></div>
+        <div class="body">
+          <div class="who"><b>Bruno</b><span class="pill agent">Agente</span><time>10:08</time></div>
+          <div class="card approval beam">
+            <h4><svg class="i" style="color:var(--warn)"><use href="#i-shield"/></svg>Preciso da sua aprovação</h4>
+            <p>Vou publicar o ramo e abrir o PR. É uma ação que muda o repositório remoto.</p>
+            <div class="cmd"><span class="c">$</span> git push origin fix/safari-cookie<br><span class="c">→ PR em guilherme/agents-yard · ramo permitido · fast-forward</span></div>
+            <div class="actions">
+              <button class="btn primary" type="button"><svg class="i"><use href="#i-check"/></svg>Aprovar</button>
+              <button class="btn" type="button">Ver diff</button>
+              <button class="btn danger" type="button">Negar</button>
+              <span class="hint">esperando você há 2 min</span>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <div class="sys"><svg class="i"><use href="#i-bolt"/></svg><span><b>Rafa</b> chegou ao limite de empurrões na tarefa <span class="mono">AY-139</span>.</span><span class="sp"></span><button class="btn sm" type="button"><svg class="i" style="width:13px;height:13px"><use href="#i-play"/></svg>Continuar</button></div>
+    </div>
+
+    <div class="comp">
+      <div class="in">Mensagem para #dev-time — use <span class="mention">@</span> para chamar um agente</div>
+      <div class="tb">
+        <button class="ib" type="button" aria-label="Negrito"><svg class="i"><use href="#i-bold"/></svg></button>
+        <button class="ib" type="button" aria-label="Código"><svg class="i"><use href="#i-code"/></svg></button>
+        <button class="ib" type="button" aria-label="Mencionar"><svg class="i"><use href="#i-at"/></svg></button>
+        <button class="ib" type="button" aria-label="Anexar"><svg class="i"><use href="#i-clip"/></svg></button>
+        <span class="sp"></span><small>Tita responde se ninguém for chamado</small>
+        <button class="btn primary sm" type="button">Enviar<svg class="i" style="width:14px;height:14px"><use href="#i-send"/></svg></button>
+      </div>
+    </div>
+  </main>
+
+  <!-- PAINEL -->
+  <aside class="aside" aria-label="Tarefas e agentes">
+    <h3>Tarefas do canal <span>Ver quadro</span></h3>
+    <div class="col"><p class="lbl">Aguardando você · 1</p>
+      <div class="tk"><div class="t">Corrigir login no Safari</div><div class="f"><span class="id">AY-142</span><span class="sp"></span><span class="badge wait">Aprovação</span></div></div>
+    </div>
+    <div class="col"><p class="lbl">Em andamento · 2</p>
+      <div class="tk"><div class="t">Migrar fila para outbox</div><div class="f"><span class="id">AY-137</span><span class="av sm agent" style="--h:215">B</span><span class="sp"></span><span class="badge running">Executando</span></div></div>
+      <div class="tk"><div class="t">Revisar protocolo do runner</div><div class="f"><span class="id">AY-139</span><span class="av sm agent" style="--h:330">R</span><span class="sp"></span><span class="badge queued">Na fila</span></div></div>
+    </div>
+    <div class="col"><p class="lbl">Feitas · 3</p>
+      <div class="tk"><div class="t">Esquema de aprovações</div><div class="f"><span class="id">AY-131</span><span class="av sm" style="--h:20">M</span><span class="sp"></span><span class="badge done">PR mergeado</span></div></div>
+      <div class="tk"><div class="t">Webhook do WhatsMiau</div><div class="f"><span class="id">AY-128</span><span class="av sm agent" style="--h:190">T</span><span class="sp"></span><span class="badge fail">Impedido</span></div></div>
+    </div>
+    <h3 style="margin-top:20px">Agentes no time</h3>
+    <div class="ag"><div class="av agent" style="--h:190">T<span class="st"></span></div><div><b>Tita</b> <span class="pill chief">Chefe</span><small>Disponível · Claude</small></div></div>
+    <div class="ag"><div class="av agent" style="--h:215">B<span class="st wait"></span></div><div><b>Bruno</b><small>Esperando aprovação · Claude Code</small></div></div>
+    <div class="ag"><div class="av agent" style="--h:330">R<span class="st idle"></span></div><div><b>Rafa</b><small>Pausado · Codex</small></div></div>
+  </aside>
+</div>
+
+<!-- VITRINE -->
+<section class="spec">
+  <h2>Componentes base</h2>
+  <p>Mesmos tokens, mesmos componentes: o que muda entre as direções é só o design system por baixo.</p>
+  <div class="grid">
+    <div class="cell"><h5>Botões</h5><div class="row2"><button class="btn primary" type="button">Aprovar</button><button class="btn" type="button">Secundário</button><button class="btn ghost" type="button">Ghost</button><button class="btn danger" type="button">Negar</button></div></div>
+    <div class="cell"><h5>Status de execução</h5><div class="row2"><span class="badge queued">Na fila</span><span class="badge running">Executando</span><span class="badge wait">Aguardando aprovação</span><span class="badge done">Feito</span><span class="badge fail">Falhou</span></div></div>
+    <div class="cell"><h5>Avatares · pessoas e agentes</h5><div class="row2"><div class="av lg" style="--h:20">M</div><div class="av lg" style="--h:35">G</div><div class="av lg agent" style="--h:190">T<span class="st"></span></div><div class="av lg agent" style="--h:215">B<span class="st wait"></span></div><div class="av lg agent" style="--h:265">Y</div></div></div>
+    <div class="cell"><h5>Campos</h5><div class="row2" style="flex-direction:column;align-items:stretch"><input class="field" placeholder="Nome do agente"><input class="field" value="Bruno — desenvolvedor"></div></div>
+    <div class="cell"><h5>Cores semânticas</h5><div class="sw" id="sw"></div></div>
+    <div class="cell type"><h5>Tipografia</h5><div style="font:600 24px var(--font-display)">Entregue, não só respondeu</div><div style="font-size:14.5px">Texto de mensagem em corpo médio, legível no celular.</div><div class="mono" style="color:var(--fg-muted);font-size:12.5px">bun test · AY-142 · 4 min 12 s</div></div>
+  </div>
+</section>
+
+<script>
+(function () {
+  var r = document.documentElement, b = document.getElementById('theme');
+  try { var s = localStorage.getItem('ay-theme'); if (s) r.dataset.theme = s; } catch (e) {}
+  b.onclick = function () { r.dataset.theme = r.dataset.theme === 'dark' ? 'light' : 'dark'; try { localStorage.setItem('ay-theme', r.dataset.theme); } catch (e) {} paint(); };
+  function paint() {
+    var cs = getComputedStyle(r), el = document.getElementById('sw'); el.innerHTML = '';
+    ['--bg','--surface','--surface-2','--line-strong','--fg','--fg-muted','--accent','--ok','--warn','--danger','--info'].forEach(function (k) {
+      var d = document.createElement('div'); d.innerHTML = '<i style="background:var(' + k + ')"></i><span>' + k.slice(2) + '</span>'; el.appendChild(d);
+    });
+  }
+  paint();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Agents Yard — Estilo 1: Caderno</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,600;1,6..72,400&family=Caveat:wght@500;700&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+:root{--paper:#f6f0e1;--paper-2:#efe7d2;--ink:#23211c;--ink-2:#5b564a;--ink-3:#948d7b;--blue:#2b4a8b;--hi:#ffe66d;--red:#c0392b;--green:#2f7d4f;--rule:rgba(43,74,139,.16);--serif:"Newsreader",Georgia,serif;--hand:"Caveat",cursive;--mono:"IBM Plex Mono",monospace}
+*{box-sizing:border-box}body{margin:0;background:#d9cfb6;color:var(--ink);font:17px/1.55 var(--serif)}
+.tag{position:fixed;top:10px;right:14px;font:12px var(--mono);background:var(--ink);color:var(--paper);padding:3px 9px;border-radius:3px;z-index:9}
+.desk{max-width:1380px;margin:0 auto;padding:28px 20px;display:grid;grid-template-columns:220px minmax(0,1fr) 300px;gap:0;min-height:100vh}
+/* abas de índice */
+.tabs{padding-top:60px}.tabs h6{font:500 11px var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--ink-2);margin:18px 6px 8px}
+.tab{display:flex;align-items:center;gap:8px;padding:9px 14px;margin-left:8px;border-radius:10px 0 0 10px;margin-bottom:5px;background:var(--c);color:#fff;font:600 15px var(--serif);box-shadow:-2px 2px 0 rgba(0,0,0,.12);position:relative;left:6px;transition:left .15s}
+.tab:hover{left:0}.tab.on{left:-6px;padding-right:22px;box-shadow:-3px 3px 0 rgba(0,0,0,.18)}.tab small{margin-left:auto;font:700 14px var(--hand);background:var(--hi);color:var(--ink);border-radius:50%;width:22px;height:22px;display:grid;place-items:center}
+.logo{font:700 30px var(--hand);color:var(--blue);padding:0 8px;transform:rotate(-2deg)}
+.logo span{display:block;font:italic 13px var(--serif);color:var(--ink-2);transform:rotate(2deg)}
+/* página */
+.page{background:var(--paper);border-radius:4px 14px 14px 4px;padding:34px 44px 24px 80px;position:relative;box-shadow:0 1px 0 #fff inset,0 18px 40px -18px rgba(60,40,10,.5),0 0 0 1px rgba(0,0,0,.08);background-image:repeating-linear-gradient(transparent 0 33px,var(--rule) 33px 34px);background-position:0 20px;display:flex;flex-direction:column}
+.page::before{content:"";position:absolute;left:58px;top:0;bottom:0;width:2px;background:rgba(192,57,43,.45)}
+.holes{position:absolute;left:18px;top:0;bottom:0;display:flex;flex-direction:column;justify-content:space-around;padding:50px 0}.holes i{width:18px;height:18px;border-radius:50%;background:#d9cfb6;box-shadow:inset 0 2px 3px rgba(0,0,0,.35)}
+h1{margin:0;font:600 40px/1.1 var(--serif);letter-spacing:-.01em}h1 em{font-style:italic;color:var(--blue)}
+.sub{font:italic 15px var(--serif);color:var(--ink-2);margin:2px 0 14px}.sub b{font-style:normal;background:linear-gradient(transparent 55%,var(--hi) 55%);padding:0 3px}
+.entry{display:grid;grid-template-columns:44px 1fr;gap:14px;padding:10px 0;min-height:68px}
+.av{width:44px;height:44px;border-radius:50%;background:var(--c);color:#fff;display:grid;place-items:center;font:700 22px var(--hand);border:2px solid var(--ink)}.av.ag{border-radius:10px 22px 10px 22px}
+.nm{font:600 15px var(--serif);font-variant:small-caps;letter-spacing:.06em}.nm i{font:500 14px var(--hand);color:var(--ink-3);font-style:normal;margin-left:8px;letter-spacing:0}
+.role{font:700 15px var(--hand);color:var(--blue);margin-left:6px;border-bottom:2px wavy var(--blue)}
+.entry p{margin:2px 0 0}.mk{background:linear-gradient(transparent 50%,var(--hi) 50%);font-weight:600}code{font:500 13.5px var(--mono);background:rgba(35,33,28,.07);padding:1px 5px;border-radius:3px}
+.chip{display:inline-flex;gap:8px;align-items:baseline;margin-top:6px;font:15px var(--serif);border:1.5px solid var(--ink);padding:3px 12px;border-radius:2px 14px 2px 14px;background:var(--paper-2)}.chip b{font:500 12px var(--mono)}
+.note{font:700 18px var(--hand);color:var(--blue);margin-top:4px;display:block}
+.check{list-style:none;padding:0;margin:8px 0 0}.check li{display:flex;gap:10px;align-items:baseline;min-height:34px}.check li:before{content:"☐";font:20px var(--hand);color:var(--ink-3)}.check li.d:before{content:"✔";color:var(--green);font-weight:700}.check li.d{color:var(--ink-2)}.check li.n:before{content:"✎";color:var(--blue)}.check .t{margin-left:auto;font:13px var(--mono);color:var(--ink-3)}
+.check li.n{font-weight:600}
+.run{margin-top:6px;max-width:560px}.run .hd{font:600 13px var(--mono);color:var(--blue);letter-spacing:.06em;text-transform:uppercase}
+/* formulário de aprovação */
+.form{margin-top:8px;max-width:560px;background:#fffdf5;border:2px dashed var(--ink);padding:16px 18px 14px;position:relative;transform:rotate(-.4deg);box-shadow:3px 4px 0 rgba(0,0,0,.12)}
+.form h3{margin:0 0 4px;font:600 22px var(--serif)}.form pre{margin:8px 0;padding:8px 12px;background:var(--ink);color:#f6f0e1;font:13px var(--mono);border-radius:2px;white-space:pre-wrap}
+.stamp{position:absolute;right:14px;top:10px;font:700 24px var(--hand);color:var(--red);border:3px solid var(--red);padding:0 10px;transform:rotate(8deg);opacity:.85;letter-spacing:.04em}
+.btns{display:flex;gap:10px;margin-top:8px;flex-wrap:wrap}.btn{font:600 16px var(--serif);border:2px solid var(--ink);background:#fffdf5;padding:5px 16px;border-radius:2px 12px 2px 12px;cursor:pointer;box-shadow:2px 2px 0 var(--ink);transition:transform .1s,box-shadow .1s}.btn:active{transform:translate(2px,2px);box-shadow:0 0 0 var(--ink)}.btn.go{background:var(--green);color:#fff}.btn.no{color:var(--red)}
+.cont{margin:6px 0;font:700 17px var(--hand);color:var(--ink-2);display:flex;gap:10px;align-items:center}.cont:before{content:"↳"}
+.write{margin-top:auto;padding-top:12px;border-top:2px solid var(--ink);display:flex;gap:12px;align-items:center}.write div{flex:1;font:italic 18px var(--serif);color:var(--ink-3)}.write .btn{font-size:15px}
+/* post-its */
+.side{padding:60px 0 0 22px}.side h6{font:500 11px var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--ink-2);margin:0 0 10px}
+.post{background:var(--p);padding:14px 14px 12px;margin-bottom:16px;transform:rotate(var(--r));box-shadow:0 10px 14px -8px rgba(0,0,0,.4);position:relative;font-family:var(--hand);font-size:20px;line-height:1.15}
+.post:before{content:"";position:absolute;top:-8px;left:50%;width:54px;height:16px;margin-left:-27px;background:rgba(255,255,255,.55);transform:rotate(-2deg)}
+.post small{display:flex;justify-content:space-between;margin-top:8px;font:500 12px var(--mono)}.post b{font-weight:700}
+@media(max-width:1000px){.desk{grid-template-columns:1fr}.tabs,.side{display:none}.page{padding-left:64px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style></head>
+<body>
+<div class="tag">Estilo 1 / 5 · Caderno</div>
+<div class="desk">
+  <nav class="tabs" aria-label="Canais">
+    <div class="logo">Agents Yard<span>caderno da equipe</span></div>
+    <h6>Canais</h6>
+    <div class="tab" style="--c:#7a8a5a"># geral</div>
+    <div class="tab on" style="--c:#2b4a8b"># dev-time</div>
+    <div class="tab" style="--c:#b0563a"># conteudo <small>3</small></div>
+    <div class="tab" style="--c:#4f7f7a"># atendimento</div>
+    <h6>Times</h6>
+    <div class="tab" style="--c:#6b5b95">Dev</div>
+    <div class="tab" style="--c:#a4527a">Conteúdo</div>
+    <h6>Conversas</h6>
+    <div class="tab" style="--c:#8a6d3b">Tita <small>1</small></div>
+    <div class="tab" style="--c:#5d6d7e">Yardie · bot</div>
+  </nav>
+
+  <main class="page">
+    <div class="holes"><i></i><i></i><i></i><i></i><i></i></div>
+    <h1># dev-<em>time</em></h1>
+    <div class="sub">chefe: <b>Tita</b> · agentes respondem sempre: <b>sim</b> · 5 membros, 3 agentes</div>
+
+    <article class="entry"><div class="av" style="--c:#b0563a">M</div><div><span class="nm">Marina<i>10:02</i></span><p><span class="mk">@Tita</span> o login está quebrando no Safari quando o cookie vem com <code>SameSite=None</code>. Dá pra olhar hoje?</p></div></article>
+
+    <article class="entry"><div class="av ag" style="--c:#2b4a8b">T</div><div><span class="nm">Tita<i>10:02</i></span><span class="role">chefe · agente</span><p>Peguei. Repassei a investigação para <span class="mk">@Bruno</span> e acompanho até o PR estar aberto e verde.</p><span class="chip"><b>AY-142</b> Corrigir login no Safari</span><span class="note">↳ 3 respostas na conversa</span></div></article>
+
+    <article class="entry"><div class="av ag" style="--c:#6b5b95">B</div><div><span class="nm">Bruno<i>10:03</i></span><span class="role">agente · Claude Code</span>
+      <div class="run"><div class="hd">Lista de execução · 4 min 12 s</div>
+        <ul class="check"><li class="d">Reproduzi o erro no Safari 18<span class="t">0:12</span></li><li class="d">Criei o ramo <code>fix/safari-cookie</code><span class="t">0:41</span></li><li class="d">Editei <code>auth.ts</code> (+8 −3)<span class="t">2:05</span></li><li class="n">Rodando <code>bun test</code> — 41 de 58<span class="t">agora</span></li><li>Abrir PR no GitHub</li></ul></div></div></article>
+
+    <article class="entry"><div class="av ag" style="--c:#6b5b95">B</div><div><span class="nm">Bruno<i>10:08</i></span>
+      <div class="form"><div class="stamp">AGUARDANDO</div><h3>Pedido de autorização</h3><div style="max-width:380px">Vou publicar o ramo e abrir o PR. Isto altera o repositório remoto.</div><pre>$ git push origin fix/safari-cookie
+→ PR em guilherme/agents-yard · fast-forward</pre>
+        <div class="btns"><button class="btn go">Aprovar</button><button class="btn">Ver diff</button><button class="btn no">Negar</button></div></div></div></article>
+
+    <div class="cont">Rafa atingiu o limite de empurrões em AY-139 <button class="btn" style="margin-left:6px">Continuar</button></div>
+
+    <div class="write"><div>Escreva aqui… use @ para chamar um agente</div><button class="btn go">Enviar</button></div>
+  </main>
+
+  <aside class="side">
+    <h6>Recados do canal</h6>
+    <div class="post" style="--p:#ffe66d;--r:-2deg">Corrigir login no Safari<small><b>AY-142</b><span>⏳ aprovação</span></small></div>
+    <div class="post" style="--p:#bfe3f5;--r:1.5deg">Migrar fila para outbox<small><b>AY-137</b><span>Bruno · rodando</span></small></div>
+    <div class="post" style="--p:#f7c6d4;--r:-1deg">Revisar protocolo do runner<small><b>AY-139</b><span>Rafa · na fila</span></small></div>
+    <div class="post" style="--p:#c9eccf;--r:2deg">Esquema de aprovações ✔<small><b>AY-131</b><span>PR mergeado</span></small></div>
+  </aside>
+</div>
+</body></html>
