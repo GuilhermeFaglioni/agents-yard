@@ -520,3 +520,49 @@ it('A1: aceita estados de espera e inicia turn_seq em zero', async () => {
     await db.$client.close();
   }
 });
+
+it('A2: aceita novos tipos de passo e rejeita tipos desconhecidos', async () => {
+  const db = await createTestDb();
+  try {
+    await seedRunContext(db);
+    await db.insert(schema.agentRuns).values({
+      id: 'run-step-kinds',
+      orgId: 'org-run',
+      agentId: 'agent-run',
+      channelId: 'channel-run',
+      triggerMessageId: 'message-run',
+      status: 'queued',
+      hop: 0,
+      transcript: { version: 1, turns: [] },
+    });
+    for (const [seq, kind] of [
+      'tool_call',
+      'tool_result',
+      'approval',
+      'question',
+    ].entries()) {
+      await db.insert(schema.agentRunSteps).values({
+        id: `step-${kind}`,
+        orgId: 'org-run',
+        runId: 'run-step-kinds',
+        seq: seq + 1,
+        kind,
+        data: {},
+      });
+    }
+    await expect(
+      Promise.resolve(
+        db.insert(schema.agentRunSteps).values({
+          id: 'step-unknown',
+          orgId: 'org-run',
+          runId: 'run-step-kinds',
+          seq: 5,
+          kind: 'unknown',
+          data: {},
+        }),
+      ),
+    ).rejects.toThrow();
+  } finally {
+    await db.$client.close();
+  }
+});
