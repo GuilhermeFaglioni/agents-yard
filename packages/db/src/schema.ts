@@ -1,4 +1,4 @@
-import { boolean, integer, jsonb, numeric, pgTable, text, timestamp } from 'drizzle-orm/pg-core';
+import { boolean, integer, jsonb, numeric, pgTable, text, timestamp, unique } from 'drizzle-orm/pg-core';
 
 const createdAt = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
 
@@ -128,7 +128,7 @@ export const agentRuns = pgTable('agent_runs', {
   startedAt: timestamp('started_at', { withTimezone: true }),
   finishedAt: timestamp('finished_at', { withTimezone: true }),
   createdAt: createdAt(),
-});
+}, (table) => [unique('agent_runs_trigger_message_agent_unique').on(table.triggerMessageId, table.agentId)]);
 export const agentRunSteps = pgTable('agent_run_steps', {
   id: text('id').primaryKey(),
   orgId: text('org_id').notNull().references(() => organizations.id),

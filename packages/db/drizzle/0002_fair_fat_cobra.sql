@@ -1,0 +1,1 @@
+ALTER TABLE "agent_runs" ADD CONSTRAINT "agent_runs_trigger_message_agent_unique" UNIQUE("trigger_message_id","agent_id");
