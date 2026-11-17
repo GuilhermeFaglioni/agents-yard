@@ -107,3 +107,82 @@ func TestA2RunnerReconnectsAndRepeatsHandshakeAfterSocketCloses(t *testing.T) {
 }
 
 func stringPtr(value string) *string { return &value }
+
+func TestConnectionPingIntervalCanBeShortenedAndPongIsHandled(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer conn.Close(websocket.StatusNormalClosure, "done")
+		ctx := r.Context()
+		_, data, err := conn.Read(ctx)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		var ping pingFrame
+		if err := json.Unmarshal(data, &ping); err != nil || ping.Type != "ping" {
+			t.Errorf("expected ping, got %s (%v)", data, err)
+			return
+		}
+		if err := conn.Write(ctx, websocket.MessageText, mustJSON(pingFrame{Type: "ping", Ts: 42})); err != nil {
+			t.Error(err)
+			return
+		}
+		_, data, err = conn.Read(ctx)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		var pong pongFrame
+		if err := json.Unmarshal(data, &pong); err != nil || pong.Type != "pong" || pong.Ts != 42 {
+			t.Errorf("expected pong echo, got %s (%v)", data, err)
+		}
+	}))
+	defer server.Close()
+	conn, err := websocket.Dial(context.Background(), "ws"+server.URL[len("http"):], nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- runConnectionWithPingInterval(ctx, conn, 10*time.Millisecond) }()
+	select {
+	case <-time.After(time.Second):
+		t.Fatal("ping/pong exchange timed out")
+	case <-time.After(50 * time.Millisecond):
+		cancel()
+	}
+	<-done
+}
+
+func TestSupervisorResetsBackoffAfterHealthyConnection(t *testing.T) {
+	var waits []time.Duration
+	var calls int
+	clockReads := 0
+	now := func() time.Time {
+		clockReads++
+		if clockReads%2 == 1 {
+			return time.Unix(0, 0)
+		}
+		return time.Unix(31, 0)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	dial := func(context.Context, string, string, executorInfo) (*websocket.Conn, error) { return nil, nil }
+	connection := func(context.Context, *websocket.Conn, time.Duration) error {
+		calls++
+		if calls == 2 {
+			cancel()
+		}
+		return nil
+	}
+	_ = runSupervisorWithTiming(ctx, "", "", executorInfo{}, dial, func(_ context.Context, d time.Duration) error { waits = append(waits, d); return nil }, func(d time.Duration) time.Duration { return d }, now, 30*time.Second, connection)
+	if len(waits) < 1 || waits[0] != time.Second {
+		t.Fatalf("expected first backoff 1s: %v", waits)
+	}
+	if len(waits) > 1 && waits[1] != time.Second {
+		t.Fatalf("healthy connection should reset next backoff to 1s: %v", waits)
+	}
+}
