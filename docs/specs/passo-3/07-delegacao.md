@@ -56,7 +56,7 @@ Responda agora a <autor>: <mensagem-gatilho>      ← ou "@mãe pediu: <task>" n
 Regra do chefe: "…Se for conversa entre pessoas, chame `stay_silent` e não escreva nada. Se outro agente
 do elenco é mais adequado, use `delegate`. Senão, faça você mesmo." Regra geral (todos): "Responda só à
 mensagem atual; não comente suas respostas ou silêncios anteriores. Para pedir algo a outro agente use
-`delegate`; @menção no seu texto não chama ninguém."
+`delegate`; @menção no seu texto não chama ninguém. Se a pessoa pedir para você acionar outro agente ("pede pro X", "pergunta ao X"), use `delegate` em vez de responder você mesmo."
 
 ### D4 Silêncio invisível e fora da sessão
 - Execução `done` com `stay_silent` e sem mensagem não é exibida (ao vivo e na recarga); passos de
