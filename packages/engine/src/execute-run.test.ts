@@ -451,6 +451,11 @@ it('A14: stale vence done tardio sem gravar resposta ou passos terminais', async
   }));
   try {
     const runId = await insertRun(f, '@yardie', new Date());
+    const recentRunId = await insertRun(f, '@yardie recent', new Date());
+    await f.db
+      .update(schema.agentRuns)
+      .set({ status: 'running', heartbeatAt: new Date() })
+      .where(eq(schema.agentRuns.id, recentRunId));
     const running = f.engine.executeRun(runId);
     await started;
     await f.db
@@ -458,6 +463,9 @@ it('A14: stale vence done tardio sem gravar resposta ou passos terminais', async
       .set({ heartbeatAt: new Date(0) })
       .where(eq(schema.agentRuns.id, runId));
     expect(await f.engine.recoverStaleRuns(1000)).toBe(1);
+    expect(await f.engine.loadRun(recentRunId)).toMatchObject({
+      status: 'running',
+    });
     release?.();
     await running;
     expect(await f.engine.loadRun(runId)).toMatchObject({
