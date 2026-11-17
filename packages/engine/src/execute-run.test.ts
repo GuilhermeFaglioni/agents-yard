@@ -1,5 +1,6 @@
 import { expect, it } from 'bun:test';
 import { newId, schema } from '@agents-yard/db';
+import { eq } from 'drizzle-orm';
 import { createTestDb } from '@agents-yard/db/testing';
 import { createEngine, MemoryJobQueue } from './index';
 import { createEngineFixture } from './test-utils';
@@ -269,6 +270,66 @@ it('A10: session_lost retenta sem resumeSessionId', async () => {
     expect(await f.engine.loadRun(second)).toMatchObject({ status: 'queued', errorCode: 'session_lost' });
     await f.engine.executeRun(second);
     expect(resumes).toEqual([null, 'old-session', null]);
+  } finally { await f.close(); }
+});
+
+it('A13: duas chamadas concorrentes fazem exatamente um brain turn', async () => {
+  let calls = 0;
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code', async *run() { calls++; yield { type: 'done', text: 'ok', sessionId: null }; },
+  }));
+  try {
+    const runId = await insertRun(f, '@yardie', new Date());
+    await Promise.all([f.engine.executeRun(runId), f.engine.executeRun(runId)]);
+    expect(calls).toBe(1);
+    expect(await f.engine.loadRun(runId)).toMatchObject({ status: 'done' });
+  } finally { await f.close(); }
+});
+
+it('A14: stale vence done tardio sem gravar resposta ou passos terminais', async () => {
+  let signalStarted: (() => void) | undefined;
+  let release: (() => void) | undefined;
+  const started = new Promise<void>((resolve) => { signalStarted = resolve; });
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run() { signalStarted?.(); await gate; yield { type: 'done', text: 'late reply', sessionId: null }; },
+  }));
+  try {
+    const runId = await insertRun(f, '@yardie', new Date());
+    const running = f.engine.executeRun(runId);
+    await started;
+    await f.db.update(schema.agentRuns).set({ heartbeatAt: new Date(0) }).where(eq(schema.agentRuns.id, runId));
+    expect(await f.engine.recoverStaleRuns(1000)).toBe(1);
+    release?.();
+    await running;
+    expect(await f.engine.loadRun(runId)).toMatchObject({ status: 'failed', errorCode: 'stale' });
+    expect((await f.db.select().from(schema.messages)).filter((message) => message.authorKind === 'agent')).toHaveLength(0);
+    expect((await f.db.select().from(schema.agentRunSteps)).map((step) => step.kind)).toEqual(['context', 'error']);
+    expect((f.events as Array<{ type: string }>).filter((event) => event.type === 'run.updated')).toHaveLength(2);
+  } finally { release?.(); await f.close(); }
+});
+
+it('R4: heartbeat atualiza ao completar 15s e usage preserva partial', async () => {
+  const f = await createEngineFixture();
+  try {
+    const runId = await insertRun(f, '@yardie', new Date());
+    let now = Date.UTC(2026, 2, 1);
+    const engine = createEngine({
+      db: f.db, queue: f.queue, clock: () => new Date(now),
+      brainFor: () => ({
+        kind: 'claude_code',
+        async *run() {
+          now += 15_000;
+          yield { type: 'usage', source: 'api', model: 'm', inputTokens: 4, outputTokens: 2, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0.01, partial: true };
+          yield { type: 'limit', resetsAt: '2026-03-01T01:00:00.000Z' };
+          yield { type: 'done', text: 'ok', sessionId: null };
+        },
+      }), events: { publish() {} },
+    });
+    await engine.executeRun(runId);
+    expect((await f.db.select().from(schema.agentRuns))[0]?.heartbeatAt?.getTime()).toBe(now);
+    expect((await f.db.select().from(schema.usageRecords))[0]?.partial).toBe(true);
   } finally { await f.close(); }
 });
 
