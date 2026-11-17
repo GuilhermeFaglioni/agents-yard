@@ -1,0 +1,363 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"syscall"
+	"time"
+)
+
+type brainTurnWire struct {
+	RunID           string         `json:"runId"`
+	Agent           brainAgentWire `json:"agent"`
+	SessionKey      string         `json:"sessionKey"`
+	ResumeSessionID *string        `json:"resumeSessionId"`
+	SystemPrompt    string         `json:"systemPrompt"`
+	Prompt          string         `json:"prompt"`
+}
+
+type brainAgentWire struct {
+	ID     string  `json:"id"`
+	Handle string  `json:"handle"`
+	Name   string  `json:"name"`
+	Model  *string `json:"model"`
+}
+
+type brainEvent struct {
+	Type             string  `json:"type"`
+	SessionID        string  `json:"sessionId,omitempty"`
+	Text             string  `json:"text,omitempty"`
+	Source           string  `json:"source,omitempty"`
+	Model            string  `json:"model,omitempty"`
+	InputTokens      int64   `json:"inputTokens,omitempty"`
+	OutputTokens     int64   `json:"outputTokens,omitempty"`
+	CacheReadTokens  int64   `json:"cacheReadTokens,omitempty"`
+	CacheWriteTokens int64   `json:"cacheWriteTokens,omitempty"`
+	CostUSD          float64 `json:"costUsd,omitempty"`
+	Partial          bool    `json:"partial"`
+	ResetsAt         *string `json:"resetsAt"`
+	Code             string  `json:"code,omitempty"`
+	Message          string  `json:"message,omitempty"`
+	Retryable        bool    `json:"retryable,omitempty"`
+}
+
+type turnResult struct {
+	OK        bool       `json:"ok"`
+	Text      string     `json:"text,omitempty"`
+	SessionID string     `json:"sessionId,omitempty"`
+	Error     *turnError `json:"error,omitempty"`
+}
+
+type turnError struct {
+	Code      string `json:"code"`
+	Message   string `json:"message"`
+	Retryable bool   `json:"retryable"`
+}
+
+var validHandle = regexp.MustCompile(`^[a-z0-9_]{2,32}$`)
+
+func runTurn(ctx context.Context, turn brainTurnWire, emit func(brainEvent) error) turnResult {
+	return runTurnWithTimeout(ctx, turn, emit, 10*time.Minute)
+}
+
+func runTurnWithTimeout(ctx context.Context, turn brainTurnWire, emit func(brainEvent) error, idleTimeout time.Duration) turnResult {
+	bin := os.Getenv("CLAUDE_BIN")
+	if bin == "" {
+		bin = "claude"
+	}
+	if _, err := exec.LookPath(bin); err != nil {
+		return failTurn("cli_missing", "Claude Code executable not found", false)
+	}
+	workDir, err := agentWorkDir(turn.Agent)
+	if err != nil {
+		return failTurn("protocol", err.Error(), false)
+	}
+	if err := os.MkdirAll(workDir, 0700); err != nil {
+		return failTurn("unknown", "could not create agent working directory", false)
+	}
+	if err := os.Chmod(workDir, 0700); err != nil {
+		return failTurn("unknown", "could not protect agent working directory", false)
+	}
+	systemFile, err := os.CreateTemp("", "agents-yard-system-*.txt")
+	if err != nil {
+		return failTurn("unknown", "could not create system prompt file", false)
+	}
+	systemPath := systemFile.Name()
+	defer os.Remove(systemPath)
+	if err := systemFile.Chmod(0600); err != nil {
+		systemFile.Close()
+		return failTurn("unknown", "could not protect system prompt file", false)
+	}
+	if _, err := systemFile.WriteString(turn.SystemPrompt); err != nil {
+		systemFile.Close()
+		return failTurn("unknown", "could not write system prompt file", false)
+	}
+	if err := systemFile.Close(); err != nil {
+		return failTurn("unknown", "could not close system prompt file", false)
+	}
+	args := []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--tools", "", "--permission-prompts", "none", "--strict-mcp-config", "--append-system-prompt-file", systemPath}
+	if turn.Agent.Model != nil && *turn.Agent.Model != "" {
+		args = append(args, "--model", *turn.Agent.Model)
+	}
+	if turn.ResumeSessionID != nil {
+		args = append(args, "--resume", *turn.ResumeSessionID)
+	}
+	cmd := exec.Command(bin, args...)
+	cmd.Dir = workDir
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return failTurn("unknown", "could not open Claude stdin", false)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return failTurn("unknown", "could not open Claude stdout", false)
+	}
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		if errors.Is(err, exec.ErrNotFound) {
+			return failTurn("cli_missing", "Claude Code executable not found", false)
+		}
+		return failTurn("crashed", "Claude Code could not start", true)
+	}
+	input, _ := json.Marshal(map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": []any{map[string]any{"type": "text", "text": turn.Prompt}}}})
+	_, writeErr := stdin.Write(append(input, '\n'))
+	closeErr := stdin.Close()
+	if writeErr != nil || closeErr != nil {
+		killProcessGroup(cmd.Process.Pid)
+		_ = cmd.Wait()
+		return failTurn("crashed", "could not send prompt to Claude Code", true)
+	}
+	type lineResult struct {
+		line []byte
+		err  error
+		done bool
+	}
+	lines := make(chan lineResult, 1)
+	go func() {
+		scanner := bufio.NewScanner(stdout)
+		scanner.Buffer(make([]byte, 64*1024), 2*1024*1024)
+		for scanner.Scan() {
+			line := append([]byte(nil), scanner.Bytes()...)
+			lines <- lineResult{line: line}
+		}
+		lines <- lineResult{err: scanner.Err(), done: true}
+	}()
+	timer := time.NewTimer(idleTimeout)
+	defer timer.Stop()
+	var finalText, sessionID string
+	var hadResult bool
+	for {
+		select {
+		case <-ctx.Done():
+			killProcessGroup(cmd.Process.Pid)
+			_ = cmd.Wait()
+			return failTurn("canceled", "turn canceled", false)
+		case <-timer.C:
+			killProcessGroup(cmd.Process.Pid)
+			_ = cmd.Wait()
+			return failTurn("timeout", "Claude Code produced no output before the idle timeout", true)
+		case item := <-lines:
+			if item.done {
+				goto finished
+			}
+			if item.err != nil {
+				killProcessGroup(cmd.Process.Pid)
+				_ = cmd.Wait()
+				return failTurn("protocol", "could not read Claude Code output", false)
+			}
+			if len(item.line) == 0 {
+				continue
+			}
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
+			timer.Reset(idleTimeout)
+			var row map[string]json.RawMessage
+			if err := json.Unmarshal(item.line, &row); err != nil {
+				killProcessGroup(cmd.Process.Pid)
+				_ = cmd.Wait()
+				return failTurn("protocol", "Claude Code emitted a non-JSON line", false)
+			}
+			var typ string
+			_ = json.Unmarshal(row["type"], &typ)
+			switch typ {
+			case "system", "stream_event":
+				var sid string
+				_ = json.Unmarshal(row["session_id"], &sid)
+				if sid != "" && sessionID == "" {
+					sessionID = sid
+					if err := emit(brainEvent{Type: "session", SessionID: sid}); err != nil {
+						killProcessGroup(cmd.Process.Pid)
+						_ = cmd.Wait()
+						return failTurn("canceled", "event delivery canceled", false)
+					}
+				}
+				if typ == "stream_event" {
+					if text := streamText(row["event"]); text != "" {
+						if err := emit(brainEvent{Type: "text_delta", Text: text}); err != nil {
+							killProcessGroup(cmd.Process.Pid)
+							_ = cmd.Wait()
+							return failTurn("canceled", "event delivery canceled", false)
+						}
+					}
+				}
+			case "rate_limit_event":
+				if rateLimitDenied(row) {
+					_ = emit(brainEvent{Type: "limit", ResetsAt: rateReset(row)})
+				}
+			case "result":
+				hadResult = true
+				_ = json.Unmarshal(row["result"], &finalText)
+				_ = json.Unmarshal(row["session_id"], &sessionID)
+				var usage struct {
+					Input  int64 `json:"input_tokens"`
+					Output int64 `json:"output_tokens"`
+					Read   int64 `json:"cache_read_input_tokens"`
+					Write  int64 `json:"cache_creation_input_tokens"`
+				}
+				_ = json.Unmarshal(row["usage"], &usage)
+				if boolField(row["is_error"]) {
+					return classifyCLIError(finalText, stderr.String())
+				}
+				var model string
+				_ = json.Unmarshal(row["model"], &model)
+				if err := emit(brainEvent{Type: "usage", Source: "plan", Model: model, InputTokens: usage.Input, OutputTokens: usage.Output, CacheReadTokens: usage.Read, CacheWriteTokens: usage.Write, CostUSD: 0, Partial: false}); err != nil {
+					return failTurn("canceled", "event delivery canceled", false)
+				}
+			}
+		}
+	}
+finished:
+	if err := cmd.Wait(); err != nil && !hadResult {
+		return classifyCLIError("", stderr.String())
+	}
+	if !hadResult {
+		return classifyCLIError("", stderr.String())
+	}
+	if strings.TrimSpace(finalText) == "" {
+		return failTurn("empty_reply", "Claude Code returned an empty reply", false)
+	}
+	if sessionID == "" {
+		return failTurn("protocol", "Claude Code result omitted session_id", false)
+	}
+	return turnResult{OK: true, Text: truncateResult(finalText), SessionID: sessionID}
+}
+
+func agentWorkDir(agent brainAgentWire) (string, error) {
+	if !validHandle.MatchString(agent.Handle) || len(agent.ID) < 8 {
+		return "", fmt.Errorf("invalid agent identity")
+	}
+	home := os.Getenv("RUNNER_HOME")
+	if home == "" {
+		home = filepath.Join(userHome(), ".agents-yard-runner")
+	}
+	agents := filepath.Join(home, "agents")
+	target := filepath.Join(agents, agent.Handle+"-"+agent.ID[:8])
+	agentsAbs, err := filepath.Abs(agents)
+	if err != nil {
+		return "", err
+	}
+	targetAbs, err := filepath.Abs(target)
+	if err != nil {
+		return "", err
+	}
+	rel, err := filepath.Rel(agentsAbs, targetAbs)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("agent directory escapes agents root")
+	}
+	return targetAbs, nil
+}
+
+func userHome() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "."
+	}
+	return home
+}
+
+func streamText(raw json.RawMessage) string {
+	var event struct {
+		Type  string `json:"type"`
+		Delta struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		} `json:"delta"`
+	}
+	if json.Unmarshal(raw, &event) != nil || event.Type != "content_block_delta" || event.Delta.Type != "text_delta" {
+		return ""
+	}
+	return event.Delta.Text
+}
+
+func boolField(raw json.RawMessage) bool {
+	var value bool
+	_ = json.Unmarshal(raw, &value)
+	return value
+}
+
+func classifyCLIError(message, stderr string) turnResult {
+	text := strings.ToLower(message + " " + stderr)
+	switch {
+	case strings.Contains(text, "not logged in"), strings.Contains(text, "please log in"), strings.Contains(text, "authentication required"):
+		return failTurn("cli_not_logged_in", "Claude Code is not logged in", false)
+	case strings.Contains(text, "usage limit"), strings.Contains(text, "plan limit"), strings.Contains(text, "rate limit"):
+		return failTurn("plan_limit", "Claude plan limit reached", true)
+	case strings.Contains(text, "session") && (strings.Contains(text, "not found") || strings.Contains(text, "does not exist") || strings.Contains(text, "could not be found")):
+		return failTurn("session_lost", "Claude session was not found", true)
+	default:
+		return failTurn("crashed", "Claude Code exited without a successful result", true)
+	}
+}
+
+func rateLimitDenied(raw map[string]json.RawMessage) bool {
+	var info struct {
+		Status string `json:"status"`
+	}
+	_ = json.Unmarshal(raw["rate_limit_info"], &info)
+	return info.Status == "rejected" || info.Status == "limited"
+}
+
+func rateReset(raw map[string]json.RawMessage) *string {
+	var info struct {
+		ResetsAt int64 `json:"resetsAt"`
+	}
+	_ = json.Unmarshal(raw["rate_limit_info"], &info)
+	if info.ResetsAt == 0 {
+		return nil
+	}
+	value := time.Unix(info.ResetsAt, 0).UTC().Format(time.RFC3339)
+	return &value
+}
+
+func killProcessGroup(pid int) {
+	_ = syscall.Kill(-pid, syscall.SIGTERM)
+	time.Sleep(50 * time.Millisecond)
+	_ = syscall.Kill(-pid, syscall.SIGKILL)
+}
+
+func failTurn(code, message string, retryable bool) turnResult {
+	return turnResult{OK: false, Error: &turnError{Code: code, Message: message, Retryable: retryable}}
+}
+
+func truncateResult(text string) string {
+	const max = 512 * 1024
+	marker := "…[truncado]"
+	if len(text) <= max {
+		return text
+	}
+	return text[:max-len(marker)] + marker
+}
