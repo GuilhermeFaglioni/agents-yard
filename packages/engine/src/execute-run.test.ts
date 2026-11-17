@@ -424,6 +424,41 @@ it('A8: retentativas usam novo job e falha final publica transições', async ()
   }
 });
 
+it('A8: relógio injetado controla atrasos de 30s e 120s até a 4ª tentativa', async () => {
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run() {
+      yield { type: 'error', code: 'timeout', message: 'try again', retryable: true };
+    },
+  }));
+  try {
+    const runId = await insertRun(f, '@yardie', new Date());
+    const base = Date.UTC(2027, 0, 1);
+    const engine = createEngine({
+      db: f.db,
+      queue: f.queue,
+      clock: () => new Date(base),
+      brainFor: () => ({
+        kind: 'claude_code',
+        async *run() {
+          yield { type: 'error', code: 'timeout', message: 'try again', retryable: true };
+        },
+      }),
+      events: { publish() {} },
+    });
+    for (let attempt = 1; attempt <= 4; attempt++) await engine.executeRun(runId);
+    const run = (await f.db.select().from(schema.agentRuns))[0];
+    expect(run).toMatchObject({ status: 'failed', attempts: 4 });
+    expect(f.queue.jobs.map((job) => job.runAt?.getTime())).toEqual([
+      base + 5_000,
+      base + 30_000,
+      base + 120_000,
+    ]);
+  } finally {
+    await f.close();
+  }
+});
+
 it('A9: cli_not_logged_in é permanente e grava passo error', async () => {
   const f = await createEngineFixture(() => ({
     kind: 'claude_code',
