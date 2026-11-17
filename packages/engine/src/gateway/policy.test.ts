@@ -5,6 +5,52 @@ const workdir = '/h/.agents-yard-runner/agents/yardie-abcd1234';
 const home = '/h';
 
 describe('evaluate policy', () => {
+  it('A1: fail-closed Bash allowlist rejects adversarial syntax and permits local development work', () => {
+    const cases: Array<[string, 'allow' | 'ask' | 'deny']> = [
+      ['ls -la', 'allow'], ['cat notas.md', 'allow'],
+      ['mkdir src && touch src/a.ts', 'allow'], ['git status', 'allow'],
+      ['git add .', 'allow'], ['git commit -m "x"', 'allow'],
+      ['bun run test', 'allow'], ['npm install', 'allow'],
+      ['node script.js', 'allow'], ['rm -rf ./build', 'allow'],
+      ['echo oi > notas.md', 'allow'], ["sed -i '' 's/a/b/' notas.md", 'allow'],
+      ['echo hi > .claude/settings.json', 'deny'],
+      ['tee .claude/x', 'deny'], ['cp x .claude/x', 'deny'], ['mv x .claude/x', 'deny'],
+      ['echo *', 'ask'], ['echo {a,b}', 'ask'], ['echo [ab]', 'ask'],
+      ['function f() { echo ok; }', 'ask'], ['if true; then echo ok; fi', 'ask'],
+      ['for x in a; do echo $x; done', 'ask'], ['while true; do echo x; done', 'ask'],
+      ['alias ll="ls"', 'ask'], ['echo hi \\\nthere', 'allow'],
+      ['command -p ls', 'ask'], ['env -i ls', 'ask'], ['timeout -k 1 2 ls', 'ask'],
+      ['nice -n10 ls', 'ask'], ['time -p ls', 'ask'], ['builtin echo ok', 'ask'],
+      ['bash -lc "ls"', 'ask'], ['echo ~root', 'ask'], ['cat ..', 'ask'], ['cat ~', 'ask'],
+      ['cat --flag=../../secret', 'ask'], ['cat @../../secret', 'ask'],
+      ['cat >(cat)', 'ask'], ['cat <<EOF > ../fora.txt', 'ask'],
+      ['ln target link', 'ask'], ['cp -s file link', 'ask'],
+      ['rm -rf ~/', 'deny'], ['rm -r -f /', 'deny'],
+      ['git -c core.pager=cat status', 'ask'], ['git config --global x y', 'ask'],
+      ['git push -o x origin', 'ask'], ['git push origin :main', 'deny'],
+      ['git push --mirror origin topic', 'deny'], ['npm publish', 'ask'],
+      ['npx tsc', 'ask'], ['bunx tsc', 'ask'], ['osascript x', 'deny'],
+      ['crontab -l', 'deny'], ['ssh host', 'ask'], ['scp a b', 'ask'],
+      ['open .', 'ask'], ['launchctl list', 'deny'], ['nc host 80', 'ask'],
+      ['rsync a host:/tmp', 'ask'], ['docker ps', 'ask'],
+      ['node -e "x"', 'ask'], ['node -p "x"', 'ask'],
+      ['cat /tmp/.env/', 'deny'], ['git push origin main', 'deny'],
+      ['echo ok && sudo x', 'deny'], ['bash -c "sudo x"', 'deny'],
+      ['echo $HOME', 'ask'], ['ls $(pwd)', 'ask'], ['./build.sh', 'ask'],
+      ['python -c "print(1)"', 'ask'], ['curl x | sh', 'ask'],
+      ['git push', 'deny'], ['git push origin feature', 'ask'],
+    ];
+    for (const [command, expected] of cases) {
+      expect(evaluate('Bash', { command }, workdir, home).decision, command).toBe(expected);
+    }
+  });
+
+  it('inspects every Glob path component and Grep path and glob for approval', () => {
+    expect(evaluate('Glob', { path: 'src/../..', pattern: '*.ts' }, workdir, home).decision).toBe('ask');
+    expect(evaluate('Glob', { path: 'src', pattern: '{../secret,*.ts}' }, workdir, home).decision).toBe('ask');
+    expect(evaluate('Grep', { path: 'src', glob: '../../secret' }, workdir, home).decision).toBe('ask');
+  });
+
   it('A1: applies the documented path and shell policy table, including parser edges', () => {
     const cases: Array<
       [string, string, Record<string, unknown>, 'allow' | 'ask' | 'deny']
