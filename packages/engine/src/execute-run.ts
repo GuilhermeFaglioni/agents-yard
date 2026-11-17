@@ -274,13 +274,17 @@ async function buildContext(
     )
     .orderBy(desc(schema.agentRuns.createdAt), desc(schema.agentRuns.id))
     .limit(1);
-  const lastSuccessfulTurn = transcript.turns.findLastIndex((turn) =>
-    turn.events.some((event) => event.type === 'done'),
+  const lastSuccessfulTurn = transcript.turns.reduce(
+    (last, turn, index) =>
+      turn.events.some((event) => event.type === 'done') ? index : last,
+    -1,
   );
-  const hadSessionLost = transcript.turns.some((turn, index) =>
-    index > lastSuccessfulTurn && turn.events.some(
-      (event) => event.type === 'error' && event.code === 'session_lost',
-    ),
+  const hadSessionLost = transcript.turns.some(
+    (turn, index) =>
+      index > lastSuccessfulTurn &&
+      turn.events.some(
+        (event) => event.type === 'error' && event.code === 'session_lost',
+      ),
   );
   const resumeSessionId =
     run.errorCode === 'session_lost' || hadSessionLost
@@ -429,7 +433,10 @@ async function commitFailure({
           eq(schema.agentRuns.status, 'running'),
         ),
       )
-      .returning({ id: schema.agentRuns.id, turnSeq: schema.agentRuns.turnSeq });
+      .returning({
+        id: schema.agentRuns.id,
+        turnSeq: schema.agentRuns.turnSeq,
+      });
     if (!cas) return false;
     await insertUsage(tx, run, agent, usageEvents);
     await tx.insert(schema.agentRunSteps).values({
