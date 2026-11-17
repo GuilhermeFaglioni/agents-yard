@@ -102,3 +102,40 @@ it('A1: todas as tabelas do passo aceitam uma linha válida', async () => {
     await db.$client.close();
   }
 });
+
+async function seedRunContext(db: Awaited<ReturnType<typeof createTestDb>>) {
+  await db.insert(schema.organizations).values({ id: 'org-run', name: 'Run org', slug: 'run-org' });
+  await db.insert(schema.channels).values({ id: 'channel-run', orgId: 'org-run', name: 'run' });
+  await db.insert(schema.machines).values({
+    id: 'machine-run', orgId: 'org-run', name: 'run', tokenHash: 'b'.repeat(64),
+  });
+  await db.insert(schema.agents).values({
+    id: 'agent-run', orgId: 'org-run', name: 'Runner', handle: 'runner', instructions: 'Run',
+    brain: 'claude_code', machineId: 'machine-run',
+  });
+  await db.insert(schema.messages).values({
+    id: 'message-run', orgId: 'org-run', channelId: 'channel-run', authorKind: 'system',
+    body: 'trigger', hop: 0,
+  });
+}
+
+it('A2: rejeita duas execuções para o mesmo gatilho e agente', async () => {
+  const db = await createTestDb();
+  try {
+    await seedRunContext(db);
+    const run = (id: string) => ({
+      id,
+      orgId: 'org-run',
+      agentId: 'agent-run',
+      channelId: 'channel-run',
+      triggerMessageId: 'message-run',
+      status: 'queued',
+      hop: 0,
+      transcript: { version: 1 as const, turns: [] },
+    });
+    await db.insert(schema.agentRuns).values(run('run-one'));
+    await expect(Promise.resolve(db.insert(schema.agentRuns).values(run('run-two')))).rejects.toThrow();
+  } finally {
+    await db.$client.close();
+  }
+});
