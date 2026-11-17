@@ -1,0 +1,61 @@
+import { describe, expect, it } from 'bun:test';
+import { createPgEventBus } from './events';
+
+type Listener = (...args: never[]) => void;
+function fakeClient({ failUnlisten = false } = {}) {
+  const handlers = new Map<string, Listener>();
+  const queries: { text: string; values?: unknown[] }[] = [];
+  let releases = 0;
+  return {
+    queries,
+    get releases() { return releases; },
+    on(event: string, handler: Listener) { handlers.set(event, handler); },
+    removeListener(event: string) { handlers.delete(event); },
+    emit(event: string, ...args: never[]) { handlers.get(event)?.(...args); },
+    async query(text: string, values?: unknown[]) {
+      queries.push(values ? { text, values } : { text });
+      if (failUnlisten && text.startsWith('UNLISTEN')) throw new Error('unlisten failed');
+    },
+    release() { releases += 1; },
+  };
+}
+
+describe('Postgres event bus', () => {
+  it('publishes references, listens, reconnects after a connection error, and releases on unsubscribe failure', async () => {
+    const clients = [fakeClient(), fakeClient(), fakeClient({ failUnlisten: true })];
+    let connects = 0;
+    const pool = { async connect() { return clients[connects++]!; } };
+    const bus = createPgEventBus(pool, {
+      backoff: () => 0,
+      sleep: async () => {},
+    });
+    const received: unknown[] = [];
+    const unsubscribe = await bus.subscribe((reference) => { received.push(reference); });
+    await bus.publish({
+      type: 'message.created', orgId: 'org-1', channelId: 'channel-1', messageId: 'message-1',
+    });
+    expect(clients[0]?.queries[0]).toEqual({
+      text: 'LISTEN agents_yard_events',
+    });
+    expect(clients[1]?.queries[0]).toEqual({
+      text: 'select pg_notify($1, $2)',
+      values: ['agents_yard_events', JSON.stringify({
+        type: 'message.created', orgId: 'org-1', channelId: 'channel-1', messageId: 'message-1',
+      })],
+    });
+    clients[0]?.emit('error', new Error('connection dropped') as never);
+    for (let i = 0; i < 10 && !clients[2]?.queries.some(({ text }) => text.startsWith('LISTEN')); i++)
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(clients[2]?.queries[0]?.text).toBe('LISTEN agents_yard_events');
+    clients[2]?.emit('notification', {
+      channel: 'agents_yard_events',
+      payload: JSON.stringify({
+        type: 'run.updated', orgId: 'org-1', channelId: 'channel-1', runId: 'run-1',
+      }),
+    } as never);
+    expect(received).toHaveLength(1);
+    await expect(unsubscribe()).rejects.toThrow('unlisten failed');
+    expect(clients[2]?.releases).toBe(1);
+    expect(clients[0]?.releases).toBe(1);
+  });
+});
