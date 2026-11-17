@@ -198,6 +198,9 @@ func (writer *protocolWriter) write(ctx context.Context, frame any) error {
 	if err != nil {
 		return err
 	}
+	if len(data) > 1<<20 {
+		return fmt.Errorf("runner frame exceeds 1 MiB")
+	}
 	writer.mu.Lock()
 	defer writer.mu.Unlock()
 	return writer.conn.Write(ctx, websocket.MessageText, data)
@@ -217,7 +220,11 @@ func runConnection(ctx context.Context, conn *websocket.Conn) error {
 	go func() {
 		for {
 			_, data, err := conn.Read(ctx)
-			reads <- incomingMessage{data: data, err: err}
+			select {
+			case reads <- incomingMessage{data: data, err: err}:
+			case <-ctx.Done():
+				return
+			}
 			if err != nil {
 				return
 			}

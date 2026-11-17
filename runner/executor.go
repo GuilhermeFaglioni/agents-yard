@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unicode/utf8"
@@ -48,6 +50,22 @@ type brainEvent struct {
 	Code             brainErrorCode `json:"code,omitempty"`
 	Message          string         `json:"message,omitempty"`
 	Retryable        bool           `json:"retryable,omitempty"`
+}
+
+type synchronizedBuffer struct {
+	mu     sync.Mutex
+	buffer bytes.Buffer
+}
+
+func (buffer *synchronizedBuffer) Write(data []byte) (int, error) {
+	buffer.mu.Lock()
+	defer buffer.mu.Unlock()
+	return buffer.buffer.Write(data)
+}
+func (buffer *synchronizedBuffer) String() string {
+	buffer.mu.Lock()
+	defer buffer.mu.Unlock()
+	return buffer.buffer.String()
 }
 
 func (event brainEvent) MarshalJSON() ([]byte, error) {
@@ -186,7 +204,7 @@ func runTurnWithTimeout(ctx context.Context, turn brainTurnWire, emit func(brain
 	if err != nil {
 		return failTurn("unknown", "could not open Claude stdout", false)
 	}
-	var stderr strings.Builder
+	var stderr synchronizedBuffer
 	cmd.Stderr = &stderr
 	if err := cmd.Start(); err != nil {
 		if errors.Is(err, exec.ErrNotFound) {
@@ -220,6 +238,7 @@ func runTurnWithTimeout(ctx context.Context, turn brainTurnWire, emit func(brain
 	timer := time.NewTimer(idleTimeout)
 	defer timer.Stop()
 	var finalText, sessionID string
+	var resultError *turnResult
 	var modelName string
 	var pendingText strings.Builder
 	var batchTimer *time.Timer
@@ -326,11 +345,17 @@ func runTurnWithTimeout(ctx context.Context, turn brainTurnWire, emit func(brain
 					return failTurn("canceled", "event delivery canceled", false)
 				}
 				if rateLimitDenied(row) {
-					_ = emit(brainEvent{Type: "limit", ResetsAt: rateReset(row)})
+					if err := emit(brainEvent{Type: "limit", ResetsAt: rateReset(row)}); err != nil {
+						killProcessGroup(cmd.Process.Pid)
+						_ = cmd.Wait()
+						return failTurn("canceled", "event delivery canceled", false)
+					}
 				}
 			case "result":
 				hadResult = true
 				if err := flushText(); err != nil {
+					killProcessGroup(cmd.Process.Pid)
+					_ = cmd.Wait()
 					return failTurn("canceled", "event delivery canceled", false)
 				}
 				errorResult := boolField(row["is_error"])
@@ -354,7 +379,9 @@ func runTurnWithTimeout(ctx context.Context, turn brainTurnWire, emit func(brain
 				}
 				_ = json.Unmarshal(row["usage"], &usage)
 				if errorResult {
-					return classifyCLIError(finalText, stderr.String())
+					classified := classifyCLIError(finalText, stderr.String())
+					resultError = &classified
+					goto finished
 				}
 				model := modelName
 				if resultModel := stringField(row["model"]); resultModel != "" {
@@ -367,7 +394,11 @@ func runTurnWithTimeout(ctx context.Context, turn brainTurnWire, emit func(brain
 		}
 	}
 finished:
-	if err := cmd.Wait(); err != nil && !hadResult {
+	waitErr := cmd.Wait()
+	if resultError != nil {
+		return *resultError
+	}
+	if waitErr != nil && !hadResult {
 		return failTurn("crashed", "Claude Code exited without a result", true)
 	}
 	if !hadResult {
