@@ -30,10 +30,17 @@ Threads, DMs, tarefas, cartões de aprovação, ficha do agente, várias organiz
   teclado; rascunho por canal preservado ao trocar; cada envio leva um `clientId` (UUID) e aparece na hora
   como otimista; falha deixa a mensagem marcada com "tentar de novo" (mesmo `clientId`).
 - **R6** Tempo real via `/api/ws`: `message.created` substitui a otimista com o mesmo `clientId` (ou
-  insere, sem duplicar, venha antes ou depois da resposta do POST); `run.updated` e `run.delta` mostram,
-  logo abaixo da mensagem-gatilho (`triggerMessageId`), o agente com o estado e o texto parcial ao vivo;
-  `done` dá lugar à mensagem real; `failed` mostra o erro legível (mapa de `RunErrorCode`, incluindo
-  `stale`, em pt-BR e en-US). Esperar é estado, não mensagem.
+  insere, sem duplicar, venha antes ou depois da resposta do POST).
+  **A execução é a própria mensagem do agente em formação, não uma linha à parte** (revisão do usuário,
+  2026-11-17): enquanto a execução está ativa, aparece logo abaixo da gatilho (`triggerMessageId`) UMA
+  linha de mensagem do agente, com o mesmo layout de uma mensagem dele (avatar no tamanho normal, nome,
+  horário), cujo **avatar mostra o estado** (R7) e cujo corpo é o texto parcial ao vivo (sem rótulo de
+  estado em texto; no máximo um indicador discreto acessível via `aria-label`). Quando chega o
+  `message.created` com o mesmo `runId`, **essa mesma linha vira a mensagem final** (sem duplicar e sem
+  pular de posição); o estado `done` aparece só como animação do avatar dessa mensagem por 3 s e volta a
+  `idle`. Não existe linha separada de "concluído". `failed` mantém a linha com avatar `blocked` e o erro
+  legível no lugar do corpo (mapa de `RunErrorCode`, incluindo `stale`, em pt-BR e en-US). Esperar é
+  estado, não mensagem.
 - **R7** Mapa `RunDTO.status` → `AgentState` do avatar: `queued` → `idle` com rótulo "na fila";
   `running` sem delta → `running`; `running` com delta chegando → `typing`; `done` → `done` (por 3 s);
   `failed` → `blocked`; `canceled` → `paused`.
@@ -53,6 +60,10 @@ Threads, DMs, tarefas, cartões de aprovação, ficha do agente, várias organiz
 - **A2** Redutor: `run.updated(running)` → `run.delta`×N → `message.created` (do agente) →
   `run.updated(done)` → uma mensagem do agente e nenhum indicador ativo (após o tempo de `done`).
 - **A3** Redutor: `run.updated(failed, 'stale')` → indicador em erro com o texto mapeado.
+- **A3b** Lista renderizada (função pura que monta as linhas): execução ativa com deltas + depois
+  `message.created` com o mesmo `runId` → existe exatamente UMA linha do agente para aquela execução em
+  cada momento (nunca linha de execução e mensagem final ao mesmo tempo), na mesma posição; nenhuma
+  linha com rótulo "concluído"; a mensagem final carrega o estado `done` do avatar por 3 s.
 - **A4** Agrupamento: mesmo autor em até 5 min agrupa; outro autor ou intervalo maior quebra.
 - **A5** Menção: `@ya` sugere `yardie`; Enter na sugestão insere `@yardie `; Enter fora da sugestão envia.
 - **A6** Mapa de estado (R7) para cada status.
