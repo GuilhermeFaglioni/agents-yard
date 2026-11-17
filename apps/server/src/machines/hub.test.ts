@@ -148,6 +148,25 @@ describe('MachineHub', () => {
     expect(wrongFrame.closed.at(-1)?.code).toBe(1008);
   });
 
+  it('ignora frames recebidos em socket fechado ou substituído', async () => {
+    const { db, hub, socket } = await connectedHub();
+    cleanup.push(() => db.$client.close());
+    await hub.close(socket);
+    const closesAfterClose = socket.closed.length;
+    await hub.message(socket, '{');
+    expect(socket.closed).toHaveLength(closesAfterClose);
+
+    const replacementHub = await connectedHub();
+    cleanup.push(() => replacementHub.db.$client.close());
+    const token = 'secret-token';
+    const replacement = new FakeSocket();
+    replacementHub.hub.open(replacement);
+    await replacementHub.hub.message(replacement, JSON.stringify(hello(token)));
+    const closesAfterReplace = replacementHub.socket.closed.length;
+    await replacementHub.hub.message(replacementHub.socket, '{');
+    expect(replacementHub.socket.closed).toHaveLength(closesAfterReplace);
+  });
+
   it('A7: roteia eventos pela requisição e termina com done do result', async () => {
     const { db, hub, socket } = await connectedHub();
     cleanup.push(() => db.$client.close());
