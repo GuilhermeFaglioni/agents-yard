@@ -231,6 +231,63 @@ it('clientId vazio ou maior que 64 caracteres é inválido', async () => {
   }
 });
 
+it('R2: reconhece variações válidas de menção e rejeita handles parciais', async () => {
+  const f = await createEngineFixture();
+  try {
+    for (const body of ['@Yardie', '@yardie.']) {
+      const result = await f.engine.postMessage({
+        orgId: f.orgId,
+        channelId: f.channelId,
+        author: { kind: 'member', memberId: f.memberId },
+        body,
+      });
+      expect(result.runs).toHaveLength(1);
+    }
+    for (const body of ['@a', `@${'a'.repeat(33)}`, '@@yardie']) {
+      const result = await f.engine.postMessage({
+        orgId: f.orgId,
+        channelId: f.channelId,
+        author: { kind: 'member', memberId: f.memberId },
+        body,
+      });
+      expect(result.runs).toHaveLength(0);
+    }
+  } finally {
+    await f.close();
+  }
+});
+
+it('R2: duas menções a agentes distintos membros criam duas execuções', async () => {
+  const f = await createEngineFixture();
+  try {
+    const secondAgentId = newId();
+    await f.db.insert(schema.agents).values({
+      id: secondAgentId,
+      orgId: f.orgId,
+      name: 'Helper',
+      handle: 'helper',
+      instructions: '',
+      brain: 'claude_code',
+    });
+    await f.db.insert(schema.channelMembers).values({
+      id: newId(),
+      orgId: f.orgId,
+      channelId: f.channelId,
+      agentId: secondAgentId,
+    });
+    const result = await f.engine.postMessage({
+      orgId: f.orgId,
+      channelId: f.channelId,
+      author: { kind: 'member', memberId: f.memberId },
+      body: '@yardie @helper',
+    });
+    expect(result.runs).toHaveLength(2);
+    expect(f.queue.jobs).toHaveLength(2);
+  } finally {
+    await f.close();
+  }
+});
+
 it('A18: valida corpo, organização do canal e vínculo do autor', async () => {
   const f = await createEngineFixture();
   try {
@@ -247,6 +304,9 @@ it('A18: valida corpo, organização do canal e vínculo do autor', async () => 
         body,
       });
     await expect(post('   ')).rejects.toMatchObject({
+      code: 'ValidationError',
+    });
+    await expect(post('x'.repeat(20001))).rejects.toMatchObject({
       code: 'ValidationError',
     });
     await expect(post('hello', f.otherChannelId)).rejects.toMatchObject({
