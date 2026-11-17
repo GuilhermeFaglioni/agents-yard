@@ -5,6 +5,7 @@ import {
   createEngine,
   createToolGateway,
   MemoryJobQueue,
+  TeamError,
 } from '@agents-yard/engine';
 import { eq } from 'drizzle-orm';
 import { createApp } from './app';
@@ -125,6 +126,32 @@ async function addMemberChannel(
 }
 
 describe('server API', () => {
+  it('lists people in an organization for any organization member', async () => {
+    const { db, app } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId, memberId } = await addMemberChannel(db, owner.user.id);
+    const peer = await createTestSession(db);
+    const peerMemberId = newId();
+    await db.insert(schema.members).values({
+      id: peerMemberId,
+      orgId,
+      userId: peer.user.id,
+      role: 'member',
+    });
+
+    const response = await app.request(`/api/orgs/${orgId}/members`, {
+      headers: { cookie: peer.cookie },
+    });
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      members: expect.arrayContaining([
+        { id: memberId, name: 'Test Member' },
+        { id: peerMemberId, name: 'Test Member' },
+      ]),
+    });
+  }, 20_000);
+
   it('lists active agents with the Passo 3 DTO fields', async () => {
     const { db, app } = await fixture();
     const session = await createTestSession(db);
@@ -394,6 +421,32 @@ describe('server API', () => {
       body: JSON.stringify({ kind: 'agent', id: agentId }),
     });
     expect(denied.status).toBe(403);
+    const deniedPatch = await app.request(path, {
+      method: 'PATCH',
+      headers: {
+        cookie: other.cookie,
+        origin: 'http://localhost:3000',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ topic: 'Not allowed' }),
+    });
+    expect(deniedPatch.status).toBe(403);
+    const deniedList = await app.request(`${path}/members`, {
+      headers: { cookie: other.cookie },
+    });
+    expect(deniedList.status).toBe(403);
+    const deniedDelete = await app.request(
+      `${path}/members/member/${otherMemberId}`,
+      {
+        method: 'DELETE',
+        headers: {
+          cookie: other.cookie,
+          origin: 'http://localhost:3000',
+          'content-type': 'application/json',
+        },
+      },
+    );
+    expect(deniedDelete.status).toBe(403);
 
     const added = await app.request(`${path}/members`, {
       method: 'POST',
@@ -493,6 +546,9 @@ describe('server API', () => {
     });
 
     expect(created.status).toBe(201);
+    const createdPayload = (await created.json()) as {
+      agent: { id: string };
+    };
     expect(frames[0]?.map((frame) => JSON.parse(frame).type)).toEqual([
       'agent.updated',
     ]);
@@ -500,6 +556,30 @@ describe('server API', () => {
       'reviewer',
     ]);
     expect(frames[2]).toEqual([]);
+    const deleted = await app.request(
+      `/api/orgs/${orgId}/agents/${createdPayload.agent.id}`,
+      {
+        method: 'DELETE',
+        headers: {
+          cookie: owner.cookie,
+          origin: 'http://localhost:3000',
+          'content-type': 'application/json',
+        },
+      },
+    );
+    expect(deleted.status).toBe(204);
+    expect(frames[0]?.map((frame) => JSON.parse(frame).type)).toEqual([
+      'agent.updated',
+      'agent.deleted',
+    ]);
+    expect(frames[1]?.map((frame) => JSON.parse(frame).type)).toEqual([
+      'agent.updated',
+      'agent.deleted',
+    ]);
+    expect(JSON.parse(at(frames[1] ?? [], 1))).toEqual({
+      type: 'agent.deleted',
+      agentId: createdPayload.agent.id,
+    });
     await realtime.closeAll();
   }, 20_000);
 
@@ -578,6 +658,123 @@ describe('server API', () => {
       'agent.updated',
     ]);
     expect(frames[2]).toEqual([]);
+    const updated = await app.request(
+      `/api/orgs/${orgId}/channels/${channel.id}`,
+      {
+        method: 'PATCH',
+        headers: {
+          cookie: owner.cookie,
+          origin: 'http://localhost:3000',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ topic: 'Updated topic' }),
+      },
+    );
+    expect(updated.status).toBe(200);
+    expect(frames[0]?.map((frame) => JSON.parse(frame).type)).toEqual([
+      'channel.created',
+      'agent.updated',
+      'channel.members',
+      'channel.updated',
+    ]);
+    expect(JSON.parse(at(frames[0] ?? [], 3)).channel.topic).toBe(
+      'Updated topic',
+    );
+    expect(frames[1]?.map((frame) => JSON.parse(frame).type)).toEqual([
+      'agent.updated',
+    ]);
+    expect(frames[2]).toEqual([]);
+    await realtime.closeAll();
+  }, 20_000);
+
+  it('announces a channel to a person when they are added as a member', async () => {
+    const { db, auth, engine, eventBus, app } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId, channelId } = await addMemberChannel(db, owner.user.id);
+    const invited = await createTestSession(db);
+    const invitedMemberId = newId();
+    await db.insert(schema.members).values({
+      id: invitedMemberId,
+      orgId,
+      userId: invited.user.id,
+      role: 'member',
+    });
+    const realtime = createBrowserRealtime({ db, auth, engine, eventBus });
+    const received: string[] = [];
+    await realtime.ready;
+    await realtime.open(
+      { send: (data) => received.push(data), close() {} },
+      new Request(`http://localhost/api/ws?orgId=${orgId}`, {
+        headers: { cookie: invited.cookie },
+      }),
+    );
+
+    const response = await app.request(
+      `/api/orgs/${orgId}/channels/${channelId}/members`,
+      {
+        method: 'POST',
+        headers: {
+          cookie: owner.cookie,
+          origin: 'http://localhost:3000',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ kind: 'member', id: invitedMemberId }),
+      },
+    );
+
+    expect(response.status).toBe(200);
+    const events = received.map((frame) => JSON.parse(frame));
+    expect(events.map((event) => event.type)).toContain('channel.created');
+    expect(events).toContainEqual({
+      type: 'channel.created',
+      channel: expect.objectContaining({ id: channelId }),
+    });
+    await realtime.closeAll();
+  }, 20_000);
+
+  it('ignores missing entities while hydrating team events', async () => {
+    const { db, auth, engine, eventBus } = await fixture();
+    const session = await createTestSession(db);
+    const { orgId, channelId } = await addMemberChannel(db, session.user.id);
+    const realtime = createBrowserRealtime({
+      db,
+      auth,
+      engine: {
+        ...engine,
+        async loadAgent() {
+          throw new TeamError(404, 'not_found', 'Agent not found');
+        },
+        async loadChannel() {
+          throw new TeamError(404, 'not_found', 'Channel not found');
+        },
+        async listChannelMembers() {
+          throw new TeamError(404, 'not_found', 'Channel not found');
+        },
+      },
+      eventBus,
+    });
+    const frames: string[] = [];
+    await realtime.ready;
+    await realtime.open(
+      { send: (data) => frames.push(data), close() {} },
+      new Request(`http://localhost/api/ws?orgId=${orgId}`, {
+        headers: { cookie: session.cookie },
+      }),
+    );
+
+    await expect(
+      eventBus.publish({ type: 'agent.updated', orgId, agentId: newId() }),
+    ).resolves.toBeUndefined();
+    await expect(
+      eventBus.publish({ type: 'channel.created', orgId, channelId }),
+    ).resolves.toBeUndefined();
+    await expect(
+      eventBus.publish({ type: 'channel.updated', orgId, channelId }),
+    ).resolves.toBeUndefined();
+    await expect(
+      eventBus.publish({ type: 'channel.members', orgId, channelId }),
+    ).resolves.toBeUndefined();
+    expect(frames).toEqual([]);
     await realtime.closeAll();
   }, 20_000);
 
@@ -616,6 +813,28 @@ describe('server API', () => {
       body: JSON.stringify(input),
     });
     expect(created.status).toBe(201);
+    const createdPayload = (await created.json()) as {
+      agent: { id: string };
+    };
+    const memberHeaders = {
+      cookie: member.cookie,
+      origin: 'http://localhost:3000',
+      'content-type': 'application/json',
+    };
+    const deniedPatch = await app.request(
+      `${path}/${createdPayload.agent.id}`,
+      {
+        method: 'PATCH',
+        headers: memberHeaders,
+        body: JSON.stringify({ name: 'Unauthorized change' }),
+      },
+    );
+    expect(deniedPatch.status).toBe(403);
+    const deniedDelete = await app.request(
+      `${path}/${createdPayload.agent.id}`,
+      { method: 'DELETE', headers: memberHeaders },
+    );
+    expect(deniedDelete.status).toBe(403);
     const duplicate = await app.request(path, {
       method: 'POST',
       headers,

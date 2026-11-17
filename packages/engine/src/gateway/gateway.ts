@@ -505,10 +505,11 @@ export function createToolGateway(deps: {
     if (req.name === 'stay_silent') {
       const input = asRecord(req.input);
       if (
-        !req.input ||
-        typeof req.input !== 'object' ||
-        Array.isArray(req.input) ||
-        Object.keys(input).length > 0
+        req.input !== null &&
+        req.input !== undefined &&
+        (typeof req.input !== 'object' ||
+          Array.isArray(req.input) ||
+          Object.keys(input).length > 0)
       )
         return {
           content: 'stay_silent não recebe parâmetros.',

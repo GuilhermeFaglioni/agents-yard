@@ -1680,6 +1680,35 @@ it('A15: resposta do agente menciona agente do canal e cria handoff', async () =
   }
 });
 
+it('A4: resposta que menciona o próprio agente não cria handoff', async () => {
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run() {
+      yield {
+        type: 'done',
+        text: 'Vou continuar eu mesmo, @yardie.',
+        sessionId: null,
+      };
+    },
+  }));
+  try {
+    const runId = await insertRun(f, 'Ajude com esta tarefa', new Date());
+
+    await f.engine.executeRun(runId);
+
+    expect(await f.db.select().from(schema.agentRuns)).toMatchObject([
+      { id: runId, agentId: f.yardieId, status: 'done' },
+    ]);
+    expect(
+      (await f.db.select().from(schema.messages)).filter(
+        (message) => message.authorKind === 'agent',
+      ),
+    ).toHaveLength(1);
+  } finally {
+    await f.close();
+  }
+});
+
 it('R11: loadMessage e loadRun montam DTOs do contrato', async () => {
   const f = await createEngineFixture();
   try {
