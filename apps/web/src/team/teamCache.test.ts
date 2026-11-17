@@ -1,0 +1,106 @@
+import { describe, expect, it } from 'bun:test';
+import { QueryClient } from '@tanstack/react-query';
+import type { ChannelMembers, ChannelSummary } from '../chat/api';
+import { applyTeamEvent } from './teamCache';
+import { agentFixture, channelFixture } from './fixtures';
+
+const setup = () => {
+  const qc = new QueryClient();
+  qc.setQueryData<ChannelSummary[]>(
+    ['channels', 'o1'],
+    [{ id: 'c1', name: 'geral' }],
+  );
+  qc.setQueryData<ChannelMembers>(['members', 'o1', 'c1'], {
+    members: [{ id: 'm1', name: 'Ana' }],
+    agents: [{ id: 'a1', name: 'Bolt', handle: 'bolt', avatar: null }],
+  });
+  qc.setQueryData(['agents', 'o1'], [agentFixture()]);
+  return qc;
+};
+
+describe('A3: eventos do time no cache', () => {
+  it('channel.updated troca tópico/chefe do canal na lista', () => {
+    const qc = setup();
+    applyTeamEvent(qc, 'o1', {
+      type: 'channel.updated',
+      channel: channelFixture({ topic: 'Bom dia', chiefAgentId: 'a1' }),
+    });
+    const list = qc.getQueryData<ChannelSummary[]>(['channels', 'o1']);
+    expect(list?.[0]?.topic).toBe('Bom dia');
+    expect(list?.[0]?.chiefAgentId).toBe('a1');
+  });
+
+  it('channel.created entra na lista uma vez só', () => {
+    const qc = setup();
+    const ev = {
+      type: 'channel.created' as const,
+      channel: channelFixture({ id: 'c2', name: 'dev' }),
+    };
+    applyTeamEvent(qc, 'o1', ev);
+    applyTeamEvent(qc, 'o1', ev);
+    expect(qc.getQueryData<ChannelSummary[]>(['channels', 'o1'])).toHaveLength(
+      2,
+    );
+  });
+
+  it('channel.members converte MemberRef[] em pessoas + agentes', () => {
+    const qc = setup();
+    applyTeamEvent(qc, 'o1', {
+      type: 'channel.members',
+      channelId: 'c1',
+      members: [
+        { kind: 'member', id: 'm1', name: 'Ana' },
+        { kind: 'member', id: 'm2', name: 'Bia' },
+        { kind: 'agent', id: 'a2', handle: 'yardie', name: 'Yardie', role: 'workspace_bot' },
+      ],
+    });
+    const m = qc.getQueryData<ChannelMembers>(['members', 'o1', 'c1']);
+    expect(m?.members.map((x) => x.name)).toEqual(['Ana', 'Bia']);
+    expect(m?.agents.map((x) => x.handle)).toEqual(['yardie']);
+  });
+
+  it('agent.updated atualiza a lista de agentes e o nome nos canais', () => {
+    const qc = setup();
+    applyTeamEvent(qc, 'o1', {
+      type: 'agent.updated',
+      agent: agentFixture({ name: 'Bolt 2', handle: 'bolt2' }),
+    });
+    expect(
+      qc.getQueryData<{ name: string }[]>(['agents', 'o1'])?.[0]?.name,
+    ).toBe('Bolt 2');
+    const m = qc.getQueryData<ChannelMembers>(['members', 'o1', 'c1']);
+    expect(m?.agents[0]).toMatchObject({ name: 'Bolt 2', handle: 'bolt2' });
+  });
+
+  it('agent.updated de agente novo entra na lista', () => {
+    const qc = setup();
+    applyTeamEvent(qc, 'o1', {
+      type: 'agent.updated',
+      agent: agentFixture({ id: 'a9', handle: 'novo' }),
+    });
+    expect(qc.getQueryData<unknown[]>(['agents', 'o1'])).toHaveLength(2);
+  });
+
+  it('agent.deleted some da lista, dos canais e zera o chefe', () => {
+    const qc = setup();
+    qc.setQueryData<ChannelSummary[]>(
+      ['channels', 'o1'],
+      [{ id: 'c1', name: 'geral', chiefAgentId: 'a1' }],
+    );
+    applyTeamEvent(qc, 'o1', { type: 'agent.deleted', agentId: 'a1' });
+    expect(qc.getQueryData<unknown[]>(['agents', 'o1'])).toHaveLength(0);
+    expect(
+      qc.getQueryData<ChannelMembers>(['members', 'o1', 'c1'])?.agents,
+    ).toHaveLength(0);
+    expect(
+      qc.getQueryData<ChannelSummary[]>(['channels', 'o1'])?.[0]
+        ?.chiefAgentId,
+    ).toBeNull();
+  });
+
+  it('sem cache carregado, não inventa dados', () => {
+    const qc = new QueryClient();
+    applyTeamEvent(qc, 'o1', { type: 'agent.deleted', agentId: 'a1' });
+    expect(qc.getQueryData(['agents', 'o1'])).toBeUndefined();
+  });
+});

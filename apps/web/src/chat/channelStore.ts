@@ -7,7 +7,11 @@ import {
   emptyChannelState,
 } from './reducer';
 import { DONE_VISIBLE_MS } from './runState';
-import type { MessageAuthor, ServerEvent } from './types';
+import {
+  type ChannelEvent,
+  isTeamEvent,
+  type MessageAuthor,
+} from './types';
 
 type Clock = {
   setTimeout: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>;
@@ -23,7 +27,7 @@ export type ChannelStoreArgs = {
   clock?: Clock;
 };
 
-const eventChannelId = (e: ServerEvent): string =>
+const eventChannelId = (e: ChannelEvent): string =>
   e.type === 'message.created'
     ? e.message.channelId
     : e.type === 'run.updated'
@@ -96,7 +100,7 @@ export function createChannelStore({
       .catch(() => undefined);
 
   /** 200 → aplica o evento; 403 → mensagem no cartão; 409 → recarrega o estado real. */
-  const act = async (id: string, call: () => Promise<ServerEvent>) => {
+  const act = async (id: string, call: () => Promise<ChannelEvent>) => {
     try {
       dispatch({ type: 'event', event: await call() });
     } catch (e) {
@@ -132,6 +136,7 @@ export function createChannelStore({
       void reload();
       stopRealtime = realtime.connect(orgId, {
         onEvent: (event) => {
+          if (isTeamEvent(event)) return; // vai para o cache da org
           const evChannel = eventChannelId(event);
           if (evChannel === channelId) dispatch({ type: 'event', event });
         },
