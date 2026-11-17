@@ -303,6 +303,16 @@ describe('server API', () => {
       await app.request(`${path}?limit=2`, { headers })
     ).json()) as typeof page;
     expect(failedPage.runs).toHaveLength(0);
+    for (const status of ['done', 'canceled'] as const) {
+      await db.update(schema.agentRuns).set({ status }).where(eq(schema.agentRuns.id, runId));
+      const terminal = (await (await app.request(`${path}?limit=2`, { headers })).json()) as typeof page;
+      expect(terminal.runs).toHaveLength(0);
+    }
+    await db.update(schema.agentRuns).set({
+      status: 'failed', finishedAt: new Date(),
+    }).where(eq(schema.agentRuns.id, runId));
+    const recentFailure = (await (await app.request(`${path}?limit=2`, { headers })).json()) as typeof page;
+    expect(recentFailure.runs.map(({ status }) => status)).toEqual(['failed']);
     const beforeResponse = await app.request(
       `${path}?before=${second.message.id}&limit=1`,
       { headers },
@@ -527,5 +537,47 @@ describe('server API', () => {
     });
     expect(received).toHaveLength(0);
     await realtime.closeAll();
+  });
+
+  it('closes browser websocket attempts without a session or organization membership', async () => {
+    const { db, auth, engine } = await fixture();
+    const session = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, session.user.id);
+    const outsider = await createTestSession(db);
+    const realtime = createBrowserRealtime({ db, auth, engine });
+    await realtime.ready;
+    const closed: number[] = [];
+    const socket = () => ({
+      send() {},
+      close(code?: number) { if (code !== undefined) closed.push(code); },
+    });
+    await realtime.open(socket(), new Request(`http://localhost/api/ws?orgId=${orgId}`));
+    await realtime.open(socket(), new Request(`http://localhost/api/ws?orgId=${orgId}`, {
+      headers: { cookie: outsider.cookie },
+    }));
+    expect(closed).toEqual([1008, 1008]);
+    await realtime.closeAll();
+  });
+
+  it('rate limits repeated failed sign-in attempts when enabled', async () => {
+    const db = await createTestDb();
+    databases.push(db);
+    const auth = createAuth({
+      db,
+      secret: 'test-secret-that-is-at-least-32-characters-long',
+      baseURL: 'http://localhost:3000',
+      trustedOrigins: ['http://localhost:3000'],
+      rateLimit: true,
+    });
+    let rateLimited = false;
+    for (let attempt = 0; attempt < 15 && !rateLimited; attempt += 1) {
+      const response = await auth.handler(new Request('http://localhost:3000/api/auth/sign-in/email', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: 'http://localhost:3000' },
+        body: JSON.stringify({ email: 'missing@example.com', password: 'wrong-password' }),
+      }));
+      rateLimited = response.status === 429;
+    }
+    expect(rateLimited).toBe(true);
   });
 });
