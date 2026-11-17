@@ -1,12 +1,15 @@
 import { serveStatic } from 'hono/bun';
 import { Hono } from 'hono';
-import type { MachineHub } from './machines/hub';
-
-type Socket = Parameters<MachineHub['open']>[0] & { data: { kind: 'runner' | 'browser'; request?: Request } };
+type Socket = { send(data: string): unknown; close(code?: number, reason?: string): unknown; data: Record<string, unknown> & { kind: 'runner' | 'browser'; request?: Request } };
+type Hub = {
+  open(socket: Socket): unknown;
+  message(socket: Socket, message: unknown): unknown;
+  close(socket: Socket): unknown;
+};
 type Realtime = {
   open(socket: { send(data: string): void; close(code?: number, reason?: string): void }, request: Request): void | Promise<void>;
-  message(socket: never, message: string | ArrayBuffer): void | Promise<void>;
-  close(socket: never): void | Promise<void>;
+  message(socket: Socket, message: string | ArrayBuffer | Uint8Array): void | Promise<void>;
+  close(socket: Socket): void | Promise<void>;
   closeAll?: () => Promise<void>;
 };
 type App = { fetch(request: Request): Response | Promise<Response> };
@@ -20,7 +23,7 @@ export function createServer({
   readFile = (path: string) => Bun.file(path).text(),
 }: {
   app: App;
-  hub: Pick<MachineHub, 'open' | 'message' | 'close'>;
+  hub: Hub;
   realtime: Realtime;
   production?: boolean;
   webRoot?: string;
@@ -35,17 +38,17 @@ export function createServer({
     });
   }
   const websocket = {
-    open(socket: Socket) {
-      if (socket.data.kind === 'runner') hub.open(socket);
-      else void realtime.open(socket, socket.data.request as Request);
+    async open(socket: Socket) {
+      if (socket.data.kind === 'runner') await hub.open(socket);
+      else await realtime.open(socket, socket.data.request as Request);
     },
-    message(socket: Socket, message: string | ArrayBuffer) {
-      if (socket.data.kind === 'runner') void hub.message(socket, message);
-      else void realtime.message(socket as never, message);
+    async message(socket: Socket, message: string | ArrayBuffer | Uint8Array) {
+      if (socket.data.kind === 'runner') await hub.message(socket, message);
+      else await realtime.message(socket, message);
     },
-    close(socket: Socket) {
-      if (socket.data.kind === 'runner') void hub.close(socket);
-      else void realtime.close(socket as never);
+    async close(socket: Socket) {
+      if (socket.data.kind === 'runner') await hub.close(socket);
+      else await realtime.close(socket);
     },
   };
   return {
