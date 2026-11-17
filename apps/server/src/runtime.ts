@@ -8,6 +8,7 @@ export async function startServerRuntime({
   migrations,
   startWorker,
   recoverStaleRuns,
+  expirePending = async () => {},
   serve,
   closeBrowser,
   closeDatabase = async () => {},
@@ -18,6 +19,7 @@ export async function startServerRuntime({
   migrations: () => Promise<void>;
   startWorker: (concurrency: number) => Promise<Worker>;
   recoverStaleRuns: (staleAfterMs: number) => Promise<unknown>;
+  expirePending?: () => Promise<unknown>;
   serve: () => {
     stop(closeActiveConnections?: boolean): unknown;
     port?: number | undefined;
@@ -33,14 +35,22 @@ export async function startServerRuntime({
   await migrations();
   const worker = await startWorker(concurrency);
   let recovery: Promise<unknown> | undefined;
+  let expiration: Promise<unknown> | undefined;
   const recoveryTimer = setInterval(() => {
-    // Sem sobreposição: se a anterior ainda roda, pula este tick.
-    if (recovery) return;
-    recovery = recoverStaleRuns(5 * 60_000)
-      .catch((error) => console.error('Stale run recovery failed', error))
-      .finally(() => {
-        recovery = undefined;
-      });
+    if (!recovery)
+      recovery = recoverStaleRuns(5 * 60_000)
+        .catch((error) => console.error('Stale run recovery failed', error))
+        .finally(() => {
+          recovery = undefined;
+        });
+    if (!expiration)
+      expiration = expirePending()
+        .catch((error) =>
+          console.error('Pending gateway expiration failed', error),
+        )
+        .finally(() => {
+          expiration = undefined;
+        });
   }, 60_000);
   const server = serve();
   let shutdown: Promise<void> | undefined;
@@ -71,6 +81,7 @@ export async function startServerRuntime({
           }
         } finally {
           await recovery;
+          await expiration;
           await closeBrowser();
           server.stop(true);
           await closeDatabase();

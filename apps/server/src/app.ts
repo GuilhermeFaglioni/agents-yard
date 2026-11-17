@@ -1,6 +1,12 @@
 import type { Db } from '@agents-yard/db';
 import { schema } from '@agents-yard/db';
-import { EngineError, type MessageDTO, type RunDTO } from '@agents-yard/engine';
+import {
+  EngineError,
+  formatStepSummary,
+  GatewayError,
+  type MessageDTO,
+  type RunDTO,
+} from '@agents-yard/engine';
 import { and, desc, eq, gte, inArray, lt, or } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { z } from 'zod';
@@ -18,6 +24,20 @@ type Engine = {
   }) => Promise<{ message: MessageDTO; runs: RunDTO[]; created: boolean }>;
   loadMessage: (id: string) => Promise<MessageDTO>;
   loadRun: (id: string) => Promise<RunDTO>;
+  gateway?: {
+    decideApproval(input: {
+      orgId: string;
+      approvalId: string;
+      memberId: string;
+      decision: 'approve' | 'deny';
+    }): Promise<unknown>;
+    answerQuestion(input: {
+      orgId: string;
+      questionId: string;
+      memberId: string;
+      answer: string;
+    }): Promise<unknown>;
+  };
 };
 
 const messageInput = z.object({
@@ -149,6 +169,25 @@ export function createApp({
           : error.code === 'NotFound'
             ? 'not_found'
             : 'not_member';
+      return c.json({ error: { code, message: error.message } }, status as 400);
+    }
+    if (error instanceof GatewayError) {
+      const code =
+        error.code === 'Forbidden'
+          ? 'not_allowed'
+          : error.code === 'NotFound'
+            ? 'not_found'
+            : error.code === 'ValidationError'
+              ? 'invalid_body'
+              : error.message;
+      const status =
+        error.code === 'Forbidden'
+          ? 403
+          : error.code === 'NotFound'
+            ? 404
+            : error.code === 'ValidationError'
+              ? 400
+              : 409;
       return c.json({ error: { code, message: error.message } }, status as 400);
     }
     return c.json(
@@ -283,7 +322,12 @@ export function createApp({
             and(
               inArray(schema.agentRuns.triggerMessageId, ids),
               or(
-                inArray(schema.agentRuns.status, ['queued', 'running']),
+                inArray(schema.agentRuns.status, [
+                  'queued',
+                  'running',
+                  'waiting_approval',
+                  'waiting_input',
+                ]),
                 and(
                   eq(schema.agentRuns.status, 'failed'),
                   gte(schema.agentRuns.finishedAt, new Date(now - 86_400_000)),
@@ -295,7 +339,175 @@ export function createApp({
     const loadedRuns = await Promise.all(
       runs.map(({ id }) => engine.loadRun(id)),
     );
-    return c.json({ messages, runs: loadedRuns });
+    const runIds = loadedRuns.map((run) => run.id);
+    const stepRows = runIds.length
+      ? await db
+          .select()
+          .from(schema.agentRunSteps)
+          .where(
+            and(
+              inArray(schema.agentRunSteps.runId, runIds),
+              inArray(schema.agentRunSteps.kind, ['tool_call', 'tool_result']),
+            ),
+          )
+          .orderBy(schema.agentRunSteps.seq)
+      : [];
+    const steps = stepRows.reduce((acc, row) => {
+      const list = acc.get(row.runId) ?? [];
+      if (list.length < 50) {
+        const data = row.data as Record<string, unknown>;
+        const name = typeof data.name === 'string' ? data.name : null;
+        const summary = formatStepSummary({
+          kind: row.kind as 'tool_call' | 'tool_result',
+          name,
+          input: data.input,
+          output: data.output,
+        });
+        list.push({
+          runId: row.runId,
+          channelId,
+          seq: row.seq,
+          kind: row.kind,
+          toolUseId: String(data.toolUseId ?? ''),
+          name,
+          summary,
+          ok: typeof data.ok === 'boolean' ? data.ok : null,
+          createdAt: row.createdAt.toISOString(),
+        });
+        acc.set(row.runId, list);
+      }
+      return acc;
+    }, new Map<string, Record<string, unknown>[]>());
+    // Cartões: de TODAS as execuções da página (inclusive done/canceled), §7.
+    const pageRunIds = ids.length
+      ? (
+          await db
+            .select({ id: schema.agentRuns.id })
+            .from(schema.agentRuns)
+            .where(inArray(schema.agentRuns.triggerMessageId, ids))
+        ).map((row) => row.id)
+      : [];
+    const since = new Date(now - 86_400_000);
+    const [approvalRows, questionRows] = pageRunIds.length
+      ? await Promise.all([
+          db
+            .select({ row: schema.approvals, memberName: schema.user.name })
+            .from(schema.approvals)
+            .leftJoin(
+              schema.members,
+              eq(schema.approvals.decidedByMemberId, schema.members.id),
+            )
+            .leftJoin(schema.user, eq(schema.members.userId, schema.user.id))
+            .where(
+              and(
+                inArray(schema.approvals.runId, pageRunIds),
+                or(
+                  eq(schema.approvals.status, 'pending'),
+                  gte(schema.approvals.decidedAt, since),
+                  and(
+                    eq(schema.approvals.status, 'expired'),
+                    gte(schema.approvals.expiresAt, since),
+                  ),
+                ),
+              ),
+            ),
+          db
+            .select({
+              row: schema.agentQuestions,
+              memberName: schema.user.name,
+            })
+            .from(schema.agentQuestions)
+            .leftJoin(
+              schema.members,
+              eq(schema.agentQuestions.answeredByMemberId, schema.members.id),
+            )
+            .leftJoin(schema.user, eq(schema.members.userId, schema.user.id))
+            .where(
+              and(
+                inArray(schema.agentQuestions.runId, pageRunIds),
+                or(
+                  eq(schema.agentQuestions.status, 'pending'),
+                  gte(schema.agentQuestions.answeredAt, since),
+                  and(
+                    eq(schema.agentQuestions.status, 'expired'),
+                    gte(schema.agentQuestions.expiresAt, since),
+                  ),
+                ),
+              ),
+            ),
+        ])
+      : [[], []];
+    const approvals = approvalRows.map(({ row, memberName }) => ({
+      id: row.id,
+      runId: row.runId,
+      agentId: row.agentId,
+      channelId: row.channelId,
+      title: row.title,
+      detail: row.detail,
+      status: row.status,
+      decidedBy: row.decidedByMemberId
+        ? { id: row.decidedByMemberId, name: memberName ?? '' }
+        : null,
+      expiresAt: row.expiresAt.toISOString(),
+      createdAt: row.createdAt.toISOString(),
+    }));
+    const questions = questionRows.map(({ row, memberName }) => ({
+      id: row.id,
+      runId: row.runId,
+      agentId: row.agentId,
+      channelId: row.channelId,
+      question: row.question,
+      options: row.options,
+      status: row.status,
+      answer: row.answer,
+      answeredBy: row.answeredByMemberId
+        ? { id: row.answeredByMemberId, name: memberName ?? '' }
+        : null,
+      createdAt: row.createdAt.toISOString(),
+    }));
+    return c.json({
+      messages,
+      runs: loadedRuns,
+      steps: [...steps.values()].flat(),
+      approvals,
+      questions,
+    });
+  });
+  app.post('/api/orgs/:orgId/approvals/:approvalId/decision', async (c) => {
+    if (!engine.gateway)
+      throw new HttpError(500, 'internal_error', 'Gateway unavailable');
+    const orgId = c.req.param('orgId');
+    const member = await requireOrg(orgId, c.get('session').user.id);
+    const body = z
+      .object({ decision: z.enum(['approve', 'deny']) })
+      .safeParse(await c.req.json().catch(() => null));
+    if (!body.success)
+      throw new HttpError(400, 'invalid_body', 'Invalid decision');
+    const approval = await engine.gateway.decideApproval({
+      orgId,
+      approvalId: c.req.param('approvalId'),
+      memberId: member.id,
+      decision: body.data.decision,
+    });
+    return c.json({ approval });
+  });
+  app.post('/api/orgs/:orgId/questions/:questionId/answer', async (c) => {
+    if (!engine.gateway)
+      throw new HttpError(500, 'internal_error', 'Gateway unavailable');
+    const orgId = c.req.param('orgId');
+    const member = await requireOrg(orgId, c.get('session').user.id);
+    const body = z
+      .object({ answer: z.string().min(1).max(4000) })
+      .safeParse(await c.req.json().catch(() => null));
+    if (!body.success)
+      throw new HttpError(400, 'invalid_body', 'Invalid answer');
+    const question = await engine.gateway.answerQuestion({
+      orgId,
+      questionId: c.req.param('questionId'),
+      memberId: member.id,
+      answer: body.data.answer,
+    });
+    return c.json({ question });
   });
   app.post('/api/orgs/:orgId/channels/:channelId/messages', async (c) => {
     const orgId = c.req.param('orgId');

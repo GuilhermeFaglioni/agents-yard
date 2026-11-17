@@ -2,6 +2,8 @@ import { db, pool } from '@agents-yard/db';
 import {
   createEngine,
   createGraphileQueue,
+  createToolGateway,
+  GatewayError,
   graphileTaskList,
 } from '@agents-yard/engine';
 import { run, runMigrations } from 'graphile-worker';
@@ -22,17 +24,103 @@ const auth = createAuth({
   baseURL: env.BETTER_AUTH_URL,
   trustedOrigins,
 });
-const hub = createMachineHub({ db });
 const eventBus = createPgEventBus(pool as never);
 let realtime!: ReturnType<typeof createBrowserRealtime>;
+const queue = createGraphileQueue();
+const gateway = createToolGateway({
+  db,
+  queue,
+  events: {
+    publish: (event) => {
+      if (event.type === 'approval.updated')
+        return eventBus.publish({
+          type: event.type,
+          orgId: event.orgId,
+          channelId: event.channelId,
+          approvalId: event.approval.id,
+        });
+      if (event.type === 'question.updated')
+        return eventBus.publish({
+          type: event.type,
+          orgId: event.orgId,
+          channelId: event.channelId,
+          questionId: event.question.id,
+        });
+      return eventBus.publish({
+        type: 'run.updated',
+        orgId: event.orgId,
+        channelId: event.channelId,
+        runId: event.runId,
+      });
+    },
+  },
+});
+const hub = createMachineHub({
+  db,
+  mcpCall: async (call, turn) => {
+    const ctx = turn.turnCtx;
+    if (!ctx)
+      return {
+        type: 'mcp.result',
+        id: call.id,
+        ok: false,
+        error: { code: 'forbidden', message: 'Turn context unavailable' },
+      };
+    try {
+      const result =
+        call.kind === 'list'
+          ? { tools: await gateway.listTools(ctx) }
+          : call.kind === 'permission'
+            ? await gateway.permission(ctx, {
+                tool: call.name ?? '',
+                input: call.input,
+                workdir: call.workdir,
+                home: call.home,
+              })
+            : await gateway.call(ctx, {
+                name: call.name ?? '',
+                input: call.input,
+              });
+      return { type: 'mcp.result', id: call.id, ok: true, result };
+    } catch (error) {
+      const code =
+        error instanceof GatewayError
+          ? error.code === 'Forbidden'
+            ? 'forbidden'
+            : error.code === 'ValidationError'
+              ? 'invalid'
+              : 'internal'
+          : 'internal';
+      return {
+        type: 'mcp.result',
+        id: call.id,
+        ok: false,
+        error: {
+          code,
+          message: error instanceof Error ? error.message : 'MCP call failed',
+        },
+      };
+    }
+  },
+});
 const engine = createEngine({
   db,
-  queue: createGraphileQueue(),
+  queue,
+  gateway,
   brainFor: (agent) => createRunnerBrain(hub, agent.machineId),
-  events: createEngineEvents(eventBus, (event) => realtime.publishDelta(event)),
+  events: createEngineEvents(
+    eventBus,
+    (event) => realtime.publishDelta(event),
+    (event) => realtime.publishStep(event),
+  ),
 });
 realtime = createBrowserRealtime({ db, auth, engine, eventBus });
-const app = createApp({ db, auth, engine, trustedOrigins });
+const app = createApp({
+  db,
+  auth,
+  engine: { ...engine, gateway },
+  trustedOrigins,
+});
 const composed = createServer({
   app,
   hub,
@@ -56,6 +144,7 @@ const runtime = await startServerRuntime({
       noHandleSignals: true,
     }),
   recoverStaleRuns: engine.recoverStaleRuns,
+  expirePending: gateway.expirePending,
   serve: () => Bun.serve({ port: env.PORT, ...composed }),
   closeBrowser: () => realtime.closeAll(),
   closeDatabase: () => pool.end(),

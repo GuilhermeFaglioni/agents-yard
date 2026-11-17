@@ -7,7 +7,19 @@ export type EventReference =
       channelId: string;
       messageId: string;
     }
-  | { type: 'run.updated'; orgId: string; channelId: string; runId: string };
+  | { type: 'run.updated'; orgId: string; channelId: string; runId: string }
+  | {
+      type: 'approval.updated';
+      orgId: string;
+      channelId: string;
+      approvalId: string;
+    }
+  | {
+      type: 'question.updated';
+      orgId: string;
+      channelId: string;
+      questionId: string;
+    };
 export interface EventBus {
   publish(reference: EventReference): Promise<void>;
   subscribe(
@@ -95,7 +107,14 @@ export function createPgEventBus(
           return;
         try {
           const data = JSON.parse(message.payload) as EventReference;
-          if (data.type === 'message.created' || data.type === 'run.updated')
+          if (
+            [
+              'message.created',
+              'run.updated',
+              'approval.updated',
+              'question.updated',
+            ].includes(data.type)
+          )
             void Promise.resolve()
               .then(() => listener(data))
               .catch(() => {
@@ -201,10 +220,14 @@ export function createEngineEvents(
   publishDelta: (
     event: Extract<EngineEvent, { type: 'run.delta' }>,
   ) => void | Promise<void>,
+  publishStep: (
+    _event: Extract<EngineEvent, { type: 'run.step' }>,
+  ) => void | Promise<void> = async () => {},
 ) {
   return {
     async publish(event: EngineEvent) {
       if (event.type === 'run.delta') return publishDelta(event);
+      if (event.type === 'run.step') return publishStep(event);
       return bus.publish(event);
     },
   };

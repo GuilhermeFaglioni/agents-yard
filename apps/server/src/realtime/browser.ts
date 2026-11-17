@@ -104,16 +104,82 @@ export function createBrowserRealtime({
     async (reference) => {
       await enqueue(reference.channelId, async () => {
         await sendToChannel(reference.orgId, reference.channelId, async () => {
-          const event =
-            reference.type === 'message.created'
-              ? {
-                  type: reference.type,
-                  message: await engine.loadMessage(reference.messageId),
-                }
-              : {
-                  type: reference.type,
-                  run: await engine.loadRun(reference.runId),
-                };
+          let event: Record<string, unknown>;
+          if (reference.type === 'message.created')
+            event = {
+              type: reference.type,
+              message: await engine.loadMessage(reference.messageId),
+            };
+          else if (reference.type === 'run.updated')
+            event = {
+              type: reference.type,
+              run: await engine.loadRun(reference.runId),
+            };
+          else if (reference.type === 'approval.updated') {
+            const [row] = await db
+              .select({
+                approval: schema.approvals,
+                memberName: schema.user.name,
+              })
+              .from(schema.approvals)
+              .leftJoin(
+                schema.members,
+                eq(schema.approvals.decidedByMemberId, schema.members.id),
+              )
+              .leftJoin(schema.user, eq(schema.members.userId, schema.user.id))
+              .where(eq(schema.approvals.id, reference.approvalId));
+            if (!row) throw new Error('Approval not found');
+            const a = row.approval;
+            event = {
+              type: reference.type,
+              approval: {
+                id: a.id,
+                runId: a.runId,
+                agentId: a.agentId,
+                channelId: a.channelId,
+                title: a.title,
+                detail: a.detail,
+                status: a.status,
+                decidedBy: a.decidedByMemberId
+                  ? { id: a.decidedByMemberId, name: row.memberName ?? '' }
+                  : null,
+                expiresAt: a.expiresAt.toISOString(),
+                createdAt: a.createdAt.toISOString(),
+              },
+            };
+          } else {
+            const [row] = await db
+              .select({
+                question: schema.agentQuestions,
+                memberName: schema.user.name,
+              })
+              .from(schema.agentQuestions)
+              .leftJoin(
+                schema.members,
+                eq(schema.agentQuestions.answeredByMemberId, schema.members.id),
+              )
+              .leftJoin(schema.user, eq(schema.members.userId, schema.user.id))
+              .where(eq(schema.agentQuestions.id, reference.questionId));
+            if (!row) throw new Error('Question not found');
+            const q = row.question;
+            event = {
+              type: reference.type,
+              question: {
+                id: q.id,
+                runId: q.runId,
+                agentId: q.agentId,
+                channelId: q.channelId,
+                question: q.question,
+                options: q.options,
+                status: q.status,
+                answer: q.answer,
+                answeredBy: q.answeredByMemberId
+                  ? { id: q.answeredByMemberId, name: row.memberName ?? '' }
+                  : null,
+                createdAt: q.createdAt.toISOString(),
+              },
+            };
+          }
           return JSON.stringify(event);
         });
       });
@@ -190,6 +256,18 @@ export function createBrowserRealtime({
             channelId: event.channelId,
             text: event.text,
           }),
+        );
+      });
+    },
+    async publishStep(event: Extract<EngineEvent, { type: 'run.step' }>) {
+      const [run] = await db
+        .select({ orgId: schema.agentRuns.orgId })
+        .from(schema.agentRuns)
+        .where(eq(schema.agentRuns.id, event.step.runId));
+      if (!run) return;
+      await enqueue(event.step.channelId, async () => {
+        await sendToChannel(run.orgId, event.step.channelId, async () =>
+          JSON.stringify(event),
         );
       });
     },

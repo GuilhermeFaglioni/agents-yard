@@ -57,6 +57,12 @@ export async function seedDevWorkspace({
     ownerUserId: existing.id,
     runnerTokenHash: createHash('sha256').update(runnerToken).digest('hex'),
   });
+  const instructions =
+    'Você pode criar e editar arquivos na sua pasta de trabalho e rodar comandos para realizar tarefas. Use ask_user quando faltar uma informação que só a pessoa pode fornecer. Explique brevemente o que estiver fazendo e aguarde aprovação para ações sensíveis.';
+  await db
+    .update(schema.agents)
+    .set({ instructions })
+    .where(eq(schema.agents.id, workspace.agentId));
   log(`Dev login: ${email} / ${password}`);
   log(
     `Runner: cd runner && RUNNER_TOKEN=${runnerToken} RUNNER_URL=${baseURL.replace(/^http/, 'ws')}/api/runner go run .`,

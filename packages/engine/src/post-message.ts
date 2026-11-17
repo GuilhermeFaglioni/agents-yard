@@ -134,6 +134,7 @@ export function createPostMessage({
             channelId: input.channelId,
             triggerMessageId: id,
             status: 'queued',
+            turnSeq: 1,
             hop: 0,
             transcript: { version: 1, turns: [] },
           });

@@ -95,3 +95,34 @@ it('R7: recuperação de execuções travadas não se sobrepõe e o shutdown esp
   await shutdown;
   expect(order).toEqual(['recovery.done', 'db.end']);
 });
+
+it('A11: expira pendências a cada minuto sem sobreposição e aguarda no shutdown', async () => {
+  let tick: (() => void) | undefined;
+  let calls = 0;
+  let finish: () => void = () => {};
+  const runtime = await startServerRuntime({
+    concurrency: 1,
+    migrations: async () => {},
+    startWorker: async () => ({ stop: async () => {}, kill: async () => {} }),
+    recoverStaleRuns: async () => {},
+    expirePending: () => {
+      calls++;
+      return new Promise<void>((resolve) => (finish = resolve));
+    },
+    setInterval: (fn) => {
+      tick = fn;
+      return 2 as unknown as ReturnType<typeof globalThis.setInterval>;
+    },
+    clearInterval: () => {},
+    serve: () => ({ stop: () => {} }),
+    closeBrowser: async () => {},
+  });
+  tick?.();
+  tick?.();
+  expect(calls).toBe(1);
+  const shutdown = runtime.shutdown();
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  expect(calls).toBe(1);
+  finish();
+  await shutdown;
+});

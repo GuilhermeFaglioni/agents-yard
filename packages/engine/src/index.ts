@@ -5,15 +5,17 @@ import type { EngineDeps } from './types';
 
 export function createEngine(deps: EngineDeps) {
   const postMessage = createPostMessage(deps);
-  const { executeRun, recoverStaleRuns } = createRunHandlers(deps);
+  const { executeRun, recoverStaleRuns, cancelRun } = createRunHandlers(deps);
   return {
     postMessage,
     executeRun,
     recoverStaleRuns,
+    cancelRun,
     loadMessage: (id: string) => loadMessage(deps.db, id),
     loadRun: (id: string) => loadRun(deps.db, id),
   };
 }
+export { formatStepSummary } from './execute-run';
 export type {
   ApprovalDTO,
   GatewayEvents,
@@ -38,5 +40,7 @@ export type {
   EngineEvent,
   MessageDTO,
   RunDTO,
+  RunStepEvent,
+  StepDTO,
 } from './types';
 export { EngineError, enginePackage } from './types';
