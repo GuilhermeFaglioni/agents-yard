@@ -267,6 +267,11 @@ it('A7: unknown tools and malformed permission inputs are denied without excepti
     });
     expect(unavailable.behavior).toBe('deny');
     expect(unavailable.message).toContain('não está disponível nesta versão');
+    const unavailableMalformed = await gateway.permission(ctx, {
+      tool: 'WebFetch', input: null, workdir: '/work/agent', home: '/home/runner',
+    });
+    expect(unavailableMalformed.behavior).toBe('deny');
+    expect(unavailableMalformed.message).toContain('não está disponível nesta versão');
     expect(await f.db.select().from(schema.approvals)).toHaveLength(0);
   } finally {
     await f.close();
@@ -553,13 +558,13 @@ it('A10b: serializes the last approval and answer and concurrent turn requests',
     expect(run?.turnSeq).toBe(2);
 
     const another = await runningContext(f);
-    const requests = await Promise.all([
-      gateway.permission(another, { tool: 'Read', input: { file_path: '/etc/hosts' }, workdir: '/work/agent', home: '/home/runner' }),
-      gateway.permission(another, { tool: 'Read', input: { file_path: '/etc/passwd' }, workdir: '/work/agent', home: '/home/runner' }),
-    ]);
-    expect(requests.every(x => x.behavior === 'deny')).toBe(true);
+    const requests = await Promise.all(['/etc/hosts','/etc/passwd','/tmp/outside','/var/log/x'].map(file_path =>
+      gateway.permission(another, { tool: 'Read', input: { file_path }, workdir: '/work/agent', home: '/home/runner' }),
+    ));
+    expect(requests.filter(x => x.message?.includes('Você já pediu 3 coisas')).length).toBe(1);
+    expect(await f.db.select().from(schema.approvals).where(eq(schema.approvals.runId, another.runId))).toHaveLength(3);
     const steps = await f.db.select().from(schema.agentRunSteps).where(eq(schema.agentRunSteps.runId, another.runId));
-    expect(steps.map(x => x.seq).sort()).toEqual([1, 2]);
+    expect(steps.map(x => x.seq).sort()).toEqual([1, 2, 3]);
   } finally {
     await f.close();
   }
@@ -698,7 +703,8 @@ it('A11: closeRun emits nothing if the enclosing transaction rolls back', async 
         throw new Error('rollback');
       }),
     ).rejects.toThrow('rollback');
-    expect(publish).toBeUndefined();
+    expect(publish).toBeFunction();
+    expect(events).toHaveLength(1);
     expect((await f.db.select().from(schema.agentRuns))[0]?.status).toBe(
       'running',
     );
