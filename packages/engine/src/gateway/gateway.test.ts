@@ -371,6 +371,46 @@ it('A8: an approval past its deadline conflicts as expired', async () => {
   }
 });
 
+it('checks terminal status before deadline for decided approvals and answered questions', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f);
+    let now = new Date('2026-11-17T12:00:00.000Z');
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      clock: () => now,
+      events: { publish() {} },
+    });
+    await gateway.permission(ctx, {
+      tool: 'Read', input: { file_path: '/etc/hosts' },
+      workdir: '/work/agent', home: '/home/runner',
+    });
+    await gateway.call(ctx, { name: 'ask_user', input: { question: 'Qual opção?' } });
+    const [approval] = await f.db.select().from(schema.approvals);
+    const [question] = await f.db.select().from(schema.agentQuestions);
+    await gateway.decideApproval({
+      orgId: f.orgId, approvalId: must(approval).id,
+      memberId: f.memberId, decision: 'approve',
+    });
+    await gateway.answerQuestion({
+      orgId: f.orgId, questionId: must(question).id,
+      memberId: f.memberId, answer: 'A',
+    });
+    now = new Date(now.getTime() + 25 * 60 * 60 * 1000);
+    await expect(gateway.decideApproval({
+      orgId: f.orgId, approvalId: must(approval).id,
+      memberId: f.memberId, decision: 'deny',
+    })).rejects.toMatchObject({ code: 'Conflict', message: 'already_decided' });
+    await expect(gateway.answerQuestion({
+      orgId: f.orgId, questionId: must(question).id,
+      memberId: f.memberId, answer: 'B',
+    })).rejects.toMatchObject({ code: 'Conflict', message: 'already_answered' });
+  } finally {
+    await f.close();
+  }
+});
+
 it('A8: question answers require channel membership and allow one answer', async () => {
   const f = await createEngineFixture();
   try {

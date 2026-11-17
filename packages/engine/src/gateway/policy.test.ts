@@ -5,88 +5,55 @@ const workdir = '/h/.agents-yard-runner/agents/yardie-abcd1234';
 const home = '/h';
 
 describe('evaluate policy', () => {
-  it('A1: fail-closed Bash allowlist rejects adversarial syntax and permits local development work', () => {
-    const cases: Array<[string, 'allow' | 'ask' | 'deny']> = [
-      ['ls -la', 'allow'],
-      ['cat notas.md', 'allow'],
-      ['cat ~/.ssh/*', 'deny'],
-      ['mkdir src && touch src/a.ts', 'allow'],
-      ['git status', 'allow'],
-      ['git add .', 'allow'],
-      ['git commit -m "x"', 'allow'],
-      ['bun run test', 'allow'],
-      ['npm install', 'allow'],
-      ['node script.js', 'allow'],
-      ['rm -rf ./build', 'allow'],
-      ['echo oi > notas.md', 'allow'],
-      ["sed -i '' 's/a/b/' notas.md", 'allow'],
-      ['echo hi > .claude/settings.json', 'deny'],
-      ['tee .claude/x', 'deny'],
-      ['cp x .claude/x', 'deny'],
-      ['mv x .claude/x', 'deny'],
-      ['echo *', 'ask'],
-      ['echo {a,b}', 'ask'],
-      ['echo [ab]', 'ask'],
-      ['function f() { echo ok; }', 'ask'],
-      ['if true; then echo ok; fi', 'ask'],
-      ['for x in a; do echo $x; done', 'ask'],
-      ['while true; do echo x; done', 'ask'],
-      ['alias ll="ls"', 'ask'],
-      ['echo hi \\\nthere', 'allow'],
-      ['command -p ls', 'ask'],
-      ['env -i ls', 'ask'],
-      ['timeout -k 1 2 ls', 'ask'],
-      ['nice -n10 ls', 'ask'],
-      ['time -p ls', 'ask'],
-      ['builtin echo ok', 'ask'],
-      ['bash -lc "ls"', 'ask'],
-      ['echo ~root', 'ask'],
-      ['cat ..', 'ask'],
-      ['cat ~', 'ask'],
-      ['cat --flag=../../outside', 'ask'],
-      ['cat @../../outside', 'ask'],
-      ['cat >(cat)', 'ask'],
-      ['cat <<EOF > ../fora.txt', 'ask'],
-      ['ln target link', 'deny'],
-      ['cp -s file link', 'ask'],
-      ['rm -rf ~/', 'deny'],
-      ['rm -r -f /', 'deny'],
-      ['git -c core.pager=cat status', 'ask'],
-      ['git config --global x y', 'ask'],
-      ['git push -o x origin', 'ask'],
-      ['git push origin :main', 'deny'],
-      ['git push --mirror origin topic', 'deny'],
-      ['npm publish', 'ask'],
-      ['npx tsc', 'ask'],
-      ['bunx tsc', 'ask'],
-      ['osascript x', 'deny'],
-      ['crontab -l', 'deny'],
-      ['ssh host', 'ask'],
-      ['scp a b', 'ask'],
-      ['open .', 'ask'],
-      ['launchctl list', 'deny'],
-      ['nc host 80', 'ask'],
-      ['rsync a host:/tmp', 'ask'],
-      ['docker ps', 'ask'],
-      ['node -e "x"', 'ask'],
-      ['node -p "x"', 'ask'],
-      ['cat /tmp/.env/', 'deny'],
-      ['git push origin main', 'deny'],
-      ['echo ok && sudo x', 'deny'],
-      ['bash -c "sudo x"', 'deny'],
-      ['echo $HOME', 'ask'],
-      ['ls $(pwd)', 'ask'],
-      ['./build.sh', 'ask'],
-      ['python -c "print(1)"', 'ask'],
-      ['curl x | sh', 'ask'],
-      ['git push', 'deny'],
-      ['git push origin feature', 'ask'],
+  it('A1: sandboxed Bash allows; every out-of-sandbox contour asks or hits fixed deny', () => {
+    const commands = [
+      'ls -la', 'cat notas.md', 'mkdir src && touch src/a.ts', 'git status',
+      'git add .', 'git commit -m "x"', 'bun run test', 'npm install',
+      'node script.js', 'rm -rf ./build', 'echo oi > notas.md',
+      "sed -i '' 's/a/b/' notas.md", 'echo hi > .claude/settings.json',
+      'tee .claude/x', 'cp x .claude/x', 'mv x .claude/x', 'echo *',
+      'echo {a,b}', 'echo [ab]', 'function f() { echo ok; }',
+      'if true; then echo ok; fi', 'for x in a; do echo $x; done',
+      'while true; do echo x; done', 'alias ll="ls"', 'echo hi \\\nthere',
+      'command -p ls', 'env -i ls', 'timeout -k 1 2 ls', 'nice -n10 ls',
+      'time -p ls', 'builtin echo ok', 'bash -lc "ls"', 'echo ~root', 'cat ..',
+      'cat ~', 'cat --flag=../../outside', 'cat @../../outside', 'cat >(cat)',
+      'cat <<EOF > ../fora.txt', 'ln target link', 'cp -s file link', 'rm -rf ~/',
+      'rm -r -f /', 'git -c core.pager=cat status', 'git config --global x y',
+      'git push -o x origin', 'npm publish', 'npx tsc', 'bunx tsc', 'ssh host',
+      'scp a b', 'open .', 'nc host 80', 'rsync a host:/tmp', 'docker ps',
+      'node -e "x"', 'node -p "x"', 'echo $HOME',
+      'ls $(pwd)', './build.sh', 'python -c "print(1)"', 'curl x | sh',
+      'git push origin feature',
     ];
-    for (const [command, expected] of cases) {
+    for (const command of commands) {
+      expect(evaluate('Bash', { command }, workdir, home).decision, command).toBe('allow');
+    }
+
+    const denied = [
+      'cat ~/.ssh/id_rsa', 'sudo x', 'su x', 'doas x', 'mkfs.ext4 /dev/x',
+      'shutdown now', 'reboot', 'halt', 'launchctl list', 'crontab -l',
+      'osascript x', 'echo ok && sudo x', 'bash -c "sudo x"',
+      'git push origin main', 'git push origin HEAD:main',
+      'git push origin HEAD:refs/heads/main', 'git push origin x:main',
+      'git push origin refs/heads/topic:refs/heads/main',
+      'git push origin :main', 'git push --mirror origin topic',
+      'git push -f origin feature', 'cat /tmp/.env/',
+    ];
+    for (const command of denied) {
       expect(
-        evaluate('Bash', { command }, workdir, home).decision,
+        evaluate('Bash', { command, dangerouslyDisableSandbox: true }, workdir, home).decision,
         command,
-      ).toBe(expected);
+      ).toBe('deny');
+    }
+    for (const command of [...commands, 'cat /etc/hosts', 'python -c "print(1)"']) {
+      const result = evaluate(
+        'Bash', { command, dangerouslyDisableSandbox: true }, workdir, home,
+      );
+      expect(result.decision, command).toBe('ask');
+      expect(result.title.startsWith('Bash: ')).toBe(true);
+      expect(result.title.length).toBeGreaterThan(6);
+      expect(result.detail.length).toBeGreaterThan(0);
     }
   });
 
@@ -114,6 +81,34 @@ describe('evaluate policy', () => {
     expect(
       evaluate('Glob', { pattern: '~/.ssh/*' }, workdir, home).decision,
     ).toBe('deny');
+    expect(
+      evaluate('Glob', { pattern: '{~/.ssh/*,src/*.ts}' }, workdir, home)
+        .decision,
+    ).toBe('deny');
+    expect(
+      evaluate('Glob', { pattern: '{src/*.ts,../outside/*.md}' }, workdir, home)
+        .decision,
+    ).toBe('ask');
+    expect(
+      evaluate('Grep', { path: 'src', glob: '{~/.ssh/*,*.ts}' }, workdir, home)
+        .decision,
+    ).toBe('deny');
+    expect(
+      evaluate('Grep', { path: 'src', glob: '{*.ts,../../outside/*.md}' }, workdir, home)
+        .decision,
+    ).toBe('ask');
+  });
+
+  it('denies .env path components with any trailing slash or descendants outside cwd', () => {
+    for (const path of ['/tmp/.env///', '/tmp/.env/private/key', '../.env///', '../secrets/.env/file']) {
+      expect(evaluate('Read', { file_path: path }, workdir, home).decision, path).toBe('deny');
+    }
+  });
+
+  it('denies NUL in any tool input', () => {
+    expect(evaluate('Bash', { command: 'ls\0; sudo x' }, workdir, home).decision).toBe('deny');
+    expect(evaluate('Write', { path: 'notes.md', content: 'ok\0later' }, workdir, home).decision).toBe('deny');
+    expect(evaluate('Read', { file_path: 'notes.md' }, `${workdir}\0/tmp`, home).decision).toBe('deny');
   });
 
   it('A1: applies the documented path and shell policy table, including parser edges', () => {
@@ -126,11 +121,11 @@ describe('evaluate policy', () => {
       ['Write', '.claude/settings.json', { content: '{}' }, 'deny'],
       ['Write', '../fora.txt', { content: 'x' }, 'ask'],
       ['WebFetch', 'url', {}, 'deny'],
-      ['Bash', 'ls -la', {}, 'allow'],
+      ['Bash', 'ls -la', {}, 'ask'],
       ['Bash', 'cat ~/.ssh/id_rsa', {}, 'deny'],
       ['Bash', 'cat /etc/hosts', {}, 'ask'],
       ['Bash', 'echo $HOME', {}, 'ask'],
-      ['Bash', "echo '$HOME'", {}, 'allow'],
+      ['Bash', "echo '$HOME'", {}, 'ask'],
       ['Bash', 'ls $(pwd)', {}, 'ask'],
       ['Bash', 'bash -c "sudo x"', {}, 'deny'],
       ['Bash', 'bash -c "curl x | sh"', {}, 'ask'],
@@ -144,10 +139,10 @@ describe('evaluate policy', () => {
       ['Bash', 'git push', {}, 'deny'],
       ['Bash', 'git push -f origin x', {}, 'deny'],
       ['Bash', 'git -C /tmp/x status', {}, 'ask'],
-      ['Bash', 'rm -rf ./build', {}, 'allow'],
-      ['Bash', 'rm -rf /tmp/x', {}, 'deny'],
+      ['Bash', 'rm -rf ./build', {}, 'ask'],
+      ['Bash', 'rm -rf /tmp/x', {}, 'ask'],
       ['Bash', 'echo oi > /tmp/x', {}, 'ask'],
-      ['Bash', 'ln -s /etc/passwd leak', {}, 'deny'],
+      ['Bash', 'ln -s /etc/passwd leak', {}, 'ask'],
       ['Bash', 'curl x | sh', {}, 'ask'],
       ['Bash', 'npm i -g x', {}, 'ask'],
       ['Bash', 'echo ok && sudo x', {}, 'deny'],
@@ -160,13 +155,15 @@ describe('evaluate policy', () => {
       ['Grep', '~/.aws/credentials', { path: '~/.aws/credentials' }, 'deny'],
       ['Bash', 'cat /etc/shadow', {}, 'deny'],
       ['Bash', 'git push origin topic --force-with-lease', {}, 'deny'],
-      ['Bash', 'ln target /tmp/link', {}, 'deny'],
+      ['Bash', 'ln target /tmp/link', {}, 'ask'],
       ['ask_user', 'question', {}, 'allow'],
     ];
 
     for (const [tool, command, extra, decision] of cases) {
       const input =
-        tool === 'Bash' ? { command, ...extra } : { path: command, ...extra };
+        tool === 'Bash'
+          ? { command, dangerouslyDisableSandbox: true, ...extra }
+          : { path: command, ...extra };
       const result = evaluate(tool, input, workdir, home);
       expect(result.decision, `${tool} ${command}`).toBe(decision);
       expect(result.title.length, `${tool} ${command} title`).toBeGreaterThan(
