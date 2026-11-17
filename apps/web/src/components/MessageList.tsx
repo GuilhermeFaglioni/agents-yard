@@ -104,8 +104,17 @@ function Row({
                   <span className="ay-badge" data-badge={row.badge.kind}>
                     {row.badge.kind === 'chief'
                       ? t('badgeChief')
-                      : t('badgeCalledBy', { handle: row.badge.by })}
+                      : row.badge.kind === 'requested'
+                        ? t('badgeRequestedBy', { handle: row.badge.by })
+                        : t('badgeCalledBy', { handle: row.badge.by })}
                   </span>
+                )}
+                {row.waitingFor && row.waitingFor.length > 0 && (
+                  <p className="ay-waiting-agents">
+                    {t('waitingAgents', {
+                      handles: row.waitingFor.map((h) => `@${h}`).join(', '),
+                    })}
+                  </p>
                 )}
                 {row.runId !== undefined ? (
                   row.parts.map((p, pi) =>

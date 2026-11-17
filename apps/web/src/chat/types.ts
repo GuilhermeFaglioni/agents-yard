@@ -17,6 +17,7 @@ export type RunStatus =
   | 'running'
   | 'waiting_approval'
   | 'waiting_input'
+  | 'waiting_agents'
   | 'done'
   | 'failed'
   | 'canceled';
@@ -90,6 +91,9 @@ export type RunDTO = {
   errorCode: RunErrorCode | null;
   /** Por que a execução existe (§6); opcional até o servidor entregar. */
   reason?: RunReason;
+  /** Execução mãe (delegação, passo 3 fatia 07); opcional até o servidor entregar. */
+  parentRunId?: string | null;
+  task?: string | null;
   /** ISO do servidor; só o mais novo vale. Opcional até o servidor entregar (contrato §7). */
   updatedAt?: string;
 };
@@ -98,7 +102,11 @@ export type StepDTO = {
   runId: string;
   channelId: string;
   seq: number;
-  kind: 'tool_call' | 'tool_result';
+  kind: 'tool_call' | 'tool_result' | 'delegate' | 'silent';
+  /** Só em passo `delegate`. */
+  agent?: string | null;
+  task?: string | null;
+  childRunId?: string | null;
   toolUseId: string | null;
   name: string | null;
   summary: string;

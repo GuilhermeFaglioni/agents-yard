@@ -24,7 +24,10 @@ export type RowPart =
   | { kind: 'text'; id: string; body: string; streaming: boolean };
 
 /** Selo do bloco da execução: "como chefe" ou "chamado por @x" (§7). */
-export type RowBadge = { kind: 'chief' } | { kind: 'handoff'; by: string };
+export type RowBadge =
+  | { kind: 'chief' }
+  | { kind: 'handoff'; by: string }
+  | { kind: 'requested'; by: string };
 
 export type ListRow = {
   /** `run:<id>` para o bloco de uma execução (estável do início ao fim); senão clientId/id. */
@@ -41,6 +44,8 @@ export type ListRow = {
   live: boolean;
   runId?: string | undefined;
   runStatus?: RunView['status'] | undefined;
+  /** Handles das filhas ativas enquanto a execução está em `waiting_agents`. */
+  waitingFor?: string[] | undefined;
   badge?: RowBadge | undefined;
   /** Conteúdo do bloco da execução: passos → cartões → texto, por trecho (vazio em mensagens comuns). */
   parts: RowPart[];
@@ -50,6 +55,9 @@ type Item =
   | { t: string; kind: 'step'; step: StepDTO }
   | { t: string; kind: 'approval'; approval: ApprovalDTO }
   | { t: string; kind: 'question'; question: QuestionDTO };
+
+const isSilentStep = (s: StepDTO) =>
+  s.kind === 'silent' || (s.name ?? '').endsWith('stay_silent');
 
 const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -146,7 +154,7 @@ export function buildRows(
   for (const runId of runIds) {
     const run = state.runs[runId];
     const msgs = msgsByRun.get(runId) ?? [];
-    const steps = state.steps[runId] ?? [];
+    const steps = (state.steps[runId] ?? []).filter((s) => !isSilentStep(s));
     const approvals = Object.values(state.approvals)
       .filter((a) => a.runId === runId)
       .sort((a, b) => cmp(a.createdAt, b.createdAt));
@@ -193,12 +201,31 @@ export function buildRows(
     );
     const last = msgs[msgs.length - 1];
     const by = trigger?.author.kind === 'agent' ? trigger.author.handle : '';
+    const parentRun = run?.parentRunId
+      ? state.runs[run.parentRunId]
+      : undefined;
+    const parentHandle = parentRun
+      ? agents.find((a) => a.id === parentRun.agentId)?.handle
+      : undefined;
+    const waitingFor =
+      run?.status === 'waiting_agents'
+        ? Object.values(state.runs)
+            .filter(
+              (c) =>
+                c.parentRunId === runId &&
+                !['done', 'failed', 'canceled'].includes(c.status),
+            )
+            .map((c) => agents.find((a) => a.id === c.agentId)?.handle ?? '')
+            .filter(Boolean)
+        : undefined;
     const badge: RowBadge | undefined =
-      run?.reason === 'chief'
-        ? { kind: 'chief' }
-        : run?.reason === 'handoff' && by
-          ? { kind: 'handoff', by }
-          : undefined;
+      run?.parentRunId && parentHandle
+        ? { kind: 'requested', by: parentHandle }
+        : run?.reason === 'chief'
+          ? { kind: 'chief' }
+          : run?.reason === 'handoff' && by
+            ? { kind: 'handoff', by }
+            : undefined;
     const { state: avatarState, queued } = run
       ? agentStateFor(run.status, run.delta.length > 0, state.flash[runId])
       : { state: 'idle' as AgentState, queued: false };
@@ -240,6 +267,7 @@ export function buildRows(
         live: active,
         runId,
         runStatus: run?.status,
+        waitingFor,
         badge,
         parts,
       },

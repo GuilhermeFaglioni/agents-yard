@@ -4,6 +4,7 @@ import {
   Pencil,
   Search,
   Terminal,
+  Users,
   Wrench,
   X,
 } from 'lucide-react';
@@ -13,6 +14,8 @@ import type { StepDTO } from '../chat/types';
 
 const iconFor = (name: string | null) => {
   switch (name) {
+    case 'delegate':
+      return Users;
     case 'Bash':
       return Terminal;
     case 'Read':
@@ -48,7 +51,11 @@ export function StepsList({
           return (
             <li key={l.seq} className={l.ok === false ? 'bad' : undefined}>
               <Icon size={14} aria-hidden="true" />
-              <span className="ay-step-text">{l.summary}</span>
+              <span className="ay-step-text">
+                {l.kind === 'delegate' && l.agent
+                  ? t('stepDelegated', { handle: l.agent, task: l.task ?? '' })
+                  : l.summary}
+              </span>
               <span className="ay-step-ok">
                 {l.ok === true ? (
                   <Check size={14} aria-label={t('stepOk')} />

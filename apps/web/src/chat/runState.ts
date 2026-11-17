@@ -79,6 +79,7 @@ export function agentStateFor(
       return { state: hasDelta ? 'typing' : 'running', queued: false };
     case 'waiting_approval':
     case 'waiting_input':
+    case 'waiting_agents':
       return { state: 'waiting', queued: false };
     case 'done':
     case 'failed':
