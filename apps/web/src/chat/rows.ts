@@ -166,127 +166,218 @@ export function buildRows(
   type Block = { row: ListRow; time: string; anchor: string | null };
   const blocks: Block[] = [];
   const plain = state.messages.filter((m) => !m.runId);
+  const isTerminal = (st: string | undefined) =>
+    st === 'done' || st === 'failed' || st === 'canceled';
   for (const runId of runIds) {
     const run = state.runs[runId];
-    const msgs = msgsByRun.get(runId) ?? [];
-    const steps = visibleSteps(state.steps[runId] ?? []);
-    const approvals = Object.values(state.approvals)
+    const allMsgs = msgsByRun.get(runId) ?? [];
+    const allSteps = visibleSteps(state.steps[runId] ?? []);
+    const allApprovals = Object.values(state.approvals)
       .filter((a) => a.runId === runId)
       .sort((a, b) => cmp(a.createdAt, b.createdAt));
-    const questions = Object.values(state.questions)
+    const allQuestions = Object.values(state.questions)
       .filter((q) => q.runId === runId)
       .sort((a, b) => cmp(a.createdAt, b.createdAt));
-    const active =
-      !!run &&
-      !(
-        run.status === 'done' ||
-        run.status === 'failed' ||
-        run.status === 'canceled'
-      );
-    // parcial: enquanto ativa ou se falhou/cancelou; `done` já tem a mensagem final
-    const delta = run && run.status !== 'done' ? run.delta : '';
-    const parts = buildParts(msgs, steps, approvals, questions, delta, active);
-    const trigger = run
-      ? state.messages.find((m) => m.id === run.triggerMessageId)
-      : undefined;
-    if (!run && (msgs.length === 0 || parts.length === 0)) continue;
-    // terminada sem nada visível (ex.: chefe usou stay_silent): sem linha fantasma
-    if (run?.status === 'done' && parts.length === 0) continue;
-    const times = [
-      msgs[0]?.createdAt,
-      steps[0]?.createdAt,
-      approvals[0]?.createdAt,
-      questions[0]?.createdAt,
-    ].filter((x): x is string => !!x);
-    const first = times.sort(cmp)[0];
-    // Sem gatilho conhecido (recarga): âncora = última mensagem comum antes do primeiro item.
-    const anchor =
-      trigger?.id ??
-      (first
-        ? ([...plain].reverse().find((m) => m.createdAt <= first)?.id ?? null)
-        : null);
-    const authorMsg = msgs[0];
-    const agent = agents.find(
-      (a) =>
-        a.id ===
-        (run?.agentId ??
-          (authorMsg?.author.kind === 'agent'
-            ? authorMsg.author.id
-            : undefined)),
-    );
-    const last = msgs[msgs.length - 1];
-    const by = trigger?.author.kind === 'agent' ? trigger.author.handle : '';
-    const parentRun = run?.parentRunId
-      ? state.runs[run.parentRunId]
-      : undefined;
-    const parentHandle = parentRun
-      ? agents.find((a) => a.id === parentRun.agentId)?.handle
-      : undefined;
-    const waitingFor =
-      run?.status === 'waiting_agents'
-        ? Object.values(state.runs)
-            .filter(
-              (c) =>
-                c.parentRunId === runId &&
-                !['done', 'failed', 'canceled'].includes(c.status),
-            )
-            .map((c) => agents.find((a) => a.id === c.agentId)?.handle ?? '')
-            .filter(Boolean)
-        : undefined;
-    const badge: RowBadge | undefined =
-      run?.parentRunId && parentHandle
-        ? { kind: 'requested', by: parentHandle }
-        : run?.reason === 'chief'
-          ? { kind: 'chief' }
-          : run?.reason === 'handoff' && by
-            ? { kind: 'handoff', by }
-            : undefined;
-    const { state: avatarState, queued } = run
-      ? agentStateFor(run.status, run.delta.length > 0, state.flash[runId])
-      : { state: 'idle' as AgentState, queued: false };
-    const errorText =
-      run?.status === 'failed'
-        ? runErrorText(run.errorCode, lang)
-        : run?.status === 'canceled'
-          ? runErrorText('canceled', lang)
-          : undefined;
-    const message: ChatMessage = {
-      id: `run-${runId}`,
-      channelId: run?.channelId ?? authorMsg?.channelId ?? '',
-      body: last?.body ?? delta,
-      hop: 0,
-      createdAt: first ?? trigger?.createdAt ?? '',
-      clientId: null,
-      author:
-        authorMsg?.author.kind === 'agent'
-          ? authorMsg.author
-          : {
-              kind: 'agent',
-              id: run?.agentId ?? '',
-              name: agent?.name ?? '…',
-              handle: agent?.handle ?? '',
-              avatar: agent?.avatar ?? null,
-            },
-      runId,
-      status: 'sent',
+    // Retomada de `waiting_agents`: o que a mãe faz depois das filhas vira bloco de continuação.
+    const childIds = Object.values(state.runs)
+      .filter((c) => c.parentRunId === runId)
+      .map((c) => c.id);
+    const delegateSteps = allSteps.filter((x) => x.kind === 'delegate');
+    let boundary: string | undefined;
+    if (childIds.length > 0 || delegateSteps.length > 0) {
+      const childTimes: string[] = [];
+      for (const cid of childIds) {
+        for (const m of msgsByRun.get(cid) ?? []) childTimes.push(m.createdAt);
+        for (const st of state.steps[cid] ?? []) childTimes.push(st.createdAt);
+      }
+      if (childTimes.length > 0) boundary = childTimes.sort(cmp).pop();
+      else if (delegateSteps.length > 0) {
+        // sem filhas visíveis: o turno 1 termina no texto que segue a delegação
+        const lastDel = delegateSteps
+          .map((x) => x.createdAt)
+          .sort(cmp)
+          .pop();
+        boundary = allMsgs.find(
+          (m) => !!lastDel && m.createdAt >= lastDel,
+        )?.createdAt;
+      }
+    }
+    type Seg = {
+      cont: boolean;
+      msgs: ChatMessage[];
+      steps: StepDTO[];
+      approvals: ApprovalDTO[];
+      questions: QuestionDTO[];
     };
-    blocks.push({
-      time: first ?? trigger?.createdAt ?? '',
-      anchor,
-      row: {
-        key: `run:${runId}`,
-        message,
-        avatarState,
-        statusKey: queued ? 'queued' : statusKeyFor(avatarState),
-        errorText,
-        live: active,
+    const segments: Seg[] = [];
+    {
+      const B = boundary;
+      const inHead = (t: string) => !B || t <= B;
+      const head: Seg = {
+        cont: false,
+        msgs: allMsgs.filter((m) => inHead(m.createdAt)),
+        steps: allSteps.filter((x) => inHead(x.createdAt)),
+        approvals: allApprovals.filter((x) => inHead(x.createdAt)),
+        questions: allQuestions.filter((x) => inHead(x.createdAt)),
+      };
+      const tail: Seg = {
+        cont: true,
+        msgs: allMsgs.filter((m) => !inHead(m.createdAt)),
+        steps: allSteps.filter((x) => !inHead(x.createdAt)),
+        approvals: allApprovals.filter((x) => !inHead(x.createdAt)),
+        questions: allQuestions.filter((x) => !inHead(x.createdAt)),
+      };
+      const tailHas =
+        tail.msgs.length +
+          tail.steps.length +
+          tail.approvals.length +
+          tail.questions.length >
+        0;
+      // retomou e ainda não produziu nada visível: a continuação mostra o estado ao vivo
+      const resumedLive =
+        !!run &&
+        childIds.length > 0 &&
+        childIds.every((id) => isTerminal(state.runs[id]?.status)) &&
+        !isTerminal(run.status) &&
+        run.status !== 'waiting_agents';
+      const hasTail = !!B && (tailHas || resumedLive);
+      if (hasTail) segments.push(head, tail);
+      else
+        segments.push({
+          ...head,
+          msgs: allMsgs,
+          steps: allSteps,
+          approvals: allApprovals,
+          questions: allQuestions,
+        });
+    }
+    for (const seg of segments) {
+      const { msgs, steps, approvals, questions } = seg;
+      const isHead = segments.length > 1 && !seg.cont;
+      const contTime = boundary ? `${boundary}~` : '';
+      const active =
+        !!run &&
+        !(
+          run.status === 'done' ||
+          run.status === 'failed' ||
+          run.status === 'canceled'
+        );
+      // parcial: enquanto ativa ou se falhou/cancelou; `done` já tem a mensagem final
+      const delta = run && run.status !== 'done' && !isHead ? run.delta : '';
+      const parts = buildParts(
+        msgs,
+        steps,
+        approvals,
+        questions,
+        delta,
+        active,
+      );
+      const trigger = run
+        ? state.messages.find((m) => m.id === run.triggerMessageId)
+        : undefined;
+      if (!run && (msgs.length === 0 || parts.length === 0)) continue;
+      // terminada sem nada visível (ex.: chefe usou stay_silent): sem linha fantasma
+      if (run?.status === 'done' && parts.length === 0) continue;
+      const times = [
+        msgs[0]?.createdAt,
+        steps[0]?.createdAt,
+        approvals[0]?.createdAt,
+        questions[0]?.createdAt,
+      ].filter((x): x is string => !!x);
+      const first = times.sort(cmp)[0];
+      // Sem gatilho conhecido (recarga): âncora = última mensagem comum antes do primeiro item.
+      const anchor =
+        trigger?.id ??
+        (first
+          ? ([...plain].reverse().find((m) => m.createdAt <= first)?.id ?? null)
+          : null);
+      const authorMsg = msgs[0];
+      const agent = agents.find(
+        (a) =>
+          a.id ===
+          (run?.agentId ??
+            (authorMsg?.author.kind === 'agent'
+              ? authorMsg.author.id
+              : undefined)),
+      );
+      const last = msgs[msgs.length - 1];
+      const by = trigger?.author.kind === 'agent' ? trigger.author.handle : '';
+      const parentRun = run?.parentRunId
+        ? state.runs[run.parentRunId]
+        : undefined;
+      const parentHandle = parentRun
+        ? agents.find((a) => a.id === parentRun.agentId)?.handle
+        : undefined;
+      const waitingFor =
+        run?.status === 'waiting_agents' && !seg.cont
+          ? Object.values(state.runs)
+              .filter(
+                (c) =>
+                  c.parentRunId === runId &&
+                  !['done', 'failed', 'canceled'].includes(c.status),
+              )
+              .map((c) => agents.find((a) => a.id === c.agentId)?.handle ?? '')
+              .filter(Boolean)
+          : undefined;
+      const badge: RowBadge | undefined = seg.cont
+        ? undefined
+        : run?.parentRunId && parentHandle
+          ? { kind: 'requested', by: parentHandle }
+          : run?.reason === 'chief'
+            ? { kind: 'chief' }
+            : run?.reason === 'handoff' && by
+              ? { kind: 'handoff', by }
+              : undefined;
+      const { state: liveState, queued: liveQueued } = run
+        ? agentStateFor(run.status, run.delta.length > 0, state.flash[runId])
+        : { state: 'idle' as AgentState, queued: false };
+      const avatarState: AgentState = isHead ? 'done' : liveState;
+      const queued = isHead ? false : liveQueued;
+      const errorText = isHead
+        ? undefined
+        : run?.status === 'failed'
+          ? runErrorText(run.errorCode, lang)
+          : run?.status === 'canceled'
+            ? runErrorText('canceled', lang)
+            : undefined;
+      const message: ChatMessage = {
+        id: seg.cont ? `run-${runId}-cont` : `run-${runId}`,
+        channelId: run?.channelId ?? authorMsg?.channelId ?? '',
+        body: last?.body ?? delta,
+        hop: 0,
+        createdAt: first ?? (seg.cont ? contTime : trigger?.createdAt) ?? '',
+        clientId: null,
+        author:
+          authorMsg?.author.kind === 'agent'
+            ? authorMsg.author
+            : {
+                kind: 'agent',
+                id: run?.agentId ?? '',
+                name: agent?.name ?? '…',
+                handle: agent?.handle ?? '',
+                avatar: agent?.avatar ?? null,
+              },
         runId,
-        runStatus: run?.status,
-        waitingFor,
-        badge,
-        parts,
-      },
-    });
+        status: 'sent',
+      };
+      blocks.push({
+        time: first ?? (seg.cont ? contTime : trigger?.createdAt) ?? '',
+        anchor,
+        row: {
+          key: seg.cont ? `run:${runId}:cont` : `run:${runId}`,
+          message,
+          avatarState,
+          statusKey: queued ? 'queued' : statusKeyFor(avatarState),
+          errorText,
+          live: active && !isHead,
+          runId,
+          runStatus: run?.status,
+          waitingFor,
+          badge,
+          parts,
+        },
+      });
+    }
   }
   // Gatilho que é resposta de outro agente (repasse): o bloco vai para junto da âncora do bloco pai.
   const runOfMessage = new Map(
