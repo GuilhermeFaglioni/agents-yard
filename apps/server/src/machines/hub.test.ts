@@ -25,6 +25,51 @@ afterEach(async () => {
 });
 
 describe('MachineHub', () => {
+  it('não despacha request enquanto o hello aguarda a atualização online e welcome', async () => {
+    const db = await createTestDb();
+    cleanup.push(() => db.$client.close());
+    const blocked = new FakeSocket();
+    const originalUpdate = db.update.bind(db);
+    let releaseUpdate!: () => void;
+    let updateStarted!: () => void;
+    const started = new Promise<void>((resolve) => (updateStarted = resolve));
+    const gate = new Promise<void>((resolve) => (releaseUpdate = resolve));
+    const delayedDb = new Proxy(db, {
+      get(target, property, receiver) {
+        if (property !== 'update') return Reflect.get(target, property, receiver);
+        return (...args: Parameters<typeof db.update>) => {
+          const query = originalUpdate(...args);
+          return {
+            set(...setArgs: Parameters<typeof query.set>) {
+              const withSet = query.set(...setArgs);
+              return {
+                where(...whereArgs: Parameters<typeof withSet.where>) {
+                  updateStarted();
+                  return gate.then(() => withSet.where(...whereArgs));
+                },
+              };
+            },
+          };
+        };
+      },
+    });
+    const token = 'secret-token';
+    const tokenHash = await Bun.CryptoHasher.hash('sha256', token, 'hex');
+    await db.insert(schema.organizations).values({ id: 'slow-org', name: 'Slow', slug: 'slow' }).onConflictDoNothing();
+    await db.insert(schema.machines).values({ id: 'slow-machine', orgId: 'slow-org', name: 'Slow Runner', tokenHash }).onConflictDoNothing();
+    const slowHub = createMachineHub({ db: delayedDb as typeof db });
+    slowHub.open(blocked);
+    const helloPending = slowHub.message(blocked, JSON.stringify(hello(token)));
+    await started;
+    const iterator = slowHub.request('slow-machine', { ...brainTurn(), orgId: 'slow-org' }, new AbortController().signal)[Symbol.asyncIterator]();
+    const request = iterator.next();
+    expect(blocked.sent).toHaveLength(0);
+    releaseUpdate();
+    await helloPending;
+    expect(await request).toMatchObject({ value: { type: 'error', code: 'machine_offline' }, done: false });
+    expect(JSON.parse(blocked.sent[0] ?? 'null').type).toBe('welcome');
+  });
+
   it('A6: rejeita token e protocolo inválidos, autentica, grava online e ignora close atrasado', async () => {
     const db = await createTestDb();
     cleanup.push(() => db.$client.close());
