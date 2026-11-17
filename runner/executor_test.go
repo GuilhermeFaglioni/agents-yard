@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestA3BrainTurnStreamsSessionTextUsageAndFinalResult(t *testing.T) {
@@ -43,6 +44,64 @@ func TestA3BrainTurnStreamsSessionTextUsageAndFinalResult(t *testing.T) {
 	}
 	if delta.String() != result.Text {
 		t.Fatalf("A3: delta text duplicated or incomplete: %q != %q", delta.String(), result.Text)
+	}
+}
+
+func TestA5SystemPromptFileIsPrivateDuringTurnAndRemovedAfterward(t *testing.T) {
+	fixture, err := os.ReadFile(filepath.Join("testdata", "claude-2.1.323-success.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := t.TempDir()
+	pathFile, releaseFile := filepath.Join(base, "system-path"), filepath.Join(base, "release")
+	fake := filepath.Join(base, "claude")
+	script := "#!/bin/sh\nwhile [ \"$1\" != \"--append-system-prompt-file\" ]; do shift; done\nshift\nprintf '%s' \"$1\" > \"$SYSTEM_PATH_FILE\"\nwhile [ ! -f \"$RELEASE_FILE\" ]; do sleep 0.01; done\ncat >/dev/null\nprintf '%s' '" + strings.ReplaceAll(string(fixture), "'", "'\\''") + "'\n"
+	if err := os.WriteFile(fake, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CLAUDE_BIN", fake)
+	t.Setenv("RUNNER_HOME", filepath.Join(base, "home"))
+	t.Setenv("SYSTEM_PATH_FILE", pathFile)
+	t.Setenv("RELEASE_FILE", releaseFile)
+	finished := make(chan turnResult, 1)
+	go func() {
+		finished <- runTurn(context.Background(), brainTurnWire{RunID: "run-a5", Agent: brainAgentWire{ID: "agent-12345678", Handle: "helper"}, SystemPrompt: "secret system prompt", Prompt: "hello"}, func(brainEvent) error { return nil })
+	}()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if _, err := os.Stat(pathFile); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("A5: fake CLI did not receive system prompt path")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	pathData, err := os.ReadFile(pathFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	systemPath := string(pathData)
+	info, err := os.Stat(systemPath)
+	if err != nil {
+		t.Fatalf("A5: system prompt must exist during turn: %v", err)
+	}
+	if info.Mode().Perm() != 0600 {
+		t.Fatalf("A5: expected 0600 system prompt permissions, got %o", info.Mode().Perm())
+	}
+	content, err := os.ReadFile(systemPath)
+	if err != nil || string(content) != "secret system prompt" {
+		t.Fatalf("A5: unexpected system prompt file content %q, %v", content, err)
+	}
+	if err := os.WriteFile(releaseFile, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	result := <-finished
+	if !result.OK {
+		t.Fatalf("A5: fake turn failed: %+v", result)
+	}
+	if _, err := os.Stat(systemPath); !os.IsNotExist(err) {
+		t.Fatalf("A5: system prompt file should be removed after turn, stat error: %v", err)
 	}
 }
 
