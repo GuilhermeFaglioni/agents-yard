@@ -138,3 +138,25 @@ it('A6: ask_user shares the three-pending limit with approvals', async () => {
     await f.close();
   }
 });
+
+it('A7: unknown tools and malformed permission inputs are denied without exceptions', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f);
+    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish() {} } });
+    expect((await gateway.call(ctx, { name: 'not_a_tool', input: {} })).isError).toBe(true);
+    for (const req of [
+      { tool: 'Bash', input: { command: 42 } },
+      { tool: 'Read', input: {} },
+      { tool: 'Write', input: { file_path: 'notes.md' } },
+      { tool: 'WebFetch', input: { url: 'https://example.com' } },
+    ]) {
+      const result = await gateway.permission(ctx, { ...req, workdir: '/work/agent', home: '/home/runner' });
+      expect(result.behavior).toBe('deny');
+      expect(result.message.length).toBeGreaterThan(0);
+    }
+    expect(await f.db.select().from(schema.approvals)).toHaveLength(0);
+  } finally {
+    await f.close();
+  }
+});
