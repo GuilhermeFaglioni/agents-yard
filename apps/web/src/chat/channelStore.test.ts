@@ -113,11 +113,11 @@ describe('store do canal', () => {
     const t = setup('c1');
     t.store.start();
     t.handlers[0]?.onEvent({ type: 'run.updated', run: run('done') });
-    expect(Object.values(t.store.getState()).runs).toHaveLength(1);
+    expect(Object.values(t.store.getState().runs)).toHaveLength(1);
     const timer = t.timers.find((x) => x.live && x.ms === 3000);
     expect(timer).toBeDefined();
     timer?.fn();
-    expect(Object.values(t.store.getState()).runs).toHaveLength(0);
+    expect(Object.values(t.store.getState().runs)).toHaveLength(0);
   });
 
   it('A2: run done que chega pelo POST também expira', async () => {
@@ -126,9 +126,9 @@ describe('store do canal', () => {
     t.store.send('oi');
     t.posts[0]?.resolve({ message: msg(), runs: [run('done')] });
     await tick();
-    expect(Object.values(t.store.getState()).runs).toHaveLength(1);
+    expect(Object.values(t.store.getState().runs)).toHaveLength(1);
     t.timers.find((x) => x.live && x.ms === 3000)?.fn();
-    expect(Object.values(t.store.getState()).runs).toHaveLength(0);
+    expect(Object.values(t.store.getState().runs)).toHaveLength(0);
   });
 
   it('R8: reconexão mescla a página recarregada com o que já existe', async () => {
