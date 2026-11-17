@@ -93,7 +93,7 @@ func TestA7AuthenticationPlanLimitAndLostSessionFixtures(t *testing.T) {
 				turn.ResumeSessionID = &resume
 			}
 			result := runTurn(context.Background(), turn, func(brainEvent) error { return nil })
-			if result.Error == nil || result.Error.Code != tc.code {
+			if result.Error == nil || string(result.Error.Code) != tc.code {
 				t.Fatalf("A7: fixture should classify as %s, got %+v", tc.code, result)
 			}
 		})

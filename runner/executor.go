@@ -33,21 +33,21 @@ type brainAgentWire struct {
 }
 
 type brainEvent struct {
-	Type             string  `json:"type"`
-	SessionID        string  `json:"sessionId,omitempty"`
-	Text             string  `json:"text,omitempty"`
-	Source           string  `json:"source,omitempty"`
-	Model            string  `json:"model,omitempty"`
-	InputTokens      int64   `json:"inputTokens,omitempty"`
-	OutputTokens     int64   `json:"outputTokens,omitempty"`
-	CacheReadTokens  int64   `json:"cacheReadTokens,omitempty"`
-	CacheWriteTokens int64   `json:"cacheWriteTokens,omitempty"`
-	CostUSD          float64 `json:"costUsd,omitempty"`
-	Partial          bool    `json:"partial"`
-	ResetsAt         *string `json:"resetsAt"`
-	Code             string  `json:"code,omitempty"`
-	Message          string  `json:"message,omitempty"`
-	Retryable        bool    `json:"retryable,omitempty"`
+	Type             string         `json:"type"`
+	SessionID        string         `json:"sessionId,omitempty"`
+	Text             string         `json:"text,omitempty"`
+	Source           string         `json:"source,omitempty"`
+	Model            string         `json:"model,omitempty"`
+	InputTokens      int64          `json:"inputTokens,omitempty"`
+	OutputTokens     int64          `json:"outputTokens,omitempty"`
+	CacheReadTokens  int64          `json:"cacheReadTokens,omitempty"`
+	CacheWriteTokens int64          `json:"cacheWriteTokens,omitempty"`
+	CostUSD          float64        `json:"costUsd,omitempty"`
+	Partial          bool           `json:"partial"`
+	ResetsAt         *string        `json:"resetsAt"`
+	Code             brainErrorCode `json:"code,omitempty"`
+	Message          string         `json:"message,omitempty"`
+	Retryable        bool           `json:"retryable,omitempty"`
 }
 
 func (event brainEvent) MarshalJSON() ([]byte, error) {
@@ -95,7 +95,7 @@ func (event brainEvent) MarshalJSON() ([]byte, error) {
 			Code      string `json:"code"`
 			Message   string `json:"message"`
 			Retryable bool   `json:"retryable"`
-		}{event.Type, event.Code, event.Message, event.Retryable})
+		}{event.Type, string(event.Code), event.Message, event.Retryable})
 	default:
 		return nil, fmt.Errorf("unsupported brain event %q", event.Type)
 	}
@@ -109,9 +109,9 @@ type turnResult struct {
 }
 
 type turnError struct {
-	Code      string `json:"code"`
-	Message   string `json:"message"`
-	Retryable bool   `json:"retryable"`
+	Code      brainErrorCode `json:"code"`
+	Message   string         `json:"message"`
+	Retryable bool           `json:"retryable"`
 }
 
 var validHandle = regexp.MustCompile(`^[a-z0-9_]{2,32}$`)
@@ -520,7 +520,7 @@ func killProcessGroup(pid int) {
 	})
 }
 
-func failTurn(code, message string, retryable bool) turnResult {
+func failTurn(code brainErrorCode, message string, retryable bool) turnResult {
 	return turnResult{OK: false, Error: &turnError{Code: code, Message: message, Retryable: retryable}}
 }
 
