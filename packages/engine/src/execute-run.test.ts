@@ -4,6 +4,28 @@ import { createTestDb } from '@agents-yard/db/testing';
 import { createEngine, MemoryJobQueue } from './index';
 import { createEngineFixture } from './test-utils';
 
+async function insertRun(f: Awaited<ReturnType<typeof createEngineFixture>>, body: string, createdAt: Date) {
+  const triggerMessageId = newId();
+  const runId = newId();
+  await f.db.insert(schema.messages).values({
+    id: triggerMessageId, orgId: f.orgId, channelId: f.channelId,
+    authorKind: 'member', authorMemberId: f.memberId, body, hop: 0, createdAt,
+  });
+  await f.db.insert(schema.agentRuns).values({
+    id: runId, orgId: f.orgId, agentId: f.yardieId, channelId: f.channelId,
+    triggerMessageId, status: 'queued', hop: 0, createdAt,
+    transcript: { version: 1, turns: [] },
+  });
+  return runId;
+}
+
+async function insertChannelMessage(f: Awaited<ReturnType<typeof createEngineFixture>>, body: string, createdAt: Date) {
+  await f.db.insert(schema.messages).values({
+    id: newId(), orgId: f.orgId, channelId: f.channelId,
+    authorKind: 'member', authorMemberId: f.memberId, body, hop: 0, createdAt,
+  });
+}
+
 it('A6: execução bem-sucedida grava resposta, passos e atualizações', async () => {
   const db = await createTestDb();
   try {
@@ -133,6 +155,38 @@ it('A7/R3: CAS e passo context são atômicos antes de iniciar o cérebro', asyn
     expect((await f.engine.loadRun(runId)).status).toBe('queued');
     expect(await f.db.select().from(schema.agentRunSteps)).toHaveLength(0);
     expect(f.events).toHaveLength(0);
+  } finally {
+    await f.close();
+  }
+});
+
+it('A7: retoma a sessão com mensagens novas e systemPrompt estável', async () => {
+  const turns: Array<{ resumeSessionId: string | null; prompt: string; systemPrompt: string }> = [];
+  let invocation = 0;
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run(turn) {
+      turns.push({ resumeSessionId: turn.resumeSessionId, prompt: turn.prompt, systemPrompt: turn.systemPrompt });
+      invocation++;
+      yield { type: 'done', text: 'resposta', sessionId: invocation === 1 ? 'session-a' : 'session-b' };
+    },
+  }));
+  try {
+    const base = Date.UTC(2026, 0, 1);
+    for (let i = 0; i < 20; i++) await insertChannelMessage(f, `anterior-${i}`, new Date(base + i * 1000));
+    const first = await insertRun(f, 'gatilho-1', new Date(base + 20_000));
+    await f.engine.executeRun(first);
+    await insertChannelMessage(f, 'nova-a', new Date(base + 21_000));
+    await insertChannelMessage(f, 'nova-b', new Date(base + 22_000));
+    const second = await insertRun(f, 'gatilho-2', new Date(base + 23_000));
+    await f.engine.executeRun(second);
+    expect(turns[0]?.prompt).toContain('anterior-0');
+    expect(turns[0]?.prompt).toContain('anterior-19');
+    expect(turns[1]).toMatchObject({ resumeSessionId: 'session-a' });
+    expect(turns[1]?.prompt).toContain('nova-a');
+    expect(turns[1]?.prompt).toContain('nova-b');
+    expect(turns[1]?.prompt).not.toContain('anterior-0');
+    expect(turns[0]?.systemPrompt).toBe(turns[1]?.systemPrompt);
   } finally {
     await f.close();
   }
