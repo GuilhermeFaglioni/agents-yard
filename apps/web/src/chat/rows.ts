@@ -2,6 +2,7 @@ import type { AgentState } from '@agents-yard/ui';
 import type { ChannelAgent } from './api';
 import type { ChannelState, ChatMessage, RunView } from './reducer';
 import { agentStateFor, runErrorText } from './runState';
+import type { ApprovalDTO, QuestionDTO, StepDTO } from './types';
 
 const statusKeyFor = (s: AgentState): string | undefined =>
   (
@@ -9,6 +10,7 @@ const statusKeyFor = (s: AgentState): string | undefined =>
       running: 'agentRunning',
       typing: 'agentTyping',
       done: 'agentDone',
+      waiting: 'agentWaiting',
       paused: 'agentCanceled',
       blocked: 'agentFailed',
     }) as Partial<Record<AgentState, string>>
@@ -26,6 +28,12 @@ export type ListRow = {
   errorText?: string | undefined;
   /** Linha ainda em formação (sem mensagem final). */
   live: boolean;
+  /** Execução da linha (viva ou final); passos e cartões só vão nela (R3–R5). */
+  runId?: string | undefined;
+  runStatus?: RunView['status'] | undefined;
+  steps: StepDTO[];
+  approvals: ApprovalDTO[];
+  questions: QuestionDTO[];
 };
 
 /**
@@ -37,19 +45,41 @@ export function buildRows(
   agents: ChannelAgent[],
   lang: 'pt-BR' | 'en-US',
 ): ListRow[] {
-  const finalRunIds = new Set(
-    state.messages.flatMap((m) => (m.runId ? [m.runId] : [])),
-  );
+  const runMessages = new Map<string, ChatMessage[]>();
+  for (const m of state.messages)
+    if (m.runId)
+      runMessages.set(m.runId, [...(runMessages.get(m.runId) ?? []), m]);
+  const lastOf = (runId: string) => {
+    const list = runMessages.get(runId);
+    return list?.[list.length - 1];
+  };
+  /** Terminal sem linha viva: a última mensagem assume `run:<id>` (R1). */
+  const needsLive = (r: RunView) =>
+    !runMessages.has(r.id) || r.status !== 'done';
   const liveRuns = Object.values(state.runs)
-    .filter((r) => !finalRunIds.has(r.id))
+    .filter(needsLive)
     .sort((a, b) => a.id.localeCompare(b.id));
-  const byTrigger = new Map<string, RunView[]>();
-  for (const r of liveRuns)
-    byTrigger.set(r.triggerMessageId, [
-      ...(byTrigger.get(r.triggerMessageId) ?? []),
-      r,
-    ]);
+  // A linha viva vem depois da última mensagem da execução, ou do gatilho.
+  const anchored = new Map<string, RunView[]>();
+  for (const r of liveRuns) {
+    const anchor = lastOf(r.id)?.id ?? r.triggerMessageId;
+    anchored.set(anchor, [...(anchored.get(anchor) ?? []), r]);
+  }
   const ids = new Set(state.messages.map((m) => m.id));
+
+  const extras = (runId: string | undefined) => ({
+    steps: runId ? (state.steps[runId] ?? []) : [],
+    approvals: runId
+      ? Object.values(state.approvals)
+          .filter((a) => a.runId === runId)
+          .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+      : [],
+    questions: runId
+      ? Object.values(state.questions)
+          .filter((q) => q.runId === runId)
+          .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+      : [],
+  });
 
   const liveRow = (run: RunView, anchor: ChatMessage | undefined): ListRow => {
     const agent = agents.find((a) => a.id === run.agentId);
@@ -66,6 +96,9 @@ export function buildRows(
     return {
       key: `run:${run.id}`,
       live: true,
+      runId: run.id,
+      runStatus: run.status,
+      ...extras(run.id),
       avatarState,
       statusKey: queued ? 'queued' : statusKeyFor(avatarState),
       errorText,
@@ -94,16 +127,25 @@ export function buildRows(
   const rows: ListRow[] = [];
   for (const m of state.messages) {
     const run = m.runId ? state.runs[m.runId] : undefined;
+    const isFinal =
+      m.runId !== null &&
+      lastOf(m.runId)?.id === m.id &&
+      !(run && needsLive(run));
     rows.push({
-      key: m.runId ? `run:${m.runId}` : (m.clientId ?? m.id),
+      key: isFinal ? `run:${m.runId}` : (m.clientId ?? m.id),
       live: false,
       message: m,
-      avatarState: run?.status === 'done' ? 'done' : 'idle',
-      statusKey: run?.status === 'done' ? 'agentDone' : undefined,
+      runId: isFinal ? (m.runId ?? undefined) : undefined,
+      runStatus: isFinal ? run?.status : undefined,
+      ...extras(isFinal ? (m.runId ?? undefined) : undefined),
+      avatarState: isFinal && run?.status === 'done' ? 'done' : 'idle',
+      statusKey: isFinal && run?.status === 'done' ? 'agentDone' : undefined,
     });
-    for (const r of byTrigger.get(m.id) ?? []) rows.push(liveRow(r, m));
+    for (const r of anchored.get(m.id) ?? []) rows.push(liveRow(r, m));
   }
-  for (const r of liveRuns)
-    if (!ids.has(r.triggerMessageId)) rows.push(liveRow(r, undefined));
+  for (const r of liveRuns) {
+    const anchor = lastOf(r.id)?.id ?? r.triggerMessageId;
+    if (!ids.has(anchor)) rows.push(liveRow(r, undefined));
+  }
   return rows;
 }
