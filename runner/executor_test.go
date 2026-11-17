@@ -741,3 +741,52 @@ func TestA4NullResumeAndModelOmitOptionalArguments(t *testing.T) {
 		t.Fatalf("A4: null optional fields should not add args: %q", args)
 	}
 }
+
+func TestEffortComesFromTurnAgentAndNilOmitsFlag(t *testing.T) {
+	fixture, err := os.ReadFile(filepath.Join("testdata", "claude-2.1.323-success.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := t.TempDir()
+	argsFile := filepath.Join(base, "args")
+	fake := filepath.Join(base, "claude")
+	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$ARGS_CAPTURE\"\ncat >/dev/null\nprintf '%s' '" + strings.ReplaceAll(string(fixture), "'", "'\\''") + "'\n"
+	if err := os.WriteFile(fake, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CLAUDE_BIN", fake)
+	t.Setenv("RUNNER_HOME", filepath.Join(base, "home"))
+	t.Setenv("ARGS_CAPTURE", argsFile)
+	t.Setenv("CLAUDE_EFFORT", "max")
+
+	low := stringPtr("low")
+	result := runTurn(context.Background(), brainTurnWire{
+		Agent: brainAgentWire{ID: "agent-12345678", Handle: "helper", Effort: low}, Prompt: "hello",
+	}, func(brainEvent) error { return nil })
+	if !result.OK {
+		t.Fatalf("A3: fake CLI failed with effort: %+v", result)
+	}
+	argsData, err := os.ReadFile(argsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := strings.Split(strings.TrimSpace(string(argsData)), "\n")
+	if !slices.Contains(args, "--effort") || !slices.Contains(args, "low") || slices.Contains(args, "max") {
+		t.Fatalf("A3: expected per-agent --effort low, got %q", args)
+	}
+
+	result = runTurn(context.Background(), brainTurnWire{
+		Agent: brainAgentWire{ID: "agent-12345678", Handle: "helper"}, Prompt: "hello",
+	}, func(brainEvent) error { return nil })
+	if !result.OK {
+		t.Fatalf("A3: fake CLI failed without effort: %+v", result)
+	}
+	argsData, err = os.ReadFile(argsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args = strings.Split(strings.TrimSpace(string(argsData)), "\n")
+	if slices.Contains(args, "--effort") {
+		t.Fatalf("A3: null effort must omit --effort despite CLAUDE_EFFORT, got %q", args)
+	}
+}

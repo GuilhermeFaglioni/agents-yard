@@ -100,8 +100,11 @@ export async function seedWorkspace(
       orgId: org.id,
       name: 'Yardie',
       handle: 'yardie',
+      description:
+        'Bot do workspace: conhece o Agents Yard, responde quando ninguém foi chamado e repassa ao agente certo',
       instructions: 'Ajude com tarefas e dúvidas do workspace.',
       brain: 'claude_code',
+      role: 'workspace_bot',
       machineId: machine.id,
     })
     .onConflictDoNothing();

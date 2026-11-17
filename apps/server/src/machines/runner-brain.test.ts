@@ -21,7 +21,13 @@ describe('RunnerBrain', () => {
     const turn: Parameters<typeof brain.run>[0] = {
       orgId: 'org',
       runId: 'run',
-      agent: { id: 'agent', handle: 'yardie', name: 'Yardie', model: null },
+      agent: {
+        id: 'agent',
+        handle: 'yardie',
+        name: 'Yardie',
+        model: null,
+        effort: null,
+      },
       sessionKey: 'agent:channel',
       resumeSessionId: null,
       systemPrompt: 'system',

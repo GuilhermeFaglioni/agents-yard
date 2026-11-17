@@ -1,7 +1,8 @@
 import { expect, it } from 'bun:test';
+import { readFile } from 'node:fs/promises';
 import { type BrainEvent, type BrainTurnWire, PROTOCOL_VERSION } from './index';
 
-it('A8: protocol v3 exports BrainTurnWire and BrainEvent', () => {
+it('A8: protocol v4 exports BrainTurnWire and BrainEvent with nullable effort', async () => {
   const event: BrainEvent = { type: 'session', sessionId: 'session-1' };
   const done: BrainEvent = { type: 'done', text: 'complete', sessionId: null };
   const brainError: BrainEvent = {
@@ -25,18 +26,57 @@ it('A8: protocol v3 exports BrainTurnWire and BrainEvent', () => {
   };
   const turn: BrainTurnWire = {
     runId: 'run-1',
-    agent: { id: 'agent-1', handle: 'helper', name: 'Helper', model: null },
+    agent: {
+      id: 'agent-1',
+      handle: 'helper',
+      name: 'Helper',
+      model: null,
+      effort: 'low',
+    },
     sessionKey: 'agent-1:channel-1',
     resumeSessionId: null,
     systemPrompt: 'Stable instructions',
     prompt: 'Turn prompt',
     toolToken: 'turn-secret',
   };
-  expect(PROTOCOL_VERSION).toBe(3);
+  expect(PROTOCOL_VERSION).toBe(4);
   expect(event.type).toBe('session');
   expect(done.type).toBe('done');
   expect(brainError.type).toBe('error');
   expect(toolCall.type).toBe('tool_call');
   expect(toolResult.type).toBe('tool_result');
   expect(turn.prompt).toBe('Turn prompt');
+
+  const schema = JSON.parse(
+    await readFile(
+      new URL('../schema/frames.schema.json', import.meta.url),
+      'utf8',
+    ),
+  ) as {
+    title: string;
+    $defs: {
+      hello: { properties: { protocolVersion: { const: number } } };
+      brainTurnWire: {
+        properties: {
+          agent: {
+            properties: {
+              effort: { enum: Array<string | null>; type: string[] };
+            };
+            required: string[];
+          };
+        };
+      };
+    };
+  };
+  expect(schema.title).toBe('Agents Yard runner protocol v4');
+  expect(schema.$defs.hello.properties.protocolVersion.const).toBe(4);
+  expect(schema.$defs.brainTurnWire.properties.agent.properties.effort).toEqual(
+    {
+      type: ['string', 'null'],
+      enum: ['low', 'medium', 'high', 'xhigh', 'max', null],
+    },
+  );
+  expect(schema.$defs.brainTurnWire.properties.agent.required).toContain(
+    'effort',
+  );
 });

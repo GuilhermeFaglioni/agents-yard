@@ -233,17 +233,21 @@ describe('MachineHub', () => {
     hub.open(old);
     await hub.message(old, JSON.stringify(hello(token, 2)));
     expect(old.closed[0]?.code).toBe(1008);
+    const v3 = new FakeSocket();
+    hub.open(v3);
+    await hub.message(v3, JSON.stringify(hello(token, 3)));
+    expect(v3.closed[0]?.code).toBe(1008);
     const socket1 = new FakeSocket();
     hub.open(socket1);
     await hub.message(socket1, JSON.stringify(hello(token)));
     expect(JSON.parse(socket1.sent[0] ?? 'null')).toEqual({
       type: 'welcome',
-      protocolVersion: 3,
+      protocolVersion: 4,
       machineId: 'machine',
     });
     expect((await db.select().from(schema.machines))[0]).toMatchObject({
       online: true,
-      protocolVersion: 3,
+      protocolVersion: 4,
     });
     now += 1;
     await hub.message(socket1, JSON.stringify({ type: 'ping', ts: 25 }));
@@ -827,7 +831,7 @@ describe('MachineHub', () => {
   });
 });
 
-function hello(token: string, protocolVersion: number = 3) {
+function hello(token: string, protocolVersion: number = 4) {
   return {
     type: 'hello',
     token,
@@ -861,7 +865,13 @@ function brainTurn() {
   return {
     orgId: 'org',
     runId: 'run',
-    agent: { id: 'agent', handle: 'yardie', name: 'Yardie', model: null },
+    agent: {
+      id: 'agent',
+      handle: 'yardie',
+      name: 'Yardie',
+      model: null,
+      effort: null,
+    },
     sessionKey: 'agent:channel',
     resumeSessionId: null,
     systemPrompt: 'stable',

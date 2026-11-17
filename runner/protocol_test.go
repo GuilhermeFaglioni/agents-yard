@@ -7,15 +7,16 @@ import (
 	"testing"
 )
 
-func TestA8GoV3FramesMatchProtocolSchema(t *testing.T) {
-	turn := brainTurnWire{RunID: "run-1", Agent: brainAgentWire{ID: "agent-1", Handle: "helper", Name: "Helper"}, SessionKey: "agent-1:channel-1", SystemPrompt: "system", Prompt: "prompt", ToolToken: "turn-secret"}
+func TestA8GoV4FramesMatchProtocolSchema(t *testing.T) {
+	effort := "low"
+	turn := brainTurnWire{RunID: "run-1", Agent: brainAgentWire{ID: "agent-1", Handle: "helper", Name: "Helper", Effort: &effort}, SessionKey: "agent-1:channel-1", SystemPrompt: "system", Prompt: "prompt", ToolToken: "turn-secret"}
 	samples := []struct {
 		name  string
 		value any
 		keys  []string
 	}{
-		{"hello", helloFrame{Type: "hello", Token: "secret", ProtocolVersion: 3, OS: "darwin", Arch: "arm64", RunnerVersion: "test", Executors: helloExecutors(executorInfo{Available: true, Version: stringPtr("2.1.323")})}, []string{"type", "token", "protocolVersion", "os", "arch", "runnerVersion", "executors"}},
-		{"welcome", welcomeFrame{Type: "welcome", ProtocolVersion: 3, MachineID: "machine-1"}, []string{"type", "protocolVersion", "machineId"}},
+		{"hello", helloFrame{Type: "hello", Token: "secret", ProtocolVersion: 4, OS: "darwin", Arch: "arm64", RunnerVersion: "test", Executors: helloExecutors(executorInfo{Available: true, Version: stringPtr("2.1.323")})}, []string{"type", "token", "protocolVersion", "os", "arch", "runnerVersion", "executors"}},
+		{"welcome", welcomeFrame{Type: "welcome", ProtocolVersion: 4, MachineID: "machine-1"}, []string{"type", "protocolVersion", "machineId"}},
 		{"ping", pingFrame{Type: "ping", Ts: 1}, []string{"type", "ts"}},
 		{"pong", pongFrame{Type: "pong", Ts: 1}, []string{"type", "ts"}},
 		{"request", requestFrame{Type: "request", ID: "id-1", Op: "brain.turn", Turn: turn}, []string{"type", "id", "op", "turn"}},
@@ -42,6 +43,24 @@ func TestA8GoV3FramesMatchProtocolSchema(t *testing.T) {
 			for _, key := range sample.keys {
 				if _, ok := actual[key]; !ok {
 					t.Errorf("A8: %s missing key %q", sample.name, key)
+				}
+			}
+			if sample.name == "request" {
+				var request struct {
+					Turn struct {
+						Agent map[string]json.RawMessage `json:"agent"`
+					} `json:"turn"`
+				}
+				if err := json.Unmarshal(data, &request); err != nil {
+					t.Fatal(err)
+				}
+				for _, key := range []string{"id", "handle", "name", "model", "effort"} {
+					if _, ok := request.Turn.Agent[key]; !ok {
+						t.Errorf("A8: request turn agent missing %q", key)
+					}
+				}
+				if string(request.Turn.Agent["effort"]) != `"low"` {
+					t.Errorf("A8: request effort does not match the TypeScript contract: %s", request.Turn.Agent["effort"])
 				}
 			}
 			if _, old := actual["version"]; old {

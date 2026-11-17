@@ -33,6 +33,7 @@ type brainAgentWire struct {
 	Handle string  `json:"handle"`
 	Name   string  `json:"name"`
 	Model  *string `json:"model"`
+	Effort *string `json:"effort"`
 }
 
 type brainEvent struct {
@@ -256,9 +257,8 @@ func runTurnWithTimeoutAndMCP(ctx context.Context, turn brainTurnWire, emit func
 	if turn.Agent.Model != nil && *turn.Agent.Model != "" {
 		args = append(args, "--model", *turn.Agent.Model)
 	}
-	switch effort := os.Getenv("CLAUDE_EFFORT"); effort {
-	case "low", "medium", "high", "xhigh", "max":
-		args = append(args, "--effort", effort)
+	if turn.Agent.Effort != nil {
+		args = append(args, "--effort", *turn.Agent.Effort)
 	}
 	if turn.ResumeSessionID != nil && *turn.ResumeSessionID != "" {
 		args = append(args, "--resume", *turn.ResumeSessionID)
