@@ -12,35 +12,268 @@
     { "$ref": "#/$defs/cancel" }
   ],
   "$defs": {
-    "hello": { "type": "object", "properties": {
-      "type": { "const": "hello" }, "token": { "type": "string" }, "protocolVersion": { "const": 2 },
-      "os": { "type": "string" }, "arch": { "type": "string" }, "runnerVersion": { "type": "string" },
-      "executors": { "type": "object", "properties": { "claude": { "type": "object", "properties": {
-        "available": { "type": "boolean" }, "version": { "type": ["string", "null"] }
-      }, "required": ["available", "version"], "additionalProperties": false } }, "required": ["claude"], "additionalProperties": false }
-    }, "required": ["type", "token", "protocolVersion", "os", "arch", "runnerVersion", "executors"], "additionalProperties": false },
-    "welcome": { "type": "object", "properties": { "type": { "const": "welcome" }, "protocolVersion": { "type": "integer", "minimum": 2 }, "machineId": { "type": "string" } }, "required": ["type", "protocolVersion", "machineId"], "additionalProperties": false },
-    "ping": { "type": "object", "properties": { "type": { "const": "ping" }, "ts": { "type": "number" } }, "required": ["type", "ts"], "additionalProperties": false },
-    "pong": { "type": "object", "properties": { "type": { "const": "pong" }, "ts": { "type": "number" } }, "required": ["type", "ts"], "additionalProperties": false },
-    "request": { "type": "object", "properties": { "type": { "const": "request" }, "id": { "type": "string" }, "op": { "type": "string" }, "turn": { "$ref": "#/$defs/brainTurnWire" } }, "required": ["type", "id", "op", "turn"], "additionalProperties": false },
-    "event": { "type": "object", "properties": { "type": { "const": "event" }, "id": { "type": "string" }, "event": { "oneOf": [ { "$ref": "#/$defs/sessionEvent" }, { "$ref": "#/$defs/textDeltaEvent" }, { "$ref": "#/$defs/usageEvent" }, { "$ref": "#/$defs/limitEvent" } ] } }, "required": ["type", "id", "event"], "additionalProperties": false },
-    "result": { "oneOf": [
-      { "type": "object", "properties": { "type": { "const": "result" }, "id": { "type": "string" }, "ok": { "const": true }, "text": { "type": "string" }, "sessionId": { "type": ["string", "null"] } }, "required": ["type", "id", "ok", "text", "sessionId"], "additionalProperties": false },
-      { "type": "object", "properties": { "type": { "const": "result" }, "id": { "type": "string" }, "ok": { "const": false }, "error": { "$ref": "#/$defs/brainError" } }, "required": ["type", "id", "ok", "error"], "additionalProperties": false }
-    ] },
-    "cancel": { "type": "object", "properties": { "type": { "const": "cancel" }, "id": { "type": "string" } }, "required": ["type", "id"], "additionalProperties": false },
-    "brainTurnWire": { "type": "object", "properties": {
-      "runId": { "type": "string" }, "agent": { "type": "object", "properties": { "id": { "type": "string" }, "handle": { "type": "string", "pattern": "^[a-z0-9_]{2,32}$" }, "name": { "type": "string" }, "model": { "type": ["string", "null"] } }, "required": ["id", "handle", "name", "model"], "additionalProperties": false },
-      "sessionKey": { "type": "string" }, "resumeSessionId": { "type": ["string", "null"] }, "systemPrompt": { "type": "string" }, "prompt": { "type": "string" }
-    }, "required": ["runId", "agent", "sessionKey", "resumeSessionId", "systemPrompt", "prompt"], "additionalProperties": false },
-    "brainErrorCode": { "type": "string", "enum": ["machine_offline", "cli_missing", "cli_not_logged_in", "plan_limit", "session_lost", "timeout", "crashed", "canceled", "protocol", "empty_reply", "unknown"] },
-    "brainError": { "type": "object", "properties": { "code": { "$ref": "#/$defs/brainErrorCode" }, "message": { "type": "string" }, "retryable": { "type": "boolean" } }, "required": ["code", "message", "retryable"], "additionalProperties": false },
-    "sessionEvent": { "type": "object", "properties": { "type": { "const": "session" }, "sessionId": { "type": "string" } }, "required": ["type", "sessionId"], "additionalProperties": false },
-    "textDeltaEvent": { "type": "object", "properties": { "type": { "const": "text_delta" }, "text": { "type": "string" } }, "required": ["type", "text"], "additionalProperties": false },
-    "usageEvent": { "type": "object", "properties": { "type": { "const": "usage" }, "source": { "enum": ["plan", "api"] }, "model": { "type": "string" }, "inputTokens": { "type": "integer" }, "outputTokens": { "type": "integer" }, "cacheReadTokens": { "type": "integer" }, "cacheWriteTokens": { "type": "integer" }, "costUsd": { "type": "number" }, "partial": { "type": "boolean" } }, "required": ["type", "source", "model", "inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens", "costUsd", "partial"], "additionalProperties": false },
-    "limitEvent": { "type": "object", "properties": { "type": { "const": "limit" }, "resetsAt": { "type": ["string", "null"], "format": "date-time" } }, "required": ["type", "resetsAt"], "additionalProperties": false }
-    ,"doneEvent": { "type": "object", "properties": { "type": { "const": "done" }, "text": { "type": "string" }, "sessionId": { "type": ["string", "null"] } }, "required": ["type", "text", "sessionId"], "additionalProperties": false }
-    ,"errorEvent": { "type": "object", "properties": { "type": { "const": "error" }, "code": { "$ref": "#/$defs/brainErrorCode" }, "message": { "type": "string" }, "retryable": { "type": "boolean" } }, "required": ["type", "code", "message", "retryable"], "additionalProperties": false }
-    ,"brainEvent": { "oneOf": [ { "$ref": "#/$defs/sessionEvent" }, { "$ref": "#/$defs/textDeltaEvent" }, { "$ref": "#/$defs/usageEvent" }, { "$ref": "#/$defs/limitEvent" }, { "$ref": "#/$defs/doneEvent" }, { "$ref": "#/$defs/errorEvent" } ] }
+    "hello": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "hello" },
+        "token": { "type": "string" },
+        "protocolVersion": { "const": 2 },
+        "os": { "type": "string" },
+        "arch": { "type": "string" },
+        "runnerVersion": { "type": "string" },
+        "executors": {
+          "type": "object",
+          "properties": {
+            "claude": {
+              "type": "object",
+              "properties": {
+                "available": { "type": "boolean" },
+                "version": { "type": ["string", "null"] }
+              },
+              "required": ["available", "version"],
+              "additionalProperties": false
+            }
+          },
+          "required": ["claude"],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "type",
+        "token",
+        "protocolVersion",
+        "os",
+        "arch",
+        "runnerVersion",
+        "executors"
+      ],
+      "additionalProperties": false
+    },
+    "welcome": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "welcome" },
+        "protocolVersion": { "type": "integer", "minimum": 2 },
+        "machineId": { "type": "string" }
+      },
+      "required": ["type", "protocolVersion", "machineId"],
+      "additionalProperties": false
+    },
+    "ping": {
+      "type": "object",
+      "properties": { "type": { "const": "ping" }, "ts": { "type": "number" } },
+      "required": ["type", "ts"],
+      "additionalProperties": false
+    },
+    "pong": {
+      "type": "object",
+      "properties": { "type": { "const": "pong" }, "ts": { "type": "number" } },
+      "required": ["type", "ts"],
+      "additionalProperties": false
+    },
+    "request": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "request" },
+        "id": { "type": "string" },
+        "op": { "type": "string" },
+        "turn": { "$ref": "#/$defs/brainTurnWire" }
+      },
+      "required": ["type", "id", "op", "turn"],
+      "additionalProperties": false
+    },
+    "event": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "event" },
+        "id": { "type": "string" },
+        "event": {
+          "oneOf": [
+            { "$ref": "#/$defs/sessionEvent" },
+            { "$ref": "#/$defs/textDeltaEvent" },
+            { "$ref": "#/$defs/usageEvent" },
+            { "$ref": "#/$defs/limitEvent" }
+          ]
+        }
+      },
+      "required": ["type", "id", "event"],
+      "additionalProperties": false
+    },
+    "result": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": { "const": "result" },
+            "id": { "type": "string" },
+            "ok": { "const": true },
+            "text": { "type": "string" },
+            "sessionId": { "type": ["string", "null"] }
+          },
+          "required": ["type", "id", "ok", "text", "sessionId"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": { "const": "result" },
+            "id": { "type": "string" },
+            "ok": { "const": false },
+            "error": { "$ref": "#/$defs/brainError" }
+          },
+          "required": ["type", "id", "ok", "error"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "cancel": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "cancel" },
+        "id": { "type": "string" }
+      },
+      "required": ["type", "id"],
+      "additionalProperties": false
+    },
+    "brainTurnWire": {
+      "type": "object",
+      "properties": {
+        "runId": { "type": "string" },
+        "agent": {
+          "type": "object",
+          "properties": {
+            "id": { "type": "string" },
+            "handle": { "type": "string", "pattern": "^[a-z0-9_]{2,32}$" },
+            "name": { "type": "string" },
+            "model": { "type": ["string", "null"] }
+          },
+          "required": ["id", "handle", "name", "model"],
+          "additionalProperties": false
+        },
+        "sessionKey": { "type": "string" },
+        "resumeSessionId": { "type": ["string", "null"] },
+        "systemPrompt": { "type": "string" },
+        "prompt": { "type": "string" }
+      },
+      "required": [
+        "runId",
+        "agent",
+        "sessionKey",
+        "resumeSessionId",
+        "systemPrompt",
+        "prompt"
+      ],
+      "additionalProperties": false
+    },
+    "brainErrorCode": {
+      "type": "string",
+      "enum": [
+        "machine_offline",
+        "cli_missing",
+        "cli_not_logged_in",
+        "plan_limit",
+        "session_lost",
+        "timeout",
+        "crashed",
+        "canceled",
+        "protocol",
+        "empty_reply",
+        "unknown"
+      ]
+    },
+    "brainError": {
+      "type": "object",
+      "properties": {
+        "code": { "$ref": "#/$defs/brainErrorCode" },
+        "message": { "type": "string" },
+        "retryable": { "type": "boolean" }
+      },
+      "required": ["code", "message", "retryable"],
+      "additionalProperties": false
+    },
+    "sessionEvent": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "session" },
+        "sessionId": { "type": "string" }
+      },
+      "required": ["type", "sessionId"],
+      "additionalProperties": false
+    },
+    "textDeltaEvent": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "text_delta" },
+        "text": { "type": "string" }
+      },
+      "required": ["type", "text"],
+      "additionalProperties": false
+    },
+    "usageEvent": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "usage" },
+        "source": { "enum": ["plan", "api"] },
+        "model": { "type": "string" },
+        "inputTokens": { "type": "integer" },
+        "outputTokens": { "type": "integer" },
+        "cacheReadTokens": { "type": "integer" },
+        "cacheWriteTokens": { "type": "integer" },
+        "costUsd": { "type": "number" },
+        "partial": { "type": "boolean" }
+      },
+      "required": [
+        "type",
+        "source",
+        "model",
+        "inputTokens",
+        "outputTokens",
+        "cacheReadTokens",
+        "cacheWriteTokens",
+        "costUsd",
+        "partial"
+      ],
+      "additionalProperties": false
+    },
+    "limitEvent": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "limit" },
+        "resetsAt": { "type": ["string", "null"], "format": "date-time" }
+      },
+      "required": ["type", "resetsAt"],
+      "additionalProperties": false
+    },
+    "doneEvent": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "done" },
+        "text": { "type": "string" },
+        "sessionId": { "type": ["string", "null"] }
+      },
+      "required": ["type", "text", "sessionId"],
+      "additionalProperties": false
+    },
+    "errorEvent": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "error" },
+        "code": { "$ref": "#/$defs/brainErrorCode" },
+        "message": { "type": "string" },
+        "retryable": { "type": "boolean" }
+      },
+      "required": ["type", "code", "message", "retryable"],
+      "additionalProperties": false
+    },
+    "brainEvent": {
+      "oneOf": [
+        { "$ref": "#/$defs/sessionEvent" },
+        { "$ref": "#/$defs/textDeltaEvent" },
+        { "$ref": "#/$defs/usageEvent" },
+        { "$ref": "#/$defs/limitEvent" },
+        { "$ref": "#/$defs/doneEvent" },
+        { "$ref": "#/$defs/errorEvent" }
+      ]
+    }
   }
 }
