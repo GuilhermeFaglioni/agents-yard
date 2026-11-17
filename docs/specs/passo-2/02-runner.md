@@ -17,11 +17,14 @@ A decisão da política (servidor). Isolamento por usuário do SO.
   -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages
   --setting-sources "" --disable-slash-commands --no-chrome
   --tools Read,Edit,Write,Glob,Grep,Bash --permission-mode acceptEdits
+  --permission-prompts host
   --mcp-config <arquivo> --strict-mcp-config --allowedTools mcp__yard
   --permission-prompt-tool mcp__yard__permission
   --append-system-prompt-file <arquivo> [--model …] [--resume …]
   ```
   `cwd` = pasta do agente. Confirme cada flag com `claude --help` (2.1.x) e registre na spec o que mudar.
+  Claude Code 2.1.323 confirma as flags acima em `claude --help`. A spec foi ajustada para incluir
+  `--permission-prompts host`, pois `none` nega os prompts que precisam da ponte.
 - **R3** **Ponte MCP HTTP no próprio processo do runner**, uma por turno: `net.Listen("tcp", "127.0.0.1:0")`,
   servidor MCP Streamable HTTP mínimo (JSON-RPC 2.0: `initialize`, `notifications/initialized`,
   `tools/list`, `tools/call`, e responder `server/discover` se o CLI mandar) — implementação Go própria e
