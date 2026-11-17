@@ -39,9 +39,7 @@ const noop = () => {};
 
 describe('passo 2: cartões', () => {
   it('A6: aprovação pendente tem título, detalhe e os dois botões', () => {
-    const html = render(
-      <ApprovalCard approval={approval()} onDecide={noop} />,
-    );
+    const html = render(<ApprovalCard approval={approval()} onDecide={noop} />);
     expect(html).toContain('Publicar o ramo');
     expect(html).toContain('git push origin fix');
     expect(html).toContain(`>${i18n.t('approve')}<`);
@@ -65,18 +63,17 @@ describe('passo 2: cartões', () => {
 
   it('A6: expirada mostra "expirou"', () => {
     const html = render(
-      <ApprovalCard approval={approval({ status: 'expired' })} onDecide={noop} />,
+      <ApprovalCard
+        approval={approval({ status: 'expired' })}
+        onDecide={noop}
+      />,
     );
     expect(html).toContain('expirou');
   });
 
   it('A7: 403 aparece como mensagem no cartão', () => {
     const html = render(
-      <ApprovalCard
-        approval={approval()}
-        error="forbidden"
-        onDecide={noop}
-      />,
+      <ApprovalCard approval={approval()} error="forbidden" onDecide={noop} />,
     );
     expect(html).toContain('Você não pode decidir esta aprovação');
   });
