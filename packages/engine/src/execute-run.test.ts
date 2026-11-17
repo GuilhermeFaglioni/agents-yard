@@ -1009,6 +1009,12 @@ it('A15: resposta do agente que menciona outro não cria execução', async () =
     },
   }));
   try {
+    await f.db.insert(schema.channelMembers).values({
+      id: newId(),
+      orgId: f.orgId,
+      channelId: f.channelId,
+      agentId: f.outsiderAgentId,
+    });
     await f.db.insert(schema.messages).values({
       id: newId(),
       orgId: f.orgId,
@@ -1038,6 +1044,7 @@ it('A15: resposta do agente que menciona outro não cria execução', async () =
       .from(schema.messages)
       .then((rows) => rows.find((row) => row.authorKind === 'agent'));
     if (!reply) throw new Error('Agent reply was not created');
+    expect(reply.body).toContain('@agente_de_fora');
     expect(await f.engine.loadMessage(reply.id)).toMatchObject({
       author: { kind: 'agent', handle: 'yardie' },
     });
