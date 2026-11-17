@@ -16,4 +16,5 @@ export function createDb(connection: Pool | PGlite) {
     ? drizzlePglite(connection, { schema })
     : drizzle(connection, { schema });
 }
+export const newId = () => Bun.randomUUIDv7();
 export { schema };
