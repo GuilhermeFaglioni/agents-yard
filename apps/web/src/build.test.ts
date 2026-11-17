@@ -14,7 +14,9 @@ describe('build', () => {
   it('A8: o código-fonte não referencia (o bundle é checado por scripts/check-dist.ts no build) fonts.googleapis.com', () => {
     const files = [
       join(root, 'index.html'),
-      ...walk(join(root, 'src')).filter((f) => !f.endsWith('build.test.ts')),
+      ...walk(join(root, 'src')).filter(
+        (f) => !f.endsWith('build.test.ts') && !f.endsWith('checkDist.test.ts'),
+      ),
     ];
     for (const f of files)
       expect([
