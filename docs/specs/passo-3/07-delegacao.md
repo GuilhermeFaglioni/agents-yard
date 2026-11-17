@@ -21,7 +21,10 @@ contratos §2/§3/§4 — este arquivo vence onde divergir (atualizar 00-contrat
 - Sucesso: na transação (FOR UPDATE da execução, depois da raiz) cria execução filha
   `reason:'handoff'`, `parent_run_id` = execução atual, `task` = texto, `hop` = hop atual + 1, gatilho =
   mesma mensagem-gatilho da mãe, enfileira prioridade 1; grava passo `delegate {agent, task, childRunId}`;
-  responde `"Delegado a @x. Termine sua resposta agora dizendo o que delegou; você receberá o resultado."`.
+  responde `"Delegado a @x. O canal já mostra a delegação: termine o turno sem escrever nada; você receberá o resultado."`
+  (no teste real o chefe anunciava e depois repetia a resposta da filha). Na retomada com resultados, o prompt
+  acrescenta: "As respostas dos agentes acima já aparecem no canal; não as repita. Escreva só se precisar
+  juntar, concluir ou agir sobre elas; se não houver nada a acrescentar, chame `stay_silent`."
 - Menções no texto de **agente** não acionam mais ninguém (remove o roteamento por menção de agente).
   Menções de **pessoa** continuam (§2.1–2.3 inalterados).
 

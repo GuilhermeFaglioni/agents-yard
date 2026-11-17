@@ -786,7 +786,7 @@ export function createToolGateway(deps: {
         runId: outcome.childRunId,
       });
       return {
-        content: `Delegado a @${outcome.handle}. Termine sua resposta agora dizendo o que delegou; você receberá o resultado.`,
+        content: `Delegado a @${outcome.handle}. O canal já mostra a delegação: termine o turno sem escrever nada; você receberá o resultado.`,
         isError: false,
       };
     }

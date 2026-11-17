@@ -131,7 +131,7 @@ it('A1: delegate cria uma execução filha explícita e não roteia por menção
     });
     expect(result).toEqual({
       content:
-        'Delegado a @revisor. Termine sua resposta agora dizendo o que delegou; você receberá o resultado.',
+        'Delegado a @revisor. O canal já mostra a delegação: termine o turno sem escrever nada; você receberá o resultado.',
       isError: false,
     });
     const [child] = await f.db

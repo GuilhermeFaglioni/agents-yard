@@ -675,6 +675,11 @@ async function buildContext(
     roster,
     generalRule,
     ...(run.reason === 'chief' ? [chiefRule] : []),
+    ...(childResults.length
+      ? [
+          'As respostas dos agentes acima já aparecem no canal; não as repita. Escreva só se precisar juntar, concluir ou agir sobre elas; se não houver nada a acrescentar, chame `stay_silent`.',
+        ]
+      : []),
   ].filter(Boolean);
   return {
     prompt: promptLines.join('\n'),

@@ -634,6 +634,9 @@ it('A3: a mãe espera todas as filhas e retoma uma vez com os dois resultados', 
     expect(resumedPrompt).toContain(
       'Resultado de @testador (tarefa: Confira os testes.): Resultado de testador',
     );
+    expect(resumedPrompt).toContain(
+      'As respostas dos agentes acima já aparecem no canal; não as repita.',
+    );
     expect(turns.find((turn) => turn.handle === 'revisor')?.prompt).toContain(
       'Contexto recente do canal (não responda a isto):\n[Member] Revise o PR\n---\n@yardie pediu: Revise a proposta.',
     );
