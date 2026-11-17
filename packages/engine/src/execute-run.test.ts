@@ -551,6 +551,39 @@ it('A10: session_lost retenta sem resumeSessionId', async () => {
   }
 });
 
+it('A10: session_lost permanece aplicado após uma falha retentável diferente', async () => {
+  const resumes: Array<string | null> = [];
+  let calls = 0;
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run(turn) {
+      resumes.push(turn.resumeSessionId);
+      calls++;
+      if (calls === 1) {
+        yield { type: 'done', text: 'primeira', sessionId: 'old-session' };
+      } else if (calls === 2) {
+        yield { type: 'error', code: 'session_lost', message: 'lost', retryable: true };
+      } else if (calls === 3) {
+        yield { type: 'error', code: 'timeout', message: 'timeout', retryable: true };
+      } else {
+        yield { type: 'done', text: 'final', sessionId: 'new-session' };
+      }
+    },
+  }));
+  try {
+    const base = Date.UTC(2027, 0, 1);
+    const first = await insertRun(f, 'primeira', new Date(base));
+    await f.engine.executeRun(first);
+    const retrying = await insertRun(f, 'retentar', new Date(base + 1000));
+    await f.engine.executeRun(retrying);
+    await f.engine.executeRun(retrying);
+    await f.engine.executeRun(retrying);
+    expect(resumes).toEqual([null, 'old-session', null, null]);
+  } finally {
+    await f.close();
+  }
+});
+
 it('A13: duas chamadas concorrentes fazem exatamente um brain turn', async () => {
   let calls = 0;
   const f = await createEngineFixture(() => ({
