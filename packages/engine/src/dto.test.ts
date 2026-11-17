@@ -24,6 +24,14 @@ it('R5: DTOs carregam o motivo da execução e a raiz da cadeia', async () => {
       instructions: 'DTO',
       brain: 'claude_code',
     });
+    await db.insert(schema.agents).values({
+      id: 'parent-agent-dto',
+      orgId: 'org-dto',
+      name: 'Parent DTO',
+      handle: 'parent_dto',
+      instructions: 'DTO',
+      brain: 'claude_code',
+    });
     await db.insert(schema.messages).values([
       {
         id: 'message-root-dto',
@@ -44,6 +52,16 @@ it('R5: DTOs carregam o motivo da execução e a raiz da cadeia', async () => {
       },
     ]);
     await db.insert(schema.agentRuns).values({
+      id: 'parent-run-dto',
+      orgId: 'org-dto',
+      agentId: 'parent-agent-dto',
+      channelId: 'channel-dto',
+      triggerMessageId: 'message-root-dto',
+      status: 'done',
+      hop: 0,
+      transcript: { version: 1, turns: [] },
+    });
+    await db.insert(schema.agentRuns).values({
       id: 'run-dto',
       orgId: 'org-dto',
       agentId: 'agent-dto',
@@ -53,6 +71,8 @@ it('R5: DTOs carregam o motivo da execução e a raiz da cadeia', async () => {
       hop: 1,
       transcript: { version: 1, turns: [] },
       reason: 'handoff',
+      parentRunId: 'parent-run-dto',
+      task: 'Revise o resumo',
     });
 
     expect(await loadMessage(db, 'message-root-dto')).toMatchObject({
@@ -61,7 +81,11 @@ it('R5: DTOs carregam o motivo da execução e a raiz da cadeia', async () => {
     expect(await loadMessage(db, 'message-child-dto')).toMatchObject({
       rootMessageId: 'message-root-dto',
     });
-    expect(await loadRun(db, 'run-dto')).toMatchObject({ reason: 'handoff' });
+    expect(await loadRun(db, 'run-dto')).toMatchObject({
+      reason: 'handoff',
+      parentRunId: 'parent-run-dto',
+      task: 'Revise o resumo',
+    });
   } finally {
     await db.$client.close();
   }

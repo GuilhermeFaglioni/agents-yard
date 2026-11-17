@@ -228,6 +228,7 @@ export async function deleteAgent(
             'running',
             'waiting_approval',
             'waiting_input',
+            'waiting_agents',
           ]),
         ),
       )

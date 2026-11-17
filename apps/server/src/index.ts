@@ -32,6 +32,7 @@ const gateway = createToolGateway({
   queue,
   events: {
     publish: (event) => {
+      if (event.type === 'run.step') return realtime.publishStep(event);
       if (event.type === 'approval.updated')
         return eventBus.publish({
           type: event.type,

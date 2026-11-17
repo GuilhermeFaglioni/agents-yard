@@ -271,19 +271,24 @@ export const agentRuns = pgTable(
     errorCode: text('error_code'),
     errorMessage: text('error_message'),
     reason: text('reason').notNull().default('mention'),
+    parentRunId: text('parent_run_id').references(
+      (): AnyPgColumn => agentRuns.id,
+    ),
+    task: text('task'),
     heartbeatAt: timestamp('heartbeat_at', { withTimezone: true }),
     startedAt: timestamp('started_at', { withTimezone: true }),
     finishedAt: timestamp('finished_at', { withTimezone: true }),
     createdAt: createdAt(),
   },
   (table) => [
+    index('agent_runs_parent_run_id_index').on(table.parentRunId),
     unique('agent_runs_trigger_message_agent_unique').on(
       table.triggerMessageId,
       table.agentId,
     ),
     check(
       'agent_runs_status_check',
-      sql`${table.status} in ('queued', 'running', 'waiting_approval', 'waiting_input', 'done', 'failed', 'canceled')`,
+      sql`${table.status} in ('queued', 'running', 'waiting_approval', 'waiting_input', 'waiting_agents', 'done', 'failed', 'canceled')`,
     ),
     check('agent_runs_hop_check', sql`${table.hop} >= 0`),
     check(
@@ -312,7 +317,7 @@ export const agentRunSteps = pgTable(
     check('agent_run_steps_seq_check', sql`${table.seq} >= 1`),
     check(
       'agent_run_steps_kind_check',
-      sql`${table.kind} in ('context', 'model_call', 'message', 'error', 'tool_call', 'tool_result', 'approval', 'question', 'silent')`,
+      sql`${table.kind} in ('context', 'model_call', 'message', 'error', 'tool_call', 'tool_result', 'approval', 'question', 'silent', 'delegate')`,
     ),
   ],
 );

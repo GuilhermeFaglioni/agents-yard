@@ -36,6 +36,20 @@
       "when": 1794938638037,
       "tag": "0004_foamy_doctor_strange",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1794944417486,
+      "tag": "0005_thankful_tiger_shark",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1794945983128,
+      "tag": "0006_brief_hulk",
+      "breakpoints": true
     }
   ]
 }

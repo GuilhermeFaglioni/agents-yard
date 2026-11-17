@@ -56,7 +56,11 @@ it('A5: stay_silent aparece no gateway e grava um passo por turno', async () => 
     });
     const tools = await gateway.listTools(ctx);
 
-    expect(tools.map((tool) => tool.name)).toEqual(['ask_user', 'stay_silent']);
+    expect(tools.map((tool) => tool.name)).toEqual([
+      'ask_user',
+      'stay_silent',
+      'delegate',
+    ]);
     expect(tools[1]?.inputSchema).toEqual({
       type: 'object',
       additionalProperties: false,
@@ -86,6 +90,204 @@ it('A5: stay_silent aparece no gateway e grava um passo por turno', async () => 
       { kind: 'silent', data: { turnSeq: 1 } },
       { kind: 'silent', data: { turnSeq: 1 } },
     ]);
+  } finally {
+    await f.close();
+  }
+});
+
+it('A1: delegate cria uma execução filha explícita e não roteia por menção textual', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f);
+    const delegateId = newId();
+    await f.db.insert(schema.agents).values({
+      id: delegateId,
+      orgId: f.orgId,
+      name: 'Revisor',
+      handle: 'revisor',
+      instructions: 'Revise.',
+      brain: 'claude_code',
+    });
+    await f.db.insert(schema.channelMembers).values({
+      id: newId(),
+      orgId: f.orgId,
+      channelId: f.channelId,
+      agentId: delegateId,
+    });
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish() {} },
+    });
+
+    expect((await gateway.listTools(ctx)).map((tool) => tool.name)).toEqual([
+      'ask_user',
+      'stay_silent',
+      'delegate',
+    ]);
+    const result = await gateway.call(ctx, {
+      name: 'delegate',
+      input: { agent: 'revisor', task: 'Revise a proposta.' },
+    });
+    expect(result).toEqual({
+      content:
+        'Delegado a @revisor. Termine sua resposta agora dizendo o que delegou; você receberá o resultado.',
+      isError: false,
+    });
+    const [child] = await f.db
+      .select()
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.agentId, delegateId));
+    expect(child).toMatchObject({
+      parentRunId: ctx.runId,
+      task: 'Revise a proposta.',
+      reason: 'handoff',
+      status: 'queued',
+      hop: 2,
+    });
+    expect(f.queue.jobs).toMatchObject([
+      {
+        jobKey: `run:${child?.id}:1`,
+        priority: 1,
+      },
+    ]);
+  } finally {
+    await f.close();
+  }
+});
+
+it('A2: delegate rejeita self, não membro, apagado, repetido e hop acima do limite', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f);
+    const targets = [
+      { id: newId(), handle: 'apagado' },
+      { id: newId(), handle: 'participou' },
+      { id: newId(), handle: 'hop_alto' },
+    ];
+    const [deletedTarget, participatedTarget] = targets;
+    if (!deletedTarget || !participatedTarget)
+      throw new Error('Expected delegation test targets');
+    await f.db.insert(schema.agents).values(
+      targets.map(({ id, handle }) => ({
+        id,
+        orgId: f.orgId,
+        name: handle,
+        handle,
+        instructions: '',
+        brain: 'claude_code',
+      })),
+    );
+    await f.db.insert(schema.channelMembers).values(
+      targets.map(({ id }) => ({
+        id: newId(),
+        orgId: f.orgId,
+        channelId: f.channelId,
+        agentId: id,
+      })),
+    );
+    await f.db
+      .update(schema.agents)
+      .set({ deletedAt: new Date() })
+      .where(eq(schema.agents.id, deletedTarget.id));
+    const [parent] = await f.db
+      .select()
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.id, ctx.runId));
+    if (!parent) throw new Error('Parent run missing');
+    await f.db.insert(schema.agentRuns).values({
+      id: newId(),
+      orgId: f.orgId,
+      agentId: participatedTarget.id,
+      channelId: f.channelId,
+      triggerMessageId: parent.triggerMessageId,
+      status: 'done',
+      hop: 1,
+      transcript: { version: 1, turns: [] },
+    });
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish() {} },
+    });
+    const rejected = await Promise.all(
+      ['yardie', 'agente_de_fora', 'apagado', 'participou'].map((agent) =>
+        gateway.call(ctx, {
+          name: 'delegate',
+          input: { agent, task: 'Faça a revisão.' },
+        }),
+      ),
+    );
+    expect(rejected.every((result) => result.isError)).toBe(true);
+    await f.db
+      .update(schema.agentRuns)
+      .set({ hop: 4 })
+      .where(eq(schema.agentRuns.id, ctx.runId));
+    const overLimit = await gateway.call(ctx, {
+      name: 'delegate',
+      input: { agent: 'hop_alto', task: 'Faça a revisão.' },
+    });
+    expect(overLimit).toMatchObject({ isError: true });
+    expect(
+      await f.db
+        .select()
+        .from(schema.agentRuns)
+        .where(eq(schema.agentRuns.parentRunId, ctx.runId)),
+    ).toHaveLength(0);
+    expect(f.queue.jobs).toHaveLength(0);
+  } finally {
+    await f.close();
+  }
+});
+
+it('A2: quatro chamadas concorrentes criam no máximo três delegações por turno', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f);
+    const targets = Array.from({ length: 4 }, (_, index) => ({
+      id: newId(),
+      handle: `delegate_${index}`,
+    }));
+    await f.db.insert(schema.agents).values(
+      targets.map(({ id, handle }) => ({
+        id,
+        orgId: f.orgId,
+        name: handle,
+        handle,
+        instructions: '',
+        brain: 'claude_code',
+      })),
+    );
+    await f.db.insert(schema.channelMembers).values(
+      targets.map(({ id }) => ({
+        id: newId(),
+        orgId: f.orgId,
+        channelId: f.channelId,
+        agentId: id,
+      })),
+    );
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish() {} },
+    });
+    const outcomes = await Promise.all(
+      targets.map(({ handle }) =>
+        gateway.call(ctx, {
+          name: 'delegate',
+          input: { agent: handle, task: `Tarefa ${handle}` },
+        }),
+      ),
+    );
+    expect(outcomes.filter(({ isError }) => !isError)).toHaveLength(3);
+    expect(outcomes.filter(({ isError }) => isError)).toHaveLength(1);
+    expect(
+      await f.db
+        .select()
+        .from(schema.agentRuns)
+        .where(eq(schema.agentRuns.parentRunId, ctx.runId)),
+    ).toHaveLength(3);
+    expect(f.queue.jobs).toHaveLength(3);
   } finally {
     await f.close();
   }

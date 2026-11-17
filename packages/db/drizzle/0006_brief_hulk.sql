@@ -1,0 +1,1 @@
+CREATE INDEX "agent_runs_parent_run_id_index" ON "agent_runs" USING btree ("parent_run_id");
