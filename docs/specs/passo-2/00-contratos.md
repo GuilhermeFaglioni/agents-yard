@@ -162,7 +162,7 @@ e mais `steps: StepDTO[]` (só `tool_call`/`tool_result` das execuções em `run
 
 ```ts
 type StepDTO = { runId: string; channelId: string; seq: number; kind: 'tool_call' | 'tool_result';
-  name: string | null; summary: string; ok: boolean | null; createdAt: string };
+  toolUseId: string | null; name: string | null; summary: string; ok: boolean | null; createdAt: string };
 type ApprovalDTO = { id: string; runId: string; agentId: string; channelId: string; title: string;
   detail: string; status: 'pending' | 'approved' | 'denied' | 'expired';
   decidedBy: { id: string; name: string } | null; expiresAt: string; createdAt: string };
@@ -170,6 +170,7 @@ type QuestionDTO = { id: string; runId: string; agentId: string; channelId: stri
   options: string[]; status: 'pending' | 'answered' | 'expired'; answer: string | null;
   answeredBy: { id: string; name: string } | null; createdAt: string };
 ```
+`toolUseId` liga cada `tool_result` ao seu `tool_call` (chamadas podem ser paralelas).
 `summary`: `tool_call` → linha legível (`Write notas.md`, `Bash: ls -la`), ≤ 200; `tool_result` → 1ª linha
 da saída, ≤ 200.
 
