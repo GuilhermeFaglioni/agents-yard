@@ -16,7 +16,7 @@ Interface web (fatia 05). Várias máquinas, pareamento por código, fila de má
   como funções puras de evento (`open/message/close`) que os testes chamam com sockets falsos.
   `index.ts` só lê `env`, monta dependências e chama `Bun.serve`.
 - **R2** **Hub de máquinas** (`MachineHub`): valida `hello` em `/api/runner` (`sha256(token)` contra
-  `machines.token_hash`, `protocolVersion ≥ 2`, 10 s), marca `online`, `protocol_version`, `last_seen_at`,
+  `machines.token_hash`, `protocolVersion = 2 no passo 1`, 10 s), marca `online`, `protocol_version`, `last_seen_at`,
   responde `welcome{protocolVersion:2, machineId}`. Um socket por máquina: o novo substitui o antigo (que é
   fechado), e o `close` de um socket só marca `offline` se ele ainda é o atual da máquina. Atualiza `last_seen_at` no máximo a cada 10 s por máquina, sem bloquear o despacho dos frames; fecha o socket após **60 s sem frames**. Responde `pong` a `ping`.
 - **R3** `hub.request(machineId, turn, signal)` → `AsyncIterable<BrainEvent>`: envia `request` com id novo
