@@ -90,6 +90,7 @@ Rotas:
 - `POST /api/orgs/:orgId/channels` (qualquer membro) `{name, topic?}` → cria e adiciona o criador.
 - `PATCH /api/orgs/:orgId/channels/:channelId` (membro do canal) `{topic?, chiefAgentId?, agentsAlwaysReply?}`;
   `chiefAgentId` precisa ser agente membro (400 `chief_not_member`).
+- `GET  /api/orgs/:orgId/members` (qualquer membro) → `{members: {id,name}[]}` pessoas da org, para adicionar a canais.
 - `POST /api/orgs/:orgId/channels/:channelId/members` (membro do canal) `{kind:'agent'|'member', id}`.
 - `DELETE /api/orgs/:orgId/channels/:channelId/members/:kind/:id` — remover o agente chefe zera o chefe.
 - Respostas embrulhadas como as existentes: `{agents}`, `{agent}`, `{channel}`, `{members}`; DELETE → 204.
