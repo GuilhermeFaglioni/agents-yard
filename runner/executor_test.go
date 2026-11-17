@@ -56,6 +56,41 @@ func TestA6MissingClaudeBinaryIsPermanentCliMissing(t *testing.T) {
 	}
 }
 
+func TestA7AuthenticationPlanLimitAndLostSessionFixtures(t *testing.T) {
+	cases := []struct {
+		name, fixture, code string
+		resume              bool
+	}{
+		{"not logged in", "not-logged-in.jsonl", "cli_not_logged_in", false},
+		{"plan limit", "plan-limit.jsonl", "plan_limit", false},
+		{"lost session", "session-not-found.jsonl", "session_lost", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fixture, err := os.ReadFile(filepath.Join("testdata", "claude-errors", tc.fixture))
+			if err != nil {
+				t.Fatal(err)
+			}
+			fake := filepath.Join(t.TempDir(), "claude")
+			script := "#!/bin/sh\ncat >/dev/null\nprintf '%s' '" + strings.ReplaceAll(string(fixture), "'", "'\\''") + "'\n"
+			if err := os.WriteFile(fake, []byte(script), 0700); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("CLAUDE_BIN", fake)
+			t.Setenv("RUNNER_HOME", t.TempDir())
+			turn := brainTurnWire{RunID: "run-a7", Agent: brainAgentWire{ID: "agent-12345678", Handle: "helper"}, Prompt: "diga oi"}
+			if tc.resume {
+				resume := "00000000-0000-4000-8000-000000000001"
+				turn.ResumeSessionID = &resume
+			}
+			result := runTurn(context.Background(), turn, func(brainEvent) error { return nil })
+			if result.Error == nil || result.Error.Code != tc.code {
+				t.Fatalf("A7: fixture should classify as %s, got %+v", tc.code, result)
+			}
+		})
+	}
+}
+
 func TestA5SystemPromptFileIsPrivateDuringTurnAndRemovedAfterward(t *testing.T) {
 	fixture, err := os.ReadFile(filepath.Join("testdata", "claude-2.1.323-success.jsonl"))
 	if err != nil {
