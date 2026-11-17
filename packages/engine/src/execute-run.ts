@@ -79,6 +79,19 @@ function toolSummary(
     : formatStepSummary({ kind: 'tool_call', name: ev.name, input: ev.input });
 }
 
+/**
+ * Regras fixas de trabalho (parte estável do system prompt). O Bash roda num sandbox; quando ele
+ * bloqueia algo necessário ao pedido, o agente deve tentar de novo fora do sandbox — isso vira um
+ * cartão de aprovação para a pessoa (contratos §4). Sem esta regra o modelo desiste e sugere `/sandbox`.
+ */
+export const WORK_RULES = [
+  'Regras de trabalho:',
+  '- Você trabalha na sua pasta; ler, criar e editar arquivos e rodar comandos nela não precisa de permissão.',
+  '- Os comandos rodam num sandbox (sem rede fora dos registros de pacotes, sem escrita fora da sua pasta). Bloqueios do sandbox ("Operation not permitted", "CONNECT tunnel failed", "user denied" em acesso de rede, "sandbox_violations") NÃO são decisão da pessoa: são o sandbox. Se ele bloquear algo que o pedido exige, tente na hora o mesmo comando com dangerouslyDisableSandbox: true — isso abre um cartão de aprovação no chat e a pessoa decide ali.',
+  '- Se a aprovação for pedida, termine sua resposta dizendo o que está esperando. Não sugira /sandbox nem configurações do CLI: a pessoa usa o chat, não o terminal.',
+  '- Se faltar uma informação que só a pessoa tem, use a ferramenta ask_user.',
+].join('\n');
+
 async function saveToolEvent(
   db: Db,
   run: RunRow,
@@ -733,7 +746,7 @@ export function createRunHandlers({
     const transcript = run.transcript as Transcript;
     const context = await buildContext(db, run, trigger, transcript);
     const { prompt, resumeSessionId } = context;
-    const systemPrompt = `Você é ${agent.name} (@${agent.handle}).\n${agent.instructions}\nResponda em texto e no idioma de quem escreveu.`;
+    const systemPrompt = `Você é ${agent.name} (@${agent.handle}).\n${agent.instructions}\nResponda em texto e no idioma de quem escreveu.\n${WORK_RULES}`;
     const started = await db.transaction(async (tx) => {
       const rows = await tx
         .update(schema.agentRuns)

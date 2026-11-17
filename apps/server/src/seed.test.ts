@@ -85,3 +85,37 @@ it('R9: o usuário semeado entra pelo login real (cadastro fechado)', async () =
     await db.$client.close();
   }
 });
+
+it('R9: rodar o seed com outra SEED_PASSWORD atualiza a senha de dev', async () => {
+  const db = await createTestDb();
+  try {
+    const base = {
+      db,
+      secret: 'test-secret-that-is-at-least-32-characters-long',
+      baseURL: 'http://localhost:3000',
+      runnerToken: 'test-runner-token',
+      log: () => {},
+    };
+    await seedDevWorkspace({ ...base, password: 'senha-antiga-longa' });
+    await seedDevWorkspace({ ...base, password: 'senha-nova-bem-longa' });
+    const auth = createAuth({
+      db,
+      secret: base.secret,
+      baseURL: base.baseURL,
+      trustedOrigins: [base.baseURL],
+      rateLimit: false,
+    });
+    const login = (password: string) =>
+      auth.handler(
+        new Request('http://localhost:3000/api/auth/sign-in/email', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', origin: base.baseURL },
+          body: JSON.stringify({ email: 'dev@agents.yard', password }),
+        }),
+      );
+    expect((await login('senha-nova-bem-longa')).status).toBe(200);
+    expect((await login('senha-antiga-longa')).status).toBe(401);
+  } finally {
+    await db.$client.close();
+  }
+});

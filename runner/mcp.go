@@ -93,11 +93,16 @@ func startLocalMCP(exchange mcpExchange) (*localMCP, error) {
 		case "tools/call":
 			kind := "call"
 			name := req.Params.Name
+			args := req.Params.Arguments
 			if name == "permission" || name == "mcp__yard__permission" {
+				// Contrato §6: no frame, name = ferramenta do CLI e input = a entrada dela
+				// (o Claude manda o embrulho {tool_name, input, tool_use_id}).
 				kind = "permission"
-				name = ""
+				wrapper, _ := args.(map[string]any)
+				name, _ = wrapper["tool_name"].(string)
+				args = wrapper["input"]
 			}
-			raw, e := exchange(kind, name, req.Params.Arguments)
+			raw, e := exchange(kind, name, args)
 			if e != nil {
 				writeMCPError(w, req.ID, e)
 				return

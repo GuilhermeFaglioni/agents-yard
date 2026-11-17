@@ -16,12 +16,14 @@ import (
 
 func TestA2A3A4LocalBridgeAuthenticatesAndForwardsPermissionAndTools(t *testing.T) {
 	var calls []string
+	var permissionInput any
 	bridge, err := startLocalMCP(func(kind, name string, input any) (json.RawMessage, error) {
 		calls = append(calls, kind+":"+name)
 		switch kind {
 		case "list":
 			return json.RawMessage(`{"tools":[{"name":"ask_user","description":"Ask","inputSchema":{"type":"object"}}]}`), nil
 		case "permission":
+			permissionInput = input
 			return json.RawMessage(`{"behavior":"allow","updatedInput":{"command":"pwd"}}`), nil
 		default:
 			return json.RawMessage(`{"content":[{"type":"text","text":"answer"}],"isError":false}`), nil
@@ -58,13 +60,17 @@ func TestA2A3A4LocalBridgeAuthenticatesAndForwardsPermissionAndTools(t *testing.
 	if code, body := post(auth, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}"); code != 200 || !strings.Contains(string(mustJSON(body)), "ask_user") {
 		t.Fatalf("A3: tools/list response=%d %v", code, body)
 	}
-	if code, body := post(auth, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"permission\",\"arguments\":{\"tool_name\":\"Bash\",\"input\":{}}}}"); code != 200 || !strings.Contains(string(mustJSON(body)), `"text":"{\"behavior\":\"allow\"`) {
+	if code, body := post(auth, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"permission\",\"arguments\":{\"tool_name\":\"Bash\",\"input\":{\"command\":\"pwd\"}}}}"); code != 200 || !strings.Contains(string(mustJSON(body)), `"text":"{\"behavior\":\"allow\"`) {
 		t.Fatalf("A2: permission response=%d %v", code, body)
 	}
 	if code, body := post(auth, "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"ask_user\",\"arguments\":{\"question\":\"continue?\"}}}"); code != 200 || !strings.Contains(string(mustJSON(body)), "answer") {
 		t.Fatalf("A3: tool call response=%d %v", code, body)
 	}
-	if strings.Join(calls, ",") != "list:,permission:,call:ask_user" {
+	// Contrato §6: permission chega com name = ferramenta do CLI e input = a entrada dela (desembrulhada).
+	if in, _ := permissionInput.(map[string]any); in == nil || in["tool_name"] != nil || in["command"] == nil {
+		t.Errorf("A2: permission input must be the tool input, got %#v", permissionInput)
+	}
+	if strings.Join(calls, ",") != "list:,permission:Bash,call:ask_user" {
 		t.Fatalf("A2/A3: forwarding sequence=%v", calls)
 	}
 }

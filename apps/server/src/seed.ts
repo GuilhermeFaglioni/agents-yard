@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import type { Db } from '@agents-yard/db';
 import { schema, seedWorkspace } from '@agents-yard/db';
-import { eq } from 'drizzle-orm';
+import { hashPassword, verifyPassword } from 'better-auth/crypto';
+import { and, eq } from 'drizzle-orm';
 import { createAuth } from './auth';
 
 export async function seedDevWorkspace({
@@ -53,6 +54,24 @@ export async function seedDevWorkspace({
   }
   if (!existing)
     throw new Error('Better Auth did not create the development user');
+  // Senha de dev segue o SEED_PASSWORD atual (trocar no .env e rodar o seed de novo funciona).
+  const [credential] = await db
+    .select()
+    .from(schema.account)
+    .where(
+      and(
+        eq(schema.account.userId, existing.id),
+        eq(schema.account.providerId, 'credential'),
+      ),
+    );
+  if (
+    credential?.password &&
+    !(await verifyPassword({ hash: credential.password, password }))
+  )
+    await db
+      .update(schema.account)
+      .set({ password: await hashPassword(password), updatedAt: new Date() })
+      .where(eq(schema.account.id, credential.id));
   const workspace = await seedWorkspace(db, {
     ownerUserId: existing.id,
     runnerTokenHash: createHash('sha256').update(runnerToken).digest('hex'),
