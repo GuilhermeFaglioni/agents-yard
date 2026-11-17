@@ -167,6 +167,13 @@ describe('MachineHub', () => {
     expect(replacementHub.socket.closed).toHaveLength(closesAfterReplace);
   });
 
+  it('fecha com 1008 quando recebe um segundo hello no socket autenticado', async () => {
+    const { db, hub, socket } = await connectedHub();
+    cleanup.push(() => db.$client.close());
+    await hub.message(socket, JSON.stringify(hello('secret-token')));
+    expect(socket.closed.at(-1)?.code).toBe(1008);
+  });
+
   it('A7: roteia eventos pela requisição e termina com done do result', async () => {
     const { db, hub, socket } = await connectedHub();
     cleanup.push(() => db.$client.close());
