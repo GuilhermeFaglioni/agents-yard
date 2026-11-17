@@ -8,17 +8,27 @@ describe('createServer routing', () => {
     const server = createServer({
       app: { fetch: async () => new Response('http') },
       hub: {
-        open() { calls.push('runner.open'); },
-        message() { calls.push('runner.message'); },
-        close() { calls.push('runner.close'); },
+        open() {
+          calls.push('runner.open');
+        },
+        message() {
+          calls.push('runner.message');
+        },
+        close() {
+          calls.push('runner.close');
+        },
       },
       realtime: {
         open(_socket: unknown, request: Request) {
           upgradedRequest = request;
           calls.push('browser.open');
         },
-        message() { calls.push('browser.message'); },
-        close() { calls.push('browser.close'); },
+        message() {
+          calls.push('browser.message');
+        },
+        close() {
+          calls.push('browser.close');
+        },
       },
       production: false,
     });
@@ -34,9 +44,16 @@ describe('createServer routing', () => {
     const browserRequest = new Request('http://localhost/api/ws?orgId=o1', {
       headers: { cookie: 'session=abc' },
     });
-    expect(await server.fetch(runnerRequest, bunServer as never)).toBeUndefined();
-    expect(await server.fetch(browserRequest, bunServer as never)).toBeUndefined();
-    expect((await server.fetch(new Request('http://localhost/'), bunServer as never))?.status).toBe(200);
+    expect(
+      await server.fetch(runnerRequest, bunServer as never),
+    ).toBeUndefined();
+    expect(
+      await server.fetch(browserRequest, bunServer as never),
+    ).toBeUndefined();
+    expect(
+      (await server.fetch(new Request('http://localhost/'), bunServer as never))
+        ?.status,
+    ).toBe(200);
     expect(upgrades).toEqual(['runner', 'browser']);
     expect(upgradedRequest?.headers.get('cookie')).toBe('session=abc');
     expect(server.websocket).toBeDefined();
@@ -49,9 +66,12 @@ describe('createServer routing', () => {
       realtime: {} as never,
       production: false,
     });
-    const response = await server.fetch(new Request('http://localhost/api/ws'), {
-      upgrade: () => false,
-    } as never);
+    const response = await server.fetch(
+      new Request('http://localhost/api/ws'),
+      {
+        upgrade: () => false,
+      } as never,
+    );
     expect(response?.status).toBe(426);
   });
 });

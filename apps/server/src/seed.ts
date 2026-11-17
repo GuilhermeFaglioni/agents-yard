@@ -1,0 +1,65 @@
+import { createHash } from 'node:crypto';
+import type { Db } from '@agents-yard/db';
+import { schema, seedWorkspace } from '@agents-yard/db';
+import { eq } from 'drizzle-orm';
+import { createAuth } from './auth';
+
+export async function seedDevWorkspace({
+  db,
+  secret,
+  baseURL,
+  runnerToken,
+  password,
+  log = console.log,
+}: {
+  db: Db;
+  secret: string;
+  baseURL: string;
+  runnerToken: string;
+  password: string;
+  log?: (message: string) => void;
+}) {
+  if (!runnerToken) throw new Error('RUNNER_TOKEN is required to seed');
+  if (!password) throw new Error('SEED_PASSWORD is required to seed');
+  const email = 'dev@agents.yard';
+  let [existing] = await db
+    .select()
+    .from(schema.user)
+    .where(eq(schema.user.email, email));
+  if (!existing) {
+    const auth = createAuth({
+      db,
+      secret,
+      baseURL,
+      trustedOrigins: [baseURL, 'http://localhost:5173'],
+      rateLimit: false,
+      disableSignUp: false,
+    });
+    const response = await auth.handler(
+      new Request(`${baseURL}/api/auth/sign-up/email`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: baseURL },
+        body: JSON.stringify({ name: 'Dev', email, password }),
+      }),
+    );
+    if (!response.ok)
+      throw new Error(
+        `Better Auth seed signup failed: ${await response.text()}`,
+      );
+    [existing] = await db
+      .select()
+      .from(schema.user)
+      .where(eq(schema.user.email, email));
+  }
+  if (!existing)
+    throw new Error('Better Auth did not create the development user');
+  const workspace = await seedWorkspace(db, {
+    ownerUserId: existing.id,
+    runnerTokenHash: createHash('sha256').update(runnerToken).digest('hex'),
+  });
+  log(`Dev login: ${email} / ${password}`);
+  log(
+    `Runner: cd runner && RUNNER_TOKEN=${runnerToken} RUNNER_URL=ws://localhost:3000/api/runner go run .`,
+  );
+  return { userId: existing.id, ...workspace };
+}

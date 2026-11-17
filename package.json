@@ -14,6 +14,7 @@
     "test": "bun run --filter \"*\" test && cd runner && go test ./...",
     "db:generate": "cd packages/db && bun run generate",
     "db:migrate": "cd packages/db && bun --env-file=../../.env run migrate",
+    "db:seed": "cd apps/server && bun --env-file=../../.env run db:seed",
     "runner:build": "cd runner && mkdir -p bin && go build -o bin/agents-yard-runner .",
     "runner:test": "cd runner && go test ./..."
   },

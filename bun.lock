@@ -20,6 +20,7 @@
         "@agents-yard/providers": "workspace:*",
         "better-auth": "^1.4.9",
         "drizzle-orm": "^0.44.7",
+        "graphile-worker": "^0.18.0",
         "hono": "^4.10.6",
         "zod": "^4.1.12",
       },

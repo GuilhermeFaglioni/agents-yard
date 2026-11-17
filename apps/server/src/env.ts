@@ -8,7 +8,9 @@ const envSchema = z.object({
   DATABASE_URL: z.string().url(),
   BETTER_AUTH_SECRET: z.string().min(32),
   BETTER_AUTH_URL: z.string().url().default('http://localhost:3000'),
-  RUNNER_TOKEN: z.string().min(1),
+  RUNNER_TOKEN: z.string().min(1).optional(),
+  WORKER_CONCURRENCY: z.coerce.number().int().positive().default(4),
+  SEED_PASSWORD: z.string().min(1).optional(),
 });
 
 export const env = envSchema.parse(Bun.env);

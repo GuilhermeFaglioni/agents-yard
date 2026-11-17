@@ -1,14 +1,31 @@
-import { serveStatic } from 'hono/bun';
 import { Hono } from 'hono';
-type Socket = { send(data: string): unknown; close(code?: number, reason?: string): unknown; data: Record<string, unknown> & { kind: 'runner' | 'browser'; request?: Request } };
+import { serveStatic } from 'hono/bun';
+
+type Socket = {
+  send(data: string): unknown;
+  close(code?: number, reason?: string): unknown;
+  data: Record<string, unknown> & {
+    kind: 'runner' | 'browser';
+    request?: Request;
+  };
+};
 type Hub = {
   open(socket: Socket): unknown;
   message(socket: Socket, message: unknown): unknown;
   close(socket: Socket): unknown;
 };
 type Realtime = {
-  open(socket: { send(data: string): void; close(code?: number, reason?: string): void }, request: Request): void | Promise<void>;
-  message(socket: Socket, message: string | ArrayBuffer | Uint8Array): void | Promise<void>;
+  open(
+    socket: {
+      send(data: string): void;
+      close(code?: number, reason?: string): void;
+    },
+    request: Request,
+  ): void | Promise<void>;
+  message(
+    socket: Socket,
+    message: string | ArrayBuffer | Uint8Array,
+  ): void | Promise<void>;
   close(socket: Socket): void | Promise<void>;
   closeAll?: () => Promise<void>;
 };
@@ -53,13 +70,23 @@ export function createServer({
   };
   return {
     websocket,
-    async fetch(request: Request, server: { upgrade(request: Request, options: { data: Socket['data'] }): boolean }) {
+    async fetch(
+      request: Request,
+      server: {
+        upgrade(request: Request, options: { data: Socket['data'] }): boolean;
+      },
+    ) {
       const path = new URL(request.url).pathname;
       if (path === '/api/runner' || path === '/api/ws') {
         const upgraded = server.upgrade(request, {
-          data: { kind: path === '/api/runner' ? 'runner' : 'browser', request },
+          data: {
+            kind: path === '/api/runner' ? 'runner' : 'browser',
+            request,
+          },
         });
-        return upgraded ? undefined : new Response('WebSocket upgrade required', { status: 426 });
+        return upgraded
+          ? undefined
+          : new Response('WebSocket upgrade required', { status: 426 });
       }
       const response = await app.fetch(request);
       if (production && response.status === 404 && !path.startsWith('/api/'))
