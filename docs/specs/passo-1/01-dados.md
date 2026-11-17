@@ -15,8 +15,9 @@ Regras de negócio (menções, execuções): ficam na fatia 03. Rotas: fatia 04.
   checks (`status`, `kind`, `author_kind`, exatamente-um em `channel_members` e no autor da mensagem,
   formato de `handle` e de `name` do canal) e índices.
 - **R2** Uma nova migração gerada pelo drizzle-kit; a migração 0000 não muda.
-- **R3** `createDb(connection)` exportado: recebe um pool `pg` ou uma instância PGlite e devolve o
-  cliente Drizzle tipado. O `db` padrão continua existindo para o servidor.
+- **R3** Tipo `Db` (cliente Drizzle com o esquema, comum aos drivers) e `createDb(pool)` para o pool
+  `pg`; o PGlite fica só em `@agents-yard/db/testing` para não entrar no bundle do servidor. O `db`
+  padrão continua existindo para o servidor.
 - **R4** `newId()` exportado, gerando UUID v7.
 - **R5** Função `seedWorkspace(db, { ownerUserId, runnerTokenHash })` idempotente: cria (se não
   existirem) a org `yard`, o membro `owner` ligado ao usuário recebido, o canal `geral`, a máquina
