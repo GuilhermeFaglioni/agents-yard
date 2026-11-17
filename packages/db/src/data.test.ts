@@ -1,5 +1,5 @@
 import { expect, it } from 'bun:test';
-import { eq, sql } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import { newId, schema, seedWorkspace } from './index';
 import { createTestDb } from './testing';
 
@@ -429,7 +429,7 @@ it('A7: restringe formato e unicidade de handle e nome de canal', async () => {
 it('A8: todas as tabelas novas têm org_id obrigatório no catálogo', async () => {
   const db = await createTestDb();
   try {
-    const result = await db.execute(sql`
+    const result = await db.$client.query<{ table_name: string }>(`
       select table_name
       from information_schema.columns
       where table_schema = 'public' and column_name = 'org_id' and is_nullable = 'NO'

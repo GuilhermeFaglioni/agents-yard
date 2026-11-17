@@ -1,5 +1,5 @@
 {
-  "id": "33808172-5662-4fe5-937a-237162f3ca87",
+  "id": "711ef4ac-51b2-4354-a0e5-b258e5aba8bc",
   "prevId": "f784a8a3-c01f-40f8-9737-a4ace78a843b",
   "version": "7",
   "dialect": "postgresql",
@@ -177,9 +177,24 @@
         }
       },
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
+      "uniqueConstraints": {
+        "agent_run_steps_run_seq_unique": {
+          "name": "agent_run_steps_run_seq_unique",
+          "nullsNotDistinct": false,
+          "columns": ["run_id", "seq"]
+        }
+      },
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "agent_run_steps_seq_check": {
+          "name": "agent_run_steps_seq_check",
+          "value": "\"agent_run_steps\".\"seq\" >= 1"
+        },
+        "agent_run_steps_kind_check": {
+          "name": "agent_run_steps_kind_check",
+          "value": "\"agent_run_steps\".\"kind\" in ('context', 'model_call', 'message', 'error')"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.agent_runs": {
@@ -325,9 +340,24 @@
         }
       },
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
+      "uniqueConstraints": {
+        "agent_runs_trigger_message_agent_unique": {
+          "name": "agent_runs_trigger_message_agent_unique",
+          "nullsNotDistinct": false,
+          "columns": ["trigger_message_id", "agent_id"]
+        }
+      },
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "agent_runs_status_check": {
+          "name": "agent_runs_status_check",
+          "value": "\"agent_runs\".\"status\" in ('queued', 'running', 'done', 'failed', 'canceled')"
+        },
+        "agent_runs_hop_check": {
+          "name": "agent_runs_hop_check",
+          "value": "\"agent_runs\".\"hop\" >= 0"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.agents": {
@@ -418,9 +448,28 @@
         }
       },
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
+      "uniqueConstraints": {
+        "agents_org_handle_unique": {
+          "name": "agents_org_handle_unique",
+          "nullsNotDistinct": false,
+          "columns": ["org_id", "handle"]
+        }
+      },
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "agents_handle_check": {
+          "name": "agents_handle_check",
+          "value": "\"agents\".\"handle\" ~ '^[a-z0-9_]{2,32}$'"
+        },
+        "agents_name_check": {
+          "name": "agents_name_check",
+          "value": "char_length(\"agents\".\"name\") between 1 and 80"
+        },
+        "agents_brain_check": {
+          "name": "agents_brain_check",
+          "value": "\"agents\".\"brain\" = 'claude_code'"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.channel_members": {
@@ -493,12 +542,37 @@
           "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
+        },
+        "channel_members_agent_id_agents_id_fk": {
+          "name": "channel_members_agent_id_agents_id_fk",
+          "tableFrom": "channel_members",
+          "tableTo": "agents",
+          "columnsFrom": ["agent_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
+      "uniqueConstraints": {
+        "channel_members_channel_member_unique": {
+          "name": "channel_members_channel_member_unique",
+          "nullsNotDistinct": false,
+          "columns": ["channel_id", "member_id"]
+        },
+        "channel_members_channel_agent_unique": {
+          "name": "channel_members_channel_agent_unique",
+          "nullsNotDistinct": false,
+          "columns": ["channel_id", "agent_id"]
+        }
+      },
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "channel_members_exactly_one_author_check": {
+          "name": "channel_members_exactly_one_author_check",
+          "value": "num_nonnulls(\"channel_members\".\"member_id\", \"channel_members\".\"agent_id\") = 1"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.channels": {
@@ -544,9 +618,20 @@
         }
       },
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
+      "uniqueConstraints": {
+        "channels_org_name_unique": {
+          "name": "channels_org_name_unique",
+          "nullsNotDistinct": false,
+          "columns": ["org_id", "name"]
+        }
+      },
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "channels_name_check": {
+          "name": "channels_name_check",
+          "value": "\"channels\".\"name\" ~ '^[a-z0-9-]{1,80}$'"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.machines": {
@@ -617,7 +702,13 @@
         }
       },
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
+      "uniqueConstraints": {
+        "machines_token_hash_unique": {
+          "name": "machines_token_hash_unique",
+          "nullsNotDistinct": false,
+          "columns": ["token_hash"]
+        }
+      },
       "policies": {},
       "checkConstraints": {},
       "isRLSEnabled": false
@@ -680,9 +771,20 @@
         }
       },
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
+      "uniqueConstraints": {
+        "members_org_user_unique": {
+          "name": "members_org_user_unique",
+          "nullsNotDistinct": false,
+          "columns": ["org_id", "user_id"]
+        }
+      },
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "members_role_check": {
+          "name": "members_role_check",
+          "value": "\"members\".\"role\" in ('owner', 'member')"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.messages": {
@@ -757,7 +859,57 @@
           "default": "now()"
         }
       },
-      "indexes": {},
+      "indexes": {
+        "messages_channel_created_id_index": {
+          "name": "messages_channel_created_id_index",
+          "columns": [
+            {
+              "expression": "channel_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "messages_channel_client_id_unique": {
+          "name": "messages_channel_client_id_unique",
+          "columns": [
+            {
+              "expression": "channel_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "client_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"messages\".\"client_id\" is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
       "foreignKeys": {
         "messages_org_id_organizations_id_fk": {
           "name": "messages_org_id_organizations_id_fk",
@@ -794,12 +946,38 @@
           "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
+        },
+        "messages_run_id_agent_runs_id_fk": {
+          "name": "messages_run_id_agent_runs_id_fk",
+          "tableFrom": "messages",
+          "tableTo": "agent_runs",
+          "columnsFrom": ["run_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "messages_author_check": {
+          "name": "messages_author_check",
+          "value": "(\n    (\"messages\".\"author_kind\" = 'member' and \"messages\".\"author_member_id\" is not null and \"messages\".\"author_agent_id\" is null) or\n    (\"messages\".\"author_kind\" = 'agent' and \"messages\".\"author_member_id\" is null and \"messages\".\"author_agent_id\" is not null) or\n    (\"messages\".\"author_kind\" = 'system' and \"messages\".\"author_member_id\" is null and \"messages\".\"author_agent_id\" is null)\n  )"
+        },
+        "messages_body_check": {
+          "name": "messages_body_check",
+          "value": "char_length(\"messages\".\"body\") between 1 and 20000 and length(btrim(\"messages\".\"body\")) > 0"
+        },
+        "messages_hop_check": {
+          "name": "messages_hop_check",
+          "value": "\"messages\".\"hop\" >= 0"
+        },
+        "messages_client_id_length_check": {
+          "name": "messages_client_id_length_check",
+          "value": "\"messages\".\"client_id\" is null or char_length(\"messages\".\"client_id\") <= 64"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.organizations": {
@@ -1048,7 +1226,16 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "usage_records_kind_check": {
+          "name": "usage_records_kind_check",
+          "value": "\"usage_records\".\"kind\" = 'agent'"
+        },
+        "usage_records_source_check": {
+          "name": "usage_records_source_check",
+          "value": "\"usage_records\".\"source\" in ('plan', 'api')"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.user": {

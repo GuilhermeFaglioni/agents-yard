@@ -1,7 +1,6 @@
-import { PGlite } from '@electric-sql/pglite';
 import { and, eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
-import { drizzle as drizzlePglite } from 'drizzle-orm/pglite';
+import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core';
 import { Pool } from 'pg';
 import * as schema from './schema';
 
@@ -10,23 +9,18 @@ const connectionString =
   'postgres://agents_yard:agents_yard@localhost:5432/agents_yard';
 export const pool = new Pool({ connectionString });
 export const db = createDb(pool);
-export function createDb(
-  connection: Pool,
-): ReturnType<typeof drizzle<typeof schema>>;
-export function createDb(
-  connection: PGlite,
-): ReturnType<typeof drizzlePglite<typeof schema>>;
-export function createDb(connection: Pool | PGlite) {
-  return connection instanceof PGlite
-    ? drizzlePglite(connection, { schema })
-    : drizzle(connection, { schema });
+/** Cliente Drizzle com o esquema, independente do driver (pg em produção, PGlite nos testes). */
+export type Db = PgDatabase<PgQueryResultHKT, typeof schema>;
+
+/** Produção: pool `pg`. Para testes use `createTestDb` de `@agents-yard/db/testing`,
+ * que monta o mesmo `Db` sobre PGlite sem levar o PGlite para o bundle do servidor. */
+export function createDb(connection: Pool): Db {
+  return drizzle(connection, { schema });
 }
 export const newId = () => Bun.randomUUIDv7();
 
 export async function seedWorkspace(
-  database:
-    | ReturnType<typeof drizzle<typeof schema>>
-    | ReturnType<typeof drizzlePglite<typeof schema>>,
+  database: Db,
   {
     ownerUserId,
     runnerTokenHash,

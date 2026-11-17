@@ -1,1 +1,0 @@
-ALTER TABLE "agent_runs" ADD CONSTRAINT "agent_runs_status_check" CHECK ("agent_runs"."status" in ('queued', 'running', 'done', 'failed', 'canceled'));

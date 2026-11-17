@@ -1,1 +1,0 @@
-ALTER TABLE "channel_members" ADD CONSTRAINT "channel_members_exactly_one_author_check" CHECK (num_nonnulls("channel_members"."member_id", "channel_members"."agent_id") = 1);
