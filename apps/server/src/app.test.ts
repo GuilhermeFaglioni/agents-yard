@@ -150,6 +150,36 @@ describe('server API', () => {
     ).toBe(403);
   });
 
+  it('does not reveal another organization channels to a non-member', async () => {
+    const { db, app } = await fixture();
+    const session = await createTestSession(db);
+    const orgId = newId();
+    const channelId = newId();
+    await db.insert(schema.organizations).values({
+      id: orgId,
+      name: 'Private Org',
+      slug: `private-${orgId}`,
+    });
+    await db.insert(schema.channels).values({
+      id: channelId,
+      orgId,
+      name: 'private',
+    });
+    const headers = { cookie: session.cookie };
+    const existing = await app.request(
+      `/api/orgs/${orgId}/channels/${channelId}/messages`,
+      { headers },
+    );
+    const missing = await app.request(
+      `/api/orgs/${orgId}/channels/${newId()}/messages`,
+      { headers },
+    );
+    expect(existing.status).toBe(403);
+    expect(missing.status).toBe(403);
+    expect(await existing.json()).toMatchObject({ error: { code: 'not_member' } });
+    expect(await missing.json()).toMatchObject({ error: { code: 'not_member' } });
+  });
+
   it('A3: posting a mention creates a queued run and clientId replay is idempotent', async () => {
     const { db, app } = await fixture();
     const session = await createTestSession(db);
