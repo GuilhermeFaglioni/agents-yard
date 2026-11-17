@@ -548,6 +548,10 @@ func validAgentIDPrefix(value string) bool {
 }
 
 func createSandboxSettingsFile() (string, error) {
+	// Sem home absoluta o denyRead viraria relativo e não protegeria nada: falha fechado.
+	if home, err := os.UserHomeDir(); err != nil || !filepath.IsAbs(home) {
+		return "", fmt.Errorf("sandbox: home do usuário indisponível")
+	}
 	runnerHome := os.Getenv("RUNNER_HOME")
 	if runnerHome == "" {
 		runnerHome = filepath.Join(userHome(), ".agents-yard-runner")
@@ -556,19 +560,30 @@ func createSandboxSettingsFile() (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// Bloqueia o caminho como configurado e, se for diferente, o resolvido por symlink.
+	runnerHomes := []string{runnerHome}
+	if resolved, e := filepath.EvalSymlinks(runnerHome); e == nil && resolved != runnerHome {
+		runnerHomes = append(runnerHomes, resolved)
+	}
 	denyRead := []string{
 		"~/.ssh", "~/.aws", "~/.config/gcloud", "~/.claude", "~/.gnupg",
 		"~/.netrc", "~/.npmrc", "~/.pypirc", "~/.docker", "~/.kube", "~/.gitconfig", "~/.git-credentials",
 		"<RUNNER_HOME>/config.json", "<RUNNER_HOME>/git", "<RUNNER_HOME>/run",
 	}
-	for i, path := range denyRead {
+	expanded := make([]string, 0, len(denyRead)+3)
+	for _, path := range denyRead {
 		switch {
 		case strings.HasPrefix(path, "~/"):
-			denyRead[i] = filepath.Join(userHome(), strings.TrimPrefix(path, "~/"))
+			expanded = append(expanded, filepath.Join(userHome(), strings.TrimPrefix(path, "~/")))
 		case strings.HasPrefix(path, "<RUNNER_HOME>/"):
-			denyRead[i] = filepath.Join(runnerHome, strings.TrimPrefix(path, "<RUNNER_HOME>/"))
+			for _, root := range runnerHomes {
+				expanded = append(expanded, filepath.Join(root, strings.TrimPrefix(path, "<RUNNER_HOME>/")))
+			}
+		default:
+			expanded = append(expanded, path)
 		}
 	}
+	denyRead = expanded
 	settings := struct {
 		Sandbox struct {
 			Enabled                  bool `json:"enabled"`

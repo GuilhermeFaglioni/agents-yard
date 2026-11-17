@@ -41,11 +41,28 @@ function resolvePath(value: string, cwd: string, home: string) {
 }
 
 function credential(path: string, home: string, runnerHome: string) {
-  const roots = ['.ssh', '.aws', '.config/gcloud', '.claude'].map((x) =>
-    resolve(home, x),
-  );
+  // Mesma lista do denyRead do sandbox (contratos §4, Bash item 1).
+  const roots = [
+    '.ssh',
+    '.aws',
+    '.config/gcloud',
+    '.claude',
+    '.gnupg',
+    '.netrc',
+    '.npmrc',
+    '.pypirc',
+    '.docker',
+    '.kube',
+    '.gitconfig',
+    '.git-credentials',
+  ].map((x) => resolve(home, x));
+  const runnerSecrets = ['config.json', 'git', 'run'].flatMap((x) => [
+    resolve(runnerHome, x),
+    resolve(home, '.agents-yard-runner', x),
+  ]);
   return (
     roots.some((x) => inside(path, x)) ||
+    runnerSecrets.some((x) => inside(path, x)) ||
     path === resolve(home, '.agents-yard-runner') ||
     (inside(path, resolve(home, '.agents-yard-runner')) &&
       !inside(path, resolve(home, '.agents-yard-runner/agents')) &&
@@ -174,6 +191,9 @@ function fixedBashDeny(
         args.some(
           (value) =>
             fixedPushFlags.has(value) ||
+            value.startsWith('--force-with-lease=') ||
+            value === '--force-if-includes' ||
+            /^-[^-]*[fd]/.test(value) ||
             value.startsWith('+') ||
             value.startsWith(':'),
         )
@@ -204,7 +224,15 @@ function fixedBashDeny(
   }
 }
 
+const MAX_ALTERNATIVES = 64;
+
+/** Expande `{a,b}`; acima de 64 alternativas devolve `['..']` (vira `ask`), sem explodir. */
 function expandAlternatives(pattern: string): string[] {
+  const all = expandAll(pattern, MAX_ALTERNATIVES + 1);
+  return all.length > MAX_ALTERNATIVES ? ['..'] : all;
+}
+
+function expandAll(pattern: string, budget: number): string[] {
   const start = pattern.indexOf('{');
   if (start < 0) return [pattern];
   let depth = 0;
@@ -231,11 +259,17 @@ function expandAlternatives(pattern: string): string[] {
   }
   choices.push(part);
   if (choices.length < 2) return [pattern];
-  return choices.flatMap((choice) =>
-    expandAlternatives(
-      `${pattern.slice(0, start)}${choice}${pattern.slice(end + 1)}`,
-    ),
-  );
+  const out: string[] = [];
+  for (const choice of choices) {
+    if (out.length >= budget) break;
+    out.push(
+      ...expandAll(
+        `${pattern.slice(0, start)}${choice}${pattern.slice(end + 1)}`,
+        budget - out.length,
+      ),
+    );
+  }
+  return out.slice(0, budget);
 }
 
 function containsNul(value: unknown): boolean {
@@ -339,12 +373,25 @@ export function evaluate(
           : 'Não leia nem altere credenciais ou configurações protegidas; use uma alternativa segura dentro da pasta do agente.';
   } else if (tool === 'Bash') {
     const command = str(data.command);
-    decision =
-      data.dangerouslyDisableSandbox === true
-        ? fixedBashDeny(command, cwd, home, runnerHome)
-          ? 'deny'
-          : 'ask'
-        : 'allow';
+    // Só é "dentro do sandbox" o formato exato que o CLI manda para um Bash sandboxed:
+    // chaves conhecidas e dangerouslyDisableSandbox ausente ou `false`. Qualquer outra coisa
+    // (string "true", 1, chave desconhecida ou aninhada) é tratada como fora do sandbox.
+    const knownBashKeys = new Set([
+      'command',
+      'description',
+      'timeout',
+      'run_in_background',
+      'dangerouslyDisableSandbox',
+    ]);
+    const sandboxed =
+      Object.keys(data).every((key) => knownBashKeys.has(key)) &&
+      (data.dangerouslyDisableSandbox === undefined ||
+        data.dangerouslyDisableSandbox === false);
+    decision = !sandboxed
+      ? fixedBashDeny(command, cwd, home, runnerHome)
+        ? 'deny'
+        : 'ask'
+      : 'allow';
     reason =
       decision === 'allow'
         ? 'Continue com comandos dentro da pasta do agente.'
