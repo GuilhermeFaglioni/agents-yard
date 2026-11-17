@@ -51,3 +51,33 @@ describe('layersFor — pelos faciais', () => {
     expect(full(base).find((l) => l.id === 'mouth')?.dy ?? 0).toBe(0);
   });
 });
+
+describe('layersFor — figurino e props por estado', () => {
+  const table = {
+    idle: [],
+    running: ['head-fone', 'notebook', 'code'],
+    waiting: ['sign'],
+    typing: ['head-fone', 'bubble'],
+    done: ['medal', 'thumbs', 'confetti'],
+    blocked: ['bandage', 'sweat'],
+    paused: ['pajama', 'nightcap', 'zzz', 'stars'],
+  } as const;
+
+  for (const [state, expected] of Object.entries(table)) {
+    it(`A5: ${state} inclui ${expected.join(', ') || 'só o figurino base'}`, () => {
+      const r = ids(base, state as keyof typeof table);
+      for (const id of expected) expect(r).toContain(id);
+    });
+    it(`A5: ${state} com outfitByState false não inclui o figurino do estado`, () => {
+      const r = ids(base, state as keyof typeof table, {
+        outfitByState: false,
+      });
+      for (const id of expected) expect(r).not.toContain(id);
+    });
+  }
+
+  it('A5: running mantém o chapéu/fone próprio quando já tem fone, e troca boné por fone', () => {
+    expect(ids({ ...base, head: 'bone' }, 'running')).not.toContain('head-bone');
+    expect(ids({ ...base, head: 'bone' }, 'running')).toContain('head-fone');
+  });
+});
