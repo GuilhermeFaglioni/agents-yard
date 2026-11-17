@@ -240,3 +240,20 @@ it('A9: approval leaves a waiting question, then its answer resumes the run', as
     await f.close();
   }
 });
+
+it('A10: deciding while the run is still running records only, with no queue transition', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f);
+    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish() {} } });
+    await gateway.permission(ctx, { tool: 'Read', input: { file_path: '/etc/hosts' }, workdir: '/work/agent', home: '/home/runner' });
+    const [approval] = await f.db.select().from(schema.approvals);
+    await gateway.decideApproval({ orgId: f.orgId, approvalId: approval!.id, memberId: f.memberId, decision: 'approve' });
+    const [run] = await f.db.select().from(schema.agentRuns).where(eq(schema.agentRuns.id, ctx.runId));
+    expect(run?.status).toBe('running');
+    expect(run?.turnSeq).toBe(1);
+    expect(f.queue.jobs).toHaveLength(0);
+  } finally {
+    await f.close();
+  }
+});
