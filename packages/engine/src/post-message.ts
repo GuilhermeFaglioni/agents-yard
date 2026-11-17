@@ -1,5 +1,5 @@
 import { newId, schema } from '@agents-yard/db';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull } from 'drizzle-orm';
 import { loadMessage, loadRun } from './dto';
 import { type EngineDeps, EngineError, type EngineEvent } from './types';
 
@@ -41,7 +41,7 @@ export function createPostMessage({
         );
       if (!membership)
         throw new EngineError('Forbidden', 'Author is not a channel member');
-      if (input.clientId) {
+      if (input.clientId !== undefined) {
         const [old] = await tx
           .select({ id: schema.messages.id })
           .from(schema.messages)
@@ -59,7 +59,9 @@ export function createPostMessage({
           };
       }
       const id = newId();
-      await tx.insert(schema.messages).values({
+      const [inserted] = await tx
+        .insert(schema.messages)
+        .values({
         id,
         orgId: input.orgId,
         channelId: input.channelId,
@@ -68,7 +70,29 @@ export function createPostMessage({
         clientId: input.clientId ?? null,
         body,
         hop: 0,
-      });
+        })
+        .onConflictDoNothing({
+          target: [schema.messages.channelId, schema.messages.clientId],
+          where: isNotNull(schema.messages.clientId),
+        })
+        .returning({ id: schema.messages.id });
+      if (!inserted) {
+        const [old] = await tx
+          .select({ id: schema.messages.id })
+          .from(schema.messages)
+          .where(
+            and(
+              eq(schema.messages.channelId, input.channelId),
+              eq(schema.messages.clientId, input.clientId!),
+            ),
+          );
+        if (!old) throw new Error('Conflicting message was not found');
+        return {
+          messageId: old.id,
+          runIds: [] as string[],
+          created: false,
+        };
+      }
       const mentionHandles = [
         ...new Set(
           [
