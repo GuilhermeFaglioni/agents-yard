@@ -47,6 +47,15 @@ func TestA3BrainTurnStreamsSessionTextUsageAndFinalResult(t *testing.T) {
 	}
 }
 
+func TestA6MissingClaudeBinaryIsPermanentCliMissing(t *testing.T) {
+	t.Setenv("CLAUDE_BIN", filepath.Join(t.TempDir(), "missing-claude"))
+	t.Setenv("RUNNER_HOME", t.TempDir())
+	result := runTurn(context.Background(), brainTurnWire{Agent: brainAgentWire{ID: "agent-12345678", Handle: "helper"}}, func(brainEvent) error { return nil })
+	if result.OK || result.Error == nil || result.Error.Code != "cli_missing" || result.Error.Retryable {
+		t.Fatalf("A6: expected permanent cli_missing, got %+v", result)
+	}
+}
+
 func TestA5SystemPromptFileIsPrivateDuringTurnAndRemovedAfterward(t *testing.T) {
 	fixture, err := os.ReadFile(filepath.Join("testdata", "claude-2.1.323-success.jsonl"))
 	if err != nil {
