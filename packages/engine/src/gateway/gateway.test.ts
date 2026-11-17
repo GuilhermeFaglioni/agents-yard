@@ -45,7 +45,7 @@ it('A3: ask creates one pending approval, step and event, and repeated requests 
     const gateway = createToolGateway({
       db: f.db,
       queue: f.queue,
-      events: { publish: (event) => events.push(event) },
+      events: { publish: (event) => { events.push(event); } },
     });
     const req = { tool: 'Read', input: { file_path: '/etc/hosts' }, workdir: '/work/agent', home: '/home/runner' };
     const first = await gateway.permission(ctx, req);
@@ -87,13 +87,13 @@ it('A5: the fourth pending request in one turn is denied without creating an app
   try {
     const ctx = await runningContext(f);
     const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish() {} } });
-    const results = [];
-    for (const path of ['/etc/hosts', '/etc/passwd', '/tmp/outside', '/var/log/system.log'])
-      results.push(await gateway.permission(ctx, { tool: 'Read', input: { file_path: path }, workdir: '/work/agent', home: '/home/runner' }));
+    for (const path of ['/etc/hosts', '/etc/passwd', '/tmp/outside'])
+      await gateway.permission(ctx, { tool: 'Read', input: { file_path: path }, workdir: '/work/agent', home: '/home/runner' });
     const approvals = await f.db.select().from(schema.approvals);
-    expect(approvals).toHaveLength(3);
-    expect(approvals.every((approval) => approval.status === 'pending')).toBe(true);
-    expect(results[3]).toEqual({ behavior: 'deny', message: expect.stringContaining('Você já pediu 3 coisas') });
+    await gateway.decideApproval({ orgId: f.orgId, approvalId: approvals[0]!.id, memberId: f.memberId, decision: 'approve' });
+    const fourth = await gateway.permission(ctx, { tool: 'Read', input: { file_path: '/var/log/system.log' }, workdir: '/work/agent', home: '/home/runner' });
+    expect(await f.db.select().from(schema.approvals)).toHaveLength(3);
+    expect(fourth).toEqual({ behavior: 'deny', message: expect.stringContaining('Você já pediu 3 coisas') });
   } finally {
     await f.close();
   }
@@ -104,7 +104,7 @@ it('A6: ask_user creates a valid question for the initiating member and validate
   try {
     const ctx = await runningContext(f);
     const events: unknown[] = [];
-    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish: (event) => events.push(event) } });
+    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish: (event) => { events.push(event); } } });
     const response = await gateway.call(ctx, { name: 'ask_user', input: { question: 'Qual arquivo?', options: ['A', 'B'] } });
     expect(response).toEqual({ content: 'Pergunta enviada. Termine sua resposta agora; a resposta chega depois.', isError: false });
     const [question] = await f.db.select().from(schema.agentQuestions);
@@ -153,7 +153,7 @@ it('A7: unknown tools and malformed permission inputs are denied without excepti
     ]) {
       const result = await gateway.permission(ctx, { ...req, workdir: '/work/agent', home: '/home/runner' });
       expect(result.behavior).toBe('deny');
-      expect(result.message.length).toBeGreaterThan(0);
+      expect(result.message?.length ?? 0).toBeGreaterThan(0);
     }
     expect(await f.db.select().from(schema.approvals)).toHaveLength(0);
   } finally {
@@ -264,7 +264,7 @@ it('A11: expiry at 24 hours expires approval and question, then resumes once non
     const ctx = await runningContext(f);
     let now = new Date('2026-11-17T12:00:00.000Z');
     const events: unknown[] = [];
-    const gateway = createToolGateway({ db: f.db, queue: f.queue, clock: () => now, events: { publish: (event) => events.push(event) } });
+    const gateway = createToolGateway({ db: f.db, queue: f.queue, clock: () => now, events: { publish: (event) => { events.push(event); } } });
     await gateway.permission(ctx, { tool: 'Read', input: { file_path: '/etc/hosts' }, workdir: '/work/agent', home: '/home/runner' });
     await gateway.call(ctx, { name: 'ask_user', input: { question: 'Pode escolher?' } });
     await f.db.update(schema.agentRuns).set({ status: 'waiting_approval' }).where(eq(schema.agentRuns.id, ctx.runId));
@@ -286,7 +286,7 @@ it('A11: closeRun expires pending items in its transaction without a resume', as
   try {
     const ctx = await runningContext(f);
     const events: unknown[] = [];
-    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish: (event) => events.push(event) } });
+    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish: (event) => { events.push(event); } } });
     await gateway.permission(ctx, { tool: 'Read', input: { file_path: '/etc/hosts' }, workdir: '/work/agent', home: '/home/runner' });
     await gateway.call(ctx, { name: 'ask_user', input: { question: 'Escolha?' } });
     await f.db.transaction(async (tx) => {
