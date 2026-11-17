@@ -86,4 +86,22 @@ describe('server API', () => {
     const overLimit = await app.request(`${path}?limit=500`, { headers });
     expect(overLimit.status).toBe(400); expect(await overLimit.json()).toMatchObject({ error: { code: 'invalid_query' } });
   });
+
+
+  it('A5: message pages are chronological and include active runs from that page', async () => {
+    const { db, app } = await fixture(); const session = await createTestSession(db); const { orgId, channelId } = await addMemberChannel(db, session.user.id, { agent: true });
+    const path = `/api/orgs/${orgId}/channels/${channelId}/messages`; const headers = { cookie: session.cookie, 'content-type': 'application/json' };
+    const firstResponse = await app.request(path, { method: 'POST', headers, body: JSON.stringify({ body: 'hello @yardie', clientId: 'page-1' }) });
+    const first = await firstResponse.json() as { message: { id: string } };
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const secondResponse = await app.request(path, { method: 'POST', headers, body: JSON.stringify({ body: 'later', clientId: 'page-2' }) });
+    const second = await secondResponse.json() as { message: { id: string } };
+    const pageResponse = await app.request(`${path}?limit=2`, { headers });
+    const page = await pageResponse.json() as { messages: { id: string }[]; runs: { triggerMessageId: string; status: string }[] };
+    expect(page.messages.map((message) => message.id)).toEqual([first.message.id, second.message.id]);
+    expect(page.runs).toHaveLength(1); expect(page.runs[0]?.triggerMessageId).toBe(first.message.id); expect(page.runs[0]?.status).toBe('queued');
+    const beforeResponse = await app.request(`${path}?before=${second.message.id}&limit=1`, { headers });
+    expect((await beforeResponse.json() as typeof page).messages.map((message) => message.id)).toEqual([first.message.id]);
+    expect((await app.request(`${path}?before=missing`, { headers })).status).toBe(400);
+  });
 });
