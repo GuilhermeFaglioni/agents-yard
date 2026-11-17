@@ -113,7 +113,15 @@ export const messages = pgTable('messages', {
   hop: integer('hop').notNull(),
   runId: text('run_id'),
   createdAt: createdAt(),
-});
+}, (table) => [
+  check('messages_author_check', sql`(
+    (${table.authorKind} = 'member' and ${table.authorMemberId} is not null and ${table.authorAgentId} is null) or
+    (${table.authorKind} = 'agent' and ${table.authorMemberId} is null and ${table.authorAgentId} is not null) or
+    (${table.authorKind} = 'system' and ${table.authorMemberId} is null and ${table.authorAgentId} is null)
+  )`),
+  check('messages_body_check', sql`char_length(${table.body}) between 1 and 20000 and length(btrim(${table.body})) > 0`),
+  check('messages_hop_check', sql`${table.hop} >= 0`),
+]);
 export const agentRuns = pgTable('agent_runs', {
   id: text('id').primaryKey(),
   orgId: text('org_id').notNull().references(() => organizations.id),
