@@ -56,3 +56,27 @@ const texts: Record<RunErrorCode, Record<Lang, string>> = {
 export function runErrorText(code: RunErrorCode | null, lang: Lang): string {
   return texts[code ?? 'unknown'][lang];
 }
+
+import type { AgentState } from '@agents-yard/ui';
+import type { RunStatus } from './types';
+
+export const DONE_VISIBLE_MS = 3000;
+
+/** R7: estado do avatar para a execução; `queued` vira `idle` com rótulo "na fila". */
+export function agentStateFor(
+  status: RunStatus,
+  hasDelta: boolean,
+): { state: AgentState; queued: boolean } {
+  switch (status) {
+    case 'queued':
+      return { state: 'idle', queued: true };
+    case 'running':
+      return { state: hasDelta ? 'typing' : 'running', queued: false };
+    case 'done':
+      return { state: 'done', queued: false };
+    case 'failed':
+      return { state: 'blocked', queued: false };
+    case 'canceled':
+      return { state: 'paused', queued: false };
+  }
+}
