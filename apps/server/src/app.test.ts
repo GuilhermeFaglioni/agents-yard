@@ -54,6 +54,8 @@ describe('server API', () => {
     expect(await response.json()).toEqual({
       error: { code: 'unauthorized', message: 'Authentication required' },
     });
+    const signup = await app.request('/api/auth/sign-up/email', { method: 'POST', headers: { origin: 'http://localhost:3000', 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Blocked', email: 'blocked@example.com', password: 'a-long-enough-password' }) });
+    expect(signup.status).toBeGreaterThanOrEqual(400);
   });
 
   it('A2: organization and channel membership have distinct authorization results', async () => {
