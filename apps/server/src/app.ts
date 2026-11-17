@@ -1,0 +1,331 @@
+import type { Db } from '@agents-yard/db';
+import { schema } from '@agents-yard/db';
+import { EngineError, type MessageDTO, type RunDTO } from '@agents-yard/engine';
+import { and, desc, eq, gte, inArray, lt, or } from 'drizzle-orm';
+import { Hono } from 'hono';
+import { z } from 'zod';
+import type { createAuth } from './auth';
+
+type Auth = ReturnType<typeof createAuth>;
+type Session = NonNullable<Awaited<ReturnType<Auth['api']['getSession']>>>;
+type Engine = {
+  postMessage: (input: {
+    orgId: string;
+    channelId: string;
+    author: { kind: 'member'; memberId: string };
+    body: string;
+    clientId?: string;
+  }) => Promise<{ message: MessageDTO; runs: RunDTO[]; created: boolean }>;
+  loadMessage: (id: string) => Promise<MessageDTO>;
+  loadRun: (id: string) => Promise<RunDTO>;
+};
+
+const messageInput = z.object({
+  body: z.string().trim().min(1).max(20_000),
+  clientId: z.string().min(1).max(64).optional(),
+});
+
+export function createApp({
+  db,
+  auth,
+  engine,
+  trustedOrigins,
+}: {
+  db: Db;
+  auth: Auth;
+  engine: Engine;
+  trustedOrigins: string[];
+}) {
+  const app = new Hono<{ Variables: { session: Session } }>();
+  app.get('/api/health', (c) => c.json({ status: 'ok' }));
+  app.on(['GET', 'POST'], '/api/auth/*', (c) => auth.handler(c.req.raw));
+  app.use('/api/*', async (c, next) => {
+    if (c.req.path === '/api/health' || c.req.path.startsWith('/api/auth/'))
+      return next();
+    const session = await auth.api.getSession({ headers: c.req.raw.headers });
+    if (!session)
+      return c.json(
+        { error: { code: 'unauthorized', message: 'Authentication required' } },
+        401,
+      );
+    c.set('session', session);
+    if (
+      c.req.path.startsWith('/api/orgs/') &&
+      ['POST', 'PUT', 'PATCH', 'DELETE'].includes(c.req.method)
+    ) {
+      const origin = c.req.header('origin');
+      if (!origin || !trustedOrigins.includes(origin))
+        return c.json(
+          {
+            error: {
+              code: 'forbidden_origin',
+              message: 'Origin is not trusted',
+            },
+          },
+          403,
+        );
+      const contentType = c.req
+        .header('content-type')
+        ?.split(';', 1)[0]
+        ?.trim()
+        .toLowerCase();
+      if (contentType !== 'application/json')
+        return c.json(
+          {
+            error: {
+              code: 'unsupported_media_type',
+              message: 'Expected application/json',
+            },
+          },
+          415,
+        );
+    }
+    return next();
+  });
+  const memberFor = async (orgId: string, userId: string) => {
+    const [member] = await db
+      .select()
+      .from(schema.members)
+      .where(
+        and(eq(schema.members.orgId, orgId), eq(schema.members.userId, userId)),
+      );
+    return member;
+  };
+  const requireOrg = async (orgId: string, userId: string) => {
+    const member = await memberFor(orgId, userId);
+    if (!member)
+      throw new HttpError(
+        403,
+        'not_member',
+        'Not a member of this organization',
+      );
+    return member;
+  };
+  const requireChannel = async (
+    orgId: string,
+    channelId: string,
+    userId: string,
+  ) => {
+    const member = await requireOrg(orgId, userId);
+    const [channel] = await db
+      .select()
+      .from(schema.channels)
+      .where(
+        and(
+          eq(schema.channels.orgId, orgId),
+          eq(schema.channels.id, channelId),
+        ),
+      );
+    if (!channel) throw new HttpError(404, 'not_found', 'Channel not found');
+    const [channelMember] = await db
+      .select()
+      .from(schema.channelMembers)
+      .where(
+        and(
+          eq(schema.channelMembers.channelId, channelId),
+          eq(schema.channelMembers.memberId, member.id),
+        ),
+      );
+    if (!channelMember)
+      throw new HttpError(403, 'not_member', 'Not a member of this channel');
+    return { channel, member };
+  };
+  app.onError((error, c) => {
+    if (error instanceof HttpError)
+      return c.json(
+        { error: { code: error.code, message: error.message } },
+        error.status as 400,
+      );
+    if (error instanceof EngineError) {
+      const status =
+        error.code === 'ValidationError'
+          ? 400
+          : error.code === 'NotFound'
+            ? 404
+            : 403;
+      const code =
+        error.code === 'ValidationError'
+          ? 'invalid_body'
+          : error.code === 'NotFound'
+            ? 'not_found'
+            : 'not_member';
+      return c.json({ error: { code, message: error.message } }, status as 400);
+    }
+    return c.json(
+      { error: { code: 'internal_error', message: 'Internal server error' } },
+      500,
+    );
+  });
+  app.get('/api/me', async (c) => {
+    const session = c.get('session');
+    const orgs = await db
+      .select({
+        id: schema.organizations.id,
+        name: schema.organizations.name,
+        slug: schema.organizations.slug,
+      })
+      .from(schema.organizations)
+      .innerJoin(
+        schema.members,
+        eq(schema.members.orgId, schema.organizations.id),
+      )
+      .where(eq(schema.members.userId, session.user.id));
+    return c.json({
+      user: {
+        id: session.user.id,
+        name: session.user.name,
+        email: session.user.email,
+      },
+      orgs,
+    });
+  });
+  app.get('/api/orgs/:orgId/channels', async (c) => {
+    const orgId = c.req.param('orgId');
+    const session = c.get('session');
+    const member = await requireOrg(orgId, session.user.id);
+    const channels = await db
+      .select({ id: schema.channels.id, name: schema.channels.name })
+      .from(schema.channels)
+      .innerJoin(
+        schema.channelMembers,
+        eq(schema.channelMembers.channelId, schema.channels.id),
+      )
+      .where(
+        and(
+          eq(schema.channels.orgId, orgId),
+          eq(schema.channelMembers.memberId, member.id),
+        ),
+      );
+    return c.json({ channels });
+  });
+  app.get('/api/orgs/:orgId/channels/:channelId/members', async (c) => {
+    const { channelId } = c.req.param();
+    const orgId = c.req.param('orgId');
+    const session = c.get('session');
+    await requireChannel(orgId, channelId, session.user.id);
+    const members = await db
+      .select({ id: schema.members.id, name: schema.user.name })
+      .from(schema.channelMembers)
+      .innerJoin(
+        schema.members,
+        eq(schema.channelMembers.memberId, schema.members.id),
+      )
+      .innerJoin(schema.user, eq(schema.user.id, schema.members.userId))
+      .where(eq(schema.channelMembers.channelId, channelId));
+    const agents = await db
+      .select({
+        id: schema.agents.id,
+        name: schema.agents.name,
+        handle: schema.agents.handle,
+        avatar: schema.agents.avatar,
+      })
+      .from(schema.channelMembers)
+      .innerJoin(
+        schema.agents,
+        eq(schema.channelMembers.agentId, schema.agents.id),
+      )
+      .where(eq(schema.channelMembers.channelId, channelId));
+    return c.json({ members, agents });
+  });
+  app.get('/api/orgs/:orgId/channels/:channelId/messages', async (c) => {
+    const orgId = c.req.param('orgId');
+    const channelId = c.req.param('channelId');
+    const session = c.get('session');
+    await requireChannel(orgId, channelId, session.user.id);
+    const query = z
+      .object({
+        before: z.string().min(1).optional(),
+        limit: z.coerce.number().int().min(1).max(100).default(50),
+      })
+      .safeParse(c.req.query());
+    if (!query.success)
+      throw new HttpError(400, 'invalid_query', 'Invalid query');
+    let beforeRow: typeof schema.messages.$inferSelect | undefined;
+    if (query.data.before) {
+      [beforeRow] = await db
+        .select()
+        .from(schema.messages)
+        .where(
+          and(
+            eq(schema.messages.channelId, channelId),
+            eq(schema.messages.id, query.data.before),
+          ),
+        );
+      if (!beforeRow)
+        throw new HttpError(400, 'invalid_query', 'before message not found');
+    }
+    const condition = beforeRow
+      ? and(
+          eq(schema.messages.channelId, channelId),
+          or(
+            lt(schema.messages.createdAt, beforeRow.createdAt),
+            and(
+              eq(schema.messages.createdAt, beforeRow.createdAt),
+              lt(schema.messages.id, beforeRow.id),
+            ),
+          ),
+        )
+      : eq(schema.messages.channelId, channelId);
+    const page = await db
+      .select({ id: schema.messages.id })
+      .from(schema.messages)
+      .where(condition)
+      .orderBy(desc(schema.messages.createdAt), desc(schema.messages.id))
+      .limit(query.data.limit);
+    const ids = page.map((row) => row.id).reverse();
+    const messages = await Promise.all(ids.map((id) => engine.loadMessage(id)));
+    const now = Date.now();
+    const runs = ids.length
+      ? await db
+          .select({ id: schema.agentRuns.id })
+          .from(schema.agentRuns)
+          .where(
+            and(
+              inArray(schema.agentRuns.triggerMessageId, ids),
+              or(
+                inArray(schema.agentRuns.status, ['queued', 'running']),
+                and(
+                  eq(schema.agentRuns.status, 'failed'),
+                  gte(schema.agentRuns.finishedAt, new Date(now - 86_400_000)),
+                ),
+              ),
+            ),
+          )
+      : [];
+    const loadedRuns = await Promise.all(
+      runs.map(({ id }) => engine.loadRun(id)),
+    );
+    return c.json({ messages, runs: loadedRuns });
+  });
+  app.post('/api/orgs/:orgId/channels/:channelId/messages', async (c) => {
+    const orgId = c.req.param('orgId');
+    const channelId = c.req.param('channelId');
+    const session = c.get('session');
+    const { member } = await requireChannel(orgId, channelId, session.user.id);
+    const input = messageInput.safeParse(await c.req.json().catch(() => null));
+    if (!input.success)
+      throw new HttpError(400, 'invalid_body', 'Invalid message body');
+    const result = await engine.postMessage({
+      orgId,
+      channelId,
+      author: { kind: 'member', memberId: member.id },
+      ...(input.data.clientId ? { clientId: input.data.clientId } : {}),
+      body: input.data.body,
+    });
+    return c.json(
+      { message: result.message, runs: result.runs },
+      result.created ? 201 : 200,
+    );
+  });
+  return app;
+}
+
+class HttpError extends Error {
+  constructor(
+    public status: number,
+    public code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
