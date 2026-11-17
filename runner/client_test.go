@@ -109,6 +109,7 @@ func TestA2RunnerReconnectsAndRepeatsHandshakeAfterSocketCloses(t *testing.T) {
 func stringPtr(value string) *string { return &value }
 
 func TestConnectionPingIntervalCanBeShortenedAndPongIsHandled(t *testing.T) {
+	pongVerified := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := websocket.Accept(w, r, nil)
 		if err != nil {
@@ -131,14 +132,22 @@ func TestConnectionPingIntervalCanBeShortenedAndPongIsHandled(t *testing.T) {
 			t.Error(err)
 			return
 		}
-		_, data, err = conn.Read(ctx)
-		if err != nil {
-			t.Error(err)
+		// O runner continua pingando a cada 10 ms: ignorar pings até chegar o pong.
+		for {
+			_, data, err = conn.Read(ctx)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			var pong pongFrame
+			if json.Unmarshal(data, &pong) == nil && pong.Type == "ping" {
+				continue
+			}
+			if pong.Type != "pong" || pong.Ts != 42 {
+				t.Errorf("expected pong echo, got %s", data)
+			}
+			close(pongVerified)
 			return
-		}
-		var pong pongFrame
-		if err := json.Unmarshal(data, &pong); err != nil || pong.Type != "pong" || pong.Ts != 42 {
-			t.Errorf("expected pong echo, got %s (%v)", data, err)
 		}
 	}))
 	defer server.Close()
@@ -150,9 +159,10 @@ func TestConnectionPingIntervalCanBeShortenedAndPongIsHandled(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- runConnectionWithPingInterval(ctx, conn, 10*time.Millisecond) }()
 	select {
-	case <-time.After(time.Second):
+	case <-time.After(5 * time.Second):
+		cancel()
 		t.Fatal("ping/pong exchange timed out")
-	case <-time.After(50 * time.Millisecond):
+	case <-pongVerified:
 		cancel()
 	}
 	<-done

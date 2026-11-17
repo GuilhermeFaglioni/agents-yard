@@ -48,7 +48,11 @@ func (manager *turnManager) dispatch(request requestFrame) {
 	turnCtx, cancel := context.WithCancel(manager.ctx)
 	manager.turns[request.ID] = &managedTurn{ctx: turnCtx, cancel: cancel, queued: true}
 	manager.mu.Unlock()
-	queue <- request
+	// Não bloquear o loop de leitura para sempre se a conexão já está fechando.
+	select {
+	case queue <- request:
+	case <-manager.ctx.Done():
+	}
 }
 
 func (manager *turnManager) runSession(queue <-chan requestFrame) {

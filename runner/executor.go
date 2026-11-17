@@ -308,12 +308,12 @@ func runTurnWithTimeout(ctx context.Context, turn brainTurnWire, emit func(brain
 				return failTurn("canceled", "event delivery canceled", false)
 			}
 		case item := <-lines:
+			if item.err != nil {
+				return failTurn("protocol", "could not read Claude Code output", false)
+			}
 			if item.done {
 				_ = flushText()
 				goto finished
-			}
-			if item.err != nil {
-				return failTurn("protocol", "could not read Claude Code output", false)
 			}
 			if len(item.line) == 0 {
 				continue
