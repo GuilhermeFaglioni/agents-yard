@@ -67,5 +67,13 @@ export async function loadRun(db: Db, id: string): Promise<RunDTO> {
     triggerMessageId: r.triggerMessageId,
     status: r.status as RunDTO['status'],
     errorCode: r.errorCode as RunDTO['errorCode'],
+    updatedAt: new Date(
+      Math.max(
+        r.finishedAt?.getTime() ?? 0,
+        r.heartbeatAt?.getTime() ?? 0,
+        r.startedAt?.getTime() ?? 0,
+        r.createdAt.getTime(),
+      ),
+    ).toISOString(),
   };
 }

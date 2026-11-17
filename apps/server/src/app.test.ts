@@ -334,7 +334,7 @@ describe('server API', () => {
     const failedPage = (await (
       await app.request(`${path}?limit=2`, { headers })
     ).json()) as typeof page;
-    expect(failedPage.runs).toHaveLength(0);
+    expect(failedPage.runs).toMatchObject([{ id: runId, status: 'failed' }]);
     for (const status of ['done', 'canceled'] as const) {
       await db
         .update(schema.agentRuns)
@@ -343,7 +343,7 @@ describe('server API', () => {
       const terminal = (await (
         await app.request(`${path}?limit=2`, { headers })
       ).json()) as typeof page;
-      expect(terminal.runs).toHaveLength(0);
+      expect(terminal.runs).toMatchObject([{ id: runId, status }]);
     }
     await db
       .update(schema.agentRuns)
@@ -431,6 +431,20 @@ describe('server API', () => {
         input: { command: 'git push origin x' },
       },
     });
+    await db.insert(schema.agentRunSteps).values(
+      Array.from({ length: 54 }, (_, index) => ({
+        id: newId(),
+        orgId,
+        runId: run.id,
+        seq: index + 2,
+        kind: 'tool_result' as const,
+        data: {
+          toolUseId: `toolu-${index + 2}`,
+          ok: true,
+          output: `result ${index + 2}`,
+        },
+      })),
+    );
     const page = (await (
       await app.request(`/api/orgs/${orgId}/channels/${channelId}/messages`, {
         headers: { cookie: session.cookie },
@@ -442,9 +456,14 @@ describe('server API', () => {
       questions: unknown[];
     };
     expect(page.runs[0]?.status).toBe('waiting_approval');
-    expect(page.steps).toMatchObject([
-      { toolUseId: 'toolu-1', summary: 'Bash: git push origin x' },
-    ]);
+    expect(page.steps[0]).toMatchObject({
+      toolUseId: 'toolu-1',
+      summary: 'Bash: git push origin x',
+    });
+    expect(page.steps).toHaveLength(50);
+    expect(page.steps.map(({ toolUseId }) => toolUseId)).toEqual(
+      Array.from({ length: 50 }, (_, index) => `toolu-${index + 1}`),
+    );
     expect(page.approvals.map((a) => a.id)).toContain(approvalId);
     expect(page.questions).toEqual([]);
     const decisionPath = `/api/orgs/${orgId}/approvals/${approvalId}/decision`;
@@ -476,10 +495,25 @@ describe('server API', () => {
       await app.request(`/api/orgs/${orgId}/channels/${channelId}/messages`, {
         headers: { cookie: session.cookie },
       })
-    ).json()) as { approvals: { id: string; status: string }[] };
+    ).json()) as {
+      approvals: { id: string; status: string }[];
+      runs: { id: string; status: string }[];
+      steps: { runId: string; seq: number; summary: string }[];
+    };
     expect(reloaded.approvals).toMatchObject([
       { id: approvalId, status: 'approved' },
     ]);
+    expect(reloaded.runs).toContainEqual(
+      expect.objectContaining({ id: run.id, status: 'done' }),
+    );
+    expect(reloaded.steps).toHaveLength(50);
+    expect(reloaded.steps).toContainEqual(
+      expect.objectContaining({
+        runId: run.id,
+        seq: 1,
+        summary: 'Bash: git push origin x',
+      }),
+    );
   });
 
   it('serves the authenticated profile and only channel members', async () => {
@@ -663,6 +697,7 @@ describe('server API', () => {
       triggerMessageId: message.id,
       status: 'running' as const,
       errorCode: null,
+      updatedAt: new Date().toISOString(),
     };
     let messageLoads = 0;
     const realtime = createBrowserRealtime({
