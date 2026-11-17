@@ -1,7 +1,13 @@
-import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
+import {
+  createHash,
+  randomBytes,
+  randomUUID,
+  timingSafeEqual,
+} from 'node:crypto';
 import type { Db } from '@agents-yard/db';
 import { schema } from '@agents-yard/db';
 import type { BrainEvent, BrainTurn } from '@agents-yard/engine';
+import type { McpCall, McpResult } from '@agents-yard/protocol';
 import { eq } from 'drizzle-orm';
 
 export interface RunnerSocket {
@@ -19,6 +25,7 @@ type Pending = {
   queue: BrainEvent[];
   wake: (() => void) | null;
   done: boolean;
+  toolToken: string;
 };
 const MAX_FRAME_BYTES = 1024 * 1024;
 const errorEvent = (
@@ -86,6 +93,21 @@ function validEvent(v: unknown): v is BrainEvent {
       Number.isFinite(v.costUsd) &&
       typeof v.partial === 'boolean'
     );
+  if (v.type === 'tool_call')
+    return (
+      exactKeys(v, ['type', 'toolUseId', 'name', 'input', 'origin']) &&
+      typeof v.toolUseId === 'string' &&
+      typeof v.name === 'string' &&
+      (v.origin === 'cli' || v.origin === 'native')
+    );
+  if (v.type === 'tool_result')
+    return (
+      exactKeys(v, ['type', 'toolUseId', 'ok', 'output']) &&
+      typeof v.toolUseId === 'string' &&
+      typeof v.ok === 'boolean' &&
+      typeof v.output === 'string' &&
+      Buffer.byteLength(v.output, 'utf8') <= 16 * 1024
+    );
   return false;
 }
 function validHello(f: Record<string, unknown>) {
@@ -96,7 +118,7 @@ function validHello(f: Record<string, unknown>) {
     f.type === 'hello' &&
     typeof f.token === 'string' &&
     f.token.length > 0 &&
-    f.protocolVersion === 2 &&
+    f.protocolVersion === 3 &&
     typeof f.os === 'string' &&
     typeof f.arch === 'string' &&
     typeof f.runnerVersion === 'string' &&
@@ -120,10 +142,12 @@ function validHello(f: Record<string, unknown>) {
 }
 export function createMachineHub({
   db,
+  mcpCall,
   clock = () => new Date(),
   timers = globalThis,
 }: {
   db: Db;
+  mcpCall?: (call: McpCall, turn: BrainTurn) => Promise<McpResult> | McpResult;
   clock?: () => Date;
   timers?: Timers;
 }) {
@@ -134,6 +158,7 @@ export function createMachineHub({
   const machineForSocket = new Map<RunnerSocket, string>();
   const orgForSocket = new Map<RunnerSocket, string>();
   const protocolForSocket = new Map<RunnerSocket, number>();
+  const activeTurns = new Map<string, BrainTurn>();
   const handshakeForSocket = new Map<
     RunnerSocket,
     { machineId: string; generation: number }
@@ -168,6 +193,7 @@ export function createMachineHub({
         p.done = true;
         p.wake?.();
         pending.delete(id);
+        activeTurns.delete(id);
       }
   };
   const clearHello = (s: RunnerSocket) => {
@@ -357,7 +383,7 @@ export function createMachineHub({
       try {
         send(socket, {
           type: 'welcome',
-          protocolVersion: 2,
+          protocolVersion: 3,
           machineId: machine.id,
         });
       } catch {
@@ -411,6 +437,90 @@ export function createMachineHub({
       }
       return;
     }
+    if (frame.type === 'mcp.call') {
+      const allowed = [
+        'type',
+        'id',
+        'turnId',
+        'toolToken',
+        'kind',
+        'name',
+        'input',
+        'workdir',
+        'home',
+      ];
+      if (
+        Object.keys(frame).some((key) => !allowed.includes(key)) ||
+        typeof frame.id !== 'string' ||
+        typeof frame.turnId !== 'string' ||
+        typeof frame.toolToken !== 'string' ||
+        !['list', 'call', 'permission'].includes(String(frame.kind)) ||
+        typeof frame.workdir !== 'string' ||
+        typeof frame.home !== 'string' ||
+        (frame.name !== undefined && typeof frame.name !== 'string')
+      )
+        return;
+      const p = pending.get(frame.turnId);
+      const expected = Buffer.from(p?.toolToken ?? '');
+      const actual = Buffer.from(frame.toolToken);
+      if (
+        !p ||
+        p.socket !== socket ||
+        p.done ||
+        expected.length !== actual.length ||
+        !timingSafeEqual(expected, actual)
+      ) {
+        send(socket, {
+          type: 'mcp.result',
+          id: frame.id,
+          ok: false,
+          error: { code: 'forbidden', message: 'Unknown or unauthorized turn' },
+        });
+        return;
+      }
+      const turn = activeTurns.get(frame.turnId);
+      if (!turn) {
+        send(socket, {
+          type: 'mcp.result',
+          id: frame.id,
+          ok: false,
+          error: { code: 'forbidden', message: 'Turn is no longer active' },
+        });
+        return;
+      }
+      try {
+        const result = mcpCall
+          ? await mcpCall(frame as unknown as McpCall, turn)
+          : ({
+              type: 'mcp.result',
+              id: frame.id,
+              ok: false,
+              error: {
+                code: 'internal',
+                message: 'MCP tool gateway is not configured',
+              },
+            } as McpResult);
+        if (
+          pending.get(frame.turnId) === p &&
+          !p.done &&
+          sockets.get(machineId) === socket
+        )
+          send(socket, { ...result, type: 'mcp.result', id: frame.id });
+      } catch {
+        if (
+          pending.get(frame.turnId) === p &&
+          !p.done &&
+          sockets.get(machineId) === socket
+        )
+          send(socket, {
+            type: 'mcp.result',
+            id: frame.id,
+            ok: false,
+            error: { code: 'internal', message: 'MCP tool request failed' },
+          });
+      }
+      return;
+    }
     if (frame.type === 'result') {
       if (typeof frame.id !== 'string' || typeof frame.ok !== 'boolean') return;
       const p = pending.get(frame.id);
@@ -446,6 +556,7 @@ export function createMachineHub({
       p.done = true;
       p.wake?.();
       pending.delete(frame.id);
+      activeTurns.delete(frame.id);
     }
   }
   async function close(socket: RunnerSocket) {
@@ -485,7 +596,7 @@ export function createMachineHub({
       );
       return;
     }
-    if ((protocolForSocket.get(socket) ?? 0) < 2) {
+    if ((protocolForSocket.get(socket) ?? 0) !== 3) {
       yield errorEvent(
         'machine_offline',
         'Runner protocol version does not support brain.turn',
@@ -497,8 +608,17 @@ export function createMachineHub({
       return;
     }
     const id = randomUUID();
-    const state: Pending = { socket, queue: [], wake: null, done: false };
+    const toolToken = turn.toolToken || randomBytes(32).toString('base64url');
+    const wireTurn = { ...turn, toolToken };
+    const state: Pending = {
+      socket,
+      queue: [],
+      wake: null,
+      done: false,
+      toolToken,
+    };
     pending.set(id, state);
+    activeTurns.set(id, wireTurn);
     const abort = () => {
       if (state.done) return;
       try {
@@ -508,6 +628,7 @@ export function createMachineHub({
       state.queue.push(errorEvent('canceled', 'Turn canceled'));
       state.done = true;
       pending.delete(id);
+      activeTurns.delete(id);
       state.wake?.();
     };
     signal.addEventListener('abort', abort, { once: true });
@@ -524,6 +645,7 @@ export function createMachineHub({
             resumeSessionId: turn.resumeSessionId,
             systemPrompt: turn.systemPrompt,
             prompt: turn.prompt,
+            toolToken,
           },
         });
       } catch {
@@ -532,6 +654,7 @@ export function createMachineHub({
         );
         state.done = true;
         pending.delete(id);
+        activeTurns.delete(id);
       }
       while (!state.done || state.queue.length) {
         if (state.queue.length) {
@@ -555,6 +678,7 @@ export function createMachineHub({
         }
       }
       pending.delete(id);
+      activeTurns.delete(id);
     }
   }
   return { open, message, close, request };

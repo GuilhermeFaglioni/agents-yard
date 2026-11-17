@@ -5,7 +5,8 @@
  * and run json-schema-to-typescript to regenerate this file.
  */
 
-export type AgentsYardRunnerProtocolV2 = Hello | Welcome | Ping | Pong | Request | Event | Result | Cancel;
+export type AgentsYardRunnerProtocolV3 =
+  Hello | Welcome | Ping | Pong | Request | Event | McpCall | McpResult | Result | Cancel;
 export type Result =
   | {
       type: "result";
@@ -36,7 +37,7 @@ export type BrainErrorCode =
 export interface Hello {
   type: "hello";
   token: string;
-  protocolVersion: 2;
+  protocolVersion: 3;
   os: string;
   arch: string;
   runnerVersion: string;
@@ -78,11 +79,12 @@ export interface BrainTurnWire {
   resumeSessionId: string | null;
   systemPrompt: string;
   prompt: string;
+  toolToken: string;
 }
 export interface Event {
   type: "event";
   id: string;
-  event: SessionEvent | TextDeltaEvent | UsageEvent | LimitEvent;
+  event: SessionEvent | TextDeltaEvent | UsageEvent | LimitEvent | ToolCallEvent | ToolResultEvent;
 }
 export interface SessionEvent {
   type: "session";
@@ -106,6 +108,40 @@ export interface UsageEvent {
 export interface LimitEvent {
   type: "limit";
   resetsAt: string | null;
+}
+export interface ToolCallEvent {
+  type: "tool_call";
+  toolUseId: string;
+  name: string;
+  input: unknown;
+  origin: "cli" | "native";
+}
+export interface ToolResultEvent {
+  type: "tool_result";
+  toolUseId: string;
+  ok: boolean;
+  output: string;
+}
+export interface McpCall {
+  type: "mcp.call";
+  id: string;
+  turnId: string;
+  toolToken: string;
+  kind: "list" | "call" | "permission";
+  name?: string;
+  input?: unknown;
+  workdir: string;
+  home: string;
+}
+export interface McpResult {
+  type: "mcp.result";
+  id: string;
+  ok: boolean;
+  result?: unknown;
+  error?: {
+    code: "forbidden" | "invalid" | "internal" | "timeout";
+    message: string;
+  };
 }
 export interface BrainError {
   code: BrainErrorCode;

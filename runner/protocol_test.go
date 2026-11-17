@@ -7,18 +7,20 @@ import (
 	"testing"
 )
 
-func TestA15GoV2FramesMatchProtocolSchema(t *testing.T) {
-	turn := brainTurnWire{RunID: "run-1", Agent: brainAgentWire{ID: "agent-1", Handle: "helper", Name: "Helper"}, SessionKey: "agent-1:channel-1", SystemPrompt: "system", Prompt: "prompt"}
+func TestA8GoV3FramesMatchProtocolSchema(t *testing.T) {
+	turn := brainTurnWire{RunID: "run-1", Agent: brainAgentWire{ID: "agent-1", Handle: "helper", Name: "Helper"}, SessionKey: "agent-1:channel-1", SystemPrompt: "system", Prompt: "prompt", ToolToken: "turn-secret"}
 	samples := []struct {
 		name  string
 		value any
 		keys  []string
 	}{
-		{"hello", helloFrame{Type: "hello", Token: "secret", ProtocolVersion: 2, OS: "darwin", Arch: "arm64", RunnerVersion: "test", Executors: helloExecutors(executorInfo{Available: true, Version: stringPtr("2.1.323")})}, []string{"type", "token", "protocolVersion", "os", "arch", "runnerVersion", "executors"}},
-		{"welcome", welcomeFrame{Type: "welcome", ProtocolVersion: 2, MachineID: "machine-1"}, []string{"type", "protocolVersion", "machineId"}},
+		{"hello", helloFrame{Type: "hello", Token: "secret", ProtocolVersion: 3, OS: "darwin", Arch: "arm64", RunnerVersion: "test", Executors: helloExecutors(executorInfo{Available: true, Version: stringPtr("2.1.323")})}, []string{"type", "token", "protocolVersion", "os", "arch", "runnerVersion", "executors"}},
+		{"welcome", welcomeFrame{Type: "welcome", ProtocolVersion: 3, MachineID: "machine-1"}, []string{"type", "protocolVersion", "machineId"}},
 		{"ping", pingFrame{Type: "ping", Ts: 1}, []string{"type", "ts"}},
 		{"pong", pongFrame{Type: "pong", Ts: 1}, []string{"type", "ts"}},
 		{"request", requestFrame{Type: "request", ID: "id-1", Op: "brain.turn", Turn: turn}, []string{"type", "id", "op", "turn"}},
+		{"mcp.call", mcpCallFrame{Type: "mcp.call", ID: "mcp-1", TurnID: "id-1", ToolToken: "secret", Kind: "list", Workdir: "/tmp/work", Home: "/tmp/home"}, []string{"type", "id", "turnId", "toolToken", "kind", "workdir", "home"}},
+		{"mcp.result", mcpResultFrame{Type: "mcp.result", ID: "mcp-1", OK: true, Result: json.RawMessage(`{"tools":[]}`)}, []string{"type", "id", "ok", "result"}},
 		{"event", eventFrame{Type: "event", ID: "id-1", Event: brainEvent{Type: "session", SessionID: "session-1"}}, []string{"type", "id", "event"}},
 		{"result success", resultSuccessFrame{Type: "result", ID: "id-1", Ok: true, Text: "done", SessionID: stringPtr("session-1")}, []string{"type", "id", "ok", "text", "sessionId"}},
 		{"result failure", resultFailureFrame{Type: "result", ID: "id-1", Ok: false, Error: turnError{Code: "crashed", Message: "exited", Retryable: true}}, []string{"type", "id", "ok", "error"}},
@@ -35,15 +37,15 @@ func TestA15GoV2FramesMatchProtocolSchema(t *testing.T) {
 				t.Fatal(err)
 			}
 			if len(actual) != len(sample.keys) {
-				t.Fatalf("A15: %s has keys %v, expected %v", sample.name, keys(actual), sample.keys)
+				t.Fatalf("A8: %s has keys %v, expected %v", sample.name, keys(actual), sample.keys)
 			}
 			for _, key := range sample.keys {
 				if _, ok := actual[key]; !ok {
-					t.Errorf("A15: %s missing key %q", sample.name, key)
+					t.Errorf("A8: %s missing key %q", sample.name, key)
 				}
 			}
 			if _, old := actual["version"]; old {
-				t.Errorf("A15: v1 version field remains in %s", sample.name)
+				t.Errorf("A8: v1 version field remains in %s", sample.name)
 			}
 		})
 	}
@@ -61,16 +63,16 @@ func TestA15GoBrainEventUnionCoversAllContractEvents(t *testing.T) {
 	for _, event := range events {
 		data, err := json.Marshal(event)
 		if err != nil {
-			t.Errorf("A15: marshal %s: %v", event.Type, err)
+			t.Errorf("A8: marshal %s: %v", event.Type, err)
 			continue
 		}
 		var fields map[string]json.RawMessage
 		if err := json.Unmarshal(data, &fields); err != nil {
-			t.Errorf("A15: decode %s: %v", event.Type, err)
+			t.Errorf("A8: decode %s: %v", event.Type, err)
 			continue
 		}
 		if string(fields["type"]) != `"`+event.Type+`"` {
-			t.Errorf("A15: unexpected encoded event %s: %s", event.Type, data)
+			t.Errorf("A8: unexpected encoded event %s: %s", event.Type, data)
 		}
 	}
 }
@@ -91,7 +93,7 @@ func TestA15GoBrainErrorCodesMatchSchema(t *testing.T) {
 	want := schema.Definitions["brainErrorCode"].Enum
 	got := []string{string(brainErrorMachineOffline), string(brainErrorCLIMissing), string(brainErrorCLINotLoggedIn), string(brainErrorPlanLimit), string(brainErrorSessionLost), string(brainErrorTimeout), string(brainErrorCrashed), string(brainErrorCanceled), string(brainErrorProtocol), string(brainErrorEmptyReply), string(brainErrorUnknown)}
 	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("A15: Go error codes differ from schema: %v != %v", got, want)
+		t.Fatalf("A8: Go error codes differ from schema: %v != %v", got, want)
 	}
 }
 

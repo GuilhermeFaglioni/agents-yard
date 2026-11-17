@@ -15,7 +15,7 @@ import (
 	"github.com/coder/websocket"
 )
 
-const protocolVersion = 2
+const protocolVersion = 3
 const runnerVersion = "dev"
 
 func mustJSON(value any) []byte {
@@ -64,6 +64,27 @@ type requestFrame struct {
 	ID   string        `json:"id"`
 	Op   string        `json:"op"`
 	Turn brainTurnWire `json:"turn"`
+}
+type mcpCallFrame struct {
+	Type      string `json:"type"`
+	ID        string `json:"id"`
+	TurnID    string `json:"turnId"`
+	ToolToken string `json:"toolToken"`
+	Kind      string `json:"kind"`
+	Name      string `json:"name,omitempty"`
+	Input     any    `json:"input,omitempty"`
+	Workdir   string `json:"workdir"`
+	Home      string `json:"home"`
+}
+type mcpResultFrame struct {
+	Type   string          `json:"type"`
+	ID     string          `json:"id"`
+	OK     bool            `json:"ok"`
+	Result json.RawMessage `json:"result,omitempty"`
+	Error  *struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+	} `json:"error,omitempty"`
 }
 type eventFrame struct {
 	Type  string     `json:"type"`
@@ -118,7 +139,7 @@ func dialAndHandshake(ctx context.Context, address, token string, claude executo
 		return nil, fmt.Errorf("read welcome: %w", err)
 	}
 	var welcome welcomeFrame
-	if err := json.Unmarshal(data, &welcome); err != nil || welcome.Type != "welcome" || welcome.ProtocolVersion < protocolVersion || welcome.MachineID == "" {
+	if err := json.Unmarshal(data, &welcome); err != nil || welcome.Type != "welcome" || welcome.ProtocolVersion != protocolVersion || welcome.MachineID == "" {
 		conn.Close(websocket.StatusPolicyViolation, "invalid welcome")
 		return nil, fmt.Errorf("invalid v2 welcome")
 	}
@@ -291,6 +312,11 @@ func runConnectionWithPingInterval(ctx context.Context, conn *websocket.Conn, pi
 					continue
 				}
 				manager.dispatch(request)
+			case "mcp.result":
+				var result mcpResultFrame
+				if json.Unmarshal(message.data, &result) == nil {
+					manager.resolveMCP(result)
+				}
 			default:
 				continue
 			}

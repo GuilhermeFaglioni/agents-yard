@@ -130,7 +130,7 @@ it('A11: a posted mention runs through the runner and delivers realtime events',
     JSON.stringify({
       type: 'hello',
       token,
-      protocolVersion: 2,
+      protocolVersion: 3,
       os: 'test',
       arch: 'test',
       runnerVersion: 'test',
@@ -139,7 +139,7 @@ it('A11: a posted mention runs through the runner and delivers realtime events',
   );
   expect(runnerFrames[0]).toEqual({
     type: 'welcome',
-    protocolVersion: 2,
+    protocolVersion: 3,
     machineId,
   });
 
