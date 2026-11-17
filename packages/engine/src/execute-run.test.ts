@@ -109,6 +109,35 @@ it('A6: execução bem-sucedida grava resposta, passos e atualizações', async 
   }
 });
 
+it('A7/R3: CAS e passo context são atômicos antes de iniciar o cérebro', async () => {
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run() {
+      yield { type: 'done', text: 'ok', sessionId: null };
+    },
+  }));
+  try {
+    const triggerId = newId();
+    const runId = newId();
+    await f.db.insert(schema.messages).values({
+      id: triggerId, orgId: f.orgId, channelId: f.channelId,
+      authorKind: 'member', authorMemberId: f.memberId, body: '@yardie', hop: 0,
+    });
+    await f.db.insert(schema.agentRuns).values({
+      id: runId, orgId: f.orgId, agentId: f.yardieId, channelId: f.channelId,
+      triggerMessageId: triggerId, status: 'queued', hop: 0,
+      transcript: { version: 1, turns: [] },
+    });
+    await f.db.$client.exec(`CREATE FUNCTION reject_context() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'context rejected'; END; $$ LANGUAGE plpgsql; CREATE TRIGGER reject_context BEFORE INSERT ON agent_run_steps FOR EACH ROW WHEN (NEW.kind = 'context') EXECUTE FUNCTION reject_context();`);
+    await f.engine.executeRun(runId).catch(() => undefined);
+    expect((await f.engine.loadRun(runId)).status).toBe('queued');
+    expect(await f.db.select().from(schema.agentRunSteps)).toHaveLength(0);
+    expect(f.events).toHaveLength(0);
+  } finally {
+    await f.close();
+  }
+});
+
 it('A15: resposta do agente que menciona outro não cria execução', async () => {
   const f = await createEngineFixture(() => ({
     kind: 'claude_code',
