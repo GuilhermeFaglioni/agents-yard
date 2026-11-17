@@ -1,7 +1,9 @@
 import { ApiError, type ChatApi } from './api';
 import type { Realtime, RealtimeHandlers } from './realtime';
 import type {
+  AgentDTO,
   ApprovalDTO,
+  ChannelDTO,
   MessageDTO,
   QuestionDTO,
   RunDTO,
@@ -32,6 +34,33 @@ const msg = (
   author: ana,
   runId: null,
   ...over,
+});
+
+const fakeAgent = (
+  id: string,
+  handle: string,
+  name: string,
+  role: AgentDTO['role'],
+): AgentDTO => ({
+  id,
+  handle,
+  name,
+  description: role === 'workspace_bot' ? 'Bot do workspace' : '',
+  instructions: '',
+  model: null,
+  effort: null,
+  role,
+  avatar: null,
+  machineId: null,
+  createdAt: new Date().toISOString(),
+});
+const fakeChannel = (id: string, name: string): ChannelDTO => ({
+  id,
+  name,
+  topic: '',
+  chiefAgentId: null,
+  agentsAlwaysReply: false,
+  createdAt: new Date().toISOString(),
 });
 
 export function createFakeChat() {
@@ -161,15 +190,67 @@ export function createFakeChat() {
       status(run, 'waiting_input');
     });
   };
+  const team: AgentDTO[] = [
+    fakeAgent('a1', 'yardie', 'Yardie', 'workspace_bot'),
+    fakeAgent('a2', 'bolt', 'Bolt', 'agent'),
+  ];
+  const chans: ChannelDTO[] = [
+    fakeChannel('c1', 'geral'),
+    fakeChannel('c2', 'dev-time'),
+  ];
   const api: ChatApi = {
+    agents: async () => [...team],
+    createAgent: async (_o, input) => {
+      if (team.some((a) => a.handle === input.handle)) throw new ApiError(409);
+      const a = {
+        ...fakeAgent(`a${++counter}`, input.handle, input.name, 'agent'),
+        ...input,
+      };
+      team.push(a as AgentDTO);
+      return a as AgentDTO;
+    },
+    updateAgent: async (_o, id, input) => {
+      const i = team.findIndex((a) => a.id === id);
+      const prev = team[i];
+      if (!prev) throw new ApiError(404);
+      const next = { ...prev, ...input } as AgentDTO;
+      team[i] = next;
+      return next;
+    },
+    deleteAgent: async (_o, id) => {
+      const a = team.find((x) => x.id === id);
+      if (a?.role === 'workspace_bot') throw new ApiError(409, 'workspace_bot');
+      team.splice(
+        team.findIndex((x) => x.id === id),
+        1,
+      );
+    },
+    createChannel: async (_o, input) => {
+      const c = {
+        ...fakeChannel(`c${++counter}`, input.name),
+        topic: input.topic ?? '',
+      };
+      chans.push(c);
+      return c;
+    },
+    updateChannel: async (_o, id, patch) => {
+      const i = chans.findIndex((c) => c.id === id);
+      const prev = chans[i];
+      if (!prev) throw new ApiError(404);
+      const next = { ...prev, ...patch } as ChannelDTO;
+      chans[i] = next;
+      return next;
+    },
+    orgMembers: async () => [{ id: 'm1', name: 'Ana' }],
+    addMember: async () => {},
+    removeMember: async () => {},
     me: async () => ({
       user: { id: 'm1', name: 'Ana', email: 'ana@example.com' },
-      orgs: [{ id: 'o1', name: 'Agents Yard', slug: 'agents-yard' }],
+      orgs: [
+        { id: 'o1', name: 'Agents Yard', slug: 'agents-yard', role: 'owner' },
+      ],
     }),
-    channels: async () => [
-      { id: 'c1', name: 'geral' },
-      { id: 'c2', name: 'dev-time' },
-    ],
+    channels: async () => [...chans],
     members: async () => ({
       members: [{ id: 'm1', name: 'Ana' }],
       agents: [

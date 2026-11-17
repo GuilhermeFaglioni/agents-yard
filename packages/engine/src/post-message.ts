@@ -1,5 +1,5 @@
 import { newId, schema } from '@agents-yard/db';
-import { and, eq, inArray, isNotNull } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
 import { loadMessage, loadRun } from './dto';
 import { type EngineDeps, EngineError, type EngineEvent } from './types';
 
@@ -111,41 +111,102 @@ export function createPostMessage({
         ),
       ];
       const runIds: string[] = [];
-      if (mentionHandles.length) {
-        const agents = await tx
-          .select({ agent: schema.agents })
-          .from(schema.agents)
-          .innerJoin(
-            schema.channelMembers,
-            eq(schema.channelMembers.agentId, schema.agents.id),
-          )
-          .where(
-            and(
-              eq(schema.channelMembers.channelId, input.channelId),
-              inArray(schema.agents.handle, mentionHandles),
-            ),
-          );
-        for (const { agent } of agents) {
-          const runId = newId();
-          await tx.insert(schema.agentRuns).values({
-            id: runId,
-            orgId: input.orgId,
-            agentId: agent.id,
-            channelId: input.channelId,
-            triggerMessageId: id,
-            status: 'queued',
-            turnSeq: 1,
-            hop: 0,
-            transcript: { version: 1, turns: [] },
-          });
-          await queue.enqueue(tx, {
-            name: 'agent_run.execute',
-            payload: { runId },
-            jobKey: `run:${runId}:1`,
-            priority: 0,
-          });
-          runIds.push(runId);
+      const mentionedAgents = mentionHandles.length
+        ? await tx
+            .select({ id: schema.agents.id, handle: schema.agents.handle })
+            .from(schema.agents)
+            .where(
+              and(
+                eq(schema.agents.orgId, input.orgId),
+                inArray(schema.agents.handle, mentionHandles),
+                isNull(schema.agents.deletedAt),
+              ),
+            )
+            .for('share')
+        : [];
+      const activeMentionedAgents = mentionedAgents.length
+        ? await tx
+            .select({ agent: schema.agents })
+            .from(schema.agents)
+            .innerJoin(
+              schema.channelMembers,
+              eq(schema.channelMembers.agentId, schema.agents.id),
+            )
+            .where(
+              and(
+                eq(schema.agents.orgId, input.orgId),
+                eq(schema.channelMembers.channelId, input.channelId),
+                isNull(schema.agents.deletedAt),
+                inArray(schema.agents.handle, mentionHandles),
+              ),
+            )
+            .for('share', { of: schema.agents })
+        : [];
+      const targets: Array<{
+        agentId: string;
+        reason: 'mention' | 'chief';
+      }> = activeMentionedAgents.map(({ agent }) => ({
+        agentId: agent.id,
+        reason: 'mention',
+      }));
+      if (!mentionedAgents.length && channel.agentsAlwaysReply) {
+        let chief: { id: string } | undefined;
+        if (channel.chiefAgentId) {
+          const [memberChief] = await tx
+            .select({ id: schema.agents.id })
+            .from(schema.agents)
+            .innerJoin(
+              schema.channelMembers,
+              eq(schema.channelMembers.agentId, schema.agents.id),
+            )
+            .where(
+              and(
+                eq(schema.agents.id, channel.chiefAgentId),
+                eq(schema.agents.orgId, input.orgId),
+                eq(schema.channelMembers.channelId, input.channelId),
+                isNull(schema.agents.deletedAt),
+              ),
+            )
+            .for('share', { of: schema.agents });
+          chief = memberChief;
         }
+        if (!chief) {
+          const [workspaceBot] = await tx
+            .select({ id: schema.agents.id })
+            .from(schema.agents)
+            .where(
+              and(
+                eq(schema.agents.orgId, input.orgId),
+                eq(schema.agents.role, 'workspace_bot'),
+                isNull(schema.agents.deletedAt),
+              ),
+            )
+            .for('share');
+          chief = workspaceBot;
+        }
+        if (chief) targets.push({ agentId: chief.id, reason: 'chief' });
+      }
+      for (const { agentId, reason } of targets) {
+        const runId = newId();
+        await tx.insert(schema.agentRuns).values({
+          id: runId,
+          orgId: input.orgId,
+          agentId,
+          channelId: input.channelId,
+          triggerMessageId: id,
+          status: 'queued',
+          turnSeq: 1,
+          hop: 0,
+          reason,
+          transcript: { version: 1, turns: [] },
+        });
+        await queue.enqueue(tx, {
+          name: 'agent_run.execute',
+          payload: { runId },
+          jobKey: `run:${runId}:1`,
+          priority: 0,
+        });
+        runIds.push(runId);
       }
       emitted.push({
         type: 'message.created',

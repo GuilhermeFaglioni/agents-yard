@@ -6,6 +6,9 @@ export type StepLine = {
   summary: string;
   /** null: ainda rodando (sem resultado). */
   ok: boolean | null;
+  kind?: StepDTO['kind'];
+  agent?: string | null;
+  task?: string | null;
 };
 
 /**
@@ -17,7 +20,18 @@ export function stepLines(steps: StepDTO[]): StepLine[] {
   const byId = new Map<string, StepLine>();
   const open: StepLine[] = [];
   for (const s of steps) {
-    if (s.kind === 'tool_call') {
+    if (s.kind === 'delegate') {
+      const m = /^Delegou (?:a )?@(\S+?):\s*(.*)$/s.exec(s.summary);
+      lines.push({
+        seq: s.seq,
+        name: 'delegate',
+        summary: s.summary,
+        ok: true,
+        kind: 'delegate',
+        agent: s.agent ?? m?.[1] ?? null,
+        task: s.task ?? m?.[2] ?? null,
+      });
+    } else if (s.kind === 'tool_call') {
       const line: StepLine = {
         seq: s.seq,
         name: s.name,

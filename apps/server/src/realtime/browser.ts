@@ -1,14 +1,34 @@
 import type { Db } from '@agents-yard/db';
 import { schema } from '@agents-yard/db';
-import type { EngineEvent, MessageDTO, RunDTO } from '@agents-yard/engine';
+import type {
+  AgentDTO,
+  ChannelDTO,
+  EngineEvent,
+  MemberRef,
+  MessageDTO,
+  RunDTO,
+} from '@agents-yard/engine';
+import { TeamError } from '@agents-yard/engine';
 import { and, eq } from 'drizzle-orm';
 import type { createAuth } from '../auth';
 import { createMemoryEventBus, type EventBus } from './events';
+
+async function ignoreMissing<T>(load: () => Promise<T | undefined>) {
+  try {
+    return await load();
+  } catch (error) {
+    if (error instanceof TeamError && error.status === 404) return undefined;
+    throw error;
+  }
+}
 
 type Auth = ReturnType<typeof createAuth>;
 type BrowserEngine = {
   loadMessage(id: string): Promise<MessageDTO>;
   loadRun(id: string): Promise<RunDTO>;
+  loadAgent?(orgId: string, agentId: string): Promise<AgentDTO>;
+  loadChannel?(orgId: string, channelId: string): Promise<ChannelDTO>;
+  listChannelMembers?(channelId: string): Promise<MemberRef[]>;
 };
 type Socket = {
   send(data: string): void;
@@ -72,6 +92,20 @@ export function createBrowserRealtime({
     return Boolean(membership) && sockets.has(connection);
   };
 
+  const isOrgAuthorized = async (connection: Connection, orgId: string) => {
+    if (!sockets.has(connection) || connection.orgId !== orgId) return false;
+    const [membership] = await db
+      .select({ id: schema.members.id })
+      .from(schema.members)
+      .where(
+        and(
+          eq(schema.members.orgId, orgId),
+          eq(schema.members.userId, connection.userId),
+        ),
+      );
+    return Boolean(membership) && sockets.has(connection);
+  };
+
   const sendToChannel = async (
     orgId: string,
     channelId: string,
@@ -90,6 +124,32 @@ export function createBrowserRealtime({
     );
     if (recipients.length === 0) return;
     const data = await serialize();
+    if (!data) return;
+    for (const connection of recipients) {
+      if (!sockets.has(connection)) continue;
+      try {
+        connection.socket.send(data);
+      } catch {
+        // A broken browser connection must not prevent delivery to its peers.
+      }
+    }
+  };
+
+  const sendToOrg = async (orgId: string, serialize: () => Promise<string>) => {
+    const candidates = [...sockets].filter(
+      (connection) => connection.orgId === orgId,
+    );
+    const authorized = await Promise.all(
+      candidates.map(async (connection) =>
+        (await isOrgAuthorized(connection, orgId)) ? connection : null,
+      ),
+    );
+    const recipients = authorized.filter(
+      (item): item is Connection => item !== null,
+    );
+    if (recipients.length === 0) return;
+    const data = await serialize();
+    if (!data) return;
     for (const connection of recipients) {
       if (!sockets.has(connection)) continue;
       try {
@@ -102,6 +162,26 @@ export function createBrowserRealtime({
 
   const ready = eventBus.subscribe(
     async (reference) => {
+      if (
+        reference.type === 'agent.updated' ||
+        reference.type === 'agent.deleted'
+      ) {
+        await enqueue(`org:${reference.orgId}`, async () => {
+          await sendToOrg(reference.orgId, async () => {
+            if (reference.type === 'agent.deleted')
+              return JSON.stringify({
+                type: reference.type,
+                agentId: reference.agentId,
+              });
+            const agent = await ignoreMissing(async () =>
+              engine.loadAgent?.(reference.orgId, reference.agentId),
+            );
+            return agent ? JSON.stringify({ type: reference.type, agent }) : '';
+          });
+        });
+        return;
+      }
+      if (!('channelId' in reference)) return;
       await enqueue(reference.channelId, async () => {
         await sendToChannel(reference.orgId, reference.channelId, async () => {
           let event: Record<string, unknown>;
@@ -115,7 +195,26 @@ export function createBrowserRealtime({
               type: reference.type,
               run: await engine.loadRun(reference.runId),
             };
-          else if (reference.type === 'approval.updated') {
+          else if (
+            reference.type === 'channel.created' ||
+            reference.type === 'channel.updated'
+          ) {
+            const channel = await ignoreMissing(async () =>
+              engine.loadChannel?.(reference.orgId, reference.channelId),
+            );
+            if (!channel) return '';
+            event = { type: reference.type, channel };
+          } else if (reference.type === 'channel.members') {
+            const members = await ignoreMissing(async () =>
+              engine.listChannelMembers?.(reference.channelId),
+            );
+            if (!members) return '';
+            event = {
+              type: reference.type,
+              channelId: reference.channelId,
+              members,
+            };
+          } else if (reference.type === 'approval.updated') {
             const [row] = await db
               .select({
                 approval: schema.approvals,
@@ -147,7 +246,7 @@ export function createBrowserRealtime({
                 createdAt: a.createdAt.toISOString(),
               },
             };
-          } else {
+          } else if (reference.type === 'question.updated') {
             const [row] = await db
               .select({
                 question: schema.agentQuestions,
@@ -179,6 +278,8 @@ export function createBrowserRealtime({
                 createdAt: q.createdAt.toISOString(),
               },
             };
+          } else {
+            return '';
           }
           return JSON.stringify(event);
         });

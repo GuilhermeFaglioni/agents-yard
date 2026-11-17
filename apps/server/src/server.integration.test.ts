@@ -83,7 +83,7 @@ it('A10: the in-memory runner requests permission, receives approval, resumes an
             channelId: event.channelId,
             questionId: event.question.id,
           });
-        else await eventBus.publish(event);
+        else if (event.type !== 'run.step') await eventBus.publish(event);
       },
     },
   });
@@ -230,7 +230,7 @@ it('A10: the in-memory runner requests permission, receives approval, resumes an
     JSON.stringify({
       type: 'hello',
       token,
-      protocolVersion: 3,
+      protocolVersion: 4,
       os: 'test',
       arch: 'test',
       runnerVersion: 'test',
@@ -239,7 +239,7 @@ it('A10: the in-memory runner requests permission, receives approval, resumes an
   );
   expect(runnerFrames[0]).toEqual({
     type: 'welcome',
-    protocolVersion: 3,
+    protocolVersion: 4,
     machineId,
   });
 

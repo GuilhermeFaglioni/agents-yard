@@ -1,6 +1,7 @@
 import { expect, it } from 'bun:test';
 import { newId, schema } from '@agents-yard/db';
 import { createTestDb } from '@agents-yard/db/testing';
+import { eq } from 'drizzle-orm';
 import { createEngine, MemoryJobQueue } from './index';
 import { createEngineFixture } from './test-utils';
 
@@ -69,6 +70,129 @@ it('A1: postMessage cria mensagem, execução e job com chave por tentativa', as
   }
 });
 
+it('A1: canal sem menção aciona o bot do workspace como chefe mesmo sem membro', async () => {
+  const f = await createEngineFixture();
+  try {
+    await f.db
+      .update(schema.agents)
+      .set({ role: 'workspace_bot' })
+      .where(eq(schema.agents.id, f.yardieId));
+    await f.db
+      .delete(schema.channelMembers)
+      .where(eq(schema.channelMembers.agentId, f.yardieId));
+    await f.db
+      .update(schema.channels)
+      .set({ agentsAlwaysReply: true })
+      .where(eq(schema.channels.id, f.channelId));
+
+    const result = await f.engine.postMessage({
+      orgId: f.orgId,
+      channelId: f.channelId,
+      author: { kind: 'member', memberId: f.memberId },
+      body: 'Alguém pode ajudar?',
+    });
+
+    expect(result.runs).toHaveLength(1);
+    expect(result.runs[0]).toMatchObject({
+      agentId: f.yardieId,
+      reason: 'chief',
+      triggerMessageId: result.message.id,
+    });
+    expect(f.queue.jobs[0]?.jobKey).toBe(`run:${result.runs[0]?.id}:1`);
+  } finally {
+    await f.close();
+  }
+});
+
+it('A1: canal sem resposta automática não cria execução sem menção', async () => {
+  const f = await createEngineFixture();
+  try {
+    const result = await f.engine.postMessage({
+      orgId: f.orgId,
+      channelId: f.channelId,
+      author: { kind: 'member', memberId: f.memberId },
+      body: 'Alguém viu o arquivo?',
+    });
+
+    expect(result.runs).toHaveLength(0);
+    expect(await f.db.select().from(schema.agentRuns)).toHaveLength(0);
+    expect(f.queue.jobs).toHaveLength(0);
+  } finally {
+    await f.close();
+  }
+});
+
+it('A1/A2: usa chefe membro, recua ao bot e ignora agente excluído', async () => {
+  const f = await createEngineFixture();
+  try {
+    const botId = newId();
+    await f.db.insert(schema.agents).values({
+      id: botId,
+      orgId: f.orgId,
+      name: 'Bot',
+      handle: 'bot',
+      instructions: '',
+      brain: 'claude_code',
+      role: 'workspace_bot',
+    });
+    await f.db
+      .update(schema.channels)
+      .set({ agentsAlwaysReply: true, chiefAgentId: f.outsiderAgentId })
+      .where(eq(schema.channels.id, f.channelId));
+
+    const fallback = await f.engine.postMessage({
+      orgId: f.orgId,
+      channelId: f.channelId,
+      author: { kind: 'member', memberId: f.memberId },
+      body: 'Quem pode ajudar?',
+    });
+    expect(fallback.runs[0]).toMatchObject({ agentId: botId, reason: 'chief' });
+
+    await f.db.insert(schema.channelMembers).values({
+      id: newId(),
+      orgId: f.orgId,
+      channelId: f.channelId,
+      agentId: f.outsiderAgentId,
+    });
+    const selectedChief = await f.engine.postMessage({
+      orgId: f.orgId,
+      channelId: f.channelId,
+      author: { kind: 'member', memberId: f.memberId },
+      body: 'Revisor, pode ajudar?',
+    });
+    expect(selectedChief.runs[0]).toMatchObject({
+      agentId: f.outsiderAgentId,
+      reason: 'chief',
+    });
+
+    await f.db
+      .update(schema.agents)
+      .set({ deletedAt: new Date() })
+      .where(eq(schema.agents.id, f.outsiderAgentId));
+    const deletedChief = await f.engine.postMessage({
+      orgId: f.orgId,
+      channelId: f.channelId,
+      author: { kind: 'member', memberId: f.memberId },
+      body: 'Quem pode ajudar agora?',
+    });
+    expect(deletedChief.runs[0]).toMatchObject({
+      agentId: botId,
+      reason: 'chief',
+    });
+    const deletedMention = await f.engine.postMessage({
+      orgId: f.orgId,
+      channelId: f.channelId,
+      author: { kind: 'member', memberId: f.memberId },
+      body: '@agente_de_fora, pode revisar?',
+    });
+    expect(deletedMention.runs).toMatchObject([
+      { agentId: botId, reason: 'chief' },
+    ]);
+  } finally {
+    await f.close();
+  }
+});
+
 it('A3: só reconhece menções válidas a agentes membros do canal', async () => {
   const f = await createEngineFixture();
   try {
@@ -104,6 +228,37 @@ it('A4: duas menções ao mesmo agente criam uma execução', async () => {
     });
     expect(result.runs).toHaveLength(1);
     expect(f.queue.jobs).toHaveLength(1);
+  } finally {
+    await f.close();
+  }
+});
+
+it('A2: menciona dois agentes membros e cria uma execução para cada', async () => {
+  const f = await createEngineFixture();
+  try {
+    await f.db.insert(schema.channelMembers).values({
+      id: newId(),
+      orgId: f.orgId,
+      channelId: f.channelId,
+      agentId: f.outsiderAgentId,
+    });
+
+    const result = await f.engine.postMessage({
+      orgId: f.orgId,
+      channelId: f.channelId,
+      author: { kind: 'member', memberId: f.memberId },
+      body: '@yardie @agente_de_fora',
+    });
+
+    expect(result.runs).toHaveLength(2);
+    expect(result.runs.map((run) => run.agentId).sort()).toEqual(
+      [f.yardieId, f.outsiderAgentId].sort(),
+    );
+    expect(result.runs.map((run) => run.reason)).toEqual([
+      'mention',
+      'mention',
+    ]);
+    expect(f.queue.jobs).toHaveLength(2);
   } finally {
     await f.close();
   }

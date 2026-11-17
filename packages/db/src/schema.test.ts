@@ -1,8 +1,41 @@
 import { expect, it } from 'bun:test';
-import { getTableName } from 'drizzle-orm';
+import { getTableName, sql } from 'drizzle-orm';
 import { organizations, user } from './schema';
+import { createTestDb } from './testing';
 
 it('defines the auth user and tenant organization tables', () => {
   expect(getTableName(user)).toBe('user');
   expect(getTableName(organizations)).toBe('organizations');
+});
+
+it('A1: migração do passo 3 adiciona os campos de dados previstos', async () => {
+  const db = await createTestDb();
+  try {
+    const result = await db.execute(sql`
+      select table_name, column_name
+      from information_schema.columns
+      where table_schema = 'public'
+        and (table_name, column_name) in (
+          ('agents', 'description'), ('agents', 'effort'), ('agents', 'role'), ('agents', 'deleted_at'),
+          ('channels', 'chief_agent_id'), ('channels', 'agents_always_reply'), ('channels', 'topic'),
+          ('messages', 'root_message_id'), ('agent_runs', 'reason')
+        )
+    `);
+    const columns = (
+      result as { rows: Array<{ table_name: string; column_name: string }> }
+    ).rows.map((row) => `${row.table_name}.${row.column_name}`);
+    expect(columns.sort()).toEqual([
+      'agent_runs.reason',
+      'agents.deleted_at',
+      'agents.description',
+      'agents.effort',
+      'agents.role',
+      'channels.agents_always_reply',
+      'channels.chief_agent_id',
+      'channels.topic',
+      'messages.root_message_id',
+    ]);
+  } finally {
+    await db.$client.close();
+  }
 });

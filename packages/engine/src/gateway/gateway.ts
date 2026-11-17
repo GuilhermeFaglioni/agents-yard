@@ -1,11 +1,19 @@
 import { type Db, newId, schema } from '@agents-yard/db';
-import { and, eq, gt, inArray, isNull, lte, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNull, lte, or, sql } from 'drizzle-orm';
 import type { JobQueue, Tx } from '../queue';
 import { nextRunHeartbeat } from '../run-transition';
+import type { StepDTO } from '../types';
 import { actionHash } from './hash';
 import { evaluate } from './policy';
 
 const DAY = 24 * 60 * 60 * 1000;
+const ACTIVE_RUN_STATUSES = [
+  'queued',
+  'running',
+  'waiting_approval',
+  'waiting_input',
+  'waiting_agents',
+] as const;
 type ApprovalStatus = 'pending' | 'approved' | 'denied' | 'expired';
 type QuestionStatus = 'pending' | 'answered' | 'expired';
 export type ApprovalDTO = {
@@ -53,7 +61,8 @@ type GatewayEvent =
       channelId: string;
       question: QuestionDTO;
     }
-  | { type: 'run.updated'; orgId: string; channelId: string; runId: string };
+  | { type: 'run.updated'; orgId: string; channelId: string; runId: string }
+  | { type: 'run.step'; step: StepDTO };
 export type GatewayEvents = {
   publish(event: GatewayEvent): void | Promise<void>;
 };
@@ -70,7 +79,7 @@ export class GatewayError extends Error {
   }
 }
 export type ToolDef = {
-  name: 'ask_user';
+  name: 'ask_user' | 'stay_silent' | 'delegate';
   description: string;
   inputSchema: Record<string, unknown>;
 };
@@ -133,7 +142,7 @@ async function insertStep(
   tx: Tx,
   orgId: string,
   runId: string,
-  kind: 'approval' | 'question',
+  kind: 'approval' | 'question' | 'silent',
   data: Record<string, unknown>,
 ) {
   await tx.insert(schema.agentRunSteps).values({
@@ -294,6 +303,44 @@ export function createToolGateway(deps: {
         return updated ?? null;
       }
       return null;
+    }
+    const activeChildren = await tx
+      .select({ id: schema.agentRuns.id })
+      .from(schema.agentRuns)
+      .where(
+        and(
+          eq(schema.agentRuns.parentRunId, runId),
+          inArray(schema.agentRuns.status, [
+            'queued',
+            'running',
+            'waiting_approval',
+            'waiting_input',
+            'waiting_agents',
+          ]),
+        ),
+      );
+    if (activeChildren.length) {
+      const [updated] = await tx
+        .update(schema.agentRuns)
+        .set({
+          status: 'waiting_agents',
+          heartbeatAt: nextRunHeartbeat(clock),
+        })
+        .where(
+          and(
+            eq(schema.agentRuns.id, runId),
+            inArray(schema.agentRuns.status, [
+              'waiting_approval',
+              'waiting_input',
+            ]),
+          ),
+        )
+        .returning({
+          id: schema.agentRuns.id,
+          orgId: schema.agentRuns.orgId,
+          channelId: schema.agentRuns.channelId,
+        });
+      return updated ?? null;
     }
     const [updated] = await tx
       .update(schema.agentRuns)
@@ -467,6 +514,28 @@ export function createToolGateway(deps: {
           },
         },
       },
+      {
+        name: 'stay_silent',
+        description: 'Conclua sem enviar uma resposta para a conversa.',
+        inputSchema: {
+          type: 'object',
+          additionalProperties: false,
+        },
+      },
+      {
+        name: 'delegate',
+        description:
+          'Peça a outro agente do canal para executar uma tarefa; você receberá o resultado antes de continuar.',
+        inputSchema: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['agent', 'task'],
+          properties: {
+            agent: { type: 'string', minLength: 2, maxLength: 32 },
+            task: { type: 'string', minLength: 1, maxLength: 4000 },
+          },
+        },
+      },
     ];
   }
 
@@ -494,9 +563,238 @@ export function createToolGateway(deps: {
   }
 
   async function call(ctx: TurnCtx, req: { name: string; input: unknown }) {
+    if (req.name === 'stay_silent') {
+      const input = asRecord(req.input);
+      if (
+        req.input !== null &&
+        req.input !== undefined &&
+        (typeof req.input !== 'object' ||
+          Array.isArray(req.input) ||
+          Object.keys(input).length > 0)
+      )
+        return {
+          content: 'stay_silent não recebe parâmetros.',
+          isError: true,
+        };
+      const recorded = await db.transaction(async (tx) => {
+        await lockRun(tx, ctx.runId);
+        const [run] = await tx
+          .select()
+          .from(schema.agentRuns)
+          .where(
+            and(
+              eq(schema.agentRuns.id, ctx.runId),
+              eq(schema.agentRuns.orgId, ctx.orgId),
+              eq(schema.agentRuns.agentId, ctx.agentId),
+              eq(schema.agentRuns.channelId, ctx.channelId),
+              eq(schema.agentRuns.status, 'running'),
+            ),
+          );
+        if (!run || run.turnSeq !== ctx.turnSeq) return false;
+        await insertStep(tx, ctx.orgId, ctx.runId, 'silent', {
+          turnSeq: ctx.turnSeq,
+        });
+        return true;
+      });
+      return recorded
+        ? {
+            content:
+              'Ok, ficarei em silêncio. Termine agora sem escrever nada.',
+            isError: false,
+          }
+        : {
+            content:
+              'A execução não está ativa; continue sem enviar outra resposta.',
+            isError: true,
+          };
+    }
+    if (req.name === 'delegate') {
+      const data = asRecord(req.input);
+      const handle = data.agent;
+      const task = data.task;
+      if (
+        typeof handle !== 'string' ||
+        !/^[a-z0-9_]{2,32}$/.test(handle) ||
+        typeof task !== 'string' ||
+        Array.from(task.trim()).length < 1 ||
+        Array.from(task.trim()).length > 4000
+      )
+        return {
+          content:
+            'Entrada inválida para delegate: informe agent como handle sem @ e task com 1 a 4000 caracteres.',
+          isError: true,
+        };
+      const normalizedTask = task.trim();
+      const outcome = await db.transaction(async (tx) => {
+        await lockRun(tx, ctx.runId);
+        const [parent] = await tx
+          .select()
+          .from(schema.agentRuns)
+          .where(
+            and(
+              eq(schema.agentRuns.id, ctx.runId),
+              eq(schema.agentRuns.orgId, ctx.orgId),
+              eq(schema.agentRuns.agentId, ctx.agentId),
+              eq(schema.agentRuns.channelId, ctx.channelId),
+              eq(schema.agentRuns.status, 'running'),
+            ),
+          );
+        if (!parent || parent.turnSeq !== ctx.turnSeq)
+          return { error: 'A execução não está ativa para delegar agora.' };
+        const delegateSteps = await tx
+          .select({ data: schema.agentRunSteps.data })
+          .from(schema.agentRunSteps)
+          .where(
+            and(
+              eq(schema.agentRunSteps.runId, ctx.runId),
+              eq(schema.agentRunSteps.kind, 'delegate'),
+            ),
+          );
+        if (
+          delegateSteps.filter(
+            ({ data: stepData }) => asRecord(stepData).turnSeq === ctx.turnSeq,
+          ).length >= 3
+        )
+          return {
+            error:
+              'Você já delegou 3 tarefas neste turno. Termine sua resposta agora.',
+          };
+        const [target] = await tx
+          .select({ agent: schema.agents })
+          .from(schema.agents)
+          .innerJoin(
+            schema.channelMembers,
+            eq(schema.channelMembers.agentId, schema.agents.id),
+          )
+          .where(
+            and(
+              eq(schema.agents.orgId, ctx.orgId),
+              eq(schema.agents.handle, handle),
+              eq(schema.channelMembers.channelId, ctx.channelId),
+              isNull(schema.agents.deletedAt),
+            ),
+          )
+          .for('share');
+        if (!target)
+          return {
+            error: `Não encontrei um agente ativo @${handle} neste canal.`,
+          };
+        if (target.agent.id === parent.agentId)
+          return { error: 'Você não pode delegar uma tarefa para si mesmo.' };
+        if (parent.hop + 1 > 4)
+          return {
+            error: 'Limite de repasses atingido nesta conversa (4).',
+          };
+        const [trigger] = await tx
+          .select({
+            id: schema.messages.id,
+            rootMessageId: schema.messages.rootMessageId,
+          })
+          .from(schema.messages)
+          .where(eq(schema.messages.id, parent.triggerMessageId));
+        if (!trigger)
+          return {
+            error: 'A mensagem que iniciou a execução não existe mais.',
+          };
+        const rootMessageId = trigger.rootMessageId ?? trigger.id;
+        await tx.execute(
+          sql`select id from messages where id = ${rootMessageId} for update`,
+        );
+        const chainRuns = await tx
+          .select({ agentId: schema.agentRuns.agentId })
+          .from(schema.agentRuns)
+          .innerJoin(
+            schema.messages,
+            eq(schema.messages.id, schema.agentRuns.triggerMessageId),
+          )
+          .where(
+            and(
+              eq(schema.agentRuns.orgId, ctx.orgId),
+              eq(schema.agentRuns.channelId, ctx.channelId),
+              or(
+                eq(schema.messages.id, rootMessageId),
+                eq(schema.messages.rootMessageId, rootMessageId),
+              ),
+            ),
+          );
+        if (chainRuns.some(({ agentId }) => agentId === target.agent.id))
+          return {
+            error: `@${handle} já participou desta conversa.`,
+          };
+        const childRunId = newId();
+        await tx.insert(schema.agentRuns).values({
+          id: childRunId,
+          orgId: parent.orgId,
+          agentId: target.agent.id,
+          channelId: parent.channelId,
+          triggerMessageId: parent.triggerMessageId,
+          status: 'queued',
+          turnSeq: 1,
+          hop: parent.hop + 1,
+          reason: 'handoff',
+          parentRunId: parent.id,
+          task: normalizedTask,
+          transcript: { version: 1, turns: [] },
+        });
+        const seq = await nextStepSeq(tx, parent.id);
+        const createdAt = clock();
+        await tx.insert(schema.agentRunSteps).values({
+          id: newId(),
+          orgId: parent.orgId,
+          runId: parent.id,
+          seq,
+          kind: 'delegate',
+          data: {
+            agent: target.agent.handle,
+            task: normalizedTask,
+            childRunId,
+            turnSeq: ctx.turnSeq,
+          },
+          createdAt,
+        });
+        await queue.enqueue(tx, {
+          name: 'agent_run.execute',
+          payload: { runId: childRunId },
+          jobKey: `run:${childRunId}:1`,
+          priority: 1,
+        });
+        const step: StepDTO = {
+          runId: parent.id,
+          channelId: parent.channelId,
+          seq,
+          kind: 'delegate',
+          toolUseId: null,
+          name: null,
+          agent: target.agent.handle,
+          task: normalizedTask,
+          summary: `Delegou a @${target.agent.handle}: ${normalizedTask}`,
+          ok: null,
+          createdAt: createdAt.toISOString(),
+        };
+        return {
+          childRunId,
+          step,
+          parentOrgId: parent.orgId,
+          parentChannelId: parent.channelId,
+          handle: target.agent.handle,
+        };
+      });
+      if ('error' in outcome) return { content: outcome.error, isError: true };
+      await events.publish({ type: 'run.step', step: outcome.step });
+      await events.publish({
+        type: 'run.updated',
+        orgId: outcome.parentOrgId,
+        channelId: outcome.parentChannelId,
+        runId: outcome.childRunId,
+      });
+      return {
+        content: `Delegado a @${outcome.handle}. O canal já mostra a delegação: termine o turno sem escrever nada; você receberá o resultado.`,
+        isError: false,
+      };
+    }
     if (req.name !== 'ask_user')
       return {
-        content: `Ferramenta desconhecida: ${req.name}. Use ask_user ou uma ferramenta disponível do CLI.`,
+        content: `Ferramenta desconhecida: ${req.name}. Use ask_user, stay_silent, delegate ou uma ferramenta disponível do CLI.`,
         isError: true,
       };
     const data = asRecord(req.input);
@@ -917,6 +1215,44 @@ export function createToolGateway(deps: {
         ),
       )
       .returning();
+    const children = await tx
+      .select({
+        id: schema.agentRuns.id,
+        orgId: schema.agentRuns.orgId,
+        channelId: schema.agentRuns.channelId,
+      })
+      .from(schema.agentRuns)
+      .where(
+        and(
+          eq(schema.agentRuns.parentRunId, runId),
+          inArray(schema.agentRuns.status, [...ACTIVE_RUN_STATUSES]),
+        ),
+      )
+      .orderBy(schema.agentRuns.id)
+      .for('update');
+    const canceledChildren: typeof children = [];
+    const childPublishers: Array<() => Promise<void>> = [];
+    for (const child of children) {
+      const [canceled] = await tx
+        .update(schema.agentRuns)
+        .set({
+          status: 'canceled',
+          heartbeatAt: nextRunHeartbeat(clock),
+          errorCode: 'canceled',
+          errorMessage: 'Parent run canceled',
+          finishedAt: clock(),
+        })
+        .where(
+          and(
+            eq(schema.agentRuns.id, child.id),
+            inArray(schema.agentRuns.status, [...ACTIVE_RUN_STATUSES]),
+          ),
+        )
+        .returning({ id: schema.agentRuns.id });
+      if (!canceled) continue;
+      childPublishers.push(await closeRun(tx, child.id));
+      canceledChildren.push(child);
+    }
     return async () => {
       for (const row of approvals)
         await events.publish({
@@ -931,6 +1267,14 @@ export function createToolGateway(deps: {
           orgId: row.orgId,
           channelId: row.channelId,
           question: await questionDTO(db, row),
+        });
+      for (const publish of childPublishers) await publish();
+      for (const child of canceledChildren)
+        await events.publish({
+          type: 'run.updated',
+          orgId: child.orgId,
+          channelId: child.channelId,
+          runId: child.id,
         });
     };
   }

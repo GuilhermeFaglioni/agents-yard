@@ -27,13 +27,46 @@ export type StepDTO = {
   runId: string;
   channelId: string;
   seq: number;
-  kind: 'tool_call' | 'tool_result';
-  toolUseId: string;
+  kind: 'tool_call' | 'tool_result' | 'delegate';
+  toolUseId: string | null;
   name: string | null;
+  agent: string | null;
+  task: string | null;
   summary: string;
   ok: boolean | null;
   createdAt: string;
 };
+export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+export type AgentDTO = {
+  id: string;
+  handle: string;
+  name: string;
+  description: string;
+  instructions: string;
+  model: string | null;
+  effort: Effort | null;
+  role: 'agent' | 'workspace_bot';
+  avatar: unknown | null;
+  machineId: string | null;
+  createdAt: string;
+};
+export type ChannelDTO = {
+  id: string;
+  name: string;
+  topic: string;
+  chiefAgentId: string | null;
+  agentsAlwaysReply: boolean;
+  createdAt: string;
+};
+export type MemberRef =
+  | { kind: 'member'; id: string; name: string }
+  | {
+      kind: 'agent';
+      id: string;
+      handle: string;
+      name: string;
+      role: 'agent' | 'workspace_bot';
+    };
 export type EngineEvent =
   | RunStepEvent
   | {
@@ -58,6 +91,7 @@ export type MessageDTO = {
   hop: number;
   createdAt: string;
   clientId: string | null;
+  rootMessageId: string | null;
   author:
     | { kind: 'member'; id: string; name: string }
     | {
@@ -80,10 +114,14 @@ export type RunDTO = {
     | 'running'
     | 'waiting_approval'
     | 'waiting_input'
+    | 'waiting_agents'
     | 'done'
     | 'failed'
     | 'canceled';
   errorCode: BrainErrorCode | 'stale' | null;
+  reason: 'mention' | 'chief' | 'handoff';
+  parentRunId: string | null;
+  task: string | null;
   updatedAt: string;
 };
 export type EngineDeps = {

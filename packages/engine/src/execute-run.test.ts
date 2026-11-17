@@ -1,7 +1,7 @@
 import { expect, it } from 'bun:test';
 import { newId, schema } from '@agents-yard/db';
 import { createTestDb } from '@agents-yard/db/testing';
-import { eq } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 import { formatStepSummary } from './execute-run';
 import { createToolGateway } from './gateway/gateway';
 import {
@@ -90,6 +90,68 @@ async function insertChannelMessage(
   });
 }
 
+async function insertTwoLevelDelegation(
+  f: Awaited<ReturnType<typeof createEngineFixture>>,
+  parentRunId: string,
+  triggerMessageId: string,
+  childStatus: 'queued' | 'running' | 'waiting_input' = 'queued',
+  grandchildStatus: 'queued' | 'running' | 'waiting_input' = 'queued',
+) {
+  const childAgentId = newId();
+  const grandchildAgentId = newId();
+  await f.db.insert(schema.agents).values([
+    {
+      id: childAgentId,
+      orgId: f.orgId,
+      name: 'Filha',
+      handle: 'filha',
+      instructions: '',
+      brain: 'claude_code',
+    },
+    {
+      id: grandchildAgentId,
+      orgId: f.orgId,
+      name: 'Neta',
+      handle: 'neta',
+      instructions: '',
+      brain: 'claude_code',
+    },
+  ]);
+  const childId = newId();
+  const grandchildId = newId();
+  await f.db.insert(schema.agentRuns).values([
+    {
+      id: childId,
+      orgId: f.orgId,
+      agentId: childAgentId,
+      channelId: f.channelId,
+      triggerMessageId,
+      status: childStatus,
+      turnSeq: 1,
+      hop: 1,
+      reason: 'handoff',
+      parentRunId,
+      task: 'Trate a primeira etapa.',
+      transcript: { version: 1, turns: [] },
+    },
+    {
+      id: grandchildId,
+      orgId: f.orgId,
+      agentId: grandchildAgentId,
+      channelId: f.channelId,
+      triggerMessageId,
+      status: grandchildStatus,
+      turnSeq: 1,
+      hop: 2,
+      reason: 'handoff',
+      parentRunId: childId,
+      task: 'Trate a segunda etapa.',
+      transcript: { version: 1, turns: [] },
+    },
+  ]);
+  return { childId, grandchildId };
+}
+
 it('A6: execução bem-sucedida grava resposta, passos e atualizações', async () => {
   const db = await createTestDb();
   try {
@@ -119,6 +181,7 @@ it('A6: execução bem-sucedida grava resposta, passos e atualizações', async 
       handle: 'yardie',
       instructions: 'Ajude.',
       brain: 'claude_code',
+      effort: 'low',
     });
     await db.insert(schema.channelMembers).values([
       { id: newId(), orgId, channelId, memberId },
@@ -160,12 +223,14 @@ it('A6: execução bem-sucedida grava resposta, passos e atualizações', async 
       { type: 'done', text: 'olá', sessionId: 's1' },
     ] as const;
     const events: string[] = [];
+    const efforts: Array<BrainTurn['agent']['effort']> = [];
     const engine = createEngine({
       db,
       queue: new MemoryJobQueue(),
       brainFor: () => ({
         kind: 'claude_code',
-        async *run() {
+        async *run(turn) {
+          efforts.push(turn.agent.effort);
           yield* output;
         },
       }),
@@ -176,6 +241,7 @@ it('A6: execução bem-sucedida grava resposta, passos e atualizações', async 
       },
     });
     await engine.executeRun(runId);
+    expect(efforts).toEqual(['low']);
     expect((await engine.loadRun(runId)).status).toBe('done');
     const runRow = (await db.select().from(schema.agentRuns)).find(
       (r) => r.id === runId,
@@ -205,6 +271,1130 @@ it('A6: execução bem-sucedida grava resposta, passos e atualizações', async 
     ]);
   } finally {
     await db.$client.close();
+  }
+});
+
+it('A1: menção no texto do chefe não inicia uma execução de agente', async () => {
+  const prompts: string[] = [];
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run(turn) {
+      prompts.push(turn.prompt);
+      yield { type: 'done', text: 'Pode revisar, @revisor?', sessionId: null };
+    },
+  }));
+  try {
+    const reviewerId = newId();
+    await f.db.insert(schema.agents).values({
+      id: reviewerId,
+      orgId: f.orgId,
+      name: 'Revisor',
+      handle: 'revisor',
+      description: 'Revisa código',
+      instructions: 'Revise.',
+      brain: 'claude_code',
+    });
+    await f.db.insert(schema.channelMembers).values({
+      id: newId(),
+      orgId: f.orgId,
+      channelId: f.channelId,
+      agentId: reviewerId,
+    });
+    const runId = await insertRun(f, 'Revise o PR', new Date());
+    await f.db
+      .update(schema.agentRuns)
+      .set({ reason: 'chief' })
+      .where(eq(schema.agentRuns.id, runId));
+    const [parentRun] = await f.db
+      .select()
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.id, runId));
+
+    await f.engine.executeRun(runId);
+
+    const [reply] = await f.db
+      .select()
+      .from(schema.messages)
+      .where(eq(schema.messages.authorKind, 'agent'));
+    expect(reply).toMatchObject({
+      body: 'Pode revisar, @revisor?',
+      rootMessageId: parentRun?.triggerMessageId,
+      hop: 1,
+    });
+    expect(await f.db.select().from(schema.agentRuns)).toHaveLength(1);
+    expect(prompts[0]).toContain(
+      '@menção no seu texto não chama ninguém. Se a pessoa pedir para você acionar outro agente ("pede pro X", "pergunta ao X"), use `delegate` em vez de responder você mesmo.',
+    );
+  } finally {
+    await f.close();
+  }
+});
+
+it('A1: menções em respostas de agentes não criam repasses', async () => {
+  const f = await createEngineFixture((agent) => ({
+    kind: 'claude_code',
+    async *run() {
+      yield {
+        type: 'done',
+        text: agent.handle === 'yardie' ? '@revisor' : '@yardie',
+        sessionId: null,
+      };
+    },
+  }));
+  try {
+    const reviewerId = newId();
+    await f.db.insert(schema.agents).values({
+      id: reviewerId,
+      orgId: f.orgId,
+      name: 'Revisor',
+      handle: 'revisor',
+      instructions: 'Revise.',
+      brain: 'claude_code',
+    });
+    await f.db.insert(schema.channelMembers).values({
+      id: newId(),
+      orgId: f.orgId,
+      channelId: f.channelId,
+      agentId: reviewerId,
+    });
+    const rootId = newId();
+    await f.db.insert(schema.messages).values({
+      id: rootId,
+      orgId: f.orgId,
+      channelId: f.channelId,
+      authorKind: 'member',
+      authorMemberId: f.memberId,
+      body: 'Faça a revisão',
+      hop: 0,
+    });
+    const firstRunId = newId();
+    await f.db.insert(schema.agentRuns).values({
+      id: firstRunId,
+      orgId: f.orgId,
+      agentId: f.yardieId,
+      channelId: f.channelId,
+      triggerMessageId: rootId,
+      status: 'queued',
+      hop: 0,
+      turnSeq: 1,
+      transcript: { version: 1, turns: [] },
+    });
+
+    await f.engine.executeRun(firstRunId);
+    expect(await f.db.select().from(schema.agentRuns)).toHaveLength(1);
+    expect(
+      (await f.db.select().from(schema.messages))
+        .filter((message) => message.authorKind === 'agent')
+        .map((message) => message.rootMessageId),
+    ).toEqual([rootId]);
+  } finally {
+    await f.close();
+  }
+});
+
+it('A1: menção no limite de hop também não cria repasse nem aviso', async () => {
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run() {
+      yield { type: 'done', text: '@revisor @revisor', sessionId: null };
+    },
+  }));
+  try {
+    const reviewerId = newId();
+    await f.db.insert(schema.agents).values({
+      id: reviewerId,
+      orgId: f.orgId,
+      name: 'Revisor',
+      handle: 'revisor',
+      instructions: 'Revise.',
+      brain: 'claude_code',
+    });
+    await f.db.insert(schema.channelMembers).values({
+      id: newId(),
+      orgId: f.orgId,
+      channelId: f.channelId,
+      agentId: reviewerId,
+    });
+    const rootId = newId();
+    const triggerId = newId();
+    const runId = newId();
+    await f.db.insert(schema.messages).values([
+      {
+        id: rootId,
+        orgId: f.orgId,
+        channelId: f.channelId,
+        authorKind: 'member',
+        authorMemberId: f.memberId,
+        body: 'Continue',
+        hop: 0,
+      },
+      {
+        id: triggerId,
+        orgId: f.orgId,
+        channelId: f.channelId,
+        authorKind: 'agent',
+        authorAgentId: f.yardieId,
+        body: 'Passo anterior',
+        hop: 3,
+        rootMessageId: rootId,
+      },
+    ]);
+    await f.db.insert(schema.agentRuns).values({
+      id: runId,
+      orgId: f.orgId,
+      agentId: f.yardieId,
+      channelId: f.channelId,
+      triggerMessageId: triggerId,
+      status: 'queued',
+      hop: 3,
+      turnSeq: 1,
+      transcript: { version: 1, turns: [] },
+    });
+
+    await f.engine.executeRun(runId);
+
+    expect(
+      await f.db
+        .select()
+        .from(schema.agentRuns)
+        .where(eq(schema.agentRuns.reason, 'handoff')),
+    ).toHaveLength(0);
+    expect(
+      (await f.db.select().from(schema.messages)).filter(
+        (message) => message.authorKind === 'system',
+      ),
+    ).toHaveLength(0);
+  } finally {
+    await f.close();
+  }
+});
+
+it('A1: conclusões concorrentes com @menção não iniciam repasses', async () => {
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run() {
+      yield { type: 'done', text: '@revisor', sessionId: null };
+    },
+  }));
+  try {
+    const secondAgentId = newId();
+    const reviewerId = newId();
+    const agentIds = [f.yardieId, secondAgentId, reviewerId];
+    const agents = [
+      {
+        id: secondAgentId,
+        orgId: f.orgId,
+        name: 'Segundo',
+        handle: 'segundo',
+        instructions: '',
+        brain: 'claude_code',
+      },
+      {
+        id: reviewerId,
+        orgId: f.orgId,
+        name: 'Revisor',
+        handle: 'revisor',
+        instructions: '',
+        brain: 'claude_code',
+      },
+    ];
+    await f.db.insert(schema.agents).values(agents);
+    await f.db.insert(schema.channelMembers).values(
+      agents.map((agent) => ({
+        id: newId(),
+        orgId: f.orgId,
+        channelId: f.channelId,
+        agentId: agent.id,
+      })),
+    );
+    const rootId = newId();
+    await f.db.insert(schema.messages).values({
+      id: rootId,
+      orgId: f.orgId,
+      channelId: f.channelId,
+      authorKind: 'member',
+      authorMemberId: f.memberId,
+      body: 'Trabalhem em paralelo',
+      hop: 0,
+    });
+    const runIds: string[] = [];
+    for (const [index, agentId] of agentIds.slice(0, 2).entries()) {
+      const triggerId = newId();
+      const runId = newId();
+      await f.db.insert(schema.messages).values({
+        id: triggerId,
+        orgId: f.orgId,
+        channelId: f.channelId,
+        authorKind: 'agent',
+        authorAgentId: agentId,
+        body: `Passo paralelo ${index}`,
+        hop: 0,
+        rootMessageId: rootId,
+      });
+      await f.db.insert(schema.agentRuns).values({
+        id: runId,
+        orgId: f.orgId,
+        agentId,
+        channelId: f.channelId,
+        triggerMessageId: triggerId,
+        status: 'queued',
+        hop: 0,
+        turnSeq: 1,
+        transcript: { version: 1, turns: [] },
+      });
+      runIds.push(runId);
+    }
+
+    await Promise.all(runIds.map((runId) => f.engine.executeRun(runId)));
+
+    expect(await f.db.select().from(schema.agentRuns)).toHaveLength(2);
+    expect(f.queue.jobs.filter((job) => job.priority === 1)).toHaveLength(0);
+  } finally {
+    await f.close();
+  }
+});
+
+it('A3: a mãe espera todas as filhas e retoma uma vez com os dois resultados', async () => {
+  const f = await createEngineFixture();
+  try {
+    const targets = [
+      {
+        id: newId(),
+        name: 'Revisor',
+        handle: 'revisor',
+        task: 'Revise a proposta.',
+      },
+      {
+        id: newId(),
+        name: 'Testador',
+        handle: 'testador',
+        task: 'Confira os testes.',
+      },
+    ];
+    await f.db.insert(schema.agents).values(
+      targets.map(({ id, name, handle }) => ({
+        id,
+        orgId: f.orgId,
+        name,
+        handle,
+        instructions: 'Ajude com a tarefa delegada.',
+        brain: 'claude_code',
+      })),
+    );
+    await f.db.insert(schema.channelMembers).values(
+      targets.map(({ id }) => ({
+        id: newId(),
+        orgId: f.orgId,
+        channelId: f.channelId,
+        agentId: id,
+      })),
+    );
+    const turns: Array<{ handle: string; prompt: string }> = [];
+    let motherTurns = 0;
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish() {} },
+    });
+    const engine = createEngine({
+      db: f.db,
+      queue: f.queue,
+      gateway,
+      events: { publish() {} },
+      brainFor: (agent) => ({
+        kind: 'claude_code',
+        async *run(turn) {
+          turns.push({ handle: agent.handle, prompt: turn.prompt });
+          if (agent.id === f.yardieId && motherTurns++ === 0) {
+            const ctx = requireTurnCtx(turn);
+            for (const target of targets)
+              await gateway.call(ctx, {
+                name: 'delegate',
+                input: { agent: target.handle, task: target.task },
+              });
+            yield {
+              type: 'done',
+              text: 'Deleguei as duas tarefas; vou aguardar os resultados.',
+              sessionId: 'mother-session',
+            };
+            return;
+          }
+          if (agent.id === f.yardieId) {
+            yield {
+              type: 'done',
+              text: 'Concluído com os dois resultados.',
+              sessionId: 'mother-session-2',
+            };
+            return;
+          }
+          yield {
+            type: 'done',
+            text: `Resultado de ${agent.handle}`,
+            sessionId: null,
+          };
+        },
+      }),
+    });
+    const parentId = await insertRun(f, 'Revise o PR', new Date());
+
+    await engine.executeRun(parentId);
+    expect(await engine.loadRun(parentId)).toMatchObject({
+      status: 'waiting_agents',
+      parentRunId: null,
+    });
+    const children = await f.db
+      .select()
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.parentRunId, parentId));
+    expect(children).toHaveLength(2);
+    const [parentRun] = await f.db
+      .select()
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.id, parentId));
+    if (!parentRun) throw new Error('Parent run missing');
+    expect(children.map((child) => child.triggerMessageId)).toEqual([
+      parentRun.triggerMessageId,
+      parentRun.triggerMessageId,
+    ]);
+    expect(children.every((child) => child.hop === 1)).toBe(true);
+
+    const first = children.find((child) => child.agentId === targets[0]?.id);
+    const second = children.find((child) => child.agentId === targets[1]?.id);
+    if (!first || !second) throw new Error('Expected two child runs');
+    await engine.executeRun(first.id);
+    const [waitingParent] = await f.db
+      .select()
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.id, parentId));
+    expect(waitingParent).toMatchObject({
+      status: 'waiting_agents',
+      turnSeq: 1,
+    });
+    await engine.executeRun(second.id);
+    const [queuedParent] = await f.db
+      .select()
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.id, parentId));
+    expect(queuedParent).toMatchObject({
+      status: 'queued',
+      turnSeq: 2,
+    });
+    expect(
+      f.queue.jobs.filter((job) => job.payload.runId === parentId),
+    ).toMatchObject([
+      {
+        jobKey: `run:${parentId}:2`,
+        priority: 0,
+      },
+    ]);
+
+    await engine.executeRun(parentId);
+    const resumedPrompt = turns.find(
+      (turn, index) => turn.handle === 'yardie' && index > 0,
+    )?.prompt;
+    expect(resumedPrompt).toContain(
+      'Resultado de @revisor (tarefa: Revise a proposta.): Resultado de revisor',
+    );
+    expect(resumedPrompt).toContain(
+      'Resultado de @testador (tarefa: Confira os testes.): Resultado de testador',
+    );
+    expect(resumedPrompt).toContain(
+      'As respostas dos agentes acima já aparecem no canal; não as repita.',
+    );
+    expect(turns.find((turn) => turn.handle === 'revisor')?.prompt).toContain(
+      'Contexto recente do canal (não responda a isto):\n[Member] Revise o PR\n---\n@yardie pediu: Revise a proposta.',
+    );
+    expect(await engine.loadRun(parentId)).toMatchObject({ status: 'done' });
+  } finally {
+    await f.close();
+  }
+});
+
+it('A3: filhas que terminam juntas retomam a mãe uma única vez', async () => {
+  const f = await createEngineFixture();
+  try {
+    const parentId = await insertRun(f, 'Compare as propostas', new Date());
+    const [parent] = await f.db
+      .select()
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.id, parentId));
+    if (!parent) throw new Error('Parent run missing');
+    await f.db
+      .update(schema.agentRuns)
+      .set({ status: 'waiting_agents' })
+      .where(eq(schema.agentRuns.id, parentId));
+    const targetIds = [newId(), newId()];
+    await f.db.insert(schema.agents).values(
+      targetIds.map((id, index) => ({
+        id,
+        orgId: f.orgId,
+        name: `Agent ${index}`,
+        handle: `agent_${index}`,
+        instructions: '',
+        brain: 'claude_code',
+      })),
+    );
+    await f.db.insert(schema.channelMembers).values(
+      targetIds.map((agentId) => ({
+        id: newId(),
+        orgId: f.orgId,
+        channelId: f.channelId,
+        agentId,
+      })),
+    );
+    const childRuns = targetIds.map((agentId, index) => ({
+      id: newId(),
+      orgId: f.orgId,
+      agentId,
+      channelId: f.channelId,
+      triggerMessageId: parent.triggerMessageId,
+      status: 'queued',
+      hop: parent.hop + 1,
+      turnSeq: 1,
+      reason: 'handoff',
+      parentRunId: parentId,
+      task: `Tarefa ${index}`,
+      transcript: { version: 1, turns: [] },
+    }));
+    await f.db.insert(schema.agentRuns).values(childRuns);
+    const childIds = childRuns.map((child) => child.id);
+    const engine = createEngine({
+      db: f.db,
+      queue: f.queue,
+      events: { publish() {} },
+      brainFor: () => ({
+        kind: 'claude_code',
+        async *run(turn) {
+          yield {
+            type: 'done',
+            text: `Resultado ${turn.agent.handle}`,
+            sessionId: null,
+          };
+        },
+      }),
+    });
+
+    await Promise.all(childIds.map((id) => engine.executeRun(id)));
+    const [resumed] = await f.db
+      .select()
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.id, parentId));
+    expect(resumed).toMatchObject({ status: 'queued', turnSeq: 2 });
+    expect(
+      f.queue.jobs.filter((job) => job.payload.runId === parentId),
+    ).toEqual([
+      {
+        name: 'agent_run.execute',
+        payload: { runId: parentId },
+        jobKey: `run:${parentId}:2`,
+        priority: 0,
+      },
+    ]);
+  } finally {
+    await f.close();
+  }
+});
+
+it('A4: resultado da filha inclui falha e silêncio no prompt da mãe', async () => {
+  const prompts: string[] = [];
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run(turn) {
+      prompts.push(turn.prompt);
+      yield {
+        type: 'done',
+        text: 'Fechei com os resultados.',
+        sessionId: null,
+      };
+    },
+  }));
+  try {
+    const parentId = await insertRun(f, 'Compare as opções', new Date());
+    const [parent] = await f.db
+      .select()
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.id, parentId));
+    if (!parent) throw new Error('Parent run missing');
+    const agents = [
+      { id: newId(), handle: 'falhou', name: 'Falhou' },
+      { id: newId(), handle: 'silencio', name: 'Silêncio' },
+    ];
+    await f.db.insert(schema.agents).values(
+      agents.map((agent) => ({
+        ...agent,
+        orgId: f.orgId,
+        instructions: '',
+        brain: 'claude_code',
+      })),
+    );
+    const childIds = [newId(), newId()];
+    const [failedAgent, silentAgent] = agents;
+    const [failedChildId, silentChildId] = childIds;
+    if (!failedAgent || !silentAgent || !failedChildId || !silentChildId)
+      throw new Error('Expected two child agents and runs');
+    await f.db.insert(schema.agentRuns).values([
+      {
+        id: failedChildId,
+        orgId: f.orgId,
+        agentId: failedAgent.id,
+        channelId: f.channelId,
+        triggerMessageId: parent.triggerMessageId,
+        status: 'failed',
+        errorCode: 'timeout',
+        hop: 1,
+        reason: 'handoff',
+        parentRunId: parentId,
+        task: 'Faça a revisão',
+        transcript: { version: 1, turns: [] },
+      },
+      {
+        id: silentChildId,
+        orgId: f.orgId,
+        agentId: silentAgent.id,
+        channelId: f.channelId,
+        triggerMessageId: parent.triggerMessageId,
+        status: 'done',
+        hop: 1,
+        reason: 'handoff',
+        parentRunId: parentId,
+        task: 'Resuma a conversa',
+        transcript: { version: 1, turns: [] },
+      },
+    ]);
+    await f.db.insert(schema.agentRunSteps).values({
+      id: newId(),
+      orgId: f.orgId,
+      runId: silentChildId,
+      seq: 1,
+      kind: 'silent',
+      data: { turnSeq: 1 },
+    });
+    await f.db
+      .update(schema.agentRuns)
+      .set({ turnSeq: 2 })
+      .where(eq(schema.agentRuns.id, parentId));
+
+    await f.engine.executeRun(parentId);
+
+    expect(prompts[0]).toContain(
+      'Resultado de @falhou (tarefa: Faça a revisão): falhou: timeout',
+    );
+    expect(prompts[0]).toContain(
+      'Resultado de @silencio (tarefa: Resuma a conversa): ficou em silêncio',
+    );
+  } finally {
+    await f.close();
+  }
+});
+
+it('A5: cancelar a mãe cancela filhas ativas e expira seus pedidos', async () => {
+  const f = await createEngineFixture();
+  try {
+    const parentId = await insertRun(f, 'Divida o trabalho', new Date());
+    const [parent] = await f.db
+      .select()
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.id, parentId));
+    if (!parent) throw new Error('Parent run missing');
+    await f.db
+      .update(schema.agentRuns)
+      .set({ status: 'waiting_agents' })
+      .where(eq(schema.agentRuns.id, parentId));
+    const childAgentId = newId();
+    await f.db.insert(schema.agents).values({
+      id: childAgentId,
+      orgId: f.orgId,
+      name: 'Filha',
+      handle: 'filha',
+      instructions: '',
+      brain: 'claude_code',
+    });
+    const childId = newId();
+    await f.db.insert(schema.agentRuns).values({
+      id: childId,
+      orgId: f.orgId,
+      agentId: childAgentId,
+      channelId: f.channelId,
+      triggerMessageId: parent.triggerMessageId,
+      status: 'queued',
+      hop: 1,
+      reason: 'handoff',
+      parentRunId: parentId,
+      task: 'Prepare a summary',
+      transcript: { version: 1, turns: [] },
+    });
+    const questionId = newId();
+    await f.db.insert(schema.agentQuestions).values({
+      id: questionId,
+      orgId: f.orgId,
+      runId: childId,
+      agentId: childAgentId,
+      channelId: f.channelId,
+      askedMemberId: f.memberId,
+      question: 'Qual formato?',
+    });
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish() {} },
+    });
+    const engine = createEngine({
+      db: f.db,
+      queue: f.queue,
+      gateway,
+      events: { publish() {} },
+      brainFor: () => ({
+        kind: 'claude_code',
+        async *run() {
+          yield { type: 'done', text: 'unused', sessionId: null };
+        },
+      }),
+    });
+
+    expect(await engine.cancelRun(parentId)).toBe(true);
+    const [canceledParent] = await f.db
+      .select()
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.id, parentId));
+    const [canceledChild] = await f.db
+      .select()
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.id, childId));
+    const [expiredQuestion] = await f.db
+      .select()
+      .from(schema.agentQuestions)
+      .where(eq(schema.agentQuestions.id, questionId));
+    expect(canceledParent?.status).toBe('canceled');
+    expect(canceledChild?.status).toBe('canceled');
+    expect(expiredQuestion?.status).toBe('expired');
+  } finally {
+    await f.close();
+  }
+});
+
+it('A5: falha definitiva da mãe cancela uma cascata de duas filhas', async () => {
+  const f = await createEngineFixture();
+  try {
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish() {} },
+    });
+    const engine = createEngine({
+      db: f.db,
+      queue: f.queue,
+      gateway,
+      events: { publish() {} },
+      brainFor: () => ({
+        kind: 'claude_code',
+        async *run() {
+          yield {
+            type: 'error',
+            code: 'crashed',
+            message: 'falha definitiva',
+            retryable: false,
+          };
+        },
+      }),
+    });
+    const parentId = await insertRun(f, 'Inicie a cadeia.', new Date());
+    const [parent] = await f.db
+      .select()
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.id, parentId));
+    if (!parent) throw new Error('Parent run missing');
+    const { childId, grandchildId } = await insertTwoLevelDelegation(
+      f,
+      parentId,
+      parent.triggerMessageId,
+      'running',
+      'queued',
+    );
+
+    await engine.executeRun(parentId);
+
+    const descendants = await f.db
+      .select({ id: schema.agentRuns.id, status: schema.agentRuns.status })
+      .from(schema.agentRuns)
+      .where(inArray(schema.agentRuns.id, [childId, grandchildId]));
+    expect(await engine.loadRun(parentId)).toMatchObject({ status: 'failed' });
+    expect(descendants).toEqual(
+      expect.arrayContaining([
+        { id: childId, status: 'canceled' },
+        { id: grandchildId, status: 'canceled' },
+      ]),
+    );
+  } finally {
+    await f.close();
+  }
+});
+
+it('A5: recoverStaleRuns cancela uma cascata de duas filhas', async () => {
+  const f = await createEngineFixture();
+  try {
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish() {} },
+    });
+    const engine = createEngine({
+      db: f.db,
+      queue: f.queue,
+      gateway,
+      events: { publish() {} },
+      brainFor: () => ({
+        kind: 'claude_code',
+        async *run() {
+          yield { type: 'done', text: 'unused', sessionId: null };
+        },
+      }),
+    });
+    const parentId = await insertRun(f, 'Inicie a cadeia.', new Date());
+    const [parent] = await f.db
+      .select()
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.id, parentId));
+    if (!parent) throw new Error('Parent run missing');
+    const { childId, grandchildId } = await insertTwoLevelDelegation(
+      f,
+      parentId,
+      parent.triggerMessageId,
+      'running',
+      'waiting_input',
+    );
+    await f.db
+      .update(schema.agentRuns)
+      .set({ status: 'running', heartbeatAt: new Date(0) })
+      .where(eq(schema.agentRuns.id, parentId));
+
+    expect(await engine.recoverStaleRuns(1)).toBe(1);
+
+    const descendants = await f.db
+      .select({ id: schema.agentRuns.id, status: schema.agentRuns.status })
+      .from(schema.agentRuns)
+      .where(inArray(schema.agentRuns.id, [childId, grandchildId]));
+    expect(await engine.loadRun(parentId)).toMatchObject({
+      status: 'failed',
+      errorCode: 'stale',
+    });
+    expect(descendants).toEqual(
+      expect.arrayContaining([
+        { id: childId, status: 'canceled' },
+        { id: grandchildId, status: 'canceled' },
+      ]),
+    );
+  } finally {
+    await f.close();
+  }
+});
+
+it('A6: aprovar enquanto uma filha está ativa deixa a mãe esperando a filha', async () => {
+  const f = await createEngineFixture();
+  try {
+    const targetId = newId();
+    await f.db.insert(schema.agents).values({
+      id: targetId,
+      orgId: f.orgId,
+      name: 'Revisor',
+      handle: 'revisor',
+      instructions: '',
+      brain: 'claude_code',
+    });
+    await f.db.insert(schema.channelMembers).values({
+      id: newId(),
+      orgId: f.orgId,
+      channelId: f.channelId,
+      agentId: targetId,
+    });
+    const parentId = await insertRun(f, 'start', new Date());
+    await f.db
+      .update(schema.agentRuns)
+      .set({ status: 'running' })
+      .where(eq(schema.agentRuns.id, parentId));
+    const ctx: TurnCtx = {
+      orgId: f.orgId,
+      runId: parentId,
+      agentId: f.yardieId,
+      channelId: f.channelId,
+      triggerMemberId: f.memberId,
+      turnSeq: 1,
+    };
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish() {} },
+    });
+    await gateway.call(ctx, {
+      name: 'delegate',
+      input: { agent: 'revisor', task: 'Confira o diff.' },
+    });
+    await gateway.permission(ctx, {
+      tool: 'Read',
+      input: { file_path: '/etc/hosts' },
+      workdir: '/work/agent',
+      home: '/home/runner',
+    });
+    await f.db
+      .update(schema.agentRuns)
+      .set({ status: 'waiting_approval' })
+      .where(eq(schema.agentRuns.id, parentId));
+    const [approval] = await f.db.select().from(schema.approvals);
+    if (!approval) throw new Error('Approval missing');
+    await gateway.decideApproval({
+      orgId: f.orgId,
+      approvalId: approval.id,
+      memberId: f.memberId,
+      decision: 'approve',
+    });
+    expect(await f.engine.loadRun(parentId)).toMatchObject({
+      status: 'waiting_agents',
+    });
+
+    const engine = createEngine({
+      db: f.db,
+      queue: f.queue,
+      gateway,
+      events: { publish() {} },
+      brainFor: (agent) => ({
+        kind: 'claude_code',
+        async *run() {
+          yield {
+            type: 'done',
+            text: `Resultado ${agent.handle}`,
+            sessionId: null,
+          };
+        },
+      }),
+    });
+    const [child] = await f.db
+      .select()
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.parentRunId, parentId));
+    if (!child) throw new Error('Child run missing');
+    await engine.executeRun(child.id);
+    const [resumedParent] = await f.db
+      .select()
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.id, parentId));
+    expect(resumedParent).toMatchObject({
+      status: 'queued',
+      turnSeq: 2,
+    });
+    expect(
+      f.queue.jobs.filter((job) => job.payload.runId === parentId),
+    ).toMatchObject([{ jobKey: `run:${parentId}:2`, priority: 0 }]);
+  } finally {
+    await f.close();
+  }
+});
+
+it('A6: silêncio com filha ativa preserva a sessão da mãe em waiting_agents', async () => {
+  const f = await createEngineFixture();
+  try {
+    const targetId = newId();
+    await f.db.insert(schema.agents).values({
+      id: targetId,
+      orgId: f.orgId,
+      name: 'Revisor',
+      handle: 'revisor',
+      instructions: '',
+      brain: 'claude_code',
+    });
+    await f.db.insert(schema.channelMembers).values({
+      id: newId(),
+      orgId: f.orgId,
+      channelId: f.channelId,
+      agentId: targetId,
+    });
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish() {} },
+    });
+    const engine = createEngine({
+      db: f.db,
+      queue: f.queue,
+      gateway,
+      events: { publish() {} },
+      brainFor: () => ({
+        kind: 'claude_code',
+        async *run(turn) {
+          const turnCtx = requireTurnCtx(turn);
+          await gateway.call(turnCtx, {
+            name: 'delegate',
+            input: { agent: 'revisor', task: 'Revise o texto.' },
+          });
+          await gateway.call(turnCtx, { name: 'stay_silent', input: {} });
+          yield { type: 'done', text: '', sessionId: 'parent-session' };
+        },
+      }),
+    });
+    const runId = await insertRun(f, '@yardie', new Date());
+
+    await engine.executeRun(runId);
+
+    expect(await engine.loadRun(runId)).toMatchObject({
+      status: 'waiting_agents',
+    });
+    const [run] = await f.db
+      .select()
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.id, runId));
+    expect(run?.brainSessionId).toBe('parent-session');
+  } finally {
+    await f.close();
+  }
+});
+
+it('A6: waiting_input coexiste com filha ativa e vira waiting_agents ao responder', async () => {
+  const f = await createEngineFixture();
+  try {
+    const targetId = newId();
+    await f.db.insert(schema.agents).values({
+      id: targetId,
+      orgId: f.orgId,
+      name: 'Revisor',
+      handle: 'revisor',
+      instructions: '',
+      brain: 'claude_code',
+    });
+    await f.db.insert(schema.channelMembers).values({
+      id: newId(),
+      orgId: f.orgId,
+      channelId: f.channelId,
+      agentId: targetId,
+    });
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish() {} },
+    });
+    const engine = createEngine({
+      db: f.db,
+      queue: f.queue,
+      gateway,
+      events: { publish() {} },
+      brainFor: () => ({
+        kind: 'claude_code',
+        async *run(turn) {
+          const turnCtx = requireTurnCtx(turn);
+          await gateway.call(turnCtx, {
+            name: 'delegate',
+            input: { agent: 'revisor', task: 'Revise a proposta.' },
+          });
+          await gateway.call(turnCtx, {
+            name: 'ask_user',
+            input: { question: 'Qual formato devo usar?' },
+          });
+          yield { type: 'done', text: '', sessionId: 'parent-session' };
+        },
+      }),
+    });
+    const parentId = await insertRun(f, 'Prepare a resposta.', new Date());
+    await engine.executeRun(parentId);
+    expect(await engine.loadRun(parentId)).toMatchObject({
+      status: 'waiting_input',
+    });
+    const [question] = await f.db.select().from(schema.agentQuestions);
+    if (!question) throw new Error('Question missing');
+
+    await gateway.answerQuestion({
+      orgId: f.orgId,
+      questionId: question.id,
+      memberId: f.memberId,
+      answer: 'Markdown',
+    });
+
+    expect(await engine.loadRun(parentId)).toMatchObject({
+      status: 'waiting_agents',
+    });
+    expect(
+      f.queue.jobs.filter((job) => job.payload.runId === parentId),
+    ).toEqual([]);
+  } finally {
+    await f.close();
+  }
+});
+
+it('A6: filha concluída não retoma mãe enquanto aprovação está pendente', async () => {
+  const f = await createEngineFixture();
+  try {
+    const targetId = newId();
+    await f.db.insert(schema.agents).values({
+      id: targetId,
+      orgId: f.orgId,
+      name: 'Revisor',
+      handle: 'revisor',
+      instructions: '',
+      brain: 'claude_code',
+    });
+    await f.db.insert(schema.channelMembers).values({
+      id: newId(),
+      orgId: f.orgId,
+      channelId: f.channelId,
+      agentId: targetId,
+    });
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish() {} },
+    });
+    const parentEngine = createEngine({
+      db: f.db,
+      queue: f.queue,
+      gateway,
+      events: { publish() {} },
+      brainFor: () => ({
+        kind: 'claude_code',
+        async *run(turn) {
+          const turnCtx = requireTurnCtx(turn);
+          await gateway.call(turnCtx, {
+            name: 'delegate',
+            input: { agent: 'revisor', task: 'Revise a proposta.' },
+          });
+          await gateway.permission(turnCtx, {
+            tool: 'Read',
+            input: { file_path: '/etc/hosts' },
+            workdir: '/work/agent',
+            home: '/home/runner',
+          });
+          yield { type: 'done', text: '', sessionId: 'parent-session' };
+        },
+      }),
+    });
+    const parentId = await insertRun(f, 'Prepare a resposta.', new Date());
+    await parentEngine.executeRun(parentId);
+    expect(await parentEngine.loadRun(parentId)).toMatchObject({
+      status: 'waiting_approval',
+    });
+    const [child] = await f.db
+      .select()
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.parentRunId, parentId));
+    if (!child) throw new Error('Child run missing');
+    const childEngine = createEngine({
+      db: f.db,
+      queue: f.queue,
+      gateway,
+      events: { publish() {} },
+      brainFor: () => ({
+        kind: 'claude_code',
+        async *run() {
+          yield { type: 'done', text: 'Revisado.', sessionId: null };
+        },
+      }),
+    });
+
+    await childEngine.executeRun(child.id);
+
+    expect(await parentEngine.loadRun(parentId)).toMatchObject({
+      status: 'waiting_approval',
+    });
+    expect(
+      f.queue.jobs.filter((job) => job.payload.runId === parentId),
+    ).toEqual([]);
+  } finally {
+    await f.close();
   }
 });
 
@@ -469,6 +1659,164 @@ it('R3: mostra nomes de pessoas e handles de agentes no contexto', async () => {
   }
 });
 
+it('A6: prompt do turno inclui elenco e papel sem alterar o system prompt', async () => {
+  const turns: Array<{ prompt: string; systemPrompt: string }> = [];
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run(turn) {
+      turns.push({ prompt: turn.prompt, systemPrompt: turn.systemPrompt });
+      yield { type: 'done', text: 'ok', sessionId: null };
+    },
+  }));
+  try {
+    const reviewerId = newId();
+    await f.db.insert(schema.agents).values({
+      id: reviewerId,
+      orgId: f.orgId,
+      name: 'Revisor',
+      handle: 'revisor',
+      description: 'Revisões de código',
+      instructions: 'Revise.',
+      brain: 'claude_code',
+    });
+    await f.db.insert(schema.channelMembers).values({
+      id: newId(),
+      orgId: f.orgId,
+      channelId: f.channelId,
+      agentId: reviewerId,
+    });
+    const chiefRun = await insertRun(f, 'Pode ajudar?', new Date());
+    await f.db
+      .update(schema.agentRuns)
+      .set({ reason: 'chief' })
+      .where(eq(schema.agentRuns.id, chiefRun));
+    await f.engine.executeRun(chiefRun);
+    const mentionRun = await insertRun(f, '@yardie outra pergunta', new Date());
+    await f.engine.executeRun(mentionRun);
+
+    expect(turns).toHaveLength(2);
+    expect(turns[0]?.prompt).toContain(
+      'Agentes neste canal:\n@revisor — Revisor: Revisões de código',
+    );
+    expect(turns[0]?.prompt).not.toContain('@yardie —');
+    expect(turns[0]?.prompt).toContain(
+      'Se for conversa entre pessoas, chame `stay_silent` e não escreva nada.',
+    );
+    expect(turns[0]?.systemPrompt).not.toContain('Agentes neste canal:');
+    expect(turns[1]?.systemPrompt).toBe(turns[0]?.systemPrompt);
+  } finally {
+    await f.close();
+  }
+});
+
+it('A8: prompt de chefe respeita a ordem fixa de contexto, mensagem e regras', async () => {
+  let prompt = '';
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run(turn) {
+      prompt = turn.prompt;
+      yield { type: 'done', text: 'ok', sessionId: null };
+    },
+  }));
+  try {
+    const runId = await insertRun(f, 'mensagem atual', new Date());
+    await f.db
+      .update(schema.agentRuns)
+      .set({ reason: 'chief' })
+      .where(eq(schema.agentRuns.id, runId));
+
+    await f.engine.executeRun(runId);
+
+    expect(prompt).toBe(
+      [
+        'Contexto recente do canal (não responda a isto):',
+        '---',
+        'Responda agora a Member: mensagem atual',
+        'Responda só à mensagem atual; não comente suas respostas ou silêncios anteriores. Para pedir algo a outro agente use `delegate`; @menção no seu texto não chama ninguém. Se a pessoa pedir para você acionar outro agente ("pede pro X", "pergunta ao X"), use `delegate` em vez de responder você mesmo.',
+        'Se for conversa entre pessoas, chame `stay_silent` e não escreva nada. Se outro agente do elenco é mais adequado, use `delegate`. Senão, faça você mesmo.',
+      ].join('\n'),
+    );
+  } finally {
+    await f.close();
+  }
+});
+
+it('A8: prompt de filha usa task exata após contexto e elenco', async () => {
+  let prompt = '';
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run(turn) {
+      prompt = turn.prompt;
+      yield { type: 'done', text: 'feito', sessionId: null };
+    },
+  }));
+  try {
+    const base = Date.UTC(2026, 10, 17, 12);
+    const parentId = await insertRun(
+      f,
+      'Mensagem original.',
+      new Date(base + 1000),
+    );
+    const [parent] = await f.db
+      .select()
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.id, parentId));
+    if (!parent) throw new Error('Parent run missing');
+    await f.db
+      .update(schema.agentRuns)
+      .set({ status: 'waiting_agents' })
+      .where(eq(schema.agentRuns.id, parentId));
+    await insertChannelMessage(f, 'Contexto anterior.', new Date(base));
+    const reviewerId = newId();
+    await f.db.insert(schema.agents).values({
+      id: reviewerId,
+      orgId: f.orgId,
+      name: 'Revisor',
+      handle: 'revisor',
+      description: 'Analisa argumentos.',
+      instructions: 'Revise.',
+      brain: 'claude_code',
+    });
+    await f.db.insert(schema.channelMembers).values({
+      id: newId(),
+      orgId: f.orgId,
+      channelId: f.channelId,
+      agentId: reviewerId,
+    });
+    const childId = newId();
+    await f.db.insert(schema.agentRuns).values({
+      id: childId,
+      orgId: f.orgId,
+      agentId: reviewerId,
+      channelId: f.channelId,
+      triggerMessageId: parent.triggerMessageId,
+      status: 'queued',
+      turnSeq: 1,
+      hop: 1,
+      reason: 'handoff',
+      parentRunId: parentId,
+      task: 'Compare os argumentos sem resumir o contexto.',
+      createdAt: new Date(base + 2000),
+      transcript: { version: 1, turns: [] },
+    });
+    await f.engine.executeRun(childId);
+
+    expect(prompt).toBe(
+      [
+        'Contexto recente do canal (não responda a isto):',
+        '[Member] Contexto anterior.',
+        '[Member] Mensagem original.',
+        '---',
+        '@yardie pediu: Compare os argumentos sem resumir o contexto.',
+        'Agentes neste canal:\n@yardie — Yardie: ',
+        'Responda só à mensagem atual; não comente suas respostas ou silêncios anteriores. Para pedir algo a outro agente use `delegate`; @menção no seu texto não chama ninguém. Se a pessoa pedir para você acionar outro agente ("pede pro X", "pergunta ao X"), use `delegate` em vez de responder você mesmo.',
+      ].join('\n'),
+    );
+  } finally {
+    await f.close();
+  }
+});
+
 it('R3: trunca cada mensagem a 2000 caracteres e grava dados do passo context', async () => {
   const turns: Array<{ prompt: string; systemPromptLength: number }> = [];
   const f = await createEngineFixture(() => ({
@@ -648,6 +1996,175 @@ it('A11: done vazio falha como empty_reply sem inserir mensagem', async () => {
         (message) => message.authorKind === 'agent',
       ),
     ).toHaveLength(0);
+  } finally {
+    await f.close();
+  }
+});
+
+it('A5: stay_silent sem texto conclui sem mensagem nem empty_reply', async () => {
+  const f = await createEngineFixture();
+  try {
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish() {} },
+    });
+    const engine = createEngine({
+      db: f.db,
+      queue: f.queue,
+      brainFor: () => ({
+        kind: 'claude_code',
+        async *run(turn) {
+          await gateway.call(requireTurnCtx(turn), {
+            name: 'stay_silent',
+            input: {},
+          });
+          yield { type: 'done', text: '', sessionId: null };
+        },
+      }),
+      events: { publish() {} },
+      gateway: { closeRun: gateway.closeRun },
+    });
+    const runId = await insertRun(f, 'bom dia', new Date());
+
+    await engine.executeRun(runId);
+
+    expect(await engine.loadRun(runId)).toMatchObject({
+      status: 'done',
+      errorCode: null,
+    });
+    expect(
+      (await f.db.select().from(schema.messages)).filter(
+        (message) => message.authorKind === 'agent',
+      ),
+    ).toHaveLength(0);
+    expect(
+      (await f.db.select().from(schema.agentRunSteps)).map((step) => step.kind),
+    ).toContain('silent');
+  } finally {
+    await f.close();
+  }
+});
+
+it('A5: stay_silent prevalece sobre texto final e não cria mensagem', async () => {
+  const f = await createEngineFixture();
+  try {
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish() {} },
+    });
+    const engine = createEngine({
+      db: f.db,
+      queue: f.queue,
+      brainFor: () => ({
+        kind: 'claude_code',
+        async *run(turn) {
+          await gateway.call(requireTurnCtx(turn), {
+            name: 'stay_silent',
+            input: {},
+          });
+          yield { type: 'done', text: 'Olá!', sessionId: null };
+        },
+      }),
+      events: { publish() {} },
+      gateway: { closeRun: gateway.closeRun },
+    });
+    const runId = await insertRun(f, 'Oi', new Date());
+
+    await engine.executeRun(runId);
+
+    expect(await engine.loadRun(runId)).toMatchObject({
+      status: 'done',
+      errorCode: null,
+    });
+    expect(
+      (await f.db.select().from(schema.messages)).find(
+        (message) => message.authorKind === 'agent',
+      ),
+    ).toBeUndefined();
+    expect(
+      (await f.db.select().from(schema.agentRunSteps)).map((step) => step.kind),
+    ).not.toContain('error');
+  } finally {
+    await f.close();
+  }
+});
+
+it('A7: silêncio não publica deltas nem grava sessão e retoma a última sessão visível', async () => {
+  const f = await createEngineFixture();
+  try {
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish() {} },
+    });
+    const deltas: string[] = [];
+    let invocation = 0;
+    let nextResumeSession: string | null = null;
+    const engine = createEngine({
+      db: f.db,
+      queue: f.queue,
+      gateway,
+      events: {
+        publish(event) {
+          if (event.type === 'run.delta') deltas.push(event.text);
+        },
+      },
+      brainFor: () => ({
+        kind: 'claude_code',
+        async *run(turn) {
+          invocation++;
+          if (invocation === 1) {
+            yield {
+              type: 'done',
+              text: 'Resposta anterior',
+              sessionId: 'sessao-visivel',
+            };
+          } else if (invocation === 2) {
+            yield { type: 'session', sessionId: 'sessao-silenciosa' };
+            yield { type: 'text_delta', text: 'isso não deve aparecer' };
+            const ctx = requireTurnCtx(turn);
+            await gateway.call(ctx, { name: 'stay_silent', input: {} });
+            yield {
+              type: 'done',
+              text: 'texto descartado',
+              sessionId: 'sessao-silenciosa',
+            };
+          } else {
+            nextResumeSession = turn.resumeSessionId;
+            yield { type: 'done', text: 'Nova resposta', sessionId: null };
+          }
+        },
+      }),
+    });
+    const base = Date.UTC(2026, 1, 1);
+    const firstRun = await insertRun(f, 'primeiro pedido', new Date(base));
+    const silentRun = await insertRun(
+      f,
+      'conversa paralela',
+      new Date(base + 1000),
+    );
+    const nextRun = await insertRun(f, 'novo pedido', new Date(base + 2000));
+
+    await engine.executeRun(firstRun);
+    await engine.executeRun(silentRun);
+    await engine.executeRun(nextRun);
+
+    expect(await engine.loadRun(silentRun)).toMatchObject({ status: 'done' });
+    expect(
+      await f.db
+        .select()
+        .from(schema.messages)
+        .where(eq(schema.messages.runId, silentRun)),
+    ).toHaveLength(0);
+    const [silentRunRow] = await f.db
+      .select()
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.id, silentRun));
+    expect(silentRunRow?.brainSessionId).toBeNull();
+    expect(deltas).toEqual([]);
+    expect(nextResumeSession as string | null).toBe('sessao-visivel');
   } finally {
     await f.close();
   }
@@ -1153,7 +2670,7 @@ it('R5: uso faz rollback junto com CAS quando a mensagem final falha', async () 
   }
 });
 
-it('A15: resposta do agente que menciona outro não cria execução', async () => {
+it('A1: resposta do agente que menciona handle não cria handoff', async () => {
   const f = await createEngineFixture(() => ({
     kind: 'claude_code',
     async *run() {
@@ -1197,9 +2714,40 @@ it('A15: resposta do agente que menciona outro não cria execução', async () =
       .then((rows) => rows.find((row) => row.authorKind === 'agent'));
     if (!reply) throw new Error('Agent reply was not created');
     expect(reply.body).toContain('@agente_de_fora');
+    expect(reply.rootMessageId).toBe(trigger.id);
     expect(await f.engine.loadMessage(reply.id)).toMatchObject({
       author: { kind: 'agent', handle: 'yardie' },
     });
+    expect(reply.body).toBe('Oi @agente_de_fora');
+  } finally {
+    await f.close();
+  }
+});
+
+it('A4: resposta que menciona o próprio agente não cria handoff', async () => {
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run() {
+      yield {
+        type: 'done',
+        text: 'Vou continuar eu mesmo, @yardie.',
+        sessionId: null,
+      };
+    },
+  }));
+  try {
+    const runId = await insertRun(f, 'Ajude com esta tarefa', new Date());
+
+    await f.engine.executeRun(runId);
+
+    expect(await f.db.select().from(schema.agentRuns)).toMatchObject([
+      { id: runId, agentId: f.yardieId, status: 'done' },
+    ]);
+    expect(
+      (await f.db.select().from(schema.messages)).filter(
+        (message) => message.authorKind === 'agent',
+      ),
+    ).toHaveLength(1);
   } finally {
     await f.close();
   }
@@ -1250,6 +2798,7 @@ it('R11: loadMessage e loadRun montam DTOs do contrato', async () => {
       body: 'hello',
       hop: 0,
       clientId: 'client',
+      rootMessageId: null,
       author: { kind: 'member', id: f.memberId, name: 'Member' },
       runId: null,
     });
@@ -1268,6 +2817,9 @@ it('R11: loadMessage e loadRun montam DTOs do contrato', async () => {
       triggerMessageId: messageId,
       status: 'queued',
       errorCode: null,
+      reason: 'mention',
+      parentRunId: null,
+      task: null,
       updatedAt: '2026-01-01T00:00:03.000Z',
     });
   } finally {
@@ -1331,6 +2883,59 @@ it('A1: grava tool_call/tool_result na ordem e publica run.step', async () => {
       name: 'Bash',
       origin: 'cli',
     });
+  } finally {
+    await f.close();
+  }
+});
+
+it('A1: esconde chamadas MCP de delegate e stay_silent com resultado pareado', async () => {
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run() {
+      yield {
+        type: 'tool_call',
+        toolUseId: 'delegate-use',
+        name: 'mcp__yard__delegate',
+        input: { agent: 'revisor', task: 'Revise o diff.' },
+        origin: 'native',
+      };
+      yield {
+        type: 'tool_result',
+        toolUseId: 'delegate-use',
+        ok: true,
+        output: 'Delegado a @revisor.',
+      };
+      yield {
+        type: 'tool_call',
+        toolUseId: 'silent-use',
+        name: 'mcp__yard__stay_silent',
+        input: {},
+        origin: 'native',
+      };
+      yield {
+        type: 'tool_result',
+        toolUseId: 'silent-use',
+        ok: true,
+        output: 'Silêncio registrado.',
+      };
+      yield { type: 'done', text: '', sessionId: null };
+    },
+  }));
+  try {
+    const runId = await insertRun(f, '@yardie', new Date());
+    await f.engine.executeRun(runId);
+    const steps = await f.db
+      .select()
+      .from(schema.agentRunSteps)
+      .where(eq(schema.agentRunSteps.runId, runId));
+    expect(
+      steps.filter((step) => ['tool_call', 'tool_result'].includes(step.kind)),
+    ).toEqual([]);
+    expect(
+      (f.events as Array<{ type: string }>).filter(
+        (event) => event.type === 'run.step',
+      ),
+    ).toEqual([]);
   } finally {
     await f.close();
   }
@@ -1480,8 +3085,9 @@ it('A3: decisão retoma com resultado, sessão da execução e delivered_at', as
       );
     }
     expect(turns[1]).toMatchObject({
-      prompt:
+      prompt: expect.stringContaining(
         'Aprovado por Member: Acessar fora da pasta: /etc/hosts. Pode executar agora.',
+      ),
       resumeSessionId: 'run-session',
       turnCtx: { turnSeq: 2 },
     });
@@ -1804,7 +3410,7 @@ it('R4: session_lost reconstrói contexto e reapresenta resultados', async () =>
     ).toBeNull();
     await engine.executeRun(runId);
     expect(turns[2]?.resumeSessionId).toBeNull();
-    expect(turns[2]?.prompt).toContain('Mensagem para você: @yardie');
+    expect(turns[2]?.prompt).toContain('Responda agora a Member: @yardie');
     expect(turns[2]?.prompt).toContain('Aprovado por Member:');
   } finally {
     await f.close();
@@ -1877,7 +3483,7 @@ it('R1: retryable comum após turn_seq > 1 reconstrói contexto e retoma sessão
     await f.engine.executeRun(runId);
     await f.engine.executeRun(runId);
     expect(turns[1]).toMatchObject({
-      prompt: expect.stringContaining('Mensagem para você: gatilho'),
+      prompt: expect.stringContaining('Responda agora a Member: gatilho'),
       resumeSessionId: 'session-own',
     });
   } finally {

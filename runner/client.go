@@ -15,7 +15,7 @@ import (
 	"github.com/coder/websocket"
 )
 
-const protocolVersion = 3
+const protocolVersion = 4
 const runnerVersion = "dev"
 
 func mustJSON(value any) []byte {

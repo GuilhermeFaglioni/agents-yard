@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Link,
   Outlet,
@@ -11,6 +11,8 @@ import { useTranslation } from 'react-i18next';
 import { PersonAvatar } from '../components/PersonAvatar';
 import { drawerInert, MOBILE_QUERY } from '../lib/drawer';
 import { applyTheme, readTheme } from '../lib/theme';
+import { applyTeamEvent } from '../team/teamCache';
+import { useTeamRealtime } from '../team/useTeamRealtime';
 
 export function AppLayout() {
   const { t } = useTranslation();
@@ -35,6 +37,37 @@ export function AppLayout() {
     enabled: !!org,
   });
 
+  const qc = useQueryClient();
+  const [creating, setCreating] = useState(false);
+  const [newName, setNewName] = useState('');
+  const [createError, setCreateError] = useState(false);
+  useTeamRealtime(
+    router.options.context.realtime,
+    org?.id ?? '',
+    session.user.id,
+  );
+
+  const createChannel = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const name = newName.trim();
+    if (!name || !org) return;
+    try {
+      const channel = await router.options.context.api.createChannel(org.id, {
+        name,
+      });
+      applyTeamEvent(qc, org.id, { type: 'channel.created', channel });
+      setCreating(false);
+      setNewName('');
+      setCreateError(false);
+      await router.navigate({
+        to: '/channels/$channelId',
+        params: { channelId: channel.id },
+      });
+    } catch {
+      setCreateError(true);
+    }
+  };
+
   useEffect(() => applyTheme(theme), [theme]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: fecha a gaveta ao navegar
   useEffect(() => setOpen(false), [pathname]);
@@ -53,7 +86,40 @@ export function AppLayout() {
           </div>
           <b>{org?.name ?? t('title')}</b>
         </div>
-        <div className="ay-sec">{t('channels')}</div>
+        <div className="ay-sec ay-sec-row">
+          <span>{t('channels')}</span>
+          <button
+            type="button"
+            className="ay-btn ghost sm ay-plus"
+            aria-label={t('newChannel')}
+            aria-expanded={creating}
+            onClick={() => setCreating(!creating)}
+          >
+            +
+          </button>
+        </div>
+        {creating && (
+          <form className="ay-newchannel" onSubmit={createChannel}>
+            <input
+              className="ay-field"
+              aria-label={t('channelNameLabel')}
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+            />
+            <button
+              type="submit"
+              className="ay-btn primary sm"
+              disabled={!newName.trim()}
+            >
+              {t('channelCreate')}
+            </button>
+            {createError && (
+              <small className="ay-error" role="alert">
+                {t('channelCreateFailed')}
+              </small>
+            )}
+          </form>
+        )}
         <ul className="ay-nav">
           {channels.data?.map((c) => (
             <li key={c.id}>
@@ -65,6 +131,17 @@ export function AppLayout() {
               </Link>
             </li>
           ))}
+        </ul>
+        <div className="ay-sec">{t('agents')}</div>
+        <ul className="ay-nav">
+          <li>
+            <Link to="/agents">
+              <span className="ay-hash" aria-hidden="true">
+                @
+              </span>
+              {t('agentsTitle')}
+            </Link>
+          </li>
         </ul>
         <div className="ay-me">
           <PersonAvatar id={session.user.id} name={session.user.name} small />

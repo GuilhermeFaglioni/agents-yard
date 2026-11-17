@@ -7,6 +7,7 @@ import { groupRows } from '../chat/grouping';
 import type { ChannelState } from '../chat/reducer';
 import { buildRows, type ListRow } from '../chat/rows';
 import { ApprovalCard } from './ApprovalCard';
+import { Markdown, Mentions } from './Markdown';
 import { PersonAvatar } from './PersonAvatar';
 import { QuestionCard } from './QuestionCard';
 import { StepsList } from './StepsList';
@@ -15,24 +16,10 @@ const time = (iso: string) =>
   new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
 function Body({ text }: { text: string }) {
-  const parts = text.split(/(@[a-z0-9_]+)/i);
-  return (
-    <>
-      {parts.map((p, i) =>
-        /^@[a-z0-9_]+$/i.test(p) ? (
-          // biome-ignore lint/suspicious/noArrayIndexKey: partes estáticas do texto
-          <span key={i} className="ay-mention">
-            {p}
-          </span>
-        ) : (
-          p
-        ),
-      )}
-    </>
-  );
+  return <Mentions text={text} />;
 }
 
-function Avatar({ row }: { row: ListRow }) {
+function Avatar({ row, size = 48 }: { row: ListRow; size?: number }) {
   const { t } = useTranslation();
   const m = row.message;
   if (m.author.kind === 'agent')
@@ -41,7 +28,7 @@ function Avatar({ row }: { row: ListRow }) {
         config={avatarConfig(m.author.avatar)}
         seed={m.author.id}
         state={row.avatarState}
-        size={48}
+        size={size}
         label={
           row.statusKey
             ? `${m.author.name} (${t(row.statusKey)})`
@@ -80,6 +67,28 @@ function Row({
     <>
       {group.map((row, i) => {
         const m = row.message;
+        if (m.author.kind === 'system')
+          return (
+            <div key={row.key} className="ay-system" role="note">
+              <span className="sr-only">{t('system')}: </span>
+              {m.body}
+            </div>
+          );
+        if (row.activity)
+          return (
+            <div key={row.key} className="ay-activity" role="status">
+              <Avatar row={row} size={28} />
+              <span>
+                {t('agentWorking', { name: m.author.name })}
+                {row.badge?.kind === 'requested' && (
+                  <span className="ay-activity-by">
+                    {' · '}
+                    {t('badgeRequestedBy', { handle: row.badge.by })}
+                  </span>
+                )}
+              </span>
+            </div>
+          );
         return (
           <Fragment key={row.key}>
             <article className={i === 0 ? 'ay-msg first' : 'ay-msg'}>
@@ -92,6 +101,22 @@ function Row({
                       <time dateTime={m.createdAt}>{time(m.createdAt)}</time>
                     )}
                   </div>
+                )}
+                {row.badge && (
+                  <span className="ay-badge" data-badge={row.badge.kind}>
+                    {row.badge.kind === 'chief'
+                      ? t('badgeChief')
+                      : row.badge.kind === 'requested'
+                        ? t('badgeRequestedBy', { handle: row.badge.by })
+                        : t('badgeCalledBy', { handle: row.badge.by })}
+                  </span>
+                )}
+                {row.waitingFor && row.waitingFor.length > 0 && (
+                  <p className="ay-waiting-agents">
+                    {t('waitingAgents', {
+                      handles: row.waitingFor.map((h) => `@${h}`).join(', '),
+                    })}
+                  </p>
                 )}
                 {row.runId !== undefined ? (
                   row.parts.map((p, pi) =>
@@ -120,13 +145,13 @@ function Row({
                         onAnswer={actions.onAnswer}
                       />
                     ) : (
-                      <p
+                      <div
                         key={p.id}
-                        className="ay-text"
+                        className="ay-text ay-text-md"
                         aria-live={p.streaming ? 'off' : undefined}
                       >
-                        <Body text={p.body} />
-                      </p>
+                        <Markdown text={p.body} />
+                      </div>
                     ),
                   )
                 ) : isPlain ? (

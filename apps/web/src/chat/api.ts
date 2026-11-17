@@ -1,23 +1,49 @@
 import type {
+  AgentDTO,
   ApprovalDTO,
+  ChannelDTO,
+  Effort,
+  MemberRef,
   MessageDTO,
   QuestionDTO,
   RunDTO,
   StepDTO,
 } from './types';
 
-/** Erro HTTP com o status (a UI distingue 403 e 409 dos cartões). */
+/** Erro HTTP com o status e, quando o corpo traz `{error:{code}}`, o código (a UI distingue 403/409). */
 export class ApiError extends Error {
-  constructor(public readonly status: number) {
+  constructor(
+    public readonly status: number,
+    public readonly code?: string,
+  ) {
     super(`HTTP ${status}`);
   }
 }
 
 export type Me = {
   user: { id: string; name: string; email: string };
-  orgs: { id: string; name: string; slug: string }[];
+  orgs: {
+    id: string;
+    name: string;
+    slug: string;
+    role: 'owner' | 'member';
+  }[];
 };
-export type ChannelSummary = { id: string; name: string };
+export type ChannelSummary = ChannelDTO;
+export type AgentInput = {
+  handle: string;
+  name: string;
+  description: string;
+  instructions: string;
+  model: string | null;
+  effort: Effort | null;
+  channelIds?: string[];
+};
+export type ChannelPatch = {
+  topic?: string;
+  chiefAgentId?: string | null;
+  agentsAlwaysReply?: boolean;
+};
 export type ChannelAgent = {
   id: string;
   name: string;
@@ -42,6 +68,8 @@ export interface ChatApi {
   me(): Promise<Me>;
   channels(orgId: string): Promise<ChannelSummary[]>;
   members(orgId: string, channelId: string): Promise<ChannelMembers>;
+  /** §6: pessoas da org (para adicionar a um canal). */
+  orgMembers(orgId: string): Promise<{ id: string; name: string }[]>;
   messages(
     orgId: string,
     channelId: string,
@@ -52,6 +80,38 @@ export interface ChatApi {
     channelId: string,
     input: { body: string; clientId: string },
   ): Promise<PostResult>;
+  /** §6: lista de agentes da org (sem os removidos). */
+  agents(orgId: string): Promise<AgentDTO[]>;
+  /** §6: 409 = handle em uso. */
+  createAgent(orgId: string, input: AgentInput): Promise<AgentDTO>;
+  updateAgent(
+    orgId: string,
+    agentId: string,
+    input: Partial<AgentInput>,
+  ): Promise<AgentDTO>;
+  /** §6: 409 `workspace_bot` | `agent_busy`. */
+  deleteAgent(orgId: string, agentId: string): Promise<void>;
+  createChannel(
+    orgId: string,
+    input: { name: string; topic?: string },
+  ): Promise<ChannelDTO>;
+  /** §6: 400 `chief_not_member`. */
+  updateChannel(
+    orgId: string,
+    channelId: string,
+    patch: ChannelPatch,
+  ): Promise<ChannelDTO>;
+  addMember(
+    orgId: string,
+    channelId: string,
+    ref: { kind: 'agent' | 'member'; id: string },
+  ): Promise<void>;
+  removeMember(
+    orgId: string,
+    channelId: string,
+    kind: 'agent' | 'member',
+    id: string,
+  ): Promise<void>;
   /** §7: 403 not_allowed; 409 already_decided | expired. */
   decideApproval(
     orgId: string,
@@ -68,9 +128,33 @@ export interface ChatApi {
 
 async function getJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, { credentials: 'include', ...init });
-  if (!res.ok) throw new ApiError(res.status);
-  return (await res.json()) as T;
+  if (!res.ok) {
+    const body = (await res.json().catch(() => null)) as {
+      error?: { code?: string };
+    } | null;
+    throw new ApiError(res.status, body?.error?.code);
+  }
+  if (res.status === 204) return undefined as T;
+  const text = await res.text();
+  return (text ? JSON.parse(text) : undefined) as T;
 }
+
+/** O contrato não fixa o envelope das respostas: aceita o objeto puro ou `{ [key]: objeto }`. */
+export function unwrap<T>(json: unknown, key: string): T {
+  if (json && typeof json === 'object' && key in json)
+    return (json as Record<string, T>)[key] as T;
+  return json as T;
+}
+
+const send = (method: string, body?: unknown): RequestInit => ({
+  method,
+  ...(body === undefined
+    ? {}
+    : {
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      }),
+});
 
 const postJson = (body: unknown): RequestInit => ({
   method: 'POST',
@@ -86,8 +170,30 @@ export const fetchApi: ChatApi = {
         `/api/orgs/${orgId}/channels`,
       )
     ).channels,
-  members: (orgId, channelId) =>
-    getJson(`/api/orgs/${orgId}/channels/${channelId}/members`),
+  orgMembers: async (orgId) =>
+    (
+      await getJson<{ members: { id: string; name: string }[] }>(
+        `/api/orgs/${orgId}/members`,
+      )
+    ).members.map(({ id, name }) => ({ id, name })),
+  members: async (orgId, channelId) => {
+    const { members } = await getJson<{ members: MemberRef[] }>(
+      `/api/orgs/${orgId}/channels/${channelId}/members`,
+    );
+    return {
+      members: members
+        .filter((member) => member.kind === 'member')
+        .map(({ id, name }) => ({ id, name })),
+      agents: members
+        .filter((member) => member.kind === 'agent')
+        .map(({ id, name, handle }) => ({
+          id,
+          name,
+          handle,
+          avatar: null,
+        })),
+    };
+  },
   messages: (orgId, channelId, opts = {}) => {
     const q = new URLSearchParams();
     if (opts.before) q.set('before', opts.before);
@@ -101,6 +207,49 @@ export const fetchApi: ChatApi = {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(input),
     }),
+  agents: async (orgId) =>
+    unwrap<AgentDTO[]>(await getJson(`/api/orgs/${orgId}/agents`), 'agents'),
+  createAgent: async (orgId, input) =>
+    unwrap<AgentDTO>(
+      await getJson(`/api/orgs/${orgId}/agents`, send('POST', input)),
+      'agent',
+    ),
+  updateAgent: async (orgId, agentId, input) =>
+    unwrap<AgentDTO>(
+      await getJson(
+        `/api/orgs/${orgId}/agents/${agentId}`,
+        send('PATCH', input),
+      ),
+      'agent',
+    ),
+  deleteAgent: async (orgId, agentId) => {
+    await getJson(`/api/orgs/${orgId}/agents/${agentId}`, send('DELETE'));
+  },
+  createChannel: async (orgId, input) =>
+    unwrap<ChannelDTO>(
+      await getJson(`/api/orgs/${orgId}/channels`, send('POST', input)),
+      'channel',
+    ),
+  updateChannel: async (orgId, channelId, patch) =>
+    unwrap<ChannelDTO>(
+      await getJson(
+        `/api/orgs/${orgId}/channels/${channelId}`,
+        send('PATCH', patch),
+      ),
+      'channel',
+    ),
+  addMember: async (orgId, channelId, ref) => {
+    await getJson(
+      `/api/orgs/${orgId}/channels/${channelId}/members`,
+      send('POST', ref),
+    );
+  },
+  removeMember: async (orgId, channelId, kind, id) => {
+    await getJson(
+      `/api/orgs/${orgId}/channels/${channelId}/members/${kind}/${id}`,
+      send('DELETE'),
+    );
+  },
   decideApproval: async (orgId, approvalId, decision) =>
     (
       await getJson<{ approval: ApprovalDTO }>(

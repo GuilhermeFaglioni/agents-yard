@@ -48,6 +48,73 @@ it('A12: seeding twice creates one development user and workspace', async () => 
   }
 });
 
+it('R2: seed torna Yardie bot do workspace e aplica modelo e esforço configurados', async () => {
+  const db = await createTestDb();
+  const previousModel = process.env.SEED_AGENT_MODEL;
+  const previousEffort = process.env.SEED_AGENT_EFFORT;
+  process.env.SEED_AGENT_MODEL = 'claude-sonnet-5-5';
+  process.env.SEED_AGENT_EFFORT = 'high';
+  try {
+    const workspace = await seedDevWorkspace({
+      db,
+      secret: 'test-secret-that-is-at-least-32-characters-long',
+      baseURL: 'http://localhost:3000',
+      runnerToken: 'test-runner-token',
+      password: 'a-long-test-password',
+      log: () => {},
+    });
+    await seedDevWorkspace({
+      db,
+      secret: 'test-secret-that-is-at-least-32-characters-long',
+      baseURL: 'http://localhost:3000',
+      runnerToken: 'test-runner-token',
+      password: 'a-long-test-password',
+      log: () => {},
+    });
+    const [agent] = await db
+      .select()
+      .from(schema.agents)
+      .where(eq(schema.agents.id, workspace.agentId));
+    expect(agent?.role).toBe('workspace_bot');
+    expect(agent?.description).toBe(
+      'Bot do workspace: conhece o Agents Yard, responde quando ninguém foi chamado e repassa ao agente certo',
+    );
+    expect(agent?.model).toBe('claude-sonnet-5-5');
+    expect(agent?.effort).toBe('high');
+  } finally {
+    if (previousModel === undefined) delete process.env.SEED_AGENT_MODEL;
+    else process.env.SEED_AGENT_MODEL = previousModel;
+    if (previousEffort === undefined) delete process.env.SEED_AGENT_EFFORT;
+    else process.env.SEED_AGENT_EFFORT = previousEffort;
+    await db.$client.close();
+  }
+});
+
+it('R2: esforço do Yardie usa low por padrão', async () => {
+  const db = await createTestDb();
+  const previousEffort = process.env.SEED_AGENT_EFFORT;
+  delete process.env.SEED_AGENT_EFFORT;
+  try {
+    const workspace = await seedDevWorkspace({
+      db,
+      secret: 'test-secret-that-is-at-least-32-characters-long',
+      baseURL: 'http://localhost:3000',
+      runnerToken: 'test-runner-token',
+      password: 'a-long-test-password',
+      log: () => {},
+    });
+    const [agent] = await db
+      .select()
+      .from(schema.agents)
+      .where(eq(schema.agents.id, workspace.agentId));
+    expect(agent?.effort).toBe('low');
+  } finally {
+    if (previousEffort === undefined) delete process.env.SEED_AGENT_EFFORT;
+    else process.env.SEED_AGENT_EFFORT = previousEffort;
+    await db.$client.close();
+  }
+});
+
 it('R9: o usuário semeado entra pelo login real (cadastro fechado)', async () => {
   const db = await createTestDb();
   try {
