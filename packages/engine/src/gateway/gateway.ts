@@ -81,23 +81,22 @@ function asRecord(value: unknown): Record<string, unknown> {
 }
 
 function validPermissionInput(tool: string, value: unknown) {
+  const supported = [
+    'Bash',
+    'Read',
+    'Glob',
+    'Grep',
+    'Edit',
+    'Write',
+    'NotebookEdit',
+    'ask_user',
+  ];
+  if (!supported.includes(tool)) return true;
   const input = asRecord(value);
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   if (tool === 'Bash')
     return typeof input.command === 'string' && input.command.trim().length > 0;
   if (tool === 'ask_user') return true;
-  if (
-    ![
-      'Read',
-      'Glob',
-      'Grep',
-      'Edit',
-      'Write',
-      'NotebookEdit',
-      'ask_user',
-    ].includes(tool)
-  )
-    return false;
   const path =
     input.file_path ?? input.path ?? input.notebook_path ?? input.base_path;
   if (tool === 'Glob' || tool === 'Grep')
@@ -121,6 +120,12 @@ async function nextStepSeq(tx: Tx, runId: string) {
     .from(schema.agentRunSteps)
     .where(eq(schema.agentRunSteps.runId, runId));
   return Number(row?.n ?? 0) + 1;
+}
+
+async function lockRun(tx: Tx, runId: string) {
+  await tx.execute(
+    sql`select id from agent_runs where id = ${runId} for update`,
+  );
 }
 
 async function insertStep(
@@ -192,19 +197,6 @@ async function questionDTO(
     answeredBy,
     createdAt: row.createdAt.toISOString(),
   };
-}
-
-function eventLater(
-  events: GatewayEvents,
-  makeEvent: () => Promise<GatewayEvent | undefined>,
-) {
-  // closeRun receives a transaction but has no after-commit hook; defer the notification
-  // to the next macrotask and re-read state, which also suppresses notifications on rollback.
-  setTimeout(() => {
-    void makeEvent()
-      .then((event) => event && events.publish(event))
-      .catch(() => undefined);
-  }, 0);
 }
 
 export function createToolGateway(deps: {
@@ -301,7 +293,7 @@ export function createToolGateway(deps: {
     }
     const [updated] = await tx
       .update(schema.agentRuns)
-      .set({ status: 'queued', turnSeq: run.turnSeq + 1 })
+      .set({ status: 'queued', turnSeq: sql`${schema.agentRuns.turnSeq} + 1` })
       .where(
         and(
           eq(schema.agentRuns.id, runId),
@@ -334,6 +326,7 @@ export function createToolGateway(deps: {
     hash: string,
   ) {
     const result = await db.transaction(async (tx) => {
+      await lockRun(tx, ctx.runId);
       const [run] = await tx
         .select()
         .from(schema.agentRuns)
@@ -525,6 +518,7 @@ export function createToolGateway(deps: {
       };
     const askedMemberId = ctx.triggerMemberId;
     const result = await db.transaction(async (tx) => {
+      await lockRun(tx, ctx.runId);
       const [run] = await tx
         .select()
         .from(schema.agentRuns)
@@ -603,7 +597,7 @@ export function createToolGateway(deps: {
     if (!['approve', 'deny'].includes(input.decision))
       throw new GatewayError('ValidationError', 'Invalid decision');
     const result = await db.transaction(async (tx) => {
-      const [row] = await tx
+      const [candidate] = await tx
         .select()
         .from(schema.approvals)
         .where(
@@ -612,6 +606,12 @@ export function createToolGateway(deps: {
             eq(schema.approvals.orgId, input.orgId),
           ),
         );
+      if (!candidate) throw new GatewayError('NotFound', 'Approval not found');
+      await lockRun(tx, candidate.runId);
+      const [row] = await tx
+        .select()
+        .from(schema.approvals)
+        .where(eq(schema.approvals.id, candidate.id));
       if (!row) throw new GatewayError('NotFound', 'Approval not found');
       const [member] = await tx
         .select()
@@ -644,16 +644,6 @@ export function createToolGateway(deps: {
         row.status === 'expired' ||
         row.expiresAt.getTime() <= clock().getTime()
       ) {
-        if (row.status === 'pending')
-          await tx
-            .update(schema.approvals)
-            .set({ status: 'expired' })
-            .where(
-              and(
-                eq(schema.approvals.id, row.id),
-                eq(schema.approvals.status, 'pending'),
-              ),
-            );
         throw new GatewayError('Conflict', 'expired');
       }
       if (row.status !== 'pending')
@@ -713,7 +703,7 @@ export function createToolGateway(deps: {
     )
       throw new GatewayError('ValidationError', 'Invalid answer');
     const result = await db.transaction(async (tx) => {
-      const [row] = await tx
+      const [candidate] = await tx
         .select()
         .from(schema.agentQuestions)
         .where(
@@ -722,6 +712,12 @@ export function createToolGateway(deps: {
             eq(schema.agentQuestions.orgId, input.orgId),
           ),
         );
+      if (!candidate) throw new GatewayError('NotFound', 'Question not found');
+      await lockRun(tx, candidate.runId);
+      const [row] = await tx
+        .select()
+        .from(schema.agentQuestions)
+        .where(eq(schema.agentQuestions.id, candidate.id));
       if (!row) throw new GatewayError('NotFound', 'Question not found');
       const [membership] = await tx
         .select({ id: schema.channelMembers.id })
@@ -738,16 +734,6 @@ export function createToolGateway(deps: {
         row.status === 'expired' ||
         row.expiresAt.getTime() <= clock().getTime()
       ) {
-        if (row.status === 'pending')
-          await tx
-            .update(schema.agentQuestions)
-            .set({ status: 'expired' })
-            .where(
-              and(
-                eq(schema.agentQuestions.id, row.id),
-                eq(schema.agentQuestions.status, 'pending'),
-              ),
-            );
         throw new GatewayError('Conflict', 'expired');
       }
       if (row.status !== 'pending')
@@ -818,6 +804,7 @@ export function createToolGateway(deps: {
     let count = 0;
     for (const candidate of expiredApprovals) {
       const result = await db.transaction(async (tx) => {
+        await lockRun(tx, candidate.runId);
         const rows = await tx
           .update(schema.approvals)
           .set({ status: 'expired' })
@@ -854,6 +841,7 @@ export function createToolGateway(deps: {
     }
     for (const candidate of expiredQuestions) {
       const result = await db.transaction(async (tx) => {
+        await lockRun(tx, candidate.runId);
         const rows = await tx
           .update(schema.agentQuestions)
           .set({ status: 'expired' })
@@ -891,12 +879,18 @@ export function createToolGateway(deps: {
     return count;
   }
 
-  async function closeRun(tx: Tx, runId: string) {
+  /**
+   * Expire pending items inside the caller's transaction. The caller must invoke the returned
+   * publisher only after that transaction commits; this keeps notifications out of rollbacks.
+   */
+  async function closeRun(tx: Tx, runId: string): Promise<() => Promise<void>> {
+    await lockRun(tx, runId);
     const [run] = await tx
       .select()
       .from(schema.agentRuns)
       .where(eq(schema.agentRuns.id, runId));
-    if (!run || !['failed', 'canceled'].includes(run.status)) return;
+    if (!run || !['failed', 'canceled'].includes(run.status))
+      return async () => {};
     const approvals = await tx
       .update(schema.approvals)
       .set({ status: 'expired' })
@@ -917,36 +911,22 @@ export function createToolGateway(deps: {
         ),
       )
       .returning();
-    for (const row of approvals)
-      eventLater(events, async () => {
-        const [fresh] = await db
-          .select()
-          .from(schema.approvals)
-          .where(eq(schema.approvals.id, row.id));
-        return fresh?.status === 'expired'
-          ? {
-              type: 'approval.updated',
-              orgId: row.orgId,
-              channelId: row.channelId,
-              approval: await approvalDTO(db, fresh),
-            }
-          : undefined;
-      });
-    for (const row of questions)
-      eventLater(events, async () => {
-        const [fresh] = await db
-          .select()
-          .from(schema.agentQuestions)
-          .where(eq(schema.agentQuestions.id, row.id));
-        return fresh?.status === 'expired'
-          ? {
-              type: 'question.updated',
-              orgId: row.orgId,
-              channelId: row.channelId,
-              question: await questionDTO(db, fresh),
-            }
-          : undefined;
-      });
+    return async () => {
+      for (const row of approvals)
+        await events.publish({
+          type: 'approval.updated',
+          orgId: row.orgId,
+          channelId: row.channelId,
+          approval: await approvalDTO(db, row),
+        });
+      for (const row of questions)
+        await events.publish({
+          type: 'question.updated',
+          orgId: row.orgId,
+          channelId: row.channelId,
+          question: await questionDTO(db, row),
+        });
+    };
   }
 
   return {

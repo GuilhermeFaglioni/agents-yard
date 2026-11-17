@@ -262,16 +262,23 @@ it('A7: unknown tools and malformed permission inputs are denied without excepti
       expect(result.message?.length ?? 0).toBeGreaterThan(0);
     }
     const unavailable = await gateway.permission(ctx, {
-      tool: 'WebFetch', input: { url: 'https://example.com' },
-      workdir: '/work/agent', home: '/home/runner',
+      tool: 'WebFetch',
+      input: { url: 'https://example.com' },
+      workdir: '/work/agent',
+      home: '/home/runner',
     });
     expect(unavailable.behavior).toBe('deny');
     expect(unavailable.message).toContain('não está disponível nesta versão');
     const unavailableMalformed = await gateway.permission(ctx, {
-      tool: 'WebFetch', input: null, workdir: '/work/agent', home: '/home/runner',
+      tool: 'WebFetch',
+      input: null,
+      workdir: '/work/agent',
+      home: '/home/runner',
     });
     expect(unavailableMalformed.behavior).toBe('deny');
-    expect(unavailableMalformed.message).toContain('não está disponível nesta versão');
+    expect(unavailableMalformed.message).toContain(
+      'não está disponível nesta versão',
+    );
     expect(await f.db.select().from(schema.approvals)).toHaveLength(0);
   } finally {
     await f.close();
@@ -541,30 +548,77 @@ it('A10b: serializes the last approval and answer and concurrent turn requests',
   const f = await createEngineFixture();
   try {
     const ctx = await runningContext(f);
-    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish() {} } });
-    await gateway.permission(ctx, { tool: 'Read', input: { file_path: '/etc/hosts' }, workdir: '/work/agent', home: '/home/runner' });
-    await gateway.call(ctx, { name: 'ask_user', input: { question: 'Choose?' } });
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish() {} },
+    });
+    await gateway.permission(ctx, {
+      tool: 'Read',
+      input: { file_path: '/etc/hosts' },
+      workdir: '/work/agent',
+      home: '/home/runner',
+    });
+    await gateway.call(ctx, {
+      name: 'ask_user',
+      input: { question: 'Choose?' },
+    });
     const [approval] = await f.db.select().from(schema.approvals);
     const [question] = await f.db.select().from(schema.agentQuestions);
-    await f.db.update(schema.agentRuns).set({ status: 'waiting_approval' }).where(eq(schema.agentRuns.id, ctx.runId));
+    await f.db
+      .update(schema.agentRuns)
+      .set({ status: 'waiting_approval' })
+      .where(eq(schema.agentRuns.id, ctx.runId));
     const outcomes = await Promise.allSettled([
-      gateway.decideApproval({ orgId: f.orgId, approvalId: must(approval).id, memberId: f.memberId, decision: 'approve' }),
-      gateway.answerQuestion({ orgId: f.orgId, questionId: must(question).id, memberId: f.memberId, answer: 'A' }),
+      gateway.decideApproval({
+        orgId: f.orgId,
+        approvalId: must(approval).id,
+        memberId: f.memberId,
+        decision: 'approve',
+      }),
+      gateway.answerQuestion({
+        orgId: f.orgId,
+        questionId: must(question).id,
+        memberId: f.memberId,
+        answer: 'A',
+      }),
     ]);
-    expect(outcomes.filter(x => x.status === 'fulfilled')).toHaveLength(2);
+    expect(outcomes.filter((x) => x.status === 'fulfilled')).toHaveLength(2);
     expect(f.queue.jobs).toHaveLength(1);
-    const [run] = await f.db.select().from(schema.agentRuns).where(eq(schema.agentRuns.id, ctx.runId));
+    const [run] = await f.db
+      .select()
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.id, ctx.runId));
     expect(run?.status).toBe('queued');
     expect(run?.turnSeq).toBe(2);
 
     const another = await runningContext(f);
-    const requests = await Promise.all(['/etc/hosts','/etc/passwd','/tmp/outside','/var/log/x'].map(file_path =>
-      gateway.permission(another, { tool: 'Read', input: { file_path }, workdir: '/work/agent', home: '/home/runner' }),
-    ));
-    expect(requests.filter(x => x.message?.includes('Você já pediu 3 coisas')).length).toBe(1);
-    expect(await f.db.select().from(schema.approvals).where(eq(schema.approvals.runId, another.runId))).toHaveLength(3);
-    const steps = await f.db.select().from(schema.agentRunSteps).where(eq(schema.agentRunSteps.runId, another.runId));
-    expect(steps.map(x => x.seq).sort()).toEqual([1, 2, 3]);
+    const requests = await Promise.all(
+      ['/etc/hosts', '/etc/passwd', '/tmp/outside', '/var/log/x'].map(
+        (file_path) =>
+          gateway.permission(another, {
+            tool: 'Read',
+            input: { file_path },
+            workdir: '/work/agent',
+            home: '/home/runner',
+          }),
+      ),
+    );
+    expect(
+      requests.filter((x) => x.message?.includes('Você já pediu 3 coisas'))
+        .length,
+    ).toBe(1);
+    expect(
+      await f.db
+        .select()
+        .from(schema.approvals)
+        .where(eq(schema.approvals.runId, another.runId)),
+    ).toHaveLength(3);
+    const steps = await f.db
+      .select()
+      .from(schema.agentRunSteps)
+      .where(eq(schema.agentRunSteps.runId, another.runId));
+    expect(steps.map((x) => x.seq).sort()).toEqual([1, 2, 3]);
   } finally {
     await f.close();
   }
