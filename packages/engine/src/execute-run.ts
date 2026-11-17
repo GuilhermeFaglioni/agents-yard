@@ -3,6 +3,7 @@ import type { Db } from '@agents-yard/db';
 import { newId, schema } from '@agents-yard/db';
 import type { BrainErrorCode } from '@agents-yard/protocol';
 import { and, desc, eq, gt, inArray, isNull, lt, or, sql } from 'drizzle-orm';
+import { nextRunHeartbeat } from './run-transition';
 import type {
   BrainEvent,
   BrainTurn,
@@ -44,7 +45,9 @@ export function formatStepSummary(step: {
 }): string {
   if (step.kind === 'tool_result')
     return truncate(
-      String(step.output ?? '').split(/\r?\n/, 1)[0] ?? '',
+      sanitizeSummaryPaths(
+        String(step.output ?? '').split(/\r?\n/, 1)[0] ?? '',
+      ),
       200,
     ).trimEnd();
   let input: Record<string, unknown> = {};
@@ -65,10 +68,27 @@ export function formatStepSummary(step: {
     input.pattern ??
     input.question ??
     '';
+  const safeDetail = sanitizeSummaryPaths(String(detail));
   return truncate(
-    `${name === 'Bash' ? 'Bash: ' : name ? `${name} ` : ''}${String(detail)}`,
+    `${name === 'Bash' ? 'Bash: ' : name ? `${name} ` : ''}${safeDetail}`,
     200,
   ).trimEnd();
+}
+
+function sanitizeSummaryPaths(value: string): string {
+  return value.replace(
+    /(^|[\s=:"'`])((?:\/[A-Za-z0-9._~-]+)+\/?)(?=$|[\s"'`])/g,
+    (_match, lead: string, path: string) => {
+      const normalizedPath = path.replace(/\/$/, '');
+      const agent = normalizedPath.match(
+        /\/agents\/[^/]+-[0-9a-fA-F]{8}\/(.*)$/,
+      );
+      const safePath = agent
+        ? agent[1] || '.'
+        : (normalizedPath.split('/').filter(Boolean).at(-1) ?? '');
+      return `${lead}${safePath}`;
+    },
+  );
 }
 
 function toolSummary(
@@ -463,6 +483,7 @@ async function commitFailure({
       .update(schema.agentRuns)
       .set({
         status: retry ? 'queued' : 'failed',
+        heartbeatAt: nextRunHeartbeat(clock),
         attempts: attempt,
         ...(retry ? { turnSeq: sql`${schema.agentRuns.turnSeq} + 1` } : {}),
         errorCode: failure.code,
@@ -592,6 +613,7 @@ async function commitTurn({
       .update(schema.agentRuns)
       .set({
         status,
+        heartbeatAt: nextRunHeartbeat(clock),
         finishedAt: status === 'done' || status === 'failed' ? clock() : null,
         errorCode: null,
         errorMessage: null,
@@ -754,7 +776,7 @@ export function createRunHandlers({
           status: 'running',
           turnSeq: run.turnSeq,
           startedAt: run.startedAt ?? now,
-          heartbeatAt: now,
+          heartbeatAt: nextRunHeartbeat(() => now),
         })
         .where(
           and(
@@ -999,6 +1021,7 @@ export function createRunHandlers({
           .update(schema.agentRuns)
           .set({
             status: 'failed',
+            heartbeatAt: nextRunHeartbeat(clock),
             attempts: sql`${schema.agentRuns.attempts} + 1`,
             errorCode: 'stale',
             errorMessage: 'Stale run',
@@ -1044,6 +1067,7 @@ export function createRunHandlers({
         .update(schema.agentRuns)
         .set({
           status: 'canceled',
+          heartbeatAt: nextRunHeartbeat(clock),
           errorCode: 'canceled',
           errorMessage: 'Run canceled',
           finishedAt: clock(),

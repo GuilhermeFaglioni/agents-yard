@@ -403,11 +403,20 @@ export function evaluate(
     tool === 'Bash'
       ? str(rec(target).command).replace(/\s+/g, ' ').trim()
       : str(rec(target).path ?? rec(target).url);
-  const title = `${tool}: ${(targetText || 'ação').slice(0, 120)}`;
+  const action = targetText || JSON.stringify(target) || tool;
+  const detail =
+    tool === 'Bash'
+      ? str(rec(target).command)
+      : str(rec(target).path ?? rec(target).url) || action;
+  const title =
+    `${tool === 'Bash' ? 'Rodar fora do sandbox' : 'Acessar fora da pasta'}: ${action}`.slice(
+      0,
+      120,
+    );
   return {
     decision,
     title,
-    detail: `Decisão ${decision} para ${tool}. ${reason}`,
+    detail,
     message: reason,
     target,
   };

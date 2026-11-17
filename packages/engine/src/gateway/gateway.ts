@@ -1,6 +1,7 @@
 import { type Db, newId, schema } from '@agents-yard/db';
 import { and, eq, gt, inArray, isNull, lte, sql } from 'drizzle-orm';
 import type { JobQueue, Tx } from '../queue';
+import { nextRunHeartbeat } from '../run-transition';
 import { actionHash } from './hash';
 import { evaluate } from './policy';
 
@@ -275,7 +276,10 @@ export function createToolGateway(deps: {
       ) {
         const [updated] = await tx
           .update(schema.agentRuns)
-          .set({ status: 'waiting_input' })
+          .set({
+            status: 'waiting_input',
+            heartbeatAt: nextRunHeartbeat(clock),
+          })
           .where(
             and(
               eq(schema.agentRuns.id, runId),
@@ -293,7 +297,11 @@ export function createToolGateway(deps: {
     }
     const [updated] = await tx
       .update(schema.agentRuns)
-      .set({ status: 'queued', turnSeq: sql`${schema.agentRuns.turnSeq} + 1` })
+      .set({
+        status: 'queued',
+        heartbeatAt: nextRunHeartbeat(clock),
+        turnSeq: sql`${schema.agentRuns.turnSeq} + 1`,
+      })
       .where(
         and(
           eq(schema.agentRuns.id, runId),
