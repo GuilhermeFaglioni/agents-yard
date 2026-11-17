@@ -73,6 +73,19 @@ describe('MachineHub', () => {
     expect(second.socket.closed.some((entry) => entry.reason === 'Heartbeat timeout')).toBe(true);
     expect(await result).toEqual({ value: { type: 'error', code: 'crashed', message: 'Runner disconnected', retryable: true }, done: false });
   });
+
+  it('A9: abortar envia cancel com o mesmo id e termina com canceled', async () => {
+    const { db, hub, socket } = await connectedHub(); cleanup.push(() => db.$client.close());
+    const controller = new AbortController();
+    const iter = hub.request('machine', brainTurn(), controller.signal)[Symbol.asyncIterator]();
+    const next = iter.next();
+    await waitFor(() => socket.sent.some((value) => JSON.parse(value).type === 'request'));
+    const request = JSON.parse(socket.sent.find((value) => JSON.parse(value).type === 'request')!);
+    controller.abort();
+    expect(await next).toEqual({ value: { type: 'error', code: 'canceled', message: 'Turn canceled', retryable: false }, done: false });
+    expect(socket.sent.map((value) => JSON.parse(value)).find((frame) => frame.type === 'cancel')).toEqual({ type: 'cancel', id: request.id });
+    expect(await iter.next()).toEqual({ value: undefined, done: true });
+  });
 });
 
 function hello(token: string, protocolVersion: number = 2) {
