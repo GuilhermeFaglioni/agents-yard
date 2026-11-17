@@ -2,6 +2,7 @@ import { expect, it } from 'bun:test';
 import { newId, schema } from '@agents-yard/db';
 import { createTestDb } from '@agents-yard/db/testing';
 import { createEngine, MemoryJobQueue } from './index';
+import { createEngineFixture } from './test-utils';
 
 it('A6: execução bem-sucedida grava resposta, passos e atualizações', async () => {
   const db = await createTestDb();
@@ -105,5 +106,121 @@ it('A6: execução bem-sucedida grava resposta, passos e atualizações', async 
     ]);
   } finally {
     await db.$client.close();
+  }
+});
+
+it('A15: resposta do agente que menciona outro não cria execução', async () => {
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run() {
+      yield { type: 'done', text: 'Oi @agente_de_fora', sessionId: null };
+    },
+  }));
+  try {
+    await f.db
+      .insert(schema.messages)
+      .values({
+        id: newId(),
+        orgId: f.orgId,
+        channelId: f.channelId,
+        authorKind: 'member',
+        authorMemberId: f.memberId,
+        body: '@yardie',
+        hop: 0,
+      });
+    const trigger = (await f.db.select().from(schema.messages))[0]!;
+    const runId = newId();
+    await f.db
+      .insert(schema.agentRuns)
+      .values({
+        id: runId,
+        orgId: f.orgId,
+        agentId: f.yardieId,
+        channelId: f.channelId,
+        triggerMessageId: trigger.id,
+        status: 'queued',
+        hop: 0,
+        transcript: { version: 1, turns: [] },
+      });
+    await f.engine.executeRun(runId);
+    expect(await f.db.select().from(schema.agentRuns)).toHaveLength(1);
+    expect(
+      await f.engine.loadMessage(
+        (
+          await f.db
+            .select()
+            .from(schema.messages)
+            .then((rows) => rows.find((row) => row.authorKind === 'agent')!)
+        ).id,
+      ),
+    ).toMatchObject({ author: { kind: 'agent', handle: 'yardie' } });
+  } finally {
+    await f.close();
+  }
+});
+
+it('R11: loadMessage e loadRun montam DTOs do contrato', async () => {
+  const f = await createEngineFixture();
+  try {
+    const messageId = newId();
+    const runId = newId();
+    await f.db.insert(schema.messages).values([
+      {
+        id: messageId,
+        orgId: f.orgId,
+        channelId: f.channelId,
+        authorKind: 'member',
+        authorMemberId: f.memberId,
+        body: 'hello',
+        hop: 0,
+        clientId: 'client',
+      },
+      {
+        id: newId(),
+        orgId: f.orgId,
+        channelId: f.channelId,
+        authorKind: 'system',
+        body: 'system notice',
+        hop: 0,
+      },
+    ]);
+    await f.db
+      .insert(schema.agentRuns)
+      .values({
+        id: runId,
+        orgId: f.orgId,
+        agentId: f.yardieId,
+        channelId: f.channelId,
+        triggerMessageId: messageId,
+        status: 'queued',
+        hop: 0,
+        transcript: { version: 1, turns: [] },
+      });
+    expect(await f.engine.loadMessage(messageId)).toMatchObject({
+      id: messageId,
+      channelId: f.channelId,
+      body: 'hello',
+      hop: 0,
+      clientId: 'client',
+      author: { kind: 'member', id: f.memberId, name: 'Member' },
+      runId: null,
+    });
+    const system = (await f.db.select().from(schema.messages)).find(
+      (row) => row.authorKind === 'system',
+    )!;
+    expect(await f.engine.loadMessage(system.id)).toMatchObject({
+      author: { kind: 'system' },
+      body: 'system notice',
+    });
+    expect(await f.engine.loadRun(runId)).toEqual({
+      id: runId,
+      agentId: f.yardieId,
+      channelId: f.channelId,
+      triggerMessageId: messageId,
+      status: 'queued',
+      errorCode: null,
+    });
+  } finally {
+    await f.close();
   }
 });

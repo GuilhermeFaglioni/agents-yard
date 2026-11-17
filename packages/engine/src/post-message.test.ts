@@ -2,6 +2,7 @@ import { expect, it } from 'bun:test';
 import { newId, schema } from '@agents-yard/db';
 import { createTestDb } from '@agents-yard/db/testing';
 import { createEngine, MemoryJobQueue } from './index';
+import { createEngineFixture } from './test-utils';
 
 it('A1: postMessage cria mensagem, execução e job com chave por tentativa', async () => {
   const db = await createTestDb();
@@ -67,6 +68,154 @@ it('A1: postMessage cria mensagem, execução e job com chave por tentativa', as
   }
 });
 
+it('A3: só reconhece menções válidas a agentes membros do canal', async () => {
+  const f = await createEngineFixture();
+  try {
+    for (const body of ['@fantasma', '@agente_de_fora', 'a@yardie.com']) {
+      const result = await f.engine.postMessage({
+        orgId: f.orgId,
+        channelId: f.channelId,
+        author: { kind: 'member', memberId: f.memberId },
+        body,
+      });
+      expect(result.runs).toHaveLength(0);
+    }
+    const result = await f.engine.postMessage({
+      orgId: f.orgId,
+      channelId: f.channelId,
+      author: { kind: 'member', memberId: f.memberId },
+      body: '@yardie,',
+    });
+    expect(result.runs).toHaveLength(1);
+  } finally {
+    await f.close();
+  }
+});
+
+it('A4: duas menções ao mesmo agente criam uma execução', async () => {
+  const f = await createEngineFixture();
+  try {
+    const result = await f.engine.postMessage({
+      orgId: f.orgId,
+      channelId: f.channelId,
+      author: { kind: 'member', memberId: f.memberId },
+      body: '@yardie @yardie',
+    });
+    expect(result.runs).toHaveLength(1);
+    expect(f.queue.jobs).toHaveLength(1);
+  } finally {
+    await f.close();
+  }
+});
+
+it('A5: só publica eventos depois do commit e não publica se a transação falha', async () => {
+  const f = await createEngineFixture();
+  try {
+    const seen: boolean[] = [];
+    const eventsEngine = createEngine({
+      db: f.db,
+      queue: f.queue,
+      brainFor: () => {
+        throw new Error('unused');
+      },
+      events: {
+        async publish() {
+          seen.push((await f.db.select().from(schema.messages)).length > 0);
+        },
+      },
+    });
+    await eventsEngine.postMessage({
+      orgId: f.orgId,
+      channelId: f.channelId,
+      author: { kind: 'member', memberId: f.memberId },
+      body: 'hello',
+    });
+    expect(seen).toEqual([true]);
+    const emitted: unknown[] = [];
+    const failing = createEngine({
+      db: f.db,
+      queue: {
+        async enqueue() {
+          throw new Error('queue down');
+        },
+      },
+      brainFor: () => {
+        throw new Error('unused');
+      },
+      events: {
+        publish(event) {
+          emitted.push(event);
+        },
+      },
+    });
+    await expect(
+      failing.postMessage({
+        orgId: f.orgId,
+        channelId: f.channelId,
+        author: { kind: 'member', memberId: f.memberId },
+        body: '@yardie',
+      }),
+    ).rejects.toThrow('queue down');
+    expect(emitted).toEqual([]);
+  } finally {
+    await f.close();
+  }
+});
+
+it('A17: clientId repetido devolve a mesma mensagem sem criar itens novos', async () => {
+  const f = await createEngineFixture();
+  try {
+    const input = {
+      orgId: f.orgId,
+      channelId: f.channelId,
+      author: { kind: 'member' as const, memberId: f.memberId },
+      body: '@yardie',
+      clientId: 'client-1',
+    };
+    const first = await f.engine.postMessage(input);
+    const again = await f.engine.postMessage({
+      ...input,
+      body: 'texto alterado @yardie',
+    });
+    expect(again.created).toBe(false);
+    expect(again.message.id).toBe(first.message.id);
+    expect(await f.db.select().from(schema.messages)).toHaveLength(1);
+    expect(await f.db.select().from(schema.agentRuns)).toHaveLength(1);
+    expect(f.queue.jobs).toHaveLength(1);
+  } finally {
+    await f.close();
+  }
+});
+
+it('A18: valida corpo, organização do canal e vínculo do autor', async () => {
+  const f = await createEngineFixture();
+  try {
+    const post = (
+      body: string,
+      channelId = f.channelId,
+      orgId = f.orgId,
+      memberId = f.memberId,
+    ) =>
+      f.engine.postMessage({
+        orgId,
+        channelId,
+        author: { kind: 'member', memberId },
+        body,
+      });
+    await expect(post('   ')).rejects.toMatchObject({
+      code: 'ValidationError',
+    });
+    await expect(post('hello', f.otherChannelId)).rejects.toMatchObject({
+      code: 'NotFound',
+    });
+    await expect(
+      post('hello', f.channelId, f.orgId, f.outsiderMemberId),
+    ).rejects.toMatchObject({ code: 'Forbidden' });
+  } finally {
+    await f.close();
+  }
+});
+
 it('A2: falha no enfileiramento desfaz mensagem e execução', async () => {
   const db = await createTestDb();
   try {
@@ -125,4 +274,3 @@ it('A2: falha no enfileiramento desfaz mensagem e execução', async () => {
     await db.$client.close();
   }
 });
-
