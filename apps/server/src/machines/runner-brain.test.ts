@@ -11,37 +11,28 @@ describe('RunnerBrain', () => {
         yield { type: 'done', text: 'ok', sessionId: null };
       },
     };
-    const brain = createRunnerBrain(hub);
+    const brain = createRunnerBrain(hub, 'machine');
     const events = async (turn: Parameters<typeof brain.run>[0]) => {
       const result: BrainEvent[] = [];
       for await (const event of brain.run(turn, new AbortController().signal))
         result.push(event);
       return result;
     };
-    const turn = {
+    const turn: Parameters<typeof brain.run>[0] = {
       orgId: 'org',
       runId: 'run',
-      agent: {
-        id: 'agent',
-        handle: 'yardie',
-        name: 'Yardie',
-        model: null,
-        machine_id: 'machine',
-      },
-      sessionKey: 's',
+      agent: { id: 'agent', handle: 'yardie', name: 'Yardie', model: null },
+      sessionKey: 'agent:channel',
       resumeSessionId: null,
       systemPrompt: 'system',
       prompt: 'hello',
-    } as Parameters<typeof brain.run>[0];
+    };
     expect(await events(turn)).toEqual([
       { type: 'done', text: 'ok', sessionId: null },
     ]);
     expect(requests).toEqual(['machine']);
-    const withoutMachine = {
-      ...turn,
-      agent: { ...turn.agent, machine_id: undefined },
-    };
-    expect(await events(withoutMachine)).toEqual([
+    const noMachine = createRunnerBrain(hub, null);
+    expect(await (async () => { const out: BrainEvent[] = []; for await (const e of noMachine.run(turn, new AbortController().signal)) out.push(e); return out; })()).toEqual([
       {
         type: 'error',
         code: 'machine_offline',
