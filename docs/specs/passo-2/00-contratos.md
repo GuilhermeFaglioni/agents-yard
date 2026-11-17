@@ -82,8 +82,11 @@ com uma **mensagem que diz o que fazer em vez**. Regra de combinação: o pior v
 
 **Caminhos**: resolvidos como texto a partir do `workdir` (`~` = home do runner, `..` normalizado);
 "dentro" = prefixo do `workdir` após normalizar. **Credenciais** (sempre `deny`): `~/.ssh`, `~/.aws`,
-`~/.config/gcloud`, `~/.claude`, `~/.agents-yard-runner` (inclui o próprio `RUNNER_HOME`), `/etc/shadow`,
-`/etc/sudoers`, arquivos `.env` fora do `workdir`.
+`~/.config/gcloud`, `~/.claude`, arquivos de configuração diretamente na raiz de
+`~/.agents-yard-runner` (inclui o próprio `RUNNER_HOME`), `/etc/shadow`, `/etc/sudoers` e arquivos `.env`
+fora do `workdir`. A subárvore `~/.agents-yard-runner/agents/` contém workdirs dos agentes; nela, cada
+workdir segue as regras normais de dentro/fora abaixo, para que o próprio agente possa ler e editar seus
+arquivos e pedir aprovação ao acessar um workdir vizinho.
 
 | Ferramenta | Regra |
 |---|---|
