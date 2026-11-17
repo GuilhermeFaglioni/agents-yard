@@ -35,7 +35,12 @@ async function fixture() {
     brainFor: () => ({ kind: 'claude_code' as const, async *run() {} }),
     events: createEngineEvents(eventBus, (event) => deltaHandler(event)),
   });
-  const app = createApp({ db, auth, engine });
+  const app = createApp({
+    db,
+    auth,
+    engine,
+    trustedOrigins: ['http://localhost:3000'],
+  });
   return {
     db,
     auth,
@@ -106,7 +111,7 @@ describe('server API', () => {
         password: 'a-long-enough-password',
       }),
     });
-    expect(signup.status).toBeGreaterThanOrEqual(400);
+    expect(signup.status).toBe(400);
   });
 
   it('A2: organization and channel membership have distinct authorization results', async () => {
@@ -190,6 +195,7 @@ describe('server API', () => {
     const headers = {
       cookie: session.cookie,
       'content-type': 'application/json',
+      origin: 'http://localhost:3000',
     };
     const first = await app.request(path, {
       method: 'POST',
@@ -223,6 +229,7 @@ describe('server API', () => {
     const headers = {
       cookie: session.cookie,
       'content-type': 'application/json',
+      origin: 'http://localhost:3000',
     };
     const empty = await app.request(path, {
       method: 'POST',
@@ -238,6 +245,11 @@ describe('server API', () => {
     expect(await overLimit.json()).toMatchObject({
       error: { code: 'invalid_query' },
     });
+    const emptyBefore = await app.request(`${path}?before=`, { headers });
+    expect(emptyBefore.status).toBe(400);
+    expect(await emptyBefore.json()).toMatchObject({
+      error: { code: 'invalid_query' },
+    });
   });
 
   it('A5: message pages are chronological and include active runs from that page', async () => {
@@ -250,6 +262,7 @@ describe('server API', () => {
     const headers = {
       cookie: session.cookie,
       'content-type': 'application/json',
+      origin: 'http://localhost:3000',
     };
     const firstResponse = await app.request(path, {
       method: 'POST',
@@ -283,14 +296,13 @@ describe('server API', () => {
       .set({
         status: 'failed',
         createdAt: new Date(Date.now() - 2 * 86_400_000),
-        finishedAt: new Date(),
+        finishedAt: new Date(Date.now() - 2 * 86_400_000),
       })
       .where(eq(schema.agentRuns.id, runId));
     const failedPage = (await (
       await app.request(`${path}?limit=2`, { headers })
     ).json()) as typeof page;
-    expect(failedPage.runs).toHaveLength(1);
-    expect(failedPage.runs[0]?.status).toBe('failed');
+    expect(failedPage.runs).toHaveLength(0);
     const beforeResponse = await app.request(
       `${path}?before=${second.message.id}&limit=1`,
       { headers },
@@ -303,6 +315,58 @@ describe('server API', () => {
     expect(
       (await app.request(`${path}?before=missing`, { headers })).status,
     ).toBe(400);
+  });
+
+  it('serves the authenticated profile and only channel members', async () => {
+    const { db, app } = await fixture();
+    const session = await createTestSession(db);
+    const { orgId, channelId, memberId } = await addMemberChannel(
+      db,
+      session.user.id,
+      { agent: true },
+    );
+    const hiddenChannel = newId();
+    await db.insert(schema.channels).values({ id: hiddenChannel, orgId, name: 'hidden' });
+    const headers = { cookie: session.cookie };
+    const me = await app.request('/api/me', { headers });
+    expect(me.status).toBe(200);
+    expect(await me.json()).toMatchObject({
+      user: { id: session.user.id },
+      orgs: [{ id: orgId }],
+    });
+    const channels = await app.request(`/api/orgs/${orgId}/channels`, { headers });
+    expect(await channels.json()).toEqual({ channels: [{ id: channelId, name: 'general' }] });
+    const members = await app.request(`/api/orgs/${orgId}/channels/${channelId}/members`, { headers });
+    expect(await members.json()).toMatchObject({
+      members: [{ id: memberId }],
+      agents: [{ handle: 'yardie' }],
+    });
+  });
+
+  it('requires a trusted Origin and JSON content type for message mutations', async () => {
+    const { db, app } = await fixture();
+    const session = await createTestSession(db);
+    const { orgId, channelId } = await addMemberChannel(db, session.user.id);
+    const path = `/api/orgs/${orgId}/channels/${channelId}/messages`;
+    const body = JSON.stringify({ body: 'hello' });
+    const cookie = session.cookie;
+    const missingOrigin = await app.request(path, {
+      method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body,
+    });
+    expect(missingOrigin.status).toBe(403);
+    expect(await missingOrigin.json()).toMatchObject({ error: { code: 'forbidden_origin' } });
+    const badOrigin = await app.request(path, {
+      method: 'POST', headers: { cookie, origin: 'https://evil.example', 'content-type': 'application/json' }, body,
+    });
+    expect(badOrigin.status).toBe(403);
+    const badContentType = await app.request(path, {
+      method: 'POST', headers: { cookie, origin: 'http://localhost:3000', 'content-type': 'text/plain' }, body,
+    });
+    expect(badContentType.status).toBe(415);
+    const valid = await app.request(path, {
+      method: 'POST', headers: { cookie, origin: 'http://localhost:3000', 'content-type': 'application/json' }, body,
+    });
+    expect(valid.status).toBe(201);
   });
 
   it('A10: browser sockets receive hydrated, channel-filtered events and full-sized messages', async () => {
