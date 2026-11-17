@@ -233,6 +233,11 @@ func runTurnWithTimeoutAndMCP(ctx context.Context, turn brainTurnWire, emit func
 	if err := systemFile.Close(); err != nil {
 		return failTurn("unknown", "could not close system prompt file", false)
 	}
+	sandboxSettingsPath, err := createSandboxSettingsFile()
+	if err != nil {
+		return failTurn("unknown", "could not create sandbox settings file", false)
+	}
+	defer os.Remove(sandboxSettingsPath)
 	var bridge *localMCP
 	if exchange != nil {
 		bridge, err = startLocalMCP(func(kind, name string, input any) (json.RawMessage, error) {
@@ -247,7 +252,7 @@ func runTurnWithTimeoutAndMCP(ctx context.Context, turn brainTurnWire, emit func
 	if bridge != nil {
 		args = append(args, "--mcp-config", bridge.configPath, "--strict-mcp-config", "--allowedTools", "mcp__yard", "--permission-prompt-tool", "mcp__yard__permission")
 	}
-	args = append(args, "--append-system-prompt-file", systemPath)
+	args = append(args, "--settings", sandboxSettingsPath, "--append-system-prompt-file", systemPath)
 	if turn.Agent.Model != nil && *turn.Agent.Model != "" {
 		args = append(args, "--model", *turn.Agent.Model)
 	}
@@ -540,6 +545,75 @@ func validAgentIDPrefix(value string) bool {
 		}
 	}
 	return true
+}
+
+func createSandboxSettingsFile() (string, error) {
+	runnerHome := os.Getenv("RUNNER_HOME")
+	if runnerHome == "" {
+		runnerHome = filepath.Join(userHome(), ".agents-yard-runner")
+	}
+	runnerHome, err := filepath.Abs(runnerHome)
+	if err != nil {
+		return "", err
+	}
+	denyRead := []string{
+		"~/.ssh", "~/.aws", "~/.config/gcloud", "~/.claude", "~/.gnupg",
+		"~/.netrc", "~/.npmrc", "~/.pypirc", "~/.docker", "~/.kube", "~/.gitconfig", "~/.git-credentials",
+		"<RUNNER_HOME>/config.json", "<RUNNER_HOME>/git", "<RUNNER_HOME>/run",
+	}
+	for i, path := range denyRead {
+		switch {
+		case strings.HasPrefix(path, "~/"):
+			denyRead[i] = filepath.Join(userHome(), strings.TrimPrefix(path, "~/"))
+		case strings.HasPrefix(path, "<RUNNER_HOME>/"):
+			denyRead[i] = filepath.Join(runnerHome, strings.TrimPrefix(path, "<RUNNER_HOME>/"))
+		}
+	}
+	settings := struct {
+		Sandbox struct {
+			Enabled                  bool `json:"enabled"`
+			AutoAllowBashIfSandboxed bool `json:"autoAllowBashIfSandboxed"`
+			AllowUnsandboxedCommands bool `json:"allowUnsandboxedCommands"`
+			Filesystem               struct {
+				DenyRead []string `json:"denyRead"`
+			} `json:"filesystem"`
+			Network struct {
+				AllowedDomains []string `json:"allowedDomains"`
+			} `json:"network"`
+		} `json:"sandbox"`
+	}{}
+	settings.Sandbox.Enabled = true
+	settings.Sandbox.AutoAllowBashIfSandboxed = true
+	settings.Sandbox.AllowUnsandboxedCommands = true
+	settings.Sandbox.Filesystem.DenyRead = denyRead
+	settings.Sandbox.Network.AllowedDomains = []string{
+		"registry.npmjs.org", "registry.yarnpkg.com", "pypi.org", "files.pythonhosted.org",
+		"proxy.golang.org", "sum.golang.org", "index.crates.io", "static.crates.io",
+	}
+	contents, err := json.Marshal(settings)
+	if err != nil {
+		return "", err
+	}
+	file, err := os.CreateTemp("", "agents-yard-sandbox-*.json")
+	if err != nil {
+		return "", err
+	}
+	path := file.Name()
+	if err := file.Chmod(0600); err != nil {
+		file.Close()
+		os.Remove(path)
+		return "", err
+	}
+	if _, err := file.Write(contents); err != nil {
+		file.Close()
+		os.Remove(path)
+		return "", err
+	}
+	if err := file.Close(); err != nil {
+		os.Remove(path)
+		return "", err
+	}
+	return path, nil
 }
 
 func agentWorkDir(agent brainAgentWire) (string, error) {
