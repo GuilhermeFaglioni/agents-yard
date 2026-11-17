@@ -426,7 +426,7 @@ it('A7: restringe formato e unicidade de handle e nome de canal', async () => {
   }
 });
 
-it('A8: todas as tabelas novas têm org_id obrigatório no catálogo', async () => {
+it('A5: as tabelas do passo têm org_id obrigatório no catálogo', async () => {
   const db = await createTestDb();
   try {
     const result = await db.$client.query<{ table_name: string }>(`
@@ -444,6 +444,8 @@ it('A8: todas as tabelas novas têm org_id obrigatório no catálogo', async () 
       'messages',
       'agent_runs',
       'agent_run_steps',
+      'approvals',
+      'agent_questions',
       'usage_records',
     ]) {
       expect(tenantTables.has(tableName)).toBe(true);
