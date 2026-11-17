@@ -113,3 +113,5 @@ Eventos em tempo real (NOTIFY só com referência, servidor hidrata): `channel.u
   "chamado por @x"; execução `chief` mostra "como chefe". Autocomplete de `@` no composer com agentes
   membros do canal.
 - PT-BR e EN-US no i18n.
+
+> **Atualização (fatia 07):** repasse por @menção em texto de agente foi substituído pela ferramenta `delegate`, com retorno ao delegante (`waiting_agents`), novo prompt do turno e silêncio invisível. Ver `07-delegacao.md`, que vence onde divergir.
