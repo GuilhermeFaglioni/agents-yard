@@ -38,6 +38,21 @@ describe('MachineHub', () => {
     await hub.close(socket2);
     expect((await db.select().from(schema.machines))[0]?.online).toBe(false);
   });
+
+  it('A7: roteia eventos pela requisição e termina com done do result', async () => {
+    const { db, hub, socket } = await connectedHub(); cleanup.push(() => db.$client.close());
+    const turn = brainTurn();
+    const iterator = hub.request('machine', turn, new AbortController().signal)[Symbol.asyncIterator]();
+    const first = iterator.next();
+    await waitFor(() => socket.sent.some((value) => JSON.parse(value).type === 'request'));
+    const request = JSON.parse(socket.sent.find((value) => JSON.parse(value).type === 'request')!);
+    await hub.message(socket, JSON.stringify({ type: 'event', id: request.id, event: { type: 'text_delta', text: 'oi' } }));
+    expect(await first).toEqual({ value: { type: 'text_delta', text: 'oi' }, done: false });
+    const second = iterator.next();
+    await hub.message(socket, JSON.stringify({ type: 'result', id: request.id, ok: true, text: 'oi', sessionId: 's1' }));
+    expect(await second).toEqual({ value: { type: 'done', text: 'oi', sessionId: 's1' }, done: false });
+    expect(await iterator.next()).toEqual({ value: undefined, done: true });
+  });
 });
 
 function hello(token: string, protocolVersion: number = 2) {
@@ -46,4 +61,23 @@ function hello(token: string, protocolVersion: number = 2) {
 
 function fakeTimers() {
   return { setTimeout: (_callback: () => void, _ms: number) => 1, clearTimeout: (_id: unknown) => {} };
+}
+
+async function connectedHub() {
+  const db = await createTestDb();
+  const token = 'secret-token';
+  const tokenHash = await Bun.CryptoHasher.hash('sha256', token, 'hex');
+  await db.insert(schema.organizations).values({ id: 'org', name: 'Org', slug: 'org' });
+  await db.insert(schema.machines).values({ id: 'machine', orgId: 'org', name: 'Runner', tokenHash });
+  const hub = createMachineHub({ db, timers: fakeTimers() });
+  const socket = new FakeSocket(); hub.open(socket); await hub.message(socket, JSON.stringify(hello(token)));
+  return { db, hub, socket };
+}
+
+function brainTurn() {
+  return { orgId: 'org', runId: 'run', agent: { id: 'agent', handle: 'yardie', name: 'Yardie', model: null }, sessionKey: 'agent:channel', resumeSessionId: null, systemPrompt: 'stable', prompt: 'hello' };
+}
+
+async function waitFor(predicate: () => boolean) {
+  for (let i = 0; i < 20 && !predicate(); i++) await new Promise((resolve) => setTimeout(resolve, 0));
 }
