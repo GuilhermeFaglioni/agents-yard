@@ -345,7 +345,7 @@ it('R3: ordena gatilhos e contexto pelo id quando created_at empata', async () =
     });
     await f.engine.executeRun('run-z');
     expect(turns[1]?.resumeSessionId).toBe('s1');
-    expect(turns[1]?.prompt).toContain('[member] meio');
+    expect(turns[1]?.prompt).toContain('[Member] meio');
   } finally {
     await f.close();
   }

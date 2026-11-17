@@ -1,5 +1,5 @@
 import { newId, schema } from '@agents-yard/db';
-import { and, desc, eq, gt, lt, or, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, lt, or, sql } from 'drizzle-orm';
 import type { BrainEvent, BrainTurn, EngineDeps, EngineEvent } from './types';
 
 const truncateReply = (text: string) => {
@@ -115,8 +115,43 @@ export function createRunHandlers({
       .orderBy(desc(schema.messages.createdAt), desc(schema.messages.id))
       .limit(20);
     const priorMessages = newestMessages.reverse();
+    const memberIds = priorMessages.flatMap((message) =>
+      message.authorMemberId ? [message.authorMemberId] : [],
+    );
+    const agentIds = priorMessages.flatMap((message) =>
+      message.authorAgentId ? [message.authorAgentId] : [],
+    );
+    const members = memberIds.length
+      ? await db
+          .select({ id: schema.members.id, name: schema.user.name })
+          .from(schema.members)
+          .innerJoin(schema.user, eq(schema.members.userId, schema.user.id))
+          .where(inArray(schema.members.id, memberIds))
+      : [];
+    const agents = agentIds.length
+      ? await db
+          .select({ id: schema.agents.id, handle: schema.agents.handle })
+          .from(schema.agents)
+          .where(inArray(schema.agents.id, agentIds))
+      : [];
+    const memberNames = new Map(members.map((member) => [member.id, member.name]));
+    const agentHandles = new Map(agents.map((entry) => [entry.id, entry.handle]));
     const prompt = [
-      ...priorMessages.map((m) => `[${m.authorKind}] ${m.body.slice(0, 2000)}`),
+      ...priorMessages.map((message) => {
+        const author =
+          message.authorKind === 'member'
+            ? memberNames.get(message.authorMemberId ?? '')
+            : message.authorKind === 'agent'
+              ? agentHandles.get(message.authorAgentId ?? '')
+              : undefined;
+        const label =
+          author === undefined
+            ? message.authorKind
+            : message.authorKind === 'agent'
+              ? `@${author}`
+              : author;
+        return `[${label}] ${message.body.slice(0, 2000)}`;
+      }),
       `Mensagem para você: ${trigger.body}`,
     ].join('\n');
     const systemPrompt = `Você é ${agent.name} (@${agent.handle}).\n${agent.instructions}\nResponda em texto e no idioma de quem escreveu.`;
