@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -41,5 +43,63 @@ func TestA3BrainTurnStreamsSessionTextUsageAndFinalResult(t *testing.T) {
 	}
 	if delta.String() != result.Text {
 		t.Fatalf("A3: delta text duplicated or incomplete: %q != %q", delta.String(), result.Text)
+	}
+}
+
+func TestA4PromptIsStdinAndResumeIsAnArgument(t *testing.T) {
+	fixture, err := os.ReadFile(filepath.Join("testdata", "claude-2.1.323-success.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	argsFile, stdinFile := filepath.Join(t.TempDir(), "args"), filepath.Join(t.TempDir(), "stdin")
+	fake := filepath.Join(t.TempDir(), "claude")
+	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$ARGS_CAPTURE\"\ncat > \"$STDIN_CAPTURE\"\nprintf '%s' '" + strings.ReplaceAll(string(fixture), "'", "'\\''") + "'\n"
+	if err := os.WriteFile(fake, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CLAUDE_BIN", fake)
+	t.Setenv("RUNNER_HOME", t.TempDir())
+	t.Setenv("ARGS_CAPTURE", argsFile)
+	t.Setenv("STDIN_CAPTURE", stdinFile)
+	resume := "resume-123"
+	result := runTurn(context.Background(), brainTurnWire{
+		RunID: "run-1", Agent: brainAgentWire{ID: "agent-12345678", Handle: "helper", Name: "Helper", Model: stringPtr("sonnet")},
+		SessionKey: "agent-12345678:channel-1", ResumeSessionID: &resume, SystemPrompt: "Stable system prompt", Prompt: "prompt only on stdin",
+	}, func(brainEvent) error { return nil })
+	if !result.OK {
+		t.Fatalf("A4: expected successful fake CLI call: %+v", result)
+	}
+	argsData, err := os.ReadFile(argsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := strings.Split(strings.TrimSpace(string(argsData)), "\n")
+	for _, required := range []string{"-p", "--input-format", "stream-json", "--output-format", "--verbose", "--include-partial-messages", "--tools", "", "--permission-prompts", "none", "--strict-mcp-config", "--append-system-prompt-file", "--model", "sonnet", "--resume", resume} {
+		if !slices.Contains(args, required) {
+			t.Errorf("A4: missing CLI arg %q in %q", required, args)
+		}
+	}
+	if slices.Contains(args, "prompt only on stdin") {
+		t.Fatal("A4: prompt must not be in argv")
+	}
+	stdin, err := os.ReadFile(stdinFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var input struct {
+		Type    string `json:"type"`
+		Message struct {
+			Role    string `json:"role"`
+			Content []struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"message"`
+	}
+	if err := json.Unmarshal(stdin, &input); err != nil {
+		t.Fatalf("A4: invalid stdin JSON: %v", err)
+	}
+	if input.Type != "user" || input.Message.Role != "user" || len(input.Message.Content) != 1 || input.Message.Content[0].Text != "prompt only on stdin" {
+		t.Fatalf("A4: unexpected prompt stdin: %+v", input)
 	}
 }
