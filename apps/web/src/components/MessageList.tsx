@@ -7,6 +7,7 @@ import { groupRows } from '../chat/grouping';
 import type { ChannelState } from '../chat/reducer';
 import { buildRows, type ListRow } from '../chat/rows';
 import { ApprovalCard } from './ApprovalCard';
+import { Markdown, Mentions } from './Markdown';
 import { PersonAvatar } from './PersonAvatar';
 import { QuestionCard } from './QuestionCard';
 import { StepsList } from './StepsList';
@@ -15,24 +16,10 @@ const time = (iso: string) =>
   new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
 function Body({ text }: { text: string }) {
-  const parts = text.split(/(@[a-z0-9_]+)/i);
-  return (
-    <>
-      {parts.map((p, i) =>
-        /^@[a-z0-9_]+$/i.test(p) ? (
-          // biome-ignore lint/suspicious/noArrayIndexKey: partes estáticas do texto
-          <span key={i} className="ay-mention">
-            {p}
-          </span>
-        ) : (
-          p
-        ),
-      )}
-    </>
-  );
+  return <Mentions text={text} />;
 }
 
-function Avatar({ row }: { row: ListRow }) {
+function Avatar({ row, size = 48 }: { row: ListRow; size?: number }) {
   const { t } = useTranslation();
   const m = row.message;
   if (m.author.kind === 'agent')
@@ -41,7 +28,7 @@ function Avatar({ row }: { row: ListRow }) {
         config={avatarConfig(m.author.avatar)}
         seed={m.author.id}
         state={row.avatarState}
-        size={48}
+        size={size}
         label={
           row.statusKey
             ? `${m.author.name} (${t(row.statusKey)})`
@@ -85,6 +72,21 @@ function Row({
             <div key={row.key} className="ay-system" role="note">
               <span className="sr-only">{t('system')}: </span>
               {m.body}
+            </div>
+          );
+        if (row.activity)
+          return (
+            <div key={row.key} className="ay-activity" role="status">
+              <Avatar row={row} size={28} />
+              <span>
+                {t('agentWorking', { name: m.author.name })}
+                {row.badge?.kind === 'requested' && (
+                  <span className="ay-activity-by">
+                    {' · '}
+                    {t('badgeRequestedBy', { handle: row.badge.by })}
+                  </span>
+                )}
+              </span>
             </div>
           );
         return (
@@ -143,13 +145,13 @@ function Row({
                         onAnswer={actions.onAnswer}
                       />
                     ) : (
-                      <p
+                      <div
                         key={p.id}
-                        className="ay-text"
+                        className="ay-text ay-text-md"
                         aria-live={p.streaming ? 'off' : undefined}
                       >
-                        <Body text={p.body} />
-                      </p>
+                        <Markdown text={p.body} />
+                      </div>
                     ),
                   )
                 ) : isPlain ? (

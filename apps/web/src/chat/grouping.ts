@@ -28,7 +28,7 @@ export function groupMessages(messages: ChatMessage[]): MessageGroup[] {
 export type RowGroup = { key: string; rows: ListRow[] };
 
 const solo = (r: ListRow) =>
-  r.runId !== undefined || r.live || r.avatarState !== 'idle';
+  r.runId !== undefined || r.activity || r.live || r.avatarState !== 'idle';
 
 /** Como groupMessages, sobre linhas; linha ao vivo/com estado nunca agrupa; key = a da linha (estável). */
 export function groupRows(rows: ListRow[]): RowGroup[] {
