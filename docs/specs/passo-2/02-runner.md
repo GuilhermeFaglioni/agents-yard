@@ -24,8 +24,10 @@ A decisão da política (servidor). Isolamento por usuário do SO.
   --permission-prompts host
   --mcp-config <arquivo> --strict-mcp-config --allowedTools mcp__yard
   --permission-prompt-tool mcp__yard__permission
-  --append-system-prompt-file <arquivo> [--model …] [--resume …]
+  --settings <arquivo-sandbox> --append-system-prompt-file <arquivo> [--model …] [--resume …]
   ```
+  O arquivo de `--settings` (0600, removido no fim) liga o **sandbox do Bash** exatamente como no contratos
+  §4 (Bash, item 1), com `~` e `<RUNNER_HOME>` expandidos para caminhos absolutos.
 
   `cwd` = pasta do agente. Confirme cada flag com `claude --help` (2.1.x) e registre na spec o que mudar.
   Claude Code 2.1.323 confirma as flags acima em `claude --help`. A spec foi ajustada para incluir
