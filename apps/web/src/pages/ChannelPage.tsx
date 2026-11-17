@@ -159,7 +159,7 @@ export function ChannelPage() {
       <MessageList
         key={`messages-${channelId}`}
         state={state}
-        agents={agents}
+        agents={allAgents.data ?? agents}
         lang={lang}
         onRetry={retry}
         onNearTop={loadOlder}

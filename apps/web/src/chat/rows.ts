@@ -56,8 +56,23 @@ type Item =
   | { t: string; kind: 'approval'; approval: ApprovalDTO }
   | { t: string; kind: 'question'; question: QuestionDTO };
 
-const isSilentStep = (s: StepDTO) =>
-  s.kind === 'silent' || (s.name ?? '').endsWith('stay_silent');
+const isHiddenTool = (name: string | null) =>
+  !!name && (name.endsWith('stay_silent') || name.endsWith('__delegate'));
+
+/** Oculta silêncio e as chamadas MCP de delegar (+ resultados pareados por toolUseId); o passo `delegate` aparece. */
+function visibleSteps(steps: StepDTO[]): StepDTO[] {
+  const hidden = new Set<string>();
+  for (const s of steps)
+    if (s.kind === 'tool_call' && isHiddenTool(s.name) && s.toolUseId)
+      hidden.add(s.toolUseId);
+  return steps.filter((s) => {
+    if (s.kind === 'silent') return false;
+    if (s.kind === 'tool_call') return !isHiddenTool(s.name);
+    if (s.kind === 'tool_result')
+      return !(s.toolUseId && hidden.has(s.toolUseId)) && !isHiddenTool(s.name);
+    return true;
+  });
+}
 
 const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -154,7 +169,7 @@ export function buildRows(
   for (const runId of runIds) {
     const run = state.runs[runId];
     const msgs = msgsByRun.get(runId) ?? [];
-    const steps = (state.steps[runId] ?? []).filter((s) => !isSilentStep(s));
+    const steps = visibleSteps(state.steps[runId] ?? []);
     const approvals = Object.values(state.approvals)
       .filter((a) => a.runId === runId)
       .sort((a, b) => cmp(a.createdAt, b.createdAt));
@@ -174,7 +189,7 @@ export function buildRows(
     const trigger = run
       ? state.messages.find((m) => m.id === run.triggerMessageId)
       : undefined;
-    if (!run && parts.length === 0) continue;
+    if (!run && (msgs.length === 0 || parts.length === 0)) continue;
     // terminada sem nada visível (ex.: chefe usou stay_silent): sem linha fantasma
     if (run?.status === 'done' && parts.length === 0) continue;
     const times = [
