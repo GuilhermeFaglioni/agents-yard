@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func TestA3BrainTurnStreamsSessionTextUsageAndFinalResult(t *testing.T) {
@@ -91,6 +92,23 @@ func TestA7AuthenticationPlanLimitAndLostSessionFixtures(t *testing.T) {
 	}
 }
 
+func TestA7UnrecognizedCLIErrorIsUnknown(t *testing.T) {
+	fixture, err := os.ReadFile(filepath.Join("testdata", "claude-errors", "unknown-error.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake := filepath.Join(t.TempDir(), "claude")
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\ncat >/dev/null\nprintf '%s' '"+strings.ReplaceAll(string(fixture), "'", "'\\''")+"'\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CLAUDE_BIN", fake)
+	t.Setenv("RUNNER_HOME", t.TempDir())
+	result := runTurn(context.Background(), brainTurnWire{Agent: brainAgentWire{ID: "agent-12345678", Handle: "helper"}, Prompt: "x"}, func(brainEvent) error { return nil })
+	if result.Error == nil || result.Error.Code != "unknown" || result.Error.Retryable {
+		t.Fatalf("A7: unrecognized CLI errors should be permanent unknown: %+v", result)
+	}
+}
+
 func TestA8NonzeroExitWithoutResultIsRetryableCrash(t *testing.T) {
 	fake := filepath.Join(t.TempDir(), "claude")
 	if err := os.WriteFile(fake, []byte("#!/bin/sh\ncat >/dev/null\necho 'process failed' >&2\nexit 1\n"), 0700); err != nil {
@@ -114,6 +132,49 @@ func TestA9SilentClaudeProcessTimesOut(t *testing.T) {
 	result := runTurnWithTimeout(context.Background(), brainTurnWire{Agent: brainAgentWire{ID: "agent-12345678", Handle: "helper"}, Prompt: "x"}, func(brainEvent) error { return nil }, 100*time.Millisecond)
 	if result.Error == nil || result.Error.Code != "timeout" || !result.Error.Retryable {
 		t.Fatalf("A9: expected retryable timeout, got %+v", result)
+	}
+}
+
+func TestA13InvalidHandleReturnsProtocolWithoutCreatingEscapedPath(t *testing.T) {
+	base := t.TempDir()
+	fake := filepath.Join(base, "claude")
+	marker := filepath.Join(base, "started")
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\ntouch \"$STARTED_MARKER\"\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CLAUDE_BIN", fake)
+	t.Setenv("RUNNER_HOME", filepath.Join(base, "home"))
+	t.Setenv("STARTED_MARKER", marker)
+	result := runTurn(context.Background(), brainTurnWire{Agent: brainAgentWire{ID: "agent-12345678", Handle: "../x"}}, func(brainEvent) error { return nil })
+	if result.Error == nil || result.Error.Code != "protocol" || result.Error.Retryable {
+		t.Fatalf("A13: invalid handle should be permanent protocol error: %+v", result)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("A13: invalid handle started Claude: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(base, "home", "agents")); !os.IsNotExist(err) {
+		t.Fatalf("A13: invalid handle created agents path: %v", err)
+	}
+}
+
+func TestA14LargeResultIsMarkedAndStaysBelowFrameLimit(t *testing.T) {
+	text := truncateResult(strings.Repeat("x", 512*1024+200))
+	if !strings.HasSuffix(text, "…[truncado]") {
+		t.Fatal("A14: truncation marker is missing")
+	}
+	if len(text) > 512*1024 {
+		t.Fatalf("A14: truncated result text is %d bytes", len(text))
+	}
+	data, err := json.Marshal(resultSuccessFrame{Type: "result", ID: "id", Ok: true, Text: text, SessionID: stringPtr("session")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(data) >= 1<<20 {
+		t.Fatalf("A14: result frame is %d bytes", len(data))
+	}
+	unicodeText := truncateResult(strings.Repeat("😀", 512*1024))
+	if !utf8.ValidString(unicodeText) {
+		t.Fatal("A14: truncation must preserve UTF-8")
 	}
 }
 

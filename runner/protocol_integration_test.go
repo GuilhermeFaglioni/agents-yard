@@ -149,6 +149,111 @@ func TestA10CancelActiveAndQueuedTurns(t *testing.T) {
 	}
 }
 
+func TestA11UnknownOperationIsIgnoredAndConnectionContinues(t *testing.T) {
+	fixture, err := os.ReadFile(filepath.Join("testdata", "claude-2.1.323-success.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake := filepath.Join(t.TempDir(), "claude")
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\ncat >/dev/null\nprintf '%s' '"+strings.ReplaceAll(string(fixture), "'", "'\\''")+"'\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CLAUDE_BIN", fake)
+	t.Setenv("RUNNER_HOME", t.TempDir())
+	conn := openTestRunner(t)
+	if err := conn.Write(context.Background(), websocket.MessageText, []byte(`{"type":"request","id":"unknown","op":"desconhecida"}`)); err != nil {
+		t.Fatal(err)
+	}
+	writeRequest(t, conn, "valid", "agent:channel")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	for {
+		_, data, err := conn.Read(ctx)
+		if err != nil {
+			t.Fatalf("A11: valid request did not complete: %v", err)
+		}
+		var base struct {
+			Type string `json:"type"`
+			ID   string `json:"id"`
+			Ok   *bool  `json:"ok"`
+		}
+		if err := json.Unmarshal(data, &base); err != nil {
+			t.Fatal(err)
+		}
+		if base.ID == "unknown" {
+			t.Fatalf("A11: unknown operation got a response: %s", data)
+		}
+		if base.Type == "result" && base.ID == "valid" {
+			if base.Ok == nil || !*base.Ok {
+				t.Fatalf("A11: valid request failed: %s", data)
+			}
+			return
+		}
+	}
+}
+
+func TestA12TurnSchedulerSerializesOneSessionAndRunsDifferentSessionsInParallel(t *testing.T) {
+	fixture, err := os.ReadFile(filepath.Join("testdata", "claude-2.1.323-success.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := t.TempDir()
+	fake := filepath.Join(base, "claude")
+	active := filepath.Join(base, "active")
+	overlaps := filepath.Join(base, "overlaps")
+	script := "#!/bin/sh\ncat >/dev/null\nif ! mkdir \"$ACTIVE_DIR\" 2>/dev/null; then echo overlap >> \"$OVERLAP_LOG\"; fi\nsleep 0.25\nrmdir \"$ACTIVE_DIR\" 2>/dev/null\nprintf '%s' '" + strings.ReplaceAll(string(fixture), "'", "'\\''") + "'\n"
+	if err := os.WriteFile(fake, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CLAUDE_BIN", fake)
+	t.Setenv("RUNNER_HOME", filepath.Join(base, "home"))
+	t.Setenv("ACTIVE_DIR", active)
+	t.Setenv("OVERLAP_LOG", overlaps)
+	conn := openTestRunner(t)
+	writeRequest(t, conn, "same-1", "same-key")
+	writeRequest(t, conn, "same-2", "same-key")
+	collectResults(t, conn, "same-1", "same-2")
+	if _, err := os.Stat(overlaps); !os.IsNotExist(err) {
+		t.Fatalf("A12: same session overlapped, stat=%v", err)
+	}
+	writeRequest(t, conn, "parallel-1", "key-1")
+	writeRequest(t, conn, "parallel-2", "key-2")
+	collectResults(t, conn, "parallel-1", "parallel-2")
+	if _, err := os.Stat(overlaps); err != nil {
+		t.Fatalf("A12: different sessions should overlap: %v", err)
+	}
+}
+
+func collectResults(t *testing.T, conn *websocket.Conn, ids ...string) {
+	t.Helper()
+	remaining := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		remaining[id] = true
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	for len(remaining) > 0 {
+		_, data, err := conn.Read(ctx)
+		if err != nil {
+			t.Fatalf("waiting for turn results: %v", err)
+		}
+		var base struct {
+			Type string `json:"type"`
+			ID   string `json:"id"`
+			Ok   *bool  `json:"ok"`
+		}
+		if err := json.Unmarshal(data, &base); err != nil {
+			t.Fatal(err)
+		}
+		if base.Type == "result" && remaining[base.ID] {
+			if base.Ok == nil || !*base.Ok {
+				t.Fatalf("A12: turn %s failed: %s", base.ID, data)
+			}
+			delete(remaining, base.ID)
+		}
+	}
+}
+
 func readResult(t *testing.T, conn *websocket.Conn, wantID string) resultFailureFrame {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
