@@ -18,21 +18,60 @@ type executorInfo struct {
 }
 
 type helloFrame struct {
-	Type            string `json:"type"`
-	Token           string `json:"token"`
-	ProtocolVersion int    `json:"protocolVersion"`
-	OS              string `json:"os"`
-	Arch            string `json:"arch"`
-	RunnerVersion   string `json:"runnerVersion"`
-	Executors       struct {
-		Claude executorInfo `json:"claude"`
-	} `json:"executors"`
+	Type            string             `json:"type"`
+	Token           string             `json:"token"`
+	ProtocolVersion int                `json:"protocolVersion"`
+	OS              string             `json:"os"`
+	Arch            string             `json:"arch"`
+	RunnerVersion   string             `json:"runnerVersion"`
+	Executors       helloExecutorsWire `json:"executors"`
+}
+
+type helloExecutorsWire struct {
+	Claude executorInfo `json:"claude"`
 }
 
 type welcomeFrame struct {
 	Type            string `json:"type"`
 	ProtocolVersion int    `json:"protocolVersion"`
 	MachineID       string `json:"machineId"`
+}
+
+type pingFrame struct {
+	Type string  `json:"type"`
+	Ts   float64 `json:"ts"`
+}
+type pongFrame struct {
+	Type string  `json:"type"`
+	Ts   float64 `json:"ts"`
+}
+type requestFrame struct {
+	Type string        `json:"type"`
+	ID   string        `json:"id"`
+	Op   string        `json:"op"`
+	Turn brainTurnWire `json:"turn"`
+}
+type eventFrame struct {
+	Type  string     `json:"type"`
+	ID    string     `json:"id"`
+	Event brainEvent `json:"event"`
+}
+type resultSuccessFrame struct {
+	Type      string  `json:"type"`
+	ID        string  `json:"id"`
+	Ok        bool    `json:"ok"`
+	Text      string  `json:"text"`
+	SessionID *string `json:"sessionId"`
+}
+type resultFailureFrame struct {
+	Type  string    `json:"type"`
+	ID    string    `json:"id"`
+	Ok    bool      `json:"ok"`
+	Error turnError `json:"error"`
+}
+type cancelFrame struct {
+	Type string `json:"type"`
+	ID   string `json:"id"`
 }
 
 func dialAndHandshake(ctx context.Context, address, token string, claude executorInfo) (*websocket.Conn, error) {

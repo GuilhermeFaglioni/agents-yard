@@ -49,6 +49,40 @@ type brainEvent struct {
 	Retryable        bool    `json:"retryable,omitempty"`
 }
 
+func (event brainEvent) MarshalJSON() ([]byte, error) {
+	switch event.Type {
+	case "session":
+		return json.Marshal(struct {
+			Type      string `json:"type"`
+			SessionID string `json:"sessionId"`
+		}{event.Type, event.SessionID})
+	case "text_delta":
+		return json.Marshal(struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		}{event.Type, event.Text})
+	case "usage":
+		return json.Marshal(struct {
+			Type             string  `json:"type"`
+			Source           string  `json:"source"`
+			Model            string  `json:"model"`
+			InputTokens      int64   `json:"inputTokens"`
+			OutputTokens     int64   `json:"outputTokens"`
+			CacheReadTokens  int64   `json:"cacheReadTokens"`
+			CacheWriteTokens int64   `json:"cacheWriteTokens"`
+			CostUSD          float64 `json:"costUsd"`
+			Partial          bool    `json:"partial"`
+		}{event.Type, event.Source, event.Model, event.InputTokens, event.OutputTokens, event.CacheReadTokens, event.CacheWriteTokens, event.CostUSD, event.Partial})
+	case "limit":
+		return json.Marshal(struct {
+			Type     string  `json:"type"`
+			ResetsAt *string `json:"resetsAt"`
+		}{event.Type, event.ResetsAt})
+	default:
+		return nil, fmt.Errorf("unsupported brain event %q", event.Type)
+	}
+}
+
 type turnResult struct {
 	OK        bool       `json:"ok"`
 	Text      string     `json:"text,omitempty"`

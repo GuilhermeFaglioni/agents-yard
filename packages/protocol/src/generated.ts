@@ -5,25 +5,114 @@
  * and run json-schema-to-typescript to regenerate this file.
  */
 
-export type AgentsYardRunnerProtocolFrames = Hello | Welcome | Ping | Pong;
+export type AgentsYardRunnerProtocolV2 = Hello | Welcome | Ping | Pong | Request | Event | Result | Cancel;
+export type Result =
+  | {
+      type: "result";
+      id: string;
+      ok: true;
+      text: string;
+      sessionId: string | null;
+    }
+  | {
+      type: "result";
+      id: string;
+      ok: false;
+      error: BrainError;
+    };
+export type BrainErrorCode =
+  | "machine_offline"
+  | "cli_missing"
+  | "cli_not_logged_in"
+  | "plan_limit"
+  | "session_lost"
+  | "timeout"
+  | "crashed"
+  | "canceled"
+  | "protocol"
+  | "empty_reply"
+  | "unknown";
 
 export interface Hello {
   type: "hello";
-  version: number;
   token: string;
-  protocolVersion: number;
+  protocolVersion: 2;
   os: string;
   arch: string;
+  runnerVersion: string;
+  executors: {
+    claude: {
+      available: boolean;
+      version: string | null;
+    };
+  };
 }
 export interface Welcome {
   type: "welcome";
-  version: number;
+  protocolVersion: number;
+  machineId: string;
 }
 export interface Ping {
   type: "ping";
-  version: number;
+  ts: number;
 }
 export interface Pong {
   type: "pong";
-  version: number;
+  ts: number;
+}
+export interface Request {
+  type: "request";
+  id: string;
+  op: string;
+  turn: BrainTurnWire;
+}
+export interface BrainTurnWire {
+  runId: string;
+  agent: {
+    id: string;
+    handle: string;
+    name: string;
+    model: string | null;
+  };
+  sessionKey: string;
+  resumeSessionId: string | null;
+  systemPrompt: string;
+  prompt: string;
+}
+export interface Event {
+  type: "event";
+  id: string;
+  event: SessionEvent | TextDeltaEvent | UsageEvent | LimitEvent;
+}
+export interface SessionEvent {
+  type: "session";
+  sessionId: string;
+}
+export interface TextDeltaEvent {
+  type: "text_delta";
+  text: string;
+}
+export interface UsageEvent {
+  type: "usage";
+  source: "plan" | "api";
+  model: string;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  costUsd: number;
+  partial: boolean;
+}
+export interface LimitEvent {
+  type: "limit";
+  resetsAt: string | null;
+}
+export interface BrainError {
+  code: BrainErrorCode;
+  message: string;
+  retryable: boolean;
+}
+export interface Cancel {
+  type: "cancel";
+  id: string;
 }
