@@ -135,6 +135,19 @@ describe('MachineHub', () => {
     expect((await db.select().from(schema.machines))[0]?.online).toBe(false);
   });
 
+  it('fecha com 1008 JSON inválido e frame que não seja hello antes da autenticação', async () => {
+    const { db, hub } = await connectedHub();
+    cleanup.push(() => db.$client.close());
+    const invalidJson = new FakeSocket();
+    hub.open(invalidJson);
+    await hub.message(invalidJson, '{');
+    expect(invalidJson.closed.at(-1)?.code).toBe(1008);
+    const wrongFrame = new FakeSocket();
+    hub.open(wrongFrame);
+    await hub.message(wrongFrame, JSON.stringify({ type: 'ping', ts: 1 }));
+    expect(wrongFrame.closed.at(-1)?.code).toBe(1008);
+  });
+
   it('A7: roteia eventos pela requisição e termina com done do result', async () => {
     const { db, hub, socket } = await connectedHub();
     cleanup.push(() => db.$client.close());
@@ -241,6 +254,20 @@ describe('MachineHub', () => {
       },
       done: false,
     });
+
+    const replaced = await connectedHub();
+    cleanup.push(() => replaced.db.$client.close());
+    const turn = replaced.hub.request('machine', brainTurn(), new AbortController().signal)[Symbol.asyncIterator]();
+    const turnResult = turn.next();
+    await waitFor(() => replaced.socket.sent.some((value) => JSON.parse(value).type === 'request'));
+    const token = 'secret-token';
+    const replacement = new FakeSocket();
+    replaced.hub.open(replacement);
+    await replaced.hub.message(replacement, JSON.stringify(hello(token)));
+    expect(await turnResult).toMatchObject({ value: { type: 'error', code: 'crashed' }, done: false });
+    expect(replaced.socket.closed.at(-1)?.code).toBe(1000);
+    await replaced.hub.close(replaced.socket);
+    expect((await replaced.db.select().from(schema.machines))[0]?.online).toBe(true);
   });
 
   it('A9: abortar envia cancel com o mesmo id e termina com canceled', async () => {
@@ -323,9 +350,6 @@ describe('MachineHub', () => {
       )
       [Symbol.asyncIterator]();
     const wrongTenantResult = wrongTenant.next();
-    await waitFor(() =>
-      socket.sent.some((value) => JSON.parse(value).type === 'request'),
-    );
     wrongTenantAbort.abort();
     expect(await wrongTenantResult).toEqual({
       value: {
@@ -364,6 +388,100 @@ describe('MachineHub', () => {
     expect(socket.sent.some((value) => JSON.parse(value).type === 'pong')).toBe(
       false,
     );
+    const iterator = hub.request('machine', brainTurn(), new AbortController().signal)[Symbol.asyncIterator]();
+    const waiting = iterator.next();
+    await waitFor(() => socket.sent.some((value) => JSON.parse(value).type === 'request'));
+    const id = JSON.parse(socket.sent.find((value) => JSON.parse(value).type === 'request') ?? '{}').id;
+    const other = new FakeSocket();
+    const otherToken = 'other-token';
+    const otherTokenHash = await Bun.CryptoHasher.hash('sha256', otherToken, 'hex');
+    await db.insert(schema.machines).values({ id: 'other-machine', orgId: 'org', name: 'Other runner', tokenHash: otherTokenHash });
+    hub.open(other);
+    await hub.message(other, JSON.stringify(hello(otherToken)));
+    const malformedEvents = [
+      { type: 'usage', source: 'plan', model: 'm', inputTokens: -1, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0, partial: false },
+      { type: 'limit', resetsAt: 'invalid-date' },
+      { type: 'done', text: 'unexpected', sessionId: null },
+      { type: 'error', code: 'crashed', message: 'unexpected', retryable: true },
+    ];
+    for (const event of malformedEvents) {
+      await hub.message(socket, JSON.stringify({ type: 'event', id, event }));
+    }
+    await hub.message(socket, JSON.stringify({ type: 'event', id: 'unknown-id', event: { type: 'text_delta', text: 'unknown' } }));
+    await hub.message(other, JSON.stringify({ type: 'event', id, event: { type: 'text_delta', text: 'wrong socket' } }));
+    await hub.message(socket, JSON.stringify({ type: 'result', id, ok: 'yes', text: 'bad', sessionId: null }));
+    await hub.message(socket, JSON.stringify({ type: 'result', id, ok: false, error: { code: 'not-a-brain-error', message: 'bad', retryable: true } }));
+    await hub.message(socket, JSON.stringify({ type: 'result', id: 'unknown-id', ok: true, text: 'unknown', sessionId: null }));
+    await hub.message(other, JSON.stringify({ type: 'result', id, ok: true, text: 'wrong socket', sessionId: null }));
+    await hub.message(socket, JSON.stringify({ type: 'result', id, ok: false, error: { code: 'timeout', message: 'runner timeout', retryable: true } }));
+    expect(await waiting).toEqual({ value: { type: 'error', code: 'timeout', message: 'runner timeout', retryable: true }, done: false });
+    expect(await iterator.next()).toEqual({ value: undefined, done: true });
+  });
+
+  it('atualiza lastSeenAt quando o relógio avança dez segundos', async () => {
+    const db = await createTestDb();
+    cleanup.push(() => db.$client.close());
+    const token = 'clock-token';
+    const tokenHash = await Bun.CryptoHasher.hash('sha256', token, 'hex');
+    await db.insert(schema.organizations).values({ id: 'clock-org', name: 'Clock', slug: 'clock' });
+    await db.insert(schema.machines).values({ id: 'clock-machine', orgId: 'clock-org', name: 'Clock runner', tokenHash });
+    let now = 1_000;
+    const hub = createMachineHub({ db, clock: () => new Date(now) });
+    const socket = new FakeSocket();
+    hub.open(socket);
+    await hub.message(socket, JSON.stringify(hello(token)));
+    now += 10_000;
+    await hub.message(socket, JSON.stringify({ type: 'ping', ts: now }));
+    await waitFor(async () => (await db.select().from(schema.machines))[0]?.lastSeenAt?.getTime() === now);
+    const machine = (await db.select().from(schema.machines))[0];
+    expect(machine?.lastSeenAt).toEqual(new Date(now));
+  });
+
+  it('não registra hello fechado ou expirado durante a leitura do banco e limpa o timer', async () => {
+    for (const finish of ['close', 'timeout'] as const) {
+      const db = await createTestDb();
+      cleanup.push(() => db.$client.close());
+      const token = `slow-${finish}`;
+      const tokenHash = await Bun.CryptoHasher.hash('sha256', token, 'hex');
+      await db.insert(schema.organizations).values({ id: 'slow-org', name: 'Slow', slug: 'slow' });
+      await db.insert(schema.machines).values({ id: 'slow-machine', orgId: 'slow-org', name: 'Slow Runner', tokenHash });
+      let release!: () => void;
+      let started!: () => void;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      const selectStarted = new Promise<void>((resolve) => (started = resolve));
+      const delayedDb = new Proxy(db, {
+        get(target, property, receiver) {
+          if (property !== 'select') return Reflect.get(target, property, receiver);
+          return (...args: Parameters<typeof db.select>) => {
+            const query = db.select(...args);
+            return {
+              from(...fromArgs: Parameters<typeof query.from>) {
+                const result = query.from(...fromArgs);
+                return {
+                  then(resolve: (value: unknown) => unknown, reject: (reason: unknown) => unknown) {
+                    started();
+                    return gate.then(() => Promise.resolve(result).then(resolve, reject));
+                  },
+                };
+              },
+            };
+          };
+        },
+      });
+      const timers = new ManualTimers();
+      const hub = createMachineHub({ db: delayedDb as typeof db, timers });
+      const socket = new FakeSocket();
+      hub.open(socket);
+      const helloPending = hub.message(socket, JSON.stringify(hello(token)));
+      await selectStarted;
+      if (finish === 'close') await hub.close(socket);
+      else timers.advance(10_000);
+      release();
+      await helloPending;
+      expect(socket.sent).toHaveLength(0);
+      expect((await db.select().from(schema.machines))[0]?.online).toBe(false);
+      expect(timers.count).toBe(0);
+    }
   });
 });
 
@@ -409,8 +527,8 @@ function brainTurn() {
   };
 }
 
-async function waitFor(predicate: () => boolean) {
-  for (let i = 0; i < 20 && !predicate(); i++)
+async function waitFor(predicate: () => boolean | Promise<boolean>) {
+  for (let i = 0; i < 20 && !(await predicate()); i++)
     await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
@@ -421,6 +539,9 @@ class ManualTimers {
   >();
   private nextId = 0;
   private now = 0;
+  get count() {
+    return this.callbacks.size;
+  }
   setTimeout(callback: () => void, _ms: number) {
     const id = ++this.nextId;
     this.callbacks.set(id, { callback, dueAt: this.now + _ms });
