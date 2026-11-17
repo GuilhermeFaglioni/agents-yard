@@ -93,8 +93,8 @@ func TestA7AuthenticationPlanLimitAndLostSessionFixtures(t *testing.T) {
 				turn.ResumeSessionID = &resume
 			}
 			result := runTurn(context.Background(), turn, func(brainEvent) error { return nil })
-		wantRetryable := tc.code == "plan_limit" || tc.code == "session_lost"
-		if result.Error == nil || string(result.Error.Code) != tc.code || result.Error.Retryable != wantRetryable {
+			wantRetryable := tc.code == "plan_limit" || tc.code == "session_lost"
+			if result.Error == nil || string(result.Error.Code) != tc.code || result.Error.Retryable != wantRetryable {
 				t.Fatalf("A7: fixture should classify as %s, got %+v", tc.code, result)
 			}
 		})
@@ -104,41 +104,76 @@ func TestA7AuthenticationPlanLimitAndLostSessionFixtures(t *testing.T) {
 func TestRateLimitEventEmitsLimit(t *testing.T) {
 	fake := filepath.Join(t.TempDir(), "claude")
 	output := `{"type":"rate_limit_event","rate_limit_info":{"status":"rejected"}}` + "\n" + `{"type":"system","session_id":"s"}` + "\n" + `{"type":"result","result":"ok","session_id":"s","usage":{}}` + "\n"
-	if err := os.WriteFile(fake, []byte("#!/bin/sh\ncat >/dev/null\nprintf '%s' '"+output+"'\n"), 0700); err != nil { t.Fatal(err) }
-	t.Setenv("CLAUDE_BIN", fake); t.Setenv("RUNNER_HOME", t.TempDir())
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\ncat >/dev/null\nprintf '%s' '"+output+"'\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CLAUDE_BIN", fake)
+	t.Setenv("RUNNER_HOME", t.TempDir())
 	var events []brainEvent
-	runTurn(context.Background(), brainTurnWire{Agent: brainAgentWire{ID:"agent-12345678", Handle:"helper"}, Prompt:"x"}, func(e brainEvent) error { events=append(events,e); return nil })
-	for _, e := range events { if e.Type == "limit" { return } }
+	runTurn(context.Background(), brainTurnWire{Agent: brainAgentWire{ID: "agent-12345678", Handle: "helper"}, Prompt: "x"}, func(e brainEvent) error { events = append(events, e); return nil })
+	for _, e := range events {
+		if e.Type == "limit" {
+			return
+		}
+	}
 	t.Fatalf("rate_limit_event should emit limit, got %+v", events)
 }
 
 func TestPlanLimitRecognizesHandWrittenHitYourLimitFixture(t *testing.T) {
 	// Hand-written fixture: Claude CLI wording observed in user reports, independent of captured fixtures.
 	got := classifyCLIError("You've hit your limit. Try again later.", "")
-	if got.Error == nil || got.Error.Code != "plan_limit" || !got.Error.Retryable { t.Fatalf("expected retryable plan_limit, got %+v", got) }
+	if got.Error == nil || got.Error.Code != "plan_limit" || !got.Error.Retryable {
+		t.Fatalf("expected retryable plan_limit, got %+v", got)
+	}
 	got = classifyCLIError("limit reached", "")
-	if got.Error == nil || got.Error.Code != "plan_limit" { t.Fatalf("expected plan_limit for 'limit reached', got %+v", got) }
+	if got.Error == nil || got.Error.Code != "plan_limit" {
+		t.Fatalf("expected plan_limit for 'limit reached', got %+v", got)
+	}
 }
 
 func TestEmptyResumeSessionIDIsOmitted(t *testing.T) {
-	base:=t.TempDir(); fake:=filepath.Join(base,"claude"); argsFile:=filepath.Join(base,"args")
-	fixture,err:=os.ReadFile(filepath.Join("testdata","claude-2.1.323-success.jsonl")); if err!=nil {t.Fatal(err)}
-	script:="#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$ARGS_CAPTURE\"\ncat >/dev/null\nprintf '%s' '"+strings.ReplaceAll(string(fixture),"'","'\\''")+"'\n"
-	if err:=os.WriteFile(fake,[]byte(script),0700); err!=nil {t.Fatal(err)}
-	t.Setenv("CLAUDE_BIN",fake); t.Setenv("RUNNER_HOME",filepath.Join(base,"home")); t.Setenv("ARGS_CAPTURE",argsFile)
-	empty:=""; result:=runTurn(context.Background(),brainTurnWire{Agent:brainAgentWire{ID:"agent-12345678",Handle:"helper"},ResumeSessionID:&empty},func(brainEvent)error{return nil})
-	if !result.OK {t.Fatalf("turn failed: %+v",result)}
-	args,err:=os.ReadFile(argsFile); if err!=nil {t.Fatal(err)}; if slices.Contains(strings.Split(strings.TrimSpace(string(args)),"\n"),"--resume") {t.Fatalf("empty resume must be omitted: %q",args)}
+	base := t.TempDir()
+	fake := filepath.Join(base, "claude")
+	argsFile := filepath.Join(base, "args")
+	fixture, err := os.ReadFile(filepath.Join("testdata", "claude-2.1.323-success.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$ARGS_CAPTURE\"\ncat >/dev/null\nprintf '%s' '" + strings.ReplaceAll(string(fixture), "'", "'\\''") + "'\n"
+	if err := os.WriteFile(fake, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CLAUDE_BIN", fake)
+	t.Setenv("RUNNER_HOME", filepath.Join(base, "home"))
+	t.Setenv("ARGS_CAPTURE", argsFile)
+	empty := ""
+	result := runTurn(context.Background(), brainTurnWire{Agent: brainAgentWire{ID: "agent-12345678", Handle: "helper"}, ResumeSessionID: &empty}, func(brainEvent) error { return nil })
+	if !result.OK {
+		t.Fatalf("turn failed: %+v", result)
+	}
+	args, err := os.ReadFile(argsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(strings.Split(strings.TrimSpace(string(args)), "\n"), "--resume") {
+		t.Fatalf("empty resume must be omitted: %q", args)
+	}
 }
 
 func TestAgentIDPrefixMustBeSafe(t *testing.T) {
-	for _, id:=range []string{"../../xx!!", "abcdefgh/evil"} { if _,err:=agentWorkDir(brainAgentWire{ID:id,Handle:"helper"}); err==nil {t.Errorf("unsafe id prefix %q accepted",id)} }
+	for _, id := range []string{"../../xx!!", "abc/efgh-evil"} {
+		if _, err := agentWorkDir(brainAgentWire{ID: id, Handle: "helper"}); err == nil {
+			t.Errorf("unsafe id prefix %q accepted", id)
+		}
+	}
 }
 
 func TestTruncateResultPreservesUTF8AtBoundary(t *testing.T) {
-	input:=strings.Repeat("a",512*1024-len("…[truncado]")-1)+"😀"+strings.Repeat("z",20)
-	got:=truncateResult(input)
-	if !utf8.ValidString(got) || !strings.HasSuffix(got,"…[truncado]") || len(got)<=len("…[truncado]") {t.Fatalf("invalid boundary truncation: bytes=%d valid=%v",len(got),utf8.ValidString(got))}
+	input := strings.Repeat("a", 512*1024-len("…[truncado]")-1) + "😀" + strings.Repeat("z", 20)
+	got := truncateResult(input)
+	if !utf8.ValidString(got) || !strings.HasSuffix(got, "…[truncado]") || len(got) <= len("…[truncado]") {
+		t.Fatalf("invalid boundary truncation: bytes=%d valid=%v", len(got), utf8.ValidString(got))
+	}
 }
 
 func TestA7UnrecognizedCLIErrorIsUnknown(t *testing.T) {
