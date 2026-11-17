@@ -1,0 +1,561 @@
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
+import type { Db } from '@agents-yard/db';
+import { schema } from '@agents-yard/db';
+import type { BrainEvent, BrainTurn } from '@agents-yard/engine';
+import { eq } from 'drizzle-orm';
+
+export interface RunnerSocket {
+  send(data: string): unknown;
+  close(code?: number, reason?: string): unknown;
+  data: Record<string, unknown>;
+}
+export type MachineHub = ReturnType<typeof createMachineHub>;
+type Timers = {
+  setTimeout(callback: () => void, ms: number): unknown;
+  clearTimeout(handle: unknown): void;
+};
+type Pending = {
+  socket: RunnerSocket;
+  queue: BrainEvent[];
+  wake: (() => void) | null;
+  done: boolean;
+};
+const MAX_FRAME_BYTES = 1024 * 1024;
+const errorEvent = (
+  code: 'machine_offline' | 'crashed' | 'canceled' | 'protocol',
+  message: string,
+): BrainEvent => ({
+  type: 'error',
+  code,
+  message,
+  retryable: code === 'machine_offline' || code === 'crashed',
+});
+const isObject = (v: unknown): v is Record<string, unknown> =>
+  !!v && typeof v === 'object' && !Array.isArray(v);
+const exactKeys = (v: Record<string, unknown>, keys: string[]) =>
+  Object.keys(v).length === keys.length && keys.every((key) => key in v);
+const brainErrorCodes = new Set([
+  'machine_offline',
+  'cli_missing',
+  'cli_not_logged_in',
+  'plan_limit',
+  'session_lost',
+  'timeout',
+  'crashed',
+  'canceled',
+  'protocol',
+  'empty_reply',
+  'unknown',
+]);
+function validEvent(v: unknown): v is BrainEvent {
+  if (!isObject(v)) return false;
+  if (v.type === 'session')
+    return (
+      exactKeys(v, ['type', 'sessionId']) && typeof v.sessionId === 'string'
+    );
+  if (v.type === 'text_delta')
+    return exactKeys(v, ['type', 'text']) && typeof v.text === 'string';
+  if (v.type === 'limit')
+    return (
+      exactKeys(v, ['type', 'resetsAt']) &&
+      (v.resetsAt === null ||
+        (typeof v.resetsAt === 'string' &&
+          !Number.isNaN(Date.parse(v.resetsAt))))
+    );
+  if (v.type === 'usage')
+    return (
+      exactKeys(v, [
+        'type',
+        'source',
+        'model',
+        'inputTokens',
+        'outputTokens',
+        'cacheReadTokens',
+        'cacheWriteTokens',
+        'costUsd',
+        'partial',
+      ]) &&
+      (v.source === 'plan' || v.source === 'api') &&
+      typeof v.model === 'string' &&
+      [
+        'inputTokens',
+        'outputTokens',
+        'cacheReadTokens',
+        'cacheWriteTokens',
+      ].every((k) => Number.isInteger(v[k]) && Number(v[k]) >= 0) &&
+      Number.isFinite(v.costUsd) &&
+      typeof v.partial === 'boolean'
+    );
+  return false;
+}
+function validHello(f: Record<string, unknown>) {
+  const ex = f.executors;
+  if (!isObject(ex) || !isObject(ex.claude)) return false;
+  const cl = ex.claude;
+  return (
+    f.type === 'hello' &&
+    typeof f.token === 'string' &&
+    f.token.length > 0 &&
+    f.protocolVersion === 2 &&
+    typeof f.os === 'string' &&
+    typeof f.arch === 'string' &&
+    typeof f.runnerVersion === 'string' &&
+    typeof cl.available === 'boolean' &&
+    (cl.version === null || typeof cl.version === 'string') &&
+    Object.keys(f).every((k) =>
+      [
+        'type',
+        'token',
+        'protocolVersion',
+        'os',
+        'arch',
+        'runnerVersion',
+        'executors',
+      ].includes(k),
+    ) &&
+    Object.keys(ex).length === 1 &&
+    Object.keys(cl).every((k) => ['available', 'version'].includes(k)) &&
+    Object.keys(cl).length === 2
+  );
+}
+export function createMachineHub({
+  db,
+  clock = () => new Date(),
+  timers = globalThis,
+}: {
+  db: Db;
+  clock?: () => Date;
+  timers?: Timers;
+}) {
+  const sockets = new Map<string, RunnerSocket>();
+  const pending = new Map<string, Pending>();
+  const helloTimers = new Map<RunnerSocket, unknown>();
+  const heartbeatTimers = new Map<RunnerSocket, unknown>();
+  const machineForSocket = new Map<RunnerSocket, string>();
+  const orgForSocket = new Map<RunnerSocket, string>();
+  const protocolForSocket = new Map<RunnerSocket, number>();
+  const handshakeForSocket = new Map<
+    RunnerSocket,
+    { machineId: string; generation: number }
+  >();
+  const handshakeGeneration = new Map<string, number>();
+  const closed = new WeakSet<RunnerSocket>();
+  const lastTouch = new Map<string, number>();
+  const fire = (p: Promise<unknown>) => {
+    void p.catch(() => {});
+  };
+  const touch = (machineId: string) => {
+    const now = clock().getTime();
+    if (now - (lastTouch.get(machineId) ?? -Infinity) < 10_000) return;
+    lastTouch.set(machineId, now);
+    fire(
+      db
+        .update(schema.machines)
+        .set({ lastSeenAt: new Date(now) })
+        .where(eq(schema.machines.id, machineId)),
+    );
+  };
+  const send = (s: RunnerSocket, f: unknown) => s.send(JSON.stringify(f));
+  const disarm = (s: RunnerSocket) => {
+    const t = heartbeatTimers.get(s);
+    if (t !== undefined) timers.clearTimeout(t);
+    heartbeatTimers.delete(s);
+  };
+  const failSocketTurns = (s: RunnerSocket) => {
+    for (const [id, p] of pending)
+      if (p.socket === s) {
+        p.queue.push(errorEvent('crashed', 'Runner disconnected'));
+        p.done = true;
+        p.wake?.();
+        pending.delete(id);
+      }
+  };
+  const clearHello = (s: RunnerSocket) => {
+    const t = helloTimers.get(s);
+    if (t !== undefined) timers.clearTimeout(t);
+    helloTimers.delete(s);
+  };
+  const arm = (s: RunnerSocket) => {
+    disarm(s);
+    heartbeatTimers.set(
+      s,
+      timers.setTimeout(() => {
+        closed.add(s);
+        s.close(1001, 'Heartbeat timeout');
+        clearHello(s);
+        disarm(s);
+        const m = machineForSocket.get(s);
+        machineForSocket.delete(s);
+        orgForSocket.delete(s);
+        protocolForSocket.delete(s);
+        if (m && sockets.get(m) === s) {
+          sockets.delete(m);
+          fire(
+            db
+              .update(schema.machines)
+              .set({ online: false })
+              .where(eq(schema.machines.id, m)),
+          );
+        }
+        failSocketTurns(s);
+      }, 60_000),
+    );
+  };
+  function open(socket: RunnerSocket) {
+    socket.data = socket.data ?? {};
+    clearHello(socket);
+    helloTimers.set(
+      socket,
+      timers.setTimeout(() => {
+        if (!machineForSocket.has(socket)) {
+          closed.add(socket);
+          socket.close(1008);
+          clearHello(socket);
+        }
+      }, 10_000),
+    );
+  }
+  async function message(socket: RunnerSocket, data: unknown) {
+    if (closed.has(socket)) return;
+    const activeMachineId = machineForSocket.get(socket);
+    if (activeMachineId && sockets.get(activeMachineId) !== socket) return;
+    let raw: string;
+    if (typeof data === 'string') {
+      if (Buffer.byteLength(data, 'utf8') > MAX_FRAME_BYTES) {
+        socket.close(1009);
+        return;
+      }
+      raw = data;
+    } else if (data instanceof ArrayBuffer) {
+      if (data.byteLength > MAX_FRAME_BYTES) {
+        socket.close(1009);
+        return;
+      }
+      raw = new TextDecoder().decode(data);
+    } else if (data instanceof Uint8Array) {
+      if (data.byteLength > MAX_FRAME_BYTES) {
+        socket.close(1009);
+        return;
+      }
+      raw = new TextDecoder().decode(data);
+    } else {
+      raw = String(data);
+      if (Buffer.byteLength(raw, 'utf8') > MAX_FRAME_BYTES) {
+        socket.close(1009);
+        return;
+      }
+    }
+    let value: unknown;
+    try {
+      value = JSON.parse(raw);
+    } catch {
+      socket.close(1008);
+      return;
+    }
+    if (!isObject(value)) {
+      socket.close(1008);
+      return;
+    }
+    const frame = value;
+    const machineId = machineForSocket.get(socket);
+    if (!machineId) {
+      if (handshakeForSocket.has(socket)) {
+        closed.add(socket);
+        clearHello(socket);
+        socket.close(1008);
+        return;
+      }
+      if (closed.has(socket) || !validHello(frame)) {
+        socket.close(1008);
+        return;
+      }
+      const hash = createHash('sha256')
+        .update(frame.token as string)
+        .digest();
+      const candidates = await db.select().from(schema.machines);
+      if (closed.has(socket)) return;
+      const machine = candidates.find((m) => {
+        const expected = Buffer.from(m.tokenHash, 'hex');
+        return (
+          expected.length === hash.length && timingSafeEqual(expected, hash)
+        );
+      });
+      if (!machine) {
+        socket.close(1008);
+        return;
+      }
+      if (closed.has(socket)) return;
+      const old = sockets.get(machine.id);
+      const generation = (handshakeGeneration.get(machine.id) ?? 0) + 1;
+      handshakeGeneration.set(machine.id, generation);
+      handshakeForSocket.set(socket, { machineId: machine.id, generation });
+      sockets.delete(machine.id);
+      clearHello(socket);
+      if (old && old !== socket) {
+        closed.add(old);
+        old.close(1000, 'Replaced by a new runner connection');
+        clearHello(old);
+        disarm(old);
+        machineForSocket.delete(old);
+        orgForSocket.delete(old);
+        protocolForSocket.delete(old);
+        failSocketTurns(old);
+      }
+      try {
+        await db
+          .update(schema.machines)
+          .set({
+            online: true,
+            protocolVersion: frame.protocolVersion as number,
+            lastSeenAt: clock(),
+          })
+          .where(eq(schema.machines.id, machine.id));
+      } catch {
+        closed.add(socket);
+        const shouldMarkOffline =
+          handshakeGeneration.get(machine.id) === generation;
+        if (shouldMarkOffline)
+          handshakeGeneration.set(machine.id, generation + 1);
+        handshakeForSocket.delete(socket);
+        protocolForSocket.delete(socket);
+        machineForSocket.delete(socket);
+        orgForSocket.delete(socket);
+        socket.close(1011);
+        if (shouldMarkOffline) {
+          try {
+            await db
+              .update(schema.machines)
+              .set({ online: false })
+              .where(eq(schema.machines.id, machine.id));
+          } catch {
+            /* failed handshake cleanup is best effort */
+          }
+        }
+        return;
+      }
+      if (
+        closed.has(socket) ||
+        handshakeGeneration.get(machine.id) !== generation ||
+        handshakeForSocket.get(socket)?.generation !== generation
+      ) {
+        handshakeForSocket.delete(socket);
+        if (
+          closed.has(socket) &&
+          handshakeGeneration.get(machine.id) === generation &&
+          !sockets.has(machine.id)
+        ) {
+          fire(
+            db
+              .update(schema.machines)
+              .set({ online: false })
+              .where(eq(schema.machines.id, machine.id)),
+          );
+        }
+        return;
+      }
+      lastTouch.set(machine.id, clock().getTime());
+      try {
+        send(socket, {
+          type: 'welcome',
+          protocolVersion: 2,
+          machineId: machine.id,
+        });
+      } catch {
+        closed.add(socket);
+        handshakeForSocket.delete(socket);
+        socket.close(1011);
+        fire(
+          db
+            .update(schema.machines)
+            .set({ online: false })
+            .where(eq(schema.machines.id, machine.id)),
+        );
+        return;
+      }
+      handshakeForSocket.delete(socket);
+      sockets.set(machine.id, socket);
+      machineForSocket.set(socket, machine.id);
+      orgForSocket.set(socket, machine.orgId);
+      protocolForSocket.set(socket, frame.protocolVersion as number);
+      arm(socket);
+      return;
+    }
+    if (closed.has(socket) || sockets.get(machineId) !== socket) return;
+    if (frame.type === 'hello') {
+      await close(socket);
+      socket.close(1008);
+      return;
+    }
+    arm(socket);
+    touch(machineId);
+    if (frame.type === 'ping') {
+      if (
+        exactKeys(frame, ['type', 'ts']) &&
+        typeof frame.ts === 'number' &&
+        Number.isFinite(frame.ts)
+      )
+        send(socket, { type: 'pong', ts: frame.ts });
+      return;
+    }
+    if (frame.type === 'event') {
+      if (
+        !exactKeys(frame, ['type', 'id', 'event']) ||
+        typeof frame.id !== 'string' ||
+        !validEvent(frame.event)
+      )
+        return;
+      const p = pending.get(frame.id);
+      if (p?.socket === socket && !p.done) {
+        p.queue.push(frame.event);
+        p.wake?.();
+      }
+      return;
+    }
+    if (frame.type === 'result') {
+      if (typeof frame.id !== 'string' || typeof frame.ok !== 'boolean') return;
+      const p = pending.get(frame.id);
+      if (!p || p.socket !== socket) return;
+      let out: BrainEvent;
+      if (frame.ok === true) {
+        if (
+          !exactKeys(frame, ['type', 'id', 'ok', 'text', 'sessionId']) ||
+          typeof frame.text !== 'string' ||
+          !(typeof frame.sessionId === 'string' || frame.sessionId === null)
+        )
+          return;
+        out = { type: 'done', text: frame.text, sessionId: frame.sessionId };
+      } else {
+        if (
+          !exactKeys(frame, ['type', 'id', 'ok', 'error']) ||
+          !isObject(frame.error) ||
+          !exactKeys(frame.error, ['code', 'message', 'retryable']) ||
+          typeof frame.error.code !== 'string' ||
+          !brainErrorCodes.has(frame.error.code) ||
+          typeof frame.error.message !== 'string' ||
+          typeof frame.error.retryable !== 'boolean'
+        )
+          return;
+        out = {
+          type: 'error',
+          code: frame.error.code as never,
+          message: frame.error.message,
+          retryable: frame.error.retryable,
+        };
+      }
+      p.queue.push(out);
+      p.done = true;
+      p.wake?.();
+      pending.delete(frame.id);
+    }
+  }
+  async function close(socket: RunnerSocket) {
+    closed.add(socket);
+    clearHello(socket);
+    disarm(socket);
+    const machineId = machineForSocket.get(socket);
+    machineForSocket.delete(socket);
+    orgForSocket.delete(socket);
+    protocolForSocket.delete(socket);
+    if (!machineId || sockets.get(machineId) !== socket) return;
+    sockets.delete(machineId);
+    failSocketTurns(socket);
+    try {
+      await db
+        .update(schema.machines)
+        .set({ online: false })
+        .where(eq(schema.machines.id, machineId));
+    } catch {
+      /* close cleanup is best effort */
+    }
+  }
+  async function* request(
+    machineId: string,
+    turn: BrainTurn,
+    signal: AbortSignal,
+  ): AsyncIterable<BrainEvent> {
+    const socket = sockets.get(machineId);
+    if (!socket) {
+      yield errorEvent('machine_offline', 'Runner machine is offline');
+      return;
+    }
+    if (orgForSocket.get(socket) !== turn.orgId) {
+      yield errorEvent(
+        'machine_offline',
+        'Runner machine belongs to a different organization',
+      );
+      return;
+    }
+    if ((protocolForSocket.get(socket) ?? 0) < 2) {
+      yield errorEvent(
+        'machine_offline',
+        'Runner protocol version does not support brain.turn',
+      );
+      return;
+    }
+    if (signal.aborted) {
+      yield errorEvent('canceled', 'Turn canceled');
+      return;
+    }
+    const id = randomUUID();
+    const state: Pending = { socket, queue: [], wake: null, done: false };
+    pending.set(id, state);
+    const abort = () => {
+      if (state.done) return;
+      try {
+        if (sockets.get(machineId) === socket)
+          send(socket, { type: 'cancel', id });
+      } catch {}
+      state.queue.push(errorEvent('canceled', 'Turn canceled'));
+      state.done = true;
+      pending.delete(id);
+      state.wake?.();
+    };
+    signal.addEventListener('abort', abort, { once: true });
+    try {
+      try {
+        send(socket, {
+          type: 'request',
+          id,
+          op: 'brain.turn',
+          turn: {
+            runId: turn.runId,
+            agent: turn.agent,
+            sessionKey: turn.sessionKey,
+            resumeSessionId: turn.resumeSessionId,
+            systemPrompt: turn.systemPrompt,
+            prompt: turn.prompt,
+          },
+        });
+      } catch {
+        state.queue.push(
+          errorEvent('crashed', 'Failed to send runner request'),
+        );
+        state.done = true;
+        pending.delete(id);
+      }
+      while (!state.done || state.queue.length) {
+        if (state.queue.length) {
+          const event = state.queue.shift();
+          if (event) yield event;
+          continue;
+        }
+        await new Promise<void>((resolve) => {
+          state.wake = resolve;
+        });
+        state.wake = null;
+      }
+    } finally {
+      signal.removeEventListener('abort', abort);
+      if (!state.done) {
+        state.done = true;
+        if (sockets.get(machineId) === socket) {
+          try {
+            send(socket, { type: 'cancel', id });
+          } catch {}
+        }
+      }
+      pending.delete(id);
+    }
+  }
+  return { open, message, close, request };
+}
