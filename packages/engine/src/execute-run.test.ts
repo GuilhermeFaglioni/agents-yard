@@ -120,6 +120,8 @@ it('A6: execução bem-sucedida grava resposta, passos e atualizações', async 
     expect(
       (await db.select().from(schema.agentRunSteps)).map((s) => s.kind),
     ).toEqual(['context', 'model_call', 'message']);
+    const modelCall = (await db.select().from(schema.agentRunSteps)).find((step) => step.kind === 'model_call');
+    expect(modelCall?.data).toMatchObject({ source: 'plan', inputTokens: 1, outputTokens: 2 });
     expect(await db.select().from(schema.usageRecords)).toHaveLength(1);
     expect(events).toEqual([
       'run.updated',
@@ -353,7 +355,8 @@ it('A16/R9: transcript preserva turnos e seq não abre buracos nas tentativas', 
     await f.engine.executeRun(runId);
     const finalTranscript = (await f.db.select().from(schema.agentRuns))[0]?.transcript as { turns: Array<{ attempt: number; events: Array<{ type: string }> }> };
     expect(finalTranscript.turns.map((turn) => turn.attempt)).toEqual([1, 2]);
-    expect(finalTranscript.turns[0]).toEqual(first && (first as { turns: unknown[] }).turns[0]);
+    const firstTurn = (first as { turns: Array<{ attempt: number; events: Array<{ type: string }> }> } | undefined)?.turns[0];
+    expect(finalTranscript.turns[0]).toEqual(firstTurn);
     expect(finalTranscript.turns.flatMap((turn) => turn.events).some((event) => event.type === 'text_delta')).toBe(false);
     expect(finalTranscript.turns[0]?.events.map((event) => event.type)).toEqual(['limit', 'error']);
     expect((await f.db.select().from(schema.agentRunSteps).orderBy(schema.agentRunSteps.seq)).map((step) => step.seq)).toEqual([1, 2, 3, 4, 5]);
