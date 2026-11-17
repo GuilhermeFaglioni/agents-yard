@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { createTestDb } from '@agents-yard/db/testing';
 import { newId, schema } from '@agents-yard/db';
+import { createEngine, MemoryJobQueue } from '@agents-yard/engine';
+import { createMemoryEventBus } from './realtime/events';
 import { createAuth } from './auth';
 import { createApp } from './app';
 import { createTestSession } from './test-auth';
@@ -21,8 +23,24 @@ async function fixture() {
     rateLimit: false,
   };
   const auth = createAuth(options);
-  const app = createApp({ db, auth, engine: {} as never });
-  return { db, auth, app };
+  const engine = createEngine({ db, queue: new MemoryJobQueue(), brainFor: () => ({ kind: 'claude_code' as const, async *run() {} }), events: createMemoryEventBus() });
+  const app = createApp({ db, auth, engine });
+  return { db, auth, app, engine };
+}
+
+
+async function addMemberChannel(db: Awaited<ReturnType<typeof createTestDb>>, userId: string, { agent = false } = {}) {
+  const orgId = newId(); const channelId = newId(); const memberId = newId();
+  await db.insert(schema.organizations).values({ id: orgId, name: 'Test Org', slug: `org-${orgId}` });
+  await db.insert(schema.members).values({ id: memberId, orgId, userId, role: 'owner' });
+  await db.insert(schema.channels).values({ id: channelId, orgId, name: 'general' });
+  await db.insert(schema.channelMembers).values({ id: newId(), orgId, channelId, memberId });
+  if (agent) {
+    const agentId = newId();
+    await db.insert(schema.agents).values({ id: agentId, orgId, name: 'Yardie', handle: 'yardie', instructions: 'help', brain: 'claude_code' });
+    await db.insert(schema.channelMembers).values({ id: newId(), orgId, channelId, agentId });
+  }
+  return { orgId, channelId, memberId };
 }
 
 describe('server API', () => {
@@ -47,5 +65,25 @@ describe('server API', () => {
     expect((await app.request(`/api/orgs/${otherOrgId}/channels`, { headers })).status).toBe(403);
     expect((await app.request(`/api/orgs/${orgId}/channels/${otherChannelId}/messages`, { headers })).status).toBe(404);
     expect((await app.request(`/api/orgs/${orgId}/channels/${channelId}/messages`, { headers })).status).toBe(403);
+  });
+
+
+  it('A3: posting a mention creates a queued run and clientId replay is idempotent', async () => {
+    const { db, app } = await fixture(); const session = await createTestSession(db); const { orgId, channelId } = await addMemberChannel(db, session.user.id, { agent: true });
+    const path = `/api/orgs/${orgId}/channels/${channelId}/messages`; const headers = { cookie: session.cookie, 'content-type': 'application/json' };
+    const first = await app.request(path, { method: 'POST', headers, body: JSON.stringify({ body: 'oi @yardie', clientId: 'browser-1' }) });
+    expect(first.status).toBe(201); const payload = await first.json() as { message: { id: string; body: string }; runs: { status: string }[] };
+    expect(payload.message.body).toBe('oi @yardie'); expect(payload.runs).toHaveLength(1); expect(payload.runs[0]?.status).toBe('queued');
+    const replay = await app.request(path, { method: 'POST', headers, body: JSON.stringify({ body: 'oi @yardie', clientId: 'browser-1' }) });
+    expect(replay.status).toBe(200); expect((await replay.json() as typeof payload).message.id).toBe(payload.message.id);
+  });
+
+  it('A4: invalid message bodies and query limits return stable client errors', async () => {
+    const { db, app } = await fixture(); const session = await createTestSession(db); const { orgId, channelId } = await addMemberChannel(db, session.user.id);
+    const path = `/api/orgs/${orgId}/channels/${channelId}/messages`; const headers = { cookie: session.cookie, 'content-type': 'application/json' };
+    const empty = await app.request(path, { method: 'POST', headers, body: JSON.stringify({ body: '   ' }) });
+    expect(empty.status).toBe(400); expect(await empty.json()).toMatchObject({ error: { code: 'invalid_body' } });
+    const overLimit = await app.request(`${path}?limit=500`, { headers });
+    expect(overLimit.status).toBe(400); expect(await overLimit.json()).toMatchObject({ error: { code: 'invalid_query' } });
   });
 });
