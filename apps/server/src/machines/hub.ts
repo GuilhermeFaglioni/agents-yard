@@ -83,6 +83,7 @@ export function createMachineHub({
       send(socket, { type: 'welcome', protocolVersion: 2, machineId: machine.id }); armHeartbeat(socket); return;
     }
     const machineId = currentMachine;
+    if (sockets.get(machineId) !== socket) return;
     await touch(machineId);
     armHeartbeat(socket);
     if (frame?.type === 'ping') { send(socket, { type: 'pong', ts: frame.ts }); return; }
