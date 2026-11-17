@@ -639,14 +639,15 @@ it('A11: closeRun expires pending items in its transaction without a resume', as
       name: 'ask_user',
       input: { question: 'Escolha?' },
     });
-    await f.db.transaction(async (tx) => {
+    const publish = await f.db.transaction(async (tx) => {
       await tx
         .update(schema.agentRuns)
         .set({ status: 'failed' })
         .where(eq(schema.agentRuns.id, ctx.runId));
-      await gateway.closeRun(tx, ctx.runId);
+      return gateway.closeRun(tx, ctx.runId);
     });
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(events).toHaveLength(2);
+    await publish();
     expect((await f.db.select().from(schema.approvals))[0]?.status).toBe(
       'expired',
     );
@@ -686,17 +687,18 @@ it('A11: closeRun emits nothing if the enclosing transaction rolls back', async 
       workdir: '/work/agent',
       home: '/home/runner',
     });
+    let publish: (() => Promise<void>) | undefined;
     await expect(
       f.db.transaction(async (tx) => {
         await tx
           .update(schema.agentRuns)
           .set({ status: 'failed' })
           .where(eq(schema.agentRuns.id, ctx.runId));
-        await gateway.closeRun(tx, ctx.runId);
+        publish = await gateway.closeRun(tx, ctx.runId);
         throw new Error('rollback');
       }),
     ).rejects.toThrow('rollback');
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(publish).toBeUndefined();
     expect((await f.db.select().from(schema.agentRuns))[0]?.status).toBe(
       'running',
     );
