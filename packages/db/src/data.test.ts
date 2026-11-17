@@ -636,3 +636,62 @@ it('A3: aceita approvals válidas e rejeita status ou execução inválidos', as
     await db.$client.close();
   }
 });
+
+it('A4: aplica padrão de opções e limites de tamanho às perguntas', async () => {
+  const db = await createTestDb();
+  try {
+    await seedRunContext(db);
+    await db.insert(schema.user).values({
+      id: 'question-user',
+      name: 'Question owner',
+      email: 'question@example.test',
+    });
+    await db.insert(schema.members).values({
+      id: 'question-member',
+      orgId: 'org-run',
+      userId: 'question-user',
+      role: 'member',
+    });
+    await db.insert(schema.agentRuns).values({
+      id: 'run-question',
+      orgId: 'org-run',
+      agentId: 'agent-run',
+      channelId: 'channel-run',
+      triggerMessageId: 'message-run',
+      status: 'queued',
+      hop: 0,
+      transcript: { version: 1, turns: [] },
+    });
+    await db.insert(schema.agentQuestions).values({
+      id: 'question-valid',
+      orgId: 'org-run',
+      runId: 'run-question',
+      agentId: 'agent-run',
+      channelId: 'channel-run',
+      askedMemberId: 'question-member',
+      question: 'Qual opção prefere?',
+    });
+    const [question] = await db.select().from(schema.agentQuestions);
+    expect(question.options).toEqual([]);
+    for (const [id, questionText] of [
+      ['question-empty', ''],
+      ['question-too-long', 'q'.repeat(4001)],
+    ]) {
+      await expect(
+        Promise.resolve(
+          db.insert(schema.agentQuestions).values({
+            id,
+            orgId: 'org-run',
+            runId: 'run-question',
+            agentId: 'agent-run',
+            channelId: 'channel-run',
+            askedMemberId: 'question-member',
+            question: questionText,
+          }),
+        ),
+      ).rejects.toThrow();
+    }
+  } finally {
+    await db.$client.close();
+  }
+});
