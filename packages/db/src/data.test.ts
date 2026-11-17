@@ -162,6 +162,10 @@ it('A1: migração promove o agente mais antigo de cada org e limita o bot a um'
       join(migrationsDir, '0003_passo3_time.sql'),
       join(baselineDir, '0003_passo3_time.sql'),
     );
+    await cp(
+      join(migrationsDir, '0004_foamy_doctor_strange.sql'),
+      join(baselineDir, '0004_foamy_doctor_strange.sql'),
+    );
     await writeFile(
       join(metadataDir, '_journal.json'),
       await readFile(join(migrationsDir, 'meta/_journal.json')),

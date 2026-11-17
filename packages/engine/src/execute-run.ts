@@ -33,6 +33,9 @@ type Delivery = {
   createdAt: Date;
   line: string;
 };
+const MAX_AGENT_HOPS = 4;
+const MAX_HOPS_MESSAGE =
+  'Limite de repasses atingido nesta conversa (4). Mencione o agente de novo para continuar.';
 const truncate = (value: string, max = 4000) =>
   Array.from(value).slice(0, max).join('');
 
@@ -218,6 +221,127 @@ async function insertUsage(
       partial: usage.partial,
     })),
   );
+}
+
+async function routeAgentReply(
+  tx: Tx,
+  queue: EngineDeps['queue'],
+  run: RunRow,
+  agent: AgentRow,
+  messageId: string,
+  replyText: string,
+  rootMessageId: string,
+  hop: number,
+) {
+  const handles = [
+    ...new Set(
+      [
+        ...replyText.matchAll(
+          /(?:^|[^A-Za-z0-9_.@-])@([a-z0-9_]{2,32})(?=$|[^A-Za-z0-9_])/gi,
+        ),
+      ].flatMap((match) => (match[1] ? [match[1].toLowerCase()] : [])),
+    ),
+  ];
+  if (!handles.length) return { systemMessageId: null, runIds: [] as string[] };
+
+  const targets = await tx
+    .select({ agent: schema.agents })
+    .from(schema.agents)
+    .innerJoin(
+      schema.channelMembers,
+      eq(schema.channelMembers.agentId, schema.agents.id),
+    )
+    .where(
+      and(
+        eq(schema.agents.orgId, run.orgId),
+        eq(schema.channelMembers.channelId, run.channelId),
+        isNull(schema.agents.deletedAt),
+        inArray(schema.agents.handle, handles),
+      ),
+    );
+  const recipients = targets
+    .map(({ agent: target }) => target)
+    .filter((target) => target.id !== agent.id);
+  if (!recipients.length)
+    return { systemMessageId: null, runIds: [] as string[] };
+
+  // Serialize routing decisions for a chain, so parallel completions cannot both hand off
+  // to the same agent or create duplicate hop-limit notices.
+  await tx.execute(
+    sql`select id from messages where id = ${rootMessageId} for update`,
+  );
+  if (hop >= MAX_AGENT_HOPS) {
+    const [existingNotice] = await tx
+      .select({ id: schema.messages.id })
+      .from(schema.messages)
+      .where(
+        and(
+          eq(schema.messages.orgId, run.orgId),
+          eq(schema.messages.channelId, run.channelId),
+          eq(schema.messages.authorKind, 'system'),
+          eq(schema.messages.rootMessageId, rootMessageId),
+          eq(schema.messages.body, MAX_HOPS_MESSAGE),
+        ),
+      );
+    if (existingNotice)
+      return { systemMessageId: null, runIds: [] as string[] };
+    const systemMessageId = newId();
+    await tx.insert(schema.messages).values({
+      id: systemMessageId,
+      orgId: run.orgId,
+      channelId: run.channelId,
+      authorKind: 'system',
+      body: MAX_HOPS_MESSAGE,
+      hop,
+      rootMessageId,
+    });
+    return { systemMessageId, runIds: [] as string[] };
+  }
+
+  const chainRuns = await tx
+    .select({ agentId: schema.agentRuns.agentId })
+    .from(schema.agentRuns)
+    .innerJoin(
+      schema.messages,
+      eq(schema.messages.id, schema.agentRuns.triggerMessageId),
+    )
+    .where(
+      and(
+        eq(schema.agentRuns.orgId, run.orgId),
+        eq(schema.agentRuns.channelId, run.channelId),
+        or(
+          eq(schema.messages.id, rootMessageId),
+          eq(schema.messages.rootMessageId, rootMessageId),
+        ),
+      ),
+    );
+  const participants = new Set(chainRuns.map(({ agentId }) => agentId));
+  const runIds: string[] = [];
+  for (const target of recipients) {
+    if (participants.has(target.id)) continue;
+    const handoffRunId = newId();
+    await tx.insert(schema.agentRuns).values({
+      id: handoffRunId,
+      orgId: run.orgId,
+      agentId: target.id,
+      channelId: run.channelId,
+      triggerMessageId: messageId,
+      status: 'queued',
+      turnSeq: 1,
+      hop,
+      reason: 'handoff',
+      transcript: { version: 1, turns: [] },
+    });
+    await queue.enqueue(tx, {
+      name: 'agent_run.execute',
+      payload: { runId: handoffRunId },
+      jobKey: `run:${handoffRunId}:1`,
+      priority: 1,
+    });
+    runIds.push(handoffRunId);
+    participants.add(target.id);
+  }
+  return { systemMessageId: null, runIds };
 }
 
 async function collectDeliveries(tx: Tx, runId: string): Promise<Delivery[]> {
@@ -416,6 +540,52 @@ async function buildContext(
     members.map((member) => [member.id, member.name]),
   );
   const agentHandles = new Map(agents.map((agent) => [agent.id, agent.handle]));
+  const channelAgents = await db
+    .select({
+      id: schema.agents.id,
+      handle: schema.agents.handle,
+      name: schema.agents.name,
+      description: schema.agents.description,
+    })
+    .from(schema.agents)
+    .innerJoin(
+      schema.channelMembers,
+      eq(schema.channelMembers.agentId, schema.agents.id),
+    )
+    .where(
+      and(
+        eq(schema.agents.orgId, run.orgId),
+        eq(schema.channelMembers.channelId, run.channelId),
+        isNull(schema.agents.deletedAt),
+      ),
+    )
+    .orderBy(schema.agents.handle);
+  const otherAgents = channelAgents.filter(
+    (member) => member.id !== run.agentId,
+  );
+  const handoffBy =
+    run.reason === 'handoff' && trigger.authorAgentId
+      ? (
+          await db
+            .select({ handle: schema.agents.handle })
+            .from(schema.agents)
+            .where(eq(schema.agents.id, trigger.authorAgentId))
+        )[0]?.handle
+      : undefined;
+  const roster = otherAgents.length
+    ? `Agentes neste canal:\n${otherAgents
+        .map(
+          (member) =>
+            `@${member.handle} — ${member.name}: ${member.description}`,
+        )
+        .join('\n')}`
+    : '';
+  const roleGuidance =
+    run.reason === 'chief'
+      ? 'Você foi chamado como chefe porque ninguém foi mencionado. Se a mensagem é conversa entre pessoas e não pede nada, chame `stay_silent`. Se outro agente do elenco é mais adequado, responda curto mencionando-o com @handle e o pedido. Senão, faça você mesmo.'
+      : run.reason === 'handoff'
+        ? `Você foi chamado por @${handoffBy ?? 'agente'}. Ao terminar, responda; só mencione outro agente se precisar dele.`
+        : '';
   const prompt = [
     ...priorMessages.map((message) => {
       const author =
@@ -433,6 +603,8 @@ async function buildContext(
       return `[${label}] ${message.body.slice(0, 2000)}`;
     }),
     `Mensagem para você: ${trigger.body}`,
+    roster,
+    roleGuidance,
   ].join('\n');
   const deliveries =
     run.turnSeq > 1
@@ -601,7 +773,24 @@ async function commitTurn({
     const deliveries = await collectDeliveries(tx, runId);
     const waiting = pendingApprovals.length + pendingQuestions.length > 0;
     const shouldResume = !waiting && deliveries.length > 0;
-    const emptyReply = !waiting && !shouldResume && !finalText.trim();
+    const silentSteps = await tx
+      .select({ data: schema.agentRunSteps.data })
+      .from(schema.agentRunSteps)
+      .where(
+        and(
+          eq(schema.agentRunSteps.runId, runId),
+          eq(schema.agentRunSteps.kind, 'silent'),
+        ),
+      );
+    const stayedSilent = silentSteps.some(
+      ({ data }) =>
+        data !== null &&
+        typeof data === 'object' &&
+        'turnSeq' in data &&
+        data.turnSeq === run.turnSeq,
+    );
+    const emptyReply =
+      !waiting && !shouldResume && !stayedSilent && !finalText.trim();
     const status = waiting
       ? pendingApprovals.length
         ? 'waiting_approval'
@@ -645,18 +834,37 @@ async function commitTurn({
     if (!changed) return null;
     await insertUsage(tx, run, agent, usageEvents);
     let messageId: string | null = null;
+    let systemMessageId: string | null = null;
+    let handoffRunIds: string[] = [];
     if (finalText.trim()) {
       messageId = newId();
+      const rootMessageId = trigger.rootMessageId ?? trigger.id;
+      const replyBody = truncateReply(finalText.trim());
       await tx.insert(schema.messages).values({
         id: messageId,
         orgId: run.orgId,
         channelId: run.channelId,
         authorKind: 'agent',
         authorAgentId: agent.id,
-        body: truncateReply(finalText.trim()),
+        body: replyBody,
         hop: trigger.hop + 1,
         runId,
+        rootMessageId,
       });
+      if (status === 'done') {
+        const routed = await routeAgentReply(
+          tx,
+          queue,
+          run,
+          agent,
+          messageId,
+          replyBody,
+          rootMessageId,
+          trigger.hop + 1,
+        );
+        systemMessageId = routed.systemMessageId;
+        handoffRunIds = routed.runIds;
+      }
     }
     const firstStepSeq = await nextStepSeq(tx, runId);
     const terminalSteps = [
@@ -727,7 +935,7 @@ async function commitTurn({
     }
     if (emptyReply && gateway)
       closePublisher = await gateway.closeRun(tx, runId);
-    return { messageId, status, emptyReply };
+    return { messageId, systemMessageId, handoffRunIds, status, emptyReply };
   });
   await closePublisher?.();
   return result;
@@ -992,6 +1200,20 @@ export function createRunHandlers({
             orgId: run.orgId,
             channelId: run.channelId,
             messageId: result.messageId,
+          });
+        if (result.systemMessageId)
+          await publish({
+            type: 'message.created',
+            orgId: run.orgId,
+            channelId: run.channelId,
+            messageId: result.systemMessageId,
+          });
+        for (const handoffRunId of result.handoffRunIds)
+          await publish({
+            type: 'run.updated',
+            orgId: run.orgId,
+            channelId: run.channelId,
+            runId: handoffRunId,
           });
       }
     }

@@ -70,7 +70,7 @@ export class GatewayError extends Error {
   }
 }
 export type ToolDef = {
-  name: 'ask_user';
+  name: 'ask_user' | 'stay_silent';
   description: string;
   inputSchema: Record<string, unknown>;
 };
@@ -133,7 +133,7 @@ async function insertStep(
   tx: Tx,
   orgId: string,
   runId: string,
-  kind: 'approval' | 'question',
+  kind: 'approval' | 'question' | 'silent',
   data: Record<string, unknown>,
 ) {
   await tx.insert(schema.agentRunSteps).values({
@@ -467,6 +467,14 @@ export function createToolGateway(deps: {
           },
         },
       },
+      {
+        name: 'stay_silent',
+        description: 'Conclua sem enviar uma resposta para a conversa.',
+        inputSchema: {
+          type: 'object',
+          additionalProperties: false,
+        },
+      },
     ];
   }
 
@@ -494,9 +502,49 @@ export function createToolGateway(deps: {
   }
 
   async function call(ctx: TurnCtx, req: { name: string; input: unknown }) {
+    if (req.name === 'stay_silent') {
+      const input = asRecord(req.input);
+      if (
+        !req.input ||
+        typeof req.input !== 'object' ||
+        Array.isArray(req.input) ||
+        Object.keys(input).length > 0
+      )
+        return {
+          content: 'stay_silent não recebe parâmetros.',
+          isError: true,
+        };
+      const recorded = await db.transaction(async (tx) => {
+        await lockRun(tx, ctx.runId);
+        const [run] = await tx
+          .select()
+          .from(schema.agentRuns)
+          .where(
+            and(
+              eq(schema.agentRuns.id, ctx.runId),
+              eq(schema.agentRuns.orgId, ctx.orgId),
+              eq(schema.agentRuns.agentId, ctx.agentId),
+              eq(schema.agentRuns.channelId, ctx.channelId),
+              eq(schema.agentRuns.status, 'running'),
+            ),
+          );
+        if (!run || run.turnSeq !== ctx.turnSeq) return false;
+        await insertStep(tx, ctx.orgId, ctx.runId, 'silent', {
+          turnSeq: ctx.turnSeq,
+        });
+        return true;
+      });
+      return recorded
+        ? { content: 'Ok, sem resposta.', isError: false }
+        : {
+            content:
+              'A execução não está ativa; continue sem enviar outra resposta.',
+            isError: true,
+          };
+    }
     if (req.name !== 'ask_user')
       return {
-        content: `Ferramenta desconhecida: ${req.name}. Use ask_user ou uma ferramenta disponível do CLI.`,
+        content: `Ferramenta desconhecida: ${req.name}. Use ask_user, stay_silent ou uma ferramenta disponível do CLI.`,
         isError: true,
       };
     const data = asRecord(req.input);
