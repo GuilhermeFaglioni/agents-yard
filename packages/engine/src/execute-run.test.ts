@@ -349,6 +349,25 @@ it('A11: done vazio falha como empty_reply sem inserir mensagem', async () => {
   }
 });
 
+it('A11: done com texto vazio exato é empty_reply permanente', async () => {
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run() {
+      yield { type: 'done', text: '', sessionId: null };
+    },
+  }));
+  try {
+    const runId = await insertRun(f, '@yardie', new Date());
+    await f.engine.executeRun(runId);
+    expect(await f.engine.loadRun(runId)).toMatchObject({
+      status: 'failed',
+      errorCode: 'empty_reply',
+    });
+  } finally {
+    await f.close();
+  }
+});
+
 it('A12: stream sem terminal vira crashed retentável', async () => {
   const f = await createEngineFixture(() => ({
     kind: 'claude_code',
@@ -368,6 +387,49 @@ it('A12: stream sem terminal vira crashed retentável', async () => {
     expect(transcript.turns[0]?.events).toEqual([
       { type: 'limit', resetsAt: null },
     ]);
+  } finally {
+    await f.close();
+  }
+});
+
+it('A12: delta sem evento done não é tratado como resposta completa', async () => {
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run() {
+      yield { type: 'text_delta', text: 'resposta truncada' };
+    },
+  }));
+  try {
+    const runId = await insertRun(f, '@yardie', new Date());
+    await f.engine.executeRun(runId);
+    expect(await f.engine.loadRun(runId)).toMatchObject({
+      status: 'queued',
+      errorCode: 'crashed',
+    });
+    expect(
+      (await f.db.select().from(schema.messages)).filter(
+        (message) => message.authorKind === 'agent',
+      ),
+    ).toHaveLength(0);
+  } finally {
+    await f.close();
+  }
+});
+
+it('A12: exceção do cérebro vira crashed retentável', async () => {
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run() {
+      throw new Error('brain failed');
+    },
+  }));
+  try {
+    const runId = await insertRun(f, '@yardie', new Date());
+    await f.engine.executeRun(runId);
+    expect(await f.engine.loadRun(runId)).toMatchObject({
+      status: 'queued',
+      errorCode: 'crashed',
+    });
   } finally {
     await f.close();
   }
