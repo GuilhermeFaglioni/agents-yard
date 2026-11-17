@@ -23,24 +23,6 @@ export function createRunHandlers({
       );
     if (!run) return;
     const attempt = run.attempts + 1;
-    const started = await db.transaction(async (tx) =>
-      tx
-        .update(schema.agentRuns)
-        .set({
-          status: 'running',
-          attempts: attempt,
-          startedAt: run.startedAt ?? now,
-          heartbeatAt: now,
-        })
-        .where(
-          and(
-            eq(schema.agentRuns.id, runId),
-            eq(schema.agentRuns.status, 'queued'),
-          ),
-        )
-        .returning({ id: schema.agentRuns.id }),
-    );
-    if (!started.length) return;
     const [agent] = await db
       .select()
       .from(schema.agents)
@@ -80,19 +62,38 @@ export function createRunHandlers({
       `Mensagem para você: ${trigger.body}`,
     ].join('\n');
     const systemPrompt = `Você é ${agent.name} (@${agent.handle}).\n${agent.instructions}\nResponda em texto e no idioma de quem escreveu.`;
-    await db.insert(schema.agentRunSteps).values({
-      id: newId(),
-      orgId: run.orgId,
-      runId,
-      seq: 1,
-      kind: 'context',
-      data: {
-        promptLength: prompt.length,
-        systemPromptLength: systemPrompt.length,
-        resumedSession: Boolean(resumeSessionId),
-        messageCount: priorMessages.length + 1,
-      },
+    const started = await db.transaction(async (tx) => {
+      const rows = await tx
+        .update(schema.agentRuns)
+        .set({
+          status: 'running',
+          attempts: attempt,
+          startedAt: run.startedAt ?? now,
+          heartbeatAt: now,
+        })
+        .where(and(eq(schema.agentRuns.id, runId), eq(schema.agentRuns.status, 'queued')))
+        .returning({ id: schema.agentRuns.id });
+      if (!rows.length) return false;
+      const [maxStep] = await tx
+        .select({ n: sql<number>`coalesce(max(${schema.agentRunSteps.seq}), 0)` })
+        .from(schema.agentRunSteps)
+        .where(eq(schema.agentRunSteps.runId, runId));
+      await tx.insert(schema.agentRunSteps).values({
+        id: newId(),
+        orgId: run.orgId,
+        runId,
+        seq: Number(maxStep?.n ?? 0) + 1,
+        kind: 'context',
+        data: {
+          promptLength: prompt.length,
+          systemPromptLength: systemPrompt.length,
+          resumedSession: Boolean(resumeSessionId),
+          messageCount: priorMessages.length + 1,
+        },
+      });
+      return true;
     });
+    if (!started) return;
     const turn: BrainTurn = {
       orgId: run.orgId,
       runId,
