@@ -122,6 +122,7 @@ export function createRunHandlers({
       }>;
     };
     const turnEvents: BrainEvent[] = [];
+    const usageEvents: Extract<BrainEvent, { type: 'usage' }>[] = [];
     let finalText = '';
     let fail: { code: string; message: string; retryable: boolean } | undefined;
     let lastHeartbeatAt = now.getTime();
@@ -176,26 +177,7 @@ export function createRunHandlers({
             .update(schema.agentRuns)
             .set({ brainSessionId: ev.sessionId })
               .where(and(eq(schema.agentRuns.id, runId), eq(schema.agentRuns.status, 'running')));
-        if (ev.type === 'usage')
-          await db.transaction(async (tx) => {
-            const [active] = await tx.select({ id: schema.agentRuns.id }).from(schema.agentRuns).where(and(eq(schema.agentRuns.id, runId), eq(schema.agentRuns.status, 'running')));
-            if (!active) return;
-            await tx.insert(schema.usageRecords).values({
-            id: newId(),
-            orgId: run.orgId,
-            agentId: agent.id,
-            runId,
-            kind: 'agent',
-            source: ev.source,
-            model: ev.model,
-            inputTokens: ev.inputTokens,
-            outputTokens: ev.outputTokens,
-            cacheReadTokens: ev.cacheReadTokens,
-            cacheWriteTokens: ev.cacheWriteTokens,
-            costUsd: String(ev.costUsd),
-            partial: ev.partial,
-            });
-          });
+        if (ev.type === 'usage') usageEvents.push(ev);
       }
     } catch (e) {
       fail = {
@@ -242,6 +224,13 @@ export function createRunHandlers({
           )
           .returning({ id: schema.agentRuns.id });
         if (!cas) return false;
+        if (usageEvents.length)
+          await tx.insert(schema.usageRecords).values(usageEvents.map((usage) => ({
+            id: newId(), orgId: run.orgId, agentId: agent.id, runId, kind: 'agent' as const,
+            source: usage.source, model: usage.model, inputTokens: usage.inputTokens,
+            outputTokens: usage.outputTokens, cacheReadTokens: usage.cacheReadTokens,
+            cacheWriteTokens: usage.cacheWriteTokens, costUsd: String(usage.costUsd), partial: usage.partial,
+          })));
         const [mx] = await tx
           .select({
             n: sql<number>`coalesce(max(${schema.agentRunSteps.seq}),0)`,
@@ -285,6 +274,13 @@ export function createRunHandlers({
           )
           .returning({ id: schema.agentRuns.id });
         if (!changed.length) return null;
+        if (usageEvents.length)
+          await tx.insert(schema.usageRecords).values(usageEvents.map((usage) => ({
+            id: newId(), orgId: run.orgId, agentId: agent.id, runId, kind: 'agent' as const,
+            source: usage.source, model: usage.model, inputTokens: usage.inputTokens,
+            outputTokens: usage.outputTokens, cacheReadTokens: usage.cacheReadTokens,
+            cacheWriteTokens: usage.cacheWriteTokens, costUsd: String(usage.costUsd), partial: usage.partial,
+          })));
         const [mx] = await tx
           .select({
             n: sql<number>`coalesce(max(${schema.agentRunSteps.seq}),0)`,
