@@ -1219,3 +1219,44 @@ it('R11: loadMessage e loadRun montam DTOs do contrato', async () => {
     await f.close();
   }
 });
+
+it('A1: grava tool_call/tool_result na ordem e publica run.step', async () => {
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run() {
+      yield {
+        type: 'tool_call',
+        toolUseId: 'tool-1',
+        name: 'Bash',
+        input: { command: 'ls -la' },
+        origin: 'cli',
+      };
+      yield {
+        type: 'tool_result',
+        toolUseId: 'tool-1',
+        ok: true,
+        output: 'arquivos\nmais',
+      };
+      yield { type: 'done', text: 'feito', sessionId: 'session-1' };
+    },
+  }));
+  try {
+    const runId = await insertRun(f, '@yardie', new Date());
+    await f.engine.executeRun(runId);
+    const steps = await f.db
+      .select()
+      .from(schema.agentRunSteps)
+      .orderBy(schema.agentRunSteps.seq);
+    expect(steps.map((step) => step.kind)).toEqual([
+      'context',
+      'tool_call',
+      'tool_result',
+      'model_call',
+      'message',
+    ]);
+    expect((f.events as Array<{ type: string }>).filter((event) => event.type === 'run.step')).toHaveLength(2);
+    expect(steps[1]?.data).toMatchObject({ toolUseId: 'tool-1', name: 'Bash', origin: 'cli' });
+  } finally {
+    await f.close();
+  }
+});
