@@ -6,7 +6,9 @@ const home = '/h';
 
 describe('evaluate policy', () => {
   it('A1: applies the documented path and shell policy table, including parser edges', () => {
-    const cases: Array<[string, string, Record<string, unknown>, 'allow' | 'ask' | 'deny']> = [
+    const cases: Array<
+      [string, string, Record<string, unknown>, 'allow' | 'ask' | 'deny']
+    > = [
       ['Read', 'notas.md', {}, 'allow'],
       ['Read', '/etc/hosts', {}, 'ask'],
       ['Read', '~/.ssh/id_rsa', {}, 'deny'],
@@ -52,12 +54,48 @@ describe('evaluate policy', () => {
     ];
 
     for (const [tool, command, extra, decision] of cases) {
-      const input = tool === 'Bash' ? { command, ...extra } : { path: command, ...extra };
+      const input =
+        tool === 'Bash' ? { command, ...extra } : { path: command, ...extra };
       const result = evaluate(tool, input, workdir, home);
       expect(result.decision, `${tool} ${command}`).toBe(decision);
-      expect(result.title.length, `${tool} ${command} title`).toBeGreaterThan(0);
-      expect(result.detail.length, `${tool} ${command} detail`).toBeGreaterThan(0);
-      expect(result.message.length, `${tool} ${command} alternative`).toBeGreaterThan(0);
+      expect(result.title.length, `${tool} ${command} title`).toBeGreaterThan(
+        0,
+      );
+      expect(result.detail.length, `${tool} ${command} detail`).toBeGreaterThan(
+        0,
+      );
+      expect(
+        result.message.length,
+        `${tool} ${command} alternative`,
+      ).toBeGreaterThan(0);
     }
+  });
+
+  it('A1: defaults Glob and Grep to the workdir and protects runner configuration', () => {
+    expect(
+      evaluate('Glob', { pattern: '**/*.ts' }, workdir, home).decision,
+    ).toBe('allow');
+    expect(evaluate('Grep', { pattern: 'TODO' }, workdir, home).decision).toBe(
+      'allow',
+    );
+    expect(
+      evaluate('Glob', { pattern: '/etc/*' }, workdir, home).decision,
+    ).toBe('ask');
+    expect(
+      evaluate(
+        'Read',
+        { file_path: '~/.agents-yard-runner/config' },
+        workdir,
+        home,
+      ).decision,
+    ).toBe('deny');
+    expect(
+      evaluate('Read', { file_path: '../other/private.txt' }, workdir, home)
+        .decision,
+    ).toBe('ask');
+    expect(
+      evaluate('Write', { path: 'notes.md', content: 'x' }, `${workdir}/`, home)
+        .decision,
+    ).toBe('allow');
   });
 });

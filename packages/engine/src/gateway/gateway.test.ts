@@ -1,10 +1,18 @@
 import { expect, it } from 'bun:test';
 import { newId, schema } from '@agents-yard/db';
 import { eq } from 'drizzle-orm';
-import { createToolGateway } from './gateway';
 import { createEngineFixture } from '../test-utils';
+import { createToolGateway } from './gateway';
 
-async function runningContext(f: Awaited<ReturnType<typeof createEngineFixture>>, status = 'running') {
+function must<T>(value: T | undefined): T {
+  if (value === undefined) throw new Error('Expected row');
+  return value;
+}
+
+async function runningContext(
+  f: Awaited<ReturnType<typeof createEngineFixture>>,
+  status = 'running',
+) {
   const messageId = newId();
   const runId = newId();
   await f.db.insert(schema.messages).values({
@@ -45,9 +53,18 @@ it('A3: ask creates one pending approval, step and event, and repeated requests 
     const gateway = createToolGateway({
       db: f.db,
       queue: f.queue,
-      events: { publish: (event) => { events.push(event); } },
+      events: {
+        publish: (event) => {
+          events.push(event);
+        },
+      },
     });
-    const req = { tool: 'Read', input: { file_path: '/etc/hosts' }, workdir: '/work/agent', home: '/home/runner' };
+    const req = {
+      tool: 'Read',
+      input: { file_path: '/etc/hosts' },
+      workdir: '/work/agent',
+      home: '/home/runner',
+    };
     const first = await gateway.permission(ctx, req);
     const second = await gateway.permission(ctx, req);
     expect(first).toEqual({
@@ -67,13 +84,33 @@ it('A4: an approved action is allowed once and a later repeat asks again', async
   const f = await createEngineFixture();
   try {
     const ctx = await runningContext(f);
-    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish() {} } });
-    const req = { tool: 'Read', input: { file_path: '/etc/hosts' }, workdir: '/work/agent', home: '/home/runner' };
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish() {} },
+    });
+    const req = {
+      tool: 'Read',
+      input: { file_path: '/etc/hosts' },
+      workdir: '/work/agent',
+      home: '/home/runner',
+    };
     await gateway.permission(ctx, req);
     const [approval] = await f.db.select().from(schema.approvals);
-    await gateway.decideApproval({ orgId: f.orgId, approvalId: approval!.id, memberId: f.memberId, decision: 'approve' });
-    expect(await gateway.permission(ctx, req)).toEqual({ behavior: 'allow', updatedInput: req.input });
-    const [used] = await f.db.select().from(schema.approvals).where(eq(schema.approvals.id, approval!.id));
+    await gateway.decideApproval({
+      orgId: f.orgId,
+      approvalId: must(approval).id,
+      memberId: f.memberId,
+      decision: 'approve',
+    });
+    expect(await gateway.permission(ctx, req)).toEqual({
+      behavior: 'allow',
+      updatedInput: req.input,
+    });
+    const [used] = await f.db
+      .select()
+      .from(schema.approvals)
+      .where(eq(schema.approvals.id, must(approval).id));
     expect(used?.executedAt).toBeInstanceOf(Date);
     expect((await gateway.permission(ctx, req)).behavior).toBe('deny');
     expect(await f.db.select().from(schema.approvals)).toHaveLength(2);
@@ -86,14 +123,36 @@ it('A5: the fourth pending request in one turn is denied without creating an app
   const f = await createEngineFixture();
   try {
     const ctx = await runningContext(f);
-    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish() {} } });
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish() {} },
+    });
     for (const path of ['/etc/hosts', '/etc/passwd', '/tmp/outside'])
-      await gateway.permission(ctx, { tool: 'Read', input: { file_path: path }, workdir: '/work/agent', home: '/home/runner' });
+      await gateway.permission(ctx, {
+        tool: 'Read',
+        input: { file_path: path },
+        workdir: '/work/agent',
+        home: '/home/runner',
+      });
     const approvals = await f.db.select().from(schema.approvals);
-    await gateway.decideApproval({ orgId: f.orgId, approvalId: approvals[0]!.id, memberId: f.memberId, decision: 'approve' });
-    const fourth = await gateway.permission(ctx, { tool: 'Read', input: { file_path: '/var/log/system.log' }, workdir: '/work/agent', home: '/home/runner' });
+    await gateway.decideApproval({
+      orgId: f.orgId,
+      approvalId: must(approvals[0]).id,
+      memberId: f.memberId,
+      decision: 'approve',
+    });
+    const fourth = await gateway.permission(ctx, {
+      tool: 'Read',
+      input: { file_path: '/var/log/system.log' },
+      workdir: '/work/agent',
+      home: '/home/runner',
+    });
     expect(await f.db.select().from(schema.approvals)).toHaveLength(3);
-    expect(fourth).toEqual({ behavior: 'deny', message: expect.stringContaining('Você já pediu 3 coisas') });
+    expect(fourth).toEqual({
+      behavior: 'deny',
+      message: expect.stringContaining('Você já pediu 3 coisas'),
+    });
   } finally {
     await f.close();
   }
@@ -104,9 +163,24 @@ it('A6: ask_user creates a valid question for the initiating member and validate
   try {
     const ctx = await runningContext(f);
     const events: unknown[] = [];
-    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish: (event) => { events.push(event); } } });
-    const response = await gateway.call(ctx, { name: 'ask_user', input: { question: 'Qual arquivo?', options: ['A', 'B'] } });
-    expect(response).toEqual({ content: 'Pergunta enviada. Termine sua resposta agora; a resposta chega depois.', isError: false });
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: {
+        publish: (event) => {
+          events.push(event);
+        },
+      },
+    });
+    const response = await gateway.call(ctx, {
+      name: 'ask_user',
+      input: { question: 'Qual arquivo?', options: ['A', 'B'] },
+    });
+    expect(response).toEqual({
+      content:
+        'Pergunta enviada. Termine sua resposta agora; a resposta chega depois.',
+      isError: false,
+    });
     const [question] = await f.db.select().from(schema.agentQuestions);
     expect(question?.askedMemberId).toBe(f.memberId);
     expect(question?.options).toEqual(['A', 'B']);
@@ -118,10 +192,26 @@ it('A6: ask_user creates a valid question for the initiating member and validate
       { question: 'choose', options: Array.from({ length: 7 }, () => 'x') },
       { question: 'choose', options: ['x'.repeat(201)] },
     ]) {
-      expect((await gateway.call(ctx, { name: 'ask_user', input })).isError).toBe(true);
+      expect(
+        (await gateway.call(ctx, { name: 'ask_user', input })).isError,
+      ).toBe(true);
     }
-    expect((await gateway.call(ctx, { name: 'ask_user', input: { question: 'emoji option', options: ['🙂'.repeat(150)] } })).isError).toBe(false);
-    expect((await gateway.call({ ...ctx, triggerMemberId: null }, { name: 'ask_user', input: { question: 'No one?' } })).isError).toBe(true);
+    expect(
+      (
+        await gateway.call(ctx, {
+          name: 'ask_user',
+          input: { question: 'emoji option', options: ['🙂'.repeat(150)] },
+        })
+      ).isError,
+    ).toBe(false);
+    expect(
+      (
+        await gateway.call(
+          { ...ctx, triggerMemberId: null },
+          { name: 'ask_user', input: { question: 'No one?' } },
+        )
+      ).isError,
+    ).toBe(true);
     expect(await f.db.select().from(schema.agentQuestions)).toHaveLength(2);
   } finally {
     await f.close();
@@ -132,7 +222,11 @@ it('A6: ask_user shares the three-pending limit with approvals', async () => {
   const f = await createEngineFixture();
   try {
     const ctx = await runningContext(f);
-    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish() {} } });
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish() {} },
+    });
     for (const question of ['one', 'two', 'three', 'four'])
       await gateway.call(ctx, { name: 'ask_user', input: { question } });
     expect(await f.db.select().from(schema.agentQuestions)).toHaveLength(3);
@@ -145,15 +239,25 @@ it('A7: unknown tools and malformed permission inputs are denied without excepti
   const f = await createEngineFixture();
   try {
     const ctx = await runningContext(f);
-    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish() {} } });
-    expect((await gateway.call(ctx, { name: 'not_a_tool', input: {} })).isError).toBe(true);
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish() {} },
+    });
+    expect(
+      (await gateway.call(ctx, { name: 'not_a_tool', input: {} })).isError,
+    ).toBe(true);
     for (const req of [
       { tool: 'Bash', input: { command: 42 } },
       { tool: 'Read', input: {} },
       { tool: 'Write', input: { file_path: 'notes.md' } },
       { tool: 'WebFetch', input: { url: 'https://example.com' } },
     ]) {
-      const result = await gateway.permission(ctx, { ...req, workdir: '/work/agent', home: '/home/runner' });
+      const result = await gateway.permission(ctx, {
+        ...req,
+        workdir: '/work/agent',
+        home: '/home/runner',
+      });
       expect(result.behavior).toBe('deny');
       expect(result.message?.length ?? 0).toBeGreaterThan(0);
     }
@@ -167,19 +271,51 @@ it('A8: only the owner or trigger member may decide, and concurrent decisions us
   const f = await createEngineFixture();
   try {
     const ctx = await runningContext(f);
-    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish() {} } });
-    await gateway.permission(ctx, { tool: 'Read', input: { file_path: '/etc/hosts' }, workdir: '/work/agent', home: '/home/runner' });
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish() {} },
+    });
+    await gateway.permission(ctx, {
+      tool: 'Read',
+      input: { file_path: '/etc/hosts' },
+      workdir: '/work/agent',
+      home: '/home/runner',
+    });
     const [approval] = await f.db.select().from(schema.approvals);
-    await expect(gateway.decideApproval({ orgId: f.orgId, approvalId: approval!.id, memberId: f.outsiderMemberId, decision: 'approve' }))
-      .rejects.toMatchObject({ code: 'Forbidden' });
+    await expect(
+      gateway.decideApproval({
+        orgId: f.orgId,
+        approvalId: must(approval).id,
+        memberId: f.outsiderMemberId,
+        decision: 'approve',
+      }),
+    ).rejects.toMatchObject({ code: 'Forbidden' });
     const outcomes = await Promise.allSettled([
-      gateway.decideApproval({ orgId: f.orgId, approvalId: approval!.id, memberId: f.memberId, decision: 'approve' }),
-      gateway.decideApproval({ orgId: f.orgId, approvalId: approval!.id, memberId: f.memberId, decision: 'deny' }),
+      gateway.decideApproval({
+        orgId: f.orgId,
+        approvalId: must(approval).id,
+        memberId: f.memberId,
+        decision: 'approve',
+      }),
+      gateway.decideApproval({
+        orgId: f.orgId,
+        approvalId: must(approval).id,
+        memberId: f.memberId,
+        decision: 'deny',
+      }),
     ]);
-    expect(outcomes.filter((outcome) => outcome.status === 'fulfilled')).toHaveLength(1);
-    expect(outcomes.filter((outcome) => outcome.status === 'rejected')).toHaveLength(1);
+    expect(
+      outcomes.filter((outcome) => outcome.status === 'fulfilled'),
+    ).toHaveLength(1);
+    expect(
+      outcomes.filter((outcome) => outcome.status === 'rejected'),
+    ).toHaveLength(1);
     const rejected = outcomes.find((outcome) => outcome.status === 'rejected');
-    expect(rejected).toMatchObject({ status: 'rejected', reason: { code: 'Conflict', message: 'already_decided' } });
+    expect(rejected).toMatchObject({
+      status: 'rejected',
+      reason: { code: 'Conflict', message: 'already_decided' },
+    });
   } finally {
     await f.close();
   }
@@ -190,12 +326,28 @@ it('A8: an approval past its deadline conflicts as expired', async () => {
   try {
     const ctx = await runningContext(f);
     let now = new Date('2026-11-17T12:00:00.000Z');
-    const gateway = createToolGateway({ db: f.db, queue: f.queue, clock: () => now, events: { publish() {} } });
-    await gateway.permission(ctx, { tool: 'Read', input: { file_path: '/etc/hosts' }, workdir: '/work/agent', home: '/home/runner' });
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      clock: () => now,
+      events: { publish() {} },
+    });
+    await gateway.permission(ctx, {
+      tool: 'Read',
+      input: { file_path: '/etc/hosts' },
+      workdir: '/work/agent',
+      home: '/home/runner',
+    });
     const [approval] = await f.db.select().from(schema.approvals);
     now = new Date(now.getTime() + 25 * 60 * 60 * 1000);
-    await expect(gateway.decideApproval({ orgId: f.orgId, approvalId: approval!.id, memberId: f.memberId, decision: 'approve' }))
-      .rejects.toMatchObject({ code: 'Conflict', message: 'expired' });
+    await expect(
+      gateway.decideApproval({
+        orgId: f.orgId,
+        approvalId: must(approval).id,
+        memberId: f.memberId,
+        decision: 'approve',
+      }),
+    ).rejects.toMatchObject({ code: 'Conflict', message: 'expired' });
   } finally {
     await f.close();
   }
@@ -205,14 +357,38 @@ it('A8: question answers require channel membership and allow one answer', async
   const f = await createEngineFixture();
   try {
     const ctx = await runningContext(f);
-    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish() {} } });
-    await gateway.call(ctx, { name: 'ask_user', input: { question: 'Qual opção?' } });
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish() {} },
+    });
+    await gateway.call(ctx, {
+      name: 'ask_user',
+      input: { question: 'Qual opção?' },
+    });
     const [question] = await f.db.select().from(schema.agentQuestions);
-    await expect(gateway.answerQuestion({ orgId: f.orgId, questionId: question!.id, memberId: f.outsiderMemberId, answer: 'A' }))
-      .rejects.toMatchObject({ code: 'Forbidden' });
-    await gateway.answerQuestion({ orgId: f.orgId, questionId: question!.id, memberId: f.memberId, answer: 'A' });
-    await expect(gateway.answerQuestion({ orgId: f.orgId, questionId: question!.id, memberId: f.memberId, answer: 'B' }))
-      .rejects.toMatchObject({ code: 'Conflict', message: 'already_answered' });
+    await expect(
+      gateway.answerQuestion({
+        orgId: f.orgId,
+        questionId: must(question).id,
+        memberId: f.outsiderMemberId,
+        answer: 'A',
+      }),
+    ).rejects.toMatchObject({ code: 'Forbidden' });
+    await gateway.answerQuestion({
+      orgId: f.orgId,
+      questionId: must(question).id,
+      memberId: f.memberId,
+      answer: 'A',
+    });
+    await expect(
+      gateway.answerQuestion({
+        orgId: f.orgId,
+        questionId: must(question).id,
+        memberId: f.memberId,
+        answer: 'B',
+      }),
+    ).rejects.toMatchObject({ code: 'Conflict', message: 'already_answered' });
   } finally {
     await f.close();
   }
@@ -222,15 +398,40 @@ it('A9: the last approval resumes a waiting run and enqueues the next turn', asy
   const f = await createEngineFixture();
   try {
     const ctx = await runningContext(f);
-    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish() {} } });
-    await gateway.permission(ctx, { tool: 'Read', input: { file_path: '/etc/hosts' }, workdir: '/work/agent', home: '/home/runner' });
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish() {} },
+    });
+    await gateway.permission(ctx, {
+      tool: 'Read',
+      input: { file_path: '/etc/hosts' },
+      workdir: '/work/agent',
+      home: '/home/runner',
+    });
     const [approval] = await f.db.select().from(schema.approvals);
-    await f.db.update(schema.agentRuns).set({ status: 'waiting_approval' }).where(eq(schema.agentRuns.id, ctx.runId));
-    await gateway.decideApproval({ orgId: f.orgId, approvalId: approval!.id, memberId: f.memberId, decision: 'approve' });
-    const [run] = await f.db.select().from(schema.agentRuns).where(eq(schema.agentRuns.id, ctx.runId));
+    await f.db
+      .update(schema.agentRuns)
+      .set({ status: 'waiting_approval' })
+      .where(eq(schema.agentRuns.id, ctx.runId));
+    await gateway.decideApproval({
+      orgId: f.orgId,
+      approvalId: must(approval).id,
+      memberId: f.memberId,
+      decision: 'approve',
+    });
+    const [run] = await f.db
+      .select()
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.id, ctx.runId));
     expect(run?.status).toBe('queued');
     expect(run?.turnSeq).toBe(2);
-    expect(f.queue.jobs).toContainEqual({ name: 'agent_run.execute', payload: { runId: ctx.runId }, jobKey: `run:${ctx.runId}:2`, priority: 0 });
+    expect(f.queue.jobs).toContainEqual({
+      name: 'agent_run.execute',
+      payload: { runId: ctx.runId },
+      jobKey: `run:${ctx.runId}:2`,
+      priority: 0,
+    });
   } finally {
     await f.close();
   }
@@ -240,18 +441,49 @@ it('A9: approval leaves a waiting question, then its answer resumes the run', as
   const f = await createEngineFixture();
   try {
     const ctx = await runningContext(f);
-    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish() {} } });
-    await gateway.permission(ctx, { tool: 'Read', input: { file_path: '/etc/hosts' }, workdir: '/work/agent', home: '/home/runner' });
-    await gateway.call(ctx, { name: 'ask_user', input: { question: 'Qual opção?' } });
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish() {} },
+    });
+    await gateway.permission(ctx, {
+      tool: 'Read',
+      input: { file_path: '/etc/hosts' },
+      workdir: '/work/agent',
+      home: '/home/runner',
+    });
+    await gateway.call(ctx, {
+      name: 'ask_user',
+      input: { question: 'Qual opção?' },
+    });
     const [approval] = await f.db.select().from(schema.approvals);
     const [question] = await f.db.select().from(schema.agentQuestions);
-    await f.db.update(schema.agentRuns).set({ status: 'waiting_approval' }).where(eq(schema.agentRuns.id, ctx.runId));
-    await gateway.decideApproval({ orgId: f.orgId, approvalId: approval!.id, memberId: f.memberId, decision: 'deny' });
-    const [waiting] = await f.db.select().from(schema.agentRuns).where(eq(schema.agentRuns.id, ctx.runId));
+    await f.db
+      .update(schema.agentRuns)
+      .set({ status: 'waiting_approval' })
+      .where(eq(schema.agentRuns.id, ctx.runId));
+    await gateway.decideApproval({
+      orgId: f.orgId,
+      approvalId: must(approval).id,
+      memberId: f.memberId,
+      decision: 'deny',
+    });
+    const [waiting] = await f.db
+      .select()
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.id, ctx.runId));
     expect(waiting?.status).toBe('waiting_input');
     expect(f.queue.jobs).toHaveLength(0);
-    await gateway.answerQuestion({ orgId: f.orgId, questionId: question!.id, memberId: f.memberId, answer: 'A' });
-    const [queued] = await f.db.select().from(schema.agentRuns).where(eq(schema.agentRuns.id, ctx.runId));
+    await gateway.answerQuestion({
+      orgId: f.orgId,
+      questionId: must(question).id,
+      memberId: f.memberId,
+      answer: 'A',
+    });
+    const [queued] = await f.db
+      .select()
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.id, ctx.runId));
     expect(queued?.status).toBe('queued');
     expect(queued?.turnSeq).toBe(2);
     expect(f.queue.jobs[0]?.jobKey).toBe(`run:${ctx.runId}:2`);
@@ -264,11 +496,28 @@ it('A10: deciding while the run is still running records only, with no queue tra
   const f = await createEngineFixture();
   try {
     const ctx = await runningContext(f);
-    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish() {} } });
-    await gateway.permission(ctx, { tool: 'Read', input: { file_path: '/etc/hosts' }, workdir: '/work/agent', home: '/home/runner' });
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish() {} },
+    });
+    await gateway.permission(ctx, {
+      tool: 'Read',
+      input: { file_path: '/etc/hosts' },
+      workdir: '/work/agent',
+      home: '/home/runner',
+    });
     const [approval] = await f.db.select().from(schema.approvals);
-    await gateway.decideApproval({ orgId: f.orgId, approvalId: approval!.id, memberId: f.memberId, decision: 'approve' });
-    const [run] = await f.db.select().from(schema.agentRuns).where(eq(schema.agentRuns.id, ctx.runId));
+    await gateway.decideApproval({
+      orgId: f.orgId,
+      approvalId: must(approval).id,
+      memberId: f.memberId,
+      decision: 'approve',
+    });
+    const [run] = await f.db
+      .select()
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.id, ctx.runId));
     expect(run?.status).toBe('running');
     expect(run?.turnSeq).toBe(1);
     expect(f.queue.jobs).toHaveLength(0);
@@ -283,18 +532,45 @@ it('A11: expiry at 24 hours expires approval and question, then resumes once non
     const ctx = await runningContext(f);
     let now = new Date('2026-11-17T12:00:00.000Z');
     const events: unknown[] = [];
-    const gateway = createToolGateway({ db: f.db, queue: f.queue, clock: () => now, events: { publish: (event) => { events.push(event); } } });
-    await gateway.permission(ctx, { tool: 'Read', input: { file_path: '/etc/hosts' }, workdir: '/work/agent', home: '/home/runner' });
-    await gateway.call(ctx, { name: 'ask_user', input: { question: 'Pode escolher?' } });
-    await f.db.update(schema.agentRuns).set({ status: 'waiting_approval' }).where(eq(schema.agentRuns.id, ctx.runId));
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      clock: () => now,
+      events: {
+        publish: (event) => {
+          events.push(event);
+        },
+      },
+    });
+    await gateway.permission(ctx, {
+      tool: 'Read',
+      input: { file_path: '/etc/hosts' },
+      workdir: '/work/agent',
+      home: '/home/runner',
+    });
+    await gateway.call(ctx, {
+      name: 'ask_user',
+      input: { question: 'Pode escolher?' },
+    });
+    await f.db
+      .update(schema.agentRuns)
+      .set({ status: 'waiting_approval' })
+      .where(eq(schema.agentRuns.id, ctx.runId));
     now = new Date(now.getTime() + 24 * 60 * 60 * 1000);
     expect(await gateway.expirePending()).toBe(2);
-    const [run] = await f.db.select().from(schema.agentRuns).where(eq(schema.agentRuns.id, ctx.runId));
+    const [run] = await f.db
+      .select()
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.id, ctx.runId));
     expect(run?.status).toBe('queued');
     expect(run?.turnSeq).toBe(2);
     expect(f.queue.jobs).toHaveLength(1);
-    expect((await f.db.select().from(schema.approvals))[0]?.status).toBe('expired');
-    expect((await f.db.select().from(schema.agentQuestions))[0]?.status).toBe('expired');
+    expect((await f.db.select().from(schema.approvals))[0]?.status).toBe(
+      'expired',
+    );
+    expect((await f.db.select().from(schema.agentQuestions))[0]?.status).toBe(
+      'expired',
+    );
   } finally {
     await f.close();
   }
@@ -305,20 +581,86 @@ it('A11: closeRun expires pending items in its transaction without a resume', as
   try {
     const ctx = await runningContext(f);
     const events: unknown[] = [];
-    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish: (event) => { events.push(event); } } });
-    await gateway.permission(ctx, { tool: 'Read', input: { file_path: '/etc/hosts' }, workdir: '/work/agent', home: '/home/runner' });
-    await gateway.call(ctx, { name: 'ask_user', input: { question: 'Escolha?' } });
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: {
+        publish: (event) => {
+          events.push(event);
+        },
+      },
+    });
+    await gateway.permission(ctx, {
+      tool: 'Read',
+      input: { file_path: '/etc/hosts' },
+      workdir: '/work/agent',
+      home: '/home/runner',
+    });
+    await gateway.call(ctx, {
+      name: 'ask_user',
+      input: { question: 'Escolha?' },
+    });
     await f.db.transaction(async (tx) => {
-      await tx.update(schema.agentRuns).set({ status: 'failed' }).where(eq(schema.agentRuns.id, ctx.runId));
+      await tx
+        .update(schema.agentRuns)
+        .set({ status: 'failed' })
+        .where(eq(schema.agentRuns.id, ctx.runId));
       await gateway.closeRun(tx, ctx.runId);
     });
     await new Promise((resolve) => setTimeout(resolve, 5));
-    expect((await f.db.select().from(schema.approvals))[0]?.status).toBe('expired');
-    expect((await f.db.select().from(schema.agentQuestions))[0]?.status).toBe('expired');
+    expect((await f.db.select().from(schema.approvals))[0]?.status).toBe(
+      'expired',
+    );
+    expect((await f.db.select().from(schema.agentQuestions))[0]?.status).toBe(
+      'expired',
+    );
     expect(f.queue.jobs).toHaveLength(0);
     expect(events).toHaveLength(4);
-    expect((events[2] as { approval?: { status?: string } }).approval?.status).toBe('expired');
-    expect((events[3] as { question?: { status?: string } }).question?.status).toBe('expired');
+    expect(
+      (events[2] as { approval?: { status?: string } }).approval?.status,
+    ).toBe('expired');
+    expect(
+      (events[3] as { question?: { status?: string } }).question?.status,
+    ).toBe('expired');
+  } finally {
+    await f.close();
+  }
+});
+
+it('A11: closeRun emits nothing if the enclosing transaction rolls back', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f);
+    const events: unknown[] = [];
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: {
+        publish: (event) => {
+          events.push(event);
+        },
+      },
+    });
+    await gateway.permission(ctx, {
+      tool: 'Read',
+      input: { file_path: '/etc/hosts' },
+      workdir: '/work/agent',
+      home: '/home/runner',
+    });
+    await expect(
+      f.db.transaction(async (tx) => {
+        await tx
+          .update(schema.agentRuns)
+          .set({ status: 'failed' })
+          .where(eq(schema.agentRuns.id, ctx.runId));
+        await gateway.closeRun(tx, ctx.runId);
+        throw new Error('rollback');
+      }),
+    ).rejects.toThrow('rollback');
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect((await f.db.select().from(schema.agentRuns))[0]?.status).toBe('running');
+    expect((await f.db.select().from(schema.approvals))[0]?.status).toBe('pending');
+    expect(events).toHaveLength(1);
   } finally {
     await f.close();
   }

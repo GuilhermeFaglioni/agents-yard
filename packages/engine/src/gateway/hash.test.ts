@@ -3,8 +3,13 @@ import { actionHash } from './hash';
 
 describe('actionHash', () => {
   it('A2: canonicalizes command spacing and ignores Bash descriptions', () => {
-    expect(actionHash('Bash', { command: 'git status', description: 'inspect' })).toBe(
-      actionHash('Bash', { description: 'different words', command: '  git   status  ' }),
+    expect(
+      actionHash('Bash', { command: 'git status', description: 'inspect' }),
+    ).toBe(
+      actionHash('Bash', {
+        description: 'different words',
+        command: '  git   status  ',
+      }),
     );
   });
 
@@ -12,8 +17,8 @@ describe('actionHash', () => {
     expect(actionHash('Write', { path: 'notes.md', content: 'one' })).not.toBe(
       actionHash('Write', { path: 'notes.md', content: 'two' }),
     );
-    expect(actionHash('Read', { file_path: 'notes.md', limit: 10, offset: 1 })).toBe(
-      actionHash('Read', { offset: 1, file_path: 'notes.md', limit: 10 }),
-    );
+    expect(
+      actionHash('Read', { file_path: 'notes.md', limit: 10, offset: 1 }),
+    ).toBe(actionHash('Read', { offset: 1, file_path: 'notes.md', limit: 10 }));
   });
 });
