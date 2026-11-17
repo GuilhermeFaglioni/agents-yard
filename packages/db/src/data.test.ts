@@ -488,3 +488,35 @@ it('A10: seedWorkspace é idempotente para um usuário existente', async () => {
     await db.$client.close();
   }
 });
+
+it('A1: aceita estados de espera e inicia turn_seq em zero', async () => {
+  const db = await createTestDb();
+  try {
+    await seedRunContext(db);
+    for (const status of ['waiting_approval', 'waiting_input']) {
+      const messageId = `message-${status}`;
+      await db.insert(schema.messages).values({
+        id: messageId,
+        orgId: 'org-run',
+        channelId: 'channel-run',
+        authorKind: 'system',
+        body: 'trigger',
+        hop: 0,
+      });
+      await db.insert(schema.agentRuns).values({
+        id: `run-${status}`,
+        orgId: 'org-run',
+        agentId: 'agent-run',
+        channelId: 'channel-run',
+        triggerMessageId: messageId,
+        status,
+        hop: 0,
+        transcript: { version: 1, turns: [] },
+      });
+    }
+    const runs = await db.select().from(schema.agentRuns);
+    expect(runs.map((run) => run.turnSeq)).toEqual([0, 0]);
+  } finally {
+    await db.$client.close();
+  }
+});
