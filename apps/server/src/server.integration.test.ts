@@ -83,7 +83,7 @@ it('A10: the in-memory runner requests permission, receives approval, resumes an
             channelId: event.channelId,
             questionId: event.question.id,
           });
-        else await eventBus.publish(event);
+        else if (event.type !== 'run.step') await eventBus.publish(event);
       },
     },
   });

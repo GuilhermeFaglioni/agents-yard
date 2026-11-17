@@ -69,6 +69,8 @@ export async function loadRun(db: Db, id: string): Promise<RunDTO> {
     status: r.status as RunDTO['status'],
     errorCode: r.errorCode as RunDTO['errorCode'],
     reason: r.reason as RunDTO['reason'],
+    parentRunId: r.parentRunId,
+    task: r.task,
     updatedAt: new Date(
       Math.max(
         r.finishedAt?.getTime() ?? 0,

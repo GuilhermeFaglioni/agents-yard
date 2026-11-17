@@ -27,8 +27,8 @@ export type StepDTO = {
   runId: string;
   channelId: string;
   seq: number;
-  kind: 'tool_call' | 'tool_result';
-  toolUseId: string;
+  kind: 'tool_call' | 'tool_result' | 'delegate';
+  toolUseId: string | null;
   name: string | null;
   summary: string;
   ok: boolean | null;
@@ -112,11 +112,14 @@ export type RunDTO = {
     | 'running'
     | 'waiting_approval'
     | 'waiting_input'
+    | 'waiting_agents'
     | 'done'
     | 'failed'
     | 'canceled';
   errorCode: BrainErrorCode | 'stale' | null;
   reason: 'mention' | 'chief' | 'handoff';
+  parentRunId: string | null;
+  task: string | null;
   updatedAt: string;
 };
 export type EngineDeps = {

@@ -18,7 +18,9 @@ Fonte única das fatias. Mudou algo aqui → atualizar este arquivo no mesmo com
   - `root_message_id text null references messages(id)` aponta para a mensagem de pessoa que iniciou a
     cadeia (`null` na própria raiz);
   - `author_kind 'system'` já existe e é usado para avisos.
-- `agent_runs`: `reason text not null default 'mention'`, com check `in ('mention','chief','handoff')`.
+- `agent_runs`: `reason text not null default 'mention'`, com check `in ('mention','chief','handoff')`;
+  `parent_run_id text null references agent_runs(id)`, `task text null`; status inclui `waiting_agents`.
+- `agent_run_steps.kind` inclui `delegate` para registrar cada chamada explícita de delegação.
 - Seed e migração de dados: o agente mais antigo de cada org vira `workspace_bot` (o Yardie); `description`
   do Yardie = "Bot do workspace: conhece o Agents Yard, responde quando ninguém foi chamado e repassa ao
   agente certo". `SEED_AGENT_MODEL` continua; acrescentar `SEED_AGENT_EFFORT` (default `low`).
@@ -32,35 +34,25 @@ Para a **mensagem de pessoa** M no canal C:
    responder em qualquer canal da org mesmo sem ser membro).
 3. Senão, ninguém.
 
-Para a **mensagem de agente** A (resultado final de uma execução, `hop = trigger.hop + 1`):
-1. Menções a agentes membros de C, **exceto o próprio A** → execução `reason:'handoff'`, gatilho = a
-   mensagem de A, `hop` = `A.hop`.
-2. **Anti-loop**: não aciona se `A.hop ≥ 4` (MAX_HOPS), nem um agente que já teve execução na mesma
-   cadeia (`root_message_id`). Quando alguma menção for barrada pelo limite de hop, posta **uma**
-   mensagem `system`: "Limite de repasses atingido nesta conversa (4). Mencione o agente de novo para
-   continuar." (barrado por já ter participado da cadeia: só ignora, sem aviso).
-3. Execuções criadas e enfileiradas na mesma transação que insere a mensagem de A (prioridade 1).
+Corpos de **mensagens de agente** nunca roteiam por menção. Para delegar, o agente chama a ferramenta
+`delegate`; D1/D2 em `07-delegacao.md` definem validação, execução filha e retorno ao delegante.
 
 `root_message_id` das mensagens de agente = raiz da mensagem-gatilho (ou a própria, se for raiz).
 
 ## §3 Prompt do agente (motor)
 
-O system prompt estável ganha, após as instruções:
-- **Elenco do canal:** `Agentes neste canal: @h — nome: descrição` (um por linha, sem o próprio agente).
-- **Chefe** (quando a execução é `reason:'chief'`): "Você foi chamado como chefe porque ninguém foi
-  mencionado. Se a mensagem é conversa entre pessoas e não pede nada, chame `stay_silent`. Se outro agente
-  do elenco é mais adequado, responda curto mencionando-o com @handle e o pedido. Senão, faça você mesmo."
-- **Repasse** (`reason:'handoff'`): "Você foi chamado por @x. Ao terminar, responda; só mencione outro
-  agente se precisar dele."
-- Elenco e regras de papel entram no prompt do **turno**, não no system prompt congelado, para não quebrar
-  sessões retomadas (o elenco pode mudar).
+O system prompt permanece estável. Cada prompt de turno segue a ordem definida em D3 de
+`07-delegacao.md`: contexto recente do canal, `---`, mensagem atual (ou `@mãe pediu: <task>` na filha),
+elenco dos outros agentes quando houver e regras do turno. A regra geral direciona pedidos a outros agentes
+para `delegate` e esclarece que uma menção escrita não os chama. O chefe usa `stay_silent` em conversa entre
+pessoas que não peça ação.
 
 ## §4 Ferramenta `stay_silent` (gateway)
 
-`listTools` passa a devolver `ask_user` e `stay_silent` (`{}` → `{content:"Ok, ficarei em silêncio. Termine agora sem escrever nada.", isError:false}`).
-Grava passo `silent` na execução. Ao concluir o turno com `stay_silent` registrado e sem texto final, a
-execução termina `done` sem mensagem e **sem** erro `empty_reply`. Se houver texto final, o **silêncio vence**
-(texto descartado; modelos tendem a narrar depois de chamar a ferramenta — visto no teste real).
+`listTools` devolve `ask_user`, `stay_silent` e `delegate`. `stay_silent` grava passo `silent`; ao concluir o
+turno com essa ferramenta registrada, termina `done` sem mensagem nem erro `empty_reply`, e descarta texto
+final e deltas. Execuções silenciosas não persistem a sessão nova nem contam como `doneBefore` sem mensagem;
+passos de silêncio nunca são exibidos. `delegate` segue D1/D2 em `07-delegacao.md`.
 
 ## §5 Protocolo v4
 
@@ -76,8 +68,10 @@ AgentDTO  = { id, handle, name, description, instructions, model: string|null,
               effort: Effort|null, role: 'agent'|'workspace_bot', avatar, machineId, createdAt }
 ChannelDTO = { id, name, topic, chiefAgentId: string|null, agentsAlwaysReply: boolean, createdAt }
 MemberRef  = { kind:'member', id, name } | { kind:'agent', id, handle, name, role }
-RunDTO    += { reason: 'mention'|'chief'|'handoff' }
+RunDTO    += { reason: 'mention'|'chief'|'handoff', parentRunId: string|null, task: string|null }
+RunDTO.status += 'waiting_agents'
 MessageDTO += { rootMessageId: string|null }   // author.kind 'system' já previsto
+StepDTO.kind += 'delegate'                       // resumo "Delegou @x: <task>"
 ```
 Rotas:
 - `GET  /api/orgs/:orgId/agents` (qualquer membro) → `AgentDTO[]`
@@ -114,4 +108,5 @@ Eventos em tempo real (NOTIFY só com referência, servidor hidrata): `channel.u
   membros do canal.
 - PT-BR e EN-US no i18n.
 
-> **Atualização (fatia 07):** repasse por @menção em texto de agente foi substituído pela ferramenta `delegate`, com retorno ao delegante (`waiting_agents`), novo prompt do turno e silêncio invisível. Ver `07-delegacao.md`, que vence onde divergir.
+> **Atualização (fatia 07):** esta seção foi ajustada para ferramenta `delegate`, retorno ao delegante
+> (`waiting_agents`), prompt de turno fixo e silêncio invisível. `07-delegacao.md` vence onde divergir.

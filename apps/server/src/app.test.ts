@@ -65,7 +65,7 @@ async function fixture() {
             channelId: event.channelId,
             questionId: event.question.id,
           });
-        else await eventBus.publish(event);
+        else if (event.type !== 'run.step') await eventBus.publish(event);
       },
     },
   });
@@ -1162,6 +1162,91 @@ describe('server API', () => {
     ).toBe(400);
   });
 
+  it('A7: message replay hides silent runs and returns the delegate step DTO', async () => {
+    const { db, app } = await fixture();
+    const session = await createTestSession(db);
+    const { orgId, channelId } = await addMemberChannel(db, session.user.id, {
+      agent: true,
+    });
+    const headers = {
+      cookie: session.cookie,
+      'content-type': 'application/json',
+      origin: 'http://localhost:3000',
+    };
+    const response = await app.request(
+      `/api/orgs/${orgId}/channels/${channelId}/messages`,
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ body: '@yardie handle esta mensagem' }),
+      },
+    );
+    const post = (await response.json()) as { message: { id: string } };
+    const [run] = await db
+      .select()
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.triggerMessageId, post.message.id));
+    if (!run) throw new Error('Expected a run for the message');
+    await db.insert(schema.agentRunSteps).values([
+      {
+        id: newId(),
+        orgId,
+        runId: run.id,
+        seq: 1,
+        kind: 'delegate',
+        data: {
+          agent: 'revisor',
+          task: 'Revise a proposta.',
+          childRunId: 'child-run',
+        },
+      },
+      {
+        id: newId(),
+        orgId,
+        runId: run.id,
+        seq: 2,
+        kind: 'silent',
+        data: { turnSeq: run.turnSeq },
+      },
+    ]);
+    await db
+      .update(schema.agentRuns)
+      .set({ status: 'done', finishedAt: new Date() })
+      .where(eq(schema.agentRuns.id, run.id));
+
+    const page = (await (
+      await app.request(`/api/orgs/${orgId}/channels/${channelId}/messages`, {
+        headers: { cookie: session.cookie },
+      })
+    ).json()) as {
+      runs: { id: string }[];
+      steps: {
+        runId: string;
+        channelId: string;
+        seq: number;
+        kind: string;
+        toolUseId: string | null;
+        name: string | null;
+        summary: string;
+        ok: boolean | null;
+        createdAt: string;
+      }[];
+    };
+    expect(page.runs).toEqual([]);
+    expect(page.steps).toContainEqual({
+      runId: run.id,
+      channelId,
+      seq: 1,
+      kind: 'delegate',
+      toolUseId: null,
+      name: null,
+      summary: 'Delegou @revisor: Revise a proposta.',
+      ok: null,
+      createdAt: expect.any(String),
+    });
+    expect(page.steps.some((step) => step.kind === 'silent')).toBe(false);
+  });
+
   it('A9: returns waiting runs with tool cards and enforces approval and question decisions', async () => {
     const { db, app } = await fixture();
     const session = await createTestSession(db);
@@ -1501,6 +1586,8 @@ describe('server API', () => {
       status: 'running' as const,
       errorCode: null,
       reason: 'mention' as const,
+      parentRunId: null,
+      task: null,
       updatedAt: new Date().toISOString(),
     };
     let messageLoads = 0;
