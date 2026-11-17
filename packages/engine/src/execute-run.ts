@@ -1,5 +1,5 @@
 import { newId, schema } from '@agents-yard/db';
-import { and, asc, eq, lt, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, lt, sql } from 'drizzle-orm';
 import type { BrainEvent, BrainTurn, EngineDeps, EngineEvent } from './types';
 
 export function createRunHandlers({
@@ -46,12 +46,16 @@ export function createRunHandlers({
       .orderBy(sql`${schema.agentRuns.createdAt} desc`)
       .limit(1);
     const resumeSessionId = doneBefore[0]?.brainSessionId ?? null;
+    const previousTrigger = resumeSessionId && doneBefore[0]
+      ? (await db.select().from(schema.messages).where(eq(schema.messages.id, doneBefore[0].triggerMessageId)))[0]
+      : undefined;
     const priorMessages = await db
       .select()
       .from(schema.messages)
       .where(
         and(
           eq(schema.messages.channelId, run.channelId),
+          ...(previousTrigger ? [gt(schema.messages.createdAt, previousTrigger.createdAt)] : []),
           lt(schema.messages.createdAt, trigger.createdAt),
         ),
       )
