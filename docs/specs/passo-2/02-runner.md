@@ -3,64 +3,64 @@
 **Dono:** back-end (GPT-6 Luna). **Depende de:** nada. **Branch:** `passo-2-02-runner`.
 
 ## Objetivo
-Liberar as ferramentas do próprio Claude Code dentro da pasta do agente, ligar a ponte MCP (ferramentas
-nativas e pedido de permissão vindos do servidor) e reportar cada ferramenta usada como evento.
+Liberar as ferramentas do próprio Claude Code dentro da pasta do agente, ligar a ponte MCP (HTTP local por
+turno) e reportar cada ferramenta usada como evento (contratos §5, §6).
 
 ## Fora de escopo
-A decisão da política (é do servidor, fatia 03/04). Isolamento por usuário do SO.
+A decisão da política (servidor). Isolamento por usuário do SO.
 
 ## Requisitos
-- **R1** Protocolo v3 (contratos §5 e §6) no JSON Schema, tipos TS e Go regenerados; paridade testada.
-  `hello.protocolVersion = 3`.
-- **R2** Argv do turno passa a ser:
+- **R1** Protocolo v3 no JSON Schema, tipos TS e Go regenerados; paridade testada; `hello.protocolVersion = 3`.
+  `done.waiting` NÃO entra no fio (é só do motor).
+- **R2** Argv do turno:
   ```
   -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages
+  --setting-sources "" --disable-slash-commands --no-chrome
   --tools Read,Edit,Write,Glob,Grep,Bash --permission-mode acceptEdits
   --mcp-config <arquivo> --strict-mcp-config --allowedTools mcp__yard
   --permission-prompt-tool mcp__yard__permission
   --append-system-prompt-file <arquivo> [--model …] [--resume …]
   ```
-  `cwd` = pasta do agente. O arquivo `--mcp-config` (0600, temporário, removido ao fim) declara um servidor
-  `yard` de stdio cujo comando é **o próprio binário do runner** com o subcomando `mcp` e variáveis
-  `YARD_MCP_SOCKET` (caminho do socket) e `YARD_MCP_TOKEN` (token do turno). Confirme flags e nomes reais
-  com `claude --help` e grave fixtures reais (como no passo 1).
-- **R3** Subcomando `agents-yard-runner mcp`: servidor MCP por stdio (JSON-RPC 2.0, `initialize`,
-  `tools/list`, `tools/call`) usando biblioteca Go madura de MCP se houver (ex.: `github.com/modelcontextprotocol/go-sdk`
-  ou `github.com/mark3labs/mcp-go`), senão implementação mínima testada. Expõe:
-  - a ferramenta `permission` (entrada `{ tool_name, input, tool_use_id? }`) → pergunta ao runner
-    `kind:'permission'` e devolve, como texto, o JSON `{ behavior, updatedInput | message }`;
-  - as ferramentas que o servidor listar (`kind:'list'`), cujas chamadas viram `kind:'call'`.
-  Fala com o runner por um socket Unix local (`<RUNNER_HOME>/run/mcp-<turnId>.sock`, 0600) com o token
-  do turno; token errado → erro. Não tem ferramentas próprias.
-- **R4** O runner, para cada turno, abre esse socket, repassa cada pedido como frame `mcp.call`
-  (`turnId`, `toolToken`, `workdir`) e devolve o `mcp.result`; fecha e remove o socket no fim do turno.
-  Pedido sem resposta do servidor em 5 min → erro `timeout` para o CLI.
-- **R5** Eventos: cada bloco `tool_use` do stream-json vira `event tool_call {toolUseId, name, input,
-  origin}` (`origin: 'native'` se o nome começa com `mcp__yard__`, senão `'cli'`; a ferramenta `permission`
-  NÃO gera evento); cada `tool_result` vira `event tool_result {toolUseId, ok, output}` (output truncado a
-  16 KiB). Ordem preservada; deltas de texto continuam como antes.
-- **R6** Nada muda no tratamento de erros do passo 1 (classificação, cancelamento, timeout, truncamento).
+  `cwd` = pasta do agente. Confirme cada flag com `claude --help` (2.1.x) e registre na spec o que mudar.
+- **R3** **Ponte MCP HTTP no próprio processo do runner**, uma por turno: `net.Listen("tcp", "127.0.0.1:0")`,
+  servidor MCP Streamable HTTP mínimo (JSON-RPC 2.0: `initialize`, `notifications/initialized`,
+  `tools/list`, `tools/call`, e responder `server/discover` se o CLI mandar) — implementação Go própria e
+  pequena, sem dependência externa, testada. Exige `Authorization: Bearer <segredo local>` (aleatório por
+  turno, diferente do `toolToken`, comparado em tempo constante). O `--mcp-config` (0600, temporário,
+  removido no fim) declara `{"mcpServers":{"yard":{"type":"http","url":"http://127.0.0.1:<porta>/mcp",
+  "headers":{"Authorization":"Bearer <segredo>"}}}}`.
+- **R4** Ferramentas expostas: `permission` (entrada `{ tool_name, input, tool_use_id? }` → frame
+  `mcp.call kind:'permission'` → devolve como texto o JSON `{behavior, updatedInput|message}`) e as que o
+  servidor listar (`kind:'list'`; chamadas → `kind:'call'`). Cada frame leva `turnId`, `toolToken`,
+  `workdir` e `home` (home do usuário do runner, para `~` e credenciais). Sem resposta do servidor em 5 min (relógio injetável) → erro para o CLI. Socket do servidor
+  caiu → erro imediato para o CLI.
+- **R5** Eventos (contratos §5): `tool_call` a partir de `tool_use` nas linhas `type:"assistant"` (as
+  parciais de `stream_event` com `input: {}` são ignoradas para ferramentas); `tool_result` a partir das
+  linhas `type:"user"` (string ou lista de blocos; `ok = !is_error`; output ≤ 16 KiB); `origin:'native'`
+  se o nome começa com `mcp__yard__`; `mcp__yard__permission` não gera evento. Ordem preservada.
+- **R6** Tratamento de erros, cancelamento, timeout e truncamento do passo 1 continuam valendo; o servidor
+  HTTP do turno fecha em qualquer fim de turno.
 
 ## Seams
-- `runTurn` com binário falso de Claude que lê o `--mcp-config`, lança o subcomando MCP de verdade e
-  executa um roteiro (chama `permission`, chama `tools/call`, emite `tool_use`/`tool_result`).
-- Servidor WebSocket de teste respondendo `mcp.call`.
+`runTurn` com binário falso de Claude que lê o `--mcp-config` e faz chamadas HTTP de verdade à ponte
+(permission, tools/list, tools/call) e emite `tool_use`/`tool_result` em linhas assistant/user; servidor
+WebSocket de teste respondendo `mcp.call`.
 
 ## Critérios de aceite
-- **A1** Argv de R2 completo; `--mcp-config` aponta para arquivo 0600 com o servidor `yard` = binário do
-  runner + `mcp`, removido ao fim do turno.
-- **A2** Um pedido `permission` feito pelo CLI falso chega ao servidor de teste como `mcp.call kind:'permission'`
-  com `workdir` e `toolToken` do turno, e a resposta volta ao CLI no formato do `--permission-prompt-tool`.
-- **A3** `tools/list` devolve o que o servidor listou; `tools/call` vira `mcp.call kind:'call'` e o
-  resultado volta.
-- **A4** Token errado no socket MCP → erro, nada repassado ao servidor.
-- **A5** `tool_use`/`tool_result` do stream-json viram eventos na ordem, com `origin` correto; a chamada de
-  `permission` não gera evento.
-- **A6** Fim do turno (normal, erro ou cancelamento) fecha e remove o socket e o arquivo de config.
-- **A7** Servidor que não responde `mcp.call` em 5 min (relógio encurtado no teste) → erro para o CLI.
+- **A1** Argv de R2 completo; `--mcp-config` 0600 com `type:"http"`, URL em 127.0.0.1 e header Bearer;
+  removido no fim.
+- **A2** `permission` do CLI falso → `mcp.call kind:'permission'` com `workdir` e `toolToken`; resposta volta
+  no formato do `--permission-prompt-tool`.
+- **A3** `tools/list` e `tools/call` repassados e respondidos.
+- **A4** Requisição à ponte sem Bearer ou com Bearer errado → 401, nada repassado.
+- **A5** `tool_use` (assistant) e `tool_result` (user, string e lista) viram eventos na ordem, com `origin`
+  correto; permission não gera evento; parcial com `input:{}` ignorado.
+- **A6** Qualquer fim de turno fecha a ponte (porta deixa de aceitar) e remove o arquivo de config.
+- **A7** `mcp.call` sem resposta em 5 min (encurtado) → erro para o CLI; socket caído → erro imediato.
 - **A8** Paridade Go↔TS dos frames v3.
-- **A9** Fixtures reais: um turno do Claude Code real que usa Write na pasta do agente e um que chama a
-  ferramenta de permissão (gravar o que for possível; documentar o que não for).
+- **A9** Fixtures reais (Claude Code 2.1.x): turno que usa Write na pasta; turno com Bash que passa pelo
+  permission; turno com `ask_user` pela ponte. Documentar o que não for possível gravar.
+- **A10** `toolToken` não aparece no argv nem no ambiente do processo do CLI (teste lê o argv/env do binário falso).
 
 ## Verificação
 `cd runner && go build -o /dev/null ./... && go test ./... -race && go vet ./...`; na raiz `bun run lint`, `bun run test`.
