@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/json"
+	"os"
+	"reflect"
 	"testing"
 )
 
@@ -70,6 +72,26 @@ func TestA15GoBrainEventUnionCoversAllContractEvents(t *testing.T) {
 		if string(fields["type"]) != `"`+event.Type+`"` {
 			t.Errorf("A15: unexpected encoded event %s: %s", event.Type, data)
 		}
+	}
+}
+
+func TestA15GoBrainErrorCodesMatchSchema(t *testing.T) {
+	data, err := os.ReadFile("../packages/protocol/schema/frames.schema.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var schema struct {
+		Definitions map[string]struct {
+			Enum []string `json:"enum"`
+		} `json:"$defs"`
+	}
+	if err := json.Unmarshal(data, &schema); err != nil {
+		t.Fatal(err)
+	}
+	want := schema.Definitions["brainErrorCode"].Enum
+	got := []string{string(brainErrorMachineOffline), string(brainErrorCLIMissing), string(brainErrorCLINotLoggedIn), string(brainErrorPlanLimit), string(brainErrorSessionLost), string(brainErrorTimeout), string(brainErrorCrashed), string(brainErrorCanceled), string(brainErrorProtocol), string(brainErrorEmptyReply), string(brainErrorUnknown)}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("A15: Go error codes differ from schema: %v != %v", got, want)
 	}
 }
 
