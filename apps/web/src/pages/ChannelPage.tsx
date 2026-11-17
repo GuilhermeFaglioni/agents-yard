@@ -50,7 +50,7 @@ export function ChannelPage() {
         )}
       </header>
       <MessageList
-        key={channelId}
+        key={`messages-${channelId}`}
         state={state}
         agents={agents}
         lang={lang}
@@ -60,7 +60,7 @@ export function ChannelPage() {
         onAnswer={answerQuestion}
       />
       <Composer
-        key={channelId}
+        key={`composer-${channelId}`}
         channelId={channelId}
         agents={agents}
         onSend={send}

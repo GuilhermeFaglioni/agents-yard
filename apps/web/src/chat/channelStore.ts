@@ -46,7 +46,12 @@ export function createChannelStore({
   orgId,
   channelId,
   author,
-  clock = { setTimeout, clearTimeout },
+  // Wrappers: no navegador, `clock.setTimeout(...)` com o setTimeout nativo lança
+  // "Illegal invocation" (this errado) — era o que travava o `done` na tela.
+  clock = {
+    setTimeout: (fn: () => void, ms?: number) => setTimeout(fn, ms),
+    clearTimeout: (id: ReturnType<typeof setTimeout>) => clearTimeout(id),
+  },
 }: ChannelStoreArgs) {
   let state: ChannelState = emptyChannelState;
   let active = false;

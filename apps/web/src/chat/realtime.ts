@@ -35,10 +35,21 @@ export const wsRealtime: Realtime = {
         attempt = 0;
       };
       socket.onmessage = (e) => {
+        let event: ServerEvent;
         try {
-          handlers.onEvent(JSON.parse(String(e.data)) as ServerEvent);
+          event = JSON.parse(String(e.data)) as ServerEvent;
         } catch {
-          /* frame inválido: ignora */
+          return; /* frame inválido: ignora */
+        }
+        try {
+          handlers.onEvent(event);
+        } catch (error) {
+          // Erro ao aplicar um evento não pode sumir em silêncio (foi assim que o `done` travou).
+          console.error(
+            'Falha ao aplicar evento de tempo real',
+            event.type,
+            error,
+          );
         }
       };
       socket.onclose = () => {
