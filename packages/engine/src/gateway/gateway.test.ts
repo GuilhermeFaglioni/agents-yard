@@ -198,3 +198,45 @@ it('A8: an approval past its deadline conflicts as expired', async () => {
     await f.close();
   }
 });
+
+it('A9: the last approval resumes a waiting run and enqueues the next turn', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f);
+    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish() {} } });
+    await gateway.permission(ctx, { tool: 'Read', input: { file_path: '/etc/hosts' }, workdir: '/work/agent', home: '/home/runner' });
+    const [approval] = await f.db.select().from(schema.approvals);
+    await f.db.update(schema.agentRuns).set({ status: 'waiting_approval' }).where(eq(schema.agentRuns.id, ctx.runId));
+    await gateway.decideApproval({ orgId: f.orgId, approvalId: approval!.id, memberId: f.memberId, decision: 'approve' });
+    const [run] = await f.db.select().from(schema.agentRuns).where(eq(schema.agentRuns.id, ctx.runId));
+    expect(run?.status).toBe('queued');
+    expect(run?.turnSeq).toBe(2);
+    expect(f.queue.jobs).toContainEqual({ name: 'agent_run.execute', payload: { runId: ctx.runId }, jobKey: `run:${ctx.runId}:2`, priority: 0 });
+  } finally {
+    await f.close();
+  }
+});
+
+it('A9: approval leaves a waiting question, then its answer resumes the run', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f);
+    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish() {} } });
+    await gateway.permission(ctx, { tool: 'Read', input: { file_path: '/etc/hosts' }, workdir: '/work/agent', home: '/home/runner' });
+    await gateway.call(ctx, { name: 'ask_user', input: { question: 'Qual opção?' } });
+    const [approval] = await f.db.select().from(schema.approvals);
+    const [question] = await f.db.select().from(schema.agentQuestions);
+    await f.db.update(schema.agentRuns).set({ status: 'waiting_approval' }).where(eq(schema.agentRuns.id, ctx.runId));
+    await gateway.decideApproval({ orgId: f.orgId, approvalId: approval!.id, memberId: f.memberId, decision: 'deny' });
+    const [waiting] = await f.db.select().from(schema.agentRuns).where(eq(schema.agentRuns.id, ctx.runId));
+    expect(waiting?.status).toBe('waiting_input');
+    expect(f.queue.jobs).toHaveLength(0);
+    await gateway.answerQuestion({ orgId: f.orgId, questionId: question!.id, memberId: f.memberId, answer: 'A' });
+    const [queued] = await f.db.select().from(schema.agentRuns).where(eq(schema.agentRuns.id, ctx.runId));
+    expect(queued?.status).toBe('queued');
+    expect(queued?.turnSeq).toBe(2);
+    expect(f.queue.jobs[0]?.jobKey).toBe(`run:${ctx.runId}:2`);
+  } finally {
+    await f.close();
+  }
+});
