@@ -378,6 +378,37 @@ it('R3: mostra nomes de pessoas e handles de agentes no contexto', async () => {
   }
 });
 
+it('R3: trunca cada mensagem a 2000 caracteres e grava dados do passo context', async () => {
+  const turns: Array<{ prompt: string; systemPromptLength: number }> = [];
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run(turn) {
+      turns.push({ prompt: turn.prompt, systemPromptLength: turn.systemPrompt.length });
+      yield { type: 'done', text: 'ok', sessionId: null };
+    },
+  }));
+  try {
+    const base = Date.UTC(2027, 0, 1);
+    await insertChannelMessage(f, 'x'.repeat(2500), new Date(base));
+    const runId = await insertRun(f, 'gatilho', new Date(base + 1000));
+    await f.engine.executeRun(runId);
+    const prompt = turns[0]?.prompt ?? '';
+    expect(prompt).toContain(`[Member] ${'x'.repeat(2000)}`);
+    expect(prompt).not.toContain('x'.repeat(2001));
+    const contextStep = (await f.db.select().from(schema.agentRunSteps)).find(
+      (step) => step.kind === 'context',
+    );
+    expect(contextStep?.data).toMatchObject({
+      promptLength: prompt.length,
+      systemPromptLength: turns[0]?.systemPromptLength,
+      resumedSession: false,
+      messageCount: 2,
+    });
+  } finally {
+    await f.close();
+  }
+});
+
 it('A8: retentativas usam novo job e falha final publica transições', async () => {
   const f = await createEngineFixture(() => ({
     kind: 'claude_code',
