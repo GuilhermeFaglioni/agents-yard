@@ -257,3 +257,50 @@ it('A10: deciding while the run is still running records only, with no queue tra
     await f.close();
   }
 });
+
+it('A11: expiry at 24 hours expires approval and question, then resumes once none remain', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f);
+    let now = new Date('2026-11-17T12:00:00.000Z');
+    const events: unknown[] = [];
+    const gateway = createToolGateway({ db: f.db, queue: f.queue, clock: () => now, events: { publish: (event) => events.push(event) } });
+    await gateway.permission(ctx, { tool: 'Read', input: { file_path: '/etc/hosts' }, workdir: '/work/agent', home: '/home/runner' });
+    await gateway.call(ctx, { name: 'ask_user', input: { question: 'Pode escolher?' } });
+    await f.db.update(schema.agentRuns).set({ status: 'waiting_approval' }).where(eq(schema.agentRuns.id, ctx.runId));
+    now = new Date(now.getTime() + 24 * 60 * 60 * 1000);
+    expect(await gateway.expirePending()).toBe(2);
+    const [run] = await f.db.select().from(schema.agentRuns).where(eq(schema.agentRuns.id, ctx.runId));
+    expect(run?.status).toBe('queued');
+    expect(run?.turnSeq).toBe(2);
+    expect(f.queue.jobs).toHaveLength(1);
+    expect((await f.db.select().from(schema.approvals))[0]?.status).toBe('expired');
+    expect((await f.db.select().from(schema.agentQuestions))[0]?.status).toBe('expired');
+  } finally {
+    await f.close();
+  }
+});
+
+it('A11: closeRun expires pending items in its transaction without a resume', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f);
+    const events: unknown[] = [];
+    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish: (event) => events.push(event) } });
+    await gateway.permission(ctx, { tool: 'Read', input: { file_path: '/etc/hosts' }, workdir: '/work/agent', home: '/home/runner' });
+    await gateway.call(ctx, { name: 'ask_user', input: { question: 'Escolha?' } });
+    await f.db.transaction(async (tx) => {
+      await tx.update(schema.agentRuns).set({ status: 'failed' }).where(eq(schema.agentRuns.id, ctx.runId));
+      await gateway.closeRun(tx, ctx.runId);
+    });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect((await f.db.select().from(schema.approvals))[0]?.status).toBe('expired');
+    expect((await f.db.select().from(schema.agentQuestions))[0]?.status).toBe('expired');
+    expect(f.queue.jobs).toHaveLength(0);
+    expect(events).toHaveLength(4);
+    expect((events[2] as { approval?: { status?: string } }).approval?.status).toBe('expired');
+    expect((events[3] as { question?: { status?: string } }).question?.status).toBe('expired');
+  } finally {
+    await f.close();
+  }
+});
