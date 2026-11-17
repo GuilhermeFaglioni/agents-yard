@@ -2,6 +2,14 @@ import { newId, schema } from '@agents-yard/db';
 import { and, desc, eq, gt, lt, or, sql } from 'drizzle-orm';
 import type { BrainEvent, BrainTurn, EngineDeps, EngineEvent } from './types';
 
+const truncateReply = (text: string) => {
+  const suffix = '…[truncado]';
+  const characters = Array.from(text);
+  const maxLength = 20_000;
+  if (characters.length <= maxLength) return text;
+  return `${characters.slice(0, maxLength - Array.from(suffix).length).join('')}${suffix}`;
+};
+
 export function createRunHandlers({
   db,
   queue,
@@ -389,7 +397,7 @@ export function createRunHandlers({
           channelId: run.channelId,
           authorKind: 'agent',
           authorAgentId: agent.id,
-          body: finalText.trim(),
+          body: truncateReply(finalText.trim()),
           hop: trigger.hop + 1,
           runId,
         });
