@@ -142,6 +142,7 @@ export function createRunHandlers({
     const turnEvents: BrainEvent[] = [];
     const usageEvents: Extract<BrainEvent, { type: 'usage' }>[] = [];
     let finalText = '';
+    let sawDone = false;
     let fail: { code: string; message: string; retryable: boolean } | undefined;
     let lastHeartbeatAt = now.getTime();
     const publish = async (ev: EngineEvent) => events.publish(ev);
@@ -181,6 +182,7 @@ export function createRunHandlers({
           continue;
         }
         if (ev.type === 'done') {
+          sawDone = true;
           turnEvents.push(ev);
           finalText = ev.text;
           if (ev.sessionId)
@@ -230,7 +232,7 @@ export function createRunHandlers({
         retryable: true,
       };
     }
-    if (!fail && !finalText)
+    if (!fail && !sawDone)
       fail = {
         code: 'crashed',
         message: 'Brain stream ended without result',
