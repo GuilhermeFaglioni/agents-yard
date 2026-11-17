@@ -6,7 +6,8 @@
   "scripts": {
     "build": "tsc --noEmit",
     "typecheck": "tsc --noEmit",
-    "generate": "json2ts -i schema/frames.schema.json -o src/generated.ts"
+    "generate": "json2ts -i schema/frames.schema.json -o src/generated.ts",
+    "test": "bun test src"
   },
   "devDependencies": {
     "json-schema-to-typescript": "^15.0.4",

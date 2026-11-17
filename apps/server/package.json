@@ -5,7 +5,8 @@
   "scripts": {
     "dev": "bun --env-file=../../.env --watch src/index.ts",
     "build": "bun build src/index.ts --target=bun --outdir=dist",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "bun test src"
   },
   "dependencies": {
     "@agents-yard/db": "workspace:*",

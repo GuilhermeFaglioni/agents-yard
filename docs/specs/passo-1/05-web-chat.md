@@ -1,60 +1,66 @@
 # Fatia 05 — Web: chat mínimo
 
-**Dono:** frontend (Claude Sonnet 5.5). **Depende de:** contratos §7–§8 (pode começar antes da fatia 04,
-contra um mock), 06 (avatar). **Branch:** `passo-1/05-web-chat`.
+**Dono:** frontend (Claude Sonnet 5.5). **Depende de:** contratos §7–§8 (começa contra fakes, antes da
+fatia 04), 06 (avatar e tokens em `packages/ui`). **Branch:** `passo-1/05-web-chat`.
 
 ## Objetivo
 Um chat mínimo em `apps/web`, já com o design system aprovado: login, um canal, lista de mensagens ao
 vivo, compositor com `@menção` e indicador de execução.
 
 ## Referências obrigatórias
-`design/design-system.md`, `design/tokens.css`, `design/explorations/22-chat-desktop.html` e
-`23-chat-mobile-pwa.html` (layout), `00-indice-telas.html`. Recriar em React + shadcn/ui + Tailwind v4;
-não copiar o HTML de referência para dentro do app.
+`design/design-system.md`, `design/explorations/22-chat-desktop.html` e `23-chat-mobile-pwa.html`
+(layout), `00-indice-telas.html`. Tokens e fontes vêm de `@agents-yard/ui/styles.css` (fatia 06).
+Recriar em React + shadcn/ui + Tailwind v4; não copiar o HTML de referência para dentro do app.
 
 ## Fora de escopo
 Threads, DMs, tarefas, cartões de aprovação, ficha do agente, várias organizações (usa a primeira do `/api/me`).
 
 ## Requisitos
-- **R1** `design/tokens.css` aplicado como tema global (escuro padrão, claro alternável, preferência
-  salva com `localStorage` em try/catch). Fontes Onest e Geist Mono servidas localmente (pacotes
-  `@fontsource`), não do Google Fonts.
-- **R2** Login com e-mail e senha (Better Auth client); rotas autenticadas redirecionam para `/login`;
+- **R1** Tema: importa `@agents-yard/ui/styles.css`; escuro padrão, claro alternável, preferência em
+  `localStorage` com try/catch. Nenhuma fonte ou CSS externo.
+- **R2** Login com e-mail e senha (cliente do Better Auth): erro de credencial mostrado no formulário;
+  após login, vai para o primeiro canal da primeira org; rotas autenticadas sem sessão vão para `/login`;
   sem link de cadastro.
-- **R3** Layout: barra lateral com os canais (`GET …/channels`) e área do canal. No celular (< 768 px) a
-  barra vira gaveta; superfícies opacas no celular e com `prefers-reduced-transparency` (regra do design system).
-- **R4** Lista de mensagens: pessoa com balão, agente sem balão (design system), avatar do agente via
-  componente da fatia 06, agrupamento de mensagens seguidas do mesmo autor, horário, rolagem fixa no fim
-  quando o usuário já está no fim; carregar anteriores ao rolar para cima (`before`).
-- **R5** Compositor: Enter envia, Shift+Enter quebra linha; `@` abre sugestão dos agentes do canal
-  (`GET …/members`), navegável por teclado; rascunho preservado ao trocar de canal; envio que falha fica
-  no compositor com "tentar de novo".
-- **R6** Tempo real via `/api/ws`: `message.created` insere (sem duplicar a mensagem otimista do próprio
-  usuário); `run.updated` e `run.delta` mostram, sob a mensagem-gatilho, o agente "executando" com o texto
-  parcial ao vivo; ao `done` o texto parcial dá lugar à mensagem real; `failed` mostra o erro de forma
-  legível (mapa de `errorCode` para texto em pt-BR e en-US) — esperar é estado, não mensagem.
-- **R7** Reconexão do WebSocket com backoff e recarga das mensagens perdidas ao reconectar.
-- **R8** Todos os textos em i18n (pt-BR padrão, en-US).
-- **R9** Acessibilidade: navegação por teclado no compositor e na sugestão de menção, foco visível,
-  `aria-live` para mensagens novas, contraste dos tokens, `prefers-reduced-motion`.
+- **R3** Layout: barra lateral com os canais e área do canal. Abaixo de 768 px a barra vira gaveta;
+  superfícies opacas no celular e com `prefers-reduced-transparency`.
+- **R4** Mensagens: pessoa com balão, agente sem balão, avatar do agente com `<AgentAvatar>` (fatia 06),
+  pessoa com círculo e inicial; agrupamento de mensagens seguidas do mesmo autor (até 5 min); horário;
+  fica no fim se o usuário já estava no fim; carrega anteriores ao rolar para cima (`before`).
+- **R5** Compositor: Enter envia, Shift+Enter quebra linha; `@` sugere os agentes do canal, navegável por
+  teclado; rascunho por canal preservado ao trocar; cada envio leva um `clientId` (UUID) e aparece na hora
+  como otimista; falha deixa a mensagem marcada com "tentar de novo" (mesmo `clientId`).
+- **R6** Tempo real via `/api/ws`: `message.created` substitui a otimista com o mesmo `clientId` (ou
+  insere, sem duplicar, venha antes ou depois da resposta do POST); `run.updated` e `run.delta` mostram,
+  logo abaixo da mensagem-gatilho (`triggerMessageId`), o agente com o estado e o texto parcial ao vivo;
+  `done` dá lugar à mensagem real; `failed` mostra o erro legível (mapa de `RunErrorCode`, incluindo
+  `stale`, em pt-BR e en-US). Esperar é estado, não mensagem.
+- **R7** Mapa `RunDTO.status` → `AgentState` do avatar: `queued` → `idle` com rótulo "na fila";
+  `running` sem delta → `running`; `running` com delta chegando → `typing`; `done` → `done` (por 3 s);
+  `failed` → `blocked`; `canceled` → `paused`.
+- **R8** Reconexão do WebSocket com backoff; ao reconectar, recarrega a página atual de mensagens e `runs`.
+- **R9** Textos em i18n (pt-BR padrão, en-US).
+- **R10** Acessibilidade: teclado no compositor e na sugestão, foco visível, `aria-live` para mensagens
+  novas, `prefers-reduced-motion`.
 
 ## Seams
-- Uma camada `api` (fetch) e uma `realtime` (WS) com interface pequena; testes usam implementações falsas.
-- Lógica pura testável sem DOM: agrupamento de mensagens, parser de menções no compositor, redutor do
-  estado do canal (mensagens + execuções + deltas).
+- Camadas `api` (fetch) e `realtime` (WS) com interface pequena; testes usam fakes.
+- Lógica pura sem DOM: redutor do estado do canal (mensagens + otimistas + execuções + deltas),
+  agrupamento, parser de menção do compositor, mapa de estado do avatar.
 
-## Critérios de aceite
-- **A1** Redutor: `message.created` de uma mensagem já presente (otimista) não duplica.
-- **A2** Redutor: sequência `run.updated(running)` → `run.delta`×N → `message.created` (do agente) →
-  `run.updated(done)` termina com uma única mensagem do agente e nenhum indicador ativo.
-- **A3** Redutor: `run.updated(failed, errorCode)` deixa o indicador em estado de erro com o texto mapeado.
-- **A4** Agrupamento: mensagens do mesmo autor em até 5 min agrupam; mudança de autor quebra o grupo.
-- **A5** Menção: digitar `@ya` sugere `yardie`; Enter na sugestão insere `@yardie `; Enter fora da
-  sugestão envia.
-- **A6** Rotas protegidas sem sessão redirecionam para `/login`.
-- **A7** `bun run build` gera a PWA sem erros e sem fontes externas.
-- **A8** Revisão visual: o orquestrador abre a tela e compara com `22-chat-desktop.html` e `23-chat-mobile-pwa.html`
-  (relatar com capturas).
+## Critérios de aceite (automatizados)
+- **A1** Redutor: otimista + `message.created` com o mesmo `clientId` (em qualquer ordem em relação à
+  resposta do POST) → uma mensagem só.
+- **A2** Redutor: `run.updated(running)` → `run.delta`×N → `message.created` (do agente) →
+  `run.updated(done)` → uma mensagem do agente e nenhum indicador ativo (após o tempo de `done`).
+- **A3** Redutor: `run.updated(failed, 'stale')` → indicador em erro com o texto mapeado.
+- **A4** Agrupamento: mesmo autor em até 5 min agrupa; outro autor ou intervalo maior quebra.
+- **A5** Menção: `@ya` sugere `yardie`; Enter na sugestão insere `@yardie `; Enter fora da sugestão envia.
+- **A6** Mapa de estado (R7) para cada status.
+- **A7** Rotas protegidas sem sessão redirecionam para `/login`.
+- **A8** `bun run build` gera a PWA sem erros e o bundle não referencia `fonts.googleapis.com`.
+
+## Verificação do orquestrador (manual, pós-fatia)
+- **M1** Abrir as telas (desktop e 390 px) e comparar com `22-chat-desktop.html` e `23-chat-mobile-pwa.html`, com capturas.
 
 ## Verificação
-`bun test` do web, `bun run typecheck`, `bun run lint`, `bun run build`.
+Testes do web, `bun run typecheck`, `bun run lint`, `bun run build`.

@@ -18,11 +18,11 @@ Regras de negócio (menções, execuções): ficam na fatia 03. Rotas: fatia 04.
 - **R3** `createDb(connection)` exportado: recebe um pool `pg` ou uma instância PGlite e devolve o
   cliente Drizzle tipado. O `db` padrão continua existindo para o servidor.
 - **R4** `newId()` exportado, gerando UUID v7.
-- **R5** Script `bun run db:seed` idempotente: cria (se não existirem) a org `yard`, um usuário
-  `dev@agents.yard` com senha vinda de `SEED_PASSWORD` (via Better Auth, não SQL direto — ou, se a
-  fatia não tiver acesso ao Better Auth, deixa o usuário para a fatia 04 e documenta), o membro, o canal
-  `geral`, a máquina `local` com `token_hash = sha256(RUNNER_TOKEN)` e o agente `@yardie`
-  (`brain = claude_code`, instruções curtas), todos membros de `geral`.
+- **R5** Função `seedWorkspace(db, { ownerUserId, runnerTokenHash })` idempotente: cria (se não
+  existirem) a org `yard`, o membro `owner` ligado ao usuário recebido, o canal `geral`, a máquina
+  `local` com o `token_hash` recebido e o agente `@yardie` (`brain = claude_code`, `machine_id` = `local`,
+  instruções curtas), com o membro e o agente em `geral`. Devolve os ids. **Não** cria usuário nem senha:
+  o CLI `db:seed` com Better Auth é da fatia 04.
 - **R6** Helper de teste `createTestDb()` (PGlite em memória com as migrações aplicadas), exportado de
   um subpath só de teste (`@agents-yard/db/testing`).
 
@@ -35,11 +35,15 @@ Regras de negócio (menções, execuções): ficam na fatia 03. Rotas: fatia 04.
 - **A3** Inserir dois passos com o mesmo `(run_id, seq)` falha por unicidade.
 - **A4** `agent_runs.status` fora do conjunto do §2 é rejeitado pelo banco.
 - **A5** `channel_members` com `member_id` e `agent_id` ambos preenchidos (ou ambos nulos) é rejeitado.
-- **A6** Mensagem com `author_kind = 'agent'` sem `author_agent_id` é rejeitada.
+- **A6** Check do autor da mensagem: `agent` sem `author_agent_id` é rejeitada; `member` com
+  `author_agent_id` é rejeitada; `system` com os dois nulos é aceita; corpo só com espaços é rejeitado.
+- **A6b** Duas máquinas com o mesmo `token_hash` falham; duas mensagens com o mesmo `client_id` no
+  mesmo canal falham, e com `client_id` nulo não.
 - **A7** `handle` com maiúscula ou espaço é rejeitado; dois agentes com o mesmo `handle` na mesma org falham.
 - **A8** Toda tabela nova tem coluna `org_id not null` (teste lê o catálogo do banco).
 - **A9** `newId()` gera IDs únicos e ordenáveis no tempo (dois IDs gerados em sequência ordenam corretamente).
-- **A10** Rodar o seed duas vezes não duplica nada (teste contra PGlite, com o passo do Better Auth isolado).
+- **A10** `seedWorkspace` chamado duas vezes (com um `user` inserido pelo teste) não duplica nada e
+  devolve os mesmos ids.
 
 ## Verificação
 `bun run typecheck`, `bun run lint`, `bun test` do pacote, `bun run db:generate` sem diferença pendente.

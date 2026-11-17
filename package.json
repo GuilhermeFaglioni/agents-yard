@@ -11,7 +11,7 @@
     "typecheck": "bun run --filter '*' typecheck",
     "lint": "biome check apps packages runner package.json tsconfig.json biome.json .editorconfig .gitignore .env.example README.md Dockerfile docker-compose.yml",
     "format": "biome format --write apps packages runner package.json tsconfig.json biome.json .editorconfig .gitignore .env.example README.md Dockerfile docker-compose.yml",
-    "test": "bun test apps/server/src/index.test.ts apps/web/src/main.test.ts packages/db/src/schema.test.ts packages/engine/src/index.test.ts packages/providers/src/index.test.ts packages/protocol/src/index.test.ts packages/ui/src/index.test.ts && cd runner && go test ./...",
+    "test": "bun run --filter \"*\" test && cd runner && go test ./...",
     "db:generate": "cd packages/db && bun run generate",
     "db:migrate": "cd packages/db && bun --env-file=../../.env run migrate",
     "runner:build": "cd runner && mkdir -p bin && go build -o bin/agents-yard-runner .",
