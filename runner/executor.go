@@ -1,0 +1,569 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+	"unicode/utf8"
+)
+
+type brainTurnWire struct {
+	RunID           string         `json:"runId"`
+	Agent           brainAgentWire `json:"agent"`
+	SessionKey      string         `json:"sessionKey"`
+	ResumeSessionID *string        `json:"resumeSessionId"`
+	SystemPrompt    string         `json:"systemPrompt"`
+	Prompt          string         `json:"prompt"`
+}
+
+type brainAgentWire struct {
+	ID     string  `json:"id"`
+	Handle string  `json:"handle"`
+	Name   string  `json:"name"`
+	Model  *string `json:"model"`
+}
+
+type brainEvent struct {
+	Type             string         `json:"type"`
+	SessionID        string         `json:"sessionId,omitempty"`
+	Text             string         `json:"text,omitempty"`
+	Source           string         `json:"source,omitempty"`
+	Model            string         `json:"model,omitempty"`
+	InputTokens      int64          `json:"inputTokens,omitempty"`
+	OutputTokens     int64          `json:"outputTokens,omitempty"`
+	CacheReadTokens  int64          `json:"cacheReadTokens,omitempty"`
+	CacheWriteTokens int64          `json:"cacheWriteTokens,omitempty"`
+	CostUSD          float64        `json:"costUsd,omitempty"`
+	Partial          bool           `json:"partial"`
+	ResetsAt         *string        `json:"resetsAt"`
+	Code             brainErrorCode `json:"code,omitempty"`
+	Message          string         `json:"message,omitempty"`
+	Retryable        bool           `json:"retryable,omitempty"`
+}
+
+type synchronizedBuffer struct {
+	mu     sync.Mutex
+	buffer bytes.Buffer
+}
+
+func (buffer *synchronizedBuffer) Write(data []byte) (int, error) {
+	buffer.mu.Lock()
+	defer buffer.mu.Unlock()
+	return buffer.buffer.Write(data)
+}
+func (buffer *synchronizedBuffer) String() string {
+	buffer.mu.Lock()
+	defer buffer.mu.Unlock()
+	return buffer.buffer.String()
+}
+
+func (event brainEvent) MarshalJSON() ([]byte, error) {
+	switch event.Type {
+	case "session":
+		return json.Marshal(struct {
+			Type      string `json:"type"`
+			SessionID string `json:"sessionId"`
+		}{event.Type, event.SessionID})
+	case "text_delta":
+		return json.Marshal(struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		}{event.Type, event.Text})
+	case "usage":
+		return json.Marshal(struct {
+			Type             string  `json:"type"`
+			Source           string  `json:"source"`
+			Model            string  `json:"model"`
+			InputTokens      int64   `json:"inputTokens"`
+			OutputTokens     int64   `json:"outputTokens"`
+			CacheReadTokens  int64   `json:"cacheReadTokens"`
+			CacheWriteTokens int64   `json:"cacheWriteTokens"`
+			CostUSD          float64 `json:"costUsd"`
+			Partial          bool    `json:"partial"`
+		}{event.Type, event.Source, event.Model, event.InputTokens, event.OutputTokens, event.CacheReadTokens, event.CacheWriteTokens, event.CostUSD, event.Partial})
+	case "limit":
+		return json.Marshal(struct {
+			Type     string  `json:"type"`
+			ResetsAt *string `json:"resetsAt"`
+		}{event.Type, event.ResetsAt})
+	case "done":
+		var sessionID *string
+		if event.SessionID != "" {
+			sessionID = &event.SessionID
+		}
+		return json.Marshal(struct {
+			Type      string  `json:"type"`
+			Text      string  `json:"text"`
+			SessionID *string `json:"sessionId"`
+		}{event.Type, event.Text, sessionID})
+	case "error":
+		return json.Marshal(struct {
+			Type      string `json:"type"`
+			Code      string `json:"code"`
+			Message   string `json:"message"`
+			Retryable bool   `json:"retryable"`
+		}{event.Type, string(event.Code), event.Message, event.Retryable})
+	default:
+		return nil, fmt.Errorf("unsupported brain event %q", event.Type)
+	}
+}
+
+type turnResult struct {
+	OK        bool       `json:"ok"`
+	Text      string     `json:"text,omitempty"`
+	SessionID string     `json:"sessionId,omitempty"`
+	Error     *turnError `json:"error,omitempty"`
+}
+
+type turnError struct {
+	Code      brainErrorCode `json:"code"`
+	Message   string         `json:"message"`
+	Retryable bool           `json:"retryable"`
+}
+
+var validHandle = regexp.MustCompile(`^[a-z0-9_]{2,32}$`)
+
+func runTurn(ctx context.Context, turn brainTurnWire, emit func(brainEvent) error) turnResult {
+	return runTurnWithTimeout(ctx, turn, emit, turnIdleTimeout())
+}
+
+func turnIdleTimeout() time.Duration {
+	const defaultTimeout = 10 * time.Minute
+	configured := os.Getenv("TURN_IDLE_TIMEOUT")
+	if configured == "" {
+		return defaultTimeout
+	}
+	duration, err := time.ParseDuration(configured)
+	if err != nil || duration <= 0 {
+		return defaultTimeout
+	}
+	return duration
+}
+
+func runTurnWithTimeout(ctx context.Context, turn brainTurnWire, emit func(brainEvent) error, idleTimeout time.Duration) turnResult {
+	bin := os.Getenv("CLAUDE_BIN")
+	if bin == "" {
+		bin = "claude"
+	}
+	if _, err := exec.LookPath(bin); err != nil {
+		return failTurn("cli_missing", "Claude Code executable not found", false)
+	}
+	workDir, err := agentWorkDir(turn.Agent)
+	if err != nil {
+		return failTurn("protocol", err.Error(), false)
+	}
+	if err := os.MkdirAll(workDir, 0700); err != nil {
+		return failTurn("unknown", "could not create agent working directory", false)
+	}
+	if err := os.Chmod(workDir, 0700); err != nil {
+		return failTurn("unknown", "could not protect agent working directory", false)
+	}
+	systemFile, err := os.CreateTemp("", "agents-yard-system-*.txt")
+	if err != nil {
+		return failTurn("unknown", "could not create system prompt file", false)
+	}
+	systemPath := systemFile.Name()
+	defer os.Remove(systemPath)
+	if err := systemFile.Chmod(0600); err != nil {
+		systemFile.Close()
+		return failTurn("unknown", "could not protect system prompt file", false)
+	}
+	if _, err := systemFile.WriteString(turn.SystemPrompt); err != nil {
+		systemFile.Close()
+		return failTurn("unknown", "could not write system prompt file", false)
+	}
+	if err := systemFile.Close(); err != nil {
+		return failTurn("unknown", "could not close system prompt file", false)
+	}
+	args := []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--tools", "", "--permission-prompts", "none", "--strict-mcp-config", "--append-system-prompt-file", systemPath}
+	if turn.Agent.Model != nil && *turn.Agent.Model != "" {
+		args = append(args, "--model", *turn.Agent.Model)
+	}
+	if turn.ResumeSessionID != nil {
+		args = append(args, "--resume", *turn.ResumeSessionID)
+	}
+	cmd := exec.Command(bin, args...)
+	cmd.Dir = workDir
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return failTurn("unknown", "could not open Claude stdin", false)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return failTurn("unknown", "could not open Claude stdout", false)
+	}
+	var stderr synchronizedBuffer
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		if errors.Is(err, exec.ErrNotFound) {
+			return failTurn("cli_missing", "Claude Code executable not found", false)
+		}
+		return failTurn("crashed", "Claude Code could not start", true)
+	}
+	input, _ := json.Marshal(map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": []any{map[string]any{"type": "text", "text": turn.Prompt}}}})
+	_, writeErr := stdin.Write(append(input, '\n'))
+	closeErr := stdin.Close()
+	if writeErr != nil || closeErr != nil {
+		killProcessGroup(cmd.Process.Pid)
+		_ = cmd.Wait()
+		return failTurn("crashed", "could not send prompt to Claude Code", true)
+	}
+	type lineResult struct {
+		line []byte
+		err  error
+		done bool
+	}
+	lines := make(chan lineResult, 1)
+	go func() {
+		scanner := bufio.NewScanner(stdout)
+		scanner.Buffer(make([]byte, 64*1024), 2*1024*1024)
+		for scanner.Scan() {
+			line := append([]byte(nil), scanner.Bytes()...)
+			lines <- lineResult{line: line}
+		}
+		lines <- lineResult{err: scanner.Err(), done: true}
+	}()
+	timer := time.NewTimer(idleTimeout)
+	defer timer.Stop()
+	var finalText, sessionID string
+	var resultError *turnResult
+	var modelName string
+	var pendingText strings.Builder
+	var batchTimer *time.Timer
+	var batchChannel <-chan time.Time
+	flushText := func() error {
+		if pendingText.Len() == 0 {
+			return nil
+		}
+		text := pendingText.String()
+		pendingText.Reset()
+		batchChannel = nil
+		if batchTimer != nil {
+			batchTimer.Stop()
+		}
+		for len(text) > 0 {
+			end := len(text)
+			if end > 256*1024 {
+				end = 256 * 1024
+			}
+			for end > 0 && !utf8.ValidString(text[:end]) {
+				end--
+			}
+			if end == 0 {
+				return fmt.Errorf("could not split text delta at UTF-8 boundary")
+			}
+			if err := emit(brainEvent{Type: "text_delta", Text: text[:end]}); err != nil {
+				return err
+			}
+			text = text[end:]
+		}
+		return nil
+	}
+	var hadResult bool
+	for {
+		select {
+		case <-ctx.Done():
+			killProcessGroup(cmd.Process.Pid)
+			_ = cmd.Wait()
+			return failTurn("canceled", "turn canceled", false)
+		case <-timer.C:
+			killProcessGroup(cmd.Process.Pid)
+			_ = cmd.Wait()
+			return failTurn("timeout", "Claude Code produced no output before the idle timeout", true)
+		case <-batchChannel:
+			if err := flushText(); err != nil {
+				killProcessGroup(cmd.Process.Pid)
+				_ = cmd.Wait()
+				return failTurn("canceled", "event delivery canceled", false)
+			}
+		case item := <-lines:
+			if item.done {
+				_ = flushText()
+				goto finished
+			}
+			if item.err != nil {
+				killProcessGroup(cmd.Process.Pid)
+				_ = cmd.Wait()
+				return failTurn("protocol", "could not read Claude Code output", false)
+			}
+			if len(item.line) == 0 {
+				continue
+			}
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
+			timer.Reset(idleTimeout)
+			var row map[string]json.RawMessage
+			if err := json.Unmarshal(item.line, &row); err != nil {
+				killProcessGroup(cmd.Process.Pid)
+				_ = cmd.Wait()
+				return failTurn("protocol", "Claude Code emitted a non-JSON line", false)
+			}
+			var typ string
+			_ = json.Unmarshal(row["type"], &typ)
+			switch typ {
+			case "system", "stream_event":
+				if typ == "system" {
+					_ = json.Unmarshal(row["model"], &modelName)
+				}
+				var sid string
+				_ = json.Unmarshal(row["session_id"], &sid)
+				if sid != "" && sessionID == "" {
+					sessionID = sid
+					if err := emit(brainEvent{Type: "session", SessionID: sid}); err != nil {
+						killProcessGroup(cmd.Process.Pid)
+						_ = cmd.Wait()
+						return failTurn("canceled", "event delivery canceled", false)
+					}
+				}
+				if typ == "stream_event" {
+					if text := streamText(row["event"]); text != "" {
+						pendingText.WriteString(text)
+						if batchChannel == nil {
+							batchTimer = time.NewTimer(50 * time.Millisecond)
+							batchChannel = batchTimer.C
+						}
+					}
+				}
+			case "rate_limit_event":
+				if err := flushText(); err != nil {
+					return failTurn("canceled", "event delivery canceled", false)
+				}
+				if rateLimitDenied(row) {
+					if err := emit(brainEvent{Type: "limit", ResetsAt: rateReset(row)}); err != nil {
+						killProcessGroup(cmd.Process.Pid)
+						_ = cmd.Wait()
+						return failTurn("canceled", "event delivery canceled", false)
+					}
+				}
+			case "result":
+				hadResult = true
+				if err := flushText(); err != nil {
+					killProcessGroup(cmd.Process.Pid)
+					_ = cmd.Wait()
+					return failTurn("canceled", "event delivery canceled", false)
+				}
+				errorResult := boolField(row["is_error"])
+				if raw, ok := row["result"]; !errorResult && (!ok || len(raw) == 0 || raw[0] != '"') {
+					killProcessGroup(cmd.Process.Pid)
+					_ = cmd.Wait()
+					return failTurn("protocol", "Claude Code result omitted textual result", false)
+				}
+				_ = json.Unmarshal(row["result"], &finalText)
+				if finalText == "" {
+					var errors []string
+					_ = json.Unmarshal(row["errors"], &errors)
+					finalText = strings.Join(errors, "; ")
+				}
+				_ = json.Unmarshal(row["session_id"], &sessionID)
+				var usage struct {
+					Input  int64 `json:"input_tokens"`
+					Output int64 `json:"output_tokens"`
+					Read   int64 `json:"cache_read_input_tokens"`
+					Write  int64 `json:"cache_creation_input_tokens"`
+				}
+				_ = json.Unmarshal(row["usage"], &usage)
+				if errorResult {
+					classified := classifyCLIError(finalText, stderr.String())
+					resultError = &classified
+					goto finished
+				}
+				model := modelName
+				if resultModel := stringField(row["model"]); resultModel != "" {
+					model = resultModel
+				}
+				if err := emit(brainEvent{Type: "usage", Source: "plan", Model: model, InputTokens: usage.Input, OutputTokens: usage.Output, CacheReadTokens: usage.Read, CacheWriteTokens: usage.Write, CostUSD: 0, Partial: false}); err != nil {
+					return failTurn("canceled", "event delivery canceled", false)
+				}
+			}
+		}
+	}
+finished:
+	waitErr := cmd.Wait()
+	if resultError != nil {
+		return *resultError
+	}
+	if waitErr != nil && !hadResult {
+		return failTurn("crashed", "Claude Code exited without a result", true)
+	}
+	if !hadResult {
+		return failTurn("crashed", "Claude Code exited without a result", true)
+	}
+	if strings.TrimSpace(finalText) == "" {
+		return failTurn("empty_reply", "Claude Code returned an empty reply", false)
+	}
+	if sessionID == "" {
+		return failTurn("protocol", "Claude Code result omitted session_id", false)
+	}
+	return turnResult{OK: true, Text: truncateResult(finalText), SessionID: sessionID}
+}
+
+func agentWorkDir(agent brainAgentWire) (string, error) {
+	if !validHandle.MatchString(agent.Handle) || len(agent.ID) < 8 {
+		return "", fmt.Errorf("invalid agent identity")
+	}
+	home := os.Getenv("RUNNER_HOME")
+	if home == "" {
+		home = filepath.Join(userHome(), ".agents-yard-runner")
+	}
+	agents := filepath.Join(home, "agents")
+	target := filepath.Join(agents, agent.Handle+"-"+agent.ID[:8])
+	agentsAbs, err := filepath.Abs(agents)
+	if err != nil {
+		return "", err
+	}
+	targetAbs, err := filepath.Abs(target)
+	if err != nil {
+		return "", err
+	}
+	rel, err := filepath.Rel(agentsAbs, targetAbs)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("agent directory escapes agents root")
+	}
+	if err := os.MkdirAll(agentsAbs, 0700); err != nil {
+		return "", err
+	}
+	rootInfo, err := os.Lstat(agentsAbs)
+	if err != nil {
+		return "", err
+	}
+	if rootInfo.Mode()&os.ModeSymlink != 0 || !rootInfo.IsDir() {
+		return "", fmt.Errorf("agents root must be a real directory")
+	}
+	rootReal, err := filepath.EvalSymlinks(agentsAbs)
+	if err != nil {
+		return "", err
+	}
+	targetInfo, err := os.Lstat(targetAbs)
+	if err == nil {
+		if targetInfo.Mode()&os.ModeSymlink != 0 || !targetInfo.IsDir() {
+			return "", fmt.Errorf("agent work directory must be a real directory")
+		}
+	} else if errors.Is(err, os.ErrNotExist) {
+		if err := os.Mkdir(targetAbs, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+			return "", err
+		}
+	} else {
+		return "", err
+	}
+	targetReal, err := filepath.EvalSymlinks(targetAbs)
+	if err != nil {
+		return "", err
+	}
+	realRel, err := filepath.Rel(rootReal, targetReal)
+	if err != nil || realRel == "." || realRel == ".." || strings.HasPrefix(realRel, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("resolved agent directory escapes agents root")
+	}
+	return targetReal, nil
+}
+
+func userHome() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "."
+	}
+	return home
+}
+
+func streamText(raw json.RawMessage) string {
+	var event struct {
+		Type  string `json:"type"`
+		Delta struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		} `json:"delta"`
+	}
+	if json.Unmarshal(raw, &event) != nil || event.Type != "content_block_delta" || event.Delta.Type != "text_delta" {
+		return ""
+	}
+	return event.Delta.Text
+}
+
+func boolField(raw json.RawMessage) bool {
+	var value bool
+	_ = json.Unmarshal(raw, &value)
+	return value
+}
+
+func stringField(raw json.RawMessage) string {
+	var value string
+	_ = json.Unmarshal(raw, &value)
+	return value
+}
+
+func classifyCLIError(message, stderr string) turnResult {
+	text := strings.ToLower(message + " " + stderr)
+	switch {
+	case strings.Contains(text, "not logged in"), strings.Contains(text, "please log in"), strings.Contains(text, "authentication required"):
+		return failTurn("cli_not_logged_in", "Claude Code is not logged in", false)
+	case strings.Contains(text, "usage limit"), strings.Contains(text, "plan limit"), strings.Contains(text, "rate limit"):
+		return failTurn("plan_limit", "Claude plan limit reached", true)
+	case strings.Contains(text, "session") && (strings.Contains(text, "not found") || strings.Contains(text, "does not exist") || strings.Contains(text, "could not be found")):
+		return failTurn("session_lost", "Claude session was not found", true)
+	case strings.Contains(text, "no conversation found"):
+		return failTurn("session_lost", "Claude session was not found", true)
+	default:
+		return failTurn("unknown", "Claude Code returned an unrecognized error", false)
+	}
+}
+
+func rateLimitDenied(raw map[string]json.RawMessage) bool {
+	var info struct {
+		Status string `json:"status"`
+	}
+	_ = json.Unmarshal(raw["rate_limit_info"], &info)
+	return info.Status == "rejected" || info.Status == "limited"
+}
+
+func rateReset(raw map[string]json.RawMessage) *string {
+	var info struct {
+		ResetsAt int64 `json:"resetsAt"`
+	}
+	_ = json.Unmarshal(raw["rate_limit_info"], &info)
+	if info.ResetsAt == 0 {
+		return nil
+	}
+	value := time.Unix(info.ResetsAt, 0).UTC().Format(time.RFC3339)
+	return &value
+}
+
+func killProcessGroup(pid int) {
+	_ = syscall.Kill(-pid, syscall.SIGTERM)
+	time.AfterFunc(5*time.Second, func() {
+		if err := syscall.Kill(-pid, 0); err == nil {
+			_ = syscall.Kill(-pid, syscall.SIGKILL)
+		}
+	})
+}
+
+func failTurn(code brainErrorCode, message string, retryable bool) turnResult {
+	return turnResult{OK: false, Error: &turnError{Code: code, Message: message, Retryable: retryable}}
+}
+
+func truncateResult(text string) string {
+	const max = 512 * 1024
+	marker := "…[truncado]"
+	if len(text) <= max {
+		return text
+	}
+	cut := text[:max-len(marker)]
+	for !utf8.ValidString(cut) {
+		cut = cut[:len(cut)-1]
+	}
+	return cut + marker
+}
