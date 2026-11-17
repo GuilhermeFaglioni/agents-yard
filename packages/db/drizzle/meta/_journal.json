@@ -22,6 +22,13 @@
       "when": 1794914100502,
       "tag": "0002_famous_lifeguard",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1794914142161,
+      "tag": "0003_young_mentor",
+      "breakpoints": true
     }
   ]
 }
