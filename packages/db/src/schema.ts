@@ -235,6 +235,7 @@ export const agentRuns = pgTable(
       .references((): AnyPgColumn => messages.id),
     status: text('status').notNull(),
     hop: integer('hop').notNull(),
+    turnSeq: integer('turn_seq').notNull().default(0),
     attempts: integer('attempts').notNull().default(0),
     transcript: jsonb('transcript').notNull(),
     brainSessionId: text('brain_session_id'),
@@ -252,7 +253,7 @@ export const agentRuns = pgTable(
     ),
     check(
       'agent_runs_status_check',
-      sql`${table.status} in ('queued', 'running', 'done', 'failed', 'canceled')`,
+      sql`${table.status} in ('queued', 'running', 'waiting_approval', 'waiting_input', 'done', 'failed', 'canceled')`,
     ),
     check('agent_runs_hop_check', sql`${table.hop} >= 0`),
   ],
