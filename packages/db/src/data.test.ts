@@ -1,4 +1,5 @@
 import { expect, it } from 'bun:test';
+import { sql } from 'drizzle-orm';
 import { schema } from './index';
 import { createTestDb } from './testing';
 
@@ -260,6 +261,26 @@ it('A7: restringe formato e unicidade de handle e nome de canal', async () => {
     await expect(Promise.resolve(db.insert(schema.channels).values({
       id: 'duplicate-channel', orgId: 'org-run', name: 'run',
     }))).rejects.toThrow();
+  } finally {
+    await db.$client.close();
+  }
+});
+
+it('A8: todas as tabelas novas têm org_id obrigatório no catálogo', async () => {
+  const db = await createTestDb();
+  try {
+    const result = await db.execute(sql`
+      select table_name
+      from information_schema.columns
+      where table_schema = 'public' and column_name = 'org_id' and is_nullable = 'NO'
+    `);
+    const tenantTables = new Set(result.rows.map((row) => row.table_name));
+    for (const tableName of [
+      'members', 'channels', 'channel_members', 'agents', 'machines', 'messages',
+      'agent_runs', 'agent_run_steps', 'usage_records',
+    ]) {
+      expect(tenantTables.has(tableName)).toBe(true);
+    }
   } finally {
     await db.$client.close();
   }
