@@ -134,6 +134,8 @@ export function createMachineHub({
   const machineForSocket = new Map<RunnerSocket, string>();
   const orgForSocket = new Map<RunnerSocket, string>();
   const protocolForSocket = new Map<RunnerSocket, number>();
+  const handshakeForSocket = new Map<RunnerSocket, { machineId: string; generation: number }>();
+  const handshakeGeneration = new Map<string, number>();
   const closed = new WeakSet<RunnerSocket>();
   const lastTouch = new Map<string, number>();
   const fire = (p: Promise<unknown>) => {
@@ -204,6 +206,10 @@ export function createMachineHub({
       timers.setTimeout(() => {
         if (!machineForSocket.has(socket)) {
           closed.add(socket);
+          const handshake = handshakeForSocket.get(socket);
+          if (handshake && handshakeGeneration.get(handshake.machineId) === handshake.generation) {
+            handshakeGeneration.set(handshake.machineId, handshake.generation + 1);
+          }
           socket.close(1008);
           clearHello(socket);
         }
@@ -272,10 +278,10 @@ export function createMachineHub({
       }
       if (closed.has(socket)) return;
       const old = sockets.get(machine.id);
-      sockets.set(machine.id, socket);
-      machineForSocket.set(socket, machine.id);
-      orgForSocket.set(socket, machine.orgId);
-      protocolForSocket.set(socket, frame.protocolVersion as number);
+      const generation = (handshakeGeneration.get(machine.id) ?? 0) + 1;
+      handshakeGeneration.set(machine.id, generation);
+      handshakeForSocket.set(socket, { machineId: machine.id, generation });
+      sockets.delete(machine.id);
       clearHello(socket);
       if (old && old !== socket) {
         closed.add(old);
@@ -297,19 +303,45 @@ export function createMachineHub({
           })
           .where(eq(schema.machines.id, machine.id));
       } catch {
-        if (sockets.get(machine.id) === socket) sockets.delete(machine.id);
+        handshakeForSocket.delete(socket);
         machineForSocket.delete(socket);
         orgForSocket.delete(socket);
         socket.close(1011);
+        if (handshakeGeneration.get(machine.id) === generation) {
+          try {
+            await db
+              .update(schema.machines)
+              .set({ online: false })
+              .where(eq(schema.machines.id, machine.id));
+          } catch {
+            /* failed handshake cleanup is best effort */
+          }
+        }
         return;
       }
-      if (closed.has(socket) || sockets.get(machine.id) !== socket) return;
+      if (
+        closed.has(socket) ||
+        handshakeGeneration.get(machine.id) !== generation ||
+        handshakeForSocket.get(socket)?.generation !== generation
+      ) {
+        handshakeForSocket.delete(socket);
+        return;
+      }
       lastTouch.set(machine.id, clock().getTime());
-      send(socket, {
-        type: 'welcome',
-        protocolVersion: 2,
-        machineId: machine.id,
-      });
+      try {
+        send(socket, { type: 'welcome', protocolVersion: 2, machineId: machine.id });
+      } catch {
+        closed.add(socket);
+        handshakeForSocket.delete(socket);
+        socket.close(1011);
+        fire(db.update(schema.machines).set({ online: false }).where(eq(schema.machines.id, machine.id)));
+        return;
+      }
+      handshakeForSocket.delete(socket);
+      sockets.set(machine.id, socket);
+      machineForSocket.set(socket, machine.id);
+      orgForSocket.set(socket, machine.orgId);
+      protocolForSocket.set(socket, frame.protocolVersion as number);
       arm(socket);
       return;
     }
@@ -381,6 +413,12 @@ export function createMachineHub({
     clearHello(socket);
     disarm(socket);
     const machineId = machineForSocket.get(socket);
+    const handshake = handshakeForSocket.get(socket);
+    if (handshake) {
+      handshakeForSocket.delete(socket);
+      if (handshakeGeneration.get(handshake.machineId) === handshake.generation)
+        handshakeGeneration.set(handshake.machineId, handshake.generation + 1);
+    }
     machineForSocket.delete(socket);
     orgForSocket.delete(socket);
     protocolForSocket.delete(socket);
