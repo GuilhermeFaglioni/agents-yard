@@ -1,5 +1,5 @@
 import { newId, schema } from '@agents-yard/db';
-import { and, asc, eq, gt, lt, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, lt, sql } from 'drizzle-orm';
 import type { BrainEvent, BrainTurn, EngineDeps, EngineEvent } from './types';
 
 export function createRunHandlers({
@@ -58,7 +58,7 @@ export function createRunHandlers({
               .where(eq(schema.messages.id, doneBefore[0].triggerMessageId))
           )[0]
         : undefined;
-    const priorMessages = await db
+    const newestMessages = await db
       .select()
       .from(schema.messages)
       .where(
@@ -70,8 +70,9 @@ export function createRunHandlers({
           lt(schema.messages.createdAt, trigger.createdAt),
         ),
       )
-      .orderBy(asc(schema.messages.createdAt))
+      .orderBy(desc(schema.messages.createdAt))
       .limit(20);
+    const priorMessages = newestMessages.reverse();
     const prompt = [
       ...priorMessages.map((m) => `[${m.authorKind}] ${m.body.slice(0, 2000)}`),
       `Mensagem para você: ${trigger.body}`,
