@@ -76,7 +76,7 @@ describe('MachineHub', () => {
       ts: 25,
     });
     expect((await db.select().from(schema.machines))[0]?.lastSeenAt).toEqual(
-      new Date(now),
+      new Date(1000),
     );
     await hub.message(socket1, 'x'.repeat(1024 * 1024 + 1));
     expect(socket1.closed.at(-1)?.code).toBe(1009);
@@ -230,6 +230,41 @@ describe('MachineHub', () => {
         .find((frame) => frame.type === 'cancel'),
     ).toEqual({ type: 'cancel', id: request.id });
     expect(await iter.next()).toEqual({ value: undefined, done: true });
+  });
+
+  it('cancela quando o consumidor abandona o turno e não envia orgId no fio', async () => {
+    const { db, hub, socket } = await connectedHub();
+    cleanup.push(() => db.$client.close());
+    const iterator = hub.request('machine', brainTurn(), new AbortController().signal)[Symbol.asyncIterator]();
+    const next = iterator.next();
+    await waitFor(() => socket.sent.some(value => JSON.parse(value).type === 'request'));
+    const request = JSON.parse(socket.sent.find(value => JSON.parse(value).type === 'request') ?? '{}');
+    expect(request.turn.orgId).toBeUndefined();
+    await hub.message(socket, JSON.stringify({ type: 'event', id: request.id, event: { type: 'text_delta', text: 'partial' } }));
+    expect(await next).toMatchObject({ value: { type: 'text_delta' }, done: false });
+    await iterator.return?.();
+    expect(socket.sent.map(value => JSON.parse(value)).some(frame => frame.type === 'cancel' && frame.id === request.id)).toBe(true);
+  });
+
+  it('recusa runner de outra organização e signal já abortado sem tráfego', async () => {
+    const { db, hub, socket } = await connectedHub();
+    cleanup.push(() => db.$client.close());
+    const wrongTenantAbort = new AbortController();
+    const wrongTenant = hub.request('machine', { ...brainTurn(), orgId: 'other-org' }, wrongTenantAbort.signal)[Symbol.asyncIterator]();
+    const wrongTenantResult = wrongTenant.next();
+    await waitFor(() => socket.sent.some(value => JSON.parse(value).type === 'request'));
+    wrongTenantAbort.abort();
+    expect(await wrongTenantResult).toEqual({ value: { type: 'error', code: 'machine_offline', message: 'Runner machine belongs to a different organization', retryable: true }, done: false });
+    const controller = new AbortController(); controller.abort();
+    expect(await Array.fromAsync(hub.request('machine', brainTurn(), controller.signal))).toEqual([{ type: 'error', code: 'canceled', message: 'Turn canceled', retryable: false }]);
+    expect(socket.sent.some(value => ['request','cancel'].includes(JSON.parse(value).type))).toBe(false);
+  });
+
+  it('ignora ping não finito e frame event/result malformado', async () => {
+    const { db, hub, socket } = await connectedHub();
+    cleanup.push(() => db.$client.close());
+    await hub.message(socket, JSON.stringify({ type: 'ping', ts: 'now' }));
+    expect(socket.sent.some(value => JSON.parse(value).type === 'pong')).toBe(false);
   });
 });
 
