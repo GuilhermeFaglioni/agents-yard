@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { channelReducer, emptyChannelState, indicators } from './reducer';
+import { channelReducer, emptyChannelState } from './reducer';
 import { runErrorText } from './runState';
 import type { MessageDTO, RunDTO, ServerEvent } from './types';
 
@@ -84,7 +84,7 @@ describe('indicadores de execução', () => {
       s,
       ev({ type: 'run.delta', runId: 'r1', channelId: 'c1', text: 'á' }),
     );
-    expect(indicators(s)[0]?.delta).toBe('Olá');
+    expect(Object.values(s.runs)[0]?.delta).toBe('Olá');
     s = channelReducer(
       s,
       ev({
@@ -107,7 +107,7 @@ describe('indicadores de execução', () => {
     s = channelReducer(s, ev({ type: 'run.updated', run: run('done') }));
     expect(s.messages.filter((m) => m.author.kind === 'agent')).toHaveLength(1);
     s = channelReducer(s, { type: 'expireRun', runId: 'r1' });
-    expect(indicators(s)).toHaveLength(0);
+    expect(Object.values(s.runs)).toHaveLength(0);
   });
 
   it('A3: failed com stale → indicador em erro com o texto mapeado', () => {
@@ -115,7 +115,7 @@ describe('indicadores de execução', () => {
       emptyChannelState,
       ev({ type: 'run.updated', run: run('failed', 'stale') }),
     );
-    const [ind] = indicators(s);
+    const [ind] = Object.values(s.runs);
     expect(ind?.status).toBe('failed');
     expect(ind?.errorCode).toBe('stale');
     expect(runErrorText('stale', 'pt-BR')).toBe(
@@ -232,7 +232,7 @@ describe('redutor: canal e monotonia (achados da revisão)', () => {
   it('R-delta: delta antes do run é guardado e aplicado quando o run aparece', () => {
     let s = channelReducer(emptyChannelState, ev(delta('Ol')));
     s = channelReducer(s, ev(delta('á')));
-    expect(indicators(s)).toHaveLength(0);
+    expect(Object.values(s.runs)).toHaveLength(0);
     s = channelReducer(s, ev({ type: 'run.updated', run: run('running') }));
     expect(s.runs.r1?.delta).toBe('Olá');
     const t = channelReducer(emptyChannelState, ev(delta('x')));

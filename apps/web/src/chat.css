@@ -340,27 +340,6 @@ button {
   text-decoration: underline;
   padding: 0 4px;
 }
-.ay-run {
-  display: flex;
-  gap: 14px;
-  padding: 6px 24px;
-}
-.ay-run .ay-body {
-  color: var(--ay-fg-muted);
-}
-.ay-run .label {
-  font-size: 12.5px;
-  color: var(--ay-fg-muted);
-}
-.ay-run.failed .label {
-  color: var(--ay-danger);
-}
-.ay-delta {
-  margin: 2px 0 0;
-  max-width: 660px;
-  white-space: pre-wrap;
-  color: var(--ay-fg);
-}
 /* compositor */
 .ay-comp-wrap {
   position: relative;
@@ -477,8 +456,7 @@ button {
   .ay-chead {
     padding: 10px 14px;
   }
-  .ay-msg,
-  .ay-run {
+  .ay-msg {
     padding-left: 14px;
     padding-right: 14px;
     gap: 10px;

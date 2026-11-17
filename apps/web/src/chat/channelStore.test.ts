@@ -2,7 +2,6 @@ import { describe, expect, it } from 'bun:test';
 import type { ChatApi, MessagesPage, PostResult } from './api';
 import { createChannelStore } from './channelStore';
 import type { Realtime, RealtimeHandlers } from './realtime';
-import { indicators } from './reducer';
 import type { MessageDTO, RunDTO } from './types';
 
 const me = { kind: 'member', id: 'm1', name: 'Ana' } as const;
@@ -114,11 +113,11 @@ describe('store do canal', () => {
     const t = setup('c1');
     t.store.start();
     t.handlers[0]?.onEvent({ type: 'run.updated', run: run('done') });
-    expect(indicators(t.store.getState())).toHaveLength(1);
+    expect(Object.values(t.store.getState().runs)).toHaveLength(1);
     const timer = t.timers.find((x) => x.live && x.ms === 3000);
     expect(timer).toBeDefined();
     timer?.fn();
-    expect(indicators(t.store.getState())).toHaveLength(0);
+    expect(Object.values(t.store.getState().runs)).toHaveLength(0);
   });
 
   it('A2: run done que chega pelo POST também expira', async () => {
@@ -127,9 +126,9 @@ describe('store do canal', () => {
     t.store.send('oi');
     t.posts[0]?.resolve({ message: msg(), runs: [run('done')] });
     await tick();
-    expect(indicators(t.store.getState())).toHaveLength(1);
+    expect(Object.values(t.store.getState().runs)).toHaveLength(1);
     t.timers.find((x) => x.live && x.ms === 3000)?.fn();
-    expect(indicators(t.store.getState())).toHaveLength(0);
+    expect(Object.values(t.store.getState().runs)).toHaveLength(0);
   });
 
   it('R8: reconexão mescla a página recarregada com o que já existe', async () => {
