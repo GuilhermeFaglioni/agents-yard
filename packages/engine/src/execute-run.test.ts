@@ -1476,13 +1476,14 @@ it('A4: decisão durante running enfileira retomada no fim do turno', async () =
             decision: 'deny',
           });
           expect(result.behavior).toBe('deny');
-          yield { type: 'done', text: '', sessionId: 's1' };
+          yield { type: 'done', text: 'Decisão recebida.', sessionId: 's1' };
         },
       }),
     });
     const runId = await insertRun(f, '@yardie', new Date());
     await engine.executeRun(runId);
     expect(await engine.loadRun(runId)).toMatchObject({ status: 'queued' });
+    expect((await f.db.select().from(schema.messages)).find((message) => message.authorKind === 'agent')).toMatchObject({ body: 'Decisão recebida.', runId });
     expect(f.queue.jobs[0]).toMatchObject({ jobKey: `run:${runId}:2` });
     await engine.executeRun(runId);
     expect(prompts[1]).toContain('Negado por Member:');
@@ -1527,6 +1528,7 @@ it('A5: só retoma quando aprovação e pergunta forem resolvidas', async () => 
     });
     const runId = await insertRun(f, '@yardie', new Date());
     await engine.executeRun(runId);
+    expect(await engine.loadRun(runId)).toMatchObject({ status: 'waiting_approval' });
     const [approval] = await f.db.select().from(schema.approvals);
     const [question] = await f.db.select().from(schema.agentQuestions);
     await gateway.decideApproval({
@@ -1825,5 +1827,63 @@ it('R2: retryable após entrega reenvia resultado entregue junto a nova decisão
     expect(prompts[2]).toContain('Aprovado por Member: Read: /etc/hosts. Pode executar agora.');
     expect(prompts[2]).toContain('Negado por Member: Read: /etc/passwd.');
     expect(prompts[2]?.indexOf('/etc/hosts')).toBeLessThan(prompts[2]?.indexOf('/etc/passwd') ?? -1);
+  } finally { await f.close(); }
+});
+
+it('R6: pergunta sozinha aguarda input e preserva resposta com runId', async () => {
+  const f = await createEngineFixture();
+  try {
+    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish() {} } });
+    const engine = createEngine({
+      db: f.db, queue: f.queue, gateway, events: { publish() {} },
+      brainFor: () => ({
+        kind: 'claude_code',
+        async *run(turn) {
+          await gateway.call(requireTurnCtx(turn), { name: 'ask_user', input: { question: 'Qual formato?' } });
+          yield { type: 'done', text: 'Preciso da sua resposta.', sessionId: 's1' };
+        },
+      }),
+    });
+    const runId = await insertRun(f, '@yardie', new Date());
+    await engine.executeRun(runId);
+    expect(await engine.loadRun(runId)).toMatchObject({ status: 'waiting_input', errorCode: null });
+    expect((await f.db.select().from(schema.messages)).find((message) => message.authorKind === 'agent'))
+      .toMatchObject({ body: 'Preciso da sua resposta.', runId });
+  } finally { await f.close(); }
+});
+
+it('R6: tool steps truncam 4.000/200 e preservam origin native', async () => {
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run() {
+      yield { type: 'tool_call', toolUseId: 'native-1', name: 'ask_user', input: { question: 'q'.repeat(5000) }, origin: 'native' };
+      yield { type: 'tool_result', toolUseId: 'native-1', ok: true, output: `${'r'.repeat(5000)}\nsegunda linha` };
+      yield { type: 'done', text: 'feito', sessionId: null };
+    },
+  }));
+  try {
+    const runId = await insertRun(f, '@yardie', new Date());
+    await f.engine.executeRun(runId);
+    const steps = await f.db.select().from(schema.agentRunSteps).where(eq(schema.agentRunSteps.runId, runId));
+    const call = steps.find((step) => step.kind === 'tool_call');
+    const result = steps.find((step) => step.kind === 'tool_result');
+    expect(call?.data).toMatchObject({ origin: 'native' });
+    expect(Array.from((call?.data as { input: string }).input).length).toBe(4000);
+    expect(Array.from((result?.data as { output: string }).output).length).toBe(4000);
+    const emitted = (f.events as Array<{ type: string; step?: { kind: string; summary: string } }>).filter((event) => event.type === 'run.step');
+    expect(emitted.map((event) => Array.from(event.step?.summary ?? '').length)).toEqual([200, 200]);
+  } finally { await f.close(); }
+});
+
+it('R6: recoverStaleRuns ignora execuções waiting_*', async () => {
+  const f = await createEngineFixture();
+  try {
+    const approvalRun = await insertRun(f, 'waiting approval', new Date());
+    const inputRun = await insertRun(f, 'waiting input', new Date());
+    await f.db.update(schema.agentRuns).set({ status: 'waiting_approval', heartbeatAt: new Date(0) }).where(eq(schema.agentRuns.id, approvalRun));
+    await f.db.update(schema.agentRuns).set({ status: 'waiting_input', heartbeatAt: new Date(0) }).where(eq(schema.agentRuns.id, inputRun));
+    expect(await f.engine.recoverStaleRuns(1)).toBe(0);
+    expect(await f.engine.loadRun(approvalRun)).toMatchObject({ status: 'waiting_approval' });
+    expect(await f.engine.loadRun(inputRun)).toMatchObject({ status: 'waiting_input' });
   } finally { await f.close(); }
 });
