@@ -56,7 +56,7 @@
   display: grid;
   place-items: center;
   font:
-    700 calc(var(--s, 48px) * 0.1) / 1 "Onest",
+    700 calc(var(--s, 48px) * 0.1) / 1 var(--ay-font-sans),
     sans-serif;
   color: #fff;
 }
@@ -299,8 +299,5 @@
   .ay-avatar[data-state] svg *,
   .ay-avatar[data-state] .ay-ring {
     animation: none;
-  }
-  .ay-avatar[data-state] .ay-ring {
-    opacity: 1;
   }
 }

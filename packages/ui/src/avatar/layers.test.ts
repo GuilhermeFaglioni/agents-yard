@@ -83,6 +83,7 @@ describe('layersFor — figurino e props por estado', () => {
       'head-bone',
     );
     expect(ids({ ...base, head: 'bone' }, 'running')).toContain('head-fone');
+    expect(ids({ ...base, head: 'fone' }, 'running')).toContain('head-fone');
   });
 });
 

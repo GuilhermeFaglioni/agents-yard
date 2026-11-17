@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import type { AgentState, EffectiveConfig } from './layers';
+import { type AgentState, COVERS, type EffectiveConfig } from './layers';
 
 const SKIN = [
   ['#f6d6b8', '#e2b794'],
@@ -190,6 +190,14 @@ export function drawLayer(id: string, ctx: DrawCtx): ReactNode {
         <path d="M34 54C30 14 90 14 86 54L92 112L28 112Z" fill={hc} />
       ) : (
         <g fill={hc}>
+          {/* Cachos grandes da coroa ficam atrás da cabeça e somem sob chapéu (§8.1). */}
+          {!COVERS.has(c.head) && (
+            <>
+              <circle cx="42" cy="36" r="15" />
+              <circle cx="60" cy="26" r="17" />
+              <circle cx="78" cy="36" r="15" />
+            </>
+          )}
           <circle cx="34" cy="54" r="11" />
           <circle cx="86" cy="54" r="11" />
         </g>
@@ -523,7 +531,11 @@ export function drawLayer(id: string, ctx: DrawCtx): ReactNode {
       );
     case 'zzz':
       return (
-        <g fill="#f7f1e6" fontFamily="Onest,sans-serif" fontWeight="700">
+        <g
+          fill="#f7f1e6"
+          fontFamily="var(--ay-font-sans, sans-serif)"
+          fontWeight="700"
+        >
           <text className="ay-vz" x="82" y="38" fontSize="14">
             z
           </text>
@@ -681,9 +693,6 @@ function hairTop({ c }: DrawCtx): ReactNode {
     case 'cacheado':
       return (
         <g fill={hc}>
-          <circle cx="42" cy="36" r="15" />
-          <circle cx="60" cy="26" r="17" />
-          <circle cx="78" cy="36" r="15" />
           <circle cx="46" cy="38" r="9" />
           <circle cx="60" cy="33" r="9" />
           <circle cx="74" cy="38" r="9" />

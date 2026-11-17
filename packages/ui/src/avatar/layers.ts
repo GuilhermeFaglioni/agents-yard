@@ -47,7 +47,8 @@ export function effectiveConfig(
   return eff;
 }
 
-const COVERS = new Set(['bone', 'gorro', 'nightcap']);
+/** Itens de cabeça que cobrem o cabelo de cima (§8.1). */
+export const COVERS = new Set(['bone', 'gorro', 'nightcap']);
 
 const PROPS: Record<AgentState, string[]> = {
   idle: [],

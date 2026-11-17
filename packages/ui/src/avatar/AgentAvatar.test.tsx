@@ -5,6 +5,21 @@ import { renderToString } from 'react-dom/server';
 import { AgentAvatar } from './AgentAvatar';
 
 describe('AgentAvatar', () => {
+  it('A6: abaixo de 36 px o componente usa o indicador em ponto (ay-sm)', () => {
+    const at = (size: number) =>
+      renderToString(
+        <AgentAvatar
+          config={null}
+          seed="a"
+          state="running"
+          size={size}
+          label="x"
+        />,
+      );
+    expect(at(24)).toContain('ay-avatar ay-sm');
+    expect(at(36)).not.toContain('ay-sm');
+  });
+
   it('A7: duas instâncias geram IDs de clipPath distintos, role="img" e o aria-label', () => {
     const html = renderToString(
       <div>

@@ -64,7 +64,7 @@ export function AgentAvatar({
   );
   return (
     <span
-      className={`ay-avatar${size < 36 ? ' ay-sm' : ''}`}
+      className={`ay-avatar${layers.some((l) => l.id === 'indicator-dot') ? ' ay-sm' : ''}`}
       data-state={state}
       style={{ ['--s' as string]: `${size}px` }}
     >
