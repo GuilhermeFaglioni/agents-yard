@@ -333,6 +333,33 @@ it('R4: heartbeat atualiza ao completar 15s e usage preserva partial', async () 
   } finally { await f.close(); }
 });
 
+it('A16/R9: transcript preserva turnos e seq não abre buracos nas tentativas', async () => {
+  let calls = 0;
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run() {
+      calls++;
+      yield { type: 'text_delta', text: 'parcial' };
+      if (calls === 1) {
+        yield { type: 'limit', resetsAt: null };
+        yield { type: 'error', code: 'timeout', message: 'retry', retryable: true };
+      } else yield { type: 'done', text: 'completo', sessionId: null };
+    },
+  }));
+  try {
+    const runId = await insertRun(f, '@yardie', new Date());
+    await f.engine.executeRun(runId);
+    const first = structuredClone((await f.db.select().from(schema.agentRuns))[0]?.transcript);
+    await f.engine.executeRun(runId);
+    const finalTranscript = (await f.db.select().from(schema.agentRuns))[0]?.transcript as { turns: Array<{ attempt: number; events: Array<{ type: string }> }> };
+    expect(finalTranscript.turns.map((turn) => turn.attempt)).toEqual([1, 2]);
+    expect(finalTranscript.turns[0]).toEqual(first && (first as { turns: unknown[] }).turns[0]);
+    expect(finalTranscript.turns.flatMap((turn) => turn.events).some((event) => event.type === 'text_delta')).toBe(false);
+    expect(finalTranscript.turns[0]?.events.map((event) => event.type)).toEqual(['limit', 'error']);
+    expect((await f.db.select().from(schema.agentRunSteps).orderBy(schema.agentRunSteps.seq)).map((step) => step.seq)).toEqual([1, 2, 3, 4, 5]);
+  } finally { await f.close(); }
+});
+
 it('A15: resposta do agente que menciona outro não cria execução', async () => {
   const f = await createEngineFixture(() => ({
     kind: 'claude_code',
