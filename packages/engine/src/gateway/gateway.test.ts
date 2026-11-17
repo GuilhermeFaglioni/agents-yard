@@ -201,6 +201,23 @@ it('A8: an approval past its deadline conflicts as expired', async () => {
   }
 });
 
+it('A8: question answers require channel membership and allow one answer', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f);
+    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish() {} } });
+    await gateway.call(ctx, { name: 'ask_user', input: { question: 'Qual opção?' } });
+    const [question] = await f.db.select().from(schema.agentQuestions);
+    await expect(gateway.answerQuestion({ orgId: f.orgId, questionId: question!.id, memberId: f.outsiderMemberId, answer: 'A' }))
+      .rejects.toMatchObject({ code: 'Forbidden' });
+    await gateway.answerQuestion({ orgId: f.orgId, questionId: question!.id, memberId: f.memberId, answer: 'A' });
+    await expect(gateway.answerQuestion({ orgId: f.orgId, questionId: question!.id, memberId: f.memberId, answer: 'B' }))
+      .rejects.toMatchObject({ code: 'Conflict', message: 'already_answered' });
+  } finally {
+    await f.close();
+  }
+});
+
 it('A9: the last approval resumes a waiting run and enqueues the next turn', async () => {
   const f = await createEngineFixture();
   try {
