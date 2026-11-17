@@ -1,0 +1,109 @@
+import type { QueryClient } from '@tanstack/react-query';
+import type { ChannelAgent, ChannelMembers, ChannelSummary } from '../chat/api';
+import type { AgentDTO, MemberRef, TeamEvent } from '../chat/types';
+
+export const channelsKey = (orgId: string) => ['channels', orgId] as const;
+export const membersKey = (orgId: string, channelId: string) =>
+  ['members', orgId, channelId] as const;
+export const agentsKey = (orgId: string) => ['agents', orgId] as const;
+
+const toChannelAgent = (a: AgentDTO): ChannelAgent => ({
+  id: a.id,
+  name: a.name,
+  handle: a.handle,
+  avatar: a.avatar,
+});
+
+export function membersFromRefs(refs: MemberRef[]): ChannelMembers {
+  const members: ChannelMembers['members'] = [];
+  const agents: ChannelAgent[] = [];
+  for (const r of refs)
+    if (r.kind === 'member') members.push({ id: r.id, name: r.name });
+    else
+      agents.push({ id: r.id, name: r.name, handle: r.handle, avatar: null });
+  return { members, agents };
+}
+
+/**
+ * Aplica um evento do time (§6) aos caches do TanStack Query, sem recarregar.
+ * Só toca em dados já carregados: sem cache, não inventa nada.
+ */
+export function applyTeamEvent(
+  qc: QueryClient,
+  orgId: string,
+  event: TeamEvent,
+): void {
+  switch (event.type) {
+    case 'channel.created':
+    case 'channel.updated': {
+      const ch = event.channel;
+      qc.setQueryData<ChannelSummary[]>(channelsKey(orgId), (list) => {
+        if (!list) return list;
+        const i = list.findIndex((c) => c.id === ch.id);
+        if (i === -1) return [...list, ch];
+        return list.map((c, j) => (j === i ? { ...c, ...ch } : c));
+      });
+      return;
+    }
+    case 'channel.members': {
+      const next = membersFromRefs(event.members);
+      qc.setQueryData<ChannelMembers>(
+        membersKey(orgId, event.channelId),
+        (prev) => {
+          if (!prev) return prev;
+          // o evento não traz avatar: preserva o que já se conhecia
+          const known = new Map(prev.agents.map((a) => [a.id, a.avatar]));
+          return {
+            members: next.members,
+            agents: next.agents.map((a) => ({
+              ...a,
+              avatar: known.get(a.id) ?? null,
+            })),
+          };
+        },
+      );
+      return;
+    }
+    case 'agent.updated': {
+      const agent = event.agent;
+      qc.setQueryData<AgentDTO[]>(agentsKey(orgId), (list) => {
+        if (!list) return list;
+        return list.some((a) => a.id === agent.id)
+          ? list.map((a) => (a.id === agent.id ? agent : a))
+          : [...list, agent];
+      });
+      qc.setQueriesData<ChannelMembers>(
+        { queryKey: ['members', orgId] },
+        (prev) =>
+          prev?.agents.some((a) => a.id === agent.id)
+            ? {
+                ...prev,
+                agents: prev.agents.map((a) =>
+                  a.id === agent.id ? toChannelAgent(agent) : a,
+                ),
+              }
+            : prev,
+      );
+      return;
+    }
+    case 'agent.deleted': {
+      const id = event.agentId;
+      qc.setQueryData<AgentDTO[]>(agentsKey(orgId), (list) =>
+        list?.filter((a) => a.id !== id),
+      );
+      qc.setQueriesData<ChannelMembers>(
+        { queryKey: ['members', orgId] },
+        (prev) =>
+          prev?.agents.some((a) => a.id === id)
+            ? { ...prev, agents: prev.agents.filter((a) => a.id !== id) }
+            : prev,
+      );
+      qc.setQueryData<ChannelSummary[]>(channelsKey(orgId), (list) =>
+        list?.map((c) =>
+          c.chiefAgentId === id ? { ...c, chiefAgentId: null } : c,
+        ),
+      );
+      return;
+    }
+  }
+}

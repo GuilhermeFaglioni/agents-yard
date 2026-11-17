@@ -80,6 +80,13 @@ function Row({
     <>
       {group.map((row, i) => {
         const m = row.message;
+        if (m.author.kind === 'system')
+          return (
+            <div key={row.key} className="ay-system" role="note">
+              <span className="sr-only">{t('system')}: </span>
+              {m.body}
+            </div>
+          );
         return (
           <Fragment key={row.key}>
             <article className={i === 0 ? 'ay-msg first' : 'ay-msg'}>
@@ -92,6 +99,13 @@ function Row({
                       <time dateTime={m.createdAt}>{time(m.createdAt)}</time>
                     )}
                   </div>
+                )}
+                {row.badge && (
+                  <span className="ay-badge" data-badge={row.badge.kind}>
+                    {row.badge.kind === 'chief'
+                      ? t('badgeChief')
+                      : t('badgeCalledBy', { handle: row.badge.by })}
+                  </span>
                 )}
                 {row.runId !== undefined ? (
                   row.parts.map((p, pi) =>

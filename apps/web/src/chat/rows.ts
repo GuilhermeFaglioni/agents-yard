@@ -23,6 +23,9 @@ export type RowPart =
   | { kind: 'question'; question: QuestionDTO }
   | { kind: 'text'; id: string; body: string; streaming: boolean };
 
+/** Selo do bloco da execução: "como chefe" ou "chamado por @x" (§7). */
+export type RowBadge = { kind: 'chief' } | { kind: 'handoff'; by: string };
+
 export type ListRow = {
   /** `run:<id>` para o bloco de uma execução (estável do início ao fim); senão clientId/id. */
   key: string;
@@ -38,6 +41,7 @@ export type ListRow = {
   live: boolean;
   runId?: string | undefined;
   runStatus?: RunView['status'] | undefined;
+  badge?: RowBadge | undefined;
   /** Conteúdo do bloco da execução: passos → cartões → texto, por trecho (vazio em mensagens comuns). */
   parts: RowPart[];
 };
@@ -186,6 +190,13 @@ export function buildRows(
             : undefined)),
     );
     const last = msgs[msgs.length - 1];
+    const by = trigger?.author.kind === 'agent' ? trigger.author.handle : '';
+    const badge: RowBadge | undefined =
+      run?.reason === 'chief'
+        ? { kind: 'chief' }
+        : run?.reason === 'handoff' && by
+          ? { kind: 'handoff', by }
+          : undefined;
     const { state: avatarState, queued } = run
       ? agentStateFor(run.status, run.delta.length > 0, state.flash[runId])
       : { state: 'idle' as AgentState, queued: false };
@@ -227,10 +238,25 @@ export function buildRows(
         live: active,
         runId,
         runStatus: run?.status,
+        badge,
         parts,
       },
     });
   }
+  // Gatilho que é resposta de outro agente (repasse): o bloco vai para junto da âncora do bloco pai.
+  const runOfMessage = new Map(
+    state.messages.flatMap((m) => (m.runId ? [[m.id, m.runId] as const] : [])),
+  );
+  const resolveAnchor = (anchor: string | null): string | null => {
+    let id = anchor;
+    for (let hops = 0; id && hops < 16; hops++) {
+      const parent = runOfMessage.get(id);
+      if (!parent) return id;
+      id = blocks.find((b) => b.row.runId === parent)?.anchor ?? null;
+    }
+    return null;
+  };
+  for (const b of blocks) b.anchor = resolveAnchor(b.anchor);
   blocks.sort((a, b) => cmp(a.time, b.time) || cmp(a.row.key, b.row.key));
   const after = (id: string | null) =>
     blocks.filter((b) => b.anchor === id).map((b) => b.row);

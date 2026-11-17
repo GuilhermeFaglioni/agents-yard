@@ -9,6 +9,7 @@ import {
 import { useTranslation } from 'react-i18next';
 import type { ChatApi } from './chat/api';
 import type { Realtime } from './chat/realtime';
+import { AgentsPage } from './pages/AgentsPage';
 import { AppLayout } from './pages/AppLayout';
 import { ChannelPage } from './pages/ChannelPage';
 import { LoginPage } from './pages/LoginPage';
@@ -82,9 +83,15 @@ const channelRoute = createRoute({
   component: ChannelPage,
 });
 
+const agentsRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/agents',
+  component: AgentsPage,
+});
+
 export const routeTree = rootRoute.addChildren([
   loginRoute,
-  appRoute.addChildren([indexRoute, channelRoute]),
+  appRoute.addChildren([indexRoute, channelRoute, agentsRoute]),
 ]);
 
 export function createAppRouter(

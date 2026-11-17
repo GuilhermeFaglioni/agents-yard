@@ -1,11 +1,12 @@
-import type {
-  ApprovalDTO,
-  MessageAuthor,
-  MessageDTO,
-  QuestionDTO,
-  RunDTO,
-  ServerEvent,
-  StepDTO,
+import {
+  type ApprovalDTO,
+  isTeamEvent,
+  type MessageAuthor,
+  type MessageDTO,
+  type QuestionDTO,
+  type RunDTO,
+  type ServerEvent,
+  type StepDTO,
 } from './types';
 
 export type ChatMessage = MessageDTO & {
@@ -326,6 +327,7 @@ export function channelReducer(
     }
     case 'event': {
       const e = action.event;
+      if (isTeamEvent(e)) return state; // vai para o cache da org, não para o canal
       if (e.type === 'message.created') {
         const messages = upsert(state.messages, e.message);
         const r = e.message.runId ? state.runs[e.message.runId] : undefined;
