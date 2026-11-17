@@ -1,7 +1,7 @@
 import type { Db } from '@agents-yard/db';
 import { newId, schema } from '@agents-yard/db';
 import type { BrainEvent, BrainTurnWire } from '@agents-yard/protocol';
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, lt, sql } from 'drizzle-orm';
 
 export const enginePackage = 'agents-yard-engine';
 export type { BrainEvent, BrainTurnWire };
@@ -100,7 +100,14 @@ export type EngineDeps = {
   retryDelaysMs?: number[];
 };
 
-export function createEngine({ db, queue, events }: EngineDeps) {
+export function createEngine({
+  db,
+  queue,
+  events,
+  brainFor,
+  clock = () => new Date(),
+  retryDelaysMs = [5000, 30000, 120000],
+}: EngineDeps) {
   async function loadMessage(id: string): Promise<MessageDTO> {
     const [row] = await db
       .select({ message: schema.messages, memberName: schema.user.name })
@@ -273,11 +280,375 @@ export function createEngine({ db, queue, events }: EngineDeps) {
         created: result.created,
       };
     },
-    async executeRun(_runId: string) {
-      throw new Error('Run execution not implemented');
+    async executeRun(runId: string) {
+      const now = clock();
+      const [run] = await db
+        .select()
+        .from(schema.agentRuns)
+        .where(
+          and(
+            eq(schema.agentRuns.id, runId),
+            eq(schema.agentRuns.status, 'queued'),
+          ),
+        );
+      if (!run) return;
+      const attempt = run.attempts + 1;
+      const started = await db.transaction(async (tx) =>
+        tx
+          .update(schema.agentRuns)
+          .set({
+            status: 'running',
+            attempts: attempt,
+            startedAt: run.startedAt ?? now,
+            heartbeatAt: now,
+          })
+          .where(
+            and(
+              eq(schema.agentRuns.id, runId),
+              eq(schema.agentRuns.status, 'queued'),
+            ),
+          )
+          .returning({ id: schema.agentRuns.id }),
+      );
+      if (!started.length) return;
+      const [agent] = await db
+        .select()
+        .from(schema.agents)
+        .where(eq(schema.agents.id, run.agentId));
+      const [trigger] = await db
+        .select()
+        .from(schema.messages)
+        .where(eq(schema.messages.id, run.triggerMessageId));
+      if (!agent || !trigger) return;
+      const doneBefore = await db
+        .select()
+        .from(schema.agentRuns)
+        .where(
+          and(
+            eq(schema.agentRuns.agentId, run.agentId),
+            eq(schema.agentRuns.channelId, run.channelId),
+            eq(schema.agentRuns.status, 'done'),
+            lt(schema.agentRuns.createdAt, run.createdAt),
+          ),
+        )
+        .orderBy(sql`${schema.agentRuns.createdAt} desc`)
+        .limit(1);
+      const resumeSessionId = doneBefore[0]?.brainSessionId ?? null;
+      const priorMessages = await db
+        .select()
+        .from(schema.messages)
+        .where(
+          and(
+            eq(schema.messages.channelId, run.channelId),
+            lt(schema.messages.createdAt, trigger.createdAt),
+          ),
+        )
+        .orderBy(asc(schema.messages.createdAt))
+        .limit(20);
+      const prompt = [
+        ...priorMessages.map(
+          (m) => `[${m.authorKind}] ${m.body.slice(0, 2000)}`,
+        ),
+        `Mensagem para você: ${trigger.body}`,
+      ].join('\n');
+      const systemPrompt = `Você é ${agent.name} (@${agent.handle}).\n${agent.instructions}\nResponda em texto e no idioma de quem escreveu.`;
+      await db.insert(schema.agentRunSteps).values({
+        id: newId(),
+        orgId: run.orgId,
+        runId,
+        seq: 1,
+        kind: 'context',
+        data: {
+          promptLength: prompt.length,
+          systemPromptLength: systemPrompt.length,
+          resumedSession: Boolean(resumeSessionId),
+          messageCount: priorMessages.length + 1,
+        },
+      });
+      const turn: BrainTurn = {
+        orgId: run.orgId,
+        runId,
+        agent: {
+          id: agent.id,
+          handle: agent.handle,
+          name: agent.name,
+          model: agent.model,
+        },
+        sessionKey: `${agent.id}:${run.channelId}`,
+        resumeSessionId,
+        systemPrompt,
+        prompt,
+      };
+      const transcript = run.transcript as {
+        version: 1;
+        turns: Array<{
+          attempt: number;
+          prompt: string;
+          events: BrainEvent[];
+          endedAt: string;
+        }>;
+      };
+      const turnEvents: BrainEvent[] = [];
+      let finalText = '';
+      let fail:
+        | { code: string; message: string; retryable: boolean }
+        | undefined;
+      const publish = async (ev: EngineEvent) => events.publish(ev);
+      await publish({
+        type: 'run.updated',
+        orgId: run.orgId,
+        channelId: run.channelId,
+        runId,
+      });
+      try {
+        for await (const ev of brainFor(agent).run(
+          turn,
+          new AbortController().signal,
+        )) {
+          if (ev.type === 'text_delta') {
+            finalText += ev.text;
+            await publish({
+              type: 'run.delta',
+              orgId: run.orgId,
+              channelId: run.channelId,
+              runId,
+              text: ev.text,
+            });
+            continue;
+          }
+          if (ev.type === 'done') {
+            finalText = ev.text;
+            if (ev.sessionId)
+              await db
+                .update(schema.agentRuns)
+                .set({ brainSessionId: ev.sessionId })
+                .where(eq(schema.agentRuns.id, runId));
+            continue;
+          }
+          if (ev.type === 'error') {
+            fail = ev;
+            continue;
+          }
+          turnEvents.push(ev);
+          if (ev.type === 'session')
+            await db
+              .update(schema.agentRuns)
+              .set({ brainSessionId: ev.sessionId })
+              .where(eq(schema.agentRuns.id, runId));
+          if (ev.type === 'usage')
+            await db.insert(schema.usageRecords).values({
+              id: newId(),
+              orgId: run.orgId,
+              agentId: agent.id,
+              runId,
+              kind: 'agent',
+              source: ev.source,
+              model: ev.model,
+              inputTokens: ev.inputTokens,
+              outputTokens: ev.outputTokens,
+              cacheReadTokens: ev.cacheReadTokens,
+              cacheWriteTokens: ev.cacheWriteTokens,
+              costUsd: String(ev.costUsd),
+              partial: ev.partial,
+            });
+        }
+      } catch (e) {
+        fail = {
+          code: 'crashed',
+          message: e instanceof Error ? e.message : String(e),
+          retryable: true,
+        };
+      }
+      if (!fail && !finalText)
+        fail = {
+          code: 'crashed',
+          message: 'Brain stream ended without result',
+          retryable: true,
+        };
+      if (!fail && !finalText.trim())
+        fail = {
+          code: 'empty_reply',
+          message: 'Brain returned an empty reply',
+          retryable: false,
+        };
+      const endedAt = clock().toISOString();
+      const appended = [
+        ...transcript.turns,
+        { attempt, prompt, events: turnEvents, endedAt },
+      ];
+      if (fail) {
+        const retry = fail.retryable && attempt < 4;
+        await db.transaction(async (tx) => {
+          const [cas] = await tx
+            .update(schema.agentRuns)
+            .set({
+              status: retry ? 'queued' : 'failed',
+              errorCode: fail.code,
+              errorMessage: fail.message,
+              finishedAt: retry ? null : clock(),
+              transcript: { version: 1, turns: appended },
+            })
+            .where(
+              and(
+                eq(schema.agentRuns.id, runId),
+                eq(schema.agentRuns.status, 'running'),
+              ),
+            )
+            .returning({ id: schema.agentRuns.id });
+          if (!cas) return;
+          const [mx] = await tx
+            .select({
+              n: sql<number>`coalesce(max(${schema.agentRunSteps.seq}),0)`,
+            })
+            .from(schema.agentRunSteps)
+            .where(eq(schema.agentRunSteps.runId, runId));
+          await tx.insert(schema.agentRunSteps).values({
+            id: newId(),
+            orgId: run.orgId,
+            runId,
+            seq: Number(mx?.n ?? 0) + 1,
+            kind: 'error',
+            data: fail,
+          });
+          if (retry)
+            await queue.enqueue(tx as never, {
+              name: 'agent_run.execute',
+              payload: { runId },
+              jobKey: `run:${runId}:${attempt + 1}`,
+              priority: 0,
+              runAt: new Date(
+                clock().getTime() + (retryDelaysMs[attempt - 1] ?? 0),
+              ),
+            });
+        });
+      } else {
+        const [cas] = await db.transaction(async (tx) => {
+          const changed = await tx
+            .update(schema.agentRuns)
+            .set({
+              status: 'done',
+              finishedAt: clock(),
+              transcript: { version: 1, turns: appended },
+            })
+            .where(
+              and(
+                eq(schema.agentRuns.id, runId),
+                eq(schema.agentRuns.status, 'running'),
+              ),
+            )
+            .returning({ id: schema.agentRuns.id });
+          if (!changed.length) return [];
+          const [mx] = await tx
+            .select({
+              n: sql<number>`coalesce(max(${schema.agentRunSteps.seq}),0)`,
+            })
+            .from(schema.agentRunSteps)
+            .where(eq(schema.agentRunSteps.runId, runId));
+          const seq = Number(mx?.n ?? 0);
+          const msgId = newId();
+          await tx.insert(schema.messages).values({
+            id: msgId,
+            orgId: run.orgId,
+            channelId: run.channelId,
+            authorKind: 'agent',
+            authorAgentId: agent.id,
+            body: finalText.trim(),
+            hop: trigger.hop + 1,
+            runId,
+          });
+          await tx.insert(schema.agentRunSteps).values([
+            {
+              id: newId(),
+              orgId: run.orgId,
+              runId,
+              seq: seq + 1,
+              kind: 'model_call',
+              data: { model: agent.model, source: null },
+            },
+            {
+              id: newId(),
+              orgId: run.orgId,
+              runId,
+              seq: seq + 2,
+              kind: 'message',
+              data: { messageId: msgId },
+            },
+          ]);
+          return [{ id: msgId }];
+        });
+        if (cas)
+          await publish({
+            type: 'message.created',
+            orgId: run.orgId,
+            channelId: run.channelId,
+            messageId: cas.id,
+          });
+      }
+      await publish({
+        type: 'run.updated',
+        orgId: run.orgId,
+        channelId: run.channelId,
+        runId,
+      });
     },
-    async recoverStaleRuns(_olderThanMs: number) {
-      return 0;
+    async recoverStaleRuns(olderThanMs: number) {
+      const cutoff = new Date(clock().getTime() - olderThanMs);
+      const stale = await db
+        .select()
+        .from(schema.agentRuns)
+        .where(
+          and(
+            eq(schema.agentRuns.status, 'running'),
+            lt(schema.agentRuns.heartbeatAt, cutoff),
+          ),
+        );
+      let count = 0;
+      for (const run of stale) {
+        const [updated] = await db.transaction(async (tx) => {
+          const rows = await tx
+            .update(schema.agentRuns)
+            .set({
+              status: 'failed',
+              errorCode: 'stale',
+              errorMessage: 'Stale run',
+              finishedAt: clock(),
+            })
+            .where(
+              and(
+                eq(schema.agentRuns.id, run.id),
+                eq(schema.agentRuns.status, 'running'),
+                lt(schema.agentRuns.heartbeatAt, cutoff),
+              ),
+            )
+            .returning({ id: schema.agentRuns.id });
+          if (!rows.length) return [];
+          const [mx] = await tx
+            .select({
+              n: sql<number>`coalesce(max(${schema.agentRunSteps.seq}),0)`,
+            })
+            .from(schema.agentRunSteps)
+            .where(eq(schema.agentRunSteps.runId, run.id));
+          await tx.insert(schema.agentRunSteps).values({
+            id: newId(),
+            orgId: run.orgId,
+            runId: run.id,
+            seq: Number(mx?.n ?? 0) + 1,
+            kind: 'error',
+            data: { code: 'stale', message: 'Stale run' },
+          });
+          return rows;
+        });
+        if (updated) {
+          count++;
+          await events.publish({
+            type: 'run.updated',
+            orgId: run.orgId,
+            channelId: run.channelId,
+            runId: run.id,
+          });
+        }
+      }
+      return count;
     },
     loadMessage,
     loadRun,
