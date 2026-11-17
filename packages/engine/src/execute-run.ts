@@ -306,7 +306,14 @@ export function createRunHandlers({
             runId,
             seq: seq + 1,
             kind: 'model_call',
-            data: { model: agent.model, source: null },
+            data: {
+              model: usageEvents[0]?.model ?? agent.model,
+              source: usageEvents[0]?.source ?? null,
+              inputTokens: usageEvents.reduce((sum, usage) => sum + usage.inputTokens, 0),
+              outputTokens: usageEvents.reduce((sum, usage) => sum + usage.outputTokens, 0),
+              cacheReadTokens: usageEvents.reduce((sum, usage) => sum + usage.cacheReadTokens, 0),
+              cacheWriteTokens: usageEvents.reduce((sum, usage) => sum + usage.cacheWriteTokens, 0),
+            },
           },
           {
             id: newId(),
