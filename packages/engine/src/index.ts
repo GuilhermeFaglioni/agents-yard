@@ -14,11 +14,12 @@ export function createEngine(deps: EngineDeps) {
     loadRun: (id: string) => loadRun(deps.db, id),
   };
 }
-export type { EngineJob, JobQueue } from './queue';
-export { GraphileWorkerQueue, MemoryJobQueue } from './queue';
+export type { EngineJob, JobQueue, Tx } from './queue';
+export { MemoryJobQueue } from './queue';
 export { createGraphileQueue, graphileTaskList } from './queue-graphile';
 export type {
   Brain,
+  BrainErrorCode,
   BrainEvent,
   BrainTurn,
   BrainTurnWire,

@@ -72,17 +72,17 @@ describe('createGraphileQueue', () => {
           runAt,
         });
       });
-      const result = await db.execute(sql`
+      const result = (await db.execute(sql`
         select key, max_attempts, priority, run_at
         from graphile_worker.jobs
         order by key
-      `);
-      const rows = result.rows as Array<{
+      `)) as { rows: Array<{
         key: string;
         max_attempts: number;
         priority: number;
         run_at: Date;
-      }>;
+      }> };
+      const rows = result.rows;
       expect(rows).toHaveLength(2);
       expect(rows.map((job) => job.key)).toEqual([nullKey, futureKey].sort());
       expect(rows.every((job) => job.max_attempts === 1)).toBe(true);

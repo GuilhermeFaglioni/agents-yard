@@ -134,7 +134,7 @@ export function createPostMessage({
             hop: 0,
             transcript: { version: 1, turns: [] },
           });
-          await queue.enqueue(tx as never, {
+          await queue.enqueue(tx, {
             name: 'agent_run.execute',
             payload: { runId },
             jobKey: `run:${runId}:1`,

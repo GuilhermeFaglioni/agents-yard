@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
 import type { TaskList } from 'graphile-worker';
-import type { EngineJob, JobQueue } from './queue';
+import type { EngineJob, JobQueue, Tx } from './queue';
 
 type EngineTaskHandler = {
   executeRun(runId: string): Promise<void>;
@@ -8,11 +8,8 @@ type EngineTaskHandler = {
 
 export function createGraphileQueue(): JobQueue {
   return {
-    async enqueue(tx, job: EngineJob) {
-      const runner = tx as {
-        execute(query: ReturnType<typeof sql>): Promise<unknown>;
-      };
-      await runner.execute(sql`select graphile_worker.add_job(
+    async enqueue(tx: Tx, job: EngineJob) {
+      await tx.execute(sql`select graphile_worker.add_job(
         identifier => ${job.name},
         payload => ${JSON.stringify(job.payload)}::json,
         run_at => ${job.runAt ?? null},
