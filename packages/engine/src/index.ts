@@ -15,6 +15,7 @@ export function createEngine(deps: EngineDeps) {
     loadRun: (id: string) => loadRun(deps.db, id),
   };
 }
+export { formatStepSummary } from './execute-run';
 export type {
   ApprovalDTO,
   GatewayEvents,

@@ -106,6 +106,7 @@ const hub = createMachineHub({
 const engine = createEngine({
   db,
   queue,
+  gateway,
   brainFor: (agent) => createRunnerBrain(hub, agent.machineId),
   events: createEngineEvents(
     eventBus,

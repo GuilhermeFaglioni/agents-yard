@@ -125,6 +125,7 @@ it('A10: the in-memory runner requests permission, receives approval, resumes an
   const engine = createEngine({
     db,
     queue,
+    gateway,
     brainFor: (agent) => createRunnerBrain(hub, agent.machineId),
     events: createEngineEvents(
       eventBus,

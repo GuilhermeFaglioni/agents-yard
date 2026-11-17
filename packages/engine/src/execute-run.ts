@@ -35,15 +35,29 @@ type Delivery = {
 const truncate = (value: string, max = 4000) =>
   Array.from(value).slice(0, max).join('');
 
-function toolSummary(
-  ev: Extract<BrainEvent, { type: 'tool_call' | 'tool_result' }>,
-) {
-  if (ev.type === 'tool_result')
-    return truncate(ev.output.split(/\r?\n/, 1)[0] ?? '', 200).trimEnd();
-  const input =
-    ev.input && typeof ev.input === 'object'
-      ? (ev.input as Record<string, unknown>)
-      : {};
+/** Resumo de um passo (§7): o mesmo ao vivo (`run.step`) e no GET (dados salvos do passo). */
+export function formatStepSummary(step: {
+  kind: 'tool_call' | 'tool_result';
+  name?: string | null;
+  input?: unknown;
+  output?: unknown;
+}): string {
+  if (step.kind === 'tool_result')
+    return truncate(
+      String(step.output ?? '').split(/\r?\n/, 1)[0] ?? '',
+      200,
+    ).trimEnd();
+  let input: Record<string, unknown> = {};
+  if (step.input && typeof step.input === 'object')
+    input = step.input as Record<string, unknown>;
+  else if (typeof step.input === 'string') {
+    try {
+      input = JSON.parse(step.input) as Record<string, unknown>;
+    } catch {
+      input = { command: step.input };
+    }
+  }
+  const name = step.name ?? '';
   const detail =
     input.command ??
     input.file_path ??
@@ -52,9 +66,17 @@ function toolSummary(
     input.question ??
     '';
   return truncate(
-    `${ev.name === 'Bash' ? 'Bash: ' : `${ev.name} `}${String(detail)}`,
+    `${name === 'Bash' ? 'Bash: ' : name ? `${name} ` : ''}${String(detail)}`,
     200,
   ).trimEnd();
+}
+
+function toolSummary(
+  ev: Extract<BrainEvent, { type: 'tool_call' | 'tool_result' }>,
+) {
+  return ev.type === 'tool_result'
+    ? formatStepSummary({ kind: 'tool_result', output: ev.output })
+    : formatStepSummary({ kind: 'tool_call', name: ev.name, input: ev.input });
 }
 
 async function saveToolEvent(
@@ -236,12 +258,20 @@ async function buildContext(
     const deliveries = await db.transaction((tx) =>
       collectDeliveries(tx, run.id),
     );
+    // Só conta session_lost depois do último turno bem-sucedido (sessão já reparada não volta a ser descartada).
+    const lastOk = transcript.turns.reduce(
+      (last, turn, index) =>
+        turn.events.some((event) => event.type === 'done') ? index : last,
+      -1,
+    );
     const lost =
       run.errorCode === 'session_lost' ||
-      transcript.turns.some((turn) =>
-        turn.events.some(
-          (event) => event.type === 'error' && event.code === 'session_lost',
-        ),
+      transcript.turns.some(
+        (turn, index) =>
+          index > lastOk &&
+          turn.events.some(
+            (event) => event.type === 'error' && event.code === 'session_lost',
+          ),
       );
     if (!lost && deliveries.length > 0)
       return {

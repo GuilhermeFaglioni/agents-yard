@@ -2,6 +2,7 @@ import type { Db } from '@agents-yard/db';
 import { schema } from '@agents-yard/db';
 import {
   EngineError,
+  formatStepSummary,
   GatewayError,
   type MessageDTO,
   type RunDTO,
@@ -356,16 +357,12 @@ export function createApp({
       if (list.length < 50) {
         const data = row.data as Record<string, unknown>;
         const name = typeof data.name === 'string' ? data.name : null;
-        const input =
-          data.input && typeof data.input === 'object'
-            ? (data.input as Record<string, unknown>)
-            : {};
-        const detail =
-          input.file_path ?? input.path ?? input.command ?? input.pattern ?? '';
-        const summary =
-          (row.kind === 'tool_call'
-            ? `${name === 'Bash' ? 'Bash: ' : name ? `${name} ` : ''}${String(detail)}`
-            : String(data.output ?? '').split(/\r?\n/, 1)[0]) ?? '';
+        const summary = formatStepSummary({
+          kind: row.kind as 'tool_call' | 'tool_result',
+          name,
+          input: data.input,
+          output: data.output,
+        });
         list.push({
           runId: row.runId,
           channelId,
@@ -373,7 +370,7 @@ export function createApp({
           kind: row.kind,
           toolUseId: String(data.toolUseId ?? ''),
           name,
-          summary: summary.slice(0, 200),
+          summary,
           ok: typeof data.ok === 'boolean' ? data.ok : null,
           createdAt: row.createdAt.toISOString(),
         });
@@ -381,7 +378,17 @@ export function createApp({
       }
       return acc;
     }, new Map<string, Record<string, unknown>[]>());
-    const [approvalRows, questionRows] = runIds.length
+    // Cartões: de TODAS as execuções da página (inclusive done/canceled), §7.
+    const pageRunIds = ids.length
+      ? (
+          await db
+            .select({ id: schema.agentRuns.id })
+            .from(schema.agentRuns)
+            .where(inArray(schema.agentRuns.triggerMessageId, ids))
+        ).map((row) => row.id)
+      : [];
+    const since = new Date(now - 86_400_000);
+    const [approvalRows, questionRows] = pageRunIds.length
       ? await Promise.all([
           db
             .select({ row: schema.approvals, memberName: schema.user.name })
@@ -393,10 +400,14 @@ export function createApp({
             .leftJoin(schema.user, eq(schema.members.userId, schema.user.id))
             .where(
               and(
-                inArray(schema.approvals.runId, runIds),
+                inArray(schema.approvals.runId, pageRunIds),
                 or(
                   eq(schema.approvals.status, 'pending'),
-                  gte(schema.approvals.createdAt, new Date(now - 86_400_000)),
+                  gte(schema.approvals.decidedAt, since),
+                  and(
+                    eq(schema.approvals.status, 'expired'),
+                    gte(schema.approvals.expiresAt, since),
+                  ),
                 ),
               ),
             ),
@@ -413,12 +424,13 @@ export function createApp({
             .leftJoin(schema.user, eq(schema.members.userId, schema.user.id))
             .where(
               and(
-                inArray(schema.agentQuestions.runId, runIds),
+                inArray(schema.agentQuestions.runId, pageRunIds),
                 or(
                   eq(schema.agentQuestions.status, 'pending'),
-                  gte(
-                    schema.agentQuestions.createdAt,
-                    new Date(now - 86_400_000),
+                  gte(schema.agentQuestions.answeredAt, since),
+                  and(
+                    eq(schema.agentQuestions.status, 'expired'),
+                    gte(schema.agentQuestions.expiresAt, since),
                   ),
                 ),
               ),

@@ -467,6 +467,19 @@ describe('server API', () => {
       error: { code: 'already_decided' },
     });
     expect(memberId).toBeTruthy();
+    // Execução concluída: o cartão já decidido continua no GET (recarga não some com ele).
+    await db
+      .update(schema.agentRuns)
+      .set({ status: 'done', finishedAt: new Date() })
+      .where(eq(schema.agentRuns.id, run.id));
+    const reloaded = (await (
+      await app.request(`/api/orgs/${orgId}/channels/${channelId}/messages`, {
+        headers: { cookie: session.cookie },
+      })
+    ).json()) as { approvals: { id: string; status: string }[] };
+    expect(reloaded.approvals).toMatchObject([
+      { id: approvalId, status: 'approved' },
+    ]);
   });
 
   it('serves the authenticated profile and only channel members', async () => {
