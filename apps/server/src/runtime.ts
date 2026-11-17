@@ -32,10 +32,15 @@ export async function startServerRuntime({
 }) {
   await migrations();
   const worker = await startWorker(concurrency);
+  let recovery: Promise<unknown> | undefined;
   const recoveryTimer = setInterval(() => {
-    void recoverStaleRuns(5 * 60_000).catch((error) =>
-      console.error('Stale run recovery failed', error),
-    );
+    // Sem sobreposição: se a anterior ainda roda, pula este tick.
+    if (recovery) return;
+    recovery = recoverStaleRuns(5 * 60_000)
+      .catch((error) => console.error('Stale run recovery failed', error))
+      .finally(() => {
+        recovery = undefined;
+      });
   }, 60_000);
   const server = serve();
   let shutdown: Promise<void> | undefined;
@@ -65,6 +70,7 @@ export async function startServerRuntime({
             await worker.kill('shutdown timeout');
           }
         } finally {
+          await recovery;
           await closeBrowser();
           server.stop(true);
           await closeDatabase();

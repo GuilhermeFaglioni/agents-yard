@@ -55,3 +55,43 @@ it('R7: migrates before serving, runs configured worker, recovers and shuts down
     'server.stop',
   ]);
 });
+
+it('R7: recuperação de execuções travadas não se sobrepõe e o shutdown espera a que está em andamento', async () => {
+  let tick: (() => void) | undefined;
+  let calls = 0;
+  let finish: () => void = () => {};
+  const order: string[] = [];
+  const runtime = await startServerRuntime({
+    concurrency: 1,
+    migrations: async () => {},
+    startWorker: async () => ({ stop: async () => {}, kill: async () => {} }),
+    recoverStaleRuns: () => {
+      calls += 1;
+      return new Promise<void>((resolve) => {
+        finish = () => {
+          order.push('recovery.done');
+          resolve();
+        };
+      });
+    },
+    setInterval: (fn) => {
+      tick = fn;
+      return 1 as unknown as ReturnType<typeof globalThis.setInterval>;
+    },
+    clearInterval: () => {},
+    serve: () => ({ stop: () => {} }),
+    closeBrowser: async () => {},
+    closeDatabase: async () => {
+      order.push('db.end');
+    },
+  });
+  tick?.();
+  tick?.();
+  expect(calls).toBe(1);
+  const shutdown = runtime.shutdown();
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  expect(order).toEqual([]);
+  finish();
+  await shutdown;
+  expect(order).toEqual(['recovery.done', 'db.end']);
+});

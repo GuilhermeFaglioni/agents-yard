@@ -42,9 +42,19 @@ const composed = createServer({
 
 const runtime = await startServerRuntime({
   concurrency: env.WORKER_CONCURRENCY,
-  migrations: () => runMigrations({ pgPool: pool }),
+  migrations: async () => {
+    await runMigrations({ pgPool: pool });
+    // LISTEN pronto antes de servir: nenhum NOTIFY se perde na subida.
+    await (realtime.ready as Promise<unknown>);
+  },
   startWorker: (concurrency) =>
-    run({ pgPool: pool, taskList: graphileTaskList(engine), concurrency }),
+    run({
+      pgPool: pool,
+      taskList: graphileTaskList(engine),
+      concurrency,
+      // O desligamento é nosso (runtime.shutdown): o Graphile não pode matar o processo.
+      noHandleSignals: true,
+    }),
   recoverStaleRuns: engine.recoverStaleRuns,
   serve: () => Bun.serve({ port: env.PORT, ...composed }),
   closeBrowser: () => realtime.closeAll(),

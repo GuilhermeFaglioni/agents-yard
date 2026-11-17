@@ -59,7 +59,7 @@ export async function seedDevWorkspace({
   });
   log(`Dev login: ${email} / ${password}`);
   log(
-    `Runner: cd runner && RUNNER_TOKEN=${runnerToken} RUNNER_URL=ws://localhost:3000/api/runner go run .`,
+    `Runner: cd runner && RUNNER_TOKEN=${runnerToken} RUNNER_URL=${baseURL.replace(/^http/, 'ws')}/api/runner go run .`,
   );
   return { userId: existing.id, ...workspace };
 }
