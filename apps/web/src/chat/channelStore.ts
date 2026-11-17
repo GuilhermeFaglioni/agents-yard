@@ -180,6 +180,15 @@ export function createChannelStore({
         const page = await api.messages(orgId, channelId, { before: first.id });
         if (page.messages.length === 0) exhausted = true;
         dispatch({ type: 'older', messages: page.messages });
+        // Execuções, passos e cartões da página antiga também entram (sem efeito de 3 s).
+        dispatch({
+          type: 'loaded',
+          messages: [],
+          runs: page.runs,
+          steps: page.steps ?? [],
+          approvals: page.approvals ?? [],
+          questions: page.questions ?? [],
+        });
         return page.messages.length > 0;
       } catch {
         return false;

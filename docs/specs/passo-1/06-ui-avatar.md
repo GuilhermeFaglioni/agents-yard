@@ -3,21 +3,17 @@
 **Dono:** frontend (Claude Sonnet 5.5). **Depende de:** nada. **Branch:** `passo-1-06-ui-avatar`.
 
 ## Objetivo
-
 Preparar `packages/ui` como pacote React com os tokens do design system e entregar o componente do
 avatar vetorial do agente, a partir da referência aprovada.
 
 ## Referências obrigatórias
-
 `design/design-system.md` §8.1, `design/explorations/21-avatar-builder-vetorial.html` (desenho, opções e
 estados), `design/tokens.css`.
 
 ## Fora de escopo
-
 O construtor interativo (fica para a ficha do agente). Avatar de pessoa (fatia 05).
 
 ## Requisitos
-
 - **R1** `packages/ui` configurado para React: `jsx: react-jsx`, `src/**/*.tsx` no tsconfig, `react` e
   `react-dom` como `peerDependencies` (e `devDependencies` para testes), `zod` como dependência.
 - **R2** **Tokens no pacote:** `packages/ui/src/styles/tokens.css` passa a ser a fonte da verdade (cópia
@@ -41,12 +37,10 @@ O construtor interativo (fica para a ficha do agente). Avatar de pessoa (fatia 0
 - **R10** `role="img"` com `aria-label` = `label` recebido.
 
 ## Seams
-
 - Funções puras: `parseAvatarConfig`, `defaultAvatarConfig`, `layersFor(config, state, { size, outfitByState })`
   (lista ordenada de camadas). O componente só desenha as camadas.
 
 ## Critérios de aceite
-
 - **A1** `defaultAvatarConfig("abc")` é estável entre chamadas; para dois seeds fixos diferentes dá configs diferentes.
 - **A2** `parseAvatarConfig` rejeita valor fora das opções e aceita um JSON válido do §8.1.
 - **A3** `layersFor` com boné/gorro/gorro de dormir não inclui o cabelo de cima, mas inclui as laterais e
@@ -60,5 +54,4 @@ O construtor interativo (fica para a ficha do agente). Avatar de pessoa (fatia 0
 - **A8** O CSS exportado não contém `fonts.googleapis.com`.
 
 ## Verificação
-
 Testes do pacote ui, `bun run typecheck`, `bun run lint`.

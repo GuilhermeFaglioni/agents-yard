@@ -6,14 +6,14 @@ com o que é sensível **parando para uma aprovação** ou **uma pergunta** a um
 
 ## Decisões
 
-| Tema             | Decisão                                                                                                                                                                                                                                             |
-| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Ferramentas      | As do próprio Claude Code (Read, Edit, Write, Glob, Grep, Bash), liberadas **dentro da pasta do agente**, mais ferramentas nativas nossas via **ponte MCP** (no passo 2: `ask_user`)                                                                |
-| Autonomia        | **Default-allow** (produto): ler/editar/criar na pasta do agente e comandos comuns passam direto; só o sensível pede aprovação; uma lista fixa é negada                                                                                             |
-| Permissão do CLI | `--permission-prompt-tool` aponta para a ponte MCP; a decisão vem do **Tool Gateway** do servidor (política em código, nunca em prompt)                                                                                                             |
-| Aprovação longa  | O turno não fica bloqueado esperando a pessoa: o pedido sensível é **negado com aviso** ("aprovação pedida"), a execução vai para `waiting_approval`, e depois da decisão **retoma a mesma sessão**, com a ação aprovada liberada por `action_hash` |
-| Pergunta         | `ask_user` posta um cartão de pergunta; a execução vai para `waiting_input` e retoma com a resposta                                                                                                                                                 |
-| Visibilidade     | Cada ferramenta usada pelo CLI vira passo `tool_call`/`tool_result` no banco e aparece ao vivo sob a linha do agente                                                                                                                                |
+| Tema | Decisão |
+|---|---|
+| Ferramentas | As do próprio Claude Code (Read, Edit, Write, Glob, Grep, Bash), liberadas **dentro da pasta do agente**, mais ferramentas nativas nossas via **ponte MCP** (no passo 2: `ask_user`) |
+| Autonomia | **Default-allow** (produto): ler/editar/criar na pasta do agente e comandos comuns passam direto; só o sensível pede aprovação; uma lista fixa é negada |
+| Permissão do CLI | `--permission-prompt-tool` aponta para a ponte MCP; a decisão vem do **Tool Gateway** do servidor (política em código, nunca em prompt) |
+| Aprovação longa | O turno não fica bloqueado esperando a pessoa: o pedido sensível é **negado com aviso** ("aprovação pedida"), a execução vai para `waiting_approval`, e depois da decisão **retoma a mesma sessão**, com a ação aprovada liberada por `action_hash` |
+| Pergunta | `ask_user` posta um cartão de pergunta; a execução vai para `waiting_input` e retoma com a resposta |
+| Visibilidade | Cada ferramenta usada pelo CLI vira passo `tool_call`/`tool_result` no banco e aparece ao vivo sob a linha do agente |
 
 ## Entra
 

@@ -11,43 +11,38 @@ do `cwd` e plugins do usuário; o `--mcp-config` aceita servidor `type: "http"` 
 
 ## 1. Glossário (novos termos)
 
-| Termo                | Significado                                                                                                                                                                                                                                   |
-| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Ferramenta (`tool`)  | O que o cérebro chama. **Do CLI** (Read, Edit, Write, Glob, Grep, Bash, executadas pelo Claude Code) ou **nativa** (nossas, pela ponte MCP; no passo 2 só `ask_user`).                                                                        |
-| Ponte MCP            | Servidor MCP **HTTP em 127.0.0.1, porta efêmera, dentro do processo do runner**, um por turno, protegido por um segredo local do turno. Repassa `tools/list`, `tools/call` e o pedido de permissão ao servidor. Não tem ferramentas próprias. |
-| Pedido de permissão  | O Claude Code chama `mcp__yard__permission` quando precisa de autorização; a resposta vem do Tool Gateway.                                                                                                                                    |
-| Tool Gateway         | Único lugar que decide uma chamada (motor).                                                                                                                                                                                                   |
-| Pendência            | Aprovação ou pergunta `pending` de uma execução.                                                                                                                                                                                              |
-| Resultado a entregar | Aprovação/pergunta já resolvida (decidida, respondida ou expirada) cujo resultado ainda não foi levado ao agente (`delivered_at` nulo).                                                                                                       |
-| Pasta do agente      | `<RUNNER_HOME>/agents/<handle>-<id8>/` = `cwd` do turno = `workdir`.                                                                                                                                                                          |
+| Termo | Significado |
+|---|---|
+| Ferramenta (`tool`) | O que o cérebro chama. **Do CLI** (Read, Edit, Write, Glob, Grep, Bash, executadas pelo Claude Code) ou **nativa** (nossas, pela ponte MCP; no passo 2 só `ask_user`). |
+| Ponte MCP | Servidor MCP **HTTP em 127.0.0.1, porta efêmera, dentro do processo do runner**, um por turno, protegido por um segredo local do turno. Repassa `tools/list`, `tools/call` e o pedido de permissão ao servidor. Não tem ferramentas próprias. |
+| Pedido de permissão | O Claude Code chama `mcp__yard__permission` quando precisa de autorização; a resposta vem do Tool Gateway. |
+| Tool Gateway | Único lugar que decide uma chamada (motor). |
+| Pendência | Aprovação ou pergunta `pending` de uma execução. |
+| Resultado a entregar | Aprovação/pergunta já resolvida (decidida, respondida ou expirada) cujo resultado ainda não foi levado ao agente (`delivered_at` nulo). |
+| Pasta do agente | `<RUNNER_HOME>/agents/<handle>-<id8>/` = `cwd` do turno = `workdir`. |
 
 ## 2. Dados (mudanças)
 
 Timestamps `timestamptz`; `org_id not null references organizations(id)` em tudo, como no passo 1.
 
 ### `agent_runs`
-
 - `status` passa a incluir `waiting_approval` e `waiting_input`.
 - Nova coluna `turn_seq int not null default 0`: número de turnos **enfileirados** da execução; cada
   enfileiramento (inicial, retentativa, retomada) faz `turn_seq = turn_seq + 1` na mesma transação e usa
   `jobKey = run:<id>:<turn_seq>`. `attempts` continua contando só tentativas de erro (§3 do passo 1).
 
 ### `agent_run_steps.kind`
-
 Inclui `tool_call | tool_result | approval | question`.
-
 - `tool_call.data`: `{ toolUseId, name, origin: 'cli'|'native', input (≤ 4.000 caracteres) }`
 - `tool_result.data`: `{ toolUseId, ok, output (≤ 4.000 caracteres) }`
 - `approval.data` / `question.data`: `{ approvalId | questionId, status }`
 
 ### `approvals` (nova)
-
 `id`, `org_id`, `run_id`, `agent_id`, `channel_id`, `tool_name`, `input` (jsonb), `action_hash`, `title`,
 `detail`, `status` (`pending|approved|denied|expired`), `decided_by_member_id`, `decided_at`, `expires_at`
 (+24 h), `executed_at`, `delivered_at`, `created_at`. Índices `(run_id)`, `(status, expires_at)`.
 
 ### `agent_questions` (nova)
-
 `id`, `org_id`, `run_id`, `agent_id`, `channel_id`, `asked_member_id`, `question` (1–4000), `options` (jsonb,
 padrão `[]`), `status` (`pending|answered|expired`), `answer`, `answered_by_member_id`, `answered_at`,
 `expires_at` (+24 h), `delivered_at`, `created_at`. Índices `(run_id)`, `(status, expires_at)`.
@@ -59,12 +54,11 @@ running ──► waiting_approval | waiting_input ──► queued     (nenhuma
 running ──► queued                                          (fim de turno sem pendência mas com resultado a entregar)
 running ──► failed | canceled  → pendências da execução viram expired (sem retomada)
 ```
-
 - **Fim de turno** (o CLI terminou o turno normalmente), numa transação com CAS a partir de `running`:
   1. se há pendência da execução → `waiting_approval` (se houver aprovação pendente) ou `waiting_input`;
   2. senão, se há resultado a entregar (alguém decidiu durante o turno) → `queued` + enfileira a retomada;
   3. senão → `done` (como no passo 1).
-     O texto do agente, se não vazio, é postado como mensagem (com `run_id`) nos três casos. **`empty_reply`
+  O texto do agente, se não vazio, é postado como mensagem (com `run_id`) nos três casos. **`empty_reply`
   só se aplica ao caso 3.**
 - **Decisão/resposta/expiração** grava o resultado. Se a execução está em `waiting_approval` **ou**
   `waiting_input` e não sobrou pendência, faz CAS `waiting_* → queued` e enfileira a retomada (prioridade 0).
@@ -95,13 +89,13 @@ fora do `workdir`. A subárvore `~/.agents-yard-runner/agents/` contém workdirs
 workdir segue as regras normais de dentro/fora abaixo, para que o próprio agente possa ler e editar seus
 arquivos e pedir aprovação ao acessar um workdir vizinho.
 
-| Ferramenta                                   | Regra                                                                                                                                                                                                                                    |
-| -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Read, Glob, Grep                             | dentro → `allow` (o CLI nem pergunta); fora → `ask`; credencial → `deny`. Glob: o `pattern` e o `path` inteiros são inspecionados (`..` em qualquer posição, `/` inicial, `~`, `{…}` com `/` → ask). Grep: `path` e `glob` inspecionados |
-| Edit, Write, NotebookEdit                    | dentro → `allow`; fora → `ask`; credencial → `deny`; caminho em `<workdir>/.claude/` → `deny`                                                                                                                                            |
-| Bash                                         | abaixo                                                                                                                                                                                                                                   |
-| outras do CLI (WebFetch, WebSearch, Task, …) | `deny` ("não disponível nesta versão")                                                                                                                                                                                                   |
-| `ask_user`                                   | `allow`                                                                                                                                                                                                                                  |
+| Ferramenta | Regra |
+|---|---|
+| Read, Glob, Grep | dentro → `allow` (o CLI nem pergunta); fora → `ask`; credencial → `deny`. Glob: o `pattern` e o `path` inteiros são inspecionados (`..` em qualquer posição, `/` inicial, `~`, `{…}` com `/` → ask). Grep: `path` e `glob` inspecionados |
+| Edit, Write, NotebookEdit | dentro → `allow`; fora → `ask`; credencial → `deny`; caminho em `<workdir>/.claude/` → `deny` |
+| Bash | abaixo |
+| outras do CLI (WebFetch, WebSearch, Task, …) | `deny` ("não disponível nesta versão") |
+| `ask_user` | `allow` |
 
 **Bash — sandbox do sistema operacional como fronteira (revisão de 2026-11-17).** Duas revisões
 adversariais mostraram que nenhuma análise do texto do comando é uma fronteira de segurança (programas
@@ -166,11 +160,11 @@ no fio (o banco guarda ≤ 4.000 caracteres).
 
 `PROTOCOL_VERSION = 3`; o servidor recusa outras versões com 1008.
 
-| Frame                  | Direção           | Campos                                                                                                                                                        |
-| ---------------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `request` `brain.turn` | servidor → runner | igual ao v2 + `turn.toolToken` (aleatório por turno)                                                                                                          |
-| `mcp.call`             | runner → servidor | `id`, `turnId` (o `id` do `request`), `toolToken`, `kind: 'list' \| 'call' \| 'permission'`, `name?`, `input?`, `workdir`, `home` (home do usuário do runner) |
-| `mcp.result`           | servidor → runner | `id`, `ok: true, result` \| `ok: false, error: { code: 'forbidden' \| 'invalid' \| 'internal' \| 'timeout', message }`                                        |
+| Frame | Direção | Campos |
+|---|---|---|
+| `request` `brain.turn` | servidor → runner | igual ao v2 + `turn.toolToken` (aleatório por turno) |
+| `mcp.call` | runner → servidor | `id`, `turnId` (o `id` do `request`), `toolToken`, `kind: 'list' \| 'call' \| 'permission'`, `name?`, `input?`, `workdir`, `home` (home do usuário do runner) |
+| `mcp.result` | servidor → runner | `id`, `ok: true, result` \| `ok: false, error: { code: 'forbidden' \| 'invalid' \| 'internal' \| 'timeout', message }` |
 
 - `list` → `result: { tools: [{ name, description, inputSchema }] }`; `call` → `{ content: string, isError: boolean }`;
   `permission` → `{ behavior: 'allow', updatedInput } | { behavior: 'deny', message }`.
@@ -181,10 +175,10 @@ no fio (o banco guarda ≤ 4.000 caracteres).
 
 Mesmas regras do passo 1 (org → canal; mutações com Origin confiável e JSON).
 
-| Método | Rota                                              | Corpo                               | Resposta                                                                    |
-| ------ | ------------------------------------------------- | ----------------------------------- | --------------------------------------------------------------------------- |
-| POST   | `/api/orgs/:orgId/approvals/:approvalId/decision` | `{ decision: 'approve' \| 'deny' }` | `200 { approval }`; `403 not_allowed`; `409 already_decided`; `409 expired` |
-| POST   | `/api/orgs/:orgId/questions/:questionId/answer`   | `{ answer: string 1–4000 }`         | `200 { question }`; `409 already_answered`; `409 expired`                   |
+| Método | Rota | Corpo | Resposta |
+|---|---|---|---|
+| POST | `/api/orgs/:orgId/approvals/:approvalId/decision` | `{ decision: 'approve' \| 'deny' }` | `200 { approval }`; `403 not_allowed`; `409 already_decided`; `409 expired` |
+| POST | `/api/orgs/:orgId/questions/:questionId/answer` | `{ answer: string 1–4000 }` | `200 { question }`; `409 already_answered`; `409 expired` |
 
 Quem decide aprovação: dono da org ou quem iniciou a execução. Quem responde: membro do canal.
 
@@ -196,40 +190,14 @@ cresce a cada transição; o cliente aplica só o mais novo). `steps` no GET vê
 página (fatia 06).
 
 ```ts
-type StepDTO = {
-  runId: string;
-  channelId: string;
-  seq: number;
-  kind: 'tool_call' | 'tool_result';
-  name: string | null;
-  summary: string;
-  ok: boolean | null;
-  createdAt: string;
-};
-type ApprovalDTO = {
-  id: string;
-  runId: string;
-  agentId: string;
-  channelId: string;
-  title: string;
-  detail: string;
-  status: 'pending' | 'approved' | 'denied' | 'expired';
-  decidedBy: { id: string; name: string } | null;
-  expiresAt: string;
-  createdAt: string;
-};
-type QuestionDTO = {
-  id: string;
-  runId: string;
-  agentId: string;
-  channelId: string;
-  question: string;
-  options: string[];
-  status: 'pending' | 'answered' | 'expired';
-  answer: string | null;
-  answeredBy: { id: string; name: string } | null;
-  createdAt: string;
-};
+type StepDTO = { runId: string; channelId: string; seq: number; kind: 'tool_call' | 'tool_result';
+  name: string | null; summary: string; ok: boolean | null; createdAt: string };
+type ApprovalDTO = { id: string; runId: string; agentId: string; channelId: string; title: string;
+  detail: string; status: 'pending' | 'approved' | 'denied' | 'expired';
+  decidedBy: { id: string; name: string } | null; expiresAt: string; createdAt: string };
+type QuestionDTO = { id: string; runId: string; agentId: string; channelId: string; question: string;
+  options: string[]; status: 'pending' | 'answered' | 'expired'; answer: string | null;
+  answeredBy: { id: string; name: string } | null; createdAt: string };
 ```
 `summary` usa caminhos **relativos à pasta do agente** (nunca o absoluto da máquina). `ApprovalDTO.detail` é
 o comando/caminho exato, nunca o texto da política.
@@ -238,8 +206,8 @@ da saída, ≤ 200.
 
 ## 8. Tempo real (novos eventos)
 
-| Evento             | Campos                                                                       |
-| ------------------ | ---------------------------------------------------------------------------- |
-| `run.step`         | `step: StepDTO` (em memória, como `run.delta`; roteado por `step.channelId`) |
-| `approval.updated` | `approval: ApprovalDTO` (NOTIFY com referência + hidratação)                 |
-| `question.updated` | `question: QuestionDTO` (idem)                                               |
+| Evento | Campos |
+|---|---|
+| `run.step` | `step: StepDTO` (em memória, como `run.delta`; roteado por `step.channelId`) |
+| `approval.updated` | `approval: ApprovalDTO` (NOTIFY com referência + hidratação) |
+| `question.updated` | `question: QuestionDTO` (idem) |

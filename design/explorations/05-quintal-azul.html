@@ -410,13 +410,13 @@ code, .code { font-family: var(--font-mono); font-size: 12.5px; background: var(
 </section>
 
 <script>
-(() => {
+(function () {
   var r = document.documentElement, b = document.getElementById('theme');
   try { var s = localStorage.getItem('ay-theme'); if (s) r.dataset.theme = s; } catch (e) {}
-  b.onclick = () => { r.dataset.theme = r.dataset.theme === 'dark' ? 'light' : 'dark'; try { localStorage.setItem('ay-theme', r.dataset.theme); } catch (e) {} paint(); };
+  b.onclick = function () { r.dataset.theme = r.dataset.theme === 'dark' ? 'light' : 'dark'; try { localStorage.setItem('ay-theme', r.dataset.theme); } catch (e) {} paint(); };
   function paint() {
     var cs = getComputedStyle(r), el = document.getElementById('sw'); el.innerHTML = '';
-    ['--bg','--surface','--surface-2','--line-strong','--fg','--fg-muted','--accent','--ok','--warn','--danger','--info'].forEach((k) => {
+    ['--bg','--surface','--surface-2','--line-strong','--fg','--fg-muted','--accent','--ok','--warn','--danger','--info'].forEach(function (k) {
       var d = document.createElement('div'); d.innerHTML = '<i style="background:var(' + k + ')"></i><span>' + k.slice(2) + '</span>'; el.appendChild(d);
     });
   }

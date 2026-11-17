@@ -4,13 +4,11 @@
 **Branch:** `passo-2-05-web`.
 
 ## Referências
-
 `design/design-system.md` (§8.1 estados do avatar; §8.2: aprovação sempre como cartão, impedimento com
 saídas, ação principal ao alcance do polegar), `design/explorations/22-chat-desktop.html` (passos e cartão de
 aprovação), `23-chat-mobile-pwa.html`. Passo 1 `05-web-chat.md` R6 (a execução é a mensagem em formação).
 
 ## Requisitos
-
 - **R1** Linhas de uma execução (atualiza `buildRows`): mensagens com `runId` postadas **antes** do fim da
   execução (texto do agente ao pausar em `waiting_*`) são linhas próprias (`key = m.id`); enquanto a execução
   não é terminal (`queued|running|waiting_*`), existe uma linha viva (`key = run:<id>`) depois delas; quando a
@@ -31,7 +29,6 @@ aprovação), `23-chat-mobile-pwa.html`. Passo 1 `05-web-chat.md` R6 (a execuç�
 - **R7** Celular: botões dos cartões com alvo ≥ 44 px e na parte de baixo do cartão. Textos pt-BR e en-US.
 
 ## Critérios de aceite
-
 - **A1** Redutor: `run.step` em sequência acumula sem duplicar (`runId`+`seq`); `loaded` mescla com os ao vivo.
 - **A2** Redutor: `approval.updated` monotônico (pending < approved|denied|expired); `question.updated` idem.
 - **A3** Redutor: `running → waiting_approval → queued → running → done` aceito; `loaded` com mensagem do
@@ -45,9 +42,7 @@ aprovação), `23-chat-mobile-pwa.html`. Passo 1 `05-web-chat.md` R6 (a execuç�
 - **A7** Ação de decidir: 403 vira mensagem; 409 atualiza o estado do cartão (store com api falsa).
 
 ## Verificação do orquestrador (manual)
-
 - **M1** Telas comparadas com 22 e 23 (desktop e 390 px).
 
 ## Verificação
-
 `bun run typecheck`, `bun run lint`, `bun run test`, `bun run build`.

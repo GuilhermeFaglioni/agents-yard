@@ -32,13 +32,11 @@ Vários times de agentes trabalhando em paralelo:
 ## 5. Conceitos do produto
 
 ### Espaço de conversa
-
 - **Chat é a interface central:** canais, threads e DMs.
 - **Pessoas conversam entre si** no mesmo espaço que os agentes.
 - **Tarefas** com responsáveis, que podem ser pessoas ou agentes, ligadas às conversas.
 
 ### Agentes
-
 - **Identidade persistente:** nome, papel, instruções, modelo, ferramentas, conectores e orçamento.
 - **Evoluem sozinhos:** criam memória, skills e regras proativamente para ajustar o próprio comportamento.
 - **Quem pensa:** plano de assinatura ou API. Inicialmente Claude, Codex, Antigravity, DeepSeek,
@@ -48,33 +46,27 @@ Vários times de agentes trabalhando em paralelo:
 - **Escala-alvo:** cerca de 10 agentes simultâneos, podendo crescer.
 
 ### Quem responde
-
 1. **@menção explícita** direciona.
 2. Sem menção, um **agente "chefe"** assume e decide para quem repassar.
 3. **Agentes conversam entre si** quando configurado, e devem ser proativos em resolver problemas juntos.
 
 ### Gatilhos de trabalho
-
 - Pedido de pessoa (mensagem ou tarefa).
 - Pedido de outro agente.
 - **Rotinas agendadas, webhooks e eventos do próprio app.**
 
 ### Autonomia
-
 - **Livre por padrão** (default-allow); aprovação humana só para o que é sensível.
 - O humano corrige com "não faça isso de novo", e o agente aprende.
 
 ### Quando um trabalho termina
-
 Só dois finais válidos:
-
 1. **Critério de aceite completo** e verificável (por exemplo, PR aberto ou mergeado, quando esse é o critério).
 2. **Impedimento escalado:** o agente pede a resolução de forma clara, a outro agente ou a uma pessoa.
 
 "Respondi" não é terminar. Silêncio nunca é um final.
 
 ### Visibilidade
-
 O nível de acompanhamento é configurável: passo a passo ao vivo, check-ups periódicos ou só o resultado final.
 
 ## 6. Escopo

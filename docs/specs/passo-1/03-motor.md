@@ -3,18 +3,15 @@
 **Dono:** back-end (GPT-6 Luna). **Depende de:** 01 (esquema), 02 (tipos do protocolo, §5). **Branch:** `passo-1-03-motor`.
 
 ## Objetivo
-
 Em `packages/engine`, o caminho completo "mensagem → execução → resposta", independente de HTTP e de
 runner: postar mensagem com menções, criar execuções e enfileirar na mesma transação, e executar uma
 execução pela máquina de estados (contratos §3) com um `Brain` injetado.
 
 ## Fora de escopo
-
 Rotas, WebSocket, hub do runner, CLI de seed (fatia 04). Ferramentas, aprovações, orçamento, controle de
 término, roteador e chefes.
 
 ## Interface do módulo
-
 ```ts
 createEngine(deps: {
   db: Db;
@@ -44,7 +41,6 @@ transação recebida, com `max_attempts => 1` — retentativa é do motor, nunca
 (para testes). `jobKey = run:<runId>:<attempt>` (uma chave por tentativa, sem colisão com o job em andamento).
 
 ## Requisitos
-
 - **R1** `postMessage`: `trim` do corpo; vazio ou > 20000 → `ValidationError`. Canal deve pertencer à
   org (`NotFound`) e o autor ser membro do canal (`Forbidden`). Com `clientId` já existente no canal,
   devolve a mensagem existente (`created: false`) sem criar nada. Insere a mensagem (`hop = 0`), resolve
@@ -64,7 +60,7 @@ transação recebida, com `max_attempts => 1` — retentativa é do motor, nunca
     ordem cronológica, cada uma `[autor] texto` truncada a 2000 caracteres, seguidas da mensagem-gatilho
     marcada como "Mensagem para você". Se **há** sessão, só as mensagens do canal posteriores à gatilho da
     execução anterior e anteriores à atual (máx. 20), mais a gatilho.
-    Grava passo `context` (tamanhos, se retomou sessão, quantas mensagens) e publica `run.updated`.
+  Grava passo `context` (tamanhos, se retomou sessão, quantas mensagens) e publica `run.updated`.
 - **R4** Durante o stream: `text_delta` → `run.delta` (sem persistir); `session` grava `brain_session_id`;
   `heartbeat_at` atualizado no máximo a cada 15 s; `usage` grava `usage_records` com o `partial` do evento;
   `limit` é anexado ao transcript (o erro vem no `error plan_limit`).
@@ -86,13 +82,11 @@ transação recebida, com `max_attempts => 1` — retentativa é do motor, nunca
   `loadMessage(id)` e `loadRun(id)` que montam esses DTOs, para a fatia 04 hidratar eventos.
 
 ## Seams
-
 - `createEngine` com `createTestDb()`, `JobQueue` em memória, `Brain` falso roteirizado e `EngineEvents`
   que grava em lista. O adaptador Graphile é testado contra PGlite **se** as migrações do Graphile Worker
   rodarem em PGlite; senão, testa-se o SQL que ele gera e a integração real fica para a fatia 04.
 
 ## Critérios de aceite
-
 - **A1** `postMessage("oi @yardie")` cria 1 mensagem, 1 execução `queued` e 1 job com `jobKey = run:<id>:1`.
 - **A2** Se o enfileiramento falha, nem a mensagem nem a execução existem.
 - **A3** `@fantasma`, `@agente_de_fora` e `a@yardie.com` não criam execuções; `@yardie,` cria.
@@ -119,5 +113,4 @@ transação recebida, com `max_attempts => 1` — retentativa é do motor, nunca
 - **A18** Corpo `"   "` → `ValidationError`; canal de outra org → `NotFound`; autor fora do canal → `Forbidden`.
 
 ## Verificação
-
 Testes do pacote engine, `bun run typecheck`, `bun run lint`.

@@ -3,17 +3,14 @@
 **Dono:** back-end (GPT-6 Luna). **Depende de:** nada. **Branch:** `passo-1-02-runner-claude`.
 
 ## Objetivo
-
 Levar o protocolo à versão 2 (contratos §5 e §6) e fazer o runner Go executar turnos `brain.turn` com o
 Claude Code na assinatura, devolvendo eventos e resultado.
 
 ## Fora de escopo
-
 Lado servidor do protocolo (hub, fila): fatia 04. Isolamento por usuário, tarefas longas, ponte MCP,
 ferramentas do agente, admissão por memória.
 
 ## Requisitos
-
 - **R1** `packages/protocol/schema/frames.schema.json` descreve todos os frames do §6 e os tipos do §5
   (`BrainTurnWire`, `BrainEvent`, `BrainErrorCode`); remove o campo `version` da v1. Tipos TS regenerados
   e exportados de `@agents-yard/protocol`; tipos Go gerados (ou escritos à mão com teste de paridade).
@@ -22,14 +19,12 @@ ferramentas do agente, admissão por memória.
 - **R3** O `hello` informa `executors.claude.available/version`, detectados com `<CLAUDE_BIN> --version`
   (`CLAUDE_BIN`, padrão `claude`).
 - **R4** Ao receber `request` `brain.turn`, executa o binário **com argv, nunca via shell**:
-
   ```
   -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages
   --tools "" --permission-prompts none --strict-mcp-config
   --append-system-prompt-file <arquivo>
   [--model <model>] [--resume <resumeSessionId>]
   ```
-
   No passo 1 o agente **não tem ferramentas** (`--tools ""`), nenhum MCP do usuário é carregado e nada
   fica esperando permissão. O arquivo de system prompt é criado 0600 num diretório temporário do runner e
   removido ao fim. O `prompt` entra pelo **stdin** como uma linha
@@ -47,8 +42,8 @@ ferramentas do agente, admissão por memória.
   - linha `result` final → `usage` (`source: 'plan'`, `costUsd: 0`, `partial: false`) e depois `result`
     `ok: true` com o texto do `result` e o `sessionId`.
   - aviso de limite do plano → `limit`.
-    Os nomes exatos dos campos vêm da saída real do CLI 2.1.x: grave fixtures reais (anonimizadas) rodando
-    o CLI uma vez, e teste contra elas.
+  Os nomes exatos dos campos vêm da saída real do CLI 2.1.x: grave fixtures reais (anonimizadas) rodando
+  o CLI uma vez, e teste contra elas.
 
 ### Campos observados no Claude Code 2.1.323
 
@@ -60,7 +55,6 @@ Execução real com `--tools "" --permission-prompts none --strict-mcp-config` c
 `usage.cache_creation_input_tokens`. Como o runner usa a assinatura (plano), o evento `usage` continua
 com `source: "plan"` e `costUsd: 0`, independente de `total_cost_usd` informativo emitido pelo CLI. A
 linha `assistant` contém texto completo e não deve ser emitida como delta.
-
 - **R7** Classificação de falhas (`result ok: false`), conforme §5:
   binário ausente → `cli_missing`; não logado (detectado pela mensagem de erro/`result` de autenticação do
   CLI) → `cli_not_logged_in`; limite do plano → `plan_limit`; `--resume` de sessão inexistente →
@@ -76,7 +70,6 @@ linha `assistant` contém texto completo e não deve ser emitida como delta.
 - **R11** O token nunca é logado; o prompt e o system prompt também não.
 
 ## Seams
-
 - **Executor de turno** `runTurn(ctx, turn, emit) → result`: testado com um binário falso
   (`CLAUDE_BIN` apontando para um programa de teste que reproduz fixtures stream-json gravadas e registra
   argv e stdin recebidos).
@@ -84,7 +77,6 @@ linha `assistant` contém texto completo e não deve ser emitida como delta.
   e backoff injetáveis.
 
 ## Critérios de aceite
-
 - **A1** Contra um servidor de teste, o runner envia `hello` v2 com `executors.claude` e aceita `welcome`.
 - **A2** Se o servidor fecha o socket, o runner reconecta e refaz o handshake (backoff injetado).
 - **A3** Um `brain.turn` com o binário falso produz, na ordem: `event session`, ≥1 `event text_delta`,
@@ -107,7 +99,6 @@ linha `assistant` contém texto completo e não deve ser emitida como delta.
 - **A15** Paridade: os tipos Go e TS cobrem exatamente os frames e tipos do schema.
 
 ## Verificação
-
 `go test ./...`, `go vet ./...`, testes do pacote protocol, `bun run typecheck`, `bun run lint`.
 A gravação das fixtures reais (R6) roda o CLI de verdade uma vez; se o CLI não estiver logado nesta máquina,
 relatar e gravar só as fixtures possíveis.

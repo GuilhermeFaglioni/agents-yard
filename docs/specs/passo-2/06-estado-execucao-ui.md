@@ -36,18 +36,18 @@ servidor (GPT-6 Luna) nos itens marcados. **Branch:** `passo-2-06-estado-ui`.
 - **R1 (contrato)** `RunDTO` ganha `updatedAt: string` (servidor: coluna existente ou `finished_at`/
   `heartbeat_at`/`started_at`/`created_at`, o mais recente). `StepDTO.summary` usa caminho **relativo à pasta
   do agente** (ou só o nome do arquivo) em vez do absoluto. O `detail` da aprovação é o comando/caminho exato
-  (mono), nunca o texto da política; o título continua legível. _(servidor — Luna)_
+  (mono), nunca o texto da política; o título continua legível. *(servidor — Luna)*
 - **R2** `GET …/messages` devolve `steps` de **todas** as execuções cujas mensagens-gatilho estão na página
-  (inclusive `done`/`failed`/`canceled`), máx. 50 por execução. _(servidor — Luna)_
+  (inclusive `done`/`failed`/`canceled`), máx. 50 por execução. *(servidor — Luna)*
 - **R3** Causa do "executando" perpétuo encontrada (registrar no relatório o porquê) e corrigida; teste que
   falha antes reproduzindo a sequência real de eventos (inclusive ordem `message.created` → `run.updated`,
-  `run.updated` antes de `message.created`, e eventos de passos/delta intercalados). _(web — Sonnet)_
+  `run.updated` antes de `message.created`, e eventos de passos/delta intercalados). *(web — Sonnet)*
 - **R4** Linhas: bloco único por execução com a ordem do modelo acima; passos sem duplicata (chave
   `runId+seq`, e `toolUseId` para casar chamada/resultado); nenhuma linha vazia do agente quando há mensagem
-  final. _(web)_
+  final. *(web)*
 - **R5** Avatar/ponto de status conforme o modelo; `done` aplicado na hora do `run.updated(done)` e expirando
-  sozinho em 3 s; falha → `blocked`. Ícone de passo com falha. _(web)_
-- **R6** Recarga reproduz o mesmo bloco (passos, cartões decididos, texto) que havia ao vivo. _(web + R2)_
+  sozinho em 3 s; falha → `blocked`. Ícone de passo com falha. *(web)*
+- **R6** Recarga reproduz o mesmo bloco (passos, cartões decididos, texto) que havia ao vivo. *(web + R2)*
 
 ## Critérios de aceite
 
@@ -64,5 +64,4 @@ servidor (GPT-6 Luna) nos itens marcados. **Branch:** `passo-2-06-estado-ui`.
   comando exato; RunDTO.updatedAt presente e crescente a cada transição.
 
 ## Verificação do orquestrador (manual)
-
 - **M1** Repetir o teste visual (mesmos cenários) e confirmar os 5 problemas resolvidos.

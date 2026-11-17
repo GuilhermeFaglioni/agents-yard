@@ -252,8 +252,8 @@ export function channelReducer(
       for (const m of action.messages) messages = upsert(messages, m);
       let part: RunsPart = state;
       for (const r of action.runs) part = putRun(part, r);
-      // O GET não devolve runs `done` (§7): um run que terminou enquanto o WS estava
-      // fora só é visível pela resposta do agente (`runId`). Concluir esse run aqui.
+      // O GET devolve as execuções da página (fatia 06). Fallback: run conhecido que não veio
+      // no GET mas cuja resposta (`runId`) veio é dado como concluído.
       for (const m of action.messages) {
         const r = m.runId ? part.runs[m.runId] : undefined;
         // run listado pelo GET está ativo agora: a mensagem pode ser a intermediária

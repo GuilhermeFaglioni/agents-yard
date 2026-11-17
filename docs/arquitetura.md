@@ -19,19 +19,19 @@
 
 ## 2. Stack
 
-| Peça                        | Escolha                                                                   |
-| --------------------------- | ------------------------------------------------------------------------- |
-| Servidor                    | TypeScript, Bun, Hono, Drizzle                                            |
-| Banco e fila                | PostgreSQL; jobs numa tabela outbox com `FOR UPDATE SKIP LOCKED`          |
-| Tempo real                  | WebSocket do Bun + `LISTEN/NOTIFY`                                        |
-| Web                         | React, Vite, TanStack Router e Query                                      |
-| Runner                      | Go, binário único (macOS e Linux)                                         |
+| Peça | Escolha |
+|---|---|
+| Servidor | TypeScript, Bun, Hono, Drizzle |
+| Banco e fila | PostgreSQL; jobs numa tabela outbox com `FOR UPDATE SKIP LOCKED` |
+| Tempo real | WebSocket do Bun + `LISTEN/NOTIFY` |
+| Web | React, Vite, TanStack Router e Query |
+| Runner | Go, binário único (macOS e Linux) |
 | Protocolo servidor ↔ runner | JSON sobre WebSocket, definido em JSON Schema, tipos gerados para TS e Go |
-| Deploy                      | Docker Compose (app + Postgres)                                           |
-| Acesso remoto               | Cloudflare Tunnel (domínio público)                                       |
-| Autenticação                | Better Auth (self-hosted)                                                 |
-| Celular                     | PWA                                                                       |
-| Idiomas                     | PT-BR e EN-US                                                             |
+| Deploy | Docker Compose (app + Postgres) |
+| Acesso remoto | Cloudflare Tunnel (domínio público) |
+| Autenticação | Better Auth (self-hosted) |
+| Celular | PWA |
+| Idiomas | PT-BR e EN-US |
 
 ## 3. Monorepo
 
@@ -52,23 +52,22 @@ docs/
 
 ## 4. Servidor: o motor
 
-| Módulo               | Responsabilidade                                                                                                                                                                    |
-| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Mensagens & Dispatch | Posta mensagem e enfileira na mesma transação. Resolve quem age: @menção; senão, se o canal tem "agentes respondem sempre", chefe do canal → chefe do time → bot do workspace       |
-| Gatilhos             | Rotinas agendadas, webhooks, eventos do app, tarefas atribuídas                                                                                                                     |
-| Outbox / Jobs        | Fila durável: prioridades 0/1/2, lease com renovação, `dedupe_key`, retentativas                                                                                                    |
-| Executor             | Execução como máquina de estados: `queued → running → (waiting_approval \| waiting_input)* → done \| failed \| canceled`, com transição compare-and-set e transcript somente-anexar |
-| Controle de término  | Um único ponto decide: continuar, esperar, perguntar ou feito. Feito = critério de aceite cumprido ou impedimento escalado. Inclui orçamento de empurrões e detector de círculos    |
-| Tool Gateway         | Único caminho de ferramenta: escopo lido do banco a cada chamada, validação de esquema, aprovação com `action_hash` e `executed_at`                                                 |
-| Model Gateway        | Toda chamada de API: orçamento reservado antes, uso real depois                                                                                                                     |
-| Stretch / anti-loop  | Teto de trabalho autônomo entre agentes por intervenção humana                                                                                                                      |
-| Contexto & Memória   | Prompt com prefixo estável; memória, skills e regras criadas pelos próprios agentes                                                                                                 |
-| Conectores           | MCP como padrão; WhatsMiau como conector próprio                                                                                                                                    |
-| Proxy de git         | GitHub App; o token nunca vai à máquina; push só em ramos permitidos, fast-forward                                                                                                  |
-| Fila de máquina      | 3 ranks, ritmo entre turnos, só a cabeça da fila pergunta ao runner                                                                                                                 |
+| Módulo | Responsabilidade |
+|---|---|
+| Mensagens & Dispatch | Posta mensagem e enfileira na mesma transação. Resolve quem age: @menção; senão, se o canal tem "agentes respondem sempre", chefe do canal → chefe do time → bot do workspace |
+| Gatilhos | Rotinas agendadas, webhooks, eventos do app, tarefas atribuídas |
+| Outbox / Jobs | Fila durável: prioridades 0/1/2, lease com renovação, `dedupe_key`, retentativas |
+| Executor | Execução como máquina de estados: `queued → running → (waiting_approval \| waiting_input)* → done \| failed \| canceled`, com transição compare-and-set e transcript somente-anexar |
+| Controle de término | Um único ponto decide: continuar, esperar, perguntar ou feito. Feito = critério de aceite cumprido ou impedimento escalado. Inclui orçamento de empurrões e detector de círculos |
+| Tool Gateway | Único caminho de ferramenta: escopo lido do banco a cada chamada, validação de esquema, aprovação com `action_hash` e `executed_at` |
+| Model Gateway | Toda chamada de API: orçamento reservado antes, uso real depois |
+| Stretch / anti-loop | Teto de trabalho autônomo entre agentes por intervenção humana |
+| Contexto & Memória | Prompt com prefixo estável; memória, skills e regras criadas pelos próprios agentes |
+| Conectores | MCP como padrão; WhatsMiau como conector próprio |
+| Proxy de git | GitHub App; o token nunca vai à máquina; push só em ramos permitidos, fast-forward |
+| Fila de máquina | 3 ranks, ritmo entre turnos, só a cabeça da fila pergunta ao runner |
 
 ### Cérebros
-
 Interface única `Brain`, que emite eventos (texto, chamada de ferramenta, uso, limite, fim, erro) e nunca
 toca banco, ferramentas ou aprovações.
 
@@ -123,22 +122,22 @@ A v1 do chat é enxuta: canais, threads, DMs e menções. Presença, busca, uplo
 Detalhe: onde uma biblioteca open source madura resolve, usamos em vez de escrever. Toda dependência precisa ter licença compatível
 (MIT, Apache, BSD), ser mantida, e ficar atrás de uma interface nossa quando for peça central.
 
-| Necessidade                     | Candidato                                                 | Situação |
-| ------------------------------- | --------------------------------------------------------- | -------- |
-| Autenticação                    | Better Auth                                               | decidido |
-| ORM e migrações                 | Drizzle                                                   | decidido |
-| HTTP + OpenAPI                  | Hono + `@hono/zod-openapi`                                | decidido |
-| Fila de jobs no Postgres        | pg-boss ou Graphile Worker, avaliar contra outbox próprio | avaliar  |
-| Adaptadores de modelos (API)    | Vercel AI SDK                                             | avaliar  |
-| MCP (cliente e ponte)           | SDK oficial `@modelcontextprotocol/sdk`                   | decidido |
-| Validação de esquema            | Zod + Ajv (JSON Schema)                                   | decidido |
-| Agendamento de rotinas          | Croner                                                    | avaliar  |
-| UI                              | shadcn/ui + Tailwind                                      | avaliar  |
-| PWA                             | `vite-plugin-pwa`                                         | decidido |
-| Editor de mensagem              | Tiptap                                                    | avaliar  |
-| Navegador do agente             | Playwright                                                | avaliar  |
-| Desktop do agente (ver ao vivo) | noVNC                                                     | avaliar  |
-| WebSocket no Go                 | `coder/websocket`                                         | avaliar  |
+| Necessidade | Candidato | Situação |
+|---|---|---|
+| Autenticação | Better Auth | decidido |
+| ORM e migrações | Drizzle | decidido |
+| HTTP + OpenAPI | Hono + `@hono/zod-openapi` | decidido |
+| Fila de jobs no Postgres | pg-boss ou Graphile Worker, avaliar contra outbox próprio | avaliar |
+| Adaptadores de modelos (API) | Vercel AI SDK | avaliar |
+| MCP (cliente e ponte) | SDK oficial `@modelcontextprotocol/sdk` | decidido |
+| Validação de esquema | Zod + Ajv (JSON Schema) | decidido |
+| Agendamento de rotinas | Croner | avaliar |
+| UI | shadcn/ui + Tailwind | avaliar |
+| PWA | `vite-plugin-pwa` | decidido |
+| Editor de mensagem | Tiptap | avaliar |
+| Navegador do agente | Playwright | avaliar |
+| Desktop do agente (ver ao vivo) | noVNC | avaliar |
+| WebSocket no Go | `coder/websocket` | avaliar |
 
 A avaliação de cada "avaliar" vira um ADR curto quando chegarmos na peça.
 

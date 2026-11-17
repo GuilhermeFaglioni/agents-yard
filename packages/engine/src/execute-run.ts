@@ -77,11 +77,13 @@ export function formatStepSummary(step: {
 
 function sanitizeSummaryPaths(value: string): string {
   return value.replace(
-    /(^|[\s=:"'`])((?:\/[A-Za-z0-9._~-]+)+\/?)(?=$|[\s"'`])/g,
+    // Delimitadores amplos: caminho cercado por pontuação ("x: /a/b: erro", "(/a/b)", "'/a/b',")
+    // também é encurtado; "://" de URL não abre caminho.
+    /(^|[\s=:"'`([,;])((?:\/[A-Za-z0-9._~-]+)+\/?)(?=$|[\s"'`),;:\]])/g,
     (_match, lead: string, path: string) => {
       const normalizedPath = path.replace(/\/$/, '');
       const agent = normalizedPath.match(
-        /\/agents\/[^/]+-[0-9a-fA-F]{8}\/(.*)$/,
+        /\/agents\/[^/]+-[0-9a-fA-F]{8}(?:\/(.*))?$/,
       );
       const safePath = agent
         ? agent[1] || '.'

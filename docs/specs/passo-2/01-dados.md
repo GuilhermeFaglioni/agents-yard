@@ -3,11 +3,9 @@
 **Dono:** back-end (GPT-6 Luna). **Depende de:** nada. **Branch:** `passo-2-01-dados`.
 
 ## Objetivo
-
 Esquema do contratos §2 (passo 2).
 
 ## Requisitos
-
 - **R1** `agent_runs.status` aceita `waiting_approval` e `waiting_input`; nova coluna `turn_seq int not null default 0`.
 - **R2** `agent_run_steps.kind` aceita `tool_call`, `tool_result`, `approval`, `question`.
 - **R3** Tabela `approvals` exatamente como no §2: FKs (`org_id`, `run_id`, `agent_id`, `channel_id`,
@@ -17,7 +15,6 @@ Esquema do contratos §2 (passo 2).
 - **R5** Uma migração nova (drizzle-kit); anteriores intactas.
 
 ## Critérios de aceite
-
 - **A1** `waiting_approval` e `waiting_input` aceitos; `waiting` rejeitado; `turn_seq` padrão 0.
 - **A2** Os 4 tipos de passo novos aceitos; inexistente rejeitado.
 - **A3** `approvals`: válida aceita; `status` inválido e `run_id` inexistente rejeitados; `delivered_at`/`executed_at` anuláveis.
@@ -26,5 +23,4 @@ Esquema do contratos §2 (passo 2).
 - **A6** `bun run db:generate` sem diferença pendente.
 
 ## Verificação
-
 `bun run typecheck`, `bun run lint`, `bun run test`.
