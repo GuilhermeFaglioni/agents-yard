@@ -142,7 +142,7 @@ func TestConnectionPingIntervalCanBeShortenedAndPongIsHandled(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	conn, err := websocket.Dial(context.Background(), "ws"+server.URL[len("http"):], nil)
+	conn, _, err := websocket.Dial(context.Background(), "ws"+server.URL[len("http"):], nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,25 +164,26 @@ func TestSupervisorResetsBackoffAfterHealthyConnection(t *testing.T) {
 	clockReads := 0
 	now := func() time.Time {
 		clockReads++
-		if clockReads%2 == 1 {
-			return time.Unix(0, 0)
+		seconds := int64(0)
+		if clockReads%2 == 0 {
+			callsAt := clockReads / 2
+			if callsAt == 3 {
+				seconds = 31
+			}
 		}
-		return time.Unix(31, 0)
+		return time.Unix(seconds, 0)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	dial := func(context.Context, string, string, executorInfo) (*websocket.Conn, error) { return nil, nil }
 	connection := func(context.Context, *websocket.Conn, time.Duration) error {
 		calls++
-		if calls == 2 {
+		if calls == 4 {
 			cancel()
 		}
 		return nil
 	}
 	_ = runSupervisorWithTiming(ctx, "", "", executorInfo{}, dial, func(_ context.Context, d time.Duration) error { waits = append(waits, d); return nil }, func(d time.Duration) time.Duration { return d }, now, 30*time.Second, connection)
-	if len(waits) < 1 || waits[0] != time.Second {
-		t.Fatalf("expected first backoff 1s: %v", waits)
-	}
-	if len(waits) > 1 && waits[1] != time.Second {
-		t.Fatalf("healthy connection should reset next backoff to 1s: %v", waits)
+	if len(waits) < 3 || waits[0] != time.Second || waits[1] != 2*time.Second || waits[2] != time.Second {
+		t.Fatalf("healthy connection should reset backoff sequence to 1s: %v", waits)
 	}
 }
