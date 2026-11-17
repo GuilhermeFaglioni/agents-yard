@@ -2,17 +2,21 @@ import {
   createRootRouteWithContext,
   createRoute,
   createRouter,
-  type RouterHistory,
   Outlet,
+  type RouterHistory,
   redirect,
 } from '@tanstack/react-router';
 import type { ChatApi } from './chat/api';
 import type { Realtime } from './chat/realtime';
+import { AppLayout } from './pages/AppLayout';
+import { ChannelPage } from './pages/ChannelPage';
+import { LoginPage } from './pages/LoginPage';
 
 export type SessionInfo = { user: { id: string; name: string; email: string } };
 
 export type RouterContext = {
   getSession: () => Promise<SessionInfo | null>;
+  signIn: (email: string, password: string) => Promise<boolean>;
   api: ChatApi;
   realtime: Realtime;
 };
@@ -24,7 +28,7 @@ const rootRoute = createRootRouteWithContext<RouterContext>()({
 const loginRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/login',
-  component: () => <div>login</div>,
+  component: LoginPage,
 });
 
 const appRoute = createRoute({
@@ -33,21 +37,37 @@ const appRoute = createRoute({
   beforeLoad: async ({ context }) => {
     const session = await context.getSession();
     if (!session) throw redirect({ to: '/login' });
-    return { session };
+    const me = await context.api.me();
+    return { session, me };
   },
-  component: Outlet,
+  component: AppLayout,
 });
+
+function NoChannels() {
+  return null;
+}
 
 const indexRoute = createRoute({
   getParentRoute: () => appRoute,
   path: '/',
-  component: () => <div>home</div>,
+  beforeLoad: async ({ context }) => {
+    const org = context.me.orgs[0];
+    if (!org) return;
+    const channels = await context.api.channels(org.id);
+    const first = channels[0];
+    if (first)
+      throw redirect({
+        to: '/channels/$channelId',
+        params: { channelId: first.id },
+      });
+  },
+  component: NoChannels,
 });
 
 const channelRoute = createRoute({
   getParentRoute: () => appRoute,
   path: '/channels/$channelId',
-  component: () => <div>canal</div>,
+  component: ChannelPage,
 });
 
 export const routeTree = rootRoute.addChildren([
@@ -55,10 +75,17 @@ export const routeTree = rootRoute.addChildren([
   appRoute.addChildren([indexRoute, channelRoute]),
 ]);
 
-export function createAppRouter(context: RouterContext, history?: RouterHistory) {
-  return createRouter({ routeTree, context, isServer: false,
+export function createAppRouter(
+  context: RouterContext,
+  history?: RouterHistory,
+) {
+  return createRouter({
+    routeTree,
+    context,
+    isServer: false,
     origin: typeof window === 'undefined' ? 'http://localhost' : window.origin,
-    ...(history ? { history } : {}) });
+    ...(history ? { history } : {}),
+  });
 }
 
 declare module '@tanstack/react-router' {

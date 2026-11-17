@@ -4,20 +4,31 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { I18nextProvider } from 'react-i18next';
 import { fetchApi } from './chat/api';
+import { createFakeChat } from './chat/fakes';
 import { wsRealtime } from './chat/realtime';
 import i18n from './i18n';
 import { authClient } from './lib/auth';
+import { applyTheme, readTheme } from './lib/theme';
 import { createAppRouter } from './router';
 import './styles.css';
 
+const fake = import.meta.env.VITE_FAKE === '1' ? createFakeChat() : null;
 const router = createAppRouter({
   getSession: async () => {
+    if (fake)
+      return { user: { id: 'm1', name: 'Ana', email: 'ana@example.com' } };
     const { data } = await authClient.getSession();
     return data ? { user: data.user } : null;
   },
-  api: fetchApi,
-  realtime: wsRealtime,
+  signIn: async (email, password) => {
+    if (fake) return true;
+    const { error } = await authClient.signIn.email({ email, password });
+    return !error;
+  },
+  api: fake?.api ?? fetchApi,
+  realtime: fake?.realtime ?? wsRealtime,
 });
+applyTheme(readTheme());
 const queryClient = new QueryClient();
 
 const rootElement = document.getElementById('root');
