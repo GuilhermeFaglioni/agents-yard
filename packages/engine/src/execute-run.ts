@@ -45,7 +45,7 @@ export function createRunHandlers({
       )
       .orderBy(sql`${schema.agentRuns.createdAt} desc`)
       .limit(1);
-    const resumeSessionId = doneBefore[0]?.brainSessionId ?? null;
+    const resumeSessionId = run.errorCode === 'session_lost' ? null : (doneBefore[0]?.brainSessionId ?? null);
     const previousTrigger = resumeSessionId && doneBefore[0]
       ? (await db.select().from(schema.messages).where(eq(schema.messages.id, doneBefore[0].triggerMessageId)))[0]
       : undefined;
@@ -148,6 +148,7 @@ export function createRunHandlers({
           continue;
         }
         if (ev.type === 'done') {
+          turnEvents.push(ev);
           finalText = ev.text;
           if (ev.sessionId)
             await db
@@ -157,7 +158,10 @@ export function createRunHandlers({
           continue;
         }
         if (ev.type === 'error') {
+          turnEvents.push(ev);
           fail = ev;
+          if (ev.code === 'session_lost')
+            await db.update(schema.agentRuns).set({ brainSessionId: null }).where(and(eq(schema.agentRuns.id, runId), eq(schema.agentRuns.status, 'running')));
           continue;
         }
         turnEvents.push(ev);
