@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { actionHash } from './hash';
+import { evaluate } from './policy';
 
 describe('actionHash', () => {
   it('A2: canonicalizes command spacing and ignores Bash descriptions', () => {
@@ -23,8 +24,22 @@ describe('actionHash', () => {
   });
 
   it('R11: includes Grep glob in action identity', () => {
-    expect(actionHash('Grep', { path: 'src', pattern: 'TODO', glob: '*.ts' })).not.toBe(
-      actionHash('Grep', { path: 'src', pattern: 'TODO', glob: '*.md' }),
+    const targetTs = evaluate(
+      'Grep',
+      { path: 'src', pattern: 'TODO', glob: '*.ts' },
+      '/work/agent',
+      '/home/runner',
+    ).target;
+    const targetMd = evaluate(
+      'Grep',
+      { path: 'src', pattern: 'TODO', glob: '*.md' },
+      '/work/agent',
+      '/home/runner',
+    ).target;
+    expect(
+      actionHash('Grep', targetTs),
+    ).not.toBe(
+      actionHash('Grep', targetMd),
     );
   });
 });
