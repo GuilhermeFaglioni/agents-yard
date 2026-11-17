@@ -1,0 +1,306 @@
+/* Avatar do agente: anel, ponto de estado e animações (design-system.md §8.1). */
+@property --a {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+.ay-avatar {
+  --sc: var(--ay-ok);
+  --rc: var(--ay-info);
+  font-size: var(--s, 48px);
+  width: 1em;
+  height: 1em;
+  position: relative;
+  display: inline-block;
+  vertical-align: middle;
+  flex: none;
+}
+.ay-tile {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--ay-avatar-radius, 24%);
+  overflow: hidden;
+  box-shadow:
+    0 0.015em 0 rgba(255, 255, 255, 0.2) inset,
+    0 0.06em 0.18em -0.06em rgba(0, 0, 0, 0.6);
+}
+.ay-tile svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.ay-ring {
+  position: absolute;
+  inset: -0.05em;
+  border-radius: 28%;
+  padding: 0.022em;
+  opacity: 0;
+  background: conic-gradient(from var(--a), transparent 55%, var(--rc) 100%);
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#000 0 0) content-box exclude,
+    linear-gradient(#000 0 0);
+}
+.ay-sig {
+  position: absolute;
+  right: calc(var(--s, 48px) * -0.03);
+  bottom: calc(var(--s, 48px) * -0.03);
+  width: calc(var(--s, 48px) * 0.18);
+  height: calc(var(--s, 48px) * 0.18);
+  border-radius: 50%;
+  background: var(--sc);
+  border: calc(var(--s, 48px) * 0.022) solid var(--ay-bg-side);
+  display: grid;
+  place-items: center;
+  font:
+    700 calc(var(--s, 48px) * 0.1) / 1 "Onest",
+    sans-serif;
+  color: #fff;
+}
+.ay-sm .ay-sig {
+  font-size: 0;
+  width: calc(var(--s, 48px) * 0.24);
+  height: calc(var(--s, 48px) * 0.24);
+}
+.ay-avatar[data-state="running"] {
+  --sc: var(--ay-info);
+}
+.ay-avatar[data-state="running"] .ay-ring {
+  opacity: 1;
+  animation: ay-spin 1.6s linear infinite;
+}
+.ay-avatar[data-state="waiting"] {
+  --sc: var(--ay-warn);
+}
+.ay-avatar[data-state="waiting"] .ay-ring {
+  --rc: var(--ay-warn);
+  opacity: 1;
+  background: var(--rc);
+  animation: ay-pulse 1.5s ease-in-out infinite;
+}
+.ay-avatar[data-state="waiting"] .ay-sig::after {
+  content: "!";
+}
+.ay-avatar[data-state="typing"] {
+  --sc: var(--ay-accent);
+}
+.ay-avatar[data-state="done"] {
+  --sc: var(--ay-ok);
+}
+.ay-avatar[data-state="done"] .ay-ring {
+  --rc: var(--ay-ok);
+  opacity: 1;
+  background: var(--rc);
+  animation: ay-glow 1.6s ease-out infinite;
+}
+.ay-avatar[data-state="done"] .ay-sig::after {
+  content: "✓";
+}
+.ay-avatar[data-state="blocked"] {
+  --sc: var(--ay-danger);
+}
+.ay-avatar[data-state="blocked"] .ay-ring {
+  --rc: var(--ay-danger);
+  opacity: 1;
+  background: var(--rc);
+}
+.ay-avatar[data-state="blocked"] .ay-sig::after {
+  content: "✕";
+}
+.ay-avatar[data-state="paused"] {
+  --sc: var(--ay-fg-subtle);
+}
+.ay-avatar[data-state="paused"] .ay-sig::after {
+  content: "z";
+}
+.ay-vbob {
+  animation: ay-vbob 3.2s ease-in-out infinite;
+}
+.ay-vbob.ay-slow {
+  animation-duration: 6s;
+}
+.ay-vblink {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: ay-vblink 5s infinite;
+}
+.ay-vlook {
+  animation: ay-vlook 2.6s ease-in-out infinite;
+}
+.ay-vty1 {
+  animation: ay-vty 0.3s ease-in-out infinite alternate;
+}
+.ay-vty2 {
+  animation: ay-vty 0.3s ease-in-out infinite alternate-reverse;
+}
+.ay-vshake {
+  animation: ay-vshake 0.45s ease-in-out infinite;
+}
+.ay-vfall {
+  animation: ay-vfall 1.8s linear infinite;
+}
+.ay-vz {
+  animation: ay-vz 2.6s ease-out infinite;
+}
+.ay-vdrop {
+  animation: ay-vdrop 1.5s ease-in infinite;
+}
+.ay-vsign {
+  transform-origin: 100px 60px;
+  animation: ay-vsign 1s ease-in-out infinite alternate;
+}
+.ay-vdot {
+  animation: ay-vdot 1.2s infinite;
+}
+.ay-vtalk {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: ay-vtalk 0.4s ease-in-out infinite alternate;
+}
+.ay-vbounce {
+  animation: ay-vbounce 1.6s ease-in-out infinite;
+}
+@keyframes ay-vbob {
+  50% {
+    transform: translateY(1.6px);
+  }
+}
+@keyframes ay-vblink {
+  0%,
+  93%,
+  100% {
+    transform: scaleY(1);
+  }
+  96% {
+    transform: scaleY(0.1);
+  }
+}
+@keyframes ay-vlook {
+  0%,
+  100% {
+    transform: translateX(-2px);
+  }
+  50% {
+    transform: translateX(2px);
+  }
+}
+@keyframes ay-vty {
+  to {
+    transform: translateY(-3px);
+  }
+}
+@keyframes ay-vshake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  25% {
+    transform: translateX(-1.6px);
+  }
+  75% {
+    transform: translateX(1.6px);
+  }
+}
+@keyframes ay-vfall {
+  from {
+    transform: translateY(-8px) rotate(0);
+    opacity: 1;
+  }
+  to {
+    transform: translateY(130px) rotate(260deg);
+    opacity: 0.2;
+  }
+}
+@keyframes ay-vz {
+  0% {
+    transform: translate(0, 6px);
+    opacity: 0;
+  }
+  25% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate(8px, -18px);
+    opacity: 0;
+  }
+}
+@keyframes ay-vdrop {
+  from {
+    transform: translateY(0);
+    opacity: 1;
+  }
+  to {
+    transform: translateY(12px);
+    opacity: 0;
+  }
+}
+@keyframes ay-vsign {
+  from {
+    transform: rotate(-5deg);
+  }
+  to {
+    transform: rotate(5deg);
+  }
+}
+@keyframes ay-vdot {
+  0%,
+  100% {
+    opacity: 0.25;
+  }
+  40% {
+    opacity: 1;
+  }
+}
+@keyframes ay-vtalk {
+  from {
+    transform: scaleY(0.4);
+  }
+  to {
+    transform: scaleY(1.15);
+  }
+}
+@keyframes ay-vbounce {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  20% {
+    transform: translateY(-6px);
+  }
+  40% {
+    transform: translateY(0);
+  }
+}
+@keyframes ay-spin {
+  to {
+    --a: 360deg;
+  }
+}
+@keyframes ay-pulse {
+  50% {
+    opacity: 0.35;
+    transform: scale(1.04);
+  }
+}
+@keyframes ay-glow {
+  0% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.16);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ay-avatar[data-state] svg *,
+  .ay-avatar[data-state] .ay-ring {
+    animation: none;
+  }
+  .ay-avatar[data-state] .ay-ring {
+    opacity: 1;
+  }
+}

@@ -1,0 +1,241 @@
+/* Agents Yard — tokens do design system (direção "Argila · Cristal Sans")
+ * Escuro é o tema principal; claro em [data-theme="light"].
+ * Mapeia para shadcn/ui (variáveis --background, --foreground, ...) e para Tailwind v4 (@theme inline).
+ * Fonte da verdade: este arquivo. Descrição e regras de uso: design/design-system.md
+ */
+
+:root,
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* Superfícies (do fundo para a frente) */
+  --ay-bg: #141312;
+  --ay-bg-side: #181716;
+  --ay-surface: #1e1d1b;
+  --ay-surface-2: #262523;
+  --ay-surface-3: #2f2d2a;
+
+  /* Linhas */
+  --ay-line: rgba(255, 255, 255, 0.07);
+  --ay-line-strong: rgba(255, 255, 255, 0.13);
+
+  /* Texto */
+  --ay-fg: #e9ebec;
+  --ay-fg-muted: #9ba2a6;
+  --ay-fg-subtle: #687075;
+
+  /* Acento (argila) */
+  --ay-accent: #d38b6c;
+  --ay-accent-fg: #2a1409;
+  --ay-accent-soft: rgba(211, 139, 108, 0.13);
+  --ay-accent-text: #e3a186;
+
+  /* Semânticas (status) */
+  --ay-ok: #6cc08b;
+  --ay-warn: #e0b04f;
+  --ay-danger: #e5726b;
+  --ay-info: #6ba7d9;
+
+  /* Vidro */
+  --ay-glass: color-mix(in srgb, var(--ay-surface) 58%, transparent);
+  --ay-glass-line: rgba(255, 255, 255, 0.1);
+  --ay-blur: blur(18px) saturate(1.3);
+
+  /* Elevação */
+  --ay-shadow-glass: 0 14px 40px -16px rgba(0, 0, 0, 0.6);
+  --ay-shadow-float: 0 20px 50px -18px rgba(0, 0, 0, 0.65);
+  --ay-glow: color-mix(in srgb, var(--ay-accent) 55%, transparent);
+
+  /* Borda em gradiente (aplicada por ::before com máscara) */
+  --ay-gradient-border: linear-gradient(
+    160deg,
+    color-mix(in srgb, var(--ay-fg) 30%, transparent),
+    color-mix(in srgb, var(--ay-fg) 5%, transparent) 42%,
+    color-mix(in srgb, var(--ay-accent) 48%, transparent)
+  );
+
+  /* Avatares: matiz (--h) definido por entidade; saturação e luz fixas */
+  --ay-avatar-s: 28%;
+  --ay-avatar-l: 40%;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  --ay-bg: #f7f6f3;
+  --ay-bg-side: #efede8;
+  --ay-surface: #ffffff;
+  --ay-surface-2: #f1efea;
+  --ay-surface-3: #e6e3dc;
+
+  --ay-line: rgba(0, 0, 0, 0.07);
+  --ay-line-strong: rgba(0, 0, 0, 0.14);
+
+  --ay-fg: #1a1d1f;
+  --ay-fg-muted: #596064;
+  --ay-fg-subtle: #737a7e;
+
+  --ay-accent: #b05a36;
+  --ay-accent-fg: #ffffff;
+  --ay-accent-soft: rgba(176, 90, 54, 0.1);
+  --ay-accent-text: #9a4c2b;
+
+  --ay-ok: #2f8a4f;
+  --ay-warn: #a06a0a;
+  --ay-danger: #c8453f;
+  --ay-info: #2d6fa8;
+
+  --ay-glass: rgba(255, 255, 255, 0.62);
+  --ay-glass-line: rgba(255, 255, 255, 0.9);
+  --ay-shadow-glass: 0 14px 40px -18px rgba(60, 40, 20, 0.28);
+  --ay-shadow-float: 0 20px 50px -18px rgba(60, 40, 20, 0.3);
+}
+
+/* Tokens independentes de tema */
+:root {
+  /* Tipografia */
+  --ay-font-sans: "Onest", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --ay-font-mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --ay-text-xs: 11.5px;
+  --ay-text-sm: 12.5px;
+  --ay-text-base: 14.5px; /* corpo de mensagem */
+  --ay-text-md: 16px;
+  --ay-text-lg: 20px; /* título de canal */
+  --ay-text-xl: 28px;
+  --ay-leading: 1.5;
+
+  /* Espaçamento: base de 4px */
+  --ay-space-1: 4px;
+  --ay-space-2: 8px;
+  --ay-space-3: 12px;
+  --ay-space-4: 16px;
+  --ay-space-5: 20px;
+  --ay-space-6: 24px;
+  --ay-space-8: 32px;
+
+  /* Raios */
+  --ay-radius-sm: 10px;
+  --ay-radius-md: 14px;
+  --ay-radius-lg: 20px;
+  --ay-radius-bubble: 6px 20px 20px 20px;
+  --ay-radius-agent: 38%; /* avatar de agente: quadrado arredondado */
+  --ay-radius-pill: 999px;
+
+  /* Movimento */
+  --ay-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --ay-dur-fast: 100ms;
+  --ay-dur: 150ms;
+  --ay-dur-slow: 200ms;
+  --ay-dur-enter: 400ms;
+
+  /* Avatar do agente (vetor 120x120, escala livre) */
+  --ay-avatar-sm: 24px; /* listas e presença */
+  --ay-avatar-md: 48px; /* mensagens */
+  --ay-avatar-lg: 96px; /* cartões, ficha do agente */
+  --ay-avatar-xl: 192px; /* construtor */
+  --ay-avatar-radius: 24%;
+  /* Fundos por estado (ocioso e digitando usam a cor de identidade do agente: hsl(<matiz> 34% 40%)) */
+  --ay-avatar-bg-run: hsl(215 38% 30%);
+  --ay-avatar-bg-wait: hsl(38 58% 40%);
+  --ay-avatar-bg-done: hsl(145 36% 34%);
+  --ay-avatar-bg-fail: hsl(6 40% 34%);
+  --ay-avatar-bg-sleep: hsl(236 34% 19%);
+
+  /* Layout do app */
+  --ay-sidebar-w: 264px;
+  --ay-aside-w: 320px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --ay-dur-fast: 0ms;
+    --ay-dur: 0ms;
+    --ay-dur-slow: 0ms;
+    --ay-dur-enter: 0ms;
+  }
+}
+
+/* ---------- Ponte para shadcn/ui ---------- */
+:root {
+  --background: var(--ay-bg);
+  --foreground: var(--ay-fg);
+  --card: var(--ay-surface);
+  --card-foreground: var(--ay-fg);
+  --popover: var(--ay-surface-2);
+  --popover-foreground: var(--ay-fg);
+  --primary: var(--ay-accent);
+  --primary-foreground: var(--ay-accent-fg);
+  --secondary: var(--ay-surface-2);
+  --secondary-foreground: var(--ay-fg);
+  --muted: var(--ay-surface-2);
+  --muted-foreground: var(--ay-fg-muted);
+  --accent: var(--ay-accent-soft);
+  --accent-foreground: var(--ay-accent-text);
+  --destructive: var(--ay-danger);
+  --border: var(--ay-line-strong);
+  --input: var(--ay-line-strong);
+  --ring: var(--ay-accent);
+  --radius: var(--ay-radius-md);
+  --sidebar: var(--ay-bg-side);
+  --sidebar-foreground: var(--ay-fg);
+  --sidebar-primary: var(--ay-accent);
+  --sidebar-primary-foreground: var(--ay-accent-fg);
+  --sidebar-accent: var(--ay-accent-soft);
+  --sidebar-accent-foreground: var(--ay-fg);
+  --sidebar-border: var(--ay-line);
+  --sidebar-ring: var(--ay-accent);
+}
+
+/* ---------- Tailwind v4 ---------- */
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+
+  /* Tokens próprios do Agents Yard */
+  --color-surface-2: var(--ay-surface-2);
+  --color-surface-3: var(--ay-surface-3);
+  --color-fg-subtle: var(--ay-fg-subtle);
+  --color-accent-text: var(--ay-accent-text);
+  --color-ok: var(--ay-ok);
+  --color-warn: var(--ay-warn);
+  --color-danger: var(--ay-danger);
+  --color-info: var(--ay-info);
+  --color-glass: var(--ay-glass);
+  --color-glass-line: var(--ay-glass-line);
+
+  --font-sans: var(--ay-font-sans);
+  --font-mono: var(--ay-font-mono);
+
+  --radius-sm: var(--ay-radius-sm);
+  --radius-md: var(--ay-radius-md);
+  --radius-lg: var(--ay-radius-lg);
+  --radius-xl: 24px;
+
+  --shadow-glass: var(--ay-shadow-glass);
+  --shadow-float: var(--ay-shadow-float);
+  --ease-out-expo: var(--ay-ease);
+}
