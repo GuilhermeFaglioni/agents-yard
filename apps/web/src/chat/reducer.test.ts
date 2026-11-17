@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
-import { channelReducer, emptyChannelState } from './reducer';
-import type { MessageDTO } from './types';
+import { channelReducer, emptyChannelState, indicators } from './reducer';
+import { runErrorText } from './runState';
+import type { MessageDTO, RunDTO, ServerEvent } from './types';
 
 const me = { kind: 'member', id: 'm1', name: 'Ana' } as const;
 const msg = (over: Partial<MessageDTO> = {}): MessageDTO => ({
@@ -52,5 +53,53 @@ describe('redutor do canal', () => {
     s = channelReducer(s, { type: 'retry', clientId: 'cid-1' });
     expect(s.messages[0]?.status).toBe('sending');
     expect(s.messages[0]?.clientId).toBe('cid-1');
+  });
+});
+
+describe('indicadores de execução', () => {
+  const run = (status: RunDTO['status'], errorCode: RunDTO['errorCode'] = null): RunDTO => ({
+    id: 'r1',
+    agentId: 'a1',
+    channelId: 'c1',
+    triggerMessageId: 'msg-1',
+    status,
+    errorCode,
+  });
+  const ev = (event: ServerEvent) => ({ type: 'event' as const, event });
+
+  it('A2: running → deltas → mensagem do agente → done: uma mensagem e nenhum indicador após o tempo de done', () => {
+    let s = channelReducer(emptyChannelState, ev({ type: 'run.updated', run: run('running') }));
+    s = channelReducer(s, ev({ type: 'run.delta', runId: 'r1', channelId: 'c1', text: 'Ol' }));
+    s = channelReducer(s, ev({ type: 'run.delta', runId: 'r1', channelId: 'c1', text: 'á' }));
+    expect(indicators(s)[0]?.delta).toBe('Olá');
+    s = channelReducer(
+      s,
+      ev({
+        type: 'message.created',
+        message: msg({
+          id: 'msg-2',
+          clientId: null,
+          runId: 'r1',
+          body: 'Olá',
+          author: { kind: 'agent', id: 'a1', name: 'Yardie', handle: 'yardie', avatar: null },
+        }),
+      }),
+    );
+    s = channelReducer(s, ev({ type: 'run.updated', run: run('done') }));
+    expect(s.messages.filter((m) => m.author.kind === 'agent')).toHaveLength(1);
+    s = channelReducer(s, { type: 'expireRun', runId: 'r1' });
+    expect(indicators(s)).toHaveLength(0);
+  });
+
+  it('A3: failed com stale → indicador em erro com o texto mapeado', () => {
+    const s = channelReducer(
+      emptyChannelState,
+      ev({ type: 'run.updated', run: run('failed', 'stale') }),
+    );
+    const [ind] = indicators(s);
+    expect(ind?.status).toBe('failed');
+    expect(ind?.errorCode).toBe('stale');
+    expect(runErrorText('stale', 'pt-BR')).toBe('A execução parou de responder.');
+    expect(runErrorText('stale', 'en-US')).toBe('The run stopped responding.');
   });
 });
