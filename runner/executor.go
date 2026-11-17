@@ -79,6 +79,23 @@ func (event brainEvent) MarshalJSON() ([]byte, error) {
 			Type     string  `json:"type"`
 			ResetsAt *string `json:"resetsAt"`
 		}{event.Type, event.ResetsAt})
+	case "done":
+		var sessionID *string
+		if event.SessionID != "" {
+			sessionID = &event.SessionID
+		}
+		return json.Marshal(struct {
+			Type      string  `json:"type"`
+			Text      string  `json:"text"`
+			SessionID *string `json:"sessionId"`
+		}{event.Type, event.Text, sessionID})
+	case "error":
+		return json.Marshal(struct {
+			Type      string `json:"type"`
+			Code      string `json:"code"`
+			Message   string `json:"message"`
+			Retryable bool   `json:"retryable"`
+		}{event.Type, event.Code, event.Message, event.Retryable})
 	default:
 		return nil, fmt.Errorf("unsupported brain event %q", event.Type)
 	}
@@ -217,7 +234,23 @@ func runTurnWithTimeout(ctx context.Context, turn brainTurnWire, emit func(brain
 		if batchTimer != nil {
 			batchTimer.Stop()
 		}
-		return emit(brainEvent{Type: "text_delta", Text: text})
+		for len(text) > 0 {
+			end := len(text)
+			if end > 256*1024 {
+				end = 256 * 1024
+			}
+			for end > 0 && !utf8.ValidString(text[:end]) {
+				end--
+			}
+			if end == 0 {
+				return fmt.Errorf("could not split text delta at UTF-8 boundary")
+			}
+			if err := emit(brainEvent{Type: "text_delta", Text: text[:end]}); err != nil {
+				return err
+			}
+			text = text[end:]
+		}
+		return nil
 	}
 	var hadResult bool
 	for {
