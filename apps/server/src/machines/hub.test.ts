@@ -36,7 +36,8 @@ describe('MachineHub', () => {
     const gate = new Promise<void>((resolve) => (releaseUpdate = resolve));
     const delayedDb = new Proxy(db, {
       get(target, property, receiver) {
-        if (property !== 'update') return Reflect.get(target, property, receiver);
+        if (property !== 'update')
+          return Reflect.get(target, property, receiver);
         return (...args: Parameters<typeof db.update>) => {
           const query = originalUpdate(...args);
           return {
@@ -55,18 +56,38 @@ describe('MachineHub', () => {
     });
     const token = 'secret-token';
     const tokenHash = await Bun.CryptoHasher.hash('sha256', token, 'hex');
-    await db.insert(schema.organizations).values({ id: 'slow-org', name: 'Slow', slug: 'slow' }).onConflictDoNothing();
-    await db.insert(schema.machines).values({ id: 'slow-machine', orgId: 'slow-org', name: 'Slow Runner', tokenHash }).onConflictDoNothing();
+    await db
+      .insert(schema.organizations)
+      .values({ id: 'slow-org', name: 'Slow', slug: 'slow' })
+      .onConflictDoNothing();
+    await db
+      .insert(schema.machines)
+      .values({
+        id: 'slow-machine',
+        orgId: 'slow-org',
+        name: 'Slow Runner',
+        tokenHash,
+      })
+      .onConflictDoNothing();
     const slowHub = createMachineHub({ db: delayedDb as typeof db });
     slowHub.open(blocked);
     const helloPending = slowHub.message(blocked, JSON.stringify(hello(token)));
     await started;
-    const iterator = slowHub.request('slow-machine', { ...brainTurn(), orgId: 'slow-org' }, new AbortController().signal)[Symbol.asyncIterator]();
+    const iterator = slowHub
+      .request(
+        'slow-machine',
+        { ...brainTurn(), orgId: 'slow-org' },
+        new AbortController().signal,
+      )
+      [Symbol.asyncIterator]();
     const request = iterator.next();
     expect(blocked.sent).toHaveLength(0);
     releaseUpdate();
     await helloPending;
-    expect(await request).toMatchObject({ value: { type: 'error', code: 'machine_offline' }, done: false });
+    expect(await request).toMatchObject({
+      value: { type: 'error', code: 'machine_offline' },
+      done: false,
+    });
     expect(JSON.parse(blocked.sent[0] ?? 'null').type).toBe('welcome');
   });
 
@@ -172,6 +193,62 @@ describe('MachineHub', () => {
     cleanup.push(() => db.$client.close());
     await hub.message(socket, JSON.stringify(hello('secret-token')));
     expect(socket.closed.at(-1)?.code).toBe(1008);
+  });
+
+  it('cancela um hello duplicado que chega enquanto a atualização online aguarda', async () => {
+    const db = await createTestDb();
+    cleanup.push(() => db.$client.close());
+    const token = 'pending-hello-token';
+    const tokenHash = await Bun.CryptoHasher.hash('sha256', token, 'hex');
+    await db
+      .insert(schema.organizations)
+      .values({ id: 'pending-org', name: 'Pending', slug: 'pending' });
+    await db
+      .insert(schema.machines)
+      .values({
+        id: 'pending-machine',
+        orgId: 'pending-org',
+        name: 'Pending runner',
+        tokenHash,
+      });
+    const originalUpdate = db.update.bind(db);
+    let release!: () => void;
+    let started!: () => void;
+    let block = true;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const updateStarted = new Promise<void>((resolve) => (started = resolve));
+    const delayedDb = new Proxy(db, {
+      get(target, property, receiver) {
+        if (property !== 'update')
+          return Reflect.get(target, property, receiver);
+        return (...args: Parameters<typeof db.update>) => {
+          const query = originalUpdate(...args);
+          return {
+            set(...setArgs: Parameters<typeof query.set>) {
+              const withSet = query.set(...setArgs);
+              return {
+                where(...whereArgs: Parameters<typeof withSet.where>) {
+                  if (!block) return withSet.where(...whereArgs);
+                  block = false;
+                  started();
+                  return gate.then(() => withSet.where(...whereArgs));
+                },
+              };
+            },
+          };
+        };
+      },
+    });
+    const hub = createMachineHub({ db: delayedDb as typeof db });
+    const socket = new FakeSocket();
+    hub.open(socket);
+    const firstHello = hub.message(socket, JSON.stringify(hello(token)));
+    await updateStarted;
+    await hub.message(socket, JSON.stringify(hello(token)));
+    expect(socket.closed.at(-1)?.code).toBe(1008);
+    release();
+    await firstHello;
+    expect(socket.sent).toHaveLength(0);
   });
 
   it('A7: roteia eventos pela requisição e termina com done do result', async () => {
@@ -283,17 +360,28 @@ describe('MachineHub', () => {
 
     const replaced = await connectedHub();
     cleanup.push(() => replaced.db.$client.close());
-    const turn = replaced.hub.request('machine', brainTurn(), new AbortController().signal)[Symbol.asyncIterator]();
+    const turn = replaced.hub
+      .request('machine', brainTurn(), new AbortController().signal)
+      [Symbol.asyncIterator]();
     const turnResult = turn.next();
-    await waitFor(() => replaced.socket.sent.some((value) => JSON.parse(value).type === 'request'));
+    await waitFor(() =>
+      replaced.socket.sent.some(
+        (value) => JSON.parse(value).type === 'request',
+      ),
+    );
     const token = 'secret-token';
     const replacement = new FakeSocket();
     replaced.hub.open(replacement);
     await replaced.hub.message(replacement, JSON.stringify(hello(token)));
-    expect(await turnResult).toMatchObject({ value: { type: 'error', code: 'crashed' }, done: false });
+    expect(await turnResult).toMatchObject({
+      value: { type: 'error', code: 'crashed' },
+      done: false,
+    });
     expect(replaced.socket.closed.at(-1)?.code).toBe(1000);
     await replaced.hub.close(replaced.socket);
-    expect((await replaced.db.select().from(schema.machines))[0]?.online).toBe(true);
+    expect((await replaced.db.select().from(schema.machines))[0]?.online).toBe(
+      true,
+    );
   });
 
   it('A9: abortar envia cancel com o mesmo id e termina com canceled', async () => {
@@ -414,33 +502,130 @@ describe('MachineHub', () => {
     expect(socket.sent.some((value) => JSON.parse(value).type === 'pong')).toBe(
       false,
     );
-    const iterator = hub.request('machine', brainTurn(), new AbortController().signal)[Symbol.asyncIterator]();
+    const iterator = hub
+      .request('machine', brainTurn(), new AbortController().signal)
+      [Symbol.asyncIterator]();
     const waiting = iterator.next();
-    await waitFor(() => socket.sent.some((value) => JSON.parse(value).type === 'request'));
-    const id = JSON.parse(socket.sent.find((value) => JSON.parse(value).type === 'request') ?? '{}').id;
+    await waitFor(() =>
+      socket.sent.some((value) => JSON.parse(value).type === 'request'),
+    );
+    const id = JSON.parse(
+      socket.sent.find((value) => JSON.parse(value).type === 'request') ?? '{}',
+    ).id;
     const other = new FakeSocket();
     const otherToken = 'other-token';
-    const otherTokenHash = await Bun.CryptoHasher.hash('sha256', otherToken, 'hex');
-    await db.insert(schema.machines).values({ id: 'other-machine', orgId: 'org', name: 'Other runner', tokenHash: otherTokenHash });
+    const otherTokenHash = await Bun.CryptoHasher.hash(
+      'sha256',
+      otherToken,
+      'hex',
+    );
+    await db
+      .insert(schema.machines)
+      .values({
+        id: 'other-machine',
+        orgId: 'org',
+        name: 'Other runner',
+        tokenHash: otherTokenHash,
+      });
     hub.open(other);
     await hub.message(other, JSON.stringify(hello(otherToken)));
     const malformedEvents = [
-      { type: 'usage', source: 'plan', model: 'm', inputTokens: -1, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0, partial: false },
+      {
+        type: 'usage',
+        source: 'plan',
+        model: 'm',
+        inputTokens: -1,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        costUsd: 0,
+        partial: false,
+      },
       { type: 'limit', resetsAt: 'invalid-date' },
       { type: 'done', text: 'unexpected', sessionId: null },
-      { type: 'error', code: 'crashed', message: 'unexpected', retryable: true },
+      {
+        type: 'error',
+        code: 'crashed',
+        message: 'unexpected',
+        retryable: true,
+      },
     ];
     for (const event of malformedEvents) {
       await hub.message(socket, JSON.stringify({ type: 'event', id, event }));
     }
-    await hub.message(socket, JSON.stringify({ type: 'event', id: 'unknown-id', event: { type: 'text_delta', text: 'unknown' } }));
-    await hub.message(other, JSON.stringify({ type: 'event', id, event: { type: 'text_delta', text: 'wrong socket' } }));
-    await hub.message(socket, JSON.stringify({ type: 'result', id, ok: 'yes', text: 'bad', sessionId: null }));
-    await hub.message(socket, JSON.stringify({ type: 'result', id, ok: false, error: { code: 'not-a-brain-error', message: 'bad', retryable: true } }));
-    await hub.message(socket, JSON.stringify({ type: 'result', id: 'unknown-id', ok: true, text: 'unknown', sessionId: null }));
-    await hub.message(other, JSON.stringify({ type: 'result', id, ok: true, text: 'wrong socket', sessionId: null }));
-    await hub.message(socket, JSON.stringify({ type: 'result', id, ok: false, error: { code: 'timeout', message: 'runner timeout', retryable: true } }));
-    expect(await waiting).toEqual({ value: { type: 'error', code: 'timeout', message: 'runner timeout', retryable: true }, done: false });
+    await hub.message(
+      socket,
+      JSON.stringify({
+        type: 'event',
+        id: 'unknown-id',
+        event: { type: 'text_delta', text: 'unknown' },
+      }),
+    );
+    await hub.message(
+      other,
+      JSON.stringify({
+        type: 'event',
+        id,
+        event: { type: 'text_delta', text: 'wrong socket' },
+      }),
+    );
+    await hub.message(
+      socket,
+      JSON.stringify({
+        type: 'result',
+        id,
+        ok: 'yes',
+        text: 'bad',
+        sessionId: null,
+      }),
+    );
+    await hub.message(
+      socket,
+      JSON.stringify({
+        type: 'result',
+        id,
+        ok: false,
+        error: { code: 'not-a-brain-error', message: 'bad', retryable: true },
+      }),
+    );
+    await hub.message(
+      socket,
+      JSON.stringify({
+        type: 'result',
+        id: 'unknown-id',
+        ok: true,
+        text: 'unknown',
+        sessionId: null,
+      }),
+    );
+    await hub.message(
+      other,
+      JSON.stringify({
+        type: 'result',
+        id,
+        ok: true,
+        text: 'wrong socket',
+        sessionId: null,
+      }),
+    );
+    await hub.message(
+      socket,
+      JSON.stringify({
+        type: 'result',
+        id,
+        ok: false,
+        error: { code: 'timeout', message: 'runner timeout', retryable: true },
+      }),
+    );
+    expect(await waiting).toEqual({
+      value: {
+        type: 'error',
+        code: 'timeout',
+        message: 'runner timeout',
+        retryable: true,
+      },
+      done: false,
+    });
     expect(await iterator.next()).toEqual({ value: undefined, done: true });
   });
 
@@ -449,8 +634,17 @@ describe('MachineHub', () => {
     cleanup.push(() => db.$client.close());
     const token = 'clock-token';
     const tokenHash = await Bun.CryptoHasher.hash('sha256', token, 'hex');
-    await db.insert(schema.organizations).values({ id: 'clock-org', name: 'Clock', slug: 'clock' });
-    await db.insert(schema.machines).values({ id: 'clock-machine', orgId: 'clock-org', name: 'Clock runner', tokenHash });
+    await db
+      .insert(schema.organizations)
+      .values({ id: 'clock-org', name: 'Clock', slug: 'clock' });
+    await db
+      .insert(schema.machines)
+      .values({
+        id: 'clock-machine',
+        orgId: 'clock-org',
+        name: 'Clock runner',
+        tokenHash,
+      });
     let now = 1_000;
     const hub = createMachineHub({ db, clock: () => new Date(now) });
     const socket = new FakeSocket();
@@ -458,7 +652,11 @@ describe('MachineHub', () => {
     await hub.message(socket, JSON.stringify(hello(token)));
     now += 10_000;
     await hub.message(socket, JSON.stringify({ type: 'ping', ts: now }));
-    await waitFor(async () => (await db.select().from(schema.machines))[0]?.lastSeenAt?.getTime() === now);
+    await waitFor(
+      async () =>
+        (await db.select().from(schema.machines))[0]?.lastSeenAt?.getTime() ===
+        now,
+    );
     const machine = (await db.select().from(schema.machines))[0];
     expect(machine?.lastSeenAt).toEqual(new Date(now));
   });
@@ -469,24 +667,40 @@ describe('MachineHub', () => {
       cleanup.push(() => db.$client.close());
       const token = `slow-${finish}`;
       const tokenHash = await Bun.CryptoHasher.hash('sha256', token, 'hex');
-      await db.insert(schema.organizations).values({ id: 'slow-org', name: 'Slow', slug: 'slow' });
-      await db.insert(schema.machines).values({ id: 'slow-machine', orgId: 'slow-org', name: 'Slow Runner', tokenHash });
+      await db
+        .insert(schema.organizations)
+        .values({ id: 'slow-org', name: 'Slow', slug: 'slow' });
+      await db
+        .insert(schema.machines)
+        .values({
+          id: 'slow-machine',
+          orgId: 'slow-org',
+          name: 'Slow Runner',
+          tokenHash,
+        });
       let release!: () => void;
       let started!: () => void;
       const gate = new Promise<void>((resolve) => (release = resolve));
       const selectStarted = new Promise<void>((resolve) => (started = resolve));
       const delayedDb = new Proxy(db, {
         get(target, property, receiver) {
-          if (property !== 'select') return Reflect.get(target, property, receiver);
+          if (property !== 'select')
+            return Reflect.get(target, property, receiver);
           return (...args: Parameters<typeof db.select>) => {
             const query = db.select(...args);
             return {
               from(...fromArgs: Parameters<typeof query.from>) {
                 const result = query.from(...fromArgs);
                 return {
-                  then(resolve: (value: unknown) => unknown, reject: (reason: unknown) => unknown) {
+                  // biome-ignore lint/suspicious/noThenProperty: this fakes Drizzle's awaitable query boundary.
+                  then(
+                    resolve: (value: unknown) => unknown,
+                    reject: (reason: unknown) => unknown,
+                  ) {
                     started();
-                    return gate.then(() => Promise.resolve(result).then(resolve, reject));
+                    return gate.then(() =>
+                      Promise.resolve(result).then(resolve, reject),
+                    );
                   },
                 };
               },
