@@ -142,6 +142,37 @@ describe('redutor: canal e monotonia (achados da revisão)', () => {
     text,
   });
 
+  it('R-reconexão: run que terminou desconectado não fica preso quando o loaded traz a resposta', () => {
+    let s = channelReducer(emptyChannelState, {
+      type: 'loaded',
+      messages: [msg()],
+      runs: [run('running')],
+    });
+    s = channelReducer(s, ev(delta('parcial')));
+    // Reconexão: o GET não devolve mais o run (done não volta, §7), mas traz a resposta.
+    s = channelReducer(s, {
+      type: 'loaded',
+      messages: [
+        msg(),
+        msg({
+          id: 'msg-2',
+          clientId: null,
+          runId: 'r1',
+          createdAt: '2026-01-01T10:00:05.000Z',
+          author: {
+            kind: 'agent',
+            id: 'a1',
+            name: 'Yardie',
+            handle: 'yardie',
+            avatar: null,
+          },
+        }),
+      ],
+      runs: [],
+    });
+    expect(s.runs.r1?.status).toBe('done');
+  });
+
   it('R-canal: a mensagem otimista leva o channelId real', () => {
     const s = channelReducer(emptyChannelState, optimistic);
     expect(s.messages[0]?.channelId).toBe('c1');

@@ -109,6 +109,7 @@ export function createChannelStore({
       stopRealtime = null;
       for (const t of timers) clock.clearTimeout(t);
       timers.clear();
+      scheduled.clear();
     },
     send(body: string) {
       const clientId = crypto.randomUUID();

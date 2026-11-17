@@ -8,7 +8,6 @@ void i18n.init({
     'pt-BR': {
       translation: {
         title: 'Agents Yard',
-        loading: 'Carregando…',
         login: 'Entrar',
         email: 'E-mail',
         password: 'Senha',
@@ -36,14 +35,12 @@ void i18n.init({
         messagesLive: 'Mensagens do canal',
         members: '{{members}} membros · {{agents}} agentes',
         loadError: 'Não foi possível carregar.',
-        you: 'Você',
         system: 'Sistema',
       },
     },
     'en-US': {
       translation: {
         title: 'Agents Yard',
-        loading: 'Loading…',
         login: 'Sign in',
         email: 'Email',
         password: 'Password',
@@ -70,7 +67,6 @@ void i18n.init({
         messagesLive: 'Channel messages',
         members: '{{members}} members · {{agents}} agents',
         loadError: 'Could not load.',
-        you: 'You',
         system: 'System',
       },
     },

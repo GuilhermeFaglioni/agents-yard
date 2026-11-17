@@ -128,6 +128,9 @@ button {
   font-size: 13px;
   margin: 0;
 }
+.ay-error.ay-page-error {
+  padding: 24px;
+}
 
 /* shell */
 .ay-shell {
@@ -378,6 +381,10 @@ button {
 .ay-comp:focus-within {
   border-color: var(--ay-accent);
 }
+.ay-comp:has(textarea:focus-visible) {
+  outline: 2px solid var(--ay-accent);
+  outline-offset: 2px;
+}
 .ay-comp textarea {
   flex: 1;
   resize: none;
@@ -450,7 +457,8 @@ button {
   }
   .ay-topbar {
     display: flex;
-    padding: 6px 10px 0;
+    padding: 6px 10px;
+    background: var(--ay-surface);
   }
   .ay-menu-btn {
     min-width: 40px;

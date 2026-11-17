@@ -53,7 +53,7 @@ export function NoChannels() {
 export function LoadError() {
   const { t } = useTranslation();
   return (
-    <p className="ay-error" role="alert">
+    <p className="ay-error ay-page-error" role="alert">
       {t('loadError')}
     </p>
   );
