@@ -255,6 +255,11 @@ func runTurnWithTimeout(ctx context.Context, turn brainTurnWire, emit func(brain
 			case "result":
 				hadResult = true
 				_ = json.Unmarshal(row["result"], &finalText)
+				if finalText == "" {
+					var errors []string
+					_ = json.Unmarshal(row["errors"], &errors)
+					finalText = strings.Join(errors, "; ")
+				}
 				_ = json.Unmarshal(row["session_id"], &sessionID)
 				var usage struct {
 					Input  int64 `json:"input_tokens"`
@@ -351,6 +356,8 @@ func classifyCLIError(message, stderr string) turnResult {
 	case strings.Contains(text, "usage limit"), strings.Contains(text, "plan limit"), strings.Contains(text, "rate limit"):
 		return failTurn("plan_limit", "Claude plan limit reached", true)
 	case strings.Contains(text, "session") && (strings.Contains(text, "not found") || strings.Contains(text, "does not exist") || strings.Contains(text, "could not be found")):
+		return failTurn("session_lost", "Claude session was not found", true)
+	case strings.Contains(text, "no conversation found"):
 		return failTurn("session_lost", "Claude session was not found", true)
 	default:
 		return failTurn("crashed", "Claude Code exited without a successful result", true)
