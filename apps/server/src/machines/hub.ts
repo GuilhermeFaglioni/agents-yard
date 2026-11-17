@@ -134,7 +134,10 @@ export function createMachineHub({
   const machineForSocket = new Map<RunnerSocket, string>();
   const orgForSocket = new Map<RunnerSocket, string>();
   const protocolForSocket = new Map<RunnerSocket, number>();
-  const handshakeForSocket = new Map<RunnerSocket, { machineId: string; generation: number }>();
+  const handshakeForSocket = new Map<
+    RunnerSocket,
+    { machineId: string; generation: number }
+  >();
   const handshakeGeneration = new Map<string, number>();
   const closed = new WeakSet<RunnerSocket>();
   const lastTouch = new Map<string, number>();
@@ -206,11 +209,6 @@ export function createMachineHub({
       timers.setTimeout(() => {
         if (!machineForSocket.has(socket)) {
           closed.add(socket);
-          const handshake = handshakeForSocket.get(socket);
-          if (handshake && handshakeGeneration.get(handshake.machineId) === handshake.generation) {
-            handshakeGeneration.set(handshake.machineId, handshake.generation + 1);
-          }
-          handshakeForSocket.delete(socket);
           socket.close(1008);
           clearHello(socket);
         }
@@ -261,6 +259,12 @@ export function createMachineHub({
     const frame = value;
     const machineId = machineForSocket.get(socket);
     if (!machineId) {
+      if (handshakeForSocket.has(socket)) {
+        closed.add(socket);
+        clearHello(socket);
+        socket.close(1008);
+        return;
+      }
       if (closed.has(socket) || !validHello(frame)) {
         socket.close(1008);
         return;
@@ -335,16 +339,37 @@ export function createMachineHub({
         handshakeForSocket.get(socket)?.generation !== generation
       ) {
         handshakeForSocket.delete(socket);
+        if (
+          closed.has(socket) &&
+          handshakeGeneration.get(machine.id) === generation &&
+          !sockets.has(machine.id)
+        ) {
+          fire(
+            db
+              .update(schema.machines)
+              .set({ online: false })
+              .where(eq(schema.machines.id, machine.id)),
+          );
+        }
         return;
       }
       lastTouch.set(machine.id, clock().getTime());
       try {
-        send(socket, { type: 'welcome', protocolVersion: 2, machineId: machine.id });
+        send(socket, {
+          type: 'welcome',
+          protocolVersion: 2,
+          machineId: machine.id,
+        });
       } catch {
         closed.add(socket);
         handshakeForSocket.delete(socket);
         socket.close(1011);
-        fire(db.update(schema.machines).set({ online: false }).where(eq(schema.machines.id, machine.id)));
+        fire(
+          db
+            .update(schema.machines)
+            .set({ online: false })
+            .where(eq(schema.machines.id, machine.id)),
+        );
         return;
       }
       handshakeForSocket.delete(socket);
@@ -356,6 +381,11 @@ export function createMachineHub({
       return;
     }
     if (closed.has(socket) || sockets.get(machineId) !== socket) return;
+    if (frame.type === 'hello') {
+      await close(socket);
+      socket.close(1008);
+      return;
+    }
     arm(socket);
     touch(machineId);
     if (frame.type === 'ping') {
@@ -423,12 +453,6 @@ export function createMachineHub({
     clearHello(socket);
     disarm(socket);
     const machineId = machineForSocket.get(socket);
-    const handshake = handshakeForSocket.get(socket);
-    if (handshake) {
-      handshakeForSocket.delete(socket);
-      if (handshakeGeneration.get(handshake.machineId) === handshake.generation)
-        handshakeGeneration.set(handshake.machineId, handshake.generation + 1);
-    }
     machineForSocket.delete(socket);
     orgForSocket.delete(socket);
     protocolForSocket.delete(socket);

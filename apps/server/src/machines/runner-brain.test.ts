@@ -3,7 +3,7 @@ import type { BrainEvent } from '@agents-yard/engine';
 import { createRunnerBrain } from './runner-brain';
 
 describe('RunnerBrain', () => {
-  it('R4: usa agent.machine_id e retorna machine_offline se não houver máquina', async () => {
+  it('R4: usa a máquina configurada no agente e retorna machine_offline se não houver máquina', async () => {
     const requests: string[] = [];
     const hub = {
       async *request(machineId: string): AsyncIterable<BrainEvent> {
