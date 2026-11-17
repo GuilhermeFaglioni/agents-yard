@@ -54,9 +54,17 @@ function canonicalCommand(command: string) {
 }
 
 function normalizeTarget(tool: string, target: unknown) {
-  if (target === null || typeof target !== 'object' || Array.isArray(target)) return target;
+  if (tool === 'Bash' && typeof target === 'string')
+    return { command: canonicalCommand(target) };
+  if (target === null || typeof target !== 'object' || Array.isArray(target))
+    return target;
   const input = target as Record<string, unknown>;
-  if (tool === 'Bash') return { command: canonicalCommand(typeof input.command === 'string' ? input.command : '') };
+  if (tool === 'Bash')
+    return {
+      command: canonicalCommand(
+        typeof input.command === 'string' ? input.command : '',
+      ),
+    };
   const normalized = { ...input };
   const pathFields = ['path', 'file_path', 'notebook_path', 'base_path'];
   for (const field of pathFields) {
@@ -83,6 +91,8 @@ function normalizeTarget(tool: string, target: unknown) {
 
 /** Stable SHA-256 identity for an action; object key order is irrelevant. */
 export function actionHash(tool: string, target: unknown): string {
-  const canonical = JSON.stringify(sorted({ tool, target: normalizeTarget(tool, target) }));
+  const canonical = JSON.stringify(
+    sorted({ tool, target: normalizeTarget(tool, target) }),
+  );
   return createHash('sha256').update(canonical).digest('hex');
 }

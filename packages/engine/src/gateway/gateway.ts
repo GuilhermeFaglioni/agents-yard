@@ -1,0 +1,961 @@
+import { type Db, newId, schema } from '@agents-yard/db';
+import { and, eq, gt, inArray, isNull, lte, sql } from 'drizzle-orm';
+import type { JobQueue, Tx } from '../queue';
+import { actionHash } from './hash';
+import { evaluate } from './policy';
+
+const DAY = 24 * 60 * 60 * 1000;
+type ApprovalStatus = 'pending' | 'approved' | 'denied' | 'expired';
+type QuestionStatus = 'pending' | 'answered' | 'expired';
+export type ApprovalDTO = {
+  id: string;
+  runId: string;
+  agentId: string;
+  channelId: string;
+  title: string;
+  detail: string;
+  status: ApprovalStatus;
+  decidedBy: { id: string; name: string } | null;
+  expiresAt: string;
+  createdAt: string;
+};
+export type QuestionDTO = {
+  id: string;
+  runId: string;
+  agentId: string;
+  channelId: string;
+  question: string;
+  options: string[];
+  status: QuestionStatus;
+  answer: string | null;
+  answeredBy: { id: string; name: string } | null;
+  createdAt: string;
+};
+export type TurnCtx = {
+  orgId: string;
+  runId: string;
+  agentId: string;
+  channelId: string;
+  triggerMemberId: string | null;
+  turnSeq: number;
+};
+type GatewayEvent =
+  | {
+      type: 'approval.updated';
+      orgId: string;
+      channelId: string;
+      approval: ApprovalDTO;
+    }
+  | {
+      type: 'question.updated';
+      orgId: string;
+      channelId: string;
+      question: QuestionDTO;
+    }
+  | { type: 'run.updated'; orgId: string; channelId: string; runId: string };
+export type GatewayEvents = {
+  publish(event: GatewayEvent): void | Promise<void>;
+};
+export class GatewayError extends Error {
+  constructor(
+    public readonly code:
+      | 'Forbidden'
+      | 'NotFound'
+      | 'Conflict'
+      | 'ValidationError',
+    message: string,
+  ) {
+    super(message);
+  }
+}
+export type ToolDef = {
+  name: 'ask_user';
+  description: string;
+  inputSchema: Record<string, unknown>;
+};
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+function validPermissionInput(tool: string, value: unknown) {
+  const input = asRecord(value);
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  if (tool === 'Bash')
+    return typeof input.command === 'string' && input.command.trim().length > 0;
+  if (tool === 'ask_user') return true;
+  if (
+    ![
+      'Read',
+      'Glob',
+      'Grep',
+      'Edit',
+      'Write',
+      'NotebookEdit',
+      'ask_user',
+    ].includes(tool)
+  )
+    return false;
+  const path =
+    input.file_path ?? input.path ?? input.notebook_path ?? input.base_path;
+  if (tool === 'Glob' || tool === 'Grep')
+    return (
+      path === undefined || (typeof path === 'string' && Boolean(path.trim()))
+    );
+  if (typeof path !== 'string' || !path.trim()) return false;
+  if (tool === 'Write' && typeof input.content !== 'string') return false;
+  if (
+    tool === 'Edit' &&
+    (typeof input.old_string !== 'string' ||
+      typeof input.new_string !== 'string')
+  )
+    return false;
+  return true;
+}
+
+async function nextStepSeq(tx: Tx, runId: string) {
+  const [row] = await tx
+    .select({ n: sql<number>`coalesce(max(${schema.agentRunSteps.seq}), 0)` })
+    .from(schema.agentRunSteps)
+    .where(eq(schema.agentRunSteps.runId, runId));
+  return Number(row?.n ?? 0) + 1;
+}
+
+async function insertStep(
+  tx: Tx,
+  orgId: string,
+  runId: string,
+  kind: 'approval' | 'question',
+  data: Record<string, unknown>,
+) {
+  await tx.insert(schema.agentRunSteps).values({
+    id: newId(),
+    orgId,
+    runId,
+    seq: await nextStepSeq(tx, runId),
+    kind,
+    data,
+  });
+}
+
+async function approvalDTO(
+  db: Db,
+  row: typeof schema.approvals.$inferSelect,
+): Promise<ApprovalDTO> {
+  let decidedBy: ApprovalDTO['decidedBy'] = null;
+  if (row.decidedByMemberId) {
+    const [member] = await db
+      .select({ id: schema.members.id, name: schema.user.name })
+      .from(schema.members)
+      .innerJoin(schema.user, eq(schema.members.userId, schema.user.id))
+      .where(eq(schema.members.id, row.decidedByMemberId));
+    if (member) decidedBy = member;
+  }
+  return {
+    id: row.id,
+    runId: row.runId,
+    agentId: row.agentId,
+    channelId: row.channelId,
+    title: row.title,
+    detail: row.detail,
+    status: row.status as ApprovalStatus,
+    decidedBy,
+    expiresAt: row.expiresAt.toISOString(),
+    createdAt: row.createdAt.toISOString(),
+  };
+}
+
+async function questionDTO(
+  db: Db,
+  row: typeof schema.agentQuestions.$inferSelect,
+): Promise<QuestionDTO> {
+  let answeredBy: QuestionDTO['answeredBy'] = null;
+  if (row.answeredByMemberId) {
+    const [member] = await db
+      .select({ id: schema.members.id, name: schema.user.name })
+      .from(schema.members)
+      .innerJoin(schema.user, eq(schema.members.userId, schema.user.id))
+      .where(eq(schema.members.id, row.answeredByMemberId));
+    if (member) answeredBy = member;
+  }
+  return {
+    id: row.id,
+    runId: row.runId,
+    agentId: row.agentId,
+    channelId: row.channelId,
+    question: row.question,
+    options: row.options as string[],
+    status: row.status as QuestionStatus,
+    answer: row.answer,
+    answeredBy,
+    createdAt: row.createdAt.toISOString(),
+  };
+}
+
+function eventLater(
+  events: GatewayEvents,
+  makeEvent: () => Promise<GatewayEvent | undefined>,
+) {
+  // closeRun receives a transaction but has no after-commit hook; defer the notification
+  // to the next macrotask and re-read state, which also suppresses notifications on rollback.
+  setTimeout(() => {
+    void makeEvent()
+      .then((event) => event && events.publish(event))
+      .catch(() => undefined);
+  }, 0);
+}
+
+export function createToolGateway(deps: {
+  db: Db;
+  queue: JobQueue;
+  events: GatewayEvents;
+  clock?: () => Date;
+}) {
+  const { db, queue, events } = deps;
+  const clock = deps.clock ?? (() => new Date());
+
+  async function pendingCount(tx: Tx, ctx: TurnCtx) {
+    const steps = await tx
+      .select({
+        data: schema.agentRunSteps.data,
+        kind: schema.agentRunSteps.kind,
+      })
+      .from(schema.agentRunSteps)
+      .where(
+        and(
+          eq(schema.agentRunSteps.runId, ctx.runId),
+          inArray(schema.agentRunSteps.kind, ['approval', 'question']),
+        ),
+      );
+    const approvalIds: string[] = [];
+    const questionIds: string[] = [];
+    for (const step of steps) {
+      const data = asRecord(step.data);
+      if (data.turnSeq !== ctx.turnSeq) continue;
+      if (step.kind === 'approval' && typeof data.approvalId === 'string')
+        approvalIds.push(data.approvalId);
+      if (step.kind === 'question' && typeof data.questionId === 'string')
+        questionIds.push(data.questionId);
+    }
+    // This is a per-turn creation budget, so deciding an item does not free a slot.
+    return approvalIds.length + questionIds.length;
+  }
+
+  async function remaining(tx: Tx, runId: string) {
+    const [approvals, questions] = await Promise.all([
+      tx
+        .select({ id: schema.approvals.id })
+        .from(schema.approvals)
+        .where(
+          and(
+            eq(schema.approvals.runId, runId),
+            eq(schema.approvals.status, 'pending'),
+          ),
+        ),
+      tx
+        .select({ id: schema.agentQuestions.id })
+        .from(schema.agentQuestions)
+        .where(
+          and(
+            eq(schema.agentQuestions.runId, runId),
+            eq(schema.agentQuestions.status, 'pending'),
+          ),
+        ),
+    ]);
+    return { approvals: approvals.length, questions: questions.length };
+  }
+
+  async function resumeIfReady(tx: Tx, runId: string) {
+    const [run] = await tx
+      .select()
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.id, runId));
+    if (!run || !['waiting_approval', 'waiting_input'].includes(run.status))
+      return null;
+    const pendings = await remaining(tx, runId);
+    if (pendings.approvals + pendings.questions) {
+      if (
+        run.status === 'waiting_approval' &&
+        !pendings.approvals &&
+        pendings.questions
+      ) {
+        const [updated] = await tx
+          .update(schema.agentRuns)
+          .set({ status: 'waiting_input' })
+          .where(
+            and(
+              eq(schema.agentRuns.id, runId),
+              eq(schema.agentRuns.status, 'waiting_approval'),
+            ),
+          )
+          .returning({
+            id: schema.agentRuns.id,
+            orgId: schema.agentRuns.orgId,
+            channelId: schema.agentRuns.channelId,
+          });
+        return updated ?? null;
+      }
+      return null;
+    }
+    const [updated] = await tx
+      .update(schema.agentRuns)
+      .set({ status: 'queued', turnSeq: run.turnSeq + 1 })
+      .where(
+        and(
+          eq(schema.agentRuns.id, runId),
+          inArray(schema.agentRuns.status, [
+            'waiting_approval',
+            'waiting_input',
+          ]),
+        ),
+      )
+      .returning({
+        turnSeq: schema.agentRuns.turnSeq,
+        orgId: schema.agentRuns.orgId,
+        channelId: schema.agentRuns.channelId,
+      });
+    if (!updated) return null;
+    await queue.enqueue(tx, {
+      name: 'agent_run.execute',
+      payload: { runId },
+      jobKey: `run:${runId}:${updated.turnSeq}`,
+      priority: 0,
+    });
+    return { id: runId, orgId: updated.orgId, channelId: updated.channelId };
+  }
+
+  async function createApproval(
+    ctx: TurnCtx,
+    tool: string,
+    input: unknown,
+    evaluation: ReturnType<typeof evaluate>,
+    hash: string,
+  ) {
+    const result = await db.transaction(async (tx) => {
+      const [run] = await tx
+        .select()
+        .from(schema.agentRuns)
+        .where(
+          and(
+            eq(schema.agentRuns.id, ctx.runId),
+            eq(schema.agentRuns.orgId, ctx.orgId),
+            eq(schema.agentRuns.agentId, ctx.agentId),
+            eq(schema.agentRuns.channelId, ctx.channelId),
+            eq(schema.agentRuns.status, 'running'),
+          ),
+        );
+      if (!run || run.turnSeq !== ctx.turnSeq)
+        return { status: 'invalid' as const };
+      const [approved] = await tx
+        .select()
+        .from(schema.approvals)
+        .where(
+          and(
+            eq(schema.approvals.runId, ctx.runId),
+            eq(schema.approvals.actionHash, hash),
+            eq(schema.approvals.status, 'approved'),
+            isNull(schema.approvals.executedAt),
+          ),
+        );
+      if (approved) {
+        const [claimed] = await tx
+          .update(schema.approvals)
+          .set({ executedAt: clock() })
+          .where(
+            and(
+              eq(schema.approvals.id, approved.id),
+              eq(schema.approvals.status, 'approved'),
+              isNull(schema.approvals.executedAt),
+            ),
+          )
+          .returning({ id: schema.approvals.id });
+        if (claimed) return { status: 'allow' as const };
+      }
+      const [existing] = await tx
+        .select()
+        .from(schema.approvals)
+        .where(
+          and(
+            eq(schema.approvals.runId, ctx.runId),
+            eq(schema.approvals.actionHash, hash),
+            eq(schema.approvals.status, 'pending'),
+          ),
+        );
+      if (existing)
+        return {
+          status: 'pending' as const,
+          approval: existing,
+          created: false,
+        };
+      if ((await pendingCount(tx, ctx)) >= 3)
+        return { status: 'limit' as const };
+      const id = newId();
+      const [approval] = await tx
+        .insert(schema.approvals)
+        .values({
+          id,
+          orgId: ctx.orgId,
+          runId: ctx.runId,
+          agentId: ctx.agentId,
+          channelId: ctx.channelId,
+          toolName: tool,
+          input: input as object,
+          actionHash: hash,
+          title: evaluation.title,
+          detail: evaluation.detail,
+          expiresAt: new Date(clock().getTime() + DAY),
+        })
+        .returning();
+      await insertStep(tx, ctx.orgId, ctx.runId, 'approval', {
+        approvalId: id,
+        status: 'pending',
+        turnSeq: ctx.turnSeq,
+      });
+      return { status: 'pending' as const, approval, created: true };
+    });
+    if (result.status === 'invalid')
+      return {
+        behavior: 'deny' as const,
+        message: 'A execução não está ativa; não tente repetir a chamada.',
+      };
+    if (result.status === 'allow')
+      return { behavior: 'allow' as const, updatedInput: input };
+    if (result.status === 'limit')
+      return {
+        behavior: 'deny' as const,
+        message:
+          'Você já pediu 3 coisas neste turno. Termine sua resposta agora explicando o que está esperando.',
+      };
+    if (!result.approval)
+      return {
+        behavior: 'deny' as const,
+        message:
+          'Não foi possível criar a aprovação. Continue com uma alternativa segura.',
+      };
+    if (result.created)
+      await events.publish({
+        type: 'approval.updated',
+        orgId: ctx.orgId,
+        channelId: ctx.channelId,
+        approval: await approvalDTO(db, result.approval),
+      });
+    return {
+      behavior: 'deny' as const,
+      message: `Pedi aprovação para: ${result.approval.title}. Não tente de novo agora; termine sua resposta dizendo o que está esperando.`,
+    };
+  }
+
+  async function listTools(_ctx: TurnCtx): Promise<ToolDef[]> {
+    return [
+      {
+        name: 'ask_user',
+        description: 'Faça uma pergunta à pessoa que iniciou esta execução.',
+        inputSchema: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['question'],
+          properties: {
+            question: { type: 'string', minLength: 1, maxLength: 4000 },
+            options: {
+              type: 'array',
+              maxItems: 6,
+              items: { type: 'string', maxLength: 200 },
+            },
+          },
+        },
+      },
+    ];
+  }
+
+  async function permission(
+    ctx: TurnCtx,
+    req: { tool: string; input: unknown; workdir: string; home: string },
+  ) {
+    if (!validPermissionInput(req.tool, req.input))
+      return {
+        behavior: 'deny' as const,
+        message: `Entrada inválida para ${req.tool}. Envie os campos obrigatórios ou escolha uma ferramenta disponível.`,
+      };
+    const evaluation = evaluate(req.tool, req.input, req.workdir, req.home);
+    if (evaluation.decision === 'allow')
+      return { behavior: 'allow' as const, updatedInput: req.input };
+    if (evaluation.decision === 'deny')
+      return { behavior: 'deny' as const, message: evaluation.message };
+    return createApproval(
+      ctx,
+      req.tool,
+      req.input,
+      evaluation,
+      actionHash(req.tool, evaluation.target),
+    );
+  }
+
+  async function call(ctx: TurnCtx, req: { name: string; input: unknown }) {
+    if (req.name !== 'ask_user')
+      return {
+        content: `Ferramenta desconhecida: ${req.name}. Use ask_user ou uma ferramenta disponível do CLI.`,
+        isError: true,
+      };
+    const data = asRecord(req.input);
+    const question = data.question;
+    const options = data.options === undefined ? [] : data.options;
+    if (
+      typeof question !== 'string' ||
+      question.trim().length < 1 ||
+      Array.from(question).length > 4000 ||
+      !Array.isArray(options) ||
+      options.length > 6 ||
+      options.some(
+        (option) =>
+          typeof option !== 'string' || Array.from(option).length > 200,
+      )
+    )
+      return {
+        content:
+          'Pergunta inválida: use texto de 1 a 4000 caracteres e até 6 opções de até 200 caracteres.',
+        isError: true,
+      };
+    if (!ctx.triggerMemberId)
+      return {
+        content:
+          'Não há uma pessoa que iniciou a execução para responder. Continue com as informações disponíveis.',
+        isError: true,
+      };
+    const askedMemberId = ctx.triggerMemberId;
+    const result = await db.transaction(async (tx) => {
+      const [run] = await tx
+        .select()
+        .from(schema.agentRuns)
+        .where(
+          and(
+            eq(schema.agentRuns.id, ctx.runId),
+            eq(schema.agentRuns.orgId, ctx.orgId),
+            eq(schema.agentRuns.agentId, ctx.agentId),
+            eq(schema.agentRuns.channelId, ctx.channelId),
+            eq(schema.agentRuns.status, 'running'),
+          ),
+        );
+      if (!run || run.turnSeq !== ctx.turnSeq)
+        return { status: 'invalid' as const };
+      if ((await pendingCount(tx, ctx)) >= 3)
+        return { status: 'limit' as const };
+      const id = newId();
+      const [row] = await tx
+        .insert(schema.agentQuestions)
+        .values({
+          id,
+          orgId: ctx.orgId,
+          runId: ctx.runId,
+          agentId: ctx.agentId,
+          channelId: ctx.channelId,
+          askedMemberId,
+          question: question.trim(),
+          options: options as string[],
+          expiresAt: new Date(clock().getTime() + DAY),
+        })
+        .returning();
+      await insertStep(tx, ctx.orgId, ctx.runId, 'question', {
+        questionId: id,
+        status: 'pending',
+        turnSeq: ctx.turnSeq,
+      });
+      return { status: 'created' as const, row };
+    });
+    if (result.status === 'invalid')
+      return {
+        content:
+          'A execução não está ativa; continue sem enviar outra pergunta.',
+        isError: true,
+      };
+    if (result.status === 'limit')
+      return {
+        content:
+          'Você já pediu 3 coisas neste turno. Termine sua resposta agora explicando o que está esperando.',
+        isError: true,
+      };
+    if (!result.row)
+      return {
+        content:
+          'Não foi possível enviar a pergunta. Continue com as informações disponíveis.',
+        isError: true,
+      };
+    await events.publish({
+      type: 'question.updated',
+      orgId: ctx.orgId,
+      channelId: ctx.channelId,
+      question: await questionDTO(db, result.row),
+    });
+    return {
+      content:
+        'Pergunta enviada. Termine sua resposta agora; a resposta chega depois.',
+      isError: false,
+    };
+  }
+
+  async function decideApproval(input: {
+    orgId: string;
+    approvalId: string;
+    memberId: string;
+    decision: 'approve' | 'deny';
+  }) {
+    if (!['approve', 'deny'].includes(input.decision))
+      throw new GatewayError('ValidationError', 'Invalid decision');
+    const result = await db.transaction(async (tx) => {
+      const [row] = await tx
+        .select()
+        .from(schema.approvals)
+        .where(
+          and(
+            eq(schema.approvals.id, input.approvalId),
+            eq(schema.approvals.orgId, input.orgId),
+          ),
+        );
+      if (!row) throw new GatewayError('NotFound', 'Approval not found');
+      const [member] = await tx
+        .select()
+        .from(schema.members)
+        .where(
+          and(
+            eq(schema.members.id, input.memberId),
+            eq(schema.members.orgId, row.orgId),
+          ),
+        );
+      const [run] = await tx
+        .select()
+        .from(schema.agentRuns)
+        .where(eq(schema.agentRuns.id, row.runId));
+      const [trigger] = run
+        ? await tx
+            .select()
+            .from(schema.messages)
+            .where(eq(schema.messages.id, run.triggerMessageId))
+        : [];
+      if (
+        !member ||
+        (member.role !== 'owner' && trigger?.authorMemberId !== member.id)
+      )
+        throw new GatewayError(
+          'Forbidden',
+          'Member cannot decide this approval',
+        );
+      if (
+        row.status === 'expired' ||
+        row.expiresAt.getTime() <= clock().getTime()
+      ) {
+        if (row.status === 'pending')
+          await tx
+            .update(schema.approvals)
+            .set({ status: 'expired' })
+            .where(
+              and(
+                eq(schema.approvals.id, row.id),
+                eq(schema.approvals.status, 'pending'),
+              ),
+            );
+        throw new GatewayError('Conflict', 'expired');
+      }
+      if (row.status !== 'pending')
+        throw new GatewayError('Conflict', 'already_decided');
+      const [updated] = await tx
+        .update(schema.approvals)
+        .set({
+          status: input.decision === 'approve' ? 'approved' : 'denied',
+          decidedByMemberId: input.memberId,
+          decidedAt: clock(),
+        })
+        .where(
+          and(
+            eq(schema.approvals.id, row.id),
+            eq(schema.approvals.status, 'pending'),
+            gt(schema.approvals.expiresAt, clock()),
+          ),
+        )
+        .returning();
+      if (!updated)
+        throw new GatewayError(
+          'Conflict',
+          row.expiresAt.getTime() <= clock().getTime()
+            ? 'expired'
+            : 'already_decided',
+        );
+      const runChange = await resumeIfReady(tx, row.runId);
+      return { row: updated, runChange };
+    });
+    const dto = await approvalDTO(db, result.row);
+    await events.publish({
+      type: 'approval.updated',
+      orgId: input.orgId,
+      channelId: dto.channelId,
+      approval: dto,
+    });
+    if (result.runChange)
+      await events.publish({
+        type: 'run.updated',
+        orgId: result.runChange.orgId,
+        channelId: result.runChange.channelId,
+        runId: result.runChange.id,
+      });
+    return dto;
+  }
+
+  async function answerQuestion(input: {
+    orgId: string;
+    questionId: string;
+    memberId: string;
+    answer: string;
+  }) {
+    if (
+      typeof input.answer !== 'string' ||
+      !input.answer.trim() ||
+      Array.from(input.answer).length > 4000
+    )
+      throw new GatewayError('ValidationError', 'Invalid answer');
+    const result = await db.transaction(async (tx) => {
+      const [row] = await tx
+        .select()
+        .from(schema.agentQuestions)
+        .where(
+          and(
+            eq(schema.agentQuestions.id, input.questionId),
+            eq(schema.agentQuestions.orgId, input.orgId),
+          ),
+        );
+      if (!row) throw new GatewayError('NotFound', 'Question not found');
+      const [membership] = await tx
+        .select({ id: schema.channelMembers.id })
+        .from(schema.channelMembers)
+        .where(
+          and(
+            eq(schema.channelMembers.channelId, row.channelId),
+            eq(schema.channelMembers.memberId, input.memberId),
+          ),
+        );
+      if (!membership)
+        throw new GatewayError('Forbidden', 'Member is not in the channel');
+      if (
+        row.status === 'expired' ||
+        row.expiresAt.getTime() <= clock().getTime()
+      ) {
+        if (row.status === 'pending')
+          await tx
+            .update(schema.agentQuestions)
+            .set({ status: 'expired' })
+            .where(
+              and(
+                eq(schema.agentQuestions.id, row.id),
+                eq(schema.agentQuestions.status, 'pending'),
+              ),
+            );
+        throw new GatewayError('Conflict', 'expired');
+      }
+      if (row.status !== 'pending')
+        throw new GatewayError('Conflict', 'already_answered');
+      const [updated] = await tx
+        .update(schema.agentQuestions)
+        .set({
+          status: 'answered',
+          answer: input.answer.trim(),
+          answeredByMemberId: input.memberId,
+          answeredAt: clock(),
+        })
+        .where(
+          and(
+            eq(schema.agentQuestions.id, row.id),
+            eq(schema.agentQuestions.status, 'pending'),
+            gt(schema.agentQuestions.expiresAt, clock()),
+          ),
+        )
+        .returning();
+      if (!updated)
+        throw new GatewayError(
+          'Conflict',
+          row.expiresAt.getTime() <= clock().getTime()
+            ? 'expired'
+            : 'already_answered',
+        );
+      const runChange = await resumeIfReady(tx, row.runId);
+      return { row: updated, runChange };
+    });
+    const dto = await questionDTO(db, result.row);
+    await events.publish({
+      type: 'question.updated',
+      orgId: input.orgId,
+      channelId: dto.channelId,
+      question: dto,
+    });
+    if (result.runChange)
+      await events.publish({
+        type: 'run.updated',
+        orgId: result.runChange.orgId,
+        channelId: result.runChange.channelId,
+        runId: result.runChange.id,
+      });
+    return dto;
+  }
+
+  async function expirePending() {
+    const now = clock();
+    const expiredApprovals = await db
+      .select()
+      .from(schema.approvals)
+      .where(
+        and(
+          eq(schema.approvals.status, 'pending'),
+          lte(schema.approvals.expiresAt, now),
+        ),
+      );
+    const expiredQuestions = await db
+      .select()
+      .from(schema.agentQuestions)
+      .where(
+        and(
+          eq(schema.agentQuestions.status, 'pending'),
+          lte(schema.agentQuestions.expiresAt, now),
+        ),
+      );
+    let count = 0;
+    for (const candidate of expiredApprovals) {
+      const result = await db.transaction(async (tx) => {
+        const rows = await tx
+          .update(schema.approvals)
+          .set({ status: 'expired' })
+          .where(
+            and(
+              eq(schema.approvals.id, candidate.id),
+              eq(schema.approvals.status, 'pending'),
+              lte(schema.approvals.expiresAt, now),
+            ),
+          )
+          .returning();
+        const runChange = rows[0]
+          ? await resumeIfReady(tx, candidate.runId)
+          : null;
+        return { row: rows[0], runChange };
+      });
+      const updated = result.row;
+      if (updated) {
+        count++;
+        await events.publish({
+          type: 'approval.updated',
+          orgId: updated.orgId,
+          channelId: updated.channelId,
+          approval: await approvalDTO(db, updated),
+        });
+        if (result.runChange)
+          await events.publish({
+            type: 'run.updated',
+            orgId: result.runChange.orgId,
+            channelId: result.runChange.channelId,
+            runId: result.runChange.id,
+          });
+      }
+    }
+    for (const candidate of expiredQuestions) {
+      const result = await db.transaction(async (tx) => {
+        const rows = await tx
+          .update(schema.agentQuestions)
+          .set({ status: 'expired' })
+          .where(
+            and(
+              eq(schema.agentQuestions.id, candidate.id),
+              eq(schema.agentQuestions.status, 'pending'),
+              lte(schema.agentQuestions.expiresAt, now),
+            ),
+          )
+          .returning();
+        const runChange = rows[0]
+          ? await resumeIfReady(tx, candidate.runId)
+          : null;
+        return { row: rows[0], runChange };
+      });
+      const updated = result.row;
+      if (updated) {
+        count++;
+        await events.publish({
+          type: 'question.updated',
+          orgId: updated.orgId,
+          channelId: updated.channelId,
+          question: await questionDTO(db, updated),
+        });
+        if (result.runChange)
+          await events.publish({
+            type: 'run.updated',
+            orgId: result.runChange.orgId,
+            channelId: result.runChange.channelId,
+            runId: result.runChange.id,
+          });
+      }
+    }
+    return count;
+  }
+
+  async function closeRun(tx: Tx, runId: string) {
+    const [run] = await tx
+      .select()
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.id, runId));
+    if (!run || !['failed', 'canceled'].includes(run.status)) return;
+    const approvals = await tx
+      .update(schema.approvals)
+      .set({ status: 'expired' })
+      .where(
+        and(
+          eq(schema.approvals.runId, runId),
+          eq(schema.approvals.status, 'pending'),
+        ),
+      )
+      .returning();
+    const questions = await tx
+      .update(schema.agentQuestions)
+      .set({ status: 'expired' })
+      .where(
+        and(
+          eq(schema.agentQuestions.runId, runId),
+          eq(schema.agentQuestions.status, 'pending'),
+        ),
+      )
+      .returning();
+    for (const row of approvals)
+      eventLater(events, async () => {
+        const [fresh] = await db
+          .select()
+          .from(schema.approvals)
+          .where(eq(schema.approvals.id, row.id));
+        return fresh?.status === 'expired'
+          ? {
+              type: 'approval.updated',
+              orgId: row.orgId,
+              channelId: row.channelId,
+              approval: await approvalDTO(db, fresh),
+            }
+          : undefined;
+      });
+    for (const row of questions)
+      eventLater(events, async () => {
+        const [fresh] = await db
+          .select()
+          .from(schema.agentQuestions)
+          .where(eq(schema.agentQuestions.id, row.id));
+        return fresh?.status === 'expired'
+          ? {
+              type: 'question.updated',
+              orgId: row.orgId,
+              channelId: row.channelId,
+              question: await questionDTO(db, fresh),
+            }
+          : undefined;
+      });
+  }
+
+  return {
+    listTools,
+    permission,
+    call,
+    decideApproval,
+    answerQuestion,
+    expirePending,
+    closeRun,
+  };
+}
