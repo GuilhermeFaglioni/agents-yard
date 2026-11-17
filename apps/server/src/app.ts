@@ -73,6 +73,7 @@ export function createApp({
     channelId: string,
     userId: string,
   ) => {
+    const member = await requireOrg(orgId, userId);
     const [channel] = await db
       .select()
       .from(schema.channels)
@@ -83,7 +84,6 @@ export function createApp({
         ),
       );
     if (!channel) throw new HttpError(404, 'not_found', 'Channel not found');
-    const member = await requireOrg(orgId, userId);
     const [channelMember] = await db
       .select()
       .from(schema.channelMembers)
