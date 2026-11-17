@@ -29,5 +29,7 @@ export function useChannel({ api, realtime, orgId, channelId, author }: Args) {
     send: store.send,
     retry: store.retry,
     loadOlder: store.loadOlder,
+    decideApproval: store.decideApproval,
+    answerQuestion: store.answerQuestion,
   };
 }

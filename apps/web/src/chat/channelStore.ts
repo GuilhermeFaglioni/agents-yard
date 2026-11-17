@@ -1,4 +1,4 @@
-import type { ChatApi } from './api';
+import { ApiError, type ChatApi } from './api';
 import type { Realtime } from './realtime';
 import {
   type ChannelAction,
@@ -78,9 +78,32 @@ export function createChannelStore({
     api
       .messages(orgId, channelId)
       .then((page) =>
-        dispatch({ type: 'loaded', messages: page.messages, runs: page.runs }),
+        dispatch({
+          type: 'loaded',
+          messages: page.messages,
+          runs: page.runs,
+          steps: page.steps ?? [],
+          approvals: page.approvals ?? [],
+          questions: page.questions ?? [],
+        }),
       )
       .catch(() => undefined);
+
+  /** 200 → aplica o evento; 403 → mensagem no cartão; 409 → recarrega o estado real. */
+  const act = async (id: string, call: () => Promise<ServerEvent>) => {
+    try {
+      dispatch({ type: 'event', event: await call() });
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 409) await reload();
+      else
+        dispatch({
+          type: 'cardError',
+          id,
+          error:
+            e instanceof ApiError && e.status === 403 ? 'forbidden' : 'failed',
+        });
+    }
+  };
 
   const post = async (clientId: string, body: string) => {
     try {
@@ -131,6 +154,16 @@ export function createChannelStore({
       });
       void post(clientId, body);
     },
+    decideApproval: (approvalId: string, decision: 'approve' | 'deny') =>
+      act(approvalId, async () => ({
+        type: 'approval.updated' as const,
+        approval: await api.decideApproval(orgId, approvalId, decision),
+      })),
+    answerQuestion: (questionId: string, answer: string) =>
+      act(questionId, async () => ({
+        type: 'question.updated' as const,
+        question: await api.answerQuestion(orgId, questionId, answer),
+      })),
     retry(clientId: string) {
       const m = state.messages.find((x) => x.clientId === clientId);
       if (!m) return;
