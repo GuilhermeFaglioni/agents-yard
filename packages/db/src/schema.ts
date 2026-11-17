@@ -282,6 +282,51 @@ export const agentRunSteps = pgTable(
     ),
   ],
 );
+export const approvals = pgTable(
+  'approvals',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id),
+    runId: text('run_id')
+      .notNull()
+      .references(() => agentRuns.id),
+    agentId: text('agent_id')
+      .notNull()
+      .references(() => agents.id),
+    channelId: text('channel_id')
+      .notNull()
+      .references(() => channels.id),
+    toolName: text('tool_name').notNull(),
+    input: jsonb('input').notNull(),
+    actionHash: text('action_hash').notNull(),
+    title: text('title').notNull(),
+    detail: text('detail').notNull(),
+    status: text('status').notNull().default('pending'),
+    decidedByMemberId: text('decided_by_member_id').references(
+      () => members.id,
+    ),
+    decidedAt: timestamp('decided_at', { withTimezone: true }),
+    expiresAt: timestamp('expires_at', { withTimezone: true })
+      .notNull()
+      .default(sql`now() + interval '24 hours'`),
+    executedAt: timestamp('executed_at', { withTimezone: true }),
+    deliveredAt: timestamp('delivered_at', { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    check(
+      'approvals_status_check',
+      sql`${table.status} in ('pending', 'approved', 'denied', 'expired')`,
+    ),
+    index('approvals_run_id_index').on(table.runId),
+    index('approvals_status_expires_at_index').on(
+      table.status,
+      table.expiresAt,
+    ),
+  ],
+);
 export const usageRecords = pgTable(
   'usage_records',
   {
