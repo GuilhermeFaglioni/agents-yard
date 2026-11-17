@@ -18,6 +18,11 @@ export function createPostMessage({
     const body = input.body.trim();
     if (!body || body.length > 20000)
       throw new EngineError('ValidationError', 'Message body is invalid');
+    if (
+      input.clientId !== undefined &&
+      (input.clientId.length === 0 || input.clientId.length > 64)
+    )
+      throw new EngineError('ValidationError', 'clientId is invalid');
     const emitted: EngineEvent[] = [];
     const result = await db.transaction(async (tx) => {
       const [channel] = await tx
