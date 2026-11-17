@@ -1,5 +1,6 @@
 import { expect, it } from 'bun:test';
 import { newId, schema } from '@agents-yard/db';
+import { eq } from 'drizzle-orm';
 import { createToolGateway } from './gateway';
 import { createEngineFixture } from '../test-utils';
 
@@ -57,6 +58,25 @@ it('A3: ask creates one pending approval, step and event, and repeated requests 
     expect(await f.db.select().from(schema.approvals)).toHaveLength(1);
     expect(await f.db.select().from(schema.agentRunSteps)).toHaveLength(1);
     expect(events).toHaveLength(1);
+  } finally {
+    await f.close();
+  }
+});
+
+it('A4: an approved action is allowed once and a later repeat asks again', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f);
+    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish() {} } });
+    const req = { tool: 'Read', input: { file_path: '/etc/hosts' }, workdir: '/work/agent', home: '/home/runner' };
+    await gateway.permission(ctx, req);
+    const [approval] = await f.db.select().from(schema.approvals);
+    await gateway.decideApproval({ orgId: f.orgId, approvalId: approval!.id, memberId: f.memberId, decision: 'approve' });
+    expect(await gateway.permission(ctx, req)).toEqual({ behavior: 'allow', updatedInput: req.input });
+    const [used] = await f.db.select().from(schema.approvals).where(eq(schema.approvals.id, approval!.id));
+    expect(used?.executedAt).toBeInstanceOf(Date);
+    expect((await gateway.permission(ctx, req)).behavior).toBe('deny');
+    expect(await f.db.select().from(schema.approvals)).toHaveLength(2);
   } finally {
     await f.close();
   }
