@@ -213,3 +213,33 @@ func TestA3MCPCallSendsTurnContextAndReceivesResult(t *testing.T) {
 	manager.close()
 	_ = conn.Close(websocket.StatusNormalClosure, "done")
 }
+
+func TestA9RealClaudePermissionMCPFixtureIsRedacted(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("testdata", "claude-2.1.323-bash-permission-mcp.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("A9: expected captured request and response, got %d lines", len(lines))
+	}
+	var request struct {
+		Method string `json:"method"`
+		Params struct {
+			Name      string `json:"name"`
+			Arguments struct {
+				Tool string `json:"tool_name"`
+				ID   string `json:"tool_use_id"`
+			} `json:"arguments"`
+		} `json:"params"`
+	}
+	if err := json.Unmarshal([]byte(lines[0]), &request); err != nil {
+		t.Fatal(err)
+	}
+	if request.Method != "tools/call" || request.Params.Name != "permission" || request.Params.Arguments.Tool != "Bash" || request.Params.Arguments.ID != "toolu_fixture" {
+		t.Fatalf("A9: captured permission request differs: %+v", request)
+	}
+	if strings.Contains(string(data), "/var/") || strings.Contains(string(data), "0c09dbe99") {
+		t.Fatal("A9: fixture contains unredacted local paths or session id")
+	}
+}
