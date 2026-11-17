@@ -211,6 +211,26 @@ it('A17: duas postagens concorrentes com o mesmo clientId criam uma única mensa
   }
 });
 
+it('clientId vazio ou maior que 64 caracteres é inválido', async () => {
+  const f = await createEngineFixture();
+  try {
+    const post = (clientId: string) =>
+      f.engine.postMessage({
+        orgId: f.orgId,
+        channelId: f.channelId,
+        author: { kind: 'member', memberId: f.memberId },
+        body: 'hello',
+        clientId,
+      });
+    await expect(post('')).rejects.toMatchObject({ code: 'ValidationError' });
+    await expect(post('x'.repeat(65))).rejects.toMatchObject({
+      code: 'ValidationError',
+    });
+  } finally {
+    await f.close();
+  }
+});
+
 it('A18: valida corpo, organização do canal e vínculo do autor', async () => {
   const f = await createEngineFixture();
   try {
