@@ -151,43 +151,37 @@ it('A6: execução bem-sucedida grava resposta, passos e atualizações', async 
     await db
       .insert(schema.channels)
       .values({ id: channelId, orgId, name: 'geral' });
-    await db
-      .insert(schema.agents)
-      .values({
-        id: agentId,
-        orgId,
-        name: 'Yardie',
-        handle: 'yardie',
-        instructions: 'Ajude.',
-        brain: 'claude_code',
-      });
+    await db.insert(schema.agents).values({
+      id: agentId,
+      orgId,
+      name: 'Yardie',
+      handle: 'yardie',
+      instructions: 'Ajude.',
+      brain: 'claude_code',
+    });
     await db.insert(schema.channelMembers).values([
       { id: newId(), orgId, channelId, memberId },
       { id: newId(), orgId, channelId, agentId },
     ]);
-    await db
-      .insert(schema.messages)
-      .values({
-        id: messageId,
-        orgId,
-        channelId,
-        authorKind: 'member',
-        authorMemberId: memberId,
-        body: '@yardie',
-        hop: 0,
-      });
-    await db
-      .insert(schema.agentRuns)
-      .values({
-        id: runId,
-        orgId,
-        agentId,
-        channelId,
-        triggerMessageId: messageId,
-        status: 'queued',
-        hop: 0,
-        transcript: { version: 1, turns: [] },
-      });
+    await db.insert(schema.messages).values({
+      id: messageId,
+      orgId,
+      channelId,
+      authorKind: 'member',
+      authorMemberId: memberId,
+      body: '@yardie',
+      hop: 0,
+    });
+    await db.insert(schema.agentRuns).values({
+      id: runId,
+      orgId,
+      agentId,
+      channelId,
+      triggerMessageId: messageId,
+      status: 'queued',
+      hop: 0,
+      transcript: { version: 1, turns: [] },
+    });
     const output = [
       { type: 'session', sessionId: 's1' },
       { type: 'text_delta', text: 'olá' },
