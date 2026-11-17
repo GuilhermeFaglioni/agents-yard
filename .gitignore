@@ -16,3 +16,4 @@ bin/
 coverage/
 .turbo/
 packages/db/drizzle/meta/_journal.json
+/runner/runner
