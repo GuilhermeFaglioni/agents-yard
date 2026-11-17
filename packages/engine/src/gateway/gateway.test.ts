@@ -658,8 +658,12 @@ it('A11: closeRun emits nothing if the enclosing transaction rolls back', async 
       }),
     ).rejects.toThrow('rollback');
     await new Promise((resolve) => setTimeout(resolve, 5));
-    expect((await f.db.select().from(schema.agentRuns))[0]?.status).toBe('running');
-    expect((await f.db.select().from(schema.approvals))[0]?.status).toBe('pending');
+    expect((await f.db.select().from(schema.agentRuns))[0]?.status).toBe(
+      'running',
+    );
+    expect((await f.db.select().from(schema.approvals))[0]?.status).toBe(
+      'pending',
+    );
     expect(events).toHaveLength(1);
   } finally {
     await f.close();
