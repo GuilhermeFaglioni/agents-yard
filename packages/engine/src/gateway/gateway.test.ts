@@ -160,3 +160,41 @@ it('A7: unknown tools and malformed permission inputs are denied without excepti
     await f.close();
   }
 });
+
+it('A8: only the owner or trigger member may decide, and concurrent decisions use a CAS', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f);
+    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish() {} } });
+    await gateway.permission(ctx, { tool: 'Read', input: { file_path: '/etc/hosts' }, workdir: '/work/agent', home: '/home/runner' });
+    const [approval] = await f.db.select().from(schema.approvals);
+    await expect(gateway.decideApproval({ orgId: f.orgId, approvalId: approval!.id, memberId: f.outsiderMemberId, decision: 'approve' }))
+      .rejects.toMatchObject({ code: 'Forbidden' });
+    const outcomes = await Promise.allSettled([
+      gateway.decideApproval({ orgId: f.orgId, approvalId: approval!.id, memberId: f.memberId, decision: 'approve' }),
+      gateway.decideApproval({ orgId: f.orgId, approvalId: approval!.id, memberId: f.memberId, decision: 'deny' }),
+    ]);
+    expect(outcomes.filter((outcome) => outcome.status === 'fulfilled')).toHaveLength(1);
+    expect(outcomes.filter((outcome) => outcome.status === 'rejected')).toHaveLength(1);
+    const rejected = outcomes.find((outcome) => outcome.status === 'rejected');
+    expect(rejected).toMatchObject({ status: 'rejected', reason: { code: 'Conflict', message: 'already_decided' } });
+  } finally {
+    await f.close();
+  }
+});
+
+it('A8: an approval past its deadline conflicts as expired', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f);
+    let now = new Date('2026-11-17T12:00:00.000Z');
+    const gateway = createToolGateway({ db: f.db, queue: f.queue, clock: () => now, events: { publish() {} } });
+    await gateway.permission(ctx, { tool: 'Read', input: { file_path: '/etc/hosts' }, workdir: '/work/agent', home: '/home/runner' });
+    const [approval] = await f.db.select().from(schema.approvals);
+    now = new Date(now.getTime() + 25 * 60 * 60 * 1000);
+    await expect(gateway.decideApproval({ orgId: f.orgId, approvalId: approval!.id, memberId: f.memberId, decision: 'approve' }))
+      .rejects.toMatchObject({ code: 'Conflict', message: 'expired' });
+  } finally {
+    await f.close();
+  }
+});
