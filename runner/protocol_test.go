@@ -47,6 +47,32 @@ func TestA15GoV2FramesMatchProtocolSchema(t *testing.T) {
 	}
 }
 
+func TestA15GoBrainEventUnionCoversAllContractEvents(t *testing.T) {
+	events := []brainEvent{
+		{Type: "session", SessionID: "session-1"},
+		{Type: "text_delta", Text: "hi"},
+		{Type: "usage", Source: "plan", Model: "claude", InputTokens: 1, OutputTokens: 2, CacheReadTokens: 3, CacheWriteTokens: 4, CostUSD: 0, Partial: false},
+		{Type: "limit", ResetsAt: nil},
+		{Type: "done", Text: "finished", SessionID: "session-1"},
+		{Type: "error", Code: "timeout", Message: "idle", Retryable: true},
+	}
+	for _, event := range events {
+		data, err := json.Marshal(event)
+		if err != nil {
+			t.Errorf("A15: marshal %s: %v", event.Type, err)
+			continue
+		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(data, &fields); err != nil {
+			t.Errorf("A15: decode %s: %v", event.Type, err)
+			continue
+		}
+		if string(fields["type"]) != `"`+event.Type+`"` {
+			t.Errorf("A15: unexpected encoded event %s: %s", event.Type, data)
+		}
+	}
+}
+
 func keys(values map[string]json.RawMessage) []string {
 	result := make([]string, 0, len(values))
 	for key := range values {
