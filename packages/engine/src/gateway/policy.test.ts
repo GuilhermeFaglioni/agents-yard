@@ -143,5 +143,7 @@ describe('evaluate policy', () => {
       evaluate('Write', { path: 'notes.md', content: 'x' }, `${workdir}/`, home)
         .decision,
     ).toBe('allow');
+    expect(evaluate('Read', { file_path: '/custom/run/config.json' }, '/custom/run/agents/agent-a', home).decision).toBe('deny');
+    expect(evaluate('Read', { file_path: '/custom/run/agents/agent-b/notes.md' }, '/custom/run/agents/agent-a', home).decision).toBe('ask');
   });
 });
