@@ -98,3 +98,43 @@ it('A5: the fourth pending request in one turn is denied without creating an app
     await f.close();
   }
 });
+
+it('A6: ask_user creates a valid question for the initiating member and validates inputs', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f);
+    const events: unknown[] = [];
+    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish: (event) => events.push(event) } });
+    const response = await gateway.call(ctx, { name: 'ask_user', input: { question: 'Qual arquivo?', options: ['A', 'B'] } });
+    expect(response).toEqual({ content: 'Pergunta enviada. Termine sua resposta agora; a resposta chega depois.', isError: false });
+    const [question] = await f.db.select().from(schema.agentQuestions);
+    expect(question?.askedMemberId).toBe(f.memberId);
+    expect(question?.options).toEqual(['A', 'B']);
+    expect(events).toHaveLength(1);
+    for (const input of [
+      { question: '' },
+      { question: 'x'.repeat(4001) },
+      { question: 'choose', options: Array.from({ length: 7 }, () => 'x') },
+      { question: 'choose', options: ['x'.repeat(201)] },
+    ]) {
+      expect((await gateway.call(ctx, { name: 'ask_user', input })).isError).toBe(true);
+    }
+    expect((await gateway.call({ ...ctx, triggerMemberId: null }, { name: 'ask_user', input: { question: 'No one?' } })).isError).toBe(true);
+    expect(await f.db.select().from(schema.agentQuestions)).toHaveLength(1);
+  } finally {
+    await f.close();
+  }
+});
+
+it('A6: ask_user shares the three-pending limit with approvals', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f);
+    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish() {} } });
+    for (const question of ['one', 'two', 'three', 'four'])
+      await gateway.call(ctx, { name: 'ask_user', input: { question } });
+    expect(await f.db.select().from(schema.agentQuestions)).toHaveLength(3);
+  } finally {
+    await f.close();
+  }
+});
