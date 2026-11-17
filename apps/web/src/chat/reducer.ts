@@ -148,3 +148,8 @@ export function channelReducer(
     }
   }
 }
+
+/** Execuções a mostrar como indicador (ordem estável por id). */
+export function indicators(state: ChannelState): RunView[] {
+  return Object.values(state.runs).sort((a, b) => a.id.localeCompare(b.id));
+}
