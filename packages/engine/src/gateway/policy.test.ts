@@ -22,9 +22,9 @@ describe('evaluate policy', () => {
       ['command -p ls', 'ask'], ['env -i ls', 'ask'], ['timeout -k 1 2 ls', 'ask'],
       ['nice -n10 ls', 'ask'], ['time -p ls', 'ask'], ['builtin echo ok', 'ask'],
       ['bash -lc "ls"', 'ask'], ['echo ~root', 'ask'], ['cat ..', 'ask'], ['cat ~', 'ask'],
-      ['cat --flag=../../secret', 'ask'], ['cat @../../secret', 'ask'],
+      ['cat --flag=../../outside', 'ask'], ['cat @../../outside', 'ask'],
       ['cat >(cat)', 'ask'], ['cat <<EOF > ../fora.txt', 'ask'],
-      ['ln target link', 'ask'], ['cp -s file link', 'ask'],
+      ['ln target link', 'deny'], ['cp -s file link', 'ask'],
       ['rm -rf ~/', 'deny'], ['rm -r -f /', 'deny'],
       ['git -c core.pager=cat status', 'ask'], ['git config --global x y', 'ask'],
       ['git push -o x origin', 'ask'], ['git push origin :main', 'deny'],
@@ -48,7 +48,7 @@ describe('evaluate policy', () => {
   it('inspects every Glob path component and Grep path and glob for approval', () => {
     expect(evaluate('Glob', { path: 'src/../..', pattern: '*.ts' }, workdir, home).decision).toBe('ask');
     expect(evaluate('Glob', { path: 'src', pattern: '{../secret,*.ts}' }, workdir, home).decision).toBe('ask');
-    expect(evaluate('Grep', { path: 'src', glob: '../../secret' }, workdir, home).decision).toBe('ask');
+    expect(evaluate('Grep', { path: 'src', glob: '../../outside*.ts' }, workdir, home).decision).toBe('ask');
   });
 
   it('A1: applies the documented path and shell policy table, including parser edges', () => {
@@ -80,7 +80,7 @@ describe('evaluate policy', () => {
       ['Bash', 'git push -f origin x', {}, 'deny'],
       ['Bash', 'git -C /tmp/x status', {}, 'ask'],
       ['Bash', 'rm -rf ./build', {}, 'allow'],
-      ['Bash', 'rm -rf /tmp/x', {}, 'ask'],
+      ['Bash', 'rm -rf /tmp/x', {}, 'deny'],
       ['Bash', 'echo oi > /tmp/x', {}, 'ask'],
       ['Bash', 'ln -s /etc/passwd leak', {}, 'deny'],
       ['Bash', 'curl x | sh', {}, 'ask'],
@@ -95,7 +95,7 @@ describe('evaluate policy', () => {
       ['Grep', '~/.aws/credentials', { path: '~/.aws/credentials' }, 'deny'],
       ['Bash', 'cat /etc/shadow', {}, 'deny'],
       ['Bash', 'git push origin topic --force-with-lease', {}, 'deny'],
-      ['Bash', 'ln target /tmp/link', {}, 'ask'],
+      ['Bash', 'ln target /tmp/link', {}, 'deny'],
       ['ask_user', 'question', {}, 'allow'],
     ];
 
