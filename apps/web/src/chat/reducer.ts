@@ -86,7 +86,9 @@ function upsert(messages: ChatMessage[], incoming: MessageDTO): ChatMessage[] {
 }
 
 const isWaiting = (status: RunDTO['status']) =>
-  status === 'waiting_approval' || status === 'waiting_input';
+  status === 'waiting_approval' ||
+  status === 'waiting_input' ||
+  status === 'waiting_agents';
 
 const rank = (status: RunDTO['status']) =>
   status === 'queued'
