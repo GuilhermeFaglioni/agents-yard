@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'bun:test';
 import type { ChannelAgent } from './api';
-import { channelReducer, emptyChannelState, type ChannelState } from './reducer';
+import {
+  type ChannelState,
+  channelReducer,
+  emptyChannelState,
+} from './reducer';
 import { buildRows } from './rows';
 import type { MessageDTO, RunDTO, ServerEvent } from './types';
 
@@ -35,13 +39,22 @@ const final: MessageDTO = {
   hop: 1,
   createdAt: '2026-01-01T10:00:05.000Z',
   clientId: null,
-  author: { kind: 'agent', id: 'a1', name: 'Yardie', handle: 'yardie', avatar: null },
+  author: {
+    kind: 'agent',
+    id: 'a1',
+    name: 'Yardie',
+    handle: 'yardie',
+    avatar: null,
+  },
   runId: 'r1',
 };
 const ev = (event: ServerEvent) => ({ type: 'event' as const, event });
 const apply = (s: ChannelState, ...events: ServerEvent[]) =>
   events.reduce((acc, e) => channelReducer(acc, ev(e)), s);
-const base = apply(emptyChannelState, { type: 'message.created', message: trigger });
+const base = apply(emptyChannelState, {
+  type: 'message.created',
+  message: trigger,
+});
 const rows = (s: ChannelState) => buildRows(s, agents, 'pt-BR');
 const delta = (text: string): ServerEvent => ({
   type: 'run.delta',
@@ -52,7 +65,12 @@ const delta = (text: string): ServerEvent => ({
 
 describe('A3b lista de linhas', () => {
   it('execução ativa vira UMA linha do agente com texto parcial e avatar typing', () => {
-    const s = apply(base, { type: 'run.updated', run: run('running') }, delta('Ol'), delta('á'));
+    const s = apply(
+      base,
+      { type: 'run.updated', run: run('running') },
+      delta('Ol'),
+      delta('á'),
+    );
     const r = rows(s);
     expect(r).toHaveLength(2);
     expect(r[1]?.message.body).toBe('Olá');
@@ -61,14 +79,20 @@ describe('A3b lista de linhas', () => {
   });
 
   it('message.created com o mesmo runId substitui a linha na mesma posição, sem duplicar', () => {
-    const running = apply(base, { type: 'run.updated', run: run('running') }, delta('Olá'));
+    const running = apply(
+      base,
+      { type: 'run.updated', run: run('running') },
+      delta('Olá'),
+    );
     const before = rows(running);
     const s = apply(running, { type: 'message.created', message: final });
     const after = rows(s);
     expect(after).toHaveLength(2);
     expect(after[1]?.message.id).toBe('m2');
     expect(after[1]?.key).toBe(before[1]?.key);
-    expect(after.filter((x) => x.message.author.kind === 'agent')).toHaveLength(1);
+    expect(after.filter((x) => x.message.author.kind === 'agent')).toHaveLength(
+      1,
+    );
   });
 
   it('done: mensagem final com avatar done; depois de expirar, idle; sem linha "concluído"', () => {
@@ -96,7 +120,15 @@ describe('A3b lista de linhas', () => {
   it('a linha em formação agrupa com a mensagem anterior do mesmo agente', () => {
     const s = apply(
       base,
-      { type: 'message.created', message: { ...final, id: 'm0', runId: null, createdAt: '2026-01-01T10:00:01.000Z' } },
+      {
+        type: 'message.created',
+        message: {
+          ...final,
+          id: 'm0',
+          runId: null,
+          createdAt: '2026-01-01T10:00:01.000Z',
+        },
+      },
       { type: 'run.updated', run: run('running') },
       delta('x'),
     );

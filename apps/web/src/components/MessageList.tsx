@@ -1,18 +1,11 @@
 import { AgentAvatar } from '@agents-yard/ui';
-import {
-  Fragment,
-  type ReactNode,
-  useCallback,
-  useLayoutEffect,
-  useRef,
-} from 'react';
+import { Fragment, useCallback, useLayoutEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChannelAgent } from '../chat/api';
 import { avatarConfig } from '../chat/avatar';
 import { groupMessages } from '../chat/grouping';
-import type { ChannelState, ChatMessage, RunView } from '../chat/reducer';
-import { indicators } from '../chat/reducer';
-import { agentStateFor, runErrorText } from '../chat/runState';
+import type { ChannelState } from '../chat/reducer';
+import { buildRows, type ListRow } from '../chat/rows';
 import { PersonAvatar } from './PersonAvatar';
 
 const time = (iso: string) =>
@@ -36,15 +29,18 @@ function Body({ text }: { text: string }) {
   );
 }
 
-function Avatar({ m }: { m: ChatMessage }) {
+function Avatar({ row }: { row: ListRow }) {
+  const m = row.message;
   if (m.author.kind === 'agent')
     return (
       <AgentAvatar
         config={avatarConfig(m.author.avatar)}
         seed={m.author.id}
-        state="idle"
+        state={row.avatarState}
         size={48}
-        label={m.author.name}
+        label={
+          row.ariaLabel ? `${m.author.name} (${row.ariaLabel})` : m.author.name
+        }
       />
     );
   const a = m.author;
@@ -58,105 +54,61 @@ function Avatar({ m }: { m: ChatMessage }) {
 function Row({
   group,
   onRetry,
-  runsFor,
 }: {
-  group: ChatMessage[];
+  group: ListRow[];
   onRetry: (clientId: string) => void;
-  runsFor: (messageId: string) => ReactNode;
 }) {
   const { t } = useTranslation();
-  const first = group[0] as ChatMessage;
+  const first = (group[0] as ListRow).message;
   const isPlain = first.author.kind !== 'member';
   const name = first.author.kind === 'system' ? t('system') : first.author.name;
   return (
     <>
-      {group.map((m, i) => (
-        <Fragment key={m.clientId ?? m.id}>
-          <article className={i === 0 ? 'ay-msg first' : 'ay-msg'}>
-            {i === 0 ? <Avatar m={m} /> : <span className="ay-gutter" />}
-            <div className="ay-body">
-              {i === 0 && (
-                <div className="ay-who">
-                  <b>{name}</b>
-                  <time dateTime={m.createdAt}>{time(m.createdAt)}</time>
-                </div>
-              )}
-              {isPlain ? (
-                <p className="ay-text">
-                  <Body text={m.body} />
-                </p>
-              ) : (
-                <div className="ay-bubble">
-                  <Body text={m.body} />
-                </div>
-              )}
-              {m.status === 'sending' && (
-                <div className="ay-msg-status">{t('sending')}</div>
-              )}
-              {m.status === 'failed' && (
-                <div className="ay-msg-status failed" role="alert">
-                  {t('sendFailed')}
-                  <button
-                    type="button"
-                    onClick={() => m.clientId && onRetry(m.clientId)}
+      {group.map((row, i) => {
+        const m = row.message;
+        return (
+          <Fragment key={row.key}>
+            <article className={i === 0 ? 'ay-msg first' : 'ay-msg'}>
+              {i === 0 ? <Avatar row={row} /> : <span className="ay-gutter" />}
+              <div className="ay-body">
+                {i === 0 && (
+                  <div className="ay-who">
+                    <b>{name}</b>
+                    <time dateTime={m.createdAt}>{time(m.createdAt)}</time>
+                  </div>
+                )}
+                {isPlain ? (
+                  <p
+                    className="ay-text"
+                    aria-live={row.live ? 'off' : undefined}
                   >
-                    {t('retry')}
-                  </button>
-                </div>
-              )}
-            </div>
-          </article>
-          {runsFor(m.id)}
-        </Fragment>
-      ))}
+                    <Body text={m.body} />
+                  </p>
+                ) : (
+                  <div className="ay-bubble">
+                    <Body text={m.body} />
+                  </div>
+                )}
+                {m.status === 'sending' && (
+                  <div className="ay-msg-status">{t('sending')}</div>
+                )}
+                {m.status === 'failed' && (
+                  <div className="ay-msg-status failed" role="alert">
+                    {t('sendFailed')}
+                    <button
+                      type="button"
+                      onClick={() => m.clientId && onRetry(m.clientId)}
+                    >
+                      {t('retry')}
+                    </button>
+                  </div>
+                )}
+              </div>
+            </article>
+          </Fragment>
+        );
+      })}
     </>
-  );
-}
-
-function RunRow({
-  run,
-  agent,
-  lang,
-}: {
-  run: RunView;
-  agent: ChannelAgent | undefined;
-  lang: 'pt-BR' | 'en-US';
-}) {
-  const { t } = useTranslation();
-  const { state, queued } = agentStateFor(run.status, run.delta.length > 0);
-  const label =
-    run.status === 'failed'
-      ? runErrorText(run.errorCode, lang)
-      : queued
-        ? t('queued')
-        : run.status === 'running'
-          ? run.delta
-            ? t('agentTyping')
-            : t('agentRunning')
-          : run.status === 'done'
-            ? t('agentDone')
-            : t('agentCanceled');
-  const name = agent?.name ?? '…';
-  return (
-    <div className={`ay-run ${run.status}`}>
-      <AgentAvatar
-        config={avatarConfig(agent?.avatar)}
-        seed={run.agentId}
-        state={state}
-        size={32}
-        label={name}
-      />
-      <div className="ay-body">
-        <div className="label">
-          <b>{name}</b> · {label}
-        </div>
-        {run.delta && run.status === 'running' && (
-          <p className="ay-delta" aria-live="off">
-            {run.delta}
-          </p>
-        )}
-      </div>
-    </div>
   );
 }
 
@@ -178,8 +130,12 @@ export function MessageList({
   const atBottom = useRef(true);
   const prevHeight = useRef(0);
   const prevFirst = useRef<string | undefined>(undefined);
-  const runs = indicators(state);
-  const groups = groupMessages(state.messages);
+  const rows = buildRows(state, agents, lang);
+  const rowById = new Map(rows.map((r) => [r.message.id, r]));
+  const groups = groupMessages(rows.map((r) => r.message)).map((g) => ({
+    key: g.key,
+    rows: g.messages.map((m) => rowById.get(m.id) as ListRow),
+  }));
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: roda quando as mensagens ou execuções mudam
   useLayoutEffect(() => {
@@ -208,22 +164,6 @@ export function MessageList({
     if (el.scrollTop < 40) void onNearTop();
   }, [onNearTop]);
 
-  const byTrigger = new Map<string, RunView[]>();
-  for (const r of runs)
-    byTrigger.set(r.triggerMessageId, [
-      ...(byTrigger.get(r.triggerMessageId) ?? []),
-      r,
-    ]);
-  const runsFor = (messageId: string) =>
-    (byTrigger.get(messageId) ?? []).map((r) => (
-      <RunRow
-        key={r.id}
-        run={r}
-        agent={agents.find((a) => a.id === r.agentId)}
-        lang={lang}
-      />
-    ));
-
   return (
     <div
       ref={ref}
@@ -234,12 +174,7 @@ export function MessageList({
       aria-label={t('messagesLive')}
     >
       {groups.map((g) => (
-        <Row
-          key={g.key}
-          group={g.messages}
-          onRetry={onRetry}
-          runsFor={runsFor}
-        />
+        <Row key={g.key} group={g.rows} onRetry={onRetry} />
       ))}
     </div>
   );
