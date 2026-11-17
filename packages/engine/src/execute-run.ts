@@ -441,7 +441,7 @@ async function commitFailure({
         runAt: new Date(clock().getTime() + (retryDelaysMs[attempt - 1] ?? 0)),
       });
     else if (gateway) closePublisher = await gateway.closeRun(tx, runId);
-    if (failure.code === 'session_lost') {
+    if (retry) {
       const approvalIds = deliveredItemIds
         .filter((item) => item.kind === 'approval')
         .map((item) => item.id);
