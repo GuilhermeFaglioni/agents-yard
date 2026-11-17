@@ -32,6 +32,15 @@ export function createRunHandlers({
       .from(schema.messages)
       .where(eq(schema.messages.id, run.triggerMessageId));
     if (!agent || !trigger) return;
+    const transcript = run.transcript as {
+      version: 1;
+      turns: Array<{
+        attempt: number;
+        prompt: string;
+        events: BrainEvent[];
+        endedAt: string;
+      }>;
+    };
     const doneBefore = await db
       .select()
       .from(schema.agentRuns)
@@ -51,8 +60,13 @@ export function createRunHandlers({
       )
       .orderBy(desc(schema.agentRuns.createdAt), desc(schema.agentRuns.id))
       .limit(1);
+    const hadSessionLost = transcript.turns.some((turn) =>
+      turn.events.some(
+        (event) => event.type === 'error' && event.code === 'session_lost',
+      ),
+    );
     const resumeSessionId =
-      run.errorCode === 'session_lost'
+      run.errorCode === 'session_lost' || hadSessionLost
         ? null
         : (doneBefore[0]?.brainSessionId ?? null);
     const previousTrigger =
@@ -150,15 +164,6 @@ export function createRunHandlers({
       resumeSessionId,
       systemPrompt,
       prompt,
-    };
-    const transcript = run.transcript as {
-      version: 1;
-      turns: Array<{
-        attempt: number;
-        prompt: string;
-        events: BrainEvent[];
-        endedAt: string;
-      }>;
     };
     const turnEvents: BrainEvent[] = [];
     const usageEvents: Extract<BrainEvent, { type: 'usage' }>[] = [];
