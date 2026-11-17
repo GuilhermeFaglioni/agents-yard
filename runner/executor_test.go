@@ -192,7 +192,7 @@ func TestProcessIsReapedWhenEventDeliveryFails(t *testing.T) {
 			} else {
 				output = `{"type":"system","session_id":"s"}` + "\n" + `{"type":"result","result":"done","session_id":"s","usage":{}}` + "\n"
 			}
-			script := prefix + "printf '%s' '" + strings.ReplaceAll(output, "'", "'\\''") + "'\nsleep 10\n"
+			script := prefix + "printf '%s' '" + strings.ReplaceAll(output, "'", "'\\''") + "'\nexec sleep 10\n"
 			if err := os.WriteFile(fake, []byte(script), 0700); err != nil {
 				t.Fatal(err)
 			}
@@ -279,7 +279,7 @@ func TestA8NonzeroExitWithoutResultIsRetryableCrash(t *testing.T) {
 
 func TestA9SilentClaudeProcessTimesOut(t *testing.T) {
 	fake := filepath.Join(t.TempDir(), "claude")
-	if err := os.WriteFile(fake, []byte("#!/bin/sh\ncat >/dev/null\nsleep 10\n"), 0700); err != nil {
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\ncat >/dev/null\nexec sleep 10\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("CLAUDE_BIN", fake)
