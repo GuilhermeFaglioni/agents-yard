@@ -36,10 +36,6 @@ describe('actionHash', () => {
       '/work/agent',
       '/home/runner',
     ).target;
-    expect(
-      actionHash('Grep', targetTs),
-    ).not.toBe(
-      actionHash('Grep', targetMd),
-    );
+    expect(actionHash('Grep', targetTs)).not.toBe(actionHash('Grep', targetMd));
   });
 });
