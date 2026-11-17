@@ -150,3 +150,63 @@ func TestA7MCPCallTimesOutAndClosedSocketFails(t *testing.T) {
 	manager.close()
 	conn.Close(websocket.StatusNormalClosure, "done")
 }
+
+func TestA3MCPCallSendsTurnContextAndReceivesResult(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer conn.Close(websocket.StatusNormalClosure, "done")
+		_, data, err := conn.Read(r.Context())
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		var call mcpCallFrame
+		if err := json.Unmarshal(data, &call); err != nil {
+			t.Error(err)
+			return
+		}
+		if call.Type != "mcp.call" || call.TurnID != "turn-id" || call.ToolToken != "turn-token" || call.Kind != "call" || call.Name != "ask_user" || call.Workdir != "/tmp/agent" || call.Home == "" {
+			t.Errorf("A3: incomplete MCP request: %+v", call)
+		}
+		response, _ := json.Marshal(mcpResultFrame{Type: "mcp.result", ID: call.ID, OK: true, Result: json.RawMessage(`{"content":[{"type":"text","text":"answer"}],"isError":false}`)})
+		if err := conn.Write(r.Context(), websocket.MessageText, response); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer server.Close()
+	conn, _, err := websocket.Dial(context.Background(), "ws"+strings.TrimPrefix(server.URL, "http"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manager := newTurnManager(context.Background(), &protocolWriter{conn: conn})
+	type callResult struct {
+		data json.RawMessage
+		err  error
+	}
+	done := make(chan callResult, 1)
+	go func() {
+		data, err := manager.callMCPWithTimeout(context.Background(), "turn-id", "turn-token", "call", "ask_user", map[string]string{"question": "hello"}, "/tmp/agent", time.Second)
+		done <- callResult{data, err}
+	}()
+	_, wire, err := conn.Read(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var response mcpResultFrame
+	if err := json.Unmarshal(wire, &response); err != nil {
+		t.Fatal(err)
+	}
+	manager.resolveMCP(response)
+	returned := <-done
+	result := returned.data
+	err = returned.err
+	if err != nil || !strings.Contains(string(result), "answer") {
+		t.Fatalf("A3: expected forwarded response, got %s, %v", result, err)
+	}
+	manager.close()
+	_ = conn.Close(websocket.StatusNormalClosure, "done")
+}
