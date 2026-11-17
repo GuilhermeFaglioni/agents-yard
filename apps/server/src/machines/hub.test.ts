@@ -203,14 +203,12 @@ describe('MachineHub', () => {
     await db
       .insert(schema.organizations)
       .values({ id: 'pending-org', name: 'Pending', slug: 'pending' });
-    await db
-      .insert(schema.machines)
-      .values({
-        id: 'pending-machine',
-        orgId: 'pending-org',
-        name: 'Pending runner',
-        tokenHash,
-      });
+    await db.insert(schema.machines).values({
+      id: 'pending-machine',
+      orgId: 'pending-org',
+      name: 'Pending runner',
+      tokenHash,
+    });
     const originalUpdate = db.update.bind(db);
     let release!: () => void;
     let started!: () => void;
@@ -519,14 +517,12 @@ describe('MachineHub', () => {
       otherToken,
       'hex',
     );
-    await db
-      .insert(schema.machines)
-      .values({
-        id: 'other-machine',
-        orgId: 'org',
-        name: 'Other runner',
-        tokenHash: otherTokenHash,
-      });
+    await db.insert(schema.machines).values({
+      id: 'other-machine',
+      orgId: 'org',
+      name: 'Other runner',
+      tokenHash: otherTokenHash,
+    });
     hub.open(other);
     await hub.message(other, JSON.stringify(hello(otherToken)));
     const malformedEvents = [
@@ -637,14 +633,12 @@ describe('MachineHub', () => {
     await db
       .insert(schema.organizations)
       .values({ id: 'clock-org', name: 'Clock', slug: 'clock' });
-    await db
-      .insert(schema.machines)
-      .values({
-        id: 'clock-machine',
-        orgId: 'clock-org',
-        name: 'Clock runner',
-        tokenHash,
-      });
+    await db.insert(schema.machines).values({
+      id: 'clock-machine',
+      orgId: 'clock-org',
+      name: 'Clock runner',
+      tokenHash,
+    });
     let now = 1_000;
     const hub = createMachineHub({ db, clock: () => new Date(now) });
     const socket = new FakeSocket();
@@ -670,14 +664,12 @@ describe('MachineHub', () => {
       await db
         .insert(schema.organizations)
         .values({ id: 'slow-org', name: 'Slow', slug: 'slow' });
-      await db
-        .insert(schema.machines)
-        .values({
-          id: 'slow-machine',
-          orgId: 'slow-org',
-          name: 'Slow Runner',
-          tokenHash,
-        });
+      await db.insert(schema.machines).values({
+        id: 'slow-machine',
+        orgId: 'slow-org',
+        name: 'Slow Runner',
+        tokenHash,
+      });
       let release!: () => void;
       let started!: () => void;
       const gate = new Promise<void>((resolve) => (release = resolve));
