@@ -18,7 +18,7 @@ it('A15: protocol v2 exports BrainTurnWire and BrainEvent', () => {
     systemPrompt: 'Stable instructions',
     prompt: 'Turn prompt',
   };
-  expect(PROTOCOL_VERSION).toBe(2);
+  expect(PROTOCOL_VERSION).toBe(3);
   expect(event.type).toBe('session');
   expect(done.type).toBe('done');
   expect(brainError.type).toBe('error');
