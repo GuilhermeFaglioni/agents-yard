@@ -243,3 +243,24 @@ it('A6b: torna token hash e client id únicos nos respectivos escopos', async ()
     await db.$client.close();
   }
 });
+
+it('A7: restringe formato e unicidade de handle e nome de canal', async () => {
+  const db = await createTestDb();
+  try {
+    await seedRunContext(db);
+    const agent = (id: string, handle: string) => ({
+      id, orgId: 'org-run', name: 'Agent', handle, instructions: 'Help', brain: 'claude_code',
+    });
+    await expect(Promise.resolve(db.insert(schema.agents).values(agent('bad-upper', 'Runner')))).rejects.toThrow();
+    await expect(Promise.resolve(db.insert(schema.agents).values(agent('bad-space', 'run ner')))).rejects.toThrow();
+    await expect(Promise.resolve(db.insert(schema.agents).values(agent('duplicate-handle', 'runner')))).rejects.toThrow();
+    await expect(Promise.resolve(db.insert(schema.channels).values({
+      id: 'bad-channel-name', orgId: 'org-run', name: 'Bad Name',
+    }))).rejects.toThrow();
+    await expect(Promise.resolve(db.insert(schema.channels).values({
+      id: 'duplicate-channel', orgId: 'org-run', name: 'run',
+    }))).rejects.toThrow();
+  } finally {
+    await db.$client.close();
+  }
+});
