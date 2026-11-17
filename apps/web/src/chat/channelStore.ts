@@ -1,0 +1,148 @@
+import type { ChatApi } from './api';
+import {
+  type ChannelAction,
+  type ChannelState,
+  channelReducer,
+  emptyChannelState,
+} from './reducer';
+import type { Realtime } from './realtime';
+import { DONE_VISIBLE_MS } from './runState';
+import type { MessageAuthor } from './types';
+
+type Clock = {
+  setTimeout: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>;
+  clearTimeout: (id: ReturnType<typeof setTimeout>) => void;
+};
+
+export type ChannelStoreArgs = {
+  api: ChatApi;
+  realtime: Realtime;
+  orgId: string;
+  channelId: string;
+  author: MessageAuthor;
+  clock?: Clock;
+};
+
+/**
+ * Estado de UM canal. Uma instância por (orgId, channelId): trocar de canal cria outra,
+ * então nada vaza. Depois de `stop()` toda resposta pendente é descartada.
+ */
+export function createChannelStore({
+  api,
+  realtime,
+  orgId,
+  channelId,
+  author,
+  clock = { setTimeout, clearTimeout },
+}: ChannelStoreArgs) {
+  let state: ChannelState = emptyChannelState;
+  let active = false;
+  let loadingOlder = false;
+  let exhausted = false;
+  let stopRealtime: (() => void) | null = null;
+  const listeners = new Set<() => void>();
+  const timers = new Set<ReturnType<typeof setTimeout>>();
+  const scheduled = new Set<string>();
+
+  const dispatch = (action: ChannelAction) => {
+    if (!active) return;
+    const next = channelReducer(state, action);
+    if (next === state) return;
+    state = next;
+    for (const r of Object.values(state.runs)) {
+      if (r.status !== 'done' || scheduled.has(r.id)) continue;
+      scheduled.add(r.id);
+      const id = clock.setTimeout(() => {
+        timers.delete(id);
+        dispatch({ type: 'expireRun', runId: r.id });
+      }, DONE_VISIBLE_MS);
+      timers.add(id);
+    }
+    for (const l of listeners) l();
+  };
+
+  const reload = () =>
+    api
+      .messages(orgId, channelId)
+      .then((page) =>
+        dispatch({ type: 'loaded', messages: page.messages, runs: page.runs }),
+      )
+      .catch(() => undefined);
+
+  const post = async (clientId: string, body: string) => {
+    try {
+      const res = await api.post(orgId, channelId, { body, clientId });
+      dispatch({ type: 'posted', message: res.message, runs: res.runs });
+    } catch {
+      dispatch({ type: 'sendFailed', clientId });
+    }
+  };
+
+  return {
+    getState: () => state,
+    subscribe(l: () => void) {
+      listeners.add(l);
+      return () => listeners.delete(l);
+    },
+    start() {
+      if (active) return;
+      active = true;
+      void reload();
+      stopRealtime = realtime.connect(orgId, {
+        onEvent: (event) => {
+          const evChannel =
+            event.type === 'message.created'
+              ? event.message.channelId
+              : event.type === 'run.updated'
+                ? event.run.channelId
+                : event.channelId;
+          if (evChannel === channelId) dispatch({ type: 'event', event });
+        },
+        onOpen: (reconnected) => {
+          if (reconnected) void reload();
+        },
+      });
+    },
+    stop() {
+      active = false;
+      stopRealtime?.();
+      stopRealtime = null;
+      for (const t of timers) clock.clearTimeout(t);
+      timers.clear();
+    },
+    send(body: string) {
+      const clientId = crypto.randomUUID();
+      dispatch({
+        type: 'optimistic',
+        clientId,
+        channelId,
+        body,
+        author,
+        createdAt: new Date().toISOString(),
+      });
+      void post(clientId, body);
+    },
+    retry(clientId: string) {
+      const m = state.messages.find((x) => x.clientId === clientId);
+      if (!m) return;
+      dispatch({ type: 'retry', clientId });
+      void post(clientId, m.body);
+    },
+    async loadOlder() {
+      if (!active || loadingOlder || exhausted) return false;
+      const first = state.messages.find((m) => m.status === 'sent');
+      if (!first) return false;
+      loadingOlder = true;
+      try {
+        const page = await api.messages(orgId, channelId, { before: first.id });
+        if (page.messages.length === 0) exhausted = true;
+        dispatch({ type: 'older', messages: page.messages });
+        return page.messages.length > 0;
+      } catch {
+        return false;
+      } finally {
+        loadingOlder = false;
+      }
+    },
+  };
+}

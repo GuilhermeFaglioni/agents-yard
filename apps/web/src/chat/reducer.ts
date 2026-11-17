@@ -9,9 +9,15 @@ export type RunView = RunDTO & { delta: string };
 export type ChannelState = {
   messages: ChatMessage[];
   runs: Record<string, RunView>;
+  /** Deltas que chegaram antes de o run ser conhecido, por runId. */
+  pendingDeltas: Record<string, string>;
 };
 
-export const emptyChannelState: ChannelState = { messages: [], runs: {} };
+export const emptyChannelState: ChannelState = {
+  messages: [],
+  runs: {},
+  pendingDeltas: {},
+};
 
 export type ChannelAction =
   | { type: 'loaded'; messages: MessageDTO[]; runs: RunDTO[] }
@@ -19,6 +25,7 @@ export type ChannelAction =
   | {
       type: 'optimistic';
       clientId: string;
+      channelId: string;
       body: string;
       author: MessageAuthor;
       createdAt: string;
@@ -48,13 +55,35 @@ function upsert(messages: ChatMessage[], incoming: MessageDTO): ChatMessage[] {
   return next.sort(byTime);
 }
 
-function putRun(
-  runs: Record<string, RunView>,
-  run: RunDTO,
-): Record<string, RunView> {
+const rank = (status: RunDTO['status']) =>
+  status === 'queued' ? 0 : status === 'running' ? 1 : 2;
+
+type RunsPart = Pick<ChannelState, 'runs' | 'pendingDeltas'>;
+
+/**
+ * Status monotônico (queued < running < terminal). Única regressão aceita:
+ * running → queued vindo de run.updated (retentativa, contrato §3), que limpa o delta.
+ */
+function putRun(part: RunsPart, run: RunDTO, retry = false): RunsPart {
+  const prev = part.runs[run.id];
+  const { [run.id]: pending, ...pendingDeltas } = part.pendingDeltas;
+  if (!prev) {
+    return {
+      runs: { ...part.runs, [run.id]: { ...run, delta: pending ?? '' } },
+      pendingDeltas,
+    };
+  }
+  if (rank(prev.status) === 2 || rank(run.status) < rank(prev.status)) {
+    const retried = retry && prev.status === 'running' && run.status === 'queued';
+    if (!retried) return part;
+    return {
+      runs: { ...part.runs, [run.id]: { ...run, delta: '' } },
+      pendingDeltas: part.pendingDeltas,
+    };
+  }
   return {
-    ...runs,
-    [run.id]: { ...run, delta: runs[run.id]?.delta ?? '' },
+    runs: { ...part.runs, [run.id]: { ...run, delta: prev.delta } },
+    pendingDeltas: part.pendingDeltas,
   };
 }
 
@@ -77,22 +106,11 @@ export function channelReducer(
 ): ChannelState {
   switch (action.type) {
     case 'loaded': {
-      const pending = state.messages.filter((m) => m.status !== 'sent');
-      let messages: ChatMessage[] = action.messages.map((m) => ({
-        ...m,
-        status: 'sent',
-      }));
-      for (const p of pending) {
-        if (!messages.some((m) => m.clientId === p.clientId)) messages.push(p);
-      }
-      messages = messages.sort(byTime);
-      let runs: Record<string, RunView> = {};
-      for (const r of action.runs) runs = putRun({ ...runs }, r);
-      for (const r of Object.values(runs)) {
-        const prev = state.runs[r.id];
-        if (prev) runs[r.id] = { ...r, delta: prev.delta };
-      }
-      return { messages, runs };
+      let messages = state.messages;
+      for (const m of action.messages) messages = upsert(messages, m);
+      let part: RunsPart = state;
+      for (const r of action.runs) part = putRun(part, r);
+      return { messages, ...part };
     }
     case 'older': {
       let messages = state.messages;
@@ -107,7 +125,7 @@ export function channelReducer(
         return state;
       const message: ChatMessage = {
         id: `local-${action.clientId}`,
-        channelId: '',
+        channelId: action.channelId,
         body: action.body,
         hop: 0,
         createdAt: action.createdAt,
@@ -123,18 +141,25 @@ export function channelReducer(
     case 'retry':
       return setStatus(state, action.clientId, 'sending');
     case 'posted': {
-      let runs = state.runs;
-      for (const r of action.runs) runs = putRun(runs, r);
-      return { messages: upsert(state.messages, action.message), runs };
+      let part: RunsPart = state;
+      for (const r of action.runs) part = putRun(part, r);
+      return { messages: upsert(state.messages, action.message), ...part };
     }
     case 'event': {
       const e = action.event;
       if (e.type === 'message.created')
         return { ...state, messages: upsert(state.messages, e.message) };
       if (e.type === 'run.updated')
-        return { ...state, runs: putRun(state.runs, e.run) };
+        return { ...state, ...putRun(state, e.run, true) };
       const run = state.runs[e.runId];
-      if (!run) return state;
+      if (!run)
+        return {
+          ...state,
+          pendingDeltas: {
+            ...state.pendingDeltas,
+            [e.runId]: (state.pendingDeltas[e.runId] ?? '') + e.text,
+          },
+        };
       return {
         ...state,
         runs: {
@@ -145,7 +170,7 @@ export function channelReducer(
     }
     case 'expireRun': {
       const run = state.runs[action.runId];
-      if (!run || run.status !== 'done') return state;
+      if (run?.status !== 'done') return state;
       const { [action.runId]: _removed, ...runs } = state.runs;
       return { ...state, runs };
     }
