@@ -75,7 +75,7 @@ describe('fix 1: silêncio/delegate ocultos', () => {
     } as never);
     const rows = buildRows(s, agents, 'pt-BR');
     expect(rows.length).toBe(1);
-    expect(rows.some((r) => r.message.author.name === '…')).toBe(false);
+    expect(rows.some((r) => (r.message.author.kind === 'agent' && r.message.author.name === '…'))).toBe(false);
   });
   it('mcp__yard__delegate oculto, passo delegate fica', () => {
     const s = [
