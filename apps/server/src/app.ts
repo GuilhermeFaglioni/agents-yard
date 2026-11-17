@@ -1,7 +1,7 @@
 import { schema } from '@agents-yard/db';
 import type { Db } from '@agents-yard/db';
 import { EngineError } from '@agents-yard/engine';
-import { and, desc, eq, inArray, lt, or } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, lt, or } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import type { createAuth } from './auth';
@@ -98,7 +98,7 @@ export function createApp({ db, auth, engine }: { db: Db; auth: Auth; engine: En
     const ids = page.map((row) => row.id).reverse();
     const messages = await Promise.all(ids.map((id) => engine.loadMessage(id)));
     const now = Date.now();
-    const runs = ids.length ? await db.select({ id: schema.agentRuns.id }).from(schema.agentRuns).where(and(inArray(schema.agentRuns.triggerMessageId, ids), or(inArray(schema.agentRuns.status, ['queued', 'running']), and(eq(schema.agentRuns.status, 'failed'), /* created within the last day */ lt(schema.agentRuns.createdAt, new Date(now)),)))) : [];
+    const runs = ids.length ? await db.select({ id: schema.agentRuns.id }).from(schema.agentRuns).where(and(inArray(schema.agentRuns.triggerMessageId, ids), or(inArray(schema.agentRuns.status, ['queued', 'running']), and(eq(schema.agentRuns.status, 'failed'), gte(schema.agentRuns.createdAt, new Date(now - 86_400_000)))))) : [];
     const loadedRuns = await Promise.all(runs.map(({ id }) => engine.loadRun(id)));
     return c.json({ messages, runs: loadedRuns });
   });
@@ -107,7 +107,7 @@ export function createApp({ db, auth, engine }: { db: Db; auth: Auth; engine: En
     const { member } = await requireChannel(orgId, channelId, session.user.id);
     const input = messageInput.safeParse(await c.req.json().catch(() => null));
     if (!input.success) throw new HttpError(400, 'invalid_body', 'Invalid message body');
-    const result = await engine.postMessage({ orgId, channelId, author: { kind: 'member', memberId: member.id }, ...input.data });
+    const result = await engine.postMessage({ orgId, channelId, author: { kind: 'member', memberId: member.id }, ...(input.data.clientId ? { clientId: input.data.clientId } : {}), body: input.data.body });
     return c.json({ message: result.message, runs: result.runs }, result.created ? 201 : 200);
   });
   return app;
