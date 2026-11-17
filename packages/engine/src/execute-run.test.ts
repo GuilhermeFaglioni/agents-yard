@@ -140,7 +140,9 @@ it('A6: execução bem-sucedida grava resposta, passos e atualizações', async 
     });
     await engine.executeRun(runId);
     expect((await engine.loadRun(runId)).status).toBe('done');
-    const runRow = (await db.select().from(schema.agentRuns)).find((r) => r.id === runId);
+    const runRow = (await db.select().from(schema.agentRuns)).find(
+      (r) => r.id === runId,
+    );
     expect(runRow?.brainSessionId).toBe('s1');
     const reply = (await db.select().from(schema.messages)).find(
       (message) => message.authorKind === 'agent',
@@ -183,7 +185,9 @@ it('R5: persiste brainSessionId na mesma transação do CAS running para done', 
     );
     await f.engine.executeRun(runId);
     expect(await f.engine.loadRun(runId)).toMatchObject({ status: 'done' });
-    expect((await f.db.select().from(schema.agentRuns))[0]?.brainSessionId).toBe('s1');
+    expect(
+      (await f.db.select().from(schema.agentRuns))[0]?.brainSessionId,
+    ).toBe('s1');
   } finally {
     await f.close();
   }
@@ -288,15 +292,27 @@ it('R3: usa as 20 mensagens mais recentes antes do gatilho, com ou sem sessão',
     const base = Date.UTC(2027, 0, 1);
     for (let i = 0; i < 25; i++)
       await insertChannelMessage(f, `antes-${i}`, new Date(base + i * 1000));
-    const first = await insertRun(f, 'gatilho-inicial', new Date(base + 25_000));
+    const first = await insertRun(
+      f,
+      'gatilho-inicial',
+      new Date(base + 25_000),
+    );
     await f.engine.executeRun(first);
     expect(prompts[0]).toContain('antes-5');
     expect(prompts[0]).toContain('antes-24');
     expect(prompts[0]).not.toContain('antes-4');
 
     for (let i = 0; i < 25; i++)
-      await insertChannelMessage(f, `nova-${i}`, new Date(base + 26_000 + i * 1000));
-    const second = await insertRun(f, 'gatilho-retomado', new Date(base + 51_000));
+      await insertChannelMessage(
+        f,
+        `nova-${i}`,
+        new Date(base + 26_000 + i * 1000),
+      );
+    const second = await insertRun(
+      f,
+      'gatilho-retomado',
+      new Date(base + 51_000),
+    );
     await f.engine.executeRun(second);
     expect(prompts[1]).toContain('nova-5');
     expect(prompts[1]).toContain('nova-24');
@@ -312,7 +328,10 @@ it('R3: ordena gatilhos e contexto pelo id quando created_at empata', async () =
   const f = await createEngineFixture(() => ({
     kind: 'claude_code',
     async *run(turn) {
-      turns.push({ resumeSessionId: turn.resumeSessionId, prompt: turn.prompt });
+      turns.push({
+        resumeSessionId: turn.resumeSessionId,
+        prompt: turn.prompt,
+      });
       yield { type: 'done', text: 'ok', sessionId: 's1' };
     },
   }));
@@ -320,27 +339,57 @@ it('R3: ordena gatilhos e contexto pelo id quando created_at empata', async () =
     const createdAt = new Date(Date.UTC(2027, 0, 1));
     await f.db.insert(schema.messages).values([
       {
-        id: 'trigger-a', orgId: f.orgId, channelId: f.channelId,
-        authorKind: 'member', authorMemberId: f.memberId, body: 'primeiro', hop: 0, createdAt,
+        id: 'trigger-a',
+        orgId: f.orgId,
+        channelId: f.channelId,
+        authorKind: 'member',
+        authorMemberId: f.memberId,
+        body: 'primeiro',
+        hop: 0,
+        createdAt,
       },
       {
-        id: 'trigger-m', orgId: f.orgId, channelId: f.channelId,
-        authorKind: 'member', authorMemberId: f.memberId, body: 'meio', hop: 0, createdAt,
+        id: 'trigger-m',
+        orgId: f.orgId,
+        channelId: f.channelId,
+        authorKind: 'member',
+        authorMemberId: f.memberId,
+        body: 'meio',
+        hop: 0,
+        createdAt,
       },
       {
-        id: 'trigger-z', orgId: f.orgId, channelId: f.channelId,
-        authorKind: 'member', authorMemberId: f.memberId, body: 'atual', hop: 0, createdAt,
+        id: 'trigger-z',
+        orgId: f.orgId,
+        channelId: f.channelId,
+        authorKind: 'member',
+        authorMemberId: f.memberId,
+        body: 'atual',
+        hop: 0,
+        createdAt,
       },
     ]);
     await f.db.insert(schema.agentRuns).values({
-      id: 'run-a', orgId: f.orgId, agentId: f.yardieId, channelId: f.channelId,
-      triggerMessageId: 'trigger-a', status: 'queued', hop: 0, createdAt,
+      id: 'run-a',
+      orgId: f.orgId,
+      agentId: f.yardieId,
+      channelId: f.channelId,
+      triggerMessageId: 'trigger-a',
+      status: 'queued',
+      hop: 0,
+      createdAt,
       transcript: { version: 1, turns: [] },
     });
     await f.engine.executeRun('run-a');
     await f.db.insert(schema.agentRuns).values({
-      id: 'run-z', orgId: f.orgId, agentId: f.yardieId, channelId: f.channelId,
-      triggerMessageId: 'trigger-z', status: 'queued', hop: 0, createdAt,
+      id: 'run-z',
+      orgId: f.orgId,
+      agentId: f.yardieId,
+      channelId: f.channelId,
+      triggerMessageId: 'trigger-z',
+      status: 'queued',
+      hop: 0,
+      createdAt,
       transcript: { version: 1, turns: [] },
     });
     await f.engine.executeRun('run-z');
@@ -365,9 +414,14 @@ it('R3: mostra nomes de pessoas e handles de agentes no contexto', async () => {
     const createdAt = new Date(base);
     await insertChannelMessage(f, 'fala de pessoa', createdAt);
     await f.db.insert(schema.messages).values({
-      id: newId(), orgId: f.orgId, channelId: f.channelId,
-      authorKind: 'agent', authorAgentId: f.yardieId, body: 'fala de agente',
-      hop: 1, createdAt: new Date(base + 1000),
+      id: newId(),
+      orgId: f.orgId,
+      channelId: f.channelId,
+      authorKind: 'agent',
+      authorAgentId: f.yardieId,
+      body: 'fala de agente',
+      hop: 1,
+      createdAt: new Date(base + 1000),
     });
     const runId = await insertRun(f, 'gatilho', new Date(base + 2000));
     await f.engine.executeRun(runId);
@@ -383,7 +437,10 @@ it('R3: trunca cada mensagem a 2000 caracteres e grava dados do passo context', 
   const f = await createEngineFixture(() => ({
     kind: 'claude_code',
     async *run(turn) {
-      turns.push({ prompt: turn.prompt, systemPromptLength: turn.systemPrompt.length });
+      turns.push({
+        prompt: turn.prompt,
+        systemPromptLength: turn.systemPrompt.length,
+      });
       yield { type: 'done', text: 'ok', sessionId: null };
     },
   }));
@@ -459,7 +516,12 @@ it('A8: relógio injetado controla atrasos de 30s e 120s até a 4ª tentativa', 
   const f = await createEngineFixture(() => ({
     kind: 'claude_code',
     async *run() {
-      yield { type: 'error', code: 'timeout', message: 'try again', retryable: true };
+      yield {
+        type: 'error',
+        code: 'timeout',
+        message: 'try again',
+        retryable: true,
+      };
     },
   }));
   try {
@@ -472,12 +534,18 @@ it('A8: relógio injetado controla atrasos de 30s e 120s até a 4ª tentativa', 
       brainFor: () => ({
         kind: 'claude_code',
         async *run() {
-          yield { type: 'error', code: 'timeout', message: 'try again', retryable: true };
+          yield {
+            type: 'error',
+            code: 'timeout',
+            message: 'try again',
+            retryable: true,
+          };
         },
       }),
       events: { publish() {} },
     });
-    for (let attempt = 1; attempt <= 4; attempt++) await engine.executeRun(runId);
+    for (let attempt = 1; attempt <= 4; attempt++)
+      await engine.executeRun(runId);
     const run = (await f.db.select().from(schema.agentRuns))[0];
     expect(run).toMatchObject({ status: 'failed', attempts: 4 });
     expect(f.queue.jobs.map((job) => job.runAt?.getTime())).toEqual([
@@ -633,6 +701,7 @@ it('A12: exceção do cérebro vira crashed retentável', async () => {
   const f = await createEngineFixture(() => ({
     kind: 'claude_code',
     async *run() {
+      yield { type: 'limit', resetsAt: null };
       throw new Error('brain failed');
     },
   }));
@@ -699,9 +768,19 @@ it('A10: session_lost permanece aplicado após uma falha retentável diferente',
       if (calls === 1) {
         yield { type: 'done', text: 'primeira', sessionId: 'old-session' };
       } else if (calls === 2) {
-        yield { type: 'error', code: 'session_lost', message: 'lost', retryable: true };
+        yield {
+          type: 'error',
+          code: 'session_lost',
+          message: 'lost',
+          retryable: true,
+        };
       } else if (calls === 3) {
-        yield { type: 'error', code: 'timeout', message: 'timeout', retryable: true };
+        yield {
+          type: 'error',
+          code: 'timeout',
+          message: 'timeout',
+          retryable: true,
+        };
       } else {
         yield { type: 'done', text: 'final', sessionId: 'new-session' };
       }
@@ -750,15 +829,22 @@ it('R7: executeRun não altera execuções done, failed ou canceled', async () =
     },
   }));
   try {
+    const terminalStatuses = ['done', 'failed', 'canceled'] as const;
     const runIds = await Promise.all(
-      ['done', 'failed', 'canceled'].map((status, index) =>
+      terminalStatuses.map((_status, index) =>
         insertRun(f, `run-${index}`, new Date(Date.UTC(2027, 0, index + 1))),
       ),
     );
-    for (let i = 0; i < runIds.length; i++)
-      await f.db.update(schema.agentRuns)
-        .set({ status: ['done', 'failed', 'canceled'][i] as 'done' | 'failed' | 'canceled' })
-        .where(eq(schema.agentRuns.id, runIds[i]!));
+    for (const [index, status] of terminalStatuses.entries()) {
+      const runId = runIds[index];
+      if (!runId) throw new Error('Run was not created');
+      await f.db
+        .update(schema.agentRuns)
+        .set({
+          status,
+        })
+        .where(eq(schema.agentRuns.id, runId));
+    }
     for (const runId of runIds) await f.engine.executeRun(runId);
     expect(calls).toBe(0);
     expect(
@@ -775,7 +861,12 @@ it('R6: falha ao enfileirar desfaz retry e não publica sua transição', async 
   const f = await createEngineFixture(() => ({
     kind: 'claude_code',
     async *run() {
-      yield { type: 'error', code: 'timeout', message: 'retry', retryable: true };
+      yield {
+        type: 'error',
+        code: 'timeout',
+        message: 'retry',
+        retryable: true,
+      };
     },
   }));
   try {
@@ -790,10 +881,19 @@ it('R6: falha ao enfileirar desfaz retry e não publica sua transição', async 
       brainFor: () => ({
         kind: 'claude_code',
         async *run() {
-          yield { type: 'error', code: 'timeout', message: 'retry', retryable: true };
+          yield {
+            type: 'error',
+            code: 'timeout',
+            message: 'retry',
+            retryable: true,
+          };
         },
       }),
-      events: { publish(event) { f.events.push(event); } },
+      events: {
+        publish(event) {
+          f.events.push(event);
+        },
+      },
     });
     let rejected = false;
     try {
@@ -804,9 +904,11 @@ it('R6: falha ao enfileirar desfaz retry e não publica sua transição', async 
     expect(rejected).toBe(true);
     expect(await engine.loadRun(runId)).toMatchObject({ status: 'running' });
     expect(await f.db.select().from(schema.agentRunSteps)).toHaveLength(1);
-    expect((f.events as Array<{ type: string }>).filter(
-      (event) => event.type === 'run.updated',
-    )).toHaveLength(1);
+    expect(
+      (f.events as Array<{ type: string }>).filter(
+        (event) => event.type === 'run.updated',
+      ),
+    ).toHaveLength(1);
   } finally {
     await f.close();
   }
