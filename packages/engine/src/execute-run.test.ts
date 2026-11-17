@@ -444,6 +444,27 @@ it('A11: done com texto vazio exato é empty_reply permanente', async () => {
   }
 });
 
+it('R5: trunca respostas longas antes de inserir a mensagem', async () => {
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run() {
+      yield { type: 'done', text: 'x'.repeat(20_500), sessionId: null };
+    },
+  }));
+  try {
+    const runId = await insertRun(f, '@yardie', new Date());
+    await f.engine.executeRun(runId);
+    expect(await f.engine.loadRun(runId)).toMatchObject({ status: 'done' });
+    const reply = (await f.db.select().from(schema.messages)).find(
+      (message) => message.authorKind === 'agent',
+    );
+    expect(reply?.body).toHaveLength(20_000);
+    expect(reply?.body.endsWith('…[truncado]')).toBe(true);
+  } finally {
+    await f.close();
+  }
+});
+
 it('A12: stream sem terminal vira crashed retentável', async () => {
   const f = await createEngineFixture(() => ({
     kind: 'claude_code',
