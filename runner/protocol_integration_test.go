@@ -95,10 +95,18 @@ func TestA3WebsocketBrainTurnEmitsEventsBeforeSuccessfulResult(t *testing.T) {
 		t.Fatalf("A3: wrong event order: %+v", events)
 	}
 	var text strings.Builder
+	if usage := events[len(events)-1]; usage.Model != "claude-sonnet-5-5" || usage.CostUSD != 0 || usage.Partial {
+		t.Fatalf("A3: wrong plan usage event: %+v", usage)
+	}
+	deltaCount := 0
 	for _, event := range events {
 		if event.Type == "text_delta" {
+			deltaCount++
 			text.WriteString(event.Text)
 		}
+	}
+	if deltaCount >= 10 {
+		t.Fatalf("A3: immediate deltas were not batched: %d", deltaCount)
 	}
 	if text.String() != "Oi! 👋 Tudo bem? Estou pronto para ajudar no projeto. O que você quer fazer?" {
 		t.Fatalf("A3: duplicated/incomplete text: %q", text.String())

@@ -35,13 +35,21 @@ func TestA3BrainTurnStreamsSessionTextUsageAndFinalResult(t *testing.T) {
 		t.Fatalf("A3: expected successful fixture result, got %+v", result)
 	}
 	var delta strings.Builder
+	if usage := events[len(events)-1]; usage.Model != "claude-sonnet-5-5" || usage.CostUSD != 0 || usage.Partial {
+		t.Fatalf("A3: incorrect plan usage details: %+v", usage)
+	}
+	deltaCount := 0
 	if len(events) < 3 || events[0].Type != "session" || events[len(events)-1].Type != "usage" || events[len(events)-1].Source != "plan" {
 		t.Fatalf("A3: expected session, text_delta, usage events in order, got %+v", events)
 	}
 	for _, event := range events {
 		if event.Type == "text_delta" {
+			deltaCount++
 			delta.WriteString(event.Text)
 		}
+	}
+	if deltaCount >= 10 {
+		t.Fatalf("A3: immediate stream deltas should be batched, got %d", deltaCount)
 	}
 	if delta.String() != result.Text {
 		t.Fatalf("A3: delta text duplicated or incomplete: %q != %q", delta.String(), result.Text)
@@ -150,12 +158,38 @@ func TestA13InvalidHandleReturnsProtocolWithoutCreatingEscapedPath(t *testing.T)
 	base := t.TempDir()
 	fake := filepath.Join(base, "claude")
 	marker := filepath.Join(base, "started")
-	if err := os.WriteFile(fake, []byte("#!/bin/sh\ntouch \"$STARTED_MARKER\"\n"), 0700); err != nil {
+	workdirCapture := filepath.Join(base, "workdir")
+	script := "#!/bin/sh\npwd > \"$WORKDIR_CAPTURE\"\ntouch \"$STARTED_MARKER\"\ncat >/dev/null\nprintf '%s\\n' '{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"session-fixture\"}' '{\"type\":\"result\",\"result\":\"ok\",\"session_id\":\"session-fixture\",\"usage\":{}}'\n"
+	if err := os.WriteFile(fake, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("CLAUDE_BIN", fake)
-	t.Setenv("RUNNER_HOME", filepath.Join(base, "home"))
+	home := filepath.Join(base, "home")
+	t.Setenv("RUNNER_HOME", home)
 	t.Setenv("STARTED_MARKER", marker)
+	t.Setenv("WORKDIR_CAPTURE", workdirCapture)
+	valid := runTurn(context.Background(), brainTurnWire{Agent: brainAgentWire{ID: "agent-12345678", Handle: "helper"}, Prompt: "hello"}, func(brainEvent) error { return nil })
+	if !valid.OK {
+		t.Fatalf("A13: valid identity should run: %+v", valid)
+	}
+	workdirData, err := os.ReadFile(workdirCapture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantWorkdir := filepath.Join(home, "agents", "helper-agent-12")
+	if strings.TrimSpace(string(workdirData)) != wantWorkdir {
+		t.Fatalf("A13: CLI cwd %q, expected %q", workdirData, wantWorkdir)
+	}
+	info, err := os.Stat(wantWorkdir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0700 {
+		t.Fatalf("A13: workdir permissions %o", info.Mode().Perm())
+	}
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
 	result := runTurn(context.Background(), brainTurnWire{Agent: brainAgentWire{ID: "agent-12345678", Handle: "../x"}}, func(brainEvent) error { return nil })
 	if result.Error == nil || result.Error.Code != "protocol" || result.Error.Retryable {
 		t.Fatalf("A13: invalid handle should be permanent protocol error: %+v", result)
@@ -163,8 +197,8 @@ func TestA13InvalidHandleReturnsProtocolWithoutCreatingEscapedPath(t *testing.T)
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatalf("A13: invalid handle started Claude: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(base, "home", "agents")); !os.IsNotExist(err) {
-		t.Fatalf("A13: invalid handle created agents path: %v", err)
+	if _, err := os.Stat(filepath.Join(home, "x")); !os.IsNotExist(err) {
+		t.Fatalf("A13: invalid handle created escaped directory: %v", err)
 	}
 }
 
@@ -302,5 +336,34 @@ func TestA4PromptIsStdinAndResumeIsAnArgument(t *testing.T) {
 	}
 	if input.Type != "user" || input.Message.Role != "user" || len(input.Message.Content) != 1 || input.Message.Content[0].Text != "prompt only on stdin" {
 		t.Fatalf("A4: unexpected prompt stdin: %+v", input)
+	}
+}
+
+func TestA4NullResumeAndModelOmitOptionalArguments(t *testing.T) {
+	fixture, err := os.ReadFile(filepath.Join("testdata", "claude-2.1.323-success.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := t.TempDir()
+	argsFile := filepath.Join(base, "args")
+	fake := filepath.Join(base, "claude")
+	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$ARGS_CAPTURE\"\ncat >/dev/null\nprintf '%s' '" + strings.ReplaceAll(string(fixture), "'", "'\\''") + "'\n"
+	if err := os.WriteFile(fake, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CLAUDE_BIN", fake)
+	t.Setenv("RUNNER_HOME", filepath.Join(base, "home"))
+	t.Setenv("ARGS_CAPTURE", argsFile)
+	result := runTurn(context.Background(), brainTurnWire{Agent: brainAgentWire{ID: "agent-12345678", Handle: "helper"}, Prompt: "hello"}, func(brainEvent) error { return nil })
+	if !result.OK {
+		t.Fatalf("A4: fake CLI failed: %+v", result)
+	}
+	data, err := os.ReadFile(argsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := strings.Split(strings.TrimSpace(string(data)), "\n")
+	if slices.Contains(args, "--resume") || slices.Contains(args, "--model") {
+		t.Fatalf("A4: null optional fields should not add args: %q", args)
 	}
 }
