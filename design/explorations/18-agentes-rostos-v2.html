@@ -257,22 +257,21 @@ function inner(sty,a){
 }
 function face(a,sty,size,state){return '<span class="ag s-'+sty+(size<=40?' sm':'')+'" data-state="'+state+'" style="--h:'+a.h+';--s:'+size+'px;--ray:'+a.ray+';--shape:'+a.shape+'"><span class="tile">'+inner(sty,a)+'</span><i class="ring"></i><i class="sig"></i><i class="acc" data-acc="'+a.acc+'"></i></span>'}
 var cur='mix',focus='iris';
-(function(){var m=location.hash.match(/style=(\w+)/),s=location.hash.match(/state=(\w+)/);if(m)focus=m[1];if(s)cur=s[1]})();
+(()=> {var m=location.hash.match(/style=(\w+)/),s=location.hash.match(/state=(\w+)/);if(m)focus=m[1];if(s)cur=s[1]})();
 function stateFor(a){return cur==='mix'?MIX[a.k]:cur}
 function renderGallery(){
-  document.getElementById('gallery').innerHTML=STY.map(function(s,i){
-    return '<div class="card"><div class="sty"><div><span class="n">'+(i+1)+'</span><h3>'+s[1]+'</h3><p>'+s[2]+'</p></div><div class="cast">'+AG.map(function(a){return '<div class="cm">'+face(a,s[0],84,stateFor(a))+'<b>'+a.n+'</b><span>'+a.r.split(' · ')[0]+'</span><span class="st">'+SN[stateFor(a)]+(s[0]==='sprout'?' · nv '+a.lvl:'')+'</span></div>'}).join('')+'</div>'+
-    '<div class="small">'+AG.map(function(a){return '<span class="it">'+face(a,s[0],34,stateFor(a))+a.n+'</span>'}).join('')+'<span class="it" style="margin-left:auto;color:var(--fg-subtle);font-weight:500">'+AG.map(function(a){return face(a,s[0],22,stateFor(a))}).join(' ')+' &nbsp;22 px</span></div></div></div>'}).join('');
+  document.getElementById('gallery').innerHTML=STY.map((s,i)=> '<div class="card"><div class="sty"><div><span class="n">'+(i+1)+'</span><h3>'+s[1]+'</h3><p>'+s[2]+'</p></div><div class="cast">'+AG.map((a)=> '<div class="cm">'+face(a,s[0],84,stateFor(a))+'<b>'+a.n+'</b><span>'+a.r.split(' · ')[0]+'</span><span class="st">'+SN[stateFor(a)]+(s[0]==='sprout'?' · nv '+a.lvl:'')+'</span></div>').join('')+'</div>'+
+    '<div class="small">'+AG.map((a)=> '<span class="it">'+face(a,s[0],34,stateFor(a))+a.n+'</span>').join('')+'<span class="it" style="margin-left:auto;color:var(--fg-subtle);font-weight:500">'+AG.map((a)=> face(a,s[0],22,stateFor(a))).join(' ')+' &nbsp;22 px</span></div></div></div>').join('');
   gaze();
 }
 function renderMatrix(){
   var rows=[AG[0],AG[3]];
-  document.getElementById('matrix').innerHTML=rows.map(function(a){return ST.map(function(t){return '<div class="mc">'+face(a,focus,64,t[0])+'<b>'+t[1]+'</b><span>'+a.n+'</span></div>'}).join('')}).join('');gaze();
+  document.getElementById('matrix').innerHTML=rows.map((a)=> ST.map((t)=> '<div class="mc">'+face(a,focus,64,t[0])+'<b>'+t[1]+'</b><span>'+a.n+'</span></div>').join('')).join('');gaze();
 }
 function renderCtx(){
-  var f=function(k,sz,st){var a=AG.filter(function(x){return x.k===k})[0];return face(a,focus,sz,st)};
+  var f=(k,sz,st)=> {var a=AG.filter((x)=> x.k===k)[0];return face(a,focus,sz,st)};
   document.getElementById('ctx').innerHTML=
-  '<div class="sd"><h6>Presença</h6>'+[['tita','Disponível','idle'],['bruno','Aguarda aprovação','wait'],['rafa','Pausado','sleep'],['lia','Atendendo 2 chats','run'],['yardie','Bot do workspace','idle']].map(function(r){var a=AG.filter(function(x){return x.k===r[0]})[0];return '<div class="pr">'+f(r[0],30,r[2])+'<div><b>'+a.n+'</b><small>'+r[1]+'</small></div></div>'}).join('')+'</div>'+
+  '<div class="sd"><h6>Presença</h6>'+[['tita','Disponível','idle'],['bruno','Aguarda aprovação','wait'],['rafa','Pausado','sleep'],['lia','Atendendo 2 chats','run'],['yardie','Bot do workspace','idle']].map((r)=> {var a=AG.filter((x)=> x.k===r[0])[0];return '<div class="pr">'+f(r[0],30,r[2])+'<div><b>'+a.n+'</b><small>'+r[1]+'</small></div></div>'}).join('')+'</div>'+
   '<div class="chat">'+
   '<div class="m"><span class="ag" style="--s:38px"><span class="tile" style="border-radius:50%;background:hsl(20 28% 40%);animation:none"></span></span><div class="b"><div class="who"><b>Marina</b><time>10:02</time></div><div class="bub"><span class="mention">@Tita</span> o login está quebrando no Safari. Dá pra olhar hoje?</div></div></div>'+
   '<div class="m">'+f('tita',38,'talk')+'<div class="b"><div class="who"><b>Tita</b><span class="pill c">Chefe</span><time>10:02</time></div><div class="bub">Peguei. Repassei para <span class="mention">@Bruno</span> e acompanho até o PR.</div></div></div>'+
@@ -282,20 +281,20 @@ function renderCtx(){
   '<div class="sysl">'+f('rafa',26,'fail')+'<span><b>Rafa</b> está impedida em AY-139 (limite de empurrões).</span></div></div>';gaze();
 }
 function btns(){
-  document.getElementById('stBtns').innerHTML='<button class="chipb" data-st="mix" aria-pressed="'+(cur==='mix')+'">Elenco misto</button>'+ST.map(function(t){return '<button class="chipb" data-st="'+t[0]+'" aria-pressed="'+(cur===t[0])+'">'+t[1]+'</button>'}).join('');
-  document.getElementById('styBtns').innerHTML=STY.map(function(s){return '<button class="chipb" data-sty="'+s[0]+'" aria-pressed="'+(s[0]===focus)+'">'+s[1]+'</button>'}).join('');
+  document.getElementById('stBtns').innerHTML='<button class="chipb" data-st="mix" aria-pressed="'+(cur==='mix')+'">Elenco misto</button>'+ST.map((t)=> '<button class="chipb" data-st="'+t[0]+'" aria-pressed="'+(cur===t[0])+'">'+t[1]+'</button>').join('');
+  document.getElementById('styBtns').innerHTML=STY.map((s)=> '<button class="chipb" data-sty="'+s[0]+'" aria-pressed="'+(s[0]===focus)+'">'+s[1]+'</button>').join('');
 }
-document.addEventListener('click',function(e){
-  var b=e.target.closest('[data-st]');if(b){cur=b.dataset.st;document.querySelectorAll('[data-st]').forEach(function(x){x.setAttribute('aria-pressed',x===b)});renderGallery();}
-  var c=e.target.closest('[data-sty]');if(c){focus=c.dataset.sty;document.querySelectorAll('[data-sty]').forEach(function(x){x.setAttribute('aria-pressed',x===c)});renderMatrix();renderCtx();}
+document.addEventListener('click',(e)=> {
+  var b=e.target.closest('[data-st]');if(b){cur=b.dataset.st;document.querySelectorAll('[data-st]').forEach((x)=> {x.setAttribute('aria-pressed',x===b)});renderGallery();}
+  var c=e.target.closest('[data-sty]');if(c){focus=c.dataset.sty;document.querySelectorAll('[data-sty]').forEach((x)=> {x.setAttribute('aria-pressed',x===c)});renderMatrix();renderCtx();}
 });
-document.getElementById('theme').onclick=function(){var r=document.documentElement;r.dataset.theme=r.dataset.theme==='dark'?'light':'dark'};
+document.getElementById('theme').onclick=()=> {var r=document.documentElement;r.dataset.theme=r.dataset.theme==='dark'?'light':'dark'};
 
 /* ---- Íris: o olhar segue o cursor ---- */
 var MX=null,MY=null,RM=matchMedia('(prefers-reduced-motion: reduce)').matches;
 function gaze(){
   if(MX===null)return;
-  document.querySelectorAll('.s-iris').forEach(function(el){
+  document.querySelectorAll('.s-iris').forEach((el)=> {
     var st=el.dataset.state;
     if(st==='run'||st==='wait'||st==='sleep'||st==='fail'){el.style.removeProperty('--dx');el.style.removeProperty('--dy');return}
     var r=el.getBoundingClientRect(),dx=(MX-(r.left+r.width/2))/160,dy=(MY-(r.top+r.height/2))/160,l=Math.hypot(dx,dy);
@@ -304,7 +303,7 @@ function gaze(){
   });
 }
 var gp=false;
-document.addEventListener('pointermove',function(e){MX=e.clientX;MY=e.clientY;if(!gp&&!RM){gp=true;requestAnimationFrame(function(){gp=false;gaze()})}});
+document.addEventListener('pointermove',(e)=> {MX=e.clientX;MY=e.clientY;if(!gp&&!RM){gp=true;requestAnimationFrame(()=> {gp=false;gaze()})}});
 
 /* ---- Sinal: a face é desenhada por um sinal (rAF) ---- */
 var TG={
@@ -342,7 +341,7 @@ function frame(t){
   var dt=Math.min(.05,(t-LT)/1000||0);LT=t;
   if(!RM)T+=dt;
   var k=RM?1:1-Math.exp(-dt*9);
-  document.querySelectorAll('.s-sinal').forEach(function(el){
+  document.querySelectorAll('.s-sinal').forEach((el)=> {
     var tg=TG[el.dataset.state]||TG.idle,p=el._p;
     if(!p){p=el._p={};for(var q in tg)p[q]=tg[q];el._o=Math.random()*5}
     for(var q in tg){if(q!=='scan')p[q]+=(tg[q]-p[q])*k}

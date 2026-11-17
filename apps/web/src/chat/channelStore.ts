@@ -62,12 +62,13 @@ export function createChannelStore({
     const next = channelReducer(state, action);
     if (next === state) return;
     state = next;
-    for (const r of Object.values(state.runs)) {
-      if (r.status !== 'done' || scheduled.has(r.id)) continue;
-      scheduled.add(r.id);
+    for (const runId of Object.keys(state.flash)) {
+      if (scheduled.has(runId)) continue;
+      scheduled.add(runId);
       const id = clock.setTimeout(() => {
         timers.delete(id);
-        dispatch({ type: 'expireRun', runId: r.id });
+        scheduled.delete(runId);
+        dispatch({ type: 'clearFlash', runId });
       }, DONE_VISIBLE_MS);
       timers.add(id);
     }

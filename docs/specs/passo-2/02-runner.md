@@ -26,6 +26,7 @@ A decisão da política (servidor). Isolamento por usuário do SO.
   --permission-prompt-tool mcp__yard__permission
   --settings <arquivo-sandbox> --append-system-prompt-file <arquivo> [--model …] [--resume …]
   ```
+
   O arquivo de `--settings` (0600, removido no fim) liga o **sandbox do Bash** exatamente como no contratos
   §4 (Bash, item 1), com `~` e `<RUNNER_HOME>` expandidos para caminhos absolutos.
 

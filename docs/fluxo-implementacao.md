@@ -4,12 +4,12 @@ Como cada passo (`docs/passos/passo-N.md`) vira código.
 
 ## Papéis
 
-| Papel | Quem | Faz |
-|---|---|---|
-| Orquestrador | Thread principal (Claude Opus 5.5) | Quebra o passo em fatias, escreve o brief de cada uma, dispara subagentes, corrige achados pequenos, integra e verifica |
-| Back-end, dados, motor, runner, protocolo | GPT-6 Luna, esforço xhigh | Implementa fatias de servidor, banco, motor, Go |
-| Frontend e UI | Claude Sonnet 5.5, esforço low | Implementa fatias de web e `packages/ui`, seguindo `design/` |
-| Revisão | Gemini 4 Hydrogen, thinking high | Revisa cada fatia antes do merge |
+| Papel                                     | Quem                               | Faz                                                                                                                     |
+| ----------------------------------------- | ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| Orquestrador                              | Thread principal (Claude Opus 5.5) | Quebra o passo em fatias, escreve o brief de cada uma, dispara subagentes, corrige achados pequenos, integra e verifica |
+| Back-end, dados, motor, runner, protocolo | GPT-6 Luna, esforço xhigh          | Implementa fatias de servidor, banco, motor, Go                                                                         |
+| Frontend e UI                             | Claude Sonnet 5.5, esforço low     | Implementa fatias de web e `packages/ui`, seguindo `design/`                                                            |
+| Revisão                                   | Gemini 4 Hydrogen, thinking high   | Revisa cada fatia antes do merge                                                                                        |
 
 ## Método: SDD + TDD
 
@@ -51,13 +51,13 @@ Como cada passo (`docs/passos/passo-N.md`) vira código.
 Instaladas por projeto (de `mattpocock/skills`, MIT) em `.claude/skills/` (Claude) e `.agents/skills/`
 (Codex e Antigravity), travadas em `skills-lock.json`:
 
-| Skill | Quem usa |
-|---|---|
-| `tdd` | implementadores, em toda fatia |
+| Skill             | Quem usa                                                             |
+| ----------------- | -------------------------------------------------------------------- |
+| `tdd`             | implementadores, em toda fatia                                       |
 | `codebase-design` | orquestrador ao fatiar e escrever specs (módulos, interfaces, seams) |
-| `domain-modeling` | orquestrador: glossário do domínio e ADRs |
-| `code-review` | revisor |
-| `diagnosing-bugs` | quem estiver depurando uma falha |
+| `domain-modeling` | orquestrador: glossário do domínio e ADRs                            |
+| `code-review`     | revisor                                                              |
+| `diagnosing-bugs` | quem estiver depurando uma falha                                     |
 
 Não instaladas, de propósito: Superpowers (traz um fluxo próprio de brainstorm, plano e execução que
 duplicaria e conflitaria com este) e Ponytail (otimiza para a menor mudança possível, o que briga com

@@ -3,13 +3,16 @@
 **Dono:** back-end (GPT-6 Luna). **Depende de:** nada. **Branch:** `passo-1-01-dados`.
 
 ## Objetivo
+
 Criar o esquema do passo 1 (contratos §2) em `packages/db`, com migração, um acesso ao banco que aceite
 conexão injetada (para testes) e um seed de desenvolvimento.
 
 ## Fora de escopo
+
 Regras de negócio (menções, execuções): ficam na fatia 03. Rotas: fatia 04.
 
 ## Requisitos
+
 - **R1** Tabelas `members`, `channels`, `channel_members`, `agents`, `machines`, `messages`,
   `agent_runs`, `agent_run_steps`, `usage_records` exatamente como em contratos §2, com FKs, únicos,
   checks (`status`, `kind`, `author_kind`, exatamente-um em `channel_members` e no autor da mensagem,
@@ -28,9 +31,11 @@ Regras de negócio (menções, execuções): ficam na fatia 03. Rotas: fatia 04.
   um subpath só de teste (`@agents-yard/db/testing`).
 
 ## Seams
+
 - `createTestDb()` + o cliente Drizzle: os testes inserem e leem por ele.
 
 ## Critérios de aceite
+
 - **A1** Em PGlite com as migrações aplicadas, todas as tabelas do §2 existem e aceitam uma linha válida.
 - **A2** Inserir duas execuções com o mesmo `(trigger_message_id, agent_id)` falha por unicidade.
 - **A3** Inserir dois passos com o mesmo `(run_id, seq)` falha por unicidade.
@@ -47,4 +52,5 @@ Regras de negócio (menções, execuções): ficam na fatia 03. Rotas: fatia 04.
   devolve os mesmos ids.
 
 ## Verificação
+
 `bun run typecheck`, `bun run lint`, `bun test` do pacote, `bun run db:generate` sem diferença pendente.

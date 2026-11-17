@@ -113,22 +113,22 @@ describe('store do canal', () => {
     const t = setup('c1');
     t.store.start();
     t.handlers[0]?.onEvent({ type: 'run.updated', run: run('done') });
-    expect(Object.values(t.store.getState().runs)).toHaveLength(1);
+    expect(t.store.getState().flash.r1).toBe('done');
     const timer = t.timers.find((x) => x.live && x.ms === 3000);
     expect(timer).toBeDefined();
     timer?.fn();
-    expect(Object.values(t.store.getState().runs)).toHaveLength(0);
+    expect(t.store.getState().flash.r1).toBeUndefined();
+    expect(t.store.getState().runs.r1?.status).toBe('done');
   });
 
-  it('A2: run done que chega pelo POST também expira', async () => {
+  it('A2: run done que chega pelo POST não acende o efeito (só run.updated)', async () => {
     const t = setup('c1');
     t.store.start();
     t.store.send('oi');
     t.posts[0]?.resolve({ message: msg(), runs: [run('done')] });
     await tick();
-    expect(Object.values(t.store.getState().runs)).toHaveLength(1);
-    t.timers.find((x) => x.live && x.ms === 3000)?.fn();
-    expect(Object.values(t.store.getState().runs)).toHaveLength(0);
+    expect(t.store.getState().runs.r1?.status).toBe('done');
+    expect(t.store.getState().flash.r1).toBeUndefined();
   });
 
   it('R8: reconexão mescla a página recarregada com o que já existe', async () => {

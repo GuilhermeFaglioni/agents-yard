@@ -4,18 +4,22 @@
 fatia 04), 06 (avatar e tokens em `packages/ui`). **Branch:** `passo-1-05-web-chat`.
 
 ## Objetivo
+
 Um chat mínimo em `apps/web`, já com o design system aprovado: login, um canal, lista de mensagens ao
 vivo, compositor com `@menção` e indicador de execução.
 
 ## Referências obrigatórias
+
 `design/design-system.md`, `design/explorations/22-chat-desktop.html` e `23-chat-mobile-pwa.html`
 (layout), `00-indice-telas.html`. Tokens e fontes vêm de `@agents-yard/ui/styles.css` (fatia 06).
 Recriar em React + shadcn/ui + Tailwind v4; não copiar o HTML de referência para dentro do app.
 
 ## Fora de escopo
+
 Threads, DMs, tarefas, cartões de aprovação, ficha do agente, várias organizações (usa a primeira do `/api/me`).
 
 ## Requisitos
+
 - **R1** Tema: importa `@agents-yard/ui/styles.css`; escuro padrão, claro alternável, preferência em
   `localStorage` com try/catch. Nenhuma fonte ou CSS externo.
 - **R2** Login com e-mail e senha (cliente do Better Auth): erro de credencial mostrado no formulário;
@@ -50,11 +54,13 @@ Threads, DMs, tarefas, cartões de aprovação, ficha do agente, várias organiz
   novas, `prefers-reduced-motion`.
 
 ## Seams
+
 - Camadas `api` (fetch) e `realtime` (WS) com interface pequena; testes usam fakes.
 - Lógica pura sem DOM: redutor do estado do canal (mensagens + otimistas + execuções + deltas),
   agrupamento, parser de menção do compositor, mapa de estado do avatar.
 
 ## Critérios de aceite (automatizados)
+
 - **A1** Redutor: otimista + `message.created` com o mesmo `clientId` (em qualquer ordem em relação à
   resposta do POST) → uma mensagem só.
 - **A2** Redutor: `run.updated(running)` → `run.delta`×N → `message.created` (do agente) →
@@ -71,7 +77,9 @@ Threads, DMs, tarefas, cartões de aprovação, ficha do agente, várias organiz
 - **A8** `bun run build` gera a PWA sem erros e o bundle não referencia `fonts.googleapis.com`.
 
 ## Verificação do orquestrador (manual, pós-fatia)
+
 - **M1** Abrir as telas (desktop e 390 px) e comparar com `22-chat-desktop.html` e `23-chat-mobile-pwa.html`, com capturas.
 
 ## Verificação
+
 Testes do web, `bun run typecheck`, `bun run lint`, `bun run build`.

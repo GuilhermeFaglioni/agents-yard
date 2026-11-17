@@ -245,12 +245,15 @@ describe('A2/R4: pausa e retomada', () => {
       // o servidor repete o passo pendente após a aprovação (novo seq, mesmo toolUseId)
       stp(step(4, 'tool_call', 10, { toolUseId: 't3' })),
       stp(step(4, 'tool_call', 10, { toolUseId: 't3' })),
-      stp(step(5, 'tool_result', 11, { toolUseId: 't3' })),
+      stp(step(5, 'tool_result', 10, { toolUseId: 't3' })),
+      stp(step(6, 'tool_call', 11, { toolUseId: 't6' })),
+      stp(step(7, 'tool_result', 11, { toolUseId: 't6' })),
       msg(agentMsg('m3', 'Feito.', 12)),
       upd(run('done', 13)),
     );
     const rs = t.agentRows();
     expect(rs).toHaveLength(1);
+    // a chamada pendente (t3) e seu resultado ficam no 1º trecho; o 2º trecho traz os passos novos
     expect(kinds(rs[0])).toEqual([
       'steps',
       'text',
@@ -265,7 +268,7 @@ describe('A2/R4: pausa e retomada', () => {
     const all = rs[0]?.parts.flatMap((p) =>
       p.kind === 'steps' ? p.steps.map((s) => `${s.runId}:${s.seq}`) : [],
     );
-    expect(new Set(all).size).toBe(all?.length);
+    expect(new Set(all).size).toBe(all?.length ?? 0);
     const calls = rs[0]?.parts.flatMap((p) =>
       p.kind === 'steps'
         ? p.steps.filter((s) => s.kind === 'tool_call' && s.toolUseId === 't3')

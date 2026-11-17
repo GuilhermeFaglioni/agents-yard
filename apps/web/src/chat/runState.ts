@@ -62,10 +62,15 @@ import type { RunStatus } from './types';
 
 export const DONE_VISIBLE_MS = 3000;
 
-/** R7: estado do avatar para a execução; `queued` vira `idle` com rótulo "na fila". */
+/**
+ * Estado do avatar (fatia 06): efêmero, derivado do status do servidor. Terminal só aparece
+ * por 3 s (`flash`): `done` (terminou bem) ou `blocked` (falhou / último passo falhou); depois `idle`.
+ * `queued` vira `idle` com rótulo "na fila".
+ */
 export function agentStateFor(
   status: RunStatus,
   hasDelta: boolean,
+  flash?: 'done' | 'blocked',
 ): { state: AgentState; queued: boolean } {
   switch (status) {
     case 'queued':
@@ -76,10 +81,9 @@ export function agentStateFor(
     case 'waiting_input':
       return { state: 'waiting', queued: false };
     case 'done':
-      return { state: 'done', queued: false };
     case 'failed':
-      return { state: 'blocked', queued: false };
+      return { state: flash ?? 'idle', queued: false };
     case 'canceled':
-      return { state: 'paused', queued: false };
+      return { state: 'idle', queued: false };
   }
 }

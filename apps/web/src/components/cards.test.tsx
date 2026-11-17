@@ -134,4 +134,27 @@ describe('passo 2: cartões', () => {
     expect(done).not.toMatch(/<details[^>]* open/);
     expect(done).toContain('1 passo');
   });
+
+  it('passo com falha mostra o ícone de falha, nunca o de sucesso', () => {
+    const mk = (seq: number, kind: StepDTO['kind'], ok: boolean | null) => ({
+      runId: 'r1',
+      channelId: 'c1',
+      seq,
+      kind,
+      toolUseId: 'u1',
+      name: kind === 'tool_call' ? 'Bash' : null,
+      summary: 'x',
+      ok,
+      createdAt: '',
+    });
+    const html = render(
+      <StepsList
+        steps={[mk(1, 'tool_call', null), mk(2, 'tool_result', false)]}
+        active={false}
+      />,
+    );
+    expect(html).toContain('class="bad"');
+    expect(html).toContain('aria-label="falhou"');
+    expect(html).not.toContain('aria-label="concluído"');
+  });
 });

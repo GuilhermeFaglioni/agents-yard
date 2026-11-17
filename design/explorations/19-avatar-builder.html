@@ -145,10 +145,10 @@ var HAIR={
  careca:{f:[],s:[]}
 };
 function hx(h){return [parseInt(h.substr(1,2),16),parseInt(h.substr(3,2),16),parseInt(h.substr(5,2),16)]}
-function sh(h,f){var c=hx(h).map(function(v){v=Math.round(v*f);return Math.max(0,Math.min(255,v))});return '#'+c.map(function(v){return (v<16?'0':'')+v.toString(16)}).join('')}
+function sh(h,f){var c=hx(h).map((v)=> {v=Math.round(v*f);return Math.max(0,Math.min(255,v))});return '#'+c.map((v)=> (v<16?'0':'')+v.toString(16)).join('')}
 function R(x,y,w,h,c,a){return '<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" fill="'+c+'"'+(a!=null?' fill-opacity="'+a+'"':'')+'/>'}
 function G(c,i,st){return '<g class="'+c+'"'+(st?' style="'+st+'"':'')+'>'+i+'</g>'}
-function rects(l,c,a){return l.map(function(r){return R(r[0],r[1],r[2],r[3],c,a)}).join('')}
+function rects(l,c,a){return l.map((r)=> R(r[0],r[1],r[2],r[3],c,a)).join('')}
 var INK='#241a14',WHITE='#f7f1e6';
 /* ================= desenho ================= */
 function figure(a,state,swap){
@@ -196,7 +196,7 @@ function figure(a,state,swap){
     if(E==='cilios')t+=R(8,7,1,1,INK)+R(15,7,1,1,INK);
     return t;
   }
-  var brow=function(dy,tilt){
+  var brow=(dy,tilt)=> {
     if(tilt)return R(9,6+dy+1,1,1,hs)+R(10,6+dy,1,1,hs)+R(13,6+dy,1,1,hs)+R(14,6+dy+1,1,1,hs);
     return R(9,6+dy,2,1,hs)+R(13,6+dy,2,1,hs);
   };
@@ -254,7 +254,7 @@ function figure(a,state,swap){
   if(state==='done'){
     s+=R(19,16,2,2,oc)+R(19,13,3,3,sk[0])+R(20,11,1,2,sk[0])+R(19,14,2,1,sk[1]);
     var cf=[[2,'#e0b04f',0],[5,'#d38b6c',.3],[9,'#6ba7d9',.15],[13,'#6cc08b',.45],[16,'#e0709c',.1],[21,'#e0b04f',.35],[7,'#9b8cff',.6],[18,'#d38b6c',.55]];
-    s+=cf.map(function(c){return G('pfall',R(c[0],0,1,2,c[1]),'animation-delay:'+c[2]+'s')}).join('');
+    s+=cf.map((c)=> G('pfall',R(c[0],0,1,2,c[1]),'animation-delay:'+c[2]+'s')).join('');
   }
   if(state==='fail')s+=G('pdrop',R(18,6,1,1,'#8fd0f0')+R(18,7,1,2,'#8fd0f0'));
   if(state==='sleep'){
@@ -273,14 +273,14 @@ var PRE=[
  {k:'yardie',n:'Yardie',r:'Bot do workspace',skin:1,hair:'topete',hairC:9,eyes:'grandes',facial:'nenhum',glasses:'nenhum',head:'fone',outfit:'colete',outC:3,bg:3,badge:1},
  {k:'lia',n:'Lia',r:'Atendimento',skin:5,hair:'longo',hairC:5,eyes:'pontos',facial:'nenhum',glasses:'nenhum',head:'fone',outfit:'gola',outC:4,bg:4,badge:0}
 ];
-var CAST=PRE.map(function(p){return JSON.parse(JSON.stringify(p))});
+var CAST=PRE.map((p)=> JSON.parse(JSON.stringify(p)));
 try{var sv=JSON.parse(localStorage.getItem('ay-avatars-v1')||'null');if(sv&&sv.length===5)CAST=sv}catch(e){}
 var ST=[['idle','Ocioso','Respira e pisca. Figurino base.'],['run','Executando','Põe o fone, abre o notebook e digita. Olha de lado.'],['wait','Aguardando você','Levanta uma placa de "!" e arregala os olhos.'],['talk','Digitando','Balão com reticências, fone no ouvido, boca falando.'],['done','Concluído','Medalha no peito, joinha, confete e sorrisão.'],['fail','Impedido','Gota de suor, curativo e sobrancelha preocupada. Treme.'],['sleep','Pausado','Pijama, gorro de dormir, olhos fechados e zzz.']];
-var SN={};ST.forEach(function(s){SN[s[0]]=s[1]});
+var SN={};ST.forEach((s)=> {SN[s[0]]=s[1]});
 var sel=0,cur='idle',swap=true;
-(function(){var s=location.hash.match(/state=(\w+)/),c=location.hash.match(/sel=(\d)/);if(s)cur=s[1];if(c)sel=+c[1]})();
+(()=> {var s=location.hash.match(/state=(\w+)/),c=location.hash.match(/sel=(\d)/);if(s)cur=s[1];if(c)sel=+c[1]})();
 var OPTS=[
- ['skin','Pele','sw',SKIN.map(function(s){return s[0]})],
+ ['skin','Pele','sw',SKIN.map((s)=> s[0])],
  ['hair','Cabelo','chip',[['curto','Curto'],['longo','Longo'],['coque','Coque'],['cacheado','Cacheado'],['raspado','Raspado'],['topete','Topete'],['careca','Careca']]],
  ['hairC','Cor do cabelo','sw',HAIRC],
  ['eyes','Olhos','chip',[['pontos','Pontos'],['grandes','Grandes'],['cilios','Cílios']]],
@@ -289,14 +289,14 @@ var OPTS=[
  ['head','Cabeça','chip',[['nenhum','Nenhum'],['bone','Boné'],['gorro','Gorro'],['fone','Fone'],['laco','Laço']]],
  ['outfit','Roupa','chip',[['camiseta','Camiseta'],['moletom','Moletom'],['blazer','Blazer'],['gola','Gola alta'],['colete','Colete']]],
  ['outC','Cor da roupa','sw',OUTC],
- ['bg','Fundo','sw',BGH.map(function(h){return 'hsl('+h+' 34% 40%)'})],
+ ['bg','Fundo','sw',BGH.map((h)=> 'hsl('+h+' 34% 40%)')],
  ['badge','Crachá','chip',[[0,'Sem crachá'],[1,'Crachá do Yard']]]
 ];
 function save(){try{localStorage.setItem('ay-avatars-v1',JSON.stringify(CAST))}catch(e){}}
 function renderOpts(){
   var a=CAST[sel];
-  document.getElementById('opts').innerHTML=OPTS.map(function(o,oi){
-    var v=o[3].map(function(x,xi){
+  document.getElementById('opts').innerHTML=OPTS.map((o,oi)=> {
+    var v=o[3].map((x,xi)=> {
       if(o[2]==='sw')return '<button class="sw" data-o="'+oi+'" data-v="'+xi+'" aria-pressed="'+(a[o[0]]===xi)+'" style="background:'+x+'" aria-label="'+o[1]+' '+(xi+1)+'"></button>';
       return '<button class="chipb sm" data-o="'+oi+'" data-v="'+x[0]+'" aria-pressed="'+(String(a[o[0]])===String(x[0]))+'">'+x[1]+'</button>';
     }).join('');
@@ -307,19 +307,19 @@ function renderPreview(){
   var a=CAST[sel];
   document.getElementById('pvAv').innerHTML=av(a,cur,192,swap);
   document.getElementById('pvName').textContent=a.n;document.getElementById('pvRole').textContent=a.r+' · '+SN[cur];
-  document.getElementById('castPick').innerHTML=CAST.map(function(c,i){return '<button data-pick="'+i+'" aria-pressed="'+(i===sel)+'" aria-label="'+c.n+'">'+av(c,'idle',48,false)+'</button>'}).join('');
+  document.getElementById('castPick').innerHTML=CAST.map((c,i)=> '<button data-pick="'+i+'" aria-pressed="'+(i===sel)+'" aria-label="'+c.n+'">'+av(c,'idle',48,false)+'</button>').join('');
 }
 function renderStates(){
   var a=CAST[sel];
-  document.getElementById('states').innerHTML=ST.map(function(t){return '<div class="sc" data-st="'+t[0]+'" aria-pressed="'+(cur===t[0])+'">'+av(a,t[0],96,swap)+'<b>'+t[1]+'</b><span class="d">'+t[2]+'</span></div>'}).join('');
+  document.getElementById('states').innerHTML=ST.map((t)=> '<div class="sc" data-st="'+t[0]+'" aria-pressed="'+(cur===t[0])+'">'+av(a,t[0],96,swap)+'<b>'+t[1]+'</b><span class="d">'+t[2]+'</span></div>').join('');
 }
 function renderCast(){
-  document.getElementById('ccast').innerHTML=CAST.map(function(c,i){return '<div class="cc" data-pick="'+i+'" aria-pressed="'+(i===sel)+'">'+av(c,cur,96,swap)+'<b>'+c.n+'</b><span class="r">'+c.r+'</span></div>'}).join('');
+  document.getElementById('ccast').innerHTML=CAST.map((c,i)=> '<div class="cc" data-pick="'+i+'" aria-pressed="'+(i===sel)+'">'+av(c,cur,96,swap)+'<b>'+c.n+'</b><span class="r">'+c.r+'</span></div>').join('');
 }
 function renderCtx(){
-  var f=function(k,sz,st){var a=CAST.filter(function(x){return x.k===k})[0];return av(a,st,sz,swap)};
+  var f=(k,sz,st)=> {var a=CAST.filter((x)=> x.k===k)[0];return av(a,st,sz,swap)};
   document.getElementById('ctx').innerHTML=
-  '<div class="sd"><h6>Presença</h6>'+[['tita','Disponível','idle'],['bruno','Aguarda aprovação','wait'],['rafa','Pausado','sleep'],['lia','Atendendo 2 chats','run'],['yardie','Bot do workspace','idle']].map(function(r){var a=CAST.filter(function(x){return x.k===r[0]})[0];return '<div class="pr">'+f(r[0],24,r[2])+'<div><b>'+a.n+'</b><small>'+r[1]+'</small></div></div>'}).join('')+'</div>'+
+  '<div class="sd"><h6>Presença</h6>'+[['tita','Disponível','idle'],['bruno','Aguarda aprovação','wait'],['rafa','Pausado','sleep'],['lia','Atendendo 2 chats','run'],['yardie','Bot do workspace','idle']].map((r)=> {var a=CAST.filter((x)=> x.k===r[0])[0];return '<div class="pr">'+f(r[0],24,r[2])+'<div><b>'+a.n+'</b><small>'+r[1]+'</small></div></div>'}).join('')+'</div>'+
   '<div class="chat">'+
   '<div class="m"><span class="ag" style="--s:48px"><span class="tile" style="background:hsl(20 28% 40%);display:grid;place-items:center;font:700 20px Onest;color:#fff">M</span></span><div class="b"><div class="who"><b>Marina</b><time>10:02</time></div><div class="bub"><span class="mention">@Tita</span> o login está quebrando no Safari. Dá pra olhar hoje?</div></div></div>'+
   '<div class="m">'+f('tita',48,'talk')+'<div class="b"><div class="who"><b>Tita</b><span class="pill c">Chefe</span><time>10:02</time></div><div class="bub">Peguei. Repassei para <span class="mention">@Bruno</span> e acompanho até o PR.</div></div></div>'+
@@ -329,19 +329,19 @@ function renderCtx(){
   '<div class="sysl">'+f('rafa',24,'fail')+'<span><b>Rafa</b> está impedida em AY-139 (limite de empurrões).</span></div></div>';
 }
 function renderAll(){renderOpts();renderPreview();renderStates();renderCast();renderCtx()}
-function btns(){document.getElementById('stBtns').innerHTML=ST.map(function(t){return '<button class="chipb" data-st="'+t[0]+'" aria-pressed="'+(cur===t[0])+'">'+t[1]+'</button>'}).join('');document.getElementById('swapBtn').setAttribute('aria-pressed',swap)}
+function btns(){document.getElementById('stBtns').innerHTML=ST.map((t)=> '<button class="chipb" data-st="'+t[0]+'" aria-pressed="'+(cur===t[0])+'">'+t[1]+'</button>').join('');document.getElementById('swapBtn').setAttribute('aria-pressed',swap)}
 function pick(i){sel=i;renderAll()}
-document.addEventListener('click',function(e){
+document.addEventListener('click',(e)=> {
   var o=e.target.closest('[data-o]');if(o){var d=OPTS[+o.dataset.o],v=o.dataset.v;CAST[sel][d[0]]=(d[2]==='sw'||d[0]==='badge')?+v:v;save();renderAll();return}
   var p=e.target.closest('[data-pick]');if(p){pick(+p.dataset.pick);return}
   var s=e.target.closest('[data-st]');if(s){cur=s.dataset.st;btns();renderAll();return}
 });
-document.getElementById('swapBtn').onclick=function(){swap=!swap;btns();renderAll()};
-document.getElementById('theme').onclick=function(){var r=document.documentElement;r.dataset.theme=r.dataset.theme==='dark'?'light':'dark'};
+document.getElementById('swapBtn').onclick=()=> {swap=!swap;btns();renderAll()};
+document.getElementById('theme').onclick=()=> {var r=document.documentElement;r.dataset.theme=r.dataset.theme==='dark'?'light':'dark'};
 function rnd(a){return a[Math.floor(Math.random()*a.length)]}
-document.getElementById('rnd').onclick=function(){var a=CAST[sel];a.skin=Math.floor(Math.random()*6);a.hair=rnd(Object.keys(HAIR));a.hairC=Math.floor(Math.random()*10);a.eyes=rnd(['pontos','grandes','cilios']);a.facial=rnd(['nenhum','nenhum','bigode','barba']);a.glasses=rnd(['nenhum','nenhum','quadrado','redondo','escuros']);a.head=rnd(['nenhum','nenhum','bone','gorro','fone','laco']);a.outfit=rnd(['camiseta','moletom','blazer','gola','colete']);a.outC=Math.floor(Math.random()*8);a.bg=Math.floor(Math.random()*8);a.badge=Math.random()<.5?1:0;save();renderAll()};
-document.getElementById('rst').onclick=function(){CAST[sel]=JSON.parse(JSON.stringify(PRE[sel]));save();renderAll()};
-document.getElementById('exp').onclick=function(){var a=CAST[sel],j={};for(var k in a)if(k!=='k'&&k!=='n'&&k!=='r')j[k]=a[k];var t=JSON.stringify(j);document.getElementById('expTxt').value=t;document.getElementById('expWrap').hidden=false;try{navigator.clipboard.writeText(t)}catch(e){}};
+document.getElementById('rnd').onclick=()=> {var a=CAST[sel];a.skin=Math.floor(Math.random()*6);a.hair=rnd(Object.keys(HAIR));a.hairC=Math.floor(Math.random()*10);a.eyes=rnd(['pontos','grandes','cilios']);a.facial=rnd(['nenhum','nenhum','bigode','barba']);a.glasses=rnd(['nenhum','nenhum','quadrado','redondo','escuros']);a.head=rnd(['nenhum','nenhum','bone','gorro','fone','laco']);a.outfit=rnd(['camiseta','moletom','blazer','gola','colete']);a.outC=Math.floor(Math.random()*8);a.bg=Math.floor(Math.random()*8);a.badge=Math.random()<.5?1:0;save();renderAll()};
+document.getElementById('rst').onclick=()=> {CAST[sel]=JSON.parse(JSON.stringify(PRE[sel]));save();renderAll()};
+document.getElementById('exp').onclick=()=> {var a=CAST[sel],j={};for(var k in a)if(k!=='k'&&k!=='n'&&k!=='r')j[k]=a[k];var t=JSON.stringify(j);document.getElementById('expTxt').value=t;document.getElementById('expWrap').hidden=false;try{navigator.clipboard.writeText(t)}catch(e){}};
 btns();renderAll();
 </script>
 </body></html>
