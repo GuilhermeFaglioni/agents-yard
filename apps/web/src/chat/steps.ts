@@ -21,14 +21,15 @@ export function stepLines(steps: StepDTO[]): StepLine[] {
   const open: StepLine[] = [];
   for (const s of steps) {
     if (s.kind === 'delegate') {
+      const m = /^Delegou (?:a )?@(\S+?):\s*(.*)$/s.exec(s.summary);
       lines.push({
         seq: s.seq,
         name: 'delegate',
         summary: s.summary,
         ok: true,
         kind: 'delegate',
-        agent: s.agent ?? null,
-        task: s.task ?? null,
+        agent: s.agent ?? m?.[1] ?? null,
+        task: s.task ?? m?.[2] ?? null,
       });
     } else if (s.kind === 'tool_call') {
       const line: StepLine = {
