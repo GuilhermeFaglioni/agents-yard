@@ -50,6 +50,13 @@
       "when": 1794890245381,
       "tag": "0006_opposite_ezekiel",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1794890274293,
+      "tag": "0007_careful_mantis",
+      "breakpoints": true
     }
   ]
 }

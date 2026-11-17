@@ -1,4 +1,4 @@
-import { boolean, check, integer, jsonb, numeric, pgTable, text, timestamp, unique } from 'drizzle-orm/pg-core';
+import { boolean, check, index, integer, jsonb, numeric, pgTable, text, timestamp, unique, uniqueIndex } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 
 const createdAt = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
@@ -83,7 +83,7 @@ export const machines = pgTable('machines', {
   id: text('id').primaryKey(),
   orgId: text('org_id').notNull().references(() => organizations.id),
   name: text('name').notNull(),
-  tokenHash: text('token_hash').notNull(),
+  tokenHash: text('token_hash').notNull().unique(),
   online: boolean('online').notNull().default(false),
   protocolVersion: integer('protocol_version'),
   lastSeenAt: timestamp('last_seen_at', { withTimezone: true }),
@@ -121,6 +121,9 @@ export const messages = pgTable('messages', {
   )`),
   check('messages_body_check', sql`char_length(${table.body}) between 1 and 20000 and length(btrim(${table.body})) > 0`),
   check('messages_hop_check', sql`${table.hop} >= 0`),
+  check('messages_client_id_length_check', sql`${table.clientId} is null or char_length(${table.clientId}) <= 64`),
+  index('messages_channel_created_id_index').on(table.channelId, table.createdAt, table.id),
+  uniqueIndex('messages_channel_client_id_unique').on(table.channelId, table.clientId).where(sql`${table.clientId} is not null`),
 ]);
 export const agentRuns = pgTable('agent_runs', {
   id: text('id').primaryKey(),
