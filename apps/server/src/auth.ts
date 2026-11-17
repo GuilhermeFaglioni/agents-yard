@@ -1,7 +1,7 @@
 import type { Db } from '@agents-yard/db';
+import { schema } from '@agents-yard/db';
 import { betterAuth } from 'better-auth';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
-import { schema } from '@agents-yard/db';
 
 export function createAuth({
   db,
