@@ -1,16 +1,21 @@
 import type { Db } from '@agents-yard/db';
 import { schema } from '@agents-yard/db';
 import {
+  type AgentDTO,
+  type ChannelDTO,
   EngineError,
   formatStepSummary,
   GatewayError,
+  type MemberRef,
   type MessageDTO,
   type RunDTO,
+  TeamError,
 } from '@agents-yard/engine';
 import { and, desc, eq, gte, inArray, lt, or } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import type { createAuth } from './auth';
+import type { EventBus, EventReference } from './realtime/events';
 
 type Auth = ReturnType<typeof createAuth>;
 type Session = NonNullable<Awaited<ReturnType<Auth['api']['getSession']>>>;
@@ -22,6 +27,64 @@ type Engine = {
     body: string;
     clientId?: string;
   }) => Promise<{ message: MessageDTO; runs: RunDTO[]; created: boolean }>;
+  listAgents: (
+    orgId: string,
+  ) => Promise<import('@agents-yard/engine').AgentDTO[]>;
+  createAgent: (
+    orgId: string,
+    input: {
+      handle: string;
+      name: string;
+      description?: string;
+      instructions: string;
+      model?: string | null;
+      effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max' | null;
+      channelIds?: string[];
+    },
+  ) => Promise<AgentDTO>;
+  updateAgent: (
+    orgId: string,
+    agentId: string,
+    patch: Partial<{
+      handle: string;
+      name: string;
+      description: string;
+      instructions: string;
+      model: string | null;
+      effort: 'low' | 'medium' | 'high' | 'xhigh' | 'max' | null;
+    }>,
+  ) => Promise<AgentDTO>;
+  deleteAgent: (
+    orgId: string,
+    agentId: string,
+  ) => Promise<{ affectedChannelIds: string[] }>;
+  listChannels: (orgId: string, memberId: string) => Promise<ChannelDTO[]>;
+  loadChannel: (orgId: string, channelId: string) => Promise<ChannelDTO>;
+  createChannel: (
+    orgId: string,
+    memberId: string,
+    input: { name: string; topic?: string },
+  ) => Promise<ChannelDTO>;
+  updateChannel: (
+    orgId: string,
+    channelId: string,
+    patch: {
+      topic?: string;
+      chiefAgentId?: string | null;
+      agentsAlwaysReply?: boolean;
+    },
+  ) => Promise<ChannelDTO>;
+  listChannelMembers: (channelId: string) => Promise<MemberRef[]>;
+  addChannelMember: (
+    orgId: string,
+    channelId: string,
+    ref: { kind: 'agent' | 'member'; id: string },
+  ) => Promise<void>;
+  removeChannelMember: (
+    channelId: string,
+    kind: 'agent' | 'member',
+    id: string,
+  ) => Promise<{ chiefCleared: boolean }>;
   loadMessage: (id: string) => Promise<MessageDTO>;
   loadRun: (id: string) => Promise<RunDTO>;
   gateway?: {
@@ -44,19 +107,66 @@ const messageInput = z.object({
   body: z.string().trim().min(1).max(20_000),
   clientId: z.string().min(1).max(64).optional(),
 });
+const effortInput = z.enum(['low', 'medium', 'high', 'xhigh', 'max']);
+const agentCreateInput = z
+  .object({
+    handle: z.string().regex(/^[a-z0-9_]{2,32}$/),
+    name: z.string().trim().min(1).max(80),
+    description: z.string().max(280).optional(),
+    instructions: z.string().max(20_000),
+    model: z.string().max(200).nullable().optional(),
+    effort: effortInput.nullable().optional(),
+    channelIds: z.array(z.string().min(1)).optional(),
+  })
+  .strict();
+const agentPatchInput = z
+  .object({
+    handle: z
+      .string()
+      .regex(/^[a-z0-9_]{2,32}$/)
+      .optional(),
+    name: z.string().trim().min(1).max(80).optional(),
+    description: z.string().max(280).optional(),
+    instructions: z.string().max(20_000).optional(),
+    model: z.string().max(200).nullable().optional(),
+    effort: effortInput.nullable().optional(),
+  })
+  .strict()
+  .refine((patch) => Object.keys(patch).length > 0);
+const channelCreateInput = z
+  .object({
+    name: z.string().regex(/^[a-z0-9-]{1,80}$/),
+    topic: z.string().max(280).optional(),
+  })
+  .strict();
+const channelPatchInput = z
+  .object({
+    topic: z.string().max(280).optional(),
+    chiefAgentId: z.string().min(1).nullable().optional(),
+    agentsAlwaysReply: z.boolean().optional(),
+  })
+  .strict()
+  .refine((patch) => Object.keys(patch).length > 0);
+const channelMemberInput = z
+  .object({ kind: z.enum(['agent', 'member']), id: z.string().min(1) })
+  .strict();
 
 export function createApp({
   db,
   auth,
   engine,
+  eventBus,
   trustedOrigins,
 }: {
   db: Db;
   auth: Auth;
   engine: Engine;
+  eventBus?: Pick<EventBus, 'publish'>;
   trustedOrigins: string[];
 }) {
   const app = new Hono<{ Variables: { session: Session } }>();
+  const publishTeamEvent = (event: EventReference) =>
+    eventBus?.publish(event) ?? Promise.resolve();
   app.get('/api/health', (c) => c.json({ status: 'ok' }));
   app.on(['GET', 'POST'], '/api/auth/*', (c) => auth.handler(c.req.raw));
   app.use('/api/*', async (c, next) => {
@@ -118,6 +228,16 @@ export function createApp({
         403,
         'not_member',
         'Not a member of this organization',
+      );
+    return member;
+  };
+  const requireOwner = async (orgId: string, userId: string) => {
+    const member = await requireOrg(orgId, userId);
+    if (member.role !== 'owner')
+      throw new HttpError(
+        403,
+        'not_owner',
+        'Only organization owners can manage agents',
       );
     return member;
   };
@@ -190,6 +310,11 @@ export function createApp({
               : 409;
       return c.json({ error: { code, message: error.message } }, status as 400);
     }
+    if (error instanceof TeamError)
+      return c.json(
+        { error: { code: error.code, message: error.message } },
+        error.status,
+      );
     return c.json(
       { error: { code: 'internal_error', message: 'Internal server error' } },
       500,
@@ -202,6 +327,7 @@ export function createApp({
         id: schema.organizations.id,
         name: schema.organizations.name,
         slug: schema.organizations.slug,
+        role: schema.members.role,
       })
       .from(schema.organizations)
       .innerJoin(
@@ -222,49 +348,143 @@ export function createApp({
     const orgId = c.req.param('orgId');
     const session = c.get('session');
     const member = await requireOrg(orgId, session.user.id);
-    const channels = await db
-      .select({ id: schema.channels.id, name: schema.channels.name })
-      .from(schema.channels)
-      .innerJoin(
-        schema.channelMembers,
-        eq(schema.channelMembers.channelId, schema.channels.id),
-      )
-      .where(
-        and(
-          eq(schema.channels.orgId, orgId),
-          eq(schema.channelMembers.memberId, member.id),
-        ),
-      );
+    const channels = await engine.listChannels(orgId, member.id);
     return c.json({ channels });
   });
+  app.get('/api/orgs/:orgId/agents', async (c) => {
+    const orgId = c.req.param('orgId');
+    await requireOrg(orgId, c.get('session').user.id);
+    return c.json({ agents: await engine.listAgents(orgId) });
+  });
+  app.post('/api/orgs/:orgId/agents', async (c) => {
+    const orgId = c.req.param('orgId');
+    await requireOwner(orgId, c.get('session').user.id);
+    const input = agentCreateInput.safeParse(
+      await c.req.json().catch(() => null),
+    );
+    if (!input.success)
+      throw new HttpError(400, 'invalid_body', 'Invalid agent');
+    const agent = await engine.createAgent(
+      orgId,
+      input.data as Parameters<Engine['createAgent']>[1],
+    );
+    await publishTeamEvent({
+      type: 'agent.updated',
+      orgId,
+      agentId: agent.id,
+    });
+    for (const channelId of new Set(input.data.channelIds ?? []))
+      await publishTeamEvent({ type: 'channel.members', orgId, channelId });
+    return c.json({ agent }, 201);
+  });
+  app.patch('/api/orgs/:orgId/agents/:agentId', async (c) => {
+    const orgId = c.req.param('orgId');
+    await requireOwner(orgId, c.get('session').user.id);
+    const patch = agentPatchInput.safeParse(
+      await c.req.json().catch(() => null),
+    );
+    if (!patch.success)
+      throw new HttpError(400, 'invalid_body', 'Invalid agent');
+    const agent = await engine.updateAgent(
+      orgId,
+      c.req.param('agentId'),
+      patch.data as Parameters<Engine['updateAgent']>[2],
+    );
+    await publishTeamEvent({
+      type: 'agent.updated',
+      orgId,
+      agentId: agent.id,
+    });
+    return c.json({ agent });
+  });
+  app.delete('/api/orgs/:orgId/agents/:agentId', async (c) => {
+    const orgId = c.req.param('orgId');
+    await requireOwner(orgId, c.get('session').user.id);
+    const result = await engine.deleteAgent(orgId, c.req.param('agentId'));
+    await publishTeamEvent({
+      type: 'agent.deleted',
+      orgId,
+      agentId: c.req.param('agentId'),
+    });
+    for (const channelId of result.affectedChannelIds) {
+      await publishTeamEvent({ type: 'channel.members', orgId, channelId });
+      await publishTeamEvent({ type: 'channel.updated', orgId, channelId });
+    }
+    return c.body(null, 204);
+  });
+  app.post('/api/orgs/:orgId/channels', async (c) => {
+    const orgId = c.req.param('orgId');
+    const member = await requireOrg(orgId, c.get('session').user.id);
+    const input = channelCreateInput.safeParse(
+      await c.req.json().catch(() => null),
+    );
+    if (!input.success)
+      throw new HttpError(400, 'invalid_body', 'Invalid channel');
+    const channel = await engine.createChannel(
+      orgId,
+      member.id,
+      input.data as Parameters<Engine['createChannel']>[2],
+    );
+    await publishTeamEvent({
+      type: 'channel.created',
+      orgId,
+      channelId: channel.id,
+    });
+    return c.json({ channel }, 201);
+  });
+  app.patch('/api/orgs/:orgId/channels/:channelId', async (c) => {
+    const { orgId, channelId } = c.req.param();
+    await requireChannel(orgId, channelId, c.get('session').user.id);
+    const patch = channelPatchInput.safeParse(
+      await c.req.json().catch(() => null),
+    );
+    if (!patch.success)
+      throw new HttpError(400, 'invalid_body', 'Invalid channel');
+    const channel = await engine.updateChannel(
+      orgId,
+      channelId,
+      patch.data as Parameters<Engine['updateChannel']>[2],
+    );
+    await publishTeamEvent({
+      type: 'channel.updated',
+      orgId,
+      channelId,
+    });
+    return c.json({ channel });
+  });
+  app.post('/api/orgs/:orgId/channels/:channelId/members', async (c) => {
+    const { orgId, channelId } = c.req.param();
+    await requireChannel(orgId, channelId, c.get('session').user.id);
+    const input = channelMemberInput.safeParse(
+      await c.req.json().catch(() => null),
+    );
+    if (!input.success)
+      throw new HttpError(400, 'invalid_body', 'Invalid channel member');
+    await engine.addChannelMember(orgId, channelId, input.data);
+    await publishTeamEvent({ type: 'channel.members', orgId, channelId });
+    return c.json({ members: await engine.listChannelMembers(channelId) });
+  });
+  app.delete(
+    '/api/orgs/:orgId/channels/:channelId/members/:kind/:id',
+    async (c) => {
+      const { orgId, channelId, kind, id } = c.req.param();
+      await requireChannel(orgId, channelId, c.get('session').user.id);
+      if (kind !== 'agent' && kind !== 'member')
+        throw new HttpError(400, 'invalid_body', 'Invalid channel member kind');
+      const result = await engine.removeChannelMember(channelId, kind, id);
+      await publishTeamEvent({ type: 'channel.members', orgId, channelId });
+      if (result.chiefCleared)
+        await publishTeamEvent({ type: 'channel.updated', orgId, channelId });
+      return c.body(null, 204);
+    },
+  );
   app.get('/api/orgs/:orgId/channels/:channelId/members', async (c) => {
     const { channelId } = c.req.param();
     const orgId = c.req.param('orgId');
     const session = c.get('session');
     await requireChannel(orgId, channelId, session.user.id);
-    const members = await db
-      .select({ id: schema.members.id, name: schema.user.name })
-      .from(schema.channelMembers)
-      .innerJoin(
-        schema.members,
-        eq(schema.channelMembers.memberId, schema.members.id),
-      )
-      .innerJoin(schema.user, eq(schema.user.id, schema.members.userId))
-      .where(eq(schema.channelMembers.channelId, channelId));
-    const agents = await db
-      .select({
-        id: schema.agents.id,
-        name: schema.agents.name,
-        handle: schema.agents.handle,
-        avatar: schema.agents.avatar,
-      })
-      .from(schema.channelMembers)
-      .innerJoin(
-        schema.agents,
-        eq(schema.channelMembers.agentId, schema.agents.id),
-      )
-      .where(eq(schema.channelMembers.channelId, channelId));
-    return c.json({ members, agents });
+    const members = await engine.listChannelMembers(channelId);
+    return c.json({ members });
   });
   app.get('/api/orgs/:orgId/channels/:channelId/messages', async (c) => {
     const orgId = c.req.param('orgId');

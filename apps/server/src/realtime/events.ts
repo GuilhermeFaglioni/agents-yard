@@ -19,6 +19,16 @@ export type EventReference =
       orgId: string;
       channelId: string;
       questionId: string;
+    }
+  | {
+      type: 'channel.created' | 'channel.updated' | 'channel.members';
+      orgId: string;
+      channelId: string;
+    }
+  | {
+      type: 'agent.updated' | 'agent.deleted';
+      orgId: string;
+      agentId: string;
     };
 export interface EventBus {
   publish(reference: EventReference): Promise<void>;
@@ -113,6 +123,11 @@ export function createPgEventBus(
               'run.updated',
               'approval.updated',
               'question.updated',
+              'channel.created',
+              'channel.updated',
+              'channel.members',
+              'agent.updated',
+              'agent.deleted',
             ].includes(data.type)
           )
             void Promise.resolve()

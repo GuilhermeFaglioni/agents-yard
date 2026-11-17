@@ -34,6 +34,37 @@ export type StepDTO = {
   ok: boolean | null;
   createdAt: string;
 };
+export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+export type AgentDTO = {
+  id: string;
+  handle: string;
+  name: string;
+  description: string;
+  instructions: string;
+  model: string | null;
+  effort: Effort | null;
+  role: 'agent' | 'workspace_bot';
+  avatar: unknown | null;
+  machineId: string | null;
+  createdAt: string;
+};
+export type ChannelDTO = {
+  id: string;
+  name: string;
+  topic: string;
+  chiefAgentId: string | null;
+  agentsAlwaysReply: boolean;
+  createdAt: string;
+};
+export type MemberRef =
+  | { kind: 'member'; id: string; name: string }
+  | {
+      kind: 'agent';
+      id: string;
+      handle: string;
+      name: string;
+      role: 'agent' | 'workspace_bot';
+    };
 export type EngineEvent =
   | RunStepEvent
   | {

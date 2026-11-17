@@ -97,6 +97,21 @@ describe('Postgres event bus', () => {
     } as never);
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(received).toHaveLength(1);
+    clients[2]?.emit('notification', {
+      channel: 'agents_yard_events',
+      payload: JSON.stringify({
+        type: 'channel.members',
+        orgId: 'org-1',
+        channelId: 'channel-1',
+      }),
+    } as never);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(received).toHaveLength(2);
+    expect(received[1]).toEqual({
+      type: 'channel.members',
+      orgId: 'org-1',
+      channelId: 'channel-1',
+    });
     await expect(unsubscribe()).rejects.toThrow('unlisten failed');
     expect(
       clients[2]?.queries.some(({ text }) => text.startsWith('UNLISTEN')),

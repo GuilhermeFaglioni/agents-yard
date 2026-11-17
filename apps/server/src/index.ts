@@ -119,6 +119,7 @@ const app = createApp({
   db,
   auth,
   engine: { ...engine, gateway },
+  eventBus,
   trustedOrigins,
 });
 const composed = createServer({

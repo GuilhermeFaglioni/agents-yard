@@ -3,6 +3,7 @@ import type {
   ApprovalDTO,
   ChannelDTO,
   Effort,
+  MemberRef,
   MessageDTO,
   QuestionDTO,
   RunDTO,
@@ -21,12 +22,14 @@ export class ApiError extends Error {
 
 export type Me = {
   user: { id: string; name: string; email: string };
-  orgs: { id: string; name: string; slug: string }[];
+  orgs: {
+    id: string;
+    name: string;
+    slug: string;
+    role: 'owner' | 'member';
+  }[];
 };
-/** Item da lista de canais; os campos do passo 3 são opcionais até o servidor entregar. */
-export type ChannelSummary = { id: string; name: string } & Partial<
-  Omit<ChannelDTO, 'id' | 'name'>
->;
+export type ChannelSummary = ChannelDTO;
 export type AgentInput = {
   handle: string;
   name: string;
@@ -165,8 +168,24 @@ export const fetchApi: ChatApi = {
         `/api/orgs/${orgId}/channels`,
       )
     ).channels,
-  members: (orgId, channelId) =>
-    getJson(`/api/orgs/${orgId}/channels/${channelId}/members`),
+  members: async (orgId, channelId) => {
+    const { members } = await getJson<{ members: MemberRef[] }>(
+      `/api/orgs/${orgId}/channels/${channelId}/members`,
+    );
+    return {
+      members: members
+        .filter((member) => member.kind === 'member')
+        .map(({ id, name }) => ({ id, name })),
+      agents: members
+        .filter((member) => member.kind === 'agent')
+        .map(({ id, name, handle }) => ({
+          id,
+          name,
+          handle,
+          avatar: null,
+        })),
+    };
+  },
   messages: (orgId, channelId, opts = {}) => {
     const q = new URLSearchParams();
     if (opts.before) q.set('before', opts.before);
