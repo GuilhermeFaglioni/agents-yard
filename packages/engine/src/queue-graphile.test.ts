@@ -1,9 +1,99 @@
 import { describe, expect, it } from 'bun:test';
-import type { sql } from 'drizzle-orm';
+import { newId } from '@agents-yard/db';
+import { createTestDb } from '@agents-yard/db/testing';
+import { sql } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import { createGraphileQueue, graphileTaskList } from './queue-graphile';
 
+async function migrateGraphileWorker(db: Awaited<ReturnType<typeof createTestDb>>) {
+  const workerEntry = new URL(import.meta.resolve('graphile-worker'));
+  const { migrations } = await import(
+    new URL('./generated/sql.js', workerEntry).href
+  );
+  await db.$client.exec(`
+    create schema graphile_worker;
+    create table graphile_worker.migrations (
+      id int primary key, ts timestamptz default now() not null,
+      breaking boolean not null default false
+    );
+  `);
+  for (const [filename, migration] of Object.entries(migrations).sort()) {
+    const replaced = (migration as string).replace(
+      /:GRAPHILE_WORKER_SCHEMA\b/g,
+      'graphile_worker',
+    );
+    await db.$client.exec(replaced);
+  }
+}
+
 describe('createGraphileQueue', () => {
+  it('integra com migrações reais e respeita a transação e idempotência da chave', async () => {
+    const db = await createTestDb();
+    try {
+      await migrateGraphileWorker(db);
+      const queue = createGraphileQueue();
+      const rolledBackKey = `rollback:${newId()}`;
+      await expect(
+        db.transaction(async (tx) => {
+          await queue.enqueue(tx, {
+            name: 'agent_run.execute',
+            payload: { runId: 'rollback-run' },
+            jobKey: rolledBackKey,
+            priority: 0,
+          });
+          throw new Error('rollback transaction');
+        }),
+      ).rejects.toThrow('rollback transaction');
+
+      const runAt = new Date(Date.now() + 60_000);
+      const nullKey = `null:${newId()}`;
+      const futureKey = `future:${newId()}`;
+      await db.transaction(async (tx) => {
+        await queue.enqueue(tx, {
+          name: 'agent_run.execute',
+          payload: { runId: 'null-run' },
+          jobKey: nullKey,
+          priority: 0,
+        });
+        await queue.enqueue(tx, {
+          name: 'agent_run.execute',
+          payload: { runId: 'future-run' },
+          jobKey: futureKey,
+          priority: 2,
+          runAt,
+        });
+      });
+      await db.transaction(async (tx) => {
+        await queue.enqueue(tx, {
+          name: 'agent_run.execute',
+          payload: { runId: 'duplicate-run' },
+          jobKey: futureKey,
+          priority: 1,
+        });
+      });
+      const result = await db.execute(sql`
+        select key, max_attempts, priority, run_at
+        from graphile_worker.jobs
+        order by key
+      `);
+      const rows = result.rows as Array<{
+        key: string;
+        max_attempts: number;
+        priority: number;
+        run_at: Date;
+      }>;
+      expect(rows).toHaveLength(2);
+      expect(rows.map((job) => job.key)).toEqual([nullKey, futureKey].sort());
+      expect(rows.every((job) => job.max_attempts === 1)).toBe(true);
+      expect(rows.find((job) => job.key === nullKey)?.priority).toBe(0);
+      expect(rows.find((job) => job.key === nullKey)?.run_at).toBeInstanceOf(Date);
+      expect(rows.find((job) => job.key === futureKey)?.priority).toBe(2);
+      expect(new Date(rows.find((job) => job.key === futureKey)!.run_at).getTime()).toBe(runAt.getTime());
+    } finally {
+      await db.$client.close();
+    }
+  });
+
   it('A1: enfileira pelo SQL Graphile na transação recebida', async () => {
     const queries: ReturnType<PgDialect['sqlToQuery']>[] = [];
     const tx = {
