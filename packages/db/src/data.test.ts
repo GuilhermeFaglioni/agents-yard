@@ -139,3 +139,22 @@ it('A2: rejeita duas execuções para o mesmo gatilho e agente', async () => {
     await db.$client.close();
   }
 });
+
+it('A3: rejeita dois passos com a mesma sequência na execução', async () => {
+  const db = await createTestDb();
+  try {
+    await seedRunContext(db);
+    await db.insert(schema.agentRuns).values({
+      id: 'run-steps', orgId: 'org-run', agentId: 'agent-run', channelId: 'channel-run',
+      triggerMessageId: 'message-run', status: 'queued', hop: 0,
+      transcript: { version: 1, turns: [] },
+    });
+    const step = (id: string) => ({
+      id, orgId: 'org-run', runId: 'run-steps', seq: 1, kind: 'context', data: {},
+    });
+    await db.insert(schema.agentRunSteps).values(step('step-one'));
+    await expect(Promise.resolve(db.insert(schema.agentRunSteps).values(step('step-two')))).rejects.toThrow();
+  } finally {
+    await db.$client.close();
+  }
+});
