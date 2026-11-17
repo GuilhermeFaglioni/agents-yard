@@ -442,4 +442,90 @@ describe('server API', () => {
     realtime.close(outsiderSocket);
     await realtime.closeAll();
   });
+
+  it('serializes browser events per channel and hydrates once for active sockets', async () => {
+    const { db, auth, eventBus } = await fixture();
+    const session = await createTestSession(db);
+    const { orgId, channelId, memberId } = await addMemberChannel(db, session.user.id);
+    const message = {
+      id: newId(), channelId, body: 'hello', hop: 0, createdAt: new Date().toISOString(),
+      clientId: null, author: { kind: 'member' as const, id: memberId, name: 'Test User' }, runId: null,
+    };
+    const run = {
+      id: newId(), agentId: newId(), channelId, triggerMessageId: message.id,
+      status: 'running' as const, errorCode: null,
+    };
+    let messageLoads = 0;
+    const realtime = createBrowserRealtime({
+      db,
+      auth,
+      eventBus,
+      engine: {
+        async loadMessage() {
+          messageLoads += 1;
+          await new Promise((resolve) => setTimeout(resolve, 30));
+          return message;
+        },
+        async loadRun() { return run; },
+      },
+    });
+    await realtime.ready;
+    const received: string[] = [];
+    const brokenSocket = { send() { throw new Error('socket is closed'); }, close() {} };
+    const workingSocket = { send(value: string) { received.push(value); }, close() {} };
+    const request = new Request(`http://localhost/api/ws?orgId=${orgId}`, {
+      headers: { cookie: session.cookie },
+    });
+    await realtime.open(brokenSocket, request);
+    await realtime.open(workingSocket, request);
+    await Promise.all([
+      eventBus.publish({ type: 'message.created', orgId, channelId, messageId: message.id }),
+      eventBus.publish({ type: 'run.updated', orgId, channelId, runId: run.id }),
+    ]);
+    expect(messageLoads).toBe(1);
+    expect(received.map((value) => JSON.parse(value).type)).toEqual([
+      'message.created', 'run.updated',
+    ]);
+    await db.delete(schema.channelMembers).where(eq(schema.channelMembers.memberId, memberId));
+    await eventBus.publish({ type: 'run.updated', orgId, channelId, runId: run.id });
+    expect(received).toHaveLength(2);
+    const closes: number[] = [];
+    workingSocket.close = (code?: number) => { if (code) closes.push(code); };
+    await realtime.closeAll();
+    expect(closes).toEqual([1001]);
+  });
+
+  it('does not register a browser socket closed while authentication is pending', async () => {
+    const { db, auth, engine, eventBus } = await fixture();
+    const session = await createTestSession(db);
+    const { orgId, channelId } = await addMemberChannel(db, session.user.id);
+    let completeAuth!: () => void;
+    const authGate = new Promise<void>((resolve) => { completeAuth = resolve; });
+    const delayedAuth = {
+      api: {
+        async getSession(input: Parameters<typeof auth.api.getSession>[0]) {
+          await authGate;
+          return auth.api.getSession(input);
+        },
+      },
+    } as typeof auth;
+    const realtime = createBrowserRealtime({ db, auth: delayedAuth, engine, eventBus });
+    await realtime.ready;
+    const received: string[] = [];
+    const socket = { send(value: string) { received.push(value); }, close() {} };
+    const opening = realtime.open(
+      socket,
+      new Request(`http://localhost/api/ws?orgId=${orgId}`, {
+        headers: { cookie: session.cookie },
+      }),
+    );
+    realtime.close(socket);
+    completeAuth();
+    await opening;
+    await eventBus.publish({
+      type: 'message.created', orgId, channelId, messageId: newId(),
+    });
+    expect(received).toHaveLength(0);
+    await realtime.closeAll();
+  });
 });
