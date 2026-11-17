@@ -100,7 +100,20 @@ type turnError struct {
 var validHandle = regexp.MustCompile(`^[a-z0-9_]{2,32}$`)
 
 func runTurn(ctx context.Context, turn brainTurnWire, emit func(brainEvent) error) turnResult {
-	return runTurnWithTimeout(ctx, turn, emit, 10*time.Minute)
+	return runTurnWithTimeout(ctx, turn, emit, turnIdleTimeout())
+}
+
+func turnIdleTimeout() time.Duration {
+	const defaultTimeout = 10 * time.Minute
+	configured := os.Getenv("TURN_IDLE_TIMEOUT")
+	if configured == "" {
+		return defaultTimeout
+	}
+	duration, err := time.ParseDuration(configured)
+	if err != nil || duration <= 0 {
+		return defaultTimeout
+	}
+	return duration
 }
 
 func runTurnWithTimeout(ctx context.Context, turn brainTurnWire, emit func(brainEvent) error, idleTimeout time.Duration) turnResult {
