@@ -32,11 +32,14 @@ export function applyTeamEvent(
   qc: QueryClient,
   orgId: string,
   event: TeamEvent,
+  selfId?: string,
 ): void {
   switch (event.type) {
     case 'channel.created':
     case 'channel.updated': {
       const ch = event.channel;
+      if (event.type === 'channel.created')
+        void qc.invalidateQueries({ queryKey: channelsKey(orgId) });
       qc.setQueryData<ChannelSummary[]>(channelsKey(orgId), (list) => {
         if (!list) return list;
         const i = list.findIndex((c) => c.id === ch.id);
@@ -46,6 +49,19 @@ export function applyTeamEvent(
       return;
     }
     case 'channel.members': {
+      const known = qc.getQueryData<ChannelSummary[]>(channelsKey(orgId));
+      if (
+        selfId &&
+        !event.members.some((m) => m.kind === 'member' && m.id === selfId)
+      ) {
+        // o próprio usuário saiu do canal: some da lista lateral
+        qc.setQueryData<ChannelSummary[]>(channelsKey(orgId), (list) =>
+          list?.filter((c) => c.id !== event.channelId),
+        );
+      } else if (!known?.some((c) => c.id === event.channelId)) {
+        // canal que a lista lateral desconhece (ex.: fui adicionado): rebusca
+        void qc.invalidateQueries({ queryKey: channelsKey(orgId) });
+      }
       const next = membersFromRefs(event.members);
       qc.setQueryData<ChannelMembers>(
         membersKey(orgId, event.channelId),

@@ -3,7 +3,12 @@ import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChannelAgent } from '../chat/api';
 import { avatarConfig } from '../chat/avatar';
-import { applyMention, pressEnter, suggestMentions } from '../chat/mention';
+import {
+  applyMention,
+  autocompleteKey,
+  pressEnter,
+  suggestMentions,
+} from '../chat/mention';
 
 /** Rascunhos por canal, preservados ao trocar de canal (vive enquanto a aba vive). */
 const drafts = new Map<string, string>();
@@ -115,24 +120,17 @@ export function Composer({
           onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing) return;
-            if (open && list) {
-              if (e.key === 'ArrowDown') {
-                e.preventDefault();
-                setActive((active + 1) % list.length);
-                return;
-              }
-              if (e.key === 'ArrowUp') {
-                e.preventDefault();
-                setActive((active - 1 + list.length) % list.length);
-                return;
-              }
-              if (e.key === 'Escape') {
-                e.preventDefault();
-                setDismissed(true);
-                return;
-              }
-              if (e.key === 'Tab') {
-                e.preventDefault();
+            const k = autocompleteKey({
+              key: e.key,
+              open,
+              count: list?.length ?? 0,
+              active,
+            });
+            if (k.kind !== 'none') {
+              e.preventDefault();
+              if (k.kind === 'move') setActive(k.active);
+              else if (k.kind === 'dismiss') setDismissed(true);
+              else {
                 const r = pressEnter({
                   text,
                   caret,
@@ -141,8 +139,8 @@ export function Composer({
                   active,
                 });
                 if (r.kind === 'insert') insertMention(r.text, r.caret);
-                return;
               }
+              return;
             }
             if (e.key !== 'Enter') return;
             const r = pressEnter({

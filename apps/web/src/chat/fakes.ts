@@ -241,6 +241,7 @@ export function createFakeChat() {
       chans[i] = next;
       return next;
     },
+    orgMembers: async () => [{ id: 'm1', name: 'Ana' }],
     addMember: async () => {},
     removeMember: async () => {},
     me: async () => ({

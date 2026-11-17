@@ -167,6 +167,8 @@ export function buildRows(
       ? state.messages.find((m) => m.id === run.triggerMessageId)
       : undefined;
     if (!run && parts.length === 0) continue;
+    // terminada sem nada visível (ex.: chefe usou stay_silent): sem linha fantasma
+    if (run?.status === 'done' && parts.length === 0) continue;
     const times = [
       msgs[0]?.createdAt,
       steps[0]?.createdAt,

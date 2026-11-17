@@ -68,6 +68,8 @@ export interface ChatApi {
   me(): Promise<Me>;
   channels(orgId: string): Promise<ChannelSummary[]>;
   members(orgId: string, channelId: string): Promise<ChannelMembers>;
+  /** §6: pessoas da org (para adicionar a um canal). */
+  orgMembers(orgId: string): Promise<{ id: string; name: string }[]>;
   messages(
     orgId: string,
     channelId: string,
@@ -168,6 +170,12 @@ export const fetchApi: ChatApi = {
         `/api/orgs/${orgId}/channels`,
       )
     ).channels,
+  orgMembers: async (orgId) =>
+    (
+      await getJson<{ members: { id: string; name: string }[] }>(
+        `/api/orgs/${orgId}/members`,
+      )
+    ).members.map(({ id, name }) => ({ id, name })),
   members: async (orgId, channelId) => {
     const { members } = await getJson<{ members: MemberRef[] }>(
       `/api/orgs/${orgId}/channels/${channelId}/members`,

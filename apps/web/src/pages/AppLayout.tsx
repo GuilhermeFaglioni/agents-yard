@@ -41,7 +41,11 @@ export function AppLayout() {
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState('');
   const [createError, setCreateError] = useState(false);
-  useTeamRealtime(router.options.context.realtime, org?.id ?? '');
+  useTeamRealtime(
+    router.options.context.realtime,
+    org?.id ?? '',
+    session.user.id,
+  );
 
   const createChannel = async (e: React.FormEvent) => {
     e.preventDefault();

@@ -107,3 +107,24 @@ describe('A4: selos no bloco da execução', () => {
     ).toBeUndefined();
   });
 });
+
+describe('execução terminada sem conteúdo', () => {
+  const rowsFor = (status: RunDTO['status']) =>
+    buildRows(
+      apply({
+        type: 'run.updated',
+        run: run({ id: 'r9', status, reason: 'chief' }),
+      }),
+      agents,
+      'pt-BR',
+    );
+  it('done sem mensagem (stay_silent) não gera linha fantasma', () => {
+    expect(rowsFor('done').some((r) => r.runId === 'r9')).toBe(false);
+  });
+  it('execução ativa continua aparecendo', () => {
+    expect(rowsFor('running').some((r) => r.runId === 'r9')).toBe(true);
+  });
+  it('failed continua aparecendo (tem erro visível)', () => {
+    expect(rowsFor('failed').some((r) => r.runId === 'r9')).toBe(true);
+  });
+});
