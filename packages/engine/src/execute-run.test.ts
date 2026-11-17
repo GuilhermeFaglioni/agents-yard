@@ -1,0 +1,1221 @@
+import { expect, it } from 'bun:test';
+import { newId, schema } from '@agents-yard/db';
+import { createTestDb } from '@agents-yard/db/testing';
+import { eq } from 'drizzle-orm';
+import { createEngine, MemoryJobQueue } from './index';
+import { createEngineFixture } from './test-utils';
+
+async function insertRun(
+  f: Awaited<ReturnType<typeof createEngineFixture>>,
+  body: string,
+  createdAt: Date,
+) {
+  const triggerMessageId = newId();
+  const runId = newId();
+  await f.db.insert(schema.messages).values({
+    id: triggerMessageId,
+    orgId: f.orgId,
+    channelId: f.channelId,
+    authorKind: 'member',
+    authorMemberId: f.memberId,
+    body,
+    hop: 0,
+    createdAt,
+  });
+  await f.db.insert(schema.agentRuns).values({
+    id: runId,
+    orgId: f.orgId,
+    agentId: f.yardieId,
+    channelId: f.channelId,
+    triggerMessageId,
+    status: 'queued',
+    hop: 0,
+    createdAt,
+    transcript: { version: 1, turns: [] },
+  });
+  return runId;
+}
+
+async function insertChannelMessage(
+  f: Awaited<ReturnType<typeof createEngineFixture>>,
+  body: string,
+  createdAt: Date,
+) {
+  await f.db.insert(schema.messages).values({
+    id: newId(),
+    orgId: f.orgId,
+    channelId: f.channelId,
+    authorKind: 'member',
+    authorMemberId: f.memberId,
+    body,
+    hop: 0,
+    createdAt,
+  });
+}
+
+it('A6: execução bem-sucedida grava resposta, passos e atualizações', async () => {
+  const db = await createTestDb();
+  try {
+    const orgId = newId(),
+      userId = newId(),
+      memberId = newId(),
+      channelId = newId();
+    const agentId = newId(),
+      messageId = newId(),
+      runId = newId();
+    await db
+      .insert(schema.user)
+      .values({ id: userId, name: 'Owner', email: 'owner6@test' });
+    await db
+      .insert(schema.organizations)
+      .values({ id: orgId, name: 'Yard', slug: 'yard6' });
+    await db
+      .insert(schema.members)
+      .values({ id: memberId, orgId, userId, role: 'owner' });
+    await db
+      .insert(schema.channels)
+      .values({ id: channelId, orgId, name: 'geral' });
+    await db.insert(schema.agents).values({
+      id: agentId,
+      orgId,
+      name: 'Yardie',
+      handle: 'yardie',
+      instructions: 'Ajude.',
+      brain: 'claude_code',
+    });
+    await db.insert(schema.channelMembers).values([
+      { id: newId(), orgId, channelId, memberId },
+      { id: newId(), orgId, channelId, agentId },
+    ]);
+    await db.insert(schema.messages).values({
+      id: messageId,
+      orgId,
+      channelId,
+      authorKind: 'member',
+      authorMemberId: memberId,
+      body: '@yardie',
+      hop: 0,
+    });
+    await db.insert(schema.agentRuns).values({
+      id: runId,
+      orgId,
+      agentId,
+      channelId,
+      triggerMessageId: messageId,
+      status: 'queued',
+      hop: 0,
+      transcript: { version: 1, turns: [] },
+    });
+    const output = [
+      { type: 'session', sessionId: 's1' },
+      { type: 'text_delta', text: 'olá' },
+      {
+        type: 'usage',
+        source: 'plan',
+        model: 'm',
+        inputTokens: 1,
+        outputTokens: 2,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        costUsd: 0,
+        partial: false,
+      },
+      { type: 'done', text: 'olá', sessionId: 's1' },
+    ] as const;
+    const events: string[] = [];
+    const engine = createEngine({
+      db,
+      queue: new MemoryJobQueue(),
+      brainFor: () => ({
+        kind: 'claude_code',
+        async *run() {
+          yield* output;
+        },
+      }),
+      events: {
+        publish(ev) {
+          events.push(ev.type);
+        },
+      },
+    });
+    await engine.executeRun(runId);
+    expect((await engine.loadRun(runId)).status).toBe('done');
+    const runRow = (await db.select().from(schema.agentRuns)).find(
+      (r) => r.id === runId,
+    );
+    expect(runRow?.brainSessionId).toBe('s1');
+    const reply = (await db.select().from(schema.messages)).find(
+      (message) => message.authorKind === 'agent',
+    );
+    expect(reply).toMatchObject({ body: 'olá', hop: 1, runId });
+    expect(
+      (await db.select().from(schema.agentRunSteps)).map((s) => s.kind),
+    ).toEqual(['context', 'model_call', 'message']);
+    const modelCall = (await db.select().from(schema.agentRunSteps)).find(
+      (step) => step.kind === 'model_call',
+    );
+    expect(modelCall?.data).toMatchObject({
+      source: 'plan',
+      inputTokens: 1,
+      outputTokens: 2,
+    });
+    expect(await db.select().from(schema.usageRecords)).toHaveLength(1);
+    expect(events).toEqual([
+      'run.updated',
+      'run.delta',
+      'message.created',
+      'run.updated',
+    ]);
+  } finally {
+    await db.$client.close();
+  }
+});
+
+it('R5: persiste brainSessionId na mesma transação do CAS running para done', async () => {
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run() {
+      yield { type: 'done', text: 'ok', sessionId: 's1' };
+    },
+  }));
+  try {
+    const runId = await insertRun(f, '@yardie', new Date());
+    await f.db.$client.exec(
+      `CREATE FUNCTION reject_running_session_update() RETURNS trigger AS $$ BEGIN IF NEW.status = 'running' AND NEW.brain_session_id IS DISTINCT FROM OLD.brain_session_id THEN RAISE EXCEPTION 'session update before done CAS'; END IF; RETURN NEW; END; $$ LANGUAGE plpgsql; CREATE TRIGGER reject_running_session_update BEFORE UPDATE ON agent_runs FOR EACH ROW EXECUTE FUNCTION reject_running_session_update();`,
+    );
+    await f.engine.executeRun(runId);
+    expect(await f.engine.loadRun(runId)).toMatchObject({ status: 'done' });
+    expect(
+      (await f.db.select().from(schema.agentRuns))[0]?.brainSessionId,
+    ).toBe('s1');
+  } finally {
+    await f.close();
+  }
+});
+
+it('A7/R3: CAS e passo context são atômicos antes de iniciar o cérebro', async () => {
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run() {
+      yield { type: 'done', text: 'ok', sessionId: null };
+    },
+  }));
+  try {
+    const triggerId = newId();
+    const runId = newId();
+    await f.db.insert(schema.messages).values({
+      id: triggerId,
+      orgId: f.orgId,
+      channelId: f.channelId,
+      authorKind: 'member',
+      authorMemberId: f.memberId,
+      body: '@yardie',
+      hop: 0,
+    });
+    await f.db.insert(schema.agentRuns).values({
+      id: runId,
+      orgId: f.orgId,
+      agentId: f.yardieId,
+      channelId: f.channelId,
+      triggerMessageId: triggerId,
+      status: 'queued',
+      hop: 0,
+      transcript: { version: 1, turns: [] },
+    });
+    await f.db.$client.exec(
+      `CREATE FUNCTION reject_context() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'context rejected'; END; $$ LANGUAGE plpgsql; CREATE TRIGGER reject_context BEFORE INSERT ON agent_run_steps FOR EACH ROW WHEN (NEW.kind = 'context') EXECUTE FUNCTION reject_context();`,
+    );
+    await f.engine.executeRun(runId).catch(() => undefined);
+    expect((await f.engine.loadRun(runId)).status).toBe('queued');
+    expect(await f.db.select().from(schema.agentRunSteps)).toHaveLength(0);
+    expect(f.events).toHaveLength(0);
+  } finally {
+    await f.close();
+  }
+});
+
+it('A7: retoma a sessão com mensagens novas e systemPrompt estável', async () => {
+  const turns: Array<{
+    resumeSessionId: string | null;
+    prompt: string;
+    systemPrompt: string;
+  }> = [];
+  let invocation = 0;
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run(turn) {
+      turns.push({
+        resumeSessionId: turn.resumeSessionId,
+        prompt: turn.prompt,
+        systemPrompt: turn.systemPrompt,
+      });
+      invocation++;
+      yield {
+        type: 'done',
+        text: 'resposta',
+        sessionId: invocation === 1 ? 'session-a' : 'session-b',
+      };
+    },
+  }));
+  try {
+    const base = Date.UTC(2026, 0, 1);
+    for (let i = 0; i < 20; i++)
+      await insertChannelMessage(f, `anterior-${i}`, new Date(base + i * 1000));
+    const first = await insertRun(f, 'gatilho-1', new Date(base + 20_000));
+    await f.engine.executeRun(first);
+    await insertChannelMessage(f, 'nova-a', new Date(base + 21_000));
+    await insertChannelMessage(f, 'nova-b', new Date(base + 22_000));
+    const second = await insertRun(f, 'gatilho-2', new Date(base + 23_000));
+    await f.engine.executeRun(second);
+    expect(turns[0]?.prompt).toContain('anterior-0');
+    expect(turns[0]?.prompt).toContain('anterior-19');
+    expect(turns[1]).toMatchObject({ resumeSessionId: 'session-a' });
+    expect(turns[1]?.prompt).toContain('nova-a');
+    expect(turns[1]?.prompt).toContain('nova-b');
+    expect(turns[1]?.prompt).not.toContain('anterior-0');
+    expect(turns[0]?.systemPrompt).toBe(turns[1]?.systemPrompt);
+  } finally {
+    await f.close();
+  }
+});
+
+it('R3: usa as 20 mensagens mais recentes antes do gatilho, com ou sem sessão', async () => {
+  const prompts: string[] = [];
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run(turn) {
+      prompts.push(turn.prompt);
+      yield { type: 'done', text: 'ok', sessionId: 'session-a' };
+    },
+  }));
+  try {
+    const base = Date.UTC(2027, 0, 1);
+    for (let i = 0; i < 25; i++)
+      await insertChannelMessage(f, `antes-${i}`, new Date(base + i * 1000));
+    const first = await insertRun(
+      f,
+      'gatilho-inicial',
+      new Date(base + 25_000),
+    );
+    await f.engine.executeRun(first);
+    expect(prompts[0]).toContain('antes-5');
+    expect(prompts[0]).toContain('antes-24');
+    expect(prompts[0]).not.toContain('antes-4');
+
+    for (let i = 0; i < 25; i++)
+      await insertChannelMessage(
+        f,
+        `nova-${i}`,
+        new Date(base + 26_000 + i * 1000),
+      );
+    const second = await insertRun(
+      f,
+      'gatilho-retomado',
+      new Date(base + 51_000),
+    );
+    await f.engine.executeRun(second);
+    expect(prompts[1]).toContain('nova-5');
+    expect(prompts[1]).toContain('nova-24');
+    expect(prompts[1]).not.toContain('nova-4');
+    expect(prompts[1]).not.toContain('antes-24');
+  } finally {
+    await f.close();
+  }
+});
+
+it('R3: ordena gatilhos e contexto pelo id quando created_at empata', async () => {
+  const turns: Array<{ resumeSessionId: string | null; prompt: string }> = [];
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run(turn) {
+      turns.push({
+        resumeSessionId: turn.resumeSessionId,
+        prompt: turn.prompt,
+      });
+      yield { type: 'done', text: 'ok', sessionId: 's1' };
+    },
+  }));
+  try {
+    const createdAt = new Date(Date.UTC(2027, 0, 1));
+    await f.db.insert(schema.messages).values([
+      {
+        id: 'trigger-a',
+        orgId: f.orgId,
+        channelId: f.channelId,
+        authorKind: 'member',
+        authorMemberId: f.memberId,
+        body: 'primeiro',
+        hop: 0,
+        createdAt,
+      },
+      {
+        id: 'trigger-m',
+        orgId: f.orgId,
+        channelId: f.channelId,
+        authorKind: 'member',
+        authorMemberId: f.memberId,
+        body: 'meio',
+        hop: 0,
+        createdAt,
+      },
+      {
+        id: 'trigger-z',
+        orgId: f.orgId,
+        channelId: f.channelId,
+        authorKind: 'member',
+        authorMemberId: f.memberId,
+        body: 'atual',
+        hop: 0,
+        createdAt,
+      },
+    ]);
+    await f.db.insert(schema.agentRuns).values({
+      id: 'run-a',
+      orgId: f.orgId,
+      agentId: f.yardieId,
+      channelId: f.channelId,
+      triggerMessageId: 'trigger-a',
+      status: 'queued',
+      hop: 0,
+      createdAt,
+      transcript: { version: 1, turns: [] },
+    });
+    await f.engine.executeRun('run-a');
+    await f.db.insert(schema.agentRuns).values({
+      id: 'run-z',
+      orgId: f.orgId,
+      agentId: f.yardieId,
+      channelId: f.channelId,
+      triggerMessageId: 'trigger-z',
+      status: 'queued',
+      hop: 0,
+      createdAt,
+      transcript: { version: 1, turns: [] },
+    });
+    await f.engine.executeRun('run-z');
+    expect(turns[1]?.resumeSessionId).toBe('s1');
+    expect(turns[1]?.prompt).toContain('[Member] meio');
+  } finally {
+    await f.close();
+  }
+});
+
+it('R3: mostra nomes de pessoas e handles de agentes no contexto', async () => {
+  const prompts: string[] = [];
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run(turn) {
+      prompts.push(turn.prompt);
+      yield { type: 'done', text: 'ok', sessionId: null };
+    },
+  }));
+  try {
+    const base = Date.UTC(2027, 0, 1);
+    const createdAt = new Date(base);
+    await insertChannelMessage(f, 'fala de pessoa', createdAt);
+    await f.db.insert(schema.messages).values({
+      id: newId(),
+      orgId: f.orgId,
+      channelId: f.channelId,
+      authorKind: 'agent',
+      authorAgentId: f.yardieId,
+      body: 'fala de agente',
+      hop: 1,
+      createdAt: new Date(base + 1000),
+    });
+    const runId = await insertRun(f, 'gatilho', new Date(base + 2000));
+    await f.engine.executeRun(runId);
+    expect(prompts[0]).toContain('[Member] fala de pessoa');
+    expect(prompts[0]).toContain('[@yardie] fala de agente');
+  } finally {
+    await f.close();
+  }
+});
+
+it('R3: trunca cada mensagem a 2000 caracteres e grava dados do passo context', async () => {
+  const turns: Array<{ prompt: string; systemPromptLength: number }> = [];
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run(turn) {
+      turns.push({
+        prompt: turn.prompt,
+        systemPromptLength: turn.systemPrompt.length,
+      });
+      yield { type: 'done', text: 'ok', sessionId: null };
+    },
+  }));
+  try {
+    const base = Date.UTC(2027, 0, 1);
+    await insertChannelMessage(f, 'x'.repeat(2500), new Date(base));
+    const runId = await insertRun(f, 'gatilho', new Date(base + 1000));
+    await f.engine.executeRun(runId);
+    const prompt = turns[0]?.prompt ?? '';
+    expect(prompt).toContain(`[Member] ${'x'.repeat(2000)}`);
+    expect(prompt).not.toContain('x'.repeat(2001));
+    const contextStep = (await f.db.select().from(schema.agentRunSteps)).find(
+      (step) => step.kind === 'context',
+    );
+    expect(contextStep?.data).toMatchObject({
+      promptLength: prompt.length,
+      systemPromptLength: turns[0]?.systemPromptLength,
+      resumedSession: false,
+      messageCount: 2,
+    });
+  } finally {
+    await f.close();
+  }
+});
+
+it('A8: retentativas usam novo job e falha final publica transições', async () => {
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run() {
+      yield {
+        type: 'error',
+        code: 'timeout',
+        message: 'try again',
+        retryable: true,
+      };
+    },
+  }));
+  try {
+    const runId = await insertRun(f, '@yardie', new Date());
+    await f.engine.executeRun(runId);
+    expect(await f.engine.loadRun(runId)).toMatchObject({
+      status: 'queued',
+      errorCode: 'timeout',
+    });
+    expect(f.queue.jobs[0]).toMatchObject({
+      jobKey: `run:${runId}:2`,
+      priority: 0,
+    });
+    expect(f.queue.jobs[0]?.runAt?.getTime()).toBeGreaterThanOrEqual(
+      Date.now() + 4900,
+    );
+    expect(f.queue.jobs[0]?.runAt?.getTime()).toBeLessThanOrEqual(
+      Date.now() + 5100,
+    );
+    for (let attempt = 2; attempt <= 4; attempt++)
+      await f.engine.executeRun(runId);
+    expect(await f.engine.loadRun(runId)).toMatchObject({
+      status: 'failed',
+      errorCode: 'timeout',
+    });
+    expect(f.queue.jobs).toHaveLength(3);
+    expect(
+      (f.events as Array<{ type: string }>).filter(
+        (event) => event.type === 'run.updated',
+      ),
+    ).toHaveLength(8);
+  } finally {
+    await f.close();
+  }
+});
+
+it('A8: relógio injetado controla atrasos de 30s e 120s até a 4ª tentativa', async () => {
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run() {
+      yield {
+        type: 'error',
+        code: 'timeout',
+        message: 'try again',
+        retryable: true,
+      };
+    },
+  }));
+  try {
+    const runId = await insertRun(f, '@yardie', new Date());
+    const base = Date.UTC(2027, 0, 1);
+    const engine = createEngine({
+      db: f.db,
+      queue: f.queue,
+      clock: () => new Date(base),
+      brainFor: () => ({
+        kind: 'claude_code',
+        async *run() {
+          yield {
+            type: 'error',
+            code: 'timeout',
+            message: 'try again',
+            retryable: true,
+          };
+        },
+      }),
+      events: { publish() {} },
+    });
+    for (let attempt = 1; attempt <= 4; attempt++)
+      await engine.executeRun(runId);
+    const run = (await f.db.select().from(schema.agentRuns))[0];
+    expect(run).toMatchObject({ status: 'failed', attempts: 4 });
+    expect(f.queue.jobs.map((job) => job.runAt?.getTime())).toEqual([
+      base + 5_000,
+      base + 30_000,
+      base + 120_000,
+    ]);
+  } finally {
+    await f.close();
+  }
+});
+
+it('A9: cli_not_logged_in é permanente e grava passo error', async () => {
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run() {
+      yield {
+        type: 'error',
+        code: 'cli_not_logged_in',
+        message: 'login',
+        retryable: false,
+      };
+    },
+  }));
+  try {
+    const runId = await insertRun(f, '@yardie', new Date());
+    await f.engine.executeRun(runId);
+    expect(await f.engine.loadRun(runId)).toMatchObject({
+      status: 'failed',
+      errorCode: 'cli_not_logged_in',
+    });
+    expect(
+      (await f.db.select().from(schema.agentRunSteps)).map((step) => step.kind),
+    ).toEqual(['context', 'error']);
+  } finally {
+    await f.close();
+  }
+});
+
+it('A11: done vazio falha como empty_reply sem inserir mensagem', async () => {
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run() {
+      yield { type: 'done', text: '  ', sessionId: null };
+    },
+  }));
+  try {
+    const runId = await insertRun(f, '@yardie', new Date());
+    await f.engine.executeRun(runId);
+    expect(await f.engine.loadRun(runId)).toMatchObject({
+      status: 'failed',
+      errorCode: 'empty_reply',
+    });
+    expect(
+      (await f.db.select().from(schema.messages)).filter(
+        (message) => message.authorKind === 'agent',
+      ),
+    ).toHaveLength(0);
+  } finally {
+    await f.close();
+  }
+});
+
+it('A11: done com texto vazio exato é empty_reply permanente', async () => {
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run() {
+      yield { type: 'done', text: '', sessionId: null };
+    },
+  }));
+  try {
+    const runId = await insertRun(f, '@yardie', new Date());
+    await f.engine.executeRun(runId);
+    expect(await f.engine.loadRun(runId)).toMatchObject({
+      status: 'failed',
+      errorCode: 'empty_reply',
+    });
+  } finally {
+    await f.close();
+  }
+});
+
+it('R5: trunca respostas longas antes de inserir a mensagem', async () => {
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run() {
+      yield { type: 'done', text: 'x'.repeat(20_500), sessionId: null };
+    },
+  }));
+  try {
+    const runId = await insertRun(f, '@yardie', new Date());
+    await f.engine.executeRun(runId);
+    expect(await f.engine.loadRun(runId)).toMatchObject({ status: 'done' });
+    const reply = (await f.db.select().from(schema.messages)).find(
+      (message) => message.authorKind === 'agent',
+    );
+    expect(reply?.body).toHaveLength(20_000);
+    expect(reply?.body.endsWith('…[truncado]')).toBe(true);
+  } finally {
+    await f.close();
+  }
+});
+
+it('A12: stream sem terminal vira crashed retentável', async () => {
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run() {
+      yield { type: 'limit', resetsAt: null };
+    },
+  }));
+  try {
+    const runId = await insertRun(f, '@yardie', new Date());
+    await f.engine.executeRun(runId);
+    expect(await f.engine.loadRun(runId)).toMatchObject({
+      status: 'queued',
+      errorCode: 'crashed',
+    });
+    const transcript = (await f.db.select().from(schema.agentRuns))[0]
+      ?.transcript as { turns: Array<{ events: unknown[] }> };
+    expect(transcript.turns[0]?.events).toEqual([
+      { type: 'limit', resetsAt: null },
+    ]);
+  } finally {
+    await f.close();
+  }
+});
+
+it('A12: delta sem evento done não é tratado como resposta completa', async () => {
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run() {
+      yield { type: 'text_delta', text: 'resposta truncada' };
+    },
+  }));
+  try {
+    const runId = await insertRun(f, '@yardie', new Date());
+    await f.engine.executeRun(runId);
+    expect(await f.engine.loadRun(runId)).toMatchObject({
+      status: 'queued',
+      errorCode: 'crashed',
+    });
+    expect(
+      (await f.db.select().from(schema.messages)).filter(
+        (message) => message.authorKind === 'agent',
+      ),
+    ).toHaveLength(0);
+  } finally {
+    await f.close();
+  }
+});
+
+it('A12: exceção do cérebro vira crashed retentável', async () => {
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run() {
+      yield { type: 'limit', resetsAt: null };
+      throw new Error('brain failed');
+    },
+  }));
+  try {
+    const runId = await insertRun(f, '@yardie', new Date());
+    await f.engine.executeRun(runId);
+    expect(await f.engine.loadRun(runId)).toMatchObject({
+      status: 'queued',
+      errorCode: 'crashed',
+    });
+  } finally {
+    await f.close();
+  }
+});
+
+it('A10: session_lost retenta sem resumeSessionId', async () => {
+  const resumes: Array<string | null> = [];
+  let calls = 0;
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run(turn) {
+      resumes.push(turn.resumeSessionId);
+      calls++;
+      if (calls === 2)
+        yield {
+          type: 'error',
+          code: 'session_lost',
+          message: 'lost',
+          retryable: true,
+        };
+      else
+        yield {
+          type: 'done',
+          text: 'ok',
+          sessionId: calls === 1 ? 'old-session' : 'new-session',
+        };
+    },
+  }));
+  try {
+    const base = Date.UTC(2026, 1, 1);
+    const first = await insertRun(f, '@yardie one', new Date(base));
+    await f.engine.executeRun(first);
+    const second = await insertRun(f, '@yardie two', new Date(base + 1000));
+    await f.engine.executeRun(second);
+    expect(await f.engine.loadRun(second)).toMatchObject({
+      status: 'queued',
+      errorCode: 'session_lost',
+    });
+    await f.engine.executeRun(second);
+    expect(resumes).toEqual([null, 'old-session', null]);
+  } finally {
+    await f.close();
+  }
+});
+
+it('A10: session_lost permanece aplicado após uma falha retentável diferente', async () => {
+  const resumes: Array<string | null> = [];
+  let calls = 0;
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run(turn) {
+      resumes.push(turn.resumeSessionId);
+      calls++;
+      if (calls === 1) {
+        yield { type: 'done', text: 'primeira', sessionId: 'old-session' };
+      } else if (calls === 2) {
+        yield {
+          type: 'error',
+          code: 'session_lost',
+          message: 'lost',
+          retryable: true,
+        };
+      } else if (calls === 3) {
+        yield {
+          type: 'error',
+          code: 'timeout',
+          message: 'timeout',
+          retryable: true,
+        };
+      } else {
+        yield { type: 'done', text: 'final', sessionId: 'new-session' };
+      }
+    },
+  }));
+  try {
+    const base = Date.UTC(2027, 0, 1);
+    const first = await insertRun(f, 'primeira', new Date(base));
+    await f.engine.executeRun(first);
+    const retrying = await insertRun(f, 'retentar', new Date(base + 1000));
+    await f.engine.executeRun(retrying);
+    await f.engine.executeRun(retrying);
+    await f.engine.executeRun(retrying);
+    expect(resumes).toEqual([null, 'old-session', null, null]);
+  } finally {
+    await f.close();
+  }
+});
+
+it('A13: duas chamadas concorrentes fazem exatamente um brain turn', async () => {
+  let calls = 0;
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run() {
+      calls++;
+      yield { type: 'done', text: 'ok', sessionId: null };
+    },
+  }));
+  try {
+    const runId = await insertRun(f, '@yardie', new Date());
+    await Promise.all([f.engine.executeRun(runId), f.engine.executeRun(runId)]);
+    expect(calls).toBe(1);
+    expect(await f.engine.loadRun(runId)).toMatchObject({ status: 'done' });
+  } finally {
+    await f.close();
+  }
+});
+
+it('R7: executeRun não altera execuções done, failed ou canceled', async () => {
+  let calls = 0;
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run() {
+      calls++;
+      yield { type: 'done', text: 'não executar', sessionId: null };
+    },
+  }));
+  try {
+    const terminalStatuses = ['done', 'failed', 'canceled'] as const;
+    const runIds = await Promise.all(
+      terminalStatuses.map((_status, index) =>
+        insertRun(f, `run-${index}`, new Date(Date.UTC(2027, 0, index + 1))),
+      ),
+    );
+    for (const [index, status] of terminalStatuses.entries()) {
+      const runId = runIds[index];
+      if (!runId) throw new Error('Run was not created');
+      await f.db
+        .update(schema.agentRuns)
+        .set({
+          status,
+        })
+        .where(eq(schema.agentRuns.id, runId));
+    }
+    for (const runId of runIds) await f.engine.executeRun(runId);
+    expect(calls).toBe(0);
+    expect(
+      (await f.db.select().from(schema.agentRuns)).map((run) => run.status),
+    ).toEqual(['done', 'failed', 'canceled']);
+    expect(await f.db.select().from(schema.agentRunSteps)).toHaveLength(0);
+    expect(f.events).toHaveLength(0);
+  } finally {
+    await f.close();
+  }
+});
+
+it('R6: falha ao enfileirar desfaz retry e não publica sua transição', async () => {
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run() {
+      yield {
+        type: 'error',
+        code: 'timeout',
+        message: 'retry',
+        retryable: true,
+      };
+    },
+  }));
+  try {
+    const runId = await insertRun(f, '@yardie', new Date());
+    const engine = createEngine({
+      db: f.db,
+      queue: {
+        async enqueue() {
+          throw new Error('queue unavailable');
+        },
+      },
+      brainFor: () => ({
+        kind: 'claude_code',
+        async *run() {
+          yield {
+            type: 'error',
+            code: 'timeout',
+            message: 'retry',
+            retryable: true,
+          };
+        },
+      }),
+      events: {
+        publish(event) {
+          f.events.push(event);
+        },
+      },
+    });
+    let rejected = false;
+    try {
+      await engine.executeRun(runId);
+    } catch {
+      rejected = true;
+    }
+    expect(rejected).toBe(true);
+    expect(await engine.loadRun(runId)).toMatchObject({ status: 'running' });
+    expect(await f.db.select().from(schema.agentRunSteps)).toHaveLength(1);
+    expect(
+      (f.events as Array<{ type: string }>).filter(
+        (event) => event.type === 'run.updated',
+      ),
+    ).toHaveLength(1);
+  } finally {
+    await f.close();
+  }
+});
+
+it('A14: stale vence done tardio sem gravar resposta ou passos terminais', async () => {
+  let signalStarted: (() => void) | undefined;
+  let release: (() => void) | undefined;
+  const started = new Promise<void>((resolve) => {
+    signalStarted = resolve;
+  });
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run() {
+      signalStarted?.();
+      await gate;
+      yield { type: 'done', text: 'late reply', sessionId: null };
+    },
+  }));
+  try {
+    const runId = await insertRun(f, '@yardie', new Date());
+    const recentRunId = await insertRun(f, '@yardie recent', new Date());
+    await f.db
+      .update(schema.agentRuns)
+      .set({ status: 'running', heartbeatAt: new Date() })
+      .where(eq(schema.agentRuns.id, recentRunId));
+    const running = f.engine.executeRun(runId);
+    await started;
+    await f.db
+      .update(schema.agentRuns)
+      .set({ heartbeatAt: new Date(0) })
+      .where(eq(schema.agentRuns.id, runId));
+    expect(await f.engine.recoverStaleRuns(1000)).toBe(1);
+    expect(await f.engine.loadRun(recentRunId)).toMatchObject({
+      status: 'running',
+    });
+    release?.();
+    await running;
+    expect(await f.engine.loadRun(runId)).toMatchObject({
+      status: 'failed',
+      errorCode: 'stale',
+    });
+    expect(
+      (await f.db.select().from(schema.messages)).filter(
+        (message) => message.authorKind === 'agent',
+      ),
+    ).toHaveLength(0);
+    expect(
+      (await f.db.select().from(schema.agentRunSteps)).map((step) => step.kind),
+    ).toEqual(['context', 'error']);
+    expect(
+      (f.events as Array<{ type: string }>).filter(
+        (event) => event.type === 'run.updated',
+      ),
+    ).toHaveLength(2);
+  } finally {
+    release?.();
+    await f.close();
+  }
+});
+
+it('R4: heartbeat atualiza ao completar 15s e usage preserva partial', async () => {
+  const f = await createEngineFixture();
+  try {
+    const runId = await insertRun(f, '@yardie', new Date());
+    let now = Date.UTC(2026, 2, 1);
+    const engine = createEngine({
+      db: f.db,
+      queue: f.queue,
+      clock: () => new Date(now),
+      brainFor: () => ({
+        kind: 'claude_code',
+        async *run() {
+          now += 15_000;
+          yield {
+            type: 'usage',
+            source: 'api',
+            model: 'm',
+            inputTokens: 4,
+            outputTokens: 2,
+            cacheReadTokens: 0,
+            cacheWriteTokens: 0,
+            costUsd: 0.01,
+            partial: true,
+          };
+          yield { type: 'limit', resetsAt: '2026-03-01T01:00:00.000Z' };
+          yield { type: 'done', text: 'ok', sessionId: null };
+        },
+      }),
+      events: { publish() {} },
+    });
+    await engine.executeRun(runId);
+    expect(
+      (await f.db.select().from(schema.agentRuns))[0]?.heartbeatAt?.getTime(),
+    ).toBe(now);
+    expect((await f.db.select().from(schema.usageRecords))[0]?.partial).toBe(
+      true,
+    );
+  } finally {
+    await f.close();
+  }
+});
+
+it('A16/R9: transcript preserva turnos e seq não abre buracos nas tentativas', async () => {
+  let calls = 0;
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run() {
+      calls++;
+      yield { type: 'text_delta', text: 'parcial' };
+      if (calls === 1) {
+        yield { type: 'limit', resetsAt: null };
+        yield {
+          type: 'error',
+          code: 'timeout',
+          message: 'retry',
+          retryable: true,
+        };
+      } else yield { type: 'done', text: 'completo', sessionId: null };
+    },
+  }));
+  try {
+    const runId = await insertRun(f, '@yardie', new Date());
+    await f.engine.executeRun(runId);
+    const first = structuredClone(
+      (await f.db.select().from(schema.agentRuns))[0]?.transcript,
+    );
+    await f.engine.executeRun(runId);
+    const finalTranscript = (await f.db.select().from(schema.agentRuns))[0]
+      ?.transcript as {
+      turns: Array<{ attempt: number; events: Array<{ type: string }> }>;
+    };
+    expect(finalTranscript.turns.map((turn) => turn.attempt)).toEqual([1, 2]);
+    const firstTurn = (
+      first as
+        | { turns: Array<{ attempt: number; events: Array<{ type: string }> }> }
+        | undefined
+    )?.turns[0];
+    expect(finalTranscript.turns[0]).toEqual(firstTurn);
+    expect(
+      finalTranscript.turns
+        .flatMap((turn) => turn.events)
+        .some((event) => event.type === 'text_delta'),
+    ).toBe(false);
+    expect(finalTranscript.turns[0]?.events.map((event) => event.type)).toEqual(
+      ['limit', 'error'],
+    );
+    expect(
+      (
+        await f.db
+          .select()
+          .from(schema.agentRunSteps)
+          .orderBy(schema.agentRunSteps.seq)
+      ).map((step) => step.seq),
+    ).toEqual([1, 2, 3, 4, 5]);
+  } finally {
+    await f.close();
+  }
+});
+
+it('R5: uso faz rollback junto com CAS quando a mensagem final falha', async () => {
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run() {
+      yield {
+        type: 'usage',
+        source: 'api',
+        model: 'm',
+        inputTokens: 1,
+        outputTokens: 1,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        costUsd: 0.01,
+        partial: true,
+      };
+      yield { type: 'done', text: 'ok', sessionId: null };
+    },
+  }));
+  try {
+    const runId = await insertRun(f, '@yardie', new Date());
+    await f.db.$client.exec(
+      `CREATE FUNCTION reject_agent_message() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'message rejected'; END; $$ LANGUAGE plpgsql; CREATE TRIGGER reject_agent_message BEFORE INSERT ON messages FOR EACH ROW WHEN (NEW.author_kind = 'agent') EXECUTE FUNCTION reject_agent_message();`,
+    );
+    await f.engine.executeRun(runId).catch(() => undefined);
+    expect(await f.db.select().from(schema.usageRecords)).toHaveLength(0);
+    expect(await f.engine.loadRun(runId)).toMatchObject({ status: 'running' });
+  } finally {
+    await f.close();
+  }
+});
+
+it('A15: resposta do agente que menciona outro não cria execução', async () => {
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run() {
+      yield { type: 'done', text: 'Oi @agente_de_fora', sessionId: null };
+    },
+  }));
+  try {
+    await f.db.insert(schema.channelMembers).values({
+      id: newId(),
+      orgId: f.orgId,
+      channelId: f.channelId,
+      agentId: f.outsiderAgentId,
+    });
+    await f.db.insert(schema.messages).values({
+      id: newId(),
+      orgId: f.orgId,
+      channelId: f.channelId,
+      authorKind: 'member',
+      authorMemberId: f.memberId,
+      body: '@yardie',
+      hop: 0,
+    });
+    const trigger = (await f.db.select().from(schema.messages))[0];
+    if (!trigger) throw new Error('Trigger message was not created');
+    const runId = newId();
+    await f.db.insert(schema.agentRuns).values({
+      id: runId,
+      orgId: f.orgId,
+      agentId: f.yardieId,
+      channelId: f.channelId,
+      triggerMessageId: trigger.id,
+      status: 'queued',
+      hop: 0,
+      transcript: { version: 1, turns: [] },
+    });
+    await f.engine.executeRun(runId);
+    expect(await f.db.select().from(schema.agentRuns)).toHaveLength(1);
+    const reply = await f.db
+      .select()
+      .from(schema.messages)
+      .then((rows) => rows.find((row) => row.authorKind === 'agent'));
+    if (!reply) throw new Error('Agent reply was not created');
+    expect(reply.body).toContain('@agente_de_fora');
+    expect(await f.engine.loadMessage(reply.id)).toMatchObject({
+      author: { kind: 'agent', handle: 'yardie' },
+    });
+  } finally {
+    await f.close();
+  }
+});
+
+it('R11: loadMessage e loadRun montam DTOs do contrato', async () => {
+  const f = await createEngineFixture();
+  try {
+    const messageId = newId();
+    const runId = newId();
+    await f.db.insert(schema.messages).values([
+      {
+        id: messageId,
+        orgId: f.orgId,
+        channelId: f.channelId,
+        authorKind: 'member',
+        authorMemberId: f.memberId,
+        body: 'hello',
+        hop: 0,
+        clientId: 'client',
+      },
+      {
+        id: newId(),
+        orgId: f.orgId,
+        channelId: f.channelId,
+        authorKind: 'system',
+        body: 'system notice',
+        hop: 0,
+      },
+    ]);
+    await f.db.insert(schema.agentRuns).values({
+      id: runId,
+      orgId: f.orgId,
+      agentId: f.yardieId,
+      channelId: f.channelId,
+      triggerMessageId: messageId,
+      status: 'queued',
+      hop: 0,
+      transcript: { version: 1, turns: [] },
+    });
+    expect(await f.engine.loadMessage(messageId)).toMatchObject({
+      id: messageId,
+      channelId: f.channelId,
+      body: 'hello',
+      hop: 0,
+      clientId: 'client',
+      author: { kind: 'member', id: f.memberId, name: 'Member' },
+      runId: null,
+    });
+    const system = (await f.db.select().from(schema.messages)).find(
+      (row) => row.authorKind === 'system',
+    );
+    if (!system) throw new Error('System message was not created');
+    expect(await f.engine.loadMessage(system.id)).toMatchObject({
+      author: { kind: 'system' },
+      body: 'system notice',
+    });
+    expect(await f.engine.loadRun(runId)).toEqual({
+      id: runId,
+      agentId: f.yardieId,
+      channelId: f.channelId,
+      triggerMessageId: messageId,
+      status: 'queued',
+      errorCode: null,
+    });
+  } finally {
+    await f.close();
+  }
+});

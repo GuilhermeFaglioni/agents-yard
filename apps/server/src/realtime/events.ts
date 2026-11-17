@@ -1,0 +1,211 @@
+import type { EngineEvent } from '@agents-yard/engine';
+
+export type EventReference =
+  | {
+      type: 'message.created';
+      orgId: string;
+      channelId: string;
+      messageId: string;
+    }
+  | { type: 'run.updated'; orgId: string; channelId: string; runId: string };
+export interface EventBus {
+  publish(reference: EventReference): Promise<void>;
+  subscribe(
+    listener: (reference: EventReference) => void | Promise<void>,
+    options?: {
+      /** Chamado quando a escuta volta após uma queda: eventos podem ter se perdido. */
+      onReconnect?: () => void;
+    },
+  ): Promise<() => Promise<void>>;
+}
+export function createMemoryEventBus(): EventBus {
+  const listeners = new Set<(ref: EventReference) => void | Promise<void>>();
+  return {
+    async publish(reference) {
+      for (const listener of listeners) await listener(reference);
+    },
+    async subscribe(listener) {
+      listeners.add(listener);
+      return async () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}
+type PgClientLike = {
+  query(text: string, values?: unknown[]): Promise<unknown>;
+  on(
+    event: 'notification',
+    listener: (message: { channel?: string; payload?: string }) => void,
+  ): void;
+  on(event: 'error', listener: (error: Error) => void): void;
+  on(event: 'end', listener: () => void): void;
+  removeListener(
+    event: 'notification',
+    listener: (message: { channel?: string; payload?: string }) => void,
+  ): void;
+  removeListener(event: 'error', listener: (error: Error) => void): void;
+  removeListener(event: 'end', listener: () => void): void;
+  release(): void;
+};
+type PgPoolLike = { connect(): Promise<PgClientLike> };
+export type PgEventBusOptions = {
+  backoff?: (attempt: number) => number;
+  sleep?: (milliseconds: number) => Promise<void>;
+};
+export function createPgEventBus(
+  pool: PgPoolLike,
+  {
+    backoff = (attempt) => Math.min(100 * 2 ** attempt, 5_000),
+    sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  }: PgEventBusOptions = {},
+): EventBus {
+  return {
+    async publish(reference) {
+      const client = await pool.connect();
+      try {
+        await client.query('select pg_notify($1, $2)', [
+          'agents_yard_events',
+          JSON.stringify(reference),
+        ]);
+      } finally {
+        client.release();
+      }
+    },
+    async subscribe(listener, options = {}) {
+      let active = true;
+      let client: PgClientLike | undefined;
+      let reconnecting: Promise<void> | undefined;
+      let attempt = 0;
+      const releaseOnce = (target: PgClientLike) => {
+        if (released.has(target)) return;
+        released.add(target);
+        target.release();
+      };
+      const released = new WeakSet<PgClientLike>();
+      const connectionHandlers = new WeakMap<
+        PgClientLike,
+        { error: (error: Error) => void; end: () => void }
+      >();
+      const onNotification = (message: {
+        channel?: string;
+        payload?: string;
+      }) => {
+        if (message.channel !== 'agents_yard_events' || !message.payload)
+          return;
+        try {
+          const data = JSON.parse(message.payload) as EventReference;
+          if (data.type === 'message.created' || data.type === 'run.updated')
+            void Promise.resolve()
+              .then(() => listener(data))
+              .catch(() => {
+                /* Uma entrega que falha não pode derrubar o processo. */
+              });
+        } catch {
+          /* Ignore malformed notifications. */
+        }
+      };
+      const detach = (target: PgClientLike) => {
+        const handlers = connectionHandlers.get(target);
+        target.removeListener('notification', onNotification);
+        if (handlers) {
+          target.removeListener('error', handlers.error);
+          target.removeListener('end', handlers.end);
+        }
+      };
+      let onFailure: (target: PgClientLike) => void = () => {};
+      const connectAndListen = async () => {
+        const target = await pool.connect();
+        if (!active) {
+          releaseOnce(target);
+          return;
+        }
+        const handlers = {
+          error: (_error: Error) => onFailure(target),
+          end: () => onFailure(target),
+        };
+        connectionHandlers.set(target, handlers);
+        target.on('notification', onNotification);
+        target.on('error', handlers.error);
+        target.on('end', handlers.end);
+        try {
+          await target.query('LISTEN agents_yard_events');
+        } catch (error) {
+          detach(target);
+          releaseOnce(target);
+          throw error;
+        }
+        // Só vira o client ativo depois do LISTEN: uma queda durante o LISTEN
+        // não dispara reconexão em paralelo (onFailure exige client === target).
+        if (!active) {
+          detach(target);
+          try {
+            await target.query('UNLISTEN agents_yard_events');
+          } finally {
+            releaseOnce(target);
+          }
+          return;
+        }
+        client = target;
+      };
+      const reconnect = () => {
+        if (!active || reconnecting) return;
+        reconnecting = (async () => {
+          while (active && !client) {
+            await sleep(backoff(attempt++));
+            if (!active || client) break;
+            try {
+              await connectAndListen();
+              if (client) {
+                attempt = 0;
+                options.onReconnect?.();
+              }
+            } catch {
+              // Keep retrying until unsubscribe; the next delay grows via backoff.
+            }
+          }
+        })().finally(() => {
+          reconnecting = undefined;
+        });
+      };
+      onFailure = (target) => {
+        if (!target || client !== target) return;
+        client = undefined;
+        detach(target);
+        try {
+          releaseOnce(target);
+        } catch {
+          /* A dropped client may already be released. */
+        }
+        reconnect();
+      };
+      await connectAndListen();
+      return async () => {
+        if (!active) return;
+        active = false;
+        const target = client;
+        client = undefined;
+        if (!target) return;
+        detach(target);
+        try {
+          await target.query('UNLISTEN agents_yard_events');
+        } finally {
+          releaseOnce(target);
+        }
+      };
+    },
+  };
+}
+export function createEngineEvents(
+  bus: EventBus,
+  publishDelta: (
+    event: Extract<EngineEvent, { type: 'run.delta' }>,
+  ) => void | Promise<void>,
+) {
+  return {
+    async publish(event: EngineEvent) {
+      if (event.type === 'run.delta') return publishDelta(event);
+      return bus.publish(event);
+    },
+  };
+}

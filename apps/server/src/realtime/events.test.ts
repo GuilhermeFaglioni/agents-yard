@@ -1,0 +1,180 @@
+import { describe, expect, it } from 'bun:test';
+import { createPgEventBus } from './events';
+
+type Listener = (...args: never[]) => void;
+function fakeClient({ failUnlisten = false } = {}) {
+  const handlers = new Map<string, Listener>();
+  const queries: { text: string; values?: unknown[] }[] = [];
+  let releases = 0;
+  return {
+    queries,
+    get releases() {
+      return releases;
+    },
+    on(event: string, handler: Listener) {
+      handlers.set(event, handler);
+    },
+    removeListener(event: string) {
+      handlers.delete(event);
+    },
+    emit(event: string, ...args: never[]) {
+      handlers.get(event)?.(...args);
+    },
+    async query(text: string, values?: unknown[]) {
+      queries.push(values ? { text, values } : { text });
+      if (failUnlisten && text.startsWith('UNLISTEN'))
+        throw new Error('unlisten failed');
+    },
+    release() {
+      releases += 1;
+    },
+  };
+}
+
+describe('Postgres event bus', () => {
+  it('publishes references, listens, reconnects after a connection error, and releases on unsubscribe failure', async () => {
+    const clients = [
+      fakeClient(),
+      fakeClient(),
+      fakeClient({ failUnlisten: true }),
+    ];
+    let connects = 0;
+    const pool = {
+      async connect() {
+        const client = clients[connects];
+        connects += 1;
+        if (!client) throw new Error('No fake client remains');
+        return client;
+      },
+    };
+    const bus = createPgEventBus(pool, {
+      backoff: () => 0,
+      sleep: async () => {},
+    });
+    const received: unknown[] = [];
+    const unsubscribe = await bus.subscribe((reference) => {
+      received.push(reference);
+    });
+    await bus.publish({
+      type: 'message.created',
+      orgId: 'org-1',
+      channelId: 'channel-1',
+      messageId: 'message-1',
+    });
+    expect(clients[0]?.queries[0]).toEqual({
+      text: 'LISTEN agents_yard_events',
+    });
+    expect(clients[1]?.queries[0]).toEqual({
+      text: 'select pg_notify($1, $2)',
+      values: [
+        'agents_yard_events',
+        JSON.stringify({
+          type: 'message.created',
+          orgId: 'org-1',
+          channelId: 'channel-1',
+          messageId: 'message-1',
+        }),
+      ],
+    });
+    expect(clients[1]?.releases).toBe(1);
+    clients[0]?.emit('error', new Error('connection dropped') as never);
+    for (
+      let i = 0;
+      i < 10 &&
+      !clients[2]?.queries.some(({ text }) => text.startsWith('LISTEN'));
+      i++
+    )
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(clients[2]?.queries[0]?.text).toBe('LISTEN agents_yard_events');
+    clients[2]?.emit('notification', {
+      channel: 'agents_yard_events',
+      payload: JSON.stringify({
+        type: 'run.updated',
+        orgId: 'org-1',
+        channelId: 'channel-1',
+        runId: 'run-1',
+      }),
+    } as never);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(received).toHaveLength(1);
+    await expect(unsubscribe()).rejects.toThrow('unlisten failed');
+    expect(
+      clients[2]?.queries.some(({ text }) => text.startsWith('UNLISTEN')),
+    ).toBe(true);
+    expect(clients[2]?.releases).toBe(1);
+    expect(clients[0]?.releases).toBe(1);
+  });
+
+  it('avisa onReconnect após voltar de uma queda e não deixa rejeição do listener escapar', async () => {
+    const clients = [fakeClient(), fakeClient()];
+    let connects = 0;
+    const pool = {
+      async connect() {
+        const client = clients[connects++];
+        if (!client) throw new Error('No fake client remains');
+        return client;
+      },
+    };
+    const delays: number[] = [];
+    const bus = createPgEventBus(pool, {
+      backoff: (attempt) => {
+        delays.push(attempt);
+        return 0;
+      },
+      sleep: async () => {},
+    });
+    let reconnects = 0;
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      await bus.subscribe(
+        async () => {
+          throw new Error('hidratação falhou');
+        },
+        { onReconnect: () => reconnects++ },
+      );
+      clients[0]?.emit('end' as never);
+      for (let i = 0; i < 10 && reconnects === 0; i++)
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(reconnects).toBe(1);
+      expect(delays).toEqual([0]);
+      clients[1]?.emit('notification', {
+        channel: 'agents_yard_events',
+        payload: JSON.stringify({
+          type: 'run.updated',
+          orgId: 'o',
+          channelId: 'c',
+          runId: 'r',
+        }),
+      } as never);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
+
+  it('queda durante o LISTEN inicial rejeita o subscribe sem disparar reconexão em paralelo', async () => {
+    let connects = 0;
+    const first = fakeClient();
+    first.query = async (text: string) => {
+      first.emit('error', new Error('caiu no LISTEN') as never);
+      throw new Error(`falhou: ${text}`);
+    };
+    const pool = {
+      async connect() {
+        connects++;
+        return first;
+      },
+    };
+    const bus = createPgEventBus(pool, {
+      backoff: () => 0,
+      sleep: async () => {},
+    });
+    await expect(bus.subscribe(() => {})).rejects.toThrow('falhou');
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(connects).toBe(1);
+    expect(first.releases).toBe(1);
+  });
+});

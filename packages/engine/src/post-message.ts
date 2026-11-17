@@ -1,0 +1,171 @@
+import { newId, schema } from '@agents-yard/db';
+import { and, eq, inArray, isNotNull } from 'drizzle-orm';
+import { loadMessage, loadRun } from './dto';
+import { type EngineDeps, EngineError, type EngineEvent } from './types';
+
+export function createPostMessage({
+  db,
+  queue,
+  events,
+}: Pick<EngineDeps, 'db' | 'queue' | 'events'>) {
+  return async function postMessage(input: {
+    orgId: string;
+    channelId: string;
+    author: { kind: 'member'; memberId: string };
+    body: string;
+    clientId?: string;
+  }) {
+    const body = input.body.trim();
+    if (!body || body.length > 20000)
+      throw new EngineError('ValidationError', 'Message body is invalid');
+    if (
+      input.clientId !== undefined &&
+      (input.clientId.length === 0 || input.clientId.length > 64)
+    )
+      throw new EngineError('ValidationError', 'clientId is invalid');
+    const emitted: EngineEvent[] = [];
+    const result = await db.transaction(async (tx) => {
+      const [channel] = await tx
+        .select()
+        .from(schema.channels)
+        .where(
+          and(
+            eq(schema.channels.id, input.channelId),
+            eq(schema.channels.orgId, input.orgId),
+          ),
+        );
+      if (!channel) throw new EngineError('NotFound', 'Channel not found');
+      const [membership] = await tx
+        .select()
+        .from(schema.channelMembers)
+        .where(
+          and(
+            eq(schema.channelMembers.channelId, input.channelId),
+            eq(schema.channelMembers.memberId, input.author.memberId),
+          ),
+        );
+      if (!membership)
+        throw new EngineError('Forbidden', 'Author is not a channel member');
+      if (input.clientId !== undefined) {
+        const [old] = await tx
+          .select({ id: schema.messages.id })
+          .from(schema.messages)
+          .where(
+            and(
+              eq(schema.messages.channelId, input.channelId),
+              eq(schema.messages.clientId, input.clientId),
+            ),
+          );
+        if (old)
+          return {
+            messageId: old.id,
+            runIds: [] as string[],
+            created: false,
+          };
+      }
+      const id = newId();
+      const [inserted] = await tx
+        .insert(schema.messages)
+        .values({
+          id,
+          orgId: input.orgId,
+          channelId: input.channelId,
+          authorKind: 'member',
+          authorMemberId: input.author.memberId,
+          clientId: input.clientId ?? null,
+          body,
+          hop: 0,
+        })
+        .onConflictDoNothing({
+          target: [schema.messages.channelId, schema.messages.clientId],
+          where: isNotNull(schema.messages.clientId),
+        })
+        .returning({ id: schema.messages.id });
+      if (!inserted) {
+        const clientId = input.clientId;
+        if (clientId === undefined)
+          throw new Error('Conflicting message has no clientId');
+        const [old] = await tx
+          .select({ id: schema.messages.id })
+          .from(schema.messages)
+          .where(
+            and(
+              eq(schema.messages.channelId, input.channelId),
+              eq(schema.messages.clientId, clientId),
+            ),
+          );
+        if (!old) throw new Error('Conflicting message was not found');
+        return {
+          messageId: old.id,
+          runIds: [] as string[],
+          created: false,
+        };
+      }
+      const mentionHandles = [
+        ...new Set(
+          [
+            ...body.matchAll(
+              /(?:^|[^A-Za-z0-9_.@-])@([a-z0-9_]{2,32})(?=$|[^A-Za-z0-9_])/gi,
+            ),
+          ].flatMap((m) => (m[1] ? [m[1].toLowerCase()] : [])),
+        ),
+      ];
+      const runIds: string[] = [];
+      if (mentionHandles.length) {
+        const agents = await tx
+          .select({ agent: schema.agents })
+          .from(schema.agents)
+          .innerJoin(
+            schema.channelMembers,
+            eq(schema.channelMembers.agentId, schema.agents.id),
+          )
+          .where(
+            and(
+              eq(schema.channelMembers.channelId, input.channelId),
+              inArray(schema.agents.handle, mentionHandles),
+            ),
+          );
+        for (const { agent } of agents) {
+          const runId = newId();
+          await tx.insert(schema.agentRuns).values({
+            id: runId,
+            orgId: input.orgId,
+            agentId: agent.id,
+            channelId: input.channelId,
+            triggerMessageId: id,
+            status: 'queued',
+            hop: 0,
+            transcript: { version: 1, turns: [] },
+          });
+          await queue.enqueue(tx, {
+            name: 'agent_run.execute',
+            payload: { runId },
+            jobKey: `run:${runId}:1`,
+            priority: 0,
+          });
+          runIds.push(runId);
+        }
+      }
+      emitted.push({
+        type: 'message.created',
+        orgId: input.orgId,
+        channelId: input.channelId,
+        messageId: id,
+      });
+      for (const runId of runIds)
+        emitted.push({
+          type: 'run.updated',
+          orgId: input.orgId,
+          channelId: input.channelId,
+          runId,
+        });
+      return { messageId: id, runIds, created: true };
+    });
+    for (const ev of emitted) await events.publish(ev);
+    return {
+      message: await loadMessage(db, result.messageId),
+      runs: await Promise.all(result.runIds.map((id) => loadRun(db, id))),
+      created: result.created,
+    };
+  };
+}

@@ -1,0 +1,16 @@
+FROM oven/bun:1 AS build
+WORKDIR /app
+COPY package.json bun.lock ./
+COPY apps ./apps
+COPY packages ./packages
+COPY tsconfig.json biome.json ./
+COPY Dockerfile ./
+RUN bun install --frozen-lockfile
+RUN bun --cwd apps/web run build
+RUN bun --cwd apps/server run build
+
+FROM oven/bun:1
+WORKDIR /app
+COPY --from=build /app ./
+EXPOSE 3000
+CMD ["bun", "apps/server/src/index.ts"]

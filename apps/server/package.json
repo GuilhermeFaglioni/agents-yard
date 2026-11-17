@@ -1,0 +1,26 @@
+{
+  "name": "@agents-yard/server",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "bun --env-file=../../.env --watch src/index.ts",
+    "build": "bun build src/index.ts --target=bun --outdir=dist",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test src",
+    "db:seed": "bun --env-file=../../.env src/seed-cli.ts"
+  },
+  "dependencies": {
+    "@agents-yard/db": "workspace:*",
+    "@agents-yard/engine": "workspace:*",
+    "@agents-yard/protocol": "workspace:*",
+    "@agents-yard/providers": "workspace:*",
+    "better-auth": "^1.4.9",
+    "drizzle-orm": "^0.44.7",
+    "hono": "^4.10.6",
+    "graphile-worker": "^0.18.0",
+    "zod": "^4.1.12"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3"
+  }
+}

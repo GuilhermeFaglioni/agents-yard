@@ -1,0 +1,220 @@
+import type { Db } from '@agents-yard/db';
+import { schema } from '@agents-yard/db';
+import type { EngineEvent, MessageDTO, RunDTO } from '@agents-yard/engine';
+import { and, eq } from 'drizzle-orm';
+import type { createAuth } from '../auth';
+import { createMemoryEventBus, type EventBus } from './events';
+
+type Auth = ReturnType<typeof createAuth>;
+type BrowserEngine = {
+  loadMessage(id: string): Promise<MessageDTO>;
+  loadRun(id: string): Promise<RunDTO>;
+};
+type Socket = {
+  send(data: string): void;
+  close(code?: number, reason?: string): void;
+};
+type Connection = { socket: Socket; userId: string; orgId: string };
+
+export function createBrowserRealtime({
+  db,
+  auth,
+  engine,
+  eventBus = createMemoryEventBus(),
+}: {
+  db: Db;
+  auth: Auth;
+  engine: BrowserEngine;
+  eventBus?: EventBus;
+}) {
+  const sockets = new Set<Connection>();
+  const pending = new Set<Socket>();
+  const channelQueues = new Map<string, Promise<void>>();
+
+  const enqueue = (channelId: string, deliver: () => Promise<void>) => {
+    const previous = channelQueues.get(channelId) ?? Promise.resolve();
+    const current = previous.catch(() => {}).then(deliver);
+    channelQueues.set(channelId, current);
+    void current
+      .finally(() => {
+        if (channelQueues.get(channelId) === current)
+          channelQueues.delete(channelId);
+      })
+      .catch(() => {});
+    return current;
+  };
+
+  const isAuthorized = async (
+    connection: Connection,
+    orgId: string,
+    channelId: string,
+  ) => {
+    if (!sockets.has(connection) || connection.orgId !== orgId) return false;
+    const [membership] = await db
+      .select({ id: schema.channelMembers.id })
+      .from(schema.channelMembers)
+      .innerJoin(
+        schema.channels,
+        eq(schema.channelMembers.channelId, schema.channels.id),
+      )
+      .innerJoin(
+        schema.members,
+        eq(schema.members.id, schema.channelMembers.memberId),
+      )
+      .where(
+        and(
+          eq(schema.channels.id, channelId),
+          eq(schema.channels.orgId, orgId),
+          eq(schema.members.orgId, orgId),
+          eq(schema.members.userId, connection.userId),
+        ),
+      );
+    return Boolean(membership) && sockets.has(connection);
+  };
+
+  const sendToChannel = async (
+    orgId: string,
+    channelId: string,
+    serialize: () => Promise<string>,
+  ) => {
+    const candidates = [...sockets].filter(
+      (connection) => connection.orgId === orgId,
+    );
+    const authorized = await Promise.all(
+      candidates.map(async (connection) =>
+        (await isAuthorized(connection, orgId, channelId)) ? connection : null,
+      ),
+    );
+    const recipients = authorized.filter(
+      (item): item is Connection => item !== null,
+    );
+    if (recipients.length === 0) return;
+    const data = await serialize();
+    for (const connection of recipients) {
+      if (!sockets.has(connection)) continue;
+      try {
+        connection.socket.send(data);
+      } catch {
+        // A broken browser connection must not prevent delivery to its peers.
+      }
+    }
+  };
+
+  const ready = eventBus.subscribe(
+    async (reference) => {
+      await enqueue(reference.channelId, async () => {
+        await sendToChannel(reference.orgId, reference.channelId, async () => {
+          const event =
+            reference.type === 'message.created'
+              ? {
+                  type: reference.type,
+                  message: await engine.loadMessage(reference.messageId),
+                }
+              : {
+                  type: reference.type,
+                  run: await engine.loadRun(reference.runId),
+                };
+          return JSON.stringify(event);
+        });
+      });
+    },
+    {
+      // Eventos podem ter se perdido durante a queda do LISTEN: fechar os
+      // sockets com 1012 faz o navegador reconectar e recarregar (spec 05 R8).
+      onReconnect: () => {
+        for (const connection of sockets) {
+          try {
+            connection.socket.close(1012, 'realtime restarted');
+          } catch {
+            /* segue fechando os demais */
+          }
+        }
+        sockets.clear();
+      },
+    },
+  );
+
+  const openInner = async (socket: Socket, request: Request) => {
+    const orgId = new URL(request.url).searchParams.get('orgId');
+    const session = await auth.api.getSession({ headers: request.headers });
+    if (!pending.has(socket)) return;
+    if (!orgId || !session) {
+      pending.delete(socket);
+      socket.close(1008, 'unauthorized');
+      return;
+    }
+    const [member] = await db
+      .select({ id: schema.members.id })
+      .from(schema.members)
+      .where(
+        and(
+          eq(schema.members.orgId, orgId),
+          eq(schema.members.userId, session.user.id),
+        ),
+      );
+    if (!pending.has(socket)) return;
+    if (!member) {
+      pending.delete(socket);
+      socket.close(1008, 'unauthorized');
+      return;
+    }
+    pending.delete(socket);
+    sockets.add({ socket, userId: session.user.id, orgId });
+  };
+
+  return {
+    eventBus,
+    ready,
+    async open(socket: Socket, request: Request) {
+      pending.add(socket);
+      try {
+        await openInner(socket, request);
+      } catch {
+        if (pending.has(socket)) socket.close(1011, 'internal error');
+      } finally {
+        pending.delete(socket);
+      }
+    },
+    message(_socket: Socket, _message: string | ArrayBuffer | Uint8Array) {},
+    close(socket: Socket) {
+      pending.delete(socket);
+      for (const connection of sockets)
+        if (connection.socket === socket) sockets.delete(connection);
+    },
+    async publishDelta(event: Extract<EngineEvent, { type: 'run.delta' }>) {
+      await enqueue(event.channelId, async () => {
+        await sendToChannel(event.orgId, event.channelId, async () =>
+          JSON.stringify({
+            type: 'run.delta',
+            runId: event.runId,
+            channelId: event.channelId,
+            text: event.text,
+          }),
+        );
+      });
+    },
+    async closeAll() {
+      try {
+        await (await ready)();
+      } catch {
+        /* fecha os sockets mesmo se a assinatura falhou */
+      }
+      for (const socket of pending) {
+        try {
+          socket.close(1001, 'server shutdown');
+        } catch {
+          /* segue */
+        }
+      }
+      for (const connection of sockets) {
+        try {
+          connection.socket.close(1001, 'server shutdown');
+        } catch {
+          // Continue closing remaining browser connections.
+        }
+      }
+      sockets.clear();
+      pending.clear();
+    },
+  };
+}
