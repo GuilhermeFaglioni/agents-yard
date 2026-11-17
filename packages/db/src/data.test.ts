@@ -1,6 +1,6 @@
 import { expect, it } from 'bun:test';
 import { sql } from 'drizzle-orm';
-import { schema } from './index';
+import { newId, schema } from './index';
 import { createTestDb } from './testing';
 
 it('A1: todas as tabelas do passo aceitam uma linha válida', async () => {
@@ -284,4 +284,12 @@ it('A8: todas as tabelas novas têm org_id obrigatório no catálogo', async () 
   } finally {
     await db.$client.close();
   }
+});
+
+it('A9: gera UUID v7 únicos e ordenáveis em sequência', () => {
+  const first = newId();
+  const second = newId();
+  expect(first).not.toBe(second);
+  expect(first).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  expect(second > first).toBe(true);
 });
