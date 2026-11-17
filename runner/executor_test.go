@@ -3,10 +3,13 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -93,10 +96,154 @@ func TestA7AuthenticationPlanLimitAndLostSessionFixtures(t *testing.T) {
 				turn.ResumeSessionID = &resume
 			}
 			result := runTurn(context.Background(), turn, func(brainEvent) error { return nil })
-			if result.Error == nil || string(result.Error.Code) != tc.code {
+			wantRetryable := tc.code == "plan_limit" || tc.code == "session_lost"
+			if result.Error == nil || string(result.Error.Code) != tc.code || result.Error.Retryable != wantRetryable {
 				t.Fatalf("A7: fixture should classify as %s, got %+v", tc.code, result)
 			}
 		})
+	}
+}
+
+func TestRateLimitEventEmitsLimit(t *testing.T) {
+	fake := filepath.Join(t.TempDir(), "claude")
+	output := `{"type":"rate_limit_event","rate_limit_info":{"status":"rejected"}}` + "\n" + `{"type":"system","session_id":"s"}` + "\n" + `{"type":"result","result":"ok","session_id":"s","usage":{}}` + "\n"
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\ncat >/dev/null\nprintf '%s' '"+output+"'\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CLAUDE_BIN", fake)
+	t.Setenv("RUNNER_HOME", t.TempDir())
+	var events []brainEvent
+	runTurn(context.Background(), brainTurnWire{Agent: brainAgentWire{ID: "agent-12345678", Handle: "helper"}, Prompt: "x"}, func(e brainEvent) error { events = append(events, e); return nil })
+	for _, e := range events {
+		if e.Type == "limit" {
+			return
+		}
+	}
+	t.Fatalf("rate_limit_event should emit limit, got %+v", events)
+}
+
+func TestPlanLimitRecognizesHandWrittenHitYourLimitFixture(t *testing.T) {
+	// Hand-written fixture: Claude CLI wording observed in user reports, independent of captured fixtures.
+	got := classifyCLIError("You've hit your limit. Try again later.", "")
+	if got.Error == nil || got.Error.Code != "plan_limit" || !got.Error.Retryable {
+		t.Fatalf("expected retryable plan_limit, got %+v", got)
+	}
+	got = classifyCLIError("limit reached", "")
+	if got.Error == nil || got.Error.Code != "plan_limit" {
+		t.Fatalf("expected plan_limit for 'limit reached', got %+v", got)
+	}
+}
+
+func TestEmptyResumeSessionIDIsOmitted(t *testing.T) {
+	base := t.TempDir()
+	fake := filepath.Join(base, "claude")
+	argsFile := filepath.Join(base, "args")
+	fixture, err := os.ReadFile(filepath.Join("testdata", "claude-2.1.323-success.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$ARGS_CAPTURE\"\ncat >/dev/null\nprintf '%s' '" + strings.ReplaceAll(string(fixture), "'", "'\\''") + "'\n"
+	if err := os.WriteFile(fake, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CLAUDE_BIN", fake)
+	t.Setenv("RUNNER_HOME", filepath.Join(base, "home"))
+	t.Setenv("ARGS_CAPTURE", argsFile)
+	empty := ""
+	result := runTurn(context.Background(), brainTurnWire{Agent: brainAgentWire{ID: "agent-12345678", Handle: "helper"}, ResumeSessionID: &empty}, func(brainEvent) error { return nil })
+	if !result.OK {
+		t.Fatalf("turn failed: %+v", result)
+	}
+	args, err := os.ReadFile(argsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(strings.Split(strings.TrimSpace(string(args)), "\n"), "--resume") {
+		t.Fatalf("empty resume must be omitted: %q", args)
+	}
+}
+
+func TestAgentIDPrefixMustBeSafe(t *testing.T) {
+	for _, id := range []string{"../../xx!!", "abc/efgh-evil"} {
+		if _, err := agentWorkDir(brainAgentWire{ID: id, Handle: "helper"}); err == nil {
+			t.Errorf("unsafe id prefix %q accepted", id)
+		}
+	}
+}
+
+func TestTruncateResultPreservesUTF8AtBoundary(t *testing.T) {
+	input := strings.Repeat("a", 512*1024-len("…[truncado]")-1) + "😀" + strings.Repeat("z", 20)
+	got := truncateResult(input)
+	if !utf8.ValidString(got) || !strings.HasSuffix(got, "…[truncado]") || len(got) <= len("…[truncado]") {
+		t.Fatalf("invalid boundary truncation: bytes=%d valid=%v", len(got), utf8.ValidString(got))
+	}
+}
+
+func TestProcessIsReapedWhenEventDeliveryFails(t *testing.T) {
+	for _, scenario := range []string{"rate_limit_flush", "usage"} {
+		t.Run(scenario, func(t *testing.T) {
+			base := t.TempDir()
+			fake := filepath.Join(base, "claude")
+			pidFile := filepath.Join(base, "pid")
+			prefix := "#!/bin/sh\necho $$ > \"$PID_FILE\"\ncat >/dev/null\n"
+			var output string
+			if scenario == "rate_limit_flush" {
+				output = `{"type":"stream_event","session_id":"s","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"x"}}}` + "\n" + `{"type":"rate_limit_event","rate_limit_info":{"status":"rejected"}}` + "\n"
+			} else {
+				output = `{"type":"system","session_id":"s"}` + "\n" + `{"type":"result","result":"done","session_id":"s","usage":{}}` + "\n"
+			}
+			script := prefix + "printf '%s' '" + strings.ReplaceAll(output, "'", "'\\''") + "'\nexec sleep 10\n"
+			if err := os.WriteFile(fake, []byte(script), 0700); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("CLAUDE_BIN", fake)
+			t.Setenv("RUNNER_HOME", filepath.Join(base, "home"))
+			t.Setenv("PID_FILE", pidFile)
+			result := runTurn(context.Background(), brainTurnWire{Agent: brainAgentWire{ID: "agent-12345678", Handle: "helper"}}, func(brainEvent) error { return errors.New("socket closed") })
+			if result.Error == nil || result.Error.Code != "canceled" {
+				t.Fatalf("expected canceled event delivery, got %+v", result)
+			}
+			data, err := os.ReadFile(pidFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			deadline := time.Now().Add(time.Second)
+			for {
+				err := syscall.Kill(pid, 0)
+				if errors.Is(err, syscall.ESRCH) {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("child process %d survived event delivery failure (kill check: %v)", pid, err)
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		})
+	}
+}
+
+func TestCanceledContextDoesNotCreatePromptOrStartProcess(t *testing.T) {
+	base := t.TempDir()
+	marker := filepath.Join(base, "started")
+	fake := filepath.Join(base, "claude")
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\ntouch \"$MARKER\"\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CLAUDE_BIN", fake)
+	t.Setenv("RUNNER_HOME", filepath.Join(base, "home"))
+	t.Setenv("MARKER", marker)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	result := runTurn(ctx, brainTurnWire{Agent: brainAgentWire{ID: "agent-12345678", Handle: "helper"}, SystemPrompt: "secret"}, func(brainEvent) error { return nil })
+	if result.Error == nil || result.Error.Code != "canceled" {
+		t.Fatalf("expected canceled result, got %+v", result)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("canceled turn started CLI: %v", err)
 	}
 }
 
@@ -132,7 +279,7 @@ func TestA8NonzeroExitWithoutResultIsRetryableCrash(t *testing.T) {
 
 func TestA9SilentClaudeProcessTimesOut(t *testing.T) {
 	fake := filepath.Join(t.TempDir(), "claude")
-	if err := os.WriteFile(fake, []byte("#!/bin/sh\ncat >/dev/null\nsleep 10\n"), 0700); err != nil {
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\ncat >/dev/null\nexec sleep 10\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("CLAUDE_BIN", fake)
