@@ -1,3 +1,5 @@
+import { z } from 'zod';
+
 export const HAIRS = [
   'curto',
   'longo',
@@ -63,4 +65,23 @@ export function defaultAvatarConfig(seed: string): AvatarConfig {
     bg: next(8),
     badge: 1,
   };
+}
+
+export const avatarConfigSchema = z.object({
+  skin: z.number().int().min(0).max(5),
+  hair: z.enum(HAIRS),
+  hairC: z.number().int().min(0).max(9),
+  eyes: z.enum(EYES),
+  facial: z.enum(FACIALS),
+  glasses: z.enum(GLASSES),
+  head: z.enum(HEADS),
+  outfit: z.enum(OUTFITS),
+  outC: z.number().int().min(0).max(7),
+  bg: z.number().int().min(0).max(7),
+  badge: z.union([z.literal(0), z.literal(1)]),
+});
+
+/** Valida o JSON salvo no cadastro do agente; lança se inválido. */
+export function parseAvatarConfig(input: unknown): AvatarConfig {
+  return avatarConfigSchema.parse(input);
 }
