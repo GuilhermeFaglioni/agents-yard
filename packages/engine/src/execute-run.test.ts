@@ -1633,10 +1633,27 @@ it('A6: três retomadas usam turn_seq único sem consumir attempts', async () =>
 it('A7: falha final expira pendências via closeRun', async () => {
   const f = await createEngineFixture();
   try {
+    const observedAfterCommit: Array<{
+      runStatus: string;
+      approvalStatus: string;
+    }> = [];
     const gateway = createToolGateway({
       db: f.db,
       queue: f.queue,
-      events: { publish() {} },
+      events: {
+        async publish(event) {
+          if (
+            event.type !== 'approval.updated' ||
+            event.approval.status !== 'expired'
+          )
+            return;
+          const [run] = await f.db.select().from(schema.agentRuns);
+          observedAfterCommit.push({
+            runStatus: run?.status ?? 'missing',
+            approvalStatus: event.approval.status,
+          });
+        },
+      },
     });
     const engine = createEngine({
       db: f.db,
@@ -1667,6 +1684,9 @@ it('A7: falha final expira pendências via closeRun', async () => {
     expect((await f.db.select().from(schema.approvals))[0]?.status).toBe(
       'expired',
     );
+    expect(observedAfterCommit).toEqual([
+      { runStatus: 'failed', approvalStatus: 'expired' },
+    ]);
   } finally {
     await f.close();
   }
