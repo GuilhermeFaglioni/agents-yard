@@ -92,6 +92,8 @@ Rotas:
   `chiefAgentId` precisa ser agente membro (400 `chief_not_member`).
 - `POST /api/orgs/:orgId/channels/:channelId/members` (membro do canal) `{kind:'agent'|'member', id}`.
 - `DELETE /api/orgs/:orgId/channels/:channelId/members/:kind/:id` — remover o agente chefe zera o chefe.
+- Respostas embrulhadas como as existentes: `{agents}`, `{agent}`, `{channel}`, `{members}`; DELETE → 204.
+  Eventos `channel.created` = `{channel}`.
 - Validação com zod; erros no formato existente (`{error:{code,message}}`).
 
 Eventos em tempo real (NOTIFY só com referência, servidor hidrata): `channel.updated {channel}`,
