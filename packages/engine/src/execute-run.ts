@@ -2,8 +2,14 @@ import { randomBytes } from 'node:crypto';
 import type { Db } from '@agents-yard/db';
 import { newId, schema } from '@agents-yard/db';
 import type { BrainErrorCode } from '@agents-yard/protocol';
-import { and, desc, eq, gt, inArray, lt, or, sql } from 'drizzle-orm';
-import type { BrainEvent, BrainTurn, EngineDeps, EngineEvent } from './types';
+import { and, desc, eq, gt, inArray, isNull, lt, or, sql } from 'drizzle-orm';
+import type {
+  BrainEvent,
+  BrainTurn,
+  EngineDeps,
+  EngineEvent,
+  RunStepEvent,
+} from './types';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 type RunRow = typeof schema.agentRuns.$inferSelect;
@@ -20,19 +26,57 @@ type Transcript = {
 };
 type UsageEvent = Extract<BrainEvent, { type: 'usage' }>;
 type Failure = { code: BrainErrorCode; message: string; retryable: boolean };
-const truncate = (value: string, max = 4000) => Array.from(value).slice(0, max).join('');
+type Delivery = {
+  id: string;
+  kind: 'approval' | 'question';
+  createdAt: Date;
+  line: string;
+};
+const truncate = (value: string, max = 4000) =>
+  Array.from(value).slice(0, max).join('');
 
-function toolSummary(ev: Extract<BrainEvent, { type: 'tool_call' | 'tool_result' }>) {
-  if (ev.type === 'tool_result') return truncate(ev.output.split(/\r?\n/, 1)[0] ?? '', 200);
-  const input = ev.input && typeof ev.input === 'object' ? ev.input as Record<string, unknown> : {};
-  const detail = input.command ?? input.file_path ?? input.path ?? input.pattern ?? '';
-  return truncate(`${ev.name === 'Bash' ? 'Bash: ' : `${ev.name} `}${String(detail)}`, 200);
+function toolSummary(
+  ev: Extract<BrainEvent, { type: 'tool_call' | 'tool_result' }>,
+) {
+  if (ev.type === 'tool_result')
+    return truncate(ev.output.split(/\r?\n/, 1)[0] ?? '', 200);
+  const input =
+    ev.input && typeof ev.input === 'object'
+      ? (ev.input as Record<string, unknown>)
+      : {};
+  const detail =
+    input.command ??
+    input.file_path ??
+    input.path ??
+    input.pattern ??
+    input.question ??
+    '';
+  return truncate(
+    `${ev.name === 'Bash' ? 'Bash: ' : `${ev.name} `}${String(detail)}`,
+    200,
+  );
 }
 
-async function saveToolEvent(db: Db, run: RunRow, ev: Extract<BrainEvent, { type: 'tool_call' | 'tool_result' }>): Promise<EngineEvent> {
-  const serialized = ev.type === 'tool_call' ? JSON.stringify(ev.input) ?? 'null' : ev.output;
+async function saveToolEvent(
+  db: Db,
+  run: RunRow,
+  ev: Extract<BrainEvent, { type: 'tool_call' | 'tool_result' }>,
+  clock: () => Date,
+): Promise<RunStepEvent | null> {
+  const serialized =
+    ev.type === 'tool_call' ? (JSON.stringify(ev.input) ?? 'null') : ev.output;
   const summary = toolSummary(ev);
   const row = await db.transaction(async (tx) => {
+    const [active] = await tx
+      .select({ id: schema.agentRuns.id })
+      .from(schema.agentRuns)
+      .where(
+        and(
+          eq(schema.agentRuns.id, run.id),
+          eq(schema.agentRuns.status, 'running'),
+        ),
+      );
+    if (!active) return null;
     const seq = await nextStepSeq(tx, run.id);
     const step = {
       runId: run.id,
@@ -43,16 +87,34 @@ async function saveToolEvent(db: Db, run: RunRow, ev: Extract<BrainEvent, { type
       name: ev.type === 'tool_call' ? ev.name : null,
       summary,
       ok: ev.type === 'tool_result' ? ev.ok : null,
-      createdAt: new Date().toISOString(),
+      createdAt: clock().toISOString(),
     } as const;
     await tx.insert(schema.agentRunSteps).values({
-      id: newId(), orgId: run.orgId, runId: run.id, seq, kind: ev.type,
-      data: ev.type === 'tool_call'
-        ? { toolUseId: ev.toolUseId, name: ev.name, origin: ev.origin, input: truncate(serialized) }
-        : { toolUseId: ev.toolUseId, ok: ev.ok, output: truncate(serialized) },
+      id: newId(),
+      orgId: run.orgId,
+      runId: run.id,
+      seq,
+      kind: ev.type,
+      data:
+        ev.type === 'tool_call'
+          ? {
+              toolUseId: ev.toolUseId,
+              name: ev.name,
+              origin: ev.origin,
+              input:
+                Array.from(serialized).length <= 4000
+                  ? (ev.input ?? null)
+                  : truncate(serialized),
+            }
+          : {
+              toolUseId: ev.toolUseId,
+              ok: ev.ok,
+              output: truncate(serialized),
+            },
     });
     return step;
   });
+  if (!row) return null;
   return { type: 'run.step', step: row };
 }
 
@@ -98,12 +160,96 @@ async function insertUsage(
   );
 }
 
+async function collectDeliveries(tx: Tx, runId: string): Promise<Delivery[]> {
+  const approvals = await tx
+    .select()
+    .from(schema.approvals)
+    .where(eq(schema.approvals.runId, runId));
+  const questions = await tx
+    .select()
+    .from(schema.agentQuestions)
+    .where(eq(schema.agentQuestions.runId, runId));
+  const deliveries: Delivery[] = [];
+  for (const row of approvals) {
+    if (row.deliveredAt || row.status === 'pending') continue;
+    let person = 'Uma pessoa';
+    if (row.decidedByMemberId) {
+      const [member] = await tx
+        .select({ name: schema.user.name })
+        .from(schema.members)
+        .innerJoin(schema.user, eq(schema.members.userId, schema.user.id))
+        .where(eq(schema.members.id, row.decidedByMemberId));
+      if (member?.name) person = member.name;
+    }
+    const line =
+      row.status === 'approved'
+        ? `Aprovado por ${person}: ${row.title}. Pode executar agora.`
+        : row.status === 'denied'
+          ? `Negado por ${person}: ${row.title}. Não execute; siga sem isso ou proponha alternativa.`
+          : `Pedido de aprovação expirou: ${row.title}.`;
+    deliveries.push({
+      id: row.id,
+      kind: 'approval',
+      createdAt: row.createdAt,
+      line,
+    });
+  }
+  for (const row of questions) {
+    if (row.deliveredAt || row.status === 'pending') continue;
+    let line: string;
+    if (row.status === 'answered') {
+      let person = 'Uma pessoa';
+      if (row.answeredByMemberId) {
+        const [member] = await tx
+          .select({ name: schema.user.name })
+          .from(schema.members)
+          .innerJoin(schema.user, eq(schema.members.userId, schema.user.id))
+          .where(eq(schema.members.id, row.answeredByMemberId));
+        if (member?.name) person = member.name;
+      }
+      line = `Resposta de ${person} à pergunta "${row.question}": ${row.answer ?? ''}`;
+    } else line = `Sua pergunta "${row.question}" expirou sem resposta.`;
+    deliveries.push({
+      id: row.id,
+      kind: 'question',
+      createdAt: row.createdAt,
+      line,
+    });
+  }
+  return deliveries.sort(
+    (a, b) => a.createdAt.getTime() - b.createdAt.getTime(),
+  );
+}
+
 async function buildContext(
   db: Db,
   run: RunRow,
   trigger: MessageRow,
   transcript: Transcript,
 ) {
+  if (run.turnSeq > 1) {
+    const deliveries = await db.transaction((tx) =>
+      collectDeliveries(tx, run.id),
+    );
+    const lost =
+      run.errorCode === 'session_lost' ||
+      transcript.turns.some((turn) =>
+        turn.events.some(
+          (event) => event.type === 'error' && event.code === 'session_lost',
+        ),
+      );
+    if (!lost)
+      return {
+        prompt: deliveries.map((item) => item.line).join('\n'),
+        resumeSessionId: run.brainSessionId,
+        messageCount: 0,
+        resumedWith: deliveries.length,
+        deliveryIds: deliveries.map((item) => ({
+          id: item.id,
+          kind: item.kind,
+        })),
+      };
+  }
   const doneBefore = await db
     .select()
     .from(schema.agentRuns)
@@ -211,7 +357,19 @@ async function buildContext(
     }),
     `Mensagem para você: ${trigger.body}`,
   ].join('\n');
-  return { prompt, resumeSessionId, messageCount: priorMessages.length + 1 };
+  const deliveries =
+    run.turnSeq > 1
+      ? await db.transaction((tx) => collectDeliveries(tx, run.id))
+      : [];
+  return {
+    prompt: [prompt, ...deliveries.map((item) => item.line)]
+      .filter(Boolean)
+      .join('\n'),
+    resumeSessionId: run.turnSeq > 1 ? null : resumeSessionId,
+    messageCount: priorMessages.length + 1,
+    resumedWith: deliveries.length,
+    deliveryIds: deliveries.map((item) => ({ id: item.id, kind: item.kind })),
+  };
 }
 
 async function commitFailure({
@@ -226,6 +384,8 @@ async function commitFailure({
   failure,
   retryDelaysMs,
   clock,
+  gateway,
+  deliveredItemIds,
 }: {
   db: Db;
   queue: EngineDeps['queue'];
@@ -238,13 +398,18 @@ async function commitFailure({
   failure: Failure;
   retryDelaysMs: number[];
   clock: () => Date;
+  gateway: EngineDeps['gateway'];
+  deliveredItemIds: Array<{ id: string; kind: 'approval' | 'question' }>;
 }) {
   const retry = failure.retryable && attempt < 4;
-  return db.transaction(async (tx) => {
+  let closePublisher: (() => Promise<void>) | undefined;
+  const committed = await db.transaction(async (tx) => {
     const [cas] = await tx
       .update(schema.agentRuns)
       .set({
         status: retry ? 'queued' : 'failed',
+        attempts: attempt,
+        ...(retry ? { turnSeq: sql`${schema.agentRuns.turnSeq} + 1` } : {}),
         errorCode: failure.code,
         errorMessage: failure.message,
         finishedAt: retry ? null : clock(),
@@ -271,16 +436,38 @@ async function commitFailure({
       await queue.enqueue(tx, {
         name: 'agent_run.execute',
         payload: { runId },
-        jobKey: `run:${runId}:${attempt + 1}`,
+        jobKey: `run:${runId}:${run.turnSeq + 1}`,
         priority: 0,
         runAt: new Date(clock().getTime() + (retryDelaysMs[attempt - 1] ?? 0)),
       });
+    else if (gateway) closePublisher = await gateway.closeRun(tx, runId);
+    if (failure.code === 'session_lost') {
+      const approvalIds = deliveredItemIds
+        .filter((item) => item.kind === 'approval')
+        .map((item) => item.id);
+      const questionIds = deliveredItemIds
+        .filter((item) => item.kind === 'question')
+        .map((item) => item.id);
+      if (approvalIds.length)
+        await tx
+          .update(schema.approvals)
+          .set({ deliveredAt: null })
+          .where(inArray(schema.approvals.id, approvalIds));
+      if (questionIds.length)
+        await tx
+          .update(schema.agentQuestions)
+          .set({ deliveredAt: null })
+          .where(inArray(schema.agentQuestions.id, questionIds));
+    }
     return true;
   });
+  await closePublisher?.();
+  return committed;
 }
 
-async function commitDone({
+async function commitTurn({
   db,
+  queue,
   run,
   agent,
   trigger,
@@ -290,8 +477,11 @@ async function commitDone({
   doneSessionId,
   finalText,
   clock,
+  gateway,
+  attempt,
 }: {
   db: Db;
+  queue: EngineDeps['queue'];
   run: RunRow;
   agent: AgentRow;
   trigger: MessageRow;
@@ -301,13 +491,60 @@ async function commitDone({
   doneSessionId: string | null;
   finalText: string;
   clock: () => Date;
+  gateway: EngineDeps['gateway'];
+  attempt: number;
 }) {
-  return db.transaction(async (tx) => {
+  let closePublisher: (() => Promise<void>) | undefined;
+  const result = await db.transaction(async (tx) => {
+    await tx.execute(
+      sql`select id from agent_runs where id = ${runId} for update`,
+    );
+    const pendingApprovals = await tx
+      .select({ id: schema.approvals.id })
+      .from(schema.approvals)
+      .where(
+        and(
+          eq(schema.approvals.runId, runId),
+          eq(schema.approvals.status, 'pending'),
+        ),
+      );
+    const pendingQuestions = await tx
+      .select({ id: schema.agentQuestions.id })
+      .from(schema.agentQuestions)
+      .where(
+        and(
+          eq(schema.agentQuestions.runId, runId),
+          eq(schema.agentQuestions.status, 'pending'),
+        ),
+      );
+    const deliveries = await collectDeliveries(tx, runId);
+    const waiting = pendingApprovals.length + pendingQuestions.length > 0;
+    const shouldResume = !waiting && deliveries.length > 0;
+    const emptyReply = !waiting && !shouldResume && !finalText.trim();
+    const status = waiting
+      ? pendingApprovals.length
+        ? 'waiting_approval'
+        : 'waiting_input'
+      : shouldResume
+        ? 'queued'
+        : emptyReply
+          ? 'failed'
+          : 'done';
     const [changed] = await tx
       .update(schema.agentRuns)
       .set({
-        status: 'done',
-        finishedAt: clock(),
+        status,
+        finishedAt: status === 'done' || status === 'failed' ? clock() : null,
+        ...(emptyReply
+          ? {
+              errorCode: 'empty_reply' as const,
+              errorMessage: 'Brain returned an empty reply',
+            }
+          : {}),
+        ...(emptyReply ? { attempts: attempt } : {}),
+        ...(shouldResume
+          ? { turnSeq: sql`${schema.agentRuns.turnSeq} + 1` }
+          : {}),
         transcript: { version: 1, turns: appended },
         ...(doneSessionId === null ? {} : { brainSessionId: doneSessionId }),
       })
@@ -317,60 +554,99 @@ async function commitDone({
           eq(schema.agentRuns.status, 'running'),
         ),
       )
-      .returning({ id: schema.agentRuns.id });
+      .returning({
+        id: schema.agentRuns.id,
+        turnSeq: schema.agentRuns.turnSeq,
+      });
     if (!changed) return null;
     await insertUsage(tx, run, agent, usageEvents);
-    const messageId = newId();
-    await tx.insert(schema.messages).values({
-      id: messageId,
-      orgId: run.orgId,
-      channelId: run.channelId,
-      authorKind: 'agent',
-      authorAgentId: agent.id,
-      body: truncateReply(finalText.trim()),
-      hop: trigger.hop + 1,
-      runId,
-    });
+    let messageId: string | null = null;
+    if (finalText.trim()) {
+      messageId = newId();
+      await tx.insert(schema.messages).values({
+        id: messageId,
+        orgId: run.orgId,
+        channelId: run.channelId,
+        authorKind: 'agent',
+        authorAgentId: agent.id,
+        body: truncateReply(finalText.trim()),
+        hop: trigger.hop + 1,
+        runId,
+      });
+    }
     const firstStepSeq = await nextStepSeq(tx, runId);
-    await tx.insert(schema.agentRunSteps).values([
-      {
-        id: newId(),
-        orgId: run.orgId,
-        runId,
-        seq: firstStepSeq,
-        kind: 'model_call',
-        data: {
-          model: usageEvents[0]?.model ?? agent.model,
-          source: usageEvents[0]?.source ?? null,
-          inputTokens: usageEvents.reduce(
-            (sum, usage) => sum + usage.inputTokens,
-            0,
-          ),
-          outputTokens: usageEvents.reduce(
-            (sum, usage) => sum + usage.outputTokens,
-            0,
-          ),
-          cacheReadTokens: usageEvents.reduce(
-            (sum, usage) => sum + usage.cacheReadTokens,
-            0,
-          ),
-          cacheWriteTokens: usageEvents.reduce(
-            (sum, usage) => sum + usage.cacheWriteTokens,
-            0,
-          ),
-        },
-      },
-      {
-        id: newId(),
-        orgId: run.orgId,
-        runId,
-        seq: firstStepSeq + 1,
-        kind: 'message',
-        data: { messageId },
-      },
-    ]);
-    return messageId;
+    const terminalSteps = [
+      ...(emptyReply
+        ? [
+            {
+              id: newId(),
+              orgId: run.orgId,
+              runId,
+              seq: firstStepSeq,
+              kind: 'error',
+              data: {
+                code: 'empty_reply',
+                message: 'Brain returned an empty reply',
+              },
+            },
+          ]
+        : []),
+      ...(messageId
+        ? [
+            {
+              id: newId(),
+              orgId: run.orgId,
+              runId,
+              seq: firstStepSeq + (emptyReply ? 1 : 0),
+              kind: 'model_call',
+              data: {
+                model: usageEvents[0]?.model ?? agent.model,
+                source: usageEvents[0]?.source ?? null,
+                inputTokens: usageEvents.reduce(
+                  (sum, usage) => sum + usage.inputTokens,
+                  0,
+                ),
+                outputTokens: usageEvents.reduce(
+                  (sum, usage) => sum + usage.outputTokens,
+                  0,
+                ),
+                cacheReadTokens: usageEvents.reduce(
+                  (sum, usage) => sum + usage.cacheReadTokens,
+                  0,
+                ),
+                cacheWriteTokens: usageEvents.reduce(
+                  (sum, usage) => sum + usage.cacheWriteTokens,
+                  0,
+                ),
+              },
+            },
+            {
+              id: newId(),
+              orgId: run.orgId,
+              runId,
+              seq: firstStepSeq + (emptyReply ? 2 : 1),
+              kind: 'message',
+              data: { messageId },
+            },
+          ]
+        : []),
+    ];
+    if (terminalSteps.length)
+      await tx.insert(schema.agentRunSteps).values(terminalSteps);
+    if (shouldResume) {
+      await queue.enqueue(tx, {
+        name: 'agent_run.execute',
+        payload: { runId },
+        jobKey: `run:${runId}:${changed.turnSeq}`,
+        priority: 0,
+      });
+    }
+    if (emptyReply && gateway)
+      closePublisher = await gateway.closeRun(tx, runId);
+    return { messageId, status, emptyReply };
   });
+  await closePublisher?.();
+  return result;
 }
 
 export function createRunHandlers({
@@ -380,10 +656,11 @@ export function createRunHandlers({
   brainFor,
   clock = () => new Date(),
   retryDelaysMs = [5000, 30000, 120000],
+  gateway,
 }: EngineDeps) {
   const executeRun = async function executeRun(runId: string) {
     const now = clock();
-    const [run] = await db
+    const [queuedRun] = await db
       .select()
       .from(schema.agentRuns)
       .where(
@@ -392,7 +669,10 @@ export function createRunHandlers({
           eq(schema.agentRuns.status, 'queued'),
         ),
       );
-    if (!run) return;
+    if (!queuedRun) return;
+    // Rows queued before turn_seq was introduced represent their first enqueued turn.
+    const run =
+      queuedRun.turnSeq === 0 ? { ...queuedRun, turnSeq: 1 } : queuedRun;
     const attempt = run.attempts + 1;
     const [agent] = await db
       .select()
@@ -412,6 +692,7 @@ export function createRunHandlers({
         .update(schema.agentRuns)
         .set({
           status: 'running',
+          turnSeq: run.turnSeq,
           startedAt: run.startedAt ?? now,
           heartbeatAt: now,
         })
@@ -436,8 +717,38 @@ export function createRunHandlers({
           systemPromptLength: systemPrompt.length,
           resumedSession: Boolean(resumeSessionId),
           messageCount: context.messageCount,
+          resumedWith: context.resumedWith,
         },
       });
+      const deliveryIds = context.deliveryIds ?? [];
+      if (deliveryIds.length) {
+        const approvalIds = deliveryIds
+          .filter((item) => item.kind === 'approval')
+          .map((item) => item.id);
+        const questionIds = deliveryIds
+          .filter((item) => item.kind === 'question')
+          .map((item) => item.id);
+        if (approvalIds.length)
+          await tx
+            .update(schema.approvals)
+            .set({ deliveredAt: now })
+            .where(
+              and(
+                inArray(schema.approvals.id, approvalIds),
+                isNull(schema.approvals.deliveredAt),
+              ),
+            );
+        if (questionIds.length)
+          await tx
+            .update(schema.agentQuestions)
+            .set({ deliveredAt: now })
+            .where(
+              and(
+                inArray(schema.agentQuestions.id, questionIds),
+                isNull(schema.agentQuestions.deliveredAt),
+              ),
+            );
+      }
       return true;
     });
     if (!started) return;
@@ -520,8 +831,10 @@ export function createRunHandlers({
           continue;
         }
         turnEvents.push(ev);
-        if (ev.type === 'tool_call' || ev.type === 'tool_result')
-          await publish(await saveToolEvent(db, run, ev));
+        if (ev.type === 'tool_call' || ev.type === 'tool_result') {
+          const step = await saveToolEvent(db, run, ev, clock);
+          if (step) await events.publish(step as unknown as EngineEvent);
+        }
         if (ev.type === 'session')
           await db
             .update(schema.agentRuns)
@@ -547,12 +860,6 @@ export function createRunHandlers({
         message: 'Brain stream ended without result',
         retryable: true,
       };
-    if (!fail && !finalText.trim())
-      fail = {
-        code: 'empty_reply',
-        message: 'Brain returned an empty reply',
-        retryable: false,
-      };
     const endedAt = clock().toISOString();
     const appended = [
       ...transcript.turns,
@@ -572,10 +879,13 @@ export function createRunHandlers({
         failure: fail,
         retryDelaysMs,
         clock,
+        gateway,
+        deliveredItemIds: context.deliveryIds ?? [],
       });
     } else {
-      const messageId = await commitDone({
+      const result = await commitTurn({
         db,
+        queue,
         run,
         agent,
         trigger,
@@ -585,15 +895,18 @@ export function createRunHandlers({
         doneSessionId,
         finalText,
         clock,
+        gateway,
+        attempt,
       });
-      if (messageId) {
+      if (result) {
         transitionCommitted = true;
-        await publish({
-          type: 'message.created',
-          orgId: run.orgId,
-          channelId: run.channelId,
-          messageId,
-        });
+        if (result.messageId)
+          await publish({
+            type: 'message.created',
+            orgId: run.orgId,
+            channelId: run.channelId,
+            messageId: result.messageId,
+          });
       }
     }
     if (transitionCommitted)
@@ -619,11 +932,13 @@ export function createRunHandlers({
       );
     let count = 0;
     for (const run of stale) {
+      let closePublisher: (() => Promise<void>) | undefined;
       const [updated] = await db.transaction(async (tx) => {
         const rows = await tx
           .update(schema.agentRuns)
           .set({
             status: 'failed',
+            attempts: sql`${schema.agentRuns.attempts} + 1`,
             errorCode: 'stale',
             errorMessage: 'Stale run',
             finishedAt: clock(),
@@ -637,6 +952,7 @@ export function createRunHandlers({
           )
           .returning({ id: schema.agentRuns.id });
         if (!rows.length) return [];
+        if (gateway) closePublisher = await gateway.closeRun(tx, run.id);
         await tx.insert(schema.agentRunSteps).values({
           id: newId(),
           orgId: run.orgId,
@@ -649,6 +965,7 @@ export function createRunHandlers({
       });
       if (updated) {
         count++;
+        await closePublisher?.();
         await events.publish({
           type: 'run.updated',
           orgId: run.orgId,
@@ -659,5 +976,46 @@ export function createRunHandlers({
     }
     return count;
   };
-  return { executeRun, recoverStaleRuns };
+  const cancelRun = async (runId: string) => {
+    let closePublisher: (() => Promise<void>) | undefined;
+    const changed = await db.transaction(async (tx) => {
+      const [row] = await tx
+        .update(schema.agentRuns)
+        .set({
+          status: 'canceled',
+          errorCode: 'canceled',
+          errorMessage: 'Run canceled',
+          finishedAt: clock(),
+        })
+        .where(
+          and(
+            eq(schema.agentRuns.id, runId),
+            inArray(schema.agentRuns.status, [
+              'queued',
+              'running',
+              'waiting_approval',
+              'waiting_input',
+            ]),
+          ),
+        )
+        .returning({
+          id: schema.agentRuns.id,
+          orgId: schema.agentRuns.orgId,
+          channelId: schema.agentRuns.channelId,
+        });
+      if (!row) return null;
+      if (gateway) closePublisher = await gateway.closeRun(tx, runId);
+      return row;
+    });
+    if (!changed) return false;
+    await closePublisher?.();
+    await events.publish({
+      type: 'run.updated',
+      orgId: changed.orgId,
+      channelId: changed.channelId,
+      runId,
+    });
+    return true;
+  };
+  return { executeRun, recoverStaleRuns, cancelRun };
 }

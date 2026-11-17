@@ -4,8 +4,8 @@ import type {
   BrainEvent,
   BrainTurnWire,
 } from '@agents-yard/protocol';
-import type { JobQueue } from './queue';
 import type { TurnCtx } from './gateway/gateway';
+import type { JobQueue } from './queue';
 
 export const enginePackage = 'agents-yard-engine';
 export type { BrainErrorCode, BrainEvent, BrainTurnWire };
@@ -21,7 +21,8 @@ export interface Brain {
   readonly kind: 'claude_code';
   run(turn: BrainTurn, signal: AbortSignal): AsyncIterable<BrainEvent>;
 }
-export type BrainTurn = BrainTurnWire & { orgId: string; turnCtx: TurnCtx };
+/** BrainTurn always includes toolToken; new engine turns also include turnCtx. */
+export type BrainTurn = BrainTurnWire & { orgId: string; turnCtx?: TurnCtx };
 export type StepDTO = {
   runId: string;
   channelId: string;
@@ -41,7 +42,6 @@ export type EngineEvent =
       messageId: string;
     }
   | { type: 'run.updated'; orgId: string; channelId: string; runId: string }
-  | { type: 'run.step'; step: StepDTO }
   | {
       type: 'run.delta';
       orgId: string;
@@ -49,6 +49,7 @@ export type EngineEvent =
       runId: string;
       text: string;
     };
+export type RunStepEvent = { type: 'run.step'; step: StepDTO };
 export type MessageDTO = {
   id: string;
   channelId: string;
@@ -73,7 +74,14 @@ export type RunDTO = {
   agentId: string;
   channelId: string;
   triggerMessageId: string;
-  status: 'queued' | 'running' | 'done' | 'failed' | 'canceled';
+  status:
+    | 'queued'
+    | 'running'
+    | 'waiting_approval'
+    | 'waiting_input'
+    | 'done'
+    | 'failed'
+    | 'canceled';
   errorCode: BrainErrorCode | 'stale' | null;
 };
 export type EngineDeps = {
@@ -85,5 +93,10 @@ export type EngineDeps = {
   events: { publish(ev: EngineEvent): void | Promise<void> };
   clock?: () => Date;
   retryDelaysMs?: number[];
-  gateway?: { closeRun(tx: import('./queue').Tx, runId: string): Promise<() => Promise<void>> };
+  gateway?: {
+    closeRun(
+      tx: import('./queue').Tx,
+      runId: string,
+    ): Promise<() => Promise<void>>;
+  };
 };
