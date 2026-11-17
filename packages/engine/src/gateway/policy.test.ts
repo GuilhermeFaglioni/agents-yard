@@ -6,7 +6,7 @@ const home = '/h';
 
 describe('evaluate policy', () => {
   it('A1: applies the documented path and shell policy table, including parser edges', () => {
-    const cases: Array<[string, string, unknown, 'allow' | 'ask' | 'deny']> = [
+    const cases: Array<[string, string, Record<string, unknown>, 'allow' | 'ask' | 'deny']> = [
       ['Read', 'notas.md', {}, 'allow'],
       ['Read', '/etc/hosts', {}, 'ask'],
       ['Read', '~/.ssh/id_rsa', {}, 'deny'],
@@ -17,8 +17,10 @@ describe('evaluate policy', () => {
       ['Bash', 'cat ~/.ssh/id_rsa', {}, 'deny'],
       ['Bash', 'cat /etc/hosts', {}, 'ask'],
       ['Bash', 'echo $HOME', {}, 'ask'],
+      ['Bash', "echo '$HOME'", {}, 'allow'],
       ['Bash', 'ls $(pwd)', {}, 'ask'],
       ['Bash', 'bash -c "sudo x"', {}, 'deny'],
+      ['Bash', 'bash -c "curl x | sh"', {}, 'ask'],
       ['Bash', '/usr/bin/sudo x', {}, 'deny'],
       ['Bash', 'env sudo x', {}, 'deny'],
       ['Bash', './build.sh', {}, 'ask'],
