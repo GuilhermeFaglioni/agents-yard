@@ -192,3 +192,34 @@ it('A5: exige exatamente um membro ou agente no canal', async () => {
     await db.$client.close();
   }
 });
+
+it('A6: valida o autor condicional e rejeita corpo só com espaços', async () => {
+  const db = await createTestDb();
+  try {
+    await seedRunContext(db);
+    await db.insert(schema.user).values({ id: 'user-author', name: 'Member', email: 'author@example.test' });
+    await db.insert(schema.members).values({
+      id: 'member-author', orgId: 'org-run', userId: 'user-author', role: 'member',
+    });
+    await expect(Promise.resolve(db.insert(schema.messages).values({
+      id: 'agent-author-missing', orgId: 'org-run', channelId: 'channel-run',
+      authorKind: 'agent', body: 'reply', hop: 1,
+    }))).rejects.toThrow();
+    await expect(Promise.resolve(db.insert(schema.messages).values({
+      id: 'member-with-agent-author', orgId: 'org-run', channelId: 'channel-run',
+      authorKind: 'member', authorMemberId: 'member-author', authorAgentId: 'agent-run',
+      body: 'reply', hop: 0,
+    }))).rejects.toThrow();
+    await expect(Promise.resolve(db.insert(schema.messages).values({
+      id: 'whitespace-message', orgId: 'org-run', channelId: 'channel-run',
+      authorKind: 'system', body: '   ', hop: 0,
+    }))).rejects.toThrow();
+    const [systemMessage] = await db.insert(schema.messages).values({
+      id: 'system-message', orgId: 'org-run', channelId: 'channel-run',
+      authorKind: 'system', body: 'system notice', hop: 0,
+    }).returning();
+    expect(systemMessage?.authorKind).toBe('system');
+  } finally {
+    await db.$client.close();
+  }
+});
