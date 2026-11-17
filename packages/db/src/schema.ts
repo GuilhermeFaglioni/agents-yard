@@ -1,4 +1,6 @@
-import { boolean, pgTable, text, timestamp } from 'drizzle-orm/pg-core';
+import { boolean, integer, jsonb, numeric, pgTable, text, timestamp } from 'drizzle-orm/pg-core';
+
+const createdAt = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
 
 export const user = pgTable('user', {
   id: text('id').primaryKey(),
@@ -51,4 +53,104 @@ export const organizations = pgTable('organizations', {
   name: text('name').notNull(),
   slug: text('slug').notNull().unique(),
   createdAt: timestamp('created_at').notNull().defaultNow(),
+});
+
+export const members = pgTable('members', {
+  id: text('id').primaryKey(),
+  orgId: text('org_id').notNull().references(() => organizations.id),
+  userId: text('user_id').notNull().references(() => user.id),
+  role: text('role').notNull(),
+  createdAt: createdAt(),
+});
+export const channels = pgTable('channels', {
+  id: text('id').primaryKey(),
+  orgId: text('org_id').notNull().references(() => organizations.id),
+  name: text('name').notNull(),
+  createdAt: createdAt(),
+});
+export const channelMembers = pgTable('channel_members', {
+  id: text('id').primaryKey(),
+  orgId: text('org_id').notNull().references(() => organizations.id),
+  channelId: text('channel_id').notNull().references(() => channels.id),
+  memberId: text('member_id').references(() => members.id),
+  agentId: text('agent_id'),
+  createdAt: createdAt(),
+});
+export const machines = pgTable('machines', {
+  id: text('id').primaryKey(),
+  orgId: text('org_id').notNull().references(() => organizations.id),
+  name: text('name').notNull(),
+  tokenHash: text('token_hash').notNull(),
+  online: boolean('online').notNull().default(false),
+  protocolVersion: integer('protocol_version'),
+  lastSeenAt: timestamp('last_seen_at', { withTimezone: true }),
+  createdAt: createdAt(),
+});
+export const agents = pgTable('agents', {
+  id: text('id').primaryKey(),
+  orgId: text('org_id').notNull().references(() => organizations.id),
+  name: text('name').notNull(),
+  handle: text('handle').notNull(),
+  instructions: text('instructions').notNull(),
+  brain: text('brain').notNull(),
+  model: text('model'),
+  machineId: text('machine_id').references(() => machines.id),
+  avatar: jsonb('avatar'),
+  createdAt: createdAt(),
+});
+export const messages = pgTable('messages', {
+  id: text('id').primaryKey(),
+  orgId: text('org_id').notNull().references(() => organizations.id),
+  channelId: text('channel_id').notNull().references(() => channels.id),
+  authorKind: text('author_kind').notNull(),
+  authorMemberId: text('author_member_id').references(() => members.id),
+  authorAgentId: text('author_agent_id').references(() => agents.id),
+  clientId: text('client_id'),
+  body: text('body').notNull(),
+  hop: integer('hop').notNull(),
+  runId: text('run_id'),
+  createdAt: createdAt(),
+});
+export const agentRuns = pgTable('agent_runs', {
+  id: text('id').primaryKey(),
+  orgId: text('org_id').notNull().references(() => organizations.id),
+  agentId: text('agent_id').notNull().references(() => agents.id),
+  channelId: text('channel_id').notNull().references(() => channels.id),
+  triggerMessageId: text('trigger_message_id').notNull().references(() => messages.id),
+  status: text('status').notNull(),
+  hop: integer('hop').notNull(),
+  attempts: integer('attempts').notNull().default(0),
+  transcript: jsonb('transcript').notNull(),
+  brainSessionId: text('brain_session_id'),
+  errorCode: text('error_code'),
+  errorMessage: text('error_message'),
+  heartbeatAt: timestamp('heartbeat_at', { withTimezone: true }),
+  startedAt: timestamp('started_at', { withTimezone: true }),
+  finishedAt: timestamp('finished_at', { withTimezone: true }),
+  createdAt: createdAt(),
+});
+export const agentRunSteps = pgTable('agent_run_steps', {
+  id: text('id').primaryKey(),
+  orgId: text('org_id').notNull().references(() => organizations.id),
+  runId: text('run_id').notNull().references(() => agentRuns.id),
+  seq: integer('seq').notNull(),
+  kind: text('kind').notNull(),
+  data: jsonb('data').notNull(),
+  createdAt: createdAt(),
+});
+export const usageRecords = pgTable('usage_records', {
+  id: text('id').primaryKey(),
+  orgId: text('org_id').notNull().references(() => organizations.id),
+  agentId: text('agent_id').references(() => agents.id),
+  runId: text('run_id').references(() => agentRuns.id),
+  kind: text('kind').notNull(),
+  source: text('source').notNull(),
+  model: text('model').notNull(),
+  inputTokens: integer('input_tokens').notNull(),
+  outputTokens: integer('output_tokens').notNull(),
+  cacheReadTokens: integer('cache_read_tokens').notNull(),
+  cacheWriteTokens: integer('cache_write_tokens').notNull(),
+  costUsd: numeric('cost_usd').notNull(),
+  partial: boolean('partial').notNull(),
+  createdAt: createdAt(),
 });
