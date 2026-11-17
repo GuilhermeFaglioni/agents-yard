@@ -1787,3 +1787,40 @@ it('R1: retryable comum após turn_seq > 1 reconstrói contexto e retoma sessão
     await f.close();
   }
 });
+
+it('R2: retryable após entrega reenvia resultado entregue junto a nova decisão', async () => {
+  const prompts: string[] = [];
+  let calls = 0;
+  const f = await createEngineFixture();
+  try {
+    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish() {} } });
+    const engine = createEngine({
+      db: f.db, queue: f.queue, gateway, events: { publish() {} },
+      brainFor: () => ({
+        kind: 'claude_code',
+        async *run(turn) {
+          calls++;
+          prompts.push(turn.prompt);
+          if (calls === 1) {
+            await gateway.permission(requireTurnCtx(turn), { tool: 'Read', input: { file_path: '/etc/hosts' }, workdir: '/work/agent', home: '/home/runner' });
+            yield { type: 'done', text: '', sessionId: 'session' };
+          } else if (calls === 2) {
+            await gateway.permission(requireTurnCtx(turn), { tool: 'Read', input: { file_path: '/etc/passwd' }, workdir: '/work/agent', home: '/home/runner' });
+            const [approval] = await f.db.select().from(schema.approvals).where(eq(schema.approvals.status, 'pending'));
+            await gateway.decideApproval({ orgId: f.orgId, approvalId: requireRow(approval).id, memberId: f.memberId, decision: 'deny' });
+            yield { type: 'error', code: 'timeout', message: 'timeout', retryable: true };
+          } else yield { type: 'done', text: 'ok', sessionId: 'session' };
+        },
+      }),
+    });
+    const runId = await insertRun(f, '@yardie', new Date());
+    await engine.executeRun(runId);
+    const [initialApproval] = await f.db.select().from(schema.approvals);
+    await gateway.decideApproval({ orgId: f.orgId, approvalId: requireRow(initialApproval).id, memberId: f.memberId, decision: 'approve' });
+    await engine.executeRun(runId);
+    await engine.executeRun(runId);
+    expect(prompts[2]).toContain('Aprovado por Member: Read: /etc/hosts. Pode executar agora.');
+    expect(prompts[2]).toContain('Negado por Member: Read: /etc/passwd.');
+    expect(prompts[2]?.indexOf('/etc/hosts')).toBeLessThan(prompts[2]?.indexOf('/etc/passwd') ?? -1);
+  } finally { await f.close(); }
+});
