@@ -59,6 +59,8 @@ func TestA15GoBrainEventUnionCoversAllContractEvents(t *testing.T) {
 		{Type: "limit", ResetsAt: nil},
 		{Type: "done", Text: "finished", SessionID: "session-1"},
 		{Type: "error", Code: "timeout", Message: "idle", Retryable: true},
+		{Type: "tool_call", ToolUseID: "t1", Name: "Read", Input: map[string]any{"file_path": "a"}, Origin: "cli"},
+		{Type: "tool_result", ToolUseID: "t1", OK: true, Output: "ok"},
 	}
 	for _, event := range events {
 		data, err := json.Marshal(event)

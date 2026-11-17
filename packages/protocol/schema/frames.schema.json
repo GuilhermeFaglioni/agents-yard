@@ -464,6 +464,12 @@
           "$ref": "#/$defs/doneEvent"
         },
         {
+          "$ref": "#/$defs/toolCallEvent"
+        },
+        {
+          "$ref": "#/$defs/toolResultEvent"
+        },
+        {
           "$ref": "#/$defs/errorEvent"
         }
       ]

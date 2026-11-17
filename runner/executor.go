@@ -356,6 +356,7 @@ func runTurnWithTimeoutAndMCP(ctx context.Context, turn brainTurnWire, emit func
 		return nil
 	}
 	var hadResult bool
+	skippedToolUse := map[string]struct{}{}
 	for {
 		select {
 		case <-ctx.Done():
@@ -467,7 +468,11 @@ func runTurnWithTimeoutAndMCP(ctx context.Context, turn brainTurnWire, emit func
 				}
 				if json.Unmarshal(row["message"], &message) == nil {
 					for _, block := range message.Content {
-						if block.Type != "tool_use" || block.Name == "mcp__yard__permission" {
+						if block.Type != "tool_use" {
+							continue
+						}
+						if block.Name == "mcp__yard__permission" {
+							skippedToolUse[block.ID] = struct{}{}
 							continue
 						}
 						origin := "cli"
@@ -495,10 +500,10 @@ func runTurnWithTimeoutAndMCP(ctx context.Context, turn brainTurnWire, emit func
 							if block.Type != "tool_result" {
 								continue
 							}
-							out := toolOutput(block.Content)
-							if len(out) > 16*1024 {
-								out = out[:16*1024]
+							if _, skip := skippedToolUse[block.ID]; skip {
+								continue
 							}
+							out := truncateToolOutput(toolOutput(block.Content))
 							if err := emit(brainEvent{Type: "tool_result", ToolUseID: block.ID, OK: !block.IsError, Output: out}); err != nil {
 								return failTurn("canceled", "event delivery canceled", false)
 							}
@@ -713,4 +718,17 @@ func truncateResult(text string) string {
 		cutIndex--
 	}
 	return text[:cutIndex] + marker
+}
+
+// truncateToolOutput corta em 16 KiB sem partir um caractere UTF-8 (o hub recusa evento maior).
+func truncateToolOutput(out string) string {
+	const max = 16 * 1024
+	if len(out) <= max {
+		return out
+	}
+	cut := max
+	for cut > 0 && !utf8.RuneStart(out[cut]) {
+		cut--
+	}
+	return out[:cut]
 }

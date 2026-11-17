@@ -454,7 +454,10 @@ export function createMachineHub({
         typeof frame.id !== 'string' ||
         typeof frame.turnId !== 'string' ||
         typeof frame.toolToken !== 'string' ||
-        !['list', 'call', 'permission'].includes(String(frame.kind)) ||
+        !(
+          typeof frame.kind === 'string' &&
+          ['list', 'call', 'permission'].includes(frame.kind)
+        ) ||
         typeof frame.workdir !== 'string' ||
         typeof frame.home !== 'string' ||
         (frame.name !== undefined && typeof frame.name !== 'string')

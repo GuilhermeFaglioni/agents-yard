@@ -38,7 +38,11 @@ func startLocalMCP(exchange mcpExchange) (*localMCP, error) {
 	bridge := &localMCP{listener: listener, secret: secret}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/mcp", func(w http.ResponseWriter, r *http.Request) {
-		provided := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		provided, hasBearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if !hasBearer {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
 		providedHash := sha256.Sum256([]byte(provided))
 		secretHash := sha256.Sum256([]byte(secret))
 		if subtle.ConstantTimeCompare(providedHash[:], secretHash[:]) != 1 {
@@ -101,8 +105,12 @@ func startLocalMCP(exchange mcpExchange) (*localMCP, error) {
 			if kind == "permission" {
 				result = map[string]any{"content": []any{map[string]any{"type": "text", "text": string(raw)}}, "isError": false}
 			} else {
-				var call any
+				// Contrato §6: `content` vem como string; o MCP exige lista de blocos.
+				var call map[string]any
 				_ = json.Unmarshal(raw, &call)
+				if text, ok := call["content"].(string); ok {
+					call["content"] = []any{map[string]any{"type": "text", "text": text}}
+				}
 				result = call
 			}
 		case "server/discover":

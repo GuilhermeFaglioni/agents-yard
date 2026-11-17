@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -26,6 +27,7 @@ type turnManager struct {
 	sessionWG  sync.WaitGroup
 	closed     bool
 	mcpPending map[string]chan mcpResultFrame
+	mcpSeq     atomic.Uint64
 }
 
 func newTurnManager(ctx context.Context, writer *protocolWriter) *turnManager {
@@ -105,7 +107,8 @@ func (manager *turnManager) callMCP(ctx context.Context, turnID, token, kind, na
 }
 
 func (manager *turnManager) callMCPWithTimeout(ctx context.Context, turnID, token, kind, name string, input any, workdir string, timeout time.Duration) (json.RawMessage, error) {
-	id := fmt.Sprintf("%s-%d", turnID, time.Now().UnixNano())
+	// Contador atômico: chamadas concorrentes no mesmo turno nunca colidem.
+	id := fmt.Sprintf("%s-%d", turnID, manager.mcpSeq.Add(1))
 	ch := make(chan mcpResultFrame, 1)
 	manager.mu.Lock()
 	if manager.closed {
