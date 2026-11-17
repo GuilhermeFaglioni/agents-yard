@@ -149,6 +149,9 @@ func TestA7MCPCallTimesOutAndClosedSocketFails(t *testing.T) {
 	}
 	manager.close()
 	conn.Close(websocket.StatusNormalClosure, "done")
+	if _, err := manager.callMCPWithTimeout(context.Background(), "turn", "token", "list", "", nil, "/tmp/work", time.Second); err == nil || !strings.Contains(err.Error(), "socket closed") {
+		t.Fatalf("A7: closed socket should fail immediately, got %v", err)
+	}
 }
 
 func TestA3MCPCallSendsTurnContextAndReceivesResult(t *testing.T) {

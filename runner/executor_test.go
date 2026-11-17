@@ -466,8 +466,9 @@ func TestA4PromptIsStdinAndResumeIsAnArgument(t *testing.T) {
 		t.Fatal(err)
 	}
 	argsFile, stdinFile := filepath.Join(t.TempDir(), "args"), filepath.Join(t.TempDir(), "stdin")
+	configPathFile, configCopy := filepath.Join(t.TempDir(), "config-path"), filepath.Join(t.TempDir(), "config.json")
 	fake := filepath.Join(t.TempDir(), "claude")
-	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$ARGS_CAPTURE\"\nenv > \"$ENV_CAPTURE\"\ncat > \"$STDIN_CAPTURE\"\nprintf '%s' '" + strings.ReplaceAll(string(fixture), "'", "'\\''") + "'\n"
+	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$ARGS_CAPTURE\"\nenv > \"$ENV_CAPTURE\"\nprevious=''\nfor arg in \"$@\"; do if [ \"$previous\" = '--mcp-config' ]; then cp \"$arg\" \"$CONFIG_COPY\"; printf '%s' \"$arg\" > \"$CONFIG_PATH_CAPTURE\"; fi; previous=\"$arg\"; done\ncat > \"$STDIN_CAPTURE\"\nprintf '%s' '" + strings.ReplaceAll(string(fixture), "'", "'\\''") + "'\n"
 	if err := os.WriteFile(fake, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -477,6 +478,8 @@ func TestA4PromptIsStdinAndResumeIsAnArgument(t *testing.T) {
 	t.Setenv("STDIN_CAPTURE", stdinFile)
 	envFile := filepath.Join(t.TempDir(), "env")
 	t.Setenv("ENV_CAPTURE", envFile)
+	t.Setenv("CONFIG_PATH_CAPTURE", configPathFile)
+	t.Setenv("CONFIG_COPY", configCopy)
 	resume := "resume-123"
 	result := runTurn(context.Background(), brainTurnWire{
 		RunID: "run-1", Agent: brainAgentWire{ID: "agent-12345678", Handle: "helper", Name: "Helper", Model: stringPtr("sonnet")},
@@ -500,6 +503,27 @@ func TestA4PromptIsStdinAndResumeIsAnArgument(t *testing.T) {
 	}
 	if slices.Contains(args, "private-turn-token") {
 		t.Fatal("A10: toolToken leaked into CLI argv")
+	}
+	configPathBytes, err := os.ReadFile(configPathFile)
+	if err != nil {
+		t.Fatalf("A1: fake CLI did not receive mcp config path: %v", err)
+	}
+	if _, err := os.Stat(string(configPathBytes)); !os.IsNotExist(err) {
+		t.Fatalf("A6: turn left MCP config on disk: %s (%v)", configPathBytes, err)
+	}
+	configData, err := os.ReadFile(configCopy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config struct {
+		MCPServers map[string]struct {
+			Type    string            `json:"type"`
+			URL     string            `json:"url"`
+			Headers map[string]string `json:"headers"`
+		} `json:"mcpServers"`
+	}
+	if json.Unmarshal(configData, &config) != nil || config.MCPServers["yard"].Type != "http" || !strings.HasPrefix(config.MCPServers["yard"].URL, "http://127.0.0.1:") || !strings.HasPrefix(config.MCPServers["yard"].Headers["Authorization"], "Bearer ") {
+		t.Fatalf("A1: invalid MCP config captured by fake CLI: %s", configData)
 	}
 	env, err := os.ReadFile(envFile)
 	if err != nil {
