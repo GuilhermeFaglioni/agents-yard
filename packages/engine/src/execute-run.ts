@@ -384,6 +384,8 @@ export function createRunHandlers({
           and(
             eq(schema.agentRuns.id, runId),
             eq(schema.agentRuns.status, 'queued'),
+            // Leitura obsoleta: outra tentativa já rodou desde que lemos a run.
+            eq(schema.agentRuns.attempts, run.attempts),
           ),
         )
         .returning({ id: schema.agentRuns.id });
