@@ -13,6 +13,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 )
 
 type brainTurnWire struct {
@@ -189,6 +190,22 @@ func runTurnWithTimeout(ctx context.Context, turn brainTurnWire, emit func(brain
 	timer := time.NewTimer(idleTimeout)
 	defer timer.Stop()
 	var finalText, sessionID string
+	var modelName string
+	var pendingText strings.Builder
+	var batchTimer *time.Timer
+	var batchChannel <-chan time.Time
+	flushText := func() error {
+		if pendingText.Len() == 0 {
+			return nil
+		}
+		text := pendingText.String()
+		pendingText.Reset()
+		batchChannel = nil
+		if batchTimer != nil {
+			batchTimer.Stop()
+		}
+		return emit(brainEvent{Type: "text_delta", Text: text})
+	}
 	var hadResult bool
 	for {
 		select {
@@ -200,8 +217,15 @@ func runTurnWithTimeout(ctx context.Context, turn brainTurnWire, emit func(brain
 			killProcessGroup(cmd.Process.Pid)
 			_ = cmd.Wait()
 			return failTurn("timeout", "Claude Code produced no output before the idle timeout", true)
+		case <-batchChannel:
+			if err := flushText(); err != nil {
+				killProcessGroup(cmd.Process.Pid)
+				_ = cmd.Wait()
+				return failTurn("canceled", "event delivery canceled", false)
+			}
 		case item := <-lines:
 			if item.done {
+				_ = flushText()
 				goto finished
 			}
 			if item.err != nil {
@@ -229,6 +253,9 @@ func runTurnWithTimeout(ctx context.Context, turn brainTurnWire, emit func(brain
 			_ = json.Unmarshal(row["type"], &typ)
 			switch typ {
 			case "system", "stream_event":
+				if typ == "system" {
+					_ = json.Unmarshal(row["model"], &modelName)
+				}
 				var sid string
 				_ = json.Unmarshal(row["session_id"], &sid)
 				if sid != "" && sessionID == "" {
@@ -241,19 +268,31 @@ func runTurnWithTimeout(ctx context.Context, turn brainTurnWire, emit func(brain
 				}
 				if typ == "stream_event" {
 					if text := streamText(row["event"]); text != "" {
-						if err := emit(brainEvent{Type: "text_delta", Text: text}); err != nil {
-							killProcessGroup(cmd.Process.Pid)
-							_ = cmd.Wait()
-							return failTurn("canceled", "event delivery canceled", false)
+						pendingText.WriteString(text)
+						if batchChannel == nil {
+							batchTimer = time.NewTimer(50 * time.Millisecond)
+							batchChannel = batchTimer.C
 						}
 					}
 				}
 			case "rate_limit_event":
+				if err := flushText(); err != nil {
+					return failTurn("canceled", "event delivery canceled", false)
+				}
 				if rateLimitDenied(row) {
 					_ = emit(brainEvent{Type: "limit", ResetsAt: rateReset(row)})
 				}
 			case "result":
 				hadResult = true
+				if err := flushText(); err != nil {
+					return failTurn("canceled", "event delivery canceled", false)
+				}
+				errorResult := boolField(row["is_error"])
+				if raw, ok := row["result"]; !errorResult && (!ok || len(raw) == 0 || raw[0] != '"') {
+					killProcessGroup(cmd.Process.Pid)
+					_ = cmd.Wait()
+					return failTurn("protocol", "Claude Code result omitted textual result", false)
+				}
 				_ = json.Unmarshal(row["result"], &finalText)
 				if finalText == "" {
 					var errors []string
@@ -268,11 +307,13 @@ func runTurnWithTimeout(ctx context.Context, turn brainTurnWire, emit func(brain
 					Write  int64 `json:"cache_creation_input_tokens"`
 				}
 				_ = json.Unmarshal(row["usage"], &usage)
-				if boolField(row["is_error"]) {
+				if errorResult {
 					return classifyCLIError(finalText, stderr.String())
 				}
-				var model string
-				_ = json.Unmarshal(row["model"], &model)
+				model := modelName
+				if resultModel := stringField(row["model"]); resultModel != "" {
+					model = resultModel
+				}
 				if err := emit(brainEvent{Type: "usage", Source: "plan", Model: model, InputTokens: usage.Input, OutputTokens: usage.Output, CacheReadTokens: usage.Read, CacheWriteTokens: usage.Write, CostUSD: 0, Partial: false}); err != nil {
 					return failTurn("canceled", "event delivery canceled", false)
 				}
@@ -281,10 +322,10 @@ func runTurnWithTimeout(ctx context.Context, turn brainTurnWire, emit func(brain
 	}
 finished:
 	if err := cmd.Wait(); err != nil && !hadResult {
-		return classifyCLIError("", stderr.String())
+		return failTurn("crashed", "Claude Code exited without a result", true)
 	}
 	if !hadResult {
-		return classifyCLIError("", stderr.String())
+		return failTurn("crashed", "Claude Code exited without a result", true)
 	}
 	if strings.TrimSpace(finalText) == "" {
 		return failTurn("empty_reply", "Claude Code returned an empty reply", false)
@@ -348,6 +389,12 @@ func boolField(raw json.RawMessage) bool {
 	return value
 }
 
+func stringField(raw json.RawMessage) string {
+	var value string
+	_ = json.Unmarshal(raw, &value)
+	return value
+}
+
 func classifyCLIError(message, stderr string) turnResult {
 	text := strings.ToLower(message + " " + stderr)
 	switch {
@@ -360,7 +407,7 @@ func classifyCLIError(message, stderr string) turnResult {
 	case strings.Contains(text, "no conversation found"):
 		return failTurn("session_lost", "Claude session was not found", true)
 	default:
-		return failTurn("crashed", "Claude Code exited without a successful result", true)
+		return failTurn("unknown", "Claude Code returned an unrecognized error", false)
 	}
 }
 
@@ -403,5 +450,9 @@ func truncateResult(text string) string {
 	if len(text) <= max {
 		return text
 	}
-	return text[:max-len(marker)] + marker
+	cut := text[:max-len(marker)]
+	for !utf8.ValidString(cut) {
+		cut = cut[:len(cut)-1]
+	}
+	return cut + marker
 }
