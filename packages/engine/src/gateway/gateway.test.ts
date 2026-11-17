@@ -81,3 +81,20 @@ it('A4: an approved action is allowed once and a later repeat asks again', async
     await f.close();
   }
 });
+
+it('A5: the fourth pending request in one turn is denied without creating an approval', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f);
+    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish() {} } });
+    const results = [];
+    for (const path of ['/etc/hosts', '/etc/passwd', '/tmp/outside', '/var/log/system.log'])
+      results.push(await gateway.permission(ctx, { tool: 'Read', input: { file_path: path }, workdir: '/work/agent', home: '/home/runner' }));
+    const approvals = await f.db.select().from(schema.approvals);
+    expect(approvals).toHaveLength(3);
+    expect(approvals.every((approval) => approval.status === 'pending')).toBe(true);
+    expect(results[3]).toEqual({ behavior: 'deny', message: expect.stringContaining('Você já pediu 3 coisas') });
+  } finally {
+    await f.close();
+  }
+});
