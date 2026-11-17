@@ -327,6 +327,55 @@ export const approvals = pgTable(
     ),
   ],
 );
+export const agentQuestions = pgTable(
+  'agent_questions',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id),
+    runId: text('run_id')
+      .notNull()
+      .references(() => agentRuns.id),
+    agentId: text('agent_id')
+      .notNull()
+      .references(() => agents.id),
+    channelId: text('channel_id')
+      .notNull()
+      .references(() => channels.id),
+    askedMemberId: text('asked_member_id')
+      .notNull()
+      .references(() => members.id),
+    question: text('question').notNull(),
+    options: jsonb('options').notNull().default([]),
+    status: text('status').notNull().default('pending'),
+    answer: text('answer'),
+    answeredByMemberId: text('answered_by_member_id').references(
+      () => members.id,
+    ),
+    answeredAt: timestamp('answered_at', { withTimezone: true }),
+    expiresAt: timestamp('expires_at', { withTimezone: true })
+      .notNull()
+      .default(sql`now() + interval '24 hours'`),
+    deliveredAt: timestamp('delivered_at', { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    check(
+      'agent_questions_status_check',
+      sql`${table.status} in ('pending', 'answered', 'expired')`,
+    ),
+    check(
+      'agent_questions_question_length_check',
+      sql`char_length(${table.question}) between 1 and 4000`,
+    ),
+    index('agent_questions_run_id_index').on(table.runId),
+    index('agent_questions_status_expires_at_index').on(
+      table.status,
+      table.expiresAt,
+    ),
+  ],
+);
 export const usageRecords = pgTable(
   'usage_records',
   {

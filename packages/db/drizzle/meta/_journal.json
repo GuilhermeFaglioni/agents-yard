@@ -36,6 +36,13 @@
       "when": 1794914189378,
       "tag": "0004_green_gunslinger",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1794914241644,
+      "tag": "0005_naive_morlocks",
+      "breakpoints": true
     }
   ]
 }
