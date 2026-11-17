@@ -192,6 +192,62 @@ it('A7: retoma a sessão com mensagens novas e systemPrompt estável', async () 
   }
 });
 
+it('A8: retentativas usam novo job e falha final publica transições', async () => {
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run() { yield { type: 'error', code: 'timeout', message: 'try again', retryable: true }; },
+  }));
+  try {
+    const runId = await insertRun(f, '@yardie', new Date());
+    await f.engine.executeRun(runId);
+    expect(await f.engine.loadRun(runId)).toMatchObject({ status: 'queued', errorCode: 'timeout' });
+    expect(f.queue.jobs[0]).toMatchObject({ jobKey: `run:${runId}:2`, priority: 0 });
+    expect(f.queue.jobs[0]?.runAt?.getTime()).toBeGreaterThanOrEqual(Date.now() + 4900);
+    expect(f.queue.jobs[0]?.runAt?.getTime()).toBeLessThanOrEqual(Date.now() + 5100);
+    for (let attempt = 2; attempt <= 4; attempt++) await f.engine.executeRun(runId);
+    expect(await f.engine.loadRun(runId)).toMatchObject({ status: 'failed', errorCode: 'timeout' });
+    expect(f.queue.jobs).toHaveLength(3);
+    expect((f.events as Array<{ type: string }>).filter((event) => event.type === 'run.updated')).toHaveLength(8);
+  } finally { await f.close(); }
+});
+
+it('A9: cli_not_logged_in é permanente e grava passo error', async () => {
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code', async *run() { yield { type: 'error', code: 'cli_not_logged_in', message: 'login', retryable: false }; },
+  }));
+  try {
+    const runId = await insertRun(f, '@yardie', new Date());
+    await f.engine.executeRun(runId);
+    expect(await f.engine.loadRun(runId)).toMatchObject({ status: 'failed', errorCode: 'cli_not_logged_in' });
+    expect((await f.db.select().from(schema.agentRunSteps)).map((step) => step.kind)).toEqual(['context', 'error']);
+  } finally { await f.close(); }
+});
+
+it('A11: done vazio falha como empty_reply sem inserir mensagem', async () => {
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code', async *run() { yield { type: 'done', text: '  ', sessionId: null }; },
+  }));
+  try {
+    const runId = await insertRun(f, '@yardie', new Date());
+    await f.engine.executeRun(runId);
+    expect(await f.engine.loadRun(runId)).toMatchObject({ status: 'failed', errorCode: 'empty_reply' });
+    expect((await f.db.select().from(schema.messages)).filter((message) => message.authorKind === 'agent')).toHaveLength(0);
+  } finally { await f.close(); }
+});
+
+it('A12: stream sem terminal vira crashed retentável', async () => {
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code', async *run() { yield { type: 'limit', resetsAt: null }; },
+  }));
+  try {
+    const runId = await insertRun(f, '@yardie', new Date());
+    await f.engine.executeRun(runId);
+    expect(await f.engine.loadRun(runId)).toMatchObject({ status: 'queued', errorCode: 'crashed' });
+    const transcript = (await f.db.select().from(schema.agentRuns))[0]?.transcript as { turns: Array<{ events: unknown[] }> };
+    expect(transcript.turns[0]?.events).toEqual([{ type: 'limit', resetsAt: null }]);
+  } finally { await f.close(); }
+});
+
 it('A15: resposta do agente que menciona outro não cria execução', async () => {
   const f = await createEngineFixture(() => ({
     kind: 'claude_code',
