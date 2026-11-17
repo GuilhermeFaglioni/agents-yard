@@ -1,21 +1,24 @@
-import { uiPackage } from '@agents-yard/ui';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { createRouter, RouterProvider } from '@tanstack/react-router';
+import { RouterProvider } from '@tanstack/react-router';
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { I18nextProvider } from 'react-i18next';
+import { fetchApi } from './chat/api';
+import { wsRealtime } from './chat/realtime';
 import i18n from './i18n';
-import { routeTree } from './routes';
+import { authClient } from './lib/auth';
+import { createAppRouter } from './router';
 import './styles.css';
 
-const router = createRouter({ routeTree });
+const router = createAppRouter({
+  getSession: async () => {
+    const { data } = await authClient.getSession();
+    return data ? { user: data.user } : null;
+  },
+  api: fetchApi,
+  realtime: wsRealtime,
+});
 const queryClient = new QueryClient();
-void uiPackage;
-declare module '@tanstack/react-router' {
-  interface Register {
-    router: typeof router;
-  }
-}
 
 const rootElement = document.getElementById('root');
 if (!rootElement) throw new Error('Elemento raiz ausente');
