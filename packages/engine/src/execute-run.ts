@@ -124,6 +124,7 @@ export function createRunHandlers({
     const turnEvents: BrainEvent[] = [];
     let finalText = '';
     let fail: { code: string; message: string; retryable: boolean } | undefined;
+    let lastHeartbeatAt = now.getTime();
     const publish = async (ev: EngineEvent) => events.publish(ev);
     await publish({
       type: 'run.updated',
@@ -136,6 +137,11 @@ export function createRunHandlers({
         turn,
         new AbortController().signal,
       )) {
+        const tick = clock();
+        if (tick.getTime() - lastHeartbeatAt >= 15_000) {
+          await db.update(schema.agentRuns).set({ heartbeatAt: tick }).where(and(eq(schema.agentRuns.id, runId), eq(schema.agentRuns.status, 'running')));
+          lastHeartbeatAt = tick.getTime();
+        }
         if (ev.type === 'text_delta') {
           finalText += ev.text;
           await publish({
@@ -154,7 +160,7 @@ export function createRunHandlers({
             await db
               .update(schema.agentRuns)
               .set({ brainSessionId: ev.sessionId })
-              .where(eq(schema.agentRuns.id, runId));
+              .where(and(eq(schema.agentRuns.id, runId), eq(schema.agentRuns.status, 'running')));
           continue;
         }
         if (ev.type === 'error') {
@@ -169,9 +175,12 @@ export function createRunHandlers({
           await db
             .update(schema.agentRuns)
             .set({ brainSessionId: ev.sessionId })
-            .where(eq(schema.agentRuns.id, runId));
+              .where(and(eq(schema.agentRuns.id, runId), eq(schema.agentRuns.status, 'running')));
         if (ev.type === 'usage')
-          await db.insert(schema.usageRecords).values({
+          await db.transaction(async (tx) => {
+            const [active] = await tx.select({ id: schema.agentRuns.id }).from(schema.agentRuns).where(and(eq(schema.agentRuns.id, runId), eq(schema.agentRuns.status, 'running')));
+            if (!active) return;
+            await tx.insert(schema.usageRecords).values({
             id: newId(),
             orgId: run.orgId,
             agentId: agent.id,
@@ -185,6 +194,7 @@ export function createRunHandlers({
             cacheWriteTokens: ev.cacheWriteTokens,
             costUsd: String(ev.costUsd),
             partial: ev.partial,
+            });
           });
       }
     } catch (e) {
@@ -211,9 +221,10 @@ export function createRunHandlers({
       ...transcript.turns,
       { attempt, prompt, events: turnEvents, endedAt },
     ];
+    let transitionCommitted = false;
     if (fail) {
       const retry = fail.retryable && attempt < 4;
-      await db.transaction(async (tx) => {
+      transitionCommitted = await db.transaction(async (tx) => {
         const [cas] = await tx
           .update(schema.agentRuns)
           .set({
@@ -230,7 +241,7 @@ export function createRunHandlers({
             ),
           )
           .returning({ id: schema.agentRuns.id });
-        if (!cas) return;
+        if (!cas) return false;
         const [mx] = await tx
           .select({
             n: sql<number>`coalesce(max(${schema.agentRunSteps.seq}),0)`,
@@ -255,9 +266,10 @@ export function createRunHandlers({
               clock().getTime() + (retryDelaysMs[attempt - 1] ?? 0),
             ),
           });
+        return true;
       });
     } else {
-      const [cas] = await db.transaction(async (tx) => {
+      const cas = await db.transaction(async (tx) => {
         const changed = await tx
           .update(schema.agentRuns)
           .set({
@@ -272,7 +284,7 @@ export function createRunHandlers({
             ),
           )
           .returning({ id: schema.agentRuns.id });
-        if (!changed.length) return [];
+        if (!changed.length) return null;
         const [mx] = await tx
           .select({
             n: sql<number>`coalesce(max(${schema.agentRunSteps.seq}),0)`,
@@ -309,22 +321,25 @@ export function createRunHandlers({
             data: { messageId: msgId },
           },
         ]);
-        return [{ id: msgId }];
+        return msgId;
       });
-      if (cas)
+      if (cas) {
+        transitionCommitted = true;
         await publish({
           type: 'message.created',
           orgId: run.orgId,
           channelId: run.channelId,
-          messageId: cas.id,
+          messageId: cas,
         });
+      }
     }
-    await publish({
-      type: 'run.updated',
-      orgId: run.orgId,
-      channelId: run.channelId,
-      runId,
-    });
+    if (transitionCommitted)
+      await publish({
+        type: 'run.updated',
+        orgId: run.orgId,
+        channelId: run.channelId,
+        runId,
+      });
   };
   const recoverStaleRuns = async function recoverStaleRuns(
     olderThanMs: number,
