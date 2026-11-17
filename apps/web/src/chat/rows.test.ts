@@ -118,7 +118,7 @@ describe('A3b lista de linhas', () => {
     expect(r[1]?.errorText).toBe('A execução parou de responder.');
   });
 
-  it('a linha em formação agrupa com a mensagem anterior do mesmo agente', () => {
+  it('a linha em formação traz os campos da mensagem do agente (agrupamento em groupRows)', () => {
     const s = apply(
       base,
       {
