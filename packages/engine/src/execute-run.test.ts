@@ -119,6 +119,7 @@ it('A6: execução bem-sucedida grava resposta, passos e atualizações', async 
       handle: 'yardie',
       instructions: 'Ajude.',
       brain: 'claude_code',
+      effort: 'low',
     });
     await db.insert(schema.channelMembers).values([
       { id: newId(), orgId, channelId, memberId },
@@ -160,12 +161,14 @@ it('A6: execução bem-sucedida grava resposta, passos e atualizações', async 
       { type: 'done', text: 'olá', sessionId: 's1' },
     ] as const;
     const events: string[] = [];
+    const efforts: Array<BrainTurn['agent']['effort']> = [];
     const engine = createEngine({
       db,
       queue: new MemoryJobQueue(),
       brainFor: () => ({
         kind: 'claude_code',
-        async *run() {
+        async *run(turn) {
+          efforts.push(turn.agent.effort);
           yield* output;
         },
       }),
@@ -176,6 +179,7 @@ it('A6: execução bem-sucedida grava resposta, passos e atualizações', async 
       },
     });
     await engine.executeRun(runId);
+    expect(efforts).toEqual(['low']);
     expect((await engine.loadRun(runId)).status).toBe('done');
     const runRow = (await db.select().from(schema.agentRuns)).find(
       (r) => r.id === runId,
@@ -1250,6 +1254,7 @@ it('R11: loadMessage e loadRun montam DTOs do contrato', async () => {
       body: 'hello',
       hop: 0,
       clientId: 'client',
+      rootMessageId: null,
       author: { kind: 'member', id: f.memberId, name: 'Member' },
       runId: null,
     });
@@ -1268,6 +1273,7 @@ it('R11: loadMessage e loadRun montam DTOs do contrato', async () => {
       triggerMessageId: messageId,
       status: 'queued',
       errorCode: null,
+      reason: 'mention',
       updatedAt: '2026-01-01T00:00:03.000Z',
     });
   } finally {

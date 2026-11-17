@@ -8,6 +8,7 @@ import type { Db } from '@agents-yard/db';
 import { schema } from '@agents-yard/db';
 import type { BrainEvent, BrainTurn } from '@agents-yard/engine';
 import type { McpCall, McpResult } from '@agents-yard/protocol';
+import { PROTOCOL_VERSION } from '@agents-yard/protocol';
 import { eq } from 'drizzle-orm';
 
 export interface RunnerSocket {
@@ -118,7 +119,7 @@ function validHello(f: Record<string, unknown>) {
     f.type === 'hello' &&
     typeof f.token === 'string' &&
     f.token.length > 0 &&
-    f.protocolVersion === 3 &&
+    f.protocolVersion === PROTOCOL_VERSION &&
     typeof f.os === 'string' &&
     typeof f.arch === 'string' &&
     typeof f.runnerVersion === 'string' &&
@@ -383,7 +384,7 @@ export function createMachineHub({
       try {
         send(socket, {
           type: 'welcome',
-          protocolVersion: 3,
+          protocolVersion: PROTOCOL_VERSION,
           machineId: machine.id,
         });
       } catch {
@@ -621,7 +622,7 @@ export function createMachineHub({
       );
       return;
     }
-    if ((protocolForSocket.get(socket) ?? 0) !== 3) {
+    if ((protocolForSocket.get(socket) ?? 0) !== PROTOCOL_VERSION) {
       yield errorEvent(
         'machine_offline',
         'Runner protocol version does not support brain.turn',

@@ -687,6 +687,7 @@ describe('server API', () => {
       hop: 0,
       createdAt: new Date().toISOString(),
       clientId: null,
+      rootMessageId: null,
       author: { kind: 'member' as const, id: memberId, name: 'Test User' },
       runId: null,
     };
@@ -697,6 +698,7 @@ describe('server API', () => {
       triggerMessageId: message.id,
       status: 'running' as const,
       errorCode: null,
+      reason: 'mention' as const,
       updatedAt: new Date().toISOString(),
     };
     let messageLoads = 0;

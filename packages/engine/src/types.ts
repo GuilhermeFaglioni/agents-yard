@@ -58,6 +58,7 @@ export type MessageDTO = {
   hop: number;
   createdAt: string;
   clientId: string | null;
+  rootMessageId: string | null;
   author:
     | { kind: 'member'; id: string; name: string }
     | {
@@ -84,6 +85,7 @@ export type RunDTO = {
     | 'failed'
     | 'canceled';
   errorCode: BrainErrorCode | 'stale' | null;
+  reason: 'mention' | 'chief' | 'handoff';
   updatedAt: string;
 };
 export type EngineDeps = {

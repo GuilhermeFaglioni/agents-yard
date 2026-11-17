@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Agents Yard runner protocol v3",
+  "title": "Agents Yard runner protocol v4",
   "oneOf": [
     {
       "$ref": "#/$defs/hello"
@@ -44,7 +44,7 @@
           "type": "string"
         },
         "protocolVersion": {
-          "const": 3
+          "const": 4
         },
         "os": {
           "type": "string"
@@ -95,7 +95,7 @@
         },
         "protocolVersion": {
           "type": "integer",
-          "minimum": 3
+          "minimum": 4
         },
         "machineId": {
           "type": "string"
@@ -263,9 +263,13 @@
             },
             "model": {
               "type": ["string", "null"]
+            },
+            "effort": {
+              "type": ["string", "null"],
+              "enum": ["low", "medium", "high", "xhigh", "max", null]
             }
           },
-          "required": ["id", "handle", "name", "model"],
+          "required": ["id", "handle", "name", "model", "effort"],
           "additionalProperties": false
         },
         "sessionKey": {

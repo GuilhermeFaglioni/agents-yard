@@ -96,11 +96,18 @@ export const channels = pgTable(
       .notNull()
       .references(() => organizations.id),
     name: text('name').notNull(),
+    chiefAgentId: text('chief_agent_id').references(() => agents.id),
+    agentsAlwaysReply: boolean('agents_always_reply').notNull().default(false),
+    topic: text('topic').notNull().default(''),
     createdAt: createdAt(),
   },
   (table) => [
     unique('channels_org_name_unique').on(table.orgId, table.name),
     check('channels_name_check', sql`${table.name} ~ '^[a-z0-9-]{1,80}$'`),
+    check(
+      'channels_topic_length_check',
+      sql`char_length(${table.topic}) <= 280`,
+    ),
   ],
 );
 export const channelMembers = pgTable(
@@ -156,18 +163,37 @@ export const agents = pgTable(
     instructions: text('instructions').notNull(),
     brain: text('brain').notNull(),
     model: text('model'),
+    description: text('description').notNull().default(''),
+    effort: text('effort'),
+    role: text('role').notNull().default('agent'),
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
     machineId: text('machine_id').references(() => machines.id),
     avatar: jsonb('avatar'),
     createdAt: createdAt(),
   },
   (table) => [
     unique('agents_org_handle_unique').on(table.orgId, table.handle),
+    uniqueIndex('agents_org_workspace_bot_unique')
+      .on(table.orgId)
+      .where(sql`${table.role} = 'workspace_bot'`),
     check('agents_handle_check', sql`${table.handle} ~ '^[a-z0-9_]{2,32}$'`),
     check(
       'agents_name_check',
       sql`char_length(${table.name}) between 1 and 80`,
     ),
     check('agents_brain_check', sql`${table.brain} = 'claude_code'`),
+    check(
+      'agents_description_length_check',
+      sql`char_length(${table.description}) <= 280`,
+    ),
+    check(
+      'agents_effort_check',
+      sql`${table.effort} is null or ${table.effort} in ('low', 'medium', 'high', 'xhigh', 'max')`,
+    ),
+    check(
+      'agents_role_check',
+      sql`${table.role} in ('agent', 'workspace_bot')`,
+    ),
   ],
 );
 export const messages = pgTable(
@@ -187,6 +213,9 @@ export const messages = pgTable(
     body: text('body').notNull(),
     hop: integer('hop').notNull(),
     runId: text('run_id').references((): AnyPgColumn => agentRuns.id),
+    rootMessageId: text('root_message_id').references(
+      (): AnyPgColumn => messages.id,
+    ),
     createdAt: createdAt(),
   },
   (table) => [
@@ -241,6 +270,7 @@ export const agentRuns = pgTable(
     brainSessionId: text('brain_session_id'),
     errorCode: text('error_code'),
     errorMessage: text('error_message'),
+    reason: text('reason').notNull().default('mention'),
     heartbeatAt: timestamp('heartbeat_at', { withTimezone: true }),
     startedAt: timestamp('started_at', { withTimezone: true }),
     finishedAt: timestamp('finished_at', { withTimezone: true }),
@@ -256,6 +286,10 @@ export const agentRuns = pgTable(
       sql`${table.status} in ('queued', 'running', 'waiting_approval', 'waiting_input', 'done', 'failed', 'canceled')`,
     ),
     check('agent_runs_hop_check', sql`${table.hop} >= 0`),
+    check(
+      'agent_runs_reason_check',
+      sql`${table.reason} in ('mention', 'chief', 'handoff')`,
+    ),
   ],
 );
 export const agentRunSteps = pgTable(

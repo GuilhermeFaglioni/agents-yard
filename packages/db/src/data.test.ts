@@ -1,6 +1,14 @@
 import { expect, it } from 'bun:test';
-import { eq } from 'drizzle-orm';
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { PGlite } from '@electric-sql/pglite';
+import { eq, sql } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/pglite';
+import { migrate } from 'drizzle-orm/pglite/migrator';
 import { newId, schema, seedWorkspace } from './index';
+import * as dbSchema from './schema';
 import { createTestDb } from './testing';
 
 it('A1: todas as tabelas do passo aceitam uma linha válida', async () => {
@@ -109,6 +117,178 @@ it('A1: todas as tabelas do passo aceitam uma linha válida', async () => {
     expect(await db.select().from(schema.machines)).toHaveLength(1);
     expect(await db.select().from(schema.channels)).toHaveLength(1);
     expect(await db.select().from(schema.members)).toHaveLength(1);
+  } finally {
+    await db.$client.close();
+  }
+});
+
+it('A1: migração promove o agente mais antigo de cada org e limita o bot a um', async () => {
+  const client = new PGlite();
+  const db = drizzle(client, { schema: dbSchema });
+  const migrationsDir = fileURLToPath(new URL('../drizzle/', import.meta.url));
+  const temporaryDir = await mkdtemp(join(tmpdir(), 'agents-yard-passo3-'));
+  try {
+    const baselineDir = join(temporaryDir, 'baseline');
+    const metadataDir = join(baselineDir, 'meta');
+    await mkdir(metadataDir, { recursive: true });
+    for (const name of [
+      '0000_foamy_blockbuster.sql',
+      '0001_passo1_esquema.sql',
+      '0002_closed_talisman.sql',
+    ]) {
+      await cp(join(migrationsDir, name), join(baselineDir, name));
+    }
+    const journal = JSON.parse(
+      await readFile(join(migrationsDir, 'meta/_journal.json'), 'utf8'),
+    ) as { entries: unknown[]; [key: string]: unknown };
+    await writeFile(
+      join(metadataDir, '_journal.json'),
+      JSON.stringify({ ...journal, entries: journal.entries.slice(0, 3) }),
+    );
+    await migrate(db, { migrationsFolder: baselineDir });
+    await client.query(`
+      insert into organizations (id, name, slug) values
+        ('org-single', 'Single', 'single'),
+        ('org-many', 'Many', 'many')
+    `);
+    await client.query(`
+      insert into agents (id, org_id, name, handle, instructions, brain, created_at) values
+        ('agent-single', 'org-single', 'Single', 'single', 'x', 'claude_code', '2026-01-01T00:00:00Z'),
+        ('agent-old', 'org-many', 'Old', 'old', 'x', 'claude_code', '2026-01-01T00:00:00Z'),
+        ('agent-new', 'org-many', 'New', 'new', 'x', 'claude_code', '2026-01-02T00:00:00Z')
+    `);
+
+    await cp(
+      join(migrationsDir, '0003_passo3_time.sql'),
+      join(baselineDir, '0003_passo3_time.sql'),
+    );
+    await writeFile(
+      join(metadataDir, '_journal.json'),
+      await readFile(join(migrationsDir, 'meta/_journal.json')),
+    );
+    await migrate(db, { migrationsFolder: baselineDir });
+
+    const rows = await db.execute(sql`
+      select id, role, description from agents order by id
+    `);
+    expect(rows.rows).toEqual([
+      { id: 'agent-new', role: 'agent', description: '' },
+      {
+        id: 'agent-old',
+        role: 'workspace_bot',
+        description:
+          'Bot do workspace: conhece o Agents Yard, responde quando ninguém foi chamado e repassa ao agente certo',
+      },
+      {
+        id: 'agent-single',
+        role: 'workspace_bot',
+        description:
+          'Bot do workspace: conhece o Agents Yard, responde quando ninguém foi chamado e repassa ao agente certo',
+      },
+    ]);
+    await expect(
+      client.query(`
+        insert into agents (id, org_id, name, handle, instructions, brain, role)
+        values ('second-bot', 'org-single', 'Second', 'second', 'x', 'claude_code', 'workspace_bot')
+      `),
+    ).rejects.toThrow();
+  } finally {
+    await client.close();
+    await rm(temporaryDir, { recursive: true, force: true });
+  }
+});
+
+it('A2: valida esforço, papel, motivo e limites de texto do passo 3', async () => {
+  const db = await createTestDb();
+  const expectConstraintFailure = async (operation: PromiseLike<unknown>) => {
+    let failed = false;
+    try {
+      await operation;
+    } catch {
+      failed = true;
+    }
+    expect(failed).toBe(true);
+  };
+  try {
+    await db.insert(schema.organizations).values({
+      id: 'org-step3-checks',
+      name: 'Checks',
+      slug: 'step3-checks',
+    });
+    await db.insert(schema.channels).values({
+      id: 'channel-step3-checks',
+      orgId: 'org-step3-checks',
+      name: 'checks',
+      topic: 't'.repeat(280),
+    });
+    await db.insert(schema.machines).values({
+      id: 'machine-step3-checks',
+      orgId: 'org-step3-checks',
+      name: 'checks',
+      tokenHash: 'c'.repeat(64),
+    });
+    await db.insert(schema.agents).values({
+      id: 'agent-step3-checks',
+      orgId: 'org-step3-checks',
+      name: 'Checks',
+      handle: 'checks',
+      instructions: 'Checks',
+      brain: 'claude_code',
+      machineId: 'machine-step3-checks',
+      description: 'd'.repeat(280),
+      effort: 'xhigh',
+      role: 'agent',
+    });
+    await db.insert(schema.messages).values({
+      id: 'message-step3-checks',
+      orgId: 'org-step3-checks',
+      channelId: 'channel-step3-checks',
+      authorKind: 'system',
+      body: 'System notice',
+      hop: 0,
+    });
+    await db.insert(schema.agentRuns).values({
+      id: 'run-step3-checks',
+      orgId: 'org-step3-checks',
+      agentId: 'agent-step3-checks',
+      channelId: 'channel-step3-checks',
+      triggerMessageId: 'message-step3-checks',
+      status: 'queued',
+      hop: 0,
+      transcript: { version: 1, turns: [] },
+      reason: 'handoff',
+    });
+
+    await expectConstraintFailure(
+      db
+        .update(schema.agents)
+        .set({ effort: 'extreme' })
+        .where(eq(schema.agents.id, 'agent-step3-checks')),
+    );
+    await expectConstraintFailure(
+      db
+        .update(schema.agents)
+        .set({ role: 'chief' })
+        .where(eq(schema.agents.id, 'agent-step3-checks')),
+    );
+    await expectConstraintFailure(
+      db
+        .update(schema.agents)
+        .set({ description: 'd'.repeat(281) })
+        .where(eq(schema.agents.id, 'agent-step3-checks')),
+    );
+    await expectConstraintFailure(
+      db
+        .update(schema.channels)
+        .set({ topic: 't'.repeat(281) })
+        .where(eq(schema.channels.id, 'channel-step3-checks')),
+    );
+    await expectConstraintFailure(
+      db
+        .update(schema.agentRuns)
+        .set({ reason: 'automatic' })
+        .where(eq(schema.agentRuns.id, 'run-step3-checks')),
+    );
   } finally {
     await db.$client.close();
   }

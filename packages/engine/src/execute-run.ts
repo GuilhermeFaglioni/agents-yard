@@ -845,6 +845,7 @@ export function createRunHandlers({
         handle: agent.handle,
         name: agent.name,
         model: agent.model,
+        effort: agent.effort as BrainTurn['agent']['effort'],
       },
       sessionKey: `${agent.id}:${run.channelId}`,
       resumeSessionId,
