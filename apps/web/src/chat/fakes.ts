@@ -245,7 +245,9 @@ export function createFakeChat() {
     removeMember: async () => {},
     me: async () => ({
       user: { id: 'm1', name: 'Ana', email: 'ana@example.com' },
-      orgs: [{ id: 'o1', name: 'Agents Yard', slug: 'agents-yard' }],
+      orgs: [
+        { id: 'o1', name: 'Agents Yard', slug: 'agents-yard', role: 'owner' },
+      ],
     }),
     channels: async () => [...chans],
     members: async () => ({

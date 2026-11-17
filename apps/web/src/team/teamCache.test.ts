@@ -8,7 +8,16 @@ const setup = () => {
   const qc = new QueryClient();
   qc.setQueryData<ChannelSummary[]>(
     ['channels', 'o1'],
-    [{ id: 'c1', name: 'geral' }],
+    [
+      {
+        id: 'c1',
+        name: 'geral',
+        topic: '',
+        chiefAgentId: null,
+        agentsAlwaysReply: false,
+        createdAt: new Date(0).toISOString(),
+      },
+    ],
   );
   qc.setQueryData<ChannelMembers>(['members', 'o1', 'c1'], {
     members: [{ id: 'm1', name: 'Ana' }],
@@ -91,7 +100,16 @@ describe('A3: eventos do time no cache', () => {
     const qc = setup();
     qc.setQueryData<ChannelSummary[]>(
       ['channels', 'o1'],
-      [{ id: 'c1', name: 'geral', chiefAgentId: 'a1' }],
+      [
+        {
+          id: 'c1',
+          name: 'geral',
+          topic: '',
+          chiefAgentId: 'a1',
+          agentsAlwaysReply: false,
+          createdAt: new Date(0).toISOString(),
+        },
+      ],
     );
     applyTeamEvent(qc, 'o1', { type: 'agent.deleted', agentId: 'a1' });
     expect(qc.getQueryData<unknown[]>(['agents', 'o1'])).toHaveLength(0);
