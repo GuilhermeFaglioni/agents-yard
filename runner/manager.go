@@ -129,3 +129,5 @@ func (manager *turnManager) close() {
 	manager.turns = make(map[string]*managedTurn)
 	manager.mu.Unlock()
 }
+
+func stringPtr(value string) *string { return &value }

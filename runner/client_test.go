@@ -106,8 +106,6 @@ func TestA2RunnerReconnectsAndRepeatsHandshakeAfterSocketCloses(t *testing.T) {
 	}
 }
 
-func stringPtr(value string) *string { return &value }
-
 func TestConnectionPingIntervalCanBeShortenedAndPongIsHandled(t *testing.T) {
 	pongVerified := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
