@@ -84,7 +84,8 @@ export function layersFor(
     layers.push({ id: 'hair-sides' });
   if (!covers && c.hair !== 'careca') layers.push({ id: 'hair-top' });
   if (c.glasses !== 'nenhum') layers.push({ id: 'glasses' });
-  if (c.head !== 'nenhum') layers.push({ id: c.head === 'nightcap' ? 'nightcap' : `head-${c.head}` });
+  if (c.head !== 'nenhum')
+    layers.push({ id: c.head === 'nightcap' ? 'nightcap' : `head-${c.head}` });
   if (c.bandage) layers.push({ id: 'bandage' });
   if (outfitByState) for (const id of PROPS[state]) layers.push({ id });
   layers.push({ id: size < 36 ? 'indicator-dot' : 'indicator-icon' });

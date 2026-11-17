@@ -4,7 +4,6 @@
  * Fonte da verdade: este arquivo. Descrição e regras de uso: design/design-system.md
  */
 
-
 :root,
 :root[data-theme="dark"] {
   color-scheme: dark;
@@ -101,7 +100,7 @@
   --ay-text-sm: 12.5px;
   --ay-text-base: 14.5px; /* corpo de mensagem */
   --ay-text-md: 16px;
-  --ay-text-lg: 20px;     /* título de canal */
+  --ay-text-lg: 20px; /* título de canal */
   --ay-text-xl: 28px;
   --ay-leading: 1.5;
 
@@ -130,10 +129,10 @@
   --ay-dur-enter: 400ms;
 
   /* Avatar do agente (vetor 120x120, escala livre) */
-  --ay-avatar-sm: 24px;   /* listas e presença */
-  --ay-avatar-md: 48px;   /* mensagens */
-  --ay-avatar-lg: 96px;   /* cartões, ficha do agente */
-  --ay-avatar-xl: 192px;  /* construtor */
+  --ay-avatar-sm: 24px; /* listas e presença */
+  --ay-avatar-md: 48px; /* mensagens */
+  --ay-avatar-lg: 96px; /* cartões, ficha do agente */
+  --ay-avatar-xl: 192px; /* construtor */
   --ay-avatar-radius: 24%;
   /* Fundos por estado (ocioso e digitando usam a cor de identidade do agente: hsl(<matiz> 34% 40%)) */
   --ay-avatar-bg-run: hsl(215 38% 30%);
@@ -148,7 +147,12 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  :root { --ay-dur-fast: 0ms; --ay-dur: 0ms; --ay-dur-slow: 0ms; --ay-dur-enter: 0ms; }
+  :root {
+    --ay-dur-fast: 0ms;
+    --ay-dur: 0ms;
+    --ay-dur-slow: 0ms;
+    --ay-dur-enter: 0ms;
+  }
 }
 
 /* ---------- Ponte para shadcn/ui ---------- */

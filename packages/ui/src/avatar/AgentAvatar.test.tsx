@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { readFileSync, readdirSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { renderToString } from 'react-dom/server';
 import { AgentAvatar } from './AgentAvatar';
@@ -8,8 +8,20 @@ describe('AgentAvatar', () => {
   it('A7: duas instâncias geram IDs de clipPath distintos, role="img" e o aria-label', () => {
     const html = renderToString(
       <div>
-        <AgentAvatar config={null} seed="a" state="idle" size={48} label="Tita, ociosa" />
-        <AgentAvatar config={null} seed="b" state="running" size={48} label="Bruno, executando" />
+        <AgentAvatar
+          config={null}
+          seed="a"
+          state="idle"
+          size={48}
+          label="Tita, ociosa"
+        />
+        <AgentAvatar
+          config={null}
+          seed="b"
+          state="running"
+          size={48}
+          label="Bruno, executando"
+        />
       </div>,
     );
     const ids = [...html.matchAll(/<clipPath id="([^"]+)"/g)].map((m) => m[1]);
@@ -22,7 +34,9 @@ describe('AgentAvatar', () => {
   });
 
   it('A7: a mesma árvore renderizada duas vezes dá o mesmo HTML (SSR estável)', () => {
-    const el = <AgentAvatar config={null} seed="a" state="idle" size={48} label="x" />;
+    const el = (
+      <AgentAvatar config={null} seed="a" state="idle" size={48} label="x" />
+    );
     expect(renderToString(el)).toBe(renderToString(el));
   });
 });
@@ -33,6 +47,8 @@ describe('CSS exportado', () => {
     const files = readdirSync(dir).filter((f) => f.endsWith('.css'));
     expect(files).toContain('styles.css');
     for (const f of files)
-      expect(readFileSync(join(dir, f), 'utf8')).not.toContain('fonts.googleapis.com');
+      expect(readFileSync(join(dir, f), 'utf8')).not.toContain(
+        'fonts.googleapis.com',
+      );
   });
 });

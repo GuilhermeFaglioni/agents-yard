@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'bun:test';
-import { defaultAvatarConfig, parseAvatarConfig } from './config';
+import {
+  type AvatarConfig,
+  defaultAvatarConfig,
+  parseAvatarConfig,
+} from './config';
 
 describe('defaultAvatarConfig', () => {
   it('A1: é estável entre chamadas com o mesmo seed', () => {
@@ -14,7 +18,7 @@ describe('defaultAvatarConfig', () => {
   });
 });
 
-const valid = {
+const valid: unknown = {
   skin: 3,
   hair: 'coque',
   hairC: 0,
@@ -30,13 +34,21 @@ const valid = {
 
 describe('parseAvatarConfig', () => {
   it('A2: aceita um JSON válido do §8.1', () => {
-    expect(parseAvatarConfig(valid)).toEqual(valid);
+    expect(parseAvatarConfig(valid)).toEqual(valid as AvatarConfig);
   });
 
   it('A2: rejeita valor fora das opções', () => {
-    expect(() => parseAvatarConfig({ ...valid, hair: 'moicano' })).toThrow();
-    expect(() => parseAvatarConfig({ ...valid, skin: 6 })).toThrow();
-    expect(() => parseAvatarConfig({ ...valid, hairC: 10 })).toThrow();
-    expect(() => parseAvatarConfig({ ...valid, badge: 2 })).toThrow();
+    expect(() =>
+      parseAvatarConfig({ ...(valid as object), hair: 'moicano' }),
+    ).toThrow();
+    expect(() =>
+      parseAvatarConfig({ ...(valid as object), skin: 6 }),
+    ).toThrow();
+    expect(() =>
+      parseAvatarConfig({ ...(valid as object), hairC: 10 }),
+    ).toThrow();
+    expect(() =>
+      parseAvatarConfig({ ...(valid as object), badge: 2 }),
+    ).toThrow();
   });
 });

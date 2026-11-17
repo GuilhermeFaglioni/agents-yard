@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { type AvatarConfig, defaultAvatarConfig } from './config';
-import { layersFor } from './layers';
+import { type AgentState, layersFor } from './layers';
 
 const base: AvatarConfig = {
   ...defaultAvatarConfig('base'),
@@ -8,7 +8,7 @@ const base: AvatarConfig = {
   facial: 'nenhum',
   head: 'nenhum',
 };
-const ids = (c: AvatarConfig, state = 'idle' as const, o = {}) =>
+const ids = (c: AvatarConfig, state: AgentState = 'idle', o = {}) =>
   layersFor(c, state, { size: 48, outfitByState: true, ...o }).map((l) => l.id);
 
 describe('layersFor — itens de cabeça', () => {
@@ -47,7 +47,9 @@ describe('layersFor — pelos faciais', () => {
     const r = ids({ ...base, facial: 'bigode' });
     expect(r.indexOf('mustache')).toBeGreaterThan(r.indexOf('nose'));
     expect(r.indexOf('mustache')).toBeLessThan(r.indexOf('mouth'));
-    expect(full({ ...base, facial: 'bigode' }).find((l) => l.id === 'mouth')?.dy).toBe(2.5);
+    expect(
+      full({ ...base, facial: 'bigode' }).find((l) => l.id === 'mouth')?.dy,
+    ).toBe(2.5);
     expect(full(base).find((l) => l.id === 'mouth')?.dy ?? 0).toBe(0);
   });
 });
@@ -77,7 +79,9 @@ describe('layersFor — figurino e props por estado', () => {
   }
 
   it('A5: running mantém o chapéu/fone próprio quando já tem fone, e troca boné por fone', () => {
-    expect(ids({ ...base, head: 'bone' }, 'running')).not.toContain('head-bone');
+    expect(ids({ ...base, head: 'bone' }, 'running')).not.toContain(
+      'head-bone',
+    );
     expect(ids({ ...base, head: 'bone' }, 'running')).toContain('head-fone');
   });
 });
