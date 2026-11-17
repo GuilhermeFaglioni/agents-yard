@@ -51,6 +51,7 @@ func (manager *turnManager) runSession(queue <-chan requestFrame) {
 			manager.mu.Lock()
 			turn := manager.turns[request.ID]
 			if turn == nil || turn.replied {
+				delete(manager.turns, request.ID)
 				manager.mu.Unlock()
 				continue
 			}

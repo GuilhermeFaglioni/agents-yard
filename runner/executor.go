@@ -386,8 +386,11 @@ func rateReset(raw map[string]json.RawMessage) *string {
 
 func killProcessGroup(pid int) {
 	_ = syscall.Kill(-pid, syscall.SIGTERM)
-	time.Sleep(50 * time.Millisecond)
-	_ = syscall.Kill(-pid, syscall.SIGKILL)
+	time.AfterFunc(5*time.Second, func() {
+		if err := syscall.Kill(-pid, 0); err == nil {
+			_ = syscall.Kill(-pid, syscall.SIGKILL)
+		}
+	})
 }
 
 func failTurn(code, message string, retryable bool) turnResult {
