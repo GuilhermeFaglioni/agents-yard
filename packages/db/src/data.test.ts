@@ -597,8 +597,8 @@ it('A3: aceita approvals válidas e rejeita status ou execução inválidos', as
       expiresAt: new Date('2026-11-18T00:00:00Z'),
     });
     const [approval] = await db.select().from(schema.approvals);
-    expect(approval.deliveredAt).toBeNull();
-    expect(approval.executedAt).toBeNull();
+    expect(approval?.deliveredAt).toBeNull();
+    expect(approval?.executedAt).toBeNull();
     await expect(
       Promise.resolve(
         db.insert(schema.approvals).values({
@@ -674,11 +674,12 @@ it('A4: aplica padrão de opções e limites de tamanho às perguntas', async ()
       question: 'Qual opção prefere?',
     });
     const [question] = await db.select().from(schema.agentQuestions);
-    expect(question.options).toEqual([]);
-    for (const [id, questionText] of [
+    expect(question?.options).toEqual([]);
+    const invalidQuestions: [string, string][] = [
       ['question-empty', ''],
       ['question-too-long', 'q'.repeat(4001)],
-    ]) {
+    ];
+    for (const [id, questionText] of invalidQuestions) {
       await expect(
         Promise.resolve(
           db.insert(schema.agentQuestions).values({

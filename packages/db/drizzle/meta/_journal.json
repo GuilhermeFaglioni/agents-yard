@@ -19,29 +19,8 @@
     {
       "idx": 2,
       "version": "7",
-      "when": 1794914100502,
-      "tag": "0002_famous_lifeguard",
-      "breakpoints": true
-    },
-    {
-      "idx": 3,
-      "version": "7",
-      "when": 1794914142161,
-      "tag": "0003_young_mentor",
-      "breakpoints": true
-    },
-    {
-      "idx": 4,
-      "version": "7",
-      "when": 1794914189378,
-      "tag": "0004_green_gunslinger",
-      "breakpoints": true
-    },
-    {
-      "idx": 5,
-      "version": "7",
-      "when": 1794914241644,
-      "tag": "0005_naive_morlocks",
+      "when": 1794914363649,
+      "tag": "0002_closed_talisman",
       "breakpoints": true
     }
   ]
