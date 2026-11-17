@@ -158,3 +158,17 @@ it('A3: rejeita dois passos com a mesma sequência na execução', async () => {
     await db.$client.close();
   }
 });
+
+it('A4: rejeita status de execução fora do contrato', async () => {
+  const db = await createTestDb();
+  try {
+    await seedRunContext(db);
+    await expect(Promise.resolve(db.insert(schema.agentRuns).values({
+      id: 'run-invalid-status', orgId: 'org-run', agentId: 'agent-run', channelId: 'channel-run',
+      triggerMessageId: 'message-run', status: 'waiting', hop: 0,
+      transcript: { version: 1, turns: [] },
+    }))).rejects.toThrow();
+  } finally {
+    await db.$client.close();
+  }
+});
