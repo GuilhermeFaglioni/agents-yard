@@ -2,7 +2,11 @@ import { afterEach, expect, it } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { newId, schema } from '@agents-yard/db';
 import { createTestDb } from '@agents-yard/db/testing';
-import { createEngine, MemoryJobQueue } from '@agents-yard/engine';
+import {
+  createEngine,
+  createToolGateway,
+  MemoryJobQueue,
+} from '@agents-yard/engine';
 import { createApp } from './app';
 import { createAuth } from './auth';
 import { createMachineHub } from './machines/hub';
@@ -17,7 +21,7 @@ afterEach(async () => {
   for (const db of databases.splice(0)) await db.$client.close();
 });
 
-it('A11: a posted mention runs through the runner and delivers realtime events', async () => {
+it('A10: the in-memory runner requests permission, receives approval, resumes and completes', async () => {
   const db = await createTestDb();
   databases.push(db);
   const session = await createTestSession(db);
@@ -58,9 +62,58 @@ it('A11: a posted mention runs through the runner and delivers realtime events',
     .insert(schema.channelMembers)
     .values({ id: newId(), orgId, channelId, agentId });
 
-  const hub = createMachineHub({ db });
   const eventBus = createMemoryEventBus();
   const queue = new MemoryJobQueue();
+  const gateway = createToolGateway({
+    db,
+    queue,
+    events: {
+      publish: async (event) => {
+        if (event.type === 'approval.updated')
+          await eventBus.publish({
+            type: event.type,
+            orgId: event.orgId,
+            channelId: event.channelId,
+            approvalId: event.approval.id,
+          });
+        else if (event.type === 'question.updated')
+          await eventBus.publish({
+            type: event.type,
+            orgId: event.orgId,
+            channelId: event.channelId,
+            questionId: event.question.id,
+          });
+        else await eventBus.publish(event);
+      },
+    },
+  });
+  const hub = createMachineHub({
+    db,
+    mcpCall: async (call, turn) => {
+      if (!turn.turnCtx)
+        return {
+          type: 'mcp.result',
+          id: call.id,
+          ok: false,
+          error: { code: 'forbidden', message: 'No turn context' },
+        };
+      const result =
+        call.kind === 'permission'
+          ? await gateway.permission(turn.turnCtx, {
+              tool: call.name ?? '',
+              input: call.input,
+              workdir: call.workdir,
+              home: call.home,
+            })
+          : call.kind === 'list'
+            ? { tools: await gateway.listTools(turn.turnCtx) }
+            : await gateway.call(turn.turnCtx, {
+                name: call.name ?? '',
+                input: call.input,
+              });
+      return { type: 'mcp.result', id: call.id, ok: true, result };
+    },
+  });
   const auth = createAuth({
     db,
     secret: 'test-secret-that-is-at-least-32-characters-long',
@@ -73,15 +126,17 @@ it('A11: a posted mention runs through the runner and delivers realtime events',
     db,
     queue,
     brainFor: (agent) => createRunnerBrain(hub, agent.machineId),
-    events: createEngineEvents(eventBus, (event) =>
-      realtime.publishDelta(event),
+    events: createEngineEvents(
+      eventBus,
+      (event) => realtime.publishDelta(event),
+      (event) => realtime.publishStep(event),
     ),
   });
   realtime = createBrowserRealtime({ db, auth, engine, eventBus });
   const app = createApp({
     db,
     auth,
-    engine,
+    engine: { ...engine, gateway },
     trustedOrigins: ['http://localhost:3000'],
   });
   const server = createServer({ app, hub, realtime, production: false });
@@ -100,26 +155,70 @@ it('A11: a posted mention runs through the runner and delivers realtime events',
     send(frame: string) {
       const parsed = JSON.parse(frame) as Record<string, unknown>;
       runnerFrames.push(parsed);
+      if (parsed.type === 'mcp.result') {
+        const result = parsed.result as { behavior?: string } | undefined;
+        const requestId = String(parsed.id).replace(/^permission-/, '');
+        void (async () => {
+          if (result?.behavior === 'allow')
+            await server.websocket.message(
+              runnerSocket,
+              JSON.stringify({
+                type: 'event',
+                id: requestId,
+                event: { type: 'text_delta', text: 'Pushed ' },
+              }),
+            );
+          await server.websocket.message(
+            runnerSocket,
+            JSON.stringify({
+              type: 'result',
+              id: requestId,
+              ok: true,
+              text: result?.behavior === 'allow' ? 'Pushed' : '',
+              sessionId: 'session-1',
+            }),
+          );
+        })();
+      }
       if (parsed.type === 'request') {
         const id = parsed.id as string;
-        void server.websocket.message(
-          runnerSocket,
-          JSON.stringify({
-            type: 'event',
-            id,
-            event: { type: 'text_delta', text: 'Oi! ' },
-          }),
-        );
-        void server.websocket.message(
-          runnerSocket,
-          JSON.stringify({
-            type: 'result',
-            id,
-            ok: true,
-            text: 'Oi! Como posso ajudar?',
-            sessionId: 'session-1',
-          }),
-        );
+        const turn = parsed.turn as { toolToken: string };
+        void (async () => {
+          await server.websocket.message(
+            runnerSocket,
+            JSON.stringify({
+              type: 'event',
+              id,
+              event: {
+                type: 'tool_call',
+                toolUseId: `toolu-${id}`,
+                name: 'Bash',
+                input: {
+                  command: 'git push origin x',
+                  dangerouslyDisableSandbox: true,
+                },
+                origin: 'cli',
+              },
+            }),
+          );
+          await server.websocket.message(
+            runnerSocket,
+            JSON.stringify({
+              type: 'mcp.call',
+              id: `permission-${id}`,
+              turnId: id,
+              toolToken: turn.toolToken,
+              kind: 'permission',
+              name: 'Bash',
+              input: {
+                command: 'git push origin x',
+                dangerouslyDisableSandbox: true,
+              },
+              workdir: '/tmp/yardie',
+              home: '/tmp/home',
+            }),
+          );
+        })();
       }
     },
     close() {},
@@ -176,7 +275,41 @@ it('A11: a posted mention runs through the runner and delivers realtime events',
   const job = queue.jobs[0];
   expect(job).toBeDefined();
   await engine.executeRun(job?.payload.runId ?? '');
-  expect(await engine.loadRun(job?.payload.runId ?? '')).toMatchObject({
+  const runId = job?.payload.runId ?? '';
+  expect(await engine.loadRun(runId)).toMatchObject({
+    status: 'waiting_approval',
+  });
+  expect(browserFrames).toContainEqual(
+    expect.objectContaining({
+      type: 'approval.updated',
+      approval: expect.objectContaining({ status: 'pending' }),
+    }),
+  );
+  expect(browserFrames).toContainEqual(
+    expect.objectContaining({
+      type: 'run.step',
+      step: expect.objectContaining({ kind: 'tool_call' }),
+    }),
+  );
+  const [approval] = await db.select().from(schema.approvals);
+  if (!approval) throw new Error('Expected pending approval');
+  const decision = await app.request(
+    `/api/orgs/${orgId}/approvals/${approval.id}/decision`,
+    {
+      method: 'POST',
+      headers: {
+        cookie: session.cookie,
+        origin: 'http://localhost:3000',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ decision: 'approve' }),
+    },
+  );
+  expect(decision.status).toBe(200);
+  const resumeJob = queue.jobs.at(-1);
+  expect(resumeJob).toBeDefined();
+  await engine.executeRun(resumeJob?.payload.runId ?? '');
+  expect(await engine.loadRun(runId)).toMatchObject({
     status: 'done',
   });
   expect(browserFrames.map((frame) => frame.type)).toContain('run.updated');
@@ -185,7 +318,7 @@ it('A11: a posted mention runs through the runner and delivers realtime events',
     browserFrames.some(
       (frame) =>
         frame.type === 'message.created' &&
-        (frame.message as { body?: string }).body === 'Oi! Como posso ajudar?',
+        (frame.message as { body?: string }).body === 'Pushed',
     ),
   ).toBe(true);
   await server.websocket.close(runnerSocket);

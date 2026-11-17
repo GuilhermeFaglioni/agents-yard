@@ -40,6 +40,9 @@ it('A12: seeding twice creates one development user and workspace', async () => 
     expect(channels).toHaveLength(1);
     expect(machines).toHaveLength(1);
     expect(agents).toHaveLength(1);
+    expect(agents[0]?.instructions).toContain('criar e editar arquivos');
+    expect(agents[0]?.instructions).toContain('rodar comandos');
+    expect(agents[0]?.instructions).toContain('ask_user');
   } finally {
     await db.$client.close();
   }
