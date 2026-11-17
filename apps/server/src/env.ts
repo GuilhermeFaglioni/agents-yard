@@ -13,4 +13,6 @@ const envSchema = z.object({
   SEED_PASSWORD: z.string().min(1).optional(),
 });
 
-export const env = envSchema.parse(Bun.env);
+export const parseEnv = (input: Record<string, unknown>) =>
+  envSchema.parse(input);
+export const env = parseEnv(Bun.env);
