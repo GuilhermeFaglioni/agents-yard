@@ -53,6 +53,26 @@ describe('MachineHub', () => {
     expect(await second).toEqual({ value: { type: 'done', text: 'oi', sessionId: 's1' }, done: false });
     expect(await iterator.next()).toEqual({ value: undefined, done: true });
   });
+
+  it('A8: offline falha imediatamente, queda e timeout de 60 s encerram com crashed', async () => {
+    const { db, hub, socket } = await connectedHub(); cleanup.push(() => db.$client.close());
+    const offline = hub.request('missing', brainTurn(), new AbortController().signal)[Symbol.asyncIterator]();
+    expect(await offline.next()).toEqual({ value: { type: 'error', code: 'machine_offline', message: 'Runner machine is offline', retryable: true }, done: false });
+
+    const dropped = hub.request('machine', brainTurn(), new AbortController().signal)[Symbol.asyncIterator]();
+    const droppedNext = dropped.next();
+    await waitFor(() => socket.sent.some((value) => JSON.parse(value).type === 'request'));
+    await hub.close(socket);
+    expect(await droppedNext).toEqual({ value: { type: 'error', code: 'crashed', message: 'Runner disconnected', retryable: true }, done: false });
+
+    const second = await connectedHub(); cleanup.push(() => second.db.$client.close());
+    const iter = second.hub.request('machine', brainTurn(), new AbortController().signal)[Symbol.asyncIterator]();
+    const result = iter.next();
+    await waitFor(() => second.socket.sent.some((value) => JSON.parse(value).type === 'request'));
+    second.timers.advance(60_000);
+    expect(second.socket.closed.some((entry) => entry.reason === 'Heartbeat timeout')).toBe(true);
+    expect(await result).toEqual({ value: { type: 'error', code: 'crashed', message: 'Runner disconnected', retryable: true }, done: false });
+  });
 });
 
 function hello(token: string, protocolVersion: number = 2) {
@@ -69,9 +89,10 @@ async function connectedHub() {
   const tokenHash = await Bun.CryptoHasher.hash('sha256', token, 'hex');
   await db.insert(schema.organizations).values({ id: 'org', name: 'Org', slug: 'org' });
   await db.insert(schema.machines).values({ id: 'machine', orgId: 'org', name: 'Runner', tokenHash });
-  const hub = createMachineHub({ db, timers: fakeTimers() });
+  const timers = new ManualTimers();
+  const hub = createMachineHub({ db, timers });
   const socket = new FakeSocket(); hub.open(socket); await hub.message(socket, JSON.stringify(hello(token)));
-  return { db, hub, socket };
+  return { db, hub, socket, timers };
 }
 
 function brainTurn() {
@@ -80,4 +101,12 @@ function brainTurn() {
 
 async function waitFor(predicate: () => boolean) {
   for (let i = 0; i < 20 && !predicate(); i++) await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+class ManualTimers {
+  private callbacks = new Map<number, () => void>();
+  private nextId = 0;
+  setTimeout(callback: () => void, _ms: number) { const id = ++this.nextId; this.callbacks.set(id, callback); return id; }
+  clearTimeout(id: unknown) { this.callbacks.delete(id as number); }
+  advance(_ms: number) { const callbacks = [...this.callbacks.values()]; this.callbacks.clear(); callbacks.forEach((callback) => callback()); }
 }
