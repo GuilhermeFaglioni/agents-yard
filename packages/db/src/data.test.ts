@@ -566,3 +566,73 @@ it('A2: aceita novos tipos de passo e rejeita tipos desconhecidos', async () => 
     await db.$client.close();
   }
 });
+
+it('A3: aceita approvals válidas e rejeita status ou execução inválidos', async () => {
+  const db = await createTestDb();
+  try {
+    await seedRunContext(db);
+    await db.insert(schema.agentRuns).values({
+      id: 'run-approval',
+      orgId: 'org-run',
+      agentId: 'agent-run',
+      channelId: 'channel-run',
+      triggerMessageId: 'message-run',
+      status: 'queued',
+      hop: 0,
+      transcript: { version: 1, turns: [] },
+    });
+    await db.insert(schema.approvals).values({
+      id: 'approval-valid',
+      orgId: 'org-run',
+      runId: 'run-approval',
+      agentId: 'agent-run',
+      channelId: 'channel-run',
+      toolName: 'Write',
+      input: { file_path: 'notes.md' },
+      actionHash: 'hash',
+      title: 'Write notes',
+      detail: 'Create notes.md',
+      expiresAt: new Date('2026-11-18T00:00:00Z'),
+    });
+    const [approval] = await db.select().from(schema.approvals);
+    expect(approval.deliveredAt).toBeNull();
+    expect(approval.executedAt).toBeNull();
+    await expect(
+      Promise.resolve(
+        db.insert(schema.approvals).values({
+          id: 'approval-invalid-status',
+          orgId: 'org-run',
+          runId: 'run-approval',
+          agentId: 'agent-run',
+          channelId: 'channel-run',
+          toolName: 'Write',
+          input: {},
+          actionHash: 'hash-2',
+          title: 'Write notes',
+          detail: 'Create notes.md',
+          status: 'waiting',
+          expiresAt: new Date('2026-11-18T00:00:00Z'),
+        }),
+      ),
+    ).rejects.toThrow();
+    await expect(
+      Promise.resolve(
+        db.insert(schema.approvals).values({
+          id: 'approval-missing-run',
+          orgId: 'org-run',
+          runId: 'missing-run',
+          agentId: 'agent-run',
+          channelId: 'channel-run',
+          toolName: 'Write',
+          input: {},
+          actionHash: 'hash-3',
+          title: 'Write notes',
+          detail: 'Create notes.md',
+          expiresAt: new Date('2026-11-18T00:00:00Z'),
+        }),
+      ),
+    ).rejects.toThrow();
+  } finally {
+    await db.$client.close();
+  }
+});
