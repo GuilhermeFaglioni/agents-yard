@@ -1307,6 +1307,7 @@ export function createToolGateway(deps: {
 
       let destination: typeof schema.channels.$inferSelect;
       let destinationName: string;
+      let createdDm = false;
       let memberRecipient: { id: string; name: string } | null = null;
       let requestedAgents: Array<{
         id: string;
@@ -1489,6 +1490,7 @@ export function createToolGateway(deps: {
           })
           .returning();
         if (createdChannel) {
+          createdDm = true;
           await tx.insert(schema.channelMembers).values([
             {
               id: newId(),
@@ -1665,6 +1667,7 @@ export function createToolGateway(deps: {
       return {
         destinationName,
         destinationChannelId: destination.id,
+        createdDm,
         messageId,
         step,
         childRunIds,
@@ -1687,6 +1690,12 @@ export function createToolGateway(deps: {
     });
     if ('error' in outcome) return { content: outcome.error, isError: true };
 
+    if (outcome.createdDm)
+      await events.publish({
+        type: 'channel.created',
+        orgId: ctx.orgId,
+        channelId: outcome.destinationChannelId,
+      });
     await events.publish({
       type: 'message.created',
       orgId: ctx.orgId,

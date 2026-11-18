@@ -74,7 +74,7 @@ export type ChannelDTO = {
 };
 export type AgentDmDTO = {
   channelId: string;
-  with: MemberRef;
+  with: Extract<MemberRef, { kind: 'agent' }> & { avatar: unknown | null };
   messageCount: number;
   lastAt: string | null;
 };
@@ -194,6 +194,11 @@ export type MemberRef =
     };
 export type EngineEvent =
   | RunStepEvent
+  | {
+      type: 'channel.created';
+      orgId: string;
+      channelId: string;
+    }
   | {
       type: 'message.created';
       orgId: string;

@@ -918,11 +918,17 @@ export function createApp({
   });
   app.post('/api/orgs/:orgId/channels/:channelId/read', async (c) => {
     const { orgId, channelId } = c.req.param();
-    const { member } = await requireChannel(
+    const { member, channel, channelMember } = await requireChannel(
       orgId,
       channelId,
       c.get('session').user.id,
     );
+    if (channel.kind === 'dm' && !channelMember)
+      throw new HttpError(
+        403,
+        'agent_dm_readonly',
+        'Agent-to-agent conversations are read-only',
+      );
     const input = channelReadInput.safeParse(
       await c.req.json().catch(() => null),
     );

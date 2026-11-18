@@ -81,6 +81,40 @@ export function createBrowserRealtime({
     channelId: string,
   ) => {
     if (!sockets.has(connection) || connection.orgId !== orgId) return false;
+    const [channel] = await db
+      .select({ kind: schema.channels.kind })
+      .from(schema.channels)
+      .where(
+        and(
+          eq(schema.channels.id, channelId),
+          eq(schema.channels.orgId, orgId),
+        ),
+      );
+    if (!channel) return false;
+    if (channel.kind === 'dm') {
+      const participants = await db
+        .select({
+          agentId: schema.channelMembers.agentId,
+          memberId: schema.channelMembers.memberId,
+        })
+        .from(schema.channelMembers)
+        .where(eq(schema.channelMembers.channelId, channelId));
+      const agentDm =
+        participants.length === 2 &&
+        participants.every(({ agentId, memberId }) => agentId && !memberId);
+      if (agentDm) {
+        const [orgMember] = await db
+          .select({ id: schema.members.id })
+          .from(schema.members)
+          .where(
+            and(
+              eq(schema.members.orgId, orgId),
+              eq(schema.members.userId, connection.userId),
+            ),
+          );
+        return Boolean(orgMember) && sockets.has(connection);
+      }
+    }
     const [membership] = await db
       .select({ id: schema.channelMembers.id })
       .from(schema.channelMembers)
