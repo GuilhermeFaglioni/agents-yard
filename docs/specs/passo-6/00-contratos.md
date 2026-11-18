@@ -81,8 +81,11 @@ Rotas (sessão; qualquer membro):
 - `POST /api/orgs/:orgId/dms` `{kind:'agent'|'member', id}` → `{channel}` (abre-ou-recupera; 400 consigo mesmo).
 - `GET /api/orgs/:orgId/channels` passa a devolver também as DMs do membro (com `kind`, `dmWith`, `unread`).
 - `POST /api/orgs/:orgId/channels/:channelId/read` `{messageId}` → 204 (avança `channel_reads`, nunca recua).
-- DM só é visível/acessível aos 2 participantes (404 para os demais, inclusive owner). Para DM
-  agente↔agente: visível ao owner da org (somente leitura) para auditoria.
+- DM com pessoa só é visível/acessível aos 2 participantes (404 para os demais, inclusive owner).
+- DM agente↔agente: **nunca** aparece em `GET /channels` (não vai para a lateral). Qualquer membro da org lê
+  (somente leitura; `POST messages` → 403 `agent_dm_readonly`) via
+  `GET /api/orgs/:orgId/agents/:agentId/dms` → `{dms: {channelId, with: MemberRef, messageCount, lastAt}[]}`
+  e as rotas de mensagens/execuções existentes do canal.
 
 Eventos: `channel.created` da DM vai aos participantes; `message.created` já existente; `channel.unread
 {channelId, unread}` ao destinatário; `notification {kind:'dm', channelId, from, preview}`.
@@ -96,6 +99,9 @@ Eventos: `channel.created` da DM vai aos participantes; `message.created` já ex
 - Tela de DM = tela de canal sem "Nova tarefa"/configurar; cabeçalho com avatar, nome e estado do outro.
 - Mensagem com `sentByTask` mostra selo "via tarefa <título>" (link abre o painel da tarefa).
 - Passo `message_sent` no bloco da execução e na Atividade da tarefa: "Enviou para #geral" (link).
+- **DM entre agentes fora da lateral:** aba "Conversas" no painel do agente (e na DM com ele) lista as DMs
+  dele com outros agentes ("Yardie ↔ Revisor · 3 msgs · há 2 min"); clicar abre a conversa no painel
+  direito, só leitura, selo "conversa entre agentes", sem composer, com blocos de execução.
 - Toast ao receber DM fora dela. PT-BR e EN-US.
 
 ## §7 Critérios de aceite
@@ -107,4 +113,5 @@ Eventos: `channel.created` da DM vai aos participantes; `message.created` já ex
   em `dm` (tarefa intocada).
 - **A6** Agente↔agente em loop para no hop 4; 6º envio no turno → `isError`; verify não lista a ferramenta.
 - **A7** `unread` correto após ler; DM não aceita membros/tópico/chefe (409 `dm_fixed`).
-- **A8** Web: seção DM, abrir DM pelo agente, selo "via tarefa", passo "Enviou para", toast.
+- **A8** DM agente↔agente fora de `GET /channels`, legível por membro via `/agents/:id/dms`, escrita 403.
+- **A9** Web: seção DM (sem DMs entre agentes), aba Conversas do agente, abrir DM pelo agente, selo "via tarefa", passo "Enviou para", toast.
