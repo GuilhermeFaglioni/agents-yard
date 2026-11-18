@@ -32,7 +32,11 @@ describe('Configurações gerais', () => {
     expect(
       screen.getByRole('heading', { level: 2, name: T('settings') }),
     ).toBeTruthy();
-    for (const k of ['settingsAppearance', 'settingsAccount', 'settingsWorkspace'])
+    for (const k of [
+      'settingsAppearance',
+      'settingsAccount',
+      'settingsWorkspace',
+    ])
       expect(screen.getByRole('heading', { name: T(k) })).toBeTruthy();
   });
   it('Conta mostra nome e e-mail; Workspace mostra org e membros', async () => {

@@ -6,14 +6,14 @@ import {
   useRouter,
   useRouterState,
 } from '@tanstack/react-router';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { avatarConfig } from '../chat/avatar';
 import { applyDmLive, channelEntries, dmEntries } from '../chat/dm';
 import type { RunDTO } from '../chat/types';
 import { NewDmModal } from '../components/NewDmModal';
 import { PersonAvatar } from '../components/PersonAvatar';
-import { applyTheme, readTheme } from '../lib/theme';
+import { applyTheme, readTheme, THEME_EVENT } from '../lib/theme';
 import { AppShell } from '../shell/AppShell';
 import {
   CommandPalette,
@@ -108,6 +108,11 @@ function Layout() {
   const qc = useQueryClient();
   const toast = useToast();
   const [theme, setTheme] = useState(readTheme);
+  useEffect(() => {
+    const sync = () => setTheme(readTheme());
+    window.addEventListener(THEME_EVENT, sync);
+    return () => window.removeEventListener(THEME_EVENT, sync);
+  }, []);
   const [palette, setPalette] = useState(false);
   const [creating, setCreating] = useState(false);
   const [newDm, setNewDm] = useState(false);
