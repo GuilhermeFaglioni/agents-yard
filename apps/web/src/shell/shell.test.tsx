@@ -66,6 +66,7 @@ const sbProps = (over: Partial<SidebarProps> = {}): SidebarProps => ({
   onOpenPalette: () => {},
   onNewChannel: () => {},
   onNewDm: () => {},
+  onOpenAgentDm: () => {},
   onNewAgent: () => {},
   onNewTeam: () => {},
   ...over,
@@ -398,14 +399,9 @@ describe('Sidebar: item ativo por pathname+search e autorização', () => {
     expect(
       screen.getByRole('link', { name: 'Time A' }).getAttribute('aria-current'),
     ).toBeNull();
-    expect(
-      screen
-        .getByRole('link', { name: T('agentsAndTeams') })
-        .getAttribute('aria-current'),
-    ).toBeNull();
   });
 
-  it('time selecionado fica ativo e "Agentes e times" só sem id', () => {
+  it('time selecionado fica ativo e sem item "Agentes e times" na seção (a engrenagem fica no rodapé)', () => {
     const base = {
       teams: [{ id: 't1', name: 'Time A', members: [] } as unknown as TeamDTO],
     };
@@ -429,11 +425,7 @@ describe('Sidebar: item ativo por pathname+search e autorização', () => {
         <Sidebar {...sbProps({ ...base, pathname: '/agents', search: '' })} />,
       ),
     );
-    expect(
-      screen
-        .getByRole('link', { name: T('agentsAndTeams') })
-        .getAttribute('aria-current'),
-    ).toBe('page');
+    expect(screen.queryByRole('link', { name: T('agentsAndTeams') })).toBeNull();
   });
 
   it('não-owner não vê "+" de agente/time; owner vê', () => {
