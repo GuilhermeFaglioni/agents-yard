@@ -94,10 +94,19 @@ Eventos: `channel.created` da DM vai aos participantes; `message.created` já ex
 
 ## §6 Web
 
-- Lateral: seção **"Mensagens diretas"** (após Canais) com avatar + nome do outro participante, ponto de
-  estado se agente, badge acento de não lidas; "+" abre modal "Nova mensagem" (busca pessoa/agente).
+> **Atualização (design 2026-11-18, `design-dm-agentes`):** `docs/design/README.md` + `06-dm.html` vencem.
+- Lateral: seção **"Mensagens diretas"** (após Canais) só com DMs com **pessoas**; badge acento de não lidas;
+  "+" abre modal "Nova mensagem" que busca **só pessoas** (vazio "Só você por aqui" + dica do avatar).
+- **DM com agente:** clicar na linha do agente na seção Agentes (avatar ou nome) abre-ou-cria a DM
+  (`POST /dms`); linha destacada com a DM aberta; um badge por linha (âmbar = aprovação pendente tem
+  prioridade sobre acento = não lidas; tooltip lista os dois). ⌘K acha agentes e abre a DM.
+- **Engrenagem ⚙** no rodapé da lateral (ao lado do tema) abre `/agents` ("Agentes e times"); sai o item
+  "⚙ Agentes e times" da seção Agentes; "+" de novo agente continua.
+- Página Agentes e times: foto do agente no cartão abre a DM (💬 no hover); resto do cartão abre o painel.
 - Badge de não lidas também nos canais.
-- Botão "Mensagem" no cartão/painel do agente e na lista de pessoas do painel do canal → abre a DM.
+- Botão "Mensagem" no painel do agente (fora da DM) e na lista de pessoas do painel do canal → abre a DM.
+- DM do agente: cabeçalho com botão "Perfil" → painel com abas **Perfil · Conversas · Tarefas · Atividade**
+  (Tarefas = tarefas atribuídas ao agente).
 - Tela de DM = tela de canal sem "Nova tarefa"/configurar; cabeçalho com avatar, nome e estado do outro.
 - Mensagem com `sentByTask` mostra selo "via tarefa <título>" (link abre o painel da tarefa).
 - Passo `message_sent` no bloco da execução e na Atividade da tarefa: "Enviou para #geral" (link).
