@@ -26,6 +26,8 @@ Fonte única das fatias. Mudou algo aqui → atualizar este arquivo no mesmo com
 
 Outras mudanças:
 - `agent_runs.task_id text null` (FK tasks); `reason` ganha os valores `'task'` e `'verify'`.
+- A unicidade existente de `(agent_runs.trigger_message_id, agent_id)` vale para execuções sem tarefa;
+  execuções de tarefa podem reutilizar a mensagem âncora ao retomar a mesma tarefa.
 - `messages.task_id text null` (FK tasks): mensagem `system` que ancora o cartão da tarefa na conversa.
 
 ## §2 Ciclo (motor; cada transição é um CAS em `tasks` + `task_events` + publicação pós-commit)

@@ -137,4 +137,5 @@ export async function seedWorkspace(
     agentId: agent.id,
   };
 }
+export type { TaskBlocker, TaskCriterion } from './schema';
 export { schema };
