@@ -171,7 +171,9 @@ describe('server API', () => {
     const listed = (await channels.json()) as { channels: unknown[] };
     const listedDm = listed.channels.find(
       (channel) =>
-        !!channel && typeof channel === 'object' && 'kind' in channel &&
+        !!channel &&
+        typeof channel === 'object' &&
+        'kind' in channel &&
         channel.kind === 'dm',
     );
     expect(listedDm).toMatchObject({
@@ -205,6 +207,54 @@ describe('server API', () => {
       { headers: { cookie: third.cookie } },
     );
     expect(denied.status).toBe(404);
+  }, 20_000);
+
+  it('A1: DMs diferentes recebem nomes internos distintos', async () => {
+    const { db, app } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, owner.user.id, {
+      agent: true,
+    });
+    const firstAgent = (
+      await db
+        .select({ id: schema.agents.id })
+        .from(schema.agents)
+        .where(eq(schema.agents.orgId, orgId))
+    )[0];
+    if (!firstAgent) throw new Error('fixture agent not found');
+    const secondAgentId = newId();
+    await db.insert(schema.agents).values({
+      id: secondAgentId,
+      orgId,
+      name: 'Reviewer',
+      handle: 'reviewer',
+      instructions: 'Review.',
+      brain: 'claude_code',
+    });
+    const headers = {
+      cookie: owner.cookie,
+      origin: 'http://localhost:3000',
+      'content-type': 'application/json',
+    };
+    const open = (id: string) =>
+      app.request(`/api/orgs/${orgId}/dms`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ kind: 'agent', id }),
+      });
+
+    const responses = await Promise.all([
+      open(firstAgent.id),
+      open(secondAgentId),
+    ]);
+    expect(responses.map((response) => response.status)).toEqual([201, 201]);
+    const channels = await Promise.all(
+      responses.map(
+        async (response) =>
+          ((await response.json()) as { channel: { name: string } }).channel,
+      ),
+    );
+    expect(new Set(channels.map(({ name }) => name)).size).toBe(2);
   }, 20_000);
 
   it('lists people in an organization for any organization member', async () => {
