@@ -217,7 +217,15 @@ label.f{display:grid;gap:6px;font-size:12.5px;color:var(--mut);font-weight:550}
           <div class="it" data-tip="Yardie · trabalhando"><span class="av" style="--h:215"><b style="font-weight:700">Y</b><i class="st work"></i></span><span class="lbl">Yardie</span></div>
           <div class="it" data-tip="Revisor · online"><span class="av" style="--h:340">R<i class="st on"></i></span><span class="lbl">Revisor</span></div>
           <div class="it" data-tip="Renato Augusto · aguardando você"><span class="av" style="--h:270">R<i class="st wait" style="--glow:rgba(224,176,79,.6)"></i></span><span class="lbl">Renato Augusto</span><span class="badge warn">1</span></div>
-          <div class="it" data-tip="Gerenciar agentes"><span class="hash">⚙</span><span class="lbl">Gerenciar agentes</span></div>
+          <div class="it" data-tip="Gerenciar agentes e times"><span class="hash">⚙</span><span class="lbl">Agentes e times</span></div>
+        </div>
+      </div>
+
+      <div class="sec" data-open="true">
+        <div class="sec-h"><span class="chev">▾</span><span>Times</span><span class="icon-btn add" style="width:22px;height:22px" data-modal="time">+</span></div>
+        <div class="sec-items">
+          <div class="it" data-tip="Time Dev · 3 agentes"><span class="av" style="--h:200;border-radius:8px">T</span><span class="lbl">Time Dev</span></div>
+          <div class="it" data-tip="Time Conteúdo · 2 agentes"><span class="av" style="--h:30;border-radius:8px">C</span><span class="lbl">Time Conteúdo</span></div>
         </div>
       </div>
     </div>
@@ -357,6 +365,7 @@ label.f{display:grid;gap:6px;font-size:12.5px;color:var(--mut);font-weight:550}
 </div></div>
 <div class="scrim" id="m-canal"><div class="modal"><header><h3>Novo canal</h3><button class="icon-btn" data-close>✕</button></header><div class="body"><label class="f">Nome<input class="in" placeholder="ex.: site-novo"></label></div><footer><button class="btn ghost" data-close>Cancelar</button><button class="btn pri">Criar canal</button></footer></div></div>
 <div class="scrim" id="m-agente"><div class="modal"><header><h3>Novo agente</h3><button class="icon-btn" data-close>✕</button></header><div class="body"><label class="f">Nome<input class="in"></label><label class="f">Handle<input class="in" placeholder="@"></label></div><footer><button class="btn ghost" data-close>Cancelar</button><button class="btn pri">Criar agente</button></footer></div></div>
+<div class="scrim" id="m-time"><div class="modal"><header><h3>Novo time</h3><button class="icon-btn" data-close>✕</button></header><div class="body"><label class="f">Nome<input class="in" placeholder="ex.: Time Dev"></label></div><footer><button class="btn ghost" data-close>Cancelar</button><button class="btn pri">Criar time</button></footer></div></div>
 <div class="tip" id="tip"></div>
 
 <div class="wf"><span>Estado do canal:</span><button class="on" data-s="normal">Conversa</button><button data-s="empty">Vazio</button><button data-s="load">Carregando</button><button data-s="err">Erro</button></div>
