@@ -145,7 +145,9 @@ describe('server API', () => {
       'content-type': 'application/json',
     };
     const published: import('./realtime/events').EventReference[] = [];
-    await eventBus.subscribe((event) => published.push(event));
+    await eventBus.subscribe((event) => {
+      published.push(event);
+    });
     const open = () =>
       app.request(`/api/orgs/${orgId}/dms`, {
         method: 'POST',
@@ -164,7 +166,7 @@ describe('server API', () => {
     );
     expect(new Set(payloads.map(({ channel }) => channel.id)).size).toBe(1);
     expect(await db.select().from(schema.channels)).toHaveLength(2);
-    const channelId = payloads[0]?.channel.id;
+    const channelId = payloads[0]!.channel.id;
     const channels = await app.request(`/api/orgs/${orgId}/channels`, {
       headers: { cookie: owner.cookie },
     });
