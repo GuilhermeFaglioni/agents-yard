@@ -56,7 +56,9 @@ describe('ajustes: DM vazia na lateral', () => {
     const onNewDm = mock(() => {});
     sidebar({ onNewDm });
     fireEvent.click(
-      within(dmSection()).getByRole('button', { name: new RegExp(T('dmStart')) }),
+      within(dmSection()).getByRole('button', {
+        name: new RegExp(T('dmStart')),
+      }),
     );
     expect(onNewDm).toHaveBeenCalled();
   });
@@ -66,13 +68,14 @@ describe('ajustes: DM vazia na lateral', () => {
       dms: [
         {
           id: 'd1',
-          name: 'x',
           unread: 0,
           dmWith: { kind: 'member', id: 'm2', name: 'Marina' },
         },
       ] as SidebarProps['dms'],
     });
-    expect(within(dmSection()).queryByText(new RegExp(T('dmStart')))).toBeNull();
+    expect(
+      within(dmSection()).queryByText(new RegExp(T('dmStart'))),
+    ).toBeNull();
   });
 });
 

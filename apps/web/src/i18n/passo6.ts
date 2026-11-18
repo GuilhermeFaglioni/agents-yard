@@ -2,6 +2,7 @@
 const ptBR = {
   dmSection: 'Mensagens diretas',
   dmNew: 'Nova mensagem',
+  dmStart: '＋ Conversar com alguém',
   dmNewSearch: 'Buscar pessoa',
   dmNewNone: 'Só você por aqui',
   dmNewHint: 'Para falar com um agente, clique no avatar dele em Agentes',
@@ -49,6 +50,7 @@ const ptBR = {
 const enUS: typeof ptBR = {
   dmSection: 'Direct messages',
   dmNew: 'New message',
+  dmStart: '＋ Talk to someone',
   dmNewSearch: 'Search people',
   dmNewNone: 'Just you here',
   dmNewHint: 'To talk to an agent, click their avatar under Agents',
