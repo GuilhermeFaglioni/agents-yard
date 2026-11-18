@@ -1,5 +1,6 @@
 import { newId, schema } from '@agents-yard/db';
 import { and, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
+import { getUnreadCount } from './channels';
 import { loadMessage, loadRun } from './dto';
 import { type EngineDeps, EngineError, type EngineEvent } from './types';
 
@@ -61,6 +62,7 @@ export function createPostMessage({
             messageId: old.id,
             runIds: [] as string[],
             created: false,
+            unreadMemberIds: [] as string[],
           };
       }
       const id = newId();
@@ -99,6 +101,7 @@ export function createPostMessage({
           messageId: old.id,
           runIds: [] as string[],
           created: false,
+          unreadMemberIds: [] as string[],
         };
       }
       const mentionHandles = [
@@ -241,8 +244,36 @@ export function createPostMessage({
           channelId: input.channelId,
           runId,
         });
-      return { messageId: id, runIds, created: true };
+      const unreadMemberIds =
+        channel.kind === 'dm'
+          ? (
+              await tx
+                .select({ memberId: schema.channelMembers.memberId })
+                .from(schema.channelMembers)
+                .where(
+                  and(
+                    eq(schema.channelMembers.channelId, input.channelId),
+                    isNotNull(schema.channelMembers.memberId),
+                  ),
+                )
+            )
+              .map(({ memberId }) => memberId)
+              .filter(
+                (memberId): memberId is string =>
+                  Boolean(memberId) && memberId !== input.author.memberId,
+              )
+          : [];
+      return { messageId: id, runIds, created: true, unreadMemberIds };
     });
+    if (result.created)
+      for (const memberId of result.unreadMemberIds)
+        emitted.push({
+          type: 'channel.unread',
+          orgId: input.orgId,
+          channelId: input.channelId,
+          memberId,
+          unread: await getUnreadCount(db, input.channelId, memberId),
+        });
     for (const ev of emitted) await events.publish(ev);
     return {
       message: await loadMessage(db, result.messageId),
