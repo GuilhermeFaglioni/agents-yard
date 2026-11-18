@@ -119,7 +119,7 @@ export async function openDm(
       .values({
         id: channelId,
         orgId,
-        name: `dm-${channelId.slice(0, 8)}`,
+        name: `dm-${channelId.slice(-8)}`,
         kind: 'dm',
         dmKey,
       })
