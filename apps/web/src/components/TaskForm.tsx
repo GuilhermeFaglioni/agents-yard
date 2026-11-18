@@ -12,6 +12,7 @@ import {
   taskErrorKey,
   validateTaskForm,
 } from '../tasks/model';
+import { Button } from '../ui/Button';
 
 export type TaskFormInitial = {
   title?: string;
@@ -32,6 +33,7 @@ export function TaskForm({
   onSubmit,
   onSubmitEdit,
   onClose,
+  inModal = false,
 }: {
   channelId: string;
   agents: ChannelAgent[];
@@ -39,6 +41,8 @@ export function TaskForm({
   onSubmit?: (input: TaskInput) => Promise<unknown>;
   onSubmitEdit?: (patch: TaskPatch) => Promise<unknown>;
   onClose: () => void;
+  /** Dentro do `Modal`: o título é do modal e os campos usam o layout dele (README §5). */
+  inModal?: boolean;
 }) {
   const editing = !!onSubmitEdit;
   const { t } = useTranslation();
@@ -102,16 +106,18 @@ export function TaskForm({
 
   return (
     <form
-      className="ay-taskform"
+      className={inModal ? 'ay-taskform ay-modal-form' : 'ay-taskform'}
       aria-label={t(editing ? 'taskEditTitle' : 'taskNew')}
       onSubmit={submit}
       noValidate
     >
-      <h3>{t(editing ? 'taskEditTitle' : 'taskNew')}</h3>
+      {!inModal && <h3>{t(editing ? 'taskEditTitle' : 'taskNew')}</h3>}
       <label>
         {t('taskTitle')}
         <input
           className="ay-field"
+          // biome-ignore lint/a11y/noAutofocus: o modal abre no primeiro campo (README §5)
+          autoFocus={inModal}
           value={title}
           onChange={(e) => setTitle(e.target.value)}
           aria-invalid={!!errors.title}
@@ -229,16 +235,17 @@ export function TaskForm({
         </p>
       )}
       <div className="ay-taskform-actions">
-        <button type="button" className="ay-btn ghost" onClick={onClose}>
+        <Button variant="ghost" onClick={onClose}>
           {t('cancel')}
-        </button>
-        <button
+        </Button>
+        <Button
           type="submit"
-          className="ay-btn primary"
-          disabled={busy || (!editing && agents.length === 0)}
+          variant="primary"
+          loading={busy}
+          disabled={!editing && agents.length === 0}
         >
           {t(editing ? 'taskSave' : 'taskCreate')}
-        </button>
+        </Button>
       </div>
     </form>
   );

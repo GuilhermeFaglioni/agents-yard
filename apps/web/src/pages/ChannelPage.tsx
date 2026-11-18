@@ -1,18 +1,99 @@
+import { AgentAvatar } from '@agents-yard/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { getRouteApi, useNavigate } from '@tanstack/react-router';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChannelPatch } from '../chat/api';
+import { avatarConfig } from '../chat/avatar';
+import { offlineAgents } from '../chat/offline';
 import type { ChannelDTO } from '../chat/types';
 import { useChannel } from '../chat/useChannel';
+import { MembersTab, TaskTab } from '../components/ChannelPanel';
 import { ChannelSettings } from '../components/ChannelSettings';
 import { Composer } from '../components/Composer';
 import { MessageList } from '../components/MessageList';
+import { PersonAvatar } from '../components/PersonAvatar';
 import { TaskForm, type TaskFormInitial } from '../components/TaskForm';
+import {
+  PanelToggle,
+  SidePanel,
+  usePanel,
+  usePanelTab,
+} from '../shell/AppShell';
+import { presenceByAgent } from '../shell/presence';
 import { applyTaskEvent } from '../tasks/taskCache';
 import { agentsKey, applyTeamEvent, membersKey } from '../team/teamCache';
+import { Button } from '../ui/Button';
+import { Modal } from '../ui/Modal';
+import { Skeleton } from '../ui/Skeleton';
+import { useToast } from '../ui/Toast';
 
 const route = getRouteApi('/app/channels/$channelId');
+const TABS = ['tarefa', 'membros', 'config'] as const;
+type Tab = (typeof TABS)[number];
+
+export function ChannelSkeleton() {
+  return (
+    <div className="ay-scroll" aria-busy="true">
+      <div className="ay-col ay-skel-list">
+        {[0, 1].map((i) => (
+          <div className="ay-msg" key={i}>
+            <Skeleton width={40} height={40} radius={12} />
+            <div className="ay-skel-lines">
+              <Skeleton width={i ? 100 : 140} />
+              <Skeleton width={i ? '65%' : '80%'} />
+              {!i && <Skeleton width="55%" />}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export function ChannelEmpty({
+  name,
+  onNewTask,
+}: {
+  name: string;
+  onNewTask: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className="ay-scroll">
+      <div className="ay-state">
+        <div className="big" aria-hidden="true">
+          #
+        </div>
+        <h3>{t('channelEmptyTitle', { name })}</h3>
+        <p>{t('channelEmptyBody')}</p>
+        <div className="act">
+          <Button variant="primary" onClick={onNewTask}>
+            {t('taskNew')}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function ChannelError({ onRetry }: { onRetry: () => void }) {
+  const { t } = useTranslation();
+  return (
+    <div className="ay-scroll">
+      <div className="ay-state err" role="alert">
+        <div className="big" aria-hidden="true">
+          ⚠
+        </div>
+        <h3>{t('channelErrorTitle')}</h3>
+        <p>{t('channelErrorBody')}</p>
+        <div className="act">
+          <Button onClick={onRetry}>↻ {t('retry')}</Button>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 export function ChannelPage() {
   const { t, i18n } = useTranslation();
@@ -21,6 +102,7 @@ export function ChannelPage() {
   const { me, session } = route.useRouteContext();
   const org = me.orgs[0];
   const orgId = org?.id ?? '';
+  const toast = useToast();
   const channels = useQuery({
     queryKey: ['channels', orgId],
     queryFn: () => api.channels(orgId),
@@ -41,16 +123,25 @@ export function ChannelPage() {
   });
   const navigate = useNavigate();
   const [taskForm, setTaskForm] = useState<TaskFormInitial | null>(null);
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsError, setSettingsError] = useState(false);
-  const { state, send, retry, loadOlder, decideApproval, answerQuestion } =
-    useChannel({
-      api,
-      realtime,
-      orgId,
-      channelId,
-      author: { kind: 'member', id: session.user.id, name: session.user.name },
-    });
+  const [tab, setTab] = usePanelTab<Tab>('channel', TABS, 'tarefa');
+  const panel = usePanel();
+  const [selectedTask, setSelectedTask] = useState<string | null>(null);
+  const {
+    state,
+    loadStatus,
+    refresh,
+    send,
+    retry,
+    loadOlder,
+    decideApproval,
+    answerQuestion,
+  } = useChannel({
+    api,
+    realtime,
+    orgId,
+    channelId,
+    author: { kind: 'member', id: session.user.id, name: session.user.name },
+  });
   const summary = channels.data?.find((c) => c.id === channelId);
   const name = summary?.name ?? '';
   const channel: ChannelDTO = {
@@ -63,11 +154,10 @@ export function ChannelPage() {
     ...summary,
   };
   const guard = async (fn: () => Promise<unknown>) => {
-    setSettingsError(false);
     try {
       await fn();
     } catch {
-      setSettingsError(true);
+      toast.push({ tone: 'bad', text: t('errGeneric') });
     }
   };
   const patch = (p: ChannelPatch) =>
@@ -106,48 +196,157 @@ export function ChannelPage() {
       await refreshMembers();
     });
   const agents = members.data?.agents ?? [];
+  const people = members.data?.members ?? [];
   const lang = i18n.language === 'en-US' ? 'en-US' : 'pt-BR';
+  const presence = presenceByAgent(state.runs);
+  const offline = offlineAgents(state, agents);
+  const selectTask = (id: string) => {
+    setSelectedTask(id);
+    setTab('tarefa');
+    panel.setOpen(true);
+  };
+  const openTaskForm = (initial: TaskFormInitial) => setTaskForm(initial);
+  const empty =
+    state.messages.length === 0 && Object.keys(state.runs).length === 0;
 
   return (
     <>
       <header className="ay-chead">
         <h2>
-          <span aria-hidden="true">#</span> {name}
+          <span className="hash" aria-hidden="true">
+            #
+          </span>{' '}
+          {name}
         </h2>
         {channel.topic && (
           <span className="meta ay-topic">{channel.topic}</span>
         )}
         {members.data && (
-          <span className="meta">
-            {t('members', {
-              members: members.data.members.length,
-              agents: agents.length,
-            })}
-          </span>
+          <>
+            <div className="ay-stack">
+              {people.slice(0, 3).map((p) => (
+                <PersonAvatar key={p.id} id={p.id} name={p.name} small />
+              ))}
+              {agents.slice(0, 4).map((a) => (
+                <AgentAvatar
+                  key={a.id}
+                  config={avatarConfig(a.avatar)}
+                  seed={a.id}
+                  state="idle"
+                  size={24}
+                  label={a.name}
+                />
+              ))}
+            </div>
+            <span className="meta">
+              {t('members', { members: people.length, agents: agents.length })}
+            </span>
+          </>
         )}
-        <button
-          type="button"
-          className="ay-btn ghost sm"
-          style={{ marginLeft: 'auto' }}
-          onClick={() => setTaskForm({})}
-        >
-          {t('taskNew')}
-        </button>
-        <button
-          type="button"
-          className="ay-btn ghost sm"
-          aria-expanded={settingsOpen}
-          onClick={() => setSettingsOpen(!settingsOpen)}
-        >
-          {t('channelSettings')}
-        </button>
+        <span className="grow" />
+        <Button variant="primary" onClick={() => openTaskForm({})}>
+          <span aria-hidden="true">＋</span> {t('taskNew')}
+        </Button>
+        <PanelToggle />
       </header>
-      {settingsOpen && (
-        <>
+      {loadStatus === 'loading' ? (
+        <ChannelSkeleton />
+      ) : loadStatus === 'error' ? (
+        <ChannelError onRetry={refresh} />
+      ) : empty ? (
+        <ChannelEmpty name={name} onNewTask={() => openTaskForm({})} />
+      ) : (
+        <MessageList
+          key={`messages-${channelId}`}
+          state={state}
+          agents={allAgents.data ?? agents}
+          lang={lang}
+          onRetry={retry}
+          onNearTop={loadOlder}
+          onDecide={decideApproval}
+          onAnswer={answerQuestion}
+          selectedTaskId={panel.open && tab === 'tarefa' ? selectedTask : null}
+          onSelectTask={selectTask}
+          onOpenTask={(id) =>
+            void navigate({ to: '/tasks', search: { task: id } })
+          }
+          onMakeTask={(m) =>
+            openTaskForm({
+              title: m.body.split('\n')[0]?.slice(0, 200) ?? '',
+              description: m.body,
+              sourceMessageId: m.id,
+            })
+          }
+        />
+      )}
+      {offline.length > 0 && (
+        <div className="ay-offwrap">
+          <div className="ay-offbar" role="status">
+            <span aria-hidden="true">⚠</span>
+            {t('offlineBar', { handle: offline[0]?.handle ?? '' })}
+          </div>
+        </div>
+      )}
+      <Composer
+        key={`composer-${channelId}`}
+        channelId={channelId}
+        agents={agents}
+        onSend={send}
+      />
+      {taskForm && (
+        <Modal title={t('taskNew')} onClose={() => setTaskForm(null)}>
+          <TaskForm
+            key={taskForm.sourceMessageId ?? 'new'}
+            inModal
+            channelId={channelId}
+            agents={agents}
+            initial={taskForm}
+            onClose={() => setTaskForm(null)}
+            onSubmit={async (input) => {
+              const task = await api.createTask(orgId, input);
+              applyTaskEvent(
+                qc,
+                orgId,
+                { type: 'task.updated', task },
+                org?.memberId,
+              );
+              toast.push({
+                tone: 'ok',
+                text: t('taskCreatedToast', { title: task.title }),
+              });
+            }}
+          />
+        </Modal>
+      )}
+      <SidePanel
+        tabs={[
+          { id: 'tarefa', label: t('panelTabTask') },
+          { id: 'membros', label: t('panelTabMembers') },
+          { id: 'config', label: t('panelTabConfig') },
+        ]}
+        tab={tab}
+        onTab={setTab}
+      >
+        {tab === 'tarefa' ? (
+          <TaskTab
+            task={selectedTask ? state.tasks[selectedTask] : undefined}
+            onOpenFull={(id) =>
+              void navigate({ to: '/tasks', search: { task: id } })
+            }
+          />
+        ) : tab === 'membros' ? (
+          <MembersTab
+            people={people}
+            agents={agents}
+            chiefId={channel.chiefAgentId}
+            selfId={session.user.id}
+            presence={presence}
+          />
+        ) : (
           <ChannelSettings
             key={channelId}
             channel={channel}
-            people={members.data?.members ?? []}
+            people={people}
             orgPeople={orgPeople.data ?? []}
             memberAgents={(allAgents.data ?? []).filter((a) =>
               agents.some((m) => m.id === a.id),
@@ -158,61 +357,9 @@ export function ChannelPage() {
             onRemoveAgent={removeAgent}
             onAddPerson={addPerson}
             onRemovePerson={removePerson}
-            onClose={() => setSettingsOpen(false)}
           />
-          {settingsError && (
-            <p className="ay-error ay-panel-error" role="alert">
-              {t('errGeneric')}
-            </p>
-          )}
-        </>
-      )}
-      <MessageList
-        key={`messages-${channelId}`}
-        state={state}
-        agents={allAgents.data ?? agents}
-        lang={lang}
-        onRetry={retry}
-        onNearTop={loadOlder}
-        onDecide={decideApproval}
-        onAnswer={answerQuestion}
-        onOpenTask={(id) =>
-          void navigate({ to: '/tasks', search: { task: id } })
-        }
-        onMakeTask={(m) =>
-          setTaskForm({
-            title: m.body.split('\n')[0]?.slice(0, 200) ?? '',
-            description: m.body,
-            sourceMessageId: m.id,
-          })
-        }
-      />
-      {taskForm && (
-        <TaskForm
-          key={taskForm.sourceMessageId ?? 'new'}
-          channelId={channelId}
-          agents={agents}
-          initial={taskForm}
-          onClose={() => setTaskForm(null)}
-          onSubmit={async (input) =>
-            applyTaskEvent(
-              qc,
-              orgId,
-              {
-                type: 'task.updated',
-                task: await api.createTask(orgId, input),
-              },
-              org?.memberId,
-            )
-          }
-        />
-      )}
-      <Composer
-        key={`composer-${channelId}`}
-        channelId={channelId}
-        agents={agents}
-        onSend={send}
-      />
+        )}
+      </SidePanel>
     </>
   );
 }
