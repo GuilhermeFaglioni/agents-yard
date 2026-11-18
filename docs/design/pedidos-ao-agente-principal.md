@@ -19,18 +19,21 @@ API de listagem/filtros, eventos de tempo real da tarefa, regras de quem é acio
 ## 2. Times (entidade nova)
 
 - **Time** = grupo nomeado de agentes (ex.: "Time Dev", "Time Conteúdo"), com avatar próprio (quadrado arredondado, para diferir dos agentes).
-- Tarefa atribuída a um time: definir a regra de quem executa (ex.: o agente líder do time distribui; ou o primeiro disponível).
-  **Decisão pendente do produto**: quem pega a tarefa de um time?
+- **Decidido:** tarefa atribuída a um time é recebida pelo **líder do time**, que **distribui** (cria/atribui subtarefas a membros do time ou a outros).
+  O time precisa, portanto, de um campo `leader_agent_id`.
 - Aparece na lateral (seção Agentes → Times), no seletor "Atribuir a" e como coluna na visão por responsável.
 
 ## 3. Subtarefas
 
-- Uma tarefa pode ter **subtarefas** (lista ordenada). Cada subtarefa é **uma tarefa** com `parent_id`, com título, responsável
-  próprio (pode ser outro agente) e estado.
-- Profundidade: **1 nível** por ora (subtarefa não tem subtarefa).
-- Progresso da tarefa-mãe mostra `feitas/total` de subtarefas além dos critérios de aceite.
-- Regra de conclusão (a definir): a tarefa-mãe só pode ir a "Em revisão" quando todas as subtarefas estiverem concluídas? (sugestão: sim, com exceção manual).
-- Subtarefa impedida deve sinalizar a mãe como impedida ou "com impedimento filho".
+- **Decidido:** uma subtarefa **tem a mesma estrutura de uma tarefa** (título, descrição, responsável, verificador, critérios de aceite,
+  estado, impedimento, origem). Modelo: tarefa com `parent_id`. O painel de detalhes é o mesmo; a subtarefa abre com trilha "← tarefa-mãe".
+- Como é uma tarefa completa, **pode ter subtarefas próprias** (aninhamento; a UI mostra a árvore e aceita pelo menos 3 níveis).
+- Progresso da mãe mostra `filhas concluídas/total` além dos critérios.
+- **Decidido:** a tarefa-mãe **pode ir para "Em revisão" a qualquer momento**, e o **status das filhas acompanha** a mãe (propagação da mudança de
+  status da mãe para as filhas). *Interpretação a confirmar:* ao mover a mãe para "Em revisão", as filhas abertas também vão para "Em revisão";
+  filhas já concluídas permanecem concluídas. Impedida/Concluída seguem a mesma ideia a definir.
+- Subtarefa impedida deve sinalizar a mãe com "impedimento em subtarefa".
+- No quadro, subtarefas ficam ocultas por padrão e aparecem como cartões ao ligar "↳ Subtarefas" (cada uma com o selo "↳ nome da mãe").
 
 ## 4. Visões do quadro de tarefas (front, sem mudança de modelo além dos itens acima)
 
