@@ -37,6 +37,7 @@ type BrowserEngine = {
   ): Promise<TaskEventDTO>;
   loadAgent?(orgId: string, agentId: string): Promise<AgentDTO>;
   loadChannel?(orgId: string, channelId: string): Promise<ChannelDTO>;
+  listChannels?(orgId: string, memberId: string): Promise<ChannelDTO[]>;
   listChannelMembers?(channelId: string): Promise<MemberRef[]>;
   loadTeam?(orgId: string, teamId: string): Promise<TeamDTO>;
 };
@@ -141,6 +142,49 @@ export function createBrowserRealtime({
         connection.socket.send(data);
       } catch {
         // A broken browser connection must not prevent delivery to its peers.
+      }
+    }
+  };
+
+  const sendChannelCreatedToParticipants = async (
+    orgId: string,
+    channelId: string,
+  ) => {
+    const candidates = [...sockets].filter(
+      (connection) => connection.orgId === orgId,
+    );
+    const recipients = await Promise.all(
+      candidates.map(async (connection) => {
+        if (!(await isAuthorized(connection, orgId, channelId))) return null;
+        const [member] = await db
+          .select({ id: schema.members.id })
+          .from(schema.members)
+          .where(
+            and(
+              eq(schema.members.orgId, orgId),
+              eq(schema.members.userId, connection.userId),
+            ),
+          );
+        return member ? { connection, memberId: member.id } : null;
+      }),
+    );
+    for (const recipient of recipients) {
+      if (!recipient || !sockets.has(recipient.connection)) continue;
+      const channelFromList = await ignoreMissing(async () =>
+        engine.listChannels?.(orgId, recipient.memberId),
+      );
+      const channel =
+        channelFromList?.find((item) => item.id === channelId) ??
+        (await ignoreMissing(async () =>
+          engine.loadChannel?.(orgId, channelId),
+        ));
+      if (!channel || !sockets.has(recipient.connection)) continue;
+      try {
+        recipient.connection.socket.send(
+          JSON.stringify({ type: 'channel.created', channel }),
+        );
+      } catch {
+        /* continue with other participants */
       }
     }
   };
@@ -336,6 +380,15 @@ export function createBrowserRealtime({
               from: reference.from,
               preview: reference.preview,
             }),
+          ),
+        );
+        return;
+      }
+      if (reference.type === 'channel.created') {
+        await enqueue(reference.channelId, () =>
+          sendChannelCreatedToParticipants(
+            reference.orgId,
+            reference.channelId,
           ),
         );
         return;
