@@ -168,6 +168,10 @@ type Engine = {
     includeSubtasks?: boolean;
   }) => Promise<TaskDTO[]>;
   loadTask: (orgId: string, taskId: string) => Promise<TaskDTO>;
+  loadTaskActivity: (
+    orgId: string,
+    taskId: string,
+  ) => Promise<{ messages: MessageDTO[]; runs: RunDTO[] }>;
   loadTaskEvents: (orgId: string, taskId: string) => Promise<TaskEventDTO[]>;
   loadTaskEvent: (
     orgId: string,
@@ -907,8 +911,11 @@ export function createApp({
     const member = await requireOrg(orgId, c.get('session').user.id);
     const task = await engine.loadTask(orgId, taskId);
     await requireVisibleTask(orgId, task, member.id);
-    const events = await engine.loadTaskEvents(orgId, taskId);
-    return c.json({ task, events });
+    const [events, activity] = await Promise.all([
+      engine.loadTaskEvents(orgId, taskId),
+      engine.loadTaskActivity(orgId, taskId),
+    ]);
+    return c.json({ task, events, ...activity });
   });
   app.post('/api/orgs/:orgId/tasks', async (c) => {
     const orgId = c.req.param('orgId');

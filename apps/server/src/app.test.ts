@@ -2099,6 +2099,133 @@ describe('server API', () => {
     });
   });
 
+  it('loads ordered agent messages and runs in task detail', async () => {
+    const { db, app, engine } = await fixture();
+    const session = await createTestSession(db);
+    const { orgId, channelId, memberId } = await addMemberChannel(
+      db,
+      session.user.id,
+      { agent: true },
+    );
+    const [agent] = await db
+      .select()
+      .from(schema.agents)
+      .where(eq(schema.agents.orgId, orgId));
+    if (!agent) throw new Error('Task agent was not seeded');
+    await db
+      .update(schema.agents)
+      .set({ role: 'workspace_bot' })
+      .where(eq(schema.agents.id, agent.id));
+    const task = await engine.createTask({
+      orgId,
+      originChannelId: channelId,
+      author: { kind: 'member', memberId },
+      title: 'Reload activity',
+      criteria: ['History is restored'],
+      assignee: { kind: 'agent', id: agent.id },
+      verifierAgentId: agent.id,
+    });
+    const [anchor] = await db
+      .select()
+      .from(schema.messages)
+      .where(eq(schema.messages.taskId, task.id));
+    if (!anchor) throw new Error('Task anchor was not created');
+    const [initialRun] = await db
+      .select()
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.taskId, task.id));
+    if (!initialRun) throw new Error('Task run was not created');
+
+    const earlier = new Date(Date.now() - 20_000);
+    const later = new Date(Date.now() - 10_000);
+    await db
+      .update(schema.agentRuns)
+      .set({ createdAt: earlier })
+      .where(eq(schema.agentRuns.id, initialRun.id));
+    await db.insert(schema.messages).values([
+      {
+        id: newId(),
+        orgId,
+        channelId,
+        authorKind: 'agent',
+        authorAgentId: agent.id,
+        body: 'First agent update',
+        hop: 0,
+        runId: initialRun.id,
+        taskId: task.id,
+        createdAt: earlier,
+      },
+      {
+        id: newId(),
+        orgId,
+        channelId,
+        authorKind: 'member',
+        authorMemberId: memberId,
+        body: 'Member message is not agent activity',
+        hop: 0,
+        taskId: task.id,
+        createdAt: new Date(earlier.getTime() + 5_000),
+      },
+      {
+        id: newId(),
+        orgId,
+        channelId,
+        authorKind: 'agent',
+        authorAgentId: agent.id,
+        body: 'Second agent update',
+        hop: 0,
+        runId: initialRun.id,
+        taskId: task.id,
+        createdAt: later,
+      },
+    ]);
+    const laterRunId = newId();
+    await db.insert(schema.agentRuns).values({
+      id: laterRunId,
+      orgId,
+      agentId: agent.id,
+      channelId,
+      triggerMessageId: anchor.id,
+      status: 'done',
+      hop: 0,
+      reason: 'verify',
+      taskId: task.id,
+      transcript: { version: 1, turns: [] },
+      createdAt: later,
+    });
+
+    const response = await app.request(`/api/orgs/${orgId}/tasks/${task.id}`, {
+      headers: { cookie: session.cookie },
+    });
+
+    expect(response.status).toBe(200);
+    const payload = (await response.json()) as {
+      messages: { body: string; taskId: string; author: { kind: string } }[];
+      runs: { id: string; taskId: string; reason: string }[];
+    };
+    expect(payload.messages.map(({ body }) => body)).toEqual([
+      'First agent update',
+      'Second agent update',
+    ]);
+    expect(payload.messages).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          taskId: task.id,
+          author: expect.objectContaining({ kind: 'agent', id: agent.id }),
+        }),
+      ]),
+    );
+    expect(payload.runs.map(({ id }) => id)).toEqual([
+      initialRun.id,
+      laterRunId,
+    ]);
+    expect(payload.runs).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ taskId: task.id, reason: 'verify' }),
+      ]),
+    );
+  });
+
   it('creates, lists, and deletes teams while protecting the leader membership', async () => {
     const { db, app } = await fixture();
     const session = await createTestSession(db);

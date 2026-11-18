@@ -150,6 +150,41 @@ it('starts a team task on its leader with a channel-less trigger and leaves huma
   ).toEqual([expect.objectContaining({ id: humanTask.id })]);
 });
 
+it('excludes completed and canceled assigned tasks from mine', async () => {
+  const fixture = await createEngineFixture();
+  fixtures.push(fixture);
+  const taskIdsByStatus = new Map<string, string>();
+
+  for (const status of ['open', 'in_progress', 'done', 'canceled'] as const) {
+    const task = await fixture.engine.createTask({
+      orgId: fixture.orgId,
+      author: { kind: 'member', memberId: fixture.memberId },
+      title: `Assigned ${status}`,
+      criteria: ['Task is checked'],
+      assignee: { kind: 'member', id: fixture.outsiderMemberId },
+      verifierAgentId: fixture.yardieId,
+    });
+    taskIdsByStatus.set(status, task.id);
+    await fixture.db
+      .update(schema.tasks)
+      .set({ status })
+      .where(eq(schema.tasks.id, task.id));
+  }
+
+  const tasks = await fixture.engine.listTasks({
+    orgId: fixture.orgId,
+    memberId: fixture.outsiderMemberId,
+    mineMemberId: fixture.outsiderMemberId,
+  });
+  const expectedTaskIds = ['open', 'in_progress'].map((status) => {
+    const taskId = taskIdsByStatus.get(status);
+    if (!taskId) throw new Error(`Missing ${status} task`);
+    return taskId;
+  });
+
+  expect(tasks.map(({ id }) => id).sort()).toEqual(expectedTaskIds.sort());
+});
+
 it('approving a parent task completes every submitted descendant', async () => {
   const fixture = await createEngineFixture();
   fixtures.push(fixture);
