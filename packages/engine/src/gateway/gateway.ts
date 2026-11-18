@@ -2,12 +2,15 @@ import { dirname, resolve } from 'node:path';
 import { type Db, newId, schema } from '@agents-yard/db';
 import { and, eq, gt, inArray, isNull, lte, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
+import { getUnreadCount } from '../channels';
 import type { JobQueue, Tx } from '../queue';
 import { nextRunHeartbeat } from '../run-transition';
 import {
   approveTask,
   completeTask,
   createTask,
+  insertTaskEvent,
+  publishTaskChanges,
   rejectTask,
   reportTaskBlocker,
 } from '../tasks';
@@ -96,6 +99,7 @@ export type ToolDef = {
     | 'ask_user'
     | 'stay_silent'
     | 'delegate'
+    | 'send_message'
     | 'create_task'
     | 'complete_task'
     | 'report_blocker'
@@ -726,6 +730,31 @@ export function createToolGateway(deps: {
           },
         },
       );
+    if (
+      run &&
+      ['mention', 'chief', 'handoff', 'dm', 'message', 'task'].includes(
+        run.reason,
+      )
+    )
+      tools.push({
+        name: 'send_message',
+        description:
+          'Envie uma mensagem a um canal, agente ou pessoa; use mentions para acionar agentes em um canal.',
+        inputSchema: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['to', 'text'],
+          properties: {
+            to: { type: 'string', minLength: 2, maxLength: 256 },
+            text: { type: 'string', minLength: 1, maxLength: 4000 },
+            mentions: {
+              type: 'array',
+              maxItems: 20,
+              items: { type: 'string', pattern: '^[a-z0-9_]{2,32}$' },
+            },
+          },
+        },
+      });
     return tools;
   }
 
@@ -1131,6 +1160,589 @@ export function createToolGateway(deps: {
     return result;
   }
 
+  async function callSendMessage(ctx: TurnCtx, value: unknown) {
+    if (!value || typeof value !== 'object' || Array.isArray(value))
+      return {
+        content: 'Entrada inválida para send_message: informe to e text.',
+        isError: true,
+      };
+    const data = asRecord(value);
+    if (
+      Object.keys(data).some(
+        (key) => !['to', 'text', 'mentions'].includes(key),
+      ) ||
+      typeof data.to !== 'string' ||
+      typeof data.text !== 'string' ||
+      (data.mentions !== undefined && !Array.isArray(data.mentions))
+    )
+      return {
+        content: 'Entrada inválida para send_message: informe to e text.',
+        isError: true,
+      };
+    const to = data.to.trim();
+    const text = data.text.trim();
+    const rawMentions = data.mentions ?? [];
+    if (
+      Array.from(to).length < 2 ||
+      Array.from(to).length > 256 ||
+      Array.from(text).length < 1 ||
+      Array.from(text).length > 4000 ||
+      rawMentions.length > 20 ||
+      rawMentions.some(
+        (mention) =>
+          typeof mention !== 'string' || !/^[a-z0-9_]{2,32}$/i.test(mention),
+      )
+    )
+      return {
+        content:
+          'Entrada inválida para send_message: to é obrigatório e text deve ter de 1 a 4000 caracteres.',
+        isError: true,
+      };
+    const channelTarget = /^#([a-z0-9-]{1,80})$/i.exec(to);
+    const directTarget = /^@(.{1,255})$/s.exec(to);
+    if (!channelTarget && !directTarget)
+      return {
+        content: 'Destino inválido: use #canal, @agente ou @pessoa.',
+        isError: true,
+      };
+    const mentionHandles = [
+      ...new Set(rawMentions.map((item) => item.toLowerCase())),
+    ];
+    if (data.mentions !== undefined && !channelTarget)
+      return {
+        content: 'mentions só pode ser usado ao enviar para #canal.',
+        isError: true,
+      };
+
+    const outcome = await db.transaction(async (tx) => {
+      const runFilters = and(
+        eq(schema.agentRuns.id, ctx.runId),
+        eq(schema.agentRuns.orgId, ctx.orgId),
+        eq(schema.agentRuns.agentId, ctx.agentId),
+        ctx.channelId
+          ? eq(schema.agentRuns.channelId, ctx.channelId)
+          : isNull(schema.agentRuns.channelId),
+      );
+      const [observedRun] = await tx
+        .select({
+          taskId: schema.agentRuns.taskId,
+          reason: schema.agentRuns.reason,
+        })
+        .from(schema.agentRuns)
+        .where(runFilters);
+      if (!observedRun)
+        return { error: 'A execução não está ativa para enviar mensagens.' };
+      if (observedRun.reason === 'verify')
+        return { error: 'send_message não está disponível em verify.' };
+      if (observedRun.reason === 'task') {
+        if (!observedRun.taskId)
+          return { error: 'A execução de tarefa não tem uma tarefa ativa.' };
+        await tx.execute(
+          sql`select id from tasks where id = ${observedRun.taskId} for update`,
+        );
+      }
+      await lockRun(tx, ctx.runId);
+      const [run] = await tx
+        .select()
+        .from(schema.agentRuns)
+        .where(and(runFilters, eq(schema.agentRuns.status, 'running')));
+      if (!run || run.turnSeq !== ctx.turnSeq)
+        return { error: 'A execução não está ativa para enviar mensagens.' };
+      if (
+        !['mention', 'chief', 'handoff', 'dm', 'message', 'task'].includes(
+          run.reason,
+        )
+      )
+        return { error: 'send_message não está disponível nesta execução.' };
+      let task: typeof schema.tasks.$inferSelect | null = null;
+      if (run.reason === 'task') {
+        if (!run.taskId)
+          return { error: 'A execução de tarefa não tem uma tarefa ativa.' };
+        const [currentTask] = await tx
+          .select()
+          .from(schema.tasks)
+          .where(
+            and(
+              eq(schema.tasks.id, run.taskId),
+              eq(schema.tasks.orgId, ctx.orgId),
+              eq(schema.tasks.status, 'in_progress'),
+            ),
+          );
+        if (!currentTask)
+          return { error: 'A tarefa não está ativa para enviar mensagens.' };
+        task = currentTask;
+      }
+      const previousSends = await tx
+        .select({ data: schema.agentRunSteps.data })
+        .from(schema.agentRunSteps)
+        .where(
+          and(
+            eq(schema.agentRunSteps.runId, run.id),
+            eq(schema.agentRunSteps.kind, 'message_sent'),
+          ),
+        );
+      const sendsThisTurn = previousSends.filter(
+        ({ data: stepData }) => asRecord(stepData).turnSeq === ctx.turnSeq,
+      ).length;
+      if (sendsThisTurn >= 5)
+        return { error: 'Limite de 5 envios por turno atingido.' };
+
+      const [sender] = await tx
+        .select({
+          id: schema.agents.id,
+          handle: schema.agents.handle,
+          name: schema.agents.name,
+          role: schema.agents.role,
+        })
+        .from(schema.agents)
+        .where(
+          and(
+            eq(schema.agents.id, run.agentId),
+            eq(schema.agents.orgId, ctx.orgId),
+            isNull(schema.agents.deletedAt),
+          ),
+        );
+      if (!sender)
+        return { error: 'O agente desta execução não está mais ativo.' };
+
+      let destination: typeof schema.channels.$inferSelect;
+      let destinationName: string;
+      let memberRecipient: { id: string; name: string } | null = null;
+      let requestedAgents: Array<{
+        id: string;
+        handle: string;
+        name: string;
+        role: string;
+      }> = [];
+      let body = text;
+      if (channelTarget) {
+        const channelName = channelTarget[1]?.toLowerCase() ?? '';
+        const [channel] = await tx
+          .select()
+          .from(schema.channels)
+          .where(
+            and(
+              eq(schema.channels.orgId, ctx.orgId),
+              eq(schema.channels.kind, 'channel'),
+              sql`lower(${schema.channels.name}) = ${channelName}`,
+            ),
+          )
+          .for('share');
+        if (!channel)
+          return { error: `Não encontrei o canal #${channelName}.` };
+        if (run.reason !== 'task' && run.channelId === channel.id)
+          return {
+            error:
+              'Esta execução já está respondendo nesta conversa; responda normalmente.',
+          };
+        if (sender.role !== 'workspace_bot') {
+          const [membership] = await tx
+            .select({ id: schema.channelMembers.id })
+            .from(schema.channelMembers)
+            .where(
+              and(
+                eq(schema.channelMembers.channelId, channel.id),
+                eq(schema.channelMembers.agentId, sender.id),
+              ),
+            );
+          if (!membership)
+            return {
+              error: `O agente precisa ser membro de #${channel.name} para enviar mensagens.`,
+            };
+        }
+        destination = channel;
+        destinationName = `#${channel.name}`;
+        if (mentionHandles.length) {
+          requestedAgents = await tx
+            .select({
+              id: schema.agents.id,
+              handle: schema.agents.handle,
+              name: schema.agents.name,
+              role: schema.agents.role,
+            })
+            .from(schema.agents)
+            .innerJoin(
+              schema.channelMembers,
+              eq(schema.channelMembers.agentId, schema.agents.id),
+            )
+            .where(
+              and(
+                eq(schema.agents.orgId, ctx.orgId),
+                eq(schema.channelMembers.channelId, channel.id),
+                isNull(schema.agents.deletedAt),
+                inArray(schema.agents.handle, mentionHandles),
+              ),
+            )
+            .for('share', { of: schema.agents });
+          const resolvedHandles = new Set(
+            requestedAgents.map(({ handle }) => handle.toLowerCase()),
+          );
+          const missing = mentionHandles.filter(
+            (handle) => !resolvedHandles.has(handle),
+          );
+          if (missing.length)
+            return {
+              error: `Agente(s) ${missing.map((handle) => `@${handle}`).join(', ')} não é membro do canal #${channel.name}.`,
+            };
+          for (const { handle } of requestedAgents) {
+            const mentionPattern = new RegExp(
+              `(^|[^A-Za-z0-9_.@-])@${handle}(?=$|[^A-Za-z0-9_])`,
+              'i',
+            );
+            if (!mentionPattern.test(body)) body += ` @${handle}`;
+          }
+        }
+      } else {
+        if (mentionHandles.length)
+          return { error: 'mentions só pode ser usado ao enviar para #canal.' };
+        const lookup = directTarget?.[1]?.trim() ?? '';
+        const [targetAgent] = await tx
+          .select({
+            id: schema.agents.id,
+            handle: schema.agents.handle,
+            name: schema.agents.name,
+            role: schema.agents.role,
+          })
+          .from(schema.agents)
+          .where(
+            and(
+              eq(schema.agents.orgId, ctx.orgId),
+              sql`lower(${schema.agents.handle}) = ${lookup.toLowerCase()}`,
+              isNull(schema.agents.deletedAt),
+            ),
+          );
+        if (targetAgent) {
+          if (targetAgent.id === sender.id)
+            return { error: 'Você não pode enviar uma DM para si mesmo.' };
+          requestedAgents = [targetAgent];
+          destinationName = `@${targetAgent.handle}`;
+        } else {
+          const [memberById] = await tx
+            .select({ id: schema.members.id, name: schema.user.name })
+            .from(schema.members)
+            .innerJoin(schema.user, eq(schema.user.id, schema.members.userId))
+            .where(
+              and(
+                eq(schema.members.orgId, ctx.orgId),
+                eq(schema.members.id, lookup),
+              ),
+            );
+          let targetMember = memberById;
+          if (!targetMember) {
+            const matchingMembers = await tx
+              .select({ id: schema.members.id, name: schema.user.name })
+              .from(schema.members)
+              .innerJoin(schema.user, eq(schema.user.id, schema.members.userId))
+              .where(
+                and(
+                  eq(schema.members.orgId, ctx.orgId),
+                  sql`lower(${schema.user.name}) = ${lookup.toLowerCase()}`,
+                ),
+              );
+            if (matchingMembers.length > 1)
+              return {
+                error: `Pessoa @${lookup} ambígua. Candidatos: ${matchingMembers.map(({ name, id }) => `${name} (${id})`).join(', ')}.`,
+              };
+            targetMember = matchingMembers[0];
+          }
+          if (!targetMember) {
+            const candidates = await tx
+              .select({ id: schema.members.id, name: schema.user.name })
+              .from(schema.members)
+              .innerJoin(schema.user, eq(schema.user.id, schema.members.userId))
+              .where(eq(schema.members.orgId, ctx.orgId))
+              .limit(10);
+            const candidateList = candidates.length
+              ? candidates.map(({ name, id }) => `${name} (${id})`).join(', ')
+              : 'nenhum';
+            return {
+              error: `Pessoa @${lookup} não encontrada. Candidatos: ${candidateList}.`,
+            };
+          }
+          memberRecipient = targetMember;
+          destinationName = `@${targetMember.name}`;
+        }
+        const target = targetAgent
+          ? { kind: 'agent' as const, id: targetAgent.id }
+          : {
+              kind: 'member' as const,
+              id: memberRecipient?.id ?? '',
+            };
+        const participantKeys = [
+          `a:${sender.id}`,
+          `${target.kind === 'agent' ? 'a' : 'm'}:${target.id}`,
+        ].sort();
+        const dmKey = participantKeys.join('|');
+        const proposedChannelId = newId();
+        const [createdChannel] = await tx
+          .insert(schema.channels)
+          .values({
+            id: proposedChannelId,
+            orgId: ctx.orgId,
+            name: `dm-${proposedChannelId.slice(-8)}`,
+            kind: 'dm',
+            dmKey,
+          })
+          .onConflictDoNothing({
+            target: [schema.channels.orgId, schema.channels.dmKey],
+            where: sql`${schema.channels.kind} = 'dm'`,
+          })
+          .returning();
+        if (createdChannel) {
+          await tx.insert(schema.channelMembers).values([
+            {
+              id: newId(),
+              orgId: ctx.orgId,
+              channelId: createdChannel.id,
+              agentId: sender.id,
+            },
+            {
+              id: newId(),
+              orgId: ctx.orgId,
+              channelId: createdChannel.id,
+              ...(target.kind === 'agent'
+                ? { agentId: target.id }
+                : { memberId: target.id }),
+            },
+          ]);
+          destination = createdChannel;
+        } else {
+          const [existingChannel] = await tx
+            .select()
+            .from(schema.channels)
+            .where(
+              and(
+                eq(schema.channels.orgId, ctx.orgId),
+                eq(schema.channels.dmKey, dmKey),
+                eq(schema.channels.kind, 'dm'),
+              ),
+            );
+          if (!existingChannel)
+            throw new Error('Concurrent DM insert was not visible');
+          destination = existingChannel;
+        }
+        if (run.reason !== 'task' && run.channelId === destination.id)
+          return {
+            error:
+              'Esta execução já está respondendo nesta conversa; responda normalmente.',
+          };
+      }
+
+      let rootMessageId: string | null = null;
+      const hop = run.reason === 'task' ? 0 : run.hop + 1;
+      if (run.reason !== 'task') {
+        const [trigger] = await tx
+          .select({
+            id: schema.messages.id,
+            rootMessageId: schema.messages.rootMessageId,
+          })
+          .from(schema.messages)
+          .where(
+            and(
+              eq(schema.messages.id, run.triggerMessageId),
+              eq(schema.messages.orgId, ctx.orgId),
+            ),
+          );
+        if (!trigger)
+          return {
+            error: 'A mensagem que iniciou a execução não existe mais.',
+          };
+        rootMessageId = trigger.rootMessageId ?? trigger.id;
+        await tx.execute(
+          sql`select id from messages where id = ${rootMessageId} for update`,
+        );
+      }
+      const chainRuns = rootMessageId
+        ? await tx
+            .select({ agentId: schema.agentRuns.agentId })
+            .from(schema.agentRuns)
+            .innerJoin(
+              schema.messages,
+              eq(schema.messages.id, schema.agentRuns.triggerMessageId),
+            )
+            .where(
+              and(
+                eq(schema.agentRuns.orgId, ctx.orgId),
+                or(
+                  eq(schema.messages.id, rootMessageId),
+                  eq(schema.messages.rootMessageId, rootMessageId),
+                ),
+              ),
+            )
+        : [];
+      const chainAgentIds = new Set([
+        run.agentId,
+        ...chainRuns.map(({ agentId }) => agentId),
+      ]);
+      const limitExceeded = run.reason !== 'task' && hop > 4;
+      const activatedAgents = limitExceeded
+        ? []
+        : requestedAgents.filter(({ id }) => !chainAgentIds.has(id));
+      const messageId = newId();
+      await tx.insert(schema.messages).values({
+        id: messageId,
+        orgId: ctx.orgId,
+        channelId: destination.id,
+        authorKind: 'agent',
+        authorAgentId: sender.id,
+        body,
+        hop,
+        runId: run.id,
+        sentByTaskId: run.reason === 'task' ? run.taskId : null,
+        rootMessageId,
+      });
+      const createdAt = clock();
+      const seq = await nextStepSeq(tx, run.id);
+      const stepData = {
+        to: destinationName,
+        channelId: destination.id,
+        messageId,
+        turnSeq: ctx.turnSeq,
+      };
+      await tx.insert(schema.agentRunSteps).values({
+        id: newId(),
+        orgId: ctx.orgId,
+        runId: run.id,
+        seq,
+        kind: 'message_sent',
+        data: stepData,
+        createdAt,
+      });
+      const step: StepDTO = {
+        runId: run.id,
+        channelId: run.channelId,
+        taskId: run.taskId,
+        seq,
+        kind: 'message_sent',
+        to: destinationName,
+        targetChannelId: destination.id,
+        messageId,
+        toolUseId: null,
+        name: null,
+        agent: null,
+        task: null,
+        summary: `Enviou para ${destinationName}`,
+        ok: null,
+        createdAt: createdAt.toISOString(),
+      };
+      let taskEventId: string | null = null;
+      if (task) {
+        taskEventId = await insertTaskEvent(tx, {
+          taskId: task.id,
+          orgId: task.orgId,
+          kind: 'message_sent',
+          actor: { kind: 'agent', id: sender.id },
+          data: {
+            to: destinationName,
+            channelId: destination.id,
+            messageId,
+          },
+        });
+      }
+      const childRunIds: string[] = [];
+      for (const targetAgent of activatedAgents) {
+        const childRunId = newId();
+        await tx.insert(schema.agentRuns).values({
+          id: childRunId,
+          orgId: ctx.orgId,
+          agentId: targetAgent.id,
+          channelId: destination.id,
+          triggerMessageId: messageId,
+          status: 'queued',
+          turnSeq: 1,
+          hop,
+          reason: 'message',
+          transcript: { version: 1, turns: [] },
+        });
+        await queue.enqueue(tx, {
+          name: 'agent_run.execute',
+          payload: { runId: childRunId },
+          jobKey: `run:${childRunId}:1`,
+          priority: 0,
+        });
+        childRunIds.push(childRunId);
+      }
+      return {
+        destinationName,
+        destinationChannelId: destination.id,
+        messageId,
+        step,
+        childRunIds,
+        activatedHandles: activatedAgents.map(({ handle }) => handle),
+        limitExceeded,
+        taskEventId,
+        task: task
+          ? { id: task.id, orgId: task.orgId, channelId: task.channelId }
+          : null,
+        memberRecipient,
+        sender: {
+          id: sender.id,
+          handle: sender.handle,
+          name: sender.name,
+          role: sender.role as 'agent' | 'workspace_bot',
+        },
+        body,
+        taskId: run.reason === 'task' ? run.taskId : null,
+      };
+    });
+    if ('error' in outcome) return { content: outcome.error, isError: true };
+
+    await events.publish({
+      type: 'message.created',
+      orgId: ctx.orgId,
+      channelId: outcome.destinationChannelId,
+      messageId: outcome.messageId,
+      ...(outcome.taskId ? { taskId: outcome.taskId } : {}),
+    });
+    await events.publish({ type: 'run.step', step: outcome.step });
+    if (outcome.task && outcome.taskEventId)
+      await publishTaskChanges(events, outcome.task, [outcome.taskEventId]);
+    for (const runId of outcome.childRunIds)
+      await events.publish({
+        type: 'run.updated',
+        orgId: ctx.orgId,
+        channelId: outcome.destinationChannelId,
+        runId,
+      });
+    if (outcome.memberRecipient) {
+      await events.publish({
+        type: 'channel.unread',
+        orgId: ctx.orgId,
+        channelId: outcome.destinationChannelId,
+        memberId: outcome.memberRecipient.id,
+        unread: await getUnreadCount(
+          db,
+          outcome.destinationChannelId,
+          outcome.memberRecipient.id,
+        ),
+      });
+      await events.publish({
+        type: 'notification',
+        orgId: ctx.orgId,
+        memberId: outcome.memberRecipient.id,
+        kind: 'dm',
+        channelId: outcome.destinationChannelId,
+        from: {
+          kind: 'agent',
+          id: outcome.sender.id,
+          handle: outcome.sender.handle,
+          name: outcome.sender.name,
+          role: outcome.sender.role,
+        },
+        preview: Array.from(outcome.body).slice(0, 160).join(''),
+      });
+    }
+    const activated = outcome.activatedHandles.length
+      ? ` acionou ${outcome.activatedHandles.map((handle) => `@${handle}`).join(', ')}.`
+      : outcome.limitExceeded
+        ? ' limite de repasses: ninguém foi acionado.'
+        : '';
+    return {
+      content: `Enviado para ${outcome.destinationName}.${activated}`,
+      isError: false,
+    };
+  }
+
   async function call(ctx: TurnCtx, req: { name: string; input: unknown }) {
     const name = req.name.startsWith('mcp__yard__')
       ? req.name.slice('mcp__yard__'.length)
@@ -1143,6 +1755,7 @@ export function createToolGateway(deps: {
       name === 'reject_task'
     )
       return callTaskTool(ctx, name, req.input);
+    if (name === 'send_message') return callSendMessage(ctx, req.input);
     if (name === 'stay_silent') {
       const input = asRecord(req.input);
       if (
@@ -1389,7 +2002,7 @@ export function createToolGateway(deps: {
     }
     if (name !== 'ask_user')
       return {
-        content: `Ferramenta desconhecida: ${req.name}. Use ask_user, stay_silent, delegate ou uma ferramenta disponível do CLI.`,
+        content: `Ferramenta desconhecida: ${req.name}. Use ask_user, stay_silent, delegate, send_message ou uma ferramenta disponível do CLI.`,
         isError: true,
       };
     const data = asRecord(req.input);
