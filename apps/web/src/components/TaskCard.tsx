@@ -61,10 +61,16 @@ export function TaskCard({
       </div>
       <div className="ay-taskcard-meta">
         <span>
-          {t('taskAssignee')}: @{task.assignee.handle}
+          {t('taskAssignee')}:{' '}
+          {task.assignee.kind === 'agent'
+            ? `@${task.assignee.handle}`
+            : task.assignee.name}
         </span>
         <span>
-          {t('taskVerifier')}: @{task.verifier.handle}
+          {t('taskVerifier')}:{' '}
+          {task.verifier.handle
+            ? `@${task.verifier.handle}`
+            : task.verifier.name}
         </span>
         <span>{t('taskCriteriaCount', { done, total })}</span>
       </div>
