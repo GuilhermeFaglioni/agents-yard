@@ -118,6 +118,8 @@ export function matchesFilter(
   )
     return false;
   if (filter.mine) {
+    // pendência encerrada (done/canceled) não é pendência
+    if (!isActive(task.status)) return false;
     const mineOk =
       !!selfId &&
       ((task.assignee.kind === 'member' && task.assignee.id === selfId) ||

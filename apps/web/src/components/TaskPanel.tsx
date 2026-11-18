@@ -18,7 +18,7 @@ import {
   taskErrorKey,
 } from '../tasks/model';
 import { applyTaskEvent, taskDetailKey } from '../tasks/taskCache';
-import { liveRunOf, type TaskFeed } from '../tasks/taskFeed';
+import { hydrateFeed, liveRunOf, type TaskFeed } from '../tasks/taskFeed';
 import { Button } from '../ui/Button';
 import { Dialog } from '../ui/Dialog';
 import { Tag, type TagTone } from '../ui/Tag';
@@ -62,11 +62,13 @@ export type TaskDetailProps = {
   canEdit: boolean;
   canReview: boolean;
   canComplete: boolean;
+  canCancel: boolean;
   error?: string | null;
   busy?: boolean;
   onOpenTask: (id: string) => void;
-  onComment: (body: string) => void | Promise<void>;
-  onAddSubtask: (title: string) => void | Promise<void>;
+  /** `false` = falhou: o texto digitado é preservado (o erro aparece no painel). */
+  onComment: (body: string) => void | boolean | Promise<void | boolean>;
+  onAddSubtask: (title: string) => void | boolean | Promise<void | boolean>;
   onEdit: () => void;
   onReview: () => void;
   onComplete: () => void;
@@ -196,8 +198,7 @@ export function TaskDetailView(p: TaskDetailProps) {
             e.preventDefault();
             const title = sub.trim();
             if (!title) return;
-            await p.onAddSubtask(title);
-            setSub('');
+            if ((await p.onAddSubtask(title)) !== false) setSub('');
           }}
         >
           <span aria-hidden="true">＋</span>
@@ -297,14 +298,16 @@ export function TaskDetailView(p: TaskDetailProps) {
                 {t('taskComplete')}
               </Button>
             )}
-            <Button
-              size="sm"
-              variant="danger"
-              disabled={p.busy}
-              onClick={p.onCancel}
-            >
-              {t('taskCancel')}
-            </Button>
+            {p.canCancel && (
+              <Button
+                size="sm"
+                variant="danger"
+                disabled={p.busy}
+                onClick={p.onCancel}
+              >
+                {t('taskCancel')}
+              </Button>
+            )}
           </div>
           <form
             className="ay-taskcomment"
@@ -313,8 +316,7 @@ export function TaskDetailView(p: TaskDetailProps) {
               e.preventDefault();
               const body = comment.trim();
               if (!body) return;
-              await p.onComment(body);
-              setComment('');
+              if ((await p.onComment(body)) !== false) setComment('');
             }}
           >
             <label>
@@ -467,14 +469,16 @@ export function TaskPanel({
     applyTaskEvent(qc, orgId, { type: 'task.updated', task }, memberId);
   const refetch = () =>
     void qc.invalidateQueries({ queryKey: taskDetailKey(orgId, taskId) });
-  const run = async (call: () => Promise<TaskDTO>) => {
+  const run = async (call: () => Promise<TaskDTO>): Promise<boolean> => {
     setBusy(true);
     setError(null);
     try {
       apply(await call());
+      return true;
     } catch (e) {
       setError(taskErrorKey(e instanceof ApiError ? e.code : undefined));
       if (e instanceof ApiError && e.status === 409) refetch();
+      return false;
     } finally {
       setBusy(false);
     }
@@ -487,11 +491,17 @@ export function TaskPanel({
     );
   if (!detail.data) return <p className="ay-panel-hint">{t('loading')}</p>;
   const { task, events } = detail.data;
+  const fullFeed = hydrateFeed(
+    feed,
+    task.id,
+    detail.data.messages,
+    detail.data.runs,
+  );
   if (view === 'activity')
     return (
       <TaskActivityView
         events={events}
-        feed={feed}
+        feed={fullFeed}
         taskId={task.id}
         agentName={(id) => agents.find((a) => a.id === id)?.name ?? '…'}
       />
@@ -521,6 +531,7 @@ export function TaskPanel({
         }}
       />
     );
+  const liveRun = liveRunOf(fullFeed, task.id);
   const leader =
     task.assignee.kind === 'team'
       ? (teams.find((x) => x.id === task.assignee.id)?.leader.name ?? null)
@@ -532,26 +543,19 @@ export function TaskPanel({
         events={events}
         parentTitle={parent.data?.task.title ?? null}
         leaderName={leader}
-        waiting={isWaitingSubtasks(task, !!liveRunOf(feed, task.id))}
-        verifying={isVerifying(
+        waiting={isWaitingSubtasks(
           task,
-          agents,
-          liveRunOf(feed, task.id)?.reason === 'verify',
+          !!liveRun && liveRun.status !== 'waiting_agents',
         )}
+        verifying={isVerifying(task, agents, liveRun?.reason === 'verify')}
         canEdit={canEdit}
-        canReview={
-          (isOwner || isCreator) &&
-          (task.status === 'open' ||
-            task.status === 'in_progress' ||
-            task.status === 'blocked')
-        }
+        canReview={(isOwner || isCreator) && task.status === 'in_progress'}
         canComplete={
           task.assignee.kind === 'member' &&
           task.assignee.id === memberId &&
-          (task.status === 'open' ||
-            task.status === 'in_progress' ||
-            task.status === 'blocked')
+          task.status === 'in_progress'
         }
+        canCancel={open && (isOwner || isCreator)}
         error={error}
         busy={busy}
         onOpenTask={onOpenTask}
@@ -571,8 +575,11 @@ export function TaskPanel({
               parentTaskId: task.id,
             });
             refetch();
+            void qc.invalidateQueries({ queryKey: ['tasks', orgId] });
+            return true;
           } catch (e) {
             setError(taskErrorKey(e instanceof ApiError ? e.code : undefined));
+            return false;
           }
         }}
       />

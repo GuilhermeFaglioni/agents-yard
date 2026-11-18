@@ -190,7 +190,13 @@ export interface ChatApi {
   task(
     orgId: string,
     taskId: string,
-  ): Promise<{ task: TaskDTO; events: TaskEventDTO[] }>;
+  ): Promise<{
+    task: TaskDTO;
+    events: TaskEventDTO[];
+    /** Atividade dos agentes na tarefa (opcional até o servidor entregar). */
+    messages?: MessageDTO[];
+    runs?: RunDTO[];
+  }>;
   /** 400 `invalid_body`; 403 `not_channel_member`/`forbidden`. */
   createTask(orgId: string, input: TaskInput): Promise<TaskDTO>;
   /** Pessoa responsável conclui com evidência (403 `forbidden`; 409 `task_closed`). */

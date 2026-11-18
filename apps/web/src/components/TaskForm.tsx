@@ -73,9 +73,18 @@ export function TaskForm({
   );
   const [assigneePick, setAssignee] = useState(initial?.assignee ?? '');
   // agentes podem carregar depois da abertura: o padrão acompanha a lista
+  const firstAgent = agents[0];
+  const firstTeam = teams[0];
+  const firstPerson = people[0];
   const assignee =
     assigneePick ||
-    (agents[0] ? assigneeValue({ kind: 'agent', id: agents[0].id }) : '');
+    (firstAgent
+      ? assigneeValue({ kind: 'agent', id: firstAgent.id })
+      : firstTeam
+        ? assigneeValue({ kind: 'team', id: firstTeam.id })
+        : firstPerson
+          ? assigneeValue({ kind: 'member', id: firstPerson.id })
+          : '');
   const [verifier, setVerifier] = useState('');
   // '' = mesmo responsável da tarefa
   const [subtasks, setSubtasks] = useState<
@@ -232,7 +241,7 @@ export function TaskForm({
       </fieldset>
       {!editing && (
         <>
-          {agents.length === 0 && (
+          {!assignee && (
             <p className="ay-error" role="alert">
               {t('taskNoAgents')}
             </p>

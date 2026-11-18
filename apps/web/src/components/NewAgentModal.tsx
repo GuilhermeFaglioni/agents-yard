@@ -133,7 +133,7 @@ export function NewAgentModal({
             else go(step + 1);
           }}
         >
-          <fieldset className="ay-steps ay-fs" aria-label={t('agentSteps')}>
+          <fieldset className="ay-stepper ay-fs" aria-label={t('agentSteps')}>
             {STEPS.map((s, i) => (
               <button
                 type="button"

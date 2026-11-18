@@ -57,6 +57,7 @@
   /* Avatares: matiz (--h) definido por entidade; saturação e luz fixas */
   --ay-avatar-s: 28%;
   --ay-avatar-l: 40%;
+  --ay-avatar-fg: #fff;
 }
 
 :root[data-theme="light"] {

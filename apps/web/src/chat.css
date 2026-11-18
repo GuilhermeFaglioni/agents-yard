@@ -131,7 +131,7 @@ button {
   background: hsl(var(--h, 20) var(--ay-avatar-s) var(--ay-avatar-l));
   display: grid;
   place-items: center;
-  color: #fff;
+  color: var(--ay-avatar-fg);
   font-weight: 700;
   font-size: 19px;
   flex: none;
@@ -586,73 +586,10 @@ button {
   background: var(--ay-surface-2);
 }
 /* Passo 4: tarefas */
-.ay-taskcard {
-  margin: 6px 0 6px 48px;
-  padding: 10px 12px;
-  border: 1px solid var(--ay-border);
-  border-left: 4px solid var(--ay-fg-muted);
-  border-radius: var(--ay-radius);
-  background: var(--ay-bg-elev, transparent);
-  max-width: 560px;
-}
-.ay-taskcard[data-status="blocked"] {
-  border-left-color: var(--ay-danger);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--ay-danger) 33%, transparent);
-}
-.ay-taskcard[data-status="in_review"] {
-  border-left-color: #c9a227;
-}
-.ay-taskcard[data-status="done"] {
-  border-left-color: var(--ay-ok);
-}
-.ay-taskcard[data-status="in_progress"],
-.ay-taskcard[data-status="open"] {
-  border-left-color: var(--ay-accent);
-}
-.ay-taskcard-head {
-  display: flex;
-  gap: 8px;
-  align-items: baseline;
-  flex-wrap: wrap;
-}
-.ay-taskcard-meta {
-  display: flex;
-  gap: 12px;
-  flex-wrap: wrap;
-  font-size: var(--ay-text-sm);
-  color: var(--ay-fg-muted);
-  margin: 4px 0;
-}
-.ay-taskcard-blocker {
-  margin: 6px 0;
-  padding: 6px 8px;
-  border-radius: var(--ay-radius);
-  background: color-mix(in srgb, var(--ay-danger) 10%, transparent);
-}
-.ay-status {
-  font-size: 11.5px;
-  font-weight: 600;
-  padding: 1px 8px;
-  border-radius: var(--ay-radius-pill);
-  background: var(--ay-accent-soft);
-  color: var(--ay-accent);
-}
-.ay-status[data-status="blocked"] {
-  background: color-mix(in srgb, var(--ay-danger) 13%, transparent);
-  color: var(--ay-danger);
-}
-.ay-status[data-status="done"] {
-  background: color-mix(in srgb, var(--ay-ok) 13%, transparent);
-  color: var(--ay-ok);
-}
-.ay-status[data-status="in_review"] {
-  background: #c9a22722;
-  color: #a8860f;
-}
 .ay-badge[data-badge="task"],
 .ay-badge[data-badge="verify"] {
-  color: #a8860f;
-  background: #c9a22722;
+  color: var(--ay-warn);
+  background: color-mix(in srgb, var(--ay-warn) 14%, transparent);
 }
 .ay-msg-action {
   opacity: 0;
@@ -713,15 +650,10 @@ button {
 .ay-taskcomment[data-blocked="true"] {
   padding: 8px;
   border: 2px solid var(--ay-danger);
-  border-radius: var(--ay-radius);
+  border-radius: var(--ay-radius-sm);
 }
 .ay-taskcomment label {
   display: flex;
   flex-direction: column;
   gap: 4px;
-}
-@media (max-width: 720px) {
-  .ay-taskcard {
-    margin-left: 0;
-  }
 }

@@ -11,6 +11,7 @@ const LIVE = new Set([
   'running',
   'waiting_approval',
   'waiting_input',
+  'waiting_agents',
 ]);
 
 /** Eventos com `taskId` (entregues a quem pode ver a tarefa, mesmo sem canal) alimentam o feed. */
@@ -34,6 +35,31 @@ export function trackTaskFeed(feed: TaskFeed, event: ServerEvent): TaskFeed {
     };
   }
   return feed;
+}
+
+/**
+ * Soma ao feed ao vivo o que o `GET /tasks/:id` entrega (`messages`, `runs`): quem abre a tarefa depois do
+ * fato também vê a atividade. Ausência dos campos é tratada; o tempo real vence o snapshot (mesmo id).
+ */
+export function hydrateFeed(
+  feed: TaskFeed,
+  taskId: string,
+  messages: MessageDTO[] | undefined,
+  runs: RunDTO[] | undefined,
+): TaskFeed {
+  if (!messages?.length && !runs?.length) return feed;
+  const cur = feed[taskId] ?? { messages: [], runs: {} };
+  const seen = new Set(cur.messages.map((m) => m.id));
+  const merged = [
+    ...(messages ?? []).filter((m) => !seen.has(m.id)),
+    ...cur.messages,
+  ];
+  const byId: Record<string, RunDTO> = {};
+  for (const r of runs ?? []) byId[r.id] = r;
+  return {
+    ...feed,
+    [taskId]: { messages: merged, runs: { ...byId, ...cur.runs } },
+  };
 }
 
 /** Execução ainda em curso da tarefa (a mais recente), se houver. */

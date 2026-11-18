@@ -11,6 +11,9 @@ body,
   height: 100%;
   display: grid;
   grid-template-columns: var(--sbw, var(--ay-sidebar-w)) minmax(0, 1fr);
+  /* a linha nunca cresce com o conteúdo: só as regiões internas rolam, a janela não */
+  grid-template-rows: minmax(0, 1fr);
+  overflow: hidden;
   transition: grid-template-columns var(--ay-dur-rail) var(--ay-ease-out);
 }
 .ay-app[data-rail="true"] {
@@ -27,8 +30,10 @@ body,
 .ay-sheet {
   display: grid;
   grid-template-columns: minmax(0, 1fr) var(--pw, 0px);
+  grid-template-rows: minmax(0, 1fr);
   min-width: 0;
   min-height: 0;
+  overflow: hidden;
   background: var(--ay-bg);
   transition: grid-template-columns var(--ay-dur-panel) var(--ay-ease-out);
 }
@@ -212,10 +217,10 @@ body,
   transform: scale(0.9);
 }
 .ay-icon-btn.sm {
-  width: 22px;
-  height: 22px;
-  min-width: 22px;
-  min-height: 22px;
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  min-height: 28px;
 }
 .ay-panel-toggle {
   border: 1px solid var(--ay-line);
@@ -598,7 +603,10 @@ body,
 .ay-panel-body {
   flex: 1;
   min-height: 0;
+  min-width: 0;
   overflow-y: auto;
+  overflow-x: hidden;
+  overflow-wrap: anywhere;
   padding: 16px;
   animation: ay-page-in var(--ay-dur-page) var(--ay-ease-out);
 }
@@ -695,6 +703,12 @@ body,
   border: 0;
   background: var(--ay-surface-3);
   transition: background var(--ay-dur-slow) var(--ay-ease);
+}
+/* área clicável ≥ 28px sem aumentar o desenho do interruptor */
+.ay-switch::before {
+  content: "";
+  position: absolute;
+  inset: -4px -2px;
 }
 .ay-switch::after {
   content: "";

@@ -23,6 +23,7 @@ const detail = (
   canEdit: false,
   canReview: false,
   canComplete: false,
+  canCancel: true,
   onOpenTask: noop,
   onComment: noop,
   onAddSubtask: noop,

@@ -57,11 +57,13 @@ export function AgentsPage() {
     <AgentsView
       api={api}
       orgId={org?.id ?? ''}
+      isOwner={org?.role === 'owner'}
       tab={search.tab ?? 'agents'}
       selectedId={search.id}
       newKind={search.new}
       onTab={(tab) => go({ tab })}
       onSelect={(id) => go({ id })}
+      onClearSelection={() => go({})}
       onNewHandled={() =>
         void navigate({
           to: '/agents',
@@ -101,22 +103,28 @@ function CardsSkeleton() {
 export function AgentsView({
   api,
   orgId,
+  isOwner,
   tab,
   selectedId,
   newKind,
   onTab,
   onSelect,
+  onClearSelection,
   onNewHandled,
   onOpenTask,
 }: {
   api: ChatApi;
   orgId: string;
+  /** Só o dono cria/edita/apaga agentes e times. */
+  isOwner: boolean;
   tab: AgentsTab;
   selectedId?: string | undefined;
   /** `?new=agent|team` (atalho "+" da lateral): abre o modal ao entrar. */
   newKind?: 'agent' | 'team' | undefined;
   onTab: (tab: AgentsTab) => void;
   onSelect: (id: string) => void;
+  /** Tira o `id` da URL (ex.: o item selecionado foi apagado). */
+  onClearSelection?: () => void;
   onNewHandled?: () => void;
   onOpenTask: (id: string) => void;
 }) {
@@ -151,9 +159,9 @@ export function AgentsView({
   });
   useEffect(() => {
     if (!newKind) return;
-    setCreating(newKind);
+    if (isOwner) setCreating(newKind);
     onNewHandled?.();
-  }, [newKind, onNewHandled]);
+  }, [newKind, isOwner, onNewHandled]);
 
   const allAgents = agents.data ?? [];
   const allTeams = teams.data ?? [];
@@ -233,6 +241,8 @@ export function AgentsView({
       applyTeamEvent(qc, orgId, { type: 'agent.deleted', agentId: agent.id });
       setConfirmDelete(false);
       toast.push({ tone: 'ok', text: t('agentDeleted') });
+      onClearSelection?.();
+      panel.setOpen(false);
     } catch (e) {
       setConfirmDelete(false);
       setAgentError(deleteErrorOf(e));
@@ -280,13 +290,15 @@ export function AgentsView({
           value={q}
           onChange={(e) => setQ(e.target.value)}
         />
-        <Button
-          variant="primary"
-          onClick={() => setCreating(tab === 'agents' ? 'agent' : 'team')}
-        >
-          <span aria-hidden="true">＋</span>{' '}
-          {t(tab === 'agents' ? 'agentCardNew' : 'teamCardNew')}
-        </Button>
+        {isOwner && (
+          <Button
+            variant="primary"
+            onClick={() => setCreating(tab === 'agents' ? 'agent' : 'team')}
+          >
+            <span aria-hidden="true">＋</span>{' '}
+            {t(tab === 'agents' ? 'agentCardNew' : 'teamCardNew')}
+          </Button>
+        )}
         <PanelToggle />
       </header>
 
@@ -320,14 +332,16 @@ export function AgentsView({
                 </div>
                 <h3>{t('agentsEmptyTitle')}</h3>
                 <p>{t('agentsEmptyBody')}</p>
-                <div className="act">
-                  <Button
-                    variant="primary"
-                    onClick={() => setCreating('agent')}
-                  >
-                    ＋ {t('agentCardNew')}
-                  </Button>
-                </div>
+                {isOwner && (
+                  <div className="act">
+                    <Button
+                      variant="primary"
+                      onClick={() => setCreating('agent')}
+                    >
+                      ＋ {t('agentCardNew')}
+                    </Button>
+                  </div>
+                )}
               </div>
             ) : (
               <>
@@ -353,16 +367,18 @@ export function AgentsView({
                       onSelect={select}
                     />
                   ))}
-                  <button
-                    type="button"
-                    className="ay-ac add-card"
-                    onClick={() => setCreating('agent')}
-                  >
-                    <span className="plus" aria-hidden="true">
-                      ＋
-                    </span>
-                    {t('agentCardNew')}
-                  </button>
+                  {isOwner && (
+                    <button
+                      type="button"
+                      className="ay-ac add-card"
+                      onClick={() => setCreating('agent')}
+                    >
+                      <span className="plus" aria-hidden="true">
+                        ＋
+                      </span>
+                      {t('agentCardNew')}
+                    </button>
+                  )}
                 </div>
               </>
             )
@@ -373,11 +389,13 @@ export function AgentsView({
               </div>
               <h3>{t('teamsEmptyTitle')}</h3>
               <p>{t('teamsEmptyBody')}</p>
-              <div className="act">
-                <Button variant="primary" onClick={() => setCreating('team')}>
-                  ＋ {t('teamCardNew')}
-                </Button>
-              </div>
+              {isOwner && (
+                <div className="act">
+                  <Button variant="primary" onClick={() => setCreating('team')}>
+                    ＋ {t('teamCardNew')}
+                  </Button>
+                </div>
+              )}
             </div>
           ) : (
             <>
@@ -394,16 +412,18 @@ export function AgentsView({
                     onSelect={select}
                   />
                 ))}
-                <button
-                  type="button"
-                  className="ay-ac add-card"
-                  onClick={() => setCreating('team')}
-                >
-                  <span className="plus" aria-hidden="true">
-                    ＋
-                  </span>
-                  {t('teamCardNew')}
-                </button>
+                {isOwner && (
+                  <button
+                    type="button"
+                    className="ay-ac add-card"
+                    onClick={() => setCreating('team')}
+                  >
+                    <span className="plus" aria-hidden="true">
+                      ＋
+                    </span>
+                    {t('teamCardNew')}
+                  </button>
+                )}
               </div>
             </>
           )}
@@ -415,9 +435,11 @@ export function AgentsView({
           tabs={[
             { id: 'profile', label: t('agentPanelProfile') },
             { id: 'activity', label: t('agentPanelActivity') },
-            { id: 'config', label: t('agentPanelConfig') },
+            ...(isOwner
+              ? [{ id: 'config' as const, label: t('agentPanelConfig') }]
+              : []),
           ]}
-          tab={agentTab}
+          tab={isOwner || agentTab !== 'config' ? agentTab : 'profile'}
           onTab={setAgentTab}
         >
           {!agent ? (
@@ -440,6 +462,15 @@ export function AgentsView({
               )}
               onOpenTask={onOpenTask}
             />
+          ) : !isOwner ? (
+            <AgentProfile
+              agent={agent}
+              tasks={allTasks.filter(
+                (x) =>
+                  x.assignee.kind === 'agent' && x.assignee.id === agent.id,
+              )}
+              onOpenTask={onOpenTask}
+            />
           ) : (
             <AgentConfigForm
               key={agent.id}
@@ -455,15 +486,19 @@ export function AgentsView({
         <SidePanel
           tabs={[
             { id: 'overview', label: t('teamPanelOverview') },
-            { id: 'members', label: t('teamPanelMembers') },
-            { id: 'config', label: t('teamPanelConfig') },
+            ...(isOwner
+              ? [
+                  { id: 'members' as const, label: t('teamPanelMembers') },
+                  { id: 'config' as const, label: t('teamPanelConfig') },
+                ]
+              : []),
           ]}
-          tab={teamTab}
+          tab={isOwner || teamTab === 'overview' ? teamTab : 'overview'}
           onTab={setTeamTab}
         >
           {!team ? (
             <p className="ay-panel-hint">{t('teamPanelSelect')}</p>
-          ) : teamTab === 'overview' ? (
+          ) : teamTab === 'overview' || !isOwner ? (
             <TeamOverview
               team={team}
               tasks={allTasks.filter(
@@ -505,14 +540,14 @@ export function AgentsView({
         </SidePanel>
       )}
 
-      {creating === 'agent' && (
+      {isOwner && creating === 'agent' && (
         <NewAgentModal
           teams={allTeams.map(({ id, name }) => ({ id, name }))}
           onSubmit={createAgent}
           onClose={() => setCreating(null)}
         />
       )}
-      {creating === 'team' && (
+      {isOwner && creating === 'team' && (
         <NewTeamModal
           agents={allAgents}
           onClose={() => setCreating(null)}
@@ -573,6 +608,14 @@ export function AgentsView({
             }, t('teamDeleted'));
             setBusyDelete(false);
             setConfirmDelete(false);
+            if (
+              !qc
+                .getQueryData<TeamDTO[]>(teamsKey(orgId))
+                ?.some((x) => x.id === team.id)
+            ) {
+              onClearSelection?.();
+              panel.setOpen(false);
+            }
           }}
         />
       )}

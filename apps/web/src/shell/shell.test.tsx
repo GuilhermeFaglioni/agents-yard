@@ -1,7 +1,7 @@
 import '../testDom';
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
 import { I18nextProvider } from 'react-i18next';
-import type { AgentDTO } from '../chat/types';
+import type { AgentDTO, TeamDTO } from '../chat/types';
 import i18n from '../i18n';
 import { agentFixture } from '../team/fixtures';
 import { AppShell, PanelToggle, SidePanel, usePanelTab } from './AppShell';
@@ -54,6 +54,8 @@ const sbProps = (over: Partial<SidebarProps> = {}): SidebarProps => ({
   },
   pendingTasks: 3,
   pathname: '/channels/c1',
+  search: '',
+  isOwner: true,
   rail: false,
   isMobile: false,
   theme: 'dark',
@@ -363,5 +365,83 @@ describe('Sidebar: Times e estado vindo de AgentDTO.activity (R4)', () => {
     expect(document.querySelector('.ay-st.off')).not.toBeNull();
     fireEvent.click(screen.getByRole('button', { name: T('agentNew') }));
     expect(onNewAgent).toHaveBeenCalled();
+  });
+});
+
+describe('Sidebar: item ativo por pathname+search e autorização', () => {
+  it('só o agente/time selecionado fica ativo (query id)', () => {
+    render(
+      wrap(
+        <Sidebar
+          {...sbProps({
+            pathname: '/agents',
+            search: '?tab=agents&id=a2',
+            teams: [
+              { id: 't1', name: 'Time A', members: [] } as unknown as TeamDTO,
+            ],
+          })}
+        />,
+      ),
+    );
+    expect(
+      screen.getByRole('link', { name: /^Bolt/ }).getAttribute('aria-current'),
+    ).toBe('page');
+    expect(
+      screen
+        .getByRole('link', { name: /^Yardie/ })
+        .getAttribute('aria-current'),
+    ).toBeNull();
+    expect(
+      screen.getByRole('link', { name: 'Time A' }).getAttribute('aria-current'),
+    ).toBeNull();
+    expect(
+      screen
+        .getByRole('link', { name: T('agentsAndTeams') })
+        .getAttribute('aria-current'),
+    ).toBeNull();
+  });
+
+  it('time selecionado fica ativo e "Agentes e times" só sem id', () => {
+    const base = {
+      teams: [{ id: 't1', name: 'Time A', members: [] } as unknown as TeamDTO],
+    };
+    const { unmount } = render(
+      wrap(
+        <Sidebar
+          {...sbProps({
+            ...base,
+            pathname: '/agents',
+            search: '?tab=teams&id=t1',
+          })}
+        />,
+      ),
+    );
+    expect(
+      screen.getByRole('link', { name: 'Time A' }).getAttribute('aria-current'),
+    ).toBe('page');
+    unmount();
+    render(
+      wrap(
+        <Sidebar {...sbProps({ ...base, pathname: '/agents', search: '' })} />,
+      ),
+    );
+    expect(
+      screen
+        .getByRole('link', { name: T('agentsAndTeams') })
+        .getAttribute('aria-current'),
+    ).toBe('page');
+  });
+
+  it('não-owner não vê "+" de agente/time; owner vê', () => {
+    const { unmount } = render(
+      wrap(<Sidebar {...sbProps({ isOwner: false })} />),
+    );
+    expect(screen.queryByRole('button', { name: T('agentNew') })).toBeNull();
+    expect(screen.queryByRole('button', { name: T('newTeam') })).toBeNull();
+    expect(screen.getByRole('button', { name: T('newChannel') })).toBeTruthy();
+    unmount();
+    render(wrap(<Sidebar {...sbProps()} />));
+    expect(screen.getByRole('button', { name: T('agentNew') })).toBeTruthy();
+    expect(screen.getByRole('button', { name: T('newTeam') })).toBeTruthy();
   });
 });

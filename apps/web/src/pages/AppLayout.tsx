@@ -104,6 +104,7 @@ function Layout() {
   const [runs, setRuns] = useState<Record<string, RunDTO>>({});
   const [feed, setFeed] = useState<TaskFeed>({});
   const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const search = useRouterState({ select: (s) => s.location.searchStr });
   const channels = useQuery({
     queryKey: ['channels', orgId],
     queryFn: () => api.channels(orgId),
@@ -195,6 +196,8 @@ function Layout() {
             presence={presence}
             pendingTasks={pendingN}
             pathname={pathname}
+            search={search}
+            isOwner={org?.role === 'owner'}
             rail={rail}
             isMobile={isMobile}
             theme={theme}

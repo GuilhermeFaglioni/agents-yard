@@ -203,7 +203,7 @@ void i18n.init({
         taskErrClosed: 'A tarefa já foi encerrada.',
         taskErrActive: 'A tarefa está em execução; aguarde terminar.',
         taskNoAgents:
-          'Este canal não tem agentes; adicione um para criar tarefas.',
+          'Não há nenhum responsável disponível; crie um agente ou um time para criar tarefas.',
         taskEdit: 'Editar',
         taskEditTitle: 'Editar tarefa',
         taskSave: 'Salvar',
@@ -421,7 +421,8 @@ void i18n.init({
         taskErrForbidden: "You don't have permission to do that.",
         taskErrClosed: 'The task is already closed.',
         taskErrActive: 'The task is running; wait for it to finish.',
-        taskNoAgents: 'This channel has no agents; add one to create tasks.',
+        taskNoAgents:
+          'There is no one to assign; create an agent or a team to create tasks.',
         taskEdit: 'Edit',
         taskEditTitle: 'Edit task',
         taskSave: 'Save',

@@ -230,7 +230,7 @@
   height: var(--s, 24px);
   border-radius: 28%;
   background: hsl(var(--h, 20) var(--ay-avatar-s) var(--ay-avatar-l));
-  color: #fff;
+  color: var(--ay-avatar-fg);
   font-weight: 700;
   font-size: calc(var(--s, 24px) * 0.42);
 }
@@ -239,6 +239,7 @@
 .ay-taskdetail {
   display: flex;
   flex-direction: column;
+  min-width: 0;
 }
 .ay-crumb {
   align-self: flex-start;
@@ -375,6 +376,9 @@
   border-left: 2px solid var(--ay-line-strong);
   color: var(--ay-fg-muted);
   font-size: 12.5px;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 .ay-criteria .ay-crit.d {
   color: var(--ay-fg);
@@ -797,13 +801,13 @@ button.ay-mbr {
   min-width: 0;
   min-height: 0;
 }
-.ay-steps {
+.ay-stepper {
   display: flex;
   gap: 4px;
   padding: 0 20px;
   border-bottom: 1px solid var(--ay-line);
 }
-.ay-steps button {
+.ay-stepper button {
   min-height: 40px;
   padding: 10px 12px;
   font-size: 13px;
@@ -812,10 +816,10 @@ button.ay-mbr {
   position: relative;
   transition: color var(--ay-dur-slow) var(--ay-ease);
 }
-.ay-steps button.on {
+.ay-stepper button.on {
   color: var(--ay-fg);
 }
-.ay-steps button.on::after {
+.ay-stepper button.on::after {
   content: "";
   position: absolute;
   left: 8px;
@@ -826,7 +830,7 @@ button.ay-mbr {
   background: var(--ay-accent);
   animation: ay-grow 250ms var(--ay-ease-out);
 }
-.ay-steps button b {
+.ay-stepper button b {
   display: inline-grid;
   place-items: center;
   width: 18px;
@@ -836,7 +840,7 @@ button.ay-mbr {
   font-size: 11px;
   margin-right: 6px;
 }
-.ay-steps button.on b {
+.ay-stepper button.on b {
   background: var(--ay-accent);
   color: var(--ay-accent-fg);
 }
@@ -934,7 +938,7 @@ button.ay-mbr {
 .ay-swc:focus-visible,
 .ay-chs button:focus-visible,
 .ay-pvst button:focus-visible,
-.ay-steps button:focus-visible {
+.ay-stepper button:focus-visible {
   outline: 2px solid var(--ay-accent);
   outline-offset: 2px;
 }

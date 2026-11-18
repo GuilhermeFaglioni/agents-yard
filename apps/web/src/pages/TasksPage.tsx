@@ -14,6 +14,7 @@ import {
 } from '../shell/AppShell';
 import { useTaskFeed } from '../tasks/feedContext';
 import {
+  isActive,
   isVerifying,
   isWaitingSubtasks,
   parseAssignee,
@@ -126,6 +127,10 @@ export function TasksView({
     setOpenTransient(!!initialOpenId.current);
     return restoreOpen;
   }, [setOpenTransient, restoreOpen]);
+  // Seleção que muda depois do mount (link de dentro do app, busca ⌘K): abre o painel sem gravar a preferência.
+  useEffect(() => {
+    if (openId) setOpenTransient(true);
+  }, [openId, setOpenTransient]);
   // Fechar o painel limpa a seleção.
   const wasOpen = useRef(panel.open);
   useEffect(() => {
@@ -209,7 +214,7 @@ export function TasksView({
         </div>
       ) : (
         <TaskBoard
-          tasks={tasks.data ?? []}
+          tasks={(tasks.data ?? []).filter((x) => !mine || isActive(x.status))}
           view={view}
           loading={tasks.isLoading}
           selectedId={openId ?? null}
