@@ -228,6 +228,8 @@ void i18n.init({
         taskEvent_commented: 'comentou',
         taskEvent_canceled: 'cancelada',
         taskEvent_reminded: 'lembrete',
+        taskEvent_child_blocked: 'subtarefa impedida',
+        taskEvent_waiting_children: 'aguardando subtarefas',
       },
     },
     'en-US': {
@@ -447,6 +449,8 @@ void i18n.init({
         taskEvent_commented: 'commented',
         taskEvent_canceled: 'canceled',
         taskEvent_reminded: 'reminder',
+        taskEvent_child_blocked: 'subtask blocked',
+        taskEvent_waiting_children: 'waiting for subtasks',
       },
     },
   },

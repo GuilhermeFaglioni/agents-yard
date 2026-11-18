@@ -1,0 +1,23 @@
+import { expect, it } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
+it('todo kind de task_events tem rótulo em PT e EN', () => {
+  const sql = readFileSync(
+    resolve(
+      import.meta.dir,
+      '../../../../packages/db/drizzle/0012_dry_ronan.sql',
+    ),
+    'utf8',
+  );
+  const kinds = [
+    ...(sql.match(/task_events"\."kind" in \(([^)]*)\)/)?.[1] ?? '').matchAll(
+      /'([a-z_]+)'/g,
+    ),
+  ].map((m) => m[1]);
+  expect(kinds.length).toBeGreaterThan(10);
+  const i18n = readFileSync(resolve(import.meta.dir, 'index.ts'), 'utf8');
+  for (const kind of kinds) {
+    expect(i18n.split(`taskEvent_${kind}:`).length - 1).toBe(2);
+  }
+});

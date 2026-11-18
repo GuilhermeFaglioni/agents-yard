@@ -132,6 +132,8 @@ describe('AppShell: esqueleto (A1)', () => {
       );
       expect(rule?.[1]).toMatch(/overflow-y:\s*auto/);
       expect(rule?.[1]).toMatch(/min-height:\s*0/);
+      // contém filhos absolutos (ex.: .sr-only) para não esticarem a página
+      expect(rule?.[1]).toMatch(/position:\s*relative/);
     }
     expect(css).toMatch(/prefers-reduced-motion:\s*reduce/);
   });
