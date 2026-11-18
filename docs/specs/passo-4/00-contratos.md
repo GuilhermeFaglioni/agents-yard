@@ -137,9 +137,17 @@ ativas ao mesmo tempo.
 
   Depois vêm o histórico de eventos relevantes (reprovações, comentários) e o contexto do canal, como no
   passo 3 (D3).
-- **Execução `verify`:** traz a tarefa, os critérios, o resumo e a evidência entregues, e a instrução:
-  "Verifique cada critério (pode ler arquivos na pasta do responsável: <caminho relativo>). Chame
-  approve_task se todos foram atendidos; senão reject_task listando os critérios que falharam e o motivo."
+- **Execução `verify`:** contém somente a tarefa, os critérios, o resumo e a evidência entregues,
+  histórico relevante da tarefa (comentários, edições e reprovações anteriores) e a instrução de verificação.
+  Não inclui contexto recente do canal, elenco nem regras gerais. A instrução diz: "Verifique cada critério
+  (pode ler arquivos na pasta do responsável: <caminho relativo>). Você não executa a tarefa nem cria
+  arquivos; só lê e dá o veredito com `approve_task` ou `reject_task`. Aprove se todos foram atendidos;
+  senão reprove listando os critérios que falharam e o motivo."
+- O prompt de sistema de `verify` também não inclui as regras gerais de trabalho do agente; orienta apenas
+  a leitura das evidências e o veredito.
+- O turno `verify` envia `turn.tools = ['Read', 'Glob', 'Grep']`; o runner usa `--tools Read,Glob,Grep`.
+  A ponte MCP continua habilitada para `approve_task` e `reject_task`. Os demais turnos omitem `tools` e
+  mantêm o conjunto nativo padrão.
 - **Leitura da pasta do responsável:** o verificador recebe uma permissão de leitura só nessa pasta,
   concedida pelo gateway como `allow` para `Read`/`Glob`/`Grep` naquele caminho durante a execução
   `verify`. Escrita continua negada.

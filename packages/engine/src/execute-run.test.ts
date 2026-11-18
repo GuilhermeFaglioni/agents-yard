@@ -2367,12 +2367,14 @@ it('runs verification with a different agent from the task assignee', async () =
   let gateway: ReturnType<typeof createToolGateway>;
   let criterionId = '';
   const turnAgents: string[] = [];
+  let verifyTurn: BrainTurn | undefined;
   const f = await createEngineFixture(() => ({
     kind: 'claude_code',
     async *run(turn) {
       const verify = turn.prompt.includes('Verifique cada critério');
       const agentId = turn.turnCtx?.agentId;
       if (agentId) turnAgents.push(agentId);
+      if (verify) verifyTurn = turn;
       const result = verify
         ? await gateway.call(requireTurnCtx(turn), {
             name: 'mcp__yard__approve_task',
@@ -2414,6 +2416,12 @@ it('runs verification with a different agent from the task assignee', async () =
       queue: f.queue,
       events: { publish() {} },
     });
+    const channelMarker = 'MENSAGEM IRRELEVANTE DO CANAL';
+    await insertChannelMessage(
+      f,
+      channelMarker,
+      new Date('2000-01-01T00:00:00.000Z'),
+    );
     const task = await f.engine.createTask({
       orgId: f.orgId,
       channelId: f.channelId,
@@ -2436,6 +2444,20 @@ it('runs verification with a different agent from the task assignee', async () =
     await f.engine.executeRun(verifyRunId);
 
     expect(turnAgents).toEqual([f.yardieId, verifierId]);
+    expect(verifyTurn).toMatchObject({ tools: ['Read', 'Glob', 'Grep'] });
+    expect(verifyTurn?.prompt).toContain('Independent review flow');
+    expect(verifyTurn?.prompt).toContain(
+      'Resumo entregue: Implementation complete.',
+    );
+    expect(verifyTurn?.prompt).toContain('Acceptance criterion met.');
+    expect(verifyTurn?.prompt).toContain(
+      'Você não executa a tarefa nem cria arquivos; só lê e dá o veredito com approve_task ou reject_task',
+    );
+    expect(verifyTurn?.prompt).not.toContain(channelMarker);
+    expect(verifyTurn?.prompt).not.toContain('Contexto recente do canal');
+    expect(verifyTurn?.prompt).not.toContain('Agentes neste canal:');
+    expect(verifyTurn?.prompt).not.toContain('Responda só à mensagem atual');
+    expect(verifyTurn?.systemPrompt).not.toContain('Regras de trabalho:');
     expect((await f.engine.loadTask(f.orgId, task.id)).status).toBe('done');
   } finally {
     await f.close();

@@ -12,7 +12,7 @@ import (
 	"github.com/coder/websocket"
 )
 
-func TestA1RunnerSendsV4HelloAndAcceptsWelcome(t *testing.T) {
+func TestA1RunnerSendsV5HelloAndAcceptsWelcome(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := websocket.Accept(w, r, nil)
 		if err != nil {
@@ -40,11 +40,11 @@ func TestA1RunnerSendsV4HelloAndAcceptsWelcome(t *testing.T) {
 			t.Errorf("decode hello: %v", err)
 			return
 		}
-		if hello.Type != "hello" || hello.Token != "test-token" || hello.ProtocolVersion != 4 || !hello.Executors.Claude.Available || hello.Executors.Claude.Version == nil || *hello.Executors.Claude.Version != "2.1.323" {
+		if hello.Type != "hello" || hello.Token != "test-token" || hello.ProtocolVersion != 5 || !hello.Executors.Claude.Available || hello.Executors.Claude.Version == nil || *hello.Executors.Claude.Version != "2.1.323" {
 			t.Errorf("unexpected hello: %+v", hello)
 			return
 		}
-		if err := conn.Write(r.Context(), websocket.MessageText, []byte(`{"type":"welcome","protocolVersion":4,"machineId":"machine-1"}`)); err != nil {
+		if err := conn.Write(r.Context(), websocket.MessageText, []byte(`{"type":"welcome","protocolVersion":5,"machineId":"machine-1"}`)); err != nil {
 			t.Errorf("write welcome: %v", err)
 		}
 	}))
@@ -53,7 +53,7 @@ func TestA1RunnerSendsV4HelloAndAcceptsWelcome(t *testing.T) {
 	ctx := context.Background()
 	conn, err := dialAndHandshake(ctx, server.URL, "test-token", executorInfo{Available: true, Version: stringPtr("2.1.323")})
 	if err != nil {
-		t.Fatalf("A1: runner should complete v4 handshake: %v", err)
+		t.Fatalf("A1: runner should complete v5 handshake: %v", err)
 	}
 	conn.Close(websocket.StatusNormalClosure, "test complete")
 }
@@ -73,7 +73,7 @@ func TestA2RunnerReconnectsAndRepeatsHandshakeAfterSocketCloses(t *testing.T) {
 			return
 		}
 		n := connections.Add(1)
-		if err := conn.Write(r.Context(), websocket.MessageText, []byte(`{"type":"welcome","protocolVersion":4,"machineId":"machine-1"}`)); err != nil {
+		if err := conn.Write(r.Context(), websocket.MessageText, []byte(`{"type":"welcome","protocolVersion":5,"machineId":"machine-1"}`)); err != nil {
 			t.Errorf("write welcome: %v", err)
 			return
 		}

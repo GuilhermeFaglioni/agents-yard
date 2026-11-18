@@ -729,7 +729,7 @@ async function buildContext(
                     return `[${String(evidence.criterionId ?? '')}] ${String(evidence.text ?? '')}`;
                   })
                 : []),
-              `Verifique cada critério (pode ler arquivos na pasta do responsável: ${taskDir}). Chame approve_task se todos foram atendidos; senão reject_task listando os critérios que falharam e o motivo.`,
+              `Verifique cada critério (pode ler arquivos na pasta do responsável: ${taskDir}). Você não executa a tarefa nem cria arquivos; só lê e dá o veredito com approve_task ou reject_task. Aprove se todos foram atendidos; senão reprove listando os critérios que falharam e o motivo.`,
             ]),
       ].filter(Boolean);
       taskHistoryLines = [];
@@ -801,23 +801,26 @@ async function buildContext(
     'Responda só à mensagem atual; não comente suas respostas ou silêncios anteriores. Para pedir algo a outro agente use `delegate`; @menção no seu texto não chama ninguém. Se a pessoa pedir para você acionar outro agente ("pede pro X", "pergunta ao X"), use `delegate` em vez de responder você mesmo.';
   const chiefRule =
     'Se for conversa entre pessoas, chame `stay_silent` e não escreva nada. Se outro agente do elenco é mais adequado, use `delegate`. Senão, faça você mesmo.';
-  const promptLines = [
-    'Contexto recente do canal (não responda a isto):',
-    ...priorLines,
-    ...deliveries.map((item) => item.line),
-    ...childResults,
-    '---',
-    ...(taskPromptLines.length ? taskPromptLines : [currentPrompt]),
-    ...taskHistoryLines,
-    roster,
-    ...(run.taskId ? [] : [generalRule]),
-    ...(run.reason === 'chief' ? [chiefRule] : []),
-    ...(childResults.length
-      ? [
-          'As respostas dos agentes acima já aparecem no canal; não as repita. Escreva só se precisar juntar, concluir ou agir sobre elas; se não houver nada a acrescentar, chame `stay_silent`.',
-        ]
-      : []),
-  ].filter(Boolean);
+  const promptLines =
+    run.reason === 'verify'
+      ? [...taskPromptLines, ...taskHistoryLines]
+      : [
+          'Contexto recente do canal (não responda a isto):',
+          ...priorLines,
+          ...deliveries.map((item) => item.line),
+          ...childResults,
+          '---',
+          ...(taskPromptLines.length ? taskPromptLines : [currentPrompt]),
+          ...taskHistoryLines,
+          roster,
+          ...(run.taskId ? [] : [generalRule]),
+          ...(run.reason === 'chief' ? [chiefRule] : []),
+          ...(childResults.length
+            ? [
+                'As respostas dos agentes acima já aparecem no canal; não as repita. Escreva só se precisar juntar, concluir ou agir sobre elas; se não houver nada a acrescentar, chame `stay_silent`.',
+              ]
+            : []),
+        ].filter(Boolean);
   return {
     prompt: promptLines.join('\n'),
     resumeSessionId,
@@ -1405,7 +1408,10 @@ export function createRunHandlers({
     const transcript = run.transcript as Transcript;
     const context = await buildContext(db, run, trigger, transcript);
     const { prompt, resumeSessionId } = context;
-    const systemPrompt = `Você é ${agent.name} (@${agent.handle}).\n${agent.instructions}\nResponda em texto e no idioma de quem escreveu.\n${WORK_RULES}`;
+    const systemPrompt =
+      run.reason === 'verify'
+        ? 'Você é um verificador independente. Apenas leia as evidências e dê o veredito da tarefa; não a execute nem altere ou crie arquivos.'
+        : `Você é ${agent.name} (@${agent.handle}).\n${agent.instructions}\nResponda em texto e no idioma de quem escreveu.\n${WORK_RULES}`;
     const started = await db.transaction(async (tx) => {
       const rows = await tx
         .update(schema.agentRuns)
@@ -1486,6 +1492,7 @@ export function createRunHandlers({
       resumeSessionId,
       systemPrompt,
       prompt,
+      ...(run.reason === 'verify' ? { tools: ['Read', 'Glob', 'Grep'] } : {}),
       toolToken: randomBytes(32).toString('base64url'),
       turnCtx: {
         orgId: run.orgId,

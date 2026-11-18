@@ -2,21 +2,23 @@ package main
 
 import (
 	"encoding/json"
+	wireprotocol "github.com/agents-yard/runner/protocol"
 	"os"
 	"reflect"
+	"slices"
 	"testing"
 )
 
-func TestA8GoV4FramesMatchProtocolSchema(t *testing.T) {
+func TestA8GoV5FramesMatchProtocolSchema(t *testing.T) {
 	effort := "low"
-	turn := brainTurnWire{RunID: "run-1", Agent: brainAgentWire{ID: "agent-1", Handle: "helper", Name: "Helper", Effort: &effort}, SessionKey: "agent-1:channel-1", SystemPrompt: "system", Prompt: "prompt", ToolToken: "turn-secret"}
+	turn := brainTurnWire{RunID: "run-1", Agent: brainAgentWire{ID: "agent-1", Handle: "helper", Name: "Helper", Effort: &effort}, SessionKey: "agent-1:channel-1", SystemPrompt: "system", Prompt: "prompt", ToolToken: "turn-secret", Tools: []string{"Read", "Glob", "Grep"}}
 	samples := []struct {
 		name  string
 		value any
 		keys  []string
 	}{
-		{"hello", helloFrame{Type: "hello", Token: "secret", ProtocolVersion: 4, OS: "darwin", Arch: "arm64", RunnerVersion: "test", Executors: helloExecutors(executorInfo{Available: true, Version: stringPtr("2.1.323")})}, []string{"type", "token", "protocolVersion", "os", "arch", "runnerVersion", "executors"}},
-		{"welcome", welcomeFrame{Type: "welcome", ProtocolVersion: 4, MachineID: "machine-1"}, []string{"type", "protocolVersion", "machineId"}},
+		{"hello", helloFrame{Type: "hello", Token: "secret", ProtocolVersion: protocolVersion, OS: "darwin", Arch: "arm64", RunnerVersion: "test", Executors: helloExecutors(executorInfo{Available: true, Version: stringPtr("2.1.323")})}, []string{"type", "token", "protocolVersion", "os", "arch", "runnerVersion", "executors"}},
+		{"welcome", welcomeFrame{Type: "welcome", ProtocolVersion: protocolVersion, MachineID: "machine-1"}, []string{"type", "protocolVersion", "machineId"}},
 		{"ping", pingFrame{Type: "ping", Ts: 1}, []string{"type", "ts"}},
 		{"pong", pongFrame{Type: "pong", Ts: 1}, []string{"type", "ts"}},
 		{"request", requestFrame{Type: "request", ID: "id-1", Op: "brain.turn", Turn: turn}, []string{"type", "id", "op", "turn"}},
@@ -49,6 +51,7 @@ func TestA8GoV4FramesMatchProtocolSchema(t *testing.T) {
 				var request struct {
 					Turn struct {
 						Agent map[string]json.RawMessage `json:"agent"`
+						Tools []string                   `json:"tools"`
 					} `json:"turn"`
 				}
 				if err := json.Unmarshal(data, &request); err != nil {
@@ -62,11 +65,88 @@ func TestA8GoV4FramesMatchProtocolSchema(t *testing.T) {
 				if string(request.Turn.Agent["effort"]) != `"low"` {
 					t.Errorf("A8: request effort does not match the TypeScript contract: %s", request.Turn.Agent["effort"])
 				}
+				if !reflect.DeepEqual(request.Turn.Tools, []string{"Read", "Glob", "Grep"}) {
+					t.Errorf("A8: request tools do not match the TypeScript contract: %v", request.Turn.Tools)
+				}
 			}
 			if _, old := actual["version"]; old {
 				t.Errorf("A8: v1 version field remains in %s", sample.name)
 			}
 		})
+	}
+}
+
+func TestA8TurnToolsMatchOptionalProtocolSchemaField(t *testing.T) {
+	data, err := os.ReadFile("../packages/protocol/schema/frames.schema.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var schema struct {
+		Title string `json:"title"`
+		Defs  struct {
+			BrainTurnWire struct {
+				Properties map[string]json.RawMessage `json:"properties"`
+				Required   []string                   `json:"required"`
+			} `json:"brainTurnWire"`
+		} `json:"$defs"`
+	}
+	if err := json.Unmarshal(data, &schema); err != nil {
+		t.Fatal(err)
+	}
+	var tools struct {
+		Type  string `json:"type"`
+		Items struct {
+			Type string `json:"type"`
+		} `json:"items"`
+	}
+	property, ok := schema.Defs.BrainTurnWire.Properties["tools"]
+	if ok {
+		if err := json.Unmarshal(property, &tools); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if schema.Title != "Agents Yard runner protocol v5" || !ok || tools.Type != "array" || tools.Items.Type != "string" || slices.Contains(schema.Defs.BrainTurnWire.Required, "tools") {
+		t.Fatalf("A8: Go turn tools field differs from the v5 schema: %+v", schema)
+	}
+
+	encoded, err := json.Marshal(brainTurnWire{Tools: []string{"Read", "Glob", "Grep"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	generated, err := json.Marshal(wireprotocol.BrainTurnWire{Tools: []string{"Read", "Glob", "Grep"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manualWire, generatedWire map[string]any
+	if err := json.Unmarshal(encoded, &manualWire); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(generated, &generatedWire); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(manualWire, generatedWire) {
+		t.Fatalf("A8: generated and runner Go turn types differ: %s != %s", encoded, generated)
+	}
+	var wire struct {
+		Tools []string `json:"tools"`
+	}
+	if err := json.Unmarshal(encoded, &wire); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(wire.Tools, []string{"Read", "Glob", "Grep"}) {
+		t.Fatalf("A8: Go turn tools did not round-trip: %s", encoded)
+	}
+
+	encoded, err = json.Marshal(brainTurnWire{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var absent map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &absent); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := absent["tools"]; ok {
+		t.Fatalf("A8: omitted tools must preserve the default: %s", encoded)
 	}
 }
 

@@ -54,11 +54,12 @@ turno com essa ferramenta registrada, termina `done` sem mensagem nem erro `empt
 final e deltas. Execuções silenciosas não persistem a sessão nova nem contam como `doneBefore` sem mensagem;
 passos de silêncio nunca são exibidos. `delegate` segue D1/D2 em `07-delegacao.md`.
 
-## §5 Protocolo v4
+## §5 Protocolo v5
 
-`PROTOCOL_VERSION = 4`. `turn.agent` ganha `effort: 'low'|'medium'|'high'|'xhigh'|'max'|null`. Runner
-passa `--effort <v>` quando não nulo; remove a leitura de `CLAUDE_EFFORT`. Paridade Go↔TS testada.
-Runner v3 é recusado no `hello` (já existe a checagem de versão).
+`PROTOCOL_VERSION = 5`. `turn.agent` mantém `effort: 'low'|'medium'|'high'|'xhigh'|'max'|null` e o turno
+ganha `tools?: string[]`, lista opcional de ferramentas nativas liberadas no CLI. Ausente, mantém o conjunto
+padrão `Read,Edit,Write,Glob,Grep,Bash`; presente, o runner passa `--tools <lista>`. A ponte MCP continua
+habilitada independentemente da lista nativa. Paridade Go↔TS testada. Runner v4 é recusado no `hello`.
 
 ## §6 API (servidor; todas sob sessão; escrita só para `owner` salvo indicação)
 
