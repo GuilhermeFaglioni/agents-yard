@@ -25,6 +25,7 @@ import {
   editTask,
   listTasks,
   loadTask,
+  loadTaskActivity,
   loadTaskEvent,
   loadTaskEvents,
   reviewTask,
@@ -117,6 +118,8 @@ export function createEngine(deps: EngineDeps) {
       listTasks(deps.db, input),
     loadTask: (orgId: string, taskId: string) =>
       loadTask(deps.db, orgId, taskId),
+    loadTaskActivity: (orgId: string, taskId: string) =>
+      loadTaskActivity(deps.db, orgId, taskId),
     loadTaskEvents: (orgId: string, taskId: string) =>
       loadTaskEvents(deps.db, orgId, taskId),
     loadTaskEvent: (orgId: string, taskId: string, eventId: string) =>

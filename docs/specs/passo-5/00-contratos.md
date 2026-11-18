@@ -44,10 +44,12 @@ checklist de `docs/design/instrucoes-agente-principal.md`.
   `TeamDTO = {id,name,description,avatar,leader:{id,handle,name},members:{id,handle,name,avatar}[],activeTasks:number}`.
 - Tarefas: `POST /tasks` aceita `{title, description?, criteria, assignee:{kind,id}, verifierAgentId?, originChannelId?,
   originMessageId?, parentTaskId?, subtasks?: {title, assignee:{kind,id}, criteria?: string[]}[]}`.
-  `GET /tasks?assigneeKind&assigneeId&status&mine=1&includeSubtasks=1&parentTaskId`. `POST /tasks/:id/review`,
-  `POST /tasks/:id/complete` (pessoa). `TaskDTO` ganha `assignee:{kind,id,name,handle?,avatar?}`, `origin:{channelId,
+  `GET /tasks?assigneeKind&assigneeId&status&mine=1&includeSubtasks=1&parentTaskId`; `GET /tasks/:id` retorna
+  `{task,events,messages,runs}`, com mensagens de agente e execuções vinculadas à tarefa em ordem cronológica.
+  `POST /tasks/:id/review`, `POST /tasks/:id/complete` (pessoa). `TaskDTO` ganha `assignee:{kind,id,name,handle?,avatar?}`, `origin:{channelId,
   channelName,messageId}|null`, `parentTaskId`, `subtasks:{id,title,status,assignee}[]`, `progress:{done,total}`,
-  `hasBlockedChild`. `mine=1` = tarefas cujo responsável sou eu ou criadas por mim em `blocked|in_review`.
+  `hasBlockedChild`. `mine=1` = tarefas abertas atribuídas a mim ou criadas por mim em `blocked|in_review`; tarefas
+  atribuídas em `done|canceled` não aparecem.
 - Agentes: `AgentDTO` ganha `teams:{id,name}[]`, `activity:{state:'idle'|'working'|'waiting'|'offline', runId?, taskId?}`,
   `openTasks:number`. `PATCH /agents/:id` aceita `avatar` (validado por `parseAvatarConfig` de packages/ui).
 - Eventos: `team.updated {team}`, `team.deleted {teamId}`, `agent.activity {agentId, activity}`; `run.delta`, `run.step`, aprovações e perguntas incluem `taskId` quando vinculados a uma tarefa. Sem canal, a entrega realtime segue a visibilidade da tarefa; `activity.taskId` só é enviado a quem também pode ver essa tarefa. `task.*` como hoje.

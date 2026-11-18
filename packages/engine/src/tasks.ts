@@ -8,14 +8,18 @@ import {
   inArray,
   isNotNull,
   isNull,
+  notInArray,
   or,
   sql,
 } from 'drizzle-orm';
+import { loadMessage, loadRun } from './dto';
 import { nextRunHeartbeat } from './run-transition';
 import { TeamError } from './team-error';
 import type {
   EngineDeps,
   EngineEvent,
+  MessageDTO,
+  RunDTO,
   TaskDTO,
   TaskEventDTO,
   TaskEventKind,
@@ -634,7 +638,10 @@ export async function listTasks(
     conditions.push(eq(schema.tasks.assigneeMemberId, input.assigneeId));
   if (input.mineMemberId) {
     const mineCondition = or(
-      eq(schema.tasks.assigneeMemberId, input.mineMemberId),
+      and(
+        eq(schema.tasks.assigneeMemberId, input.mineMemberId),
+        notInArray(schema.tasks.status, ['done', 'canceled']),
+      ),
       and(
         eq(schema.tasks.createdByMemberId, input.mineMemberId),
         inArray(schema.tasks.status, ['blocked', 'in_review']),
@@ -684,6 +691,41 @@ export async function listTasks(
         .where(and(...conditions))
         .orderBy(desc(schema.tasks.updatedAt), desc(schema.tasks.id));
   return Promise.all(rows.map(({ id }) => loadTask(db, input.orgId, id)));
+}
+
+export async function loadTaskActivity(
+  db: Db,
+  orgId: string,
+  taskId: string,
+): Promise<{ messages: MessageDTO[]; runs: RunDTO[] }> {
+  const [messageRows, runRows] = await Promise.all([
+    db
+      .select({ id: schema.messages.id })
+      .from(schema.messages)
+      .where(
+        and(
+          eq(schema.messages.orgId, orgId),
+          eq(schema.messages.taskId, taskId),
+          eq(schema.messages.authorKind, 'agent'),
+        ),
+      )
+      .orderBy(asc(schema.messages.createdAt), asc(schema.messages.id)),
+    db
+      .select({ id: schema.agentRuns.id })
+      .from(schema.agentRuns)
+      .where(
+        and(
+          eq(schema.agentRuns.orgId, orgId),
+          eq(schema.agentRuns.taskId, taskId),
+        ),
+      )
+      .orderBy(asc(schema.agentRuns.createdAt), asc(schema.agentRuns.id)),
+  ]);
+  const [messages, runs] = await Promise.all([
+    Promise.all(messageRows.map(({ id }) => loadMessage(db, id))),
+    Promise.all(runRows.map(({ id }) => loadRun(db, id))),
+  ]);
+  return { messages, runs };
 }
 
 export async function createTask(
