@@ -34,7 +34,10 @@ const mount = (
       />
     </Harness>,
   );
-const detailOf = (over: Parameters<typeof taskFixture>[0] = {}, extra = {}) => ({
+const detailOf = (
+  over: Parameters<typeof taskFixture>[0] = {},
+  extra = {},
+) => ({
   task: taskFixture({ status: 'in_progress', ...over }),
   events: [eventFixture({ seq: 1, kind: 'created' })],
   ...extra,
@@ -89,7 +92,9 @@ describe('formulários do painel: erro preserva o texto', () => {
       return taskFixture();
     });
     mount(apiFor({ task: async () => detailOf(), commentTask }));
-    const box = (await screen.findByLabelText(T('taskComment'))) as HTMLTextAreaElement;
+    const box = (await screen.findByLabelText(
+      T('taskComment'),
+    )) as HTMLTextAreaElement;
     fireEvent.change(box, { target: { value: 'meu comentário' } });
     fireEvent.submit(box.closest('form') as HTMLFormElement);
     await waitFor(() => expect(commentTask).toHaveBeenCalledTimes(1));
@@ -106,11 +111,15 @@ describe('formulários do painel: erro preserva o texto', () => {
       if (fail) throw new ApiError(400, 'invalid_body');
       return taskFixture();
     });
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
     const inval = mock(qc.invalidateQueries.bind(qc));
     qc.invalidateQueries = inval as typeof qc.invalidateQueries;
     mount(apiFor({ task: async () => detailOf(), createTask }), {}, qc);
-    const input = (await screen.findByLabelText(T('taskSubtaskAdd'))) as HTMLInputElement;
+    const input = (await screen.findByLabelText(
+      T('taskSubtaskAdd'),
+    )) as HTMLInputElement;
     fireEvent.change(input, { target: { value: 'Subtarefa X' } });
     fireEvent.submit(input.closest('form') as HTMLFormElement);
     await waitFor(() => expect(createTask).toHaveBeenCalledTimes(1));
@@ -121,7 +130,9 @@ describe('formulários do painel: erro preserva o texto', () => {
     await waitFor(() => expect(input.value).toBe(''));
     expect(
       inval.mock.calls.some(
-        (c) => JSON.stringify((c[0] as { queryKey: unknown }).queryKey) === '["tasks","o1"]',
+        (c) =>
+          JSON.stringify((c[0] as { queryKey: unknown }).queryKey) ===
+          '["tasks","o1"]',
       ),
     ).toBe(true);
   });
@@ -135,7 +146,13 @@ describe('atividade hidratada do GET /tasks/:id', () => {
     hop: 0,
     createdAt: '2026-01-01T10:00:05.000Z',
     clientId: null,
-    author: { kind: 'agent', id: 'a2', name: 'Revisor', handle: 'revisor', avatar: null },
+    author: {
+      kind: 'agent',
+      id: 'a2',
+      name: 'Revisor',
+      handle: 'revisor',
+      avatar: null,
+    },
     runId: 'r1',
     taskId: 't1',
   } as unknown as MessageDTO;
@@ -152,21 +169,23 @@ describe('atividade hidratada do GET /tasks/:id', () => {
   it('mostra mensagens do agente e a execução ao vivo vindas do detalhe', async () => {
     mount(
       apiFor({
-        task: async () => detailOf({}, { messages: [msg], runs: [run('waiting_agents')] }),
+        task: async () =>
+          detailOf({}, { messages: [msg], runs: [run('waiting_agents')] }),
       }),
       { view: 'activity' },
     );
     expect(await screen.findByText('Abri o PR com a correção')).toBeTruthy();
     expect(
-      await screen.findByText(new RegExp(T('taskActivityRunStatus_waiting_agents'))),
+      await screen.findByText(
+        new RegExp(T('taskActivityRunStatus_waiting_agents')),
+      ),
     ).toBeTruthy();
   });
 
   it('tolera a ausência de messages/runs', async () => {
-    mount(
-      apiFor({ task: async () => ({ ...detailOf(), events: [] }) }),
-      { view: 'activity' },
-    );
+    mount(apiFor({ task: async () => ({ ...detailOf(), events: [] }) }), {
+      view: 'activity',
+    });
     expect(await screen.findByText(T('taskActivityEmpty'))).toBeTruthy();
   });
 });

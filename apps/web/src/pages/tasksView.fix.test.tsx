@@ -8,15 +8,21 @@ import { usePendingCount } from '../tasks/usePending';
 import { Harness, T } from '../testShell';
 import { TasksView } from './TasksPage';
 
-const { cleanup, fireEvent, render, renderHook, waitFor, within } = await import(
-  '@testing-library/react'
-);
+const { cleanup, fireEvent, render, renderHook, waitFor, within } =
+  await import('@testing-library/react');
 const screen = within(document.body);
 afterEach(cleanup);
 const base = () => createFakeChat().api;
 const el = (api: ChatApi, openId?: string) => (
   <Harness qc={qc}>
-    <TasksView api={api} orgId="o1" memberId="m1" isOwner openId={openId} onOpen={() => {}} />
+    <TasksView
+      api={api}
+      orgId="o1"
+      memberId="m1"
+      isOwner
+      openId={openId}
+      onOpen={() => {}}
+    />
   </Harness>
 );
 const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -44,7 +50,9 @@ describe('minhas pendências excluem done/canceled no cliente', () => {
   it('filtro "Minhas pendências" não mostra encerradas', async () => {
     const api = { ...base(), tasks: async () => mixed } as ChatApi;
     render(el(api));
-    fireEvent.click(await screen.findByRole('tab', { name: T('tasksFilterMine') }));
+    fireEvent.click(
+      await screen.findByRole('tab', { name: T('tasksFilterMine') }),
+    );
     await screen.findByText('Aberta');
     expect(screen.queryByText('Feita')).toBeNull();
     expect(screen.queryByText('Cancelada')).toBeNull();
@@ -52,7 +60,9 @@ describe('minhas pendências excluem done/canceled no cliente', () => {
   it('badge da lateral não conta encerradas', async () => {
     const api = { ...base(), tasks: async () => mixed } as ChatApi;
     const { result } = renderHook(() => usePendingCount(api, 'o1'), {
-      wrapper: ({ children }) => <Harness shell={false}>{children}</Harness>,
+      wrapper: ({ children }) => (
+        <Harness shell={false}>{children as React.ReactElement}</Harness>
+      ),
     });
     await waitFor(() => expect(result.current).toBe(1));
   });

@@ -387,7 +387,9 @@ describe('Sidebar: item ativo por pathname+search e autorização', () => {
       screen.getByRole('link', { name: /^Bolt/ }).getAttribute('aria-current'),
     ).toBe('page');
     expect(
-      screen.getByRole('link', { name: /^Yardie/ }).getAttribute('aria-current'),
+      screen
+        .getByRole('link', { name: /^Yardie/ })
+        .getAttribute('aria-current'),
     ).toBeNull();
     expect(
       screen.getByRole('link', { name: 'Time A' }).getAttribute('aria-current'),
@@ -419,7 +421,9 @@ describe('Sidebar: item ativo por pathname+search e autorização', () => {
     ).toBe('page');
     unmount();
     render(
-      wrap(<Sidebar {...sbProps({ ...base, pathname: '/agents', search: '' })} />),
+      wrap(
+        <Sidebar {...sbProps({ ...base, pathname: '/agents', search: '' })} />,
+      ),
     );
     expect(
       screen

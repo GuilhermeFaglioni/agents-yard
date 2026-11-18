@@ -44,3 +44,26 @@ describe('css: colisões, tokens e alvos', () => {
     expect(shell).toMatch(/\.ay-switch::before\s*{[^}]*inset:\s*-4px/);
   });
 });
+
+describe('layout: a janela nunca rola; o corpo do painel rola', () => {
+  const shell = read('shell.css');
+  const sh = (sel: string) =>
+    shell.match(
+      new RegExp(`\\n${sel.replace(/\./g, '\\.')}\\s*{([^}]*)}`),
+    )?.[1] ?? '';
+  it('.ay-app e .ay-sheet têm linha minmax(0,1fr) e overflow hidden', () => {
+    for (const s of ['.ay-app', '.ay-sheet']) {
+      expect(sh(s)).toMatch(/grid-template-rows:\s*minmax\(0,\s*1fr\)/);
+      expect(sh(s)).toMatch(/overflow:\s*hidden/);
+    }
+    expect(sh('html,\nbody,\n#root')).toMatch(/overflow:\s*hidden/);
+  });
+  it('corpo do painel: min-height:0, overflow-y:auto, sem rolagem horizontal, quebra texto longo', () => {
+    const b = sh('.ay-panel-body');
+    expect(b).toMatch(/min-height:\s*0/);
+    expect(b).toMatch(/overflow-y:\s*auto/);
+    expect(b).toMatch(/overflow-x:\s*hidden/);
+    expect(b).toMatch(/overflow-wrap:\s*anywhere/);
+    expect(sh('.ay-panel-in')).toMatch(/min-height:\s*0/);
+  });
+});

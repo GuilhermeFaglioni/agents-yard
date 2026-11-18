@@ -40,7 +40,8 @@ export function isActive(href: string, pathname: string, search: string) {
   const cur = new URLSearchParams(search);
   if (hq) {
     if (pathname !== hp) return false;
-    for (const [k, v] of new URLSearchParams(hq)) if (cur.get(k) !== v) return false;
+    for (const [k, v] of new URLSearchParams(hq))
+      if (cur.get(k) !== v) return false;
     return true;
   }
   if (hp === '/agents') return pathname === hp && !cur.get('id');

@@ -547,11 +547,7 @@ export function TaskPanel({
           task,
           !!liveRun && liveRun.status !== 'waiting_agents',
         )}
-        verifying={isVerifying(
-          task,
-          agents,
-          liveRun?.reason === 'verify',
-        )}
+        verifying={isVerifying(task, agents, liveRun?.reason === 'verify')}
         canEdit={canEdit}
         canReview={(isOwner || isCreator) && task.status === 'in_progress'}
         canComplete={

@@ -1,7 +1,7 @@
 import '../testDom';
 import { afterEach, describe, expect, it } from 'bun:test';
-import { createFakeChat } from '../chat/fakes';
 import type { ChatApi } from '../chat/api';
+import { createFakeChat } from '../chat/fakes';
 import { Harness, T } from '../testShell';
 import { ChannelView } from './ChannelPage';
 
@@ -38,7 +38,9 @@ describe('ChannelView: estados', () => {
   it('vazio: convida a criar a primeira tarefa', async () => {
     mount({ messages: async () => empty });
     expect(await screen.findByText(T('channelEmptyBody'))).toBeTruthy();
-    expect(screen.getAllByRole('button', { name: new RegExp(T('taskNew')) }).length).toBeGreaterThan(0);
+    expect(
+      screen.getAllByRole('button', { name: new RegExp(T('taskNew')) }).length,
+    ).toBeGreaterThan(0);
   });
 
   it('erro: alerta com tentar de novo', async () => {
@@ -49,7 +51,9 @@ describe('ChannelView: estados', () => {
     });
     const alert = await screen.findByRole('alert');
     expect(within(alert).getByText(T('channelErrorTitle'))).toBeTruthy();
-    expect(within(alert).getByRole('button', { name: new RegExp(T('retry')) })).toBeTruthy();
+    expect(
+      within(alert).getByRole('button', { name: new RegExp(T('retry')) }),
+    ).toBeTruthy();
   });
 
   it('offline: barra quando a última execução falhou com machine_offline', async () => {
@@ -69,7 +73,7 @@ describe('ChannelView: estados', () => {
       }),
     });
     expect(await screen.findByRole('status')).toBeTruthy();
-    expect(screen.getByText(new RegExp('yardie'))).toBeTruthy();
+    expect(screen.getByText(/yardie/)).toBeTruthy();
   });
 
   it('membros: a própria pessoa aparece com "(você)" usando org.memberId (não o id do usuário)', async () => {
@@ -99,7 +103,9 @@ describe('ChannelView: estados', () => {
     await screen.findAllByRole('tab');
     fireEvent.click(screen.getByRole('tab', { name: T('panelTabMembers') }));
     await waitFor(() =>
-      expect(screen.getAllByRole('img', { name: T('presenceWorking') }).length).toBeGreaterThan(0),
+      expect(
+        screen.getAllByRole('img', { name: T('presenceWorking') }).length,
+      ).toBeGreaterThan(0),
     );
   });
 });

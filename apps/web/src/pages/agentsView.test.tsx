@@ -389,28 +389,42 @@ describe('autorização: não-owner não gerencia agentes/times', () => {
       screen.queryAllByRole('button', { name: new RegExp(T('agentCardNew')) }),
     ).toHaveLength(0);
     expect(document.querySelector('.add-card')).toBeNull();
-    expect(screen.queryByRole('tab', { name: T('agentPanelConfig') })).toBeNull();
+    expect(
+      screen.queryByRole('tab', { name: T('agentPanelConfig') }),
+    ).toBeNull();
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(onNewHandled).toHaveBeenCalled();
   });
 
   it('times: sem criar, sem abas Membros/Configurar', async () => {
-    mount(fake(), { isOwner: false, tab: 'teams' as AgentsTab, selectedId: 'tm1' });
+    mount(fake(), {
+      isOwner: false,
+      tab: 'teams' as AgentsTab,
+      selectedId: 'tm1',
+    });
     await screen.findByText(T('agentsHeadTeams'));
     expect(
       screen.queryAllByRole('button', { name: new RegExp(T('teamCardNew')) }),
     ).toHaveLength(0);
     expect(document.querySelector('.add-card')).toBeNull();
-    expect(screen.queryByRole('tab', { name: T('teamPanelMembers') })).toBeNull();
-    expect(screen.queryByRole('tab', { name: T('teamPanelConfig') })).toBeNull();
-    expect(screen.getByRole('tab', { name: T('teamPanelOverview') })).toBeTruthy();
+    expect(
+      screen.queryByRole('tab', { name: T('teamPanelMembers') }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole('tab', { name: T('teamPanelConfig') }),
+    ).toBeNull();
+    expect(
+      screen.getByRole('tab', { name: T('teamPanelOverview') }),
+    ).toBeTruthy();
   });
 
   it('owner vê tudo', async () => {
     mount(fake());
     await screen.findAllByTestId('agent-card');
     expect(document.querySelector('.add-card')).not.toBeNull();
-    expect(screen.getByRole('tab', { name: T('agentPanelConfig') })).toBeTruthy();
+    expect(
+      screen.getByRole('tab', { name: T('agentPanelConfig') }),
+    ).toBeTruthy();
   });
 
   it('apagar o agente selecionado limpa a seleção da URL', async () => {

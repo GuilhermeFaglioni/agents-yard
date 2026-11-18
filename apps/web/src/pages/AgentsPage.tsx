@@ -608,7 +608,11 @@ export function AgentsView({
             }, t('teamDeleted'));
             setBusyDelete(false);
             setConfirmDelete(false);
-            if (!qc.getQueryData<TeamDTO[]>(teamsKey(orgId))?.some((x) => x.id === team.id)) {
+            if (
+              !qc
+                .getQueryData<TeamDTO[]>(teamsKey(orgId))
+                ?.some((x) => x.id === team.id)
+            ) {
               onClearSelection?.();
               panel.setOpen(false);
             }
