@@ -243,6 +243,17 @@ export function Sidebar(p: SidebarProps) {
           onAdd={p.onNewDm}
           rail={p.rail}
         >
+          {!p.rail && !p.dms.some((d) => d.dmWith.kind === 'member') && (
+            <li>
+              <button
+                type="button"
+                className="ay-it ay-it-empty"
+                onClick={p.onNewDm}
+              >
+                {t('dmStart')}
+              </button>
+            </li>
+          )}
           {p.dms
             .filter((d) => d.dmWith.kind === 'member')
             .map((d) =>

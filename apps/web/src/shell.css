@@ -1545,3 +1545,30 @@ body,
   background: var(--ay-accent-soft);
   color: var(--ay-fg);
 }
+.ay-it-empty {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 28px;
+  padding: 0 10px;
+  border: 0;
+  background: none;
+  color: var(--ay-fg-subtle);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  border-radius: 6px;
+}
+.ay-it-empty:hover {
+  background: var(--ay-surface-2);
+  color: var(--ay-fg);
+}
+.ay-live-dot {
+  width: 10px;
+  height: 10px;
+}
+.ay-live-dot .ay-st {
+  position: static;
+  border: 0;
+}

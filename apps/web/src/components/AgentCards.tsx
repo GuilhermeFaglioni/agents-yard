@@ -4,6 +4,13 @@ import { avatarConfig } from '../chat/avatar';
 import type { AgentDTO, TeamDTO } from '../chat/types';
 import { TeamAvatar } from './Assignee';
 
+const DOT = {
+  working: 'work',
+  waiting: 'wait',
+  offline: 'off',
+  idle: 'idle',
+} as const;
+
 /** Linha ao vivo do agente (wireframe 03): trabalhando (pontos), aguardando, disponível ou offline. */
 export function AgentLive({
   agent,
@@ -16,6 +23,9 @@ export function AgentLive({
   const s = agent.activity.state;
   return (
     <div className={`ay-live ${s}`} data-state={s}>
+      <span className="ay-av-wrap ay-live-dot">
+        <i className={`ay-st ${DOT[s]}`} aria-hidden="true" />
+      </span>
       {s === 'working' ? (
         <>
           <span className="ay-dots" aria-hidden="true">
@@ -28,11 +38,11 @@ export function AgentLive({
             : t('agentLive_working')}
         </>
       ) : s === 'waiting' ? (
-        <>⚠ {t('agentLive_waiting')}</>
+        <>{t('agentLive_waiting')}</>
       ) : s === 'offline' ? (
-        <>○ {t('agentLive_offline')}</>
+        <>{t('agentLive_offline')}</>
       ) : (
-        <>● {t('agentLive_idle')}</>
+        <>{t('agentLive_idle')}</>
       )}
     </div>
   );
