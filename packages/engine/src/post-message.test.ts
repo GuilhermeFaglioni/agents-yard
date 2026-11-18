@@ -70,6 +70,126 @@ it('A1: postMessage cria mensagem, execução e job com chave por tentativa', as
   }
 });
 
+it('A2: pessoa aciona agente por DM sem @; pessoa com pessoa não cria execução', async () => {
+  let receivedPrompt = '';
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run(turn) {
+      receivedPrompt = turn.prompt;
+      yield { type: 'done', text: 'Resposta na DM.', sessionId: null };
+    },
+  }));
+  try {
+    const agentDmId = newId();
+    await f.db.insert(schema.channels).values({
+      id: agentDmId,
+      orgId: f.orgId,
+      name: `dm-${agentDmId.slice(0, 8)}`,
+      kind: 'dm',
+      dmKey: `a:${f.yardieId}|m:${f.memberId}`,
+    });
+    await f.db.insert(schema.channelMembers).values([
+      {
+        id: newId(),
+        orgId: f.orgId,
+        channelId: agentDmId,
+        memberId: f.memberId,
+      },
+      {
+        id: newId(),
+        orgId: f.orgId,
+        channelId: agentDmId,
+        agentId: f.yardieId,
+      },
+    ]);
+    const previousAt = new Date(Date.now() - 10_000);
+    await f.db.insert(schema.messages).values({
+      id: newId(),
+      orgId: f.orgId,
+      channelId: agentDmId,
+      authorKind: 'agent',
+      authorAgentId: f.yardieId,
+      body: 'Contexto anterior da DM.',
+      hop: 1,
+      createdAt: previousAt,
+    });
+
+    const triggered = await f.engine.postMessage({
+      orgId: f.orgId,
+      channelId: agentDmId,
+      author: { kind: 'member', memberId: f.memberId },
+      body: 'Qual é o próximo passo?',
+    });
+    expect(triggered.runs).toHaveLength(1);
+    expect(triggered.runs[0]).toMatchObject({
+      agentId: f.yardieId,
+      channelId: agentDmId,
+      reason: 'dm',
+      triggerMessageId: triggered.message.id,
+    });
+
+    await f.engine.executeRun(triggered.runs[0]!.id);
+    expect(receivedPrompt).toContain('[@yardie] Contexto anterior da DM.');
+    expect(receivedPrompt).toContain(
+      'Responda agora a Member: Qual é o próximo passo?',
+    );
+    const [reply] = await f.db
+      .select()
+      .from(schema.messages)
+      .where(eq(schema.messages.runId, triggered.runs[0]!.id));
+    expect(reply).toMatchObject({
+      channelId: agentDmId,
+      authorAgentId: f.yardieId,
+      body: 'Resposta na DM.',
+    });
+
+    const peerUserId = newId();
+    const peerMemberId = newId();
+    const memberDmId = newId();
+    await f.db.insert(schema.user).values({
+      id: peerUserId,
+      name: 'Outra pessoa',
+      email: `${peerUserId}@test`,
+    });
+    await f.db.insert(schema.members).values({
+      id: peerMemberId,
+      orgId: f.orgId,
+      userId: peerUserId,
+      role: 'member',
+    });
+    await f.db.insert(schema.channels).values({
+      id: memberDmId,
+      orgId: f.orgId,
+      name: `dm-${memberDmId.slice(0, 8)}`,
+      kind: 'dm',
+      dmKey: [`m:${f.memberId}`, `m:${peerMemberId}`].sort().join('|'),
+    });
+    await f.db.insert(schema.channelMembers).values([
+      {
+        id: newId(),
+        orgId: f.orgId,
+        channelId: memberDmId,
+        memberId: f.memberId,
+      },
+      {
+        id: newId(),
+        orgId: f.orgId,
+        channelId: memberDmId,
+        memberId: peerMemberId,
+      },
+    ]);
+    const personMessage = await f.engine.postMessage({
+      orgId: f.orgId,
+      channelId: memberDmId,
+      author: { kind: 'member', memberId: f.memberId },
+      body: 'Mensagem só entre pessoas.',
+    });
+    expect(personMessage.runs).toEqual([]);
+  } finally {
+    await f.close();
+  }
+});
+
 it('A1: canal sem menção aciona o bot do workspace como chefe mesmo sem membro', async () => {
   const f = await createEngineFixture();
   try {
