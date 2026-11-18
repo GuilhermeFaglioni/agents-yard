@@ -151,6 +151,10 @@ ativas ao mesmo tempo.
 - **Leitura da pasta do responsável:** o verificador recebe uma permissão de leitura só nessa pasta,
   concedida pelo gateway como `allow` para `Read`/`Glob`/`Grep` naquele caminho durante a execução
   `verify`. Escrita continua negada.
+- Complemento definido em `docs/specs/passo-5/00-contratos.md` §2/§4 (fatia 04): task/verify também compartilham
+  `RUNNER_HOME/tasks/<rootTaskId-prefixo-12-hex>/`; o verificador pode ler entregáveis dessa pasta, sem escrita. O
+  protocolo v6 transmite `turn.addDirs`, o runner usa `--add-dir`, e `sandbox.filesystem.allowWrite` só libera escrita
+  extra nas execuções de tarefa.
 
 ## §5 API (servidor; sob sessão; membros da org)
 

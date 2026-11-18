@@ -6,6 +6,7 @@ import { and, desc, eq, gt, inArray, isNull, lt, or, sql } from 'drizzle-orm';
 import { nextRunHeartbeat } from './run-transition';
 import {
   blockTaskForRunFailure,
+  insertTaskEvent,
   lockTaskTreeForRun,
   publishRelatedTaskChanges,
   publishTaskChanges,
@@ -737,6 +738,7 @@ async function buildContext(
     const [task] = await db
       .select({
         id: schema.tasks.id,
+        rootTaskId: schema.tasks.rootTaskId,
         title: schema.tasks.title,
         description: schema.tasks.description,
         criteria: schema.tasks.criteria,
@@ -791,7 +793,7 @@ async function buildContext(
               ),
             )
             .orderBy(schema.agents.handle);
-          teamPrompt = `Você lidera o time ${team.name} (membros: ${members.map(({ handle }) => `@${handle}`).join(', ')}). Distribua o trabalho criando subtarefas com \`create_task\` para os membros (ou faça você mesmo o que for seu). Conclua a tarefa principal quando as subtarefas estiverem prontas.`;
+          teamPrompt = `Você lidera o time ${team.name} (membros: ${members.map(({ handle }) => `@${handle}`).join(', ')}). Distribua o trabalho criando subtarefas com \`create_task\` para os membros (ou faça você mesmo o que for seu). Depois de distribuir, termine o turno; você será chamado quando as subtarefas terminarem. Não reporte impedimento só por estar esperando. Conclua a tarefa principal quando as subtarefas estiverem prontas.`;
         }
       }
       const taskEvents = await db
@@ -991,6 +993,21 @@ async function buildContext(
         } else if (event.kind === 'child_blocked') {
           taskHistoryLines.push(
             `A subtarefa ${String(data.title ?? 'subtarefa')} ficou impedida: ${String(data.reason ?? 'sem motivo informado')}`,
+          );
+        } else if (
+          event.kind === 'started' &&
+          data.reason === 'children_completed' &&
+          Array.isArray(data.children)
+        ) {
+          const children = data.children.flatMap((child) => {
+            if (!child || typeof child !== 'object') return [];
+            const row = child as Record<string, unknown>;
+            return [
+              `${String(row.title ?? 'subtarefa')} (${String(row.status ?? 'sem status')}): ${String(row.summary ?? 'sem resumo')}`,
+            ];
+          });
+          taskHistoryLines.push(
+            `Todas as subtarefas terminaram: ${children.join('; ')}. Confira na pasta da tarefa e conclua com \`complete_task\` ou reporte impedimento.`,
           );
         }
       }
@@ -1304,6 +1321,17 @@ async function commitTurn({
         ),
       );
     const waitingOnChildren = activeChildren.length > 0;
+    const openTaskChildren =
+      run.reason === 'task' && lockedTask
+        ? locked.taskTree.filter(
+            (task) =>
+              task.parentTaskId === lockedTask.id &&
+              ['open', 'in_progress', 'in_review', 'blocked'].includes(
+                task.status,
+              ),
+          )
+        : [];
+    const waitingForSubtasks = openTaskChildren.length > 0;
     const taskTransitioned =
       run.taskId !== null &&
       ((run.reason === 'task' && lockedTask?.status !== 'in_progress') ||
@@ -1312,6 +1340,7 @@ async function commitTurn({
       !taskTransitioned &&
       !waiting &&
       !waitingOnChildren &&
+      !waitingForSubtasks &&
       (deliveries.length > 0 || delegatedThisTurn);
     const silentSteps = await tx
       .select({ data: schema.agentRunSteps.data })
@@ -1332,6 +1361,7 @@ async function commitTurn({
     let emptyReply =
       !waiting &&
       !waitingOnChildren &&
+      !waitingForSubtasks &&
       !shouldResume &&
       !stayedSilent &&
       !taskTransitioned &&
@@ -1344,17 +1374,20 @@ async function commitTurn({
           : 'waiting_input'
         : waitingOnChildren
           ? 'waiting_agents'
-          : shouldResume
-            ? 'queued'
-            : emptyReply
-              ? 'failed'
-              : 'done';
+          : waitingForSubtasks
+            ? 'done'
+            : shouldResume
+              ? 'queued'
+              : emptyReply
+                ? 'failed'
+                : 'done';
     let taskChange: Awaited<ReturnType<typeof remindOrBlockTaskRun>> = null;
     if (
       run.taskId &&
       !taskTransitioned &&
       !waiting &&
       !waitingOnChildren &&
+      !waitingForSubtasks &&
       !shouldResume &&
       (status === 'done' || emptyReply)
     ) {
@@ -1405,6 +1438,22 @@ async function commitTurn({
         turnSeq: schema.agentRuns.turnSeq,
       });
     if (!changed) return null;
+    let waitingChildrenEventId: string | null = null;
+    if (waitingForSubtasks && lockedTask) {
+      waitingChildrenEventId = await insertTaskEvent(tx, {
+        taskId: lockedTask.id,
+        orgId: lockedTask.orgId,
+        kind: 'waiting_children',
+        actor: { kind: 'system' },
+        data: {
+          children: openTaskChildren.map(({ id, title, status }) => ({
+            id,
+            title,
+            status,
+          })),
+        },
+      });
+    }
     await insertUsage(tx, run, agent, usageEvents);
     let createdVerifyRunId: string | null = null;
     let rejectedTaskResume: Awaited<ReturnType<typeof resumeRejectedTaskRun>> =
@@ -1535,12 +1584,23 @@ async function commitTurn({
       resumedParent,
       cascadePublisher,
       taskChange,
+      waitingChildrenEventId,
     };
   });
   await result?.cascadePublisher?.();
   await closePublisher?.();
   if (result?.taskChange)
     await publishRelatedTaskChanges(events, result.taskChange);
+  if (result?.waitingChildrenEventId && run.taskId)
+    await publishTaskChanges(
+      events,
+      {
+        id: run.taskId,
+        orgId: run.orgId,
+        channelId: run.channelId,
+      },
+      [result.waitingChildrenEventId],
+    );
   if (result?.rejectedTaskResume)
     await publishTaskChanges(
       events,
@@ -1674,7 +1734,9 @@ export function createRunHandlers({
               ),
             );
       }
-      return true;
+      return {
+        rootTaskId: task ? (task.rootTaskId ?? task.id) : null,
+      };
     });
     if (!started) return;
     const turn: BrainTurn = {
@@ -1691,6 +1753,11 @@ export function createRunHandlers({
       resumeSessionId,
       systemPrompt,
       prompt,
+      ...(run.taskId &&
+      started.rootTaskId &&
+      (run.reason === 'task' || run.reason === 'verify')
+        ? { addDirs: [`tasks/${started.rootTaskId.slice(0, 12)}`] }
+        : {}),
       ...(run.reason === 'verify' ? { tools: ['Read', 'Glob', 'Grep'] } : {}),
       toolToken: randomBytes(32).toString('base64url'),
       turnCtx: {

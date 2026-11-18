@@ -761,7 +761,8 @@ export function createToolGateway(deps: {
         behavior: 'deny' as const,
         message: `Entrada inválida para ${req.tool}. Envie os campos obrigatórios ou escolha uma ferramenta disponível.`,
       };
-    let readOnlyPaths: string[] = [];
+    const readOnlyPaths: string[] = [];
+    let sharedPaths: string[] = [];
     if (
       ['Read', 'Glob', 'Grep', 'Write', 'Edit', 'NotebookEdit'].includes(
         req.tool,
@@ -772,6 +773,7 @@ export function createToolGateway(deps: {
         .select({
           reason: schema.agentRuns.reason,
           taskId: schema.agentRuns.taskId,
+          rootTaskId: schema.tasks.rootTaskId,
           runStatus: schema.agentRuns.status,
           turnSeq: schema.agentRuns.turnSeq,
           taskStatus: schema.tasks.status,
@@ -804,24 +806,75 @@ export function createToolGateway(deps: {
           ),
         );
       if (
-        run?.reason === 'verify' &&
-        run.assigneeId &&
-        run.assigneeHandle &&
+        (run?.reason === 'verify' || run?.reason === 'task') &&
         run.taskId &&
         run.runStatus === 'running' &&
         run.turnSeq === ctx.turnSeq &&
-        run.taskStatus === 'in_review'
+        ((run.reason === 'task' && run.taskStatus === 'in_progress') ||
+          (run.reason === 'verify' && run.taskStatus === 'in_review'))
       ) {
-        readOnlyPaths = [
-          resolve(
-            dirname(req.workdir),
-            `${run.assigneeHandle}-${run.assigneeId.slice(0, 8)}`,
-          ),
-        ];
+        const rootTaskId = run.rootTaskId ?? run.taskId;
+        const sharedPath = resolve(
+          dirname(dirname(req.workdir)),
+          'tasks',
+          rootTaskId.slice(0, 12),
+        );
+        if (run.reason === 'verify') sharedPaths = [];
+        if (run.reason === 'task') {
+          const tree = await db
+            .select({
+              assigneeKind: schema.tasks.assigneeKind,
+              assigneeAgentId: schema.tasks.assigneeAgentId,
+              assigneeTeamId: schema.tasks.assigneeTeamId,
+            })
+            .from(schema.tasks)
+            .where(
+              and(
+                eq(schema.tasks.orgId, ctx.orgId),
+                or(
+                  eq(schema.tasks.id, rootTaskId),
+                  eq(schema.tasks.rootTaskId, rootTaskId),
+                ),
+              ),
+            );
+          const assignedDirectly = tree.some(
+            (task) => task.assigneeAgentId === ctx.agentId,
+          );
+          const teamIds = tree.flatMap((task) =>
+            task.assigneeKind === 'team' && task.assigneeTeamId
+              ? [task.assigneeTeamId]
+              : [],
+          );
+          const [teamMembership] = teamIds.length
+            ? await db
+                .select({ teamId: schema.teamMembers.teamId })
+                .from(schema.teamMembers)
+                .where(
+                  and(
+                    eq(schema.teamMembers.agentId, ctx.agentId),
+                    inArray(schema.teamMembers.teamId, teamIds),
+                  ),
+                )
+                .limit(1)
+            : [];
+          if (assignedDirectly || teamMembership) sharedPaths = [sharedPath];
+        }
+        if (run.reason === 'verify') {
+          sharedPaths = [sharedPath];
+          if (run.assigneeId && run.assigneeHandle)
+            readOnlyPaths.push(
+              resolve(
+                dirname(req.workdir),
+                `${run.assigneeHandle}-${run.assigneeId.slice(0, 8)}`,
+              ),
+            );
+          readOnlyPaths.push(sharedPath);
+        }
       }
     }
     const evaluation = evaluate(req.tool, req.input, req.workdir, req.home, {
       readOnlyPaths,
+      sharedPaths,
     });
     if (evaluation.decision === 'allow')
       return { behavior: 'allow' as const, updatedInput: req.input };
@@ -1034,7 +1087,7 @@ export function createToolGateway(deps: {
           if (data.note !== undefined && typeof data.note !== 'string')
             throw new Error('Entrada inválida para approve_task.');
           await approveTask(
-            { db, events, clock, gateway: { closeRun } },
+            { db, queue, events, clock, gateway: { closeRun } },
             {
               ...taskInput,
               ...(typeof data.note === 'string' ? { note: data.note } : {}),

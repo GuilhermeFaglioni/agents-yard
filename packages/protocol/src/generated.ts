@@ -5,7 +5,7 @@
  * and run json-schema-to-typescript to regenerate this file.
  */
 
-export type AgentsYardRunnerProtocolV5 =
+export type AgentsYardRunnerProtocolV6 =
   Hello | Welcome | Ping | Pong | Request | Event | McpCall | McpResult | Result | Cancel;
 export type Result =
   | {
@@ -37,7 +37,7 @@ export type BrainErrorCode =
 export interface Hello {
   type: "hello";
   token: string;
-  protocolVersion: 5;
+  protocolVersion: 6;
   os: string;
   arch: string;
   runnerVersion: string;
@@ -82,6 +82,7 @@ export interface BrainTurnWire {
   prompt: string;
   toolToken: string;
   tools?: string[];
+  addDirs?: string[];
 }
 export interface Event {
   type: "event";

@@ -2,7 +2,7 @@ import { expect, it } from 'bun:test';
 import { readFile } from 'node:fs/promises';
 import { type BrainEvent, type BrainTurnWire, PROTOCOL_VERSION } from './index';
 
-it('A8: protocol v5 exports BrainTurnWire and BrainEvent with nullable effort and optional tools', async () => {
+it('A8: protocol v6 exports BrainTurnWire with optional tools and addDirs', async () => {
   const event: BrainEvent = { type: 'session', sessionId: 'session-1' };
   const done: BrainEvent = { type: 'done', text: 'complete', sessionId: null };
   const brainError: BrainEvent = {
@@ -39,14 +39,16 @@ it('A8: protocol v5 exports BrainTurnWire and BrainEvent with nullable effort an
     prompt: 'Turn prompt',
     toolToken: 'turn-secret',
     tools: ['Read', 'Glob', 'Grep'],
+    addDirs: ['tasks/0193abcd1234'],
   };
-  expect(PROTOCOL_VERSION).toBe(5);
+  expect(PROTOCOL_VERSION).toBe(6);
   expect(event.type).toBe('session');
   expect(done.type).toBe('done');
   expect(brainError.type).toBe('error');
   expect(toolCall.type).toBe('tool_call');
   expect(toolResult.type).toBe('tool_result');
   expect(turn.prompt).toBe('Turn prompt');
+  expect(turn.addDirs).toEqual(['tasks/0193abcd1234']);
 
   const schema = JSON.parse(
     await readFile(
@@ -60,6 +62,7 @@ it('A8: protocol v5 exports BrainTurnWire and BrainEvent with nullable effort an
       brainTurnWire: {
         properties: {
           tools: { type: string; items: { type: string } };
+          addDirs: { type: string; items: { type: string } };
           agent: {
             properties: {
               effort: { enum: Array<string | null>; type: string[] };
@@ -71,8 +74,8 @@ it('A8: protocol v5 exports BrainTurnWire and BrainEvent with nullable effort an
       };
     };
   };
-  expect(schema.title).toBe('Agents Yard runner protocol v5');
-  expect(schema.$defs.hello.properties.protocolVersion.const).toBe(5);
+  expect(schema.title).toBe('Agents Yard runner protocol v6');
+  expect(schema.$defs.hello.properties.protocolVersion.const).toBe(6);
   expect(schema.$defs.brainTurnWire.properties.agent.properties.effort).toEqual(
     {
       type: ['string', 'null'],
@@ -86,6 +89,11 @@ it('A8: protocol v5 exports BrainTurnWire and BrainEvent with nullable effort an
     type: 'array',
     items: { type: 'string' },
   });
+  expect(schema.$defs.brainTurnWire.properties.addDirs).toEqual({
+    type: 'array',
+    items: { type: 'string' },
+  });
   expect(schema.$defs.brainTurnWire.required).not.toContain('tools');
+  expect(schema.$defs.brainTurnWire.required).not.toContain('addDirs');
   expect(turn.tools).toEqual(['Read', 'Glob', 'Grep']);
 });

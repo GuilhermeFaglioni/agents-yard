@@ -99,7 +99,8 @@ export type TaskEventKind =
   | 'commented'
   | 'canceled'
   | 'reminded'
-  | 'edited';
+  | 'edited'
+  | 'waiting_children';
 export type TaskDTO = {
   id: string;
   channelId: string | null;

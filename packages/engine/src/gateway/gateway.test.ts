@@ -530,6 +530,7 @@ it('permite leitura da pasta do responsável apenas durante verify', async () =>
       turnSeq: 1,
     };
     const ownerPath = `/runner/agents/yardie-${f.yardieId.slice(0, 8)}`;
+    const sharedPath = `/runner/tasks/${task.id.slice(0, 12)}`;
     const verifierPath = '/runner/agents/verifier-11111111';
     const read = await gateway.permission(ctx, {
       tool: 'Read',
@@ -538,6 +539,14 @@ it('permite leitura da pasta do responsável apenas durante verify', async () =>
       home: '/runner',
     });
     expect(read).toMatchObject({ behavior: 'allow' });
+    expect(
+      await gateway.permission(ctx, {
+        tool: 'Read',
+        input: { file_path: `${sharedPath}/README.md` },
+        workdir: verifierPath,
+        home: '/runner',
+      }),
+    ).toMatchObject({ behavior: 'allow' });
     for (const req of [
       {
         tool: 'Glob',
@@ -563,6 +572,19 @@ it('permite leitura da pasta do responsável apenas durante verify', async () =>
       home: '/runner',
     });
     expect(write.behavior).toBe('deny');
+    expect(
+      (
+        await gateway.permission(ctx, {
+          tool: 'Write',
+          input: {
+            file_path: `${sharedPath}/README.md`,
+            content: 'must stay read-only',
+          },
+          workdir: verifierPath,
+          home: '/runner',
+        })
+      ).behavior,
+    ).toBe('deny');
     const edit = await gateway.permission(ctx, {
       tool: 'Edit',
       input: {
@@ -596,6 +618,150 @@ it('permite leitura da pasta do responsável apenas durante verify', async () =>
       home: '/runner',
     });
     expect(outsideVerify.behavior).not.toBe('allow');
+
+    const taskRead = await gateway.permission(ctx, {
+      tool: 'Read',
+      input: { file_path: `${sharedPath}/README.md` },
+      workdir: verifierPath,
+      home: '/runner',
+    });
+    expect(taskRead).toMatchObject({ behavior: 'allow' });
+    const taskWrite = await gateway.permission(ctx, {
+      tool: 'Write',
+      input: { file_path: `${sharedPath}/README.md`, content: 'shared' },
+      workdir: verifierPath,
+      home: '/runner',
+    });
+    expect(taskWrite).toMatchObject({ behavior: 'allow' });
+
+    const outsiderId = newId();
+    const approvalsBeforeOutsider = await f.db
+      .select({ id: schema.approvals.id })
+      .from(schema.approvals)
+      .where(eq(schema.approvals.runId, runId));
+    await f.db.insert(schema.agents).values({
+      id: outsiderId,
+      orgId: f.orgId,
+      name: 'Not assigned',
+      handle: 'not_assigned',
+      instructions: '',
+      brain: 'claude_code',
+    });
+    await f.db
+      .update(schema.agentRuns)
+      .set({ agentId: outsiderId })
+      .where(eq(schema.agentRuns.id, runId));
+    const outsideTask = await gateway.permission(
+      { ...ctx, agentId: outsiderId },
+      {
+        tool: 'Read',
+        input: { file_path: `${sharedPath}/README.md` },
+        workdir: `/runner/agents/not_assigned-${outsiderId.slice(0, 8)}`,
+        home: '/runner',
+      },
+    );
+    expect(outsideTask.behavior).toBe('deny');
+    expect(
+      await f.db
+        .select({ id: schema.approvals.id })
+        .from(schema.approvals)
+        .where(eq(schema.approvals.runId, runId)),
+    ).toHaveLength(approvalsBeforeOutsider.length + 1);
+  } finally {
+    await f.close();
+  }
+});
+
+it('blocks task completion and blockers while a current-turn request is pending', async () => {
+  const f = await createEngineFixture();
+  try {
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish() {} },
+    });
+    const taskWithQuestion = await f.engine.createTask({
+      orgId: f.orgId,
+      channelId: f.channelId,
+      author: { kind: 'member', memberId: f.memberId },
+      title: 'Wait for an answer',
+      criteria: ['Answer received'],
+      assigneeAgentId: f.yardieId,
+      verifierAgentId: f.yardieId,
+    });
+    const questionRunId = f.queue.jobs[0]?.payload.runId;
+    if (!questionRunId) throw new Error('Question task run was not queued');
+    await f.db
+      .update(schema.agentRuns)
+      .set({ status: 'running' })
+      .where(eq(schema.agentRuns.id, questionRunId));
+    const questionContext: TurnCtx = {
+      orgId: f.orgId,
+      runId: questionRunId,
+      agentId: f.yardieId,
+      channelId: f.channelId,
+      triggerMemberId: f.memberId,
+      turnSeq: 1,
+    };
+    await gateway.call(questionContext, {
+      name: 'ask_user',
+      input: { question: 'Which answer should I use?' },
+    });
+    const criterionId = taskWithQuestion.criteria[0]?.id;
+    if (!criterionId) throw new Error('Task criterion is missing');
+    const complete = await gateway.call(questionContext, {
+      name: 'complete_task',
+      input: {
+        summary: 'Completed',
+        evidence: [{ criterionId, text: 'Evidence' }],
+      },
+    });
+    expect(complete).toEqual({
+      content:
+        'Há um pedido de aprovação/pergunta pendente; termine o turno e aguarde a decisão.',
+      isError: true,
+    });
+    expect((await f.engine.loadTask(f.orgId, taskWithQuestion.id)).status).toBe(
+      'in_progress',
+    );
+
+    const taskWithApproval = await f.engine.createTask({
+      orgId: f.orgId,
+      channelId: f.channelId,
+      author: { kind: 'member', memberId: f.memberId },
+      title: 'Wait for approval',
+      criteria: ['Approval received'],
+      assigneeAgentId: f.yardieId,
+      verifierAgentId: f.yardieId,
+    });
+    const approvalRunId = f.queue.jobs[1]?.payload.runId;
+    if (!approvalRunId) throw new Error('Approval task run was not queued');
+    await f.db
+      .update(schema.agentRuns)
+      .set({ status: 'running' })
+      .where(eq(schema.agentRuns.id, approvalRunId));
+    const approvalContext: TurnCtx = {
+      ...questionContext,
+      runId: approvalRunId,
+    };
+    await gateway.permission(approvalContext, {
+      tool: 'Read',
+      input: { file_path: '/outside/review.txt' },
+      workdir: `/runner/agents/yardie-${f.yardieId.slice(0, 8)}`,
+      home: '/runner',
+    });
+    const blocker = await gateway.call(approvalContext, {
+      name: 'report_blocker',
+      input: { reason: 'Waiting', needs: 'Approval decision' },
+    });
+    expect(blocker).toEqual({
+      content:
+        'Há um pedido de aprovação/pergunta pendente; termine o turno e aguarde a decisão.',
+      isError: true,
+    });
+    expect((await f.engine.loadTask(f.orgId, taskWithApproval.id)).status).toBe(
+      'in_progress',
+    );
   } finally {
     await f.close();
   }

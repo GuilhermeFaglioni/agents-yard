@@ -3,7 +3,7 @@
 Fonte única. Mudou algo → atualizar aqui no mesmo commit. UI: seguir `docs/design/` (README §4–§10, wireframes) e o
 checklist de `docs/design/instrucoes-agente-principal.md`.
 
-## §1 Dados (migração `0010_passo5_times`, `0011_curly_killer_shrike`)
+## §1 Dados (migrações `0010_passo5_times`, `0011_curly_killer_shrike`, `0012_dry_ronan`)
 - `teams`: `id, org_id, name (1–80, único por org), description (≤280), avatar jsonb null, leader_agent_id (FK agents, not null),
   created_at, deleted_at null`. `team_members`: `team_id, agent_id` (PK composta; o líder é sempre membro).
 - `tasks`:
@@ -51,6 +51,13 @@ checklist de `docs/design/instrucoes-agente-principal.md`.
 - Agentes: `AgentDTO` ganha `teams:{id,name}[]`, `activity:{state:'idle'|'working'|'waiting'|'offline', runId?, taskId?}`,
   `openTasks:number`. `PATCH /agents/:id` aceita `avatar` (validado por `parseAvatarConfig` de packages/ui).
 - Eventos: `team.updated {team}`, `team.deleted {teamId}`, `agent.activity {agentId, activity}`; `run.delta`, `run.step`, aprovações e perguntas incluem `taskId` quando vinculados a uma tarefa. Sem canal, a entrega realtime segue a visibilidade da tarefa; `activity.taskId` só é enviado a quem também pode ver essa tarefa. `task.*` como hoje.
+
+## §4 Fatia 04 — trabalho em time
+- **Pasta compartilhada:** cada árvore de tarefas usa `RUNNER_HOME/tasks/<rootTaskId-prefixo-12-hex>/`, criada pelo runner com modo `0700`. Execuções `task` e `verify` da árvore recebem `turn.addDirs: ["tasks/<prefixo>"]`, caminho relativo a `RUNNER_HOME`; o runner aceita somente `tasks/<id>` e rejeita caminhos inválidos, symlinks e escapes. O caminho é incluído no prompt como local dos entregáveis compartilhados. O diretório de trabalho individual do agente continua sendo o cwd.
+- **CLI e sandbox confirmados:** no Claude Code `2.1.323`, `claude --help` confirma `--add-dir <directories...>` e `--settings <file-or-json>`. O runner passa o caminho absoluto por `--add-dir` e carrega settings temporários por `--settings`. A escrita extra é concedida pela chave `sandbox.filesystem.allowWrite` com o caminho absoluto da pasta, somente em turnos com ferramentas de escrita; `verify` recebe o diretório por `--add-dir`, mas não recebe `allowWrite` e mantém apenas leitura. O gateway permite Read/Write/Edit/Glob/Grep dentro da pasta para execuções `task` da árvore, só leitura para `verify`, e retorna `ask` a agentes fora dela.
+- **Espera por subtarefas:** ao terminar um turno `task` sem `complete_task` ou `report_blocker`, se houver filha direta em `open|in_progress|in_review|blocked`, fecha a execução sem lembrete nem impedimento; a tarefa mãe permanece `in_progress` e registra `waiting_children`. Quando a última filha direta fecha em `done|canceled`, o motor agenda uma única nova execução para o responsável da mãe (líder, se atribuída a time), com status e resumo das filhas e orientação para conferir a pasta e concluir ou reportar impedimento. A espera não é impedimento.
+- **Solicitação pendente no turno:** `complete_task` e `report_blocker` falham com `isError` se o turno atual criou uma aprovação ou pergunta que continua `pending`; mensagem: “Há um pedido de aprovação/pergunta pendente; termine o turno e aguarde a decisão.” Solicitações de turnos anteriores não bloqueiam.
+- **Compatibilidade:** protocolo v6 inclui `turn.addDirs` opcional; handshake v5 ou anterior é recusado. A migração `0012_dry_ronan` permite o evento `waiting_children`.
 
 ## Decisões da fatia 01 — backend
 - A conclusão humana usa `{summary, evidence:[{criterionId,text}]}`; a evidência precisa cobrir todos os critérios. `POST /tasks/:id/complete` só é permitido ao membro responsável. Se ele também criou a tarefa, o motor registra submissão e aprovação e conclui sem execução de verificação; se outra pessoa a criou, a tarefa vai para `in_review` e cria uma execução `verify` do verificador obrigatório. Sem `verifierAgentId`, usa o `workspace_bot` ativo da organização.
