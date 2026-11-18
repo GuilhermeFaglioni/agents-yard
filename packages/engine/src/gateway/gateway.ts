@@ -29,7 +29,8 @@ export type ApprovalDTO = {
   id: string;
   runId: string;
   agentId: string;
-  channelId: string;
+  channelId: string | null;
+  taskId: string | null;
   title: string;
   detail: string;
   status: ApprovalStatus;
@@ -41,7 +42,8 @@ export type QuestionDTO = {
   id: string;
   runId: string;
   agentId: string;
-  channelId: string;
+  channelId: string | null;
+  taskId: string | null;
   question: string;
   options: string[];
   status: QuestionStatus;
@@ -62,13 +64,15 @@ type GatewayEvent =
   | {
       type: 'approval.updated';
       orgId: string;
-      channelId: string;
+      channelId: string | null;
+      taskId: string | null;
       approval: ApprovalDTO;
     }
   | {
       type: 'question.updated';
       orgId: string;
-      channelId: string;
+      channelId: string | null;
+      taskId: string | null;
       question: QuestionDTO;
     }
   | { type: 'run.step'; step: StepDTO };
@@ -176,6 +180,10 @@ async function approvalDTO(
   db: Db,
   row: typeof schema.approvals.$inferSelect,
 ): Promise<ApprovalDTO> {
+  const [run] = await db
+    .select({ taskId: schema.agentRuns.taskId })
+    .from(schema.agentRuns)
+    .where(eq(schema.agentRuns.id, row.runId));
   let decidedBy: ApprovalDTO['decidedBy'] = null;
   if (row.decidedByMemberId) {
     const [member] = await db
@@ -190,6 +198,7 @@ async function approvalDTO(
     runId: row.runId,
     agentId: row.agentId,
     channelId: row.channelId,
+    taskId: run?.taskId ?? null,
     title: row.title,
     detail: row.detail,
     status: row.status as ApprovalStatus,
@@ -203,6 +212,10 @@ async function questionDTO(
   db: Db,
   row: typeof schema.agentQuestions.$inferSelect,
 ): Promise<QuestionDTO> {
+  const [run] = await db
+    .select({ taskId: schema.agentRuns.taskId })
+    .from(schema.agentRuns)
+    .where(eq(schema.agentRuns.id, row.runId));
   let answeredBy: QuestionDTO['answeredBy'] = null;
   if (row.answeredByMemberId) {
     const [member] = await db
@@ -217,6 +230,7 @@ async function questionDTO(
     runId: row.runId,
     agentId: row.agentId,
     channelId: row.channelId,
+    taskId: run?.taskId ?? null,
     question: row.question,
     options: row.options as string[],
     status: row.status as QuestionStatus,
@@ -224,6 +238,40 @@ async function questionDTO(
     answeredBy,
     createdAt: row.createdAt.toISOString(),
   };
+}
+
+async function memberCanSeeTask(
+  tx: Tx,
+  orgId: string,
+  memberId: string,
+  taskId: string,
+) {
+  const [task] = await tx
+    .select({
+      originChannelId: schema.tasks.originChannelId,
+      createdByMemberId: schema.tasks.createdByMemberId,
+      assigneeMemberId: schema.tasks.assigneeMemberId,
+    })
+    .from(schema.tasks)
+    .where(and(eq(schema.tasks.id, taskId), eq(schema.tasks.orgId, orgId)));
+  if (!task) return false;
+  if (
+    !task.originChannelId ||
+    task.createdByMemberId === memberId ||
+    task.assigneeMemberId === memberId
+  )
+    return true;
+  const [membership] = await tx
+    .select({ id: schema.channelMembers.id })
+    .from(schema.channelMembers)
+    .where(
+      and(
+        eq(schema.channelMembers.orgId, orgId),
+        eq(schema.channelMembers.channelId, task.originChannelId),
+        eq(schema.channelMembers.memberId, memberId),
+      ),
+    );
+  return Boolean(membership);
 }
 
 export function createToolGateway(deps: {
@@ -405,11 +453,6 @@ export function createToolGateway(deps: {
     hash: string,
   ) {
     const channelId = ctx.channelId;
-    if (!channelId)
-      return {
-        behavior: 'deny' as const,
-        message: 'Aprovações exigem uma execução ligada a um canal.',
-      };
     const result = await db.transaction(async (tx) => {
       await lockRun(tx, ctx.runId);
       const [run] = await tx
@@ -420,7 +463,9 @@ export function createToolGateway(deps: {
             eq(schema.agentRuns.id, ctx.runId),
             eq(schema.agentRuns.orgId, ctx.orgId),
             eq(schema.agentRuns.agentId, ctx.agentId),
-            eq(schema.agentRuns.channelId, channelId),
+            channelId
+              ? eq(schema.agentRuns.channelId, channelId)
+              : isNull(schema.agentRuns.channelId),
             eq(schema.agentRuns.status, 'running'),
           ),
         );
@@ -512,13 +557,16 @@ export function createToolGateway(deps: {
         message:
           'Não foi possível criar a aprovação. Continue com uma alternativa segura.',
       };
-    if (result.created)
+    if (result.created) {
+      const approval = await approvalDTO(db, result.approval);
       await events.publish({
         type: 'approval.updated',
         orgId: ctx.orgId,
         channelId,
-        approval: await approvalDTO(db, result.approval),
+        taskId: approval.taskId,
+        approval,
       });
+    }
     return {
       behavior: 'deny' as const,
       message: `Pedi aprovação para: ${result.approval.title}. Não tente de novo agora; termine sua resposta dizendo o que está esperando.`,
@@ -1026,7 +1074,7 @@ export function createToolGateway(deps: {
         isError: true,
       };
     }
-    await recordTaskAction(ctx, action, taskId);
+    if (!result.isError) await recordTaskAction(ctx, action, taskId);
     return result;
   }
 
@@ -1254,6 +1302,7 @@ export function createToolGateway(deps: {
         const step: StepDTO = {
           runId: parent.id,
           channelId: parent.channelId,
+          taskId: parent.taskId,
           seq,
           kind: 'delegate',
           toolUseId: null,
@@ -1309,19 +1358,50 @@ export function createToolGateway(deps: {
           'Pergunta inválida: use texto de 1 a 4000 caracteres e até 6 opções de até 200 caracteres.',
         isError: true,
       };
-    if (!ctx.triggerMemberId)
+    const channelId = ctx.channelId;
+    let askedMemberId = ctx.triggerMemberId;
+    if (!askedMemberId) {
+      const [run] = await db
+        .select({ taskId: schema.agentRuns.taskId })
+        .from(schema.agentRuns)
+        .where(
+          and(
+            eq(schema.agentRuns.id, ctx.runId),
+            eq(schema.agentRuns.orgId, ctx.orgId),
+            eq(schema.agentRuns.agentId, ctx.agentId),
+          ),
+        );
+      if (run?.taskId) {
+        const [task] = await db
+          .select({
+            createdByMemberId: schema.tasks.createdByMemberId,
+            assigneeMemberId: schema.tasks.assigneeMemberId,
+          })
+          .from(schema.tasks)
+          .where(eq(schema.tasks.id, run.taskId));
+        askedMemberId =
+          task?.createdByMemberId ?? task?.assigneeMemberId ?? null;
+      }
+      if (!askedMemberId) {
+        const [owner] = await db
+          .select({ id: schema.members.id })
+          .from(schema.members)
+          .where(
+            and(
+              eq(schema.members.orgId, ctx.orgId),
+              eq(schema.members.role, 'owner'),
+            ),
+          )
+          .limit(1);
+        askedMemberId = owner?.id ?? null;
+      }
+    }
+    if (!askedMemberId)
       return {
         content:
-          'Não há uma pessoa que iniciou a execução para responder. Continue com as informações disponíveis.',
+          'Não há uma pessoa da organização para responder. Continue com as informações disponíveis.',
         isError: true,
       };
-    if (!ctx.channelId)
-      return {
-        content: 'Perguntas exigem uma execução ligada a um canal.',
-        isError: true,
-      };
-    const channelId = ctx.channelId;
-    const askedMemberId = ctx.triggerMemberId;
     const result = await db.transaction(async (tx) => {
       await lockRun(tx, ctx.runId);
       const [run] = await tx
@@ -1332,7 +1412,9 @@ export function createToolGateway(deps: {
             eq(schema.agentRuns.id, ctx.runId),
             eq(schema.agentRuns.orgId, ctx.orgId),
             eq(schema.agentRuns.agentId, ctx.agentId),
-            eq(schema.agentRuns.channelId, channelId),
+            channelId
+              ? eq(schema.agentRuns.channelId, channelId)
+              : isNull(schema.agentRuns.channelId),
             eq(schema.agentRuns.status, 'running'),
           ),
         );
@@ -1380,11 +1462,13 @@ export function createToolGateway(deps: {
           'Não foi possível enviar a pergunta. Continue com as informações disponíveis.',
         isError: true,
       };
+    const dto = await questionDTO(db, result.row);
     await events.publish({
       type: 'question.updated',
       orgId: ctx.orgId,
       channelId,
-      question: await questionDTO(db, result.row),
+      taskId: dto.taskId,
+      question: dto,
     });
     return {
       content:
@@ -1439,7 +1523,10 @@ export function createToolGateway(deps: {
         : [];
       if (
         !member ||
-        (member.role !== 'owner' && trigger?.authorMemberId !== member.id)
+        (member.role !== 'owner' &&
+          trigger?.authorMemberId !== member.id &&
+          (!run?.taskId ||
+            !(await memberCanSeeTask(tx, input.orgId, member.id, run.taskId))))
       )
         throw new GatewayError(
           'Forbidden',
@@ -1482,6 +1569,7 @@ export function createToolGateway(deps: {
       type: 'approval.updated',
       orgId: input.orgId,
       channelId: dto.channelId,
+      taskId: dto.taskId,
       approval: dto,
     });
     if (result.runChange)
@@ -1524,16 +1612,25 @@ export function createToolGateway(deps: {
         .from(schema.agentQuestions)
         .where(eq(schema.agentQuestions.id, candidate.id));
       if (!row) throw new GatewayError('NotFound', 'Question not found');
-      const [membership] = await tx
-        .select({ id: schema.channelMembers.id })
-        .from(schema.channelMembers)
-        .where(
-          and(
-            eq(schema.channelMembers.channelId, row.channelId),
-            eq(schema.channelMembers.memberId, input.memberId),
-          ),
-        );
-      if (!membership)
+      const [membership] = row.channelId
+        ? await tx
+            .select({ id: schema.channelMembers.id })
+            .from(schema.channelMembers)
+            .where(
+              and(
+                eq(schema.channelMembers.channelId, row.channelId),
+                eq(schema.channelMembers.memberId, input.memberId),
+              ),
+            )
+        : [];
+      const [run] = await tx
+        .select({ taskId: schema.agentRuns.taskId })
+        .from(schema.agentRuns)
+        .where(eq(schema.agentRuns.id, row.runId));
+      const canSeeTask =
+        run?.taskId &&
+        (await memberCanSeeTask(tx, input.orgId, input.memberId, run.taskId));
+      if (!membership && !canSeeTask)
         throw new GatewayError('Forbidden', 'Member is not in the channel');
       if (row.status === 'expired') {
         throw new GatewayError('Conflict', 'expired');
@@ -1573,6 +1670,7 @@ export function createToolGateway(deps: {
       type: 'question.updated',
       orgId: input.orgId,
       channelId: dto.channelId,
+      taskId: dto.taskId,
       question: dto,
     });
     if (result.runChange)
@@ -1629,11 +1727,13 @@ export function createToolGateway(deps: {
       const updated = result.row;
       if (updated) {
         count++;
+        const approval = await approvalDTO(db, updated);
         await events.publish({
           type: 'approval.updated',
           orgId: updated.orgId,
           channelId: updated.channelId,
-          approval: await approvalDTO(db, updated),
+          taskId: approval.taskId,
+          approval,
         });
         if (result.runChange)
           await events.publish({
@@ -1669,11 +1769,13 @@ export function createToolGateway(deps: {
       const updated = result.row;
       if (updated) {
         count++;
+        const question = await questionDTO(db, updated);
         await events.publish({
           type: 'question.updated',
           orgId: updated.orgId,
           channelId: updated.channelId,
-          question: await questionDTO(db, updated),
+          taskId: question.taskId,
+          question,
         });
         if (result.runChange)
           await events.publish({
@@ -1700,7 +1802,7 @@ export function createToolGateway(deps: {
       .select()
       .from(schema.agentRuns)
       .where(eq(schema.agentRuns.id, runId));
-    if (!run || !['failed', 'canceled'].includes(run.status))
+    if (!run || !['done', 'failed', 'canceled'].includes(run.status))
       return async () => {};
     const approvals = await tx
       .update(schema.approvals)
@@ -1762,20 +1864,26 @@ export function createToolGateway(deps: {
       canceledChildren.push(child);
     }
     return async () => {
-      for (const row of approvals)
+      for (const row of approvals) {
+        const approval = await approvalDTO(db, row);
         await events.publish({
           type: 'approval.updated',
           orgId: row.orgId,
           channelId: row.channelId,
-          approval: await approvalDTO(db, row),
+          taskId: approval.taskId,
+          approval,
         });
-      for (const row of questions)
+      }
+      for (const row of questions) {
+        const question = await questionDTO(db, row);
         await events.publish({
           type: 'question.updated',
           orgId: row.orgId,
           channelId: row.channelId,
-          question: await questionDTO(db, row),
+          taskId: question.taskId,
+          question,
         });
+      }
       for (const publish of childPublishers) await publish();
       for (const child of canceledChildren)
         await events.publish({

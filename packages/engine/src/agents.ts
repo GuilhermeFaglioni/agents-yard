@@ -268,13 +268,14 @@ export async function updateAgent(
           : { instructions: patch.instructions }),
         ...(patch.model === undefined ? {} : { model: patch.model }),
         ...(patch.effort === undefined ? {} : { effort: patch.effort }),
+        ...(patch.avatar === undefined ? {} : { avatar: patch.avatar }),
       })
       .where(
         and(eq(schema.agents.id, agentId), isNull(schema.agents.deletedAt)),
       )
       .returning();
     if (!updated) throw new TeamError(404, 'not_found', 'Agent not found');
-    return toAgentDTO(updated);
+    return withActivity(db, updated);
   } catch (error) {
     if (isUniqueViolation(error))
       throw new TeamError(409, 'handle_taken', 'Agent handle is already taken');
@@ -307,6 +308,24 @@ export async function deleteAgent(
         'The workspace bot cannot be deleted',
       );
 
+    const [ledTeam] = await tx
+      .select({ id: schema.teams.id })
+      .from(schema.teams)
+      .where(
+        and(
+          eq(schema.teams.orgId, orgId),
+          eq(schema.teams.leaderAgentId, agentId),
+          isNull(schema.teams.deletedAt),
+        ),
+      )
+      .limit(1);
+    if (ledTeam)
+      throw new TeamError(
+        409,
+        'team_leader_required',
+        'Choose another leader before deleting this agent',
+      );
+
     const [activeRun] = await tx
       .select({ id: schema.agentRuns.id })
       .from(schema.agentRuns)
@@ -331,6 +350,9 @@ export async function deleteAgent(
       .delete(schema.channelMembers)
       .where(eq(schema.channelMembers.agentId, agentId))
       .returning({ channelId: schema.channelMembers.channelId });
+    await tx
+      .delete(schema.teamMembers)
+      .where(eq(schema.teamMembers.agentId, agentId));
     await tx
       .update(schema.channels)
       .set({ chiefAgentId: null })

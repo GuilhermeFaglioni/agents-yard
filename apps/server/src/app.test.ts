@@ -56,6 +56,7 @@ async function fixture() {
             type: event.type,
             orgId: event.orgId,
             channelId: event.channelId,
+            taskId: event.taskId,
             approvalId: event.approval.id,
           });
         else if (event.type === 'question.updated')
@@ -63,6 +64,7 @@ async function fixture() {
             type: event.type,
             orgId: event.orgId,
             channelId: event.channelId,
+            taskId: event.taskId,
             questionId: event.question.id,
           });
         else if (event.type !== 'run.step') await eventBus.publish(event);
@@ -187,6 +189,62 @@ describe('server API', () => {
     });
   }, 20_000);
 
+  it('omits invisible task ids from the agents list activity', async () => {
+    const { db, app, engine } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId, memberId } = await addMemberChannel(db, owner.user.id, {
+      agent: true,
+    });
+    const outsider = await createTestSession(db);
+    await db.insert(schema.members).values({
+      id: newId(),
+      orgId,
+      userId: outsider.user.id,
+      role: 'member',
+    });
+    const [agent] = await db
+      .select()
+      .from(schema.agents)
+      .where(eq(schema.agents.orgId, orgId));
+    if (!agent) throw new Error('Activity agent was not seeded');
+    const privateChannelId = newId();
+    await db.insert(schema.channels).values({
+      id: privateChannelId,
+      orgId,
+      name: 'private',
+    });
+    await db.insert(schema.channelMembers).values({
+      id: newId(),
+      orgId,
+      channelId: privateChannelId,
+      memberId,
+    });
+    const task = await engine.createTask({
+      orgId,
+      originChannelId: privateChannelId,
+      author: { kind: 'member', memberId },
+      title: 'Private active task',
+      criteria: ['Review is complete'],
+      assignee: { kind: 'agent', id: agent.id },
+      verifierAgentId: agent.id,
+    });
+
+    const readAgents = async (cookie: string) => {
+      const response = await app.request(`/api/orgs/${orgId}/agents`, {
+        headers: { cookie },
+      });
+      expect(response.status).toBe(200);
+      return (await response.json()).agents as {
+        id: string;
+        activity: { taskId?: string };
+      }[];
+    };
+    expect((await readAgents(owner.cookie))[0]?.activity.taskId).toBe(task.id);
+    expect((await readAgents(outsider.cookie))[0]?.activity).not.toHaveProperty(
+      'taskId',
+    );
+  });
+
   it('creates an agent, applies the unique organization machine, and adds requested channels', async () => {
     const { db, app } = await fixture();
     const session = await createTestSession(db);
@@ -274,11 +332,33 @@ describe('server API', () => {
     const patched = await app.request(`/api/orgs/${orgId}/agents/${agentId}`, {
       method: 'PATCH',
       headers,
-      body: JSON.stringify({ description: 'Updated', effort: 'xhigh' }),
+      body: JSON.stringify({
+        description: 'Updated',
+        effort: 'xhigh',
+        avatar: {
+          skin: 3,
+          hair: 'coque',
+          hairC: 0,
+          eyes: 'cilios',
+          facial: 'nenhum',
+          glasses: 'redondo',
+          head: 'nenhum',
+          outfit: 'blazer',
+          outC: 1,
+          bg: 0,
+          badge: 1,
+        },
+      }),
     });
     expect(patched.status).toBe(200);
     expect(await patched.json()).toMatchObject({
-      agent: { id: agentId, description: 'Updated', effort: 'xhigh' },
+      agent: {
+        id: agentId,
+        description: 'Updated',
+        effort: 'xhigh',
+        avatar: { hair: 'coque' },
+        activity: { state: 'offline' },
+      },
     });
 
     const removed = await app.request(`/api/orgs/${orgId}/agents/${agentId}`, {
@@ -1597,6 +1677,7 @@ describe('server API', () => {
       orgId,
       channelId,
       runId,
+      taskId: null,
       text: 'partial',
     });
     const events = received.map(
@@ -2044,6 +2125,43 @@ describe('server API', () => {
     };
     expect(team.members.map(({ id }) => id)).toContain(leader.id);
 
+    const teammateId = newId();
+    await db.insert(schema.agents).values({
+      id: teammateId,
+      orgId,
+      name: 'Teammate',
+      handle: 'teammate',
+      instructions: '',
+      brain: 'claude_code',
+    });
+    const addMember = await app.request(
+      `/api/orgs/${orgId}/teams/${team.id}/members/${teammateId}`,
+      {
+        method: 'POST',
+        headers: { cookie: session.cookie, origin: 'http://localhost:3000' },
+      },
+    );
+    expect(addMember.status).toBe(200);
+    const addMemberPayload = (await addMember.json()) as {
+      team: { members: { id: string }[] };
+    };
+    expect(
+      addMemberPayload.team.members.some(({ id }) => id === teammateId),
+    ).toBe(true);
+    const patched = await app.request(`/api/orgs/${orgId}/teams/${team.id}`, {
+      method: 'PATCH',
+      headers: {
+        cookie: session.cookie,
+        origin: 'http://localhost:3000',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ name: 'Product', description: 'Builds apps' }),
+    });
+    expect(patched.status).toBe(200);
+    expect(await patched.json()).toMatchObject({
+      team: { name: 'Product', description: 'Builds apps' },
+    });
+
     const removeLeader = await app.request(
       `/api/orgs/${orgId}/teams/${team.id}/members/${leader.id}`,
       {
@@ -2056,7 +2174,7 @@ describe('server API', () => {
       headers: { cookie: session.cookie },
     });
     expect(await listed.json()).toMatchObject({
-      teams: [{ id: team.id, leader: { id: leader.id } }],
+      teams: [{ id: team.id, name: 'Product', leader: { id: leader.id } }],
     });
 
     const deleted = await app.request(`/api/orgs/${orgId}/teams/${team.id}`, {

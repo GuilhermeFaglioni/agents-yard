@@ -52,8 +52,12 @@ function validate(input: TeamInput | TeamPatch, creating = false) {
   };
 }
 
-async function activeAgent(db: Db, orgId: string, agentId: string) {
-  const [agent] = await db
+async function activeAgent(
+  tx: Parameters<Parameters<Db['transaction']>[0]>[0],
+  orgId: string,
+  agentId: string,
+) {
+  const [agent] = await tx
     .select({ id: schema.agents.id })
     .from(schema.agents)
     .where(
@@ -62,7 +66,8 @@ async function activeAgent(db: Db, orgId: string, agentId: string) {
         eq(schema.agents.id, agentId),
         isNull(schema.agents.deletedAt),
       ),
-    );
+    )
+    .for('share');
   if (!agent)
     throw new TeamError(
       400,
@@ -94,8 +99,15 @@ export async function loadTeam(
       name: schema.agents.name,
     })
     .from(schema.agents)
-    .where(eq(schema.agents.id, team.leaderAgentId));
-  if (!leader) throw new TeamError(404, 'not_found', 'Team leader not found');
+    .where(
+      and(
+        eq(schema.agents.id, team.leaderAgentId),
+        eq(schema.agents.orgId, orgId),
+        isNull(schema.agents.deletedAt),
+      ),
+    );
+  if (!leader)
+    throw new TeamError(409, 'team_leader_required', 'Team leader is inactive');
   const members = await db
     .select({
       id: schema.agents.id,
@@ -152,10 +164,10 @@ export async function createTeam(
   input: TeamInput,
 ): Promise<TeamDTO> {
   validate(input, true);
-  await activeAgent(db, orgId, input.leaderAgentId);
   const id = newId();
   try {
     await db.transaction(async (tx) => {
+      await activeAgent(tx, orgId, input.leaderAgentId);
       await tx.insert(schema.teams).values({
         id,
         orgId,
@@ -187,7 +199,6 @@ export async function updateTeam(
   input: TeamPatch,
 ): Promise<TeamDTO> {
   const patch = validate(input);
-  if (patch.leaderAgentId) await activeAgent(db, orgId, patch.leaderAgentId);
   try {
     await db.transaction(async (tx) => {
       const [team] = await tx
@@ -202,11 +213,15 @@ export async function updateTeam(
         )
         .for('update');
       if (!team) throw new TeamError(404, 'not_found', 'Team not found');
-      if (patch.leaderAgentId && patch.leaderAgentId !== team.leaderAgentId)
+      if (patch.leaderAgentId) {
+        await activeAgent(tx, orgId, patch.leaderAgentId);
+      }
+      if (patch.leaderAgentId && patch.leaderAgentId !== team.leaderAgentId) {
         await tx
           .insert(schema.teamMembers)
           .values({ teamId, agentId: patch.leaderAgentId })
           .onConflictDoNothing();
+      }
       await tx
         .update(schema.teams)
         .set(patch)
@@ -249,7 +264,6 @@ export async function addTeamMember(
   teamId: string,
   agentId: string,
 ): Promise<TeamDTO> {
-  await activeAgent(db, orgId, agentId);
   await db.transaction(async (tx) => {
     const [team] = await tx
       .select({ id: schema.teams.id })
@@ -263,6 +277,7 @@ export async function addTeamMember(
       )
       .for('update');
     if (!team) throw new TeamError(404, 'not_found', 'Team not found');
+    await activeAgent(tx, orgId, agentId);
     await tx
       .insert(schema.teamMembers)
       .values({ teamId, agentId })

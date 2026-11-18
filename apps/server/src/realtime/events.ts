@@ -31,13 +31,15 @@ export type EventReference =
   | {
       type: 'approval.updated';
       orgId: string;
-      channelId: string;
+      channelId: string | null;
+      taskId: string | null;
       approvalId: string;
     }
   | {
       type: 'question.updated';
       orgId: string;
-      channelId: string;
+      channelId: string | null;
+      taskId: string | null;
       questionId: string;
     }
   | {

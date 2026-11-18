@@ -74,6 +74,7 @@ it('A10: the in-memory runner requests permission, receives approval, resumes an
             type: event.type,
             orgId: event.orgId,
             channelId: event.channelId,
+            taskId: event.taskId,
             approvalId: event.approval.id,
           });
         else if (event.type === 'question.updated')
@@ -81,6 +82,7 @@ it('A10: the in-memory runner requests permission, receives approval, resumes an
             type: event.type,
             orgId: event.orgId,
             channelId: event.channelId,
+            taskId: event.taskId,
             questionId: event.question.id,
           });
         else if (event.type !== 'run.step') await eventBus.publish(event);

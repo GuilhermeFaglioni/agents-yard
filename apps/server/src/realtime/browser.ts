@@ -239,6 +239,40 @@ export function createBrowserRealtime({
     }
   };
 
+  const sendAgentToOrg = async (
+    orgId: string,
+    agent: AgentDTO,
+    type: 'agent.activity' | 'agent.updated',
+  ) => {
+    for (const connection of sockets) {
+      if (!(await isOrgAuthorized(connection, orgId))) continue;
+      const taskId = agent.activity.taskId;
+      const visible = !taskId || (await canSeeTask(connection, orgId, taskId));
+      const viewerAgent = visible
+        ? agent
+        : {
+            ...agent,
+            activity: {
+              state: agent.activity.state,
+              ...(agent.activity.runId ? { runId: agent.activity.runId } : {}),
+            },
+          };
+      const payload =
+        type === 'agent.activity'
+          ? {
+              type,
+              agentId: agent.id,
+              activity: viewerAgent.activity,
+            }
+          : { type, agent: viewerAgent };
+      try {
+        connection.socket.send(JSON.stringify(payload));
+      } catch {
+        /* continue with peers */
+      }
+    }
+  };
+
   const ready = eventBus.subscribe(
     async (reference) => {
       if (
@@ -262,18 +296,13 @@ export function createBrowserRealtime({
       }
       if (reference.type === 'agent.activity') {
         await enqueue(`org:${reference.orgId}`, async () =>
-          sendToOrg(reference.orgId, async () => {
+          (async () => {
             const agent = await ignoreMissing(async () =>
               engine.loadAgent?.(reference.orgId, reference.agentId),
             );
-            return agent
-              ? JSON.stringify({
-                  type: reference.type,
-                  agentId: agent.id,
-                  activity: agent.activity,
-                })
-              : '';
-          }),
+            if (agent)
+              await sendAgentToOrg(reference.orgId, agent, reference.type);
+          })(),
         );
         return;
       }
@@ -282,17 +311,20 @@ export function createBrowserRealtime({
         reference.type === 'agent.deleted'
       ) {
         await enqueue(`org:${reference.orgId}`, async () => {
-          await sendToOrg(reference.orgId, async () => {
-            if (reference.type === 'agent.deleted')
-              return JSON.stringify({
+          if (reference.type === 'agent.deleted') {
+            await sendToOrg(reference.orgId, async () =>
+              JSON.stringify({
                 type: reference.type,
                 agentId: reference.agentId,
-              });
-            const agent = await ignoreMissing(async () =>
-              engine.loadAgent?.(reference.orgId, reference.agentId),
+              }),
             );
-            return agent ? JSON.stringify({ type: reference.type, agent }) : '';
-          });
+            return;
+          }
+          const agent = await ignoreMissing(async () =>
+            engine.loadAgent?.(reference.orgId, reference.agentId),
+          );
+          if (agent)
+            await sendAgentToOrg(reference.orgId, agent, reference.type);
         });
         return;
       }
@@ -350,6 +382,94 @@ export function createBrowserRealtime({
         );
         return;
       }
+      if (reference.type === 'approval.updated' && reference.taskId) {
+        const taskId = reference.taskId;
+        await enqueue(`task:${taskId}`, async () =>
+          sendToTask(reference.orgId, taskId, async () => {
+            const [row] = await db
+              .select({
+                approval: schema.approvals,
+                memberName: schema.user.name,
+              })
+              .from(schema.approvals)
+              .leftJoin(
+                schema.members,
+                eq(schema.approvals.decidedByMemberId, schema.members.id),
+              )
+              .leftJoin(schema.user, eq(schema.members.userId, schema.user.id))
+              .where(eq(schema.approvals.id, reference.approvalId));
+            if (!row) return '';
+            const approval = row.approval;
+            return JSON.stringify({
+              type: reference.type,
+              taskId,
+              approval: {
+                id: approval.id,
+                runId: approval.runId,
+                agentId: approval.agentId,
+                channelId: approval.channelId,
+                taskId,
+                title: approval.title,
+                detail: approval.detail,
+                status: approval.status,
+                decidedBy: approval.decidedByMemberId
+                  ? {
+                      id: approval.decidedByMemberId,
+                      name: row.memberName ?? '',
+                    }
+                  : null,
+                expiresAt: approval.expiresAt.toISOString(),
+                createdAt: approval.createdAt.toISOString(),
+              },
+            });
+          }),
+        );
+        return;
+      }
+      if (reference.type === 'question.updated' && reference.taskId) {
+        const taskId = reference.taskId;
+        await enqueue(`task:${taskId}`, async () =>
+          sendToTask(reference.orgId, taskId, async () => {
+            const [row] = await db
+              .select({
+                question: schema.agentQuestions,
+                memberName: schema.user.name,
+              })
+              .from(schema.agentQuestions)
+              .leftJoin(
+                schema.members,
+                eq(schema.agentQuestions.answeredByMemberId, schema.members.id),
+              )
+              .leftJoin(schema.user, eq(schema.members.userId, schema.user.id))
+              .where(eq(schema.agentQuestions.id, reference.questionId));
+            if (!row) return '';
+            const question = row.question;
+            return JSON.stringify({
+              type: reference.type,
+              taskId,
+              question: {
+                id: question.id,
+                runId: question.runId,
+                agentId: question.agentId,
+                channelId: question.channelId,
+                taskId,
+                question: question.question,
+                options: question.options,
+                status: question.status,
+                answer: question.answer,
+                answeredBy: question.answeredByMemberId
+                  ? {
+                      id: question.answeredByMemberId,
+                      name: row.memberName ?? '',
+                    }
+                  : null,
+                createdAt: question.createdAt.toISOString(),
+              },
+            });
+          }),
+        );
+        return;
+      }
       if (!('channelId' in reference) || !reference.channelId) return;
       const channelId = reference.channelId;
       await enqueue(channelId, async () => {
@@ -401,11 +521,13 @@ export function createBrowserRealtime({
             const a = row.approval;
             event = {
               type: reference.type,
+              taskId: reference.taskId,
               approval: {
                 id: a.id,
                 runId: a.runId,
                 agentId: a.agentId,
                 channelId: a.channelId,
+                taskId: reference.taskId,
                 title: a.title,
                 detail: a.detail,
                 status: a.status,
@@ -433,11 +555,13 @@ export function createBrowserRealtime({
             const q = row.question;
             event = {
               type: reference.type,
+              taskId: reference.taskId,
               question: {
                 id: q.id,
                 runId: q.runId,
                 agentId: q.agentId,
                 channelId: q.channelId,
+                taskId: reference.taskId,
                 question: q.question,
                 options: q.options,
                 status: q.status,
@@ -519,32 +643,45 @@ export function createBrowserRealtime({
         if (connection.socket === socket) sockets.delete(connection);
     },
     async publishDelta(event: Extract<EngineEvent, { type: 'run.delta' }>) {
+      const publish = async () =>
+        JSON.stringify({
+          type: 'run.delta',
+          runId: event.runId,
+          channelId: event.channelId,
+          taskId: event.taskId,
+          text: event.text,
+        });
+      const taskId = event.taskId;
+      if (taskId) {
+        await enqueue(`task:${taskId}`, async () =>
+          sendToTask(event.orgId, taskId, publish),
+        );
+        return;
+      }
       const channelId = event.channelId;
       if (!channelId) return;
-      await enqueue(channelId, async () => {
-        await sendToChannel(event.orgId, channelId, async () =>
-          JSON.stringify({
-            type: 'run.delta',
-            runId: event.runId,
-            channelId: event.channelId,
-            text: event.text,
-          }),
-        );
-      });
+      await enqueue(channelId, async () =>
+        sendToChannel(event.orgId, channelId, publish),
+      );
     },
     async publishStep(event: Extract<EngineEvent, { type: 'run.step' }>) {
       const channelId = event.step.channelId;
-      if (!channelId) return;
       const [run] = await db
         .select({ orgId: schema.agentRuns.orgId })
         .from(schema.agentRuns)
         .where(eq(schema.agentRuns.id, event.step.runId));
       if (!run) return;
-      await enqueue(channelId, async () => {
-        await sendToChannel(run.orgId, channelId, async () =>
-          JSON.stringify(event),
+      const taskId = event.step.taskId;
+      if (taskId) {
+        await enqueue(`task:${taskId}`, async () =>
+          sendToTask(run.orgId, taskId, async () => JSON.stringify(event)),
         );
-      });
+        return;
+      }
+      if (!channelId) return;
+      await enqueue(channelId, async () =>
+        sendToChannel(run.orgId, channelId, async () => JSON.stringify(event)),
+      );
     },
     async closeAll() {
       try {

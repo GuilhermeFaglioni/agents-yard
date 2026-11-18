@@ -39,6 +39,7 @@ const gateway = createToolGateway({
           type: event.type,
           orgId: event.orgId,
           channelId: event.channelId,
+          taskId: event.taskId,
           approvalId: event.approval.id,
         });
       if (event.type === 'question.updated')
@@ -46,6 +47,7 @@ const gateway = createToolGateway({
           type: event.type,
           orgId: event.orgId,
           channelId: event.channelId,
+          taskId: event.taskId,
           questionId: event.question.id,
         });
       if (event.type === 'task.updated' || event.type === 'task.event')

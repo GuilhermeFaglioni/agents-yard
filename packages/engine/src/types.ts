@@ -26,6 +26,7 @@ export type BrainTurn = BrainTurnWire & { orgId: string; turnCtx?: TurnCtx };
 export type StepDTO = {
   runId: string;
   channelId: string | null;
+  taskId: string | null;
   seq: number;
   kind: 'tool_call' | 'tool_result' | 'delegate';
   toolUseId: string | null;
@@ -212,6 +213,7 @@ export type EngineEvent =
       orgId: string;
       channelId: string | null;
       runId: string;
+      taskId: string | null;
       text: string;
     };
 export type RunStepEvent = { type: 'run.step'; step: StepDTO };
