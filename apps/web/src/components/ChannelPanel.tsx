@@ -67,6 +67,9 @@ export function TaskTab({
         </span>
       </div>
       <div className="ay-mem">
+        <span className="ay-ver-dot" aria-hidden="true">
+          ✓
+        </span>
         <span>
           {current.verifier.name}
           <small>{t('taskVerifier')}</small>
@@ -124,7 +127,9 @@ export function MembersTab({
       ? t('presenceWaiting')
       : p?.dot === 'work'
         ? t('presenceWorking')
-        : t('presenceIdle');
+        : p?.dot === 'off'
+          ? t('presenceOffline')
+          : t('presenceIdle');
   };
   return (
     <div>

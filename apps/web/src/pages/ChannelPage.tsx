@@ -3,9 +3,10 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { getRouteApi, useNavigate } from '@tanstack/react-router';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { ChannelPatch } from '../chat/api';
+import type { ChannelPatch, ChatApi } from '../chat/api';
 import { avatarConfig } from '../chat/avatar';
 import { offlineAgents } from '../chat/offline';
+import type { Realtime } from '../chat/realtime';
 import type { ChannelDTO } from '../chat/types';
 import { useChannel } from '../chat/useChannel';
 import { MembersTab, TaskTab } from '../components/ChannelPanel';
@@ -20,7 +21,7 @@ import {
   usePanel,
   usePanelTab,
 } from '../shell/AppShell';
-import { presenceByAgent } from '../shell/presence';
+import { presenceFromAgents } from '../shell/presence';
 import { applyTaskEvent } from '../tasks/taskCache';
 import {
   agentsKey,
@@ -101,12 +102,43 @@ export function ChannelError({ onRetry }: { onRetry: () => void }) {
 }
 
 export function ChannelPage() {
-  const { t, i18n } = useTranslation();
   const { channelId } = route.useParams();
-  const { api, realtime } = route.useRouteContext();
-  const { me, session } = route.useRouteContext();
+  const { api, realtime, me, session } = route.useRouteContext();
   const org = me.orgs[0];
-  const orgId = org?.id ?? '';
+  const navigate = useNavigate();
+  return (
+    <ChannelView
+      api={api}
+      realtime={realtime}
+      orgId={org?.id ?? ''}
+      memberId={org?.memberId ?? ''}
+      userName={session.user.name}
+      channelId={channelId}
+      onOpenTask={(id) => void navigate({ to: '/tasks', search: { task: id } })}
+    />
+  );
+}
+
+/** Canal sem roteador: testável. Renderiza dentro do `AppShell`. */
+export function ChannelView({
+  api,
+  realtime,
+  orgId,
+  memberId,
+  userName,
+  channelId,
+  onOpenTask,
+}: {
+  api: ChatApi;
+  realtime: Realtime;
+  orgId: string;
+  /** Id da PESSOA na organização (`org.memberId`): é o autor das mensagens e o "(você)". */
+  memberId: string;
+  userName: string;
+  channelId: string;
+  onOpenTask: (id: string) => void;
+}) {
+  const { t, i18n } = useTranslation();
   const toast = useToast();
   const channels = useQuery({
     queryKey: ['channels', orgId],
@@ -131,7 +163,6 @@ export function ChannelPage() {
     queryFn: () => api.teams(orgId),
     enabled: !!orgId,
   });
-  const navigate = useNavigate();
   const [taskForm, setTaskForm] = useState<TaskFormInitial | null>(null);
   const [tab, setTab] = usePanelTab<Tab>('channel', TABS, 'tarefa');
   const panel = usePanel();
@@ -150,7 +181,7 @@ export function ChannelPage() {
     realtime,
     orgId,
     channelId,
-    author: { kind: 'member', id: session.user.id, name: session.user.name },
+    author: { kind: 'member', id: memberId, name: userName },
   });
   const summary = channels.data?.find((c) => c.id === channelId);
   const name = summary?.name ?? '';
@@ -208,7 +239,7 @@ export function ChannelPage() {
   const agents = members.data?.agents ?? [];
   const people = members.data?.members ?? [];
   const lang = i18n.language === 'en-US' ? 'en-US' : 'pt-BR';
-  const presence = presenceByAgent(state.runs);
+  const presence = presenceFromAgents(allAgents.data ?? [], state.runs);
   const offline = offlineAgents(state, agents);
   const selectTask = (id: string) => {
     setSelectedTask(id);
@@ -277,9 +308,7 @@ export function ChannelPage() {
           onAnswer={answerQuestion}
           selectedTaskId={panel.open && tab === 'tarefa' ? selectedTask : null}
           onSelectTask={selectTask}
-          onOpenTask={(id) =>
-            void navigate({ to: '/tasks', search: { task: id } })
-          }
+          onOpenTask={onOpenTask}
           onMakeTask={(m) =>
             openTaskForm({
               title: m.body.split('\n')[0]?.slice(0, 200) ?? '',
@@ -314,7 +343,7 @@ export function ChannelPage() {
             )}
             teams={(teams.data ?? []).map(({ id, name }) => ({ id, name }))}
             people={orgPeople.data ?? []}
-            selfId={org?.memberId}
+            selfId={memberId}
             initial={taskForm}
             onClose={() => setTaskForm(null)}
             onSubmit={async (input) => {
@@ -323,7 +352,7 @@ export function ChannelPage() {
                 qc,
                 orgId,
                 { type: 'task.updated', task },
-                org?.memberId,
+                memberId,
               );
               void qc.invalidateQueries({ queryKey: ['tasks', orgId] });
               toast.push({
@@ -348,16 +377,14 @@ export function ChannelPage() {
             api={api}
             orgId={orgId}
             task={selectedTask ? state.tasks[selectedTask] : undefined}
-            onOpenFull={(id) =>
-              void navigate({ to: '/tasks', search: { task: id } })
-            }
+            onOpenFull={onOpenTask}
           />
         ) : tab === 'membros' ? (
           <MembersTab
             people={people}
             agents={agents}
             chiefId={channel.chiefAgentId}
-            selfId={session.user.id}
+            selfId={memberId}
             presence={presence}
           />
         ) : (
