@@ -74,7 +74,7 @@ DTOs:
 ```ts
 ChannelDTO += { kind: 'channel'|'dm', dmWith: MemberRef|null, unread: number }
 MessageDTO += { sentByTask: { id, title } | null }
-StepDTO.kind += 'message_sent'   // to, channelId, messageId; resumo "Enviou para <to>"
+StepDTO.kind += 'message_sent'   // to, targetChannelId, messageId; resumo "Enviou para <to>"
 RunDTO.reason += 'dm' | 'message'
 ```
 Rotas (sessão; qualquer membro):

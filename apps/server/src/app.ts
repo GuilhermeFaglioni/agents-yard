@@ -1316,6 +1316,7 @@ export function createApp({
                     'tool_call',
                     'tool_result',
                     'delegate',
+                  'message_sent',
                   ]),
                 ),
               ),
@@ -1368,6 +1369,7 @@ export function createApp({
                 'tool_call',
                 'tool_result',
                 'delegate',
+                'message_sent',
               ]),
             ),
           )
@@ -1378,23 +1380,29 @@ export function createApp({
       if (list.length < 50) {
         const data = row.data as Record<string, unknown>;
         const name = typeof data.name === 'string' ? data.name : null;
+        const isMessageSent = row.kind === 'message_sent';
+        const to = typeof data.to === 'string' ? data.to : null;
         const summary =
           row.kind === 'delegate'
             ? `Delegou a @${String(data.agent ?? 'agente')}: ${String(data.task ?? '')}`
-            : formatStepSummary({
-                kind: row.kind as 'tool_call' | 'tool_result',
-                name,
-                input: data.input,
-                output: data.output,
-              });
+            : isMessageSent
+              ? `Enviou para ${to ?? 'destino'}`
+              : formatStepSummary({
+                  kind: row.kind as 'tool_call' | 'tool_result',
+                  name,
+                  input: data.input,
+                  output: data.output,
+                });
         list.push({
           runId: row.runId,
           channelId,
           seq: row.seq,
           kind: row.kind,
           toolUseId:
-            row.kind === 'delegate' ? null : String(data.toolUseId ?? ''),
-          name,
+            row.kind === 'delegate' || isMessageSent
+              ? null
+              : String(data.toolUseId ?? ''),
+          name: isMessageSent ? null : name,
           agent:
             row.kind === 'delegate' && typeof data.agent === 'string'
               ? data.agent
@@ -1403,6 +1411,13 @@ export function createApp({
             row.kind === 'delegate' && typeof data.task === 'string'
               ? data.task
               : null,
+          ...(isMessageSent && to ? { to } : {}),
+          ...(isMessageSent && typeof data.channelId === 'string'
+            ? { targetChannelId: data.channelId }
+            : {}),
+          ...(isMessageSent && typeof data.messageId === 'string'
+            ? { messageId: data.messageId }
+            : {}),
           summary,
           ok: typeof data.ok === 'boolean' ? data.ok : null,
           createdAt: row.createdAt.toISOString(),
