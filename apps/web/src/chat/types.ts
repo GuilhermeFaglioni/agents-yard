@@ -42,11 +42,13 @@ export type MessageDTO = {
   clientId: string | null;
   author: MessageAuthor;
   runId: string | null;
+  /** Mensagem `system` que ancora o cartão da tarefa (passo 4); opcional até o servidor entregar. */
+  taskId?: string | null;
   /** Raiz da cadeia (§6); opcional para tolerar servidor anterior ao passo 3. */
   rootMessageId?: string | null;
 };
 
-export type RunReason = 'mention' | 'chief' | 'handoff';
+export type RunReason = 'mention' | 'chief' | 'handoff' | 'task' | 'verify';
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
 export type AgentDTO = {
@@ -94,6 +96,8 @@ export type RunDTO = {
   /** Execução mãe (delegação, passo 3 fatia 07); opcional até o servidor entregar. */
   parentRunId?: string | null;
   task?: string | null;
+  /** Tarefa a que a execução pertence (passo 4, reason `task`/`verify`). */
+  taskId?: string | null;
   /** ISO do servidor; só o mais novo vale. Opcional até o servidor entregar (contrato §7). */
   updatedAt?: string;
 };
@@ -140,6 +144,69 @@ export type QuestionDTO = {
   createdAt: string;
 };
 
+export type TaskStatus =
+  | 'open'
+  | 'in_progress'
+  | 'in_review'
+  | 'done'
+  | 'blocked'
+  | 'canceled';
+
+export type TaskPerson = { id: string; handle: string; name: string };
+
+export type TaskDTO = {
+  id: string;
+  channelId: string;
+  title: string;
+  description: string;
+  criteria: { id: string; text: string }[];
+  status: TaskStatus;
+  assignee: TaskPerson;
+  verifier: TaskPerson;
+  createdBy: { kind: 'member' | 'agent'; id: string; name: string };
+  sourceMessageId: string | null;
+  parentTaskId: string | null;
+  rootTaskId: string | null;
+  blocker: {
+    reason: string;
+    needs: string;
+    by: 'agent' | 'system';
+    code?: string;
+  } | null;
+  attempts: number;
+  createdAt: string;
+  updatedAt: string;
+  completedAt: string | null;
+};
+
+export type TaskEventKind =
+  | 'created'
+  | 'started'
+  | 'submitted'
+  | 'approved'
+  | 'rejected'
+  | 'blocked'
+  | 'unblocked'
+  | 'commented'
+  | 'canceled'
+  | 'reminded';
+
+export type TaskEventDTO = {
+  id: string;
+  taskId: string;
+  seq: number;
+  kind: TaskEventKind;
+  actor: { kind: 'member' | 'agent' | 'system'; id?: string; name?: string };
+  /** submitted: {summary, evidence:[{criterionId,text}]}; rejected: {reason, failed:[id]}; commented: {body}. */
+  data: Record<string, unknown>;
+  createdAt: string;
+};
+
+/** Eventos de tarefa (§5): chegam aos membros do canal; alimentam o canal e o cache da org. */
+export type TaskEvent =
+  | { type: 'task.updated'; task: TaskDTO }
+  | { type: 'task.event'; taskId: string; event: TaskEventDTO };
+
 /** Eventos do time (§6): atualizam o cache do TanStack Query, não o store do canal. */
 export type TeamEvent =
   | { type: 'channel.created'; channel: ChannelDTO }
@@ -156,7 +223,10 @@ export type ChannelEvent =
   | { type: 'approval.updated'; approval: ApprovalDTO }
   | { type: 'question.updated'; question: QuestionDTO };
 
-export type ServerEvent = ChannelEvent | TeamEvent;
+export type ServerEvent = ChannelEvent | TeamEvent | TaskEvent;
+
+export const isTaskEvent = (e: ServerEvent): e is TaskEvent =>
+  e.type.startsWith('task.');
 
 export const isTeamEvent = (e: ServerEvent): e is TeamEvent =>
   e.type.startsWith('channel.') || e.type.startsWith('agent.');
