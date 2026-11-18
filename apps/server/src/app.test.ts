@@ -129,7 +129,7 @@ async function addMemberChannel(
 
 describe('server API', () => {
   it('A1: abre a mesma DM de pessoa com agente sob concorrência e a mantém privada', async () => {
-    const { db, app } = await fixture();
+    const { db, app, eventBus } = await fixture();
     const owner = await createTestSession(db);
     const { orgId } = await addMemberChannel(db, owner.user.id, {
       agent: true,
@@ -144,6 +144,8 @@ describe('server API', () => {
       origin: 'http://localhost:3000',
       'content-type': 'application/json',
     };
+    const published: import('./realtime/events').EventReference[] = [];
+    await eventBus.subscribe((event) => published.push(event));
     const open = () =>
       app.request(`/api/orgs/${orgId}/dms`, {
         method: 'POST',
@@ -152,8 +154,8 @@ describe('server API', () => {
       });
 
     const responses = await Promise.all([open(), open(), open()]);
-    expect(responses.map((response) => response.status)).toEqual([
-      201, 200, 200,
+    expect(responses.map((response) => response.status).sort()).toEqual([
+      200, 200, 201,
     ]);
     const payloads = await Promise.all(
       responses.map(
@@ -162,6 +164,34 @@ describe('server API', () => {
     );
     expect(new Set(payloads.map(({ channel }) => channel.id)).size).toBe(1);
     expect(await db.select().from(schema.channels)).toHaveLength(2);
+    const channelId = payloads[0]?.channel.id;
+    const channels = await app.request(`/api/orgs/${orgId}/channels`, {
+      headers: { cookie: owner.cookie },
+    });
+    const listed = (await channels.json()) as { channels: unknown[] };
+    const listedDm = listed.channels.find(
+      (channel) =>
+        !!channel && typeof channel === 'object' && 'kind' in channel &&
+        channel.kind === 'dm',
+    );
+    expect(listedDm).toMatchObject({
+      id: channelId,
+      kind: 'dm',
+      dmWith: { kind: 'agent', id: agent.id, handle: 'yardie' },
+      unread: 0,
+    });
+    expect(published).toEqual([{ type: 'channel.created', orgId, channelId }]);
+    const [ownerMember] = await db
+      .select({ id: schema.members.id })
+      .from(schema.members)
+      .where(eq(schema.members.userId, owner.user.id));
+    if (!ownerMember) throw new Error('fixture owner member not found');
+    const self = await app.request(`/api/orgs/${orgId}/dms`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ kind: 'member', id: ownerMember.id }),
+    });
+    expect(self.status).toBe(400);
 
     const third = await createTestSession(db);
     await db.insert(schema.members).values({
@@ -171,7 +201,7 @@ describe('server API', () => {
       role: 'owner',
     });
     const denied = await app.request(
-      `/api/orgs/${orgId}/channels/${payloads[0]?.channel.id}/messages`,
+      `/api/orgs/${orgId}/channels/${channelId}/messages`,
       { headers: { cookie: third.cookie } },
     );
     expect(denied.status).toBe(404);
@@ -1768,6 +1798,7 @@ describe('server API', () => {
       clientId: null,
       rootMessageId: null,
       taskId: null,
+      sentByTask: null,
       author: { kind: 'member' as const, id: memberId, name: 'Test User' },
       runId: null,
     };
