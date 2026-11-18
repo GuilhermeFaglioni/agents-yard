@@ -1392,6 +1392,9 @@ describe('server API', () => {
         async loadChannel() {
           throw new TeamError(404, 'not_found', 'Channel not found');
         },
+        async listChannels() {
+          throw new TeamError(404, 'not_found', 'Channel not found');
+        },
         async listChannelMembers() {
           throw new TeamError(404, 'not_found', 'Channel not found');
         },
