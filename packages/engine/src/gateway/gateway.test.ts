@@ -1,6 +1,6 @@
 import { expect, it } from 'bun:test';
 import { newId, schema } from '@agents-yard/db';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { createEngineFixture } from '../test-utils';
 import { createToolGateway, type TurnCtx } from './gateway';
 
@@ -45,9 +45,7 @@ async function runningContext(
   };
 }
 
-async function taskContext(
-  f: Awaited<ReturnType<typeof createEngineFixture>>,
-) {
+async function taskContext(f: Awaited<ReturnType<typeof createEngineFixture>>) {
   const task = await f.engine.createTask({
     orgId: f.orgId,
     channelId: f.channelId,
@@ -197,9 +195,9 @@ it('expõe ferramentas de tarefa somente no contexto task ou verify', async () =
       input: {},
     });
     expect(invalidVerdict.isError).toBe(true);
-    expect((await gateway.listTools(ctx)).map(({ name }) => name)).not.toContain(
-      'send_message',
-    );
+    expect(
+      (await gateway.listTools(ctx)).map(({ name }) => name),
+    ).not.toContain('send_message');
     const invalidMessage = await gateway.call(ctx, {
       name: 'mcp__yard__send_message',
       input: { to: '#geral', text: 'Não disponível no verificador.' },
@@ -2061,7 +2059,12 @@ it('A3: send_message em tarefa grava mensagem, passo e evento da tarefa', async 
     const [message] = await f.db
       .select()
       .from(schema.messages)
-      .where(eq(schema.messages.runId, ctx.runId));
+      .where(
+        and(
+          eq(schema.messages.runId, ctx.runId),
+          eq(schema.messages.channelId, f.channelId),
+        ),
+      );
     expect(message).toMatchObject({
       channelId: f.channelId,
       authorKind: 'agent',
@@ -2187,6 +2190,36 @@ it('A4: send_message em canal aciona apenas agente membro mencionado', async () 
         status: 'queued',
       },
     ]);
+    const direct = await gateway.call(ctx, {
+      name: 'send_message',
+      input: { to: '@Revisor', text: 'Vamos falar por DM.' },
+    });
+    expect(direct).toEqual({
+      content: 'Enviado para @revisor. acionou @revisor.',
+      isError: false,
+    });
+    const [dm] = await f.db
+      .select()
+      .from(schema.channels)
+      .where(eq(schema.channels.kind, 'dm'));
+    const [dmMessage] = await f.db
+      .select()
+      .from(schema.messages)
+      .where(
+        and(
+          eq(schema.messages.runId, ctx.runId),
+          eq(schema.messages.channelId, dm?.id ?? ''),
+        ),
+      );
+    const [dmRun] = await f.db
+      .select()
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.triggerMessageId, dmMessage?.id ?? ''));
+    expect(dmRun).toMatchObject({
+      agentId: revisorId,
+      channelId: dm?.id,
+      reason: 'message',
+    });
   } finally {
     await f.close();
   }
@@ -2210,11 +2243,31 @@ it('A5: send_message abre DM para pessoa, notifica e resposta inicia reason dm',
       name: 'send_message',
       input: { to: '@Outsider', text: 'Posso publicar?' },
     });
-    expect(result).toEqual({ content: 'Enviado para @Outsider.', isError: false });
+    expect(result).toEqual({
+      content: 'Enviado para @Outsider.',
+      isError: false,
+    });
+    const byId = await gateway.call(ctx, {
+      name: 'send_message',
+      input: {
+        to: `@${f.outsiderMemberId}`,
+        text: 'Só confirmando o canal.',
+      },
+    });
+    expect(byId).toEqual({
+      content: 'Enviado para @Outsider.',
+      isError: false,
+    });
     const [dm] = await f.db
       .select()
       .from(schema.channels)
       .where(eq(schema.channels.kind, 'dm'));
+    expect(
+      await f.db
+        .select()
+        .from(schema.channels)
+        .where(eq(schema.channels.kind, 'dm')),
+    ).toHaveLength(1);
     expect(dm).toMatchObject({ kind: 'dm' });
     const [sent] = await f.db
       .select()
@@ -2233,6 +2286,14 @@ it('A5: send_message abre DM para pessoa, notifica e resposta inicia reason dm',
         channelId: dm?.id,
         memberId: f.outsiderMemberId,
         unread: 1,
+      }),
+    );
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: 'channel.unread',
+        channelId: dm?.id,
+        memberId: f.outsiderMemberId,
+        unread: 2,
       }),
     );
     expect(events).toContainEqual(
@@ -2265,6 +2326,46 @@ it('A5: send_message abre DM para pessoa, notifica e resposta inicia reason dm',
     expect(await f.engine.loadTask(f.orgId, task.id)).toMatchObject({
       status: 'in_progress',
     });
+  } finally {
+    await f.close();
+  }
+});
+
+it('A5: nome ambíguo de pessoa retorna candidatos sem abrir DM', async () => {
+  const f = await createEngineFixture();
+  try {
+    const { ctx } = await taskContext(f);
+    const duplicateUserId = newId();
+    const duplicateMemberId = newId();
+    await f.db.insert(schema.user).values({
+      id: duplicateUserId,
+      name: 'Member',
+      email: `${duplicateUserId}@test`,
+    });
+    await f.db.insert(schema.members).values({
+      id: duplicateMemberId,
+      orgId: f.orgId,
+      userId: duplicateUserId,
+      role: 'member',
+    });
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish() {} },
+    });
+    const result = await gateway.call(ctx, {
+      name: 'send_message',
+      input: { to: '@member', text: 'Mensagem ambígua.' },
+    });
+    expect(result.isError).toBe(true);
+    expect(result.content).toContain(f.memberId);
+    expect(result.content).toContain(duplicateMemberId);
+    expect(
+      await f.db
+        .select()
+        .from(schema.channels)
+        .where(eq(schema.channels.kind, 'dm')),
+    ).toHaveLength(0);
   } finally {
     await f.close();
   }
@@ -2303,9 +2404,9 @@ it('A6: send_message respeita limite por turno, anti-loop e exclusão de verify'
       .update(schema.agentRuns)
       .set({ reason: 'verify' })
       .where(eq(schema.agentRuns.id, ctx.runId));
-    expect((await gateway.listTools(ctx)).map(({ name }) => name)).not.toContain(
-      'send_message',
-    );
+    expect(
+      (await gateway.listTools(ctx)).map(({ name }) => name),
+    ).not.toContain('send_message');
     expect(
       await gateway.call(ctx, {
         name: 'send_message',
@@ -2373,8 +2474,7 @@ it('A6: repasse acima do hop 4 publica a mensagem sem acordar agente', async () 
       input: { to: '#geral', text: 'Mais uma informação.', mentions: [] },
     });
     expect(result).toEqual({
-      content:
-        'Enviado para #geral. limite de repasses: ninguém foi acionado.',
+      content: 'Enviado para #geral. limite de repasses: ninguém foi acionado.',
       isError: false,
     });
     const messages = await f.db.select().from(schema.messages);
@@ -2386,6 +2486,149 @@ it('A6: repasse acima do hop 4 publica a mensagem sem acordar agente', async () 
     });
     expect(await f.db.select().from(schema.agentRuns)).toHaveLength(1);
     expect(f.queue.jobs).toHaveLength(0);
+  } finally {
+    await f.close();
+  }
+});
+
+it('A6: anti-loop não reativa agente já executado e bloqueia o canal atual', async () => {
+  const f = await createEngineFixture();
+  try {
+    const originId = newId();
+    const revisorId = newId();
+    await f.db.insert(schema.channels).values({
+      id: originId,
+      orgId: f.orgId,
+      name: 'origem',
+    });
+    await f.db.insert(schema.agents).values({
+      id: revisorId,
+      orgId: f.orgId,
+      name: 'Revisor',
+      handle: 'revisor',
+      role: 'agent',
+      instructions: '',
+      brain: 'claude_code',
+    });
+    await f.db.insert(schema.channelMembers).values([
+      { id: newId(), orgId: f.orgId, channelId: originId, agentId: f.yardieId },
+      { id: newId(), orgId: f.orgId, channelId: originId, agentId: revisorId },
+      {
+        id: newId(),
+        orgId: f.orgId,
+        channelId: f.channelId,
+        agentId: revisorId,
+      },
+    ]);
+    const triggerId = newId();
+    const firstRunId = newId();
+    await f.db.insert(schema.messages).values({
+      id: triggerId,
+      orgId: f.orgId,
+      channelId: originId,
+      authorKind: 'member',
+      authorMemberId: f.memberId,
+      body: 'Comece uma cadeia.',
+      hop: 0,
+    });
+    await f.db.insert(schema.agentRuns).values({
+      id: firstRunId,
+      orgId: f.orgId,
+      agentId: f.yardieId,
+      channelId: originId,
+      triggerMessageId: triggerId,
+      status: 'running',
+      turnSeq: 1,
+      hop: 1,
+      reason: 'mention',
+      transcript: { version: 1, turns: [] },
+    });
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish() {} },
+    });
+    const first = await gateway.call(
+      {
+        orgId: f.orgId,
+        runId: firstRunId,
+        agentId: f.yardieId,
+        channelId: originId,
+        triggerMemberId: f.memberId,
+        turnSeq: 1,
+      },
+      {
+        name: 'send_message',
+        input: {
+          to: '#geral',
+          text: 'Revisor, olhe isto.',
+          mentions: ['revisor'],
+        },
+      },
+    );
+    expect(first.content).toContain('acionou @revisor');
+    const [firstMessage] = await f.db
+      .select()
+      .from(schema.messages)
+      .where(eq(schema.messages.channelId, f.channelId));
+    const [secondRun] = await f.db
+      .select()
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.triggerMessageId, firstMessage?.id ?? ''));
+    if (!secondRun) throw new Error('Expected the revisor run');
+    await f.db
+      .update(schema.agentRuns)
+      .set({ status: 'running' })
+      .where(eq(schema.agentRuns.id, secondRun.id));
+
+    const second = await gateway.call(
+      {
+        orgId: f.orgId,
+        runId: secondRun.id,
+        agentId: revisorId,
+        channelId: f.channelId,
+        triggerMemberId: f.memberId,
+        turnSeq: 1,
+      },
+      {
+        name: 'send_message',
+        input: {
+          to: '#origem',
+          text: 'Yardie, retorno.',
+          mentions: ['yardie'],
+        },
+      },
+    );
+    expect(second).toEqual({
+      content: 'Enviado para #origem.',
+      isError: false,
+    });
+    const [secondMessage] = await f.db
+      .select()
+      .from(schema.messages)
+      .where(eq(schema.messages.runId, secondRun.id));
+    expect(secondMessage).toMatchObject({
+      channelId: originId,
+      rootMessageId: triggerId,
+      hop: 3,
+      body: 'Yardie, retorno. @yardie',
+    });
+    expect(await f.db.select().from(schema.agentRuns)).toHaveLength(2);
+
+    const sameChannel = await gateway.call(
+      {
+        orgId: f.orgId,
+        runId: secondRun.id,
+        agentId: revisorId,
+        channelId: f.channelId,
+        triggerMemberId: f.memberId,
+        turnSeq: 1,
+      },
+      { name: 'send_message', input: { to: '#geral', text: 'Não duplicar.' } },
+    );
+    expect(sameChannel.isError).toBe(true);
+    expect(sameChannel.content).toContain('responda normalmente');
+    expect(await f.db.select().from(schema.messages)).toHaveLength(3);
   } finally {
     await f.close();
   }

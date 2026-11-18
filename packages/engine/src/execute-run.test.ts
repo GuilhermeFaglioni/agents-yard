@@ -1773,6 +1773,85 @@ it('A3: prompt de tarefa orienta comunicação pelo send_message', async () => {
   }
 });
 
+it('A4: execução message usa D3 do canal e posta a resposta no mesmo canal', async () => {
+  let prompt = '';
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run(turn) {
+      prompt = turn.prompt;
+      yield { type: 'done', text: 'Resposta do Yardie.', sessionId: null };
+    },
+  }));
+  try {
+    const revisorId = newId();
+    await f.db.insert(schema.agents).values({
+      id: revisorId,
+      orgId: f.orgId,
+      name: 'Revisor',
+      handle: 'revisor',
+      role: 'agent',
+      instructions: '',
+      brain: 'claude_code',
+    });
+    await f.db.insert(schema.channelMembers).values({
+      id: newId(),
+      orgId: f.orgId,
+      channelId: f.channelId,
+      agentId: revisorId,
+    });
+    const base = Date.UTC(2026, 10, 17, 12);
+    await insertChannelMessage(f, 'Contexto anterior.', new Date(base));
+    const triggerMessageId = newId();
+    const runId = newId();
+    await f.db.insert(schema.messages).values({
+      id: triggerMessageId,
+      orgId: f.orgId,
+      channelId: f.channelId,
+      authorKind: 'agent',
+      authorAgentId: revisorId,
+      body: 'Pode revisar esta proposta?',
+      hop: 1,
+      rootMessageId: (
+        await f.db
+          .select({ id: schema.messages.id })
+          .from(schema.messages)
+          .where(eq(schema.messages.authorMemberId, f.memberId))
+      )[0]?.id,
+      createdAt: new Date(base + 1000),
+    });
+    await f.db.insert(schema.agentRuns).values({
+      id: runId,
+      orgId: f.orgId,
+      agentId: f.yardieId,
+      channelId: f.channelId,
+      triggerMessageId,
+      status: 'queued',
+      turnSeq: 1,
+      hop: 1,
+      reason: 'message',
+      transcript: { version: 1, turns: [] },
+    });
+
+    await f.engine.executeRun(runId);
+
+    expect(prompt).toContain('[Member] Contexto anterior.');
+    expect(prompt).toContain(
+      'Responda agora a @revisor: Pode revisar esta proposta?',
+    );
+    const [reply] = await f.db
+      .select()
+      .from(schema.messages)
+      .where(eq(schema.messages.runId, runId));
+    expect(reply).toMatchObject({
+      channelId: f.channelId,
+      authorAgentId: f.yardieId,
+      body: 'Resposta do Yardie.',
+    });
+  } finally {
+    await f.close();
+  }
+});
+
 it('A8: prompt de filha usa task exata após contexto e elenco', async () => {
   let prompt = '';
   const f = await createEngineFixture(() => ({
