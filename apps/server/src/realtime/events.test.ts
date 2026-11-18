@@ -1,5 +1,42 @@
 import { describe, expect, it } from 'bun:test';
-import { createPgEventBus } from './events';
+import {
+  createEngineEvents,
+  createMemoryEventBus,
+  createPgEventBus,
+} from './events';
+
+it('publishes activity references after run state changes', async () => {
+  const bus = createMemoryEventBus();
+  const received: unknown[] = [];
+  await bus.subscribe((reference) => {
+    received.push(reference);
+  });
+  const events = createEngineEvents(
+    bus,
+    () => {},
+    () => {},
+    async () => 'agent-1',
+  );
+
+  await events.publish({
+    type: 'run.updated',
+    orgId: 'org-1',
+    channelId: null,
+    runId: 'run-1',
+    taskId: 'task-1',
+  });
+
+  expect(received).toEqual([
+    {
+      type: 'run.updated',
+      orgId: 'org-1',
+      channelId: null,
+      runId: 'run-1',
+      taskId: 'task-1',
+    },
+    { type: 'agent.activity', orgId: 'org-1', agentId: 'agent-1' },
+  ]);
+});
 
 type Listener = (...args: never[]) => void;
 function fakeClient({ failUnlisten = false } = {}) {

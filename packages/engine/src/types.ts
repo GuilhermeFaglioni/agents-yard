@@ -25,7 +25,7 @@ export interface Brain {
 export type BrainTurn = BrainTurnWire & { orgId: string; turnCtx?: TurnCtx };
 export type StepDTO = {
   runId: string;
-  channelId: string;
+  channelId: string | null;
   seq: number;
   kind: 'tool_call' | 'tool_result' | 'delegate';
   toolUseId: string | null;
@@ -49,6 +49,13 @@ export type AgentDTO = {
   avatar: unknown | null;
   machineId: string | null;
   createdAt: string;
+  teams: { id: string; name: string }[];
+  activity: {
+    state: 'idle' | 'working' | 'waiting' | 'offline';
+    runId?: string;
+    taskId?: string;
+  };
+  openTasks: number;
 };
 export type ChannelDTO = {
   id: string;
@@ -57,6 +64,20 @@ export type ChannelDTO = {
   chiefAgentId: string | null;
   agentsAlwaysReply: boolean;
   createdAt: string;
+};
+export type TeamDTO = {
+  id: string;
+  name: string;
+  description: string;
+  avatar: unknown | null;
+  leader: { id: string; handle: string; name: string };
+  members: {
+    id: string;
+    handle: string;
+    name: string;
+    avatar: unknown | null;
+  }[];
+  activeTasks: number;
 };
 export type TaskStatus =
   | 'open'
@@ -73,21 +94,48 @@ export type TaskEventKind =
   | 'rejected'
   | 'blocked'
   | 'unblocked'
+  | 'child_blocked'
   | 'commented'
   | 'canceled'
   | 'reminded'
   | 'edited';
 export type TaskDTO = {
   id: string;
-  channelId: string;
+  channelId: string | null;
   title: string;
   description: string;
   criteria: { id: string; text: string }[];
   status: TaskStatus;
-  assignee: { id: string; handle: string; name: string };
+  assignee:
+    | {
+        kind: 'agent';
+        id: string;
+        handle: string;
+        name: string;
+        avatar: unknown | null;
+      }
+    | {
+        kind: 'team';
+        id: string;
+        name: string;
+        handle?: string;
+        avatar?: unknown | null;
+      }
+    | {
+        kind: 'member';
+        id: string;
+        name: string;
+        handle?: string;
+        avatar?: unknown | null;
+      };
   verifier: { id: string; handle: string; name: string };
   createdBy: { kind: 'member' | 'agent'; id: string; name: string };
   sourceMessageId: string | null;
+  origin: {
+    channelId: string;
+    channelName: string;
+    messageId: string | null;
+  } | null;
   parentTaskId: string | null;
   rootTaskId: string | null;
   blocker: {
@@ -100,6 +148,14 @@ export type TaskDTO = {
   createdAt: string;
   updatedAt: string;
   completedAt: string | null;
+  subtasks: {
+    id: string;
+    title: string;
+    status: TaskStatus;
+    assignee: TaskDTO['assignee'];
+  }[];
+  progress: { done: number; total: number };
+  hasBlockedChild: boolean;
 };
 export type TaskEventDTO = {
   id: string;
@@ -126,34 +182,42 @@ export type EngineEvent =
   | {
       type: 'message.created';
       orgId: string;
-      channelId: string;
+      channelId: string | null;
       messageId: string;
+      taskId?: string | null;
     }
   | {
       type: 'task.updated';
       orgId: string;
-      channelId: string;
+      channelId: string | null;
       taskId: string;
     }
   | {
       type: 'task.event';
       orgId: string;
-      channelId: string;
+      channelId: string | null;
       taskId: string;
       eventId: string;
     }
-  | { type: 'run.updated'; orgId: string; channelId: string; runId: string }
+  | {
+      type: 'run.updated';
+      orgId: string;
+      channelId: string | null;
+      runId: string;
+      taskId?: string | null;
+      agentId?: string;
+    }
   | {
       type: 'run.delta';
       orgId: string;
-      channelId: string;
+      channelId: string | null;
       runId: string;
       text: string;
     };
 export type RunStepEvent = { type: 'run.step'; step: StepDTO };
 export type MessageDTO = {
   id: string;
-  channelId: string;
+  channelId: string | null;
   body: string;
   hop: number;
   createdAt: string;
@@ -175,7 +239,7 @@ export type MessageDTO = {
 export type RunDTO = {
   id: string;
   agentId: string;
-  channelId: string;
+  channelId: string | null;
   triggerMessageId: string;
   status:
     | 'queued'

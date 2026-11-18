@@ -177,7 +177,7 @@ it('expõe ferramentas de tarefa somente no contexto task ou verify', async () =
   }
 });
 
-it('creates tasks from ordinary chat and rejects outside or deleted agents', async () => {
+it('creates tasks for organization agents outside the channel and rejects deleted agents', async () => {
   const f = await createEngineFixture();
   try {
     const ctx = await runningContext(f);
@@ -227,11 +227,12 @@ it('creates tasks from ordinary chat and rejects outside or deleted agents', asy
         },
       });
     expect((await create('yardie')).isError).toBe(false);
-    expect((await create('outside_reviewer')).isError).toBe(true);
+    expect((await create('outside_reviewer')).isError).toBe(false);
     expect((await create('deleted_reviewer')).isError).toBe(true);
-    expect(
-      await f.db.select({ id: schema.tasks.id }).from(schema.tasks),
-    ).toHaveLength(1);
+    const tasks = await f.db.select().from(schema.tasks);
+    expect(tasks.map(({ assigneeAgentId }) => assigneeAgentId).sort()).toEqual(
+      [f.yardieId, outsideId].sort(),
+    );
   } finally {
     await f.close();
   }

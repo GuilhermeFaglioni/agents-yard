@@ -8,6 +8,7 @@ import {
   jsonb,
   numeric,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   unique,
@@ -196,6 +197,46 @@ export const agents = pgTable(
     ),
   ],
 );
+export const teams = pgTable(
+  'teams',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id),
+    name: text('name').notNull(),
+    description: text('description').notNull().default(''),
+    avatar: jsonb('avatar'),
+    leaderAgentId: text('leader_agent_id')
+      .notNull()
+      .references(() => agents.id),
+    createdAt: createdAt(),
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
+  },
+  (table) => [
+    unique('teams_org_name_unique').on(table.orgId, table.name),
+    check(
+      'teams_name_length_check',
+      sql`char_length(${table.name}) between 1 and 80`,
+    ),
+    check(
+      'teams_description_length_check',
+      sql`char_length(${table.description}) <= 280`,
+    ),
+  ],
+);
+export const teamMembers = pgTable(
+  'team_members',
+  {
+    teamId: text('team_id')
+      .notNull()
+      .references(() => teams.id, { onDelete: 'cascade' }),
+    agentId: text('agent_id')
+      .notNull()
+      .references(() => agents.id),
+  },
+  (table) => [primaryKey({ columns: [table.teamId, table.agentId] })],
+);
 export const messages = pgTable(
   'messages',
   {
@@ -203,9 +244,7 @@ export const messages = pgTable(
     orgId: text('org_id')
       .notNull()
       .references(() => organizations.id),
-    channelId: text('channel_id')
-      .notNull()
-      .references(() => channels.id),
+    channelId: text('channel_id').references(() => channels.id),
     authorKind: text('author_kind').notNull(),
     authorMemberId: text('author_member_id').references(() => members.id),
     authorAgentId: text('author_agent_id').references(() => agents.id),
@@ -237,6 +276,10 @@ export const messages = pgTable(
       'messages_client_id_length_check',
       sql`${table.clientId} is null or char_length(${table.clientId}) <= 64`,
     ),
+    check(
+      'messages_channel_task_check',
+      sql`${table.channelId} is not null or ${table.taskId} is not null`,
+    ),
     index('messages_channel_created_id_index').on(
       table.channelId,
       table.createdAt,
@@ -257,9 +300,7 @@ export const agentRuns = pgTable(
     agentId: text('agent_id')
       .notNull()
       .references(() => agents.id),
-    channelId: text('channel_id')
-      .notNull()
-      .references(() => channels.id),
+    channelId: text('channel_id').references(() => channels.id),
     triggerMessageId: text('trigger_message_id')
       .notNull()
       .references((): AnyPgColumn => messages.id),
@@ -312,15 +353,15 @@ export const tasks = pgTable(
     orgId: text('org_id')
       .notNull()
       .references(() => organizations.id),
-    channelId: text('channel_id')
-      .notNull()
-      .references(() => channels.id),
+    channelId: text('channel_id').references(() => channels.id),
+    originChannelId: text('origin_channel_id').references(() => channels.id),
     title: text('title').notNull(),
     description: text('description').notNull().default(''),
     criteria: jsonb('criteria').$type<TaskCriterion[]>().notNull(),
-    assigneeAgentId: text('assignee_agent_id')
-      .notNull()
-      .references(() => agents.id),
+    assigneeKind: text('assignee_kind').notNull().default('agent'),
+    assigneeAgentId: text('assignee_agent_id').references(() => agents.id),
+    assigneeTeamId: text('assignee_team_id').references(() => teams.id),
+    assigneeMemberId: text('assignee_member_id').references(() => members.id),
     verifierAgentId: text('verifier_agent_id')
       .notNull()
       .references(() => agents.id),
@@ -328,7 +369,7 @@ export const tasks = pgTable(
       () => members.id,
     ),
     createdByAgentId: text('created_by_agent_id').references(() => agents.id),
-    sourceMessageId: text('source_message_id').references(
+    originMessageId: text('origin_message_id').references(
       (): AnyPgColumn => messages.id,
     ),
     parentTaskId: text('parent_task_id').references(
@@ -339,6 +380,7 @@ export const tasks = pgTable(
     blocker: jsonb('blocker').$type<TaskBlocker | null>(),
     attempts: integer('attempts').notNull().default(0),
     reminders: integer('reminders').notNull().default(0),
+    hasBlockedChild: boolean('has_blocked_child').notNull().default(false),
     createdAt: createdAt(),
     updatedAt: timestamp('updated_at', { withTimezone: true })
       .notNull()
@@ -359,16 +401,32 @@ export const tasks = pgTable(
       sql`num_nonnulls(${table.createdByMemberId}, ${table.createdByAgentId}) = 1`,
     ),
     check(
+      'tasks_assignee_check',
+      sql`(
+        (${table.assigneeKind} = 'agent' and num_nonnulls(${table.assigneeAgentId}, ${table.assigneeTeamId}, ${table.assigneeMemberId}) = 1 and ${table.assigneeAgentId} is not null) or
+        (${table.assigneeKind} = 'team' and num_nonnulls(${table.assigneeAgentId}, ${table.assigneeTeamId}, ${table.assigneeMemberId}) = 1 and ${table.assigneeTeamId} is not null) or
+        (${table.assigneeKind} = 'member' and num_nonnulls(${table.assigneeAgentId}, ${table.assigneeTeamId}, ${table.assigneeMemberId}) = 1 and ${table.assigneeMemberId} is not null)
+      )`,
+    ),
+    check(
       'tasks_status_check',
       sql`${table.status} in ('open', 'in_progress', 'in_review', 'done', 'blocked', 'canceled')`,
     ),
     index('tasks_org_status_index').on(table.orgId, table.status),
-    index('tasks_channel_created_at_index').on(
-      table.channelId,
+    index('tasks_origin_channel_created_at_index').on(
+      table.originChannelId,
       table.createdAt,
     ),
     index('tasks_assignee_status_index').on(
       table.assigneeAgentId,
+      table.status,
+    ),
+    index('tasks_assignee_team_status_index').on(
+      table.assigneeTeamId,
+      table.status,
+    ),
+    index('tasks_assignee_member_status_index').on(
+      table.assigneeMemberId,
       table.status,
     ),
   ],
@@ -394,7 +452,7 @@ export const taskEvents = pgTable(
     unique('task_events_task_seq_unique').on(table.taskId, table.seq),
     check(
       'task_events_kind_check',
-      sql`${table.kind} in ('created', 'started', 'submitted', 'approved', 'rejected', 'blocked', 'unblocked', 'commented', 'canceled', 'reminded', 'edited')`,
+      sql`${table.kind} in ('created', 'started', 'submitted', 'approved', 'rejected', 'blocked', 'unblocked', 'child_blocked', 'commented', 'canceled', 'reminded', 'edited')`,
     ),
   ],
 );

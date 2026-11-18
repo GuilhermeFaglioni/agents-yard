@@ -1,6 +1,6 @@
 import type { Db } from '@agents-yard/db';
 import { newId, schema } from '@agents-yard/db';
-import { and, eq, inArray, isNull } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, or } from 'drizzle-orm';
 import { TeamError } from './team-error';
 import type { AgentDTO } from './types';
 
@@ -11,10 +11,13 @@ export type AgentInput = {
   instructions: string;
   model?: string | null;
   effort?: AgentDTO['effort'];
+  avatar?: unknown | null;
   channelIds?: string[];
 };
 
-export type AgentPatch = Partial<Omit<AgentInput, 'channelIds'>>;
+export type AgentPatch = Partial<Omit<AgentInput, 'channelIds'>> & {
+  avatar?: unknown | null;
+};
 
 const toAgentDTO = (row: typeof schema.agents.$inferSelect): AgentDTO => ({
   id: row.id,
@@ -28,7 +31,93 @@ const toAgentDTO = (row: typeof schema.agents.$inferSelect): AgentDTO => ({
   avatar: row.avatar,
   machineId: row.machineId,
   createdAt: row.createdAt.toISOString(),
+  teams: [],
+  activity: { state: row.machineId ? 'idle' : 'offline' },
+  openTasks: 0,
 });
+
+async function withActivity(
+  db: Db,
+  row: typeof schema.agents.$inferSelect,
+): Promise<AgentDTO> {
+  const teamRows = await db
+    .select({ id: schema.teams.id, name: schema.teams.name })
+    .from(schema.teamMembers)
+    .innerJoin(schema.teams, eq(schema.teams.id, schema.teamMembers.teamId))
+    .where(
+      and(
+        eq(schema.teamMembers.agentId, row.id),
+        isNull(schema.teams.deletedAt),
+      ),
+    );
+  const taskRows = await db
+    .select({ id: schema.tasks.id })
+    .from(schema.tasks)
+    .where(
+      and(
+        eq(schema.tasks.orgId, row.orgId),
+        inArray(schema.tasks.status, [
+          'open',
+          'in_progress',
+          'in_review',
+          'blocked',
+        ]),
+        or(
+          and(
+            eq(schema.tasks.assigneeKind, 'agent'),
+            eq(schema.tasks.assigneeAgentId, row.id),
+          ),
+          teamRows.length
+            ? inArray(
+                schema.tasks.assigneeTeamId,
+                teamRows.map(({ id }) => id),
+              )
+            : undefined,
+        ),
+      ),
+    );
+  const [run] = await db
+    .select()
+    .from(schema.agentRuns)
+    .where(
+      and(
+        eq(schema.agentRuns.agentId, row.id),
+        inArray(schema.agentRuns.status, [
+          'queued',
+          'running',
+          'waiting_approval',
+          'waiting_input',
+          'waiting_agents',
+        ]),
+      ),
+    )
+    .orderBy(desc(schema.agentRuns.createdAt), desc(schema.agentRuns.id))
+    .limit(1);
+  const [machine] = row.machineId
+    ? await db
+        .select({ online: schema.machines.online })
+        .from(schema.machines)
+        .where(eq(schema.machines.id, row.machineId))
+    : [];
+  const waiting =
+    run &&
+    ['waiting_approval', 'waiting_input', 'waiting_agents'].includes(
+      run.status,
+    );
+  const activity: AgentDTO['activity'] = run
+    ? {
+        state: waiting ? 'waiting' : 'working',
+        runId: run.id,
+        ...(run.taskId ? { taskId: run.taskId } : {}),
+      }
+    : { state: machine?.online ? 'idle' : 'offline' };
+  return {
+    ...toAgentDTO(row),
+    teams: teamRows,
+    activity,
+    openTasks: taskRows.length,
+  };
+}
 
 export async function listAgents(db: Db, orgId: string): Promise<AgentDTO[]> {
   const rows = await db
@@ -36,7 +125,7 @@ export async function listAgents(db: Db, orgId: string): Promise<AgentDTO[]> {
     .from(schema.agents)
     .where(and(eq(schema.agents.orgId, orgId), isNull(schema.agents.deletedAt)))
     .orderBy(schema.agents.createdAt, schema.agents.id);
-  return rows.map(toAgentDTO);
+  return Promise.all(rows.map((row) => withActivity(db, row)));
 }
 
 export async function loadAgent(
@@ -55,7 +144,7 @@ export async function loadAgent(
       ),
     );
   if (!row) throw new TeamError(404, 'not_found', 'Agent not found');
-  return toAgentDTO(row);
+  return withActivity(db, row);
 }
 
 export async function createAgent(
@@ -78,7 +167,7 @@ export async function createAgent(
   const channelIds = [...new Set(input.channelIds ?? [])];
   const agentId = newId();
   try {
-    return await db.transaction(async (tx) => {
+    const row = await db.transaction(async (tx) => {
       if (channelIds.length > 0) {
         const channels = await tx
           .select({ id: schema.channels.id })
@@ -109,6 +198,7 @@ export async function createAgent(
           brain: 'claude_code',
           model: input.model ?? null,
           effort: input.effort ?? null,
+          avatar: input.avatar ?? null,
           machineId: machines.length === 1 ? (machines[0]?.id ?? null) : null,
         })
         .returning();
@@ -122,8 +212,9 @@ export async function createAgent(
             agentId,
           })),
         );
-      return toAgentDTO(row);
+      return row;
     });
+    return withActivity(db, row);
   } catch (error) {
     if (isUniqueViolation(error))
       throw new TeamError(409, 'handle_taken', 'Agent handle is already taken');
