@@ -40,6 +40,8 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 .sec[data-open=false] .sec-items{display:none}
 .sec-h .add{margin-left:auto;opacity:0;transition:opacity .15s}
 .sec-h:hover .add{opacity:1}
+.sec-h .sec-gear{opacity:1;margin-left:2px}.sec-h .add{margin-left:auto}.app[data-rail=true] .sec-h .sec-gear{display:grid}
+
 .it{position:relative;display:flex;align-items:center;gap:10px;height:34px;padding:0 10px;border-radius:9px;color:var(--mut);cursor:pointer;transition:background .15s,color .15s,transform .12s;white-space:nowrap}
 .it:hover{background:var(--s2);color:var(--fg)}
 .it:active{transform:scale(.98)}
@@ -68,8 +70,9 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 .app[data-rail=true] .sec-h{justify-content:center}
 .app[data-rail=true] .sec-items{display:block}
 .app[data-rail=true] .it .badge{display:block;position:absolute;top:2px;right:6px;min-width:0;width:10px;height:10px;padding:0;font-size:0}
-.app[data-rail=true] .sb-foot{justify-content:center}
-.app[data-rail=true] .sb-foot .icon-btn{display:none}
+.app[data-rail=true] .sb-foot{flex-direction:column;justify-content:center;gap:6px;padding:10px 0}
+.app[data-rail=true] .sb-foot .me{display:none}
+.icon-btn.gear.on{background:var(--acsoft);color:var(--fg)}
 .tip{position:fixed;background:var(--s3);border:1px solid var(--line2);padding:4px 10px;border-radius:8px;font-size:12px;pointer-events:none;opacity:0;transition:opacity .12s;z-index:50;box-shadow:0 10px 30px -10px #000a}
 
 /* ===== Cabeçalho do canal ===== */
@@ -245,12 +248,11 @@ label.f{display:grid;gap:6px;font-size:12.5px;color:var(--mut);font-weight:550}
       </div>
 
       <div class="sec" data-open="true">
-        <div class="sec-h"><span class="chev">▾</span><span>Agentes</span><span class="icon-btn add" style="width:22px;height:22px" data-modal="agente">+</span></div>
+        <div class="sec-h"><span class="chev">▾</span><span>Agentes</span><span class="icon-btn add" style="width:22px;height:22px" data-modal="agente">+</span><span class="icon-btn gear sec-gear" style="width:22px;height:22px" data-tip="Agentes e times" title="Agentes e times" aria-label="Agentes e times">⚙</span></div>
         <div class="sec-items">
-          <div class="it" data-tip="Yardie · trabalhando"><span class="av" style="--h:215"><b style="font-weight:700">Y</b><i class="st work"></i></span><span class="lbl">Yardie</span></div>
-          <div class="it" data-tip="Revisor · online"><span class="av" style="--h:340">R<i class="st on"></i></span><span class="lbl">Revisor</span></div>
-          <div class="it" data-tip="Renato Augusto · aguardando você"><span class="av" style="--h:270">R<i class="st wait" style="--glow:rgba(224,176,79,.6)"></i></span><span class="lbl">Renato Augusto</span><span class="badge warn">1</span></div>
-          <div class="it" data-tip="Gerenciar agentes e times"><span class="hash">⚙</span><span class="lbl">Agentes e times</span></div>
+          <div class="it" data-tip="Yardie · trabalhando · Enviar mensagem" title="Enviar mensagem"><span class="av" style="--h:215"><b style="font-weight:700">Y</b><i class="st work"></i></span><span class="lbl">Yardie</span></div>
+          <div class="it" data-tip="Revisor · online · Enviar mensagem" title="Enviar mensagem"><span class="av" style="--h:340">R<i class="st on"></i></span><span class="lbl">Revisor</span></div>
+          <div class="it" data-tip="Renato Augusto · aguardando você · Enviar mensagem" title="Enviar mensagem"><span class="av" style="--h:270">R<i class="st wait" style="--glow:rgba(224,176,79,.6)"></i></span><span class="lbl">Renato Augusto</span><span class="badge warn">1</span></div>
         </div>
       </div>
 
@@ -264,6 +266,7 @@ label.f{display:grid;gap:6px;font-size:12.5px;color:var(--mut);font-weight:550}
     </div>
     <div class="sb-foot">
       <span class="av" style="--h:170">D</span><span class="me">Dev</span>
+      <button class="icon-btn gear" id="settingsBtn" data-tip="Configurações" title="Configurações" aria-label="Configurações">⚙</button>
       <button class="icon-btn" id="themeBtn" title="Tema">◐</button>
     </div>
   </aside>

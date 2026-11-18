@@ -1,5 +1,6 @@
 import i18n from 'i18next';
 import { passo5 } from './passo5';
+import { passo6 } from './passo6';
 
 void i18n.init({
   lng: 'pt-BR',
@@ -11,6 +12,7 @@ void i18n.init({
     'pt-BR': {
       translation: {
         ...passo5['pt-BR'],
+        ...passo6['pt-BR'],
         title: 'Agents Yard',
         today: 'Hoje',
         channelCreatedToast: 'Canal #{{name}} criado',
@@ -86,7 +88,10 @@ void i18n.init({
         agentCanceled: 'cancelado',
         agentFailed: 'falhou',
         messagesLive: 'Mensagens do canal',
-        members: '{{members}} membros · {{agents}} agentes',
+        memberCount_one: '{{count}} membro',
+        memberCount_other: '{{count}} membros',
+        agentCount_one: '{{count}} agente',
+        agentCount_other: '{{count}} agentes',
         loadError: 'Não foi possível carregar.',
         system: 'Sistema',
         stepsCount_one: '{{count}} passo',
@@ -230,11 +235,14 @@ void i18n.init({
         taskEvent_reminded: 'lembrete',
         taskEvent_child_blocked: 'subtarefa impedida',
         taskEvent_waiting_children: 'aguardando subtarefas',
+        taskEvent_message_sent: 'enviou mensagem',
+        taskEvent_run_summary: 'resumo da execução',
       },
     },
     'en-US': {
       translation: {
         ...passo5['en-US'],
+        ...passo6['en-US'],
         title: 'Agents Yard',
         today: 'Today',
         channelCreatedToast: 'Channel #{{name}} created',
@@ -307,7 +315,10 @@ void i18n.init({
         agentCanceled: 'canceled',
         agentFailed: 'failed',
         messagesLive: 'Channel messages',
-        members: '{{members}} members · {{agents}} agents',
+        memberCount_one: '{{count}} member',
+        memberCount_other: '{{count}} members',
+        agentCount_one: '{{count}} agent',
+        agentCount_other: '{{count}} agents',
         loadError: 'Could not load.',
         system: 'System',
         stepsCount_one: '{{count}} step',
@@ -451,6 +462,8 @@ void i18n.init({
         taskEvent_reminded: 'reminder',
         taskEvent_child_blocked: 'subtask blocked',
         taskEvent_waiting_children: 'waiting for subtasks',
+        taskEvent_message_sent: 'sent a message',
+        taskEvent_run_summary: 'execution summary',
       },
     },
   },

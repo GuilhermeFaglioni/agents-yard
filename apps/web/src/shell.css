@@ -363,6 +363,62 @@ body,
 .ay-sec .add:focus-visible {
   opacity: 1;
 }
+.ay-sec .gear {
+  font-size: 14px;
+}
+.ay-settings-page {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+.ay-settings-sec {
+  max-width: 560px;
+  display: grid;
+  gap: 10px;
+}
+.ay-settings-sec h3 {
+  margin: 0;
+  font-size: var(--ay-text-md);
+  font-weight: 650;
+  color: var(--ay-fg);
+}
+.ay-settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--ay-line);
+  border-radius: 10px;
+  background: var(--ay-surface);
+  color: var(--ay-fg-muted);
+}
+.ay-settings-row b {
+  color: var(--ay-fg);
+  font-weight: 550;
+}
+.ay-settings-members {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.ay-settings-members li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--ay-line);
+  border-radius: 10px;
+  background: var(--ay-surface);
+}
 .ay-sec-items {
   list-style: none;
   margin: 0;
@@ -521,8 +577,7 @@ body,
 .ay-app[data-rail="true"] .ay-sb-search kbd,
 .ay-app[data-rail="true"] .ay-sec-toggle span:not(.chev),
 .ay-app[data-rail="true"] .ay-sec .add,
-.ay-app[data-rail="true"] .ay-sb-foot .me,
-.ay-app[data-rail="true"] .ay-sb-foot .ay-icon-btn {
+.ay-app[data-rail="true"] .ay-sb-foot .me {
   display: none;
 }
 .ay-app[data-rail="true"] .ay-it,
@@ -555,7 +610,9 @@ body,
   font-size: 0;
 }
 .ay-app[data-rail="true"] .ay-sb-foot {
+  flex-direction: column;
   justify-content: center;
+  gap: 6px;
 }
 .ay-scrim-drawer {
   display: none;
@@ -908,6 +965,13 @@ body,
   color: var(--ay-accent-text);
   font-weight: 600;
   text-decoration: underline;
+  min-height: 28px;
+  display: inline-flex;
+  align-items: center;
+}
+.ay-toast-action:focus-visible {
+  outline: 2px solid var(--ay-accent-text);
+  outline-offset: 2px;
 }
 
 /* ===== Busca (⌘K) ===== */
@@ -1532,4 +1596,42 @@ body,
 .ay-msg-menu .ay-msg-action {
   margin: 0;
   opacity: 1;
+}
+.ay-icon-btn.on {
+  background: var(--ay-accent-soft);
+  color: var(--ay-fg);
+}
+.ay-it-empty {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 28px;
+  padding: 0 10px;
+  border: 0;
+  background: none;
+  color: var(--ay-fg-subtle);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  border-radius: 6px;
+}
+.ay-it-empty:hover {
+  background: var(--ay-surface-2);
+  color: var(--ay-fg);
+}
+.ay-live-dot {
+  width: 10px;
+  height: 10px;
+}
+.ay-live-dot .ay-st {
+  position: static;
+  border: 0;
+}
+.ay-settings-sub {
+  margin: 6px 0 0;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ay-fg-subtle);
 }

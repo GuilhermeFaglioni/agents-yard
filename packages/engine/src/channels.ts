@@ -1,8 +1,8 @@
 import type { Db } from '@agents-yard/db';
 import { newId, schema } from '@agents-yard/db';
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 import { TeamError } from './team-error';
-import type { ChannelDTO, MemberRef } from './types';
+import type { AgentDmDTO, ChannelDTO, MemberRef } from './types';
 
 export type ChannelInput = { name: string; topic?: string };
 export type ChannelPatch = {
@@ -13,9 +13,14 @@ export type ChannelPatch = {
 
 const toChannelDTO = (
   row: typeof schema.channels.$inferSelect,
+  dmWith: MemberRef | null = null,
+  unread = 0,
 ): ChannelDTO => ({
   id: row.id,
   name: row.name,
+  kind: row.kind as ChannelDTO['kind'],
+  dmWith,
+  unread,
   topic: row.topic,
   chiefAgentId: row.chiefAgentId,
   agentsAlwaysReply: row.agentsAlwaysReply,
@@ -41,7 +46,19 @@ export async function listChannels(
       ),
     )
     .orderBy(schema.channels.createdAt, schema.channels.id);
-  return rows.map(({ channel }) => toChannelDTO(channel));
+  return Promise.all(
+    rows.map(async ({ channel }) => {
+      const dmWith =
+        channel.kind === 'dm'
+          ? await otherDmParticipant(db, channel.id, memberId)
+          : null;
+      return toChannelDTO(
+        channel,
+        dmWith,
+        await getUnreadCount(db, channel.id, memberId),
+      );
+    }),
+  );
 }
 
 export async function loadChannel(
@@ -57,6 +74,331 @@ export async function loadChannel(
     );
   if (!row) throw new TeamError(404, 'not_found', 'Channel not found');
   return toChannelDTO(row);
+}
+
+export async function openDm(
+  db: Db,
+  orgId: string,
+  memberId: string,
+  ref: { kind: 'agent' | 'member'; id: string },
+): Promise<{ channel: ChannelDTO; created: boolean }> {
+  if (ref.kind === 'member' && ref.id === memberId)
+    throw new TeamError(
+      400,
+      'self_dm',
+      'Não é possível abrir uma DM consigo mesmo',
+    );
+  if (ref.kind === 'member') {
+    const [target] = await db
+      .select({ id: schema.members.id })
+      .from(schema.members)
+      .where(
+        and(eq(schema.members.orgId, orgId), eq(schema.members.id, ref.id)),
+      );
+    if (!target) throw new TeamError(404, 'not_found', 'Member not found');
+  } else {
+    const [target] = await db
+      .select({ id: schema.agents.id })
+      .from(schema.agents)
+      .where(
+        and(
+          eq(schema.agents.orgId, orgId),
+          eq(schema.agents.id, ref.id),
+          isNull(schema.agents.deletedAt),
+        ),
+      );
+    if (!target) throw new TeamError(404, 'not_found', 'Agent not found');
+  }
+  const participants = [
+    `m:${memberId}`,
+    `${ref.kind === 'agent' ? 'a' : 'm'}:${ref.id}`,
+  ].sort();
+  const dmKey = participants.join('|');
+  const channelId = newId();
+  const channel = await db.transaction(async (tx) => {
+    const [inserted] = await tx
+      .insert(schema.channels)
+      .values({
+        id: channelId,
+        orgId,
+        name: `dm-${channelId.slice(-8)}`,
+        kind: 'dm',
+        dmKey,
+      })
+      .onConflictDoNothing({
+        target: [schema.channels.orgId, schema.channels.dmKey],
+        where: sql`${schema.channels.kind} = 'dm'`,
+      })
+      .returning();
+    if (!inserted) {
+      const [existing] = await tx
+        .select({ channel: schema.channels })
+        .from(schema.channels)
+        .where(
+          and(
+            eq(schema.channels.orgId, orgId),
+            eq(schema.channels.dmKey, dmKey),
+            eq(schema.channels.kind, 'dm'),
+          ),
+        );
+      if (!existing) throw new Error('Concurrent DM insert was not visible');
+      return { row: existing.channel, created: false };
+    }
+    await tx.insert(schema.channelMembers).values([
+      {
+        id: newId(),
+        orgId,
+        channelId: inserted.id,
+        memberId,
+      },
+      {
+        id: newId(),
+        orgId,
+        channelId: inserted.id,
+        ...(ref.kind === 'agent' ? { agentId: ref.id } : { memberId: ref.id }),
+      },
+    ]);
+    return { row: inserted, created: true };
+  });
+  return {
+    channel: toChannelDTO(
+      channel.row,
+      await otherDmParticipant(db, channel.row.id, memberId),
+      await getUnreadCount(db, channel.row.id, memberId),
+    ),
+    created: channel.created,
+  };
+}
+
+async function otherDmParticipant(
+  db: Db,
+  channelId: string,
+  currentMemberId: string,
+): Promise<MemberRef | null> {
+  const [member] = await db
+    .select({ id: schema.members.id, name: schema.user.name })
+    .from(schema.channelMembers)
+    .innerJoin(
+      schema.members,
+      eq(schema.channelMembers.memberId, schema.members.id),
+    )
+    .innerJoin(schema.user, eq(schema.members.userId, schema.user.id))
+    .where(
+      and(
+        eq(schema.channelMembers.channelId, channelId),
+        sql`${schema.channelMembers.memberId} <> ${currentMemberId}`,
+      ),
+    );
+  if (member) return { kind: 'member', ...member };
+  const [agent] = await db
+    .select({
+      id: schema.agents.id,
+      handle: schema.agents.handle,
+      name: schema.agents.name,
+      role: schema.agents.role,
+    })
+    .from(schema.channelMembers)
+    .innerJoin(
+      schema.agents,
+      eq(schema.channelMembers.agentId, schema.agents.id),
+    )
+    .where(eq(schema.channelMembers.channelId, channelId));
+  if (!agent) return null;
+  return {
+    kind: 'agent',
+    ...agent,
+    role: agent.role as 'agent' | 'workspace_bot',
+  };
+}
+
+export async function getUnreadCount(
+  db: Db,
+  channelId: string,
+  memberId: string,
+) {
+  const [read] = await db
+    .select({ lastReadMessageId: schema.channelReads.lastReadMessageId })
+    .from(schema.channelReads)
+    .where(
+      and(
+        eq(schema.channelReads.channelId, channelId),
+        eq(schema.channelReads.memberId, memberId),
+      ),
+    );
+  const [anchor] = read?.lastReadMessageId
+    ? await db
+        .select({
+          createdAt: schema.messages.createdAt,
+          id: schema.messages.id,
+        })
+        .from(schema.messages)
+        .where(eq(schema.messages.id, read.lastReadMessageId))
+    : [];
+  const filters = [
+    eq(schema.messages.channelId, channelId),
+    sql`${schema.messages.authorMemberId} is distinct from ${memberId}`,
+  ];
+  if (anchor)
+    filters.push(
+      sql`(${schema.messages.createdAt}, ${schema.messages.id}) > (${anchor.createdAt}, ${anchor.id})`,
+    );
+  const [row] = await db
+    .select({ count: sql<number>`count(*)` })
+    .from(schema.messages)
+    .where(and(...filters));
+  return Number(row?.count ?? 0);
+}
+
+export async function markChannelRead(
+  db: Db,
+  orgId: string,
+  channelId: string,
+  memberId: string,
+  messageId: string,
+) {
+  await db.transaction(async (tx) => {
+    const [channel] = await tx
+      .select({ id: schema.channels.id, kind: schema.channels.kind })
+      .from(schema.channels)
+      .where(
+        and(
+          eq(schema.channels.orgId, orgId),
+          eq(schema.channels.id, channelId),
+        ),
+      );
+    if (!channel) throw new TeamError(404, 'not_found', 'Channel not found');
+    const [membership] = await tx
+      .select({ id: schema.channelMembers.id })
+      .from(schema.channelMembers)
+      .where(
+        and(
+          eq(schema.channelMembers.channelId, channelId),
+          eq(schema.channelMembers.memberId, memberId),
+        ),
+      );
+    if (!membership && channel.kind !== 'dm')
+      throw new TeamError(403, 'not_member', 'Not a member of this channel');
+    if (!membership && channel.kind === 'dm') {
+      const [person] = await tx
+        .select({ id: schema.channelMembers.id })
+        .from(schema.channelMembers)
+        .where(
+          and(
+            eq(schema.channelMembers.channelId, channelId),
+            sql`${schema.channelMembers.memberId} is not null`,
+          ),
+        );
+      if (person) throw new TeamError(404, 'not_found', 'Channel not found');
+    }
+    const [message] = await tx
+      .select({ id: schema.messages.id })
+      .from(schema.messages)
+      .where(
+        and(
+          eq(schema.messages.channelId, channelId),
+          eq(schema.messages.id, messageId),
+        ),
+      );
+    if (!message)
+      throw new TeamError(404, 'not_found', 'Message not found in channel');
+    await tx.execute(sql`
+      insert into channel_reads (channel_id, member_id, last_read_message_id)
+      values (${channelId}, ${memberId}, ${messageId})
+      on conflict (channel_id, member_id) do update
+      set last_read_message_id = excluded.last_read_message_id,
+          updated_at = now()
+      where channel_reads.last_read_message_id is null
+        or exists (
+          select 1
+          from messages current_read, messages requested_read
+          where current_read.id = channel_reads.last_read_message_id
+            and requested_read.id = excluded.last_read_message_id
+            and (current_read.created_at, current_read.id)
+                <= (requested_read.created_at, requested_read.id)
+        )
+    `);
+  });
+  return getUnreadCount(db, channelId, memberId);
+}
+
+export async function listAgentDms(
+  db: Db,
+  orgId: string,
+  agentId: string,
+): Promise<AgentDmDTO[]> {
+  const [agent] = await db
+    .select({ id: schema.agents.id })
+    .from(schema.agents)
+    .where(
+      and(
+        eq(schema.agents.orgId, orgId),
+        eq(schema.agents.id, agentId),
+        isNull(schema.agents.deletedAt),
+      ),
+    );
+  if (!agent) throw new TeamError(404, 'not_found', 'Agent not found');
+  const channels = await db
+    .select({ channel: schema.channels })
+    .from(schema.channels)
+    .innerJoin(
+      schema.channelMembers,
+      eq(schema.channelMembers.channelId, schema.channels.id),
+    )
+    .where(
+      and(
+        eq(schema.channels.orgId, orgId),
+        eq(schema.channels.kind, 'dm'),
+        eq(schema.channelMembers.agentId, agentId),
+      ),
+    );
+  const dms = await Promise.all(
+    channels.map(async ({ channel }): Promise<AgentDmDTO | null> => {
+      const [otherAgent] = await db
+        .select({
+          id: schema.agents.id,
+          handle: schema.agents.handle,
+          name: schema.agents.name,
+          role: schema.agents.role,
+          avatar: schema.agents.avatar,
+        })
+        .from(schema.channelMembers)
+        .innerJoin(
+          schema.agents,
+          eq(schema.channelMembers.agentId, schema.agents.id),
+        )
+        .where(
+          and(
+            eq(schema.channelMembers.channelId, channel.id),
+            sql`${schema.agents.id} <> ${agentId}`,
+            isNull(schema.agents.deletedAt),
+          ),
+        );
+      if (!otherAgent) return null;
+      const [activity] = await db
+        .select({
+          count: sql<number>`count(*)`,
+          lastAt: sql<Date | null>`max(${schema.messages.createdAt})`,
+        })
+        .from(schema.messages)
+        .where(eq(schema.messages.channelId, channel.id));
+      return {
+        channelId: channel.id,
+        with: {
+          kind: 'agent',
+          ...otherAgent,
+          role: otherAgent.role as 'agent' | 'workspace_bot',
+          avatar: otherAgent.avatar,
+        },
+        messageCount: Number(activity?.count ?? 0),
+        lastAt: activity?.lastAt
+          ? new Date(activity.lastAt).toISOString()
+          : null,
+      };
+    }),
+  );
+  return dms
+    .filter((dm): dm is AgentDmDTO => dm !== null)
+    .sort((a, b) => (b.lastAt ?? '').localeCompare(a.lastAt ?? ''));
 }
 
 export async function createChannel(
@@ -125,6 +467,8 @@ export async function updateChannel(
         ),
       );
     if (!channel) throw new TeamError(404, 'not_found', 'Channel not found');
+    if (channel.kind === 'dm')
+      throw new TeamError(409, 'dm_fixed', 'DM settings cannot be changed');
     if (patch.chiefAgentId) {
       const [chief] = await tx
         .select({ id: schema.agents.id })
@@ -219,6 +563,18 @@ export async function addChannelMember(
 ): Promise<void> {
   try {
     await db.transaction(async (tx) => {
+      const [channel] = await tx
+        .select({ kind: schema.channels.kind })
+        .from(schema.channels)
+        .where(
+          and(
+            eq(schema.channels.orgId, orgId),
+            eq(schema.channels.id, channelId),
+          ),
+        );
+      if (!channel) throw new TeamError(404, 'not_found', 'Channel not found');
+      if (channel.kind === 'dm')
+        throw new TeamError(409, 'dm_fixed', 'DM members cannot be changed');
       if (ref.kind === 'agent') {
         const [agent] = await tx
           .select({ id: schema.agents.id })
@@ -277,6 +633,13 @@ export async function removeChannelMember(
   id: string,
 ): Promise<{ chiefCleared: boolean }> {
   return db.transaction(async (tx) => {
+    const [channel] = await tx
+      .select({ kind: schema.channels.kind })
+      .from(schema.channels)
+      .where(eq(schema.channels.id, channelId));
+    if (!channel) throw new TeamError(404, 'not_found', 'Channel not found');
+    if (channel.kind === 'dm')
+      throw new TeamError(409, 'dm_fixed', 'DM members cannot be changed');
     const where =
       kind === 'agent'
         ? and(
@@ -294,7 +657,7 @@ export async function removeChannelMember(
     if (!removed)
       throw new TeamError(404, 'not_found', 'Channel member not found');
     if (kind !== 'agent') return { chiefCleared: false };
-    const [channel] = await tx
+    const [chiefChannel] = await tx
       .update(schema.channels)
       .set({ chiefAgentId: null })
       .where(
@@ -304,7 +667,7 @@ export async function removeChannelMember(
         ),
       )
       .returning({ id: schema.channels.id });
-    return { chiefCleared: Boolean(channel) };
+    return { chiefCleared: Boolean(chiefChannel) };
   });
 }
 

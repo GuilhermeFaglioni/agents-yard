@@ -4,6 +4,7 @@ import { createTestDb } from '@agents-yard/db/testing';
 import { eq } from 'drizzle-orm';
 import { createEngine, MemoryJobQueue } from './index';
 import { createEngineFixture } from './test-utils';
+import type { EngineEvent } from './types';
 
 it('A1: postMessage cria mensagem, execução e job com chave por tentativa', async () => {
   const db = await createTestDb();
@@ -67,6 +68,209 @@ it('A1: postMessage cria mensagem, execução e job com chave por tentativa', as
     expect((await db.select().from(schema.agentRuns))[0]?.turnSeq).toBe(1);
   } finally {
     await db.$client.close();
+  }
+});
+
+it('A2: pessoa aciona agente por DM sem @; pessoa com pessoa não cria execução', async () => {
+  let receivedPrompt = '';
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run(turn) {
+      receivedPrompt = turn.prompt;
+      yield { type: 'done', text: 'Resposta na DM.', sessionId: null };
+    },
+  }));
+  try {
+    const agentDmId = newId();
+    await f.db.insert(schema.channels).values({
+      id: agentDmId,
+      orgId: f.orgId,
+      name: `dm-${agentDmId.slice(-8)}-a`,
+      kind: 'dm',
+      dmKey: `a:${f.yardieId}|m:${f.memberId}`,
+    });
+    await f.db.insert(schema.channelMembers).values([
+      {
+        id: newId(),
+        orgId: f.orgId,
+        channelId: agentDmId,
+        memberId: f.memberId,
+      },
+      {
+        id: newId(),
+        orgId: f.orgId,
+        channelId: agentDmId,
+        agentId: f.yardieId,
+      },
+    ]);
+    const previousAt = new Date(Date.now() - 10_000);
+    await f.db.insert(schema.messages).values({
+      id: newId(),
+      orgId: f.orgId,
+      channelId: agentDmId,
+      authorKind: 'agent',
+      authorAgentId: f.yardieId,
+      body: 'Contexto anterior da DM.',
+      hop: 1,
+      createdAt: previousAt,
+    });
+
+    const triggered = await f.engine.postMessage({
+      orgId: f.orgId,
+      channelId: agentDmId,
+      author: { kind: 'member', memberId: f.memberId },
+      body: 'Qual é o próximo passo?',
+    });
+    expect(triggered.runs).toHaveLength(1);
+    expect(triggered.runs[0]).toMatchObject({
+      agentId: f.yardieId,
+      channelId: agentDmId,
+      reason: 'dm',
+      triggerMessageId: triggered.message.id,
+    });
+    const dmRun = triggered.runs[0];
+    if (!dmRun) throw new Error('DM run not queued');
+
+    await f.engine.executeRun(dmRun.id);
+    expect(receivedPrompt).toContain('[@yardie] Contexto anterior da DM.');
+    expect(receivedPrompt).toContain(
+      'Responda agora a Member: Qual é o próximo passo?',
+    );
+    const [reply] = await f.db
+      .select()
+      .from(schema.messages)
+      .where(eq(schema.messages.runId, dmRun.id));
+    expect(reply).toMatchObject({
+      channelId: agentDmId,
+      authorAgentId: f.yardieId,
+      body: 'Resposta na DM.',
+    });
+    expect(f.events).toContainEqual(
+      expect.objectContaining({
+        type: 'channel.unread',
+        channelId: agentDmId,
+        memberId: f.memberId,
+        unread: 2,
+      }),
+    );
+    expect(f.events).toContainEqual(
+      expect.objectContaining({
+        type: 'notification',
+        kind: 'dm',
+        channelId: agentDmId,
+        memberId: f.memberId,
+        preview: 'Resposta na DM.',
+      }),
+    );
+
+    const peerUserId = newId();
+    const peerMemberId = newId();
+    const memberDmId = newId();
+    await f.db.insert(schema.user).values({
+      id: peerUserId,
+      name: 'Outra pessoa',
+      email: `${peerUserId}@test`,
+    });
+    await f.db.insert(schema.members).values({
+      id: peerMemberId,
+      orgId: f.orgId,
+      userId: peerUserId,
+      role: 'member',
+    });
+    await f.db.insert(schema.channels).values({
+      id: memberDmId,
+      orgId: f.orgId,
+      name: `dm-${memberDmId.slice(-8)}-m`,
+      kind: 'dm',
+      dmKey: [`m:${f.memberId}`, `m:${peerMemberId}`].sort().join('|'),
+    });
+    await f.db.insert(schema.channelMembers).values([
+      {
+        id: newId(),
+        orgId: f.orgId,
+        channelId: memberDmId,
+        memberId: f.memberId,
+      },
+      {
+        id: newId(),
+        orgId: f.orgId,
+        channelId: memberDmId,
+        memberId: peerMemberId,
+      },
+    ]);
+    const personMessage = await f.engine.postMessage({
+      orgId: f.orgId,
+      channelId: memberDmId,
+      author: { kind: 'member', memberId: f.memberId },
+      body: 'Mensagem só entre pessoas.',
+    });
+    expect(personMessage.runs).toEqual([]);
+  } finally {
+    await f.close();
+  }
+});
+
+it('A7: mensagem em DM pessoa-pessoa publica unread ao outro membro', async () => {
+  const f = await createEngineFixture();
+  try {
+    const channelId = newId();
+    await f.db.insert(schema.channels).values({
+      id: channelId,
+      orgId: f.orgId,
+      name: `dm-${channelId.slice(-8)}-member`,
+      kind: 'dm',
+      dmKey: [`m:${f.memberId}`, `m:${f.outsiderMemberId}`].sort().join('|'),
+    });
+    await f.db.insert(schema.channelMembers).values([
+      {
+        id: newId(),
+        orgId: f.orgId,
+        channelId,
+        memberId: f.memberId,
+      },
+      {
+        id: newId(),
+        orgId: f.orgId,
+        channelId,
+        memberId: f.outsiderMemberId,
+      },
+    ]);
+
+    const body = 'Oi, consegue olhar isso? '.repeat(10);
+    const posted = await f.engine.postMessage({
+      orgId: f.orgId,
+      channelId,
+      author: { kind: 'member', memberId: f.memberId },
+      body,
+    });
+
+    expect(posted.runs).toEqual([]);
+    expect(f.events).toContainEqual(
+      expect.objectContaining({
+        type: 'channel.unread',
+        orgId: f.orgId,
+        channelId,
+        memberId: f.outsiderMemberId,
+        unread: 1,
+      }),
+    );
+    const notifications = (f.events as EngineEvent[]).filter(
+      (event): event is Extract<EngineEvent, { type: 'notification' }> =>
+        event.type === 'notification',
+    );
+    expect(notifications).toHaveLength(1);
+    expect(notifications[0]).toMatchObject({
+      type: 'notification',
+      orgId: f.orgId,
+      memberId: f.outsiderMemberId,
+      kind: 'dm',
+      channelId,
+      from: { kind: 'member', id: f.memberId, name: 'Member' },
+      preview: body.slice(0, 160),
+    });
+    expect(notifications[0]?.preview.length).toBeLessThanOrEqual(160);
+  } finally {
+    await f.close();
   }
 });
 

@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { avatarConfig } from '../chat/avatar';
 import type { AgentDTO, TaskDTO } from '../chat/types';
 import { isActive, STATUS_KEY } from '../tasks/model';
+import { Button } from '../ui/Button';
 import { Tag, type TagTone } from '../ui/Tag';
 import { AgentLive } from './AgentCards';
 
@@ -50,11 +51,14 @@ export function AgentProfile({
   agent,
   tasks,
   onOpenTask,
+  onMessage,
 }: {
   agent: AgentDTO;
   /** Tarefas atribuídas ao agente (qualquer estado). */
   tasks: TaskDTO[];
   onOpenTask: (id: string) => void;
+  /** ✉ Mensagem: abre a DM com o agente. */
+  onMessage?: ((agentId: string) => void) | undefined;
 }) {
   const { t } = useTranslation();
   const active = tasks.filter((x) => isActive(x.status));
@@ -83,6 +87,11 @@ export function AgentProfile({
           </div>
         </div>
       </div>
+      {onMessage && (
+        <Button variant="primary" onClick={() => onMessage(agent.id)}>
+          <span aria-hidden="true">✉</span> {t('dmMessage')}
+        </Button>
+      )}
       <AgentLive agent={agent} taskTitle={titleOf(tasks, agent)} />
       {agent.description && <p className="ay-pdesc">{agent.description}</p>}
       <div className="ay-k">{t('agentBrainTitle')}</div>
@@ -117,6 +126,22 @@ export function AgentProfile({
         <p className="ay-panel-hint">{t('agentNoTasks')}</p>
       )}
     </div>
+  );
+}
+
+/** Aba "Tarefas" do painel do agente na DM: todas as tarefas atribuídas a ele; clicar abre a tarefa no painel. */
+export function AgentTasksTab({
+  tasks,
+  onOpenTask,
+}: {
+  tasks: TaskDTO[];
+  onOpenTask: (id: string) => void;
+}) {
+  const { t } = useTranslation();
+  return tasks.length > 0 ? (
+    <TaskRows tasks={tasks} onOpenTask={onOpenTask} />
+  ) : (
+    <p className="ay-panel-hint">{t('agentNoTasks')}</p>
   );
 }
 

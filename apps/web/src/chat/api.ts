@@ -1,4 +1,5 @@
 import type {
+  AgentDmDTO,
   AgentDTO,
   ApprovalDTO,
   ChannelDTO,
@@ -156,6 +157,15 @@ export interface ChatApi {
     orgId: string,
     input: { name: string; topic?: string },
   ): Promise<ChannelDTO>;
+  /** Passo 6 §5: abre-ou-recupera a DM (400 consigo mesmo). */
+  openDm(
+    orgId: string,
+    target: { kind: 'agent' | 'member'; id: string },
+  ): Promise<ChannelDTO>;
+  /** Passo 6 §5: avança a leitura (204); nunca recua. */
+  markRead(orgId: string, channelId: string, messageId: string): Promise<void>;
+  /** Passo 6 §5: DMs do agente com outros agentes (somente leitura). */
+  agentDms(orgId: string, agentId: string): Promise<AgentDmDTO[]>;
   /** §6: 400 `chief_not_member`. */
   updateChannel(
     orgId: string,
@@ -354,6 +364,23 @@ export const fetchApi: ChatApi = {
       await getJson(`/api/orgs/${orgId}/channels`, send('POST', input)),
       'channel',
     ),
+  openDm: async (orgId, target) =>
+    unwrap<ChannelDTO>(
+      await getJson(`/api/orgs/${orgId}/dms`, send('POST', target)),
+      'channel',
+    ),
+  markRead: async (orgId, channelId, messageId) => {
+    await getJson(
+      `/api/orgs/${orgId}/channels/${channelId}/read`,
+      send('POST', { messageId }),
+    );
+  },
+  agentDms: async (orgId, agentId) =>
+    (
+      await getJson<{ dms: AgentDmDTO[] }>(
+        `/api/orgs/${orgId}/agents/${agentId}/dms`,
+      )
+    ).dms,
   updateChannel: async (orgId, channelId, patch) =>
     unwrap<ChannelDTO>(
       await getJson(

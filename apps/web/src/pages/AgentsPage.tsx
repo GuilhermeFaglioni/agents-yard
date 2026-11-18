@@ -3,9 +3,11 @@ import { getRouteApi, useNavigate } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { AgentInput, ChatApi } from '../chat/api';
+import type { Realtime } from '../chat/realtime';
 import type { AgentDTO, TeamDTO } from '../chat/types';
 import { AgentCard, TeamCard } from '../components/AgentCards';
 import { AgentConfigForm } from '../components/AgentConfigForm';
+import { AgentConversations } from '../components/AgentConversations';
 import { AgentActivityTab, AgentProfile } from '../components/AgentPanel';
 import { AvatarModal } from '../components/AvatarModal';
 import { NewAgentModal } from '../components/NewAgentModal';
@@ -36,15 +38,28 @@ import { Skeleton } from '../ui/Skeleton';
 import { useToast } from '../ui/Toast';
 
 const route = getRouteApi('/app/agents');
-const AGENT_TABS = ['profile', 'activity', 'config'] as const;
+const NO_REALTIME: Realtime = { connect: () => () => {} };
+const AGENT_TABS = ['profile', 'conversations', 'activity', 'config'] as const;
 const TEAM_TABS = ['overview', 'members', 'config'] as const;
 export type AgentsTab = 'agents' | 'teams';
 
 export function AgentsPage() {
-  const { api, me } = route.useRouteContext();
+  const { api, realtime, me } = route.useRouteContext();
   const search = route.useSearch();
   const navigate = useNavigate();
   const org = me.orgs[0];
+  const qc = useQueryClient();
+  const openDm = async (agentId: string) => {
+    const channel = await api.openDm(org?.id ?? '', {
+      kind: 'agent',
+      id: agentId,
+    });
+    applyTeamEvent(qc, org?.id ?? '', { type: 'channel.created', channel });
+    void navigate({
+      to: '/channels/$channelId',
+      params: { channelId: channel.id },
+    });
+  };
   const go = (next: { tab?: AgentsTab; id?: string }) =>
     void navigate({
       to: '/agents',
@@ -75,6 +90,11 @@ export function AgentsPage() {
         })
       }
       onOpenTask={(task) => void navigate({ to: '/tasks', search: { task } })}
+      realtime={realtime}
+      onMessage={(agentId) => void openDm(agentId)}
+      onOpenChannel={(channelId) =>
+        void navigate({ to: '/channels/$channelId', params: { channelId } })
+      }
     />
   );
 }
@@ -112,6 +132,9 @@ export function AgentsView({
   onClearSelection,
   onNewHandled,
   onOpenTask,
+  realtime = NO_REALTIME,
+  onMessage,
+  onOpenChannel,
 }: {
   api: ChatApi;
   orgId: string;
@@ -126,6 +149,11 @@ export function AgentsView({
   /** Tira o `id` da URL (ex.: o item selecionado foi apagado). */
   onClearSelection?: () => void;
   onNewHandled?: () => void;
+  /** Tempo real da aba Conversas (conversa entre agentes aberta no painel). */
+  realtime?: Realtime;
+  /** ✉ Mensagem: abre a DM com o agente. */
+  onMessage?: ((agentId: string) => void) | undefined;
+  onOpenChannel?: ((channelId: string) => void) | undefined;
   onOpenTask: (id: string) => void;
 }) {
   const { t } = useTranslation();
@@ -365,6 +393,7 @@ export function AgentsView({
                       taskTitle={titleOf(a)}
                       selected={a.id === selectedId}
                       onSelect={select}
+                      onMessage={onMessage}
                     />
                   ))}
                   {isOwner && (
@@ -434,6 +463,7 @@ export function AgentsView({
         <SidePanel
           tabs={[
             { id: 'profile', label: t('agentPanelProfile') },
+            { id: 'conversations', label: t('panelTabConversations') },
             { id: 'activity', label: t('agentPanelActivity') },
             ...(isOwner
               ? [{ id: 'config' as const, label: t('agentPanelConfig') }]
@@ -452,6 +482,17 @@ export function AgentsView({
                   x.assignee.kind === 'agent' && x.assignee.id === agent.id,
               )}
               onOpenTask={onOpenTask}
+              onMessage={onMessage}
+            />
+          ) : agentTab === 'conversations' ? (
+            <AgentConversations
+              key={agent.id}
+              api={api}
+              realtime={realtime}
+              orgId={orgId}
+              agent={agent}
+              onOpenTask={onOpenTask}
+              onOpenChannel={onOpenChannel ?? (() => {})}
             />
           ) : agentTab === 'activity' ? (
             <AgentActivityTab

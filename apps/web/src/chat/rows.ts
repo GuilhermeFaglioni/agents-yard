@@ -29,7 +29,8 @@ export type RowBadge =
   | { kind: 'handoff'; by: string }
   | { kind: 'requested'; by: string }
   | { kind: 'task' }
-  | { kind: 'verify' };
+  | { kind: 'verify' }
+  | { kind: 'message' };
 
 export type ListRow = {
   /** `run:<id>` para o bloco de uma execução (estável do início ao fim); senão clientId/id. */
@@ -62,20 +63,36 @@ type Item =
   | { t: string; kind: 'approval'; approval: ApprovalDTO }
   | { t: string; kind: 'question'; question: QuestionDTO };
 
-const isHiddenTool = (name: string | null) =>
-  !!name && (name.endsWith('stay_silent') || name.endsWith('__delegate'));
+const isHiddenTool = (name: string | null, ok?: boolean | null) =>
+  !!name &&
+  (name.endsWith('stay_silent') ||
+    name.endsWith('__delegate') ||
+    (name.endsWith('__send_message') && ok !== false));
 
 /** Oculta silêncio e as chamadas MCP de delegar (+ resultados pareados por toolUseId); o passo `delegate` aparece. */
 function visibleSteps(steps: StepDTO[]): StepDTO[] {
   const hidden = new Set<string>();
+  // send_message com falha (tool_result ok:false) fica visível, chamada e resultado
+  const failed = new Set(
+    steps
+      .filter((s) => s.kind === 'tool_result' && s.ok === false && s.toolUseId)
+      .map((s) => s.toolUseId as string),
+  );
+  const hide = (s: StepDTO) =>
+    isHiddenTool(s.name) &&
+    !(
+      s.name?.endsWith('__send_message') &&
+      s.toolUseId &&
+      failed.has(s.toolUseId)
+    );
   for (const s of steps)
-    if (s.kind === 'tool_call' && isHiddenTool(s.name) && s.toolUseId)
+    if (s.kind === 'tool_call' && hide(s) && s.toolUseId)
       hidden.add(s.toolUseId);
   return steps.filter((s) => {
     if (s.kind === 'silent') return false;
-    if (s.kind === 'tool_call') return !isHiddenTool(s.name);
+    if (s.kind === 'tool_call') return !hide(s);
     if (s.kind === 'tool_result')
-      return !(s.toolUseId && hidden.has(s.toolUseId)) && !isHiddenTool(s.name);
+      return !(s.toolUseId && hidden.has(s.toolUseId)) && !hide(s);
     return true;
   });
 }
@@ -160,7 +177,8 @@ export function buildRows(
 ): ListRow[] {
   const msgsByRun = new Map<string, ChatMessage[]>();
   for (const m of state.messages)
-    if (m.runId) msgsByRun.set(m.runId, [...(msgsByRun.get(m.runId) ?? []), m]);
+    if (m.runId && !m.sentByTask)
+      msgsByRun.set(m.runId, [...(msgsByRun.get(m.runId) ?? []), m]);
   const runIds = new Set<string>([
     ...msgsByRun.keys(),
     ...Object.keys(state.runs),
@@ -183,7 +201,8 @@ export function buildRows(
     content: string;
   };
   const blocks: Block[] = [];
-  const plain = state.messages.filter((m) => !m.runId);
+  // `sentByTask`: enviada via send_message numa execução de tarefa; é mensagem própria, não resposta da run.
+  const plain = state.messages.filter((m) => !m.runId || !!m.sentByTask);
   const isTerminal = (st: string | undefined) =>
     st === 'done' || st === 'failed' || st === 'canceled';
   for (const runId of runIds) {
@@ -350,13 +369,15 @@ export function buildRows(
         ? undefined
         : run?.reason === 'task' || run?.reason === 'verify'
           ? { kind: run.reason }
-          : run?.parentRunId && parentHandle
-            ? { kind: 'requested', by: parentHandle }
-            : run?.reason === 'chief'
-              ? { kind: 'chief' }
-              : run?.reason === 'handoff' && by
-                ? { kind: 'handoff', by }
-                : undefined;
+          : run?.reason === 'message'
+            ? { kind: 'message' }
+            : run?.parentRunId && parentHandle
+              ? { kind: 'requested', by: parentHandle }
+              : run?.reason === 'chief'
+                ? { kind: 'chief' }
+                : run?.reason === 'handoff' && by
+                  ? { kind: 'handoff', by }
+                  : undefined;
       const { state: liveState, queued: liveQueued } = run
         ? agentStateFor(run.status, run.delta.length > 0, state.flash[runId])
         : { state: 'idle' as AgentState, queued: false };

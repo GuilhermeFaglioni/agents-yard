@@ -13,6 +13,7 @@ import { AgentsPage } from './pages/AgentsPage';
 import { AppLayout } from './pages/AppLayout';
 import { ChannelPage } from './pages/ChannelPage';
 import { LoginPage } from './pages/LoginPage';
+import { SettingsPage } from './pages/SettingsPage';
 import { TasksPage } from './pages/TasksPage';
 
 export type SessionInfo = { user: { id: string; name: string; email: string } };
@@ -105,6 +106,12 @@ const agentsRoute = createRoute({
   component: AgentsPage,
 });
 
+const settingsRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/settings',
+  component: SettingsPage,
+});
+
 const tasksRoute = createRoute({
   getParentRoute: () => appRoute,
   path: '/tasks',
@@ -115,7 +122,13 @@ const tasksRoute = createRoute({
 
 export const routeTree = rootRoute.addChildren([
   loginRoute,
-  appRoute.addChildren([indexRoute, channelRoute, agentsRoute, tasksRoute]),
+  appRoute.addChildren([
+    indexRoute,
+    channelRoute,
+    agentsRoute,
+    tasksRoute,
+    settingsRoute,
+  ]),
 ]);
 
 export function createAppRouter(

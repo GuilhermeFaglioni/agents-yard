@@ -48,6 +48,22 @@ export type EventReference =
       channelId: string;
     }
   | {
+      type: 'channel.unread';
+      orgId: string;
+      channelId: string;
+      memberId: string;
+      unread: number;
+    }
+  | {
+      type: 'notification';
+      orgId: string;
+      memberId: string;
+      kind: 'dm';
+      channelId: string;
+      from: import('@agents-yard/engine').MemberRef;
+      preview: string;
+    }
+  | {
       type: 'agent.updated' | 'agent.deleted';
       orgId: string;
       agentId: string;
@@ -153,6 +169,8 @@ export function createPgEventBus(
               'channel.created',
               'channel.updated',
               'channel.members',
+              'channel.unread',
+              'notification',
               'agent.updated',
               'agent.deleted',
               'agent.activity',

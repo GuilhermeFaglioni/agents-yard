@@ -21,6 +21,18 @@ export function filterItems(
   );
 }
 
+/** Enter/clique no ⌘K: agente abre a DM (README, DM com agentes); o resto navega ao href. */
+export function goPalette(
+  item: PaletteItem,
+  go: {
+    navigate: (href: string) => void;
+    openDm: (target: { kind: 'agent' | 'member'; id: string }) => void;
+  },
+) {
+  if (item.kind === 'agent') go.openDm({ kind: 'agent', id: item.id });
+  else go.navigate(item.href);
+}
+
 const ICON = { channel: '#', agent: '@', team: '◫', task: '✓' } as const;
 
 /** ⌘K (README §4): ir a canal, agente ou tarefa. Setas navegam, Enter vai, Esc fecha. */

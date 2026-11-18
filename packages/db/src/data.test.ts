@@ -122,7 +122,7 @@ it('A1: todas as tabelas do passo aceitam uma linha válida', async () => {
   }
 });
 
-it('migrations 0003–0012 preserve populated agents, messages, runs, and legacy tasks', async () => {
+it('migrations 0003–0014 preserve populated agents, messages, runs, and legacy tasks', async () => {
   const client = new PGlite();
   const db = drizzle(client, { schema: dbSchema });
   const migrationsDir = fileURLToPath(new URL('../drizzle/', import.meta.url));
@@ -230,6 +230,14 @@ it('migrations 0003–0012 preserve populated agents, messages, runs, and legacy
     await cp(
       join(migrationsDir, '0012_dry_ronan.sql'),
       join(baselineDir, '0012_dry_ronan.sql'),
+    );
+    await cp(
+      join(migrationsDir, '0013_passo6_dm.sql'),
+      join(baselineDir, '0013_passo6_dm.sql'),
+    );
+    await cp(
+      join(migrationsDir, '0014_bouncy_bastion.sql'),
+      join(baselineDir, '0014_bouncy_bastion.sql'),
     );
     await writeFile(
       join(metadataDir, '_journal.json'),
@@ -879,6 +887,7 @@ it('A2: aceita novos tipos de passo e rejeita tipos desconhecidos', async () => 
       'tool_result',
       'approval',
       'question',
+      'message_sent',
     ].entries()) {
       await db.insert(schema.agentRunSteps).values({
         id: `step-${kind}`,
@@ -895,12 +904,75 @@ it('A2: aceita novos tipos de passo e rejeita tipos desconhecidos', async () => 
           id: 'step-unknown',
           orgId: 'org-run',
           runId: 'run-step-kinds',
-          seq: 5,
+          seq: 6,
           kind: 'unknown',
           data: {},
         }),
       ),
     ).rejects.toThrow();
+    await db.insert(schema.tasks).values({
+      id: 'task-message-sent',
+      orgId: 'org-run',
+      title: 'Message task',
+      criteria: [{ id: 'message-criterion', text: 'Send a message' }],
+      assigneeKind: 'agent',
+      assigneeAgentId: 'agent-run',
+      verifierAgentId: 'agent-run',
+      createdByAgentId: 'agent-run',
+      status: 'in_progress',
+    });
+    await db.insert(schema.taskEvents).values({
+      id: 'event-message-sent',
+      taskId: 'task-message-sent',
+      orgId: 'org-run',
+      seq: 1,
+      kind: 'message_sent',
+      actorAgentId: 'agent-run',
+      data: {
+        to: '#general',
+        channelId: 'channel-run',
+        messageId: 'message-run',
+      },
+    });
+    expect(await db.select().from(schema.taskEvents)).toMatchObject([
+      { kind: 'message_sent', data: { to: '#general' } },
+    ]);
+  } finally {
+    await db.$client.close();
+  }
+});
+
+it('A1: aceita dm e message como motivos de execução', async () => {
+  const db = await createTestDb();
+  try {
+    await seedRunContext(db);
+    for (const reason of ['dm', 'message'] as const) {
+      const triggerMessageId = `message-${reason}`;
+      await db.insert(schema.messages).values({
+        id: triggerMessageId,
+        orgId: 'org-run',
+        channelId: 'channel-run',
+        authorKind: 'system',
+        body: reason,
+        hop: 0,
+      });
+      await db.insert(schema.agentRuns).values({
+        id: `run-${reason}`,
+        orgId: 'org-run',
+        agentId: 'agent-run',
+        channelId: 'channel-run',
+        triggerMessageId,
+        status: 'queued',
+        hop: 0,
+        reason,
+        transcript: { version: 1, turns: [] },
+      });
+    }
+    expect(
+      (await db.select().from(schema.agentRuns))
+        .map((run) => run.reason)
+        .sort(),
+    ).toEqual(['dm', 'message']);
   } finally {
     await db.$client.close();
   }

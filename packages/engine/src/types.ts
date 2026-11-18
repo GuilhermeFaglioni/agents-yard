@@ -28,7 +28,10 @@ export type StepDTO = {
   channelId: string | null;
   taskId: string | null;
   seq: number;
-  kind: 'tool_call' | 'tool_result' | 'delegate';
+  kind: 'tool_call' | 'tool_result' | 'delegate' | 'message_sent' | 'final';
+  to?: string;
+  targetChannelId?: string;
+  messageId?: string;
   toolUseId: string | null;
   name: string | null;
   agent: string | null;
@@ -61,10 +64,19 @@ export type AgentDTO = {
 export type ChannelDTO = {
   id: string;
   name: string;
+  kind: 'channel' | 'dm';
+  dmWith: MemberRef | null;
+  unread: number;
   topic: string;
   chiefAgentId: string | null;
   agentsAlwaysReply: boolean;
   createdAt: string;
+};
+export type AgentDmDTO = {
+  channelId: string;
+  with: Extract<MemberRef, { kind: 'agent' }> & { avatar: unknown | null };
+  messageCount: number;
+  lastAt: string | null;
 };
 export type TeamDTO = {
   id: string;
@@ -100,7 +112,9 @@ export type TaskEventKind =
   | 'canceled'
   | 'reminded'
   | 'edited'
-  | 'waiting_children';
+  | 'waiting_children'
+  | 'message_sent'
+  | 'run_summary';
 export type TaskDTO = {
   id: string;
   channelId: string | null;
@@ -182,6 +196,11 @@ export type MemberRef =
 export type EngineEvent =
   | RunStepEvent
   | {
+      type: 'channel.created';
+      orgId: string;
+      channelId: string;
+    }
+  | {
       type: 'message.created';
       orgId: string;
       channelId: string | null;
@@ -200,6 +219,22 @@ export type EngineEvent =
       channelId: string | null;
       taskId: string;
       eventId: string;
+    }
+  | {
+      type: 'channel.unread';
+      orgId: string;
+      channelId: string;
+      memberId: string;
+      unread: number;
+    }
+  | {
+      type: 'notification';
+      orgId: string;
+      memberId: string;
+      kind: 'dm';
+      channelId: string;
+      from: MemberRef;
+      preview: string;
     }
   | {
       type: 'run.updated';
@@ -227,6 +262,7 @@ export type MessageDTO = {
   clientId: string | null;
   rootMessageId: string | null;
   taskId: string | null;
+  sentByTask: { id: string; title: string } | null;
   author:
     | { kind: 'member'; id: string; name: string }
     | {
@@ -254,7 +290,14 @@ export type RunDTO = {
     | 'failed'
     | 'canceled';
   errorCode: BrainErrorCode | 'stale' | null;
-  reason: 'mention' | 'chief' | 'handoff' | 'task' | 'verify';
+  reason:
+    | 'mention'
+    | 'chief'
+    | 'handoff'
+    | 'task'
+    | 'verify'
+    | 'dm'
+    | 'message';
   taskId: string | null;
   parentRunId: string | null;
   task: string | null;

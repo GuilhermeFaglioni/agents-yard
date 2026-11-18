@@ -383,6 +383,7 @@ export function channelReducer(
           cardErrors: omit(state.cardErrors, e.question.id),
         };
       if (e.type === 'run.updated') return applyRunEvent(state, e.run);
+      if (e.type !== 'run.delta') return state;
       const run = state.runs[e.runId];
       if (!run)
         return {

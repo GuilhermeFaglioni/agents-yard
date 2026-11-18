@@ -3,6 +3,7 @@ import type { Db } from '@agents-yard/db';
 import { newId, schema } from '@agents-yard/db';
 import type { BrainErrorCode } from '@agents-yard/protocol';
 import { and, desc, eq, gt, inArray, isNull, lt, or, sql } from 'drizzle-orm';
+import { getUnreadCount } from './channels';
 import { nextRunHeartbeat } from './run-transition';
 import {
   blockTaskForRunFailure,
@@ -44,6 +45,10 @@ type Delivery = {
 };
 const truncate = (value: string, max = 4000) =>
   Array.from(value).slice(0, max).join('');
+const asRecord = (value: unknown): Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
 
 /** Resumo de um passo (§7): o mesmo ao vivo (`run.step`) e no GET (dados salvos do passo). */
 export function formatStepSummary(step: {
@@ -841,6 +846,75 @@ async function buildContext(
           ),
         )
         .orderBy(schema.taskEvents.seq);
+      const taskRunIds =
+        run.reason === 'verify'
+          ? await db
+              .select({ id: schema.agentRuns.id })
+              .from(schema.agentRuns)
+              .where(
+                inArray(
+                  schema.agentRuns.taskId,
+                  treeTasks.map(({ id }) => id),
+                ),
+              )
+          : [];
+      const messageSentSteps = taskRunIds.length
+        ? await db
+            .select({ data: schema.agentRunSteps.data })
+            .from(schema.agentRunSteps)
+            .where(
+              and(
+                inArray(
+                  schema.agentRunSteps.runId,
+                  taskRunIds.map(({ id }) => id),
+                ),
+                eq(schema.agentRunSteps.kind, 'message_sent'),
+              ),
+            )
+        : [];
+      const systemSends = new Map<string, string>();
+      for (const record of run.reason === 'verify'
+        ? [
+            ...treeEvents
+              .filter(({ kind }) => kind === 'message_sent')
+              .map(({ data }) => data),
+            ...messageSentSteps.map(({ data }) => data),
+          ]
+        : []) {
+        const data = asRecord(record);
+        if (
+          typeof data.messageId === 'string' &&
+          typeof data.to === 'string' &&
+          !systemSends.has(data.messageId)
+        )
+          systemSends.set(data.messageId, data.to);
+      }
+      const systemSendMessages = systemSends.size
+        ? await db
+            .select({
+              id: schema.messages.id,
+              body: schema.messages.body,
+            })
+            .from(schema.messages)
+            .where(
+              and(
+                inArray(schema.messages.id, [...systemSends.keys()]),
+                inArray(
+                  schema.messages.sentByTaskId,
+                  treeTasks.map(({ id }) => id),
+                ),
+                eq(schema.messages.authorKind, 'agent'),
+              ),
+            )
+        : [];
+      const systemSendLines = systemSendMessages.length
+        ? [
+            'Registros do sistema (confiáveis):',
+            ...systemSendMessages.map(
+              ({ id, body }) => `Enviou para ${systemSends.get(id)}: «${body}»`,
+            ),
+          ]
+        : [];
       const latestSubmission = new Map<string, Record<string, unknown>>();
       for (const event of treeEvents) {
         if (event.kind !== 'submitted') continue;
@@ -912,9 +986,11 @@ async function buildContext(
           ? [
               ...(teamPrompt ? [teamPrompt] : []),
               'Ao terminar chame complete_task com evidência por critério; se não puder, report_blocker.',
+              'Se a tarefa pede comunicar algo no chat, use `send_message`; seu texto final não aparece no chat.',
             ]
           : [
               ...treeReviewLines,
+              ...systemSendLines,
               `Resumo entregue: ${typeof submittedData.summary === 'string' ? submittedData.summary : ''}`,
               'Evidência entregue:',
               ...(Array.isArray(submittedData.evidence)
@@ -1014,7 +1090,7 @@ async function buildContext(
     }
   }
   const generalRule =
-    'Responda só à mensagem atual; não comente suas respostas ou silêncios anteriores. Para pedir algo a outro agente use `delegate`; @menção no seu texto não chama ninguém. Se a pessoa pedir para você acionar outro agente ("pede pro X", "pergunta ao X"), use `delegate` em vez de responder você mesmo.';
+    'Responda só à mensagem atual; não comente suas respostas ou silêncios anteriores. Para pedir algo a outro agente use `delegate`; @menção no seu texto não chama ninguém. Se a pessoa pedir para você acionar outro agente ("pede pro X", "pergunta ao X"), use `delegate` em vez de responder você mesmo. Para falar em outro canal ou com alguém diretamente, use `send_message`.';
   const chiefRule =
     'Se for conversa entre pessoas, chame `stay_silent` e não escreva nada. Se outro agente do elenco é mais adequado, use `delegate`. Senão, faça você mesmo.';
   const promptLines =
@@ -1358,7 +1434,9 @@ async function commitTurn({
         'turnSeq' in data &&
         data.turnSeq === run.turnSeq,
     );
+    const taskExecution = run.reason === 'task' || run.reason === 'verify';
     let emptyReply =
+      !taskExecution &&
       !waiting &&
       !waitingOnChildren &&
       !waitingForSubtasks &&
@@ -1473,8 +1551,78 @@ async function commitTurn({
         lockedTask,
         runId,
       );
+    const finalTextSummary = finalText.trim()
+      ? truncateReply(finalText.trim())
+      : '';
+    let taskSummaryEventId: string | null = null;
+    if (taskExecution && run.taskId && finalTextSummary) {
+      const actionSteps = await tx
+        .select({ data: schema.agentRunSteps.data })
+        .from(schema.agentRunSteps)
+        .where(
+          and(
+            eq(schema.agentRunSteps.runId, runId),
+            eq(schema.agentRunSteps.kind, 'task'),
+          ),
+        )
+        .orderBy(desc(schema.agentRunSteps.seq));
+      const actionData = asRecord(actionSteps[0]?.data);
+      const action =
+        actionData.turnSeq === run.turnSeq &&
+        typeof actionData.action === 'string'
+          ? actionData.action
+          : null;
+      const eventKindByAction: Record<string, string> = {
+        complete_task: 'submitted',
+        report_blocker: 'blocked',
+        approve_task: 'approved',
+        reject_task: 'rejected',
+      };
+      const actionEventKind = action ? eventKindByAction[action] : undefined;
+      let eventId: string | null = null;
+      if (actionEventKind) {
+        const [actionEvent] = await tx
+          .select({ id: schema.taskEvents.id })
+          .from(schema.taskEvents)
+          .where(
+            and(
+              eq(schema.taskEvents.taskId, run.taskId),
+              eq(schema.taskEvents.kind, actionEventKind),
+            ),
+          )
+          .orderBy(desc(schema.taskEvents.seq))
+          .limit(1);
+        eventId = actionEvent?.id ?? null;
+      }
+      eventId ??= waitingChildrenEventId ?? taskChange?.eventId ?? null;
+      if (eventId) {
+        const [taskEvent] = await tx
+          .select({ data: schema.taskEvents.data })
+          .from(schema.taskEvents)
+          .where(eq(schema.taskEvents.id, eventId));
+        if (taskEvent)
+          await tx
+            .update(schema.taskEvents)
+            .set({
+              data: {
+                ...asRecord(taskEvent.data),
+                finalText: finalTextSummary,
+              },
+            })
+            .where(eq(schema.taskEvents.id, eventId));
+        taskSummaryEventId = eventId;
+      } else {
+        taskSummaryEventId = await insertTaskEvent(tx, {
+          taskId: run.taskId,
+          orgId: run.orgId,
+          kind: 'run_summary',
+          actor: { kind: 'agent', id: run.agentId },
+          data: { summary: finalTextSummary, reason: run.reason, runId },
+        });
+      }
+    }
     let messageId: string | null = null;
-    if (!stayedSilent && finalText.trim()) {
+    if (!taskExecution && !stayedSilent && finalText.trim()) {
       messageId = newId();
       const rootMessageId = trigger.rootMessageId ?? trigger.id;
       const replyBody = truncateReply(finalText.trim());
@@ -1508,7 +1656,7 @@ async function commitTurn({
             },
           ]
         : []),
-      ...(messageId
+      ...(messageId || (taskExecution && finalTextSummary)
         ? [
             {
               id: newId(),
@@ -1543,7 +1691,9 @@ async function commitTurn({
               runId,
               seq: firstStepSeq + (emptyReply ? 2 : 1),
               kind: 'message',
-              data: { messageId },
+              data: messageId
+                ? { messageId }
+                : { text: finalTextSummary, turnSeq: run.turnSeq },
             },
           ]
         : []),
@@ -1585,6 +1735,7 @@ async function commitTurn({
       cascadePublisher,
       taskChange,
       waitingChildrenEventId,
+      taskSummaryEventId,
     };
   });
   await result?.cascadePublisher?.();
@@ -1600,6 +1751,19 @@ async function commitTurn({
         channelId: run.channelId,
       },
       [result.waitingChildrenEventId],
+    );
+  if (
+    result?.taskSummaryEventId &&
+    run.taskId &&
+    result.taskSummaryEventId !== result.waitingChildrenEventId &&
+    !result.taskChange?.eventChanges.some(
+      ({ eventId }) => eventId === result.taskSummaryEventId,
+    )
+  )
+    await publishTaskChanges(
+      events,
+      { id: run.taskId, orgId: run.orgId, channelId: run.channelId },
+      [result.taskSummaryEventId],
     );
   if (result?.rejectedTaskResume)
     await publishTaskChanges(
@@ -1773,6 +1937,10 @@ export function createRunHandlers({
     const usageEvents: UsageEvent[] = [];
     const deltaTexts: string[] = [];
     const hiddenGatewayToolUseIds = new Set<string>();
+    const pendingSendMessageCalls = new Map<
+      string,
+      Extract<BrainEvent, { type: 'tool_call' }>
+    >();
     let finalText = '';
     let sawDone = false;
     let doneSessionId: string | null = null;
@@ -1780,6 +1948,12 @@ export function createRunHandlers({
     let fail: Failure | undefined;
     let lastHeartbeatAt = now.getTime();
     const publish = async (ev: EngineEvent) => events.publish(ev);
+    const publishToolStep = async (
+      toolEvent: Extract<BrainEvent, { type: 'tool_call' | 'tool_result' }>,
+    ) => {
+      const step = await saveToolEvent(db, run, toolEvent, clock);
+      if (step) await events.publish(step as unknown as EngineEvent);
+    };
     await publish({
       type: 'run.updated',
       orgId: run.orgId,
@@ -1824,27 +1998,42 @@ export function createRunHandlers({
         }
         turnEvents.push(ev);
         if (ev.type === 'tool_call' || ev.type === 'tool_result') {
-          const hiddenCall =
+          if (
             ev.type === 'tool_call' &&
-            [
-              'delegate',
-              'stay_silent',
-              'create_task',
-              'complete_task',
-              'report_blocker',
-              'approve_task',
-              'reject_task',
-            ].includes(ev.name.replace(/^mcp__yard__/, ''));
-          const hiddenMcpCall =
-            ev.type === 'tool_call' && ev.name.startsWith('mcp__yard__');
-          if (hiddenCall || hiddenMcpCall)
-            hiddenGatewayToolUseIds.add(ev.toolUseId);
-          const hiddenResult =
+            ev.name === 'mcp__yard__send_message'
+          ) {
+            pendingSendMessageCalls.set(ev.toolUseId, ev);
+          } else if (
             ev.type === 'tool_result' &&
-            hiddenGatewayToolUseIds.delete(ev.toolUseId);
-          if (!hiddenCall && !hiddenResult) {
-            const step = await saveToolEvent(db, run, ev, clock);
-            if (step) await events.publish(step as unknown as EngineEvent);
+            pendingSendMessageCalls.has(ev.toolUseId)
+          ) {
+            const call = pendingSendMessageCalls.get(ev.toolUseId);
+            pendingSendMessageCalls.delete(ev.toolUseId);
+            if (!ev.ok && call) {
+              await publishToolStep(call);
+              await publishToolStep(ev);
+            }
+          } else {
+            const hiddenCall =
+              ev.type === 'tool_call' &&
+              [
+                'delegate',
+                'stay_silent',
+                'create_task',
+                'complete_task',
+                'report_blocker',
+                'approve_task',
+                'reject_task',
+              ].includes(ev.name.replace(/^mcp__yard__/, ''));
+            const hiddenMcpCall =
+              ev.type === 'tool_call' && ev.name.startsWith('mcp__yard__');
+            if (hiddenCall || hiddenMcpCall)
+              hiddenGatewayToolUseIds.add(ev.toolUseId);
+            const hiddenResult =
+              ev.type === 'tool_result' &&
+              hiddenGatewayToolUseIds.delete(ev.toolUseId);
+            if (!hiddenCall && !hiddenMcpCall && !hiddenResult)
+              await publishToolStep(ev);
           }
         }
         if (ev.type === 'session') observedSessionId = ev.sessionId;
@@ -1857,6 +2046,8 @@ export function createRunHandlers({
         retryable: true,
       };
     }
+    for (const call of pendingSendMessageCalls.values())
+      await publishToolStep(call);
     if (!fail && !sawDone)
       fail = {
         code: 'crashed',
@@ -1888,7 +2079,11 @@ export function createRunHandlers({
         events,
       });
       transitionCommitted = failureResult.changed;
-      if (failureResult.changed)
+      if (
+        failureResult.changed &&
+        run.reason !== 'task' &&
+        run.reason !== 'verify'
+      )
         for (const text of deltaTexts)
           await publish({
             type: 'run.delta',
@@ -1928,7 +2123,11 @@ export function createRunHandlers({
       });
       if (result) {
         transitionCommitted = true;
-        if (!result.stayedSilent)
+        if (
+          !result.stayedSilent &&
+          run.reason !== 'task' &&
+          run.reason !== 'verify'
+        )
           for (const text of deltaTexts)
             await publish({
               type: 'run.delta',
@@ -1946,6 +2145,49 @@ export function createRunHandlers({
             messageId: result.messageId,
             ...(run.taskId ? { taskId: run.taskId } : {}),
           });
+        if (
+          result.messageId &&
+          run.reason === 'dm' &&
+          run.channelId &&
+          trigger.authorMemberId
+        ) {
+          const [channel] = await db
+            .select({ kind: schema.channels.kind })
+            .from(schema.channels)
+            .where(eq(schema.channels.id, run.channelId));
+          const [reply] = await db
+            .select({ body: schema.messages.body })
+            .from(schema.messages)
+            .where(eq(schema.messages.id, result.messageId));
+          if (channel?.kind === 'dm' && reply) {
+            await publish({
+              type: 'channel.unread',
+              orgId: run.orgId,
+              channelId: run.channelId,
+              memberId: trigger.authorMemberId,
+              unread: await getUnreadCount(
+                db,
+                run.channelId,
+                trigger.authorMemberId,
+              ),
+            });
+            await publish({
+              type: 'notification',
+              orgId: run.orgId,
+              memberId: trigger.authorMemberId,
+              kind: 'dm',
+              channelId: run.channelId,
+              from: {
+                kind: 'agent',
+                id: agent.id,
+                handle: agent.handle,
+                name: agent.name,
+                role: agent.role as 'agent' | 'workspace_bot',
+              },
+              preview: truncate(reply.body, 160),
+            });
+          }
+        }
         if (result.createdVerifyRunId)
           await publish({
             type: 'run.updated',

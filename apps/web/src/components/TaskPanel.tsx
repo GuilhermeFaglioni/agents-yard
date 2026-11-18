@@ -24,6 +24,7 @@ import { Dialog } from '../ui/Dialog';
 import { Tag, type TagTone } from '../ui/Tag';
 import { AssigneeAvatar } from './Assignee';
 import { Markdown } from './Markdown';
+import { SentLabel } from './StepsList';
 import { SubmissionModal } from './SubmissionModal';
 import { TaskForm } from './TaskForm';
 
@@ -39,13 +40,18 @@ const TONE: Record<TaskDTO['status'], TagTone> = {
 const bodyOf = (e: TaskEventDTO) => {
   const d = e.data as Record<string, unknown> | null;
   if (!d) return '';
-  return typeof d.body === 'string'
-    ? d.body
-    : typeof d.reason === 'string'
-      ? d.reason
-      : typeof d.summary === 'string'
-        ? d.summary
-        : '';
+  const primary =
+    typeof d.body === 'string'
+      ? d.body
+      : typeof d.reason === 'string'
+        ? d.reason
+        : typeof d.summary === 'string'
+          ? d.summary
+          : '';
+  const finalText = typeof d.finalText === 'string' ? d.finalText : '';
+  return [primary, finalText]
+    .filter((text) => text && text !== primary)
+    .join('\n\n');
 };
 
 export type TaskDetailProps = {
@@ -356,11 +362,16 @@ export function TaskActivityView({
   feed,
   taskId,
   agentName,
+  onOpenChannel,
 }: {
   events: TaskEventDTO[];
   feed: TaskFeed;
   taskId: string;
   agentName: (agentId: string) => string;
+  /** Abre a conversa de destino de um `message_sent`. */
+  onOpenChannel?:
+    | ((channelId: string, fromAgentId?: string) => void)
+    | undefined;
 }) {
   const { t } = useTranslation();
   const items: { key: string; at: string; node: React.ReactNode }[] = [
@@ -373,7 +384,28 @@ export function TaskActivityView({
           {e.actor.kind !== 'system' && e.actor.name
             ? ` · ${e.actor.name}`
             : ''}
-          {bodyOf(e) && <Markdown text={bodyOf(e)} />}
+          {e.kind === 'message_sent' && typeof e.data.to === 'string' ? (
+            <p className="ay-sent">
+              <SentLabel
+                keyPrefix="taskActivity"
+                to={e.data.to}
+                channelId={
+                  typeof e.data.channelId === 'string' ? e.data.channelId : null
+                }
+                onOpen={
+                  onOpenChannel
+                    ? (cid) =>
+                        onOpenChannel(
+                          cid,
+                          e.actor.kind === 'agent' ? e.actor.id : undefined,
+                        )
+                    : undefined
+                }
+              />
+            </p>
+          ) : (
+            bodyOf(e) && <Markdown text={bodyOf(e)} />
+          )}
         </>
       ),
     })),
@@ -504,6 +536,7 @@ export function TaskPanel({
         feed={fullFeed}
         taskId={task.id}
         agentName={(id) => agents.find((a) => a.id === id)?.name ?? '…'}
+        onOpenChannel={onSeeConversation}
       />
     );
   const isCreator =

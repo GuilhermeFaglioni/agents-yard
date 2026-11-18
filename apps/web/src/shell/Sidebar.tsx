@@ -2,6 +2,7 @@ import { AgentAvatar } from '@agents-yard/ui';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { avatarConfig } from '../chat/avatar';
+import type { DmEntry } from '../chat/dm';
 import type { AgentDTO, TeamDTO } from '../chat/types';
 import { TeamAvatar } from '../components/Assignee';
 import { PersonAvatar } from '../components/PersonAvatar';
@@ -12,7 +13,9 @@ export type SidebarProps = {
   userId: string;
   userName: string;
   orgName: string;
-  channels: { id: string; name: string }[];
+  channels: { id: string; name: string; unread?: number }[];
+  /** DMs em que a pessoa participa (nunca agente↔agente). */
+  dms: DmEntry[];
   agents: AgentDTO[];
   teams: TeamDTO[];
   presence: Record<string, Presence>;
@@ -30,6 +33,9 @@ export type SidebarProps = {
   onNavigate: (href: string) => void;
   onOpenPalette: () => void;
   onNewChannel: () => void;
+  onNewDm: () => void;
+  /** Abre (ou cria) a DM com o agente e navega até ela. */
+  onOpenAgentDm: (agentId: string) => void;
   onNewAgent: () => void;
   onNewTeam: () => void;
 };
@@ -56,6 +62,7 @@ function Section({
   label,
   addLabel,
   onAdd,
+  extra,
   rail,
   children,
 }: {
@@ -64,6 +71,8 @@ function Section({
   label: string;
   addLabel?: string;
   onAdd?: (() => void) | undefined;
+  /** Botões extras ao lado do "+" (ex.: ⚙ de Agentes e times). */
+  extra?: React.ReactNode;
   rail: boolean;
   children: React.ReactNode;
 }) {
@@ -97,6 +106,7 @@ function Section({
             +
           </button>
         )}
+        {extra}
       </div>
       <ul className="ay-sec-items">{children}</ul>
     </div>
@@ -118,14 +128,20 @@ export function Sidebar(p: SidebarProps) {
     tip: tipText,
     icon,
     badge,
+    onPick,
+    active: forcedActive,
+    title,
   }: {
     href: string;
     label: string;
     tip?: string;
     icon: React.ReactNode;
     badge?: { n: number; tone: 'accent' | 'warn' } | undefined;
+    onPick?: () => void;
+    active?: boolean;
+    title?: string;
   }) => {
-    const active = isActive(href, p.pathname, p.search);
+    const active = forcedActive ?? isActive(href, p.pathname, p.search);
     const text = tipText ?? label;
     return (
       <li key={href + label}>
@@ -134,10 +150,12 @@ export function Sidebar(p: SidebarProps) {
           className={`ay-it${active ? ' on' : ''}`}
           aria-current={active ? 'page' : undefined}
           aria-label={badge ? `${label} (${badge.n})` : label}
+          title={p.rail ? undefined : title}
           onClick={(e) => {
             if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
             e.preventDefault();
-            p.onNavigate(href);
+            if (onPick) onPick();
+            else p.onNavigate(href);
           }}
           onMouseEnter={(e) => showTip(e.currentTarget, text)}
           onFocus={(e) => showTip(e.currentTarget, text)}
@@ -216,8 +234,43 @@ export function Sidebar(p: SidebarProps) {
                   #
                 </span>
               ),
+              badge: c.unread ? { n: c.unread, tone: 'accent' } : undefined,
             }),
           )}
+        </Section>
+
+        <Section
+          id="dms"
+          userId={p.userId}
+          label={t('dmSection')}
+          addLabel={t('dmNew')}
+          onAdd={p.onNewDm}
+          rail={p.rail}
+        >
+          {!p.rail && !p.dms.some((d) => d.dmWith.kind === 'member') && (
+            <li>
+              <button
+                type="button"
+                className="ay-it ay-it-empty"
+                onClick={p.onNewDm}
+              >
+                {t('dmStart')}
+              </button>
+            </li>
+          )}
+          {p.dms
+            .filter((d) => d.dmWith.kind === 'member')
+            .map((d) =>
+              item({
+                href: `/channels/${d.id}`,
+                label: d.dmWith.name,
+                tip: d.dmWith.name,
+                icon: (
+                  <PersonAvatar id={d.dmWith.id} name={d.dmWith.name} small />
+                ),
+                badge: d.unread ? { n: d.unread, tone: 'accent' } : undefined,
+              }),
+            )}
         </Section>
 
         <Section
@@ -251,14 +304,45 @@ export function Sidebar(p: SidebarProps) {
           label={t('agents')}
           addLabel={t('agentNew')}
           onAdd={p.isOwner ? p.onNewAgent : undefined}
+          extra={
+            <button
+              type="button"
+              className={`ay-icon-btn sm gear${p.pathname === '/agents' ? ' on' : ''}`}
+              aria-current={p.pathname === '/agents' ? 'page' : undefined}
+              aria-label={t('agentsAndTeams')}
+              title={p.rail ? undefined : t('agentsAndTeams')}
+              onClick={() => p.onNavigate('/agents')}
+              onMouseEnter={(e) =>
+                showTip(e.currentTarget, t('agentsAndTeams'))
+              }
+              onFocus={(e) => showTip(e.currentTarget, t('agentsAndTeams'))}
+              onMouseLeave={() => setTip(null)}
+              onBlur={() => setTip(null)}
+            >
+              ⚙
+            </button>
+          }
           rail={p.rail}
         >
           {p.agents.map((a) => {
             const pr = p.presence[a.id];
+            const dm = p.dms.find(
+              (d) => d.dmWith.kind === 'agent' && d.dmWith.id === a.id,
+            );
+            const unread = dm?.unread ?? 0;
+            const waiting = pr?.waiting ?? 0;
+            const notes = [
+              unread > 0 ? t('sbUnread', { count: unread }) : '',
+              waiting > 0 ? t('sbApproval', { count: waiting }) : '',
+            ].filter(Boolean);
+            const text = [a.name, stateLabel(a), ...notes].join(' · ');
             return item({
-              href: `/agents?tab=agents&id=${a.id}`,
+              href: dm ? `/channels/${dm.id}` : `/agents?tab=agents&id=${a.id}`,
               label: a.name,
-              tip: `${a.name} · ${stateLabel(a)}`,
+              tip: `${text} · ${t('dmSend')}`,
+              title: `${text} · ${t('dmSend')}`,
+              active: !!dm && p.pathname === `/channels/${dm.id}`,
+              onPick: () => p.onOpenAgentDm(a.id),
               icon: (
                 <span className="ay-av-wrap">
                   <AgentAvatar
@@ -275,18 +359,13 @@ export function Sidebar(p: SidebarProps) {
                   />
                 </span>
               ),
-              badge: pr?.waiting ? { n: pr.waiting, tone: 'warn' } : undefined,
+              badge:
+                waiting > 0
+                  ? { n: waiting, tone: 'warn' }
+                  : unread > 0
+                    ? { n: unread, tone: 'accent' }
+                    : undefined,
             });
-          })}
-          {item({
-            href: '/agents',
-            label: t('agentsAndTeams'),
-            tip: t('agentsAndTeams'),
-            icon: (
-              <span className="hash" aria-hidden="true">
-                ⚙
-              </span>
-            ),
           })}
         </Section>
 
@@ -311,6 +390,20 @@ export function Sidebar(p: SidebarProps) {
       <div className="ay-sb-foot">
         <PersonAvatar id={p.userId} name={p.userName} small />
         <span className="me">{p.userName}</span>
+        <button
+          type="button"
+          className={`ay-icon-btn${p.pathname === '/settings' ? ' on' : ''}`}
+          aria-current={p.pathname === '/settings' ? 'page' : undefined}
+          aria-label={t('settings')}
+          title={p.rail ? undefined : t('settings')}
+          onClick={() => p.onNavigate('/settings')}
+          onMouseEnter={(e) => showTip(e.currentTarget, t('settings'))}
+          onFocus={(e) => showTip(e.currentTarget, t('settings'))}
+          onMouseLeave={() => setTip(null)}
+          onBlur={() => setTip(null)}
+        >
+          ⚙
+        </button>
         <button
           type="button"
           className="ay-icon-btn"

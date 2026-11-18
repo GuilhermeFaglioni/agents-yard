@@ -108,6 +108,7 @@ it('hydrates task references and sends them only to channel members', async () =
     clientId: null,
     rootMessageId: null,
     taskId,
+    sentByTask: null,
     author: { kind: 'system' },
     runId: null,
   };

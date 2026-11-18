@@ -1732,10 +1732,121 @@ it('A8: prompt de chefe respeita a ordem fixa de contexto, mensagem e regras', a
         'Contexto recente do canal (não responda a isto):',
         '---',
         'Responda agora a Member: mensagem atual',
-        'Responda só à mensagem atual; não comente suas respostas ou silêncios anteriores. Para pedir algo a outro agente use `delegate`; @menção no seu texto não chama ninguém. Se a pessoa pedir para você acionar outro agente ("pede pro X", "pergunta ao X"), use `delegate` em vez de responder você mesmo.',
+        'Responda só à mensagem atual; não comente suas respostas ou silêncios anteriores. Para pedir algo a outro agente use `delegate`; @menção no seu texto não chama ninguém. Se a pessoa pedir para você acionar outro agente ("pede pro X", "pergunta ao X"), use `delegate` em vez de responder você mesmo. Para falar em outro canal ou com alguém diretamente, use `send_message`.',
         'Se for conversa entre pessoas, chame `stay_silent` e não escreva nada. Se outro agente do elenco é mais adequado, use `delegate`. Senão, faça você mesmo.',
       ].join('\n'),
     );
+  } finally {
+    await f.close();
+  }
+});
+
+it('A3: prompt de tarefa orienta comunicação pelo send_message', async () => {
+  let prompt = '';
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run(turn) {
+      prompt = turn.prompt;
+      yield { type: 'done', text: 'ok', sessionId: null };
+    },
+  }));
+  try {
+    await f.engine.createTask({
+      orgId: f.orgId,
+      channelId: f.channelId,
+      author: { kind: 'member', memberId: f.memberId },
+      title: 'Avisar o canal',
+      criteria: ['O canal recebeu a mensagem'],
+      assigneeAgentId: f.yardieId,
+      verifierAgentId: f.yardieId,
+    });
+    const runId = f.queue.jobs[0]?.payload.runId;
+    if (!runId) throw new Error('Task run was not queued');
+
+    await f.engine.executeRun(runId);
+
+    expect(prompt).toContain(
+      'Se a tarefa pede comunicar algo no chat, use `send_message`; seu texto final não aparece no chat.',
+    );
+  } finally {
+    await f.close();
+  }
+});
+
+it('A4: execução message usa D3 do canal e posta a resposta no mesmo canal', async () => {
+  let prompt = '';
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run(turn) {
+      prompt = turn.prompt;
+      yield { type: 'done', text: 'Resposta do Yardie.', sessionId: null };
+    },
+  }));
+  try {
+    const revisorId = newId();
+    await f.db.insert(schema.agents).values({
+      id: revisorId,
+      orgId: f.orgId,
+      name: 'Revisor',
+      handle: 'revisor',
+      role: 'agent',
+      instructions: '',
+      brain: 'claude_code',
+    });
+    await f.db.insert(schema.channelMembers).values({
+      id: newId(),
+      orgId: f.orgId,
+      channelId: f.channelId,
+      agentId: revisorId,
+    });
+    const base = Date.UTC(2026, 10, 17, 12);
+    await insertChannelMessage(f, 'Contexto anterior.', new Date(base));
+    const triggerMessageId = newId();
+    const runId = newId();
+    await f.db.insert(schema.messages).values({
+      id: triggerMessageId,
+      orgId: f.orgId,
+      channelId: f.channelId,
+      authorKind: 'agent',
+      authorAgentId: revisorId,
+      body: 'Pode revisar esta proposta?',
+      hop: 1,
+      rootMessageId: (
+        await f.db
+          .select({ id: schema.messages.id })
+          .from(schema.messages)
+          .where(eq(schema.messages.authorMemberId, f.memberId))
+      )[0]?.id,
+      createdAt: new Date(base + 1000),
+    });
+    await f.db.insert(schema.agentRuns).values({
+      id: runId,
+      orgId: f.orgId,
+      agentId: f.yardieId,
+      channelId: f.channelId,
+      triggerMessageId,
+      status: 'queued',
+      turnSeq: 1,
+      hop: 1,
+      reason: 'message',
+      transcript: { version: 1, turns: [] },
+    });
+
+    await f.engine.executeRun(runId);
+
+    expect(prompt).toContain('[Member] Contexto anterior.');
+    expect(prompt).toContain(
+      'Responda agora a @revisor: Pode revisar esta proposta?',
+    );
+    const [reply] = await f.db
+      .select()
+      .from(schema.messages)
+      .where(eq(schema.messages.runId, runId));
+    expect(reply).toMatchObject({
+      channelId: f.channelId,
+      authorAgentId: f.yardieId,
+      body: 'Resposta do Yardie.',
+    });
   } finally {
     await f.close();
   }
@@ -1809,7 +1920,7 @@ it('A8: prompt de filha usa task exata após contexto e elenco', async () => {
         '---',
         '@yardie pediu: Compare os argumentos sem resumir o contexto.',
         'Agentes neste canal:\n@yardie — Yardie: ',
-        'Responda só à mensagem atual; não comente suas respostas ou silêncios anteriores. Para pedir algo a outro agente use `delegate`; @menção no seu texto não chama ninguém. Se a pessoa pedir para você acionar outro agente ("pede pro X", "pergunta ao X"), use `delegate` em vez de responder você mesmo.',
+        'Responda só à mensagem atual; não comente suas respostas ou silêncios anteriores. Para pedir algo a outro agente use `delegate`; @menção no seu texto não chama ninguém. Se a pessoa pedir para você acionar outro agente ("pede pro X", "pergunta ao X"), use `delegate` em vez de responder você mesmo. Para falar em outro canal ou com alguém diretamente, use `send_message`.',
       ].join('\n'),
     );
   } finally {
@@ -2103,6 +2214,27 @@ it('does not mark a blank task turn as empty_reply when it records a reminder', 
       .from(schema.tasks)
       .where(eq(schema.tasks.id, task.id));
     expect(reminder?.reminders).toBe(1);
+    expect(
+      (await f.db.select().from(schema.agentRunSteps)).some(
+        ({ kind, data }) =>
+          kind === 'error' &&
+          data !== null &&
+          typeof data === 'object' &&
+          'code' in data &&
+          data.code === 'empty_reply',
+      ),
+    ).toBe(false);
+
+    await f.engine.executeRun(runId);
+
+    expect(await f.engine.loadRun(runId)).toMatchObject({
+      status: 'done',
+      errorCode: null,
+    });
+    expect(await f.engine.loadTask(f.orgId, task.id)).toMatchObject({
+      status: 'blocked',
+      blocker: { code: 'no_completion' },
+    });
     expect(
       (await f.db.select().from(schema.agentRunSteps)).some(
         ({ kind, data }) =>
@@ -2502,6 +2634,12 @@ it('executa tarefa, nova sessão de verificação e aprovação sem passos MCP s
         output: outcome.content,
       };
       yield {
+        type: 'text_delta',
+        text: verify
+          ? 'Aprovei a tarefa.'
+          : 'Postei no canal e enviei para verificação.',
+      };
+      yield {
         type: 'done',
         text: verify ? 'Tarefa aprovada.' : 'Trabalho concluído.',
         sessionId: 'assignee-session',
@@ -2563,11 +2701,35 @@ it('executa tarefa, nova sessão de verificação e aprovação sem passos MCP s
     expect(
       (await f.engine.loadTaskEvents(f.orgId, task.id)).map(({ kind }) => kind),
     ).toEqual(['created', 'started', 'submitted', 'approved']);
+    const taskEvents = await f.engine.loadTaskEvents(f.orgId, task.id);
+    expect(taskEvents[2]?.data).toMatchObject({
+      summary: 'Documentação atualizada.',
+      finalText: 'Trabalho concluído.',
+    });
+    expect(taskEvents[3]?.data).toMatchObject({
+      finalText: 'Tarefa aprovada.',
+    });
     const agentMessages = (await f.db.select().from(schema.messages)).filter(
       ({ taskId: messageTaskId, authorKind }) =>
         messageTaskId === task.id && authorKind === 'agent',
     );
-    expect(agentMessages).toHaveLength(2);
+    expect(agentMessages).toHaveLength(0);
+    const finalSteps = (await f.db.select().from(schema.agentRunSteps)).filter(
+      ({ kind, data }) =>
+        kind === 'message' &&
+        data !== null &&
+        typeof data === 'object' &&
+        'text' in data,
+    );
+    expect(finalSteps).toMatchObject([
+      { runId: taskRunId, data: { text: 'Trabalho concluído.' } },
+      { runId: verifyRunId, data: { text: 'Tarefa aprovada.' } },
+    ]);
+    expect(
+      (f.events as Array<{ type: string }>).some(
+        ({ type }) => type === 'run.delta',
+      ),
+    ).toBe(false);
     const taskSteps = (await f.db.select().from(schema.agentRunSteps)).filter(
       ({ kind }) => kind === 'task',
     );
@@ -2747,6 +2909,32 @@ it('runs verification with a different agent from the task assignee', async () =
       agentId: verifierId,
       reason: 'verify',
     });
+    const sentMessageId = newId();
+    const taskEvents = await f.engine.loadTaskEvents(f.orgId, task.id);
+    await f.db.insert(schema.messages).values({
+      id: sentMessageId,
+      orgId: f.orgId,
+      channelId: f.channelId,
+      authorKind: 'agent',
+      authorAgentId: f.yardieId,
+      body: 'Mensagem enviada pelo sistema.',
+      hop: 0,
+      runId: taskRunId,
+      sentByTaskId: task.id,
+    });
+    await f.db.insert(schema.taskEvents).values({
+      id: newId(),
+      taskId: task.id,
+      orgId: f.orgId,
+      seq: taskEvents.length + 1,
+      kind: 'message_sent',
+      actorAgentId: f.yardieId,
+      data: {
+        to: '#geral',
+        channelId: f.channelId,
+        messageId: sentMessageId,
+      },
+    });
     await f.engine.executeRun(verifyRunId);
 
     expect(turnAgents).toEqual([f.yardieId, verifierId]);
@@ -2756,6 +2944,9 @@ it('runs verification with a different agent from the task assignee', async () =
       'Resumo entregue: Implementation complete.',
     );
     expect(verifyTurn?.prompt).toContain('Acceptance criterion met.');
+    expect(verifyTurn?.prompt).toContain(
+      'Registros do sistema (confiáveis):\nEnviou para #geral: «Mensagem enviada pelo sistema.»',
+    );
     expect(verifyTurn?.prompt).toContain('Child without a delivery');
     expect(verifyTurn?.prompt).toContain('Child criterion');
     expect(verifyTurn?.prompt).toContain('sem entrega');
@@ -4060,6 +4251,81 @@ it('A1: esconde chamadas MCP de delegate e stay_silent com resultado pareado', a
   }
 });
 
+it('mantém visível o erro de send_message e oculta o envio bem-sucedido', async () => {
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run() {
+      yield {
+        type: 'tool_call',
+        toolUseId: 'failed-send',
+        name: 'mcp__yard__send_message',
+        input: { to: '@missing', text: 'Mensagem.' },
+        origin: 'native',
+      };
+      yield {
+        type: 'tool_result',
+        toolUseId: 'failed-send',
+        ok: false,
+        output: 'Destino inválido: use #canal, @agente ou @pessoa.',
+      };
+      yield {
+        type: 'tool_call',
+        toolUseId: 'successful-send',
+        name: 'mcp__yard__send_message',
+        input: { to: '#geral', text: 'Mensagem.' },
+        origin: 'native',
+      };
+      yield {
+        type: 'tool_result',
+        toolUseId: 'successful-send',
+        ok: true,
+        output: 'Enviado para #geral.',
+      };
+      yield { type: 'done', text: 'feito', sessionId: null };
+    },
+  }));
+  try {
+    const runId = await insertRun(f, '@yardie', new Date());
+    await f.engine.executeRun(runId);
+    const steps = await f.db
+      .select()
+      .from(schema.agentRunSteps)
+      .where(eq(schema.agentRunSteps.runId, runId))
+      .orderBy(schema.agentRunSteps.seq);
+    const toolSteps = steps.filter(
+      (step) => step.kind === 'tool_call' || step.kind === 'tool_result',
+    );
+    expect(toolSteps.map((step) => step.kind)).toEqual([
+      'tool_call',
+      'tool_result',
+    ]);
+    expect(toolSteps[0]?.data).toMatchObject({
+      name: 'mcp__yard__send_message',
+      toolUseId: 'failed-send',
+    });
+    expect(toolSteps[1]?.data).toMatchObject({
+      ok: false,
+      output: 'Destino inválido: use #canal, @agente ou @pessoa.',
+    });
+    const publishedSteps = (
+      f.events as Array<{ type: string; step?: Record<string, unknown> }>
+    )
+      .filter((event) => event.type === 'run.step')
+      .map((event) => event.step);
+    expect(publishedSteps).toMatchObject([
+      { toolUseId: 'failed-send', kind: 'tool_call' },
+      {
+        toolUseId: 'failed-send',
+        kind: 'tool_result',
+        ok: false,
+        summary: 'Destino inválido: use #canal, @agente ou @pessoa.',
+      },
+    ]);
+  } finally {
+    await f.close();
+  }
+});
+
 it('A2: pendência sem texto aguarda aprovação sem empty_reply', async () => {
   const f = await createEngineFixture();
   try {
@@ -4108,6 +4374,85 @@ it('A2: pendência sem texto aguarda aprovação sem empty_reply', async () => {
       ),
     ).toHaveLength(0);
     expect(f.queue.jobs).toHaveLength(0);
+  } finally {
+    await f.close();
+  }
+});
+
+it('mantém em privado o texto de espera de task com aprovação pendente', async () => {
+  const f = await createEngineFixture();
+  try {
+    const events: unknown[] = [];
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: {
+        publish(event) {
+          events.push(event);
+        },
+      },
+    });
+    const engine = createEngine({
+      db: f.db,
+      queue: f.queue,
+      events: {
+        publish(event) {
+          events.push(event);
+        },
+      },
+      gateway,
+      brainFor: () => ({
+        kind: 'claude_code',
+        async *run(turn) {
+          await gateway.permission(requireTurnCtx(turn), {
+            tool: 'Read',
+            input: { file_path: '/etc/hosts' },
+            workdir: '/work/agent',
+            home: '/home/runner',
+          });
+          yield {
+            type: 'done',
+            text: 'Aguardando aprovação.',
+            sessionId: null,
+          };
+        },
+      }),
+    });
+    const task = await engine.createTask({
+      orgId: f.orgId,
+      channelId: f.channelId,
+      author: { kind: 'member', memberId: f.memberId },
+      title: 'Read protected file',
+      criteria: ['Review the protected file'],
+      assigneeAgentId: f.yardieId,
+      verifierAgentId: f.yardieId,
+    });
+    const runId = f.queue.jobs[0]?.payload.runId;
+    if (!runId) throw new Error('Task run was not queued');
+
+    await engine.executeRun(runId);
+
+    expect(await engine.loadRun(runId)).toMatchObject({
+      status: 'waiting_approval',
+      errorCode: null,
+    });
+    expect(await f.db.select().from(schema.approvals)).toHaveLength(1);
+    expect(
+      (await f.db.select().from(schema.messages)).filter(
+        ({ authorKind }) => authorKind === 'agent',
+      ),
+    ).toHaveLength(0);
+    expect(
+      (await engine.loadTaskEvents(f.orgId, task.id)).at(-1),
+    ).toMatchObject({
+      kind: 'run_summary',
+      data: { summary: 'Aguardando aprovação.', reason: 'task', runId },
+    });
+    expect(
+      (events as Array<{ type: string }>).some(
+        ({ type }) => type === 'run.delta',
+      ),
+    ).toBe(false);
   } finally {
     await f.close();
   }

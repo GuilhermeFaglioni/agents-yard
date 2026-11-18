@@ -1,3 +1,4 @@
+import { AgentAvatar } from '@agents-yard/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Outlet,
@@ -5,12 +6,20 @@ import {
   useRouter,
   useRouterState,
 } from '@tanstack/react-router';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { avatarConfig } from '../chat/avatar';
+import { applyDmLive, channelEntries, dmEntries } from '../chat/dm';
 import type { RunDTO } from '../chat/types';
-import { applyTheme, readTheme } from '../lib/theme';
+import { NewDmModal } from '../components/NewDmModal';
+import { PersonAvatar } from '../components/PersonAvatar';
+import { applyTheme, readTheme, THEME_EVENT } from '../lib/theme';
 import { AppShell } from '../shell/AppShell';
-import { CommandPalette, type PaletteItem } from '../shell/CommandPalette';
+import {
+  CommandPalette,
+  goPalette,
+  type PaletteItem,
+} from '../shell/CommandPalette';
 import { presenceFromAgents, trackRuns } from '../shell/presence';
 import { Sidebar } from '../shell/Sidebar';
 import { TaskFeedContext } from '../tasks/feedContext';
@@ -99,8 +108,14 @@ function Layout() {
   const qc = useQueryClient();
   const toast = useToast();
   const [theme, setTheme] = useState(readTheme);
+  useEffect(() => {
+    const sync = () => setTheme(readTheme());
+    window.addEventListener(THEME_EVENT, sync);
+    return () => window.removeEventListener(THEME_EVENT, sync);
+  }, []);
   const [palette, setPalette] = useState(false);
   const [creating, setCreating] = useState(false);
+  const [newDm, setNewDm] = useState(false);
   const [runs, setRuns] = useState<Record<string, RunDTO>>({});
   const [feed, setFeed] = useState<TaskFeed>({});
   const pathname = useRouterState({ select: (s) => s.location.pathname });
@@ -133,6 +148,34 @@ function Layout() {
     (e) => {
       setRuns((r) => trackRuns(r, e));
       setFeed((f) => trackTaskFeed(f, e));
+      applyDmLive({
+        event: e,
+        qc,
+        orgId,
+        currentChannelId: /^\/channels\/([^/]+)/.exec(pathname)?.[1] ?? null,
+        notify: ({ channelId, from, preview }) =>
+          toast.push({
+            text: t('dmToast', { name: from.name, preview }),
+            lead:
+              from.kind === 'agent' ? (
+                <AgentAvatar
+                  config={avatarConfig(
+                    agents.data?.find((a) => a.id === from.id)?.avatar ?? null,
+                  )}
+                  seed={from.id}
+                  state="idle"
+                  size={26}
+                  label={from.name}
+                />
+              ) : (
+                <PersonAvatar id={from.id} name={from.name} small />
+              ),
+            action: {
+              label: t('dmToastOpen'),
+              onClick: () => navigate(`/channels/${channelId}`),
+            },
+          }),
+      });
     },
   );
   // estado da lateral: AgentDTO.activity (snapshot + agent.activity) + execuções ao vivo
@@ -147,8 +190,13 @@ function Layout() {
     applyTheme(next);
     setTheme(next);
   };
+  const people = useQuery({
+    queryKey: ['orgMembers', orgId],
+    queryFn: () => api.orgMembers(orgId),
+    enabled: !!org && newDm,
+  });
   const items: PaletteItem[] = [
-    ...(channels.data ?? []).map((c) => ({
+    ...channelEntries(channels.data ?? []).map((c) => ({
       id: c.id,
       kind: 'channel' as const,
       label: c.name,
@@ -180,6 +228,17 @@ function Layout() {
     navigate(`/channels/${channel.id}`);
   };
 
+  const openDm = async (target: { kind: 'agent' | 'member'; id: string }) => {
+    const channel = await api.openDm(orgId, target);
+    applyTeamEvent(qc, orgId, { type: 'channel.created', channel });
+    navigate(`/channels/${channel.id}`);
+  };
+
+  const openDmSafe = (target: { kind: 'agent' | 'member'; id: string }) =>
+    openDm(target).catch(() =>
+      toast.push({ tone: 'bad', text: t('dmOpenFailed') }),
+    );
+
   return (
     <>
       <AppShell
@@ -190,7 +249,8 @@ function Layout() {
             userId={session.user.id}
             userName={session.user.name}
             orgName={org?.name ?? t('title')}
-            channels={channels.data ?? []}
+            channels={channelEntries(channels.data ?? [])}
+            dms={dmEntries(channels.data ?? [])}
             agents={agents.data ?? []}
             teams={teams.data ?? []}
             presence={presence}
@@ -209,6 +269,11 @@ function Layout() {
             }}
             onOpenPalette={() => setPalette(true)}
             onNewChannel={() => setCreating(true)}
+            onNewDm={() => setNewDm(true)}
+            onOpenAgentDm={(id) => {
+              closeDrawer();
+              void openDmSafe({ kind: 'agent', id });
+            }}
             onNewAgent={() => navigate('/agents?tab=agents&new=agent')}
             onNewTeam={() => navigate('/agents?tab=teams&new=team')}
           />
@@ -224,8 +289,16 @@ function Layout() {
           onClose={() => setPalette(false)}
           onGo={(it) => {
             setPalette(false);
-            navigate(it.href);
+            goPalette(it, { navigate, openDm: (tg) => void openDmSafe(tg) });
           }}
+        />
+      )}
+      {newDm && (
+        <NewDmModal
+          people={people.data ?? []}
+          selfId={org?.memberId ?? ''}
+          onPick={openDm}
+          onClose={() => setNewDm(false)}
         />
       )}
       {creating && (

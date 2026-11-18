@@ -24,6 +24,17 @@ it('R5: DTOs carregam o motivo da execução e a raiz da cadeia', async () => {
       instructions: 'DTO',
       brain: 'claude_code',
     });
+    await db.insert(schema.user).values({
+      id: 'user-dto',
+      name: 'DTO owner',
+      email: 'dto-owner@example.test',
+    });
+    await db.insert(schema.members).values({
+      id: 'member-dto',
+      orgId: 'org-dto',
+      userId: 'user-dto',
+      role: 'owner',
+    });
     await db.insert(schema.agents).values({
       id: 'parent-agent-dto',
       orgId: 'org-dto',
@@ -31,6 +42,17 @@ it('R5: DTOs carregam o motivo da execução e a raiz da cadeia', async () => {
       handle: 'parent_dto',
       instructions: 'DTO',
       brain: 'claude_code',
+    });
+    await db.insert(schema.tasks).values({
+      id: 'task-dto',
+      orgId: 'org-dto',
+      title: 'Task title',
+      criteria: [{ id: 'criterion-dto', text: 'Deliver the message' }],
+      assigneeKind: 'agent',
+      assigneeAgentId: 'agent-dto',
+      verifierAgentId: 'agent-dto',
+      createdByMemberId: 'member-dto',
+      status: 'in_progress',
     });
     await db.insert(schema.messages).values([
       {
@@ -49,6 +71,15 @@ it('R5: DTOs carregam o motivo da execução e a raiz da cadeia', async () => {
         body: 'Child',
         hop: 1,
         rootMessageId: 'message-root-dto',
+      },
+      {
+        id: 'message-sent-by-task-dto',
+        orgId: 'org-dto',
+        channelId: 'channel-dto',
+        authorKind: 'system',
+        body: 'Task message',
+        hop: 0,
+        sentByTaskId: 'task-dto',
       },
     ]);
     await db.insert(schema.agentRuns).values({
@@ -82,6 +113,9 @@ it('R5: DTOs carregam o motivo da execução e a raiz da cadeia', async () => {
     expect(await loadMessage(db, 'message-child-dto')).toMatchObject({
       rootMessageId: 'message-root-dto',
       taskId: null,
+    });
+    expect(await loadMessage(db, 'message-sent-by-task-dto')).toMatchObject({
+      sentByTask: { id: 'task-dto', title: 'Task title' },
     });
     expect(await loadRun(db, 'run-dto')).toMatchObject({
       reason: 'handoff',

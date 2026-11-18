@@ -46,9 +46,18 @@ export type MessageDTO = {
   taskId?: string | null;
   /** Raiz da cadeia (§6); opcional para tolerar servidor anterior ao passo 3. */
   rootMessageId?: string | null;
+  /** Mensagem enviada por `send_message` dentro de uma tarefa (selo "via tarefa"). */
+  sentByTask?: { id: string; title: string } | null;
 };
 
-export type RunReason = 'mention' | 'chief' | 'handoff' | 'task' | 'verify';
+export type RunReason =
+  | 'mention'
+  | 'chief'
+  | 'handoff'
+  | 'task'
+  | 'verify'
+  | 'dm'
+  | 'message';
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
 export type AgentDTO = {
@@ -99,6 +108,10 @@ export type ChannelDTO = {
   chiefAgentId: string | null;
   agentsAlwaysReply: boolean;
   createdAt: string;
+  /** `dm`: conversa direta; a UI mostra o outro participante (`dmWith`), nunca o `name`. */
+  kind: 'channel' | 'dm';
+  dmWith: MemberRef | null;
+  unread: number;
 };
 
 export type MemberRef =
@@ -109,6 +122,7 @@ export type MemberRef =
       handle: string;
       name: string;
       role: 'agent' | 'workspace_bot';
+      avatar?: unknown | null;
     };
 
 export type RunDTO = {
@@ -133,7 +147,17 @@ export type StepDTO = {
   runId: string;
   channelId: string;
   seq: number;
-  kind: 'tool_call' | 'tool_result' | 'delegate' | 'silent';
+  kind:
+    | 'tool_call'
+    | 'tool_result'
+    | 'delegate'
+    | 'silent'
+    | 'message_sent'
+    | 'final';
+  /** Só em passo `message_sent`: destino ("#canal", "@handle" ou nome) e a conversa/mensagem. */
+  to?: string;
+  targetChannelId?: string;
+  messageId?: string;
   /** Só em passo `delegate`. */
   agent?: string | null;
   task?: string | null;
@@ -258,7 +282,10 @@ export type TaskEventKind =
   | 'commented'
   | 'canceled'
   | 'reminded'
-  | 'edited';
+  | 'edited'
+  | 'waiting_children'
+  | 'message_sent'
+  | 'run_summary';
 
 export type TaskEventDTO = {
   id: string;
@@ -281,6 +308,7 @@ export type TeamEvent =
   | { type: 'channel.created'; channel: ChannelDTO }
   | { type: 'channel.updated'; channel: ChannelDTO }
   | { type: 'channel.members'; channelId: string; members: MemberRef[] }
+  | { type: 'channel.unread'; channelId: string; unread: number }
   | { type: 'agent.updated'; agent: AgentDTO }
   | { type: 'agent.deleted'; agentId: string }
   | { type: 'agent.activity'; agentId: string; activity: AgentActivity }
@@ -295,7 +323,28 @@ export type ChannelEvent =
   | { type: 'approval.updated'; approval: ApprovalDTO }
   | { type: 'question.updated'; question: QuestionDTO };
 
-export type ServerEvent = ChannelEvent | TeamEvent | TaskEvent;
+/** Toast de DM recebida (§5): só chega a quem não está vendo a conversa. */
+export type NotificationEvent = {
+  type: 'notification';
+  kind: 'dm';
+  channelId: string;
+  from: MemberRef;
+  preview: string;
+};
+
+/** DM agente↔agente de um agente (`GET /agents/:id/dms`). */
+export type AgentDmDTO = {
+  channelId: string;
+  with: MemberRef;
+  messageCount: number;
+  lastAt: string | null;
+};
+
+export type ServerEvent =
+  | ChannelEvent
+  | TeamEvent
+  | TaskEvent
+  | NotificationEvent;
 
 /** Mensagem de agente vinculada a uma tarefa (R5): `channelId` chega nulo para tarefa sem canal. */
 export const isTaskMessage = (

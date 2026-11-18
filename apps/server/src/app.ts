@@ -1,6 +1,7 @@
 import type { Db } from '@agents-yard/db';
 import { schema } from '@agents-yard/db';
 import {
+  type AgentDmDTO,
   type AgentDTO,
   type ChannelDTO,
   EngineError,
@@ -108,6 +109,18 @@ type Engine = {
     agentId: string,
   ) => Promise<TeamDTO>;
   listChannels: (orgId: string, memberId: string) => Promise<ChannelDTO[]>;
+  listAgentDms: (orgId: string, agentId: string) => Promise<AgentDmDTO[]>;
+  openDm: (
+    orgId: string,
+    memberId: string,
+    ref: { kind: 'agent' | 'member'; id: string },
+  ) => Promise<{ channel: ChannelDTO; created: boolean }>;
+  markChannelRead: (
+    orgId: string,
+    channelId: string,
+    memberId: string,
+    messageId: string,
+  ) => Promise<number>;
   loadChannel: (orgId: string, channelId: string) => Promise<ChannelDTO>;
   createChannel: (
     orgId: string,
@@ -273,6 +286,10 @@ const channelPatchInput = z
 const channelMemberInput = z
   .object({ kind: z.enum(['agent', 'member']), id: z.string().min(1) })
   .strict();
+const dmInput = z
+  .object({ kind: z.enum(['agent', 'member']), id: z.string().min(1) })
+  .strict();
+const channelReadInput = z.object({ messageId: z.string().min(1) }).strict();
 const teamCreateInput = z
   .object({
     name: z.string().trim().min(1).max(80),
@@ -413,11 +430,15 @@ export function createApp({
         (c.req.method === 'POST' || c.req.method === 'DELETE');
       const bodylessTeamDelete =
         c.req.method === 'DELETE' && /\/teams\/[^/]+$/.test(c.req.path);
+      const bodylessChannelMemberDelete =
+        c.req.method === 'DELETE' &&
+        /\/channels\/[^/]+\/members\/[^/]+\/[^/]+$/.test(c.req.path);
       if (
         contentType !== 'application/json' &&
         !bodylessTaskCancel &&
         !bodylessTeamMember &&
-        !bodylessTeamDelete
+        !bodylessTeamDelete &&
+        !bodylessChannelMemberDelete
       )
         return c.json(
           {
@@ -485,9 +506,23 @@ export function createApp({
           eq(schema.channelMembers.memberId, member.id),
         ),
       );
+    if (!channelMember && channel.kind === 'dm') {
+      const [personParticipant] = await db
+        .select({ id: schema.channelMembers.id })
+        .from(schema.channelMembers)
+        .where(
+          and(
+            eq(schema.channelMembers.channelId, channelId),
+            isNotNull(schema.channelMembers.memberId),
+          ),
+        );
+      if (personParticipant)
+        throw new HttpError(404, 'not_found', 'Channel not found');
+      return { channel, member, channelMember: undefined };
+    }
     if (!channelMember)
       throw new HttpError(403, 'not_member', 'Not a member of this channel');
-    return { channel, member };
+    return { channel, member, channelMember };
   };
   const requireVisibleTask = async (
     orgId: string,
@@ -640,6 +675,20 @@ export function createApp({
     const channels = await engine.listChannels(orgId, member.id);
     return c.json({ channels });
   });
+  app.post('/api/orgs/:orgId/dms', async (c) => {
+    const orgId = c.req.param('orgId');
+    const member = await requireOrg(orgId, c.get('session').user.id);
+    const input = dmInput.safeParse(await c.req.json().catch(() => null));
+    if (!input.success) throw new HttpError(400, 'invalid_body', 'Invalid DM');
+    const result = await engine.openDm(orgId, member.id, input.data);
+    if (result.created)
+      await publishTeamEvent({
+        type: 'channel.created',
+        orgId,
+        channelId: result.channel.id,
+      });
+    return c.json({ channel: result.channel }, result.created ? 201 : 200);
+  });
   app.get('/api/orgs/:orgId/agents', async (c) => {
     const orgId = c.req.param('orgId');
     const member = await requireOrg(orgId, c.get('session').user.id);
@@ -655,6 +704,11 @@ export function createApp({
       }),
     );
     return c.json({ agents: visibleAgents });
+  });
+  app.get('/api/orgs/:orgId/agents/:agentId/dms', async (c) => {
+    const { orgId, agentId } = c.req.param();
+    await requireOrg(orgId, c.get('session').user.id);
+    return c.json({ dms: await engine.listAgentDms(orgId, agentId) });
   });
   app.post('/api/orgs/:orgId/agents', async (c) => {
     const orgId = c.req.param('orgId');
@@ -861,6 +915,39 @@ export function createApp({
     await requireChannel(orgId, channelId, session.user.id);
     const members = await engine.listChannelMembers(channelId);
     return c.json({ members });
+  });
+  app.post('/api/orgs/:orgId/channels/:channelId/read', async (c) => {
+    const { orgId, channelId } = c.req.param();
+    const { member, channel, channelMember } = await requireChannel(
+      orgId,
+      channelId,
+      c.get('session').user.id,
+    );
+    if (channel.kind === 'dm' && !channelMember)
+      throw new HttpError(
+        403,
+        'agent_dm_readonly',
+        'Agent-to-agent conversations are read-only',
+      );
+    const input = channelReadInput.safeParse(
+      await c.req.json().catch(() => null),
+    );
+    if (!input.success)
+      throw new HttpError(400, 'invalid_body', 'Invalid read position');
+    const unread = await engine.markChannelRead(
+      orgId,
+      channelId,
+      member.id,
+      input.data.messageId,
+    );
+    await publishTeamEvent({
+      type: 'channel.unread',
+      orgId,
+      channelId,
+      memberId: member.id,
+      unread,
+    });
+    return c.body(null, 204);
   });
   app.get('/api/orgs/:orgId/tasks', async (c) => {
     const orgId = c.req.param('orgId');
@@ -1235,6 +1322,8 @@ export function createApp({
                     'tool_call',
                     'tool_result',
                     'delegate',
+                    'message_sent',
+                    'message',
                   ]),
                 ),
               ),
@@ -1287,6 +1376,8 @@ export function createApp({
                 'tool_call',
                 'tool_result',
                 'delegate',
+                'message_sent',
+                'message',
               ]),
             ),
           )
@@ -1296,24 +1387,35 @@ export function createApp({
       const list = acc.get(row.runId) ?? [];
       if (list.length < 50) {
         const data = row.data as Record<string, unknown>;
+        const isFinalMessage =
+          row.kind === 'message' && typeof data.text === 'string';
+        if (row.kind === 'message' && !isFinalMessage) return acc;
         const name = typeof data.name === 'string' ? data.name : null;
+        const isMessageSent = row.kind === 'message_sent';
+        const to = typeof data.to === 'string' ? data.to : null;
         const summary =
           row.kind === 'delegate'
             ? `Delegou a @${String(data.agent ?? 'agente')}: ${String(data.task ?? '')}`
-            : formatStepSummary({
-                kind: row.kind as 'tool_call' | 'tool_result',
-                name,
-                input: data.input,
-                output: data.output,
-              });
+            : isMessageSent
+              ? `Enviou para ${to ?? 'destino'}`
+              : isFinalMessage
+                ? String(data.text)
+                : formatStepSummary({
+                    kind: row.kind as 'tool_call' | 'tool_result',
+                    name,
+                    input: data.input,
+                    output: data.output,
+                  });
         list.push({
           runId: row.runId,
           channelId,
           seq: row.seq,
-          kind: row.kind,
+          kind: isFinalMessage ? 'final' : row.kind,
           toolUseId:
-            row.kind === 'delegate' ? null : String(data.toolUseId ?? ''),
-          name,
+            row.kind === 'delegate' || isMessageSent || isFinalMessage
+              ? null
+              : String(data.toolUseId ?? ''),
+          name: isMessageSent ? null : isFinalMessage ? 'final' : name,
           agent:
             row.kind === 'delegate' && typeof data.agent === 'string'
               ? data.agent
@@ -1322,8 +1424,19 @@ export function createApp({
             row.kind === 'delegate' && typeof data.task === 'string'
               ? data.task
               : null,
+          ...(isMessageSent && to ? { to } : {}),
+          ...(isMessageSent && typeof data.channelId === 'string'
+            ? { targetChannelId: data.channelId }
+            : {}),
+          ...(isMessageSent && typeof data.messageId === 'string'
+            ? { messageId: data.messageId }
+            : {}),
           summary,
-          ok: typeof data.ok === 'boolean' ? data.ok : null,
+          ok: isFinalMessage
+            ? true
+            : typeof data.ok === 'boolean'
+              ? data.ok
+              : null,
           createdAt: row.createdAt.toISOString(),
         });
         acc.set(row.runId, list);
@@ -1459,7 +1572,17 @@ export function createApp({
     const orgId = c.req.param('orgId');
     const channelId = c.req.param('channelId');
     const session = c.get('session');
-    const { member } = await requireChannel(orgId, channelId, session.user.id);
+    const { channel, member, channelMember } = await requireChannel(
+      orgId,
+      channelId,
+      session.user.id,
+    );
+    if (channel.kind === 'dm' && !channelMember)
+      throw new HttpError(
+        403,
+        'agent_dm_readonly',
+        'Agent-to-agent DMs are read-only',
+      );
     const input = messageInput.safeParse(await c.req.json().catch(() => null));
     if (!input.success)
       throw new HttpError(400, 'invalid_body', 'Invalid message body');

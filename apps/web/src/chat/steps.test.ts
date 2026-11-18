@@ -28,4 +28,24 @@ describe('stepLines', () => {
       ['Read b', false],
     ]);
   });
+
+  it('preserves task execution final text as a visible final step', () => {
+    expect(
+      stepLines([
+        s({
+          kind: 'final',
+          name: 'final',
+          summary: 'Waiting for approval.',
+          ok: true,
+        }),
+      ]),
+    ).toMatchObject([
+      {
+        kind: 'final',
+        name: 'final',
+        summary: 'Waiting for approval.',
+        ok: true,
+      },
+    ]);
+  });
 });
