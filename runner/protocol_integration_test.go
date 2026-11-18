@@ -48,6 +48,70 @@ func writeRequest(t *testing.T, conn *websocket.Conn, id, sessionKey string) {
 	}
 }
 
+func TestWebsocketTaskAddDirReachesClaudeAndUsesDefaultRunnerHome(t *testing.T) {
+	base := t.TempDir()
+	userHome := filepath.Join(base, "user-home")
+	runnerHome := filepath.Join(userHome, ".agents-yard-runner")
+	argsFile := filepath.Join(base, "args")
+	promptFile := filepath.Join(base, "prompt")
+	fixture, err := os.ReadFile(filepath.Join("testdata", "claude-2.1.323-success.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake := filepath.Join(base, "claude")
+	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$ARGS_CAPTURE\"\ncat > \"$PROMPT_CAPTURE\"\nprintf '%s' '" + strings.ReplaceAll(string(fixture), "'", "'\\''") + "'\n"
+	if err := os.WriteFile(fake, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CLAUDE_BIN", fake)
+	t.Setenv("HOME", userHome)
+	t.Setenv("RUNNER_HOME", "")
+	t.Setenv("ARGS_CAPTURE", argsFile)
+	t.Setenv("PROMPT_CAPTURE", promptFile)
+
+	conn := openTestRunner(t)
+	requestID := "run-shared-task"
+	serverFrame := `{"type":"request","id":"run-shared-task","op":"brain.turn","turn":{"runId":"run-shared-task","agent":{"id":"agent-12345678","handle":"yardie","name":"Yardie","model":null,"effort":null},"sessionKey":"agent:task","resumeSessionId":null,"systemPrompt":"Stable system","prompt":"Do the task.","toolToken":"turn-secret","addDirs":["tasks/0193abcd1234"]}}`
+	if err := conn.Write(context.Background(), websocket.MessageText, []byte(serverFrame)); err != nil {
+		t.Fatal(err)
+	}
+	if result := readResult(t, conn, requestID); !result.Ok {
+		t.Fatalf("shared task turn failed: %+v", result)
+	}
+
+	sharedDir := filepath.Join(runnerHome, "tasks", "0193abcd1234")
+	dirInfo, err := os.Stat(sharedDir)
+	if err != nil || !dirInfo.IsDir() || dirInfo.Mode().Perm() != 0700 {
+		t.Fatalf("runner should create a private shared task directory, info=%v err=%v", dirInfo, err)
+	}
+	sharedDir, err = filepath.EvalSymlinks(sharedDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	argsData, err := os.ReadFile(argsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := strings.Split(strings.TrimSpace(string(argsData)), "\n")
+	addDirArg := -1
+	for index, arg := range args {
+		if arg == "--add-dir" {
+			addDirArg = index
+			break
+		}
+	}
+	if addDirArg < 0 || addDirArg+1 >= len(args) || args[addDirArg+1] != sharedDir {
+		t.Fatalf("Claude args must include the absolute shared task directory: %q", args)
+	}
+	prompt, err := os.ReadFile(promptFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(prompt), "Pasta compartilhada da tarefa: "+sharedDir) {
+		t.Fatalf("Claude prompt must identify the shared task directory: %s", prompt)
+	}
+}
+
 func TestA3WebsocketBrainTurnEmitsEventsBeforeSuccessfulResult(t *testing.T) {
 	fixture, err := os.ReadFile(filepath.Join("testdata", "claude-2.1.323-success.jsonl"))
 	if err != nil {

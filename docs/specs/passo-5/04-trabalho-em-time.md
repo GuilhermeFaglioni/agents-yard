@@ -9,10 +9,14 @@ os arquivos na própria pasta e o revisor não podia lê-la (pediu aprovação e
 - Cada tarefa raiz tem `RUNNER_HOME/tasks/<rootTaskId-curto>/` ("pasta da tarefa"). Toda execução `task`/`verify`
   da árvore pode ler e escrever nela; o resto continua igual (cwd = pasta do agente).
 - Protocolo v6: `turn.addDirs?: string[]` (caminhos relativos a RUNNER_HOME, validados pelo runner: só `tasks/<id>`);
-  o runner cria a pasta (0700), passa `--add-dir <abs>` ao Claude Code e inclui o caminho no sandbox
+  o runner resolve os caminhos contra `RUNNER_HOME` efetivo (variável de ambiente ou default `~/.agents-yard-runner`),
+  cria a pasta (0700), passa `--add-dir <abs>` ao Claude Code e inclui o caminho no sandbox
   (`filesystem.allowWrite`/equivalente) e no gateway (Read/Write/Edit/Glob/Grep dentro dela = allow; verify = só leitura).
-- Prompt das execuções de tarefa: "Pasta compartilhada da tarefa: <caminho>. Entregáveis e arquivos que outros membros
-  precisam ver ficam aqui." Verificador lê entregas ali (além da pasta do responsável).
+  O relay do servidor preserva `turn.addDirs` e `turn.tools` no frame v6, sem encaminhar os metadados internos do engine.
+- O engine envia apenas o caminho relativo pelo protocolo; o runner é a fonte do caminho absoluto e acrescenta ao prompt
+  de toda execução `task`/`verify`: "Pasta compartilhada da tarefa: <caminho absoluto>. Entregáveis e arquivos que outros
+  membros precisam ver ficam aqui." O líder também recebe a instrução de distribuir o trabalho e gravar os entregáveis
+  nessa pasta. Verificador lê entregas ali (além da pasta do responsável).
 ## D2 Espera por subtarefas
 - Fim de turno de execução `task` cuja tarefa tem filhas abertas (`open|in_progress|in_review|blocked`) e o agente não
   chamou `complete_task`/`report_blocker`: a execução termina `done` **sem lembrete e sem impedimento**; a tarefa fica

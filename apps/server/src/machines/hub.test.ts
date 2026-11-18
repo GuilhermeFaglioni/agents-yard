@@ -25,6 +25,39 @@ afterEach(async () => {
 });
 
 describe('MachineHub', () => {
+  it('preserves shared task directories and tool restrictions in runner requests', async () => {
+    const { db, hub, socket } = await connectedHub();
+    cleanup.push(() => db.$client.close());
+    const controller = new AbortController();
+    const iterator = hub
+      .request(
+        'machine',
+        {
+          ...brainTurn(),
+          addDirs: ['tasks/0193abcd1234'],
+          tools: ['Read', 'Glob', 'Grep'],
+        },
+        controller.signal,
+      )
+      [Symbol.asyncIterator]();
+    const pending = iterator.next();
+    await waitFor(() =>
+      socket.sent.some((value) => JSON.parse(value).type === 'request'),
+    );
+    const frame = JSON.parse(
+      socket.sent.find((value) => JSON.parse(value).type === 'request') ??
+        'null',
+    );
+
+    expect(frame.turn).toMatchObject({
+      addDirs: ['tasks/0193abcd1234'],
+      tools: ['Read', 'Glob', 'Grep'],
+    });
+
+    controller.abort();
+    await pending;
+  });
+
   it('A8: relays mcp.call only for the active turn with its token', async () => {
     const { db, socket, hub } = await connectedHub();
     cleanup.push(() => db.$client.close());
