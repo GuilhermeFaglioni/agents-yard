@@ -202,7 +202,7 @@ export function ChannelPage() {
                 type: 'task.updated',
                 task: await api.createTask(orgId, input),
               },
-              session.user.id,
+              org?.memberId,
             )
           }
         />

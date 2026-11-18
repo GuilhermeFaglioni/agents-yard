@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { getRouteApi, useNavigate } from '@tanstack/react-router';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import type { ChatApi } from '../chat/api';
 import type { TaskDTO } from '../chat/types';
 import { TaskCard } from '../components/TaskCard';
 import { TaskPanel } from '../components/TaskPanel';
@@ -36,11 +37,41 @@ export function TaskBoard({
 }
 
 export function TasksPage() {
-  const { t } = useTranslation();
   const { api, me } = route.useRouteContext();
   const { task: openId } = route.useSearch();
   const navigate = useNavigate();
-  const orgId = me.orgs[0]?.id ?? '';
+  const org = me.orgs[0];
+  return (
+    <TasksView
+      api={api}
+      orgId={org?.id ?? ''}
+      memberId={org?.memberId}
+      isOwner={org?.role === 'owner'}
+      openId={openId}
+      onOpen={(id) =>
+        void navigate({ to: '/tasks', search: id ? { task: id } : {} })
+      }
+    />
+  );
+}
+
+/** Página sem roteador (testável): abas, filtro por canal, quadro e painel. */
+export function TasksView({
+  api,
+  orgId,
+  memberId,
+  isOwner,
+  openId,
+  onOpen: open,
+}: {
+  api: ChatApi;
+  orgId: string;
+  memberId?: string | undefined;
+  isOwner?: boolean;
+  openId?: string | undefined;
+  onOpen: (id: string | undefined) => void;
+}) {
+  const { t } = useTranslation();
   const [tab, setTab] = useState<'all' | 'mine'>('all');
   const [channelId, setChannelId] = useState('');
   const filter = {
@@ -56,11 +87,6 @@ export function TasksPage() {
     queryFn: () => api.tasks(orgId, filter),
     enabled: !!orgId,
   });
-  const open = (id: string | undefined) =>
-    void navigate({
-      to: '/tasks',
-      search: id ? { task: id } : {},
-    });
   return (
     <div className="ay-tasks">
       <header className="ay-chead">
@@ -106,6 +132,8 @@ export function TasksPage() {
             api={api}
             orgId={orgId}
             taskId={openId}
+            memberId={memberId}
+            isOwner={isOwner ?? false}
             onClose={() => open(undefined)}
           />
         )}

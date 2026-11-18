@@ -171,6 +171,8 @@ export function taskErrorKey(code: string | undefined): string {
       return 'taskErrForbidden';
     case 'task_closed':
       return 'taskErrClosed';
+    case 'task_active':
+      return 'taskErrActive';
     default:
       return 'errGeneric';
   }

@@ -80,6 +80,12 @@ export type TaskInput = {
   verifierAgentId?: string;
   sourceMessageId?: string;
 };
+/** §7: critério com `id` existente mantém o id; sem `id` ganha id novo; ausentes são removidos. */
+export type TaskPatch = {
+  title?: string;
+  description?: string;
+  criteria?: { id?: string; text: string }[];
+};
 export type PostResult = { message: MessageDTO; runs: RunDTO[] };
 
 /** Camada HTTP (contrato §7). Testes usam fakes desta interface. */
@@ -155,6 +161,8 @@ export interface ChatApi {
   commentTask(orgId: string, taskId: string, body: string): Promise<TaskDTO>;
   /** 403 `forbidden`; 409 `task_closed`. */
   cancelTask(orgId: string, taskId: string): Promise<TaskDTO>;
+  /** §7: 400 `invalid_body`; 403 `forbidden`; 409 `task_closed` | `task_active`. */
+  updateTask(orgId: string, taskId: string, patch: TaskPatch): Promise<TaskDTO>;
 }
 
 async function getJson<T>(url: string, init?: RequestInit): Promise<T> {
@@ -319,6 +327,14 @@ export const fetchApi: ChatApi = {
         `/api/orgs/${orgId}/tasks/${taskId}/comments`,
         postJson({ body }),
       )
+    ).task,
+  updateTask: async (orgId, taskId, patch) =>
+    (
+      await getJson<{ task: TaskDTO }>(`/api/orgs/${orgId}/tasks/${taskId}`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(patch),
+      })
     ).task,
   cancelTask: async (orgId, taskId) =>
     (

@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ApiError, type ChatApi } from '../chat/api';
+import { ApiError, type ChatApi, type TaskPatch } from '../chat/api';
 import type { TaskDTO, TaskEventDTO } from '../chat/types';
 import {
   criterionView,
@@ -11,6 +11,7 @@ import {
 } from '../tasks/model';
 import { applyTaskEvent, taskDetailKey } from '../tasks/taskCache';
 import { Markdown } from './Markdown';
+import { TaskForm } from './TaskForm';
 
 const bodyOf = (e: TaskEventDTO) =>
   typeof e.data.body === 'string'
@@ -29,6 +30,7 @@ export function TaskPanelView({
   busy,
   onComment,
   onCancel,
+  onEdit,
   onClose,
 }: {
   task: TaskDTO;
@@ -37,6 +39,8 @@ export function TaskPanelView({
   busy?: boolean;
   onComment: (body: string) => void | Promise<void>;
   onCancel: () => void | Promise<void>;
+  /** §7: presente só para o criador ou o dono da org. */
+  onEdit?: (() => void) | undefined;
   onClose?: (() => void) | undefined;
 }) {
   const { t } = useTranslation();
@@ -51,6 +55,16 @@ export function TaskPanelView({
         <span className="ay-status" data-status={task.status}>
           {t(STATUS_KEY[task.status])}
         </span>
+        {onEdit && !closed && (
+          <button
+            type="button"
+            className="ay-btn ghost sm"
+            disabled={busy}
+            onClick={onEdit}
+          >
+            {t('taskEdit')}
+          </button>
+        )}
         {onClose && (
           <button
             type="button"
@@ -173,11 +187,16 @@ export function TaskPanel({
   api,
   orgId,
   taskId,
+  memberId,
+  isOwner = false,
   onClose,
 }: {
   api: ChatApi;
   orgId: string;
   taskId: string;
+  /** Meu id de membro na org (comparação de criador e cache de pendências). */
+  memberId?: string | undefined;
+  isOwner?: boolean;
   onClose?: (() => void) | undefined;
 }) {
   const { t } = useTranslation();
@@ -188,11 +207,17 @@ export function TaskPanel({
   });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState(false);
   const run = async (call: () => Promise<TaskDTO>) => {
     setBusy(true);
     setError(null);
     try {
-      applyTaskEvent(qc, orgId, { type: 'task.updated', task: await call() });
+      applyTaskEvent(
+        qc,
+        orgId,
+        { type: 'task.updated', task: await call() },
+        memberId,
+      );
     } catch (e) {
       setError(taskErrorKey(e instanceof ApiError ? e.code : undefined));
       if (e instanceof ApiError && e.status === 409)
@@ -208,8 +233,48 @@ export function TaskPanel({
       </p>
     );
   if (!detail.data) return <p className="meta">{t('loading')}</p>;
+  const task = detail.data.task;
+  const canEdit =
+    isOwner ||
+    (task.createdBy.kind === 'member' && task.createdBy.id === memberId);
+  if (editing)
+    return (
+      <aside className="ay-taskpanel" aria-label={task.title}>
+        <TaskForm
+          channelId={task.channelId}
+          agents={[]}
+          initial={{
+            title: task.title,
+            description: task.description,
+            criteria: task.criteria.map((c) => ({ id: c.id, text: c.text })),
+          }}
+          onClose={() => setEditing(false)}
+          onSubmitEdit={async (patch: TaskPatch) => {
+            try {
+              applyTaskEvent(
+                qc,
+                orgId,
+                {
+                  type: 'task.updated',
+                  task: await api.updateTask(orgId, taskId, patch),
+                },
+                memberId,
+              );
+            } catch (e) {
+              // task_closed/task_active: o estado local está velho; o erro aparece no formulário
+              if (e instanceof ApiError && e.status === 409)
+                void qc.invalidateQueries({
+                  queryKey: taskDetailKey(orgId, taskId),
+                });
+              throw e;
+            }
+          }}
+        />
+      </aside>
+    );
   return (
     <TaskPanelView
+      onEdit={canEdit ? () => setEditing(true) : undefined}
       task={detail.data.task}
       events={detail.data.events}
       error={error}

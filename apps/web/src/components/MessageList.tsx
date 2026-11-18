@@ -1,5 +1,11 @@
 import { AgentAvatar } from '@agents-yard/ui';
-import { Fragment, useCallback, useLayoutEffect, useRef } from 'react';
+import {
+  Fragment,
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChannelAgent } from '../chat/api';
 import { avatarConfig } from '../chat/avatar';
@@ -45,6 +51,47 @@ function Avatar({ row, size = 48 }: { row: ListRow; size?: number }) {
   );
 }
 
+/** Menu "⋯" da mensagem (hover/foco da linha; acessível por teclado). Só mensagens reais. */
+function MessageMenu({ onMakeTask }: { onMakeTask: () => void }) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: Escape fecha o menu aberto
+    <span
+      className="ay-msg-menu"
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') setOpen(false);
+      }}
+    >
+      <button
+        type="button"
+        className="ay-btn ghost sm ay-msg-action"
+        aria-label={t('messageActions')}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        ⋯
+      </button>
+      {open && (
+        <div role="menu" aria-label={t('messageActions')}>
+          <button
+            type="button"
+            role="menuitem"
+            className="ay-btn ghost sm"
+            onClick={() => {
+              setOpen(false);
+              onMakeTask();
+            }}
+          >
+            {t('taskFromMessage')}
+          </button>
+        </div>
+      )}
+    </span>
+  );
+}
+
 type Actions = {
   tasks: ChannelState['tasks'];
   onOpenTask?: ((taskId: string) => void) | undefined;
@@ -75,11 +122,15 @@ function Row({
           const task = row.taskId ? actions.tasks[row.taskId] : undefined;
           return (
             <Fragment key={row.key}>
-              <div className="ay-system" role="note">
-                <span className="sr-only">{t('system')}: </span>
-                {m.body}
-              </div>
-              {task && <TaskCard task={task} onOpen={actions.onOpenTask} />}
+              {task ? (
+                // a âncora é só o cartão; o texto "Tarefa: …" não repete acima dele
+                <TaskCard task={task} onOpen={actions.onOpenTask} />
+              ) : (
+                <div className="ay-system" role="note">
+                  <span className="sr-only">{t('system')}: </span>
+                  {m.body}
+                </div>
+              )}
             </Fragment>
           );
         }
@@ -178,15 +229,13 @@ function Row({
                     <Body text={m.body} />
                   </div>
                 )}
-                {actions.onMakeTask && m.status !== 'sending' && m.body && (
-                  <button
-                    type="button"
-                    className="ay-btn ghost sm ay-msg-action"
-                    onClick={() => actions.onMakeTask?.(m)}
-                  >
-                    {t('taskFromMessage')}
-                  </button>
-                )}
+                {actions.onMakeTask &&
+                  row.runId === undefined &&
+                  !m.id.startsWith('run-') &&
+                  m.status === 'sent' &&
+                  m.body && (
+                    <MessageMenu onMakeTask={() => actions.onMakeTask?.(m)} />
+                  )}
                 {row.errorText && (
                   <div className="ay-msg-status failed" role="alert">
                     {row.errorText}

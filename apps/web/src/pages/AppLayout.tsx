@@ -11,7 +11,7 @@ import { useTranslation } from 'react-i18next';
 import { PersonAvatar } from '../components/PersonAvatar';
 import { drawerInert, MOBILE_QUERY } from '../lib/drawer';
 import { applyTheme, readTheme } from '../lib/theme';
-import { pendingKey } from '../tasks/taskCache';
+import { usePendingCount } from '../tasks/usePending';
 import { applyTeamEvent } from '../team/teamCache';
 import { useTeamRealtime } from '../team/useTeamRealtime';
 
@@ -38,13 +38,7 @@ export function AppLayout() {
     enabled: !!org,
   });
 
-  const pending = useQuery({
-    queryKey: pendingKey(org?.id ?? ''),
-    queryFn: () =>
-      router.options.context.api.tasks(org?.id ?? '', { mine: true }),
-    enabled: !!org,
-  });
-  const pendingN = pending.data?.length ?? 0;
+  const pendingN = usePendingCount(router.options.context.api, org?.id ?? '');
   const qc = useQueryClient();
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState('');
