@@ -913,6 +913,7 @@ async function buildContext(
           ? [
               ...(teamPrompt ? [teamPrompt] : []),
               'Ao terminar chame complete_task com evidência por critério; se não puder, report_blocker.',
+              'Se a tarefa pede comunicar algo no chat, use `send_message`; seu texto final não aparece no chat.',
             ]
           : [
               ...treeReviewLines,
@@ -1015,7 +1016,7 @@ async function buildContext(
     }
   }
   const generalRule =
-    'Responda só à mensagem atual; não comente suas respostas ou silêncios anteriores. Para pedir algo a outro agente use `delegate`; @menção no seu texto não chama ninguém. Se a pessoa pedir para você acionar outro agente ("pede pro X", "pergunta ao X"), use `delegate` em vez de responder você mesmo.';
+    'Responda só à mensagem atual; não comente suas respostas ou silêncios anteriores. Para pedir algo a outro agente use `delegate`; @menção no seu texto não chama ninguém. Se a pessoa pedir para você acionar outro agente ("pede pro X", "pergunta ao X"), use `delegate` em vez de responder você mesmo. Para falar em outro canal ou com alguém diretamente, use `send_message`.';
   const chiefRule =
     'Se for conversa entre pessoas, chame `stay_silent` e não escreva nada. Se outro agente do elenco é mais adequado, use `delegate`. Senão, faça você mesmo.';
   const promptLines =
