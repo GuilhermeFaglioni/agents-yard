@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { getRouteApi } from '@tanstack/react-router';
+import { getRouteApi, useNavigate } from '@tanstack/react-router';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChannelPatch } from '../chat/api';
@@ -8,6 +8,8 @@ import { useChannel } from '../chat/useChannel';
 import { ChannelSettings } from '../components/ChannelSettings';
 import { Composer } from '../components/Composer';
 import { MessageList } from '../components/MessageList';
+import { TaskForm, type TaskFormInitial } from '../components/TaskForm';
+import { applyTaskEvent } from '../tasks/taskCache';
 import { agentsKey, applyTeamEvent, membersKey } from '../team/teamCache';
 
 const route = getRouteApi('/app/channels/$channelId');
@@ -37,6 +39,8 @@ export function ChannelPage() {
     queryKey: agentsKey(orgId),
     queryFn: () => api.agents(orgId),
   });
+  const navigate = useNavigate();
+  const [taskForm, setTaskForm] = useState<TaskFormInitial | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsError, setSettingsError] = useState(false);
   const { state, send, retry, loadOlder, decideApproval, answerQuestion } =
@@ -125,6 +129,13 @@ export function ChannelPage() {
           type="button"
           className="ay-btn ghost sm"
           style={{ marginLeft: 'auto' }}
+          onClick={() => setTaskForm({})}
+        >
+          {t('taskNew')}
+        </button>
+        <button
+          type="button"
+          className="ay-btn ghost sm"
           aria-expanded={settingsOpen}
           onClick={() => setSettingsOpen(!settingsOpen)}
         >
@@ -165,7 +176,37 @@ export function ChannelPage() {
         onNearTop={loadOlder}
         onDecide={decideApproval}
         onAnswer={answerQuestion}
+        onOpenTask={(id) =>
+          void navigate({ to: '/tasks', search: { task: id } })
+        }
+        onMakeTask={(m) =>
+          setTaskForm({
+            title: m.body.split('\n')[0]?.slice(0, 200) ?? '',
+            description: m.body,
+            sourceMessageId: m.id,
+          })
+        }
       />
+      {taskForm && (
+        <TaskForm
+          key={taskForm.sourceMessageId ?? 'new'}
+          channelId={channelId}
+          agents={agents}
+          initial={taskForm}
+          onClose={() => setTaskForm(null)}
+          onSubmit={async (input) =>
+            applyTaskEvent(
+              qc,
+              orgId,
+              {
+                type: 'task.updated',
+                task: await api.createTask(orgId, input),
+              },
+              org?.memberId,
+            )
+          }
+        />
+      )}
       <Composer
         key={`composer-${channelId}`}
         channelId={channelId}

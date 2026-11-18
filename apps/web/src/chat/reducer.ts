@@ -1,5 +1,6 @@
 import {
   type ApprovalDTO,
+  isTaskEvent,
   isTeamEvent,
   type MessageAuthor,
   type MessageDTO,
@@ -7,6 +8,7 @@ import {
   type RunDTO,
   type ServerEvent,
   type StepDTO,
+  type TaskDTO,
 } from './types';
 
 export type ChatMessage = MessageDTO & {
@@ -28,6 +30,8 @@ export type ChannelState = {
   cardErrors: Record<string, 'forbidden' | 'failed'>;
   /** Estado visual efêmero do avatar após terminar (3 s): `done` ou `blocked`, por runId. */
   flash: Record<string, 'done' | 'blocked'>;
+  /** Tarefas do canal por id (cartão na conversa, passo 4). */
+  tasks: Record<string, TaskDTO>;
 };
 
 export const emptyChannelState: ChannelState = {
@@ -39,6 +43,7 @@ export const emptyChannelState: ChannelState = {
   questions: {},
   cardErrors: {},
   flash: {},
+  tasks: {},
 };
 
 export type ChannelAction =
@@ -50,6 +55,7 @@ export type ChannelAction =
       approvals?: ApprovalDTO[];
       questions?: QuestionDTO[];
     }
+  | { type: 'tasksLoaded'; tasks: TaskDTO[] }
   | { type: 'cardError'; id: string; error: 'forbidden' | 'failed' }
   | { type: 'older'; messages: MessageDTO[] }
   | {
@@ -240,6 +246,20 @@ function setStatus(
   };
 }
 
+/** O updatedAt mais novo vence; igual ou ausente, o evento recente substitui. */
+function putTasks(
+  current: Record<string, TaskDTO>,
+  incoming: TaskDTO[],
+): Record<string, TaskDTO> {
+  const next = { ...current };
+  for (const t of incoming) {
+    const prev = next[t.id];
+    if (prev && prev.updatedAt.localeCompare(t.updatedAt) > 0) continue;
+    next[t.id] = t;
+  }
+  return next;
+}
+
 function omit<T>(rec: Record<string, T>, key: string): Record<string, T> {
   const { [key]: _drop, ...rest } = rec;
   return rest;
@@ -285,6 +305,8 @@ export function channelReducer(
         ),
       };
     }
+    case 'tasksLoaded':
+      return { ...state, tasks: putTasks(state.tasks, action.tasks) };
     case 'cardError':
       return {
         ...state,
@@ -330,6 +352,11 @@ export function channelReducer(
     case 'event': {
       const e = action.event;
       if (isTeamEvent(e)) return state; // vai para o cache da org, não para o canal
+      if (isTaskEvent(e))
+        // task.event só alimenta a linha do tempo (cache do painel); o cartão usa task.updated
+        return e.type === 'task.updated'
+          ? { ...state, tasks: putTasks(state.tasks, [e.task]) }
+          : state;
       if (e.type === 'message.created') {
         const messages = upsert(state.messages, e.message);
         const r = e.message.runId ? state.runs[e.message.runId] : undefined;

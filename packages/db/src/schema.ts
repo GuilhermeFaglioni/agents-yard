@@ -213,6 +213,7 @@ export const messages = pgTable(
     body: text('body').notNull(),
     hop: integer('hop').notNull(),
     runId: text('run_id').references((): AnyPgColumn => agentRuns.id),
+    taskId: text('task_id').references((): AnyPgColumn => tasks.id),
     rootMessageId: text('root_message_id').references(
       (): AnyPgColumn => messages.id,
     ),
@@ -271,6 +272,7 @@ export const agentRuns = pgTable(
     errorCode: text('error_code'),
     errorMessage: text('error_message'),
     reason: text('reason').notNull().default('mention'),
+    taskId: text('task_id').references((): AnyPgColumn => tasks.id),
     parentRunId: text('parent_run_id').references(
       (): AnyPgColumn => agentRuns.id,
     ),
@@ -282,10 +284,9 @@ export const agentRuns = pgTable(
   },
   (table) => [
     index('agent_runs_parent_run_id_index').on(table.parentRunId),
-    unique('agent_runs_trigger_message_agent_unique').on(
-      table.triggerMessageId,
-      table.agentId,
-    ),
+    uniqueIndex('agent_runs_trigger_message_agent_unique')
+      .on(table.triggerMessageId, table.agentId)
+      .where(sql`${table.taskId} is null`),
     check(
       'agent_runs_status_check',
       sql`${table.status} in ('queued', 'running', 'waiting_approval', 'waiting_input', 'waiting_agents', 'done', 'failed', 'canceled')`,
@@ -293,7 +294,107 @@ export const agentRuns = pgTable(
     check('agent_runs_hop_check', sql`${table.hop} >= 0`),
     check(
       'agent_runs_reason_check',
-      sql`${table.reason} in ('mention', 'chief', 'handoff')`,
+      sql`${table.reason} in ('mention', 'chief', 'handoff', 'task', 'verify')`,
+    ),
+  ],
+);
+export type TaskCriterion = { id: string; text: string };
+export type TaskBlocker = {
+  reason: string;
+  needs: string;
+  by: 'agent' | 'system';
+  code?: string;
+};
+export const tasks = pgTable(
+  'tasks',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id),
+    channelId: text('channel_id')
+      .notNull()
+      .references(() => channels.id),
+    title: text('title').notNull(),
+    description: text('description').notNull().default(''),
+    criteria: jsonb('criteria').$type<TaskCriterion[]>().notNull(),
+    assigneeAgentId: text('assignee_agent_id')
+      .notNull()
+      .references(() => agents.id),
+    verifierAgentId: text('verifier_agent_id')
+      .notNull()
+      .references(() => agents.id),
+    createdByMemberId: text('created_by_member_id').references(
+      () => members.id,
+    ),
+    createdByAgentId: text('created_by_agent_id').references(() => agents.id),
+    sourceMessageId: text('source_message_id').references(
+      (): AnyPgColumn => messages.id,
+    ),
+    parentTaskId: text('parent_task_id').references(
+      (): AnyPgColumn => tasks.id,
+    ),
+    rootTaskId: text('root_task_id').references((): AnyPgColumn => tasks.id),
+    status: text('status').notNull(),
+    blocker: jsonb('blocker').$type<TaskBlocker | null>(),
+    attempts: integer('attempts').notNull().default(0),
+    reminders: integer('reminders').notNull().default(0),
+    createdAt: createdAt(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    completedAt: timestamp('completed_at', { withTimezone: true }),
+  },
+  (table) => [
+    check(
+      'tasks_title_length_check',
+      sql`char_length(${table.title}) between 1 and 200`,
+    ),
+    check(
+      'tasks_description_length_check',
+      sql`char_length(${table.description}) <= 20000`,
+    ),
+    check(
+      'tasks_created_by_check',
+      sql`num_nonnulls(${table.createdByMemberId}, ${table.createdByAgentId}) = 1`,
+    ),
+    check(
+      'tasks_status_check',
+      sql`${table.status} in ('open', 'in_progress', 'in_review', 'done', 'blocked', 'canceled')`,
+    ),
+    index('tasks_org_status_index').on(table.orgId, table.status),
+    index('tasks_channel_created_at_index').on(
+      table.channelId,
+      table.createdAt,
+    ),
+    index('tasks_assignee_status_index').on(
+      table.assigneeAgentId,
+      table.status,
+    ),
+  ],
+);
+export const taskEvents = pgTable(
+  'task_events',
+  {
+    id: text('id').primaryKey(),
+    taskId: text('task_id')
+      .notNull()
+      .references(() => tasks.id),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id),
+    seq: integer('seq').notNull(),
+    kind: text('kind').notNull(),
+    actorMemberId: text('actor_member_id').references(() => members.id),
+    actorAgentId: text('actor_agent_id').references(() => agents.id),
+    data: jsonb('data').notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    unique('task_events_task_seq_unique').on(table.taskId, table.seq),
+    check(
+      'task_events_kind_check',
+      sql`${table.kind} in ('created', 'started', 'submitted', 'approved', 'rejected', 'blocked', 'unblocked', 'commented', 'canceled', 'reminded', 'edited')`,
     ),
   ],
 );
@@ -317,7 +418,7 @@ export const agentRunSteps = pgTable(
     check('agent_run_steps_seq_check', sql`${table.seq} >= 1`),
     check(
       'agent_run_steps_kind_check',
-      sql`${table.kind} in ('context', 'model_call', 'message', 'error', 'tool_call', 'tool_result', 'approval', 'question', 'silent', 'delegate')`,
+      sql`${table.kind} in ('context', 'model_call', 'message', 'error', 'tool_call', 'tool_result', 'approval', 'question', 'silent', 'delegate', 'task')`,
     ),
   ],
 );

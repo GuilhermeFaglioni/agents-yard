@@ -8,6 +8,8 @@ import type {
   QuestionDTO,
   RunDTO,
   StepDTO,
+  TaskDTO,
+  TaskEventDTO,
 } from './types';
 
 /** Erro HTTP com o status e, quando o corpo traz `{error:{code}}`, o código (a UI distingue 403/409). */
@@ -27,6 +29,7 @@ export type Me = {
     name: string;
     slug: string;
     role: 'owner' | 'member';
+    memberId: string;
   }[];
 };
 export type ChannelSummary = ChannelDTO;
@@ -60,6 +63,28 @@ export type MessagesPage = {
   steps?: StepDTO[];
   approvals?: ApprovalDTO[];
   questions?: QuestionDTO[];
+  /** Tarefas das mensagens âncora da página (passo 4). */
+  tasks?: TaskDTO[];
+};
+export type TaskFilterQuery = {
+  channelId?: string | undefined;
+  status?: TaskDTO['status'] | undefined;
+  mine?: boolean | undefined;
+};
+export type TaskInput = {
+  channelId: string;
+  title: string;
+  description?: string;
+  criteria: string[];
+  assigneeAgentId: string;
+  verifierAgentId?: string;
+  sourceMessageId?: string;
+};
+/** §7: critério com `id` existente mantém o id; sem `id` ganha id novo; ausentes são removidos. */
+export type TaskPatch = {
+  title?: string;
+  description?: string;
+  criteria?: { id?: string; text: string }[];
 };
 export type PostResult = { message: MessageDTO; runs: RunDTO[] };
 
@@ -124,6 +149,20 @@ export interface ChatApi {
     questionId: string,
     answer: string,
   ): Promise<QuestionDTO>;
+  /** Passo 4 §5: tarefas da org (filtros opcionais; `mine` = minhas pendências). */
+  tasks(orgId: string, filter?: TaskFilterQuery): Promise<TaskDTO[]>;
+  task(
+    orgId: string,
+    taskId: string,
+  ): Promise<{ task: TaskDTO; events: TaskEventDTO[] }>;
+  /** 400 `invalid_body` | `agent_not_in_channel`; 403 `not_channel_member`. */
+  createTask(orgId: string, input: TaskInput): Promise<TaskDTO>;
+  /** 409 `task_closed`. */
+  commentTask(orgId: string, taskId: string, body: string): Promise<TaskDTO>;
+  /** 403 `forbidden`; 409 `task_closed`. */
+  cancelTask(orgId: string, taskId: string): Promise<TaskDTO>;
+  /** §7: 400 `invalid_body`; 403 `forbidden`; 409 `task_closed` | `task_active`. */
+  updateTask(orgId: string, taskId: string, patch: TaskPatch): Promise<TaskDTO>;
 }
 
 async function getJson<T>(url: string, init?: RequestInit): Promise<T> {
@@ -264,4 +303,44 @@ export const fetchApi: ChatApi = {
         postJson({ answer }),
       )
     ).question,
+  tasks: async (orgId, filter = {}) => {
+    const q = new URLSearchParams();
+    if (filter.channelId) q.set('channelId', filter.channelId);
+    if (filter.status) q.set('status', filter.status);
+    if (filter.mine) q.set('mine', '1');
+    const qs = q.size ? `?${q}` : '';
+    return (
+      await getJson<{ tasks: TaskDTO[] }>(`/api/orgs/${orgId}/tasks${qs}`)
+    ).tasks;
+  },
+  task: (orgId, taskId) => getJson(`/api/orgs/${orgId}/tasks/${taskId}`),
+  createTask: async (orgId, input) =>
+    (
+      await getJson<{ task: TaskDTO }>(
+        `/api/orgs/${orgId}/tasks`,
+        postJson(input),
+      )
+    ).task,
+  commentTask: async (orgId, taskId, body) =>
+    (
+      await getJson<{ task: TaskDTO }>(
+        `/api/orgs/${orgId}/tasks/${taskId}/comments`,
+        postJson({ body }),
+      )
+    ).task,
+  updateTask: async (orgId, taskId, patch) =>
+    (
+      await getJson<{ task: TaskDTO }>(`/api/orgs/${orgId}/tasks/${taskId}`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(patch),
+      })
+    ).task,
+  cancelTask: async (orgId, taskId) =>
+    (
+      await getJson<{ task: TaskDTO }>(
+        `/api/orgs/${orgId}/tasks/${taskId}/cancel`,
+        postJson({}),
+      )
+    ).task,
 };

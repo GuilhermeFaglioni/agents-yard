@@ -17,6 +17,16 @@ import {
 import { loadMessage, loadRun } from './dto';
 import { createRunHandlers } from './execute-run';
 import { createPostMessage } from './post-message';
+import {
+  cancelTask,
+  commentOnTask,
+  createTask,
+  editTask,
+  listTasks,
+  loadTask,
+  loadTaskEvent,
+  loadTaskEvents,
+} from './tasks';
 import type { EngineDeps } from './types';
 
 export function createEngine(deps: EngineDeps) {
@@ -65,6 +75,21 @@ export function createEngine(deps: EngineDeps) {
     executeRun,
     recoverStaleRuns,
     cancelRun,
+    createTask: (input: Parameters<typeof createTask>[1]) =>
+      createTask(deps, input),
+    editTask: (input: Parameters<typeof editTask>[1]) => editTask(deps, input),
+    commentOnTask: (input: Parameters<typeof commentOnTask>[1]) =>
+      commentOnTask(deps, input),
+    cancelTask: (input: Parameters<typeof cancelTask>[1]) =>
+      cancelTask(deps, input),
+    listTasks: (input: Parameters<typeof listTasks>[1]) =>
+      listTasks(deps.db, input),
+    loadTask: (orgId: string, taskId: string) =>
+      loadTask(deps.db, orgId, taskId),
+    loadTaskEvents: (orgId: string, taskId: string) =>
+      loadTaskEvents(deps.db, orgId, taskId),
+    loadTaskEvent: (orgId: string, taskId: string, eventId: string) =>
+      loadTaskEvent(deps.db, orgId, taskId, eventId),
     loadMessage: (id: string) => loadMessage(deps.db, id),
     loadRun: (id: string) => loadRun(deps.db, id),
   };
@@ -96,6 +121,7 @@ export { evaluate } from './gateway/policy';
 export type { EngineJob, JobQueue, Tx } from './queue';
 export { MemoryJobQueue } from './queue';
 export { createGraphileQueue, graphileTaskList } from './queue-graphile';
+export type { TaskEdit } from './tasks';
 export { TeamError } from './team-error';
 export type {
   AgentDTO,
@@ -113,5 +139,9 @@ export type {
   RunDTO,
   RunStepEvent,
   StepDTO,
+  TaskDTO,
+  TaskEventDTO,
+  TaskEventKind,
+  TaskStatus,
 } from './types';
 export { EngineError, enginePackage } from './types';

@@ -58,6 +58,60 @@ export type ChannelDTO = {
   agentsAlwaysReply: boolean;
   createdAt: string;
 };
+export type TaskStatus =
+  | 'open'
+  | 'in_progress'
+  | 'in_review'
+  | 'done'
+  | 'blocked'
+  | 'canceled';
+export type TaskEventKind =
+  | 'created'
+  | 'started'
+  | 'submitted'
+  | 'approved'
+  | 'rejected'
+  | 'blocked'
+  | 'unblocked'
+  | 'commented'
+  | 'canceled'
+  | 'reminded'
+  | 'edited';
+export type TaskDTO = {
+  id: string;
+  channelId: string;
+  title: string;
+  description: string;
+  criteria: { id: string; text: string }[];
+  status: TaskStatus;
+  assignee: { id: string; handle: string; name: string };
+  verifier: { id: string; handle: string; name: string };
+  createdBy: { kind: 'member' | 'agent'; id: string; name: string };
+  sourceMessageId: string | null;
+  parentTaskId: string | null;
+  rootTaskId: string | null;
+  blocker: {
+    reason: string;
+    needs: string;
+    by: 'agent' | 'system';
+    code?: string;
+  } | null;
+  attempts: number;
+  createdAt: string;
+  updatedAt: string;
+  completedAt: string | null;
+};
+export type TaskEventDTO = {
+  id: string;
+  taskId: string;
+  seq: number;
+  kind: TaskEventKind;
+  actor:
+    | { kind: 'member' | 'agent'; id: string; name: string }
+    | { kind: 'system' };
+  data: unknown;
+  createdAt: string;
+};
 export type MemberRef =
   | { kind: 'member'; id: string; name: string }
   | {
@@ -74,6 +128,19 @@ export type EngineEvent =
       orgId: string;
       channelId: string;
       messageId: string;
+    }
+  | {
+      type: 'task.updated';
+      orgId: string;
+      channelId: string;
+      taskId: string;
+    }
+  | {
+      type: 'task.event';
+      orgId: string;
+      channelId: string;
+      taskId: string;
+      eventId: string;
     }
   | { type: 'run.updated'; orgId: string; channelId: string; runId: string }
   | {
@@ -92,6 +159,7 @@ export type MessageDTO = {
   createdAt: string;
   clientId: string | null;
   rootMessageId: string | null;
+  taskId: string | null;
   author:
     | { kind: 'member'; id: string; name: string }
     | {
@@ -119,7 +187,8 @@ export type RunDTO = {
     | 'failed'
     | 'canceled';
   errorCode: BrainErrorCode | 'stale' | null;
-  reason: 'mention' | 'chief' | 'handoff';
+  reason: 'mention' | 'chief' | 'handoff' | 'task' | 'verify';
+  taskId: string | null;
   parentRunId: string | null;
   task: string | null;
   updatedAt: string;

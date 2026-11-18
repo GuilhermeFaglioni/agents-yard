@@ -8,7 +8,7 @@ Como cada passo (`docs/passos/passo-N.md`) vira código.
 |---|---|---|
 | Orquestrador | Thread principal (Claude Opus 5.5) | Quebra o passo em fatias, escreve o brief de cada uma, dispara subagentes, corrige achados pequenos, integra e verifica |
 | Back-end, dados, motor, runner, protocolo | GPT-6 Luna, esforço xhigh | Implementa fatias de servidor, banco, motor, Go |
-| Frontend e UI | Claude Sonnet 5.5, esforço low | Implementa fatias de web e `packages/ui`, seguindo `design/` |
+| Frontend e UI | Claude Sonnet 5.5, esforço low | Implementa fatias de web e `packages/ui`, seguindo `docs/design/` (telas, layout e checklist em `docs/design/instrucoes-agente-principal.md`) e `design/` (design system) |
 | Revisão | Gemini 4 Hydrogen, thinking high | Revisa cada fatia antes do merge |
 
 ## Método: SDD + TDD
@@ -37,7 +37,7 @@ Como cada passo (`docs/passos/passo-N.md`) vira código.
    subagente escreve os testes dos critérios, confirma que falham, implementa até passarem e refatora,
    commitando nessa ordem.
 3. **Revisar.** Um subagente revisor (Hydrogen) lê o diff contra a spec, os docs (`produto.md`,
-   `arquitetura.md`, o passo, `design/`) e as armadilhas conhecidas; confere a rastreabilidade e a
+   `arquitetura.md`, o passo, `docs/design/` e `design/`) e as armadilhas conhecidas; confere a rastreabilidade e a
    ordem teste→código; roda as verificações.
    Achado pequeno: o orquestrador corrige. Achado grande: volta para um novo implementador com a
    spec, os achados e as objeções.

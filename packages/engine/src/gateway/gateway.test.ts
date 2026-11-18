@@ -2,7 +2,7 @@ import { expect, it } from 'bun:test';
 import { newId, schema } from '@agents-yard/db';
 import { eq } from 'drizzle-orm';
 import { createEngineFixture } from '../test-utils';
-import { createToolGateway } from './gateway';
+import { createToolGateway, type TurnCtx } from './gateway';
 
 function must<T>(value: T | undefined): T {
   if (value === undefined) throw new Error('Expected row');
@@ -60,6 +60,7 @@ it('A5: stay_silent aparece no gateway e grava um passo por turno', async () => 
       'ask_user',
       'stay_silent',
       'delegate',
+      'create_task',
     ]);
     expect(tools[1]?.inputSchema).toEqual({
       type: 'object',
@@ -90,6 +91,576 @@ it('A5: stay_silent aparece no gateway e grava um passo por turno', async () => 
       { kind: 'silent', data: { turnSeq: 1 } },
       { kind: 'silent', data: { turnSeq: 1 } },
     ]);
+  } finally {
+    await f.close();
+  }
+});
+
+it('expõe ferramentas de tarefa somente no contexto task ou verify', async () => {
+  const f = await createEngineFixture();
+  try {
+    const task = await f.engine.createTask({
+      orgId: f.orgId,
+      channelId: f.channelId,
+      author: { kind: 'member', memberId: f.memberId },
+      title: 'Revisar README',
+      criteria: ['README descreve instalação'],
+      assigneeAgentId: f.yardieId,
+      verifierAgentId: f.yardieId,
+    });
+    const runId = f.queue.jobs[0]?.payload.runId;
+    if (!runId) throw new Error('Task run was not queued');
+    const [run] = await f.db
+      .select()
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.id, runId));
+    if (!run) throw new Error('Task run was not created');
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish() {} },
+    });
+    const ctx: TurnCtx = {
+      orgId: f.orgId,
+      runId,
+      agentId: f.yardieId,
+      channelId: f.channelId,
+      triggerMemberId: f.memberId,
+      turnSeq: 1,
+    };
+
+    expect((await gateway.listTools(ctx)).map(({ name }) => name)).toEqual([
+      'ask_user',
+      'stay_silent',
+      'delegate',
+      'create_task',
+      'complete_task',
+      'report_blocker',
+    ]);
+    expect(task.status).toBe('in_progress');
+
+    await f.db
+      .update(schema.agentRuns)
+      .set({ reason: 'verify' })
+      .where(eq(schema.agentRuns.id, runId));
+    expect((await gateway.listTools(ctx)).map(({ name }) => name)).toEqual([
+      'ask_user',
+      'stay_silent',
+      'delegate',
+      'create_task',
+      'approve_task',
+      'reject_task',
+    ]);
+    const invalidComplete = await gateway.call(ctx, {
+      name: 'mcp__yard__complete_task',
+      input: { summary: 'Não disponível no verificador.', evidence: [] },
+    });
+    expect(invalidComplete.isError).toBe(true);
+    expect((await f.engine.loadTask(f.orgId, task.id)).status).toBe(
+      'in_progress',
+    );
+    const invalidVerdict = await gateway.call(ctx, {
+      name: 'mcp__yard__approve_task',
+      input: {},
+    });
+    expect(invalidVerdict.isError).toBe(true);
+    const staleTurn = await gateway.call(
+      { ...ctx, turnSeq: 2 },
+      {
+        name: 'mcp__yard__approve_task',
+        input: {},
+      },
+    );
+    expect(staleTurn.isError).toBe(true);
+  } finally {
+    await f.close();
+  }
+});
+
+it('creates tasks from ordinary chat and rejects outside or deleted agents', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f);
+    const outsideId = newId();
+    const deletedId = newId();
+    await f.db.insert(schema.agents).values([
+      {
+        id: outsideId,
+        orgId: f.orgId,
+        name: 'Outside reviewer',
+        handle: 'outside_reviewer',
+        instructions: '',
+        brain: 'claude_code',
+      },
+      {
+        id: deletedId,
+        orgId: f.orgId,
+        name: 'Deleted reviewer',
+        handle: 'deleted_reviewer',
+        instructions: '',
+        brain: 'claude_code',
+      },
+    ]);
+    await f.db.insert(schema.channelMembers).values({
+      id: newId(),
+      orgId: f.orgId,
+      channelId: f.channelId,
+      agentId: deletedId,
+    });
+    await f.db
+      .update(schema.agents)
+      .set({ deletedAt: new Date() })
+      .where(eq(schema.agents.id, deletedId));
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish() {} },
+    });
+    const create = (assignee: string) =>
+      gateway.call(ctx, {
+        name: 'mcp__yard__create_task',
+        input: {
+          title: `Task for ${assignee}`,
+          criteria: ['The task is valid'],
+          assignee,
+          verifier: 'yardie',
+        },
+      });
+    expect((await create('yardie')).isError).toBe(false);
+    expect((await create('outside_reviewer')).isError).toBe(true);
+    expect((await create('deleted_reviewer')).isError).toBe(true);
+    expect(
+      await f.db.select({ id: schema.tasks.id }).from(schema.tasks),
+    ).toHaveLength(1);
+  } finally {
+    await f.close();
+  }
+});
+
+it('envia a tarefa à verificação somente com evidência para todos os critérios', async () => {
+  const f = await createEngineFixture();
+  try {
+    const task = await f.engine.createTask({
+      orgId: f.orgId,
+      channelId: f.channelId,
+      author: { kind: 'member', memberId: f.memberId },
+      title: 'Revisar README',
+      criteria: ['README descreve instalação', 'README lista os comandos'],
+      assigneeAgentId: f.yardieId,
+      verifierAgentId: f.yardieId,
+    });
+    const runId = f.queue.jobs[0]?.payload.runId;
+    if (!runId) throw new Error('Task run was not queued');
+    await f.db
+      .update(schema.agentRuns)
+      .set({ status: 'running' })
+      .where(eq(schema.agentRuns.id, runId));
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish() {} },
+    });
+    const ctx: TurnCtx = {
+      orgId: f.orgId,
+      runId,
+      agentId: f.yardieId,
+      channelId: f.channelId,
+      triggerMemberId: f.memberId,
+      turnSeq: 1,
+    };
+    const missingEvidence = await gateway.call(ctx, {
+      name: 'mcp__yard__complete_task',
+      input: {
+        summary: 'README revisado.',
+        evidence: [
+          {
+            criterionId: task.criteria[0]?.id,
+            text: 'Instalação documentada.',
+          },
+        ],
+      },
+    });
+    expect(missingEvidence).toMatchObject({ isError: true });
+    expect(missingEvidence.content).toContain('Critérios sem evidência');
+    expect((await f.engine.loadTask(f.orgId, task.id)).status).toBe(
+      'in_progress',
+    );
+
+    const submitted = await gateway.call(ctx, {
+      name: 'mcp__yard__complete_task',
+      input: {
+        summary: 'README revisado.',
+        evidence: [
+          {
+            criterionId: task.criteria[0]?.id,
+            text: 'Instalação documentada.',
+          },
+          { criterionId: task.criteria[1]?.id, text: 'Comandos documentados.' },
+        ],
+      },
+    });
+    expect(submitted.isError).toBe(false);
+    expect((await f.engine.loadTask(f.orgId, task.id)).status).toBe(
+      'in_review',
+    );
+    const runs = await f.db
+      .select()
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.taskId, task.id));
+    expect(runs.map(({ reason }) => reason)).toEqual(['task']);
+    expect(f.queue.jobs).toHaveLength(1);
+    expect(
+      (await f.engine.loadTaskEvents(f.orgId, task.id)).map(({ kind }) => kind),
+    ).toEqual(['created', 'started', 'submitted']);
+  } finally {
+    await f.close();
+  }
+});
+
+it('limita profundidade e quantidade de tarefas abertas por raiz', async () => {
+  const f = await createEngineFixture();
+  try {
+    const root = await f.engine.createTask({
+      orgId: f.orgId,
+      channelId: f.channelId,
+      author: { kind: 'member', memberId: f.memberId },
+      title: 'Tarefa raiz',
+      criteria: ['Raiz concluída'],
+      assigneeAgentId: f.yardieId,
+      verifierAgentId: f.yardieId,
+    });
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish() {} },
+    });
+    const activateRun = async (taskId: string) => {
+      const [run] = await f.db
+        .select()
+        .from(schema.agentRuns)
+        .where(eq(schema.agentRuns.taskId, taskId));
+      if (!run) throw new Error('Task run was not created');
+      await f.db
+        .update(schema.agentRuns)
+        .set({ status: 'running' })
+        .where(eq(schema.agentRuns.id, run.id));
+      return run.id;
+    };
+    const createChild = async (runId: string, title: string) => {
+      const result = await gateway.call(
+        {
+          orgId: f.orgId,
+          runId,
+          agentId: f.yardieId,
+          channelId: f.channelId,
+          triggerMemberId: f.memberId,
+          turnSeq: 1,
+        },
+        {
+          name: 'mcp__yard__create_task',
+          input: {
+            title,
+            criteria: ['Subtarefa concluída'],
+            assignee: 'yardie',
+            verifier: 'yardie',
+          },
+        },
+      );
+      if (result.isError) return { error: result.content };
+      const [child] = await f.db
+        .select()
+        .from(schema.tasks)
+        .where(eq(schema.tasks.title, title));
+      if (!child) throw new Error('Child task was not created');
+      return { child };
+    };
+
+    let parentRunId = await activateRun(root.id);
+    let parentTaskId = root.id;
+    for (const title of ['Filha', 'Neta', 'Bisneta']) {
+      const created = await createChild(parentRunId, title);
+      if (!created.child)
+        throw new Error(created.error ?? 'Task was not created');
+      expect(created.child).toMatchObject({
+        parentTaskId,
+        rootTaskId: root.id,
+      });
+      parentTaskId = created.child.id;
+      parentRunId = await activateRun(parentTaskId);
+    }
+    const tooDeep = await createChild(parentRunId, 'Profundidade quatro');
+    expect(tooDeep).toMatchObject({ error: 'Task nesting limit is 3 levels' });
+
+    const rootRunId = await activateRun(root.id);
+    for (let index = 0; index < 6; index++) {
+      const created = await createChild(rootRunId, `Filha aberta ${index}`);
+      expect(created.error).toBeUndefined();
+    }
+    const tooMany = await createChild(rootRunId, 'Décima primeira aberta');
+    expect(tooMany).toMatchObject({
+      error: 'A task root can have at most 10 open tasks',
+    });
+    const rootTasks = await f.db
+      .select({ id: schema.tasks.id })
+      .from(schema.tasks)
+      .where(eq(schema.tasks.rootTaskId, root.id));
+    expect(rootTasks).toHaveLength(9);
+  } finally {
+    await f.close();
+  }
+});
+
+it('registra impedimento informado pelo responsável e oculta ações fora do contexto', async () => {
+  const f = await createEngineFixture();
+  try {
+    const task = await f.engine.createTask({
+      orgId: f.orgId,
+      channelId: f.channelId,
+      author: { kind: 'member', memberId: f.memberId },
+      title: 'Ajustar configuração',
+      criteria: ['Configuração validada'],
+      assigneeAgentId: f.yardieId,
+      verifierAgentId: f.yardieId,
+    });
+    const runId = f.queue.jobs[0]?.payload.runId;
+    if (!runId) throw new Error('Task run was not queued');
+    await f.db
+      .update(schema.agentRuns)
+      .set({ status: 'running' })
+      .where(eq(schema.agentRuns.id, runId));
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: {
+        publish(event) {
+          f.events.push(event);
+        },
+      },
+    });
+    const ctx: TurnCtx = {
+      orgId: f.orgId,
+      runId,
+      agentId: f.yardieId,
+      channelId: f.channelId,
+      triggerMemberId: f.memberId,
+      turnSeq: 1,
+    };
+    const outsideContext = await gateway.call(ctx, {
+      name: 'mcp__yard__approve_task',
+      input: {},
+    });
+    expect(outsideContext.isError).toBe(true);
+    const blocked = await gateway.call(ctx, {
+      name: 'mcp__yard__report_blocker',
+      input: {
+        reason: 'A chave do serviço não foi fornecida.',
+        needs: 'Credencial de staging.',
+      },
+    });
+
+    expect(blocked.isError).toBe(false);
+    expect(await f.engine.loadTask(f.orgId, task.id)).toMatchObject({
+      status: 'blocked',
+      blocker: {
+        by: 'agent',
+        reason: 'A chave do serviço não foi fornecida.',
+        needs: 'Credencial de staging.',
+      },
+    });
+    expect(
+      (await f.engine.loadTaskEvents(f.orgId, task.id)).map(({ kind }) => kind),
+    ).toEqual(['created', 'started', 'blocked']);
+    const steps = (await f.db.select().from(schema.agentRunSteps)).filter(
+      ({ kind }) => kind === 'task',
+    );
+    expect(steps).toHaveLength(2);
+    expect(steps[0]?.data).toMatchObject({
+      action: 'approve_task',
+      taskId: task.id,
+    });
+    expect(steps[1]?.data).toMatchObject({
+      action: 'report_blocker',
+      taskId: task.id,
+    });
+  } finally {
+    await f.close();
+  }
+});
+
+it('permite leitura da pasta do responsável apenas durante verify', async () => {
+  const f = await createEngineFixture();
+  try {
+    const task = await f.engine.createTask({
+      orgId: f.orgId,
+      channelId: f.channelId,
+      author: { kind: 'member', memberId: f.memberId },
+      title: 'Verificar implementação',
+      criteria: ['Implementação atende ao critério'],
+      assigneeAgentId: f.yardieId,
+      verifierAgentId: f.yardieId,
+    });
+    const runId = f.queue.jobs[0]?.payload.runId;
+    if (!runId) throw new Error('Task run was not queued');
+    await f.db
+      .update(schema.agentRuns)
+      .set({ status: 'running', reason: 'verify' })
+      .where(eq(schema.agentRuns.id, runId));
+    await f.db
+      .update(schema.tasks)
+      .set({ status: 'in_review' })
+      .where(eq(schema.tasks.id, task.id));
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish() {} },
+    });
+    const ctx: TurnCtx = {
+      orgId: f.orgId,
+      runId,
+      agentId: f.yardieId,
+      channelId: f.channelId,
+      triggerMemberId: f.memberId,
+      turnSeq: 1,
+    };
+    const ownerPath = `/runner/agents/yardie-${f.yardieId.slice(0, 8)}`;
+    const verifierPath = '/runner/agents/verifier-11111111';
+    const read = await gateway.permission(ctx, {
+      tool: 'Read',
+      input: { file_path: `${ownerPath}/README.md` },
+      workdir: verifierPath,
+      home: '/runner',
+    });
+    expect(read).toMatchObject({ behavior: 'allow' });
+    for (const req of [
+      {
+        tool: 'Glob',
+        input: { path: ownerPath, pattern: '*.md' },
+      },
+      {
+        tool: 'Grep',
+        input: { path: ownerPath, pattern: 'TODO', glob: '*.md' },
+      },
+    ]) {
+      expect(
+        await gateway.permission(ctx, {
+          ...req,
+          workdir: verifierPath,
+          home: '/runner',
+        }),
+      ).toMatchObject({ behavior: 'allow' });
+    }
+    const write = await gateway.permission(ctx, {
+      tool: 'Write',
+      input: { file_path: `${ownerPath}/README.md`, content: 'overwrite' },
+      workdir: verifierPath,
+      home: '/runner',
+    });
+    expect(write.behavior).toBe('deny');
+    const edit = await gateway.permission(ctx, {
+      tool: 'Edit',
+      input: {
+        file_path: `${ownerPath}/README.md`,
+        old_string: 'before',
+        new_string: 'after',
+      },
+      workdir: verifierPath,
+      home: '/runner',
+    });
+    expect(edit.behavior).toBe('deny');
+    const notebookEdit = await gateway.permission(ctx, {
+      tool: 'NotebookEdit',
+      input: { notebook_path: `${ownerPath}/notes.ipynb` },
+      workdir: verifierPath,
+      home: '/runner',
+    });
+    expect(notebookEdit.behavior).toBe('deny');
+    await f.db
+      .update(schema.agentRuns)
+      .set({ reason: 'task' })
+      .where(eq(schema.agentRuns.id, runId));
+    await f.db
+      .update(schema.tasks)
+      .set({ status: 'in_progress' })
+      .where(eq(schema.tasks.id, task.id));
+    const outsideVerify = await gateway.permission(ctx, {
+      tool: 'Read',
+      input: { file_path: `${ownerPath}/README.md` },
+      workdir: verifierPath,
+      home: '/runner',
+    });
+    expect(outsideVerify.behavior).not.toBe('allow');
+  } finally {
+    await f.close();
+  }
+});
+
+it('serializa aprovação e cancelamento concorrentes sem estado intermediário inválido', async () => {
+  const f = await createEngineFixture();
+  try {
+    const task = await f.engine.createTask({
+      orgId: f.orgId,
+      channelId: f.channelId,
+      author: { kind: 'member', memberId: f.memberId },
+      title: 'Publicar alteração',
+      criteria: ['Alteração aprovada'],
+      assigneeAgentId: f.yardieId,
+      verifierAgentId: f.yardieId,
+    });
+    const runId = f.queue.jobs[0]?.payload.runId;
+    if (!runId) throw new Error('Task run was not queued');
+    await f.db
+      .update(schema.tasks)
+      .set({ status: 'in_review' })
+      .where(eq(schema.tasks.id, task.id));
+    await f.db
+      .update(schema.agentRuns)
+      .set({ status: 'running', reason: 'verify' })
+      .where(eq(schema.agentRuns.id, runId));
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish() {} },
+    });
+    const ctx: TurnCtx = {
+      orgId: f.orgId,
+      runId,
+      agentId: f.yardieId,
+      channelId: f.channelId,
+      triggerMemberId: f.memberId,
+      turnSeq: 1,
+    };
+    const [approval, cancellation] = await Promise.allSettled([
+      gateway.call(ctx, { name: 'mcp__yard__approve_task', input: {} }),
+      f.engine.cancelTask({
+        orgId: f.orgId,
+        taskId: task.id,
+        memberId: f.memberId,
+      }),
+    ]);
+    const finalTask = await f.engine.loadTask(f.orgId, task.id);
+    expect(['done', 'canceled']).toContain(finalTask.status);
+    expect(
+      (await f.engine.loadTaskEvents(f.orgId, task.id)).map(({ kind }) => kind),
+    ).toEqual(
+      finalTask.status === 'done'
+        ? ['created', 'started', 'approved']
+        : ['created', 'started', 'canceled'],
+    );
+    if (finalTask.status === 'canceled') {
+      expect(await f.engine.loadRun(runId)).toMatchObject({
+        status: 'canceled',
+      });
+      expect(approval.status).toBe('fulfilled');
+      if (approval.status === 'fulfilled')
+        expect(approval.value.isError).toBe(true);
+    } else {
+      expect(cancellation.status).toBe('rejected');
+    }
+    if (finalTask.status === 'done')
+      await f.db
+        .update(schema.agentRuns)
+        .set({ status: 'done' })
+        .where(eq(schema.agentRuns.id, runId));
   } finally {
     await f.close();
   }
@@ -129,6 +700,7 @@ it('A1: delegate cria uma execução filha explícita e não roteia por menção
       'ask_user',
       'stay_silent',
       'delegate',
+      'create_task',
     ]);
     const result = await gateway.call(ctx, {
       name: 'delegate',

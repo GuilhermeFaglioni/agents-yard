@@ -77,9 +77,11 @@ it('R5: DTOs carregam o motivo da execução e a raiz da cadeia', async () => {
 
     expect(await loadMessage(db, 'message-root-dto')).toMatchObject({
       rootMessageId: null,
+      taskId: null,
     });
     expect(await loadMessage(db, 'message-child-dto')).toMatchObject({
       rootMessageId: 'message-root-dto',
+      taskId: null,
     });
     expect(await loadRun(db, 'run-dto')).toMatchObject({
       reason: 'handoff',

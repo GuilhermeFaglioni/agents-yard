@@ -1,3 +1,4 @@
+import { realpathSync } from 'node:fs';
 import {
   basename,
   dirname,
@@ -38,6 +39,23 @@ function resolvePath(value: string, cwd: string, home: string) {
         ? `${home}${value.slice(1)}`
         : value;
   return normalize(isAbsolute(expanded) ? expanded : resolve(cwd, expanded));
+}
+
+function resolvePhysicalPath(path: string): string | null {
+  const missing: string[] = [];
+  let candidate = path;
+  while (true) {
+    try {
+      return resolve(realpathSync(candidate), ...missing.reverse());
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== 'ENOENT' && code !== 'ENOTDIR') return null;
+      const parent = dirname(candidate);
+      if (parent === candidate) return normalize(path);
+      missing.push(basename(candidate));
+      candidate = parent;
+    }
+  }
 }
 
 function credential(path: string, home: string, runnerHome: string) {
@@ -86,19 +104,32 @@ function pathDecision(
   home: string,
   runnerHome: string,
   write = false,
+  readOnlyPaths: string[] = [],
 ): Decision {
   if (!value || value === '-' || /^[a-z][a-z\d+.-]*:\/\//i.test(value))
     return 'allow';
   if (/^~[^/]/.test(value)) return 'ask';
-  const path = resolvePath(value, cwd, home);
-  if (credential(path, home, runnerHome)) return 'deny';
-  const components = value.replace(/[\\/]+$/, '').split(/[\\/]+/);
+  const requestedPath = resolvePath(value, cwd, home);
+  const path = resolvePhysicalPath(requestedPath);
+  if (!path) return 'ask';
   if (
-    components.some((part) => /^\.env(?:\.|$)/.test(part)) &&
-    !inside(path, cwd)
+    credential(requestedPath, home, runnerHome) ||
+    credential(path, home, runnerHome)
   )
     return 'deny';
+  const components = [value, path].flatMap((part) =>
+    part.replace(/[\\/]+$/, '').split(/[\\/]+/),
+  );
+  if (components.some((part) => /^\.env/.test(part)) && !inside(path, cwd))
+    return 'deny';
   if (write && inside(path, resolve(cwd, '.claude'))) return 'deny';
+  if (
+    readOnlyPaths.some((base) => {
+      const resolvedBase = resolvePhysicalPath(resolve(base));
+      return resolvedBase ? inside(path, resolvedBase) : false;
+    })
+  )
+    return write ? 'deny' : 'allow';
   if (value === '..' || value === '~') return 'ask';
   return inside(path, cwd) ? 'allow' : 'ask';
 }
@@ -287,6 +318,7 @@ export function evaluate(
   input: unknown,
   workdir: string,
   home: string,
+  context: { readOnlyPaths?: string[] } = {},
 ): Evaluation {
   if (
     tool.includes('\0') ||
@@ -305,12 +337,14 @@ export function evaluate(
     };
   }
   const data = rec(input);
-  const cwd = resolve(workdir);
+  const resolvedHome = resolvePhysicalPath(resolve(home)) ?? resolve(home);
+  const cwd = resolvePhysicalPath(resolve(workdir)) ?? resolve(workdir);
+  const readOnlyPaths = context.readOnlyPaths ?? [];
   const workdirParent = dirname(cwd);
   const runnerHome =
     basename(workdirParent) === 'agents'
       ? dirname(workdirParent)
-      : resolve(home, '.agents-yard-runner');
+      : resolve(resolvedHome, '.agents-yard-runner');
   let target: unknown =
     tool === 'Bash' ? { command: str(data.command) } : input;
   let decision: Decision = 'deny';
@@ -329,13 +363,23 @@ export function evaluate(
     const paths = path ? [path] : ['Glob', 'Grep'].includes(tool) ? [cwd] : [];
     decision = paths.length ? 'allow' : 'ask';
     for (const p of paths)
-      decision = merge(decision, pathDecision(p, cwd, home, runnerHome, write));
+      decision = merge(
+        decision,
+        pathDecision(p, cwd, resolvedHome, runnerHome, write, readOnlyPaths),
+      );
     const pattern = str(data.pattern);
     if (tool === 'Glob' && pattern)
       for (const alternative of expandAlternatives(pattern))
         decision = merge(
           decision,
-          pathDecision(alternative, cwd, home, runnerHome),
+          pathDecision(
+            alternative,
+            cwd,
+            resolvedHome,
+            runnerHome,
+            false,
+            readOnlyPaths,
+          ),
         );
     if (tool === 'Grep') {
       const glob = str(data.glob);
@@ -343,10 +387,17 @@ export function evaluate(
         for (const alternative of expandAlternatives(glob))
           decision = merge(
             decision,
-            pathDecision(alternative, cwd, home, runnerHome),
+            pathDecision(
+              alternative,
+              cwd,
+              resolvedHome,
+              runnerHome,
+              false,
+              readOnlyPaths,
+            ),
           );
     }
-    const normalizedPath = path ? resolvePath(path, cwd, home) : cwd;
+    const normalizedPath = path ? resolvePath(path, cwd, resolvedHome) : cwd;
     if (tool === 'Write')
       target = { path: normalizedPath, content: data.content };
     else if (tool === 'Edit')
@@ -388,7 +439,7 @@ export function evaluate(
       (data.dangerouslyDisableSandbox === undefined ||
         data.dangerouslyDisableSandbox === false);
     decision = !sandboxed
-      ? fixedBashDeny(command, cwd, home, runnerHome)
+      ? fixedBashDeny(command, cwd, resolvedHome, runnerHome)
         ? 'deny'
         : 'ask'
       : 'allow';

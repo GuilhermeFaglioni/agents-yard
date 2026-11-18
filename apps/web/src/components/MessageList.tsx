@@ -1,16 +1,23 @@
 import { AgentAvatar } from '@agents-yard/ui';
-import { Fragment, useCallback, useLayoutEffect, useRef } from 'react';
+import {
+  Fragment,
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChannelAgent } from '../chat/api';
 import { avatarConfig } from '../chat/avatar';
 import { groupRows } from '../chat/grouping';
-import type { ChannelState } from '../chat/reducer';
+import type { ChannelState, ChatMessage } from '../chat/reducer';
 import { buildRows, type ListRow } from '../chat/rows';
 import { ApprovalCard } from './ApprovalCard';
 import { Markdown, Mentions } from './Markdown';
 import { PersonAvatar } from './PersonAvatar';
 import { QuestionCard } from './QuestionCard';
 import { StepsList } from './StepsList';
+import { TaskCard } from './TaskCard';
 
 const time = (iso: string) =>
   new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -44,7 +51,51 @@ function Avatar({ row, size = 48 }: { row: ListRow; size?: number }) {
   );
 }
 
+/** Menu "⋯" da mensagem (hover/foco da linha; acessível por teclado). Só mensagens reais. */
+function MessageMenu({ onMakeTask }: { onMakeTask: () => void }) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: Escape fecha o menu aberto
+    <span
+      className="ay-msg-menu"
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') setOpen(false);
+      }}
+    >
+      <button
+        type="button"
+        className="ay-btn ghost sm ay-msg-action"
+        aria-label={t('messageActions')}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        ⋯
+      </button>
+      {open && (
+        <div role="menu" aria-label={t('messageActions')}>
+          <button
+            type="button"
+            role="menuitem"
+            className="ay-btn ghost sm"
+            onClick={() => {
+              setOpen(false);
+              onMakeTask();
+            }}
+          >
+            {t('taskFromMessage')}
+          </button>
+        </div>
+      )}
+    </span>
+  );
+}
+
 type Actions = {
+  tasks: ChannelState['tasks'];
+  onOpenTask?: ((taskId: string) => void) | undefined;
+  onMakeTask?: ((message: ChatMessage) => void) | undefined;
   cardErrors: ChannelState['cardErrors'];
   onDecide: (id: string, decision: 'approve' | 'deny') => void | Promise<void>;
   onAnswer: (id: string, answer: string) => void | Promise<void>;
@@ -67,13 +118,22 @@ function Row({
     <>
       {group.map((row, i) => {
         const m = row.message;
-        if (m.author.kind === 'system')
+        if (m.author.kind === 'system') {
+          const task = row.taskId ? actions.tasks[row.taskId] : undefined;
           return (
-            <div key={row.key} className="ay-system" role="note">
-              <span className="sr-only">{t('system')}: </span>
-              {m.body}
-            </div>
+            <Fragment key={row.key}>
+              {task ? (
+                // a âncora é só o cartão; o texto "Tarefa: …" não repete acima dele
+                <TaskCard task={task} onOpen={actions.onOpenTask} />
+              ) : (
+                <div className="ay-system" role="note">
+                  <span className="sr-only">{t('system')}: </span>
+                  {m.body}
+                </div>
+              )}
+            </Fragment>
           );
+        }
         if (row.activity)
           return (
             <div key={row.key} className="ay-activity" role="status">
@@ -106,9 +166,13 @@ function Row({
                   <span className="ay-badge" data-badge={row.badge.kind}>
                     {row.badge.kind === 'chief'
                       ? t('badgeChief')
-                      : row.badge.kind === 'requested'
-                        ? t('badgeRequestedBy', { handle: row.badge.by })
-                        : t('badgeCalledBy', { handle: row.badge.by })}
+                      : row.badge.kind === 'task'
+                        ? t('badgeTask')
+                        : row.badge.kind === 'verify'
+                          ? t('badgeVerify')
+                          : row.badge.kind === 'requested'
+                            ? t('badgeRequestedBy', { handle: row.badge.by })
+                            : t('badgeCalledBy', { handle: row.badge.by })}
                   </span>
                 )}
                 {row.waitingFor && row.waitingFor.length > 0 && (
@@ -165,6 +229,13 @@ function Row({
                     <Body text={m.body} />
                   </div>
                 )}
+                {actions.onMakeTask &&
+                  row.runId === undefined &&
+                  !m.id.startsWith('run-') &&
+                  m.status === 'sent' &&
+                  m.body && (
+                    <MessageMenu onMakeTask={() => actions.onMakeTask?.(m)} />
+                  )}
                 {row.errorText && (
                   <div className="ay-msg-status failed" role="alert">
                     {row.errorText}
@@ -201,6 +272,8 @@ export function MessageList({
   onNearTop,
   onDecide,
   onAnswer,
+  onOpenTask,
+  onMakeTask,
 }: {
   state: ChannelState;
   agents: ChannelAgent[];
@@ -209,6 +282,8 @@ export function MessageList({
   onNearTop: () => Promise<boolean>;
   onDecide: Actions['onDecide'];
   onAnswer: Actions['onAnswer'];
+  onOpenTask?: Actions['onOpenTask'];
+  onMakeTask?: Actions['onMakeTask'];
 }) {
   const { t } = useTranslation();
   const ref = useRef<HTMLDivElement>(null);
@@ -241,6 +316,7 @@ export function MessageList({
     state.approvals,
     state.questions,
     state.steps,
+    state.tasks,
   ]);
 
   const onScroll = useCallback(() => {
@@ -265,7 +341,14 @@ export function MessageList({
           key={g.key}
           group={g.rows}
           onRetry={onRetry}
-          actions={{ cardErrors: state.cardErrors, onDecide, onAnswer }}
+          actions={{
+            cardErrors: state.cardErrors,
+            tasks: state.tasks,
+            onDecide,
+            onAnswer,
+            onOpenTask,
+            onMakeTask,
+          }}
         />
       ))}
     </div>

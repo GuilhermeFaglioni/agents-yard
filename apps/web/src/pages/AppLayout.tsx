@@ -11,6 +11,7 @@ import { useTranslation } from 'react-i18next';
 import { PersonAvatar } from '../components/PersonAvatar';
 import { drawerInert, MOBILE_QUERY } from '../lib/drawer';
 import { applyTheme, readTheme } from '../lib/theme';
+import { usePendingCount } from '../tasks/usePending';
 import { applyTeamEvent } from '../team/teamCache';
 import { useTeamRealtime } from '../team/useTeamRealtime';
 
@@ -37,6 +38,7 @@ export function AppLayout() {
     enabled: !!org,
   });
 
+  const pendingN = usePendingCount(router.options.context.api, org?.id ?? '');
   const qc = useQueryClient();
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState('');
@@ -44,7 +46,7 @@ export function AppLayout() {
   useTeamRealtime(
     router.options.context.realtime,
     org?.id ?? '',
-    session.user.id,
+    org?.memberId,
   );
 
   const createChannel = async (e: React.FormEvent) => {
@@ -131,6 +133,29 @@ export function AppLayout() {
               </Link>
             </li>
           ))}
+        </ul>
+        <div className="ay-sec">{t('tasksTitle')}</div>
+        <ul className="ay-nav">
+          <li>
+            <Link to="/tasks">
+              <span className="ay-hash" aria-hidden="true">
+                ✓
+              </span>
+              {t('tasksNav')}
+              {pendingN > 0 && (
+                <span
+                  className="ay-count"
+                  title={t('tasksPending', { count: pendingN })}
+                >
+                  {pendingN}
+                  <span className="sr-only">
+                    {' '}
+                    {t('tasksPending', { count: pendingN })}
+                  </span>
+                </span>
+              )}
+            </Link>
+          </li>
         </ul>
         <div className="ay-sec">{t('agents')}</div>
         <ul className="ay-nav">

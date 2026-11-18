@@ -866,7 +866,9 @@ describe('server API', () => {
     const { orgId, channelId, memberId } = await addMemberChannel(
       db,
       owner.user.id,
-      { agent: true },
+      {
+        agent: true,
+      },
     );
     const [agent] = await db
       .select()
@@ -1464,7 +1466,7 @@ describe('server API', () => {
     expect(me.status).toBe(200);
     expect(await me.json()).toMatchObject({
       user: { id: session.user.id },
-      orgs: [{ id: orgId, role: 'owner' }],
+      orgs: [{ id: orgId, role: 'owner', memberId }],
     });
     const channels = await app.request(`/api/orgs/${orgId}/channels`, {
       headers,
@@ -1629,6 +1631,7 @@ describe('server API', () => {
       createdAt: new Date().toISOString(),
       clientId: null,
       rootMessageId: null,
+      taskId: null,
       author: { kind: 'member' as const, id: memberId, name: 'Test User' },
       runId: null,
     };
@@ -1640,6 +1643,7 @@ describe('server API', () => {
       status: 'running' as const,
       errorCode: null,
       reason: 'mention' as const,
+      taskId: null,
       parentRunId: null,
       task: null,
       updatedAt: new Date().toISOString(),
@@ -1821,5 +1825,572 @@ describe('server API', () => {
       rateLimited = response.status === 429;
     }
     expect(rateLimited).toBe(true);
+  });
+
+  it('creates a task through the channel API and returns its generated criteria IDs', async () => {
+    const { db, app, engine } = await fixture();
+    const session = await createTestSession(db);
+    const { orgId, channelId } = await addMemberChannel(db, session.user.id, {
+      agent: true,
+    });
+    const [agent] = await db
+      .select()
+      .from(schema.agents)
+      .where(eq(schema.agents.orgId, orgId));
+    if (!agent) throw new Error('Task agent was not seeded');
+    await db
+      .update(schema.agents)
+      .set({ role: 'workspace_bot' })
+      .where(eq(schema.agents.id, agent.id));
+
+    const response = await app.request(`/api/orgs/${orgId}/tasks`, {
+      method: 'POST',
+      headers: {
+        cookie: session.cookie,
+        origin: 'http://localhost:3000',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        channelId,
+        title: 'Review README',
+        criteria: ['Installation steps are current'],
+        assigneeAgentId: agent.id,
+      }),
+    });
+    expect(response.status).toBe(201);
+    const payload = (await response.json()) as {
+      task: {
+        id: string;
+        title: string;
+        status: string;
+        criteria: { id: string; text: string }[];
+        verifier: { id: string };
+      };
+    };
+    expect(payload.task).toMatchObject({
+      title: 'Review README',
+      status: 'in_progress',
+      criteria: [{ text: 'Installation steps are current' }],
+      verifier: { id: agent.id },
+    });
+    expect(payload.task.criteria[0]?.id).toBeTruthy();
+
+    const detail = await app.request(
+      `/api/orgs/${orgId}/tasks/${payload.task.id}`,
+      { headers: { cookie: session.cookie } },
+    );
+    expect(detail.status).toBe(200);
+    expect(await detail.json()).toMatchObject({
+      task: { id: payload.task.id },
+      events: [{ kind: 'created' }, { kind: 'started' }],
+    });
+    const list = await app.request(
+      `/api/orgs/${orgId}/tasks?channelId=${channelId}`,
+      { headers: { cookie: session.cookie } },
+    );
+    expect(await list.json()).toMatchObject({
+      tasks: [{ id: payload.task.id }],
+    });
+    const hiddenChannelId = newId();
+    await db.insert(schema.channels).values({
+      id: hiddenChannelId,
+      orgId,
+      name: 'private',
+    });
+    await db.insert(schema.channelMembers).values({
+      id: newId(),
+      orgId,
+      channelId: hiddenChannelId,
+      agentId: agent.id,
+    });
+    const hiddenTask = await engine.createTask({
+      orgId,
+      channelId: hiddenChannelId,
+      author: { kind: 'agent', agentId: agent.id },
+      title: 'Private task',
+      criteria: ['The member must not see this'],
+      assigneeAgentId: agent.id,
+    });
+    const allVisible = await app.request(`/api/orgs/${orgId}/tasks`, {
+      headers: { cookie: session.cookie },
+    });
+    const allVisiblePayload = await allVisible.json();
+    expect(allVisiblePayload).toMatchObject({
+      tasks: [expect.objectContaining({ id: payload.task.id })],
+    });
+    expect(allVisiblePayload).not.toMatchObject({
+      tasks: expect.arrayContaining([
+        expect.objectContaining({ id: hiddenTask.id }),
+      ]),
+    });
+
+    const messages = await app.request(
+      `/api/orgs/${orgId}/channels/${channelId}/messages`,
+      { headers: { cookie: session.cookie } },
+    );
+    const messagePayload = (await messages.json()) as {
+      messages: { taskId: string | null }[];
+      tasks: { id: string }[];
+    };
+    expect(messagePayload.messages).toContainEqual(
+      expect.objectContaining({ taskId: payload.task.id }),
+    );
+    expect(messagePayload.tasks).toEqual([
+      expect.objectContaining({ id: payload.task.id }),
+    ]);
+
+    await db
+      .update(schema.tasks)
+      .set({
+        status: 'blocked',
+        blocker: { reason: 'Need input', needs: 'Details', by: 'agent' },
+      })
+      .where(eq(schema.tasks.id, payload.task.id));
+    const run = await db
+      .select({ id: schema.agentRuns.id })
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.taskId, payload.task.id));
+    await db
+      .update(schema.agentRuns)
+      .set({ status: 'done', finishedAt: new Date() })
+      .where(eq(schema.agentRuns.id, run[0]?.id ?? ''));
+    const mine = await app.request(`/api/orgs/${orgId}/tasks?mine=1`, {
+      headers: { cookie: session.cookie },
+    });
+    expect(await mine.json()).toMatchObject({
+      tasks: [{ id: payload.task.id }],
+    });
+
+    const comment = await app.request(
+      `/api/orgs/${orgId}/tasks/${payload.task.id}/comments`,
+      {
+        method: 'POST',
+        headers: {
+          cookie: session.cookie,
+          origin: 'http://localhost:3000',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ body: 'Use the new installation notes.' }),
+      },
+    );
+    expect(comment.status).toBe(200);
+    expect(await comment.json()).toMatchObject({
+      task: { id: payload.task.id, status: 'in_progress', blocker: null },
+    });
+  });
+
+  it('checks organization membership before loading a task or its comments', async () => {
+    const { db, app } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, owner.user.id, {
+      agent: true,
+    });
+    const stranger = await createTestSession(db);
+    const taskId = newId();
+    const detail = await app.request(`/api/orgs/${orgId}/tasks/${taskId}`, {
+      headers: { cookie: stranger.cookie },
+    });
+    expect(detail.status).toBe(403);
+    expect(await detail.json()).toMatchObject({
+      error: { code: 'not_member' },
+    });
+    const comment = await app.request(
+      `/api/orgs/${orgId}/tasks/${taskId}/comments`,
+      {
+        method: 'POST',
+        headers: {
+          cookie: stranger.cookie,
+          origin: 'http://localhost:3000',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ body: 'Not authorized' }),
+      },
+    );
+    expect(comment.status).toBe(403);
+    expect(await comment.json()).toMatchObject({
+      error: { code: 'not_member' },
+    });
+  });
+
+  it('includes active task anchors outside the requested message page', async () => {
+    const { db, app, engine } = await fixture();
+    const session = await createTestSession(db);
+    const { orgId, channelId, memberId } = await addMemberChannel(
+      db,
+      session.user.id,
+      { agent: true },
+    );
+    const [agent] = await db
+      .select()
+      .from(schema.agents)
+      .where(eq(schema.agents.orgId, orgId));
+    if (!agent) throw new Error('Task agent was not seeded');
+    await db
+      .update(schema.agents)
+      .set({ role: 'workspace_bot' })
+      .where(eq(schema.agents.id, agent.id));
+    const task = await engine.createTask({
+      orgId,
+      channelId,
+      author: { kind: 'member', memberId },
+      title: 'Active task',
+      criteria: ['The task anchor stays visible'],
+      assigneeAgentId: agent.id,
+      verifierAgentId: agent.id,
+    });
+    const [anchor] = await db
+      .select()
+      .from(schema.messages)
+      .where(eq(schema.messages.taskId, task.id));
+    if (!anchor) throw new Error('Task anchor was not created');
+    const sharedRunTime = new Date(Date.now() - 30_000);
+    const existingTaskRuns = await db
+      .select({ id: schema.agentRuns.id })
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.taskId, task.id));
+    await db
+      .update(schema.agentRuns)
+      .set({ createdAt: sharedRunTime })
+      .where(eq(schema.agentRuns.id, existingTaskRuns[0]?.id ?? ''));
+    const historicalRunIds = [newId(), newId()];
+    await db.insert(schema.agentRuns).values(
+      historicalRunIds.map((id, index) => ({
+        id,
+        orgId,
+        agentId: agent.id,
+        channelId,
+        triggerMessageId: anchor.id,
+        status: index === 0 ? 'done' : 'failed',
+        hop: 0,
+        reason: index === 0 ? 'task' : 'verify',
+        taskId: task.id,
+        createdAt: sharedRunTime,
+        transcript: { version: 1 as const, turns: [] },
+      })),
+    );
+    const pageTimestamp = new Date(Date.now() + 60_000);
+    await db.insert(schema.messages).values({
+      id: newId(),
+      orgId,
+      channelId,
+      authorKind: 'member',
+      authorMemberId: memberId,
+      body: 'A newer message',
+      hop: 0,
+      createdAt: pageTimestamp,
+    });
+    const response = await app.request(
+      `/api/orgs/${orgId}/channels/${channelId}/messages?limit=1`,
+      { headers: { cookie: session.cookie } },
+    );
+    expect(response.status).toBe(200);
+    const payload = (await response.json()) as {
+      messages: { id: string; taskId: string | null }[];
+      tasks: { id: string }[];
+      runs: { id: string; taskId: string | null; reason: string }[];
+    };
+    expect(payload.messages).toHaveLength(2);
+    expect(payload.messages).toContainEqual(
+      expect.objectContaining({ id: anchor.id, taskId: task.id }),
+    );
+    expect(payload.tasks).toContainEqual(
+      expect.objectContaining({ id: task.id }),
+    );
+    expect(payload.runs).toContainEqual(
+      expect.objectContaining({ taskId: task.id, reason: 'task' }),
+    );
+    const expectedRunIds = [
+      ...existingTaskRuns.map(({ id }) => id),
+      ...historicalRunIds,
+    ].sort();
+    expect(payload.runs.map(({ id }) => id)).toEqual(expectedRunIds);
+  });
+
+  it('edits tasks through PATCH with validation, conflict, and stable criterion IDs', async () => {
+    const { db, app } = await fixture();
+    const session = await createTestSession(db);
+    const { orgId, channelId } = await addMemberChannel(db, session.user.id, {
+      agent: true,
+    });
+    const [agent] = await db
+      .select()
+      .from(schema.agents)
+      .where(eq(schema.agents.orgId, orgId));
+    if (!agent) throw new Error('Task agent was not seeded');
+    await db
+      .update(schema.agents)
+      .set({ role: 'workspace_bot' })
+      .where(eq(schema.agents.id, agent.id));
+    const created = await app.request(`/api/orgs/${orgId}/tasks`, {
+      method: 'POST',
+      headers: {
+        cookie: session.cookie,
+        origin: 'http://localhost:3000',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        channelId,
+        title: 'Task to edit',
+        criteria: ['Original criterion'],
+        assigneeAgentId: agent.id,
+        verifierAgentId: agent.id,
+      }),
+    });
+    const createdPayload = (await created.json()) as {
+      task: { id: string; criteria: { id: string; text: string }[] };
+    };
+    const taskId = createdPayload.task.id;
+    const path = `/api/orgs/${orgId}/tasks/${taskId}`;
+    const headers = {
+      cookie: session.cookie,
+      origin: 'http://localhost:3000',
+      'content-type': 'application/json',
+    };
+    const invalid = await app.request(path, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({}),
+    });
+    expect(invalid.status).toBe(400);
+    expect(await invalid.json()).toMatchObject({
+      error: { code: 'invalid_body' },
+    });
+    const active = await app.request(path, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({ title: 'Updated while active' }),
+    });
+    expect(active.status).toBe(409);
+    expect(await active.json()).toMatchObject({
+      error: { code: 'task_active' },
+    });
+
+    await db
+      .update(schema.agentRuns)
+      .set({ status: 'done', finishedAt: new Date() })
+      .where(eq(schema.agentRuns.taskId, taskId));
+    await db
+      .update(schema.tasks)
+      .set({
+        status: 'blocked',
+        blocker: { by: 'agent', reason: 'Need clarification', needs: 'Scope' },
+      })
+      .where(eq(schema.tasks.id, taskId));
+    const response = await app.request(path, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({
+        title: 'Edited task',
+        criteria: [
+          {
+            id: createdPayload.task.criteria[0]?.id,
+            text: 'Updated original criterion',
+          },
+          { text: 'New criterion' },
+        ],
+      }),
+    });
+    expect(response.status).toBe(200);
+    const payload = (await response.json()) as {
+      task: {
+        id: string;
+        title: string;
+        status: string;
+        blocker: unknown;
+        criteria: { id: string; text: string }[];
+      };
+    };
+    expect(payload.task).toMatchObject({
+      id: taskId,
+      title: 'Edited task',
+      status: 'in_progress',
+      blocker: null,
+      criteria: [
+        {
+          id: createdPayload.task.criteria[0]?.id,
+          text: 'Updated original criterion',
+        },
+        { text: 'New criterion' },
+      ],
+    });
+    expect(payload.task.criteria[1]?.id).toBeTruthy();
+    const detail = await app.request(path, {
+      headers: { cookie: session.cookie },
+    });
+    expect(await detail.json()).toMatchObject({
+      events: expect.arrayContaining([
+        expect.objectContaining({ kind: 'edited' }),
+        expect.objectContaining({ kind: 'unblocked' }),
+      ]),
+    });
+  });
+
+  it('rejects invalid task drafts and agents outside the channel', async () => {
+    const { db, app } = await fixture();
+    const session = await createTestSession(db);
+    const { orgId, channelId } = await addMemberChannel(db, session.user.id, {
+      agent: true,
+    });
+    const [assignee] = await db
+      .select()
+      .from(schema.agents)
+      .where(eq(schema.agents.orgId, orgId));
+    if (!assignee) throw new Error('Task assignee was not seeded');
+    const outsideAgentId = newId();
+    await db.insert(schema.agents).values({
+      id: outsideAgentId,
+      orgId,
+      name: 'Outside',
+      handle: 'outside',
+      instructions: 'Review.',
+      brain: 'claude_code',
+    });
+    const headers = {
+      cookie: session.cookie,
+      origin: 'http://localhost:3000',
+      'content-type': 'application/json',
+    };
+    const path = `/api/orgs/${orgId}/tasks`;
+    const emptyCriteria = await app.request(path, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        channelId,
+        title: 'Task',
+        criteria: [],
+        assigneeAgentId: assignee.id,
+      }),
+    });
+    expect(emptyCriteria.status).toBe(400);
+    expect(await emptyCriteria.json()).toMatchObject({
+      error: { code: 'invalid_body' },
+    });
+    const tooManyCriteria = await app.request(path, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        channelId,
+        title: 'Task',
+        criteria: Array.from(
+          { length: 21 },
+          (_, index) => `Criterion ${index + 1}`,
+        ),
+        assigneeAgentId: assignee.id,
+      }),
+    });
+    expect(tooManyCriteria.status).toBe(400);
+    expect(await tooManyCriteria.json()).toMatchObject({
+      error: { code: 'invalid_body' },
+    });
+    const emptyTitle = await app.request(path, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        channelId,
+        title: '   ',
+        criteria: ['One'],
+        assigneeAgentId: assignee.id,
+      }),
+    });
+    expect(emptyTitle.status).toBe(400);
+    expect(await emptyTitle.json()).toMatchObject({
+      error: { code: 'invalid_body' },
+    });
+    const outside = await app.request(path, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        channelId,
+        title: 'Task',
+        criteria: ['One'],
+        assigneeAgentId: outsideAgentId,
+      }),
+    });
+    expect(outside.status).toBe(400);
+    expect(await outside.json()).toMatchObject({
+      error: { code: 'agent_not_in_channel' },
+    });
+  });
+
+  it('allows the creator to cancel without a body and rejects a stranger or closed task', async () => {
+    const { db, app } = await fixture();
+    const creator = await createTestSession(db);
+    const { orgId, channelId } = await addMemberChannel(db, creator.user.id, {
+      agent: true,
+    });
+    const [agent] = await db
+      .select()
+      .from(schema.agents)
+      .where(eq(schema.agents.orgId, orgId));
+    if (!agent) throw new Error('Task agent was not seeded');
+    await db
+      .update(schema.agents)
+      .set({ role: 'workspace_bot' })
+      .where(eq(schema.agents.id, agent.id));
+    const created = await app.request(`/api/orgs/${orgId}/tasks`, {
+      method: 'POST',
+      headers: {
+        cookie: creator.cookie,
+        origin: 'http://localhost:3000',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        channelId,
+        title: 'Cancel me',
+        criteria: ['A criterion'],
+        assigneeAgentId: agent.id,
+      }),
+    });
+    const { task } = (await created.json()) as { task: { id: string } };
+    const stranger = await createTestSession(db);
+    await db.insert(schema.members).values({
+      id: newId(),
+      orgId,
+      userId: stranger.user.id,
+      role: 'member',
+    });
+    const denied = await app.request(
+      `/api/orgs/${orgId}/tasks/${task.id}/cancel`,
+      {
+        method: 'POST',
+        headers: {
+          cookie: stranger.cookie,
+          origin: 'http://localhost:3000',
+        },
+      },
+    );
+    expect(denied.status).toBe(403);
+    expect(await denied.json()).toMatchObject({ error: { code: 'forbidden' } });
+
+    const canceled = await app.request(
+      `/api/orgs/${orgId}/tasks/${task.id}/cancel`,
+      {
+        method: 'POST',
+        headers: {
+          cookie: creator.cookie,
+          origin: 'http://localhost:3000',
+        },
+      },
+    );
+    expect(canceled.status).toBe(200);
+    expect(await canceled.json()).toMatchObject({
+      task: { id: task.id, status: 'canceled' },
+    });
+    const closedComment = await app.request(
+      `/api/orgs/${orgId}/tasks/${task.id}/comments`,
+      {
+        method: 'POST',
+        headers: {
+          cookie: creator.cookie,
+          origin: 'http://localhost:3000',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ body: 'Too late' }),
+      },
+    );
+    expect(closedComment.status).toBe(409);
+    expect(await closedComment.json()).toMatchObject({
+      error: { code: 'task_closed' },
+    });
   });
 });

@@ -4,6 +4,12 @@ import { newId, schema } from '@agents-yard/db';
 import type { BrainErrorCode } from '@agents-yard/protocol';
 import { and, desc, eq, gt, inArray, isNull, lt, or, sql } from 'drizzle-orm';
 import { nextRunHeartbeat } from './run-transition';
+import {
+  blockTaskForRunFailure,
+  publishTaskChanges,
+  remindOrBlockTaskRun,
+  resumeRejectedTaskRun,
+} from './tasks';
 import type {
   BrainEvent,
   BrainTurn,
@@ -449,6 +455,7 @@ async function buildContext(
       and(
         eq(schema.agentRuns.agentId, run.agentId),
         eq(schema.agentRuns.channelId, run.channelId),
+        inArray(schema.agentRuns.reason, ['mention', 'chief', 'handoff']),
         eq(schema.agentRuns.status, 'done'),
         or(
           lt(schema.agentRuns.createdAt, run.createdAt),
@@ -476,9 +483,15 @@ async function buildContext(
   const resumeSessionId =
     run.errorCode === 'session_lost' || hadSessionLost
       ? null
-      : (run.brainSessionId ??
-        doneBefore[0]?.agent_runs.brainSessionId ??
-        null);
+      : run.reason === 'verify'
+        ? run.turnSeq > 1
+          ? run.brainSessionId
+          : null
+        : run.reason === 'task'
+          ? run.brainSessionId
+          : (run.brainSessionId ??
+            doneBefore[0]?.agent_runs.brainSessionId ??
+            null);
   const previousTrigger =
     resumeSessionId && doneBefore[0]?.agent_runs
       ? (
@@ -663,26 +676,151 @@ async function buildContext(
   } else {
     currentPrompt = `Responda agora a ${triggerAuthor}: ${trigger.body}`;
   }
+  let taskPromptLines: string[] = [];
+  let taskHistoryLines: string[] = [];
+  if (run.taskId && (run.reason === 'task' || run.reason === 'verify')) {
+    const [task] = await db
+      .select({
+        id: schema.tasks.id,
+        title: schema.tasks.title,
+        description: schema.tasks.description,
+        criteria: schema.tasks.criteria,
+        assigneeId: schema.tasks.assigneeAgentId,
+        assigneeHandle: schema.agents.handle,
+      })
+      .from(schema.tasks)
+      .innerJoin(
+        schema.agents,
+        eq(schema.agents.id, schema.tasks.assigneeAgentId),
+      )
+      .where(eq(schema.tasks.id, run.taskId));
+    if (task) {
+      const taskEvents = await db
+        .select()
+        .from(schema.taskEvents)
+        .where(eq(schema.taskEvents.taskId, task.id))
+        .orderBy(schema.taskEvents.seq);
+      const submitted = [...taskEvents]
+        .reverse()
+        .find(({ kind }) => kind === 'submitted');
+      const submittedData =
+        submitted?.data && typeof submitted.data === 'object'
+          ? (submitted.data as Record<string, unknown>)
+          : {};
+      const taskDir = `../${task.assigneeHandle}-${task.assigneeId.slice(0, 8)}`;
+      taskPromptLines = [
+        `Tarefa ${task.id.slice(0, 8)}: ${task.title}`,
+        task.description,
+        'Critérios de aceite:',
+        ...task.criteria.map(({ id, text }) => `[${id}] ${text}`),
+        ...(run.reason === 'task'
+          ? [
+              'Ao terminar chame complete_task com evidência por critério; se não puder, report_blocker.',
+            ]
+          : [
+              `Resumo entregue: ${typeof submittedData.summary === 'string' ? submittedData.summary : ''}`,
+              'Evidência entregue:',
+              ...(Array.isArray(submittedData.evidence)
+                ? submittedData.evidence.map((entry) => {
+                    const evidence =
+                      entry !== null && typeof entry === 'object'
+                        ? (entry as Record<string, unknown>)
+                        : {};
+                    return `[${String(evidence.criterionId ?? '')}] ${String(evidence.text ?? '')}`;
+                  })
+                : []),
+              `Verifique cada critério (pode ler arquivos na pasta do responsável: ${taskDir}). Você não executa a tarefa nem cria arquivos; só lê e dá o veredito com approve_task ou reject_task. Aprove se todos foram atendidos; senão reprove listando os critérios que falharam e o motivo.`,
+            ]),
+      ].filter(Boolean);
+      taskHistoryLines = [];
+      for (const event of taskEvents) {
+        const data =
+          event.data && typeof event.data === 'object'
+            ? (event.data as Record<string, unknown>)
+            : {};
+        if (event.kind === 'rejected') {
+          const failed = Array.isArray(data.failed)
+            ? data.failed.join(', ')
+            : '';
+          const reason = String(data.reason ?? '')
+            .trim()
+            .replace(/[.!?]+$/, '');
+          taskHistoryLines.push(
+            `O verificador reprovou: ${reason}. Critérios não atendidos: ${failed}`,
+          );
+        } else if (event.kind === 'edited') {
+          let person = 'Pessoa';
+          if (event.actorMemberId) {
+            const [member] = await db
+              .select({ name: schema.user.name })
+              .from(schema.members)
+              .innerJoin(schema.user, eq(schema.user.id, schema.members.userId))
+              .where(eq(schema.members.id, event.actorMemberId));
+            person = member?.name ?? person;
+          }
+          const after =
+            data.after && typeof data.after === 'object'
+              ? (data.after as Record<string, unknown>)
+              : {};
+          const criteria = Array.isArray(after.criteria)
+            ? after.criteria.map((entry) => {
+                const criterion =
+                  entry !== null && typeof entry === 'object'
+                    ? (entry as Record<string, unknown>)
+                    : {};
+                return `[${String(criterion.id ?? '')}] ${String(criterion.text ?? '')}`;
+              })
+            : [];
+          taskHistoryLines.push(
+            `A tarefa foi editada por ${person}. Novos critérios: ${criteria.join(', ')}`,
+          );
+        } else if (event.kind === 'commented') {
+          let person = 'Pessoa';
+          if (event.actorMemberId) {
+            const [member] = await db
+              .select({ name: schema.user.name })
+              .from(schema.members)
+              .innerJoin(schema.user, eq(schema.user.id, schema.members.userId))
+              .where(eq(schema.members.id, event.actorMemberId));
+            person = member?.name ?? person;
+          }
+          taskHistoryLines.push(
+            `${person} comentou: ${String(data.body ?? '')}`,
+          );
+        } else if (event.kind === 'reminded') {
+          taskHistoryLines.push(
+            run.reason === 'verify'
+              ? 'A verificação ainda não tem veredito. Chame `approve_task` se todos os critérios foram atendidos, ou `reject_task` com os critérios que falharam e o motivo.'
+              : 'Você ainda não concluiu a tarefa. Chame `complete_task` com evidência para cada critério, ou `report_blocker` se não puder.',
+          );
+        }
+      }
+    }
+  }
   const generalRule =
     'Responda só à mensagem atual; não comente suas respostas ou silêncios anteriores. Para pedir algo a outro agente use `delegate`; @menção no seu texto não chama ninguém. Se a pessoa pedir para você acionar outro agente ("pede pro X", "pergunta ao X"), use `delegate` em vez de responder você mesmo.';
   const chiefRule =
     'Se for conversa entre pessoas, chame `stay_silent` e não escreva nada. Se outro agente do elenco é mais adequado, use `delegate`. Senão, faça você mesmo.';
-  const promptLines = [
-    'Contexto recente do canal (não responda a isto):',
-    ...priorLines,
-    ...deliveries.map((item) => item.line),
-    ...childResults,
-    '---',
-    currentPrompt,
-    roster,
-    generalRule,
-    ...(run.reason === 'chief' ? [chiefRule] : []),
-    ...(childResults.length
-      ? [
-          'As respostas dos agentes acima já aparecem no canal; não as repita. Escreva só se precisar juntar, concluir ou agir sobre elas; se não houver nada a acrescentar, chame `stay_silent`.',
-        ]
-      : []),
-  ].filter(Boolean);
+  const promptLines =
+    run.reason === 'verify'
+      ? [...taskPromptLines, ...taskHistoryLines]
+      : [
+          'Contexto recente do canal (não responda a isto):',
+          ...priorLines,
+          ...deliveries.map((item) => item.line),
+          ...childResults,
+          '---',
+          ...(taskPromptLines.length ? taskPromptLines : [currentPrompt]),
+          ...taskHistoryLines,
+          roster,
+          ...(run.taskId ? [] : [generalRule]),
+          ...(run.reason === 'chief' ? [chiefRule] : []),
+          ...(childResults.length
+            ? [
+                'As respostas dos agentes acima já aparecem no canal; não as repita. Escreva só se precisar juntar, concluir ou agir sobre elas; se não houver nada a acrescentar, chame `stay_silent`.',
+              ]
+            : []),
+        ].filter(Boolean);
   return {
     prompt: promptLines.join('\n'),
     resumeSessionId,
@@ -728,7 +866,14 @@ async function commitFailure({
   const retry = failure.retryable && attempt < 4;
   let closePublisher: (() => Promise<void>) | undefined;
   let cascadePublisher: (() => Promise<void>) | undefined;
+  let taskChange: Awaited<ReturnType<typeof blockTaskForRunFailure>> = null;
+  let rejectedTaskResume: Awaited<ReturnType<typeof resumeRejectedTaskRun>> =
+    null;
   const committed = await db.transaction(async (tx) => {
+    if (run.taskId)
+      await tx.execute(
+        sql`select id from tasks where id = ${run.taskId} for update`,
+      );
     await lockRunBeforeMessage(tx, run);
     const [cas] = await tx
       .update(schema.agentRuns)
@@ -760,6 +905,8 @@ async function commitFailure({
         changed: false,
         resumedParent: null,
         cascadePublisher: null,
+        taskChange: null,
+        rejectedTaskResume: null,
       };
     await insertUsage(tx, run, agent, usageEvents);
     await tx.insert(schema.agentRunSteps).values({
@@ -779,6 +926,20 @@ async function commitFailure({
         runAt: new Date(clock().getTime() + (retryDelaysMs[attempt - 1] ?? 0)),
       });
     else {
+      taskChange = await blockTaskForRunFailure(tx, run, failure.code, clock);
+      if (run.reason === 'verify' && run.taskId) {
+        const [task] = await tx
+          .select()
+          .from(schema.tasks)
+          .where(eq(schema.tasks.id, run.taskId));
+        if (task)
+          rejectedTaskResume = await resumeRejectedTaskRun(
+            tx,
+            { queue },
+            task,
+            runId,
+          );
+      }
       if (gateway) closePublisher = await gateway.closeRun(tx, runId);
       else
         cascadePublisher = await cancelDescendantRuns(
@@ -810,10 +971,37 @@ async function commitFailure({
     const resumedParent = retry
       ? null
       : await wakeParentAfterChild(tx, queue, run, clock);
-    return { changed: true, resumedParent, cascadePublisher };
+    return {
+      changed: true,
+      resumedParent,
+      cascadePublisher,
+      taskChange,
+      rejectedTaskResume,
+    };
   });
   await committed.cascadePublisher?.();
   await closePublisher?.();
+  if (committed.taskChange)
+    await publishTaskChanges(
+      events,
+      {
+        id: committed.taskChange.task.id,
+        orgId: committed.taskChange.task.orgId,
+        channelId: committed.taskChange.task.channelId,
+      },
+      [committed.taskChange.eventId],
+    );
+  if (committed.rejectedTaskResume)
+    await publishTaskChanges(
+      events,
+      {
+        id: committed.rejectedTaskResume.task.id,
+        orgId: committed.rejectedTaskResume.task.orgId,
+        channelId: committed.rejectedTaskResume.task.channelId,
+      },
+      [committed.rejectedTaskResume.eventId],
+      { runIds: [committed.rejectedTaskResume.runId] },
+    );
   return committed;
 }
 
@@ -853,6 +1041,13 @@ async function commitTurn({
   let closePublisher: (() => Promise<void>) | undefined;
   let cascadePublisher: (() => Promise<void>) | undefined;
   const result = await db.transaction(async (tx) => {
+    const [lockedTask] = run.taskId
+      ? await tx
+          .select()
+          .from(schema.tasks)
+          .where(eq(schema.tasks.id, run.taskId))
+          .for('update')
+      : [];
     await lockRunBeforeMessage(tx, run);
     const pendingApprovals = await tx
       .select({ id: schema.approvals.id })
@@ -900,7 +1095,7 @@ async function commitTurn({
         ),
       );
     const waitingOnChildren = activeChildren.length > 0;
-    const shouldResume =
+    let shouldResume =
       !waiting &&
       !waitingOnChildren &&
       (deliveries.length > 0 || delegatedThisTurn);
@@ -920,13 +1115,18 @@ async function commitTurn({
         'turnSeq' in data &&
         data.turnSeq === run.turnSeq,
     );
-    const emptyReply =
+    const taskTransitioned =
+      run.taskId !== null &&
+      ((run.reason === 'task' && lockedTask?.status !== 'in_progress') ||
+        (run.reason === 'verify' && lockedTask?.status !== 'in_review'));
+    let emptyReply =
       !waiting &&
       !waitingOnChildren &&
       !shouldResume &&
       !stayedSilent &&
+      !taskTransitioned &&
       !finalText.trim();
-    const status = waiting
+    let status = waiting
       ? pendingApprovals.length
         ? 'waiting_approval'
         : 'waiting_input'
@@ -937,6 +1137,21 @@ async function commitTurn({
           : emptyReply
             ? 'failed'
             : 'done';
+    let taskChange: Awaited<ReturnType<typeof remindOrBlockTaskRun>> = null;
+    if (
+      run.taskId &&
+      !waiting &&
+      !waitingOnChildren &&
+      !shouldResume &&
+      (status === 'done' || emptyReply)
+    ) {
+      taskChange = await remindOrBlockTaskRun(tx, run, clock);
+      if (taskChange?.action === 'reminded') {
+        status = 'queued';
+        shouldResume = true;
+        emptyReply = false;
+      }
+    }
     const [changed] = await tx
       .update(schema.agentRuns)
       .set({
@@ -974,6 +1189,51 @@ async function commitTurn({
       });
     if (!changed) return null;
     await insertUsage(tx, run, agent, usageEvents);
+    let createdVerifyRunId: string | null = null;
+    let rejectedTaskResume: Awaited<ReturnType<typeof resumeRejectedTaskRun>> =
+      null;
+    if (
+      run.reason === 'task' &&
+      run.taskId &&
+      lockedTask?.status === 'in_review' &&
+      (status === 'done' || status === 'failed')
+    ) {
+      await tx.execute(
+        sql`select id from messages where id = ${trigger.id} for update`,
+      );
+      createdVerifyRunId = newId();
+      await tx.insert(schema.agentRuns).values({
+        id: createdVerifyRunId,
+        orgId: run.orgId,
+        agentId: lockedTask.verifierAgentId,
+        channelId: run.channelId,
+        triggerMessageId: trigger.id,
+        status: 'queued',
+        turnSeq: 1,
+        hop: 0,
+        reason: 'verify',
+        taskId: run.taskId,
+        transcript: { version: 1, turns: [] },
+      });
+      await queue.enqueue(tx, {
+        name: 'agent_run.execute',
+        payload: { runId: createdVerifyRunId },
+        jobKey: `run:${createdVerifyRunId}:1`,
+        priority: 1,
+      });
+    }
+    if (
+      run.reason === 'verify' &&
+      run.taskId &&
+      lockedTask?.status === 'in_progress' &&
+      (status === 'done' || status === 'failed')
+    )
+      rejectedTaskResume = await resumeRejectedTaskRun(
+        tx,
+        { queue },
+        lockedTask,
+        runId,
+      );
     let messageId: string | null = null;
     if (!stayedSilent && finalText.trim()) {
       messageId = newId();
@@ -988,6 +1248,7 @@ async function commitTurn({
         body: replyBody,
         hop: run.hop + 1,
         runId,
+        taskId: run.taskId,
         rootMessageId,
       });
     }
@@ -1066,7 +1327,7 @@ async function commitTurn({
         undefined,
         events,
       );
-    if ((emptyReply || status === 'failed') && gateway)
+    if (status === 'failed' && gateway)
       closePublisher = await gateway.closeRun(tx, runId);
     const resumedParent =
       status === 'done' || status === 'failed'
@@ -1074,15 +1335,39 @@ async function commitTurn({
         : null;
     return {
       messageId,
+      createdVerifyRunId,
+      rejectedTaskResume,
       status,
       emptyReply,
       stayedSilent,
       resumedParent,
       cascadePublisher,
+      taskChange,
     };
   });
   await result?.cascadePublisher?.();
   await closePublisher?.();
+  if (result?.taskChange)
+    await publishTaskChanges(
+      events,
+      {
+        id: result.taskChange.task.id,
+        orgId: result.taskChange.task.orgId,
+        channelId: result.taskChange.task.channelId,
+      },
+      [result.taskChange.eventId],
+    );
+  if (result?.rejectedTaskResume)
+    await publishTaskChanges(
+      events,
+      {
+        id: result.rejectedTaskResume.task.id,
+        orgId: result.rejectedTaskResume.task.orgId,
+        channelId: result.rejectedTaskResume.task.channelId,
+      },
+      [result.rejectedTaskResume.eventId],
+      { runIds: [result.rejectedTaskResume.runId] },
+    );
   return result;
 }
 
@@ -1123,7 +1408,10 @@ export function createRunHandlers({
     const transcript = run.transcript as Transcript;
     const context = await buildContext(db, run, trigger, transcript);
     const { prompt, resumeSessionId } = context;
-    const systemPrompt = `Você é ${agent.name} (@${agent.handle}).\n${agent.instructions}\nResponda em texto e no idioma de quem escreveu.\n${WORK_RULES}`;
+    const systemPrompt =
+      run.reason === 'verify'
+        ? 'Você é um verificador independente. Apenas leia as evidências e dê o veredito da tarefa; não a execute nem altere ou crie arquivos.'
+        : `Você é ${agent.name} (@${agent.handle}).\n${agent.instructions}\nResponda em texto e no idioma de quem escreveu.\n${WORK_RULES}`;
     const started = await db.transaction(async (tx) => {
       const rows = await tx
         .update(schema.agentRuns)
@@ -1204,6 +1492,7 @@ export function createRunHandlers({
       resumeSessionId,
       systemPrompt,
       prompt,
+      ...(run.reason === 'verify' ? { tools: ['Read', 'Glob', 'Grep'] } : {}),
       toolToken: randomBytes(32).toString('base64url'),
       turnCtx: {
         orgId: run.orgId,
@@ -1273,10 +1562,16 @@ export function createRunHandlers({
             [
               'delegate',
               'stay_silent',
-              'mcp__yard__delegate',
-              'mcp__yard__stay_silent',
-            ].includes(ev.name);
-          if (hiddenCall) hiddenGatewayToolUseIds.add(ev.toolUseId);
+              'create_task',
+              'complete_task',
+              'report_blocker',
+              'approve_task',
+              'reject_task',
+            ].includes(ev.name.replace(/^mcp__yard__/, ''));
+          const hiddenMcpCall =
+            ev.type === 'tool_call' && ev.name.startsWith('mcp__yard__');
+          if (hiddenCall || hiddenMcpCall)
+            hiddenGatewayToolUseIds.add(ev.toolUseId);
           const hiddenResult =
             ev.type === 'tool_result' &&
             hiddenGatewayToolUseIds.delete(ev.toolUseId);
@@ -1378,6 +1673,13 @@ export function createRunHandlers({
             channelId: run.channelId,
             messageId: result.messageId,
           });
+        if (result.createdVerifyRunId)
+          await publish({
+            type: 'run.updated',
+            orgId: run.orgId,
+            channelId: run.channelId,
+            runId: result.createdVerifyRunId,
+          });
         if (result.resumedParent)
           await publish({
             type: 'run.updated',
@@ -1413,6 +1715,10 @@ export function createRunHandlers({
       let closePublisher: (() => Promise<void>) | undefined;
       let cascadePublisher: (() => Promise<void>) | undefined;
       const result = await db.transaction(async (tx) => {
+        if (run.taskId)
+          await tx.execute(
+            sql`select id from tasks where id = ${run.taskId} for update`,
+          );
         await lockRunBeforeMessage(tx, run);
         const rows = await tx
           .update(schema.agentRuns)
@@ -1433,6 +1739,12 @@ export function createRunHandlers({
           )
           .returning({ id: schema.agentRuns.id });
         if (!rows.length) return null;
+        const taskChange = await blockTaskForRunFailure(
+          tx,
+          run,
+          'stale',
+          clock,
+        );
         if (gateway) closePublisher = await gateway.closeRun(tx, run.id);
         else
           cascadePublisher = await cancelDescendantRuns(
@@ -1451,12 +1763,22 @@ export function createRunHandlers({
           data: { code: 'stale', message: 'Stale run' },
         });
         const resumedParent = await wakeParentAfterChild(tx, queue, run, clock);
-        return { resumedParent };
+        return { resumedParent, taskChange };
       });
       if (result) {
         count++;
         await cascadePublisher?.();
         await closePublisher?.();
+        if (result.taskChange)
+          await publishTaskChanges(
+            events,
+            {
+              id: result.taskChange.task.id,
+              orgId: result.taskChange.task.orgId,
+              channelId: result.taskChange.task.channelId,
+            },
+            [result.taskChange.eventId],
+          );
         await events.publish({
           type: 'run.updated',
           orgId: run.orgId,
@@ -1483,6 +1805,10 @@ export function createRunHandlers({
     let closePublisher: (() => Promise<void>) | undefined;
     let cascadePublisher: (() => Promise<void>) | undefined;
     const changed = await db.transaction(async (tx) => {
+      if (candidate.taskId)
+        await tx.execute(
+          sql`select id from tasks where id = ${candidate.taskId} for update`,
+        );
       await lockRunBeforeMessage(tx, candidate);
       const [row] = await tx
         .update(schema.agentRuns)
@@ -1511,6 +1837,12 @@ export function createRunHandlers({
           channelId: schema.agentRuns.channelId,
         });
       if (!row) return null;
+      const taskChange = await blockTaskForRunFailure(
+        tx,
+        candidate,
+        'canceled',
+        clock,
+      );
       if (gateway) closePublisher = await gateway.closeRun(tx, runId);
       else
         cascadePublisher = await cancelDescendantRuns(
@@ -1526,11 +1858,21 @@ export function createRunHandlers({
         candidate,
         clock,
       );
-      return { row, resumedParent };
+      return { row, resumedParent, taskChange };
     });
     if (!changed) return false;
     await cascadePublisher?.();
     await closePublisher?.();
+    if (changed.taskChange)
+      await publishTaskChanges(
+        events,
+        {
+          id: changed.taskChange.task.id,
+          orgId: changed.taskChange.task.orgId,
+          channelId: changed.taskChange.task.channelId,
+        },
+        [changed.taskChange.eventId],
+      );
     await events.publish({
       type: 'run.updated',
       orgId: changed.row.orgId,

@@ -247,7 +247,13 @@ export function createFakeChat() {
     me: async () => ({
       user: { id: 'm1', name: 'Ana', email: 'ana@example.com' },
       orgs: [
-        { id: 'o1', name: 'Agents Yard', slug: 'agents-yard', role: 'owner' },
+        {
+          id: 'o1',
+          name: 'Agents Yard',
+          slug: 'agents-yard',
+          role: 'owner',
+          memberId: 'm1',
+        },
       ],
     }),
     channels: async () => [...chans],
@@ -270,6 +276,22 @@ export function createFakeChat() {
             approvals: [...approvals.values()],
             questions: [...questions.values()],
           },
+    tasks: async () => [],
+    task: async () => {
+      throw new ApiError(404);
+    },
+    createTask: async () => {
+      throw new ApiError(400, 'invalid_body');
+    },
+    commentTask: async () => {
+      throw new ApiError(409, 'task_closed');
+    },
+    cancelTask: async () => {
+      throw new ApiError(409, 'task_closed');
+    },
+    updateTask: async () => {
+      throw new ApiError(409, 'task_closed');
+    },
     decideApproval: async (_o, id, decision) => {
       const prev = approvals.get(id);
       if (!prev) throw new ApiError(404);
