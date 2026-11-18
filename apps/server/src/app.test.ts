@@ -372,6 +372,111 @@ describe('server API', () => {
     expect(await remove.json()).toMatchObject({ error: { code: 'dm_fixed' } });
   }, 20_000);
 
+  it('A8: conversas entre agentes ficam fora de channels e só permitem leitura', async () => {
+    const { db, app } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, owner.user.id, {
+      agent: true,
+    });
+    const [firstAgent] = await db
+      .select({ id: schema.agents.id })
+      .from(schema.agents)
+      .where(eq(schema.agents.orgId, orgId));
+    if (!firstAgent) throw new Error('fixture agent not found');
+    const secondAgentId = newId();
+    await db.insert(schema.agents).values({
+      id: secondAgentId,
+      orgId,
+      name: 'Reviewer',
+      handle: 'reviewer',
+      instructions: 'Review.',
+      brain: 'claude_code',
+    });
+    const channelId = newId();
+    await db.insert(schema.channels).values({
+      id: channelId,
+      orgId,
+      name: `dm-${channelId.slice(-8)}`,
+      kind: 'dm',
+      dmKey: [`a:${firstAgent.id}`, `a:${secondAgentId}`].sort().join('|'),
+    });
+    await db.insert(schema.channelMembers).values([
+      { id: newId(), orgId, channelId, agentId: firstAgent.id },
+      { id: newId(), orgId, channelId, agentId: secondAgentId },
+    ]);
+    const createdAt = [
+      new Date('2026-11-18T12:00:00.000Z'),
+      new Date('2026-11-18T12:00:01.000Z'),
+    ];
+    await db.insert(schema.messages).values([
+      {
+        id: newId(),
+        orgId,
+        channelId,
+        authorKind: 'agent',
+        authorAgentId: firstAgent.id,
+        body: 'Discussão interna 1.',
+        hop: 1,
+        createdAt: createdAt[0],
+      },
+      {
+        id: newId(),
+        orgId,
+        channelId,
+        authorKind: 'agent',
+        authorAgentId: secondAgentId,
+        body: 'Discussão interna 2.',
+        hop: 2,
+        createdAt: createdAt[1],
+      },
+    ]);
+    const headers = { cookie: owner.cookie };
+
+    const listed = await app.request(`/api/orgs/${orgId}/channels`, {
+      headers,
+    });
+    const listedChannels = (await listed.json()) as {
+      channels: Array<{ id: string }>;
+    };
+    expect(
+      listedChannels.channels.some((channel) => channel.id === channelId),
+    ).toBe(false);
+
+    const conversations = await app.request(
+      `/api/orgs/${orgId}/agents/${firstAgent.id}/dms`,
+      { headers },
+    );
+    expect(conversations.status).toBe(200);
+    expect(await conversations.json()).toMatchObject({
+      dms: [
+        {
+          channelId,
+          with: { kind: 'agent', id: secondAgentId, handle: 'reviewer' },
+          messageCount: 2,
+          lastAt: createdAt[1]!.toISOString(),
+        },
+      ],
+    });
+
+    const messagesPath = `/api/orgs/${orgId}/channels/${channelId}/messages`;
+    const messages = await app.request(messagesPath, { headers });
+    expect(messages.status).toBe(200);
+    expect((await messages.json()).messages).toHaveLength(2);
+    const write = await app.request(messagesPath, {
+      method: 'POST',
+      headers: {
+        cookie: owner.cookie,
+        origin: 'http://localhost:3000',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ body: 'não deve entrar na conversa' }),
+    });
+    expect(write.status).toBe(403);
+    expect(await write.json()).toMatchObject({
+      error: { code: 'agent_dm_readonly' },
+    });
+  }, 20_000);
+
   it('lists people in an organization for any organization member', async () => {
     const { db, app } = await fixture();
     const owner = await createTestSession(db);
