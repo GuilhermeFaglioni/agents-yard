@@ -6,8 +6,8 @@ import {
   criterionView,
   groupByColumn,
   isActive,
-  matchesFilter,
   MAX_CRITERIA,
+  matchesFilter,
   pendingCount,
   validateTaskForm,
 } from './model';

@@ -93,7 +93,7 @@ export function createChannelStore({
   const reload = () =>
     api
       .messages(orgId, channelId)
-      .then((page) =>
+      .then((page) => {
         dispatch({
           type: 'loaded',
           messages: page.messages,
@@ -101,8 +101,10 @@ export function createChannelStore({
           steps: page.steps ?? [],
           approvals: page.approvals ?? [],
           questions: page.questions ?? [],
-        }),
-      )
+        });
+        if (page.tasks?.length)
+          dispatch({ type: 'tasksLoaded', tasks: page.tasks });
+      })
       .catch(() => undefined);
 
   /** 200 → aplica o evento; 403 → mensagem no cartão; 409 → recarrega o estado real. */
@@ -217,6 +219,8 @@ export function createChannelStore({
           approvals: page.approvals ?? [],
           questions: page.questions ?? [],
         });
+        if (page.tasks?.length)
+          dispatch({ type: 'tasksLoaded', tasks: page.tasks });
         return page.messages.length > 0;
       } catch {
         return false;

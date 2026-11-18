@@ -13,6 +13,7 @@ import { AgentsPage } from './pages/AgentsPage';
 import { AppLayout } from './pages/AppLayout';
 import { ChannelPage } from './pages/ChannelPage';
 import { LoginPage } from './pages/LoginPage';
+import { TasksPage } from './pages/TasksPage';
 
 export type SessionInfo = { user: { id: string; name: string; email: string } };
 
@@ -89,9 +90,17 @@ const agentsRoute = createRoute({
   component: AgentsPage,
 });
 
+const tasksRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/tasks',
+  validateSearch: (search: Record<string, unknown>): { task?: string } =>
+    typeof search.task === 'string' && search.task ? { task: search.task } : {},
+  component: TasksPage,
+});
+
 export const routeTree = rootRoute.addChildren([
   loginRoute,
-  appRoute.addChildren([indexRoute, channelRoute, agentsRoute]),
+  appRoute.addChildren([indexRoute, channelRoute, agentsRoute, tasksRoute]),
 ]);
 
 export function createAppRouter(

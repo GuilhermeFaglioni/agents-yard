@@ -146,3 +146,32 @@ export function criterionView(
           : 'pending',
   }));
 }
+
+export const STATUS_KEY: Record<TaskStatus, string> = {
+  open: 'taskStatusOpen',
+  in_progress: 'taskStatusInProgress',
+  in_review: 'taskStatusInReview',
+  done: 'taskStatusDone',
+  blocked: 'taskStatusBlocked',
+  canceled: 'taskStatusCanceled',
+};
+
+/** Comentar/cancelar só vale para tarefa não encerrada (`task_closed` no servidor). */
+export const isClosed = (s: TaskStatus) => s === 'done' || s === 'canceled';
+
+/** Código de erro do servidor → chave i18n do formulário/painel (A1: erro do servidor exibido). */
+export function taskErrorKey(code: string | undefined): string {
+  switch (code) {
+    case 'invalid_body':
+      return 'taskErrInvalid';
+    case 'agent_not_in_channel':
+      return 'taskErrAgentNotInChannel';
+    case 'not_channel_member':
+    case 'forbidden':
+      return 'taskErrForbidden';
+    case 'task_closed':
+      return 'taskErrClosed';
+    default:
+      return 'errGeneric';
+  }
+}

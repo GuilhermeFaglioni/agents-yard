@@ -62,6 +62,8 @@ export type MessagesPage = {
   steps?: StepDTO[];
   approvals?: ApprovalDTO[];
   questions?: QuestionDTO[];
+  /** Tarefas das mensagens âncora da página (passo 4). */
+  tasks?: TaskDTO[];
 };
 export type TaskFilterQuery = {
   channelId?: string | undefined;
