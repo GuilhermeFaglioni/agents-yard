@@ -21,6 +21,7 @@ import {
   cancelTask,
   commentOnTask,
   createTask,
+  editTask,
   listTasks,
   loadTask,
   loadTaskEvent,
@@ -76,6 +77,7 @@ export function createEngine(deps: EngineDeps) {
     cancelRun,
     createTask: (input: Parameters<typeof createTask>[1]) =>
       createTask(deps, input),
+    editTask: (input: Parameters<typeof editTask>[1]) => editTask(deps, input),
     commentOnTask: (input: Parameters<typeof commentOnTask>[1]) =>
       commentOnTask(deps, input),
     cancelTask: (input: Parameters<typeof cancelTask>[1]) =>
@@ -119,6 +121,7 @@ export { evaluate } from './gateway/policy';
 export type { EngineJob, JobQueue, Tx } from './queue';
 export { MemoryJobQueue } from './queue';
 export { createGraphileQueue, graphileTaskList } from './queue-graphile';
+export type { TaskEdit } from './tasks';
 export { TeamError } from './team-error';
 export type {
   AgentDTO,

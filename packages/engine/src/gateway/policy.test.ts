@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'bun:test';
+import { mkdir, mkdtemp, rm, symlink } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { evaluate } from './policy';
 
 const workdir = '/h/.agents-yard-runner/agents/yardie-abcd1234';
@@ -216,6 +219,88 @@ describe('evaluate policy', () => {
         evaluate('Read', { file_path: path }, workdir, home).decision,
         path,
       ).toBe('deny');
+    }
+  });
+
+  it('keeps verify paths read-only, protects env files, and resolves symlink targets', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'yard-policy-'));
+    const verifier = join(root, 'verifier');
+    const owner = join(root, 'owner');
+    const outside = join(root, 'outside');
+    await Promise.all([mkdir(verifier), mkdir(owner), mkdir(outside)]);
+    await symlink(outside, join(owner, 'escape'));
+    try {
+      const readOnlyPaths = [owner];
+      expect(
+        evaluate(
+          'Glob',
+          { path: '../owner', pattern: '*.md' },
+          verifier,
+          root,
+          { readOnlyPaths },
+        ).decision,
+      ).toBe('allow');
+      expect(
+        evaluate(
+          'Grep',
+          { path: '../owner', pattern: 'TODO', glob: '*.md' },
+          verifier,
+          root,
+          { readOnlyPaths },
+        ).decision,
+      ).toBe('allow');
+      expect(
+        evaluate(
+          'Edit',
+          {
+            file_path: '../owner/README.md',
+            old_string: 'before',
+            new_string: 'after',
+          },
+          verifier,
+          root,
+          { readOnlyPaths },
+        ).decision,
+      ).toBe('deny');
+      expect(
+        evaluate(
+          'NotebookEdit',
+          { notebook_path: '../owner/notes.ipynb' },
+          verifier,
+          root,
+          { readOnlyPaths },
+        ).decision,
+      ).toBe('deny');
+      expect(
+        evaluate(
+          'Read',
+          { file_path: '../owner/.env.production' },
+          verifier,
+          root,
+          { readOnlyPaths },
+        ).decision,
+      ).toBe('deny');
+      expect(
+        evaluate('Read', { file_path: '../owner/.envrc' }, verifier, root, {
+          readOnlyPaths,
+        }).decision,
+      ).toBe('deny');
+      expect(
+        evaluate(
+          'Read',
+          { file_path: '../owner/escape/secret.txt' },
+          verifier,
+          root,
+          { readOnlyPaths },
+        ).decision,
+      ).toBe('ask');
+      expect(
+        evaluate('Read', { file_path: '../' }, verifier, root, {
+          readOnlyPaths,
+        }).decision,
+      ).toBe('ask');
+    } finally {
+      await rm(root, { recursive: true, force: true });
     }
   });
 

@@ -8,6 +8,7 @@ import {
   blockTaskForRunFailure,
   publishTaskChanges,
   remindOrBlockTaskRun,
+  resumeRejectedTaskRun,
 } from './tasks';
 import type {
   BrainEvent,
@@ -454,6 +455,7 @@ async function buildContext(
       and(
         eq(schema.agentRuns.agentId, run.agentId),
         eq(schema.agentRuns.channelId, run.channelId),
+        inArray(schema.agentRuns.reason, ['mention', 'chief', 'handoff']),
         eq(schema.agentRuns.status, 'done'),
         or(
           lt(schema.agentRuns.createdAt, run.createdAt),
@@ -479,13 +481,17 @@ async function buildContext(
       ),
   );
   const resumeSessionId =
-    run.reason === 'verify' ||
-    run.errorCode === 'session_lost' ||
-    hadSessionLost
+    run.errorCode === 'session_lost' || hadSessionLost
       ? null
-      : (run.brainSessionId ??
-        doneBefore[0]?.agent_runs.brainSessionId ??
-        null);
+      : run.reason === 'verify'
+        ? run.turnSeq > 1
+          ? run.brainSessionId
+          : null
+        : run.reason === 'task'
+          ? run.brainSessionId
+          : (run.brainSessionId ??
+            doneBefore[0]?.agent_runs.brainSessionId ??
+            null);
   const previousTrigger =
     resumeSessionId && doneBefore[0]?.agent_runs
       ? (
@@ -742,6 +748,32 @@ async function buildContext(
           taskHistoryLines.push(
             `O verificador reprovou: ${reason}. Critérios não atendidos: ${failed}`,
           );
+        } else if (event.kind === 'edited') {
+          let person = 'Pessoa';
+          if (event.actorMemberId) {
+            const [member] = await db
+              .select({ name: schema.user.name })
+              .from(schema.members)
+              .innerJoin(schema.user, eq(schema.user.id, schema.members.userId))
+              .where(eq(schema.members.id, event.actorMemberId));
+            person = member?.name ?? person;
+          }
+          const after =
+            data.after && typeof data.after === 'object'
+              ? (data.after as Record<string, unknown>)
+              : {};
+          const criteria = Array.isArray(after.criteria)
+            ? after.criteria.map((entry) => {
+                const criterion =
+                  entry !== null && typeof entry === 'object'
+                    ? (entry as Record<string, unknown>)
+                    : {};
+                return `[${String(criterion.id ?? '')}] ${String(criterion.text ?? '')}`;
+              })
+            : [];
+          taskHistoryLines.push(
+            `A tarefa foi editada por ${person}. Novos critérios: ${criteria.join(', ')}`,
+          );
         } else if (event.kind === 'commented') {
           let person = 'Pessoa';
           if (event.actorMemberId) {
@@ -832,6 +864,8 @@ async function commitFailure({
   let closePublisher: (() => Promise<void>) | undefined;
   let cascadePublisher: (() => Promise<void>) | undefined;
   let taskChange: Awaited<ReturnType<typeof blockTaskForRunFailure>> = null;
+  let rejectedTaskResume: Awaited<ReturnType<typeof resumeRejectedTaskRun>> =
+    null;
   const committed = await db.transaction(async (tx) => {
     if (run.taskId)
       await tx.execute(
@@ -869,6 +903,7 @@ async function commitFailure({
         resumedParent: null,
         cascadePublisher: null,
         taskChange: null,
+        rejectedTaskResume: null,
       };
     await insertUsage(tx, run, agent, usageEvents);
     await tx.insert(schema.agentRunSteps).values({
@@ -889,6 +924,19 @@ async function commitFailure({
       });
     else {
       taskChange = await blockTaskForRunFailure(tx, run, failure.code, clock);
+      if (run.reason === 'verify' && run.taskId) {
+        const [task] = await tx
+          .select()
+          .from(schema.tasks)
+          .where(eq(schema.tasks.id, run.taskId));
+        if (task)
+          rejectedTaskResume = await resumeRejectedTaskRun(
+            tx,
+            { queue },
+            task,
+            runId,
+          );
+      }
       if (gateway) closePublisher = await gateway.closeRun(tx, runId);
       else
         cascadePublisher = await cancelDescendantRuns(
@@ -920,7 +968,13 @@ async function commitFailure({
     const resumedParent = retry
       ? null
       : await wakeParentAfterChild(tx, queue, run, clock);
-    return { changed: true, resumedParent, cascadePublisher, taskChange };
+    return {
+      changed: true,
+      resumedParent,
+      cascadePublisher,
+      taskChange,
+      rejectedTaskResume,
+    };
   });
   await committed.cascadePublisher?.();
   await closePublisher?.();
@@ -933,6 +987,17 @@ async function commitFailure({
         channelId: committed.taskChange.task.channelId,
       },
       [committed.taskChange.eventId],
+    );
+  if (committed.rejectedTaskResume)
+    await publishTaskChanges(
+      events,
+      {
+        id: committed.rejectedTaskResume.task.id,
+        orgId: committed.rejectedTaskResume.task.orgId,
+        channelId: committed.rejectedTaskResume.task.channelId,
+      },
+      [committed.rejectedTaskResume.eventId],
+      { runIds: [committed.rejectedTaskResume.runId] },
     );
   return committed;
 }
@@ -1047,11 +1112,16 @@ async function commitTurn({
         'turnSeq' in data &&
         data.turnSeq === run.turnSeq,
     );
-    const emptyReply =
+    const taskTransitioned =
+      run.taskId !== null &&
+      ((run.reason === 'task' && lockedTask?.status !== 'in_progress') ||
+        (run.reason === 'verify' && lockedTask?.status !== 'in_review'));
+    let emptyReply =
       !waiting &&
       !waitingOnChildren &&
       !shouldResume &&
       !stayedSilent &&
+      !taskTransitioned &&
       !finalText.trim();
     let status = waiting
       ? pendingApprovals.length
@@ -1076,6 +1146,7 @@ async function commitTurn({
       if (taskChange?.action === 'reminded') {
         status = 'queued';
         shouldResume = true;
+        emptyReply = false;
       }
     }
     const [changed] = await tx
@@ -1116,6 +1187,8 @@ async function commitTurn({
     if (!changed) return null;
     await insertUsage(tx, run, agent, usageEvents);
     let createdVerifyRunId: string | null = null;
+    let rejectedTaskResume: Awaited<ReturnType<typeof resumeRejectedTaskRun>> =
+      null;
     if (
       run.reason === 'task' &&
       run.taskId &&
@@ -1146,6 +1219,18 @@ async function commitTurn({
         priority: 1,
       });
     }
+    if (
+      run.reason === 'verify' &&
+      run.taskId &&
+      lockedTask?.status === 'in_progress' &&
+      (status === 'done' || status === 'failed')
+    )
+      rejectedTaskResume = await resumeRejectedTaskRun(
+        tx,
+        { queue },
+        lockedTask,
+        runId,
+      );
     let messageId: string | null = null;
     if (!stayedSilent && finalText.trim()) {
       messageId = newId();
@@ -1248,6 +1333,7 @@ async function commitTurn({
     return {
       messageId,
       createdVerifyRunId,
+      rejectedTaskResume,
       status,
       emptyReply,
       stayedSilent,
@@ -1267,6 +1353,17 @@ async function commitTurn({
         channelId: result.taskChange.task.channelId,
       },
       [result.taskChange.eventId],
+    );
+  if (result?.rejectedTaskResume)
+    await publishTaskChanges(
+      events,
+      {
+        id: result.rejectedTaskResume.task.id,
+        orgId: result.rejectedTaskResume.task.orgId,
+        channelId: result.rejectedTaskResume.task.channelId,
+      },
+      [result.rejectedTaskResume.eventId],
+      { runIds: [result.rejectedTaskResume.runId] },
     );
   return result;
 }

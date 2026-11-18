@@ -10,11 +10,22 @@ import {
   type MessageDTO,
   type RunDTO,
   type TaskDTO,
+  type TaskEdit,
   type TaskEventDTO,
   type TaskStatus,
   TeamError,
 } from '@agents-yard/engine';
-import { and, desc, eq, gte, inArray, lt, or } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gte,
+  inArray,
+  isNotNull,
+  lt,
+  or,
+} from 'drizzle-orm';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import type { createAuth } from './auth';
@@ -104,6 +115,7 @@ type Engine = {
   listTasks: (input: {
     orgId: string;
     channelId?: string;
+    memberId?: string;
     status?: TaskStatus;
     mineMemberId?: string;
   }) => Promise<TaskDTO[]>;
@@ -124,6 +136,12 @@ type Engine = {
     orgId: string;
     taskId: string;
     memberId: string;
+  }) => Promise<TaskDTO>;
+  editTask: (input: {
+    orgId: string;
+    taskId: string;
+    memberId: string;
+    patch: TaskEdit;
   }) => Promise<TaskDTO>;
   gateway?: {
     decideApproval(input: {
@@ -208,6 +226,22 @@ const taskCreateInput = z
   })
   .strict();
 const taskCommentInput = z.object({ body: z.string() }).strict();
+const taskEditInput = z
+  .object({
+    title: z.string().trim().min(1).max(200).optional(),
+    description: z.string().max(20_000).optional(),
+    criteria: z
+      .array(
+        z
+          .object({ id: z.string().min(1).optional(), text: z.string() })
+          .strict(),
+      )
+      .min(1)
+      .max(20)
+      .optional(),
+  })
+  .strict()
+  .refine((patch) => Object.keys(patch).length > 0);
 
 export function createApp({
   db,
@@ -581,6 +615,7 @@ export function createApp({
     const tasks = await engine.listTasks({
       orgId,
       ...(query.data.channelId ? { channelId: query.data.channelId } : {}),
+      ...(!query.data.channelId ? { memberId: member.id } : {}),
       ...(query.data.status ? { status: query.data.status } : {}),
       ...(query.data.mine === '1' ? { mineMemberId: member.id } : {}),
     });
@@ -589,6 +624,7 @@ export function createApp({
   app.get('/api/orgs/:orgId/tasks/:taskId', async (c) => {
     const orgId = c.req.param('orgId');
     const taskId = c.req.param('taskId');
+    await requireOrg(orgId, c.get('session').user.id);
     const task = await engine.loadTask(orgId, taskId);
     await requireChannel(orgId, task.channelId, c.get('session').user.id);
     const events = await engine.loadTaskEvents(orgId, taskId);
@@ -627,6 +663,7 @@ export function createApp({
   app.post('/api/orgs/:orgId/tasks/:taskId/comments', async (c) => {
     const orgId = c.req.param('orgId');
     const taskId = c.req.param('taskId');
+    await requireOrg(orgId, c.get('session').user.id);
     const task = await engine.loadTask(orgId, taskId);
     const { member } = await requireChannel(
       orgId,
@@ -646,6 +683,31 @@ export function createApp({
         body: body.data.body,
       }),
     });
+  });
+  app.patch('/api/orgs/:orgId/tasks/:taskId', async (c) => {
+    const orgId = c.req.param('orgId');
+    const member = await requireOrg(orgId, c.get('session').user.id);
+    const body = taskEditInput.safeParse(await c.req.json().catch(() => null));
+    if (!body.success) throw new HttpError(400, 'invalid_body', 'Invalid task');
+    const task = await engine.editTask({
+      orgId,
+      taskId: c.req.param('taskId'),
+      memberId: member.id,
+      patch: {
+        ...(body.data.title !== undefined ? { title: body.data.title } : {}),
+        ...(body.data.description !== undefined
+          ? { description: body.data.description }
+          : {}),
+        ...(body.data.criteria !== undefined
+          ? {
+              criteria: body.data.criteria.map(({ id, text }) =>
+                id === undefined ? { text } : { id, text },
+              ),
+            }
+          : {}),
+      },
+    });
+    return c.json({ task });
   });
   app.post('/api/orgs/:orgId/tasks/:taskId/cancel', async (c) => {
     const orgId = c.req.param('orgId');
@@ -703,19 +765,76 @@ export function createApp({
       .orderBy(desc(schema.messages.createdAt), desc(schema.messages.id))
       .limit(query.data.limit);
     const ids = page.map((row) => row.id).reverse();
-    const messages = await Promise.all(ids.map((id) => engine.loadMessage(id)));
-    const taskIds = [
+    let messages = await Promise.all(ids.map((id) => engine.loadMessage(id)));
+    const pageTaskIds = [
       ...new Set(messages.flatMap((message) => message.taskId ?? [])),
     ];
+    const activeTaskRuns = await db
+      .select({ taskId: schema.agentRuns.taskId })
+      .from(schema.agentRuns)
+      .where(
+        and(
+          eq(schema.agentRuns.channelId, channelId),
+          inArray(schema.agentRuns.reason, ['task', 'verify']),
+          inArray(schema.agentRuns.status, [
+            'queued',
+            'running',
+            'waiting_approval',
+            'waiting_input',
+            'waiting_agents',
+          ]),
+          isNotNull(schema.agentRuns.taskId),
+        ),
+      );
+    const activeTaskIds = [
+      ...new Set(activeTaskRuns.flatMap(({ taskId }) => taskId ?? [])),
+    ];
+    const taskIds = [...new Set([...pageTaskIds, ...activeTaskIds])];
+    const extraTaskAnchors = activeTaskIds.length
+      ? await db
+          .select({ id: schema.messages.id })
+          .from(schema.messages)
+          .where(
+            and(
+              inArray(schema.messages.taskId, activeTaskIds),
+              eq(schema.messages.authorKind, 'system'),
+            ),
+          )
+      : [];
+    const messageIds = [
+      ...new Set([...ids, ...extraTaskAnchors.map(({ id }) => id)]),
+    ];
+    const missingAnchorIds = messageIds.filter((id) => !ids.includes(id));
+    if (missingAnchorIds.length) {
+      messages = [
+        ...messages,
+        ...(await Promise.all(
+          missingAnchorIds.map((id) => engine.loadMessage(id)),
+        )),
+      ].sort(
+        (left, right) =>
+          left.createdAt.localeCompare(right.createdAt) ||
+          left.id.localeCompare(right.id),
+      );
+    }
     const tasks = await Promise.all(
       taskIds.map((id) => engine.loadTask(orgId, id)),
     );
     const now = Date.now();
-    const runs = ids.length
+    const runFilters = [
+      ...(messageIds.length
+        ? [inArray(schema.agentRuns.triggerMessageId, messageIds)]
+        : []),
+      ...(taskIds.length ? [inArray(schema.agentRuns.taskId, taskIds)] : []),
+    ];
+    const runs = runFilters.length
       ? await db
           .select({ id: schema.agentRuns.id })
           .from(schema.agentRuns)
-          .where(inArray(schema.agentRuns.triggerMessageId, ids))
+          .where(
+            and(eq(schema.agentRuns.channelId, channelId), or(...runFilters)),
+          )
+          .orderBy(asc(schema.agentRuns.createdAt), asc(schema.agentRuns.id))
       : [];
     const loadedRuns = await Promise.all(
       runs.map(({ id }) => engine.loadRun(id)),

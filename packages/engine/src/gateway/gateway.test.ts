@@ -159,6 +159,79 @@ it('expõe ferramentas de tarefa somente no contexto task ou verify', async () =
     expect((await f.engine.loadTask(f.orgId, task.id)).status).toBe(
       'in_progress',
     );
+    const invalidVerdict = await gateway.call(ctx, {
+      name: 'mcp__yard__approve_task',
+      input: {},
+    });
+    expect(invalidVerdict.isError).toBe(true);
+    const staleTurn = await gateway.call(
+      { ...ctx, turnSeq: 2 },
+      {
+        name: 'mcp__yard__approve_task',
+        input: {},
+      },
+    );
+    expect(staleTurn.isError).toBe(true);
+  } finally {
+    await f.close();
+  }
+});
+
+it('creates tasks from ordinary chat and rejects outside or deleted agents', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f);
+    const outsideId = newId();
+    const deletedId = newId();
+    await f.db.insert(schema.agents).values([
+      {
+        id: outsideId,
+        orgId: f.orgId,
+        name: 'Outside reviewer',
+        handle: 'outside_reviewer',
+        instructions: '',
+        brain: 'claude_code',
+      },
+      {
+        id: deletedId,
+        orgId: f.orgId,
+        name: 'Deleted reviewer',
+        handle: 'deleted_reviewer',
+        instructions: '',
+        brain: 'claude_code',
+      },
+    ]);
+    await f.db.insert(schema.channelMembers).values({
+      id: newId(),
+      orgId: f.orgId,
+      channelId: f.channelId,
+      agentId: deletedId,
+    });
+    await f.db
+      .update(schema.agents)
+      .set({ deletedAt: new Date() })
+      .where(eq(schema.agents.id, deletedId));
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish() {} },
+    });
+    const create = (assignee: string) =>
+      gateway.call(ctx, {
+        name: 'mcp__yard__create_task',
+        input: {
+          title: `Task for ${assignee}`,
+          criteria: ['The task is valid'],
+          assignee,
+          verifier: 'yardie',
+        },
+      });
+    expect((await create('yardie')).isError).toBe(false);
+    expect((await create('outside_reviewer')).isError).toBe(true);
+    expect((await create('deleted_reviewer')).isError).toBe(true);
+    expect(
+      await f.db.select({ id: schema.tasks.id }).from(schema.tasks),
+    ).toHaveLength(1);
   } finally {
     await f.close();
   }
@@ -458,13 +531,64 @@ it('permite leitura da pasta do responsável apenas durante verify', async () =>
       home: '/runner',
     });
     expect(read).toMatchObject({ behavior: 'allow' });
+    for (const req of [
+      {
+        tool: 'Glob',
+        input: { path: ownerPath, pattern: '*.md' },
+      },
+      {
+        tool: 'Grep',
+        input: { path: ownerPath, pattern: 'TODO', glob: '*.md' },
+      },
+    ]) {
+      expect(
+        await gateway.permission(ctx, {
+          ...req,
+          workdir: verifierPath,
+          home: '/runner',
+        }),
+      ).toMatchObject({ behavior: 'allow' });
+    }
     const write = await gateway.permission(ctx, {
       tool: 'Write',
       input: { file_path: `${ownerPath}/README.md`, content: 'overwrite' },
       workdir: verifierPath,
       home: '/runner',
     });
-    expect(write.behavior).not.toBe('allow');
+    expect(write.behavior).toBe('deny');
+    const edit = await gateway.permission(ctx, {
+      tool: 'Edit',
+      input: {
+        file_path: `${ownerPath}/README.md`,
+        old_string: 'before',
+        new_string: 'after',
+      },
+      workdir: verifierPath,
+      home: '/runner',
+    });
+    expect(edit.behavior).toBe('deny');
+    const notebookEdit = await gateway.permission(ctx, {
+      tool: 'NotebookEdit',
+      input: { notebook_path: `${ownerPath}/notes.ipynb` },
+      workdir: verifierPath,
+      home: '/runner',
+    });
+    expect(notebookEdit.behavior).toBe('deny');
+    await f.db
+      .update(schema.agentRuns)
+      .set({ reason: 'task' })
+      .where(eq(schema.agentRuns.id, runId));
+    await f.db
+      .update(schema.tasks)
+      .set({ status: 'in_progress' })
+      .where(eq(schema.tasks.id, task.id));
+    const outsideVerify = await gateway.permission(ctx, {
+      tool: 'Read',
+      input: { file_path: `${ownerPath}/README.md` },
+      workdir: verifierPath,
+      home: '/runner',
+    });
+    expect(outsideVerify.behavior).not.toBe('allow');
   } finally {
     await f.close();
   }

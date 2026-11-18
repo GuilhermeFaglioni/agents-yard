@@ -700,7 +700,11 @@ export function createToolGateway(deps: {
         message: `Entrada inválida para ${req.tool}. Envie os campos obrigatórios ou escolha uma ferramenta disponível.`,
       };
     let readOnlyPaths: string[] = [];
-    if (['Read', 'Glob', 'Grep'].includes(req.tool)) {
+    if (
+      ['Read', 'Glob', 'Grep', 'Write', 'Edit', 'NotebookEdit'].includes(
+        req.tool,
+      )
+    ) {
       const [run] = await db
         .select({
           reason: schema.agentRuns.reason,
@@ -936,7 +940,7 @@ export function createToolGateway(deps: {
             data.failed.some((id) => typeof id !== 'string')
           )
             throw new Error('Entrada inválida para reject_task.');
-          const resumedRunId = await rejectTask(
+          const rejection = await rejectTask(
             { db, queue, events, clock },
             {
               ...taskInput,
@@ -944,13 +948,14 @@ export function createToolGateway(deps: {
               failed: data.failed as string[],
             },
           );
-          result = resumedRunId
+          result = rejection.blocked
             ? {
-                content: `Tarefa reprovada; execução do responsável retomada (${resumedRunId.slice(0, 8)}).`,
+                content: 'Tarefa bloqueada após três reprovações.',
                 isError: false,
               }
             : {
-                content: 'Tarefa bloqueada após três reprovações.',
+                content:
+                  'Tarefa reprovada; a execução do responsável será retomada ao finalizar a verificação.',
                 isError: false,
               };
         }
