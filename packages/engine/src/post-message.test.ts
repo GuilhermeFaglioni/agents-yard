@@ -142,6 +142,23 @@ it('A2: pessoa aciona agente por DM sem @; pessoa com pessoa não cria execuçã
       authorAgentId: f.yardieId,
       body: 'Resposta na DM.',
     });
+    expect(f.events).toContainEqual(
+      expect.objectContaining({
+        type: 'channel.unread',
+        channelId: agentDmId,
+        memberId: f.memberId,
+        unread: 2,
+      }),
+    );
+    expect(f.events).toContainEqual(
+      expect.objectContaining({
+        type: 'notification',
+        kind: 'dm',
+        channelId: agentDmId,
+        memberId: f.memberId,
+        preview: 'Resposta na DM.',
+      }),
+    );
 
     const peerUserId = newId();
     const peerMemberId = newId();

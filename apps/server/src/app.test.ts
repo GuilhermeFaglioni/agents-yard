@@ -1053,9 +1053,37 @@ describe('server API', () => {
       memberId,
       unread: 3,
     });
+    await eventBus.publish({
+      type: 'notification',
+      orgId,
+      memberId,
+      kind: 'dm',
+      channelId,
+      from: {
+        kind: 'agent',
+        id: 'agent',
+        handle: 'yardie',
+        name: 'Yardie',
+        role: 'agent',
+      },
+      preview: 'Resposta direta.',
+    });
 
     expect(ownerFrames.map((frame) => JSON.parse(frame))).toEqual([
       { type: 'channel.unread', channelId, unread: 3 },
+      {
+        type: 'notification',
+        kind: 'dm',
+        channelId,
+        from: {
+          kind: 'agent',
+          id: 'agent',
+          handle: 'yardie',
+          name: 'Yardie',
+          role: 'agent',
+        },
+        preview: 'Resposta direta.',
+      },
     ]);
     expect(peerFrames).toEqual([]);
     await realtime.closeAll();
