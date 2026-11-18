@@ -2001,6 +2001,514 @@ it('A11: done vazio falha como empty_reply sem inserir mensagem', async () => {
   }
 });
 
+it('lembra uma vez no fim da tarefa e bloqueia se o agente continuar sem concluir', async () => {
+  const prompts: string[] = [];
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run(turn) {
+      prompts.push(turn.prompt);
+      yield {
+        type: 'done',
+        text: 'Ainda estou trabalhando.',
+        sessionId: 'task-session',
+      };
+    },
+  }));
+  try {
+    const task = await f.engine.createTask({
+      orgId: f.orgId,
+      channelId: f.channelId,
+      author: { kind: 'member', memberId: f.memberId },
+      title: 'Atualizar documentação',
+      description: 'Documentar o fluxo de instalação.',
+      criteria: ['Instalação documentada'],
+      assigneeAgentId: f.yardieId,
+      verifierAgentId: f.yardieId,
+    });
+    const runId = f.queue.jobs[0]?.payload.runId;
+    if (!runId) throw new Error('Task run was not queued');
+
+    await f.engine.executeRun(runId);
+    expect((await f.engine.loadRun(runId)).status).toBe('queued');
+    expect(
+      (
+        await f.db
+          .select({ turnSeq: schema.agentRuns.turnSeq })
+          .from(schema.agentRuns)
+          .where(eq(schema.agentRuns.id, runId))
+      )[0]?.turnSeq,
+    ).toBe(2);
+    expect(await f.engine.loadTask(f.orgId, task.id)).toMatchObject({
+      status: 'in_progress',
+      blocker: null,
+    });
+    expect(f.queue.jobs[1]).toMatchObject({
+      jobKey: `run:${runId}:2`,
+      priority: 0,
+    });
+
+    await f.engine.executeRun(runId);
+    expect(await f.engine.loadRun(runId)).toMatchObject({ status: 'done' });
+    expect(await f.engine.loadTask(f.orgId, task.id)).toMatchObject({
+      status: 'blocked',
+      blocker: {
+        by: 'system',
+        code: 'no_completion',
+        reason: 'O agente terminou sem concluir nem reportar impedimento.',
+      },
+    });
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]).toContain(
+      'Você ainda não concluiu a tarefa. Chame `complete_task` com evidência para cada critério, ou `report_blocker` se não puder.',
+    );
+    expect(
+      (await f.engine.loadTaskEvents(f.orgId, task.id)).map(({ kind }) => kind),
+    ).toEqual(['created', 'started', 'reminded', 'blocked']);
+  } finally {
+    await f.close();
+  }
+});
+
+it('executa tarefa, nova sessão de verificação e aprovação sem passos MCP soltos', async () => {
+  let gateway: ReturnType<typeof createToolGateway>;
+  let criterionId = '';
+  const verifySessions: Array<string | null> = [];
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run(turn) {
+      const verify = turn.prompt.includes('Verifique cada critério');
+      const action = verify ? 'approve_task' : 'complete_task';
+      const input = verify
+        ? { note: 'Evidência validada.' }
+        : {
+            summary: 'Documentação atualizada.',
+            evidence: [{ criterionId, text: 'A seção de instalação existe.' }],
+          };
+      if (verify) verifySessions.push(turn.resumeSessionId);
+      const toolUseId = `task-tool-${verify ? 'verify' : 'complete'}`;
+      yield {
+        type: 'tool_call',
+        toolUseId,
+        name: `mcp__yard__${action}`,
+        input,
+        origin: 'native',
+      };
+      const outcome = await gateway.call(requireTurnCtx(turn), {
+        name: `mcp__yard__${action}`,
+        input,
+      });
+      yield {
+        type: 'tool_result',
+        toolUseId,
+        ok: !outcome.isError,
+        output: outcome.content,
+      };
+      yield {
+        type: 'done',
+        text: verify ? 'Tarefa aprovada.' : 'Trabalho concluído.',
+        sessionId: 'assignee-session',
+      };
+    },
+  }));
+  try {
+    gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: {
+        publish(event) {
+          f.events.push(event);
+        },
+      },
+    });
+    const task = await f.engine.createTask({
+      orgId: f.orgId,
+      channelId: f.channelId,
+      author: { kind: 'member', memberId: f.memberId },
+      title: 'Atualizar README',
+      description: 'Documentar instalação.',
+      criteria: ['A seção de instalação existe'],
+      assigneeAgentId: f.yardieId,
+      verifierAgentId: f.yardieId,
+    });
+    criterionId = task.criteria[0]?.id ?? '';
+    const taskRunId = f.queue.jobs[0]?.payload.runId;
+    if (!taskRunId) throw new Error('Task run was not queued');
+
+    await f.engine.executeRun(taskRunId);
+    expect((await f.engine.loadTask(f.orgId, task.id)).status).toBe(
+      'in_review',
+    );
+    const verifyRunId = f.queue.jobs[1]?.payload.runId;
+    if (!verifyRunId) throw new Error('Verify run was not queued');
+    expect(f.queue.jobs[1]).toMatchObject({ priority: 1 });
+    const taskRuns = await f.db
+      .select()
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.taskId, task.id));
+    expect(
+      taskRuns.filter(({ status }) =>
+        [
+          'queued',
+          'running',
+          'waiting_approval',
+          'waiting_input',
+          'waiting_agents',
+        ].includes(status),
+      ),
+    ).toMatchObject([
+      expect.objectContaining({ id: verifyRunId, reason: 'verify' }),
+    ]);
+    await f.engine.executeRun(verifyRunId);
+
+    expect((await f.engine.loadTask(f.orgId, task.id)).status).toBe('done');
+    expect(verifySessions).toEqual([null]);
+    expect(
+      (await f.engine.loadTaskEvents(f.orgId, task.id)).map(({ kind }) => kind),
+    ).toEqual(['created', 'started', 'submitted', 'approved']);
+    const agentMessages = (await f.db.select().from(schema.messages)).filter(
+      ({ taskId: messageTaskId, authorKind }) =>
+        messageTaskId === task.id && authorKind === 'agent',
+    );
+    expect(agentMessages).toHaveLength(2);
+    const taskSteps = (await f.db.select().from(schema.agentRunSteps)).filter(
+      ({ kind }) => kind === 'task',
+    );
+    expect(taskSteps).toHaveLength(2);
+    expect(
+      taskSteps.map(({ data }) => (data as { action: string }).action),
+    ).toEqual(['complete_task', 'approve_task']);
+    expect(
+      (await f.db.select().from(schema.agentRunSteps)).some(
+        ({ kind }) => kind === 'tool_call' || kind === 'tool_result',
+      ),
+    ).toBe(false);
+  } finally {
+    await f.close();
+  }
+});
+
+it('bloqueia a tarefa quando a execução falha definitivamente', async () => {
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run() {
+      yield {
+        type: 'error',
+        code: 'cli_not_logged_in',
+        message: 'Sessão CLI ausente.',
+        retryable: false,
+      };
+    },
+  }));
+  try {
+    const task = await f.engine.createTask({
+      orgId: f.orgId,
+      channelId: f.channelId,
+      author: { kind: 'member', memberId: f.memberId },
+      title: 'Executar análise',
+      criteria: ['Análise concluída'],
+      assigneeAgentId: f.yardieId,
+      verifierAgentId: f.yardieId,
+    });
+    const runId = f.queue.jobs[0]?.payload.runId;
+    if (!runId) throw new Error('Task run was not queued');
+
+    await f.engine.executeRun(runId);
+
+    expect((await f.engine.loadRun(runId)).status).toBe('failed');
+    expect(await f.engine.loadTask(f.orgId, task.id)).toMatchObject({
+      status: 'blocked',
+      blocker: {
+        by: 'system',
+        code: 'run_failed',
+        reason: 'cli_not_logged_in',
+      },
+    });
+    expect(
+      (await f.engine.loadTaskEvents(f.orgId, task.id)).map(({ kind }) => kind),
+    ).toEqual(['created', 'started', 'blocked']);
+  } finally {
+    await f.close();
+  }
+});
+
+it('bloqueia a tarefa como run_failed quando seu run é cancelado isoladamente', async () => {
+  const f = await createEngineFixture();
+  try {
+    const task = await f.engine.createTask({
+      orgId: f.orgId,
+      channelId: f.channelId,
+      author: { kind: 'member', memberId: f.memberId },
+      title: 'Gerar relatório',
+      criteria: ['Relatório gerado'],
+      assigneeAgentId: f.yardieId,
+      verifierAgentId: f.yardieId,
+    });
+    const runId = f.queue.jobs[0]?.payload.runId;
+    if (!runId) throw new Error('Task run was not queued');
+
+    expect(await f.engine.cancelRun(runId)).toBe(true);
+    expect(await f.engine.loadRun(runId)).toMatchObject({ status: 'canceled' });
+    expect(await f.engine.loadTask(f.orgId, task.id)).toMatchObject({
+      status: 'blocked',
+      blocker: { by: 'system', code: 'run_failed', reason: 'canceled' },
+    });
+  } finally {
+    await f.close();
+  }
+});
+
+it('reabre para o responsável após reprovação com sessão e motivo preservados', async () => {
+  let gateway: ReturnType<typeof createToolGateway>;
+  let criterionId = '';
+  const prompts: string[] = [];
+  const resumeSessions: Array<string | null> = [];
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run(turn) {
+      prompts.push(turn.prompt);
+      resumeSessions.push(turn.resumeSessionId);
+      const verify = turn.prompt.includes('Verifique cada critério');
+      const action = verify ? 'reject_task' : 'complete_task';
+      const input = verify
+        ? {
+            reason: 'O comando solicitado não foi documentado.',
+            failed: [criterionId],
+          }
+        : {
+            summary: 'README atualizado.',
+            evidence: [
+              { criterionId, text: 'Seção de instalação adicionada.' },
+            ],
+          };
+      await gateway.call(requireTurnCtx(turn), {
+        name: `mcp__yard__${action}`,
+        input,
+      });
+      yield {
+        type: 'done',
+        text: 'Etapa concluída.',
+        sessionId: 'assignee-session',
+      };
+    },
+  }));
+  try {
+    gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: {
+        publish(event) {
+          f.events.push(event);
+        },
+      },
+    });
+    const task = await f.engine.createTask({
+      orgId: f.orgId,
+      channelId: f.channelId,
+      author: { kind: 'member', memberId: f.memberId },
+      title: 'Completar README',
+      criteria: ['Comando de execução documentado'],
+      assigneeAgentId: f.yardieId,
+      verifierAgentId: f.yardieId,
+    });
+    criterionId = task.criteria[0]?.id ?? '';
+    const firstRunId = f.queue.jobs[0]?.payload.runId;
+    if (!firstRunId) throw new Error('Task run was not queued');
+    await f.engine.executeRun(firstRunId);
+    const verifyRunId = f.queue.jobs[1]?.payload.runId;
+    if (!verifyRunId) throw new Error('Verify run was not queued');
+    await f.engine.executeRun(verifyRunId);
+
+    expect(await f.engine.loadTask(f.orgId, task.id)).toMatchObject({
+      status: 'in_progress',
+      attempts: 1,
+    });
+    const resumedRunId = f.queue.jobs[2]?.payload.runId;
+    if (!resumedRunId) throw new Error('Assignee run was not resumed');
+    const [resumedRun] = await f.db
+      .select()
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.id, resumedRunId));
+    expect(resumedRun).toMatchObject({
+      reason: 'task',
+      brainSessionId: 'assignee-session',
+    });
+    expect(f.queue.jobs[2]).toMatchObject({ priority: 0 });
+
+    await f.engine.executeRun(resumedRunId);
+    expect(resumeSessions).toEqual([null, null, 'assignee-session']);
+    expect(prompts[2]).toContain(
+      `O verificador reprovou: O comando solicitado não foi documentado. Critérios não atendidos: ${criterionId}`,
+    );
+    expect(
+      (await f.engine.loadTaskEvents(f.orgId, task.id)).map(({ kind }) => kind),
+    ).toEqual([
+      'created',
+      'started',
+      'submitted',
+      'rejected',
+      'started',
+      'submitted',
+    ]);
+  } finally {
+    await f.close();
+  }
+});
+
+it('bloqueia a tarefa na terceira reprovação sem enfileirar outra tentativa', async () => {
+  let gateway: ReturnType<typeof createToolGateway>;
+  let criterionId = '';
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run(turn) {
+      const verify = turn.prompt.includes('Verifique cada critério');
+      const action = verify ? 'reject_task' : 'complete_task';
+      await gateway.call(requireTurnCtx(turn), {
+        name: `mcp__yard__${action}`,
+        input: verify
+          ? {
+              reason: 'O critério ainda não foi comprovado.',
+              failed: [criterionId],
+            }
+          : {
+              summary: 'Tentativa registrada.',
+              evidence: [{ criterionId, text: 'Evidência enviada.' }],
+            },
+      });
+      yield {
+        type: 'done',
+        text: 'Tentativa concluída.',
+        sessionId: 'assignee-session',
+      };
+    },
+  }));
+  try {
+    gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: {
+        publish(event) {
+          f.events.push(event);
+        },
+      },
+    });
+    const task = await f.engine.createTask({
+      orgId: f.orgId,
+      channelId: f.channelId,
+      author: { kind: 'member', memberId: f.memberId },
+      title: 'Implementar correção',
+      criteria: ['A correção passa nos testes'],
+      assigneeAgentId: f.yardieId,
+      verifierAgentId: f.yardieId,
+    });
+    criterionId = task.criteria[0]?.id ?? '';
+    let assigneeRunId = f.queue.jobs[0]?.payload.runId;
+    if (!assigneeRunId) throw new Error('Task run was not queued');
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      await f.engine.executeRun(assigneeRunId);
+      const verifyRunId = f.queue.jobs.at(-1)?.payload.runId;
+      if (!verifyRunId) throw new Error('Verify run was not queued');
+      await f.engine.executeRun(verifyRunId);
+      if (attempt < 3) {
+        const resumedRunId = f.queue.jobs.at(-1)?.payload.runId;
+        if (!resumedRunId) throw new Error('Assignee run was not resumed');
+        assigneeRunId = resumedRunId;
+      }
+    }
+
+    expect(await f.engine.loadTask(f.orgId, task.id)).toMatchObject({
+      status: 'blocked',
+      attempts: 3,
+      blocker: { by: 'system', code: 'too_many_rejections' },
+    });
+    expect(f.queue.jobs).toHaveLength(6);
+    expect(
+      (await f.engine.loadTaskEvents(f.orgId, task.id)).filter(
+        ({ kind }) => kind === 'rejected',
+      ).length,
+    ).toBe(3);
+    expect(
+      (await f.engine.loadTaskEvents(f.orgId, task.id)).filter(
+        ({ kind }) => kind === 'blocked',
+      ).length,
+    ).toBe(1);
+  } finally {
+    await f.close();
+  }
+});
+
+it('lembra uma vez o verificador e bloqueia com no_verdict após novo silêncio', async () => {
+  let gateway: ReturnType<typeof createToolGateway>;
+  let criterionId = '';
+  const verifyPrompts: string[] = [];
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run(turn) {
+      const verify = turn.prompt.includes('Verifique cada critério');
+      if (verify) verifyPrompts.push(turn.prompt);
+      if (!verify)
+        await gateway.call(requireTurnCtx(turn), {
+          name: 'mcp__yard__complete_task',
+          input: {
+            summary: 'Critérios implementados.',
+            evidence: [{ criterionId, text: 'Implementação disponível.' }],
+          },
+        });
+      yield {
+        type: 'done',
+        text: 'Execução finalizada.',
+        sessionId: 'task-session',
+      };
+    },
+  }));
+  try {
+    gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: {
+        publish(event) {
+          f.events.push(event);
+        },
+      },
+    });
+    const task = await f.engine.createTask({
+      orgId: f.orgId,
+      channelId: f.channelId,
+      author: { kind: 'member', memberId: f.memberId },
+      title: 'Validar implementação',
+      criteria: ['Implementação compila'],
+      assigneeAgentId: f.yardieId,
+      verifierAgentId: f.yardieId,
+    });
+    criterionId = task.criteria[0]?.id ?? '';
+    const taskRunId = f.queue.jobs[0]?.payload.runId;
+    if (!taskRunId) throw new Error('Task run was not queued');
+    await f.engine.executeRun(taskRunId);
+    const verifyRunId = f.queue.jobs[1]?.payload.runId;
+    if (!verifyRunId) throw new Error('Verify run was not queued');
+
+    await f.engine.executeRun(verifyRunId);
+    expect((await f.engine.loadTask(f.orgId, task.id)).status).toBe(
+      'in_review',
+    );
+    expect((await f.engine.loadRun(verifyRunId)).status).toBe('queued');
+    expect(f.queue.jobs[2]).toMatchObject({
+      jobKey: `run:${verifyRunId}:2`,
+      priority: 0,
+    });
+    await f.engine.executeRun(verifyRunId);
+
+    expect(await f.engine.loadTask(f.orgId, task.id)).toMatchObject({
+      status: 'blocked',
+      blocker: { by: 'system', code: 'no_verdict' },
+    });
+    expect(verifyPrompts[1]).toContain(
+      'A verificação ainda não tem veredito. Chame `approve_task` se todos os critérios foram atendidos, ou `reject_task` com os critérios que falharam e o motivo.',
+    );
+  } finally {
+    await f.close();
+  }
+});
+
 it('A5: stay_silent sem texto conclui sem mensagem nem empty_reply', async () => {
   const f = await createEngineFixture();
   try {

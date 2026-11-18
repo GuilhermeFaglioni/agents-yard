@@ -1,16 +1,25 @@
 import type { Db } from '@agents-yard/db';
 import { newId, schema, type TaskBlocker } from '@agents-yard/db';
-import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import { nextRunHeartbeat } from './run-transition';
 import { TeamError } from './team-error';
 import type {
   EngineDeps,
+  EngineEvent,
   TaskDTO,
   TaskEventDTO,
   TaskEventKind,
   TaskStatus,
 } from './types';
 import { EngineError } from './types';
+
+type TaskPublishEvent = Extract<
+  EngineEvent,
+  { type: 'message.created' | 'run.updated' | 'task.updated' | 'task.event' }
+>;
+type TaskEventPublisher = {
+  publish(event: TaskPublishEvent): void | Promise<void>;
+};
 
 export type TaskDraft = {
   title: string;
@@ -68,7 +77,7 @@ function actorColumns(actor: TaskActor) {
   };
 }
 
-async function insertTaskEvent(
+export async function insertTaskEvent(
   tx: Parameters<Parameters<Db['transaction']>[0]>[0],
   input: {
     taskId: string;
@@ -113,8 +122,8 @@ async function taskEventReferences(
     });
 }
 
-async function publishTaskChanges(
-  events: EngineDeps['events'],
+export async function publishTaskChanges(
+  events: TaskEventPublisher,
   task: { id: string; orgId: string; channelId: string },
   eventIds: string[],
   {
@@ -143,6 +152,109 @@ async function publishTaskChanges(
       channelId: task.channelId,
       runId,
     });
+}
+
+export async function remindOrBlockTaskRun(
+  tx: Parameters<Parameters<Db['transaction']>[0]>[0],
+  run: typeof schema.agentRuns.$inferSelect,
+  clock: () => Date,
+) {
+  if (!run.taskId || (run.reason !== 'task' && run.reason !== 'verify'))
+    return null;
+  const [task] = await tx
+    .select()
+    .from(schema.tasks)
+    .where(eq(schema.tasks.id, run.taskId));
+  const expectedStatus = run.reason === 'task' ? 'in_progress' : 'in_review';
+  if (!task || task.status !== expectedStatus) return null;
+  if (task.reminders < 1) {
+    const [updated] = await tx
+      .update(schema.tasks)
+      .set({ reminders: task.reminders + 1, updatedAt: clock() })
+      .where(
+        and(
+          eq(schema.tasks.id, task.id),
+          eq(schema.tasks.status, expectedStatus),
+          eq(schema.tasks.reminders, task.reminders),
+        ),
+      )
+      .returning();
+    if (!updated) return null;
+    const eventId = await insertTaskEvent(tx, {
+      taskId: task.id,
+      orgId: task.orgId,
+      kind: 'reminded',
+      actor: { kind: 'system' },
+      data: { runId: run.id, reason: run.reason },
+    });
+    return { task: updated, eventId, action: 'reminded' as const };
+  }
+  const code = run.reason === 'task' ? 'no_completion' : 'no_verdict';
+  const reason =
+    run.reason === 'task'
+      ? 'O agente terminou sem concluir nem reportar impedimento.'
+      : 'O verificador terminou sem aprovar nem reprovar.';
+  const blocker: TaskBlocker = { by: 'system', code, reason, needs: '' };
+  const [updated] = await tx
+    .update(schema.tasks)
+    .set({ status: 'blocked', blocker, updatedAt: clock() })
+    .where(
+      and(
+        eq(schema.tasks.id, task.id),
+        eq(schema.tasks.status, expectedStatus),
+        eq(schema.tasks.reminders, task.reminders),
+      ),
+    )
+    .returning();
+  if (!updated) return null;
+  const eventId = await insertTaskEvent(tx, {
+    taskId: task.id,
+    orgId: task.orgId,
+    kind: 'blocked',
+    actor: { kind: 'system' },
+    data: blocker,
+  });
+  return { task: updated, eventId, action: 'blocked' as const };
+}
+
+export async function blockTaskForRunFailure(
+  tx: Parameters<Parameters<Db['transaction']>[0]>[0],
+  run: typeof schema.agentRuns.$inferSelect,
+  errorCode: string,
+  clock: () => Date,
+) {
+  if (!run.taskId || (run.reason !== 'task' && run.reason !== 'verify'))
+    return null;
+  const [task] = await tx
+    .select()
+    .from(schema.tasks)
+    .where(eq(schema.tasks.id, run.taskId));
+  if (!task || !['in_progress', 'in_review'].includes(task.status)) return null;
+  const blocker: TaskBlocker = {
+    by: 'system',
+    code: 'run_failed',
+    reason: errorCode,
+    needs: '',
+  };
+  const [updated] = await tx
+    .update(schema.tasks)
+    .set({ status: 'blocked', blocker, updatedAt: clock() })
+    .where(
+      and(
+        eq(schema.tasks.id, task.id),
+        inArray(schema.tasks.status, ['in_progress', 'in_review']),
+      ),
+    )
+    .returning();
+  if (!updated) return null;
+  const eventId = await insertTaskEvent(tx, {
+    taskId: task.id,
+    orgId: task.orgId,
+    kind: 'blocked',
+    actor: { kind: 'system' },
+    data: blocker,
+  });
+  return { task: updated, eventId };
 }
 
 async function findTask(db: Db, orgId: string, taskId: string) {
@@ -312,7 +424,11 @@ export async function listTasks(
 }
 
 export async function createTask(
-  deps: Pick<EngineDeps, 'db' | 'queue' | 'events'>,
+  deps: {
+    db: Db;
+    queue: EngineDeps['queue'];
+    events: TaskEventPublisher;
+  },
   input: {
     orgId: string;
     channelId: string;
@@ -325,6 +441,7 @@ export async function createTask(
     assigneeAgentId: string;
     verifierAgentId?: string;
     sourceMessageId?: string;
+    parentTaskId?: string;
   },
 ): Promise<TaskDTO> {
   const draft = validateTaskDraft(input);
@@ -420,6 +537,83 @@ export async function createTask(
         );
     }
 
+    let parentTask: typeof schema.tasks.$inferSelect | undefined;
+    let rootTaskId: string | null = null;
+    if (input.parentTaskId) {
+      const [parentCandidate] = await tx
+        .select()
+        .from(schema.tasks)
+        .where(
+          and(
+            eq(schema.tasks.id, input.parentTaskId),
+            eq(schema.tasks.orgId, input.orgId),
+            eq(schema.tasks.channelId, input.channelId),
+          ),
+        );
+      if (!parentCandidate)
+        throw new TeamError(404, 'not_found', 'Parent task not found');
+      rootTaskId = parentCandidate.rootTaskId ?? parentCandidate.id;
+      const lockIds = [...new Set([rootTaskId, parentCandidate.id])].sort();
+      const lockedTasks = await tx
+        .select()
+        .from(schema.tasks)
+        .where(inArray(schema.tasks.id, lockIds))
+        .orderBy(asc(schema.tasks.id))
+        .for('update');
+      parentTask = lockedTasks.find(({ id }) => id === parentCandidate.id);
+      if (!parentTask || !lockedTasks.some(({ id }) => id === rootTaskId))
+        throw new TeamError(404, 'not_found', 'Parent task not found');
+      if (
+        !['open', 'in_progress', 'in_review', 'blocked'].includes(
+          parentTask.status,
+        )
+      )
+        throw new TeamError(409, 'task_closed', 'Parent task is closed');
+      let depth = 0;
+      let ancestor = parentTask;
+      while (ancestor.parentTaskId) {
+        depth++;
+        const [nextAncestor] = await tx
+          .select()
+          .from(schema.tasks)
+          .where(eq(schema.tasks.id, ancestor.parentTaskId));
+        if (!nextAncestor)
+          throw new TeamError(
+            409,
+            'task_parent',
+            'Parent task chain is invalid',
+          );
+        ancestor = nextAncestor;
+      }
+      if (depth + 1 > 3)
+        throw new EngineError(
+          'ValidationError',
+          'Task nesting limit is 3 levels',
+        );
+      const openTasks = await tx
+        .select({ id: schema.tasks.id })
+        .from(schema.tasks)
+        .where(
+          and(
+            or(
+              eq(schema.tasks.id, rootTaskId),
+              eq(schema.tasks.rootTaskId, rootTaskId),
+            ),
+            inArray(schema.tasks.status, [
+              'open',
+              'in_progress',
+              'in_review',
+              'blocked',
+            ]),
+          ),
+        );
+      if (openTasks.length >= 10)
+        throw new EngineError(
+          'ValidationError',
+          'A task root can have at most 10 open tasks',
+        );
+    }
+
     const taskId = newId();
     const eventIds: string[] = [];
     const [task] = await tx
@@ -438,6 +632,8 @@ export async function createTask(
         createdByAgentId:
           input.author.kind === 'agent' ? input.author.agentId : null,
         sourceMessageId: input.sourceMessageId ?? null,
+        parentTaskId: parentTask?.id ?? null,
+        rootTaskId: parentTask ? rootTaskId : null,
         status: 'open',
       })
       .returning();
@@ -514,6 +710,392 @@ export async function createTask(
     { runIds: [result.runId], messageIds: [result.anchorId] },
   );
   return task;
+}
+
+export async function completeTask(
+  deps: {
+    db: Db;
+    events: TaskEventPublisher;
+    clock?: () => Date;
+  },
+  input: {
+    orgId: string;
+    runId: string;
+    agentId: string;
+    turnSeq: number;
+    summary: string;
+    evidence: { criterionId: string; text: string }[];
+  },
+) {
+  const summary = input.summary.trim();
+  if (!summary || summary.length > 4_000)
+    throw new EngineError(
+      'ValidationError',
+      'Summary must be 1–4000 characters',
+    );
+  if (!Array.isArray(input.evidence) || input.evidence.length > 20)
+    throw new EngineError('ValidationError', 'Invalid evidence');
+  for (const evidence of input.evidence)
+    if (
+      !evidence ||
+      typeof evidence.criterionId !== 'string' ||
+      !evidence.criterionId.trim() ||
+      typeof evidence.text !== 'string' ||
+      !evidence.text.trim() ||
+      evidence.text.length > 4_000
+    )
+      throw new EngineError('ValidationError', 'Invalid evidence');
+
+  const clock = deps.clock ?? (() => new Date());
+  const result = await deps.db.transaction(async (tx) => {
+    const [candidate] = await tx
+      .select({ taskId: schema.agentRuns.taskId })
+      .from(schema.agentRuns)
+      .where(
+        and(
+          eq(schema.agentRuns.id, input.runId),
+          eq(schema.agentRuns.orgId, input.orgId),
+          eq(schema.agentRuns.agentId, input.agentId),
+        ),
+      );
+    if (!candidate?.taskId)
+      throw new TeamError(409, 'task_context', 'Run is not linked to a task');
+    const [task] = await tx
+      .select()
+      .from(schema.tasks)
+      .where(
+        and(
+          eq(schema.tasks.id, candidate.taskId),
+          eq(schema.tasks.orgId, input.orgId),
+        ),
+      )
+      .for('update');
+    if (!task) throw new TeamError(404, 'not_found', 'Task not found');
+    const [run] = await tx
+      .select()
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.id, input.runId))
+      .for('update');
+    if (
+      run?.status !== 'running' ||
+      run.turnSeq !== input.turnSeq ||
+      run.reason !== 'task' ||
+      run.taskId !== task.id ||
+      task.assigneeAgentId !== input.agentId
+    )
+      throw new TeamError(
+        409,
+        'task_context',
+        'complete_task is only available to the active task assignee',
+      );
+    if (task.status !== 'in_progress')
+      throw new TeamError(409, 'task_closed', 'Task is not in progress');
+
+    const criterionIds = task.criteria.map(({ id }) => id);
+    const evidenceIds = input.evidence.map(({ criterionId }) => criterionId);
+    if (
+      new Set(evidenceIds).size !== evidenceIds.length ||
+      evidenceIds.some((id) => !criterionIds.includes(id))
+    )
+      throw new EngineError(
+        'ValidationError',
+        'Evidence contains a duplicate or unknown criterion',
+      );
+    const missing = criterionIds.filter((id) => !evidenceIds.includes(id));
+    if (missing.length)
+      throw new EngineError(
+        'ValidationError',
+        `Critérios sem evidência: ${missing.join(', ')}`,
+      );
+
+    const [updated] = await tx
+      .update(schema.tasks)
+      .set({ status: 'in_review', updatedAt: clock() })
+      .where(
+        and(
+          eq(schema.tasks.id, task.id),
+          eq(schema.tasks.status, 'in_progress'),
+        ),
+      )
+      .returning();
+    if (!updated)
+      throw new TeamError(409, 'task_closed', 'Task is not in progress');
+    const eventId = await insertTaskEvent(tx, {
+      taskId: task.id,
+      orgId: task.orgId,
+      kind: 'submitted',
+      actor: { kind: 'agent', id: input.agentId },
+      data: { summary, evidence: input.evidence },
+    });
+    return { task, eventId };
+  });
+  await publishTaskChanges(
+    deps.events,
+    {
+      id: result.task.id,
+      orgId: result.task.orgId,
+      channelId: result.task.channelId,
+    },
+    [result.eventId],
+  );
+}
+
+type TaskRunInput = {
+  orgId: string;
+  runId: string;
+  agentId: string;
+  turnSeq: number;
+};
+
+async function lockTaskRun(
+  tx: Parameters<Parameters<Db['transaction']>[0]>[0],
+  input: TaskRunInput,
+  reason: 'task' | 'verify',
+) {
+  const [candidate] = await tx
+    .select({ taskId: schema.agentRuns.taskId })
+    .from(schema.agentRuns)
+    .where(
+      and(
+        eq(schema.agentRuns.id, input.runId),
+        eq(schema.agentRuns.orgId, input.orgId),
+        eq(schema.agentRuns.agentId, input.agentId),
+      ),
+    );
+  if (!candidate?.taskId)
+    throw new TeamError(409, 'task_context', 'Run is not linked to a task');
+  const [task] = await tx
+    .select()
+    .from(schema.tasks)
+    .where(
+      and(
+        eq(schema.tasks.id, candidate.taskId),
+        eq(schema.tasks.orgId, input.orgId),
+      ),
+    )
+    .for('update');
+  if (!task) throw new TeamError(404, 'not_found', 'Task not found');
+  const [run] = await tx
+    .select()
+    .from(schema.agentRuns)
+    .where(eq(schema.agentRuns.id, input.runId))
+    .for('update');
+  if (
+    run?.status !== 'running' ||
+    run.turnSeq !== input.turnSeq ||
+    run.reason !== reason ||
+    run.taskId !== task.id ||
+    (reason === 'task' && task.assigneeAgentId !== input.agentId) ||
+    (reason === 'verify' && task.verifierAgentId !== input.agentId)
+  )
+    throw new TeamError(
+      409,
+      'task_context',
+      `Tool is only available to the active ${reason} agent`,
+    );
+  return { task, run };
+}
+
+export async function reportTaskBlocker(
+  deps: { db: Db; events: TaskEventPublisher; clock?: () => Date },
+  input: TaskRunInput & { reason: string; needs: string },
+) {
+  const reason = input.reason.trim();
+  const needs = input.needs.trim();
+  if (!reason || reason.length > 4_000 || !needs || needs.length > 4_000)
+    throw new EngineError(
+      'ValidationError',
+      'Reason and needs must each be 1–4000 characters',
+    );
+  const clock = deps.clock ?? (() => new Date());
+  const result = await deps.db.transaction(async (tx) => {
+    const { task } = await lockTaskRun(tx, input, 'task');
+    if (task.status !== 'in_progress')
+      throw new TeamError(409, 'task_closed', 'Task is not in progress');
+    const blocker = { reason, needs, by: 'agent' as const };
+    const [updated] = await tx
+      .update(schema.tasks)
+      .set({ status: 'blocked', blocker, updatedAt: clock() })
+      .where(
+        and(
+          eq(schema.tasks.id, task.id),
+          eq(schema.tasks.status, 'in_progress'),
+        ),
+      )
+      .returning();
+    if (!updated)
+      throw new TeamError(409, 'task_closed', 'Task is not in progress');
+    const eventId = await insertTaskEvent(tx, {
+      taskId: task.id,
+      orgId: task.orgId,
+      kind: 'blocked',
+      actor: { kind: 'agent', id: input.agentId },
+      data: blocker,
+    });
+    return { task, eventId };
+  });
+  await publishTaskChanges(
+    deps.events,
+    {
+      id: result.task.id,
+      orgId: result.task.orgId,
+      channelId: result.task.channelId,
+    },
+    [result.eventId],
+  );
+}
+
+export async function approveTask(
+  deps: { db: Db; events: TaskEventPublisher; clock?: () => Date },
+  input: TaskRunInput & { note?: string },
+) {
+  const note = input.note?.trim() ?? '';
+  if (note.length > 4_000)
+    throw new EngineError(
+      'ValidationError',
+      'Note must be at most 4000 characters',
+    );
+  const clock = deps.clock ?? (() => new Date());
+  const result = await deps.db.transaction(async (tx) => {
+    const { task } = await lockTaskRun(tx, input, 'verify');
+    if (task.status !== 'in_review')
+      throw new TeamError(409, 'task_closed', 'Task is not in review');
+    const [updated] = await tx
+      .update(schema.tasks)
+      .set({ status: 'done', completedAt: clock(), updatedAt: clock() })
+      .where(
+        and(eq(schema.tasks.id, task.id), eq(schema.tasks.status, 'in_review')),
+      )
+      .returning();
+    if (!updated)
+      throw new TeamError(409, 'task_closed', 'Task is not in review');
+    const eventId = await insertTaskEvent(tx, {
+      taskId: task.id,
+      orgId: task.orgId,
+      kind: 'approved',
+      actor: { kind: 'agent', id: input.agentId },
+      data: note ? { note } : {},
+    });
+    return { task, eventId };
+  });
+  await publishTaskChanges(
+    deps.events,
+    {
+      id: result.task.id,
+      orgId: result.task.orgId,
+      channelId: result.task.channelId,
+    },
+    [result.eventId],
+  );
+}
+
+export async function rejectTask(
+  deps: {
+    db: Db;
+    queue: EngineDeps['queue'];
+    events: TaskEventPublisher;
+    clock?: () => Date;
+  },
+  input: TaskRunInput & { reason: string; failed: string[] },
+) {
+  const reason = input.reason.trim();
+  if (!reason || reason.length > 4_000)
+    throw new EngineError(
+      'ValidationError',
+      'Reason must be 1–4000 characters',
+    );
+  if (
+    !Array.isArray(input.failed) ||
+    input.failed.length < 1 ||
+    input.failed.length > 20 ||
+    input.failed.some((id) => typeof id !== 'string' || !id.trim()) ||
+    new Set(input.failed).size !== input.failed.length
+  )
+    throw new EngineError(
+      'ValidationError',
+      'At least one failed criterion is required',
+    );
+  const clock = deps.clock ?? (() => new Date());
+  const result = await deps.db.transaction(async (tx) => {
+    const { task } = await lockTaskRun(tx, input, 'verify');
+    if (task.status !== 'in_review')
+      throw new TeamError(409, 'task_closed', 'Task is not in review');
+    const criterionIds = task.criteria.map(({ id }) => id);
+    if (input.failed.some((id) => !criterionIds.includes(id)))
+      throw new EngineError(
+        'ValidationError',
+        'Failed contains an unknown criterion',
+      );
+    const attempts = task.attempts + 1;
+    const blocked = attempts >= 3;
+    const blocker = blocked
+      ? {
+          reason,
+          needs: '',
+          by: 'system' as const,
+          code: 'too_many_rejections',
+        }
+      : null;
+    const [updated] = await tx
+      .update(schema.tasks)
+      .set({
+        status: blocked ? 'blocked' : 'in_progress',
+        attempts,
+        reminders: 0,
+        blocker,
+        updatedAt: clock(),
+      })
+      .where(
+        and(eq(schema.tasks.id, task.id), eq(schema.tasks.status, 'in_review')),
+      )
+      .returning();
+    if (!updated)
+      throw new TeamError(409, 'task_closed', 'Task is not in review');
+    const eventIds = [
+      await insertTaskEvent(tx, {
+        taskId: task.id,
+        orgId: task.orgId,
+        kind: 'rejected',
+        actor: { kind: 'agent', id: input.agentId },
+        data: { reason, failed: input.failed },
+      }),
+    ];
+    let runId: string | null = null;
+    if (blocked) {
+      eventIds.push(
+        await insertTaskEvent(tx, {
+          taskId: task.id,
+          orgId: task.orgId,
+          kind: 'blocked',
+          actor: { kind: 'system' },
+          data: blocker,
+        }),
+      );
+    } else {
+      runId = await enqueueTaskRun(tx, deps, updated);
+      eventIds.push(
+        await insertTaskEvent(tx, {
+          taskId: task.id,
+          orgId: task.orgId,
+          kind: 'started',
+          actor: { kind: 'system' },
+          data: { runId, reason: 'rejected' },
+        }),
+      );
+    }
+    return { task, eventIds, runId };
+  });
+  await publishTaskChanges(
+    deps.events,
+    {
+      id: result.task.id,
+      orgId: result.task.orgId,
+      channelId: result.task.channelId,
+    },
+    result.eventIds,
+    { runIds: result.runId ? [result.runId] : [] },
+  );
+  return result.runId;
 }
 
 const activeRunStatuses = [

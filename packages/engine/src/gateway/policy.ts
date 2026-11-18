@@ -86,12 +86,15 @@ function pathDecision(
   home: string,
   runnerHome: string,
   write = false,
+  readOnlyPaths: string[] = [],
 ): Decision {
   if (!value || value === '-' || /^[a-z][a-z\d+.-]*:\/\//i.test(value))
     return 'allow';
   if (/^~[^/]/.test(value)) return 'ask';
   const path = resolvePath(value, cwd, home);
   if (credential(path, home, runnerHome)) return 'deny';
+  if (readOnlyPaths.some((base) => inside(path, resolve(base))))
+    return write ? 'deny' : 'allow';
   const components = value.replace(/[\\/]+$/, '').split(/[\\/]+/);
   if (
     components.some((part) => /^\.env(?:\.|$)/.test(part)) &&
@@ -287,6 +290,7 @@ export function evaluate(
   input: unknown,
   workdir: string,
   home: string,
+  context: { readOnlyPaths?: string[] } = {},
 ): Evaluation {
   if (
     tool.includes('\0') ||
@@ -306,6 +310,7 @@ export function evaluate(
   }
   const data = rec(input);
   const cwd = resolve(workdir);
+  const readOnlyPaths = context.readOnlyPaths ?? [];
   const workdirParent = dirname(cwd);
   const runnerHome =
     basename(workdirParent) === 'agents'
@@ -329,13 +334,23 @@ export function evaluate(
     const paths = path ? [path] : ['Glob', 'Grep'].includes(tool) ? [cwd] : [];
     decision = paths.length ? 'allow' : 'ask';
     for (const p of paths)
-      decision = merge(decision, pathDecision(p, cwd, home, runnerHome, write));
+      decision = merge(
+        decision,
+        pathDecision(p, cwd, home, runnerHome, write, readOnlyPaths),
+      );
     const pattern = str(data.pattern);
     if (tool === 'Glob' && pattern)
       for (const alternative of expandAlternatives(pattern))
         decision = merge(
           decision,
-          pathDecision(alternative, cwd, home, runnerHome),
+          pathDecision(
+            alternative,
+            cwd,
+            home,
+            runnerHome,
+            false,
+            readOnlyPaths,
+          ),
         );
     if (tool === 'Grep') {
       const glob = str(data.glob);
@@ -343,7 +358,14 @@ export function evaluate(
         for (const alternative of expandAlternatives(glob))
           decision = merge(
             decision,
-            pathDecision(alternative, cwd, home, runnerHome),
+            pathDecision(
+              alternative,
+              cwd,
+              home,
+              runnerHome,
+              false,
+              readOnlyPaths,
+            ),
           );
     }
     const normalizedPath = path ? resolvePath(path, cwd, home) : cwd;
