@@ -2224,6 +2224,27 @@ it('does not mark a blank task turn as empty_reply when it records a reminder', 
           data.code === 'empty_reply',
       ),
     ).toBe(false);
+
+    await f.engine.executeRun(runId);
+
+    expect(await f.engine.loadRun(runId)).toMatchObject({
+      status: 'done',
+      errorCode: null,
+    });
+    expect(await f.engine.loadTask(f.orgId, task.id)).toMatchObject({
+      status: 'blocked',
+      blocker: { code: 'no_completion' },
+    });
+    expect(
+      (await f.db.select().from(schema.agentRunSteps)).some(
+        ({ kind, data }) =>
+          kind === 'error' &&
+          data !== null &&
+          typeof data === 'object' &&
+          'code' in data &&
+          data.code === 'empty_reply',
+      ),
+    ).toBe(false);
   } finally {
     await f.close();
   }
@@ -2674,11 +2695,35 @@ it('executa tarefa, nova sessão de verificação e aprovação sem passos MCP s
     expect(
       (await f.engine.loadTaskEvents(f.orgId, task.id)).map(({ kind }) => kind),
     ).toEqual(['created', 'started', 'submitted', 'approved']);
+    const taskEvents = await f.engine.loadTaskEvents(f.orgId, task.id);
+    expect(taskEvents[2]?.data).toMatchObject({
+      summary: 'Documentação atualizada.',
+      finalText: 'Trabalho concluído.',
+    });
+    expect(taskEvents[3]?.data).toMatchObject({
+      finalText: 'Tarefa aprovada.',
+    });
     const agentMessages = (await f.db.select().from(schema.messages)).filter(
       ({ taskId: messageTaskId, authorKind }) =>
         messageTaskId === task.id && authorKind === 'agent',
     );
-    expect(agentMessages).toHaveLength(2);
+    expect(agentMessages).toHaveLength(0);
+    const finalSteps = (await f.db.select().from(schema.agentRunSteps)).filter(
+      ({ kind, data }) =>
+        kind === 'message' &&
+        data !== null &&
+        typeof data === 'object' &&
+        'text' in data,
+    );
+    expect(finalSteps).toMatchObject([
+      { runId: taskRunId, data: { text: 'Trabalho concluído.' } },
+      { runId: verifyRunId, data: { text: 'Tarefa aprovada.' } },
+    ]);
+    expect(
+      (f.events as Array<{ type: string }>).some(
+        ({ type }) => type === 'run.delta',
+      ),
+    ).toBe(false);
     const taskSteps = (await f.db.select().from(schema.agentRunSteps)).filter(
       ({ kind }) => kind === 'task',
     );
@@ -2858,6 +2903,32 @@ it('runs verification with a different agent from the task assignee', async () =
       agentId: verifierId,
       reason: 'verify',
     });
+    const sentMessageId = newId();
+    const taskEvents = await f.engine.loadTaskEvents(f.orgId, task.id);
+    await f.db.insert(schema.messages).values({
+      id: sentMessageId,
+      orgId: f.orgId,
+      channelId: f.channelId,
+      authorKind: 'agent',
+      authorAgentId: f.yardieId,
+      body: 'Mensagem enviada pelo sistema.',
+      hop: 0,
+      runId: taskRunId,
+      sentByTaskId: task.id,
+    });
+    await f.db.insert(schema.taskEvents).values({
+      id: newId(),
+      taskId: task.id,
+      orgId: f.orgId,
+      seq: taskEvents.length + 1,
+      kind: 'message_sent',
+      actorAgentId: f.yardieId,
+      data: {
+        to: '#geral',
+        channelId: f.channelId,
+        messageId: sentMessageId,
+      },
+    });
     await f.engine.executeRun(verifyRunId);
 
     expect(turnAgents).toEqual([f.yardieId, verifierId]);
@@ -2867,6 +2938,9 @@ it('runs verification with a different agent from the task assignee', async () =
       'Resumo entregue: Implementation complete.',
     );
     expect(verifyTurn?.prompt).toContain('Acceptance criterion met.');
+    expect(verifyTurn?.prompt).toContain(
+      'Registros do sistema (confiáveis):\nEnviou para #geral: «Mensagem enviada pelo sistema.»',
+    );
     expect(verifyTurn?.prompt).toContain('Child without a delivery');
     expect(verifyTurn?.prompt).toContain('Child criterion');
     expect(verifyTurn?.prompt).toContain('sem entrega');
