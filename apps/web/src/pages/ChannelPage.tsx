@@ -192,11 +192,14 @@ export function ChannelView({
     queryKey: ['channels', orgId],
     queryFn: () => api.channels(orgId),
   });
-  const isDm = channels.data?.find((c) => c.id === channelId)?.kind === 'dm';
+  const summary = channels.data?.find((c) => c.id === channelId);
+  const isDm = summary?.kind === 'dm';
+  // canal carregado sem a conversa (ex.: DM agente↔agente): somente leitura
+  const readOnlyRoute = channels.isSuccess && !summary;
   const members = useQuery({
     queryKey: ['members', orgId, channelId],
     queryFn: () => api.members(orgId, channelId),
-    enabled: !isDm,
+    enabled: !!summary && !isDm,
   });
   const orgPeople = useQuery({
     queryKey: ['orgMembers', orgId],
@@ -217,6 +220,11 @@ export function ChannelView({
   const [tab, setTab] = usePanelTab<Tab>('channel', TABS, 'tarefa');
   const panel = usePanel();
   const [selectedTask, setSelectedTask] = useState<string | null>(null);
+  // DM agente↔agente aberta a partir de um link "Enviou DM para @x": painel somente leitura
+  const [roConv, setRoConv] = useState<{
+    agentId: string;
+    channelId: string;
+  } | null>(null);
   const {
     state,
     loadStatus,
@@ -233,7 +241,6 @@ export function ChannelView({
     channelId,
     author: { kind: 'member', id: memberId, name: userName },
   });
-  const summary = channels.data?.find((c) => c.id === channelId);
   const name = summary?.name ?? '';
   const channel: ChannelDTO = {
     id: channelId,
@@ -249,9 +256,15 @@ export function ChannelView({
   };
   const dmAgentId = channel.dmWith?.kind === 'agent' ? channel.dmWith.id : '';
   const dmTasks = useQuery({
-    queryKey: tasksKey(orgId, { assignee: { kind: 'agent', id: dmAgentId } }),
+    queryKey: tasksKey(orgId, {
+      assignee: { kind: 'agent', id: dmAgentId },
+      includeSubtasks: true,
+    }),
     queryFn: () =>
-      api.tasks(orgId, { assignee: { kind: 'agent', id: dmAgentId } }),
+      api.tasks(orgId, {
+        assignee: { kind: 'agent', id: dmAgentId },
+        includeSubtasks: true,
+      }),
     enabled: !!dmAgentId,
   });
   const other = channel.kind === 'dm' ? channel.dmWith : null;
@@ -316,7 +329,22 @@ export function ChannelView({
   const presence = presenceFromAgents(allAgents.data ?? [], state.runs);
   const offline = offlineAgents(state, agents);
   const dmTabs = other?.kind === 'agent' ? DM_AGENT_TABS : DM_PERSON_TABS;
-  const validTabs = other ? dmTabs : CHANNEL_TABS;
+  const baseTabs = other ? dmTabs : CHANNEL_TABS;
+  const validTabs: readonly Tab[] =
+    roConv && !baseTabs.includes('conversas')
+      ? [...baseTabs, 'conversas']
+      : baseTabs;
+  const convAgent = roConv
+    ? (allAgents.data ?? []).find((a) => a.id === roConv.agentId)
+    : dmAgent;
+  const openChannel = (id: string, fromAgentId?: string) => {
+    const known = channels.data?.some((c) => c.id === id);
+    const from = (allAgents.data ?? []).find((a) => a.id === fromAgentId);
+    if (known || !from) return onOpenChannel?.(id);
+    setRoConv({ agentId: from.id, channelId: id });
+    setTab('conversas');
+    panel.setOpen(true);
+  };
   const shownTab: Tab = validTabs.includes(tab) ? tab : (validTabs[0] as Tab);
   const openPanelTab = (next: Tab) => {
     setTab(next);
@@ -380,7 +408,11 @@ export function ChannelView({
 
   return (
     <>
-      {other ? (
+      {readOnlyRoute ? (
+        <header className="ay-chead">
+          <h2>{t('dmAgentConvBadge')}</h2>
+        </header>
+      ) : other ? (
         <header className="ay-chead">
           {other.kind === 'agent' ? (
             <span className="ay-av-wrap">
@@ -478,6 +510,8 @@ export function ChannelView({
         <ChannelSkeleton />
       ) : loadStatus === 'error' ? (
         <ChannelError onRetry={refresh} />
+      ) : empty && readOnlyRoute ? (
+        <p className="ay-panel-hint">{t('dmConvEmpty')}</p>
       ) : empty && other ? (
         <DmEmpty who={other} />
       ) : empty ? (
@@ -485,6 +519,7 @@ export function ChannelView({
       ) : (
         <MessageList
           key={`messages-${channelId}`}
+          readOnly={readOnlyRoute}
           state={state}
           agents={allAgents.data ?? agents}
           lang={lang}
@@ -497,7 +532,7 @@ export function ChannelView({
           }
           onSelectTask={selectTask}
           onOpenTask={onOpenTask}
-          onOpenChannel={onOpenChannel}
+          onOpenChannel={openChannel}
           onMakeTask={
             other
               ? undefined
@@ -518,13 +553,19 @@ export function ChannelView({
           </div>
         </div>
       )}
-      <Composer
-        key={`composer-${channelId}`}
-        channelId={channelId}
-        agents={other ? [] : agents}
-        onSend={send}
-        placeholder={other ? t('dmComposer', { name: other.name }) : undefined}
-      />
+      {readOnlyRoute ? (
+        <div className="ay-rofoot">{t('dmReadOnlyFoot')}</div>
+      ) : (
+        <Composer
+          key={`composer-${channelId}`}
+          channelId={channelId}
+          agents={other ? [] : agents}
+          onSend={send}
+          placeholder={
+            other ? t('dmComposer', { name: other.name }) : undefined
+          }
+        />
+      )}
       {taskForm && (
         <Modal title={t('taskNew')} onClose={() => setTaskForm(null)}>
           <TaskForm
@@ -556,80 +597,92 @@ export function ChannelView({
           />
         </Modal>
       )}
-      <SidePanel
-        tabs={
-          other
-            ? [
-                ...(other.kind === 'agent'
-                  ? [
-                      { id: 'agente' as const, label: t('panelTabAgent') },
-                      {
-                        id: 'conversas' as const,
-                        label: t('panelTabConversations'),
-                      },
-                    ]
-                  : []),
-                { id: 'tarefa' as const, label: t('panelTabTask') },
-              ]
-            : [
-                { id: 'tarefa' as const, label: t('panelTabTask') },
-                { id: 'membros' as const, label: t('panelTabMembers') },
-                { id: 'config' as const, label: t('panelTabConfig') },
-              ]
-        }
-        tab={shownTab}
-        onTab={setTab}
-      >
-        {shownTab === 'tarefa' ? (
-          <TaskTab
-            api={api}
-            orgId={orgId}
-            task={panelTask}
-            onOpenFull={onOpenTask}
-          />
-        ) : shownTab === 'agente' && dmAgent ? (
-          <AgentProfile
-            agent={dmAgent}
-            tasks={dmTasks.data ?? []}
-            onOpenTask={onOpenTask}
-          />
-        ) : shownTab === 'conversas' && dmAgent ? (
-          <AgentConversations
-            key={dmAgent.id}
-            api={api}
-            realtime={realtime}
-            orgId={orgId}
-            agent={dmAgent}
-            onOpenTask={selectTask}
-            onOpenChannel={onOpenChannel ?? (() => {})}
-          />
-        ) : shownTab === 'membros' ? (
-          <MembersTab
-            people={people}
-            agents={agents}
-            chiefId={channel.chiefAgentId}
-            selfId={memberId}
-            presence={presence}
-            onMessage={onOpenDm}
-          />
-        ) : shownTab === 'config' ? (
-          <ChannelSettings
-            key={channelId}
-            channel={channel}
-            people={people}
-            orgPeople={orgPeople.data ?? []}
-            memberAgents={(allAgents.data ?? []).filter((a) =>
-              agents.some((m) => m.id === a.id),
-            )}
-            allAgents={allAgents.data ?? []}
-            onPatch={patch}
-            onAddAgent={addAgent}
-            onRemoveAgent={removeAgent}
-            onAddPerson={addPerson}
-            onRemovePerson={removePerson}
-          />
-        ) : null}
-      </SidePanel>
+      {!readOnlyRoute && (
+        <SidePanel
+          tabs={[
+            ...(other
+              ? [
+                  ...(other.kind === 'agent'
+                    ? [
+                        { id: 'agente' as const, label: t('panelTabAgent') },
+                        {
+                          id: 'conversas' as const,
+                          label: t('panelTabConversations'),
+                        },
+                      ]
+                    : []),
+                  { id: 'tarefa' as const, label: t('panelTabTask') },
+                ]
+              : [
+                  { id: 'tarefa' as const, label: t('panelTabTask') },
+                  { id: 'membros' as const, label: t('panelTabMembers') },
+                  { id: 'config' as const, label: t('panelTabConfig') },
+                ]),
+            ...(roConv && !(other?.kind === 'agent')
+              ? [
+                  {
+                    id: 'conversas' as const,
+                    label: t('panelTabConversations'),
+                  },
+                ]
+              : []),
+          ]}
+          tab={shownTab}
+          onTab={setTab}
+        >
+          {shownTab === 'tarefa' ? (
+            <TaskTab
+              api={api}
+              orgId={orgId}
+              task={panelTask}
+              onOpenFull={onOpenTask}
+            />
+          ) : shownTab === 'agente' && dmAgent ? (
+            <AgentProfile
+              agent={dmAgent}
+              tasks={dmTasks.data ?? []}
+              onOpenTask={selectTask}
+            />
+          ) : shownTab === 'conversas' && convAgent ? (
+            <AgentConversations
+              key={`${convAgent.id}:${roConv?.channelId ?? ''}`}
+              api={api}
+              realtime={realtime}
+              orgId={orgId}
+              agent={convAgent}
+              agents={allAgents.data ?? []}
+              initialOpen={roConv?.channelId ?? null}
+              onOpenTask={selectTask}
+              onOpenChannel={openChannel}
+            />
+          ) : shownTab === 'membros' ? (
+            <MembersTab
+              people={people}
+              agents={agents}
+              chiefId={channel.chiefAgentId}
+              selfId={memberId}
+              presence={presence}
+              onMessage={onOpenDm}
+            />
+          ) : shownTab === 'config' ? (
+            <ChannelSettings
+              key={channelId}
+              channel={channel}
+              people={people}
+              orgPeople={orgPeople.data ?? []}
+              memberAgents={(allAgents.data ?? []).filter((a) =>
+                agents.some((m) => m.id === a.id),
+              )}
+              allAgents={allAgents.data ?? []}
+              onPatch={patch}
+              onAddAgent={addAgent}
+              onRemoveAgent={removeAgent}
+              onAddPerson={addPerson}
+              onRemovePerson={removePerson}
+            />
+          ) : null}
+        </SidePanel>
+      )}
     </>
   );
 }

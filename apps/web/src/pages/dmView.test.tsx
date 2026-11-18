@@ -302,6 +302,7 @@ describe('A9: selo "via tarefa"', () => {
             handle: 'yardie',
             avatar: null,
           },
+          runId: 'r9',
           sentByTask: { id: 't9', title: 'Deploy em produção' },
         },
       ]),
@@ -387,7 +388,7 @@ describe('A9: passo "Enviou para"', () => {
     );
     expect(screen.getByText(T('taskEvent_message_sent'))).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '#geral' }));
-    expect(open).toHaveBeenCalledWith('c1');
+    expect(open).toHaveBeenCalledWith('c1', 'a2');
   });
 });
 

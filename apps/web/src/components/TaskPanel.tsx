@@ -364,7 +364,9 @@ export function TaskActivityView({
   taskId: string;
   agentName: (agentId: string) => string;
   /** Abre a conversa de destino de um `message_sent`. */
-  onOpenChannel?: ((channelId: string) => void) | undefined;
+  onOpenChannel?:
+    | ((channelId: string, fromAgentId?: string) => void)
+    | undefined;
 }) {
   const { t } = useTranslation();
   const items: { key: string; at: string; node: React.ReactNode }[] = [
@@ -385,7 +387,15 @@ export function TaskActivityView({
                 channelId={
                   typeof e.data.channelId === 'string' ? e.data.channelId : null
                 }
-                onOpen={onOpenChannel}
+                onOpen={
+                  onOpenChannel
+                    ? (cid) =>
+                        onOpenChannel(
+                          cid,
+                          e.actor.kind === 'agent' ? e.actor.id : undefined,
+                        )
+                    : undefined
+                }
               />
             </p>
           ) : (

@@ -117,7 +117,9 @@ type Actions = {
   onSelectTask?: ((taskId: string) => void) | undefined;
   tasks: ChannelState['tasks'];
   onOpenTask?: ((taskId: string) => void) | undefined;
-  onOpenChannel?: ((channelId: string) => void) | undefined;
+  onOpenChannel?:
+    | ((channelId: string, fromAgentId?: string) => void)
+    | undefined;
   onMakeTask?: ((message: ChatMessage) => void) | undefined;
   cardErrors: ChannelState['cardErrors'];
   onDecide: (id: string, decision: 'approve' | 'deny') => void | Promise<void>;
@@ -242,7 +244,17 @@ function Row({
                         // biome-ignore lint/suspicious/noArrayIndexKey: trechos são posicionais e estáveis
                         key={`s${pi}`}
                         steps={p.steps}
-                        onOpenChannel={actions.onOpenChannel}
+                        onOpenChannel={
+                          actions.onOpenChannel
+                            ? (cid) =>
+                                actions.onOpenChannel?.(
+                                  cid,
+                                  m.author.kind === 'agent'
+                                    ? m.author.id
+                                    : undefined,
+                                )
+                            : undefined
+                        }
                         active={
                           row.runStatus === 'running' ||
                           row.runStatus === 'queued'

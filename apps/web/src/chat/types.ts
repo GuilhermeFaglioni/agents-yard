@@ -122,6 +122,7 @@ export type MemberRef =
       handle: string;
       name: string;
       role: 'agent' | 'workspace_bot';
+      avatar?: unknown | null;
     };
 
 export type RunDTO = {
