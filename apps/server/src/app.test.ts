@@ -1466,7 +1466,7 @@ describe('server API', () => {
     expect(me.status).toBe(200);
     expect(await me.json()).toMatchObject({
       user: { id: session.user.id },
-      orgs: [{ id: orgId, role: 'owner' }],
+      orgs: [{ id: orgId, role: 'owner', memberId }],
     });
     const channels = await app.request(`/api/orgs/${orgId}/channels`, {
       headers,

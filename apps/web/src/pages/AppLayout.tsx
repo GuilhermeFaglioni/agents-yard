@@ -52,7 +52,7 @@ export function AppLayout() {
   useTeamRealtime(
     router.options.context.realtime,
     org?.id ?? '',
-    session.user.id,
+    org?.memberId,
   );
 
   const createChannel = async (e: React.FormEvent) => {

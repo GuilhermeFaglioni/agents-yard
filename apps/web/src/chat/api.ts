@@ -29,6 +29,7 @@ export type Me = {
     name: string;
     slug: string;
     role: 'owner' | 'member';
+    memberId: string;
   }[];
 };
 export type ChannelSummary = ChannelDTO;

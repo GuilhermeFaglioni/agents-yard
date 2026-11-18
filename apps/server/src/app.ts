@@ -388,6 +388,7 @@ export function createApp({
         name: schema.organizations.name,
         slug: schema.organizations.slug,
         role: schema.members.role,
+        memberId: schema.members.id,
       })
       .from(schema.organizations)
       .innerJoin(
