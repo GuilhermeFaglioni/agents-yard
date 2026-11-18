@@ -359,7 +359,8 @@ export function Sidebar(p: SidebarProps) {
         <span className="me">{p.userName}</span>
         <button
           type="button"
-          className="ay-icon-btn"
+          className={`ay-icon-btn${p.pathname === '/agents' ? ' on' : ''}`}
+          aria-current={p.pathname === '/agents' ? 'page' : undefined}
           aria-label={t('agentsAndTeams')}
           title={p.rail ? undefined : t('agentsAndTeams')}
           onClick={() => p.onNavigate('/agents')}

@@ -576,21 +576,14 @@
 }
 .ay-ac-dm-ico {
   position: absolute;
-  right: -6px;
-  bottom: -6px;
-  width: 28px;
-  height: 28px;
+  inset: 0;
   display: grid;
   place-items: center;
-  border-radius: 50%;
-  background: var(--ay-accent);
-  color: var(--ay-accent-fg);
-  font-size: 14px;
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--ay-bg) 60%, transparent);
+  font-size: 20px;
   opacity: 0;
-  transform: scale(0.8);
-  transition:
-    opacity var(--ay-dur) var(--ay-ease),
-    transform var(--ay-dur) var(--ay-ease-out);
+  transition: opacity var(--ay-dur) var(--ay-ease);
 }
 .ay-ac-wrap:hover .ay-ac-dm {
   transform: translateY(-3px);
@@ -598,7 +591,6 @@
 .ay-ac-wrap:hover .ay-ac-dm-ico,
 .ay-ac-dm:focus-visible .ay-ac-dm-ico {
   opacity: 1;
-  transform: scale(1);
 }
 .ay-ac-dm:focus-visible {
   outline: 2px solid var(--ay-accent);

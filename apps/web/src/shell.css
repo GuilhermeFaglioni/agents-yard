@@ -1541,3 +1541,7 @@ body,
   margin: 0;
   opacity: 1;
 }
+.ay-icon-btn.on {
+  background: var(--ay-accent-soft);
+  color: var(--ay-fg);
+}
