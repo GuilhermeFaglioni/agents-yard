@@ -89,10 +89,13 @@ export function TaskCard({
       {task.status === 'blocked' && task.blocker && (
         <div className="ay-taskcard-blocker" role="alert">
           <b>{t('taskBlockedReason')}</b>
-          <Markdown text={task.blocker.reason} />
+          <div className="ay-clamp2" title={task.blocker.reason}>
+            <Markdown text={task.blocker.reason} />
+          </div>
           {task.blocker.needs && (
             <p>
-              <i>{t('taskBlockedNeeds')}</i> {task.blocker.needs}
+              <i>{t('taskBlockedNeeds')}</i>{' '}
+              <span className="ay-clamp2">{task.blocker.needs}</span>
             </p>
           )}
         </div>

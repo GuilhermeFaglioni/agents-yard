@@ -71,9 +71,13 @@
   grid-auto-columns: minmax(220px, 1fr);
   gap: 14px;
   padding: 12px 20px 20px;
+  /* O quadro rola na horizontal dentro da região (a janela nunca rola); cada coluna rola na vertical. */
+  min-width: 0;
   overflow-x: auto;
+  overflow-y: hidden;
 }
 .ay-colm {
+  min-width: 0;
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -189,6 +193,21 @@
   background: color-mix(in srgb, var(--ay-danger) 9%, transparent);
   border-radius: 8px;
   padding: 6px 8px;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow-wrap: anywhere;
+}
+/* Texto longo em cartão: no máximo 2 linhas; o texto completo fica no painel da tarefa. */
+.ay-clamp2 {
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow-wrap: anywhere;
 }
 .ay-tk-meta {
   display: flex;

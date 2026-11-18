@@ -254,3 +254,12 @@ export function isVerifying(
     v.activity.taskId === task.id
   );
 }
+
+/** "Aguardando subtarefas": em andamento, com filha ainda aberta e nenhuma execução ativa. */
+export function isWaitingSubtasks(task: TaskDTO, liveRun: boolean): boolean {
+  return (
+    task.status === 'in_progress' &&
+    !liveRun &&
+    task.subtasks.some((s) => !isClosed(s.status))
+  );
+}

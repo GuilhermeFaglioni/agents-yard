@@ -35,6 +35,7 @@ export function BoardCard({
   parentTitle,
   selected,
   verifying,
+  waiting = false,
   showStatus,
   showAssignee,
   onSelect,
@@ -43,6 +44,7 @@ export function BoardCard({
   parentTitle: string | null;
   selected: boolean;
   verifying: boolean;
+  waiting?: boolean;
   /** Por responsável o status vira selo em todo cartão. */
   showStatus: boolean;
   showAssignee: boolean;
@@ -71,6 +73,7 @@ export function BoardCard({
           task.status === 'done' ? (
           <Tag tone={STATUS_TONE[task.status]}>{t(label)}</Tag>
         ) : null}
+        {waiting && <Tag tone="warn">{t('taskWaitingSubtasks')}</Tag>}
         {task.hasBlockedChild && task.status !== 'blocked' && (
           <Tag tone="danger">{t('taskChildBlocked')}</Tag>
         )}
@@ -83,7 +86,9 @@ export function BoardCard({
         )}
       </span>
       {task.status === 'blocked' && task.blocker && (
-        <span className="ay-tk-reason">⚠ {task.blocker.reason}</span>
+        <span className="ay-tk-reason" title={task.blocker.reason}>
+          ⚠ {task.blocker.reason}
+        </span>
       )}
       {total > 0 && (
         <span
@@ -133,6 +138,7 @@ export function TaskBoard({
   selectedId,
   onSelect,
   isVerifying,
+  isWaiting,
   loading = false,
 }: {
   tasks: TaskDTO[];
@@ -140,6 +146,7 @@ export function TaskBoard({
   selectedId: string | null;
   onSelect: (id: string) => void;
   isVerifying: (task: TaskDTO) => boolean;
+  isWaiting?: (task: TaskDTO) => boolean;
   loading?: boolean;
 }) {
   const { t } = useTranslation();
@@ -153,6 +160,7 @@ export function TaskBoard({
       }
       selected={selectedId === task.id}
       verifying={isVerifying(task)}
+      waiting={isWaiting?.(task) ?? false}
       showStatus={view === 'assignee'}
       showAssignee={view === 'status'}
       onSelect={onSelect}

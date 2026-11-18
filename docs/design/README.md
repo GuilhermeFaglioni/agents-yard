@@ -180,3 +180,10 @@ Ordem sugerida: **F1 → F2 → F3 → F4 → F5** (F1 destrava as demais).
    alvos de clique ≥ 28px; contraste conforme tokens.
 7. Textos em português; chaves de i18n existentes em `apps/web/src/i18n`.
 8. Testes: cobrir abrir/fechar do painel, modal (Esc/foco), rolagem só no conteúdo, e os estados do §8.
+
+## Ajustes da conferência visual (passo 5, fatia 05)
+
+- **Painel de Tarefas nasce fechado**: só abre ao escolher uma tarefa (ou pelo `▥`); a preferência salva não reabre o painel vazio, e fechar (`✕`/`▥`) limpa a seleção. Deep link com `?task=` abre o painel.
+- **Quadro com muitas colunas**: o quadro rola na horizontal *dentro da sua região* (`overflow-x:auto`, `overflow-y:hidden`, colunas `minmax(220px,1fr)` com `min-width:0`), como no wireframe; a janela nunca rola e cada coluna rola na vertical.
+- **Textos longos em cartão** (motivo do impedimento, descrição, resumo): no máximo 2 linhas (`.ay-clamp2`/line-clamp); o texto completo fica no painel.
+- **Aguardando subtarefas** (in_progress, filha aberta, sem execução ativa): selo no cartão e faixa informativa no painel. A "pasta da tarefa" fica de fora enquanto o `TaskDTO` não a trouxer.

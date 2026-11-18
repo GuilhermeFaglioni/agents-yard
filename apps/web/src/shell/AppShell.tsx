@@ -28,6 +28,10 @@ type PanelCtx = {
   /** Preferência do usuário (lembrada). */
   open: boolean;
   setOpen: (open: boolean) => void;
+  /** Abre/fecha sem gravar a preferência (a página decide o estado inicial). */
+  setOpenTransient: (open: boolean) => void;
+  /** Volta ao estado salvo (ao sair de uma página que o sobrescreveu). */
+  restoreOpen: () => void;
   toggle: () => void;
   /** A página atual renderiza um `SidePanel`? */
   hasPanel: boolean;
@@ -99,6 +103,14 @@ export function AppShell({
     },
     [userId],
   );
+  const setOpenTransient = useCallback(
+    (next: boolean) => setOpenState(next),
+    [],
+  );
+  const restoreOpen = useCallback(
+    () => setOpenState(readBool(panelOpenKey(userId), true)),
+    [userId],
+  );
   const toggle = useCallback(() => setOpen(!open), [open, setOpen]);
 
   useEffect(() => {
@@ -120,8 +132,27 @@ export function AppShell({
   }, [onOpenPalette, toggleRail]);
 
   const ctx = useMemo<PanelCtx>(
-    () => ({ userId, open, setOpen, toggle, hasPanel, setHasPanel, slot }),
-    [userId, open, setOpen, toggle, hasPanel, slot],
+    () => ({
+      userId,
+      open,
+      setOpen,
+      setOpenTransient,
+      restoreOpen,
+      toggle,
+      hasPanel,
+      setHasPanel,
+      slot,
+    }),
+    [
+      userId,
+      open,
+      setOpen,
+      setOpenTransient,
+      restoreOpen,
+      toggle,
+      hasPanel,
+      slot,
+    ],
   );
 
   return (
@@ -200,8 +231,8 @@ export function PanelToggle() {
 
 /** Controle imperativo do painel para a página (abrir numa aba ao clicar num cartão). */
 export function usePanel() {
-  const { open, setOpen } = usePanelCtx();
-  return { open, setOpen };
+  const { open, setOpen, setOpenTransient, restoreOpen } = usePanelCtx();
+  return { open, setOpen, setOpenTransient, restoreOpen };
 }
 
 /** Aba atual do painel, lembrada por usuário e por página. */

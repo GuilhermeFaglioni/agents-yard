@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { getRouteApi, useNavigate } from '@tanstack/react-router';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChatApi } from '../chat/api';
 import { type BoardView, TaskBoard } from '../components/TaskBoard';
@@ -13,7 +13,12 @@ import {
   usePanelTab,
 } from '../shell/AppShell';
 import { useTaskFeed } from '../tasks/feedContext';
-import { isVerifying, parseAssignee, type TaskFilter } from '../tasks/model';
+import {
+  isVerifying,
+  isWaitingSubtasks,
+  parseAssignee,
+  type TaskFilter,
+} from '../tasks/model';
 import { applyTaskEvent, tasksKey } from '../tasks/taskCache';
 import { liveRunOf } from '../tasks/taskFeed';
 import { agentsKey, teamsKey } from '../team/teamCache';
@@ -114,6 +119,19 @@ export function TasksView({
     people: people.data ?? [],
     selfId: memberId,
   };
+  // O painel nasce fechado: só abre ao escolher uma tarefa (ou pelo ▥). A preferência salva não vale aqui.
+  const { setOpenTransient, restoreOpen } = panel;
+  const initialOpenId = useRef(openId);
+  useEffect(() => {
+    setOpenTransient(!!initialOpenId.current);
+    return restoreOpen;
+  }, [setOpenTransient, restoreOpen]);
+  // Fechar o painel limpa a seleção.
+  const wasOpen = useRef(panel.open);
+  useEffect(() => {
+    if (wasOpen.current && !panel.open && openId) onOpen(undefined);
+    wasOpen.current = panel.open;
+  }, [panel.open, openId, onOpen]);
   const select = (id: string) => {
     onOpen(id);
     panel.setOpen(true);
@@ -196,6 +214,9 @@ export function TasksView({
           loading={tasks.isLoading}
           selectedId={openId ?? null}
           onSelect={select}
+          isWaiting={(task) =>
+            isWaitingSubtasks(task, !!liveRunOf(feed, task.id))
+          }
           isVerifying={(task) =>
             isVerifying(
               task,
