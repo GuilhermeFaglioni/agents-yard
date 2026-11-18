@@ -24,8 +24,11 @@ export function useChannel({ api, realtime, orgId, channelId, author }: Args) {
     return () => store.stop();
   }, [store]);
   const state = useSyncExternalStore(store.subscribe, store.getState);
+  const loadStatus = useSyncExternalStore(store.subscribe, store.getLoadStatus);
   return {
     state,
+    loadStatus,
+    refresh: store.refresh,
     send: store.send,
     retry: store.retry,
     loadOlder: store.loadOlder,

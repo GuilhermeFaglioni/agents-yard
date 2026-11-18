@@ -12,6 +12,7 @@ import { avatarConfig } from '../chat/avatar';
 import { groupRows } from '../chat/grouping';
 import type { ChannelState, ChatMessage } from '../chat/reducer';
 import { buildRows, type ListRow } from '../chat/rows';
+import { Tag, type TagTone } from '../ui/Tag';
 import { ApprovalCard } from './ApprovalCard';
 import { Markdown, Mentions } from './Markdown';
 import { PersonAvatar } from './PersonAvatar';
@@ -22,11 +23,21 @@ import { TaskCard } from './TaskCard';
 const time = (iso: string) =>
   new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
+const sameDay = (a: string, b: string) =>
+  new Date(a).toDateString() === new Date(b).toDateString();
+const dayLabel = (iso: string, today: string, lang: string) =>
+  sameDay(iso, new Date().toISOString())
+    ? today
+    : new Date(iso).toLocaleDateString(lang, {
+        day: '2-digit',
+        month: 'long',
+      });
+
 function Body({ text }: { text: string }) {
   return <Mentions text={text} />;
 }
 
-function Avatar({ row, size = 48 }: { row: ListRow; size?: number }) {
+function Avatar({ row, size = 40 }: { row: ListRow; size?: number }) {
   const { t } = useTranslation();
   const m = row.message;
   if (m.author.kind === 'agent')
@@ -92,7 +103,17 @@ function MessageMenu({ onMakeTask }: { onMakeTask: () => void }) {
   );
 }
 
+const BADGE_TONE: Record<NonNullable<ListRow['badge']>['kind'], TagTone> = {
+  chief: 'accent',
+  handoff: 'accent',
+  requested: 'accent',
+  task: 'info',
+  verify: 'info',
+};
+
 type Actions = {
+  selectedTaskId?: string | null | undefined;
+  onSelectTask?: ((taskId: string) => void) | undefined;
   tasks: ChannelState['tasks'];
   onOpenTask?: ((taskId: string) => void) | undefined;
   onMakeTask?: ((message: ChatMessage) => void) | undefined;
@@ -124,7 +145,12 @@ function Row({
             <Fragment key={row.key}>
               {task ? (
                 // a âncora é só o cartão; o texto "Tarefa: …" não repete acima dele
-                <TaskCard task={task} onOpen={actions.onOpenTask} />
+                <TaskCard
+                  task={task}
+                  onOpen={actions.onOpenTask}
+                  onSelect={actions.onSelectTask}
+                  selected={actions.selectedTaskId === task.id}
+                />
               ) : (
                 <div className="ay-system" role="note">
                   <span className="sr-only">{t('system')}: </span>
@@ -137,7 +163,12 @@ function Row({
         if (row.activity)
           return (
             <div key={row.key} className="ay-activity" role="status">
-              <Avatar row={row} size={28} />
+              <Avatar row={row} size={20} />
+              <span className="ay-dots" aria-hidden="true">
+                <i />
+                <i />
+                <i />
+              </span>
               <span>
                 {t('agentWorking', { name: m.author.name })}
                 {row.badge?.kind === 'requested' && (
@@ -160,20 +191,26 @@ function Row({
                     {m.createdAt && (
                       <time dateTime={m.createdAt}>{time(m.createdAt)}</time>
                     )}
+                    {row.runStatus === 'failed' && (
+                      <Tag tone="danger">{t('agentFailed')}</Tag>
+                    )}
                   </div>
                 )}
                 {row.badge && (
-                  <span className="ay-badge" data-badge={row.badge.kind}>
+                  <Tag
+                    tone={BADGE_TONE[row.badge.kind]}
+                    data-badge={row.badge.kind}
+                  >
                     {row.badge.kind === 'chief'
                       ? t('badgeChief')
                       : row.badge.kind === 'task'
                         ? t('badgeTask')
                         : row.badge.kind === 'verify'
-                          ? t('badgeVerify')
+                          ? `⏳ ${t('badgeVerify')}`
                           : row.badge.kind === 'requested'
                             ? t('badgeRequestedBy', { handle: row.badge.by })
                             : t('badgeCalledBy', { handle: row.badge.by })}
-                  </span>
+                  </Tag>
                 )}
                 {row.waitingFor && row.waitingFor.length > 0 && (
                   <p className="ay-waiting-agents">
@@ -274,6 +311,8 @@ export function MessageList({
   onAnswer,
   onOpenTask,
   onMakeTask,
+  selectedTaskId,
+  onSelectTask,
 }: {
   state: ChannelState;
   agents: ChannelAgent[];
@@ -284,8 +323,10 @@ export function MessageList({
   onAnswer: Actions['onAnswer'];
   onOpenTask?: Actions['onOpenTask'];
   onMakeTask?: Actions['onMakeTask'];
+  selectedTaskId?: Actions['selectedTaskId'];
+  onSelectTask?: Actions['onSelectTask'];
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const ref = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
   const prevHeight = useRef(0);
@@ -330,27 +371,42 @@ export function MessageList({
   return (
     <div
       ref={ref}
-      className="ay-msgs"
+      className="ay-scroll"
       onScroll={onScroll}
       role="log"
       aria-live="polite"
       aria-label={t('messagesLive')}
     >
-      {groups.map((g) => (
-        <Row
-          key={g.key}
-          group={g.rows}
-          onRetry={onRetry}
-          actions={{
-            cardErrors: state.cardErrors,
-            tasks: state.tasks,
-            onDecide,
-            onAnswer,
-            onOpenTask,
-            onMakeTask,
-          }}
-        />
-      ))}
+      <div className="ay-col">
+        {groups.map((g, gi) => {
+          const at = (g.rows[0] as ListRow).message.createdAt;
+          const prev = groups[gi - 1]?.rows[0]?.message.createdAt;
+          const newDay = !!at && (!prev || !sameDay(at, prev));
+          return (
+            <Fragment key={g.key}>
+              {newDay && (
+                <div className="ay-day">
+                  {dayLabel(at, t('today'), i18n.language)}
+                </div>
+              )}
+              <Row
+                group={g.rows}
+                onRetry={onRetry}
+                actions={{
+                  cardErrors: state.cardErrors,
+                  tasks: state.tasks,
+                  onDecide,
+                  onAnswer,
+                  onOpenTask,
+                  onMakeTask,
+                  selectedTaskId,
+                  onSelectTask,
+                }}
+              />
+            </Fragment>
+          );
+        })}
+      </div>
     </div>
   );
 }

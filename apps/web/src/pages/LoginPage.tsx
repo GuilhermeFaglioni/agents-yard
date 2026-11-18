@@ -2,6 +2,7 @@ import { useRouter } from '@tanstack/react-router';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { attemptSignIn } from '../lib/login';
+import { Button } from '../ui/Button';
 
 export function LoginPage() {
   const { t } = useTranslation();
@@ -29,9 +30,18 @@ export function LoginPage() {
 
   return (
     <main className="ay-login">
-      <form className="ay-glass" onSubmit={submit}>
-        <h1>{t('login')}</h1>
-        <label>
+      <form
+        className="ay-glass"
+        data-bad={error}
+        onSubmit={submit}
+        aria-label={t('login')}
+      >
+        <div className="ay-logo" aria-hidden="true">
+          Y
+        </div>
+        <h1>{t('loginTitle')}</h1>
+        <p className="sub">{t('loginTagline')}</p>
+        <label className="ay-label">
           {t('email')}
           <input
             className="ay-field"
@@ -41,7 +51,7 @@ export function LoginPage() {
             required
           />
         </label>
-        <label>
+        <label className="ay-label">
           {t('password')}
           <input
             className="ay-field"
@@ -52,13 +62,13 @@ export function LoginPage() {
           />
         </label>
         {error && (
-          <p className="ay-error" role="alert">
-            {t('loginError')}
+          <p className="ay-login-err" role="alert">
+            <span aria-hidden="true">⚠</span> {t('loginError')}
           </p>
         )}
-        <button className="ay-btn primary" type="submit" disabled={busy}>
-          {t('submit')}
-        </button>
+        <Button type="submit" variant="primary" loading={busy}>
+          {busy ? t('loginSubmitting') : t('submit')}
+        </Button>
       </form>
     </main>
   );
