@@ -255,10 +255,10 @@ describe('cliente tipado de tarefas', () => {
     expect(calls.at(-1)?.url).toBe('/api/orgs/o1/tasks/t1');
     mock({ task: taskFixture() }, 201);
     await fetchApi.createTask('o1', {
-      channelId: 'c1',
+      originChannelId: 'c1',
       title: 'x',
       criteria: ['a'],
-      assigneeAgentId: 'a2',
+      assignee: { kind: 'agent', id: 'a2' },
     });
     expect(calls.at(-1)?.url).toBe('/api/orgs/o1/tasks');
     expect(JSON.parse(String(calls.at(-1)?.init?.body)).criteria).toEqual([
@@ -277,10 +277,10 @@ describe('cliente tipado de tarefas', () => {
     mock({ error: { code: 'agent_not_in_channel' } }, 400);
     const err = await fetchApi
       .createTask('o1', {
-        channelId: 'c1',
+        originChannelId: 'c1',
         title: 'x',
         criteria: ['a'],
-        assigneeAgentId: 'z',
+        assignee: { kind: 'agent', id: 'z' },
       })
       .catch((e) => e);
     expect(err.code).toBe('agent_not_in_channel');

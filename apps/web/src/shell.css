@@ -455,6 +455,9 @@ body,
   border: 2px solid var(--ay-bg-side);
   background: var(--ay-fg-subtle);
 }
+.ay-st.idle {
+  background: var(--ay-ok);
+}
 .ay-st.work {
   background: var(--ay-accent);
   animation: ay-pulse 1.6s infinite;
@@ -1342,19 +1345,6 @@ body,
   flex: 1;
   min-height: 0;
   position: relative;
-}
-.ay-tasks-body {
-  display: flex;
-  gap: 12px;
-  padding: 12px;
-  overflow: auto;
-  flex: 1;
-  min-height: 0;
-}
-.ay-page-body {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
 }
 .ay-taskform {
   display: flex;

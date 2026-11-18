@@ -11,11 +11,13 @@ import type { RunDTO } from '../chat/types';
 import { applyTheme, readTheme } from '../lib/theme';
 import { AppShell } from '../shell/AppShell';
 import { CommandPalette, type PaletteItem } from '../shell/CommandPalette';
-import { presenceByAgent, trackRuns } from '../shell/presence';
+import { presenceFromAgents, trackRuns } from '../shell/presence';
 import { Sidebar } from '../shell/Sidebar';
+import { TaskFeedContext } from '../tasks/feedContext';
 import { tasksKey } from '../tasks/taskCache';
+import { type TaskFeed, trackTaskFeed } from '../tasks/taskFeed';
 import { usePendingCount } from '../tasks/usePending';
-import { agentsKey, applyTeamEvent } from '../team/teamCache';
+import { agentsKey, applyTeamEvent, teamsKey } from '../team/teamCache';
 import { useTeamRealtime } from '../team/useTeamRealtime';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
@@ -100,6 +102,7 @@ function Layout() {
   const [palette, setPalette] = useState(false);
   const [creating, setCreating] = useState(false);
   const [runs, setRuns] = useState<Record<string, RunDTO>>({});
+  const [feed, setFeed] = useState<TaskFeed>({});
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const channels = useQuery({
     queryKey: ['channels', orgId],
@@ -111,16 +114,31 @@ function Layout() {
     queryFn: () => api.agents(orgId),
     enabled: !!org,
   });
+  const teams = useQuery({
+    queryKey: teamsKey(orgId),
+    queryFn: () => api.teams(orgId),
+    enabled: !!org,
+  });
   const tasks = useQuery({
     queryKey: tasksKey(orgId, {}),
     queryFn: () => api.tasks(orgId, {}),
     enabled: !!org && palette,
   });
   const pendingN = usePendingCount(api, orgId);
-  useTeamRealtime(router.options.context.realtime, orgId, org?.memberId, (e) =>
-    setRuns((r) => trackRuns(r, e)),
+  useTeamRealtime(
+    router.options.context.realtime,
+    orgId,
+    org?.memberId,
+    (e) => {
+      setRuns((r) => trackRuns(r, e));
+      setFeed((f) => trackTaskFeed(f, e));
+    },
   );
-  const presence = useMemo(() => presenceByAgent(runs), [runs]);
+  // estado da lateral: AgentDTO.activity (snapshot + agent.activity) + execuções ao vivo
+  const presence = useMemo(
+    () => presenceFromAgents(agents.data ?? [], runs),
+    [agents.data, runs],
+  );
 
   const navigate = (href: string) => router.history.push(href);
   const toggleTheme = () => {
@@ -140,7 +158,13 @@ function Layout() {
       kind: 'agent' as const,
       label: a.name,
       hint: `@${a.handle}`,
-      href: '/agents',
+      href: `/agents?tab=agents&id=${a.id}`,
+    })),
+    ...(teams.data ?? []).map((tm) => ({
+      id: tm.id,
+      kind: 'team' as const,
+      label: tm.name,
+      href: `/agents?tab=teams&id=${tm.id}`,
     })),
     ...(tasks.data ?? []).map((tk) => ({
       id: tk.id,
@@ -167,6 +191,7 @@ function Layout() {
             orgName={org?.name ?? t('title')}
             channels={channels.data ?? []}
             agents={agents.data ?? []}
+            teams={teams.data ?? []}
             presence={presence}
             pendingTasks={pendingN}
             pathname={pathname}
@@ -181,10 +206,14 @@ function Layout() {
             }}
             onOpenPalette={() => setPalette(true)}
             onNewChannel={() => setCreating(true)}
+            onNewAgent={() => navigate('/agents?tab=agents&new=agent')}
+            onNewTeam={() => navigate('/agents?tab=teams&new=team')}
           />
         )}
       >
-        <Outlet />
+        <TaskFeedContext.Provider value={feed}>
+          <Outlet />
+        </TaskFeedContext.Provider>
       </AppShell>
       {palette && (
         <CommandPalette

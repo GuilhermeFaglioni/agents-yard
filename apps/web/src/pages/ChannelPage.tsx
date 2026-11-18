@@ -22,7 +22,12 @@ import {
 } from '../shell/AppShell';
 import { presenceByAgent } from '../shell/presence';
 import { applyTaskEvent } from '../tasks/taskCache';
-import { agentsKey, applyTeamEvent, membersKey } from '../team/teamCache';
+import {
+  agentsKey,
+  applyTeamEvent,
+  membersKey,
+  teamsKey,
+} from '../team/teamCache';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
 import { Skeleton } from '../ui/Skeleton';
@@ -120,6 +125,11 @@ export function ChannelPage() {
   const allAgents = useQuery({
     queryKey: agentsKey(orgId),
     queryFn: () => api.agents(orgId),
+  });
+  const teams = useQuery({
+    queryKey: teamsKey(orgId),
+    queryFn: () => api.teams(orgId),
+    enabled: !!orgId,
   });
   const navigate = useNavigate();
   const [taskForm, setTaskForm] = useState<TaskFormInitial | null>(null);
@@ -298,8 +308,13 @@ export function ChannelPage() {
           <TaskForm
             key={taskForm.sourceMessageId ?? 'new'}
             inModal
-            channelId={channelId}
-            agents={agents}
+            originChannelId={channelId}
+            agents={(allAgents.data ?? []).map(
+              ({ id, name, handle, avatar }) => ({ id, name, handle, avatar }),
+            )}
+            teams={(teams.data ?? []).map(({ id, name }) => ({ id, name }))}
+            people={orgPeople.data ?? []}
+            selfId={org?.memberId}
             initial={taskForm}
             onClose={() => setTaskForm(null)}
             onSubmit={async (input) => {
@@ -310,6 +325,7 @@ export function ChannelPage() {
                 { type: 'task.updated', task },
                 org?.memberId,
               );
+              void qc.invalidateQueries({ queryKey: ['tasks', orgId] });
               toast.push({
                 tone: 'ok',
                 text: t('taskCreatedToast', { title: task.title }),
@@ -329,6 +345,8 @@ export function ChannelPage() {
       >
         {tab === 'tarefa' ? (
           <TaskTab
+            api={api}
+            orgId={orgId}
             task={selectedTask ? state.tasks[selectedTask] : undefined}
             onOpenFull={(id) =>
               void navigate({ to: '/tasks', search: { task: id } })

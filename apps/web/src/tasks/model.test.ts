@@ -1,14 +1,19 @@
 import { describe, expect, it } from 'bun:test';
 import { eventFixture, taskFixture } from './fixtures';
 import {
+  assigneeValue,
   COLUMNS,
   criteriaProgress,
   criterionView,
+  groupByAssignee,
   groupByColumn,
   isActive,
+  isVerifying,
   MAX_CRITERIA,
   matchesFilter,
+  parseAssignee,
   pendingCount,
+  subtaskCounter,
   validateTaskForm,
 } from './model';
 
@@ -90,9 +95,111 @@ describe('colunas e filtros', () => {
     expect(matchesFilter(t, { channelId: 'c2' }, 'm1')).toBe(false);
     expect(matchesFilter(t, { status: 'blocked' }, 'm1')).toBe(false);
   });
+  it('mine=1 também inclui as tarefas em que sou o responsável (e subtarefas)', () => {
+    const mine = { mine: true } as const;
+    const mineAssignee = taskFixture({
+      status: 'in_progress',
+      createdBy: { kind: 'member', id: 'm9', name: 'Outra' },
+      assignee: { kind: 'member', id: 'm1', name: 'Ana' },
+      parentTaskId: 'p',
+    });
+    expect(matchesFilter(mineAssignee, mine, 'm1')).toBe(true);
+    expect(matchesFilter(mineAssignee, mine, 'm2')).toBe(false);
+  });
+  it('subtarefas só entram com includeSubtasks (ou mine/parentTaskId)', () => {
+    const child = taskFixture({ parentTaskId: 'p' });
+    expect(matchesFilter(child, {}, 'm1')).toBe(false);
+    expect(matchesFilter(child, { includeSubtasks: true }, 'm1')).toBe(true);
+    expect(matchesFilter(child, { parentTaskId: 'p' }, 'm1')).toBe(true);
+    expect(matchesFilter(child, { parentTaskId: 'x' }, 'm1')).toBe(false);
+  });
+  it('filtro por responsável (agente, time ou pessoa)', () => {
+    const t = taskFixture();
+    expect(
+      matchesFilter(t, { assignee: { kind: 'agent', id: 'a2' } }, 'm1'),
+    ).toBe(true);
+    expect(
+      matchesFilter(t, { assignee: { kind: 'team', id: 'a2' } }, 'm1'),
+    ).toBe(false);
+    expect(
+      matchesFilter(t, { assignee: { kind: 'agent', id: 'zz' } }, 'm1'),
+    ).toBe(false);
+  });
+  it('filtro por canal usa o canal de origem', () => {
+    const t = taskFixture({
+      channelId: null,
+      origin: { channelId: 'c7', channelName: 'x', messageId: null },
+    });
+    expect(matchesFilter(t, { channelId: 'c7' }, 'm1')).toBe(true);
+  });
+  it('agrupa por responsável: uma coluna por agente/time/pessoa, ordem de chegada', () => {
+    const a = taskFixture({ id: 'a' });
+    const b = taskFixture({
+      id: 'b',
+      assignee: { kind: 'team', id: 'tm1', name: 'Time Dev' },
+    });
+    const c = taskFixture({ id: 'c' });
+    const cols = groupByAssignee([a, b, c]);
+    expect(cols.map((x) => `${x.assignee.kind}:${x.assignee.id}`)).toEqual([
+      'agent:a2',
+      'team:tm1',
+    ]);
+    expect(cols[0]?.tasks.map((x) => x.id)).toEqual(['a', 'c']);
+  });
+  it('assigneeValue/parseAssignee fazem o round-trip kind:id', () => {
+    expect(assigneeValue({ kind: 'team', id: 't1' })).toBe('team:t1');
+    expect(parseAssignee('member:m1')).toEqual({ kind: 'member', id: 'm1' });
+    expect(parseAssignee('')).toBeUndefined();
+    expect(parseAssignee('xx:1')).toBeUndefined();
+  });
+  it('árvore: trilha da mãe e contador de subtarefas', () => {
+    const t = taskFixture({
+      subtasks: [
+        {
+          id: 's1',
+          title: 'A',
+          status: 'done',
+          assignee: { kind: 'member', id: 'm1', name: 'Ana' },
+        },
+        {
+          id: 's2',
+          title: 'B',
+          status: 'open',
+          assignee: { kind: 'member', id: 'm1', name: 'Ana' },
+        },
+      ],
+      progress: { done: 1, total: 2 },
+    });
+    expect(subtaskCounter(t)).toBe('1/2');
+    expect(subtaskCounter(taskFixture())).toBeNull();
+  });
   it('pendingCount conta as tarefas da lista "mine"', () => {
     expect(pendingCount(undefined)).toBe(0);
     expect(pendingCount([taskFixture()])).toBe(1);
+  });
+});
+
+describe('verificando (wireframe 05): tarefa em revisão com o verificador trabalhando nela', () => {
+  const t = taskFixture({
+    status: 'in_review',
+    verifier: { id: 'v1', handle: 'revisor', name: 'Revisor' },
+  });
+  const agent = (state: 'idle' | 'working' | 'waiting', taskId?: string) => [
+    {
+      id: 'v1',
+      activity: { state, ...(taskId ? { taskId } : {}) },
+    },
+  ];
+  it('só quando está em revisão e a atividade do verificador aponta para a tarefa', () => {
+    expect(isVerifying(t, agent('working', 't1'))).toBe(true);
+    expect(isVerifying(t, agent('working', 'outra'))).toBe(false);
+    expect(isVerifying(t, agent('idle'))).toBe(false);
+    expect(
+      isVerifying({ ...t, status: 'in_progress' }, agent('working', 't1')),
+    ).toBe(false);
+  });
+  it('uma execução de verificação ao vivo também vale', () => {
+    expect(isVerifying(t, agent('idle'), true)).toBe(true);
   });
 });
 

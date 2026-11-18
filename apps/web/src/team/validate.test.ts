@@ -48,3 +48,14 @@ describe('A2: chefe só entre agentes membros', () => {
     expect(r.map((a) => a.id)).toEqual(['a1', 'a2']);
   });
 });
+
+import { suggestHandle } from './validate';
+
+describe('suggestHandle', () => {
+  it('tira acento, troca separadores por _ e respeita o formato do handle', () => {
+    expect(suggestHandle('Renato Augusto')).toBe('renato_augusto');
+    expect(suggestHandle('  Léo-Ação!! ')).toBe('leo_acao');
+    expect(suggestHandle('').length).toBe(0);
+    expect(suggestHandle('x'.repeat(50))).toHaveLength(32);
+  });
+});

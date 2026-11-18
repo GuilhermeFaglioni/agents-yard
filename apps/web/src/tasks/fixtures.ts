@@ -10,10 +10,17 @@ export const taskFixture = (over: Partial<TaskDTO> = {}): TaskDTO => ({
     { id: 'c2', text: 'Seção de instalação revisada' },
   ],
   status: 'in_progress',
-  assignee: { id: 'a2', handle: 'revisor', name: 'Revisor' },
+  assignee: {
+    kind: 'agent',
+    id: 'a2',
+    handle: 'revisor',
+    name: 'Revisor',
+    avatar: null,
+  },
   verifier: { id: 'a1', handle: 'yardie', name: 'Yardie' },
   createdBy: { kind: 'member', id: 'm1', name: 'Ana' },
   sourceMessageId: null,
+  origin: { channelId: 'c1', channelName: 'geral', messageId: null },
   parentTaskId: null,
   rootTaskId: null,
   blocker: null,
@@ -21,6 +28,9 @@ export const taskFixture = (over: Partial<TaskDTO> = {}): TaskDTO => ({
   createdAt: '2026-01-01T10:00:00.000Z',
   updatedAt: '2026-01-01T10:00:00.000Z',
   completedAt: null,
+  subtasks: [],
+  progress: { done: 0, total: 0 },
+  hasBlockedChild: false,
   ...over,
 });
 

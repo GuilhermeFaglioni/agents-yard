@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
-import type { RunDTO } from '../chat/types';
-import { presenceByAgent, trackRuns } from './presence';
+import type { AgentDTO, RunDTO } from '../chat/types';
+import { agentFixture } from '../team/fixtures';
+import { presenceByAgent, presenceFromAgents, trackRuns } from './presence';
 
 const run = (
   id: string,
@@ -47,5 +48,32 @@ describe('presença dos agentes na lateral (A4)', () => {
         text: 'x',
       }),
     ).toBe(runs);
+  });
+});
+
+describe('estado dos agentes a partir de AgentDTO.activity (R4)', () => {
+  const a = (id: string, state: AgentDTO['activity']['state']) =>
+    agentFixture({ id, activity: { state } });
+  it('snapshot: working → work, waiting → wait (com 1 pendência), idle → idle, offline → off', () => {
+    const p = presenceFromAgents(
+      [a('1', 'working'), a('2', 'waiting'), a('3', 'idle'), a('4', 'offline')],
+      {},
+    );
+    expect(p['1']).toEqual({ dot: 'work', waiting: 0 });
+    expect(p['2']).toEqual({ dot: 'wait', waiting: 1 });
+    expect(p['3']).toEqual({ dot: 'idle', waiting: 0 });
+    expect(p['4']).toEqual({ dot: 'off', waiting: 0 });
+  });
+  it('execuções ao vivo aguardando aprovação contam as pendências do agente', () => {
+    const run = {
+      id: 'r1',
+      agentId: '1',
+      channelId: 'c1',
+      triggerMessageId: 'm',
+      status: 'waiting_approval',
+      errorCode: null,
+    } as const;
+    const p = presenceFromAgents([a('1', 'working')], { r1: run });
+    expect(p['1']).toEqual({ dot: 'wait', waiting: 1 });
   });
 });

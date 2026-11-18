@@ -1,11 +1,12 @@
 import type { QueryClient } from '@tanstack/react-query';
 import type { ChannelAgent, ChannelMembers, ChannelSummary } from '../chat/api';
-import type { AgentDTO, MemberRef, TeamEvent } from '../chat/types';
+import type { AgentDTO, MemberRef, TeamDTO, TeamEvent } from '../chat/types';
 
 export const channelsKey = (orgId: string) => ['channels', orgId] as const;
 export const membersKey = (orgId: string, channelId: string) =>
   ['members', orgId, channelId] as const;
 export const agentsKey = (orgId: string) => ['agents', orgId] as const;
+export const teamsKey = (orgId: string) => ['teams', orgId] as const;
 
 const toChannelAgent = (a: AgentDTO): ChannelAgent => ({
   id: a.id,
@@ -100,6 +101,34 @@ export function applyTeamEvent(
               }
             : prev,
       );
+      return;
+    }
+    case 'agent.activity': {
+      // só a atividade muda; sem o agente no cache, não inventa nada
+      qc.setQueryData<AgentDTO[]>(agentsKey(orgId), (list) =>
+        list?.map((a) =>
+          a.id === event.agentId ? { ...a, activity: event.activity } : a,
+        ),
+      );
+      return;
+    }
+    case 'team.updated': {
+      const team = event.team;
+      qc.setQueryData<TeamDTO[]>(teamsKey(orgId), (list) => {
+        if (!list) return list;
+        return list.some((x) => x.id === team.id)
+          ? list.map((x) => (x.id === team.id ? team : x))
+          : [...list, team];
+      });
+      // cada agente carrega seus times: a lista de agentes ficou velha
+      void qc.invalidateQueries({ queryKey: agentsKey(orgId) });
+      return;
+    }
+    case 'team.deleted': {
+      qc.setQueryData<TeamDTO[]>(teamsKey(orgId), (list) =>
+        list?.filter((x) => x.id !== event.teamId),
+      );
+      void qc.invalidateQueries({ queryKey: agentsKey(orgId) });
       return;
     }
     case 'agent.deleted': {

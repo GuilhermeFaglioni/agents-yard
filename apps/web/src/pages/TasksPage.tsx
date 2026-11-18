@@ -1,40 +1,29 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { getRouteApi, useNavigate } from '@tanstack/react-router';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChatApi } from '../chat/api';
-import type { TaskDTO } from '../chat/types';
-import { TaskCard } from '../components/TaskCard';
+import { type BoardView, TaskBoard } from '../components/TaskBoard';
+import { AssigneeOptions, TaskForm } from '../components/TaskForm';
 import { TaskPanel } from '../components/TaskPanel';
-import { COLUMNS, groupByColumn } from '../tasks/model';
-import { tasksKey } from '../tasks/taskCache';
+import {
+  PanelToggle,
+  SidePanel,
+  usePanel,
+  usePanelTab,
+} from '../shell/AppShell';
+import { useTaskFeed } from '../tasks/feedContext';
+import { isVerifying, parseAssignee, type TaskFilter } from '../tasks/model';
+import { applyTaskEvent, tasksKey } from '../tasks/taskCache';
+import { liveRunOf } from '../tasks/taskFeed';
+import { agentsKey, teamsKey } from '../team/teamCache';
+import { Button } from '../ui/Button';
+import { Modal } from '../ui/Modal';
+import { SegmentedControl } from '../ui/SegmentedControl';
+import { useToast } from '../ui/Toast';
 
 const route = getRouteApi('/app/tasks');
-
-export function TaskBoard({
-  tasks,
-  onOpen,
-}: {
-  tasks: TaskDTO[];
-  onOpen: (id: string) => void;
-}) {
-  const { t } = useTranslation();
-  const grouped = groupByColumn(tasks);
-  return (
-    <div className="ay-board">
-      {COLUMNS.map((c) => (
-        <section key={c.id} className="ay-column" aria-label={t(c.labelKey)}>
-          <h3>
-            {t(c.labelKey)} <small>{grouped[c.id].length}</small>
-          </h3>
-          {grouped[c.id].map((task) => (
-            <TaskCard key={task.id} task={task} onOpen={onOpen} />
-          ))}
-        </section>
-      ))}
-    </div>
-  );
-}
+const TABS = ['details', 'activity'] as const;
 
 export function TasksPage() {
   const { api, me } = route.useRouteContext();
@@ -51,18 +40,22 @@ export function TasksPage() {
       onOpen={(id) =>
         void navigate({ to: '/tasks', search: id ? { task: id } : {} })
       }
+      onSeeConversation={(channelId) =>
+        void navigate({ to: '/channels/$channelId', params: { channelId } })
+      }
     />
   );
 }
 
-/** Página sem roteador (testável): abas, filtro por canal, quadro e painel. */
+/** Página sem roteador (testável): filtros, quadro, painel da tarefa e modal "Nova tarefa". Renderiza no `AppShell`. */
 export function TasksView({
   api,
   orgId,
   memberId,
   isOwner,
   openId,
-  onOpen: open,
+  onOpen,
+  onSeeConversation,
 }: {
   api: ChatApi;
   orgId: string;
@@ -70,74 +63,197 @@ export function TasksView({
   isOwner?: boolean;
   openId?: string | undefined;
   onOpen: (id: string | undefined) => void;
+  onSeeConversation?: ((channelId: string) => void) | undefined;
 }) {
   const { t } = useTranslation();
-  const [tab, setTab] = useState<'all' | 'mine'>('all');
-  const [channelId, setChannelId] = useState('');
-  const filter = {
-    ...(channelId ? { channelId } : {}),
-    ...(tab === 'mine' ? { mine: true } : {}),
+  const qc = useQueryClient();
+  const toast = useToast();
+  const panel = usePanel();
+  const feed = useTaskFeed();
+  const [tab, setTab] = usePanelTab('tasks', TABS, 'details');
+  const [mine, setMine] = useState(false);
+  const [view, setView] = useState<BoardView>('status');
+  const [assignee, setAssignee] = useState('');
+  const [subs, setSubs] = useState(false);
+  const [creating, setCreating] = useState(false);
+
+  const ref = parseAssignee(assignee);
+  const filter: TaskFilter = {
+    ...(mine ? { mine: true } : {}),
+    ...(ref ? { assignee: ref } : {}),
+    ...(subs ? { includeSubtasks: true } : {}),
   };
-  const channels = useQuery({
-    queryKey: ['channels', orgId],
-    queryFn: () => api.channels(orgId),
-  });
   const tasks = useQuery({
     queryKey: tasksKey(orgId, filter),
     queryFn: () => api.tasks(orgId, filter),
     enabled: !!orgId,
   });
+  const agents = useQuery({
+    queryKey: agentsKey(orgId),
+    queryFn: () => api.agents(orgId),
+    enabled: !!orgId,
+  });
+  const teams = useQuery({
+    queryKey: teamsKey(orgId),
+    queryFn: () => api.teams(orgId),
+    enabled: !!orgId,
+  });
+  const people = useQuery({
+    queryKey: ['orgMembers', orgId],
+    queryFn: () => api.orgMembers(orgId),
+    enabled: !!orgId,
+  });
+  const pickers = {
+    agents: (agents.data ?? []).map(({ id, name, handle, avatar }) => ({
+      id,
+      name,
+      handle,
+      avatar,
+    })),
+    teams: (teams.data ?? []).map(({ id, name }) => ({ id, name })),
+    people: people.data ?? [],
+    selfId: memberId,
+  };
+  const select = (id: string) => {
+    onOpen(id);
+    panel.setOpen(true);
+  };
+
   return (
-    <div className="ay-tasks">
+    <>
       <header className="ay-chead">
-        <h2>{t('tasksTitle')}</h2>
-        <div role="tablist" className="ay-tabs">
-          {(['all', 'mine'] as const).map((k) => (
-            <button
-              key={k}
-              type="button"
-              role="tab"
-              aria-selected={tab === k}
-              className="ay-btn ghost sm"
-              onClick={() => setTab(k)}
-            >
-              {t(k === 'all' ? 'tasksTabAll' : 'tasksTabMine')}
-            </button>
-          ))}
-        </div>
-        <select
-          className="ay-field"
-          aria-label={t('tasksFilterChannel')}
-          value={channelId}
-          onChange={(e) => setChannelId(e.target.value)}
-        >
-          <option value="">{t('tasksAllChannels')}</option>
-          {channels.data?.map((c) => (
-            <option key={c.id} value={c.id}>
-              #{c.name}
-            </option>
-          ))}
-        </select>
+        <h2>
+          <span className="hash" aria-hidden="true">
+            ✓
+          </span>{' '}
+          {t('tasksTitle')}
+        </h2>
+        <span className="grow" />
+        <Button variant="primary" onClick={() => setCreating(true)}>
+          <span aria-hidden="true">＋</span> {t('taskNew')}
+        </Button>
+        <PanelToggle />
       </header>
-      {tasks.isError && (
-        <p className="ay-error" role="alert">
-          {t('loadError')}
-        </p>
+      <div className="ay-toolbar">
+        <SegmentedControl
+          idPrefix="tasks-filter"
+          ariaLabel={t('tasksTitle')}
+          value={mine ? 'mine' : 'all'}
+          onChange={(id) => setMine(id === 'mine')}
+          items={[
+            { id: 'all', label: t('tasksTabAll') },
+            { id: 'mine', label: t('tasksFilterMine') },
+          ]}
+        />
+        <SegmentedControl
+          idPrefix="tasks-view"
+          ariaLabel={t('tasksViewLabel')}
+          value={view}
+          onChange={(id) => setView(id as BoardView)}
+          items={[
+            { id: 'status', label: t('tasksViewStatus') },
+            { id: 'assignee', label: t('tasksViewAssignee') },
+          ]}
+        />
+        <select
+          className="ay-selbox"
+          aria-label={t('tasksFilterAssignee')}
+          value={assignee}
+          onChange={(e) => setAssignee(e.target.value)}
+        >
+          <option value="">{t('tasksAllAssignees')}</option>
+          <AssigneeOptions {...pickers} />
+        </select>
+        <button
+          type="button"
+          className={`ay-toggle${subs ? ' on' : ''}`}
+          aria-pressed={subs}
+          title={t('tasksSubtasksHint')}
+          onClick={() => setSubs(!subs)}
+        >
+          {t('tasksSubtasks')}
+        </button>
+      </div>
+      {tasks.isError ? (
+        <div className="ay-scroll">
+          <div className="ay-state err" role="alert">
+            <div className="big" aria-hidden="true">
+              ⚠
+            </div>
+            <h3>{t('tasksErrorTitle')}</h3>
+            <p>{t('tasksErrorBody')}</p>
+            <div className="act">
+              <Button onClick={() => void tasks.refetch()}>
+                ↻ {t('retry')}
+              </Button>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <TaskBoard
+          tasks={tasks.data ?? []}
+          view={view}
+          loading={tasks.isLoading}
+          selectedId={openId ?? null}
+          onSelect={select}
+          isVerifying={(task) =>
+            isVerifying(
+              task,
+              agents.data ?? [],
+              liveRunOf(feed, task.id)?.reason === 'verify',
+            )
+          }
+        />
       )}
-      <div className="ay-tasks-body">
-        <TaskBoard tasks={tasks.data ?? []} onOpen={open} />
-        {openId && (
+      {creating && (
+        <Modal title={t('taskNew')} onClose={() => setCreating(false)}>
+          <TaskForm
+            inModal
+            {...pickers}
+            onClose={() => setCreating(false)}
+            onSubmit={async (input) => {
+              const task = await api.createTask(orgId, input);
+              applyTaskEvent(
+                qc,
+                orgId,
+                { type: 'task.updated', task },
+                memberId,
+              );
+              void qc.invalidateQueries({ queryKey: ['tasks', orgId] });
+              toast.push({
+                tone: 'ok',
+                text: t('taskCreatedToast', { title: task.title }),
+              });
+            }}
+          />
+        </Modal>
+      )}
+      <SidePanel
+        tabs={[
+          { id: 'details', label: t('taskPanelTabDetails') },
+          { id: 'activity', label: t('taskPanelTabActivity') },
+        ]}
+        tab={tab}
+        onTab={setTab}
+      >
+        {openId ? (
           <TaskPanel
             key={openId}
             api={api}
             orgId={orgId}
             taskId={openId}
+            view={tab}
             memberId={memberId}
             isOwner={isOwner ?? false}
-            onClose={() => open(undefined)}
+            agents={agents.data ?? []}
+            teams={teams.data ?? []}
+            onOpenTask={select}
+            onSeeConversation={onSeeConversation}
           />
+        ) : (
+          <p className="ay-panel-hint">{t('taskPanelSelect')}</p>
         )}
-      </div>
-    </div>
+      </SidePanel>
+    </>
   );
 }

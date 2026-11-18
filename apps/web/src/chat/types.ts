@@ -63,6 +63,33 @@ export type AgentDTO = {
   avatar: unknown | null;
   machineId: string | null;
   createdAt: string;
+  /** Times a que pertence (passo 5 §3). */
+  teams: { id: string; name: string }[];
+  /** Estado ao vivo (snapshot inicial + `agent.activity`). */
+  activity: AgentActivity;
+  /** Tarefas abertas atribuídas ao agente. */
+  openTasks: number;
+};
+
+export type AgentActivity = {
+  state: 'idle' | 'working' | 'waiting' | 'offline';
+  runId?: string;
+  taskId?: string;
+};
+
+export type TeamDTO = {
+  id: string;
+  name: string;
+  description: string;
+  avatar: unknown | null;
+  leader: { id: string; handle: string; name: string };
+  members: {
+    id: string;
+    handle: string;
+    name: string;
+    avatar: unknown | null;
+  }[];
+  activeTasks: number;
 };
 
 export type ChannelDTO = {
@@ -154,17 +181,47 @@ export type TaskStatus =
 
 export type TaskPerson = { id: string; handle: string; name: string };
 
+/** Responsável polimórfico (passo 5 §1): agente, time ou pessoa. */
+export type TaskAssignee =
+  | {
+      kind: 'agent';
+      id: string;
+      handle: string;
+      name: string;
+      avatar: unknown | null;
+    }
+  | {
+      kind: 'team';
+      id: string;
+      name: string;
+      handle?: string;
+      avatar?: unknown | null;
+    }
+  | {
+      kind: 'member';
+      id: string;
+      name: string;
+      handle?: string;
+      avatar?: unknown | null;
+    };
+
 export type TaskDTO = {
   id: string;
-  channelId: string;
+  /** Tarefas não pertencem a canal (passo 5): nulo; a origem fica em `origin`. */
+  channelId: string | null;
   title: string;
   description: string;
   criteria: { id: string; text: string }[];
   status: TaskStatus;
-  assignee: TaskPerson;
+  assignee: TaskAssignee;
   verifier: TaskPerson;
   createdBy: { kind: 'member' | 'agent'; id: string; name: string };
   sourceMessageId: string | null;
+  origin: {
+    channelId: string;
+    channelName: string;
+    messageId: string | null;
+  } | null;
   parentTaskId: string | null;
   rootTaskId: string | null;
   blocker: {
@@ -177,6 +234,16 @@ export type TaskDTO = {
   createdAt: string;
   updatedAt: string;
   completedAt: string | null;
+  subtasks: {
+    id: string;
+    title: string;
+    status: TaskStatus;
+    assignee: TaskAssignee;
+  }[];
+  /** Conta só as filhas diretas. */
+  progress: { done: number; total: number };
+  /** Existe descendente impedida (qualquer nível). */
+  hasBlockedChild: boolean;
 };
 
 export type TaskEventKind =
@@ -187,9 +254,11 @@ export type TaskEventKind =
   | 'rejected'
   | 'blocked'
   | 'unblocked'
+  | 'child_blocked'
   | 'commented'
   | 'canceled'
-  | 'reminded';
+  | 'reminded'
+  | 'edited';
 
 export type TaskEventDTO = {
   id: string;
@@ -213,7 +282,10 @@ export type TeamEvent =
   | { type: 'channel.updated'; channel: ChannelDTO }
   | { type: 'channel.members'; channelId: string; members: MemberRef[] }
   | { type: 'agent.updated'; agent: AgentDTO }
-  | { type: 'agent.deleted'; agentId: string };
+  | { type: 'agent.deleted'; agentId: string }
+  | { type: 'agent.activity'; agentId: string; activity: AgentActivity }
+  | { type: 'team.updated'; team: TeamDTO }
+  | { type: 'team.deleted'; teamId: string };
 
 export type ChannelEvent =
   | { type: 'message.created'; message: MessageDTO }
@@ -225,8 +297,16 @@ export type ChannelEvent =
 
 export type ServerEvent = ChannelEvent | TeamEvent | TaskEvent;
 
+/** Mensagem de agente vinculada a uma tarefa (R5): `channelId` chega nulo para tarefa sem canal. */
+export const isTaskMessage = (
+  e: ServerEvent,
+): e is Extract<ChannelEvent, { type: 'message.created' }> =>
+  e.type === 'message.created' && !!e.message.taskId;
+
 export const isTaskEvent = (e: ServerEvent): e is TaskEvent =>
   e.type.startsWith('task.');
 
 export const isTeamEvent = (e: ServerEvent): e is TeamEvent =>
-  e.type.startsWith('channel.') || e.type.startsWith('agent.');
+  e.type.startsWith('channel.') ||
+  e.type.startsWith('agent.') ||
+  e.type.startsWith('team.');

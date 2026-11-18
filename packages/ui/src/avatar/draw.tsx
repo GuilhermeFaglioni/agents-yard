@@ -32,6 +32,14 @@ const OUTC = [
   '#efe7d8',
 ];
 const BGH = [190, 215, 330, 265, 150, 35, 0, 95];
+/** Paletas do avatar (as mesmas que o desenho usa): o builder mostra amostras de cor a partir delas. */
+export const AVATAR_PALETTE = {
+  skin: SKIN.map(([base]) => base),
+  hair: HAIRC,
+  outfit: OUTC,
+  /** Matiz (graus) do fundo; o desenho aplica `hsl(<matiz> 34% 40%)`. */
+  bg: BGH,
+} as const;
 const INK = '#241a14';
 
 function shade(hex: string, f: number): string {

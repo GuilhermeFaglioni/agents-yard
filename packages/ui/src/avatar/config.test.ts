@@ -3,7 +3,9 @@ import {
   type AvatarConfig,
   defaultAvatarConfig,
   parseAvatarConfig,
+  randomAvatarConfig,
 } from './config';
+import { AVATAR_PALETTE } from './draw';
 
 describe('defaultAvatarConfig', () => {
   it('A1: é estável entre chamadas com o mesmo seed', () => {
@@ -50,5 +52,21 @@ describe('parseAvatarConfig', () => {
     expect(() =>
       parseAvatarConfig({ ...(valid as object), badge: 2 }),
     ).toThrow();
+  });
+});
+
+describe('builder de avatar: paletas e sorteio', () => {
+  it('as paletas têm exatamente as posições aceitas pelo schema', () => {
+    expect(AVATAR_PALETTE.skin).toHaveLength(6);
+    expect(AVATAR_PALETTE.hair).toHaveLength(10);
+    expect(AVATAR_PALETTE.outfit).toHaveLength(8);
+    expect(AVATAR_PALETTE.bg).toHaveLength(8);
+  });
+  it('randomAvatarConfig sempre passa em parseAvatarConfig, inclusive nos extremos', () => {
+    for (const v of [0, 0.5, 0.999999]) {
+      const cfg = randomAvatarConfig(() => v);
+      expect(parseAvatarConfig(cfg)).toEqual(cfg);
+    }
+    for (let i = 0; i < 50; i++) parseAvatarConfig(randomAvatarConfig());
   });
 });

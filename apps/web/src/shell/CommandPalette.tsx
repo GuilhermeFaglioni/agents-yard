@@ -4,7 +4,7 @@ import { Modal } from '../ui/Modal';
 
 export type PaletteItem = {
   id: string;
-  kind: 'channel' | 'agent' | 'task';
+  kind: 'channel' | 'agent' | 'team' | 'task';
   label: string;
   hint?: string;
   href: string;
@@ -21,7 +21,7 @@ export function filterItems(
   );
 }
 
-const ICON = { channel: '#', agent: '@', task: '✓' } as const;
+const ICON = { channel: '#', agent: '@', team: '◫', task: '✓' } as const;
 
 /** ⌘K (README §4): ir a canal, agente ou tarefa. Setas navegam, Enter vai, Esc fecha. */
 export function CommandPalette({

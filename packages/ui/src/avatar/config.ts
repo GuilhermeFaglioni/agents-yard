@@ -85,3 +85,24 @@ export const avatarConfigSchema = z.object({
 export function parseAvatarConfig(input: unknown): AvatarConfig {
   return avatarConfigSchema.parse(input);
 }
+
+/** Config aleatória válida ("Surpreenda-me" do builder); `rand` devolve [0,1) e é injetável para teste. */
+export function randomAvatarConfig(
+  rand: () => number = Math.random,
+): AvatarConfig {
+  const n = (max: number) => Math.min(max - 1, Math.floor(rand() * max));
+  const pick = <T>(list: readonly T[]): T => list[n(list.length)] as T;
+  return {
+    skin: n(6),
+    hair: pick(HAIRS),
+    hairC: n(10),
+    eyes: pick(EYES),
+    facial: pick(FACIALS),
+    glasses: pick(GLASSES),
+    head: pick(HEADS),
+    outfit: pick(OUTFITS),
+    outC: n(8),
+    bg: n(8),
+    badge: rand() < 0.5 ? 0 : 1,
+  };
+}

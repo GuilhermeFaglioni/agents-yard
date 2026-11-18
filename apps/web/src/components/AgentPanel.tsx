@@ -1,0 +1,147 @@
+import { AgentAvatar } from '@agents-yard/ui';
+import { useTranslation } from 'react-i18next';
+import { avatarConfig } from '../chat/avatar';
+import type { AgentDTO, TaskDTO } from '../chat/types';
+import { isActive, STATUS_KEY } from '../tasks/model';
+import { Tag, type TagTone } from '../ui/Tag';
+import { AgentLive } from './AgentCards';
+
+const TONE: Record<TaskDTO['status'], TagTone> = {
+  open: 'info',
+  in_progress: 'info',
+  in_review: 'warn',
+  done: 'ok',
+  blocked: 'danger',
+  canceled: 'accent',
+};
+
+function TaskRows({
+  tasks,
+  onOpenTask,
+}: {
+  tasks: TaskDTO[];
+  onOpenTask: (id: string) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <>
+      {tasks.map((task) => (
+        <button
+          type="button"
+          key={task.id}
+          className="ay-mbr"
+          onClick={() => onOpenTask(task.id)}
+        >
+          <span className="st-t">✓ {task.title}</span>
+          <Tag tone={TONE[task.status]}>{t(STATUS_KEY[task.status])}</Tag>
+        </button>
+      ))}
+    </>
+  );
+}
+
+const titleOf = (tasks: TaskDTO[], agent: AgentDTO) =>
+  agent.activity.taskId
+    ? (tasks.find((x) => x.id === agent.activity.taskId)?.title ?? null)
+    : null;
+
+/** Aba "Perfil" do agente (wireframe 03). */
+export function AgentProfile({
+  agent,
+  tasks,
+  onOpenTask,
+}: {
+  agent: AgentDTO;
+  /** Tarefas atribuídas ao agente (qualquer estado). */
+  tasks: TaskDTO[];
+  onOpenTask: (id: string) => void;
+}) {
+  const { t } = useTranslation();
+  const active = tasks.filter((x) => isActive(x.status));
+  const connected = agent.machineId && agent.activity.state !== 'offline';
+  return (
+    <div>
+      <div className="ay-idrow">
+        <AgentAvatar
+          config={avatarConfig(agent.avatar)}
+          seed={agent.id}
+          state={
+            agent.activity.state === 'working'
+              ? 'running'
+              : agent.activity.state === 'waiting'
+                ? 'waiting'
+                : 'idle'
+          }
+          size={68}
+          label={agent.name}
+        />
+        <div>
+          <h3 className="ay-pname">{agent.name}</h3>
+          <div className="ay-psub">
+            @{agent.handle}
+            {agent.role === 'workspace_bot' && ` · ${t('workspaceBot')}`}
+          </div>
+        </div>
+      </div>
+      <AgentLive agent={agent} taskTitle={titleOf(tasks, agent)} />
+      {agent.description && <p className="ay-pdesc">{agent.description}</p>}
+      <div className="ay-k">{t('agentBrainTitle')}</div>
+      <div className="ay-field-row">
+        <span>{t('agentModel')}</span>
+        <span className="muted">{agent.model ?? t('modelDefault')}</span>
+      </div>
+      <div className="ay-field-row">
+        <span>{t('agentComputer')}</span>
+        <span className={connected ? 'ok' : 'bad'}>
+          {connected ? t('agentComputerConnected') : t('agentComputerOff')}
+        </span>
+      </div>
+      <div className="ay-k">{t('agentTeamsTitle')}</div>
+      {agent.teams.length > 0 ? (
+        <div className="ay-chips">
+          {agent.teams.map((tm) => (
+            <span className="chip" key={tm.id}>
+              {tm.name}
+            </span>
+          ))}
+        </div>
+      ) : (
+        <p className="ay-panel-hint">{t('agentNoTeams')}</p>
+      )}
+      <div className="ay-k">
+        {t('agentTasksTitle', { count: active.length })}
+      </div>
+      {active.length > 0 ? (
+        <TaskRows tasks={active} onOpenTask={onOpenTask} />
+      ) : (
+        <p className="ay-panel-hint">{t('agentNoTasks')}</p>
+      )}
+    </div>
+  );
+}
+
+/** Aba "Atividade": o estado ao vivo e as tarefas do agente (não há histórico detalhado no servidor ainda). */
+export function AgentActivityTab({
+  agent,
+  tasks,
+  onOpenTask,
+}: {
+  agent: AgentDTO;
+  tasks: TaskDTO[];
+  onOpenTask: (id: string) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div>
+      <div className="ay-k">{t('agentActivityNow')}</div>
+      <AgentLive agent={agent} taskTitle={titleOf(tasks, agent)} />
+      <div className="ay-k">{t('agentActivityTasks')}</div>
+      {tasks.length > 0 ? (
+        <TaskRows tasks={tasks} onOpenTask={onOpenTask} />
+      ) : (
+        <p className="ay-panel-hint">{t('agentNoTasks')}</p>
+      )}
+      <p className="ay-panel-hint">{t('agentActivityNote')}</p>
+    </div>
+  );
+}
