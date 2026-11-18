@@ -84,7 +84,7 @@ it('A2: pessoa aciona agente por DM sem @; pessoa com pessoa não cria execuçã
     await f.db.insert(schema.channels).values({
       id: agentDmId,
       orgId: f.orgId,
-      name: `dm-${agentDmId.slice(0, 8)}`,
+      name: `dm-${agentDmId.slice(-8)}-a`,
       kind: 'dm',
       dmKey: `a:${f.yardieId}|m:${f.memberId}`,
     });
@@ -160,7 +160,7 @@ it('A2: pessoa aciona agente por DM sem @; pessoa com pessoa não cria execuçã
     await f.db.insert(schema.channels).values({
       id: memberDmId,
       orgId: f.orgId,
-      name: `dm-${memberDmId.slice(0, 8)}`,
+      name: `dm-${memberDmId.slice(-8)}-m`,
       kind: 'dm',
       dmKey: [`m:${f.memberId}`, `m:${peerMemberId}`].sort().join('|'),
     });
