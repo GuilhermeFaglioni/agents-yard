@@ -79,18 +79,24 @@ describe('fix-web 6.05: falha de send_message visível', () => {
       runs: [{ ...run, reason: 'message' }],
     });
     for (const step of list)
-      s = channelReducer(s, { type: 'event', event: { type: 'run.step', step } });
+      s = channelReducer(s, {
+        type: 'event',
+        event: { type: 'run.step', step },
+      });
     return buildRows(s, agents, 'pt-BR').flatMap((r) =>
       r.parts.flatMap((p) => (p.kind === 'steps' ? p.steps : [])),
     );
   };
   it('sucesso: oculto', () => {
-    expect(stepsFor([step('tool_call', null), step('tool_result', true)])).toEqual(
-      [],
-    );
+    expect(
+      stepsFor([step('tool_call', null), step('tool_result', true)]),
+    ).toEqual([]);
   });
   it('falha (ok:false): mostra o passo com o erro', () => {
-    const shown = stepsFor([step('tool_call', null), step('tool_result', false)]);
+    const shown = stepsFor([
+      step('tool_call', null),
+      step('tool_result', false),
+    ]);
     expect(shown.some((x) => x.summary === 'destino inválido')).toBe(true);
   });
 });
