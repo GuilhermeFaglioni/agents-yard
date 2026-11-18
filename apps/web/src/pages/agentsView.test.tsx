@@ -21,6 +21,7 @@ const mount = (
   const props = {
     api,
     orgId: 'o1',
+    isOwner: true,
     tab: 'agents' as AgentsTab,
     onTab: () => {},
     onSelect: () => {},
@@ -376,5 +377,52 @@ describe('R3/A5: times', () => {
       }),
     );
     expect(await screen.findByText(T('teamLeaderRemoveBlocked'))).toBeTruthy();
+  });
+});
+
+describe('autorização: não-owner não gerencia agentes/times', () => {
+  it('agentes: sem botão criar, sem card tracejado, sem aba Configurar, ?new= ignorado', async () => {
+    const onNewHandled = mock(() => {});
+    mount(fake(), { isOwner: false, newKind: 'agent', onNewHandled });
+    await screen.findAllByTestId('agent-card');
+    expect(
+      screen.queryAllByRole('button', { name: new RegExp(T('agentCardNew')) }),
+    ).toHaveLength(0);
+    expect(document.querySelector('.add-card')).toBeNull();
+    expect(screen.queryByRole('tab', { name: T('agentPanelConfig') })).toBeNull();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(onNewHandled).toHaveBeenCalled();
+  });
+
+  it('times: sem criar, sem abas Membros/Configurar', async () => {
+    mount(fake(), { isOwner: false, tab: 'teams' as AgentsTab, selectedId: 'tm1' });
+    await screen.findByText(T('agentsHeadTeams'));
+    expect(
+      screen.queryAllByRole('button', { name: new RegExp(T('teamCardNew')) }),
+    ).toHaveLength(0);
+    expect(document.querySelector('.add-card')).toBeNull();
+    expect(screen.queryByRole('tab', { name: T('teamPanelMembers') })).toBeNull();
+    expect(screen.queryByRole('tab', { name: T('teamPanelConfig') })).toBeNull();
+    expect(screen.getByRole('tab', { name: T('teamPanelOverview') })).toBeTruthy();
+  });
+
+  it('owner vê tudo', async () => {
+    mount(fake());
+    await screen.findAllByTestId('agent-card');
+    expect(document.querySelector('.add-card')).not.toBeNull();
+    expect(screen.getByRole('tab', { name: T('agentPanelConfig') })).toBeTruthy();
+  });
+
+  it('apagar o agente selecionado limpa a seleção da URL', async () => {
+    const onClearSelection = mock(() => {});
+    mount(fake(), { onClearSelection, selectedId: 'a5' });
+    await screen.findAllByTestId('agent-card');
+    fireEvent.click(screen.getByRole('tab', { name: T('agentPanelConfig') }));
+    fireEvent.click(
+      await screen.findByText(T('agentDangerButton', { name: 'Léo' })),
+    );
+    const confirm = await screen.findByRole('alertdialog');
+    fireEvent.click(within(confirm).getByText(T('agentDelete')));
+    await waitFor(() => expect(onClearSelection).toHaveBeenCalled());
   });
 });

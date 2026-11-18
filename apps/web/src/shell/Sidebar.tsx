@@ -18,6 +18,10 @@ export type SidebarProps = {
   presence: Record<string, Presence>;
   pendingTasks: number;
   pathname: string;
+  /** `location.searchStr` (ex.: `?tab=agents&id=a1`) — o item ativo compara pathname+search. */
+  search: string;
+  /** Só o dono cria/edita/apaga agentes e times. */
+  isOwner: boolean;
   rail: boolean;
   isMobile: boolean;
   theme: 'dark' | 'light';
@@ -29,6 +33,19 @@ export type SidebarProps = {
   onNewAgent: () => void;
   onNewTeam: () => void;
 };
+
+/** Ativo = mesmo pathname e, se o href tem query, os mesmos parâmetros; sem query, a URL não pode ter `id`. */
+export function isActive(href: string, pathname: string, search: string) {
+  const [hp, hq = ''] = href.split('?');
+  const cur = new URLSearchParams(search);
+  if (hq) {
+    if (pathname !== hp) return false;
+    for (const [k, v] of new URLSearchParams(hq)) if (cur.get(k) !== v) return false;
+    return true;
+  }
+  if (hp === '/agents') return pathname === hp && !cur.get('id');
+  return pathname === hp || (hp !== '/' && pathname.startsWith(`${hp}/`));
+}
 
 type Tip = { text: string; top: number; left: number } | null;
 
@@ -45,7 +62,7 @@ function Section({
   userId: string;
   label: string;
   addLabel?: string;
-  onAdd?: () => void;
+  onAdd?: (() => void) | undefined;
   rail: boolean;
   children: React.ReactNode;
 }) {
@@ -107,9 +124,7 @@ export function Sidebar(p: SidebarProps) {
     icon: React.ReactNode;
     badge?: { n: number; tone: 'accent' | 'warn' } | undefined;
   }) => {
-    const active =
-      p.pathname === href ||
-      (href !== '/' && p.pathname.startsWith(`${href}/`));
+    const active = isActive(href, p.pathname, p.search);
     const text = tipText ?? label;
     return (
       <li key={href + label}>
@@ -234,7 +249,7 @@ export function Sidebar(p: SidebarProps) {
           userId={p.userId}
           label={t('agents')}
           addLabel={t('agentNew')}
-          onAdd={p.onNewAgent}
+          onAdd={p.isOwner ? p.onNewAgent : undefined}
           rail={p.rail}
         >
           {p.agents.map((a) => {
@@ -279,7 +294,7 @@ export function Sidebar(p: SidebarProps) {
           userId={p.userId}
           label={t('teams')}
           addLabel={t('newTeam')}
-          onAdd={p.onNewTeam}
+          onAdd={p.isOwner ? p.onNewTeam : undefined}
           rail={p.rail}
         >
           {p.teams.map((tm) =>
