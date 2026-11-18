@@ -212,10 +212,10 @@ body,
   transform: scale(0.9);
 }
 .ay-icon-btn.sm {
-  width: 22px;
-  height: 22px;
-  min-width: 22px;
-  min-height: 22px;
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  min-height: 28px;
 }
 .ay-panel-toggle {
   border: 1px solid var(--ay-line);
@@ -695,6 +695,12 @@ body,
   border: 0;
   background: var(--ay-surface-3);
   transition: background var(--ay-dur-slow) var(--ay-ease);
+}
+/* área clicável ≥ 28px sem aumentar o desenho do interruptor */
+.ay-switch::before {
+  content: "";
+  position: absolute;
+  inset: -4px -2px;
 }
 .ay-switch::after {
   content: "";

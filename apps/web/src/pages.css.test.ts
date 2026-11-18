@@ -14,9 +14,33 @@ describe('pages.css: rolagem só nas regiões; tokens', () => {
     expect(rule('.ay-board')).toMatch(/min-height:\s*0/);
     expect(rule('.ay-board')).toMatch(/overflow-x:\s*auto/);
   });
-  it('respeita prefers-reduced-motion e não usa cor solta (hex) fora do branco do avatar', () => {
+  it('respeita prefers-reduced-motion e não usa cor solta (hex)', () => {
     expect(css).toMatch(/prefers-reduced-motion:\s*reduce/);
     const hex = css.match(/#[0-9a-fA-F]{3,8}\b/g) ?? [];
-    expect(hex.filter((h) => h.toLowerCase() !== '#fff')).toEqual([]);
+    expect(hex).toEqual([]);
+  });
+});
+
+const read = (f: string) => readFileSync(`${import.meta.dir}/${f}`, 'utf8');
+describe('css: colisões, tokens e alvos', () => {
+  it('stepper do NewAgentModal não colide com .ay-steps do chat', () => {
+    expect(css).not.toMatch(/\.ay-steps\b/);
+    expect(css).toMatch(/\.ay-stepper\b/);
+    expect(read('components/NewAgentModal.tsx')).toContain('ay-stepper');
+    expect(read('components/NewAgentModal.tsx')).not.toMatch(/ay-steps\b/);
+  });
+  it('chat.css sem bloco legado de taskcard, tokens inexistentes nem hex', () => {
+    const chat = read('chat.css');
+    expect(chat).not.toMatch(/\.ay-taskcard/);
+    expect(chat).not.toMatch(/--ay-(border|radius|bg-elev)\b(?!-)/);
+    expect(chat).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
+    expect(css).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
+  });
+  it('alvos ≥ 28px: icon-btn.sm e switch', () => {
+    const shell = read('shell.css');
+    const sm = shell.match(/\.ay-icon-btn\.sm\s*{([^}]*)}/)?.[1] ?? '';
+    expect(sm).toMatch(/min-width:\s*28px/);
+    expect(sm).toMatch(/min-height:\s*28px/);
+    expect(shell).toMatch(/\.ay-switch::before\s*{[^}]*inset:\s*-4px/);
   });
 });
