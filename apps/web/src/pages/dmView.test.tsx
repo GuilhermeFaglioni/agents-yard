@@ -89,7 +89,7 @@ const msgs =
   });
 
 describe('A9: tela de DM', () => {
-  it('cabeçalho com nome e estado do outro; sem "Nova tarefa"; botões Perfil e Conversas (agente)', async () => {
+  it('cabeçalho com nome e estado do outro; sem "Nova tarefa"; um botão Perfil (agente)', async () => {
     mount({ messages: msgs([{ body: 'oi' }]) });
     const head = await header('Yardie');
     expect(within(head).getByText(T('presenceWorking'))).toBeTruthy();
@@ -100,18 +100,24 @@ describe('A9: tela de DM', () => {
       within(head).getByRole('button', { name: T('dmProfile') }),
     ).toBeTruthy();
     expect(
-      within(head).getByRole('button', { name: T('dmConversations') }),
-    ).toBeTruthy();
+      within(head).queryByRole('button', { name: T('dmConversations') }),
+    ).toBeNull();
+    expect(
+      within(head).queryByRole('button', { name: new RegExp(T('dmMessage')) }),
+    ).toBeNull();
     expect(document.querySelector('.ay-chead .hash')).toBeNull();
   });
 
-  it('painel da DM: sem aba Configurar', async () => {
+  it('painel da DM: Perfil · Conversas · Tarefas · Atividade, sem Configurar', async () => {
     mount({ messages: msgs([{ body: 'oi' }]) });
     await screen.findAllByRole('tab');
     expect(screen.queryByRole('tab', { name: T('panelTabConfig') })).toBeNull();
-    expect(
-      screen.getByRole('tab', { name: T('panelTabConversations') }),
-    ).toBeTruthy();
+    expect(screen.getAllByRole('tab').map((x) => x.textContent)).toEqual([
+      T('dmProfile'),
+      T('panelTabConversations'),
+      T('panelTabTasks'),
+      T('agentPanelActivity'),
+    ]);
   });
 
   it('DM com pessoa: sem Perfil nem Conversas', async () => {
@@ -158,19 +164,46 @@ describe('A9: tela de DM', () => {
     expect(markRead.mock.calls[0]?.[1]).toBe('c1');
   });
 
-  it('abre a aba Conversas ao clicar no botão do cabeçalho', async () => {
-    mount({
-      messages: msgs([{}]),
-      agentDms: async () => [],
-    });
+  it('Perfil no cabeçalho abre o painel na aba Perfil', async () => {
+    mount({ messages: msgs([{}]) });
     fireEvent.click(
-      await screen.findByRole('button', { name: T('dmConversations') }),
+      await screen.findByRole('button', { name: T('dmProfile') }),
     );
     expect(
       screen
-        .getByRole('tab', { name: T('panelTabConversations') })
+        .getByRole('tab', { name: T('dmProfile') })
         .getAttribute('aria-selected'),
     ).toBe('true');
+  });
+
+  it('aba Tarefas lista as tarefas do agente; abrir mostra o detalhe com "← Tarefas"', async () => {
+    mount({
+      messages: msgs([{}]),
+      tasks: (async () => [
+        taskFixture({ id: 't7', title: 'Revisar PR' }),
+      ]) as unknown as ChatApi['tasks'],
+      task: async (_o: string, id: string) => ({
+        task: taskFixture({ id, title: 'Revisar PR' }),
+        events: [],
+      }),
+    });
+    fireEvent.click(
+      await screen.findByRole('tab', { name: T('panelTabTasks') }),
+    );
+    fireEvent.click(await screen.findByText(/Revisar PR/));
+    const back = await screen.findByRole('button', {
+      name: T('dmBackTasks'),
+    });
+    fireEvent.click(back);
+    expect(await screen.findByText(/Revisar PR/)).toBeTruthy();
+  });
+
+  it('aba Atividade mostra o estado e as tarefas do agente', async () => {
+    mount({ messages: msgs([{}]) });
+    fireEvent.click(
+      await screen.findByRole('tab', { name: T('agentPanelActivity') }),
+    );
+    expect(await screen.findByText(T('agentActivityNow'))).toBeTruthy();
   });
 });
 

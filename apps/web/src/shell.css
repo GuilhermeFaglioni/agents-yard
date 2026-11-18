@@ -521,8 +521,7 @@ body,
 .ay-app[data-rail="true"] .ay-sb-search kbd,
 .ay-app[data-rail="true"] .ay-sec-toggle span:not(.chev),
 .ay-app[data-rail="true"] .ay-sec .add,
-.ay-app[data-rail="true"] .ay-sb-foot .me,
-.ay-app[data-rail="true"] .ay-sb-foot .ay-icon-btn {
+.ay-app[data-rail="true"] .ay-sb-foot .me {
   display: none;
 }
 .ay-app[data-rail="true"] .ay-it,
@@ -555,7 +554,9 @@ body,
   font-size: 0;
 }
 .ay-app[data-rail="true"] .ay-sb-foot {
+  flex-direction: column;
   justify-content: center;
+  gap: 6px;
 }
 .ay-scrim-drawer {
   display: none;
@@ -1539,4 +1540,8 @@ body,
 .ay-msg-menu .ay-msg-action {
   margin: 0;
   opacity: 1;
+}
+.ay-icon-btn.on {
+  background: var(--ay-accent-soft);
+  color: var(--ay-fg);
 }

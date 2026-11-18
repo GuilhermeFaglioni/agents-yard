@@ -15,7 +15,11 @@ import { NewDmModal } from '../components/NewDmModal';
 import { PersonAvatar } from '../components/PersonAvatar';
 import { applyTheme, readTheme } from '../lib/theme';
 import { AppShell } from '../shell/AppShell';
-import { CommandPalette, type PaletteItem } from '../shell/CommandPalette';
+import {
+  CommandPalette,
+  goPalette,
+  type PaletteItem,
+} from '../shell/CommandPalette';
 import { presenceFromAgents, trackRuns } from '../shell/presence';
 import { Sidebar } from '../shell/Sidebar';
 import { TaskFeedContext } from '../tasks/feedContext';
@@ -225,6 +229,11 @@ function Layout() {
     navigate(`/channels/${channel.id}`);
   };
 
+  const openDmSafe = (target: { kind: 'agent' | 'member'; id: string }) =>
+    openDm(target).catch(() =>
+      toast.push({ tone: 'bad', text: t('dmOpenFailed') }),
+    );
+
   return (
     <>
       <AppShell
@@ -256,6 +265,10 @@ function Layout() {
             onOpenPalette={() => setPalette(true)}
             onNewChannel={() => setCreating(true)}
             onNewDm={() => setNewDm(true)}
+            onOpenAgentDm={(id) => {
+              closeDrawer();
+              void openDmSafe({ kind: 'agent', id });
+            }}
             onNewAgent={() => navigate('/agents?tab=agents&new=agent')}
             onNewTeam={() => navigate('/agents?tab=teams&new=team')}
           />
@@ -271,14 +284,13 @@ function Layout() {
           onClose={() => setPalette(false)}
           onGo={(it) => {
             setPalette(false);
-            navigate(it.href);
+            goPalette(it, { navigate, openDm: (tg) => void openDmSafe(tg) });
           }}
         />
       )}
       {newDm && (
         <NewDmModal
           people={people.data ?? []}
-          agents={agents.data ?? []}
           selfId={org?.memberId ?? ''}
           onPick={openDm}
           onClose={() => setNewDm(false)}

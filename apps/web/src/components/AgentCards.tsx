@@ -45,12 +45,15 @@ export function AgentCard({
   taskTitle,
   selected,
   onSelect,
+  onMessage,
 }: {
   agent: AgentDTO;
   teams: TeamDTO[];
   taskTitle?: string | null | undefined;
   selected: boolean;
   onSelect: (id: string) => void;
+  /** Foto do agente → abre (ou cria) a DM com ele; o resto do cartão só abre o painel. */
+  onMessage?: ((agentId: string) => void) | undefined;
 }) {
   const { t } = useTranslation();
   const avState =
@@ -63,45 +66,60 @@ export function AgentCard({
     teams.filter((x) => x.leader.id === agent.id).map((x) => x.id),
   );
   return (
-    <button
-      type="button"
-      className={`ay-ac${selected ? ' picked' : ''}`}
-      aria-pressed={selected}
-      data-testid="agent-card"
-      onClick={() => onSelect(agent.id)}
-    >
-      <span className="top">
-        <AgentAvatar
-          config={avatarConfig(agent.avatar)}
-          seed={agent.id}
-          state={avState}
-          size={56}
-          label={agent.name}
-        />
-        <span className="who">
-          <h4>{agent.name}</h4>
-          <span className="hd">
-            @{agent.handle}
-            {agent.role === 'workspace_bot' && ` · ${t('workspaceBot')}`}
+    <div className="ay-ac-wrap">
+      <button
+        type="button"
+        className={`ay-ac${selected ? ' picked' : ''}`}
+        aria-pressed={selected}
+        data-testid="agent-card"
+        onClick={() => onSelect(agent.id)}
+      >
+        <span className="top">
+          <AgentAvatar
+            config={avatarConfig(agent.avatar)}
+            seed={agent.id}
+            state={avState}
+            size={56}
+            label={agent.name}
+          />
+          <span className="who">
+            <h4>{agent.name}</h4>
+            <span className="hd">
+              @{agent.handle}
+              {agent.role === 'workspace_bot' && ` · ${t('workspaceBot')}`}
+            </span>
           </span>
         </span>
-      </span>
-      {agent.description && <span className="desc">{agent.description}</span>}
-      <AgentLive agent={agent} taskTitle={taskTitle} />
-      <span className="foot">
-        <span className="chip">◇ {agent.model ?? t('modelDefault')}</span>
-        {agent.teams.map((tm) => (
-          <span className="chip" key={tm.id}>
-            {leads.has(tm.id)
-              ? t('teamLeaderChip', { name: tm.name })
-              : tm.name}
+        {agent.description && <span className="desc">{agent.description}</span>}
+        <AgentLive agent={agent} taskTitle={taskTitle} />
+        <span className="foot">
+          <span className="chip">◇ {agent.model ?? t('modelDefault')}</span>
+          {agent.teams.map((tm) => (
+            <span className="chip" key={tm.id}>
+              {leads.has(tm.id)
+                ? t('teamLeaderChip', { name: tm.name })
+                : tm.name}
+            </span>
+          ))}
+          <span className="chip end">
+            {t('agentOpenTasks', { count: agent.openTasks })}
           </span>
-        ))}
-        <span className="chip end">
-          {t('agentOpenTasks', { count: agent.openTasks })}
         </span>
-      </span>
-    </button>
+      </button>
+      {onMessage && (
+        <button
+          type="button"
+          className="ay-ac-dm"
+          aria-label={t('dmMessageTo', { name: agent.name })}
+          title={t('dmMessageTo', { name: agent.name })}
+          onClick={() => onMessage(agent.id)}
+        >
+          <span className="ay-ac-dm-ico" aria-hidden="true">
+            💬
+          </span>
+        </button>
+      )}
+    </div>
   );
 }
 

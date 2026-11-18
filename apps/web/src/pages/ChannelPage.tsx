@@ -10,7 +10,11 @@ import type { Realtime } from '../chat/realtime';
 import type { ChannelDTO, MemberRef } from '../chat/types';
 import { useChannel } from '../chat/useChannel';
 import { AgentConversations } from '../components/AgentConversations';
-import { AgentProfile } from '../components/AgentPanel';
+import {
+  AgentActivityTab,
+  AgentProfile,
+  AgentTasksTab,
+} from '../components/AgentPanel';
 import { MembersTab, TaskTab } from '../components/ChannelPanel';
 import { ChannelSettings } from '../components/ChannelSettings';
 import { Composer } from '../components/Composer';
@@ -37,11 +41,24 @@ import { Skeleton } from '../ui/Skeleton';
 import { useToast } from '../ui/Toast';
 
 const route = getRouteApi('/app/channels/$channelId');
-const TABS = ['tarefa', 'membros', 'config', 'agente', 'conversas'] as const;
+const TABS = [
+  'tarefa',
+  'membros',
+  'config',
+  'agente',
+  'conversas',
+  'tarefas',
+  'atividade',
+] as const;
 type Tab = (typeof TABS)[number];
 const CHANNEL_TABS: readonly Tab[] = ['tarefa', 'membros', 'config'];
 /** Tela de DM = tela de canal sem configurar (README): perfil e conversas só existem com agente. */
-const DM_AGENT_TABS: readonly Tab[] = ['agente', 'conversas', 'tarefa'];
+const DM_AGENT_TABS: readonly Tab[] = [
+  'agente',
+  'conversas',
+  'tarefas',
+  'atividade',
+];
 const DM_PERSON_TABS: readonly Tab[] = ['tarefa'];
 
 export function ChannelSkeleton() {
@@ -389,7 +406,8 @@ export function ChannelView({
   }, [seen, loadStatus, lastReadable, channelId, orgId]);
   const selectTask = (id: string) => {
     setSelectedTask(id);
-    setTab('tarefa');
+    // na DM com agente, a tarefa abre dentro da aba Tarefas (com "← Tarefas")
+    setTab(other?.kind === 'agent' ? 'tarefas' : 'tarefa');
     panel.setOpen(true);
   };
   const stateText = (id: string) => {
@@ -458,9 +476,6 @@ export function ChannelView({
             <>
               <Button variant="ghost" onClick={() => openPanelTab('agente')}>
                 {t('dmProfile')}
-              </Button>
-              <Button variant="ghost" onClick={() => openPanelTab('conversas')}>
-                {t('dmConversations')}
               </Button>
             </>
           )}
@@ -604,14 +619,18 @@ export function ChannelView({
               ? [
                   ...(other.kind === 'agent'
                     ? [
-                        { id: 'agente' as const, label: t('panelTabAgent') },
+                        { id: 'agente' as const, label: t('dmProfile') },
                         {
                           id: 'conversas' as const,
                           label: t('panelTabConversations'),
                         },
+                        { id: 'tarefas' as const, label: t('panelTabTasks') },
+                        {
+                          id: 'atividade' as const,
+                          label: t('agentPanelActivity'),
+                        },
                       ]
-                    : []),
-                  { id: 'tarefa' as const, label: t('panelTabTask') },
+                    : [{ id: 'tarefa' as const, label: t('panelTabTask') }]),
                 ]
               : [
                   { id: 'tarefa' as const, label: t('panelTabTask') },
@@ -636,6 +655,31 @@ export function ChannelView({
               orgId={orgId}
               task={panelTask}
               onOpenFull={onOpenTask}
+            />
+          ) : shownTab === 'tarefas' ? (
+            selectedTask ? (
+              <>
+                <Button variant="ghost" onClick={() => setSelectedTask(null)}>
+                  {t('dmBackTasks')}
+                </Button>
+                <TaskTab
+                  api={api}
+                  orgId={orgId}
+                  task={panelTask}
+                  onOpenFull={onOpenTask}
+                />
+              </>
+            ) : (
+              <AgentTasksTab
+                tasks={dmTasks.data ?? []}
+                onOpenTask={selectTask}
+              />
+            )
+          ) : shownTab === 'atividade' && dmAgent ? (
+            <AgentActivityTab
+              agent={dmAgent}
+              tasks={dmTasks.data ?? []}
+              onOpenTask={selectTask}
             />
           ) : shownTab === 'agente' && dmAgent ? (
             <AgentProfile

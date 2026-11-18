@@ -56,6 +56,7 @@ const sbProps = (over: Partial<SidebarProps> = {}): SidebarProps => ({
   onOpenPalette: () => {},
   onNewChannel: () => {},
   onNewDm: () => {},
+  onOpenAgentDm: () => {},
   onNewAgent: () => {},
   onNewTeam: () => {},
   ...over,
@@ -202,17 +203,12 @@ describe('A9: modal Nova mensagem', () => {
     { id: 'm1', name: 'Ana' },
     { id: 'm2', name: 'Marina' },
   ];
-  const agents = [
-    agentFixture({ id: 'a1', name: 'Yardie', handle: 'yardie' }),
-    agentFixture({ id: 'a2', name: 'Revisor', handle: 'revisor' }),
-  ] as AgentDTO[];
   const modal = (onPick = mock(async (_: unknown) => {})) => {
     const onClose = mock(() => {});
     render(
       <I18nextProvider i18n={i18n}>
         <NewDmModal
           people={people}
-          agents={agents}
           selfId="m1"
           onPick={onPick}
           onClose={onClose}
@@ -222,28 +218,24 @@ describe('A9: modal Nova mensagem', () => {
     return { onPick, onClose };
   };
 
-  it('é um diálogo; lista pessoas (sem o próprio usuário) e agentes', () => {
+  it('é um diálogo; lista pessoas (sem o próprio usuário)', () => {
     modal();
     const dlg = screen.getByRole('dialog', { name: T('dmNew') });
     expect(within(dlg).getByText('Marina')).toBeTruthy();
-    expect(within(dlg).getByText('Yardie')).toBeTruthy();
     expect(within(dlg).queryByText('Ana')).toBeNull();
   });
 
-  it('a busca filtra por nome e handle', () => {
+  it('a busca filtra por nome', () => {
     modal();
     fireEvent.change(screen.getByPlaceholderText(T('dmNewSearch')), {
-      target: { value: 'revis' },
+      target: { value: 'mari' },
     });
-    expect(screen.queryByText('Marina')).toBeNull();
-    expect(screen.getByText('Revisor')).toBeTruthy();
+    expect(screen.queryByText('Ana')).toBeNull();
+    expect(screen.getByText('Marina')).toBeTruthy();
   });
 
-  it('escolher agente e pessoa chama onPick com o tipo certo e fecha', async () => {
+  it('escolher pessoa chama onPick e fecha', async () => {
     const { onPick, onClose } = modal();
-    fireEvent.click(screen.getByRole('button', { name: /Yardie/ }));
-    expect(onPick).toHaveBeenCalledWith({ kind: 'agent', id: 'a1' });
-    await new Promise((r) => setTimeout(r, 0));
     fireEvent.click(screen.getByRole('button', { name: /Marina/ }));
     expect(onPick).toHaveBeenLastCalledWith({ kind: 'member', id: 'm2' });
     await new Promise((r) => setTimeout(r, 0));

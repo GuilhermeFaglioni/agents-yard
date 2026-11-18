@@ -129,6 +129,22 @@ export function AgentProfile({
   );
 }
 
+/** Aba "Tarefas" do painel do agente na DM: todas as tarefas atribuídas a ele; clicar abre a tarefa no painel. */
+export function AgentTasksTab({
+  tasks,
+  onOpenTask,
+}: {
+  tasks: TaskDTO[];
+  onOpenTask: (id: string) => void;
+}) {
+  const { t } = useTranslation();
+  return tasks.length > 0 ? (
+    <TaskRows tasks={tasks} onOpenTask={onOpenTask} />
+  ) : (
+    <p className="ay-panel-hint">{t('agentNoTasks')}</p>
+  );
+}
+
 /** Aba "Atividade": o estado ao vivo e as tarefas do agente (não há histórico detalhado no servidor ainda). */
 export function AgentActivityTab({
   agent,

@@ -66,6 +66,7 @@ const sbProps = (over: Partial<SidebarProps> = {}): SidebarProps => ({
   onOpenPalette: () => {},
   onNewChannel: () => {},
   onNewDm: () => {},
+  onOpenAgentDm: () => {},
   onNewAgent: () => {},
   onNewTeam: () => {},
   ...over,
@@ -373,7 +374,7 @@ describe('Sidebar: Times e estado vindo de AgentDTO.activity (R4)', () => {
 });
 
 describe('Sidebar: item ativo por pathname+search e autorização', () => {
-  it('só o agente/time selecionado fica ativo (query id)', () => {
+  it('agente não fica ativo por ?id (só com a DM aberta)', () => {
     render(
       wrap(
         <Sidebar
@@ -387,25 +388,16 @@ describe('Sidebar: item ativo por pathname+search e autorização', () => {
         />,
       ),
     );
+    // agente só fica ativo com a DM dele aberta (nav-dm); aqui só o time marca ativo
     expect(
       screen.getByRole('link', { name: /^Bolt/ }).getAttribute('aria-current'),
-    ).toBe('page');
-    expect(
-      screen
-        .getByRole('link', { name: /^Yardie/ })
-        .getAttribute('aria-current'),
     ).toBeNull();
     expect(
       screen.getByRole('link', { name: 'Time A' }).getAttribute('aria-current'),
     ).toBeNull();
-    expect(
-      screen
-        .getByRole('link', { name: T('agentsAndTeams') })
-        .getAttribute('aria-current'),
-    ).toBeNull();
   });
 
-  it('time selecionado fica ativo e "Agentes e times" só sem id', () => {
+  it('time selecionado fica ativo e sem item "Agentes e times" na seção (a engrenagem fica no rodapé)', () => {
     const base = {
       teams: [{ id: 't1', name: 'Time A', members: [] } as unknown as TeamDTO],
     };
@@ -430,10 +422,8 @@ describe('Sidebar: item ativo por pathname+search e autorização', () => {
       ),
     );
     expect(
-      screen
-        .getByRole('link', { name: T('agentsAndTeams') })
-        .getAttribute('aria-current'),
-    ).toBe('page');
+      screen.queryByRole('link', { name: T('agentsAndTeams') }),
+    ).toBeNull();
   });
 
   it('não-owner não vê "+" de agente/time; owner vê', () => {
