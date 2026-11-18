@@ -549,6 +549,10 @@ func TestSandboxSettingsArePassedPrivateAndRemovedAfterTurn(t *testing.T) {
 	if settingsArg < 0 || settingsArg+1 >= len(args) || args[settingsArg+1] != settingsPath {
 		t.Fatalf("CLI args do not point to settings file: %q", args)
 	}
+	toolsArg := slices.Index(args, "--tools")
+	if toolsArg < 0 || toolsArg+1 >= len(args) || args[toolsArg+1] != "Read,Edit,Write,Glob,Grep,Bash" {
+		t.Fatalf("turns without tools must keep the default native tools: %q", args)
+	}
 	if err := os.WriteFile(releaseFile, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -583,7 +587,7 @@ func TestA4PromptIsStdinAndResumeIsAnArgument(t *testing.T) {
 	resume := "resume-123"
 	result := runTurn(context.Background(), brainTurnWire{
 		RunID: "run-1", Agent: brainAgentWire{ID: "agent-12345678", Handle: "helper", Name: "Helper", Model: stringPtr("sonnet")},
-		SessionKey: "agent-12345678:channel-1", ResumeSessionID: &resume, SystemPrompt: "Stable system prompt", Prompt: "prompt only on stdin", ToolToken: "private-turn-token",
+		SessionKey: "agent-12345678:channel-1", ResumeSessionID: &resume, SystemPrompt: "Stable system prompt", Prompt: "prompt only on stdin", ToolToken: "private-turn-token", Tools: []string{"Read", "Glob", "Grep"},
 	}, func(brainEvent) error { return nil })
 	if !result.OK {
 		t.Fatalf("A4: expected successful fake CLI call: %+v", result)
@@ -593,7 +597,7 @@ func TestA4PromptIsStdinAndResumeIsAnArgument(t *testing.T) {
 		t.Fatal(err)
 	}
 	args := strings.Split(strings.TrimSpace(string(argsData)), "\n")
-	for _, required := range []string{"-p", "--input-format", "stream-json", "--output-format", "--verbose", "--include-partial-messages", "--setting-sources", "", "--disable-slash-commands", "--no-chrome", "--tools", "Read,Edit,Write,Glob,Grep,Bash", "--permission-mode", "acceptEdits", "--permission-prompts", "host", "--mcp-config", "--strict-mcp-config", "--allowedTools", "mcp__yard", "--permission-prompt-tool", "mcp__yard__permission", "--append-system-prompt-file", "--model", "sonnet", "--resume", resume} {
+	for _, required := range []string{"-p", "--input-format", "stream-json", "--output-format", "--verbose", "--include-partial-messages", "--setting-sources", "", "--disable-slash-commands", "--no-chrome", "--tools", "Read,Glob,Grep", "--permission-mode", "acceptEdits", "--permission-prompts", "host", "--mcp-config", "--strict-mcp-config", "--allowedTools", "mcp__yard", "--permission-prompt-tool", "mcp__yard__permission", "--append-system-prompt-file", "--model", "sonnet", "--resume", resume} {
 		if !slices.Contains(args, required) {
 			t.Errorf("A4: missing CLI arg %q in %q", required, args)
 		}

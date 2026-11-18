@@ -26,6 +26,7 @@ type brainTurnWire struct {
 	SystemPrompt    string         `json:"systemPrompt"`
 	Prompt          string         `json:"prompt"`
 	ToolToken       string         `json:"toolToken"`
+	Tools           []string       `json:"tools,omitempty"`
 }
 
 type brainAgentWire struct {
@@ -249,7 +250,11 @@ func runTurnWithTimeoutAndMCP(ctx context.Context, turn brainTurnWire, emit func
 		}
 		defer bridge.close()
 	}
-	args := []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--setting-sources", "", "--disable-slash-commands", "--no-chrome", "--tools", "Read,Edit,Write,Glob,Grep,Bash", "--permission-mode", "acceptEdits", "--permission-prompts", "host"}
+	nativeTools := "Read,Edit,Write,Glob,Grep,Bash"
+	if turn.Tools != nil {
+		nativeTools = strings.Join(turn.Tools, ",")
+	}
+	args := []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--setting-sources", "", "--disable-slash-commands", "--no-chrome", "--tools", nativeTools, "--permission-mode", "acceptEdits", "--permission-prompts", "host"}
 	if bridge != nil {
 		args = append(args, "--mcp-config", bridge.configPath, "--strict-mcp-config", "--allowedTools", "mcp__yard", "--permission-prompt-tool", "mcp__yard__permission")
 	}
