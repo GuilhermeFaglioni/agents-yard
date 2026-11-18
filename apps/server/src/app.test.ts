@@ -166,7 +166,7 @@ describe('server API', () => {
     );
     expect(new Set(payloads.map(({ channel }) => channel.id)).size).toBe(1);
     expect(await db.select().from(schema.channels)).toHaveLength(2);
-    const channelId = payloads[0]!.channel.id;
+    const channelId = at(payloads, 0).channel.id;
     const channels = await app.request(`/api/orgs/${orgId}/channels`, {
       headers: { cookie: owner.cookie },
     });
@@ -278,7 +278,7 @@ describe('server API', () => {
     const messageIds = times.map(() => newId());
     await db.insert(schema.messages).values(
       times.map((createdAt, index) => ({
-        id: messageIds[index]!,
+        id: at(messageIds, index),
         orgId,
         channelId,
         authorKind: 'agent',
@@ -310,13 +310,13 @@ describe('server API', () => {
         },
         body: JSON.stringify({ messageId }),
       });
-    expect((await markRead(messageIds[1]!)).status).toBe(204);
+    expect((await markRead(at(messageIds, 1))).status).toBe(204);
     expect(await listUnread()).toBe(1);
-    expect((await markRead(messageIds[0]!)).status).toBe(204);
+    expect((await markRead(at(messageIds, 0))).status).toBe(204);
     expect(await listUnread()).toBe(1);
-    expect((await markRead(messageIds[2]!)).status).toBe(204);
+    expect((await markRead(at(messageIds, 2))).status).toBe(204);
     expect(await listUnread()).toBe(0);
-    expect((await markRead(messageIds[1]!)).status).toBe(204);
+    expect((await markRead(at(messageIds, 1))).status).toBe(204);
     const [read] = await db
       .select()
       .from(schema.channelReads)
@@ -460,7 +460,7 @@ describe('server API', () => {
           channelId,
           with: { kind: 'agent', id: secondAgentId, handle: 'reviewer' },
           messageCount: 2,
-          lastAt: createdAt[1]!.toISOString(),
+          lastAt: at(createdAt, 1).toISOString(),
         },
       ],
     });

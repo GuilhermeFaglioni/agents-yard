@@ -1316,7 +1316,7 @@ export function createApp({
                     'tool_call',
                     'tool_result',
                     'delegate',
-                  'message_sent',
+                    'message_sent',
                   ]),
                 ),
               ),
