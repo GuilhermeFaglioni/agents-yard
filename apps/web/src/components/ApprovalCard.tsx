@@ -2,6 +2,8 @@ import { ShieldAlert } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ApprovalDTO } from '../chat/types';
+import { Button } from '../ui/Button';
+import { Tag } from '../ui/Tag';
 
 export function ApprovalCard({
   approval,
@@ -14,6 +16,7 @@ export function ApprovalCard({
 }) {
   const { t } = useTranslation();
   const [busy, setBusy] = useState(false);
+  const [more, setMore] = useState(false);
   const pending = approval.status === 'pending';
   const decide = (d: 'approve' | 'deny') => {
     setBusy(true);
@@ -28,6 +31,7 @@ export function ApprovalCard({
       className={`ay-card ay-appr ${approval.status}`}
       aria-labelledby={`appr-${approval.id}`}
     >
+      {pending && <Tag tone="warn">{t('approvalHeading')}</Tag>}
       <h4 id={`appr-${approval.id}`}>
         <ShieldAlert size={16} aria-hidden="true" /> {approval.title}
       </h4>
@@ -38,24 +42,48 @@ export function ApprovalCard({
         </div>
       )}
       {pending ? (
-        <div className="ay-card-actions">
-          <button
-            type="button"
-            className="ay-btn primary"
-            disabled={busy && !error}
-            onClick={() => decide('approve')}
-          >
-            {t('approve')}
-          </button>
-          <button
-            type="button"
-            className="ay-btn danger"
-            disabled={busy && !error}
-            onClick={() => decide('deny')}
-          >
-            {t('deny')}
-          </button>
-        </div>
+        <>
+          <div className="ay-card-actions">
+            <Button
+              variant="primary"
+              disabled={busy && !error}
+              onClick={() => decide('approve')}
+            >
+              {t('approve')}
+            </Button>
+            <Button
+              variant="secondary"
+              disabled={busy && !error}
+              onClick={() => decide('deny')}
+            >
+              {t('deny')}
+            </Button>
+            <Button
+              variant="ghost"
+              aria-expanded={more}
+              onClick={() => setMore(!more)}
+            >
+              {t(more ? 'approvalLess' : 'approvalMore')} {more ? '▴' : '▾'}
+            </Button>
+          </div>
+          {more && (
+            <p className="ay-card-more">
+              {new Date(approval.createdAt).toLocaleTimeString([], {
+                hour: '2-digit',
+                minute: '2-digit',
+              })}
+              {' · '}
+              {t('approvalExpires', {
+                when: new Date(approval.expiresAt).toLocaleString([], {
+                  day: '2-digit',
+                  month: '2-digit',
+                  hour: '2-digit',
+                  minute: '2-digit',
+                }),
+              })}
+            </p>
+          )}
+        </>
       ) : (
         <p className="ay-card-result">
           {approval.status === 'expired'

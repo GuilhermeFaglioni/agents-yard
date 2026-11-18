@@ -1,208 +1,253 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  Link,
   Outlet,
   useRouteContext,
   useRouter,
   useRouterState,
 } from '@tanstack/react-router';
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { PersonAvatar } from '../components/PersonAvatar';
-import { drawerInert, MOBILE_QUERY } from '../lib/drawer';
+import type { RunDTO } from '../chat/types';
 import { applyTheme, readTheme } from '../lib/theme';
+import { AppShell } from '../shell/AppShell';
+import { CommandPalette, type PaletteItem } from '../shell/CommandPalette';
+import { presenceFromAgents, trackRuns } from '../shell/presence';
+import { Sidebar } from '../shell/Sidebar';
+import { TaskFeedContext } from '../tasks/feedContext';
+import { tasksKey } from '../tasks/taskCache';
+import { type TaskFeed, trackTaskFeed } from '../tasks/taskFeed';
 import { usePendingCount } from '../tasks/usePending';
-import { applyTeamEvent } from '../team/teamCache';
+import { agentsKey, applyTeamEvent, teamsKey } from '../team/teamCache';
 import { useTeamRealtime } from '../team/useTeamRealtime';
+import { Button } from '../ui/Button';
+import { Modal } from '../ui/Modal';
+import { ToastProvider, useToast } from '../ui/Toast';
 
-export function AppLayout() {
+function NewChannelModal({
+  onCreate,
+  onClose,
+}: {
+  onCreate: (name: string) => Promise<void>;
+  onClose: () => void;
+}) {
+  const { t } = useTranslation();
+  const [name, setName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  return (
+    <Modal title={t('newChannelTitle')} onClose={onClose}>
+      <form
+        className="ay-modal-form"
+        aria-label={t('newChannelTitle')}
+        onSubmit={async (e) => {
+          e.preventDefault();
+          const value = name.trim();
+          if (!value) return;
+          setBusy(true);
+          setFailed(false);
+          try {
+            await onCreate(value);
+            onClose();
+          } catch {
+            setFailed(true);
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        <label>
+          {t('channelNameLabel')}
+          <input
+            className="ay-field"
+            // biome-ignore lint/a11y/noAutofocus: o modal abre no primeiro campo (README §5)
+            autoFocus
+            value={name}
+            placeholder={t('newChannelPlaceholder')}
+            onChange={(e) => setName(e.target.value)}
+          />
+        </label>
+        {failed && (
+          <small className="ay-error" role="alert">
+            {t('channelCreateFailed')}
+          </small>
+        )}
+        <div className="ay-taskform-actions">
+          <Button variant="ghost" onClick={onClose}>
+            {t('cancel')}
+          </Button>
+          <Button
+            type="submit"
+            variant="primary"
+            loading={busy}
+            disabled={!name.trim()}
+          >
+            {t('channelCreate')}
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+function Layout() {
   const { t } = useTranslation();
   const router = useRouter();
   const { me, session } = useRouteContext({ from: '/app' });
   const org = me.orgs[0];
-  const [open, setOpen] = useState(false);
+  const orgId = org?.id ?? '';
+  const api = router.options.context.api;
+  const qc = useQueryClient();
+  const toast = useToast();
   const [theme, setTheme] = useState(readTheme);
-  const isMobile = useSyncExternalStore(
-    (cb) => {
-      const mq = window.matchMedia(MOBILE_QUERY);
-      mq.addEventListener('change', cb);
-      return () => mq.removeEventListener('change', cb);
-    },
-    () => window.matchMedia(MOBILE_QUERY).matches,
-    () => false,
-  );
+  const [palette, setPalette] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [runs, setRuns] = useState<Record<string, RunDTO>>({});
+  const [feed, setFeed] = useState<TaskFeed>({});
   const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const search = useRouterState({ select: (s) => s.location.searchStr });
   const channels = useQuery({
-    queryKey: ['channels', org?.id],
-    queryFn: () => router.options.context.api.channels(org?.id ?? ''),
+    queryKey: ['channels', orgId],
+    queryFn: () => api.channels(orgId),
     enabled: !!org,
   });
-
-  const pendingN = usePendingCount(router.options.context.api, org?.id ?? '');
-  const qc = useQueryClient();
-  const [creating, setCreating] = useState(false);
-  const [newName, setNewName] = useState('');
-  const [createError, setCreateError] = useState(false);
+  const agents = useQuery({
+    queryKey: agentsKey(orgId),
+    queryFn: () => api.agents(orgId),
+    enabled: !!org,
+  });
+  const teams = useQuery({
+    queryKey: teamsKey(orgId),
+    queryFn: () => api.teams(orgId),
+    enabled: !!org,
+  });
+  const tasks = useQuery({
+    queryKey: tasksKey(orgId, {}),
+    queryFn: () => api.tasks(orgId, {}),
+    enabled: !!org && palette,
+  });
+  const pendingN = usePendingCount(api, orgId);
   useTeamRealtime(
     router.options.context.realtime,
-    org?.id ?? '',
+    orgId,
     org?.memberId,
+    (e) => {
+      setRuns((r) => trackRuns(r, e));
+      setFeed((f) => trackTaskFeed(f, e));
+    },
+  );
+  // estado da lateral: AgentDTO.activity (snapshot + agent.activity) + execuções ao vivo
+  const presence = useMemo(
+    () => presenceFromAgents(agents.data ?? [], runs),
+    [agents.data, runs],
   );
 
-  const createChannel = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const name = newName.trim();
-    if (!name || !org) return;
-    try {
-      const channel = await router.options.context.api.createChannel(org.id, {
-        name,
-      });
-      applyTeamEvent(qc, org.id, { type: 'channel.created', channel });
-      setCreating(false);
-      setNewName('');
-      setCreateError(false);
-      await router.navigate({
-        to: '/channels/$channelId',
-        params: { channelId: channel.id },
-      });
-    } catch {
-      setCreateError(true);
-    }
+  const navigate = (href: string) => router.history.push(href);
+  const toggleTheme = () => {
+    const next = theme === 'dark' ? 'light' : 'dark';
+    applyTheme(next);
+    setTheme(next);
+  };
+  const items: PaletteItem[] = [
+    ...(channels.data ?? []).map((c) => ({
+      id: c.id,
+      kind: 'channel' as const,
+      label: c.name,
+      href: `/channels/${c.id}`,
+    })),
+    ...(agents.data ?? []).map((a) => ({
+      id: a.id,
+      kind: 'agent' as const,
+      label: a.name,
+      hint: `@${a.handle}`,
+      href: `/agents?tab=agents&id=${a.id}`,
+    })),
+    ...(teams.data ?? []).map((tm) => ({
+      id: tm.id,
+      kind: 'team' as const,
+      label: tm.name,
+      href: `/agents?tab=teams&id=${tm.id}`,
+    })),
+    ...(tasks.data ?? []).map((tk) => ({
+      id: tk.id,
+      kind: 'task' as const,
+      label: tk.title,
+      href: `/tasks?task=${tk.id}`,
+    })),
+  ];
+  const createChannel = async (name: string) => {
+    const channel = await api.createChannel(orgId, { name });
+    applyTeamEvent(qc, orgId, { type: 'channel.created', channel });
+    navigate(`/channels/${channel.id}`);
   };
 
-  useEffect(() => applyTheme(theme), [theme]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: fecha a gaveta ao navegar
-  useEffect(() => setOpen(false), [pathname]);
-
   return (
-    <div className="ay-shell" data-open={open}>
-      <nav
-        className="ay-side"
-        id="ay-drawer"
-        aria-label={t('channelsNav')}
-        inert={drawerInert(isMobile, open)}
-      >
-        <div className="ay-ws">
-          <div className="ay-logo" aria-hidden="true">
-            Y
-          </div>
-          <b>{org?.name ?? t('title')}</b>
-        </div>
-        <div className="ay-sec ay-sec-row">
-          <span>{t('channels')}</span>
-          <button
-            type="button"
-            className="ay-btn ghost sm ay-plus"
-            aria-label={t('newChannel')}
-            aria-expanded={creating}
-            onClick={() => setCreating(!creating)}
-          >
-            +
-          </button>
-        </div>
-        {creating && (
-          <form className="ay-newchannel" onSubmit={createChannel}>
-            <input
-              className="ay-field"
-              aria-label={t('channelNameLabel')}
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-            />
-            <button
-              type="submit"
-              className="ay-btn primary sm"
-              disabled={!newName.trim()}
-            >
-              {t('channelCreate')}
-            </button>
-            {createError && (
-              <small className="ay-error" role="alert">
-                {t('channelCreateFailed')}
-              </small>
-            )}
-          </form>
+    <>
+      <AppShell
+        userId={session.user.id}
+        onOpenPalette={() => setPalette(true)}
+        sidebar={({ rail, toggleRail, isMobile, closeDrawer }) => (
+          <Sidebar
+            userId={session.user.id}
+            userName={session.user.name}
+            orgName={org?.name ?? t('title')}
+            channels={channels.data ?? []}
+            agents={agents.data ?? []}
+            teams={teams.data ?? []}
+            presence={presence}
+            pendingTasks={pendingN}
+            pathname={pathname}
+            search={search}
+            isOwner={org?.role === 'owner'}
+            rail={rail}
+            isMobile={isMobile}
+            theme={theme}
+            onToggleRail={toggleRail}
+            onToggleTheme={toggleTheme}
+            onNavigate={(href) => {
+              closeDrawer();
+              navigate(href);
+            }}
+            onOpenPalette={() => setPalette(true)}
+            onNewChannel={() => setCreating(true)}
+            onNewAgent={() => navigate('/agents?tab=agents&new=agent')}
+            onNewTeam={() => navigate('/agents?tab=teams&new=team')}
+          />
         )}
-        <ul className="ay-nav">
-          {channels.data?.map((c) => (
-            <li key={c.id}>
-              <Link to="/channels/$channelId" params={{ channelId: c.id }}>
-                <span className="ay-hash" aria-hidden="true">
-                  #
-                </span>
-                {c.name}
-              </Link>
-            </li>
-          ))}
-        </ul>
-        <div className="ay-sec">{t('tasksTitle')}</div>
-        <ul className="ay-nav">
-          <li>
-            <Link to="/tasks">
-              <span className="ay-hash" aria-hidden="true">
-                ✓
-              </span>
-              {t('tasksNav')}
-              {pendingN > 0 && (
-                <span
-                  className="ay-count"
-                  title={t('tasksPending', { count: pendingN })}
-                >
-                  {pendingN}
-                  <span className="sr-only">
-                    {' '}
-                    {t('tasksPending', { count: pendingN })}
-                  </span>
-                </span>
-              )}
-            </Link>
-          </li>
-        </ul>
-        <div className="ay-sec">{t('agents')}</div>
-        <ul className="ay-nav">
-          <li>
-            <Link to="/agents">
-              <span className="ay-hash" aria-hidden="true">
-                @
-              </span>
-              {t('agentsTitle')}
-            </Link>
-          </li>
-        </ul>
-        <div className="ay-me">
-          <PersonAvatar id={session.user.id} name={session.user.name} small />
-          <span>{session.user.name}</span>
-          <button
-            type="button"
-            className="ay-btn ghost sm"
-            style={{ marginLeft: 'auto' }}
-            aria-label={t('themeToggle')}
-            onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-          >
-            {theme === 'dark' ? '☀' : '☾'}
-          </button>
-        </div>
-      </nav>
-      <button
-        type="button"
-        className="ay-scrim"
-        aria-label={t('closeMenu')}
-        onClick={() => setOpen(false)}
-      />
-      <main className="ay-main">
-        <div className="ay-topbar">
-          <button
-            type="button"
-            className="ay-btn ghost ay-menu-btn"
-            aria-expanded={open}
-            aria-controls="ay-drawer"
-            aria-label={t('openMenu')}
-            onClick={() => setOpen(true)}
-          >
-            ☰
-          </button>
-        </div>
-        <Outlet />
-      </main>
-    </div>
+      >
+        <TaskFeedContext.Provider value={feed}>
+          <Outlet />
+        </TaskFeedContext.Provider>
+      </AppShell>
+      {palette && (
+        <CommandPalette
+          items={items}
+          onClose={() => setPalette(false)}
+          onGo={(it) => {
+            setPalette(false);
+            navigate(it.href);
+          }}
+        />
+      )}
+      {creating && (
+        <NewChannelModal
+          onCreate={async (name) => {
+            await createChannel(name);
+            toast.push({
+              tone: 'ok',
+              text: t('channelCreatedToast', { name }),
+            });
+          }}
+          onClose={() => setCreating(false)}
+        />
+      )}
+    </>
+  );
+}
+
+export function AppLayout() {
+  return (
+    <ToastProvider>
+      <Layout />
+    </ToastProvider>
   );
 }

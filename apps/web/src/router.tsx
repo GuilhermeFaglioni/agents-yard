@@ -84,9 +84,24 @@ const channelRoute = createRoute({
   component: ChannelPage,
 });
 
+export type AgentsSearch = {
+  tab?: 'agents' | 'teams';
+  id?: string;
+  new?: 'agent' | 'team';
+};
+
 const agentsRoute = createRoute({
   getParentRoute: () => appRoute,
   path: '/agents',
+  validateSearch: (search: Record<string, unknown>): AgentsSearch => ({
+    ...(search.tab === 'agents' || search.tab === 'teams'
+      ? { tab: search.tab }
+      : {}),
+    ...(typeof search.id === 'string' && search.id ? { id: search.id } : {}),
+    ...(search.new === 'agent' || search.new === 'team'
+      ? { new: search.new }
+      : {}),
+  }),
   component: AgentsPage,
 });
 

@@ -7,11 +7,14 @@ import {
   type TaskPatch,
 } from '../chat/api';
 import {
+  assigneeValue,
   MAX_CRITERIA,
+  parseAssignee,
   type TaskFormErrors,
   taskErrorKey,
   validateTaskForm,
 } from '../tasks/model';
+import { Button } from '../ui/Button';
 
 export type TaskFormInitial = {
   title?: string;
@@ -19,26 +22,47 @@ export type TaskFormInitial = {
   sourceMessageId?: string;
   /** Edição (§7): critérios com id preservado. */
   criteria?: { id?: string; text: string }[];
+  /** Pré-seleção de "Atribuir a" (`kind:id`). */
+  assignee?: string;
+};
+
+export type TaskFormPeople = {
+  agents: ChannelAgent[];
+  teams: { id: string; name: string }[];
+  people: { id: string; name: string }[];
+  /** Meu id de membro: rotula "(eu)". */
+  selfId?: string | undefined;
 };
 
 /**
- * "Nova tarefa" / "Transformar em tarefa" (R3, A1) e "Editar" (§7): título, descrição, 1–20 critérios
- * editáveis. No modo edição não há responsável/verificador e o envio é um PATCH (`onSubmitEdit`).
+ * "Nova tarefa" / "Transformar em tarefa" (R2) e "Editar" (§7): título, descrição, **Atribuir a**
+ * (agente, time ou pessoa), verificador, 1–20 critérios e subtarefas. No modo edição não há
+ * responsável/verificador/subtarefas e o envio é um PATCH (`onSubmitEdit`).
  */
 export function TaskForm({
-  channelId,
+  originChannelId,
   agents,
+  teams = [],
+  people = [],
+  selfId,
   initial,
   onSubmit,
   onSubmitEdit,
   onClose,
+  inModal = false,
 }: {
-  channelId: string;
+  /** Canal de onde a tarefa nasceu (informativo; a tarefa não pertence ao canal). */
+  originChannelId?: string | undefined;
   agents: ChannelAgent[];
+  teams?: TaskFormPeople['teams'];
+  people?: TaskFormPeople['people'];
+  selfId?: TaskFormPeople['selfId'];
   initial?: TaskFormInitial;
   onSubmit?: (input: TaskInput) => Promise<unknown>;
   onSubmitEdit?: (patch: TaskPatch) => Promise<unknown>;
   onClose: () => void;
+  /** Dentro do `Modal`: o título é do modal e os campos usam o layout dele (README §5). */
+  inModal?: boolean;
 }) {
   const editing = !!onSubmitEdit;
   const { t } = useTranslation();
@@ -47,10 +71,25 @@ export function TaskForm({
   const [criteria, setCriteria] = useState<{ id?: string; text: string }[]>(
     initial?.criteria?.length ? initial.criteria : [{ text: '' }],
   );
-  const [assigneePick, setAssignee] = useState('');
+  const [assigneePick, setAssignee] = useState(initial?.assignee ?? '');
   // agentes podem carregar depois da abertura: o padrão acompanha a lista
-  const assignee = assigneePick || agents[0]?.id || '';
+  const firstAgent = agents[0];
+  const firstTeam = teams[0];
+  const firstPerson = people[0];
+  const assignee =
+    assigneePick ||
+    (firstAgent
+      ? assigneeValue({ kind: 'agent', id: firstAgent.id })
+      : firstTeam
+        ? assigneeValue({ kind: 'team', id: firstTeam.id })
+        : firstPerson
+          ? assigneeValue({ kind: 'member', id: firstPerson.id })
+          : '');
   const [verifier, setVerifier] = useState('');
+  // '' = mesmo responsável da tarefa
+  const [subtasks, setSubtasks] = useState<
+    { title: string; assignee: string }[]
+  >([]);
   const [errors, setErrors] = useState<TaskFormErrors>({});
   const [serverError, setServerError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -64,7 +103,8 @@ export function TaskForm({
     });
     setErrors(found);
     setServerError(null);
-    if (Object.keys(found).length > 0 || (!editing && !assignee)) return;
+    const ref = parseAssignee(assignee);
+    if (Object.keys(found).length > 0 || (!editing && !ref)) return;
     setBusy(true);
     try {
       const cleaned = criteria
@@ -80,14 +120,26 @@ export function TaskForm({
         });
       else
         await onSubmit?.({
-          channelId,
           title: title.trim(),
           ...(description.trim() ? { description: description.trim() } : {}),
           criteria: cleaned.map((c) => c.text),
-          assigneeAgentId: assignee,
+          assignee: ref as NonNullable<typeof ref>,
           ...(verifier ? { verifierAgentId: verifier } : {}),
-          ...(initial?.sourceMessageId
-            ? { sourceMessageId: initial.sourceMessageId }
+          ...(originChannelId ? { originChannelId } : {}),
+          ...(originChannelId && initial?.sourceMessageId
+            ? { originMessageId: initial.sourceMessageId }
+            : {}),
+          ...(subtasks.some((x) => x.title.trim())
+            ? {
+                subtasks: subtasks
+                  .filter((x) => x.title.trim())
+                  .map((x) => ({
+                    title: x.title.trim(),
+                    assignee:
+                      parseAssignee(x.assignee || assignee) ??
+                      (ref as NonNullable<typeof ref>),
+                  })),
+              }
             : {}),
         });
       onClose();
@@ -102,16 +154,18 @@ export function TaskForm({
 
   return (
     <form
-      className="ay-taskform"
+      className={inModal ? 'ay-taskform ay-modal-form' : 'ay-taskform'}
       aria-label={t(editing ? 'taskEditTitle' : 'taskNew')}
       onSubmit={submit}
       noValidate
     >
-      <h3>{t(editing ? 'taskEditTitle' : 'taskNew')}</h3>
+      {!inModal && <h3>{t(editing ? 'taskEditTitle' : 'taskNew')}</h3>}
       <label>
         {t('taskTitle')}
         <input
           className="ay-field"
+          // biome-ignore lint/a11y/noAutofocus: o modal abre no primeiro campo (README §5)
+          autoFocus={inModal}
           value={title}
           onChange={(e) => setTitle(e.target.value)}
           aria-invalid={!!errors.title}
@@ -187,40 +241,104 @@ export function TaskForm({
       </fieldset>
       {!editing && (
         <>
-          {!editing && agents.length === 0 && (
+          {!assignee && (
             <p className="ay-error" role="alert">
               {t('taskNoAgents')}
             </p>
           )}
-          <label>
-            {t('taskAssignee')}
-            <select
-              className="ay-field"
-              value={assignee}
-              onChange={(e) => setAssignee(e.target.value)}
+          <div className="ay-two">
+            <label>
+              {t('taskAssignTo')}
+              <select
+                className="ay-field"
+                value={assignee}
+                onChange={(e) => setAssignee(e.target.value)}
+              >
+                <AssigneeOptions
+                  agents={agents}
+                  teams={teams}
+                  people={people}
+                  selfId={selfId}
+                />
+              </select>
+            </label>
+            <label>
+              {t('taskVerifier')}
+              <select
+                className="ay-field"
+                value={verifier}
+                onChange={(e) => setVerifier(e.target.value)}
+              >
+                <option value="">{t('taskVerifierDefault')}</option>
+                {agents.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    @{a.handle} · {a.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <fieldset>
+            <legend>{t('taskSubtasksOptional')}</legend>
+            {subtasks.map((st, i) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: lista editável posicional
+              <div className="ay-subtask-row" key={i}>
+                <input
+                  className="ay-field"
+                  aria-label={t('taskSubtaskRow', { n: i + 1 })}
+                  placeholder={t('taskSubtaskPlaceholder')}
+                  value={st.title}
+                  onChange={(e) =>
+                    setSubtasks(
+                      subtasks.map((x, j) =>
+                        j === i ? { ...x, title: e.target.value } : x,
+                      ),
+                    )
+                  }
+                />
+                <select
+                  className="ay-field"
+                  aria-label={t('taskSubtaskAssignee', { n: i + 1 })}
+                  value={st.assignee}
+                  onChange={(e) =>
+                    setSubtasks(
+                      subtasks.map((x, j) =>
+                        j === i ? { ...x, assignee: e.target.value } : x,
+                      ),
+                    )
+                  }
+                >
+                  <option value="">{t('taskSubtaskSame')}</option>
+                  <AssigneeOptions
+                    agents={agents}
+                    teams={teams}
+                    people={people}
+                    selfId={selfId}
+                  />
+                </select>
+                <button
+                  type="button"
+                  className="ay-btn ghost sm"
+                  aria-label={t('taskSubtaskRemove', { n: i + 1 })}
+                  onClick={() =>
+                    setSubtasks(subtasks.filter((_, j) => j !== i))
+                  }
+                >
+                  ×
+                </button>
+              </div>
+            ))}
+            <button
+              type="button"
+              className="ay-btn ghost sm"
+              disabled={subtasks.length >= 9}
+              onClick={() =>
+                setSubtasks([...subtasks, { title: '', assignee: '' }])
+              }
             >
-              {agents.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name} (@{a.handle})
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            {t('taskVerifier')}
-            <select
-              className="ay-field"
-              value={verifier}
-              onChange={(e) => setVerifier(e.target.value)}
-            >
-              <option value="">{t('taskVerifierDefault')}</option>
-              {agents.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name} (@{a.handle})
-                </option>
-              ))}
-            </select>
-          </label>
+              {t('taskSubtaskAddRow')}
+            </button>
+          </fieldset>
         </>
       )}
       {serverError && (
@@ -229,17 +347,59 @@ export function TaskForm({
         </p>
       )}
       <div className="ay-taskform-actions">
-        <button type="button" className="ay-btn ghost" onClick={onClose}>
+        <Button variant="ghost" onClick={onClose}>
           {t('cancel')}
-        </button>
-        <button
+        </Button>
+        <Button
           type="submit"
-          className="ay-btn primary"
-          disabled={busy || (!editing && agents.length === 0)}
+          variant="primary"
+          loading={busy}
+          disabled={!editing && !assignee}
         >
           {t(editing ? 'taskSave' : 'taskCreate')}
-        </button>
+        </Button>
       </div>
     </form>
+  );
+}
+
+/** Opções de "Atribuir a": agentes, times e pessoas (valor `kind:id`). */
+export function AssigneeOptions({
+  agents,
+  teams,
+  people,
+  selfId,
+}: TaskFormPeople) {
+  const { t } = useTranslation();
+  return (
+    <>
+      {agents.length > 0 && (
+        <optgroup label={t('tasksGroupAgents')}>
+          {agents.map((a) => (
+            <option key={a.id} value={`agent:${a.id}`}>
+              @{a.handle} · {a.name}
+            </option>
+          ))}
+        </optgroup>
+      )}
+      {teams.length > 0 && (
+        <optgroup label={t('tasksGroupTeams')}>
+          {teams.map((x) => (
+            <option key={x.id} value={`team:${x.id}`}>
+              {x.name}
+            </option>
+          ))}
+        </optgroup>
+      )}
+      {people.length > 0 && (
+        <optgroup label={t('tasksGroupPeople')}>
+          {people.map((p) => (
+            <option key={p.id} value={`member:${p.id}`}>
+              {p.id === selfId ? t('assigneeMe', { name: p.name }) : p.name}
+            </option>
+          ))}
+        </optgroup>
+      )}
+    </>
   );
 }

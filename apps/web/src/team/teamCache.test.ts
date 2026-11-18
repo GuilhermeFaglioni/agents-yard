@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'bun:test';
 import { QueryClient } from '@tanstack/react-query';
 import type { ChannelMembers, ChannelSummary } from '../chat/api';
-import { agentFixture, channelFixture } from './fixtures';
-import { applyTeamEvent } from './teamCache';
+import type { TeamDTO } from '../chat/types';
+import { agentFixture, channelFixture, teamFixture } from './fixtures';
+import { applyTeamEvent, teamsKey } from './teamCache';
 
 const setup = () => {
   const qc = new QueryClient();
@@ -182,5 +183,65 @@ describe('P3: canais da lista lateral', () => {
     expect(
       qc.getQueryData<ChannelSummary[]>(['channels', 'o1'])?.map((c) => c.id),
     ).toEqual(['c1', 'c9']);
+  });
+});
+
+describe('passo 5: times e atividade ao vivo no cache', () => {
+  const setupTeams = () => {
+    const qc = setup();
+    qc.setQueryData<TeamDTO[]>(teamsKey('o1'), [teamFixture()]);
+    return qc;
+  };
+  it('agent.activity troca só a atividade do agente na lista', () => {
+    const qc = setupTeams();
+    applyTeamEvent(qc, 'o1', {
+      type: 'agent.activity',
+      agentId: 'a1',
+      activity: { state: 'working', runId: 'r1', taskId: 't1' },
+    });
+    const a = qc.getQueryData<ReturnType<typeof agentFixture>[]>([
+      'agents',
+      'o1',
+    ])?.[0];
+    expect(a?.activity).toEqual({
+      state: 'working',
+      runId: 'r1',
+      taskId: 't1',
+    });
+    expect(a?.name).toBe('Bolt');
+  });
+  it('agent.activity de agente desconhecido não inventa nada', () => {
+    const qc = setupTeams();
+    applyTeamEvent(qc, 'o1', {
+      type: 'agent.activity',
+      agentId: 'zz',
+      activity: { state: 'working' },
+    });
+    expect(qc.getQueryData<unknown[]>(['agents', 'o1'])).toHaveLength(1);
+  });
+  it('team.updated entra na lista uma vez e substitui o existente', () => {
+    const qc = setupTeams();
+    const ev = {
+      type: 'team.updated' as const,
+      team: teamFixture({ id: 'tm2', name: 'Conteúdo' }),
+    };
+    applyTeamEvent(qc, 'o1', ev);
+    applyTeamEvent(qc, 'o1', ev);
+    applyTeamEvent(qc, 'o1', {
+      type: 'team.updated',
+      team: teamFixture({ name: 'Dev 2' }),
+    });
+    const list = qc.getQueryData<TeamDTO[]>(teamsKey('o1')) ?? [];
+    expect(list.map((t) => t.name)).toEqual(['Dev 2', 'Conteúdo']);
+  });
+  it('team.deleted remove o time', () => {
+    const qc = setupTeams();
+    applyTeamEvent(qc, 'o1', { type: 'team.deleted', teamId: 'tm1' });
+    expect(qc.getQueryData<TeamDTO[]>(teamsKey('o1'))).toEqual([]);
+  });
+  it('team.updated revalida os agentes (a lista de times de cada agente mudou)', () => {
+    const qc = setupTeams();
+    applyTeamEvent(qc, 'o1', { type: 'team.updated', team: teamFixture() });
+    expect(qc.getQueryState(['agents', 'o1'])?.isInvalidated).toBe(true);
   });
 });

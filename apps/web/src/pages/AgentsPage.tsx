@@ -1,134 +1,624 @@
-import { AgentAvatar } from '@agents-yard/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { getRouteApi } from '@tanstack/react-router';
-import { useState } from 'react';
+import { getRouteApi, useNavigate } from '@tanstack/react-router';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { type AgentInput, ApiError } from '../chat/api';
-import { avatarConfig } from '../chat/avatar';
-import type { AgentDTO } from '../chat/types';
-import { AgentForm, type AgentServerError } from '../components/AgentForm';
-import { agentsKey, applyTeamEvent } from '../team/teamCache';
+import type { AgentInput, ChatApi } from '../chat/api';
+import type { AgentDTO, TeamDTO } from '../chat/types';
+import { AgentCard, TeamCard } from '../components/AgentCards';
+import { AgentConfigForm } from '../components/AgentConfigForm';
+import { AgentActivityTab, AgentProfile } from '../components/AgentPanel';
+import { AvatarModal } from '../components/AvatarModal';
+import { NewAgentModal } from '../components/NewAgentModal';
+import { NewTeamModal } from '../components/NewTeamModal';
+import {
+  TeamConfigTab,
+  TeamMembersTab,
+  TeamOverview,
+} from '../components/TeamPanel';
+import {
+  PanelToggle,
+  SidePanel,
+  usePanel,
+  usePanelTab,
+} from '../shell/AppShell';
+import { tasksKey } from '../tasks/taskCache';
+import {
+  type AgentServerError,
+  deleteErrorOf,
+  saveErrorOf,
+  teamErrorKey,
+} from '../team/agentErrors';
+import { agentsKey, applyTeamEvent, teamsKey } from '../team/teamCache';
+import { Button } from '../ui/Button';
+import { Dialog } from '../ui/Dialog';
+import { SegmentedControl } from '../ui/SegmentedControl';
+import { Skeleton } from '../ui/Skeleton';
+import { useToast } from '../ui/Toast';
 
 const route = getRouteApi('/app/agents');
-
-/** Erros de escrita → chave tratada pelo formulário (409 em salvar = handle em uso, §6). */
-export function saveErrorOf(e: unknown): AgentServerError {
-  if (e instanceof ApiError && e.status === 409) return 'handle_taken';
-  if (e instanceof ApiError && e.status === 403) return 'forbidden';
-  return 'failed';
-}
-export function deleteErrorOf(e: unknown): AgentServerError {
-  if (e instanceof ApiError && e.status === 409)
-    return e.code === 'workspace_bot' ? 'workspace_bot' : 'agent_busy';
-  if (e instanceof ApiError && e.status === 403) return 'forbidden';
-  return 'failed';
-}
+const AGENT_TABS = ['profile', 'activity', 'config'] as const;
+const TEAM_TABS = ['overview', 'members', 'config'] as const;
+export type AgentsTab = 'agents' | 'teams';
 
 export function AgentsPage() {
-  const { t } = useTranslation();
   const { api, me } = route.useRouteContext();
-  const orgId = me.orgs[0]?.id ?? '';
+  const search = route.useSearch();
+  const navigate = useNavigate();
+  const org = me.orgs[0];
+  const go = (next: { tab?: AgentsTab; id?: string }) =>
+    void navigate({
+      to: '/agents',
+      search: {
+        tab: next.tab ?? search.tab ?? 'agents',
+        ...(next.id ? { id: next.id } : {}),
+      },
+    });
+  return (
+    <AgentsView
+      api={api}
+      orgId={org?.id ?? ''}
+      isOwner={org?.role === 'owner'}
+      tab={search.tab ?? 'agents'}
+      selectedId={search.id}
+      newKind={search.new}
+      onTab={(tab) => go({ tab })}
+      onSelect={(id) => go({ id })}
+      onClearSelection={() => go({})}
+      onNewHandled={() =>
+        void navigate({
+          to: '/agents',
+          replace: true,
+          search: {
+            tab: search.tab ?? 'agents',
+            ...(search.id ? { id: search.id } : {}),
+          },
+        })
+      }
+      onOpenTask={(task) => void navigate({ to: '/tasks', search: { task } })}
+    />
+  );
+}
+
+function CardsSkeleton() {
+  return (
+    <div className="ay-grid" aria-busy="true">
+      {[0, 1, 2, 3, 4, 5].map((i) => (
+        <div className="ay-ac static" key={i} aria-hidden="true">
+          <div className="top">
+            <Skeleton width={52} height={52} radius={15} />
+            <div className="ay-skel-lines">
+              <Skeleton width="60%" />
+              <Skeleton width="40%" />
+            </div>
+          </div>
+          <Skeleton />
+          <Skeleton width="80%" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Página "Agentes e times" (wireframe 03) sem roteador: testável. Renderiza dentro do `AppShell`. */
+export function AgentsView({
+  api,
+  orgId,
+  isOwner,
+  tab,
+  selectedId,
+  newKind,
+  onTab,
+  onSelect,
+  onClearSelection,
+  onNewHandled,
+  onOpenTask,
+}: {
+  api: ChatApi;
+  orgId: string;
+  /** Só o dono cria/edita/apaga agentes e times. */
+  isOwner: boolean;
+  tab: AgentsTab;
+  selectedId?: string | undefined;
+  /** `?new=agent|team` (atalho "+" da lateral): abre o modal ao entrar. */
+  newKind?: 'agent' | 'team' | undefined;
+  onTab: (tab: AgentsTab) => void;
+  onSelect: (id: string) => void;
+  /** Tira o `id` da URL (ex.: o item selecionado foi apagado). */
+  onClearSelection?: () => void;
+  onNewHandled?: () => void;
+  onOpenTask: (id: string) => void;
+}) {
+  const { t } = useTranslation();
   const qc = useQueryClient();
+  const toast = useToast();
+  const panel = usePanel();
+  const [agentTab, setAgentTab] = usePanelTab('agent', AGENT_TABS, 'profile');
+  const [teamTab, setTeamTab] = usePanelTab('team', TEAM_TABS, 'overview');
+  const [q, setQ] = useState('');
+  const [creating, setCreating] = useState<'agent' | 'team' | null>(null);
+  const [editingAvatar, setEditingAvatar] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [busyDelete, setBusyDelete] = useState(false);
+  const [agentError, setAgentError] = useState<AgentServerError | null>(null);
+  const [teamError, setTeamError] = useState<string | null>(null);
+
   const agents = useQuery({
     queryKey: agentsKey(orgId),
     queryFn: () => api.agents(orgId),
+    enabled: !!orgId,
   });
-  // `null` = painel fechado; `'new'` = criar
-  const [editing, setEditing] = useState<AgentDTO | 'new' | null>(null);
-  const [error, setError] = useState<AgentServerError | null>(null);
+  const teams = useQuery({
+    queryKey: teamsKey(orgId),
+    queryFn: () => api.teams(orgId),
+    enabled: !!orgId,
+  });
+  const tasks = useQuery({
+    queryKey: tasksKey(orgId, { includeSubtasks: true }),
+    queryFn: () => api.tasks(orgId, { includeSubtasks: true }),
+    enabled: !!orgId,
+  });
+  useEffect(() => {
+    if (!newKind) return;
+    if (isOwner) setCreating(newKind);
+    onNewHandled?.();
+  }, [newKind, isOwner, onNewHandled]);
 
-  const open = (v: AgentDTO | 'new' | null) => {
-    setError(null);
-    setEditing(v);
+  const allAgents = agents.data ?? [];
+  const allTeams = teams.data ?? [];
+  const allTasks = tasks.data ?? [];
+  const needle = q.trim().toLowerCase();
+  const match = (...parts: string[]) =>
+    !needle || parts.some((p) => p.toLowerCase().includes(needle));
+  const shownAgents = allAgents.filter((a) =>
+    match(a.name, a.handle, a.description),
+  );
+  const shownTeams = allTeams.filter((x) => match(x.name, x.description));
+  const agent =
+    tab === 'agents' ? allAgents.find((a) => a.id === selectedId) : undefined;
+  const team =
+    tab === 'teams' ? allTeams.find((x) => x.id === selectedId) : undefined;
+  const titleOf = (a: AgentDTO) =>
+    a.activity.taskId
+      ? (allTasks.find((x) => x.id === a.activity.taskId)?.title ?? null)
+      : null;
+
+  const count = (state: AgentDTO['activity']['state']) =>
+    allAgents.filter((a) => a.activity.state === state).length;
+  const select = (id: string) => {
+    setAgentError(null);
+    setTeamError(null);
+    onSelect(id);
+    panel.setOpen(true);
   };
-  const save = async (input: AgentInput) => {
-    setError(null);
+  const putTeam = (team: TeamDTO) =>
+    applyTeamEvent(qc, orgId, { type: 'team.updated', team });
+  const fail = (text = t('errGeneric')) => toast.push({ tone: 'bad', text });
+
+  const createAgent = async (
+    draft: Parameters<
+      NonNullable<React.ComponentProps<typeof NewAgentModal>['onSubmit']>
+    >[0],
+  ) => {
+    // só a criação rejeita (o modal volta à identidade); avatar e time são ajustes posteriores
+    let agent = await api.createAgent(orgId, draft.input as AgentInput);
+    applyTeamEvent(qc, orgId, { type: 'agent.updated', agent });
     try {
-      const saved =
-        editing && editing !== 'new'
-          ? await api.updateAgent(orgId, editing.id, input)
-          : await api.createAgent(orgId, input);
+      agent = await api.updateAgent(orgId, agent.id, { avatar: draft.avatar });
+      applyTeamEvent(qc, orgId, { type: 'agent.updated', agent });
+    } catch {
+      fail(t('agentAvatarSaveFailed'));
+    }
+    if (draft.teamId)
+      try {
+        putTeam(await api.addTeamMember(orgId, draft.teamId, agent.id));
+      } catch {
+        fail();
+      }
+    toast.push({
+      tone: 'ok',
+      text: t('agentCreated', { handle: agent.handle }),
+    });
+    select(agent.id);
+  };
+
+  const saveAgent = async (input: Partial<AgentInput>) => {
+    if (!agent) return;
+    setAgentError(null);
+    try {
+      const saved = await api.updateAgent(orgId, agent.id, input);
       applyTeamEvent(qc, orgId, { type: 'agent.updated', agent: saved });
-      setEditing(null);
+      toast.push({ tone: 'ok', text: t('agentSaved') });
     } catch (e) {
-      setError(saveErrorOf(e));
+      setAgentError(saveErrorOf(e));
     }
   };
-  const remove = async () => {
-    if (!editing || editing === 'new') return;
-    setError(null);
+  const removeAgent = async () => {
+    if (!agent) return;
+    setBusyDelete(true);
+    setAgentError(null);
     try {
-      await api.deleteAgent(orgId, editing.id);
-      applyTeamEvent(qc, orgId, { type: 'agent.deleted', agentId: editing.id });
-      setEditing(null);
+      await api.deleteAgent(orgId, agent.id);
+      applyTeamEvent(qc, orgId, { type: 'agent.deleted', agentId: agent.id });
+      setConfirmDelete(false);
+      toast.push({ tone: 'ok', text: t('agentDeleted') });
+      onClearSelection?.();
+      panel.setOpen(false);
     } catch (e) {
-      setError(deleteErrorOf(e));
+      setConfirmDelete(false);
+      setAgentError(deleteErrorOf(e));
+    } finally {
+      setBusyDelete(false);
+    }
+  };
+
+  const guardTeam = async (fn: () => Promise<unknown>, ok?: string) => {
+    setTeamError(null);
+    try {
+      await fn();
+      if (ok) toast.push({ tone: 'ok', text: ok });
+    } catch (e) {
+      setTeamError(teamErrorKey(e));
     }
   };
 
   return (
-    <div className="ay-page">
+    <>
       <header className="ay-chead">
-        <h2>{t('agentsTitle')}</h2>
-        <button
-          type="button"
-          className="ay-btn primary sm"
-          style={{ marginLeft: 'auto' }}
-          onClick={() => open('new')}
-        >
-          {t('agentNew')}
-        </button>
+        <h2>{t('agentsAndTeams')}</h2>
+        <SegmentedControl
+          idPrefix="agents-tab"
+          ariaLabel={t('agentsTabsLabel')}
+          value={tab}
+          onChange={(id) => onTab(id as AgentsTab)}
+          items={[
+            {
+              id: 'agents',
+              label: t('agentsTabAgents', { count: allAgents.length }),
+            },
+            {
+              id: 'teams',
+              label: t('agentsTabTeams', { count: allTeams.length }),
+            },
+          ]}
+        />
+        <span className="grow" />
+        <input
+          type="search"
+          className="ay-field ay-search"
+          aria-label={t('agentsSearchLabel')}
+          placeholder={`⌕ ${t('agentsSearch')}`}
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+        />
+        {isOwner && (
+          <Button
+            variant="primary"
+            onClick={() => setCreating(tab === 'agents' ? 'agent' : 'team')}
+          >
+            <span aria-hidden="true">＋</span>{' '}
+            {t(tab === 'agents' ? 'agentCardNew' : 'teamCardNew')}
+          </Button>
+        )}
+        <PanelToggle />
       </header>
-      <div className="ay-page-body">
-        {agents.isError && (
-          <p className="ay-error" role="alert">
-            {t('loadError')}
-          </p>
-        )}
-        {agents.data?.length === 0 && (
-          <p className="ay-empty">{t('noAgents')}</p>
-        )}
-        <ul className="ay-agent-list">
-          {agents.data?.map((a) => (
-            <li key={a.id}>
-              <button
-                type="button"
-                className="ay-agent-row"
-                onClick={() => open(a)}
-              >
-                <AgentAvatar
-                  config={avatarConfig(a.avatar)}
-                  seed={a.id}
-                  state="idle"
-                  size={48}
-                  label={a.name}
-                />
-                <span className="ay-agent-main">
-                  <b>{a.name}</b> <small>@{a.handle}</small>
-                  {a.role === 'workspace_bot' && (
-                    <span className="ay-badge">{t('workspaceBot')}</span>
+
+      <div className="ay-scroll">
+        <div className="ay-pagein" key={tab}>
+          {agents.isError || teams.isError ? (
+            <div className="ay-state err" role="alert">
+              <div className="big" aria-hidden="true">
+                ⚠
+              </div>
+              <h3>{t('agentsErrorTitle')}</h3>
+              <p>{t('agentsErrorBody')}</p>
+              <div className="act">
+                <Button
+                  onClick={() => {
+                    void agents.refetch();
+                    void teams.refetch();
+                  }}
+                >
+                  ↻ {t('retry')}
+                </Button>
+              </div>
+            </div>
+          ) : agents.isLoading || teams.isLoading ? (
+            <CardsSkeleton />
+          ) : tab === 'agents' ? (
+            allAgents.length === 0 ? (
+              <div className="ay-state">
+                <div className="big" aria-hidden="true">
+                  @
+                </div>
+                <h3>{t('agentsEmptyTitle')}</h3>
+                <p>{t('agentsEmptyBody')}</p>
+                {isOwner && (
+                  <div className="act">
+                    <Button
+                      variant="primary"
+                      onClick={() => setCreating('agent')}
+                    >
+                      ＋ {t('agentCardNew')}
+                    </Button>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <>
+                <div className="ay-gh">
+                  <h2>{t('agentsHeadAgents')}</h2>
+                  <span>
+                    {t('agentsSummary', {
+                      working: count('working'),
+                      waiting: count('waiting'),
+                      online: count('idle'),
+                      offline: count('offline'),
+                    })}
+                  </span>
+                </div>
+                <div className="ay-grid">
+                  {shownAgents.map((a) => (
+                    <AgentCard
+                      key={a.id}
+                      agent={a}
+                      teams={allTeams}
+                      taskTitle={titleOf(a)}
+                      selected={a.id === selectedId}
+                      onSelect={select}
+                    />
+                  ))}
+                  {isOwner && (
+                    <button
+                      type="button"
+                      className="ay-ac add-card"
+                      onClick={() => setCreating('agent')}
+                    >
+                      <span className="plus" aria-hidden="true">
+                        ＋
+                      </span>
+                      {t('agentCardNew')}
+                    </button>
                   )}
-                  <span className="ay-agent-desc">{a.description}</span>
-                </span>
-                <small className="ay-agent-model">
-                  {a.model ?? t('modelDefault')}
-                  {a.effort ? ` · ${a.effort}` : ''}
-                </small>
-              </button>
-            </li>
-          ))}
-        </ul>
+                </div>
+              </>
+            )
+          ) : allTeams.length === 0 ? (
+            <div className="ay-state">
+              <div className="big" aria-hidden="true">
+                ◫
+              </div>
+              <h3>{t('teamsEmptyTitle')}</h3>
+              <p>{t('teamsEmptyBody')}</p>
+              {isOwner && (
+                <div className="act">
+                  <Button variant="primary" onClick={() => setCreating('team')}>
+                    ＋ {t('teamCardNew')}
+                  </Button>
+                </div>
+              )}
+            </div>
+          ) : (
+            <>
+              <div className="ay-gh">
+                <h2>{t('agentsHeadTeams')}</h2>
+                <span>{t('agentsTeamsHint')}</span>
+              </div>
+              <div className="ay-grid">
+                {shownTeams.map((x) => (
+                  <TeamCard
+                    key={x.id}
+                    team={x}
+                    selected={x.id === selectedId}
+                    onSelect={select}
+                  />
+                ))}
+                {isOwner && (
+                  <button
+                    type="button"
+                    className="ay-ac add-card"
+                    onClick={() => setCreating('team')}
+                  >
+                    <span className="plus" aria-hidden="true">
+                      ＋
+                    </span>
+                    {t('teamCardNew')}
+                  </button>
+                )}
+              </div>
+            </>
+          )}
+        </div>
       </div>
-      {editing && (
-        <AgentForm
-          key={editing === 'new' ? 'new' : editing.id}
-          agent={editing === 'new' ? undefined : editing}
-          serverError={error}
-          onSubmit={save}
-          onDelete={editing === 'new' ? undefined : remove}
-          onClose={() => open(null)}
+
+      {tab === 'agents' ? (
+        <SidePanel
+          tabs={[
+            { id: 'profile', label: t('agentPanelProfile') },
+            { id: 'activity', label: t('agentPanelActivity') },
+            ...(isOwner
+              ? [{ id: 'config' as const, label: t('agentPanelConfig') }]
+              : []),
+          ]}
+          tab={isOwner || agentTab !== 'config' ? agentTab : 'profile'}
+          onTab={setAgentTab}
+        >
+          {!agent ? (
+            <p className="ay-panel-hint">{t('agentPanelSelect')}</p>
+          ) : agentTab === 'profile' ? (
+            <AgentProfile
+              agent={agent}
+              tasks={allTasks.filter(
+                (x) =>
+                  x.assignee.kind === 'agent' && x.assignee.id === agent.id,
+              )}
+              onOpenTask={onOpenTask}
+            />
+          ) : agentTab === 'activity' ? (
+            <AgentActivityTab
+              agent={agent}
+              tasks={allTasks.filter(
+                (x) =>
+                  x.assignee.kind === 'agent' && x.assignee.id === agent.id,
+              )}
+              onOpenTask={onOpenTask}
+            />
+          ) : !isOwner ? (
+            <AgentProfile
+              agent={agent}
+              tasks={allTasks.filter(
+                (x) =>
+                  x.assignee.kind === 'agent' && x.assignee.id === agent.id,
+              )}
+              onOpenTask={onOpenTask}
+            />
+          ) : (
+            <AgentConfigForm
+              key={agent.id}
+              agent={agent}
+              serverError={agentError}
+              onSubmit={saveAgent}
+              onEditAvatar={() => setEditingAvatar(true)}
+              onRequestDelete={() => setConfirmDelete(true)}
+            />
+          )}
+        </SidePanel>
+      ) : (
+        <SidePanel
+          tabs={[
+            { id: 'overview', label: t('teamPanelOverview') },
+            ...(isOwner
+              ? [
+                  { id: 'members' as const, label: t('teamPanelMembers') },
+                  { id: 'config' as const, label: t('teamPanelConfig') },
+                ]
+              : []),
+          ]}
+          tab={isOwner || teamTab === 'overview' ? teamTab : 'overview'}
+          onTab={setTeamTab}
+        >
+          {!team ? (
+            <p className="ay-panel-hint">{t('teamPanelSelect')}</p>
+          ) : teamTab === 'overview' || !isOwner ? (
+            <TeamOverview
+              team={team}
+              tasks={allTasks.filter(
+                (x) => x.assignee.kind === 'team' && x.assignee.id === team.id,
+              )}
+              onOpenTask={onOpenTask}
+            />
+          ) : teamTab === 'members' ? (
+            <TeamMembersTab
+              team={team}
+              agents={allAgents}
+              error={teamError}
+              onAdd={(id) =>
+                guardTeam(async () =>
+                  putTeam(await api.addTeamMember(orgId, team.id, id)),
+                )
+              }
+              onRemove={(id) =>
+                guardTeam(async () =>
+                  putTeam(await api.removeTeamMember(orgId, team.id, id)),
+                )
+              }
+            />
+          ) : (
+            <TeamConfigTab
+              key={team.id}
+              team={team}
+              error={teamError}
+              onSave={(patch) =>
+                guardTeam(
+                  async () =>
+                    putTeam(await api.updateTeam(orgId, team.id, patch)),
+                  t('teamSaved'),
+                )
+              }
+              onRequestDelete={() => setConfirmDelete(true)}
+            />
+          )}
+        </SidePanel>
+      )}
+
+      {isOwner && creating === 'agent' && (
+        <NewAgentModal
+          teams={allTeams.map(({ id, name }) => ({ id, name }))}
+          onSubmit={createAgent}
+          onClose={() => setCreating(null)}
         />
       )}
-    </div>
+      {isOwner && creating === 'team' && (
+        <NewTeamModal
+          agents={allAgents}
+          onClose={() => setCreating(null)}
+          onSubmit={async (draft) => {
+            let created = await api.createTeam(orgId, {
+              name: draft.name,
+              ...(draft.description ? { description: draft.description } : {}),
+              leaderAgentId: draft.leaderAgentId,
+            });
+            putTeam(created);
+            for (const id of draft.memberIds)
+              if (!created.members.some((m) => m.id === id)) {
+                created = await api.addTeamMember(orgId, created.id, id);
+                putTeam(created);
+              }
+            toast.push({
+              tone: 'ok',
+              text: t('teamCreated', { name: created.name }),
+            });
+            onTab('teams');
+            select(created.id);
+          }}
+        />
+      )}
+      {editingAvatar && agent && (
+        <AvatarModal
+          agent={agent}
+          onClose={() => setEditingAvatar(false)}
+          onSave={async (avatar) => {
+            const saved = await api.updateAgent(orgId, agent.id, { avatar });
+            applyTeamEvent(qc, orgId, { type: 'agent.updated', agent: saved });
+            toast.push({ tone: 'ok', text: t('agentSaved') });
+          }}
+        />
+      )}
+      {confirmDelete && (agent || team) && (
+        <Dialog
+          title={
+            agent
+              ? t('agentDeleteTitle', { name: agent.name })
+              : t('teamDeleteTitle', { name: team?.name })
+          }
+          message={agent ? t('agentDeleteBody') : t('teamDeleteBody')}
+          confirmLabel={agent ? t('agentDelete') : t('teamDelete')}
+          danger
+          loading={busyDelete}
+          onCancel={() => setConfirmDelete(false)}
+          onConfirm={async () => {
+            if (agent) return removeAgent();
+            if (!team) return;
+            setBusyDelete(true);
+            await guardTeam(async () => {
+              await api.deleteTeam(orgId, team.id);
+              applyTeamEvent(qc, orgId, {
+                type: 'team.deleted',
+                teamId: team.id,
+              });
+            }, t('teamDeleted'));
+            setBusyDelete(false);
+            setConfirmDelete(false);
+            if (
+              !qc
+                .getQueryData<TeamDTO[]>(teamsKey(orgId))
+                ?.some((x) => x.id === team.id)
+            ) {
+              onClearSelection?.();
+              panel.setOpen(false);
+            }
+          }}
+        />
+      )}
+    </>
   );
 }

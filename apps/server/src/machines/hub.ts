@@ -671,6 +671,8 @@ export function createMachineHub({
             resumeSessionId: turn.resumeSessionId,
             systemPrompt: turn.systemPrompt,
             prompt: turn.prompt,
+            ...(turn.tools ? { tools: turn.tools } : {}),
+            ...(turn.addDirs ? { addDirs: turn.addDirs } : {}),
             toolToken,
           },
         });

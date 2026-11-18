@@ -564,6 +564,143 @@ func TestSandboxSettingsArePassedPrivateAndRemovedAfterTurn(t *testing.T) {
 	}
 }
 
+func TestTaskAddDirIsPassedToClaudeAndSandboxAllowsTaskWrites(t *testing.T) {
+	base := t.TempDir()
+	runnerHome := filepath.Join(base, "runner-home")
+	argsFile := filepath.Join(base, "args")
+	settingsFile := filepath.Join(base, "settings-path")
+	promptFile := filepath.Join(base, "prompt")
+	fixture, err := os.ReadFile(filepath.Join("testdata", "claude-2.1.323-success.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake := filepath.Join(base, "claude")
+	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$ARGS_CAPTURE\"\nprevious=''\nfor arg in \"$@\"; do if [ \"$previous\" = '--settings' ]; then cp \"$arg\" \"$SETTINGS_CAPTURE\"; fi; previous=\"$arg\"; done\ncat > \"$PROMPT_CAPTURE\"\nprintf '%s' '" + strings.ReplaceAll(string(fixture), "'", "'\\''") + "'\n"
+	if err := os.WriteFile(fake, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CLAUDE_BIN", fake)
+	t.Setenv("RUNNER_HOME", runnerHome)
+	t.Setenv("ARGS_CAPTURE", argsFile)
+	t.Setenv("SETTINGS_CAPTURE", settingsFile)
+	t.Setenv("PROMPT_CAPTURE", promptFile)
+
+	result := runTurn(context.Background(), brainTurnWire{
+		RunID: "run-task-share", Agent: brainAgentWire{ID: "agent-12345678", Handle: "helper"},
+		Prompt: "Do the task.", AddDirs: []string{"tasks/0193abcd1234"},
+	}, func(brainEvent) error { return nil })
+	if !result.OK {
+		t.Fatalf("task turn failed: %+v", result)
+	}
+	sharedDir, err := filepath.EvalSymlinks(filepath.Join(runnerHome, "tasks", "0193abcd1234"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dirInfo, err := os.Stat(sharedDir)
+	if err != nil || !dirInfo.IsDir() || dirInfo.Mode().Perm() != 0700 {
+		t.Fatalf("task directory should be private and created, info=%v err=%v", dirInfo, err)
+	}
+	argsData, err := os.ReadFile(argsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := strings.Split(strings.TrimSpace(string(argsData)), "\n")
+	addDirArg := slices.Index(args, "--add-dir")
+	if addDirArg < 0 || addDirArg+1 >= len(args) || args[addDirArg+1] != sharedDir {
+		t.Fatalf("Claude args must include the absolute shared task directory: %q", args)
+	}
+	settingsData, err := os.ReadFile(settingsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var settings struct {
+		Sandbox struct {
+			Filesystem struct {
+				AllowWrite []string `json:"allowWrite"`
+			} `json:"filesystem"`
+		} `json:"sandbox"`
+	}
+	if err := json.Unmarshal(settingsData, &settings); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(settings.Sandbox.Filesystem.AllowWrite, sharedDir) {
+		t.Fatalf("task shared directory should be sandbox-writable: %+v", settings.Sandbox.Filesystem.AllowWrite)
+	}
+	prompt, err := os.ReadFile(promptFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(prompt), "Pasta compartilhada da tarefa: "+sharedDir) || !strings.Contains(string(prompt), "Entregáveis e arquivos que outros membros precisam ver ficam aqui.") {
+		t.Fatalf("task prompt must identify the shared directory: %s", prompt)
+	}
+}
+
+func TestVerifyAddDirIsReadOnlyInSandbox(t *testing.T) {
+	base := t.TempDir()
+	runnerHome := filepath.Join(base, "runner-home")
+	settingsFile := filepath.Join(base, "settings-path")
+	fake := filepath.Join(base, "claude")
+	fixture, err := os.ReadFile(filepath.Join("testdata", "claude-2.1.323-success.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\nprevious=''\nfor arg in \"$@\"; do if [ \"$previous\" = '--settings' ]; then cp \"$arg\" \"$SETTINGS_CAPTURE\"; fi; previous=\"$arg\"; done\ncat >/dev/null\nprintf '%s' '" + strings.ReplaceAll(string(fixture), "'", "'\\''") + "'\n"
+	if err := os.WriteFile(fake, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CLAUDE_BIN", fake)
+	t.Setenv("RUNNER_HOME", runnerHome)
+	t.Setenv("SETTINGS_CAPTURE", settingsFile)
+	result := runTurn(context.Background(), brainTurnWire{
+		RunID: "run-verify-share", Agent: brainAgentWire{ID: "agent-12345678", Handle: "helper"},
+		Tools: []string{"Read", "Glob", "Grep"}, AddDirs: []string{"tasks/0193abcd1234"},
+	}, func(brainEvent) error { return nil })
+	if !result.OK {
+		t.Fatalf("verify turn failed: %+v", result)
+	}
+	settingsData, err := os.ReadFile(settingsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var settings struct {
+		Sandbox struct {
+			Filesystem struct {
+				AllowWrite []string `json:"allowWrite"`
+			} `json:"filesystem"`
+		} `json:"sandbox"`
+	}
+	if err := json.Unmarshal(settingsData, &settings); err != nil {
+		t.Fatal(err)
+	}
+	if len(settings.Sandbox.Filesystem.AllowWrite) != 0 {
+		t.Fatalf("verify must not gain sandbox write access: %+v", settings.Sandbox.Filesystem.AllowWrite)
+	}
+}
+
+func TestTaskAddDirsRejectPathsOutsideTasksBeforeStartingClaude(t *testing.T) {
+	base := t.TempDir()
+	started := filepath.Join(base, "started")
+	fake := filepath.Join(base, "claude")
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\ntouch \"$STARTED\"\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CLAUDE_BIN", fake)
+	t.Setenv("RUNNER_HOME", filepath.Join(base, "runner-home"))
+	t.Setenv("STARTED", started)
+	for _, addDir := range []string{"../outside", "agents/helper", "tasks/../agents", "/tmp/outside", "tasks"} {
+		result := runTurn(context.Background(), brainTurnWire{
+			Agent:   brainAgentWire{ID: "agent-12345678", Handle: "helper"},
+			AddDirs: []string{addDir},
+		}, func(brainEvent) error { return nil })
+		if result.Error == nil || result.Error.Code != "protocol" {
+			t.Errorf("invalid addDirs path %q was not rejected: %+v", addDir, result)
+		}
+	}
+	if _, err := os.Stat(started); !os.IsNotExist(err) {
+		t.Fatalf("invalid task directories must not start Claude: %v", err)
+	}
+}
+
 func TestA4PromptIsStdinAndResumeIsAnArgument(t *testing.T) {
 	fixture, err := os.ReadFile(filepath.Join("testdata", "claude-2.1.323-success.jsonl"))
 	if err != nil {

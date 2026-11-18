@@ -1,7 +1,7 @@
 import { ApiError, type ChatApi } from './api';
+import { createFakeWorkspace } from './fakeWorkspace';
 import type { Realtime, RealtimeHandlers } from './realtime';
 import type {
-  AgentDTO,
   ApprovalDTO,
   ChannelDTO,
   MessageDTO,
@@ -36,24 +36,6 @@ const msg = (
   ...over,
 });
 
-const fakeAgent = (
-  id: string,
-  handle: string,
-  name: string,
-  role: AgentDTO['role'],
-): AgentDTO => ({
-  id,
-  handle,
-  name,
-  description: role === 'workspace_bot' ? 'Bot do workspace' : '',
-  instructions: '',
-  model: null,
-  effort: null,
-  role,
-  avatar: null,
-  machineId: null,
-  createdAt: new Date().toISOString(),
-});
 const fakeChannel = (id: string, name: string): ChannelDTO => ({
   id,
   name,
@@ -190,41 +172,13 @@ export function createFakeChat() {
       status(run, 'waiting_input');
     });
   };
-  const team: AgentDTO[] = [
-    fakeAgent('a1', 'yardie', 'Yardie', 'workspace_bot'),
-    fakeAgent('a2', 'bolt', 'Bolt', 'agent'),
-  ];
+  const ws = createFakeWorkspace(emit);
   const chans: ChannelDTO[] = [
     fakeChannel('c1', 'geral'),
     fakeChannel('c2', 'dev-time'),
   ];
   const api: ChatApi = {
-    agents: async () => [...team],
-    createAgent: async (_o, input) => {
-      if (team.some((a) => a.handle === input.handle)) throw new ApiError(409);
-      const a = {
-        ...fakeAgent(`a${++counter}`, input.handle, input.name, 'agent'),
-        ...input,
-      };
-      team.push(a as AgentDTO);
-      return a as AgentDTO;
-    },
-    updateAgent: async (_o, id, input) => {
-      const i = team.findIndex((a) => a.id === id);
-      const prev = team[i];
-      if (!prev) throw new ApiError(404);
-      const next = { ...prev, ...input } as AgentDTO;
-      team[i] = next;
-      return next;
-    },
-    deleteAgent: async (_o, id) => {
-      const a = team.find((x) => x.id === id);
-      if (a?.role === 'workspace_bot') throw new ApiError(409, 'workspace_bot');
-      team.splice(
-        team.findIndex((x) => x.id === id),
-        1,
-      );
-    },
+    ...ws.api,
     createChannel: async (_o, input) => {
       const c = {
         ...fakeChannel(`c${++counter}`, input.name),
@@ -261,7 +215,7 @@ export function createFakeChat() {
       members: [{ id: 'm1', name: 'Ana' }],
       agents: [
         { id: 'a1', name: 'Yardie', handle: 'yardie', avatar: null },
-        { id: 'a2', name: 'Bolt', handle: 'bolt', avatar: null },
+        { id: 'a2', name: 'Revisor', handle: 'revisor', avatar: null },
       ],
     }),
     messages: async (_o, channelId, opts) =>
@@ -276,22 +230,6 @@ export function createFakeChat() {
             approvals: [...approvals.values()],
             questions: [...questions.values()],
           },
-    tasks: async () => [],
-    task: async () => {
-      throw new ApiError(404);
-    },
-    createTask: async () => {
-      throw new ApiError(400, 'invalid_body');
-    },
-    commentTask: async () => {
-      throw new ApiError(409, 'task_closed');
-    },
-    cancelTask: async () => {
-      throw new ApiError(409, 'task_closed');
-    },
-    updateTask: async () => {
-      throw new ApiError(409, 'task_closed');
-    },
     decideApproval: async (_o, id, decision) => {
       const prev = approvals.get(id);
       if (!prev) throw new ApiError(404);

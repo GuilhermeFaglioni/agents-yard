@@ -94,6 +94,9 @@ func (j *BrainError) UnmarshalJSON(value []byte) error {
 type BrainEvent interface{}
 
 type BrainTurnWire struct {
+	// AddDirs corresponds to the JSON schema field "addDirs".
+	AddDirs []string `json:"addDirs,omitempty,omitzero" yaml:"addDirs,omitempty" mapstructure:"addDirs,omitempty"`
+
 	// Agent corresponds to the JSON schema field "agent".
 	Agent BrainTurnWireAgent `json:"agent" yaml:"agent" mapstructure:"agent"`
 
@@ -1143,8 +1146,8 @@ func (j *Welcome) UnmarshalJSON(value []byte) error {
 	if err := json.Unmarshal(value, &plain); err != nil {
 		return err
 	}
-	if 5 > plain.ProtocolVersion {
-		return fmt.Errorf("field %s: must be >= %v", "protocolVersion", 5)
+	if 6 > plain.ProtocolVersion {
+		return fmt.Errorf("field %s: must be >= %v", "protocolVersion", 6)
 	}
 	*j = Welcome(plain)
 	return nil

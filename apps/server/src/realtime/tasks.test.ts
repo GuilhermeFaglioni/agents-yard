@@ -1,7 +1,7 @@
 import { afterEach, expect, it } from 'bun:test';
 import { newId, schema } from '@agents-yard/db';
 import { createTestDb } from '@agents-yard/db/testing';
-import type { TaskDTO, TaskEventDTO } from '@agents-yard/engine';
+import type { MessageDTO, TaskDTO, TaskEventDTO } from '@agents-yard/engine';
 import { createAuth } from '../auth';
 import { createTestSession } from '../test-auth';
 import { createBrowserRealtime } from './browser';
@@ -37,8 +37,30 @@ it('hydrates task references and sends them only to channel members', async () =
     channelId,
     memberId,
   });
+  const agentId = newId();
+  await db.insert(schema.agents).values({
+    id: agentId,
+    orgId,
+    name: 'Reviewer',
+    handle: 'reviewer',
+    instructions: '',
+    brain: 'claude_code',
+  });
 
   const taskId = newId();
+  await db.insert(schema.tasks).values({
+    id: taskId,
+    orgId,
+    originChannelId: channelId,
+    title: 'Review README',
+    description: '',
+    criteria: [{ id: 'criterion-1', text: 'Install steps are current' }],
+    assigneeKind: 'agent',
+    assigneeAgentId: agentId,
+    verifierAgentId: agentId,
+    createdByMemberId: memberId,
+    status: 'in_progress',
+  });
   const task: TaskDTO = {
     id: taskId,
     channelId,
@@ -46,10 +68,17 @@ it('hydrates task references and sends them only to channel members', async () =
     description: '',
     criteria: [{ id: 'criterion-1', text: 'Install steps are current' }],
     status: 'in_progress',
-    assignee: { id: 'agent-1', handle: 'reviewer', name: 'Reviewer' },
+    assignee: {
+      kind: 'agent',
+      id: 'agent-1',
+      handle: 'reviewer',
+      name: 'Reviewer',
+      avatar: null,
+    },
     verifier: { id: 'agent-2', handle: 'yardie', name: 'Yardie' },
     createdBy: { kind: 'member', id: memberId, name: 'Member' },
     sourceMessageId: null,
+    origin: { channelId, channelName: 'general', messageId: null },
     parentTaskId: null,
     rootTaskId: null,
     blocker: null,
@@ -57,6 +86,9 @@ it('hydrates task references and sends them only to channel members', async () =
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
     completedAt: null,
+    subtasks: [],
+    progress: { done: 0, total: 0 },
+    hasBlockedChild: false,
   };
   const taskEvent: TaskEventDTO = {
     id: 'event-1',
@@ -66,6 +98,18 @@ it('hydrates task references and sends them only to channel members', async () =
     actor: { kind: 'member', id: memberId, name: 'Member' },
     data: { title: task.title },
     createdAt: new Date().toISOString(),
+  };
+  const message: MessageDTO = {
+    id: 'message-1',
+    channelId: null,
+    body: 'Task update',
+    hop: 0,
+    createdAt: new Date().toISOString(),
+    clientId: null,
+    rootMessageId: null,
+    taskId,
+    author: { kind: 'system' },
+    runId: null,
   };
   let hydratedTasks = 0;
   const eventBus = createMemoryEventBus();
@@ -82,7 +126,7 @@ it('hydrates task references and sends them only to channel members', async () =
     eventBus,
     engine: {
       async loadMessage() {
-        throw new Error('Unexpected message reference');
+        return message;
       },
       async loadRun() {
         throw new Error('Unexpected run reference');
@@ -93,6 +137,24 @@ it('hydrates task references and sends them only to channel members', async () =
       },
       async loadTaskEvent() {
         return taskEvent;
+      },
+      async loadAgent() {
+        return {
+          id: agentId,
+          handle: 'reviewer',
+          name: 'Reviewer',
+          description: '',
+          instructions: '',
+          model: null,
+          effort: null,
+          role: 'agent',
+          avatar: null,
+          machineId: null,
+          createdAt: new Date().toISOString(),
+          teams: [],
+          activity: { state: 'working', runId: 'private-run', taskId },
+          openTasks: 1,
+        };
       },
     },
   });
@@ -128,14 +190,235 @@ it('hydrates task references and sends them only to channel members', async () =
     taskId,
     eventId: taskEvent.id,
   });
+  await eventBus.publish({
+    type: 'message.created',
+    orgId,
+    channelId: null,
+    messageId: message.id,
+    taskId,
+  });
 
   expect(memberFrames.map((frame) => JSON.parse(frame))).toEqual([
     { type: 'task.updated', task },
     { type: 'task.event', taskId, event: taskEvent },
+    { type: 'message.created', message },
   ]);
   expect(orgFrames).toEqual([]);
   expect(hydratedTasks).toBe(1);
+  await eventBus.publish({ type: 'agent.activity', orgId, agentId });
+  expect(JSON.parse(memberFrames.at(-1) ?? 'null')).toMatchObject({
+    type: 'agent.activity',
+    activity: { taskId },
+  });
+  expect(JSON.parse(orgFrames.at(-1) ?? 'null')).toMatchObject({
+    type: 'agent.activity',
+    activity: { state: 'working', runId: 'private-run' },
+  });
+  expect(JSON.parse(orgFrames.at(-1) ?? 'null').activity).not.toHaveProperty(
+    'taskId',
+  );
   realtime.close(memberSocket);
   realtime.close(orgSocket);
+  await realtime.closeAll();
+}, 20_000);
+
+it('routes channel-less run deltas, steps, approvals and questions by task visibility', async () => {
+  const db = await createTestDb();
+  databases.push(db);
+  const creator = await createTestSession(db);
+  const peer = await createTestSession(db);
+  const orgId = newId();
+  const creatorMemberId = newId();
+  const peerMemberId = newId();
+  const agentId = newId();
+  const taskId = newId();
+  const runId = newId();
+  const triggerMessageId = newId();
+  const approvalId = newId();
+  const questionId = newId();
+  await db.insert(schema.organizations).values({
+    id: orgId,
+    name: 'Org',
+    slug: orgId,
+  });
+  await db.insert(schema.members).values([
+    {
+      id: creatorMemberId,
+      orgId,
+      userId: creator.user.id,
+      role: 'member',
+    },
+    { id: peerMemberId, orgId, userId: peer.user.id, role: 'member' },
+  ]);
+  await db.insert(schema.agents).values({
+    id: agentId,
+    orgId,
+    name: 'Reviewer',
+    handle: 'reviewer',
+    instructions: '',
+    brain: 'claude_code',
+  });
+  await db.insert(schema.tasks).values({
+    id: taskId,
+    orgId,
+    title: 'Channel-less review',
+    description: '',
+    criteria: [{ id: 'criterion-1', text: 'Review is complete' }],
+    assigneeKind: 'agent',
+    assigneeAgentId: agentId,
+    verifierAgentId: agentId,
+    createdByMemberId: creatorMemberId,
+    status: 'in_progress',
+  });
+  await db.insert(schema.messages).values({
+    id: triggerMessageId,
+    orgId,
+    channelId: null,
+    authorKind: 'system',
+    body: 'Review the task',
+    hop: 0,
+    taskId,
+  });
+  await db.insert(schema.agentRuns).values({
+    id: runId,
+    orgId,
+    agentId,
+    channelId: null,
+    triggerMessageId,
+    status: 'running',
+    hop: 1,
+    turnSeq: 1,
+    transcript: { version: 1, turns: [] },
+    reason: 'task',
+    taskId,
+  });
+  await db.insert(schema.approvals).values({
+    id: approvalId,
+    orgId,
+    runId,
+    agentId,
+    channelId: null,
+    toolName: 'Read',
+    input: {},
+    actionHash: 'hash',
+    title: 'Read a file',
+    detail: 'Review request',
+  });
+  await db.insert(schema.agentQuestions).values({
+    id: questionId,
+    orgId,
+    runId,
+    agentId,
+    channelId: null,
+    askedMemberId: creatorMemberId,
+    question: 'Which version?',
+  });
+  const auth = createAuth({
+    db,
+    secret: 'test-secret-that-is-at-least-32-characters-long',
+    baseURL: 'http://localhost:3000',
+    trustedOrigins: ['http://localhost:3000'],
+    rateLimit: false,
+  });
+  const eventBus = createMemoryEventBus();
+  const realtime = createBrowserRealtime({
+    db,
+    auth,
+    eventBus,
+    engine: {
+      async loadMessage() {
+        throw new Error('Unexpected message reference');
+      },
+      async loadRun() {
+        throw new Error('Unexpected run reference');
+      },
+    },
+  });
+  await realtime.ready;
+  const creatorFrames: string[] = [];
+  const peerFrames: string[] = [];
+  const creatorSocket = {
+    send: (frame: string) => creatorFrames.push(frame),
+    close() {},
+  };
+  const peerSocket = {
+    send: (frame: string) => peerFrames.push(frame),
+    close() {},
+  };
+  const url = `http://localhost/api/ws?orgId=${orgId}`;
+  await realtime.open(
+    creatorSocket,
+    new Request(url, { headers: { cookie: creator.cookie } }),
+  );
+  await realtime.open(
+    peerSocket,
+    new Request(url, { headers: { cookie: peer.cookie } }),
+  );
+
+  await realtime.publishDelta({
+    type: 'run.delta',
+    orgId,
+    channelId: null,
+    taskId,
+    runId,
+    text: 'streaming output',
+  });
+  await realtime.publishStep({
+    type: 'run.step',
+    step: {
+      runId,
+      channelId: null,
+      taskId,
+      seq: 1,
+      kind: 'tool_result',
+      toolUseId: 'tool-1',
+      name: null,
+      agent: null,
+      task: null,
+      summary: 'Review complete',
+      ok: true,
+      createdAt: new Date().toISOString(),
+    },
+  });
+  await eventBus.publish({
+    type: 'approval.updated',
+    orgId,
+    channelId: null,
+    taskId,
+    approvalId,
+  });
+  await eventBus.publish({
+    type: 'question.updated',
+    orgId,
+    channelId: null,
+    taskId,
+    questionId,
+  });
+
+  for (const frames of [creatorFrames, peerFrames]) {
+    const events = frames.map(
+      (frame) =>
+        JSON.parse(frame) as {
+          type: string;
+          taskId?: string;
+          text?: string;
+          step?: { taskId: string };
+          approval?: { taskId: string };
+          question?: { taskId: string };
+        },
+    );
+    expect(events.map(({ type }) => type)).toEqual([
+      'run.delta',
+      'run.step',
+      'approval.updated',
+      'question.updated',
+    ]);
+    expect(events[0]).toMatchObject({ taskId, text: 'streaming output' });
+    expect(events[1]).toMatchObject({ step: { taskId } });
+    expect(events[2]).toMatchObject({ taskId, approval: { taskId } });
+    expect(events[3]).toMatchObject({ taskId, question: { taskId } });
+  }
+  realtime.close(creatorSocket);
+  realtime.close(peerSocket);
   await realtime.closeAll();
 }, 20_000);

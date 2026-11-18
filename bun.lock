@@ -18,6 +18,7 @@
         "@agents-yard/engine": "workspace:*",
         "@agents-yard/protocol": "workspace:*",
         "@agents-yard/providers": "workspace:*",
+        "@agents-yard/ui": "workspace:*",
         "better-auth": "^1.4.9",
         "drizzle-orm": "^0.44.7",
         "graphile-worker": "^0.18.0",

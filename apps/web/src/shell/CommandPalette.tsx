@@ -1,0 +1,103 @@
+import { useId, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { Modal } from '../ui/Modal';
+
+export type PaletteItem = {
+  id: string;
+  kind: 'channel' | 'agent' | 'team' | 'task';
+  label: string;
+  hint?: string;
+  href: string;
+};
+
+export function filterItems(
+  items: PaletteItem[],
+  query: string,
+): PaletteItem[] {
+  const q = query.trim().toLowerCase().replace(/^[#@]/, '');
+  if (!q) return items;
+  return items.filter((i) =>
+    `${i.label} ${i.hint ?? ''}`.toLowerCase().includes(q),
+  );
+}
+
+const ICON = { channel: '#', agent: '@', team: '◫', task: '✓' } as const;
+
+/** ⌘K (README §4): ir a canal, agente ou tarefa. Setas navegam, Enter vai, Esc fecha. */
+export function CommandPalette({
+  items,
+  onGo,
+  onClose,
+}: {
+  items: PaletteItem[];
+  onGo: (item: PaletteItem) => void;
+  onClose: () => void;
+}) {
+  const { t } = useTranslation();
+  const listId = useId();
+  const [query, setQuery] = useState('');
+  const [active, setActive] = useState(0);
+  const shown = useMemo(() => filterItems(items, query), [items, query]);
+  const index = Math.min(active, Math.max(0, shown.length - 1));
+  return (
+    <Modal title={t('searchTitle')} onClose={onClose}>
+      <input
+        className="ay-field"
+        role="combobox"
+        aria-expanded="true"
+        aria-controls={listId}
+        aria-activedescendant={shown[index] ? `${listId}-${index}` : undefined}
+        aria-autocomplete="list"
+        aria-label={t('searchTitle')}
+        placeholder={t('searchPlaceholder')}
+        value={query}
+        onChange={(e) => {
+          setQuery(e.target.value);
+          setActive(0);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            setActive(Math.min(index + 1, shown.length - 1));
+          } else if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            setActive(Math.max(index - 1, 0));
+          } else if (e.key === 'Enter') {
+            e.preventDefault();
+            const it = shown[index];
+            if (it) onGo(it);
+          }
+        }}
+      />
+      <div
+        className="ay-palette"
+        id={listId}
+        role="listbox"
+        aria-label={t('searchTitle')}
+      >
+        {shown.length === 0 && (
+          <div className="ay-palette-empty">{t('searchEmpty')}</div>
+        )}
+        {shown.map((it, i) => (
+          <div
+            key={`${it.kind}-${it.id}`}
+            id={`${listId}-${i}`}
+            role="option"
+            aria-selected={i === index}
+            tabIndex={-1}
+            className="ay-palette-item"
+            onMouseEnter={() => setActive(i)}
+            onClick={() => onGo(it)}
+            onKeyDown={(e) => e.key === 'Enter' && onGo(it)}
+          >
+            <span className="hash" aria-hidden="true">
+              {ICON[it.kind]}
+            </span>
+            <span className="lbl">{it.label}</span>
+            {it.hint && <small>{it.hint}</small>}
+          </div>
+        ))}
+      </div>
+    </Modal>
+  );
+}

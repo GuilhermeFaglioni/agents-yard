@@ -9,8 +9,9 @@ import {
   topicPatch,
 } from '../team/settings';
 import { chiefOptions } from '../team/validate';
+import { Switch } from '../ui/Switch';
 
-/** Painel "Configurar canal" (§7): tópico, membros, chefe e "Agentes respondem sempre". */
+/** Aba "Configurar" do painel do canal (§7): tópico, membros, chefe e "Agentes respondem sempre". */
 export function ChannelSettings({
   channel,
   people,
@@ -22,7 +23,6 @@ export function ChannelSettings({
   onRemoveAgent,
   onAddPerson,
   onRemovePerson,
-  onClose,
 }: {
   channel: ChannelDTO;
   people: { id: string; name: string }[];
@@ -35,7 +35,6 @@ export function ChannelSettings({
   onRemoveAgent: (agentId: string) => Promise<unknown>;
   onAddPerson?: (id: string) => Promise<unknown>;
   onRemovePerson?: (id: string) => Promise<unknown>;
-  onClose: () => void;
 }) {
   const { t } = useTranslation();
   // null = não editado: o campo acompanha o valor externo (troca de canal, channel.updated)
@@ -46,18 +45,8 @@ export function ChannelSettings({
   const outside = allAgents.filter((a) => !memberIds.includes(a.id));
 
   return (
-    <aside className="ay-panel" aria-label={t('channelSettingsTitle')}>
-      <header className="ay-panel-head">
-        <h2>{t('channelSettingsTitle')}</h2>
-        <button
-          type="button"
-          className="ay-btn ghost sm"
-          aria-label={t('close')}
-          onClick={onClose}
-        >
-          ✕
-        </button>
-      </header>
+    <div className="ay-settings">
+      <div className="ay-k">{t('channelSettingsTitle')}</div>
       <label className="ay-label">
         {t('channelTopic')}
         <input
@@ -88,23 +77,20 @@ export function ChannelSettings({
           ))}
         </select>
       </label>
-      <div className="ay-switch-row">
+      <div className="ay-field-row">
         <span id="ay-always-label">
           {t('alwaysReply')}
           <small>{t('alwaysReplyHint')}</small>
         </span>
-        <button
-          type="button"
-          role="switch"
-          className="ay-switch"
-          aria-checked={channel.agentsAlwaysReply}
-          aria-labelledby="ay-always-label"
-          onClick={() =>
+        <Switch
+          checked={channel.agentsAlwaysReply}
+          labelledBy="ay-always-label"
+          onChange={() =>
             void onPatch(alwaysReplyPatch(channel.agentsAlwaysReply))
           }
         />
       </div>
-      <h3 className="ay-panel-sec">{t('channelPeople')}</h3>
+      <div className="ay-k">{t('channelPeople')}</div>
       <ul className="ay-list">
         {people.map((p) => (
           <li key={p.id}>
@@ -134,7 +120,7 @@ export function ChannelSettings({
             </li>
           ))}
       </ul>
-      <h3 className="ay-panel-sec">{t('channelAgents')}</h3>
+      <div className="ay-k">{t('channelAgents')}</div>
       <ul className="ay-list">
         {memberAgents.map((a) => (
           <li key={a.id}>
@@ -165,6 +151,6 @@ export function ChannelSettings({
           </li>
         ))}
       </ul>
-    </aside>
+    </div>
   );
 }

@@ -56,6 +56,7 @@ async function fixture() {
             type: event.type,
             orgId: event.orgId,
             channelId: event.channelId,
+            taskId: event.taskId,
             approvalId: event.approval.id,
           });
         else if (event.type === 'question.updated')
@@ -63,6 +64,7 @@ async function fixture() {
             type: event.type,
             orgId: event.orgId,
             channelId: event.channelId,
+            taskId: event.taskId,
             questionId: event.question.id,
           });
         else if (event.type !== 'run.step') await eventBus.publish(event);
@@ -166,6 +168,9 @@ describe('server API', () => {
     expect(response.status).toBe(200);
     const payload = (await response.json()) as {
       agents: {
+        teams: { id: string; name: string }[];
+        activity: { state: string };
+        openTasks: number;
         handle: string;
         description: string;
         effort: string | null;
@@ -178,8 +183,67 @@ describe('server API', () => {
       description: '',
       effort: null,
       role: 'agent',
+      teams: [],
+      activity: { state: 'offline' },
+      openTasks: 0,
     });
   }, 20_000);
+
+  it('omits invisible task ids from the agents list activity', async () => {
+    const { db, app, engine } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId, memberId } = await addMemberChannel(db, owner.user.id, {
+      agent: true,
+    });
+    const outsider = await createTestSession(db);
+    await db.insert(schema.members).values({
+      id: newId(),
+      orgId,
+      userId: outsider.user.id,
+      role: 'member',
+    });
+    const [agent] = await db
+      .select()
+      .from(schema.agents)
+      .where(eq(schema.agents.orgId, orgId));
+    if (!agent) throw new Error('Activity agent was not seeded');
+    const privateChannelId = newId();
+    await db.insert(schema.channels).values({
+      id: privateChannelId,
+      orgId,
+      name: 'private',
+    });
+    await db.insert(schema.channelMembers).values({
+      id: newId(),
+      orgId,
+      channelId: privateChannelId,
+      memberId,
+    });
+    const task = await engine.createTask({
+      orgId,
+      originChannelId: privateChannelId,
+      author: { kind: 'member', memberId },
+      title: 'Private active task',
+      criteria: ['Review is complete'],
+      assignee: { kind: 'agent', id: agent.id },
+      verifierAgentId: agent.id,
+    });
+
+    const readAgents = async (cookie: string) => {
+      const response = await app.request(`/api/orgs/${orgId}/agents`, {
+        headers: { cookie },
+      });
+      expect(response.status).toBe(200);
+      return (await response.json()).agents as {
+        id: string;
+        activity: { taskId?: string };
+      }[];
+    };
+    expect((await readAgents(owner.cookie))[0]?.activity.taskId).toBe(task.id);
+    expect((await readAgents(outsider.cookie))[0]?.activity).not.toHaveProperty(
+      'taskId',
+    );
+  });
 
   it('creates an agent, applies the unique organization machine, and adds requested channels', async () => {
     const { db, app } = await fixture();
@@ -268,11 +332,33 @@ describe('server API', () => {
     const patched = await app.request(`/api/orgs/${orgId}/agents/${agentId}`, {
       method: 'PATCH',
       headers,
-      body: JSON.stringify({ description: 'Updated', effort: 'xhigh' }),
+      body: JSON.stringify({
+        description: 'Updated',
+        effort: 'xhigh',
+        avatar: {
+          skin: 3,
+          hair: 'coque',
+          hairC: 0,
+          eyes: 'cilios',
+          facial: 'nenhum',
+          glasses: 'redondo',
+          head: 'nenhum',
+          outfit: 'blazer',
+          outC: 1,
+          bg: 0,
+          badge: 1,
+        },
+      }),
     });
     expect(patched.status).toBe(200);
     expect(await patched.json()).toMatchObject({
-      agent: { id: agentId, description: 'Updated', effort: 'xhigh' },
+      agent: {
+        id: agentId,
+        description: 'Updated',
+        effort: 'xhigh',
+        avatar: { hair: 'coque' },
+        activity: { state: 'offline' },
+      },
     });
 
     const removed = await app.request(`/api/orgs/${orgId}/agents/${agentId}`, {
@@ -1591,6 +1677,7 @@ describe('server API', () => {
       orgId,
       channelId,
       runId,
+      taskId: null,
       text: 'partial',
     });
     const events = received.map(
@@ -1851,10 +1938,10 @@ describe('server API', () => {
         'content-type': 'application/json',
       },
       body: JSON.stringify({
-        channelId,
+        originChannelId: channelId,
         title: 'Review README',
         criteria: ['Installation steps are current'],
-        assigneeAgentId: agent.id,
+        assignee: { kind: 'agent', id: agent.id },
       }),
     });
     expect(response.status).toBe(201);
@@ -2012,6 +2099,392 @@ describe('server API', () => {
     });
   });
 
+  it('loads ordered agent messages and runs in task detail', async () => {
+    const { db, app, engine } = await fixture();
+    const session = await createTestSession(db);
+    const { orgId, channelId, memberId } = await addMemberChannel(
+      db,
+      session.user.id,
+      { agent: true },
+    );
+    const [agent] = await db
+      .select()
+      .from(schema.agents)
+      .where(eq(schema.agents.orgId, orgId));
+    if (!agent) throw new Error('Task agent was not seeded');
+    await db
+      .update(schema.agents)
+      .set({ role: 'workspace_bot' })
+      .where(eq(schema.agents.id, agent.id));
+    const task = await engine.createTask({
+      orgId,
+      originChannelId: channelId,
+      author: { kind: 'member', memberId },
+      title: 'Reload activity',
+      criteria: ['History is restored'],
+      assignee: { kind: 'agent', id: agent.id },
+      verifierAgentId: agent.id,
+    });
+    const [anchor] = await db
+      .select()
+      .from(schema.messages)
+      .where(eq(schema.messages.taskId, task.id));
+    if (!anchor) throw new Error('Task anchor was not created');
+    const [initialRun] = await db
+      .select()
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.taskId, task.id));
+    if (!initialRun) throw new Error('Task run was not created');
+
+    const earlier = new Date(Date.now() - 20_000);
+    const later = new Date(Date.now() - 10_000);
+    await db
+      .update(schema.agentRuns)
+      .set({ createdAt: earlier })
+      .where(eq(schema.agentRuns.id, initialRun.id));
+    await db.insert(schema.messages).values([
+      {
+        id: newId(),
+        orgId,
+        channelId,
+        authorKind: 'agent',
+        authorAgentId: agent.id,
+        body: 'First agent update',
+        hop: 0,
+        runId: initialRun.id,
+        taskId: task.id,
+        createdAt: earlier,
+      },
+      {
+        id: newId(),
+        orgId,
+        channelId,
+        authorKind: 'member',
+        authorMemberId: memberId,
+        body: 'Member message is not agent activity',
+        hop: 0,
+        taskId: task.id,
+        createdAt: new Date(earlier.getTime() + 5_000),
+      },
+      {
+        id: newId(),
+        orgId,
+        channelId,
+        authorKind: 'agent',
+        authorAgentId: agent.id,
+        body: 'Second agent update',
+        hop: 0,
+        runId: initialRun.id,
+        taskId: task.id,
+        createdAt: later,
+      },
+    ]);
+    const laterRunId = newId();
+    await db.insert(schema.agentRuns).values({
+      id: laterRunId,
+      orgId,
+      agentId: agent.id,
+      channelId,
+      triggerMessageId: anchor.id,
+      status: 'done',
+      hop: 0,
+      reason: 'verify',
+      taskId: task.id,
+      transcript: { version: 1, turns: [] },
+      createdAt: later,
+    });
+
+    const response = await app.request(`/api/orgs/${orgId}/tasks/${task.id}`, {
+      headers: { cookie: session.cookie },
+    });
+
+    expect(response.status).toBe(200);
+    const payload = (await response.json()) as {
+      messages: { body: string; taskId: string; author: { kind: string } }[];
+      runs: { id: string; taskId: string; reason: string }[];
+    };
+    expect(payload.messages.map(({ body }) => body)).toEqual([
+      'First agent update',
+      'Second agent update',
+    ]);
+    expect(payload.messages).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          taskId: task.id,
+          author: expect.objectContaining({ kind: 'agent', id: agent.id }),
+        }),
+      ]),
+    );
+    expect(payload.runs.map(({ id }) => id)).toEqual([
+      initialRun.id,
+      laterRunId,
+    ]);
+    expect(payload.runs).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ taskId: task.id, reason: 'verify' }),
+      ]),
+    );
+  });
+
+  it('creates, lists, and deletes teams while protecting the leader membership', async () => {
+    const { db, app } = await fixture();
+    const session = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, session.user.id, {
+      agent: true,
+    });
+    const [leader] = await db
+      .select()
+      .from(schema.agents)
+      .where(eq(schema.agents.orgId, orgId));
+    if (!leader) throw new Error('Team leader agent was not seeded');
+    const create = await app.request(`/api/orgs/${orgId}/teams`, {
+      method: 'POST',
+      headers: {
+        cookie: session.cookie,
+        origin: 'http://localhost:3000',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ name: 'Dev', leaderAgentId: leader.id }),
+    });
+    expect(create.status).toBe(201);
+    const { team } = (await create.json()) as {
+      team: { id: string; members: { id: string }[] };
+    };
+    expect(team.members.map(({ id }) => id)).toContain(leader.id);
+
+    const teammateId = newId();
+    await db.insert(schema.agents).values({
+      id: teammateId,
+      orgId,
+      name: 'Teammate',
+      handle: 'teammate',
+      instructions: '',
+      brain: 'claude_code',
+    });
+    const addMember = await app.request(
+      `/api/orgs/${orgId}/teams/${team.id}/members/${teammateId}`,
+      {
+        method: 'POST',
+        headers: { cookie: session.cookie, origin: 'http://localhost:3000' },
+      },
+    );
+    expect(addMember.status).toBe(200);
+    const addMemberPayload = (await addMember.json()) as {
+      team: { members: { id: string }[] };
+    };
+    expect(
+      addMemberPayload.team.members.some(({ id }) => id === teammateId),
+    ).toBe(true);
+    const patched = await app.request(`/api/orgs/${orgId}/teams/${team.id}`, {
+      method: 'PATCH',
+      headers: {
+        cookie: session.cookie,
+        origin: 'http://localhost:3000',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ name: 'Product', description: 'Builds apps' }),
+    });
+    expect(patched.status).toBe(200);
+    expect(await patched.json()).toMatchObject({
+      team: { name: 'Product', description: 'Builds apps' },
+    });
+
+    const removeLeader = await app.request(
+      `/api/orgs/${orgId}/teams/${team.id}/members/${leader.id}`,
+      {
+        method: 'DELETE',
+        headers: { cookie: session.cookie, origin: 'http://localhost:3000' },
+      },
+    );
+    expect(removeLeader.status).toBe(409);
+    const listed = await app.request(`/api/orgs/${orgId}/teams`, {
+      headers: { cookie: session.cookie },
+    });
+    expect(await listed.json()).toMatchObject({
+      teams: [{ id: team.id, name: 'Product', leader: { id: leader.id } }],
+    });
+
+    const deleted = await app.request(`/api/orgs/${orgId}/teams/${team.id}`, {
+      method: 'DELETE',
+      headers: { cookie: session.cookie, origin: 'http://localhost:3000' },
+    });
+    expect(deleted.status).toBe(204);
+    expect(
+      await (
+        await app.request(`/api/orgs/${orgId}/teams`, {
+          headers: { cookie: session.cookie },
+        })
+      ).json(),
+    ).toEqual({ teams: [] });
+  });
+
+  it('shows channel-less tasks to organization members and hides private-channel tasks from outsiders', async () => {
+    const { db, app, engine } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, owner.user.id, {
+      agent: true,
+    });
+    const outsider = await createTestSession(db);
+    const outsiderMemberId = newId();
+    await db.insert(schema.members).values({
+      id: outsiderMemberId,
+      orgId,
+      userId: outsider.user.id,
+      role: 'member',
+    });
+    const [agent] = await db
+      .select()
+      .from(schema.agents)
+      .where(eq(schema.agents.orgId, orgId));
+    if (!agent) throw new Error('Task agent was not seeded');
+    await db
+      .update(schema.agents)
+      .set({ role: 'workspace_bot' })
+      .where(eq(schema.agents.id, agent.id));
+    const privateChannelId = newId();
+    await db
+      .insert(schema.channels)
+      .values({ id: privateChannelId, orgId, name: 'private' });
+    const privateTask = await engine.createTask({
+      orgId,
+      originChannelId: privateChannelId,
+      author: { kind: 'agent', agentId: agent.id },
+      title: 'Private task',
+      criteria: ['Only channel members can see this'],
+      assignee: { kind: 'agent', id: agent.id },
+      verifierAgentId: agent.id,
+    });
+    const publicTask = await engine.createTask({
+      orgId,
+      author: { kind: 'agent', agentId: agent.id },
+      title: 'Organization task',
+      criteria: ['All organization members can see this'],
+      assignee: { kind: 'agent', id: agent.id },
+      verifierAgentId: agent.id,
+    });
+
+    const list = await app.request(`/api/orgs/${orgId}/tasks`, {
+      headers: { cookie: outsider.cookie },
+    });
+    expect(await list.json()).toMatchObject({ tasks: [{ id: publicTask.id }] });
+    const visibleDetail = await app.request(
+      `/api/orgs/${orgId}/tasks/${publicTask.id}`,
+      { headers: { cookie: outsider.cookie } },
+    );
+    expect(visibleDetail.status).toBe(200);
+    const hiddenDetail = await app.request(
+      `/api/orgs/${orgId}/tasks/${privateTask.id}`,
+      { headers: { cookie: outsider.cookie } },
+    );
+    expect(hiddenDetail.status).toBe(403);
+  });
+
+  it('completes a human task through the API and lets its creator submit another task for review', async () => {
+    const { db, app, engine } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId, memberId } = await addMemberChannel(db, owner.user.id, {
+      agent: true,
+    });
+    const [verifier] = await db
+      .select()
+      .from(schema.agents)
+      .where(eq(schema.agents.orgId, orgId));
+    if (!verifier) throw new Error('Verifier agent was not seeded');
+    await db
+      .update(schema.agents)
+      .set({ role: 'workspace_bot' })
+      .where(eq(schema.agents.id, verifier.id));
+    const assigneeSession = await createTestSession(db);
+    const assigneeMemberId = newId();
+    await db.insert(schema.members).values({
+      id: assigneeMemberId,
+      orgId,
+      userId: assigneeSession.user.id,
+      role: 'member',
+    });
+
+    const humanTask = await engine.createTask({
+      orgId,
+      author: { kind: 'member', memberId },
+      title: 'Human task',
+      criteria: ['The assigned person completed the work'],
+      assignee: { kind: 'member', id: assigneeMemberId },
+      verifierAgentId: verifier.id,
+    });
+    const criterionId = humanTask.criteria[0]?.id;
+    if (!criterionId) throw new Error('Task criterion was not created');
+    const complete = await app.request(
+      `/api/orgs/${orgId}/tasks/${humanTask.id}/complete`,
+      {
+        method: 'POST',
+        headers: {
+          cookie: assigneeSession.cookie,
+          origin: 'http://localhost:3000',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          summary: 'Done',
+          evidence: [{ criterionId, text: 'The result is available.' }],
+        }),
+      },
+    );
+    expect(complete.status).toBe(200);
+    expect(await complete.json()).toMatchObject({
+      task: { id: humanTask.id, status: 'in_review', channelId: null },
+    });
+    const verifyRuns = await db
+      .select()
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.taskId, humanTask.id));
+    expect(verifyRuns).toHaveLength(1);
+    expect(verifyRuns[0]).toMatchObject({
+      reason: 'verify',
+      status: 'queued',
+      channelId: null,
+    });
+
+    const reviewTask = await engine.createTask({
+      orgId,
+      author: { kind: 'member', memberId },
+      title: 'Review by creator',
+      criteria: ['Creator supplied evidence'],
+      assignee: { kind: 'agent', id: verifier.id },
+      verifierAgentId: verifier.id,
+    });
+    const reviewCriterionId = reviewTask.criteria[0]?.id;
+    if (!reviewCriterionId) throw new Error('Task criterion was not created');
+    const review = await app.request(
+      `/api/orgs/${orgId}/tasks/${reviewTask.id}/review`,
+      {
+        method: 'POST',
+        headers: {
+          cookie: owner.cookie,
+          origin: 'http://localhost:3000',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          summary: 'Submitted by the creator',
+          evidence: [
+            { criterionId: reviewCriterionId, text: 'Evidence supplied.' },
+          ],
+        }),
+      },
+    );
+    expect(review.status).toBe(200);
+    expect(await review.json()).toMatchObject({
+      task: { id: reviewTask.id, status: 'in_review' },
+    });
+    const reviewRuns = await db
+      .select()
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.taskId, reviewTask.id));
+    expect(
+      reviewRuns.filter(
+        ({ reason, status }) => reason === 'verify' && status === 'queued',
+      ),
+    ).toHaveLength(1);
+  });
+
   it('includes active task anchors outside the requested message page', async () => {
     const { db, app, engine } = await fixture();
     const session = await createTestSession(db);
@@ -2129,10 +2602,10 @@ describe('server API', () => {
         'content-type': 'application/json',
       },
       body: JSON.stringify({
-        channelId,
+        originChannelId: channelId,
         title: 'Task to edit',
         criteria: ['Original criterion'],
-        assigneeAgentId: agent.id,
+        assignee: { kind: 'agent', id: agent.id },
         verifierAgentId: agent.id,
       }),
     });
@@ -2225,7 +2698,7 @@ describe('server API', () => {
     });
   });
 
-  it('rejects invalid task drafts and agents outside the channel', async () => {
+  it('rejects invalid task drafts and accepts agents outside the origin channel', async () => {
     const { db, app } = await fixture();
     const session = await createTestSession(db);
     const { orgId, channelId } = await addMemberChannel(db, session.user.id, {
@@ -2255,10 +2728,10 @@ describe('server API', () => {
       method: 'POST',
       headers,
       body: JSON.stringify({
-        channelId,
+        originChannelId: channelId,
         title: 'Task',
         criteria: [],
-        assigneeAgentId: assignee.id,
+        assignee: { kind: 'agent', id: assignee.id },
       }),
     });
     expect(emptyCriteria.status).toBe(400);
@@ -2269,13 +2742,13 @@ describe('server API', () => {
       method: 'POST',
       headers,
       body: JSON.stringify({
-        channelId,
+        originChannelId: channelId,
         title: 'Task',
         criteria: Array.from(
           { length: 21 },
           (_, index) => `Criterion ${index + 1}`,
         ),
-        assigneeAgentId: assignee.id,
+        assignee: { kind: 'agent', id: assignee.id },
       }),
     });
     expect(tooManyCriteria.status).toBe(400);
@@ -2286,10 +2759,10 @@ describe('server API', () => {
       method: 'POST',
       headers,
       body: JSON.stringify({
-        channelId,
+        originChannelId: channelId,
         title: '   ',
         criteria: ['One'],
-        assigneeAgentId: assignee.id,
+        assignee: { kind: 'agent', id: assignee.id },
       }),
     });
     expect(emptyTitle.status).toBe(400);
@@ -2300,15 +2773,16 @@ describe('server API', () => {
       method: 'POST',
       headers,
       body: JSON.stringify({
-        channelId,
+        originChannelId: channelId,
         title: 'Task',
         criteria: ['One'],
-        assigneeAgentId: outsideAgentId,
+        assignee: { kind: 'agent', id: outsideAgentId },
+        verifierAgentId: assignee.id,
       }),
     });
-    expect(outside.status).toBe(400);
+    expect(outside.status).toBe(201);
     expect(await outside.json()).toMatchObject({
-      error: { code: 'agent_not_in_channel' },
+      task: { assignee: { kind: 'agent', id: outsideAgentId } },
     });
   });
 
@@ -2335,10 +2809,10 @@ describe('server API', () => {
         'content-type': 'application/json',
       },
       body: JSON.stringify({
-        channelId,
+        originChannelId: channelId,
         title: 'Cancel me',
         criteria: ['A criterion'],
-        assigneeAgentId: agent.id,
+        assignee: { kind: 'agent', id: agent.id },
       }),
     });
     const { task } = (await created.json()) as { task: { id: string } };

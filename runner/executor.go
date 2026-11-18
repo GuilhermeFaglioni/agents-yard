@@ -27,6 +27,7 @@ type brainTurnWire struct {
 	Prompt          string         `json:"prompt"`
 	ToolToken       string         `json:"toolToken"`
 	Tools           []string       `json:"tools,omitempty"`
+	AddDirs         []string       `json:"addDirs,omitempty"`
 }
 
 type brainAgentWire struct {
@@ -218,6 +219,10 @@ func runTurnWithTimeoutAndMCP(ctx context.Context, turn brainTurnWire, emit func
 	if err := os.Chmod(workDir, 0700); err != nil {
 		return failTurn("unknown", "could not protect agent working directory", false)
 	}
+	taskDirs, err := prepareTaskDirs(turn.AddDirs)
+	if err != nil {
+		return failTurn("protocol", err.Error(), false)
+	}
 	systemFile, err := os.CreateTemp("", "agents-yard-system-*.txt")
 	if err != nil {
 		return failTurn("unknown", "could not create system prompt file", false)
@@ -235,7 +240,11 @@ func runTurnWithTimeoutAndMCP(ctx context.Context, turn brainTurnWire, emit func
 	if err := systemFile.Close(); err != nil {
 		return failTurn("unknown", "could not close system prompt file", false)
 	}
-	sandboxSettingsPath, err := createSandboxSettingsFile()
+	writeDirs := []string(nil)
+	if turnHasWriteTools(turn.Tools) {
+		writeDirs = taskDirs
+	}
+	sandboxSettingsPath, err := createSandboxSettingsFile(writeDirs...)
 	if err != nil {
 		return failTurn("unknown", "could not create sandbox settings file", false)
 	}
@@ -257,6 +266,10 @@ func runTurnWithTimeoutAndMCP(ctx context.Context, turn brainTurnWire, emit func
 	args := []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--setting-sources", "", "--disable-slash-commands", "--no-chrome", "--tools", nativeTools, "--permission-mode", "acceptEdits", "--permission-prompts", "host"}
 	if bridge != nil {
 		args = append(args, "--mcp-config", bridge.configPath, "--strict-mcp-config", "--allowedTools", "mcp__yard", "--permission-prompt-tool", "mcp__yard__permission")
+	}
+	if len(taskDirs) > 0 {
+		args = append(args, "--add-dir")
+		args = append(args, taskDirs...)
 	}
 	args = append(args, "--settings", sandboxSettingsPath, "--append-system-prompt-file", systemPath)
 	if turn.Agent.Model != nil && *turn.Agent.Model != "" {
@@ -305,7 +318,11 @@ func runTurnWithTimeoutAndMCP(ctx context.Context, turn brainTurnWire, emit func
 			_ = waitProcess()
 		}
 	}()
-	input, _ := json.Marshal(map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": []any{map[string]any{"type": "text", "text": turn.Prompt}}}})
+	prompt := turn.Prompt
+	for _, taskDir := range taskDirs {
+		prompt += fmt.Sprintf("\n\nPasta compartilhada da tarefa: %s. Entregáveis e arquivos que outros membros precisam ver ficam aqui.", taskDir)
+	}
+	input, _ := json.Marshal(map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": []any{map[string]any{"type": "text", "text": prompt}}}})
 	_, writeErr := stdin.Write(append(input, '\n'))
 	closeErr := stdin.Close()
 	if writeErr != nil || closeErr != nil {
@@ -556,7 +573,7 @@ func validAgentIDPrefix(value string) bool {
 	return true
 }
 
-func createSandboxSettingsFile() (string, error) {
+func createSandboxSettingsFile(allowWritePaths ...string) (string, error) {
 	// Sem home absoluta o denyRead viraria relativo e não protegeria nada: falha fechado.
 	if home, err := os.UserHomeDir(); err != nil || !filepath.IsAbs(home) {
 		return "", fmt.Errorf("sandbox: home do usuário indisponível")
@@ -599,7 +616,8 @@ func createSandboxSettingsFile() (string, error) {
 			AutoAllowBashIfSandboxed bool `json:"autoAllowBashIfSandboxed"`
 			AllowUnsandboxedCommands bool `json:"allowUnsandboxedCommands"`
 			Filesystem               struct {
-				DenyRead []string `json:"denyRead"`
+				DenyRead   []string `json:"denyRead"`
+				AllowWrite []string `json:"allowWrite,omitempty"`
 			} `json:"filesystem"`
 			Network struct {
 				AllowedDomains []string `json:"allowedDomains"`
@@ -610,6 +628,7 @@ func createSandboxSettingsFile() (string, error) {
 	settings.Sandbox.AutoAllowBashIfSandboxed = true
 	settings.Sandbox.AllowUnsandboxedCommands = true
 	settings.Sandbox.Filesystem.DenyRead = denyRead
+	settings.Sandbox.Filesystem.AllowWrite = append([]string(nil), allowWritePaths...)
 	settings.Sandbox.Network.AllowedDomains = []string{
 		"registry.npmjs.org", "registry.yarnpkg.com", "pypi.org", "files.pythonhosted.org",
 		"proxy.golang.org", "sum.golang.org", "index.crates.io", "static.crates.io",
@@ -638,6 +657,85 @@ func createSandboxSettingsFile() (string, error) {
 		return "", err
 	}
 	return path, nil
+}
+
+func prepareTaskDirs(addDirs []string) ([]string, error) {
+	if len(addDirs) == 0 {
+		return nil, nil
+	}
+	home := os.Getenv("RUNNER_HOME")
+	if home == "" {
+		home = filepath.Join(userHome(), ".agents-yard-runner")
+	}
+	home, err := filepath.Abs(home)
+	if err != nil {
+		return nil, err
+	}
+	home, err = filepath.EvalSymlinks(home)
+	if err != nil {
+		return nil, fmt.Errorf("task directory: runner home is unavailable")
+	}
+	tasksRoot := filepath.Join(home, "tasks")
+	if err := os.Mkdir(tasksRoot, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+		return nil, err
+	}
+	tasksInfo, err := os.Lstat(tasksRoot)
+	if err != nil || tasksInfo.Mode()&os.ModeSymlink != 0 || !tasksInfo.IsDir() {
+		return nil, fmt.Errorf("task directory: tasks root must be a real directory")
+	}
+	if err := os.Chmod(tasksRoot, 0700); err != nil {
+		return nil, err
+	}
+	tasksRootReal, err := filepath.EvalSymlinks(tasksRoot)
+	if err != nil {
+		return nil, err
+	}
+	resolved := make([]string, 0, len(addDirs))
+	seen := make(map[string]struct{}, len(addDirs))
+	for _, addDir := range addDirs {
+		parts := strings.Split(addDir, "/")
+		if len(parts) != 2 || parts[0] != "tasks" || !regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`).MatchString(parts[1]) {
+			return nil, fmt.Errorf("task directory must be a relative tasks/<id> path")
+		}
+		if _, exists := seen[parts[1]]; exists {
+			continue
+		}
+		seen[parts[1]] = struct{}{}
+		candidate := filepath.Join(tasksRootReal, parts[1])
+		if err := os.Mkdir(candidate, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+			return nil, err
+		}
+		info, err := os.Lstat(candidate)
+		if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return nil, fmt.Errorf("task directory must be a real directory")
+		}
+		if err := os.Chmod(candidate, 0700); err != nil {
+			return nil, err
+		}
+		realPath, err := filepath.EvalSymlinks(candidate)
+		if err != nil {
+			return nil, err
+		}
+		rel, err := filepath.Rel(tasksRootReal, realPath)
+		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return nil, fmt.Errorf("resolved task directory escapes tasks root")
+		}
+		resolved = append(resolved, realPath)
+	}
+	return resolved, nil
+}
+
+func turnHasWriteTools(tools []string) bool {
+	if tools == nil {
+		return true
+	}
+	for _, tool := range tools {
+		switch tool {
+		case "Bash", "Edit", "Write", "NotebookEdit":
+			return true
+		}
+	}
+	return false
 }
 
 func agentWorkDir(agent brainAgentWire) (string, error) {

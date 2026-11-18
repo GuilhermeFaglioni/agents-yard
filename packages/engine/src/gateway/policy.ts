@@ -105,6 +105,7 @@ function pathDecision(
   runnerHome: string,
   write = false,
   readOnlyPaths: string[] = [],
+  sharedPaths: string[] = [],
 ): Decision {
   if (!value || value === '-' || /^[a-z][a-z\d+.-]*:\/\//i.test(value))
     return 'allow';
@@ -130,6 +131,13 @@ function pathDecision(
     })
   )
     return write ? 'deny' : 'allow';
+  if (
+    sharedPaths.some((base) => {
+      const resolvedBase = resolvePhysicalPath(resolve(base));
+      return resolvedBase ? inside(path, resolvedBase) : false;
+    })
+  )
+    return 'allow';
   if (value === '..' || value === '~') return 'ask';
   return inside(path, cwd) ? 'allow' : 'ask';
 }
@@ -318,7 +326,7 @@ export function evaluate(
   input: unknown,
   workdir: string,
   home: string,
-  context: { readOnlyPaths?: string[] } = {},
+  context: { readOnlyPaths?: string[]; sharedPaths?: string[] } = {},
 ): Evaluation {
   if (
     tool.includes('\0') ||
@@ -340,6 +348,7 @@ export function evaluate(
   const resolvedHome = resolvePhysicalPath(resolve(home)) ?? resolve(home);
   const cwd = resolvePhysicalPath(resolve(workdir)) ?? resolve(workdir);
   const readOnlyPaths = context.readOnlyPaths ?? [];
+  const sharedPaths = context.sharedPaths ?? [];
   const workdirParent = dirname(cwd);
   const runnerHome =
     basename(workdirParent) === 'agents'
@@ -365,7 +374,15 @@ export function evaluate(
     for (const p of paths)
       decision = merge(
         decision,
-        pathDecision(p, cwd, resolvedHome, runnerHome, write, readOnlyPaths),
+        pathDecision(
+          p,
+          cwd,
+          resolvedHome,
+          runnerHome,
+          write,
+          readOnlyPaths,
+          sharedPaths,
+        ),
       );
     const pattern = str(data.pattern);
     if (tool === 'Glob' && pattern)
@@ -379,6 +396,7 @@ export function evaluate(
             runnerHome,
             false,
             readOnlyPaths,
+            sharedPaths,
           ),
         );
     if (tool === 'Grep') {
@@ -394,6 +412,7 @@ export function evaluate(
               runnerHome,
               false,
               readOnlyPaths,
+              sharedPaths,
             ),
           );
     }

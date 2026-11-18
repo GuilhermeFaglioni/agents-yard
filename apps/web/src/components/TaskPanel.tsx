@@ -1,111 +1,248 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ApiError, type ChatApi, type TaskPatch } from '../chat/api';
-import type { TaskDTO, TaskEventDTO } from '../chat/types';
+import {
+  ApiError,
+  type ChatApi,
+  type TaskPatch,
+  type TaskSubmission,
+} from '../chat/api';
+import type { AgentDTO, TaskDTO, TaskEventDTO, TeamDTO } from '../chat/types';
+import { useTaskFeed } from '../tasks/feedContext';
 import {
   criterionView,
   isClosed,
+  isVerifying,
+  isWaitingSubtasks,
   STATUS_KEY,
   taskErrorKey,
 } from '../tasks/model';
 import { applyTaskEvent, taskDetailKey } from '../tasks/taskCache';
+import { hydrateFeed, liveRunOf, type TaskFeed } from '../tasks/taskFeed';
+import { Button } from '../ui/Button';
+import { Dialog } from '../ui/Dialog';
+import { Tag, type TagTone } from '../ui/Tag';
+import { AssigneeAvatar } from './Assignee';
 import { Markdown } from './Markdown';
+import { SubmissionModal } from './SubmissionModal';
 import { TaskForm } from './TaskForm';
 
-const bodyOf = (e: TaskEventDTO) =>
-  typeof e.data.body === 'string'
-    ? e.data.body
-    : typeof e.data.reason === 'string'
-      ? e.data.reason
-      : typeof e.data.summary === 'string'
-        ? e.data.summary
-        : '';
+const TONE: Record<TaskDTO['status'], TagTone> = {
+  open: 'info',
+  in_progress: 'info',
+  in_review: 'warn',
+  done: 'ok',
+  blocked: 'danger',
+  canceled: 'accent',
+};
 
-/** Conteúdo do painel (puro, testável): critérios com evidência/veredito, linha do tempo, comentário e cancelar. */
-export function TaskPanelView({
-  task,
-  events,
-  error,
-  busy,
-  onComment,
-  onCancel,
-  onEdit,
-  onClose,
-}: {
+const bodyOf = (e: TaskEventDTO) => {
+  const d = e.data as Record<string, unknown> | null;
+  if (!d) return '';
+  return typeof d.body === 'string'
+    ? d.body
+    : typeof d.reason === 'string'
+      ? d.reason
+      : typeof d.summary === 'string'
+        ? d.summary
+        : '';
+};
+
+export type TaskDetailProps = {
   task: TaskDTO;
   events: TaskEventDTO[];
+  /** Título da tarefa mãe (trilha ←); nulo enquanto carrega ou se não for subtarefa. */
+  parentTitle: string | null;
+  /** Nome do líder, quando a tarefa é de um time. */
+  leaderName: string | null;
+  verifying: boolean;
+  /** Em andamento com filhas abertas e sem execução ativa. */
+  waiting?: boolean;
+  /** Permissões (a UI só oferece; o servidor decide e erra com 403). */
+  canEdit: boolean;
+  canReview: boolean;
+  canComplete: boolean;
+  canCancel: boolean;
   error?: string | null;
   busy?: boolean;
-  onComment: (body: string) => void | Promise<void>;
-  onCancel: () => void | Promise<void>;
-  /** §7: presente só para o criador ou o dono da org. */
-  onEdit?: (() => void) | undefined;
-  onClose?: (() => void) | undefined;
-}) {
+  onOpenTask: (id: string) => void;
+  /** `false` = falhou: o texto digitado é preservado (o erro aparece no painel). */
+  onComment: (body: string) => void | boolean | Promise<void | boolean>;
+  onAddSubtask: (title: string) => void | boolean | Promise<void | boolean>;
+  onEdit: () => void;
+  onReview: () => void;
+  onComplete: () => void;
+  onCancel: () => void;
+  onSeeConversation?: ((channelId: string) => void) | undefined;
+};
+
+/** Aba "Detalhes" (wireframe 02): faixa, atribuída a, verificador, subtarefas, critérios, origem e ações. */
+export function TaskDetailView(p: TaskDetailProps) {
   const { t } = useTranslation();
+  const { task } = p;
   const [comment, setComment] = useState('');
-  const views = criterionView(task, events);
+  const [sub, setSub] = useState('');
+  const views = criterionView(task, p.events);
+  const passed = views.filter((v) => v.verdict === 'passed').length;
   const closed = isClosed(task.status);
   const blocked = task.status === 'blocked';
+  const canAddSub = !closed && task.status !== 'in_review';
+  const doneSubs = task.subtasks.filter((s) => s.status === 'done').length;
   return (
-    <aside className="ay-taskpanel" aria-label={task.title}>
-      <header>
-        <h3>{task.title}</h3>
-        <span className="ay-status" data-status={task.status}>
-          {t(STATUS_KEY[task.status])}
-        </span>
-        {onEdit && !closed && (
-          <button
-            type="button"
-            className="ay-btn ghost sm"
-            disabled={busy}
-            onClick={onEdit}
-          >
-            {t('taskEdit')}
-          </button>
-        )}
-        {onClose && (
-          <button
-            type="button"
-            className="ay-btn ghost sm"
-            aria-label={t('close')}
-            onClick={onClose}
-          >
-            ×
-          </button>
-        )}
-      </header>
-      <p className="meta">
-        @{task.assignee.handle} → @{task.verifier.handle}
-      </p>
-      {task.description && <Markdown text={task.description} />}
-      {blocked && task.blocker && (
-        <div className="ay-taskcard-blocker" role="alert">
-          <b>{t('taskBlockedReason')}</b>
-          <Markdown text={task.blocker.reason} />
-          {task.blocker.needs && (
+    <div className="ay-taskdetail">
+      {task.parentTaskId && (
+        <button
+          type="button"
+          className="ay-crumb"
+          onClick={() => p.onOpenTask(task.parentTaskId as string)}
+        >
+          {p.parentTitle
+            ? t('taskBackToParent', { title: p.parentTitle })
+            : t('taskBackToParentGeneric')}
+        </button>
+      )}
+      {blocked ? (
+        <div className="ay-banner danger" role="alert">
+          <b>⚠ {t('taskBannerBlocked')}</b>
+          {task.blocker && <p>{task.blocker.reason}</p>}
+          {task.blocker?.needs && (
             <p>
               <i>{t('taskBlockedNeeds')}</i> {task.blocker.needs}
             </p>
           )}
         </div>
+      ) : p.verifying ? (
+        <div className="ay-banner info" role="status">
+          <b>⏳ {t('taskBannerVerifying')}</b>
+          <p>
+            {t('taskBannerVerifyingBody', { handle: task.verifier.handle })}
+          </p>
+        </div>
+      ) : p.waiting ? (
+        <div className="ay-banner info" role="status">
+          <b>⏳ {t('taskBannerWaitingSubtasks')}</b>
+          <p>{t('taskBannerWaitingSubtasksBody')}</p>
+        </div>
+      ) : task.hasBlockedChild ? (
+        <div className="ay-banner danger" role="alert">
+          <b>⚠ {t('taskBannerChildBlocked')}</b>
+          <p>{t('taskBannerChildBlockedBody')}</p>
+        </div>
+      ) : null}
+
+      <div className="ay-td-head">
+        <h3>{task.title}</h3>
+        <Tag tone={TONE[task.status]} data-status={task.status}>
+          {t(STATUS_KEY[task.status])}
+        </Tag>
+      </div>
+      {task.description ? (
+        <Markdown text={task.description} />
+      ) : (
+        <p className="ay-panel-hint">{t('taskNoDescription')}</p>
       )}
-      <h4>{t('taskCriteria')}</h4>
+
+      <div className="ay-k">{t('taskAssignedTo')}</div>
+      <div className="ay-mem">
+        <AssigneeAvatar assignee={task.assignee} size={28} />
+        <span>
+          {task.assignee.name}
+          <small>
+            {task.assignee.kind === 'team'
+              ? p.leaderName
+                ? t('taskAssigneeLeader', { name: p.leaderName })
+                : t('assigneeTeam')
+              : task.assignee.kind === 'member'
+                ? t('taskAssigneePersonRole')
+                : t('taskAssigneeResponsible')}
+          </small>
+        </span>
+      </div>
+      <div className="ay-mem">
+        <span className="ay-ver-dot" aria-hidden="true">
+          ✓
+        </span>
+        <span>
+          {task.verifier.name}
+          <small>{t('taskVerifier')}</small>
+        </span>
+      </div>
+
+      <div className="ay-k">
+        {task.subtasks.length > 0
+          ? t('taskSubtasksCount', {
+              done: doneSubs,
+              total: task.subtasks.length,
+            })
+          : t('taskSubtasks')}
+      </div>
+      {task.subtasks.map((s) => (
+        <button
+          type="button"
+          key={s.id}
+          className={`ay-sub${s.status === 'done' ? ' d' : ''}`}
+          onClick={() => p.onOpenTask(s.id)}
+        >
+          <span className={`ay-cb${s.status === 'done' ? ' d' : ''}`}>
+            {s.status === 'done' ? '✓' : ''}
+          </span>
+          <span className="st-t">{s.title}</span>
+          <Tag tone={TONE[s.status]}>{t(STATUS_KEY[s.status])}</Tag>
+          <AssigneeAvatar assignee={s.assignee} size={20} />
+        </button>
+      ))}
+      {canAddSub && (
+        <form
+          className="ay-addsub"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const title = sub.trim();
+            if (!title) return;
+            if ((await p.onAddSubtask(title)) !== false) setSub('');
+          }}
+        >
+          <span aria-hidden="true">＋</span>
+          <input
+            aria-label={t('taskSubtaskAdd')}
+            placeholder={t('taskSubtaskAddPlaceholder')}
+            value={sub}
+            onChange={(e) => setSub(e.target.value)}
+          />
+        </form>
+      )}
+      {task.subtasks.length > 0 && (
+        <p className="ay-panel-hint">{t('taskSubtaskHint')}</p>
+      )}
+
+      <div className="ay-k">
+        {t('taskPanelCriteria', { count: `${passed}/${task.criteria.length}` })}
+      </div>
       <ul className="ay-criteria">
         {views.map((c) => (
           <li key={c.id} data-verdict={c.verdict}>
-            <div>
-              <span className="ay-verdict" data-verdict={c.verdict}>
-                {t(
-                  c.verdict === 'passed'
-                    ? 'taskVerdictPassed'
-                    : c.verdict === 'failed'
-                      ? 'taskVerdictFailed'
-                      : 'taskVerdictPending',
-                )}
-              </span>{' '}
-              {c.text}
+            <div className={`ay-crit${c.verdict === 'passed' ? ' d' : ''}`}>
+              <span aria-hidden="true">
+                {c.verdict === 'passed'
+                  ? '✓'
+                  : c.verdict === 'failed'
+                    ? '✗'
+                    : '○'}
+              </span>
+              <span>
+                {c.text}
+                <span className="sr-only">
+                  {' '}
+                  (
+                  {t(
+                    c.verdict === 'passed'
+                      ? 'taskVerdictPassed'
+                      : c.verdict === 'failed'
+                        ? 'taskVerdictFailed'
+                        : 'taskVerdictPending',
+                  )}
+                  )
+                </span>
+              </span>
             </div>
             {c.evidence && (
               <div className="ay-evidence">
@@ -116,112 +253,232 @@ export function TaskPanelView({
           </li>
         ))}
       </ul>
-      <h4>{t('taskTimeline')}</h4>
-      <ol className="ay-timeline">
-        {[...events]
-          .sort((a, b) => a.seq - b.seq)
-          .map((e) => (
-            <li key={e.id}>
-              <time dateTime={e.createdAt}>
-                {new Date(e.createdAt).toLocaleString()}
-              </time>{' '}
-              <b>{t(`taskEvent_${e.kind}`, { defaultValue: e.kind })}</b>
-              {e.actor.kind !== 'system' && e.actor.name
-                ? ` · ${e.actor.name}`
-                : ''}
-              {bodyOf(e) && <Markdown text={bodyOf(e)} />}
-            </li>
-          ))}
-      </ol>
+
+      <div className="ay-k">{t('taskOrigin')}</div>
+      <p className="ay-td-origin">
+        {task.origin
+          ? t('taskOriginBody', { name: task.origin.channelName })
+          : t('taskOriginNone')}{' '}
+        {task.origin && p.onSeeConversation && (
+          <button
+            type="button"
+            className="ay-link"
+            onClick={() =>
+              p.onSeeConversation?.(
+                (task.origin as { channelId: string }).channelId,
+              )
+            }
+          >
+            {t('taskOriginSee')}
+          </button>
+        )}
+      </p>
+
       {!closed && (
-        <form
-          className="ay-taskcomment"
-          data-blocked={blocked}
-          onSubmit={async (e) => {
-            e.preventDefault();
-            const body = comment.trim();
-            if (!body) return;
-            await onComment(body);
-            setComment('');
-          }}
-        >
-          <label>
-            {blocked ? t('taskCommentBlocked') : t('taskComment')}
-            <textarea
-              className="ay-field"
-              rows={2}
-              value={comment}
-              onChange={(e) => setComment(e.target.value)}
-            />
-          </label>
-          <div className="ay-taskform-actions">
-            <button
-              type="button"
-              className="ay-btn ghost"
-              disabled={busy}
-              onClick={() => void onCancel()}
-            >
-              {t('taskCancel')}
-            </button>
-            <button
-              type="submit"
-              className="ay-btn primary"
-              disabled={busy || !comment.trim()}
-            >
-              {t('taskSendComment')}
-            </button>
+        <>
+          <div className="ay-k">{t('taskActions')}</div>
+          <div className="ay-td-actions">
+            {p.canEdit && (
+              <Button size="sm" disabled={p.busy} onClick={p.onEdit}>
+                {t('taskEdit')}
+              </Button>
+            )}
+            {p.canReview && (
+              <Button size="sm" disabled={p.busy} onClick={p.onReview}>
+                {t('taskReview')}
+              </Button>
+            )}
+            {p.canComplete && (
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={p.busy}
+                onClick={p.onComplete}
+              >
+                {t('taskComplete')}
+              </Button>
+            )}
+            {p.canCancel && (
+              <Button
+                size="sm"
+                variant="danger"
+                disabled={p.busy}
+                onClick={p.onCancel}
+              >
+                {t('taskCancel')}
+              </Button>
+            )}
           </div>
-        </form>
+          <form
+            className="ay-taskcomment"
+            data-blocked={blocked}
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const body = comment.trim();
+              if (!body) return;
+              if ((await p.onComment(body)) !== false) setComment('');
+            }}
+          >
+            <label>
+              {blocked ? t('taskCommentBlocked') : t('taskComment')}
+              <textarea
+                className="ay-field"
+                rows={2}
+                value={comment}
+                onChange={(e) => setComment(e.target.value)}
+              />
+            </label>
+            <div className="ay-taskform-actions">
+              <Button
+                type="submit"
+                variant="primary"
+                size="sm"
+                disabled={p.busy || !comment.trim()}
+              >
+                {t('taskSendComment')}
+              </Button>
+            </div>
+          </form>
+        </>
       )}
-      {error && (
+      {p.error && (
         <p className="ay-error" role="alert">
-          {t(error)}
+          {t(p.error)}
         </p>
       )}
-    </aside>
+    </div>
   );
 }
 
-/** Painel ligado à API: carrega `{task, events}`; comentar/cancelar devolvem a tarefa e o evento atualiza o resto. */
+/** Aba "Atividade": linha do tempo dos eventos + o que os agentes estão fazendo (eventos com `taskId`, R5). */
+export function TaskActivityView({
+  events,
+  feed,
+  taskId,
+  agentName,
+}: {
+  events: TaskEventDTO[];
+  feed: TaskFeed;
+  taskId: string;
+  agentName: (agentId: string) => string;
+}) {
+  const { t } = useTranslation();
+  const items: { key: string; at: string; node: React.ReactNode }[] = [
+    ...events.map((e) => ({
+      key: `e${e.id}`,
+      at: e.createdAt,
+      node: (
+        <>
+          <b>{t(`taskEvent_${e.kind}`, { defaultValue: e.kind })}</b>
+          {e.actor.kind !== 'system' && e.actor.name
+            ? ` · ${e.actor.name}`
+            : ''}
+          {bodyOf(e) && <Markdown text={bodyOf(e)} />}
+        </>
+      ),
+    })),
+    ...(feed[taskId]?.messages ?? [])
+      .filter((m) => m.author.kind === 'agent')
+      .map((m) => ({
+        key: `m${m.id}`,
+        at: m.createdAt,
+        node: (
+          <>
+            <b>{m.author.kind === 'agent' ? m.author.name : ''}</b>
+            <Markdown text={m.body} />
+          </>
+        ),
+      })),
+  ].sort((a, b) => a.at.localeCompare(b.at));
+  const live = liveRunOf(feed, taskId);
+  return (
+    <div className="ay-tl">
+      {items.length === 0 && !live && (
+        <p className="ay-panel-hint">{t('taskActivityEmpty')}</p>
+      )}
+      {items.map((i) => (
+        <div className="ay-tl-i ok" key={i.key}>
+          {i.node}
+          <small>
+            <time dateTime={i.at}>{new Date(i.at).toLocaleString()}</time>
+          </small>
+        </div>
+      ))}
+      {live && (
+        <div className="ay-tl-i now" role="status">
+          {live.status === 'running'
+            ? t('taskActivityWorking', { name: agentName(live.agentId) })
+            : `${agentName(live.agentId)} · ${t(`taskActivityRunStatus_${live.status}`, { defaultValue: live.status })}`}
+          <span className="ay-dots" aria-hidden="true">
+            <i />
+            <i />
+            <i />
+          </span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export type TaskPanelProps = {
+  api: ChatApi;
+  orgId: string;
+  taskId: string;
+  view: 'details' | 'activity';
+  /** Meu id de membro na org (comparação de criador/responsável e cache de pendências). */
+  memberId?: string | undefined;
+  isOwner?: boolean;
+  agents?: AgentDTO[];
+  teams?: TeamDTO[];
+  onOpenTask: (id: string) => void;
+  onSeeConversation?: ((channelId: string) => void) | undefined;
+};
+
+/** Painel ligado à API (R1): carrega `{task, events}`; as ações devolvem a tarefa e o tempo real atualiza o resto. */
 export function TaskPanel({
   api,
   orgId,
   taskId,
+  view,
   memberId,
   isOwner = false,
-  onClose,
-}: {
-  api: ChatApi;
-  orgId: string;
-  taskId: string;
-  /** Meu id de membro na org (comparação de criador e cache de pendências). */
-  memberId?: string | undefined;
-  isOwner?: boolean;
-  onClose?: (() => void) | undefined;
-}) {
+  agents = [],
+  teams = [],
+  onOpenTask,
+  onSeeConversation,
+}: TaskPanelProps) {
   const { t } = useTranslation();
   const qc = useQueryClient();
+  const feed = useTaskFeed();
   const detail = useQuery({
     queryKey: taskDetailKey(orgId, taskId),
     queryFn: () => api.task(orgId, taskId),
   });
+  const parentId = detail.data?.task.parentTaskId ?? null;
+  const parent = useQuery({
+    queryKey: taskDetailKey(orgId, parentId ?? ''),
+    queryFn: () => api.task(orgId, parentId as string),
+    enabled: !!parentId,
+  });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState(false);
-  const run = async (call: () => Promise<TaskDTO>) => {
+  const [submit, setSubmit] = useState<'complete' | 'review' | null>(null);
+  const [confirmCancel, setConfirmCancel] = useState(false);
+  const apply = (task: TaskDTO) =>
+    applyTaskEvent(qc, orgId, { type: 'task.updated', task }, memberId);
+  const refetch = () =>
+    void qc.invalidateQueries({ queryKey: taskDetailKey(orgId, taskId) });
+  const run = async (call: () => Promise<TaskDTO>): Promise<boolean> => {
     setBusy(true);
     setError(null);
     try {
-      applyTaskEvent(
-        qc,
-        orgId,
-        { type: 'task.updated', task: await call() },
-        memberId,
-      );
+      apply(await call());
+      return true;
     } catch (e) {
       setError(taskErrorKey(e instanceof ApiError ? e.code : undefined));
-      if (e instanceof ApiError && e.status === 409)
-        void qc.invalidateQueries({ queryKey: taskDetailKey(orgId, taskId) });
+      if (e instanceof ApiError && e.status === 409) refetch();
+      return false;
     } finally {
       setBusy(false);
     }
@@ -232,56 +489,128 @@ export function TaskPanel({
         {t('loadError')}
       </p>
     );
-  if (!detail.data) return <p className="meta">{t('loading')}</p>;
-  const task = detail.data.task;
-  const canEdit =
-    isOwner ||
-    (task.createdBy.kind === 'member' && task.createdBy.id === memberId);
+  if (!detail.data) return <p className="ay-panel-hint">{t('loading')}</p>;
+  const { task, events } = detail.data;
+  const fullFeed = hydrateFeed(
+    feed,
+    task.id,
+    detail.data.messages,
+    detail.data.runs,
+  );
+  if (view === 'activity')
+    return (
+      <TaskActivityView
+        events={events}
+        feed={fullFeed}
+        taskId={task.id}
+        agentName={(id) => agents.find((a) => a.id === id)?.name ?? '…'}
+      />
+    );
+  const isCreator =
+    task.createdBy.kind === 'member' && task.createdBy.id === memberId;
+  const open = !isClosed(task.status);
+  const canEdit = open && (isOwner || isCreator);
   if (editing)
     return (
-      <aside className="ay-taskpanel" aria-label={task.title}>
-        <TaskForm
-          channelId={task.channelId}
-          agents={[]}
-          initial={{
-            title: task.title,
-            description: task.description,
-            criteria: task.criteria.map((c) => ({ id: c.id, text: c.text })),
-          }}
-          onClose={() => setEditing(false)}
-          onSubmitEdit={async (patch: TaskPatch) => {
-            try {
-              applyTaskEvent(
-                qc,
-                orgId,
-                {
-                  type: 'task.updated',
-                  task: await api.updateTask(orgId, taskId, patch),
-                },
-                memberId,
-              );
-            } catch (e) {
-              // task_closed/task_active: o estado local está velho; o erro aparece no formulário
-              if (e instanceof ApiError && e.status === 409)
-                void qc.invalidateQueries({
-                  queryKey: taskDetailKey(orgId, taskId),
-                });
-              throw e;
-            }
+      <TaskForm
+        agents={[]}
+        initial={{
+          title: task.title,
+          description: task.description,
+          criteria: task.criteria.map((c) => ({ id: c.id, text: c.text })),
+        }}
+        onClose={() => setEditing(false)}
+        onSubmitEdit={async (patch: TaskPatch) => {
+          try {
+            apply(await api.updateTask(orgId, taskId, patch));
+          } catch (e) {
+            // task_closed/task_active: o estado local está velho; o erro aparece no formulário
+            if (e instanceof ApiError && e.status === 409) refetch();
+            throw e;
+          }
+        }}
+      />
+    );
+  const liveRun = liveRunOf(fullFeed, task.id);
+  const leader =
+    task.assignee.kind === 'team'
+      ? (teams.find((x) => x.id === task.assignee.id)?.leader.name ?? null)
+      : null;
+  return (
+    <>
+      <TaskDetailView
+        task={task}
+        events={events}
+        parentTitle={parent.data?.task.title ?? null}
+        leaderName={leader}
+        waiting={isWaitingSubtasks(
+          task,
+          !!liveRun && liveRun.status !== 'waiting_agents',
+        )}
+        verifying={isVerifying(task, agents, liveRun?.reason === 'verify')}
+        canEdit={canEdit}
+        canReview={(isOwner || isCreator) && task.status === 'in_progress'}
+        canComplete={
+          task.assignee.kind === 'member' &&
+          task.assignee.id === memberId &&
+          task.status === 'in_progress'
+        }
+        canCancel={open && (isOwner || isCreator)}
+        error={error}
+        busy={busy}
+        onOpenTask={onOpenTask}
+        onSeeConversation={onSeeConversation}
+        onEdit={() => setEditing(true)}
+        onReview={() => setSubmit('review')}
+        onComplete={() => setSubmit('complete')}
+        onCancel={() => setConfirmCancel(true)}
+        onComment={(body) => run(() => api.commentTask(orgId, taskId, body))}
+        onAddSubtask={async (title) => {
+          setError(null);
+          try {
+            await api.createTask(orgId, {
+              title,
+              criteria: [t('taskSubtaskDefaultCriterion')],
+              assignee: { kind: task.assignee.kind, id: task.assignee.id },
+              parentTaskId: task.id,
+            });
+            refetch();
+            void qc.invalidateQueries({ queryKey: ['tasks', orgId] });
+            return true;
+          } catch (e) {
+            setError(taskErrorKey(e instanceof ApiError ? e.code : undefined));
+            return false;
+          }
+        }}
+      />
+      {submit && (
+        <SubmissionModal
+          task={task}
+          mode={submit}
+          onClose={() => setSubmit(null)}
+          onSubmit={async (input: TaskSubmission) => {
+            apply(
+              submit === 'complete'
+                ? await api.completeTask(orgId, taskId, input)
+                : await api.reviewTask(orgId, taskId, input),
+            );
           }}
         />
-      </aside>
-    );
-  return (
-    <TaskPanelView
-      onEdit={canEdit ? () => setEditing(true) : undefined}
-      task={detail.data.task}
-      events={detail.data.events}
-      error={error}
-      busy={busy}
-      onClose={onClose}
-      onComment={(body) => run(() => api.commentTask(orgId, taskId, body))}
-      onCancel={() => run(() => api.cancelTask(orgId, taskId))}
-    />
+      )}
+      {confirmCancel && (
+        <Dialog
+          title={t('taskCancelConfirmTitle')}
+          message={t('taskCancelConfirmBody')}
+          confirmLabel={t('taskCancelConfirm')}
+          danger
+          loading={busy}
+          onCancel={() => setConfirmCancel(false)}
+          onConfirm={async () => {
+            await run(() => api.cancelTask(orgId, taskId));
+            setConfirmCancel(false);
+          }}
+        />
+      )}
+    </>
   );
 }

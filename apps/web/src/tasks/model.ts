@@ -1,15 +1,39 @@
-import type { TaskDTO, TaskEventDTO, TaskStatus } from '../chat/types';
+import type {
+  AgentDTO,
+  TaskAssignee,
+  TaskDTO,
+  TaskEventDTO,
+  TaskStatus,
+} from '../chat/types';
 
 export const MAX_CRITERIA = 20;
 export const MAX_TITLE = 200;
 export const MAX_DESCRIPTION = 20_000;
 export const MAX_CRITERION = 500;
 
+export type AssigneeKind = TaskAssignee['kind'];
+export type AssigneeRef = { kind: AssigneeKind; id: string };
+
 export type TaskFilter = {
   channelId?: string | undefined;
   status?: TaskStatus | undefined;
   mine?: boolean | undefined;
+  assignee?: AssigneeRef | undefined;
+  includeSubtasks?: boolean | undefined;
+  parentTaskId?: string | undefined;
 };
+
+const KINDS: readonly string[] = ['agent', 'team', 'member'];
+/** Valor de `<select>` para um responsável: `kind:id`. */
+export const assigneeValue = (a: AssigneeRef) => `${a.kind}:${a.id}`;
+export function parseAssignee(v: string): AssigneeRef | undefined {
+  const i = v.indexOf(':');
+  const kind = v.slice(0, i);
+  const id = v.slice(i + 1);
+  return i > 0 && id && KINDS.includes(kind)
+    ? { kind: kind as AssigneeKind, id }
+    : undefined;
+}
 
 export type TaskFormValues = {
   title: string;
@@ -71,24 +95,61 @@ export function groupByColumn(tasks: TaskDTO[]): Record<ColumnId, TaskDTO[]> {
 
 export const isActive = (s: TaskStatus) => s !== 'done' && s !== 'canceled';
 
-/** Mesma regra do servidor para a lista: canal, status e `mine` (criadas por mim em blocked/in_review). */
+/**
+ * Mesma regra do servidor para a lista: canal de origem, status, responsável, subtarefas (só com
+ * `includeSubtasks`, `mine` ou `parentTaskId`) e `mine` (sou o responsável, ou criei em blocked/in_review).
+ */
 export function matchesFilter(
   task: TaskDTO,
   filter: TaskFilter,
   selfId: string | undefined,
 ): boolean {
-  if (filter.channelId && task.channelId !== filter.channelId) return false;
+  const channel = task.origin?.channelId ?? task.channelId;
+  if (filter.channelId && channel !== filter.channelId) return false;
   if (filter.status && task.status !== filter.status) return false;
+  if (filter.parentTaskId) {
+    if (task.parentTaskId !== filter.parentTaskId) return false;
+  } else if (!filter.includeSubtasks && !filter.mine && task.parentTaskId)
+    return false;
+  if (
+    filter.assignee &&
+    (task.assignee.kind !== filter.assignee.kind ||
+      task.assignee.id !== filter.assignee.id)
+  )
+    return false;
   if (filter.mine) {
+    // pendência encerrada (done/canceled) não é pendência
+    if (!isActive(task.status)) return false;
     const mineOk =
       !!selfId &&
-      task.createdBy.kind === 'member' &&
-      task.createdBy.id === selfId &&
-      (task.status === 'blocked' || task.status === 'in_review');
+      ((task.assignee.kind === 'member' && task.assignee.id === selfId) ||
+        (task.createdBy.kind === 'member' &&
+          task.createdBy.id === selfId &&
+          (task.status === 'blocked' || task.status === 'in_review')));
     if (!mineOk) return false;
   }
   return true;
 }
+
+export type AssigneeColumn = { assignee: TaskAssignee; tasks: TaskDTO[] };
+
+/** Quadro "Por responsável": uma coluna por agente/time/pessoa, na ordem em que aparecem. */
+export function groupByAssignee(tasks: TaskDTO[]): AssigneeColumn[] {
+  const out = new Map<string, AssigneeColumn>();
+  for (const t of tasks) {
+    const key = assigneeValue(t.assignee);
+    const col = out.get(key);
+    if (col) col.tasks.push(t);
+    else out.set(key, { assignee: t.assignee, tasks: [t] });
+  }
+  return [...out.values()];
+}
+
+/** "☰ feitas/total" do cartão; nulo sem subtarefas. */
+export const subtaskCounter = (task: TaskDTO) =>
+  task.progress.total > 0
+    ? `${task.progress.done}/${task.progress.total}`
+    : null;
 
 export const pendingCount = (tasks: TaskDTO[] | undefined) =>
   tasks?.length ?? 0;
@@ -166,6 +227,8 @@ export function taskErrorKey(code: string | undefined): string {
       return 'taskErrInvalid';
     case 'agent_not_in_channel':
       return 'taskErrAgentNotInChannel';
+    case 'not_found':
+      return 'taskErrNotFound';
     case 'not_channel_member':
     case 'forbidden':
       return 'taskErrForbidden';
@@ -176,4 +239,29 @@ export function taskErrorKey(code: string | undefined): string {
     default:
       return 'errGeneric';
   }
+}
+
+/** "Verificando": em revisão e o verificador está trabalhando nela (atividade do agente ou execução `verify`). */
+export function isVerifying(
+  task: TaskDTO,
+  agents: Pick<AgentDTO, 'id' | 'activity'>[],
+  liveVerifyRun = false,
+): boolean {
+  if (task.status !== 'in_review') return false;
+  if (liveVerifyRun) return true;
+  const v = agents.find((a) => a.id === task.verifier.id);
+  return (
+    !!v &&
+    (v.activity.state === 'working' || v.activity.state === 'waiting') &&
+    v.activity.taskId === task.id
+  );
+}
+
+/** "Aguardando subtarefas": em andamento, com filha ainda aberta e nenhuma execução ativa. */
+export function isWaitingSubtasks(task: TaskDTO, liveRun: boolean): boolean {
+  return (
+    task.status === 'in_progress' &&
+    !liveRun &&
+    task.subtasks.some((s) => !isClosed(s.status))
+  );
 }

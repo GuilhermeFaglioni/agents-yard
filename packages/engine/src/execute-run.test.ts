@@ -1,7 +1,7 @@
 import { expect, it } from 'bun:test';
 import { newId, schema } from '@agents-yard/db';
 import { createTestDb } from '@agents-yard/db/testing';
-import { eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { formatStepSummary } from './execute-run';
 import { createToolGateway } from './gateway/gateway';
 import {
@@ -2118,6 +2118,170 @@ it('does not mark a blank task turn as empty_reply when it records a reminder', 
   }
 });
 
+it('waits for task children without reminders and wakes the owner after the last closes', async () => {
+  const prompts: string[] = [];
+  const turns: BrainTurn[] = [];
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run(turn) {
+      prompts.push(turn.prompt);
+      turns.push(turn);
+      yield {
+        type: 'done',
+        text: 'I will wait for the subtasks.',
+        sessionId: null,
+      };
+    },
+  }));
+  try {
+    const root = await f.engine.createTask({
+      orgId: f.orgId,
+      channelId: f.channelId,
+      author: { kind: 'member', memberId: f.memberId },
+      title: 'Prepare launch kit',
+      criteria: ['All deliverables are ready'],
+      assigneeAgentId: f.yardieId,
+      verifierAgentId: f.yardieId,
+    });
+    const doneChild = await f.engine.createTask({
+      orgId: f.orgId,
+      channelId: f.channelId,
+      author: { kind: 'agent', agentId: f.yardieId },
+      title: 'Write release notes',
+      criteria: ['Release notes are written'],
+      assigneeAgentId: f.yardieId,
+      verifierAgentId: f.yardieId,
+      parentTaskId: root.id,
+    });
+    const canceledChild = await f.engine.createTask({
+      orgId: f.orgId,
+      channelId: f.channelId,
+      author: { kind: 'agent', agentId: f.yardieId },
+      title: 'Prepare social assets',
+      criteria: ['Social assets are ready'],
+      assigneeAgentId: f.yardieId,
+      verifierAgentId: f.yardieId,
+      parentTaskId: root.id,
+    });
+    const rootRunId = f.queue.jobs[0]?.payload.runId;
+    const doneChildRunId = f.queue.jobs[1]?.payload.runId;
+    if (!rootRunId || !doneChildRunId)
+      throw new Error('Root and child runs were not queued');
+
+    await f.engine.executeRun(rootRunId);
+    expect(await f.engine.loadRun(rootRunId)).toMatchObject({ status: 'done' });
+    expect(await f.engine.loadTask(f.orgId, root.id)).toMatchObject({
+      status: 'in_progress',
+      attempts: 0,
+      blocker: null,
+    });
+    expect(
+      (await f.engine.loadTaskEvents(f.orgId, root.id)).map(({ kind }) => kind),
+    ).toContain('waiting_children');
+    expect(
+      (await f.engine.loadTaskEvents(f.orgId, root.id)).map(({ kind }) => kind),
+    ).not.toContain('reminded');
+    expect(turns[0]?.addDirs).toEqual([`tasks/${root.id.slice(0, 12)}`]);
+
+    const doneChildRow = await f.db
+      .select()
+      .from(schema.tasks)
+      .where(eq(schema.tasks.id, doneChild.id));
+    const childCriterionId = doneChildRow[0]?.criteria[0]?.id;
+    if (!childCriterionId) throw new Error('Child criterion is missing');
+    await f.db
+      .update(schema.tasks)
+      .set({ status: 'in_review' })
+      .where(eq(schema.tasks.id, doneChild.id));
+    await f.db
+      .update(schema.agentRuns)
+      .set({ status: 'done', finishedAt: new Date() })
+      .where(eq(schema.agentRuns.id, doneChildRunId));
+    await f.db.insert(schema.taskEvents).values({
+      id: newId(),
+      taskId: doneChild.id,
+      orgId: f.orgId,
+      seq: 3,
+      kind: 'submitted',
+      actorAgentId: f.yardieId,
+      data: {
+        summary: 'Release notes published',
+        evidence: [{ criterionId: childCriterionId, text: 'Notes link' }],
+      },
+    });
+    const [childAnchor] = await f.db
+      .select({ id: schema.messages.id })
+      .from(schema.messages)
+      .where(eq(schema.messages.taskId, doneChild.id));
+    if (!childAnchor) throw new Error('Child task anchor is missing');
+    const verifyRunId = newId();
+    await f.db.insert(schema.agentRuns).values({
+      id: verifyRunId,
+      orgId: f.orgId,
+      agentId: f.yardieId,
+      channelId: f.channelId,
+      triggerMessageId: childAnchor.id,
+      status: 'running',
+      hop: 0,
+      turnSeq: 1,
+      reason: 'verify',
+      taskId: doneChild.id,
+      transcript: { version: 1, turns: [] },
+    });
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish() {} },
+    });
+    const approved = await gateway.call(
+      {
+        orgId: f.orgId,
+        runId: verifyRunId,
+        agentId: f.yardieId,
+        channelId: f.channelId,
+        triggerMemberId: f.memberId,
+        turnSeq: 1,
+      },
+      { name: 'approve_task', input: {} },
+    );
+    expect(approved.isError).toBe(false);
+    expect(f.queue.jobs).toHaveLength(3);
+
+    await f.engine.cancelTask({
+      orgId: f.orgId,
+      taskId: canceledChild.id,
+      memberId: f.memberId,
+    });
+    expect(f.queue.jobs).toHaveLength(4);
+    const resumedParentRunId = f.queue.jobs[3]?.payload.runId;
+    if (!resumedParentRunId) throw new Error('Parent wake was not queued');
+    expect(await f.engine.loadRun(resumedParentRunId)).toMatchObject({
+      taskId: root.id,
+      reason: 'task',
+      status: 'queued',
+    });
+    const wakeEvents = (await f.engine.loadTaskEvents(f.orgId, root.id)).filter(
+      ({ kind, data }) =>
+        kind === 'started' &&
+        typeof data === 'object' &&
+        data !== null &&
+        'reason' in data &&
+        data.reason === 'children_completed',
+    );
+    expect(wakeEvents).toHaveLength(1);
+
+    await f.engine.executeRun(resumedParentRunId);
+    expect(prompts[1]).toContain('Todas as subtarefas terminaram');
+    expect(prompts[1]).toContain(
+      'Write release notes (done): Release notes published',
+    );
+    expect(prompts[1]).toContain('Prepare social assets (canceled)');
+    expect(turns[1]?.addDirs).toEqual([`tasks/${root.id.slice(0, 12)}`]);
+  } finally {
+    await f.close();
+  }
+});
+
 it('does not mark a blank task turn as empty_reply after complete_task', async () => {
   let gateway: ReturnType<typeof createToolGateway>;
   let criterionId = '';
@@ -2163,6 +2327,141 @@ it('does not mark a blank task turn as empty_reply after complete_task', async (
       status: 'in_review',
     });
     expect(f.queue.jobs).toHaveLength(2);
+  } finally {
+    await f.close();
+  }
+});
+
+it('creates verification and ends the task run when completion is followed by a retryable failure', async () => {
+  let gateway: ReturnType<typeof createToolGateway>;
+  let criterionId = '';
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run(turn) {
+      await gateway.call(requireTurnCtx(turn), {
+        name: 'mcp__yard__complete_task',
+        input: {
+          summary: 'Task complete',
+          evidence: [{ criterionId, text: 'The criterion is met.' }],
+        },
+      });
+      yield {
+        type: 'error',
+        code: 'crashed',
+        message: 'retry after completion',
+        retryable: true,
+      };
+    },
+  }));
+  try {
+    gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish() {} },
+    });
+    const task = await f.engine.createTask({
+      orgId: f.orgId,
+      author: { kind: 'member', memberId: f.memberId },
+      title: 'Finish once',
+      criteria: ['The task is finished'],
+      assignee: { kind: 'agent', id: f.yardieId },
+      verifierAgentId: f.yardieId,
+    });
+    criterionId = task.criteria[0]?.id ?? '';
+    const taskRunId = f.queue.jobs[0]?.payload.runId;
+    if (!taskRunId) throw new Error('Task run was not queued');
+
+    await f.engine.executeRun(taskRunId);
+
+    expect(await f.engine.loadRun(taskRunId)).toMatchObject({
+      status: 'failed',
+    });
+    expect(await f.engine.loadTask(f.orgId, task.id)).toMatchObject({
+      status: 'in_review',
+    });
+    const runs = await f.db
+      .select()
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.taskId, task.id));
+    expect(runs.filter(({ reason }) => reason === 'verify')).toHaveLength(1);
+    expect(runs.filter(({ reason }) => reason === 'task')).toHaveLength(1);
+  } finally {
+    await f.close();
+  }
+});
+
+it('resumes a rejected task if the verification turn fails retryably', async () => {
+  let gateway: ReturnType<typeof createToolGateway>;
+  let criterionId = '';
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run(turn) {
+      const verify = turn.prompt.includes('Verifique cada critério');
+      const action = verify ? 'reject_task' : 'complete_task';
+      await gateway.call(requireTurnCtx(turn), {
+        name: `mcp__yard__${action}`,
+        input: verify
+          ? { reason: 'The criterion is missing.', failed: [criterionId] }
+          : {
+              summary: 'Task complete',
+              evidence: [{ criterionId, text: 'The criterion is met.' }],
+            },
+      });
+      if (verify)
+        yield {
+          type: 'error',
+          code: 'crashed',
+          message: 'verify failed after rejection',
+          retryable: true,
+        };
+      else yield { type: 'done', text: 'Submitted', sessionId: null };
+    },
+  }));
+  try {
+    gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish() {} },
+    });
+    const task = await f.engine.createTask({
+      orgId: f.orgId,
+      author: { kind: 'member', memberId: f.memberId },
+      title: 'Review and redo',
+      criteria: ['The task is finished'],
+      assignee: { kind: 'agent', id: f.yardieId },
+      verifierAgentId: f.yardieId,
+    });
+    criterionId = task.criteria[0]?.id ?? '';
+    const taskRunId = f.queue.jobs[0]?.payload.runId;
+    if (!taskRunId) throw new Error('Task run was not queued');
+    await f.engine.executeRun(taskRunId);
+    const [verifyRun] = await f.db
+      .select()
+      .from(schema.agentRuns)
+      .where(
+        and(
+          eq(schema.agentRuns.taskId, task.id),
+          eq(schema.agentRuns.reason, 'verify'),
+        ),
+      );
+    if (!verifyRun) throw new Error('Verify run was not queued');
+
+    await f.engine.executeRun(verifyRun.id);
+
+    expect(await f.engine.loadTask(f.orgId, task.id)).toMatchObject({
+      status: 'in_progress',
+    });
+    const taskRuns = await f.db
+      .select()
+      .from(schema.agentRuns)
+      .where(
+        and(
+          eq(schema.agentRuns.taskId, task.id),
+          eq(schema.agentRuns.reason, 'task'),
+        ),
+      );
+    expect(taskRuns).toHaveLength(2);
+    expect(taskRuns[1]).toMatchObject({ status: 'queued' });
   } finally {
     await f.close();
   }
@@ -2430,6 +2729,13 @@ it('runs verification with a different agent from the task assignee', async () =
       criteria: ['The result meets the criterion'],
       assigneeAgentId: f.yardieId,
       verifierAgentId: verifierId,
+      subtasks: [
+        {
+          title: 'Child without a delivery',
+          assignee: { kind: 'member', id: f.outsiderMemberId },
+          criteria: ['Child criterion'],
+        },
+      ],
     });
     criterionId = task.criteria[0]?.id ?? '';
     const taskRunId = f.queue.jobs[0]?.payload.runId;
@@ -2450,6 +2756,9 @@ it('runs verification with a different agent from the task assignee', async () =
       'Resumo entregue: Implementation complete.',
     );
     expect(verifyTurn?.prompt).toContain('Acceptance criterion met.');
+    expect(verifyTurn?.prompt).toContain('Child without a delivery');
+    expect(verifyTurn?.prompt).toContain('Child criterion');
+    expect(verifyTurn?.prompt).toContain('sem entrega');
     expect(verifyTurn?.prompt).toContain(
       'Você não executa a tarefa nem cria arquivos; só lê e dá o veredito com approve_task ou reject_task',
     );
@@ -2459,6 +2768,45 @@ it('runs verification with a different agent from the task assignee', async () =
     expect(verifyTurn?.prompt).not.toContain('Responda só à mensagem atual');
     expect(verifyTurn?.systemPrompt).not.toContain('Regras de trabalho:');
     expect((await f.engine.loadTask(f.orgId, task.id)).status).toBe('done');
+  } finally {
+    await f.close();
+  }
+});
+
+it('instructs team leaders to place shared deliverables in the task folder', async () => {
+  const turns: BrainTurn[] = [];
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run(turn) {
+      turns.push(turn);
+      yield { type: 'done', text: 'Delegated.', sessionId: null };
+    },
+  }));
+  try {
+    const team = await f.engine.createTeam(f.orgId, {
+      name: 'Dev',
+      leaderAgentId: f.yardieId,
+    });
+    await f.engine.addTeamMember(f.orgId, team.id, f.outsiderAgentId);
+    const task = await f.engine.createTask({
+      orgId: f.orgId,
+      channelId: f.channelId,
+      author: { kind: 'member', memberId: f.memberId },
+      title: 'Ship the release kit',
+      criteria: ['Release kit is ready'],
+      assignee: { kind: 'team', id: team.id },
+      verifierAgentId: f.yardieId,
+    });
+    const runId = f.queue.jobs[0]?.payload.runId;
+    if (!runId) throw new Error('Team task run was not queued');
+
+    await f.engine.executeRun(runId);
+
+    expect(turns[0]?.prompt).toContain('Distribua o trabalho');
+    expect(turns[0]?.prompt).toContain(
+      'escreva os entregáveis na pasta compartilhada da tarefa',
+    );
+    expect(turns[0]?.addDirs).toEqual([`tasks/${task.id.slice(0, 12)}`]);
   } finally {
     await f.close();
   }

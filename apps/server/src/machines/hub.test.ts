@@ -25,6 +25,39 @@ afterEach(async () => {
 });
 
 describe('MachineHub', () => {
+  it('preserves shared task directories and tool restrictions in runner requests', async () => {
+    const { db, hub, socket } = await connectedHub();
+    cleanup.push(() => db.$client.close());
+    const controller = new AbortController();
+    const iterator = hub
+      .request(
+        'machine',
+        {
+          ...brainTurn(),
+          addDirs: ['tasks/0193abcd1234'],
+          tools: ['Read', 'Glob', 'Grep'],
+        },
+        controller.signal,
+      )
+      [Symbol.asyncIterator]();
+    const pending = iterator.next();
+    await waitFor(() =>
+      socket.sent.some((value) => JSON.parse(value).type === 'request'),
+    );
+    const frame = JSON.parse(
+      socket.sent.find((value) => JSON.parse(value).type === 'request') ??
+        'null',
+    );
+
+    expect(frame.turn).toMatchObject({
+      addDirs: ['tasks/0193abcd1234'],
+      tools: ['Read', 'Glob', 'Grep'],
+    });
+
+    controller.abort();
+    await pending;
+  });
+
   it('A8: relays mcp.call only for the active turn with its token', async () => {
     const { db, socket, hub } = await connectedHub();
     cleanup.push(() => db.$client.close());
@@ -241,17 +274,21 @@ describe('MachineHub', () => {
     hub.open(v4);
     await hub.message(v4, JSON.stringify(hello(token, 4)));
     expect(v4.closed[0]?.code).toBe(1008);
+    const v5 = new FakeSocket();
+    hub.open(v5);
+    await hub.message(v5, JSON.stringify(hello(token, 5)));
+    expect(v5.closed[0]?.code).toBe(1008);
     const socket1 = new FakeSocket();
     hub.open(socket1);
     await hub.message(socket1, JSON.stringify(hello(token)));
     expect(JSON.parse(socket1.sent[0] ?? 'null')).toEqual({
       type: 'welcome',
-      protocolVersion: 5,
+      protocolVersion: 6,
       machineId: 'machine',
     });
     expect((await db.select().from(schema.machines))[0]).toMatchObject({
       online: true,
-      protocolVersion: 5,
+      protocolVersion: 6,
     });
     now += 1;
     await hub.message(socket1, JSON.stringify({ type: 'ping', ts: 25 }));
@@ -835,7 +872,7 @@ describe('MachineHub', () => {
   });
 });
 
-function hello(token: string, protocolVersion: number = 5) {
+function hello(token: string, protocolVersion: number = 6) {
   return {
     type: 'hello',
     token,

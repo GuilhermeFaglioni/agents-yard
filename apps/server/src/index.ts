@@ -1,4 +1,4 @@
-import { db, pool } from '@agents-yard/db';
+import { db, pool, schema } from '@agents-yard/db';
 import {
   createEngine,
   createGraphileQueue,
@@ -6,6 +6,7 @@ import {
   GatewayError,
   graphileTaskList,
 } from '@agents-yard/engine';
+import { eq } from 'drizzle-orm';
 import { run, runMigrations } from 'graphile-worker';
 import { createApp } from './app';
 import { createAuth } from './auth';
@@ -31,13 +32,14 @@ const gateway = createToolGateway({
   db,
   queue,
   events: {
-    publish: (event) => {
+    publish: async (event) => {
       if (event.type === 'run.step') return realtime.publishStep(event);
       if (event.type === 'approval.updated')
         return eventBus.publish({
           type: event.type,
           orgId: event.orgId,
           channelId: event.channelId,
+          taskId: event.taskId,
           approvalId: event.approval.id,
         });
       if (event.type === 'question.updated')
@@ -45,17 +47,29 @@ const gateway = createToolGateway({
           type: event.type,
           orgId: event.orgId,
           channelId: event.channelId,
+          taskId: event.taskId,
           questionId: event.question.id,
         });
       if (event.type === 'task.updated' || event.type === 'task.event')
         return eventBus.publish(event);
       if (event.type === 'message.created') return eventBus.publish(event);
-      return eventBus.publish({
+      await eventBus.publish({
         type: 'run.updated',
         orgId: event.orgId,
         channelId: event.channelId,
         runId: event.runId,
+        ...(event.taskId ? { taskId: event.taskId } : {}),
       });
+      const [run] = await db
+        .select({ agentId: schema.agentRuns.agentId })
+        .from(schema.agentRuns)
+        .where(eq(schema.agentRuns.id, event.runId));
+      if (run)
+        await eventBus.publish({
+          type: 'agent.activity',
+          orgId: event.orgId,
+          agentId: run.agentId,
+        });
     },
   },
 });
@@ -116,6 +130,13 @@ const engine = createEngine({
     eventBus,
     (event) => realtime.publishDelta(event),
     (event) => realtime.publishStep(event),
+    async (_orgId, runId) => {
+      const [row] = await db
+        .select({ agentId: schema.agentRuns.agentId })
+        .from(schema.agentRuns)
+        .where(eq(schema.agentRuns.id, runId));
+      return row?.agentId;
+    },
   ),
 });
 realtime = createBrowserRealtime({ db, auth, engine, eventBus });

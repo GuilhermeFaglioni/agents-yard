@@ -20,13 +20,25 @@ import { createPostMessage } from './post-message';
 import {
   cancelTask,
   commentOnTask,
+  completeHumanTask,
   createTask,
   editTask,
   listTasks,
   loadTask,
+  loadTaskActivity,
   loadTaskEvent,
   loadTaskEvents,
+  reviewTask,
 } from './tasks';
+import {
+  addTeamMember,
+  createTeam,
+  deleteTeam,
+  listTeams,
+  loadTeam,
+  removeTeamMember,
+  updateTeam,
+} from './teams';
 import type { EngineDeps } from './types';
 
 export function createEngine(deps: EngineDeps) {
@@ -45,6 +57,22 @@ export function createEngine(deps: EngineDeps) {
     ) => updateAgent(deps.db, orgId, agentId, patch),
     deleteAgent: (orgId: string, agentId: string) =>
       deleteAgent(deps.db, orgId, agentId),
+    listTeams: (orgId: string) => listTeams(deps.db, orgId),
+    loadTeam: (orgId: string, teamId: string) =>
+      loadTeam(deps.db, orgId, teamId),
+    createTeam: (orgId: string, input: Parameters<typeof createTeam>[2]) =>
+      createTeam(deps.db, orgId, input),
+    updateTeam: (
+      orgId: string,
+      teamId: string,
+      patch: Parameters<typeof updateTeam>[3],
+    ) => updateTeam(deps.db, orgId, teamId, patch),
+    deleteTeam: (orgId: string, teamId: string) =>
+      deleteTeam(deps.db, orgId, teamId),
+    addTeamMember: (orgId: string, teamId: string, agentId: string) =>
+      addTeamMember(deps.db, orgId, teamId, agentId),
+    removeTeamMember: (orgId: string, teamId: string, agentId: string) =>
+      removeTeamMember(deps.db, orgId, teamId, agentId),
     listChannels: (orgId: string, memberId: string) =>
       listChannels(deps.db, orgId, memberId),
     loadChannel: (orgId: string, channelId: string) =>
@@ -82,10 +110,16 @@ export function createEngine(deps: EngineDeps) {
       commentOnTask(deps, input),
     cancelTask: (input: Parameters<typeof cancelTask>[1]) =>
       cancelTask(deps, input),
+    completeHumanTask: (input: Parameters<typeof completeHumanTask>[1]) =>
+      completeHumanTask(deps, input),
+    reviewTask: (input: Parameters<typeof reviewTask>[1]) =>
+      reviewTask(deps, input),
     listTasks: (input: Parameters<typeof listTasks>[1]) =>
       listTasks(deps.db, input),
     loadTask: (orgId: string, taskId: string) =>
       loadTask(deps.db, orgId, taskId),
+    loadTaskActivity: (orgId: string, taskId: string) =>
+      loadTaskActivity(deps.db, orgId, taskId),
     loadTaskEvents: (orgId: string, taskId: string) =>
       loadTaskEvents(deps.db, orgId, taskId),
     loadTaskEvent: (orgId: string, taskId: string, eventId: string) =>
@@ -122,7 +156,18 @@ export type { EngineJob, JobQueue, Tx } from './queue';
 export { MemoryJobQueue } from './queue';
 export { createGraphileQueue, graphileTaskList } from './queue-graphile';
 export type { TaskEdit } from './tasks';
+export { completeHumanTask, reviewTask } from './tasks';
 export { TeamError } from './team-error';
+export type { TeamInput, TeamPatch } from './teams';
+export {
+  addTeamMember,
+  createTeam,
+  deleteTeam,
+  listTeams,
+  loadTeam,
+  removeTeamMember,
+  updateTeam,
+} from './teams';
 export type {
   AgentDTO,
   Brain,
@@ -143,5 +188,6 @@ export type {
   TaskEventDTO,
   TaskEventKind,
   TaskStatus,
+  TeamDTO,
 } from './types';
 export { EngineError, enginePackage } from './types';

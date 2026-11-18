@@ -2,6 +2,8 @@ import { MessageCircleQuestion } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { QuestionDTO } from '../chat/types';
+import { Button } from '../ui/Button';
+import { Tag } from '../ui/Tag';
 
 export function QuestionCard({
   question,
@@ -29,6 +31,7 @@ export function QuestionCard({
       className={`ay-card ay-quest ${question.status}`}
       aria-labelledby={`quest-${question.id}`}
     >
+      {pending && <Tag tone="info">{t('questionFrom')}</Tag>}
       <h4 id={`quest-${question.id}`}>
         <MessageCircleQuestion size={16} aria-hidden="true" />{' '}
         {question.question}
@@ -43,15 +46,13 @@ export function QuestionCard({
           {question.options.length > 0 && (
             <div className="ay-card-actions">
               {question.options.map((o) => (
-                <button
+                <Button
                   key={o}
-                  type="button"
-                  className="ay-btn"
                   disabled={busy && !error}
                   onClick={() => send(o)}
                 >
                   {o}
-                </button>
+                </Button>
               ))}
             </div>
           )}
@@ -70,13 +71,13 @@ export function QuestionCard({
               placeholder={t('answerPlaceholder')}
               onChange={(e) => setText(e.target.value)}
             />
-            <button
+            <Button
               type="submit"
-              className="ay-btn primary"
+              variant="primary"
               disabled={(busy && !error) || !text.trim()}
             >
               {t('answerSend')}
-            </button>
+            </Button>
           </form>
         </>
       ) : question.status === 'expired' ? (

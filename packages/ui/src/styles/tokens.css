@@ -57,6 +57,7 @@
   /* Avatares: matiz (--h) definido por entidade; saturação e luz fixas */
   --ay-avatar-s: 28%;
   --ay-avatar-l: 40%;
+  --ay-avatar-fg: #fff;
 }
 
 :root[data-theme="light"] {
@@ -127,6 +128,21 @@
   --ay-dur: 150ms;
   --ay-dur-slow: 200ms;
   --ay-dur-enter: 400ms;
+  --ay-ease-out: cubic-bezier(
+    0.2,
+    0.8,
+    0.2,
+    1
+  ); /* troca de página, painel, mensagem nova */
+  --ay-ease-spring: cubic-bezier(
+    0.34,
+    1.4,
+    0.5,
+    1
+  ); /* modal, knob do switch, badge */
+  --ay-dur-page: 300ms;
+  --ay-dur-panel: 300ms;
+  --ay-dur-rail: 280ms;
 
   /* Avatar do agente (vetor 120x120, escala livre) */
   --ay-avatar-sm: 24px; /* listas e presença */
@@ -144,6 +160,9 @@
   /* Layout do app */
   --ay-sidebar-w: 264px;
   --ay-aside-w: 320px;
+  --ay-panel-w: 360px;
+  --ay-rail-w: 68px;
+  --ay-header-h: 56px;
 }
 
 @media (prefers-reduced-motion: reduce) {

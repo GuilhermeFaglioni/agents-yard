@@ -3,16 +3,36 @@ import { renderToString } from 'react-dom/server';
 import { I18nextProvider } from 'react-i18next';
 import { emptyChannelState } from '../chat/reducer';
 import i18n from '../i18n';
-import { TaskBoard } from '../pages/TasksPage';
 import { eventFixture, taskFixture } from '../tasks/fixtures';
 import { MessageList } from './MessageList';
+import { TaskBoard } from './TaskBoard';
 import { TaskCard } from './TaskCard';
 import { TaskForm } from './TaskForm';
-import { TaskPanelView } from './TaskPanel';
+import { type TaskDetailProps, TaskDetailView } from './TaskPanel';
 
 const render = (el: React.ReactElement) =>
   renderToString(<I18nextProvider i18n={i18n}>{el}</I18nextProvider>);
 const noop = () => {};
+const detail = (
+  over: Partial<TaskDetailProps> & Pick<TaskDetailProps, 'task'>,
+): TaskDetailProps => ({
+  events: [],
+  parentTitle: null,
+  leaderName: null,
+  verifying: false,
+  canEdit: false,
+  canReview: false,
+  canComplete: false,
+  canCancel: true,
+  onOpenTask: noop,
+  onComment: noop,
+  onAddSubtask: noop,
+  onEdit: noop,
+  onReview: noop,
+  onComplete: noop,
+  onCancel: noop,
+  ...over,
+});
 
 describe('passo 4: UI de tarefas', () => {
   it('A2: cartão blocked mostra motivo em alerta e o status', () => {
@@ -51,14 +71,7 @@ describe('passo 4: UI de tarefas', () => {
         data: { reason: 'instalação', failed: ['c2'] },
       }),
     ];
-    const html = render(
-      <TaskPanelView
-        task={task}
-        events={events}
-        onComment={noop}
-        onCancel={noop}
-      />,
-    );
+    const html = render(<TaskDetailView {...detail({ task, events })} />);
     expect(html).toContain('data-verdict="failed"');
     expect(html).toContain('data-verdict="passed"');
     expect(html).toContain('<strong>sim</strong>');
@@ -67,21 +80,13 @@ describe('passo 4: UI de tarefas', () => {
 
   it('A5: tarefa blocked destaca a caixa de comentário; encerrada não tem comentário', () => {
     const blocked = render(
-      <TaskPanelView
-        task={taskFixture({ status: 'blocked' })}
-        events={[]}
-        onComment={noop}
-        onCancel={noop}
+      <TaskDetailView
+        {...detail({ task: taskFixture({ status: 'blocked' }) })}
       />,
     );
     expect(blocked).toContain('data-blocked="true"');
     const done = render(
-      <TaskPanelView
-        task={taskFixture({ status: 'done' })}
-        events={[]}
-        onComment={noop}
-        onCancel={noop}
-      />,
+      <TaskDetailView {...detail({ task: taskFixture({ status: 'done' }) })} />,
     );
     expect(done).not.toContain('ay-taskcomment');
   });
@@ -89,7 +94,7 @@ describe('passo 4: UI de tarefas', () => {
   it('A1: formulário abre com 1 critério e preenchido a partir da mensagem', () => {
     const html = render(
       <TaskForm
-        channelId="c1"
+        originChannelId="c1"
         agents={[{ id: 'a1', name: 'Yardie', handle: 'yardie', avatar: null }]}
         initial={{ title: 'Corrigir login', sourceMessageId: 'm1' }}
         onSubmit={async () => {}}
@@ -108,7 +113,10 @@ describe('passo 4: UI de tarefas', () => {
           taskFixture({ id: 'a', status: 'blocked', title: 'Impedida X' }),
           taskFixture({ id: 'b', status: 'done', title: 'Pronta Y' }),
         ]}
-        onOpen={noop}
+        view="status"
+        selectedId={null}
+        onSelect={noop}
+        isVerifying={() => false}
       />,
     );
     expect(html).toContain('Impedida X');

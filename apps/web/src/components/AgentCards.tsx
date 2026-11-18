@@ -1,0 +1,159 @@
+import { AgentAvatar } from '@agents-yard/ui';
+import { useTranslation } from 'react-i18next';
+import { avatarConfig } from '../chat/avatar';
+import type { AgentDTO, TeamDTO } from '../chat/types';
+import { TeamAvatar } from './Assignee';
+
+/** Linha ao vivo do agente (wireframe 03): trabalhando (pontos), aguardando, disponível ou offline. */
+export function AgentLive({
+  agent,
+  taskTitle,
+}: {
+  agent: AgentDTO;
+  taskTitle?: string | null | undefined;
+}) {
+  const { t } = useTranslation();
+  const s = agent.activity.state;
+  return (
+    <div className={`ay-live ${s}`} data-state={s}>
+      {s === 'working' ? (
+        <>
+          <span className="ay-dots" aria-hidden="true">
+            <i />
+            <i />
+            <i />
+          </span>
+          {taskTitle
+            ? t('agentLive_workingOn', { title: taskTitle })
+            : t('agentLive_working')}
+        </>
+      ) : s === 'waiting' ? (
+        <>⚠ {t('agentLive_waiting')}</>
+      ) : s === 'offline' ? (
+        <>○ {t('agentLive_offline')}</>
+      ) : (
+        <>● {t('agentLive_idle')}</>
+      )}
+    </div>
+  );
+}
+
+/** Cartão de agente: avatar com estado, descrição, atividade ao vivo, modelo, time e tarefas abertas. */
+export function AgentCard({
+  agent,
+  teams,
+  taskTitle,
+  selected,
+  onSelect,
+}: {
+  agent: AgentDTO;
+  teams: TeamDTO[];
+  taskTitle?: string | null | undefined;
+  selected: boolean;
+  onSelect: (id: string) => void;
+}) {
+  const { t } = useTranslation();
+  const avState =
+    agent.activity.state === 'working'
+      ? 'running'
+      : agent.activity.state === 'waiting'
+        ? 'waiting'
+        : 'idle';
+  const leads = new Set(
+    teams.filter((x) => x.leader.id === agent.id).map((x) => x.id),
+  );
+  return (
+    <button
+      type="button"
+      className={`ay-ac${selected ? ' picked' : ''}`}
+      aria-pressed={selected}
+      data-testid="agent-card"
+      onClick={() => onSelect(agent.id)}
+    >
+      <span className="top">
+        <AgentAvatar
+          config={avatarConfig(agent.avatar)}
+          seed={agent.id}
+          state={avState}
+          size={56}
+          label={agent.name}
+        />
+        <span className="who">
+          <h4>{agent.name}</h4>
+          <span className="hd">
+            @{agent.handle}
+            {agent.role === 'workspace_bot' && ` · ${t('workspaceBot')}`}
+          </span>
+        </span>
+      </span>
+      {agent.description && <span className="desc">{agent.description}</span>}
+      <AgentLive agent={agent} taskTitle={taskTitle} />
+      <span className="foot">
+        <span className="chip">◇ {agent.model ?? t('modelDefault')}</span>
+        {agent.teams.map((tm) => (
+          <span className="chip" key={tm.id}>
+            {leads.has(tm.id)
+              ? t('teamLeaderChip', { name: tm.name })
+              : tm.name}
+          </span>
+        ))}
+        <span className="chip end">
+          {t('agentOpenTasks', { count: agent.openTasks })}
+        </span>
+      </span>
+    </button>
+  );
+}
+
+/** Cartão de time: avatar quadrado, líder, membros empilhados e tarefas ativas. */
+export function TeamCard({
+  team,
+  selected,
+  onSelect,
+}: {
+  team: TeamDTO;
+  selected: boolean;
+  onSelect: (id: string) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <button
+      type="button"
+      className={`ay-ac${selected ? ' picked' : ''}`}
+      aria-pressed={selected}
+      data-testid="team-card"
+      onClick={() => onSelect(team.id)}
+    >
+      <span className="top">
+        <TeamAvatar id={team.id} name={team.name} size={56} />
+        <span className="who">
+          <h4>{team.name}</h4>
+          <span className="hd">
+            {t('teamLeaderLine', { name: team.leader.name })}
+          </span>
+        </span>
+      </span>
+      {team.description && <span className="desc">{team.description}</span>}
+      <span className="foot">
+        <span className="ay-stack">
+          {team.members.slice(0, 5).map((m) => (
+            <AgentAvatar
+              key={m.id}
+              config={avatarConfig(m.avatar)}
+              seed={m.id}
+              state="idle"
+              size={28}
+              label={m.name}
+            />
+          ))}
+        </span>
+        <span className="chip">
+          {t('teamAgents', { count: team.members.length })}
+        </span>
+        <span className="chip end">
+          {t('teamActiveTasks', { count: team.activeTasks })}
+        </span>
+      </span>
+    </button>
+  );
+}

@@ -66,6 +66,13 @@ export function createChannelStore({
   const listeners = new Set<() => void>();
   const timers = new Set<ReturnType<typeof setTimeout>>();
   const scheduled = new Set<string>();
+  /** Estado da primeira carga (loading/erro/vazio da tela); não faz parte do reducer. */
+  let loadStatus: 'loading' | 'ready' | 'error' = 'loading';
+  const setLoadStatus = (next: typeof loadStatus) => {
+    if (!active || next === loadStatus) return;
+    loadStatus = next;
+    for (const l of listeners) l();
+  };
 
   const dispatch = (action: ChannelAction) => {
     if (!active) return;
@@ -104,8 +111,12 @@ export function createChannelStore({
         });
         if (page.tasks?.length)
           dispatch({ type: 'tasksLoaded', tasks: page.tasks });
+        setLoadStatus('ready');
       })
-      .catch(() => undefined);
+      .catch(() => {
+        // recarga que falha depois de já ter carregado não derruba a tela
+        if (loadStatus === 'loading') setLoadStatus('error');
+      });
 
   /** 200 → aplica o evento; 403 → mensagem no cartão; 409 → recarrega o estado real. */
   const act = async (id: string, call: () => Promise<ChannelEvent>) => {
@@ -134,6 +145,14 @@ export function createChannelStore({
 
   return {
     getState: () => state,
+    getLoadStatus: () => loadStatus,
+    /** "Tentar de novo" da tela de erro. */
+    refresh() {
+      if (!active) return;
+      setLoadStatus('loading');
+      void reload();
+      void reloadTasks();
+    },
     subscribe(l: () => void) {
       listeners.add(l);
       return () => listeners.delete(l);

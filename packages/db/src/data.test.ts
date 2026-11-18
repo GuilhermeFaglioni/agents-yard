@@ -122,7 +122,7 @@ it('A1: todas as tabelas do passo aceitam uma linha válida', async () => {
   }
 });
 
-it('migrations 0003–0009 preserve populated agents, messages, runs, and steps', async () => {
+it('migrations 0003–0012 preserve populated agents, messages, runs, and legacy tasks', async () => {
   const client = new PGlite();
   const db = drizzle(client, { schema: dbSchema });
   const migrationsDir = fileURLToPath(new URL('../drizzle/', import.meta.url));
@@ -219,6 +219,44 @@ it('migrations 0003–0009 preserve populated agents, messages, runs, and steps'
       join(migrationsDir, '0009_bouncy_lyja.sql'),
       join(baselineDir, '0009_bouncy_lyja.sql'),
     );
+    await cp(
+      join(migrationsDir, '0010_passo5_times.sql'),
+      join(baselineDir, '0010_passo5_times.sql'),
+    );
+    await cp(
+      join(migrationsDir, '0011_curly_killer_shrike.sql'),
+      join(baselineDir, '0011_curly_killer_shrike.sql'),
+    );
+    await cp(
+      join(migrationsDir, '0012_dry_ronan.sql'),
+      join(baselineDir, '0012_dry_ronan.sql'),
+    );
+    await writeFile(
+      join(metadataDir, '_journal.json'),
+      JSON.stringify({ ...journal, entries: journal.entries.slice(0, 10) }),
+    );
+    await migrate(db, { migrationsFolder: baselineDir });
+
+    await client.query(`
+      insert into tasks (id, org_id, channel_id, title, description, criteria,
+        assignee_agent_id, verifier_agent_id, created_by_member_id, status)
+      values ('legacy-task', 'org-single', 'pop-channel', 'Legacy task', '',
+        '[{"id":"legacy-c1","text":"still valid"}]', 'agent-single', 'agent-single',
+        'pop-member', 'in_progress')
+    `);
+    await client.query(`
+      insert into task_events (id, task_id, org_id, seq, kind, data)
+      values ('legacy-event', 'legacy-task', 'org-single', 1, 'created', '{"title":"Legacy task"}')
+    `);
+    await client.query(`
+      update tasks set source_message_id = 'pop-message' where id = 'legacy-task'
+    `);
+    await client.query(`
+      update messages set task_id = 'legacy-task' where id = 'pop-message'
+    `);
+    await client.query(`
+      update agent_runs set task_id = 'legacy-task', reason = 'task' where id = 'pop-run'
+    `);
     await writeFile(
       join(metadataDir, '_journal.json'),
       await readFile(join(migrationsDir, 'meta/_journal.json')),
@@ -258,12 +296,51 @@ it('migrations 0003–0009 preserve populated agents, messages, runs, and steps'
     ).toEqual([
       {
         message_id: 'pop-message',
-        task_id: null,
+        task_id: 'legacy-task',
         run_id: 'pop-run',
-        reason: 'mention',
-        run_task_id: null,
+        reason: 'task',
+        run_task_id: 'legacy-task',
         step_id: 'pop-step',
         step_kind: 'message',
+      },
+    ]);
+    expect(
+      (
+        await db.execute(sql`
+          select id, channel_id, origin_channel_id, origin_message_id,
+            assignee_kind, assignee_agent_id, has_blocked_child
+          from tasks where id = 'legacy-task'
+        `)
+      ).rows,
+    ).toEqual([
+      {
+        id: 'legacy-task',
+        channel_id: null,
+        origin_channel_id: 'pop-channel',
+        origin_message_id: 'pop-message',
+        assignee_kind: 'agent',
+        assignee_agent_id: 'agent-single',
+        has_blocked_child: false,
+      },
+    ]);
+    expect(
+      (
+        await db.execute(sql`
+          select messages.id as message_id, messages.channel_id,
+            messages.task_id, agent_runs.channel_id as run_channel_id,
+            agent_runs.task_id as run_task_id, agent_runs.reason
+          from messages join agent_runs on agent_runs.trigger_message_id = messages.id
+          where messages.id = 'pop-message'
+        `)
+      ).rows,
+    ).toEqual([
+      {
+        message_id: 'pop-message',
+        channel_id: 'pop-channel',
+        task_id: 'legacy-task',
+        run_channel_id: 'pop-channel',
+        run_task_id: 'legacy-task',
+        reason: 'task',
       },
     ]);
     await expect(

@@ -4,33 +4,42 @@ export type EventReference =
   | {
       type: 'message.created';
       orgId: string;
-      channelId: string;
+      channelId: string | null;
       messageId: string;
+      taskId?: string | null;
     }
-  | { type: 'run.updated'; orgId: string; channelId: string; runId: string }
+  | {
+      type: 'run.updated';
+      orgId: string;
+      channelId: string | null;
+      runId: string;
+      taskId?: string | null;
+    }
   | {
       type: 'task.updated';
       orgId: string;
-      channelId: string;
+      channelId: string | null;
       taskId: string;
     }
   | {
       type: 'task.event';
       orgId: string;
-      channelId: string;
+      channelId: string | null;
       taskId: string;
       eventId: string;
     }
   | {
       type: 'approval.updated';
       orgId: string;
-      channelId: string;
+      channelId: string | null;
+      taskId: string | null;
       approvalId: string;
     }
   | {
       type: 'question.updated';
       orgId: string;
-      channelId: string;
+      channelId: string | null;
+      taskId: string | null;
       questionId: string;
     }
   | {
@@ -42,7 +51,10 @@ export type EventReference =
       type: 'agent.updated' | 'agent.deleted';
       orgId: string;
       agentId: string;
-    };
+    }
+  | { type: 'agent.activity'; orgId: string; agentId: string }
+  | { type: 'team.updated'; orgId: string; teamId: string }
+  | { type: 'team.deleted'; orgId: string; teamId: string };
 export interface EventBus {
   publish(reference: EventReference): Promise<void>;
   subscribe(
@@ -143,6 +155,9 @@ export function createPgEventBus(
               'channel.members',
               'agent.updated',
               'agent.deleted',
+              'agent.activity',
+              'team.updated',
+              'team.deleted',
             ].includes(data.type)
           )
             void Promise.resolve()
@@ -253,11 +268,34 @@ export function createEngineEvents(
   publishStep: (
     _event: Extract<EngineEvent, { type: 'run.step' }>,
   ) => void | Promise<void> = async () => {},
+  resolveRunAgentId?: (
+    orgId: string,
+    runId: string,
+  ) => Promise<string | undefined>,
 ) {
   return {
     async publish(event: EngineEvent) {
       if (event.type === 'run.delta') return publishDelta(event);
       if (event.type === 'run.step') return publishStep(event);
+      if (event.type === 'run.updated') {
+        await bus.publish({
+          type: 'run.updated',
+          orgId: event.orgId,
+          channelId: event.channelId,
+          runId: event.runId,
+          ...(event.taskId ? { taskId: event.taskId } : {}),
+        });
+        const agentId =
+          event.agentId ??
+          (await resolveRunAgentId?.(event.orgId, event.runId));
+        if (agentId)
+          await bus.publish({
+            type: 'agent.activity',
+            orgId: event.orgId,
+            agentId,
+          });
+        return;
+      }
       return bus.publish(event);
     },
   };
