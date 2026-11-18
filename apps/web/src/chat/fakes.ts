@@ -289,6 +289,9 @@ export function createFakeChat() {
     cancelTask: async () => {
       throw new ApiError(409, 'task_closed');
     },
+    updateTask: async () => {
+      throw new ApiError(409, 'task_closed');
+    },
     decideApproval: async (_o, id, decision) => {
       const prev = approvals.get(id);
       if (!prev) throw new ApiError(404);

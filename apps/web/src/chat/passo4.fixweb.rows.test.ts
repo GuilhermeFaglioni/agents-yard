@@ -27,7 +27,12 @@ const anchor: MessageDTO = {
   author: { kind: 'system' },
   taskId: 't1',
 };
-const later: MessageDTO = { ...base, id: 'm9', body: 'depois', createdAt: t(50) };
+const later: MessageDTO = {
+  ...base,
+  id: 'm9',
+  body: 'depois',
+  createdAt: t(50),
+};
 const run = (id: string, over: Partial<RunDTO> = {}): RunDTO => ({
   id,
   agentId: 'a2',

@@ -989,8 +989,15 @@ button {
   margin-top: 2px;
 }
 .ay-msg:hover .ay-msg-action,
-.ay-msg-action:focus-visible {
+.ay-msg:focus-within .ay-msg-action,
+.ay-msg-action:focus-visible,
+.ay-msg-action[aria-expanded="true"] {
   opacity: 1;
+}
+.ay-msg-menu {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
 }
 @media (hover: none) {
   .ay-msg-action {
