@@ -349,8 +349,9 @@ label.f{display:grid;gap:6px;font-size:12.5px;color:var(--mut);font-weight:550}
   <div class="body">
     <label class="f">Título<input class="in" placeholder="O que precisa ser entregue?" autofocus></label>
     <label class="f">Descrição<textarea class="in" rows="3" placeholder="Contexto e detalhes (opcional)"></textarea></label>
-    <div class="two"><label class="f">Responsável<select class="in"><option>@teste · Renato Augusto</option><option>@yardie</option></select></label><label class="f">Verificador<select class="in"><option>@revisor</option></select></label></div>
+    <div class="two"><label class="f">Atribuir a<select class="in"><optgroup label="Agentes"><option>@teste · Renato Augusto</option><option>@yardie</option><option>@revisor</option></optgroup><optgroup label="Times"><option>Time Dev</option><option>Time Conteúdo</option></optgroup><optgroup label="Pessoas"><option>Dev (eu)</option></optgroup></select></label><label class="f">Verificador<select class="in"><option>@revisor</option></select></label></div>
     <label class="f">Critérios de aceite<input class="in" placeholder="Ex.: PR aberto — Enter para adicionar mais"></label>
+    <label class="f">Subtarefas <span style="color:var(--sub);font-weight:400">(opcional)</span><input class="in" placeholder="＋ Adicionar subtarefa — Enter para incluir"></label>
   </div>
   <footer><button class="btn ghost" data-close>Cancelar</button><button class="btn pri" id="saveTask">Criar tarefa</button></footer>
 </div></div>
