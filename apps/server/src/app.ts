@@ -13,8 +13,10 @@ import {
   type TaskEdit,
   type TaskEventDTO,
   type TaskStatus,
+  type TeamDTO,
   TeamError,
 } from '@agents-yard/engine';
+import { parseAvatarConfig } from '@agents-yard/ui/avatar-config';
 import {
   and,
   asc,
@@ -66,12 +68,45 @@ type Engine = {
       instructions: string;
       model: string | null;
       effort: 'low' | 'medium' | 'high' | 'xhigh' | 'max' | null;
+      avatar: unknown | null;
     }>,
   ) => Promise<AgentDTO>;
   deleteAgent: (
     orgId: string,
     agentId: string,
   ) => Promise<{ affectedChannelIds: string[] }>;
+  listTeams: (orgId: string) => Promise<TeamDTO[]>;
+  loadTeam: (orgId: string, teamId: string) => Promise<TeamDTO>;
+  createTeam: (
+    orgId: string,
+    input: {
+      name: string;
+      description?: string;
+      avatar?: unknown | null;
+      leaderAgentId: string;
+    },
+  ) => Promise<TeamDTO>;
+  updateTeam: (
+    orgId: string,
+    teamId: string,
+    patch: Partial<{
+      name: string;
+      description: string;
+      avatar: unknown | null;
+      leaderAgentId: string;
+    }>,
+  ) => Promise<TeamDTO>;
+  deleteTeam: (orgId: string, teamId: string) => Promise<void>;
+  addTeamMember: (
+    orgId: string,
+    teamId: string,
+    agentId: string,
+  ) => Promise<TeamDTO>;
+  removeTeamMember: (
+    orgId: string,
+    teamId: string,
+    agentId: string,
+  ) => Promise<TeamDTO>;
   listChannels: (orgId: string, memberId: string) => Promise<ChannelDTO[]>;
   loadChannel: (orgId: string, channelId: string) => Promise<ChannelDTO>;
   createChannel: (
@@ -103,14 +138,23 @@ type Engine = {
   loadRun: (id: string) => Promise<RunDTO>;
   createTask: (input: {
     orgId: string;
-    channelId: string;
+    channelId?: string;
+    originChannelId?: string;
+    originMessageId?: string;
     author: { kind: 'member'; memberId: string };
     title: string;
     description?: string;
     criteria: string[];
-    assigneeAgentId: string;
+    assignee?: { kind: 'agent' | 'team' | 'member'; id: string };
+    assigneeAgentId?: string;
     verifierAgentId?: string;
     sourceMessageId?: string;
+    parentTaskId?: string;
+    subtasks?: {
+      title: string;
+      assignee: { kind: 'agent' | 'team' | 'member'; id: string };
+      criteria?: string[];
+    }[];
   }) => Promise<TaskDTO>;
   listTasks: (input: {
     orgId: string;
@@ -118,6 +162,10 @@ type Engine = {
     memberId?: string;
     status?: TaskStatus;
     mineMemberId?: string;
+    assigneeKind?: 'agent' | 'team' | 'member';
+    assigneeId?: string;
+    parentTaskId?: string;
+    includeSubtasks?: boolean;
   }) => Promise<TaskDTO[]>;
   loadTask: (orgId: string, taskId: string) => Promise<TaskDTO>;
   loadTaskEvents: (orgId: string, taskId: string) => Promise<TaskEventDTO[]>;
@@ -136,6 +184,20 @@ type Engine = {
     orgId: string;
     taskId: string;
     memberId: string;
+  }) => Promise<TaskDTO>;
+  completeHumanTask?: (input: {
+    orgId: string;
+    taskId: string;
+    memberId: string;
+    summary: string;
+    evidence: { criterionId: string; text: string }[];
+  }) => Promise<TaskDTO>;
+  reviewTask?: (input: {
+    orgId: string;
+    taskId: string;
+    memberId: string;
+    summary: string;
+    evidence: { criterionId: string; text: string }[];
   }) => Promise<TaskDTO>;
   editTask: (input: {
     orgId: string;
@@ -186,6 +248,7 @@ const agentPatchInput = z
     instructions: z.string().max(20_000).optional(),
     model: z.string().max(200).nullable().optional(),
     effort: effortInput.nullable().optional(),
+    avatar: z.unknown().nullable().optional(),
   })
   .strict()
   .refine((patch) => Object.keys(patch).length > 0);
@@ -206,6 +269,23 @@ const channelPatchInput = z
 const channelMemberInput = z
   .object({ kind: z.enum(['agent', 'member']), id: z.string().min(1) })
   .strict();
+const teamCreateInput = z
+  .object({
+    name: z.string().trim().min(1).max(80),
+    description: z.string().max(280).optional(),
+    avatar: z.unknown().nullable().optional(),
+    leaderAgentId: z.string().min(1),
+  })
+  .strict();
+const teamPatchInput = z
+  .object({
+    name: z.string().trim().min(1).max(80).optional(),
+    description: z.string().max(280).optional(),
+    avatar: z.unknown().nullable().optional(),
+    leaderAgentId: z.string().min(1).optional(),
+  })
+  .strict()
+  .refine((patch) => Object.keys(patch).length > 0);
 const taskStatusInput = z.enum([
   'open',
   'in_progress',
@@ -216,16 +296,47 @@ const taskStatusInput = z.enum([
 ]);
 const taskCreateInput = z
   .object({
-    channelId: z.string().min(1),
     title: z.string(),
     description: z.string().optional(),
     criteria: z.array(z.string()),
-    assigneeAgentId: z.string().min(1),
+    assignee: z
+      .object({
+        kind: z.enum(['agent', 'team', 'member']),
+        id: z.string().min(1),
+      })
+      .strict(),
     verifierAgentId: z.string().min(1).optional(),
-    sourceMessageId: z.string().min(1).optional(),
+    originChannelId: z.string().min(1).optional(),
+    originMessageId: z.string().min(1).optional(),
+    parentTaskId: z.string().min(1).optional(),
+    subtasks: z
+      .array(
+        z
+          .object({
+            title: z.string(),
+            assignee: z
+              .object({
+                kind: z.enum(['agent', 'team', 'member']),
+                id: z.string().min(1),
+              })
+              .strict(),
+            criteria: z.array(z.string()).optional(),
+          })
+          .strict(),
+      )
+      .max(9)
+      .optional(),
   })
   .strict();
 const taskCommentInput = z.object({ body: z.string() }).strict();
+const taskSubmissionInput = z
+  .object({
+    summary: z.string(),
+    evidence: z.array(
+      z.object({ criterionId: z.string().min(1), text: z.string() }).strict(),
+    ),
+  })
+  .strict();
 const taskEditInput = z
   .object({
     title: z.string().trim().min(1).max(200).optional(),
@@ -293,7 +404,17 @@ export function createApp({
         .toLowerCase();
       const bodylessTaskCancel =
         c.req.method === 'POST' && /\/tasks\/[^/]+\/cancel$/.test(c.req.path);
-      if (contentType !== 'application/json' && !bodylessTaskCancel)
+      const bodylessTeamMember =
+        /\/teams\/[^/]+\/members\/[^/]+$/.test(c.req.path) &&
+        (c.req.method === 'POST' || c.req.method === 'DELETE');
+      const bodylessTeamDelete =
+        c.req.method === 'DELETE' && /\/teams\/[^/]+$/.test(c.req.path);
+      if (
+        contentType !== 'application/json' &&
+        !bodylessTaskCancel &&
+        !bodylessTeamMember &&
+        !bodylessTeamDelete
+      )
         return c.json(
           {
             error: {
@@ -363,6 +484,33 @@ export function createApp({
     if (!channelMember)
       throw new HttpError(403, 'not_member', 'Not a member of this channel');
     return { channel, member };
+  };
+  const requireVisibleTask = async (
+    orgId: string,
+    task: TaskDTO,
+    memberId: string,
+  ) => {
+    if (!task.origin) return;
+    if (task.createdBy.kind === 'member' && task.createdBy.id === memberId)
+      return;
+    if (task.assignee.kind === 'member' && task.assignee.id === memberId)
+      return;
+    const [membership] = await db
+      .select({ id: schema.channelMembers.id })
+      .from(schema.channelMembers)
+      .where(
+        and(
+          eq(schema.channelMembers.orgId, orgId),
+          eq(schema.channelMembers.channelId, task.origin.channelId),
+          eq(schema.channelMembers.memberId, memberId),
+        ),
+      );
+    if (!membership)
+      throw new HttpError(
+        403,
+        'forbidden',
+        'Task is not visible to this member',
+      );
   };
   app.onError((error, c) => {
     if (error instanceof HttpError)
@@ -490,10 +638,22 @@ export function createApp({
     );
     if (!patch.success)
       throw new HttpError(400, 'invalid_body', 'Invalid agent');
+    const agentPatch = { ...patch.data };
+    if (agentPatch.avatar !== undefined && agentPatch.avatar !== null) {
+      try {
+        agentPatch.avatar = parseAvatarConfig(agentPatch.avatar);
+      } catch {
+        throw new HttpError(
+          400,
+          'invalid_body',
+          'Invalid avatar configuration',
+        );
+      }
+    }
     const agent = await engine.updateAgent(
       orgId,
       c.req.param('agentId'),
-      patch.data as Parameters<Engine['updateAgent']>[2],
+      agentPatch as Parameters<Engine['updateAgent']>[2],
     );
     await publishTeamEvent({
       type: 'agent.updated',
@@ -516,6 +676,68 @@ export function createApp({
       await publishTeamEvent({ type: 'channel.updated', orgId, channelId });
     }
     return c.body(null, 204);
+  });
+  app.get('/api/orgs/:orgId/teams', async (c) => {
+    const orgId = c.req.param('orgId');
+    await requireOrg(orgId, c.get('session').user.id);
+    return c.json({ teams: await engine.listTeams(orgId) });
+  });
+  app.post('/api/orgs/:orgId/teams', async (c) => {
+    const orgId = c.req.param('orgId');
+    await requireOwner(orgId, c.get('session').user.id);
+    const body = teamCreateInput.safeParse(
+      await c.req.json().catch(() => null),
+    );
+    if (!body.success) throw new HttpError(400, 'invalid_body', 'Invalid team');
+    const team = await engine.createTeam(orgId, {
+      name: body.data.name,
+      leaderAgentId: body.data.leaderAgentId,
+      ...(body.data.description !== undefined
+        ? { description: body.data.description }
+        : {}),
+      ...(body.data.avatar !== undefined ? { avatar: body.data.avatar } : {}),
+    });
+    await publishTeamEvent({ type: 'team.updated', orgId, teamId: team.id });
+    return c.json({ team }, 201);
+  });
+  app.patch('/api/orgs/:orgId/teams/:teamId', async (c) => {
+    const { orgId, teamId } = c.req.param();
+    await requireOwner(orgId, c.get('session').user.id);
+    const body = teamPatchInput.safeParse(await c.req.json().catch(() => null));
+    if (!body.success) throw new HttpError(400, 'invalid_body', 'Invalid team');
+    const team = await engine.updateTeam(orgId, teamId, {
+      ...(body.data.name !== undefined ? { name: body.data.name } : {}),
+      ...(body.data.description !== undefined
+        ? { description: body.data.description }
+        : {}),
+      ...(body.data.avatar !== undefined ? { avatar: body.data.avatar } : {}),
+      ...(body.data.leaderAgentId !== undefined
+        ? { leaderAgentId: body.data.leaderAgentId }
+        : {}),
+    });
+    await publishTeamEvent({ type: 'team.updated', orgId, teamId });
+    return c.json({ team });
+  });
+  app.delete('/api/orgs/:orgId/teams/:teamId', async (c) => {
+    const { orgId, teamId } = c.req.param();
+    await requireOwner(orgId, c.get('session').user.id);
+    await engine.deleteTeam(orgId, teamId);
+    await publishTeamEvent({ type: 'team.deleted', orgId, teamId });
+    return c.body(null, 204);
+  });
+  app.post('/api/orgs/:orgId/teams/:teamId/members/:agentId', async (c) => {
+    const { orgId, teamId, agentId } = c.req.param();
+    await requireOwner(orgId, c.get('session').user.id);
+    const team = await engine.addTeamMember(orgId, teamId, agentId);
+    await publishTeamEvent({ type: 'team.updated', orgId, teamId });
+    return c.json({ team });
+  });
+  app.delete('/api/orgs/:orgId/teams/:teamId/members/:agentId', async (c) => {
+    const { orgId, teamId, agentId } = c.req.param();
+    await requireOwner(orgId, c.get('session').user.id);
+    const team = await engine.removeTeamMember(orgId, teamId, agentId);
+    await publishTeamEvent({ type: 'team.updated', orgId, teamId });
+    return c.json({ team });
   });
   app.post('/api/orgs/:orgId/channels', async (c) => {
     const orgId = c.req.param('orgId');
@@ -601,8 +823,15 @@ export function createApp({
         channelId: z.string().min(1).optional(),
         status: taskStatusInput.optional(),
         mine: z.literal('1').optional(),
+        assigneeKind: z.enum(['agent', 'team', 'member']).optional(),
+        assigneeId: z.string().min(1).optional(),
+        includeSubtasks: z.literal('1').optional(),
+        parentTaskId: z.string().min(1).optional(),
       })
       .strict()
+      .refine(
+        (query) => Boolean(query.assigneeKind) === Boolean(query.assigneeId),
+      )
       .safeParse(c.req.query());
     if (!query.success)
       throw new HttpError(400, 'invalid_query', 'Invalid task query');
@@ -615,18 +844,26 @@ export function createApp({
     const tasks = await engine.listTasks({
       orgId,
       ...(query.data.channelId ? { channelId: query.data.channelId } : {}),
-      ...(!query.data.channelId ? { memberId: member.id } : {}),
+      memberId: member.id,
       ...(query.data.status ? { status: query.data.status } : {}),
       ...(query.data.mine === '1' ? { mineMemberId: member.id } : {}),
+      ...(query.data.assigneeKind
+        ? { assigneeKind: query.data.assigneeKind }
+        : {}),
+      ...(query.data.assigneeId ? { assigneeId: query.data.assigneeId } : {}),
+      ...(query.data.includeSubtasks ? { includeSubtasks: true } : {}),
+      ...(query.data.parentTaskId
+        ? { parentTaskId: query.data.parentTaskId }
+        : {}),
     });
     return c.json({ tasks });
   });
   app.get('/api/orgs/:orgId/tasks/:taskId', async (c) => {
     const orgId = c.req.param('orgId');
     const taskId = c.req.param('taskId');
-    await requireOrg(orgId, c.get('session').user.id);
+    const member = await requireOrg(orgId, c.get('session').user.id);
     const task = await engine.loadTask(orgId, taskId);
-    await requireChannel(orgId, task.channelId, c.get('session').user.id);
+    await requireVisibleTask(orgId, task, member.id);
     const events = await engine.loadTaskEvents(orgId, taskId);
     return c.json({ task, events });
   });
@@ -636,40 +873,107 @@ export function createApp({
       await c.req.json().catch(() => null),
     );
     if (!body.success) throw new HttpError(400, 'invalid_body', 'Invalid task');
-    const { member } = await requireChannel(
-      orgId,
-      body.data.channelId,
-      c.get('session').user.id,
-    );
+    const member = body.data.originChannelId
+      ? (
+          await requireChannel(
+            orgId,
+            body.data.originChannelId,
+            c.get('session').user.id,
+          )
+        ).member
+      : await requireOrg(orgId, c.get('session').user.id);
+    if (body.data.parentTaskId) {
+      const parent = await engine.loadTask(orgId, body.data.parentTaskId);
+      await requireVisibleTask(orgId, parent, member.id);
+    }
     const task = await engine.createTask({
       orgId,
-      channelId: body.data.channelId,
       author: { kind: 'member', memberId: member.id },
       title: body.data.title,
       criteria: body.data.criteria,
-      assigneeAgentId: body.data.assigneeAgentId,
+      assignee: body.data.assignee,
+      ...(body.data.originChannelId
+        ? { originChannelId: body.data.originChannelId }
+        : {}),
+      ...(body.data.originMessageId
+        ? { originMessageId: body.data.originMessageId }
+        : {}),
+      ...(body.data.parentTaskId
+        ? { parentTaskId: body.data.parentTaskId }
+        : {}),
+      ...(body.data.subtasks
+        ? {
+            subtasks: body.data.subtasks.map((subtask) => ({
+              title: subtask.title,
+              assignee: subtask.assignee,
+              ...(subtask.criteria !== undefined
+                ? { criteria: subtask.criteria }
+                : {}),
+            })),
+          }
+        : {}),
       ...(body.data.description !== undefined
         ? { description: body.data.description }
         : {}),
       ...(body.data.verifierAgentId
         ? { verifierAgentId: body.data.verifierAgentId }
         : {}),
-      ...(body.data.sourceMessageId
-        ? { sourceMessageId: body.data.sourceMessageId }
-        : {}),
     });
     return c.json({ task }, 201);
+  });
+  app.post('/api/orgs/:orgId/tasks/:taskId/complete', async (c) => {
+    const orgId = c.req.param('orgId');
+    const taskId = c.req.param('taskId');
+    const member = await requireOrg(orgId, c.get('session').user.id);
+    const current = await engine.loadTask(orgId, taskId);
+    await requireVisibleTask(orgId, current, member.id);
+    const body = taskSubmissionInput.safeParse(
+      await c.req.json().catch(() => null),
+    );
+    if (!body.success)
+      throw new HttpError(400, 'invalid_body', 'Invalid task completion');
+    if (!engine.completeHumanTask)
+      throw new HttpError(
+        501,
+        'not_implemented',
+        'Human task completion is unavailable',
+      );
+    const task = await engine.completeHumanTask({
+      orgId,
+      taskId,
+      memberId: member.id,
+      ...body.data,
+    });
+    return c.json({ task });
+  });
+  app.post('/api/orgs/:orgId/tasks/:taskId/review', async (c) => {
+    const orgId = c.req.param('orgId');
+    const taskId = c.req.param('taskId');
+    const member = await requireOrg(orgId, c.get('session').user.id);
+    const current = await engine.loadTask(orgId, taskId);
+    await requireVisibleTask(orgId, current, member.id);
+    const body = taskSubmissionInput.safeParse(
+      await c.req.json().catch(() => null),
+    );
+    if (!body.success)
+      throw new HttpError(400, 'invalid_body', 'Invalid task review');
+    if (!engine.reviewTask)
+      throw new HttpError(501, 'not_implemented', 'Task review is unavailable');
+    const task = await engine.reviewTask({
+      orgId,
+      taskId,
+      memberId: member.id,
+      ...body.data,
+    });
+    return c.json({ task });
   });
   app.post('/api/orgs/:orgId/tasks/:taskId/comments', async (c) => {
     const orgId = c.req.param('orgId');
     const taskId = c.req.param('taskId');
     await requireOrg(orgId, c.get('session').user.id);
+    const member = await requireOrg(orgId, c.get('session').user.id);
     const task = await engine.loadTask(orgId, taskId);
-    const { member } = await requireChannel(
-      orgId,
-      task.channelId,
-      c.get('session').user.id,
-    );
+    await requireVisibleTask(orgId, task, member.id);
     const body = taskCommentInput.safeParse(
       await c.req.json().catch(() => null),
     );
@@ -687,6 +991,8 @@ export function createApp({
   app.patch('/api/orgs/:orgId/tasks/:taskId', async (c) => {
     const orgId = c.req.param('orgId');
     const member = await requireOrg(orgId, c.get('session').user.id);
+    const current = await engine.loadTask(orgId, c.req.param('taskId'));
+    await requireVisibleTask(orgId, current, member.id);
     const body = taskEditInput.safeParse(await c.req.json().catch(() => null));
     if (!body.success) throw new HttpError(400, 'invalid_body', 'Invalid task');
     const task = await engine.editTask({
@@ -712,6 +1018,8 @@ export function createApp({
   app.post('/api/orgs/:orgId/tasks/:taskId/cancel', async (c) => {
     const orgId = c.req.param('orgId');
     const member = await requireOrg(orgId, c.get('session').user.id);
+    const current = await engine.loadTask(orgId, c.req.param('taskId'));
+    await requireVisibleTask(orgId, current, member.id);
     const task = await engine.cancelTask({
       orgId,
       taskId: c.req.param('taskId'),

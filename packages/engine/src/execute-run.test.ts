@@ -2430,6 +2430,13 @@ it('runs verification with a different agent from the task assignee', async () =
       criteria: ['The result meets the criterion'],
       assigneeAgentId: f.yardieId,
       verifierAgentId: verifierId,
+      subtasks: [
+        {
+          title: 'Child without a delivery',
+          assignee: { kind: 'member', id: f.outsiderMemberId },
+          criteria: ['Child criterion'],
+        },
+      ],
     });
     criterionId = task.criteria[0]?.id ?? '';
     const taskRunId = f.queue.jobs[0]?.payload.runId;
@@ -2450,6 +2457,9 @@ it('runs verification with a different agent from the task assignee', async () =
       'Resumo entregue: Implementation complete.',
     );
     expect(verifyTurn?.prompt).toContain('Acceptance criterion met.');
+    expect(verifyTurn?.prompt).toContain('Child without a delivery');
+    expect(verifyTurn?.prompt).toContain('Child criterion');
+    expect(verifyTurn?.prompt).toContain('sem entrega');
     expect(verifyTurn?.prompt).toContain(
       'Você não executa a tarefa nem cria arquivos; só lê e dá o veredito com approve_task ou reject_task',
     );

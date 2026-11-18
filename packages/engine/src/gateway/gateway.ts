@@ -1,6 +1,7 @@
 import { dirname, resolve } from 'node:path';
 import { type Db, newId, schema } from '@agents-yard/db';
 import { and, eq, gt, inArray, isNull, lte, or, sql } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
 import type { JobQueue, Tx } from '../queue';
 import { nextRunHeartbeat } from '../run-transition';
 import {
@@ -52,7 +53,7 @@ export type TurnCtx = {
   orgId: string;
   runId: string;
   agentId: string;
-  channelId: string;
+  channelId: string | null;
   triggerMemberId: string | null;
   turnSeq: number;
 };
@@ -315,6 +316,7 @@ export function createToolGateway(deps: {
             id: schema.agentRuns.id,
             orgId: schema.agentRuns.orgId,
             channelId: schema.agentRuns.channelId,
+            taskId: schema.agentRuns.taskId,
           });
         return updated ?? null;
       }
@@ -355,6 +357,7 @@ export function createToolGateway(deps: {
           id: schema.agentRuns.id,
           orgId: schema.agentRuns.orgId,
           channelId: schema.agentRuns.channelId,
+          taskId: schema.agentRuns.taskId,
         });
       return updated ?? null;
     }
@@ -386,7 +389,12 @@ export function createToolGateway(deps: {
       jobKey: `run:${runId}:${updated.turnSeq}`,
       priority: 0,
     });
-    return { id: runId, orgId: updated.orgId, channelId: updated.channelId };
+    return {
+      id: runId,
+      orgId: updated.orgId,
+      channelId: updated.channelId,
+      taskId: run.taskId,
+    };
   }
 
   async function createApproval(
@@ -396,6 +404,12 @@ export function createToolGateway(deps: {
     evaluation: ReturnType<typeof evaluate>,
     hash: string,
   ) {
+    const channelId = ctx.channelId;
+    if (!channelId)
+      return {
+        behavior: 'deny' as const,
+        message: 'Aprovações exigem uma execução ligada a um canal.',
+      };
     const result = await db.transaction(async (tx) => {
       await lockRun(tx, ctx.runId);
       const [run] = await tx
@@ -406,7 +420,7 @@ export function createToolGateway(deps: {
             eq(schema.agentRuns.id, ctx.runId),
             eq(schema.agentRuns.orgId, ctx.orgId),
             eq(schema.agentRuns.agentId, ctx.agentId),
-            eq(schema.agentRuns.channelId, ctx.channelId),
+            eq(schema.agentRuns.channelId, channelId),
             eq(schema.agentRuns.status, 'running'),
           ),
         );
@@ -463,7 +477,7 @@ export function createToolGateway(deps: {
           orgId: ctx.orgId,
           runId: ctx.runId,
           agentId: ctx.agentId,
-          channelId: ctx.channelId,
+          channelId,
           toolName: tool,
           input: input as object,
           actionHash: hash,
@@ -502,7 +516,7 @@ export function createToolGateway(deps: {
       await events.publish({
         type: 'approval.updated',
         orgId: ctx.orgId,
-        channelId: ctx.channelId,
+        channelId,
         approval: await approvalDTO(db, result.approval),
       });
     return {
@@ -568,7 +582,7 @@ export function createToolGateway(deps: {
       {
         name: 'create_task',
         description:
-          'Crie uma tarefa com critérios de aceite para um agente do canal.',
+          'Crie uma tarefa para um agente, um time (team:<nome>) ou uma pessoa (member:<id>).',
         inputSchema: {
           type: 'object',
           additionalProperties: false,
@@ -582,7 +596,7 @@ export function createToolGateway(deps: {
               maxItems: 20,
               items: { type: 'string', minLength: 1, maxLength: 500 },
             },
-            assignee: { type: 'string', minLength: 2, maxLength: 32 },
+            assignee: { type: 'string', minLength: 2, maxLength: 80 },
             verifier: { type: 'string', minLength: 2, maxLength: 32 },
           },
         },
@@ -705,6 +719,7 @@ export function createToolGateway(deps: {
         req.tool,
       )
     ) {
+      const teamLeader = alias(schema.agents, 'task_team_leader');
       const [run] = await db
         .select({
           reason: schema.agentRuns.reason,
@@ -712,15 +727,24 @@ export function createToolGateway(deps: {
           runStatus: schema.agentRuns.status,
           turnSeq: schema.agentRuns.turnSeq,
           taskStatus: schema.tasks.status,
-          assigneeId: schema.tasks.assigneeAgentId,
-          assigneeHandle: schema.agents.handle,
+          assigneeId: sql<
+            string | null
+          >`coalesce(${schema.agents.id}, ${teamLeader.id})`,
+          assigneeHandle: sql<
+            string | null
+          >`coalesce(${schema.agents.handle}, ${teamLeader.handle})`,
         })
         .from(schema.agentRuns)
         .innerJoin(schema.tasks, eq(schema.tasks.id, schema.agentRuns.taskId))
-        .innerJoin(
+        .leftJoin(
           schema.agents,
           eq(schema.agents.id, schema.tasks.assigneeAgentId),
         )
+        .leftJoin(
+          schema.teams,
+          eq(schema.teams.id, schema.tasks.assigneeTeamId),
+        )
+        .leftJoin(teamLeader, eq(teamLeader.id, schema.teams.leaderAgentId))
         .where(
           and(
             eq(schema.agentRuns.id, ctx.runId),
@@ -733,6 +757,8 @@ export function createToolGateway(deps: {
         );
       if (
         run?.reason === 'verify' &&
+        run.assigneeId &&
+        run.assigneeHandle &&
         run.taskId &&
         run.runStatus === 'running' &&
         run.turnSeq === ctx.turnSeq &&
@@ -784,7 +810,9 @@ export function createToolGateway(deps: {
             eq(schema.agentRuns.id, ctx.runId),
             eq(schema.agentRuns.orgId, ctx.orgId),
             eq(schema.agentRuns.agentId, ctx.agentId),
-            eq(schema.agentRuns.channelId, ctx.channelId),
+            ctx.channelId
+              ? eq(schema.agentRuns.channelId, ctx.channelId)
+              : isNull(schema.agentRuns.channelId),
             eq(schema.agentRuns.status, 'running'),
             eq(schema.agentRuns.turnSeq, ctx.turnSeq),
           ),
@@ -796,59 +824,91 @@ export function createToolGateway(deps: {
         const title = data.title;
         const description = data.description;
         const criteria = data.criteria;
-        const assigneeHandle = data.assignee;
+        const assigneeTarget = data.assignee;
         const verifierHandle = data.verifier;
         if (
           typeof title !== 'string' ||
           (description !== undefined && typeof description !== 'string') ||
           !Array.isArray(criteria) ||
           criteria.some((criterion) => typeof criterion !== 'string') ||
-          typeof assigneeHandle !== 'string' ||
-          !/^[a-z0-9_]{2,32}$/.test(assigneeHandle) ||
+          typeof assigneeTarget !== 'string' ||
+          !assigneeTarget.trim() ||
+          assigneeTarget.length > 80 ||
           (verifierHandle !== undefined &&
             (typeof verifierHandle !== 'string' ||
               !/^[a-z0-9_]{2,32}$/.test(verifierHandle)))
         )
           throw new Error('Entrada inválida para create_task.');
-        const [assignee] = await db
-          .select({ id: schema.agents.id })
-          .from(schema.agents)
-          .innerJoin(
-            schema.channelMembers,
-            eq(schema.channelMembers.agentId, schema.agents.id),
-          )
-          .where(
-            and(
-              eq(schema.agents.orgId, ctx.orgId),
-              eq(schema.agents.handle, assigneeHandle),
-              eq(schema.channelMembers.channelId, ctx.channelId),
-              isNull(schema.agents.deletedAt),
-            ),
-          );
+        let assignee:
+          | {
+              kind: 'agent' | 'team' | 'member';
+              id: string;
+              name: string;
+              handle?: string;
+            }
+          | undefined;
+        if (assigneeTarget.startsWith('team:')) {
+          const name = assigneeTarget.slice('team:'.length).trim();
+          const [team] = await db
+            .select({ id: schema.teams.id, name: schema.teams.name })
+            .from(schema.teams)
+            .where(
+              and(
+                eq(schema.teams.orgId, ctx.orgId),
+                eq(schema.teams.name, name),
+                isNull(schema.teams.deletedAt),
+              ),
+            );
+          if (team) assignee = { kind: 'team', ...team };
+        } else if (assigneeTarget.startsWith('member:')) {
+          const id = assigneeTarget.slice('member:'.length).trim();
+          const [member] = await db
+            .select({ id: schema.members.id, name: schema.user.name })
+            .from(schema.members)
+            .innerJoin(schema.user, eq(schema.user.id, schema.members.userId))
+            .where(
+              and(
+                eq(schema.members.orgId, ctx.orgId),
+                eq(schema.members.id, id),
+              ),
+            );
+          if (member) assignee = { kind: 'member', ...member };
+        } else if (/^[a-z0-9_]{2,32}$/.test(assigneeTarget)) {
+          const [agent] = await db
+            .select({
+              id: schema.agents.id,
+              handle: schema.agents.handle,
+              name: schema.agents.name,
+            })
+            .from(schema.agents)
+            .where(
+              and(
+                eq(schema.agents.orgId, ctx.orgId),
+                eq(schema.agents.handle, assigneeTarget),
+                isNull(schema.agents.deletedAt),
+              ),
+            );
+          if (agent) assignee = { kind: 'agent', ...agent };
+        }
         if (!assignee)
           throw new Error(
-            `Não encontrei um agente ativo @${assigneeHandle} neste canal.`,
+            `Não encontrei um responsável ativo para "${assigneeTarget}" nesta organização.`,
           );
         let verifierAgentId: string | undefined;
         if (typeof verifierHandle === 'string') {
           const [verifier] = await db
             .select({ id: schema.agents.id })
             .from(schema.agents)
-            .innerJoin(
-              schema.channelMembers,
-              eq(schema.channelMembers.agentId, schema.agents.id),
-            )
             .where(
               and(
                 eq(schema.agents.orgId, ctx.orgId),
                 eq(schema.agents.handle, verifierHandle),
-                eq(schema.channelMembers.channelId, ctx.channelId),
                 isNull(schema.agents.deletedAt),
               ),
             );
           if (!verifier)
             throw new Error(
-              `Não encontrei um agente ativo @${verifierHandle} neste canal.`,
+              `Não encontrei um agente ativo @${verifierHandle} nesta organização.`,
             );
           verifierAgentId = verifier.id;
         }
@@ -856,19 +916,19 @@ export function createToolGateway(deps: {
           { db, queue, events },
           {
             orgId: ctx.orgId,
-            channelId: ctx.channelId,
+            ...(run.channelId ? { originChannelId: run.channelId } : {}),
             author: { kind: 'agent', agentId: ctx.agentId },
             title,
             ...(typeof description === 'string' ? { description } : {}),
             criteria: criteria as string[],
-            assigneeAgentId: assignee.id,
+            assignee: { kind: assignee.kind, id: assignee.id },
             ...(verifierAgentId ? { verifierAgentId } : {}),
             ...(run.taskId ? { parentTaskId: run.taskId } : {}),
           },
         );
         taskId = task.id;
         result = {
-          content: `Tarefa criada: ${task.title} (${task.id.slice(0, 8)}) para @${task.assignee.handle}.`,
+          content: `Tarefa criada: ${task.title} (${task.id.slice(0, 8)}) para ${task.assignee.handle ? `@${task.assignee.handle}` : task.assignee.name}.`,
           isError: false,
         };
       } else {
@@ -893,7 +953,7 @@ export function createToolGateway(deps: {
           )
             throw new Error('Entrada inválida para complete_task.');
           await completeTask(
-            { db, events, clock },
+            { db, events, clock, gateway: { closeRun } },
             {
               ...taskInput,
               summary: data.summary,
@@ -914,7 +974,7 @@ export function createToolGateway(deps: {
           if (typeof data.reason !== 'string' || typeof data.needs !== 'string')
             throw new Error('Entrada inválida para report_blocker.');
           await reportTaskBlocker(
-            { db, events, clock },
+            { db, queue, events, clock },
             {
               ...taskInput,
               reason: data.reason,
@@ -926,7 +986,7 @@ export function createToolGateway(deps: {
           if (data.note !== undefined && typeof data.note !== 'string')
             throw new Error('Entrada inválida para approve_task.');
           await approveTask(
-            { db, events, clock },
+            { db, events, clock, gateway: { closeRun } },
             {
               ...taskInput,
               ...(typeof data.note === 'string' ? { note: data.note } : {}),
@@ -941,7 +1001,7 @@ export function createToolGateway(deps: {
           )
             throw new Error('Entrada inválida para reject_task.');
           const rejection = await rejectTask(
-            { db, queue, events, clock },
+            { db, queue, events, clock, gateway: { closeRun } },
             {
               ...taskInput,
               reason: data.reason,
@@ -1005,7 +1065,9 @@ export function createToolGateway(deps: {
               eq(schema.agentRuns.id, ctx.runId),
               eq(schema.agentRuns.orgId, ctx.orgId),
               eq(schema.agentRuns.agentId, ctx.agentId),
-              eq(schema.agentRuns.channelId, ctx.channelId),
+              ctx.channelId
+                ? eq(schema.agentRuns.channelId, ctx.channelId)
+                : isNull(schema.agentRuns.channelId),
               eq(schema.agentRuns.status, 'running'),
             ),
           );
@@ -1028,6 +1090,12 @@ export function createToolGateway(deps: {
           };
     }
     if (name === 'delegate') {
+      if (!ctx.channelId)
+        return {
+          content:
+            'delegate exige uma execução ligada a um canal; use create_task para delegar trabalho.',
+          isError: true,
+        };
       const data = asRecord(req.input);
       const handle = data.agent;
       const task = data.task;
@@ -1054,7 +1122,9 @@ export function createToolGateway(deps: {
               eq(schema.agentRuns.id, ctx.runId),
               eq(schema.agentRuns.orgId, ctx.orgId),
               eq(schema.agentRuns.agentId, ctx.agentId),
-              eq(schema.agentRuns.channelId, ctx.channelId),
+              ctx.channelId
+                ? eq(schema.agentRuns.channelId, ctx.channelId)
+                : isNull(schema.agentRuns.channelId),
               eq(schema.agentRuns.status, 'running'),
             ),
           );
@@ -1089,7 +1159,9 @@ export function createToolGateway(deps: {
             and(
               eq(schema.agents.orgId, ctx.orgId),
               eq(schema.agents.handle, handle),
-              eq(schema.channelMembers.channelId, ctx.channelId),
+              ...(ctx.channelId
+                ? [eq(schema.channelMembers.channelId, ctx.channelId)]
+                : []),
               isNull(schema.agents.deletedAt),
             ),
           )
@@ -1129,7 +1201,9 @@ export function createToolGateway(deps: {
           .where(
             and(
               eq(schema.agentRuns.orgId, ctx.orgId),
-              eq(schema.agentRuns.channelId, ctx.channelId),
+              ctx.channelId
+                ? eq(schema.agentRuns.channelId, ctx.channelId)
+                : isNull(schema.agentRuns.channelId),
               or(
                 eq(schema.messages.id, rootMessageId),
                 eq(schema.messages.rootMessageId, rootMessageId),
@@ -1241,6 +1315,12 @@ export function createToolGateway(deps: {
           'Não há uma pessoa que iniciou a execução para responder. Continue com as informações disponíveis.',
         isError: true,
       };
+    if (!ctx.channelId)
+      return {
+        content: 'Perguntas exigem uma execução ligada a um canal.',
+        isError: true,
+      };
+    const channelId = ctx.channelId;
     const askedMemberId = ctx.triggerMemberId;
     const result = await db.transaction(async (tx) => {
       await lockRun(tx, ctx.runId);
@@ -1252,7 +1332,7 @@ export function createToolGateway(deps: {
             eq(schema.agentRuns.id, ctx.runId),
             eq(schema.agentRuns.orgId, ctx.orgId),
             eq(schema.agentRuns.agentId, ctx.agentId),
-            eq(schema.agentRuns.channelId, ctx.channelId),
+            eq(schema.agentRuns.channelId, channelId),
             eq(schema.agentRuns.status, 'running'),
           ),
         );
@@ -1268,7 +1348,7 @@ export function createToolGateway(deps: {
           orgId: ctx.orgId,
           runId: ctx.runId,
           agentId: ctx.agentId,
-          channelId: ctx.channelId,
+          channelId,
           askedMemberId,
           question: question.trim(),
           options: options as string[],
@@ -1303,7 +1383,7 @@ export function createToolGateway(deps: {
     await events.publish({
       type: 'question.updated',
       orgId: ctx.orgId,
-      channelId: ctx.channelId,
+      channelId,
       question: await questionDTO(db, result.row),
     });
     return {
@@ -1410,6 +1490,7 @@ export function createToolGateway(deps: {
         orgId: result.runChange.orgId,
         channelId: result.runChange.channelId,
         runId: result.runChange.id,
+        ...(result.runChange.taskId ? { taskId: result.runChange.taskId } : {}),
       });
     return dto;
   }
@@ -1500,6 +1581,7 @@ export function createToolGateway(deps: {
         orgId: result.runChange.orgId,
         channelId: result.runChange.channelId,
         runId: result.runChange.id,
+        ...(result.runChange.taskId ? { taskId: result.runChange.taskId } : {}),
       });
     return dto;
   }
@@ -1559,6 +1641,9 @@ export function createToolGateway(deps: {
             orgId: result.runChange.orgId,
             channelId: result.runChange.channelId,
             runId: result.runChange.id,
+            ...(result.runChange.taskId
+              ? { taskId: result.runChange.taskId }
+              : {}),
           });
       }
     }
@@ -1596,6 +1681,9 @@ export function createToolGateway(deps: {
             orgId: result.runChange.orgId,
             channelId: result.runChange.channelId,
             runId: result.runChange.id,
+            ...(result.runChange.taskId
+              ? { taskId: result.runChange.taskId }
+              : {}),
           });
       }
     }
@@ -1639,6 +1727,7 @@ export function createToolGateway(deps: {
         id: schema.agentRuns.id,
         orgId: schema.agentRuns.orgId,
         channelId: schema.agentRuns.channelId,
+        taskId: schema.agentRuns.taskId,
       })
       .from(schema.agentRuns)
       .where(
@@ -1694,6 +1783,7 @@ export function createToolGateway(deps: {
           orgId: child.orgId,
           channelId: child.channelId,
           runId: child.id,
+          ...(child.taskId ? { taskId: child.taskId } : {}),
         });
     };
   }

@@ -1,7 +1,7 @@
 import { afterEach, expect, it } from 'bun:test';
 import { newId, schema } from '@agents-yard/db';
 import { createTestDb } from '@agents-yard/db/testing';
-import type { TaskDTO, TaskEventDTO } from '@agents-yard/engine';
+import type { MessageDTO, TaskDTO, TaskEventDTO } from '@agents-yard/engine';
 import { createAuth } from '../auth';
 import { createTestSession } from '../test-auth';
 import { createBrowserRealtime } from './browser';
@@ -37,8 +37,30 @@ it('hydrates task references and sends them only to channel members', async () =
     channelId,
     memberId,
   });
+  const agentId = newId();
+  await db.insert(schema.agents).values({
+    id: agentId,
+    orgId,
+    name: 'Reviewer',
+    handle: 'reviewer',
+    instructions: '',
+    brain: 'claude_code',
+  });
 
   const taskId = newId();
+  await db.insert(schema.tasks).values({
+    id: taskId,
+    orgId,
+    originChannelId: channelId,
+    title: 'Review README',
+    description: '',
+    criteria: [{ id: 'criterion-1', text: 'Install steps are current' }],
+    assigneeKind: 'agent',
+    assigneeAgentId: agentId,
+    verifierAgentId: agentId,
+    createdByMemberId: memberId,
+    status: 'in_progress',
+  });
   const task: TaskDTO = {
     id: taskId,
     channelId,
@@ -46,10 +68,17 @@ it('hydrates task references and sends them only to channel members', async () =
     description: '',
     criteria: [{ id: 'criterion-1', text: 'Install steps are current' }],
     status: 'in_progress',
-    assignee: { id: 'agent-1', handle: 'reviewer', name: 'Reviewer' },
+    assignee: {
+      kind: 'agent',
+      id: 'agent-1',
+      handle: 'reviewer',
+      name: 'Reviewer',
+      avatar: null,
+    },
     verifier: { id: 'agent-2', handle: 'yardie', name: 'Yardie' },
     createdBy: { kind: 'member', id: memberId, name: 'Member' },
     sourceMessageId: null,
+    origin: { channelId, channelName: 'general', messageId: null },
     parentTaskId: null,
     rootTaskId: null,
     blocker: null,
@@ -57,6 +86,9 @@ it('hydrates task references and sends them only to channel members', async () =
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
     completedAt: null,
+    subtasks: [],
+    progress: { done: 0, total: 0 },
+    hasBlockedChild: false,
   };
   const taskEvent: TaskEventDTO = {
     id: 'event-1',
@@ -66,6 +98,18 @@ it('hydrates task references and sends them only to channel members', async () =
     actor: { kind: 'member', id: memberId, name: 'Member' },
     data: { title: task.title },
     createdAt: new Date().toISOString(),
+  };
+  const message: MessageDTO = {
+    id: 'message-1',
+    channelId: null,
+    body: 'Task update',
+    hop: 0,
+    createdAt: new Date().toISOString(),
+    clientId: null,
+    rootMessageId: null,
+    taskId,
+    author: { kind: 'system' },
+    runId: null,
   };
   let hydratedTasks = 0;
   const eventBus = createMemoryEventBus();
@@ -82,7 +126,7 @@ it('hydrates task references and sends them only to channel members', async () =
     eventBus,
     engine: {
       async loadMessage() {
-        throw new Error('Unexpected message reference');
+        return message;
       },
       async loadRun() {
         throw new Error('Unexpected run reference');
@@ -128,10 +172,18 @@ it('hydrates task references and sends them only to channel members', async () =
     taskId,
     eventId: taskEvent.id,
   });
+  await eventBus.publish({
+    type: 'message.created',
+    orgId,
+    channelId: null,
+    messageId: message.id,
+    taskId,
+  });
 
   expect(memberFrames.map((frame) => JSON.parse(frame))).toEqual([
     { type: 'task.updated', task },
     { type: 'task.event', taskId, event: taskEvent },
+    { type: 'message.created', message },
   ]);
   expect(orgFrames).toEqual([]);
   expect(hydratedTasks).toBe(1);
