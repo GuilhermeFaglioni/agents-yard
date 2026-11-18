@@ -2773,6 +2773,45 @@ it('runs verification with a different agent from the task assignee', async () =
   }
 });
 
+it('instructs team leaders to place shared deliverables in the task folder', async () => {
+  const turns: BrainTurn[] = [];
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run(turn) {
+      turns.push(turn);
+      yield { type: 'done', text: 'Delegated.', sessionId: null };
+    },
+  }));
+  try {
+    const team = await f.engine.createTeam(f.orgId, {
+      name: 'Dev',
+      leaderAgentId: f.yardieId,
+    });
+    await f.engine.addTeamMember(f.orgId, team.id, f.outsiderAgentId);
+    const task = await f.engine.createTask({
+      orgId: f.orgId,
+      channelId: f.channelId,
+      author: { kind: 'member', memberId: f.memberId },
+      title: 'Ship the release kit',
+      criteria: ['Release kit is ready'],
+      assignee: { kind: 'team', id: team.id },
+      verifierAgentId: f.yardieId,
+    });
+    const runId = f.queue.jobs[0]?.payload.runId;
+    if (!runId) throw new Error('Team task run was not queued');
+
+    await f.engine.executeRun(runId);
+
+    expect(turns[0]?.prompt).toContain('Distribua o trabalho');
+    expect(turns[0]?.prompt).toContain(
+      'escreva os entregáveis na pasta compartilhada da tarefa',
+    );
+    expect(turns[0]?.addDirs).toEqual([`tasks/${task.id.slice(0, 12)}`]);
+  } finally {
+    await f.close();
+  }
+});
+
 it('bloqueia a tarefa como run_failed quando seu run é cancelado isoladamente', async () => {
   const f = await createEngineFixture();
   try {

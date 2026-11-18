@@ -793,7 +793,7 @@ async function buildContext(
               ),
             )
             .orderBy(schema.agents.handle);
-          teamPrompt = `Você lidera o time ${team.name} (membros: ${members.map(({ handle }) => `@${handle}`).join(', ')}). Distribua o trabalho criando subtarefas com \`create_task\` para os membros (ou faça você mesmo o que for seu). Depois de distribuir, termine o turno; você será chamado quando as subtarefas terminarem. Não reporte impedimento só por estar esperando. Conclua a tarefa principal quando as subtarefas estiverem prontas.`;
+          teamPrompt = `Você lidera o time ${team.name} (membros: ${members.map(({ handle }) => `@${handle}`).join(', ')}). Distribua o trabalho criando subtarefas com \`create_task\` para os membros (ou faça você mesmo o que for seu) e escreva os entregáveis na pasta compartilhada da tarefa indicada no prompt, para que os outros membros possam acessá-los. Depois de distribuir, termine o turno; você será chamado quando as subtarefas terminarem. Não reporte impedimento só por estar esperando. Conclua a tarefa principal quando as subtarefas estiverem prontas.`;
         }
       }
       const taskEvents = await db

@@ -8,4 +8,6 @@ Os tipos Go usados pelo runner são verificados em paridade com o schema e com o
 usa `hello` e `welcome`, com `ping`/`pong` para manter a conexão; `hello` v5 ou anterior é recusado.
 `turn.addDirs` é opcional e só aceita pastas relativas `tasks/<id>`; elas são criadas com modo `0700`, liberadas
 ao Claude com `--add-dir`, e recebem escrita extra do sandbox via `sandbox.filesystem.allowWrite` apenas em turnos
-que disponibilizam ferramentas de escrita.
+que disponibilizam ferramentas de escrita. O servidor deve preservar `addDirs` e `tools` ao encaminhar o frame sem
+expor metadados internos do engine. O runner resolve os diretórios contra `RUNNER_HOME` (ou
+`~/.agents-yard-runner` quando não definido) e acrescenta o caminho absoluto ao prompt de tarefa e verificação.
