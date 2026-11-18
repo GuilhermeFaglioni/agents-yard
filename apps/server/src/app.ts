@@ -1,6 +1,7 @@
 import type { Db } from '@agents-yard/db';
 import { schema } from '@agents-yard/db';
 import {
+  type AgentDmDTO,
   type AgentDTO,
   type ChannelDTO,
   EngineError,
@@ -108,6 +109,7 @@ type Engine = {
     agentId: string,
   ) => Promise<TeamDTO>;
   listChannels: (orgId: string, memberId: string) => Promise<ChannelDTO[]>;
+  listAgentDms: (orgId: string, agentId: string) => Promise<AgentDmDTO[]>;
   openDm: (
     orgId: string,
     memberId: string,
@@ -702,6 +704,11 @@ export function createApp({
       }),
     );
     return c.json({ agents: visibleAgents });
+  });
+  app.get('/api/orgs/:orgId/agents/:agentId/dms', async (c) => {
+    const { orgId, agentId } = c.req.param();
+    await requireOrg(orgId, c.get('session').user.id);
+    return c.json({ dms: await engine.listAgentDms(orgId, agentId) });
   });
   app.post('/api/orgs/:orgId/agents', async (c) => {
     const orgId = c.req.param('orgId');
@@ -1533,7 +1540,17 @@ export function createApp({
     const orgId = c.req.param('orgId');
     const channelId = c.req.param('channelId');
     const session = c.get('session');
-    const { member } = await requireChannel(orgId, channelId, session.user.id);
+    const { channel, member, channelMember } = await requireChannel(
+      orgId,
+      channelId,
+      session.user.id,
+    );
+    if (channel.kind === 'dm' && !channelMember)
+      throw new HttpError(
+        403,
+        'agent_dm_readonly',
+        'Agent-to-agent DMs are read-only',
+      );
     const input = messageInput.safeParse(await c.req.json().catch(() => null));
     if (!input.success)
       throw new HttpError(400, 'invalid_body', 'Invalid message body');

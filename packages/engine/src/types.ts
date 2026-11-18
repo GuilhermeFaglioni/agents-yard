@@ -72,6 +72,12 @@ export type ChannelDTO = {
   agentsAlwaysReply: boolean;
   createdAt: string;
 };
+export type AgentDmDTO = {
+  channelId: string;
+  with: MemberRef;
+  messageCount: number;
+  lastAt: string | null;
+};
 export type TeamDTO = {
   id: string;
   name: string;

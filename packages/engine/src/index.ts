@@ -10,6 +10,7 @@ import {
   createChannel,
   listChannelMembers,
   listChannels,
+  listAgentDms,
   loadChannel,
   markChannelRead,
   openDm,
@@ -77,6 +78,8 @@ export function createEngine(deps: EngineDeps) {
       removeTeamMember(deps.db, orgId, teamId, agentId),
     listChannels: (orgId: string, memberId: string) =>
       listChannels(deps.db, orgId, memberId),
+    listAgentDms: (orgId: string, agentId: string) =>
+      listAgentDms(deps.db, orgId, agentId),
     openDm: (
       orgId: string,
       memberId: string,
@@ -149,6 +152,7 @@ export {
   createChannel,
   listChannelMembers,
   listChannels,
+  listAgentDms,
   loadChannel,
   markChannelRead,
   openDm,
@@ -184,6 +188,7 @@ export {
   updateTeam,
 } from './teams';
 export type {
+  AgentDmDTO,
   AgentDTO,
   Brain,
   BrainErrorCode,

@@ -2,7 +2,7 @@ import type { Db } from '@agents-yard/db';
 import { newId, schema } from '@agents-yard/db';
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import { TeamError } from './team-error';
-import type { ChannelDTO, MemberRef } from './types';
+import type { AgentDmDTO, ChannelDTO, MemberRef } from './types';
 
 export type ChannelInput = { name: string; topic?: string };
 export type ChannelPatch = {
@@ -319,6 +319,84 @@ export async function markChannelRead(
     `);
   });
   return getUnreadCount(db, channelId, memberId);
+}
+
+export async function listAgentDms(
+  db: Db,
+  orgId: string,
+  agentId: string,
+): Promise<AgentDmDTO[]> {
+  const [agent] = await db
+    .select({ id: schema.agents.id })
+    .from(schema.agents)
+    .where(
+      and(
+        eq(schema.agents.orgId, orgId),
+        eq(schema.agents.id, agentId),
+        isNull(schema.agents.deletedAt),
+      ),
+    );
+  if (!agent) throw new TeamError(404, 'not_found', 'Agent not found');
+  const channels = await db
+    .select({ channel: schema.channels })
+    .from(schema.channels)
+    .innerJoin(
+      schema.channelMembers,
+      eq(schema.channelMembers.channelId, schema.channels.id),
+    )
+    .where(
+      and(
+        eq(schema.channels.orgId, orgId),
+        eq(schema.channels.kind, 'dm'),
+        eq(schema.channelMembers.agentId, agentId),
+      ),
+    );
+  const dms = await Promise.all(
+    channels.map(async ({ channel }): Promise<AgentDmDTO | null> => {
+      const [otherAgent] = await db
+        .select({
+          id: schema.agents.id,
+          handle: schema.agents.handle,
+          name: schema.agents.name,
+          role: schema.agents.role,
+        })
+        .from(schema.channelMembers)
+        .innerJoin(
+          schema.agents,
+          eq(schema.channelMembers.agentId, schema.agents.id),
+        )
+        .where(
+          and(
+            eq(schema.channelMembers.channelId, channel.id),
+            sql`${schema.agents.id} <> ${agentId}`,
+            isNull(schema.agents.deletedAt),
+          ),
+        );
+      if (!otherAgent) return null;
+      const [activity] = await db
+        .select({
+          count: sql<number>`count(*)`,
+          lastAt: sql<Date | null>`max(${schema.messages.createdAt})`,
+        })
+        .from(schema.messages)
+        .where(eq(schema.messages.channelId, channel.id));
+      return {
+        channelId: channel.id,
+        with: {
+          kind: 'agent',
+          ...otherAgent,
+          role: otherAgent.role as 'agent' | 'workspace_bot',
+        },
+        messageCount: Number(activity?.count ?? 0),
+        lastAt: activity?.lastAt
+          ? new Date(activity.lastAt).toISOString()
+          : null,
+      };
+    }),
+  );
+  return dms
+    .filter((dm): dm is AgentDmDTO => dm !== null)
+    .sort((a, b) => (b.lastAt ?? '').localeCompare(a.lastAt ?? ''));
 }
 
 export async function createChannel(
