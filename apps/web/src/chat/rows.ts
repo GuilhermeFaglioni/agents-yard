@@ -29,7 +29,8 @@ export type RowBadge =
   | { kind: 'handoff'; by: string }
   | { kind: 'requested'; by: string }
   | { kind: 'task' }
-  | { kind: 'verify' };
+  | { kind: 'verify' }
+  | { kind: 'message' };
 
 export type ListRow = {
   /** `run:<id>` para o bloco de uma execução (estável do início ao fim); senão clientId/id. */
@@ -63,7 +64,10 @@ type Item =
   | { t: string; kind: 'question'; question: QuestionDTO };
 
 const isHiddenTool = (name: string | null) =>
-  !!name && (name.endsWith('stay_silent') || name.endsWith('__delegate'));
+  !!name &&
+  (name.endsWith('stay_silent') ||
+    name.endsWith('__delegate') ||
+    name.endsWith('__send_message'));
 
 /** Oculta silêncio e as chamadas MCP de delegar (+ resultados pareados por toolUseId); o passo `delegate` aparece. */
 function visibleSteps(steps: StepDTO[]): StepDTO[] {
@@ -350,13 +354,15 @@ export function buildRows(
         ? undefined
         : run?.reason === 'task' || run?.reason === 'verify'
           ? { kind: run.reason }
-          : run?.parentRunId && parentHandle
-            ? { kind: 'requested', by: parentHandle }
-            : run?.reason === 'chief'
-              ? { kind: 'chief' }
-              : run?.reason === 'handoff' && by
-                ? { kind: 'handoff', by }
-                : undefined;
+          : run?.reason === 'message'
+            ? { kind: 'message' }
+            : run?.parentRunId && parentHandle
+              ? { kind: 'requested', by: parentHandle }
+              : run?.reason === 'chief'
+                ? { kind: 'chief' }
+                : run?.reason === 'handoff' && by
+                  ? { kind: 'handoff', by }
+                  : undefined;
       const { state: liveState, queued: liveQueued } = run
         ? agentStateFor(run.status, run.delta.length > 0, state.flash[runId])
         : { state: 'idle' as AgentState, queued: false };

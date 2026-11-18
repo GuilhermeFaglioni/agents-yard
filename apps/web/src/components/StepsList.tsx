@@ -1,6 +1,7 @@
 import {
   Check,
   FileText,
+  Mail,
   Pencil,
   Search,
   Terminal,
@@ -14,6 +15,8 @@ import type { StepDTO } from '../chat/types';
 
 const iconFor = (name: string | null) => {
   switch (name) {
+    case 'message_sent':
+      return Mail;
     case 'delegate':
       return Users;
     case 'Bash':
@@ -35,9 +38,12 @@ const iconFor = (name: string | null) => {
 export function StepsList({
   steps,
   active,
+  onOpenChannel,
 }: {
   steps: StepDTO[];
   active: boolean;
+  /** Abre a conversa de destino de um passo `message_sent`. */
+  onOpenChannel?: ((channelId: string) => void) | undefined;
 }) {
   const { t } = useTranslation();
   const lines = stepLines(steps);
@@ -52,9 +58,17 @@ export function StepsList({
             <li key={l.seq} className={l.ok === false ? 'bad' : undefined}>
               <Icon size={14} aria-hidden="true" />
               <span className="ay-step-text">
-                {l.kind === 'delegate' && l.agent
-                  ? t('stepDelegated', { handle: l.agent, task: l.task ?? '' })
-                  : l.summary}
+                {l.kind === 'delegate' && l.agent ? (
+                  t('stepDelegated', { handle: l.agent, task: l.task ?? '' })
+                ) : l.kind === 'message_sent' && l.to ? (
+                  <SentLabel
+                    to={l.to}
+                    channelId={l.targetChannelId ?? null}
+                    onOpen={onOpenChannel}
+                  />
+                ) : (
+                  l.summary
+                )}
               </span>
               <span className="ay-step-ok">
                 {l.ok === true ? (
@@ -74,5 +88,41 @@ export function StepsList({
         })}
       </ul>
     </details>
+  );
+}
+
+/** "Enviou para #geral" / "Enviou DM para Marina": o destino é um link para a conversa. */
+export function SentLabel({
+  to,
+  channelId,
+  onOpen,
+  keyPrefix = 'step',
+}: {
+  to: string;
+  channelId: string | null;
+  onOpen?: ((channelId: string) => void) | undefined;
+  keyPrefix?: 'step' | 'taskActivity';
+}) {
+  const { t } = useTranslation();
+  const isChannel = to.startsWith('#');
+  const label = to.replace(/^@/, '');
+  const key = `${keyPrefix === 'step' ? 'stepSent' : 'taskActivitySent'}${isChannel ? 'Channel' : 'Dm'}`;
+  const [before, after = ''] = t(key, { to: '\u0000' }).split('\u0000');
+  return (
+    <>
+      {before}
+      {channelId && onOpen ? (
+        <button
+          type="button"
+          className="ay-lnk"
+          onClick={() => onOpen(channelId)}
+        >
+          {isChannel ? to : label}
+        </button>
+      ) : (
+        <b>{isChannel ? to : label}</b>
+      )}
+      {after}
+    </>
   );
 }

@@ -25,6 +25,9 @@ export const channelFixture = (over: Partial<ChannelDTO> = {}): ChannelDTO => ({
   chiefAgentId: null,
   agentsAlwaysReply: false,
   createdAt: '2026-01-01T10:00:00.000Z',
+  kind: 'channel',
+  dmWith: null,
+  unread: 0,
   ...over,
 });
 

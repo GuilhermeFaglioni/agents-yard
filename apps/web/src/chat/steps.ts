@@ -9,6 +9,9 @@ export type StepLine = {
   kind?: StepDTO['kind'];
   agent?: string | null;
   task?: string | null;
+  /** `message_sent`: destino e conversa para o link. */
+  to?: string | null;
+  targetChannelId?: string | null;
 };
 
 /**
@@ -30,6 +33,16 @@ export function stepLines(steps: StepDTO[]): StepLine[] {
         kind: 'delegate',
         agent: s.agent ?? m?.[1] ?? null,
         task: s.task ?? m?.[2] ?? null,
+      });
+    } else if (s.kind === 'message_sent') {
+      lines.push({
+        seq: s.seq,
+        name: 'message_sent',
+        summary: s.summary,
+        ok: s.ok ?? true,
+        kind: 'message_sent',
+        to: s.to ?? null,
+        targetChannelId: s.targetChannelId ?? null,
       });
     } else if (s.kind === 'tool_call') {
       const line: StepLine = {

@@ -21,3 +21,8 @@ it('todo kind de task_events tem rótulo em PT e EN', () => {
     expect(i18n.split(`taskEvent_${kind}:`).length - 1).toBe(2);
   }
 });
+
+it('A9: message_sent (migração 0013) tem rótulo em PT e EN', () => {
+  const i18n = readFileSync(resolve(import.meta.dir, 'index.ts'), 'utf8');
+  expect(i18n.split('taskEvent_message_sent:').length - 1).toBe(2);
+});

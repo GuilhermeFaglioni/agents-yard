@@ -113,12 +113,17 @@ export function MembersTab({
   chiefId,
   selfId,
   presence,
+  onMessage,
 }: {
   people: { id: string; name: string }[];
   agents: ChannelAgent[];
   chiefId: string | null;
   selfId: string;
   presence: Record<string, Presence>;
+  /** ✉ Mensagem: abre a DM com a pessoa ou o agente (não aparece para você mesmo). */
+  onMessage?:
+    | ((target: { kind: 'agent' | 'member'; id: string }) => void)
+    | undefined;
 }) {
   const { t } = useTranslation();
   const stateText = (id: string) => {
@@ -137,7 +142,15 @@ export function MembersTab({
       {people.map((p) => (
         <div className="ay-mem" key={p.id}>
           <PersonAvatar id={p.id} name={p.name} small />
-          <span>{p.id === selfId ? `${p.name} (${t('you')})` : p.name}</span>
+          <span className="grow">
+            {p.id === selfId ? `${p.name} (${t('you')})` : p.name}
+          </span>
+          {onMessage && p.id !== selfId && (
+            <MessageButton
+              name={p.name}
+              onClick={() => onMessage({ kind: 'member', id: p.id })}
+            />
+          )}
         </div>
       ))}
       <div className="ay-k">{`${t('channelAgents')} · ${agents.length}`}</div>
@@ -157,16 +170,38 @@ export function MembersTab({
               aria-label={stateText(a.id)}
             />
           </span>
-          <span>
+          <span className="grow">
             {a.name}
             <small>
               {a.id === chiefId ? `${t('agentRoleChief')} · ` : ''}
               {stateText(a.id)}
             </small>
           </span>
+          {onMessage && (
+            <MessageButton
+              name={a.name}
+              onClick={() => onMessage({ kind: 'agent', id: a.id })}
+            />
+          )}
         </div>
       ))}
       <p className="ay-panel-hint">{t('membersAddHint')}</p>
     </div>
+  );
+}
+
+/** Botão secundário "✉ Mensagem" das listas de membros (alvo ≥ 28px). */
+function MessageButton({
+  name,
+  onClick,
+}: {
+  name: string;
+  onClick: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <Button size="sm" aria-label={t('dmMessageTo', { name })} onClick={onClick}>
+      <span aria-hidden="true">✉</span> {t('dmMessage')}
+    </Button>
   );
 }

@@ -17,10 +17,12 @@ export function Composer({
   channelId,
   agents,
   onSend,
+  placeholder,
 }: {
   channelId: string;
   agents: ChannelAgent[];
   onSend: (body: string) => void;
+  placeholder?: string | undefined;
 }) {
   const { t } = useTranslation();
   const listId = useId();
@@ -110,7 +112,7 @@ export function Composer({
           rows={1}
           value={text}
           aria-label={t('composerLabel')}
-          placeholder={t('composerPlaceholder')}
+          placeholder={placeholder ?? t('composerPlaceholder')}
           role="combobox"
           aria-expanded={open}
           aria-controls={open ? listId : undefined}

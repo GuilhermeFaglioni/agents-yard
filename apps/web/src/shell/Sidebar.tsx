@@ -2,6 +2,7 @@ import { AgentAvatar } from '@agents-yard/ui';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { avatarConfig } from '../chat/avatar';
+import type { DmEntry } from '../chat/dm';
 import type { AgentDTO, TeamDTO } from '../chat/types';
 import { TeamAvatar } from '../components/Assignee';
 import { PersonAvatar } from '../components/PersonAvatar';
@@ -12,7 +13,9 @@ export type SidebarProps = {
   userId: string;
   userName: string;
   orgName: string;
-  channels: { id: string; name: string }[];
+  channels: { id: string; name: string; unread?: number }[];
+  /** DMs em que a pessoa participa (nunca agente↔agente). */
+  dms: DmEntry[];
   agents: AgentDTO[];
   teams: TeamDTO[];
   presence: Record<string, Presence>;
@@ -30,6 +33,7 @@ export type SidebarProps = {
   onNavigate: (href: string) => void;
   onOpenPalette: () => void;
   onNewChannel: () => void;
+  onNewDm: () => void;
   onNewAgent: () => void;
   onNewTeam: () => void;
 };
@@ -216,8 +220,53 @@ export function Sidebar(p: SidebarProps) {
                   #
                 </span>
               ),
+              badge: c.unread ? { n: c.unread, tone: 'accent' } : undefined,
             }),
           )}
+        </Section>
+
+        <Section
+          id="dms"
+          userId={p.userId}
+          label={t('dmSection')}
+          addLabel={t('dmNew')}
+          onAdd={p.onNewDm}
+          rail={p.rail}
+        >
+          {p.dms.map((d) => {
+            const who = d.dmWith;
+            const agent =
+              who.kind === 'agent'
+                ? p.agents.find((a) => a.id === who.id)
+                : undefined;
+            const pr = who.kind === 'agent' ? p.presence[who.id] : undefined;
+            const state = agent ? stateLabel(agent) : '';
+            return item({
+              href: `/channels/${d.id}`,
+              label: who.name,
+              tip: state ? `${who.name} · ${state}` : who.name,
+              icon:
+                who.kind === 'agent' ? (
+                  <span className="ay-av-wrap">
+                    <AgentAvatar
+                      config={avatarConfig(agent?.avatar ?? null)}
+                      seed={who.id}
+                      state="idle"
+                      size={26}
+                      label={who.name}
+                    />
+                    <i
+                      className={`ay-st ${pr?.dot ?? 'idle'}`}
+                      role="img"
+                      aria-label={state || t('presenceIdle')}
+                    />
+                  </span>
+                ) : (
+                  <PersonAvatar id={who.id} name={who.name} small />
+                ),
+              badge: d.unread ? { n: d.unread, tone: 'accent' } : undefined,
+            });
+          })}
         </Section>
 
         <Section
