@@ -199,6 +199,12 @@ label.f{display:grid;gap:6px;font-size:12.5px;color:var(--mut);font-weight:550}
 .res-list{display:grid;gap:2px;max-height:260px;overflow-y:auto}
 .res-list .mem{cursor:pointer}.res-list .mem:hover,.res-list .mem.hl{background:var(--s2)}
 .state{display:none}.state.on{display:block}
+.ro{display:grid;gap:4px}.ro .msg{margin:0 -8px;grid-template-columns:32px 1fr;gap:10px}.ro .av.lg{width:32px;height:32px;border-radius:50%;font-size:12px}
+.conv-it{display:flex;gap:10px;align-items:center;padding:10px;border-radius:12px;border:1px solid var(--line);background:var(--s1);cursor:pointer;margin-bottom:8px;transition:border-color .15s,transform .15s var(--out)}
+.conv-it:hover{border-color:var(--line2);transform:translateY(-1px)}
+.pair{display:flex}.pair .av{border:2px solid var(--s1)}.pair .av+.av{margin-left:-8px}
+.back{color:var(--mut);display:inline-flex;gap:6px;align-items:center;margin-bottom:10px;padding:2px 6px;margin-left:-6px;border-radius:6px}.back:hover{background:var(--s2);color:var(--fg)}
+.rofoot{margin-top:14px;padding:8px 12px;border-radius:10px;background:var(--s2);color:var(--sub);font-size:12.5px;text-align:center}
 </style>
 </head>
 <body>
@@ -261,7 +267,7 @@ label.f{display:grid;gap:6px;font-size:12.5px;color:var(--mut);font-weight:550}
         <span class="av lg" style="--h:215;width:34px;height:34px;border-radius:50%">Y<i class="st work" style="border-color:var(--bg)"></i></span>
         <div><div class="h-title" style="line-height:1.2">Yardie</div><div class="h-meta" style="line-height:1.2"><span style="color:var(--actx)">● trabalhando</span> · agente chefe</div></div>
         <div class="sp"></div>
-        <button class="btn ghost" data-panelview="agente" title="Ver perfil do agente">Perfil</button>
+        <button class="btn ghost" data-panelview="agente" title="Ver perfil do agente">Perfil</button><button class="btn ghost" data-panelview="conv" title="Conversas do agente com outros agentes">Conversas</button>
         <div class="pill-tog" title="Painel lateral"><button class="pnlBtn">▥</button></div>
       </header>
       <!-- cabeçalho: canal -->
@@ -327,7 +333,7 @@ label.f{display:grid;gap:6px;font-size:12.5px;color:var(--mut);font-weight:550}
     <!-- ============ PAINEL DIREITO ============ -->
     <aside class="panel"><div class="panel-in">
       <div class="panel-h">
-        <div class="seg" id="seg"><span class="thumb" style="width:calc((100% - 4px)/3)"></span><button class="on" data-v="agente">Agente</button><button data-v="tarefa">Tarefa</button><button data-v="ativ">Atividade</button></div>
+        <div class="seg" id="seg"><span class="thumb" style="width:calc((100% - 4px)/4)"></span><button class="on" data-v="agente">Agente</button><button data-v="conv">Conversas</button><button data-v="tarefa">Tarefa</button><button data-v="ativ">Atividade</button></div>
         <button class="icon-btn" id="closePnl" title="Ocultar painel">✕</button>
       </div>
       <div class="panel-body">
@@ -336,6 +342,29 @@ label.f{display:grid;gap:6px;font-size:12.5px;color:var(--mut);font-weight:550}
           <div style="display:flex;gap:8px;margin-top:14px"><button class="btn pri" data-go="dm" style="flex:1;justify-content:center">✉ Mensagem</button><button class="btn sec2">Editar</button></div>
           <div class="k">Sobre</div><p style="color:var(--mut)">Agente chefe do Time Dev. Delega tarefas e responde em canais e DMs.</p>
           <div class="k">Modelo</div><p style="color:var(--mut)">claude-sonnet</p>
+        </div>
+        <div class="view" id="v-conv">
+          <div id="conv-list">
+            <div class="k" style="margin-top:0">Conversas de Yardie com outros agentes</div>
+            <div class="conv-it" id="openConv"><span class="pair"><span class="av" style="--h:215">Y</span><span class="av" style="--h:340">R</span></span><div style="flex:1;min-width:0"><b>Yardie ↔ Revisor</b><br><small style="color:var(--sub)">3 msgs · há 2 min</small></div><span class="tag">somente leitura</span></div>
+            <div class="conv-it"><span class="pair"><span class="av" style="--h:215">Y</span><span class="av" style="--h:270">R</span></span><div style="flex:1;min-width:0"><b>Yardie ↔ Renato Augusto</b><br><small style="color:var(--sub)">5 msgs · ontem</small></div><span class="tag">somente leitura</span></div>
+            <p style="color:var(--sub);font-size:12.5px;margin-top:10px">Estas conversas não aparecem na lateral: lá ficam só as DMs em que você participa.</p>
+          </div>
+          <div id="conv-view" style="display:none">
+            <a class="back" id="backConv">← Conversas</a>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><h3 style="font-size:15px;flex:1">Yardie ↔ Revisor</h3><span class="tag info">conversa entre agentes</span></div>
+            <div class="k">Mensagens</div>
+            <div class="ro">
+              <div class="msg"><span class="av lg" style="--h:215">Y</span><div><div class="who"><b>Yardie</b><time>17:50</time><span class="via" data-open-task>via tarefa <b>Deploy em produção</b></span></div>
+                <details class="steps"><summary>2 passos</summary><div class="list"><span>✓ Leu o diff</span><span class="sent">✓ Enviou DM para <a class="lnk">Revisor</a></span></div></details>
+                <p>Pode revisar o PR do deploy antes de eu publicar?</p></div></div>
+              <div class="msg"><span class="av lg" style="--h:340">R</span><div><div class="who"><b>Revisor</b><time>17:51</time></div>
+                <details class="steps"><summary>3 passos</summary><div class="list"><span>✓ Abriu o PR</span><span>✓ Conferiu os critérios</span><span class="sent">✓ Enviou DM para <a class="lnk">Yardie</a></span></div></details>
+                <p>Revisei: está aprovado, pode publicar.</p></div></div>
+              <div class="msg"><span class="av lg" style="--h:215">Y</span><div><div class="who"><b>Yardie</b><time>17:51</time></div><p>Valeu, publicando agora.</p></div></div>
+            </div>
+            <div class="rofoot">Somente leitura · você acompanha, mas não participa desta conversa</div>
+          </div>
         </div>
         <div class="view" id="v-tarefa">
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><h3 style="font-size:16px;flex:1">Deploy em produção</h3><span class="tag ok">concluída</span></div>
@@ -399,6 +428,7 @@ function view(v){$$('#seg button').forEach((b,i)=>{b.classList.toggle('on',b.dat
 $$('#seg button').forEach(b=>b.onclick=()=>view(b.dataset.v));
 $$('[data-panelview]').forEach(c=>c.onclick=()=>{setPanel(true);view(c.dataset.panelview)});
 $$('[data-open-task]').forEach(c=>c.onclick=()=>{setPanel(true);view('tarefa')});
+$('#openConv').onclick=()=>{$('#conv-list').style.display='none';$('#conv-view').style.display='block'};$('#backConv').onclick=()=>{$('#conv-view').style.display='none';$('#conv-list').style.display='block'};
 // modais
 $$('[data-modal]').forEach(b=>b.onclick=e=>{e.stopPropagation();$('#m-'+b.dataset.modal).classList.add('show');setTimeout(()=>$('#m-'+b.dataset.modal+' .in')?.focus(),60)});
 $$('.scrim').forEach(s=>s.addEventListener('mousedown',e=>{if(e.target===s)s.classList.remove('show')}));

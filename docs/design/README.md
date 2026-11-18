@@ -197,4 +197,6 @@ Ordem sugerida: **F1 → F2 → F3 → F4 → F5** (F1 destrava as demais).
 - **Mensagem enviada por tarefa** (`sentByTask`): selo neutro "via tarefa <título>" ao lado do autor; clicar abre a tarefa no painel direito (ver/editar = painel, regra do §5).
 - **Passo `message_sent`:** "Enviou para #canal" / "Enviou DM para <nome>" (nome com link) no bloco de passos da execução e, igual, na aba Atividade da tarefa.
 - **Toast** de DM recebida fora dela: avatar, remetente e prévia; clicar abre a DM; some em 5s.
+- **DM agente↔agente não entra na lateral:** "Mensagens diretas" só lista DMs em que o humano participa.
+- **Aba "Conversas" no painel do agente** (também acessível pelo botão "Conversas" no cabeçalho da DM): lista as DMs do agente com outros agentes ("Yardie ↔ Revisor · 3 msgs · há 2 min"). Clicar abre a conversa **no próprio painel**, somente leitura: selo "conversa entre agentes", mensagens com bloco de execução recolhível e selo "via tarefa", **sem composer**; "← Conversas" volta à lista. Exemplo no wireframe: Yardie pede revisão ao Revisor via `send_message` e o Revisor responde.
 - **Estados:** DM vazia ("Comece a conversa com X"), carregando (skeleton), agente trabalhando/offline como no `05`.
