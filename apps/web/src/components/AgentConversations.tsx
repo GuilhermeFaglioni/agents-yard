@@ -2,12 +2,13 @@ import { AgentAvatar } from '@agents-yard/ui';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { ChatApi } from '../chat/api';
+import type { ChannelAgent, ChatApi } from '../chat/api';
 import { avatarConfig } from '../chat/avatar';
 import { relativeTime } from '../chat/dm';
 import type { Realtime } from '../chat/realtime';
 import type { AgentDmDTO, AgentDTO } from '../chat/types';
 import { useChannel } from '../chat/useChannel';
+import { Button } from '../ui/Button';
 import { Skeleton } from '../ui/Skeleton';
 import { Tag } from '../ui/Tag';
 import { MessageList } from './MessageList';
@@ -16,10 +17,22 @@ import { PersonAvatar } from './PersonAvatar';
 export const agentDmsKey = (orgId: string, agentId: string) =>
   ['agentDms', orgId, agentId] as const;
 
-function Who({ who, size }: { who: AgentDmDTO['with']; size: number }) {
+function Who({
+  who,
+  size,
+  agents,
+}: {
+  who: AgentDmDTO['with'];
+  size: number;
+  agents: ChannelAgent[];
+}) {
+  const avatar =
+    who.kind === 'agent'
+      ? (who.avatar ?? agents.find((a) => a.id === who.id)?.avatar ?? null)
+      : null;
   return who.kind === 'agent' ? (
     <AgentAvatar
-      config={avatarConfig(null)}
+      config={avatarConfig(avatar)}
       seed={who.id}
       state="idle"
       size={size}
@@ -37,6 +50,7 @@ function ReadOnlyConversation({
   orgId,
   agent,
   dm,
+  agents,
   onBack,
   onOpenTask,
   onOpenChannel,
@@ -46,6 +60,7 @@ function ReadOnlyConversation({
   orgId: string;
   agent: AgentDTO;
   dm: AgentDmDTO;
+  agents: ChannelAgent[];
   onBack: () => void;
   onOpenTask: (taskId: string) => void;
   onOpenChannel: (channelId: string) => void;
@@ -78,15 +93,15 @@ function ReadOnlyConversation({
         ) : loadStatus === 'error' ? (
           <p className="ay-error" role="alert">
             {t('dmConvLoadError')}{' '}
-            <button type="button" onClick={refresh}>
+            <Button size="sm" onClick={refresh}>
               {t('retry')}
-            </button>
+            </Button>
           </p>
         ) : (
           <MessageList
             readOnly
             state={state}
-            agents={[]}
+            agents={agents}
             lang={lang}
             onRetry={noop}
             onNearTop={loadOlder}
@@ -109,6 +124,8 @@ export function AgentConversations({
   realtime,
   orgId,
   agent,
+  agents = [],
+  initialOpen = null,
   onOpenTask,
   onOpenChannel,
 }: {
@@ -116,11 +133,15 @@ export function AgentConversations({
   realtime: Realtime;
   orgId: string;
   agent: AgentDTO;
+  /** Agentes da organização: avatar do outro agente e autoria das mensagens. */
+  agents?: ChannelAgent[];
+  /** Conversa já aberta (ex.: vinda do link "Enviou DM para @x"). */
+  initialOpen?: string | null;
   onOpenTask: (taskId: string) => void;
   onOpenChannel: (channelId: string) => void;
 }) {
   const { t, i18n } = useTranslation();
-  const [open, setOpen] = useState<string | null>(null);
+  const [open, setOpen] = useState<string | null>(initialOpen);
   const dms = useQuery({
     queryKey: agentDmsKey(orgId, agent.id),
     queryFn: () => api.agentDms(orgId, agent.id),
@@ -134,6 +155,7 @@ export function AgentConversations({
         orgId={orgId}
         agent={agent}
         dm={current}
+        agents={agents}
         onBack={() => setOpen(null)}
         onOpenTask={onOpenTask}
         onOpenChannel={onOpenChannel}
@@ -169,7 +191,7 @@ export function AgentConversations({
                 size={26}
                 label={agent.name}
               />
-              <Who who={d.with} size={26} />
+              <Who who={d.with} size={26} agents={agents} />
             </span>
             <span className="grow">
               <b>{`${agent.name} ↔ ${d.with.name}`}</b>

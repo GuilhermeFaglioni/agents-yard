@@ -657,7 +657,3 @@ button {
   flex-direction: column;
   gap: 4px;
 }
-
-.ay-steps li .ay-lnk {
-  min-height: 0;
-}

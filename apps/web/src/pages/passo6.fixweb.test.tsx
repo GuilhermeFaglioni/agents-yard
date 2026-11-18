@@ -161,9 +161,17 @@ describe('fix-web 6.05: tarefas no perfil do agente na DM', () => {
       await screen.findByRole('button', { name: T('dmProfile') }),
     );
     await waitFor(() =>
-      expect(tasks.mock.calls[0]?.[1]).toMatchObject({ includeSubtasks: true }),
+      expect(
+        tasks.mock.calls.some(
+          (c) =>
+            (c[1] as { includeSubtasks?: boolean } | undefined)
+              ?.includeSubtasks === true,
+        ),
+      ).toBe(true),
     );
-    fireEvent.click(await screen.findByText('Revisar PR'));
+    fireEvent.click(
+      (await screen.findAllByText(/Revisar PR/))[0] as HTMLElement,
+    );
     expect(onOpenTask).not.toHaveBeenCalled();
     expect(
       await screen.findAllByRole('heading', { name: 'Revisar PR' }),

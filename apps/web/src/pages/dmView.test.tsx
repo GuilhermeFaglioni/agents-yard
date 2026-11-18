@@ -388,7 +388,7 @@ describe('A9: passo "Enviou para"', () => {
     );
     expect(screen.getByText(T('taskEvent_message_sent'))).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '#geral' }));
-    expect(open).toHaveBeenCalledWith('c1');
+    expect(open).toHaveBeenCalledWith('c1', 'a2');
   });
 });
 
