@@ -439,3 +439,44 @@ describe('MessageList: âncora e "Transformar em tarefa"', () => {
     ).toBe('m1');
   });
 });
+
+describe('TaskForm: responsável padrão e mensagem', () => {
+  it('sem agentes, o padrão cai no primeiro time; depois na primeira pessoa', async () => {
+    const onSubmit = mock(async (_: TaskInput) => {});
+    const props = { originChannelId: 'c1', onSubmit, onClose: () => {} };
+    const { unmount } = render(
+      wrap(
+        <TaskForm {...props} agents={[]} teams={[{ id: 'tm1', name: 'Time Dev' }]} />,
+      ),
+    );
+    expect(screen.queryByText(T('taskNoAgents'))).toBeNull();
+    type(T('taskTitle'), 'x');
+    type(T('taskCriterionN', { n: 1 }), 'c');
+    submitForm();
+    await waitFor(() => expect(onSubmit).toHaveBeenCalled());
+    expect(onSubmit.mock.calls[0]?.[0].assignee).toEqual({ kind: 'team', id: 'tm1' });
+    unmount();
+    const onSubmit2 = mock(async (_: TaskInput) => {});
+    render(
+      wrap(
+        <TaskForm
+          {...props}
+          onSubmit={onSubmit2}
+          agents={[]}
+          people={[{ id: 'm9', name: 'Bia' }]}
+        />,
+      ),
+    );
+    type(T('taskTitle'), 'x');
+    type(T('taskCriterionN', { n: 1 }), 'c');
+    submitForm();
+    await waitFor(() => expect(onSubmit2).toHaveBeenCalled());
+    expect(onSubmit2.mock.calls[0]?.[0].assignee).toEqual({ kind: 'member', id: 'm9' });
+  });
+  it('sem nenhum responsável: mensagem de "nenhum responsável" e criar desabilitado', () => {
+    render(wrap(<TaskForm originChannelId="c1" agents={[]} onClose={() => {}} />));
+    expect(T('taskNoAgents')).not.toMatch(/canal/);
+    expect(screen.getByText(T('taskNoAgents'))).toBeTruthy();
+    expect((screen.getByText(T('taskCreate')) as HTMLButtonElement).disabled).toBe(true);
+  });
+});
