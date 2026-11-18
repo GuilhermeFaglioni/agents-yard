@@ -11,6 +11,7 @@ import {
   listChannelMembers,
   listChannels,
   loadChannel,
+  openDm,
   removeChannelMember,
   updateChannel,
 } from './channels';
@@ -75,6 +76,11 @@ export function createEngine(deps: EngineDeps) {
       removeTeamMember(deps.db, orgId, teamId, agentId),
     listChannels: (orgId: string, memberId: string) =>
       listChannels(deps.db, orgId, memberId),
+    openDm: (
+      orgId: string,
+      memberId: string,
+      ref: Parameters<typeof openDm>[3],
+    ) => openDm(deps.db, orgId, memberId, ref),
     loadChannel: (orgId: string, channelId: string) =>
       loadChannel(deps.db, orgId, channelId),
     createChannel: (
@@ -137,6 +143,7 @@ export {
   listChannelMembers,
   listChannels,
   loadChannel,
+  openDm,
   removeChannelMember,
   updateChannel,
 } from './channels';

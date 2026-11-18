@@ -108,6 +108,11 @@ type Engine = {
     agentId: string,
   ) => Promise<TeamDTO>;
   listChannels: (orgId: string, memberId: string) => Promise<ChannelDTO[]>;
+  openDm: (
+    orgId: string,
+    memberId: string,
+    ref: { kind: 'agent' | 'member'; id: string },
+  ) => Promise<{ channel: ChannelDTO; created: boolean }>;
   loadChannel: (orgId: string, channelId: string) => Promise<ChannelDTO>;
   createChannel: (
     orgId: string,
@@ -271,6 +276,9 @@ const channelPatchInput = z
   .strict()
   .refine((patch) => Object.keys(patch).length > 0);
 const channelMemberInput = z
+  .object({ kind: z.enum(['agent', 'member']), id: z.string().min(1) })
+  .strict();
+const dmInput = z
   .object({ kind: z.enum(['agent', 'member']), id: z.string().min(1) })
   .strict();
 const teamCreateInput = z
@@ -485,9 +493,23 @@ export function createApp({
           eq(schema.channelMembers.memberId, member.id),
         ),
       );
+    if (!channelMember && channel.kind === 'dm') {
+      const [personParticipant] = await db
+        .select({ id: schema.channelMembers.id })
+        .from(schema.channelMembers)
+        .where(
+          and(
+            eq(schema.channelMembers.channelId, channelId),
+            isNotNull(schema.channelMembers.memberId),
+          ),
+        );
+      if (personParticipant)
+        throw new HttpError(404, 'not_found', 'Channel not found');
+      return { channel, member, channelMember: undefined };
+    }
     if (!channelMember)
       throw new HttpError(403, 'not_member', 'Not a member of this channel');
-    return { channel, member };
+    return { channel, member, channelMember };
   };
   const requireVisibleTask = async (
     orgId: string,
@@ -639,6 +661,20 @@ export function createApp({
     const member = await requireOrg(orgId, session.user.id);
     const channels = await engine.listChannels(orgId, member.id);
     return c.json({ channels });
+  });
+  app.post('/api/orgs/:orgId/dms', async (c) => {
+    const orgId = c.req.param('orgId');
+    const member = await requireOrg(orgId, c.get('session').user.id);
+    const input = dmInput.safeParse(await c.req.json().catch(() => null));
+    if (!input.success) throw new HttpError(400, 'invalid_body', 'Invalid DM');
+    const result = await engine.openDm(orgId, member.id, input.data);
+    if (result.created)
+      await publishTeamEvent({
+        type: 'channel.created',
+        orgId,
+        channelId: result.channel.id,
+      });
+    return c.json({ channel: result.channel }, result.created ? 201 : 200);
   });
   app.get('/api/orgs/:orgId/agents', async (c) => {
     const orgId = c.req.param('orgId');
