@@ -883,6 +883,7 @@ it('A2: aceita novos tipos de passo e rejeita tipos desconhecidos', async () => 
       'tool_result',
       'approval',
       'question',
+      'message_sent',
     ].entries()) {
       await db.insert(schema.agentRunSteps).values({
         id: `step-${kind}`,
@@ -899,12 +900,75 @@ it('A2: aceita novos tipos de passo e rejeita tipos desconhecidos', async () => 
           id: 'step-unknown',
           orgId: 'org-run',
           runId: 'run-step-kinds',
-          seq: 5,
+          seq: 6,
           kind: 'unknown',
           data: {},
         }),
       ),
     ).rejects.toThrow();
+    await db.insert(schema.tasks).values({
+      id: 'task-message-sent',
+      orgId: 'org-run',
+      title: 'Message task',
+      criteria: [{ id: 'message-criterion', text: 'Send a message' }],
+      assigneeKind: 'agent',
+      assigneeAgentId: 'agent-run',
+      verifierAgentId: 'agent-run',
+      createdByAgentId: 'agent-run',
+      status: 'in_progress',
+    });
+    await db.insert(schema.taskEvents).values({
+      id: 'event-message-sent',
+      taskId: 'task-message-sent',
+      orgId: 'org-run',
+      seq: 1,
+      kind: 'message_sent',
+      actorAgentId: 'agent-run',
+      data: {
+        to: '#general',
+        channelId: 'channel-run',
+        messageId: 'message-run',
+      },
+    });
+    expect(await db.select().from(schema.taskEvents)).toMatchObject([
+      { kind: 'message_sent', data: { to: '#general' } },
+    ]);
+  } finally {
+    await db.$client.close();
+  }
+});
+
+it('A1: aceita dm e message como motivos de execução', async () => {
+  const db = await createTestDb();
+  try {
+    await seedRunContext(db);
+    for (const reason of ['dm', 'message'] as const) {
+      const triggerMessageId = `message-${reason}`;
+      await db.insert(schema.messages).values({
+        id: triggerMessageId,
+        orgId: 'org-run',
+        channelId: 'channel-run',
+        authorKind: 'system',
+        body: reason,
+        hop: 0,
+      });
+      await db.insert(schema.agentRuns).values({
+        id: `run-${reason}`,
+        orgId: 'org-run',
+        agentId: 'agent-run',
+        channelId: 'channel-run',
+        triggerMessageId,
+        status: 'queued',
+        hop: 0,
+        reason,
+        transcript: { version: 1, turns: [] },
+      });
+    }
+    expect(
+      (await db.select().from(schema.agentRuns))
+        .map((run) => run.reason)
+        .sort(),
+    ).toEqual(['dm', 'message']);
   } finally {
     await db.$client.close();
   }
