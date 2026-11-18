@@ -93,7 +93,7 @@ describe('ChannelView: estados', () => {
     mount({
       agents: async () =>
         agents.map((a) =>
-          a.id === 'a1' ? { ...a, activity: { state: 'working', taskId: null } } : a,
+          a.id === 'a1' ? { ...a, activity: { state: 'working' } } : a,
         ),
     });
     await screen.findAllByRole('tab');

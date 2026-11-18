@@ -245,7 +245,7 @@ describe('TaskPanel §7: editar', () => {
         />,
       ),
     );
-    await screen.findByText(T('taskCancel'));
+    await screen.findByLabelText(T('taskComment'));
     expect(screen.queryByText(T('taskEdit'))).toBeNull();
     unmount();
     render(
