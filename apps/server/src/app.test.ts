@@ -257,6 +257,119 @@ describe('server API', () => {
     expect(new Set(channels.map(({ name }) => name)).size).toBe(2);
   }, 20_000);
 
+  it('A7: unread avança sem recuar e DMs rejeitam qualquer alteração fixa', async () => {
+    const { db, app } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId, channelId } = await addMemberChannel(db, owner.user.id, {
+      agent: true,
+    });
+    const [agent] = await db
+      .select({ id: schema.agents.id })
+      .from(schema.agents)
+      .where(eq(schema.agents.orgId, orgId));
+    if (!agent) throw new Error('fixture agent not found');
+    const times = [
+      new Date('2026-11-18T12:00:00.000Z'),
+      new Date('2026-11-18T12:00:01.000Z'),
+      new Date('2026-11-18T12:00:02.000Z'),
+    ];
+    const messageIds = times.map(() => newId());
+    await db.insert(schema.messages).values(
+      times.map((createdAt, index) => ({
+        id: messageIds[index]!,
+        orgId,
+        channelId,
+        authorKind: 'agent',
+        authorAgentId: agent.id,
+        body: `Mensagem ${index + 1}`,
+        hop: 1,
+        createdAt,
+      })),
+    );
+    const headers = { cookie: owner.cookie };
+    const listUnread = async () => {
+      const response = await app.request(`/api/orgs/${orgId}/channels`, {
+        headers,
+      });
+      const payload = (await response.json()) as {
+        channels: Array<{ id: string; unread: number }>;
+      };
+      return payload.channels.find((channel) => channel.id === channelId)
+        ?.unread;
+    };
+    expect(await listUnread()).toBe(3);
+    const markRead = (messageId: string) =>
+      app.request(`/api/orgs/${orgId}/channels/${channelId}/read`, {
+        method: 'POST',
+        headers: {
+          cookie: owner.cookie,
+          origin: 'http://localhost:3000',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ messageId }),
+      });
+    expect((await markRead(messageIds[1]!)).status).toBe(204);
+    expect(await listUnread()).toBe(1);
+    expect((await markRead(messageIds[0]!)).status).toBe(204);
+    expect(await listUnread()).toBe(1);
+    expect((await markRead(messageIds[2]!)).status).toBe(204);
+    expect(await listUnread()).toBe(0);
+    expect((await markRead(messageIds[1]!)).status).toBe(204);
+    const [read] = await db
+      .select()
+      .from(schema.channelReads)
+      .where(eq(schema.channelReads.channelId, channelId));
+    expect(read?.lastReadMessageId).toBe(messageIds[2]);
+
+    const opened = await app.request(`/api/orgs/${orgId}/dms`, {
+      method: 'POST',
+      headers: {
+        cookie: owner.cookie,
+        origin: 'http://localhost:3000',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ kind: 'agent', id: agent.id }),
+    });
+    const { channel } = (await opened.json()) as { channel: { id: string } };
+    const dmPath = `/api/orgs/${orgId}/channels/${channel.id}`;
+    const writeHeaders = {
+      cookie: owner.cookie,
+      origin: 'http://localhost:3000',
+      'content-type': 'application/json',
+    };
+    for (const patch of [
+      { topic: 'not allowed' },
+      { chiefAgentId: agent.id },
+      { agentsAlwaysReply: true },
+    ]) {
+      const response = await app.request(dmPath, {
+        method: 'PATCH',
+        headers: writeHeaders,
+        body: JSON.stringify(patch),
+      });
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({
+        error: { code: 'dm_fixed' },
+      });
+    }
+    const add = await app.request(`${dmPath}/members`, {
+      method: 'POST',
+      headers: writeHeaders,
+      body: JSON.stringify({ kind: 'agent', id: 'other-agent' }),
+    });
+    expect(add.status).toBe(409);
+    expect(await add.json()).toMatchObject({ error: { code: 'dm_fixed' } });
+    const remove = await app.request(`${dmPath}/members/agent/${agent.id}`, {
+      method: 'DELETE',
+      headers: {
+        cookie: owner.cookie,
+        origin: 'http://localhost:3000',
+      },
+    });
+    expect(remove.status).toBe(409);
+    expect(await remove.json()).toMatchObject({ error: { code: 'dm_fixed' } });
+  }, 20_000);
+
   it('lists people in an organization for any organization member', async () => {
     const { db, app } = await fixture();
     const owner = await createTestSession(db);
