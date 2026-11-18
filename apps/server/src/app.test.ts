@@ -546,6 +546,73 @@ describe('server API', () => {
     await realtime.closeAll();
   }, 20_000);
 
+  it('DTO: preserva os detalhes de message_sent no histórico do canal', async () => {
+    const { db, app } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId, channelId, memberId } = await addMemberChannel(
+      db,
+      owner.user.id,
+      { agent: true },
+    );
+    const [agent] = await db
+      .select({ id: schema.agents.id })
+      .from(schema.agents)
+      .where(eq(schema.agents.orgId, orgId));
+    if (!agent) throw new Error('fixture agent not found');
+    const triggerMessageId = newId();
+    const runId = newId();
+    await db.insert(schema.messages).values({
+      id: triggerMessageId,
+      orgId,
+      channelId,
+      authorKind: 'member',
+      authorMemberId: memberId,
+      body: 'trigger',
+      hop: 0,
+    });
+    await db.insert(schema.agentRuns).values({
+      id: runId,
+      orgId,
+      agentId: agent.id,
+      channelId,
+      triggerMessageId,
+      status: 'done',
+      hop: 0,
+      reason: 'dm',
+      transcript: { version: 1, turns: [] },
+    });
+    await db.insert(schema.agentRunSteps).values({
+      id: newId(),
+      orgId,
+      runId,
+      seq: 1,
+      kind: 'message_sent',
+      data: {
+        to: '#geral',
+        channelId: 'target-channel',
+        messageId: 'outgoing-message',
+      },
+    });
+
+    const response = await app.request(
+      `/api/orgs/${orgId}/channels/${channelId}/messages`,
+      { headers: { cookie: owner.cookie } },
+    );
+    expect(response.status).toBe(200);
+    const payload = (await response.json()) as {
+      steps: Array<Record<string, unknown>>;
+    };
+    expect(payload.steps).toContainEqual(
+      expect.objectContaining({
+        kind: 'message_sent',
+        to: '#geral',
+        targetChannelId: 'target-channel',
+        messageId: 'outgoing-message',
+        summary: 'Enviou para #geral',
+      }),
+    );
+  }, 20_000);
+
   it('lists people in an organization for any organization member', async () => {
     const { db, app } = await fixture();
     const owner = await createTestSession(db);
