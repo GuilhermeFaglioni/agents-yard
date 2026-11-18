@@ -1015,6 +1015,52 @@ describe('server API', () => {
     await realtime.closeAll();
   }, 20_000);
 
+  it('delivers channel.unread only to the member whose count changed', async () => {
+    const { db, auth, engine, eventBus } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId, channelId, memberId } = await addMemberChannel(
+      db,
+      owner.user.id,
+    );
+    const peer = await createTestSession(db);
+    await db.insert(schema.members).values({
+      id: newId(),
+      orgId,
+      userId: peer.user.id,
+      role: 'member',
+    });
+    const realtime = createBrowserRealtime({ db, auth, engine, eventBus });
+    const ownerFrames: string[] = [];
+    const peerFrames: string[] = [];
+    await realtime.ready;
+    await realtime.open(
+      { send: (data) => ownerFrames.push(data), close() {} },
+      new Request(`http://localhost/api/ws?orgId=${orgId}`, {
+        headers: { cookie: owner.cookie },
+      }),
+    );
+    await realtime.open(
+      { send: (data) => peerFrames.push(data), close() {} },
+      new Request(`http://localhost/api/ws?orgId=${orgId}`, {
+        headers: { cookie: peer.cookie },
+      }),
+    );
+
+    await eventBus.publish({
+      type: 'channel.unread',
+      orgId,
+      channelId,
+      memberId,
+      unread: 3,
+    });
+
+    expect(ownerFrames.map((frame) => JSON.parse(frame))).toEqual([
+      { type: 'channel.unread', channelId, unread: 3 },
+    ]);
+    expect(peerFrames).toEqual([]);
+    await realtime.closeAll();
+  }, 20_000);
+
   it('announces a channel to a person when they are added as a member', async () => {
     const { db, auth, engine, eventBus, app } = await fixture();
     const owner = await createTestSession(db);
