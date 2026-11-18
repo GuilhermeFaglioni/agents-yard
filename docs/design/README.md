@@ -20,6 +20,7 @@ layout, padrões de sobreposição, hierarquia e movimento**.
 | `03-agentes.html` | Agentes e Times: cartões, painel de detalhes/edição, **builder de avatar** (usa o `AgentAvatar` real), criar time |
 | `04-login-mobile.html` | Login (erro/loading) e mobile 360px: gaveta, folha de baixo, tela cheia, barra inferior |
 | `05-estados-chat.html` | Selos, aprovação, pergunta, tarefa no chat, trabalhando, falha, offline, autocomplete, toasts |
+| `06-dm.html` | Passo 6: seção "Mensagens diretas" na lateral, tela de DM, selo "via tarefa", passo "Enviou para…" (bloco e Atividade), toast de DM, botão "Mensagem", estados vazio/carregando |
 
 Os avatares em letras nos wireframes 01, 02, 04 e 05 são **placeholders**: o produto usa `AgentAvatar`
 (`packages/ui`), como no 03.
@@ -187,3 +188,13 @@ Ordem sugerida: **F1 → F2 → F3 → F4 → F5** (F1 destrava as demais).
 - **Quadro com muitas colunas**: o quadro rola na horizontal *dentro da sua região* (`overflow-x:auto`, `overflow-y:hidden`, colunas `minmax(220px,1fr)` com `min-width:0`), como no wireframe; a janela nunca rola e cada coluna rola na vertical.
 - **Textos longos em cartão** (motivo do impedimento, descrição, resumo): no máximo 2 linhas (`.ay-clamp2`/line-clamp); o texto completo fica no painel.
 - **Aguardando subtarefas** (in_progress, filha aberta, sem execução ativa): selo no cartão e faixa informativa no painel. A "pasta da tarefa" fica de fora enquanto o `TaskDTO` não a trouxer.
+
+## Mensagens diretas e `send_message` (passo 6 — `06-dm.html`)
+
+- **Lateral:** seção "Mensagens diretas" logo após Canais; item = avatar + nome do outro participante, ponto de estado se for agente, badge de acento com não lidas; "+" (hover da seção) abre o modal **Nova mensagem** (busca pessoa/agente). Canais também ganham badge de não lidas. Recolhida (68px): badge vira ponto e o nome vai para tooltip.
+- **Tela de DM = tela de canal sem "Nova tarefa" e sem configurar.** Cabeçalho com avatar, nome e estado do outro; botão fantasma "Perfil" abre o painel do agente. Composer sem exigir `@`: na DM o agente sempre responde.
+- **Painel do agente** tem o botão primário "Mensagem" (abre a DM); a mesma ação existe na lista de pessoas do painel do canal.
+- **Mensagem enviada por tarefa** (`sentByTask`): selo neutro "via tarefa <título>" ao lado do autor; clicar abre a tarefa no painel direito (ver/editar = painel, regra do §5).
+- **Passo `message_sent`:** "Enviou para #canal" / "Enviou DM para <nome>" (nome com link) no bloco de passos da execução e, igual, na aba Atividade da tarefa.
+- **Toast** de DM recebida fora dela: avatar, remetente e prévia; clicar abre a DM; some em 5s.
+- **Estados:** DM vazia ("Comece a conversa com X"), carregando (skeleton), agente trabalhando/offline como no `05`.
