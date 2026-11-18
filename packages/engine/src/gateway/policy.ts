@@ -1,3 +1,4 @@
+import { realpathSync } from 'node:fs';
 import {
   basename,
   dirname,
@@ -38,6 +39,23 @@ function resolvePath(value: string, cwd: string, home: string) {
         ? `${home}${value.slice(1)}`
         : value;
   return normalize(isAbsolute(expanded) ? expanded : resolve(cwd, expanded));
+}
+
+function resolvePhysicalPath(path: string): string | null {
+  const missing: string[] = [];
+  let candidate = path;
+  while (true) {
+    try {
+      return resolve(realpathSync(candidate), ...missing.reverse());
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== 'ENOENT' && code !== 'ENOTDIR') return null;
+      const parent = dirname(candidate);
+      if (parent === candidate) return normalize(path);
+      missing.push(basename(candidate));
+      candidate = parent;
+    }
+  }
 }
 
 function credential(path: string, home: string, runnerHome: string) {
@@ -91,17 +109,27 @@ function pathDecision(
   if (!value || value === '-' || /^[a-z][a-z\d+.-]*:\/\//i.test(value))
     return 'allow';
   if (/^~[^/]/.test(value)) return 'ask';
-  const path = resolvePath(value, cwd, home);
-  if (credential(path, home, runnerHome)) return 'deny';
-  if (readOnlyPaths.some((base) => inside(path, resolve(base))))
-    return write ? 'deny' : 'allow';
-  const components = value.replace(/[\\/]+$/, '').split(/[\\/]+/);
+  const requestedPath = resolvePath(value, cwd, home);
+  const path = resolvePhysicalPath(requestedPath);
+  if (!path) return 'ask';
   if (
-    components.some((part) => /^\.env(?:\.|$)/.test(part)) &&
-    !inside(path, cwd)
+    credential(requestedPath, home, runnerHome) ||
+    credential(path, home, runnerHome)
   )
     return 'deny';
+  const components = [value, path].flatMap((part) =>
+    part.replace(/[\\/]+$/, '').split(/[\\/]+/),
+  );
+  if (components.some((part) => /^\.env/.test(part)) && !inside(path, cwd))
+    return 'deny';
   if (write && inside(path, resolve(cwd, '.claude'))) return 'deny';
+  if (
+    readOnlyPaths.some((base) => {
+      const resolvedBase = resolvePhysicalPath(resolve(base));
+      return resolvedBase ? inside(path, resolvedBase) : false;
+    })
+  )
+    return write ? 'deny' : 'allow';
   if (value === '..' || value === '~') return 'ask';
   return inside(path, cwd) ? 'allow' : 'ask';
 }
@@ -309,13 +337,14 @@ export function evaluate(
     };
   }
   const data = rec(input);
-  const cwd = resolve(workdir);
+  const resolvedHome = resolvePhysicalPath(resolve(home)) ?? resolve(home);
+  const cwd = resolvePhysicalPath(resolve(workdir)) ?? resolve(workdir);
   const readOnlyPaths = context.readOnlyPaths ?? [];
   const workdirParent = dirname(cwd);
   const runnerHome =
     basename(workdirParent) === 'agents'
       ? dirname(workdirParent)
-      : resolve(home, '.agents-yard-runner');
+      : resolve(resolvedHome, '.agents-yard-runner');
   let target: unknown =
     tool === 'Bash' ? { command: str(data.command) } : input;
   let decision: Decision = 'deny';
@@ -336,7 +365,7 @@ export function evaluate(
     for (const p of paths)
       decision = merge(
         decision,
-        pathDecision(p, cwd, home, runnerHome, write, readOnlyPaths),
+        pathDecision(p, cwd, resolvedHome, runnerHome, write, readOnlyPaths),
       );
     const pattern = str(data.pattern);
     if (tool === 'Glob' && pattern)
@@ -346,7 +375,7 @@ export function evaluate(
           pathDecision(
             alternative,
             cwd,
-            home,
+            resolvedHome,
             runnerHome,
             false,
             readOnlyPaths,
@@ -361,14 +390,14 @@ export function evaluate(
             pathDecision(
               alternative,
               cwd,
-              home,
+              resolvedHome,
               runnerHome,
               false,
               readOnlyPaths,
             ),
           );
     }
-    const normalizedPath = path ? resolvePath(path, cwd, home) : cwd;
+    const normalizedPath = path ? resolvePath(path, cwd, resolvedHome) : cwd;
     if (tool === 'Write')
       target = { path: normalizedPath, content: data.content };
     else if (tool === 'Edit')
@@ -410,7 +439,7 @@ export function evaluate(
       (data.dangerouslyDisableSandbox === undefined ||
         data.dangerouslyDisableSandbox === false);
     decision = !sandboxed
-      ? fixedBashDeny(command, cwd, home, runnerHome)
+      ? fixedBashDeny(command, cwd, resolvedHome, runnerHome)
         ? 'deny'
         : 'ask'
       : 'allow';

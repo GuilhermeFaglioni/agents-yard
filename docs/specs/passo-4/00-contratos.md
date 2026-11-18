@@ -5,6 +5,7 @@ Fonte única das fatias. Mudou algo aqui → atualizar este arquivo no mesmo com
 ## §1 Dados (migração `0007_passo4_tarefas`)
 
 `tasks`:
+
 - `id`, `org_id`, `channel_id` (FK);
 - `title text` (1–200), `description text not null default ''` (≤ 20000);
 - `criteria jsonb not null`: lista `[{id: string, text: string}]` com 1 a 20 itens, cada texto entre 1 e 500;
@@ -20,11 +21,14 @@ Fonte única das fatias. Mudou algo aqui → atualizar este arquivo no mesmo com
 - Índices: `(org_id, status)`, `(channel_id, created_at)`, `(assignee_agent_id, status)`.
 
 `task_events`:
+
 - `id`, `task_id`, `org_id`, `seq int` (único por tarefa), `kind`, `actor_member_id` / `actor_agent_id`
   (os dois podem ser null quando o ator é o sistema), `data jsonb`, `created_at`;
 - `kind in ('created','started','submitted','approved','rejected','blocked','unblocked','commented','canceled','reminded')`.
+- `kind` also includes `'edited'` for §7 task edits.
 
 Outras mudanças:
+
 - `agent_runs.task_id text null` (FK tasks); `reason` ganha os valores `'task'` e `'verify'`.
 - A unicidade existente de `(agent_runs.trigger_message_id, agent_id)` vale para execuções sem tarefa;
   execuções de tarefa podem reutilizar a mensagem âncora ao retomar a mesma tarefa.
@@ -36,6 +40,7 @@ Outras mudanças:
 ### Criar (pessoa ou agente)
 
 Na mesma transação:
+
 - grava a tarefa como `open` e o evento `created`;
 - grava a mensagem `system` âncora (`body` = "Tarefa: <título>", `task_id`);
 - inicia a tarefa.
@@ -72,6 +77,7 @@ para nunca haver duas execuções ativas para a mesma tarefa.
 
 `approve_task` muda o status para `done`, preenche `completed_at` e grava o evento `approved`.
 `reject_task` faz o seguinte:
+
 - grava o evento `rejected` com `{reason, failed: criterionId[]}` e incrementa `attempts`;
 - se `attempts ≥ 3`: muda o status para `blocked` com `{by:'system', code:'too_many_rejections'}`;
 - senão: muda o status para `in_progress`, zera `reminders` e cria uma nova execução `task` do responsável,
@@ -119,6 +125,7 @@ ativas ao mesmo tempo.
 ## §4 Prompts do turno (motor)
 
 - **Execução `task`:**
+
   ```
   Tarefa <id curto>: <título>
   <descrição>
@@ -127,6 +134,7 @@ ativas ao mesmo tempo.
   ...
   Ao terminar chame complete_task com evidência por critério; se não puder, report_blocker.
   ```
+
   Depois vêm o histórico de eventos relevantes (reprovações, comentários) e o contexto do canal, como no
   passo 3 (D3).
 - **Execução `verify`:** traz a tarefa, os critérios, o resumo e a evidência entregues, e a instrução:
@@ -139,6 +147,7 @@ ativas ao mesmo tempo.
 ## §5 API (servidor; sob sessão; membros da org)
 
 DTOs:
+
 ```ts
 TaskDTO = { id, channelId, title, description, criteria: {id,text}[], status,
             assignee: {id,handle,name}, verifier: {id,handle,name},
@@ -151,13 +160,18 @@ MessageDTO += { taskId: string|null }
 
 Rotas:
 
-| Rota | Quem pode | Resposta |
-|---|---|---|
+| Rota                                                 | Quem pode                 | Resposta                                                                  |
+| ---------------------------------------------------- | ------------------------- | ------------------------------------------------------------------------- |
 | `GET /api/orgs/:orgId/tasks?channelId&status&mine=1` | membro do canal ou da org | `{tasks}`; `mine=1` = tarefas criadas por mim em `blocked` ou `in_review` |
-| `GET /api/orgs/:orgId/tasks/:taskId` | membro do canal | `{task, events}` |
-| `POST /api/orgs/:orgId/tasks` | membro do canal | 201 `{task}` |
-| `POST /api/orgs/:orgId/tasks/:id/comments` | membro do canal | `{task}` |
-| `POST /api/orgs/:orgId/tasks/:id/cancel` | criador ou dono da org | `{task}` |
+| `GET /api/orgs/:orgId/tasks/:taskId`                 | membro do canal           | `{task, events}`                                                          |
+| `POST /api/orgs/:orgId/tasks`                        | membro do canal           | 201 `{task}`                                                              |
+| `POST /api/orgs/:orgId/tasks/:id/comments`           | membro do canal           | `{task}`                                                                  |
+| `POST /api/orgs/:orgId/tasks/:id/cancel`             | criador ou dono da org    | `{task}`                                                                  |
+| `PATCH /api/orgs/:orgId/tasks/:id`                   | criador ou dono da org    | `{task}`                                                                  |
+
+`GET /api/orgs/:orgId/channels/:channelId/messages` pagina mensagens pela âncora. Para não perder
+execuções de tarefas ativas cuja âncora ficou fora da página, o payload também inclui essas
+mensagens-âncora em `messages` e suas tarefas em `tasks`; isso não altera o cursor nem o limite da página.
 
 - Corpo do `POST /tasks`: `{channelId, title, description?, criteria: string[], assigneeAgentId,
   verifierAgentId?, sourceMessageId?}`.
@@ -194,9 +208,10 @@ Eventos (NOTIFY por referência, hidratados no servidor, entregues aos membros d
 
 `PATCH /api/orgs/:orgId/tasks/:id` (criador ou dono da org) `{title?, description?, criteria?: {id?: string, text: string}[]}`
 → `{task}`. Critério com `id` existente mantém o id; sem `id` ganha id novo; ausentes são removidos (1–20).
+
 - `done`/`canceled` → 409 `task_closed`; execução ativa da tarefa → 409 `task_active`.
 - Grava evento `edited` (`data: {before, after}`) — `task_events.kind` ganha `'edited'`.
 - Se `blocked`: limpa `blocker`, zera `reminders` e `attempts`, evento `unblocked`, `in_progress` e nova execução
   `task` (retomando a sessão) com o prompt "A tarefa foi editada por <Pessoa>. Novos critérios: …".
 - Se `open`/`in_progress` sem execução ativa: só grava (a próxima execução usa o texto novo).
-Web: botão "Editar" no painel da tarefa (mesmo formulário da criação, preenchido).
+  Web: botão "Editar" no painel da tarefa (mesmo formulário da criação, preenchido).

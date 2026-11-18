@@ -122,7 +122,7 @@ it('A1: todas as tabelas do passo aceitam uma linha válida', async () => {
   }
 });
 
-it('A1: migração promove o agente mais antigo de cada org e limita o bot a um', async () => {
+it('migrations 0003–0009 preserve populated agents, messages, runs, and steps', async () => {
   const client = new PGlite();
   const db = drizzle(client, { schema: dbSchema });
   const migrationsDir = fileURLToPath(new URL('../drizzle/', import.meta.url));
@@ -157,6 +157,39 @@ it('A1: migração promove o agente mais antigo de cada org e limita o bot a um'
         ('agent-old', 'org-many', 'Old', 'old', 'x', 'claude_code', '2026-01-01T00:00:00Z'),
         ('agent-new', 'org-many', 'New', 'new', 'x', 'claude_code', '2026-01-02T00:00:00Z')
     `);
+    await client.query(`
+      insert into "user" (id, name, email) values
+        ('pop-user', 'Populated user', 'populated@example.test')
+    `);
+    await client.query(`
+      insert into members (id, org_id, user_id, role) values
+        ('pop-member', 'org-single', 'pop-user', 'owner')
+    `);
+    await client.query(`
+      insert into machines (id, org_id, name, token_hash) values
+        ('pop-machine', 'org-single', 'local', 'pop-token')
+    `);
+    await client.query(`
+      insert into channels (id, org_id, name) values
+        ('pop-channel', 'org-single', 'general')
+    `);
+    await client.query(`
+      insert into channel_members (id, org_id, channel_id, member_id, agent_id) values
+        ('pop-member-link', 'org-single', 'pop-channel', 'pop-member', null),
+        ('pop-agent-link', 'org-single', 'pop-channel', null, 'agent-single')
+    `);
+    await client.query(`
+      insert into messages (id, org_id, channel_id, author_kind, author_member_id, body, hop) values
+        ('pop-message', 'org-single', 'pop-channel', 'member', 'pop-member', 'Existing message', 0)
+    `);
+    await client.query(`
+      insert into agent_runs (id, org_id, agent_id, channel_id, trigger_message_id, status, hop, transcript) values
+        ('pop-run', 'org-single', 'agent-single', 'pop-channel', 'pop-message', 'done', 0, '{"version":1,"turns":[]}')
+    `);
+    await client.query(`
+      insert into agent_run_steps (id, org_id, run_id, seq, kind, data) values
+        ('pop-step', 'org-single', 'pop-run', 1, 'message', '{"messageId":"pop-message"}')
+    `);
 
     await cp(
       join(migrationsDir, '0003_passo3_time.sql'),
@@ -182,6 +215,10 @@ it('A1: migração promove o agente mais antigo de cada org e limita o bot a um'
       join(migrationsDir, '0008_colossal_forge.sql'),
       join(baselineDir, '0008_colossal_forge.sql'),
     );
+    await cp(
+      join(migrationsDir, '0009_bouncy_lyja.sql'),
+      join(baselineDir, '0009_bouncy_lyja.sql'),
+    );
     await writeFile(
       join(metadataDir, '_journal.json'),
       await readFile(join(migrationsDir, 'meta/_journal.json')),
@@ -204,6 +241,29 @@ it('A1: migração promove o agente mais antigo de cada org e limita o bot a um'
         role: 'workspace_bot',
         description:
           'Bot do workspace: conhece o Agents Yard, responde quando ninguém foi chamado e repassa ao agente certo',
+      },
+    ]);
+    expect(
+      (
+        await db.execute(sql`
+          select messages.id as message_id, messages.task_id, agent_runs.id as run_id,
+            agent_runs.reason, agent_runs.task_id as run_task_id,
+            agent_run_steps.id as step_id, agent_run_steps.kind as step_kind
+          from messages
+          inner join agent_runs on agent_runs.trigger_message_id = messages.id
+          inner join agent_run_steps on agent_run_steps.run_id = agent_runs.id
+          where messages.id = 'pop-message'
+        `)
+      ).rows,
+    ).toEqual([
+      {
+        message_id: 'pop-message',
+        task_id: null,
+        run_id: 'pop-run',
+        reason: 'mention',
+        run_task_id: null,
+        step_id: 'pop-step',
+        step_kind: 'message',
       },
     ]);
     await expect(

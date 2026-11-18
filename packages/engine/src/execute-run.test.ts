@@ -2069,6 +2069,105 @@ it('lembra uma vez no fim da tarefa e bloqueia se o agente continuar sem conclui
   }
 });
 
+it('does not mark a blank task turn as empty_reply when it records a reminder', async () => {
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run() {
+      yield { type: 'done', text: '', sessionId: 'task-session' };
+    },
+  }));
+  try {
+    const task = await f.engine.createTask({
+      orgId: f.orgId,
+      channelId: f.channelId,
+      author: { kind: 'member', memberId: f.memberId },
+      title: 'Finish task',
+      criteria: ['The task is finished'],
+      assigneeAgentId: f.yardieId,
+      verifierAgentId: f.yardieId,
+    });
+    const runId = f.queue.jobs[0]?.payload.runId;
+    if (!runId) throw new Error('Task run was not queued');
+
+    await f.engine.executeRun(runId);
+
+    expect(await f.engine.loadRun(runId)).toMatchObject({
+      status: 'queued',
+      errorCode: null,
+    });
+    expect(await f.engine.loadTask(f.orgId, task.id)).toMatchObject({
+      status: 'in_progress',
+    });
+    const [reminder] = await f.db
+      .select({ reminders: schema.tasks.reminders })
+      .from(schema.tasks)
+      .where(eq(schema.tasks.id, task.id));
+    expect(reminder?.reminders).toBe(1);
+    expect(
+      (await f.db.select().from(schema.agentRunSteps)).some(
+        ({ kind, data }) =>
+          kind === 'error' &&
+          data !== null &&
+          typeof data === 'object' &&
+          'code' in data &&
+          data.code === 'empty_reply',
+      ),
+    ).toBe(false);
+  } finally {
+    await f.close();
+  }
+});
+
+it('does not mark a blank task turn as empty_reply after complete_task', async () => {
+  let gateway: ReturnType<typeof createToolGateway>;
+  let criterionId = '';
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run(turn) {
+      await gateway.call(requireTurnCtx(turn), {
+        name: 'mcp__yard__complete_task',
+        input: {
+          summary: 'Task complete',
+          evidence: [{ criterionId, text: 'The criterion is met.' }],
+        },
+      });
+      yield { type: 'done', text: '', sessionId: 'task-session' };
+    },
+  }));
+  try {
+    gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish() {} },
+    });
+    const task = await f.engine.createTask({
+      orgId: f.orgId,
+      channelId: f.channelId,
+      author: { kind: 'member', memberId: f.memberId },
+      title: 'Finish task',
+      criteria: ['The task is finished'],
+      assigneeAgentId: f.yardieId,
+      verifierAgentId: f.yardieId,
+    });
+    criterionId = task.criteria[0]?.id ?? '';
+    const runId = f.queue.jobs[0]?.payload.runId;
+    if (!runId) throw new Error('Task run was not queued');
+
+    await f.engine.executeRun(runId);
+
+    expect(await f.engine.loadRun(runId)).toMatchObject({
+      status: 'done',
+      errorCode: null,
+    });
+    expect(await f.engine.loadTask(f.orgId, task.id)).toMatchObject({
+      status: 'in_review',
+    });
+    expect(f.queue.jobs).toHaveLength(2);
+  } finally {
+    await f.close();
+  }
+});
+
 it('executa tarefa, nova sessão de verificação e aprovação sem passos MCP soltos', async () => {
   let gateway: ReturnType<typeof createToolGateway>;
   let criterionId = '';
@@ -2226,6 +2325,118 @@ it('bloqueia a tarefa quando a execução falha definitivamente', async () => {
     expect(
       (await f.engine.loadTaskEvents(f.orgId, task.id)).map(({ kind }) => kind),
     ).toEqual(['created', 'started', 'blocked']);
+  } finally {
+    await f.close();
+  }
+});
+
+it('blocks a stale task run with run_failed during recovery', async () => {
+  const f = await createEngineFixture();
+  try {
+    const task = await f.engine.createTask({
+      orgId: f.orgId,
+      channelId: f.channelId,
+      author: { kind: 'member', memberId: f.memberId },
+      title: 'Recover stale task',
+      criteria: ['Task recovery is safe'],
+      assigneeAgentId: f.yardieId,
+      verifierAgentId: f.yardieId,
+    });
+    const runId = f.queue.jobs[0]?.payload.runId;
+    if (!runId) throw new Error('Task run was not queued');
+    await f.db
+      .update(schema.agentRuns)
+      .set({ status: 'running', heartbeatAt: new Date(0) })
+      .where(eq(schema.agentRuns.id, runId));
+
+    expect(await f.engine.recoverStaleRuns(1_000)).toBe(1);
+    expect(await f.engine.loadRun(runId)).toMatchObject({
+      status: 'failed',
+      errorCode: 'stale',
+    });
+    expect(await f.engine.loadTask(f.orgId, task.id)).toMatchObject({
+      status: 'blocked',
+      blocker: { by: 'system', code: 'run_failed', reason: 'stale' },
+    });
+  } finally {
+    await f.close();
+  }
+});
+
+it('runs verification with a different agent from the task assignee', async () => {
+  let gateway: ReturnType<typeof createToolGateway>;
+  let criterionId = '';
+  const turnAgents: string[] = [];
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run(turn) {
+      const verify = turn.prompt.includes('Verifique cada critério');
+      const agentId = turn.turnCtx?.agentId;
+      if (agentId) turnAgents.push(agentId);
+      const result = verify
+        ? await gateway.call(requireTurnCtx(turn), {
+            name: 'mcp__yard__approve_task',
+            input: { note: 'Independent verification passed.' },
+          })
+        : await gateway.call(requireTurnCtx(turn), {
+            name: 'mcp__yard__complete_task',
+            input: {
+              summary: 'Implementation complete.',
+              evidence: [{ criterionId, text: 'Acceptance criterion met.' }],
+            },
+          });
+      if (result.isError) throw new Error(result.content);
+      yield {
+        type: 'done',
+        text: verify ? 'Verified.' : 'Implemented.',
+        sessionId: verify ? 'verifier-session' : 'assignee-session',
+      };
+    },
+  }));
+  try {
+    const verifierId = newId();
+    await f.db.insert(schema.agents).values({
+      id: verifierId,
+      orgId: f.orgId,
+      name: 'Independent reviewer',
+      handle: 'independent_reviewer',
+      instructions: 'Review the task independently.',
+      brain: 'claude_code',
+    });
+    await f.db.insert(schema.channelMembers).values({
+      id: newId(),
+      orgId: f.orgId,
+      channelId: f.channelId,
+      agentId: verifierId,
+    });
+    gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish() {} },
+    });
+    const task = await f.engine.createTask({
+      orgId: f.orgId,
+      channelId: f.channelId,
+      author: { kind: 'member', memberId: f.memberId },
+      title: 'Independent review flow',
+      criteria: ['The result meets the criterion'],
+      assigneeAgentId: f.yardieId,
+      verifierAgentId: verifierId,
+    });
+    criterionId = task.criteria[0]?.id ?? '';
+    const taskRunId = f.queue.jobs[0]?.payload.runId;
+    if (!taskRunId) throw new Error('Task run was not queued');
+    await f.engine.executeRun(taskRunId);
+    const verifyRunId = f.queue.jobs[1]?.payload.runId;
+    if (!verifyRunId) throw new Error('Verify run was not queued');
+    expect(await f.engine.loadRun(verifyRunId)).toMatchObject({
+      agentId: verifierId,
+      reason: 'verify',
+    });
+    await f.engine.executeRun(verifyRunId);
+
+    expect(turnAgents).toEqual([f.yardieId, verifierId]);
+    expect((await f.engine.loadTask(f.orgId, task.id)).status).toBe('done');
   } finally {
     await f.close();
   }
@@ -2440,10 +2651,12 @@ it('lembra uma vez o verificador e bloqueia com no_verdict após novo silêncio'
   let gateway: ReturnType<typeof createToolGateway>;
   let criterionId = '';
   const verifyPrompts: string[] = [];
+  const resumeSessions: Array<string | null> = [];
   const f = await createEngineFixture(() => ({
     kind: 'claude_code',
     async *run(turn) {
       const verify = turn.prompt.includes('Verifique cada critério');
+      resumeSessions.push(turn.resumeSessionId);
       if (verify) verifyPrompts.push(turn.prompt);
       if (!verify)
         await gateway.call(requireTurnCtx(turn), {
@@ -2456,7 +2669,7 @@ it('lembra uma vez o verificador e bloqueia com no_verdict após novo silêncio'
       yield {
         type: 'done',
         text: 'Execução finalizada.',
-        sessionId: 'task-session',
+        sessionId: verify ? 'verify-session' : 'task-session',
       };
     },
   }));
@@ -2469,6 +2682,32 @@ it('lembra uma vez o verificador e bloqueia com no_verdict após novo silêncio'
           f.events.push(event);
         },
       },
+    });
+    const priorChatRunId = await insertRun(
+      f,
+      'Earlier chat run',
+      new Date('2026-11-16T12:00:00.000Z'),
+    );
+    await f.db
+      .update(schema.agentRuns)
+      .set({ status: 'done', brainSessionId: 'chat-session' })
+      .where(eq(schema.agentRuns.id, priorChatRunId));
+    const [priorChatRun] = await f.db
+      .select({ triggerMessageId: schema.agentRuns.triggerMessageId })
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.id, priorChatRunId));
+    if (!priorChatRun) throw new Error('Prior chat run was not found');
+    await f.db.insert(schema.messages).values({
+      id: newId(),
+      orgId: f.orgId,
+      channelId: f.channelId,
+      authorKind: 'agent',
+      authorAgentId: f.yardieId,
+      body: 'Earlier chat reply',
+      hop: 1,
+      runId: priorChatRunId,
+      rootMessageId: priorChatRun.triggerMessageId,
+      createdAt: new Date('2026-11-16T12:01:00.000Z'),
     });
     const task = await f.engine.createTask({
       orgId: f.orgId,
@@ -2501,6 +2740,7 @@ it('lembra uma vez o verificador e bloqueia com no_verdict após novo silêncio'
       status: 'blocked',
       blocker: { by: 'system', code: 'no_verdict' },
     });
+    expect(resumeSessions).toEqual([null, null, 'verify-session']);
     expect(verifyPrompts[1]).toContain(
       'A verificação ainda não tem veredito. Chame `approve_task` se todos os critérios foram atendidos, ou `reject_task` com os critérios que falharam e o motivo.',
     );

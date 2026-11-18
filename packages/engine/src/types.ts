@@ -75,7 +75,8 @@ export type TaskEventKind =
   | 'unblocked'
   | 'commented'
   | 'canceled'
-  | 'reminded';
+  | 'reminded'
+  | 'edited';
 export type TaskDTO = {
   id: string;
   channelId: string;
