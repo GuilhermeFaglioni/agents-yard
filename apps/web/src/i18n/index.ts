@@ -236,6 +236,7 @@ void i18n.init({
         taskEvent_child_blocked: 'subtarefa impedida',
         taskEvent_waiting_children: 'aguardando subtarefas',
         taskEvent_message_sent: 'enviou mensagem',
+        taskEvent_run_summary: 'resumo da execução',
       },
     },
     'en-US': {
@@ -462,6 +463,7 @@ void i18n.init({
         taskEvent_child_blocked: 'subtask blocked',
         taskEvent_waiting_children: 'waiting for subtasks',
         taskEvent_message_sent: 'sent a message',
+        taskEvent_run_summary: 'execution summary',
       },
     },
   },

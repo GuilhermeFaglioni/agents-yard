@@ -775,7 +775,7 @@ export function createToolGateway(deps: {
         runId: ctx.runId,
         seq: await nextStepSeq(tx, ctx.runId),
         kind: 'task',
-        data: { action, taskId },
+        data: { action, taskId, turnSeq: ctx.turnSeq },
         createdAt: clock(),
       });
     });

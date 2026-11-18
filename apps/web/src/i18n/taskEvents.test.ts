@@ -26,3 +26,16 @@ it('A9: message_sent (migração 0013) tem rótulo em PT e EN', () => {
   const i18n = readFileSync(resolve(import.meta.dir, 'index.ts'), 'utf8');
   expect(i18n.split('taskEvent_message_sent:').length - 1).toBe(2);
 });
+
+it('run_summary (migração 0014) tem rótulo em PT e EN', () => {
+  const sql = readFileSync(
+    resolve(
+      import.meta.dir,
+      '../../../../packages/db/drizzle/0014_bouncy_bastion.sql',
+    ),
+    'utf8',
+  );
+  expect(sql).toContain("'run_summary'");
+  const i18n = readFileSync(resolve(import.meta.dir, 'index.ts'), 'utf8');
+  expect(i18n.split('taskEvent_run_summary:').length - 1).toBe(2);
+});

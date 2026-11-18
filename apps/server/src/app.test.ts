@@ -737,6 +737,14 @@ describe('server API', () => {
         messageId: 'outgoing-message',
       },
     });
+    await db.insert(schema.agentRunSteps).values({
+      id: newId(),
+      orgId,
+      runId,
+      seq: 2,
+      kind: 'message',
+      data: { text: 'Aguardando aprovação.' },
+    });
 
     const response = await app.request(
       `/api/orgs/${orgId}/channels/${channelId}/messages`,
@@ -753,6 +761,14 @@ describe('server API', () => {
         targetChannelId: 'target-channel',
         messageId: 'outgoing-message',
         summary: 'Enviou para #geral',
+      }),
+    );
+    expect(payload.steps).toContainEqual(
+      expect.objectContaining({
+        kind: 'final',
+        name: 'final',
+        summary: 'Aguardando aprovação.',
+        ok: true,
       }),
     );
   }, 20_000);

@@ -44,6 +44,14 @@ export function stepLines(steps: StepDTO[]): StepLine[] {
         to: s.to ?? null,
         targetChannelId: s.targetChannelId ?? null,
       });
+    } else if (s.kind === 'final') {
+      lines.push({
+        seq: s.seq,
+        name: 'final',
+        summary: s.summary,
+        ok: s.ok ?? true,
+        kind: 'final',
+      });
     } else if (s.kind === 'tool_call') {
       const line: StepLine = {
         seq: s.seq,

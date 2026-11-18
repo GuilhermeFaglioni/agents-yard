@@ -147,7 +147,13 @@ export type StepDTO = {
   runId: string;
   channelId: string;
   seq: number;
-  kind: 'tool_call' | 'tool_result' | 'delegate' | 'silent' | 'message_sent';
+  kind:
+    | 'tool_call'
+    | 'tool_result'
+    | 'delegate'
+    | 'silent'
+    | 'message_sent'
+    | 'final';
   /** Só em passo `message_sent`: destino ("#canal", "@handle" ou nome) e a conversa/mensagem. */
   to?: string;
   targetChannelId?: string;
@@ -278,7 +284,8 @@ export type TaskEventKind =
   | 'reminded'
   | 'edited'
   | 'waiting_children'
-  | 'message_sent';
+  | 'message_sent'
+  | 'run_summary';
 
 export type TaskEventDTO = {
   id: string;

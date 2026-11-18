@@ -2634,6 +2634,12 @@ it('executa tarefa, nova sessão de verificação e aprovação sem passos MCP s
         output: outcome.content,
       };
       yield {
+        type: 'text_delta',
+        text: verify
+          ? 'Aprovei a tarefa.'
+          : 'Postei no canal e enviei para verificação.',
+      };
+      yield {
         type: 'done',
         text: verify ? 'Tarefa aprovada.' : 'Trabalho concluído.',
         sessionId: 'assignee-session',
@@ -4368,6 +4374,85 @@ it('A2: pendência sem texto aguarda aprovação sem empty_reply', async () => {
       ),
     ).toHaveLength(0);
     expect(f.queue.jobs).toHaveLength(0);
+  } finally {
+    await f.close();
+  }
+});
+
+it('mantém em privado o texto de espera de task com aprovação pendente', async () => {
+  const f = await createEngineFixture();
+  try {
+    const events: unknown[] = [];
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: {
+        publish(event) {
+          events.push(event);
+        },
+      },
+    });
+    const engine = createEngine({
+      db: f.db,
+      queue: f.queue,
+      events: {
+        publish(event) {
+          events.push(event);
+        },
+      },
+      gateway,
+      brainFor: () => ({
+        kind: 'claude_code',
+        async *run(turn) {
+          await gateway.permission(requireTurnCtx(turn), {
+            tool: 'Read',
+            input: { file_path: '/etc/hosts' },
+            workdir: '/work/agent',
+            home: '/home/runner',
+          });
+          yield {
+            type: 'done',
+            text: 'Aguardando aprovação.',
+            sessionId: null,
+          };
+        },
+      }),
+    });
+    const task = await engine.createTask({
+      orgId: f.orgId,
+      channelId: f.channelId,
+      author: { kind: 'member', memberId: f.memberId },
+      title: 'Read protected file',
+      criteria: ['Review the protected file'],
+      assigneeAgentId: f.yardieId,
+      verifierAgentId: f.yardieId,
+    });
+    const runId = f.queue.jobs[0]?.payload.runId;
+    if (!runId) throw new Error('Task run was not queued');
+
+    await engine.executeRun(runId);
+
+    expect(await engine.loadRun(runId)).toMatchObject({
+      status: 'waiting_approval',
+      errorCode: null,
+    });
+    expect(await f.db.select().from(schema.approvals)).toHaveLength(1);
+    expect(
+      (await f.db.select().from(schema.messages)).filter(
+        ({ authorKind }) => authorKind === 'agent',
+      ),
+    ).toHaveLength(0);
+    expect(
+      (await engine.loadTaskEvents(f.orgId, task.id)).at(-1),
+    ).toMatchObject({
+      kind: 'run_summary',
+      data: { summary: 'Aguardando aprovação.', reason: 'task', runId },
+    });
+    expect(
+      (events as Array<{ type: string }>).some(
+        ({ type }) => type === 'run.delta',
+      ),
+    ).toBe(false);
   } finally {
     await f.close();
   }
