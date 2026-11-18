@@ -39,6 +39,8 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 .sec[data-open=false] .sec-items{display:none}
 .sec-h .add{margin-left:auto;opacity:0;transition:opacity .15s}
 .sec-h:hover .add{opacity:1}
+.sec-h .sec-gear{opacity:1;margin-left:2px}.sec-h .add{margin-left:auto}.app[data-rail=true] .sec-h .sec-gear{display:grid}
+
 .it{position:relative;display:flex;align-items:center;gap:10px;height:34px;padding:0 10px;border-radius:9px;color:var(--mut);cursor:pointer;transition:background .15s,color .15s,transform .12s;white-space:nowrap}
 .it:hover{background:var(--s2);color:var(--fg)}
 .it:active{transform:scale(.98)}
@@ -273,7 +275,7 @@ h1.t{font-size:20px;padding:28px 32px 0}p.s{padding:4px 32px 0;color:var(--mut);
       </div>
 
       <div class="sec" data-open="true">
-        <div class="sec-h"><span class="chev">▾</span><span>Agentes</span><span class="icon-btn add" style="width:22px;height:22px" data-modal="agente">+</span></div>
+        <div class="sec-h"><span class="chev">▾</span><span>Agentes</span><span class="icon-btn add" style="width:22px;height:22px" data-modal="agente">+</span><span class="icon-btn gear sec-gear" style="width:22px;height:22px" data-tip="Agentes e times" title="Agentes e times" aria-label="Agentes e times">⚙</span></div>
         <div class="sec-items">
           <div class="it" data-tip="Yardie · trabalhando · Enviar mensagem" title="Enviar mensagem"><span class="av" style="--h:215"><b style="font-weight:700">Y</b><i class="st work"></i></span><span class="lbl">Yardie</span></div>
           <div class="it" data-tip="Revisor · online · Enviar mensagem" title="Enviar mensagem"><span class="av" style="--h:340">R<i class="st on"></i></span><span class="lbl">Revisor</span></div>
@@ -291,7 +293,7 @@ h1.t{font-size:20px;padding:28px 32px 0}p.s{padding:4px 32px 0;color:var(--mut);
     </div>
     <div class="sb-foot">
       <span class="av" style="--h:170">D</span><span class="me">Dev</span>
-      <button class="icon-btn gear" id="gearBtn" data-tip="Agentes e times" title="Agentes e times" aria-label="Agentes e times">⚙</button>
+      <button class="icon-btn gear sec-gear" id="settingsBtn" data-tip="Configurações" title="Configurações" aria-label="Configurações">⚙</button>
       <button class="icon-btn" id="themeBtn" title="Tema">◐</button>
     </div>
   </aside><div class="veil"></div></div></div></div>
