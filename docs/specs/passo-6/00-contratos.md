@@ -103,8 +103,9 @@ Eventos: `channel.created` da DM vai aos participantes; `message.created` já ex
 - **DM com agente:** clicar na linha do agente na seção Agentes (avatar ou nome) abre-ou-cria a DM
   (`POST /dms`); linha destacada com a DM aberta; um badge por linha (âmbar = aprovação pendente tem
   prioridade sobre acento = não lidas; tooltip lista os dois). ⌘K acha agentes e abre a DM.
-- **Engrenagem ⚙** no rodapé da lateral (ao lado do tema) abre `/agents` ("Agentes e times"); sai o item
-  "⚙ Agentes e times" da seção Agentes; "+" de novo agente continua.
+- **Engrenagens ⚙** (revisado em passo-6-09): a ⚙ "Agentes e times" fica no cabeçalho da seção Agentes, ao lado
+  do "+", e abre `/agents`; a ⚙ "Configurações" do rodapé (ao lado do tema) abre `/settings` (Configurações
+  gerais: Aparência, Conta, Workspace; só front, usa `GET /api/orgs/:orgId/members`).
 - Página Agentes e times: foto do agente no cartão abre a DM (💬 no hover); resto do cartão abre o painel.
 - Badge de não lidas também nos canais.
 - Botão "Mensagem" no painel do agente (fora da DM) e na lista de pessoas do painel do canal → abre a DM.

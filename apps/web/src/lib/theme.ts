@@ -1,5 +1,7 @@
 export type Theme = 'dark' | 'light';
 const KEY = 'ay-theme';
+/** Disparado quando outra tela (Configurações) troca o tema, para o botão do rodapé acompanhar. */
+export const THEME_EVENT = 'ay-theme-change';
 
 export function readTheme(): Theme {
   try {

@@ -62,6 +62,7 @@ function Section({
   label,
   addLabel,
   onAdd,
+  extra,
   rail,
   children,
 }: {
@@ -70,6 +71,8 @@ function Section({
   label: string;
   addLabel?: string;
   onAdd?: (() => void) | undefined;
+  /** Botões extras ao lado do "+" (ex.: ⚙ de Agentes e times). */
+  extra?: React.ReactNode;
   rail: boolean;
   children: React.ReactNode;
 }) {
@@ -103,6 +106,7 @@ function Section({
             +
           </button>
         )}
+        {extra}
       </div>
       <ul className="ay-sec-items">{children}</ul>
     </div>
@@ -300,6 +304,24 @@ export function Sidebar(p: SidebarProps) {
           label={t('agents')}
           addLabel={t('agentNew')}
           onAdd={p.isOwner ? p.onNewAgent : undefined}
+          extra={
+            <button
+              type="button"
+              className={`ay-icon-btn sm gear${p.pathname === '/agents' ? ' on' : ''}`}
+              aria-current={p.pathname === '/agents' ? 'page' : undefined}
+              aria-label={t('agentsAndTeams')}
+              title={p.rail ? undefined : t('agentsAndTeams')}
+              onClick={() => p.onNavigate('/agents')}
+              onMouseEnter={(e) =>
+                showTip(e.currentTarget, t('agentsAndTeams'))
+              }
+              onFocus={(e) => showTip(e.currentTarget, t('agentsAndTeams'))}
+              onMouseLeave={() => setTip(null)}
+              onBlur={() => setTip(null)}
+            >
+              ⚙
+            </button>
+          }
           rail={p.rail}
         >
           {p.agents.map((a) => {
@@ -370,13 +392,13 @@ export function Sidebar(p: SidebarProps) {
         <span className="me">{p.userName}</span>
         <button
           type="button"
-          className={`ay-icon-btn${p.pathname === '/agents' ? ' on' : ''}`}
-          aria-current={p.pathname === '/agents' ? 'page' : undefined}
-          aria-label={t('agentsAndTeams')}
-          title={p.rail ? undefined : t('agentsAndTeams')}
-          onClick={() => p.onNavigate('/agents')}
-          onMouseEnter={(e) => showTip(e.currentTarget, t('agentsAndTeams'))}
-          onFocus={(e) => showTip(e.currentTarget, t('agentsAndTeams'))}
+          className={`ay-icon-btn${p.pathname === '/settings' ? ' on' : ''}`}
+          aria-current={p.pathname === '/settings' ? 'page' : undefined}
+          aria-label={t('settings')}
+          title={p.rail ? undefined : t('settings')}
+          onClick={() => p.onNavigate('/settings')}
+          onMouseEnter={(e) => showTip(e.currentTarget, t('settings'))}
+          onFocus={(e) => showTip(e.currentTarget, t('settings'))}
           onMouseLeave={() => setTip(null)}
           onBlur={() => setTip(null)}
         >

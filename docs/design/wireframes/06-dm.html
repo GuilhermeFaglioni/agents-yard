@@ -45,6 +45,8 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 .sec[data-open=false] .sec-items{display:none}
 .sec-h .add{margin-left:auto;opacity:0;transition:opacity .15s}
 .sec-h:hover .add{opacity:1}
+.sec-h .sec-gear{opacity:1;margin-left:2px}.sec-h .add{margin-left:auto}.app[data-rail=true] .sec-h .sec-gear{display:grid}
+
 .it{position:relative;display:flex;align-items:center;gap:10px;height:34px;padding:0 10px;border-radius:9px;color:var(--mut);cursor:pointer;transition:background .15s,color .15s,transform .12s;white-space:nowrap}
 .it:hover{background:var(--s2);color:var(--fg)}
 .it:active{transform:scale(.98)}
@@ -246,7 +248,7 @@ label.f{display:grid;gap:6px;font-size:12.5px;color:var(--mut);font-weight:550}
       </div>
 
       <div class="sec" data-open="true">
-        <div class="sec-h"><span class="chev">▾</span><span>Agentes</span><span class="icon-btn add" style="width:22px;height:22px" title="Novo agente">+</span></div>
+        <div class="sec-h"><span class="chev">▾</span><span>Agentes</span><span class="icon-btn add" style="width:22px;height:22px" title="Novo agente">+</span><span class="icon-btn gear sec-gear" style="width:22px;height:22px" data-tip="Agentes e times" title="Agentes e times" aria-label="Agentes e times">⚙</span></div>
         <div class="sec-items" id="agList">
           <div class="it on" data-go="dm" id="dmYardie" data-tip="Yardie · trabalhando · Enviar mensagem" title="Enviar mensagem"><span class="av" style="--h:215">Y<i class="st work"></i></span><span class="lbl">Yardie</span></div>
           <div class="it" data-go="dm-vazia" id="agRevisor" data-tip="Revisor · online · Enviar mensagem" title="Enviar mensagem"><span class="av" style="--h:340">R<i class="st on"></i></span><span class="lbl">Revisor</span></div>
@@ -256,7 +258,7 @@ label.f{display:grid;gap:6px;font-size:12.5px;color:var(--mut);font-weight:550}
     </div>
     <div class="sb-foot">
       <span class="av" style="--h:170">D</span><span class="me">Dev</span>
-      <button class="icon-btn gear" id="gearBtn" data-tip="Agentes e times" title="Agentes e times" aria-label="Agentes e times">⚙</button>
+      <button class="icon-btn gear" id="settingsBtn" data-tip="Configurações" title="Configurações" aria-label="Configurações">⚙</button>
       <button class="icon-btn" id="themeBtn" title="Tema">◐</button>
     </div>
   </aside>
@@ -440,7 +442,7 @@ $$('[data-panelview]').forEach(c=>c.onclick=()=>{setPanel(true);view(c.dataset.p
 const tkOpen=o=>{$('#tk-list').style.display=o?'none':'block';$('#tk-view').style.display=o?'block':'none'};
 $$('[data-open-task]').forEach(c=>c.onclick=()=>{setPanel(true);view('tarefa');tkOpen(true)});
 $('#openTk').onclick=()=>tkOpen(true);$('#backTk').onclick=()=>tkOpen(false);
-$('#gearBtn').onclick=()=>toastMsg('⚙ Abre “Agentes e times” (03-agentes.html)');
+$('#settingsBtn').onclick=()=>toastMsg('⚙ Abre “Configurações” (configurações gerais: Aparência, Conta, Workspace)');
 function toastMsg(m){const t=document.createElement('div');t.className='toast';t.textContent=m;$('#toasts').append(t);setTimeout(()=>t.remove(),3000)}
 $('#openConv').onclick=()=>{$('#conv-list').style.display='none';$('#conv-view').style.display='block'};$('#backConv').onclick=()=>{$('#conv-view').style.display='none';$('#conv-list').style.display='block'};
 // modais

@@ -62,12 +62,12 @@ Os avatares em letras nos wireframes 01, 02, 04 e 05 são **placeholders**: o pr
 
 ### Lateral (estilo Slack)
 - Seções recolhíveis: **Canais, Mensagens diretas (só pessoas), Tarefas, Agentes, Times**; "+" aparece no hover da seção.
-- **Rodapé:** avatar/nome do usuário, **engrenagem ⚙ "Agentes e times"** (abre `/agents`) e tema. Não há mais item "⚙ Agentes e times" na seção Agentes.
+- **Cabeçalho da seção Agentes:** **⚙ "Agentes e times"** ao lado do "+" (novo agente), alvo ≥28px, abre `/agents` e fica ativo nessa rota; sempre visível (também recolhida e na gaveta mobile). **Rodapé:** avatar/nome do usuário, **engrenagem ⚙ "Configurações"** (abre `/settings`, Configurações gerais) e tema.
 - Item ativo: fundo `--acsoft` + barra de acento de 3px à esquerda (animada).
 - Agentes com **avatar + ponto de estado** (trabalhando pulsa, aguardando âmbar, online verde, offline cinza).
 - Badges: acento = não lido; âmbar = pendência que exige ação do humano.
 - Busca/atalho `⌘K` no topo. `[` alterna lateral recolhida.
-- **Recolhida (68px):** só ícones/avatares; badge vira ponto; nome em tooltip à direita. O rodapé empilha avatar, ⚙ e tema na vertical.
+- **Recolhida (68px):** só ícones/avatares; badge vira ponto; nome em tooltip à direita. O ⚙ de Agentes fica no cabeçalho do grupo Agentes (tooltip "Agentes e times"); o rodapé empilha avatar, ⚙ (Configurações) e tema na vertical.
 
 ### Painel direito
 - Largura 360px, entra com slide + fade; abas em controle segmentado com "thumb" deslizante.
@@ -157,7 +157,7 @@ Ordem sugerida: **F1 → F2 → F3 → F4 → F5** (F1 destrava as demais).
 - Modal Nova tarefa: título, descrição, **Atribuir a** (agente/time/pessoa), verificador, critérios, subtarefas.
 
 ### F4 — Agentes e Times (`/agents`)
-- Página com abas Agentes/Times, cartões com atividade ao vivo, modelo, time e contador. Acesso pela **engrenagem do rodapé da lateral**. A **foto do agente no cartão abre a DM** dele (💬 no hover); o resto do cartão só abre o painel.
+- Página com abas Agentes/Times, cartões com atividade ao vivo, modelo, time e contador. Acesso pela **engrenagem ⚙ ao lado do "+" da seção Agentes** na lateral. A **foto do agente no cartão abre a DM** dele (💬 no hover); o resto do cartão só abre o painel.
 - Painel de detalhes/edição (substitui o formulário lateral de hoje); zona de perigo.
 - **Modal "Novo agente" em 3 etapas** com **builder de avatar** (opções de `AvatarConfig`: pele, cabelo,
   cor do cabelo, olhos, barba, óculos, cabeça, roupa, cor da roupa, fundo, crachá; "Surpreenda-me",
@@ -195,7 +195,8 @@ Ordem sugerida: **F1 → F2 → F3 → F4 → F5** (F1 destrava as demais).
 - **Como se inicia uma DM com agente (decisão 2026-11-18):** clicar no **avatar ou no nome** do agente na seção Agentes da lateral (a linha inteira é um alvo só) ou na **foto do agente** no cartão de "Agentes e times". Se ainda não há DM, o clique a cria (idempotente) e abre já a tela vazia "Comece a conversa com X". O agente da lateral fica destacado enquanto a DM dele está aberta. O ⌘K também acha agentes e abre a DM.
 - **Lateral:** a seção "Mensagens diretas" lista **apenas conversas com pessoas** (avatar + nome, badge de acento com não lidas); DM com agente **não** aparece ali. "+" (hover da seção) abre o modal **Nova mensagem**, **só com pessoas** (busca pessoa); texto de ajuda "Para falar com um agente, clique no avatar dele em Agentes" e vazio "Só você por aqui". Canais também ganham badge de não lidas.
 - **Badge do agente na lateral:** **um só por linha, prioridade âmbar > acento**: âmbar = aprovação pendente (exige ação), senão acento = não lidas da DM; o tooltip lista os dois ("2 não lidas · 1 aprovação"). O ponto de estado do avatar continua (trabalhando pulsa, aguardando âmbar, online verde, offline cinza). Recolhida (68px): o badge vira ponto e o tooltip diz "Yardie · trabalhando · Enviar mensagem".
-- **Engrenagem:** no rodapé da lateral, abre direto `/agents` (Agentes e times); igual expandida, recolhida (empilhada) e na gaveta mobile; tooltip "Agentes e times". O "+" de novo agente continua no cabeçalho da seção Agentes.
+- **Engrenagens:** a ⚙ **"Agentes e times"** fica no cabeçalho da seção Agentes, ao lado do "+", e abre `/agents`; a ⚙ **"Configurações"** do rodapé abre `/settings` (Configurações gerais). Ambas iguais expandida, recolhida e na gaveta mobile.
+- **Configurações gerais (`/settings`):** layout base (cabeçalho fixo 56px, conteúdo rola sozinho, janela nunca rola) com seções **Aparência** (tema claro/escuro; o botão de tema do rodapé continua), **Conta** (nome e e-mail da sessão; sem "Sair" enquanto não houver logout) e **Workspace** (nome da org e lista de membros somente leitura).
 - **Tela de DM = tela de canal sem "Nova tarefa" e sem configurar.** Cabeçalho com avatar, nome e estado do outro; **um botão fantasma "Perfil"** abre o painel do agente (a "página do agente" é a DM + este painel). Composer sem exigir `@`: na DM o agente sempre responde.
 - **Painel do agente na DM:** abas **Perfil · Conversas · Tarefas · Atividade**. Perfil tem "Editar agente" (só dono) — o botão "Mensagem" só existe fora da DM: no painel do agente em "Agentes e times" e na lista de pessoas do painel do canal. **Tarefas** (nova) lista as tarefas atribuídas ao agente; abrir uma mostra o detalhe no painel com "← Tarefas" (fatia futura opcional: o resto da navegação independe dela).
 - **Mobile:** a gaveta tem as mesmas seções e a ⚙ no rodapé; a DM do agente abre em tela cheia e "Perfil" abre o painel em tela cheia.
