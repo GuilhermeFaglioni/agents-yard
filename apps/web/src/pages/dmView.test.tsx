@@ -112,9 +112,7 @@ describe('A9: tela de DM', () => {
     mount({ messages: msgs([{ body: 'oi' }]) });
     await screen.findAllByRole('tab');
     expect(screen.queryByRole('tab', { name: T('panelTabConfig') })).toBeNull();
-    expect(
-      screen.getAllByRole('tab').map((x) => x.textContent),
-    ).toEqual([
+    expect(screen.getAllByRole('tab').map((x) => x.textContent)).toEqual([
       T('dmProfile'),
       T('panelTabConversations'),
       T('panelTabTasks'),
@@ -168,7 +166,9 @@ describe('A9: tela de DM', () => {
 
   it('Perfil no cabeçalho abre o painel na aba Perfil', async () => {
     mount({ messages: msgs([{}]) });
-    fireEvent.click(await screen.findByRole('button', { name: T('dmProfile') }));
+    fireEvent.click(
+      await screen.findByRole('button', { name: T('dmProfile') }),
+    );
     expect(
       screen
         .getByRole('tab', { name: T('dmProfile') })
@@ -192,7 +192,7 @@ describe('A9: tela de DM', () => {
     );
     fireEvent.click(await screen.findByText(/Revisar PR/));
     const back = await screen.findByRole('button', {
-      name: new RegExp(T('panelTabTasks')),
+      name: T('dmBackTasks'),
     });
     fireEvent.click(back);
     expect(await screen.findByText(/Revisar PR/)).toBeTruthy();

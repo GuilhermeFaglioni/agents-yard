@@ -393,6 +393,7 @@ export function AgentsView({
                       taskTitle={titleOf(a)}
                       selected={a.id === selectedId}
                       onSelect={select}
+                      onMessage={onMessage}
                     />
                   ))}
                   {isOwner && (

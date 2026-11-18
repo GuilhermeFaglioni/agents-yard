@@ -41,7 +41,10 @@ const props = (over: Partial<SidebarProps> = {}): SidebarProps => ({
     agentFixture({ id: 'a2', name: 'Bolt', handle: 'bolt' }),
   ],
   teams: [],
-  presence: { a1: { dot: 'work', waiting: 0 }, a2: { dot: 'idle', waiting: 0 } },
+  presence: {
+    a1: { dot: 'work', waiting: 0 },
+    a2: { dot: 'idle', waiting: 0 },
+  },
   pendingTasks: 0,
   pathname: '/channels/c1',
   search: '',
@@ -106,10 +109,10 @@ describe('nav-dm: lateral', () => {
 
   it('um badge por linha: não lidas = acento; aprovação (âmbar) tem prioridade', () => {
     sidebar();
+    expect(agentRow('Yardie').querySelectorAll('.ay-badge-n')).toHaveLength(1);
     expect(
-      agentRow('Yardie').querySelectorAll('.ay-badge-n'),
-    ).toHaveLength(1);
-    expect(agentRow('Yardie').querySelector('.ay-badge-n.accent')?.textContent).toBe('2');
+      agentRow('Yardie').querySelector('.ay-badge-n.accent')?.textContent,
+    ).toBe('2');
     cleanup();
     sidebar({ presence: { a1: { dot: 'wait', waiting: 1 } } });
     const row = agentRow('Yardie');
@@ -131,15 +134,15 @@ describe('nav-dm: lateral', () => {
   it('engrenagem no rodapé abre /agents; some o item da seção Agentes', () => {
     const onNavigate = mock((_: string) => {});
     sidebar({ onNavigate });
-    expect(
-      within(agentSection()).queryByText(T('agentsAndTeams')),
-    ).toBeNull();
+    expect(within(agentSection()).queryByText(T('agentsAndTeams'))).toBeNull();
     const foot = document.querySelector('.ay-sb-foot') as HTMLElement;
     fireEvent.click(
       within(foot).getByRole('button', { name: T('agentsAndTeams') }),
     );
     expect(onNavigate).toHaveBeenCalledWith('/agents');
-    expect(within(foot).getByRole('button', { name: T('themeToggle') })).toBeTruthy();
+    expect(
+      within(foot).getByRole('button', { name: T('themeToggle') }),
+    ).toBeTruthy();
   });
 
   it('"+" de novo agente continua', () => {
@@ -196,7 +199,10 @@ describe('nav-dm: ⌘K', () => {
 });
 
 describe('nav-dm: cartão do agente', () => {
-  const card = (onSelect = mock((_: string) => {}), onMessage = mock((_: string) => {})) => {
+  const card = (
+    onSelect = mock((_: string) => {}),
+    onMessage = mock((_: string) => {}),
+  ) => {
     render(
       <I18nextProvider i18n={i18n}>
         <AgentCard
@@ -213,7 +219,9 @@ describe('nav-dm: cartão do agente', () => {
   it('foto abre a DM sem selecionar o cartão; resto abre o painel', () => {
     const { onSelect, onMessage } = card();
     fireEvent.click(
-      screen.getByRole('button', { name: T('dmMessageTo', { name: 'Yardie' }) }),
+      screen.getByRole('button', {
+        name: T('dmMessageTo', { name: 'Yardie' }),
+      }),
     );
     expect(onMessage).toHaveBeenCalledWith('a1');
     expect(onSelect).not.toHaveBeenCalled();
@@ -222,8 +230,6 @@ describe('nav-dm: cartão do agente', () => {
   });
   it('botão da foto não está aninhado no botão do cartão', () => {
     card();
-    expect(
-      screen.getByTestId('agent-card').querySelector('button'),
-    ).toBeNull();
+    expect(screen.getByTestId('agent-card').querySelector('button')).toBeNull();
   });
 });
