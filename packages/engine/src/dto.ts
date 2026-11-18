@@ -9,6 +9,7 @@ export async function loadMessage(db: Db, id: string): Promise<MessageDTO> {
       message: schema.messages,
       memberName: schema.user.name,
       agent: schema.agents,
+      sentByTask: schema.tasks,
     })
     .from(schema.messages)
     .leftJoin(
@@ -20,6 +21,7 @@ export async function loadMessage(db: Db, id: string): Promise<MessageDTO> {
       schema.agents,
       eq(schema.messages.authorAgentId, schema.agents.id),
     )
+    .leftJoin(schema.tasks, eq(schema.messages.sentByTaskId, schema.tasks.id))
     .where(eq(schema.messages.id, id));
   if (!row) throw new EngineError('NotFound', 'Message not found');
   let author: MessageDTO['author'];
@@ -51,6 +53,9 @@ export async function loadMessage(db: Db, id: string): Promise<MessageDTO> {
     clientId: row.message.clientId,
     rootMessageId: row.message.rootMessageId,
     taskId: row.message.taskId,
+    sentByTask: row.sentByTask
+      ? { id: row.sentByTask.id, title: row.sentByTask.title }
+      : null,
     author,
     runId: row.message.runId,
   };

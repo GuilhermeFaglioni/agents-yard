@@ -97,6 +97,8 @@ export const channels = pgTable(
       .notNull()
       .references(() => organizations.id),
     name: text('name').notNull(),
+    kind: text('kind').notNull().default('channel'),
+    dmKey: text('dm_key'),
     chiefAgentId: text('chief_agent_id').references(() => agents.id),
     agentsAlwaysReply: boolean('agents_always_reply').notNull().default(false),
     topic: text('topic').notNull().default(''),
@@ -104,6 +106,10 @@ export const channels = pgTable(
   },
   (table) => [
     unique('channels_org_name_unique').on(table.orgId, table.name),
+    uniqueIndex('channels_org_dm_key_unique')
+      .on(table.orgId, table.dmKey)
+      .where(sql`${table.kind} = 'dm'`),
+    check('channels_kind_check', sql`${table.kind} in ('channel', 'dm')`),
     check('channels_name_check', sql`${table.name} ~ '^[a-z0-9-]{1,80}$'`),
     check(
       'channels_topic_length_check',
@@ -139,6 +145,22 @@ export const channelMembers = pgTable(
       table.agentId,
     ),
   ],
+);
+export const channelReads = pgTable(
+  'channel_reads',
+  {
+    channelId: text('channel_id')
+      .notNull()
+      .references(() => channels.id),
+    memberId: text('member_id')
+      .notNull()
+      .references(() => members.id),
+    lastReadMessageId: text('last_read_message_id'),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.channelId, table.memberId] })],
 );
 export const machines = pgTable('machines', {
   id: text('id').primaryKey(),
@@ -255,6 +277,9 @@ export const messages = pgTable(
     hop: integer('hop').notNull(),
     runId: text('run_id').references((): AnyPgColumn => agentRuns.id),
     taskId: text('task_id').references((): AnyPgColumn => tasks.id),
+    sentByTaskId: text('sent_by_task_id').references(
+      (): AnyPgColumn => tasks.id,
+    ),
     rootMessageId: text('root_message_id').references(
       (): AnyPgColumn => messages.id,
     ),
@@ -337,7 +362,7 @@ export const agentRuns = pgTable(
     check('agent_runs_hop_check', sql`${table.hop} >= 0`),
     check(
       'agent_runs_reason_check',
-      sql`${table.reason} in ('mention', 'chief', 'handoff', 'task', 'verify')`,
+      sql`${table.reason} in ('mention', 'chief', 'handoff', 'task', 'verify', 'dm', 'message')`,
     ),
   ],
 );
@@ -454,7 +479,7 @@ export const taskEvents = pgTable(
     unique('task_events_task_seq_unique').on(table.taskId, table.seq),
     check(
       'task_events_kind_check',
-      sql`${table.kind} in ('created', 'started', 'submitted', 'approved', 'rejected', 'blocked', 'unblocked', 'child_blocked', 'commented', 'canceled', 'reminded', 'edited', 'waiting_children')`,
+      sql`${table.kind} in ('created', 'started', 'submitted', 'approved', 'rejected', 'blocked', 'unblocked', 'child_blocked', 'commented', 'canceled', 'reminded', 'edited', 'waiting_children', 'message_sent')`,
     ),
   ],
 );
@@ -478,7 +503,7 @@ export const agentRunSteps = pgTable(
     check('agent_run_steps_seq_check', sql`${table.seq} >= 1`),
     check(
       'agent_run_steps_kind_check',
-      sql`${table.kind} in ('context', 'model_call', 'message', 'error', 'tool_call', 'tool_result', 'approval', 'question', 'silent', 'delegate', 'task')`,
+      sql`${table.kind} in ('context', 'model_call', 'message', 'error', 'tool_call', 'tool_result', 'approval', 'question', 'silent', 'delegate', 'task', 'message_sent')`,
     ),
   ],
 );

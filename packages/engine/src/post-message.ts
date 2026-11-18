@@ -1,5 +1,6 @@
 import { newId, schema } from '@agents-yard/db';
 import { and, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
+import { getUnreadCount } from './channels';
 import { loadMessage, loadRun } from './dto';
 import { type EngineDeps, EngineError, type EngineEvent } from './types';
 
@@ -61,6 +62,7 @@ export function createPostMessage({
             messageId: old.id,
             runIds: [] as string[],
             created: false,
+            unreadMemberIds: [] as string[],
           };
       }
       const id = newId();
@@ -99,6 +101,7 @@ export function createPostMessage({
           messageId: old.id,
           runIds: [] as string[],
           created: false,
+          unreadMemberIds: [] as string[],
         };
       }
       const mentionHandles = [
@@ -111,80 +114,100 @@ export function createPostMessage({
         ),
       ];
       const runIds: string[] = [];
-      const mentionedAgents = mentionHandles.length
-        ? await tx
-            .select({ id: schema.agents.id, handle: schema.agents.handle })
-            .from(schema.agents)
-            .where(
-              and(
-                eq(schema.agents.orgId, input.orgId),
-                inArray(schema.agents.handle, mentionHandles),
-                isNull(schema.agents.deletedAt),
-              ),
-            )
-            .for('share')
-        : [];
-      const activeMentionedAgents = mentionedAgents.length
-        ? await tx
-            .select({ agent: schema.agents })
-            .from(schema.agents)
-            .innerJoin(
-              schema.channelMembers,
-              eq(schema.channelMembers.agentId, schema.agents.id),
-            )
-            .where(
-              and(
-                eq(schema.agents.orgId, input.orgId),
-                eq(schema.channelMembers.channelId, input.channelId),
-                isNull(schema.agents.deletedAt),
-                inArray(schema.agents.handle, mentionHandles),
-              ),
-            )
-            .for('share', { of: schema.agents })
-        : [];
-      const targets: Array<{
+      let targets: Array<{
         agentId: string;
-        reason: 'mention' | 'chief';
-      }> = activeMentionedAgents.map(({ agent }) => ({
-        agentId: agent.id,
-        reason: 'mention',
-      }));
-      if (!mentionedAgents.length && channel.agentsAlwaysReply) {
-        let chief: { id: string } | undefined;
-        if (channel.chiefAgentId) {
-          const [memberChief] = await tx
-            .select({ id: schema.agents.id })
-            .from(schema.agents)
-            .innerJoin(
-              schema.channelMembers,
-              eq(schema.channelMembers.agentId, schema.agents.id),
-            )
-            .where(
-              and(
-                eq(schema.agents.id, channel.chiefAgentId),
-                eq(schema.agents.orgId, input.orgId),
-                eq(schema.channelMembers.channelId, input.channelId),
-                isNull(schema.agents.deletedAt),
-              ),
-            )
-            .for('share', { of: schema.agents });
-          chief = memberChief;
+        reason: 'mention' | 'chief' | 'dm';
+      }> = [];
+      if (channel.kind === 'dm') {
+        const dmAgents = await tx
+          .select({ id: schema.agents.id })
+          .from(schema.agents)
+          .innerJoin(
+            schema.channelMembers,
+            eq(schema.channelMembers.agentId, schema.agents.id),
+          )
+          .where(
+            and(
+              eq(schema.agents.orgId, input.orgId),
+              eq(schema.channelMembers.channelId, input.channelId),
+              isNull(schema.agents.deletedAt),
+            ),
+          )
+          .for('share', { of: schema.agents });
+        targets = dmAgents.map(({ id }) => ({ agentId: id, reason: 'dm' }));
+      } else {
+        const mentionedAgents = mentionHandles.length
+          ? await tx
+              .select({ id: schema.agents.id, handle: schema.agents.handle })
+              .from(schema.agents)
+              .where(
+                and(
+                  eq(schema.agents.orgId, input.orgId),
+                  inArray(schema.agents.handle, mentionHandles),
+                  isNull(schema.agents.deletedAt),
+                ),
+              )
+              .for('share')
+          : [];
+        const activeMentionedAgents = mentionedAgents.length
+          ? await tx
+              .select({ agent: schema.agents })
+              .from(schema.agents)
+              .innerJoin(
+                schema.channelMembers,
+                eq(schema.channelMembers.agentId, schema.agents.id),
+              )
+              .where(
+                and(
+                  eq(schema.agents.orgId, input.orgId),
+                  eq(schema.channelMembers.channelId, input.channelId),
+                  isNull(schema.agents.deletedAt),
+                  inArray(schema.agents.handle, mentionHandles),
+                ),
+              )
+              .for('share', { of: schema.agents })
+          : [];
+        targets = activeMentionedAgents.map(({ agent }) => ({
+          agentId: agent.id,
+          reason: 'mention',
+        }));
+        if (!mentionedAgents.length && channel.agentsAlwaysReply) {
+          let chief: { id: string } | undefined;
+          if (channel.chiefAgentId) {
+            const [memberChief] = await tx
+              .select({ id: schema.agents.id })
+              .from(schema.agents)
+              .innerJoin(
+                schema.channelMembers,
+                eq(schema.channelMembers.agentId, schema.agents.id),
+              )
+              .where(
+                and(
+                  eq(schema.agents.id, channel.chiefAgentId),
+                  eq(schema.agents.orgId, input.orgId),
+                  eq(schema.channelMembers.channelId, input.channelId),
+                  isNull(schema.agents.deletedAt),
+                ),
+              )
+              .for('share', { of: schema.agents });
+            chief = memberChief;
+          }
+          if (!chief) {
+            const [workspaceBot] = await tx
+              .select({ id: schema.agents.id })
+              .from(schema.agents)
+              .where(
+                and(
+                  eq(schema.agents.orgId, input.orgId),
+                  eq(schema.agents.role, 'workspace_bot'),
+                  isNull(schema.agents.deletedAt),
+                ),
+              )
+              .for('share');
+            chief = workspaceBot;
+          }
+          if (chief) targets.push({ agentId: chief.id, reason: 'chief' });
         }
-        if (!chief) {
-          const [workspaceBot] = await tx
-            .select({ id: schema.agents.id })
-            .from(schema.agents)
-            .where(
-              and(
-                eq(schema.agents.orgId, input.orgId),
-                eq(schema.agents.role, 'workspace_bot'),
-                isNull(schema.agents.deletedAt),
-              ),
-            )
-            .for('share');
-          chief = workspaceBot;
-        }
-        if (chief) targets.push({ agentId: chief.id, reason: 'chief' });
       }
       for (const { agentId, reason } of targets) {
         const runId = newId();
@@ -221,8 +244,36 @@ export function createPostMessage({
           channelId: input.channelId,
           runId,
         });
-      return { messageId: id, runIds, created: true };
+      const unreadMemberIds =
+        channel.kind === 'dm'
+          ? (
+              await tx
+                .select({ memberId: schema.channelMembers.memberId })
+                .from(schema.channelMembers)
+                .where(
+                  and(
+                    eq(schema.channelMembers.channelId, input.channelId),
+                    isNotNull(schema.channelMembers.memberId),
+                  ),
+                )
+            )
+              .map(({ memberId }) => memberId)
+              .filter(
+                (memberId): memberId is string =>
+                  Boolean(memberId) && memberId !== input.author.memberId,
+              )
+          : [];
+      return { messageId: id, runIds, created: true, unreadMemberIds };
     });
+    if (result.created)
+      for (const memberId of result.unreadMemberIds)
+        emitted.push({
+          type: 'channel.unread',
+          orgId: input.orgId,
+          channelId: input.channelId,
+          memberId,
+          unread: await getUnreadCount(db, input.channelId, memberId),
+        });
     for (const ev of emitted) await events.publish(ev);
     return {
       message: await loadMessage(db, result.messageId),

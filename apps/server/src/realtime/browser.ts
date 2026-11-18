@@ -37,6 +37,7 @@ type BrowserEngine = {
   ): Promise<TaskEventDTO>;
   loadAgent?(orgId: string, agentId: string): Promise<AgentDTO>;
   loadChannel?(orgId: string, channelId: string): Promise<ChannelDTO>;
+  listChannels?(orgId: string, memberId: string): Promise<ChannelDTO[]>;
   listChannelMembers?(channelId: string): Promise<MemberRef[]>;
   loadTeam?(orgId: string, teamId: string): Promise<TeamDTO>;
 };
@@ -145,6 +146,49 @@ export function createBrowserRealtime({
     }
   };
 
+  const sendChannelCreatedToParticipants = async (
+    orgId: string,
+    channelId: string,
+  ) => {
+    const candidates = [...sockets].filter(
+      (connection) => connection.orgId === orgId,
+    );
+    const recipients = await Promise.all(
+      candidates.map(async (connection) => {
+        if (!(await isAuthorized(connection, orgId, channelId))) return null;
+        const [member] = await db
+          .select({ id: schema.members.id })
+          .from(schema.members)
+          .where(
+            and(
+              eq(schema.members.orgId, orgId),
+              eq(schema.members.userId, connection.userId),
+            ),
+          );
+        return member ? { connection, memberId: member.id } : null;
+      }),
+    );
+    for (const recipient of recipients) {
+      if (!recipient || !sockets.has(recipient.connection)) continue;
+      const channelFromList = await ignoreMissing(async () =>
+        engine.listChannels?.(orgId, recipient.memberId),
+      );
+      const channel =
+        channelFromList?.find((item) => item.id === channelId) ??
+        (await ignoreMissing(async () =>
+          engine.loadChannel?.(orgId, channelId),
+        ));
+      if (!channel || !sockets.has(recipient.connection)) continue;
+      try {
+        recipient.connection.socket.send(
+          JSON.stringify({ type: 'channel.created', channel }),
+        );
+      } catch {
+        /* continue with other participants */
+      }
+    }
+  };
+
   const sendToOrg = async (orgId: string, serialize: () => Promise<string>) => {
     const candidates = [...sockets].filter(
       (connection) => connection.orgId === orgId,
@@ -166,6 +210,45 @@ export function createBrowserRealtime({
         connection.socket.send(data);
       } catch {
         // A broken browser connection must not prevent delivery to its peers.
+      }
+    }
+  };
+
+  const sendToMember = async (
+    orgId: string,
+    memberId: string,
+    serialize: () => Promise<string>,
+  ) => {
+    const candidates = [...sockets].filter(
+      (connection) => connection.orgId === orgId,
+    );
+    const authorized = await Promise.all(
+      candidates.map(async (connection) => {
+        if (!sockets.has(connection)) return null;
+        const [member] = await db
+          .select({ id: schema.members.id })
+          .from(schema.members)
+          .where(
+            and(
+              eq(schema.members.orgId, orgId),
+              eq(schema.members.userId, connection.userId),
+            ),
+          );
+        return member?.id === memberId ? connection : null;
+      }),
+    );
+    const recipients = authorized.filter(
+      (item): item is Connection => item !== null,
+    );
+    if (recipients.length === 0) return;
+    const data = await serialize();
+    if (!data) return;
+    for (const connection of recipients) {
+      if (!sockets.has(connection)) continue;
+      try {
+        connection.socket.send(data);
+      } catch {
+        /* continue with peers */
       }
     }
   };
@@ -275,6 +358,41 @@ export function createBrowserRealtime({
 
   const ready = eventBus.subscribe(
     async (reference) => {
+      if (reference.type === 'channel.unread') {
+        await enqueue(reference.channelId, async () =>
+          sendToMember(reference.orgId, reference.memberId, async () =>
+            JSON.stringify({
+              type: reference.type,
+              channelId: reference.channelId,
+              unread: reference.unread,
+            }),
+          ),
+        );
+        return;
+      }
+      if (reference.type === 'notification') {
+        await enqueue(reference.channelId, async () =>
+          sendToMember(reference.orgId, reference.memberId, async () =>
+            JSON.stringify({
+              type: reference.type,
+              kind: reference.kind,
+              channelId: reference.channelId,
+              from: reference.from,
+              preview: reference.preview,
+            }),
+          ),
+        );
+        return;
+      }
+      if (reference.type === 'channel.created') {
+        await enqueue(reference.channelId, () =>
+          sendChannelCreatedToParticipants(
+            reference.orgId,
+            reference.channelId,
+          ),
+        );
+        return;
+      }
       if (
         reference.type === 'team.updated' ||
         reference.type === 'team.deleted'

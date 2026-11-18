@@ -40,6 +40,46 @@ it('A1: migração do passo 3 adiciona os campos de dados previstos', async () =
   }
 });
 
+it('A1: migração 0013 adiciona dados de DM, leitura e mensagem enviada por tarefa', async () => {
+  const db = await createTestDb();
+  try {
+    const result = await db.execute(sql`
+      select table_name, column_name
+      from information_schema.columns
+      where table_schema = 'public'
+        and (table_name, column_name) in (
+          ('channels', 'kind'), ('channels', 'dm_key'),
+          ('channel_reads', 'channel_id'), ('channel_reads', 'member_id'),
+          ('channel_reads', 'last_read_message_id'), ('channel_reads', 'updated_at'),
+          ('messages', 'sent_by_task_id')
+        )
+    `);
+    const columns = (
+      result as { rows: Array<{ table_name: string; column_name: string }> }
+    ).rows.map((row) => `${row.table_name}.${row.column_name}`);
+    expect(columns.sort()).toEqual([
+      'channel_reads.channel_id',
+      'channel_reads.last_read_message_id',
+      'channel_reads.member_id',
+      'channel_reads.updated_at',
+      'channels.dm_key',
+      'channels.kind',
+      'messages.sent_by_task_id',
+    ]);
+    const indexes = await db.execute(sql`
+      select indexname from pg_indexes
+      where schemaname = 'public' and tablename = 'channels'
+    `);
+    expect(
+      (indexes as { rows: Array<{ indexname: string }> }).rows.map(
+        ({ indexname }) => indexname,
+      ),
+    ).toContain('channels_org_dm_key_unique');
+  } finally {
+    await db.$client.close();
+  }
+});
+
 it('A1: migração do passo 4 cria tarefas, eventos e vínculos de execução', async () => {
   const db = await createTestDb();
   try {

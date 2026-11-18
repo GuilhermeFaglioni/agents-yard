@@ -128,6 +128,491 @@ async function addMemberChannel(
 }
 
 describe('server API', () => {
+  it('A1: abre a mesma DM de pessoa com agente sob concorrência e a mantém privada', async () => {
+    const { db, app, eventBus } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, owner.user.id, {
+      agent: true,
+    });
+    const [agent] = await db
+      .select({ id: schema.agents.id })
+      .from(schema.agents)
+      .where(eq(schema.agents.orgId, orgId));
+    if (!agent) throw new Error('fixture agent not found');
+    const headers = {
+      cookie: owner.cookie,
+      origin: 'http://localhost:3000',
+      'content-type': 'application/json',
+    };
+    const published: import('./realtime/events').EventReference[] = [];
+    await eventBus.subscribe((event) => {
+      published.push(event);
+    });
+    const open = () =>
+      app.request(`/api/orgs/${orgId}/dms`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ kind: 'agent', id: agent.id }),
+      });
+
+    const responses = await Promise.all([open(), open(), open()]);
+    expect(responses.map((response) => response.status).sort()).toEqual([
+      200, 200, 201,
+    ]);
+    const payloads = await Promise.all(
+      responses.map(
+        (response) => response.json() as Promise<{ channel: { id: string } }>,
+      ),
+    );
+    expect(new Set(payloads.map(({ channel }) => channel.id)).size).toBe(1);
+    expect(await db.select().from(schema.channels)).toHaveLength(2);
+    const channelId = at(payloads, 0).channel.id;
+    const channels = await app.request(`/api/orgs/${orgId}/channels`, {
+      headers: { cookie: owner.cookie },
+    });
+    const listed = (await channels.json()) as { channels: unknown[] };
+    const listedDm = listed.channels.find(
+      (channel) =>
+        !!channel &&
+        typeof channel === 'object' &&
+        'kind' in channel &&
+        channel.kind === 'dm',
+    );
+    expect(listedDm).toMatchObject({
+      id: channelId,
+      kind: 'dm',
+      dmWith: { kind: 'agent', id: agent.id, handle: 'yardie' },
+      unread: 0,
+    });
+    expect(published).toEqual([{ type: 'channel.created', orgId, channelId }]);
+    const [ownerMember] = await db
+      .select({ id: schema.members.id })
+      .from(schema.members)
+      .where(eq(schema.members.userId, owner.user.id));
+    if (!ownerMember) throw new Error('fixture owner member not found');
+    const self = await app.request(`/api/orgs/${orgId}/dms`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ kind: 'member', id: ownerMember.id }),
+    });
+    expect(self.status).toBe(400);
+
+    const third = await createTestSession(db);
+    await db.insert(schema.members).values({
+      id: newId(),
+      orgId,
+      userId: third.user.id,
+      role: 'owner',
+    });
+    const denied = await app.request(
+      `/api/orgs/${orgId}/channels/${channelId}/messages`,
+      { headers: { cookie: third.cookie } },
+    );
+    expect(denied.status).toBe(404);
+  }, 20_000);
+
+  it('A1: DMs diferentes recebem nomes internos distintos', async () => {
+    const { db, app } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, owner.user.id, {
+      agent: true,
+    });
+    const firstAgent = (
+      await db
+        .select({ id: schema.agents.id })
+        .from(schema.agents)
+        .where(eq(schema.agents.orgId, orgId))
+    )[0];
+    if (!firstAgent) throw new Error('fixture agent not found');
+    const secondAgentId = newId();
+    await db.insert(schema.agents).values({
+      id: secondAgentId,
+      orgId,
+      name: 'Reviewer',
+      handle: 'reviewer',
+      instructions: 'Review.',
+      brain: 'claude_code',
+    });
+    const headers = {
+      cookie: owner.cookie,
+      origin: 'http://localhost:3000',
+      'content-type': 'application/json',
+    };
+    const open = (id: string) =>
+      app.request(`/api/orgs/${orgId}/dms`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ kind: 'agent', id }),
+      });
+
+    const responses = await Promise.all([
+      open(firstAgent.id),
+      open(secondAgentId),
+    ]);
+    expect(responses.map((response) => response.status)).toEqual([201, 201]);
+    const channels = await Promise.all(
+      responses.map(
+        async (response) =>
+          ((await response.json()) as { channel: { name: string } }).channel,
+      ),
+    );
+    expect(new Set(channels.map(({ name }) => name)).size).toBe(2);
+  }, 20_000);
+
+  it('A7: unread avança sem recuar e DMs rejeitam qualquer alteração fixa', async () => {
+    const { db, app } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId, channelId } = await addMemberChannel(db, owner.user.id, {
+      agent: true,
+    });
+    const [agent] = await db
+      .select({ id: schema.agents.id })
+      .from(schema.agents)
+      .where(eq(schema.agents.orgId, orgId));
+    if (!agent) throw new Error('fixture agent not found');
+    const times = [
+      new Date('2026-11-18T12:00:00.000Z'),
+      new Date('2026-11-18T12:00:01.000Z'),
+      new Date('2026-11-18T12:00:02.000Z'),
+    ];
+    const messageIds = times.map(() => newId());
+    await db.insert(schema.messages).values(
+      times.map((createdAt, index) => ({
+        id: at(messageIds, index),
+        orgId,
+        channelId,
+        authorKind: 'agent',
+        authorAgentId: agent.id,
+        body: `Mensagem ${index + 1}`,
+        hop: 1,
+        createdAt,
+      })),
+    );
+    const headers = { cookie: owner.cookie };
+    const listUnread = async () => {
+      const response = await app.request(`/api/orgs/${orgId}/channels`, {
+        headers,
+      });
+      const payload = (await response.json()) as {
+        channels: Array<{ id: string; unread: number }>;
+      };
+      return payload.channels.find((channel) => channel.id === channelId)
+        ?.unread;
+    };
+    expect(await listUnread()).toBe(3);
+    const markRead = (messageId: string) =>
+      app.request(`/api/orgs/${orgId}/channels/${channelId}/read`, {
+        method: 'POST',
+        headers: {
+          cookie: owner.cookie,
+          origin: 'http://localhost:3000',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ messageId }),
+      });
+    expect((await markRead(at(messageIds, 1))).status).toBe(204);
+    expect(await listUnread()).toBe(1);
+    expect((await markRead(at(messageIds, 0))).status).toBe(204);
+    expect(await listUnread()).toBe(1);
+    expect((await markRead(at(messageIds, 2))).status).toBe(204);
+    expect(await listUnread()).toBe(0);
+    expect((await markRead(at(messageIds, 1))).status).toBe(204);
+    const [read] = await db
+      .select()
+      .from(schema.channelReads)
+      .where(eq(schema.channelReads.channelId, channelId));
+    expect(read?.lastReadMessageId).toBe(messageIds[2]);
+
+    const opened = await app.request(`/api/orgs/${orgId}/dms`, {
+      method: 'POST',
+      headers: {
+        cookie: owner.cookie,
+        origin: 'http://localhost:3000',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ kind: 'agent', id: agent.id }),
+    });
+    const { channel } = (await opened.json()) as { channel: { id: string } };
+    const dmPath = `/api/orgs/${orgId}/channels/${channel.id}`;
+    const writeHeaders = {
+      cookie: owner.cookie,
+      origin: 'http://localhost:3000',
+      'content-type': 'application/json',
+    };
+    for (const patch of [
+      { topic: 'not allowed' },
+      { chiefAgentId: agent.id },
+      { agentsAlwaysReply: true },
+    ]) {
+      const response = await app.request(dmPath, {
+        method: 'PATCH',
+        headers: writeHeaders,
+        body: JSON.stringify(patch),
+      });
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({
+        error: { code: 'dm_fixed' },
+      });
+    }
+    const add = await app.request(`${dmPath}/members`, {
+      method: 'POST',
+      headers: writeHeaders,
+      body: JSON.stringify({ kind: 'agent', id: 'other-agent' }),
+    });
+    expect(add.status).toBe(409);
+    expect(await add.json()).toMatchObject({ error: { code: 'dm_fixed' } });
+    const remove = await app.request(`${dmPath}/members/agent/${agent.id}`, {
+      method: 'DELETE',
+      headers: {
+        cookie: owner.cookie,
+        origin: 'http://localhost:3000',
+      },
+    });
+    expect(remove.status).toBe(409);
+    expect(await remove.json()).toMatchObject({ error: { code: 'dm_fixed' } });
+  }, 20_000);
+
+  it('A8: conversas entre agentes ficam fora de channels e só permitem leitura', async () => {
+    const { db, app } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, owner.user.id, {
+      agent: true,
+    });
+    const [firstAgent] = await db
+      .select({ id: schema.agents.id })
+      .from(schema.agents)
+      .where(eq(schema.agents.orgId, orgId));
+    if (!firstAgent) throw new Error('fixture agent not found');
+    const secondAgentId = newId();
+    await db.insert(schema.agents).values({
+      id: secondAgentId,
+      orgId,
+      name: 'Reviewer',
+      handle: 'reviewer',
+      instructions: 'Review.',
+      brain: 'claude_code',
+    });
+    const channelId = newId();
+    await db.insert(schema.channels).values({
+      id: channelId,
+      orgId,
+      name: `dm-${channelId.slice(-8)}`,
+      kind: 'dm',
+      dmKey: [`a:${firstAgent.id}`, `a:${secondAgentId}`].sort().join('|'),
+    });
+    await db.insert(schema.channelMembers).values([
+      { id: newId(), orgId, channelId, agentId: firstAgent.id },
+      { id: newId(), orgId, channelId, agentId: secondAgentId },
+    ]);
+    const createdAt = [
+      new Date('2026-11-18T12:00:00.000Z'),
+      new Date('2026-11-18T12:00:01.000Z'),
+    ];
+    await db.insert(schema.messages).values([
+      {
+        id: newId(),
+        orgId,
+        channelId,
+        authorKind: 'agent',
+        authorAgentId: firstAgent.id,
+        body: 'Discussão interna 1.',
+        hop: 1,
+        createdAt: createdAt[0],
+      },
+      {
+        id: newId(),
+        orgId,
+        channelId,
+        authorKind: 'agent',
+        authorAgentId: secondAgentId,
+        body: 'Discussão interna 2.',
+        hop: 2,
+        createdAt: createdAt[1],
+      },
+    ]);
+    const reader = await createTestSession(db);
+    await db.insert(schema.members).values({
+      id: newId(),
+      orgId,
+      userId: reader.user.id,
+      role: 'member',
+    });
+    const headers = { cookie: reader.cookie };
+
+    const listed = await app.request(`/api/orgs/${orgId}/channels`, {
+      headers,
+    });
+    const listedChannels = (await listed.json()) as {
+      channels: Array<{ id: string }>;
+    };
+    expect(
+      listedChannels.channels.some((channel) => channel.id === channelId),
+    ).toBe(false);
+
+    const conversations = await app.request(
+      `/api/orgs/${orgId}/agents/${firstAgent.id}/dms`,
+      { headers },
+    );
+    expect(conversations.status).toBe(200);
+    expect(await conversations.json()).toMatchObject({
+      dms: [
+        {
+          channelId,
+          with: { kind: 'agent', id: secondAgentId, handle: 'reviewer' },
+          messageCount: 2,
+          lastAt: at(createdAt, 1).toISOString(),
+        },
+      ],
+    });
+
+    const messagesPath = `/api/orgs/${orgId}/channels/${channelId}/messages`;
+    const messages = await app.request(messagesPath, { headers });
+    expect(messages.status).toBe(200);
+    expect((await messages.json()).messages).toHaveLength(2);
+    const write = await app.request(messagesPath, {
+      method: 'POST',
+      headers: {
+        cookie: reader.cookie,
+        origin: 'http://localhost:3000',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ body: 'não deve entrar na conversa' }),
+    });
+    expect(write.status).toBe(403);
+    expect(await write.json()).toMatchObject({
+      error: { code: 'agent_dm_readonly' },
+    });
+  }, 20_000);
+
+  it('A1: channel.created de DM descreve o outro participante para cada leitor', async () => {
+    const { db, auth, engine, eventBus, app } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, owner.user.id);
+    const peer = await createTestSession(db);
+    const peerMemberId = newId();
+    await db.insert(schema.members).values({
+      id: peerMemberId,
+      orgId,
+      userId: peer.user.id,
+      role: 'member',
+    });
+    const realtime = createBrowserRealtime({ db, auth, engine, eventBus });
+    const ownerFrames: string[] = [];
+    const peerFrames: string[] = [];
+    await realtime.ready;
+    await realtime.open(
+      { send: (data) => ownerFrames.push(data), close() {} },
+      new Request(`http://localhost/api/ws?orgId=${orgId}`, {
+        headers: { cookie: owner.cookie },
+      }),
+    );
+    await realtime.open(
+      { send: (data) => peerFrames.push(data), close() {} },
+      new Request(`http://localhost/api/ws?orgId=${orgId}`, {
+        headers: { cookie: peer.cookie },
+      }),
+    );
+
+    const opened = await app.request(`/api/orgs/${orgId}/dms`, {
+      method: 'POST',
+      headers: {
+        cookie: owner.cookie,
+        origin: 'http://localhost:3000',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ kind: 'member', id: peerMemberId }),
+    });
+    expect(opened.status).toBe(201);
+    const ownerEvent = JSON.parse(ownerFrames[0] ?? '{}');
+    const peerEvent = JSON.parse(peerFrames[0] ?? '{}');
+    expect(ownerEvent).toMatchObject({
+      type: 'channel.created',
+      channel: {
+        kind: 'dm',
+        dmWith: { kind: 'member', id: peerMemberId },
+      },
+    });
+    const [ownerMember] = await db
+      .select({ id: schema.members.id })
+      .from(schema.members)
+      .where(eq(schema.members.userId, owner.user.id));
+    expect(peerEvent).toMatchObject({
+      type: 'channel.created',
+      channel: {
+        kind: 'dm',
+        dmWith: { kind: 'member', id: ownerMember?.id },
+      },
+    });
+    await realtime.closeAll();
+  }, 20_000);
+
+  it('DTO: preserva os detalhes de message_sent no histórico do canal', async () => {
+    const { db, app } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId, channelId, memberId } = await addMemberChannel(
+      db,
+      owner.user.id,
+      { agent: true },
+    );
+    const [agent] = await db
+      .select({ id: schema.agents.id })
+      .from(schema.agents)
+      .where(eq(schema.agents.orgId, orgId));
+    if (!agent) throw new Error('fixture agent not found');
+    const triggerMessageId = newId();
+    const runId = newId();
+    await db.insert(schema.messages).values({
+      id: triggerMessageId,
+      orgId,
+      channelId,
+      authorKind: 'member',
+      authorMemberId: memberId,
+      body: 'trigger',
+      hop: 0,
+    });
+    await db.insert(schema.agentRuns).values({
+      id: runId,
+      orgId,
+      agentId: agent.id,
+      channelId,
+      triggerMessageId,
+      status: 'done',
+      hop: 0,
+      reason: 'dm',
+      transcript: { version: 1, turns: [] },
+    });
+    await db.insert(schema.agentRunSteps).values({
+      id: newId(),
+      orgId,
+      runId,
+      seq: 1,
+      kind: 'message_sent',
+      data: {
+        to: '#geral',
+        channelId: 'target-channel',
+        messageId: 'outgoing-message',
+      },
+    });
+
+    const response = await app.request(
+      `/api/orgs/${orgId}/channels/${channelId}/messages`,
+      { headers: { cookie: owner.cookie } },
+    );
+    expect(response.status).toBe(200);
+    const payload = (await response.json()) as {
+      steps: Array<Record<string, unknown>>;
+    };
+    expect(payload.steps).toContainEqual(
+      expect.objectContaining({
+        kind: 'message_sent',
+        to: '#geral',
+        targetChannelId: 'target-channel',
+        messageId: 'outgoing-message',
+        summary: 'Enviou para #geral',
+      }),
+    );
+  }, 20_000);
+
   it('lists people in an organization for any organization member', async () => {
     const { db, app } = await fixture();
     const owner = await createTestSession(db);
@@ -773,6 +1258,80 @@ describe('server API', () => {
     await realtime.closeAll();
   }, 20_000);
 
+  it('delivers channel.unread only to the member whose count changed', async () => {
+    const { db, auth, engine, eventBus } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId, channelId, memberId } = await addMemberChannel(
+      db,
+      owner.user.id,
+    );
+    const peer = await createTestSession(db);
+    await db.insert(schema.members).values({
+      id: newId(),
+      orgId,
+      userId: peer.user.id,
+      role: 'member',
+    });
+    const realtime = createBrowserRealtime({ db, auth, engine, eventBus });
+    const ownerFrames: string[] = [];
+    const peerFrames: string[] = [];
+    await realtime.ready;
+    await realtime.open(
+      { send: (data) => ownerFrames.push(data), close() {} },
+      new Request(`http://localhost/api/ws?orgId=${orgId}`, {
+        headers: { cookie: owner.cookie },
+      }),
+    );
+    await realtime.open(
+      { send: (data) => peerFrames.push(data), close() {} },
+      new Request(`http://localhost/api/ws?orgId=${orgId}`, {
+        headers: { cookie: peer.cookie },
+      }),
+    );
+
+    await eventBus.publish({
+      type: 'channel.unread',
+      orgId,
+      channelId,
+      memberId,
+      unread: 3,
+    });
+    await eventBus.publish({
+      type: 'notification',
+      orgId,
+      memberId,
+      kind: 'dm',
+      channelId,
+      from: {
+        kind: 'agent',
+        id: 'agent',
+        handle: 'yardie',
+        name: 'Yardie',
+        role: 'agent',
+      },
+      preview: 'Resposta direta.',
+    });
+
+    expect(ownerFrames.map((frame) => JSON.parse(frame))).toEqual([
+      { type: 'channel.unread', channelId, unread: 3 },
+      {
+        type: 'notification',
+        kind: 'dm',
+        channelId,
+        from: {
+          kind: 'agent',
+          id: 'agent',
+          handle: 'yardie',
+          name: 'Yardie',
+          role: 'agent',
+        },
+        preview: 'Resposta direta.',
+      },
+    ]);
+    expect(peerFrames).toEqual([]);
+    await realtime.closeAll();
+  }, 20_000);
+
   it('announces a channel to a person when they are added as a member', async () => {
     const { db, auth, engine, eventBus, app } = await fixture();
     const owner = await createTestSession(db);
@@ -831,6 +1390,9 @@ describe('server API', () => {
           throw new TeamError(404, 'not_found', 'Agent not found');
         },
         async loadChannel() {
+          throw new TeamError(404, 'not_found', 'Channel not found');
+        },
+        async listChannels() {
           throw new TeamError(404, 'not_found', 'Channel not found');
         },
         async listChannelMembers() {
@@ -1719,6 +2281,7 @@ describe('server API', () => {
       clientId: null,
       rootMessageId: null,
       taskId: null,
+      sentByTask: null,
       author: { kind: 'member' as const, id: memberId, name: 'Test User' },
       runId: null,
     };
