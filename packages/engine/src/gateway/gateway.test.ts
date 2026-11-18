@@ -286,6 +286,11 @@ it('envia a tarefa à verificação somente com evidência para todos os critér
     expect((await f.engine.loadTask(f.orgId, task.id)).status).toBe(
       'in_progress',
     );
+    expect(
+      (await f.db.select().from(schema.agentRunSteps)).some(
+        ({ kind }) => kind === 'task',
+      ),
+    ).toBe(false);
 
     const submitted = await gateway.call(ctx, {
       name: 'mcp__yard__complete_task',
@@ -301,6 +306,11 @@ it('envia a tarefa à verificação somente com evidência para todos os critér
       },
     });
     expect(submitted.isError).toBe(false);
+    expect(
+      (await f.db.select().from(schema.agentRunSteps)).some(
+        ({ kind }) => kind === 'task',
+      ),
+    ).toBe(true);
     expect((await f.engine.loadTask(f.orgId, task.id)).status).toBe(
       'in_review',
     );
@@ -378,7 +388,7 @@ it('limita profundidade e quantidade de tarefas abertas por raiz', async () => {
 
     let parentRunId = await activateRun(root.id);
     let parentTaskId = root.id;
-    for (const title of ['Filha', 'Neta', 'Bisneta']) {
+    for (const title of ['Filha', 'Neta']) {
       const created = await createChild(parentRunId, title);
       if (!created.child)
         throw new Error(created.error ?? 'Task was not created');
@@ -389,11 +399,11 @@ it('limita profundidade e quantidade de tarefas abertas por raiz', async () => {
       parentTaskId = created.child.id;
       parentRunId = await activateRun(parentTaskId);
     }
-    const tooDeep = await createChild(parentRunId, 'Profundidade quatro');
+    const tooDeep = await createChild(parentRunId, 'Bisneta');
     expect(tooDeep).toMatchObject({ error: 'Task nesting limit is 3 levels' });
 
     const rootRunId = await activateRun(root.id);
-    for (let index = 0; index < 6; index++) {
+    for (let index = 0; index < 7; index++) {
       const created = await createChild(rootRunId, `Filha aberta ${index}`);
       expect(created.error).toBeUndefined();
     }
@@ -474,12 +484,8 @@ it('registra impedimento informado pelo responsável e oculta ações fora do co
     const steps = (await f.db.select().from(schema.agentRunSteps)).filter(
       ({ kind }) => kind === 'task',
     );
-    expect(steps).toHaveLength(2);
+    expect(steps).toHaveLength(1);
     expect(steps[0]?.data).toMatchObject({
-      action: 'approve_task',
-      taskId: task.id,
-    });
-    expect(steps[1]?.data).toMatchObject({
       action: 'report_blocker',
       taskId: task.id,
     });
@@ -1119,8 +1125,96 @@ it('A6: ask_user creates a valid question for the initiating member and validate
           { name: 'ask_user', input: { question: 'No one?' } },
         )
       ).isError,
-    ).toBe(true);
-    expect(await f.db.select().from(schema.agentQuestions)).toHaveLength(2);
+    ).toBe(false);
+    const questions = await f.db.select().from(schema.agentQuestions);
+    expect(questions).toHaveLength(3);
+    expect(questions[2]?.askedMemberId).toBe(f.memberId);
+  } finally {
+    await f.close();
+  }
+});
+
+it('supports approvals and questions in a channel-less task run', async () => {
+  const f = await createEngineFixture();
+  try {
+    const task = await f.engine.createTask({
+      orgId: f.orgId,
+      author: { kind: 'member', memberId: f.memberId },
+      title: 'Channel-less review',
+      criteria: ['The task is done'],
+      assignee: { kind: 'agent', id: f.yardieId },
+      verifierAgentId: f.yardieId,
+    });
+    const runId = f.queue.jobs[0]?.payload.runId;
+    if (!runId) throw new Error('Task run was not queued');
+    await f.db
+      .update(schema.agentRuns)
+      .set({ status: 'running' })
+      .where(eq(schema.agentRuns.id, runId));
+    const ctx: TurnCtx = {
+      orgId: f.orgId,
+      runId,
+      agentId: f.yardieId,
+      channelId: null,
+      triggerMemberId: f.memberId,
+      turnSeq: 1,
+    };
+    const events: unknown[] = [];
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish: (event) => void events.push(event) },
+    });
+    await gateway.permission(ctx, {
+      tool: 'Read',
+      input: { file_path: '/etc/hosts' },
+      workdir: '/work/agent',
+      home: '/home/runner',
+    });
+    const question = await gateway.call(ctx, {
+      name: 'ask_user',
+      input: { question: 'Which version should I use?' },
+    });
+
+    expect(question.isError).toBe(false);
+    expect(await f.db.select().from(schema.approvals)).toMatchObject([
+      { channelId: null },
+    ]);
+    expect(await f.db.select().from(schema.agentQuestions)).toMatchObject([
+      { channelId: null, askedMemberId: f.memberId },
+    ]);
+    expect(events).toHaveLength(2);
+    expect(events).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: 'approval.updated',
+          channelId: null,
+          taskId: task.id,
+        }),
+        expect.objectContaining({
+          type: 'question.updated',
+          channelId: null,
+          taskId: task.id,
+        }),
+      ]),
+    );
+    const [approval] = await f.db.select().from(schema.approvals);
+    const [askedQuestion] = await f.db.select().from(schema.agentQuestions);
+    if (!approval || !askedQuestion)
+      throw new Error('Expected approval and question');
+    await gateway.decideApproval({
+      orgId: f.orgId,
+      approvalId: approval.id,
+      memberId: f.memberId,
+      decision: 'approve',
+    });
+    await gateway.answerQuestion({
+      orgId: f.orgId,
+      questionId: askedQuestion.id,
+      memberId: f.memberId,
+      answer: 'Use the current version',
+    });
+    expect(task.channelId).toBeNull();
   } finally {
     await f.close();
   }

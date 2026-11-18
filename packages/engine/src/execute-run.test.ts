@@ -1,7 +1,7 @@
 import { expect, it } from 'bun:test';
 import { newId, schema } from '@agents-yard/db';
 import { createTestDb } from '@agents-yard/db/testing';
-import { eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { formatStepSummary } from './execute-run';
 import { createToolGateway } from './gateway/gateway';
 import {
@@ -2163,6 +2163,141 @@ it('does not mark a blank task turn as empty_reply after complete_task', async (
       status: 'in_review',
     });
     expect(f.queue.jobs).toHaveLength(2);
+  } finally {
+    await f.close();
+  }
+});
+
+it('creates verification and ends the task run when completion is followed by a retryable failure', async () => {
+  let gateway: ReturnType<typeof createToolGateway>;
+  let criterionId = '';
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run(turn) {
+      await gateway.call(requireTurnCtx(turn), {
+        name: 'mcp__yard__complete_task',
+        input: {
+          summary: 'Task complete',
+          evidence: [{ criterionId, text: 'The criterion is met.' }],
+        },
+      });
+      yield {
+        type: 'error',
+        code: 'crashed',
+        message: 'retry after completion',
+        retryable: true,
+      };
+    },
+  }));
+  try {
+    gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish() {} },
+    });
+    const task = await f.engine.createTask({
+      orgId: f.orgId,
+      author: { kind: 'member', memberId: f.memberId },
+      title: 'Finish once',
+      criteria: ['The task is finished'],
+      assignee: { kind: 'agent', id: f.yardieId },
+      verifierAgentId: f.yardieId,
+    });
+    criterionId = task.criteria[0]?.id ?? '';
+    const taskRunId = f.queue.jobs[0]?.payload.runId;
+    if (!taskRunId) throw new Error('Task run was not queued');
+
+    await f.engine.executeRun(taskRunId);
+
+    expect(await f.engine.loadRun(taskRunId)).toMatchObject({
+      status: 'failed',
+    });
+    expect(await f.engine.loadTask(f.orgId, task.id)).toMatchObject({
+      status: 'in_review',
+    });
+    const runs = await f.db
+      .select()
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.taskId, task.id));
+    expect(runs.filter(({ reason }) => reason === 'verify')).toHaveLength(1);
+    expect(runs.filter(({ reason }) => reason === 'task')).toHaveLength(1);
+  } finally {
+    await f.close();
+  }
+});
+
+it('resumes a rejected task if the verification turn fails retryably', async () => {
+  let gateway: ReturnType<typeof createToolGateway>;
+  let criterionId = '';
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run(turn) {
+      const verify = turn.prompt.includes('Verifique cada critério');
+      const action = verify ? 'reject_task' : 'complete_task';
+      await gateway.call(requireTurnCtx(turn), {
+        name: `mcp__yard__${action}`,
+        input: verify
+          ? { reason: 'The criterion is missing.', failed: [criterionId] }
+          : {
+              summary: 'Task complete',
+              evidence: [{ criterionId, text: 'The criterion is met.' }],
+            },
+      });
+      if (verify)
+        yield {
+          type: 'error',
+          code: 'crashed',
+          message: 'verify failed after rejection',
+          retryable: true,
+        };
+      else yield { type: 'done', text: 'Submitted', sessionId: null };
+    },
+  }));
+  try {
+    gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish() {} },
+    });
+    const task = await f.engine.createTask({
+      orgId: f.orgId,
+      author: { kind: 'member', memberId: f.memberId },
+      title: 'Review and redo',
+      criteria: ['The task is finished'],
+      assignee: { kind: 'agent', id: f.yardieId },
+      verifierAgentId: f.yardieId,
+    });
+    criterionId = task.criteria[0]?.id ?? '';
+    const taskRunId = f.queue.jobs[0]?.payload.runId;
+    if (!taskRunId) throw new Error('Task run was not queued');
+    await f.engine.executeRun(taskRunId);
+    const [verifyRun] = await f.db
+      .select()
+      .from(schema.agentRuns)
+      .where(
+        and(
+          eq(schema.agentRuns.taskId, task.id),
+          eq(schema.agentRuns.reason, 'verify'),
+        ),
+      );
+    if (!verifyRun) throw new Error('Verify run was not queued');
+
+    await f.engine.executeRun(verifyRun.id);
+
+    expect(await f.engine.loadTask(f.orgId, task.id)).toMatchObject({
+      status: 'in_progress',
+    });
+    const taskRuns = await f.db
+      .select()
+      .from(schema.agentRuns)
+      .where(
+        and(
+          eq(schema.agentRuns.taskId, task.id),
+          eq(schema.agentRuns.reason, 'task'),
+        ),
+      );
+    expect(taskRuns).toHaveLength(2);
+    expect(taskRuns[1]).toMatchObject({ status: 'queued' });
   } finally {
     await f.close();
   }

@@ -851,15 +851,33 @@ export async function createTask(
       if (!parentCandidate)
         throw new TeamError(404, 'not_found', 'Parent task not found');
       rootTaskId = parentCandidate.rootTaskId ?? parentCandidate.id;
-      const lockIds = [...new Set([rootTaskId, parentCandidate.id])].sort();
-      const lockedTasks = await tx
+      const [lockedRoot] = await tx
         .select()
         .from(schema.tasks)
-        .where(inArray(schema.tasks.id, lockIds))
-        .orderBy(asc(schema.tasks.id))
+        .where(
+          and(
+            eq(schema.tasks.id, rootTaskId),
+            eq(schema.tasks.orgId, input.orgId),
+          ),
+        )
         .for('update');
-      parentTask = lockedTasks.find(({ id }) => id === parentCandidate.id);
-      if (!parentTask || !lockedTasks.some(({ id }) => id === rootTaskId))
+      if (!lockedRoot)
+        throw new TeamError(404, 'not_found', 'Parent task not found');
+      if (parentCandidate.id === rootTaskId) parentTask = lockedRoot;
+      else {
+        const [lockedParent] = await tx
+          .select()
+          .from(schema.tasks)
+          .where(
+            and(
+              eq(schema.tasks.id, parentCandidate.id),
+              eq(schema.tasks.orgId, input.orgId),
+            ),
+          )
+          .for('update');
+        parentTask = lockedParent;
+      }
+      if (!parentTask)
         throw new TeamError(404, 'not_found', 'Parent task not found');
       if (originChannelId && originChannelId !== parentTask.originChannelId)
         throw new EngineError(
@@ -885,7 +903,8 @@ export async function createTask(
           );
         ancestor = nextAncestor;
       }
-      if (depth + 1 > 3)
+      const requiredDepth = depth + (subtasks.length > 0 ? 3 : 2);
+      if (requiredDepth > 3)
         throw new EngineError(
           'ValidationError',
           'Task nesting limit is 3 levels',
@@ -1081,7 +1100,8 @@ async function resolveTaskAssignee(
           eq(schema.agents.orgId, orgId),
           isNull(schema.agents.deletedAt),
         ),
-      );
+      )
+      .for('share');
     if (!agent)
       throw new TeamError(
         400,
@@ -1103,7 +1123,8 @@ async function resolveTaskAssignee(
           eq(schema.teams.orgId, orgId),
           isNull(schema.teams.deletedAt),
         ),
-      );
+      )
+      .for('share');
     if (!team)
       throw new TeamError(
         400,
@@ -1116,9 +1137,11 @@ async function resolveTaskAssignee(
       .where(
         and(
           eq(schema.agents.id, team.leaderAgentId),
+          eq(schema.agents.orgId, orgId),
           isNull(schema.agents.deletedAt),
         ),
-      );
+      )
+      .for('share');
     if (!leader)
       throw new TeamError(
         409,
@@ -1146,17 +1169,19 @@ export async function lockTaskTree(
   tx: Parameters<Parameters<Db['transaction']>[0]>[0],
   candidate: typeof schema.tasks.$inferSelect,
 ) {
+  const rootId = candidate.rootTaskId ?? candidate.id;
+  const [root] = await tx
+    .select()
+    .from(schema.tasks)
+    .where(
+      and(eq(schema.tasks.id, rootId), eq(schema.tasks.orgId, candidate.orgId)),
+    )
+    .for('update');
+  if (!root) return [];
   const rows = await tx
     .select({ id: schema.tasks.id, parentTaskId: schema.tasks.parentTaskId })
     .from(schema.tasks)
     .where(eq(schema.tasks.orgId, candidate.orgId));
-  const byId = new Map(rows.map((row) => [row.id, row]));
-  let rootId = candidate.id;
-  let ancestorId = candidate.parentTaskId;
-  while (ancestorId) {
-    rootId = ancestorId;
-    ancestorId = byId.get(ancestorId)?.parentTaskId ?? null;
-  }
   const ids = new Set([rootId]);
   let frontier = [rootId];
   while (frontier.length) {
@@ -1167,18 +1192,21 @@ export async function lockTaskTree(
     for (const id of next) ids.add(id);
     frontier = next;
   }
-  const taskIds = [...ids].sort();
-  return tx
-    .select()
-    .from(schema.tasks)
-    .where(
-      and(
-        eq(schema.tasks.orgId, candidate.orgId),
-        inArray(schema.tasks.id, taskIds),
-      ),
-    )
-    .orderBy(asc(schema.tasks.id))
-    .for('update');
+  const taskIds = [...ids].filter((id) => id !== rootId).sort();
+  const children = taskIds.length
+    ? await tx
+        .select()
+        .from(schema.tasks)
+        .where(
+          and(
+            eq(schema.tasks.orgId, candidate.orgId),
+            inArray(schema.tasks.id, taskIds),
+          ),
+        )
+        .orderBy(asc(schema.tasks.id))
+        .for('update')
+    : [];
+  return [root, ...children];
 }
 
 export async function lockTaskTreeForRun(
@@ -1796,7 +1824,7 @@ export async function rejectTask(
     const childIds = new Set(
       taskDescendants(taskTree, task.id).map(({ id }) => id),
     );
-    for (const childRun of taskRuns) {
+    for (const childRun of blocked ? [] : taskRuns) {
       if (
         !childRun.taskId ||
         !childIds.has(childRun.taskId) ||
@@ -1834,7 +1862,7 @@ export async function rejectTask(
     const overrides = new Map<string, Partial<TaskRow>>([
       [task.id, { status: blocked ? 'blocked' : 'in_progress', blocker }],
     ]);
-    for (const child of taskDescendants(taskTree, task.id)) {
+    for (const child of blocked ? [] : taskDescendants(taskTree, task.id)) {
       if (child.status === 'done' || child.status === 'canceled') continue;
       const [reopened] = await tx
         .update(schema.tasks)
@@ -1861,7 +1889,19 @@ export async function rejectTask(
         data: { reason, failed: [], rejectedWithParent: task.id },
       });
       eventChanges.push({ task: reopened, eventId: childEventId });
-      const runId = await enqueueTaskRun(tx, deps, reopened);
+      const queued = await enqueueTaskRun(tx, deps, reopened);
+      if (queued.blocked) {
+        overrides.set(child.id, {
+          status: 'blocked',
+          blocker: queued.blocked.task.blocker,
+        });
+        eventChanges.push({
+          task: queued.blocked.task,
+          eventId: queued.blocked.eventId,
+        });
+        continue;
+      }
+      const runId = queued.runId;
       if (runId)
         runRefs.push({
           id: runId,
@@ -1880,13 +1920,31 @@ export async function rejectTask(
       });
       eventChanges.push({ task: reopened, eventId: startedEventId });
     }
+    let blockedChildChanges: Awaited<
+      ReturnType<typeof createChildBlockedChanges>
+    > | null = null;
+    if (blocked) {
+      blockedChildChanges = await createChildBlockedChanges(tx, {
+        taskTree,
+        taskRuns,
+        blockedTask: updated,
+        reason,
+        actor: { kind: 'agent', id: input.agentId },
+        queue: deps.queue,
+        clock,
+      });
+      eventChanges.push(...blockedChildChanges.eventChanges);
+    }
     const flagChanges = await refreshBlockedFlags(tx, taskTree, overrides);
     return {
       task: updated,
       eventChanges,
-      runRefs,
+      runRefs: [...runRefs, ...(blockedChildChanges?.runChanges ?? [])],
       closers,
-      flagChanges,
+      flagChanges: [
+        ...flagChanges,
+        ...(blockedChildChanges?.flagChanges ?? []),
+      ],
       blocked,
     };
   });
@@ -2008,11 +2066,10 @@ async function createChildBlockedChanges(
   },
 ) {
   const eventChanges: { task: TaskRow; eventId: string }[] = [];
-  const flagChanges = await refreshBlockedFlags(
-    tx,
-    input.taskTree,
-    new Map([[input.blockedTask.id, { status: 'blocked' }]]),
-  );
+  const overrides = new Map<string, Partial<TaskRow>>([
+    [input.blockedTask.id, { status: 'blocked' }],
+  ]);
+  const flagChanges: TaskRow[] = [];
   const runChanges: {
     id: string;
     orgId: string;
@@ -2041,7 +2098,19 @@ async function createChildBlockedChanges(
         ),
     );
     if (activeRun) continue;
-    const runId = await enqueueTaskRun(tx, { queue: input.queue }, parent);
+    const queued = await enqueueTaskRun(tx, { queue: input.queue }, parent);
+    if (queued.blocked) {
+      overrides.set(parent.id, {
+        status: 'blocked',
+        blocker: queued.blocked.task.blocker,
+      });
+      eventChanges.push({
+        task: queued.blocked.task,
+        eventId: queued.blocked.eventId,
+      });
+      continue;
+    }
+    const runId = queued.runId;
     if (!runId) continue;
     runChanges.push({
       id: runId,
@@ -2058,6 +2127,9 @@ async function createChildBlockedChanges(
     });
     eventChanges.push({ task: parent, eventId: startedEventId });
   }
+  flagChanges.push(
+    ...(await refreshBlockedFlags(tx, input.taskTree, overrides)),
+  );
   return { eventChanges, flagChanges, runChanges };
 }
 
@@ -2102,18 +2174,79 @@ async function enqueueTaskRun(
   deps: Pick<EngineDeps, 'queue'>,
   task: typeof schema.tasks.$inferSelect,
 ) {
-  const assigneeId =
-    task.assigneeKind === 'agent'
-      ? task.assigneeAgentId
-      : task.assigneeKind === 'team' && task.assigneeTeamId
-        ? ((
-            await tx
-              .select({ leaderAgentId: schema.teams.leaderAgentId })
-              .from(schema.teams)
-              .where(eq(schema.teams.id, task.assigneeTeamId))
-          )[0]?.leaderAgentId ?? null)
-        : null;
-  if (!assigneeId) return null;
+  let assigneeId: string | null = null;
+  let unavailableCode: string | null = null;
+  let unavailableReason: string | null = null;
+  if (task.assigneeKind === 'agent' && task.assigneeAgentId) {
+    const [agent] = await tx
+      .select({ id: schema.agents.id })
+      .from(schema.agents)
+      .where(
+        and(
+          eq(schema.agents.id, task.assigneeAgentId),
+          eq(schema.agents.orgId, task.orgId),
+          isNull(schema.agents.deletedAt),
+        ),
+      )
+      .for('share');
+    assigneeId = agent?.id ?? null;
+    if (!assigneeId) {
+      unavailableCode = 'assignee_unavailable';
+      unavailableReason = 'O agente responsável não está mais ativo.';
+    }
+  } else if (task.assigneeKind === 'team' && task.assigneeTeamId) {
+    const [leader] = await tx
+      .select({ id: schema.agents.id })
+      .from(schema.teams)
+      .innerJoin(
+        schema.agents,
+        eq(schema.agents.id, schema.teams.leaderAgentId),
+      )
+      .where(
+        and(
+          eq(schema.teams.id, task.assigneeTeamId),
+          eq(schema.teams.orgId, task.orgId),
+          isNull(schema.teams.deletedAt),
+          eq(schema.agents.orgId, task.orgId),
+          isNull(schema.agents.deletedAt),
+        ),
+      )
+      .for('share');
+    assigneeId = leader?.id ?? null;
+    if (!assigneeId) {
+      unavailableCode = 'team_leader_unavailable';
+      unavailableReason =
+        'O time responsável foi removido ou não tem um líder agente ativo.';
+    }
+  }
+  if (!assigneeId) {
+    if (!unavailableCode || !unavailableReason) return { runId: null };
+    const blocker: TaskBlocker = {
+      by: 'system',
+      code: unavailableCode,
+      reason: unavailableReason,
+      needs: 'Escolha um responsável ativo para retomar a tarefa.',
+    };
+    const [blockedTask] = await tx
+      .update(schema.tasks)
+      .set({ status: 'blocked', blocker, updatedAt: new Date() })
+      .where(
+        and(
+          eq(schema.tasks.id, task.id),
+          eq(schema.tasks.status, 'in_progress'),
+        ),
+      )
+      .returning();
+    if (!blockedTask) return { runId: null };
+    const eventId = await insertTaskEvent(tx, {
+      taskId: task.id,
+      orgId: task.orgId,
+      kind: 'blocked',
+      actor: { kind: 'system' },
+      data: blocker,
+    });
+    return { runId: null, blocked: { task: blockedTask, eventId } };
+  }
   const [latestRun] = await tx
     .select({ brainSessionId: schema.agentRuns.brainSessionId })
     .from(schema.agentRuns)
@@ -2156,7 +2289,7 @@ async function enqueueTaskRun(
     jobKey: `run:${runId}:1`,
     priority: 0,
   });
-  return runId;
+  return { runId };
 }
 
 async function enqueueVerifyTaskRun(
@@ -2549,7 +2682,13 @@ export async function resumeRejectedTaskRun(
     )
     .limit(1);
   if (!rejectionAction) return null;
-  const runId = await enqueueTaskRun(tx, deps, task);
+  const queued = await enqueueTaskRun(tx, deps, task);
+  if (queued.blocked)
+    return {
+      task: queued.blocked.task,
+      eventId: queued.blocked.eventId,
+    };
+  const runId = queued.runId;
   if (!runId) return null;
   const eventId = await insertTaskEvent(tx, {
     taskId: task.id,
@@ -2697,16 +2836,19 @@ export async function editTask(
           data: { reason: 'edited' },
         }),
       );
-      runId = await enqueueTaskRun(tx, deps, updated);
-      eventIds.push(
-        await insertTaskEvent(tx, {
-          taskId: task.id,
-          orgId: input.orgId,
-          kind: 'started',
-          actor: { kind: 'system' },
-          data: { runId, reason: 'edited' },
-        }),
-      );
+      const queued = await enqueueTaskRun(tx, deps, updated);
+      runId = queued.runId;
+      if (queued.blocked) eventIds.push(queued.blocked.eventId);
+      else
+        eventIds.push(
+          await insertTaskEvent(tx, {
+            taskId: task.id,
+            orgId: input.orgId,
+            kind: 'started',
+            actor: { kind: 'system' },
+            data: { runId, reason: 'edited' },
+          }),
+        );
     }
     return { task: updated, eventIds, runId, flagChanges };
   });
@@ -2758,7 +2900,22 @@ export async function commentOnTask(
     if (!task) throw new TeamError(404, 'not_found', 'Task not found');
     if (task.status === 'done' || task.status === 'canceled')
       throw new TeamError(409, 'task_closed', 'Task is closed');
-    const membership = task.originChannelId
+    const [member] = await tx
+      .select({ id: schema.members.id })
+      .from(schema.members)
+      .where(
+        and(
+          eq(schema.members.orgId, input.orgId),
+          eq(schema.members.id, input.memberId),
+        ),
+      );
+    if (!member)
+      throw new TeamError(
+        403,
+        'not_member',
+        'Member is not active in this organization',
+      );
+    const channelMembership = task.originChannelId
       ? (
           await tx
             .select({ id: schema.channelMembers.id })
@@ -2771,18 +2928,13 @@ export async function commentOnTask(
               ),
             )
         )[0]
-      : (
-          await tx
-            .select({ id: schema.members.id })
-            .from(schema.members)
-            .where(
-              and(
-                eq(schema.members.orgId, input.orgId),
-                eq(schema.members.id, input.memberId),
-              ),
-            )
-        )[0];
-    if (!membership)
+      : undefined;
+    const canComment =
+      !task.originChannelId ||
+      task.createdByMemberId === input.memberId ||
+      task.assigneeMemberId === input.memberId ||
+      Boolean(channelMembership);
+    if (!canComment)
       throw new TeamError(
         403,
         'not_channel_member',
@@ -2854,17 +3006,20 @@ export async function commentOnTask(
           data: { body },
         }),
       );
-      const runId = await enqueueTaskRun(tx, deps, updated);
+      const queued = await enqueueTaskRun(tx, deps, updated);
+      const runId = queued.runId;
       if (runId) runIds.push(runId);
-      eventIds.push(
-        await insertTaskEvent(tx, {
-          taskId: task.id,
-          orgId: input.orgId,
-          kind: 'started',
-          actor: { kind: 'system' },
-          data: { runId },
-        }),
-      );
+      if (queued.blocked) eventIds.push(queued.blocked.eventId);
+      else
+        eventIds.push(
+          await insertTaskEvent(tx, {
+            taskId: task.id,
+            orgId: input.orgId,
+            kind: 'started',
+            actor: { kind: 'system' },
+            data: { runId },
+          }),
+        );
     } else {
       const [updated] = await tx
         .update(schema.tasks)

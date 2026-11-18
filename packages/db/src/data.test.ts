@@ -122,7 +122,7 @@ it('A1: todas as tabelas do passo aceitam uma linha válida', async () => {
   }
 });
 
-it('migrations 0003–0010 preserve populated agents, messages, runs, and legacy tasks', async () => {
+it('migrations 0003–0011 preserve populated agents, messages, runs, and legacy tasks', async () => {
   const client = new PGlite();
   const db = drizzle(client, { schema: dbSchema });
   const migrationsDir = fileURLToPath(new URL('../drizzle/', import.meta.url));
@@ -222,6 +222,10 @@ it('migrations 0003–0010 preserve populated agents, messages, runs, and legacy
     await cp(
       join(migrationsDir, '0010_passo5_times.sql'),
       join(baselineDir, '0010_passo5_times.sql'),
+    );
+    await cp(
+      join(migrationsDir, '0011_curly_killer_shrike.sql'),
+      join(baselineDir, '0011_curly_killer_shrike.sql'),
     );
     await writeFile(
       join(metadataDir, '_journal.json'),

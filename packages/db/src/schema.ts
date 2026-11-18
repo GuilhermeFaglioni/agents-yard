@@ -214,7 +214,9 @@ export const teams = pgTable(
     deletedAt: timestamp('deleted_at', { withTimezone: true }),
   },
   (table) => [
-    unique('teams_org_name_unique').on(table.orgId, table.name),
+    uniqueIndex('teams_org_name_active_unique')
+      .on(table.orgId, table.name)
+      .where(sql`${table.deletedAt} is null`),
     check(
       'teams_name_length_check',
       sql`char_length(${table.name}) between 1 and 80`,
@@ -493,9 +495,7 @@ export const approvals = pgTable(
     agentId: text('agent_id')
       .notNull()
       .references(() => agents.id),
-    channelId: text('channel_id')
-      .notNull()
-      .references(() => channels.id),
+    channelId: text('channel_id').references(() => channels.id),
     toolName: text('tool_name').notNull(),
     input: jsonb('input').notNull(),
     actionHash: text('action_hash').notNull(),
@@ -538,9 +538,7 @@ export const agentQuestions = pgTable(
     agentId: text('agent_id')
       .notNull()
       .references(() => agents.id),
-    channelId: text('channel_id')
-      .notNull()
-      .references(() => channels.id),
+    channelId: text('channel_id').references(() => channels.id),
     askedMemberId: text('asked_member_id')
       .notNull()
       .references(() => members.id),

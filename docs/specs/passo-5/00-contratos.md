@@ -3,16 +3,18 @@
 Fonte única. Mudou algo → atualizar aqui no mesmo commit. UI: seguir `docs/design/` (README §4–§10, wireframes) e o
 checklist de `docs/design/instrucoes-agente-principal.md`.
 
-## §1 Dados (migração `0010_passo5_times`)
+## §1 Dados (migração `0010_passo5_times`, `0011_curly_killer_shrike`)
 - `teams`: `id, org_id, name (1–80, único por org), description (≤280), avatar jsonb null, leader_agent_id (FK agents, not null),
   created_at, deleted_at null`. `team_members`: `team_id, agent_id` (PK composta; o líder é sempre membro).
 - `tasks`:
   - `channel_id` vira **nulo**; novas `origin_channel_id`, `origin_message_id` (nulos, informativos). Dados antigos: copiar `channel_id`→`origin_channel_id`.
   - responsável polimórfico: `assignee_kind in ('agent','team','member')`, `assignee_agent_id | assignee_team_id | assignee_member_id`
     (check: exatamente o do kind). `verifier_agent_id` continua obrigatório (padrão workspace_bot).
-  - `parent_task_id` já existe; profundidade máx. 3; `has_blocked_child boolean default false` (derivado, mantido pelo motor).
+  - `parent_task_id` já existe; profundidade máx. 3 níveis contando a tarefa raiz como nível 1. Isso inclui subtarefas criadas no mesmo `createTask` (raiz + subtarefa = 2 níveis); `has_blocked_child boolean default false` (derivado, mantido pelo motor).
 - `agent_runs.channel_id` vira **nulo** para execuções `task`/`verify` sem canal de origem; mensagens de agente dessas
   execuções levam `task_id` e `channel_id` nulo (`messages.channel_id` nulo só quando `task_id` não nulo — check).
+- `approvals.channel_id` e `agent_questions.channel_id` aceitam nulo para solicitações originadas por execuções sem canal.
+- Nomes de times são únicos por organização entre times ativos; um time apagado não impede reutilizar seu nome.
 
 ## §2 Motor
 - **Atribuição e início:** agente → execução `task` desse agente (como hoje). Time → execução `task` do **líder**, com prompt
@@ -48,7 +50,7 @@ checklist de `docs/design/instrucoes-agente-principal.md`.
   `hasBlockedChild`. `mine=1` = tarefas cujo responsável sou eu ou criadas por mim em `blocked|in_review`.
 - Agentes: `AgentDTO` ganha `teams:{id,name}[]`, `activity:{state:'idle'|'working'|'waiting'|'offline', runId?, taskId?}`,
   `openTasks:number`. `PATCH /agents/:id` aceita `avatar` (validado por `parseAvatarConfig` de packages/ui).
-- Eventos: `team.updated {team}`, `team.deleted {teamId}`, `agent.activity {agentId, activity}`; `task.*` como hoje.
+- Eventos: `team.updated {team}`, `team.deleted {teamId}`, `agent.activity {agentId, activity}`; `run.delta`, `run.step`, aprovações e perguntas incluem `taskId` quando vinculados a uma tarefa. Sem canal, a entrega realtime segue a visibilidade da tarefa; `activity.taskId` só é enviado a quem também pode ver essa tarefa. `task.*` como hoje.
 
 ## Decisões da fatia 01 — backend
 - A conclusão humana usa `{summary, evidence:[{criterionId,text}]}`; a evidência precisa cobrir todos os critérios. `POST /tasks/:id/complete` só é permitido ao membro responsável. Se ele também criou a tarefa, o motor registra submissão e aprovação e conclui sem execução de verificação; se outra pessoa a criou, a tarefa vai para `in_review` e cria uma execução `verify` do verificador obrigatório. Sem `verifierAgentId`, usa o `workspace_bot` ativo da organização.

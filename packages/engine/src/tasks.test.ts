@@ -502,6 +502,108 @@ it('lets an assigned person submit evidence for verification and lets a creator 
   expect(fixture.queue.jobs).toHaveLength(1);
 });
 
+it('lets the assigned person comment on a task from another channel', async () => {
+  const fixture = await createEngineFixture();
+  fixtures.push(fixture);
+  const task = await fixture.engine.createTask({
+    orgId: fixture.orgId,
+    channelId: fixture.channelId,
+    author: { kind: 'member', memberId: fixture.memberId },
+    title: 'Private channel work',
+    criteria: ['The work is documented'],
+    assignee: { kind: 'member', id: fixture.outsiderMemberId },
+    verifierAgentId: fixture.yardieId,
+  });
+
+  const updated = await fixture.engine.commentOnTask({
+    orgId: fixture.orgId,
+    taskId: task.id,
+    memberId: fixture.outsiderMemberId,
+    body: 'I am working on this.',
+  });
+  expect(updated.id).toBe(task.id);
+  expect(
+    (await fixture.engine.loadTaskEvents(fixture.orgId, task.id)).map(
+      ({ kind }) => kind,
+    ),
+  ).toContain('commented');
+});
+
+it('lets a task creator comment without membership in the origin channel', async () => {
+  const fixture = await createEngineFixture();
+  fixtures.push(fixture);
+  const privateChannelId = newId();
+  await fixture.db.insert(schema.channels).values({
+    id: privateChannelId,
+    orgId: fixture.orgId,
+    name: 'creator-only-origin',
+  });
+  const task = await fixture.engine.createTask({
+    orgId: fixture.orgId,
+    originChannelId: privateChannelId,
+    author: { kind: 'member', memberId: fixture.memberId },
+    title: 'Creator comment',
+    criteria: ['The creator can add context'],
+    assignee: { kind: 'agent', id: fixture.yardieId },
+    verifierAgentId: fixture.yardieId,
+  });
+
+  const updated = await fixture.engine.commentOnTask({
+    orgId: fixture.orgId,
+    taskId: task.id,
+    memberId: fixture.memberId,
+    body: 'Additional context from the creator.',
+  });
+  expect(updated.id).toBe(task.id);
+  expect(
+    (await fixture.engine.loadTaskEvents(fixture.orgId, task.id)).map(
+      ({ kind }) => kind,
+    ),
+  ).toContain('commented');
+});
+
+it('counts task-tree depth including generated subtasks', async () => {
+  const fixture = await createEngineFixture();
+  fixtures.push(fixture);
+  const root = await fixture.engine.createTask({
+    orgId: fixture.orgId,
+    author: { kind: 'member', memberId: fixture.memberId },
+    title: 'Root',
+    criteria: ['Root done'],
+    assignee: { kind: 'agent', id: fixture.yardieId },
+    verifierAgentId: fixture.yardieId,
+    subtasks: [
+      {
+        title: 'Level two',
+        assignee: { kind: 'agent', id: fixture.outsiderAgentId },
+      },
+    ],
+  });
+  const [levelTwo] = await fixture.db
+    .select()
+    .from(schema.tasks)
+    .where(eq(schema.tasks.parentTaskId, root.id));
+  if (!levelTwo) throw new Error('Level-two task was not created');
+
+  await expect(
+    fixture.engine.createTask({
+      orgId: fixture.orgId,
+      parentTaskId: levelTwo.id,
+      author: { kind: 'member', memberId: fixture.memberId },
+      title: 'Would exceed three levels',
+      criteria: ['Work done'],
+      assignee: { kind: 'agent', id: fixture.yardieId },
+      verifierAgentId: fixture.yardieId,
+      subtasks: [
+        {
+          title: 'Fourth level',
+          assignee: { kind: 'agent', id: fixture.outsiderAgentId },
+        },
+      ],
+    }),
+  ).rejects.toThrow('Task nesting limit is 3 levels');
+});
+
 it('rejecting a parent reopens unfinished children and restarts only agent or team assignees', async () => {
   const fixture = await createEngineFixture();
   fixtures.push(fixture);
@@ -711,6 +813,65 @@ it('serializes a parent submission against a concurrent child completion', async
       ),
     );
   expect(childRuns.every(({ status }) => status === 'canceled')).toBe(true);
+});
+
+it('serializes parent submission against concurrent child creation', async () => {
+  const fixture = await createEngineFixture();
+  fixtures.push(fixture);
+  const parent = await fixture.engine.createTask({
+    orgId: fixture.orgId,
+    author: { kind: 'member', memberId: fixture.memberId },
+    title: 'Parent under review',
+    criteria: ['Parent result is ready'],
+    assignee: { kind: 'agent', id: fixture.yardieId },
+    verifierAgentId: fixture.yardieId,
+  });
+  const parentRunId = fixture.queue.jobs[0]?.payload.runId;
+  const criterionId = parent.criteria[0]?.id;
+  if (!parentRunId || !criterionId)
+    throw new Error('Parent task run was not created');
+  await fixture.db
+    .update(schema.agentRuns)
+    .set({ status: 'running' })
+    .where(eq(schema.agentRuns.id, parentRunId));
+
+  const [childCreation, parentSubmission] = await Promise.allSettled([
+    fixture.engine.createTask({
+      orgId: fixture.orgId,
+      parentTaskId: parent.id,
+      author: { kind: 'member', memberId: fixture.memberId },
+      title: 'Concurrent child',
+      criteria: ['Child result is ready'],
+      assignee: { kind: 'agent', id: fixture.outsiderAgentId },
+      verifierAgentId: fixture.yardieId,
+    }),
+    completeTask(
+      { db: fixture.db, events: { publish: () => {} } },
+      {
+        orgId: fixture.orgId,
+        runId: parentRunId,
+        agentId: fixture.yardieId,
+        turnSeq: 1,
+        summary: 'Parent done',
+        evidence: [{ criterionId, text: 'Parent evidence' }],
+      },
+    ),
+  ]);
+
+  expect(parentSubmission.status).toBe('fulfilled');
+  expect(await fixture.engine.loadTask(fixture.orgId, parent.id)).toMatchObject(
+    { status: 'in_review' },
+  );
+  const children = await fixture.db
+    .select()
+    .from(schema.tasks)
+    .where(eq(schema.tasks.parentTaskId, parent.id));
+  if (childCreation.status === 'fulfilled') {
+    expect(children).toHaveLength(1);
+    expect(children[0]?.status).toBe('in_review');
+  } else {
+    expect(children).toHaveLength(0);
+  }
 });
 
 it('does not start the assignee run until the verify run finishes rejecting', async () => {

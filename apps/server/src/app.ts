@@ -512,6 +512,38 @@ export function createApp({
         'Task is not visible to this member',
       );
   };
+  const canMemberSeeTask = async (
+    orgId: string,
+    taskId: string,
+    memberId: string,
+  ) => {
+    const [task] = await db
+      .select({
+        originChannelId: schema.tasks.originChannelId,
+        createdByMemberId: schema.tasks.createdByMemberId,
+        assigneeMemberId: schema.tasks.assigneeMemberId,
+      })
+      .from(schema.tasks)
+      .where(and(eq(schema.tasks.id, taskId), eq(schema.tasks.orgId, orgId)));
+    if (!task) return false;
+    if (
+      !task.originChannelId ||
+      task.createdByMemberId === memberId ||
+      task.assigneeMemberId === memberId
+    )
+      return true;
+    const [membership] = await db
+      .select({ id: schema.channelMembers.id })
+      .from(schema.channelMembers)
+      .where(
+        and(
+          eq(schema.channelMembers.orgId, orgId),
+          eq(schema.channelMembers.channelId, task.originChannelId),
+          eq(schema.channelMembers.memberId, memberId),
+        ),
+      );
+    return Boolean(membership);
+  };
   app.onError((error, c) => {
     if (error instanceof HttpError)
       return c.json(
@@ -606,8 +638,19 @@ export function createApp({
   });
   app.get('/api/orgs/:orgId/agents', async (c) => {
     const orgId = c.req.param('orgId');
-    await requireOrg(orgId, c.get('session').user.id);
-    return c.json({ agents: await engine.listAgents(orgId) });
+    const member = await requireOrg(orgId, c.get('session').user.id);
+    const agents = await engine.listAgents(orgId);
+    const visibleAgents = await Promise.all(
+      agents.map(async (agent) => {
+        const taskId = agent.activity.taskId;
+        if (!taskId || (await canMemberSeeTask(orgId, taskId, member.id)))
+          return agent;
+        const activity = { ...agent.activity };
+        delete activity.taskId;
+        return { ...agent, activity };
+      }),
+    );
+    return c.json({ agents: visibleAgents });
   });
   app.post('/api/orgs/:orgId/agents', async (c) => {
     const orgId = c.req.param('orgId');
