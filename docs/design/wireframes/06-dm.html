@@ -73,8 +73,9 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 .app[data-rail=true] .sec-h{justify-content:center}
 .app[data-rail=true] .sec-items{display:block}
 .app[data-rail=true] .it .badge{display:block;position:absolute;top:2px;right:6px;min-width:0;width:10px;height:10px;padding:0;font-size:0}
-.app[data-rail=true] .sb-foot{justify-content:center}
-.app[data-rail=true] .sb-foot .icon-btn{display:none}
+.app[data-rail=true] .sb-foot{flex-direction:column;justify-content:center;gap:6px;padding:10px 0}
+.app[data-rail=true] .sb-foot .me{display:none}
+.icon-btn.gear.on{background:var(--acsoft);color:var(--fg)}
 .tip{position:fixed;background:var(--s3);border:1px solid var(--line2);padding:4px 10px;border-radius:8px;font-size:12px;pointer-events:none;opacity:0;transition:opacity .12s;z-index:50;box-shadow:0 10px 30px -10px #000a}
 
 /* ===== Cabeçalho do canal ===== */
@@ -232,10 +233,8 @@ label.f{display:grid;gap:6px;font-size:12.5px;color:var(--mut);font-weight:550}
       <div class="sec" data-open="true">
         <div class="sec-h"><span class="chev">▾</span><span>Mensagens diretas</span><span class="icon-btn add" style="width:22px;height:22px" data-modal="dm" title="Nova mensagem">+</span></div>
         <div class="sec-items" id="dmList">
-          <div class="it on" data-go="dm" id="dmYardie" data-tip="Yardie · trabalhando"><span class="av dm" style="--h:215">Y<i class="st work"></i></span><span class="lbl">Yardie</span></div>
-          <div class="it" data-go="dm-vazia" data-tip="Revisor · online"><span class="av dm" style="--h:340">R<i class="st on"></i></span><span class="lbl">Revisor</span></div>
-          <div class="it" data-tip="Ana · offline · 2 não lidas"><span class="av dm" style="--h:30">A<i class="st"></i></span><span class="lbl">Ana</span><span class="badge">2</span></div>
-          <div class="it" data-tip="Marina (pessoa)"><span class="av dm" style="--h:170">M</span><span class="lbl">Marina</span></div>
+          <div class="it" data-tip="Ana · 2 não lidas"><span class="av dm" style="--h:30">A</span><span class="lbl">Ana</span><span class="badge">2</span></div>
+          <div class="it" data-tip="Marina"><span class="av dm" style="--h:170">M</span><span class="lbl">Marina</span></div>
         </div>
       </div>
 
@@ -247,15 +246,17 @@ label.f{display:grid;gap:6px;font-size:12.5px;color:var(--mut);font-weight:550}
       </div>
 
       <div class="sec" data-open="true">
-        <div class="sec-h"><span class="chev">▾</span><span>Agentes</span></div>
-        <div class="sec-items">
-          <div class="it" data-tip="Yardie · trabalhando"><span class="av" style="--h:215">Y<i class="st work"></i></span><span class="lbl">Yardie</span></div>
-          <div class="it" data-tip="Revisor · online"><span class="av" style="--h:340">R<i class="st on"></i></span><span class="lbl">Revisor</span></div>
+        <div class="sec-h"><span class="chev">▾</span><span>Agentes</span><span class="icon-btn add" style="width:22px;height:22px" title="Novo agente">+</span></div>
+        <div class="sec-items" id="agList">
+          <div class="it on" data-go="dm" id="dmYardie" data-tip="Yardie · trabalhando · Enviar mensagem" title="Enviar mensagem"><span class="av" style="--h:215">Y<i class="st work"></i></span><span class="lbl">Yardie</span></div>
+          <div class="it" data-go="dm-vazia" id="agRevisor" data-tip="Revisor · online · Enviar mensagem" title="Enviar mensagem"><span class="av" style="--h:340">R<i class="st on"></i></span><span class="lbl">Revisor</span></div>
+          <div class="it" data-tip="Renato Augusto · aguardando você · 1 aprovação" title="Enviar mensagem"><span class="av" style="--h:270">R<i class="st wait" style="--glow:rgba(224,176,79,.6)"></i></span><span class="lbl">Renato Augusto</span><span class="badge warn">1</span></div>
         </div>
       </div>
     </div>
     <div class="sb-foot">
       <span class="av" style="--h:170">D</span><span class="me">Dev</span>
+      <button class="icon-btn gear" id="gearBtn" data-tip="Agentes e times" title="Agentes e times" aria-label="Agentes e times">⚙</button>
       <button class="icon-btn" id="themeBtn" title="Tema">◐</button>
     </div>
   </aside>
@@ -267,7 +268,7 @@ label.f{display:grid;gap:6px;font-size:12.5px;color:var(--mut);font-weight:550}
         <span class="av lg" style="--h:215;width:34px;height:34px;border-radius:50%">Y<i class="st work" style="border-color:var(--bg)"></i></span>
         <div><div class="h-title" style="line-height:1.2">Yardie</div><div class="h-meta" style="line-height:1.2"><span style="color:var(--actx)">● trabalhando</span> · agente chefe</div></div>
         <div class="sp"></div>
-        <button class="btn ghost" data-panelview="agente" title="Ver perfil do agente">Perfil</button><button class="btn ghost" data-panelview="conv" title="Conversas do agente com outros agentes">Conversas</button>
+        <button class="btn ghost" data-panelview="agente" title="Perfil, conversas e tarefas do agente">Perfil</button>
         <div class="pill-tog" title="Painel lateral"><button class="pnlBtn">▥</button></div>
       </header>
       <!-- cabeçalho: canal -->
@@ -333,13 +334,13 @@ label.f{display:grid;gap:6px;font-size:12.5px;color:var(--mut);font-weight:550}
     <!-- ============ PAINEL DIREITO ============ -->
     <aside class="panel"><div class="panel-in">
       <div class="panel-h">
-        <div class="seg" id="seg"><span class="thumb" style="width:calc((100% - 4px)/4)"></span><button class="on" data-v="agente">Agente</button><button data-v="conv">Conversas</button><button data-v="tarefa">Tarefa</button><button data-v="ativ">Atividade</button></div>
+        <div class="seg" id="seg"><span class="thumb" style="width:calc((100% - 4px)/4)"></span><button class="on" data-v="agente">Perfil</button><button data-v="conv">Conversas</button><button data-v="tarefa">Tarefas</button><button data-v="ativ">Atividade</button></div>
         <button class="icon-btn" id="closePnl" title="Ocultar painel">✕</button>
       </div>
       <div class="panel-body">
         <div class="view on" id="v-agente">
           <div style="display:flex;gap:12px;align-items:center"><span class="av lg" style="--h:215;border-radius:50%">Y<i class="st work" style="border-color:var(--side)"></i></span><div style="flex:1"><h3 style="font-size:16px">Yardie</h3><small style="color:var(--sub)">@yardie · chefe · trabalhando</small></div></div>
-          <div style="display:flex;gap:8px;margin-top:14px"><button class="btn pri" data-go="dm" style="flex:1;justify-content:center">✉ Mensagem</button><button class="btn sec2">Editar</button></div>
+          <div style="display:flex;gap:8px;margin-top:14px"><button class="btn sec2" style="flex:1;justify-content:center">Editar agente</button></div>
           <div class="k">Sobre</div><p style="color:var(--mut)">Agente chefe do Time Dev. Delega tarefas e responde em canais e DMs.</p>
           <div class="k">Modelo</div><p style="color:var(--mut)">claude-sonnet</p>
         </div>
@@ -367,10 +368,19 @@ label.f{display:grid;gap:6px;font-size:12.5px;color:var(--mut);font-weight:550}
           </div>
         </div>
         <div class="view" id="v-tarefa">
+          <div id="tk-list">
+            <div class="k" style="margin-top:0">Tarefas de Yardie · 2</div>
+            <div class="conv-it" id="openTk"><div style="flex:1;min-width:0"><b>Deploy em produção</b><br><small style="color:var(--sub)">2/2 critérios · há 2 min</small></div><span class="tag ok">concluída</span></div>
+            <div class="conv-it"><div style="flex:1;min-width:0"><b>Checklist de release</b><br><small style="color:var(--sub)">1/3 critérios · hoje</small></div><span class="tag info">em andamento</span></div>
+            <p style="color:var(--sub);font-size:12.5px;margin-top:10px">Tarefas atribuídas a este agente (ver/editar = painel; criar = modal em Tarefas).</p>
+          </div>
+          <div id="tk-view" style="display:none">
+          <a class="back" id="backTk">← Tarefas</a>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><h3 style="font-size:16px;flex:1">Deploy em produção</h3><span class="tag ok">concluída</span></div>
           <p style="color:var(--mut);margin-top:6px">Publicar a versão 2 e avisar o time.</p>
           <div class="k">Pessoas</div><div class="mem"><span class="av" style="--h:215">Y</span><div style="flex:1">Yardie<br><small style="color:var(--sub)">Responsável</small></div></div>
           <div class="k">Critérios de aceite · 2/2</div><div class="crit d">✓ Build publicado</div><div class="crit d">✓ Time avisado</div>
+          </div>
         </div>
         <div class="view" id="v-ativ">
           <div class="k" style="margin-top:0">Atividade da tarefa</div>
@@ -389,12 +399,12 @@ label.f{display:grid;gap:6px;font-size:12.5px;color:var(--mut);font-weight:550}
 <div class="scrim" id="m-dm"><div class="modal" role="dialog" aria-label="Nova mensagem">
   <header><h3>Nova mensagem</h3><button class="icon-btn" data-close>✕</button></header>
   <div class="body">
-    <label class="f">Para<input class="in" id="dmSearch" placeholder="Buscar pessoa ou agente…"></label>
+    <label class="f">Para<input class="in" id="dmSearch" placeholder="Buscar pessoa…"></label>
     <div class="res-list" id="dmRes">
-      <div class="mem hl" data-name="Yardie"><span class="av" style="--h:215">Y<i class="st work" style="border-color:var(--s1)"></i></span><div style="flex:1">Yardie<br><small style="color:var(--sub)">Agente · trabalhando</small></div></div>
-      <div class="mem" data-name="Revisor"><span class="av" style="--h:340">R<i class="st on" style="border-color:var(--s1)"></i></span><div style="flex:1">Revisor<br><small style="color:var(--sub)">Agente · online</small></div></div>
-      <div class="mem" data-name="Marina"><span class="av" style="--h:170">M</span><div style="flex:1">Marina<br><small style="color:var(--sub)">Pessoa</small></div></div>
+      <div class="mem hl" data-name="Marina"><span class="av" style="--h:170">M</span><div style="flex:1">Marina<br><small style="color:var(--sub)">Pessoa</small></div></div>
+      <div class="mem" data-name="Ana"><span class="av" style="--h:30">A</span><div style="flex:1">Ana<br><small style="color:var(--sub)">Pessoa</small></div></div>
     </div>
+    <p style="color:var(--sub);font-size:12.5px;margin-top:10px">Para falar com um agente, clique no avatar dele em <b>Agentes</b> na lateral (ou use ⌘K). Se só você está no workspace: “Só você por aqui”.</p>
   </div>
   <footer><button class="btn ghost" data-close>Cancelar</button><button class="btn pri" id="startDm">Abrir conversa</button></footer>
 </div></div>
@@ -427,7 +437,11 @@ $('#closePnl').onclick=()=>setPanel(false);
 function view(v){$$('#seg button').forEach((b,i)=>{b.classList.toggle('on',b.dataset.v===v);if(b.dataset.v===v)$('#seg .thumb').style.transform=`translateX(${i*100}%)`});$$('.view').forEach(x=>x.classList.toggle('on',x.id==='v-'+v))}
 $$('#seg button').forEach(b=>b.onclick=()=>view(b.dataset.v));
 $$('[data-panelview]').forEach(c=>c.onclick=()=>{setPanel(true);view(c.dataset.panelview)});
-$$('[data-open-task]').forEach(c=>c.onclick=()=>{setPanel(true);view('tarefa')});
+const tkOpen=o=>{$('#tk-list').style.display=o?'none':'block';$('#tk-view').style.display=o?'block':'none'};
+$$('[data-open-task]').forEach(c=>c.onclick=()=>{setPanel(true);view('tarefa');tkOpen(true)});
+$('#openTk').onclick=()=>tkOpen(true);$('#backTk').onclick=()=>tkOpen(false);
+$('#gearBtn').onclick=()=>toastMsg('⚙ Abre “Agentes e times” (03-agentes.html)');
+function toastMsg(m){const t=document.createElement('div');t.className='toast';t.textContent=m;$('#toasts').append(t);setTimeout(()=>t.remove(),3000)}
 $('#openConv').onclick=()=>{$('#conv-list').style.display='none';$('#conv-view').style.display='block'};$('#backConv').onclick=()=>{$('#conv-view').style.display='none';$('#conv-list').style.display='block'};
 // modais
 $$('[data-modal]').forEach(b=>b.onclick=e=>{e.stopPropagation();$('#m-'+b.dataset.modal).classList.add('show');setTimeout(()=>$('#m-'+b.dataset.modal+' .in')?.focus(),60)});
@@ -439,7 +453,7 @@ $$('#dmRes .mem').forEach(m=>m.onclick=()=>{$$('#dmRes .mem').forEach(x=>x.class
 $('#startDm').onclick=function(){this.classList.add('loading');setTimeout(()=>{this.classList.remove('loading');this.closest('.scrim').classList.remove('show');go('dm')},700)};
 // toast de DM recebida fora da DM (some em 5 s)
 function toast(){go('canal');const t=document.createElement('div');t.className='toast';t.innerHTML='<span class="av" style="--h:340">R</span><div><b>Revisor</b> enviou uma mensagem<div class="pv">Revisei o PR, ficou ótimo.</div></div>';t.onclick=()=>{t.remove();go('dm-vazia')};$('#toasts').append(t);setTimeout(()=>t.remove(),5000);
- const sb=$$('#dmList .it')[1];if(sb&&!sb.querySelector('.badge')){const b=document.createElement('span');b.className='badge';b.textContent='1';sb.append(b)}}
+ const sb=$('#agRevisor');if(sb&&!sb.querySelector('.badge')){const b=document.createElement('span');b.className='badge';b.textContent='1';sb.append(b)}}
 $('#toastBtn').onclick=toast;
 </script>
 </body>

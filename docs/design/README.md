@@ -20,7 +20,7 @@ layout, padrões de sobreposição, hierarquia e movimento**.
 | `03-agentes.html` | Agentes e Times: cartões, painel de detalhes/edição, **builder de avatar** (usa o `AgentAvatar` real), criar time |
 | `04-login-mobile.html` | Login (erro/loading) e mobile 360px: gaveta, folha de baixo, tela cheia, barra inferior |
 | `05-estados-chat.html` | Selos, aprovação, pergunta, tarefa no chat, trabalhando, falha, offline, autocomplete, toasts |
-| `06-dm.html` | Passo 6: seção "Mensagens diretas" na lateral, tela de DM, selo "via tarefa", passo "Enviou para…" (bloco e Atividade), toast de DM, botão "Mensagem", estados vazio/carregando |
+| `06-dm.html` | Passo 6 (revisado em 2026-11-18, `design-dm-agentes`): DM com agente aberta pelo avatar na lateral, seção "Mensagens diretas" só com pessoas, engrenagem no rodapé, tela de DM, selo "via tarefa", passo "Enviou para…" (bloco e Atividade), toast de DM, botão "Mensagem", estados vazio/carregando |
 
 Os avatares em letras nos wireframes 01, 02, 04 e 05 são **placeholders**: o produto usa `AgentAvatar`
 (`packages/ui`), como no 03.
@@ -61,12 +61,13 @@ Os avatares em letras nos wireframes 01, 02, 04 e 05 são **placeholders**: o pr
 4. Cabeçalho com `backdrop-filter` (vidro) sobre o fundo.
 
 ### Lateral (estilo Slack)
-- Seções recolhíveis: **Canais, Tarefas, Agentes, Times**; "+" aparece no hover da seção.
+- Seções recolhíveis: **Canais, Mensagens diretas (só pessoas), Tarefas, Agentes, Times**; "+" aparece no hover da seção.
+- **Rodapé:** avatar/nome do usuário, **engrenagem ⚙ "Agentes e times"** (abre `/agents`) e tema. Não há mais item "⚙ Agentes e times" na seção Agentes.
 - Item ativo: fundo `--acsoft` + barra de acento de 3px à esquerda (animada).
 - Agentes com **avatar + ponto de estado** (trabalhando pulsa, aguardando âmbar, online verde, offline cinza).
 - Badges: acento = não lido; âmbar = pendência que exige ação do humano.
 - Busca/atalho `⌘K` no topo. `[` alterna lateral recolhida.
-- **Recolhida (68px):** só ícones/avatares; badge vira ponto; nome em tooltip à direita.
+- **Recolhida (68px):** só ícones/avatares; badge vira ponto; nome em tooltip à direita. O rodapé empilha avatar, ⚙ e tema na vertical.
 
 ### Painel direito
 - Largura 360px, entra com slide + fade; abas em controle segmentado com "thumb" deslizante.
@@ -156,7 +157,7 @@ Ordem sugerida: **F1 → F2 → F3 → F4 → F5** (F1 destrava as demais).
 - Modal Nova tarefa: título, descrição, **Atribuir a** (agente/time/pessoa), verificador, critérios, subtarefas.
 
 ### F4 — Agentes e Times (`/agents`)
-- Página com abas Agentes/Times, cartões com atividade ao vivo, modelo, time e contador.
+- Página com abas Agentes/Times, cartões com atividade ao vivo, modelo, time e contador. Acesso pela **engrenagem do rodapé da lateral**. A **foto do agente no cartão abre a DM** dele (💬 no hover); o resto do cartão só abre o painel.
 - Painel de detalhes/edição (substitui o formulário lateral de hoje); zona de perigo.
 - **Modal "Novo agente" em 3 etapas** com **builder de avatar** (opções de `AvatarConfig`: pele, cabelo,
   cor do cabelo, olhos, barba, óculos, cabeça, roupa, cor da roupa, fundo, crachá; "Surpreenda-me",
@@ -191,12 +192,16 @@ Ordem sugerida: **F1 → F2 → F3 → F4 → F5** (F1 destrava as demais).
 
 ## Mensagens diretas e `send_message` (passo 6 — `06-dm.html`)
 
-- **Lateral:** seção "Mensagens diretas" logo após Canais; item = avatar + nome do outro participante, ponto de estado se for agente, badge de acento com não lidas; "+" (hover da seção) abre o modal **Nova mensagem** (busca pessoa/agente). Canais também ganham badge de não lidas. Recolhida (68px): badge vira ponto e o nome vai para tooltip.
-- **Tela de DM = tela de canal sem "Nova tarefa" e sem configurar.** Cabeçalho com avatar, nome e estado do outro; botão fantasma "Perfil" abre o painel do agente. Composer sem exigir `@`: na DM o agente sempre responde.
-- **Painel do agente** tem o botão primário "Mensagem" (abre a DM); a mesma ação existe na lista de pessoas do painel do canal.
+- **Como se inicia uma DM com agente (decisão 2026-11-18):** clicar no **avatar ou no nome** do agente na seção Agentes da lateral (a linha inteira é um alvo só) ou na **foto do agente** no cartão de "Agentes e times". Se ainda não há DM, o clique a cria (idempotente) e abre já a tela vazia "Comece a conversa com X". O agente da lateral fica destacado enquanto a DM dele está aberta. O ⌘K também acha agentes e abre a DM.
+- **Lateral:** a seção "Mensagens diretas" lista **apenas conversas com pessoas** (avatar + nome, badge de acento com não lidas); DM com agente **não** aparece ali. "+" (hover da seção) abre o modal **Nova mensagem**, **só com pessoas** (busca pessoa); texto de ajuda "Para falar com um agente, clique no avatar dele em Agentes" e vazio "Só você por aqui". Canais também ganham badge de não lidas.
+- **Badge do agente na lateral:** **um só por linha, prioridade âmbar > acento**: âmbar = aprovação pendente (exige ação), senão acento = não lidas da DM; o tooltip lista os dois ("2 não lidas · 1 aprovação"). O ponto de estado do avatar continua (trabalhando pulsa, aguardando âmbar, online verde, offline cinza). Recolhida (68px): o badge vira ponto e o tooltip diz "Yardie · trabalhando · Enviar mensagem".
+- **Engrenagem:** no rodapé da lateral, abre direto `/agents` (Agentes e times); igual expandida, recolhida (empilhada) e na gaveta mobile; tooltip "Agentes e times". O "+" de novo agente continua no cabeçalho da seção Agentes.
+- **Tela de DM = tela de canal sem "Nova tarefa" e sem configurar.** Cabeçalho com avatar, nome e estado do outro; **um botão fantasma "Perfil"** abre o painel do agente (a "página do agente" é a DM + este painel). Composer sem exigir `@`: na DM o agente sempre responde.
+- **Painel do agente na DM:** abas **Perfil · Conversas · Tarefas · Atividade**. Perfil tem "Editar agente" (só dono) — o botão "Mensagem" só existe fora da DM: no painel do agente em "Agentes e times" e na lista de pessoas do painel do canal. **Tarefas** (nova) lista as tarefas atribuídas ao agente; abrir uma mostra o detalhe no painel com "← Tarefas" (fatia futura opcional: o resto da navegação independe dela).
+- **Mobile:** a gaveta tem as mesmas seções e a ⚙ no rodapé; a DM do agente abre em tela cheia e "Perfil" abre o painel em tela cheia.
 - **Mensagem enviada por tarefa** (`sentByTask`): selo neutro "via tarefa <título>" ao lado do autor; clicar abre a tarefa no painel direito (ver/editar = painel, regra do §5).
 - **Passo `message_sent`:** "Enviou para #canal" / "Enviou DM para <nome>" (nome com link) no bloco de passos da execução e, igual, na aba Atividade da tarefa.
 - **Toast** de DM recebida fora dela: avatar, remetente e prévia; clicar abre a DM; some em 5s.
 - **DM agente↔agente não entra na lateral:** "Mensagens diretas" só lista DMs em que o humano participa.
-- **Aba "Conversas" no painel do agente** (também acessível pelo botão "Conversas" no cabeçalho da DM): lista as DMs do agente com outros agentes ("Yardie ↔ Revisor · 3 msgs · há 2 min"). Clicar abre a conversa **no próprio painel**, somente leitura: selo "conversa entre agentes", mensagens com bloco de execução recolhível e selo "via tarefa", **sem composer**; "← Conversas" volta à lista. Exemplo no wireframe: Yardie pede revisão ao Revisor via `send_message` e o Revisor responde.
+- **Aba "Conversas" no painel do agente** (aberto pelo botão "Perfil" no cabeçalho da DM): lista as DMs do agente com outros agentes ("Yardie ↔ Revisor · 3 msgs · há 2 min"). Clicar abre a conversa **no próprio painel**, somente leitura: selo "conversa entre agentes", mensagens com bloco de execução recolhível e selo "via tarefa", **sem composer**; "← Conversas" volta à lista. Exemplo no wireframe: Yardie pede revisão ao Revisor via `send_message` e o Revisor responde.
 - **Estados:** DM vazia ("Comece a conversa com X"), carregando (skeleton), agente trabalhando/offline como no `05`.
