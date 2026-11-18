@@ -302,6 +302,7 @@ describe('A9: selo "via tarefa"', () => {
             handle: 'yardie',
             avatar: null,
           },
+          runId: 'r9',
           sentByTask: { id: 't9', title: 'Deploy em produção' },
         },
       ]),
