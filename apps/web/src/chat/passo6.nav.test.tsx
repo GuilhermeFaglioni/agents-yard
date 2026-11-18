@@ -131,18 +131,52 @@ describe('nav-dm: lateral', () => {
     expect(screen.getByRole('tooltip').textContent).toContain(T('dmSend'));
   });
 
-  it('engrenagem no rodapé abre /agents; some o item da seção Agentes', () => {
+  it('⚙ ao lado do + em Agentes abre /agents; rodapé tem Configurações e tema', () => {
     const onNavigate = mock((_: string) => {});
     sidebar({ onNavigate });
-    expect(within(agentSection()).queryByText(T('agentsAndTeams'))).toBeNull();
-    const foot = document.querySelector('.ay-sb-foot') as HTMLElement;
-    fireEvent.click(
-      within(foot).getByRole('button', { name: T('agentsAndTeams') }),
-    );
+    const head = agentSection().querySelector('.ay-sec-h') as HTMLElement;
+    const gear = within(head).getByRole('button', {
+      name: T('agentsAndTeams'),
+    });
+    expect(
+      within(head).getByRole('button', { name: T('agentNew') }),
+    ).toBeTruthy();
+    fireEvent.click(gear);
     expect(onNavigate).toHaveBeenCalledWith('/agents');
+    const foot = document.querySelector('.ay-sb-foot') as HTMLElement;
+    expect(
+      within(foot).queryByRole('button', { name: T('agentsAndTeams') }),
+    ).toBeNull();
+    fireEvent.click(within(foot).getByRole('button', { name: T('settings') }));
+    expect(onNavigate).toHaveBeenCalledWith('/settings');
     expect(
       within(foot).getByRole('button', { name: T('themeToggle') }),
     ).toBeTruthy();
+  });
+
+  it('⚙ de Agentes: ativo em /agents; visível a não-owner e recolhida, com tooltip', () => {
+    const { unmount } = sidebar({ pathname: '/agents', isOwner: false });
+    const gear = within(agentSection()).getByRole('button', {
+      name: T('agentsAndTeams'),
+    });
+    expect(gear.getAttribute('aria-current')).toBe('page');
+    unmount();
+    sidebar({ rail: true });
+    const g = within(agentSection()).getByRole('button', {
+      name: T('agentsAndTeams'),
+    });
+    fireEvent.mouseEnter(g);
+    expect(screen.getByRole('tooltip').textContent).toBe(T('agentsAndTeams'));
+  });
+
+  it('⚙ do rodapé fica ativo em /settings', () => {
+    sidebar({ pathname: '/settings' });
+    const foot = document.querySelector('.ay-sb-foot') as HTMLElement;
+    expect(
+      within(foot)
+        .getByRole('button', { name: T('settings') })
+        .getAttribute('aria-current'),
+    ).toBe('page');
   });
 
   it('"+" de novo agente continua', () => {
