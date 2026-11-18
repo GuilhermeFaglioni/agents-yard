@@ -62,10 +62,12 @@ describe('MachineHub', () => {
     const { db, socket, hub } = await connectedHub();
     cleanup.push(() => db.$client.close());
     const calls: string[] = [];
+    const inputs: unknown[] = [];
     const relayHub = createMachineHub({
       db,
       mcpCall: (call, turn) => {
         calls.push(`${call.kind}:${call.name ?? ''}:${turn.runId}`);
+        inputs.push(call.input);
         return {
           type: 'mcp.result',
           id: call.id,
@@ -130,7 +132,29 @@ describe('MachineHub', () => {
       ok: true,
       result: { tools: [] },
     });
-    expect(calls).toEqual(['list::run']);
+    await relayHub.message(
+      relaySocket,
+      JSON.stringify({
+        type: 'mcp.call',
+        id: 'send-message',
+        turnId: request.id,
+        toolToken: 'active-turn-token',
+        kind: 'call',
+        name: 'send_message',
+        input: {
+          to: '#geral',
+          text: 'Deploy concluído.',
+          mentions: ['revisor'],
+        },
+        workdir: '/tmp/agent',
+        home: '/tmp/home',
+      }),
+    );
+    expect(calls).toEqual(['list::run', 'call:send_message:run']);
+    expect(inputs).toEqual([
+      undefined,
+      { to: '#geral', text: 'Deploy concluído.', mentions: ['revisor'] },
+    ]);
     await relayHub.message(
       relaySocket,
       JSON.stringify({

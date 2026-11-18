@@ -1732,9 +1732,41 @@ it('A8: prompt de chefe respeita a ordem fixa de contexto, mensagem e regras', a
         'Contexto recente do canal (não responda a isto):',
         '---',
         'Responda agora a Member: mensagem atual',
-        'Responda só à mensagem atual; não comente suas respostas ou silêncios anteriores. Para pedir algo a outro agente use `delegate`; @menção no seu texto não chama ninguém. Se a pessoa pedir para você acionar outro agente ("pede pro X", "pergunta ao X"), use `delegate` em vez de responder você mesmo.',
+        'Responda só à mensagem atual; não comente suas respostas ou silêncios anteriores. Para pedir algo a outro agente use `delegate`; @menção no seu texto não chama ninguém. Se a pessoa pedir para você acionar outro agente ("pede pro X", "pergunta ao X"), use `delegate` em vez de responder você mesmo. Para falar em outro canal ou com alguém diretamente, use `send_message`.',
         'Se for conversa entre pessoas, chame `stay_silent` e não escreva nada. Se outro agente do elenco é mais adequado, use `delegate`. Senão, faça você mesmo.',
       ].join('\n'),
+    );
+  } finally {
+    await f.close();
+  }
+});
+
+it('A3: prompt de tarefa orienta comunicação pelo send_message', async () => {
+  let prompt = '';
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run(turn) {
+      prompt = turn.prompt;
+      yield { type: 'done', text: 'ok', sessionId: null };
+    },
+  }));
+  try {
+    await f.engine.createTask({
+      orgId: f.orgId,
+      channelId: f.channelId,
+      author: { kind: 'member', memberId: f.memberId },
+      title: 'Avisar o canal',
+      criteria: ['O canal recebeu a mensagem'],
+      assigneeAgentId: f.yardieId,
+      verifierAgentId: f.yardieId,
+    });
+    const runId = f.queue.jobs[0]?.payload.runId;
+    if (!runId) throw new Error('Task run was not queued');
+
+    await f.engine.executeRun(runId);
+
+    expect(prompt).toContain(
+      'Se a tarefa pede comunicar algo no chat, use `send_message`; seu texto final não aparece no chat.',
     );
   } finally {
     await f.close();
@@ -1809,7 +1841,7 @@ it('A8: prompt de filha usa task exata após contexto e elenco', async () => {
         '---',
         '@yardie pediu: Compare os argumentos sem resumir o contexto.',
         'Agentes neste canal:\n@yardie — Yardie: ',
-        'Responda só à mensagem atual; não comente suas respostas ou silêncios anteriores. Para pedir algo a outro agente use `delegate`; @menção no seu texto não chama ninguém. Se a pessoa pedir para você acionar outro agente ("pede pro X", "pergunta ao X"), use `delegate` em vez de responder você mesmo.',
+        'Responda só à mensagem atual; não comente suas respostas ou silêncios anteriores. Para pedir algo a outro agente use `delegate`; @menção no seu texto não chama ninguém. Se a pessoa pedir para você acionar outro agente ("pede pro X", "pergunta ao X"), use `delegate` em vez de responder você mesmo. Para falar em outro canal ou com alguém diretamente, use `send_message`.',
       ].join('\n'),
     );
   } finally {
