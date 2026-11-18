@@ -430,7 +430,14 @@ describe('server API', () => {
         createdAt: createdAt[1],
       },
     ]);
-    const headers = { cookie: owner.cookie };
+    const reader = await createTestSession(db);
+    await db.insert(schema.members).values({
+      id: newId(),
+      orgId,
+      userId: reader.user.id,
+      role: 'member',
+    });
+    const headers = { cookie: reader.cookie };
 
     const listed = await app.request(`/api/orgs/${orgId}/channels`, {
       headers,
@@ -465,7 +472,7 @@ describe('server API', () => {
     const write = await app.request(messagesPath, {
       method: 'POST',
       headers: {
-        cookie: owner.cookie,
+        cookie: reader.cookie,
         origin: 'http://localhost:3000',
         'content-type': 'application/json',
       },
