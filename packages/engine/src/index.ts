@@ -8,9 +8,9 @@ import {
 import {
   addChannelMember,
   createChannel,
+  listAgentDms,
   listChannelMembers,
   listChannels,
-  listAgentDms,
   loadChannel,
   markChannelRead,
   openDm,
@@ -150,9 +150,9 @@ export type { ChannelInput, ChannelPatch } from './channels';
 export {
   addChannelMember,
   createChannel,
+  listAgentDms,
   listChannelMembers,
   listChannels,
-  listAgentDms,
   loadChannel,
   markChannelRead,
   openDm,
