@@ -1775,6 +1775,10 @@ export function createRunHandlers({
     const usageEvents: UsageEvent[] = [];
     const deltaTexts: string[] = [];
     const hiddenGatewayToolUseIds = new Set<string>();
+    const pendingSendMessageCalls = new Map<
+      string,
+      Extract<BrainEvent, { type: 'tool_call' }>
+    >();
     let finalText = '';
     let sawDone = false;
     let doneSessionId: string | null = null;
@@ -1782,6 +1786,12 @@ export function createRunHandlers({
     let fail: Failure | undefined;
     let lastHeartbeatAt = now.getTime();
     const publish = async (ev: EngineEvent) => events.publish(ev);
+    const publishToolStep = async (
+      toolEvent: Extract<BrainEvent, { type: 'tool_call' | 'tool_result' }>,
+    ) => {
+      const step = await saveToolEvent(db, run, toolEvent, clock);
+      if (step) await events.publish(step as unknown as EngineEvent);
+    };
     await publish({
       type: 'run.updated',
       orgId: run.orgId,
@@ -1826,27 +1836,42 @@ export function createRunHandlers({
         }
         turnEvents.push(ev);
         if (ev.type === 'tool_call' || ev.type === 'tool_result') {
-          const hiddenCall =
+          if (
             ev.type === 'tool_call' &&
-            [
-              'delegate',
-              'stay_silent',
-              'create_task',
-              'complete_task',
-              'report_blocker',
-              'approve_task',
-              'reject_task',
-            ].includes(ev.name.replace(/^mcp__yard__/, ''));
-          const hiddenMcpCall =
-            ev.type === 'tool_call' && ev.name.startsWith('mcp__yard__');
-          if (hiddenCall || hiddenMcpCall)
-            hiddenGatewayToolUseIds.add(ev.toolUseId);
-          const hiddenResult =
+            ev.name === 'mcp__yard__send_message'
+          ) {
+            pendingSendMessageCalls.set(ev.toolUseId, ev);
+          } else if (
             ev.type === 'tool_result' &&
-            hiddenGatewayToolUseIds.delete(ev.toolUseId);
-          if (!hiddenCall && !hiddenResult) {
-            const step = await saveToolEvent(db, run, ev, clock);
-            if (step) await events.publish(step as unknown as EngineEvent);
+            pendingSendMessageCalls.has(ev.toolUseId)
+          ) {
+            const call = pendingSendMessageCalls.get(ev.toolUseId);
+            pendingSendMessageCalls.delete(ev.toolUseId);
+            if (!ev.ok && call) {
+              await publishToolStep(call);
+              await publishToolStep(ev);
+            }
+          } else {
+            const hiddenCall =
+              ev.type === 'tool_call' &&
+              [
+                'delegate',
+                'stay_silent',
+                'create_task',
+                'complete_task',
+                'report_blocker',
+                'approve_task',
+                'reject_task',
+              ].includes(ev.name.replace(/^mcp__yard__/, ''));
+            const hiddenMcpCall =
+              ev.type === 'tool_call' && ev.name.startsWith('mcp__yard__');
+            if (hiddenCall || hiddenMcpCall)
+              hiddenGatewayToolUseIds.add(ev.toolUseId);
+            const hiddenResult =
+              ev.type === 'tool_result' &&
+              hiddenGatewayToolUseIds.delete(ev.toolUseId);
+            if (!hiddenCall && !hiddenMcpCall && !hiddenResult)
+              await publishToolStep(ev);
           }
         }
         if (ev.type === 'session') observedSessionId = ev.sessionId;
@@ -1859,6 +1884,8 @@ export function createRunHandlers({
         retryable: true,
       };
     }
+    for (const call of pendingSendMessageCalls.values())
+      await publishToolStep(call);
     if (!fail && !sawDone)
       fail = {
         code: 'crashed',

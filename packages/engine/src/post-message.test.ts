@@ -4,6 +4,7 @@ import { createTestDb } from '@agents-yard/db/testing';
 import { eq } from 'drizzle-orm';
 import { createEngine, MemoryJobQueue } from './index';
 import { createEngineFixture } from './test-utils';
+import type { EngineEvent } from './types';
 
 it('A1: postMessage cria mensagem, execução e job com chave por tentativa', async () => {
   const db = await createTestDb();
@@ -235,11 +236,12 @@ it('A7: mensagem em DM pessoa-pessoa publica unread ao outro membro', async () =
       },
     ]);
 
+    const body = 'Oi, consegue olhar isso? '.repeat(10);
     const posted = await f.engine.postMessage({
       orgId: f.orgId,
       channelId,
       author: { kind: 'member', memberId: f.memberId },
-      body: 'Oi, consegue olhar isso?',
+      body,
     });
 
     expect(posted.runs).toEqual([]);
@@ -252,6 +254,21 @@ it('A7: mensagem em DM pessoa-pessoa publica unread ao outro membro', async () =
         unread: 1,
       }),
     );
+    const notifications = (f.events as EngineEvent[]).filter(
+      (event): event is Extract<EngineEvent, { type: 'notification' }> =>
+        event.type === 'notification',
+    );
+    expect(notifications).toHaveLength(1);
+    expect(notifications[0]).toMatchObject({
+      type: 'notification',
+      orgId: f.orgId,
+      memberId: f.outsiderMemberId,
+      kind: 'dm',
+      channelId,
+      from: { kind: 'member', id: f.memberId, name: 'Member' },
+      preview: body.slice(0, 160),
+    });
+    expect(notifications[0]?.preview.length).toBeLessThanOrEqual(160);
   } finally {
     await f.close();
   }

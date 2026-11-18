@@ -211,6 +211,62 @@ describe('server API', () => {
     expect(denied.status).toBe(404);
   }, 20_000);
 
+  it('A1: abre a mesma DM pessoa-pessoa sob concorrência', async () => {
+    const { db, app, eventBus } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, owner.user.id);
+    const recipient = await createTestSession(db);
+    const recipientMemberId = newId();
+    await db.insert(schema.members).values({
+      id: recipientMemberId,
+      orgId,
+      userId: recipient.user.id,
+      role: 'member',
+    });
+    const headers = {
+      cookie: owner.cookie,
+      origin: 'http://localhost:3000',
+      'content-type': 'application/json',
+    };
+    const published: import('./realtime/events').EventReference[] = [];
+    await eventBus.subscribe((event) => {
+      published.push(event);
+    });
+    const open = () =>
+      app.request(`/api/orgs/${orgId}/dms`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ kind: 'member', id: recipientMemberId }),
+      });
+
+    const responses = await Promise.all([open(), open(), open()]);
+    expect(responses.map((response) => response.status).sort()).toEqual([
+      200, 200, 201,
+    ]);
+    const payloads = await Promise.all(
+      responses.map(
+        (response) => response.json() as Promise<{ channel: { id: string } }>,
+      ),
+    );
+    expect(new Set(payloads.map(({ channel }) => channel.id)).size).toBe(1);
+    expect(
+      await db
+        .select()
+        .from(schema.channels)
+        .where(eq(schema.channels.kind, 'dm')),
+    ).toHaveLength(1);
+    const channelId = at(payloads, 0).channel.id;
+    expect(
+      await db
+        .select()
+        .from(schema.channelMembers)
+        .where(eq(schema.channelMembers.channelId, channelId)),
+    ).toHaveLength(2);
+    expect(
+      published.filter((event) => event.type === 'channel.created'),
+    ).toEqual([{ type: 'channel.created', orgId, channelId }]);
+  }, 20_000);
+
   it('A1: DMs diferentes recebem nomes internos distintos', async () => {
     const { db, app } = await fixture();
     const owner = await createTestSession(db);
@@ -389,6 +445,7 @@ describe('server API', () => {
       orgId,
       name: 'Reviewer',
       handle: 'reviewer',
+      avatar: { kind: 'emoji', value: '🦊' },
       instructions: 'Review.',
       brain: 'claude_code',
     });
@@ -458,7 +515,12 @@ describe('server API', () => {
       dms: [
         {
           channelId,
-          with: { kind: 'agent', id: secondAgentId, handle: 'reviewer' },
+          with: {
+            kind: 'agent',
+            id: secondAgentId,
+            handle: 'reviewer',
+            avatar: { kind: 'emoji', value: '🦊' },
+          },
           messageCount: 2,
           lastAt: at(createdAt, 1).toISOString(),
         },
@@ -466,6 +528,27 @@ describe('server API', () => {
     });
 
     const messagesPath = `/api/orgs/${orgId}/channels/${channelId}/messages`;
+    const [readTarget] = await db
+      .select({ id: schema.messages.id })
+      .from(schema.messages)
+      .where(eq(schema.messages.channelId, channelId));
+    if (!readTarget) throw new Error('agent DM message not found');
+    const markRead = await app.request(
+      `/api/orgs/${orgId}/channels/${channelId}/read`,
+      {
+        method: 'POST',
+        headers: {
+          cookie: reader.cookie,
+          origin: 'http://localhost:3000',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ messageId: readTarget.id }),
+      },
+    );
+    expect(markRead.status).toBe(403);
+    expect(await markRead.json()).toMatchObject({
+      error: { code: 'agent_dm_readonly' },
+    });
     const messages = await app.request(messagesPath, { headers });
     expect(messages.status).toBe(200);
     expect((await messages.json()).messages).toHaveLength(2);
@@ -483,6 +566,67 @@ describe('server API', () => {
       error: { code: 'agent_dm_readonly' },
     });
   }, 20_000);
+
+  it('read-only de DM entre agentes rejeita avanço de leitura', async () => {
+    const { db, app } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, owner.user.id, {
+      agent: true,
+    });
+    const [firstAgent] = await db
+      .select({ id: schema.agents.id })
+      .from(schema.agents)
+      .where(eq(schema.agents.orgId, orgId));
+    if (!firstAgent) throw new Error('fixture agent not found');
+    const secondAgentId = newId();
+    await db.insert(schema.agents).values({
+      id: secondAgentId,
+      orgId,
+      name: 'Reviewer',
+      handle: 'reviewer',
+      instructions: '',
+      brain: 'claude_code',
+    });
+    const channelId = newId();
+    await db.insert(schema.channels).values({
+      id: channelId,
+      orgId,
+      name: `dm-${channelId.slice(-8)}`,
+      kind: 'dm',
+      dmKey: [`a:${firstAgent.id}`, `a:${secondAgentId}`].sort().join('|'),
+    });
+    await db.insert(schema.channelMembers).values([
+      { id: newId(), orgId, channelId, agentId: firstAgent.id },
+      { id: newId(), orgId, channelId, agentId: secondAgentId },
+    ]);
+    const messageId = newId();
+    await db.insert(schema.messages).values({
+      id: messageId,
+      orgId,
+      channelId,
+      authorKind: 'agent',
+      authorAgentId: firstAgent.id,
+      body: 'Mensagem interna.',
+      hop: 1,
+    });
+
+    const response = await app.request(
+      `/api/orgs/${orgId}/channels/${channelId}/read`,
+      {
+        method: 'POST',
+        headers: {
+          cookie: owner.cookie,
+          origin: 'http://localhost:3000',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ messageId }),
+      },
+    );
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({
+      error: { code: 'agent_dm_readonly' },
+    });
+  });
 
   it('A1: channel.created de DM descreve o outro participante para cada leitor', async () => {
     const { db, auth, engine, eventBus, app } = await fixture();
@@ -2262,6 +2406,139 @@ describe('server API', () => {
     expect(denied).toHaveLength(0);
     realtime.close(memberSocket);
     realtime.close(outsiderSocket);
+    await realtime.closeAll();
+  });
+
+  it('browser realtime permite DMs entre agentes, mas mantém DMs com pessoas privadas', async () => {
+    const { db, auth, engine, eventBus } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, owner.user.id, {
+      agent: true,
+    });
+    const [firstAgent] = await db
+      .select({ id: schema.agents.id })
+      .from(schema.agents)
+      .where(eq(schema.agents.orgId, orgId));
+    if (!firstAgent) throw new Error('fixture agent not found');
+    const secondAgentId = newId();
+    await db.insert(schema.agents).values({
+      id: secondAgentId,
+      orgId,
+      name: 'Reviewer',
+      handle: 'reviewer',
+      instructions: '',
+      brain: 'claude_code',
+    });
+    const agentDmId = newId();
+    await db.insert(schema.channels).values({
+      id: agentDmId,
+      orgId,
+      name: `dm-${agentDmId.slice(-8)}`,
+      kind: 'dm',
+      dmKey: [`a:${firstAgent.id}`, `a:${secondAgentId}`].sort().join('|'),
+    });
+    await db.insert(schema.channelMembers).values([
+      { id: newId(), orgId, channelId: agentDmId, agentId: firstAgent.id },
+      { id: newId(), orgId, channelId: agentDmId, agentId: secondAgentId },
+    ]);
+
+    const firstPerson = await createTestSession(db);
+    const secondPerson = await createTestSession(db);
+    const firstPersonMemberId = newId();
+    const secondPersonMemberId = newId();
+    await db.insert(schema.members).values([
+      {
+        id: firstPersonMemberId,
+        orgId,
+        userId: firstPerson.user.id,
+        role: 'member',
+      },
+      {
+        id: secondPersonMemberId,
+        orgId,
+        userId: secondPerson.user.id,
+        role: 'member',
+      },
+    ]);
+    const personDmId = newId();
+    await db.insert(schema.channels).values({
+      id: personDmId,
+      orgId,
+      name: `dm-${personDmId.slice(-8)}`,
+      kind: 'dm',
+      dmKey: [`m:${firstPersonMemberId}`, `m:${secondPersonMemberId}`]
+        .sort()
+        .join('|'),
+    });
+    await db.insert(schema.channelMembers).values([
+      {
+        id: newId(),
+        orgId,
+        channelId: personDmId,
+        memberId: firstPersonMemberId,
+      },
+      {
+        id: newId(),
+        orgId,
+        channelId: personDmId,
+        memberId: secondPersonMemberId,
+      },
+    ]);
+    const agentMessageId = newId();
+    const personMessageId = newId();
+    await db.insert(schema.messages).values([
+      {
+        id: agentMessageId,
+        orgId,
+        channelId: agentDmId,
+        authorKind: 'agent',
+        authorAgentId: firstAgent.id,
+        body: 'Agentes conversam.',
+        hop: 1,
+      },
+      {
+        id: personMessageId,
+        orgId,
+        channelId: personDmId,
+        authorKind: 'member',
+        authorMemberId: firstPersonMemberId,
+        body: 'Conversa privada.',
+        hop: 0,
+      },
+    ]);
+
+    const realtime = createBrowserRealtime({ db, auth, engine, eventBus });
+    await realtime.ready;
+    const received: string[] = [];
+    const socket = {
+      send: (value: string) => received.push(value),
+      close() {},
+    };
+    await realtime.open(
+      socket,
+      new Request(`http://localhost/api/ws?orgId=${orgId}`, {
+        headers: { cookie: owner.cookie },
+      }),
+    );
+    await eventBus.publish({
+      type: 'message.created',
+      orgId,
+      channelId: agentDmId,
+      messageId: agentMessageId,
+    });
+    await eventBus.publish({
+      type: 'message.created',
+      orgId,
+      channelId: personDmId,
+      messageId: personMessageId,
+    });
+    expect(
+      received.map(
+        (value) =>
+          (JSON.parse(value) as { message: { id: string } }).message.id,
+      ),
+    ).toEqual([agentMessageId]);
+    realtime.close(socket);
     await realtime.closeAll();
   });
 

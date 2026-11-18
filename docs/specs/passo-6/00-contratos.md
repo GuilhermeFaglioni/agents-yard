@@ -73,6 +73,8 @@ Sem mudança de versão (a ferramenta é MCP; o runner só repassa). Conferir qu
 DTOs:
 ```ts
 ChannelDTO += { kind: 'channel'|'dm', dmWith: MemberRef|null, unread: number }
+AgentRef = { kind: 'agent', id, handle, name, role, avatar: unknown|null }
+AgentDmDTO += { with: AgentRef }
 MessageDTO += { sentByTask: { id, title } | null }
 StepDTO.kind += 'message_sent'   // to, targetChannelId, messageId; resumo "Enviou para <to>"
 RunDTO.reason += 'dm' | 'message'
@@ -83,9 +85,9 @@ Rotas (sessão; qualquer membro):
 - `POST /api/orgs/:orgId/channels/:channelId/read` `{messageId}` → 204 (avança `channel_reads`, nunca recua).
 - DM com pessoa só é visível/acessível aos 2 participantes (404 para os demais, inclusive owner).
 - DM agente↔agente: **nunca** aparece em `GET /channels` (não vai para a lateral). Qualquer membro da org lê
-  (somente leitura; `POST messages` → 403 `agent_dm_readonly`) via
-  `GET /api/orgs/:orgId/agents/:agentId/dms` → `{dms: {channelId, with: MemberRef, messageCount, lastAt}[]}`
-  e as rotas de mensagens/execuções existentes do canal.
+  (somente leitura; `POST messages` e `POST read` → 403 `agent_dm_readonly`) via
+  `GET /api/orgs/:orgId/agents/:agentId/dms` → `{dms: {channelId, with: AgentRef, messageCount, lastAt}[]}`;
+  `AgentRef` inclui `avatar: unknown|null`, e as rotas de mensagens/execuções existentes do canal.
 
 Eventos: `channel.created` da DM vai aos participantes; `message.created` já existente; `channel.unread
 {channelId, unread}` ao destinatário; `notification {kind:'dm', channelId, from, preview}`.

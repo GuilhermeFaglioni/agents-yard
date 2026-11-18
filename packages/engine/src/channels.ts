@@ -359,6 +359,7 @@ export async function listAgentDms(
           handle: schema.agents.handle,
           name: schema.agents.name,
           role: schema.agents.role,
+          avatar: schema.agents.avatar,
         })
         .from(schema.channelMembers)
         .innerJoin(
@@ -386,6 +387,7 @@ export async function listAgentDms(
           kind: 'agent',
           ...otherAgent,
           role: otherAgent.role as 'agent' | 'workspace_bot',
+          avatar: otherAgent.avatar,
         },
         messageCount: Number(activity?.count ?? 0),
         lastAt: activity?.lastAt

@@ -63,6 +63,7 @@ export function createPostMessage({
             runIds: [] as string[],
             created: false,
             unreadMemberIds: [] as string[],
+            dmAuthor: null,
           };
       }
       const id = newId();
@@ -102,6 +103,7 @@ export function createPostMessage({
           runIds: [] as string[],
           created: false,
           unreadMemberIds: [] as string[],
+          dmAuthor: null,
         };
       }
       const mentionHandles = [
@@ -263,9 +265,29 @@ export function createPostMessage({
                   Boolean(memberId) && memberId !== input.author.memberId,
               )
           : [];
-      return { messageId: id, runIds, created: true, unreadMemberIds };
+      let dmAuthor: { id: string; name: string } | null = null;
+      if (channel.kind === 'dm' && unreadMemberIds.length > 0) {
+        const [author] = await tx
+          .select({ id: schema.members.id, name: schema.user.name })
+          .from(schema.members)
+          .innerJoin(schema.user, eq(schema.user.id, schema.members.userId))
+          .where(
+            and(
+              eq(schema.members.orgId, input.orgId),
+              eq(schema.members.id, input.author.memberId),
+            ),
+          );
+        dmAuthor = author ?? null;
+      }
+      return {
+        messageId: id,
+        runIds,
+        created: true,
+        unreadMemberIds,
+        dmAuthor,
+      };
     });
-    if (result.created)
+    if (result.created) {
       for (const memberId of result.unreadMemberIds)
         emitted.push({
           type: 'channel.unread',
@@ -274,6 +296,18 @@ export function createPostMessage({
           memberId,
           unread: await getUnreadCount(db, input.channelId, memberId),
         });
+      if (result.dmAuthor)
+        for (const memberId of result.unreadMemberIds)
+          emitted.push({
+            type: 'notification',
+            orgId: input.orgId,
+            memberId,
+            kind: 'dm',
+            channelId: input.channelId,
+            from: { kind: 'member', ...result.dmAuthor },
+            preview: Array.from(body).slice(0, 160).join(''),
+          });
+    }
     for (const ev of emitted) await events.publish(ev);
     return {
       message: await loadMessage(db, result.messageId),
