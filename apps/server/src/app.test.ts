@@ -477,6 +477,68 @@ describe('server API', () => {
     });
   }, 20_000);
 
+  it('A1: channel.created de DM descreve o outro participante para cada leitor', async () => {
+    const { db, auth, engine, eventBus, app } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, owner.user.id);
+    const peer = await createTestSession(db);
+    const peerMemberId = newId();
+    await db.insert(schema.members).values({
+      id: peerMemberId,
+      orgId,
+      userId: peer.user.id,
+      role: 'member',
+    });
+    const realtime = createBrowserRealtime({ db, auth, engine, eventBus });
+    const ownerFrames: string[] = [];
+    const peerFrames: string[] = [];
+    await realtime.ready;
+    await realtime.open(
+      { send: (data) => ownerFrames.push(data), close() {} },
+      new Request(`http://localhost/api/ws?orgId=${orgId}`, {
+        headers: { cookie: owner.cookie },
+      }),
+    );
+    await realtime.open(
+      { send: (data) => peerFrames.push(data), close() {} },
+      new Request(`http://localhost/api/ws?orgId=${orgId}`, {
+        headers: { cookie: peer.cookie },
+      }),
+    );
+
+    const opened = await app.request(`/api/orgs/${orgId}/dms`, {
+      method: 'POST',
+      headers: {
+        cookie: owner.cookie,
+        origin: 'http://localhost:3000',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ kind: 'member', id: peerMemberId }),
+    });
+    expect(opened.status).toBe(201);
+    const ownerEvent = JSON.parse(ownerFrames[0] ?? '{}');
+    const peerEvent = JSON.parse(peerFrames[0] ?? '{}');
+    expect(ownerEvent).toMatchObject({
+      type: 'channel.created',
+      channel: {
+        kind: 'dm',
+        dmWith: { kind: 'member', id: peerMemberId },
+      },
+    });
+    const [ownerMember] = await db
+      .select({ id: schema.members.id })
+      .from(schema.members)
+      .where(eq(schema.members.userId, owner.user.id));
+    expect(peerEvent).toMatchObject({
+      type: 'channel.created',
+      channel: {
+        kind: 'dm',
+        dmWith: { kind: 'member', id: ownerMember?.id },
+      },
+    });
+    await realtime.closeAll();
+  }, 20_000);
+
   it('lists people in an organization for any organization member', async () => {
     const { db, app } = await fixture();
     const owner = await createTestSession(db);
