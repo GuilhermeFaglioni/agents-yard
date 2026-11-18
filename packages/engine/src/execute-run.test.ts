@@ -2818,6 +2818,7 @@ it('R11: loadMessage e loadRun montam DTOs do contrato', async () => {
       status: 'queued',
       errorCode: null,
       reason: 'mention',
+      taskId: null,
       parentRunId: null,
       task: null,
       updatedAt: '2026-01-01T00:00:03.000Z',
