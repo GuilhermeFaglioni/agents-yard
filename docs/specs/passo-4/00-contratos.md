@@ -189,3 +189,14 @@ Eventos (NOTIFY por referência, hidratados no servidor, entregues aos membros d
   - ação "Transformar em tarefa" no menu de uma mensagem, que abre o formulário preenchido.
 - **Aviso na barra lateral:** a contagem de "Minhas pendências" aparece na barra lateral.
 - **Idiomas:** i18n PT-BR e EN-US.
+
+## §7 Editar tarefa (acrescentado após o teste real)
+
+`PATCH /api/orgs/:orgId/tasks/:id` (criador ou dono da org) `{title?, description?, criteria?: {id?: string, text: string}[]}`
+→ `{task}`. Critério com `id` existente mantém o id; sem `id` ganha id novo; ausentes são removidos (1–20).
+- `done`/`canceled` → 409 `task_closed`; execução ativa da tarefa → 409 `task_active`.
+- Grava evento `edited` (`data: {before, after}`) — `task_events.kind` ganha `'edited'`.
+- Se `blocked`: limpa `blocker`, zera `reminders` e `attempts`, evento `unblocked`, `in_progress` e nova execução
+  `task` (retomando a sessão) com o prompt "A tarefa foi editada por <Pessoa>. Novos critérios: …".
+- Se `open`/`in_progress` sem execução ativa: só grava (a próxima execução usa o texto novo).
+Web: botão "Editar" no painel da tarefa (mesmo formulário da criação, preenchido).
