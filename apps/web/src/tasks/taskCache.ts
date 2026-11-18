@@ -6,6 +6,9 @@ const clean = (f: TaskFilter): TaskFilter => ({
   ...(f.channelId ? { channelId: f.channelId } : {}),
   ...(f.status ? { status: f.status } : {}),
   ...(f.mine ? { mine: true } : {}),
+  ...(f.assignee ? { assignee: f.assignee } : {}),
+  ...(f.includeSubtasks ? { includeSubtasks: true } : {}),
+  ...(f.parentTaskId ? { parentTaskId: f.parentTaskId } : {}),
 });
 
 export const tasksKey = (orgId: string, filter: TaskFilter) =>
@@ -18,7 +21,7 @@ export const taskDetailKey = (orgId: string, taskId: string) =>
 type Detail = { task: TaskDTO; events: TaskEventDTO[] };
 
 const byRecent = (a: TaskDTO, b: TaskDTO) =>
-  b.createdAt.localeCompare(a.createdAt);
+  b.updatedAt.localeCompare(a.updatedAt) || b.id.localeCompare(a.id);
 
 /**
  * Aplica `task.updated`/`task.event` aos caches já carregados (listas por filtro e detalhe),

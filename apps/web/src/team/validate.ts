@@ -44,3 +44,14 @@ export function validateAgentForm(v: AgentFormValues): AgentFormErrors {
 /** Só agentes que são membros do canal podem ser chefe. */
 export const chiefOptions = (all: AgentDTO[], memberIds: string[]) =>
   all.filter((a) => memberIds.includes(a.id));
+
+/** Sugestão de handle a partir do nome: minúsculas, sem acento, `[a-z0-9_]`, até 32 caracteres. */
+export function suggestHandle(name: string): string {
+  return name
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 32);
+}

@@ -22,11 +22,25 @@ export function useTeamRealtime(
       onEvent: (event) => {
         tap.current?.(event);
         if (isTeamEvent(event)) applyTeamEvent(qc, orgId, event, selfId);
-        else if (isTaskEvent(event)) applyTaskEvent(qc, orgId, event, selfId);
+        else if (isTaskEvent(event)) {
+          applyTaskEvent(qc, orgId, event, selfId);
+          // contadores de tarefas abertas de agentes e times mudaram
+          if (event.type === 'task.updated') {
+            void qc.invalidateQueries({ queryKey: ['agents', orgId] });
+            void qc.invalidateQueries({ queryKey: ['teams', orgId] });
+          }
+        }
       },
       onOpen: (reconnected) => {
         if (!reconnected) return;
-        for (const key of ['channels', 'agents', 'members', 'tasks', 'task'])
+        for (const key of [
+          'channels',
+          'agents',
+          'teams',
+          'members',
+          'tasks',
+          'task',
+        ])
           void qc.invalidateQueries({ queryKey: [key, orgId] });
       },
     });

@@ -1,7 +1,7 @@
-import type { RunDTO, ServerEvent } from '../chat/types';
+import type { AgentDTO, RunDTO, ServerEvent } from '../chat/types';
 
 /** Ponto de estado do agente na lateral (README §4): trabalhando pulsa, aguardando âmbar, resto neutro. */
-export type Dot = 'work' | 'wait' | 'idle';
+export type Dot = 'work' | 'wait' | 'idle' | 'off';
 export type Presence = { dot: Dot; waiting: number };
 
 const ACTIVE = new Set(['queued', 'running']);
@@ -42,6 +42,35 @@ export function presenceByAgent(
     )
       cur.dot = 'work';
     out[r.agentId] = cur;
+  }
+  return out;
+}
+
+/**
+ * Estado da lateral (R4): `AgentDTO.activity` (snapshot + `agent.activity`) dá o ponto; as execuções ao vivo
+ * aguardando o humano refinam a contagem de pendências. `waiting` sem execução conhecida vale 1.
+ */
+export function presenceFromAgents(
+  agents: AgentDTO[],
+  runs: Record<string, RunDTO>,
+): Record<string, Presence> {
+  const live = presenceByAgent(runs);
+  const out: Record<string, Presence> = {};
+  for (const a of agents) {
+    const waiting = live[a.id]?.waiting ?? 0;
+    const state = a.activity.state;
+    if (state === 'waiting' || waiting > 0)
+      out[a.id] = { dot: 'wait', waiting: Math.max(waiting, 1) };
+    else
+      out[a.id] = {
+        dot:
+          state === 'working' || live[a.id]?.dot === 'work'
+            ? 'work'
+            : state === 'offline'
+              ? 'off'
+              : 'idle',
+        waiting: 0,
+      };
   }
   return out;
 }

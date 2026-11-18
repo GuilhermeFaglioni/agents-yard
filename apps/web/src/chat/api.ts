@@ -10,6 +10,7 @@ import type {
   StepDTO,
   TaskDTO,
   TaskEventDTO,
+  TeamDTO,
 } from './types';
 
 /** Erro HTTP com o status e, quando o corpo traz `{error:{code}}`, o código (a UI distingue 403/409). */
@@ -42,6 +43,15 @@ export type AgentInput = {
   effort: Effort | null;
   channelIds?: string[];
 };
+/** `avatar` só existe no PATCH (o servidor valida com `parseAvatarConfig`). */
+export type AgentPatch = Partial<AgentInput> & { avatar?: unknown | null };
+export type TeamInput = {
+  name: string;
+  description?: string;
+  leaderAgentId: string;
+};
+export type TeamPatch = Partial<TeamInput> & { avatar?: unknown | null };
+export type AssigneeRef = { kind: 'agent' | 'team' | 'member'; id: string };
 export type ChannelPatch = {
   topic?: string;
   chiefAgentId?: string | null;
@@ -70,15 +80,25 @@ export type TaskFilterQuery = {
   channelId?: string | undefined;
   status?: TaskDTO['status'] | undefined;
   mine?: boolean | undefined;
+  assignee?: AssigneeRef | undefined;
+  includeSubtasks?: boolean | undefined;
+  parentTaskId?: string | undefined;
 };
 export type TaskInput = {
-  channelId: string;
   title: string;
   description?: string;
   criteria: string[];
-  assigneeAgentId: string;
+  assignee: AssigneeRef;
   verifierAgentId?: string;
-  sourceMessageId?: string;
+  originChannelId?: string;
+  originMessageId?: string;
+  parentTaskId?: string;
+  subtasks?: { title: string; assignee: AssigneeRef; criteria?: string[] }[];
+};
+/** Conclusão por pessoa e "mover para revisão": evidência cobrindo todos os critérios. */
+export type TaskSubmission = {
+  summary: string;
+  evidence: { criterionId: string; text: string }[];
 };
 /** §7: critério com `id` existente mantém o id; sem `id` ganha id novo; ausentes são removidos. */
 export type TaskPatch = {
@@ -112,10 +132,26 @@ export interface ChatApi {
   updateAgent(
     orgId: string,
     agentId: string,
-    input: Partial<AgentInput>,
+    input: AgentPatch,
   ): Promise<AgentDTO>;
   /** §6: 409 `workspace_bot` | `agent_busy`. */
   deleteAgent(orgId: string, agentId: string): Promise<void>;
+  /** Passo 5 §3: times da org. */
+  teams(orgId: string): Promise<TeamDTO[]>;
+  /** 400 `invalid_body`; 409 nome em uso. */
+  createTeam(orgId: string, input: TeamInput): Promise<TeamDTO>;
+  updateTeam(orgId: string, teamId: string, patch: TeamPatch): Promise<TeamDTO>;
+  deleteTeam(orgId: string, teamId: string): Promise<void>;
+  addTeamMember(
+    orgId: string,
+    teamId: string,
+    agentId: string,
+  ): Promise<TeamDTO>;
+  removeTeamMember(
+    orgId: string,
+    teamId: string,
+    agentId: string,
+  ): Promise<TeamDTO>;
   createChannel(
     orgId: string,
     input: { name: string; topic?: string },
@@ -155,8 +191,20 @@ export interface ChatApi {
     orgId: string,
     taskId: string,
   ): Promise<{ task: TaskDTO; events: TaskEventDTO[] }>;
-  /** 400 `invalid_body` | `agent_not_in_channel`; 403 `not_channel_member`. */
+  /** 400 `invalid_body`; 403 `not_channel_member`/`forbidden`. */
   createTask(orgId: string, input: TaskInput): Promise<TaskDTO>;
+  /** Pessoa responsável conclui com evidência (403 `forbidden`; 409 `task_closed`). */
+  completeTask(
+    orgId: string,
+    taskId: string,
+    input: TaskSubmission,
+  ): Promise<TaskDTO>;
+  /** Criador/dono manda a árvore para revisão (403 `forbidden`; 409). */
+  reviewTask(
+    orgId: string,
+    taskId: string,
+    input: TaskSubmission,
+  ): Promise<TaskDTO>;
   /** 409 `task_closed`. */
   commentTask(orgId: string, taskId: string, body: string): Promise<TaskDTO>;
   /** 403 `forbidden`; 409 `task_closed`. */
@@ -264,6 +312,37 @@ export const fetchApi: ChatApi = {
   deleteAgent: async (orgId, agentId) => {
     await getJson(`/api/orgs/${orgId}/agents/${agentId}`, send('DELETE'));
   },
+  teams: async (orgId) =>
+    unwrap<TeamDTO[]>(await getJson(`/api/orgs/${orgId}/teams`), 'teams'),
+  createTeam: async (orgId, input) =>
+    unwrap<TeamDTO>(
+      await getJson(`/api/orgs/${orgId}/teams`, send('POST', input)),
+      'team',
+    ),
+  updateTeam: async (orgId, teamId, patch) =>
+    unwrap<TeamDTO>(
+      await getJson(`/api/orgs/${orgId}/teams/${teamId}`, send('PATCH', patch)),
+      'team',
+    ),
+  deleteTeam: async (orgId, teamId) => {
+    await getJson(`/api/orgs/${orgId}/teams/${teamId}`, send('DELETE'));
+  },
+  addTeamMember: async (orgId, teamId, agentId) =>
+    unwrap<TeamDTO>(
+      await getJson(
+        `/api/orgs/${orgId}/teams/${teamId}/members/${agentId}`,
+        send('POST'),
+      ),
+      'team',
+    ),
+  removeTeamMember: async (orgId, teamId, agentId) =>
+    unwrap<TeamDTO>(
+      await getJson(
+        `/api/orgs/${orgId}/teams/${teamId}/members/${agentId}`,
+        send('DELETE'),
+      ),
+      'team',
+    ),
   createChannel: async (orgId, input) =>
     unwrap<ChannelDTO>(
       await getJson(`/api/orgs/${orgId}/channels`, send('POST', input)),
@@ -308,6 +387,12 @@ export const fetchApi: ChatApi = {
     if (filter.channelId) q.set('channelId', filter.channelId);
     if (filter.status) q.set('status', filter.status);
     if (filter.mine) q.set('mine', '1');
+    if (filter.assignee) {
+      q.set('assigneeKind', filter.assignee.kind);
+      q.set('assigneeId', filter.assignee.id);
+    }
+    if (filter.includeSubtasks) q.set('includeSubtasks', '1');
+    if (filter.parentTaskId) q.set('parentTaskId', filter.parentTaskId);
     const qs = q.size ? `?${q}` : '';
     return (
       await getJson<{ tasks: TaskDTO[] }>(`/api/orgs/${orgId}/tasks${qs}`)
@@ -318,6 +403,20 @@ export const fetchApi: ChatApi = {
     (
       await getJson<{ task: TaskDTO }>(
         `/api/orgs/${orgId}/tasks`,
+        postJson(input),
+      )
+    ).task,
+  completeTask: async (orgId, taskId, input) =>
+    (
+      await getJson<{ task: TaskDTO }>(
+        `/api/orgs/${orgId}/tasks/${taskId}/complete`,
+        postJson(input),
+      )
+    ).task,
+  reviewTask: async (orgId, taskId, input) =>
+    (
+      await getJson<{ task: TaskDTO }>(
+        `/api/orgs/${orgId}/tasks/${taskId}/review`,
         postJson(input),
       )
     ).task,

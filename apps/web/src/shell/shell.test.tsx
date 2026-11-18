@@ -47,6 +47,7 @@ const sbProps = (over: Partial<SidebarProps> = {}): SidebarProps => ({
     agentFixture({ id: 'a1', name: 'Yardie', handle: 'yardie' }),
     agentFixture({ id: 'a2', name: 'Bolt', handle: 'bolt' }),
   ] as AgentDTO[],
+  teams: [],
   presence: {
     a1: { dot: 'work', waiting: 0 },
     a2: { dot: 'wait', waiting: 2 },
@@ -61,6 +62,8 @@ const sbProps = (over: Partial<SidebarProps> = {}): SidebarProps => ({
   onNavigate: () => {},
   onOpenPalette: () => {},
   onNewChannel: () => {},
+  onNewAgent: () => {},
+  onNewTeam: () => {},
   ...over,
 });
 

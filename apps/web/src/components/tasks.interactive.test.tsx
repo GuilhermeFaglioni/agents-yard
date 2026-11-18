@@ -12,13 +12,12 @@ import { createFakeChat } from '../chat/fakes';
 import { emptyChannelState } from '../chat/reducer';
 import type { MessageDTO } from '../chat/types';
 import i18n from '../i18n';
-import { TasksView } from '../pages/TasksPage';
 import { eventFixture, taskFixture } from '../tasks/fixtures';
 import { applyTaskEvent, pendingKey } from '../tasks/taskCache';
 import { usePendingCount } from '../tasks/usePending';
 import { MessageList } from './MessageList';
 import { TaskForm } from './TaskForm';
-import { TaskPanel, TaskPanelView } from './TaskPanel';
+import { TaskPanel } from './TaskPanel';
 
 // react-dom decide os eventos ao ser importado: o RTL só pode carregar depois do DOM registrado.
 const { act, cleanup, fireEvent, render, renderHook, waitFor, within } =
@@ -47,7 +46,7 @@ describe('TaskForm: validação, submissão e erro', () => {
     render(
       wrap(
         <TaskForm
-          channelId="c1"
+          originChannelId="c1"
           agents={agents}
           onSubmit={onSubmit}
           onClose={() => {}}
@@ -67,7 +66,7 @@ describe('TaskForm: validação, submissão e erro', () => {
     render(
       wrap(
         <TaskForm
-          channelId="c1"
+          originChannelId="c1"
           agents={agents}
           onSubmit={async () => {}}
           onClose={() => {}}
@@ -89,7 +88,7 @@ describe('TaskForm: validação, submissão e erro', () => {
     render(
       wrap(
         <TaskForm
-          channelId="c1"
+          originChannelId="c1"
           agents={agents}
           initial={{ sourceMessageId: 'm1' }}
           onSubmit={onSubmit}
@@ -104,17 +103,17 @@ describe('TaskForm: validação, submissão e erro', () => {
     submitForm();
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(onSubmit.mock.calls[0]?.[0]).toEqual({
-      channelId: 'c1',
+      originChannelId: 'c1',
+      originMessageId: 'm1',
       title: 'Ajustar login',
       criteria: ['passa', 'documentado'],
-      assigneeAgentId: 'a1',
-      sourceMessageId: 'm1',
+      assignee: { kind: 'agent', id: 'a1' },
     });
   });
 
   it('agentes que chegam depois da abertura: responsável vira o primeiro', async () => {
     const onSubmit = mock(async (_: TaskInput) => {});
-    const props = { channelId: 'c1', onSubmit, onClose: () => {} };
+    const props = { originChannelId: 'c1', onSubmit, onClose: () => {} };
     const { rerender } = render(wrap(<TaskForm {...props} agents={[]} />));
     expect(screen.getByText(T('taskNoAgents'))).toBeTruthy();
     expect(
@@ -126,7 +125,10 @@ describe('TaskForm: validação, submissão e erro', () => {
     type(T('taskCriterionN', { n: 1 }), 'c');
     submitForm();
     await waitFor(() => expect(onSubmit).toHaveBeenCalled());
-    expect(onSubmit.mock.calls[0]?.[0].assigneeAgentId).toBe('a1');
+    expect(onSubmit.mock.calls[0]?.[0].assignee).toEqual({
+      kind: 'agent',
+      id: 'a1',
+    });
   });
 
   it('erro do servidor aparece e o formulário continua aberto', async () => {
@@ -134,10 +136,10 @@ describe('TaskForm: validação, submissão e erro', () => {
     render(
       wrap(
         <TaskForm
-          channelId="c1"
+          originChannelId="c1"
           agents={agents}
           onSubmit={async () => {
-            throw new ApiError(400, 'agent_not_in_channel');
+            throw new ApiError(400, 'invalid_body');
           }}
           onClose={onClose}
         />,
@@ -146,7 +148,7 @@ describe('TaskForm: validação, submissão e erro', () => {
     type(T('taskTitle'), 'x');
     type(T('taskCriterionN', { n: 1 }), 'c');
     submitForm();
-    expect(await screen.findByText(T('taskErrAgentNotInChannel'))).toBeTruthy();
+    expect(await screen.findByText(T('taskErrInvalid'))).toBeTruthy();
     expect(onClose).not.toHaveBeenCalled();
   });
 
@@ -155,7 +157,7 @@ describe('TaskForm: validação, submissão e erro', () => {
     render(
       wrap(
         <TaskForm
-          channelId="c1"
+          originChannelId="c1"
           agents={[]}
           initial={{
             title: 'T',
@@ -170,7 +172,7 @@ describe('TaskForm: validação, submissão e erro', () => {
         />,
       ),
     );
-    expect(screen.queryByText(T('taskAssignee'))).toBeNull();
+    expect(screen.queryByText(T('taskAssignTo'))).toBeNull();
     type(T('taskCriterionN', { n: 1 }), 'um editado');
     fireEvent.click(screen.getByLabelText(T('taskCriterionRemove', { n: 2 })));
     fireEvent.click(screen.getByText(T('taskCriterionAdd')));
@@ -182,64 +184,6 @@ describe('TaskForm: validação, submissão e erro', () => {
       description: 'D',
       criteria: [{ id: 'c1', text: 'um editado' }, { text: 'novo' }],
     });
-  });
-});
-
-describe('TaskPanelView: comentar e cancelar', () => {
-  it('comentar em tarefa blocked envia o texto e limpa a caixa', async () => {
-    const onComment = mock(async (_: string) => {});
-    render(
-      wrap(
-        <TaskPanelView
-          task={taskFixture({ status: 'blocked' })}
-          events={[]}
-          onComment={onComment}
-          onCancel={() => {}}
-        />,
-      ),
-    );
-    const box = screen.getByLabelText(
-      T('taskCommentBlocked'),
-    ) as HTMLTextAreaElement;
-    const send = screen.getByText(T('taskSendComment')) as HTMLButtonElement;
-    expect(send.disabled).toBe(true);
-    fireEvent.change(box, { target: { value: '  aqui o token ' } });
-    fireEvent.submit(box.closest('form') as HTMLFormElement);
-    await waitFor(() => expect(onComment).toHaveBeenCalledWith('aqui o token'));
-    await waitFor(() => expect(box.value).toBe(''));
-  });
-
-  it('cancelar chama onCancel; Editar só com onEdit e tarefa aberta', () => {
-    const onCancel = mock(() => {});
-    const onEdit = mock(() => {});
-    const { unmount } = render(
-      wrap(
-        <TaskPanelView
-          task={taskFixture()}
-          events={[]}
-          onComment={() => {}}
-          onCancel={onCancel}
-          onEdit={onEdit}
-        />,
-      ),
-    );
-    fireEvent.click(screen.getByText(T('taskCancel')));
-    expect(onCancel).toHaveBeenCalled();
-    fireEvent.click(screen.getByText(T('taskEdit')));
-    expect(onEdit).toHaveBeenCalled();
-    unmount();
-    render(
-      wrap(
-        <TaskPanelView
-          task={taskFixture({ status: 'done' })}
-          events={[]}
-          onComment={() => {}}
-          onCancel={() => {}}
-          onEdit={onEdit}
-        />,
-      ),
-    );
-    expect(screen.queryByText(T('taskEdit'))).toBeNull();
   });
 });
 
@@ -258,7 +202,18 @@ describe('TaskPanel §7: editar', () => {
       taskFixture({ title: p.title ?? '' }),
     );
     const api = apiWith({ task: async () => detail, updateTask });
-    render(wrap(<TaskPanel api={api} orgId="o1" taskId="t1" memberId="m1" />));
+    render(
+      wrap(
+        <TaskPanel
+          api={api}
+          orgId="o1"
+          taskId="t1"
+          memberId="m1"
+          view="details"
+          onOpenTask={() => {}}
+        />,
+      ),
+    );
     fireEvent.click(await screen.findByText(T('taskEdit')));
     expect(
       (screen.getByLabelText(T('taskTitle')) as HTMLInputElement).value,
@@ -279,14 +234,31 @@ describe('TaskPanel §7: editar', () => {
   it('não-criador sem ser dono não vê Editar; dono vê', async () => {
     const api = apiWith({ task: async () => detail });
     const { unmount } = render(
-      wrap(<TaskPanel api={api} orgId="o1" taskId="t1" memberId="outro" />),
+      wrap(
+        <TaskPanel
+          api={api}
+          orgId="o1"
+          taskId="t1"
+          memberId="outro"
+          view="details"
+          onOpenTask={() => {}}
+        />,
+      ),
     );
     await screen.findByText(T('taskCancel'));
     expect(screen.queryByText(T('taskEdit'))).toBeNull();
     unmount();
     render(
       wrap(
-        <TaskPanel api={api} orgId="o1" taskId="t1" memberId="outro" isOwner />,
+        <TaskPanel
+          api={api}
+          orgId="o1"
+          taskId="t1"
+          memberId="outro"
+          isOwner
+          view="details"
+          onOpenTask={() => {}}
+        />,
       ),
     );
     expect(await screen.findByText(T('taskEdit'))).toBeTruthy();
@@ -303,54 +275,22 @@ describe('TaskPanel §7: editar', () => {
         },
       });
       const { unmount } = render(
-        wrap(<TaskPanel api={api} orgId="o1" taskId="t1" memberId="m1" />),
+        wrap(
+          <TaskPanel
+            api={api}
+            orgId="o1"
+            taskId="t1"
+            memberId="m1"
+            view="details"
+            onOpenTask={() => {}}
+          />,
+        ),
       );
       fireEvent.click(await screen.findByText(T('taskEdit')));
       submitForm();
       expect(await screen.findByText(T(key))).toBeTruthy();
       unmount();
     }
-  });
-});
-
-describe('TasksView: abas e filtro', () => {
-  it('aba "Minhas pendências" e filtro por canal refazem a consulta com o filtro', async () => {
-    const tasks = mock(async (_o: string, _f?: unknown) => [taskFixture()]);
-    const api = apiWith({
-      tasks,
-      channels: async () => [
-        {
-          id: 'c1',
-          name: 'geral',
-          topic: '',
-          chiefAgentId: null,
-          agentsAlwaysReply: false,
-          createdAt: '',
-        },
-      ],
-    });
-    render(wrap(<TasksView api={api} orgId="o1" onOpen={() => {}} />));
-    await screen.findByText('Revisar o README');
-    expect(tasks.mock.calls.at(-1)?.[1]).toEqual({});
-    fireEvent.click(screen.getByRole('tab', { name: T('tasksTabMine') }));
-    await waitFor(() =>
-      expect(tasks.mock.calls.at(-1)?.[1]).toEqual({ mine: true }),
-    );
-    expect(
-      screen
-        .getByRole('tab', { name: T('tasksTabMine') })
-        .getAttribute('aria-selected'),
-    ).toBe('true');
-    await screen.findByText('#geral');
-    fireEvent.change(screen.getByLabelText(T('tasksFilterChannel')), {
-      target: { value: 'c1' },
-    });
-    await waitFor(() =>
-      expect(tasks.mock.calls.at(-1)?.[1]).toEqual({
-        channelId: 'c1',
-        mine: true,
-      }),
-    );
   });
 });
 

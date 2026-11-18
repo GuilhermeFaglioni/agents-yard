@@ -19,7 +19,7 @@ export function Modal({
   title: string;
   onClose: () => void;
   children: ReactNode;
-  size?: 'sm' | 'md';
+  size?: 'sm' | 'md' | 'wide';
   role?: 'dialog' | 'alertdialog';
 }) {
   const { t } = useTranslation();

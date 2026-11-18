@@ -1,68 +1,102 @@
 import { AgentAvatar } from '@agents-yard/ui';
+import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import type { ChannelAgent } from '../chat/api';
+import type { ChannelAgent, ChatApi } from '../chat/api';
 import { avatarConfig } from '../chat/avatar';
 import type { TaskDTO } from '../chat/types';
 import type { Presence } from '../shell/presence';
-import { criteriaProgress, STATUS_KEY } from '../tasks/model';
+import { criterionView, STATUS_KEY } from '../tasks/model';
+import { taskDetailKey } from '../tasks/taskCache';
 import { Button } from '../ui/Button';
 import { Tag } from '../ui/Tag';
+import { AssigneeAvatar } from './Assignee';
 import { Markdown } from './Markdown';
 import { PersonAvatar } from './PersonAvatar';
 
-/** Aba "Tarefa" (wireframe 01): resumo da tarefa escolhida no cartão da conversa. */
+/**
+ * Aba "Tarefa" (wireframe 01): a tarefa escolhida no cartão da conversa, com critérios e evidência
+ * reais (carrega o detalhe `{task, events}`; o cartão do chat já dá o resumo enquanto isso).
+ */
 export function TaskTab({
+  api,
+  orgId,
   task,
   onOpenFull,
 }: {
+  api: ChatApi;
+  orgId: string;
   task: TaskDTO | undefined;
   onOpenFull: (id: string) => void;
 }) {
   const { t } = useTranslation();
+  const detail = useQuery({
+    queryKey: taskDetailKey(orgId, task?.id ?? ''),
+    queryFn: () => api.task(orgId, task?.id as string),
+    enabled: !!task,
+  });
   if (!task) return <p className="ay-panel-hint">{t('taskPanelEmpty')}</p>;
-  const { done, total } = criteriaProgress(task);
+  // o detalhe (com eventos) é mais novo que o resumo do chat
+  const current = detail.data?.task ?? task;
+  const views = criterionView(current, detail.data?.events ?? []);
+  const passed = views.filter((v) => v.verdict === 'passed').length;
   return (
     <div className="ay-task-tab">
       <div className="ay-task-tab-head">
-        <h3>{task.title}</h3>
+        <h3>{current.title}</h3>
         <Tag
           tone={
-            task.status === 'done'
+            current.status === 'done'
               ? 'ok'
-              : task.status === 'blocked'
+              : current.status === 'blocked'
                 ? 'danger'
-                : task.status === 'in_review'
+                : current.status === 'in_review'
                   ? 'warn'
                   : 'info'
           }
         >
-          {t(STATUS_KEY[task.status])}
+          {t(STATUS_KEY[current.status])}
         </Tag>
       </div>
-      {task.description && <Markdown text={task.description} />}
+      {current.description && <Markdown text={current.description} />}
       <div className="ay-k">{t('taskPanelPeople')}</div>
       <div className="ay-mem">
+        <AssigneeAvatar assignee={current.assignee} size={26} />
         <span>
-          {task.assignee.name}
+          {current.assignee.name}
           <small>{t('taskAssignee')}</small>
         </span>
       </div>
       <div className="ay-mem">
         <span>
-          {task.verifier.name}
+          {current.verifier.name}
           <small>{t('taskVerifier')}</small>
         </span>
       </div>
       <div className="ay-k">
-        {t('taskPanelCriteria', { count: `${done}/${total}` })}
+        {t('taskPanelCriteria', { count: `${passed}/${views.length}` })}
       </div>
-      {task.criteria.map((c) => (
-        <div className="ay-crit" key={c.id}>
-          <span aria-hidden="true">○</span> {c.text}
+      {views.map((c) => (
+        <div className="ay-crit-row" key={c.id} data-verdict={c.verdict}>
+          <div className={`ay-crit${c.verdict === 'passed' ? ' d' : ''}`}>
+            <span aria-hidden="true">
+              {c.verdict === 'passed'
+                ? '✓'
+                : c.verdict === 'failed'
+                  ? '✗'
+                  : '○'}
+            </span>
+            {c.text}
+          </div>
+          {c.evidence && (
+            <div className="ay-evidence">
+              <small>{t('taskEvidence')}</small>
+              <Markdown text={c.evidence} />
+            </div>
+          )}
         </div>
       ))}
       <div className="ay-k">&nbsp;</div>
-      <Button onClick={() => onOpenFull(task.id)}>
+      <Button onClick={() => onOpenFull(current.id)}>
         {t('taskPanelOpenFull')}
       </Button>
     </div>

@@ -4,7 +4,7 @@ import { I18nextProvider } from 'react-i18next';
 import { emptyChannelState } from '../chat/reducer';
 import i18n from '../i18n';
 import { agentFixture, channelFixture } from '../team/fixtures';
-import { AgentForm } from './AgentForm';
+import { AgentConfigForm } from './AgentConfigForm';
 import { ChannelSettings } from './ChannelSettings';
 import { MessageList } from './MessageList';
 
@@ -12,44 +12,45 @@ const render = (el: React.ReactElement) =>
   renderToString(<I18nextProvider i18n={i18n}>{el}</I18nextProvider>);
 const noop = async () => {};
 
-describe('A1: formulário de agente', () => {
-  const props = { onSubmit: noop, onClose: () => {} };
-  it('criar: campos, modelo e esforço; sem "Apagar"', () => {
-    const html = render(<AgentForm {...props} />);
+describe('A1: configuração do agente (aba Configurar)', () => {
+  const props = {
+    agent: agentFixture(),
+    onSubmit: noop,
+    onEditAvatar: () => {},
+    onRequestDelete: () => {},
+  };
+  it('campos, modelo e esforço; botão de editar avatar', () => {
+    const html = render(<AgentConfigForm {...props} />);
     expect(html).toContain(i18n.t('agentHandle'));
     expect(html).toContain('claude-sonnet-5-5');
     expect(html).toContain(i18n.t('modelDefault'));
-    expect(html).not.toContain(i18n.t('agentDelete'));
+    expect(html).toContain(i18n.t('agentAvatarEdit'));
+    expect(html).toContain(i18n.t('agentSave'));
+    expect(html).toContain(i18n.t('agentDiscard'));
   });
-  it('editar agente comum mostra "Apagar"', () => {
-    const html = render(
-      <AgentForm {...props} agent={agentFixture()} onDelete={noop} />,
-    );
-    expect(html).toContain(`>${i18n.t('agentDelete')}<`);
+  it('agente comum tem a zona de perigo com "Apagar"', () => {
+    const html = render(<AgentConfigForm {...props} />);
+    expect(html).toContain('ay-danger-zone');
+    expect(html).toContain(i18n.t('agentDangerButton', { name: 'Bolt' }));
   });
-  it('bot do workspace tem selo e NÃO tem "Apagar"', () => {
+  it('bot do workspace NÃO tem zona de perigo', () => {
     const html = render(
-      <AgentForm
+      <AgentConfigForm
         {...props}
         agent={agentFixture({ role: 'workspace_bot' })}
-        onDelete={noop}
       />,
     );
-    expect(html).toContain(i18n.t('workspaceBot'));
-    expect(html).not.toContain(`>${i18n.t('agentDelete')}<`);
+    expect(html).not.toContain('ay-danger-zone');
   });
   it('409 no handle mostra "handle em uso"', () => {
-    const html = render(<AgentForm {...props} serverError="handle_taken" />);
+    const html = render(
+      <AgentConfigForm {...props} serverError="handle_taken" />,
+    );
     expect(html).toContain(i18n.t('errHandleTaken'));
   });
   it('409 ao apagar: agente ocupado', () => {
     const html = render(
-      <AgentForm
-        {...props}
-        agent={agentFixture()}
-        onDelete={noop}
-        serverError="agent_busy"
-      />,
+      <AgentConfigForm {...props} serverError="agent_busy" />,
     );
     expect(html).toContain(i18n.t('errAgentBusy'));
   });

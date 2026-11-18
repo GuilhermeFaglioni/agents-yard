@@ -2,7 +2,8 @@ import { AgentAvatar } from '@agents-yard/ui';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { avatarConfig } from '../chat/avatar';
-import type { AgentDTO } from '../chat/types';
+import type { AgentDTO, TeamDTO } from '../chat/types';
+import { TeamAvatar } from '../components/Assignee';
 import { PersonAvatar } from '../components/PersonAvatar';
 import { readBool, sectionKey, writeBool } from './prefs';
 import type { Presence } from './presence';
@@ -13,6 +14,7 @@ export type SidebarProps = {
   orgName: string;
   channels: { id: string; name: string }[];
   agents: AgentDTO[];
+  teams: TeamDTO[];
   presence: Record<string, Presence>;
   pendingTasks: number;
   pathname: string;
@@ -24,6 +26,8 @@ export type SidebarProps = {
   onNavigate: (href: string) => void;
   onOpenPalette: () => void;
   onNewChannel: () => void;
+  onNewAgent: () => void;
+  onNewTeam: () => void;
 };
 
 type Tip = { text: string; top: number; left: number } | null;
@@ -141,7 +145,9 @@ export function Sidebar(p: SidebarProps) {
       ? t('presenceWaiting')
       : pr?.dot === 'work'
         ? t('presenceWorking')
-        : t('presenceIdle');
+        : pr?.dot === 'off'
+          ? t('presenceOffline')
+          : t('presenceIdle');
   };
 
   return (
@@ -227,12 +233,14 @@ export function Sidebar(p: SidebarProps) {
           id="agents"
           userId={p.userId}
           label={t('agents')}
+          addLabel={t('agentNew')}
+          onAdd={p.onNewAgent}
           rail={p.rail}
         >
           {p.agents.map((a) => {
             const pr = p.presence[a.id];
             return item({
-              href: '/agents',
+              href: `/agents?tab=agents&id=${a.id}`,
               label: a.name,
               tip: `${a.name} · ${stateLabel(a)}`,
               icon: (
@@ -256,13 +264,32 @@ export function Sidebar(p: SidebarProps) {
           })}
           {item({
             href: '/agents',
-            label: t('agentsTitle'),
+            label: t('agentsAndTeams'),
+            tip: t('agentsAndTeams'),
             icon: (
               <span className="hash" aria-hidden="true">
                 ⚙
               </span>
             ),
           })}
+        </Section>
+
+        <Section
+          id="teams"
+          userId={p.userId}
+          label={t('teams')}
+          addLabel={t('newTeam')}
+          onAdd={p.onNewTeam}
+          rail={p.rail}
+        >
+          {p.teams.map((tm) =>
+            item({
+              href: `/agents?tab=teams&id=${tm.id}`,
+              label: tm.name,
+              tip: `${tm.name} · ${t('teamAgents', { count: tm.members.length })}`,
+              icon: <TeamAvatar id={tm.id} name={tm.name} size={26} />,
+            }),
+          )}
         </Section>
       </div>
       <div className="ay-sb-foot">
