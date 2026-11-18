@@ -127,8 +127,10 @@ it('A2: pessoa aciona agente por DM sem @; pessoa com pessoa não cria execuçã
       reason: 'dm',
       triggerMessageId: triggered.message.id,
     });
+    const dmRun = triggered.runs[0];
+    if (!dmRun) throw new Error('DM run not queued');
 
-    await f.engine.executeRun(triggered.runs[0]!.id);
+    await f.engine.executeRun(dmRun.id);
     expect(receivedPrompt).toContain('[@yardie] Contexto anterior da DM.');
     expect(receivedPrompt).toContain(
       'Responda agora a Member: Qual é o próximo passo?',
@@ -136,7 +138,7 @@ it('A2: pessoa aciona agente por DM sem @; pessoa com pessoa não cria execuçã
     const [reply] = await f.db
       .select()
       .from(schema.messages)
-      .where(eq(schema.messages.runId, triggered.runs[0]!.id));
+      .where(eq(schema.messages.runId, dmRun.id));
     expect(reply).toMatchObject({
       channelId: agentDmId,
       authorAgentId: f.yardieId,
@@ -202,6 +204,54 @@ it('A2: pessoa aciona agente por DM sem @; pessoa com pessoa não cria execuçã
       body: 'Mensagem só entre pessoas.',
     });
     expect(personMessage.runs).toEqual([]);
+  } finally {
+    await f.close();
+  }
+});
+
+it('A7: mensagem em DM pessoa-pessoa publica unread ao outro membro', async () => {
+  const f = await createEngineFixture();
+  try {
+    const channelId = newId();
+    await f.db.insert(schema.channels).values({
+      id: channelId,
+      orgId: f.orgId,
+      name: `dm-${channelId.slice(-8)}-member`,
+      kind: 'dm',
+      dmKey: [`m:${f.memberId}`, `m:${f.outsiderMemberId}`].sort().join('|'),
+    });
+    await f.db.insert(schema.channelMembers).values([
+      {
+        id: newId(),
+        orgId: f.orgId,
+        channelId,
+        memberId: f.memberId,
+      },
+      {
+        id: newId(),
+        orgId: f.orgId,
+        channelId,
+        memberId: f.outsiderMemberId,
+      },
+    ]);
+
+    const posted = await f.engine.postMessage({
+      orgId: f.orgId,
+      channelId,
+      author: { kind: 'member', memberId: f.memberId },
+      body: 'Oi, consegue olhar isso?',
+    });
+
+    expect(posted.runs).toEqual([]);
+    expect(f.events).toContainEqual(
+      expect.objectContaining({
+        type: 'channel.unread',
+        orgId: f.orgId,
+        channelId,
+        memberId: f.outsiderMemberId,
+        unread: 1,
+      }),
+    );
   } finally {
     await f.close();
   }
