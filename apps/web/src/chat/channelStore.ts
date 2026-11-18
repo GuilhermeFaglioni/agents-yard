@@ -7,7 +7,12 @@ import {
   emptyChannelState,
 } from './reducer';
 import { DONE_VISIBLE_MS } from './runState';
-import { type ChannelEvent, isTeamEvent, type MessageAuthor } from './types';
+import {
+  type ChannelEvent,
+  isTaskEvent,
+  isTeamEvent,
+  type MessageAuthor,
+} from './types';
 
 type Clock = {
   setTimeout: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>;
@@ -80,10 +85,15 @@ export function createChannelStore({
     for (const l of listeners) l();
   };
 
+  const reloadTasks = () =>
+    Promise.resolve(api.tasks?.(orgId, { channelId }))
+      .then((tasks) => tasks && dispatch({ type: 'tasksLoaded', tasks }))
+      .catch(() => undefined);
+
   const reload = () =>
     api
       .messages(orgId, channelId)
-      .then((page) =>
+      .then((page) => {
         dispatch({
           type: 'loaded',
           messages: page.messages,
@@ -91,8 +101,10 @@ export function createChannelStore({
           steps: page.steps ?? [],
           approvals: page.approvals ?? [],
           questions: page.questions ?? [],
-        }),
-      )
+        });
+        if (page.tasks?.length)
+          dispatch({ type: 'tasksLoaded', tasks: page.tasks });
+      })
       .catch(() => undefined);
 
   /** 200 → aplica o evento; 403 → mensagem no cartão; 409 → recarrega o estado real. */
@@ -130,14 +142,26 @@ export function createChannelStore({
       if (active) return;
       active = true;
       void reload();
+      void reloadTasks();
       stopRealtime = realtime.connect(orgId, {
         onEvent: (event) => {
           if (isTeamEvent(event)) return; // vai para o cache da org
+          if (isTaskEvent(event)) {
+            if (
+              event.type === 'task.updated' &&
+              event.task.channelId === channelId
+            )
+              dispatch({ type: 'event', event });
+            return;
+          }
           const evChannel = eventChannelId(event);
           if (evChannel === channelId) dispatch({ type: 'event', event });
         },
         onOpen: (reconnected) => {
-          if (reconnected) void reload();
+          if (reconnected) {
+            void reload();
+            void reloadTasks();
+          }
         },
       });
     },
@@ -195,6 +219,8 @@ export function createChannelStore({
           approvals: page.approvals ?? [],
           questions: page.questions ?? [],
         });
+        if (page.tasks?.length)
+          dispatch({ type: 'tasksLoaded', tasks: page.tasks });
         return page.messages.length > 0;
       } catch {
         return false;
