@@ -49,6 +49,14 @@ export function applyTeamEvent(
       });
       return;
     }
+    case 'channel.unread': {
+      qc.setQueryData<ChannelSummary[]>(channelsKey(orgId), (list) =>
+        list?.map((c) =>
+          c.id === event.channelId ? { ...c, unread: event.unread } : c,
+        ),
+      );
+      return;
+    }
     case 'channel.members': {
       const known = qc.getQueryData<ChannelSummary[]>(channelsKey(orgId));
       if (

@@ -109,6 +109,7 @@ const BADGE_TONE: Record<NonNullable<ListRow['badge']>['kind'], TagTone> = {
   requested: 'accent',
   task: 'info',
   verify: 'info',
+  message: 'info',
 };
 
 type Actions = {
@@ -116,6 +117,7 @@ type Actions = {
   onSelectTask?: ((taskId: string) => void) | undefined;
   tasks: ChannelState['tasks'];
   onOpenTask?: ((taskId: string) => void) | undefined;
+  onOpenChannel?: ((channelId: string) => void) | undefined;
   onMakeTask?: ((message: ChatMessage) => void) | undefined;
   cardErrors: ChannelState['cardErrors'];
   onDecide: (id: string, decision: 'approve' | 'deny') => void | Promise<void>;
@@ -191,6 +193,18 @@ function Row({
                     {m.createdAt && (
                       <time dateTime={m.createdAt}>{time(m.createdAt)}</time>
                     )}
+                    {m.sentByTask && (
+                      <button
+                        type="button"
+                        className="ay-via"
+                        onClick={() =>
+                          m.sentByTask &&
+                          actions.onSelectTask?.(m.sentByTask.id)
+                        }
+                      >
+                        {t('viaTask', { title: m.sentByTask.title })}
+                      </button>
+                    )}
                     {row.runStatus === 'failed' && (
                       <Tag tone="danger">{t('agentFailed')}</Tag>
                     )}
@@ -207,9 +221,11 @@ function Row({
                         ? t('badgeTask')
                         : row.badge.kind === 'verify'
                           ? `⏳ ${t('badgeVerify')}`
-                          : row.badge.kind === 'requested'
-                            ? t('badgeRequestedBy', { handle: row.badge.by })
-                            : t('badgeCalledBy', { handle: row.badge.by })}
+                          : row.badge.kind === 'message'
+                            ? t('badgeMessage')
+                            : row.badge.kind === 'requested'
+                              ? t('badgeRequestedBy', { handle: row.badge.by })
+                              : t('badgeCalledBy', { handle: row.badge.by })}
                   </Tag>
                 )}
                 {row.waitingFor && row.waitingFor.length > 0 && (
@@ -226,6 +242,7 @@ function Row({
                         // biome-ignore lint/suspicious/noArrayIndexKey: trechos são posicionais e estáveis
                         key={`s${pi}`}
                         steps={p.steps}
+                        onOpenChannel={actions.onOpenChannel}
                         active={
                           row.runStatus === 'running' ||
                           row.runStatus === 'queued'
@@ -310,9 +327,11 @@ export function MessageList({
   onDecide,
   onAnswer,
   onOpenTask,
+  onOpenChannel,
   onMakeTask,
   selectedTaskId,
   onSelectTask,
+  readOnly = false,
 }: {
   state: ChannelState;
   agents: ChannelAgent[];
@@ -322,7 +341,10 @@ export function MessageList({
   onDecide: Actions['onDecide'];
   onAnswer: Actions['onAnswer'];
   onOpenTask?: Actions['onOpenTask'];
+  onOpenChannel?: Actions['onOpenChannel'];
   onMakeTask?: Actions['onMakeTask'];
+  /** Painel de conversa entre agentes: sem ações de mensagem. */
+  readOnly?: boolean;
   selectedTaskId?: Actions['selectedTaskId'];
   onSelectTask?: Actions['onSelectTask'];
 }) {
@@ -398,7 +420,8 @@ export function MessageList({
                   onDecide,
                   onAnswer,
                   onOpenTask,
-                  onMakeTask,
+                  onOpenChannel,
+                  onMakeTask: readOnly ? undefined : onMakeTask,
                   selectedTaskId,
                   onSelectTask,
                 }}

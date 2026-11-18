@@ -4,6 +4,7 @@ import type { Realtime, RealtimeHandlers } from './realtime';
 import type {
   ApprovalDTO,
   ChannelDTO,
+  MemberRef,
   MessageDTO,
   QuestionDTO,
   RunDTO,
@@ -43,6 +44,16 @@ const fakeChannel = (id: string, name: string): ChannelDTO => ({
   chiefAgentId: null,
   agentsAlwaysReply: false,
   createdAt: new Date().toISOString(),
+  kind: 'channel',
+  dmWith: null,
+  unread: 0,
+});
+
+const dmChannel = (id: string, dmWith: MemberRef, unread = 0): ChannelDTO => ({
+  ...fakeChannel(id, `dm-${id}`),
+  kind: 'dm',
+  dmWith,
+  unread,
 });
 
 export function createFakeChat() {
@@ -176,6 +187,17 @@ export function createFakeChat() {
   const chans: ChannelDTO[] = [
     fakeChannel('c1', 'geral'),
     fakeChannel('c2', 'dev-time'),
+    dmChannel(
+      'd1',
+      {
+        kind: 'agent',
+        id: 'a1',
+        handle: 'yardie',
+        name: 'Yardie',
+        role: 'workspace_bot',
+      },
+      2,
+    ),
   ];
   const api: ChatApi = {
     ...ws.api,
@@ -187,6 +209,33 @@ export function createFakeChat() {
       chans.push(c);
       return c;
     },
+    openDm: async (_o, target) => {
+      const known = chans.find(
+        (c) => c.kind === 'dm' && c.dmWith?.id === target.id,
+      );
+      if (known) return known;
+      const agent = (await ws.api.agents('o1')).find((a) => a.id === target.id);
+      const ref: MemberRef =
+        target.kind === 'agent' && agent
+          ? {
+              kind: 'agent',
+              id: agent.id,
+              handle: agent.handle,
+              name: agent.name,
+              role: agent.role,
+            }
+          : { kind: 'member', id: target.id, name: target.id };
+      const c = dmChannel(`d${++counter}`, ref);
+      chans.push(c);
+      emit({ type: 'channel.created', channel: c });
+      return c;
+    },
+    markRead: async (_o, id) => {
+      const i = chans.findIndex((c) => c.id === id);
+      const prev = chans[i];
+      if (prev) chans[i] = { ...prev, unread: 0 };
+    },
+    agentDms: async () => [],
     updateChannel: async (_o, id, patch) => {
       const i = chans.findIndex((c) => c.id === id);
       const prev = chans[i];

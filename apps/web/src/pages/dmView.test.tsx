@@ -67,27 +67,32 @@ const mount = (
   );
   return { ...r, api: full };
 };
-const msgs = (list: Partial<MessageDTO>[]): ChatApi['messages'] => async () => ({
-  messages: list.map((m, i) => ({
-    id: `msg-${i + 1}`,
-    channelId: 'd1',
-    body: `texto ${i + 1}`,
-    hop: 0,
-    createdAt: new Date(Date.now() - (10 - i) * 60_000).toISOString(),
-    clientId: null,
-    author: { kind: 'member', id: 'm2', name: 'Marina' },
-    runId: null,
-    ...m,
-  })) as MessageDTO[],
-  runs: [],
-});
+const header = async (name: string) => {
+  await screen.findByText(name, { selector: '.ay-chead h2' });
+  return document.querySelector('.ay-chead') as HTMLElement;
+};
+const msgs =
+  (list: Partial<MessageDTO>[]): ChatApi['messages'] =>
+  async () => ({
+    messages: list.map((m, i) => ({
+      id: `msg-${i + 1}`,
+      channelId: 'd1',
+      body: `texto ${i + 1}`,
+      hop: 0,
+      createdAt: new Date(Date.now() - (10 - i) * 60_000).toISOString(),
+      clientId: null,
+      author: { kind: 'member', id: 'm2', name: 'Marina' },
+      runId: null,
+      ...m,
+    })) as MessageDTO[],
+    runs: [],
+  });
 
 describe('A9: tela de DM', () => {
   it('cabeçalho com nome e estado do outro; sem "Nova tarefa"; botões Perfil e Conversas (agente)', async () => {
     mount({ messages: msgs([{ body: 'oi' }]) });
-    const head = await screen.findByRole('banner');
-    expect(within(head).getByText('Yardie')).toBeTruthy();
-    expect(within(head).getByText(/Yardie/)).toBeTruthy();
+    const head = await header('Yardie');
+    expect(within(head).getByText(T('presenceWorking'))).toBeTruthy();
     expect(
       within(head).queryByRole('button', { name: new RegExp(T('taskNew')) }),
     ).toBeNull();
@@ -111,9 +116,7 @@ describe('A9: tela de DM', () => {
 
   it('DM com pessoa: sem Perfil nem Conversas', async () => {
     mount({ messages: msgs([{ body: 'oi' }]) }, {}, 'd2');
-    const head = await screen.findByRole('banner');
-    await screen.findByText('texto 1');
-    expect(within(head).getByText('Marina')).toBeTruthy();
+    const head = await header('Marina');
     expect(
       within(head).queryByRole('button', { name: T('dmConversations') }),
     ).toBeNull();
@@ -200,7 +203,9 @@ describe('A9: abrir a DM pelo canal e pelo agente', () => {
         />
       </Harness>,
     );
-    fireEvent.click(screen.getByRole('button', { name: new RegExp(T('dmMessage')) }));
+    fireEvent.click(
+      screen.getByRole('button', { name: new RegExp(T('dmMessage')) }),
+    );
     expect(onMessage).toHaveBeenCalledWith('a1');
   });
 });
@@ -257,7 +262,9 @@ describe('A9: aba Conversas do agente (somente leitura)', () => {
   it('lista "Yardie ↔ Revisor" com contagem de mensagens', async () => {
     conv();
     expect(await screen.findByText('Yardie ↔ Revisor')).toBeTruthy();
-    expect(screen.getByText(new RegExp(T('dmConvMsgs', { count: 3 })))).toBeTruthy();
+    expect(
+      screen.getByText(new RegExp(T('dmConvMsgs', { count: 3 }))),
+    ).toBeTruthy();
   });
 
   it('estado vazio', async () => {
@@ -324,7 +331,10 @@ describe('A9: passo "Enviou para"', () => {
     createdAt: new Date().toISOString(),
     ...over,
   });
-  const steps = (list: StepDTO[], onOpenChannel = () => {}) =>
+  const steps = (
+    list: StepDTO[],
+    onOpenChannel: (id: string) => void = () => {},
+  ) =>
     render(
       <Harness shell={false}>
         <StepsList steps={list} active={false} onOpenChannel={onOpenChannel} />
@@ -350,7 +360,9 @@ describe('A9: passo "Enviou para"', () => {
 
   it('DM: "Enviou DM para Marina"', () => {
     steps([step({ to: 'Marina', targetChannelId: 'd2', messageId: 'm1' })]);
-    expect(screen.getByText(T('stepSentDm', { to: '' }).trim(), { exact: false })).toBeTruthy();
+    expect(
+      screen.getByText(T('stepSentDm', { to: '' }).trim(), { exact: false }),
+    ).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Marina' })).toBeTruthy();
   });
 

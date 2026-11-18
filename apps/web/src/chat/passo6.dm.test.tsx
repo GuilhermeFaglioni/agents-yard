@@ -60,6 +60,8 @@ const sbProps = (over: Partial<SidebarProps> = {}): SidebarProps => ({
   onNewTeam: () => {},
   ...over,
 });
+const dmLink = (id: string) =>
+  document.querySelector(`a[href="/channels/${id}"]`) as HTMLElement;
 const sidebar = (over: Partial<SidebarProps> = {}) =>
   render(
     <I18nextProvider i18n={i18n}>
@@ -70,18 +72,17 @@ const sidebar = (over: Partial<SidebarProps> = {}) =>
 describe('A9: lateral com mensagens diretas', () => {
   it('seção "Mensagens diretas" vem logo após Canais, com o outro participante', () => {
     sidebar();
-    const heads = [...document.querySelectorAll('.ay-sec-toggle')].map(
-      (e) => e.textContent?.replace('▾', '').trim(),
+    const heads = [...document.querySelectorAll('.ay-sec-toggle')].map((e) =>
+      e.textContent?.replace('▾', '').trim(),
     );
     expect(heads.slice(0, 2)).toEqual([T('channels'), T('dmSection')]);
-    const dm = screen.getByRole('link', { name: /Yardie.*2/ });
-    expect(dm.getAttribute('href')).toBe('/channels/d1');
+    expect(dmLink('d1').getAttribute('aria-label')).toBe('Yardie (2)');
     expect(screen.getByRole('link', { name: 'Marina' })).toBeTruthy();
   });
 
   it('DM com agente mostra o ponto de estado; DM com pessoa, não', () => {
     sidebar();
-    const yd = screen.getByRole('link', { name: /Yardie/ });
+    const yd = dmLink('d1');
     expect(
       within(yd).getByRole('img', { name: T('presenceWorking') }),
     ).toBeTruthy();
@@ -91,15 +92,13 @@ describe('A9: lateral com mensagens diretas', () => {
 
   it('badge de acento com as não lidas nas DMs e nos canais; zero não mostra', () => {
     sidebar();
+    expect(dmLink('d1').querySelector('.ay-badge-n.accent')?.textContent).toBe(
+      '2',
+    );
     expect(
-      screen.getByRole('link', { name: /Yardie/ }).querySelector(
-        '.ay-badge-n.accent',
-      )?.textContent,
-    ).toBe('2');
-    expect(
-      screen.getByRole('link', { name: /site-novo/ }).querySelector(
-        '.ay-badge-n.accent',
-      )?.textContent,
+      screen
+        .getByRole('link', { name: /site-novo/ })
+        .querySelector('.ay-badge-n.accent')?.textContent,
     ).toBe('3');
     expect(
       screen.getByRole('link', { name: 'geral' }).querySelector('.ay-badge-n'),
@@ -115,9 +114,7 @@ describe('A9: lateral com mensagens diretas', () => {
 
   it('DM ativa recebe aria-current', () => {
     sidebar({ pathname: '/channels/d1' });
-    expect(
-      screen.getByRole('link', { name: /Yardie/ }).getAttribute('aria-current'),
-    ).toBe('page');
+    expect(dmLink('d1').getAttribute('aria-current')).toBe('page');
   });
 });
 
@@ -245,10 +242,9 @@ describe('A9: modal Nova mensagem', () => {
   it('escolher agente e pessoa chama onPick com o tipo certo e fecha', async () => {
     const { onPick, onClose } = modal();
     fireEvent.click(screen.getByRole('button', { name: /Yardie/ }));
-    await Promise.resolve();
     expect(onPick).toHaveBeenCalledWith({ kind: 'agent', id: 'a1' });
+    await new Promise((r) => setTimeout(r, 0));
     fireEvent.click(screen.getByRole('button', { name: /Marina/ }));
-    await Promise.resolve();
     expect(onPick).toHaveBeenLastCalledWith({ kind: 'member', id: 'm2' });
     await new Promise((r) => setTimeout(r, 0));
     expect(onClose).toHaveBeenCalled();

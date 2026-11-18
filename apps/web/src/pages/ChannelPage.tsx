@@ -1,14 +1,16 @@
 import { AgentAvatar } from '@agents-yard/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { getRouteApi, useNavigate } from '@tanstack/react-router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChannelPatch, ChatApi } from '../chat/api';
 import { avatarConfig } from '../chat/avatar';
 import { offlineAgents } from '../chat/offline';
 import type { Realtime } from '../chat/realtime';
-import type { ChannelDTO } from '../chat/types';
+import type { ChannelDTO, MemberRef } from '../chat/types';
 import { useChannel } from '../chat/useChannel';
+import { AgentConversations } from '../components/AgentConversations';
+import { AgentProfile } from '../components/AgentPanel';
 import { MembersTab, TaskTab } from '../components/ChannelPanel';
 import { ChannelSettings } from '../components/ChannelSettings';
 import { Composer } from '../components/Composer';
@@ -22,7 +24,7 @@ import {
   usePanelTab,
 } from '../shell/AppShell';
 import { presenceFromAgents } from '../shell/presence';
-import { applyTaskEvent } from '../tasks/taskCache';
+import { applyTaskEvent, taskDetailKey, tasksKey } from '../tasks/taskCache';
 import {
   agentsKey,
   applyTeamEvent,
@@ -35,8 +37,12 @@ import { Skeleton } from '../ui/Skeleton';
 import { useToast } from '../ui/Toast';
 
 const route = getRouteApi('/app/channels/$channelId');
-const TABS = ['tarefa', 'membros', 'config'] as const;
+const TABS = ['tarefa', 'membros', 'config', 'agente', 'conversas'] as const;
 type Tab = (typeof TABS)[number];
+const CHANNEL_TABS: readonly Tab[] = ['tarefa', 'membros', 'config'];
+/** Tela de DM = tela de canal sem configurar (README): perfil e conversas só existem com agente. */
+const DM_AGENT_TABS: readonly Tab[] = ['agente', 'conversas', 'tarefa'];
+const DM_PERSON_TABS: readonly Tab[] = ['tarefa'];
 
 export function ChannelSkeleton() {
   return (
@@ -83,6 +89,25 @@ export function ChannelEmpty({
   );
 }
 
+export function DmEmpty({ who }: { who: MemberRef }) {
+  const { t } = useTranslation();
+  return (
+    <div className="ay-scroll">
+      <div className="ay-state">
+        <div className="big" aria-hidden="true">
+          ✉
+        </div>
+        <h3>{t('dmEmptyTitle', { name: who.name })}</h3>
+        <p>
+          {who.kind === 'agent'
+            ? t('dmEmptyBody')
+            : t('dmEmptyPersonBody', { name: who.name })}
+        </p>
+      </div>
+    </div>
+  );
+}
+
 export function ChannelError({ onRetry }: { onRetry: () => void }) {
   const { t } = useTranslation();
   return (
@@ -106,6 +131,7 @@ export function ChannelPage() {
   const { api, realtime, me, session } = route.useRouteContext();
   const org = me.orgs[0];
   const navigate = useNavigate();
+  const qc = useQueryClient();
   return (
     <ChannelView
       api={api}
@@ -115,6 +141,17 @@ export function ChannelPage() {
       userName={session.user.name}
       channelId={channelId}
       onOpenTask={(id) => void navigate({ to: '/tasks', search: { task: id } })}
+      onOpenChannel={(id) =>
+        void navigate({ to: '/channels/$channelId', params: { channelId: id } })
+      }
+      onOpenDm={async (target) => {
+        const channel = await api.openDm(org?.id ?? '', target);
+        applyTeamEvent(qc, org?.id ?? '', { type: 'channel.created', channel });
+        void navigate({
+          to: '/channels/$channelId',
+          params: { channelId: channel.id },
+        });
+      }}
     />
   );
 }
@@ -128,6 +165,8 @@ export function ChannelView({
   userName,
   channelId,
   onOpenTask,
+  onOpenChannel,
+  onOpenDm,
 }: {
   api: ChatApi;
   realtime: Realtime;
@@ -137,6 +176,15 @@ export function ChannelView({
   userName: string;
   channelId: string;
   onOpenTask: (id: string) => void;
+  /** Link de passo "Enviou para…": abre a conversa de destino. */
+  onOpenChannel?: ((channelId: string) => void) | undefined;
+  /** ✉ Mensagem (lista de membros): abre (ou cria) a DM com a pessoa ou o agente. */
+  onOpenDm?:
+    | ((target: {
+        kind: 'agent' | 'member';
+        id: string;
+      }) => void | Promise<void>)
+    | undefined;
 }) {
   const { t, i18n } = useTranslation();
   const toast = useToast();
@@ -144,9 +192,11 @@ export function ChannelView({
     queryKey: ['channels', orgId],
     queryFn: () => api.channels(orgId),
   });
+  const isDm = channels.data?.find((c) => c.id === channelId)?.kind === 'dm';
   const members = useQuery({
     queryKey: ['members', orgId, channelId],
     queryFn: () => api.members(orgId, channelId),
+    enabled: !isDm,
   });
   const orgPeople = useQuery({
     queryKey: ['orgMembers', orgId],
@@ -192,8 +242,23 @@ export function ChannelView({
     chiefAgentId: null,
     agentsAlwaysReply: false,
     createdAt: '',
+    kind: 'channel',
+    dmWith: null,
+    unread: 0,
     ...summary,
   };
+  const dmAgentId = channel.dmWith?.kind === 'agent' ? channel.dmWith.id : '';
+  const dmTasks = useQuery({
+    queryKey: tasksKey(orgId, { assignee: { kind: 'agent', id: dmAgentId } }),
+    queryFn: () =>
+      api.tasks(orgId, { assignee: { kind: 'agent', id: dmAgentId } }),
+    enabled: !!dmAgentId,
+  });
+  const other = channel.kind === 'dm' ? channel.dmWith : null;
+  const dmAgent =
+    other?.kind === 'agent'
+      ? (allAgents.data ?? []).find((a) => a.id === other.id)
+      : undefined;
   const guard = async (fn: () => Promise<unknown>) => {
     try {
       await fn();
@@ -236,15 +301,78 @@ export function ChannelView({
       await api.removeMember(orgId, channelId, 'member', id);
       await refreshMembers();
     });
-  const agents = members.data?.agents ?? [];
+  const agents = dmAgent
+    ? [
+        {
+          id: dmAgent.id,
+          name: dmAgent.name,
+          handle: dmAgent.handle,
+          avatar: dmAgent.avatar,
+        },
+      ]
+    : (members.data?.agents ?? []);
   const people = members.data?.members ?? [];
   const lang = i18n.language === 'en-US' ? 'en-US' : 'pt-BR';
   const presence = presenceFromAgents(allAgents.data ?? [], state.runs);
   const offline = offlineAgents(state, agents);
+  const dmTabs = other?.kind === 'agent' ? DM_AGENT_TABS : DM_PERSON_TABS;
+  const validTabs = other ? dmTabs : CHANNEL_TABS;
+  const shownTab: Tab = validTabs.includes(tab) ? tab : (validTabs[0] as Tab);
+  const openPanelTab = (next: Tab) => {
+    setTab(next);
+    panel.setOpen(true);
+  };
+  const localTask = selectedTask ? state.tasks[selectedTask] : undefined;
+  // "via tarefa": a tarefa pode não estar no canal (as mensagens só trazem id e título)
+  const fetchedTask = useQuery({
+    queryKey: taskDetailKey(orgId, selectedTask ?? ''),
+    queryFn: () => api.task(orgId, selectedTask as string),
+    enabled: !!selectedTask && !localTask,
+  });
+  const panelTask = localTask ?? fetchedTask.data?.task;
+  const lastReadable = [...state.messages]
+    .reverse()
+    .find((m) => m.status === 'sent' && !m.id.startsWith('run-'))?.id;
+  // marca como lida ao ver a última mensagem (só com a aba visível)
+  const [seen, setSeen] = useState(() => !document.hidden);
+  useEffect(() => {
+    const on = () => setSeen(!document.hidden);
+    document.addEventListener('visibilitychange', on);
+    return () => document.removeEventListener('visibilitychange', on);
+  }, []);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: roda quando a última mensagem muda
+  useEffect(() => {
+    if (!seen || loadStatus !== 'ready' || !lastReadable) return;
+    let live = true;
+    api
+      .markRead(orgId, channelId, lastReadable)
+      .then(() => {
+        if (live)
+          applyTeamEvent(qc, orgId, {
+            type: 'channel.unread',
+            channelId,
+            unread: 0,
+          });
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [seen, loadStatus, lastReadable, channelId, orgId]);
   const selectTask = (id: string) => {
     setSelectedTask(id);
     setTab('tarefa');
     panel.setOpen(true);
+  };
+  const stateText = (id: string) => {
+    const d = presence[id]?.dot;
+    return d === 'wait'
+      ? t('presenceWaiting')
+      : d === 'work'
+        ? t('presenceWorking')
+        : d === 'off'
+          ? t('presenceOffline')
+          : t('presenceIdle');
   };
   const openTaskForm = (initial: TaskFormInitial) => setTaskForm(initial);
   const empty =
@@ -252,48 +380,106 @@ export function ChannelView({
 
   return (
     <>
-      <header className="ay-chead">
-        <h2>
-          <span className="hash" aria-hidden="true">
-            #
-          </span>{' '}
-          {name}
-        </h2>
-        {channel.topic && (
-          <span className="meta ay-topic">{channel.topic}</span>
-        )}
-        {members.data && (
-          <>
-            <div className="ay-stack">
-              {people.slice(0, 3).map((p) => (
-                <PersonAvatar key={p.id} id={p.id} name={p.name} small />
-              ))}
-              {agents.slice(0, 4).map((a) => (
-                <AgentAvatar
-                  key={a.id}
-                  config={avatarConfig(a.avatar)}
-                  seed={a.id}
-                  state="idle"
-                  size={24}
-                  label={a.name}
-                />
-              ))}
-            </div>
-            <span className="meta">
-              {t('members', { members: people.length, agents: agents.length })}
+      {other ? (
+        <header className="ay-chead">
+          {other.kind === 'agent' ? (
+            <span className="ay-av-wrap">
+              <AgentAvatar
+                config={avatarConfig(dmAgent?.avatar ?? null)}
+                seed={other.id}
+                state="idle"
+                size={34}
+                label={other.name}
+              />
+              <i
+                className={`ay-st ${presence[other.id]?.dot ?? 'idle'}`}
+                role="img"
+                aria-label={stateText(other.id)}
+              />
             </span>
-          </>
-        )}
-        <span className="grow" />
-        <Button variant="primary" onClick={() => openTaskForm({})}>
-          <span aria-hidden="true">＋</span> {t('taskNew')}
-        </Button>
-        <PanelToggle />
-      </header>
+          ) : (
+            <PersonAvatar id={other.id} name={other.name} />
+          )}
+          <div className="ay-dm-id">
+            <h2>{other.name}</h2>
+            <span className="meta">
+              {other.kind === 'agent' ? (
+                <>
+                  <span
+                    className={`ay-dm-state ${presence[other.id]?.dot ?? 'idle'}`}
+                  >
+                    {stateText(other.id)}
+                  </span>
+                  {` · ${
+                    other.role === 'workspace_bot'
+                      ? t('workspaceBot')
+                      : `@${other.handle}`
+                  }`}
+                </>
+              ) : (
+                t('dmPerson')
+              )}
+            </span>
+          </div>
+          <span className="grow" />
+          {other.kind === 'agent' && (
+            <>
+              <Button variant="ghost" onClick={() => openPanelTab('agente')}>
+                {t('dmProfile')}
+              </Button>
+              <Button variant="ghost" onClick={() => openPanelTab('conversas')}>
+                {t('dmConversations')}
+              </Button>
+            </>
+          )}
+          <PanelToggle />
+        </header>
+      ) : (
+        <header className="ay-chead">
+          <h2>
+            <span className="hash" aria-hidden="true">
+              #
+            </span>{' '}
+            {name}
+          </h2>
+          {channel.topic && (
+            <span className="meta ay-topic">{channel.topic}</span>
+          )}
+          {members.data && (
+            <>
+              <div className="ay-stack">
+                {people.slice(0, 3).map((p) => (
+                  <PersonAvatar key={p.id} id={p.id} name={p.name} small />
+                ))}
+                {agents.slice(0, 4).map((a) => (
+                  <AgentAvatar
+                    key={a.id}
+                    config={avatarConfig(a.avatar)}
+                    seed={a.id}
+                    state="idle"
+                    size={24}
+                    label={a.name}
+                  />
+                ))}
+              </div>
+              <span className="meta">
+                {`${t('memberCount', { count: people.length })} · ${t('agentCount', { count: agents.length })}`}
+              </span>
+            </>
+          )}
+          <span className="grow" />
+          <Button variant="primary" onClick={() => openTaskForm({})}>
+            <span aria-hidden="true">＋</span> {t('taskNew')}
+          </Button>
+          <PanelToggle />
+        </header>
+      )}
       {loadStatus === 'loading' ? (
         <ChannelSkeleton />
       ) : loadStatus === 'error' ? (
         <ChannelError onRetry={refresh} />
+      ) : empty && other ? (
+        <DmEmpty who={other} />
       ) : empty ? (
         <ChannelEmpty name={name} onNewTask={() => openTaskForm({})} />
       ) : (
@@ -306,15 +492,21 @@ export function ChannelView({
           onNearTop={loadOlder}
           onDecide={decideApproval}
           onAnswer={answerQuestion}
-          selectedTaskId={panel.open && tab === 'tarefa' ? selectedTask : null}
+          selectedTaskId={
+            panel.open && shownTab === 'tarefa' ? selectedTask : null
+          }
           onSelectTask={selectTask}
           onOpenTask={onOpenTask}
-          onMakeTask={(m) =>
-            openTaskForm({
-              title: m.body.split('\n')[0]?.slice(0, 200) ?? '',
-              description: m.body,
-              sourceMessageId: m.id,
-            })
+          onOpenChannel={onOpenChannel}
+          onMakeTask={
+            other
+              ? undefined
+              : (m) =>
+                  openTaskForm({
+                    title: m.body.split('\n')[0]?.slice(0, 200) ?? '',
+                    description: m.body,
+                    sourceMessageId: m.id,
+                  })
           }
         />
       )}
@@ -329,8 +521,9 @@ export function ChannelView({
       <Composer
         key={`composer-${channelId}`}
         channelId={channelId}
-        agents={agents}
+        agents={other ? [] : agents}
         onSend={send}
+        placeholder={other ? t('dmComposer', { name: other.name }) : undefined}
       />
       {taskForm && (
         <Modal title={t('taskNew')} onClose={() => setTaskForm(null)}>
@@ -364,30 +557,62 @@ export function ChannelView({
         </Modal>
       )}
       <SidePanel
-        tabs={[
-          { id: 'tarefa', label: t('panelTabTask') },
-          { id: 'membros', label: t('panelTabMembers') },
-          { id: 'config', label: t('panelTabConfig') },
-        ]}
-        tab={tab}
+        tabs={
+          other
+            ? [
+                ...(other.kind === 'agent'
+                  ? [
+                      { id: 'agente' as const, label: t('panelTabAgent') },
+                      {
+                        id: 'conversas' as const,
+                        label: t('panelTabConversations'),
+                      },
+                    ]
+                  : []),
+                { id: 'tarefa' as const, label: t('panelTabTask') },
+              ]
+            : [
+                { id: 'tarefa' as const, label: t('panelTabTask') },
+                { id: 'membros' as const, label: t('panelTabMembers') },
+                { id: 'config' as const, label: t('panelTabConfig') },
+              ]
+        }
+        tab={shownTab}
         onTab={setTab}
       >
-        {tab === 'tarefa' ? (
+        {shownTab === 'tarefa' ? (
           <TaskTab
             api={api}
             orgId={orgId}
-            task={selectedTask ? state.tasks[selectedTask] : undefined}
+            task={panelTask}
             onOpenFull={onOpenTask}
           />
-        ) : tab === 'membros' ? (
+        ) : shownTab === 'agente' && dmAgent ? (
+          <AgentProfile
+            agent={dmAgent}
+            tasks={dmTasks.data ?? []}
+            onOpenTask={onOpenTask}
+          />
+        ) : shownTab === 'conversas' && dmAgent ? (
+          <AgentConversations
+            key={dmAgent.id}
+            api={api}
+            realtime={realtime}
+            orgId={orgId}
+            agent={dmAgent}
+            onOpenTask={selectTask}
+            onOpenChannel={onOpenChannel ?? (() => {})}
+          />
+        ) : shownTab === 'membros' ? (
           <MembersTab
             people={people}
             agents={agents}
             chiefId={channel.chiefAgentId}
             selfId={memberId}
             presence={presence}
+            onMessage={onOpenDm}
           />
-        ) : (
+        ) : shownTab === 'config' ? (
           <ChannelSettings
             key={channelId}
             channel={channel}
@@ -403,7 +628,7 @@ export function ChannelView({
             onAddPerson={addPerson}
             onRemovePerson={removePerson}
           />
-        )}
+        ) : null}
       </SidePanel>
     </>
   );

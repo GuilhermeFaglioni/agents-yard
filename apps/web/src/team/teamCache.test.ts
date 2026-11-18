@@ -17,6 +17,9 @@ const setup = () => {
         chiefAgentId: null,
         agentsAlwaysReply: false,
         createdAt: new Date(0).toISOString(),
+        kind: 'channel',
+        dmWith: null,
+        unread: 0,
       },
     ],
   );
@@ -109,6 +112,9 @@ describe('A3: eventos do time no cache', () => {
           chiefAgentId: 'a1',
           agentsAlwaysReply: false,
           createdAt: new Date(0).toISOString(),
+          kind: 'channel',
+          dmWith: null,
+          unread: 0,
         },
       ],
     );

@@ -13,6 +13,8 @@ import { useTranslation } from 'react-i18next';
 export type ToastInput = {
   tone?: 'ok' | 'bad' | 'neutral';
   text: string;
+  /** Avatar do remetente (toast de DM). */
+  lead?: ReactNode;
   action?: { label: string; onClick: () => void };
 };
 type ToastItem = ToastInput & { id: number };
@@ -66,6 +68,7 @@ export function ToastProvider({
       <div className="ay-toasts" role="status" aria-live="polite">
         {items.map((it) => (
           <div key={it.id} className={`ay-toast ${it.tone ?? 'neutral'}`}>
+            {it.lead}
             <span>{it.text}</span>
             {it.action && (
               <button
