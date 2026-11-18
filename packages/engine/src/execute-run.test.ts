@@ -4171,6 +4171,81 @@ it('A1: esconde chamadas MCP de delegate e stay_silent com resultado pareado', a
   }
 });
 
+it('mantém visível o erro de send_message e oculta o envio bem-sucedido', async () => {
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run() {
+      yield {
+        type: 'tool_call',
+        toolUseId: 'failed-send',
+        name: 'mcp__yard__send_message',
+        input: { to: '@missing', text: 'Mensagem.' },
+        origin: 'native',
+      };
+      yield {
+        type: 'tool_result',
+        toolUseId: 'failed-send',
+        ok: false,
+        output: 'Destino inválido: use #canal, @agente ou @pessoa.',
+      };
+      yield {
+        type: 'tool_call',
+        toolUseId: 'successful-send',
+        name: 'mcp__yard__send_message',
+        input: { to: '#geral', text: 'Mensagem.' },
+        origin: 'native',
+      };
+      yield {
+        type: 'tool_result',
+        toolUseId: 'successful-send',
+        ok: true,
+        output: 'Enviado para #geral.',
+      };
+      yield { type: 'done', text: 'feito', sessionId: null };
+    },
+  }));
+  try {
+    const runId = await insertRun(f, '@yardie', new Date());
+    await f.engine.executeRun(runId);
+    const steps = await f.db
+      .select()
+      .from(schema.agentRunSteps)
+      .where(eq(schema.agentRunSteps.runId, runId))
+      .orderBy(schema.agentRunSteps.seq);
+    const toolSteps = steps.filter(
+      (step) => step.kind === 'tool_call' || step.kind === 'tool_result',
+    );
+    expect(toolSteps.map((step) => step.kind)).toEqual([
+      'tool_call',
+      'tool_result',
+    ]);
+    expect(toolSteps[0]?.data).toMatchObject({
+      name: 'mcp__yard__send_message',
+      toolUseId: 'failed-send',
+    });
+    expect(toolSteps[1]?.data).toMatchObject({
+      ok: false,
+      output: 'Destino inválido: use #canal, @agente ou @pessoa.',
+    });
+    const publishedSteps = (
+      f.events as Array<{ type: string; step?: Record<string, unknown> }>
+    )
+      .filter((event) => event.type === 'run.step')
+      .map((event) => event.step);
+    expect(publishedSteps).toMatchObject([
+      { toolUseId: 'failed-send', kind: 'tool_call' },
+      {
+        toolUseId: 'failed-send',
+        kind: 'tool_result',
+        ok: false,
+        summary: 'Destino inválido: use #canal, @agente ou @pessoa.',
+      },
+    ]);
+  } finally {
+    await f.close();
+  }
+});
+
 it('A2: pendência sem texto aguarda aprovação sem empty_reply', async () => {
   const f = await createEngineFixture();
   try {

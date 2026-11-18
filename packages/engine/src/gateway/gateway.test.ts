@@ -2230,12 +2230,20 @@ it('A5: send_message abre DM para pessoa, notifica e resposta inicia reason dm',
   try {
     const { task, ctx } = await taskContext(f);
     const events: unknown[] = [];
+    const channelCreationCommitted: boolean[] = [];
     const gateway = createToolGateway({
       db: f.db,
       queue: f.queue,
       events: {
-        publish(event) {
+        async publish(event) {
           events.push(event);
+          if (event.type === 'channel.created') {
+            const channels = await f.db
+              .select()
+              .from(schema.channels)
+              .where(eq(schema.channels.id, event.channelId));
+            channelCreationCommitted.push(channels.length === 1);
+          }
         },
       },
     });
@@ -2269,6 +2277,35 @@ it('A5: send_message abre DM para pessoa, notifica e resposta inicia reason dm',
         .where(eq(schema.channels.kind, 'dm')),
     ).toHaveLength(1);
     expect(dm).toMatchObject({ kind: 'dm' });
+    const channelCreatedIndex = events.findIndex(
+      (event) =>
+        event !== null &&
+        typeof event === 'object' &&
+        'type' in event &&
+        event.type === 'channel.created',
+    );
+    const firstMessageCreatedIndex = events.findIndex(
+      (event) =>
+        event !== null &&
+        typeof event === 'object' &&
+        'type' in event &&
+        event.type === 'message.created',
+    );
+    const firstUnreadIndex = events.findIndex(
+      (event) =>
+        event !== null &&
+        typeof event === 'object' &&
+        'type' in event &&
+        event.type === 'channel.unread',
+    );
+    expect(events[channelCreatedIndex]).toEqual({
+      type: 'channel.created',
+      orgId: f.orgId,
+      channelId: dm?.id,
+    });
+    expect(channelCreationCommitted).toEqual([true]);
+    expect(channelCreatedIndex).toBeLessThan(firstMessageCreatedIndex);
+    expect(channelCreatedIndex).toBeLessThan(firstUnreadIndex);
     const [sent] = await f.db
       .select()
       .from(schema.messages)
