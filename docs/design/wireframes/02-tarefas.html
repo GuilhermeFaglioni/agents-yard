@@ -1,0 +1,342 @@
+<!doctype html>
+<html lang="pt-BR" data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Wireframe 02 — Tarefas</title><style>
+:root{color-scheme:dark;--bg:#141312;--side:#181716;--s1:#1e1d1b;--s2:#262523;--s3:#2f2d2a;--line:rgba(255,255,255,.07);--line2:rgba(255,255,255,.13);--fg:#e9ebec;--mut:#9ba2a6;--sub:#687075;--ac:#d38b6c;--acfg:#2a1409;--acsoft:rgba(211,139,108,.13);--actx:#e3a186;--ok:#6cc08b;--warn:#e0b04f;--dan:#e5726b;--info:#6ba7d9;--out:cubic-bezier(.2,.8,.2,1);--spring:cubic-bezier(.34,1.4,.5,1)}
+:root[data-theme=light]{color-scheme:light;--bg:#f7f6f3;--side:#efede8;--s1:#fff;--s2:#f1efea;--s3:#e6e3dc;--line:rgba(0,0,0,.07);--line2:rgba(0,0,0,.14);--fg:#1a1d1f;--mut:#596064;--sub:#737a7e;--ac:#b05a36;--acfg:#fff;--acsoft:rgba(176,90,54,.1);--actx:#b05a36}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%}
+body{font:14px/1.5 Inter,system-ui,sans-serif;background:var(--bg);color:var(--fg);overflow:hidden;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+/* ===== ESQUELETO: janela não rola; cada região rola sozinha ===== */
+.app{height:100vh;display:grid;grid-template-columns:var(--sbw,264px) 1fr;transition:grid-template-columns .28s var(--out)}
+.app[data-rail=true]{--sbw:68px}
+.sb{background:var(--side);display:flex;flex-direction:column;min-height:0;overflow:hidden;border-right:1px solid var(--line)}
+.sheet{display:grid;grid-template-columns:1fr var(--pw,0px);min-width:0;min-height:0;background:var(--bg);transition:grid-template-columns .3s var(--out)}
+.app[data-panel=true] .sheet{--pw:360px}
+.main{display:flex;flex-direction:column;min-width:0;min-height:0}
+.hdr{height:56px;flex:none;display:flex;align-items:center;gap:12px;padding:0 20px;border-bottom:1px solid var(--line);background:color-mix(in srgb,var(--bg) 80%,transparent);backdrop-filter:blur(14px) saturate(1.3);z-index:2}
+.scroll{flex:1;min-height:0;overflow-y:auto;padding:20px 0 8px;scroll-behavior:smooth}
+.scroll::-webkit-scrollbar,.panel-body::-webkit-scrollbar,.sb-scroll::-webkit-scrollbar{width:8px}
+.scroll::-webkit-scrollbar-thumb,.panel-body::-webkit-scrollbar-thumb,.sb-scroll::-webkit-scrollbar-thumb{background:var(--line2);border-radius:8px}
+.composer-wrap{flex:none;padding:0 24px 18px}
+
+/* ===== Lateral (estilo Slack) ===== */
+.sb-top{height:56px;flex:none;display:flex;align-items:center;gap:10px;padding:0 14px;border-bottom:1px solid var(--line)}
+.logo{width:32px;height:32px;border-radius:9px;background:linear-gradient(135deg,#e9a46f,#c9714c);display:grid;place-items:center;font-weight:700;color:#2a1409;flex:none}
+.ws{font-weight:650;white-space:nowrap;flex:1;overflow:hidden}
+.icon-btn{width:30px;height:30px;border-radius:8px;display:grid;place-items:center;color:var(--mut);transition:background .15s,color .15s,transform .12s;flex:none}
+.icon-btn:hover{background:var(--s2);color:var(--fg)}
+.icon-btn:active{transform:scale(.9)}
+.sb-scroll{flex:1;min-height:0;overflow-y:auto;padding:10px 10px}
+.sb-search{display:flex;align-items:center;gap:8px;margin:0 0 10px;padding:7px 10px;border-radius:9px;background:var(--s1);border:1px solid var(--line);color:var(--sub);font-size:13px;transition:border-color .15s}
+.sb-search:hover{border-color:var(--line2)}
+.sb-search kbd{margin-left:auto;font:11px ui-monospace,monospace;color:var(--sub);border:1px solid var(--line);border-radius:5px;padding:0 5px}
+.sec{margin-top:14px}
+.sec-h{display:flex;align-items:center;gap:6px;padding:4px 8px;color:var(--sub);font-size:11px;letter-spacing:.08em;text-transform:uppercase;font-weight:600;cursor:pointer;border-radius:6px}
+.sec-h:hover{color:var(--mut)}
+.sec-h .chev{transition:transform .2s var(--out);font-size:9px}
+.sec[data-open=false] .chev{transform:rotate(-90deg)}
+.sec[data-open=false] .sec-items{display:none}
+.sec-h .add{margin-left:auto;opacity:0;transition:opacity .15s}
+.sec-h:hover .add{opacity:1}
+.it{position:relative;display:flex;align-items:center;gap:10px;height:34px;padding:0 10px;border-radius:9px;color:var(--mut);cursor:pointer;transition:background .15s,color .15s,transform .12s;white-space:nowrap}
+.it:hover{background:var(--s2);color:var(--fg)}
+.it:active{transform:scale(.98)}
+.it.on{background:var(--acsoft);color:var(--fg);font-weight:600}
+.it.on::before{content:"";position:absolute;left:-10px;top:8px;bottom:8px;width:3px;border-radius:0 3px 3px 0;background:var(--ac);animation:grow .25s var(--out)}
+@keyframes grow{from{transform:scaleY(0)}}
+.it .hash{width:18px;text-align:center;color:var(--sub);flex:none}
+.it .lbl{flex:1;overflow:hidden;text-overflow:ellipsis}
+.badge{min-width:20px;height:20px;padding:0 6px;border-radius:10px;background:var(--ac);color:var(--acfg);font-size:11px;font-weight:700;display:grid;place-items:center;animation:pop .35s var(--spring)}
+.badge.warn{background:var(--warn);color:#2a1d05}
+@keyframes pop{from{transform:scale(.4);opacity:0}}
+.av{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font-size:11px;font-weight:700;color:#fff;flex:none;position:relative;background:hsl(var(--h) 28% 40%)}
+.av.lg{width:40px;height:40px;border-radius:12px;font-size:14px}
+.st{position:absolute;right:-2px;bottom:-2px;width:10px;height:10px;border-radius:50%;border:2px solid var(--side);background:var(--sub)}
+.st.work{background:var(--ac);animation:pulse 1.6s infinite}
+.st.wait{background:var(--warn);animation:pulse 1.6s infinite}
+.st.on{background:var(--ok)}
+@keyframes pulse{0%{box-shadow:0 0 0 0 var(--glow,rgba(211,139,108,.6))}100%{box-shadow:0 0 0 7px transparent}}
+.sb-foot{flex:none;display:flex;align-items:center;gap:10px;padding:10px 12px;border-top:1px solid var(--line)}
+.me{flex:1;font-weight:550;white-space:nowrap;overflow:hidden}
+/* modo coluna (rail) */
+.app[data-rail=true] .lbl,.app[data-rail=true] .ws,.app[data-rail=true] .sb-search,.app[data-rail=true] .sec-h span,.app[data-rail=true] .sec-h .add,.app[data-rail=true] .me,.app[data-rail=true] .badge:not(.dot){display:none}
+.app[data-rail=true] .it{justify-content:center;padding:0}
+.app[data-rail=true] .sb-top{justify-content:center;padding:0}
+.app[data-rail=true] .sb-top .icon-btn{display:none}
+.app[data-rail=true] .sec-h{justify-content:center}
+.app[data-rail=true] .sec-items{display:block}
+.app[data-rail=true] .it .badge{display:block;position:absolute;top:2px;right:6px;min-width:0;width:10px;height:10px;padding:0;font-size:0}
+.app[data-rail=true] .sb-foot{justify-content:center}
+.app[data-rail=true] .sb-foot .icon-btn{display:none}
+.tip{position:fixed;background:var(--s3);border:1px solid var(--line2);padding:4px 10px;border-radius:8px;font-size:12px;pointer-events:none;opacity:0;transition:opacity .12s;z-index:50;box-shadow:0 10px 30px -10px #000a}
+
+/* ===== Cabeçalho do canal ===== */
+.h-title{font-size:16px;font-weight:650;display:flex;align-items:center;gap:8px}
+.h-meta{color:var(--sub);font-size:12.5px;display:flex;gap:10px;align-items:center}
+.stack{display:flex}.stack .av{width:24px;height:24px;margin-left:-6px;border:2px solid var(--bg);font-size:10px}.stack .av:first-child{margin-left:0}
+.sp{flex:1}
+.btn{display:inline-flex;align-items:center;gap:7px;height:34px;padding:0 14px;border-radius:10px;font-weight:600;font-size:13px;transition:background .15s,transform .12s,box-shadow .2s,border-color .15s;position:relative;overflow:hidden}
+.btn:active{transform:translateY(1px) scale(.98)}
+.btn.pri{background:var(--ac);color:var(--acfg);box-shadow:0 6px 18px -8px var(--ac),inset 0 1px 0 rgba(255,255,255,.2)}
+.btn.pri:hover{box-shadow:0 8px 22px -6px var(--ac),inset 0 1px 0 rgba(255,255,255,.25);filter:brightness(1.06)}
+.btn.sec2{background:var(--s2);border:1px solid var(--line)}
+.btn.sec2:hover{background:var(--s3);border-color:var(--line2)}
+.btn.ghost{color:var(--mut)}.btn.ghost:hover{background:var(--s2);color:var(--fg)}
+.btn.loading{pointer-events:none;opacity:.85}
+.btn.loading::after{content:"";width:14px;height:14px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:spin .7s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.pill-tog{display:flex;background:var(--s1);border:1px solid var(--line);border-radius:10px;padding:2px}
+.pill-tog button{width:32px;height:28px;border-radius:8px;color:var(--mut);transition:background .15s,color .15s}
+.pill-tog button.on{background:var(--s3);color:var(--fg)}
+
+/* ===== Mensagens ===== */
+.col{max-width:860px;margin:0 auto;padding:0 24px}
+.day{display:flex;align-items:center;gap:12px;color:var(--sub);font-size:12px;margin:6px 0 14px}.day::before,.day::after{content:"";flex:1;height:1px;background:var(--line)}
+.msg{display:grid;grid-template-columns:40px 1fr;gap:14px;padding:8px 10px;margin:0 -10px;border-radius:12px;animation:msgin .35s var(--out) both;position:relative;transition:background .15s}
+.msg:hover{background:color-mix(in srgb,var(--s1) 60%,transparent)}
+.msg:hover .acts{opacity:1;transform:none}
+@keyframes msgin{from{opacity:0;transform:translateY(8px)}}
+.msg .who{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}.msg .who b{font-weight:650}.msg .who time{color:var(--sub);font-size:12px}
+.msg p{margin:2px 0}
+.bubble{display:inline-block;background:var(--s2);border-radius:14px;padding:8px 14px;margin-top:3px}
+.mention{background:var(--acsoft);color:var(--actx);border-radius:6px;padding:0 5px}
+code{font:12.5px ui-monospace,monospace;background:var(--s2);padding:1px 6px;border-radius:6px}
+pre{font:12.5px ui-monospace,monospace;background:var(--s1);border:1px solid var(--line);border-radius:10px;padding:10px 14px;margin:6px 0;overflow:auto}
+.acts{position:absolute;right:10px;top:-14px;display:flex;background:var(--s2);border:1px solid var(--line2);border-radius:10px;padding:2px;opacity:0;transform:translateY(4px);transition:.18s var(--out);box-shadow:0 8px 24px -10px #000a}
+.tag{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:600;padding:1px 8px;border-radius:999px;background:var(--acsoft);color:var(--actx)}
+.tag.ok{background:rgba(108,192,139,.13);color:var(--ok)}.tag.warn{background:rgba(224,176,79,.14);color:var(--warn)}.tag.info{background:rgba(107,167,217,.14);color:var(--info)}.tag.dan{background:rgba(229,114,107,.14);color:var(--dan)}
+.steps{margin:4px 0;color:var(--sub);font-size:12.5px}
+.steps summary{cursor:pointer;list-style:none;display:inline-flex;gap:6px;align-items:center;padding:2px 6px;margin-left:-6px;border-radius:6px;transition:background .15s}
+.steps summary:hover{background:var(--s2);color:var(--mut)}
+.steps summary::before{content:"▸";transition:transform .2s var(--out);font-size:10px}
+.steps[open] summary::before{transform:rotate(90deg)}
+.steps .list{border-left:2px solid var(--line2);margin:4px 0 4px 4px;padding-left:12px;display:grid;gap:3px;animation:msgin .25s var(--out)}
+.card{position:relative;border-radius:14px;background:var(--s1);border:1px solid var(--line);padding:14px 16px;margin-top:6px;max-width:560px;box-shadow:0 14px 40px -22px #000}
+.card.attn{border-color:color-mix(in srgb,var(--warn) 40%,transparent);animation:breathe 2.8s ease-in-out infinite}
+@keyframes breathe{50%{box-shadow:0 0 0 4px rgba(224,176,79,.08),0 14px 40px -22px #000}}
+.card h4{font-size:14px;display:flex;gap:8px;align-items:center;margin-bottom:4px}
+.card .row{display:flex;gap:8px;margin-top:12px}
+.tcard{display:grid;gap:8px;cursor:pointer;transition:border-color .15s,transform .15s var(--out)}
+.tcard:hover{border-color:var(--line2);transform:translateY(-1px)}
+.bar{height:5px;border-radius:5px;background:var(--s3);overflow:hidden}.bar i{display:block;height:100%;width:var(--w);background:var(--ac);border-radius:5px;animation:fill .8s var(--out)}
+@keyframes fill{from{width:0}}
+.working{display:flex;align-items:center;gap:10px;color:var(--mut);font-size:13px;padding:4px 0 4px 54px;animation:msgin .3s var(--out)}
+.dots{display:inline-flex;gap:3px}.dots i{width:5px;height:5px;border-radius:50%;background:var(--ac);animation:dot 1.2s infinite}.dots i:nth-child(2){animation-delay:.15s}.dots i:nth-child(3){animation-delay:.3s}
+@keyframes dot{0%,60%,100%{opacity:.25;transform:none}30%{opacity:1;transform:translateY(-3px)}}
+
+/* ===== Composer ===== */
+.composer{max-width:860px;margin:0 auto;background:var(--s1);border:1px solid var(--line2);border-radius:16px;padding:10px 12px;transition:border-color .2s,box-shadow .2s;position:relative}
+.composer:focus-within{border-color:color-mix(in srgb,var(--ac) 60%,transparent);box-shadow:0 0 0 4px var(--acsoft)}
+.composer textarea{width:100%;background:none;border:0;outline:0;resize:none;color:var(--fg);font:inherit;min-height:44px;padding:4px 4px}
+.composer .bar2{display:flex;align-items:center;gap:4px}
+.ac-pop{position:absolute;left:12px;bottom:calc(100% + 8px);width:300px;background:var(--s2);border:1px solid var(--line2);border-radius:12px;padding:6px;box-shadow:0 20px 50px -18px #000;display:none;animation:popin .18s var(--out)}
+.ac-pop.show{display:block}
+@keyframes popin{from{opacity:0;transform:translateY(6px) scale(.98)}}
+.ac-pop div{display:flex;align-items:center;gap:10px;padding:6px 8px;border-radius:8px;cursor:pointer}.ac-pop div:first-child,.ac-pop div:hover{background:var(--s3)}
+
+/* ===== Painel direito (escolha do usuário) ===== */
+.panel{min-width:0;overflow:hidden;border-left:1px solid var(--line);background:var(--side);display:flex;flex-direction:column;min-height:0;visibility:hidden;opacity:0;transform:translateX(24px);transition:opacity .25s,transform .3s var(--out),visibility 0s .3s}
+.app[data-panel=true] .panel{visibility:visible;opacity:1;transform:none;transition:opacity .25s,transform .3s var(--out)}
+.panel-in{width:360px;display:flex;flex-direction:column;min-height:0;height:100%}
+.panel-h{height:56px;flex:none;display:flex;align-items:center;gap:6px;padding:0 12px;border-bottom:1px solid var(--line)}
+.seg{display:flex;gap:2px;background:var(--s1);border:1px solid var(--line);border-radius:10px;padding:2px;flex:1;position:relative}
+.seg button{flex:1;height:28px;border-radius:8px;font-size:12.5px;font-weight:600;color:var(--mut);z-index:1;transition:color .2s}
+.seg button.on{color:var(--fg)}
+.seg .thumb{position:absolute;top:2px;bottom:2px;left:2px;width:calc((100% - 4px)/3);background:var(--s3);border-radius:8px;transition:transform .28s var(--out)}
+.panel-body{flex:1;min-height:0;overflow-y:auto;padding:16px}
+.view{display:none;animation:msgin .3s var(--out)}.view.on{display:block}
+.k{color:var(--sub);font-size:11px;text-transform:uppercase;letter-spacing:.08em;font-weight:600;margin:16px 0 8px}
+.field{display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
+.sw{width:36px;height:20px;border-radius:20px;background:var(--s3);position:relative;transition:background .2s}.sw::after{content:"";position:absolute;left:2px;top:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:transform .25s var(--spring)}.sw.on{background:var(--ac)}.sw.on::after{transform:translateX(16px)}
+.mem{display:flex;align-items:center;gap:10px;padding:8px;border-radius:10px;transition:background .15s}.mem:hover{background:var(--s2)}
+.crit{display:flex;gap:8px;align-items:flex-start;padding:3px 0;color:var(--mut)}.crit.d{color:var(--fg)}
+
+/* ===== Modal ===== */
+.scrim{position:fixed;inset:0;background:rgba(10,9,8,.55);backdrop-filter:blur(6px);display:grid;place-items:center;opacity:0;pointer-events:none;transition:opacity .2s;z-index:40}
+.scrim.show{opacity:1;pointer-events:auto}
+.modal{width:min(560px,92vw);max-height:86vh;display:flex;flex-direction:column;background:var(--s1);border:1px solid var(--line2);border-radius:18px;box-shadow:0 30px 80px -20px #000;transform:translateY(14px) scale(.97);transition:transform .3s var(--spring)}
+.scrim.show .modal{transform:none}
+.modal header{padding:18px 20px 6px;display:flex;align-items:center}.modal header h3{font-size:17px;flex:1}
+.modal .body{padding:8px 20px 16px;overflow-y:auto;display:grid;gap:14px}
+.modal footer{padding:14px 20px;border-top:1px solid var(--line);display:flex;gap:8px;justify-content:flex-end}
+label.f{display:grid;gap:6px;font-size:12.5px;color:var(--mut);font-weight:550}
+.in{background:var(--bg);border:1px solid var(--line2);border-radius:10px;padding:9px 12px;color:var(--fg);font:inherit;outline:0;transition:border-color .15s,box-shadow .15s}
+.in:focus{border-color:var(--ac);box-shadow:0 0 0 3px var(--acsoft)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+/* nav do wireframe */
+.wf{position:fixed;left:50%;top:10px;transform:translateX(-50%);z-index:60;display:flex;gap:4px;background:var(--s3);border:1px solid var(--line2);border-radius:12px;padding:4px;box-shadow:0 14px 40px -14px #000;font-size:12px}
+.wf button{padding:4px 10px;border-radius:8px;color:var(--mut)}.wf button:hover,.wf button.on{background:var(--s1);color:var(--fg)}
+.wf span{padding:4px 8px;color:var(--sub)}
+/* estados alternativos */
+.skel{height:14px;border-radius:7px;background:linear-gradient(90deg,var(--s2),var(--s3),var(--s2));background-size:200% 100%;animation:sh 1.3s infinite}
+@keyframes sh{to{background-position:-200% 0}}
+.empty{text-align:center;padding:70px 20px;color:var(--mut)}.empty h3{color:var(--fg);margin:12px 0 4px}
+.errbar{margin:0 24px;padding:10px 14px;border-radius:12px;background:rgba(229,114,107,.1);border:1px solid rgba(229,114,107,.3);color:var(--dan);display:flex;gap:10px;align-items:center}
+.state{display:none}.state.on{display:block}
+
+/* ===== Tarefas ===== */
+.seg2{display:flex;gap:2px;background:var(--s1);border:1px solid var(--line);border-radius:10px;padding:2px;position:relative}
+.seg2 button{height:28px;padding:0 12px;border-radius:8px;font-size:12.5px;font-weight:600;color:var(--mut);transition:background .2s,color .2s}
+.seg2 button.on{background:var(--s3);color:var(--fg)}
+.sel{display:flex;align-items:center;gap:8px;height:34px;padding:0 12px;border-radius:10px;background:var(--s1);border:1px solid var(--line);color:var(--mut);font-size:13px;cursor:pointer;transition:border-color .15s}.sel:hover{border-color:var(--line2);color:var(--fg)}
+.board{flex:1;min-height:0;display:grid;grid-template-columns:repeat(4,minmax(190px,1fr));gap:14px;padding:16px 20px 20px;overflow-x:auto}
+.colm{display:flex;flex-direction:column;min-height:0;background:color-mix(in srgb,var(--s1) 55%,transparent);border:1px solid var(--line);border-radius:16px}
+.colm-h{display:flex;align-items:center;gap:8px;padding:12px 14px;font-weight:650;font-size:13px;flex:none}
+.colm-h .dot{width:8px;height:8px;border-radius:50%}
+.colm-h .n{color:var(--sub);font-weight:500}
+.colm-b{flex:1;min-height:0;overflow-y:auto;padding:0 10px 10px;display:grid;gap:8px;align-content:start}
+.colm-b::-webkit-scrollbar{width:8px}.colm-b::-webkit-scrollbar-thumb{background:var(--line2);border-radius:8px}
+.tk{background:var(--s1);border:1px solid var(--line);border-radius:12px;padding:12px;cursor:pointer;display:grid;gap:9px;position:relative;transition:transform .18s var(--out),border-color .15s,box-shadow .2s;animation:msgin .35s var(--out) both}
+.tk:hover{transform:translateY(-2px);border-color:var(--line2);box-shadow:0 14px 30px -18px #000}
+.tk:active{transform:translateY(0) scale(.99)}
+.tk.sel{border-color:color-mix(in srgb,var(--ac) 65%,transparent);box-shadow:0 0 0 3px var(--acsoft)}
+.tk.blk{border-color:color-mix(in srgb,var(--dan) 40%,transparent)}
+.tk h5{font-size:13.5px;font-weight:620;line-height:1.35}
+.tk .meta{display:flex;align-items:center;gap:8px;color:var(--sub);font-size:12px}
+.tk .meta{min-width:0;white-space:nowrap}.tk .meta .av{width:22px;height:22px;font-size:10px}
+.tk .reason{font-size:12px;color:var(--dan);background:rgba(229,114,107,.09);border-radius:8px;padding:6px 8px}
+.colm-e{border:1.5px dashed var(--line2);border-radius:12px;padding:26px 12px;text-align:center;color:var(--sub);font-size:12.5px}
+.kb-skel{display:grid;gap:8px}.kb-skel div{height:92px;border-radius:12px}
+.tl{border-left:2px solid var(--line2);margin-left:6px;padding-left:14px;display:grid;gap:12px}
+.tl div{position:relative;font-size:13px}.tl div::before{content:"";position:absolute;left:-20px;top:6px;width:8px;height:8px;border-radius:50%;background:var(--sub);border:2px solid var(--side)}
+.tl div.ok::before{background:var(--ok)}.tl div.bad::before{background:var(--dan)}.tl small{display:block;color:var(--sub)}
+.banner{border-radius:12px;padding:12px 14px;margin-bottom:14px;background:rgba(229,114,107,.1);border:1px solid rgba(229,114,107,.3)}
+.banner b{color:var(--dan);display:flex;gap:8px;align-items:center}.banner p{color:var(--mut);margin:4px 0 10px}
+.banner.ver{background:rgba(107,167,217,.1);border-color:rgba(107,167,217,.3)}.banner.ver b{color:var(--info)}
+.panel .seg{flex:1}.panel .seg .thumb{width:calc((100% - 4px)/2)}
+.wf{top:auto;bottom:14px}
+
+.state{display:none}.state.on{display:block}.board.state.on{display:grid}#b-err.state.on{display:block}</style></head><body>
+<div class="app" id="app" data-rail="false" data-panel="true">
+<aside class="sb">
+    <div class="sb-top">
+      <div class="logo">Y</div><div class="ws">Agents Yard</div>
+      <button class="icon-btn" title="Novo (⌘N)">✎</button>
+      <button class="icon-btn" id="railBtn" title="Recolher lateral ([ )">⇤</button>
+    </div>
+    <div class="sb-scroll">
+      <div class="sb-search" data-tip="Buscar · ⌘K">⌕ <span>Ir para…</span><kbd>⌘K</kbd></div>
+
+      <div class="sec" data-open="true">
+        <div class="sec-h"><span class="chev">▾</span><span>Canais</span><span class="icon-btn add" style="width:22px;height:22px" data-modal="canal">+</span></div>
+        <div class="sec-items">
+          <div class="it" data-tip="# geral"><span class="hash">#</span><span class="lbl">geral</span></div>
+          <div class="it" data-tip="# site-novo"><span class="hash">#</span><span class="lbl">site-novo</span><span class="badge">3</span></div>
+          <div class="it" data-tip="# conteudo"><span class="hash">#</span><span class="lbl">conteudo</span></div>
+        </div>
+      </div>
+
+      <div class="sec" data-open="true">
+        <div class="sec-h"><span class="chev">▾</span><span>Tarefas</span></div>
+        <div class="sec-items">
+          <div class="it on" data-tip="Tarefas · 2 pendências"><span class="hash">✓</span><span class="lbl">Todas as tarefas</span><span class="badge warn">2</span></div>
+        </div>
+      </div>
+
+      <div class="sec" data-open="true">
+        <div class="sec-h"><span class="chev">▾</span><span>Agentes</span><span class="icon-btn add" style="width:22px;height:22px" data-modal="agente">+</span></div>
+        <div class="sec-items">
+          <div class="it" data-tip="Yardie · trabalhando"><span class="av" style="--h:215"><b style="font-weight:700">Y</b><i class="st work"></i></span><span class="lbl">Yardie</span></div>
+          <div class="it" data-tip="Revisor · online"><span class="av" style="--h:340">R<i class="st on"></i></span><span class="lbl">Revisor</span></div>
+          <div class="it" data-tip="Renato Augusto · aguardando você"><span class="av" style="--h:270">R<i class="st wait" style="--glow:rgba(224,176,79,.6)"></i></span><span class="lbl">Renato Augusto</span><span class="badge warn">1</span></div>
+          <div class="it" data-tip="Gerenciar agentes"><span class="hash">⚙</span><span class="lbl">Gerenciar agentes</span></div>
+        </div>
+      </div>
+    </div>
+    <div class="sb-foot">
+      <span class="av" style="--h:170">D</span><span class="me">Dev</span>
+      <button class="icon-btn" id="themeBtn" title="Tema">◐</button>
+    </div>
+  </aside>
+<div class="sheet">
+ <section class="main">
+  <header class="hdr">
+    <div class="h-title">✓ Tarefas</div>
+    <div class="seg2" id="flt"><button class="on">Todas</button><button>Minhas pendências <span class="badge warn" style="display:inline-grid;margin-left:4px;height:16px;min-width:16px;font-size:10px">2</span></button></div>
+    <div class="sel">Todos os canais ▾</div>
+    <div class="sp"></div>
+    <button class="btn pri" data-modal="tarefa">＋ Nova tarefa</button>
+    <div class="pill-tog"><button id="pnlBtn" class="on">▥</button></div>
+  </header>
+  <div class="state on" id="s-normal" style="flex:1;min-height:0;display:none"></div>
+  <div class="board state on" id="b-normal"><div class="colm"><div class="colm-h"><i class="dot" style="background:var(--info)"></i>Em andamento<span class="n">2</span></div><div class="colm-b"><div class="tk" data-id="t1"><h5>Landing do site</h5><div style="display:flex;gap:6px;flex-wrap:wrap"><span class="tag" style="background:var(--s2);color:var(--mut)">#site-novo</span></div><div class="bar"><i style="--w:33%"></i></div><div class="meta"><span class="av" style="--h:270" title="Renato Augusto">R</span><span style="overflow:hidden;text-overflow:ellipsis">1/3 critérios</span></div></div><div class="tk" data-id="t2"><h5>Refatorar autenticação</h5><div style="display:flex;gap:6px;flex-wrap:wrap"><span class="tag" style="background:var(--s2);color:var(--mut)">#geral</span></div><div class="bar"><i style="--w:0%"></i></div><div class="meta"><span class="av" style="--h:215" title="Yardie">Y</span><span style="overflow:hidden;text-overflow:ellipsis">0/2 critérios</span></div></div></div></div><div class="colm"><div class="colm-h"><i class="dot" style="background:var(--warn)"></i>Em revisão<span class="n">1</span></div><div class="colm-b"><div class="tk" data-id="t3"><h5>PR do checkout</h5><div style="display:flex;gap:6px;flex-wrap:wrap"><span class="tag info">verificando</span><span class="tag" style="background:var(--s2);color:var(--mut)">#site-novo</span></div><div class="bar"><i style="--w:100%"></i></div><div class="meta"><span class="av" style="--h:270" title="Renato Augusto">R</span><span style="overflow:hidden;text-overflow:ellipsis">2/2 · verificando</span></div></div></div></div><div class="colm"><div class="colm-h"><i class="dot" style="background:var(--dan)"></i>Impedidas<span class="n">1</span></div><div class="colm-b"><div class="tk blk" data-id="t4"><h5>Deploy em produção</h5><div style="display:flex;gap:6px;flex-wrap:wrap"><span class="tag dan">impedida</span><span class="tag" style="background:var(--s2);color:var(--mut)">#geral</span></div><div class="reason">⚠ Sem acesso ao servidor: preciso da chave SSH.</div><div class="bar"><i style="--w:33%"></i></div><div class="meta"><span class="av" style="--h:215" title="Yardie">Y</span><span style="overflow:hidden;text-overflow:ellipsis">1/3 critérios</span></div></div></div></div><div class="colm"><div class="colm-h"><i class="dot" style="background:var(--ok)"></i>Concluídas<span class="n">3</span></div><div class="colm-b"><div class="tk" data-id="t5"><h5>Checklist de deploy</h5><div style="display:flex;gap:6px;flex-wrap:wrap"><span class="tag ok">concluída</span><span class="tag" style="background:var(--s2);color:var(--mut)">#geral</span></div><div class="bar"><i style="--w:100%"></i></div><div class="meta"><span class="av" style="--h:270" title="Renato Augusto">R</span><span style="overflow:hidden;text-overflow:ellipsis">2/2 critérios</span></div></div><div class="tk" data-id="t6"><h5>Enviar relatório ao financeiro</h5><div style="display:flex;gap:6px;flex-wrap:wrap"><span class="tag ok">concluída</span><span class="tag" style="background:var(--s2);color:var(--mut)">#geral</span></div><div class="bar"><i style="--w:100%"></i></div><div class="meta"><span class="av" style="--h:270" title="Renato Augusto">R</span><span style="overflow:hidden;text-overflow:ellipsis">1/1 critérios</span></div></div><div class="tk" data-id="t7"><h5>Sugestões para README</h5><div style="display:flex;gap:6px;flex-wrap:wrap"><span class="tag ok">concluída</span><span class="tag" style="background:var(--s2);color:var(--mut)">#conteudo</span></div><div class="bar"><i style="--w:100%"></i></div><div class="meta"><span class="av" style="--h:340" title="Revisor">V</span><span style="overflow:hidden;text-overflow:ellipsis">2/2 critérios</span></div></div></div></div></div>
+  <div class="board state" id="b-empty"><div class="colm"><div class="colm-h"><i class="dot" style="background:var(--info)"></i>Em andamento<span class="n">0</span></div><div class="colm-b"><div class="colm-e">Nenhuma tarefa</div></div></div><div class="colm"><div class="colm-h"><i class="dot" style="background:var(--warn)"></i>Em revisão<span class="n">0</span></div><div class="colm-b"><div class="colm-e">Nenhuma tarefa</div></div></div><div class="colm"><div class="colm-h"><i class="dot" style="background:var(--dan)"></i>Impedidas<span class="n">0</span></div><div class="colm-b"><div class="colm-e">Nenhuma tarefa</div></div></div><div class="colm"><div class="colm-h"><i class="dot" style="background:var(--ok)"></i>Concluídas<span class="n">0</span></div><div class="colm-b"><div class="colm-e">Nenhuma tarefa</div></div></div></div>
+  <div class="board state" id="b-load"><div class="colm"><div class="colm-h"><i class="dot" style="background:var(--info)"></i>Em andamento</div><div class="colm-b"><div class="kb-skel"><div class="skel"></div><div class="skel"></div></div></div></div><div class="colm"><div class="colm-h"><i class="dot" style="background:var(--warn)"></i>Em revisão</div><div class="colm-b"><div class="kb-skel"><div class="skel"></div><div class="skel"></div></div></div></div><div class="colm"><div class="colm-h"><i class="dot" style="background:var(--dan)"></i>Impedidas</div><div class="colm-b"><div class="kb-skel"><div class="skel"></div><div class="skel"></div></div></div></div><div class="colm"><div class="colm-h"><i class="dot" style="background:var(--ok)"></i>Concluídas</div><div class="colm-b"><div class="kb-skel"><div class="skel"></div><div class="skel"></div></div></div></div></div>
+  <div class="state" id="b-err" style="flex:1"><div class="empty"><div style="font-size:40px;color:var(--dan)">⚠</div><h3>Não foi possível carregar as tarefas</h3><p>Verifique sua conexão com o servidor.</p><p style="margin-top:14px"><button class="btn sec2">↻ Tentar de novo</button></p></div></div>
+ </section>
+ <aside class="panel"><div class="panel-in">
+  <div class="panel-h"><div class="seg" id="seg"><span class="thumb"></span><button class="on" data-v="det">Detalhes</button><button data-v="ativ">Atividade</button></div><button class="icon-btn" id="closePnl" title="Ocultar painel">✕</button></div>
+  <div class="panel-body">
+   <div id="v-det" class="view on"></div>
+   <div id="v-ativ" class="view"><div class="tl">
+     <div class="ok">Criada por Yardie<small>17:33</small></div>
+     <div class="ok">Delegada para @teste<small>17:33</small></div>
+     <div class="ok">Critério “Página responde em mobile” cumprido<small>17:52</small></div>
+     <div>@teste está executando “npm run build”…<small>agora</small></div></div></div>
+  </div>
+ </div></aside>
+</div></div>
+<!-- ============ MODAL: NOVA TAREFA ============ -->
+<div class="scrim" id="m-tarefa"><div class="modal" role="dialog" aria-label="Nova tarefa">
+  <header><h3>Nova tarefa</h3><button class="icon-btn" data-close>✕</button></header>
+  <div class="body">
+    <label class="f">Título<input class="in" placeholder="O que precisa ser entregue?" autofocus></label>
+    <label class="f">Descrição<textarea class="in" rows="3" placeholder="Contexto e detalhes (opcional)"></textarea></label>
+    <div class="two"><label class="f">Responsável<select class="in"><option>@teste · Renato Augusto</option><option>@yardie</option></select></label><label class="f">Verificador<select class="in"><option>@revisor</option></select></label></div>
+    <label class="f">Critérios de aceite<input class="in" placeholder="Ex.: PR aberto — Enter para adicionar mais"></label>
+  </div>
+  <footer><button class="btn ghost" data-close>Cancelar</button><button class="btn pri" id="saveTask">Criar tarefa</button></footer>
+</div></div>
+<div class="scrim" id="m-canal"><div class="modal"><header><h3>Novo canal</h3><button class="icon-btn" data-close>✕</button></header><div class="body"><label class="f">Nome<input class="in" placeholder="ex.: site-novo"></label></div><footer><button class="btn ghost" data-close>Cancelar</button><button class="btn pri">Criar canal</button></footer></div></div>
+<div class="scrim" id="m-agente"><div class="modal"><header><h3>Novo agente</h3><button class="icon-btn" data-close>✕</button></header><div class="body"><label class="f">Nome<input class="in"></label><label class="f">Handle<input class="in" placeholder="@"></label></div><footer><button class="btn ghost" data-close>Cancelar</button><button class="btn pri">Criar agente</button></footer></div></div>
+<div class="tip" id="tip"></div>
+<div class="wf"><span>Estado:</span><button class="on" data-s="normal">Quadro</button><button data-s="empty">Vazio</button><button data-s="load">Carregando</button><button data-s="err">Erro</button></div>
+<script>
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)],app=$('#app');
+// lateral recolhível
+const rail=()=>app.dataset.rail=app.dataset.rail==='true'?'false':'true';
+$('#railBtn').onclick=rail;
+document.addEventListener('keydown',e=>{if(e.key==='['&&!/INPUT|TEXTAREA/.test(document.activeElement.tagName))rail();if(e.key==='Escape')$$('.scrim.show').forEach(s=>s.classList.remove('show'))});
+$$('.sec-h').forEach(h=>h.onclick=e=>{if(e.target.closest('.add'))return;const s=h.parentElement;s.dataset.open=s.dataset.open==='true'?'false':'true'});
+$$('.sb .it').forEach(i=>i.onclick=()=>{$$('.sb .it').forEach(x=>x.classList.remove('on'));i.classList.add('on')});
+// tooltips (úteis no modo coluna)
+const tip=$('#tip');$$('[data-tip]').forEach(el=>{el.onmouseenter=()=>{if(app.dataset.rail!=='true'&&!el.closest('.sb-search')&&!el.classList.contains('it'))return;if(app.dataset.rail!=='true')return;const r=el.getBoundingClientRect();tip.textContent=el.dataset.tip;tip.style.left=r.right+8+'px';tip.style.top=r.top+6+'px';tip.style.opacity=1};el.onmouseleave=()=>tip.style.opacity=0});
+// tema
+$('#themeBtn').onclick=()=>{const r=document.documentElement;r.dataset.theme=r.dataset.theme==='dark'?'light':'dark'};
+// painel direito: escolher conteúdo / ocultar
+const setPanel=v=>{app.dataset.panel=v};
+$('#pnlBtn').onclick=()=>{const on=app.dataset.panel!=='true';setPanel(on);$('#pnlBtn').classList.toggle('on',on)};
+$('#closePnl').onclick=()=>{setPanel(false);$('#pnlBtn').classList.remove('on')};
+function view(v){$$('#seg button').forEach((b,i)=>{b.classList.toggle('on',b.dataset.v===v);if(b.dataset.v===v)$('#seg .thumb').style.transform=`translateX(${i*100}%)`});$$('.view').forEach(x=>x.classList.toggle('on',x.id==='v-'+v))}
+$$('#seg button').forEach(b=>b.onclick=()=>view(b.dataset.v));
+$$('[data-panelview]').forEach(c=>c.onclick=()=>{setPanel(true);$('#pnlBtn').classList.add('on');view(c.dataset.panelview)});
+// modais
+$$('[data-modal]').forEach(b=>b.onclick=e=>{e.stopPropagation();$('#m-'+b.dataset.modal).classList.add('show');setTimeout(()=>$('#m-'+b.dataset.modal+' .in')?.focus(),60)});
+$$('.scrim').forEach(s=>s.addEventListener('mousedown',e=>{if(e.target===s)s.classList.remove('show')}));
+$$('[data-close]').forEach(b=>b.onclick=()=>b.closest('.scrim').classList.remove('show'));
+$('#saveTask').onclick=function(){this.classList.add('loading');setTimeout(()=>{this.classList.remove('loading');this.closest('.scrim').classList.remove('show')},900)};
+
+function view(v){$$('#seg button').forEach((b,i)=>{b.classList.toggle('on',b.dataset.v===v);if(b.dataset.v===v)$('#seg .thumb').style.transform=`translateX(${i*100}%)`});$$('.view').forEach(x=>x.classList.toggle('on',x.id==='v-'+v))}
+$$('#seg button').forEach(b=>b.onclick=()=>view(b.dataset.v));
+
+const T={
+ t1:{t:'Landing do site',st:['info','em andamento'],ch:'#site-novo',d:'Criar a landing page do Agents Yard e abrir PR com o resultado.',r:['Renato Augusto',270,'Responsável'],v:['Revisor',340,'Verificador'],c:[['Página responde em mobile',1],['Lighthouse ≥ 90',0],['PR aberto no GitHub',0]]},
+ t2:{t:'Refatorar autenticação',st:['info','em andamento'],ch:'#geral',d:'Trocar sessão por token curto + refresh.',r:['Yardie',215,'Responsável'],v:['Revisor',340,'Verificador'],c:[['Testes passando',0],['PR aberto',0]]},
+ t3:{t:'PR do checkout',st:['info','verificando'],ch:'#site-novo',d:'Fluxo de checkout com Pix.',r:['Renato Augusto',270,'Responsável'],v:['Revisor',340,'Verificador'],c:[['Testes passando',1],['PR aberto',1]],ver:1},
+ t4:{t:'Deploy em produção',st:['dan','impedida'],ch:'#geral',d:'Publicar a versão 1.4 no servidor.',r:['Yardie',215,'Responsável'],v:['Revisor',340,'Verificador'],c:[['Build ok',1],['Deploy feito',0],['Healthcheck ok',0]],blk:'Sem acesso ao servidor: preciso da chave SSH.'},
+ t5:{t:'Checklist de deploy',st:['ok','concluída'],ch:'#geral',d:'Checklist completa.',r:['Renato Augusto',270,'Responsável'],v:['Yardie',215,'Verificador'],c:[['Itens revisados',1],['Publicado',1]]},
+ t6:{t:'Enviar relatório ao financeiro',st:['ok','concluída'],ch:'#geral',d:'Relatório mensal.',r:['Renato Augusto',270,'Responsável'],v:['Yardie',215,'Verificador'],c:[['Enviado',1]]},
+ t7:{t:'Sugestões para README',st:['ok','concluída'],ch:'#conteudo',d:'Melhorias no README.',r:['Revisor',340,'Responsável'],v:['Yardie',215,'Verificador'],c:[['Lista entregue',1],['Aprovada',1]]}};
+function show(id){const x=T[id];$$('.tk').forEach(k=>k.classList.toggle('sel',k.dataset.id===id));
+ const ban=x.blk?`<div class="banner"><b>⚠ Impedida</b><p>${x.blk}</p><div style="display:flex;gap:8px"><button class="btn pri">Resolver</button><button class="btn sec2">Reatribuir</button></div></div>`:x.ver?`<div class="banner ver"><b>⏳ Verificando</b><p>@revisor está conferindo os critérios, só leitura.</p></div>`:'';
+ $('#v-det').innerHTML=`${ban}<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><h3 style="font-size:16px;flex:1">${x.t}</h3><span class="tag ${x.st[0]}">${x.st[1]}</span></div><p style="color:var(--sub);font-size:12.5px;margin-top:2px">${x.ch}</p><p style="color:var(--mut);margin-top:8px">${x.d}</p>
+ <div class="k">Pessoas</div>${[x.r,x.v].map(p=>`<div class="mem"><span class="av" style="--h:${p[1]}">${p[0][0]}</span><div style="flex:1">${p[0]}<br><small style="color:var(--sub)">${p[2]}</small></div></div>`).join('')}
+ <div class="k">Critérios de aceite · ${x.c.filter(a=>a[1]).length}/${x.c.length}</div>${x.c.map(a=>`<div class="crit ${a[1]?'d':''}">${a[1]?'✓':'○'} ${a[0]}</div>`).join('')}
+ <div class="k">Ações</div><div style="display:flex;gap:8px"><button class="btn sec2">Editar</button><button class="btn sec2">Abrir no canal</button></div>`;
+ setPanel(true);$('#pnlBtn').classList.add('on')}
+$$('.tk').forEach(k=>k.onclick=()=>show(k.dataset.id));show('t4');
+$$('#flt button').forEach(b=>b.onclick=()=>{$$('#flt button').forEach(x=>x.classList.remove('on'));b.classList.add('on')});
+$$('.wf button').forEach(b=>b.onclick=()=>{$$('.wf button').forEach(x=>x.classList.remove('on'));b.classList.add('on');$$('.board.state,#b-err').forEach(s=>s.classList.toggle('on',s.id==='b-'+b.dataset.s))});
+</script></body></html>
