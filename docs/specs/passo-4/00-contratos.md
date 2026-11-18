@@ -28,7 +28,8 @@ Outras mudanças:
 - `agent_runs.task_id text null` (FK tasks); `reason` ganha os valores `'task'` e `'verify'`.
 - A unicidade existente de `(agent_runs.trigger_message_id, agent_id)` vale para execuções sem tarefa;
   execuções de tarefa podem reutilizar a mensagem âncora ao retomar a mesma tarefa.
-- `messages.task_id text null` (FK tasks): mensagem `system` que ancora o cartão da tarefa na conversa.
+- `messages.task_id text null` (FK tasks): mensagem `system` que ancora o cartão da tarefa na conversa;
+  mensagens de agente de execuções `task`/`verify` também ficam ligadas à tarefa.
 
 ## §2 Ciclo (motor; cada transição é um CAS em `tasks` + `task_events` + publicação pós-commit)
 
@@ -63,7 +64,9 @@ grava o evento `started`.
 
 Exige que a tarefa esteja `in_progress` e que a evidência cubra todos os critérios. Muda o status para
 `in_review` e grava o evento `submitted` com `{summary, evidence}`. Cria a execução `reason:'verify'` do
-verificador (prioridade 1), sem `brain_session_id` e sem retomar sessão.
+verificador (prioridade 1), sem `brain_session_id` e sem retomar sessão. A execução é criada e enfileirada
+na transação de término que faz o CAS do run `task` para terminal, depois que ele deixa de estar ativo,
+para nunca haver duas execuções ativas para a mesma tarefa.
 
 ### Verificação
 
@@ -76,7 +79,8 @@ verificador (prioridade 1), sem `brain_session_id` e sem retomar sessão.
   <motivo>. Critérios não atendidos: …".
 
 Se a execução de verificação termina sem `approve_task` nem `reject_task`, aplica-se a mesma regra de
-lembrete; esgotado o lembrete, a tarefa vai para `blocked` com `code:'no_verdict'`.
+lembrete, orientando `approve_task`/`reject_task`; esgotado o lembrete, a tarefa vai para `blocked` com
+`code:'no_verdict'`.
 
 ### `report_blocker`
 

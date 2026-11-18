@@ -47,6 +47,9 @@ const gateway = createToolGateway({
           channelId: event.channelId,
           questionId: event.question.id,
         });
+      if (event.type === 'task.updated' || event.type === 'task.event')
+        return eventBus.publish(event);
+      if (event.type === 'message.created') return eventBus.publish(event);
       return eventBus.publish({
         type: 'run.updated',
         orgId: event.orgId,

@@ -1,8 +1,16 @@
+import { dirname, resolve } from 'node:path';
 import { type Db, newId, schema } from '@agents-yard/db';
 import { and, eq, gt, inArray, isNull, lte, or, sql } from 'drizzle-orm';
 import type { JobQueue, Tx } from '../queue';
 import { nextRunHeartbeat } from '../run-transition';
-import type { StepDTO } from '../types';
+import {
+  approveTask,
+  completeTask,
+  createTask,
+  rejectTask,
+  reportTaskBlocker,
+} from '../tasks';
+import type { EngineEvent, StepDTO } from '../types';
 import { actionHash } from './hash';
 import { evaluate } from './policy';
 
@@ -49,6 +57,7 @@ export type TurnCtx = {
   turnSeq: number;
 };
 type GatewayEvent =
+  | Exclude<EngineEvent, { type: 'run.delta' }>
   | {
       type: 'approval.updated';
       orgId: string;
@@ -61,7 +70,6 @@ type GatewayEvent =
       channelId: string;
       question: QuestionDTO;
     }
-  | { type: 'run.updated'; orgId: string; channelId: string; runId: string }
   | { type: 'run.step'; step: StepDTO };
 export type GatewayEvents = {
   publish(event: GatewayEvent): void | Promise<void>;
@@ -79,7 +87,15 @@ export class GatewayError extends Error {
   }
 }
 export type ToolDef = {
-  name: 'ask_user' | 'stay_silent' | 'delegate';
+  name:
+    | 'ask_user'
+    | 'stay_silent'
+    | 'delegate'
+    | 'create_task'
+    | 'complete_task'
+    | 'report_blocker'
+    | 'approve_task'
+    | 'reject_task';
   description: string;
   inputSchema: Record<string, unknown>;
 };
@@ -495,8 +511,21 @@ export function createToolGateway(deps: {
     };
   }
 
-  async function listTools(_ctx: TurnCtx): Promise<ToolDef[]> {
-    return [
+  async function listTools(ctx: TurnCtx): Promise<ToolDef[]> {
+    const [run] = await db
+      .select({
+        reason: schema.agentRuns.reason,
+        taskId: schema.agentRuns.taskId,
+      })
+      .from(schema.agentRuns)
+      .where(
+        and(
+          eq(schema.agentRuns.id, ctx.runId),
+          eq(schema.agentRuns.orgId, ctx.orgId),
+          eq(schema.agentRuns.agentId, ctx.agentId),
+        ),
+      );
+    const tools: ToolDef[] = [
       {
         name: 'ask_user',
         description: 'Faça uma pergunta à pessoa que iniciou esta execução.',
@@ -536,7 +565,129 @@ export function createToolGateway(deps: {
           },
         },
       },
+      {
+        name: 'create_task',
+        description:
+          'Crie uma tarefa com critérios de aceite para um agente do canal.',
+        inputSchema: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['title', 'criteria', 'assignee'],
+          properties: {
+            title: { type: 'string', minLength: 1, maxLength: 200 },
+            description: { type: 'string', maxLength: 20000 },
+            criteria: {
+              type: 'array',
+              minItems: 1,
+              maxItems: 20,
+              items: { type: 'string', minLength: 1, maxLength: 500 },
+            },
+            assignee: { type: 'string', minLength: 2, maxLength: 32 },
+            verifier: { type: 'string', minLength: 2, maxLength: 32 },
+          },
+        },
+      },
     ];
+    if (run?.taskId && run.reason === 'task')
+      tools.push(
+        {
+          name: 'complete_task',
+          description:
+            'Envie resumo e evidência para cada critério da tarefa atual.',
+          inputSchema: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['summary', 'evidence'],
+            properties: {
+              summary: { type: 'string', minLength: 1, maxLength: 4000 },
+              evidence: {
+                type: 'array',
+                minItems: 1,
+                maxItems: 20,
+                items: {
+                  type: 'object',
+                  additionalProperties: false,
+                  required: ['criterionId', 'text'],
+                  properties: {
+                    criterionId: { type: 'string' },
+                    text: { type: 'string', minLength: 1, maxLength: 4000 },
+                  },
+                },
+              },
+            },
+          },
+        },
+        {
+          name: 'report_blocker',
+          description:
+            'Marque a tarefa como impedida e informe o que precisa para avançar.',
+          inputSchema: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['reason', 'needs'],
+            properties: {
+              reason: { type: 'string', minLength: 1, maxLength: 4000 },
+              needs: { type: 'string', minLength: 1, maxLength: 4000 },
+            },
+          },
+        },
+      );
+    if (run?.taskId && run.reason === 'verify')
+      tools.push(
+        {
+          name: 'approve_task',
+          description:
+            'Aprove a tarefa depois de verificar todos os critérios.',
+          inputSchema: {
+            type: 'object',
+            additionalProperties: false,
+            properties: { note: { type: 'string', maxLength: 4000 } },
+          },
+        },
+        {
+          name: 'reject_task',
+          description:
+            'Reprove a tarefa informando motivo e critérios não atendidos.',
+          inputSchema: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['reason', 'failed'],
+            properties: {
+              reason: { type: 'string', minLength: 1, maxLength: 4000 },
+              failed: {
+                type: 'array',
+                minItems: 1,
+                maxItems: 20,
+                items: { type: 'string' },
+              },
+            },
+          },
+        },
+      );
+    return tools;
+  }
+
+  async function recordTaskAction(
+    ctx: TurnCtx,
+    action: string,
+    taskId: string | null,
+  ) {
+    await db.transaction(async (tx) => {
+      if (taskId)
+        await tx.execute(
+          sql`select id from tasks where id = ${taskId} for update`,
+        );
+      await lockRun(tx, ctx.runId);
+      await tx.insert(schema.agentRunSteps).values({
+        id: newId(),
+        orgId: ctx.orgId,
+        runId: ctx.runId,
+        seq: await nextStepSeq(tx, ctx.runId),
+        kind: 'task',
+        data: { action, taskId },
+        createdAt: clock(),
+      });
+    });
   }
 
   async function permission(
@@ -548,7 +699,52 @@ export function createToolGateway(deps: {
         behavior: 'deny' as const,
         message: `Entrada inválida para ${req.tool}. Envie os campos obrigatórios ou escolha uma ferramenta disponível.`,
       };
-    const evaluation = evaluate(req.tool, req.input, req.workdir, req.home);
+    let readOnlyPaths: string[] = [];
+    if (['Read', 'Glob', 'Grep'].includes(req.tool)) {
+      const [run] = await db
+        .select({
+          reason: schema.agentRuns.reason,
+          taskId: schema.agentRuns.taskId,
+          runStatus: schema.agentRuns.status,
+          turnSeq: schema.agentRuns.turnSeq,
+          taskStatus: schema.tasks.status,
+          assigneeId: schema.tasks.assigneeAgentId,
+          assigneeHandle: schema.agents.handle,
+        })
+        .from(schema.agentRuns)
+        .innerJoin(schema.tasks, eq(schema.tasks.id, schema.agentRuns.taskId))
+        .innerJoin(
+          schema.agents,
+          eq(schema.agents.id, schema.tasks.assigneeAgentId),
+        )
+        .where(
+          and(
+            eq(schema.agentRuns.id, ctx.runId),
+            eq(schema.agentRuns.orgId, ctx.orgId),
+            eq(schema.agentRuns.agentId, ctx.agentId),
+            eq(schema.agentRuns.taskId, schema.tasks.id),
+            eq(schema.agentRuns.status, 'running'),
+            eq(schema.agentRuns.turnSeq, ctx.turnSeq),
+          ),
+        );
+      if (
+        run?.reason === 'verify' &&
+        run.taskId &&
+        run.runStatus === 'running' &&
+        run.turnSeq === ctx.turnSeq &&
+        run.taskStatus === 'in_review'
+      ) {
+        readOnlyPaths = [
+          resolve(
+            dirname(req.workdir),
+            `${run.assigneeHandle}-${run.assigneeId.slice(0, 8)}`,
+          ),
+        ];
+      }
+    }
+    const evaluation = evaluate(req.tool, req.input, req.workdir, req.home, {
+      readOnlyPaths,
+    });
     if (evaluation.decision === 'allow')
       return { behavior: 'allow' as const, updatedInput: req.input };
     if (evaluation.decision === 'deny')
@@ -562,8 +758,226 @@ export function createToolGateway(deps: {
     );
   }
 
+  async function callTaskTool(
+    ctx: TurnCtx,
+    action:
+      | 'create_task'
+      | 'complete_task'
+      | 'report_blocker'
+      | 'approve_task'
+      | 'reject_task',
+    input: unknown,
+  ) {
+    let taskId: string | null = null;
+    let result: { content: string; isError: boolean };
+    try {
+      const data = asRecord(input);
+      const [run] = await db
+        .select()
+        .from(schema.agentRuns)
+        .where(
+          and(
+            eq(schema.agentRuns.id, ctx.runId),
+            eq(schema.agentRuns.orgId, ctx.orgId),
+            eq(schema.agentRuns.agentId, ctx.agentId),
+            eq(schema.agentRuns.channelId, ctx.channelId),
+            eq(schema.agentRuns.status, 'running'),
+            eq(schema.agentRuns.turnSeq, ctx.turnSeq),
+          ),
+        );
+      if (!run)
+        throw new Error('A execução não está ativa para usar esta ferramenta.');
+      taskId = run.taskId;
+      if (action === 'create_task') {
+        const title = data.title;
+        const description = data.description;
+        const criteria = data.criteria;
+        const assigneeHandle = data.assignee;
+        const verifierHandle = data.verifier;
+        if (
+          typeof title !== 'string' ||
+          (description !== undefined && typeof description !== 'string') ||
+          !Array.isArray(criteria) ||
+          criteria.some((criterion) => typeof criterion !== 'string') ||
+          typeof assigneeHandle !== 'string' ||
+          !/^[a-z0-9_]{2,32}$/.test(assigneeHandle) ||
+          (verifierHandle !== undefined &&
+            (typeof verifierHandle !== 'string' ||
+              !/^[a-z0-9_]{2,32}$/.test(verifierHandle)))
+        )
+          throw new Error('Entrada inválida para create_task.');
+        const [assignee] = await db
+          .select({ id: schema.agents.id })
+          .from(schema.agents)
+          .innerJoin(
+            schema.channelMembers,
+            eq(schema.channelMembers.agentId, schema.agents.id),
+          )
+          .where(
+            and(
+              eq(schema.agents.orgId, ctx.orgId),
+              eq(schema.agents.handle, assigneeHandle),
+              eq(schema.channelMembers.channelId, ctx.channelId),
+              isNull(schema.agents.deletedAt),
+            ),
+          );
+        if (!assignee)
+          throw new Error(
+            `Não encontrei um agente ativo @${assigneeHandle} neste canal.`,
+          );
+        let verifierAgentId: string | undefined;
+        if (typeof verifierHandle === 'string') {
+          const [verifier] = await db
+            .select({ id: schema.agents.id })
+            .from(schema.agents)
+            .innerJoin(
+              schema.channelMembers,
+              eq(schema.channelMembers.agentId, schema.agents.id),
+            )
+            .where(
+              and(
+                eq(schema.agents.orgId, ctx.orgId),
+                eq(schema.agents.handle, verifierHandle),
+                eq(schema.channelMembers.channelId, ctx.channelId),
+                isNull(schema.agents.deletedAt),
+              ),
+            );
+          if (!verifier)
+            throw new Error(
+              `Não encontrei um agente ativo @${verifierHandle} neste canal.`,
+            );
+          verifierAgentId = verifier.id;
+        }
+        const task = await createTask(
+          { db, queue, events },
+          {
+            orgId: ctx.orgId,
+            channelId: ctx.channelId,
+            author: { kind: 'agent', agentId: ctx.agentId },
+            title,
+            ...(typeof description === 'string' ? { description } : {}),
+            criteria: criteria as string[],
+            assigneeAgentId: assignee.id,
+            ...(verifierAgentId ? { verifierAgentId } : {}),
+            ...(run.taskId ? { parentTaskId: run.taskId } : {}),
+          },
+        );
+        taskId = task.id;
+        result = {
+          content: `Tarefa criada: ${task.title} (${task.id.slice(0, 8)}) para @${task.assignee.handle}.`,
+          isError: false,
+        };
+      } else {
+        if (!run.taskId)
+          throw new Error('Esta execução não está vinculada a uma tarefa.');
+        const taskInput = {
+          orgId: ctx.orgId,
+          runId: ctx.runId,
+          agentId: ctx.agentId,
+          turnSeq: ctx.turnSeq,
+        };
+        if (action === 'complete_task') {
+          const evidence = data.evidence;
+          if (
+            typeof data.summary !== 'string' ||
+            !Array.isArray(evidence) ||
+            evidence.some(
+              (entry) =>
+                typeof asRecord(entry).criterionId !== 'string' ||
+                typeof asRecord(entry).text !== 'string',
+            )
+          )
+            throw new Error('Entrada inválida para complete_task.');
+          await completeTask(
+            { db, events, clock },
+            {
+              ...taskInput,
+              summary: data.summary,
+              evidence: evidence.map((entry) => {
+                const item = asRecord(entry);
+                return {
+                  criterionId: item.criterionId as string,
+                  text: item.text as string,
+                };
+              }),
+            },
+          );
+          result = {
+            content: 'Tarefa enviada para verificação.',
+            isError: false,
+          };
+        } else if (action === 'report_blocker') {
+          if (typeof data.reason !== 'string' || typeof data.needs !== 'string')
+            throw new Error('Entrada inválida para report_blocker.');
+          await reportTaskBlocker(
+            { db, events, clock },
+            {
+              ...taskInput,
+              reason: data.reason,
+              needs: data.needs,
+            },
+          );
+          result = { content: 'Impedimento registrado.', isError: false };
+        } else if (action === 'approve_task') {
+          if (data.note !== undefined && typeof data.note !== 'string')
+            throw new Error('Entrada inválida para approve_task.');
+          await approveTask(
+            { db, events, clock },
+            {
+              ...taskInput,
+              ...(typeof data.note === 'string' ? { note: data.note } : {}),
+            },
+          );
+          result = { content: 'Tarefa aprovada.', isError: false };
+        } else {
+          if (
+            typeof data.reason !== 'string' ||
+            !Array.isArray(data.failed) ||
+            data.failed.some((id) => typeof id !== 'string')
+          )
+            throw new Error('Entrada inválida para reject_task.');
+          const resumedRunId = await rejectTask(
+            { db, queue, events, clock },
+            {
+              ...taskInput,
+              reason: data.reason,
+              failed: data.failed as string[],
+            },
+          );
+          result = resumedRunId
+            ? {
+                content: `Tarefa reprovada; execução do responsável retomada (${resumedRunId.slice(0, 8)}).`,
+                isError: false,
+              }
+            : {
+                content: 'Tarefa bloqueada após três reprovações.',
+                isError: false,
+              };
+        }
+      }
+    } catch (error) {
+      result = {
+        content: error instanceof Error ? error.message : String(error),
+        isError: true,
+      };
+    }
+    await recordTaskAction(ctx, action, taskId);
+    return result;
+  }
+
   async function call(ctx: TurnCtx, req: { name: string; input: unknown }) {
-    if (req.name === 'stay_silent') {
+    const name = req.name.startsWith('mcp__yard__')
+      ? req.name.slice('mcp__yard__'.length)
+      : req.name;
+    if (
+      name === 'create_task' ||
+      name === 'complete_task' ||
+      name === 'report_blocker' ||
+      name === 'approve_task' ||
+      name === 'reject_task'
+    )
+      return callTaskTool(ctx, name, req.input);
+    if (name === 'stay_silent') {
       const input = asRecord(req.input);
       if (
         req.input !== null &&
@@ -608,7 +1022,7 @@ export function createToolGateway(deps: {
             isError: true,
           };
     }
-    if (req.name === 'delegate') {
+    if (name === 'delegate') {
       const data = asRecord(req.input);
       const handle = data.agent;
       const task = data.task;
@@ -792,7 +1206,7 @@ export function createToolGateway(deps: {
         isError: false,
       };
     }
-    if (req.name !== 'ask_user')
+    if (name !== 'ask_user')
       return {
         content: `Ferramenta desconhecida: ${req.name}. Use ask_user, stay_silent, delegate ou uma ferramenta disponível do CLI.`,
         isError: true,

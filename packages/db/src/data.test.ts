@@ -178,6 +178,10 @@ it('A1: migração promove o agente mais antigo de cada org e limita o bot a um'
       join(migrationsDir, '0007_passo4_tarefas.sql'),
       join(baselineDir, '0007_passo4_tarefas.sql'),
     );
+    await cp(
+      join(migrationsDir, '0008_colossal_forge.sql'),
+      join(baselineDir, '0008_colossal_forge.sql'),
+    );
     await writeFile(
       join(metadataDir, '_journal.json'),
       await readFile(join(migrationsDir, 'meta/_journal.json')),
