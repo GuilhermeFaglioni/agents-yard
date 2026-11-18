@@ -50,6 +50,7 @@ export async function loadMessage(db: Db, id: string): Promise<MessageDTO> {
     createdAt: row.message.createdAt.toISOString(),
     clientId: row.message.clientId,
     rootMessageId: row.message.rootMessageId,
+    taskId: row.message.taskId,
     author,
     runId: row.message.runId,
   };
@@ -69,6 +70,7 @@ export async function loadRun(db: Db, id: string): Promise<RunDTO> {
     status: r.status as RunDTO['status'],
     errorCode: r.errorCode as RunDTO['errorCode'],
     reason: r.reason as RunDTO['reason'],
+    taskId: r.taskId,
     parentRunId: r.parentRunId,
     task: r.task,
     updatedAt: new Date(

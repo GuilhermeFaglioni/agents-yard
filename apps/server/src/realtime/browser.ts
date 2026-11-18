@@ -7,6 +7,8 @@ import type {
   MemberRef,
   MessageDTO,
   RunDTO,
+  TaskDTO,
+  TaskEventDTO,
 } from '@agents-yard/engine';
 import { TeamError } from '@agents-yard/engine';
 import { and, eq } from 'drizzle-orm';
@@ -26,6 +28,12 @@ type Auth = ReturnType<typeof createAuth>;
 type BrowserEngine = {
   loadMessage(id: string): Promise<MessageDTO>;
   loadRun(id: string): Promise<RunDTO>;
+  loadTask?(orgId: string, taskId: string): Promise<TaskDTO>;
+  loadTaskEvent?(
+    orgId: string,
+    taskId: string,
+    eventId: string,
+  ): Promise<TaskEventDTO>;
   loadAgent?(orgId: string, agentId: string): Promise<AgentDTO>;
   loadChannel?(orgId: string, channelId: string): Promise<ChannelDTO>;
   listChannelMembers?(channelId: string): Promise<MemberRef[]>;
@@ -195,7 +203,27 @@ export function createBrowserRealtime({
               type: reference.type,
               run: await engine.loadRun(reference.runId),
             };
-          else if (
+          else if (reference.type === 'task.updated') {
+            const task = await ignoreMissing(async () =>
+              engine.loadTask?.(reference.orgId, reference.taskId),
+            );
+            if (!task) return '';
+            event = { type: reference.type, task };
+          } else if (reference.type === 'task.event') {
+            const taskEvent = await ignoreMissing(async () =>
+              engine.loadTaskEvent?.(
+                reference.orgId,
+                reference.taskId,
+                reference.eventId,
+              ),
+            );
+            if (!taskEvent) return '';
+            event = {
+              type: reference.type,
+              taskId: reference.taskId,
+              event: taskEvent,
+            };
+          } else if (
             reference.type === 'channel.created' ||
             reference.type === 'channel.updated'
           ) {

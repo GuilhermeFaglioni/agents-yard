@@ -174,6 +174,10 @@ it('A1: migração promove o agente mais antigo de cada org e limita o bot a um'
       join(migrationsDir, '0006_brief_hulk.sql'),
       join(baselineDir, '0006_brief_hulk.sql'),
     );
+    await cp(
+      join(migrationsDir, '0007_passo4_tarefas.sql'),
+      join(baselineDir, '0007_passo4_tarefas.sql'),
+    );
     await writeFile(
       join(metadataDir, '_journal.json'),
       await readFile(join(migrationsDir, 'meta/_journal.json')),
