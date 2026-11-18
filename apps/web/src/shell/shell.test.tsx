@@ -318,3 +318,50 @@ describe('CommandPalette (⌘K, A4)', () => {
     expect(screen.getByText(T('searchEmpty'))).toBeTruthy();
   });
 });
+
+describe('Sidebar: Times e estado vindo de AgentDTO.activity (R4)', () => {
+  const team = (id: string, name: string) => ({
+    id,
+    name,
+    description: '',
+    avatar: null,
+    leader: { id: 'a1', handle: 'yardie', name: 'Yardie' },
+    members: [{ id: 'a1', handle: 'yardie', name: 'Yardie', avatar: null }],
+    activeTasks: 0,
+  });
+  it('seção Times com avatar quadrado, link para o time e "+" que cria', () => {
+    const onNewTeam = mock(() => {});
+    render(
+      wrap(
+        <Sidebar
+          {...sbProps({ teams: [team('tm1', 'Time Dev')], onNewTeam })}
+        />,
+      ),
+    );
+    expect(screen.getByRole('button', { name: T('teams') })).toBeTruthy();
+    const link = screen.getByRole('link', { name: 'Time Dev' });
+    expect(link.getAttribute('href')).toBe('/agents?tab=teams&id=tm1');
+    expect(link.querySelector('.ay-teamav')).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: T('newTeam') }));
+    expect(onNewTeam).toHaveBeenCalled();
+  });
+  it('agente offline tem ponto neutro e nome do estado; "+" de agentes cria', () => {
+    const onNewAgent = mock(() => {});
+    render(
+      wrap(
+        <Sidebar
+          {...sbProps({
+            presence: { a1: { dot: 'off', waiting: 0 } },
+            onNewAgent,
+          })}
+        />,
+      ),
+    );
+    expect(
+      screen.getByRole('img', { name: T('presenceOffline') }),
+    ).toBeTruthy();
+    expect(document.querySelector('.ay-st.off')).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: T('agentNew') }));
+    expect(onNewAgent).toHaveBeenCalled();
+  });
+});

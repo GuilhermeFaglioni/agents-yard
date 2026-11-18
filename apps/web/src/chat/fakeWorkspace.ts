@@ -46,7 +46,7 @@ const SEED_AGENTS: Seed[] = [
     description: 'Revisa textos e código, aponta problemas e sugere melhorias.',
     role: 'agent',
     model: 'claude-opus-5-5',
-    activity: { state: 'idle' },
+    activity: { state: 'working', taskId: 't3', runId: 'r-seed-3' },
   },
   {
     id: 'a3',

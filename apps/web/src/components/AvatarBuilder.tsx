@@ -120,7 +120,7 @@ export function AvatarBuilder({
         (h) => `hsl(${h} 34% 40%)`,
       )}
       <div className="ay-field-row">
-        <span id="avatar-badge-label">{t('avatarBadge')}</span>
+        <span>{t('avatarBadge')}</span>
         <Switch
           checked={value.badge === 1}
           onChange={(on) => set('badge', on ? 1 : 0)}

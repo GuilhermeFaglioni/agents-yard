@@ -954,3 +954,25 @@ button.ay-mbr {
     transition: none;
   }
 }
+
+.ay-taskform-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.ay-chead .ay-seg {
+  flex: none;
+  width: auto;
+}
+.ay-chead .ay-seg button {
+  padding: 0 14px;
+  white-space: nowrap;
+}
+.ay-addmember .ay-field {
+  flex: 1;
+  min-width: 0;
+}
+.ay-addmember .ay-btn {
+  white-space: nowrap;
+}
