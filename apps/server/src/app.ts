@@ -113,6 +113,12 @@ type Engine = {
     memberId: string,
     ref: { kind: 'agent' | 'member'; id: string },
   ) => Promise<{ channel: ChannelDTO; created: boolean }>;
+  markChannelRead: (
+    orgId: string,
+    channelId: string,
+    memberId: string,
+    messageId: string,
+  ) => Promise<number>;
   loadChannel: (orgId: string, channelId: string) => Promise<ChannelDTO>;
   createChannel: (
     orgId: string,
@@ -281,6 +287,7 @@ const channelMemberInput = z
 const dmInput = z
   .object({ kind: z.enum(['agent', 'member']), id: z.string().min(1) })
   .strict();
+const channelReadInput = z.object({ messageId: z.string().min(1) }).strict();
 const teamCreateInput = z
   .object({
     name: z.string().trim().min(1).max(80),
@@ -421,11 +428,15 @@ export function createApp({
         (c.req.method === 'POST' || c.req.method === 'DELETE');
       const bodylessTeamDelete =
         c.req.method === 'DELETE' && /\/teams\/[^/]+$/.test(c.req.path);
+      const bodylessChannelMemberDelete =
+        c.req.method === 'DELETE' &&
+        /\/channels\/[^/]+\/members\/[^/]+\/[^/]+$/.test(c.req.path);
       if (
         contentType !== 'application/json' &&
         !bodylessTaskCancel &&
         !bodylessTeamMember &&
-        !bodylessTeamDelete
+        !bodylessTeamDelete &&
+        !bodylessChannelMemberDelete
       )
         return c.json(
           {
@@ -897,6 +908,33 @@ export function createApp({
     await requireChannel(orgId, channelId, session.user.id);
     const members = await engine.listChannelMembers(channelId);
     return c.json({ members });
+  });
+  app.post('/api/orgs/:orgId/channels/:channelId/read', async (c) => {
+    const { orgId, channelId } = c.req.param();
+    const { member } = await requireChannel(
+      orgId,
+      channelId,
+      c.get('session').user.id,
+    );
+    const input = channelReadInput.safeParse(
+      await c.req.json().catch(() => null),
+    );
+    if (!input.success)
+      throw new HttpError(400, 'invalid_body', 'Invalid read position');
+    const unread = await engine.markChannelRead(
+      orgId,
+      channelId,
+      member.id,
+      input.data.messageId,
+    );
+    await publishTeamEvent({
+      type: 'channel.unread',
+      orgId,
+      channelId,
+      memberId: member.id,
+      unread,
+    });
+    return c.body(null, 204);
   });
   app.get('/api/orgs/:orgId/tasks', async (c) => {
     const orgId = c.req.param('orgId');

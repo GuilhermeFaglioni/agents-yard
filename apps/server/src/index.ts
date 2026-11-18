@@ -52,6 +52,8 @@ const gateway = createToolGateway({
         });
       if (event.type === 'task.updated' || event.type === 'task.event')
         return eventBus.publish(event);
+      if (event.type === 'channel.unread' || event.type === 'notification')
+        return eventBus.publish(event);
       if (event.type === 'message.created') return eventBus.publish(event);
       await eventBus.publish({
         type: 'run.updated',

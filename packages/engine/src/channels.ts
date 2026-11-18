@@ -48,12 +48,14 @@ export async function listChannels(
     .orderBy(schema.channels.createdAt, schema.channels.id);
   return Promise.all(
     rows.map(async ({ channel }) => {
-      if (channel.kind !== 'dm') return toChannelDTO(channel);
-      const dmWith = await otherDmParticipant(db, channel.id, memberId);
+      const dmWith =
+        channel.kind === 'dm'
+          ? await otherDmParticipant(db, channel.id, memberId)
+          : null;
       return toChannelDTO(
         channel,
         dmWith,
-        await unreadCount(db, channel.id, memberId),
+        await getUnreadCount(db, channel.id, memberId),
       );
     }),
   );
@@ -162,7 +164,7 @@ export async function openDm(
     channel: toChannelDTO(
       channel.row,
       await otherDmParticipant(db, channel.row.id, memberId),
-      await unreadCount(db, channel.row.id, memberId),
+      await getUnreadCount(db, channel.row.id, memberId),
     ),
     created: channel.created,
   };
@@ -209,7 +211,11 @@ async function otherDmParticipant(
   };
 }
 
-async function unreadCount(db: Db, channelId: string, memberId: string) {
+export async function getUnreadCount(
+  db: Db,
+  channelId: string,
+  memberId: string,
+) {
   const [read] = await db
     .select({ lastReadMessageId: schema.channelReads.lastReadMessageId })
     .from(schema.channelReads)
@@ -241,6 +247,78 @@ async function unreadCount(db: Db, channelId: string, memberId: string) {
     .from(schema.messages)
     .where(and(...filters));
   return Number(row?.count ?? 0);
+}
+
+export async function markChannelRead(
+  db: Db,
+  orgId: string,
+  channelId: string,
+  memberId: string,
+  messageId: string,
+) {
+  await db.transaction(async (tx) => {
+    const [channel] = await tx
+      .select({ id: schema.channels.id, kind: schema.channels.kind })
+      .from(schema.channels)
+      .where(
+        and(
+          eq(schema.channels.orgId, orgId),
+          eq(schema.channels.id, channelId),
+        ),
+      );
+    if (!channel) throw new TeamError(404, 'not_found', 'Channel not found');
+    const [membership] = await tx
+      .select({ id: schema.channelMembers.id })
+      .from(schema.channelMembers)
+      .where(
+        and(
+          eq(schema.channelMembers.channelId, channelId),
+          eq(schema.channelMembers.memberId, memberId),
+        ),
+      );
+    if (!membership && channel.kind !== 'dm')
+      throw new TeamError(403, 'not_member', 'Not a member of this channel');
+    if (!membership && channel.kind === 'dm') {
+      const [person] = await tx
+        .select({ id: schema.channelMembers.id })
+        .from(schema.channelMembers)
+        .where(
+          and(
+            eq(schema.channelMembers.channelId, channelId),
+            sql`${schema.channelMembers.memberId} is not null`,
+          ),
+        );
+      if (person) throw new TeamError(404, 'not_found', 'Channel not found');
+    }
+    const [message] = await tx
+      .select({ id: schema.messages.id })
+      .from(schema.messages)
+      .where(
+        and(
+          eq(schema.messages.channelId, channelId),
+          eq(schema.messages.id, messageId),
+        ),
+      );
+    if (!message)
+      throw new TeamError(404, 'not_found', 'Message not found in channel');
+    await tx.execute(sql`
+      insert into channel_reads (channel_id, member_id, last_read_message_id)
+      values (${channelId}, ${memberId}, ${messageId})
+      on conflict (channel_id, member_id) do update
+      set last_read_message_id = excluded.last_read_message_id,
+          updated_at = now()
+      where channel_reads.last_read_message_id is null
+        or exists (
+          select 1
+          from messages current_read, messages requested_read
+          where current_read.id = channel_reads.last_read_message_id
+            and requested_read.id = excluded.last_read_message_id
+            and (current_read.created_at, current_read.id)
+                <= (requested_read.created_at, requested_read.id)
+        )
+    `);
+  });
+  return getUnreadCount(db, channelId, memberId);
 }
 
 export async function createChannel(

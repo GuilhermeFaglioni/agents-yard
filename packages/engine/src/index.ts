@@ -11,6 +11,7 @@ import {
   listChannelMembers,
   listChannels,
   loadChannel,
+  markChannelRead,
   openDm,
   removeChannelMember,
   updateChannel,
@@ -81,6 +82,12 @@ export function createEngine(deps: EngineDeps) {
       memberId: string,
       ref: Parameters<typeof openDm>[3],
     ) => openDm(deps.db, orgId, memberId, ref),
+    markChannelRead: (
+      orgId: string,
+      channelId: string,
+      memberId: string,
+      messageId: string,
+    ) => markChannelRead(deps.db, orgId, channelId, memberId, messageId),
     loadChannel: (orgId: string, channelId: string) =>
       loadChannel(deps.db, orgId, channelId),
     createChannel: (
@@ -143,6 +150,7 @@ export {
   listChannelMembers,
   listChannels,
   loadChannel,
+  markChannelRead,
   openDm,
   removeChannelMember,
   updateChannel,

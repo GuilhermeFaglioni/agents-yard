@@ -209,6 +209,22 @@ export type EngineEvent =
       eventId: string;
     }
   | {
+      type: 'channel.unread';
+      orgId: string;
+      channelId: string;
+      memberId: string;
+      unread: number;
+    }
+  | {
+      type: 'notification';
+      orgId: string;
+      memberId: string;
+      kind: 'dm';
+      channelId: string;
+      from: MemberRef;
+      preview: string;
+    }
+  | {
       type: 'run.updated';
       orgId: string;
       channelId: string | null;

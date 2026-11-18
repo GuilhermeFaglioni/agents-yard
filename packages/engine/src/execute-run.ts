@@ -3,6 +3,7 @@ import type { Db } from '@agents-yard/db';
 import { newId, schema } from '@agents-yard/db';
 import type { BrainErrorCode } from '@agents-yard/protocol';
 import { and, desc, eq, gt, inArray, isNull, lt, or, sql } from 'drizzle-orm';
+import { getUnreadCount } from './channels';
 import { nextRunHeartbeat } from './run-transition';
 import {
   blockTaskForRunFailure,
@@ -1946,6 +1947,49 @@ export function createRunHandlers({
             messageId: result.messageId,
             ...(run.taskId ? { taskId: run.taskId } : {}),
           });
+        if (
+          result.messageId &&
+          run.reason === 'dm' &&
+          run.channelId &&
+          trigger.authorMemberId
+        ) {
+          const [channel] = await db
+            .select({ kind: schema.channels.kind })
+            .from(schema.channels)
+            .where(eq(schema.channels.id, run.channelId));
+          const [reply] = await db
+            .select({ body: schema.messages.body })
+            .from(schema.messages)
+            .where(eq(schema.messages.id, result.messageId));
+          if (channel?.kind === 'dm' && reply) {
+            await publish({
+              type: 'channel.unread',
+              orgId: run.orgId,
+              channelId: run.channelId,
+              memberId: trigger.authorMemberId,
+              unread: await getUnreadCount(
+                db,
+                run.channelId,
+                trigger.authorMemberId,
+              ),
+            });
+            await publish({
+              type: 'notification',
+              orgId: run.orgId,
+              memberId: trigger.authorMemberId,
+              kind: 'dm',
+              channelId: run.channelId,
+              from: {
+                kind: 'agent',
+                id: agent.id,
+                handle: agent.handle,
+                name: agent.name,
+                role: agent.role as 'agent' | 'workspace_bot',
+              },
+              preview: truncate(reply.body, 160),
+            });
+          }
+        }
         if (result.createdVerifyRunId)
           await publish({
             type: 'run.updated',

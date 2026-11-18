@@ -170,6 +170,45 @@ export function createBrowserRealtime({
     }
   };
 
+  const sendToMember = async (
+    orgId: string,
+    memberId: string,
+    serialize: () => Promise<string>,
+  ) => {
+    const candidates = [...sockets].filter(
+      (connection) => connection.orgId === orgId,
+    );
+    const authorized = await Promise.all(
+      candidates.map(async (connection) => {
+        if (!sockets.has(connection)) return null;
+        const [member] = await db
+          .select({ id: schema.members.id })
+          .from(schema.members)
+          .where(
+            and(
+              eq(schema.members.orgId, orgId),
+              eq(schema.members.userId, connection.userId),
+            ),
+          );
+        return member?.id === memberId ? connection : null;
+      }),
+    );
+    const recipients = authorized.filter(
+      (item): item is Connection => item !== null,
+    );
+    if (recipients.length === 0) return;
+    const data = await serialize();
+    if (!data) return;
+    for (const connection of recipients) {
+      if (!sockets.has(connection)) continue;
+      try {
+        connection.socket.send(data);
+      } catch {
+        /* continue with peers */
+      }
+    }
+  };
+
   const canSeeTask = async (
     connection: Connection,
     orgId: string,
@@ -275,6 +314,32 @@ export function createBrowserRealtime({
 
   const ready = eventBus.subscribe(
     async (reference) => {
+      if (reference.type === 'channel.unread') {
+        await enqueue(reference.channelId, async () =>
+          sendToMember(reference.orgId, reference.memberId, async () =>
+            JSON.stringify({
+              type: reference.type,
+              channelId: reference.channelId,
+              unread: reference.unread,
+            }),
+          ),
+        );
+        return;
+      }
+      if (reference.type === 'notification') {
+        await enqueue(reference.channelId, async () =>
+          sendToMember(reference.orgId, reference.memberId, async () =>
+            JSON.stringify({
+              type: reference.type,
+              kind: reference.kind,
+              channelId: reference.channelId,
+              from: reference.from,
+              preview: reference.preview,
+            }),
+          ),
+        );
+        return;
+      }
       if (
         reference.type === 'team.updated' ||
         reference.type === 'team.deleted'
