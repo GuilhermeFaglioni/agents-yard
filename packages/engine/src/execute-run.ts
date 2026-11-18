@@ -45,6 +45,10 @@ type Delivery = {
 };
 const truncate = (value: string, max = 4000) =>
   Array.from(value).slice(0, max).join('');
+const asRecord = (value: unknown): Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
 
 /** Resumo de um passo (§7): o mesmo ao vivo (`run.step`) e no GET (dados salvos do passo). */
 export function formatStepSummary(step: {
@@ -842,6 +846,75 @@ async function buildContext(
           ),
         )
         .orderBy(schema.taskEvents.seq);
+      const taskRunIds =
+        run.reason === 'verify'
+          ? await db
+              .select({ id: schema.agentRuns.id })
+              .from(schema.agentRuns)
+              .where(
+                inArray(
+                  schema.agentRuns.taskId,
+                  treeTasks.map(({ id }) => id),
+                ),
+              )
+          : [];
+      const messageSentSteps = taskRunIds.length
+        ? await db
+            .select({ data: schema.agentRunSteps.data })
+            .from(schema.agentRunSteps)
+            .where(
+              and(
+                inArray(
+                  schema.agentRunSteps.runId,
+                  taskRunIds.map(({ id }) => id),
+                ),
+                eq(schema.agentRunSteps.kind, 'message_sent'),
+              ),
+            )
+        : [];
+      const systemSends = new Map<string, string>();
+      for (const record of run.reason === 'verify'
+        ? [
+            ...treeEvents
+              .filter(({ kind }) => kind === 'message_sent')
+              .map(({ data }) => data),
+            ...messageSentSteps.map(({ data }) => data),
+          ]
+        : []) {
+        const data = asRecord(record);
+        if (
+          typeof data.messageId === 'string' &&
+          typeof data.to === 'string' &&
+          !systemSends.has(data.messageId)
+        )
+          systemSends.set(data.messageId, data.to);
+      }
+      const systemSendMessages = systemSends.size
+        ? await db
+            .select({
+              id: schema.messages.id,
+              body: schema.messages.body,
+            })
+            .from(schema.messages)
+            .where(
+              and(
+                inArray(schema.messages.id, [...systemSends.keys()]),
+                inArray(
+                  schema.messages.sentByTaskId,
+                  treeTasks.map(({ id }) => id),
+                ),
+                eq(schema.messages.authorKind, 'agent'),
+              ),
+            )
+        : [];
+      const systemSendLines = systemSendMessages.length
+        ? [
+            'Registros do sistema (confiáveis):',
+            ...systemSendMessages.map(
+              ({ id, body }) => `Enviou para ${systemSends.get(id)}: «${body}»`,
+            ),
+          ]
+        : [];
       const latestSubmission = new Map<string, Record<string, unknown>>();
       for (const event of treeEvents) {
         if (event.kind !== 'submitted') continue;
@@ -917,6 +990,7 @@ async function buildContext(
             ]
           : [
               ...treeReviewLines,
+              ...systemSendLines,
               `Resumo entregue: ${typeof submittedData.summary === 'string' ? submittedData.summary : ''}`,
               'Evidência entregue:',
               ...(Array.isArray(submittedData.evidence)
@@ -1360,7 +1434,9 @@ async function commitTurn({
         'turnSeq' in data &&
         data.turnSeq === run.turnSeq,
     );
+    const taskExecution = run.reason === 'task' || run.reason === 'verify';
     let emptyReply =
+      !taskExecution &&
       !waiting &&
       !waitingOnChildren &&
       !waitingForSubtasks &&
@@ -1475,8 +1551,78 @@ async function commitTurn({
         lockedTask,
         runId,
       );
+    const finalTextSummary = finalText.trim()
+      ? truncateReply(finalText.trim())
+      : '';
+    let taskSummaryEventId: string | null = null;
+    if (taskExecution && run.taskId && finalTextSummary) {
+      const actionSteps = await tx
+        .select({ data: schema.agentRunSteps.data })
+        .from(schema.agentRunSteps)
+        .where(
+          and(
+            eq(schema.agentRunSteps.runId, runId),
+            eq(schema.agentRunSteps.kind, 'task'),
+          ),
+        )
+        .orderBy(desc(schema.agentRunSteps.seq));
+      const actionData = asRecord(actionSteps[0]?.data);
+      const action =
+        actionData.turnSeq === run.turnSeq &&
+        typeof actionData.action === 'string'
+          ? actionData.action
+          : null;
+      const eventKindByAction: Record<string, string> = {
+        complete_task: 'submitted',
+        report_blocker: 'blocked',
+        approve_task: 'approved',
+        reject_task: 'rejected',
+      };
+      const actionEventKind = action ? eventKindByAction[action] : undefined;
+      let eventId: string | null = null;
+      if (actionEventKind) {
+        const [actionEvent] = await tx
+          .select({ id: schema.taskEvents.id })
+          .from(schema.taskEvents)
+          .where(
+            and(
+              eq(schema.taskEvents.taskId, run.taskId),
+              eq(schema.taskEvents.kind, actionEventKind),
+            ),
+          )
+          .orderBy(desc(schema.taskEvents.seq))
+          .limit(1);
+        eventId = actionEvent?.id ?? null;
+      }
+      eventId ??= waitingChildrenEventId ?? taskChange?.eventId ?? null;
+      if (eventId) {
+        const [taskEvent] = await tx
+          .select({ data: schema.taskEvents.data })
+          .from(schema.taskEvents)
+          .where(eq(schema.taskEvents.id, eventId));
+        if (taskEvent)
+          await tx
+            .update(schema.taskEvents)
+            .set({
+              data: {
+                ...asRecord(taskEvent.data),
+                finalText: finalTextSummary,
+              },
+            })
+            .where(eq(schema.taskEvents.id, eventId));
+        taskSummaryEventId = eventId;
+      } else {
+        taskSummaryEventId = await insertTaskEvent(tx, {
+          taskId: run.taskId,
+          orgId: run.orgId,
+          kind: 'run_summary',
+          actor: { kind: 'agent', id: run.agentId },
+          data: { summary: finalTextSummary, reason: run.reason, runId },
+        });
+      }
+    }
     let messageId: string | null = null;
-    if (!stayedSilent && finalText.trim()) {
+    if (!taskExecution && !stayedSilent && finalText.trim()) {
       messageId = newId();
       const rootMessageId = trigger.rootMessageId ?? trigger.id;
       const replyBody = truncateReply(finalText.trim());
@@ -1510,7 +1656,7 @@ async function commitTurn({
             },
           ]
         : []),
-      ...(messageId
+      ...(messageId || (taskExecution && finalTextSummary)
         ? [
             {
               id: newId(),
@@ -1545,7 +1691,9 @@ async function commitTurn({
               runId,
               seq: firstStepSeq + (emptyReply ? 2 : 1),
               kind: 'message',
-              data: { messageId },
+              data: messageId
+                ? { messageId }
+                : { text: finalTextSummary, turnSeq: run.turnSeq },
             },
           ]
         : []),
@@ -1587,6 +1735,7 @@ async function commitTurn({
       cascadePublisher,
       taskChange,
       waitingChildrenEventId,
+      taskSummaryEventId,
     };
   });
   await result?.cascadePublisher?.();
@@ -1602,6 +1751,19 @@ async function commitTurn({
         channelId: run.channelId,
       },
       [result.waitingChildrenEventId],
+    );
+  if (
+    result?.taskSummaryEventId &&
+    run.taskId &&
+    result.taskSummaryEventId !== result.waitingChildrenEventId &&
+    !result.taskChange?.eventChanges.some(
+      ({ eventId }) => eventId === result.taskSummaryEventId,
+    )
+  )
+    await publishTaskChanges(
+      events,
+      { id: run.taskId, orgId: run.orgId, channelId: run.channelId },
+      [result.taskSummaryEventId],
     );
   if (result?.rejectedTaskResume)
     await publishTaskChanges(
@@ -1917,7 +2079,11 @@ export function createRunHandlers({
         events,
       });
       transitionCommitted = failureResult.changed;
-      if (failureResult.changed)
+      if (
+        failureResult.changed &&
+        run.reason !== 'task' &&
+        run.reason !== 'verify'
+      )
         for (const text of deltaTexts)
           await publish({
             type: 'run.delta',
@@ -1957,7 +2123,11 @@ export function createRunHandlers({
       });
       if (result) {
         transitionCommitted = true;
-        if (!result.stayedSilent)
+        if (
+          !result.stayedSilent &&
+          run.reason !== 'task' &&
+          run.reason !== 'verify'
+        )
           for (const text of deltaTexts)
             await publish({
               type: 'run.delta',

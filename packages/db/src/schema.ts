@@ -479,7 +479,7 @@ export const taskEvents = pgTable(
     unique('task_events_task_seq_unique').on(table.taskId, table.seq),
     check(
       'task_events_kind_check',
-      sql`${table.kind} in ('created', 'started', 'submitted', 'approved', 'rejected', 'blocked', 'unblocked', 'child_blocked', 'commented', 'canceled', 'reminded', 'edited', 'waiting_children', 'message_sent')`,
+      sql`${table.kind} in ('created', 'started', 'submitted', 'approved', 'rejected', 'blocked', 'unblocked', 'child_blocked', 'commented', 'canceled', 'reminded', 'edited', 'waiting_children', 'message_sent', 'run_summary')`,
     ),
   ],
 );

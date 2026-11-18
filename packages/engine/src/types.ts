@@ -28,7 +28,7 @@ export type StepDTO = {
   channelId: string | null;
   taskId: string | null;
   seq: number;
-  kind: 'tool_call' | 'tool_result' | 'delegate' | 'message_sent';
+  kind: 'tool_call' | 'tool_result' | 'delegate' | 'message_sent' | 'final';
   to?: string;
   targetChannelId?: string;
   messageId?: string;
@@ -113,7 +113,8 @@ export type TaskEventKind =
   | 'reminded'
   | 'edited'
   | 'waiting_children'
-  | 'message_sent';
+  | 'message_sent'
+  | 'run_summary';
 export type TaskDTO = {
   id: string;
   channelId: string | null;

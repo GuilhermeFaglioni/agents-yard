@@ -21,6 +21,8 @@ UI: `docs/design/README.md`, `docs/design/wireframes/06-dm.html` e checklist de
   por `send_message` com menção ou DM de outro agente).
 - `agent_run_steps.kind` ganha `'message_sent'`: `{to, channelId, messageId}`.
 - `task_events.kind` ganha `'message_sent'` (`{to, channelId, messageId}`) — aparece na Atividade.
+- `task_events.kind` ganha `'run_summary'` na migração `0014_*`, para registrar texto final
+  de execuções task/verify quando ainda não existe evento de transição apropriado.
 
 ## §2 Roteamento (motor)
 
@@ -77,6 +79,7 @@ AgentRef = { kind: 'agent', id, handle, name, role, avatar: unknown|null }
 AgentDmDTO += { with: AgentRef }
 MessageDTO += { sentByTask: { id, title } | null }
 StepDTO.kind += 'message_sent'   // to, targetChannelId, messageId; resumo "Enviou para <to>"
+StepDTO.kind += 'final'          // texto final privado da execução task/verify; nunca é mensagem de canal
 RunDTO.reason += 'dm' | 'message'
 ```
 Rotas (sessão; qualquer membro):
@@ -126,3 +129,29 @@ Eventos: `channel.created` da DM vai aos participantes; `message.created` já ex
 - **A7** `unread` correto após ler; DM não aceita membros/tópico/chefe (409 `dm_fixed`).
 - **A8** DM agente↔agente fora de `GET /channels`, legível por membro via `/agents/:id/dms`, escrita 403.
 - **A9** Web: seção DM (sem DMs entre agentes), aba Conversas do agente, abrir DM pelo agente, selo "via tarefa", passo "Enviou para", toast.
+
+## §8 Saída privada de task/verify e evidência de envios
+
+- Execuções `reason:'task'` e `reason:'verify'` não publicam `run.delta` nem criam mensagem de agente com
+  o texto final. O texto fica no transcript e em `agent_run_steps.kind='message'` (`data.text`), exposto
+  como passo `final`; também aparece na Atividade da tarefa.
+- Quando a execução já gravou `submitted`, `approved`, `rejected`, `blocked`, `reminded` ou
+  `waiting_children`, o evento recebe `data.finalText`. Sem evento de transição compatível (por exemplo,
+  espera de aprovação/pergunta), grava `task_events.kind='run_summary'` com `data.summary`, `reason` e
+  `runId`. O rótulo existe em PT-BR e EN-US.
+- `ask_user` e cartões de aprovação de ferramenta continuam visíveis como hoje. `send_message` continua
+  publicando normalmente; a saída final privada nunca substitui nem duplica esses envios. Saída vazia em
+  task/verify segue o ciclo de lembrete/bloqueio da tarefa e nunca falha como `empty_reply`.
+- Prompt do verificador inclui os envios registrados por `task_events`/passos `message_sent` de toda a
+  árvore da tarefa, hidratados com o corpo da mensagem vinculada e apresentados como evidência confiável:
+  `Registros do sistema (confiáveis): Enviou para #geral: «…»`.
+- Fechamento mantém a ordem de locks tasks → agent_runs → messages; alterações e novos eventos de tarefa
+  só são publicados após o commit.
+
+**Critérios de aceite**
+- **A1** Texto final de task/verify não cria mensagem nem delta de canal; persiste no passo e na Atividade,
+  preservando o evento de transição quando houver.
+- **A2** Perguntas/aprovações e mensagens explícitas de `send_message` continuam visíveis; execução sem
+  resposta textual não gera `empty_reply` para task/verify.
+- **A3** Prompt do verificador contém destino e texto dos envios confiáveis registrados na árvore, sem
+  depender de leitura de mensagem pelo agente.

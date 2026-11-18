@@ -40,13 +40,18 @@ const TONE: Record<TaskDTO['status'], TagTone> = {
 const bodyOf = (e: TaskEventDTO) => {
   const d = e.data as Record<string, unknown> | null;
   if (!d) return '';
-  return typeof d.body === 'string'
-    ? d.body
-    : typeof d.reason === 'string'
-      ? d.reason
-      : typeof d.summary === 'string'
-        ? d.summary
-        : '';
+  const primary =
+    typeof d.body === 'string'
+      ? d.body
+      : typeof d.reason === 'string'
+        ? d.reason
+        : typeof d.summary === 'string'
+          ? d.summary
+          : '';
+  const finalText = typeof d.finalText === 'string' ? d.finalText : '';
+  return [primary, finalText]
+    .filter((text) => text && text !== primary)
+    .join('\n\n');
 };
 
 export type TaskDetailProps = {

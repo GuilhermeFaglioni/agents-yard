@@ -2,6 +2,7 @@ import {
   Check,
   FileText,
   Mail,
+  MessageSquareText,
   Pencil,
   Search,
   Terminal,
@@ -17,6 +18,8 @@ const iconFor = (name: string | null) => {
   switch (name) {
     case 'message_sent':
       return Mail;
+    case 'final':
+      return MessageSquareText;
     case 'delegate':
       return Users;
     case 'Bash':
