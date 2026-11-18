@@ -13,6 +13,7 @@ import {
   criterionView,
   isClosed,
   isVerifying,
+  isWaitingSubtasks,
   STATUS_KEY,
   taskErrorKey,
 } from '../tasks/model';
@@ -55,6 +56,8 @@ export type TaskDetailProps = {
   /** Nome do líder, quando a tarefa é de um time. */
   leaderName: string | null;
   verifying: boolean;
+  /** Em andamento com filhas abertas e sem execução ativa. */
+  waiting?: boolean;
   /** Permissões (a UI só oferece; o servidor decide e erra com 403). */
   canEdit: boolean;
   canReview: boolean;
@@ -112,6 +115,11 @@ export function TaskDetailView(p: TaskDetailProps) {
           <p>
             {t('taskBannerVerifyingBody', { handle: task.verifier.handle })}
           </p>
+        </div>
+      ) : p.waiting ? (
+        <div className="ay-banner info" role="status">
+          <b>⏳ {t('taskBannerWaitingSubtasks')}</b>
+          <p>{t('taskBannerWaitingSubtasksBody')}</p>
         </div>
       ) : task.hasBlockedChild ? (
         <div className="ay-banner danger" role="alert">
@@ -524,6 +532,7 @@ export function TaskPanel({
         events={events}
         parentTitle={parent.data?.task.title ?? null}
         leaderName={leader}
+        waiting={isWaitingSubtasks(task, !!liveRunOf(feed, task.id))}
         verifying={isVerifying(
           task,
           agents,

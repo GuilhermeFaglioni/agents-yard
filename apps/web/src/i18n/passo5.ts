@@ -22,6 +22,10 @@ const ptBR = {
   tasksErrorBody: 'Verifique sua conexão com o servidor.',
   taskColEmpty: 'Nenhuma tarefa',
   taskVerifying: 'verificando',
+  taskWaitingSubtasks: 'aguardando subtarefas',
+  taskBannerWaitingSubtasks: 'Aguardando subtarefas',
+  taskBannerWaitingSubtasksBody:
+    'Nenhuma execução está ativa: a tarefa segue quando as subtarefas abertas terminarem.',
   taskChildBlocked: 'com impedimento',
   taskChildOf: '↳ {{title}}',
   taskChildGeneric: '↳ subtarefa',
@@ -286,6 +290,10 @@ const enUS: typeof ptBR = {
   tasksErrorBody: 'Check your connection to the server.',
   taskColEmpty: 'No tasks',
   taskVerifying: 'verifying',
+  taskWaitingSubtasks: 'waiting for subtasks',
+  taskBannerWaitingSubtasks: 'Waiting for subtasks',
+  taskBannerWaitingSubtasksBody:
+    'No run is active: the task continues once its open subtasks finish.',
   taskChildBlocked: 'has a blocker',
   taskChildOf: '↳ {{title}}',
   taskChildGeneric: '↳ subtask',
