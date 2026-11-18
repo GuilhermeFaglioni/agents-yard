@@ -2118,6 +2118,170 @@ it('does not mark a blank task turn as empty_reply when it records a reminder', 
   }
 });
 
+it('waits for task children without reminders and wakes the owner after the last closes', async () => {
+  const prompts: string[] = [];
+  const turns: BrainTurn[] = [];
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run(turn) {
+      prompts.push(turn.prompt);
+      turns.push(turn);
+      yield {
+        type: 'done',
+        text: 'I will wait for the subtasks.',
+        sessionId: null,
+      };
+    },
+  }));
+  try {
+    const root = await f.engine.createTask({
+      orgId: f.orgId,
+      channelId: f.channelId,
+      author: { kind: 'member', memberId: f.memberId },
+      title: 'Prepare launch kit',
+      criteria: ['All deliverables are ready'],
+      assigneeAgentId: f.yardieId,
+      verifierAgentId: f.yardieId,
+    });
+    const doneChild = await f.engine.createTask({
+      orgId: f.orgId,
+      channelId: f.channelId,
+      author: { kind: 'agent', agentId: f.yardieId },
+      title: 'Write release notes',
+      criteria: ['Release notes are written'],
+      assigneeAgentId: f.yardieId,
+      verifierAgentId: f.yardieId,
+      parentTaskId: root.id,
+    });
+    const canceledChild = await f.engine.createTask({
+      orgId: f.orgId,
+      channelId: f.channelId,
+      author: { kind: 'agent', agentId: f.yardieId },
+      title: 'Prepare social assets',
+      criteria: ['Social assets are ready'],
+      assigneeAgentId: f.yardieId,
+      verifierAgentId: f.yardieId,
+      parentTaskId: root.id,
+    });
+    const rootRunId = f.queue.jobs[0]?.payload.runId;
+    const doneChildRunId = f.queue.jobs[1]?.payload.runId;
+    if (!rootRunId || !doneChildRunId)
+      throw new Error('Root and child runs were not queued');
+
+    await f.engine.executeRun(rootRunId);
+    expect(await f.engine.loadRun(rootRunId)).toMatchObject({ status: 'done' });
+    expect(await f.engine.loadTask(f.orgId, root.id)).toMatchObject({
+      status: 'in_progress',
+      attempts: 0,
+      blocker: null,
+    });
+    expect(
+      (await f.engine.loadTaskEvents(f.orgId, root.id)).map(({ kind }) => kind),
+    ).toContain('waiting_children');
+    expect(
+      (await f.engine.loadTaskEvents(f.orgId, root.id)).map(({ kind }) => kind),
+    ).not.toContain('reminded');
+    expect(turns[0]?.addDirs).toEqual([`tasks/${root.id.slice(0, 12)}`]);
+
+    const doneChildRow = await f.db
+      .select()
+      .from(schema.tasks)
+      .where(eq(schema.tasks.id, doneChild.id));
+    const childCriterionId = doneChildRow[0]?.criteria[0]?.id;
+    if (!childCriterionId) throw new Error('Child criterion is missing');
+    await f.db
+      .update(schema.tasks)
+      .set({ status: 'in_review' })
+      .where(eq(schema.tasks.id, doneChild.id));
+    await f.db
+      .update(schema.agentRuns)
+      .set({ status: 'done', finishedAt: new Date() })
+      .where(eq(schema.agentRuns.id, doneChildRunId));
+    await f.db.insert(schema.taskEvents).values({
+      id: newId(),
+      taskId: doneChild.id,
+      orgId: f.orgId,
+      seq: 3,
+      kind: 'submitted',
+      actorAgentId: f.yardieId,
+      data: {
+        summary: 'Release notes published',
+        evidence: [{ criterionId: childCriterionId, text: 'Notes link' }],
+      },
+    });
+    const [childAnchor] = await f.db
+      .select({ id: schema.messages.id })
+      .from(schema.messages)
+      .where(eq(schema.messages.taskId, doneChild.id));
+    if (!childAnchor) throw new Error('Child task anchor is missing');
+    const verifyRunId = newId();
+    await f.db.insert(schema.agentRuns).values({
+      id: verifyRunId,
+      orgId: f.orgId,
+      agentId: f.yardieId,
+      channelId: f.channelId,
+      triggerMessageId: childAnchor.id,
+      status: 'running',
+      hop: 0,
+      turnSeq: 1,
+      reason: 'verify',
+      taskId: doneChild.id,
+      transcript: { version: 1, turns: [] },
+    });
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish() {} },
+    });
+    const approved = await gateway.call(
+      {
+        orgId: f.orgId,
+        runId: verifyRunId,
+        agentId: f.yardieId,
+        channelId: f.channelId,
+        triggerMemberId: f.memberId,
+        turnSeq: 1,
+      },
+      { name: 'approve_task', input: {} },
+    );
+    expect(approved.isError).toBe(false);
+    expect(f.queue.jobs).toHaveLength(3);
+
+    await f.engine.cancelTask({
+      orgId: f.orgId,
+      taskId: canceledChild.id,
+      memberId: f.memberId,
+    });
+    expect(f.queue.jobs).toHaveLength(4);
+    const resumedParentRunId = f.queue.jobs[3]?.payload.runId;
+    if (!resumedParentRunId) throw new Error('Parent wake was not queued');
+    expect(await f.engine.loadRun(resumedParentRunId)).toMatchObject({
+      taskId: root.id,
+      reason: 'task',
+      status: 'queued',
+    });
+    const wakeEvents = (await f.engine.loadTaskEvents(f.orgId, root.id)).filter(
+      ({ kind, data }) =>
+        kind === 'started' &&
+        typeof data === 'object' &&
+        data !== null &&
+        'reason' in data &&
+        data.reason === 'children_completed',
+    );
+    expect(wakeEvents).toHaveLength(1);
+
+    await f.engine.executeRun(resumedParentRunId);
+    expect(prompts[1]).toContain('Todas as subtarefas terminaram');
+    expect(prompts[1]).toContain(
+      'Write release notes (done): Release notes published',
+    );
+    expect(prompts[1]).toContain('Prepare social assets (canceled)');
+    expect(turns[1]?.addDirs).toEqual([`tasks/${root.id.slice(0, 12)}`]);
+  } finally {
+    await f.close();
+  }
+});
+
 it('does not mark a blank task turn as empty_reply after complete_task', async () => {
   let gateway: ReturnType<typeof createToolGateway>;
   let criterionId = '';

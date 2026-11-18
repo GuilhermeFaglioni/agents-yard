@@ -1291,6 +1291,7 @@ export async function completeTask(
         'task_context',
         'complete_task is only available to the active task assignee',
       );
+    await assertNoPendingRequestInTurn(tx, run);
     if (task.status !== 'in_progress')
       throw new TeamError(409, 'task_closed', 'Task is not in progress');
 
@@ -1522,6 +1523,63 @@ async function lockTaskRun(
   return { task, run, taskTree, taskRuns };
 }
 
+async function assertNoPendingRequestInTurn(
+  tx: Parameters<Parameters<Db['transaction']>[0]>[0],
+  run: typeof schema.agentRuns.$inferSelect | undefined,
+) {
+  if (!run) return;
+  const steps = await tx
+    .select({
+      kind: schema.agentRunSteps.kind,
+      data: schema.agentRunSteps.data,
+    })
+    .from(schema.agentRunSteps)
+    .where(eq(schema.agentRunSteps.runId, run.id));
+  const approvalIds: string[] = [];
+  const questionIds: string[] = [];
+  for (const step of steps) {
+    const data =
+      step.data && typeof step.data === 'object'
+        ? (step.data as Record<string, unknown>)
+        : {};
+    if (data.turnSeq !== run.turnSeq) continue;
+    if (step.kind === 'approval' && typeof data.approvalId === 'string')
+      approvalIds.push(data.approvalId);
+    if (step.kind === 'question' && typeof data.questionId === 'string')
+      questionIds.push(data.questionId);
+  }
+  const pendingApprovals = approvalIds.length
+    ? await tx
+        .select({ id: schema.approvals.id })
+        .from(schema.approvals)
+        .where(
+          and(
+            inArray(schema.approvals.id, approvalIds),
+            eq(schema.approvals.status, 'pending'),
+          ),
+        )
+        .limit(1)
+    : [];
+  const pendingQuestions = questionIds.length
+    ? await tx
+        .select({ id: schema.agentQuestions.id })
+        .from(schema.agentQuestions)
+        .where(
+          and(
+            inArray(schema.agentQuestions.id, questionIds),
+            eq(schema.agentQuestions.status, 'pending'),
+          ),
+        )
+        .limit(1)
+    : [];
+  if (pendingApprovals.length || pendingQuestions.length)
+    throw new TeamError(
+      409,
+      'pending_request',
+      'Há um pedido de aprovação/pergunta pendente; termine o turno e aguarde a decisão.',
+    );
+}
+
 export async function reportTaskBlocker(
   deps: {
     db: Db;
@@ -1540,7 +1598,12 @@ export async function reportTaskBlocker(
     );
   const clock = deps.clock ?? (() => new Date());
   const result = await deps.db.transaction(async (tx) => {
-    const { task, taskTree, taskRuns } = await lockTaskRun(tx, input, 'task');
+    const { task, run, taskTree, taskRuns } = await lockTaskRun(
+      tx,
+      input,
+      'task',
+    );
+    await assertNoPendingRequestInTurn(tx, run);
     if (task.status !== 'in_progress')
       throw new TeamError(409, 'task_closed', 'Task is not in progress');
     const blocker = { reason, needs, by: 'agent' as const };
@@ -1585,6 +1648,7 @@ export async function approveTask(
   deps: {
     db: Db;
     events: TaskEventPublisher;
+    queue?: EngineDeps['queue'];
     clock?: () => Date;
     gateway?: EngineDeps['gateway'];
   },
@@ -1702,7 +1766,21 @@ export async function approveTask(
       eventChanges.push({ task: done, eventId: childEventId });
     }
     const flagChanges = await refreshBlockedFlags(tx, taskTree, overrides);
-    return { task: updated, eventChanges, runChanges, closers, flagChanges };
+    const parentWake = deps.queue
+      ? await wakeParentAfterTaskChildrenClose(
+          tx,
+          deps.queue,
+          taskTree,
+          task.id,
+        )
+      : null;
+    return {
+      task: updated,
+      eventChanges: [...eventChanges, ...(parentWake?.eventChanges ?? [])],
+      runChanges: [...runChanges, ...(parentWake?.runChanges ?? [])],
+      closers,
+      flagChanges,
+    };
   });
   for (const close of result.closers) await close();
   for (const { task, eventId } of result.eventChanges)
@@ -2346,6 +2424,106 @@ async function enqueueVerifyTaskRun(
   return runId;
 }
 
+async function wakeParentAfterTaskChildrenClose(
+  tx: Parameters<Parameters<Db['transaction']>[0]>[0],
+  queue: EngineDeps['queue'],
+  taskTree: TaskRow[],
+  closedTaskId: string,
+) {
+  const closedTask = taskTree.find(({ id }) => id === closedTaskId);
+  if (!closedTask?.parentTaskId) return null;
+  const parent = taskTree.find(({ id }) => id === closedTask.parentTaskId);
+  if (parent?.status !== 'in_progress') return null;
+  const children = await tx
+    .select()
+    .from(schema.tasks)
+    .where(eq(schema.tasks.parentTaskId, parent.id))
+    .orderBy(asc(schema.tasks.createdAt), asc(schema.tasks.id));
+  if (
+    !children.length ||
+    children.some(({ status }) => !['done', 'canceled'].includes(status))
+  )
+    return null;
+  const [activeParentRun] = await tx
+    .select({ id: schema.agentRuns.id })
+    .from(schema.agentRuns)
+    .where(
+      and(
+        eq(schema.agentRuns.taskId, parent.id),
+        eq(schema.agentRuns.reason, 'task'),
+        inArray(schema.agentRuns.status, [...activeRunStatuses]),
+      ),
+    )
+    .orderBy(asc(schema.agentRuns.id))
+    .limit(1)
+    .for('update');
+  if (activeParentRun) return null;
+  const queued = await enqueueTaskRun(tx, { queue }, parent);
+  if (queued.blocked)
+    return {
+      eventChanges: [
+        {
+          task: queued.blocked.task,
+          eventId: queued.blocked.eventId,
+        },
+      ],
+      runChanges: [],
+    };
+  if (!queued.runId) return null;
+  const submissionRows = await tx
+    .select({ taskId: schema.taskEvents.taskId, data: schema.taskEvents.data })
+    .from(schema.taskEvents)
+    .where(
+      and(
+        inArray(
+          schema.taskEvents.taskId,
+          children.map(({ id }) => id),
+        ),
+        eq(schema.taskEvents.kind, 'submitted'),
+      ),
+    )
+    .orderBy(desc(schema.taskEvents.seq));
+  const summaries = new Map<string, string>();
+  for (const row of submissionRows) {
+    if (summaries.has(row.taskId)) continue;
+    const data =
+      row.data && typeof row.data === 'object'
+        ? (row.data as Record<string, unknown>)
+        : {};
+    summaries.set(
+      row.taskId,
+      typeof data.summary === 'string' ? data.summary.trim() : '',
+    );
+  }
+  const eventId = await insertTaskEvent(tx, {
+    taskId: parent.id,
+    orgId: parent.orgId,
+    kind: 'started',
+    actor: { kind: 'system' },
+    data: {
+      runId: queued.runId,
+      reason: 'children_completed',
+      children: children.map((child) => ({
+        id: child.id,
+        title: child.title,
+        status: child.status,
+        summary: summaries.get(child.id) ?? '',
+      })),
+    },
+  });
+  return {
+    eventChanges: [{ task: parent, eventId }],
+    runChanges: [
+      {
+        id: queued.runId,
+        orgId: parent.orgId,
+        channelId: parent.originChannelId,
+        taskId: parent.id,
+      },
+    ],
+  };
+}
+
 function validateTaskEvidence(
   task: TaskRow,
   summary: string,
@@ -2605,6 +2783,14 @@ async function submitMemberTask(
     if (!directDone)
       verifyRunId = await enqueueVerifyTaskRun(tx, deps.queue, updated);
     const flagChanges = await refreshBlockedFlags(tx, taskTree, overrides);
+    const parentWake = directDone
+      ? await wakeParentAfterTaskChildrenClose(
+          tx,
+          deps.queue,
+          taskTree,
+          task.id,
+        )
+      : null;
     if (verifyRunId)
       runChanges.push({
         id: verifyRunId,
@@ -2614,8 +2800,8 @@ async function submitMemberTask(
       });
     return {
       task: updated,
-      eventChanges,
-      runChanges,
+      eventChanges: [...eventChanges, ...(parentWake?.eventChanges ?? [])],
+      runChanges: [...runChanges, ...(parentWake?.runChanges ?? [])],
       closePublishers,
       flagChanges,
       directDone,
@@ -3058,7 +3244,7 @@ export async function commentOnTask(
 }
 
 export async function cancelTask(
-  deps: Pick<EngineDeps, 'db' | 'events' | 'gateway'>,
+  deps: Pick<EngineDeps, 'db' | 'events' | 'gateway' | 'queue'>,
   input: { orgId: string; taskId: string; memberId: string },
 ): Promise<TaskDTO> {
   const transactionResult = await deps.db.transaction(async (tx) => {
@@ -3191,7 +3377,24 @@ export async function cancelTask(
       lockedTasks,
       statusOverrides,
     );
-    return { eventIdsByTask, runRefs, closers, flagChanges };
+    const parentWake = await wakeParentAfterTaskChildrenClose(
+      tx,
+      deps.queue,
+      lockedTasks,
+      candidateRoot.id,
+    );
+    return {
+      eventIdsByTask: [...eventIdsByTask, ...(parentWake?.eventChanges ?? [])],
+      runRefs: [
+        ...runRefs,
+        ...(parentWake?.runChanges ?? []).map((run) => ({
+          ...run,
+          runId: run.id,
+        })),
+      ],
+      closers,
+      flagChanges,
+    };
   });
 
   for (const close of transactionResult.closers) await close();

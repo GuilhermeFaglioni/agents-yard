@@ -40,11 +40,11 @@ func TestA1RunnerSendsV5HelloAndAcceptsWelcome(t *testing.T) {
 			t.Errorf("decode hello: %v", err)
 			return
 		}
-		if hello.Type != "hello" || hello.Token != "test-token" || hello.ProtocolVersion != 5 || !hello.Executors.Claude.Available || hello.Executors.Claude.Version == nil || *hello.Executors.Claude.Version != "2.1.323" {
+		if hello.Type != "hello" || hello.Token != "test-token" || hello.ProtocolVersion != 6 || !hello.Executors.Claude.Available || hello.Executors.Claude.Version == nil || *hello.Executors.Claude.Version != "2.1.323" {
 			t.Errorf("unexpected hello: %+v", hello)
 			return
 		}
-		if err := conn.Write(r.Context(), websocket.MessageText, []byte(`{"type":"welcome","protocolVersion":5,"machineId":"machine-1"}`)); err != nil {
+		if err := conn.Write(r.Context(), websocket.MessageText, []byte(`{"type":"welcome","protocolVersion":6,"machineId":"machine-1"}`)); err != nil {
 			t.Errorf("write welcome: %v", err)
 		}
 	}))
@@ -73,7 +73,7 @@ func TestA2RunnerReconnectsAndRepeatsHandshakeAfterSocketCloses(t *testing.T) {
 			return
 		}
 		n := connections.Add(1)
-		if err := conn.Write(r.Context(), websocket.MessageText, []byte(`{"type":"welcome","protocolVersion":5,"machineId":"machine-1"}`)); err != nil {
+		if err := conn.Write(r.Context(), websocket.MessageText, []byte(`{"type":"welcome","protocolVersion":6,"machineId":"machine-1"}`)); err != nil {
 			t.Errorf("write welcome: %v", err)
 			return
 		}
