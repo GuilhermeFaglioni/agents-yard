@@ -4,10 +4,19 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { evaluate } from './policy';
 
-const workdir = '/h/.agents-yard-runner/agents/yardie-abcd1234';
+const workdir = '/h/.agents-yard-runner/orgs/org-1/agents/agent-12345678';
 const home = '/h';
 
 describe('evaluate policy', () => {
+  it('allows native web tools and mounted v7 roots with explicit runner home', () => {
+    const runner = '/h/.agents-yard-runner';
+    expect(evaluate('WebFetch', { url: 'https://example.com' }, workdir, '/h', { runnerHome: runner }).decision).toBe('allow');
+    expect(evaluate('WebSearch', { query: 'yard' }, workdir, '/h', { runnerHome: runner }).decision).toBe('allow');
+    const roots = ['orgs/org-1/workspace', 'orgs/org-1/agents/agent-12345678', 'orgs/org-1/teams/team-1', 'tasks/123456789012'];
+    for (const root of roots)
+      expect(evaluate('Read', { file_path: `${runner}/${root}/x` }, workdir, '/h', { runnerHome: runner, sharedPaths: roots.map((x) => `${runner}/${x}`) }).decision).toBe('allow');
+    expect(evaluate('Write', { file_path: `${runner}/orgs/org-1/skills/s1/x`, content: 'x' }, workdir, '/h', { runnerHome: runner, readOnlyPaths: [`${runner}/orgs/org-1/skills/s1`] }).decision).toBe('deny');
+  });
   it('R1: approval detail names the exact action and excludes policy text', () => {
     const result = evaluate(
       'Bash',

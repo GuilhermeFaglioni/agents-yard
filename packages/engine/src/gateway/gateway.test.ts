@@ -1592,7 +1592,6 @@ it('A7: unknown tools and malformed permission inputs are denied without excepti
       { tool: 'Bash', input: { command: 42 } },
       { tool: 'Read', input: {} },
       { tool: 'Write', input: { file_path: 'notes.md' } },
-      { tool: 'WebFetch', input: { url: 'https://example.com' } },
     ]) {
       const result = await gateway.permission(ctx, {
         ...req,
@@ -1602,14 +1601,16 @@ it('A7: unknown tools and malformed permission inputs are denied without excepti
       expect(result.behavior).toBe('deny');
       expect(result.message?.length ?? 0).toBeGreaterThan(0);
     }
-    const unavailable = await gateway.permission(ctx, {
-      tool: 'WebFetch',
-      input: { url: 'https://example.com' },
-      workdir: '/work/agent',
-      home: '/home/runner',
+    const available = await gateway.permission(ctx, {
+      tool: 'WebFetch', input: { url: 'https://example.com' },
+      workdir: '/work/agent', home: '/home/runner',
     });
-    expect(unavailable.behavior).toBe('deny');
-    expect(unavailable.message).toContain('não está disponível nesta versão');
+    expect(available.behavior).toBe('allow');
+    const availableSearch = await gateway.permission(ctx, {
+      tool: 'WebSearch', input: { query: 'yard' },
+      workdir: '/work/agent', home: '/home/runner',
+    });
+    expect(availableSearch.behavior).toBe('allow');
     const unavailableMalformed = await gateway.permission(ctx, {
       tool: 'WebFetch',
       input: null,
@@ -1617,9 +1618,7 @@ it('A7: unknown tools and malformed permission inputs are denied without excepti
       home: '/home/runner',
     });
     expect(unavailableMalformed.behavior).toBe('deny');
-    expect(unavailableMalformed.message).toContain(
-      'não está disponível nesta versão',
-    );
+    expect(unavailableMalformed.message).toContain('Entrada inválida');
     expect(await f.db.select().from(schema.approvals)).toHaveLength(0);
   } finally {
     await f.close();
