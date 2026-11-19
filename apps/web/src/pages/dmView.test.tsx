@@ -108,12 +108,15 @@ describe('A9: tela de DM', () => {
     expect(document.querySelector('.ay-chead .hash')).toBeNull();
   });
 
-  it('painel da DM: Perfil · Conversas · Tarefas · Atividade, sem Configurar', async () => {
+  it('painel da DM: Perfil · Ferramentas · Skills · Memória · Conversas · Tarefas · Atividade, sem Configurar', async () => {
     mount({ messages: msgs([{ body: 'oi' }]) });
     await screen.findAllByRole('tab');
     expect(screen.queryByRole('tab', { name: T('panelTabConfig') })).toBeNull();
     expect(screen.getAllByRole('tab').map((x) => x.textContent)).toEqual([
       T('dmProfile'),
+      T('agentPanelTools'),
+      T('agentPanelSkills'),
+      T('agentPanelMemory'),
       T('panelTabConversations'),
       T('panelTabTasks'),
       T('agentPanelActivity'),

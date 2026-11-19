@@ -9,6 +9,7 @@ import {
 import { DONE_VISIBLE_MS } from './runState';
 import {
   type ChannelEvent,
+  isSkillEvent,
   isTaskEvent,
   isTeamEvent,
   type MessageAuthor,
@@ -173,7 +174,11 @@ export function createChannelStore({
               dispatch({ type: 'event', event });
             return;
           }
-          if (event.type === 'notification' || event.type === 'file.changed')
+          if (
+            event.type === 'notification' ||
+            event.type === 'file.changed' ||
+            isSkillEvent(event)
+          )
             return; // toast: vive na lateral; arquivos: tela Arquivos
           const evChannel = eventChannelId(event);
           if (evChannel === channelId) dispatch({ type: 'event', event });

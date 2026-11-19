@@ -36,7 +36,9 @@ const fileOf = (text: string, name: string, size?: number) => {
 describe('Configurações → Skills', () => {
   it('só o dono vê a seção', async () => {
     view(createFakeChat().api, false);
-    expect(screen.queryByRole('heading', { name: T('settingsSkills') })).toBeNull();
+    expect(
+      screen.queryByRole('heading', { name: T('settingsSkills') }),
+    ).toBeNull();
   });
 
   it('lista com nome, quando usar e selo de escopo', async () => {
@@ -73,7 +75,9 @@ describe('Configurações → Skills', () => {
     });
     // escopo exclusivo: workspace é o padrão; escolher Times mostra só times
     expect(within(dlg).queryByLabelText('Time Dev')).toBeNull();
-    fireEvent.click(within(dlg).getByRole('radio', { name: T('skillScopeTeams') }));
+    fireEvent.click(
+      within(dlg).getByRole('radio', { name: T('skillScopeTeams') }),
+    );
     expect(within(dlg).queryByLabelText('@revisor')).toBeNull();
     fireEvent.click(await within(dlg).findByLabelText('Time Dev'));
     fireEvent.change(within(dlg).getByLabelText(T('skillAttachFile')), {
@@ -106,7 +110,9 @@ describe('Configurações → Skills', () => {
     fireEvent.change(within(dlg).getByLabelText(T('skillWhen')), {
       target: { value: 'y' },
     });
-    fireEvent.click(within(dlg).getByRole('radio', { name: T('skillScopeAgents') }));
+    fireEvent.click(
+      within(dlg).getByRole('radio', { name: T('skillScopeAgents') }),
+    );
     fireEvent.click(within(dlg).getByText(T('skillCreate')));
     expect(await within(dlg).findByText(T('skillErrTargets'))).toBeTruthy();
     expect(createSkill).not.toHaveBeenCalled();
@@ -147,8 +153,11 @@ describe('Configurações → Skills', () => {
       (within(dlg).getByLabelText(T('skillWhen')) as HTMLTextAreaElement).value,
     ).toBe('Revisar rotas');
     expect(
-      (within(dlg).getByLabelText(T('skillInstructions')) as HTMLTextAreaElement)
-        .value,
+      (
+        within(dlg).getByLabelText(
+          T('skillInstructions'),
+        ) as HTMLTextAreaElement
+      ).value,
     ).toBe('# Corpo');
   });
 

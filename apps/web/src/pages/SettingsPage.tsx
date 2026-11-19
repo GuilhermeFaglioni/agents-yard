@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChatApi } from '../chat/api';
 import { PersonAvatar } from '../components/PersonAvatar';
+import { SkillsSection } from '../components/SkillsSettings';
 import { applyTheme, readTheme, THEME_EVENT, type Theme } from '../lib/theme';
 import { PanelToggle } from '../shell/AppShell';
 import { SegmentedControl } from '../ui/SegmentedControl';
@@ -19,6 +20,7 @@ export function SettingsView({
   user,
   theme,
   onTheme,
+  isOwner = false,
 }: {
   api: ChatApi;
   orgId: string;
@@ -26,6 +28,8 @@ export function SettingsView({
   user: { name: string; email: string };
   theme: Theme;
   onTheme: (theme: Theme) => void;
+  /** Só o dono cadastra e edita skills. */
+  isOwner?: boolean;
 }) {
   const { t } = useTranslation();
   const members = useQuery({
@@ -91,6 +95,7 @@ export function SettingsView({
             <Skeleton height={36} radius={10} />
           )}
         </section>
+        {isOwner && <SkillsSection api={api} orgId={orgId} />}
       </div>
     </div>
   );
@@ -106,6 +111,7 @@ export function SettingsPage() {
       orgId={org?.id ?? ''}
       orgName={org?.name ?? ''}
       user={session.user}
+      isOwner={org?.role === 'owner'}
       theme={theme}
       onTheme={(next) => {
         applyTheme(next);

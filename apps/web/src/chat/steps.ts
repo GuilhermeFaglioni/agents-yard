@@ -12,6 +12,8 @@ export type StepLine = {
   /** `message_sent`: destino e conversa para o link. */
   to?: string | null;
   targetChannelId?: string | null;
+  /** Passos de memória/skill: só modo, contagem e nome (nunca o texto). */
+  data?: Record<string, unknown> | undefined;
 };
 
 /**
@@ -43,6 +45,19 @@ export function stepLines(steps: StepDTO[]): StepLine[] {
         kind: 'message_sent',
         to: s.to ?? null,
         targetChannelId: s.targetChannelId ?? null,
+      });
+    } else if (
+      s.kind === 'memory_updated' ||
+      s.kind === 'team_memory_updated' ||
+      s.kind === 'skill_used'
+    ) {
+      lines.push({
+        seq: s.seq,
+        name: s.kind,
+        summary: s.summary,
+        ok: s.ok ?? true,
+        kind: s.kind,
+        data: s.data,
       });
     } else if (s.kind === 'final') {
       lines.push({

@@ -170,28 +170,40 @@ describe('agente: aba Skills', () => {
     expect(sw('qa-checklist').getAttribute('aria-checked')).toBe('true');
     expect(sw('copy-reels').getAttribute('aria-checked')).toBe('false');
     expect(screen.getByText(T('skillScopeWorkspace'))).toBeTruthy();
-    expect(screen.getByText(T('skillViaTeam', { team: 'Time Dev' }))).toBeTruthy();
-    expect(screen.getByText(T('skillLockedTeams'))).toBeTruthy();
     expect(
-      screen.getByText(T('skillsCount', { n: 3, total: 4 })),
+      screen.getByText(T('skillViaTeam', { team: 'Time Dev' })),
     ).toBeTruthy();
+    expect(screen.getByText(T('skillLockedTeams'))).toBeTruthy();
+    expect(screen.getByText(T('skillsCount', { n: 3, total: 4 }))).toBeTruthy();
     // só o escopo "agentes" liga/desliga aqui
     expect(sw('revisao-pr').getAttribute('aria-disabled')).toBe('true');
     expect(sw('deploy').getAttribute('aria-disabled')).toBeNull();
   });
 
-  it('owner alterna uma skill de escopo agentes via PUT targets', async () => {
+  it('owner liga uma skill de escopo agentes via PUT targets (soma o agente)', async () => {
+    const api = fake();
+    const setSkillTargets = mock(api.setSkillTargets);
+    mount({ ...api, setSkillTargets } as ChatApi, { selectedId: 'a5' });
+    await openTab(T('agentPanelSkills'));
+    await screen.findByText('deploy');
+    expect(sw('deploy').getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(sw('deploy'));
+    await waitFor(() => expect(setSkillTargets).toHaveBeenCalled());
+    expect(setSkillTargets.mock.calls[0]?.slice(1)).toEqual([
+      's2',
+      { scope: 'agents', teamIds: [], agentIds: ['a3', 'a5'] },
+    ]);
+  });
+
+  it('tirar o último agente do escopo avisa em vez de chamar a API', async () => {
     const api = fake();
     const setSkillTargets = mock(api.setSkillTargets);
     mount({ ...api, setSkillTargets } as ChatApi);
     await openTab(T('agentPanelSkills'));
     await screen.findByText('deploy');
     fireEvent.click(sw('deploy'));
-    await waitFor(() => expect(setSkillTargets).toHaveBeenCalled());
-    expect(setSkillTargets.mock.calls[0]?.slice(1)).toEqual([
-      's2',
-      { scope: 'agents', teamIds: [], agentIds: [] },
-    ]);
+    expect(await screen.findByText(T('skillLastTarget'))).toBeTruthy();
+    expect(setSkillTargets).not.toHaveBeenCalled();
   });
 
   it('Read desligado: avisa que as instruções ficam indisponíveis', async () => {
@@ -199,8 +211,6 @@ describe('agente: aba Skills', () => {
     await openTab(T('agentPanelSkills'));
     await screen.findByText('deploy');
     expect(screen.queryByText(T('skillsReadOff'))).toBeNull();
-    const a = (await within(document.body).findAllByTestId('agent-card')) && null;
-    expect(a).toBeNull();
     const list = qc.getQueryData<AgentDTO[]>(['agents', 'o1']) as AgentDTO[];
     const renato = list.find((x) => x.id === 'a3') as AgentDTO;
     act(() => {
@@ -254,18 +264,23 @@ describe('time: abas Skills e Memória', () => {
     expect(sw('qa-checklist').getAttribute('aria-checked')).toBe('true');
     expect(sw('deploy').getAttribute('aria-checked')).toBe('false');
     expect(screen.getByText(T('skillLockedAgents'))).toBeTruthy();
-    fireEvent.click(sw('qa-checklist'));
+    // copy-reels é do Time Conteúdo: ligar aqui só soma este time ao escopo "times"
+    fireEvent.click(sw('copy-reels'));
     await waitFor(() => expect(setSkillTargets).toHaveBeenCalled());
     expect(setSkillTargets.mock.calls[0]?.slice(1)).toEqual([
-      's3',
-      { scope: 'teams', teamIds: [], agentIds: [] },
+      's4',
+      { scope: 'teams', teamIds: ['tm2', 'tm1'], agentIds: [] },
     ]);
   });
 
   it('membro vê Skills e Memória no painel do time', async () => {
     mount(fake(), { ...team, isOwner: false });
     await screen.findByText(T('agentsHeadTeams'));
-    expect(screen.getByRole('tab', { name: T('teamPanelSkills') })).toBeTruthy();
-    expect(screen.getByRole('tab', { name: T('teamPanelMemory') })).toBeTruthy();
+    expect(
+      screen.getByRole('tab', { name: T('teamPanelSkills') }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole('tab', { name: T('teamPanelMemory') }),
+    ).toBeTruthy();
   });
 });

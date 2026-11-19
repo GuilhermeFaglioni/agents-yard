@@ -1,0 +1,176 @@
+/* Passo 7: abas Ferramentas/Skills/Memória e Configurações → Skills (wireframe 07). Só tokens --ay-*. */
+.ay-strip {
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--ay-surface-2);
+  color: var(--ay-fg-muted);
+  font-size: var(--ay-text-sm);
+  line-height: 1.4;
+}
+.ay-strip.warn {
+  background: color-mix(in srgb, var(--ay-warn) 12%, transparent);
+  color: var(--ay-warn);
+}
+.ay-strip.info {
+  background: var(--ay-accent-soft);
+  color: var(--ay-accent-text);
+}
+.ay-trow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--ay-line);
+}
+.ay-trow .ay-trow-main {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+.ay-trow code,
+.ay-trow .mono {
+  font-family: var(--ay-font-mono, ui-monospace, monospace);
+  font-size: 13px;
+  font-weight: 600;
+}
+.ay-trow small {
+  color: var(--ay-fg-muted);
+  white-space: normal;
+}
+.ay-trow .ay-tags {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+}
+.ay-trow .ay-switch[aria-disabled="true"],
+.ay-trow .ay-switch:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.ay-trow.clickable {
+  cursor: pointer;
+  border-radius: 10px;
+  padding-inline: 8px;
+}
+.ay-trow.clickable:hover,
+.ay-trow.clickable:focus-visible {
+  background: var(--ay-surface-2);
+}
+.ay-trow.picked {
+  background: var(--ay-accent-soft);
+}
+.ay-mem-ta {
+  width: 100%;
+  min-height: 200px;
+  resize: vertical;
+  font-family: var(--ay-font-mono, ui-monospace, monospace);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.ay-mem-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+  color: var(--ay-fg-subtle);
+  font-size: var(--ay-text-sm);
+}
+.ay-mem-count.warn {
+  color: var(--ay-warn);
+}
+.ay-mem-count.bad {
+  color: var(--ay-danger);
+  font-weight: 600;
+}
+.ay-scope {
+  display: flex;
+  gap: 4px;
+  padding: 2px;
+  border-radius: 10px;
+  background: var(--ay-surface-2);
+  width: fit-content;
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+.ay-scope label {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 0 12px;
+  border-radius: 8px;
+  cursor: pointer;
+  font-size: var(--ay-text-sm);
+  color: var(--ay-fg-muted);
+}
+.ay-scope input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+.ay-scope label:has(input:checked) {
+  background: var(--ay-surface-3);
+  color: var(--ay-fg);
+}
+.ay-scope label:has(input:focus-visible) {
+  outline: 2px solid var(--ay-accent);
+}
+.ay-targets {
+  display: grid;
+  gap: 2px;
+  max-height: 180px;
+  overflow-y: auto;
+}
+.ay-targets label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  padding: 2px 6px;
+  border-radius: 8px;
+}
+.ay-targets label:hover {
+  background: var(--ay-surface-2);
+}
+.ay-skill-ta {
+  min-height: 120px;
+  font-family: var(--ay-font-mono, ui-monospace, monospace);
+  font-size: 13px;
+}
+.ay-fileline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+}
+.ay-fileline span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-family: var(--ay-font-mono, ui-monospace, monospace);
+  font-size: 12.5px;
+}
+.ay-sec-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.ay-sec-head p {
+  margin: 2px 0 0;
+  color: var(--ay-fg-muted);
+  font-size: var(--ay-text-sm);
+}
+.ay-tag.step {
+  margin-left: 6px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ay-trow,
+  .ay-targets label {
+    transition: none;
+  }
+}

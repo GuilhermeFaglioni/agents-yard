@@ -60,6 +60,21 @@ export type RunReason =
   | 'message';
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
+/** Passo 7 §1: ferramentas nativas configuráveis por agente. */
+export const TOOL_NAMES = [
+  'Read',
+  'Glob',
+  'Grep',
+  'Write',
+  'Edit',
+  'Bash',
+  'WebFetch',
+  'WebSearch',
+] as const;
+export type ToolName = (typeof TOOL_NAMES)[number];
+export const DEFAULT_TOOLS: readonly ToolName[] = TOOL_NAMES.slice(0, 6);
+export const MEMORY_LIMIT = 8000;
+
 export type AgentDTO = {
   id: string;
   handle: string;
@@ -69,6 +84,8 @@ export type AgentDTO = {
   model: string | null;
   effort: Effort | null;
   role: 'agent' | 'workspace_bot';
+  /** Passo 7: ferramentas nativas habilitadas. */
+  tools: ToolName[];
   avatar: unknown | null;
   machineId: string | null;
   createdAt: string;
@@ -153,7 +170,12 @@ export type StepDTO = {
     | 'delegate'
     | 'silent'
     | 'message_sent'
-    | 'final';
+    | 'final'
+    | 'memory_updated'
+    | 'team_memory_updated'
+    | 'skill_used';
+  /** Passos de memória/skill: só modo, contagem e ids, nunca o texto (passo 7 §1). */
+  data?: Record<string, unknown>;
   /** Só em passo `message_sent`: destino ("#canal", "@handle" ou nome) e a conversa/mensagem. */
   to?: string;
   targetChannelId?: string;
@@ -349,12 +371,35 @@ export type FileEvent = {
   action: 'write' | 'mkdir' | 'move' | 'delete';
 };
 
+/** Passo 7 §5: cadastro de skill mudou (metadados seguros; a web revalida). */
+export type SkillEvent = {
+  type: 'skill.updated' | 'skill.deleted';
+  skillId: string;
+};
+
+export type SkillScope = 'workspace' | 'teams' | 'agents';
+/** Metadados da skill; nunca instruções nem bytes de anexo. */
+export type SkillDTO = {
+  id: string;
+  name: string;
+  whenToUse: string;
+  scope: SkillScope;
+  teamIds: string[];
+  agentIds: string[];
+  fileNames: string[];
+  hasInstructions: boolean;
+};
+
 export type ServerEvent =
   | ChannelEvent
   | TeamEvent
   | TaskEvent
   | NotificationEvent
-  | FileEvent;
+  | FileEvent
+  | SkillEvent;
+
+export const isSkillEvent = (e: ServerEvent): e is SkillEvent =>
+  e.type.startsWith('skill.');
 
 /** Mensagem de agente vinculada a uma tarefa (R5): `channelId` chega nulo para tarefa sem canal. */
 export const isTaskMessage = (
