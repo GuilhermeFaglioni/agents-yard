@@ -411,15 +411,13 @@ it('routes channel-less run deltas, steps, approvals and questions by task visib
         },
     );
     expect(events.map(({ type }) => type)).toEqual([
-      'run.delta',
-      'run.step',
+      'task.runs.updated',
       'approval.updated',
       'question.updated',
     ]);
-    expect(events[0]).toMatchObject({ taskId, text: 'streaming output' });
-    expect(events[1]).toMatchObject({ step: { taskId } });
-    expect(events[2]).toMatchObject({ taskId, approval: { taskId } });
-    expect(events[3]).toMatchObject({ taskId, question: { taskId } });
+    expect(events[0]).toMatchObject({ rootTaskId: taskId, taskId, runId });
+    expect(events[1]).toMatchObject({ taskId, approval: { taskId } });
+    expect(events[2]).toMatchObject({ taskId, question: { taskId } });
   }
   realtime.close(creatorSocket);
   realtime.close(peerSocket);
@@ -539,8 +537,14 @@ it('updates task activity by rootTaskId and sends completion notifications to th
   await realtime.ready;
   const creatorFrames: string[] = [];
   const peerFrames: string[] = [];
-  const creatorSocket = { send: (frame: string) => creatorFrames.push(frame), close() {} };
-  const peerSocket = { send: (frame: string) => peerFrames.push(frame), close() {} };
+  const creatorSocket = {
+    send: (frame: string) => creatorFrames.push(frame),
+    close() {},
+  };
+  const peerSocket = {
+    send: (frame: string) => peerFrames.push(frame),
+    close() {},
+  };
   const url = `http://localhost/api/ws?orgId=${orgId}`;
   await realtime.open(
     creatorSocket,
@@ -589,14 +593,10 @@ it('updates task activity by rootTaskId and sends completion notifications to th
   expect(peerEvents[0]).toEqual(creatorEvents[0]);
   expect(creatorEvents.map(({ type }) => type)).toEqual([
     'task.runs.updated',
-    'run.step',
     'notification',
   ]);
-  expect(peerEvents.map(({ type }) => type)).toEqual([
-    'task.runs.updated',
-    'run.step',
-  ]);
-  expect(creatorEvents[2]).toEqual({
+  expect(peerEvents.map(({ type }) => type)).toEqual(['task.runs.updated']);
+  expect(creatorEvents[1]).toEqual({
     type: 'notification',
     kind: 'task_done',
     channelId,

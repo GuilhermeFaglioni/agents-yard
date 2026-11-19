@@ -2066,7 +2066,11 @@ it('adds one root task card and notifies the human creator on done, blocked, and
   });
   expect(
     fixture.events.slice(doneSignalStart).filter((event) => {
-      const candidate = event as { type?: string; kind?: string; taskId?: string };
+      const candidate = event as {
+        type?: string;
+        kind?: string;
+        taskId?: string;
+      };
       return (
         candidate.type === 'notification' &&
         candidate.taskId === done.id &&
@@ -2076,7 +2080,11 @@ it('adds one root task card and notifies the human creator on done, blocked, and
   ).toHaveLength(1);
   expect(
     blockedEvents.filter((event) => {
-      const candidate = event as { type?: string; kind?: string; taskId?: string };
+      const candidate = event as {
+        type?: string;
+        kind?: string;
+        taskId?: string;
+      };
       return (
         candidate.type === 'notification' &&
         candidate.taskId === blocked.id &&
@@ -2086,7 +2094,11 @@ it('adds one root task card and notifies the human creator on done, blocked, and
   ).toHaveLength(1);
   expect(
     fixture.events.slice(canceledSignalStart).filter((event) => {
-      const candidate = event as { type?: string; kind?: string; taskId?: string };
+      const candidate = event as {
+        type?: string;
+        kind?: string;
+        taskId?: string;
+      };
       return (
         candidate.type === 'notification' &&
         candidate.taskId === canceled.id &&
@@ -2182,6 +2194,13 @@ it('publishes the approved root task card and notification after committing the 
   );
   expect(completion.taskRef).toEqual({ id: task.id, status: 'done' });
   expect(persistedWhenNotified).toBe(true);
+  expect(events).toContainEqual(
+    expect.objectContaining({
+      type: 'message.created',
+      channelId: fixture.channelId,
+      taskId: task.id,
+    }),
+  );
   expect(events).toContainEqual(
     expect.objectContaining({
       type: 'notification',

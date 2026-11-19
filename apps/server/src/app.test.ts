@@ -2603,6 +2603,30 @@ describe('server API', () => {
       kind: 'tool_call',
       data: { name: 'Read', input: { file_path: 'README.md' } },
     });
+    const approvalId = newId();
+    const questionId = newId();
+    await db.insert(schema.approvals).values({
+      id: approvalId,
+      orgId,
+      runId: rootRun.id,
+      agentId: agent.id,
+      channelId,
+      toolName: 'Bash',
+      input: { command: 'bun test' },
+      actionHash: 'task-approval-hash',
+      title: 'Run tests',
+      detail: 'This task needs approval to run tests.',
+    });
+    await db.insert(schema.agentQuestions).values({
+      id: questionId,
+      orgId,
+      runId: childRun.id,
+      agentId: agent.id,
+      channelId,
+      askedMemberId: memberId,
+      question: 'Which release target should I use?',
+      options: ['stable', 'beta'],
+    });
 
     const headers = { cookie: session.cookie };
     const channelResponse = await app.request(
@@ -2613,6 +2637,8 @@ describe('server API', () => {
     const channelPayload = (await channelResponse.json()) as {
       messages: { id: string; body: string }[];
       runs: { reason: string }[];
+      approvals: { id: string }[];
+      questions: { id: string }[];
     };
     expect(channelPayload.messages).toContainEqual(
       expect.objectContaining({
@@ -2629,6 +2655,12 @@ describe('server API', () => {
     expect(channelPayload.runs.map(({ reason }) => reason)).not.toContain(
       'child_task',
     );
+    expect(channelPayload.approvals).toContainEqual(
+      expect.objectContaining({ id: approvalId }),
+    );
+    expect(channelPayload.questions).toContainEqual(
+      expect.objectContaining({ id: questionId }),
+    );
 
     const runsResponse = await app.request(
       `/api/orgs/${orgId}/tasks/${task.id}/runs`,
@@ -2637,7 +2669,12 @@ describe('server API', () => {
     expect(runsResponse.status).toBe(200);
     const runsPayload = (await runsResponse.json()) as {
       rootTaskId: string;
-      runs: { id: string; reason: string; taskId: string | null; steps: unknown[] }[];
+      runs: {
+        id: string;
+        reason: string;
+        taskId: string | null;
+        steps: unknown[];
+      }[];
     };
     expect(runsPayload.rootTaskId).toBe(task.id);
     expect(runsPayload.runs.map(({ id }) => id)).toEqual(
@@ -3371,7 +3408,7 @@ describe('server API', () => {
       clientId: null,
       rootMessageId: null,
       taskId: null,
-        taskRef: null,
+      taskRef: null,
       sentByTask: null,
       author: { kind: 'member' as const, id: memberId, name: 'Test User' },
       runId: null,
@@ -4139,7 +4176,7 @@ describe('server API', () => {
     ).toHaveLength(1);
   });
 
-  it('includes active task anchors outside the requested message page', async () => {
+  it('includes active task anchors outside the requested page but hides task runs', async () => {
     const { db, app, engine } = await fixture();
     const session = await createTestSession(db);
     const { orgId, channelId, memberId } = await addMemberChannel(
@@ -4223,14 +4260,7 @@ describe('server API', () => {
     expect(payload.tasks).toContainEqual(
       expect.objectContaining({ id: task.id }),
     );
-    expect(payload.runs).toContainEqual(
-      expect.objectContaining({ taskId: task.id, reason: 'task' }),
-    );
-    const expectedRunIds = [
-      ...existingTaskRuns.map(({ id }) => id),
-      ...historicalRunIds,
-    ].sort();
-    expect(payload.runs.map(({ id }) => id)).toEqual(expectedRunIds);
+    expect(payload.runs).toEqual([]);
   });
 
   it('edits tasks through PATCH with validation, conflict, and stable criterion IDs', async () => {

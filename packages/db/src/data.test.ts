@@ -12,14 +12,19 @@ import * as dbSchema from './schema';
 import { createTestDb } from './testing';
 
 it('keeps migration timestamps increasing so existing databases apply each migration', async () => {
-  const path = fileURLToPath(new URL('../drizzle/meta/_journal.json', import.meta.url));
+  const path = fileURLToPath(
+    new URL('../drizzle/meta/_journal.json', import.meta.url),
+  );
   const journal = JSON.parse(await readFile(path, 'utf8')) as {
     entries: { tag: string; when: number }[];
   };
   for (let index = 1; index < journal.entries.length; index++) {
     const previous = journal.entries[index - 1]!;
     const current = journal.entries[index]!;
-    expect(current.when, `${current.tag} must follow ${previous.tag}`).toBeGreaterThan(previous.when);
+    expect(
+      current.when,
+      `${current.tag} must follow ${previous.tag}`,
+    ).toBeGreaterThan(previous.when);
   }
 });
 
@@ -270,6 +275,10 @@ it('migrations 0003–0014 preserve populated agents, messages, runs, and legacy
     await cp(
       join(migrationsDir, '0019_sparkling_sabretooth.sql'),
       join(baselineDir, '0019_sparkling_sabretooth.sql'),
+    );
+    await cp(
+      join(migrationsDir, '0020_yielding_kronos.sql'),
+      join(baselineDir, '0020_yielding_kronos.sql'),
     );
     await writeFile(
       join(metadataDir, '_journal.json'),
