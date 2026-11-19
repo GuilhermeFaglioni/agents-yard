@@ -91,6 +91,9 @@ export function applyTeamEvent(
     }
     case 'agent.updated': {
       const agent = event.agent;
+      // PATCH de memória e mudança de times mudam o que o agente lê e as skills em vigor
+      void qc.invalidateQueries({ queryKey: ['agentMemory', orgId, agent.id] });
+      void qc.invalidateQueries({ queryKey: ['agentSkills', orgId, agent.id] });
       qc.setQueryData<AgentDTO[]>(agentsKey(orgId), (list) => {
         if (!list) return list;
         return list.some((a) => a.id === agent.id)
@@ -122,6 +125,9 @@ export function applyTeamEvent(
     }
     case 'team.updated': {
       const team = event.team;
+      void qc.invalidateQueries({ queryKey: ['teamMemory', orgId, team.id] });
+      void qc.invalidateQueries({ queryKey: ['teamSkills', orgId, team.id] });
+      void qc.invalidateQueries({ queryKey: ['agentSkills', orgId] });
       qc.setQueryData<TeamDTO[]>(teamsKey(orgId), (list) => {
         if (!list) return list;
         return list.some((x) => x.id === team.id)

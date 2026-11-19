@@ -9,6 +9,7 @@ import type {
   TaskStatus,
   TeamDTO,
 } from './types';
+import { DEFAULT_TOOLS } from './types';
 
 /**
  * Workspace falso (agentes, times e tarefas do wireframe 02/03) para `bun run dev` com VITE_FAKE=1 e para os
@@ -105,6 +106,7 @@ export function createFakeWorkspace(emit: (e: ServerEvent) => void) {
       model: s.model,
       effort: null,
       role: s.role,
+      tools: [...DEFAULT_TOOLS],
       avatar: null,
       machineId: s.activity.state === 'offline' ? null : 'mc1',
       createdAt: iso(10_000),
@@ -616,6 +618,7 @@ export function createFakeWorkspace(emit: (e: ServerEvent) => void) {
         model: input.model,
         effort: input.effort,
         role: 'agent',
+        tools: [...DEFAULT_TOOLS],
         avatar: null,
         machineId: 'mc1',
         createdAt: new Date().toISOString(),
