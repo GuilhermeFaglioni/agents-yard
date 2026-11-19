@@ -171,6 +171,52 @@ func TestFileMutationReadOnlyRootsAndContentLimit(t *testing.T) {
 	}
 }
 
+func TestDirectoryOperationsAndOrganizationIsolation(t *testing.T) {
+	home := t.TempDir()
+	if err := EnsureOrg(home, "org-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := EnsureOrg(home, "org-2"); err != nil {
+		t.Fatal(err)
+	}
+	workspaceRoot := Root{Kind: "workspace"}
+	if _, err := Mkdir(home, "org-1", workspaceRoot, "docs"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Write(home, "org-1", workspaceRoot, "docs/a.txt", []byte("a")); err != nil {
+		t.Fatal(err)
+	}
+	if err := Move(home, "org-1", workspaceRoot, "docs/a.txt", "docs/b.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := Read(home, "org-1", workspaceRoot, "docs/b.txt"); err != nil || string(data) != "a" {
+		t.Fatalf("moved file is unreadable: %q, %v", data, err)
+	}
+	if err := Delete(home, "org-1", workspaceRoot, "docs"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := List(home, "org-1", workspaceRoot, "docs"); errorCode(err) != "not_found" {
+		t.Fatalf("deleted folder should be gone, got %v", err)
+	}
+	if _, err := Read(home, "org-2", workspaceRoot, "docs/b.txt"); errorCode(err) != "not_found" {
+		t.Fatalf("organization two must not read organization one's files, got %v", err)
+	}
+}
+
+func TestReadRejectsLegacyLargeFiles(t *testing.T) {
+	home := t.TempDir()
+	if err := EnsureOrg(home, "org-1"); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(home, "orgs", "org-1", "workspace", "large.bin")
+	if err := os.WriteFile(path, make([]byte, MaxFileBytes+1), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Read(home, "org-1", Root{Kind: "workspace"}, "large.bin"); errorCode(err) != "too_large" {
+		t.Fatalf("oversized existing file should be rejected, got %v", err)
+	}
+}
+
 func errorCode(err error) string {
 	var target *Error
 	if errors.As(err, &target) {
