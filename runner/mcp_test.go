@@ -21,7 +21,7 @@ func TestA2A3A4LocalBridgeAuthenticatesAndForwardsPermissionAndTools(t *testing.
 		calls = append(calls, kind+":"+name)
 		switch kind {
 		case "list":
-			return json.RawMessage(`{"tools":[{"name":"ask_user","description":"Ask","inputSchema":{"type":"object"}}]}`), nil
+			return json.RawMessage(`{"tools":[{"name":"ask_user","description":"Ask","inputSchema":{"type":"object"}},{"name":"update_memory","description":"Remember this for future turns","inputSchema":{"type":"object"}}]}`), nil
 		case "permission":
 			permissionInput = input
 			return json.RawMessage(`{"behavior":"allow","updatedInput":{"command":"pwd"}}`), nil
@@ -57,7 +57,7 @@ func TestA2A3A4LocalBridgeAuthenticatesAndForwardsPermissionAndTools(t *testing.
 		t.Fatalf("A4: unauthorized request forwarded: %v", calls)
 	}
 	auth := "Bearer " + bridge.secret
-	if code, body := post(auth, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}"); code != 200 || !strings.Contains(string(mustJSON(body)), "ask_user") {
+	if code, body := post(auth, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}"); code != 200 || !strings.Contains(string(mustJSON(body)), "ask_user") || !strings.Contains(string(mustJSON(body)), "update_memory") {
 		t.Fatalf("A3: tools/list response=%d %v", code, body)
 	}
 	if code, body := post(auth, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"permission\",\"arguments\":{\"tool_name\":\"Bash\",\"input\":{\"command\":\"pwd\"}}}}"); code != 200 || !strings.Contains(string(mustJSON(body)), `"text":"{\"behavior\":\"allow\"`) {

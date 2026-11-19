@@ -3112,6 +3112,11 @@ it('instructs team leaders to place shared deliverables in the task folder', asy
     expect(turns[0]?.systemPrompt).toContain(
       'Memória do time: Lembrete compartilhado',
     );
+    expect(turns[0]?.systemPrompt).toContain('use update_memory');
+    expect(turns[0]?.systemPrompt).toContain(
+      'use também update_team_memory para registrar informações compartilhadas do time',
+    );
+    expect(turns[0]?.systemPrompt).toContain('Nunca use arquivos para guardar memória');
     expect(turns[0]?.tools).toEqual(['Read', 'WebSearch']);
     expect(turns[0]?.addDirs).toEqual(
       expect.arrayContaining([
