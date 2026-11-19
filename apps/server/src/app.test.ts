@@ -328,6 +328,29 @@ describe('server API', () => {
     expect(fileRequests).toHaveLength(5);
   }, 20_000);
 
+  it('returns machine_offline when the organization has no file runner', async () => {
+    const { db, auth, engine, eventBus } = await fixture();
+    const offlineApp = createApp({
+      db,
+      auth,
+      engine,
+      eventBus,
+      trustedOrigins: ['http://localhost:3000'],
+    });
+    const session = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, session.user.id);
+
+    const response = await offlineApp.request(
+      `/api/orgs/${orgId}/files?root=workspace`,
+      { headers: { cookie: session.cookie } },
+    );
+
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({
+      error: { code: 'machine_offline', message: 'Runner machine is offline' },
+    });
+  });
+
   it('A1: abre a mesma DM de pessoa com agente sob concorrência e a mantém privada', async () => {
     const { db, app, eventBus } = await fixture();
     const owner = await createTestSession(db);
