@@ -126,7 +126,7 @@ describe('Configurações em abas (deep link ?tab=)', () => {
     const rows = await screen.findAllByTestId('skill-row');
     expect(rows.length).toBe(4);
     expect(screen.queryByText(`＋ ${T('skillNew')}`)).toBeNull();
-    expect(screen.getByText(T('ownerOnlyStrip'))).toBeTruthy();
+    expect(screen.getByText(T('settingsSkillsOwnerOnly'))).toBeTruthy();
   });
 });
 

@@ -114,6 +114,18 @@ export const passo7skills = {
     skillWho_agents_one: '{{count}} agente',
     skillWho_agents_other: '{{count}} agentes',
     skillsListEmpty: 'Nenhuma skill ainda. Crie a primeira.',
+    settingsSkillsOwnerOnly:
+      'Só o dono do workspace cadastra e edita skills. Você vê a lista, mas não altera.',
+    skillsManage: 'Gerenciar skills',
+    skillsViewAll: 'Ver todas as skills',
+    skillsEmptyTitle: 'Nenhuma skill ainda',
+    skillsEmptyBody:
+      'Uma skill é um jeito de trabalhar que você ensina uma vez — passo a passo em Markdown, com arquivos de apoio — e os agentes usam quando a tarefa pede. Ex.: “revisar PR”, “publicar o site”.',
+    skillsCreateFirst: 'Criar primeira skill',
+    skillsEmptyAskOwner:
+      'Peça ao dono do workspace para criar a primeira skill.',
+    skillPreNote:
+      'Já marcada para {{name}}. Mude em “Quem pode usar” se quiser.',
     stepMemoryUpdated: 'Atualizou a memória do agente',
     stepTeamMemoryUpdated: 'Atualizou a memória do time',
     stepSkillUsed: 'Usou a skill',
@@ -237,6 +249,17 @@ export const passo7skills = {
     skillWho_agents_one: '{{count}} agent',
     skillWho_agents_other: '{{count}} agents',
     skillsListEmpty: 'No skills yet. Create the first one.',
+    settingsSkillsOwnerOnly:
+      'Only the workspace owner creates and edits skills. You can see the list but not change it.',
+    skillsManage: 'Manage skills',
+    skillsViewAll: 'See all skills',
+    skillsEmptyTitle: 'No skills yet',
+    skillsEmptyBody:
+      'A skill is a way of working you teach once — step by step in Markdown, with supporting files — and agents use it when a task calls for it. E.g. “review a PR”, “publish the site”.',
+    skillsCreateFirst: 'Create the first skill',
+    skillsEmptyAskOwner: 'Ask the workspace owner to create the first skill.',
+    skillPreNote:
+      'Already set for {{name}}. Change it under “Who can use it” if you like.',
     stepMemoryUpdated: 'Updated the agent memory',
     stepTeamMemoryUpdated: 'Updated the team memory',
     stepSkillUsed: 'Used the skill',

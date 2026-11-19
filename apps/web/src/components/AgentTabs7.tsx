@@ -1,4 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChatApi } from '../chat/api';
 import {
@@ -23,6 +24,7 @@ import { Switch } from '../ui/Switch';
 import { Tag, type TagTone } from '../ui/Tag';
 import { useToast } from '../ui/Toast';
 import { MemoryEditor } from './MemoryEditor';
+import { NewSkillModal, type SkillPreset, SkillsEmpty } from './SkillsSettings';
 
 const NO_APPROVAL: readonly ToolName[] = ['WebFetch', 'WebSearch'];
 const NEEDS_APPROVAL: readonly ToolName[] = ['Write', 'Edit', 'Bash'];
@@ -251,6 +253,8 @@ function SkillsList({
   intro,
   foot,
   warning,
+  preset,
+  onManageSkills,
 }: {
   api: ChatApi;
   orgId: string;
@@ -264,8 +268,12 @@ function SkillsList({
   intro: string;
   foot: string;
   warning?: string | null;
+  /** Agente/time desta aba: o modal "Nova skill" abre com esse destino marcado. */
+  preset: SkillPreset;
+  onManageSkills?: (() => void) | undefined;
 }) {
   const { t } = useTranslation();
+  const [creating, setCreating] = useState(false);
   const qc = useQueryClient();
   const toast = useToast();
   const all = useQuery({
@@ -302,8 +310,41 @@ function SkillsList({
       toast.push({ tone: 'bad', text: t('skillTargetsFailed') });
     }
   };
+  const modal = creating && (
+    <NewSkillModal
+      api={api}
+      orgId={orgId}
+      preset={preset}
+      onClose={() => setCreating(false)}
+    />
+  );
+  if (all.data.length === 0)
+    return (
+      <div>
+        <SkillsEmpty isOwner={isOwner} onCreate={() => setCreating(true)} />
+        {modal}
+      </div>
+    );
   return (
     <div>
+      <div className="ay-skbar">
+        {isOwner && (
+          <Button variant="primary" onClick={() => setCreating(true)}>
+            {`＋ ${t('skillNew')}`}
+          </Button>
+        )}
+        <a
+          className="ay-lnk"
+          href="/settings?tab=skills"
+          onClick={(e) => {
+            if (!onManageSkills) return;
+            e.preventDefault();
+            onManageSkills();
+          }}
+        >
+          {t(isOwner ? 'skillsManage' : 'skillsViewAll')}
+        </a>
+      </div>
       {!isOwner && <OwnerStrip />}
       <p className="ay-panel-hint">{intro}</p>
       {warning && (
@@ -314,9 +355,6 @@ function SkillsList({
       <div className="ay-k">
         {t('skillsCount', { n: on.size, total: all.data.length })}
       </div>
-      {all.data.length === 0 && (
-        <p className="ay-panel-hint">{t('skillsEmpty')}</p>
-      )}
       {all.data.map((s) => {
         const st = stateOf(s, on.has(s.id));
         return (
@@ -329,6 +367,7 @@ function SkillsList({
         );
       })}
       <p className="ay-panel-hint">{foot}</p>
+      {modal}
     </div>
   );
 }
@@ -339,15 +378,19 @@ export function AgentSkillsTab({
   orgId,
   agent,
   isOwner,
+  onManageSkills,
 }: {
   api: ChatApi;
   orgId: string;
   agent: AgentDTO;
   isOwner: boolean;
+  onManageSkills?: (() => void) | undefined;
 }) {
   const { t } = useTranslation();
   return (
     <SkillsList
+      preset={{ scope: 'agents', id: agent.id, name: agent.name }}
+      onManageSkills={onManageSkills}
       api={api}
       orgId={orgId}
       kind="agents"
@@ -399,15 +442,19 @@ export function TeamSkillsTab({
   orgId,
   team,
   isOwner,
+  onManageSkills,
 }: {
   api: ChatApi;
   orgId: string;
   team: TeamDTO;
   isOwner: boolean;
+  onManageSkills?: (() => void) | undefined;
 }) {
   const { t } = useTranslation();
   return (
     <SkillsList
+      preset={{ scope: 'teams', id: team.id, name: team.name }}
+      onManageSkills={onManageSkills}
       api={api}
       orgId={orgId}
       kind="teams"
