@@ -20,6 +20,7 @@ export function TaskCard({
   onOpen,
   onSelect,
   selected = false,
+  activity,
 }: {
   task: TaskDTO;
   /** "Abrir": vai à página de tarefas. */
@@ -27,6 +28,8 @@ export function TaskCard({
   /** Clique no cartão: só marca (anel de acento) e abre o painel; nunca altera o cartão (README §6). */
   onSelect?: ((taskId: string) => void) | undefined;
   selected?: boolean;
+  /** Rodapé "Atividade" (execuções da árvore da tarefa). */
+  activity?: React.ReactNode;
 }) {
   const { t } = useTranslation();
   const { done, total } = criteriaProgress(task);
@@ -120,6 +123,7 @@ export function TaskCard({
           </Button>
         </div>
       )}
+      {activity}
     </div>
   );
 }

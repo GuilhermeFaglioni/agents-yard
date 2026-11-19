@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'bun:test';
 import type { MessageDTO, RunDTO } from '../chat/types';
-import { liveRunOf, type TaskFeed, trackTaskFeed } from './taskFeed';
+import {
+  hydrateFeed,
+  liveRunOf,
+  type TaskFeed,
+  trackTaskFeed,
+} from './taskFeed';
 
 const message = (over: Partial<MessageDTO> = {}): MessageDTO => ({
   id: 'm1',
@@ -55,18 +60,13 @@ describe('R5: atividade de execuções de tarefa (eventos com taskId)', () => {
       }),
     ).toBe(f);
   });
-  it('acompanha a execução e expõe a que está ativa', () => {
-    let f: TaskFeed = {};
-    f = trackTaskFeed(f, { type: 'run.updated', run: run() });
-    expect(liveRunOf(f, 't1')?.id).toBe('r1');
-    f = trackTaskFeed(f, { type: 'run.updated', run: run({ status: 'done' }) });
-    expect(liveRunOf(f, 't1')).toBeUndefined();
-    expect(f.t1?.runs.r1?.status).toBe('done');
-  });
-  it('run.updated sem taskId não entra', () => {
+  it('run.updated deixou de alimentar o feed (execuções vêm de GET /tasks/:id/runs)', () => {
     const f: TaskFeed = {};
-    expect(
-      trackTaskFeed(f, { type: 'run.updated', run: run({ taskId: null }) }),
-    ).toBe(f);
+    expect(trackTaskFeed(f, { type: 'run.updated', run: run() })).toBe(f);
+  });
+  it('expõe a execução ativa vinda do snapshot da tarefa', () => {
+    const f = hydrateFeed({}, 't1', [], [run()]);
+    expect(liveRunOf(f, 't1')?.id).toBe('r1');
+    expect(liveRunOf(hydrateFeed({}, 't1', [], [run({ status: 'done' })]), 't1')).toBeUndefined();
   });
 });

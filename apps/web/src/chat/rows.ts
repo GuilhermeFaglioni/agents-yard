@@ -28,8 +28,6 @@ export type RowBadge =
   | { kind: 'chief' }
   | { kind: 'handoff'; by: string }
   | { kind: 'requested'; by: string }
-  | { kind: 'task' }
-  | { kind: 'verify' }
   | { kind: 'message' };
 
 export type ListRow = {
@@ -45,6 +43,8 @@ export type ListRow = {
   errorText?: string | undefined;
   /** Mensagem âncora de uma tarefa: a linha vira o cartão da tarefa (passo 4). */
   taskId?: string | undefined;
+  /** Cartão reenviado quando a raiz fecha: status final do cartão. */
+  taskRef?: { id: string; status: 'done' | 'blocked' | 'canceled' } | undefined;
   /** Execução ainda ativa. */
   live: boolean;
   runId?: string | undefined;
@@ -195,10 +195,6 @@ export function buildRows(
     cont: boolean;
     /** Gatilho conhecido: ordena irmãs pela ordem de criação, não pelo conteúdo. */
     triggerTime: string;
-    /** Execução de tarefa/verificação: ordena por tempo do conteúdo e depois runId (UUIDv7). */
-    task: boolean;
-    /** Tempo do primeiro conteúdo próprio ('' se ainda não há). */
-    content: string;
   };
   const blocks: Block[] = [];
   // `sentByTask`: enviada via send_message numa execução de tarefa; é mensagem própria, não resposta da run.
@@ -312,17 +308,9 @@ export function buildRows(
       const trigger = run
         ? state.messages.find((m) => m.id === run.triggerMessageId)
         : undefined;
-      // Execução de tarefa/verificação: sempre junto do cartão (mensagem âncora), seja qual for o gatilho.
-      const taskAnchor = run?.taskId
-        ? plain.find((m) => m.taskId === run.taskId)
-        : undefined;
       if (!run && (msgs.length === 0 || parts.length === 0)) continue;
       // terminada sem nada visível (ex.: chefe usou stay_silent): sem linha fantasma
       if (run?.status === 'done' && parts.length === 0) continue;
-      // Tarefa sem âncora carregada e sem conteúdo próprio: não há onde posicionar (iria para o topo).
-      // Aparece quando a âncora carregar ou quando houver conteúdo (posicionado pelo próprio tempo).
-      if (run?.taskId && !taskAnchor && !trigger && parts.length === 0)
-        continue;
       const times = [
         msgs[0]?.createdAt,
         steps[0]?.createdAt,
@@ -332,7 +320,6 @@ export function buildRows(
       const first = times.sort(cmp)[0];
       // Sem gatilho conhecido (recarga): âncora = última mensagem comum antes do primeiro item.
       const anchor =
-        taskAnchor?.id ??
         trigger?.id ??
         (first
           ? ([...plain].reverse().find((m) => m.createdAt <= first)?.id ?? null)
@@ -367,17 +354,15 @@ export function buildRows(
           : undefined;
       const badge: RowBadge | undefined = seg.cont
         ? undefined
-        : run?.reason === 'task' || run?.reason === 'verify'
-          ? { kind: run.reason }
-          : run?.reason === 'message'
-            ? { kind: 'message' }
-            : run?.parentRunId && parentHandle
-              ? { kind: 'requested', by: parentHandle }
-              : run?.reason === 'chief'
-                ? { kind: 'chief' }
-                : run?.reason === 'handoff' && by
-                  ? { kind: 'handoff', by }
-                  : undefined;
+        : run?.reason === 'message'
+          ? { kind: 'message' }
+          : run?.parentRunId && parentHandle
+            ? { kind: 'requested', by: parentHandle }
+            : run?.reason === 'chief'
+              ? { kind: 'chief' }
+              : run?.reason === 'handoff' && by
+                ? { kind: 'handoff', by }
+                : undefined;
       const { state: liveState, queued: liveQueued } = run
         ? agentStateFor(run.status, run.delta.length > 0, state.flash[runId])
         : { state: 'idle' as AgentState, queued: false };
@@ -415,11 +400,7 @@ export function buildRows(
       blocks.push({
         runId,
         cont: seg.cont,
-        triggerTime:
-          (taskAnchor ?? trigger)?.createdAt ??
-          (run?.taskId ? (first ?? '') : ''),
-        task: !!run?.taskId,
-        content: first ?? '',
+        triggerTime: trigger?.createdAt ?? '',
         time: first ?? (seg.cont ? contTime : trigger?.createdAt) ?? '',
         anchor,
         row: {
@@ -495,11 +476,6 @@ export function buildRows(
     .sort(
       (a, b) =>
         cmp(a.triggerTime || a.time, b.triggerTime || b.time) ||
-        (a.task && b.task
-          ? // mesma âncora de tarefa: tempo do primeiro conteúdo (sem conteúdo = o mais novo), depois runId
-            cmp(a.content || '\uffff', b.content || '\uffff') ||
-            cmp(a.runId ?? '', b.runId ?? '')
-          : 0) ||
         (runOrder.get(a.runId ?? '') ?? 0) -
           (runOrder.get(b.runId ?? '') ?? 0) ||
         cmp(a.time, b.time) ||
@@ -519,6 +495,7 @@ export function buildRows(
       {
         key: m.clientId ?? m.id,
         taskId: m.taskId ?? undefined,
+        taskRef: m.taskRef ?? undefined,
         live: false,
         message: m,
         avatarState: 'idle',

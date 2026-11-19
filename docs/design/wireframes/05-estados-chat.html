@@ -188,6 +188,18 @@ body{overflow:auto}
 .res.ok{background:rgba(108,192,139,.1);color:var(--ok)}.res.no{background:rgba(229,114,107,.1);color:var(--dan)}.res.q{background:var(--s2);color:var(--mut)}
 .toast{display:flex;gap:10px;align-items:center;padding:10px 14px;border-radius:12px;background:var(--s2);border:1px solid var(--line2);box-shadow:0 14px 40px -16px #000;margin-bottom:8px;width:fit-content;animation:msgin .4s var(--out)}
 .toast.ok{border-color:rgba(108,192,139,.4)}.toast.bad{border-color:rgba(229,114,107,.4)}
+.act{margin-top:2px;border-top:1px solid var(--line);padding-top:6px}
+.act>summary{cursor:pointer;color:var(--mut);font-size:12.5px;list-style:none;min-height:28px;display:flex;align-items:center;gap:6px}
+.act>summary::-webkit-details-marker{display:none}
+.act>summary:hover{color:var(--fg)}
+.act .grp{margin-top:8px;font-size:11.5px;color:var(--sub);text-transform:uppercase;letter-spacing:.06em;font-weight:600}
+.act .run{display:flex;gap:8px;align-items:center;min-height:28px;font-size:12.5px;color:var(--mut)}
+.act .run .av{width:20px;height:20px;font-size:9px}
+.act .run b{color:var(--fg);font-weight:600}
+.act .run time{margin-left:auto;color:var(--sub)}
+.act .run-steps{margin:0 0 4px 28px}
+.act .run-steps>summary{cursor:pointer;color:var(--sub);font-size:12px}
+.act .run-steps .list{display:grid;gap:2px;font-size:12px;color:var(--mut);margin-top:4px}
 .sysline{display:flex;gap:8px;align-items:center;justify-content:center;color:var(--sub);font-size:12.5px;margin:4px 0;position:relative}
 .sysline::before,.sysline::after{content:"";height:1px;background:var(--line);flex:1}
 .streamline{display:inline-block;width:8px;height:16px;background:var(--ac);vertical-align:text-bottom;animation:blink 1s steps(2) infinite}
@@ -213,10 +225,22 @@ body{overflow:auto}
 <div class="res q" style="margin-top:12px">💬 Você respondeu: “Staging” · 17:45</div></div>
 
 <div class="spec"><div class="lab"><i>4</i>Tarefa no chat · estados</div>
-<div class="card tcard" style="margin-top:0"><h4>✓ Landing do site <span class="tag info">em andamento</span></h4><div style="color:var(--mut);font-size:12.5px">@teste · verificador @revisor · 1/3 critérios · ☰ 1/3</div><div class="bar"><i style="--w:33%"></i></div></div>
+<div class="card tcard" style="margin-top:0"><h4>✓ Landing do site <span class="tag info">em andamento</span></h4><div style="color:var(--mut);font-size:12.5px">@teste · verificador @revisor · 1/3 critérios · ☰ 1/3</div><div class="bar"><i style="--w:33%"></i></div>
+<details class="act"><summary>▸ Atividade · 3 execuções</summary>
+<div class="grp">Landing do site</div>
+<div class="run"><span class="av" style="--h:270">R</span><b>Renato Augusto</b><span class="tag info">trabalhando</span><time>17:36</time></div>
+<details class="run-steps"><summary>6 passos</summary><div class="list"><span>✓ Leu o pedido</span><span>✓ Abriu o repositório</span><span>✓ Editou <code>landing.tsx</code></span></div></details>
+<div class="grp">↳ Hero da landing</div>
+<div class="run"><span class="av" style="--h:215">Y</span><b>Yardie</b><span class="tag info">trabalhando</span><time>17:41</time></div>
+<div class="run"><span class="av" style="--h:340">V</span><b>Revisor</b><span class="tag info">⏳ verificando</span><time>17:50</time></div>
+<details class="run-steps"><summary>10 passos</summary><div class="list"><span>✓ Conferiu o critério 1</span><span style="color:var(--actx)">⟳ Conferindo o critério 2…</span></div></details>
+</details></div>
+<p style="color:var(--sub);font-size:12px;margin:2px 0 10px">Fechado por padrão: <b>▸ Atividade · N execuções</b> (some se N = 0). Aberto: lista compacta <b>agrupada por subtarefa</b>; cada execução = avatar + agente + selo do papel (trabalhando · verificando · revisando) + hora; “N passos” expande os passos (mesmo bloco de passos do chat). Ao vivo enquanto aberto. Execuções <b>não</b> viram linhas no chat. No painel da tarefa, a aba Atividade usa o mesmo bloco.</p>
 <div class="card tcard" style="border-color:rgba(229,114,107,.4)"><h4>✓ Deploy em produção <span class="tag dan">impedida</span></h4><div style="background:rgba(229,114,107,.09);color:var(--dan);border-radius:8px;padding:6px 8px;font-size:12.5px">⚠ Sem acesso ao servidor: preciso da chave SSH.</div><div class="row" style="margin-top:2px"><button class="btn pri">Resolver</button><button class="btn sec2">Reatribuir</button></div></div>
 <div class="card tcard"><h4>✓ PR do checkout <span class="tag info">⏳ verificando</span></h4><div style="color:var(--mut);font-size:12.5px">@revisor conferindo 2/2 critérios…</div><div class="bar"><i style="--w:100%;background:var(--info)"></i></div></div>
-<div class="card tcard"><h4>✓ Checklist de deploy <span class="tag ok">concluída</span></h4><div style="color:var(--mut);font-size:12.5px">2/2 critérios · entregue às 18:02</div></div></div>
+<div class="card tcard"><h4>✓ Checklist de deploy <span class="tag ok">concluída</span></h4><div style="color:var(--mut);font-size:12.5px">2/2 critérios · entregue às 18:02</div></div>
+<div class="sysline">Fim da tarefa: o cartão volta ao fim do canal (concluída · aguardando você · cancelada), sem texto de agente</div>
+<div class="card tcard"><h4>✓ Checklist de deploy <span class="tag ok">concluída</span></h4><div style="color:var(--mut);font-size:12.5px">2/2 critérios · entregue às 18:02</div><details class="act"><summary>▸ Atividade · 7 execuções</summary></details></div></div>
 
 <div class="spec"><div class="lab"><i>5</i>Agente trabalhando · passos ao vivo</div>
 <div class="msg"><span class="av lg" style="--h:215">Y<i class="st work" style="border-color:var(--bg)"></i></span><div><div class="who"><b>Yardie</b><time>agora</time></div>
@@ -236,7 +260,7 @@ body{overflow:auto}
 
 <div class="spec wide5"><div class="lab"><i>8</i>Notificações (toasts) · canto inferior direito, somem em 5 s, não bloqueiam</div>
 <div class="row5"><div><div class="toast ok">✓ Tarefa criada: “Landing do site”</div><div class="toast">⚠ Renato pediu sua aprovação <a href="#" style="color:var(--actx)">Ver</a></div></div>
-<div><div class="toast bad">✕ Não foi possível salvar. <a href="#" style="color:var(--actx)">Tentar de novo</a></div><div class="toast ok">✓ Tarefa “Checklist de deploy” concluída</div></div></div></div>
+<div><div class="toast bad">✕ Não foi possível salvar. <a href="#" style="color:var(--actx)">Tentar de novo</a></div><div class="toast ok">✓ Tarefa “Checklist de deploy” concluída <a href="#" style="color:var(--actx)">Abrir tarefa</a></div><div class="toast">⚠ Tarefa “Deploy em produção” aguarda você <a href="#" style="color:var(--actx)">Abrir tarefa</a></div><div class="toast bad">✕ Tarefa “Landing do site” cancelada <a href="#" style="color:var(--actx)">Abrir tarefa</a></div></div></div></div>
 </div><script>const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 $$('.sec-h').forEach(h=>h.onclick=e=>{const s=h.parentElement;s.dataset.open=s.dataset.open==='true'?'false':'true'});
 document.getElementById('themeT')&&(document.getElementById('themeT').onclick=()=>{const r=document.documentElement;r.dataset.theme=r.dataset.theme==='dark'?'light':'dark'});

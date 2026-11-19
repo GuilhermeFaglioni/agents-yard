@@ -177,6 +177,7 @@ export function createChannelStore({
           }
           if (
             event.type === 'notification' ||
+            event.type === 'task.runs.updated' ||
             event.type === 'file.changed' ||
             isSkillEvent(event)
           )
