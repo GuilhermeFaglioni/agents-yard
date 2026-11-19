@@ -151,6 +151,61 @@ async function addMemberChannel(
 }
 
 describe('server API', () => {
+  it('03-A1/03-A2/03-A4: owner CRUDs skills, validates one scope, imports SKILL.md, and keeps metadata safe', async () => {
+    const { db, app, eventBus } = await fixture();
+    const published: unknown[] = [];
+    await eventBus.subscribe((event) => { published.push(event); });
+    const owner = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, owner.user.id, { agent: true });
+    const [agent] = await db.select().from(schema.agents).where(eq(schema.agents.orgId, orgId));
+    if (!agent) throw new Error('fixture agent not found');
+    const member = await createTestSession(db);
+    const memberId = newId();
+    await db.insert(schema.members).values({ id: memberId, orgId, userId: member.user.id, role: 'member' });
+    const headers = { cookie: owner.cookie, origin: 'http://localhost:3000', 'content-type': 'application/json' };
+    const base = `/api/orgs/${orgId}/skills`;
+    const created = await app.request(base, {
+      method: 'POST', headers,
+      body: JSON.stringify({ name: 'Revisão', whenToUse: 'Quando revisar', instructionsMarkdown: '# Faça', scope: 'agents', teamIds: [], agentIds: [agent.id] }),
+    });
+    expect(created.status).toBe(201);
+    const dto = await created.json() as Record<string, unknown>;
+    expect(dto).toMatchObject({ name: 'Revisão', scope: 'agents', agentIds: [agent.id], hasInstructions: true, fileNames: [] });
+    expect(dto).not.toHaveProperty('instructionsMarkdown');
+    const skillId = String(dto.id);
+    const listed = await app.request(base, { headers: { cookie: owner.cookie } });
+    expect(await listed.json()).toMatchObject({ skills: [dto] });
+    const invalidScope = await app.request(base, {
+      method: 'POST', headers,
+      body: JSON.stringify({ name: 'Inválida', whenToUse: '', instructionsMarkdown: '', scope: 'teams', teamIds: [newId()], agentIds: [agent.id] }),
+    });
+    expect(invalidScope.status).toBe(400);
+    const memberMutation = await app.request(base, {
+      method: 'POST', headers: { ...headers, cookie: member.cookie },
+      body: JSON.stringify({ name: 'Não', whenToUse: '', instructionsMarkdown: '', scope: 'workspace', teamIds: [], agentIds: [] }),
+    });
+    expect(memberMutation.status).toBe(403);
+    const attachment = await app.request(`${base}/${skillId}/files`, {
+      method: 'POST', headers,
+      body: JSON.stringify({ name: 'guide/data.txt', contentBase64: btoa('bytes') }),
+    });
+    expect(attachment.status).toBe(201);
+    const oversized = await app.request(`${base}/${skillId}/files`, {
+      method: 'POST', headers,
+      body: JSON.stringify({ name: 'large.bin', contentBase64: btoa('x'.repeat(10 * 1024 * 1024 + 1)) }),
+    });
+    expect(oversized.status).toBe(413);
+    const imported = await app.request(base, {
+      method: 'POST', headers,
+      body: JSON.stringify({ scope: 'workspace', teamIds: [], agentIds: [], skillMarkdown: '---\nname: Imported\ndescription: When needed\n---\n# Instructions' }),
+    });
+    expect(imported.status).toBe(201);
+    expect(await imported.json()).toMatchObject({ name: 'Imported', whenToUse: 'When needed', hasInstructions: true });
+    expect(published).toContainEqual({ type: 'skill.updated', orgId, skillId });
+    expect(JSON.stringify(published)).not.toContain('Instructions');
+    expect(JSON.stringify(published)).not.toContain(btoa('bytes'));
+  });
+
   it('02-A1: returns configured tools and enforces agent memory read/edit roles', async () => {
     const { db, app, eventBus } = await fixture();
     const published: unknown[] = [];
