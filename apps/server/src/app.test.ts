@@ -260,6 +260,15 @@ describe('server API', () => {
       }),
     });
     expect(attachment.status).toBe(201);
+    const oversized = await app.request(`${base}/${skillId}/files`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        name: 'large.bin',
+        contentBase64: btoa('x'.repeat(10 * 1024 * 1024 + 1)),
+      }),
+    });
+    expect(oversized.status).toBe(413);
     const attachmentId = String(
       ((await attachment.json()) as { id: string }).id,
     );
