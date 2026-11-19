@@ -2,7 +2,18 @@ import { randomBytes } from 'node:crypto';
 import type { Db } from '@agents-yard/db';
 import { newId, schema } from '@agents-yard/db';
 import type { BrainErrorCode } from '@agents-yard/protocol';
-import { and, desc, eq, gt, inArray, isNull, lt, or, sql } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gt,
+  inArray,
+  isNull,
+  lt,
+  or,
+  sql,
+} from 'drizzle-orm';
 import { getUnreadCount } from './channels';
 import { nextRunHeartbeat } from './run-transition';
 import {
@@ -123,7 +134,7 @@ function toolSummary(
 export const WORK_RULES = [
   'Regras de trabalho:',
   '- Você trabalha na sua pasta; ler, criar e editar arquivos e rodar comandos nela não precisa de permissão.',
-  '- Para guardar algo na memória, use update_memory; em um contexto de time, use também update_team_memory para registrar informações compartilhadas do time. Nunca use arquivos para guardar memória.',
+  '- Para guardar algo na memória, use update_memory; para registrar informações compartilhadas, use update_team_memory e informe o time quando houver mais de uma opção. Nunca use arquivos para guardar memória.',
   '- Os comandos rodam num sandbox (sem rede fora dos registros de pacotes, sem escrita fora da sua pasta). Bloqueios do sandbox ("Operation not permitted", "CONNECT tunnel failed", "user denied" em acesso de rede, "sandbox_violations") NÃO são decisão da pessoa: são o sandbox. Se ele bloquear algo que o pedido exige, tente na hora o mesmo comando com dangerouslyDisableSandbox: true — isso abre um cartão de aprovação no chat e a pessoa decide ali.',
   '- Se a aprovação for pedida, termine sua resposta dizendo o que está esperando. Não sugira /sandbox nem configurações do CLI: a pessoa usa o chat, não o terminal.',
   '- Se faltar uma informação que só a pessoa tem, use a ferramenta ask_user.',
@@ -1890,7 +1901,11 @@ export function createRunHandlers({
     const [activeTeam] =
       run.taskId && run.reason !== 'verify'
         ? await db
-            .select({ id: schema.teams.id, memory: schema.teams.memory })
+            .select({
+              id: schema.teams.id,
+              name: schema.teams.name,
+              memory: schema.teams.memory,
+            })
             .from(schema.tasks)
             .innerJoin(
               schema.teams,
@@ -1915,6 +1930,42 @@ export function createRunHandlers({
               ),
             )
         : [];
+    const agentTeams =
+      run.reason !== 'verify'
+        ? await db
+            .select({
+              id: schema.teams.id,
+              name: schema.teams.name,
+              memory: schema.teams.memory,
+            })
+            .from(schema.teams)
+            .leftJoin(
+              schema.teamMembers,
+              and(
+                eq(schema.teamMembers.teamId, schema.teams.id),
+                eq(schema.teamMembers.agentId, agent.id),
+              ),
+            )
+            .where(
+              and(
+                eq(schema.teams.orgId, run.orgId),
+                isNull(schema.teams.deletedAt),
+                or(
+                  eq(schema.teamMembers.agentId, agent.id),
+                  eq(schema.teams.leaderAgentId, agent.id),
+                ),
+              ),
+            )
+            .orderBy(asc(schema.teams.name), asc(schema.teams.id))
+        : [];
+    const promptTeams = [
+      ...agentTeams.filter(({ id }) => id === activeTeam?.id),
+      ...agentTeams.filter(({ id }) => id !== activeTeam?.id),
+    ];
+    const teamMemoryPrompt = promptTeams
+      .filter(({ memory }) => memory.length > 0)
+      .map(({ name, memory }) => `Memória do time ${name}: ${memory}\n`)
+      .join('');
     const skills: NonNullable<BrainTurn['skills']> = [];
     if (run.reason !== 'verify') {
       const skillRows = await db
@@ -1973,7 +2024,7 @@ export function createRunHandlers({
     const systemPrompt =
       run.reason === 'verify'
         ? 'Você é um verificador independente. Apenas leia as evidências e dê o veredito da tarefa; não a execute nem altere ou crie arquivos.'
-        : `Você é ${agent.name} (@${agent.handle}).\n${agent.instructions}\n${agent.memory ? `Sua memória: ${agent.memory}\n` : ''}${activeTeam?.memory ? `Memória do time: ${activeTeam.memory}\n` : ''}${skillPrompt}Responda em texto e no idioma de quem escreveu.\n${WORK_RULES}`;
+        : `Você é ${agent.name} (@${agent.handle}).\n${agent.instructions}\n${agent.memory ? `Sua memória: ${agent.memory}\n` : ''}${teamMemoryPrompt}${skillPrompt}Responda em texto e no idioma de quem escreveu.\n${WORK_RULES}`;
     const started = await db.transaction(async (tx) => {
       const { taskTree } = run.taskId
         ? await lockTaskTreeForRun(tx, run.orgId, run.taskId)

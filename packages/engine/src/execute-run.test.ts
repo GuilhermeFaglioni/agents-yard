@@ -3112,11 +3112,11 @@ it('instructs team leaders to place shared deliverables in the task folder', asy
     expect(turns[0]?.cwd).toBe(`orgs/${f.orgId}/teams/${team.id}`);
     expect(turns[0]?.systemPrompt).toContain('Sua memória: Lembrete do agente');
     expect(turns[0]?.systemPrompt).toContain(
-      'Memória do time: Lembrete compartilhado',
+      'Memória do time Dev: Lembrete compartilhado',
     );
     expect(turns[0]?.systemPrompt).toContain('use update_memory');
     expect(turns[0]?.systemPrompt).toContain(
-      'use também update_team_memory para registrar informações compartilhadas do time',
+      'use update_team_memory e informe o time quando houver mais de uma opção',
     );
     expect(turns[0]?.systemPrompt).toContain(
       'Nunca use arquivos para guardar memória',
@@ -3213,6 +3213,19 @@ it('includes all non-empty team memories in mention and DM prompts, but not outs
     });
     await f.engine.executeRun(dmRunId);
 
+    await f.engine.createTask({
+      orgId: f.orgId,
+      channelId: f.channelId,
+      author: { kind: 'member', memberId: f.memberId },
+      title: 'Active team order',
+      criteria: ['Done'],
+      assignee: { kind: 'team', id: zulu.id },
+      verifierAgentId: f.yardieId,
+    });
+    const teamTaskRunId = f.queue.jobs.at(-1)?.payload.runId;
+    if (!teamTaskRunId) throw new Error('Team task run was not queued');
+    await f.engine.executeRun(teamTaskRunId);
+
     const verifyRunId = await insertRun(f, 'verify', new Date());
     await f.db
       .update(schema.agentRuns)
@@ -3228,7 +3241,11 @@ it('includes all non-empty team memories in mention and DM prompts, but not outs
       );
       expect(turn.systemPrompt).not.toContain('Segredo externo');
     }
-    expect(turns[2]?.systemPrompt).not.toContain('Memória do time');
+    const activeTeamPrompt = turns[2]?.systemPrompt ?? '';
+    expect(activeTeamPrompt.indexOf('Memória do time Zulu:')).toBeLessThan(
+      activeTeamPrompt.indexOf('Memória do time Alpha:'),
+    );
+    expect(turns[3]?.systemPrompt).not.toContain('Memória do time');
   } finally {
     await f.close();
   }
