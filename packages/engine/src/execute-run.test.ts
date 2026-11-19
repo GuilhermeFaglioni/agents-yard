@@ -1605,47 +1605,90 @@ it('A7: retoma a sessão com mensagens novas e systemPrompt estável', async () 
 it('A7: inicia sessão nova quando memória, times, skills ou ferramentas mudam', async () => {
   const scenarios = ['memory', 'team memory', 'skill target', 'tools'] as const;
   for (const scenario of scenarios) {
-    const turns: Array<{ resumeSessionId: string | null }> = [];
+    const turns: Array<{ resumeSessionId: string | null; prompt: string }> = [];
     const f = await createEngineFixture(() => ({
       kind: 'claude_code',
       async *run(turn) {
-        turns.push({ resumeSessionId: turn.resumeSessionId });
-        yield { type: 'done', text: 'ok', sessionId: `session-${turns.length}` };
+        turns.push({
+          resumeSessionId: turn.resumeSessionId,
+          prompt: turn.prompt,
+        });
+        yield {
+          type: 'done',
+          text: 'ok',
+          sessionId: `session-${turns.length}`,
+        };
       },
     }));
     try {
       if (scenario === 'team memory') {
         const teamId = newId();
         await f.db.insert(schema.teams).values({
-          id: teamId, orgId: f.orgId, name: 'Review', leaderAgentId: f.yardieId,
+          id: teamId,
+          orgId: f.orgId,
+          name: 'Review',
+          leaderAgentId: f.yardieId,
         });
-        await f.db.insert(schema.teamMembers).values({ teamId, agentId: f.yardieId });
+        await f.db
+          .insert(schema.teamMembers)
+          .values({ teamId, agentId: f.yardieId });
       }
       if (scenario === 'skill target') {
         const skillId = newId();
         await f.db.insert(schema.skills).values({
-          id: skillId, orgId: f.orgId, name: 'Review', whenToUse: 'Review', scope: 'agents',
+          id: skillId,
+          orgId: f.orgId,
+          name: 'Review',
+          whenToUse: 'Review',
+          scope: 'agents',
         });
-        await f.db.insert(schema.skillAgents).values({ skillId, agentId: f.yardieId });
+        await f.db
+          .insert(schema.skillAgents)
+          .values({ skillId, agentId: f.yardieId });
       }
-      const first = await insertRun(f, 'first', new Date('2026-01-01T00:00:00Z'));
+      const first = await insertRun(
+        f,
+        'first',
+        new Date('2026-01-01T00:00:00Z'),
+      );
       await f.engine.executeRun(first);
       if (scenario === 'memory') {
-        await f.db.update(schema.agents).set({ memory: 'Remember the new magic word.' }).where(eq(schema.agents.id, f.yardieId));
+        await f.db
+          .update(schema.agents)
+          .set({ memory: 'Remember the new magic word.' })
+          .where(eq(schema.agents.id, f.yardieId));
       } else if (scenario === 'team memory') {
         await f.db.update(schema.teams).set({ memory: 'Team memory changed.' });
       } else if (scenario === 'skill target') {
         await f.db.delete(schema.skillAgents);
       } else {
-        await f.db.update(schema.agents).set({ tools: ['Read'] }).where(eq(schema.agents.id, f.yardieId));
+        await f.db
+          .update(schema.agents)
+          .set({ tools: ['Read'] })
+          .where(eq(schema.agents.id, f.yardieId));
       }
-      const second = await insertRun(f, 'second', new Date('2026-01-01T00:00:01Z'));
+      const second = await insertRun(
+        f,
+        'second',
+        new Date('2026-01-01T00:00:01Z'),
+      );
       await f.engine.executeRun(second);
       expect(turns[0]?.resumeSessionId).toBeNull();
       expect(turns[1]?.resumeSessionId).toBeNull();
-      const [context] = await f.db.select().from(schema.agentRunSteps)
-        .where(and(eq(schema.agentRunSteps.runId, second), eq(schema.agentRunSteps.kind, 'context')));
-      expect(context?.data).toMatchObject({ resumedSession: false, promptChanged: true });
+      expect(turns[1]?.prompt).toContain('first');
+      const [context] = await f.db
+        .select()
+        .from(schema.agentRunSteps)
+        .where(
+          and(
+            eq(schema.agentRunSteps.runId, second),
+            eq(schema.agentRunSteps.kind, 'context'),
+          ),
+        );
+      expect(context?.data).toMatchObject({
+        resumedSession: false,
+        promptChanged: true,
+      });
       expect(context?.data).toHaveProperty('resumedSession', false);
     } finally {
       await f.close();

@@ -2368,7 +2368,10 @@ async function enqueueTaskRun(
     return { runId: null, blocked: { task: blockedTask, eventId } };
   }
   const [latestRun] = await tx
-    .select({ brainSessionId: schema.agentRuns.brainSessionId })
+    .select({
+      brainSessionId: schema.agentRuns.brainSessionId,
+      brainSessionPromptHash: schema.agentRuns.brainSessionPromptHash,
+    })
     .from(schema.agentRuns)
     .where(
       and(
@@ -2401,6 +2404,7 @@ async function enqueueTaskRun(
     reason: 'task',
     taskId: task.id,
     brainSessionId: latestRun?.brainSessionId ?? null,
+    brainSessionPromptHash: latestRun?.brainSessionPromptHash ?? null,
     transcript: { version: 1, turns: [] },
   });
   await deps.queue.enqueue(tx, {
