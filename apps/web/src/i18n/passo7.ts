@@ -24,6 +24,8 @@ export const passo7 = {
     filesUploadedOnly_one: '{{count}} arquivo enviado',
     filesUploadedOnly_other: '{{count}} arquivos enviados',
     filesUploadFailed: 'Não foi possível enviar {{name}}.',
+    filesMigrationConflict:
+      'Os arquivos antigos de {{agent}} foram movidos para uma pasta *-legado, porque a pasta nova já existia. Confira em Arquivos.',
     filesFolderName: 'Nome da pasta',
     filesFolderPlaceholder: 'ex.: relatorios',
     filesFolderWhere: 'Será criada em {{where}}',
@@ -115,6 +117,8 @@ export const passo7 = {
     filesUploadedOnly_one: '{{count}} file uploaded',
     filesUploadedOnly_other: '{{count}} files uploaded',
     filesUploadFailed: 'Could not upload {{name}}.',
+    filesMigrationConflict:
+      "{{agent}}'s old files were moved to a *-legado folder because the new folder already existed. Check Files.",
     filesFolderName: 'Folder name',
     filesFolderPlaceholder: 'e.g. reports',
     filesFolderWhere: 'It will be created in {{where}}',

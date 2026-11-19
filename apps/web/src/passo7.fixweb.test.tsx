@@ -5,13 +5,13 @@ import type { ChatApi } from './chat/api';
 import { createFakeChat } from './chat/fakes';
 import type { Realtime } from './chat/realtime';
 import type { ServerEvent } from './chat/types';
-import { createFakeFiles } from './files/fakeFiles';
 import { FilesView } from './files/FilesView';
-import i18n from './i18n';
+import { createFakeFiles } from './files/fakeFiles';
 import { useMigrationConflictNotice } from './files/migrationConflict';
+import i18n from './i18n';
+import { useTeamRealtime } from './team/useTeamRealtime';
 import { Harness, T } from './testShell';
 import { SegmentedControl } from './ui/SegmentedControl';
-import { useTeamRealtime } from './team/useTeamRealtime';
 
 const { cleanup, fireEvent, render, waitFor, within, act } = await import(
   '@testing-library/react'
@@ -62,8 +62,9 @@ describe('F1: conflito de migração de arquivos', () => {
 describe('F2: abas roláveis', () => {
   it('scrollable: nowrap, aba ativa vai para a vista', () => {
     const scrollIntoView = mock(() => {});
-    (Element.prototype as unknown as { scrollIntoView: unknown }).scrollIntoView =
-      scrollIntoView;
+    (
+      Element.prototype as unknown as { scrollIntoView: unknown }
+    ).scrollIntoView = scrollIntoView;
     const items = ['a', 'b', 'c'].map((id) => ({ id, label: id }));
     const { rerender } = render(
       <Harness qc={new QueryClient()}>
@@ -111,7 +112,9 @@ function setupFiles(over: Record<string, unknown>, file?: string) {
   const files = createFakeFiles();
   const api = { ...createFakeChat().api, ...files.api, ...over } as ChatApi;
   render(
-    <Harness qc={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <Harness
+      qc={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
       <FilesView api={api} orgId="o1" search={{ file }} onSearch={() => {}} />
     </Harness>,
   );
@@ -133,7 +136,9 @@ describe('F3: upload com falha', () => {
       { target: { files: [new File(['abc'], 'a.txt')] } },
     );
     fireEvent.click(
-      within(dlg).getByRole('button', { name: T('filesUploadN', { count: 1 }) }),
+      within(dlg).getByRole('button', {
+        name: T('filesUploadN', { count: 1 }),
+      }),
     );
     await screen.findByText(T('filesUploadFailed', { name: 'a.txt' }));
     expect(screen.queryByText(T('filesActionFailed'))).toBeNull();

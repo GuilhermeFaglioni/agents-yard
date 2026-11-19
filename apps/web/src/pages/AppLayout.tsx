@@ -13,6 +13,7 @@ import { applyDmLive, channelEntries, dmEntries } from '../chat/dm';
 import type { RunDTO } from '../chat/types';
 import { NewDmModal } from '../components/NewDmModal';
 import { PersonAvatar } from '../components/PersonAvatar';
+import { useMigrationConflictNotice } from '../files/migrationConflict';
 import { FileLinkContext, fileHref } from '../files/WorkspaceLinks';
 import { applyTheme, readTheme, THEME_EVENT } from '../lib/theme';
 import { AppShell } from '../shell/AppShell';
@@ -142,11 +143,15 @@ function Layout() {
     enabled: !!org && palette,
   });
   const pendingN = usePendingCount(api, orgId);
+  const migrationNotice = useMigrationConflictNotice(
+    (id) => agents.data?.find((a) => a.id === id)?.name,
+  );
   useTeamRealtime(
     router.options.context.realtime,
     orgId,
     org?.memberId,
     (e) => {
+      migrationNotice(e);
       setRuns((r) => trackRuns(r, e));
       setFeed((f) => trackTaskFeed(f, e));
       applyDmLive({

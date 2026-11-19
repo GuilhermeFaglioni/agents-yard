@@ -29,7 +29,7 @@ function Preview({
   root: FileRoot;
   path: string;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const name = baseName(path);
   const kind = previewKind(name);
   const q = useContent(api, orgId, root, path, kind !== 'binary');
@@ -71,8 +71,8 @@ function Preview({
       {big && (
         <p className="ay-fs-strip warn">
           {t('filesTruncated', {
-            shown: formatSize(PREVIEW_TEXT_BYTES, 'en'),
-            total: formatSize(q.data?.size ?? 0, 'en'),
+            shown: formatSize(PREVIEW_TEXT_BYTES, i18n.language),
+            total: formatSize(q.data?.size ?? 0, i18n.language),
           })}
         </p>
       )}

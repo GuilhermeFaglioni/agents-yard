@@ -396,6 +396,7 @@ export type ServerEvent =
   | TaskEvent
   | NotificationEvent
   | FileEvent
+  | FilesMigrationConflictEvent
   | SkillEvent;
 
 export const isSkillEvent = (e: ServerEvent): e is SkillEvent =>
@@ -414,9 +415,22 @@ export const isTaskEvent = (e: ServerEvent): e is TaskEvent =>
   e.type.startsWith('task.');
 
 export const isTeamEvent = (e: ServerEvent): e is TeamEvent =>
-  e.type.startsWith('channel.') ||
-  e.type.startsWith('agent.') ||
-  e.type.startsWith('team.');
+  e.type !== 'agent.files_migration_conflict' &&
+  (e.type.startsWith('channel.') ||
+    e.type.startsWith('agent.') ||
+    e.type.startsWith('team.'));
+
+/** Passo 7: o runner renomeou a pasta legada do agente para `*-legado` (só o dono recebe). */
+export type FilesMigrationConflictEvent = {
+  type: 'agent.files_migration_conflict';
+  agentId: string;
+  legacyPath: string;
+  activePath: string;
+};
+export const isMigrationConflict = (
+  e: ServerEvent,
+): e is FilesMigrationConflictEvent =>
+  e.type === 'agent.files_migration_conflict';
 
 /** Passo 7 §5: raiz de arquivos e entrada de listagem. */
 export type FileRoot =
