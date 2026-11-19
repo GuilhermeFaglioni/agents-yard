@@ -60,6 +60,9 @@ Migração `0015_*` ou posterior:
 - `addDirs` libera as raízes necessárias ao CLI. Se houver ferramenta de escrita, o runner
   aplica as mesmas raízes a `sandbox.filesystem.allowWrite`; `verify` não recebe `allowWrite` e
   continua só com `Read, Glob, Grep`, mesmo que o agente tenha outras ferramentas habilitadas.
+- Verify de uma tarefa cuja raiz da árvore é atribuída a time monta a pasta
+  `orgs/<orgId>/teams/<teamId>` do time raiz como leitura, inclui-a em `readOnlyPaths` no gateway
+  e informa seu caminho no prompt do verificador.
   O `cwd` segue a política atual de escrita do sandbox.
 
 ## §3 Protocolo v7 (servidor ↔ runner)

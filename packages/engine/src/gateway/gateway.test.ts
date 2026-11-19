@@ -127,6 +127,83 @@ it('A5: stay_silent aparece no gateway e grava um passo por turno', async () => 
   }
 });
 
+it('exposes resume_task on task runs', async () => {
+  const f = await createEngineFixture();
+  try {
+    const parent = await f.engine.createTask({
+      orgId: f.orgId,
+      channelId: f.channelId,
+      author: { kind: 'member', memberId: f.memberId },
+      title: 'Parent task',
+      criteria: ['Parent ready'],
+      assigneeAgentId: f.yardieId,
+      verifierAgentId: f.yardieId,
+    });
+    const child = await f.engine.createTask({
+      orgId: f.orgId,
+      channelId: f.channelId,
+      author: { kind: 'agent', agentId: f.yardieId },
+      parentTaskId: parent.id,
+      title: 'Blocked child',
+      criteria: ['Child ready'],
+      assigneeAgentId: f.yardieId,
+      verifierAgentId: f.yardieId,
+    });
+    const runId = f.queue.jobs[0]?.payload.runId;
+    if (!runId) throw new Error('Parent run was not queued');
+    await f.db
+      .update(schema.agentRuns)
+      .set({ status: 'running' })
+      .where(eq(schema.agentRuns.id, runId));
+    await f.db
+      .update(schema.tasks)
+      .set({
+        status: 'blocked',
+        blocker: {
+          by: 'agent',
+          code: 'blocked',
+          reason: 'Waiting',
+          needs: 'dependency',
+        },
+      })
+      .where(eq(schema.tasks.id, child.id));
+    const ctx: TurnCtx = {
+      orgId: f.orgId,
+      runId,
+      agentId: f.yardieId,
+      channelId: f.channelId,
+      triggerMemberId: f.memberId,
+      turnSeq: 1,
+    };
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish() {} },
+    });
+    expect((await gateway.listTools(ctx)).map(({ name }) => name)).toContain(
+      'resume_task',
+    );
+    expect(
+      await gateway.call(ctx, {
+        name: 'resume_task',
+        input: { taskId: child.id, note: 'Dependency finished' },
+      }),
+    ).toMatchObject({ isError: false });
+    expect(await f.engine.loadTask(f.orgId, child.id)).toMatchObject({
+      status: 'in_progress',
+      blocker: null,
+    });
+    expect(
+      (await f.engine.loadTaskEvents(f.orgId, child.id)).map(
+        ({ kind }) => kind,
+      ),
+    ).toContain('unblocked');
+    expect(f.queue.jobs).toHaveLength(3);
+  } finally {
+    await f.close();
+  }
+});
+
 it('persists memory updates atomically and never stores memory text in run steps', async () => {
   const f = await createEngineFixture();
   try {
@@ -364,6 +441,7 @@ it('expõe ferramentas de tarefa somente no contexto task ou verify', async () =
       'update_memory',
       'complete_task',
       'report_blocker',
+      'resume_task',
       'send_message',
     ]);
     expect(task.status).toBe('in_progress');
@@ -734,20 +812,34 @@ it('registra impedimento informado pelo responsável e oculta ações fora do co
 it('permite leitura da pasta do responsável apenas durante verify', async () => {
   const f = await createEngineFixture();
   try {
-    const task = await f.engine.createTask({
+    const team = await f.engine.createTeam(f.orgId, {
+      name: 'Verify Team',
+      leaderAgentId: f.outsiderAgentId,
+    });
+    const root = await f.engine.createTask({
       orgId: f.orgId,
       channelId: f.channelId,
       author: { kind: 'member', memberId: f.memberId },
+      title: 'Raiz de time',
+      criteria: ['Raiz atende ao critério'],
+      assignee: { kind: 'team', id: team.id },
+      verifierAgentId: f.yardieId,
+    });
+    const task = await f.engine.createTask({
+      orgId: f.orgId,
+      channelId: f.channelId,
+      author: { kind: 'agent', agentId: f.outsiderAgentId },
+      parentTaskId: root.id,
       title: 'Verificar implementação',
       criteria: ['Implementação atende ao critério'],
       assigneeAgentId: f.yardieId,
       verifierAgentId: f.yardieId,
     });
-    const runId = f.queue.jobs[0]?.payload.runId;
+    const runId = f.queue.jobs[1]?.payload.runId;
     if (!runId) throw new Error('Task run was not queued');
     await f.db
       .update(schema.agentRuns)
-      .set({ status: 'running', reason: 'verify' })
+      .set({ status: 'running', reason: 'verify', agentId: f.yardieId })
       .where(eq(schema.agentRuns.id, runId));
     await f.db
       .update(schema.tasks)
@@ -768,8 +860,9 @@ it('permite leitura da pasta do responsável apenas durante verify', async () =>
     };
     const runnerHome = '/runner/.agents-yard-runner';
     const ownerPath = `${runnerHome}/orgs/${f.orgId}/agents/${f.yardieId}`;
-    const sharedPath = `${runnerHome}/tasks/${task.id.slice(0, 12)}`;
+    const sharedPath = `${runnerHome}/tasks/${root.id.slice(0, 12)}`;
     const verifierPath = `${runnerHome}/orgs/${f.orgId}/agents/${f.yardieId}`;
+    const teamPath = `${runnerHome}/orgs/${f.orgId}/teams/${team.id}`;
     const otherAgentPath = `${runnerHome}/orgs/${f.orgId}/agents/other-agent-id`;
     const read = await gateway.permission(ctx, {
       tool: 'Read',
@@ -778,6 +871,14 @@ it('permite leitura da pasta do responsável apenas durante verify', async () =>
       home: '/runner',
     });
     expect(read).toMatchObject({ behavior: 'allow' });
+    expect(
+      await gateway.permission(ctx, {
+        tool: 'Read',
+        input: { file_path: `${teamPath}/handlers.go` },
+        workdir: verifierPath,
+        home: '/runner',
+      }),
+    ).toMatchObject({ behavior: 'allow' });
     expect(
       await gateway.permission(ctx, {
         tool: 'Read',

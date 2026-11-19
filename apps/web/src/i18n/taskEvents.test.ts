@@ -39,3 +39,10 @@ it('run_summary (migração 0014) tem rótulo em PT e EN', () => {
   const i18n = readFileSync(resolve(import.meta.dir, 'index.ts'), 'utf8');
   expect(i18n.split('taskEvent_run_summary:').length - 1).toBe(2);
 });
+
+it('exibe retomada e o motivo child_done em PT e EN', () => {
+  const i18n = readFileSync(resolve(import.meta.dir, 'index.ts'), 'utf8');
+  expect(i18n).toContain("taskEvent_unblocked: 'retomada'");
+  expect(i18n).toContain("taskEvent_unblocked: 'resumed'");
+  expect(i18n.split('taskRunReason_child_done:').length - 1).toBe(2);
+});
