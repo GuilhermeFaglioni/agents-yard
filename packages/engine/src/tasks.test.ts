@@ -6,6 +6,7 @@ import {
   blockTaskForRunFailure,
   completeTask,
   rejectTask,
+  submitTaskReview,
   reportTaskBlocker,
   validateTaskDraft,
 } from './tasks';
@@ -20,6 +21,55 @@ it('rejects a task with no acceptance criteria', () => {
   expect(() =>
     validateTaskDraft({ title: 'Review README', criteria: [] }),
   ).toThrow('At least one acceptance criterion is required');
+});
+
+it('records review verdicts, wakes the parent, and refuses root submission', async () => {
+  const fixture = await createEngineFixture();
+  fixtures.push(fixture);
+  const root = await fixture.engine.createTask({
+    orgId: fixture.orgId,
+    author: { kind: 'member', memberId: fixture.memberId },
+    title: 'Cycle root',
+    criteria: ['All review findings are resolved'],
+    assignee: { kind: 'agent', id: fixture.yardieId },
+    verifierAgentId: fixture.outsiderAgentId,
+    subtasks: [{
+      title: 'Independent review',
+      assignee: { kind: 'agent', id: fixture.outsiderAgentId },
+      criteria: ['Review the implementation'],
+    }],
+  });
+  const child = (await fixture.db.select().from(schema.tasks)
+    .where(eq(schema.tasks.parentTaskId, root.id)))[0];
+  if (!child) throw new Error('Review task missing');
+  const runs = await fixture.db.select().from(schema.agentRuns)
+    .where(inArray(schema.agentRuns.taskId, [root.id, child.id]));
+  const rootRun = runs.find(({ taskId }) => taskId === root.id);
+  const reviewRun = runs.find(({ taskId }) => taskId === child.id);
+  if (!rootRun || !reviewRun) throw new Error('Task runs missing');
+  await fixture.db.update(schema.agentRuns).set({ status: 'done' })
+    .where(eq(schema.agentRuns.id, rootRun.id));
+  await fixture.db.update(schema.agentRuns).set({ status: 'running' })
+    .where(eq(schema.agentRuns.id, reviewRun.id));
+  const review = await submitTaskReview(
+    { db: fixture.db, queue: fixture.queue, events: { publish() {} } },
+    { orgId: fixture.orgId, runId: reviewRun.id, agentId: fixture.outsiderAgentId, turnSeq: 1,
+      verdict: 'changes_requested', findings: ['Add a missing error case'] },
+  );
+  expect(review).toMatchObject({ verdict: 'changes_requested', blocked: false });
+  expect(review.parentRunId).toBeTruthy();
+  const events = await fixture.engine.loadTaskEvents(fixture.orgId, root.id);
+  expect(events.some(({ kind, data }) => kind === 'review_verdict' && (data as { verdict?: string }).verdict === 'changes_requested')).toBe(true);
+  const parentRun = (await fixture.db.select().from(schema.agentRuns)
+    .where(eq(schema.agentRuns.id, review.parentRunId!)))[0];
+  if (!parentRun) throw new Error('Parent was not woken');
+  await fixture.db.update(schema.agentRuns).set({ status: 'running' })
+    .where(eq(schema.agentRuns.id, parentRun.id));
+  await expect(completeTask(
+    { db: fixture.db, events: { publish() {} } },
+    { orgId: fixture.orgId, runId: parentRun.id, agentId: fixture.yardieId, turnSeq: 1,
+      summary: 'Complete', evidence: [{ criterionId: root.criteria[0]!.id, text: 'Complete' }] },
+  )).rejects.toThrow('latest review requested changes');
 });
 
 it('wakes a parent when a sibling finishes while another child is blocked', async () => {
