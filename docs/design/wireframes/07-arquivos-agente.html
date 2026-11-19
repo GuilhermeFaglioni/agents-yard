@@ -466,7 +466,7 @@ button.sw::before{content:"";position:absolute;inset:-6px 0}
 
           <div class="msg"><span class="av lg" style="--h:270">R</span><div>
             <div class="who"><b>Renato Augusto</b><time>17:47</time><span class="tag info">trabalhando na tarefa</span></div>
-            <details class="steps" open><summary>2 passos</summary><div class="list"><span class="tstep">✓ Usou <code>github › list_issues</code> <span class="tag ok">MCP confiável</span></span><span>⏸ Aguardando aprovação de <code>github › create_issue</code></span></div></details>
+            <details class="steps" open><summary>3 passos</summary><div class="list"><span class="tstep">✓ Usou a skill <code>revisao-pr</code> <span class="tag n">skill</span></span><span class="tstep">✓ Usou <code>github › list_issues</code> <span class="tag ok">MCP confiável</span></span><span>⏸ Aguardando aprovação de <code>github › create_issue</code></span></div></details>
             <div class="card attn" id="mcpCard"><h4>⚠ Aguardando sua aprovação <span class="tag">MCP · GitHub</span></h4>
               <div style="color:var(--mut);font-size:13px">Renato Augusto quer usar a ferramenta <code>github › create_issue</code>.</div>
               <pre style="margin:8px 0 0">{ "repo": "acme/site", "title": "Corrigir contraste do botão" }</pre>
@@ -497,7 +497,7 @@ button.sw::before{content:"";position:absolute;inset:-6px 0}
           <div class="sp"></div>
           <div class="pill-tog"><button class="pnlBtn">▥</button></div>
         </header>
-        <div class="toolbar"><div class="sg sm" id="cfgTabs" role="tablist"><button data-c="ap">Aparência</button><button data-c="co">Conta</button><button data-c="ws">Workspace</button><button class="on" data-c="mcp">MCPs</button><button data-c="cli">CLIs</button></div></div>
+        <div class="toolbar"><div class="sg sm" id="cfgTabs" role="tablist"><button data-c="ap">Aparência</button><button data-c="co">Conta</button><button data-c="ws">Workspace</button><button class="on" data-c="mcp">MCPs</button><button data-c="cli">CLIs</button><button data-c="skill">Skills</button></div></div>
         <div class="set-body"><div class="set-in">
           <div class="cfgsec" id="c-ap"><div class="sech"><div><h2>Aparência</h2><p>Tema claro ou escuro (igual ao 06).</p></div></div><div class="strip">Sem mudanças no passo 7.</div></div>
           <div class="cfgsec" id="c-co"><div class="sech"><div><h2>Conta</h2><p>Nome e e-mail da sessão.</p></div></div><div class="strip">Sem mudanças no passo 7.</div></div>
@@ -510,6 +510,12 @@ button.sw::before{content:"";position:absolute;inset:-6px 0}
             <p class="hint" style="margin-top:6px">Segredos (cabeçalhos, variáveis, tokens) ficam cifrados no servidor e nunca voltam para o navegador — só “•••• definido”.</p>
           </div>
 
+          <div class="cfgsec" id="c-skill">
+            <div class="sech"><div style="flex:1"><h2>Skills</h2><p>Instruções reutilizáveis da organização. Cada agente e cada time escolhe quais usar.</p></div><button class="btn pri own" data-modal="skill">＋ Nova skill</button></div>
+            <div class="strip nonown warn">Só o dono do workspace cadastra e edita skills.</div>
+            <div id="skillList"></div>
+            <p class="hint" style="margin-top:6px">Só o nome e a descrição entram sempre no prompt. As instruções completas são lidas quando o agente decide usar a skill.</p>
+          </div>
           <div class="cfgsec" id="c-cli">
             <div class="sech"><div style="flex:1"><h2>CLIs</h2><p>Ferramentas de linha de comando autenticadas. O agente as roda pelo <code>Bash</code>.</p></div><button class="btn pri own" data-modal="cli">＋ Nova CLI</button></div>
             <div class="strip nonown warn">Só o dono do workspace cadastra e edita CLIs.</div>
@@ -536,7 +542,7 @@ button.sw::before{content:"";position:absolute;inset:-6px 0}
       <!-- ---- Agente ---- -->
       <div class="panel-in pg" id="pg-agent">
         <div class="panel-h">
-          <div class="seg sc" id="segA"><span class="thumb"></span><button class="on" data-v="perfil">Perfil</button><button data-v="ferr">Ferramentas</button><button data-v="conx">Conexões</button><button data-v="mem">Memória</button><button data-v="ativ">Atividade</button><button data-v="conf">Configurar</button></div>
+          <div class="seg sc" id="segA"><span class="thumb"></span><button class="on" data-v="perfil">Perfil</button><button data-v="ferr">Ferramentas</button><button data-v="conx">Conexões</button><button data-v="skills">Skills</button><button data-v="mem">Memória</button><button data-v="ativ">Atividade</button><button data-v="conf">Configurar</button></div>
           <button class="icon-btn closePnl" title="Fechar painel">✕</button>
         </div>
         <div class="panel-body" id="aBody"></div>
@@ -545,7 +551,7 @@ button.sw::before{content:"";position:absolute;inset:-6px 0}
       <!-- ---- Time ---- -->
       <div class="panel-in pg" id="pg-team">
         <div class="panel-h">
-          <div class="seg sc" id="segT"><span class="thumb"></span><button class="on" data-v="geral">Visão geral</button><button data-v="memb">Membros</button><button data-v="mem">Memória</button><button data-v="conf">Configurar</button></div>
+          <div class="seg sc" id="segT"><span class="thumb"></span><button class="on" data-v="geral">Visão geral</button><button data-v="memb">Membros</button><button data-v="skills">Skills</button><button data-v="mem">Memória</button><button data-v="conf">Configurar</button></div>
           <button class="icon-btn closePnl" title="Fechar painel">✕</button>
         </div>
         <div class="panel-body" id="tBody"></div>
@@ -598,6 +604,12 @@ button.sw::before{content:"";position:absolute;inset:-6px 0}
   <footer><button class="btn ghost" data-close>Cancelar</button><button class="btn pri" id="cliOk">Criar CLI</button></footer>
 </div></div>
 
+<div class="scrim" id="m-skill"><div class="modal wide" role="dialog" aria-modal="true" aria-label="Nova skill">
+  <header><h3>Nova skill</h3><button class="icon-btn" data-close aria-label="Fechar">✕</button></header>
+  <div class="body" id="skillModalBody"></div>
+  <footer><button class="btn ghost" data-close>Cancelar</button><button class="btn pri" id="skillOk">Criar skill</button></footer>
+</div></div>
+
 <div class="scrim" id="m-time"><div class="modal wide" role="dialog" aria-modal="true" aria-label="Novo time">
   <header><h3>Novo time</h3><button class="icon-btn" data-close aria-label="Fechar">✕</button></header>
   <div class="body" id="timeModalBody"></div>
@@ -610,9 +622,9 @@ button.sw::before{content:"";position:absolute;inset:-6px 0}
 <div class="wf">
   <div class="wg"><span>Arquivos</span><button class="on" data-w="arq">Normal</button><button data-w="dev">Time dev</button><button data-w="img">Imagem</button><button data-w="off">Desconectado</button><button data-w="vazio">Vazio</button><button data-w="load">Carregando</button></div>
   <div class="wg"><span>Chat</span><button data-w="chat">Link, memória, MCP</button></div>
-  <div class="wg"><span>Agente</span><button data-w="ferr">Ferramentas</button><button data-w="conx">Conexões</button><button data-w="mem">Memória</button></div>
-  <div class="wg"><span>Config</span><button data-w="mcp">MCPs</button><button data-w="cli">CLIs</button></div>
-  <div class="wg"><span>Time</span><button data-w="time">Dev</button><button data-w="tmem">Memória do time</button><button data-w="novotime">Novo time</button></div>
+  <div class="wg"><span>Agente</span><button data-w="ferr">Ferramentas</button><button data-w="conx">Conexões</button><button data-w="skills">Skills</button><button data-w="mem">Memória</button></div>
+  <div class="wg"><span>Config</span><button data-w="mcp">MCPs</button><button data-w="cli">CLIs</button><button data-w="skill">Skills</button></div>
+  <div class="wg"><span>Time</span><button data-w="time">Dev</button><button data-w="tskills">Skills do time</button><button data-w="tmem">Memória do time</button><button data-w="novotime">Novo time</button></div>
   <div class="wg"><button id="ownBtn">Ver como: dono</button></div>
 </div>
 <script>
@@ -749,9 +761,9 @@ document.addEventListener('click',e=>{const f=e.target.closest('[data-file]');if
 const TOOLS=[['Read','Ler arquivos',0],['Glob','Procurar arquivos pelo nome',0],['Grep','Procurar texto dentro dos arquivos',0],['Write','Criar ou sobrescrever arquivos',1],['Edit','Editar trechos de arquivos',1],['Bash','Rodar comandos no computador',1],['WebFetch','Abrir uma página da web e ler o conteúdo',0,1],['WebSearch','Pesquisar na web e citar fontes',0,1]];
 const DEF=()=>new Set(['Read','Glob','Grep','Write','Edit','Bash']);
 const AG={
- yardie:{n:'Yardie',i:'Y',h:215,role:'agente chefe',st:'work',stl:'trabalhando',model:'claude-sonnet',desc:'Agente chefe do Time Dev. Delega tarefas e responde em canais e DMs.',tools:DEF(),conn:new Set(['github']),mem:'O usuário se chama Guilherme.\nPrefere respostas curtas e em português.\nDeploys: sempre avisar em #geral.',hist:[{m:'anexou',t:'O usuário se chama Guilherme.',w:'há 2 min',b:'Yardie',via:1},{m:'anexou',t:'Prefere respostas curtas e em português.',w:'ontem',b:'Yardie'},{m:'substituiu',t:'(texto reescrito · 3 linhas)',w:'há 3 dias',b:'Você, no painel'}]},
- renato:{n:'Renato Augusto',i:'R',h:270,role:'desenvolvedor',st:'wait',stl:'aguardando você',model:'claude-sonnet',desc:'Implementa as tarefas do site e abre PRs.',tools:new Set([...DEF(),'WebSearch']),conn:new Set(['github','gh']),mem:'Repositório do site: acme/site. Usar bun, não npm.',hist:[{m:'anexou',t:'Repositório do site: acme/site. Usar bun, não npm.',w:'ontem',b:'Renato Augusto'}]},
- revisor:{n:'Revisor',i:'R',h:340,role:'revisor',st:'on',stl:'online',model:'claude-opus',desc:'Revisa documentos e PRs. Só lê e comenta.',tools:new Set(['Read','Glob','Grep']),conn:new Set(),mem:'',hist:[]}
+ yardie:{n:'Yardie',i:'Y',h:215,role:'agente chefe',st:'work',stl:'trabalhando',model:'claude-sonnet',desc:'Agente chefe do Time Dev. Delega tarefas e responde em canais e DMs.',tools:DEF(),conn:new Set(['github']),skills:new Set(['tom-de-voz']),mem:'O usuário se chama Guilherme.\nPrefere respostas curtas e em português.\nDeploys: sempre avisar em #geral.',hist:[{m:'anexou',t:'O usuário se chama Guilherme.',w:'há 2 min',b:'Yardie',via:1},{m:'anexou',t:'Prefere respostas curtas e em português.',w:'ontem',b:'Yardie'},{m:'substituiu',t:'(texto reescrito · 3 linhas)',w:'há 3 dias',b:'Você, no painel'}]},
+ renato:{n:'Renato Augusto',i:'R',h:270,role:'desenvolvedor',st:'wait',stl:'aguardando você',model:'claude-sonnet',desc:'Implementa as tarefas do site e abre PRs.',tools:new Set([...DEF(),'WebSearch']),conn:new Set(['github','gh']),skills:new Set(['revisao-pr']),mem:'Repositório do site: acme/site. Usar bun, não npm.',hist:[{m:'anexou',t:'Repositório do site: acme/site. Usar bun, não npm.',w:'ontem',b:'Renato Augusto'}]},
+ revisor:{n:'Revisor',i:'R',h:340,role:'revisor',st:'on',stl:'online',model:'claude-opus',desc:'Revisa documentos e PRs. Só lê e comenta.',tools:new Set(['Read','Glob','Grep']),conn:new Set(),skills:new Set(['revisao-pr']),mem:'',hist:[]}
 };
 const MCPS=[
  {id:'github',n:'GitHub',type:'http',url:'https://mcp.exemplo.dev/github',auth:'oauth',status:'ok',trusted:false,ag:2},
@@ -763,8 +775,8 @@ const CLIS=[
  {id:'vercel',n:'Vercel',cmd:'vercel',desc:'Deploys e domínios',vars:['VERCEL_TOKEN'],trusted:false,inst:false,ag:0},
  {id:'aws',n:'AWS CLI',cmd:'aws',desc:'Buckets e recursos da AWS',vars:['AWS_ACCESS_KEY_ID','AWS_SECRET_ACCESS_KEY'],trusted:true,inst:true,ag:1,path:'/usr/local/bin/aws'}];
 const TM={
- dev:{n:'Time Dev',i:'TD',h:215,type:'dev',leader:'yardie',members:['yardie','renato','revisor'],desc:'Constrói e publica o site.',url:'https://github.com/acme/site.git',repo:'acme/site',base:'main',env:'Repo em ./repo; rode `bun install` só se o lockfile mudar.',mem:'Deploy: sempre abrir PR para main, nunca push direto.\nSite em Next.js; testes com bun test.\nAvisar em #geral após cada deploy.',hist:[{m:'anexou',t:'Site em Next.js; testes com bun test.',w:'há 1 h',b:'Renato Augusto'},{m:'anexou',t:'Deploy: sempre abrir PR para main, nunca push direto.',w:'ontem',b:'Yardie'},{m:'substituiu',t:'(texto reescrito · 3 linhas)',w:'há 4 dias',b:'Você, no painel'}],wts:[{id:'a1b2c3d4e5f6',t:'Deploy em produção'},{id:'9f8e7d6c5b4a',t:'Corrigir contraste'}]},
- conteudo:{n:'Time Conteúdo',i:'TC',h:30,type:'geral',leader:'revisor',members:['revisor'],desc:'Textos e imagens do site.',env:'',mem:'',hist:[],wts:[]}};
+ dev:{n:'Time Dev',i:'TD',h:215,type:'dev',skills:new Set(['deploy']),leader:'yardie',members:['yardie','renato','revisor'],desc:'Constrói e publica o site.',url:'https://github.com/acme/site.git',repo:'acme/site',base:'main',env:'Repo em ./repo; rode `bun install` só se o lockfile mudar.',mem:'Deploy: sempre abrir PR para main, nunca push direto.\nSite em Next.js; testes com bun test.\nAvisar em #geral após cada deploy.',hist:[{m:'anexou',t:'Site em Next.js; testes com bun test.',w:'há 1 h',b:'Renato Augusto'},{m:'anexou',t:'Deploy: sempre abrir PR para main, nunca push direto.',w:'ontem',b:'Yardie'},{m:'substituiu',t:'(texto reescrito · 3 linhas)',w:'há 4 dias',b:'Você, no painel'}],wts:[{id:'a1b2c3d4e5f6',t:'Deploy em produção'},{id:'9f8e7d6c5b4a',t:'Corrigir contraste'}]},
+ conteudo:{n:'Time Conteúdo',i:'TC',h:30,type:'geral',skills:new Set(['tom-de-voz']),leader:'revisor',members:['revisor'],desc:'Textos e imagens do site.',env:'',mem:'',hist:[],wts:[]}};
 const nonown='<div class="strip nonown warn">Só o dono do workspace edita aqui. Você vê, mas não altera.</div>';
 const avSm=(a)=>`<span class="av" style="--h:${a.h}">${a.i}</span>`;
 function renderCards(){const el=$('#cards');
@@ -776,14 +788,33 @@ $('#cards').onclick=e=>{const a=e.target.closest('[data-ag]'),t=e.target.closest
 
 let aCur='yardie',aTab='perfil',tCur='dev',tTab='geral';
 function openAgent(k,tab){aCur=k;app.dataset.pg='agent';app.dataset.wide='false';setPanel(true);aView(tab||'perfil');renderCards()}
-function aView(v){aTab=v;const a=AG[aCur];const V={perfil:vPerfil,ferr:vFerr,conx:vConx,mem:vMem,ativ:vAtiv,conf:vConf};$('#aBody').innerHTML=`<div class="view on">${V[v](aCur,a)}</div>`;raf(()=>thumb($('#segA'),v));if(v==='mem')memCount()}
+function aView(v){aTab=v;const a=AG[aCur];const V={perfil:vPerfil,ferr:vFerr,conx:vConx,skills:vSkills,mem:vMem,ativ:vAtiv,conf:vConf};$('#aBody').innerHTML=`<div class="view on">${V[v](aCur,a)}</div>`;raf(()=>thumb($('#segA'),v));if(v==='mem')memCount()}
 $('#segA').onclick=e=>{const b=e.target.closest('[data-v]');if(b)aView(b.dataset.v)};
+const SKILLS=[
+ {id:'revisao-pr',n:'revisao-pr',desc:'Revisar um pull request: contexto, riscos, testes e sugestões objetivas.',body:'# Revisão de PR\n1. Leia o diff inteiro antes de comentar.\n2. Separe bloqueantes de sugestões.\n3. Confira se há teste para o que mudou.',files:[{n:'checklist.md',s:'1,2 KB'}]},
+ {id:'deploy',n:'deploy',desc:'Publicar o site em produção com verificação antes e depois.',body:'# Deploy\n1. Rode os testes.\n2. Abra PR para main.\n3. Avise em #geral quando terminar.',files:[{n:'rollback.sh',s:'640 B'},{n:'smoke.md',s:'900 B'}]},
+ {id:'tom-de-voz',n:'tom-de-voz',desc:'Escrever textos no tom de voz da marca: direto, caloroso, sem jargão.',body:'# Tom de voz\n- Frases curtas.\n- Fale com a pessoa, não sobre ela.\n- Evite jargão técnico.',files:[]}];
+SKILLS.forEach(k=>k.ag=0);
+const teamsOf=k=>Object.values(TM).filter(t=>t.members.includes(k));
+const viaOf=(k,sid)=>teamsOf(k).find(t=>t.skills.has(sid));
+const skillAgents=id=>Object.keys(AG).filter(k=>AG[k].skills.has(id)).length,skillTeams=id=>Object.values(TM).filter(t=>t.skills.has(id)).length;
+const effSkills=(k,a)=>SKILLS.filter(x=>a.skills.has(x.id)||viaOf(k,x.id));
+function skillRow(x,on,via,attr){const lock=!!via;
+ return`<div class="trow" ${lock?'':`data-skill="${x.id}" ${attr||''} style="cursor:pointer"`}><span class="ico" style="width:32px;height:32px">✦</span><div style="flex:1;min-width:0"><b class="mono" style="font-size:13px">${esc(x.n)}</b><small style="white-space:normal">${esc(x.desc)}</small><div class="tags">${via?`<span class="tag info">via ${esc(via.n)}</span>`:''}<span class="tag n">${x.files.length?x.files.length+(x.files.length===1?' arquivo':' arquivos'):'sem arquivos'}</span></div></div><button class="sw own${on||lock?' on':''}" role="switch" aria-checked="${!!(on||lock)}" aria-label="${esc(x.n)}" ${lock?'aria-disabled="true" title="Herdada do time"':''}></button></div>`}
+function vSkills(k,a){const no=!a.tools.has('Read'),n=effSkills(k,a).length;
+ return`${nonown}<p class="hint">Escolha o que ${a.n.split(' ')[0]} sabe fazer além do prompt. O cadastro é da organização, em <a class="lnk" data-go="config" data-cfg="skill">Configurações</a>.</p>
+ ${no?'<div class="strip warn" style="margin-top:10px">⚠ As instruções de uma skill são lidas com <b>Read</b>, que está desligado. <a class="lnk" data-tab="ferr">Ligar em Ferramentas</a></div>':''}
+ <div class="k">Skills · ${n} de ${SKILLS.length} disponíveis</div>${SKILLS.map(x=>skillRow(x,a.skills.has(x.id),viaOf(k,x.id))).join('')}
+ <div class="hint" style="margin:6px 0 0">Skills herdadas do time ficam ligadas e só mudam no painel do time.</div>`}
+function tSkills(k,t){return`${nonown}<p class="hint">Valem para <b>todos os ${t.members.length} membros</b> do ${t.n}, somadas às skills de cada agente. O cadastro é em <a class="lnk" data-go="config" data-cfg="skill">Configurações</a>.</p>
+ <div class="k">Skills · ${t.skills.size} de ${SKILLS.length} ligadas</div>${SKILLS.map(x=>skillRow(x,t.skills.has(x.id),null)).join('')}`}
 const mcpOf=a=>MCPS.filter(m=>a.conn.has(m.id)),cliOf=a=>CLIS.filter(c=>a.conn.has(c.id));
 function vPerfil(k,a){const nm=a.mem.length;return`<div style="display:flex;gap:12px;align-items:center"><span class="av lg" style="--h:${a.h};border-radius:50%">${a.i}<i class="st ${a.st}" style="border-color:var(--side)"></i></span><div style="flex:1"><h3 style="font-size:16px">${a.n}</h3><small style="color:var(--sub)">@${k} · ${a.role} · ${a.stl}</small></div></div>
  <p style="color:var(--mut);margin-top:12px">${a.desc}</p>
  <div class="k">Capacidades</div>
  <div class="tool-sum" data-tab="ferr"><span>🛠</span><span style="color:var(--fg)">Ferramentas</span><span>${a.tools.size} de 8 ligadas ›</span></div>
  <div class="tool-sum" data-tab="conx"><span>🔌</span><span style="color:var(--fg)">Conexões</span><span>${a.conn.size?[...a.conn].map(id=>(MCPS.find(m=>m.id===id)||CLIS.find(c=>c.id===id)).n).join(', '):'nenhuma'} ›</span></div>
+ <div class="tool-sum" data-tab="skills"><span>✦</span><span style="color:var(--fg)">Skills</span><span>${effSkills(k,a).length?effSkills(k,a).map(x=>x.n).join(', '):'nenhuma'} ›</span></div>
  <div class="tool-sum" data-tab="mem"><span>🧠</span><span style="color:var(--fg)">Memória</span><span>${nm?nm.toLocaleString('pt-BR')+' caracteres':'vazia'} ›</span></div>
  <div class="k">Modelo</div><p style="color:var(--mut)">${a.model}</p>`}
 function vFerr(k,a){return`${nonown}<p class="hint" style="margin-bottom:2px">O agente só usa o que estiver ligado aqui. A verificação de tarefas é sempre só leitura e ignora esta lista.</p>
@@ -816,6 +847,7 @@ $('#aBody').addEventListener('click',e=>{const a=AG[aCur];
  const tb=e.target.closest('[data-tab]');if(tb&&!e.target.closest('.lnk')){return aView(tb.dataset.tab)}
  const lk=e.target.closest('.lnk[data-tab]');if(lk)return aView(lk.dataset.tab);
  const t=e.target.closest('[data-tool]');if(t){const n=t.dataset.tool;a.tools.has(n)?a.tools.delete(n):a.tools.add(n);aView('ferr');renderCards();return toast(`🛠 ${n} ${a.tools.has(n)?'ligada':'desligada'} para <b>${a.n}</b>`)}
+ const sk=e.target.closest('[data-skill]');if(sk){const n=sk.dataset.skill;a.skills.has(n)?a.skills.delete(n):a.skills.add(n);aView('skills');renderCfg();return toast(`✦ Skill atualizada para <b>${a.n}</b>`)}
  const c=e.target.closest('[data-conn]');if(c&&!e.target.closest('.lnk')){const n=c.dataset.conn;a.conn.has(n)?a.conn.delete(n):a.conn.add(n);aView('conx');renderCards();return toast(`🔌 Conexão atualizada para <b>${a.n}</b>`)}
  if(e.target.closest('#toolsReset')){a.tools=DEF();aView('ferr');return toast('Ferramentas restauradas ao padrão')}
  if(e.target.closest('#memSave'))return memSave('mem',a,()=>{aView('mem');renderCards()});
@@ -828,12 +860,13 @@ $('#tBody').addEventListener('input',e=>{if(e.target.id==='tmemTa')memCount('tme
 /* ---------- TIMES ---------- */
 function openTeam(k,tab){tCur=k;app.dataset.pg='team';app.dataset.wide='false';setPanel(true);tView(tab||'geral');renderCards()}
 function tMem(k,t){return memBody('tmem',t,'Memória do '+t.n,'Compartilhada por todos os membros do time e somada à memória de cada agente no prompt. Qualquer membro escreve aqui com <code>update_memory</code> (escopo “time”).')}
-function tView(v){tTab=v;const t=TM[tCur];$('#tBody').innerHTML=`<div class="view on">${{geral:tGeral,memb:tMemb,mem:tMem,conf:tConf}[v](tCur,t)}</div>`;raf(()=>thumb($('#segT'),v));if(v==='mem')memCount('tmem',t)}
+function tView(v){tTab=v;const t=TM[tCur];$('#tBody').innerHTML=`<div class="view on">${{geral:tGeral,memb:tMemb,skills:tSkills,mem:tMem,conf:tConf}[v](tCur,t)}</div>`;raf(()=>thumb($('#segT'),v));if(v==='mem')memCount('tmem',t)}
 $('#segT').onclick=e=>{const b=e.target.closest('[data-v]');if(b)tView(b.dataset.v)};
 function tGeral(k,t){const dev=t.type==='dev';return`<div style="display:flex;gap:14px;align-items:center"><span class="av lg tm" style="--h:${t.h};width:60px;height:60px;font-size:22px">${t.i}</span><div style="flex:1"><h3 style="font-size:17px">${t.n}</h3><div style="color:var(--sub)">${t.members.length} agentes</div></div><span class="tag ${dev?'info':'n'}">${dev?'Dev':'Geral'}</span></div><p style="color:var(--mut);margin-top:12px">${t.desc}</p>
  <div class="k">Líder</div><div class="mem">${avSm(AG[t.leader])}<div style="flex:1">${AG[t.leader].n}<br><small style="color:var(--sub)">Recebe as tarefas do time e distribui</small></div></div>
  ${dev?`<div class="k">Repositório</div><div class="vmeta"><div class="field"><span>URL</span><span class="mono" title="${t.url}">${t.url}</span></div><div class="field"><span>Branch base</span><span class="mono">${t.base}</span></div><div class="field"><span>Clone único</span><span class="mono">teams/${k}/repo</span></div></div>
  <div class="k">Worktrees ativos · ${t.wts.length}</div>${t.wts.map(w=>`<div class="wt"><span>⎇</span><div style="flex:1"><b class="mono" style="font-size:12.5px">yard/${w.id}</b><small>${w.t}</small></div></div>`).join('')}<p class="hint">Cada tarefa raiz ganha seu worktree. Ele é removido quando a tarefa conclui ou cancela; a branch fica.</p>`:`<div class="k">Ambiente</div><div class="strip">🧩 Time geral: execuções simultâneas no mesmo ambiente. O prompt do líder orienta a dividir o trabalho por arquivo ou pasta.</div>`}
+ <div class="k">Skills do time</div><div class="strip">✦ <span>${t.skills.size?[...t.skills].map(id=>'<code>'+id+'</code>').join(' '):'nenhuma'} · <a class="lnk" data-v="skills">Abrir skills</a></span></div>
  <div class="k">Memória do time</div>${t.mem?`<div class="strip" style="align-items:flex-start">🧠 <span>${esc(t.mem.split('\n')[0])}${t.mem.includes('\n')?'…':''}<br><small style="color:var(--sub)">${t.mem.length.toLocaleString('pt-BR')} de 8.000 caracteres · <a class="lnk" data-v="mem">Abrir memória</a></small></span></div>`:'<p class="hint">Vazia. Os agentes do time anotam aqui o que vale para todos. <a class="lnk" data-v="mem">Abrir memória</a></p>'}
  <div class="k">Instruções do ambiente</div>${t.env?`<div class="strip" style="align-items:flex-start"><code style="background:none;padding:0;white-space:pre-wrap">${esc(t.env)}</code></div>`:'<p class="hint">Nenhuma instrução. Vão no prompt de quem roda neste time.</p>'}
  <p style="margin-top:14px"><button class="btn sec2" data-v="files">🗂 Ver arquivos do time</button></p>`}
@@ -846,6 +879,7 @@ function tConf(k,t){const dev=t.type==='dev';return`${nonown}<div class="fg" dat
  <p><button class="btn pri own" data-act="savecfg">Salvar</button> <button class="btn ghost own">Descartar</button></p></div><div class="danger own"><b>Excluir time</b><p style="color:var(--mut);margin:4px 0 10px;font-size:13px">Os agentes continuam; o time deixa de receber tarefas.</p><button class="btn dan">Excluir ${t.n}</button></div>`}
 $('#tBody').addEventListener('click',e=>{const t=TM[tCur],b=e.target.closest('[data-v="files"]');if(b){root='times';scope.times=tCur;selDir=null;go('arquivos')}
  const lv=e.target.closest('.lnk[data-v]');if(lv)return tView(lv.dataset.v);
+ const sk=e.target.closest('[data-skill]');if(sk){const n=sk.dataset.skill;t.skills.has(n)?t.skills.delete(n):t.skills.add(n);tView('skills');renderCfg();return toast(`✦ Skill atualizada para o <b>${t.n}</b>`)}
  if(e.target.closest('#tmemSave'))memSave('tmem',t,()=>{tView('mem');renderCards()});
  if(e.target.closest('#tmemDisc'))tView('mem');
  if(e.target.closest('#tmemClear'))memClear(t,'o time',()=>{tView('mem');renderCards()})});
@@ -856,13 +890,14 @@ function timeModal(){$('#timeModalBody').innerHTML=`<div class="fg" data-form="t
  <div class="only-dev fg"><label class="f">URL do repositório<input class="in mono" id="tmUrl" placeholder="https://github.com/org/repo.git"><span class="errmsg hint" style="color:var(--dan);display:none">Informe a URL do repositório para criar um time Dev.</span></label><label class="f">Branch base<input class="in mono" value="main"></label></div>
  <label class="f">Instruções do ambiente <span class="hint">(opcional)</span><textarea class="in" placeholder="Ex.: repo em ./app; rode bun install só se o lockfile mudar"></textarea><span class="hint">Entram no prompt de quem roda neste time.</span></label></div>`}
 $('#timeOk').onclick=function(){const f=$('#timeModalBody [data-form]');if(f.dataset.ktype==='dev'&&!$('#tmUrl').value.trim()){const u=$('#tmUrl');u.style.borderColor='var(--dan)';u.nextElementSibling.style.display='block';return u.focus()}
- const nm=$('#timeModalBody .in').value.trim()||'Novo time';busy(this,()=>{TM['novo'+Date.now()]={n:nm,i:nm.slice(0,2).toUpperCase(),h:120,type:f.dataset.ktype,leader:'yardie',members:['yardie'],desc:'',url:$('#tmUrl').value,repo:'novo',base:'main',env:'',mem:'',hist:[],wts:[]};closeM($('#m-time'));setAgTab('tm');toast('👥 Time <b>'+esc(nm)+'</b> criado ('+(f.dataset.ktype==='dev'?'Dev':'Geral')+')')},800)};
+ const nm=$('#timeModalBody .in').value.trim()||'Novo time';busy(this,()=>{TM['novo'+Date.now()]={n:nm,i:nm.slice(0,2).toUpperCase(),h:120,type:f.dataset.ktype,leader:'yardie',members:['yardie'],desc:'',url:$('#tmUrl').value,repo:'novo',base:'main',env:'',skills:new Set(),mem:'',hist:[],wts:[]};closeM($('#m-time'));setAgTab('tm');toast('👥 Time <b>'+esc(nm)+'</b> criado ('+(f.dataset.ktype==='dev'?'Dev':'Geral')+')')},800)};
 
 /* ---------- CONFIGURAÇÕES: MCPs e CLIs ---------- */
 function cfgSec(c){$$('#cfgTabs button').forEach(b=>b.classList.toggle('on',b.dataset.c===c));$$('.cfgsec').forEach(s=>s.classList.toggle('on',s.id==='c-'+c));setPanel(false)}
 $('#cfgTabs').onclick=e=>{const b=e.target.closest('[data-c]');if(b)cfgSec(b.dataset.c)};
 function renderCfg(){
  $('#mcpList').innerHTML=MCPS.map(m=>`<div class="lrow" tabindex="0" data-mcp="${m.id}"><span class="ico">🔌</span><div class="meta"><b>${esc(m.n)}</b><small>${esc(m.type==='http'?m.url:m.cmd+' '+m.args)}</small><div class="tags"><span class="tag n">${m.type}</span><span class="tag n">${{none:'sem autenticação',header:'cabeçalho · •••• definido',oauth:'OAuth'}[m.auth]}</span>${m.trusted?'<span class="tag ok">confiável</span>':''}</div></div><div style="text-align:right;display:grid;gap:4px;justify-items:end">${m.auth==='oauth'?(m.status==='ok'?'<span class="tag ok">● conectado</span>':'<span class="tag warn">● expirado</span><button class="btn sec2 sm own" data-reconn="'+m.id+'">Reconectar</button>'):''}<span class="hint">${m.ag} ${m.ag===1?'agente':'agentes'}</span></div></div>`).join('');
+ $('#skillList').innerHTML=SKILLS.map(x=>`<div class="lrow" tabindex="0" data-skill-cfg="${x.id}"><span class="ico">✦</span><div class="meta"><b class="mono">${esc(x.n)}</b><small>${esc(x.desc)}</small><div class="tags"><span class="tag n">${x.files.length} ${x.files.length===1?'arquivo':'arquivos'}</span></div></div><span class="hint">${skillAgents(x.id)} ag. · ${skillTeams(x.id)} ${skillTeams(x.id)===1?'time':'times'}</span></div>`).join('')
  $('#cliList').innerHTML=CLIS.map(c=>`<div class="lrow" tabindex="0" data-cli="${c.id}"><span class="ico">›_</span><div class="meta"><b>${esc(c.n)}</b> <code>${c.cmd}</code><small>${esc(c.desc)}</small><div class="tags"><span class="tag ${c.inst?'ok':'dan'}">${c.inst?'instalada':'não instalado'}</span>${c.trusted?'<span class="tag ok">confiável</span>':''}<span class="tag n">${c.vars.length} ${c.vars.length===1?'variável':'variáveis'}</span></div></div><span class="hint">${c.ag} ${c.ag===1?'agente':'agentes'}</span></div>`).join('')}
 const kv=(n,set)=>`<div class="kv"><input class="in mono" value="${n}" placeholder="NOME" aria-label="Nome da variável"><div class="secret">${set?'<span class="sec-set">•••• definido</span><button class="btn sec2 sm own" data-act="swap">Trocar</button>':'<input class="in" type="password" placeholder="valor secreto" aria-label="Valor">'}</div><button class="icon-btn" data-act="rmkv" title="Remover variável" aria-label="Remover variável">✕</button></div>`;
 const sw=(on,lab)=>`<button class="sw${on?' on':''}" role="switch" aria-checked="${!!on}" aria-label="${lab}"></button>`;
@@ -884,17 +919,29 @@ function cliForm(c){const x=c||{vars:[],trusted:false};
  <label class="f">Descrição de uso<textarea class="in" placeholder="Para que e quando o agente deve usar">${esc(x.desc||'')}</textarea><span class="hint">Entra no prompt: “CLIs disponíveis: <b>${esc(x.cmd||'gh')}</b> — …”.</span></label>
  <div><div class="k" style="margin:0 0 6px">Variáveis secretas</div><div class="fg" style="gap:8px">${x.vars.map(n=>kv(n,1)).join('')}<div><button class="btn ghost sm" data-act="addkv">＋ Variável</button></div></div><div class="hint" style="margin-top:6px">Só entram no ambiente do Bash dos agentes que usam esta CLI. Nunca voltam para o navegador.</div></div>
  <div class="swrow"><div>Confiável<small>Comandos <code>${esc(x.cmd||'gh')} …</code> rodam sem pedir aprovação do Bash.</small></div>${sw(x.trusted,'Confiável')}</div></div>`}
+function skillForm(c){const x=c||{files:[]};
+ return`<div class="fg" data-form="skill"><label class="f">Nome<input class="in mono" value="${esc(x.n||'')}" placeholder="ex.: revisao-pr"><span class="hint">Minúsculas e hífen. É como o agente a chama.</span></label>
+ <label class="f">Quando usar<textarea class="in" style="min-height:64px" placeholder="Uma frase dizendo quando o agente deve usar esta skill">${esc(x.desc||'')}</textarea><span class="hint">Fica sempre no prompt: “Skills disponíveis: <b>${esc(x.n||'nome')}</b> — …”. Escreva para o agente decidir.</span></label>
+ <label class="f">Instruções<textarea class="in mono mem-ta" placeholder="# Passo a passo, em Markdown">${esc(x.body||'')}</textarea><span class="hint">Lidas só quando o agente usa a skill.</span></label>
+ <div><div class="k" style="margin:0 0 6px">Arquivos de apoio</div>${x.files.map(f=>`<div class="mem"><span class="ico" style="width:28px;height:28px">📄</span><div style="flex:1;min-width:0"><span class="mono" style="font-size:12.5px">${esc(f.n)}</span><br><small style="color:var(--sub)">${f.s}</small></div><button class="icon-btn" data-act="rmfile" title="Remover arquivo" aria-label="Remover arquivo">✕</button></div>`).join('')}
+ <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px"><button class="btn ghost sm" data-act="addfile">⭱ Anexar arquivo</button><button class="btn ghost sm" data-act="impskill">Importar SKILL.md</button></div><div class="hint" style="margin-top:6px">Ficam em <code>skills/${esc(x.n||'nome')}/</code> no computador do agente. Até 10 MB cada.</div></div></div>`}
 function openCfg(kind,id){app.dataset.pg='cfg';app.dataset.wide='false';
  if(kind==='mcp'){const m=MCPS.find(x=>x.id===id);$('#cName').textContent=m.n;
   const st=m.auth!=='oauth'?'':m.status==='ok'?'<div class="strip" style="margin-bottom:14px"><span style="color:var(--ok)">●</span> Conectado · o token renova sozinho</div>':'<div class="strip warn row" style="margin-bottom:14px">⚠ <span style="flex:1;min-width:180px">Autorização expirada. Os agentes que usam este MCP ficam sem ele até reconectar.</span><button class="btn sec2 sm own" data-reconn="'+m.id+'" >Reconectar</button></div>';
   $('#cBody').innerHTML=`<div class="view on">${nonown}${st}${mcpForm(m,1)}<p style="margin-top:16px"><button class="btn pri own" data-act="savecfg">Salvar</button> <button class="btn ghost own">Descartar</button></p><div class="danger own"><b>Excluir MCP</b><p style="color:var(--mut);margin:4px 0 10px;font-size:13px">Remove do cadastro e desliga em ${m.ag} ${m.ag===1?'agente':'agentes'}.</p><button class="btn dan" data-act="delcfg" data-n="${esc(m.n)}">Excluir ${esc(m.n)}</button></div></div>`}
+ else if(kind==='skill'){const x=SKILLS.find(v=>v.id===id);$('#cName').textContent=x.n;
+  $('#cBody').innerHTML=`<div class="view on">${nonown}${skillForm(x)}<p style="margin-top:16px"><button class="btn pri own" data-act="savecfg">Salvar</button> <button class="btn ghost own">Descartar</button></p><div class="danger own"><b>Excluir skill</b><p style="color:var(--mut);margin:4px 0 10px;font-size:13px">Remove do cadastro e desliga em ${skillAgents(x.id)} agentes e ${skillTeams(x.id)} ${skillTeams(x.id)===1?'time':'times'}.</p><button class="btn dan" data-act="delcfg" data-n="${esc(x.n)}">Excluir ${esc(x.n)}</button></div></div>`}
  else{const c=CLIS.find(x=>x.id===id);$('#cName').textContent=c.n;
   $('#cBody').innerHTML=`<div class="view on">${nonown}${!c.inst?'<div class="strip warn" style="margin-bottom:14px">⚠ <code>'+c.cmd+'</code> não está instalado no computador. Os agentes ligados a esta CLI não conseguem rodá-la.</div>':''}${cliForm(c)}<p style="margin-top:16px"><button class="btn pri own" data-act="savecfg">Salvar</button> <button class="btn ghost own">Descartar</button></p><div class="danger own"><b>Excluir CLI</b><p style="color:var(--mut);margin:4px 0 10px;font-size:13px">Remove do cadastro e das credenciais guardadas.</p><button class="btn dan" data-act="delcfg" data-n="${esc(c.n)}">Excluir ${esc(c.n)}</button></div></div>`}
- setPanel(true);$$('.lrow').forEach(r=>r.classList.toggle('picked',r.dataset.mcp===id||r.dataset.cli===id))}
+ setPanel(true);$$('.lrow').forEach(r=>r.classList.toggle('picked',r.dataset.mcp===id||r.dataset.cli===id||r.dataset.skillCfg===id))}
 $('#c-mcp').addEventListener('click',e=>{const r=e.target.closest('[data-mcp]');if(r&&!e.target.closest('[data-reconn]'))openCfg('mcp',r.dataset.mcp)});
+$('#c-skill').addEventListener('click',e=>{const r=e.target.closest('[data-skill-cfg]');if(r)openCfg('skill',r.dataset.skillCfg)});
 $('#c-cli').addEventListener('click',e=>{const r=e.target.closest('[data-cli]');if(r)openCfg('cli',r.dataset.cli)});
 $('#cBody').addEventListener('click',e=>{const s=e.target.closest('[data-act=savecfg]');if(s)busy(s,()=>toast('✓ Salvo'),700);const d=e.target.closest('[data-act=delcfg]');if(d)confirmDlg('Excluir “'+d.dataset.n+'”?','<p style="color:var(--mut)">Isto remove o cadastro e as credenciais guardadas. Não dá para desfazer.</p>','Excluir',()=>{setPanel(false);toast('🗑 '+esc(d.dataset.n)+' excluído')})});
 function mcpModal(){$('#mcpModalBody').innerHTML=mcpForm(null);$('#mcpOk').textContent='Criar MCP'}
+function skillModal(){$('#skillModalBody').innerHTML=skillForm(null)}
+$('#skillOk').onclick=function(){const f=$('#skillModalBody [data-form]'),nm=f.querySelector('.in').value.trim()||'nova-skill';busy(this,()=>{SKILLS.push({id:'n'+Date.now(),n:nm,desc:f.querySelector('textarea').value,body:'',files:[]});closeM($('#m-skill'));renderCfg();toast('✦ Skill <b>'+esc(nm)+'</b> criada')},800)};
+document.addEventListener('click',e=>{const b=e.target.closest('[data-act=addfile],[data-act=impskill],[data-act=rmfile]');if(!b)return;const a=b.dataset.act;if(a==='rmfile'){b.closest('.mem').remove()}else toast(a==='addfile'?'⭱ Escolha o arquivo (até 10 MB)':'Importar um SKILL.md: nome, descrição e instruções são preenchidos')});
 function cliModal(){$('#cliModalBody').innerHTML=cliForm(null)}
 const KNOWN={gh:'/opt/homebrew/bin/gh',aws:'/usr/local/bin/aws',git:'/usr/bin/git'};
 let vt=null;
@@ -907,7 +954,7 @@ document.addEventListener('click',e=>{
  const g=e.target.closest('[data-go]');if(g&&!g.closest('.wf')){go(g.dataset.go);if(g.dataset.cfg){cfgSec(g.dataset.cfg);if(g.dataset.open)openCfg('mcp',g.dataset.open)}return}
  const m=e.target.closest('[data-modal]');if(m){e.stopPropagation();const id=m.dataset.modal;
   if(id==='nf'||id==='up'){const t=targetNode(),w=t?t.p:treeKey()+'/';$('#nfWhere').textContent=w;$('#upWhere').textContent=w}
-  if(id==='mcp')mcpModal();if(id==='cli')cliModal();if(id==='time')timeModal();openM(id);return}
+  if(id==='mcp')mcpModal();if(id==='cli')cliModal();if(id==='skill')skillModal();if(id==='time')timeModal();openM(id);return}
  const sg=e.target.closest('.sg[data-bind] button');if(sg){const bar=sg.parentElement,f=bar.closest('[data-form]');bar.querySelectorAll('button').forEach(b=>b.classList.toggle('on',b===sg));f.dataset[bar.dataset.bind]=sg.dataset.val;if(f.closest('#m-mcp'))$('#mcpOk').textContent=f.dataset.type==='http'&&f.dataset.auth==='oauth'?'Criar e conectar':'Criar MCP';return}
  const sw=e.target.closest('button.sw');if(sw&&!sw.closest('[data-tool],[data-conn]')){const o=sw.classList.toggle('on');sw.setAttribute('aria-checked',o);return}
  const a=e.target.closest('[data-act]');if(a){const k=a.dataset.act;
@@ -923,7 +970,7 @@ const W={arq:()=>{go('arquivos');setRoot('ws');setFs('ok')},dev:()=>{go('arquivo
  img:()=>{go('arquivos');setFs('ok');setRoot('ws');openSet.add('workspace/assets/');renderFs();openFile('workspace/assets/logo.png')},
  chat:()=>go('chat'),ferr:()=>{go('agentes');setAgTab('ag');openAgent('renato','ferr')},conx:()=>{go('agentes');setAgTab('ag');openAgent('renato','conx')},mem:()=>{go('agentes');setAgTab('ag');openAgent('yardie','mem')},
  mcp:()=>{go('config');cfgSec('mcp');openCfg('mcp','notion')},cli:()=>{go('config');cfgSec('cli');openCfg('cli','vercel')},
- time:()=>{go('agentes');setAgTab('tm');openTeam('dev','geral')},tmem:()=>{go('agentes');setAgTab('tm');openTeam('dev','mem')},novotime:()=>{go('agentes');setAgTab('tm');timeModal();openM('time')}};
+ time:()=>{go('agentes');setAgTab('tm');openTeam('dev','geral')},skills:()=>{go('agentes');setAgTab('ag');openAgent('renato','skills')},skill:()=>{go('config');cfgSec('skill');openCfg('skill','deploy')},tskills:()=>{go('agentes');setAgTab('tm');openTeam('dev','skills')},tmem:()=>{go('agentes');setAgTab('tm');openTeam('dev','mem')},novotime:()=>{go('agentes');setAgTab('tm');timeModal();openM('time')}};
 $$('.wf [data-w]').forEach(b=>b.onclick=()=>{const k=b.dataset.w;if(k!=='load'&&k!=='off'&&k!=='vazio')fsMode='ok';W[k]();$$('.wf button').forEach(x=>x.classList.toggle('on',x===b))});
 renderFs();renderCards();renderCfg();
 </script>
