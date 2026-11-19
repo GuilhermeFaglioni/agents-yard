@@ -111,9 +111,10 @@ Migração `0015_*` ou posterior:
 
 - Em árvore atribuída a time, o prompt de sistema do líder instrui divisão por arquivo/área,
   ordenação de dependências, criação de subtarefa de revisão, criação de subtarefas de correção e
-  nova revisão até aprovação, aviso no canal de origem por
-  `send_message` e uso exclusivo da pasta do time para entregáveis. `tasks/<raiz>` é scratch sem
-  cópias. Prompts de membros incluem a regra de pasta e instrução para reportar bloqueios.
+  nova revisão até aprovação e uso exclusivo da pasta do time para entregáveis. `tasks/<raiz>` é
+  scratch sem cópias. Prompts de membros incluem a regra de pasta e instrução para reportar
+  bloqueios. O sistema publica o cartão da tarefa raiz ao concluir, bloquear ou cancelar; `send_message`
+  continua disponível para comunicações pedidas pela tarefa.
 - Uma subtarefa de revisão chama `submit_review` com `verdict=approved|changes_requested` e
   apontamentos. `changes_requested` registra evento na raiz e acorda o responsável pai. A raiz
   não pode ser enviada enquanto o último veredito pedir mudanças ou houver ciclo de correção aberto.
@@ -185,6 +186,62 @@ SkillDTO = {
 } // metadados; nunca inclui instruções ou bytes dos anexos
 StepDTO.kind += 'memory_updated'|'team_memory_updated'|'skill_used'
 ```
+
+### Chat de tarefas (passo 7.15)
+
+`MessageDTO` do canal acrescenta `taskRef: {id:string,status:'done'|'blocked'|'canceled}|null`.
+Mensagens comuns e âncoras de tarefa têm `taskRef: null`. Ao fechar uma tarefa raiz, o servidor
+insere no canal de origem uma mensagem `author:{kind:'system'}`, `taskId:<id da raiz>` e
+`taskRef:{id:<id da raiz>,status}`. O corpo é `Tarefa concluída: <title>`, `Tarefa bloqueada:
+<title>` ou `Tarefa cancelada: <title>`. A mensagem entra na ordem normal do canal e é entregue
+por `message.created {type,message}` após commit.
+
+```ts
+type TaskRefDTO = { id: string; status: 'done' | 'blocked' | 'canceled' };
+type BrainErrorCode = 'machine_offline'|'cli_missing'|'cli_not_logged_in'|
+  'plan_limit'|'session_lost'|'timeout'|'crashed'|'canceled'|'protocol'|
+  'empty_reply'|'unknown';
+type RunDTO = {
+  id:string; agentId:string; channelId:string|null; triggerMessageId:string;
+  status:'queued'|'running'|'waiting_approval'|'waiting_input'|'waiting_agents'|
+    'done'|'failed'|'canceled';
+  errorCode:BrainErrorCode|'stale'|null;
+  reason:'mention'|'chief'|'handoff'|'task'|'verify'|'dm'|'message'|`child_${string}`;
+  taskId:string|null; parentRunId:string|null; task:string|null; updatedAt:string;
+};
+type StepDTO = {
+  runId:string; channelId:string|null; taskId:string|null; seq:number;
+  kind:'tool_call'|'tool_result'|'delegate'|'message_sent'|'final'|
+    'memory_updated'|'team_memory_updated'|'skill_used';
+  to?:string; targetChannelId?:string; messageId?:string; toolUseId:string|null;
+  name:string|null; agent:string|null; task:string|null; summary:string;
+  data?:unknown; ok:boolean|null; createdAt:string;
+};
+type TaskRunDTO = RunDTO & { steps: StepDTO[] };
+type TaskRunsDTO = { rootTaskId: string; runs: TaskRunDTO[] };
+```
+
+- `GET /api/orgs/:orgId/tasks/:taskId/runs` → `TaskRunsDTO`. `taskId` pode identificar a raiz
+  ou uma subtarefa; a resposta sempre contém a árvore inteira, com cada `RunDTO` e até 50 passos
+  visíveis por execução em ordem de sequência. Requer sessão, associação à organização e acesso
+  à tarefa pedida e à raiz.
+- `GET /api/orgs/:orgId/channels/:channelId/messages` mantém `messages`, `tasks`, `approvals` e
+  `questions`; `runs` e `steps` não incluem execuções `reason:'task'|'verify'` nem razões com
+  prefixo `child_`. Os cartões de pergunta/aprovação seguem visíveis mesmo quando sua execução
+  não aparece como item da timeline. Mensagens produzidas por `send_message` continuam em
+  `messages`.
+- Evento WebSocket `task.runs.updated {type:'task.runs.updated',rootTaskId,taskId,runId}` é enviado
+  após mudança de estado ou passo de uma execução da árvore e autoriza viewers da tarefa raiz.
+  Eventos `run.delta`, `run.step` e `run.updated` de execuções com tarefa não são enviados à
+  timeline; o cliente busca novamente `GET .../tasks/:rootTaskId/runs` para hidratar a atividade.
+- Notificação WebSocket `notification {type:'notification',kind:'task_done'|'task_blocked'|
+  'task_cancelled',channelId:string|null,taskId,title}` é privada ao membro destinatário. O
+  servidor notifica o criador quando é membro humano. O modelo atual só persiste verificador
+  agente (`verifierAgentId`); `null` indica revisão humana sem identificar um membro verificador,
+  então não há destinatário humano adicional para notificar.
+- Cartão e notificação são criados uma vez em cada transição da raiz para `done`, `blocked` ou
+  `canceled`; ambos são persistidos/publicados depois da transação. Fechamento de subtarefa não
+  cria cartão de conclusão da raiz.
 
 - Arquivos:
   - `GET /files?root=workspace|team:<id>|agent:<id>&path=<relative>` → `{entries}`;
