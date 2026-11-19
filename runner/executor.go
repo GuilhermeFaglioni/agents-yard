@@ -355,7 +355,7 @@ func runTurnWithTimeoutAndMCPAndMigration(ctx context.Context, turn brainTurnWir
 	if turn.Tools != nil {
 		nativeTools = strings.Join(turn.Tools, ",")
 	}
-	args := []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--setting-sources", "", "--disable-slash-commands", "--no-chrome", "--tools", nativeTools, "--permission-mode", "acceptEdits", "--permission-prompts", "host"}
+	args := []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--setting-sources", "", "--restricted", "--disable-slash-commands", "--no-chrome", "--tools", nativeTools, "--permission-mode", "manual", "--permission-prompts", "host"}
 	if bridge != nil {
 		args = append(args, "--mcp-config", bridge.configPath, "--strict-mcp-config", "--allowedTools", "mcp__yard", "--permission-prompt-tool", "mcp__yard__permission")
 	}
@@ -375,7 +375,7 @@ func runTurnWithTimeoutAndMCPAndMigration(ctx context.Context, turn brainTurnWir
 	}
 	cmd := exec.Command(bin, args...)
 	cmd.Dir = workDir
-	cmd.Env = os.Environ()
+	cmd.Env = append(os.Environ(), "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1", "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -719,7 +719,8 @@ func createSandboxSettingsFile(orgID string, eligibleSkills map[string]struct{},
 		}
 	}
 	settings := struct {
-		Sandbox struct {
+		AutoMemoryEnabled bool `json:"autoMemoryEnabled"`
+		Sandbox           struct {
 			Enabled                  bool `json:"enabled"`
 			AutoAllowBashIfSandboxed bool `json:"autoAllowBashIfSandboxed"`
 			AllowUnsandboxedCommands bool `json:"allowUnsandboxedCommands"`
@@ -732,6 +733,7 @@ func createSandboxSettingsFile(orgID string, eligibleSkills map[string]struct{},
 			} `json:"network"`
 		} `json:"sandbox"`
 	}{}
+	settings.AutoMemoryEnabled = false
 	settings.Sandbox.Enabled = true
 	settings.Sandbox.AutoAllowBashIfSandboxed = true
 	settings.Sandbox.AllowUnsandboxedCommands = true

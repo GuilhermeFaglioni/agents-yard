@@ -514,7 +514,8 @@ func TestSandboxSettingsArePassedPrivateAndRemovedAfterTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	var settings struct {
-		Sandbox struct {
+		AutoMemoryEnabled *bool `json:"autoMemoryEnabled"`
+		Sandbox           struct {
 			Enabled                  bool `json:"enabled"`
 			AutoAllowBashIfSandboxed bool `json:"autoAllowBashIfSandboxed"`
 			AllowUnsandboxedCommands bool `json:"allowUnsandboxedCommands"`
@@ -529,7 +530,7 @@ func TestSandboxSettingsArePassedPrivateAndRemovedAfterTurn(t *testing.T) {
 	if err := json.Unmarshal(settingsData, &settings); err != nil {
 		t.Fatalf("invalid sandbox settings JSON: %v", err)
 	}
-	if !settings.Sandbox.Enabled || !settings.Sandbox.AutoAllowBashIfSandboxed || !settings.Sandbox.AllowUnsandboxedCommands {
+	if settings.AutoMemoryEnabled == nil || *settings.AutoMemoryEnabled || !settings.Sandbox.Enabled || !settings.Sandbox.AutoAllowBashIfSandboxed || !settings.Sandbox.AllowUnsandboxedCommands {
 		t.Fatalf("sandbox flags were not enabled: %+v", settings.Sandbox)
 	}
 	for _, want := range []string{filepath.Join(userHome(), ".ssh"), filepath.Join(runnerHome, "config.json"), filepath.Join(runnerHome, "git"), filepath.Join(runnerHome, "run")} {
@@ -734,10 +735,13 @@ func TestA4PromptIsStdinAndResumeIsAnArgument(t *testing.T) {
 		t.Fatal(err)
 	}
 	args := strings.Split(strings.TrimSpace(string(argsData)), "\n")
-	for _, required := range []string{"-p", "--input-format", "stream-json", "--output-format", "--verbose", "--include-partial-messages", "--setting-sources", "", "--disable-slash-commands", "--no-chrome", "--tools", "Read,Glob,Grep", "--permission-mode", "acceptEdits", "--permission-prompts", "host", "--mcp-config", "--strict-mcp-config", "--allowedTools", "mcp__yard", "--permission-prompt-tool", "mcp__yard__permission", "--append-system-prompt-file", "--model", "sonnet", "--resume", resume} {
+	for _, required := range []string{"-p", "--input-format", "stream-json", "--output-format", "--verbose", "--include-partial-messages", "--setting-sources", "", "--restricted", "--disable-slash-commands", "--no-chrome", "--tools", "Read,Glob,Grep", "--permission-mode", "manual", "--permission-prompts", "host", "--mcp-config", "--strict-mcp-config", "--allowedTools", "mcp__yard", "--permission-prompt-tool", "mcp__yard__permission", "--append-system-prompt-file", "--model", "sonnet", "--resume", resume} {
 		if !slices.Contains(args, required) {
 			t.Errorf("A4: missing CLI arg %q in %q", required, args)
 		}
+	}
+	if slices.Contains(args, "--safe-mode") {
+		t.Fatal("A8: safe mode disables the Yard MCP server")
 	}
 	if slices.Contains(args, "prompt only on stdin") {
 		t.Fatal("A4: prompt must not be in argv")
@@ -772,6 +776,11 @@ func TestA4PromptIsStdinAndResumeIsAnArgument(t *testing.T) {
 	}
 	if strings.Contains(string(env), "private-turn-token") {
 		t.Fatal("A10: toolToken leaked into CLI environment")
+	}
+	for _, setting := range []string{"CLAUDE_CODE_DISABLE_AUTO_MEMORY=1", "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1"} {
+		if !strings.Contains(string(env), setting) {
+			t.Errorf("A8: host memory loading must be disabled for every runner turn: missing %q", setting)
+		}
 	}
 	stdin, err := os.ReadFile(stdinFile)
 	if err != nil {

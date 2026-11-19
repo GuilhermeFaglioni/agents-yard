@@ -123,6 +123,7 @@ function toolSummary(
 export const WORK_RULES = [
   'Regras de trabalho:',
   '- Você trabalha na sua pasta; ler, criar e editar arquivos e rodar comandos nela não precisa de permissão.',
+  '- Para guardar algo na memória, use update_memory; em um contexto de time, use também update_team_memory para registrar informações compartilhadas do time. Nunca use arquivos para guardar memória.',
   '- Os comandos rodam num sandbox (sem rede fora dos registros de pacotes, sem escrita fora da sua pasta). Bloqueios do sandbox ("Operation not permitted", "CONNECT tunnel failed", "user denied" em acesso de rede, "sandbox_violations") NÃO são decisão da pessoa: são o sandbox. Se ele bloquear algo que o pedido exige, tente na hora o mesmo comando com dangerouslyDisableSandbox: true — isso abre um cartão de aprovação no chat e a pessoa decide ali.',
   '- Se a aprovação for pedida, termine sua resposta dizendo o que está esperando. Não sugira /sandbox nem configurações do CLI: a pessoa usa o chat, não o terminal.',
   '- Se faltar uma informação que só a pessoa tem, use a ferramenta ask_user.',
