@@ -28,7 +28,15 @@ export type StepDTO = {
   channelId: string | null;
   taskId: string | null;
   seq: number;
-  kind: 'tool_call' | 'tool_result' | 'delegate' | 'message_sent' | 'final';
+  kind:
+    | 'tool_call'
+    | 'tool_result'
+    | 'delegate'
+    | 'message_sent'
+    | 'final'
+    | 'memory_updated'
+    | 'team_memory_updated'
+    | 'skill_used';
   to?: string;
   targetChannelId?: string;
   messageId?: string;
@@ -37,16 +45,29 @@ export type StepDTO = {
   agent: string | null;
   task: string | null;
   summary: string;
+  data?: unknown;
   ok: boolean | null;
   createdAt: string;
 };
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+export const TOOL_NAMES = [
+  'Read',
+  'Glob',
+  'Grep',
+  'Write',
+  'Edit',
+  'Bash',
+  'WebFetch',
+  'WebSearch',
+] as const;
+export type ToolName = (typeof TOOL_NAMES)[number];
 export type AgentDTO = {
   id: string;
   handle: string;
   name: string;
   description: string;
   instructions: string;
+  tools: ToolName[];
   model: string | null;
   effort: Effort | null;
   role: 'agent' | 'workspace_bot';

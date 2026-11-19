@@ -146,6 +146,7 @@ it('hydrates task references and sends them only to channel members', async () =
           name: 'Reviewer',
           description: '',
           instructions: '',
+          tools: ['Read', 'Glob', 'Grep', 'Write', 'Edit', 'Bash'],
           model: null,
           effort: null,
           role: 'agent',

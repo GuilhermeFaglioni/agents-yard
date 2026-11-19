@@ -209,5 +209,6 @@ export type {
   TaskEventKind,
   TaskStatus,
   TeamDTO,
+  ToolName,
 } from './types';
-export { EngineError, enginePackage } from './types';
+export { EngineError, enginePackage, TOOL_NAMES } from './types';

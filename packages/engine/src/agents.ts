@@ -2,7 +2,7 @@ import type { Db } from '@agents-yard/db';
 import { newId, schema } from '@agents-yard/db';
 import { and, desc, eq, inArray, isNull, or } from 'drizzle-orm';
 import { TeamError } from './team-error';
-import type { AgentDTO } from './types';
+import { type AgentDTO, TOOL_NAMES, type ToolName } from './types';
 
 export type AgentInput = {
   handle: string;
@@ -13,11 +13,21 @@ export type AgentInput = {
   effort?: AgentDTO['effort'];
   avatar?: unknown | null;
   channelIds?: string[];
+  tools?: ToolName[];
 };
 
 export type AgentPatch = Partial<Omit<AgentInput, 'channelIds'>> & {
   avatar?: unknown | null;
+  tools?: ToolName[];
 };
+
+function validTools(tools: readonly string[]) {
+  return (
+    tools.length <= TOOL_NAMES.length &&
+    tools.every((tool) => TOOL_NAMES.includes(tool as ToolName)) &&
+    new Set(tools).size === tools.length
+  );
+}
 
 const toAgentDTO = (row: typeof schema.agents.$inferSelect): AgentDTO => ({
   id: row.id,
@@ -25,6 +35,7 @@ const toAgentDTO = (row: typeof schema.agents.$inferSelect): AgentDTO => ({
   name: row.name,
   description: row.description,
   instructions: row.instructions,
+  tools: (row.tools ?? [...TOOL_NAMES.slice(0, 6)]) as ToolName[],
   model: row.model,
   effort: row.effort as AgentDTO['effort'],
   role: row.role as AgentDTO['role'],
@@ -152,6 +163,8 @@ export async function createAgent(
   orgId: string,
   input: AgentInput,
 ): Promise<AgentDTO> {
+  if (input.tools && !validTools(input.tools))
+    throw new TeamError(400, 'invalid_body', 'Invalid tools');
   const [duplicate] = await db
     .select({ id: schema.agents.id })
     .from(schema.agents)
@@ -195,6 +208,7 @@ export async function createAgent(
           name: input.name,
           description: input.description ?? '',
           instructions: input.instructions,
+          tools: input.tools ?? [...TOOL_NAMES.slice(0, 6)],
           brain: 'claude_code',
           model: input.model ?? null,
           effort: input.effort ?? null,
@@ -228,6 +242,8 @@ export async function updateAgent(
   agentId: string,
   patch: AgentPatch,
 ): Promise<AgentDTO> {
+  if (patch.tools && !validTools(patch.tools))
+    throw new TeamError(400, 'invalid_body', 'Invalid tools');
   const [existing] = await db
     .select()
     .from(schema.agents)
@@ -269,6 +285,7 @@ export async function updateAgent(
         ...(patch.model === undefined ? {} : { model: patch.model }),
         ...(patch.effort === undefined ? {} : { effort: patch.effort }),
         ...(patch.avatar === undefined ? {} : { avatar: patch.avatar }),
+        ...(patch.tools === undefined ? {} : { tools: patch.tools }),
       })
       .where(
         and(eq(schema.agents.id, agentId), isNull(schema.agents.deletedAt)),
