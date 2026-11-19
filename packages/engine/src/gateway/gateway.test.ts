@@ -257,6 +257,72 @@ it('lets a member agent update only the memory of its active team task', async (
   }
 });
 
+it('offers team memory in ordinary runs and resolves only an authorized team', async () => {
+  const f = await createEngineFixture();
+  try {
+    const alpha = await f.engine.createTeam(f.orgId, {
+      name: 'Alpha',
+      leaderAgentId: f.yardieId,
+    });
+    const beta = await f.engine.createTeam(f.orgId, {
+      name: 'Beta',
+      leaderAgentId: f.outsiderAgentId,
+    });
+    await f.engine.addTeamMember(f.orgId, beta.id, f.yardieId);
+    const ctx = await runningContext(f);
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish() {} },
+    });
+    const tool = (await gateway.listTools(ctx)).find(
+      ({ name }) => name === 'update_team_memory',
+    );
+    expect(tool).toBeDefined();
+    expect(tool?.inputSchema).toMatchObject({
+      required: ['mode', 'text'],
+      properties: { team: { type: 'string' } },
+    });
+
+    expect(
+      await gateway.call(ctx, {
+        name: 'update_team_memory',
+        input: { mode: 'replace', text: 'ambiguous' },
+      }),
+    ).toMatchObject({
+      isError: true,
+      content: expect.stringContaining('Alpha'),
+    });
+    expect(
+      await gateway.call(ctx, {
+        name: 'update_team_memory',
+        input: { mode: 'replace', text: 'authorized', team: 'Beta' },
+      }),
+    ).toMatchObject({ isError: false });
+    expect(
+      await gateway.call(ctx, {
+        name: 'update_team_memory',
+        input: { mode: 'replace', text: 'forbidden', team: 'not-a-member' },
+      }),
+    ).toMatchObject({ isError: true });
+    const [updated] = await f.db
+      .select({ memory: schema.teams.memory })
+      .from(schema.teams)
+      .where(eq(schema.teams.id, beta.id));
+    expect(updated?.memory).toBe('authorized');
+
+    await f.db
+      .update(schema.agentRuns)
+      .set({ reason: 'verify' })
+      .where(eq(schema.agentRuns.id, ctx.runId));
+    expect(
+      (await gateway.listTools(ctx)).map(({ name }) => name),
+    ).not.toContain('update_team_memory');
+  } finally {
+    await f.close();
+  }
+});
+
 it('expõe ferramentas de tarefa somente no contexto task ou verify', async () => {
   const f = await createEngineFixture();
   try {
@@ -1582,7 +1648,10 @@ it('A7: unknown tools and malformed permission inputs are denied without excepti
   const f = await createEngineFixture();
   try {
     const ctx = await runningContext(f);
-    await f.db.update(schema.agents).set({ tools: ['Read', 'WebFetch', 'WebSearch'] }).where(eq(schema.agents.id, ctx.agentId));
+    await f.db
+      .update(schema.agents)
+      .set({ tools: ['Read', 'WebFetch', 'WebSearch'] })
+      .where(eq(schema.agents.id, ctx.agentId));
     const gateway = createToolGateway({
       db: f.db,
       queue: f.queue,
@@ -1605,13 +1674,17 @@ it('A7: unknown tools and malformed permission inputs are denied without excepti
       expect(result.message?.length ?? 0).toBeGreaterThan(0);
     }
     const available = await gateway.permission(ctx, {
-      tool: 'WebFetch', input: { url: 'https://example.com' },
-      workdir: '/work/agent', home: '/home/runner',
+      tool: 'WebFetch',
+      input: { url: 'https://example.com' },
+      workdir: '/work/agent',
+      home: '/home/runner',
     });
     expect(available.behavior).toBe('allow');
     const availableSearch = await gateway.permission(ctx, {
-      tool: 'WebSearch', input: { query: 'yard' },
-      workdir: '/work/agent', home: '/home/runner',
+      tool: 'WebSearch',
+      input: { query: 'yard' },
+      workdir: '/work/agent',
+      home: '/home/runner',
     });
     expect(availableSearch.behavior).toBe('allow');
     const unavailableMalformed = await gateway.permission(ctx, {

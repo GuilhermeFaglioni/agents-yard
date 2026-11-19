@@ -102,21 +102,26 @@ Migração `0015_*` ou posterior:
 
 ## §4 Motor, ferramentas e memórias
 
-- O prompt inclui memória não vazia do agente como `Sua memória: <texto>`. Em execução com
-  contexto de time, soma a memória daquele time como `Memória do time: <texto>`. Em execução sem
-  time, nenhuma memória de time é incluída. Memória não é enviada para `verify`.
+- O prompt inclui memória não vazia do agente como `Sua memória: <texto>`. Em toda execução
+  diferente de `verify`, inclui a memória não vazia de cada time do qual o agente é membro ou
+  líder no formato `Memória do time <nome>: <texto>`. O time ativo aparece primeiro; os demais
+  aparecem em ordem determinística pelo nome. Agentes que não pertencem a um time não recebem
+  memória de time. Memória não é enviada para `verify`.
 - `update_memory` é ferramenta da ponte Yard em turnos normais e task, não em `verify`:
   `{mode:'append'|'replace',text}`. `append` separa textos não vazios com uma quebra de
   linha. Resultado final acima de 8.000 caracteres, agente inexistente ou execução inativa retorna
   `isError` sem mutação. Atualização e passo `memory_updated` são atômicos; evento de passo
   só é publicado após commit. Membros da organização podem ler a memória do agente; só owner pode
   editar pela API/web.
-- `update_team_memory` é ferramenta da ponte Yard com `{mode:'append'|'replace',text}`,
-  disponível somente em execução no contexto de um time, não em `verify`. Ela escreve a memória
-  do time ativo; o agente executor precisa ser membro desse time. Assim, qualquer membro do time
-  pode atualizá-la por execução, sem exigir papel owner. Mesmas regras de append/limite/atomicidade
-  se aplicam. Gera `team_memory_updated` sem conteúdo da memória. Na tela do time, qualquer
-  membro também pode editar manualmente.
+- `update_team_memory` é ferramenta da ponte Yard, disponível em toda execução diferente de
+  `verify` para agente que pertença a pelo menos um time. Recebe
+  `{mode:'append'|'replace',text,team?:string}`, onde `team` é nome ou ID. Se omitido, usa o time
+  ativo; sem time ativo, usa o único time do agente; se houver mais de um, retorna `isError`
+  listando os times do agente. Solicitação de time ao qual o agente não pertença como membro ou
+  líder retorna `isError`. A ferramenta escreve somente no time resolvido. Qualquer membro pode
+  atualizá-la por execução, sem exigir papel owner. Mesmas regras de append/limite/atomicidade se
+  aplicam. Gera `team_memory_updated` sem conteúdo da memória. Na tela do time, qualquer membro
+  também pode editar manualmente.
 - `agents.tools` limita as ferramentas nativas passadas ao CLI. `WebFetch` e `WebSearch` só
   aparecem quando selecionadas e não pedem aprovação. `Bash`, `Edit` e `Write` passam pelo
   gateway conforme a política atual. `Read`, `Glob` e `Grep` não pedem aprovação quando

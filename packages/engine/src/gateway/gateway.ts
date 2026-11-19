@@ -682,37 +682,31 @@ export function createToolGateway(deps: {
           },
         },
       });
-      const [teamContext] = run.taskId
-        ? await db
-            .select({ teamId: schema.teams.id })
-            .from(schema.tasks)
-            .innerJoin(
-              schema.teams,
-              eq(schema.teams.id, schema.tasks.assigneeTeamId),
-            )
-            .leftJoin(
-              schema.teamMembers,
-              and(
-                eq(schema.teamMembers.teamId, schema.teams.id),
-                eq(schema.teamMembers.agentId, ctx.agentId),
-              ),
-            )
-            .where(
-              and(
-                eq(schema.tasks.id, run.taskId),
-                eq(schema.tasks.orgId, ctx.orgId),
-                isNull(schema.teams.deletedAt),
-                or(
-                  eq(schema.teamMembers.agentId, ctx.agentId),
-                  eq(schema.teams.leaderAgentId, ctx.agentId),
-                ),
-              ),
-            )
-        : [];
-      if (teamContext)
+      const agentTeams = await db
+        .select({ id: schema.teams.id })
+        .from(schema.teams)
+        .leftJoin(
+          schema.teamMembers,
+          and(
+            eq(schema.teamMembers.teamId, schema.teams.id),
+            eq(schema.teamMembers.agentId, ctx.agentId),
+          ),
+        )
+        .where(
+          and(
+            eq(schema.teams.orgId, ctx.orgId),
+            isNull(schema.teams.deletedAt),
+            or(
+              eq(schema.teamMembers.agentId, ctx.agentId),
+              eq(schema.teams.leaderAgentId, ctx.agentId),
+            ),
+          ),
+        );
+      if (agentTeams.length > 0)
         tools.push({
           name: 'update_team_memory',
-          description: 'Atualize a memória compartilhada do time desta tarefa.',
+          description:
+            'Atualize a memória compartilhada de um time ao qual você pertence; informe team se houver mais de uma opção.',
           inputSchema: {
             type: 'object',
             additionalProperties: false,
@@ -720,6 +714,7 @@ export function createToolGateway(deps: {
             properties: {
               mode: { type: 'string', enum: ['append', 'replace'] },
               text: { type: 'string', maxLength: 8000 },
+              team: { type: 'string', minLength: 1 },
             },
           },
         });
@@ -1966,7 +1961,11 @@ export function createToolGateway(deps: {
       (mode !== 'append' && mode !== 'replace') ||
       typeof text !== 'string' ||
       Array.from(text).length > 8000 ||
-      Object.keys(input).some((key) => key !== 'mode' && key !== 'text')
+      (input.team !== undefined &&
+        (typeof input.team !== 'string' || input.team.length === 0)) ||
+      Object.keys(input).some(
+        (key) => key !== 'mode' && key !== 'text' && key !== 'team',
+      )
     )
       return {
         content:
@@ -2011,44 +2010,90 @@ export function createToolGateway(deps: {
         if (!agent) return { error: 'Agente inexistente.' };
         previous = agent.memory;
       } else {
-        if (!run.taskId)
-          return {
-            error:
-              'update_team_memory exige uma execução no contexto de um time.',
-          };
-        const [team] = await tx
+        const teams = await tx
           .select({
             id: schema.teams.id,
+            name: schema.teams.name,
             memory: schema.teams.memory,
-            leaderAgentId: schema.teams.leaderAgentId,
           })
-          .from(schema.tasks)
-          .innerJoin(
-            schema.teams,
-            eq(schema.teams.id, schema.tasks.assigneeTeamId),
+          .from(schema.teams)
+          .leftJoin(
+            schema.teamMembers,
+            and(
+              eq(schema.teamMembers.teamId, schema.teams.id),
+              eq(schema.teamMembers.agentId, ctx.agentId),
+            ),
           )
           .where(
             and(
-              eq(schema.tasks.id, run.taskId),
-              eq(schema.tasks.orgId, ctx.orgId),
+              eq(schema.teams.orgId, ctx.orgId),
+              isNull(schema.teams.deletedAt),
+              or(
+                eq(schema.teamMembers.agentId, ctx.agentId),
+                eq(schema.teams.leaderAgentId, ctx.agentId),
+              ),
+            ),
+          );
+        if (!teams.length)
+          return { error: 'Agente não pertence a nenhum time.' };
+        let requestedTeam: (typeof teams)[number] | undefined;
+        if (typeof input.team === 'string') {
+          requestedTeam = teams.find(
+            ({ id, name }) => id === input.team || name === input.team,
+          );
+          if (!requestedTeam)
+            return {
+              error: `Agente não pertence ao time solicitado. Times do agente: ${teams
+                .map(({ name }) => name)
+                .sort((a, b) => a.localeCompare(b))
+                .join(', ')}.`,
+            };
+        } else {
+          const [active] = run.taskId
+            ? await tx
+                .select({ teamId: schema.teams.id })
+                .from(schema.tasks)
+                .innerJoin(
+                  schema.teams,
+                  eq(schema.teams.id, schema.tasks.assigneeTeamId),
+                )
+                .where(
+                  and(
+                    eq(schema.tasks.id, run.taskId),
+                    eq(schema.tasks.orgId, ctx.orgId),
+                    isNull(schema.teams.deletedAt),
+                  ),
+                )
+            : [];
+          if (active) {
+            requestedTeam = teams.find(({ id }) => id === active.teamId);
+            if (!requestedTeam)
+              return { error: 'Agente não pertence ao time ativo.' };
+          } else if (teams.length === 1) {
+            requestedTeam = teams[0];
+          }
+          if (!requestedTeam)
+            return {
+              error: `Informe team: há mais de um time disponível (${teams
+                .map(({ name }) => name)
+                .sort((a, b) => a.localeCompare(b))
+                .join(', ')}).`,
+            };
+        }
+        const [team] = await tx
+          .select({ memory: schema.teams.memory })
+          .from(schema.teams)
+          .where(
+            and(
+              eq(schema.teams.id, requestedTeam.id),
+              eq(schema.teams.orgId, ctx.orgId),
               isNull(schema.teams.deletedAt),
             ),
           )
           .for('update');
-        if (!team) return { error: 'Não há time ativo nesta execução.' };
-        const [membership] = await tx
-          .select({ agentId: schema.teamMembers.agentId })
-          .from(schema.teamMembers)
-          .where(
-            and(
-              eq(schema.teamMembers.teamId, team.id),
-              eq(schema.teamMembers.agentId, ctx.agentId),
-            ),
-          );
-        if (!membership && team.leaderAgentId !== ctx.agentId)
-          return { error: 'Agente não pertence ao time ativo.' };
+        if (!team) return { error: 'Time inexistente.' };
         previous = team.memory;
-        teamId = team.id;
+        teamId = requestedTeam.id;
       }
       const next =
         mode === 'replace'
