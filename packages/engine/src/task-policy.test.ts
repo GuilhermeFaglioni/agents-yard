@@ -36,5 +36,6 @@ it('falls back to human review and preserves an explicit human choice', () => {
 it('keeps a review rejection open for fixes and blocks after three rounds', () => {
   expect(reviewCycleStatus(1)).toBe('fixes_required');
   expect(reviewCycleStatus(2)).toBe('fixes_required');
-  expect(reviewCycleStatus(3)).toBe('human_decision');
+  expect(reviewCycleStatus(3)).toBe('fixes_required');
+  expect(reviewCycleStatus(4)).toBe('human_decision');
 });

@@ -3261,7 +3261,8 @@ it('runs verification with a different agent from the task assignee', async () =
     await f.engine.executeRun(verifyRunId);
 
     expect(turnAgents).toEqual([f.yardieId, verifierId]);
-    expect(verifyTurn).toMatchObject({ tools: ['Read', 'Glob', 'Grep'] });
+    expect(verifyTurn).toMatchObject({ tools: ['Read', 'Glob', 'Grep', 'Bash'], verify: true });
+    expect(verifyTurn?.verifyRoots).toContain(`tasks/${task.id.slice(0, 12)}`);
     expect(verifyTurn?.addDirs).toContain(
       `orgs/${f.orgId}/teams/${verificationTeam.id}`,
     );
@@ -3280,7 +3281,7 @@ it('runs verification with a different agent from the task assignee', async () =
     expect(verifyTurn?.prompt).toContain('Child criterion');
     expect(verifyTurn?.prompt).toContain('sem entrega');
     expect(verifyTurn?.prompt).toContain(
-      'Você não executa a tarefa nem cria arquivos; só lê e dá o veredito com approve_task ou reject_task',
+      'Rode os comandos citados nos critérios',
     );
     expect(verifyTurn?.prompt).not.toContain(channelMarker);
     expect(verifyTurn?.prompt).not.toContain('Contexto recente do canal');
@@ -3293,7 +3294,7 @@ it('runs verification with a different agent from the task assignee', async () =
   }
 });
 
-it('instructs team leaders to place shared deliverables in the task folder', async () => {
+it('gives team leaders invisible delegation, review, fix, channel, and folder guidance', async () => {
   const turns: BrainTurn[] = [];
   const f = await createEngineFixture(() => ({
     kind: 'claude_code',
@@ -3330,10 +3331,11 @@ it('instructs team leaders to place shared deliverables in the task folder', asy
 
     await f.engine.executeRun(runId);
 
-    expect(turns[0]?.prompt).toContain('Distribua o trabalho');
-    expect(turns[0]?.prompt).toContain(
-      'escreva os entregáveis na pasta compartilhada da tarefa',
-    );
+    expect(turns[0]?.prompt).toContain('Divida o trabalho por arquivo ou área');
+    expect(turns[0]?.prompt).toContain('subtarefa de revisão independente');
+    expect(turns[0]?.prompt).toContain('subtarefas de correção e nova revisão');
+    expect(turns[0]?.prompt).toContain('tasks/<raiz> é scratch');
+    expect(turns[0]?.prompt).toContain('send_message');
     expect(turns[0]?.cwd).toBe(`orgs/${f.orgId}/teams/${team.id}`);
     expect(turns[0]?.systemPrompt).toContain('Sua memória: Lembrete do agente');
     expect(turns[0]?.systemPrompt).toContain(

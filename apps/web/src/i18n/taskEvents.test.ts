@@ -40,6 +40,18 @@ it('run_summary (migração 0014) tem rótulo em PT e EN', () => {
   expect(i18n.split('taskEvent_run_summary:').length - 1).toBe(2);
 });
 
+it('review_verdict e fix_round têm rótulo em PT e EN', () => {
+  const sql = readFileSync(
+    resolve(import.meta.dir, '../../../../packages/db/drizzle/0018_perpetual_ben_parker.sql'),
+    'utf8',
+  );
+  expect(sql).toContain("'review_verdict'");
+  expect(sql).toContain("'fix_round'");
+  const i18n = readFileSync(resolve(import.meta.dir, 'index.ts'), 'utf8');
+  for (const kind of ['review_verdict', 'fix_round'])
+    expect(i18n.split(`taskEvent_${kind}:`).length - 1).toBe(2);
+});
+
 it('exibe retomada e o motivo child_done em PT e EN', () => {
   const i18n = readFileSync(resolve(import.meta.dir, 'index.ts'), 'utf8');
   expect(i18n).toContain("taskEvent_unblocked: 'retomada'");
