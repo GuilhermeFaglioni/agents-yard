@@ -151,6 +151,82 @@ async function addMemberChannel(
 }
 
 describe('server API', () => {
+  it('02-A1: returns configured tools and enforces agent memory read/edit roles', async () => {
+    const { db, app, eventBus } = await fixture();
+    const published: unknown[] = [];
+    await eventBus.subscribe((event) => { published.push(event); });
+    const owner = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, owner.user.id, { agent: true });
+    const [agent] = await db.select().from(schema.agents).where(eq(schema.agents.orgId, orgId));
+    if (!agent) throw new Error('fixture agent not found');
+    const agentPath = `/api/orgs/${orgId}/agents/${agent.id}`;
+    const validTools = await app.request(agentPath, {
+      method: 'PATCH',
+      headers: { cookie: owner.cookie, origin: 'http://localhost:3000', 'content-type': 'application/json' },
+      body: JSON.stringify({ tools: ['Read', 'WebSearch'] }),
+    });
+    expect(validTools.status).toBe(200);
+    expect(await validTools.json()).toMatchObject({ agent: { tools: ['Read', 'WebSearch'] } });
+    for (const tools of [['Read', 'Read'], ['NotebookEdit'], ['WebFetch', 'bad']]) {
+      const invalidTools = await app.request(agentPath, {
+        method: 'PATCH',
+        headers: { cookie: owner.cookie, origin: 'http://localhost:3000', 'content-type': 'application/json' },
+        body: JSON.stringify({ tools }),
+      });
+      expect(invalidTools.status).toBe(400);
+    }
+    const member = await createTestSession(db);
+    const memberId = newId();
+    await db.insert(schema.members).values({ id: memberId, orgId, userId: member.user.id, role: 'member' });
+    const base = `/api/orgs/${orgId}/agents/${agent.id}/memory`;
+    const readByMember = await app.request(base, { headers: { cookie: member.cookie } });
+    expect(readByMember.status).toBe(200);
+    expect(await readByMember.json()).toEqual({ agentId: agent.id, memory: '' });
+    const memberPatch = await app.request(base, {
+      method: 'PATCH',
+      headers: { cookie: member.cookie, origin: 'http://localhost:3000', 'content-type': 'application/json' },
+      body: JSON.stringify({ memory: 'private note' }),
+    });
+    expect(memberPatch.status).toBe(403);
+    const ownerPatch = await app.request(base, {
+      method: 'PATCH',
+      headers: { cookie: owner.cookie, origin: 'http://localhost:3000', 'content-type': 'application/json' },
+      body: JSON.stringify({ memory: 'private note' }),
+    });
+    expect(ownerPatch.status).toBe(200);
+    expect(await ownerPatch.json()).toEqual({ agentId: agent.id, memory: 'private note' });
+    const oversized = await app.request(base, {
+      method: 'PATCH',
+      headers: { cookie: owner.cookie, origin: 'http://localhost:3000', 'content-type': 'application/json' },
+      body: JSON.stringify({ memory: 'x'.repeat(8001) }),
+    });
+    expect(oversized.status).toBe(400);
+    expect(published).toContainEqual({ type: 'agent.updated', orgId, agentId: agent.id });
+    const listed = await app.request(`/api/orgs/${orgId}/agents`, { headers: { cookie: owner.cookie } });
+    expect(await listed.json()).toMatchObject({ agents: [{ id: agent.id, tools: ['Read', 'Glob', 'Grep', 'Write', 'Edit', 'Bash'] }] });
+  });
+
+  it('02-A3: team memory is editable by team members and emits team.updated', async () => {
+    const { db, app, eventBus } = await fixture();
+    const published: unknown[] = [];
+    await eventBus.subscribe((event) => { published.push(event); });
+    const owner = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, owner.user.id, { agent: true });
+    const [agent] = await db.select().from(schema.agents).where(eq(schema.agents.orgId, orgId));
+    if (!agent) throw new Error('fixture agent not found');
+    const teamId = newId();
+    await db.insert(schema.teams).values({ id: teamId, orgId, name: 'Equipe', leaderAgentId: agent.id });
+    await db.insert(schema.teamMembers).values({ teamId, agentId: agent.id });
+    const path = `/api/orgs/${orgId}/teams/${teamId}/memory`;
+    const headers = { cookie: owner.cookie, origin: 'http://localhost:3000', 'content-type': 'application/json' };
+    const updated = await app.request(path, { method: 'PATCH', headers, body: JSON.stringify({ memory: 'shared' }) });
+    expect(updated.status).toBe(200);
+    expect(await updated.json()).toEqual({ teamId, memory: 'shared' });
+    expect(published).toContainEqual({ type: 'team.updated', orgId, teamId });
+    const oversized = await app.request(path, { method: 'PATCH', headers, body: JSON.stringify({ memory: 'x'.repeat(8001) }) });
+    expect(oversized.status).toBe(400);
+  });
+
   it('lets an organization member mutate workspace files through the runner', async () => {
     const { db, app, eventBus, fileRequests } = await fixture();
     const session = await createTestSession(db);
