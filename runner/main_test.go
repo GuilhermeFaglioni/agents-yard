@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func TestA1HelloJSONUsesProtocolVersionSix(t *testing.T) {
+func TestA1HelloJSONUsesProtocolVersionSeven(t *testing.T) {
 	info := executorInfo{Available: true, Version: stringPtr("2.1.323")}
 	hello := helloFrame{Type: "hello", Token: "secret", ProtocolVersion: protocolVersion, OS: "darwin", Arch: "arm64", RunnerVersion: runnerVersion, Executors: helloExecutorsWire{Claude: info}}
 	data, err := json.Marshal(hello)
@@ -21,8 +21,8 @@ func TestA1HelloJSONUsesProtocolVersionSix(t *testing.T) {
 		t.Fatalf("A1: v1 version field must not be sent: %s", data)
 	}
 	var version int
-	if err := json.Unmarshal(values["protocolVersion"], &version); err != nil || version != 6 {
-		t.Fatalf("A1: expected protocolVersion 6: %s", data)
+	if err := json.Unmarshal(values["protocolVersion"], &version); err != nil || version != 7 {
+		t.Fatalf("A1: expected protocolVersion 7: %s", data)
 	}
 }
 

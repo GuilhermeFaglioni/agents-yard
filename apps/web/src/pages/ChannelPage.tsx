@@ -15,6 +15,11 @@ import {
   AgentProfile,
   AgentTasksTab,
 } from '../components/AgentPanel';
+import {
+  AgentMemoryTab,
+  AgentSkillsTab,
+  AgentToolsTab,
+} from '../components/AgentTabs7';
 import { MembersTab, TaskTab } from '../components/ChannelPanel';
 import { ChannelSettings } from '../components/ChannelSettings';
 import { Composer } from '../components/Composer';
@@ -38,6 +43,7 @@ import {
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
 import { Skeleton } from '../ui/Skeleton';
+import { TaskActivity } from '../components/TaskActivity';
 import { useToast } from '../ui/Toast';
 
 const route = getRouteApi('/app/channels/$channelId');
@@ -46,6 +52,9 @@ const TABS = [
   'membros',
   'config',
   'agente',
+  'ferramentas',
+  'skills',
+  'memoria',
   'conversas',
   'tarefas',
   'atividade',
@@ -55,6 +64,9 @@ const CHANNEL_TABS: readonly Tab[] = ['tarefa', 'membros', 'config'];
 /** Tela de DM = tela de canal sem configurar (README): perfil e conversas só existem com agente. */
 const DM_AGENT_TABS: readonly Tab[] = [
   'agente',
+  'ferramentas',
+  'skills',
+  'memoria',
   'conversas',
   'tarefas',
   'atividade',
@@ -155,6 +167,7 @@ export function ChannelPage() {
       realtime={realtime}
       orgId={org?.id ?? ''}
       memberId={org?.memberId ?? ''}
+      isOwner={org?.role === 'owner'}
       userName={session.user.name}
       channelId={channelId}
       onOpenTask={(id) => void navigate({ to: '/tasks', search: { task: id } })}
@@ -179,6 +192,7 @@ export function ChannelView({
   realtime,
   orgId,
   memberId,
+  isOwner = false,
   userName,
   channelId,
   onOpenTask,
@@ -190,6 +204,8 @@ export function ChannelView({
   orgId: string;
   /** Id da PESSOA na organização (`org.memberId`): é o autor das mensagens e o "(você)". */
   memberId: string;
+  /** Só o dono edita ferramentas, memória e skills do agente. */
+  isOwner?: boolean;
   userName: string;
   channelId: string;
   onOpenTask: (id: string) => void;
@@ -547,6 +563,21 @@ export function ChannelView({
           }
           onSelectTask={selectTask}
           onOpenTask={onOpenTask}
+          renderTaskActivity={(id) => (
+            <TaskActivity
+              api={api}
+              orgId={orgId}
+              taskId={id}
+              agents={allAgents.data ?? agents}
+              titles={Object.fromEntries(
+                Object.values(state.tasks).flatMap((x) => [
+                  [x.id, x.title] as const,
+                  ...x.subtasks.map((s) => [s.id, s.title] as const),
+                ]),
+              )}
+              onOpenChannel={openChannel}
+            />
+          )}
           onOpenChannel={openChannel}
           onMakeTask={
             other
@@ -621,6 +652,15 @@ export function ChannelView({
                     ? [
                         { id: 'agente' as const, label: t('dmProfile') },
                         {
+                          id: 'ferramentas' as const,
+                          label: t('agentPanelTools'),
+                        },
+                        { id: 'skills' as const, label: t('agentPanelSkills') },
+                        {
+                          id: 'memoria' as const,
+                          label: t('agentPanelMemory'),
+                        },
+                        {
                           id: 'conversas' as const,
                           label: t('panelTabConversations'),
                         },
@@ -680,6 +720,29 @@ export function ChannelView({
               agent={dmAgent}
               tasks={dmTasks.data ?? []}
               onOpenTask={selectTask}
+            />
+          ) : shownTab === 'ferramentas' && dmAgent ? (
+            <AgentToolsTab
+              api={api}
+              orgId={orgId}
+              agent={dmAgent}
+              isOwner={isOwner}
+            />
+          ) : shownTab === 'skills' && dmAgent ? (
+            <AgentSkillsTab
+              key={dmAgent.id}
+              api={api}
+              orgId={orgId}
+              agent={dmAgent}
+              isOwner={isOwner}
+            />
+          ) : shownTab === 'memoria' && dmAgent ? (
+            <AgentMemoryTab
+              key={dmAgent.id}
+              api={api}
+              orgId={orgId}
+              agent={dmAgent}
+              isOwner={isOwner}
             />
           ) : shownTab === 'agente' && dmAgent ? (
             <AgentProfile

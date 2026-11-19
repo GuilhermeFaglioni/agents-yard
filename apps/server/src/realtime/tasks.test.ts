@@ -108,6 +108,7 @@ it('hydrates task references and sends them only to channel members', async () =
     clientId: null,
     rootMessageId: null,
     taskId,
+    taskRef: null,
     sentByTask: null,
     author: { kind: 'system' },
     runId: null,
@@ -146,6 +147,7 @@ it('hydrates task references and sends them only to channel members', async () =
           name: 'Reviewer',
           description: '',
           instructions: '',
+          tools: ['Read', 'Glob', 'Grep', 'Write', 'Edit', 'Bash'],
           model: null,
           effort: null,
           role: 'agent',
@@ -409,16 +411,198 @@ it('routes channel-less run deltas, steps, approvals and questions by task visib
         },
     );
     expect(events.map(({ type }) => type)).toEqual([
-      'run.delta',
-      'run.step',
+      'task.runs.updated',
       'approval.updated',
       'question.updated',
     ]);
-    expect(events[0]).toMatchObject({ taskId, text: 'streaming output' });
-    expect(events[1]).toMatchObject({ step: { taskId } });
-    expect(events[2]).toMatchObject({ taskId, approval: { taskId } });
-    expect(events[3]).toMatchObject({ taskId, question: { taskId } });
+    expect(events[0]).toMatchObject({ rootTaskId: taskId, taskId, runId });
+    expect(events[1]).toMatchObject({ taskId, approval: { taskId } });
+    expect(events[2]).toMatchObject({ taskId, question: { taskId } });
   }
+  realtime.close(creatorSocket);
+  realtime.close(peerSocket);
+  await realtime.closeAll();
+}, 20_000);
+
+it('updates task activity by rootTaskId and sends completion notifications to the human creator', async () => {
+  const db = await createTestDb();
+  databases.push(db);
+  const creator = await createTestSession(db);
+  const peer = await createTestSession(db);
+  const orgId = newId();
+  const channelId = newId();
+  const creatorMemberId = newId();
+  const peerMemberId = newId();
+  const agentId = newId();
+  const rootTaskId = newId();
+  const childTaskId = newId();
+  const messageId = newId();
+  const runId = newId();
+  await db.insert(schema.organizations).values({
+    id: orgId,
+    name: 'Org',
+    slug: orgId,
+  });
+  await db.insert(schema.members).values([
+    { id: creatorMemberId, orgId, userId: creator.user.id, role: 'member' },
+    { id: peerMemberId, orgId, userId: peer.user.id, role: 'member' },
+  ]);
+  await db.insert(schema.channels).values({
+    id: channelId,
+    orgId,
+    name: 'general',
+  });
+  await db.insert(schema.channelMembers).values([
+    { id: newId(), orgId, channelId, memberId: creatorMemberId },
+    { id: newId(), orgId, channelId, memberId: peerMemberId },
+  ]);
+  await db.insert(schema.agents).values({
+    id: agentId,
+    orgId,
+    name: 'Reviewer',
+    handle: 'reviewer',
+    instructions: '',
+    brain: 'claude_code',
+  });
+  await db.insert(schema.tasks).values([
+    {
+      id: rootTaskId,
+      orgId,
+      originChannelId: channelId,
+      title: 'Root task',
+      description: '',
+      criteria: [{ id: 'root-criterion', text: 'Root is complete' }],
+      assigneeKind: 'agent',
+      assigneeAgentId: agentId,
+      createdByMemberId: creatorMemberId,
+      status: 'in_progress',
+    },
+    {
+      id: childTaskId,
+      orgId,
+      originChannelId: channelId,
+      title: 'Child task',
+      description: '',
+      criteria: [{ id: 'child-criterion', text: 'Child is complete' }],
+      assigneeKind: 'agent',
+      assigneeAgentId: agentId,
+      createdByMemberId: creatorMemberId,
+      parentTaskId: rootTaskId,
+      rootTaskId,
+      status: 'in_progress',
+    },
+  ]);
+  await db.insert(schema.messages).values({
+    id: messageId,
+    orgId,
+    channelId,
+    authorKind: 'system',
+    body: 'Child task',
+    hop: 0,
+    taskId: childTaskId,
+  });
+  await db.insert(schema.agentRuns).values({
+    id: runId,
+    orgId,
+    agentId,
+    channelId,
+    triggerMessageId: messageId,
+    status: 'running',
+    hop: 0,
+    reason: 'task',
+    taskId: childTaskId,
+    transcript: { version: 1, turns: [] },
+  });
+  const auth = createAuth({
+    db,
+    secret: 'test-secret-that-is-at-least-32-characters-long',
+    baseURL: 'http://localhost:3000',
+    trustedOrigins: ['http://localhost:3000'],
+    rateLimit: false,
+  });
+  const eventBus = createMemoryEventBus();
+  const realtime = createBrowserRealtime({
+    db,
+    auth,
+    eventBus,
+    engine: {
+      async loadMessage() {
+        throw new Error('Unexpected message reference');
+      },
+      async loadRun() {
+        throw new Error('Unexpected run reference');
+      },
+    },
+  });
+  await realtime.ready;
+  const creatorFrames: string[] = [];
+  const peerFrames: string[] = [];
+  const creatorSocket = {
+    send: (frame: string) => creatorFrames.push(frame),
+    close() {},
+  };
+  const peerSocket = {
+    send: (frame: string) => peerFrames.push(frame),
+    close() {},
+  };
+  const url = `http://localhost/api/ws?orgId=${orgId}`;
+  await realtime.open(
+    creatorSocket,
+    new Request(url, { headers: { cookie: creator.cookie } }),
+  );
+  await realtime.open(
+    peerSocket,
+    new Request(url, { headers: { cookie: peer.cookie } }),
+  );
+
+  await realtime.publishStep({
+    type: 'run.step',
+    step: {
+      runId,
+      channelId,
+      taskId: childTaskId,
+      seq: 1,
+      kind: 'tool_result',
+      toolUseId: 'tool-1',
+      name: null,
+      agent: null,
+      task: null,
+      summary: 'Child step changed',
+      ok: true,
+      createdAt: new Date().toISOString(),
+    },
+  });
+  await eventBus.publish({
+    type: 'notification',
+    orgId,
+    memberId: creatorMemberId,
+    kind: 'task_done',
+    channelId,
+    taskId: rootTaskId,
+    title: 'Root task',
+  });
+
+  const creatorEvents = creatorFrames.map((frame) => JSON.parse(frame));
+  const peerEvents = peerFrames.map((frame) => JSON.parse(frame));
+  expect(creatorEvents[0]).toEqual({
+    type: 'task.runs.updated',
+    rootTaskId,
+    taskId: childTaskId,
+    runId,
+  });
+  expect(peerEvents[0]).toEqual(creatorEvents[0]);
+  expect(creatorEvents.map(({ type }) => type)).toEqual([
+    'task.runs.updated',
+    'notification',
+  ]);
+  expect(peerEvents.map(({ type }) => type)).toEqual(['task.runs.updated']);
+  expect(creatorEvents[1]).toEqual({
+    type: 'notification',
+    kind: 'task_done',
+    channelId,
+    taskId: rootTaskId,
+    title: 'Root task',
+  });
   realtime.close(creatorSocket);
   realtime.close(peerSocket);
   await realtime.closeAll();

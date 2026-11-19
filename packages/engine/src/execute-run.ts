@@ -1,8 +1,19 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import type { Db } from '@agents-yard/db';
 import { newId, schema } from '@agents-yard/db';
 import type { BrainErrorCode } from '@agents-yard/protocol';
-import { and, desc, eq, gt, inArray, isNull, lt, or, sql } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gt,
+  inArray,
+  isNull,
+  lt,
+  or,
+  sql,
+} from 'drizzle-orm';
 import { getUnreadCount } from './channels';
 import { nextRunHeartbeat } from './run-transition';
 import {
@@ -11,6 +22,7 @@ import {
   lockTaskTreeForRun,
   publishRelatedTaskChanges,
   publishTaskChanges,
+  publishTaskCompletionSignal,
   remindOrBlockTaskRun,
   resumeRejectedTaskRun,
 } from './tasks';
@@ -123,6 +135,7 @@ function toolSummary(
 export const WORK_RULES = [
   'Regras de trabalho:',
   '- Você trabalha na sua pasta; ler, criar e editar arquivos e rodar comandos nela não precisa de permissão.',
+  '- Para guardar algo na memória, use update_memory; para registrar informações compartilhadas, use update_team_memory e informe o time quando houver mais de uma opção. Nunca use arquivos para guardar memória.',
   '- Os comandos rodam num sandbox (sem rede fora dos registros de pacotes, sem escrita fora da sua pasta). Bloqueios do sandbox ("Operation not permitted", "CONNECT tunnel failed", "user denied" em acesso de rede, "sandbox_violations") NÃO são decisão da pessoa: são o sandbox. Se ele bloquear algo que o pedido exige, tente na hora o mesmo comando com dangerouslyDisableSandbox: true — isso abre um cartão de aprovação no chat e a pessoa decide ali.',
   '- Se a aprovação for pedida, termine sua resposta dizendo o que está esperando. Não sugira /sandbox nem configurações do CLI: a pessoa usa o chat, não o terminal.',
   '- Se faltar uma informação que só a pessoa tem, use a ferramenta ask_user.',
@@ -195,6 +208,72 @@ async function saveToolEvent(
   return { type: 'run.step', step: row };
 }
 
+async function saveSkillUsed(
+  db: Db,
+  run: RunRow,
+  skill: { id: string; name: string },
+  clock: () => Date,
+) {
+  return db.transaction(async (tx) => {
+    await tx.execute(
+      sql`select id from agent_runs where id = ${run.id} for update`,
+    );
+    const [active] = await tx
+      .select({ id: schema.agentRuns.id })
+      .from(schema.agentRuns)
+      .where(
+        and(
+          eq(schema.agentRuns.id, run.id),
+          eq(schema.agentRuns.status, 'running'),
+        ),
+      );
+    if (!active) return null;
+    const rows = await tx
+      .select({ data: schema.agentRunSteps.data })
+      .from(schema.agentRunSteps)
+      .where(
+        and(
+          eq(schema.agentRunSteps.runId, run.id),
+          eq(schema.agentRunSteps.kind, 'skill_used'),
+        ),
+      );
+    if (
+      rows.some(
+        ({ data }) => (data as { skillId?: string }).skillId === skill.id,
+      )
+    )
+      return null;
+    const seq = await nextStepSeq(tx, run.id);
+    const createdAt = clock().toISOString();
+    await tx.insert(schema.agentRunSteps).values({
+      id: newId(),
+      orgId: run.orgId,
+      runId: run.id,
+      seq,
+      kind: 'skill_used',
+      data: { skillId: skill.id, name: skill.name },
+    });
+    return {
+      type: 'run.step' as const,
+      step: {
+        runId: run.id,
+        channelId: run.channelId,
+        taskId: run.taskId,
+        seq,
+        kind: 'skill_used' as const,
+        toolUseId: null,
+        name: null,
+        agent: null,
+        task: null,
+        summary: `Usou a skill ${skill.name}`,
+        data: { skillId: skill.id, name: skill.name },
+        ok: null,
+        createdAt,
+      },
+    };
+  });
+}
+
 const truncateReply = (text: string) => {
   const suffix = '…[truncado]';
   const characters = Array.from(text);
@@ -262,6 +341,7 @@ async function ensureTaskVerifyRun(
   task: typeof schema.tasks.$inferSelect,
 ) {
   if (task.status !== 'in_review') return null;
+  if (!task.verifierAgentId) return null;
   const [activeVerify] = await tx
     .select({ id: schema.agentRuns.id })
     .from(schema.agentRuns)
@@ -491,6 +571,7 @@ async function buildContext(
   run: RunRow,
   trigger: MessageRow,
   transcript: Transcript,
+  forceNoResume = false,
 ) {
   const deliveries =
     run.turnSeq > 1
@@ -537,7 +618,10 @@ async function buildContext(
         (event) => event.type === 'error' && event.code === 'session_lost',
       ),
   );
-  const resumeSessionId =
+  const storedSessionPromptHash = run.brainSessionId
+    ? run.brainSessionPromptHash
+    : (doneBefore[0]?.agent_runs.brainSessionPromptHash ?? null);
+  let resumeSessionId =
     run.errorCode === 'session_lost' || hadSessionLost
       ? null
       : run.reason === 'verify'
@@ -549,6 +633,7 @@ async function buildContext(
           : (run.brainSessionId ??
             doneBefore[0]?.agent_runs.brainSessionId ??
             null);
+  if (forceNoResume) resumeSessionId = null;
   const previousTrigger =
     resumeSessionId && doneBefore[0]?.agent_runs
       ? (
@@ -798,7 +883,7 @@ async function buildContext(
               ),
             )
             .orderBy(schema.agents.handle);
-          teamPrompt = `Você lidera o time ${team.name} (membros: ${members.map(({ handle }) => `@${handle}`).join(', ')}). Distribua o trabalho criando subtarefas com \`create_task\` para os membros (ou faça você mesmo o que for seu) e escreva os entregáveis na pasta compartilhada da tarefa indicada no prompt, para que os outros membros possam acessá-los. Depois de distribuir, termine o turno; você será chamado quando as subtarefas terminarem. Não reporte impedimento só por estar esperando. Conclua a tarefa principal quando as subtarefas estiverem prontas.`;
+          teamPrompt = `Você lidera o time ${team.name} (membros: ${members.map(({ handle }) => `@${handle}`).join(', ')}). Divida o trabalho por arquivo ou área e ordene subtarefas dependentes. Use \`create_task\` para delegar e sempre crie uma subtarefa de revisão independente. Aja sobre os apontamentos com subtarefas de correção e nova revisão até aprovação. Entregáveis ficam somente na pasta do time; \`tasks/<raiz>\` é scratch, não copie arquivos para lá.`;
         }
       }
       const taskEvents = await db
@@ -813,6 +898,25 @@ async function buildContext(
         submitted?.data && typeof submitted.data === 'object'
           ? (submitted.data as Record<string, unknown>)
           : {};
+      const [rootTeam] = task.rootTaskId
+        ? await db
+            .select({ id: schema.teams.id })
+            .from(schema.teams)
+            .innerJoin(
+              schema.tasks,
+              eq(schema.tasks.assigneeTeamId, schema.teams.id),
+            )
+            .where(
+              and(
+                eq(schema.tasks.id, task.rootTaskId),
+                isNull(schema.teams.deletedAt),
+              ),
+            )
+        : [];
+      const teamMemberGuidance =
+        rootTeam && !teamPrompt
+          ? 'Esta tarefa pertence a uma árvore de time. Grave entregáveis somente na pasta do time; tasks/<raiz> é scratch e não deve receber cópias. Avise o responsável se houver bloqueios.'
+          : '';
       const treeTasks: {
         id: string;
         parentTaskId: string | null;
@@ -976,7 +1080,14 @@ async function buildContext(
           0,
         ),
       ];
-      const taskDir = `../${assigneeHandle}-${assigneeId.slice(0, 8)}`;
+      const taskDir = `orgs/${run.orgId}/agents/${assigneeId}`;
+      const [treeRoot] = await db
+        .select({ assigneeTeamId: schema.tasks.assigneeTeamId })
+        .from(schema.tasks)
+        .where(eq(schema.tasks.id, task.rootTaskId ?? task.id));
+      const teamDir = treeRoot?.assigneeTeamId
+        ? `orgs/${run.orgId}/teams/${treeRoot.assigneeTeamId}`
+        : null;
       taskPromptLines = [
         `Tarefa ${task.id.slice(0, 8)}: ${task.title}`,
         task.description,
@@ -984,8 +1095,14 @@ async function buildContext(
         ...task.criteria.map(({ id, text }) => `[${id}] ${text}`),
         ...(run.reason === 'task'
           ? [
-              ...(teamPrompt ? [teamPrompt] : []),
-              'Ao terminar chame complete_task com evidência por critério; se não puder, report_blocker.',
+              ...(teamPrompt
+                ? [teamPrompt]
+                : teamMemberGuidance
+                  ? [teamMemberGuidance]
+                  : []),
+              task.parentTaskId
+                ? 'Se esta é a subtarefa de revisão, confira os entregáveis e chame submit_review com verdict=approved ou changes_requested e os apontamentos. Nas demais subtarefas, chame complete_task com evidência por critério. Se não puder terminar, use report_blocker.'
+                : 'Ao terminar chame complete_task com evidência por critério; se não puder, report_blocker.',
               'Se a tarefa pede comunicar algo no chat, use `send_message`; seu texto final não aparece no chat.',
             ]
           : [
@@ -1002,7 +1119,7 @@ async function buildContext(
                     return `[${String(evidence.criterionId ?? '')}] ${String(evidence.text ?? '')}`;
                   })
                 : []),
-              `Verifique cada critério (pode ler arquivos na pasta do responsável: ${taskDir}). Você não executa a tarefa nem cria arquivos; só lê e dá o veredito com approve_task ou reject_task. Aprove se todos foram atendidos; senão reprove listando os critérios que falharam e o motivo.`,
+              `Verifique cada critério na cópia temporária das raízes relevantes (responsável: ${taskDir}${teamDir ? `; time: ${teamDir}` : ''}). Rode os comandos citados nos critérios, incluindo testes, vet e build. Não confie no resultado relatado; rejeite critérios que não possam ser verificados. Dê o veredito com approve_task ou reject_task.`,
             ]),
       ].filter(Boolean);
       taskHistoryLines = [];
@@ -1020,6 +1137,17 @@ async function buildContext(
             .replace(/[.!?]+$/, '');
           taskHistoryLines.push(
             `O verificador reprovou: ${reason}. Critérios não atendidos: ${failed}`,
+          );
+        } else if (event.kind === 'review_verdict') {
+          const findings = Array.isArray(data.findings)
+            ? data.findings.map(String).join('; ')
+            : '';
+          taskHistoryLines.push(
+            `Veredito formal da revisão: ${String(data.verdict ?? 'desconhecido')}. Apontamentos: ${findings || 'nenhum'}. Ciclo ${String(data.round ?? '?')}.`,
+          );
+        } else if (event.kind === 'fix_round') {
+          taskHistoryLines.push(
+            `Ciclo de correção ${String(data.round ?? '?')} aberto; crie subtarefas para cada apontamento e agende nova revisão.`,
           );
         } else if (event.kind === 'edited') {
           let person = 'Pessoa';
@@ -1070,6 +1198,28 @@ async function buildContext(
           taskHistoryLines.push(
             `A subtarefa ${String(data.title ?? 'subtarefa')} ficou impedida: ${String(data.reason ?? 'sem motivo informado')}`,
           );
+        } else if (event.kind === 'unblocked') {
+          if (typeof data.note === 'string' && data.note.trim())
+            taskHistoryLines.push(`A tarefa foi retomada: ${data.note.trim()}`);
+        } else if (
+          event.kind === 'started' &&
+          data.reason === 'child_done' &&
+          data.finishedChild &&
+          typeof data.finishedChild === 'object'
+        ) {
+          const finished = data.finishedChild as Record<string, unknown>;
+          const blocked = Array.isArray(data.blockedSiblings)
+            ? data.blockedSiblings.flatMap((entry) => {
+                if (!entry || typeof entry !== 'object') return [];
+                const row = entry as Record<string, unknown>;
+                return [
+                  `${String(row.title ?? 'subtarefa')}: needs ${String(row.needs ?? '')}`,
+                ];
+              })
+            : [];
+          taskHistoryLines.push(
+            `A subtarefa ${String(finished.title ?? 'subtarefa')} terminou. Subtarefas bloqueadas: ${blocked.join('; ')}. Se a dependência estiver satisfeita, chame \`resume_task\` para retomar cada tarefa.`,
+          );
         } else if (
           event.kind === 'started' &&
           data.reason === 'children_completed' &&
@@ -1116,6 +1266,7 @@ async function buildContext(
   return {
     prompt: promptLines.join('\n'),
     resumeSessionId,
+    storedSessionPromptHash,
     messageCount: priorMessages.length + 1,
     resumedWith: deliveries.length + childResults.length,
     deliveryIds: deliveries.map((item) => ({ id: item.id, kind: item.kind })),
@@ -1137,6 +1288,7 @@ async function commitFailure({
   gateway,
   deliveredItemIds,
   observedSessionId,
+  sessionPromptHash,
   events,
 }: {
   db: Db;
@@ -1153,6 +1305,7 @@ async function commitFailure({
   gateway: EngineDeps['gateway'];
   deliveredItemIds: Array<{ id: string; kind: 'approval' | 'question' }>;
   observedSessionId: string | null;
+  sessionPromptHash: string;
   events: EngineDeps['events'];
 }) {
   const retryable = failure.retryable && attempt < 4;
@@ -1184,7 +1337,10 @@ async function commitFailure({
         finishedAt: retry ? null : clock(),
         transcript: { version: 1, turns: appended },
         ...(retry && observedSessionId
-          ? { brainSessionId: observedSessionId }
+          ? {
+              brainSessionId: observedSessionId,
+              brainSessionPromptHash: sessionPromptHash,
+            }
           : {}),
       })
       .where(
@@ -1307,6 +1463,11 @@ async function commitFailure({
           : [],
       },
     );
+  if (committed.rejectedTaskResume?.completionSignal)
+    await publishTaskCompletionSignal(
+      events,
+      committed.rejectedTaskResume.completionSignal,
+    );
   return committed;
 }
 
@@ -1321,6 +1482,7 @@ async function commitTurn({
   usageEvents,
   doneSessionId,
   observedSessionId,
+  sessionPromptHash,
   finalText,
   clock,
   gateway,
@@ -1337,6 +1499,7 @@ async function commitTurn({
   usageEvents: UsageEvent[];
   doneSessionId: string | null;
   observedSessionId: string | null;
+  sessionPromptHash: string;
   finalText: string;
   clock: () => Date;
   gateway: EngineDeps['gateway'];
@@ -1503,7 +1666,10 @@ async function commitTurn({
           ? {}
           : (doneSessionId ?? observedSessionId) === null
             ? {}
-            : { brainSessionId: doneSessionId ?? observedSessionId }),
+            : {
+                brainSessionId: doneSessionId ?? observedSessionId,
+                brainSessionPromptHash: sessionPromptHash,
+              }),
       })
       .where(
         and(
@@ -1780,6 +1946,11 @@ async function commitTurn({
           : [],
       },
     );
+  if (result?.rejectedTaskResume?.completionSignal)
+    await publishTaskCompletionSignal(
+      events,
+      result.rejectedTaskResume.completionSignal,
+    );
   return result;
 }
 
@@ -1818,12 +1989,207 @@ export function createRunHandlers({
       .where(eq(schema.messages.id, run.triggerMessageId));
     if (!agent || !trigger) return;
     const transcript = run.transcript as Transcript;
-    const context = await buildContext(db, run, trigger, transcript);
-    const { prompt, resumeSessionId } = context;
+    let context = await buildContext(db, run, trigger, transcript);
+    let prompt = context.prompt;
+    const { storedSessionPromptHash } = context;
+    let { resumeSessionId } = context;
+    const [activeTeam] =
+      run.taskId && run.reason !== 'verify'
+        ? await db
+            .select({
+              id: schema.teams.id,
+              name: schema.teams.name,
+              memory: schema.teams.memory,
+            })
+            .from(schema.tasks)
+            .innerJoin(
+              schema.teams,
+              eq(schema.teams.id, schema.tasks.assigneeTeamId),
+            )
+            .leftJoin(
+              schema.teamMembers,
+              and(
+                eq(schema.teamMembers.teamId, schema.teams.id),
+                eq(schema.teamMembers.agentId, agent.id),
+              ),
+            )
+            .where(
+              and(
+                eq(schema.tasks.id, run.taskId),
+                eq(schema.tasks.orgId, run.orgId),
+                isNull(schema.teams.deletedAt),
+                or(
+                  eq(schema.teamMembers.agentId, agent.id),
+                  eq(schema.teams.leaderAgentId, agent.id),
+                ),
+              ),
+            )
+        : [];
+    const agentTeams =
+      run.reason !== 'verify'
+        ? await db
+            .select({
+              id: schema.teams.id,
+              name: schema.teams.name,
+              memory: schema.teams.memory,
+            })
+            .from(schema.teams)
+            .leftJoin(
+              schema.teamMembers,
+              and(
+                eq(schema.teamMembers.teamId, schema.teams.id),
+                eq(schema.teamMembers.agentId, agent.id),
+              ),
+            )
+            .where(
+              and(
+                eq(schema.teams.orgId, run.orgId),
+                isNull(schema.teams.deletedAt),
+                or(
+                  eq(schema.teamMembers.agentId, agent.id),
+                  eq(schema.teams.leaderAgentId, agent.id),
+                ),
+              ),
+            )
+            .orderBy(asc(schema.teams.name), asc(schema.teams.id))
+        : [];
+    const promptTeams = [
+      ...agentTeams.filter(({ id }) => id === activeTeam?.id),
+      ...agentTeams.filter(({ id }) => id !== activeTeam?.id),
+    ];
+    const teamMemoryPrompt = promptTeams
+      .filter(({ memory }) => memory.length > 0)
+      .map(({ name, memory }) => `Memória do time ${name}: ${memory}\n`)
+      .join('');
+    const skills: NonNullable<BrainTurn['skills']> = [];
+    if (run.reason !== 'verify') {
+      const skillRows = await db
+        .select()
+        .from(schema.skills)
+        .where(eq(schema.skills.orgId, run.orgId))
+        .orderBy(asc(schema.skills.id));
+      for (const skill of skillRows) {
+        let eligible = skill.scope === 'workspace';
+        if (skill.scope === 'agents') {
+          const [target] = await db
+            .select({ id: schema.skillAgents.agentId })
+            .from(schema.skillAgents)
+            .where(
+              and(
+                eq(schema.skillAgents.skillId, skill.id),
+                eq(schema.skillAgents.agentId, agent.id),
+              ),
+            );
+          eligible = Boolean(target);
+        }
+        if (skill.scope === 'teams') {
+          const agentTeamIds = agentTeams.map(({ id }) => id);
+          const targets = agentTeamIds.length
+            ? await db
+                .select({ id: schema.skillTeams.teamId })
+                .from(schema.skillTeams)
+                .where(
+                  and(
+                    eq(schema.skillTeams.skillId, skill.id),
+                    inArray(schema.skillTeams.teamId, agentTeamIds),
+                  ),
+                )
+            : [];
+          eligible = targets.length > 0;
+        }
+        if (!eligible) continue;
+        const files = await db
+          .select({
+            name: schema.skillFiles.name,
+            content: schema.skillFiles.content,
+          })
+          .from(schema.skillFiles)
+          .where(eq(schema.skillFiles.skillId, skill.id))
+          .orderBy(asc(schema.skillFiles.name));
+        skills.push({
+          id: skill.id,
+          name: skill.name,
+          whenToUse: skill.whenToUse,
+          instructionsMarkdown: skill.instructionsMarkdown,
+          files: files.map(({ name, content }) => ({
+            name,
+            contentBase64: Buffer.from(content).toString('base64'),
+          })),
+        });
+      }
+    }
+    const skillPrompt = skills.length
+      ? `Skills disponíveis (use Read para ler SKILL.md quando relevante):\n${skills.map(({ id, name, whenToUse }) => `- ${name}: ${whenToUse} (../../skills/${id}/SKILL.md)`).join('\n')}\n`
+      : '';
+    const skillNameMatch =
+      trigger.authorKind === 'member'
+        ? trigger.body.match(/(?:^|[^\w-])\/([\w-]+)/)
+        : null;
+    if (skillNameMatch) {
+      const requestedName = skillNameMatch[1];
+      if (requestedName) {
+        const knownSkill = await db
+          .select({ id: schema.skills.id, name: schema.skills.name })
+          .from(schema.skills)
+          .where(
+            and(
+              eq(schema.skills.orgId, run.orgId),
+              eq(schema.skills.name, requestedName),
+            ),
+          );
+        const selected = knownSkill[0];
+        if (selected) {
+          const available = skills.find(({ id }) => id === selected.id);
+          prompt += available
+            ? `\nO usuário pediu a skill /${selected.name}. Leia ../../skills/${available.id}/SKILL.md com Read primeiro e siga suas instruções.\n`
+            : `\nA skill /${selected.name} está indisponível para este agente.\n`;
+        }
+      }
+    }
+    let teamSystemPrompt = '';
+    if (run.reason === 'task' && run.taskId) {
+      const [activeTask] = await db
+        .select({ rootTaskId: schema.tasks.rootTaskId })
+        .from(schema.tasks)
+        .where(eq(schema.tasks.id, run.taskId));
+      const rootId = activeTask?.rootTaskId ?? run.taskId;
+      const [rootTask] = await db
+        .select({ assigneeTeamId: schema.tasks.assigneeTeamId })
+        .from(schema.tasks)
+        .where(eq(schema.tasks.id, rootId));
+      if (rootTask?.assigneeTeamId) {
+        const [team] = await db
+          .select({
+            name: schema.teams.name,
+            leaderAgentId: schema.teams.leaderAgentId,
+          })
+          .from(schema.teams)
+          .where(eq(schema.teams.id, rootTask.assigneeTeamId));
+        if (team && team.leaderAgentId === run.agentId)
+          teamSystemPrompt = `Árvore do time ${team.name}: divida por arquivo ou área, ordene dependências e sempre crie uma subtarefa de revisão independente. Corrija cada apontamento com subtarefas e peça nova revisão até aprovação. Entregáveis somente na pasta do time; tasks/<raiz> é scratch, sem cópias.\n`;
+        else if (team)
+          teamSystemPrompt = `Árvore do time ${team.name}: grave entregáveis somente na pasta do time; tasks/<raiz> é scratch, sem cópias. Reporte bloqueios ao responsável.\n`;
+      }
+    }
     const systemPrompt =
       run.reason === 'verify'
-        ? 'Você é um verificador independente. Apenas leia as evidências e dê o veredito da tarefa; não a execute nem altere ou crie arquivos.'
-        : `Você é ${agent.name} (@${agent.handle}).\n${agent.instructions}\nResponda em texto e no idioma de quem escreveu.\n${WORK_RULES}`;
+        ? 'Você é um verificador independente. Confira os critérios em uma cópia descartável e executável. O cwd começa na raiz da cópia; entre na pasta do responsável ou do time indicada no prompt antes de rodar os comandos citados nos critérios. Rejeite critérios que não possam ser verificados; não aceite resultados relatados sem executar. Escreva somente na cópia temporária.'
+        : `Você é ${agent.name} (@${agent.handle}).\n${agent.instructions}\n${agent.memory ? `Sua memória: ${agent.memory}\n` : ''}${teamMemoryPrompt}${skillPrompt}${teamSystemPrompt}Responda em texto e no idioma de quem escreveu.\n${WORK_RULES}`;
+    const tools =
+      run.reason === 'verify'
+        ? ['Read', 'Glob', 'Grep', 'Bash']
+        : (agent.tools ?? ['Read', 'Glob', 'Grep', 'Write', 'Edit', 'Bash']);
+    const sessionPromptHash = createHash('sha256')
+      .update(JSON.stringify({ systemPrompt, tools, skills }))
+      .digest('hex');
+    const promptChanged = Boolean(
+      resumeSessionId && storedSessionPromptHash !== sessionPromptHash,
+    );
+    if (promptChanged) {
+      context = await buildContext(db, run, trigger, transcript, true);
+      prompt = context.prompt;
+      resumeSessionId = context.resumeSessionId;
+    }
     const started = await db.transaction(async (tx) => {
       const { taskTree } = run.taskId
         ? await lockTaskTreeForRun(tx, run.orgId, run.taskId)
@@ -1865,6 +2231,7 @@ export function createRunHandlers({
           promptLength: prompt.length,
           systemPromptLength: systemPrompt.length,
           resumedSession: Boolean(resumeSessionId),
+          ...(promptChanged ? { promptChanged: true } : {}),
           messageCount: context.messageCount,
           resumedWith: context.resumedWith,
         },
@@ -1903,6 +2270,84 @@ export function createRunHandlers({
       };
     });
     if (!started) return;
+    const teamRows = await db
+      .select({ id: schema.teams.id })
+      .from(schema.teams)
+      .leftJoin(
+        schema.teamMembers,
+        and(
+          eq(schema.teamMembers.teamId, schema.teams.id),
+          eq(schema.teamMembers.agentId, agent.id),
+        ),
+      )
+      .where(
+        and(
+          eq(schema.teams.orgId, run.orgId),
+          isNull(schema.teams.deletedAt),
+          or(
+            eq(schema.teamMembers.agentId, agent.id),
+            eq(schema.teams.leaderAgentId, agent.id),
+          ),
+        ),
+      )
+      .orderBy(schema.teams.id);
+    const [taskWorkspace] = run.taskId
+      ? await db
+          .select({
+            assigneeTeamId: schema.tasks.assigneeTeamId,
+            assigneeAgentId: schema.tasks.assigneeAgentId,
+            rootTaskId: schema.tasks.rootTaskId,
+          })
+          .from(schema.tasks)
+          .where(
+            and(
+              eq(schema.tasks.id, run.taskId),
+              eq(schema.tasks.orgId, run.orgId),
+            ),
+          )
+      : [];
+    const [treeRootWorkspace] = taskWorkspace?.rootTaskId
+      ? await db
+          .select({ assigneeTeamId: schema.tasks.assigneeTeamId })
+          .from(schema.tasks)
+          .where(eq(schema.tasks.id, taskWorkspace.rootTaskId))
+      : [];
+    const teamIds = new Set(teamRows.map(({ id }) => id));
+    if (taskWorkspace?.assigneeTeamId)
+      teamIds.add(taskWorkspace.assigneeTeamId);
+    const agentRoot = `orgs/${run.orgId}/agents/${agent.id}`;
+    const mountedRoots =
+      run.reason === 'verify'
+        ? [agentRoot]
+        : [
+            `orgs/${run.orgId}/workspace`,
+            agentRoot,
+            ...[...teamIds].map(
+              (teamId) => `orgs/${run.orgId}/teams/${teamId}`,
+            ),
+          ];
+    if (run.reason === 'verify' && taskWorkspace?.assigneeAgentId)
+      mountedRoots.push(
+        `orgs/${run.orgId}/agents/${taskWorkspace.assigneeAgentId}`,
+      );
+    if (run.reason === 'verify' && taskWorkspace?.assigneeTeamId)
+      mountedRoots.push(
+        `orgs/${run.orgId}/teams/${taskWorkspace.assigneeTeamId}`,
+      );
+    if (run.reason === 'verify' && treeRootWorkspace?.assigneeTeamId)
+      mountedRoots.push(
+        `orgs/${run.orgId}/teams/${treeRootWorkspace.assigneeTeamId}`,
+      );
+    if (
+      run.taskId &&
+      started.rootTaskId &&
+      (run.reason === 'task' || run.reason === 'verify')
+    )
+      mountedRoots.push(`tasks/${started.rootTaskId.slice(0, 12)}`);
+    const cwd =
+      run.reason !== 'verify' && taskWorkspace?.assigneeTeamId
+        ? `orgs/${run.orgId}/teams/${taskWorkspace.assigneeTeamId}`
+        : agentRoot;
     const turn: BrainTurn = {
       orgId: run.orgId,
       runId,
@@ -1917,12 +2362,32 @@ export function createRunHandlers({
       resumeSessionId,
       systemPrompt,
       prompt,
-      ...(run.taskId &&
-      started.rootTaskId &&
-      (run.reason === 'task' || run.reason === 'verify')
-        ? { addDirs: [`tasks/${started.rootTaskId.slice(0, 12)}`] }
+      cwd,
+      addDirs: mountedRoots,
+      ...(run.reason === 'verify'
+        ? {
+            verify: true,
+            verifyRoots: [
+              ...(taskWorkspace?.assigneeTeamId
+                ? [`orgs/${run.orgId}/teams/${taskWorkspace.assigneeTeamId}`]
+                : []),
+              ...(taskWorkspace?.assigneeAgentId
+                ? [`orgs/${run.orgId}/agents/${taskWorkspace.assigneeAgentId}`]
+                : []),
+              ...(treeRootWorkspace?.assigneeTeamId &&
+              treeRootWorkspace.assigneeTeamId !== taskWorkspace?.assigneeTeamId
+                ? [
+                    `orgs/${run.orgId}/teams/${treeRootWorkspace.assigneeTeamId}`,
+                  ]
+                : []),
+              ...(started.rootTaskId
+                ? [`tasks/${started.rootTaskId.slice(0, 12)}`]
+                : []),
+            ],
+          }
         : {}),
-      ...(run.reason === 'verify' ? { tools: ['Read', 'Glob', 'Grep'] } : {}),
+      skills,
+      tools,
       toolToken: randomBytes(32).toString('base64url'),
       turnCtx: {
         orgId: run.orgId,
@@ -1941,6 +2406,11 @@ export function createRunHandlers({
       string,
       Extract<BrainEvent, { type: 'tool_call' }>
     >();
+    const skillReads = new Map<
+      string,
+      { id: string; name: string; main: boolean }
+    >();
+    const skillReadStepsEmitted = new Set<string>();
     let finalText = '';
     let sawDone = false;
     let doneSessionId: string | null = null;
@@ -1996,8 +2466,37 @@ export function createRunHandlers({
           fail = ev;
           continue;
         }
+        if (ev.type === 'tool_result' && ev.ok && skillReads.has(ev.toolUseId))
+          ev.output = '[Conteúdo da skill carregado]';
         turnEvents.push(ev);
         if (ev.type === 'tool_call' || ev.type === 'tool_result') {
+          if (
+            ev.type === 'tool_call' &&
+            ['Read', 'Grep'].includes(ev.name.split('__').at(-1) ?? '')
+          ) {
+            const input = asRecord(ev.input);
+            const filePath = String(
+              input.file_path ?? input.path ?? input.base_path ?? '',
+            ).replaceAll('\\', '/');
+            const match = filePath.match(/(?:^|\/)skills\/([^/]+)\/(.*)$/);
+            const skill = match
+              ? skills.find(({ id }) => id === match[1])
+              : undefined;
+            if (skill)
+              skillReads.set(ev.toolUseId, {
+                id: skill.id,
+                name: skill.name,
+                main: match?.[2] === 'SKILL.md',
+              });
+          }
+          if (ev.type === 'tool_result' && ev.ok) {
+            const skill = skillReads.get(ev.toolUseId);
+            if (skill?.main && !skillReadStepsEmitted.has(skill.id)) {
+              skillReadStepsEmitted.add(skill.id);
+              const step = await saveSkillUsed(db, run, skill, clock);
+              if (step) await publish(step as unknown as EngineEvent);
+            }
+          }
           if (
             ev.type === 'tool_call' &&
             ev.name === 'mcp__yard__send_message'
@@ -2032,8 +2531,14 @@ export function createRunHandlers({
             const hiddenResult =
               ev.type === 'tool_result' &&
               hiddenGatewayToolUseIds.delete(ev.toolUseId);
-            if (!hiddenCall && !hiddenMcpCall && !hiddenResult)
-              await publishToolStep(ev);
+            if (!hiddenCall && !hiddenMcpCall && !hiddenResult) {
+              if (ev.type === 'tool_result' && skillReads.has(ev.toolUseId))
+                await publishToolStep({
+                  ...ev,
+                  output: '[Instruções da skill carregadas]',
+                });
+              else await publishToolStep(ev);
+            }
           }
         }
         if (ev.type === 'session') observedSessionId = ev.sessionId;
@@ -2076,6 +2581,7 @@ export function createRunHandlers({
         gateway,
         deliveredItemIds: context.deliveryIds ?? [],
         observedSessionId,
+        sessionPromptHash,
         events,
       });
       transitionCommitted = failureResult.changed;
@@ -2115,6 +2621,7 @@ export function createRunHandlers({
         usageEvents,
         doneSessionId,
         observedSessionId,
+        sessionPromptHash,
         finalText,
         clock,
         gateway,
@@ -2334,6 +2841,11 @@ export function createRunHandlers({
                 : [],
             },
           );
+        if (result.rejectedTaskResume?.completionSignal)
+          await publishTaskCompletionSignal(
+            events,
+            result.rejectedTaskResume.completionSignal,
+          );
         await events.publish({
           type: 'run.updated',
           orgId: run.orgId,
@@ -2469,6 +2981,11 @@ export function createRunHandlers({
             ? [changed.rejectedTaskResume.runId]
             : [],
         },
+      );
+    if (changed.rejectedTaskResume?.completionSignal)
+      await publishTaskCompletionSignal(
+        events,
+        changed.rejectedTaskResume.completionSignal,
       );
     await events.publish({
       type: 'run.updated',

@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/agents-yard/runner/workspace"
 )
 
 type managedTurn struct {
@@ -82,10 +85,29 @@ func (manager *turnManager) runSession(queue <-chan requestFrame) {
 			turn.queued = false
 			turnCtx := turn.ctx
 			manager.mu.Unlock()
-			result := runTurnWithMCP(turnCtx, request.Turn, func(event brainEvent) error {
+			result := runTurnWithMCPAndMigration(turnCtx, request.Turn, func(event brainEvent) error {
 				return manager.writer.write(turnCtx, eventFrame{Type: "event", ID: request.ID, Event: event})
 			}, func(ctx context.Context, kind, name string, input any, workdir string) (json.RawMessage, error) {
 				return manager.callMCP(ctx, request.ID, request.Turn.ToolToken, kind, name, input, workdir)
+			}, func(warning workspace.MigrationWarning) error {
+				base, err := filepath.Abs(runnerHome())
+				if err != nil {
+					return err
+				}
+				legacyPath, err := filepath.Rel(base, warning.LegacyPath)
+				if err != nil {
+					return err
+				}
+				activePath, err := filepath.Rel(base, warning.ActivePath)
+				if err != nil {
+					return err
+				}
+				return manager.writer.write(manager.ctx, migrationConflictFrame{
+					Type:       "agent.files_migration_conflict",
+					AgentID:    request.Turn.Agent.ID,
+					LegacyPath: filepath.ToSlash(legacyPath),
+					ActivePath: filepath.ToSlash(activePath),
+				})
 			})
 			if result.OK {
 				_ = manager.writer.write(manager.ctx, resultSuccessFrame{Type: "result", ID: request.ID, Ok: true, Text: truncateResult(result.Text), SessionID: stringPtr(result.SessionID)})

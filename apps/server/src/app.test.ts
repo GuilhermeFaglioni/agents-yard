@@ -7,7 +7,8 @@ import {
   MemoryJobQueue,
   TeamError,
 } from '@agents-yard/engine';
-import { eq } from 'drizzle-orm';
+import type { FsResult } from '@agents-yard/protocol';
+import { eq, inArray } from 'drizzle-orm';
 import { createApp } from './app';
 import { createAuth } from './auth';
 import { createBrowserRealtime } from './realtime/browser';
@@ -36,6 +37,20 @@ async function fixture() {
   };
   const auth = createAuth(options);
   const eventBus = createMemoryEventBus();
+  const fileRequests: Array<{ orgId: string; frame: unknown }> = [];
+  let fileResult: FsResult = {
+    type: 'fs.result',
+    id: 'runner-file-result',
+    ok: true,
+    result: {
+      file: {
+        name: 'notes.txt',
+        kind: 'file',
+        size: 2,
+        modifiedAt: '2026-11-19T00:00:00.000Z',
+      },
+    },
+  };
   let deltaHandler: (
     event: import('@agents-yard/engine').EngineEvent & { type: 'run.delta' },
   ) => void | Promise<void> = () => {};
@@ -76,6 +91,10 @@ async function fixture() {
     auth,
     engine: { ...engine, gateway },
     eventBus,
+    fileOperation: async (orgId, frame) => {
+      fileRequests.push({ orgId, frame });
+      return fileResult;
+    },
     trustedOrigins: ['http://localhost:3000'],
   });
   return {
@@ -84,6 +103,10 @@ async function fixture() {
     app,
     engine,
     eventBus,
+    fileRequests,
+    setFileResult: (result: FsResult) => {
+      fileResult = result;
+    },
     setDeltaHandler: (handler: typeof deltaHandler) => {
       deltaHandler = handler;
     },
@@ -128,6 +151,547 @@ async function addMemberChannel(
 }
 
 describe('server API', () => {
+  it('03-A1/03-A2/03-A4: owner CRUDs skills, validates one scope, imports SKILL.md, and keeps metadata safe', async () => {
+    const { db, app, eventBus } = await fixture();
+    const published: unknown[] = [];
+    await eventBus.subscribe((event) => {
+      published.push(event);
+    });
+    const owner = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, owner.user.id, {
+      agent: true,
+    });
+    const [agent] = await db
+      .select()
+      .from(schema.agents)
+      .where(eq(schema.agents.orgId, orgId));
+    if (!agent) throw new Error('fixture agent not found');
+    const member = await createTestSession(db);
+    const memberId = newId();
+    await db
+      .insert(schema.members)
+      .values({ id: memberId, orgId, userId: member.user.id, role: 'member' });
+    const headers = {
+      cookie: owner.cookie,
+      origin: 'http://localhost:3000',
+      'content-type': 'application/json',
+    };
+    const base = `/api/orgs/${orgId}/skills`;
+    const created = await app.request(base, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        name: 'Revisão',
+        whenToUse: 'Quando revisar',
+        instructionsMarkdown: '# Faça',
+        scope: 'agents',
+        teamIds: [],
+        agentIds: [agent.id],
+      }),
+    });
+    expect(created.status).toBe(201);
+    const dto = (await created.json()) as Record<string, unknown>;
+    expect(dto).toMatchObject({
+      name: 'Revisão',
+      scope: 'agents',
+      agentIds: [agent.id],
+      hasInstructions: true,
+      fileNames: [],
+    });
+    expect(dto).not.toHaveProperty('instructionsMarkdown');
+    const skillId = String(dto.id);
+    const fullContent = await app.request(`${base}/${skillId}/content`, {
+      headers: { cookie: owner.cookie },
+    });
+    expect(await fullContent.json()).toEqual({
+      skillId,
+      instructionsMarkdown: '# Faça',
+    });
+    const memberContent = await app.request(`${base}/${skillId}/content`, {
+      headers: { cookie: member.cookie },
+    });
+    expect(memberContent.status).toBe(403);
+    const eligible = await app.request(
+      `/api/orgs/${orgId}/agents/${agent.id}/skills`,
+      { headers: { cookie: owner.cookie } },
+    );
+    expect(await eligible.json()).toMatchObject({ skills: [dto] });
+    const excluded = await app.request(
+      `/api/orgs/${orgId}/teams/${newId()}/skills`,
+      { headers: { cookie: owner.cookie } },
+    );
+    expect(excluded.status).toBe(404);
+    const listed = await app.request(base, {
+      headers: { cookie: owner.cookie },
+    });
+    expect(await listed.json()).toMatchObject({ skills: [dto] });
+    const invalidScope = await app.request(base, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        name: 'Inválida',
+        whenToUse: '',
+        instructionsMarkdown: '',
+        scope: 'teams',
+        teamIds: [newId()],
+        agentIds: [agent.id],
+      }),
+    });
+    expect(invalidScope.status).toBe(400);
+    const memberMutation = await app.request(base, {
+      method: 'POST',
+      headers: { ...headers, cookie: member.cookie },
+      body: JSON.stringify({
+        name: 'Não',
+        whenToUse: '',
+        instructionsMarkdown: '',
+        scope: 'workspace',
+        teamIds: [],
+        agentIds: [],
+      }),
+    });
+    expect(memberMutation.status).toBe(403);
+    const attachment = await app.request(`${base}/${skillId}/files`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        name: 'guide/data.txt',
+        contentBase64: btoa('bytes'),
+      }),
+    });
+    expect(attachment.status).toBe(201);
+    const oversized = await app.request(`${base}/${skillId}/files`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        name: 'large.bin',
+        contentBase64: btoa('x'.repeat(10 * 1024 * 1024 + 1)),
+      }),
+    });
+    expect(oversized.status).toBe(413);
+    const attachmentId = String(
+      ((await attachment.json()) as { id: string }).id,
+    );
+    const fileList = await app.request(`${base}/${skillId}/files`, {
+      headers: { cookie: owner.cookie },
+    });
+    expect(await fileList.json()).toEqual({
+      files: [{ id: attachmentId, name: 'guide/data.txt' }],
+    });
+    const downloaded = await app.request(
+      `${base}/${skillId}/files/${attachmentId}/content`,
+      { headers: { cookie: owner.cookie } },
+    );
+    expect(await downloaded.json()).toEqual({
+      name: 'guide/data.txt',
+      contentBase64: btoa('bytes'),
+      size: 5,
+    });
+    const imported = await app.request(base, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        scope: 'workspace',
+        teamIds: [],
+        agentIds: [],
+        skillMarkdown:
+          '---\nname: Imported\ndescription: When needed\n---\n# Instructions',
+      }),
+    });
+    expect(imported.status).toBe(201);
+    expect(await imported.json()).toMatchObject({
+      name: 'Imported',
+      whenToUse: 'When needed',
+      hasInstructions: true,
+    });
+    expect(published).toContainEqual({ type: 'skill.updated', orgId, skillId });
+    expect(JSON.stringify(published)).not.toContain('Instructions');
+    expect(JSON.stringify(published)).not.toContain(btoa('bytes'));
+    const otherAgentId = newId();
+    await db.insert(schema.agents).values({
+      id: otherAgentId,
+      orgId,
+      name: 'Other',
+      handle: `other_${otherAgentId.slice(0, 6)}`,
+      instructions: '',
+      brain: 'claude_code',
+    });
+    const targetUpdate = await app.request(`${base}/${skillId}/targets`, {
+      method: 'PUT',
+      headers,
+      body: JSON.stringify({
+        scope: 'agents',
+        teamIds: [],
+        agentIds: [otherAgentId],
+      }),
+    });
+    expect(targetUpdate.status).toBe(200);
+    const afterTargetRemoval = await app.request(
+      `/api/orgs/${orgId}/agents/${agent.id}/skills`,
+      { headers: { cookie: owner.cookie } },
+    );
+    const remainingSkills = (await afterTargetRemoval.json()) as {
+      skills: Array<{ id: string }>;
+    };
+    expect(remainingSkills.skills.map(({ id }) => id)).not.toContain(skillId);
+  });
+
+  it('02-A1: returns configured tools and enforces agent memory read/edit roles', async () => {
+    const { db, app, eventBus } = await fixture();
+    const published: unknown[] = [];
+    await eventBus.subscribe((event) => {
+      published.push(event);
+    });
+    const owner = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, owner.user.id, {
+      agent: true,
+    });
+    const [agent] = await db
+      .select()
+      .from(schema.agents)
+      .where(eq(schema.agents.orgId, orgId));
+    if (!agent) throw new Error('fixture agent not found');
+    expect(agent.tools).toEqual([
+      'Read',
+      'Glob',
+      'Grep',
+      'Write',
+      'Edit',
+      'Bash',
+    ]);
+    const agentPath = `/api/orgs/${orgId}/agents/${agent.id}`;
+    const validTools = await app.request(agentPath, {
+      method: 'PATCH',
+      headers: {
+        cookie: owner.cookie,
+        origin: 'http://localhost:3000',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ tools: ['Read', 'WebSearch'] }),
+    });
+    expect(validTools.status).toBe(200);
+    expect(await validTools.json()).toMatchObject({
+      agent: { tools: ['Read', 'WebSearch'] },
+    });
+    for (const tools of [
+      ['Read', 'Read'],
+      ['NotebookEdit'],
+      ['WebFetch', 'bad'],
+    ]) {
+      const invalidTools = await app.request(agentPath, {
+        method: 'PATCH',
+        headers: {
+          cookie: owner.cookie,
+          origin: 'http://localhost:3000',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ tools }),
+      });
+      expect(invalidTools.status).toBe(400);
+    }
+    const member = await createTestSession(db);
+    const memberId = newId();
+    await db
+      .insert(schema.members)
+      .values({ id: memberId, orgId, userId: member.user.id, role: 'member' });
+    const base = `/api/orgs/${orgId}/agents/${agent.id}/memory`;
+    const readByMember = await app.request(base, {
+      headers: { cookie: member.cookie },
+    });
+    expect(readByMember.status).toBe(200);
+    expect(await readByMember.json()).toEqual({
+      agentId: agent.id,
+      memory: '',
+    });
+    const memberPatch = await app.request(base, {
+      method: 'PATCH',
+      headers: {
+        cookie: member.cookie,
+        origin: 'http://localhost:3000',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ memory: 'private note' }),
+    });
+    expect(memberPatch.status).toBe(403);
+    const ownerPatch = await app.request(base, {
+      method: 'PATCH',
+      headers: {
+        cookie: owner.cookie,
+        origin: 'http://localhost:3000',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ memory: 'private note' }),
+    });
+    expect(ownerPatch.status).toBe(200);
+    expect(await ownerPatch.json()).toEqual({
+      agentId: agent.id,
+      memory: 'private note',
+    });
+    const oversized = await app.request(base, {
+      method: 'PATCH',
+      headers: {
+        cookie: owner.cookie,
+        origin: 'http://localhost:3000',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ memory: 'x'.repeat(8001) }),
+    });
+    expect(oversized.status).toBe(400);
+    expect(published).toContainEqual({
+      type: 'agent.updated',
+      orgId,
+      agentId: agent.id,
+    });
+    const listed = await app.request(`/api/orgs/${orgId}/agents`, {
+      headers: { cookie: owner.cookie },
+    });
+    expect(await listed.json()).toMatchObject({
+      agents: [{ id: agent.id, tools: ['Read', 'WebSearch'] }],
+    });
+  });
+
+  it('02-A3: team memory is editable by team members and emits team.updated', async () => {
+    const { db, app, eventBus } = await fixture();
+    const published: unknown[] = [];
+    await eventBus.subscribe((event) => {
+      published.push(event);
+    });
+    const owner = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, owner.user.id, {
+      agent: true,
+    });
+    const [agent] = await db
+      .select()
+      .from(schema.agents)
+      .where(eq(schema.agents.orgId, orgId));
+    if (!agent) throw new Error('fixture agent not found');
+    const teamId = newId();
+    await db
+      .insert(schema.teams)
+      .values({ id: teamId, orgId, name: 'Equipe', leaderAgentId: agent.id });
+    await db.insert(schema.teamMembers).values({ teamId, agentId: agent.id });
+    const path = `/api/orgs/${orgId}/teams/${teamId}/memory`;
+    const headers = {
+      cookie: owner.cookie,
+      origin: 'http://localhost:3000',
+      'content-type': 'application/json',
+    };
+    const updated = await app.request(path, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({ memory: 'shared' }),
+    });
+    expect(updated.status).toBe(200);
+    expect(await updated.json()).toEqual({ teamId, memory: 'shared' });
+    expect(published).toContainEqual({ type: 'team.updated', orgId, teamId });
+    const oversized = await app.request(path, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({ memory: 'x'.repeat(8001) }),
+    });
+    expect(oversized.status).toBe(400);
+  });
+
+  it('lets an organization member mutate workspace files through the runner', async () => {
+    const { db, app, eventBus, fileRequests } = await fixture();
+    const session = await createTestSession(db);
+    const { orgId, memberId } = await addMemberChannel(db, session.user.id);
+    await db
+      .update(schema.members)
+      .set({ role: 'member' })
+      .where(eq(schema.members.id, memberId));
+    const events: import('./realtime/events').EventReference[] = [];
+    await eventBus.subscribe((event) => {
+      events.push(event);
+    });
+
+    const response = await app.request(`/api/orgs/${orgId}/files/content`, {
+      method: 'PUT',
+      headers: {
+        cookie: session.cookie,
+        origin: 'http://localhost:3000',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        root: 'workspace',
+        path: 'notes.txt',
+        contentBase64: 'aGk=',
+      }),
+    });
+
+    expect(response.status).toBe(200);
+    expect(fileRequests).toEqual([
+      {
+        orgId,
+        frame: {
+          type: 'fs.write',
+          root: { kind: 'workspace' },
+          path: 'notes.txt',
+          contentBase64: 'aGk=',
+        },
+      },
+    ]);
+    expect(events).toContainEqual({
+      type: 'file.changed' as const,
+      orgId,
+      root: { kind: 'workspace' },
+      path: 'notes.txt',
+      action: 'write',
+    });
+  });
+
+  it('does not publish a file event when the runner rejects a mutation', async () => {
+    const { db, app, eventBus, setFileResult } = await fixture();
+    const session = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, session.user.id);
+    setFileResult({
+      type: 'fs.result',
+      id: 'runner-file-result',
+      ok: false,
+      error: { code: 'too_large', message: 'file exceeds 10 MiB' },
+    });
+    const events: import('./realtime/events').EventReference[] = [];
+    await eventBus.subscribe((event) => {
+      events.push(event);
+    });
+
+    const response = await app.request(`/api/orgs/${orgId}/files/content`, {
+      method: 'PUT',
+      headers: {
+        cookie: session.cookie,
+        origin: 'http://localhost:3000',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        root: 'workspace',
+        path: 'large.bin',
+        contentBase64: 'AA==',
+      }),
+    });
+
+    expect(response.status).toBe(413);
+    expect(events).toHaveLength(0);
+  });
+
+  it('routes scoped file reads and mutations through the organization runner', async () => {
+    const { db, app, fileRequests, eventBus } = await fixture();
+    const session = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, session.user.id);
+    const agentId = newId();
+    const teamId = newId();
+    await db.insert(schema.agents).values({
+      id: agentId,
+      orgId,
+      name: 'Helper',
+      handle: 'helper',
+      instructions: '',
+      brain: 'claude_code',
+    });
+    await db.insert(schema.teams).values({
+      id: teamId,
+      orgId,
+      name: 'Dev',
+      leaderAgentId: agentId,
+    });
+    const events: import('./realtime/events').EventReference[] = [];
+    await eventBus.subscribe((event) => {
+      events.push(event);
+    });
+    const headers = {
+      cookie: session.cookie,
+      origin: 'http://localhost:3000',
+      'content-type': 'application/json',
+    };
+
+    const list = await app.request(`/api/orgs/${orgId}/files?root=workspace`, {
+      headers: { cookie: session.cookie },
+    });
+    const read = await app.request(
+      `/api/orgs/${orgId}/files/content?root=agent%3A${agentId}&path=notes.md`,
+      { headers: { cookie: session.cookie } },
+    );
+    const mkdir = await app.request(`/api/orgs/${orgId}/files/directories`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ root: `team:${teamId}`, path: 'docs' }),
+    });
+    const move = await app.request(`/api/orgs/${orgId}/files/move`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ root: 'workspace', from: 'a.txt', to: 'b.txt' }),
+    });
+    const remove = await app.request(
+      `/api/orgs/${orgId}/files?root=team%3A${teamId}&path=docs%2Fold.txt`,
+      {
+        method: 'DELETE',
+        headers: { cookie: session.cookie, origin: 'http://localhost:3000' },
+      },
+    );
+
+    expect([
+      list.status,
+      read.status,
+      mkdir.status,
+      move.status,
+      remove.status,
+    ]).toEqual([200, 200, 200, 200, 204]);
+    expect(fileRequests.map(({ frame }) => frame)).toEqual([
+      { type: 'fs.list', root: { kind: 'workspace' }, path: '' },
+      {
+        type: 'fs.read',
+        root: { kind: 'agent', id: agentId },
+        path: 'notes.md',
+      },
+      { type: 'fs.mkdir', root: { kind: 'team', id: teamId }, path: 'docs' },
+      {
+        type: 'fs.move',
+        root: { kind: 'workspace' },
+        from: 'a.txt',
+        to: 'b.txt',
+      },
+      {
+        type: 'fs.delete',
+        root: { kind: 'team', id: teamId },
+        path: 'docs/old.txt',
+      },
+    ]);
+    expect(events.map((event) => event.type)).toEqual([
+      'file.changed',
+      'file.changed',
+      'file.changed',
+    ]);
+
+    const crossOrgRoot = await app.request(
+      `/api/orgs/${orgId}/files?root=agent%3Aother-org-agent`,
+      { headers: { cookie: session.cookie } },
+    );
+    expect(crossOrgRoot.status).toBe(404);
+    expect(fileRequests).toHaveLength(5);
+  }, 20_000);
+
+  it('returns machine_offline when the organization has no file runner', async () => {
+    const { db, auth, engine, eventBus } = await fixture();
+    const offlineApp = createApp({
+      db,
+      auth,
+      engine,
+      eventBus,
+      trustedOrigins: ['http://localhost:3000'],
+    });
+    const session = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, session.user.id);
+
+    const response = await offlineApp.request(
+      `/api/orgs/${orgId}/files?root=workspace`,
+      { headers: { cookie: session.cookie } },
+    );
+
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({
+      error: { code: 'machine_offline', message: 'Runner machine is offline' },
+    });
+  });
+
   it('A1: abre a mesma DM de pessoa com agente sob concorrência e a mantém privada', async () => {
     const { db, app, eventBus } = await fixture();
     const owner = await createTestSession(db);
@@ -1492,6 +2056,106 @@ describe('server API', () => {
     await realtime.closeAll();
   }, 20_000);
 
+  it('delivers folder migration conflicts to organization owners only', async () => {
+    const { db, auth, engine, eventBus } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, owner.user.id);
+    const peer = await createTestSession(db);
+    await db.insert(schema.members).values({
+      id: newId(),
+      orgId,
+      userId: peer.user.id,
+      role: 'member',
+    });
+    const realtime = createBrowserRealtime({ db, auth, engine, eventBus });
+    const ownerFrames: string[] = [];
+    const peerFrames: string[] = [];
+    await realtime.ready;
+    await realtime.open(
+      { send: (data) => ownerFrames.push(data), close() {} },
+      new Request(`http://localhost/api/ws?orgId=${orgId}`, {
+        headers: { cookie: owner.cookie },
+      }),
+    );
+    await realtime.open(
+      { send: (data) => peerFrames.push(data), close() {} },
+      new Request(`http://localhost/api/ws?orgId=${orgId}`, {
+        headers: { cookie: peer.cookie },
+      }),
+    );
+
+    await eventBus.publish({
+      type: 'agent.files_migration_conflict',
+      orgId,
+      agentId: 'agent-1',
+      legacyPath: 'agents/yardie-agent1-legado',
+      activePath: `orgs/${orgId}/agents/agent-1`,
+    });
+
+    expect(ownerFrames.map((frame) => JSON.parse(frame))).toEqual([
+      {
+        type: 'agent.files_migration_conflict',
+        agentId: 'agent-1',
+        legacyPath: 'agents/yardie-agent1-legado',
+        activePath: `orgs/${orgId}/agents/agent-1`,
+      },
+    ]);
+    expect(peerFrames).toEqual([]);
+    await realtime.closeAll();
+  }, 20_000);
+
+  it('delivers file changes to all authorized organization members', async () => {
+    const { db, auth, engine, eventBus } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, owner.user.id);
+    const peer = await createTestSession(db);
+    await db.insert(schema.members).values({
+      id: newId(),
+      orgId,
+      userId: peer.user.id,
+      role: 'member',
+    });
+    const realtime = createBrowserRealtime({ db, auth, engine, eventBus });
+    const ownerFrames: string[] = [];
+    const peerFrames: string[] = [];
+    await realtime.ready;
+    await realtime.open(
+      { send: (data) => ownerFrames.push(data), close() {} },
+      new Request(`http://localhost/api/ws?orgId=${orgId}`, {
+        headers: { cookie: owner.cookie },
+      }),
+    );
+    await realtime.open(
+      { send: (data) => peerFrames.push(data), close() {} },
+      new Request(`http://localhost/api/ws?orgId=${orgId}`, {
+        headers: { cookie: peer.cookie },
+      }),
+    );
+
+    const change = {
+      type: 'file.changed' as const,
+      orgId,
+      root: { kind: 'workspace' as const },
+      path: 'notes.txt',
+      action: 'write' as const,
+    };
+    await eventBus.publish(change);
+
+    const browserEvent = {
+      type: change.type,
+      root: change.root,
+      path: change.path,
+      action: change.action,
+    };
+    expect(ownerFrames.map((frame) => JSON.parse(frame))).toEqual([
+      browserEvent,
+    ]);
+    expect(peerFrames.map((frame) => JSON.parse(frame))).toEqual([
+      browserEvent,
+    ]);
+    await realtime.closeAll();
+  }, 20_000);
+
   it('announces a channel to a person when they are added as a member', async () => {
     const { db, auth, engine, eventBus, app } = await fixture();
     const owner = await createTestSession(db);
@@ -1852,6 +2516,176 @@ describe('server API', () => {
     expect(replay.status).toBe(200);
     expect(((await replay.json()) as typeof payload).message.id).toBe(
       payload.message.id,
+    );
+  });
+
+  it('keeps task-tree runs out of channel activity and exposes them with steps on the task route', async () => {
+    const { db, app, engine } = await fixture();
+    const session = await createTestSession(db);
+    const { orgId, channelId, memberId } = await addMemberChannel(
+      db,
+      session.user.id,
+      { agent: true },
+    );
+    const [agent] = await db
+      .select()
+      .from(schema.agents)
+      .where(eq(schema.agents.orgId, orgId));
+    if (!agent) throw new Error('fixture agent not found');
+    const task = await engine.createTask({
+      orgId,
+      originChannelId: channelId,
+      author: { kind: 'member', memberId },
+      title: 'Release task tree',
+      criteria: ['Release is complete'],
+      assignee: { kind: 'agent', id: agent.id },
+      subtasks: [
+        {
+          title: 'Review release',
+          assignee: { kind: 'agent', id: agent.id },
+          criteria: ['Review is complete'],
+        },
+      ],
+    });
+    const [child] = await db
+      .select()
+      .from(schema.tasks)
+      .where(eq(schema.tasks.parentTaskId, task.id));
+    if (!child) throw new Error('fixture child task not found');
+    const taskRuns = await db
+      .select()
+      .from(schema.agentRuns)
+      .where(inArray(schema.agentRuns.taskId, [task.id, child.id]));
+    const rootRun = taskRuns.find(({ taskId }) => taskId === task.id);
+    const childRun = taskRuns.find(({ taskId }) => taskId === child.id);
+    if (!rootRun || !childRun) throw new Error('fixture task runs not found');
+    const [anchor] = await db
+      .select({ id: schema.messages.id })
+      .from(schema.messages)
+      .where(eq(schema.messages.taskId, task.id));
+    if (!anchor) throw new Error('fixture task anchor not found');
+    await db
+      .update(schema.agentRuns)
+      .set({ reason: 'child_task' })
+      .where(eq(schema.agentRuns.id, childRun.id));
+    const verifyRunId = newId();
+    await db.insert(schema.agentRuns).values({
+      id: verifyRunId,
+      orgId,
+      agentId: agent.id,
+      channelId,
+      triggerMessageId: anchor.id,
+      status: 'done',
+      hop: 0,
+      reason: 'verify',
+      taskId: task.id,
+      transcript: { version: 1, turns: [] },
+    });
+    const sentMessageId = newId();
+    await db.insert(schema.messages).values({
+      id: sentMessageId,
+      orgId,
+      channelId,
+      authorKind: 'agent',
+      authorAgentId: agent.id,
+      body: 'The release is ready.',
+      hop: 0,
+      runId: rootRun.id,
+      taskId: task.id,
+      sentByTaskId: task.id,
+    });
+    const stepId = newId();
+    await db.insert(schema.agentRunSteps).values({
+      id: stepId,
+      orgId,
+      runId: childRun.id,
+      seq: 1,
+      kind: 'tool_call',
+      data: { name: 'Read', input: { file_path: 'README.md' } },
+    });
+    const approvalId = newId();
+    const questionId = newId();
+    await db.insert(schema.approvals).values({
+      id: approvalId,
+      orgId,
+      runId: rootRun.id,
+      agentId: agent.id,
+      channelId,
+      toolName: 'Bash',
+      input: { command: 'bun test' },
+      actionHash: 'task-approval-hash',
+      title: 'Run tests',
+      detail: 'This task needs approval to run tests.',
+    });
+    await db.insert(schema.agentQuestions).values({
+      id: questionId,
+      orgId,
+      runId: childRun.id,
+      agentId: agent.id,
+      channelId,
+      askedMemberId: memberId,
+      question: 'Which release target should I use?',
+      options: ['stable', 'beta'],
+    });
+
+    const headers = { cookie: session.cookie };
+    const channelResponse = await app.request(
+      `/api/orgs/${orgId}/channels/${channelId}/messages`,
+      { headers },
+    );
+    expect(channelResponse.status).toBe(200);
+    const channelPayload = (await channelResponse.json()) as {
+      messages: { id: string; body: string }[];
+      runs: { reason: string }[];
+      approvals: { id: string }[];
+      questions: { id: string }[];
+    };
+    expect(channelPayload.messages).toContainEqual(
+      expect.objectContaining({
+        id: sentMessageId,
+        body: 'The release is ready.',
+      }),
+    );
+    expect(channelPayload.runs.map(({ reason }) => reason)).not.toContain(
+      'task',
+    );
+    expect(channelPayload.runs.map(({ reason }) => reason)).not.toContain(
+      'verify',
+    );
+    expect(channelPayload.runs.map(({ reason }) => reason)).not.toContain(
+      'child_task',
+    );
+    expect(channelPayload.approvals).toContainEqual(
+      expect.objectContaining({ id: approvalId }),
+    );
+    expect(channelPayload.questions).toContainEqual(
+      expect.objectContaining({ id: questionId }),
+    );
+
+    const runsResponse = await app.request(
+      `/api/orgs/${orgId}/tasks/${task.id}/runs`,
+      { headers },
+    );
+    expect(runsResponse.status).toBe(200);
+    const runsPayload = (await runsResponse.json()) as {
+      rootTaskId: string;
+      runs: {
+        id: string;
+        reason: string;
+        taskId: string | null;
+        steps: unknown[];
+      }[];
+    };
+    expect(runsPayload.rootTaskId).toBe(task.id);
+    expect(runsPayload.runs.map(({ id }) => id)).toEqual(
+      expect.arrayContaining([rootRun.id, childRun.id, verifyRunId]),
+    );
+    expect(runsPayload.runs).toContainEqual(
+      expect.objectContaining({
+        id: childRun.id,
+        taskId: child.id,
+        steps: [expect.objectContaining({ seq: 1, name: 'Read' })],
+      }),
     );
   });
 
@@ -2574,6 +3408,7 @@ describe('server API', () => {
       clientId: null,
       rootMessageId: null,
       taskId: null,
+      taskRef: null,
       sentByTask: null,
       author: { kind: 'member' as const, id: memberId, name: 'Test User' },
       runId: null,
@@ -2807,14 +3642,14 @@ describe('server API', () => {
         title: string;
         status: string;
         criteria: { id: string; text: string }[];
-        verifier: { id: string };
+        verifier: { id: string } | null;
       };
     };
     expect(payload.task).toMatchObject({
       title: 'Review README',
       status: 'in_progress',
       criteria: [{ text: 'Installation steps are current' }],
-      verifier: { id: agent.id },
+      verifier: null,
     });
     expect(payload.task.criteria[0]?.id).toBeTruthy();
 
@@ -3341,7 +4176,7 @@ describe('server API', () => {
     ).toHaveLength(1);
   });
 
-  it('includes active task anchors outside the requested message page', async () => {
+  it('includes active task anchors outside the requested page but hides task runs', async () => {
     const { db, app, engine } = await fixture();
     const session = await createTestSession(db);
     const { orgId, channelId, memberId } = await addMemberChannel(
@@ -3425,14 +4260,7 @@ describe('server API', () => {
     expect(payload.tasks).toContainEqual(
       expect.objectContaining({ id: task.id }),
     );
-    expect(payload.runs).toContainEqual(
-      expect.objectContaining({ taskId: task.id, reason: 'task' }),
-    );
-    const expectedRunIds = [
-      ...existingTaskRuns.map(({ id }) => id),
-      ...historicalRunIds,
-    ].sort();
-    expect(payload.runs.map(({ id }) => id)).toEqual(expectedRunIds);
+    expect(payload.runs).toEqual([]);
   });
 
   it('edits tasks through PATCH with validation, conflict, and stable criterion IDs', async () => {
@@ -3721,6 +4549,67 @@ describe('server API', () => {
     expect(closedComment.status).toBe(409);
     expect(await closedComment.json()).toMatchObject({
       error: { code: 'task_closed' },
+    });
+  });
+
+  it('resumes an agent-blocked task through the human task API', async () => {
+    const { db, app } = await fixture();
+    const creator = await createTestSession(db);
+    const { orgId, channelId } = await addMemberChannel(db, creator.user.id, {
+      agent: true,
+    });
+    const [agent] = await db
+      .select()
+      .from(schema.agents)
+      .where(eq(schema.agents.orgId, orgId));
+    if (!agent) throw new Error('Task agent was not seeded');
+    await db
+      .update(schema.agents)
+      .set({ role: 'workspace_bot' })
+      .where(eq(schema.agents.id, agent.id));
+    const created = await app.request(`/api/orgs/${orgId}/tasks`, {
+      method: 'POST',
+      headers: {
+        cookie: creator.cookie,
+        origin: 'http://localhost:3000',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        originChannelId: channelId,
+        title: 'Resume me',
+        criteria: ['Ready'],
+        assignee: { kind: 'agent', id: agent.id },
+        verifierAgentId: agent.id,
+      }),
+    });
+    const { task } = (await created.json()) as { task: { id: string } };
+    await db
+      .update(schema.tasks)
+      .set({
+        status: 'blocked',
+        blocker: {
+          by: 'agent',
+          code: 'blocked',
+          reason: 'Waiting',
+          needs: 'Dependency',
+        },
+      })
+      .where(eq(schema.tasks.id, task.id));
+    const resumed = await app.request(
+      `/api/orgs/${orgId}/tasks/${task.id}/resume`,
+      {
+        method: 'POST',
+        headers: {
+          cookie: creator.cookie,
+          origin: 'http://localhost:3000',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ note: 'Dependency finished' }),
+      },
+    );
+    expect(resumed.status).toBe(200);
+    expect(await resumed.json()).toMatchObject({
+      task: { id: task.id, status: 'in_progress', blocker: null },
     });
   });
 });

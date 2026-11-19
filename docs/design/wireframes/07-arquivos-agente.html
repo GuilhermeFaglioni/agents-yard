@@ -1,0 +1,1015 @@
+<!doctype html>
+<html lang="pt-BR" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Wireframe 07 — Arquivos, ferramentas, conexões e memória</title>
+<style>
+:root{color-scheme:dark;--bg:#141312;--side:#181716;--s1:#1e1d1b;--s2:#262523;--s3:#2f2d2a;--line:rgba(255,255,255,.07);--line2:rgba(255,255,255,.13);--fg:#e9ebec;--mut:#9ba2a6;--sub:#687075;--ac:#d38b6c;--acfg:#2a1409;--acsoft:rgba(211,139,108,.13);--actx:#e3a186;--ok:#6cc08b;--warn:#e0b04f;--dan:#e5726b;--info:#6ba7d9;--out:cubic-bezier(.2,.8,.2,1);--spring:cubic-bezier(.34,1.4,.5,1)}
+:root[data-theme=light]{color-scheme:light;--bg:#f7f6f3;--side:#efede8;--s1:#fff;--s2:#f1efea;--s3:#e6e3dc;--line:rgba(0,0,0,.07);--line2:rgba(0,0,0,.14);--fg:#1a1d1f;--mut:#596064;--sub:#737a7e;--ac:#b05a36;--acfg:#fff;--acsoft:rgba(176,90,54,.1);--actx:#b05a36}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%}
+body{font:14px/1.5 Inter,system-ui,sans-serif;background:var(--bg);color:var(--fg);overflow:hidden;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+/* ===== ESQUELETO: janela não rola; cada região rola sozinha ===== */
+.app{height:100vh;display:grid;grid-template-columns:var(--sbw,264px) 1fr;transition:grid-template-columns .28s var(--out)}
+.app[data-rail=true]{--sbw:68px}
+.sb{background:var(--side);display:flex;flex-direction:column;min-height:0;overflow:hidden;border-right:1px solid var(--line)}
+.sheet{display:grid;grid-template-columns:1fr var(--pw,0px);min-width:0;min-height:0;background:var(--bg);transition:grid-template-columns .3s var(--out)}
+.app[data-panel=true] .sheet{--pw:360px}
+.main{display:flex;flex-direction:column;min-width:0;min-height:0}
+.hdr{height:56px;flex:none;display:flex;align-items:center;gap:12px;padding:0 20px;border-bottom:1px solid var(--line);background:color-mix(in srgb,var(--bg) 80%,transparent);backdrop-filter:blur(14px) saturate(1.3);z-index:2}
+.scroll{flex:1;min-height:0;overflow-y:auto;padding:20px 0 8px;scroll-behavior:smooth}
+.scroll::-webkit-scrollbar,.panel-body::-webkit-scrollbar,.sb-scroll::-webkit-scrollbar{width:8px}
+.scroll::-webkit-scrollbar-thumb,.panel-body::-webkit-scrollbar-thumb,.sb-scroll::-webkit-scrollbar-thumb{background:var(--line2);border-radius:8px}
+.composer-wrap{flex:none;padding:0 24px 18px}
+
+/* ===== Lateral (estilo Slack) ===== */
+.sb-top{height:56px;flex:none;display:flex;align-items:center;gap:10px;padding:0 14px;border-bottom:1px solid var(--line)}
+.logo{width:32px;height:32px;border-radius:9px;background:linear-gradient(135deg,#e9a46f,#c9714c);display:grid;place-items:center;font-weight:700;color:#2a1409;flex:none}
+.ws{font-weight:650;white-space:nowrap;flex:1;overflow:hidden}
+.icon-btn{width:30px;height:30px;border-radius:8px;display:grid;place-items:center;color:var(--mut);transition:background .15s,color .15s,transform .12s;flex:none}
+.icon-btn:hover{background:var(--s2);color:var(--fg)}
+.icon-btn:active{transform:scale(.9)}
+.sb-scroll{flex:1;min-height:0;overflow-y:auto;padding:10px 10px}
+.sb-search{display:flex;align-items:center;gap:8px;margin:0 0 10px;padding:7px 10px;border-radius:9px;background:var(--s1);border:1px solid var(--line);color:var(--sub);font-size:13px;transition:border-color .15s}
+.sb-search:hover{border-color:var(--line2)}
+.sb-search kbd{margin-left:auto;font:11px ui-monospace,monospace;color:var(--sub);border:1px solid var(--line);border-radius:5px;padding:0 5px}
+.sec{margin-top:14px}
+.sec-h{display:flex;align-items:center;gap:6px;padding:4px 8px;color:var(--sub);font-size:11px;letter-spacing:.08em;text-transform:uppercase;font-weight:600;cursor:pointer;border-radius:6px}
+.sec-h:hover{color:var(--mut)}
+.sec-h .chev{transition:transform .2s var(--out);font-size:9px}
+.sec[data-open=false] .chev{transform:rotate(-90deg)}
+.sec[data-open=false] .sec-items{display:none}
+.sec-h .add{margin-left:auto;opacity:0;transition:opacity .15s}
+.sec-h:hover .add{opacity:1}
+.sec-h .sec-gear{opacity:1;margin-left:2px}.sec-h .add{margin-left:auto}.app[data-rail=true] .sec-h .sec-gear{display:grid}
+
+.it{position:relative;display:flex;align-items:center;gap:10px;height:34px;padding:0 10px;border-radius:9px;color:var(--mut);cursor:pointer;transition:background .15s,color .15s,transform .12s;white-space:nowrap}
+.it:hover{background:var(--s2);color:var(--fg)}
+.it:active{transform:scale(.98)}
+.it.on{background:var(--acsoft);color:var(--fg);font-weight:600}
+.it.on::before{content:"";position:absolute;left:-10px;top:8px;bottom:8px;width:3px;border-radius:0 3px 3px 0;background:var(--ac);animation:grow .25s var(--out)}
+@keyframes grow{from{transform:scaleY(0)}}
+.it .hash{width:18px;text-align:center;color:var(--sub);flex:none}
+.it .lbl{flex:1;overflow:hidden;text-overflow:ellipsis}
+.badge{min-width:20px;height:20px;padding:0 6px;border-radius:10px;background:var(--ac);color:var(--acfg);font-size:11px;font-weight:700;display:grid;place-items:center;animation:pop .35s var(--spring)}
+.badge.warn{background:var(--warn);color:#2a1d05}
+@keyframes pop{from{transform:scale(.4);opacity:0}}
+.av{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font-size:11px;font-weight:700;color:#fff;flex:none;position:relative;background:hsl(var(--h) 28% 40%)}
+.av.lg{width:40px;height:40px;border-radius:12px;font-size:14px}
+.st{position:absolute;right:-2px;bottom:-2px;width:10px;height:10px;border-radius:50%;border:2px solid var(--side);background:var(--sub)}
+.st.work{background:var(--ac);animation:pulse 1.6s infinite}
+.st.wait{background:var(--warn);animation:pulse 1.6s infinite}
+.st.on{background:var(--ok)}
+@keyframes pulse{0%{box-shadow:0 0 0 0 var(--glow,rgba(211,139,108,.6))}100%{box-shadow:0 0 0 7px transparent}}
+.sb-foot{flex:none;display:flex;align-items:center;gap:10px;padding:10px 12px;border-top:1px solid var(--line)}
+.me{flex:1;font-weight:550;white-space:nowrap;overflow:hidden}
+/* modo coluna (rail) */
+.app[data-rail=true] .lbl,.app[data-rail=true] .ws,.app[data-rail=true] .sb-search,.app[data-rail=true] .sec-h span,.app[data-rail=true] .sec-h .add,.app[data-rail=true] .me,.app[data-rail=true] .badge:not(.dot){display:none}
+.app[data-rail=true] .it{justify-content:center;padding:0}
+.app[data-rail=true] .sb-top{justify-content:center;padding:0}
+.app[data-rail=true] .sb-top .icon-btn{display:none}
+.app[data-rail=true] .sec-h{justify-content:center}
+.app[data-rail=true] .sec-items{display:block}
+.app[data-rail=true] .it .badge{display:block;position:absolute;top:2px;right:6px;min-width:0;width:10px;height:10px;padding:0;font-size:0}
+.app[data-rail=true] .sb-foot{flex-direction:column;justify-content:center;gap:6px;padding:10px 0}
+.app[data-rail=true] .sb-foot .me{display:none}
+.icon-btn.gear.on{background:var(--acsoft);color:var(--fg)}
+.tip{position:fixed;background:var(--s3);border:1px solid var(--line2);padding:4px 10px;border-radius:8px;font-size:12px;pointer-events:none;opacity:0;transition:opacity .12s;z-index:50;box-shadow:0 10px 30px -10px #000a}
+
+/* ===== Cabeçalho do canal ===== */
+.h-title{font-size:16px;font-weight:650;display:flex;align-items:center;gap:8px}
+.h-meta{color:var(--sub);font-size:12.5px;display:flex;gap:10px;align-items:center}
+.stack{display:flex}.stack .av{width:24px;height:24px;margin-left:-6px;border:2px solid var(--bg);font-size:10px}.stack .av:first-child{margin-left:0}
+.sp{flex:1}
+.btn{display:inline-flex;align-items:center;gap:7px;height:34px;padding:0 14px;border-radius:10px;font-weight:600;font-size:13px;transition:background .15s,transform .12s,box-shadow .2s,border-color .15s;position:relative;overflow:hidden}
+.btn:active{transform:translateY(1px) scale(.98)}
+.btn.pri{background:var(--ac);color:var(--acfg);box-shadow:0 6px 18px -8px var(--ac),inset 0 1px 0 rgba(255,255,255,.2)}
+.btn.pri:hover{box-shadow:0 8px 22px -6px var(--ac),inset 0 1px 0 rgba(255,255,255,.25);filter:brightness(1.06)}
+.btn.sec2{background:var(--s2);border:1px solid var(--line)}
+.btn.sec2:hover{background:var(--s3);border-color:var(--line2)}
+.btn.ghost{color:var(--mut)}.btn.ghost:hover{background:var(--s2);color:var(--fg)}
+.btn.loading{pointer-events:none;opacity:.85}
+.btn.loading::after{content:"";width:14px;height:14px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:spin .7s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.pill-tog{display:flex;background:var(--s1);border:1px solid var(--line);border-radius:10px;padding:2px}
+.pill-tog button{width:32px;height:28px;border-radius:8px;color:var(--mut);transition:background .15s,color .15s}
+.pill-tog button.on{background:var(--s3);color:var(--fg)}
+
+/* ===== Mensagens ===== */
+.col{max-width:860px;margin:0 auto;padding:0 24px}
+.day{display:flex;align-items:center;gap:12px;color:var(--sub);font-size:12px;margin:6px 0 14px}.day::before,.day::after{content:"";flex:1;height:1px;background:var(--line)}
+.msg{display:grid;grid-template-columns:40px 1fr;gap:14px;padding:8px 10px;margin:0 -10px;border-radius:12px;animation:msgin .35s var(--out) both;position:relative;transition:background .15s}
+.msg:hover{background:color-mix(in srgb,var(--s1) 60%,transparent)}
+.msg:hover .acts{opacity:1;transform:none}
+@keyframes msgin{from{opacity:0;transform:translateY(8px)}}
+.msg .who{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}.msg .who b{font-weight:650}.msg .who time{color:var(--sub);font-size:12px}
+.msg p{margin:2px 0}
+.bubble{display:inline-block;background:var(--s2);border-radius:14px;padding:8px 14px;margin-top:3px}
+.mention{background:var(--acsoft);color:var(--actx);border-radius:6px;padding:0 5px}
+code{font:12.5px ui-monospace,monospace;background:var(--s2);padding:1px 6px;border-radius:6px}
+pre{font:12.5px ui-monospace,monospace;background:var(--s1);border:1px solid var(--line);border-radius:10px;padding:10px 14px;margin:6px 0;overflow:auto}
+.acts{position:absolute;right:10px;top:-14px;display:flex;background:var(--s2);border:1px solid var(--line2);border-radius:10px;padding:2px;opacity:0;transform:translateY(4px);transition:.18s var(--out);box-shadow:0 8px 24px -10px #000a}
+.tag{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:600;padding:1px 8px;border-radius:999px;background:var(--acsoft);color:var(--actx)}
+.tag.ok{background:rgba(108,192,139,.13);color:var(--ok)}.tag.warn{background:rgba(224,176,79,.14);color:var(--warn)}.tag.info{background:rgba(107,167,217,.14);color:var(--info)}.tag.dan{background:rgba(229,114,107,.14);color:var(--dan)}
+.steps{margin:4px 0;color:var(--sub);font-size:12.5px}
+.steps summary{cursor:pointer;list-style:none;display:inline-flex;gap:6px;align-items:center;padding:2px 6px;margin-left:-6px;border-radius:6px;transition:background .15s}
+.steps summary:hover{background:var(--s2);color:var(--mut)}
+.steps summary::before{content:"▸";transition:transform .2s var(--out);font-size:10px}
+.steps[open] summary::before{transform:rotate(90deg)}
+.steps .list{border-left:2px solid var(--line2);margin:4px 0 4px 4px;padding-left:12px;display:grid;gap:3px;animation:msgin .25s var(--out)}
+.card{position:relative;border-radius:14px;background:var(--s1);border:1px solid var(--line);padding:14px 16px;margin-top:6px;max-width:560px;box-shadow:0 14px 40px -22px #000}
+.card.attn{border-color:color-mix(in srgb,var(--warn) 40%,transparent);animation:breathe 2.8s ease-in-out infinite}
+@keyframes breathe{50%{box-shadow:0 0 0 4px rgba(224,176,79,.08),0 14px 40px -22px #000}}
+.card h4{font-size:14px;display:flex;gap:8px;align-items:center;margin-bottom:4px}
+.card .row{display:flex;gap:8px;margin-top:12px}
+.tcard{display:grid;gap:8px;cursor:pointer;transition:border-color .15s,transform .15s var(--out)}
+.tcard:hover{border-color:var(--line2);transform:translateY(-1px)}
+.bar{height:5px;border-radius:5px;background:var(--s3);overflow:hidden}.bar i{display:block;height:100%;width:var(--w);background:var(--ac);border-radius:5px;animation:fill .8s var(--out)}
+@keyframes fill{from{width:0}}
+.working{display:flex;align-items:center;gap:10px;color:var(--mut);font-size:13px;padding:4px 0 4px 54px;animation:msgin .3s var(--out)}
+.dots{display:inline-flex;gap:3px}.dots i{width:5px;height:5px;border-radius:50%;background:var(--ac);animation:dot 1.2s infinite}.dots i:nth-child(2){animation-delay:.15s}.dots i:nth-child(3){animation-delay:.3s}
+@keyframes dot{0%,60%,100%{opacity:.25;transform:none}30%{opacity:1;transform:translateY(-3px)}}
+
+/* ===== Composer ===== */
+.composer{max-width:860px;margin:0 auto;background:var(--s1);border:1px solid var(--line2);border-radius:16px;padding:10px 12px;transition:border-color .2s,box-shadow .2s;position:relative}
+.composer:focus-within{border-color:color-mix(in srgb,var(--ac) 60%,transparent);box-shadow:0 0 0 4px var(--acsoft)}
+.composer textarea{width:100%;background:none;border:0;outline:0;resize:none;color:var(--fg);font:inherit;min-height:44px;padding:4px 4px}
+.composer .bar2{display:flex;align-items:center;gap:4px}
+.ac-pop{position:absolute;left:12px;bottom:calc(100% + 8px);width:300px;background:var(--s2);border:1px solid var(--line2);border-radius:12px;padding:6px;box-shadow:0 20px 50px -18px #000;display:none;animation:popin .18s var(--out)}
+.ac-pop.show{display:block}
+@keyframes popin{from{opacity:0;transform:translateY(6px) scale(.98)}}
+.ac-pop div{display:flex;align-items:center;gap:10px;padding:6px 8px;border-radius:8px;cursor:pointer}.ac-pop div:first-child,.ac-pop div:hover{background:var(--s3)}
+
+/* ===== Painel direito (escolha do usuário) ===== */
+.panel{min-width:0;overflow:hidden;border-left:1px solid var(--line);background:var(--side);display:flex;flex-direction:column;min-height:0;visibility:hidden;opacity:0;transform:translateX(24px);transition:opacity .25s,transform .3s var(--out),visibility 0s .3s}
+.app[data-panel=true] .panel{visibility:visible;opacity:1;transform:none;transition:opacity .25s,transform .3s var(--out)}
+.panel-in{width:360px;display:flex;flex-direction:column;min-height:0;height:100%}
+.panel-h{height:56px;flex:none;display:flex;align-items:center;gap:6px;padding:0 12px;border-bottom:1px solid var(--line)}
+.seg{display:flex;gap:2px;background:var(--s1);border:1px solid var(--line);border-radius:10px;padding:2px;flex:1;position:relative}
+.seg button{flex:1;height:28px;border-radius:8px;font-size:12.5px;font-weight:600;color:var(--mut);z-index:1;transition:color .2s}
+.seg button.on{color:var(--fg)}
+.seg .thumb{position:absolute;top:2px;bottom:2px;left:2px;width:calc((100% - 4px)/3);background:var(--s3);border-radius:8px;transition:transform .28s var(--out)}
+.panel-body{flex:1;min-height:0;overflow-y:auto;padding:16px}
+.view{display:none;animation:msgin .3s var(--out)}.view.on{display:block}
+.k{color:var(--sub);font-size:11px;text-transform:uppercase;letter-spacing:.08em;font-weight:600;margin:16px 0 8px}
+.field{display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
+.sw{width:36px;height:20px;border-radius:20px;background:var(--s3);position:relative;transition:background .2s}.sw::after{content:"";position:absolute;left:2px;top:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:transform .25s var(--spring)}.sw.on{background:var(--ac)}.sw.on::after{transform:translateX(16px)}
+.mem{display:flex;align-items:center;gap:10px;padding:8px;border-radius:10px;transition:background .15s}.mem:hover{background:var(--s2)}
+.crit{display:flex;gap:8px;align-items:flex-start;padding:3px 0;color:var(--mut)}.crit.d{color:var(--fg)}
+
+/* ===== Modal ===== */
+.scrim{position:fixed;inset:0;background:rgba(10,9,8,.55);backdrop-filter:blur(6px);display:grid;place-items:center;opacity:0;pointer-events:none;transition:opacity .2s;z-index:40}
+.scrim.show{opacity:1;pointer-events:auto}
+.modal{width:min(560px,92vw);max-height:86vh;display:flex;flex-direction:column;background:var(--s1);border:1px solid var(--line2);border-radius:18px;box-shadow:0 30px 80px -20px #000;transform:translateY(14px) scale(.97);transition:transform .3s var(--spring)}
+.scrim.show .modal{transform:none}
+.modal header{padding:18px 20px 6px;display:flex;align-items:center}.modal header h3{font-size:17px;flex:1}
+.modal .body{padding:8px 20px 16px;overflow-y:auto;display:grid;gap:14px}
+.modal footer{padding:14px 20px;border-top:1px solid var(--line);display:flex;gap:8px;justify-content:flex-end}
+label.f{display:grid;gap:6px;font-size:12.5px;color:var(--mut);font-weight:550}
+.in{background:var(--bg);border:1px solid var(--line2);border-radius:10px;padding:9px 12px;color:var(--fg);font:inherit;outline:0;transition:border-color .15s,box-shadow .15s}
+.in:focus{border-color:var(--ac);box-shadow:0 0 0 3px var(--acsoft)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+/* nav do wireframe */
+.wf{position:fixed;left:50%;top:10px;transform:translateX(-50%);z-index:60;display:flex;gap:4px;background:var(--s3);border:1px solid var(--line2);border-radius:12px;padding:4px;box-shadow:0 14px 40px -14px #000;font-size:12px}
+.wf button{padding:4px 10px;border-radius:8px;color:var(--mut)}.wf button:hover,.wf button.on{background:var(--s1);color:var(--fg)}
+.wf span{padding:4px 8px;color:var(--sub)}
+/* estados alternativos */
+.skel{height:14px;border-radius:7px;background:linear-gradient(90deg,var(--s2),var(--s3),var(--s2));background-size:200% 100%;animation:sh 1.3s infinite}
+@keyframes sh{to{background-position:-200% 0}}
+.empty{text-align:center;padding:70px 20px;color:var(--mut)}.empty h3{color:var(--fg);margin:12px 0 4px}
+.errbar{margin:0 24px;padding:10px 14px;border-radius:12px;background:rgba(229,114,107,.1);border:1px solid rgba(229,114,107,.3);color:var(--dan);display:flex;gap:10px;align-items:center}
+.state{display:none}.state.on{display:block}
+/* ===== Passo 6: DM e send_message ===== */
+.sec-items .it .av.dm{width:24px;height:24px}
+.via{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:600;padding:1px 8px;border-radius:999px;background:var(--s2);color:var(--mut);border:1px solid var(--line);transition:background .15s,color .15s}
+.via:hover{background:var(--acsoft);color:var(--actx)}
+.via b{color:var(--actx);font-weight:650}
+.lnk{color:var(--actx);cursor:pointer;text-decoration:none;border-bottom:1px dashed color-mix(in srgb,var(--actx) 50%,transparent)}
+.lnk:hover{border-bottom-style:solid}
+.steps .list .sent{color:var(--mut)}
+.act-row{display:flex;gap:10px;padding:8px 0;border-bottom:1px solid var(--line);font-size:13px;color:var(--mut)}
+.act-row time{margin-left:auto;color:var(--sub);font-size:12px;flex:none}
+.act-row.new{animation:msgin .4s var(--out)}
+.toasts{position:fixed;right:20px;bottom:20px;z-index:55;display:grid;gap:8px;justify-items:end}
+.toast{display:flex;gap:10px;align-items:center;padding:10px 14px;border-radius:12px;background:var(--s2);border:1px solid var(--line2);box-shadow:0 14px 40px -16px #000;max-width:360px;animation:msgin .4s var(--out);cursor:pointer;transition:transform .15s var(--out),border-color .15s}
+.toast:hover{transform:translateY(-1px);border-color:var(--ac)}
+.toast .pv{color:var(--mut);font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:240px}
+.empty .av{margin:0 auto}
+.res-list{display:grid;gap:2px;max-height:260px;overflow-y:auto}
+.res-list .mem{cursor:pointer}.res-list .mem:hover,.res-list .mem.hl{background:var(--s2)}
+.state{display:none}.state.on{display:block}
+.ro{display:grid;gap:4px}.ro .msg{margin:0 -8px;grid-template-columns:32px 1fr;gap:10px}.ro .av.lg{width:32px;height:32px;border-radius:50%;font-size:12px}
+.conv-it{display:flex;gap:10px;align-items:center;padding:10px;border-radius:12px;border:1px solid var(--line);background:var(--s1);cursor:pointer;margin-bottom:8px;transition:border-color .15s,transform .15s var(--out)}
+.conv-it:hover{border-color:var(--line2);transform:translateY(-1px)}
+.pair{display:flex}.pair .av{border:2px solid var(--s1)}.pair .av+.av{margin-left:-8px}
+.back{color:var(--mut);display:inline-flex;gap:6px;align-items:center;margin-bottom:10px;padding:2px 6px;margin-left:-6px;border-radius:6px}.back:hover{background:var(--s2);color:var(--fg)}
+.rofoot{margin-top:14px;padding:8px 12px;border-radius:10px;background:var(--s2);color:var(--sub);font-size:12.5px;text-align:center}
+/* ===== Passo 7: arquivos, ferramentas, conexões, memória ===== */
+.app{--pwo:360px}.app[data-wide=true]{--pwo:560px}
+.app[data-panel=true] .sheet{--pw:var(--pwo)}
+.panel-in{width:var(--pwo);transition:width .3s var(--out)}
+.pg{display:none}
+.app[data-pg=file] #pg-file,.app[data-pg=agent] #pg-agent,.app[data-pg=team] #pg-team,.app[data-pg=cfg] #pg-cfg{display:flex}
+.screen{display:none;flex-direction:column;min-height:0;min-width:0;flex:1}
+.screen.on{display:flex;animation:msgin .3s var(--out)}
+.wf{top:auto;bottom:14px;flex-wrap:wrap;justify-content:center;max-width:96vw;align-items:center;gap:6px 0;padding:4px 2px}
+.wg{display:flex;align-items:center;gap:2px;padding:0 6px;border-right:1px solid var(--line2)}.wg:last-child{border-right:0}
+#s-chat .composer-wrap{padding-bottom:78px}
+.tag.n{background:var(--s2);color:var(--mut)}
+.mono{font-family:ui-monospace,monospace;font-size:12.5px}
+.btn.sm{height:28px;padding:0 10px;font-size:12px;border-radius:8px}
+.btn.dan{background:rgba(229,114,107,.14);color:var(--dan)}.btn.dan:hover{background:rgba(229,114,107,.22)}
+.btn:disabled,.btn.dis{opacity:.45;pointer-events:none}
+button:focus-visible,.tr:focus-visible,.lrow:focus-visible,.ac:focus-visible,.in:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+.danger{margin-top:22px;padding:14px;border:1px solid rgba(229,114,107,.3);border-radius:12px;background:rgba(229,114,107,.06)}
+button.sw{border:0;flex:none}
+.sw[aria-disabled=true]{opacity:.4;pointer-events:none}
+.strip{display:block;padding:8px 12px;border-radius:10px;background:var(--s2);color:var(--mut);font-size:12.5px;line-height:1.4}
+.strip.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.strip.warn{background:rgba(224,176,79,.12);color:var(--warn)}.strip.dan{background:rgba(229,114,107,.1);color:var(--dan)}.strip.info{background:rgba(107,167,217,.12);color:var(--info)}
+.hint{color:var(--sub);font-size:12.5px;font-weight:400}
+.sg{display:flex;gap:2px;background:var(--bg);border:1px solid var(--line2);border-radius:10px;padding:2px}
+.sg button{flex:1;height:30px;border-radius:8px;font-size:12.5px;font-weight:600;color:var(--mut);transition:background .15s,color .15s;padding:0 12px;white-space:nowrap}
+.sg button.on{background:var(--s3);color:var(--fg)}.sg button:hover{color:var(--fg)}
+.sg.sm{display:inline-flex}.sg.sm button{flex:none}
+.seg.sc{overflow-x:auto;scrollbar-width:none}.seg.sc::-webkit-scrollbar{display:none}
+.seg.sc button{flex:none;padding:0 11px;white-space:nowrap}
+.seg.sc .thumb{width:0;transition:transform .28s var(--out),width .28s var(--out)}
+.toolbar{flex:none;display:flex;gap:10px;align-items:center;padding:12px 20px 0;flex-wrap:wrap}
+.chips2{display:flex;gap:6px;flex-wrap:wrap}
+.chip2{display:inline-flex;align-items:center;gap:8px;height:32px;padding:0 12px 0 5px;border-radius:999px;background:var(--s1);border:1px solid var(--line);color:var(--mut);font-size:13px;font-weight:550;transition:border-color .15s,background .15s,color .15s}
+.chip2:hover{border-color:var(--line2);color:var(--fg)}.chip2.on{background:var(--acsoft);border-color:color-mix(in srgb,var(--ac) 55%,transparent);color:var(--fg)}
+.chip2 .av{width:22px;height:22px;font-size:10px}
+.av.tm{border-radius:7px}.av.tm.lg{border-radius:12px}
+.fs-pane{display:none;flex:1;min-height:0;flex-direction:column}
+#s-arquivos[data-fs=ok] .fs-ok,#s-arquivos[data-fs=off] .fs-off,#s-arquivos[data-fs=empty] .fs-empty,#s-arquivos[data-fs=load] .fs-load{display:flex}
+#s-arquivos[data-fs=off] .needs-online,#s-arquivos[data-fs=load] .needs-online{opacity:.45;pointer-events:none}
+.tree{padding:6px 20px 80px;min-width:0}
+.thd,.tr{display:grid;grid-template-columns:minmax(0,1fr) 88px 110px 92px;align-items:center;gap:8px}
+.thd{padding:6px 10px;color:var(--sub);font-size:11px;text-transform:uppercase;letter-spacing:.08em;font-weight:600;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:1;margin-bottom:4px}
+.thd span:nth-child(2),.thd span:nth-child(3),.tr .sz,.tr .md{text-align:right}
+.tr{min-height:36px;padding:0 10px;border-radius:9px;cursor:pointer;color:var(--mut);transition:background .15s,color .15s;position:relative;animation:msgin .25s var(--out) both}
+.tr:hover{background:var(--s2);color:var(--fg)}
+.tr.sel{background:var(--acsoft);color:var(--fg)}
+.tr.sel::before{content:"";position:absolute;left:-8px;top:8px;bottom:8px;width:3px;border-radius:0 3px 3px 0;background:var(--ac);animation:grow .25s var(--out)}
+.tr.ro{color:var(--sub)}
+.tr.note{cursor:default;min-height:30px;font-size:12.5px;color:var(--sub)}.tr.note:hover{background:none;color:var(--sub)}
+.tn{display:flex;align-items:center;gap:8px;padding-left:calc(var(--d,0)*20px);min-width:0}
+.tn .chev{width:14px;font-size:9px;color:var(--sub);transition:transform .2s var(--out);flex:none;text-align:center}
+.tr[aria-expanded=true] .chev{transform:rotate(90deg)}
+.tn .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.tn .ic{flex:none;font-size:14px;width:18px;text-align:center}
+.tr .sz,.tr .md{font-size:12.5px;color:var(--sub)}
+.ra{display:flex;justify-content:flex-end;gap:2px;opacity:0;transition:opacity .15s}
+.tr:hover .ra,.tr:focus-within .ra,.tr.sel .ra{opacity:1}
+.ra .icon-btn{width:28px;height:28px}
+.ra .icon-btn.dg:hover{background:rgba(229,114,107,.14);color:var(--dan)}
+.empty .ill{font-size:34px;opacity:.8}
+.empty .row2{display:flex;gap:8px;justify-content:center;margin-top:16px}
+.vmeta .field{font-size:13px;padding:8px 0}.vmeta .field span:last-child{color:var(--mut);text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:68%}
+.vact{display:flex;gap:6px;flex-wrap:wrap}
+.vprev{margin-top:14px;border:1px solid var(--line);border-radius:12px;background:var(--s1);overflow:hidden}
+.vprev .vh{padding:6px 12px;border-bottom:1px solid var(--line);font-size:11.5px;color:var(--sub);display:flex;gap:8px;align-items:center}
+.vprev .vb{padding:14px;overflow:auto;max-height:46vh}
+.vprev .vb::-webkit-scrollbar{width:8px}.vprev .vb::-webkit-scrollbar-thumb{background:var(--line2);border-radius:8px}
+.md h1{font-size:18px;margin:0 0 8px}.md h2{font-size:15px;margin:14px 0 6px}.md p,.md li{color:var(--mut);font-size:13.5px}.md ul{padding-left:18px;margin:4px 0}
+.code{font:12.5px/1.65 ui-monospace,monospace;counter-reset:l;white-space:pre;color:var(--mut)}
+.code span{display:block;padding-left:36px;position:relative}.code span::before{counter-increment:l;content:counter(l);position:absolute;left:0;width:24px;text-align:right;color:var(--sub)}
+.imgp{aspect-ratio:1200/630;background:conic-gradient(var(--s2) 25%,var(--s1) 0 50%,var(--s2) 0 75%,var(--s1) 0) 0 0/16px 16px;display:grid;place-items:center;border-radius:8px}
+.imgp i{width:60%;aspect-ratio:2/1;border-radius:12px;background:linear-gradient(135deg,#e9a46f,#c9714c);display:grid;place-items:center;font:700 34px Inter,sans-serif;color:#2a1409;font-style:normal;box-shadow:0 10px 30px -12px #000}
+.rnbox{display:none;gap:6px;margin-top:10px}.rnbox.on{display:flex}.rnbox .in{flex:1;padding:6px 10px}
+.drop{border:1.5px dashed var(--line2);border-radius:14px;padding:22px;text-align:center;color:var(--mut);transition:border-color .15s,background .15s}
+.drop:hover{border-color:var(--ac);background:var(--acsoft)}
+.upl{display:flex;align-items:center;gap:10px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;font-size:13px}
+.upl.bad{border-color:rgba(229,114,107,.35);background:rgba(229,114,107,.06)}
+.upl small{color:var(--sub);margin-left:auto}.upl.bad small{color:var(--dan)}
+.modal.sm{width:min(420px,92vw)}.modal.wide{width:min(620px,94vw)}
+.flink{display:inline-flex;align-items:center;gap:5px;padding:0 6px 0 5px;border-radius:6px;background:var(--acsoft);color:var(--actx);font:12.5px ui-monospace,monospace;cursor:pointer;transition:background .15s;text-decoration:none;border:0;vertical-align:baseline}
+.flink:hover{background:color-mix(in srgb,var(--ac) 25%,transparent)}
+.steps .list .mstep{color:var(--mut)}.steps .list .tstep{color:var(--mut)}
+.mdetail{display:none;margin:2px 0 4px 18px;padding:6px 10px;border-radius:8px;background:var(--s2);color:var(--mut);font-size:12.5px}.mdetail.show{display:block}
+.mstep button.t{color:inherit;text-align:left;padding:0;border-radius:4px}.mstep button.t:hover{color:var(--fg)}
+.card .det{display:none;margin-top:10px;color:var(--mut);font-size:12.5px}.card .det.show{display:block}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:14px;padding:16px 20px 80px;align-content:start}
+.ac{display:grid;gap:10px;text-align:left;padding:14px;border-radius:14px;background:var(--s1);border:1px solid var(--line);cursor:pointer;transition:border-color .15s,transform .15s var(--out);animation:msgin .3s var(--out) both}
+.ac:hover{border-color:var(--line2);transform:translateY(-2px)}
+.ac.picked{border-color:color-mix(in srgb,var(--ac) 65%,transparent);box-shadow:0 0 0 3px var(--acsoft)}
+.ac .top{display:flex;gap:12px;align-items:center}.ac h4{font-size:15px}.ac .hd{color:var(--sub);font-size:12.5px}
+.ac .av.big{width:48px;height:48px;font-size:17px}.ac .av.big.tm{border-radius:14px}
+.ac .st{border-color:var(--s1)}
+.chip{display:inline-flex;gap:5px;align-items:center;font-size:11.5px;padding:2px 9px;border-radius:999px;background:var(--s2);color:var(--mut)}
+.foot{display:flex;gap:6px;flex-wrap:wrap}
+.trow{display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}
+.trow .nm{font:600 13px ui-monospace,monospace}.trow small{display:block;color:var(--sub);font-size:12px;margin-top:1px}
+.trow .tags{display:flex;gap:4px;margin-top:4px;flex-wrap:wrap}
+.cnt{font-size:12px;color:var(--sub);font-variant-numeric:tabular-nums}.cnt.warn{color:var(--warn)}.cnt.dan{color:var(--dan);font-weight:600}
+textarea.in{resize:vertical;min-height:84px;width:100%;line-height:1.5}
+textarea.mem-ta{min-height:150px}
+.hist{padding:10px 0;border-bottom:1px solid var(--line);font-size:13px;color:var(--mut)}.hist small{color:var(--sub);display:block;margin-top:2px}
+.hist .tag{margin-right:6px}
+.set-body{flex:1;min-height:0;overflow-y:auto;padding:18px 24px 80px}
+.set-body::-webkit-scrollbar{width:8px}.set-body::-webkit-scrollbar-thumb{background:var(--line2);border-radius:8px}
+.set-in{max-width:760px;margin:0 auto}
+.cfgsec{display:none}.cfgsec.on{display:block;animation:msgin .3s var(--out)}
+.sech{display:flex;align-items:center;gap:12px;margin-bottom:14px}.sech h2{font-size:18px}.sech p{color:var(--sub);font-size:13px}
+.lrow{display:flex;align-items:center;gap:12px;padding:12px 14px;border:1px solid var(--line);background:var(--s1);border-radius:14px;margin-bottom:10px;cursor:pointer;transition:border-color .15s,transform .15s var(--out);animation:msgin .3s var(--out) both}
+.lrow:hover{border-color:var(--line2);transform:translateY(-1px)}.lrow.picked{border-color:color-mix(in srgb,var(--ac) 65%,transparent);box-shadow:0 0 0 3px var(--acsoft)}
+.lrow .meta{flex:1;min-width:0}.lrow .meta b{font-weight:650}.lrow .meta small{display:block;color:var(--sub);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lrow .tags{display:flex;gap:4px;flex-wrap:wrap;margin-top:4px}
+.ico{width:38px;height:38px;border-radius:11px;background:var(--s2);display:grid;place-items:center;flex:none;font-size:15px;color:var(--mut)}
+.fg{display:grid;gap:14px}
+.kv{display:grid;grid-template-columns:1fr 1.2fr 28px;gap:8px;align-items:center}
+.secret{display:flex;gap:6px;align-items:center;min-width:0}.secret .in{width:100%;min-width:0}
+.sec-set{flex:1;padding:9px 12px;border-radius:10px;background:var(--s2);color:var(--mut);font:12.5px ui-monospace,monospace;letter-spacing:.04em;white-space:nowrap}
+.swrow{display:flex;align-items:center;gap:12px;padding:10px 12px;border:1px solid var(--line);border-radius:12px}.swrow>div{flex:1}.swrow small{display:block;color:var(--sub);font-size:12.5px;font-weight:400}
+[data-scope=ws] .sc-tm,[data-scope=ws] .sc-ag,[data-scope=tm] .sc-ag,[data-scope=tm] .sc-ws,[data-scope=ag] .sc-tm,[data-scope=ag] .sc-ws,[data-scope=tm] .sc-ws{display:none}
+.pick{border:1px solid var(--line);border-radius:12px;padding:8px 12px;background:var(--s1)}.pick .trow:last-child{border-bottom:0}
+[data-type=stdio] .only-http,[data-type=http] .only-stdio{display:none}
+[data-auth=none] .au-header,[data-auth=none] .au-oauth,[data-auth=header] .au-oauth,[data-auth=oauth] .au-header{display:none}
+[data-ktype=geral] .only-dev,[data-ktype=dev] .only-geral{display:none}
+button,.btn{white-space:nowrap}
+button.sw::before{content:"";position:absolute;inset:-6px 0}
+.nonown{display:none}.app[data-owner=false] .nonown{display:block;margin-bottom:12px}
+/* 7.11 — acesso às skills: barra no topo das abas, vazio, aba de URL */
+.ownonly{}.app[data-owner=false] .ownonly{display:none!important}
+.memonly{display:none}.app[data-owner=false] .memonly{display:block}
+.skbar{display:flex;align-items:center;justify-content:space-between;gap:10px 14px;flex-wrap:wrap;margin-bottom:12px}
+.sk-empty{padding:32px 16px}.sk-empty p{max-width:420px;margin:6px auto 0}.sk-empty .memonly{color:var(--sub);font-size:13px}
+.sg button.p8{border:1px dashed var(--line2);color:var(--sub)}
+.urlhint{margin-left:auto;font-size:11.5px;color:var(--sub)}
+.pre-note{font-size:12.5px;color:var(--mut);margin:0 0 12px}
+.app[data-owner=false] .own{opacity:.5;pointer-events:none}
+.vstat{display:flex;align-items:center;gap:6px;font-size:12px;margin-top:6px;min-height:18px}
+.wt{display:flex;gap:10px;align-items:center;padding:8px 10px;border:1px solid var(--line);border-radius:10px;margin-bottom:6px;font-size:13px}
+.wt small{display:block;color:var(--sub)}
+.tl>div{padding:8px 0;border-bottom:1px solid var(--line);font-size:13px;color:var(--mut)}.tl small{display:block;color:var(--sub);font-size:12px}
+.tl .ok{color:var(--fg)}
+.tool-sum{display:flex;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line);color:var(--mut);cursor:pointer;border-radius:6px}.tool-sum:hover{color:var(--fg)}
+.tool-sum span:last-child{margin-left:auto;color:var(--sub);font-size:12.5px}
+</style>
+</head>
+<body>
+<div class="app" id="app" data-rail="false" data-panel="false" data-screen="arquivos" data-pg="file" data-wide="false" data-owner="true">
+
+  <!-- ============ LATERAL (igual ao 06 + item Arquivos abaixo de Tarefas) ============ -->
+  <aside class="sb">
+    <div class="sb-top">
+      <div class="logo">Y</div><div class="ws">Agents Yard</div>
+      <button class="icon-btn" title="Novo (⌘N)">✎</button>
+      <button class="icon-btn" id="railBtn" title="Recolher lateral ([ )">⇤</button>
+    </div>
+    <div class="sb-scroll">
+      <div class="sb-search" data-tip="Buscar · ⌘K">⌕ <span>Ir para…</span><kbd>⌘K</kbd></div>
+
+      <div class="sec" data-open="true">
+        <div class="sec-h"><span class="chev">▾</span><span>Canais</span><span class="icon-btn add" style="width:22px;height:22px">+</span></div>
+        <div class="sec-items">
+          <div class="it" data-go="chat" id="itGeral" data-tip="# geral"><span class="hash">#</span><span class="lbl">geral</span></div>
+          <div class="it" data-tip="# site-novo · 3 não lidas"><span class="hash">#</span><span class="lbl">site-novo</span><span class="badge">3</span></div>
+        </div>
+      </div>
+
+      <div class="sec" data-open="true">
+        <div class="sec-h"><span class="chev">▾</span><span>Mensagens diretas</span><span class="icon-btn add" style="width:22px;height:22px">+</span></div>
+        <div class="sec-items">
+          <div class="it" data-tip="Ana"><span class="av dm" style="--h:30">A</span><span class="lbl">Ana</span></div>
+        </div>
+      </div>
+
+      <div class="sec" data-open="true">
+        <div class="sec-h"><span class="chev">▾</span><span>Tarefas</span></div>
+        <div class="sec-items">
+          <div class="it" data-tip="Tarefas · 2 pendências"><span class="hash">✓</span><span class="lbl">Todas as tarefas</span><span class="badge warn">2</span></div>
+        </div>
+      </div>
+
+      <div class="sec" data-open="true">
+        <div class="sec-h"><span class="chev">▾</span><span>Arquivos</span></div>
+        <div class="sec-items">
+          <div class="it on" data-go="arquivos" id="itArq" data-tip="Arquivos"><span class="hash">🗂</span><span class="lbl">Pastas e arquivos</span></div>
+        </div>
+      </div>
+
+      <div class="sec" data-open="true">
+        <div class="sec-h"><span class="chev">▾</span><span>Agentes</span><span class="icon-btn add" style="width:22px;height:22px" title="Novo agente">+</span><span class="icon-btn gear sec-gear" data-go="agentes" id="gearAg" style="width:22px;height:22px" data-tip="Agentes e times" title="Agentes e times" aria-label="Agentes e times">⚙</span></div>
+        <div class="sec-items">
+          <div class="it" data-tip="Yardie · trabalhando · Enviar mensagem"><span class="av" style="--h:215">Y<i class="st work"></i></span><span class="lbl">Yardie</span></div>
+          <div class="it" data-tip="Revisor · online · Enviar mensagem"><span class="av" style="--h:340">R<i class="st on"></i></span><span class="lbl">Revisor</span></div>
+          <div class="it" data-tip="Renato Augusto · aguardando você · 1 aprovação"><span class="av" style="--h:270">R<i class="st wait" style="--glow:rgba(224,176,79,.6)"></i></span><span class="lbl">Renato Augusto</span><span class="badge warn">1</span></div>
+        </div>
+      </div>
+    </div>
+    <div class="sb-foot">
+      <span class="av" style="--h:170">G</span><span class="me">Guilherme</span>
+      <button class="icon-btn gear" id="settingsBtn" data-go="config" data-tip="Configurações" title="Configurações" aria-label="Configurações">⚙</button>
+      <button class="icon-btn" id="themeBtn" title="Tema">◐</button>
+    </div>
+  </aside>
+
+  <div class="sheet">
+    <section class="main">
+
+      <!-- ################ TELA: ARQUIVOS ################ -->
+      <div class="screen on" id="s-arquivos" data-fs="ok">
+        <header class="hdr">
+          <div class="h-title"><span style="color:var(--sub)">🗂</span> Arquivos</div>
+          <div class="h-meta" id="crumb">workspace /</div>
+          <div class="sp"></div>
+          <button class="btn sec2 needs-online" data-modal="nf">＋ Nova pasta</button>
+          <button class="btn pri needs-online" data-modal="up">⭱ Subir arquivo</button>
+          <div class="pill-tog" title="Painel lateral"><button class="pnlBtn">▥</button></div>
+        </header>
+        <div class="toolbar">
+          <div class="sg sm" id="rootSg" role="tablist" aria-label="Raiz"><button class="on" data-root="ws" role="tab">Workspace</button><button data-root="times" role="tab">Times</button><button data-root="ag" role="tab">Agentes</button></div>
+          <div class="chips2" id="scopeChips"></div>
+        </div>
+        <div class="toolbar" style="padding-top:10px"><div class="strip" id="infoStrip" style="flex:1"></div></div>
+
+        <!-- normal -->
+        <div class="fs-pane fs-ok" style="min-height:0"><div class="scroll" style="padding-top:8px"><div class="tree" id="tree" role="tree"></div></div></div>
+        <!-- vazio -->
+        <div class="fs-pane fs-empty"><div class="scroll"><div class="empty"><div class="ill">🗂</div><h3>Nenhum arquivo ainda</h3><p>Os agentes salvam aqui o que produzem. Você também pode subir arquivos ou criar pastas.</p><div class="row2"><button class="btn sec2" data-modal="up">⭱ Subir arquivo</button><button class="btn ghost" data-modal="nf">＋ Nova pasta</button></div></div></div></div>
+        <!-- carregando -->
+        <div class="fs-pane fs-load"><div class="scroll"><div class="tree" style="display:grid;gap:14px;padding-top:16px">
+          <div class="skel" style="width:46%;height:18px"></div><div class="skel" style="width:62%;height:18px;margin-left:20px"></div><div class="skel" style="width:54%;height:18px;margin-left:20px"></div><div class="skel" style="width:38%;height:18px"></div><div class="skel" style="width:50%;height:18px"></div><div class="skel" style="width:44%;height:18px"></div>
+        </div></div></div>
+        <!-- computador desconectado -->
+        <div class="fs-pane fs-off"><div class="scroll"><div class="empty"><div class="ill">⏻</div><h3>Computador desconectado</h3><p>Os arquivos ficam no computador onde o runner roda, e ele está offline (visto pela última vez há 12 min).<br>Ligue o runner para navegar, subir e baixar arquivos. Nada foi perdido.</p><div class="row2"><button class="btn sec2" id="retryFs">↻ Tentar de novo</button></div></div></div></div>
+      </div>
+
+      <!-- ################ TELA: CHAT (#geral) ################ -->
+      <div class="screen" id="s-chat">
+        <header class="hdr">
+          <div class="h-title"><span style="color:var(--sub)">#</span> geral</div>
+          <div class="h-meta"><div class="stack"><span class="av" style="--h:170">G</span><span class="av" style="--h:215">Y</span><span class="av" style="--h:340">R</span><span class="av" style="--h:270">R</span></div>1 pessoa · 3 agentes</div>
+          <div class="sp"></div>
+          <button class="btn pri">＋ Nova tarefa</button>
+          <div class="pill-tog"><button class="pnlBtn">▥</button></div>
+        </header>
+        <div class="scroll"><div class="col">
+          <div class="day">Hoje</div>
+          <div class="msg"><span class="av lg" style="--h:170">G</span><div><div class="who"><b>Guilherme</b><time>17:40</time></div><div class="bubble"><span class="mention">@revisor</span> revise o <code>README.md</code> do workspace</div></div></div>
+
+          <div class="msg"><span class="av lg" style="--h:340">R</span><div>
+            <div class="who"><b>Revisor</b><time>17:41</time></div>
+            <details class="steps" open><summary>4 passos</summary><div class="list"><span>✓ Procurou <code>*.md</code> (Glob)</span><span>✓ Leu <button class="flink" data-file="workspace/README.md">📄 workspace/README.md</button></span><span>✓ Leu <button class="flink" data-file="workspace/CHANGELOG.md">📄 workspace/CHANGELOG.md</button></span><span class="tstep">✓ Pesquisou na web: “versão atual do Bun” <a class="lnk">bun.sh</a></span></div></details>
+            <p>Revisei o <button class="flink" data-file="workspace/README.md">📄 workspace/README.md</button>: falta a seção de instalação e o comando de teste. Deixei as sugestões em <button class="flink" data-file="workspace/docs/revisao.md">📄 workspace/docs/revisao.md</button>.</p>
+            <p style="color:var(--sub);font-size:13px">Comparei com <code>~/projetos/site/README.md</code> <span style="color:var(--sub)">(fora do workspace: texto simples, sem link)</span>.</p>
+          </div></div>
+
+          <div class="msg"><span class="av lg" style="--h:170">G</span><div><div class="who"><b>Guilherme</b><time>17:44</time></div><div class="bubble"><span class="mention">@yardie</span> lembra que meu nome é Guilherme</div></div></div>
+
+          <div class="msg"><span class="av lg" style="--h:215">Y</span><div>
+            <div class="who"><b>Yardie</b><time>17:44</time></div>
+            <details class="steps" open><summary>3 passos</summary><div class="list">
+              <span>✓ Leu o pedido</span>
+              <span class="mstep">✓ <button class="t" id="memStep" aria-expanded="false">🧠 Atualizou a memória ▾</button></span>
+              <div class="mdetail" id="memDetail"><span class="tag n">anexou</span> “O usuário se chama Guilherme.” · <a class="lnk" id="memOpen">ver memória do Yardie</a></div>
+              <span class="mstep">✓ <button class="t" id="tmemStep" aria-expanded="false">🧠 Atualizou a memória do time ▾</button></span>
+              <div class="mdetail" id="tmemDetail"><span class="tag n">anexou</span> “Avisar em #geral após cada deploy.” · <a class="lnk" id="tmemOpen">ver memória do Time Dev</a></div>
+            </div></details>
+            <p>Anotado, Guilherme! Vou lembrar nas próximas conversas.</p>
+          </div></div>
+
+          <div class="msg"><span class="av lg" style="--h:270">R</span><div>
+            <div class="who"><b>Renato Augusto</b><time>17:47</time><span class="tag info">trabalhando na tarefa</span></div>
+            <details class="steps" open><summary>3 passos</summary><div class="list"><span class="tstep">✓ Usou a skill <code>revisao-pr</code> <span class="tag n">skill</span></span><span class="tstep">✓ Usou <code>github › list_issues</code> <span class="tag ok">MCP confiável</span></span><span>⏸ Aguardando aprovação de <code>github › create_issue</code></span></div></details>
+            <div class="card attn" id="mcpCard"><h4>⚠ Aguardando sua aprovação <span class="tag">MCP · GitHub</span></h4>
+              <div style="color:var(--mut);font-size:13px">Renato Augusto quer usar a ferramenta <code>github › create_issue</code>.</div>
+              <pre style="margin:8px 0 0">{ "repo": "acme/site", "title": "Corrigir contraste do botão" }</pre>
+              <div class="row"><button class="btn pri" data-appr="ok">Aprovar</button><button class="btn sec2" data-appr="no">Negar</button><button class="btn ghost" id="detBtn">Ver detalhes ▾</button></div>
+              <div class="det" id="det">Servidor MCP: GitHub (http · OAuth) · Pedido na tarefa “Corrigir contraste” · Ferramentas de MCP pedem aprovação por padrão. O dono pode marcar o MCP como <b>confiável</b> em <a class="lnk" data-go="config" data-cfg="mcp">Configurações → MCPs</a>.</div>
+            </div>
+          </div></div>
+        </div></div>
+        <div class="composer-wrap"><div class="composer"><textarea rows="1" placeholder="Mensagem para #geral — use @ para chamar um agente"></textarea><div class="bar2"><button class="icon-btn">＋</button><span class="sp"></span><span style="color:var(--sub);font-size:12px;margin-right:8px">⏎ enviar · ⇧⏎ nova linha</span><button class="btn pri" style="height:30px;padding:0 12px">Enviar ↑</button></div></div></div>
+      </div>
+
+      <!-- ################ TELA: AGENTES E TIMES ################ -->
+      <div class="screen" id="s-agentes">
+        <header class="hdr">
+          <div class="h-title"><span style="color:var(--sub)">⚙</span> Agentes e times</div>
+          <div class="sp"></div>
+          <button class="btn pri" id="newBtn">＋ Novo agente</button>
+          <div class="pill-tog"><button class="pnlBtn">▥</button></div>
+        </header>
+        <div class="toolbar"><div class="sg sm" id="agTabs"><button class="on" data-t="ag">Agentes</button><button data-t="tm">Times</button></div></div>
+        <div class="scroll" style="padding-top:0"><div class="grid" id="cards"></div></div>
+      </div>
+
+      <!-- ################ TELA: CONFIGURAÇÕES ################ -->
+      <div class="screen" id="s-config">
+        <header class="hdr">
+          <div class="h-title"><span style="color:var(--sub)">⚙</span> Configurações</div>
+          <div class="sp"></div>
+          <div class="pill-tog"><button class="pnlBtn">▥</button></div>
+        </header>
+        <div class="toolbar"><div class="sg sm" id="cfgTabs" role="tablist"><button data-c="ap">Aparência</button><button data-c="co">Conta</button><button data-c="ws">Workspace</button><button class="on" data-c="skill">Skills</button><button class="p8" data-c="mcp" title="Chega no passo 8">MCPs</button><button class="p8" data-c="cli" title="Chega no passo 8">CLIs</button></div><span class="urlhint mono" id="cfgUrl">/settings?tab=skills</span></div>
+        <div class="set-body"><div class="set-in">
+          <div class="cfgsec" id="c-ap"><div class="sech"><div><h2>Aparência</h2><p>Tema claro ou escuro (igual ao 06).</p></div></div><div class="strip">Sem mudanças no passo 7.</div></div>
+          <div class="cfgsec" id="c-co"><div class="sech"><div><h2>Conta</h2><p>Nome e e-mail da sessão.</p></div></div><div class="strip">Sem mudanças no passo 7.</div></div>
+          <div class="cfgsec" id="c-ws"><div class="sech"><div><h2>Workspace</h2><p>Nome da org e membros (somente leitura).</p></div></div><div class="strip">Sem mudanças no passo 7.</div></div>
+
+          <div class="cfgsec" id="c-mcp">
+            <div class="sech"><div style="flex:1"><h2>MCPs</h2><p>Servidores de ferramentas externas da organização. Cada agente escolhe quais usar.</p></div><button class="btn pri own" data-modal="mcp">＋ Novo MCP</button></div>
+            <div class="strip nonown warn">Só o dono do workspace cadastra e edita MCPs.</div>
+            <div id="mcpList"></div>
+            <p class="hint" style="margin-top:6px">Segredos (cabeçalhos, variáveis, tokens) ficam cifrados no servidor e nunca voltam para o navegador — só “•••• definido”.</p>
+          </div>
+
+          <div class="cfgsec on" id="c-skill">
+            <div class="sech"><div style="flex:1"><h2>Skills</h2><p>Instruções reutilizáveis da organização. Cada agente e cada time escolhe quais usar.</p></div><button class="btn pri ownonly" id="skNewCfg" data-modal="skill">＋ Nova skill</button></div>
+            <div class="strip nonown warn">Só o dono do workspace cadastra e edita skills. Você vê a lista, mas não altera.</div>
+            <div id="skillList"></div>
+            <p class="hint" style="margin-top:6px">Só o nome e a descrição entram sempre no prompt. As instruções completas são lidas quando o agente decide usar a skill.</p>
+          </div>
+          <div class="cfgsec" id="c-cli">
+            <div class="sech"><div style="flex:1"><h2>CLIs</h2><p>Ferramentas de linha de comando autenticadas. O agente as roda pelo <code>Bash</code>.</p></div><button class="btn pri own" data-modal="cli">＋ Nova CLI</button></div>
+            <div class="strip nonown warn">Só o dono do workspace cadastra e edita CLIs.</div>
+            <div id="cliList"></div>
+            <p class="hint" style="margin-top:6px">As credenciais só entram no ambiente do Bash dos agentes que usam a CLI.</p>
+          </div>
+        </div></div>
+      </div>
+    </section>
+
+    <!-- ============ PAINEL DIREITO ============ -->
+    <aside class="panel">
+
+      <!-- ---- Arquivo (visualizador) ---- -->
+      <div class="panel-in pg" id="pg-file">
+        <div class="panel-h">
+          <span id="vIcon" style="font-size:18px;padding:0 4px">📄</span><b id="vName" style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">arquivo</b>
+          <button class="icon-btn" id="wideBtn" title="Ampliar painel" aria-label="Ampliar painel">⤢</button>
+          <button class="icon-btn closePnl" title="Fechar painel">✕</button>
+        </div>
+        <div class="panel-body" id="vBody"></div>
+      </div>
+
+      <!-- ---- Agente ---- -->
+      <div class="panel-in pg" id="pg-agent">
+        <div class="panel-h">
+          <div class="seg sc" id="segA"><span class="thumb"></span><button class="on" data-v="perfil">Perfil</button><button data-v="ferr">Ferramentas</button><button data-v="conx">Conexões</button><button data-v="skills">Skills</button><button data-v="mem">Memória</button><button data-v="ativ">Atividade</button><button data-v="conf">Configurar</button></div>
+          <button class="icon-btn closePnl" title="Fechar painel">✕</button>
+        </div>
+        <div class="panel-body" id="aBody"></div>
+      </div>
+
+      <!-- ---- Time ---- -->
+      <div class="panel-in pg" id="pg-team">
+        <div class="panel-h">
+          <div class="seg sc" id="segT"><span class="thumb"></span><button class="on" data-v="geral">Visão geral</button><button data-v="memb">Membros</button><button data-v="skills">Skills</button><button data-v="mem">Memória</button><button data-v="conf">Configurar</button></div>
+          <button class="icon-btn closePnl" title="Fechar painel">✕</button>
+        </div>
+        <div class="panel-body" id="tBody"></div>
+      </div>
+
+      <!-- ---- Configurações: MCP / CLI (editar existente) ---- -->
+      <div class="panel-in pg" id="pg-cfg">
+        <div class="panel-h"><b id="cName" style="flex:1;padding-left:6px">—</b><button class="icon-btn closePnl" title="Fechar painel">✕</button></div>
+        <div class="panel-body" id="cBody"></div>
+      </div>
+    </aside>
+  </div>
+</div>
+
+<!-- ============ MODAIS (criar = modal) ============ -->
+<div class="scrim" id="m-nf"><div class="modal sm" role="dialog" aria-modal="true" aria-label="Nova pasta">
+  <header><h3>Nova pasta</h3><button class="icon-btn" data-close aria-label="Fechar">✕</button></header>
+  <div class="body"><label class="f">Nome da pasta<input class="in" id="nfName" placeholder="ex.: relatorios"></label><div class="hint">Será criada em <b class="mono" id="nfWhere">workspace/</b></div></div>
+  <footer><button class="btn ghost" data-close>Cancelar</button><button class="btn pri" id="nfOk">Criar pasta</button></footer>
+</div></div>
+
+<div class="scrim" id="m-up"><div class="modal" role="dialog" aria-modal="true" aria-label="Subir arquivo">
+  <header><h3>Subir arquivo</h3><button class="icon-btn" data-close aria-label="Fechar">✕</button></header>
+  <div class="body">
+    <div class="drop"><div style="font-size:26px">⭱</div><p style="margin:4px 0 10px">Arraste arquivos aqui</p><button class="btn sec2">Escolher no computador</button></div>
+    <div class="hint">Destino: <b class="mono" id="upWhere">workspace/</b> · limite de <b>10 MB</b> por arquivo</div>
+    <div style="display:grid;gap:6px">
+      <div class="upl">📄 <span>relatorio.pdf</span><small>2,1 MB · pronto</small></div>
+      <div class="upl bad">🎞 <span>demo.mov</span><small>48 MB · maior que 10 MB</small></div>
+    </div>
+  </div>
+  <footer><button class="btn ghost" data-close>Cancelar</button><button class="btn pri" id="upOk">Subir 1 arquivo</button></footer>
+</div></div>
+
+<div class="scrim" id="m-confirm"><div class="modal sm" role="alertdialog" aria-modal="true" aria-labelledby="cfT">
+  <header><h3 id="cfT">Confirmar</h3></header>
+  <div class="body" id="cfB"></div>
+  <footer><button class="btn ghost" data-close>Cancelar</button><button class="btn dan" id="cfOk">Confirmar</button></footer>
+</div></div>
+
+<div class="scrim" id="m-mcp"><div class="modal wide" role="dialog" aria-modal="true" aria-label="Novo MCP">
+  <header><h3>Novo MCP</h3><button class="icon-btn" data-close aria-label="Fechar">✕</button></header>
+  <div class="body" id="mcpModalBody"></div>
+  <footer><button class="btn ghost" data-close>Cancelar</button><button class="btn pri" id="mcpOk">Criar MCP</button></footer>
+</div></div>
+
+<div class="scrim" id="m-cli"><div class="modal wide" role="dialog" aria-modal="true" aria-label="Nova CLI">
+  <header><h3>Nova CLI</h3><button class="icon-btn" data-close aria-label="Fechar">✕</button></header>
+  <div class="body" id="cliModalBody"></div>
+  <footer><button class="btn ghost" data-close>Cancelar</button><button class="btn pri" id="cliOk">Criar CLI</button></footer>
+</div></div>
+
+<div class="scrim" id="m-skill"><div class="modal wide" role="dialog" aria-modal="true" aria-label="Nova skill">
+  <header><h3>Nova skill</h3><button class="icon-btn" data-close aria-label="Fechar">✕</button></header>
+  <div class="body" id="skillModalBody"></div>
+  <footer><button class="btn ghost" data-close>Cancelar</button><button class="btn pri" id="skillOk">Criar skill</button></footer>
+</div></div>
+
+<div class="scrim" id="m-time"><div class="modal wide" role="dialog" aria-modal="true" aria-label="Novo time">
+  <header><h3>Novo time</h3><button class="icon-btn" data-close aria-label="Fechar">✕</button></header>
+  <div class="body" id="timeModalBody"></div>
+  <footer><button class="btn ghost" data-close>Cancelar</button><button class="btn pri" id="timeOk">Criar time</button></footer>
+</div></div>
+
+<div class="toasts" id="toasts"></div>
+<div class="tip" id="tip"></div>
+
+<div class="wf">
+  <div class="wg"><span>Arquivos</span><button class="on" data-w="arq">Normal</button><button data-w="dev">Time dev</button><button data-w="img">Imagem</button><button data-w="off">Desconectado</button><button data-w="vazio">Vazio</button><button data-w="load">Carregando</button></div>
+  <div class="wg"><span>Chat</span><button data-w="chat">Link, memória, MCP</button></div>
+  <div class="wg"><span>Agente</span><button data-w="ferr">Ferramentas</button><button data-w="conx">Conexões</button><button data-w="skills">Skills</button><button data-w="mem">Memória</button></div>
+  <div class="wg"><span>Config</span><button data-w="mcp">MCPs</button><button data-w="cli">CLIs</button><button data-w="skill">Skills</button></div>
+  <div class="wg"><span>Skills 7.11</span><button data-w="sknag">Nova no agente</button><button data-w="sktm">Nova no time</button><button data-w="skvc">Vazio · Config</button><button data-w="skva">Vazio · Agente</button><button data-w="skvt">Vazio · Time</button></div>
+  <div class="wg"><span>Time</span><button data-w="time">Dev</button><button data-w="tskills">Skills do time</button><button data-w="tmem">Memória do time</button><button data-w="novotime">Novo time</button></div>
+  <div class="wg"><button id="ownBtn">Ver como: dono</button></div>
+</div>
+<script>
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)],app=$('#app');
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const raf=f=>requestAnimationFrame(()=>requestAnimationFrame(f));
+
+/* ---------- base: lateral, tema, tooltips, toast, painel, modais ---------- */
+const rail=()=>app.dataset.rail=app.dataset.rail==='true'?'false':'true';
+$('#railBtn').onclick=rail;
+$('#themeBtn').onclick=()=>{const r=document.documentElement;r.dataset.theme=r.dataset.theme==='dark'?'light':'dark'};
+$$('.sec-h').forEach(h=>h.onclick=e=>{if(e.target.closest('.add,.sec-gear'))return;const s=h.parentElement;s.dataset.open=s.dataset.open==='true'?'false':'true'});
+const tip=$('#tip');$$('[data-tip]').forEach(el=>{el.onmouseenter=()=>{if(app.dataset.rail!=='true')return;const r=el.getBoundingClientRect();tip.textContent=el.dataset.tip;tip.style.left=r.right+8+'px';tip.style.top=r.top+6+'px';tip.style.opacity=1};el.onmouseleave=()=>tip.style.opacity=0});
+function toast(m){const t=document.createElement('div');t.className='toast';t.innerHTML=m;$('#toasts').append(t);setTimeout(()=>t.remove(),5000)}
+const setPanel=v=>{app.dataset.panel=v;$$('.pnlBtn').forEach(b=>b.classList.toggle('on',v))};
+$$('.pnlBtn').forEach(b=>b.onclick=()=>{if(app.dataset.panel==='true')return setPanel(false);setPanel(true);if(app.dataset.pg==='file')renderViewer()});
+$$('.closePnl').forEach(b=>b.onclick=()=>{setPanel(false);app.dataset.wide='false'});
+$('#wideBtn').onclick=()=>{const w=app.dataset.wide!=='true';app.dataset.wide=w;$('#wideBtn').textContent=w?'⤡':'⤢';$('#wideBtn').title=w?'Reduzir painel':'Ampliar painel'};
+let lastFocus=null;
+function openM(id){const s=$('#m-'+id);lastFocus=document.activeElement;s.classList.add('show');setTimeout(()=>(s.querySelector('.in:not([readonly])')||s.querySelector('.modal footer .btn:last-child'))?.focus(),80)}
+function closeM(s){s.classList.remove('show');lastFocus&&lastFocus.focus&&lastFocus.focus()}
+$$('.scrim').forEach(s=>s.addEventListener('mousedown',e=>{if(e.target===s)closeM(s)}));
+$$('[data-close]').forEach(b=>b.onclick=()=>closeM(b.closest('.scrim')));
+document.addEventListener('keydown',e=>{
+ if(e.key==='['&&!/INPUT|TEXTAREA/.test(document.activeElement.tagName))rail();
+ const m=$('.scrim.show');
+ if(e.key==='Escape'&&m)closeM(m);
+ if(e.key==='Tab'&&m){const f=[...m.querySelectorAll('button,input,textarea,select,[tabindex="0"]')].filter(x=>!x.disabled&&x.offsetParent);if(!f.length)return;const a=f[0],z=f[f.length-1];if(e.shiftKey&&document.activeElement===a){e.preventDefault();z.focus()}else if(!e.shiftKey&&document.activeElement===z){e.preventDefault();a.focus()}}
+ if((e.key==='Enter'||e.key===' ')&&e.target.matches('.tr[data-p],.lrow,.ac')){e.preventDefault();e.target.click()}
+});
+let cfFn=null;
+function confirmDlg(t,b,ok,fn){$('#cfT').textContent=t;$('#cfB').innerHTML=b;$('#cfOk').textContent=ok;cfFn=fn;openM('confirm')}
+function busy(btn,done,ms=800){btn.classList.add('loading');setTimeout(()=>{btn.classList.remove('loading');done&&done()},ms)}
+$('#cfOk').onclick=function(){busy(this,()=>{closeM($('#m-confirm'));cfFn&&cfFn()},500)};
+function thumb(seg,v){const bs=[...seg.querySelectorAll('button')],b=bs.find(x=>x.dataset.v===v)||bs[0];bs.forEach(x=>x.classList.toggle('on',x===b));const t=seg.querySelector('.thumb');t.style.width=b.offsetWidth+'px';t.style.transform=`translateX(${b.offsetLeft-2}px)`;seg.scrollLeft=Math.max(0,b.offsetLeft-seg.clientWidth/2+b.offsetWidth/2)}
+
+/* ---------- navegação entre telas ---------- */
+let agTab='ag';
+function go(s){app.dataset.screen=s;$$('.screen').forEach(x=>x.classList.toggle('on',x.id==='s-'+s));
+ $$('.sb [data-go]').forEach(i=>i.classList.toggle('on',i.dataset.go===s));
+ app.dataset.pg={arquivos:'file',chat:'file',agentes:agTab==='ag'?'agent':'team',config:'cfg'}[s];
+ setPanel(false);app.dataset.wide='false';
+ if(s==='arquivos')renderFs();if(s==='agentes')renderCards();if(s==='config')renderCfg();if(s==='chat')raf(()=>{const c=$('#s-chat .scroll');c.scrollTop=c.scrollHeight})}
+
+/* ---------- ARQUIVOS: dados ---------- */
+const D=(n,ch=[],o={})=>({t:'d',n,ch,...o}),F=(n,k,s,m,by,o={})=>({t:'f',n,k,s,m,by,...o}),RO=(n,cnt,ch)=>({t:'d',n,ch,cnt,ro:1});
+const TREES={
+ 'workspace':{nodes:[
+  D('docs',[F('spec.md','md','6,4 KB','há 1 h','Yardie'),F('arquitetura.md','md','11 KB','ontem','Guilherme'),F('revisao.md','md','2,1 KB','há 5 min','Revisor')]),
+  D('assets',[F('logo.png','img','48 KB','2 dias','Guilherme')]),
+  F('README.md','md','3,2 KB','há 12 min','Renato Augusto'),F('CHANGELOG.md','md','1,8 KB','ontem','Renato Augusto'),F('notas.txt','txt','640 B','hoje','Guilherme'),F('build.log','txt','8,4 MB','hoje','Renato Augusto',{trunc:1}),F('build.zip','bin','2,4 MB','2 dias','Renato Augusto')]},
+ 'teams/dev':{nodes:[
+  D('repo',[D('src',[F('index.ts','txt','1,2 KB','hoje','Renato Augusto'),F('app.ts','txt','4,8 KB','hoje','Renato Augusto')]),F('package.json','json','1,1 KB','ontem','Renato Augusto'),F('bun.lock','txt','212 KB','ontem','Renato Augusto'),F('README.md','md','3,2 KB','há 12 min','Renato Augusto'),
+   RO('node_modules',1248,[F('.package-lock.json','json','88 KB','ontem','bun'),D('react',[F('package.json','json','3,1 KB','ontem','bun')])]),
+   RO('.git',312,[F('HEAD','txt','23 B','2 dias','git'),F('config','txt','312 B','2 dias','git')])],{tag:'⎇ main'}),
+  D('worktrees',[D('a1b2c3d4e5f6',[D('src',[F('index.ts','txt','1,3 KB','agora','Yardie')]),F('package.json','json','1,1 KB','ontem','Yardie')],{tag:'Deploy em produção',branch:'yard/a1b2c3d4e5f6'}),D('9f8e7d6c5b4a',[D('src',[F('Button.tsx','txt','2,2 KB','há 8 min','Renato Augusto')])],{tag:'Corrigir contraste',branch:'yard/9f8e7d6c5b4a'})]),
+  RO('.cache',87,[D('bun',[F('index','bin','12 MB','hoje','bun')]),D('npm',[F('_cacache','bin','—','hoje','npm')])])]},
+ 'teams/conteudo':{nodes:[D('textos',[F('post-lancamento.md','md','2,9 KB','ontem','Revisor')]),F('calendario.md','md','1,4 KB','3 dias','Guilherme'),RO('.cache',3,[F('index','bin','40 KB','hoje','pip')])]},
+ 'agents/yardie':{nodes:[D('tasks',[D('c0ffee123456',[F('rascunho.md','md','1,0 KB','hoje','Yardie')])]),F('notas.md','md','820 B','ontem','Yardie')]},
+ 'agents/renato':{nodes:[F('anotacoes.md','md','1,6 KB','hoje','Renato Augusto')]},
+ 'agents/revisor':{nodes:[]}
+};
+const SCOPES={times:[{id:'dev',n:'Time Dev',i:'TD',h:215,tag:'dev'},{id:'conteudo',n:'Time Conteúdo',i:'TC',h:30,tag:'geral'}],ag:[{id:'yardie',n:'Yardie',i:'Y',h:215},{id:'renato',n:'Renato Augusto',i:'R',h:270},{id:'revisor',n:'Revisor',i:'R',h:340}]};
+let IDX={};
+function walk(a,pre,ro){a.forEach(n=>{n.p=pre+n.n+(n.t==='d'?'/':'');n.arr=a;if(ro)n.ro=1;IDX[n.p]=n;if(n.t==='d')walk(n.ch,n.p,n.ro)})}
+function reindex(){IDX={};Object.entries(TREES).forEach(([k,t])=>walk(t.nodes,k+'/',0))}
+reindex();
+let root='ws',scope={times:'dev',ag:'yardie'},fsMode='ok',openSet=new Set(['workspace/docs/','teams/dev/repo/','teams/dev/worktrees/']),selDir=null,selFile=null;
+const treeKey=()=>root==='ws'?'workspace':root==='times'?'teams/'+scope.times:'agents/'+scope.ag;
+const icon=n=>n.t==='d'?(n.ro?'🔒':'📁'):({md:'📄',txt:'📃',json:'📃',img:'🖼',bin:'📦'}[n.k]||'📄');
+function setRoot(r,sc){root=r;if(sc)scope[r]=sc;selDir=null;$$('.wf button').forEach(b=>b.classList.remove('on'));renderFs()}
+function setFs(x){fsMode=x;renderFs()}
+function rowsHtml(a,d){return a.map(n=>{const isD=n.t==='d',open=isD&&openSet.has(n.p);
+ const tags=(n.ro&&d===0?'<span class="tag n">🔒 somente leitura</span>':'')+(n.tag?`<span class="tag ${n.branch?'info':''}">${esc(n.tag)}</span>`:'')+(n.branch?`<span class="tag n mono" style="font-size:11px">${n.branch}</span>`:'');
+ const acts=n.ro?'':(isD?'':`<button class="icon-btn" data-a="dl" title="Baixar" aria-label="Baixar ${esc(n.n)}">⭳</button>`)+`<button class="icon-btn" data-a="rn" title="Renomear" aria-label="Renomear ${esc(n.n)}">✎</button><button class="icon-btn dg" data-a="rm" title="Apagar" aria-label="Apagar ${esc(n.n)}">🗑</button>`;
+ let h=`<div class="tr${n.ro?' ro':''}${(selFile===n.p||selDir===n.p)?' sel':''}" role="treeitem" tabindex="0" data-p="${n.p}" ${isD?`aria-expanded="${open}"`:''} style="--d:${d}"><div class="tn"><span class="chev">${isD?'▶':''}</span><span class="ic">${icon(n)}</span><span class="nm">${esc(n.n)}</span>${tags}</div><span class="sz">${isD?(n.cnt?n.cnt.toLocaleString('pt-BR')+' itens':''):n.s}</span><span class="md">${n.m||''}</span><span class="ra">${acts}</span></div>`;
+ if(open){h+=rowsHtml(n.ch,d+1);if(n.cnt&&n.ch.length<n.cnt)h+=`<div class="tr note" style="--d:${d+1}"><div class="tn"><span class="chev"></span>mostrando ${n.ch.length} de ${n.cnt.toLocaleString('pt-BR')} itens · somente leitura</div></div>`;else if(!n.ch.length)h+=`<div class="tr note" style="--d:${d+1}"><div class="tn"><span class="chev"></span>pasta vazia</div></div>`}
+ return h}).join('')}
+function renderFs(){
+ $$('#rootSg button').forEach(b=>b.classList.toggle('on',b.dataset.root===root));
+ const sc=SCOPES[root];$('#scopeChips').innerHTML=sc?sc.map(s=>`<button class="chip2${scope[root]===s.id?' on':''}" data-scope="${s.id}"><span class="av${root==='times'?' tm':''}" style="--h:${s.h}">${s.i}</span>${s.n}${s.tag?`<span class="tag ${s.tag==='dev'?'info':'n'}" style="margin-left:2px">${s.tag}</span>`:''}</button>`).join(''):'';
+ const key=treeKey(),t=TREES[key],inf=$('#infoStrip');
+ const s=root==='ws'?'👥 Compartilhado: todos os agentes da organização leem e escrevem aqui.':root==='ag'?`🏠 Pasta própria de <b>${SCOPES.ag.find(x=>x.id===scope.ag).n}</b> · <code>tasks/</code> guarda os rascunhos de cada tarefa.`:scope.times==='dev'?`⎇ <b>acme/site</b> · branch base <code>main</code> · 2 worktrees ativos · <a class="lnk" id="envLink">instruções do ambiente</a> · <code>repo/</code> é o clone único; cada tarefa raiz usa <code>worktrees/&lt;tarefa&gt;</code>`:'🧩 Ambiente do time (geral) · execuções simultâneas no mesmo ambiente; o líder divide o trabalho por arquivo ou pasta.';
+ inf.innerHTML='<span>'+s+'</span>';inf.className='strip'+(root==='times'&&scope.times==='dev'?' info':'');
+ $('#crumb').textContent=(selDir||key+'/').replace(/\//g,' / ');
+ const mode=fsMode==='ok'&&!t.nodes.length?'empty':fsMode;$('#s-arquivos').dataset.fs=mode;
+ $('#tree').innerHTML=`<div class="thd"><span>Nome</span><span>Tamanho</span><span>Modificado</span><span></span></div>`+rowsHtml(t.nodes,0);
+}
+$('#rootSg').onclick=e=>{const b=e.target.closest('[data-root]');if(b)setRoot(b.dataset.root)};
+$('#scopeChips').onclick=e=>{const b=e.target.closest('[data-scope]');if(b){scope[root]=b.dataset.scope;selDir=null;renderFs()}};
+$('#retryFs').onclick=function(){busy(this,()=>toast('Ainda sem computador online. Verifique se o runner está ligado.'),900)};
+document.addEventListener('click',e=>{if(e.target.closest('#envLink')){openTeam('dev','conf')}});
+const targetNode=()=>selDir&&IDX[selDir]&&!IDX[selDir].ro?IDX[selDir]:null;
+$('#tree').addEventListener('click',e=>{const r=e.target.closest('.tr[data-p]');if(!r)return;const n=IDX[r.dataset.p],b=e.target.closest('[data-a]');
+ if(b){e.stopPropagation();const a=b.dataset.a;if(a==='dl')toast('⭳ Baixando <b>'+esc(n.n)+'</b>…');if(a==='rn'){openFile(n.p);startRename()}if(a==='rm')askDelete(n);return}
+ if(n.t==='d'){openSet.has(n.p)?openSet.delete(n.p):openSet.add(n.p);selDir=n.p;renderFs()}else openFile(n.p)});
+function openFile(p){const n=IDX[p];if(!n)return;selFile=p;app.dataset.pg='file';setPanel(true);renderViewer();if(app.dataset.screen==='arquivos')renderFs()}
+function reveal(p){const parts=p.split('/');let key=parts[0]==='workspace'?'workspace':parts[0]+'/'+parts[1];root=parts[0]==='workspace'?'ws':parts[0]==='teams'?'times':'ag';if(root!=='ws')scope[root]=parts[1];
+ let acc='';parts.slice(0,-1).forEach(s=>{acc+=s+'/';openSet.add(acc)});selDir=null;go('arquivos');openFile(p)}
+const MDS={'README.md':'<h1>Site novo</h1><p>Landing page da campanha de lançamento.</p><h2>Desenvolvimento</h2><ul><li>Instale com <code>bun install</code></li><li>Rode <code>bun dev</code></li></ul><h2>Deploy</h2><p>Todo merge na <code>main</code> publica sozinho.</p>','revisao.md':'<h1>Revisão do README</h1><ul><li>Falta a seção <b>Instalação</b>.</li><li>Incluir o comando de teste.</li><li>Atualizar a versão do Bun.</li></ul>'};
+const TXT={'notas.txt':['Ideias para a campanha:','- vídeo curto de 30s','- depoimento de cliente','- cupom de lançamento'],'package.json':['{','  "name": "site",','  "scripts": { "dev": "bun --watch src/index.ts" },','  "dependencies": { "react": "^19.0.0" }','}']};
+function preview(n){
+ if(n.t==='d')return`<div class="strip" style="margin-top:14px">📁 Pasta com ${(n.cnt||n.ch.length).toLocaleString('pt-BR')} itens.</div>`;
+ if(n.k==='md')return`<div class="vprev"><div class="vh">Markdown · ${n.s}</div><div class="vb md">${MDS[n.n]||`<h1>${esc(n.n)}</h1><p>Conteúdo de exemplo do documento.</p><ul><li>Item um</li><li>Item dois</li></ul>`}</div></div>`;
+ if(n.k==='img')return`<div class="vprev"><div class="vh">Imagem · 1200 × 630 · PNG · ${n.s}</div><div class="vb"><div class="imgp"><i>Y</i></div></div></div>`;
+ if(n.k==='bin')return`<div class="strip" style="margin-top:14px">Sem pré-visualização para este tipo de arquivo. Use <b>Baixar</b>.</div>`;
+ const L=TXT[n.n]||['(conteúdo de exemplo)','linha 2','linha 3'];
+ return`<div class="vprev"><div class="vh">Texto · ${n.s}</div><div class="vb"><div class="code">${L.map(l=>`<span>${esc(l)}</span>`).join('')}</div></div></div>${n.trunc?'<div class="strip warn" style="margin-top:10px">Arquivo grande: mostrando só o início (200 KB de '+n.s+'). Baixe para ver tudo.</div>':''}`}
+function renderViewer(){const n=IDX[selFile],b=$('#vBody');
+ if(!n){$('#vName').textContent='Arquivo';$('#vIcon').textContent='🗂';b.innerHTML='<div class="empty" style="padding:50px 10px"><div class="ill">📄</div><h3>Escolha um arquivo</h3><p>Clique num arquivo da árvore, ou num link de arquivo no chat, para ver aqui.</p></div>';return}
+ $('#vName').textContent=n.n;$('#vIcon').textContent=icon(n);const dis=n.ro?' dis':'';
+ b.innerHTML=`<div class="vact"><button class="btn sec2 sm" data-v="dl">⭳ Baixar</button><button class="btn sec2 sm${dis}" data-v="rn">✎ Renomear</button><button class="btn dan sm${dis}" data-v="rm">🗑 Apagar</button>${app.dataset.screen!=='arquivos'?'<button class="btn ghost sm" data-v="reveal">Abrir em Arquivos</button>':''}</div>
+ <div class="rnbox" id="rnBox"><input class="in" id="rnIn" value="${esc(n.n)}" aria-label="Novo nome"><button class="btn pri sm" data-v="rnok">Salvar</button><button class="btn ghost sm" data-v="rnx">Cancelar</button></div>
+ ${n.ro?'<div class="strip" style="margin-top:12px">🔒 Somente leitura: pasta gerenciada pelo sistema (git, dependências ou cache).</div>':''}
+ <div class="vmeta" style="margin-top:8px"><div class="field"><span>Caminho</span><span class="mono" title="${n.p}">${n.p}</span></div><div class="field"><span>${n.t==='d'?'Itens':'Tamanho'}</span><span>${n.t==='d'?(n.cnt||n.ch.length):n.s}</span></div><div class="field"><span>Modificado</span><span>${n.m?n.m+' · '+n.by:'—'}</span></div></div>${preview(n)}`}
+function startRename(){$('#rnBox').classList.add('on');const i=$('#rnIn');i.focus();i.select()}
+function askDelete(n){const k=n.t==='d'?`a pasta e tudo dentro (${n.ch.length} ${n.ch.length===1?'item':'itens'})`:'o arquivo';confirmDlg('Apagar “'+n.n+'”?',`<p style="color:var(--mut)">Isto apaga ${k} do computador. <b>Não dá para desfazer</b> e os agentes deixam de ver.</p><p class="mono" style="margin-top:8px;color:var(--sub)">${n.p}</p>`,'Apagar',()=>{n.arr.splice(n.arr.indexOf(n),1);if(selFile===n.p){selFile=null;setPanel(false)}reindex();renderFs();toast('🗑 <b>'+esc(n.n)+'</b> apagado')})}
+$('#vBody').addEventListener('click',e=>{const b=e.target.closest('[data-v]');if(!b)return;const n=IDX[selFile],v=b.dataset.v;
+ if(v==='dl')toast('⭳ Baixando <b>'+esc(n.n)+'</b>…');if(v==='rn')startRename();if(v==='rnx')$('#rnBox').classList.remove('on');if(v==='rm')askDelete(n);if(v==='reveal')reveal(n.p);
+ if(v==='rnok'){const nv=$('#rnIn').value.trim();if(!nv)return;const was=openSet.has(n.p);n.n=nv;reindex();if(was)openSet.add(n.p);selFile=n.p;renderViewer();renderFs();toast('✎ Renomeado para <b>'+esc(nv)+'</b>')}});
+$('#nfOk').onclick=function(){const v=$('#nfName').value.trim();if(!v){$('#nfName').focus();return}busy(this,()=>{const t=targetNode(),arr=t?t.ch:TREES[treeKey()].nodes;arr.push(D(v,[]));reindex();if(t)openSet.add(t.p);closeM($('#m-nf'));$('#nfName').value='';renderFs();toast('📁 Pasta <b>'+esc(v)+'</b> criada')},600)};
+$('#upOk').onclick=function(){busy(this,()=>{const t=targetNode(),arr=t?t.ch:TREES[treeKey()].nodes;arr.push(F('relatorio.pdf','bin','2,1 MB','agora','Guilherme'));reindex();if(t)openSet.add(t.p);closeM($('#m-up'));renderFs();toast('⭱ 1 arquivo enviado · <b>demo.mov</b> foi ignorado (maior que 10 MB)')},900)};
+
+/* ---------- Chat ---------- */
+$('#memStep').onclick=function(){const o=$('#memDetail').classList.toggle('show');this.setAttribute('aria-expanded',o)};
+$('#memOpen').onclick=()=>openAgent('yardie','mem');
+$('#tmemStep').onclick=function(){const o=$('#tmemDetail').classList.toggle('show');this.setAttribute('aria-expanded',o)};
+$('#tmemOpen').onclick=()=>{go('agentes');setAgTab('tm');openTeam('dev','mem')};
+$('#detBtn').onclick=()=>$('#det').classList.toggle('show');
+$$('[data-appr]').forEach(b=>b.onclick=()=>{const ok=b.dataset.appr==='ok',c=$('#mcpCard');c.classList.remove('attn');c.style.animation='none';c.innerHTML=ok?'<h4>✓ Aprovado <span class="tag">MCP · GitHub</span></h4><div style="color:var(--mut);font-size:13px"><code>github › create_issue</code> executando…</div>':'<h4>✕ Negado <span class="tag">MCP · GitHub</span></h4><div style="color:var(--mut);font-size:13px">Renato Augusto foi avisado e segue sem <code>github › create_issue</code>.</div>';toast(ok?'Ferramenta aprovada':'Ferramenta negada')});
+document.addEventListener('click',e=>{const f=e.target.closest('[data-file]');if(f)openFile(f.dataset.file)});
+
+/* ---------- AGENTES ---------- */
+const TOOLS=[['Read','Ler arquivos',0],['Glob','Procurar arquivos pelo nome',0],['Grep','Procurar texto dentro dos arquivos',0],['Write','Criar ou sobrescrever arquivos',1],['Edit','Editar trechos de arquivos',1],['Bash','Rodar comandos no computador',1],['WebFetch','Abrir uma página da web e ler o conteúdo',0,1],['WebSearch','Pesquisar na web e citar fontes',0,1]];
+const DEF=()=>new Set(['Read','Glob','Grep','Write','Edit','Bash']);
+const AG={
+ yardie:{n:'Yardie',i:'Y',h:215,role:'agente chefe',st:'work',stl:'trabalhando',model:'claude-sonnet',desc:'Agente chefe do Time Dev. Delega tarefas e responde em canais e DMs.',tools:DEF(),conn:new Set(['github']),mem:'O usuário se chama Guilherme.\nPrefere respostas curtas e em português.\nDeploys: sempre avisar em #geral.',hist:[{m:'anexou',t:'O usuário se chama Guilherme.',w:'há 2 min',b:'Yardie',via:1},{m:'anexou',t:'Prefere respostas curtas e em português.',w:'ontem',b:'Yardie'},{m:'substituiu',t:'(texto reescrito · 3 linhas)',w:'há 3 dias',b:'Você, no painel'}]},
+ renato:{n:'Renato Augusto',i:'R',h:270,role:'desenvolvedor',st:'wait',stl:'aguardando você',model:'claude-sonnet',desc:'Implementa as tarefas do site e abre PRs.',tools:new Set([...DEF(),'WebSearch']),conn:new Set(['github','gh']),mem:'Repositório do site: acme/site. Usar bun, não npm.',hist:[{m:'anexou',t:'Repositório do site: acme/site. Usar bun, não npm.',w:'ontem',b:'Renato Augusto'}]},
+ revisor:{n:'Revisor',i:'R',h:340,role:'revisor',st:'on',stl:'online',model:'claude-opus',desc:'Revisa documentos e PRs. Só lê e comenta.',tools:new Set(['Read','Glob','Grep']),conn:new Set(),mem:'',hist:[]}
+};
+const MCPS=[
+ {id:'github',n:'GitHub',type:'http',url:'https://mcp.exemplo.dev/github',auth:'oauth',status:'ok',trusted:false,ag:2},
+ {id:'notion',n:'Notion',type:'http',url:'https://mcp.exemplo.dev/notion',auth:'oauth',status:'exp',trusted:false,ag:1},
+ {id:'local',n:'Servidor de teste',type:'http',url:'http://localhost:8787/mcp',auth:'header',hdr:'Authorization',trusted:true,ag:1},
+ {id:'fs',n:'Filesystem',type:'stdio',cmd:'npx',args:'-y @modelcontextprotocol/server-filesystem ./workspace',env:['LOG_LEVEL'],auth:'none',trusted:false,ag:0}];
+const CLIS=[
+ {id:'gh',n:'GitHub CLI',cmd:'gh',desc:'Issues, PRs e repositórios do GitHub',vars:['GH_TOKEN'],trusted:false,inst:true,ag:2,path:'/opt/homebrew/bin/gh'},
+ {id:'vercel',n:'Vercel',cmd:'vercel',desc:'Deploys e domínios',vars:['VERCEL_TOKEN'],trusted:false,inst:false,ag:0},
+ {id:'aws',n:'AWS CLI',cmd:'aws',desc:'Buckets e recursos da AWS',vars:['AWS_ACCESS_KEY_ID','AWS_SECRET_ACCESS_KEY'],trusted:true,inst:true,ag:1,path:'/usr/local/bin/aws'}];
+const TM={
+ dev:{n:'Time Dev',i:'TD',h:215,type:'dev',leader:'yardie',members:['yardie','renato','revisor'],desc:'Constrói e publica o site.',url:'https://github.com/acme/site.git',repo:'acme/site',base:'main',env:'Repo em ./repo; rode `bun install` só se o lockfile mudar.',mem:'Deploy: sempre abrir PR para main, nunca push direto.\nSite em Next.js; testes com bun test.\nAvisar em #geral após cada deploy.',hist:[{m:'anexou',t:'Site em Next.js; testes com bun test.',w:'há 1 h',b:'Renato Augusto'},{m:'anexou',t:'Deploy: sempre abrir PR para main, nunca push direto.',w:'ontem',b:'Yardie'},{m:'substituiu',t:'(texto reescrito · 3 linhas)',w:'há 4 dias',b:'Você, no painel'}],wts:[{id:'a1b2c3d4e5f6',t:'Deploy em produção'},{id:'9f8e7d6c5b4a',t:'Corrigir contraste'}]},
+ conteudo:{n:'Time Conteúdo',i:'TC',h:30,type:'geral',leader:'revisor',members:['revisor'],desc:'Textos e imagens do site.',env:'',mem:'',hist:[],wts:[]}};
+const nonown='<div class="strip nonown warn">Só o dono do workspace edita aqui. Você vê, mas não altera.</div>';
+const avSm=(a)=>`<span class="av" style="--h:${a.h}">${a.i}</span>`;
+function renderCards(){const el=$('#cards');
+ el.innerHTML=agTab==='ag'?Object.entries(AG).map(([k,a])=>`<button class="ac${aCur===k&&app.dataset.panel==='true'&&app.dataset.pg==='agent'?' picked':''}" data-ag="${k}"><div class="top"><span class="av big" style="--h:${a.h}">${a.i}<i class="st ${a.st}"></i></span><div><h4>${a.n}</h4><div class="hd">${a.role} · ${a.stl}</div></div></div><div class="foot"><span class="chip">🛠 ${a.tools.size} ferramentas</span><span class="chip">🔌 ${a.conn.size} conexões</span><span class="chip">🧠 ${a.mem.length} car.</span></div></button>`).join(''):Object.entries(TM).map(([k,t])=>`<button class="ac${tCur===k&&app.dataset.panel==='true'&&app.dataset.pg==='team'?' picked':''}" data-tm="${k}"><div class="top"><span class="av big tm" style="--h:${t.h}">${t.i}</span><div><h4>${t.n}</h4><div class="hd">${t.members.length} agentes · líder ${AG[t.leader].n}</div></div></div><div class="foot"><span class="tag ${t.type==='dev'?'info':'n'}">${t.type==='dev'?'Dev':'Geral'}</span>${t.type==='dev'?`<span class="chip">⎇ ${t.repo} · ${t.base}</span><span class="chip">${t.wts.length} worktrees</span>`:'<span class="chip">ambiente compartilhado</span>'}<span class="chip">🧠 ${t.mem.length} car.</span></div></button>`).join('')}
+function setAgTab(t){agTab=t;$$('#agTabs button').forEach(b=>b.classList.toggle('on',b.dataset.t===t));$('#newBtn').textContent=t==='ag'?'＋ Novo agente':'＋ Novo time';app.dataset.pg=t==='ag'?'agent':'team';setPanel(false);renderCards()}
+$('#agTabs').onclick=e=>{const b=e.target.closest('[data-t]');if(b)setAgTab(b.dataset.t)};
+$('#newBtn').onclick=()=>agTab==='tm'?(timeModal(),openM('time')):toast('Modal “Novo agente” em 3 etapas: ver 03-agentes.html. O agente novo nasce com as ferramentas padrão.');
+$('#cards').onclick=e=>{const a=e.target.closest('[data-ag]'),t=e.target.closest('[data-tm]');if(a)openAgent(a.dataset.ag,'perfil');if(t)openTeam(t.dataset.tm,'geral')};
+
+let aCur='yardie',aTab='perfil',tCur='dev',tTab='geral';
+function openAgent(k,tab){aCur=k;app.dataset.pg='agent';app.dataset.wide='false';setPanel(true);aView(tab||'perfil');renderCards()}
+function aView(v){aTab=v;const a=AG[aCur];const V={perfil:vPerfil,ferr:vFerr,conx:vConx,skills:vSkills,mem:vMem,ativ:vAtiv,conf:vConf};$('#aBody').innerHTML=`<div class="view on">${V[v](aCur,a)}</div>`;raf(()=>thumb($('#segA'),v));if(v==='mem')memCount()}
+$('#segA').onclick=e=>{const b=e.target.closest('[data-v]');if(b)aView(b.dataset.v)};
+const SKILLS=[
+ {id:'revisao-pr',n:'revisao-pr',desc:'Revisar um pull request: contexto, riscos, testes e sugestões objetivas.',body:'# Revisão de PR\n1. Leia o diff inteiro antes de comentar.\n2. Separe bloqueantes de sugestões.\n3. Confira se há teste para o que mudou.',files:[{n:'checklist.md',s:'1,2 KB'}]},
+ {id:'deploy',n:'deploy',desc:'Publicar o site em produção com verificação antes e depois.',body:'# Deploy\n1. Rode os testes.\n2. Abra PR para main.\n3. Avise em #geral quando terminar.',files:[{n:'rollback.sh',s:'640 B'},{n:'smoke.md',s:'900 B'}]},
+ {id:'tom-de-voz',n:'tom-de-voz',desc:'Escrever textos no tom de voz da marca: direto, caloroso, sem jargão.',body:'# Tom de voz\n- Frases curtas.\n- Fale com a pessoa, não sobre ela.\n- Evite jargão técnico.',files:[]}];
+Object.assign(SKILLS[0],{scope:'ag',tms:new Set(),ags:new Set(['renato','revisor'])});Object.assign(SKILLS[1],{scope:'tm',tms:new Set(['dev']),ags:new Set()});Object.assign(SKILLS[2],{scope:'ws',tms:new Set(),ags:new Set()});
+const teamsOf=k=>Object.entries(TM).filter(([,t])=>t.members.includes(k));
+const SCN={ws:'Todo o workspace',tm:'Times',ag:'Agentes'};
+const allowA=(x,k)=>x.scope==='ws'||(x.scope==='tm'&&teamsOf(k).some(([tk])=>x.tms.has(tk)))||(x.scope==='ag'&&x.ags.has(k));
+const allowT=(x,tk)=>x.scope==='ws'||(x.scope==='tm'&&x.tms.has(tk));
+const skillAgents=x=>Object.keys(AG).filter(k=>allowA(x,k)).length;
+const effSkills=(k)=>SKILLS.filter(x=>allowA(x,k));
+const scopeTxt=x=>x.scope==='ws'?'Todo o workspace':x.scope==='tm'?'Times: '+([...x.tms].map(k=>TM[k].n).join(', ')||'nenhum'):'Agentes: '+([...x.ags].map(k=>AG[k].n.split(' ')[0]).join(', ')||'nenhum');
+/* st: {on, lock, tag}; tag = selo de origem/escopo */
+function skillRow(x,st){const lock=st.lock;
+ return`<div class="trow" ${lock?'':`data-skill="${x.id}" style="cursor:pointer"`}><span class="ico" style="width:32px;height:32px">✦</span><div style="flex:1;min-width:0"><b class="mono" style="font-size:13px">${esc(x.n)}</b><small style="white-space:normal">${esc(x.desc)}</small><div class="tags"><span class="tag ${st.info?'info':'n'}">${st.tag}</span><span class="tag n">${x.files.length?x.files.length+(x.files.length===1?' arquivo':' arquivos'):'sem arquivos'}</span></div></div><button class="sw own${st.on?' on':''}" role="switch" aria-checked="${!!st.on}" aria-label="${esc(x.n)}" ${lock?'aria-disabled="true" title="'+esc(st.why)+'"':''}></button></div>`}
+function aState(x,k){
+ if(x.scope==='ws')return{on:1,lock:1,info:1,tag:'todo o workspace',why:'Liberada para todo o workspace'};
+ if(x.scope==='tm'){const t=teamsOf(k).find(([tk])=>x.tms.has(tk));return t?{on:1,lock:1,info:1,tag:'via '+t[1].n,why:'Liberada pelo time'}:{on:0,lock:1,tag:'escopo: times',why:'Esta skill é liberada por time'}}
+ return{on:x.ags.has(k),tag:'escopo: agentes'}}
+function tState(x,tk){
+ if(x.scope==='ws')return{on:1,lock:1,info:1,tag:'todo o workspace',why:'Liberada para todo o workspace'};
+ if(x.scope==='ag')return{on:0,lock:1,tag:'escopo: agentes',why:'Esta skill é liberada por agente'};
+ return{on:x.tms.has(tk),tag:'escopo: times'}}
+const skBar=pre=>`<div class="skbar"><button class="btn pri ownonly" data-modal="skill" data-pre="${pre}">＋ Nova skill</button><a class="lnk ownonly" data-go="config" data-cfg="skill">Gerenciar skills</a><a class="lnk memonly" data-go="config" data-cfg="skill">Ver todas as skills</a></div>`;
+const skEmpty=pre=>`<div class="empty sk-empty"><div class="ill">✦</div><h3>Nenhuma skill ainda</h3><p>Uma <b>skill</b> é um jeito de trabalhar que você ensina uma vez — passo a passo em Markdown, com arquivos de apoio — e os agentes usam quando a tarefa pede. Ex.: “revisar PR”, “publicar o site”.</p><div class="row2 ownonly"><button class="btn pri" data-modal="skill" data-pre="${pre}">＋ Criar primeira skill</button></div><p class="memonly">Peça ao dono do workspace para criar a primeira skill.</p></div>`;
+function vSkills(k,a){if(!SKILLS.length)return skEmpty('ag:'+k);const no=!a.tools.has('Read'),n=effSkills(k).length;
+ return`${skBar('ag:'+k)}${nonown}<p class="hint">Skills que ${a.n.split(' ')[0]} pode usar. Quem pode usar cada uma é definido pelo <b>escopo da skill</b>, em <a class="lnk" data-go="config" data-cfg="skill">Configurações</a>.</p>
+ ${no?'<div class="strip warn" style="margin-top:10px">⚠ As instruções de uma skill são lidas com <b>Read</b>, que está desligado. <a class="lnk" data-tab="ferr">Ligar em Ferramentas</a></div>':''}
+ <div class="k">Skills · ${n} de ${SKILLS.length} liberadas</div>${SKILLS.map(x=>skillRow(x,aState(x,k))).join('')}
+ <div class="hint" style="margin:6px 0 0">Só dá para ligar aqui as skills de escopo “Agentes”. As de workspace e de time seguem a regra da skill.</div>`}
+function tSkills(k,t){if(!SKILLS.length)return skEmpty('tm:'+k);const n=SKILLS.filter(x=>allowT(x,k)).length;return`${skBar('tm:'+k)}${nonown}<p class="hint">Skills que o <b>${t.n}</b> pode usar — valem para os ${t.members.length} membros. Definidas pelo <b>escopo da skill</b>, em <a class="lnk" data-go="config" data-cfg="skill">Configurações</a>.</p>
+ <div class="k">Skills · ${n} de ${SKILLS.length} liberadas</div>${SKILLS.map(x=>skillRow(x,tState(x,k))).join('')}
+ <div class="hint" style="margin:6px 0 0">Só dá para ligar aqui as skills de escopo “Times”.</div>`}
+const mcpOf=a=>MCPS.filter(m=>a.conn.has(m.id)),cliOf=a=>CLIS.filter(c=>a.conn.has(c.id));
+function vPerfil(k,a){const nm=a.mem.length;return`<div style="display:flex;gap:12px;align-items:center"><span class="av lg" style="--h:${a.h};border-radius:50%">${a.i}<i class="st ${a.st}" style="border-color:var(--side)"></i></span><div style="flex:1"><h3 style="font-size:16px">${a.n}</h3><small style="color:var(--sub)">@${k} · ${a.role} · ${a.stl}</small></div></div>
+ <p style="color:var(--mut);margin-top:12px">${a.desc}</p>
+ <div class="k">Capacidades</div>
+ <div class="tool-sum" data-tab="ferr"><span>🛠</span><span style="color:var(--fg)">Ferramentas</span><span>${a.tools.size} de 8 ligadas ›</span></div>
+ <div class="tool-sum" data-tab="conx"><span>🔌</span><span style="color:var(--fg)">Conexões</span><span>${a.conn.size?[...a.conn].map(id=>(MCPS.find(m=>m.id===id)||CLIS.find(c=>c.id===id)).n).join(', '):'nenhuma'} ›</span></div>
+ <div class="tool-sum" data-tab="skills"><span>✦</span><span style="color:var(--fg)">Skills</span><span>${effSkills(k).length?effSkills(k).map(x=>x.n).join(', '):'nenhuma'} ›</span></div>
+ <div class="tool-sum" data-tab="mem"><span>🧠</span><span style="color:var(--fg)">Memória</span><span>${nm?nm.toLocaleString('pt-BR')+' caracteres':'vazia'} ›</span></div>
+ <div class="k">Modelo</div><p style="color:var(--mut)">${a.model}</p>`}
+function vFerr(k,a){return`${nonown}<p class="hint" style="margin-bottom:2px">O agente só usa o que estiver ligado aqui. A verificação de tarefas é sempre só leitura e ignora esta lista.</p>
+ ${TOOLS.map(([n,d,ap,web])=>`<div class="trow" data-tool="${n}" style="cursor:pointer"><div style="flex:1;min-width:0"><span class="nm">${n}</span><small>${d}</small><div class="tags">${ap?'<span class="tag warn">pede aprovação</span>':''}${web?'<span class="tag n">🌐 sem aprovação</span>':''}</div></div><button class="sw own${a.tools.has(n)?' on':''}" role="switch" aria-checked="${a.tools.has(n)}" aria-label="${n}"></button></div>`).join('')}
+ <div style="display:flex;align-items:center;gap:8px;margin-top:12px"><button class="btn ghost sm own" id="toolsReset">Restaurar padrão</button><span class="hint">Read, Glob, Grep, Write, Edit, Bash</span></div>
+ <div class="strip info" style="margin-top:12px">🌐 WebFetch e WebSearch acessam a internet e não pedem aprovação. Ligue só em quem precisa.</div>`}
+function connRow(it,on,kind){const bad=kind==='mcp'?it.status==='exp':!it.inst;
+ const tags=kind==='mcp'?`<span class="tag n">${it.type}${it.type==='http'?' · '+({none:'sem auth',header:'cabeçalho',oauth:'OAuth'}[it.auth]):''}</span>${it.status==='ok'?'<span class="tag ok">conectado</span>':it.status==='exp'?'<span class="tag warn">expirado</span>':''}<span class="tag ${it.trusted?'ok':'warn'}">${it.trusted?'confiável':'pede aprovação'}</span>`:`<span class="tag ${it.inst?'ok':'dan'}">${it.inst?'instalada':'não instalado'}</span><span class="tag ${it.trusted?'ok':'warn'}">${it.trusted?'confiável':'pede aprovação (Bash)'}</span>`;
+ const sub=kind==='mcp'?(it.status==='exp'?'Autorização expirada — o dono precisa <a class="lnk" data-go="config" data-cfg="mcp" data-open="'+it.id+'">reconectar em Configurações</a>.':esc(it.url||it.cmd)):(it.inst?esc(it.desc):'Instale <code>'+it.cmd+'</code> no computador do agente para usar.');
+ return`<div class="trow" ${bad?'':`data-conn="${it.id}" style="cursor:pointer"`}><span class="ico" style="width:32px;height:32px">${kind==='mcp'?'🔌':'›_'}</span><div style="flex:1;min-width:0"><b>${it.n}</b><small>${sub}</small><div class="tags">${tags}</div></div><button class="sw own${on&&!bad?' on':''}" role="switch" aria-checked="${on&&!bad}" aria-label="${it.n}" ${bad?'aria-disabled="true"':''}></button></div>`}
+function vConx(k,a){const cliOn=cliOf(a).length>0,warn=cliOn&&!a.tools.has('Bash');
+ return`${nonown}<p class="hint">Escolha o que ${a.n.split(' ')[0]} pode usar. O cadastro é da organização, em <a class="lnk" data-go="config" data-cfg="mcp">Configurações</a>.</p>
+ ${warn?'<div class="strip warn" style="margin-top:10px">⚠ CLIs rodam pelo <b>Bash</b>, que está desligado. <a class="lnk" data-tab="ferr">Ligar em Ferramentas</a></div>':''}
+ <div class="k">MCPs · ${mcpOf(a).length} de ${MCPS.length} ligados</div>${MCPS.map(m=>connRow(m,a.conn.has(m.id),'mcp')).join('')}
+ <div class="hint" style="margin:6px 0 0">Ferramentas de MCP pedem aprovação, exceto as de MCPs marcados como confiáveis.</div>
+ <div class="k">CLIs · ${cliOf(a).length} de ${CLIS.length} ligadas</div>${CLIS.map(c=>connRow(c,a.conn.has(c.id),'cli')).join('')}`}
+function memCount(p,o){p=p||'mem';const ta=$('#'+p+'Ta');if(!ta)return;o=o||AG[aCur];const n=ta.value.length,a=o,c=$('#'+p+'Cnt');c.textContent=n>8000?`${n.toLocaleString('pt-BR')} / 8.000 · excede em ${(n-8000).toLocaleString('pt-BR')}`:`${n.toLocaleString('pt-BR')} / 8.000`;c.className='cnt'+(n>8000?' dan':n>7000?' warn':'');
+ const dirty=ta.value!==a.mem;$('#'+p+'Save').classList.toggle('dis',!dirty||n>8000);$('#'+p+'Disc').classList.toggle('dis',!dirty);$('#'+p+'Clear').classList.toggle('dis',!a.mem)}
+function memBody(p,a,label,hint,seeLabel){return`${nonown}<label class="f">${label}<textarea class="in mem-ta own" id="${p}Ta" placeholder="Nada por aqui ainda. Os agentes anotam o que precisam lembrar — e você também pode escrever.">${esc(a.mem)}</textarea></label>
+ <div class="hint" style="margin-top:6px">${hint}</div>
+ <div style="display:flex;align-items:center;gap:8px;margin-top:10px"><span class="cnt" id="${p}Cnt"></span><span class="sp"></span><button class="btn ghost sm own" id="${p}Clear">Limpar</button><button class="btn ghost sm own" id="${p}Disc">Descartar</button><button class="btn pri sm own" id="${p}Save">Salvar</button></div>
+ <div class="k">Histórico · passos “Atualizou a memória”</div>
+ ${a.hist.length?a.hist.map(h=>`<div class="hist"><span class="tag n">${h.m}</span>“${esc(h.t)}”<small>${h.w} · ${h.b}${h.via?' · <a class="lnk" data-go="chat">ver na conversa</a>':''}</small></div>`).join(''):'<p class="hint">Nenhuma atualização ainda. Quando alguém anotar algo, aparece aqui.</p>'}`}
+function vMem(k,a){return memBody('mem',a,'Memória de '+a.n,'Entra no prompt como “Sua memória”. O agente escreve aqui com <code>update_memory</code>.')}
+function memSave(p,a,after){const b=$('#'+p+'Save');if(b.classList.contains('dis'))return;busy(b,()=>{a.mem=$('#'+p+'Ta').value;a.hist.unshift({m:'substituiu',t:'(texto editado · '+a.mem.length+' caracteres)',w:'agora',b:'Você, no painel'});after();toast('🧠 Memória de <b>'+a.n+'</b> salva')},700)}
+function memClear(a,who,after){confirmDlg('Limpar a memória de '+a.n+'?',`<p style="color:var(--mut)">O texto atual (${a.mem.length} caracteres) será apagado e ${who} deixa de lembrar. O histórico de atualizações é mantido.</p>`,'Limpar memória',()=>{a.mem='';a.hist.unshift({m:'substituiu',t:'(memória limpa)',w:'agora',b:'Você, no painel'});after();toast('Memória limpa')})}
+function vAtiv(k,a){return`<div class="tl"><div class="ok">🧠 Atualizou a memória<small>há 2 min · anexou “O usuário se chama Guilherme.”</small></div><div class="ok">✓ Leu o pedido<small>há 2 min</small></div><div>✓ Usou <code>github › list_issues</code><small>há 1 h</small></div><div>✓ Pesquisou na web: “versão atual do Bun”<small>há 2 h</small></div></div>`}
+function vConf(k,a){return`${nonown}<label class="f">Nome<input class="in own" value="${a.n}"></label><div style="height:12px"></div><label class="f">Modelo<select class="in own"><option>${a.model}</option></select></label><p class="hint" style="margin-top:10px">Ferramentas, conexões e memória têm abas próprias. Demais campos: ver 03-agentes.html.</p><p style="margin-top:14px"><button class="btn pri own">Salvar</button> <button class="btn ghost own">Descartar</button></p><div class="danger"><b>Desativar agente</b><p style="color:var(--mut);margin:4px 0 10px;font-size:13px">O agente para de receber pedidos e tarefas. O histórico é mantido.</p><button class="btn dan own">Desativar ${a.n}</button></div>`}
+$('#aBody').addEventListener('click',e=>{const a=AG[aCur];
+ const tb=e.target.closest('[data-tab]');if(tb&&!e.target.closest('.lnk')){return aView(tb.dataset.tab)}
+ const lk=e.target.closest('.lnk[data-tab]');if(lk)return aView(lk.dataset.tab);
+ const t=e.target.closest('[data-tool]');if(t){const n=t.dataset.tool;a.tools.has(n)?a.tools.delete(n):a.tools.add(n);aView('ferr');renderCards();return toast(`🛠 ${n} ${a.tools.has(n)?'ligada':'desligada'} para <b>${a.n}</b>`)}
+ const sk=e.target.closest('[data-skill]');if(sk){const x=SKILLS.find(v=>v.id===sk.dataset.skill),kk=aCur;x.ags.has(kk)?x.ags.delete(kk):x.ags.add(kk);aView('skills');renderCfg();return toast(`✦ <b>${x.n}</b> ${x.ags.has(kk)?'liberada':'retirada'} para <b>${a.n}</b>`)}
+ const c=e.target.closest('[data-conn]');if(c&&!e.target.closest('.lnk')){const n=c.dataset.conn;a.conn.has(n)?a.conn.delete(n):a.conn.add(n);aView('conx');renderCards();return toast(`🔌 Conexão atualizada para <b>${a.n}</b>`)}
+ if(e.target.closest('#toolsReset')){a.tools=DEF();aView('ferr');return toast('Ferramentas restauradas ao padrão')}
+ if(e.target.closest('#memSave'))return memSave('mem',a,()=>{aView('mem');renderCards()});
+ if(e.target.closest('#memDisc')){return aView('mem')}
+ if(e.target.closest('#memClear'))return memClear(a,a.n.split(' ')[0],()=>{aView('mem');renderCards()});
+});
+$('#aBody').addEventListener('input',e=>{if(e.target.id==='memTa')memCount()});
+$('#tBody').addEventListener('input',e=>{if(e.target.id==='tmemTa')memCount('tmem',TM[tCur])});
+
+/* ---------- TIMES ---------- */
+function openTeam(k,tab){tCur=k;app.dataset.pg='team';app.dataset.wide='false';setPanel(true);tView(tab||'geral');renderCards()}
+function tMem(k,t){return memBody('tmem',t,'Memória do '+t.n,'Compartilhada por todos os membros do time e somada à memória de cada agente no prompt. Qualquer membro escreve aqui com <code>update_memory</code> (escopo “time”).')}
+function tView(v){tTab=v;const t=TM[tCur];$('#tBody').innerHTML=`<div class="view on">${{geral:tGeral,memb:tMemb,skills:tSkills,mem:tMem,conf:tConf}[v](tCur,t)}</div>`;raf(()=>thumb($('#segT'),v));if(v==='mem')memCount('tmem',t)}
+$('#segT').onclick=e=>{const b=e.target.closest('[data-v]');if(b)tView(b.dataset.v)};
+function tGeral(k,t){const dev=t.type==='dev';return`<div style="display:flex;gap:14px;align-items:center"><span class="av lg tm" style="--h:${t.h};width:60px;height:60px;font-size:22px">${t.i}</span><div style="flex:1"><h3 style="font-size:17px">${t.n}</h3><div style="color:var(--sub)">${t.members.length} agentes</div></div><span class="tag ${dev?'info':'n'}">${dev?'Dev':'Geral'}</span></div><p style="color:var(--mut);margin-top:12px">${t.desc}</p>
+ <div class="k">Líder</div><div class="mem">${avSm(AG[t.leader])}<div style="flex:1">${AG[t.leader].n}<br><small style="color:var(--sub)">Recebe as tarefas do time e distribui</small></div></div>
+ ${dev?`<div class="k">Repositório</div><div class="vmeta"><div class="field"><span>URL</span><span class="mono" title="${t.url}">${t.url}</span></div><div class="field"><span>Branch base</span><span class="mono">${t.base}</span></div><div class="field"><span>Clone único</span><span class="mono">teams/${k}/repo</span></div></div>
+ <div class="k">Worktrees ativos · ${t.wts.length}</div>${t.wts.map(w=>`<div class="wt"><span>⎇</span><div style="flex:1"><b class="mono" style="font-size:12.5px">yard/${w.id}</b><small>${w.t}</small></div></div>`).join('')}<p class="hint">Cada tarefa raiz ganha seu worktree. Ele é removido quando a tarefa conclui ou cancela; a branch fica.</p>`:`<div class="k">Ambiente</div><div class="strip">🧩 Time geral: execuções simultâneas no mesmo ambiente. O prompt do líder orienta a dividir o trabalho por arquivo ou pasta.</div>`}
+ <div class="k">Skills do time</div><div class="strip">✦ <span>${SKILLS.filter(x=>allowT(x,k)).map(x=>'<code>'+x.id+'</code>').join(' ')||'nenhuma'} · <a class="lnk" data-v="skills">Abrir skills</a></span></div>
+ <div class="k">Memória do time</div>${t.mem?`<div class="strip" style="align-items:flex-start">🧠 <span>${esc(t.mem.split('\n')[0])}${t.mem.includes('\n')?'…':''}<br><small style="color:var(--sub)">${t.mem.length.toLocaleString('pt-BR')} de 8.000 caracteres · <a class="lnk" data-v="mem">Abrir memória</a></small></span></div>`:'<p class="hint">Vazia. Os agentes do time anotam aqui o que vale para todos. <a class="lnk" data-v="mem">Abrir memória</a></p>'}
+ <div class="k">Instruções do ambiente</div>${t.env?`<div class="strip" style="align-items:flex-start"><code style="background:none;padding:0;white-space:pre-wrap">${esc(t.env)}</code></div>`:'<p class="hint">Nenhuma instrução. Vão no prompt de quem roda neste time.</p>'}
+ <p style="margin-top:14px"><button class="btn sec2" data-v="files">🗂 Ver arquivos do time</button></p>`}
+function tMemb(k,t){return`<div class="k" style="margin-top:0">Membros · ${t.members.length}</div>${t.members.map(m=>`<div class="mem">${avSm(AG[m])}<div style="flex:1">${AG[m].n}<br><small style="color:var(--sub)">${m===t.leader?'Líder':AG[m].role}</small></div></div>`).join('')}`}
+function tConf(k,t){const dev=t.type==='dev';return`${nonown}<div class="fg" data-form="time" data-ktype="${t.type}"><label class="f">Nome<input class="in own" value="${t.n}"></label><label class="f">Descrição<input class="in own" value="${t.desc}"></label>
+ <label class="f">Líder<select class="in own">${t.members.map(m=>`<option ${m===t.leader?'selected':''}>${AG[m].n}</option>`).join('')}</select></label>
+ <div class="f">Tipo<div class="sg"><button class="${dev?'':'on'}" disabled>Geral</button><button class="${dev?'on':''}" disabled>Dev</button></div><span class="hint">Definido na criação do time.</span></div>
+ <label class="f only-dev">URL do repositório<input class="in mono own" value="${t.url||''}"></label><label class="f only-dev">Branch base<input class="in mono own" value="${t.base||''}"></label>
+ <label class="f">Instruções do ambiente<textarea class="in own">${esc(t.env||'')}</textarea><span class="hint">Vão no prompt de quem roda neste time. Ex.: “repo em ./app; rode bun install só se o lockfile mudar”.</span></label>
+ <p><button class="btn pri own" data-act="savecfg">Salvar</button> <button class="btn ghost own">Descartar</button></p></div><div class="danger own"><b>Excluir time</b><p style="color:var(--mut);margin:4px 0 10px;font-size:13px">Os agentes continuam; o time deixa de receber tarefas.</p><button class="btn dan">Excluir ${t.n}</button></div>`}
+$('#tBody').addEventListener('click',e=>{const t=TM[tCur],b=e.target.closest('[data-v="files"]');if(b){root='times';scope.times=tCur;selDir=null;go('arquivos')}
+ const lv=e.target.closest('.lnk[data-v]');if(lv)return tView(lv.dataset.v);
+ const sk=e.target.closest('[data-skill]');if(sk){const x=SKILLS.find(v=>v.id===sk.dataset.skill);x.tms.has(tCur)?x.tms.delete(tCur):x.tms.add(tCur);tView('skills');renderCfg();return toast(`✦ <b>${x.n}</b> ${x.tms.has(tCur)?'liberada':'retirada'} para o <b>${t.n}</b>`)}
+ if(e.target.closest('#tmemSave'))memSave('tmem',t,()=>{tView('mem');renderCards()});
+ if(e.target.closest('#tmemDisc'))tView('mem');
+ if(e.target.closest('#tmemClear'))memClear(t,'o time',()=>{tView('mem');renderCards()})});
+function timeModal(){$('#timeModalBody').innerHTML=`<div class="fg" data-form="time" data-ktype="geral"><label class="f">Nome<input class="in" placeholder="ex.: Time Dev"></label><label class="f">Descrição<input class="in" placeholder="O que este time faz"></label>
+ <label class="f">Líder<select class="in"><option>Yardie</option><option>Revisor</option><option>Renato Augusto</option></select></label>
+ <div class="f">Tipo<div class="sg" data-bind="ktype"><button class="on" data-val="geral">Geral</button><button data-val="dev">Dev</button></div>
+  <span class="hint only-geral">Ambiente compartilhado: várias execuções ao mesmo tempo. O líder divide o trabalho por arquivo ou pasta.</span><span class="hint only-dev">Um clone do repositório no ambiente; cada tarefa raiz ganha o próprio git worktree e a branch <code>yard/&lt;tarefa&gt;</code>.</span></div>
+ <div class="only-dev fg"><label class="f">URL do repositório<input class="in mono" id="tmUrl" placeholder="https://github.com/org/repo.git"><span class="errmsg hint" style="color:var(--dan);display:none">Informe a URL do repositório para criar um time Dev.</span></label><label class="f">Branch base<input class="in mono" value="main"></label></div>
+ <label class="f">Instruções do ambiente <span class="hint">(opcional)</span><textarea class="in" placeholder="Ex.: repo em ./app; rode bun install só se o lockfile mudar"></textarea><span class="hint">Entram no prompt de quem roda neste time.</span></label></div>`}
+$('#timeOk').onclick=function(){const f=$('#timeModalBody [data-form]');if(f.dataset.ktype==='dev'&&!$('#tmUrl').value.trim()){const u=$('#tmUrl');u.style.borderColor='var(--dan)';u.nextElementSibling.style.display='block';return u.focus()}
+ const nm=$('#timeModalBody .in').value.trim()||'Novo time';busy(this,()=>{TM['novo'+Date.now()]={n:nm,i:nm.slice(0,2).toUpperCase(),h:120,type:f.dataset.ktype,leader:'yardie',members:['yardie'],desc:'',url:$('#tmUrl').value,repo:'novo',base:'main',env:'',mem:'',hist:[],wts:[]};closeM($('#m-time'));setAgTab('tm');toast('👥 Time <b>'+esc(nm)+'</b> criado ('+(f.dataset.ktype==='dev'?'Dev':'Geral')+')')},800)};
+
+/* ---------- CONFIGURAÇÕES: MCPs e CLIs ---------- */
+const TABQ={ap:'appearance',co:'account',ws:'workspace',skill:'skills',mcp:'mcps',cli:'clis'};
+function cfgSec(c){$('#cfgUrl').textContent='/settings?tab='+TABQ[c];$$('#cfgTabs button').forEach(b=>b.classList.toggle('on',b.dataset.c===c));$$('.cfgsec').forEach(s=>s.classList.toggle('on',s.id==='c-'+c));setPanel(false)}
+$('#cfgTabs').onclick=e=>{const b=e.target.closest('[data-c]');if(b)cfgSec(b.dataset.c)};
+function renderCfg(){
+ $('#mcpList').innerHTML=MCPS.map(m=>`<div class="lrow" tabindex="0" data-mcp="${m.id}"><span class="ico">🔌</span><div class="meta"><b>${esc(m.n)}</b><small>${esc(m.type==='http'?m.url:m.cmd+' '+m.args)}</small><div class="tags"><span class="tag n">${m.type}</span><span class="tag n">${{none:'sem autenticação',header:'cabeçalho · •••• definido',oauth:'OAuth'}[m.auth]}</span>${m.trusted?'<span class="tag ok">confiável</span>':''}</div></div><div style="text-align:right;display:grid;gap:4px;justify-items:end">${m.auth==='oauth'?(m.status==='ok'?'<span class="tag ok">● conectado</span>':'<span class="tag warn">● expirado</span><button class="btn sec2 sm own" data-reconn="'+m.id+'">Reconectar</button>'):''}<span class="hint">${m.ag} ${m.ag===1?'agente':'agentes'}</span></div></div>`).join('');
+ $('#skNewCfg').style.display=SKILLS.length?'':'none';
+ $('#skillList').innerHTML=!SKILLS.length?skEmpty(''):SKILLS.map(x=>`<div class="lrow" tabindex="0" data-skill-cfg="${x.id}"><span class="ico">✦</span><div class="meta"><b class="mono">${esc(x.n)}</b><small>${esc(x.desc)}</small><div class="tags"><span class="tag ${x.scope==='ws'?'info':'n'}">${SCN[x.scope]}</span><span class="tag n">${x.files.length} ${x.files.length===1?'arquivo':'arquivos'}</span></div></div><div style="text-align:right;max-width:200px"><span class="hint" style="display:block">${esc(scopeTxt(x).replace(/^Todo o workspace$/,'Todos os agentes'))}</span><span class="hint">${skillAgents(x)} ${skillAgents(x)===1?'agente':'agentes'}</span></div></div>`).join('')
+ $('#cliList').innerHTML=CLIS.map(c=>`<div class="lrow" tabindex="0" data-cli="${c.id}"><span class="ico">›_</span><div class="meta"><b>${esc(c.n)}</b> <code>${c.cmd}</code><small>${esc(c.desc)}</small><div class="tags"><span class="tag ${c.inst?'ok':'dan'}">${c.inst?'instalada':'não instalado'}</span>${c.trusted?'<span class="tag ok">confiável</span>':''}<span class="tag n">${c.vars.length} ${c.vars.length===1?'variável':'variáveis'}</span></div></div><span class="hint">${c.ag} ${c.ag===1?'agente':'agentes'}</span></div>`).join('')}
+const kv=(n,set)=>`<div class="kv"><input class="in mono" value="${n}" placeholder="NOME" aria-label="Nome da variável"><div class="secret">${set?'<span class="sec-set">•••• definido</span><button class="btn sec2 sm own" data-act="swap">Trocar</button>':'<input class="in" type="password" placeholder="valor secreto" aria-label="Valor">'}</div><button class="icon-btn" data-act="rmkv" title="Remover variável" aria-label="Remover variável">✕</button></div>`;
+const sw=(on,lab)=>`<button class="sw${on?' on':''}" role="switch" aria-checked="${!!on}" aria-label="${lab}"></button>`;
+const seg=(bind,opts,cur)=>`<div class="sg" data-bind="${bind}">${opts.map(([v,l])=>`<button data-val="${v}" class="${v===cur?'on':''}">${l}</button>`).join('')}</div>`;
+function mcpForm(m,panel){const x=m||{type:'http',auth:'none',trusted:false,env:[]};
+ return`<div class="fg" data-form="mcp" data-type="${x.type}" data-auth="${x.auth}"><label class="f">Nome<input class="in" value="${esc(x.n||'')}" placeholder="ex.: GitHub"></label>
+ <div class="f">Tipo${seg('type',[['http','http (URL)'],['stdio','stdio (comando)']],x.type)}</div>
+ <label class="f only-http">URL do servidor<input class="in mono" value="${esc(x.url||'')}" placeholder="https://…/mcp"></label>
+ <label class="f only-stdio">Comando<input class="in mono" value="${esc(x.cmd||'')}" placeholder="npx"></label><label class="f only-stdio">Argumentos<input class="in mono" value="${esc(x.args||'')}" placeholder="-y @modelcontextprotocol/server-filesystem ./workspace"></label>
+ <div class="only-stdio"><div class="k" style="margin:0 0 6px">Variáveis de ambiente (secretas)</div><div class="fg" style="gap:8px">${(x.env||[]).map(n=>kv(n,1)).join('')}<div><button class="btn ghost sm" data-act="addkv">＋ Variável</button></div></div></div>
+ <div class="f only-http">Autenticação${seg('auth',[['none','Nenhuma'],['header','Cabeçalho'],['oauth','OAuth']],x.auth)}</div>
+ <div class="au-header only-http fg" style="gap:10px"><label class="f">Nome do cabeçalho<input class="in mono" value="${esc(x.hdr||'Authorization')}"></label><div class="f">Valor (token ou chave)<div class="secret">${m&&x.auth==='header'?'<span class="sec-set">•••• definido</span><button class="btn sec2 sm own" data-act="swap">Trocar</button>':'<input class="in" type="password" placeholder="Bearer …">'}</div></div></div>
+ <div class="au-oauth only-http fg" style="gap:10px"><div class="strip info">🔐 Depois de salvar, ${panel?'use':'clique em'} <b>Conectar</b> e autorize no provedor. Usamos OAuth 2.1 com PKCE e registro automático do cliente. O token é guardado cifrado e renova sozinho.</div>
+  <details class="steps"><summary>Avançado: servidor sem registro automático</summary><div class="fg" style="margin-top:8px"><label class="f">Client ID<input class="in mono"></label><div class="f">Client secret<div class="secret"><input class="in" type="password"></div></div></div></details></div>
+ <div class="swrow"><div>Confiável<small>Ferramentas deste MCP rodam sem pedir aprovação. Use só em servidores que você controla.</small></div>${sw(x.trusted,'Confiável')}</div></div>`}
+function cliForm(c){const x=c||{vars:[],trusted:false};
+ return`<div class="fg" data-form="cli"><label class="f">Nome<input class="in" value="${esc(x.n||'')}" placeholder="ex.: GitHub CLI"></label>
+ <label class="f">Comando<input class="in mono" data-cmd value="${esc(x.cmd||'')}" placeholder="gh"><span class="vstat" id="vst">${c?(x.inst?`<span class="tag ok">instalada</span><span class="hint mono">${x.path}</span>`:'<span class="tag dan">não instalado</span><span class="hint">no computador do runner — instale para usar</span>'):''}</span></label>
+ <label class="f">Descrição de uso<textarea class="in" placeholder="Para que e quando o agente deve usar">${esc(x.desc||'')}</textarea><span class="hint">Entra no prompt: “CLIs disponíveis: <b>${esc(x.cmd||'gh')}</b> — …”.</span></label>
+ <div><div class="k" style="margin:0 0 6px">Variáveis secretas</div><div class="fg" style="gap:8px">${x.vars.map(n=>kv(n,1)).join('')}<div><button class="btn ghost sm" data-act="addkv">＋ Variável</button></div></div><div class="hint" style="margin-top:6px">Só entram no ambiente do Bash dos agentes que usam esta CLI. Nunca voltam para o navegador.</div></div>
+ <div class="swrow"><div>Confiável<small>Comandos <code>${esc(x.cmd||'gh')} …</code> rodam sem pedir aprovação do Bash.</small></div>${sw(x.trusted,'Confiável')}</div></div>`}
+const pk=(kind,id,lead,name,on)=>`<div class="trow" data-pick="${kind}:${id}">${lead}<div style="flex:1;min-width:0">${esc(name)}</div>${sw(on,name)}</div>`;
+function skillForm(c,pre){const x=c||{files:[],scope:'ws',tms:new Set(),ags:new Set()};
+ const pn=pre?(pre.scope==='ag'?AG[pre.id].n:TM[pre.id].n):'';
+ return`<div class="fg" data-form="skill" data-scope="${x.scope}">${pre?`<p class="pre-note">Já marcada para <b>${esc(pn)}</b>. Mude em “Quem pode usar” se quiser.</p>`:''}<label class="f">Nome<input class="in mono" value="${esc(x.n||'')}" placeholder="ex.: revisao-pr"><span class="hint">Minúsculas e hífen. É como o agente a chama.</span></label>
+ <label class="f">Quando usar<textarea class="in" style="min-height:64px" placeholder="Uma frase dizendo quando o agente deve usar esta skill">${esc(x.desc||'')}</textarea><span class="hint">Fica sempre no prompt: “Skills disponíveis: <b>${esc(x.n||'nome')}</b> — …”. Escreva para o agente decidir.</span></label>
+ <div class="f">Quem pode usar${seg('scope',[['ws','Todo o workspace'],['tm','Times'],['ag','Agentes']],x.scope)}
+  <span class="hint sc-ws">Todos os agentes da organização, hoje e os que vierem depois.</span><span class="hint sc-tm">Só os agentes membros dos times marcados.</span><span class="hint sc-ag">Só os agentes marcados, em qualquer time.</span></div>
+ <div class="sc-tm pick"><div class="k" style="margin:0 0 4px">Times liberados</div>${Object.entries(TM).map(([k,t])=>pk('tm',k,`<span class="av tm" style="--h:${t.h}">${t.i}</span>`,t.n,x.tms.has(k))).join('')}</div>
+ <div class="sc-ag pick"><div class="k" style="margin:0 0 4px">Agentes liberados</div>${Object.entries(AG).map(([k,a])=>pk('ag',k,avSm(a),a.n,x.ags.has(k))).join('')}</div>
+ <label class="f">Instruções<textarea class="in mono mem-ta" placeholder="# Passo a passo, em Markdown">${esc(x.body||'')}</textarea><span class="hint">Lidas só quando o agente usa a skill.</span></label>
+ <div><div class="k" style="margin:0 0 6px">Arquivos de apoio</div>${x.files.map(f=>`<div class="mem"><span class="ico" style="width:28px;height:28px">📄</span><div style="flex:1;min-width:0"><span class="mono" style="font-size:12.5px">${esc(f.n)}</span><br><small style="color:var(--sub)">${f.s}</small></div><button class="icon-btn" data-act="rmfile" title="Remover arquivo" aria-label="Remover arquivo">✕</button></div>`).join('')}
+ <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px"><button class="btn ghost sm" data-act="addfile">⭱ Anexar arquivo</button><button class="btn ghost sm" data-act="impskill">Importar SKILL.md</button></div><div class="hint" style="margin-top:6px">Ficam em <code>skills/${esc(x.n||'nome')}/</code> no computador do agente. Até 10 MB cada.</div></div></div>`}
+function openCfg(kind,id){app.dataset.pg='cfg';app.dataset.wide='false';
+ if(kind==='mcp'){const m=MCPS.find(x=>x.id===id);$('#cName').textContent=m.n;
+  const st=m.auth!=='oauth'?'':m.status==='ok'?'<div class="strip" style="margin-bottom:14px"><span style="color:var(--ok)">●</span> Conectado · o token renova sozinho</div>':'<div class="strip warn row" style="margin-bottom:14px">⚠ <span style="flex:1;min-width:180px">Autorização expirada. Os agentes que usam este MCP ficam sem ele até reconectar.</span><button class="btn sec2 sm own" data-reconn="'+m.id+'" >Reconectar</button></div>';
+  $('#cBody').innerHTML=`<div class="view on">${nonown}${st}${mcpForm(m,1)}<p style="margin-top:16px"><button class="btn pri own" data-act="savecfg">Salvar</button> <button class="btn ghost own">Descartar</button></p><div class="danger own"><b>Excluir MCP</b><p style="color:var(--mut);margin:4px 0 10px;font-size:13px">Remove do cadastro e desliga em ${m.ag} ${m.ag===1?'agente':'agentes'}.</p><button class="btn dan" data-act="delcfg" data-n="${esc(m.n)}">Excluir ${esc(m.n)}</button></div></div>`}
+ else if(kind==='skill'){const x=SKILLS.find(v=>v.id===id);$('#cName').textContent=x.n;
+  $('#cBody').innerHTML=`<div class="view on">${nonown}${skillForm(x)}<p style="margin-top:16px"><button class="btn pri own" data-act="savecfg">Salvar</button> <button class="btn ghost own">Descartar</button></p><div class="danger own"><b>Excluir skill</b><p style="color:var(--mut);margin:4px 0 10px;font-size:13px">Remove do cadastro e tira a skill de ${skillAgents(x)} ${skillAgents(x)===1?'agente':'agentes'}.</p><button class="btn dan" data-act="delcfg" data-n="${esc(x.n)}">Excluir ${esc(x.n)}</button></div></div>`}
+ else{const c=CLIS.find(x=>x.id===id);$('#cName').textContent=c.n;
+  $('#cBody').innerHTML=`<div class="view on">${nonown}${!c.inst?'<div class="strip warn" style="margin-bottom:14px">⚠ <code>'+c.cmd+'</code> não está instalado no computador. Os agentes ligados a esta CLI não conseguem rodá-la.</div>':''}${cliForm(c)}<p style="margin-top:16px"><button class="btn pri own" data-act="savecfg">Salvar</button> <button class="btn ghost own">Descartar</button></p><div class="danger own"><b>Excluir CLI</b><p style="color:var(--mut);margin:4px 0 10px;font-size:13px">Remove do cadastro e das credenciais guardadas.</p><button class="btn dan" data-act="delcfg" data-n="${esc(c.n)}">Excluir ${esc(c.n)}</button></div></div>`}
+ setPanel(true);$$('.lrow').forEach(r=>r.classList.toggle('picked',r.dataset.mcp===id||r.dataset.cli===id||r.dataset.skillCfg===id))}
+$('#c-mcp').addEventListener('click',e=>{const r=e.target.closest('[data-mcp]');if(r&&!e.target.closest('[data-reconn]'))openCfg('mcp',r.dataset.mcp)});
+$('#c-skill').addEventListener('click',e=>{const r=e.target.closest('[data-skill-cfg]');if(r)openCfg('skill',r.dataset.skillCfg)});
+$('#c-cli').addEventListener('click',e=>{const r=e.target.closest('[data-cli]');if(r)openCfg('cli',r.dataset.cli)});
+$('#cBody').addEventListener('click',e=>{const s=e.target.closest('[data-act=savecfg]');if(s)busy(s,()=>toast('✓ Salvo'),700);const d=e.target.closest('[data-act=delcfg]');if(d)confirmDlg('Excluir “'+d.dataset.n+'”?','<p style="color:var(--mut)">Isto remove o cadastro e as credenciais guardadas. Não dá para desfazer.</p>','Excluir',()=>{setPanel(false);toast('🗑 '+esc(d.dataset.n)+' excluído')})});
+function mcpModal(){$('#mcpModalBody').innerHTML=mcpForm(null);$('#mcpOk').textContent='Criar MCP'}
+function skillModal(pre){const p=pre?{scope:pre.split(':')[0],id:pre.split(':')[1]}:null;
+ const x=p?{files:[],scope:p.scope,tms:new Set(p.scope==='tm'?[p.id]:[]),ags:new Set(p.scope==='ag'?[p.id]:[])}:null;$('#skillModalBody').innerHTML=skillForm(x,p)}
+function skRefresh(){renderCfg();if(app.dataset.pg==='agent'&&aTab==='skills')aView('skills');if(app.dataset.pg==='team'&&tTab==='skills')tView('skills')}
+const SK_BAK=[];function setSkEmpty(on){if(on&&SKILLS.length){SK_BAK.push(...SKILLS);SKILLS.length=0}else if(!on&&SK_BAK.length){SKILLS.push(...SK_BAK);SK_BAK.length=0}skRefresh()}
+$('#skillOk').onclick=function(){const f=$('#skillModalBody [data-form]'),nm=f.querySelector('.in').value.trim()||'nova-skill',pick=kind=>new Set([...f.querySelectorAll('[data-pick^="'+kind+':"]')].filter(r=>r.querySelector('.sw.on')).map(r=>r.dataset.pick.split(':')[1]));busy(this,()=>{SKILLS.push({id:'n'+Date.now(),n:nm,desc:f.querySelector('textarea').value,body:'',files:[],scope:f.dataset.scope,tms:pick('tm'),ags:pick('ag')});closeM($('#m-skill'));skRefresh();toast('✦ Skill <b>'+esc(nm)+'</b> criada')},800)};
+document.addEventListener('click',e=>{const b=e.target.closest('[data-act=addfile],[data-act=impskill],[data-act=rmfile]');if(!b)return;const a=b.dataset.act;if(a==='rmfile'){b.closest('.mem').remove()}else toast(a==='addfile'?'⭱ Escolha o arquivo (até 10 MB)':'Importar um SKILL.md: nome, descrição e instruções são preenchidos')});
+function cliModal(){$('#cliModalBody').innerHTML=cliForm(null)}
+const KNOWN={gh:'/opt/homebrew/bin/gh',aws:'/usr/local/bin/aws',git:'/usr/bin/git'};
+let vt=null;
+document.addEventListener('input',e=>{if(!e.target.matches('[data-cmd]'))return;const v=e.target.value.trim(),st=e.target.closest('label').querySelector('.vstat');clearTimeout(vt);if(!v){st.innerHTML='';return}st.innerHTML='<span class="hint">verificando no computador…</span>';vt=setTimeout(()=>{st.innerHTML=KNOWN[v]?`<span class="tag ok">instalada</span><span class="hint mono">${KNOWN[v]}</span>`:'<span class="tag dan">não instalado</span><span class="hint">no computador do runner — você ainda pode cadastrar</span>'},600)});
+$('#mcpOk').onclick=function(){const f=$('#mcpModalBody [data-form]'),nm=f.querySelector('.in').value.trim()||'Novo MCP',oa=f.dataset.type==='http'&&f.dataset.auth==='oauth';
+ busy(this,()=>{MCPS.push({id:'n'+Date.now(),n:nm,type:f.dataset.type,url:f.querySelector('.only-http .in')?.value||'',cmd:f.querySelector('.only-stdio .in')?.value||'',args:'',auth:f.dataset.type==='stdio'?'none':f.dataset.auth,status:oa?'exp':'ok',trusted:f.querySelector('.swrow .sw').classList.contains('on'),ag:0,env:[]});closeM($('#m-mcp'));renderCfg();toast(oa?'🔐 Abrindo a autorização de <b>'+esc(nm)+'</b> no provedor…':'🔌 MCP <b>'+esc(nm)+'</b> criado');if(oa)setTimeout(()=>{MCPS[MCPS.length-1].status='ok';renderCfg();toast('✓ <b>'+esc(nm)+'</b> conectado')},1600)},800)};
+$('#cliOk').onclick=function(){const f=$('#cliModalBody [data-form]'),nm=f.querySelector('.in').value.trim()||'Nova CLI',cmd=f.querySelector('[data-cmd]').value.trim()||'cmd';busy(this,()=>{CLIS.push({id:'n'+Date.now(),n:nm,cmd,desc:f.querySelector('textarea').value,vars:[],trusted:f.querySelector('.swrow .sw').classList.contains('on'),inst:!!KNOWN[cmd],ag:0,path:KNOWN[cmd]});closeM($('#m-cli'));renderCfg();toast('›_ CLI <b>'+esc(nm)+'</b> criada')},800)};
+/* cliques genéricos: formulários, reconectar, links entre telas, abrir modais */
+document.addEventListener('click',e=>{
+ const g=e.target.closest('[data-go]');if(g&&!g.closest('.wf')){go(g.dataset.go);if(g.dataset.cfg){cfgSec(g.dataset.cfg);if(g.dataset.open)openCfg('mcp',g.dataset.open)}return}
+ const m=e.target.closest('[data-modal]');if(m){e.stopPropagation();const id=m.dataset.modal;
+  if(id==='nf'||id==='up'){const t=targetNode(),w=t?t.p:treeKey()+'/';$('#nfWhere').textContent=w;$('#upWhere').textContent=w}
+  if(id==='mcp')mcpModal();if(id==='cli')cliModal();if(id==='skill')skillModal(m.dataset.pre);if(id==='time')timeModal();openM(id);return}
+ const sg=e.target.closest('.sg[data-bind] button');if(sg){const bar=sg.parentElement,f=bar.closest('[data-form]');bar.querySelectorAll('button').forEach(b=>b.classList.toggle('on',b===sg));f.dataset[bar.dataset.bind]=sg.dataset.val;if(f.closest('#m-mcp'))$('#mcpOk').textContent=f.dataset.type==='http'&&f.dataset.auth==='oauth'?'Criar e conectar':'Criar MCP';return}
+ const sw=e.target.closest('button.sw');if(sw&&!sw.closest('[data-tool],[data-conn]')){const o=sw.classList.toggle('on');sw.setAttribute('aria-checked',o);return}
+ const a=e.target.closest('[data-act]');if(a){const k=a.dataset.act;
+  if(k==='swap'){const s=a.parentElement;s.innerHTML='<input class="in" type="password" placeholder="novo valor" aria-label="Novo valor">';s.firstChild.focus()}
+  if(k==='rmkv')a.closest('.kv').remove();
+  if(k==='addkv'){a.parentElement.insertAdjacentHTML('beforebegin',kv('',0))}return}
+ const r=e.target.closest('[data-reconn]');if(r){e.stopPropagation();const it=MCPS.find(x=>x.id===r.dataset.reconn);busy(r,()=>{it.status='ok';renderCfg();if(app.dataset.pg==='cfg'&&$('#cName').textContent===it.n)openCfg('mcp',it.id);if(aTab==='conx'&&app.dataset.pg==='agent')aView('conx');toast('✓ <b>'+it.n+'</b> reconectado')},1200)}
+});
+$('#ownBtn').onclick=function(){const o=app.dataset.owner==='true';app.dataset.owner=!o;this.textContent='Ver como: '+(o?'membro':'dono')};
+
+/* ---------- barra do wireframe ---------- */
+const W={arq:()=>{go('arquivos');setRoot('ws');setFs('ok')},dev:()=>{go('arquivos');setFs('ok');setRoot('times','dev')},off:()=>{go('arquivos');setFs('off')},vazio:()=>{go('arquivos');setFs('empty')},load:()=>{go('arquivos');setFs('load')},
+ img:()=>{go('arquivos');setFs('ok');setRoot('ws');openSet.add('workspace/assets/');renderFs();openFile('workspace/assets/logo.png')},
+ chat:()=>go('chat'),ferr:()=>{go('agentes');setAgTab('ag');openAgent('renato','ferr')},conx:()=>{go('agentes');setAgTab('ag');openAgent('renato','conx')},mem:()=>{go('agentes');setAgTab('ag');openAgent('yardie','mem')},
+ mcp:()=>{go('config');cfgSec('mcp');openCfg('mcp','notion')},cli:()=>{go('config');cfgSec('cli');openCfg('cli','vercel')},
+ time:()=>{go('agentes');setAgTab('tm');openTeam('dev','geral')},skills:()=>{go('agentes');setAgTab('ag');openAgent('renato','skills')},skill:()=>{go('config');cfgSec('skill');openCfg('skill','deploy')},tskills:()=>{go('agentes');setAgTab('tm');openTeam('dev','skills')},tmem:()=>{go('agentes');setAgTab('tm');openTeam('dev','mem')},sknag:()=>{go('agentes');setAgTab('ag');openAgent('renato','skills');skillModal('ag:renato');openM('skill')},sktm:()=>{go('agentes');setAgTab('tm');openTeam('dev','skills');skillModal('tm:dev');openM('skill')},skvc:()=>{setSkEmpty(true);go('config');cfgSec('skill')},skva:()=>{setSkEmpty(true);go('agentes');setAgTab('ag');openAgent('renato','skills')},skvt:()=>{setSkEmpty(true);go('agentes');setAgTab('tm');openTeam('dev','skills')},novotime:()=>{go('agentes');setAgTab('tm');timeModal();openM('time')}};
+$$('.wf [data-w]').forEach(b=>b.onclick=()=>{const k=b.dataset.w;if(k!=='load'&&k!=='off'&&k!=='vazio')fsMode='ok';if(!k.startsWith('skv'))setSkEmpty(false);W[k]();$$('.wf button').forEach(x=>x.classList.toggle('on',x===b))});
+renderFs();renderCards();renderCfg();
+</script>
+</body>
+</html>

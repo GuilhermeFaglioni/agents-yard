@@ -7,6 +7,48 @@ import "fmt"
 import "reflect"
 import "regexp"
 import "time"
+import "unicode/utf8"
+
+type AgentFilesMigrationConflict struct {
+	// ActivePath corresponds to the JSON schema field "activePath".
+	ActivePath string `json:"activePath" yaml:"activePath" mapstructure:"activePath"`
+
+	// AgentId corresponds to the JSON schema field "agentId".
+	AgentId string `json:"agentId" yaml:"agentId" mapstructure:"agentId"`
+
+	// LegacyPath corresponds to the JSON schema field "legacyPath".
+	LegacyPath string `json:"legacyPath" yaml:"legacyPath" mapstructure:"legacyPath"`
+
+	// Type corresponds to the JSON schema field "type".
+	Type interface{} `json:"type" yaml:"type" mapstructure:"type"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *AgentFilesMigrationConflict) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["activePath"]; raw != nil && !ok {
+		return fmt.Errorf("field activePath in AgentFilesMigrationConflict: required")
+	}
+	if _, ok := raw["agentId"]; raw != nil && !ok {
+		return fmt.Errorf("field agentId in AgentFilesMigrationConflict: required")
+	}
+	if _, ok := raw["legacyPath"]; raw != nil && !ok {
+		return fmt.Errorf("field legacyPath in AgentFilesMigrationConflict: required")
+	}
+	if _, ok := raw["type"]; raw != nil && !ok {
+		return fmt.Errorf("field type in AgentFilesMigrationConflict: required")
+	}
+	type Plain AgentFilesMigrationConflict
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = AgentFilesMigrationConflict(plain)
+	return nil
+}
 
 type BrainError struct {
 	// Code corresponds to the JSON schema field "code".
@@ -94,11 +136,19 @@ func (j *BrainError) UnmarshalJSON(value []byte) error {
 type BrainEvent interface{}
 
 type BrainTurnWire struct {
+	Verify      bool     `json:"verify,omitempty" yaml:"verify,omitempty" mapstructure:"verify,omitempty"`
+	VerifyRoots []string `json:"verifyRoots,omitempty" yaml:"verifyRoots,omitempty" mapstructure:"verifyRoots,omitempty"`
 	// AddDirs corresponds to the JSON schema field "addDirs".
 	AddDirs []string `json:"addDirs,omitempty,omitzero" yaml:"addDirs,omitempty" mapstructure:"addDirs,omitempty"`
 
 	// Agent corresponds to the JSON schema field "agent".
 	Agent BrainTurnWireAgent `json:"agent" yaml:"agent" mapstructure:"agent"`
+
+	// Cwd corresponds to the JSON schema field "cwd".
+	Cwd string `json:"cwd" yaml:"cwd" mapstructure:"cwd"`
+
+	// OrgId corresponds to the JSON schema field "orgId".
+	OrgId string `json:"orgId" yaml:"orgId" mapstructure:"orgId"`
 
 	// Prompt corresponds to the JSON schema field "prompt".
 	Prompt string `json:"prompt" yaml:"prompt" mapstructure:"prompt"`
@@ -111,6 +161,9 @@ type BrainTurnWire struct {
 
 	// SessionKey corresponds to the JSON schema field "sessionKey".
 	SessionKey string `json:"sessionKey" yaml:"sessionKey" mapstructure:"sessionKey"`
+
+	// Skills corresponds to the JSON schema field "skills".
+	Skills []SkillWire `json:"skills,omitempty,omitzero" yaml:"skills,omitempty" mapstructure:"skills,omitempty"`
 
 	// SystemPrompt corresponds to the JSON schema field "systemPrompt".
 	SystemPrompt string `json:"systemPrompt" yaml:"systemPrompt" mapstructure:"systemPrompt"`
@@ -225,6 +278,12 @@ func (j *BrainTurnWire) UnmarshalJSON(value []byte) error {
 	if _, ok := raw["agent"]; raw != nil && !ok {
 		return fmt.Errorf("field agent in BrainTurnWire: required")
 	}
+	if _, ok := raw["cwd"]; raw != nil && !ok {
+		return fmt.Errorf("field cwd in BrainTurnWire: required")
+	}
+	if _, ok := raw["orgId"]; raw != nil && !ok {
+		return fmt.Errorf("field orgId in BrainTurnWire: required")
+	}
 	if _, ok := raw["prompt"]; raw != nil && !ok {
 		return fmt.Errorf("field prompt in BrainTurnWire: required")
 	}
@@ -247,6 +306,12 @@ func (j *BrainTurnWire) UnmarshalJSON(value []byte) error {
 	var plain Plain
 	if err := json.Unmarshal(value, &plain); err != nil {
 		return err
+	}
+	if utf8.RuneCountInString(string(plain.Cwd)) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "cwd", 1)
+	}
+	if utf8.RuneCountInString(string(plain.OrgId)) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "orgId", 1)
 	}
 	*j = BrainTurnWire(plain)
 	return nil
@@ -391,6 +456,493 @@ func (j *Event) UnmarshalJSON(value []byte) error {
 		return err
 	}
 	*j = Event(plain)
+	return nil
+}
+
+type FsDelete struct {
+	// Id corresponds to the JSON schema field "id".
+	Id string `json:"id" yaml:"id" mapstructure:"id"`
+
+	// OrgId corresponds to the JSON schema field "orgId".
+	OrgId string `json:"orgId" yaml:"orgId" mapstructure:"orgId"`
+
+	// Path corresponds to the JSON schema field "path".
+	Path string `json:"path" yaml:"path" mapstructure:"path"`
+
+	// Root corresponds to the JSON schema field "root".
+	Root FsRoot `json:"root" yaml:"root" mapstructure:"root"`
+
+	// Type corresponds to the JSON schema field "type".
+	Type interface{} `json:"type" yaml:"type" mapstructure:"type"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *FsDelete) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["id"]; raw != nil && !ok {
+		return fmt.Errorf("field id in FsDelete: required")
+	}
+	if _, ok := raw["orgId"]; raw != nil && !ok {
+		return fmt.Errorf("field orgId in FsDelete: required")
+	}
+	if _, ok := raw["path"]; raw != nil && !ok {
+		return fmt.Errorf("field path in FsDelete: required")
+	}
+	if _, ok := raw["root"]; raw != nil && !ok {
+		return fmt.Errorf("field root in FsDelete: required")
+	}
+	if _, ok := raw["type"]; raw != nil && !ok {
+		return fmt.Errorf("field type in FsDelete: required")
+	}
+	type Plain FsDelete
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = FsDelete(plain)
+	return nil
+}
+
+type FsEntry struct {
+	// Kind corresponds to the JSON schema field "kind".
+	Kind FsEntryKind `json:"kind" yaml:"kind" mapstructure:"kind"`
+
+	// ModifiedAt corresponds to the JSON schema field "modifiedAt".
+	ModifiedAt time.Time `json:"modifiedAt" yaml:"modifiedAt" mapstructure:"modifiedAt"`
+
+	// Name corresponds to the JSON schema field "name".
+	Name string `json:"name" yaml:"name" mapstructure:"name"`
+
+	// Size corresponds to the JSON schema field "size".
+	Size int `json:"size" yaml:"size" mapstructure:"size"`
+}
+
+type FsEntryKind string
+
+const FsEntryKindDirectory FsEntryKind = "directory"
+const FsEntryKindFile FsEntryKind = "file"
+const FsEntryKindSymlink FsEntryKind = "symlink"
+
+var enumValues_FsEntryKind = []interface{}{
+	"file",
+	"directory",
+	"symlink",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *FsEntryKind) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_FsEntryKind {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_FsEntryKind, v)
+	}
+	*j = FsEntryKind(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *FsEntry) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["kind"]; raw != nil && !ok {
+		return fmt.Errorf("field kind in FsEntry: required")
+	}
+	if _, ok := raw["modifiedAt"]; raw != nil && !ok {
+		return fmt.Errorf("field modifiedAt in FsEntry: required")
+	}
+	if _, ok := raw["name"]; raw != nil && !ok {
+		return fmt.Errorf("field name in FsEntry: required")
+	}
+	if _, ok := raw["size"]; raw != nil && !ok {
+		return fmt.Errorf("field size in FsEntry: required")
+	}
+	type Plain FsEntry
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if 0 > plain.Size {
+		return fmt.Errorf("field %s: must be >= %v", "size", 0)
+	}
+	*j = FsEntry(plain)
+	return nil
+}
+
+type FsError struct {
+	// Code corresponds to the JSON schema field "code".
+	Code FsErrorCode `json:"code" yaml:"code" mapstructure:"code"`
+
+	// Message corresponds to the JSON schema field "message".
+	Message string `json:"message" yaml:"message" mapstructure:"message"`
+}
+
+type FsErrorCode string
+
+const FsErrorCodeAlreadyExists FsErrorCode = "already_exists"
+const FsErrorCodeInternal FsErrorCode = "internal"
+const FsErrorCodeInvalidPath FsErrorCode = "invalid_path"
+const FsErrorCodeMachineOffline FsErrorCode = "machine_offline"
+const FsErrorCodeNotFound FsErrorCode = "not_found"
+const FsErrorCodePermissionDenied FsErrorCode = "permission_denied"
+const FsErrorCodeReadOnly FsErrorCode = "read_only"
+const FsErrorCodeTooLarge FsErrorCode = "too_large"
+
+var enumValues_FsErrorCode = []interface{}{
+	"machine_offline",
+	"invalid_path",
+	"not_found",
+	"already_exists",
+	"read_only",
+	"too_large",
+	"permission_denied",
+	"internal",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *FsErrorCode) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_FsErrorCode {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_FsErrorCode, v)
+	}
+	*j = FsErrorCode(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *FsError) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["code"]; raw != nil && !ok {
+		return fmt.Errorf("field code in FsError: required")
+	}
+	if _, ok := raw["message"]; raw != nil && !ok {
+		return fmt.Errorf("field message in FsError: required")
+	}
+	type Plain FsError
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = FsError(plain)
+	return nil
+}
+
+type FsList struct {
+	// Id corresponds to the JSON schema field "id".
+	Id string `json:"id" yaml:"id" mapstructure:"id"`
+
+	// OrgId corresponds to the JSON schema field "orgId".
+	OrgId string `json:"orgId" yaml:"orgId" mapstructure:"orgId"`
+
+	// Path corresponds to the JSON schema field "path".
+	Path string `json:"path" yaml:"path" mapstructure:"path"`
+
+	// Root corresponds to the JSON schema field "root".
+	Root FsRoot `json:"root" yaml:"root" mapstructure:"root"`
+
+	// Type corresponds to the JSON schema field "type".
+	Type interface{} `json:"type" yaml:"type" mapstructure:"type"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *FsList) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["id"]; raw != nil && !ok {
+		return fmt.Errorf("field id in FsList: required")
+	}
+	if _, ok := raw["orgId"]; raw != nil && !ok {
+		return fmt.Errorf("field orgId in FsList: required")
+	}
+	if _, ok := raw["path"]; raw != nil && !ok {
+		return fmt.Errorf("field path in FsList: required")
+	}
+	if _, ok := raw["root"]; raw != nil && !ok {
+		return fmt.Errorf("field root in FsList: required")
+	}
+	if _, ok := raw["type"]; raw != nil && !ok {
+		return fmt.Errorf("field type in FsList: required")
+	}
+	type Plain FsList
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = FsList(plain)
+	return nil
+}
+
+type FsMkdir struct {
+	// Id corresponds to the JSON schema field "id".
+	Id string `json:"id" yaml:"id" mapstructure:"id"`
+
+	// OrgId corresponds to the JSON schema field "orgId".
+	OrgId string `json:"orgId" yaml:"orgId" mapstructure:"orgId"`
+
+	// Path corresponds to the JSON schema field "path".
+	Path string `json:"path" yaml:"path" mapstructure:"path"`
+
+	// Root corresponds to the JSON schema field "root".
+	Root FsRoot `json:"root" yaml:"root" mapstructure:"root"`
+
+	// Type corresponds to the JSON schema field "type".
+	Type interface{} `json:"type" yaml:"type" mapstructure:"type"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *FsMkdir) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["id"]; raw != nil && !ok {
+		return fmt.Errorf("field id in FsMkdir: required")
+	}
+	if _, ok := raw["orgId"]; raw != nil && !ok {
+		return fmt.Errorf("field orgId in FsMkdir: required")
+	}
+	if _, ok := raw["path"]; raw != nil && !ok {
+		return fmt.Errorf("field path in FsMkdir: required")
+	}
+	if _, ok := raw["root"]; raw != nil && !ok {
+		return fmt.Errorf("field root in FsMkdir: required")
+	}
+	if _, ok := raw["type"]; raw != nil && !ok {
+		return fmt.Errorf("field type in FsMkdir: required")
+	}
+	type Plain FsMkdir
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = FsMkdir(plain)
+	return nil
+}
+
+type FsMove struct {
+	// From corresponds to the JSON schema field "from".
+	From string `json:"from" yaml:"from" mapstructure:"from"`
+
+	// Id corresponds to the JSON schema field "id".
+	Id string `json:"id" yaml:"id" mapstructure:"id"`
+
+	// OrgId corresponds to the JSON schema field "orgId".
+	OrgId string `json:"orgId" yaml:"orgId" mapstructure:"orgId"`
+
+	// Root corresponds to the JSON schema field "root".
+	Root FsRoot `json:"root" yaml:"root" mapstructure:"root"`
+
+	// To corresponds to the JSON schema field "to".
+	To string `json:"to" yaml:"to" mapstructure:"to"`
+
+	// Type corresponds to the JSON schema field "type".
+	Type interface{} `json:"type" yaml:"type" mapstructure:"type"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *FsMove) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["from"]; raw != nil && !ok {
+		return fmt.Errorf("field from in FsMove: required")
+	}
+	if _, ok := raw["id"]; raw != nil && !ok {
+		return fmt.Errorf("field id in FsMove: required")
+	}
+	if _, ok := raw["orgId"]; raw != nil && !ok {
+		return fmt.Errorf("field orgId in FsMove: required")
+	}
+	if _, ok := raw["root"]; raw != nil && !ok {
+		return fmt.Errorf("field root in FsMove: required")
+	}
+	if _, ok := raw["to"]; raw != nil && !ok {
+		return fmt.Errorf("field to in FsMove: required")
+	}
+	if _, ok := raw["type"]; raw != nil && !ok {
+		return fmt.Errorf("field type in FsMove: required")
+	}
+	type Plain FsMove
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = FsMove(plain)
+	return nil
+}
+
+type FsRead struct {
+	// Id corresponds to the JSON schema field "id".
+	Id string `json:"id" yaml:"id" mapstructure:"id"`
+
+	// OrgId corresponds to the JSON schema field "orgId".
+	OrgId string `json:"orgId" yaml:"orgId" mapstructure:"orgId"`
+
+	// Path corresponds to the JSON schema field "path".
+	Path string `json:"path" yaml:"path" mapstructure:"path"`
+
+	// Root corresponds to the JSON schema field "root".
+	Root FsRoot `json:"root" yaml:"root" mapstructure:"root"`
+
+	// Type corresponds to the JSON schema field "type".
+	Type interface{} `json:"type" yaml:"type" mapstructure:"type"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *FsRead) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["id"]; raw != nil && !ok {
+		return fmt.Errorf("field id in FsRead: required")
+	}
+	if _, ok := raw["orgId"]; raw != nil && !ok {
+		return fmt.Errorf("field orgId in FsRead: required")
+	}
+	if _, ok := raw["path"]; raw != nil && !ok {
+		return fmt.Errorf("field path in FsRead: required")
+	}
+	if _, ok := raw["root"]; raw != nil && !ok {
+		return fmt.Errorf("field root in FsRead: required")
+	}
+	if _, ok := raw["type"]; raw != nil && !ok {
+		return fmt.Errorf("field type in FsRead: required")
+	}
+	type Plain FsRead
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = FsRead(plain)
+	return nil
+}
+
+type FsResult struct {
+	// Error corresponds to the JSON schema field "error".
+	Error *FsError `json:"error,omitempty,omitzero" yaml:"error,omitempty" mapstructure:"error,omitempty"`
+
+	// Id corresponds to the JSON schema field "id".
+	Id string `json:"id" yaml:"id" mapstructure:"id"`
+
+	// Ok corresponds to the JSON schema field "ok".
+	Ok bool `json:"ok" yaml:"ok" mapstructure:"ok"`
+
+	// Result corresponds to the JSON schema field "result".
+	Result interface{} `json:"result,omitempty,omitzero" yaml:"result,omitempty" mapstructure:"result,omitempty"`
+
+	// Type corresponds to the JSON schema field "type".
+	Type interface{} `json:"type" yaml:"type" mapstructure:"type"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *FsResult) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["id"]; raw != nil && !ok {
+		return fmt.Errorf("field id in FsResult: required")
+	}
+	if _, ok := raw["ok"]; raw != nil && !ok {
+		return fmt.Errorf("field ok in FsResult: required")
+	}
+	if _, ok := raw["type"]; raw != nil && !ok {
+		return fmt.Errorf("field type in FsResult: required")
+	}
+	type Plain FsResult
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = FsResult(plain)
+	return nil
+}
+
+type FsRoot interface{}
+
+type FsWrite struct {
+	// ContentBase64 corresponds to the JSON schema field "contentBase64".
+	ContentBase64 string `json:"contentBase64" yaml:"contentBase64" mapstructure:"contentBase64"`
+
+	// Id corresponds to the JSON schema field "id".
+	Id string `json:"id" yaml:"id" mapstructure:"id"`
+
+	// OrgId corresponds to the JSON schema field "orgId".
+	OrgId string `json:"orgId" yaml:"orgId" mapstructure:"orgId"`
+
+	// Path corresponds to the JSON schema field "path".
+	Path string `json:"path" yaml:"path" mapstructure:"path"`
+
+	// Root corresponds to the JSON schema field "root".
+	Root FsRoot `json:"root" yaml:"root" mapstructure:"root"`
+
+	// Type corresponds to the JSON schema field "type".
+	Type interface{} `json:"type" yaml:"type" mapstructure:"type"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *FsWrite) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["contentBase64"]; raw != nil && !ok {
+		return fmt.Errorf("field contentBase64 in FsWrite: required")
+	}
+	if _, ok := raw["id"]; raw != nil && !ok {
+		return fmt.Errorf("field id in FsWrite: required")
+	}
+	if _, ok := raw["orgId"]; raw != nil && !ok {
+		return fmt.Errorf("field orgId in FsWrite: required")
+	}
+	if _, ok := raw["path"]; raw != nil && !ok {
+		return fmt.Errorf("field path in FsWrite: required")
+	}
+	if _, ok := raw["root"]; raw != nil && !ok {
+		return fmt.Errorf("field root in FsWrite: required")
+	}
+	if _, ok := raw["type"]; raw != nil && !ok {
+		return fmt.Errorf("field type in FsWrite: required")
+	}
+	type Plain FsWrite
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if utf8.RuneCountInString(string(plain.ContentBase64)) > 13981016 {
+		return fmt.Errorf("field %s length: must be <= %d", "contentBase64", 13981016)
+	}
+	*j = FsWrite(plain)
 	return nil
 }
 
@@ -867,6 +1419,86 @@ func (j *SessionEvent) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+type SkillFile struct {
+	// ContentBase64 corresponds to the JSON schema field "contentBase64".
+	ContentBase64 string `json:"contentBase64" yaml:"contentBase64" mapstructure:"contentBase64"`
+
+	// Name corresponds to the JSON schema field "name".
+	Name string `json:"name" yaml:"name" mapstructure:"name"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *SkillFile) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["contentBase64"]; raw != nil && !ok {
+		return fmt.Errorf("field contentBase64 in SkillFile: required")
+	}
+	if _, ok := raw["name"]; raw != nil && !ok {
+		return fmt.Errorf("field name in SkillFile: required")
+	}
+	type Plain SkillFile
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if utf8.RuneCountInString(string(plain.ContentBase64)) > 13981016 {
+		return fmt.Errorf("field %s length: must be <= %d", "contentBase64", 13981016)
+	}
+	*j = SkillFile(plain)
+	return nil
+}
+
+type SkillWire struct {
+	// Files corresponds to the JSON schema field "files".
+	Files []SkillFile `json:"files" yaml:"files" mapstructure:"files"`
+
+	// Id corresponds to the JSON schema field "id".
+	Id string `json:"id" yaml:"id" mapstructure:"id"`
+
+	// InstructionsMarkdown corresponds to the JSON schema field
+	// "instructionsMarkdown".
+	InstructionsMarkdown string `json:"instructionsMarkdown" yaml:"instructionsMarkdown" mapstructure:"instructionsMarkdown"`
+
+	// Name corresponds to the JSON schema field "name".
+	Name string `json:"name" yaml:"name" mapstructure:"name"`
+
+	// WhenToUse corresponds to the JSON schema field "whenToUse".
+	WhenToUse string `json:"whenToUse" yaml:"whenToUse" mapstructure:"whenToUse"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *SkillWire) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["files"]; raw != nil && !ok {
+		return fmt.Errorf("field files in SkillWire: required")
+	}
+	if _, ok := raw["id"]; raw != nil && !ok {
+		return fmt.Errorf("field id in SkillWire: required")
+	}
+	if _, ok := raw["instructionsMarkdown"]; raw != nil && !ok {
+		return fmt.Errorf("field instructionsMarkdown in SkillWire: required")
+	}
+	if _, ok := raw["name"]; raw != nil && !ok {
+		return fmt.Errorf("field name in SkillWire: required")
+	}
+	if _, ok := raw["whenToUse"]; raw != nil && !ok {
+		return fmt.Errorf("field whenToUse in SkillWire: required")
+	}
+	type Plain SkillWire
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = SkillWire(plain)
+	return nil
+}
+
 type TextDeltaEvent struct {
 	// Text corresponds to the JSON schema field "text".
 	Text string `json:"text" yaml:"text" mapstructure:"text"`
@@ -1120,7 +1752,7 @@ type Welcome struct {
 	MachineId string `json:"machineId" yaml:"machineId" mapstructure:"machineId"`
 
 	// ProtocolVersion corresponds to the JSON schema field "protocolVersion".
-	ProtocolVersion int `json:"protocolVersion" yaml:"protocolVersion" mapstructure:"protocolVersion"`
+	ProtocolVersion interface{} `json:"protocolVersion" yaml:"protocolVersion" mapstructure:"protocolVersion"`
 
 	// Type corresponds to the JSON schema field "type".
 	Type interface{} `json:"type" yaml:"type" mapstructure:"type"`
@@ -1145,9 +1777,6 @@ func (j *Welcome) UnmarshalJSON(value []byte) error {
 	var plain Plain
 	if err := json.Unmarshal(value, &plain); err != nil {
 		return err
-	}
-	if 6 > plain.ProtocolVersion {
-		return fmt.Errorf("field %s: must be >= %v", "protocolVersion", 6)
 	}
 	*j = Welcome(plain)
 	return nil

@@ -6,6 +6,7 @@ import {
   blockTaskForRunFailure,
   completeTask,
   rejectTask,
+  submitTaskReview,
   reportTaskBlocker,
   validateTaskDraft,
 } from './tasks';
@@ -20,6 +21,514 @@ it('rejects a task with no acceptance criteria', () => {
   expect(() =>
     validateTaskDraft({ title: 'Review README', criteria: [] }),
   ).toThrow('At least one acceptance criterion is required');
+});
+
+it('selects a verifier outside the assignee chain and uses human review when none exists', async () => {
+  const fixture = await createEngineFixture();
+  fixtures.push(fixture);
+  const task = await fixture.engine.createTask({
+    orgId: fixture.orgId,
+    author: { kind: 'member', memberId: fixture.memberId },
+    title: 'Independent verifier',
+    criteria: ['Checked independently'],
+    assignee: { kind: 'agent', id: fixture.yardieId },
+  });
+  expect(task.verifier?.id).toBe(fixture.outsiderAgentId);
+  await fixture.db
+    .update(schema.agents)
+    .set({ deletedAt: new Date() })
+    .where(eq(schema.agents.id, fixture.outsiderAgentId));
+  const humanReview = await fixture.engine.createTask({
+    orgId: fixture.orgId,
+    author: { kind: 'member', memberId: fixture.memberId },
+    title: 'Needs a human reviewer',
+    criteria: ['A human decides'],
+    assignee: { kind: 'agent', id: fixture.yardieId },
+  });
+  expect(humanReview.verifier).toBeNull();
+});
+
+it('excludes leaders of intermediate teams when selecting a task verifier', async () => {
+  const fixture = await createEngineFixture();
+  fixtures.push(fixture);
+  const independentId = newId();
+  const leafLeaderId = newId();
+  const [machine] = await fixture.db
+    .select({ id: schema.agents.machineId })
+    .from(schema.agents)
+    .where(eq(schema.agents.id, fixture.yardieId));
+  if (!machine?.id) throw new Error('Machine missing');
+  await fixture.db.insert(schema.agents).values([
+    {
+      id: independentId,
+      orgId: fixture.orgId,
+      machineId: machine.id,
+      name: 'Independent',
+      handle: 'independent',
+      instructions: '',
+      brain: 'claude_code',
+    },
+    {
+      id: leafLeaderId,
+      orgId: fixture.orgId,
+      machineId: machine.id,
+      name: 'Leaf leader',
+      handle: 'leaf_leader',
+      instructions: '',
+      brain: 'claude_code',
+    },
+  ]);
+  const rootTeamId = newId();
+  const middleTeamId = newId();
+  const leafTeamId = newId();
+  await fixture.db.insert(schema.teams).values([
+    {
+      id: rootTeamId,
+      orgId: fixture.orgId,
+      name: 'Root team',
+      leaderAgentId: fixture.yardieId,
+    },
+    {
+      id: middleTeamId,
+      orgId: fixture.orgId,
+      name: 'Middle team',
+      leaderAgentId: fixture.outsiderAgentId,
+    },
+    {
+      id: leafTeamId,
+      orgId: fixture.orgId,
+      name: 'Leaf team',
+      leaderAgentId: leafLeaderId,
+    },
+  ]);
+  const root = await fixture.engine.createTask({
+    orgId: fixture.orgId,
+    author: { kind: 'member', memberId: fixture.memberId },
+    title: 'Nested team tree',
+    criteria: ['Check the nested team tree'],
+    assignee: { kind: 'team', id: rootTeamId },
+    subtasks: [
+      {
+        title: 'Intermediate team task',
+        assignee: { kind: 'team', id: middleTeamId },
+        criteria: ['Check the intermediate task'],
+      },
+    ],
+  });
+  const [middleTask] = await fixture.db
+    .select({ id: schema.tasks.id })
+    .from(schema.tasks)
+    .where(eq(schema.tasks.parentTaskId, root.id));
+  if (!middleTask) throw new Error('Intermediate task missing');
+  const leafTask = await fixture.engine.createTask({
+    orgId: fixture.orgId,
+    author: { kind: 'member', memberId: fixture.memberId },
+    parentTaskId: middleTask.id,
+    title: 'Leaf team task',
+    criteria: ['Check the leaf task'],
+    assignee: { kind: 'team', id: leafTeamId },
+  });
+  expect(leafTask.verifier?.id).toBe(independentId);
+});
+
+it('keeps an agent-selected independent verifier and records an on-chain override', async () => {
+  const fixture = await createEngineFixture();
+  fixtures.push(fixture);
+  const [machine] = await fixture.db
+    .select({ id: schema.agents.machineId })
+    .from(schema.agents)
+    .where(eq(schema.agents.id, fixture.yardieId));
+  if (!machine?.id) throw new Error('Machine missing');
+  const independentId = newId();
+  await fixture.db.insert(schema.agents).values({
+    id: independentId,
+    orgId: fixture.orgId,
+    machineId: machine.id,
+    name: 'Independent',
+    handle: 'independent',
+    instructions: '',
+    brain: 'claude_code',
+  });
+  const selected = await fixture.engine.createTask({
+    orgId: fixture.orgId,
+    author: { kind: 'agent', agentId: fixture.outsiderAgentId },
+    title: 'Use selected independent verifier',
+    criteria: ['Checked independently'],
+    assignee: { kind: 'agent', id: fixture.yardieId },
+    verifierAgentId: independentId,
+  });
+  expect(selected.verifier?.id).toBe(independentId);
+  const overridden = await fixture.engine.createTask({
+    orgId: fixture.orgId,
+    author: { kind: 'agent', agentId: fixture.outsiderAgentId },
+    title: 'Override selected assignee',
+    criteria: ['Checked independently'],
+    assignee: { kind: 'agent', id: fixture.yardieId },
+    verifierAgentId: fixture.yardieId,
+  });
+  expect(overridden.verifier?.id).toBe(independentId);
+  expect(
+    (await fixture.engine.loadTaskEvents(fixture.orgId, overridden.id))[0]
+      ?.data,
+  ).toMatchObject({ verifierOverrideReason: expect.any(String) });
+});
+
+it('records review verdicts, wakes the parent, and refuses root submission', async () => {
+  const fixture = await createEngineFixture();
+  fixtures.push(fixture);
+  const root = await fixture.engine.createTask({
+    orgId: fixture.orgId,
+    author: { kind: 'member', memberId: fixture.memberId },
+    title: 'Cycle root',
+    criteria: ['All review findings are resolved'],
+    assignee: { kind: 'agent', id: fixture.yardieId },
+    verifierAgentId: fixture.outsiderAgentId,
+    subtasks: [
+      {
+        title: 'Independent review',
+        assignee: { kind: 'agent', id: fixture.outsiderAgentId },
+        criteria: ['Review the implementation'],
+      },
+    ],
+  });
+  const child = (
+    await fixture.db
+      .select()
+      .from(schema.tasks)
+      .where(eq(schema.tasks.parentTaskId, root.id))
+  )[0];
+  if (!child) throw new Error('Review task missing');
+  const runs = await fixture.db
+    .select()
+    .from(schema.agentRuns)
+    .where(inArray(schema.agentRuns.taskId, [root.id, child.id]));
+  const rootRun = runs.find(({ taskId }) => taskId === root.id);
+  const reviewRun = runs.find(({ taskId }) => taskId === child.id);
+  if (!rootRun || !reviewRun) throw new Error('Task runs missing');
+  await fixture.db
+    .update(schema.agentRuns)
+    .set({ status: 'done' })
+    .where(eq(schema.agentRuns.id, rootRun.id));
+  await fixture.db
+    .update(schema.agentRuns)
+    .set({ status: 'running' })
+    .where(eq(schema.agentRuns.id, reviewRun.id));
+  const review = await submitTaskReview(
+    { db: fixture.db, queue: fixture.queue, events: { publish() {} } },
+    {
+      orgId: fixture.orgId,
+      runId: reviewRun.id,
+      agentId: fixture.outsiderAgentId,
+      turnSeq: 1,
+      verdict: 'changes_requested',
+      findings: ['Add a missing error case'],
+    },
+  );
+  expect(review).toMatchObject({
+    verdict: 'changes_requested',
+    blocked: false,
+  });
+  expect(review.parentRunId).toBeTruthy();
+  const events = await fixture.engine.loadTaskEvents(fixture.orgId, root.id);
+  expect(
+    events.some(
+      ({ kind, data }) =>
+        kind === 'review_verdict' &&
+        (data as { verdict?: string }).verdict === 'changes_requested',
+    ),
+  ).toBe(true);
+  await expect(
+    submitTaskReview(
+      { db: fixture.db, queue: fixture.queue, events: { publish() {} } },
+      {
+        orgId: fixture.orgId,
+        runId: reviewRun.id,
+        agentId: fixture.outsiderAgentId,
+        turnSeq: 1,
+        verdict: 'approved',
+        findings: [],
+      },
+    ),
+  ).rejects.toThrow('Review task is not in progress');
+  const parentRun = (
+    await fixture.db
+      .select()
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.id, review.parentRunId!))
+  )[0];
+  if (!parentRun) throw new Error('Parent was not woken');
+  await fixture.db
+    .update(schema.agentRuns)
+    .set({ status: 'running' })
+    .where(eq(schema.agentRuns.id, parentRun.id));
+  await expect(
+    completeTask(
+      { db: fixture.db, events: { publish() {} } },
+      {
+        orgId: fixture.orgId,
+        runId: parentRun.id,
+        agentId: fixture.yardieId,
+        turnSeq: 1,
+        summary: 'Complete',
+        evidence: [{ criterionId: root.criteria[0]!.id, text: 'Complete' }],
+      },
+    ),
+  ).rejects.toThrow('latest review requested changes');
+});
+
+it('wakes the parent after an approved review', async () => {
+  const fixture = await createEngineFixture();
+  fixtures.push(fixture);
+  const root = await fixture.engine.createTask({
+    orgId: fixture.orgId,
+    author: { kind: 'member', memberId: fixture.memberId },
+    title: 'Approved review root',
+    criteria: ['Review is approved'],
+    assignee: { kind: 'agent', id: fixture.yardieId },
+    verifierAgentId: fixture.outsiderAgentId,
+    subtasks: [
+      {
+        title: 'Review deliverable',
+        assignee: { kind: 'agent', id: fixture.outsiderAgentId },
+        criteria: ['Review the deliverable'],
+      },
+    ],
+  });
+  const child = (
+    await fixture.db
+      .select()
+      .from(schema.tasks)
+      .where(eq(schema.tasks.parentTaskId, root.id))
+  )[0];
+  if (!child) throw new Error('Review task missing');
+  const runs = await fixture.db
+    .select()
+    .from(schema.agentRuns)
+    .where(inArray(schema.agentRuns.taskId, [root.id, child.id]));
+  const rootRun = runs.find(({ taskId }) => taskId === root.id);
+  const reviewRun = runs.find(({ taskId }) => taskId === child.id);
+  if (!rootRun || !reviewRun) throw new Error('Task runs missing');
+  await fixture.db
+    .update(schema.agentRuns)
+    .set({ status: 'done' })
+    .where(eq(schema.agentRuns.id, rootRun.id));
+  await fixture.db
+    .update(schema.agentRuns)
+    .set({ status: 'running' })
+    .where(eq(schema.agentRuns.id, reviewRun.id));
+  const result = await submitTaskReview(
+    { db: fixture.db, queue: fixture.queue, events: { publish() {} } },
+    {
+      orgId: fixture.orgId,
+      runId: reviewRun.id,
+      agentId: fixture.outsiderAgentId,
+      turnSeq: 1,
+      verdict: 'approved',
+      findings: [],
+    },
+  );
+  expect(result).toMatchObject({ verdict: 'approved', blocked: false });
+  expect(result.parentRunId).toBeTruthy();
+  expect((await fixture.engine.loadTask(fixture.orgId, child.id)).status).toBe(
+    'done',
+  );
+});
+
+it('blocks the root for human decision on a fourth changes_requested round', async () => {
+  const fixture = await createEngineFixture();
+  fixtures.push(fixture);
+  const root = await fixture.engine.createTask({
+    orgId: fixture.orgId,
+    author: { kind: 'member', memberId: fixture.memberId },
+    title: 'Review rounds',
+    criteria: ['Resolved'],
+    assignee: { kind: 'agent', id: fixture.yardieId },
+    verifierAgentId: fixture.outsiderAgentId,
+    subtasks: [
+      {
+        title: 'Review',
+        assignee: { kind: 'agent', id: fixture.outsiderAgentId },
+        criteria: ['Reviewed'],
+      },
+    ],
+  });
+  const child = (
+    await fixture.db
+      .select()
+      .from(schema.tasks)
+      .where(eq(schema.tasks.parentTaskId, root.id))
+  )[0];
+  if (!child) throw new Error('Review task missing');
+  const [anchor] = await fixture.db
+    .select({ id: schema.messages.id })
+    .from(schema.messages)
+    .where(eq(schema.messages.taskId, child.id));
+  if (!anchor) throw new Error('Review anchor missing');
+  let parentRunId = fixture.queue.jobs[0]?.payload.runId;
+  for (let round = 1; round <= 4; round++) {
+    if (parentRunId)
+      await fixture.db
+        .update(schema.agentRuns)
+        .set({ status: 'done' })
+        .where(eq(schema.agentRuns.id, parentRunId));
+    await fixture.db
+      .update(schema.tasks)
+      .set({ status: 'in_progress' })
+      .where(eq(schema.tasks.id, child.id));
+    const runId = newId();
+    await fixture.db.insert(schema.agentRuns).values({
+      id: runId,
+      orgId: fixture.orgId,
+      agentId: fixture.outsiderAgentId,
+      channelId: null,
+      triggerMessageId: anchor.id,
+      status: 'running',
+      turnSeq: round,
+      hop: 0,
+      reason: 'task',
+      taskId: child.id,
+      transcript: { version: 1, turns: [] },
+    });
+    const result = await submitTaskReview(
+      { db: fixture.db, queue: fixture.queue, events: { publish() {} } },
+      {
+        orgId: fixture.orgId,
+        runId,
+        agentId: fixture.outsiderAgentId,
+        turnSeq: round,
+        verdict: 'changes_requested',
+        findings: [`Finding ${round}`],
+      },
+    );
+    expect(result.blocked).toBe(round === 4);
+    parentRunId = result.parentRunId ?? undefined;
+  }
+  expect(await fixture.engine.loadTask(fixture.orgId, root.id)).toMatchObject({
+    status: 'blocked',
+    blocker: { by: 'agent', code: 'review_round_limit' },
+  });
+});
+
+it('wakes a parent when a sibling finishes while another child is blocked', async () => {
+  let resumedPrompt = '';
+  const fixture = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run(turn) {
+      resumedPrompt = turn.prompt;
+      yield { type: 'done', text: 'Checking the dependency.', sessionId: null };
+    },
+  }));
+  fixtures.push(fixture);
+  const parent = await fixture.engine.createTask({
+    orgId: fixture.orgId,
+    author: { kind: 'member', memberId: fixture.memberId },
+    title: 'Parent with dependencies',
+    criteria: ['Parent is complete'],
+    assignee: { kind: 'agent', id: fixture.yardieId },
+    verifierAgentId: fixture.yardieId,
+    subtasks: [
+      {
+        title: 'Finished child',
+        assignee: { kind: 'agent', id: fixture.outsiderAgentId },
+        criteria: ['Done'],
+      },
+      {
+        title: 'Blocked child',
+        assignee: { kind: 'agent', id: fixture.outsiderAgentId },
+        criteria: ['Unblocked'],
+      },
+    ],
+  });
+  const children = await fixture.db
+    .select()
+    .from(schema.tasks)
+    .where(eq(schema.tasks.parentTaskId, parent.id));
+  const finished = children.find(({ title }) => title === 'Finished child');
+  const blocked = children.find(({ title }) => title === 'Blocked child');
+  if (!finished || !blocked) throw new Error('Child tasks are missing');
+  await fixture.db
+    .update(schema.tasks)
+    .set({ status: 'in_review' })
+    .where(eq(schema.tasks.id, finished.id));
+  const parentRunId = fixture.queue.jobs[0]?.payload.runId;
+  if (!parentRunId) throw new Error('Parent run is missing');
+  await fixture.db
+    .update(schema.agentRuns)
+    .set({ status: 'done' })
+    .where(eq(schema.agentRuns.id, parentRunId));
+  await fixture.db
+    .update(schema.tasks)
+    .set({
+      status: 'blocked',
+      blocker: {
+        by: 'agent',
+        code: 'blocked',
+        reason: 'Waiting',
+        needs: 'Finished child',
+      },
+    })
+    .where(eq(schema.tasks.id, blocked.id));
+  const [anchor] = await fixture.db
+    .select()
+    .from(schema.messages)
+    .where(eq(schema.messages.taskId, finished.id));
+  if (!anchor) throw new Error('Finished child anchor is missing');
+  const verifyRunId = newId();
+  await fixture.db.insert(schema.agentRuns).values({
+    id: verifyRunId,
+    orgId: fixture.orgId,
+    agentId: fixture.yardieId,
+    channelId: null,
+    triggerMessageId: anchor.id,
+    status: 'running',
+    turnSeq: 1,
+    hop: 0,
+    reason: 'verify',
+    taskId: finished.id,
+    transcript: { version: 1, turns: [] },
+  });
+  await approveTask(
+    { db: fixture.db, queue: fixture.queue, events: { publish() {} } },
+    {
+      orgId: fixture.orgId,
+      runId: verifyRunId,
+      agentId: fixture.yardieId,
+      turnSeq: 1,
+    },
+  );
+  const parentRun = (
+    await fixture.db
+      .select()
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.taskId, parent.id))
+  ).find(({ reason, status }) => reason === 'task' && status === 'queued');
+  expect(parentRun).toBeDefined();
+  const events = await fixture.engine.loadTaskEvents(fixture.orgId, parent.id);
+  expect(
+    events.some(
+      ({ kind, data }) =>
+        kind === 'started' &&
+        typeof data === 'object' &&
+        data !== null &&
+        'reason' in data &&
+        data.reason === 'child_done',
+    ),
+  ).toBe(true);
+  expect(
+    events.some(
+      ({ kind, data }) =>
+        kind === 'started' &&
+        typeof data === 'object' &&
+        data !== null &&
+        'blockedSiblings' in data &&
+        JSON.stringify(data).includes('Finished child'),
+    ),
+  ).toBe(true);
+  expect(parentRun).toBeDefined();
+  if (parentRun) await fixture.engine.executeRun(parentRun.id);
+  expect(resumedPrompt).toContain('Finished child');
+  expect(resumedPrompt).toContain('Blocked child: needs Finished child');
+  expect(resumedPrompt).toContain('resume_task');
 });
 
 it('creates and starts a task with its anchor, task run and queued job', async () => {
@@ -42,7 +551,7 @@ it('creates and starts a task with its anchor, task run and queued job', async (
     title: 'Review README',
     description: '',
     status: 'in_progress',
-    verifier: { id: fixture.yardieId },
+    verifier: { id: fixture.outsiderAgentId },
     createdBy: { kind: 'member', id: fixture.memberId },
   });
   const anchorRef = fixture.events.find(
@@ -69,6 +578,7 @@ it('creates and starts a task with its anchor, task run and queued job', async (
     triggerMessageId: anchor.id,
     status: 'queued',
   });
+  expect(task.verifier?.id).toBe(fixture.outsiderAgentId);
   expect(fixture.queue.jobs[0]).toMatchObject({
     payload: { runId },
     jobKey: `run:${runId}:1`,
@@ -511,7 +1021,7 @@ it('lets an assigned person submit evidence for verification and lets a creator 
   expect(verifyRun).toMatchObject({
     status: 'queued',
     channelId: null,
-    agentId: fixture.yardieId,
+    agentId: assignedToOther.verifier?.id,
   });
   expect(fixture.queue.jobs[0]?.jobKey).toBe(`run:${verifyRun?.id}:1`);
 
@@ -924,6 +1434,8 @@ it('does not start the assignee run until the verify run finishes rejecting', as
     criteria: ['The change is correct'],
     assigneeAgentId: fixture.yardieId,
   });
+  const verifierId = task.verifier?.id;
+  if (!verifierId) throw new Error('Independent verifier was not selected');
   const taskRunId = fixture.queue.jobs[0]?.payload.runId;
   if (!taskRunId) throw new Error('Task run was not queued');
   const [anchor] = await fixture.db
@@ -943,7 +1455,7 @@ it('does not start the assignee run until the verify run finishes rejecting', as
   await fixture.db.insert(schema.agentRuns).values({
     id: verifyRunId,
     orgId: fixture.orgId,
-    agentId: fixture.yardieId,
+    agentId: verifierId,
     channelId: fixture.channelId,
     triggerMessageId: anchor.id,
     status: 'running',
@@ -959,7 +1471,7 @@ it('does not start the assignee run until the verify run finishes rejecting', as
     {
       orgId: fixture.orgId,
       runId: verifyRunId,
-      agentId: fixture.yardieId,
+      agentId: verifierId,
       turnSeq: 1,
       reason: 'A correction is needed',
       failed: [task.criteria[0]?.id ?? ''],
@@ -1379,6 +1891,7 @@ it('cancels the task tree, its active runs, and rejects a non-creator non-owner'
     channelId: fixture.channelId,
     triggerMessageId: childMessageId,
     status: 'running',
+    turnSeq: 1,
     hop: 0,
     reason: 'task',
     taskId: childId,
@@ -1444,4 +1957,257 @@ it('allows a non-owner task creator to cancel their task', async () => {
     memberId,
   });
   expect(canceled.status).toBe('canceled');
+});
+
+it('adds one root task card and notifies the human creator on done, blocked, and canceled transitions', async () => {
+  const fixture = await createEngineFixture();
+  fixtures.push(fixture);
+  const done = await fixture.engine.createTask({
+    orgId: fixture.orgId,
+    originChannelId: fixture.channelId,
+    author: { kind: 'member', memberId: fixture.memberId },
+    title: 'Done root',
+    criteria: ['Done criterion'],
+    assignee: { kind: 'member', id: fixture.memberId },
+  });
+  const doneSignalStart = fixture.events.length;
+  await fixture.engine.completeHumanTask({
+    orgId: fixture.orgId,
+    taskId: done.id,
+    memberId: fixture.memberId,
+    summary: 'Finished',
+    evidence: [
+      { criterionId: done.criteria[0]!.id, text: 'Verified complete' },
+    ],
+  });
+
+  const blocked = await fixture.engine.createTask({
+    orgId: fixture.orgId,
+    originChannelId: fixture.channelId,
+    author: { kind: 'member', memberId: fixture.memberId },
+    title: 'Blocked root',
+    criteria: ['Blocked criterion'],
+    assignee: { kind: 'agent', id: fixture.yardieId },
+  });
+  const blockedRunId = fixture.queue.jobs.at(-1)?.payload.runId;
+  if (!blockedRunId) throw new Error('Blocked task run was not queued');
+  await fixture.db
+    .update(schema.agentRuns)
+    .set({ status: 'running' })
+    .where(eq(schema.agentRuns.id, blockedRunId));
+  const blockedEvents: unknown[] = [];
+  await reportTaskBlocker(
+    {
+      db: fixture.db,
+      queue: fixture.queue,
+      events: {
+        publish(event) {
+          blockedEvents.push(event);
+        },
+      },
+    },
+    {
+      orgId: fixture.orgId,
+      runId: blockedRunId,
+      agentId: fixture.yardieId,
+      turnSeq: 1,
+      reason: 'Need a decision',
+      needs: 'Human input',
+    },
+  );
+
+  const canceled = await fixture.engine.createTask({
+    orgId: fixture.orgId,
+    originChannelId: fixture.channelId,
+    author: { kind: 'member', memberId: fixture.memberId },
+    title: 'Canceled root',
+    criteria: ['Canceled criterion'],
+    assignee: { kind: 'agent', id: fixture.yardieId },
+  });
+  const canceledSignalStart = fixture.events.length;
+  await fixture.engine.cancelTask({
+    orgId: fixture.orgId,
+    taskId: canceled.id,
+    memberId: fixture.memberId,
+  });
+
+  async function completionRef(taskId: string) {
+    const rows = await fixture.db
+      .select({ id: schema.messages.id })
+      .from(schema.messages)
+      .where(eq(schema.messages.taskId, taskId));
+    const messages = await Promise.all(
+      rows.map(({ id }) => fixture.engine.loadMessage(id)),
+    );
+    return messages.flatMap((message) => {
+      const taskRef = (
+        message as typeof message & {
+          taskRef?: { id: string; status: string } | null;
+        }
+      ).taskRef;
+      return taskRef ? [{ message, taskRef }] : [];
+    });
+  }
+  const doneSignals = await completionRef(done.id);
+  const blockedSignals = await completionRef(blocked.id);
+  const canceledSignals = await completionRef(canceled.id);
+  expect(doneSignals).toHaveLength(1);
+  expect(doneSignals[0]?.taskRef).toEqual({ id: done.id, status: 'done' });
+  expect(doneSignals[0]?.message.author).toEqual({ kind: 'system' });
+  expect(blockedSignals).toHaveLength(1);
+  expect(blockedSignals[0]?.taskRef).toEqual({
+    id: blocked.id,
+    status: 'blocked',
+  });
+  expect(canceledSignals).toHaveLength(1);
+  expect(canceledSignals[0]?.taskRef).toEqual({
+    id: canceled.id,
+    status: 'canceled',
+  });
+  expect(
+    fixture.events.slice(doneSignalStart).filter((event) => {
+      const candidate = event as {
+        type?: string;
+        kind?: string;
+        taskId?: string;
+      };
+      return (
+        candidate.type === 'notification' &&
+        candidate.taskId === done.id &&
+        candidate.kind === 'task_done'
+      );
+    }),
+  ).toHaveLength(1);
+  expect(
+    blockedEvents.filter((event) => {
+      const candidate = event as {
+        type?: string;
+        kind?: string;
+        taskId?: string;
+      };
+      return (
+        candidate.type === 'notification' &&
+        candidate.taskId === blocked.id &&
+        candidate.kind === 'task_blocked'
+      );
+    }),
+  ).toHaveLength(1);
+  expect(
+    fixture.events.slice(canceledSignalStart).filter((event) => {
+      const candidate = event as {
+        type?: string;
+        kind?: string;
+        taskId?: string;
+      };
+      return (
+        candidate.type === 'notification' &&
+        candidate.taskId === canceled.id &&
+        candidate.kind === 'task_cancelled'
+      );
+    }),
+  ).toHaveLength(1);
+});
+
+it('publishes the approved root task card and notification after committing the approval', async () => {
+  const fixture = await createEngineFixture();
+  fixtures.push(fixture);
+  const task = await fixture.engine.createTask({
+    orgId: fixture.orgId,
+    originChannelId: fixture.channelId,
+    author: { kind: 'member', memberId: fixture.memberId },
+    title: 'Approved root',
+    criteria: ['Approval is committed'],
+    assignee: { kind: 'agent', id: fixture.yardieId },
+    verifierAgentId: fixture.outsiderAgentId,
+  });
+  const [anchor] = await fixture.db
+    .select({ id: schema.messages.id })
+    .from(schema.messages)
+    .where(eq(schema.messages.taskId, task.id));
+  if (!anchor) throw new Error('Approved task anchor missing');
+  const verifyRunId = newId();
+  await fixture.db.insert(schema.agentRuns).values({
+    id: verifyRunId,
+    orgId: fixture.orgId,
+    agentId: fixture.outsiderAgentId,
+    channelId: fixture.channelId,
+    triggerMessageId: anchor.id,
+    status: 'running',
+    turnSeq: 1,
+    hop: 0,
+    reason: 'verify',
+    taskId: task.id,
+    transcript: { version: 1, turns: [] },
+  });
+  await fixture.db
+    .update(schema.tasks)
+    .set({ status: 'in_review' })
+    .where(eq(schema.tasks.id, task.id));
+  const events: unknown[] = [];
+  let persistedWhenNotified = false;
+  await approveTask(
+    {
+      db: fixture.db,
+      events: {
+        async publish(event) {
+          events.push(event);
+          if (event.type !== 'notification') return;
+          const [updated] = await fixture.db
+            .select({ status: schema.tasks.status })
+            .from(schema.tasks)
+            .where(eq(schema.tasks.id, task.id));
+          const completion = await fixture.db
+            .select({ id: schema.messages.id })
+            .from(schema.messages)
+            .where(
+              and(
+                eq(schema.messages.taskId, task.id),
+                eq(schema.messages.taskRefStatus, 'done'),
+              ),
+            );
+          persistedWhenNotified =
+            updated?.status === 'done' && completion.length === 1;
+        },
+      },
+      queue: fixture.queue,
+    },
+    {
+      orgId: fixture.orgId,
+      runId: verifyRunId,
+      agentId: fixture.outsiderAgentId,
+      turnSeq: 1,
+    },
+  );
+
+  const completion = await fixture.engine.loadMessage(
+    (
+      await fixture.db
+        .select({ id: schema.messages.id })
+        .from(schema.messages)
+        .where(
+          and(
+            eq(schema.messages.taskId, task.id),
+            eq(schema.messages.taskRefStatus, 'done'),
+          ),
+        )
+    )[0]!.id,
+  );
+  expect(completion.taskRef).toEqual({ id: task.id, status: 'done' });
+  expect(persistedWhenNotified).toBe(true);
+  expect(events).toContainEqual(
+    expect.objectContaining({
+      type: 'message.created',
+      channelId: fixture.channelId,
+      taskId: task.id,
+    }),
+  );
+  expect(events).toContainEqual(
+    expect.objectContaining({
+      type: 'notification',
+      memberId: fixture.memberId,
+      kind: 'task_done',
+      taskId: task.id,
+      title: 'Approved root',
+    }),
+  );
 });

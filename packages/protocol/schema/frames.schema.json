@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Agents Yard runner protocol v6",
+  "title": "Agents Yard runner protocol v7",
   "oneOf": [
     {
       "$ref": "#/$defs/hello"
@@ -31,6 +31,30 @@
     },
     {
       "$ref": "#/$defs/cancel"
+    },
+    {
+      "$ref": "#/$defs/fsList"
+    },
+    {
+      "$ref": "#/$defs/fsRead"
+    },
+    {
+      "$ref": "#/$defs/fsWrite"
+    },
+    {
+      "$ref": "#/$defs/fsDelete"
+    },
+    {
+      "$ref": "#/$defs/fsMkdir"
+    },
+    {
+      "$ref": "#/$defs/fsMove"
+    },
+    {
+      "$ref": "#/$defs/fsResult"
+    },
+    {
+      "$ref": "#/$defs/agentFilesMigrationConflict"
     }
   ],
   "$defs": {
@@ -44,7 +68,7 @@
           "type": "string"
         },
         "protocolVersion": {
-          "const": 6
+          "const": 7
         },
         "os": {
           "type": "string"
@@ -94,8 +118,7 @@
           "const": "welcome"
         },
         "protocolVersion": {
-          "type": "integer",
-          "minimum": 6
+          "const": 7
         },
         "machineId": {
           "type": "string"
@@ -298,16 +321,34 @@
           "items": {
             "type": "string"
           }
+        },
+        "verify": { "type": "boolean" },
+        "verifyRoots": { "type": "array", "items": { "type": "string" } },
+        "orgId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "cwd": {
+          "type": "string",
+          "minLength": 1
+        },
+        "skills": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/skillWire"
+          }
         }
       },
       "required": [
+        "orgId",
         "runId",
         "agent",
         "sessionKey",
         "resumeSessionId",
         "systemPrompt",
         "prompt",
-        "toolToken"
+        "toolToken",
+        "cwd"
       ],
       "additionalProperties": false
     },
@@ -597,6 +638,294 @@
         }
       },
       "required": ["type", "id", "ok"],
+      "additionalProperties": false
+    },
+    "fsRoot": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "workspace"
+            }
+          },
+          "required": ["kind"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "enum": ["team", "agent"]
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": ["kind", "id"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "fsEntry": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": ["file", "directory", "symlink"]
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "modifiedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["name", "kind", "size", "modifiedAt"],
+      "additionalProperties": false
+    },
+    "fsError": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "enum": [
+            "machine_offline",
+            "invalid_path",
+            "not_found",
+            "already_exists",
+            "read_only",
+            "too_large",
+            "permission_denied",
+            "internal"
+          ]
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": ["code", "message"],
+      "additionalProperties": false
+    },
+    "fsList": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "fs.list"
+        },
+        "id": {
+          "type": "string"
+        },
+        "orgId": {
+          "type": "string"
+        },
+        "root": {
+          "$ref": "#/$defs/fsRoot"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": ["type", "id", "orgId", "root", "path"],
+      "additionalProperties": false
+    },
+    "fsRead": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "fs.read"
+        },
+        "id": {
+          "type": "string"
+        },
+        "orgId": {
+          "type": "string"
+        },
+        "root": {
+          "$ref": "#/$defs/fsRoot"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": ["type", "id", "orgId", "root", "path"],
+      "additionalProperties": false
+    },
+    "fsWrite": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "fs.write"
+        },
+        "id": {
+          "type": "string"
+        },
+        "orgId": {
+          "type": "string"
+        },
+        "root": {
+          "$ref": "#/$defs/fsRoot"
+        },
+        "path": {
+          "type": "string"
+        },
+        "contentBase64": {
+          "type": "string",
+          "maxLength": 13981016
+        }
+      },
+      "required": ["type", "id", "orgId", "root", "path", "contentBase64"],
+      "additionalProperties": false
+    },
+    "fsDelete": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "fs.delete"
+        },
+        "id": {
+          "type": "string"
+        },
+        "orgId": {
+          "type": "string"
+        },
+        "root": {
+          "$ref": "#/$defs/fsRoot"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": ["type", "id", "orgId", "root", "path"],
+      "additionalProperties": false
+    },
+    "fsMkdir": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "fs.mkdir"
+        },
+        "id": {
+          "type": "string"
+        },
+        "orgId": {
+          "type": "string"
+        },
+        "root": {
+          "$ref": "#/$defs/fsRoot"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": ["type", "id", "orgId", "root", "path"],
+      "additionalProperties": false
+    },
+    "fsMove": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "fs.move"
+        },
+        "id": {
+          "type": "string"
+        },
+        "orgId": {
+          "type": "string"
+        },
+        "root": {
+          "$ref": "#/$defs/fsRoot"
+        },
+        "from": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        }
+      },
+      "required": ["type", "id", "orgId", "root", "from", "to"],
+      "additionalProperties": false
+    },
+    "fsResult": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "fs.result"
+        },
+        "id": {
+          "type": "string"
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {},
+        "error": {
+          "$ref": "#/$defs/fsError"
+        }
+      },
+      "required": ["type", "id", "ok"],
+      "additionalProperties": false
+    },
+    "agentFilesMigrationConflict": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "agent.files_migration_conflict"
+        },
+        "agentId": {
+          "type": "string"
+        },
+        "legacyPath": {
+          "type": "string"
+        },
+        "activePath": {
+          "type": "string"
+        }
+      },
+      "required": ["type", "agentId", "legacyPath", "activePath"],
+      "additionalProperties": false
+    },
+    "skillFile": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "contentBase64": {
+          "type": "string",
+          "maxLength": 13981016
+        }
+      },
+      "required": ["name", "contentBase64"],
+      "additionalProperties": false
+    },
+    "skillWire": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "whenToUse": {
+          "type": "string"
+        },
+        "instructionsMarkdown": {
+          "type": "string"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/skillFile"
+          }
+        }
+      },
+      "required": ["id", "name", "whenToUse", "instructionsMarkdown", "files"],
       "additionalProperties": false
     }
   }

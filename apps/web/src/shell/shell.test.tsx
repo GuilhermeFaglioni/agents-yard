@@ -439,3 +439,18 @@ describe('Sidebar: item ativo por pathname+search e autorização', () => {
     expect(screen.getByRole('button', { name: T('newTeam') })).toBeTruthy();
   });
 });
+
+describe('passo 7: item Arquivos na lateral', () => {
+  it('fica abaixo de Tarefas, leva a /files e fica ativo na rota', () => {
+    const onNavigate = mock((_h: string) => {});
+    render(wrap(<Sidebar {...sbProps({ onNavigate, pathname: '/files' })} />));
+    const tasks = screen.getByRole('link', { name: `${T('tasksNavAll')} (3)` });
+    const files = screen.getByRole('link', { name: T('filesNavAll') });
+    expect(files.getAttribute('aria-current')).toBe('page');
+    expect(
+      tasks.compareDocumentPosition(files) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    fireEvent.click(files);
+    expect(onNavigate).toHaveBeenCalledWith('/files');
+  });
+});

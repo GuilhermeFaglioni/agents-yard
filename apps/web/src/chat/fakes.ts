@@ -1,4 +1,6 @@
+import { createFakeFiles } from '../files/fakeFiles';
 import { ApiError, type ChatApi } from './api';
+import { createFakePasso7 } from './fakePasso7';
 import { createFakeWorkspace } from './fakeWorkspace';
 import type { Realtime, RealtimeHandlers } from './realtime';
 import type {
@@ -201,6 +203,8 @@ export function createFakeChat() {
   ];
   const api: ChatApi = {
     ...ws.api,
+    ...createFakePasso7(ws).api,
+    ...createFakeFiles().api,
     createChannel: async (_o, input) => {
       const c = {
         ...fakeChannel(`c${++counter}`, input.name),

@@ -255,8 +255,10 @@ it('A7: mensagem em DM pessoa-pessoa publica unread ao outro membro', async () =
       }),
     );
     const notifications = (f.events as EngineEvent[]).filter(
-      (event): event is Extract<EngineEvent, { type: 'notification' }> =>
-        event.type === 'notification',
+      (
+        event,
+      ): event is Extract<EngineEvent, { type: 'notification'; kind: 'dm' }> =>
+        event.type === 'notification' && event.kind === 'dm',
     );
     expect(notifications).toHaveLength(1);
     expect(notifications[0]).toMatchObject({

@@ -12,8 +12,13 @@ import type { Realtime } from './chat/realtime';
 import { AgentsPage } from './pages/AgentsPage';
 import { AppLayout } from './pages/AppLayout';
 import { ChannelPage } from './pages/ChannelPage';
+import { FilesPage } from './pages/FilesPage';
 import { LoginPage } from './pages/LoginPage';
-import { SettingsPage } from './pages/SettingsPage';
+import {
+  SETTINGS_TABS,
+  SettingsPage,
+  type SettingsTab,
+} from './pages/SettingsPage';
 import { TasksPage } from './pages/TasksPage';
 
 export type SessionInfo = { user: { id: string; name: string; email: string } };
@@ -85,6 +90,8 @@ const channelRoute = createRoute({
   component: ChannelPage,
 });
 
+export type SettingsSearch = { tab?: SettingsTab };
+
 export type AgentsSearch = {
   tab?: 'agents' | 'teams';
   id?: string;
@@ -109,6 +116,11 @@ const agentsRoute = createRoute({
 const settingsRoute = createRoute({
   getParentRoute: () => appRoute,
   path: '/settings',
+  validateSearch: (search: Record<string, unknown>): SettingsSearch =>
+    typeof search.tab === 'string' &&
+    (SETTINGS_TABS as readonly string[]).includes(search.tab)
+      ? { tab: search.tab as SettingsTab }
+      : {},
   component: SettingsPage,
 });
 
@@ -120,6 +132,22 @@ const tasksRoute = createRoute({
   component: TasksPage,
 });
 
+export type FilesRouteSearch = { root?: string; file?: string };
+
+const filesRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/files',
+  validateSearch: (search: Record<string, unknown>): FilesRouteSearch => ({
+    ...(typeof search.root === 'string' && search.root
+      ? { root: search.root }
+      : {}),
+    ...(typeof search.file === 'string' && search.file
+      ? { file: search.file }
+      : {}),
+  }),
+  component: FilesPage,
+});
+
 export const routeTree = rootRoute.addChildren([
   loginRoute,
   appRoute.addChildren([
@@ -127,6 +155,7 @@ export const routeTree = rootRoute.addChildren([
     channelRoute,
     agentsRoute,
     tasksRoute,
+    filesRoute,
     settingsRoute,
   ]),
 ]);

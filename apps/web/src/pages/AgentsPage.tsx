@@ -9,6 +9,13 @@ import { AgentCard, TeamCard } from '../components/AgentCards';
 import { AgentConfigForm } from '../components/AgentConfigForm';
 import { AgentConversations } from '../components/AgentConversations';
 import { AgentActivityTab, AgentProfile } from '../components/AgentPanel';
+import {
+  AgentMemoryTab,
+  AgentSkillsTab,
+  AgentToolsTab,
+  TeamMemoryTab,
+  TeamSkillsTab,
+} from '../components/AgentTabs7';
 import { AvatarModal } from '../components/AvatarModal';
 import { NewAgentModal } from '../components/NewAgentModal';
 import { NewTeamModal } from '../components/NewTeamModal';
@@ -39,8 +46,22 @@ import { useToast } from '../ui/Toast';
 
 const route = getRouteApi('/app/agents');
 const NO_REALTIME: Realtime = { connect: () => () => {} };
-const AGENT_TABS = ['profile', 'conversations', 'activity', 'config'] as const;
-const TEAM_TABS = ['overview', 'members', 'config'] as const;
+const AGENT_TABS = [
+  'profile',
+  'tools',
+  'skills',
+  'memory',
+  'conversations',
+  'activity',
+  'config',
+] as const;
+const TEAM_TABS = [
+  'overview',
+  'members',
+  'skills',
+  'memory',
+  'config',
+] as const;
 export type AgentsTab = 'agents' | 'teams';
 
 export function AgentsPage() {
@@ -90,6 +111,9 @@ export function AgentsPage() {
         })
       }
       onOpenTask={(task) => void navigate({ to: '/tasks', search: { task } })}
+      onManageSkills={() =>
+        void navigate({ to: '/settings', search: { tab: 'skills' } })
+      }
       realtime={realtime}
       onMessage={(agentId) => void openDm(agentId)}
       onOpenChannel={(channelId) =>
@@ -132,6 +156,7 @@ export function AgentsView({
   onClearSelection,
   onNewHandled,
   onOpenTask,
+  onManageSkills,
   realtime = NO_REALTIME,
   onMessage,
   onOpenChannel,
@@ -155,6 +180,8 @@ export function AgentsView({
   onMessage?: ((agentId: string) => void) | undefined;
   onOpenChannel?: ((channelId: string) => void) | undefined;
   onOpenTask: (id: string) => void;
+  /** "Gerenciar skills" nas abas Skills: leva a `/settings?tab=skills`. */
+  onManageSkills?: (() => void) | undefined;
 }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
@@ -463,6 +490,9 @@ export function AgentsView({
         <SidePanel
           tabs={[
             { id: 'profile', label: t('agentPanelProfile') },
+            { id: 'tools', label: t('agentPanelTools') },
+            { id: 'skills', label: t('agentPanelSkills') },
+            { id: 'memory', label: t('agentPanelMemory') },
             { id: 'conversations', label: t('panelTabConversations') },
             { id: 'activity', label: t('agentPanelActivity') },
             ...(isOwner
@@ -483,6 +513,30 @@ export function AgentsView({
               )}
               onOpenTask={onOpenTask}
               onMessage={onMessage}
+            />
+          ) : agentTab === 'tools' ? (
+            <AgentToolsTab
+              api={api}
+              orgId={orgId}
+              agent={agent}
+              isOwner={isOwner}
+            />
+          ) : agentTab === 'skills' ? (
+            <AgentSkillsTab
+              key={agent.id}
+              api={api}
+              orgId={orgId}
+              agent={agent}
+              isOwner={isOwner}
+              onManageSkills={onManageSkills}
+            />
+          ) : agentTab === 'memory' ? (
+            <AgentMemoryTab
+              key={agent.id}
+              api={api}
+              orgId={orgId}
+              agent={agent}
+              isOwner={isOwner}
             />
           ) : agentTab === 'conversations' ? (
             <AgentConversations
@@ -528,17 +582,34 @@ export function AgentsView({
           tabs={[
             { id: 'overview', label: t('teamPanelOverview') },
             ...(isOwner
-              ? [
-                  { id: 'members' as const, label: t('teamPanelMembers') },
-                  { id: 'config' as const, label: t('teamPanelConfig') },
-                ]
+              ? [{ id: 'members' as const, label: t('teamPanelMembers') }]
+              : []),
+            { id: 'skills', label: t('teamPanelSkills') },
+            { id: 'memory', label: t('teamPanelMemory') },
+            ...(isOwner
+              ? [{ id: 'config' as const, label: t('teamPanelConfig') }]
               : []),
           ]}
-          tab={isOwner || teamTab === 'overview' ? teamTab : 'overview'}
+          tab={
+            isOwner || !['members', 'config'].includes(teamTab)
+              ? teamTab
+              : 'overview'
+          }
           onTab={setTeamTab}
         >
           {!team ? (
             <p className="ay-panel-hint">{t('teamPanelSelect')}</p>
+          ) : teamTab === 'skills' ? (
+            <TeamSkillsTab
+              key={team.id}
+              api={api}
+              orgId={orgId}
+              team={team}
+              isOwner={isOwner}
+              onManageSkills={onManageSkills}
+            />
+          ) : teamTab === 'memory' ? (
+            <TeamMemoryTab key={team.id} api={api} orgId={orgId} team={team} />
           ) : teamTab === 'overview' || !isOwner ? (
             <TeamOverview
               team={team}

@@ -11,6 +11,23 @@ import { newId, schema, seedWorkspace } from './index';
 import * as dbSchema from './schema';
 import { createTestDb } from './testing';
 
+it('keeps migration timestamps increasing so existing databases apply each migration', async () => {
+  const path = fileURLToPath(
+    new URL('../drizzle/meta/_journal.json', import.meta.url),
+  );
+  const journal = JSON.parse(await readFile(path, 'utf8')) as {
+    entries: { tag: string; when: number }[];
+  };
+  for (let index = 1; index < journal.entries.length; index++) {
+    const previous = journal.entries[index - 1]!;
+    const current = journal.entries[index]!;
+    expect(
+      current.when,
+      `${current.tag} must follow ${previous.tag}`,
+    ).toBeGreaterThan(previous.when);
+  }
+});
+
 it('A1: todas as tabelas do passo aceitam uma linha válida', async () => {
   const db = await createTestDb();
   try {
@@ -238,6 +255,30 @@ it('migrations 0003–0014 preserve populated agents, messages, runs, and legacy
     await cp(
       join(migrationsDir, '0014_bouncy_bastion.sql'),
       join(baselineDir, '0014_bouncy_bastion.sql'),
+    );
+    await cp(
+      join(migrationsDir, '0015_clean_nuke.sql'),
+      join(baselineDir, '0015_clean_nuke.sql'),
+    );
+    await cp(
+      join(migrationsDir, '0016_skill_catalog.sql'),
+      join(baselineDir, '0016_skill_catalog.sql'),
+    );
+    await cp(
+      join(migrationsDir, '0017_loose_wrecker.sql'),
+      join(baselineDir, '0017_loose_wrecker.sql'),
+    );
+    await cp(
+      join(migrationsDir, '0018_perpetual_ben_parker.sql'),
+      join(baselineDir, '0018_perpetual_ben_parker.sql'),
+    );
+    await cp(
+      join(migrationsDir, '0019_sparkling_sabretooth.sql'),
+      join(baselineDir, '0019_sparkling_sabretooth.sql'),
+    );
+    await cp(
+      join(migrationsDir, '0020_yielding_kronos.sql'),
+      join(baselineDir, '0020_yielding_kronos.sql'),
     );
     await writeFile(
       join(metadataDir, '_journal.json'),

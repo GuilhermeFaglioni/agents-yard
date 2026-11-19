@@ -1,9 +1,9 @@
 import type { ReactNode } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { linkifyPaths } from '../files/WorkspaceLinks';
 
-/** Realça @menção em texto simples (mensagens de pessoa e dentro do markdown do agente). */
-export function Mentions({ text }: { text: string }) {
+const mentionParts = (text: string) => {
   const parts = text.split(/(@[a-z0-9_]+)/i);
   return (
     <>
@@ -19,6 +19,11 @@ export function Mentions({ text }: { text: string }) {
       )}
     </>
   );
+};
+
+/** Realça @menção e converte caminhos do workspace em links (mensagens de pessoa e markdown do agente). */
+export function Mentions({ text }: { text: string }) {
+  return <>{linkifyPaths(text, mentionParts)}</>;
 }
 
 const withMentions = (children: ReactNode): ReactNode =>
@@ -49,6 +54,13 @@ export function Markdown({ text }: { text: string }) {
             <a {...props} target="_blank" rel="noopener noreferrer">
               {children}
             </a>
+          ),
+          code: ({ node: _node, className, children, ...props }) => (
+            <code className={className} {...props}>
+              {!className && typeof children === 'string'
+                ? linkifyPaths(children, (x) => x)
+                : children}
+            </code>
           ),
           p: ({ node: _node, children }) => <p>{withMentions(children)}</p>,
           li: ({ node: _node, children, ...props }) => (

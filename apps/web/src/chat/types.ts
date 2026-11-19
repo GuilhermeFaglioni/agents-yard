@@ -44,6 +44,11 @@ export type MessageDTO = {
   runId: string | null;
   /** Mensagem `system` que ancora o cartão da tarefa (passo 4); opcional até o servidor entregar. */
   taskId?: string | null;
+  /** Mensagem `system` que reabre o cartão da tarefa quando a raiz fecha. */
+  taskRef?: {
+    id: string;
+    status: 'done' | 'blocked' | 'canceled';
+  } | null;
   /** Raiz da cadeia (§6); opcional para tolerar servidor anterior ao passo 3. */
   rootMessageId?: string | null;
   /** Mensagem enviada por `send_message` dentro de uma tarefa (selo "via tarefa"). */
@@ -57,8 +62,24 @@ export type RunReason =
   | 'task'
   | 'verify'
   | 'dm'
-  | 'message';
+  | 'message'
+  | `child_${string}`;
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+
+/** Passo 7 §1: ferramentas nativas configuráveis por agente. */
+export const TOOL_NAMES = [
+  'Read',
+  'Glob',
+  'Grep',
+  'Write',
+  'Edit',
+  'Bash',
+  'WebFetch',
+  'WebSearch',
+] as const;
+export type ToolName = (typeof TOOL_NAMES)[number];
+export const DEFAULT_TOOLS: readonly ToolName[] = TOOL_NAMES.slice(0, 6);
+export const MEMORY_LIMIT = 8000;
 
 export type AgentDTO = {
   id: string;
@@ -69,6 +90,8 @@ export type AgentDTO = {
   model: string | null;
   effort: Effort | null;
   role: 'agent' | 'workspace_bot';
+  /** Passo 7: ferramentas nativas habilitadas. */
+  tools: ToolName[];
   avatar: unknown | null;
   machineId: string | null;
   createdAt: string;
@@ -153,7 +176,12 @@ export type StepDTO = {
     | 'delegate'
     | 'silent'
     | 'message_sent'
-    | 'final';
+    | 'final'
+    | 'memory_updated'
+    | 'team_memory_updated'
+    | 'skill_used';
+  /** Passos de memória/skill: só modo, contagem e ids, nunca o texto (passo 7 §1). */
+  data?: Record<string, unknown>;
   /** Só em passo `message_sent`: destino ("#canal", "@handle" ou nome) e a conversa/mensagem. */
   to?: string;
   targetChannelId?: string;
@@ -285,7 +313,9 @@ export type TaskEventKind =
   | 'edited'
   | 'waiting_children'
   | 'message_sent'
-  | 'run_summary';
+  | 'run_summary'
+  | 'review_verdict'
+  | 'fix_round';
 
 export type TaskEventDTO = {
   id: string;
@@ -324,12 +354,37 @@ export type ChannelEvent =
   | { type: 'question.updated'; question: QuestionDTO };
 
 /** Toast de DM recebida (§5): só chega a quem não está vendo a conversa. */
-export type NotificationEvent = {
+export type DmNotificationEvent = {
   type: 'notification';
   kind: 'dm';
   channelId: string;
   from: MemberRef;
   preview: string;
+};
+
+/** Passo 7.16: a tarefa raiz chegou a um estado final (privada ao destinatário). */
+export type TaskNotificationEvent = {
+  type: 'notification';
+  kind: 'task_done' | 'task_blocked' | 'task_cancelled';
+  channelId: string | null;
+  taskId: string;
+  title: string;
+};
+export type NotificationEvent = DmNotificationEvent | TaskNotificationEvent;
+
+/** Execução da árvore de uma tarefa, com até 50 passos (`GET /tasks/:id/runs`). */
+export type TaskRunDTO = Omit<RunDTO, 'channelId'> & {
+  channelId: string | null;
+  steps: StepDTO[];
+};
+export type TaskRunsDTO = { rootTaskId: string; runs: TaskRunDTO[] };
+
+/** Algo mudou numa execução da árvore: a web busca de novo `GET /tasks/:rootTaskId/runs`. */
+export type TaskRunsEvent = {
+  type: 'task.runs.updated';
+  rootTaskId: string;
+  taskId: string;
+  runId: string;
 };
 
 /** DM agente↔agente de um agente (`GET /agents/:id/dms`). */
@@ -340,11 +395,46 @@ export type AgentDmDTO = {
   lastAt: string | null;
 };
 
+/** Passo 7 §5: mutação de arquivo concluída no runner (a tela de Arquivos revalida). */
+export type FileEvent = {
+  type: 'file.changed';
+  orgId: string;
+  root: FileRoot;
+  path: string;
+  action: 'write' | 'mkdir' | 'move' | 'delete';
+};
+
+/** Passo 7 §5: cadastro de skill mudou (metadados seguros; a web revalida). */
+export type SkillEvent = {
+  type: 'skill.updated' | 'skill.deleted';
+  skillId: string;
+};
+
+export type SkillScope = 'workspace' | 'teams' | 'agents';
+/** Metadados da skill; nunca instruções nem bytes de anexo. */
+export type SkillDTO = {
+  id: string;
+  name: string;
+  whenToUse: string;
+  scope: SkillScope;
+  teamIds: string[];
+  agentIds: string[];
+  fileNames: string[];
+  hasInstructions: boolean;
+};
+
 export type ServerEvent =
   | ChannelEvent
   | TeamEvent
   | TaskEvent
-  | NotificationEvent;
+  | NotificationEvent
+  | TaskRunsEvent
+  | FileEvent
+  | FilesMigrationConflictEvent
+  | SkillEvent;
+
+export const isSkillEvent = (e: ServerEvent): e is SkillEvent =>
+  e.type.startsWith('skill.');
 
 /** Mensagem de agente vinculada a uma tarefa (R5): `channelId` chega nulo para tarefa sem canal. */
 export const isTaskMessage = (
@@ -352,10 +442,37 @@ export const isTaskMessage = (
 ): e is Extract<ChannelEvent, { type: 'message.created' }> =>
   e.type === 'message.created' && !!e.message.taskId;
 
+export const isFileEvent = (e: ServerEvent): e is FileEvent =>
+  e.type === 'file.changed';
+
 export const isTaskEvent = (e: ServerEvent): e is TaskEvent =>
-  e.type.startsWith('task.');
+  e.type === 'task.updated' || e.type === 'task.event';
 
 export const isTeamEvent = (e: ServerEvent): e is TeamEvent =>
-  e.type.startsWith('channel.') ||
-  e.type.startsWith('agent.') ||
-  e.type.startsWith('team.');
+  e.type !== 'agent.files_migration_conflict' &&
+  (e.type.startsWith('channel.') ||
+    e.type.startsWith('agent.') ||
+    e.type.startsWith('team.'));
+
+/** Passo 7: o runner renomeou a pasta legada do agente para `*-legado` (só o dono recebe). */
+export type FilesMigrationConflictEvent = {
+  type: 'agent.files_migration_conflict';
+  agentId: string;
+  legacyPath: string;
+  activePath: string;
+};
+export const isMigrationConflict = (
+  e: ServerEvent,
+): e is FilesMigrationConflictEvent =>
+  e.type === 'agent.files_migration_conflict';
+
+/** Passo 7 §5: raiz de arquivos e entrada de listagem. */
+export type FileRoot =
+  | { kind: 'workspace' }
+  | { kind: 'team' | 'agent'; id: string };
+export type FileEntry = {
+  name: string;
+  kind: 'file' | 'directory' | 'symlink';
+  size: number;
+  modifiedAt: string;
+};

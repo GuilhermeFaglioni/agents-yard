@@ -3,6 +3,7 @@ import {
   type AnyPgColumn,
   boolean,
   check,
+  customType,
   index,
   integer,
   jsonb,
@@ -17,6 +18,11 @@ import {
 
 const createdAt = () =>
   timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
+const bytea = customType<{ data: Buffer; driverData: Buffer }>({
+  dataType() {
+    return 'bytea';
+  },
+});
 
 export const user = pgTable('user', {
   id: text('id').primaryKey(),
@@ -184,6 +190,11 @@ export const agents = pgTable(
     name: text('name').notNull(),
     handle: text('handle').notNull(),
     instructions: text('instructions').notNull(),
+    tools: jsonb('tools')
+      .$type<string[]>()
+      .notNull()
+      .default(['Read', 'Glob', 'Grep', 'Write', 'Edit', 'Bash']),
+    memory: text('memory').notNull().default(''),
     brain: text('brain').notNull(),
     model: text('model'),
     description: text('description').notNull().default(''),
@@ -205,6 +216,14 @@ export const agents = pgTable(
       sql`char_length(${table.name}) between 1 and 80`,
     ),
     check('agents_brain_check', sql`${table.brain} = 'claude_code'`),
+    check(
+      'agents_tools_check',
+      sql`jsonb_typeof(${table.tools}) = 'array' and jsonb_array_length(${table.tools}) <= 8 and ${table.tools} <@ '["Read","Glob","Grep","Write","Edit","Bash","WebFetch","WebSearch"]'::jsonb`,
+    ),
+    check(
+      'agents_memory_length_check',
+      sql`char_length(${table.memory}) <= 8000`,
+    ),
     check(
       'agents_description_length_check',
       sql`char_length(${table.description}) <= 280`,
@@ -228,6 +247,7 @@ export const teams = pgTable(
       .references(() => organizations.id),
     name: text('name').notNull(),
     description: text('description').notNull().default(''),
+    memory: text('memory').notNull().default(''),
     avatar: jsonb('avatar'),
     leaderAgentId: text('leader_agent_id')
       .notNull()
@@ -247,6 +267,10 @@ export const teams = pgTable(
       'teams_description_length_check',
       sql`char_length(${table.description}) <= 280`,
     ),
+    check(
+      'teams_memory_length_check',
+      sql`char_length(${table.memory}) <= 8000`,
+    ),
   ],
 );
 export const teamMembers = pgTable(
@@ -260,6 +284,72 @@ export const teamMembers = pgTable(
       .references(() => agents.id),
   },
   (table) => [primaryKey({ columns: [table.teamId, table.agentId] })],
+);
+export const skills = pgTable(
+  'skills',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    whenToUse: text('when_to_use').notNull(),
+    instructionsMarkdown: text('instructions_markdown').notNull().default(''),
+    scope: text('scope').notNull(),
+    createdAt: createdAt(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    check(
+      'skills_scope_check',
+      sql`${table.scope} in ('workspace', 'teams', 'agents')`,
+    ),
+  ],
+);
+export const skillTeams = pgTable(
+  'skill_teams',
+  {
+    skillId: text('skill_id')
+      .notNull()
+      .references(() => skills.id, { onDelete: 'cascade' }),
+    teamId: text('team_id')
+      .notNull()
+      .references(() => teams.id, { onDelete: 'cascade' }),
+  },
+  (table) => [primaryKey({ columns: [table.skillId, table.teamId] })],
+);
+export const skillAgents = pgTable(
+  'skill_agents',
+  {
+    skillId: text('skill_id')
+      .notNull()
+      .references(() => skills.id, { onDelete: 'cascade' }),
+    agentId: text('agent_id')
+      .notNull()
+      .references(() => agents.id, { onDelete: 'cascade' }),
+  },
+  (table) => [primaryKey({ columns: [table.skillId, table.agentId] })],
+);
+export const skillFiles = pgTable(
+  'skill_files',
+  {
+    id: text('id').primaryKey(),
+    skillId: text('skill_id')
+      .notNull()
+      .references(() => skills.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    content: bytea('content').notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    unique('skill_files_skill_name_unique').on(table.skillId, table.name),
+    check(
+      'skill_files_content_size_check',
+      sql`octet_length(${table.content}) <= 10485760`,
+    ),
+  ],
 );
 export const messages = pgTable(
   'messages',
@@ -277,6 +367,7 @@ export const messages = pgTable(
     hop: integer('hop').notNull(),
     runId: text('run_id').references((): AnyPgColumn => agentRuns.id),
     taskId: text('task_id').references((): AnyPgColumn => tasks.id),
+    taskRefStatus: text('task_ref_status'),
     sentByTaskId: text('sent_by_task_id').references(
       (): AnyPgColumn => tasks.id,
     ),
@@ -299,6 +390,10 @@ export const messages = pgTable(
       sql`char_length(${table.body}) between 1 and 20000 and length(btrim(${table.body})) > 0`,
     ),
     check('messages_hop_check', sql`${table.hop} >= 0`),
+    check(
+      'messages_task_ref_status_check',
+      sql`${table.taskRefStatus} is null or (${table.authorKind} = 'system' and ${table.taskId} is not null and ${table.taskRefStatus} in ('done', 'blocked', 'canceled'))`,
+    ),
     check(
       'messages_client_id_length_check',
       sql`${table.clientId} is null or char_length(${table.clientId}) <= 64`,
@@ -337,6 +432,7 @@ export const agentRuns = pgTable(
     attempts: integer('attempts').notNull().default(0),
     transcript: jsonb('transcript').notNull(),
     brainSessionId: text('brain_session_id'),
+    brainSessionPromptHash: text('brain_session_prompt_hash'),
     errorCode: text('error_code'),
     errorMessage: text('error_message'),
     reason: text('reason').notNull().default('mention'),
@@ -362,7 +458,7 @@ export const agentRuns = pgTable(
     check('agent_runs_hop_check', sql`${table.hop} >= 0`),
     check(
       'agent_runs_reason_check',
-      sql`${table.reason} in ('mention', 'chief', 'handoff', 'task', 'verify', 'dm', 'message')`,
+      sql`${table.reason} in ('mention', 'chief', 'handoff', 'task', 'verify', 'dm', 'message') or left(${table.reason}, 6) = 'child_'`,
     ),
   ],
 );
@@ -389,9 +485,7 @@ export const tasks = pgTable(
     assigneeAgentId: text('assignee_agent_id').references(() => agents.id),
     assigneeTeamId: text('assignee_team_id').references(() => teams.id),
     assigneeMemberId: text('assignee_member_id').references(() => members.id),
-    verifierAgentId: text('verifier_agent_id')
-      .notNull()
-      .references(() => agents.id),
+    verifierAgentId: text('verifier_agent_id').references(() => agents.id),
     createdByMemberId: text('created_by_member_id').references(
       () => members.id,
     ),
@@ -479,7 +573,7 @@ export const taskEvents = pgTable(
     unique('task_events_task_seq_unique').on(table.taskId, table.seq),
     check(
       'task_events_kind_check',
-      sql`${table.kind} in ('created', 'started', 'submitted', 'approved', 'rejected', 'blocked', 'unblocked', 'child_blocked', 'commented', 'canceled', 'reminded', 'edited', 'waiting_children', 'message_sent', 'run_summary')`,
+      sql`${table.kind} in ('created', 'started', 'submitted', 'approved', 'rejected', 'blocked', 'unblocked', 'child_blocked', 'commented', 'canceled', 'reminded', 'edited', 'waiting_children', 'message_sent', 'run_summary', 'review_verdict', 'fix_round')`,
     ),
   ],
 );
@@ -503,7 +597,7 @@ export const agentRunSteps = pgTable(
     check('agent_run_steps_seq_check', sql`${table.seq} >= 1`),
     check(
       'agent_run_steps_kind_check',
-      sql`${table.kind} in ('context', 'model_call', 'message', 'error', 'tool_call', 'tool_result', 'approval', 'question', 'silent', 'delegate', 'task', 'message_sent')`,
+      sql`${table.kind} in ('context', 'model_call', 'message', 'error', 'tool_call', 'tool_result', 'approval', 'question', 'silent', 'delegate', 'task', 'message_sent', 'memory_updated', 'team_memory_updated', 'skill_used')`,
     ),
   ],
 );

@@ -13,6 +13,8 @@ import {
   publishTaskChanges,
   rejectTask,
   reportTaskBlocker,
+  resumeTask,
+  submitTaskReview,
 } from '../tasks';
 import type { EngineEvent, StepDTO } from '../types';
 import { actionHash } from './hash';
@@ -103,8 +105,12 @@ export type ToolDef = {
     | 'create_task'
     | 'complete_task'
     | 'report_blocker'
+    | 'resume_task'
     | 'approve_task'
-    | 'reject_task';
+    | 'reject_task'
+    | 'update_memory'
+    | 'update_team_memory'
+    | 'submit_review';
   description: string;
   inputSchema: Record<string, unknown>;
 };
@@ -125,6 +131,8 @@ function validPermissionInput(tool: string, value: unknown) {
     'Write',
     'NotebookEdit',
     'ask_user',
+    'WebFetch',
+    'WebSearch',
   ];
   if (!supported.includes(tool)) return true;
   const input = asRecord(value);
@@ -132,6 +140,16 @@ function validPermissionInput(tool: string, value: unknown) {
   if (tool === 'Bash')
     return typeof input.command === 'string' && input.command.trim().length > 0;
   if (tool === 'ask_user') return true;
+  if (tool === 'WebFetch') {
+    if (typeof input.url !== 'string') return false;
+    try {
+      return ['http:', 'https:'].includes(new URL(input.url).protocol);
+    } catch {
+      return false;
+    }
+  }
+  if (tool === 'WebSearch')
+    return typeof input.query === 'string' && Boolean(input.query.trim());
   const path =
     input.file_path ?? input.path ?? input.notebook_path ?? input.base_path;
   if (tool === 'Glob' || tool === 'Grep')
@@ -654,6 +672,57 @@ export function createToolGateway(deps: {
         },
       },
     ];
+    if (run && run.reason !== 'verify') {
+      tools.push({
+        name: 'update_memory',
+        description: 'Atualize a memória persistente deste agente.',
+        inputSchema: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['mode', 'text'],
+          properties: {
+            mode: { type: 'string', enum: ['append', 'replace'] },
+            text: { type: 'string', maxLength: 8000 },
+          },
+        },
+      });
+      const agentTeams = await db
+        .select({ id: schema.teams.id })
+        .from(schema.teams)
+        .leftJoin(
+          schema.teamMembers,
+          and(
+            eq(schema.teamMembers.teamId, schema.teams.id),
+            eq(schema.teamMembers.agentId, ctx.agentId),
+          ),
+        )
+        .where(
+          and(
+            eq(schema.teams.orgId, ctx.orgId),
+            isNull(schema.teams.deletedAt),
+            or(
+              eq(schema.teamMembers.agentId, ctx.agentId),
+              eq(schema.teams.leaderAgentId, ctx.agentId),
+            ),
+          ),
+        );
+      if (agentTeams.length > 0)
+        tools.push({
+          name: 'update_team_memory',
+          description:
+            'Atualize a memória compartilhada de um time ao qual você pertence; informe team se houver mais de uma opção.',
+          inputSchema: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['mode', 'text'],
+            properties: {
+              mode: { type: 'string', enum: ['append', 'replace'] },
+              text: { type: 'string', maxLength: 8000 },
+              team: { type: 'string', minLength: 1 },
+            },
+          },
+        });
+    }
     if (run?.taskId && run.reason === 'task')
       tools.push(
         {
@@ -686,7 +755,7 @@ export function createToolGateway(deps: {
         {
           name: 'report_blocker',
           description:
-            'Marque a tarefa como impedida e informe o que precisa para avançar.',
+            'Marque a tarefa como impedida e informe o que precisa para avançar. Esperar por uma subtarefa irmã é válido; o líder receberá um aviso e poderá retomar você quando a dependência terminar.',
           inputSchema: {
             type: 'object',
             additionalProperties: false,
@@ -697,7 +766,49 @@ export function createToolGateway(deps: {
             },
           },
         },
+        {
+          name: 'resume_task',
+          description:
+            'Retome uma subtarefa impedida por um agente quando a dependência estiver satisfeita.',
+          inputSchema: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['taskId', 'note'],
+            properties: {
+              taskId: { type: 'string', minLength: 1 },
+              note: { type: 'string', maxLength: 4000 },
+            },
+          },
+        },
       );
+    if (run?.taskId && run.reason === 'task') {
+      const [reviewTask] = await db
+        .select({ parentTaskId: schema.tasks.parentTaskId })
+        .from(schema.tasks)
+        .where(eq(schema.tasks.id, run.taskId));
+      if (reviewTask?.parentTaskId)
+        tools.push({
+          name: 'submit_review',
+          description:
+            'Registre o veredito formal desta subtarefa de revisão. Em changes_requested, liste apontamentos acionáveis.',
+          inputSchema: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['verdict', 'findings'],
+            properties: {
+              verdict: {
+                type: 'string',
+                enum: ['approved', 'changes_requested'],
+              },
+              findings: {
+                type: 'array',
+                maxItems: 20,
+                items: { type: 'string', minLength: 1, maxLength: 2000 },
+              },
+            },
+          },
+        });
+    }
     if (run?.taskId && run.reason === 'verify')
       tools.push(
         {
@@ -790,12 +901,140 @@ export function createToolGateway(deps: {
         behavior: 'deny' as const,
         message: `Entrada inválida para ${req.tool}. Envie os campos obrigatórios ou escolha uma ferramenta disponível.`,
       };
+    if (req.tool === 'WebFetch' || req.tool === 'WebSearch') {
+      const [[agent], [run]] = await Promise.all([
+        db
+          .select({ tools: schema.agents.tools })
+          .from(schema.agents)
+          .where(
+            and(
+              eq(schema.agents.id, ctx.agentId),
+              eq(schema.agents.orgId, ctx.orgId),
+            ),
+          ),
+        db
+          .select({ reason: schema.agentRuns.reason })
+          .from(schema.agentRuns)
+          .where(
+            and(
+              eq(schema.agentRuns.id, ctx.runId),
+              eq(schema.agentRuns.orgId, ctx.orgId),
+              eq(schema.agentRuns.turnSeq, ctx.turnSeq),
+            ),
+          ),
+      ]);
+      if (
+        run?.reason !== 'verify' &&
+        (agent?.tools ?? []).includes(req.tool as never)
+      )
+        return { behavior: 'allow' as const, updatedInput: req.input };
+      return {
+        behavior: 'deny' as const,
+        message: `A ferramenta ${req.tool} não está habilitada neste turno.`,
+      };
+    }
     const readOnlyPaths: string[] = [];
     let sharedPaths: string[] = [];
-    if (
-      ['Read', 'Glob', 'Grep', 'Write', 'Edit', 'NotebookEdit'].includes(
-        req.tool,
+    const pathParts = resolve(req.workdir).split('/');
+    const orgsIndex = pathParts.lastIndexOf('orgs');
+    const runnerHome =
+      orgsIndex >= 0
+        ? pathParts.slice(0, orgsIndex).join('/') || '/'
+        : resolve(req.home, '.agents-yard-runner');
+    const orgRoot = resolve(runnerHome, 'orgs', ctx.orgId);
+    const ownRoot = resolve(orgRoot, 'agents', ctx.agentId);
+    sharedPaths.push(resolve(orgRoot, 'workspace'), ownRoot);
+    let isVerify = false;
+    const memberships = await db
+      .select({ id: schema.teams.id })
+      .from(schema.teams)
+      .leftJoin(
+        schema.teamMembers,
+        and(
+          eq(schema.teamMembers.teamId, schema.teams.id),
+          eq(schema.teamMembers.agentId, ctx.agentId),
+        ),
       )
+      .where(
+        and(
+          eq(schema.teams.orgId, ctx.orgId),
+          isNull(schema.teams.deletedAt),
+          or(
+            eq(schema.teamMembers.agentId, ctx.agentId),
+            eq(schema.teams.leaderAgentId, ctx.agentId),
+          ),
+        ),
+      );
+    sharedPaths.push(
+      ...memberships.map(({ id }) => resolve(orgRoot, 'teams', id)),
+    );
+    const eligibleSkills = await db
+      .select({ id: schema.skills.id, scope: schema.skills.scope })
+      .from(schema.skills)
+      .where(eq(schema.skills.orgId, ctx.orgId));
+    const eligibleSkillIds: string[] = [];
+    const agentSkillTargets = await db
+      .select({ skillId: schema.skillAgents.skillId })
+      .from(schema.skillAgents)
+      .where(eq(schema.skillAgents.agentId, ctx.agentId));
+    const teamSkillTargets = memberships.length
+      ? await db
+          .select({
+            skillId: schema.skillTeams.skillId,
+            teamId: schema.skillTeams.teamId,
+          })
+          .from(schema.skillTeams)
+          .where(
+            inArray(
+              schema.skillTeams.teamId,
+              memberships.map(({ id }) => id),
+            ),
+          )
+      : [];
+    const [activeTaskTeam] = await db
+      .select({
+        teamId: schema.tasks.assigneeTeamId,
+        reason: schema.agentRuns.reason,
+      })
+      .from(schema.agentRuns)
+      .innerJoin(schema.tasks, eq(schema.tasks.id, schema.agentRuns.taskId))
+      .where(
+        and(
+          eq(schema.agentRuns.id, ctx.runId),
+          eq(schema.agentRuns.orgId, ctx.orgId),
+        ),
+      );
+    for (const skill of eligibleSkills) {
+      if (skill.scope === 'workspace') eligibleSkillIds.push(skill.id);
+      else if (
+        skill.scope === 'agents' &&
+        agentSkillTargets.some(({ skillId }) => skillId === skill.id)
+      )
+        eligibleSkillIds.push(skill.id);
+      else if (
+        skill.scope === 'teams' &&
+        activeTaskTeam?.reason !== 'verify' &&
+        activeTaskTeam?.teamId &&
+        teamSkillTargets.some(
+          ({ skillId, teamId }) =>
+            skillId === skill.id && teamId === activeTaskTeam.teamId,
+        )
+      )
+        eligibleSkillIds.push(skill.id);
+    }
+    const skillRoots = eligibleSkillIds.map((id) =>
+      resolve(orgRoot, 'skills', id),
+    );
+    if (
+      [
+        'Read',
+        'Glob',
+        'Grep',
+        'Write',
+        'Edit',
+        'NotebookEdit',
+        'Bash',
+      ].includes(req.tool)
     ) {
       const teamLeader = alias(schema.agents, 'task_team_leader');
       const [run] = await db
@@ -803,6 +1042,7 @@ export function createToolGateway(deps: {
           reason: schema.agentRuns.reason,
           taskId: schema.agentRuns.taskId,
           rootTaskId: schema.tasks.rootTaskId,
+          assigneeTeamId: schema.tasks.assigneeTeamId,
           runStatus: schema.agentRuns.status,
           turnSeq: schema.agentRuns.turnSeq,
           taskStatus: schema.tasks.status,
@@ -842,9 +1082,10 @@ export function createToolGateway(deps: {
         ((run.reason === 'task' && run.taskStatus === 'in_progress') ||
           (run.reason === 'verify' && run.taskStatus === 'in_review'))
       ) {
+        isVerify = run.reason === 'verify';
         const rootTaskId = run.rootTaskId ?? run.taskId;
         const sharedPath = resolve(
-          dirname(dirname(req.workdir)),
+          runnerHome,
           'tasks',
           rootTaskId.slice(0, 12),
         );
@@ -886,27 +1127,48 @@ export function createToolGateway(deps: {
                 )
                 .limit(1)
             : [];
-          if (assignedDirectly || teamMembership) sharedPaths = [sharedPath];
+          if (assignedDirectly || teamMembership) sharedPaths.push(sharedPath);
         }
         if (run.reason === 'verify') {
-          sharedPaths = [sharedPath];
-          if (run.assigneeId && run.assigneeHandle)
+          sharedPaths = [];
+          const [treeRoot] = run.rootTaskId
+            ? await db
+                .select({ assigneeTeamId: schema.tasks.assigneeTeamId })
+                .from(schema.tasks)
+                .where(
+                  and(
+                    eq(schema.tasks.id, run.rootTaskId),
+                    eq(schema.tasks.orgId, ctx.orgId),
+                  ),
+                )
+            : [];
+          if (run.assigneeId)
+            readOnlyPaths.push(resolve(orgRoot, 'agents', run.assigneeId));
+          if (run.assigneeTeamId)
+            readOnlyPaths.push(resolve(orgRoot, 'teams', run.assigneeTeamId));
+          if (treeRoot?.assigneeTeamId)
             readOnlyPaths.push(
-              resolve(
-                dirname(req.workdir),
-                `${run.assigneeHandle}-${run.assigneeId.slice(0, 8)}`,
-              ),
+              resolve(orgRoot, 'teams', treeRoot.assigneeTeamId),
             );
           readOnlyPaths.push(sharedPath);
         }
       }
     }
+    if (isVerify) sharedPaths = [];
+    else readOnlyPaths.push(...skillRoots);
     const evaluation = evaluate(req.tool, req.input, req.workdir, req.home, {
       readOnlyPaths,
       sharedPaths,
+      runnerHome,
     });
     if (evaluation.decision === 'allow')
       return { behavior: 'allow' as const, updatedInput: req.input };
+    if (isVerify)
+      return {
+        behavior: 'deny' as const,
+        message:
+          'Execuções verify só podem acessar a cópia temporária fornecida.',
+      };
     if (evaluation.decision === 'deny')
       return { behavior: 'deny' as const, message: evaluation.message };
     return createApproval(
@@ -924,8 +1186,10 @@ export function createToolGateway(deps: {
       | 'create_task'
       | 'complete_task'
       | 'report_blocker'
+      | 'resume_task'
       | 'approve_task'
-      | 'reject_task',
+      | 'reject_task'
+      | 'submit_review',
     input: unknown,
   ) {
     let taskId: string | null = null;
@@ -1100,6 +1364,35 @@ export function createToolGateway(deps: {
             content: 'Tarefa enviada para verificação.',
             isError: false,
           };
+        } else if (action === 'submit_review') {
+          if (
+            (data.verdict !== 'approved' &&
+              data.verdict !== 'changes_requested') ||
+            !Array.isArray(data.findings) ||
+            data.findings.some((finding) => typeof finding !== 'string')
+          )
+            throw new Error('Entrada inválida para submit_review.');
+          const review = await submitTaskReview(
+            { db, queue, events, clock },
+            {
+              ...taskInput,
+              verdict: data.verdict,
+              findings: data.findings as string[],
+            },
+          );
+          result = review.blocked
+            ? {
+                content:
+                  'Limite de revisões excedido; a tarefa raiz foi bloqueada para decisão humana.',
+                isError: false,
+              }
+            : {
+                content:
+                  review.verdict === 'approved'
+                    ? 'Revisão aprovada.'
+                    : 'Apontamentos registrados; o responsável da tarefa pai foi chamado.',
+                isError: false,
+              };
         } else if (action === 'report_blocker') {
           if (typeof data.reason !== 'string' || typeof data.needs !== 'string')
             throw new Error('Entrada inválida para report_blocker.');
@@ -1112,6 +1405,22 @@ export function createToolGateway(deps: {
             },
           );
           result = { content: 'Impedimento registrado.', isError: false };
+        } else if (action === 'resume_task') {
+          if (typeof data.taskId !== 'string' || typeof data.note !== 'string')
+            throw new Error('Entrada inválida para resume_task.');
+          await resumeTask(
+            { db, queue, events },
+            {
+              orgId: ctx.orgId,
+              taskId: data.taskId,
+              actor: { kind: 'agent', id: ctx.agentId },
+              note: data.note,
+            },
+          );
+          result = {
+            content: 'Tarefa retomada e responsável chamado.',
+            isError: false,
+          };
         } else if (action === 'approve_task') {
           if (data.note !== undefined && typeof data.note !== 'string')
             throw new Error('Entrada inválida para approve_task.');
@@ -1752,16 +2061,228 @@ export function createToolGateway(deps: {
     };
   }
 
+  async function callMemoryTool(
+    ctx: TurnCtx,
+    name: 'update_memory' | 'update_team_memory',
+    value: unknown,
+  ) {
+    const input = asRecord(value);
+    const mode = input.mode;
+    const text = input.text;
+    if (
+      (mode !== 'append' && mode !== 'replace') ||
+      typeof text !== 'string' ||
+      Array.from(text).length > 8000 ||
+      (input.team !== undefined &&
+        (typeof input.team !== 'string' || input.team.length === 0)) ||
+      Object.keys(input).some(
+        (key) => key !== 'mode' && key !== 'text' && key !== 'team',
+      )
+    )
+      return {
+        content:
+          'Entrada inválida: informe mode append ou replace e text de até 8000 caracteres.',
+        isError: true,
+      };
+    const outcome = await db.transaction(async (tx) => {
+      await lockRun(tx, ctx.runId);
+      const [run] = await tx
+        .select()
+        .from(schema.agentRuns)
+        .where(
+          and(
+            eq(schema.agentRuns.id, ctx.runId),
+            eq(schema.agentRuns.orgId, ctx.orgId),
+            eq(schema.agentRuns.agentId, ctx.agentId),
+            eq(schema.agentRuns.status, 'running'),
+            eq(schema.agentRuns.turnSeq, ctx.turnSeq),
+            ctx.channelId
+              ? eq(schema.agentRuns.channelId, ctx.channelId)
+              : isNull(schema.agentRuns.channelId),
+          ),
+        );
+      if (!run || run.reason === 'verify')
+        return {
+          error: 'A execução não está ativa ou não permite atualizar memória.',
+        };
+      let previous: string;
+      let teamId: string | null = null;
+      if (name === 'update_memory') {
+        const [agent] = await tx
+          .select({ memory: schema.agents.memory })
+          .from(schema.agents)
+          .where(
+            and(
+              eq(schema.agents.id, ctx.agentId),
+              eq(schema.agents.orgId, ctx.orgId),
+              isNull(schema.agents.deletedAt),
+            ),
+          )
+          .for('update');
+        if (!agent) return { error: 'Agente inexistente.' };
+        previous = agent.memory;
+      } else {
+        const teams = await tx
+          .select({
+            id: schema.teams.id,
+            name: schema.teams.name,
+            memory: schema.teams.memory,
+          })
+          .from(schema.teams)
+          .leftJoin(
+            schema.teamMembers,
+            and(
+              eq(schema.teamMembers.teamId, schema.teams.id),
+              eq(schema.teamMembers.agentId, ctx.agentId),
+            ),
+          )
+          .where(
+            and(
+              eq(schema.teams.orgId, ctx.orgId),
+              isNull(schema.teams.deletedAt),
+              or(
+                eq(schema.teamMembers.agentId, ctx.agentId),
+                eq(schema.teams.leaderAgentId, ctx.agentId),
+              ),
+            ),
+          );
+        if (!teams.length)
+          return { error: 'Agente não pertence a nenhum time.' };
+        let requestedTeam: (typeof teams)[number] | undefined;
+        if (typeof input.team === 'string') {
+          requestedTeam = teams.find(
+            ({ id, name }) => id === input.team || name === input.team,
+          );
+          if (!requestedTeam)
+            return {
+              error: `Agente não pertence ao time solicitado. Times do agente: ${teams
+                .map(({ name }) => name)
+                .sort((a, b) => a.localeCompare(b))
+                .join(', ')}.`,
+            };
+        } else {
+          const [active] = run.taskId
+            ? await tx
+                .select({ teamId: schema.teams.id })
+                .from(schema.tasks)
+                .innerJoin(
+                  schema.teams,
+                  eq(schema.teams.id, schema.tasks.assigneeTeamId),
+                )
+                .where(
+                  and(
+                    eq(schema.tasks.id, run.taskId),
+                    eq(schema.tasks.orgId, ctx.orgId),
+                    isNull(schema.teams.deletedAt),
+                  ),
+                )
+            : [];
+          if (active) {
+            requestedTeam = teams.find(({ id }) => id === active.teamId);
+            if (!requestedTeam)
+              return { error: 'Agente não pertence ao time ativo.' };
+          } else if (teams.length === 1) {
+            requestedTeam = teams[0];
+          }
+          if (!requestedTeam)
+            return {
+              error: `Informe team: há mais de um time disponível (${teams
+                .map(({ name }) => name)
+                .sort((a, b) => a.localeCompare(b))
+                .join(', ')}).`,
+            };
+        }
+        const [team] = await tx
+          .select({ memory: schema.teams.memory })
+          .from(schema.teams)
+          .where(
+            and(
+              eq(schema.teams.id, requestedTeam.id),
+              eq(schema.teams.orgId, ctx.orgId),
+              isNull(schema.teams.deletedAt),
+            ),
+          )
+          .for('update');
+        if (!team) return { error: 'Time inexistente.' };
+        previous = team.memory;
+        teamId = requestedTeam.id;
+      }
+      const next =
+        mode === 'replace'
+          ? text
+          : previous && text
+            ? `${previous}\n${text}`
+            : previous || text;
+      const chars = Array.from(next).length;
+      if (chars > 8000)
+        return { error: 'A memória ultrapassaria 8000 caracteres.' };
+      if (teamId)
+        await tx
+          .update(schema.teams)
+          .set({ memory: next })
+          .where(
+            and(eq(schema.teams.id, teamId), eq(schema.teams.orgId, ctx.orgId)),
+          );
+      else
+        await tx
+          .update(schema.agents)
+          .set({ memory: next })
+          .where(
+            and(
+              eq(schema.agents.id, ctx.agentId),
+              eq(schema.agents.orgId, ctx.orgId),
+            ),
+          );
+      const kind = teamId ? 'team_memory_updated' : 'memory_updated';
+      const data = teamId ? { teamId, mode, chars } : { mode, chars };
+      const seq = await nextStepSeq(tx, run.id);
+      const createdAt = clock().toISOString();
+      await tx.insert(schema.agentRunSteps).values({
+        id: newId(),
+        orgId: ctx.orgId,
+        runId: run.id,
+        seq,
+        kind,
+        data,
+      });
+      const step: StepDTO = {
+        runId: run.id,
+        channelId: run.channelId,
+        taskId: run.taskId,
+        seq,
+        kind,
+        toolUseId: null,
+        name: null,
+        agent: null,
+        task: null,
+        summary: teamId
+          ? 'Atualizou a memória do time'
+          : 'Atualizou a memória do agente',
+        data,
+        ok: true,
+        createdAt,
+      };
+      return { step };
+    });
+    if ('error' in outcome) return { content: outcome.error, isError: true };
+    await events.publish({ type: 'run.step', step: outcome.step });
+    return { content: 'Memória atualizada.', isError: false };
+  }
+
   async function call(ctx: TurnCtx, req: { name: string; input: unknown }) {
     const name = req.name.startsWith('mcp__yard__')
       ? req.name.slice('mcp__yard__'.length)
       : req.name;
+    if (name === 'update_memory' || name === 'update_team_memory')
+      return callMemoryTool(ctx, name, req.input);
     if (
       name === 'create_task' ||
       name === 'complete_task' ||
       name === 'report_blocker' ||
+      name === 'resume_task' ||
       name === 'approve_task' ||
-      name === 'reject_task'
+      name === 'reject_task' ||
+      name === 'submit_review'
     )
       return callTaskTool(ctx, name, req.input);
     if (name === 'send_message') return callSendMessage(ctx, req.input);

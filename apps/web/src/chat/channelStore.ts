@@ -9,6 +9,8 @@ import {
 import { DONE_VISIBLE_MS } from './runState';
 import {
   type ChannelEvent,
+  isMigrationConflict,
+  isSkillEvent,
   isTaskEvent,
   isTeamEvent,
   type MessageAuthor,
@@ -164,7 +166,7 @@ export function createChannelStore({
       void reloadTasks();
       stopRealtime = realtime.connect(orgId, {
         onEvent: (event) => {
-          if (isTeamEvent(event)) return; // vai para o cache da org
+          if (isTeamEvent(event) || isMigrationConflict(event)) return; // vai para o cache da org
           if (isTaskEvent(event)) {
             if (
               event.type === 'task.updated' &&
@@ -173,7 +175,13 @@ export function createChannelStore({
               dispatch({ type: 'event', event });
             return;
           }
-          if (event.type === 'notification') return; // toast: vive na lateral
+          if (
+            event.type === 'notification' ||
+            event.type === 'task.runs.updated' ||
+            event.type === 'file.changed' ||
+            isSkillEvent(event)
+          )
+            return; // toast: vive na lateral; arquivos: tela Arquivos
           const evChannel = eventChannelId(event);
           if (evChannel === channelId) dispatch({ type: 'event', event });
         },

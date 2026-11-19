@@ -26,14 +26,97 @@ import type {
   TaskStatus,
 } from './types';
 import { EngineError } from './types';
+import { chooseTaskVerifier, reviewCycleStatus } from './task-policy';
 
 type TaskPublishEvent = Extract<
   EngineEvent,
-  { type: 'message.created' | 'run.updated' | 'task.updated' | 'task.event' }
+  {
+    type:
+      | 'message.created'
+      | 'notification'
+      | 'run.updated'
+      | 'task.updated'
+      | 'task.event';
+  }
 >;
 type TaskEventPublisher = {
   publish(event: TaskPublishEvent): void | Promise<void>;
 };
+type CompletionStatus = Extract<TaskStatus, 'done' | 'blocked' | 'canceled'>;
+export type TaskCompletionSignal = {
+  messageId: string | null;
+  orgId: string;
+  channelId: string | null;
+  taskId: string;
+  title: string;
+  status: CompletionStatus;
+  createdByMemberId: string | null;
+};
+
+async function insertTaskCompletionSignal(
+  tx: Parameters<Parameters<Db['transaction']>[0]>[0],
+  task: typeof schema.tasks.$inferSelect,
+  status: CompletionStatus,
+): Promise<TaskCompletionSignal | null> {
+  if (task.parentTaskId) return null;
+  const messageId = task.originChannelId ? newId() : null;
+  if (messageId && task.originChannelId) {
+    const body =
+      status === 'done'
+        ? `Tarefa concluída: ${task.title}`
+        : status === 'blocked'
+          ? `Tarefa bloqueada: ${task.title}`
+          : `Tarefa cancelada: ${task.title}`;
+    await tx.insert(schema.messages).values({
+      id: messageId,
+      orgId: task.orgId,
+      channelId: task.originChannelId,
+      authorKind: 'system',
+      body,
+      hop: 0,
+      taskId: task.id,
+      taskRefStatus: status,
+    });
+  }
+  return {
+    messageId,
+    orgId: task.orgId,
+    channelId: task.originChannelId,
+    taskId: task.id,
+    title: task.title,
+    status,
+    createdByMemberId: task.createdByMemberId,
+  };
+}
+
+export async function publishTaskCompletionSignal(
+  events: TaskEventPublisher,
+  signal: TaskCompletionSignal,
+) {
+  if (signal.messageId && signal.channelId)
+    await events.publish({
+      type: 'message.created',
+      orgId: signal.orgId,
+      channelId: signal.channelId,
+      messageId: signal.messageId,
+      taskId: signal.taskId,
+    });
+  if (!signal.createdByMemberId) return;
+  await events.publish({
+    type: 'notification',
+    orgId: signal.orgId,
+    memberId: signal.createdByMemberId,
+    kind:
+      signal.status === 'done'
+        ? 'task_done'
+        : signal.status === 'blocked'
+          ? 'task_blocked'
+          : 'task_cancelled',
+    channelId: signal.channelId,
+    taskId: signal.taskId,
+    title: signal.title,
+  });
+}
 
 export type TaskDraft = {
   title: string;
@@ -316,6 +399,11 @@ export async function remindOrBlockTaskRun(
     data: blocker,
   });
   const tree = context.taskTree ?? [task];
+  const completionSignal = await insertTaskCompletionSignal(
+    tx,
+    updated,
+    'blocked',
+  );
   const related = await createChildBlockedChanges(tx, {
     taskTree: tree,
     taskRuns: context.taskRuns ?? [],
@@ -332,6 +420,10 @@ export async function remindOrBlockTaskRun(
     eventChanges: [{ task: updated, eventId }, ...related.eventChanges],
     flagChanges: related.flagChanges,
     runChanges: related.runChanges,
+    completionSignals: [
+      ...(completionSignal ? [completionSignal] : []),
+      ...related.completionSignals,
+    ],
   };
 }
 
@@ -378,6 +470,11 @@ export async function blockTaskForRunFailure(
     actor: { kind: 'system' },
     data: blocker,
   });
+  const completionSignal = await insertTaskCompletionSignal(
+    tx,
+    updated,
+    'blocked',
+  );
   const related = await createChildBlockedChanges(tx, {
     taskTree: context.taskTree ?? [task],
     taskRuns: context.taskRuns ?? [],
@@ -393,6 +490,10 @@ export async function blockTaskForRunFailure(
     eventChanges: [{ task: updated, eventId }, ...related.eventChanges],
     flagChanges: related.flagChanges,
     runChanges: related.runChanges,
+    completionSignals: [
+      ...(completionSignal ? [completionSignal] : []),
+      ...related.completionSignals,
+    ],
   };
 }
 
@@ -414,15 +515,17 @@ export async function loadTask(
   const assignee = await loadAssignee(db, task);
   const [verifier, memberCreator, agentCreator, originChannel, children] =
     await Promise.all([
-      db
-        .select({
-          id: schema.agents.id,
-          handle: schema.agents.handle,
-          name: schema.agents.name,
-        })
-        .from(schema.agents)
-        .where(eq(schema.agents.id, task.verifierAgentId))
-        .then((rows) => rows[0]),
+      task.verifierAgentId
+        ? db
+            .select({
+              id: schema.agents.id,
+              handle: schema.agents.handle,
+              name: schema.agents.name,
+            })
+            .from(schema.agents)
+            .where(eq(schema.agents.id, task.verifierAgentId))
+            .then((rows) => rows[0])
+        : Promise.resolve(undefined),
       task.createdByMemberId
         ? db
             .select({ id: schema.members.id, name: schema.user.name })
@@ -451,8 +554,8 @@ export async function loadTask(
         .where(eq(schema.tasks.parentTaskId, task.id))
         .orderBy(asc(schema.tasks.createdAt), asc(schema.tasks.id)),
     ]);
-  if (!assignee || !verifier)
-    throw new TeamError(404, 'not_found', 'Task agent not found');
+  if (!assignee)
+    throw new TeamError(404, 'not_found', 'Task assignee not found');
   const createdBy = memberCreator
     ? {
         kind: 'member' as const,
@@ -485,7 +588,7 @@ export async function loadTask(
     criteria: task.criteria,
     status: task.status as TaskStatus,
     assignee,
-    verifier,
+    verifier: verifier ?? null,
     createdBy,
     sourceMessageId: task.originMessageId,
     origin: originChannel
@@ -728,6 +831,44 @@ export async function loadTaskActivity(
   return { messages, runs };
 }
 
+export async function loadTaskTreeRuns(
+  db: Db,
+  orgId: string,
+  taskId: string,
+): Promise<{ rootTaskId: string; runs: RunDTO[] }> {
+  const task = await findTask(db, orgId, taskId);
+  const rootTaskId = task.rootTaskId ?? task.id;
+  const treeTasks = await db
+    .select({ id: schema.tasks.id })
+    .from(schema.tasks)
+    .where(
+      and(
+        eq(schema.tasks.orgId, orgId),
+        or(
+          eq(schema.tasks.id, rootTaskId),
+          eq(schema.tasks.rootTaskId, rootTaskId),
+        ),
+      ),
+    );
+  const taskIds = treeTasks.map(({ id }) => id);
+  const runRows = taskIds.length
+    ? await db
+        .select({ id: schema.agentRuns.id })
+        .from(schema.agentRuns)
+        .where(
+          and(
+            eq(schema.agentRuns.orgId, orgId),
+            inArray(schema.agentRuns.taskId, taskIds),
+          ),
+        )
+        .orderBy(asc(schema.agentRuns.createdAt), asc(schema.agentRuns.id))
+    : [];
+  return {
+    rootTaskId,
+    runs: await Promise.all(runRows.map(({ id }) => loadRun(db, id))),
+  };
+}
+
 export async function createTask(
   deps: {
     db: Db;
@@ -844,34 +985,19 @@ export async function createTask(
         );
     }
 
-    const [bot] = await tx
-      .select({ id: schema.agents.id })
-      .from(schema.agents)
-      .where(
-        and(
-          eq(schema.agents.orgId, input.orgId),
-          eq(schema.agents.role, 'workspace_bot'),
-          isNull(schema.agents.deletedAt),
-        ),
-      );
-    const verifierAgentId = input.verifierAgentId ?? bot?.id;
-    if (!verifierAgentId)
-      throw new TeamError(
-        400,
-        'invalid_verifier',
-        'The organization has no active workspace bot',
-      );
-    const [verifier] = await tx
-      .select({ id: schema.agents.id })
-      .from(schema.agents)
-      .where(
-        and(
-          eq(schema.agents.id, verifierAgentId),
-          eq(schema.agents.orgId, input.orgId),
-          isNull(schema.agents.deletedAt),
-        ),
-      );
-    if (!verifier)
+    const [verifier] = input.verifierAgentId
+      ? await tx
+          .select({ id: schema.agents.id })
+          .from(schema.agents)
+          .where(
+            and(
+              eq(schema.agents.id, input.verifierAgentId),
+              eq(schema.agents.orgId, input.orgId),
+              isNull(schema.agents.deletedAt),
+            ),
+          )
+      : [undefined];
+    if (input.verifierAgentId && !verifier)
       throw new TeamError(
         400,
         'invalid_verifier',
@@ -996,6 +1122,55 @@ export async function createTask(
         input.orgId,
         item.assignee,
       );
+      const teamLeaderIds = new Set<string>();
+      if (item.assignee.kind === 'team') {
+        const [leader] = await tx
+          .select({ id: schema.teams.leaderAgentId })
+          .from(schema.teams)
+          .where(eq(schema.teams.id, item.assignee.id));
+        if (leader) teamLeaderIds.add(leader.id);
+      }
+      let ancestorTaskId = item.parentTaskId;
+      while (ancestorTaskId) {
+        const [ancestor] = await tx
+          .select({
+            parentTaskId: schema.tasks.parentTaskId,
+            assigneeTeamId: schema.tasks.assigneeTeamId,
+          })
+          .from(schema.tasks)
+          .where(eq(schema.tasks.id, ancestorTaskId));
+        if (!ancestor) break;
+        if (ancestor.assigneeTeamId) {
+          const [leader] = await tx
+            .select({ id: schema.teams.leaderAgentId })
+            .from(schema.teams)
+            .where(eq(schema.teams.id, ancestor.assigneeTeamId));
+          if (leader) teamLeaderIds.add(leader.id);
+        }
+        ancestorTaskId = ancestor.parentTaskId;
+      }
+      const candidates = await tx
+        .select({ id: schema.agents.id })
+        .from(schema.agents)
+        .where(
+          and(
+            eq(schema.agents.orgId, input.orgId),
+            isNull(schema.agents.deletedAt),
+          ),
+        )
+        .orderBy(schema.agents.handle);
+      const chosenVerifier = chooseTaskVerifier({
+        candidates: candidates.map(({ id }) => id),
+        assigneeId: resolved.executionAgentId ?? '',
+        creatorId: input.author.kind === 'agent' ? input.author.agentId : null,
+        teamLeaderIds: [...teamLeaderIds],
+        ...(input.author.kind === 'agent' && input.verifierAgentId
+          ? { requestedVerifierId: input.verifierAgentId }
+          : {}),
+        ...(input.author.kind === 'member' && input.verifierAgentId
+          ? { explicitVerifierId: input.verifierAgentId }
+          : {}),
+      });
       const taskId = newId();
       const eventIds: string[] = [];
       const runIds: string[] = [];
@@ -1017,7 +1192,7 @@ export async function createTask(
             item.assignee.kind === 'team' ? item.assignee.id : null,
           assigneeMemberId:
             item.assignee.kind === 'member' ? item.assignee.id : null,
-          verifierAgentId,
+          verifierAgentId: chosenVerifier,
           createdByMemberId:
             input.author.kind === 'member' ? input.author.memberId : null,
           createdByAgentId:
@@ -1035,9 +1210,60 @@ export async function createTask(
           orgId: input.orgId,
           kind: 'created',
           actor,
-          data: { title: itemDraft.title },
+          data: {
+            title: itemDraft.title,
+            ...(input.author.kind === 'agent' &&
+            input.verifierAgentId &&
+            chosenVerifier !== input.verifierAgentId
+              ? {
+                  verifierOverrideReason:
+                    'Requested verifier was on the assignee, creator, or team-leader chain; the engine selected the default independent verifier.',
+                }
+              : {}),
+          },
         }),
       );
+      if (item.parentTaskId && item.rootTaskId) {
+        const cycleEvents = await tx
+          .select({
+            kind: schema.taskEvents.kind,
+            data: schema.taskEvents.data,
+          })
+          .from(schema.taskEvents)
+          .where(eq(schema.taskEvents.taskId, item.rootTaskId))
+          .orderBy(asc(schema.taskEvents.seq));
+        const lastReview = cycleEvents.reduce(
+          (last, event, index) =>
+            event.kind === 'review_verdict' ? index : last,
+          -1,
+        );
+        const lastFix = cycleEvents.reduce(
+          (last, event, index) => (event.kind === 'fix_round' ? index : last),
+          -1,
+        );
+        const latestReview = cycleEvents[lastReview];
+        const latestVerdict =
+          latestReview?.data && typeof latestReview.data === 'object'
+            ? (latestReview.data as Record<string, unknown>).verdict
+            : null;
+        if (
+          latestReview &&
+          latestVerdict === 'changes_requested' &&
+          lastReview > lastFix
+        )
+          await insertTaskEvent(tx, {
+            taskId: item.rootTaskId,
+            orgId: input.orgId,
+            kind: 'fix_round',
+            actor,
+            data: {
+              round: Number(
+                (latestReview.data as Record<string, unknown>).round ?? 1,
+              ),
+              taskId,
+            },
+          });
+      }
       const anchorId = newId();
       await tx.insert(schema.messages).values({
         id: anchorId,
@@ -1336,6 +1562,7 @@ export async function completeTask(
     await assertNoPendingRequestInTurn(tx, run);
     if (task.status !== 'in_progress')
       throw new TeamError(409, 'task_closed', 'Task is not in progress');
+    await assertReviewCycleReady(tx, task);
 
     const criterionIds = task.criteria.map(({ id }) => id);
     const evidenceIds = input.evidence.map(({ criterionId }) => criterionId);
@@ -1494,6 +1721,232 @@ export async function completeTask(
       runId: run.id,
       taskId: result.task.id,
     });
+}
+
+async function assertReviewCycleReady(
+  tx: Parameters<Parameters<Db['transaction']>[0]>[0],
+  task: TaskRow,
+) {
+  if (task.parentTaskId) return;
+  const events = await tx
+    .select({
+      kind: schema.taskEvents.kind,
+      data: schema.taskEvents.data,
+    })
+    .from(schema.taskEvents)
+    .where(eq(schema.taskEvents.taskId, task.id))
+    .orderBy(asc(schema.taskEvents.seq));
+  let latestReview = -1;
+  let latestFix = -1;
+  events.forEach((event, index) => {
+    if (event.kind === 'review_verdict') latestReview = index;
+    if (event.kind === 'fix_round') latestFix = index;
+  });
+  if (latestReview < 0) return;
+  const latest = events[latestReview];
+  const verdict =
+    latest?.data && typeof latest.data === 'object'
+      ? (latest.data as Record<string, unknown>).verdict
+      : null;
+  if (verdict === 'changes_requested' || latestFix > latestReview)
+    throw new TeamError(
+      409,
+      'review_cycle_open',
+      'Root task cannot be submitted: the latest review requested changes or a fix round is still open. Create fix subtasks and complete a new review first.',
+    );
+}
+
+export async function submitTaskReview(
+  deps: {
+    db: Db;
+    queue: EngineDeps['queue'];
+    events: TaskEventPublisher;
+    clock?: () => Date;
+  },
+  input: TaskRunInput & {
+    verdict: 'approved' | 'changes_requested';
+    findings: string[];
+  },
+) {
+  if (
+    input.findings.length > 20 ||
+    input.findings.some((finding) => !finding.trim() || finding.length > 2000)
+  )
+    throw new EngineError(
+      'ValidationError',
+      'Review findings may contain at most 20 non-empty items of at most 2000 characters',
+    );
+  if (input.verdict === 'changes_requested' && input.findings.length === 0)
+    throw new EngineError(
+      'ValidationError',
+      'A changes_requested review needs findings',
+    );
+  const result = await deps.db.transaction(async (tx) => {
+    const { task, taskTree } = await lockTaskRun(tx, input, 'task');
+    if (task.status !== 'in_progress')
+      throw new TeamError(409, 'task_closed', 'Review task is not in progress');
+    if (!task.parentTaskId)
+      throw new TeamError(
+        409,
+        'review_task_required',
+        'submit_review is only available on a review subtask',
+      );
+    const root = taskTree.find(
+      ({ id }) =>
+        id ===
+        (task.rootTaskId ??
+          taskTree.find(({ parentTaskId }) => !parentTaskId)?.id),
+    );
+    const parent = taskTree.find(({ id }) => id === task.parentTaskId);
+    if (!root || !parent)
+      throw new TeamError(
+        409,
+        'task_parent',
+        'Review task has no active parent',
+      );
+    const prior = await tx
+      .select({ data: schema.taskEvents.data })
+      .from(schema.taskEvents)
+      .where(
+        and(
+          eq(schema.taskEvents.taskId, root.id),
+          eq(schema.taskEvents.kind, 'review_verdict'),
+        ),
+      );
+    const previousRounds = prior.filter(
+      ({ data }) =>
+        (data as Record<string, unknown>).verdict === 'changes_requested',
+    ).length;
+    const round =
+      input.verdict === 'changes_requested'
+        ? previousRounds + 1
+        : Math.max(1, previousRounds);
+    const [closedReviewTask] = await tx
+      .update(schema.tasks)
+      .set({
+        status: 'done',
+        completedAt: (deps.clock ?? (() => new Date()))(),
+        updatedAt: (deps.clock ?? (() => new Date()))(),
+      })
+      .where(
+        and(
+          eq(schema.tasks.id, task.id),
+          eq(schema.tasks.status, 'in_progress'),
+        ),
+      )
+      .returning();
+    if (!closedReviewTask)
+      throw new TeamError(409, 'task_closed', 'Review task is not in progress');
+    const reviewTaskEvent = await insertTaskEvent(tx, {
+      taskId: task.id,
+      orgId: task.orgId,
+      kind: 'approved',
+      actor: { kind: 'agent', id: input.agentId },
+      data: { formalReviewVerdict: input.verdict },
+    });
+    const event = await insertTaskEvent(tx, {
+      taskId: root.id,
+      orgId: root.orgId,
+      kind: 'review_verdict',
+      actor: { kind: 'agent', id: input.agentId },
+      data: {
+        verdict: input.verdict,
+        findings: input.findings,
+        reviewTaskId: task.id,
+        round,
+      },
+    });
+    let blockedRoot: TaskRow | null = null;
+    let blockedEvent: string | null = null;
+    let completionSignal: TaskCompletionSignal | null = null;
+    if (
+      input.verdict === 'changes_requested' &&
+      reviewCycleStatus(round) === 'human_decision'
+    ) {
+      const [blocked] = await tx
+        .update(schema.tasks)
+        .set({
+          status: 'blocked',
+          updatedAt: (deps.clock ?? (() => new Date()))(),
+          blocker: {
+            by: 'agent',
+            code: 'review_round_limit',
+            reason:
+              'A revisão solicitou mudanças após três ciclos. É necessária uma decisão humana.',
+            needs: 'Revise os apontamentos e decida como prosseguir.',
+          },
+        })
+        .where(eq(schema.tasks.id, root.id))
+        .returning();
+      blockedRoot = blocked ?? null;
+      completionSignal = blockedRoot
+        ? await insertTaskCompletionSignal(tx, blockedRoot, 'blocked')
+        : null;
+      blockedEvent = await insertTaskEvent(tx, {
+        taskId: root.id,
+        orgId: root.orgId,
+        kind: 'blocked',
+        actor: { kind: 'system' },
+        data: {
+          by: 'agent',
+          code: 'review_round_limit',
+          reason:
+            'A revisão solicitou mudanças após três ciclos. É necessária uma decisão humana.',
+        },
+      });
+    }
+    let parentRun: string | null = null;
+    if (!blockedRoot && parent.status === 'in_progress') {
+      const active = await tx
+        .select({ id: schema.agentRuns.id })
+        .from(schema.agentRuns)
+        .where(
+          and(
+            eq(schema.agentRuns.taskId, parent.id),
+            eq(schema.agentRuns.reason, 'task'),
+            inArray(schema.agentRuns.status, [...activeRunStatuses]),
+          ),
+        );
+      if (!active.length)
+        parentRun = (await enqueueTaskRun(tx, deps, parent)).runId;
+    }
+    return {
+      root,
+      reviewTask: task,
+      event,
+      reviewTaskEvent,
+      blockedRoot,
+      blockedEvent,
+      completionSignal,
+      parentRun,
+    };
+  });
+  await publishTaskChanges(
+    deps.events,
+    {
+      id: result.reviewTask.id,
+      orgId: result.reviewTask.orgId,
+      channelId: result.reviewTask.originChannelId,
+    },
+    [result.reviewTaskEvent],
+  );
+  await publishTaskChanges(
+    deps.events,
+    {
+      id: result.root.id,
+      orgId: result.root.orgId,
+      channelId: result.root.originChannelId,
+    },
+    [result.event, ...(result.blockedEvent ? [result.blockedEvent] : [])],
+  );
+  if (result.completionSignal)
+    await publishTaskCompletionSignal(deps.events, result.completionSignal);
+  return {
+    verdict: input.verdict,
+    round: result.blockedRoot ? 4 : undefined,
+    blocked: Boolean(result.blockedRoot),
+    parentRunId: result.parentRun,
+  };
 }
 
 type TaskRunInput = {
@@ -1668,6 +2121,11 @@ export async function reportTaskBlocker(
       actor: { kind: 'agent', id: input.agentId },
       data: blocker,
     });
+    const completionSignal = await insertTaskCompletionSignal(
+      tx,
+      updated,
+      'blocked',
+    );
     const related = await createChildBlockedChanges(tx, {
       taskTree,
       taskRuns,
@@ -1681,9 +2139,146 @@ export async function reportTaskBlocker(
       task: updated,
       ...related,
       eventChanges: [{ task: updated, eventId }, ...related.eventChanges],
+      completionSignals: [
+        ...(completionSignal ? [completionSignal] : []),
+        ...related.completionSignals,
+      ],
     };
   });
   await publishRelatedTaskChanges(deps.events, result);
+}
+
+export async function resumeTask(
+  deps: { db: Db; queue: EngineDeps['queue']; events: TaskEventPublisher },
+  input: {
+    orgId: string;
+    taskId: string;
+    actor: { kind: 'agent'; id: string } | { kind: 'member'; id: string };
+    note: string;
+  },
+) {
+  const note = input.note.trim();
+  if (note.length > 4_000)
+    throw new EngineError(
+      'ValidationError',
+      'Note must be at most 4000 characters',
+    );
+  const result = await deps.db.transaction(async (tx) => {
+    const [candidate] = await tx
+      .select()
+      .from(schema.tasks)
+      .where(
+        and(
+          eq(schema.tasks.id, input.taskId),
+          eq(schema.tasks.orgId, input.orgId),
+        ),
+      );
+    if (!candidate) throw new TeamError(404, 'not_found', 'Task not found');
+    const tree = await lockTaskTree(tx, candidate);
+    const task = tree.find(({ id }) => id === candidate.id);
+    if (!task) throw new TeamError(404, 'not_found', 'Task not found');
+    if (input.actor.kind === 'agent') {
+      let allowed = task.createdByAgentId === input.actor.id;
+      const parent = task.parentTaskId
+        ? tree.find(({ id }) => id === task.parentTaskId)
+        : undefined;
+      if (
+        parent?.assigneeKind === 'agent' &&
+        parent.assigneeAgentId === input.actor.id
+      )
+        allowed = true;
+      if (parent?.assigneeKind === 'team' && parent.assigneeTeamId) {
+        const [leader] = await tx
+          .select({ id: schema.teams.leaderAgentId })
+          .from(schema.teams)
+          .where(
+            and(
+              eq(schema.teams.id, parent.assigneeTeamId),
+              eq(schema.teams.orgId, input.orgId),
+              isNull(schema.teams.deletedAt),
+            ),
+          );
+        if (leader?.id === input.actor.id) allowed = true;
+      }
+      if (!allowed)
+        throw new TeamError(403, 'forbidden', 'You cannot resume this task');
+    }
+    if (task.status !== 'blocked' || task.blocker?.by !== 'agent')
+      throw new TeamError(
+        409,
+        'task_not_resumable',
+        'Task is not blocked by an agent',
+      );
+    const [updated] = await tx
+      .update(schema.tasks)
+      .set({
+        status: 'in_progress',
+        blocker: null,
+        reminders: 0,
+        attempts: 0,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(eq(schema.tasks.id, task.id), eq(schema.tasks.status, 'blocked')),
+      )
+      .returning();
+    if (!updated)
+      throw new TeamError(409, 'task_changed', 'Task changed while resuming');
+    const unblockedEvent = await insertTaskEvent(tx, {
+      taskId: task.id,
+      orgId: task.orgId,
+      kind: 'unblocked',
+      actor: input.actor,
+      data: note ? { note } : {},
+    });
+    const flagChanges = await refreshBlockedFlags(
+      tx,
+      tree,
+      new Map([[task.id, { status: 'in_progress', blocker: null }]]),
+    );
+    const queued = await enqueueTaskRun(tx, deps, updated);
+    const eventIds = [unblockedEvent];
+    if (queued.blocked) eventIds.push(queued.blocked.eventId);
+    else if (queued.runId)
+      eventIds.push(
+        await insertTaskEvent(tx, {
+          taskId: task.id,
+          orgId: task.orgId,
+          kind: 'started',
+          actor: { kind: 'system' },
+          data: { runId: queued.runId, reason: 'resumed', note },
+        }),
+      );
+    return {
+      task: updated,
+      eventIds,
+      runId: queued.runId ?? null,
+      completionSignal: queued.blocked?.completionSignal ?? null,
+      flagChanges,
+    };
+  });
+  await publishTaskChanges(
+    deps.events,
+    {
+      id: result.task.id,
+      orgId: result.task.orgId,
+      channelId: result.task.originChannelId,
+    },
+    result.eventIds,
+    {
+      runIds: result.runId ? [result.runId] : [],
+    },
+  );
+  for (const task of result.flagChanges)
+    await deps.events.publish({
+      type: 'task.updated',
+      orgId: task.orgId,
+      channelId: task.originChannelId,
+      taskId: task.id,
+    });
+  if (result.completionSignal)
+    await publishTaskCompletionSignal(deps.events, result.completionSignal);
+  return loadTask(deps.db, input.orgId, input.taskId);
 }
 
 export async function approveTask(
@@ -1728,6 +2323,11 @@ export async function approveTask(
       actor: { kind: 'agent', id: input.agentId },
       data: note ? { note } : {},
     });
+    const completionSignal = await insertTaskCompletionSignal(
+      tx,
+      updated,
+      'done',
+    );
     const eventChanges: { task: TaskRow; eventId: string }[] = [
       { task: updated, eventId },
     ];
@@ -1818,6 +2418,10 @@ export async function approveTask(
       : null;
     return {
       task: updated,
+      completionSignals: [
+        ...(completionSignal ? [completionSignal] : []),
+        ...(parentWake?.completionSignals ?? []),
+      ],
       eventChanges: [...eventChanges, ...(parentWake?.eventChanges ?? [])],
       runChanges: [...runChanges, ...(parentWake?.runChanges ?? [])],
       closers,
@@ -1831,6 +2435,8 @@ export async function approveTask(
       { id: task.id, orgId: task.orgId, channelId: task.originChannelId },
       [eventId],
     );
+  for (const signal of result.completionSignals)
+    await publishTaskCompletionSignal(deps.events, signal);
   for (const task of result.flagChanges)
     await deps.events.publish({
       type: 'task.updated',
@@ -1931,6 +2537,9 @@ export async function rejectTask(
         }),
       );
     }
+    const completionSignal = blocked
+      ? await insertTaskCompletionSignal(tx, updated, 'blocked')
+      : null;
     const eventChanges: { task: TaskRow; eventId: string }[] = eventIds.map(
       (eventId) => ({ task: updated, eventId }),
     );
@@ -2066,6 +2675,10 @@ export async function rejectTask(
         ...(blockedChildChanges?.flagChanges ?? []),
       ],
       blocked,
+      completionSignals: [
+        ...(completionSignal ? [completionSignal] : []),
+        ...(blockedChildChanges?.completionSignals ?? []),
+      ],
     };
   });
   for (const close of result.closers) await close();
@@ -2090,6 +2703,8 @@ export async function rejectTask(
       runId: run.id,
       taskId: run.taskId,
     });
+  for (const signal of result.completionSignals)
+    await publishTaskCompletionSignal(deps.events, signal);
   return { blocked: result.blocked };
 }
 
@@ -2196,6 +2811,7 @@ async function createChildBlockedChanges(
     channelId: string | null;
     taskId: string;
   }[] = [];
+  const completionSignals: TaskCompletionSignal[] = [];
   for (const parent of taskAncestors(input.taskTree, input.blockedTask.id)) {
     const eventId = await insertTaskEvent(tx, {
       taskId: parent.id,
@@ -2228,6 +2844,8 @@ async function createChildBlockedChanges(
         task: queued.blocked.task,
         eventId: queued.blocked.eventId,
       });
+      if (queued.blocked.completionSignal)
+        completionSignals.push(queued.blocked.completionSignal);
       continue;
     }
     const runId = queued.runId;
@@ -2250,7 +2868,7 @@ async function createChildBlockedChanges(
   flagChanges.push(
     ...(await refreshBlockedFlags(tx, input.taskTree, overrides)),
   );
-  return { eventChanges, flagChanges, runChanges };
+  return { eventChanges, flagChanges, runChanges, completionSignals };
 }
 
 export async function publishRelatedTaskChanges(
@@ -2264,6 +2882,7 @@ export async function publishRelatedTaskChanges(
       channelId: string | null;
       taskId: string;
     }[];
+    completionSignals?: TaskCompletionSignal[];
   },
 ) {
   for (const { task, eventId } of changes.eventChanges ?? [])
@@ -2287,6 +2906,8 @@ export async function publishRelatedTaskChanges(
       runId: run.id,
       taskId: run.taskId,
     });
+  for (const signal of changes.completionSignals ?? [])
+    await publishTaskCompletionSignal(events, signal);
 }
 
 async function enqueueTaskRun(
@@ -2365,10 +2986,21 @@ async function enqueueTaskRun(
       actor: { kind: 'system' },
       data: blocker,
     });
-    return { runId: null, blocked: { task: blockedTask, eventId } };
+    const completionSignal = await insertTaskCompletionSignal(
+      tx,
+      blockedTask,
+      'blocked',
+    );
+    return {
+      runId: null,
+      blocked: { task: blockedTask, eventId, completionSignal },
+    };
   }
   const [latestRun] = await tx
-    .select({ brainSessionId: schema.agentRuns.brainSessionId })
+    .select({
+      brainSessionId: schema.agentRuns.brainSessionId,
+      brainSessionPromptHash: schema.agentRuns.brainSessionPromptHash,
+    })
     .from(schema.agentRuns)
     .where(
       and(
@@ -2401,6 +3033,7 @@ async function enqueueTaskRun(
     reason: 'task',
     taskId: task.id,
     brainSessionId: latestRun?.brainSessionId ?? null,
+    brainSessionPromptHash: latestRun?.brainSessionPromptHash ?? null,
     transcript: { version: 1, turns: [] },
   });
   await deps.queue.enqueue(tx, {
@@ -2417,6 +3050,7 @@ async function enqueueVerifyTaskRun(
   queue: EngineDeps['queue'],
   task: TaskRow,
 ) {
+  if (!task.verifierAgentId) return null;
   const [activeVerify] = await tx
     .select({ id: schema.agentRuns.id })
     .from(schema.agentRuns)
@@ -2481,10 +3115,18 @@ async function wakeParentAfterTaskChildrenClose(
     .from(schema.tasks)
     .where(eq(schema.tasks.parentTaskId, parent.id))
     .orderBy(asc(schema.tasks.createdAt), asc(schema.tasks.id));
-  if (
-    !children.length ||
-    children.some(({ status }) => !['done', 'canceled'].includes(status))
-  )
+  const blockedSiblings = children.filter(
+    ({ status, blocker }) => status === 'blocked' && blocker?.by === 'agent',
+  );
+  const [closedNow] = await tx
+    .select({ status: schema.tasks.status })
+    .from(schema.tasks)
+    .where(eq(schema.tasks.id, closedTask.id));
+  const childDone = closedNow?.status === 'done';
+  const allChildrenClosed =
+    children.length > 0 &&
+    children.every(({ status }) => ['done', 'canceled'].includes(status));
+  if (!allChildrenClosed && !(childDone && blockedSiblings.length > 0))
     return null;
   const [activeParentRun] = await tx
     .select({ id: schema.agentRuns.id })
@@ -2510,8 +3152,40 @@ async function wakeParentAfterTaskChildrenClose(
         },
       ],
       runChanges: [],
+      completionSignals: queued.blocked.completionSignal
+        ? [queued.blocked.completionSignal]
+        : [],
     };
   if (!queued.runId) return null;
+  if (childDone && blockedSiblings.length) {
+    const eventId = await insertTaskEvent(tx, {
+      taskId: parent.id,
+      orgId: parent.orgId,
+      kind: 'started',
+      actor: { kind: 'system' },
+      data: {
+        runId: queued.runId,
+        reason: 'child_done',
+        finishedChild: { id: closedTask.id, title: closedTask.title },
+        blockedSiblings: blockedSiblings.map(({ id, title, blocker }) => ({
+          id,
+          title,
+          needs: blocker?.needs ?? '',
+        })),
+      },
+    });
+    return {
+      eventChanges: [{ task: parent, eventId }],
+      runChanges: [
+        {
+          id: queued.runId,
+          orgId: parent.orgId,
+          channelId: parent.originChannelId,
+          taskId: parent.id,
+        },
+      ],
+    };
+  }
   const submissionRows = await tx
     .select({ taskId: schema.taskEvents.taskId, data: schema.taskEvents.data })
     .from(schema.taskEvents)
@@ -2739,6 +3413,9 @@ async function submitMemberTask(
       });
       eventChanges.push({ task: updated, eventId: approvedEventId });
     }
+    const completionSignal = directDone
+      ? await insertTaskCompletionSignal(tx, updated, 'done')
+      : null;
 
     const overrides = new Map<string, Partial<TaskRow>>([
       [task.id, { status: finalStatus }],
@@ -2842,6 +3519,10 @@ async function submitMemberTask(
       });
     return {
       task: updated,
+      completionSignals: [
+        ...(completionSignal ? [completionSignal] : []),
+        ...(parentWake?.completionSignals ?? []),
+      ],
       eventChanges: [...eventChanges, ...(parentWake?.eventChanges ?? [])],
       runChanges: [...runChanges, ...(parentWake?.runChanges ?? [])],
       closePublishers,
@@ -2871,6 +3552,8 @@ async function submitMemberTask(
       runId: run.id,
       taskId: run.taskId,
     });
+  for (const signal of result.completionSignals)
+    await publishTaskCompletionSignal(deps.events, signal);
   return {
     task: await loadTask(deps.db, input.orgId, input.taskId),
     directDone: result.directDone,
@@ -2915,6 +3598,7 @@ export async function resumeRejectedTaskRun(
     return {
       task: queued.blocked.task,
       eventId: queued.blocked.eventId,
+      completionSignal: queued.blocked.completionSignal,
     };
   const runId = queued.runId;
   if (!runId) return null;
@@ -3049,6 +3733,7 @@ export async function editTask(
     ];
     let flagChanges: TaskRow[] = [];
     let runId: string | null = null;
+    let completionSignal: TaskCompletionSignal | null = null;
     if (blocked) {
       flagChanges = await refreshBlockedFlags(
         tx,
@@ -3066,6 +3751,7 @@ export async function editTask(
       );
       const queued = await enqueueTaskRun(tx, deps, updated);
       runId = queued.runId;
+      completionSignal = queued.blocked?.completionSignal ?? null;
       if (queued.blocked) eventIds.push(queued.blocked.eventId);
       else
         eventIds.push(
@@ -3078,7 +3764,7 @@ export async function editTask(
           }),
         );
     }
-    return { task: updated, eventIds, runId, flagChanges };
+    return { task: updated, eventIds, runId, flagChanges, completionSignal };
   });
   const updated = await loadTask(deps.db, input.orgId, input.taskId);
   await publishTaskChanges(
@@ -3094,6 +3780,8 @@ export async function editTask(
       channelId: task.originChannelId,
       taskId: task.id,
     });
+  if (result.completionSignal)
+    await publishTaskCompletionSignal(deps.events, result.completionSignal);
   return updated;
 }
 
@@ -3205,6 +3893,7 @@ export async function commentOnTask(
     ];
     const runIds: string[] = [];
     let flagChanges: TaskRow[] = [];
+    let completionSignal: TaskCompletionSignal | null = null;
     if (task.status === 'blocked') {
       const [updated] = await tx
         .update(schema.tasks)
@@ -3235,6 +3924,7 @@ export async function commentOnTask(
         }),
       );
       const queued = await enqueueTaskRun(tx, deps, updated);
+      completionSignal = queued.blocked?.completionSignal ?? null;
       const runId = queued.runId;
       if (runId) runIds.push(runId);
       if (queued.blocked) eventIds.push(queued.blocked.eventId);
@@ -3262,7 +3952,7 @@ export async function commentOnTask(
       if (!updated)
         throw new TeamError(409, 'task_closed', 'Task could not be commented');
     }
-    return { task, eventIds, runIds, flagChanges };
+    return { task, eventIds, runIds, flagChanges, completionSignal };
   });
   const updated = await loadTask(deps.db, input.orgId, input.taskId);
   await publishTaskChanges(
@@ -3282,6 +3972,8 @@ export async function commentOnTask(
       channelId: task.originChannelId,
       taskId: task.id,
     });
+  if (result.completionSignal)
+    await publishTaskCompletionSignal(deps.events, result.completionSignal);
   return updated;
 }
 
@@ -3389,6 +4081,7 @@ export async function cancelTask(
     }
     const statusOverrides = new Map<string, Partial<TaskRow>>();
     const eventIdsByTask: Array<{ task: typeof root; eventId: string }> = [];
+    const completionSignals: TaskCompletionSignal[] = [];
     for (const taskId of taskIds) {
       const task = taskById.get(taskId);
       if (!task || task.status === 'done' || task.status === 'canceled')
@@ -3413,6 +4106,12 @@ export async function cancelTask(
         data: {},
       });
       eventIdsByTask.push({ task, eventId });
+      const completionSignal = await insertTaskCompletionSignal(
+        tx,
+        { ...task, status: 'canceled' },
+        'canceled',
+      );
+      if (completionSignal) completionSignals.push(completionSignal);
     }
     const flagChanges = await refreshBlockedFlags(
       tx,
@@ -3427,6 +4126,10 @@ export async function cancelTask(
     );
     return {
       eventIdsByTask: [...eventIdsByTask, ...(parentWake?.eventChanges ?? [])],
+      completionSignals: [
+        ...completionSignals,
+        ...(parentWake?.completionSignals ?? []),
+      ],
       runRefs: [
         ...runRefs,
         ...(parentWake?.runChanges ?? []).map((run) => ({
@@ -3450,6 +4153,8 @@ export async function cancelTask(
       [eventId],
     );
   }
+  for (const signal of transactionResult.completionSignals)
+    await publishTaskCompletionSignal(deps.events, signal);
   for (const { orgId, channelId, runId, taskId } of transactionResult.runRefs) {
     await deps.events.publish({
       type: 'run.updated',

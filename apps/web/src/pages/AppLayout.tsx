@@ -13,6 +13,8 @@ import { applyDmLive, channelEntries, dmEntries } from '../chat/dm';
 import type { RunDTO } from '../chat/types';
 import { NewDmModal } from '../components/NewDmModal';
 import { PersonAvatar } from '../components/PersonAvatar';
+import { useMigrationConflictNotice } from '../files/migrationConflict';
+import { FileLinkContext, fileHref } from '../files/WorkspaceLinks';
 import { applyTheme, readTheme, THEME_EVENT } from '../lib/theme';
 import { AppShell } from '../shell/AppShell';
 import {
@@ -23,6 +25,8 @@ import {
 import { presenceFromAgents, trackRuns } from '../shell/presence';
 import { Sidebar } from '../shell/Sidebar';
 import { TaskFeedContext } from '../tasks/feedContext';
+import { applyTaskNotification } from '../tasks/taskNotice';
+import { applyTaskRunsEvent } from '../tasks/taskRuns';
 import { tasksKey } from '../tasks/taskCache';
 import { type TaskFeed, trackTaskFeed } from '../tasks/taskFeed';
 import { usePendingCount } from '../tasks/usePending';
@@ -141,13 +145,35 @@ function Layout() {
     enabled: !!org && palette,
   });
   const pendingN = usePendingCount(api, orgId);
+  const migrationNotice = useMigrationConflictNotice(
+    (id) => agents.data?.find((a) => a.id === id)?.name,
+  );
   useTeamRealtime(
     router.options.context.realtime,
     orgId,
     org?.memberId,
     (e) => {
+      migrationNotice(e);
       setRuns((r) => trackRuns(r, e));
       setFeed((f) => trackTaskFeed(f, e));
+      if (e.type === 'task.runs.updated') applyTaskRunsEvent(qc, orgId, e);
+      applyTaskNotification({
+        event: e,
+        notify: ({ kind, taskId, title }) =>
+          toast.push({
+            tone:
+              kind === 'task_done'
+                ? 'ok'
+                : kind === 'task_cancelled'
+                  ? 'bad'
+                  : 'neutral',
+            text: t(`taskNotice_${kind}`, { title }),
+            action: {
+              label: t('taskNoticeOpen'),
+              onClick: () => navigate(`/tasks?task=${taskId}`),
+            },
+          }),
+      });
       applyDmLive({
         event: e,
         qc,
@@ -279,9 +305,11 @@ function Layout() {
           />
         )}
       >
-        <TaskFeedContext.Provider value={feed}>
-          <Outlet />
-        </TaskFeedContext.Provider>
+        <FileLinkContext.Provider value={(path) => navigate(fileHref(path))}>
+          <TaskFeedContext.Provider value={feed}>
+            <Outlet />
+          </TaskFeedContext.Provider>
+        </FileLinkContext.Provider>
       </AppShell>
       {palette && (
         <CommandPalette

@@ -78,6 +78,7 @@ const gateway = createToolGateway({
 });
 const hub = createMachineHub({
   db,
+  publishEvent: (event) => eventBus.publish(event),
   mcpCall: async (call, turn) => {
     const ctx = turn.turnCtx;
     if (!ctx)
@@ -148,6 +149,7 @@ const app = createApp({
   auth,
   engine: { ...engine, gateway },
   eventBus,
+  fileOperation: hub.fileOperation,
   trustedOrigins,
 });
 const composed = createServer({

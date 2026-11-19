@@ -1,5 +1,5 @@
 import type { Db } from '@agents-yard/db';
-import { schema } from '@agents-yard/db';
+import { newId, schema } from '@agents-yard/db';
 import {
   type AgentDmDTO,
   type AgentDTO,
@@ -10,13 +10,18 @@ import {
   type MemberRef,
   type MessageDTO,
   type RunDTO,
+  type StepDTO,
   type TaskDTO,
   type TaskEdit,
   type TaskEventDTO,
+  type TaskRunDTO,
+  type TaskRunsDTO,
   type TaskStatus,
   type TeamDTO,
   TeamError,
+  TOOL_NAMES,
 } from '@agents-yard/engine';
+import type { FsResult, FsRoot } from '@agents-yard/protocol';
 import { parseAvatarConfig } from '@agents-yard/ui/avatar-config';
 import {
   and,
@@ -26,12 +31,15 @@ import {
   gte,
   inArray,
   isNotNull,
+  isNull,
   lt,
   or,
 } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import type { createAuth } from './auth';
+import type { FileOperation } from './machines/hub';
+import { MachineFileError } from './machines/hub';
 import type { EventBus, EventReference } from './realtime/events';
 
 type Auth = ReturnType<typeof createAuth>;
@@ -56,6 +64,7 @@ type Engine = {
       instructions: string;
       model?: string | null;
       effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max' | null;
+      tools?: AgentDTO['tools'];
       channelIds?: string[];
     },
   ) => Promise<AgentDTO>;
@@ -70,6 +79,7 @@ type Engine = {
       model: string | null;
       effort: 'low' | 'medium' | 'high' | 'xhigh' | 'max' | null;
       avatar: unknown | null;
+      tools: AgentDTO['tools'];
     }>,
   ) => Promise<AgentDTO>;
   deleteAgent: (
@@ -185,6 +195,10 @@ type Engine = {
     orgId: string,
     taskId: string,
   ) => Promise<{ messages: MessageDTO[]; runs: RunDTO[] }>;
+  loadTaskTreeRuns: (
+    orgId: string,
+    taskId: string,
+  ) => Promise<{ rootTaskId: string; runs: RunDTO[] }>;
   loadTaskEvents: (orgId: string, taskId: string) => Promise<TaskEventDTO[]>;
   loadTaskEvent: (
     orgId: string,
@@ -196,6 +210,12 @@ type Engine = {
     taskId: string;
     memberId: string;
     body: string;
+  }) => Promise<TaskDTO>;
+  resumeTask: (input: {
+    orgId: string;
+    taskId: string;
+    actor: { kind: 'member'; id: string };
+    note: string;
   }) => Promise<TaskDTO>;
   cancelTask: (input: {
     orgId: string;
@@ -243,6 +263,14 @@ const messageInput = z.object({
   clientId: z.string().min(1).max(64).optional(),
 });
 const effortInput = z.enum(['low', 'medium', 'high', 'xhigh', 'max']);
+const toolsInput = z
+  .array(z.enum(TOOL_NAMES))
+  .max(8)
+  .refine((items) => new Set(items).size === items.length);
+const memoryInput = z
+  .object({ memory: z.string() })
+  .strict()
+  .refine(({ memory }) => Array.from(memory).length <= 8000);
 const agentCreateInput = z
   .object({
     handle: z.string().regex(/^[a-z0-9_]{2,32}$/),
@@ -251,6 +279,7 @@ const agentCreateInput = z
     instructions: z.string().max(20_000),
     model: z.string().max(200).nullable().optional(),
     effort: effortInput.nullable().optional(),
+    tools: toolsInput.optional(),
     channelIds: z.array(z.string().min(1)).optional(),
   })
   .strict();
@@ -266,6 +295,7 @@ const agentPatchInput = z
     model: z.string().max(200).nullable().optional(),
     effort: effortInput.nullable().optional(),
     avatar: z.unknown().nullable().optional(),
+    tools: toolsInput.optional(),
   })
   .strict()
   .refine((patch) => Object.keys(patch).length > 0);
@@ -350,6 +380,7 @@ const taskCreateInput = z
   })
   .strict();
 const taskCommentInput = z.object({ body: z.string() }).strict();
+const taskResumeInput = z.object({ note: z.string().max(4000) }).strict();
 const taskSubmissionInput = z
   .object({
     summary: z.string(),
@@ -374,18 +405,56 @@ const taskEditInput = z
   })
   .strict()
   .refine((patch) => Object.keys(patch).length > 0);
+const skillScope = z.enum(['workspace', 'teams', 'agents']);
+const skillCreateInput = z
+  .object({
+    name: z.string().trim().min(1).max(200).optional(),
+    whenToUse: z.string().trim().min(1).max(2000).optional(),
+    instructionsMarkdown: z.string().max(100_000).optional(),
+    scope: skillScope,
+    teamIds: z.array(z.string().min(1)).optional(),
+    agentIds: z.array(z.string().min(1)).optional(),
+    skillMarkdown: z.string().max(100_000).optional(),
+  })
+  .strict();
+const skillPatchInput = z
+  .object({
+    name: z.string().trim().min(1).max(200).optional(),
+    whenToUse: z.string().trim().min(1).max(2000).optional(),
+    instructionsMarkdown: z.string().max(100_000).optional(),
+  })
+  .strict()
+  .refine((value) => Object.keys(value).length > 0);
+const skillTargetsInput = z
+  .object({
+    scope: skillScope,
+    teamIds: z.array(z.string().min(1)),
+    agentIds: z.array(z.string().min(1)),
+  })
+  .strict();
+const skillFileInput = z
+  .object({
+    name: z.string().min(1).max(1024),
+    contentBase64: z.string(),
+  })
+  .strict();
 
 export function createApp({
   db,
   auth,
   engine,
   eventBus,
+  fileOperation,
   trustedOrigins,
 }: {
   db: Db;
   auth: Auth;
   engine: Engine;
   eventBus?: Pick<EventBus, 'publish'>;
+  fileOperation?: (
+    orgId: string,
+    operation: FileOperation,
+  ) => Promise<FsResult>;
   trustedOrigins: string[];
 }) {
   const app = new Hono<{ Variables: { session: Session } }>();
@@ -433,12 +502,15 @@ export function createApp({
       const bodylessChannelMemberDelete =
         c.req.method === 'DELETE' &&
         /\/channels\/[^/]+\/members\/[^/]+\/[^/]+$/.test(c.req.path);
+      const bodylessFileDelete =
+        c.req.method === 'DELETE' && /\/files$/.test(c.req.path);
       if (
         contentType !== 'application/json' &&
         !bodylessTaskCancel &&
         !bodylessTeamMember &&
         !bodylessTeamDelete &&
-        !bodylessChannelMemberDelete
+        !bodylessChannelMemberDelete &&
+        !bodylessFileDelete
       )
         return c.json(
           {
@@ -480,6 +552,93 @@ export function createApp({
         'Only organization owners can manage agents',
       );
     return member;
+  };
+  const requireFileMember = async (orgId: string, userId: string) => {
+    const member = await memberFor(orgId, userId);
+    if (!member)
+      throw new HttpError(
+        404,
+        'not_found',
+        'Organization or file root not found',
+      );
+    return member;
+  };
+  const resolveFileRoot = async (
+    orgId: string,
+    rawRoot: string | undefined,
+  ): Promise<FsRoot> => {
+    if (rawRoot === 'workspace') return { kind: 'workspace' };
+    const scoped = /^(team|agent):([A-Za-z0-9_-]{1,128})$/.exec(rawRoot ?? '');
+    if (!scoped) throw new HttpError(400, 'invalid_path', 'Invalid file root');
+    const kind = scoped[1];
+    const id = scoped[2];
+    if (!kind || !id)
+      throw new HttpError(400, 'invalid_path', 'Invalid file root');
+    if (kind === 'team') {
+      const [team] = await db
+        .select({ id: schema.teams.id })
+        .from(schema.teams)
+        .where(
+          and(
+            eq(schema.teams.id, id),
+            eq(schema.teams.orgId, orgId),
+            isNull(schema.teams.deletedAt),
+          ),
+        );
+      if (!team) throw new HttpError(404, 'not_found', 'File root not found');
+      return { kind: 'team', id: team.id };
+    }
+    const [agent] = await db
+      .select({ id: schema.agents.id })
+      .from(schema.agents)
+      .where(
+        and(
+          eq(schema.agents.id, id),
+          eq(schema.agents.orgId, orgId),
+          isNull(schema.agents.deletedAt),
+        ),
+      );
+    if (!agent) throw new HttpError(404, 'not_found', 'File root not found');
+    return { kind: 'agent', id: agent.id };
+  };
+  const performFileOperation = async (
+    orgId: string,
+    operation: FileOperation,
+  ) => {
+    if (!fileOperation)
+      throw new HttpError(503, 'machine_offline', 'Runner machine is offline');
+    let result: FsResult;
+    try {
+      result = await fileOperation(orgId, operation);
+    } catch (error) {
+      if (error instanceof MachineFileError)
+        throw new HttpError(503, 'machine_offline', error.message);
+      throw error;
+    }
+    if (!result.ok) {
+      const fileError = result.error;
+      const code = fileError?.code ?? 'internal';
+      const status =
+        code === 'machine_offline'
+          ? 503
+          : code === 'not_found'
+            ? 404
+            : code === 'already_exists'
+              ? 409
+              : code === 'too_large'
+                ? 413
+                : code === 'permission_denied' || code === 'read_only'
+                  ? 403
+                  : code === 'invalid_path'
+                    ? 400
+                    : 500;
+      throw new HttpError(
+        status,
+        code,
+        fileError?.message ?? 'File operation failed',
+      );
+    }
+    return result.result;
   };
   const requireChannel = async (
     orgId: string,
@@ -763,6 +922,43 @@ export function createApp({
     });
     return c.json({ agent });
   });
+  app.get('/api/orgs/:orgId/agents/:agentId/memory', async (c) => {
+    const { orgId, agentId } = c.req.param();
+    await requireOrg(orgId, c.get('session').user.id);
+    const [agent] = await db
+      .select({ id: schema.agents.id, memory: schema.agents.memory })
+      .from(schema.agents)
+      .where(
+        and(
+          eq(schema.agents.orgId, orgId),
+          eq(schema.agents.id, agentId),
+          isNull(schema.agents.deletedAt),
+        ),
+      );
+    if (!agent) throw new HttpError(404, 'not_found', 'Agent not found');
+    return c.json({ agentId: agent.id, memory: agent.memory });
+  });
+  app.patch('/api/orgs/:orgId/agents/:agentId/memory', async (c) => {
+    const { orgId, agentId } = c.req.param();
+    await requireOwner(orgId, c.get('session').user.id);
+    const parsed = memoryInput.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success)
+      throw new HttpError(400, 'invalid_body', 'Invalid memory');
+    const [agent] = await db
+      .update(schema.agents)
+      .set({ memory: parsed.data.memory })
+      .where(
+        and(
+          eq(schema.agents.orgId, orgId),
+          eq(schema.agents.id, agentId),
+          isNull(schema.agents.deletedAt),
+        ),
+      )
+      .returning({ id: schema.agents.id, memory: schema.agents.memory });
+    if (!agent) throw new HttpError(404, 'not_found', 'Agent not found');
+    await publishTeamEvent({ type: 'agent.updated', orgId, agentId: agent.id });
+    return c.json({ agentId: agent.id, memory: agent.memory });
+  });
   app.delete('/api/orgs/:orgId/agents/:agentId', async (c) => {
     const orgId = c.req.param('orgId');
     await requireOwner(orgId, c.get('session').user.id);
@@ -782,6 +978,43 @@ export function createApp({
     const orgId = c.req.param('orgId');
     await requireOrg(orgId, c.get('session').user.id);
     return c.json({ teams: await engine.listTeams(orgId) });
+  });
+  app.get('/api/orgs/:orgId/teams/:teamId/memory', async (c) => {
+    const { orgId, teamId } = c.req.param();
+    await requireOrg(orgId, c.get('session').user.id);
+    const [team] = await db
+      .select({ id: schema.teams.id, memory: schema.teams.memory })
+      .from(schema.teams)
+      .where(
+        and(
+          eq(schema.teams.orgId, orgId),
+          eq(schema.teams.id, teamId),
+          isNull(schema.teams.deletedAt),
+        ),
+      );
+    if (!team) throw new HttpError(404, 'not_found', 'Team not found');
+    return c.json({ teamId: team.id, memory: team.memory });
+  });
+  app.patch('/api/orgs/:orgId/teams/:teamId/memory', async (c) => {
+    const { orgId, teamId } = c.req.param();
+    await requireOrg(orgId, c.get('session').user.id);
+    const parsed = memoryInput.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success)
+      throw new HttpError(400, 'invalid_body', 'Invalid memory');
+    const [team] = await db
+      .update(schema.teams)
+      .set({ memory: parsed.data.memory })
+      .where(
+        and(
+          eq(schema.teams.orgId, orgId),
+          eq(schema.teams.id, teamId),
+          isNull(schema.teams.deletedAt),
+        ),
+      )
+      .returning({ id: schema.teams.id, memory: schema.teams.memory });
+    if (!team) throw new HttpError(404, 'not_found', 'Team not found');
+    await publishTeamEvent({ type: 'team.updated', orgId, teamId });
+    return c.json({ teamId: team.id, memory: team.memory });
   });
   app.post('/api/orgs/:orgId/teams', async (c) => {
     const orgId = c.req.param('orgId');
@@ -1004,6 +1237,136 @@ export function createApp({
     ]);
     return c.json({ task, events, ...activity });
   });
+  app.get('/api/orgs/:orgId/tasks/:taskId/runs', async (c) => {
+    const orgId = c.req.param('orgId');
+    const taskId = c.req.param('taskId');
+    const member = await requireOrg(orgId, c.get('session').user.id);
+    const requestedTask = await engine.loadTask(orgId, taskId);
+    await requireVisibleTask(orgId, requestedTask, member.id);
+    const rootTaskId = requestedTask.rootTaskId ?? requestedTask.id;
+    const rootTask =
+      rootTaskId === requestedTask.id
+        ? requestedTask
+        : await engine.loadTask(orgId, rootTaskId);
+    await requireVisibleTask(orgId, rootTask, member.id);
+    const { runs } = await engine.loadTaskTreeRuns(orgId, rootTaskId);
+    const runIds = runs.map(({ id }) => id);
+    const rows = runIds.length
+      ? await db
+          .select()
+          .from(schema.agentRunSteps)
+          .where(inArray(schema.agentRunSteps.runId, runIds))
+          .orderBy(
+            asc(schema.agentRunSteps.runId),
+            asc(schema.agentRunSteps.seq),
+          )
+      : [];
+    const stepsByRun = new Map<string, StepDTO[]>();
+    const runById = new Map(runs.map((run) => [run.id, run]));
+    const visibleStepKinds = new Set([
+      'tool_call',
+      'tool_result',
+      'delegate',
+      'message_sent',
+      'message',
+      'memory_updated',
+      'team_memory_updated',
+      'skill_used',
+    ]);
+    for (const row of rows) {
+      if (!visibleStepKinds.has(row.kind)) continue;
+      const steps = stepsByRun.get(row.runId) ?? [];
+      if (steps.length >= 50) continue;
+      const run = runById.get(row.runId);
+      if (!run) continue;
+      const data =
+        row.data && typeof row.data === 'object'
+          ? (row.data as Record<string, unknown>)
+          : {};
+      const isFinalMessage =
+        row.kind === 'message' && typeof data.text === 'string';
+      if (row.kind === 'message' && !isFinalMessage) continue;
+      const isMessageSent = row.kind === 'message_sent';
+      const name = typeof data.name === 'string' ? data.name : null;
+      const to = typeof data.to === 'string' ? data.to : null;
+      const summary =
+        row.kind === 'memory_updated'
+          ? 'Atualizou a memória do agente'
+          : row.kind === 'team_memory_updated'
+            ? 'Atualizou a memória do time'
+            : row.kind === 'skill_used'
+              ? `Usou a skill ${String(data.name ?? '')}`
+              : row.kind === 'delegate'
+                ? `Delegou a @${String(data.agent ?? 'agente')}: ${String(data.task ?? '')}`
+                : isMessageSent
+                  ? `Enviou para ${to ?? 'destino'}`
+                  : isFinalMessage
+                    ? String(data.text)
+                    : formatStepSummary({
+                        kind: row.kind as 'tool_call' | 'tool_result',
+                        name,
+                        input: data.input,
+                        output: data.output,
+                      });
+      steps.push({
+        runId: row.runId,
+        channelId: run.channelId,
+        taskId: run.taskId,
+        seq: row.seq,
+        kind: isFinalMessage ? 'final' : (row.kind as StepDTO['kind']),
+        ...(['memory_updated', 'team_memory_updated', 'skill_used'].includes(
+          row.kind,
+        )
+          ? { data }
+          : {}),
+        toolUseId:
+          [
+            'delegate',
+            'memory_updated',
+            'team_memory_updated',
+            'skill_used',
+          ].includes(row.kind) ||
+          isMessageSent ||
+          isFinalMessage
+            ? null
+            : String(data.toolUseId ?? ''),
+        name: isMessageSent ? null : isFinalMessage ? 'final' : name,
+        agent:
+          row.kind === 'delegate' && typeof data.agent === 'string'
+            ? data.agent
+            : null,
+        task:
+          row.kind === 'delegate' && typeof data.task === 'string'
+            ? data.task
+            : null,
+        ...(isMessageSent && to ? { to } : {}),
+        ...(isMessageSent && typeof data.channelId === 'string'
+          ? { targetChannelId: data.channelId }
+          : {}),
+        ...(isMessageSent && typeof data.messageId === 'string'
+          ? { messageId: data.messageId }
+          : {}),
+        summary,
+        ok: isFinalMessage
+          ? true
+          : typeof data.ok === 'boolean'
+            ? data.ok
+            : null,
+        createdAt: row.createdAt.toISOString(),
+      });
+      stepsByRun.set(row.runId, steps);
+    }
+    const response: TaskRunsDTO = {
+      rootTaskId,
+      runs: runs.map(
+        (run): TaskRunDTO => ({
+          ...run,
+          steps: stepsByRun.get(run.id) ?? [],
+        }),
+      ),
+    };
+    return c.json(response);
+  });
   app.post('/api/orgs/:orgId/tasks', async (c) => {
     const orgId = c.req.param('orgId');
     const body = taskCreateInput.safeParse(
@@ -1151,6 +1514,26 @@ export function createApp({
       },
     });
     return c.json({ task });
+  });
+  app.post('/api/orgs/:orgId/tasks/:taskId/resume', async (c) => {
+    const orgId = c.req.param('orgId');
+    const member = await requireOrg(orgId, c.get('session').user.id);
+    const taskId = c.req.param('taskId');
+    const current = await engine.loadTask(orgId, taskId);
+    await requireVisibleTask(orgId, current, member.id);
+    const body = taskResumeInput.safeParse(
+      await c.req.json().catch(() => null),
+    );
+    if (!body.success)
+      throw new HttpError(400, 'invalid_body', 'Invalid task resume');
+    return c.json({
+      task: await engine.resumeTask({
+        orgId,
+        taskId,
+        actor: { kind: 'member', id: member.id },
+        note: body.data.note,
+      }),
+    });
   });
   app.post('/api/orgs/:orgId/tasks/:taskId/cancel', async (c) => {
     const orgId = c.req.param('orgId');
@@ -1324,6 +1707,9 @@ export function createApp({
                     'delegate',
                     'message_sent',
                     'message',
+                    'memory_updated',
+                    'team_memory_updated',
+                    'skill_used',
                   ]),
                 ),
               ),
@@ -1362,7 +1748,11 @@ export function createApp({
         hiddenSilentRunIds.add(step.runId);
     }
     const visibleRuns = loadedRuns.filter(
-      (run) => !hiddenSilentRunIds.has(run.id),
+      (run) =>
+        !hiddenSilentRunIds.has(run.id) &&
+        run.reason !== 'task' &&
+        run.reason !== 'verify' &&
+        !run.reason.startsWith('child_'),
     );
     const visibleRunIds = visibleRuns.map((run) => run.id);
     const stepRows = visibleRunIds.length
@@ -1378,6 +1768,9 @@ export function createApp({
                 'delegate',
                 'message_sent',
                 'message',
+                'memory_updated',
+                'team_memory_updated',
+                'skill_used',
               ]),
             ),
           )
@@ -1394,25 +1787,43 @@ export function createApp({
         const isMessageSent = row.kind === 'message_sent';
         const to = typeof data.to === 'string' ? data.to : null;
         const summary =
-          row.kind === 'delegate'
-            ? `Delegou a @${String(data.agent ?? 'agente')}: ${String(data.task ?? '')}`
-            : isMessageSent
-              ? `Enviou para ${to ?? 'destino'}`
-              : isFinalMessage
-                ? String(data.text)
-                : formatStepSummary({
-                    kind: row.kind as 'tool_call' | 'tool_result',
-                    name,
-                    input: data.input,
-                    output: data.output,
-                  });
+          row.kind === 'memory_updated'
+            ? 'Atualizou a memória do agente'
+            : row.kind === 'team_memory_updated'
+              ? 'Atualizou a memória do time'
+              : row.kind === 'skill_used'
+                ? `Usou a skill ${String(data.name ?? '')}`
+                : row.kind === 'delegate'
+                  ? `Delegou a @${String(data.agent ?? 'agente')}: ${String(data.task ?? '')}`
+                  : isMessageSent
+                    ? `Enviou para ${to ?? 'destino'}`
+                    : isFinalMessage
+                      ? String(data.text)
+                      : formatStepSummary({
+                          kind: row.kind as 'tool_call' | 'tool_result',
+                          name,
+                          input: data.input,
+                          output: data.output,
+                        });
         list.push({
           runId: row.runId,
           channelId,
           seq: row.seq,
           kind: isFinalMessage ? 'final' : row.kind,
+          ...(['memory_updated', 'team_memory_updated', 'skill_used'].includes(
+            row.kind,
+          )
+            ? { data }
+            : {}),
           toolUseId:
-            row.kind === 'delegate' || isMessageSent || isFinalMessage
+            [
+              'delegate',
+              'memory_updated',
+              'team_memory_updated',
+              'skill_used',
+            ].includes(row.kind) ||
+            isMessageSent ||
+            isFinalMessage
               ? null
               : String(data.toolUseId ?? ''),
           name: isMessageSent ? null : isFinalMessage ? 'final' : name,
@@ -1597,6 +2008,624 @@ export function createApp({
       { message: result.message, runs: result.runs },
       result.created ? 201 : 200,
     );
+  });
+  const skillMetadata = async (orgId: string, skillId: string) => {
+    const [skill] = await db
+      .select()
+      .from(schema.skills)
+      .where(
+        and(eq(schema.skills.id, skillId), eq(schema.skills.orgId, orgId)),
+      );
+    if (!skill) return null;
+    const [teams, agents, files] = await Promise.all([
+      db
+        .select({ id: schema.skillTeams.teamId })
+        .from(schema.skillTeams)
+        .where(eq(schema.skillTeams.skillId, skillId)),
+      db
+        .select({ id: schema.skillAgents.agentId })
+        .from(schema.skillAgents)
+        .where(eq(schema.skillAgents.skillId, skillId)),
+      db
+        .select({ name: schema.skillFiles.name })
+        .from(schema.skillFiles)
+        .where(eq(schema.skillFiles.skillId, skillId)),
+    ]);
+    return {
+      id: skill.id,
+      name: skill.name,
+      whenToUse: skill.whenToUse,
+      scope: skill.scope,
+      teamIds: teams.map((x) => x.id),
+      agentIds: agents.map((x) => x.id),
+      fileNames: files.map((x) => x.name),
+      hasInstructions: skill.instructionsMarkdown.length > 0,
+    };
+  };
+  const validateSkillTargets = async (
+    orgId: string,
+    scope: string,
+    teamIds: string[],
+    agentIds: string[],
+  ) => {
+    if (
+      new Set(teamIds).size !== teamIds.length ||
+      new Set(agentIds).size !== agentIds.length ||
+      (scope === 'workspace' && (teamIds.length || agentIds.length)) ||
+      (scope === 'teams' && (!teamIds.length || agentIds.length)) ||
+      (scope === 'agents' && (!agentIds.length || teamIds.length))
+    )
+      return false;
+    const [teams, agents] = await Promise.all([
+      teamIds.length
+        ? db
+            .select({ id: schema.teams.id })
+            .from(schema.teams)
+            .where(
+              and(
+                eq(schema.teams.orgId, orgId),
+                inArray(schema.teams.id, teamIds),
+                isNull(schema.teams.deletedAt),
+              ),
+            )
+        : [],
+      agentIds.length
+        ? db
+            .select({ id: schema.agents.id })
+            .from(schema.agents)
+            .where(
+              and(
+                eq(schema.agents.orgId, orgId),
+                inArray(schema.agents.id, agentIds),
+                isNull(schema.agents.deletedAt),
+              ),
+            )
+        : [],
+    ]);
+    return teams.length === teamIds.length && agents.length === agentIds.length;
+  };
+  const replaceSkillTargets = async (
+    skillId: string,
+    scope: string,
+    teamIds: string[],
+    agentIds: string[],
+  ) =>
+    db.transaction(async (tx) => {
+      await tx
+        .delete(schema.skillTeams)
+        .where(eq(schema.skillTeams.skillId, skillId));
+      await tx
+        .delete(schema.skillAgents)
+        .where(eq(schema.skillAgents.skillId, skillId));
+      if (teamIds.length)
+        await tx
+          .insert(schema.skillTeams)
+          .values(teamIds.map((teamId) => ({ skillId, teamId })));
+      if (agentIds.length)
+        await tx
+          .insert(schema.skillAgents)
+          .values(agentIds.map((agentId) => ({ skillId, agentId })));
+      await tx
+        .update(schema.skills)
+        .set({ scope, updatedAt: new Date() })
+        .where(eq(schema.skills.id, skillId));
+    });
+  const parseSkillMarkdown = (markdown: string) => {
+    const match = markdown.match(
+      /^---\s*\r?\n([\s\S]*?)\r?\n---\s*(?:\r?\n|$)([\s\S]*)$/,
+    );
+    if (!match) return null;
+    const front = match[1] ?? '';
+    const field = (name: string) =>
+      front
+        .match(new RegExp(`^${name}:\\s*["']?(.+?)["']?\\s*$`, 'mi'))?.[1]
+        ?.trim();
+    const name = field('name');
+    const whenToUse = field('description') ?? field('when_to_use');
+    return name && name.length <= 200 && whenToUse && whenToUse.length <= 2000
+      ? { name, whenToUse, instructionsMarkdown: match[2] ?? '' }
+      : null;
+  };
+  app.get('/api/orgs/:orgId/skills', async (c) => {
+    const orgId = c.req.param('orgId');
+    await requireOrg(orgId, c.get('session').user.id);
+    const rows = await db
+      .select({ id: schema.skills.id })
+      .from(schema.skills)
+      .where(eq(schema.skills.orgId, orgId));
+    return c.json({
+      skills: (
+        await Promise.all(rows.map(({ id }) => skillMetadata(orgId, id)))
+      ).filter(Boolean),
+    });
+  });
+  app.get('/api/orgs/:orgId/skills/:skillId/content', async (c) => {
+    const orgId = c.req.param('orgId');
+    const skillId = c.req.param('skillId');
+    await requireOwner(orgId, c.get('session').user.id);
+    const [skill] = await db
+      .select({ instructionsMarkdown: schema.skills.instructionsMarkdown })
+      .from(schema.skills)
+      .where(
+        and(eq(schema.skills.id, skillId), eq(schema.skills.orgId, orgId)),
+      );
+    if (!skill) throw new HttpError(404, 'not_found', 'Skill not found');
+    return c.json({
+      skillId,
+      instructionsMarkdown: skill.instructionsMarkdown,
+    });
+  });
+  app.post('/api/orgs/:orgId/skills', async (c) => {
+    const orgId = c.req.param('orgId');
+    await requireOwner(orgId, c.get('session').user.id);
+    const body = skillCreateInput.safeParse(
+      await c.req.json().catch(() => null),
+    );
+    if (!body.success)
+      throw new HttpError(400, 'invalid_body', 'Invalid skill');
+    const imported = body.data.skillMarkdown
+      ? parseSkillMarkdown(body.data.skillMarkdown)
+      : null;
+    if (body.data.skillMarkdown && !imported)
+      throw new HttpError(
+        400,
+        'invalid_body',
+        'SKILL.md needs name and description frontmatter',
+      );
+    const name = imported?.name ?? body.data.name;
+    const whenToUse = imported?.whenToUse ?? body.data.whenToUse;
+    const instructionsMarkdown =
+      imported?.instructionsMarkdown ?? body.data.instructionsMarkdown ?? '';
+    const teamIds = body.data.teamIds ?? [];
+    const agentIds = body.data.agentIds ?? [];
+    if (
+      !name ||
+      whenToUse === undefined ||
+      !(await validateSkillTargets(orgId, body.data.scope, teamIds, agentIds))
+    )
+      throw new HttpError(
+        400,
+        'invalid_body',
+        'Invalid skill scope or targets',
+      );
+    const skillId = newId();
+    await db.transaction(async (tx) => {
+      await tx.insert(schema.skills).values({
+        id: skillId,
+        orgId,
+        name,
+        whenToUse,
+        instructionsMarkdown,
+        scope: body.data.scope,
+      });
+      if (teamIds.length)
+        await tx
+          .insert(schema.skillTeams)
+          .values(teamIds.map((teamId) => ({ skillId, teamId })));
+      if (agentIds.length)
+        await tx
+          .insert(schema.skillAgents)
+          .values(agentIds.map((agentId) => ({ skillId, agentId })));
+    });
+    await publishTeamEvent({ type: 'skill.updated', orgId, skillId });
+    return c.json(await skillMetadata(orgId, skillId), 201);
+  });
+  app.patch('/api/orgs/:orgId/skills/:skillId', async (c) => {
+    const orgId = c.req.param('orgId');
+    const skillId = c.req.param('skillId');
+    await requireOwner(orgId, c.get('session').user.id);
+    const body = skillPatchInput.safeParse(
+      await c.req.json().catch(() => null),
+    );
+    if (!body.success)
+      throw new HttpError(400, 'invalid_body', 'Invalid skill');
+    const [row] = await db
+      .update(schema.skills)
+      .set({ ...body.data, updatedAt: new Date() })
+      .where(and(eq(schema.skills.id, skillId), eq(schema.skills.orgId, orgId)))
+      .returning({ id: schema.skills.id });
+    if (!row) throw new HttpError(404, 'not_found', 'Skill not found');
+    await publishTeamEvent({ type: 'skill.updated', orgId, skillId });
+    return c.json(await skillMetadata(orgId, skillId));
+  });
+  app.put('/api/orgs/:orgId/skills/:skillId/targets', async (c) => {
+    const orgId = c.req.param('orgId');
+    const skillId = c.req.param('skillId');
+    await requireOwner(orgId, c.get('session').user.id);
+    const body = skillTargetsInput.safeParse(
+      await c.req.json().catch(() => null),
+    );
+    if (
+      !body.success ||
+      !(await validateSkillTargets(
+        orgId,
+        body.data.scope,
+        body.data.teamIds,
+        body.data.agentIds,
+      ))
+    )
+      throw new HttpError(400, 'invalid_body', 'Invalid skill targets');
+    const [row] = await db
+      .select({ id: schema.skills.id })
+      .from(schema.skills)
+      .where(
+        and(eq(schema.skills.id, skillId), eq(schema.skills.orgId, orgId)),
+      );
+    if (!row) throw new HttpError(404, 'not_found', 'Skill not found');
+    await replaceSkillTargets(
+      skillId,
+      body.data.scope,
+      body.data.teamIds,
+      body.data.agentIds,
+    );
+    await publishTeamEvent({ type: 'skill.updated', orgId, skillId });
+    return c.json(await skillMetadata(orgId, skillId));
+  });
+  app.delete('/api/orgs/:orgId/skills/:skillId', async (c) => {
+    const orgId = c.req.param('orgId');
+    const skillId = c.req.param('skillId');
+    await requireOwner(orgId, c.get('session').user.id);
+    const rows = await db
+      .delete(schema.skills)
+      .where(and(eq(schema.skills.id, skillId), eq(schema.skills.orgId, orgId)))
+      .returning({ id: schema.skills.id });
+    if (!rows.length) throw new HttpError(404, 'not_found', 'Skill not found');
+    await publishTeamEvent({ type: 'skill.deleted', orgId, skillId });
+    return c.body(null, 204);
+  });
+  app.post('/api/orgs/:orgId/skills/:skillId/files', async (c) => {
+    const orgId = c.req.param('orgId');
+    const skillId = c.req.param('skillId');
+    await requireOwner(orgId, c.get('session').user.id);
+    let bodyReadFailed = false;
+    const rawBody = await c.req.text().catch(() => {
+      bodyReadFailed = true;
+      return '';
+    });
+    if (bodyReadFailed)
+      throw new HttpError(413, 'too_large', 'Attachment exceeds 10 MiB');
+    let parsedBody: unknown = null;
+    try {
+      parsedBody = JSON.parse(rawBody);
+    } catch {}
+    const body = skillFileInput.safeParse(parsedBody);
+    if (!body.success) {
+      if (rawBody.length > 13_981_016 + 2048)
+        throw new HttpError(413, 'too_large', 'Attachment exceeds 10 MiB');
+      throw new HttpError(400, 'invalid_body', 'Invalid skill attachment');
+    }
+    if (body.data.contentBase64.length > 13_981_016)
+      throw new HttpError(413, 'too_large', 'Attachment exceeds 10 MiB');
+    const content = Buffer.from(body.data.contentBase64, 'base64');
+    if (content.toString('base64') !== body.data.contentBase64)
+      throw new HttpError(400, 'invalid_body', 'Invalid skill attachment');
+    const name = body.data.name.replaceAll('\\', '/');
+    if (
+      name.includes('\0') ||
+      name.startsWith('/') ||
+      /^[A-Za-z]:/.test(name) ||
+      name
+        .split('/')
+        .some((segment) => !segment || segment === '.' || segment === '..') ||
+      name.toLowerCase() === 'skill.md'
+    )
+      throw new HttpError(400, 'invalid_body', 'Invalid attachment name');
+    if (content.byteLength > 10 * 1024 * 1024)
+      throw new HttpError(413, 'too_large', 'Attachment exceeds 10 MiB');
+    const [skill] = await db
+      .select({ id: schema.skills.id })
+      .from(schema.skills)
+      .where(
+        and(eq(schema.skills.id, skillId), eq(schema.skills.orgId, orgId)),
+      );
+    if (!skill) throw new HttpError(404, 'not_found', 'Skill not found');
+    const fileId = newId();
+    try {
+      await db
+        .insert(schema.skillFiles)
+        .values({ id: fileId, skillId, name, content });
+    } catch {
+      throw new HttpError(
+        409,
+        'already_exists',
+        'Attachment name already exists',
+      );
+    }
+    await publishTeamEvent({ type: 'skill.updated', orgId, skillId });
+    return c.json({ id: fileId, name, size: content.byteLength }, 201);
+  });
+  app.get('/api/orgs/:orgId/skills/:skillId/files', async (c) => {
+    const orgId = c.req.param('orgId');
+    const skillId = c.req.param('skillId');
+    await requireOrg(orgId, c.get('session').user.id);
+    const [skill] = await db
+      .select({ id: schema.skills.id })
+      .from(schema.skills)
+      .where(
+        and(eq(schema.skills.id, skillId), eq(schema.skills.orgId, orgId)),
+      );
+    if (!skill) throw new HttpError(404, 'not_found', 'Skill not found');
+    const files = await db
+      .select({ id: schema.skillFiles.id, name: schema.skillFiles.name })
+      .from(schema.skillFiles)
+      .where(eq(schema.skillFiles.skillId, skillId));
+    return c.json({ files });
+  });
+  app.delete('/api/orgs/:orgId/skills/:skillId/files/:fileId', async (c) => {
+    const orgId = c.req.param('orgId');
+    const skillId = c.req.param('skillId');
+    const fileId = c.req.param('fileId');
+    await requireOwner(orgId, c.get('session').user.id);
+    const [skill] = await db
+      .select({ id: schema.skills.id })
+      .from(schema.skills)
+      .where(
+        and(eq(schema.skills.id, skillId), eq(schema.skills.orgId, orgId)),
+      );
+    if (!skill) throw new HttpError(404, 'not_found', 'Skill not found');
+    const deleted = await db
+      .delete(schema.skillFiles)
+      .where(
+        and(
+          eq(schema.skillFiles.id, fileId),
+          eq(schema.skillFiles.skillId, skillId),
+        ),
+      )
+      .returning({ id: schema.skillFiles.id });
+    if (!deleted.length)
+      throw new HttpError(404, 'not_found', 'Attachment not found');
+    await publishTeamEvent({ type: 'skill.updated', orgId, skillId });
+    return c.body(null, 204);
+  });
+  app.get(
+    '/api/orgs/:orgId/skills/:skillId/files/:fileId/content',
+    async (c) => {
+      const orgId = c.req.param('orgId');
+      const skillId = c.req.param('skillId');
+      const fileId = c.req.param('fileId');
+      await requireOwner(orgId, c.get('session').user.id);
+      const [skill] = await db
+        .select({ id: schema.skills.id })
+        .from(schema.skills)
+        .where(
+          and(eq(schema.skills.id, skillId), eq(schema.skills.orgId, orgId)),
+        );
+      if (!skill) throw new HttpError(404, 'not_found', 'Skill not found');
+      const [file] = await db
+        .select({
+          name: schema.skillFiles.name,
+          content: schema.skillFiles.content,
+        })
+        .from(schema.skillFiles)
+        .where(
+          and(
+            eq(schema.skillFiles.id, fileId),
+            eq(schema.skillFiles.skillId, skillId),
+          ),
+        );
+      if (!file)
+        throw new HttpError(404, 'not_found', 'Skill attachment not found');
+      return c.json({
+        name: file.name,
+        contentBase64: Buffer.from(file.content).toString('base64'),
+        size: file.content.byteLength,
+      });
+    },
+  );
+  app.get('/api/orgs/:orgId/agents/:agentId/skills', async (c) => {
+    const orgId = c.req.param('orgId');
+    const agentId = c.req.param('agentId');
+    await requireOrg(orgId, c.get('session').user.id);
+    const [agent] = await db
+      .select({ id: schema.agents.id })
+      .from(schema.agents)
+      .where(
+        and(
+          eq(schema.agents.id, agentId),
+          eq(schema.agents.orgId, orgId),
+          isNull(schema.agents.deletedAt),
+        ),
+      );
+    if (!agent) throw new HttpError(404, 'not_found', 'Agent not found');
+    const teams = await db
+      .select({ id: schema.teamMembers.teamId })
+      .from(schema.teamMembers)
+      .innerJoin(schema.teams, eq(schema.teams.id, schema.teamMembers.teamId))
+      .where(
+        and(
+          eq(schema.teamMembers.agentId, agentId),
+          eq(schema.teams.orgId, orgId),
+          isNull(schema.teams.deletedAt),
+        ),
+      );
+    const teamIds = teams.map((x) => x.id);
+    const all = await db
+      .select({ id: schema.skills.id, scope: schema.skills.scope })
+      .from(schema.skills)
+      .where(eq(schema.skills.orgId, orgId));
+    const ids = all
+      .filter(
+        (x) =>
+          x.scope === 'workspace' ||
+          x.scope === 'agents' ||
+          x.scope === 'teams',
+      )
+      .map((x) => x.id);
+    const out: unknown[] = [];
+    for (const id of ids) {
+      const meta = await skillMetadata(orgId, id);
+      if (
+        meta &&
+        (meta.scope === 'workspace' ||
+          (meta.scope === 'agents' && meta.agentIds.includes(agentId)) ||
+          (meta.scope === 'teams' &&
+            meta.teamIds.some((id) => teamIds.includes(id))))
+      )
+        out.push(meta);
+    }
+    return c.json({ skills: out });
+  });
+  app.get('/api/orgs/:orgId/teams/:teamId/skills', async (c) => {
+    const orgId = c.req.param('orgId');
+    const teamId = c.req.param('teamId');
+    await requireOrg(orgId, c.get('session').user.id);
+    const [team] = await db
+      .select({ id: schema.teams.id })
+      .from(schema.teams)
+      .where(
+        and(
+          eq(schema.teams.id, teamId),
+          eq(schema.teams.orgId, orgId),
+          isNull(schema.teams.deletedAt),
+        ),
+      );
+    if (!team) throw new HttpError(404, 'not_found', 'Team not found');
+    const all = await db
+      .select({ id: schema.skills.id, scope: schema.skills.scope })
+      .from(schema.skills)
+      .where(eq(schema.skills.orgId, orgId));
+    const out: unknown[] = [];
+    for (const row of all) {
+      const meta = await skillMetadata(orgId, row.id);
+      if (
+        meta &&
+        (meta.scope === 'workspace' ||
+          (meta.scope === 'teams' && meta.teamIds.includes(teamId)))
+      )
+        out.push(meta);
+    }
+    return c.json({ skills: out });
+  });
+  app.get('/api/orgs/:orgId/files', async (c) => {
+    const orgId = c.req.param('orgId');
+    await requireFileMember(orgId, c.get('session').user.id);
+    const root = await resolveFileRoot(orgId, c.req.query('root'));
+    const entries = await performFileOperation(orgId, {
+      type: 'fs.list',
+      root,
+      path: c.req.query('path') ?? '',
+    });
+    return c.json(entries);
+  });
+  app.get('/api/orgs/:orgId/files/content', async (c) => {
+    const orgId = c.req.param('orgId');
+    await requireFileMember(orgId, c.get('session').user.id);
+    const root = await resolveFileRoot(orgId, c.req.query('root'));
+    const content = await performFileOperation(orgId, {
+      type: 'fs.read',
+      root,
+      path: c.req.query('path') ?? '',
+    });
+    return c.json(content);
+  });
+  app.put('/api/orgs/:orgId/files/content', async (c) => {
+    const orgId = c.req.param('orgId');
+    await requireFileMember(orgId, c.get('session').user.id);
+    const body = z
+      .object({
+        root: z.string().min(1).max(256),
+        path: z.string().max(4096),
+        contentBase64: z.string(),
+      })
+      .strict()
+      .safeParse(await c.req.json().catch(() => null));
+    if (!body.success)
+      throw new HttpError(400, 'invalid_body', 'Invalid file content');
+    if (body.data.contentBase64.length > 13_981_016)
+      throw new HttpError(413, 'too_large', 'File exceeds 10 MiB');
+    if (
+      !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(
+        body.data.contentBase64,
+      )
+    )
+      throw new HttpError(400, 'invalid_body', 'Invalid base64 file content');
+    if (
+      Buffer.from(body.data.contentBase64, 'base64').byteLength >
+      10 * 1024 * 1024
+    )
+      throw new HttpError(413, 'too_large', 'File exceeds 10 MiB');
+    const root = await resolveFileRoot(orgId, body.data.root);
+    await performFileOperation(orgId, {
+      type: 'fs.write',
+      root,
+      path: body.data.path,
+      contentBase64: body.data.contentBase64,
+    });
+    void publishTeamEvent({
+      type: 'file.changed',
+      orgId,
+      root,
+      path: body.data.path,
+      action: 'write',
+    }).catch(() => {});
+    return c.json({ ok: true });
+  });
+  app.post('/api/orgs/:orgId/files/directories', async (c) => {
+    const orgId = c.req.param('orgId');
+    await requireFileMember(orgId, c.get('session').user.id);
+    const body = z
+      .object({ root: z.string().min(1).max(256), path: z.string().max(4096) })
+      .strict()
+      .safeParse(await c.req.json().catch(() => null));
+    if (!body.success)
+      throw new HttpError(400, 'invalid_body', 'Invalid directory');
+    const root = await resolveFileRoot(orgId, body.data.root);
+    const entry = await performFileOperation(orgId, {
+      type: 'fs.mkdir',
+      root,
+      path: body.data.path,
+    });
+    void publishTeamEvent({
+      type: 'file.changed',
+      orgId,
+      root,
+      path: body.data.path,
+      action: 'mkdir',
+    }).catch(() => {});
+    return c.json(entry);
+  });
+  app.post('/api/orgs/:orgId/files/move', async (c) => {
+    const orgId = c.req.param('orgId');
+    await requireFileMember(orgId, c.get('session').user.id);
+    const body = z
+      .object({
+        root: z.string().min(1).max(256),
+        from: z.string().min(1).max(4096),
+        to: z.string().min(1).max(4096),
+      })
+      .strict()
+      .safeParse(await c.req.json().catch(() => null));
+    if (!body.success) throw new HttpError(400, 'invalid_body', 'Invalid move');
+    const root = await resolveFileRoot(orgId, body.data.root);
+    const result = await performFileOperation(orgId, {
+      type: 'fs.move',
+      root,
+      from: body.data.from,
+      to: body.data.to,
+    });
+    void publishTeamEvent({
+      type: 'file.changed',
+      orgId,
+      root,
+      path: body.data.to,
+      action: 'move',
+    }).catch(() => {});
+    return c.json(result);
+  });
+  app.delete('/api/orgs/:orgId/files', async (c) => {
+    const orgId = c.req.param('orgId');
+    await requireFileMember(orgId, c.get('session').user.id);
+    const root = await resolveFileRoot(orgId, c.req.query('root'));
+    const path = c.req.query('path') ?? '';
+    await performFileOperation(orgId, { type: 'fs.delete', root, path });
+    void publishTeamEvent({
+      type: 'file.changed',
+      orgId,
+      root,
+      path,
+      action: 'delete',
+    }).catch(() => {});
+    return c.body(null, 204);
   });
   return app;
 }

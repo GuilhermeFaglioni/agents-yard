@@ -8,6 +8,42 @@ const workdir = '/h/.agents-yard-runner/agents/yardie-abcd1234';
 const home = '/h';
 
 describe('evaluate policy', () => {
+  it('allows native web tools and mounted v7 roots with explicit runner home', () => {
+    const runner = '/h/.agents-yard-runner';
+    const v7Workdir = `${runner}/orgs/org-1/agents/agent-12345678`;
+    const roots = ['orgs/org-1/workspace', 'orgs/org-1/agents/agent-12345678', 'orgs/org-1/teams/team-1', 'tasks/123456789012'];
+    for (const root of roots)
+      expect(evaluate('Read', { file_path: `${runner}/${root}/x` }, v7Workdir, '/h', { runnerHome: runner, sharedPaths: roots.map((x) => `${runner}/${x}`) }).decision).toBe('allow');
+    expect(evaluate('Write', { file_path: `${runner}/orgs/org-1/skills/s1/x`, content: 'x' }, workdir, '/h', { runnerHome: runner, readOnlyPaths: [`${runner}/orgs/org-1/skills/s1`] }).decision).toBe('deny');
+    const customRunner = '/h/custom-runner';
+    expect(evaluate('Read', { file_path: `${customRunner}/config.json` }, `${customRunner}/orgs/org-1/agents/agent-12345678`, '/h').decision).toBe('deny');
+  });
+  it('routes native writes outside mounted v7 roots to approval', () => {
+    const runner = '/h/.agents-yard-runner';
+    const workdir = `${runner}/orgs/org-1/agents/agent-12345678`;
+    const outsideMemory = '/h/Documents/memory.md';
+    expect(
+      evaluate('Write', { file_path: outsideMemory, content: 'name' }, workdir, '/h', {
+        runnerHome: runner,
+        sharedPaths: [`${runner}/orgs/org-1/agents/agent-12345678`],
+      }).decision,
+    ).toBe('ask');
+    expect(
+      evaluate('Bash', { command: `cat ${outsideMemory}`, dangerouslyDisableSandbox: true }, workdir, '/h', {
+        runnerHome: runner,
+        sharedPaths: [`${runner}/orgs/org-1/agents/agent-12345678`],
+      }).decision,
+    ).toBe('ask');
+    expect(
+      evaluate(
+        'Write',
+        { file_path: '/h/.claude/projects/runner/memory/MEMORY.md', content: 'name' },
+        workdir,
+        '/h',
+        { runnerHome: runner },
+      ).decision,
+    ).toBe('deny');
+  });
   it('R1: approval detail names the exact action and excludes policy text', () => {
     const result = evaluate(
       'Bash',

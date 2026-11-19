@@ -28,7 +28,16 @@ export type StepDTO = {
   channelId: string | null;
   taskId: string | null;
   seq: number;
-  kind: 'tool_call' | 'tool_result' | 'delegate' | 'message_sent' | 'final';
+  kind:
+    | 'tool_call'
+    | 'tool_result'
+    | 'delegate'
+    | 'message_sent'
+    | 'final'
+    | 'memory_updated'
+    | 'team_memory_updated'
+    | 'skill_used'
+    | 'skill_used';
   to?: string;
   targetChannelId?: string;
   messageId?: string;
@@ -37,16 +46,29 @@ export type StepDTO = {
   agent: string | null;
   task: string | null;
   summary: string;
+  data?: unknown;
   ok: boolean | null;
   createdAt: string;
 };
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+export const TOOL_NAMES = [
+  'Read',
+  'Glob',
+  'Grep',
+  'Write',
+  'Edit',
+  'Bash',
+  'WebFetch',
+  'WebSearch',
+] as const;
+export type ToolName = (typeof TOOL_NAMES)[number];
 export type AgentDTO = {
   id: string;
   handle: string;
   name: string;
   description: string;
   instructions: string;
+  tools: ToolName[];
   model: string | null;
   effort: Effort | null;
   role: 'agent' | 'workspace_bot';
@@ -99,6 +121,10 @@ export type TaskStatus =
   | 'done'
   | 'blocked'
   | 'canceled';
+export type TaskRefDTO = {
+  id: string;
+  status: Extract<TaskStatus, 'done' | 'blocked' | 'canceled'>;
+};
 export type TaskEventKind =
   | 'created'
   | 'started'
@@ -114,7 +140,9 @@ export type TaskEventKind =
   | 'edited'
   | 'waiting_children'
   | 'message_sent'
-  | 'run_summary';
+  | 'run_summary'
+  | 'review_verdict'
+  | 'fix_round';
 export type TaskDTO = {
   id: string;
   channelId: string | null;
@@ -144,7 +172,7 @@ export type TaskDTO = {
         handle?: string;
         avatar?: unknown | null;
       };
-  verifier: { id: string; handle: string; name: string };
+  verifier: { id: string; handle: string; name: string } | null;
   createdBy: { kind: 'member' | 'agent'; id: string; name: string };
   sourceMessageId: string | null;
   origin: {
@@ -237,6 +265,15 @@ export type EngineEvent =
       preview: string;
     }
   | {
+      type: 'notification';
+      orgId: string;
+      memberId: string;
+      kind: 'task_done' | 'task_blocked' | 'task_cancelled';
+      channelId: string | null;
+      taskId: string;
+      title: string;
+    }
+  | {
       type: 'run.updated';
       orgId: string;
       channelId: string | null;
@@ -262,6 +299,7 @@ export type MessageDTO = {
   clientId: string | null;
   rootMessageId: string | null;
   taskId: string | null;
+  taskRef: TaskRefDTO | null;
   sentByTask: { id: string; title: string } | null;
   author:
     | { kind: 'member'; id: string; name: string }
@@ -297,12 +335,15 @@ export type RunDTO = {
     | 'task'
     | 'verify'
     | 'dm'
-    | 'message';
+    | 'message'
+    | `child_${string}`;
   taskId: string | null;
   parentRunId: string | null;
   task: string | null;
   updatedAt: string;
 };
+export type TaskRunDTO = RunDTO & { steps: StepDTO[] };
+export type TaskRunsDTO = { rootTaskId: string; runs: TaskRunDTO[] };
 export type EngineDeps = {
   db: Db;
   queue: JobQueue;

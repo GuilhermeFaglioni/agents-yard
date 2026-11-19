@@ -1,5 +1,6 @@
 import {
   type ApprovalDTO,
+  isMigrationConflict,
   isTaskEvent,
   isTeamEvent,
   type MessageAuthor,
@@ -351,7 +352,7 @@ export function channelReducer(
     }
     case 'event': {
       const e = action.event;
-      if (isTeamEvent(e)) return state; // vai para o cache da org, não para o canal
+      if (isTeamEvent(e) || isMigrationConflict(e)) return state; // vai para o cache da org, não para o canal
       if (isTaskEvent(e))
         // task.event só alimenta a linha do tempo (cache do painel); o cartão usa task.updated
         return e.type === 'task.updated'

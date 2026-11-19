@@ -1,13 +1,20 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import {
   ApiError,
   type ChatApi,
   type TaskPatch,
   type TaskSubmission,
 } from '../chat/api';
-import type { AgentDTO, TaskDTO, TaskEventDTO, TeamDTO } from '../chat/types';
+import type {
+  AgentDTO,
+  RunDTO,
+  TaskDTO,
+  TaskEventDTO,
+  TeamDTO,
+} from '../chat/types';
 import { useTaskFeed } from '../tasks/feedContext';
 import {
   criterionView,
@@ -19,6 +26,8 @@ import {
 } from '../tasks/model';
 import { applyTaskEvent, taskDetailKey } from '../tasks/taskCache';
 import { hydrateFeed, liveRunOf, type TaskFeed } from '../tasks/taskFeed';
+import { liveRunOfTree, taskRunsKey } from '../tasks/taskRuns';
+import { TaskActivity } from './TaskActivity';
 import { Button } from '../ui/Button';
 import { Dialog } from '../ui/Dialog';
 import { Tag, type TagTone } from '../ui/Tag';
@@ -37,9 +46,21 @@ const TONE: Record<TaskDTO['status'], TagTone> = {
   canceled: 'accent',
 };
 
-const bodyOf = (e: TaskEventDTO) => {
+const bodyOf = (e: TaskEventDTO, t: TFunction) => {
   const d = e.data as Record<string, unknown> | null;
   if (!d) return '';
+  if (e.kind === 'review_verdict') {
+    const verdict =
+      d.verdict === 'approved'
+        ? t('taskReviewApproved')
+        : t('taskReviewChangesRequested');
+    const findings = Array.isArray(d.findings)
+      ? d.findings.map(String).join('; ')
+      : '';
+    return findings ? `${verdict}: ${findings}` : verdict;
+  }
+  if (e.kind === 'fix_round' && typeof d.round === 'number')
+    return t('taskFixRoundBody', { round: d.round });
   const primary =
     typeof d.body === 'string'
       ? d.body
@@ -362,12 +383,15 @@ export function TaskActivityView({
   feed,
   taskId,
   agentName,
+  liveRun,
   onOpenChannel,
 }: {
   events: TaskEventDTO[];
   feed: TaskFeed;
   taskId: string;
   agentName: (agentId: string) => string;
+  /** Execução em curso (da árvore); sem ela, vale a do feed. */
+  liveRun?: Pick<RunDTO, 'agentId' | 'status'> | undefined;
   /** Abre a conversa de destino de um `message_sent`. */
   onOpenChannel?:
     | ((channelId: string, fromAgentId?: string) => void)
@@ -380,7 +404,12 @@ export function TaskActivityView({
       at: e.createdAt,
       node: (
         <>
-          <b>{t(`taskEvent_${e.kind}`, { defaultValue: e.kind })}</b>
+          <b>
+            {t(`taskEvent_${e.kind}`, { defaultValue: e.kind })}
+            {e.kind === 'started' && e.data.reason === 'child_done'
+              ? ` · ${t('taskRunReason_child_done')}`
+              : ''}
+          </b>
           {e.actor.kind !== 'system' && e.actor.name
             ? ` · ${e.actor.name}`
             : ''}
@@ -404,7 +433,7 @@ export function TaskActivityView({
               />
             </p>
           ) : (
-            bodyOf(e) && <Markdown text={bodyOf(e)} />
+            bodyOf(e, t) && <Markdown text={bodyOf(e, t)} />
           )}
         </>
       ),
@@ -422,7 +451,7 @@ export function TaskActivityView({
         ),
       })),
   ].sort((a, b) => a.at.localeCompare(b.at));
-  const live = liveRunOf(feed, taskId);
+  const live = liveRun ?? liveRunOf(feed, taskId);
   return (
     <div className="ay-tl">
       {items.length === 0 && !live && (
@@ -492,6 +521,14 @@ export function TaskPanel({
     queryFn: () => api.task(orgId, parentId as string),
     enabled: !!parentId,
   });
+  const tree = useQuery({
+    queryKey: taskRunsKey(orgId, taskId),
+    queryFn: () => {
+      if (!api.taskRuns) throw new Error('taskRuns indisponível');
+      return api.taskRuns(orgId, taskId);
+    },
+    enabled: !!api.taskRuns,
+  });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -531,13 +568,28 @@ export function TaskPanel({
   );
   if (view === 'activity')
     return (
-      <TaskActivityView
-        events={events}
-        feed={fullFeed}
-        taskId={task.id}
-        agentName={(id) => agents.find((a) => a.id === id)?.name ?? '…'}
-        onOpenChannel={onSeeConversation}
-      />
+      <>
+        <TaskActivity
+          api={api}
+          orgId={orgId}
+          taskId={task.id}
+          agents={agents}
+          titles={{
+            [task.id]: task.title,
+            ...Object.fromEntries(task.subtasks.map((s) => [s.id, s.title])),
+          }}
+          onOpenChannel={onSeeConversation}
+          defaultOpen
+        />
+        <TaskActivityView
+          events={events}
+          feed={fullFeed}
+          taskId={task.id}
+          agentName={(id) => agents.find((a) => a.id === id)?.name ?? '…'}
+          liveRun={liveRunOfTree(tree.data?.runs, task.id)}
+          onOpenChannel={onSeeConversation}
+        />
+      </>
     );
   const isCreator =
     task.createdBy.kind === 'member' && task.createdBy.id === memberId;
@@ -564,7 +616,8 @@ export function TaskPanel({
         }}
       />
     );
-  const liveRun = liveRunOf(fullFeed, task.id);
+  const liveRun =
+    liveRunOfTree(tree.data?.runs, task.id) ?? liveRunOf(fullFeed, task.id);
   const leader =
     task.assignee.kind === 'team'
       ? (teams.find((x) => x.id === task.assignee.id)?.leader.name ?? null)

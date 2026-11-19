@@ -29,6 +29,13 @@ export type EventReference =
       eventId: string;
     }
   | {
+      type: 'task.runs.updated';
+      orgId: string;
+      rootTaskId: string;
+      taskId: string;
+      runId: string;
+    }
+  | {
       type: 'approval.updated';
       orgId: string;
       channelId: string | null;
@@ -64,13 +71,37 @@ export type EventReference =
       preview: string;
     }
   | {
+      type: 'notification';
+      orgId: string;
+      memberId: string;
+      kind: 'task_done' | 'task_blocked' | 'task_cancelled';
+      channelId: string | null;
+      taskId: string;
+      title: string;
+    }
+  | {
       type: 'agent.updated' | 'agent.deleted';
       orgId: string;
       agentId: string;
     }
+  | {
+      type: 'agent.files_migration_conflict';
+      orgId: string;
+      agentId: string;
+      legacyPath: string;
+      activePath: string;
+    }
+  | {
+      type: 'file.changed';
+      orgId: string;
+      root: import('@agents-yard/protocol').FsRoot;
+      path: string;
+      action: 'write' | 'mkdir' | 'move' | 'delete';
+    }
   | { type: 'agent.activity'; orgId: string; agentId: string }
   | { type: 'team.updated'; orgId: string; teamId: string }
-  | { type: 'team.deleted'; orgId: string; teamId: string };
+  | { type: 'team.deleted'; orgId: string; teamId: string }
+  | { type: 'skill.updated' | 'skill.deleted'; orgId: string; skillId: string };
 export interface EventBus {
   publish(reference: EventReference): Promise<void>;
   subscribe(
@@ -164,6 +195,7 @@ export function createPgEventBus(
               'run.updated',
               'task.updated',
               'task.event',
+              'task.runs.updated',
               'approval.updated',
               'question.updated',
               'channel.created',
@@ -176,6 +208,10 @@ export function createPgEventBus(
               'agent.activity',
               'team.updated',
               'team.deleted',
+              'skill.updated',
+              'skill.deleted',
+              'file.changed',
+              'agent.files_migration_conflict',
             ].includes(data.type)
           )
             void Promise.resolve()

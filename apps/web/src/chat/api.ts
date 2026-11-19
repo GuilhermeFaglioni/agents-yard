@@ -4,14 +4,20 @@ import type {
   ApprovalDTO,
   ChannelDTO,
   Effort,
+  FileEntry,
+  FileRoot,
   MemberRef,
   MessageDTO,
   QuestionDTO,
   RunDTO,
+  SkillDTO,
+  SkillScope,
   StepDTO,
   TaskDTO,
+  TaskRunsDTO,
   TaskEventDTO,
   TeamDTO,
+  ToolName,
 } from './types';
 
 /** Erro HTTP com o status e, quando o corpo traz `{error:{code}}`, o código (a UI distingue 403/409). */
@@ -45,7 +51,24 @@ export type AgentInput = {
   channelIds?: string[];
 };
 /** `avatar` só existe no PATCH (o servidor valida com `parseAvatarConfig`). */
-export type AgentPatch = Partial<AgentInput> & { avatar?: unknown | null };
+export type AgentPatch = Partial<AgentInput> & {
+  avatar?: unknown | null;
+  tools?: ToolName[];
+};
+export type SkillInput = {
+  name: string;
+  whenToUse: string;
+  instructionsMarkdown: string;
+  scope: SkillScope;
+  teamIds: string[];
+  agentIds: string[];
+};
+export type SkillTargets = {
+  scope: SkillScope;
+  teamIds: string[];
+  agentIds: string[];
+};
+export type SkillFileRef = { id: string; name: string };
 export type TeamInput = {
   name: string;
   description?: string;
@@ -143,6 +166,47 @@ export interface ChatApi {
   createTeam(orgId: string, input: TeamInput): Promise<TeamDTO>;
   updateTeam(orgId: string, teamId: string, patch: TeamPatch): Promise<TeamDTO>;
   deleteTeam(orgId: string, teamId: string): Promise<void>;
+  /** Passo 7 §5: memória do agente (membro lê, dono grava) e do time (membro lê/grava); até 8.000. */
+  agentMemory(orgId: string, agentId: string): Promise<string>;
+  setAgentMemory(
+    orgId: string,
+    agentId: string,
+    memory: string,
+  ): Promise<string>;
+  teamMemory(orgId: string, teamId: string): Promise<string>;
+  setTeamMemory(orgId: string, teamId: string, memory: string): Promise<string>;
+  /** Passo 7 §5: skills (cadastro: dono). Listagens só têm metadados. */
+  skills(orgId: string): Promise<SkillDTO[]>;
+  agentSkills(orgId: string, agentId: string): Promise<SkillDTO[]>;
+  teamSkills(orgId: string, teamId: string): Promise<SkillDTO[]>;
+  skillContent(orgId: string, skillId: string): Promise<string>;
+  skillFiles(orgId: string, skillId: string): Promise<SkillFileRef[]>;
+  createSkill(orgId: string, input: SkillInput): Promise<SkillDTO>;
+  updateSkill(
+    orgId: string,
+    skillId: string,
+    patch: Partial<
+      Pick<SkillInput, 'name' | 'whenToUse' | 'instructionsMarkdown'>
+    >,
+  ): Promise<SkillDTO>;
+  setSkillTargets(
+    orgId: string,
+    skillId: string,
+    targets: SkillTargets,
+  ): Promise<SkillDTO>;
+  deleteSkill(orgId: string, skillId: string): Promise<void>;
+  /** 413 `too_large` acima de 10 MiB; 409 `already_exists`. */
+  addSkillFile(
+    orgId: string,
+    skillId: string,
+    name: string,
+    contentBase64: string,
+  ): Promise<SkillFileRef>;
+  deleteSkillFile(
+    orgId: string,
+    skillId: string,
+    fileId: string,
+  ): Promise<void>;
   addTeamMember(
     orgId: string,
     teamId: string,
@@ -221,13 +285,41 @@ export interface ChatApi {
     taskId: string,
     input: TaskSubmission,
   ): Promise<TaskDTO>;
+  /** Execuções da árvore da tarefa (raiz ou subtarefa), com passos. */
+  taskRuns?(orgId: string, taskId: string): Promise<TaskRunsDTO>;
   /** 409 `task_closed`. */
   commentTask(orgId: string, taskId: string, body: string): Promise<TaskDTO>;
   /** 403 `forbidden`; 409 `task_closed`. */
   cancelTask(orgId: string, taskId: string): Promise<TaskDTO>;
   /** §7: 400 `invalid_body`; 403 `forbidden`; 409 `task_closed` | `task_active`. */
   updateTask(orgId: string, taskId: string, patch: TaskPatch): Promise<TaskDTO>;
+  /** Passo 7 §5: arquivos. Erros: 503 `machine_offline`; 400 `invalid_path`; 404 `not_found`; 413 `too_large`. */
+  listFiles(orgId: string, root: FileRoot, path: string): Promise<FileEntry[]>;
+  readFile(
+    orgId: string,
+    root: FileRoot,
+    path: string,
+  ): Promise<{ contentBase64: string; size: number }>;
+  writeFile(
+    orgId: string,
+    root: FileRoot,
+    path: string,
+    contentBase64: string,
+  ): Promise<void>;
+  createDirectory(orgId: string, root: FileRoot, path: string): Promise<void>;
+  moveFile(
+    orgId: string,
+    root: FileRoot,
+    from: string,
+    to: string,
+  ): Promise<void>;
+  deleteFile(orgId: string, root: FileRoot, path: string): Promise<void>;
 }
+
+const rootQuery = (r: FileRoot) =>
+  r.kind === 'workspace' ? 'workspace' : `${r.kind}:${r.id}`;
+const filesQuery = (r: FileRoot, path: string) =>
+  new URLSearchParams({ root: rootQuery(r), path }).toString();
 
 async function getJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, { credentials: 'include', ...init });
@@ -343,6 +435,79 @@ export const fetchApi: ChatApi = {
   deleteTeam: async (orgId, teamId) => {
     await getJson(`/api/orgs/${orgId}/teams/${teamId}`, send('DELETE'));
   },
+  agentMemory: async (orgId, agentId) =>
+    (
+      await getJson<{ memory: string }>(
+        `/api/orgs/${orgId}/agents/${agentId}/memory`,
+      )
+    ).memory,
+  setAgentMemory: async (orgId, agentId, memory) =>
+    (
+      await getJson<{ memory: string }>(
+        `/api/orgs/${orgId}/agents/${agentId}/memory`,
+        send('PATCH', { memory }),
+      )
+    ).memory,
+  teamMemory: async (orgId, teamId) =>
+    (
+      await getJson<{ memory: string }>(
+        `/api/orgs/${orgId}/teams/${teamId}/memory`,
+      )
+    ).memory,
+  setTeamMemory: async (orgId, teamId, memory) =>
+    (
+      await getJson<{ memory: string }>(
+        `/api/orgs/${orgId}/teams/${teamId}/memory`,
+        send('PATCH', { memory }),
+      )
+    ).memory,
+  skills: async (orgId) =>
+    unwrap<SkillDTO[]>(await getJson(`/api/orgs/${orgId}/skills`), 'skills'),
+  agentSkills: async (orgId, agentId) =>
+    unwrap<SkillDTO[]>(
+      await getJson(`/api/orgs/${orgId}/agents/${agentId}/skills`),
+      'skills',
+    ),
+  teamSkills: async (orgId, teamId) =>
+    unwrap<SkillDTO[]>(
+      await getJson(`/api/orgs/${orgId}/teams/${teamId}/skills`),
+      'skills',
+    ),
+  skillContent: async (orgId, skillId) =>
+    (
+      await getJson<{ instructionsMarkdown: string }>(
+        `/api/orgs/${orgId}/skills/${skillId}/content`,
+      )
+    ).instructionsMarkdown,
+  skillFiles: async (orgId, skillId) =>
+    (
+      await getJson<{ files: SkillFileRef[] }>(
+        `/api/orgs/${orgId}/skills/${skillId}/files`,
+      )
+    ).files,
+  createSkill: (orgId, input) =>
+    getJson(`/api/orgs/${orgId}/skills`, send('POST', input)),
+  updateSkill: (orgId, skillId, patch) =>
+    getJson(`/api/orgs/${orgId}/skills/${skillId}`, send('PATCH', patch)),
+  setSkillTargets: (orgId, skillId, targets) =>
+    getJson(
+      `/api/orgs/${orgId}/skills/${skillId}/targets`,
+      send('PUT', targets),
+    ),
+  deleteSkill: async (orgId, skillId) => {
+    await getJson(`/api/orgs/${orgId}/skills/${skillId}`, send('DELETE'));
+  },
+  addSkillFile: (orgId, skillId, name, contentBase64) =>
+    getJson(
+      `/api/orgs/${orgId}/skills/${skillId}/files`,
+      send('POST', { name, contentBase64 }),
+    ),
+  deleteSkillFile: async (orgId, skillId, fileId) => {
+    await getJson(
+      `/api/orgs/${orgId}/skills/${skillId}/files/${fileId}`,
+      send('DELETE'),
+    );
+  },
   addTeamMember: async (orgId, teamId, agentId) =>
     unwrap<TeamDTO>(
       await getJson(
@@ -432,6 +597,8 @@ export const fetchApi: ChatApi = {
     ).tasks;
   },
   task: (orgId, taskId) => getJson(`/api/orgs/${orgId}/tasks/${taskId}`),
+  taskRuns: (orgId, taskId) =>
+    getJson(`/api/orgs/${orgId}/tasks/${taskId}/runs`),
   createTask: async (orgId, input) =>
     (
       await getJson<{ task: TaskDTO }>(
@@ -475,4 +642,36 @@ export const fetchApi: ChatApi = {
         postJson({}),
       )
     ).task,
+  listFiles: async (orgId, root, path) =>
+    (
+      await getJson<{ entries: FileEntry[] }>(
+        `/api/orgs/${orgId}/files?${filesQuery(root, path)}`,
+      )
+    ).entries,
+  readFile: (orgId, root, path) =>
+    getJson(`/api/orgs/${orgId}/files/content?${filesQuery(root, path)}`),
+  writeFile: async (orgId, root, path, contentBase64) => {
+    await getJson(
+      `/api/orgs/${orgId}/files/content`,
+      send('PUT', { root: rootQuery(root), path, contentBase64 }),
+    );
+  },
+  createDirectory: async (orgId, root, path) => {
+    await getJson(
+      `/api/orgs/${orgId}/files/directories`,
+      send('POST', { root: rootQuery(root), path }),
+    );
+  },
+  moveFile: async (orgId, root, from, to) => {
+    await getJson(
+      `/api/orgs/${orgId}/files/move`,
+      send('POST', { root: rootQuery(root), from, to }),
+    );
+  },
+  deleteFile: async (orgId, root, path) => {
+    await getJson(
+      `/api/orgs/${orgId}/files?${filesQuery(root, path)}`,
+      send('DELETE'),
+    );
+  },
 };

@@ -26,6 +26,20 @@ os arquivos na própria pasta e o revisor não podia lê-la (pediu aprovação e
   `complete_task` ou reporte impedimento." (já existe aviso de filha impedida: manter.)
 - Prompt do líder: "Depois de distribuir, termine o turno; você será chamado quando as subtarefas terminarem. Não
   reporte impedimento só por estar esperando."
+- Em tarefas de time, a verificação lê também a pasta `orgs/<orgId>/teams/<teamId>` do time
+  responsável, em modo somente leitura, e o gateway inclui essa raiz em `readOnlyPaths`. O prompt
+  do verificador informa esse caminho.
+- Quando uma filha termina e há irmãs `blocked`, inicia uma execução `task` para o responsável da
+  tarefa mãe (líder se atribuída ao time) e registra no evento `started` o motivo `child_done`, a
+  filha concluída e cada irmã impedida com `needs`. Oriente o líder a chamar `resume_task` quando a
+  dependência estiver satisfeita. Mantém os limites por árvore e deduplicação de execuções ativas.
+- `resume_task {taskId,note}` retoma tarefa `blocked` com impedimento `by: 'agent'`, muda para
+  `in_progress`, registra `unblocked` e inicia execução do responsável com `note` no prompt. Está
+  disponível ao criador, ao responsável da tarefa mãe ou líder do time responsável; não existe em
+  verify. Humanos podem retomar pela API de tarefas para tarefas visíveis.
+- O prompt do líder recomenda ordenar tarefas dependentes ou criá-las somente após suas
+  dependências terminarem, e usar `resume_task` em vez de deixar uma filha bloqueada. `report_blocker`
+  explica que esperar uma irmã é válido porque o líder poderá retomar a tarefa.
 ## D3 Aprovação pendente
 - `report_blocker` e `complete_task` num turno que criou aprovação/pergunta ainda pendente → `isError`: "Há um pedido
   de aprovação/pergunta pendente; termine o turno e aguarde a decisão."

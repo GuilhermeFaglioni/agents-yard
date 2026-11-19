@@ -8,6 +8,38 @@ it('defines the auth user and tenant organization tables', () => {
   expect(getTableName(organizations)).toBe('organizations');
 });
 
+it('02-A1: 0015 adds default tools, bounded memories, and memory step kinds', async () => {
+  const db = await createTestDb();
+  try {
+    const columns = await db.execute(
+      sql`select table_name, column_name, column_default from information_schema.columns where table_schema = 'public' and (table_name, column_name) in (('agents','tools'),('agents','memory'),('teams','memory'))`,
+    );
+    expect((columns as { rows: unknown[] }).rows).toHaveLength(3);
+    const checks = await db.execute(
+      sql`select conname from pg_constraint where conname in ('agents_tools_check','agents_memory_length_check','teams_memory_length_check','agent_run_steps_kind_check')`,
+    );
+    expect((checks as { rows: unknown[] }).rows).toHaveLength(4);
+  } finally {
+    await db.$client.close();
+  }
+});
+
+it('03-A1/03-A2/03-A4: 0016 creates scoped skill tables with attachment bounds', async () => {
+  const db = await createTestDb();
+  try {
+    const tables = await db.execute(
+      sql`select table_name from information_schema.tables where table_schema = 'public' and table_name in ('skills', 'skill_teams', 'skill_agents', 'skill_files')`,
+    );
+    expect((tables as { rows: unknown[] }).rows).toHaveLength(4);
+    const constraints = await db.execute(
+      sql`select conname from pg_constraint where conname in ('skills_scope_check', 'skill_files_content_size_check', 'agent_run_steps_kind_check')`,
+    );
+    expect((constraints as { rows: unknown[] }).rows).toHaveLength(3);
+  } finally {
+    await db.$client.close();
+  }
+});
+
 it('A1: migração do passo 3 adiciona os campos de dados previstos', async () => {
   const db = await createTestDb();
   try {

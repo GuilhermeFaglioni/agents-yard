@@ -9,6 +9,7 @@ export const agentFixture = (over: Partial<AgentDTO> = {}): AgentDTO => ({
   model: null,
   effort: null,
   role: 'agent',
+  tools: ['Read', 'Glob', 'Grep', 'Write', 'Edit', 'Bash'],
   avatar: null,
   machineId: 'mc1',
   createdAt: '2026-01-01T10:00:00.000Z',

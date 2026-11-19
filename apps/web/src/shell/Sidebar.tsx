@@ -299,6 +299,23 @@ export function Sidebar(p: SidebarProps) {
         </Section>
 
         <Section
+          id="files"
+          userId={p.userId}
+          label={t('filesTitle')}
+          rail={p.rail}
+        >
+          {item({
+            href: '/files',
+            label: t('filesNavAll'),
+            icon: (
+              <span className="hash" aria-hidden="true">
+                🗂
+              </span>
+            ),
+          })}
+        </Section>
+
+        <Section
           id="agents"
           userId={p.userId}
           label={t('agents')}

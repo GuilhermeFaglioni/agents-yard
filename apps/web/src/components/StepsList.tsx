@@ -1,18 +1,21 @@
 import {
+  Brain,
   Check,
   FileText,
   Mail,
   MessageSquareText,
   Pencil,
   Search,
+  Sparkles,
   Terminal,
   Users,
   Wrench,
   X,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { stepLines } from '../chat/steps';
+import { type StepLine, stepLines } from '../chat/steps';
 import type { StepDTO } from '../chat/types';
+import { Tag } from '../ui/Tag';
 
 const iconFor = (name: string | null) => {
   switch (name) {
@@ -22,6 +25,11 @@ const iconFor = (name: string | null) => {
       return MessageSquareText;
     case 'delegate':
       return Users;
+    case 'memory_updated':
+    case 'team_memory_updated':
+      return Brain;
+    case 'skill_used':
+      return Sparkles;
     case 'Bash':
       return Terminal;
     case 'Read':
@@ -69,6 +77,11 @@ export function StepsList({
                     channelId={l.targetChannelId ?? null}
                     onOpen={onOpenChannel}
                   />
+                ) : l.kind === 'memory_updated' ||
+                  l.kind === 'team_memory_updated' ? (
+                  <MemoryLabel line={l} />
+                ) : l.kind === 'skill_used' ? (
+                  <SkillLabel line={l} />
                 ) : (
                   l.summary
                 )}
@@ -91,6 +104,50 @@ export function StepsList({
         })}
       </ul>
     </details>
+  );
+}
+
+const strOf = (v: unknown) => (typeof v === 'string' ? v : '');
+
+/** "Atualizou a memória do agente/time" + modo e tamanho (o texto nunca vem no passo). */
+function MemoryLabel({ line }: { line: StepLine }) {
+  const { t } = useTranslation();
+  const mode = strOf(line.data?.mode);
+  const chars = line.data?.chars;
+  return (
+    <>
+      <span>
+        {t(
+          line.kind === 'team_memory_updated'
+            ? 'stepTeamMemoryUpdated'
+            : 'stepMemoryUpdated',
+        )}
+      </span>
+      {(mode === 'append' || mode === 'replace') && (
+        <>
+          {' · '}
+          <span>{t(`stepMemoryMode_${mode}`)}</span>
+        </>
+      )}
+      {typeof chars === 'number' && (
+        <small>{` · ${t('stepMemoryChars', { count: chars })}`}</small>
+      )}
+    </>
+  );
+}
+
+/** "Usou a skill `nome`" com selo "skill". */
+function SkillLabel({ line }: { line: StepLine }) {
+  const { t } = useTranslation();
+  const name = strOf(line.data?.name);
+  if (!name) return <>{line.summary}</>;
+  return (
+    <>
+      {t('stepSkillUsed')} <code>{name}</code>
+      <Tag tone="accent" className="step">
+        {t('stepSkillTag')}
+      </Tag>
+    </>
   );
 }
 

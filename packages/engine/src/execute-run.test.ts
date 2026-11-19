@@ -31,6 +31,194 @@ it('R1: tool summaries hide machine-specific absolute paths', () => {
   ).toBe('Read secrets.txt');
 });
 
+it('03-A3: turns carry eligible skill data out of the prompt and record one successful SKILL.md read', async () => {
+  const f = await createEngineFixture();
+  try {
+    const skillId = newId();
+    await f.db.insert(schema.skills).values({
+      id: skillId,
+      orgId: f.orgId,
+      name: 'Review',
+      whenToUse: 'When reviewing',
+      instructionsMarkdown: 'SECRET INSTRUCTIONS',
+      scope: 'workspace',
+    });
+    await f.db.insert(schema.skillFiles).values({
+      id: newId(),
+      skillId,
+      name: 'guide.txt',
+      content: Buffer.from('secret bytes'),
+    });
+    let actualTurn: BrainTurn | undefined;
+    const engine = createEngine({
+      db: f.db,
+      queue: new MemoryJobQueue(),
+      brainFor: () => ({
+        kind: 'claude_code',
+        async *run(turn) {
+          actualTurn = turn;
+          yield {
+            type: 'tool_call',
+            toolUseId: 'read-1',
+            name: 'Read',
+            input: { file_path: `../../skills/${skillId}/SKILL.md` },
+            origin: 'cli',
+          };
+          yield {
+            type: 'tool_result',
+            toolUseId: 'read-1',
+            ok: true,
+            output: 'SECRET INSTRUCTIONS',
+          };
+          yield {
+            type: 'tool_call',
+            toolUseId: 'read-2',
+            name: 'Read',
+            input: { file_path: `../../skills/${skillId}/SKILL.md` },
+            origin: 'cli',
+          };
+          yield {
+            type: 'tool_result',
+            toolUseId: 'read-2',
+            ok: true,
+            output: 'SECRET INSTRUCTIONS',
+          };
+          yield { type: 'done', text: 'ok', sessionId: null };
+        },
+      }),
+      events: {
+        publish: (event) => {
+          f.events.push(event);
+        },
+      },
+    });
+    const runId = await insertRun(f, 'Review this', new Date());
+    await engine.executeRun(runId);
+    expect(actualTurn?.skills).toEqual([
+      {
+        id: skillId,
+        name: 'Review',
+        whenToUse: 'When reviewing',
+        instructionsMarkdown: 'SECRET INSTRUCTIONS',
+        files: [
+          {
+            name: 'guide.txt',
+            contentBase64: Buffer.from('secret bytes').toString('base64'),
+          },
+        ],
+      },
+    ]);
+    expect(actualTurn?.systemPrompt).toContain('Review: When reviewing');
+    expect(actualTurn?.systemPrompt).toContain(
+      `../../skills/${skillId}/SKILL.md`,
+    );
+    expect(actualTurn?.systemPrompt).not.toContain('SECRET INSTRUCTIONS');
+    expect(
+      await f.db
+        .select()
+        .from(schema.agentRunSteps)
+        .where(eq(schema.agentRunSteps.kind, 'skill_used')),
+    ).toMatchObject([{ runId, data: { skillId, name: 'Review' } }]);
+    expect(
+      JSON.stringify(await f.db.select().from(schema.agentRunSteps)),
+    ).not.toContain('SECRET INSTRUCTIONS');
+  } finally {
+    await f.close();
+  }
+});
+
+it('makes team skills available in member DMs, hints eligible invocations, and excludes outsiders and verify', async () => {
+  const turns: BrainTurn[] = [];
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run(turn) {
+      turns.push(turn);
+      yield { type: 'done', text: 'ok', sessionId: null };
+    },
+  }));
+  try {
+    const noTeamAgentId = newId();
+    const [yardie] = await f.db
+      .select({ machineId: schema.agents.machineId })
+      .from(schema.agents)
+      .where(eq(schema.agents.id, f.yardieId));
+    if (!yardie) throw new Error('Yardie fixture is missing');
+    await f.db.insert(schema.agents).values({
+      id: noTeamAgentId,
+      orgId: f.orgId,
+      name: 'Sem time',
+      handle: 'sem_time',
+      instructions: '',
+      brain: 'claude_code',
+      machineId: yardie.machineId,
+    });
+    const team = await f.engine.createTeam(f.orgId, {
+      name: 'Time Dev',
+      leaderAgentId: f.outsiderAgentId,
+    });
+    await f.engine.addTeamMember(f.orgId, team.id, f.yardieId);
+    const skillId = newId();
+    await f.db.insert(schema.skills).values({
+      id: skillId,
+      orgId: f.orgId,
+      name: 'como-responder-perguntas',
+      whenToUse: 'Responder perguntas',
+      instructionsMarkdown: 'Use this skill',
+      scope: 'teams',
+    });
+    await f.db.insert(schema.skillTeams).values({ skillId, teamId: team.id });
+    const dm = await insertRun(
+      f,
+      'Usando /como-responder-perguntas responda novamente',
+      new Date(),
+    );
+    await f.db
+      .update(schema.agentRuns)
+      .set({ reason: 'dm' })
+      .where(eq(schema.agentRuns.id, dm));
+    await f.engine.executeRun(dm);
+    expect(turns[0]?.skills?.map(({ id }) => id)).toContain(skillId);
+    expect(turns[0]?.prompt).toContain(
+      'O usuário pediu a skill /como-responder-perguntas',
+    );
+    expect(turns[0]?.prompt).toContain(
+      'Leia ../../skills/' + skillId + '/SKILL.md com Read primeiro',
+    );
+
+    const outsider = await insertRun(
+      f,
+      'Usando /como-responder-perguntas responda novamente',
+      new Date(),
+    );
+    await f.db
+      .update(schema.agentRuns)
+      .set({ agentId: noTeamAgentId, reason: 'dm' })
+      .where(eq(schema.agentRuns.id, outsider));
+    await f.engine.executeRun(outsider);
+    expect(turns[1]?.skills?.map(({ id }) => id)).not.toContain(skillId);
+    expect(turns[1]?.prompt).toContain(
+      'A skill /como-responder-perguntas está indisponível para este agente',
+    );
+
+    const verify = await insertRun(
+      f,
+      'Usando /como-responder-perguntas responda novamente',
+      new Date(),
+    );
+    await f.db
+      .update(schema.agentRuns)
+      .set({ reason: 'verify' })
+      .where(eq(schema.agentRuns.id, verify));
+    await f.engine.executeRun(verify);
+    expect(turns[2]?.skills ?? []).toEqual([]);
+    expect(turns[2]?.prompt).toContain(
+      'A skill /como-responder-perguntas está indisponível para este agente',
+    );
+  } finally {
+    await f.close();
+  }
+});
+
 function requireRow<T>(value: T | undefined): T {
   if (value === undefined) throw new Error('Expected a database row');
   return value;
@@ -1506,6 +1694,129 @@ it('A7: retoma a sessão com mensagens novas e systemPrompt estável', async () 
   }
 });
 
+it('A7: inicia sessão nova quando memória, times, skills ou ferramentas mudam', async () => {
+  const scenarios = [
+    'memory',
+    'team memory',
+    'skill target',
+    'team skill target',
+    'tools',
+  ] as const;
+  for (const scenario of scenarios) {
+    const turns: Array<{ resumeSessionId: string | null; prompt: string }> = [];
+    const f = await createEngineFixture(() => ({
+      kind: 'claude_code',
+      async *run(turn) {
+        turns.push({
+          resumeSessionId: turn.resumeSessionId,
+          prompt: turn.prompt,
+        });
+        yield {
+          type: 'done',
+          text: 'ok',
+          sessionId: `session-${turns.length}`,
+        };
+      },
+    }));
+    try {
+      if (scenario === 'team memory') {
+        const teamId = newId();
+        await f.db.insert(schema.teams).values({
+          id: teamId,
+          orgId: f.orgId,
+          name: 'Review',
+          leaderAgentId: f.yardieId,
+        });
+        await f.db
+          .insert(schema.teamMembers)
+          .values({ teamId, agentId: f.yardieId });
+      }
+      if (scenario === 'skill target') {
+        const skillId = newId();
+        await f.db.insert(schema.skills).values({
+          id: skillId,
+          orgId: f.orgId,
+          name: 'Review',
+          whenToUse: 'Review',
+          scope: 'agents',
+        });
+        await f.db
+          .insert(schema.skillAgents)
+          .values({ skillId, agentId: f.yardieId });
+      }
+      if (scenario === 'team skill target') {
+        const teamId = newId();
+        await f.db.insert(schema.teams).values({
+          id: teamId,
+          orgId: f.orgId,
+          name: 'Team skill target',
+          leaderAgentId: f.outsiderAgentId,
+        });
+        await f.db
+          .insert(schema.teamMembers)
+          .values({ teamId, agentId: f.yardieId });
+        const skillId = newId();
+        await f.db.insert(schema.skills).values({
+          id: skillId,
+          orgId: f.orgId,
+          name: 'Team skill',
+          whenToUse: 'Team skill use',
+          scope: 'teams',
+        });
+        await f.db.insert(schema.skillTeams).values({ skillId, teamId });
+      }
+      const first = await insertRun(
+        f,
+        'first',
+        new Date('2026-01-01T00:00:00Z'),
+      );
+      await f.engine.executeRun(first);
+      if (scenario === 'memory') {
+        await f.db
+          .update(schema.agents)
+          .set({ memory: 'Remember the new magic word.' })
+          .where(eq(schema.agents.id, f.yardieId));
+      } else if (scenario === 'team memory') {
+        await f.db.update(schema.teams).set({ memory: 'Team memory changed.' });
+      } else if (scenario === 'skill target') {
+        await f.db.delete(schema.skillAgents);
+      } else if (scenario === 'team skill target') {
+        await f.db.delete(schema.skillTeams);
+      } else {
+        await f.db
+          .update(schema.agents)
+          .set({ tools: ['Read'] })
+          .where(eq(schema.agents.id, f.yardieId));
+      }
+      const second = await insertRun(
+        f,
+        'second',
+        new Date('2026-01-01T00:00:01Z'),
+      );
+      await f.engine.executeRun(second);
+      expect(turns[0]?.resumeSessionId).toBeNull();
+      expect(turns[1]?.resumeSessionId).toBeNull();
+      expect(turns[1]?.prompt).toContain('first');
+      const [context] = await f.db
+        .select()
+        .from(schema.agentRunSteps)
+        .where(
+          and(
+            eq(schema.agentRunSteps.runId, second),
+            eq(schema.agentRunSteps.kind, 'context'),
+          ),
+        );
+      expect(context?.data).toMatchObject({
+        resumedSession: false,
+        promptChanged: true,
+      });
+      expect(context?.data).toHaveProperty('resumedSession', false);
+    } finally {
+      await f.close();
+    }
+  }
+});
+
 it('R3: usa as 20 mensagens mais recentes antes do gatilho, com ou sem sessão', async () => {
   const prompts: string[] = [];
   const f = await createEngineFixture(() => ({
@@ -2282,7 +2593,7 @@ it('waits for task children without reminders and wakes the owner after the last
       title: 'Write release notes',
       criteria: ['Release notes are written'],
       assigneeAgentId: f.yardieId,
-      verifierAgentId: f.yardieId,
+      verifierAgentId: f.outsiderAgentId,
       parentTaskId: root.id,
     });
     const canceledChild = await f.engine.createTask({
@@ -2313,7 +2624,11 @@ it('waits for task children without reminders and wakes the owner after the last
     expect(
       (await f.engine.loadTaskEvents(f.orgId, root.id)).map(({ kind }) => kind),
     ).not.toContain('reminded');
-    expect(turns[0]?.addDirs).toEqual([`tasks/${root.id.slice(0, 12)}`]);
+    expect(turns[0]?.addDirs).toEqual([
+      `orgs/${f.orgId}/workspace`,
+      `orgs/${f.orgId}/agents/${f.yardieId}`,
+      `tasks/${root.id.slice(0, 12)}`,
+    ]);
 
     const doneChildRow = await f.db
       .select()
@@ -2350,7 +2665,7 @@ it('waits for task children without reminders and wakes the owner after the last
     await f.db.insert(schema.agentRuns).values({
       id: verifyRunId,
       orgId: f.orgId,
-      agentId: f.yardieId,
+      agentId: f.outsiderAgentId,
       channelId: f.channelId,
       triggerMessageId: childAnchor.id,
       status: 'running',
@@ -2369,7 +2684,7 @@ it('waits for task children without reminders and wakes the owner after the last
       {
         orgId: f.orgId,
         runId: verifyRunId,
-        agentId: f.yardieId,
+        agentId: f.outsiderAgentId,
         channelId: f.channelId,
         triggerMemberId: f.memberId,
         turnSeq: 1,
@@ -2408,7 +2723,11 @@ it('waits for task children without reminders and wakes the owner after the last
       'Write release notes (done): Release notes published',
     );
     expect(prompts[1]).toContain('Prepare social assets (canceled)');
-    expect(turns[1]?.addDirs).toEqual([`tasks/${root.id.slice(0, 12)}`]);
+    expect(turns[1]?.addDirs).toEqual([
+      `orgs/${f.orgId}/workspace`,
+      `orgs/${f.orgId}/agents/${f.yardieId}`,
+      `tasks/${root.id.slice(0, 12)}`,
+    ]);
   } finally {
     await f.close();
   }
@@ -2883,13 +3202,17 @@ it('runs verification with a different agent from the task assignee', async () =
       channelMarker,
       new Date('2000-01-01T00:00:00.000Z'),
     );
+    const verificationTeam = await f.engine.createTeam(f.orgId, {
+      name: 'Review Team',
+      leaderAgentId: f.yardieId,
+    });
     const task = await f.engine.createTask({
       orgId: f.orgId,
       channelId: f.channelId,
       author: { kind: 'member', memberId: f.memberId },
       title: 'Independent review flow',
       criteria: ['The result meets the criterion'],
-      assigneeAgentId: f.yardieId,
+      assignee: { kind: 'team', id: verificationTeam.id },
       verifierAgentId: verifierId,
       subtasks: [
         {
@@ -2938,7 +3261,20 @@ it('runs verification with a different agent from the task assignee', async () =
     await f.engine.executeRun(verifyRunId);
 
     expect(turnAgents).toEqual([f.yardieId, verifierId]);
-    expect(verifyTurn).toMatchObject({ tools: ['Read', 'Glob', 'Grep'] });
+    expect(verifyTurn).toMatchObject({
+      tools: ['Read', 'Glob', 'Grep', 'Bash'],
+      verify: true,
+    });
+    expect(verifyTurn?.verifyRoots).toContain(`tasks/${task.id.slice(0, 12)}`);
+    expect(verifyTurn?.verifyRoots).not.toContain(
+      `orgs/${f.orgId}/agents/${f.yardieId}`,
+    );
+    expect(verifyTurn?.addDirs).toContain(
+      `orgs/${f.orgId}/teams/${verificationTeam.id}`,
+    );
+    expect(verifyTurn?.prompt).toContain(
+      `orgs/${f.orgId}/teams/${verificationTeam.id}`,
+    );
     expect(verifyTurn?.prompt).toContain('Independent review flow');
     expect(verifyTurn?.prompt).toContain(
       'Resumo entregue: Implementation complete.',
@@ -2951,7 +3287,7 @@ it('runs verification with a different agent from the task assignee', async () =
     expect(verifyTurn?.prompt).toContain('Child criterion');
     expect(verifyTurn?.prompt).toContain('sem entrega');
     expect(verifyTurn?.prompt).toContain(
-      'Você não executa a tarefa nem cria arquivos; só lê e dá o veredito com approve_task ou reject_task',
+      'Rode os comandos citados nos critérios',
     );
     expect(verifyTurn?.prompt).not.toContain(channelMarker);
     expect(verifyTurn?.prompt).not.toContain('Contexto recente do canal');
@@ -2964,7 +3300,7 @@ it('runs verification with a different agent from the task assignee', async () =
   }
 });
 
-it('instructs team leaders to place shared deliverables in the task folder', async () => {
+it('gives team leaders invisible delegation, review, fix, channel, and folder guidance', async () => {
   const turns: BrainTurn[] = [];
   const f = await createEngineFixture(() => ({
     kind: 'claude_code',
@@ -2979,6 +3315,14 @@ it('instructs team leaders to place shared deliverables in the task folder', asy
       leaderAgentId: f.yardieId,
     });
     await f.engine.addTeamMember(f.orgId, team.id, f.outsiderAgentId);
+    await f.db
+      .update(schema.agents)
+      .set({ memory: 'Lembrete do agente', tools: ['Read', 'WebSearch'] })
+      .where(eq(schema.agents.id, f.yardieId));
+    await f.db
+      .update(schema.teams)
+      .set({ memory: 'Lembrete compartilhado' })
+      .where(eq(schema.teams.id, team.id));
     const task = await f.engine.createTask({
       orgId: f.orgId,
       channelId: f.channelId,
@@ -2993,11 +3337,195 @@ it('instructs team leaders to place shared deliverables in the task folder', asy
 
     await f.engine.executeRun(runId);
 
-    expect(turns[0]?.prompt).toContain('Distribua o trabalho');
-    expect(turns[0]?.prompt).toContain(
-      'escreva os entregáveis na pasta compartilhada da tarefa',
+    expect(turns[0]?.prompt).toContain('Divida o trabalho por arquivo ou área');
+    expect(turns[0]?.prompt).toContain('subtarefa de revisão independente');
+    expect(turns[0]?.prompt).toContain('subtarefas de correção e nova revisão');
+    expect(turns[0]?.prompt).toContain('é scratch');
+    expect(turns[0]?.prompt).toContain('send_message');
+    expect(turns[0]?.prompt).not.toContain(
+      'Ao concluir, avise o canal de origem',
     );
-    expect(turns[0]?.addDirs).toEqual([`tasks/${task.id.slice(0, 12)}`]);
+    expect(turns[0]?.systemPrompt).toContain('divida por arquivo ou área');
+    expect(turns[0]?.systemPrompt).not.toContain(
+      'Ao concluir, avise o canal de origem',
+    );
+    expect(turns[0]?.cwd).toBe(`orgs/${f.orgId}/teams/${team.id}`);
+    expect(turns[0]?.systemPrompt).toContain('Sua memória: Lembrete do agente');
+    expect(turns[0]?.systemPrompt).toContain(
+      'Memória do time Dev: Lembrete compartilhado',
+    );
+    expect(turns[0]?.systemPrompt).toContain('use update_memory');
+    expect(turns[0]?.systemPrompt).toContain(
+      'use update_team_memory e informe o time quando houver mais de uma opção',
+    );
+    expect(turns[0]?.systemPrompt).toContain(
+      'Nunca use arquivos para guardar memória',
+    );
+    expect(turns[0]?.tools).toEqual(['Read', 'WebSearch']);
+    expect(turns[0]?.addDirs).toEqual(
+      expect.arrayContaining([
+        `orgs/${f.orgId}/workspace`,
+        `orgs/${f.orgId}/agents/${f.yardieId}`,
+        `orgs/${f.orgId}/teams/${team.id}`,
+        `tasks/${task.id.slice(0, 12)}`,
+      ]),
+    );
+  } finally {
+    await f.close();
+  }
+});
+
+it('adds team folder and blocker guidance to member system prompts', async () => {
+  const turns: BrainTurn[] = [];
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run(turn) {
+      turns.push(turn);
+      yield { type: 'done', text: 'Working.', sessionId: null };
+    },
+  }));
+  try {
+    const team = await f.engine.createTeam(f.orgId, {
+      name: 'Team tree',
+      leaderAgentId: f.yardieId,
+    });
+    await f.engine.addTeamMember(f.orgId, team.id, f.outsiderAgentId);
+    await f.engine.createTask({
+      orgId: f.orgId,
+      author: { kind: 'member', memberId: f.memberId },
+      title: 'Team root',
+      criteria: ['Done'],
+      assignee: { kind: 'team', id: team.id },
+      verifierAgentId: f.yardieId,
+      subtasks: [
+        {
+          title: 'Member work',
+          assignee: { kind: 'agent', id: f.outsiderAgentId },
+          criteria: ['Work'],
+        },
+      ],
+    });
+    const memberRunId = f.queue.jobs[1]?.payload.runId;
+    if (!memberRunId) throw new Error('Member task run is missing');
+    await f.engine.executeRun(memberRunId);
+    expect(turns[0]?.systemPrompt).toContain('tasks/<raiz> é scratch');
+    expect(turns[0]?.systemPrompt).toContain('Report');
+  } finally {
+    await f.close();
+  }
+});
+
+it('includes all non-empty team memories in mention and DM prompts, but not outsiders or verify', async () => {
+  const turns: BrainTurn[] = [];
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run(turn) {
+      turns.push(turn);
+      yield { type: 'done', text: 'ok', sessionId: null };
+    },
+  }));
+  try {
+    const zulu = await f.engine.createTeam(f.orgId, {
+      name: 'Zulu',
+      leaderAgentId: f.yardieId,
+    });
+    const alpha = await f.engine.createTeam(f.orgId, {
+      name: 'Alpha',
+      leaderAgentId: f.outsiderAgentId,
+    });
+    const unrelated = await f.engine.createTeam(f.orgId, {
+      name: 'Unrelated',
+      leaderAgentId: f.outsiderAgentId,
+    });
+    await f.engine.addTeamMember(f.orgId, alpha.id, f.yardieId);
+    await f.db
+      .update(schema.teams)
+      .set({ memory: 'Memória Z' })
+      .where(eq(schema.teams.id, zulu.id));
+    await f.db
+      .update(schema.teams)
+      .set({ memory: 'Memória A' })
+      .where(eq(schema.teams.id, alpha.id));
+    await f.db
+      .update(schema.teams)
+      .set({ memory: 'Segredo externo' })
+      .where(eq(schema.teams.id, unrelated.id));
+
+    const mentionRunId = await insertRun(f, '@yardie lembra?', new Date());
+    await f.engine.executeRun(mentionRunId);
+
+    const dmChannelId = newId();
+    await f.db.insert(schema.channels).values({
+      id: dmChannelId,
+      orgId: f.orgId,
+      name: `dm-${dmChannelId.slice(0, 12)}`,
+      kind: 'dm',
+      dmKey: `test-${dmChannelId}`,
+    });
+    await f.db.insert(schema.channelMembers).values({
+      id: newId(),
+      orgId: f.orgId,
+      channelId: dmChannelId,
+      agentId: f.yardieId,
+    });
+    const dmMessageId = newId();
+    const dmRunId = newId();
+    await f.db.insert(schema.messages).values({
+      id: dmMessageId,
+      orgId: f.orgId,
+      channelId: dmChannelId,
+      authorKind: 'member',
+      authorMemberId: f.memberId,
+      body: 'lembra?',
+      hop: 0,
+    });
+    await f.db.insert(schema.agentRuns).values({
+      id: dmRunId,
+      orgId: f.orgId,
+      agentId: f.yardieId,
+      channelId: dmChannelId,
+      triggerMessageId: dmMessageId,
+      status: 'queued',
+      reason: 'dm',
+      hop: 0,
+      turnSeq: 1,
+      transcript: { version: 1, turns: [] },
+    });
+    await f.engine.executeRun(dmRunId);
+
+    await f.engine.createTask({
+      orgId: f.orgId,
+      channelId: f.channelId,
+      author: { kind: 'member', memberId: f.memberId },
+      title: 'Active team order',
+      criteria: ['Done'],
+      assignee: { kind: 'team', id: zulu.id },
+      verifierAgentId: f.yardieId,
+    });
+    const teamTaskRunId = f.queue.jobs.at(-1)?.payload.runId;
+    if (!teamTaskRunId) throw new Error('Team task run was not queued');
+    await f.engine.executeRun(teamTaskRunId);
+
+    const verifyRunId = await insertRun(f, 'verify', new Date());
+    await f.db
+      .update(schema.agentRuns)
+      .set({ reason: 'verify' })
+      .where(eq(schema.agentRuns.id, verifyRunId));
+    await f.engine.executeRun(verifyRunId);
+
+    for (const turn of turns.slice(0, 2)) {
+      expect(turn.systemPrompt).toContain('Memória do time Zulu: Memória Z');
+      expect(turn.systemPrompt).toContain('Memória do time Alpha: Memória A');
+      expect(turn.systemPrompt.indexOf('Memória do time Alpha:')).toBeLessThan(
+        turn.systemPrompt.indexOf('Memória do time Zulu:'),
+      );
+      expect(turn.systemPrompt).not.toContain('Segredo externo');
+    }
+    const activeTeamPrompt = turns[2]?.systemPrompt ?? '';
+    expect(activeTeamPrompt.indexOf('Memória do time Zulu:')).toBeLessThan(
+      activeTeamPrompt.indexOf('Memória do time Alpha:'),
+    );
+    expect(turns[3]?.systemPrompt).not.toContain('Memória do time');
   } finally {
     await f.close();
   }

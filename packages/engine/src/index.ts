@@ -29,9 +29,11 @@ import {
   listTasks,
   loadTask,
   loadTaskActivity,
+  loadTaskTreeRuns,
   loadTaskEvent,
   loadTaskEvents,
   reviewTask,
+  resumeTask,
 } from './tasks';
 import {
   addTeamMember,
@@ -130,12 +132,16 @@ export function createEngine(deps: EngineDeps) {
       completeHumanTask(deps, input),
     reviewTask: (input: Parameters<typeof reviewTask>[1]) =>
       reviewTask(deps, input),
+    resumeTask: (input: Parameters<typeof resumeTask>[1]) =>
+      resumeTask(deps, input),
     listTasks: (input: Parameters<typeof listTasks>[1]) =>
       listTasks(deps.db, input),
     loadTask: (orgId: string, taskId: string) =>
       loadTask(deps.db, orgId, taskId),
     loadTaskActivity: (orgId: string, taskId: string) =>
       loadTaskActivity(deps.db, orgId, taskId),
+    loadTaskTreeRuns: (orgId: string, taskId: string) =>
+      loadTaskTreeRuns(deps.db, orgId, taskId),
     loadTaskEvents: (orgId: string, taskId: string) =>
       loadTaskEvents(deps.db, orgId, taskId),
     loadTaskEvent: (orgId: string, taskId: string, eventId: string) =>
@@ -207,7 +213,11 @@ export type {
   TaskDTO,
   TaskEventDTO,
   TaskEventKind,
+  TaskRefDTO,
+  TaskRunDTO,
+  TaskRunsDTO,
   TaskStatus,
   TeamDTO,
+  ToolName,
 } from './types';
-export { EngineError, enginePackage } from './types';
+export { EngineError, enginePackage, TOOL_NAMES } from './types';
