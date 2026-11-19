@@ -8,7 +8,7 @@ import {
   TeamError,
 } from '@agents-yard/engine';
 import type { FsResult } from '@agents-yard/protocol';
-import { eq } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 import { createApp } from './app';
 import { createAuth } from './auth';
 import { createBrowserRealtime } from './realtime/browser';
@@ -2519,6 +2519,139 @@ describe('server API', () => {
     );
   });
 
+  it('keeps task-tree runs out of channel activity and exposes them with steps on the task route', async () => {
+    const { db, app, engine } = await fixture();
+    const session = await createTestSession(db);
+    const { orgId, channelId, memberId } = await addMemberChannel(
+      db,
+      session.user.id,
+      { agent: true },
+    );
+    const [agent] = await db
+      .select()
+      .from(schema.agents)
+      .where(eq(schema.agents.orgId, orgId));
+    if (!agent) throw new Error('fixture agent not found');
+    const task = await engine.createTask({
+      orgId,
+      originChannelId: channelId,
+      author: { kind: 'member', memberId },
+      title: 'Release task tree',
+      criteria: ['Release is complete'],
+      assignee: { kind: 'agent', id: agent.id },
+      subtasks: [
+        {
+          title: 'Review release',
+          assignee: { kind: 'agent', id: agent.id },
+          criteria: ['Review is complete'],
+        },
+      ],
+    });
+    const [child] = await db
+      .select()
+      .from(schema.tasks)
+      .where(eq(schema.tasks.parentTaskId, task.id));
+    if (!child) throw new Error('fixture child task not found');
+    const taskRuns = await db
+      .select()
+      .from(schema.agentRuns)
+      .where(inArray(schema.agentRuns.taskId, [task.id, child.id]));
+    const rootRun = taskRuns.find(({ taskId }) => taskId === task.id);
+    const childRun = taskRuns.find(({ taskId }) => taskId === child.id);
+    if (!rootRun || !childRun) throw new Error('fixture task runs not found');
+    const [anchor] = await db
+      .select({ id: schema.messages.id })
+      .from(schema.messages)
+      .where(eq(schema.messages.taskId, task.id));
+    if (!anchor) throw new Error('fixture task anchor not found');
+    await db
+      .update(schema.agentRuns)
+      .set({ reason: 'child_task' })
+      .where(eq(schema.agentRuns.id, childRun.id));
+    const verifyRunId = newId();
+    await db.insert(schema.agentRuns).values({
+      id: verifyRunId,
+      orgId,
+      agentId: agent.id,
+      channelId,
+      triggerMessageId: anchor.id,
+      status: 'done',
+      hop: 0,
+      reason: 'verify',
+      taskId: task.id,
+      transcript: { version: 1, turns: [] },
+    });
+    const sentMessageId = newId();
+    await db.insert(schema.messages).values({
+      id: sentMessageId,
+      orgId,
+      channelId,
+      authorKind: 'agent',
+      authorAgentId: agent.id,
+      body: 'The release is ready.',
+      hop: 0,
+      runId: rootRun.id,
+      taskId: task.id,
+      sentByTaskId: task.id,
+    });
+    const stepId = newId();
+    await db.insert(schema.agentRunSteps).values({
+      id: stepId,
+      orgId,
+      runId: childRun.id,
+      seq: 1,
+      kind: 'tool_call',
+      data: { name: 'Read', input: { file_path: 'README.md' } },
+    });
+
+    const headers = { cookie: session.cookie };
+    const channelResponse = await app.request(
+      `/api/orgs/${orgId}/channels/${channelId}/messages`,
+      { headers },
+    );
+    expect(channelResponse.status).toBe(200);
+    const channelPayload = (await channelResponse.json()) as {
+      messages: { id: string; body: string }[];
+      runs: { reason: string }[];
+    };
+    expect(channelPayload.messages).toContainEqual(
+      expect.objectContaining({
+        id: sentMessageId,
+        body: 'The release is ready.',
+      }),
+    );
+    expect(channelPayload.runs.map(({ reason }) => reason)).not.toContain(
+      'task',
+    );
+    expect(channelPayload.runs.map(({ reason }) => reason)).not.toContain(
+      'verify',
+    );
+    expect(channelPayload.runs.map(({ reason }) => reason)).not.toContain(
+      'child_task',
+    );
+
+    const runsResponse = await app.request(
+      `/api/orgs/${orgId}/tasks/${task.id}/runs`,
+      { headers },
+    );
+    expect(runsResponse.status).toBe(200);
+    const runsPayload = (await runsResponse.json()) as {
+      rootTaskId: string;
+      runs: { id: string; reason: string; taskId: string | null; steps: unknown[] }[];
+    };
+    expect(runsPayload.rootTaskId).toBe(task.id);
+    expect(runsPayload.runs.map(({ id }) => id)).toEqual(
+      expect.arrayContaining([rootRun.id, childRun.id, verifyRunId]),
+    );
+    expect(runsPayload.runs).toContainEqual(
+      expect.objectContaining({
+        id: childRun.id,
+        taskId: child.id,
+        steps: [expect.objectContaining({ seq: 1, name: 'Read' })],
+      }),
+    );
+  });
+
   it('A4: invalid message bodies and query limits return stable client errors', async () => {
     const { db, app } = await fixture();
     const session = await createTestSession(db);
@@ -3238,6 +3371,7 @@ describe('server API', () => {
       clientId: null,
       rootMessageId: null,
       taskId: null,
+        taskRef: null,
       sentByTask: null,
       author: { kind: 'member' as const, id: memberId, name: 'Test User' },
       runId: null,
