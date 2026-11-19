@@ -204,6 +204,12 @@ type Engine = {
     memberId: string;
     body: string;
   }) => Promise<TaskDTO>;
+  resumeTask: (input: {
+    orgId: string;
+    taskId: string;
+    actor: { kind: 'member'; id: string };
+    note: string;
+  }) => Promise<TaskDTO>;
   cancelTask: (input: {
     orgId: string;
     taskId: string;
@@ -367,6 +373,7 @@ const taskCreateInput = z
   })
   .strict();
 const taskCommentInput = z.object({ body: z.string() }).strict();
+const taskResumeInput = z.object({ note: z.string().max(4000) }).strict();
 const taskSubmissionInput = z
   .object({
     summary: z.string(),
@@ -1370,6 +1377,26 @@ export function createApp({
       },
     });
     return c.json({ task });
+  });
+  app.post('/api/orgs/:orgId/tasks/:taskId/resume', async (c) => {
+    const orgId = c.req.param('orgId');
+    const member = await requireOrg(orgId, c.get('session').user.id);
+    const taskId = c.req.param('taskId');
+    const current = await engine.loadTask(orgId, taskId);
+    await requireVisibleTask(orgId, current, member.id);
+    const body = taskResumeInput.safeParse(
+      await c.req.json().catch(() => null),
+    );
+    if (!body.success)
+      throw new HttpError(400, 'invalid_body', 'Invalid task resume');
+    return c.json({
+      task: await engine.resumeTask({
+        orgId,
+        taskId,
+        actor: { kind: 'member', id: member.id },
+        note: body.data.note,
+      }),
+    });
   });
   app.post('/api/orgs/:orgId/tasks/:taskId/cancel', async (c) => {
     const orgId = c.req.param('orgId');

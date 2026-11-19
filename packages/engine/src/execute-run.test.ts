@@ -3202,13 +3202,17 @@ it('runs verification with a different agent from the task assignee', async () =
       channelMarker,
       new Date('2000-01-01T00:00:00.000Z'),
     );
+    const verificationTeam = await f.engine.createTeam(f.orgId, {
+      name: 'Review Team',
+      leaderAgentId: f.yardieId,
+    });
     const task = await f.engine.createTask({
       orgId: f.orgId,
       channelId: f.channelId,
       author: { kind: 'member', memberId: f.memberId },
       title: 'Independent review flow',
       criteria: ['The result meets the criterion'],
-      assigneeAgentId: f.yardieId,
+      assignee: { kind: 'team', id: verificationTeam.id },
       verifierAgentId: verifierId,
       subtasks: [
         {
@@ -3258,6 +3262,12 @@ it('runs verification with a different agent from the task assignee', async () =
 
     expect(turnAgents).toEqual([f.yardieId, verifierId]);
     expect(verifyTurn).toMatchObject({ tools: ['Read', 'Glob', 'Grep'] });
+    expect(verifyTurn?.addDirs).toContain(
+      `orgs/${f.orgId}/teams/${verificationTeam.id}`,
+    );
+    expect(verifyTurn?.prompt).toContain(
+      `orgs/${f.orgId}/teams/${verificationTeam.id}`,
+    );
     expect(verifyTurn?.prompt).toContain('Independent review flow');
     expect(verifyTurn?.prompt).toContain(
       'Resumo entregue: Implementation complete.',

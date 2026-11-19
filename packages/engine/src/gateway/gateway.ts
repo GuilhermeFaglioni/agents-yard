@@ -13,6 +13,7 @@ import {
   publishTaskChanges,
   rejectTask,
   reportTaskBlocker,
+  resumeTask,
 } from '../tasks';
 import type { EngineEvent, StepDTO } from '../types';
 import { actionHash } from './hash';
@@ -103,6 +104,7 @@ export type ToolDef = {
     | 'create_task'
     | 'complete_task'
     | 'report_blocker'
+    | 'resume_task'
     | 'approve_task'
     | 'reject_task'
     | 'update_memory'
@@ -751,7 +753,7 @@ export function createToolGateway(deps: {
         {
           name: 'report_blocker',
           description:
-            'Marque a tarefa como impedida e informe o que precisa para avançar.',
+            'Marque a tarefa como impedida e informe o que precisa para avançar. Esperar por uma subtarefa irmã é válido; o líder receberá um aviso e poderá retomar você quando a dependência terminar.',
           inputSchema: {
             type: 'object',
             additionalProperties: false,
@@ -759,6 +761,20 @@ export function createToolGateway(deps: {
             properties: {
               reason: { type: 'string', minLength: 1, maxLength: 4000 },
               needs: { type: 'string', minLength: 1, maxLength: 4000 },
+            },
+          },
+        },
+        {
+          name: 'resume_task',
+          description:
+            'Retome uma subtarefa impedida por um agente quando a dependência estiver satisfeita.',
+          inputSchema: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['taskId', 'note'],
+            properties: {
+              taskId: { type: 'string', minLength: 1 },
+              note: { type: 'string', maxLength: 4000 },
             },
           },
         },
@@ -1079,10 +1095,25 @@ export function createToolGateway(deps: {
         }
         if (run.reason === 'verify') {
           sharedPaths = [];
+          const [treeRoot] = run.rootTaskId
+            ? await db
+                .select({ assigneeTeamId: schema.tasks.assigneeTeamId })
+                .from(schema.tasks)
+                .where(
+                  and(
+                    eq(schema.tasks.id, run.rootTaskId),
+                    eq(schema.tasks.orgId, ctx.orgId),
+                  ),
+                )
+            : [];
           if (run.assigneeId)
             readOnlyPaths.push(resolve(orgRoot, 'agents', run.assigneeId));
           if (run.assigneeTeamId)
             readOnlyPaths.push(resolve(orgRoot, 'teams', run.assigneeTeamId));
+          if (treeRoot?.assigneeTeamId)
+            readOnlyPaths.push(
+              resolve(orgRoot, 'teams', treeRoot.assigneeTeamId),
+            );
           readOnlyPaths.push(sharedPath);
         }
       }
@@ -1121,6 +1152,7 @@ export function createToolGateway(deps: {
       | 'create_task'
       | 'complete_task'
       | 'report_blocker'
+      | 'resume_task'
       | 'approve_task'
       | 'reject_task',
     input: unknown,
@@ -1309,6 +1341,22 @@ export function createToolGateway(deps: {
             },
           );
           result = { content: 'Impedimento registrado.', isError: false };
+        } else if (action === 'resume_task') {
+          if (typeof data.taskId !== 'string' || typeof data.note !== 'string')
+            throw new Error('Entrada inválida para resume_task.');
+          await resumeTask(
+            { db, queue, events },
+            {
+              orgId: ctx.orgId,
+              taskId: data.taskId,
+              actor: { kind: 'agent', id: ctx.agentId },
+              note: data.note,
+            },
+          );
+          result = {
+            content: 'Tarefa retomada e responsável chamado.',
+            isError: false,
+          };
         } else if (action === 'approve_task') {
           if (data.note !== undefined && typeof data.note !== 'string')
             throw new Error('Entrada inválida para approve_task.');
@@ -2167,6 +2215,7 @@ export function createToolGateway(deps: {
       name === 'create_task' ||
       name === 'complete_task' ||
       name === 'report_blocker' ||
+      name === 'resume_task' ||
       name === 'approve_task' ||
       name === 'reject_task'
     )

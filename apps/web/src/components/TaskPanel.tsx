@@ -380,7 +380,12 @@ export function TaskActivityView({
       at: e.createdAt,
       node: (
         <>
-          <b>{t(`taskEvent_${e.kind}`, { defaultValue: e.kind })}</b>
+          <b>
+            {t(`taskEvent_${e.kind}`, { defaultValue: e.kind })}
+            {e.kind === 'started' && e.data.reason === 'child_done'
+              ? ` · ${t('taskRunReason_child_done')}`
+              : ''}
+          </b>
           {e.actor.kind !== 'system' && e.actor.name
             ? ` · ${e.actor.name}`
             : ''}

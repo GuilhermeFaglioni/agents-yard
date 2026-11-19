@@ -4387,4 +4387,65 @@ describe('server API', () => {
       error: { code: 'task_closed' },
     });
   });
+
+  it('resumes an agent-blocked task through the human task API', async () => {
+    const { db, app } = await fixture();
+    const creator = await createTestSession(db);
+    const { orgId, channelId } = await addMemberChannel(db, creator.user.id, {
+      agent: true,
+    });
+    const [agent] = await db
+      .select()
+      .from(schema.agents)
+      .where(eq(schema.agents.orgId, orgId));
+    if (!agent) throw new Error('Task agent was not seeded');
+    await db
+      .update(schema.agents)
+      .set({ role: 'workspace_bot' })
+      .where(eq(schema.agents.id, agent.id));
+    const created = await app.request(`/api/orgs/${orgId}/tasks`, {
+      method: 'POST',
+      headers: {
+        cookie: creator.cookie,
+        origin: 'http://localhost:3000',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        originChannelId: channelId,
+        title: 'Resume me',
+        criteria: ['Ready'],
+        assignee: { kind: 'agent', id: agent.id },
+        verifierAgentId: agent.id,
+      }),
+    });
+    const { task } = (await created.json()) as { task: { id: string } };
+    await db
+      .update(schema.tasks)
+      .set({
+        status: 'blocked',
+        blocker: {
+          by: 'agent',
+          code: 'blocked',
+          reason: 'Waiting',
+          needs: 'Dependency',
+        },
+      })
+      .where(eq(schema.tasks.id, task.id));
+    const resumed = await app.request(
+      `/api/orgs/${orgId}/tasks/${task.id}/resume`,
+      {
+        method: 'POST',
+        headers: {
+          cookie: creator.cookie,
+          origin: 'http://localhost:3000',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ note: 'Dependency finished' }),
+      },
+    );
+    expect(resumed.status).toBe(200);
+    expect(await resumed.json()).toMatchObject({
+      task: { id: task.id, status: 'in_progress', blocker: null },
+    });
+  });
 });

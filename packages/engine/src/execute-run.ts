@@ -881,7 +881,7 @@ async function buildContext(
               ),
             )
             .orderBy(schema.agents.handle);
-          teamPrompt = `Você lidera o time ${team.name} (membros: ${members.map(({ handle }) => `@${handle}`).join(', ')}). Distribua o trabalho criando subtarefas com \`create_task\` para os membros (ou faça você mesmo o que for seu) e escreva os entregáveis na pasta compartilhada da tarefa indicada no prompt, para que os outros membros possam acessá-los. Depois de distribuir, termine o turno; você será chamado quando as subtarefas terminarem. Não reporte impedimento só por estar esperando. Conclua a tarefa principal quando as subtarefas estiverem prontas.`;
+          teamPrompt = `Você lidera o time ${team.name} (membros: ${members.map(({ handle }) => `@${handle}`).join(', ')}). Distribua o trabalho criando subtarefas com \`create_task\` para os membros (ou faça você mesmo o que for seu) e escreva os entregáveis na pasta compartilhada da tarefa indicada no prompt, para que os outros membros possam acessá-los. Ordene subtarefas dependentes ou crie-as somente depois que suas dependências terminarem. Se uma filha ficar impedida aguardando outra, use \`resume_task\` quando a dependência estiver satisfeita em vez de deixá-la bloqueada. Depois de distribuir, termine o turno; você será chamado quando as subtarefas terminarem. Não reporte impedimento só por estar esperando. Conclua a tarefa principal quando as subtarefas estiverem prontas.`;
         }
       }
       const taskEvents = await db
@@ -1060,6 +1060,13 @@ async function buildContext(
         ),
       ];
       const taskDir = `orgs/${run.orgId}/agents/${assigneeId}`;
+      const [treeRoot] = await db
+        .select({ assigneeTeamId: schema.tasks.assigneeTeamId })
+        .from(schema.tasks)
+        .where(eq(schema.tasks.id, task.rootTaskId ?? task.id));
+      const teamDir = treeRoot?.assigneeTeamId
+        ? `orgs/${run.orgId}/teams/${treeRoot.assigneeTeamId}`
+        : null;
       taskPromptLines = [
         `Tarefa ${task.id.slice(0, 8)}: ${task.title}`,
         task.description,
@@ -1085,7 +1092,7 @@ async function buildContext(
                     return `[${String(evidence.criterionId ?? '')}] ${String(evidence.text ?? '')}`;
                   })
                 : []),
-              `Verifique cada critério (pode ler arquivos na pasta do responsável: ${taskDir}). Você não executa a tarefa nem cria arquivos; só lê e dá o veredito com approve_task ou reject_task. Aprove se todos foram atendidos; senão reprove listando os critérios que falharam e o motivo.`,
+              `Verifique cada critério (pode ler arquivos na pasta do responsável: ${taskDir}${teamDir ? `; pasta do time da tarefa: ${teamDir}` : ''}). Você não executa a tarefa nem cria arquivos; só lê e dá o veredito com approve_task ou reject_task. Aprove se todos foram atendidos; senão reprove listando os critérios que falharam e o motivo.`,
             ]),
       ].filter(Boolean);
       taskHistoryLines = [];
@@ -1152,6 +1159,28 @@ async function buildContext(
         } else if (event.kind === 'child_blocked') {
           taskHistoryLines.push(
             `A subtarefa ${String(data.title ?? 'subtarefa')} ficou impedida: ${String(data.reason ?? 'sem motivo informado')}`,
+          );
+        } else if (event.kind === 'unblocked') {
+          if (typeof data.note === 'string' && data.note.trim())
+            taskHistoryLines.push(`A tarefa foi retomada: ${data.note.trim()}`);
+        } else if (
+          event.kind === 'started' &&
+          data.reason === 'child_done' &&
+          data.finishedChild &&
+          typeof data.finishedChild === 'object'
+        ) {
+          const finished = data.finishedChild as Record<string, unknown>;
+          const blocked = Array.isArray(data.blockedSiblings)
+            ? data.blockedSiblings.flatMap((entry) => {
+                if (!entry || typeof entry !== 'object') return [];
+                const row = entry as Record<string, unknown>;
+                return [
+                  `${String(row.title ?? 'subtarefa')}: needs ${String(row.needs ?? '')}`,
+                ];
+              })
+            : [];
+          taskHistoryLines.push(
+            `A subtarefa ${String(finished.title ?? 'subtarefa')} terminou. Subtarefas bloqueadas: ${blocked.join('; ')}. Se a dependência estiver satisfeita, chame \`resume_task\` para retomar cada tarefa.`,
           );
         } else if (
           event.kind === 'started' &&
@@ -2194,6 +2223,7 @@ export function createRunHandlers({
           .select({
             assigneeTeamId: schema.tasks.assigneeTeamId,
             assigneeAgentId: schema.tasks.assigneeAgentId,
+            rootTaskId: schema.tasks.rootTaskId,
           })
           .from(schema.tasks)
           .where(
@@ -2202,6 +2232,12 @@ export function createRunHandlers({
               eq(schema.tasks.orgId, run.orgId),
             ),
           )
+      : [];
+    const [treeRootWorkspace] = taskWorkspace?.rootTaskId
+      ? await db
+          .select({ assigneeTeamId: schema.tasks.assigneeTeamId })
+          .from(schema.tasks)
+          .where(eq(schema.tasks.id, taskWorkspace.rootTaskId))
       : [];
     const teamIds = new Set(teamRows.map(({ id }) => id));
     if (taskWorkspace?.assigneeTeamId)
@@ -2224,6 +2260,10 @@ export function createRunHandlers({
     if (run.reason === 'verify' && taskWorkspace?.assigneeTeamId)
       mountedRoots.push(
         `orgs/${run.orgId}/teams/${taskWorkspace.assigneeTeamId}`,
+      );
+    if (run.reason === 'verify' && treeRootWorkspace?.assigneeTeamId)
+      mountedRoots.push(
+        `orgs/${run.orgId}/teams/${treeRootWorkspace.assigneeTeamId}`,
       );
     if (
       run.taskId &&

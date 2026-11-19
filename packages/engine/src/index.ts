@@ -32,6 +32,7 @@ import {
   loadTaskEvent,
   loadTaskEvents,
   reviewTask,
+  resumeTask,
 } from './tasks';
 import {
   addTeamMember,
@@ -130,6 +131,8 @@ export function createEngine(deps: EngineDeps) {
       completeHumanTask(deps, input),
     reviewTask: (input: Parameters<typeof reviewTask>[1]) =>
       reviewTask(deps, input),
+    resumeTask: (input: Parameters<typeof resumeTask>[1]) =>
+      resumeTask(deps, input),
     listTasks: (input: Parameters<typeof listTasks>[1]) =>
       listTasks(deps.db, input),
     loadTask: (orgId: string, taskId: string) =>
