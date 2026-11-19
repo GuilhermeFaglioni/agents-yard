@@ -1,4 +1,4 @@
-import { type KeyboardEvent, useRef } from 'react';
+import { type KeyboardEvent, useLayoutEffect, useRef, useState } from 'react';
 
 export type SegmentItem = { id: string; label: string };
 
@@ -9,6 +9,7 @@ export function SegmentedControl({
   onChange,
   ariaLabel,
   idPrefix = 'seg',
+  scrollable = false,
 }: {
   items: SegmentItem[];
   value: string;
@@ -16,12 +17,26 @@ export function SegmentedControl({
   ariaLabel: string;
   /** Gera ids `${idPrefix}-tab-${id}` / aria-controls `${idPrefix}-view-${id}`. */
   idPrefix?: string;
+  /** Muitas abas: rola na horizontal; o thumb segue a aba medida e a ativa fica visível. */
+  scrollable?: boolean;
 }) {
+  const [box, setBox] = useState({ x: 0, w: 0 });
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
   const index = Math.max(
     0,
     items.findIndex((i) => i.id === value),
   );
+  useLayoutEffect(() => {
+    if (!scrollable) return;
+    const el = refs.current[index];
+    if (!el) return;
+    setBox((b) =>
+      b.x === el.offsetLeft && b.w === el.offsetWidth
+        ? b
+        : { x: el.offsetLeft, w: el.offsetWidth },
+    );
+    el.scrollIntoView?.({ inline: 'nearest', block: 'nearest' });
+  }, [scrollable, index, items.length]);
   const move = (e: KeyboardEvent, to: number) => {
     e.preventDefault();
     const next = items[(to + items.length) % items.length];
@@ -31,10 +46,16 @@ export function SegmentedControl({
   };
   return (
     <div
-      className="ay-seg"
+      className={scrollable ? 'ay-seg sc' : 'ay-seg'}
       role="tablist"
       aria-label={ariaLabel}
-      style={{ '--n': items.length, '--i': index } as React.CSSProperties}
+      style={
+        {
+          '--n': items.length,
+          '--i': index,
+          ...(scrollable ? { '--tx': `${box.x}px`, '--tw': `${box.w}px` } : {}),
+        } as React.CSSProperties
+      }
     >
       <span className="ay-seg-thumb" aria-hidden="true" />
       {items.map((it, i) => (

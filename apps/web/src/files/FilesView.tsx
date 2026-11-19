@@ -163,14 +163,18 @@ export function FilesView({
           : t('filesActionFailed'),
     });
   /** Mutação: sucesso revalida tudo sob `files`; falha vira toast e não deixa estado otimista. */
-  const run = async (fn: () => Promise<void>, okText?: string) => {
+  const run = async (
+    fn: () => Promise<void>,
+    okText?: string,
+    silent = false,
+  ) => {
     try {
       await fn();
       void qc.invalidateQueries({ queryKey: ['files', orgId] });
       if (okText) toast.push({ tone: 'ok', text: okText });
       return true;
     } catch (e) {
-      fail(e);
+      if (!silent) fail(e);
       return false;
     }
   };
@@ -477,13 +481,16 @@ export function FilesView({
           onUpload={async (valid, skipped) => {
             let done = 0;
             for (const f of valid) {
-              const ok = await run(async () =>
-                api.writeFile(
-                  orgId,
-                  root,
-                  joinPath(target, f.name),
-                  encodeBase64(new Uint8Array(await f.arrayBuffer())),
-                ),
+              const ok = await run(
+                async () =>
+                  api.writeFile(
+                    orgId,
+                    root,
+                    joinPath(target, f.name),
+                    encodeBase64(new Uint8Array(await f.arrayBuffer())),
+                  ),
+                undefined,
+                true,
               );
               if (ok) done++;
               else

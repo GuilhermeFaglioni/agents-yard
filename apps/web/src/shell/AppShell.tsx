@@ -294,6 +294,7 @@ export function SidePanel<T extends string>({
     <div className="ay-panel-in">
       <div className="ay-panel-h">
         <SegmentedControl
+          scrollable
           items={tabs}
           value={tab}
           onChange={(id) => onTab(id as T)}

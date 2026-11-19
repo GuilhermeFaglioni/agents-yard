@@ -695,6 +695,26 @@ body,
 .ay-seg button.on {
   color: var(--ay-fg);
 }
+.ay-seg.sc {
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.ay-seg.sc::-webkit-scrollbar {
+  display: none;
+}
+.ay-seg.sc button {
+  flex: none;
+  padding: 0 11px;
+  white-space: nowrap;
+}
+.ay-seg.sc .ay-seg-thumb {
+  left: 0;
+  width: var(--tw, 0);
+  transform: translateX(var(--tx, 0));
+  transition:
+    transform 280ms var(--ay-ease-out),
+    width 280ms var(--ay-ease-out);
+}
 .ay-seg-thumb {
   position: absolute;
   top: 2px;

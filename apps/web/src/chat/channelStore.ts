@@ -9,6 +9,7 @@ import {
 import { DONE_VISIBLE_MS } from './runState';
 import {
   type ChannelEvent,
+  isMigrationConflict,
   isSkillEvent,
   isTaskEvent,
   isTeamEvent,
@@ -165,7 +166,7 @@ export function createChannelStore({
       void reloadTasks();
       stopRealtime = realtime.connect(orgId, {
         onEvent: (event) => {
-          if (isTeamEvent(event)) return; // vai para o cache da org
+          if (isTeamEvent(event) || isMigrationConflict(event)) return; // vai para o cache da org
           if (isTaskEvent(event)) {
             if (
               event.type === 'task.updated' &&
