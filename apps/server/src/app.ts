@@ -2124,11 +2124,8 @@ export function createApp({
     }
     if (body.data.contentBase64.length > 13_981_016)
       throw new HttpError(413, 'too_large', 'Attachment exceeds 10 MiB');
-    if (
-      !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(
-        body.data.contentBase64,
-      )
-    )
+    const content = Buffer.from(body.data.contentBase64, 'base64');
+    if (content.toString('base64') !== body.data.contentBase64)
       throw new HttpError(400, 'invalid_body', 'Invalid skill attachment');
     const name = body.data.name.replaceAll('\\', '/');
     if (
@@ -2141,7 +2138,6 @@ export function createApp({
       name === 'SKILL.md'
     )
       throw new HttpError(400, 'invalid_body', 'Invalid attachment name');
-    const content = Buffer.from(body.data.contentBase64, 'base64');
     if (content.byteLength > 10 * 1024 * 1024)
       throw new HttpError(413, 'too_large', 'Attachment exceeds 10 MiB');
     const [skill] = await db
