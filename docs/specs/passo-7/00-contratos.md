@@ -39,8 +39,13 @@ Migração `0015_*` ou posterior:
   - `teams/<teamId>/`: arquivos do time;
   - `agents/<agentId>/`: arquivos próprios do agente, usando ID completo para sobreviver a
     renomeações.
-- Rascunhos de tarefa seguem em `RUNNER_HOME/tasks/<rootTaskId-12>` e são montados nas
-  execuções task/verify da árvore correspondente.
+- `RUNNER_HOME/tasks/<rootTaskId-12>` é scratch da árvore, nunca local canônico de entregáveis.
+  Em tarefas de time, entregáveis ficam somente em `orgs/<orgId>/teams/<teamId>`; não se copiam
+  para scratch.
+- `tasks.verifier_agent_id` pode ser nulo quando não há agente independente; nesse caso, a tarefa
+  aguarda revisão humana. A seleção padrão exclui responsável, criador agente e líderes dos times
+  na cadeia da tarefa.
+  Verificador escolhido por pessoa é respeitado; escolha em cadeia feita por agente é substituída.
 - A primeira execução v7 migra `RUNNER_HOME/agents/<handle>-<agentId-8>` para a pasta nova do
   agente, de forma idempotente, preservando arquivos e permissões privadas. O runner não segue
   symlink como raiz. Se origem e destino já existem, preserva os dois: mantém o destino e renomeia
@@ -57,13 +62,12 @@ Migração `0015_*` ou posterior:
   `orgs/<orgId>/teams/<teamId>`; nos demais casos, inclusive conversa e tarefa atribuída
   diretamente a agente, é `orgs/<orgId>/agents/<agentId>`. Caminhos de skills são adicionados
   como diretórios de leitura. O passo 8 define exceção de cwd para time dev.
-- `addDirs` libera as raízes necessárias ao CLI. Se houver ferramenta de escrita, o runner
-  aplica as mesmas raízes a `sandbox.filesystem.allowWrite`; `verify` não recebe `allowWrite` e
-  continua só com `Read, Glob, Grep`, mesmo que o agente tenha outras ferramentas habilitadas.
-- Verify de uma tarefa cuja raiz da árvore é atribuída a time monta a pasta
-  `orgs/<orgId>/teams/<teamId>` do time raiz como leitura, inclui-a em `readOnlyPaths` no gateway
-  e informa seu caminho no prompt do verificador.
-  O `cwd` segue a política atual de escrita do sandbox.
+- `addDirs` libera as raízes necessárias ao CLI. `verify` recebe cópias descartáveis para executar
+  verificações; as raízes persistentes permanecem somente leitura.
+- Verify prepara uma cópia descartável das raízes relevantes (time raiz, pasta do responsável e
+  scratch da tarefa) no runner. `cwd`, `addDirs` e `TMPDIR` apontam para essa cópia; `allowWrite`
+  libera somente esse diretório. A cópia é apagada ao final. `Bash` roda automaticamente no sandbox;
+  comandos fora dele são negados sem solicitação humana, e a política de rede permanece a atual.
 
 ## §3 Protocolo v7 (servidor ↔ runner)
 
@@ -105,6 +109,22 @@ Migração `0015_*` ou posterior:
 
 ## §4 Motor, ferramentas e memórias
 
+- Em árvore atribuída a time, o prompt de sistema do líder instrui divisão por arquivo/área,
+  ordenação de dependências, criação de subtarefa de revisão, criação de subtarefas de correção e
+  nova revisão até aprovação, aviso no canal de origem por
+  `send_message` e uso exclusivo da pasta do time para entregáveis. `tasks/<raiz>` é scratch sem
+  cópias. Prompts de membros incluem a regra de pasta e instrução para reportar bloqueios.
+- Uma subtarefa de revisão chama `submit_review` com `verdict=approved|changes_requested` e
+  apontamentos. `changes_requested` registra evento na raiz e acorda o responsável pai. A raiz
+  não pode ser enviada enquanto o último veredito pedir mudanças ou houver ciclo de correção aberto.
+  `approved` também acorda o responsável. Os eventos `review_verdict` e `fix_round` aparecem na
+  Atividade em PT-BR e EN-US, com veredito, apontamentos e rodada. Depois de três ciclos, a raiz é
+  bloqueada com `by=agent` para decisão humana.
+- O verificador padrão exclui responsável, criador agente e líderes de todos os times na cadeia
+  de tarefas. Escolhe agente ativo fora dessa cadeia; sem opção, `verifier` fica nulo e a tarefa
+  aguarda revisão humana. Verificador explicitamente escolhido por pessoa é mantido. Escolha em
+  cadeia feita por agente é substituída e a justificativa fica no evento `created`.
+
 - O prompt inclui memória não vazia do agente como `Sua memória: <texto>`. Em toda execução
   diferente de `verify`, inclui a memória não vazia de cada time do qual o agente é membro ou
   líder no formato `Memória do time <nome>: <texto>`. O time ativo aparece primeiro; os demais
@@ -129,7 +149,8 @@ Migração `0015_*` ou posterior:
   aparecem quando selecionadas e não pedem aprovação. `Bash`, `Edit` e `Write` passam pelo
   gateway conforme a política atual. `Read`, `Glob` e `Grep` não pedem aprovação quando
   confinados às raízes montadas. `NotebookEdit` não faz parte da lista configurável. `verify`
-  ignora a seleção e continua somente `Read, Glob, Grep`.
+  ignora a seleção e usa `Read, Glob, Grep, Bash`; o Bash roda sem aprovação dentro da cópia e
+  é negado fora dela. A cópia é removida ao final e as raízes persistentes não recebem escrita.
 - Skills elegíveis são listadas no prompt com somente nome e “quando usar”. Workspace vale para
   todo agente da organização; `agents` vale para o agente selecionado; `teams` vale em toda execução
   diferente de `verify` para agente que pertença ou lidere um dos times selecionados. Em mensagem
@@ -222,7 +243,8 @@ Pré-requisito das fatias seguintes do passo 7. Implementa layout/migração, mo
 v7, filesystem e rotas de arquivos.
 
 - **01-A1** Workspace, pasta do agente, times pertinentes, pasta de tarefa e skills são montados
-  somente na organização correta; cwd segue o escopo da execução; verify continua read-only.
+  somente na organização correta; cwd segue o escopo da execução; verify executa Bash em cópia
+  descartável e mantém as raízes persistentes sem escrita.
 - **01-A2** Migração preserva origem/destino em conflito, renomeia origem para `*-legado`,
   avisa e é idempotente; não segue symlink nem lê/escreve outra organização.
 - **01-A3** `fs.list/read/write/delete/mkdir/move` valida containment, symlinks, diretórios
@@ -239,11 +261,12 @@ Implementa ferramentas, DTOs, rotas, eventos e montagem de prompt de agente/time
 - **02-A1** Ferramentas novas/existentes têm o padrão aprovado; enums inválidos/duplicados e texto
   acima de 8.000 são recusados; membro lê memória de agente, owner edita.
 - **02-A2** Memória de agente entra em execução normal; team memory entra apenas no contexto do time;
-  verify não recebe ferramentas de escrita/memória.
+  verify não recebe ferramentas de memória e seu Bash fica confinado à cópia temporária.
 - **02-A3** Append/replace do agente e do time não excedem o limite; agente de time membro pode
   atualizar memória compartilhada; passos não carregam texto e são publicados após commit.
 - **02-A4** Ferramentas nativas e aprovação seguem a política existente; WebFetch/WebSearch só
-  existem quando selecionadas e verify fica read-only.
+  existem quando selecionadas e verify executa os comandos dos critérios sem aprovação enquanto
+  está confinado.
 
 ### 03 — skills (back)
 
