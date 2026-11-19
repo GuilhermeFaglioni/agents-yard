@@ -3334,8 +3334,10 @@ it('gives team leaders invisible delegation, review, fix, channel, and folder gu
     expect(turns[0]?.prompt).toContain('Divida o trabalho por arquivo ou área');
     expect(turns[0]?.prompt).toContain('subtarefa de revisão independente');
     expect(turns[0]?.prompt).toContain('subtarefas de correção e nova revisão');
-    expect(turns[0]?.prompt).toContain('tasks/<raiz> é scratch');
+    expect(turns[0]?.prompt).toContain('é scratch');
     expect(turns[0]?.prompt).toContain('send_message');
+    expect(turns[0]?.systemPrompt).toContain('divida por arquivo ou área');
+    expect(turns[0]?.systemPrompt).toContain('send_message');
     expect(turns[0]?.cwd).toBe(`orgs/${f.orgId}/teams/${team.id}`);
     expect(turns[0]?.systemPrompt).toContain('Sua memória: Lembrete do agente');
     expect(turns[0]?.systemPrompt).toContain(
@@ -3357,6 +3359,35 @@ it('gives team leaders invisible delegation, review, fix, channel, and folder gu
         `tasks/${task.id.slice(0, 12)}`,
       ]),
     );
+  } finally {
+    await f.close();
+  }
+});
+
+it('adds team folder and blocker guidance to member system prompts', async () => {
+  const turns: BrainTurn[] = [];
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run(turn) {
+      turns.push(turn);
+      yield { type: 'done', text: 'Working.', sessionId: null };
+    },
+  }));
+  try {
+    const team = await f.engine.createTeam(f.orgId, { name: 'Team tree', leaderAgentId: f.yardieId });
+    await f.engine.addTeamMember(f.orgId, team.id, f.outsiderAgentId);
+    await f.engine.createTask({
+      orgId: f.orgId,
+      author: { kind: 'member', memberId: f.memberId },
+      title: 'Team root', criteria: ['Done'],
+      assignee: { kind: 'team', id: team.id }, verifierAgentId: f.yardieId,
+      subtasks: [{ title: 'Member work', assignee: { kind: 'agent', id: f.outsiderAgentId }, criteria: ['Work'] }],
+    });
+    const memberRunId = f.queue.jobs[1]?.payload.runId;
+    if (!memberRunId) throw new Error('Member task run is missing');
+    await f.engine.executeRun(memberRunId);
+    expect(turns[0]?.systemPrompt).toContain('tasks/<raiz> é scratch');
+    expect(turns[0]?.systemPrompt).toContain('Report');
   } finally {
     await f.close();
   }
