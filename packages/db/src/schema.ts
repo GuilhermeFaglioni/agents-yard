@@ -427,6 +427,7 @@ export const agentRuns = pgTable(
     attempts: integer('attempts').notNull().default(0),
     transcript: jsonb('transcript').notNull(),
     brainSessionId: text('brain_session_id'),
+    brainSessionPromptHash: text('brain_session_prompt_hash'),
     errorCode: text('error_code'),
     errorMessage: text('error_message'),
     reason: text('reason').notNull().default('mention'),

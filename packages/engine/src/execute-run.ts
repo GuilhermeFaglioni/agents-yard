@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import type { Db } from '@agents-yard/db';
 import { newId, schema } from '@agents-yard/db';
 import type { BrainErrorCode } from '@agents-yard/protocol';
@@ -569,6 +569,7 @@ async function buildContext(
   run: RunRow,
   trigger: MessageRow,
   transcript: Transcript,
+  forceNoResume = false,
 ) {
   const deliveries =
     run.turnSeq > 1
@@ -615,7 +616,10 @@ async function buildContext(
         (event) => event.type === 'error' && event.code === 'session_lost',
       ),
   );
-  const resumeSessionId =
+  const storedSessionPromptHash = run.brainSessionId
+    ? run.brainSessionPromptHash
+    : (doneBefore[0]?.agent_runs.brainSessionPromptHash ?? null);
+  let resumeSessionId =
     run.errorCode === 'session_lost' || hadSessionLost
       ? null
       : run.reason === 'verify'
@@ -627,6 +631,7 @@ async function buildContext(
           : (run.brainSessionId ??
             doneBefore[0]?.agent_runs.brainSessionId ??
             null);
+  if (forceNoResume) resumeSessionId = null;
   const previousTrigger =
     resumeSessionId && doneBefore[0]?.agent_runs
       ? (
@@ -1194,6 +1199,7 @@ async function buildContext(
   return {
     prompt: promptLines.join('\n'),
     resumeSessionId,
+    storedSessionPromptHash,
     messageCount: priorMessages.length + 1,
     resumedWith: deliveries.length + childResults.length,
     deliveryIds: deliveries.map((item) => ({ id: item.id, kind: item.kind })),
@@ -1215,6 +1221,7 @@ async function commitFailure({
   gateway,
   deliveredItemIds,
   observedSessionId,
+  sessionPromptHash,
   events,
 }: {
   db: Db;
@@ -1231,6 +1238,7 @@ async function commitFailure({
   gateway: EngineDeps['gateway'];
   deliveredItemIds: Array<{ id: string; kind: 'approval' | 'question' }>;
   observedSessionId: string | null;
+  sessionPromptHash: string;
   events: EngineDeps['events'];
 }) {
   const retryable = failure.retryable && attempt < 4;
@@ -1262,7 +1270,10 @@ async function commitFailure({
         finishedAt: retry ? null : clock(),
         transcript: { version: 1, turns: appended },
         ...(retry && observedSessionId
-          ? { brainSessionId: observedSessionId }
+          ? {
+              brainSessionId: observedSessionId,
+              brainSessionPromptHash: sessionPromptHash,
+            }
           : {}),
       })
       .where(
@@ -1399,6 +1410,7 @@ async function commitTurn({
   usageEvents,
   doneSessionId,
   observedSessionId,
+  sessionPromptHash,
   finalText,
   clock,
   gateway,
@@ -1415,6 +1427,7 @@ async function commitTurn({
   usageEvents: UsageEvent[];
   doneSessionId: string | null;
   observedSessionId: string | null;
+  sessionPromptHash: string;
   finalText: string;
   clock: () => Date;
   gateway: EngineDeps['gateway'];
@@ -1581,7 +1594,10 @@ async function commitTurn({
           ? {}
           : (doneSessionId ?? observedSessionId) === null
             ? {}
-            : { brainSessionId: doneSessionId ?? observedSessionId }),
+            : {
+                brainSessionId: doneSessionId ?? observedSessionId,
+                brainSessionPromptHash: sessionPromptHash,
+              }),
       })
       .where(
         and(
@@ -1896,8 +1912,10 @@ export function createRunHandlers({
       .where(eq(schema.messages.id, run.triggerMessageId));
     if (!agent || !trigger) return;
     const transcript = run.transcript as Transcript;
-    const context = await buildContext(db, run, trigger, transcript);
-    const { prompt, resumeSessionId } = context;
+    let context = await buildContext(db, run, trigger, transcript);
+    let prompt = context.prompt;
+    const { storedSessionPromptHash } = context;
+    let { resumeSessionId } = context;
     const [activeTeam] =
       run.taskId && run.reason !== 'verify'
         ? await db
@@ -1971,7 +1989,8 @@ export function createRunHandlers({
       const skillRows = await db
         .select()
         .from(schema.skills)
-        .where(eq(schema.skills.orgId, run.orgId));
+        .where(eq(schema.skills.orgId, run.orgId))
+        .orderBy(asc(schema.skills.id));
       for (const skill of skillRows) {
         let eligible = skill.scope === 'workspace';
         if (skill.scope === 'agents') {
@@ -2005,7 +2024,8 @@ export function createRunHandlers({
             content: schema.skillFiles.content,
           })
           .from(schema.skillFiles)
-          .where(eq(schema.skillFiles.skillId, skill.id));
+          .where(eq(schema.skillFiles.skillId, skill.id))
+          .orderBy(asc(schema.skillFiles.name));
         skills.push({
           id: skill.id,
           name: skill.name,
@@ -2025,6 +2045,21 @@ export function createRunHandlers({
       run.reason === 'verify'
         ? 'Você é um verificador independente. Apenas leia as evidências e dê o veredito da tarefa; não a execute nem altere ou crie arquivos.'
         : `Você é ${agent.name} (@${agent.handle}).\n${agent.instructions}\n${agent.memory ? `Sua memória: ${agent.memory}\n` : ''}${teamMemoryPrompt}${skillPrompt}Responda em texto e no idioma de quem escreveu.\n${WORK_RULES}`;
+    const tools =
+      run.reason === 'verify'
+        ? ['Read', 'Glob', 'Grep']
+        : (agent.tools ?? ['Read', 'Glob', 'Grep', 'Write', 'Edit', 'Bash']);
+    const sessionPromptHash = createHash('sha256')
+      .update(JSON.stringify({ systemPrompt, tools, skills }))
+      .digest('hex');
+    const promptChanged = Boolean(
+      resumeSessionId && storedSessionPromptHash !== sessionPromptHash,
+    );
+    if (promptChanged) {
+      context = await buildContext(db, run, trigger, transcript, true);
+      prompt = context.prompt;
+      resumeSessionId = context.resumeSessionId;
+    }
     const started = await db.transaction(async (tx) => {
       const { taskTree } = run.taskId
         ? await lockTaskTreeForRun(tx, run.orgId, run.taskId)
@@ -2066,6 +2101,7 @@ export function createRunHandlers({
           promptLength: prompt.length,
           systemPromptLength: systemPrompt.length,
           resumedSession: Boolean(resumeSessionId),
+          ...(promptChanged ? { promptChanged: true } : {}),
           messageCount: context.messageCount,
           resumedWith: context.resumedWith,
         },
@@ -2188,10 +2224,7 @@ export function createRunHandlers({
       cwd,
       addDirs: mountedRoots,
       skills,
-      tools:
-        run.reason === 'verify'
-          ? ['Read', 'Glob', 'Grep']
-          : (agent.tools ?? ['Read', 'Glob', 'Grep', 'Write', 'Edit', 'Bash']),
+      tools,
       toolToken: randomBytes(32).toString('base64url'),
       turnCtx: {
         orgId: run.orgId,
@@ -2385,6 +2418,7 @@ export function createRunHandlers({
         gateway,
         deliveredItemIds: context.deliveryIds ?? [],
         observedSessionId,
+        sessionPromptHash,
         events,
       });
       transitionCommitted = failureResult.changed;
@@ -2424,6 +2458,7 @@ export function createRunHandlers({
         usageEvents,
         doneSessionId,
         observedSessionId,
+        sessionPromptHash,
         finalText,
         clock,
         gateway,

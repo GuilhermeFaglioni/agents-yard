@@ -133,6 +133,11 @@ Migração `0015_*` ou posterior:
   ferramenta `Read` sob demanda; se `Read` estiver desativado, skills
   continuam visíveis mas indisponíveis, e a UI informa “Read desligado”. Uma remoção de destino ou
   skill aplica à próxima execução; nenhuma execução nova usa dados removidos.
+- A sessão resumível do CLI e o hash SHA-256 do prompt de sistema, das ferramentas selecionadas e
+  das skills elegíveis ficam persistidos juntos em `agent_runs`. Se qualquer uma dessas entradas
+  mudar, a próxima execução inicia uma sessão nova e registra `resumedSession: false` e
+  `promptChanged: true` no passo `context`. Sem retomada, o construtor inclui as 20 mensagens
+  recentes anteriores ao gatilho para manter a continuidade da conversa.
 
 ## §5 DTOs, rotas, permissões e eventos
 
