@@ -2047,21 +2047,23 @@ export function createRunHandlers({
     const skillNameMatch = trigger.body.match(/(?:^|\s)\/([\w-]+)/);
     if (skillNameMatch) {
       const requestedName = skillNameMatch[1];
-      const knownSkill = await db
-        .select({ id: schema.skills.id, name: schema.skills.name })
-        .from(schema.skills)
-        .where(
-          and(
-            eq(schema.skills.orgId, run.orgId),
-            eq(schema.skills.name, requestedName),
-          ),
-        );
-      const selected = knownSkill[0];
-      if (selected) {
-        const available = skills.find(({ id }) => id === selected.id);
-        prompt += available
-          ? `\nO usuário pediu a skill /${selected.name}. Leia ../../skills/${available.id}/SKILL.md com Read primeiro e siga suas instruções.\n`
-          : `\nA skill /${selected.name} está indisponível para este agente.\n`;
+      if (requestedName) {
+        const knownSkill = await db
+          .select({ id: schema.skills.id, name: schema.skills.name })
+          .from(schema.skills)
+          .where(
+            and(
+              eq(schema.skills.orgId, run.orgId),
+              eq(schema.skills.name, requestedName),
+            ),
+          );
+        const selected = knownSkill[0];
+        if (selected) {
+          const available = skills.find(({ id }) => id === selected.id);
+          prompt += available
+            ? `\nO usuário pediu a skill /${selected.name}. Leia ../../skills/${available.id}/SKILL.md com Read primeiro e siga suas instruções.\n`
+            : `\nA skill /${selected.name} está indisponível para este agente.\n`;
+        }
       }
     }
     const systemPrompt =
