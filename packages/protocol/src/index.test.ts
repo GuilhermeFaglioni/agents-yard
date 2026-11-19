@@ -90,6 +90,7 @@ it('A8: protocol v7 carries scoped runner paths and filesystem frames', async ()
     title: string;
     $defs: {
       hello: { properties: { protocolVersion: { const: number } } };
+      welcome: { properties: { protocolVersion: { const: number } } };
       fsList: { properties: { orgId: { type: string } }; required: string[] };
       agentFilesMigrationConflict: {
         properties: { type: { const: string } };
@@ -113,6 +114,7 @@ it('A8: protocol v7 carries scoped runner paths and filesystem frames', async ()
   };
   expect(schema.title).toBe('Agents Yard runner protocol v7');
   expect(schema.$defs.hello.properties.protocolVersion.const).toBe(7);
+  expect(schema.$defs.welcome.properties.protocolVersion.const).toBe(7);
   expect(schema.$defs.fsList.properties.orgId.type).toBe('string');
   expect(schema.$defs.fsList.required).toContain('orgId');
   expect(schema.$defs.agentFilesMigrationConflict.properties.type.const).toBe(
