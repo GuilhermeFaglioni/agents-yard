@@ -359,3 +359,12 @@ export const isTeamEvent = (e: ServerEvent): e is TeamEvent =>
   e.type.startsWith('channel.') ||
   e.type.startsWith('agent.') ||
   e.type.startsWith('team.');
+
+/** Passo 7 §5: raiz de arquivos e entrada de listagem. */
+export type FileRoot = { kind: 'workspace' } | { kind: 'team' | 'agent'; id: string };
+export type FileEntry = {
+  name: string;
+  kind: 'file' | 'directory' | 'symlink';
+  size: number;
+  modifiedAt: string;
+};
