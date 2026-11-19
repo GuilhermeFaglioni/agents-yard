@@ -25,6 +25,17 @@ afterEach(async () => {
 });
 
 describe('MachineHub', () => {
+  it('routes file operations through the oldest canonical machine when several exist', async () => {
+    const { db, hub, socket } = await connectedHub();
+    cleanup.push(() => db.$client.close());
+    await db.insert(schema.machines).values({ id: 'machine-new', orgId: 'org', name: 'Newer', tokenHash: 'newer-token' });
+    const operation = hub.fileOperation('org', { type: 'fs.list', root: { kind: 'workspace' }, path: '' });
+    await waitFor(() => socket.sent.some((value) => JSON.parse(value).type === 'fs.list'));
+    expect(JSON.parse(socket.sent.at(-1) ?? 'null').orgId).toBe('org');
+    const frame = JSON.parse(socket.sent.at(-1) ?? 'null');
+    await hub.message(socket, JSON.stringify({ type: 'fs.result', id: frame.id, ok: true, result: { entries: [] } }));
+    await expect(operation).resolves.toMatchObject({ ok: true });
+  });
   it('correlates filesystem operations with the authenticated v7 runner', async () => {
     const { db, hub, socket } = await connectedHub();
     cleanup.push(() => db.$client.close());

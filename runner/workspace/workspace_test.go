@@ -45,6 +45,19 @@ func TestPrepareAgentMovesLegacyFolderAndIsIdempotent(t *testing.T) {
 	}
 }
 
+func TestMoveRejectsDirectoryIntoOwnDescendant(t *testing.T) {
+	home := t.TempDir()
+	root := filepath.Join(home, "orgs", "org-1", "workspace")
+	if err := os.MkdirAll(filepath.Join(root, "parent"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	err := Move(home, "org-1", Root{Kind: "workspace"}, "parent", "parent/child/moved")
+	var fileErr *Error
+	if !errors.As(err, &fileErr) || fileErr.Code != "invalid_path" {
+		t.Fatalf("expected invalid_path, got %v", err)
+	}
+}
+
 func TestPrepareAgentConflictPreservesBothAndChoosesUnusedLegacyName(t *testing.T) {
 	home := t.TempDir()
 	legacy := filepath.Join(home, "agents", "helper-12345678")

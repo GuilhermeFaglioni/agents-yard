@@ -61,7 +61,7 @@ it('03-A3: turns carry eligible skill data out of the prompt and record one succ
             type: 'tool_call',
             toolUseId: 'read-1',
             name: 'Read',
-            input: { file_path: `orgs/${f.orgId}/skills/${skillId}/SKILL.md` },
+            input: { file_path: `../../skills/${skillId}/SKILL.md` },
             origin: 'cli',
           };
           yield {
@@ -74,7 +74,7 @@ it('03-A3: turns carry eligible skill data out of the prompt and record one succ
             type: 'tool_call',
             toolUseId: 'read-2',
             name: 'Read',
-            input: { file_path: `orgs/${f.orgId}/skills/${skillId}/SKILL.md` },
+            input: { file_path: `../../skills/${skillId}/SKILL.md` },
             origin: 'cli',
           };
           yield {
@@ -109,6 +109,7 @@ it('03-A3: turns carry eligible skill data out of the prompt and record one succ
       },
     ]);
     expect(actualTurn?.systemPrompt).toContain('Review: When reviewing');
+    expect(actualTurn?.systemPrompt).toContain(`../../skills/${skillId}/SKILL.md`);
     expect(actualTurn?.systemPrompt).not.toContain('SECRET INSTRUCTIONS');
     expect(
       await f.db

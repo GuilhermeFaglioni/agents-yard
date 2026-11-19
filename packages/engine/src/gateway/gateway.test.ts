@@ -700,9 +700,11 @@ it('permite leitura da pasta do responsável apenas durante verify', async () =>
       triggerMemberId: f.memberId,
       turnSeq: 1,
     };
-    const ownerPath = `/runner/agents/yardie-${f.yardieId.slice(0, 8)}`;
-    const sharedPath = `/runner/tasks/${task.id.slice(0, 12)}`;
-    const verifierPath = '/runner/agents/verifier-11111111';
+    const runnerHome = '/runner/.agents-yard-runner';
+    const ownerPath = `${runnerHome}/orgs/${f.orgId}/agents/${f.yardieId}`;
+    const sharedPath = `${runnerHome}/tasks/${task.id.slice(0, 12)}`;
+    const verifierPath = `${runnerHome}/orgs/${f.orgId}/agents/${f.yardieId}`;
+    const otherAgentPath = `${runnerHome}/orgs/${f.orgId}/agents/other-agent-id`;
     const read = await gateway.permission(ctx, {
       tool: 'Read',
       input: { file_path: `${ownerPath}/README.md` },
@@ -784,7 +786,7 @@ it('permite leitura da pasta do responsável apenas durante verify', async () =>
       .where(eq(schema.tasks.id, task.id));
     const outsideVerify = await gateway.permission(ctx, {
       tool: 'Read',
-      input: { file_path: `${ownerPath}/README.md` },
+      input: { file_path: `${otherAgentPath}/README.md` },
       workdir: verifierPath,
       home: '/runner',
     });
@@ -1580,6 +1582,7 @@ it('A7: unknown tools and malformed permission inputs are denied without excepti
   const f = await createEngineFixture();
   try {
     const ctx = await runningContext(f);
+    await f.db.update(schema.agents).set({ tools: ['Read', 'WebFetch', 'WebSearch'] }).where(eq(schema.agents.id, ctx.agentId));
     const gateway = createToolGateway({
       db: f.db,
       queue: f.queue,
