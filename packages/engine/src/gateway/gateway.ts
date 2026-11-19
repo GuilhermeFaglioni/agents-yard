@@ -127,6 +127,8 @@ function validPermissionInput(tool: string, value: unknown) {
     'Write',
     'NotebookEdit',
     'ask_user',
+    'WebFetch',
+    'WebSearch',
   ];
   if (!supported.includes(tool)) return true;
   const input = asRecord(value);
@@ -134,6 +136,16 @@ function validPermissionInput(tool: string, value: unknown) {
   if (tool === 'Bash')
     return typeof input.command === 'string' && input.command.trim().length > 0;
   if (tool === 'ask_user') return true;
+  if (tool === 'WebFetch') {
+    if (typeof input.url !== 'string') return false;
+    try {
+      return ['http:', 'https:'].includes(new URL(input.url).protocol);
+    } catch {
+      return false;
+    }
+  }
+  if (tool === 'WebSearch')
+    return typeof input.query === 'string' && Boolean(input.query.trim());
   const path =
     input.file_path ?? input.path ?? input.notebook_path ?? input.base_path;
   if (tool === 'Glob' || tool === 'Grep')
@@ -848,8 +860,130 @@ export function createToolGateway(deps: {
         behavior: 'deny' as const,
         message: `Entrada inválida para ${req.tool}. Envie os campos obrigatórios ou escolha uma ferramenta disponível.`,
       };
+    if (req.tool === 'WebFetch' || req.tool === 'WebSearch') {
+      const [[agent], [run]] = await Promise.all([
+        db
+          .select({ tools: schema.agents.tools })
+          .from(schema.agents)
+          .where(
+            and(
+              eq(schema.agents.id, ctx.agentId),
+              eq(schema.agents.orgId, ctx.orgId),
+            ),
+          ),
+        db
+          .select({ reason: schema.agentRuns.reason })
+          .from(schema.agentRuns)
+          .where(
+            and(
+              eq(schema.agentRuns.id, ctx.runId),
+              eq(schema.agentRuns.orgId, ctx.orgId),
+              eq(schema.agentRuns.turnSeq, ctx.turnSeq),
+            ),
+          ),
+      ]);
+      if (
+        run?.reason !== 'verify' &&
+        (agent?.tools ?? []).includes(req.tool as never)
+      )
+        return { behavior: 'allow' as const, updatedInput: req.input };
+      return {
+        behavior: 'deny' as const,
+        message: `A ferramenta ${req.tool} não está habilitada neste turno.`,
+      };
+    }
     const readOnlyPaths: string[] = [];
     let sharedPaths: string[] = [];
+    const pathParts = resolve(req.workdir).split('/');
+    const orgsIndex = pathParts.lastIndexOf('orgs');
+    const runnerHome =
+      orgsIndex >= 0
+        ? pathParts.slice(0, orgsIndex).join('/') || '/'
+        : resolve(req.home, '.agents-yard-runner');
+    const orgRoot = resolve(runnerHome, 'orgs', ctx.orgId);
+    const ownRoot = resolve(orgRoot, 'agents', ctx.agentId);
+    sharedPaths.push(resolve(orgRoot, 'workspace'), ownRoot);
+    let isVerify = false;
+    const memberships = await db
+      .select({ id: schema.teams.id })
+      .from(schema.teams)
+      .leftJoin(
+        schema.teamMembers,
+        and(
+          eq(schema.teamMembers.teamId, schema.teams.id),
+          eq(schema.teamMembers.agentId, ctx.agentId),
+        ),
+      )
+      .where(
+        and(
+          eq(schema.teams.orgId, ctx.orgId),
+          isNull(schema.teams.deletedAt),
+          or(
+            eq(schema.teamMembers.agentId, ctx.agentId),
+            eq(schema.teams.leaderAgentId, ctx.agentId),
+          ),
+        ),
+      );
+    sharedPaths.push(
+      ...memberships.map(({ id }) => resolve(orgRoot, 'teams', id)),
+    );
+    const eligibleSkills = await db
+      .select({ id: schema.skills.id, scope: schema.skills.scope })
+      .from(schema.skills)
+      .where(eq(schema.skills.orgId, ctx.orgId));
+    const eligibleSkillIds: string[] = [];
+    const agentSkillTargets = await db
+      .select({ skillId: schema.skillAgents.skillId })
+      .from(schema.skillAgents)
+      .where(eq(schema.skillAgents.agentId, ctx.agentId));
+    const teamSkillTargets = memberships.length
+      ? await db
+          .select({
+            skillId: schema.skillTeams.skillId,
+            teamId: schema.skillTeams.teamId,
+          })
+          .from(schema.skillTeams)
+          .where(
+            inArray(
+              schema.skillTeams.teamId,
+              memberships.map(({ id }) => id),
+            ),
+          )
+      : [];
+    const [activeTaskTeam] = await db
+      .select({
+        teamId: schema.tasks.assigneeTeamId,
+        reason: schema.agentRuns.reason,
+      })
+      .from(schema.agentRuns)
+      .innerJoin(schema.tasks, eq(schema.tasks.id, schema.agentRuns.taskId))
+      .where(
+        and(
+          eq(schema.agentRuns.id, ctx.runId),
+          eq(schema.agentRuns.orgId, ctx.orgId),
+        ),
+      );
+    for (const skill of eligibleSkills) {
+      if (skill.scope === 'workspace') eligibleSkillIds.push(skill.id);
+      else if (
+        skill.scope === 'agents' &&
+        agentSkillTargets.some(({ skillId }) => skillId === skill.id)
+      )
+        eligibleSkillIds.push(skill.id);
+      else if (
+        skill.scope === 'teams' &&
+        activeTaskTeam?.reason !== 'verify' &&
+        activeTaskTeam?.teamId &&
+        teamSkillTargets.some(
+          ({ skillId, teamId }) =>
+            skillId === skill.id && teamId === activeTaskTeam.teamId,
+        )
+      )
+        eligibleSkillIds.push(skill.id);
+    }
+    const skillRoots = eligibleSkillIds.map((id) =>
+      resolve(orgRoot, 'skills', id),
+    );
     if (
       ['Read', 'Glob', 'Grep', 'Write', 'Edit', 'NotebookEdit'].includes(
         req.tool,
@@ -861,6 +995,7 @@ export function createToolGateway(deps: {
           reason: schema.agentRuns.reason,
           taskId: schema.agentRuns.taskId,
           rootTaskId: schema.tasks.rootTaskId,
+          assigneeTeamId: schema.tasks.assigneeTeamId,
           runStatus: schema.agentRuns.status,
           turnSeq: schema.agentRuns.turnSeq,
           taskStatus: schema.tasks.status,
@@ -900,9 +1035,10 @@ export function createToolGateway(deps: {
         ((run.reason === 'task' && run.taskStatus === 'in_progress') ||
           (run.reason === 'verify' && run.taskStatus === 'in_review'))
       ) {
+        isVerify = run.reason === 'verify';
         const rootTaskId = run.rootTaskId ?? run.taskId;
         const sharedPath = resolve(
-          dirname(dirname(req.workdir)),
+          runnerHome,
           'tasks',
           rootTaskId.slice(0, 12),
         );
@@ -944,24 +1080,32 @@ export function createToolGateway(deps: {
                 )
                 .limit(1)
             : [];
-          if (assignedDirectly || teamMembership) sharedPaths = [sharedPath];
+          if (assignedDirectly || teamMembership) sharedPaths.push(sharedPath);
         }
         if (run.reason === 'verify') {
-          sharedPaths = [sharedPath];
-          if (run.assigneeId && run.assigneeHandle)
-            readOnlyPaths.push(
-              resolve(
-                dirname(req.workdir),
-                `${run.assigneeHandle}-${run.assigneeId.slice(0, 8)}`,
-              ),
-            );
+          sharedPaths = [];
+          if (run.assigneeId)
+            readOnlyPaths.push(resolve(orgRoot, 'agents', run.assigneeId));
+          if (run.assigneeTeamId)
+            readOnlyPaths.push(resolve(orgRoot, 'teams', run.assigneeTeamId));
           readOnlyPaths.push(sharedPath);
         }
       }
     }
+    if (isVerify) sharedPaths = [];
+    else readOnlyPaths.push(...skillRoots);
+    if (
+      isVerify &&
+      ['Write', 'Edit', 'NotebookEdit', 'Bash'].includes(req.tool)
+    )
+      return {
+        behavior: 'deny' as const,
+        message: 'Execuções verify são somente leitura.',
+      };
     const evaluation = evaluate(req.tool, req.input, req.workdir, req.home, {
       readOnlyPaths,
       sharedPaths,
+      runnerHome,
     });
     if (evaluation.decision === 'allow')
       return { behavior: 'allow' as const, updatedInput: req.input };

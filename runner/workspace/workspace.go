@@ -313,6 +313,39 @@ func MaterializeSkill(home, orgID, skillID, instructions string, files []SkillFi
 	return root, nil
 }
 
+// PruneSkills removes materialized skills that are no longer eligible for this turn.
+func PruneSkills(home, orgID string, eligible map[string]struct{}) error {
+	base, err := runnerHome(home)
+	if err != nil {
+		return err
+	}
+	root := filepath.Join(base, "orgs", orgID, "skills")
+	entries, err := os.ReadDir(root)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return mapFileError(err)
+	}
+	for _, entry := range entries {
+		if _, ok := eligible[entry.Name()]; ok {
+			continue
+		}
+		path := filepath.Join(root, entry.Name())
+		info, err := os.Lstat(path)
+		if err != nil {
+			return mapFileError(err)
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fileError("invalid_path", "skill directory cannot be a symlink")
+		}
+		if err := os.RemoveAll(path); err != nil {
+			return mapFileError(err)
+		}
+	}
+	return nil
+}
+
 func clearSkillAttachments(root string) error {
 	children, err := os.ReadDir(root)
 	if err != nil {
@@ -641,9 +674,6 @@ func Move(home, orgID string, root Root, from, to string) error {
 	if err := rejectSymlinkComponents(rootDir, sourceParts, false); err != nil {
 		return err
 	}
-	if err := rejectSymlinkComponents(rootDir, destinationParts[:len(destinationParts)-1], false); err != nil {
-		return err
-	}
 	sourceInfo, err := os.Lstat(source)
 	if errors.Is(err, os.ErrNotExist) {
 		return fileError("not_found", "source path not found")
@@ -653,6 +683,15 @@ func Move(home, orgID string, root Root, from, to string) error {
 	}
 	if sourceInfo.Mode()&os.ModeSymlink != 0 {
 		return fileError("invalid_path", "symlink path is not allowed")
+	}
+	if sourceInfo.IsDir() {
+		relative, relErr := filepath.Rel(source, destination)
+		if relErr == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator)) && !filepath.IsAbs(relative) {
+			return fileError("invalid_path", "directory cannot be moved into its descendant")
+		}
+	}
+	if err := rejectSymlinkComponents(rootDir, destinationParts[:len(destinationParts)-1], false); err != nil {
+		return err
 	}
 	if sourceInfo.IsDir() {
 		protected, err := containsReadOnlyDirectory(source)

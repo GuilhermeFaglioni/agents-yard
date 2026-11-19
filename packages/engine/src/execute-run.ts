@@ -1042,7 +1042,7 @@ async function buildContext(
           0,
         ),
       ];
-      const taskDir = `../${assigneeHandle}-${assigneeId.slice(0, 8)}`;
+      const taskDir = `orgs/${run.orgId}/agents/${assigneeId}`;
       taskPromptLines = [
         `Tarefa ${task.id.slice(0, 8)}: ${task.title}`,
         task.description,
@@ -1967,7 +1967,7 @@ export function createRunHandlers({
       }
     }
     const skillPrompt = skills.length
-      ? `Skills disponíveis (use Read para ler SKILL.md quando relevante):\n${skills.map(({ id, name, whenToUse }) => `- ${name}: ${whenToUse} (skills/${id}/SKILL.md)`).join('\n')}\n`
+      ? `Skills disponíveis (use Read para ler SKILL.md quando relevante):\n${skills.map(({ id, name, whenToUse }) => `- ${name}: ${whenToUse} (../../skills/${id}/SKILL.md)`).join('\n')}\n`
       : '';
     const systemPrompt =
       run.reason === 'verify'
@@ -2075,7 +2075,10 @@ export function createRunHandlers({
       .orderBy(schema.teams.id);
     const [taskWorkspace] = run.taskId
       ? await db
-          .select({ assigneeTeamId: schema.tasks.assigneeTeamId })
+          .select({
+            assigneeTeamId: schema.tasks.assigneeTeamId,
+            assigneeAgentId: schema.tasks.assigneeAgentId,
+          })
           .from(schema.tasks)
           .where(
             and(
@@ -2088,20 +2091,34 @@ export function createRunHandlers({
     if (taskWorkspace?.assigneeTeamId)
       teamIds.add(taskWorkspace.assigneeTeamId);
     const agentRoot = `orgs/${run.orgId}/agents/${agent.id}`;
-    const mountedRoots = [
-      `orgs/${run.orgId}/workspace`,
-      agentRoot,
-      ...[...teamIds].map((teamId) => `orgs/${run.orgId}/teams/${teamId}`),
-    ];
+    const mountedRoots =
+      run.reason === 'verify'
+        ? [agentRoot]
+        : [
+            `orgs/${run.orgId}/workspace`,
+            agentRoot,
+            ...[...teamIds].map(
+              (teamId) => `orgs/${run.orgId}/teams/${teamId}`,
+            ),
+          ];
+    if (run.reason === 'verify' && taskWorkspace?.assigneeAgentId)
+      mountedRoots.push(
+        `orgs/${run.orgId}/agents/${taskWorkspace.assigneeAgentId}`,
+      );
+    if (run.reason === 'verify' && taskWorkspace?.assigneeTeamId)
+      mountedRoots.push(
+        `orgs/${run.orgId}/teams/${taskWorkspace.assigneeTeamId}`,
+      );
     if (
       run.taskId &&
       started.rootTaskId &&
       (run.reason === 'task' || run.reason === 'verify')
     )
       mountedRoots.push(`tasks/${started.rootTaskId.slice(0, 12)}`);
-    const cwd = taskWorkspace?.assigneeTeamId
-      ? `orgs/${run.orgId}/teams/${taskWorkspace.assigneeTeamId}`
-      : agentRoot;
+    const cwd =
+      run.reason !== 'verify' && taskWorkspace?.assigneeTeamId
+        ? `orgs/${run.orgId}/teams/${taskWorkspace.assigneeTeamId}`
+        : agentRoot;
     const turn: BrainTurn = {
       orgId: run.orgId,
       runId,
@@ -2141,7 +2158,10 @@ export function createRunHandlers({
       string,
       Extract<BrainEvent, { type: 'tool_call' }>
     >();
-    const skillReads = new Map<string, { id: string; name: string }>();
+    const skillReads = new Map<
+      string,
+      { id: string; name: string; main: boolean }
+    >();
     const skillReadStepsEmitted = new Set<string>();
     let finalText = '';
     let sawDone = false;
@@ -2198,26 +2218,32 @@ export function createRunHandlers({
           fail = ev;
           continue;
         }
+        if (ev.type === 'tool_result' && ev.ok && skillReads.has(ev.toolUseId))
+          ev.output = '[Conteúdo da skill carregado]';
         turnEvents.push(ev);
         if (ev.type === 'tool_call' || ev.type === 'tool_result') {
           if (
             ev.type === 'tool_call' &&
-            ev.name.split('__').at(-1) === 'Read'
+            ['Read', 'Grep'].includes(ev.name.split('__').at(-1) ?? '')
           ) {
             const input = asRecord(ev.input);
             const filePath = String(
-              input.file_path ?? input.path ?? '',
+              input.file_path ?? input.path ?? input.base_path ?? '',
             ).replaceAll('\\', '/');
-            const match = filePath.match(/(?:^|\/)skills\/([^/]+)\/SKILL\.md$/);
+            const match = filePath.match(/(?:^|\/)skills\/([^/]+)\/(.*)$/);
             const skill = match
               ? skills.find(({ id }) => id === match[1])
               : undefined;
             if (skill)
-              skillReads.set(ev.toolUseId, { id: skill.id, name: skill.name });
+              skillReads.set(ev.toolUseId, {
+                id: skill.id,
+                name: skill.name,
+                main: match?.[2] === 'SKILL.md',
+              });
           }
           if (ev.type === 'tool_result' && ev.ok) {
             const skill = skillReads.get(ev.toolUseId);
-            if (skill && !skillReadStepsEmitted.has(skill.id)) {
+            if (skill?.main && !skillReadStepsEmitted.has(skill.id)) {
               skillReadStepsEmitted.add(skill.id);
               const step = await saveSkillUsed(db, run, skill, clock);
               if (step) await publish(step as unknown as EngineEvent);

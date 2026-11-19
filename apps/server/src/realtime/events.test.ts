@@ -71,14 +71,36 @@ function fakeClient({ failUnlisten = false } = {}) {
 describe('Postgres event bus', () => {
   it('forwards file and migration conflict references from NOTIFY', async () => {
     const client = fakeClient();
-    const bus = createPgEventBus({ async connect() { return client; } });
+    const bus = createPgEventBus({
+      async connect() {
+        return client;
+      },
+    });
     const received: unknown[] = [];
-    const unsubscribe = await bus.subscribe((reference) => received.push(reference));
+    const unsubscribe = await bus.subscribe((reference) => {
+      received.push(reference);
+    });
     const refs = [
-      { type: 'file.changed', orgId: 'org-1', root: { kind: 'workspace' }, path: 'a', action: 'write' },
-      { type: 'agent.files_migration_conflict', orgId: 'org-1', agentId: 'agent-1', legacyPath: 'old', activePath: 'new' },
+      {
+        type: 'file.changed',
+        orgId: 'org-1',
+        root: { kind: 'workspace' },
+        path: 'a',
+        action: 'write',
+      },
+      {
+        type: 'agent.files_migration_conflict',
+        orgId: 'org-1',
+        agentId: 'agent-1',
+        legacyPath: 'old',
+        activePath: 'new',
+      },
     ];
-    for (const reference of refs) client.emit('notification', { channel: 'agents_yard_events', payload: JSON.stringify(reference) } as never);
+    for (const reference of refs)
+      client.emit('notification', {
+        channel: 'agents_yard_events',
+        payload: JSON.stringify(reference),
+      } as never);
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(received).toEqual(refs);
     await unsubscribe();
