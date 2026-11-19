@@ -7,6 +7,7 @@ import {
   MemoryJobQueue,
   TeamError,
 } from '@agents-yard/engine';
+import type { FsResult } from '@agents-yard/protocol';
 import { eq } from 'drizzle-orm';
 import { createApp } from './app';
 import { createAuth } from './auth';
@@ -37,7 +38,7 @@ async function fixture() {
   const auth = createAuth(options);
   const eventBus = createMemoryEventBus();
   const fileRequests: Array<{ orgId: string; frame: unknown }> = [];
-  let fileResult: unknown = {
+  let fileResult: FsResult = {
     type: 'fs.result',
     id: 'runner-file-result',
     ok: true,
@@ -103,7 +104,7 @@ async function fixture() {
     engine,
     eventBus,
     fileRequests,
-    setFileResult: (result: unknown) => {
+    setFileResult: (result: FsResult) => {
       fileResult = result;
     },
     setDeltaHandler: (handler: typeof deltaHandler) => {
@@ -159,7 +160,9 @@ describe('server API', () => {
       .set({ role: 'member' })
       .where(eq(schema.members.id, memberId));
     const events: import('./realtime/events').EventReference[] = [];
-    await eventBus.subscribe((event) => events.push(event));
+    await eventBus.subscribe((event) => {
+      events.push(event);
+    });
 
     const response = await app.request(
       `/api/orgs/${orgId}/files/content`,
@@ -1590,6 +1593,54 @@ describe('server API', () => {
           role: 'agent',
         },
         preview: 'Resposta direta.',
+      },
+    ]);
+    expect(peerFrames).toEqual([]);
+    await realtime.closeAll();
+  }, 20_000);
+
+  it('delivers folder migration conflicts to organization owners only', async () => {
+    const { db, auth, engine, eventBus } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, owner.user.id);
+    const peer = await createTestSession(db);
+    await db.insert(schema.members).values({
+      id: newId(),
+      orgId,
+      userId: peer.user.id,
+      role: 'member',
+    });
+    const realtime = createBrowserRealtime({ db, auth, engine, eventBus });
+    const ownerFrames: string[] = [];
+    const peerFrames: string[] = [];
+    await realtime.ready;
+    await realtime.open(
+      { send: (data) => ownerFrames.push(data), close() {} },
+      new Request(`http://localhost/api/ws?orgId=${orgId}`, {
+        headers: { cookie: owner.cookie },
+      }),
+    );
+    await realtime.open(
+      { send: (data) => peerFrames.push(data), close() {} },
+      new Request(`http://localhost/api/ws?orgId=${orgId}`, {
+        headers: { cookie: peer.cookie },
+      }),
+    );
+
+    await eventBus.publish({
+      type: 'agent.files_migration_conflict',
+      orgId,
+      agentId: 'agent-1',
+      legacyPath: 'agents/yardie-agent1-legado',
+      activePath: `orgs/${orgId}/agents/agent-1`,
+    });
+
+    expect(ownerFrames.map((frame) => JSON.parse(frame))).toEqual([
+      {
+        type: 'agent.files_migration_conflict',
+        agentId: 'agent-1',
+        legacyPath: 'agents/yardie-agent1-legado',
+        activePath: `orgs/${orgId}/agents/agent-1`,
       },
     ]);
     expect(peerFrames).toEqual([]);
