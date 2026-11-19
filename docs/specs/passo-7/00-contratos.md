@@ -128,8 +128,11 @@ Migração `0015_*` ou posterior:
   confinados às raízes montadas. `NotebookEdit` não faz parte da lista configurável. `verify`
   ignora a seleção e continua somente `Read, Glob, Grep`.
 - Skills elegíveis são listadas no prompt com somente nome e “quando usar”. Workspace vale para
-  todo agente da organização; `agents` vale para o agente selecionado; `teams` vale somente quando
-  o contexto ativo da execução é um dos times selecionados. O agente lê instruções/arquivos pela
+  todo agente da organização; `agents` vale para o agente selecionado; `teams` vale em toda execução
+  diferente de `verify` para agente que pertença ou lidere um dos times selecionados. Em mensagem
+  humana com `/<nome-da-skill>`, o prompt de turno instrui o agente elegível a ler `SKILL.md` com
+  `Read` primeiro; para skill inelegível, informa que ela está indisponível para o agente. O agente
+  lê instruções/arquivos pela
   ferramenta `Read` sob demanda; se `Read` estiver desativado, skills
   continuam visíveis mas indisponíveis, e a UI informa “Read desligado”. Uma remoção de destino ou
   skill aplica à próxima execução; nenhuma execução nova usa dados removidos.
