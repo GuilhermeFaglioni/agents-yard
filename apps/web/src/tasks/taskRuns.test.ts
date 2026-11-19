@@ -73,7 +73,10 @@ describe('papel e agrupamento', () => {
 describe('task.runs.updated', () => {
   it('invalida só as consultas da árvore (raiz ou subtarefa)', () => {
     const qc = new QueryClient();
-    qc.setQueryData(taskRunsKey('o1', 'root'), { rootTaskId: 'root', runs: [] });
+    qc.setQueryData(taskRunsKey('o1', 'root'), {
+      rootTaskId: 'root',
+      runs: [],
+    });
     qc.setQueryData(taskRunsKey('o1', 'sub'), { rootTaskId: 'root', runs: [] });
     qc.setQueryData(taskRunsKey('o1', 'other'), {
       rootTaskId: 'other',
@@ -101,13 +104,25 @@ describe('notification de tarefa', () => {
     for (const kind of ['task_done', 'task_blocked', 'task_cancelled'] as const)
       expect(
         applyTaskNotification({
-          event: { type: 'notification', kind, channelId: 'c1', taskId: 't1', title: 'X' },
+          event: {
+            type: 'notification',
+            kind,
+            channelId: 'c1',
+            taskId: 't1',
+            title: 'X',
+          },
           notify,
         }),
       ).toBe(true);
     expect(
       applyTaskNotification({
-        event: { type: 'notification', kind: 'dm', channelId: 'c1', from: { kind: 'member', id: 'm', name: 'A' }, preview: 'oi' },
+        event: {
+          type: 'notification',
+          kind: 'dm',
+          channelId: 'c1',
+          from: { kind: 'member', id: 'm', name: 'A' },
+          preview: 'oi',
+        },
         notify,
       }),
     ).toBe(false);

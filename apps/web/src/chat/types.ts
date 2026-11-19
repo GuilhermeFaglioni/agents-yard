@@ -62,7 +62,8 @@ export type RunReason =
   | 'task'
   | 'verify'
   | 'dm'
-  | 'message';
+  | 'message'
+  | `child_${string}`;
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
 /** Passo 7 §1: ferramentas nativas configuráveis por agente. */
@@ -353,12 +354,37 @@ export type ChannelEvent =
   | { type: 'question.updated'; question: QuestionDTO };
 
 /** Toast de DM recebida (§5): só chega a quem não está vendo a conversa. */
-export type NotificationEvent = {
+export type DmNotificationEvent = {
   type: 'notification';
   kind: 'dm';
   channelId: string;
   from: MemberRef;
   preview: string;
+};
+
+/** Passo 7.16: a tarefa raiz chegou a um estado final (privada ao destinatário). */
+export type TaskNotificationEvent = {
+  type: 'notification';
+  kind: 'task_done' | 'task_blocked' | 'task_cancelled';
+  channelId: string | null;
+  taskId: string;
+  title: string;
+};
+export type NotificationEvent = DmNotificationEvent | TaskNotificationEvent;
+
+/** Execução da árvore de uma tarefa, com até 50 passos (`GET /tasks/:id/runs`). */
+export type TaskRunDTO = Omit<RunDTO, 'channelId'> & {
+  channelId: string | null;
+  steps: StepDTO[];
+};
+export type TaskRunsDTO = { rootTaskId: string; runs: TaskRunDTO[] };
+
+/** Algo mudou numa execução da árvore: a web busca de novo `GET /tasks/:rootTaskId/runs`. */
+export type TaskRunsEvent = {
+  type: 'task.runs.updated';
+  rootTaskId: string;
+  taskId: string;
+  runId: string;
 };
 
 /** DM agente↔agente de um agente (`GET /agents/:id/dms`). */
@@ -402,6 +428,7 @@ export type ServerEvent =
   | TeamEvent
   | TaskEvent
   | NotificationEvent
+  | TaskRunsEvent
   | FileEvent
   | FilesMigrationConflictEvent
   | SkillEvent;
@@ -419,7 +446,7 @@ export const isFileEvent = (e: ServerEvent): e is FileEvent =>
   e.type === 'file.changed';
 
 export const isTaskEvent = (e: ServerEvent): e is TaskEvent =>
-  e.type.startsWith('task.');
+  e.type === 'task.updated' || e.type === 'task.event';
 
 export const isTeamEvent = (e: ServerEvent): e is TeamEvent =>
   e.type !== 'agent.files_migration_conflict' &&

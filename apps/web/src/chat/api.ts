@@ -14,6 +14,7 @@ import type {
   SkillScope,
   StepDTO,
   TaskDTO,
+  TaskRunsDTO,
   TaskEventDTO,
   TeamDTO,
   ToolName,
@@ -284,6 +285,8 @@ export interface ChatApi {
     taskId: string,
     input: TaskSubmission,
   ): Promise<TaskDTO>;
+  /** Execuções da árvore da tarefa (raiz ou subtarefa), com passos. */
+  taskRuns?(orgId: string, taskId: string): Promise<TaskRunsDTO>;
   /** 409 `task_closed`. */
   commentTask(orgId: string, taskId: string, body: string): Promise<TaskDTO>;
   /** 403 `forbidden`; 409 `task_closed`. */
@@ -594,6 +597,8 @@ export const fetchApi: ChatApi = {
     ).tasks;
   },
   task: (orgId, taskId) => getJson(`/api/orgs/${orgId}/tasks/${taskId}`),
+  taskRuns: (orgId, taskId) =>
+    getJson(`/api/orgs/${orgId}/tasks/${taskId}/runs`),
   createTask: async (orgId, input) =>
     (
       await getJson<{ task: TaskDTO }>(

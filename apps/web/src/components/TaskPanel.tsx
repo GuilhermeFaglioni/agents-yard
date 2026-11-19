@@ -8,7 +8,13 @@ import {
   type TaskPatch,
   type TaskSubmission,
 } from '../chat/api';
-import type { AgentDTO, TaskDTO, TaskEventDTO, TeamDTO } from '../chat/types';
+import type {
+  AgentDTO,
+  RunDTO,
+  TaskDTO,
+  TaskEventDTO,
+  TeamDTO,
+} from '../chat/types';
 import { useTaskFeed } from '../tasks/feedContext';
 import {
   criterionView,
@@ -20,6 +26,8 @@ import {
 } from '../tasks/model';
 import { applyTaskEvent, taskDetailKey } from '../tasks/taskCache';
 import { hydrateFeed, liveRunOf, type TaskFeed } from '../tasks/taskFeed';
+import { liveRunOfTree, taskRunsKey } from '../tasks/taskRuns';
+import { TaskActivity } from './TaskActivity';
 import { Button } from '../ui/Button';
 import { Dialog } from '../ui/Dialog';
 import { Tag, type TagTone } from '../ui/Tag';
@@ -375,12 +383,15 @@ export function TaskActivityView({
   feed,
   taskId,
   agentName,
+  liveRun,
   onOpenChannel,
 }: {
   events: TaskEventDTO[];
   feed: TaskFeed;
   taskId: string;
   agentName: (agentId: string) => string;
+  /** Execução em curso (da árvore); sem ela, vale a do feed. */
+  liveRun?: Pick<RunDTO, 'agentId' | 'status'> | undefined;
   /** Abre a conversa de destino de um `message_sent`. */
   onOpenChannel?:
     | ((channelId: string, fromAgentId?: string) => void)
@@ -440,7 +451,7 @@ export function TaskActivityView({
         ),
       })),
   ].sort((a, b) => a.at.localeCompare(b.at));
-  const live = liveRunOf(feed, taskId);
+  const live = liveRun ?? liveRunOf(feed, taskId);
   return (
     <div className="ay-tl">
       {items.length === 0 && !live && (
@@ -510,6 +521,14 @@ export function TaskPanel({
     queryFn: () => api.task(orgId, parentId as string),
     enabled: !!parentId,
   });
+  const tree = useQuery({
+    queryKey: taskRunsKey(orgId, taskId),
+    queryFn: () => {
+      if (!api.taskRuns) throw new Error('taskRuns indisponível');
+      return api.taskRuns(orgId, taskId);
+    },
+    enabled: !!api.taskRuns,
+  });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -549,13 +568,28 @@ export function TaskPanel({
   );
   if (view === 'activity')
     return (
-      <TaskActivityView
-        events={events}
-        feed={fullFeed}
-        taskId={task.id}
-        agentName={(id) => agents.find((a) => a.id === id)?.name ?? '…'}
-        onOpenChannel={onSeeConversation}
-      />
+      <>
+        <TaskActivity
+          api={api}
+          orgId={orgId}
+          taskId={task.id}
+          agents={agents}
+          titles={{
+            [task.id]: task.title,
+            ...Object.fromEntries(task.subtasks.map((s) => [s.id, s.title])),
+          }}
+          onOpenChannel={onSeeConversation}
+          defaultOpen
+        />
+        <TaskActivityView
+          events={events}
+          feed={fullFeed}
+          taskId={task.id}
+          agentName={(id) => agents.find((a) => a.id === id)?.name ?? '…'}
+          liveRun={liveRunOfTree(tree.data?.runs, task.id)}
+          onOpenChannel={onSeeConversation}
+        />
+      </>
     );
   const isCreator =
     task.createdBy.kind === 'member' && task.createdBy.id === memberId;
@@ -582,7 +616,8 @@ export function TaskPanel({
         }}
       />
     );
-  const liveRun = liveRunOf(fullFeed, task.id);
+  const liveRun =
+    liveRunOfTree(tree.data?.runs, task.id) ?? liveRunOf(fullFeed, task.id);
   const leader =
     task.assignee.kind === 'team'
       ? (teams.find((x) => x.id === task.assignee.id)?.leader.name ?? null)

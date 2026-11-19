@@ -49,7 +49,10 @@ const runs: TaskRunDTO[] = [
   run('r3', { taskId: 'sub', reason: 'child_done' }),
 ];
 
-function mount(data: () => TaskRunDTO[], qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
+function mount(
+  data: () => TaskRunDTO[],
+  qc = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+) {
   let calls = 0;
   const api = {
     taskRuns: async () => {
@@ -97,11 +100,18 @@ describe('TaskActivity', () => {
   it('atualiza ao vivo quando a consulta é invalidada', async () => {
     let data = runs;
     const { qc } = mount(() => data);
-    fireEvent.click(await screen.findByText(T('taskActivityCount', { count: 3 })));
-    data = [...runs, run('r4', { taskId: 'sub', reason: 'verify', status: 'running' })];
+    fireEvent.click(
+      await screen.findByText(T('taskActivityCount', { count: 3 })),
+    );
+    data = [
+      ...runs,
+      run('r4', { taskId: 'sub', reason: 'verify', status: 'running' }),
+    ];
     await act(async () => {
       await qc.invalidateQueries({ queryKey: taskRunsKey('o1', 'root') });
     });
-    expect(await screen.findByText(T('taskActivityCount', { count: 4 }))).toBeTruthy();
+    expect(
+      await screen.findByText(T('taskActivityCount', { count: 4 })),
+    ).toBeTruthy();
   });
 });

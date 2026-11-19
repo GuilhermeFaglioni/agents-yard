@@ -1,6 +1,7 @@
 import { AgentAvatar } from '@agents-yard/ui';
 import {
   Fragment,
+  type ReactNode,
   useCallback,
   useLayoutEffect,
   useRef,
@@ -107,8 +108,6 @@ const BADGE_TONE: Record<NonNullable<ListRow['badge']>['kind'], TagTone> = {
   chief: 'accent',
   handoff: 'accent',
   requested: 'accent',
-  task: 'info',
-  verify: 'info',
   message: 'info',
 };
 
@@ -121,6 +120,7 @@ type Actions = {
     | ((channelId: string, fromAgentId?: string) => void)
     | undefined;
   onMakeTask?: ((message: ChatMessage) => void) | undefined;
+  renderTaskActivity?: ((taskId: string) => ReactNode) | undefined;
   cardErrors: ChannelState['cardErrors'];
   onDecide: (id: string, decision: 'approve' | 'deny') => void | Promise<void>;
   onAnswer: (id: string, answer: string) => void | Promise<void>;
@@ -150,7 +150,10 @@ function Row({
               {task ? (
                 // a âncora é só o cartão; o texto "Tarefa: …" não repete acima dele
                 <TaskCard
-                  task={task}
+                  task={
+                    row.taskRef ? { ...task, status: row.taskRef.status } : task
+                  }
+                  activity={actions.renderTaskActivity?.(task.id)}
                   onOpen={actions.onOpenTask}
                   onSelect={actions.onSelectTask}
                   selected={actions.selectedTaskId === task.id}
@@ -219,15 +222,11 @@ function Row({
                   >
                     {row.badge.kind === 'chief'
                       ? t('badgeChief')
-                      : row.badge.kind === 'task'
-                        ? t('badgeTask')
-                        : row.badge.kind === 'verify'
-                          ? `⏳ ${t('badgeVerify')}`
-                          : row.badge.kind === 'message'
-                            ? t('badgeMessage')
-                            : row.badge.kind === 'requested'
-                              ? t('badgeRequestedBy', { handle: row.badge.by })
-                              : t('badgeCalledBy', { handle: row.badge.by })}
+                      : row.badge.kind === 'message'
+                        ? t('badgeMessage')
+                        : row.badge.kind === 'requested'
+                          ? t('badgeRequestedBy', { handle: row.badge.by })
+                          : t('badgeCalledBy', { handle: row.badge.by })}
                   </Tag>
                 )}
                 {row.waitingFor && row.waitingFor.length > 0 && (
@@ -341,6 +340,7 @@ export function MessageList({
   onOpenTask,
   onOpenChannel,
   onMakeTask,
+  renderTaskActivity,
   selectedTaskId,
   onSelectTask,
   readOnly = false,
@@ -355,6 +355,7 @@ export function MessageList({
   onOpenTask?: Actions['onOpenTask'];
   onOpenChannel?: Actions['onOpenChannel'];
   onMakeTask?: Actions['onMakeTask'];
+  renderTaskActivity?: Actions['renderTaskActivity'];
   /** Painel de conversa entre agentes: sem ações de mensagem. */
   readOnly?: boolean;
   selectedTaskId?: Actions['selectedTaskId'];
@@ -436,6 +437,7 @@ export function MessageList({
                   onMakeTask: readOnly ? undefined : onMakeTask,
                   selectedTaskId,
                   onSelectTask,
+                  renderTaskActivity,
                 }}
               />
             </Fragment>

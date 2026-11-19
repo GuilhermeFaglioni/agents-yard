@@ -25,6 +25,8 @@ import {
 import { presenceFromAgents, trackRuns } from '../shell/presence';
 import { Sidebar } from '../shell/Sidebar';
 import { TaskFeedContext } from '../tasks/feedContext';
+import { applyTaskNotification } from '../tasks/taskNotice';
+import { applyTaskRunsEvent } from '../tasks/taskRuns';
 import { tasksKey } from '../tasks/taskCache';
 import { type TaskFeed, trackTaskFeed } from '../tasks/taskFeed';
 import { usePendingCount } from '../tasks/usePending';
@@ -154,6 +156,24 @@ function Layout() {
       migrationNotice(e);
       setRuns((r) => trackRuns(r, e));
       setFeed((f) => trackTaskFeed(f, e));
+      if (e.type === 'task.runs.updated') applyTaskRunsEvent(qc, orgId, e);
+      applyTaskNotification({
+        event: e,
+        notify: ({ kind, taskId, title }) =>
+          toast.push({
+            tone:
+              kind === 'task_done'
+                ? 'ok'
+                : kind === 'task_cancelled'
+                  ? 'bad'
+                  : 'neutral',
+            text: t(`taskNotice_${kind}`, { title }),
+            action: {
+              label: t('taskNoticeOpen'),
+              onClick: () => navigate(`/tasks?task=${taskId}`),
+            },
+          }),
+      });
       applyDmLive({
         event: e,
         qc,

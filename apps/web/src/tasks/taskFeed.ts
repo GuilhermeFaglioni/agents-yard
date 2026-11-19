@@ -14,7 +14,7 @@ const LIVE = new Set([
   'waiting_agents',
 ]);
 
-/** Eventos com `taskId` (entregues a quem pode ver a tarefa, mesmo sem canal) alimentam o feed. */
+/** Mensagens com `taskId` (entregues a quem pode ver a tarefa, mesmo sem canal) alimentam o feed; as execuções vêm de `GET /tasks/:id/runs`. */
 export function trackTaskFeed(feed: TaskFeed, event: ServerEvent): TaskFeed {
   if (event.type === 'message.created') {
     const { message } = event;
@@ -23,16 +23,6 @@ export function trackTaskFeed(feed: TaskFeed, event: ServerEvent): TaskFeed {
     const cur = feed[id] ?? { messages: [], runs: {} };
     if (cur.messages.some((m) => m.id === message.id)) return feed;
     return { ...feed, [id]: { ...cur, messages: [...cur.messages, message] } };
-  }
-  if (event.type === 'run.updated') {
-    const { run } = event;
-    const id = run.taskId;
-    if (!id) return feed;
-    const cur = feed[id] ?? { messages: [], runs: {} };
-    return {
-      ...feed,
-      [id]: { ...cur, runs: { ...cur.runs, [run.id]: run } },
-    };
   }
   return feed;
 }

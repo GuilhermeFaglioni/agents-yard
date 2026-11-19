@@ -43,6 +43,7 @@ import {
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
 import { Skeleton } from '../ui/Skeleton';
+import { TaskActivity } from '../components/TaskActivity';
 import { useToast } from '../ui/Toast';
 
 const route = getRouteApi('/app/channels/$channelId');
@@ -562,6 +563,21 @@ export function ChannelView({
           }
           onSelectTask={selectTask}
           onOpenTask={onOpenTask}
+          renderTaskActivity={(id) => (
+            <TaskActivity
+              api={api}
+              orgId={orgId}
+              taskId={id}
+              agents={allAgents.data ?? agents}
+              titles={Object.fromEntries(
+                Object.values(state.tasks).flatMap((x) => [
+                  [x.id, x.title] as const,
+                  ...x.subtasks.map((s) => [s.id, s.title] as const),
+                ]),
+              )}
+              onOpenChannel={openChannel}
+            />
+          )}
           onOpenChannel={openChannel}
           onMakeTask={
             other

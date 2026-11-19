@@ -1,6 +1,7 @@
 import i18n from 'i18next';
 import { passo5 } from './passo5';
 import { passo6 } from './passo6';
+import { passo716 } from './passo716';
 import { passo7 } from './passo7';
 import { passo7skills } from './passo7skills';
 
@@ -15,6 +16,7 @@ void i18n.init({
       translation: {
         ...passo5['pt-BR'],
         ...passo6['pt-BR'],
+        ...passo716['pt-BR'],
         ...passo7['pt-BR'],
         ...passo7skills['pt-BR'],
         title: 'Agents Yard',
@@ -165,8 +167,6 @@ void i18n.init({
         waitingAgents: 'aguardando {{handles}}',
         agentWorking: '{{name}} está trabalhando…',
         stepDelegated: 'Delegou a @{{handle}}: {{task}}',
-        badgeTask: 'trabalhando na tarefa',
-        badgeVerify: 'verificando',
         cancel: 'Cancelar',
         loading: 'Carregando…',
         tasksTitle: 'Tarefas',
@@ -253,6 +253,7 @@ void i18n.init({
       translation: {
         ...passo5['en-US'],
         ...passo6['en-US'],
+        ...passo716['en-US'],
         ...passo7['en-US'],
         ...passo7skills['en-US'],
         title: 'Agents Yard',
@@ -400,8 +401,6 @@ void i18n.init({
         waitingAgents: 'waiting for {{handles}}',
         agentWorking: '{{name}} is working…',
         stepDelegated: 'Delegated to @{{handle}}: {{task}}',
-        badgeTask: 'working on the task',
-        badgeVerify: 'verifying',
         cancel: 'Cancel',
         loading: 'Loading…',
         tasksTitle: 'Tasks',

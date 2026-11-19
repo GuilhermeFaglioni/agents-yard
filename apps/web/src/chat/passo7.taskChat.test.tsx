@@ -60,7 +60,10 @@ describe('cartão de conclusão (taskRef)', () => {
   ] as const)('%s desenha o cartão com o status do taskRef', (status, key) => {
     const s = stateWith('in_progress'); // tarefa em cache ainda "velha"
     const msg = { ...done, taskRef: { id: 't1', status } };
-    const state = { ...s, messages: [base, msg] };
+    const state = {
+      ...s,
+      messages: [base, msg].map((m) => ({ ...m, status: 'sent' as const })),
+    };
     render(
       <Harness shell={false}>
         <MessageList
