@@ -13,6 +13,7 @@ import { applyDmLive, channelEntries, dmEntries } from '../chat/dm';
 import type { RunDTO } from '../chat/types';
 import { NewDmModal } from '../components/NewDmModal';
 import { PersonAvatar } from '../components/PersonAvatar';
+import { FileLinkContext, fileHref } from '../files/WorkspaceLinks';
 import { applyTheme, readTheme, THEME_EVENT } from '../lib/theme';
 import { AppShell } from '../shell/AppShell';
 import {
@@ -279,9 +280,11 @@ function Layout() {
           />
         )}
       >
-        <TaskFeedContext.Provider value={feed}>
-          <Outlet />
-        </TaskFeedContext.Provider>
+        <FileLinkContext.Provider value={(path) => navigate(fileHref(path))}>
+          <TaskFeedContext.Provider value={feed}>
+            <Outlet />
+          </TaskFeedContext.Provider>
+        </FileLinkContext.Provider>
       </AppShell>
       {palette && (
         <CommandPalette

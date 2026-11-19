@@ -1,7 +1,12 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
 import type { Realtime } from '../chat/realtime';
-import { isTaskEvent, isTeamEvent, type ServerEvent } from '../chat/types';
+import {
+  isFileEvent,
+  isTaskEvent,
+  isTeamEvent,
+  type ServerEvent,
+} from '../chat/types';
 import { applyTaskEvent } from '../tasks/taskCache';
 import { applyTeamEvent } from './teamCache';
 
@@ -21,7 +26,9 @@ export function useTeamRealtime(
     return realtime.connect(orgId, {
       onEvent: (event) => {
         tap.current?.(event);
-        if (isTeamEvent(event)) applyTeamEvent(qc, orgId, event, selfId);
+        if (isFileEvent(event))
+          void qc.invalidateQueries({ queryKey: ['files', orgId] });
+        else if (isTeamEvent(event)) applyTeamEvent(qc, orgId, event, selfId);
         else if (isTaskEvent(event)) {
           applyTaskEvent(qc, orgId, event, selfId);
           // contadores de tarefas abertas de agentes e times mudaram
@@ -40,6 +47,7 @@ export function useTeamRealtime(
           'members',
           'tasks',
           'task',
+          'files',
         ])
           void qc.invalidateQueries({ queryKey: [key, orgId] });
       },

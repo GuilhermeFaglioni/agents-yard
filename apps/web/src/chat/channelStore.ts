@@ -173,7 +173,8 @@ export function createChannelStore({
               dispatch({ type: 'event', event });
             return;
           }
-          if (event.type === 'notification') return; // toast: vive na lateral
+          if (event.type === 'notification' || event.type === 'file.changed')
+            return; // toast: vive na lateral; arquivos: tela Arquivos
           const evChannel = eventChannelId(event);
           if (evChannel === channelId) dispatch({ type: 'event', event });
         },

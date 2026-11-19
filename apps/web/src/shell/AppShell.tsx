@@ -33,6 +33,9 @@ type PanelCtx = {
   /** Volta ao estado salvo (ao sair de uma página que o sobrescreveu). */
   restoreOpen: () => void;
   toggle: () => void;
+  /** Painel ampliado (560px): estado de sessão, a página decide quando oferecer. */
+  wide: boolean;
+  setWide: (wide: boolean) => void;
   /** A página atual renderiza um `SidePanel`? */
   hasPanel: boolean;
   setHasPanel: (has: boolean) => void;
@@ -76,6 +79,7 @@ export function AppShell({
     readBool(panelOpenKey(userId), true),
   );
   const [hasPanel, setHasPanel] = useState(false);
+  const [wide, setWide] = useState(false);
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   const [drawer, setDrawer] = useState(false);
   const isMobile = useSyncExternalStore(
@@ -139,6 +143,8 @@ export function AppShell({
       setOpenTransient,
       restoreOpen,
       toggle,
+      wide,
+      setWide,
       hasPanel,
       setHasPanel,
       slot,
@@ -150,6 +156,7 @@ export function AppShell({
       setOpenTransient,
       restoreOpen,
       toggle,
+      wide,
       hasPanel,
       slot,
     ],
@@ -161,6 +168,7 @@ export function AppShell({
         className="ay-app"
         data-rail={rail && !isMobile}
         data-panel={open && hasPanel}
+        data-wide={wide && hasPanel}
         data-drawer={drawer}
       >
         <nav
@@ -231,8 +239,9 @@ export function PanelToggle() {
 
 /** Controle imperativo do painel para a página (abrir numa aba ao clicar num cartão). */
 export function usePanel() {
-  const { open, setOpen, setOpenTransient, restoreOpen } = usePanelCtx();
-  return { open, setOpen, setOpenTransient, restoreOpen };
+  const { open, setOpen, setOpenTransient, restoreOpen, wide, setWide } =
+    usePanelCtx();
+  return { open, setOpen, setOpenTransient, restoreOpen, wide, setWide };
 }
 
 /** Aba atual do painel, lembrada por usuário e por página. */

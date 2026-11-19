@@ -340,17 +340,30 @@ export type AgentDmDTO = {
   lastAt: string | null;
 };
 
+/** Passo 7 §5: mutação de arquivo concluída no runner (a tela de Arquivos revalida). */
+export type FileEvent = {
+  type: 'file.changed';
+  orgId: string;
+  root: FileRoot;
+  path: string;
+  action: 'write' | 'mkdir' | 'move' | 'delete';
+};
+
 export type ServerEvent =
   | ChannelEvent
   | TeamEvent
   | TaskEvent
-  | NotificationEvent;
+  | NotificationEvent
+  | FileEvent;
 
 /** Mensagem de agente vinculada a uma tarefa (R5): `channelId` chega nulo para tarefa sem canal. */
 export const isTaskMessage = (
   e: ServerEvent,
 ): e is Extract<ChannelEvent, { type: 'message.created' }> =>
   e.type === 'message.created' && !!e.message.taskId;
+
+export const isFileEvent = (e: ServerEvent): e is FileEvent =>
+  e.type === 'file.changed';
 
 export const isTaskEvent = (e: ServerEvent): e is TaskEvent =>
   e.type.startsWith('task.');
@@ -359,3 +372,14 @@ export const isTeamEvent = (e: ServerEvent): e is TeamEvent =>
   e.type.startsWith('channel.') ||
   e.type.startsWith('agent.') ||
   e.type.startsWith('team.');
+
+/** Passo 7 §5: raiz de arquivos e entrada de listagem. */
+export type FileRoot =
+  | { kind: 'workspace' }
+  | { kind: 'team' | 'agent'; id: string };
+export type FileEntry = {
+  name: string;
+  kind: 'file' | 'directory' | 'symlink';
+  size: number;
+  modifiedAt: string;
+};

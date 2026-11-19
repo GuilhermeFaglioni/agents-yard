@@ -1,6 +1,7 @@
 import i18n from 'i18next';
 import { passo5 } from './passo5';
 import { passo6 } from './passo6';
+import { passo7 } from './passo7';
 
 void i18n.init({
   lng: 'pt-BR',
@@ -13,6 +14,7 @@ void i18n.init({
       translation: {
         ...passo5['pt-BR'],
         ...passo6['pt-BR'],
+        ...passo7['pt-BR'],
         title: 'Agents Yard',
         today: 'Hoje',
         channelCreatedToast: 'Canal #{{name}} criado',
@@ -243,6 +245,7 @@ void i18n.init({
       translation: {
         ...passo5['en-US'],
         ...passo6['en-US'],
+        ...passo7['en-US'],
         title: 'Agents Yard',
         today: 'Today',
         channelCreatedToast: 'Channel #{{name}} created',
