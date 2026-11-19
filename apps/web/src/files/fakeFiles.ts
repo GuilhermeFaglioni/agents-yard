@@ -1,24 +1,39 @@
 import { ApiError } from '../chat/api';
 import type { FileEntry, FileRoot } from '../chat/types';
+import { encodeBase64 } from './model';
 
-const key = (r: FileRoot) => (r.kind === 'workspace' ? 'workspace' : `${r.kind}:${r.id}`);
-const b64 = (s: string) => btoa(s);
+const key = (r: FileRoot) =>
+  r.kind === 'workspace' ? 'workspace' : `${r.kind}:${r.id}`;
+const b64 = (s: string) => encodeBase64(new TextEncoder().encode(s));
 
-type Node = { content?: string; size?: number; modifiedAt: string; dir: boolean };
+type Node = {
+  content?: string;
+  size?: number;
+  modifiedAt: string;
+  dir: boolean;
+};
 
 /** Sistema de arquivos falso em memória (`bun run dev` com VITE_FAKE=1 e testes). Mesmo contrato das rotas /files. */
 export function createFakeFiles(opts: { offline?: boolean } = {}) {
   const state = { offline: opts.offline ?? false };
   const fs = new Map<string, Map<string, Node>>();
   const tree = (r: FileRoot) => {
-    let t = fs.get(key(r));
-    if (!t) fs.set(key(r), (t = new Map()));
+    const existing = fs.get(key(r));
+    if (existing) return existing;
+    const t = new Map<string, Node>();
+    fs.set(key(r), t);
     return t;
   };
   const now = () => new Date().toISOString();
   const put = (r: FileRoot, path: string, content: string) =>
-    tree(r).set(path, { content: b64(content), size: content.length, modifiedAt: now(), dir: false });
-  const dir = (r: FileRoot, path: string) => tree(r).set(path, { modifiedAt: now(), dir: true });
+    tree(r).set(path, {
+      content: b64(content),
+      size: content.length,
+      modifiedAt: now(),
+      dir: false,
+    });
+  const dir = (r: FileRoot, path: string) =>
+    tree(r).set(path, { modifiedAt: now(), dir: true });
   const guard = () => {
     if (state.offline) throw new ApiError(503, 'machine_offline');
   };
@@ -26,10 +41,20 @@ export function createFakeFiles(opts: { offline?: boolean } = {}) {
   dir(ws, 'docs');
   put(ws, 'docs/spec.md', '# Especificação\n\nTexto **forte**.');
   dir(ws, 'assets');
-  tree(ws).set('assets/logo.png', { content: 'iVBORw0KGgo=', size: 8, modifiedAt: now(), dir: false });
+  tree(ws).set('assets/logo.png', {
+    content: 'iVBORw0KGgo=',
+    size: 8,
+    modifiedAt: now(),
+    dir: false,
+  });
   put(ws, 'README.md', '# Leia-me\n\nolá');
   put(ws, 'notas.txt', 'linha 1\nlinha 2');
-  tree(ws).set('build.zip', { content: 'AAAA', size: 3, modifiedAt: now(), dir: false });
+  tree(ws).set('build.zip', {
+    content: 'AAAA',
+    size: 3,
+    modifiedAt: now(),
+    dir: false,
+  });
   dir(ws, '.git');
   put(ws, '.git/HEAD', 'ref: refs/heads/main');
   dir(ws, 'node_modules');
@@ -43,7 +68,11 @@ export function createFakeFiles(opts: { offline?: boolean } = {}) {
     state,
     calls,
     api: {
-      listFiles: async (_o: string, r: FileRoot, path: string): Promise<FileEntry[]> => {
+      listFiles: async (
+        _o: string,
+        r: FileRoot,
+        path: string,
+      ): Promise<FileEntry[]> => {
         guard();
         calls.list++;
         return [...tree(r)]
@@ -61,9 +90,19 @@ export function createFakeFiles(opts: { offline?: boolean } = {}) {
         if (!n || n.dir) throw new ApiError(404, 'not_found');
         return { contentBase64: n.content ?? '', size: n.size ?? 0 };
       },
-      writeFile: async (_o: string, r: FileRoot, path: string, contentBase64: string) => {
+      writeFile: async (
+        _o: string,
+        r: FileRoot,
+        path: string,
+        contentBase64: string,
+      ) => {
         guard();
-        tree(r).set(path, { content: contentBase64, size: contentBase64.length, modifiedAt: now(), dir: false });
+        tree(r).set(path, {
+          content: contentBase64,
+          size: contentBase64.length,
+          modifiedAt: now(),
+          dir: false,
+        });
       },
       createDirectory: async (_o: string, r: FileRoot, path: string) => {
         guard();

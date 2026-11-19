@@ -58,12 +58,19 @@ describe('links de caminho do workspace em mensagens', () => {
   const paths = (t: string) =>
     splitWorkspacePaths(t).flatMap((p) => ('path' in p ? [p.path] : []));
   it('reconhece workspace/… e normaliza para o caminho relativo', () => {
-    expect(paths('salvei em workspace/docs/spec.md ok')).toEqual(['docs/spec.md']);
+    expect(paths('salvei em workspace/docs/spec.md ok')).toEqual([
+      'docs/spec.md',
+    ]);
     expect(paths('veja `workspace/README.md`.')).toEqual(['README.md']);
-    expect(paths('(workspace/a/b.txt), e workspace/c.md!')).toEqual(['a/b.txt', 'c.md']);
+    expect(paths('(workspace/a/b.txt), e workspace/c.md!')).toEqual([
+      'a/b.txt',
+      'c.md',
+    ]);
   });
   it('reconhece caminho absoluto dentro do workspace da organização', () => {
-    expect(paths('em /home/x/runner/orgs/o1/workspace/docs/a.md pronto')).toEqual(['docs/a.md']);
+    expect(
+      paths('em /home/x/runner/orgs/o1/workspace/docs/a.md pronto'),
+    ).toEqual(['docs/a.md']);
   });
   it('ignora URLs, outros prefixos e caminhos fora do workspace', () => {
     expect(paths('https://x.com/workspace/a.md')).toEqual([]);

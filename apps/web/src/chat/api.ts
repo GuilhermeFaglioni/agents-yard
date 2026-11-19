@@ -4,6 +4,8 @@ import type {
   ApprovalDTO,
   ChannelDTO,
   Effort,
+  FileEntry,
+  FileRoot,
   MemberRef,
   MessageDTO,
   QuestionDTO,
@@ -227,7 +229,33 @@ export interface ChatApi {
   cancelTask(orgId: string, taskId: string): Promise<TaskDTO>;
   /** §7: 400 `invalid_body`; 403 `forbidden`; 409 `task_closed` | `task_active`. */
   updateTask(orgId: string, taskId: string, patch: TaskPatch): Promise<TaskDTO>;
+  /** Passo 7 §5: arquivos. Erros: 503 `machine_offline`; 400 `invalid_path`; 404 `not_found`; 413 `too_large`. */
+  listFiles(orgId: string, root: FileRoot, path: string): Promise<FileEntry[]>;
+  readFile(
+    orgId: string,
+    root: FileRoot,
+    path: string,
+  ): Promise<{ contentBase64: string; size: number }>;
+  writeFile(
+    orgId: string,
+    root: FileRoot,
+    path: string,
+    contentBase64: string,
+  ): Promise<void>;
+  createDirectory(orgId: string, root: FileRoot, path: string): Promise<void>;
+  moveFile(
+    orgId: string,
+    root: FileRoot,
+    from: string,
+    to: string,
+  ): Promise<void>;
+  deleteFile(orgId: string, root: FileRoot, path: string): Promise<void>;
 }
+
+const rootQuery = (r: FileRoot) =>
+  r.kind === 'workspace' ? 'workspace' : `${r.kind}:${r.id}`;
+const filesQuery = (r: FileRoot, path: string) =>
+  new URLSearchParams({ root: rootQuery(r), path }).toString();
 
 async function getJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, { credentials: 'include', ...init });
@@ -475,4 +503,36 @@ export const fetchApi: ChatApi = {
         postJson({}),
       )
     ).task,
+  listFiles: async (orgId, root, path) =>
+    (
+      await getJson<{ entries: FileEntry[] }>(
+        `/api/orgs/${orgId}/files?${filesQuery(root, path)}`,
+      )
+    ).entries,
+  readFile: (orgId, root, path) =>
+    getJson(`/api/orgs/${orgId}/files/content?${filesQuery(root, path)}`),
+  writeFile: async (orgId, root, path, contentBase64) => {
+    await getJson(
+      `/api/orgs/${orgId}/files/content`,
+      send('PUT', { root: rootQuery(root), path, contentBase64 }),
+    );
+  },
+  createDirectory: async (orgId, root, path) => {
+    await getJson(
+      `/api/orgs/${orgId}/files/directories`,
+      send('POST', { root: rootQuery(root), path }),
+    );
+  },
+  moveFile: async (orgId, root, from, to) => {
+    await getJson(
+      `/api/orgs/${orgId}/files/move`,
+      send('POST', { root: rootQuery(root), from, to }),
+    );
+  },
+  deleteFile: async (orgId, root, path) => {
+    await getJson(
+      `/api/orgs/${orgId}/files?${filesQuery(root, path)}`,
+      send('DELETE'),
+    );
+  },
 };

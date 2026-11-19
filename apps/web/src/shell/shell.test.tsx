@@ -447,7 +447,9 @@ describe('passo 7: item Arquivos na lateral', () => {
     const tasks = screen.getByRole('link', { name: `${T('tasksNavAll')} (3)` });
     const files = screen.getByRole('link', { name: T('filesNavAll') });
     expect(files.getAttribute('aria-current')).toBe('page');
-    expect(tasks.compareDocumentPosition(files) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(
+      tasks.compareDocumentPosition(files) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     fireEvent.click(files);
     expect(onNavigate).toHaveBeenCalledWith('/files');
   });
