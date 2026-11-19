@@ -104,7 +104,9 @@ export type ToolDef = {
     | 'complete_task'
     | 'report_blocker'
     | 'approve_task'
-    | 'reject_task';
+    | 'reject_task'
+    | 'update_memory'
+    | 'update_team_memory';
   description: string;
   inputSchema: Record<string, unknown>;
 };
@@ -654,6 +656,62 @@ export function createToolGateway(deps: {
         },
       },
     ];
+    if (run && run.reason !== 'verify') {
+      tools.push({
+        name: 'update_memory',
+        description: 'Atualize a memória persistente deste agente.',
+        inputSchema: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['mode', 'text'],
+          properties: {
+            mode: { type: 'string', enum: ['append', 'replace'] },
+            text: { type: 'string', maxLength: 8000 },
+          },
+        },
+      });
+      const [teamContext] = run.taskId
+        ? await db
+            .select({ teamId: schema.teams.id })
+            .from(schema.tasks)
+            .innerJoin(
+              schema.teams,
+              eq(schema.teams.id, schema.tasks.assigneeTeamId),
+            )
+            .leftJoin(
+              schema.teamMembers,
+              and(
+                eq(schema.teamMembers.teamId, schema.teams.id),
+                eq(schema.teamMembers.agentId, ctx.agentId),
+              ),
+            )
+            .where(
+              and(
+                eq(schema.tasks.id, run.taskId),
+                eq(schema.tasks.orgId, ctx.orgId),
+                isNull(schema.teams.deletedAt),
+                or(
+                  eq(schema.teamMembers.agentId, ctx.agentId),
+                  eq(schema.teams.leaderAgentId, ctx.agentId),
+                ),
+              ),
+            )
+        : [];
+      if (teamContext)
+        tools.push({
+          name: 'update_team_memory',
+          description: 'Atualize a memória compartilhada do time desta tarefa.',
+          inputSchema: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['mode', 'text'],
+            properties: {
+              mode: { type: 'string', enum: ['append', 'replace'] },
+              text: { type: 'string', maxLength: 8000 },
+            },
+          },
+        });
+    }
     if (run?.taskId && run.reason === 'task')
       tools.push(
         {
@@ -1752,10 +1810,170 @@ export function createToolGateway(deps: {
     };
   }
 
+  async function callMemoryTool(
+    ctx: TurnCtx,
+    name: 'update_memory' | 'update_team_memory',
+    value: unknown,
+  ) {
+    const input = asRecord(value);
+    const mode = input.mode;
+    const text = input.text;
+    if (
+      (mode !== 'append' && mode !== 'replace') ||
+      typeof text !== 'string' ||
+      Array.from(text).length > 8000 ||
+      Object.keys(input).some((key) => key !== 'mode' && key !== 'text')
+    )
+      return {
+        content:
+          'Entrada inválida: informe mode append ou replace e text de até 8000 caracteres.',
+        isError: true,
+      };
+    const outcome = await db.transaction(async (tx) => {
+      await lockRun(tx, ctx.runId);
+      const [run] = await tx
+        .select()
+        .from(schema.agentRuns)
+        .where(
+          and(
+            eq(schema.agentRuns.id, ctx.runId),
+            eq(schema.agentRuns.orgId, ctx.orgId),
+            eq(schema.agentRuns.agentId, ctx.agentId),
+            eq(schema.agentRuns.status, 'running'),
+            eq(schema.agentRuns.turnSeq, ctx.turnSeq),
+            ctx.channelId
+              ? eq(schema.agentRuns.channelId, ctx.channelId)
+              : isNull(schema.agentRuns.channelId),
+          ),
+        );
+      if (!run || run.reason === 'verify')
+        return {
+          error: 'A execução não está ativa ou não permite atualizar memória.',
+        };
+      let previous: string;
+      let teamId: string | null = null;
+      if (name === 'update_memory') {
+        const [agent] = await tx
+          .select({ memory: schema.agents.memory })
+          .from(schema.agents)
+          .where(
+            and(
+              eq(schema.agents.id, ctx.agentId),
+              eq(schema.agents.orgId, ctx.orgId),
+              isNull(schema.agents.deletedAt),
+            ),
+          )
+          .for('update');
+        if (!agent) return { error: 'Agente inexistente.' };
+        previous = agent.memory;
+      } else {
+        if (!run.taskId)
+          return {
+            error:
+              'update_team_memory exige uma execução no contexto de um time.',
+          };
+        const [team] = await tx
+          .select({
+            id: schema.teams.id,
+            memory: schema.teams.memory,
+            leaderAgentId: schema.teams.leaderAgentId,
+          })
+          .from(schema.tasks)
+          .innerJoin(
+            schema.teams,
+            eq(schema.teams.id, schema.tasks.assigneeTeamId),
+          )
+          .where(
+            and(
+              eq(schema.tasks.id, run.taskId),
+              eq(schema.tasks.orgId, ctx.orgId),
+              isNull(schema.teams.deletedAt),
+            ),
+          )
+          .for('update');
+        if (!team) return { error: 'Não há time ativo nesta execução.' };
+        const [membership] = await tx
+          .select({ agentId: schema.teamMembers.agentId })
+          .from(schema.teamMembers)
+          .where(
+            and(
+              eq(schema.teamMembers.teamId, team.id),
+              eq(schema.teamMembers.agentId, ctx.agentId),
+            ),
+          );
+        if (!membership && team.leaderAgentId !== ctx.agentId)
+          return { error: 'Agente não pertence ao time ativo.' };
+        previous = team.memory;
+        teamId = team.id;
+      }
+      const next =
+        mode === 'replace'
+          ? text
+          : previous && text
+            ? `${previous}\n${text}`
+            : previous || text;
+      const chars = Array.from(next).length;
+      if (chars > 8000)
+        return { error: 'A memória ultrapassaria 8000 caracteres.' };
+      if (teamId)
+        await tx
+          .update(schema.teams)
+          .set({ memory: next })
+          .where(
+            and(eq(schema.teams.id, teamId), eq(schema.teams.orgId, ctx.orgId)),
+          );
+      else
+        await tx
+          .update(schema.agents)
+          .set({ memory: next })
+          .where(
+            and(
+              eq(schema.agents.id, ctx.agentId),
+              eq(schema.agents.orgId, ctx.orgId),
+            ),
+          );
+      const kind = teamId ? 'team_memory_updated' : 'memory_updated';
+      const data = teamId ? { teamId, mode, chars } : { mode, chars };
+      const seq = await nextStepSeq(tx, run.id);
+      const createdAt = clock().toISOString();
+      await tx.insert(schema.agentRunSteps).values({
+        id: newId(),
+        orgId: ctx.orgId,
+        runId: run.id,
+        seq,
+        kind,
+        data,
+      });
+      const step: StepDTO = {
+        runId: run.id,
+        channelId: run.channelId,
+        taskId: run.taskId,
+        seq,
+        kind,
+        toolUseId: null,
+        name: null,
+        agent: null,
+        task: null,
+        summary: teamId
+          ? 'Atualizou a memória do time'
+          : 'Atualizou a memória do agente',
+        data,
+        ok: true,
+        createdAt,
+      };
+      return { step };
+    });
+    if ('error' in outcome) return { content: outcome.error, isError: true };
+    await events.publish({ type: 'run.step', step: outcome.step });
+    return { content: 'Memória atualizada.', isError: false };
+  }
+
   async function call(ctx: TurnCtx, req: { name: string; input: unknown }) {
     const name = req.name.startsWith('mcp__yard__')
       ? req.name.slice('mcp__yard__'.length)
       : req.name;
+    if (name === 'update_memory' || name === 'update_team_memory')
+      return callMemoryTool(ctx, name, req.input);
     if (
       name === 'create_task' ||
       name === 'complete_task' ||

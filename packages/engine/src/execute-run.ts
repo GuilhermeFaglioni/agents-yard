@@ -1820,10 +1820,38 @@ export function createRunHandlers({
     const transcript = run.transcript as Transcript;
     const context = await buildContext(db, run, trigger, transcript);
     const { prompt, resumeSessionId } = context;
+    const [activeTeam] =
+      run.taskId && run.reason !== 'verify'
+        ? await db
+            .select({ id: schema.teams.id, memory: schema.teams.memory })
+            .from(schema.tasks)
+            .innerJoin(
+              schema.teams,
+              eq(schema.teams.id, schema.tasks.assigneeTeamId),
+            )
+            .leftJoin(
+              schema.teamMembers,
+              and(
+                eq(schema.teamMembers.teamId, schema.teams.id),
+                eq(schema.teamMembers.agentId, agent.id),
+              ),
+            )
+            .where(
+              and(
+                eq(schema.tasks.id, run.taskId),
+                eq(schema.tasks.orgId, run.orgId),
+                isNull(schema.teams.deletedAt),
+                or(
+                  eq(schema.teamMembers.agentId, agent.id),
+                  eq(schema.teams.leaderAgentId, agent.id),
+                ),
+              ),
+            )
+        : [];
     const systemPrompt =
       run.reason === 'verify'
         ? 'Você é um verificador independente. Apenas leia as evidências e dê o veredito da tarefa; não a execute nem altere ou crie arquivos.'
-        : `Você é ${agent.name} (@${agent.handle}).\n${agent.instructions}\nResponda em texto e no idioma de quem escreveu.\n${WORK_RULES}`;
+        : `Você é ${agent.name} (@${agent.handle}).\n${agent.instructions}\n${agent.memory ? `Sua memória: ${agent.memory}\n` : ''}${activeTeam?.memory ? `Memória do time: ${activeTeam.memory}\n` : ''}Responda em texto e no idioma de quem escreveu.\n${WORK_RULES}`;
     const started = await db.transaction(async (tx) => {
       const { taskTree } = run.taskId
         ? await lockTaskTreeForRun(tx, run.orgId, run.taskId)
@@ -1969,7 +1997,10 @@ export function createRunHandlers({
       prompt,
       cwd,
       addDirs: mountedRoots,
-      ...(run.reason === 'verify' ? { tools: ['Read', 'Glob', 'Grep'] } : {}),
+      tools:
+        run.reason === 'verify'
+          ? ['Read', 'Glob', 'Grep']
+          : (agent.tools ?? ['Read', 'Glob', 'Grep', 'Write', 'Edit', 'Bash']),
       toolToken: randomBytes(32).toString('base64url'),
       turnCtx: {
         orgId: run.orgId,

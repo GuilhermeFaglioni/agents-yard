@@ -184,6 +184,11 @@ export const agents = pgTable(
     name: text('name').notNull(),
     handle: text('handle').notNull(),
     instructions: text('instructions').notNull(),
+    tools: jsonb('tools')
+      .$type<string[]>()
+      .notNull()
+      .default(['Read', 'Glob', 'Grep', 'Write', 'Edit', 'Bash']),
+    memory: text('memory').notNull().default(''),
     brain: text('brain').notNull(),
     model: text('model'),
     description: text('description').notNull().default(''),
@@ -205,6 +210,14 @@ export const agents = pgTable(
       sql`char_length(${table.name}) between 1 and 80`,
     ),
     check('agents_brain_check', sql`${table.brain} = 'claude_code'`),
+    check(
+      'agents_tools_check',
+      sql`jsonb_typeof(${table.tools}) = 'array' and jsonb_array_length(${table.tools}) <= 8 and ${table.tools} <@ '["Read","Glob","Grep","Write","Edit","Bash","WebFetch","WebSearch"]'::jsonb`,
+    ),
+    check(
+      'agents_memory_length_check',
+      sql`char_length(${table.memory}) <= 8000`,
+    ),
     check(
       'agents_description_length_check',
       sql`char_length(${table.description}) <= 280`,
@@ -228,6 +241,7 @@ export const teams = pgTable(
       .references(() => organizations.id),
     name: text('name').notNull(),
     description: text('description').notNull().default(''),
+    memory: text('memory').notNull().default(''),
     avatar: jsonb('avatar'),
     leaderAgentId: text('leader_agent_id')
       .notNull()
@@ -246,6 +260,10 @@ export const teams = pgTable(
     check(
       'teams_description_length_check',
       sql`char_length(${table.description}) <= 280`,
+    ),
+    check(
+      'teams_memory_length_check',
+      sql`char_length(${table.memory}) <= 8000`,
     ),
   ],
 );
@@ -503,7 +521,7 @@ export const agentRunSteps = pgTable(
     check('agent_run_steps_seq_check', sql`${table.seq} >= 1`),
     check(
       'agent_run_steps_kind_check',
-      sql`${table.kind} in ('context', 'model_call', 'message', 'error', 'tool_call', 'tool_result', 'approval', 'question', 'silent', 'delegate', 'task', 'message_sent')`,
+      sql`${table.kind} in ('context', 'model_call', 'message', 'error', 'tool_call', 'tool_result', 'approval', 'question', 'silent', 'delegate', 'task', 'message_sent', 'memory_updated', 'team_memory_updated', 'skill_used')`,
     ),
   ],
 );

@@ -16,6 +16,7 @@ import {
   type TaskStatus,
   type TeamDTO,
   TeamError,
+  TOOL_NAMES,
 } from '@agents-yard/engine';
 import type { FsResult, FsRoot } from '@agents-yard/protocol';
 import { parseAvatarConfig } from '@agents-yard/ui/avatar-config';
@@ -60,6 +61,7 @@ type Engine = {
       instructions: string;
       model?: string | null;
       effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max' | null;
+      tools?: AgentDTO['tools'];
       channelIds?: string[];
     },
   ) => Promise<AgentDTO>;
@@ -74,6 +76,7 @@ type Engine = {
       model: string | null;
       effort: 'low' | 'medium' | 'high' | 'xhigh' | 'max' | null;
       avatar: unknown | null;
+      tools: AgentDTO['tools'];
     }>,
   ) => Promise<AgentDTO>;
   deleteAgent: (
@@ -247,6 +250,14 @@ const messageInput = z.object({
   clientId: z.string().min(1).max(64).optional(),
 });
 const effortInput = z.enum(['low', 'medium', 'high', 'xhigh', 'max']);
+const toolsInput = z
+  .array(z.enum(TOOL_NAMES))
+  .max(8)
+  .refine((items) => new Set(items).size === items.length);
+const memoryInput = z
+  .object({ memory: z.string() })
+  .strict()
+  .refine(({ memory }) => Array.from(memory).length <= 8000);
 const agentCreateInput = z
   .object({
     handle: z.string().regex(/^[a-z0-9_]{2,32}$/),
@@ -255,6 +266,7 @@ const agentCreateInput = z
     instructions: z.string().max(20_000),
     model: z.string().max(200).nullable().optional(),
     effort: effortInput.nullable().optional(),
+    tools: toolsInput.optional(),
     channelIds: z.array(z.string().min(1)).optional(),
   })
   .strict();
@@ -270,6 +282,7 @@ const agentPatchInput = z
     model: z.string().max(200).nullable().optional(),
     effort: effortInput.nullable().optional(),
     avatar: z.unknown().nullable().optional(),
+    tools: toolsInput.optional(),
   })
   .strict()
   .refine((patch) => Object.keys(patch).length > 0);
@@ -862,6 +875,43 @@ export function createApp({
     });
     return c.json({ agent });
   });
+  app.get('/api/orgs/:orgId/agents/:agentId/memory', async (c) => {
+    const { orgId, agentId } = c.req.param();
+    await requireOrg(orgId, c.get('session').user.id);
+    const [agent] = await db
+      .select({ id: schema.agents.id, memory: schema.agents.memory })
+      .from(schema.agents)
+      .where(
+        and(
+          eq(schema.agents.orgId, orgId),
+          eq(schema.agents.id, agentId),
+          isNull(schema.agents.deletedAt),
+        ),
+      );
+    if (!agent) throw new HttpError(404, 'not_found', 'Agent not found');
+    return c.json({ agentId: agent.id, memory: agent.memory });
+  });
+  app.patch('/api/orgs/:orgId/agents/:agentId/memory', async (c) => {
+    const { orgId, agentId } = c.req.param();
+    await requireOwner(orgId, c.get('session').user.id);
+    const parsed = memoryInput.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success)
+      throw new HttpError(400, 'invalid_body', 'Invalid memory');
+    const [agent] = await db
+      .update(schema.agents)
+      .set({ memory: parsed.data.memory })
+      .where(
+        and(
+          eq(schema.agents.orgId, orgId),
+          eq(schema.agents.id, agentId),
+          isNull(schema.agents.deletedAt),
+        ),
+      )
+      .returning({ id: schema.agents.id, memory: schema.agents.memory });
+    if (!agent) throw new HttpError(404, 'not_found', 'Agent not found');
+    await publishTeamEvent({ type: 'agent.updated', orgId, agentId: agent.id });
+    return c.json({ agentId: agent.id, memory: agent.memory });
+  });
   app.delete('/api/orgs/:orgId/agents/:agentId', async (c) => {
     const orgId = c.req.param('orgId');
     await requireOwner(orgId, c.get('session').user.id);
@@ -881,6 +931,43 @@ export function createApp({
     const orgId = c.req.param('orgId');
     await requireOrg(orgId, c.get('session').user.id);
     return c.json({ teams: await engine.listTeams(orgId) });
+  });
+  app.get('/api/orgs/:orgId/teams/:teamId/memory', async (c) => {
+    const { orgId, teamId } = c.req.param();
+    await requireOrg(orgId, c.get('session').user.id);
+    const [team] = await db
+      .select({ id: schema.teams.id, memory: schema.teams.memory })
+      .from(schema.teams)
+      .where(
+        and(
+          eq(schema.teams.orgId, orgId),
+          eq(schema.teams.id, teamId),
+          isNull(schema.teams.deletedAt),
+        ),
+      );
+    if (!team) throw new HttpError(404, 'not_found', 'Team not found');
+    return c.json({ teamId: team.id, memory: team.memory });
+  });
+  app.patch('/api/orgs/:orgId/teams/:teamId/memory', async (c) => {
+    const { orgId, teamId } = c.req.param();
+    await requireOrg(orgId, c.get('session').user.id);
+    const parsed = memoryInput.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success)
+      throw new HttpError(400, 'invalid_body', 'Invalid memory');
+    const [team] = await db
+      .update(schema.teams)
+      .set({ memory: parsed.data.memory })
+      .where(
+        and(
+          eq(schema.teams.orgId, orgId),
+          eq(schema.teams.id, teamId),
+          isNull(schema.teams.deletedAt),
+        ),
+      )
+      .returning({ id: schema.teams.id, memory: schema.teams.memory });
+    if (!team) throw new HttpError(404, 'not_found', 'Team not found');
+    await publishTeamEvent({ type: 'team.updated', orgId, teamId });
+    return c.json({ teamId: team.id, memory: team.memory });
   });
   app.post('/api/orgs/:orgId/teams', async (c) => {
     const orgId = c.req.param('orgId');
@@ -1423,6 +1510,8 @@ export function createApp({
                     'delegate',
                     'message_sent',
                     'message',
+                    'memory_updated',
+                    'team_memory_updated',
                   ]),
                 ),
               ),
@@ -1477,6 +1566,8 @@ export function createApp({
                 'delegate',
                 'message_sent',
                 'message',
+                'memory_updated',
+                'team_memory_updated',
               ]),
             ),
           )
@@ -1493,25 +1584,36 @@ export function createApp({
         const isMessageSent = row.kind === 'message_sent';
         const to = typeof data.to === 'string' ? data.to : null;
         const summary =
-          row.kind === 'delegate'
-            ? `Delegou a @${String(data.agent ?? 'agente')}: ${String(data.task ?? '')}`
-            : isMessageSent
-              ? `Enviou para ${to ?? 'destino'}`
-              : isFinalMessage
-                ? String(data.text)
-                : formatStepSummary({
-                    kind: row.kind as 'tool_call' | 'tool_result',
-                    name,
-                    input: data.input,
-                    output: data.output,
-                  });
+          row.kind === 'memory_updated'
+            ? 'Atualizou a memória do agente'
+            : row.kind === 'team_memory_updated'
+              ? 'Atualizou a memória do time'
+              : row.kind === 'delegate'
+                ? `Delegou a @${String(data.agent ?? 'agente')}: ${String(data.task ?? '')}`
+                : isMessageSent
+                  ? `Enviou para ${to ?? 'destino'}`
+                  : isFinalMessage
+                    ? String(data.text)
+                    : formatStepSummary({
+                        kind: row.kind as 'tool_call' | 'tool_result',
+                        name,
+                        input: data.input,
+                        output: data.output,
+                      });
         list.push({
           runId: row.runId,
           channelId,
           seq: row.seq,
           kind: isFinalMessage ? 'final' : row.kind,
+          ...(['memory_updated', 'team_memory_updated'].includes(row.kind)
+            ? { data }
+            : {}),
           toolUseId:
-            row.kind === 'delegate' || isMessageSent || isFinalMessage
+            ['delegate', 'memory_updated', 'team_memory_updated'].includes(
+              row.kind,
+            ) ||
+            isMessageSent ||
+            isFinalMessage
               ? null
               : String(data.toolUseId ?? ''),
           name: isMessageSent ? null : isFinalMessage ? 'final' : name,
