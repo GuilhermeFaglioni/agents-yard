@@ -59,6 +59,23 @@ function useRefresh(orgId: string) {
   };
 }
 
+/** Destino já escolhido ao abrir o modal pelo painel de um agente ou time. */
+export type SkillPreset = {
+  scope: 'agents' | 'teams';
+  id: string;
+  name: string;
+};
+
+const presetDraft = (p?: SkillPreset): Draft =>
+  p
+    ? {
+        ...EMPTY,
+        scope: p.scope,
+        teamIds: p.scope === 'teams' ? [p.id] : [],
+        agentIds: p.scope === 'agents' ? [p.id] : [],
+      }
+    : EMPTY;
+
 /** Campos comuns do cadastro: nome, quando usar, instruções, escopo único e destinos. */
 function SkillFields({
   api,
@@ -212,19 +229,21 @@ const hasErrors = (e: ReturnType<typeof validate>) =>
   e.name || e.when || e.targets;
 
 /** Modal "Nova skill": campos, anexos (≤ 10 MB cada) e "Importar SKILL.md". */
-function NewSkillModal({
+export function NewSkillModal({
   api,
   orgId,
   onClose,
+  preset,
 }: {
   api: ChatApi;
   orgId: string;
   onClose: () => void;
+  preset?: SkillPreset;
 }) {
   const { t } = useTranslation();
   const toast = useToast();
   const refresh = useRefresh(orgId);
-  const [draft, setDraft] = useState<Draft>(EMPTY);
+  const [draft, setDraft] = useState<Draft>(() => presetDraft(preset));
   const [files, setFiles] = useState<File[]>([]);
   const [notes, setNotes] = useState<string[]>([]);
   const [importErr, setImportErr] = useState(false);
@@ -287,6 +306,11 @@ function NewSkillModal({
   };
   return (
     <Modal title={t('skillNewTitle')} onClose={onClose} size="wide">
+      {preset && (
+        <p className="ay-panel-hint">
+          {t('skillPreNote', { name: preset.name })}
+        </p>
+      )}
       <SkillFields
         api={api}
         orgId={orgId}
@@ -536,8 +560,43 @@ function SkillEditor({
   );
 }
 
-/** Configurações → Skills (só o dono): lista com escopo, "＋ Nova skill" em modal e edição no painel. */
-export function SkillsSection({ api, orgId }: { api: ChatApi; orgId: string }) {
+/** Vazio das skills (Configurações e abas do agente/time): o que é uma skill + a primeira ação, ou "peça ao dono". */
+export function SkillsEmpty({
+  isOwner,
+  onCreate,
+}: {
+  isOwner: boolean;
+  onCreate: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className="ay-skills-empty" data-testid="skills-empty">
+      <div className="ay-skills-empty-ill" aria-hidden="true">
+        ✦
+      </div>
+      <h4>{t('skillsEmptyTitle')}</h4>
+      <p>{t('skillsEmptyBody')}</p>
+      {isOwner ? (
+        <Button variant="primary" onClick={onCreate}>
+          {`＋ ${t('skillsCreateFirst')}`}
+        </Button>
+      ) : (
+        <p className="ay-panel-hint">{t('skillsEmptyAskOwner')}</p>
+      )}
+    </div>
+  );
+}
+
+/** Configurações → Skills: lista com escopo, "＋ Nova skill" em modal e edição no painel. */
+export function SkillsSection({
+  api,
+  orgId,
+  isOwner = true,
+}: {
+  api: ChatApi;
+  orgId: string;
+  isOwner?: boolean;
+}) {
   const { t } = useTranslation();
   const panel = usePanel();
   const [creating, setCreating] = useState(false);
@@ -548,6 +607,22 @@ export function SkillsSection({ api, orgId }: { api: ChatApi; orgId: string }) {
     enabled: !!orgId,
   });
   const current = skills.data?.find((s) => s.id === picked);
+  const pick = (id: string) => {
+    setPicked(id);
+    panel.setOpen(true);
+  };
+  /** Só o dono abre o editor: a linha vira botão; para os demais é só leitura. */
+  const open = (id: string) => ({
+    role: 'button' as const,
+    tabIndex: 0,
+    onClick: () => pick(id),
+    onKeyDown: (e: React.KeyboardEvent) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        pick(id);
+      }
+    },
+  });
   const scopeLabel = (s: SkillDTO) =>
     t(
       s.scope === 'workspace'
@@ -569,10 +644,17 @@ export function SkillsSection({ api, orgId }: { api: ChatApi; orgId: string }) {
           <h3 id="set-skills">{t('settingsSkills')}</h3>
           <p>{t('settingsSkillsIntro')}</p>
         </div>
-        <Button variant="primary" onClick={() => setCreating(true)}>
-          {`＋ ${t('skillNew')}`}
-        </Button>
+        {isOwner && !!skills.data?.length && (
+          <Button variant="primary" onClick={() => setCreating(true)}>
+            {`＋ ${t('skillNew')}`}
+          </Button>
+        )}
       </div>
+      {!isOwner && (
+        <div className="ay-strip warn" role="note">
+          {t('settingsSkillsOwnerOnly')}
+        </div>
+      )}
       {skills.isError ? (
         <p className="ay-error" role="alert">
           {t('skillsLoadFailed')}
@@ -580,27 +662,15 @@ export function SkillsSection({ api, orgId }: { api: ChatApi; orgId: string }) {
       ) : !skills.data ? (
         <Skeleton height={56} radius={10} />
       ) : skills.data.length === 0 ? (
-        <p className="ay-panel-hint">{t('skillsListEmpty')}</p>
+        <SkillsEmpty isOwner={isOwner} onCreate={() => setCreating(true)} />
       ) : (
         skills.data.map((s) => (
           // biome-ignore lint/a11y/useSemanticElements: linha com tags aninhadas
           <div
-            className={`ay-trow clickable${s.id === picked ? ' picked' : ''}`}
+            className={`ay-trow${isOwner ? ' clickable' : ''}${s.id === picked ? ' picked' : ''}`}
             key={s.id}
             data-testid="skill-row"
-            role="button"
-            tabIndex={0}
-            onClick={() => {
-              setPicked(s.id);
-              panel.setOpen(true);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault();
-                setPicked(s.id);
-                panel.setOpen(true);
-              }
-            }}
+            {...(isOwner ? open(s.id) : {})}
           >
             <span className="ay-ico" aria-hidden="true">
               ✦
@@ -630,7 +700,7 @@ export function SkillsSection({ api, orgId }: { api: ChatApi; orgId: string }) {
           onClose={() => setCreating(false)}
         />
       )}
-      {current && (
+      {isOwner && current && (
         <SidePanel
           tabs={[{ id: 'skill', label: current.name }]}
           tab="skill"

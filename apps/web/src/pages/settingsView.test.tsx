@@ -27,7 +27,7 @@ const view = (over: Partial<Parameters<typeof SettingsView>[0]> = {}) =>
   );
 
 describe('Configurações gerais', () => {
-  it('cabeçalho + três seções', async () => {
+  it('cabeçalho + uma seção por aba', async () => {
     view();
     expect(
       screen.getByRole('heading', { level: 2, name: T('settings') }),
@@ -36,12 +36,16 @@ describe('Configurações gerais', () => {
       'settingsAppearance',
       'settingsAccount',
       'settingsWorkspace',
-    ])
+    ]) {
+      fireEvent.click(screen.getByRole('tab', { name: T(k) }));
       expect(screen.getByRole('heading', { name: T(k) })).toBeTruthy();
+    }
   });
   it('Conta mostra nome e e-mail; Workspace mostra org e membros', async () => {
-    view();
+    view({ tab: 'account' });
     expect(screen.getByText('ana@x.com')).toBeTruthy();
+    cleanup();
+    view({ tab: 'workspace' });
     expect(screen.getByText('Agents Yard')).toBeTruthy();
     expect(await screen.findByRole('listitem')).toBeTruthy();
     expect(within(screen.getByRole('list')).getByText('Ana')).toBeTruthy();
@@ -57,7 +61,7 @@ describe('Configurações gerais', () => {
     api.orgMembers = async () => {
       throw new Error('x');
     };
-    view({ api });
+    view({ api, tab: 'workspace' });
     expect(await screen.findByRole('alert')).toBeTruthy();
   });
 });

@@ -111,6 +111,9 @@ export function AgentsPage() {
         })
       }
       onOpenTask={(task) => void navigate({ to: '/tasks', search: { task } })}
+      onManageSkills={() =>
+        void navigate({ to: '/settings', search: { tab: 'skills' } })
+      }
       realtime={realtime}
       onMessage={(agentId) => void openDm(agentId)}
       onOpenChannel={(channelId) =>
@@ -153,6 +156,7 @@ export function AgentsView({
   onClearSelection,
   onNewHandled,
   onOpenTask,
+  onManageSkills,
   realtime = NO_REALTIME,
   onMessage,
   onOpenChannel,
@@ -176,6 +180,8 @@ export function AgentsView({
   onMessage?: ((agentId: string) => void) | undefined;
   onOpenChannel?: ((channelId: string) => void) | undefined;
   onOpenTask: (id: string) => void;
+  /** "Gerenciar skills" nas abas Skills: leva a `/settings?tab=skills`. */
+  onManageSkills?: (() => void) | undefined;
 }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
@@ -522,6 +528,7 @@ export function AgentsView({
               orgId={orgId}
               agent={agent}
               isOwner={isOwner}
+              onManageSkills={onManageSkills}
             />
           ) : agentTab === 'memory' ? (
             <AgentMemoryTab
@@ -599,6 +606,7 @@ export function AgentsView({
               orgId={orgId}
               team={team}
               isOwner={isOwner}
+              onManageSkills={onManageSkills}
             />
           ) : teamTab === 'memory' ? (
             <TeamMemoryTab key={team.id} api={api} orgId={orgId} team={team} />
