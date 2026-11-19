@@ -22,7 +22,7 @@ func TestV7TurnUsesOrganizationCwdAndOnlyMountedRootsAreWritable(t *testing.T) {
 		t.Fatal(err)
 	}
 	fake := filepath.Join(base, "claude")
-	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$ARGS_CAPTURE\"\nprintf '%s' \"$PWD\" > \"$CWD_CAPTURE\"\ncat >/dev/null\nprintf '%s' '" + strings.ReplaceAll(string(fixture), "'", "'\\''") + "'\n"
+	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$ARGS_CAPTURE\"\nprintf '%s' \"$PWD\" > \"$CWD_CAPTURE\"\nwhile [ \"$1\" != \"--settings\" ]; do shift; done\nshift\ncp \"$1\" \"$SETTINGS_CAPTURE\"\ncat >/dev/null\nprintf '%s' '" + strings.ReplaceAll(string(fixture), "'", "'\\''") + "'\n"
 	if err := os.WriteFile(fake, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -60,38 +60,42 @@ func TestV7TurnUsesOrganizationCwdAndOnlyMountedRootsAreWritable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := os.ReadFile(cwdFile); err != nil || string(got) != expectedCwd {
-		t.Fatalf("Claude cwd mismatch: %q, %v", got, err)
+	gotCwd, err := os.ReadFile(cwdFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolvedCwd, err := filepath.EvalSymlinks(string(gotCwd))
+	if err != nil || resolvedCwd != expectedCwd {
+		t.Fatalf("Claude cwd mismatch: %q, %v", gotCwd, err)
 	}
 	args, err := os.ReadFile(argsFile)
 	if err != nil {
 		t.Fatal(err)
 	}
 	argsText := string(args)
-	for _, path := range []string{
+	paths := []string{
 		filepath.Join(runnerHome, "orgs", "org-1", "workspace"),
 		filepath.Join(runnerHome, "orgs", "org-1", "agents", "12345678-agent"),
 		teamCwd,
 		filepath.Join(runnerHome, "tasks", "0193abcd1234"),
-	} {
-		resolved, err := filepath.EvalSymlinks(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(argsText, "--add-dir\n"+resolved) {
-			t.Fatalf("Claude args omit mounted root %q: %s", resolved, argsText)
-		}
 	}
-	settingsPath := ""
-	for _, line := range strings.Split(argsText, "\n") {
-		if strings.HasSuffix(line, ".json") && strings.Contains(line, "agents-yard-sandbox-") {
-			settingsPath = line
+	argsLines := strings.Split(argsText, "\n")
+	addDirArg := -1
+	for index, line := range argsLines {
+		if line == "--add-dir" {
+			addDirArg = index
+			break
 		}
 	}
-	if settingsPath == "" {
-		t.Fatalf("could not find sandbox settings path in args: %s", argsText)
+	if addDirArg < 0 || len(argsLines) < addDirArg+1+len(paths) {
+		t.Fatalf("Claude args omit mounted roots: %s", argsText)
 	}
-	settings, err := os.ReadFile(settingsPath)
+	for index, path := range paths {
+		if argsLines[addDirArg+1+index] != path {
+			t.Fatalf("Claude args mounted root %d is %q, want %q: %s", index, argsLines[addDirArg+1+index], path, argsText)
+		}
+	}
+	settings, err := os.ReadFile(settingsFile)
 	if err != nil {
 		t.Fatal(err)
 	}
