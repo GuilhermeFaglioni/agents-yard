@@ -1,6 +1,7 @@
 import { expect, it } from 'bun:test';
 import { readFile } from 'node:fs/promises';
 import {
+  type AgentFilesMigrationConflict,
   type BrainEvent,
   type BrainTurnWire,
   type FsResult,
@@ -28,6 +29,12 @@ it('A8: protocol v7 carries scoped runner paths and filesystem frames', async ()
     toolUseId: 'toolu-1',
     ok: true,
     output: 'created',
+  };
+  const migrationConflict: AgentFilesMigrationConflict = {
+    type: 'agent.files_migration_conflict',
+    agentId: 'agent-1',
+    legacyPath: 'agents/helper-agent1-legado',
+    activePath: 'orgs/org-1/agents/agent-1',
   };
   const turn: BrainTurnWire = {
     orgId: 'org-1',
@@ -67,6 +74,7 @@ it('A8: protocol v7 carries scoped runner paths and filesystem frames', async ()
   expect(brainError.type).toBe('error');
   expect(toolCall.type).toBe('tool_call');
   expect(toolResult.type).toBe('tool_result');
+  expect(migrationConflict.type).toBe('agent.files_migration_conflict');
   expect(turn.prompt).toBe('Turn prompt');
   expect(turn.addDirs).toEqual([
     'orgs/org-1/workspace',
@@ -86,6 +94,9 @@ it('A8: protocol v7 carries scoped runner paths and filesystem frames', async ()
     $defs: {
       hello: { properties: { protocolVersion: { const: number } } };
       fsList: { properties: { orgId: { type: string } }; required: string[] };
+      agentFilesMigrationConflict: {
+        properties: { type: { const: string } };
+      };
       brainTurnWire: {
         properties: {
           orgId: { type: string };
@@ -107,6 +118,9 @@ it('A8: protocol v7 carries scoped runner paths and filesystem frames', async ()
   expect(schema.$defs.hello.properties.protocolVersion.const).toBe(7);
   expect(schema.$defs.fsList.properties.orgId.type).toBe('string');
   expect(schema.$defs.fsList.required).toContain('orgId');
+  expect(
+    schema.$defs.agentFilesMigrationConflict.properties.type.const,
+  ).toBe('agent.files_migration_conflict');
   expect(schema.$defs.brainTurnWire.properties.orgId.type).toBe('string');
   expect(schema.$defs.brainTurnWire.properties.cwd.type).toBe('string');
   expect(schema.$defs.brainTurnWire.properties.agent.properties.effort).toEqual(
