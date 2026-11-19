@@ -1,8 +1,14 @@
 import { expect, it } from 'bun:test';
 import { readFile } from 'node:fs/promises';
-import { type BrainEvent, type BrainTurnWire, PROTOCOL_VERSION } from './index';
+import {
+  type BrainEvent,
+  type BrainTurnWire,
+  type FsList,
+  type FsResult,
+  PROTOCOL_VERSION,
+} from './index';
 
-it('A8: protocol v6 exports BrainTurnWire with optional tools and addDirs', async () => {
+it('A8: protocol v7 carries scoped runner paths and filesystem frames', async () => {
   const event: BrainEvent = { type: 'session', sessionId: 'session-1' };
   const done: BrainEvent = { type: 'done', text: 'complete', sessionId: null };
   const brainError: BrainEvent = {
@@ -25,6 +31,7 @@ it('A8: protocol v6 exports BrainTurnWire with optional tools and addDirs', asyn
     output: 'created',
   };
   const turn: BrainTurnWire = {
+    orgId: 'org-1',
     runId: 'run-1',
     agent: {
       id: 'agent-1',
@@ -38,17 +45,35 @@ it('A8: protocol v6 exports BrainTurnWire with optional tools and addDirs', asyn
     systemPrompt: 'Stable instructions',
     prompt: 'Turn prompt',
     toolToken: 'turn-secret',
+    cwd: 'orgs/org-1/agents/agent-1',
     tools: ['Read', 'Glob', 'Grep'],
-    addDirs: ['tasks/0193abcd1234'],
+    addDirs: ['orgs/org-1/workspace', 'tasks/0193abcd1234'],
   };
-  expect(PROTOCOL_VERSION).toBe(6);
+  const fsList: FsList = {
+    type: 'fs.list',
+    id: 'fs-1',
+    root: { kind: 'workspace' },
+    path: '',
+  };
+  const fsResult: FsResult = {
+    type: 'fs.result',
+    id: 'fs-1',
+    ok: true,
+    result: { entries: [] },
+  };
+  expect(PROTOCOL_VERSION).toBe(7);
   expect(event.type).toBe('session');
   expect(done.type).toBe('done');
   expect(brainError.type).toBe('error');
   expect(toolCall.type).toBe('tool_call');
   expect(toolResult.type).toBe('tool_result');
   expect(turn.prompt).toBe('Turn prompt');
-  expect(turn.addDirs).toEqual(['tasks/0193abcd1234']);
+  expect(turn.addDirs).toEqual([
+    'orgs/org-1/workspace',
+    'tasks/0193abcd1234',
+  ]);
+  expect(fsList.root).toEqual({ kind: 'workspace' });
+  expect(fsResult.ok).toBe(true);
 
   const schema = JSON.parse(
     await readFile(
@@ -61,6 +86,8 @@ it('A8: protocol v6 exports BrainTurnWire with optional tools and addDirs', asyn
       hello: { properties: { protocolVersion: { const: number } } };
       brainTurnWire: {
         properties: {
+          orgId: { type: string };
+          cwd: { type: string };
           tools: { type: string; items: { type: string } };
           addDirs: { type: string; items: { type: string } };
           agent: {
@@ -74,8 +101,10 @@ it('A8: protocol v6 exports BrainTurnWire with optional tools and addDirs', asyn
       };
     };
   };
-  expect(schema.title).toBe('Agents Yard runner protocol v6');
-  expect(schema.$defs.hello.properties.protocolVersion.const).toBe(6);
+  expect(schema.title).toBe('Agents Yard runner protocol v7');
+  expect(schema.$defs.hello.properties.protocolVersion.const).toBe(7);
+  expect(schema.$defs.brainTurnWire.properties.orgId.type).toBe('string');
+  expect(schema.$defs.brainTurnWire.properties.cwd.type).toBe('string');
   expect(schema.$defs.brainTurnWire.properties.agent.properties.effort).toEqual(
     {
       type: ['string', 'null'],
