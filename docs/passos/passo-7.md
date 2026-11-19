@@ -41,3 +41,15 @@ agentes têm as mesmas ferramentas, sem web nem serviços externos; agente esque
 - CLI `gh` cadastrada com token e ligada no Renato: "lista as issues abertas do repo X" funciona.
 - "Yardie, lembra que meu nome é Guilherme" → `update_memory`; numa conversa nova ele sabe meu nome.
 - Testes sem rede verdes; paridade Go↔TS do protocolo v7.
+
+## Decisões complementares (dono do produto, 2026-11-18 — "tudo como recomendado")
+- **Divisão:** passo 7 = arquivos (3 escopos), ferramentas por agente, memória do agente **e do time**, **skills**.
+  Passo 8 = MCPs (com OAuth), CLIs e time dev (clone único + worktree por tarefa raiz). Ver `passo-8.md`.
+- Máquina canônica por org guarda Workspace e ambientes de time (sincronização entre máquinas fica para depois).
+- Arquivos: dono **e membros** criam, movem, renomeiam e apagam. Conflito na migração de pastas legadas →
+  mantém as duas, renomeando a antiga para `*-legado`, e avisa.
+- Memória do agente: qualquer membro lê; só o dono edita. Memória do time: compartilhada pelos membros,
+  somada à do agente no prompt, qualquer membro da org escreve, limite 8000.
+- Skills: só o dono cadastra/edita; só nome + "quando usar" ficam no prompt, instruções completas e arquivos
+  lidos sob demanda (exige Read); escopo único (workspace | times | agentes); tirar da lista remove na hora.
+- Upload múltiplo (ignora > 10 MB com aviso); visualizador só leitura; painel ampliável na tela Arquivos.
