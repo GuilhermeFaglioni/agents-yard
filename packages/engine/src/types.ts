@@ -36,6 +36,7 @@ export type StepDTO = {
     | 'final'
     | 'memory_updated'
     | 'team_memory_updated'
+    | 'skill_used'
     | 'skill_used';
   to?: string;
   targetChannelId?: string;

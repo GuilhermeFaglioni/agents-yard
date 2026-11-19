@@ -113,6 +113,13 @@
       "when": 1795062798843,
       "tag": "0015_clean_nuke",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1795104000000,
+      "tag": "0016_skill_catalog",
+      "breakpoints": true
     }
   ]
 }

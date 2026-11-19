@@ -35,24 +35,20 @@ it('03-A3: turns carry eligible skill data out of the prompt and record one succ
   const f = await createEngineFixture();
   try {
     const skillId = newId();
-    await f.db
-      .insert(schema.skills)
-      .values({
-        id: skillId,
-        orgId: f.orgId,
-        name: 'Review',
-        whenToUse: 'When reviewing',
-        instructionsMarkdown: 'SECRET INSTRUCTIONS',
-        scope: 'workspace',
-      });
-    await f.db
-      .insert(schema.skillFiles)
-      .values({
-        id: newId(),
-        skillId,
-        name: 'guide.txt',
-        content: Buffer.from('secret bytes'),
-      });
+    await f.db.insert(schema.skills).values({
+      id: skillId,
+      orgId: f.orgId,
+      name: 'Review',
+      whenToUse: 'When reviewing',
+      instructionsMarkdown: 'SECRET INSTRUCTIONS',
+      scope: 'workspace',
+    });
+    await f.db.insert(schema.skillFiles).values({
+      id: newId(),
+      skillId,
+      name: 'guide.txt',
+      content: Buffer.from('secret bytes'),
+    });
     let actualTurn: BrainTurn | undefined;
     const engine = createEngine({
       db: f.db,
@@ -120,7 +116,9 @@ it('03-A3: turns carry eligible skill data out of the prompt and record one succ
         .from(schema.agentRunSteps)
         .where(eq(schema.agentRunSteps.kind, 'skill_used')),
     ).toMatchObject([{ runId, data: { skillId, name: 'Review' } }]);
-    expect(JSON.stringify(await f.db.select().from(schema.agentRunSteps))).not.toContain('SECRET INSTRUCTIONS');
+    expect(
+      JSON.stringify(await f.db.select().from(schema.agentRunSteps)),
+    ).not.toContain('SECRET INSTRUCTIONS');
   } finally {
     await f.close();
   }

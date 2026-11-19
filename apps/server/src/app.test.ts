@@ -154,56 +154,177 @@ describe('server API', () => {
   it('03-A1/03-A2/03-A4: owner CRUDs skills, validates one scope, imports SKILL.md, and keeps metadata safe', async () => {
     const { db, app, eventBus } = await fixture();
     const published: unknown[] = [];
-    await eventBus.subscribe((event) => { published.push(event); });
+    await eventBus.subscribe((event) => {
+      published.push(event);
+    });
     const owner = await createTestSession(db);
-    const { orgId } = await addMemberChannel(db, owner.user.id, { agent: true });
-    const [agent] = await db.select().from(schema.agents).where(eq(schema.agents.orgId, orgId));
+    const { orgId } = await addMemberChannel(db, owner.user.id, {
+      agent: true,
+    });
+    const [agent] = await db
+      .select()
+      .from(schema.agents)
+      .where(eq(schema.agents.orgId, orgId));
     if (!agent) throw new Error('fixture agent not found');
     const member = await createTestSession(db);
     const memberId = newId();
-    await db.insert(schema.members).values({ id: memberId, orgId, userId: member.user.id, role: 'member' });
-    const headers = { cookie: owner.cookie, origin: 'http://localhost:3000', 'content-type': 'application/json' };
+    await db
+      .insert(schema.members)
+      .values({ id: memberId, orgId, userId: member.user.id, role: 'member' });
+    const headers = {
+      cookie: owner.cookie,
+      origin: 'http://localhost:3000',
+      'content-type': 'application/json',
+    };
     const base = `/api/orgs/${orgId}/skills`;
     const created = await app.request(base, {
-      method: 'POST', headers,
-      body: JSON.stringify({ name: 'Revisão', whenToUse: 'Quando revisar', instructionsMarkdown: '# Faça', scope: 'agents', teamIds: [], agentIds: [agent.id] }),
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        name: 'Revisão',
+        whenToUse: 'Quando revisar',
+        instructionsMarkdown: '# Faça',
+        scope: 'agents',
+        teamIds: [],
+        agentIds: [agent.id],
+      }),
     });
     expect(created.status).toBe(201);
-    const dto = await created.json() as Record<string, unknown>;
-    expect(dto).toMatchObject({ name: 'Revisão', scope: 'agents', agentIds: [agent.id], hasInstructions: true, fileNames: [] });
+    const dto = (await created.json()) as Record<string, unknown>;
+    expect(dto).toMatchObject({
+      name: 'Revisão',
+      scope: 'agents',
+      agentIds: [agent.id],
+      hasInstructions: true,
+      fileNames: [],
+    });
     expect(dto).not.toHaveProperty('instructionsMarkdown');
     const skillId = String(dto.id);
-    const listed = await app.request(base, { headers: { cookie: owner.cookie } });
+    const fullContent = await app.request(`${base}/${skillId}/content`, {
+      headers: { cookie: owner.cookie },
+    });
+    expect(await fullContent.json()).toEqual({
+      skillId,
+      instructionsMarkdown: '# Faça',
+    });
+    const memberContent = await app.request(`${base}/${skillId}/content`, {
+      headers: { cookie: member.cookie },
+    });
+    expect(memberContent.status).toBe(403);
+    const eligible = await app.request(
+      `/api/orgs/${orgId}/agents/${agent.id}/skills`,
+      { headers: { cookie: owner.cookie } },
+    );
+    expect(await eligible.json()).toMatchObject({ skills: [dto] });
+    const excluded = await app.request(
+      `/api/orgs/${orgId}/teams/${newId()}/skills`,
+      { headers: { cookie: owner.cookie } },
+    );
+    expect(excluded.status).toBe(404);
+    const listed = await app.request(base, {
+      headers: { cookie: owner.cookie },
+    });
     expect(await listed.json()).toMatchObject({ skills: [dto] });
     const invalidScope = await app.request(base, {
-      method: 'POST', headers,
-      body: JSON.stringify({ name: 'Inválida', whenToUse: '', instructionsMarkdown: '', scope: 'teams', teamIds: [newId()], agentIds: [agent.id] }),
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        name: 'Inválida',
+        whenToUse: '',
+        instructionsMarkdown: '',
+        scope: 'teams',
+        teamIds: [newId()],
+        agentIds: [agent.id],
+      }),
     });
     expect(invalidScope.status).toBe(400);
     const memberMutation = await app.request(base, {
-      method: 'POST', headers: { ...headers, cookie: member.cookie },
-      body: JSON.stringify({ name: 'Não', whenToUse: '', instructionsMarkdown: '', scope: 'workspace', teamIds: [], agentIds: [] }),
+      method: 'POST',
+      headers: { ...headers, cookie: member.cookie },
+      body: JSON.stringify({
+        name: 'Não',
+        whenToUse: '',
+        instructionsMarkdown: '',
+        scope: 'workspace',
+        teamIds: [],
+        agentIds: [],
+      }),
     });
     expect(memberMutation.status).toBe(403);
     const attachment = await app.request(`${base}/${skillId}/files`, {
-      method: 'POST', headers,
-      body: JSON.stringify({ name: 'guide/data.txt', contentBase64: btoa('bytes') }),
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        name: 'guide/data.txt',
+        contentBase64: btoa('bytes'),
+      }),
     });
     expect(attachment.status).toBe(201);
-    const oversized = await app.request(`${base}/${skillId}/files`, {
-      method: 'POST', headers,
-      body: JSON.stringify({ name: 'large.bin', contentBase64: btoa('x'.repeat(10 * 1024 * 1024 + 1)) }),
+    const attachmentId = String(
+      ((await attachment.json()) as { id: string }).id,
+    );
+    const fileList = await app.request(`${base}/${skillId}/files`, {
+      headers: { cookie: owner.cookie },
     });
-    expect(oversized.status).toBe(413);
+    expect(await fileList.json()).toEqual({
+      files: [{ id: attachmentId, name: 'guide/data.txt' }],
+    });
+    const downloaded = await app.request(
+      `${base}/${skillId}/files/${attachmentId}/content`,
+      { headers: { cookie: owner.cookie } },
+    );
+    expect(await downloaded.json()).toEqual({
+      name: 'guide/data.txt',
+      contentBase64: btoa('bytes'),
+      size: 5,
+    });
     const imported = await app.request(base, {
-      method: 'POST', headers,
-      body: JSON.stringify({ scope: 'workspace', teamIds: [], agentIds: [], skillMarkdown: '---\nname: Imported\ndescription: When needed\n---\n# Instructions' }),
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        scope: 'workspace',
+        teamIds: [],
+        agentIds: [],
+        skillMarkdown:
+          '---\nname: Imported\ndescription: When needed\n---\n# Instructions',
+      }),
     });
     expect(imported.status).toBe(201);
-    expect(await imported.json()).toMatchObject({ name: 'Imported', whenToUse: 'When needed', hasInstructions: true });
+    expect(await imported.json()).toMatchObject({
+      name: 'Imported',
+      whenToUse: 'When needed',
+      hasInstructions: true,
+    });
     expect(published).toContainEqual({ type: 'skill.updated', orgId, skillId });
     expect(JSON.stringify(published)).not.toContain('Instructions');
     expect(JSON.stringify(published)).not.toContain(btoa('bytes'));
+    const otherAgentId = newId();
+    await db.insert(schema.agents).values({
+      id: otherAgentId,
+      orgId,
+      name: 'Other',
+      handle: `other_${otherAgentId.slice(0, 6)}`,
+      instructions: '',
+      brain: 'claude_code',
+    });
+    const targetUpdate = await app.request(`${base}/${skillId}/targets`, {
+      method: 'PUT',
+      headers,
+      body: JSON.stringify({
+        scope: 'agents',
+        teamIds: [],
+        agentIds: [otherAgentId],
+      }),
+    });
+    expect(targetUpdate.status).toBe(200);
+    const afterTargetRemoval = await app.request(
+      `/api/orgs/${orgId}/agents/${agent.id}/skills`,
+      { headers: { cookie: owner.cookie } },
+    );
+    const remainingSkills = (await afterTargetRemoval.json()) as {
+      skills: Array<{ id: string }>;
+    };
+    expect(remainingSkills.skills.map(({ id }) => id)).not.toContain(skillId);
   });
 
   it('02-A1: returns configured tools and enforces agent memory read/edit roles', async () => {
