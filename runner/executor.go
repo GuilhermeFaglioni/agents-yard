@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,9 +17,12 @@ import (
 	"syscall"
 	"time"
 	"unicode/utf8"
+
+	"github.com/agents-yard/runner/workspace"
 )
 
 type brainTurnWire struct {
+	OrgID           string         `json:"orgId"`
 	RunID           string         `json:"runId"`
 	Agent           brainAgentWire `json:"agent"`
 	SessionKey      string         `json:"sessionKey"`
@@ -27,7 +31,22 @@ type brainTurnWire struct {
 	Prompt          string         `json:"prompt"`
 	ToolToken       string         `json:"toolToken"`
 	Tools           []string       `json:"tools,omitempty"`
+	CWD             string         `json:"cwd"`
 	AddDirs         []string       `json:"addDirs,omitempty"`
+	Skills          []skillWire    `json:"skills,omitempty"`
+}
+
+type skillWire struct {
+	ID                   string          `json:"id"`
+	Name                 string          `json:"name"`
+	WhenToUse            string          `json:"whenToUse"`
+	InstructionsMarkdown string          `json:"instructionsMarkdown"`
+	Files                []skillFileWire `json:"files"`
+}
+
+type skillFileWire struct {
+	Name          string `json:"name"`
+	ContentBase64 string `json:"contentBase64"`
 }
 
 type brainAgentWire struct {
@@ -164,12 +183,16 @@ func runTurn(ctx context.Context, turn brainTurnWire, emit func(brainEvent) erro
 }
 
 func runTurnWithMCP(ctx context.Context, turn brainTurnWire, emit func(brainEvent) error, exchange func(context.Context, string, string, any, string) (json.RawMessage, error)) turnResult {
+	return runTurnWithMCPAndMigration(ctx, turn, emit, exchange, nil)
+}
+
+func runTurnWithMCPAndMigration(ctx context.Context, turn brainTurnWire, emit func(brainEvent) error, exchange func(context.Context, string, string, any, string) (json.RawMessage, error), migration func(workspace.MigrationWarning) error) turnResult {
 	if exchange == nil {
 		exchange = func(context.Context, string, string, any, string) (json.RawMessage, error) {
 			return nil, fmt.Errorf("MCP server is unavailable")
 		}
 	}
-	return runTurnWithTimeoutAndMCP(ctx, turn, emit, turnIdleTimeout(), exchange)
+	return runTurnWithTimeoutAndMCPAndMigration(ctx, turn, emit, turnIdleTimeout(), exchange, migration)
 }
 
 func turnIdleTimeout() time.Duration {
@@ -199,6 +222,10 @@ func runTurnWithMCPTimeout(ctx context.Context, turn brainTurnWire, emit func(br
 }
 
 func runTurnWithTimeoutAndMCP(ctx context.Context, turn brainTurnWire, emit func(brainEvent) error, idleTimeout time.Duration, exchange func(context.Context, string, string, any, string) (json.RawMessage, error)) turnResult {
+	return runTurnWithTimeoutAndMCPAndMigration(ctx, turn, emit, idleTimeout, exchange, nil)
+}
+
+func runTurnWithTimeoutAndMCPAndMigration(ctx context.Context, turn brainTurnWire, emit func(brainEvent) error, idleTimeout time.Duration, exchange func(context.Context, string, string, any, string) (json.RawMessage, error), migration func(workspace.MigrationWarning) error) turnResult {
 	if ctx.Err() != nil {
 		return failTurn("canceled", "turn canceled", false)
 	}
@@ -209,19 +236,73 @@ func runTurnWithTimeoutAndMCP(ctx context.Context, turn brainTurnWire, emit func
 	if _, err := exec.LookPath(bin); err != nil {
 		return failTurn("cli_missing", "Claude Code executable not found", false)
 	}
-	workDir, err := agentWorkDir(turn.Agent)
-	if err != nil {
-		return failTurn("protocol", err.Error(), false)
-	}
-	if err := os.MkdirAll(workDir, 0700); err != nil {
-		return failTurn("unknown", "could not create agent working directory", false)
-	}
-	if err := os.Chmod(workDir, 0700); err != nil {
-		return failTurn("unknown", "could not protect agent working directory", false)
-	}
-	taskDirs, err := prepareTaskDirs(turn.AddDirs)
-	if err != nil {
-		return failTurn("protocol", err.Error(), false)
+	var workDir string
+	var err error
+	var addDirs []string
+	var taskDirs []string
+	skillDirs := map[string]struct{}{}
+	if turn.OrgID != "" {
+		runnerHome := os.Getenv("RUNNER_HOME")
+		if runnerHome == "" {
+			runnerHome = filepath.Join(userHome(), ".agents-yard-runner")
+		}
+		var warning *workspace.MigrationWarning
+		workDir, addDirs, taskDirs, warning, err = workspace.PrepareExecution(
+			runnerHome, turn.OrgID, turn.Agent.ID, turn.Agent.Handle, turn.CWD, turn.AddDirs,
+		)
+		if err != nil {
+			return failTurn("protocol", err.Error(), false)
+		}
+		if warning != nil && migration != nil {
+			if err := migration(*warning); err != nil {
+				return failTurn("unknown", "could not report agent folder migration conflict", true)
+			}
+		}
+		for _, skill := range turn.Skills {
+			files := make([]workspace.SkillFile, 0, len(skill.Files))
+			for _, file := range skill.Files {
+				if len(file.ContentBase64) > 13_981_016 {
+					return failTurn("protocol", "skill attachment exceeds 10 MiB", false)
+				}
+				contents, err := base64.StdEncoding.Strict().DecodeString(file.ContentBase64)
+				if err != nil {
+					return failTurn("protocol", "skill attachment is not valid base64", false)
+				}
+				files = append(files, workspace.SkillFile{Name: file.Name, Contents: contents})
+			}
+			skillDir, err := workspace.MaterializeSkill(
+				runnerHome,
+				turn.OrgID,
+				skill.ID,
+				skill.InstructionsMarkdown,
+				files,
+			)
+			if err != nil {
+				return failTurn("protocol", err.Error(), false)
+			}
+			addDirs = append(addDirs, skillDir)
+			skillDirs[skillDir] = struct{}{}
+		}
+	} else {
+		if len(turn.Skills) > 0 {
+			return failTurn("protocol", "skills require an organization workspace", false)
+		}
+		// Older in-process tests can still exercise the executor without a protocol turn.
+		workDir, err = agentWorkDir(turn.Agent)
+		if err != nil {
+			return failTurn("protocol", err.Error(), false)
+		}
+		if err := os.MkdirAll(workDir, 0700); err != nil {
+			return failTurn("unknown", "could not create agent working directory", false)
+		}
+		if err := os.Chmod(workDir, 0700); err != nil {
+			return failTurn("unknown", "could not protect agent working directory", false)
+		}
+		addDirs, err = prepareTaskDirs(turn.AddDirs)
+		if err != nil {
+			return failTurn("protocol", err.Error(), false)
+		}
+		taskDirs = addDirs
 	}
 	systemFile, err := os.CreateTemp("", "agents-yard-system-*.txt")
 	if err != nil {
@@ -242,7 +323,11 @@ func runTurnWithTimeoutAndMCP(ctx context.Context, turn brainTurnWire, emit func
 	}
 	writeDirs := []string(nil)
 	if turnHasWriteTools(turn.Tools) {
-		writeDirs = taskDirs
+		for _, directory := range addDirs {
+			if _, readOnly := skillDirs[directory]; !readOnly {
+				writeDirs = append(writeDirs, directory)
+			}
+		}
 	}
 	sandboxSettingsPath, err := createSandboxSettingsFile(writeDirs...)
 	if err != nil {
@@ -267,9 +352,9 @@ func runTurnWithTimeoutAndMCP(ctx context.Context, turn brainTurnWire, emit func
 	if bridge != nil {
 		args = append(args, "--mcp-config", bridge.configPath, "--strict-mcp-config", "--allowedTools", "mcp__yard", "--permission-prompt-tool", "mcp__yard__permission")
 	}
-	if len(taskDirs) > 0 {
+	if len(addDirs) > 0 {
 		args = append(args, "--add-dir")
-		args = append(args, taskDirs...)
+		args = append(args, addDirs...)
 	}
 	args = append(args, "--settings", sandboxSettingsPath, "--append-system-prompt-file", systemPath)
 	if turn.Agent.Model != nil && *turn.Agent.Model != "" {

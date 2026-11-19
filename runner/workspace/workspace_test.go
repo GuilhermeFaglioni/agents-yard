@@ -1,0 +1,292 @@
+package workspace
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestPrepareAgentMovesLegacyFolderAndIsIdempotent(t *testing.T) {
+	home := t.TempDir()
+	legacy := filepath.Join(home, "agents", "helper-12345678")
+	if err := os.MkdirAll(legacy, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(legacy, "notes.md"), []byte("keep me"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	got, warning, err := PrepareAgent(home, "org-1", "12345678-abcd", "helper")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if warning != nil {
+		t.Fatalf("unexpected migration warning: %+v", warning)
+	}
+	if got != filepath.Join(home, "orgs", "org-1", "agents", "12345678-abcd") {
+		t.Fatalf("unexpected agent directory: %s", got)
+	}
+	if _, err := os.Stat(legacy); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("legacy folder should have moved, stat error: %v", err)
+	}
+	contents, err := os.ReadFile(filepath.Join(got, "notes.md"))
+	if err != nil || string(contents) != "keep me" {
+		t.Fatalf("legacy file was not preserved: %q, %v", contents, err)
+	}
+	if info, err := os.Stat(got); err != nil || info.Mode().Perm() != 0700 {
+		t.Fatalf("agent folder should remain private, info=%v err=%v", info, err)
+	}
+
+	second, warning, err := PrepareAgent(home, "org-1", "12345678-abcd", "renamed")
+	if err != nil || warning != nil || second != got {
+		t.Fatalf("repeat migration changed active folder: %q warning=%+v err=%v", second, warning, err)
+	}
+}
+
+func TestPrepareAgentConflictPreservesBothAndChoosesUnusedLegacyName(t *testing.T) {
+	home := t.TempDir()
+	legacy := filepath.Join(home, "agents", "helper-12345678")
+	destination := filepath.Join(home, "orgs", "org-1", "agents", "12345678-abcd")
+	if err := os.MkdirAll(legacy, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(destination, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(legacy, "old.txt"), []byte("legacy"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(destination, "new.txt"), []byte("active"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	occupiedLegacyCopy := legacy + "-legado"
+	if err := os.Mkdir(occupiedLegacyCopy, 0700); err != nil {
+		t.Fatal(err)
+	}
+	legacyCopy := legacy + "-legado-2"
+
+	got, warning, err := PrepareAgent(home, "org-1", "12345678-abcd", "helper")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != destination || warning == nil || warning.LegacyPath != legacyCopy {
+		t.Fatalf("conflict should retain the destination and report the moved legacy path: got=%q warning=%+v", got, warning)
+	}
+	oldContents, err := os.ReadFile(filepath.Join(legacyCopy, "old.txt"))
+	if err != nil || string(oldContents) != "legacy" {
+		t.Fatalf("legacy source was not preserved: %q, %v", oldContents, err)
+	}
+	newContents, err := os.ReadFile(filepath.Join(destination, "new.txt"))
+	if err != nil || string(newContents) != "active" {
+		t.Fatalf("active destination was overwritten: %q, %v", newContents, err)
+	}
+	if _, err := os.Stat(legacy); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("legacy source should be renamed, stat error: %v", err)
+	}
+}
+
+func TestFileOperationsAreScopedAndRejectTraversalAndSymlinks(t *testing.T) {
+	home := t.TempDir()
+	root := Root{Kind: "workspace"}
+	if err := EnsureOrg(home, "org-1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Mkdir(home, "org-1", root, "docs"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Write(home, "org-1", root, "docs/readme.md", []byte("hello")); err != nil {
+		t.Fatal(err)
+	}
+	contents, err := Read(home, "org-1", root, "docs/readme.md")
+	if err != nil || string(contents) != "hello" {
+		t.Fatalf("read did not return written file: %q, %v", contents, err)
+	}
+	if _, err := Read(home, "org-1", root, "../org-2/workspace/secret"); errorCode(err) != "invalid_path" {
+		t.Fatalf("traversal should be rejected, got %v", err)
+	}
+	if _, err := Read(home, "org-1", root, filepath.Join(string(filepath.Separator), "etc", "passwd")); errorCode(err) != "invalid_path" {
+		t.Fatalf("absolute path should be rejected, got %v", err)
+	}
+
+	outside := filepath.Join(home, "outside")
+	if err := os.Mkdir(outside, 0700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(home, "orgs", "org-1", "workspace", "shortcut")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := List(home, "org-1", root, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundSymlink := false
+	for _, entry := range entries {
+		if entry.Name == "shortcut" && entry.Kind == "symlink" {
+			foundSymlink = true
+		}
+	}
+	if !foundSymlink {
+		t.Fatalf("symlink should be visible as a list entry: %+v", entries)
+	}
+	if _, err := Read(home, "org-1", root, "shortcut/secret"); errorCode(err) != "invalid_path" {
+		t.Fatalf("symlink traversal should be rejected, got %v", err)
+	}
+	if _, err := Write(home, "org-1", root, "shortcut/secret", []byte("no")); errorCode(err) != "invalid_path" {
+		t.Fatalf("write through symlink should be rejected, got %v", err)
+	}
+}
+
+func TestFileMutationReadOnlyRootsAndContentLimit(t *testing.T) {
+	home := t.TempDir()
+	root := Root{Kind: "workspace"}
+	if err := EnsureOrg(home, "org-1"); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{".git/config", "node_modules/pkg/index.js", ".cache/data"} {
+		if _, err := Write(home, "org-1", root, path, []byte("x")); errorCode(err) != "read_only" {
+			t.Fatalf("write to protected path %q should be read_only, got %v", path, err)
+		}
+	}
+	tooLarge := make([]byte, MaxFileBytes+1)
+	if _, err := Write(home, "org-1", root, "large.bin", tooLarge); errorCode(err) != "too_large" {
+		t.Fatalf("oversized write should be rejected, got %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(home, "orgs", "org-1", "workspace", "large.bin")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("oversized write left a partial file, stat error: %v", err)
+	}
+	if _, err := Write(home, "org-1", root, "readme.txt", []byte("safe")); err != nil {
+		t.Fatal(err)
+	}
+	if err := Move(home, "org-1", root, "readme.txt", "node_modules/readme.txt"); errorCode(err) != "read_only" {
+		t.Fatalf("move into protected path should be rejected, got %v", err)
+	}
+	if err := Delete(home, "org-1", root, "readme.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(home, "orgs", "org-1", "workspace", "readme.txt")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("delete did not remove file, stat error: %v", err)
+	}
+}
+
+func TestDirectoryOperationsAndOrganizationIsolation(t *testing.T) {
+	home := t.TempDir()
+	if err := EnsureOrg(home, "org-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := EnsureOrg(home, "org-2"); err != nil {
+		t.Fatal(err)
+	}
+	workspaceRoot := Root{Kind: "workspace"}
+	if _, err := Mkdir(home, "org-1", workspaceRoot, "docs"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Write(home, "org-1", workspaceRoot, "docs/a.txt", []byte("a")); err != nil {
+		t.Fatal(err)
+	}
+	if err := Move(home, "org-1", workspaceRoot, "docs/a.txt", "docs/b.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := Read(home, "org-1", workspaceRoot, "docs/b.txt"); err != nil || string(data) != "a" {
+		t.Fatalf("moved file is unreadable: %q, %v", data, err)
+	}
+	if err := Delete(home, "org-1", workspaceRoot, "docs"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := List(home, "org-1", workspaceRoot, "docs"); errorCode(err) != "not_found" {
+		t.Fatalf("deleted folder should be gone, got %v", err)
+	}
+	if _, err := Read(home, "org-2", workspaceRoot, "docs/b.txt"); errorCode(err) != "not_found" {
+		t.Fatalf("organization two must not read organization one's files, got %v", err)
+	}
+}
+
+func TestReadRejectsLegacyLargeFiles(t *testing.T) {
+	home := t.TempDir()
+	if err := EnsureOrg(home, "org-1"); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(home, "orgs", "org-1", "workspace", "large.bin")
+	if err := os.WriteFile(path, make([]byte, MaxFileBytes+1), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Read(home, "org-1", Root{Kind: "workspace"}, "large.bin"); errorCode(err) != "too_large" {
+		t.Fatalf("oversized existing file should be rejected, got %v", err)
+	}
+}
+
+func TestMaterializeSkillWritesConfinedFilesAndRejectsUnsafeNames(t *testing.T) {
+	home := t.TempDir()
+	skillPath, err := MaterializeSkill(home, "org-1", "skill-1", "# Instructions\n", []SkillFile{
+		{Name: "references/guide.md", Contents: []byte("read this")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if skillPath != filepath.Join(home, "orgs", "org-1", "skills", "skill-1") {
+		t.Fatalf("unexpected skill folder: %q", skillPath)
+	}
+	for path, want := range map[string]string{
+		"SKILL.md":            "# Instructions\n",
+		"references/guide.md": "read this",
+	} {
+		got, err := os.ReadFile(filepath.Join(skillPath, filepath.FromSlash(path)))
+		if err != nil || string(got) != want {
+			t.Fatalf("unexpected skill file %s: %q, %v", path, got, err)
+		}
+	}
+	if _, err := MaterializeSkill(home, "org-1", "skill-2", "instructions", []SkillFile{
+		{Name: "../outside.txt", Contents: []byte("escape")},
+	}); errorCode(err) != "invalid_path" {
+		t.Fatalf("skill file traversal should be rejected, got %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(home, "orgs", "outside.txt")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("skill traversal wrote outside its organization: %v", err)
+	}
+	if _, err := MaterializeSkill(home, "org-1", "skill-3", "instructions", []SkillFile{
+		{Name: "large.bin", Contents: make([]byte, MaxFileBytes+1)},
+	}); errorCode(err) != "too_large" {
+		t.Fatalf("oversized skill attachment should be rejected, got %v", err)
+	}
+}
+
+func TestMaterializeSkillRemovesAttachmentsAbsentFromTheNextExecution(t *testing.T) {
+	home := t.TempDir()
+	root, err := MaterializeSkill(home, "org-1", "skill-1", "first", []SkillFile{
+		{Name: "old.md", Contents: []byte("old root attachment")},
+		{Name: "references/old.md", Contents: []byte("old nested attachment")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := MaterializeSkill(home, "org-1", "skill-1", "updated", []SkillFile{
+		{Name: "references/current.md", Contents: []byte("current attachment")},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, stale := range []string{"old.md", "references/old.md"} {
+		if _, err := os.Lstat(filepath.Join(root, filepath.FromSlash(stale))); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("stale attachment %q still exists: %v", stale, err)
+		}
+	}
+	if got, err := os.ReadFile(filepath.Join(root, "references", "current.md")); err != nil || string(got) != "current attachment" {
+		t.Fatalf("current attachment missing: %q (%v)", got, err)
+	}
+}
+
+func errorCode(err error) string {
+	var target *Error
+	if errors.As(err, &target) {
+		return target.Code
+	}
+	return ""
+}
+
+func TestFileErrorHasSafeMessage(t *testing.T) {
+	err := &Error{Code: "invalid_path", Message: "invalid path"}
+	if !strings.Contains(err.Error(), "invalid path") {
+		t.Fatalf("unexpected error string: %q", err.Error())
+	}
+}

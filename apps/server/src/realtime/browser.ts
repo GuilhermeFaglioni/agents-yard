@@ -248,6 +248,44 @@ export function createBrowserRealtime({
     }
   };
 
+  const sendToOwners = async (
+    orgId: string,
+    serialize: () => Promise<string>,
+  ) => {
+    const candidates = [...sockets].filter(
+      (connection) => connection.orgId === orgId,
+    );
+    const authorized = await Promise.all(
+      candidates.map(async (connection) => {
+        if (!(await isOrgAuthorized(connection, orgId))) return null;
+        const [member] = await db
+          .select({ role: schema.members.role })
+          .from(schema.members)
+          .where(
+            and(
+              eq(schema.members.orgId, orgId),
+              eq(schema.members.userId, connection.userId),
+            ),
+          );
+        return member?.role === 'owner' ? connection : null;
+      }),
+    );
+    const recipients = authorized.filter(
+      (item): item is Connection => item !== null,
+    );
+    if (recipients.length === 0) return;
+    const data = await serialize();
+    if (!data) return;
+    for (const connection of recipients) {
+      if (!sockets.has(connection)) continue;
+      try {
+        connection.socket.send(data);
+      } catch {
+        /* continue with other owners */
+      }
+    }
+  };
+
   const sendToMember = async (
     orgId: string,
     memberId: string,
@@ -392,6 +430,19 @@ export function createBrowserRealtime({
 
   const ready = eventBus.subscribe(
     async (reference) => {
+      if (reference.type === 'agent.files_migration_conflict') {
+        await enqueue(`org:${reference.orgId}`, async () =>
+          sendToOwners(reference.orgId, async () =>
+            JSON.stringify({
+              type: reference.type,
+              agentId: reference.agentId,
+              legacyPath: reference.legacyPath,
+              activePath: reference.activePath,
+            }),
+          ),
+        );
+        return;
+      }
       if (reference.type === 'channel.unread') {
         await enqueue(reference.channelId, async () =>
           sendToMember(reference.orgId, reference.memberId, async () =>
@@ -423,6 +474,19 @@ export function createBrowserRealtime({
           sendChannelCreatedToParticipants(
             reference.orgId,
             reference.channelId,
+          ),
+        );
+        return;
+      }
+      if (reference.type === 'file.changed') {
+        await enqueue(`org:${reference.orgId}`, async () =>
+          sendToOrg(reference.orgId, async () =>
+            JSON.stringify({
+              type: reference.type,
+              root: reference.root,
+              path: reference.path,
+              action: reference.action,
+            }),
           ),
         );
         return;

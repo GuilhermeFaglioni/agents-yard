@@ -9,9 +9,9 @@ import (
 	"testing"
 )
 
-func TestA8GoV6FramesMatchProtocolSchema(t *testing.T) {
+func TestA8GoV7FramesMatchProtocolSchema(t *testing.T) {
 	effort := "low"
-	turn := brainTurnWire{RunID: "run-1", Agent: brainAgentWire{ID: "agent-1", Handle: "helper", Name: "Helper", Effort: &effort}, SessionKey: "agent-1:channel-1", SystemPrompt: "system", Prompt: "prompt", ToolToken: "turn-secret", Tools: []string{"Read", "Glob", "Grep"}, AddDirs: []string{"tasks/0193abcd1234"}}
+	turn := brainTurnWire{OrgID: "org-1", RunID: "run-1", Agent: brainAgentWire{ID: "agent-1", Handle: "helper", Name: "Helper", Effort: &effort}, SessionKey: "agent-1:channel-1", SystemPrompt: "system", Prompt: "prompt", ToolToken: "turn-secret", CWD: "orgs/org-1/agents/agent-1", Tools: []string{"Read", "Glob", "Grep"}, AddDirs: []string{"orgs/org-1/workspace", "tasks/0193abcd1234"}}
 	samples := []struct {
 		name  string
 		value any
@@ -51,7 +51,9 @@ func TestA8GoV6FramesMatchProtocolSchema(t *testing.T) {
 				var request struct {
 					Turn struct {
 						Agent map[string]json.RawMessage `json:"agent"`
-						Tools []string                   `json:"tools"`
+					OrgID string                      `json:"orgId"`
+					CWD   string                      `json:"cwd"`
+					Tools []string                    `json:"tools"`
 					} `json:"turn"`
 				}
 				if err := json.Unmarshal(data, &request); err != nil {
@@ -65,6 +67,9 @@ func TestA8GoV6FramesMatchProtocolSchema(t *testing.T) {
 				if string(request.Turn.Agent["effort"]) != `"low"` {
 					t.Errorf("A8: request effort does not match the TypeScript contract: %s", request.Turn.Agent["effort"])
 				}
+				if request.Turn.OrgID != "org-1" || request.Turn.CWD != "orgs/org-1/agents/agent-1" {
+					t.Errorf("A8: request organization paths do not match v7: %+v", request.Turn)
+				}
 				if !reflect.DeepEqual(request.Turn.Tools, []string{"Read", "Glob", "Grep"}) {
 					t.Errorf("A8: request tools do not match the TypeScript contract: %v", request.Turn.Tools)
 				}
@@ -76,7 +81,7 @@ func TestA8GoV6FramesMatchProtocolSchema(t *testing.T) {
 	}
 }
 
-func TestA8TurnToolsAndAddDirsMatchOptionalProtocolSchemaFields(t *testing.T) {
+func TestA8TurnToolsAndAddDirsMatchV7ProtocolSchemaFields(t *testing.T) {
 	data, err := os.ReadFile("../packages/protocol/schema/frames.schema.json")
 	if err != nil {
 		t.Fatal(err)
@@ -117,15 +122,15 @@ func TestA8TurnToolsAndAddDirsMatchOptionalProtocolSchemaFields(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if schema.Title != "Agents Yard runner protocol v6" || !ok || tools.Type != "array" || tools.Items.Type != "string" || slices.Contains(schema.Defs.BrainTurnWire.Required, "tools") || !addDirsOK || addDirs.Type != "array" || addDirs.Items.Type != "string" || slices.Contains(schema.Defs.BrainTurnWire.Required, "addDirs") {
-		t.Fatalf("A8: Go turn optional fields differ from the v6 schema: %+v", schema)
+	if schema.Title != "Agents Yard runner protocol v7" || !ok || tools.Type != "array" || tools.Items.Type != "string" || slices.Contains(schema.Defs.BrainTurnWire.Required, "tools") || !addDirsOK || addDirs.Type != "array" || addDirs.Items.Type != "string" || slices.Contains(schema.Defs.BrainTurnWire.Required, "addDirs") || !slices.Contains(schema.Defs.BrainTurnWire.Required, "orgId") || !slices.Contains(schema.Defs.BrainTurnWire.Required, "cwd") {
+		t.Fatalf("A8: Go turn fields differ from the v7 schema: %+v", schema)
 	}
 
-	encoded, err := json.Marshal(brainTurnWire{Tools: []string{"Read", "Glob", "Grep"}, AddDirs: []string{"tasks/0193abcd1234"}})
+	encoded, err := json.Marshal(brainTurnWire{OrgID: "org-1", CWD: "orgs/org-1/workspace", Tools: []string{"Read", "Glob", "Grep"}, AddDirs: []string{"orgs/org-1/workspace", "tasks/0193abcd1234"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	generated, err := json.Marshal(wireprotocol.BrainTurnWire{Tools: []string{"Read", "Glob", "Grep"}, AddDirs: []string{"tasks/0193abcd1234"}})
+	generated, err := json.Marshal(wireprotocol.BrainTurnWire{OrgId: "org-1", Cwd: "orgs/org-1/workspace", Tools: []string{"Read", "Glob", "Grep"}, AddDirs: []string{"orgs/org-1/workspace", "tasks/0193abcd1234"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,6 +145,8 @@ func TestA8TurnToolsAndAddDirsMatchOptionalProtocolSchemaFields(t *testing.T) {
 		t.Fatalf("A8: generated and runner Go turn types differ: %s != %s", encoded, generated)
 	}
 	var wire struct {
+		OrgID   string   `json:"orgId"`
+		CWD     string   `json:"cwd"`
 		Tools   []string `json:"tools"`
 		AddDirs []string `json:"addDirs"`
 	}
@@ -149,7 +156,10 @@ func TestA8TurnToolsAndAddDirsMatchOptionalProtocolSchemaFields(t *testing.T) {
 	if !reflect.DeepEqual(wire.Tools, []string{"Read", "Glob", "Grep"}) {
 		t.Fatalf("A8: Go turn tools did not round-trip: %s", encoded)
 	}
-	if !reflect.DeepEqual(wire.AddDirs, []string{"tasks/0193abcd1234"}) {
+	if wire.OrgID != "org-1" || wire.CWD != "orgs/org-1/workspace" {
+		t.Fatalf("A8: Go turn organization paths did not round-trip: %s", encoded)
+	}
+	if !reflect.DeepEqual(wire.AddDirs, []string{"orgs/org-1/workspace", "tasks/0193abcd1234"}) {
 		t.Fatalf("A8: Go turn addDirs did not round-trip: %s", encoded)
 	}
 

@@ -17,6 +17,7 @@ import {
   type TeamDTO,
   TeamError,
 } from '@agents-yard/engine';
+import type { FsResult, FsRoot } from '@agents-yard/protocol';
 import { parseAvatarConfig } from '@agents-yard/ui/avatar-config';
 import {
   and,
@@ -26,12 +27,15 @@ import {
   gte,
   inArray,
   isNotNull,
+  isNull,
   lt,
   or,
 } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import type { createAuth } from './auth';
+import type { FileOperation } from './machines/hub';
+import { MachineFileError } from './machines/hub';
 import type { EventBus, EventReference } from './realtime/events';
 
 type Auth = ReturnType<typeof createAuth>;
@@ -380,12 +384,17 @@ export function createApp({
   auth,
   engine,
   eventBus,
+  fileOperation,
   trustedOrigins,
 }: {
   db: Db;
   auth: Auth;
   engine: Engine;
   eventBus?: Pick<EventBus, 'publish'>;
+  fileOperation?: (
+    orgId: string,
+    operation: FileOperation,
+  ) => Promise<FsResult>;
   trustedOrigins: string[];
 }) {
   const app = new Hono<{ Variables: { session: Session } }>();
@@ -433,12 +442,15 @@ export function createApp({
       const bodylessChannelMemberDelete =
         c.req.method === 'DELETE' &&
         /\/channels\/[^/]+\/members\/[^/]+\/[^/]+$/.test(c.req.path);
+      const bodylessFileDelete =
+        c.req.method === 'DELETE' && /\/files$/.test(c.req.path);
       if (
         contentType !== 'application/json' &&
         !bodylessTaskCancel &&
         !bodylessTeamMember &&
         !bodylessTeamDelete &&
-        !bodylessChannelMemberDelete
+        !bodylessChannelMemberDelete &&
+        !bodylessFileDelete
       )
         return c.json(
           {
@@ -480,6 +492,93 @@ export function createApp({
         'Only organization owners can manage agents',
       );
     return member;
+  };
+  const requireFileMember = async (orgId: string, userId: string) => {
+    const member = await memberFor(orgId, userId);
+    if (!member)
+      throw new HttpError(
+        404,
+        'not_found',
+        'Organization or file root not found',
+      );
+    return member;
+  };
+  const resolveFileRoot = async (
+    orgId: string,
+    rawRoot: string | undefined,
+  ): Promise<FsRoot> => {
+    if (rawRoot === 'workspace') return { kind: 'workspace' };
+    const scoped = /^(team|agent):([A-Za-z0-9_-]{1,128})$/.exec(rawRoot ?? '');
+    if (!scoped) throw new HttpError(400, 'invalid_path', 'Invalid file root');
+    const kind = scoped[1];
+    const id = scoped[2];
+    if (!kind || !id)
+      throw new HttpError(400, 'invalid_path', 'Invalid file root');
+    if (kind === 'team') {
+      const [team] = await db
+        .select({ id: schema.teams.id })
+        .from(schema.teams)
+        .where(
+          and(
+            eq(schema.teams.id, id),
+            eq(schema.teams.orgId, orgId),
+            isNull(schema.teams.deletedAt),
+          ),
+        );
+      if (!team) throw new HttpError(404, 'not_found', 'File root not found');
+      return { kind: 'team', id: team.id };
+    }
+    const [agent] = await db
+      .select({ id: schema.agents.id })
+      .from(schema.agents)
+      .where(
+        and(
+          eq(schema.agents.id, id),
+          eq(schema.agents.orgId, orgId),
+          isNull(schema.agents.deletedAt),
+        ),
+      );
+    if (!agent) throw new HttpError(404, 'not_found', 'File root not found');
+    return { kind: 'agent', id: agent.id };
+  };
+  const performFileOperation = async (
+    orgId: string,
+    operation: FileOperation,
+  ) => {
+    if (!fileOperation)
+      throw new HttpError(503, 'machine_offline', 'Runner machine is offline');
+    let result: FsResult;
+    try {
+      result = await fileOperation(orgId, operation);
+    } catch (error) {
+      if (error instanceof MachineFileError)
+        throw new HttpError(503, 'machine_offline', error.message);
+      throw error;
+    }
+    if (!result.ok) {
+      const fileError = result.error;
+      const code = fileError?.code ?? 'internal';
+      const status =
+        code === 'machine_offline'
+          ? 503
+          : code === 'not_found'
+            ? 404
+            : code === 'already_exists'
+              ? 409
+              : code === 'too_large'
+                ? 413
+                : code === 'permission_denied' || code === 'read_only'
+                  ? 403
+                  : code === 'invalid_path'
+                    ? 400
+                    : 500;
+      throw new HttpError(
+        status,
+        code,
+        fileError?.message ?? 'File operation failed',
+      );
+    }
+    return result.result;
   };
   const requireChannel = async (
     orgId: string,
@@ -1597,6 +1696,137 @@ export function createApp({
       { message: result.message, runs: result.runs },
       result.created ? 201 : 200,
     );
+  });
+  app.get('/api/orgs/:orgId/files', async (c) => {
+    const orgId = c.req.param('orgId');
+    await requireFileMember(orgId, c.get('session').user.id);
+    const root = await resolveFileRoot(orgId, c.req.query('root'));
+    const entries = await performFileOperation(orgId, {
+      type: 'fs.list',
+      root,
+      path: c.req.query('path') ?? '',
+    });
+    return c.json(entries);
+  });
+  app.get('/api/orgs/:orgId/files/content', async (c) => {
+    const orgId = c.req.param('orgId');
+    await requireFileMember(orgId, c.get('session').user.id);
+    const root = await resolveFileRoot(orgId, c.req.query('root'));
+    const content = await performFileOperation(orgId, {
+      type: 'fs.read',
+      root,
+      path: c.req.query('path') ?? '',
+    });
+    return c.json(content);
+  });
+  app.put('/api/orgs/:orgId/files/content', async (c) => {
+    const orgId = c.req.param('orgId');
+    await requireFileMember(orgId, c.get('session').user.id);
+    const body = z
+      .object({
+        root: z.string().min(1).max(256),
+        path: z.string().max(4096),
+        contentBase64: z.string(),
+      })
+      .strict()
+      .safeParse(await c.req.json().catch(() => null));
+    if (!body.success)
+      throw new HttpError(400, 'invalid_body', 'Invalid file content');
+    if (body.data.contentBase64.length > 13_981_016)
+      throw new HttpError(413, 'too_large', 'File exceeds 10 MiB');
+    if (
+      !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(
+        body.data.contentBase64,
+      )
+    )
+      throw new HttpError(400, 'invalid_body', 'Invalid base64 file content');
+    if (
+      Buffer.from(body.data.contentBase64, 'base64').byteLength >
+      10 * 1024 * 1024
+    )
+      throw new HttpError(413, 'too_large', 'File exceeds 10 MiB');
+    const root = await resolveFileRoot(orgId, body.data.root);
+    await performFileOperation(orgId, {
+      type: 'fs.write',
+      root,
+      path: body.data.path,
+      contentBase64: body.data.contentBase64,
+    });
+    void publishTeamEvent({
+      type: 'file.changed',
+      orgId,
+      root,
+      path: body.data.path,
+      action: 'write',
+    }).catch(() => {});
+    return c.json({ ok: true });
+  });
+  app.post('/api/orgs/:orgId/files/directories', async (c) => {
+    const orgId = c.req.param('orgId');
+    await requireFileMember(orgId, c.get('session').user.id);
+    const body = z
+      .object({ root: z.string().min(1).max(256), path: z.string().max(4096) })
+      .strict()
+      .safeParse(await c.req.json().catch(() => null));
+    if (!body.success)
+      throw new HttpError(400, 'invalid_body', 'Invalid directory');
+    const root = await resolveFileRoot(orgId, body.data.root);
+    const entry = await performFileOperation(orgId, {
+      type: 'fs.mkdir',
+      root,
+      path: body.data.path,
+    });
+    void publishTeamEvent({
+      type: 'file.changed',
+      orgId,
+      root,
+      path: body.data.path,
+      action: 'mkdir',
+    }).catch(() => {});
+    return c.json(entry);
+  });
+  app.post('/api/orgs/:orgId/files/move', async (c) => {
+    const orgId = c.req.param('orgId');
+    await requireFileMember(orgId, c.get('session').user.id);
+    const body = z
+      .object({
+        root: z.string().min(1).max(256),
+        from: z.string().min(1).max(4096),
+        to: z.string().min(1).max(4096),
+      })
+      .strict()
+      .safeParse(await c.req.json().catch(() => null));
+    if (!body.success) throw new HttpError(400, 'invalid_body', 'Invalid move');
+    const root = await resolveFileRoot(orgId, body.data.root);
+    const result = await performFileOperation(orgId, {
+      type: 'fs.move',
+      root,
+      from: body.data.from,
+      to: body.data.to,
+    });
+    void publishTeamEvent({
+      type: 'file.changed',
+      orgId,
+      root,
+      path: body.data.to,
+      action: 'move',
+    }).catch(() => {});
+    return c.json(result);
+  });
+  app.delete('/api/orgs/:orgId/files', async (c) => {
+    const orgId = c.req.param('orgId');
+    await requireFileMember(orgId, c.get('session').user.id);
+    const root = await resolveFileRoot(orgId, c.req.query('root'));
+    const path = c.req.query('path') ?? '';
+    await performFileOperation(orgId, { type: 'fs.delete', root, path });
+    void publishTeamEvent({
+      type: 'file.changed',
+      orgId,
+      root,
+      path,
+      action: 'delete',
+    }).catch(() => {});
+    return c.body(null, 204);
   });
   return app;
 }

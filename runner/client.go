@@ -15,7 +15,7 @@ import (
 	"github.com/coder/websocket"
 )
 
-const protocolVersion = 6
+const protocolVersion = 7
 const runnerVersion = "dev"
 
 func mustJSON(value any) []byte {
@@ -109,6 +109,13 @@ type cancelFrame struct {
 	ID   string `json:"id"`
 }
 
+type migrationConflictFrame struct {
+	Type       string `json:"type"`
+	AgentID    string `json:"agentId"`
+	LegacyPath string `json:"legacyPath"`
+	ActivePath string `json:"activePath"`
+}
+
 func dialAndHandshake(ctx context.Context, address, token string, claude executorInfo) (*websocket.Conn, error) {
 	u, err := url.Parse(address)
 	if err != nil {
@@ -123,7 +130,7 @@ func dialAndHandshake(ctx context.Context, address, token string, claude executo
 	if err != nil {
 		return nil, fmt.Errorf("dial runner server: %w", err)
 	}
-	conn.SetReadLimit(1 << 20)
+	conn.SetReadLimit(16 << 20)
 	hello := helloFrame{
 		Type: "hello", Token: token, ProtocolVersion: protocolVersion,
 		OS: runtime.GOOS, Arch: runtime.GOARCH, RunnerVersion: runnerVersion,
@@ -141,7 +148,7 @@ func dialAndHandshake(ctx context.Context, address, token string, claude executo
 	var welcome welcomeFrame
 	if err := json.Unmarshal(data, &welcome); err != nil || welcome.Type != "welcome" || welcome.ProtocolVersion != protocolVersion || welcome.MachineID == "" {
 		conn.Close(websocket.StatusPolicyViolation, "invalid welcome")
-		return nil, fmt.Errorf("invalid v2 welcome")
+		return nil, fmt.Errorf("invalid v7 welcome")
 	}
 	return conn, nil
 }
@@ -233,8 +240,8 @@ func (writer *protocolWriter) write(ctx context.Context, frame any) error {
 	if err != nil {
 		return err
 	}
-	if len(data) > 1<<20 {
-		return fmt.Errorf("runner frame exceeds 1 MiB")
+	if len(data) > 16<<20 {
+		return fmt.Errorf("runner frame exceeds 16 MiB")
 	}
 	writer.mu.Lock()
 	defer writer.mu.Unlock()
@@ -251,7 +258,7 @@ func runConnection(ctx context.Context, conn *websocket.Conn) error {
 }
 
 func runConnectionWithPingInterval(ctx context.Context, conn *websocket.Conn, pingInterval time.Duration) error {
-	conn.SetReadLimit(1 << 20)
+	conn.SetReadLimit(16 << 20)
 	writer := &protocolWriter{conn: conn}
 	connectionCtx, cancelConnection := context.WithCancel(ctx)
 	defer cancelConnection()
@@ -316,6 +323,14 @@ func runConnectionWithPingInterval(ctx context.Context, conn *websocket.Conn, pi
 				var result mcpResultFrame
 				if json.Unmarshal(message.data, &result) == nil {
 					manager.resolveMCP(result)
+				}
+			case "fs.list", "fs.read", "fs.write", "fs.delete", "fs.mkdir", "fs.move":
+				var request fsOperationFrame
+				if json.Unmarshal(message.data, &request) != nil || request.ID == "" {
+					continue
+				}
+				if err := writer.write(connectionCtx, handleFSOperation(request)); err != nil {
+					return err
 				}
 			default:
 				continue

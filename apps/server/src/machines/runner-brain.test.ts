@@ -33,6 +33,7 @@ describe('RunnerBrain', () => {
       systemPrompt: 'system',
       prompt: 'hello',
       toolToken: 'fixture-turn-token',
+      cwd: 'orgs/org/agents/agent',
     };
     expect(await events(turn)).toEqual([
       { type: 'done', text: 'ok', sessionId: null },

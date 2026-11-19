@@ -7,6 +7,7 @@ import {
   MemoryJobQueue,
   TeamError,
 } from '@agents-yard/engine';
+import type { FsResult } from '@agents-yard/protocol';
 import { eq } from 'drizzle-orm';
 import { createApp } from './app';
 import { createAuth } from './auth';
@@ -36,6 +37,20 @@ async function fixture() {
   };
   const auth = createAuth(options);
   const eventBus = createMemoryEventBus();
+  const fileRequests: Array<{ orgId: string; frame: unknown }> = [];
+  let fileResult: FsResult = {
+    type: 'fs.result',
+    id: 'runner-file-result',
+    ok: true,
+    result: {
+      file: {
+        name: 'notes.txt',
+        kind: 'file',
+        size: 2,
+        modifiedAt: '2026-11-19T00:00:00.000Z',
+      },
+    },
+  };
   let deltaHandler: (
     event: import('@agents-yard/engine').EngineEvent & { type: 'run.delta' },
   ) => void | Promise<void> = () => {};
@@ -76,6 +91,10 @@ async function fixture() {
     auth,
     engine: { ...engine, gateway },
     eventBus,
+    fileOperation: async (orgId, frame) => {
+      fileRequests.push({ orgId, frame });
+      return fileResult;
+    },
     trustedOrigins: ['http://localhost:3000'],
   });
   return {
@@ -84,6 +103,10 @@ async function fixture() {
     app,
     engine,
     eventBus,
+    fileRequests,
+    setFileResult: (result: FsResult) => {
+      fileResult = result;
+    },
     setDeltaHandler: (handler: typeof deltaHandler) => {
       deltaHandler = handler;
     },
@@ -128,6 +151,206 @@ async function addMemberChannel(
 }
 
 describe('server API', () => {
+  it('lets an organization member mutate workspace files through the runner', async () => {
+    const { db, app, eventBus, fileRequests } = await fixture();
+    const session = await createTestSession(db);
+    const { orgId, memberId } = await addMemberChannel(db, session.user.id);
+    await db
+      .update(schema.members)
+      .set({ role: 'member' })
+      .where(eq(schema.members.id, memberId));
+    const events: import('./realtime/events').EventReference[] = [];
+    await eventBus.subscribe((event) => {
+      events.push(event);
+    });
+
+    const response = await app.request(`/api/orgs/${orgId}/files/content`, {
+      method: 'PUT',
+      headers: {
+        cookie: session.cookie,
+        origin: 'http://localhost:3000',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        root: 'workspace',
+        path: 'notes.txt',
+        contentBase64: 'aGk=',
+      }),
+    });
+
+    expect(response.status).toBe(200);
+    expect(fileRequests).toEqual([
+      {
+        orgId,
+        frame: {
+          type: 'fs.write',
+          root: { kind: 'workspace' },
+          path: 'notes.txt',
+          contentBase64: 'aGk=',
+        },
+      },
+    ]);
+    expect(events).toContainEqual({
+      type: 'file.changed' as const,
+      orgId,
+      root: { kind: 'workspace' },
+      path: 'notes.txt',
+      action: 'write',
+    });
+  });
+
+  it('does not publish a file event when the runner rejects a mutation', async () => {
+    const { db, app, eventBus, setFileResult } = await fixture();
+    const session = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, session.user.id);
+    setFileResult({
+      type: 'fs.result',
+      id: 'runner-file-result',
+      ok: false,
+      error: { code: 'too_large', message: 'file exceeds 10 MiB' },
+    });
+    const events: import('./realtime/events').EventReference[] = [];
+    await eventBus.subscribe((event) => {
+      events.push(event);
+    });
+
+    const response = await app.request(`/api/orgs/${orgId}/files/content`, {
+      method: 'PUT',
+      headers: {
+        cookie: session.cookie,
+        origin: 'http://localhost:3000',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        root: 'workspace',
+        path: 'large.bin',
+        contentBase64: 'AA==',
+      }),
+    });
+
+    expect(response.status).toBe(413);
+    expect(events).toHaveLength(0);
+  });
+
+  it('routes scoped file reads and mutations through the organization runner', async () => {
+    const { db, app, fileRequests, eventBus } = await fixture();
+    const session = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, session.user.id);
+    const agentId = newId();
+    const teamId = newId();
+    await db.insert(schema.agents).values({
+      id: agentId,
+      orgId,
+      name: 'Helper',
+      handle: 'helper',
+      instructions: '',
+      brain: 'claude_code',
+    });
+    await db.insert(schema.teams).values({
+      id: teamId,
+      orgId,
+      name: 'Dev',
+      leaderAgentId: agentId,
+    });
+    const events: import('./realtime/events').EventReference[] = [];
+    await eventBus.subscribe((event) => {
+      events.push(event);
+    });
+    const headers = {
+      cookie: session.cookie,
+      origin: 'http://localhost:3000',
+      'content-type': 'application/json',
+    };
+
+    const list = await app.request(`/api/orgs/${orgId}/files?root=workspace`, {
+      headers: { cookie: session.cookie },
+    });
+    const read = await app.request(
+      `/api/orgs/${orgId}/files/content?root=agent%3A${agentId}&path=notes.md`,
+      { headers: { cookie: session.cookie } },
+    );
+    const mkdir = await app.request(`/api/orgs/${orgId}/files/directories`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ root: `team:${teamId}`, path: 'docs' }),
+    });
+    const move = await app.request(`/api/orgs/${orgId}/files/move`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ root: 'workspace', from: 'a.txt', to: 'b.txt' }),
+    });
+    const remove = await app.request(
+      `/api/orgs/${orgId}/files?root=team%3A${teamId}&path=docs%2Fold.txt`,
+      {
+        method: 'DELETE',
+        headers: { cookie: session.cookie, origin: 'http://localhost:3000' },
+      },
+    );
+
+    expect([
+      list.status,
+      read.status,
+      mkdir.status,
+      move.status,
+      remove.status,
+    ]).toEqual([200, 200, 200, 200, 204]);
+    expect(fileRequests.map(({ frame }) => frame)).toEqual([
+      { type: 'fs.list', root: { kind: 'workspace' }, path: '' },
+      {
+        type: 'fs.read',
+        root: { kind: 'agent', id: agentId },
+        path: 'notes.md',
+      },
+      { type: 'fs.mkdir', root: { kind: 'team', id: teamId }, path: 'docs' },
+      {
+        type: 'fs.move',
+        root: { kind: 'workspace' },
+        from: 'a.txt',
+        to: 'b.txt',
+      },
+      {
+        type: 'fs.delete',
+        root: { kind: 'team', id: teamId },
+        path: 'docs/old.txt',
+      },
+    ]);
+    expect(events.map((event) => event.type)).toEqual([
+      'file.changed',
+      'file.changed',
+      'file.changed',
+    ]);
+
+    const crossOrgRoot = await app.request(
+      `/api/orgs/${orgId}/files?root=agent%3Aother-org-agent`,
+      { headers: { cookie: session.cookie } },
+    );
+    expect(crossOrgRoot.status).toBe(404);
+    expect(fileRequests).toHaveLength(5);
+  }, 20_000);
+
+  it('returns machine_offline when the organization has no file runner', async () => {
+    const { db, auth, engine, eventBus } = await fixture();
+    const offlineApp = createApp({
+      db,
+      auth,
+      engine,
+      eventBus,
+      trustedOrigins: ['http://localhost:3000'],
+    });
+    const session = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, session.user.id);
+
+    const response = await offlineApp.request(
+      `/api/orgs/${orgId}/files?root=workspace`,
+      { headers: { cookie: session.cookie } },
+    );
+
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({
+      error: { code: 'machine_offline', message: 'Runner machine is offline' },
+    });
+  });
+
   it('A1: abre a mesma DM de pessoa com agente sob concorrência e a mantém privada', async () => {
     const { db, app, eventBus } = await fixture();
     const owner = await createTestSession(db);
@@ -1489,6 +1712,106 @@ describe('server API', () => {
       },
     ]);
     expect(peerFrames).toEqual([]);
+    await realtime.closeAll();
+  }, 20_000);
+
+  it('delivers folder migration conflicts to organization owners only', async () => {
+    const { db, auth, engine, eventBus } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, owner.user.id);
+    const peer = await createTestSession(db);
+    await db.insert(schema.members).values({
+      id: newId(),
+      orgId,
+      userId: peer.user.id,
+      role: 'member',
+    });
+    const realtime = createBrowserRealtime({ db, auth, engine, eventBus });
+    const ownerFrames: string[] = [];
+    const peerFrames: string[] = [];
+    await realtime.ready;
+    await realtime.open(
+      { send: (data) => ownerFrames.push(data), close() {} },
+      new Request(`http://localhost/api/ws?orgId=${orgId}`, {
+        headers: { cookie: owner.cookie },
+      }),
+    );
+    await realtime.open(
+      { send: (data) => peerFrames.push(data), close() {} },
+      new Request(`http://localhost/api/ws?orgId=${orgId}`, {
+        headers: { cookie: peer.cookie },
+      }),
+    );
+
+    await eventBus.publish({
+      type: 'agent.files_migration_conflict',
+      orgId,
+      agentId: 'agent-1',
+      legacyPath: 'agents/yardie-agent1-legado',
+      activePath: `orgs/${orgId}/agents/agent-1`,
+    });
+
+    expect(ownerFrames.map((frame) => JSON.parse(frame))).toEqual([
+      {
+        type: 'agent.files_migration_conflict',
+        agentId: 'agent-1',
+        legacyPath: 'agents/yardie-agent1-legado',
+        activePath: `orgs/${orgId}/agents/agent-1`,
+      },
+    ]);
+    expect(peerFrames).toEqual([]);
+    await realtime.closeAll();
+  }, 20_000);
+
+  it('delivers file changes to all authorized organization members', async () => {
+    const { db, auth, engine, eventBus } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, owner.user.id);
+    const peer = await createTestSession(db);
+    await db.insert(schema.members).values({
+      id: newId(),
+      orgId,
+      userId: peer.user.id,
+      role: 'member',
+    });
+    const realtime = createBrowserRealtime({ db, auth, engine, eventBus });
+    const ownerFrames: string[] = [];
+    const peerFrames: string[] = [];
+    await realtime.ready;
+    await realtime.open(
+      { send: (data) => ownerFrames.push(data), close() {} },
+      new Request(`http://localhost/api/ws?orgId=${orgId}`, {
+        headers: { cookie: owner.cookie },
+      }),
+    );
+    await realtime.open(
+      { send: (data) => peerFrames.push(data), close() {} },
+      new Request(`http://localhost/api/ws?orgId=${orgId}`, {
+        headers: { cookie: peer.cookie },
+      }),
+    );
+
+    const change = {
+      type: 'file.changed' as const,
+      orgId,
+      root: { kind: 'workspace' as const },
+      path: 'notes.txt',
+      action: 'write' as const,
+    };
+    await eventBus.publish(change);
+
+    const browserEvent = {
+      type: change.type,
+      root: change.root,
+      path: change.path,
+      action: change.action,
+    };
+    expect(ownerFrames.map((frame) => JSON.parse(frame))).toEqual([
+      browserEvent,
+    ]);
+    expect(peerFrames.map((frame) => JSON.parse(frame))).toEqual([
+      browserEvent,
+    ]);
     await realtime.closeAll();
   }, 20_000);
 

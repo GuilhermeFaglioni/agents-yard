@@ -1903,6 +1903,56 @@ export function createRunHandlers({
       };
     });
     if (!started) return;
+    const teamRows = await db
+      .select({ id: schema.teams.id })
+      .from(schema.teams)
+      .leftJoin(
+        schema.teamMembers,
+        and(
+          eq(schema.teamMembers.teamId, schema.teams.id),
+          eq(schema.teamMembers.agentId, agent.id),
+        ),
+      )
+      .where(
+        and(
+          eq(schema.teams.orgId, run.orgId),
+          isNull(schema.teams.deletedAt),
+          or(
+            eq(schema.teamMembers.agentId, agent.id),
+            eq(schema.teams.leaderAgentId, agent.id),
+          ),
+        ),
+      )
+      .orderBy(schema.teams.id);
+    const [taskWorkspace] = run.taskId
+      ? await db
+          .select({ assigneeTeamId: schema.tasks.assigneeTeamId })
+          .from(schema.tasks)
+          .where(
+            and(
+              eq(schema.tasks.id, run.taskId),
+              eq(schema.tasks.orgId, run.orgId),
+            ),
+          )
+      : [];
+    const teamIds = new Set(teamRows.map(({ id }) => id));
+    if (taskWorkspace?.assigneeTeamId)
+      teamIds.add(taskWorkspace.assigneeTeamId);
+    const agentRoot = `orgs/${run.orgId}/agents/${agent.id}`;
+    const mountedRoots = [
+      `orgs/${run.orgId}/workspace`,
+      agentRoot,
+      ...[...teamIds].map((teamId) => `orgs/${run.orgId}/teams/${teamId}`),
+    ];
+    if (
+      run.taskId &&
+      started.rootTaskId &&
+      (run.reason === 'task' || run.reason === 'verify')
+    )
+      mountedRoots.push(`tasks/${started.rootTaskId.slice(0, 12)}`);
+    const cwd = taskWorkspace?.assigneeTeamId
+      ? `orgs/${run.orgId}/teams/${taskWorkspace.assigneeTeamId}`
+      : agentRoot;
     const turn: BrainTurn = {
       orgId: run.orgId,
       runId,
@@ -1917,11 +1967,8 @@ export function createRunHandlers({
       resumeSessionId,
       systemPrompt,
       prompt,
-      ...(run.taskId &&
-      started.rootTaskId &&
-      (run.reason === 'task' || run.reason === 'verify')
-        ? { addDirs: [`tasks/${started.rootTaskId.slice(0, 12)}`] }
-        : {}),
+      cwd,
+      addDirs: mountedRoots,
       ...(run.reason === 'verify' ? { tools: ['Read', 'Glob', 'Grep'] } : {}),
       toolToken: randomBytes(32).toString('base64url'),
       turnCtx: {

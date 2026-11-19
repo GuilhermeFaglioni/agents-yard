@@ -2313,7 +2313,11 @@ it('waits for task children without reminders and wakes the owner after the last
     expect(
       (await f.engine.loadTaskEvents(f.orgId, root.id)).map(({ kind }) => kind),
     ).not.toContain('reminded');
-    expect(turns[0]?.addDirs).toEqual([`tasks/${root.id.slice(0, 12)}`]);
+    expect(turns[0]?.addDirs).toEqual([
+      `orgs/${f.orgId}/workspace`,
+      `orgs/${f.orgId}/agents/${f.yardieId}`,
+      `tasks/${root.id.slice(0, 12)}`,
+    ]);
 
     const doneChildRow = await f.db
       .select()
@@ -2408,7 +2412,11 @@ it('waits for task children without reminders and wakes the owner after the last
       'Write release notes (done): Release notes published',
     );
     expect(prompts[1]).toContain('Prepare social assets (canceled)');
-    expect(turns[1]?.addDirs).toEqual([`tasks/${root.id.slice(0, 12)}`]);
+    expect(turns[1]?.addDirs).toEqual([
+      `orgs/${f.orgId}/workspace`,
+      `orgs/${f.orgId}/agents/${f.yardieId}`,
+      `tasks/${root.id.slice(0, 12)}`,
+    ]);
   } finally {
     await f.close();
   }
@@ -2997,7 +3005,15 @@ it('instructs team leaders to place shared deliverables in the task folder', asy
     expect(turns[0]?.prompt).toContain(
       'escreva os entregáveis na pasta compartilhada da tarefa',
     );
-    expect(turns[0]?.addDirs).toEqual([`tasks/${task.id.slice(0, 12)}`]);
+    expect(turns[0]?.cwd).toBe(`orgs/${f.orgId}/teams/${team.id}`);
+    expect(turns[0]?.addDirs).toEqual(
+      expect.arrayContaining([
+        `orgs/${f.orgId}/workspace`,
+        `orgs/${f.orgId}/agents/${f.yardieId}`,
+        `orgs/${f.orgId}/teams/${team.id}`,
+        `tasks/${task.id.slice(0, 12)}`,
+      ]),
+    );
   } finally {
     await f.close();
   }

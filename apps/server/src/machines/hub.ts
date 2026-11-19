@@ -7,9 +7,20 @@ import {
 import type { Db } from '@agents-yard/db';
 import { schema } from '@agents-yard/db';
 import type { BrainEvent, BrainTurn } from '@agents-yard/engine';
-import type { McpCall, McpResult } from '@agents-yard/protocol';
+import type {
+  FsDelete,
+  FsList,
+  FsMkdir,
+  FsMove,
+  FsRead,
+  FsResult,
+  FsWrite,
+  McpCall,
+  McpResult,
+} from '@agents-yard/protocol';
 import { PROTOCOL_VERSION } from '@agents-yard/protocol';
-import { eq } from 'drizzle-orm';
+import { asc, eq } from 'drizzle-orm';
+import type { EventReference } from '../realtime/events';
 
 export interface RunnerSocket {
   send(data: string): unknown;
@@ -28,7 +39,25 @@ type Pending = {
   done: boolean;
   toolToken: string;
 };
-const MAX_FRAME_BYTES = 1024 * 1024;
+export type FileOperation =
+  | Omit<FsList, 'id' | 'orgId'>
+  | Omit<FsRead, 'id' | 'orgId'>
+  | Omit<FsWrite, 'id' | 'orgId'>
+  | Omit<FsDelete, 'id' | 'orgId'>
+  | Omit<FsMkdir, 'id' | 'orgId'>
+  | Omit<FsMove, 'id' | 'orgId'>;
+type PendingFile = {
+  socket: RunnerSocket;
+  resolve(result: FsResult): void;
+  reject(error: MachineFileError): void;
+  timeout: unknown;
+};
+export class MachineFileError extends Error {
+  constructor(public readonly code: 'machine_offline') {
+    super('Runner machine is offline');
+  }
+}
+const MAX_FRAME_BYTES = 16 * 1024 * 1024;
 const errorEvent = (
   code: 'machine_offline' | 'crashed' | 'canceled' | 'protocol',
   message: string,
@@ -144,16 +173,19 @@ function validHello(f: Record<string, unknown>) {
 export function createMachineHub({
   db,
   mcpCall,
+  publishEvent,
   clock = () => new Date(),
   timers = globalThis,
 }: {
   db: Db;
   mcpCall?: (call: McpCall, turn: BrainTurn) => Promise<McpResult> | McpResult;
+  publishEvent?: (event: EventReference) => Promise<void>;
   clock?: () => Date;
   timers?: Timers;
 }) {
   const sockets = new Map<string, RunnerSocket>();
   const pending = new Map<string, Pending>();
+  const pendingFiles = new Map<string, PendingFile>();
   const helloTimers = new Map<RunnerSocket, unknown>();
   const heartbeatTimers = new Map<RunnerSocket, unknown>();
   const machineForSocket = new Map<RunnerSocket, string>();
@@ -182,6 +214,44 @@ export function createMachineHub({
     );
   };
   const send = (s: RunnerSocket, f: unknown) => s.send(JSON.stringify(f));
+  async function fileOperation(
+    orgId: string,
+    operation: FileOperation,
+  ): Promise<FsResult> {
+    const machines = await db
+      .select({ id: schema.machines.id })
+      .from(schema.machines)
+      .where(eq(schema.machines.orgId, orgId))
+      .orderBy(asc(schema.machines.createdAt), asc(schema.machines.id));
+    if (machines.length !== 1) throw new MachineFileError('machine_offline');
+    const machineId = machines[0]?.id;
+    const socket = machineId ? sockets.get(machineId) : undefined;
+    if (
+      !machineId ||
+      !socket ||
+      closed.has(socket) ||
+      orgForSocket.get(socket) !== orgId ||
+      protocolForSocket.get(socket) !== PROTOCOL_VERSION
+    )
+      throw new MachineFileError('machine_offline');
+
+    const id = randomUUID();
+    return await new Promise<FsResult>((resolve, reject) => {
+      const timeout = timers.setTimeout(() => {
+        if (!pendingFiles.has(id)) return;
+        pendingFiles.delete(id);
+        reject(new MachineFileError('machine_offline'));
+      }, 30_000);
+      pendingFiles.set(id, { socket, resolve, reject, timeout });
+      try {
+        send(socket, { ...operation, id, orgId });
+      } catch {
+        timers.clearTimeout(timeout);
+        pendingFiles.delete(id);
+        reject(new MachineFileError('machine_offline'));
+      }
+    });
+  }
   const disarm = (s: RunnerSocket) => {
     const t = heartbeatTimers.get(s);
     if (t !== undefined) timers.clearTimeout(t);
@@ -196,6 +266,12 @@ export function createMachineHub({
         pending.delete(id);
         activeTurns.delete(id);
       }
+    for (const [id, operation] of pendingFiles) {
+      if (operation.socket !== s) continue;
+      timers.clearTimeout(operation.timeout);
+      pendingFiles.delete(id);
+      operation.reject(new MachineFileError('machine_offline'));
+    }
   };
   const clearHello = (s: RunnerSocket) => {
     const t = helloTimers.get(s);
@@ -547,6 +623,40 @@ export function createMachineHub({
       }
       return;
     }
+    if (frame.type === 'fs.result') {
+      if (!validFsResult(frame)) return;
+      const operation = pendingFiles.get(frame.id as string);
+      if (!operation || operation.socket !== socket) return;
+      timers.clearTimeout(operation.timeout);
+      pendingFiles.delete(frame.id as string);
+      operation.resolve(frame as unknown as FsResult);
+      return;
+    }
+    if (frame.type === 'agent.files_migration_conflict') {
+      const orgId = orgForSocket.get(socket);
+      if (
+        !orgId ||
+        !exactKeys(frame, ['type', 'agentId', 'legacyPath', 'activePath']) ||
+        typeof frame.agentId !== 'string' ||
+        typeof frame.legacyPath !== 'string' ||
+        typeof frame.activePath !== 'string' ||
+        !frame.legacyPath.startsWith('agents/') ||
+        frame.legacyPath.includes('..') ||
+        frame.activePath !== `orgs/${orgId}/agents/${frame.agentId as string}`
+      )
+        return;
+      if (publishEvent)
+        fire(
+          publishEvent({
+            type: 'agent.files_migration_conflict',
+            orgId,
+            agentId: frame.agentId,
+            legacyPath: frame.legacyPath,
+            activePath: frame.activePath,
+          }),
+        );
+      return;
+    }
     if (frame.type === 'result') {
       if (typeof frame.id !== 'string' || typeof frame.ok !== 'boolean') return;
       const p = pending.get(frame.id);
@@ -665,14 +775,17 @@ export function createMachineHub({
           id,
           op: 'brain.turn',
           turn: {
+            orgId: turn.orgId,
             runId: turn.runId,
             agent: turn.agent,
             sessionKey: turn.sessionKey,
             resumeSessionId: turn.resumeSessionId,
             systemPrompt: turn.systemPrompt,
             prompt: turn.prompt,
+            cwd: turn.cwd,
             ...(turn.tools ? { tools: turn.tools } : {}),
             ...(turn.addDirs ? { addDirs: turn.addDirs } : {}),
+            ...(turn.skills ? { skills: turn.skills } : {}),
             toolToken,
           },
         });
@@ -709,5 +822,42 @@ export function createMachineHub({
       activeTurns.delete(id);
     }
   }
-  return { open, message, close, request };
+  return { open, message, close, request, fileOperation };
+}
+
+function validFsResult(
+  value: Record<string, unknown>,
+): value is Record<string, unknown> & FsResult {
+  if (
+    typeof value.id !== 'string' ||
+    value.type !== 'fs.result' ||
+    typeof value.ok !== 'boolean'
+  )
+    return false;
+  if (value.ok) {
+    return (
+      Object.keys(value).every((key) =>
+        ['type', 'id', 'ok', 'result'].includes(key),
+      ) &&
+      Object.keys(value).length >= 3 &&
+      Object.keys(value).length <= 4
+    );
+  }
+  return (
+    exactKeys(value, ['type', 'id', 'ok', 'error']) &&
+    isObject(value.error) &&
+    exactKeys(value.error, ['code', 'message']) &&
+    typeof value.error.code === 'string' &&
+    [
+      'machine_offline',
+      'invalid_path',
+      'not_found',
+      'already_exists',
+      'read_only',
+      'too_large',
+      'permission_denied',
+      'internal',
+    ].includes(value.error.code) &&
+    typeof value.error.message === 'string'
+  );
 }

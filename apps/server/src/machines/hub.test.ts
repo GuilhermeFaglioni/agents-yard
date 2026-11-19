@@ -25,6 +25,79 @@ afterEach(async () => {
 });
 
 describe('MachineHub', () => {
+  it('correlates filesystem operations with the authenticated v7 runner', async () => {
+    const { db, hub, socket } = await connectedHub();
+    cleanup.push(() => db.$client.close());
+    const operation = hub.fileOperation('org', {
+      type: 'fs.list',
+      root: { kind: 'workspace' },
+      path: '',
+    });
+    await waitFor(() =>
+      socket.sent.some((value) => JSON.parse(value).type === 'fs.list'),
+    );
+    const frame = JSON.parse(
+      socket.sent.find((value) => JSON.parse(value).type === 'fs.list') ??
+        'null',
+    );
+    expect(frame).toMatchObject({
+      type: 'fs.list',
+      orgId: 'org',
+      root: { kind: 'workspace' },
+      path: '',
+    });
+    await hub.message(
+      socket,
+      JSON.stringify({
+        type: 'fs.result',
+        id: frame.id,
+        ok: true,
+        result: { entries: [] },
+      }),
+    );
+    await expect(operation).resolves.toEqual({
+      type: 'fs.result',
+      id: frame.id,
+      ok: true,
+      result: { entries: [] },
+    });
+  });
+
+  it('publishes folder migration conflicts with the authenticated organization', async () => {
+    const { db } = await connectedHub();
+    cleanup.push(() => db.$client.close());
+    const published: unknown[] = [];
+    const hub = createMachineHub({
+      db,
+      publishEvent: async (event) => {
+        published.push(event);
+      },
+    });
+    const socket = new FakeSocket();
+    hub.open(socket);
+    await hub.message(socket, JSON.stringify(hello('secret-token')));
+
+    await hub.message(
+      socket,
+      JSON.stringify({
+        type: 'agent.files_migration_conflict',
+        agentId: 'agent-12345678',
+        legacyPath: 'agents/yardie-agent1-legado',
+        activePath: 'orgs/org/agents/agent-12345678',
+      }),
+    );
+
+    expect(published).toEqual([
+      {
+        type: 'agent.files_migration_conflict',
+        orgId: 'org',
+        agentId: 'agent-12345678',
+        legacyPath: 'agents/yardie-agent1-legado',
+        activePath: 'orgs/org/agents/agent-12345678',
+      },
+    ]);
+  });
+
   it('preserves shared task directories and tool restrictions in runner requests', async () => {
     const { db, hub, socket } = await connectedHub();
     cleanup.push(() => db.$client.close());
@@ -50,6 +123,8 @@ describe('MachineHub', () => {
     );
 
     expect(frame.turn).toMatchObject({
+      orgId: 'org',
+      cwd: 'orgs/org/agents/agent',
       addDirs: ['tasks/0193abcd1234'],
       tools: ['Read', 'Glob', 'Grep'],
     });
@@ -302,17 +377,21 @@ describe('MachineHub', () => {
     hub.open(v5);
     await hub.message(v5, JSON.stringify(hello(token, 5)));
     expect(v5.closed[0]?.code).toBe(1008);
+    const v6 = new FakeSocket();
+    hub.open(v6);
+    await hub.message(v6, JSON.stringify(hello(token, 6)));
+    expect(v6.closed[0]?.code).toBe(1008);
     const socket1 = new FakeSocket();
     hub.open(socket1);
     await hub.message(socket1, JSON.stringify(hello(token)));
     expect(JSON.parse(socket1.sent[0] ?? 'null')).toEqual({
       type: 'welcome',
-      protocolVersion: 6,
+      protocolVersion: 7,
       machineId: 'machine',
     });
     expect((await db.select().from(schema.machines))[0]).toMatchObject({
       online: true,
-      protocolVersion: 6,
+      protocolVersion: 7,
     });
     now += 1;
     await hub.message(socket1, JSON.stringify({ type: 'ping', ts: 25 }));
@@ -323,7 +402,7 @@ describe('MachineHub', () => {
     expect((await db.select().from(schema.machines))[0]?.lastSeenAt).toEqual(
       new Date(1000),
     );
-    await hub.message(socket1, 'x'.repeat(1024 * 1024 + 1));
+    await hub.message(socket1, 'x'.repeat(16 * 1024 * 1024 + 1));
     expect(socket1.closed.at(-1)?.code).toBe(1009);
     const socket2 = new FakeSocket();
     hub.open(socket2);
@@ -595,7 +674,7 @@ describe('MachineHub', () => {
     expect(await iter.next()).toEqual({ value: undefined, done: true });
   });
 
-  it('cancela quando o consumidor abandona o turno e não envia orgId no fio', async () => {
+  it('cancela quando o consumidor abandona o turno e inclui orgId no protocolo v7', async () => {
     const { db, hub, socket } = await connectedHub();
     cleanup.push(() => db.$client.close());
     const iterator = hub
@@ -608,7 +687,7 @@ describe('MachineHub', () => {
     const request = JSON.parse(
       socket.sent.find((value) => JSON.parse(value).type === 'request') ?? '{}',
     );
-    expect(request.turn.orgId).toBeUndefined();
+    expect(request.turn.orgId).toBe('org');
     await hub.message(
       socket,
       JSON.stringify({
@@ -896,7 +975,7 @@ describe('MachineHub', () => {
   });
 });
 
-function hello(token: string, protocolVersion: number = 6) {
+function hello(token: string, protocolVersion: number = 7) {
   return {
     type: 'hello',
     token,
@@ -942,6 +1021,7 @@ function brainTurn() {
     systemPrompt: 'stable',
     prompt: 'hello',
     toolToken: 'fixture-turn-token',
+    cwd: 'orgs/org/agents/agent',
   };
 }
 
