@@ -61,10 +61,11 @@ func TestPrepareAgentConflictPreservesBothAndChoosesUnusedLegacyName(t *testing.
 	if err := os.WriteFile(filepath.Join(destination, "new.txt"), []byte("active"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	legacyCopy := legacy + "-legado"
-	if err := os.Mkdir(legacyCopy, 0700); err != nil {
+	occupiedLegacyCopy := legacy + "-legado"
+	if err := os.Mkdir(occupiedLegacyCopy, 0700); err != nil {
 		t.Fatal(err)
 	}
+	legacyCopy := legacy + "-legado-2"
 
 	got, warning, err := PrepareAgent(home, "org-1", "12345678-abcd", "helper")
 	if err != nil {
