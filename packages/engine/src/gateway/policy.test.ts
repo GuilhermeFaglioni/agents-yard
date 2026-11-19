@@ -15,6 +15,8 @@ describe('evaluate policy', () => {
     for (const root of roots)
       expect(evaluate('Read', { file_path: `${runner}/${root}/x` }, v7Workdir, '/h', { runnerHome: runner, sharedPaths: roots.map((x) => `${runner}/${x}`) }).decision).toBe('allow');
     expect(evaluate('Write', { file_path: `${runner}/orgs/org-1/skills/s1/x`, content: 'x' }, workdir, '/h', { runnerHome: runner, readOnlyPaths: [`${runner}/orgs/org-1/skills/s1`] }).decision).toBe('deny');
+    const customRunner = '/h/custom-runner';
+    expect(evaluate('Read', { file_path: `${customRunner}/config.json` }, `${customRunner}/orgs/org-1/agents/agent-12345678`, '/h').decision).toBe('deny');
   });
   it('R1: approval detail names the exact action and excludes policy text', () => {
     const result = evaluate(
