@@ -63,6 +63,41 @@ describe('MachineHub', () => {
     });
   });
 
+  it('publishes folder migration conflicts with the authenticated organization', async () => {
+    const { db } = await connectedHub();
+    cleanup.push(() => db.$client.close());
+    const published: unknown[] = [];
+    const hub = createMachineHub({
+      db,
+      publishEvent: async (event) => {
+        published.push(event);
+      },
+    });
+    const socket = new FakeSocket();
+    hub.open(socket);
+    await hub.message(socket, JSON.stringify(hello('secret-token')));
+
+    await hub.message(
+      socket,
+      JSON.stringify({
+        type: 'agent.files_migration_conflict',
+        agentId: 'agent-12345678',
+        legacyPath: 'agents/yardie-agent1-legado',
+        activePath: 'orgs/org/agents/agent-12345678',
+      }),
+    );
+
+    expect(published).toEqual([
+      {
+        type: 'agent.files_migration_conflict',
+        orgId: 'org',
+        agentId: 'agent-12345678',
+        legacyPath: 'agents/yardie-agent1-legado',
+        activePath: 'orgs/org/agents/agent-12345678',
+      },
+    ]);
+  });
+
   it('preserves shared task directories and tool restrictions in runner requests', async () => {
     const { db, hub, socket } = await connectedHub();
     cleanup.push(() => db.$client.close());
