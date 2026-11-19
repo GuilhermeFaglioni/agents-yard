@@ -127,6 +127,38 @@ it('03-A3: turns carry eligible skill data out of the prompt and record one succ
   }
 });
 
+it('makes team skills available in member DMs, hints eligible invocations, and excludes outsiders and verify', async () => {
+  const turns: BrainTurn[] = [];
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run(turn) { turns.push(turn); yield { type: 'done', text: 'ok', sessionId: null }; },
+  }));
+  try {
+    const team = await f.engine.createTeam(f.orgId, { name: 'Time Dev', leaderAgentId: f.yardieId });
+    const skillId = newId();
+    await f.db.insert(schema.skills).values({ id: skillId, orgId: f.orgId, name: 'como-responder-perguntas', whenToUse: 'Responder perguntas', instructionsMarkdown: 'Use this skill', scope: 'teams' });
+    await f.db.insert(schema.skillTeams).values({ skillId, teamId: team.id });
+    const dm = await insertRun(f, 'Usando /como-responder-perguntas responda novamente', new Date());
+    await f.db.update(schema.agentRuns).set({ reason: 'dm' }).where(eq(schema.agentRuns.id, dm));
+    await f.engine.executeRun(dm);
+    expect(turns[0]?.skills?.map(({ id }) => id)).toContain(skillId);
+    expect(turns[0]?.prompt).toContain('o usuário pediu a skill /como-responder-perguntas');
+    expect(turns[0]?.prompt).toContain('Leia ../../skills/' + skillId + '/SKILL.md com Read primeiro');
+
+    const outsider = await insertRun(f, 'Usando /como-responder-perguntas responda novamente', new Date());
+    await f.db.update(schema.agentRuns).set({ agentId: f.outsiderAgentId, reason: 'dm' }).where(eq(schema.agentRuns.id, outsider));
+    await f.engine.executeRun(outsider);
+    expect(turns[1]?.skills?.map(({ id }) => id)).not.toContain(skillId);
+    expect(turns[1]?.prompt).toContain('a skill /como-responder-perguntas está indisponível para este agente');
+
+    const verify = await insertRun(f, 'Usando /como-responder-perguntas responda novamente', new Date());
+    await f.db.update(schema.agentRuns).set({ reason: 'verify' }).where(eq(schema.agentRuns.id, verify));
+    await f.engine.executeRun(verify);
+    expect(turns[2]?.skills ?? []).toEqual([]);
+    expect(turns[2]?.prompt).toContain('a skill /como-responder-perguntas está indisponível para este agente');
+  } finally { await f.close(); }
+});
+
 function requireRow<T>(value: T | undefined): T {
   if (value === undefined) throw new Error('Expected a database row');
   return value;
