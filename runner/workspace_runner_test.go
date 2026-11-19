@@ -49,6 +49,16 @@ func TestV7TurnUsesOrganizationCwdAndOnlyMountedRootsAreWritable(t *testing.T) {
 			"orgs/org-1/teams/team-1",
 			"tasks/0193abcd1234",
 		},
+		Skills: []skillWire{{
+			ID:                   "skill-1",
+			Name:                 "Guide",
+			WhenToUse:            "Follow this guide when appropriate.",
+			InstructionsMarkdown: "# Imported skill\n",
+			Files: []skillFileWire{{
+				Name:          "refs/intro.md",
+				ContentBase64: "YXR0YWNobWVudA==",
+			}},
+		}},
 	}
 	result := runTurnWithTimeout(context.Background(), turn, func(brainEvent) error { return nil }, time.Second)
 	if !result.OK {
@@ -78,6 +88,7 @@ func TestV7TurnUsesOrganizationCwdAndOnlyMountedRootsAreWritable(t *testing.T) {
 		filepath.Join(runnerHome, "orgs", "org-1", "agents", "12345678-agent"),
 		teamCwd,
 		filepath.Join(runnerHome, "tasks", "0193abcd1234"),
+		filepath.Join(runnerHome, "orgs", "org-1", "skills", "skill-1"),
 	}
 	argsLines := strings.Split(argsText, "\n")
 	addDirArg := -1
@@ -85,6 +96,16 @@ func TestV7TurnUsesOrganizationCwdAndOnlyMountedRootsAreWritable(t *testing.T) {
 		if line == "--add-dir" {
 			addDirArg = index
 			break
+		}
+	}
+	skillDir := filepath.Join(runnerHome, "orgs", "org-1", "skills", "skill-1")
+	for path, want := range map[string]string{
+		"SKILL.md":       "# Imported skill\n",
+		"refs/intro.md":  "attachment",
+	} {
+		got, err := os.ReadFile(filepath.Join(skillDir, filepath.FromSlash(path)))
+		if err != nil || string(got) != want {
+			t.Fatalf("unexpected materialized skill file %s: %q, %v", path, got, err)
 		}
 	}
 	if addDirArg < 0 || len(argsLines) < addDirArg+1+len(paths) {
@@ -111,6 +132,9 @@ func TestV7TurnUsesOrganizationCwdAndOnlyMountedRootsAreWritable(t *testing.T) {
 	}
 	if !contains(config.Sandbox.Filesystem.AllowWrite, teamCwd) || !contains(config.Sandbox.Filesystem.AllowWrite, filepath.Join(runnerHome, "orgs", "org-1", "workspace")) {
 		t.Fatalf("mounted writable roots were not granted: %+v", config.Sandbox.Filesystem.AllowWrite)
+	}
+	if contains(config.Sandbox.Filesystem.AllowWrite, skillDir) {
+		t.Fatalf("skill folders must stay read-only: %+v", config.Sandbox.Filesystem.AllowWrite)
 	}
 }
 
