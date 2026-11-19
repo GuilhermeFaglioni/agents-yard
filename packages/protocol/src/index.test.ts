@@ -3,7 +3,6 @@ import { readFile } from 'node:fs/promises';
 import {
   type BrainEvent,
   type BrainTurnWire,
-  type FsList,
   type FsResult,
   PROTOCOL_VERSION,
 } from './index';
@@ -49,9 +48,10 @@ it('A8: protocol v7 carries scoped runner paths and filesystem frames', async ()
     tools: ['Read', 'Glob', 'Grep'],
     addDirs: ['orgs/org-1/workspace', 'tasks/0193abcd1234'],
   };
-  const fsList: FsList = {
+  const fsList = {
     type: 'fs.list',
     id: 'fs-1',
+    orgId: 'org-1',
     root: { kind: 'workspace' },
     path: '',
   };
@@ -73,6 +73,7 @@ it('A8: protocol v7 carries scoped runner paths and filesystem frames', async ()
     'tasks/0193abcd1234',
   ]);
   expect(fsList.root).toEqual({ kind: 'workspace' });
+  expect(fsList.orgId).toBe('org-1');
   expect(fsResult.ok).toBe(true);
 
   const schema = JSON.parse(
@@ -84,6 +85,7 @@ it('A8: protocol v7 carries scoped runner paths and filesystem frames', async ()
     title: string;
     $defs: {
       hello: { properties: { protocolVersion: { const: number } } };
+      fsList: { properties: { orgId: { type: string } }; required: string[] };
       brainTurnWire: {
         properties: {
           orgId: { type: string };
@@ -103,6 +105,8 @@ it('A8: protocol v7 carries scoped runner paths and filesystem frames', async ()
   };
   expect(schema.title).toBe('Agents Yard runner protocol v7');
   expect(schema.$defs.hello.properties.protocolVersion.const).toBe(7);
+  expect(schema.$defs.fsList.properties.orgId.type).toBe('string');
+  expect(schema.$defs.fsList.required).toContain('orgId');
   expect(schema.$defs.brainTurnWire.properties.orgId.type).toBe('string');
   expect(schema.$defs.brainTurnWire.properties.cwd.type).toBe('string');
   expect(schema.$defs.brainTurnWire.properties.agent.properties.effort).toEqual(

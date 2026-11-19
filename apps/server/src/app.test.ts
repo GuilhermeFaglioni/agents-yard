@@ -37,6 +37,19 @@ async function fixture() {
   const auth = createAuth(options);
   const eventBus = createMemoryEventBus();
   const fileRequests: Array<{ orgId: string; frame: unknown }> = [];
+  let fileResult: unknown = {
+    type: 'fs.result',
+    id: 'runner-file-result',
+    ok: true,
+    result: {
+      file: {
+        name: 'notes.txt',
+        kind: 'file',
+        size: 2,
+        modifiedAt: '2026-11-19T00:00:00.000Z',
+      },
+    },
+  };
   let deltaHandler: (
     event: import('@agents-yard/engine').EngineEvent & { type: 'run.delta' },
   ) => void | Promise<void> = () => {};
@@ -79,19 +92,7 @@ async function fixture() {
     eventBus,
     fileOperation: async (orgId, frame) => {
       fileRequests.push({ orgId, frame });
-      return {
-        type: 'fs.result',
-        id: 'runner-file-result',
-        ok: true,
-        result: {
-          file: {
-            name: 'notes.txt',
-            kind: 'file',
-            size: 2,
-            modifiedAt: '2026-11-19T00:00:00.000Z',
-          },
-        },
-      };
+      return fileResult;
     },
     trustedOrigins: ['http://localhost:3000'],
   });
@@ -102,6 +103,9 @@ async function fixture() {
     engine,
     eventBus,
     fileRequests,
+    setFileResult: (result: unknown) => {
+      fileResult = result;
+    },
     setDeltaHandler: (handler: typeof deltaHandler) => {
       deltaHandler = handler;
     },
@@ -193,6 +197,39 @@ describe('server API', () => {
       path: 'notes.txt',
       action: 'write',
     });
+  });
+
+  it('does not publish a file event when the runner rejects a mutation', async () => {
+    const { db, app, eventBus, setFileResult } = await fixture();
+    const session = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, session.user.id);
+    setFileResult({
+      type: 'fs.result',
+      id: 'runner-file-result',
+      ok: false,
+      error: { code: 'too_large', message: 'file exceeds 10 MiB' },
+    });
+    const events: import('./realtime/events').EventReference[] = [];
+    await eventBus.subscribe((event) => {
+      events.push(event);
+    });
+
+    const response = await app.request(`/api/orgs/${orgId}/files/content`, {
+      method: 'PUT',
+      headers: {
+        cookie: session.cookie,
+        origin: 'http://localhost:3000',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        root: 'workspace',
+        path: 'large.bin',
+        contentBase64: 'AA==',
+      }),
+    });
+
+    expect(response.status).toBe(413);
+    expect(events).toHaveLength(0);
   });
 
   it('A1: abre a mesma DM de pessoa com agente sob concorrência e a mantém privada', async () => {
