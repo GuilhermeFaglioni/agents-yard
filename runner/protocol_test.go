@@ -51,9 +51,9 @@ func TestA8GoV7FramesMatchProtocolSchema(t *testing.T) {
 				var request struct {
 					Turn struct {
 						Agent map[string]json.RawMessage `json:"agent"`
-					OrgID string                      `json:"orgId"`
-					CWD   string                      `json:"cwd"`
-					Tools []string                    `json:"tools"`
+						OrgID string                     `json:"orgId"`
+						CWD   string                     `json:"cwd"`
+						Tools []string                   `json:"tools"`
 					} `json:"turn"`
 				}
 				if err := json.Unmarshal(data, &request); err != nil {
@@ -176,6 +176,56 @@ func TestA8TurnToolsAndAddDirsMatchV7ProtocolSchemaFields(t *testing.T) {
 	}
 	if _, ok := absent["addDirs"]; ok {
 		t.Fatalf("A8: omitted addDirs must preserve the default: %s", encoded)
+	}
+}
+
+func TestVerifyTurnFieldsMatchProtocolSchemaAndGeneratedGoTypes(t *testing.T) {
+	data, err := os.ReadFile("../packages/protocol/schema/frames.schema.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var schema struct {
+		Defs struct {
+			BrainTurnWire struct {
+				Properties map[string]json.RawMessage `json:"properties"`
+			} `json:"brainTurnWire"`
+		} `json:"$defs"`
+	}
+	if err := json.Unmarshal(data, &schema); err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{"verify", "verifyRoots"} {
+		if _, ok := schema.Defs.BrainTurnWire.Properties[field]; !ok {
+			t.Fatalf("protocol schema is missing verify field %q", field)
+		}
+	}
+	wantRoots := []any{"orgs/org-1/teams/team-1", "tasks/012345abcdef"}
+	manual, err := json.Marshal(brainTurnWire{
+		OrgID: "org-1", Verify: true,
+		VerifyRoots: []string{"orgs/org-1/teams/team-1", "tasks/012345abcdef"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	generated, err := json.Marshal(wireprotocol.BrainTurnWire{
+		OrgId: "org-1", Verify: true,
+		VerifyRoots: []string{"orgs/org-1/teams/team-1", "tasks/012345abcdef"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manualWire, generatedWire map[string]any
+	if err := json.Unmarshal(manual, &manualWire); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(generated, &generatedWire); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(manualWire, generatedWire) {
+		t.Fatalf("verify runner and generated Go fields differ: %s / %s", manual, generated)
+	}
+	if manualWire["orgId"] != "org-1" || manualWire["verify"] != true || !reflect.DeepEqual(manualWire["verifyRoots"], wantRoots) {
+		t.Fatalf("verify wire fields differ from the v7 contract: %s", manual)
 	}
 }
 

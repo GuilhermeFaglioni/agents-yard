@@ -26,6 +26,7 @@ import type {
   TaskStatus,
 } from './types';
 import { EngineError } from './types';
+import { chooseTaskVerifier, reviewCycleStatus } from './task-policy';
 
 type TaskPublishEvent = Extract<
   EngineEvent,
@@ -414,15 +415,17 @@ export async function loadTask(
   const assignee = await loadAssignee(db, task);
   const [verifier, memberCreator, agentCreator, originChannel, children] =
     await Promise.all([
-      db
-        .select({
-          id: schema.agents.id,
-          handle: schema.agents.handle,
-          name: schema.agents.name,
-        })
-        .from(schema.agents)
-        .where(eq(schema.agents.id, task.verifierAgentId))
-        .then((rows) => rows[0]),
+      task.verifierAgentId
+        ? db
+            .select({
+              id: schema.agents.id,
+              handle: schema.agents.handle,
+              name: schema.agents.name,
+            })
+            .from(schema.agents)
+            .where(eq(schema.agents.id, task.verifierAgentId))
+            .then((rows) => rows[0])
+        : Promise.resolve(undefined),
       task.createdByMemberId
         ? db
             .select({ id: schema.members.id, name: schema.user.name })
@@ -451,8 +454,8 @@ export async function loadTask(
         .where(eq(schema.tasks.parentTaskId, task.id))
         .orderBy(asc(schema.tasks.createdAt), asc(schema.tasks.id)),
     ]);
-  if (!assignee || !verifier)
-    throw new TeamError(404, 'not_found', 'Task agent not found');
+  if (!assignee)
+    throw new TeamError(404, 'not_found', 'Task assignee not found');
   const createdBy = memberCreator
     ? {
         kind: 'member' as const,
@@ -485,7 +488,7 @@ export async function loadTask(
     criteria: task.criteria,
     status: task.status as TaskStatus,
     assignee,
-    verifier,
+    verifier: verifier ?? null,
     createdBy,
     sourceMessageId: task.originMessageId,
     origin: originChannel
@@ -844,34 +847,19 @@ export async function createTask(
         );
     }
 
-    const [bot] = await tx
-      .select({ id: schema.agents.id })
-      .from(schema.agents)
-      .where(
-        and(
-          eq(schema.agents.orgId, input.orgId),
-          eq(schema.agents.role, 'workspace_bot'),
-          isNull(schema.agents.deletedAt),
-        ),
-      );
-    const verifierAgentId = input.verifierAgentId ?? bot?.id;
-    if (!verifierAgentId)
-      throw new TeamError(
-        400,
-        'invalid_verifier',
-        'The organization has no active workspace bot',
-      );
-    const [verifier] = await tx
-      .select({ id: schema.agents.id })
-      .from(schema.agents)
-      .where(
-        and(
-          eq(schema.agents.id, verifierAgentId),
-          eq(schema.agents.orgId, input.orgId),
-          isNull(schema.agents.deletedAt),
-        ),
-      );
-    if (!verifier)
+    const [verifier] = input.verifierAgentId
+      ? await tx
+          .select({ id: schema.agents.id })
+          .from(schema.agents)
+          .where(
+            and(
+              eq(schema.agents.id, input.verifierAgentId),
+              eq(schema.agents.orgId, input.orgId),
+              isNull(schema.agents.deletedAt),
+            ),
+          )
+      : [undefined];
+    if (input.verifierAgentId && !verifier)
       throw new TeamError(
         400,
         'invalid_verifier',
@@ -996,6 +984,55 @@ export async function createTask(
         input.orgId,
         item.assignee,
       );
+      const teamLeaderIds = new Set<string>();
+      if (item.assignee.kind === 'team') {
+        const [leader] = await tx
+          .select({ id: schema.teams.leaderAgentId })
+          .from(schema.teams)
+          .where(eq(schema.teams.id, item.assignee.id));
+        if (leader) teamLeaderIds.add(leader.id);
+      }
+      let ancestorTaskId = item.parentTaskId;
+      while (ancestorTaskId) {
+        const [ancestor] = await tx
+          .select({
+            parentTaskId: schema.tasks.parentTaskId,
+            assigneeTeamId: schema.tasks.assigneeTeamId,
+          })
+          .from(schema.tasks)
+          .where(eq(schema.tasks.id, ancestorTaskId));
+        if (!ancestor) break;
+        if (ancestor.assigneeTeamId) {
+          const [leader] = await tx
+            .select({ id: schema.teams.leaderAgentId })
+            .from(schema.teams)
+            .where(eq(schema.teams.id, ancestor.assigneeTeamId));
+          if (leader) teamLeaderIds.add(leader.id);
+        }
+        ancestorTaskId = ancestor.parentTaskId;
+      }
+      const candidates = await tx
+        .select({ id: schema.agents.id })
+        .from(schema.agents)
+        .where(
+          and(
+            eq(schema.agents.orgId, input.orgId),
+            isNull(schema.agents.deletedAt),
+          ),
+        )
+        .orderBy(schema.agents.handle);
+      const chosenVerifier = chooseTaskVerifier({
+        candidates: candidates.map(({ id }) => id),
+        assigneeId: resolved.executionAgentId ?? '',
+        creatorId: input.author.kind === 'agent' ? input.author.agentId : null,
+        teamLeaderIds: [...teamLeaderIds],
+        ...(input.author.kind === 'agent' && input.verifierAgentId
+          ? { requestedVerifierId: input.verifierAgentId }
+          : {}),
+        ...(input.author.kind === 'member' && input.verifierAgentId
+          ? { explicitVerifierId: input.verifierAgentId }
+          : {}),
+      });
       const taskId = newId();
       const eventIds: string[] = [];
       const runIds: string[] = [];
@@ -1017,7 +1054,7 @@ export async function createTask(
             item.assignee.kind === 'team' ? item.assignee.id : null,
           assigneeMemberId:
             item.assignee.kind === 'member' ? item.assignee.id : null,
-          verifierAgentId,
+          verifierAgentId: chosenVerifier,
           createdByMemberId:
             input.author.kind === 'member' ? input.author.memberId : null,
           createdByAgentId:
@@ -1035,9 +1072,60 @@ export async function createTask(
           orgId: input.orgId,
           kind: 'created',
           actor,
-          data: { title: itemDraft.title },
+          data: {
+            title: itemDraft.title,
+            ...(input.author.kind === 'agent' &&
+            input.verifierAgentId &&
+            chosenVerifier !== input.verifierAgentId
+              ? {
+                  verifierOverrideReason:
+                    'Requested verifier was on the assignee, creator, or team-leader chain; the engine selected the default independent verifier.',
+                }
+              : {}),
+          },
         }),
       );
+      if (item.parentTaskId && item.rootTaskId) {
+        const cycleEvents = await tx
+          .select({
+            kind: schema.taskEvents.kind,
+            data: schema.taskEvents.data,
+          })
+          .from(schema.taskEvents)
+          .where(eq(schema.taskEvents.taskId, item.rootTaskId))
+          .orderBy(asc(schema.taskEvents.seq));
+        const lastReview = cycleEvents.reduce(
+          (last, event, index) =>
+            event.kind === 'review_verdict' ? index : last,
+          -1,
+        );
+        const lastFix = cycleEvents.reduce(
+          (last, event, index) => (event.kind === 'fix_round' ? index : last),
+          -1,
+        );
+        const latestReview = cycleEvents[lastReview];
+        const latestVerdict =
+          latestReview?.data && typeof latestReview.data === 'object'
+            ? (latestReview.data as Record<string, unknown>).verdict
+            : null;
+        if (
+          latestReview &&
+          latestVerdict === 'changes_requested' &&
+          lastReview > lastFix
+        )
+          await insertTaskEvent(tx, {
+            taskId: item.rootTaskId,
+            orgId: input.orgId,
+            kind: 'fix_round',
+            actor,
+            data: {
+              round: Number(
+                (latestReview.data as Record<string, unknown>).round ?? 1,
+              ),
+              taskId,
+            },
+          });
+      }
       const anchorId = newId();
       await tx.insert(schema.messages).values({
         id: anchorId,
@@ -1336,6 +1424,7 @@ export async function completeTask(
     await assertNoPendingRequestInTurn(tx, run);
     if (task.status !== 'in_progress')
       throw new TeamError(409, 'task_closed', 'Task is not in progress');
+    await assertReviewCycleReady(tx, task);
 
     const criterionIds = task.criteria.map(({ id }) => id);
     const evidenceIds = input.evidence.map(({ criterionId }) => criterionId);
@@ -1494,6 +1583,225 @@ export async function completeTask(
       runId: run.id,
       taskId: result.task.id,
     });
+}
+
+async function assertReviewCycleReady(
+  tx: Parameters<Parameters<Db['transaction']>[0]>[0],
+  task: TaskRow,
+) {
+  if (task.parentTaskId) return;
+  const events = await tx
+    .select({
+      kind: schema.taskEvents.kind,
+      data: schema.taskEvents.data,
+    })
+    .from(schema.taskEvents)
+    .where(eq(schema.taskEvents.taskId, task.id))
+    .orderBy(asc(schema.taskEvents.seq));
+  let latestReview = -1;
+  let latestFix = -1;
+  events.forEach((event, index) => {
+    if (event.kind === 'review_verdict') latestReview = index;
+    if (event.kind === 'fix_round') latestFix = index;
+  });
+  if (latestReview < 0) return;
+  const latest = events[latestReview];
+  const verdict =
+    latest?.data && typeof latest.data === 'object'
+      ? (latest.data as Record<string, unknown>).verdict
+      : null;
+  if (verdict === 'changes_requested' || latestFix > latestReview)
+    throw new TeamError(
+      409,
+      'review_cycle_open',
+      'Root task cannot be submitted: the latest review requested changes or a fix round is still open. Create fix subtasks and complete a new review first.',
+    );
+}
+
+export async function submitTaskReview(
+  deps: {
+    db: Db;
+    queue: EngineDeps['queue'];
+    events: TaskEventPublisher;
+    clock?: () => Date;
+  },
+  input: TaskRunInput & {
+    verdict: 'approved' | 'changes_requested';
+    findings: string[];
+  },
+) {
+  if (
+    input.findings.length > 20 ||
+    input.findings.some((finding) => !finding.trim() || finding.length > 2000)
+  )
+    throw new EngineError(
+      'ValidationError',
+      'Review findings may contain at most 20 non-empty items of at most 2000 characters',
+    );
+  if (input.verdict === 'changes_requested' && input.findings.length === 0)
+    throw new EngineError(
+      'ValidationError',
+      'A changes_requested review needs findings',
+    );
+  const result = await deps.db.transaction(async (tx) => {
+    const { task, taskTree } = await lockTaskRun(tx, input, 'task');
+    if (task.status !== 'in_progress')
+      throw new TeamError(409, 'task_closed', 'Review task is not in progress');
+    if (!task.parentTaskId)
+      throw new TeamError(
+        409,
+        'review_task_required',
+        'submit_review is only available on a review subtask',
+      );
+    const root = taskTree.find(
+      ({ id }) =>
+        id ===
+        (task.rootTaskId ??
+          taskTree.find(({ parentTaskId }) => !parentTaskId)?.id),
+    );
+    const parent = taskTree.find(({ id }) => id === task.parentTaskId);
+    if (!root || !parent)
+      throw new TeamError(
+        409,
+        'task_parent',
+        'Review task has no active parent',
+      );
+    const prior = await tx
+      .select({ data: schema.taskEvents.data })
+      .from(schema.taskEvents)
+      .where(
+        and(
+          eq(schema.taskEvents.taskId, root.id),
+          eq(schema.taskEvents.kind, 'review_verdict'),
+        ),
+      );
+    const previousRounds = prior.filter(
+      ({ data }) =>
+        (data as Record<string, unknown>).verdict === 'changes_requested',
+    ).length;
+    const round =
+      input.verdict === 'changes_requested'
+        ? previousRounds + 1
+        : Math.max(1, previousRounds);
+    const [closedReviewTask] = await tx
+      .update(schema.tasks)
+      .set({
+        status: 'done',
+        completedAt: (deps.clock ?? (() => new Date()))(),
+        updatedAt: (deps.clock ?? (() => new Date()))(),
+      })
+      .where(
+        and(
+          eq(schema.tasks.id, task.id),
+          eq(schema.tasks.status, 'in_progress'),
+        ),
+      )
+      .returning();
+    if (!closedReviewTask)
+      throw new TeamError(409, 'task_closed', 'Review task is not in progress');
+    const reviewTaskEvent = await insertTaskEvent(tx, {
+      taskId: task.id,
+      orgId: task.orgId,
+      kind: 'approved',
+      actor: { kind: 'agent', id: input.agentId },
+      data: { formalReviewVerdict: input.verdict },
+    });
+    const event = await insertTaskEvent(tx, {
+      taskId: root.id,
+      orgId: root.orgId,
+      kind: 'review_verdict',
+      actor: { kind: 'agent', id: input.agentId },
+      data: {
+        verdict: input.verdict,
+        findings: input.findings,
+        reviewTaskId: task.id,
+        round,
+      },
+    });
+    let blockedRoot: TaskRow | null = null;
+    let blockedEvent: string | null = null;
+    if (
+      input.verdict === 'changes_requested' &&
+      reviewCycleStatus(round) === 'human_decision'
+    ) {
+      const [blocked] = await tx
+        .update(schema.tasks)
+        .set({
+          status: 'blocked',
+          updatedAt: (deps.clock ?? (() => new Date()))(),
+          blocker: {
+            by: 'agent',
+            code: 'review_round_limit',
+            reason:
+              'A revisão solicitou mudanças após três ciclos. É necessária uma decisão humana.',
+            needs: 'Revise os apontamentos e decida como prosseguir.',
+          },
+        })
+        .where(eq(schema.tasks.id, root.id))
+        .returning();
+      blockedRoot = blocked ?? null;
+      blockedEvent = await insertTaskEvent(tx, {
+        taskId: root.id,
+        orgId: root.orgId,
+        kind: 'blocked',
+        actor: { kind: 'system' },
+        data: {
+          by: 'agent',
+          code: 'review_round_limit',
+          reason:
+            'A revisão solicitou mudanças após três ciclos. É necessária uma decisão humana.',
+        },
+      });
+    }
+    let parentRun: string | null = null;
+    if (!blockedRoot && parent.status === 'in_progress') {
+      const active = await tx
+        .select({ id: schema.agentRuns.id })
+        .from(schema.agentRuns)
+        .where(
+          and(
+            eq(schema.agentRuns.taskId, parent.id),
+            eq(schema.agentRuns.reason, 'task'),
+            inArray(schema.agentRuns.status, [...activeRunStatuses]),
+          ),
+        );
+      if (!active.length)
+        parentRun = (await enqueueTaskRun(tx, deps, parent)).runId;
+    }
+    return {
+      root,
+      reviewTask: task,
+      event,
+      reviewTaskEvent,
+      blockedRoot,
+      blockedEvent,
+      parentRun,
+    };
+  });
+  await publishTaskChanges(
+    deps.events,
+    {
+      id: result.reviewTask.id,
+      orgId: result.reviewTask.orgId,
+      channelId: result.reviewTask.originChannelId,
+    },
+    [result.reviewTaskEvent],
+  );
+  await publishTaskChanges(
+    deps.events,
+    {
+      id: result.root.id,
+      orgId: result.root.orgId,
+      channelId: result.root.originChannelId,
+    },
+    [result.event, ...(result.blockedEvent ? [result.blockedEvent] : [])],
+  );
+  return {
+    verdict: input.verdict,
+    round: result.blockedRoot ? 4 : undefined,
+    blocked: Boolean(result.blockedRoot),
+    parentRunId: result.parentRun,
+  };
 }
 
 type TaskRunInput = {
@@ -2551,6 +2859,7 @@ async function enqueueVerifyTaskRun(
   queue: EngineDeps['queue'],
   task: TaskRow,
 ) {
+  if (!task.verifierAgentId) return null;
   const [activeVerify] = await tx
     .select({ id: schema.agentRuns.id })
     .from(schema.agentRuns)

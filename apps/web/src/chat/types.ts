@@ -307,7 +307,9 @@ export type TaskEventKind =
   | 'edited'
   | 'waiting_children'
   | 'message_sent'
-  | 'run_summary';
+  | 'run_summary'
+  | 'review_verdict'
+  | 'fix_round';
 
 export type TaskEventDTO = {
   id: string;

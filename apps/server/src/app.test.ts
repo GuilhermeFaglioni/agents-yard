@@ -3471,14 +3471,14 @@ describe('server API', () => {
         title: string;
         status: string;
         criteria: { id: string; text: string }[];
-        verifier: { id: string };
+        verifier: { id: string } | null;
       };
     };
     expect(payload.task).toMatchObject({
       title: 'Review README',
       status: 'in_progress',
       criteria: [{ text: 'Installation steps are current' }],
-      verifier: { id: agent.id },
+      verifier: null,
     });
     expect(payload.task.criteria[0]?.id).toBeTruthy();
 

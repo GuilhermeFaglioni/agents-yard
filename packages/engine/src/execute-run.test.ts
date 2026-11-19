@@ -2593,7 +2593,7 @@ it('waits for task children without reminders and wakes the owner after the last
       title: 'Write release notes',
       criteria: ['Release notes are written'],
       assigneeAgentId: f.yardieId,
-      verifierAgentId: f.yardieId,
+      verifierAgentId: f.outsiderAgentId,
       parentTaskId: root.id,
     });
     const canceledChild = await f.engine.createTask({
@@ -2665,7 +2665,7 @@ it('waits for task children without reminders and wakes the owner after the last
     await f.db.insert(schema.agentRuns).values({
       id: verifyRunId,
       orgId: f.orgId,
-      agentId: f.yardieId,
+      agentId: f.outsiderAgentId,
       channelId: f.channelId,
       triggerMessageId: childAnchor.id,
       status: 'running',
@@ -2684,7 +2684,7 @@ it('waits for task children without reminders and wakes the owner after the last
       {
         orgId: f.orgId,
         runId: verifyRunId,
-        agentId: f.yardieId,
+        agentId: f.outsiderAgentId,
         channelId: f.channelId,
         triggerMemberId: f.memberId,
         turnSeq: 1,
@@ -3261,7 +3261,14 @@ it('runs verification with a different agent from the task assignee', async () =
     await f.engine.executeRun(verifyRunId);
 
     expect(turnAgents).toEqual([f.yardieId, verifierId]);
-    expect(verifyTurn).toMatchObject({ tools: ['Read', 'Glob', 'Grep'] });
+    expect(verifyTurn).toMatchObject({
+      tools: ['Read', 'Glob', 'Grep', 'Bash'],
+      verify: true,
+    });
+    expect(verifyTurn?.verifyRoots).toContain(`tasks/${task.id.slice(0, 12)}`);
+    expect(verifyTurn?.verifyRoots).not.toContain(
+      `orgs/${f.orgId}/agents/${f.yardieId}`,
+    );
     expect(verifyTurn?.addDirs).toContain(
       `orgs/${f.orgId}/teams/${verificationTeam.id}`,
     );
@@ -3280,7 +3287,7 @@ it('runs verification with a different agent from the task assignee', async () =
     expect(verifyTurn?.prompt).toContain('Child criterion');
     expect(verifyTurn?.prompt).toContain('sem entrega');
     expect(verifyTurn?.prompt).toContain(
-      'Você não executa a tarefa nem cria arquivos; só lê e dá o veredito com approve_task ou reject_task',
+      'Rode os comandos citados nos critérios',
     );
     expect(verifyTurn?.prompt).not.toContain(channelMarker);
     expect(verifyTurn?.prompt).not.toContain('Contexto recente do canal');
@@ -3293,7 +3300,7 @@ it('runs verification with a different agent from the task assignee', async () =
   }
 });
 
-it('instructs team leaders to place shared deliverables in the task folder', async () => {
+it('gives team leaders invisible delegation, review, fix, channel, and folder guidance', async () => {
   const turns: BrainTurn[] = [];
   const f = await createEngineFixture(() => ({
     kind: 'claude_code',
@@ -3330,10 +3337,13 @@ it('instructs team leaders to place shared deliverables in the task folder', asy
 
     await f.engine.executeRun(runId);
 
-    expect(turns[0]?.prompt).toContain('Distribua o trabalho');
-    expect(turns[0]?.prompt).toContain(
-      'escreva os entregáveis na pasta compartilhada da tarefa',
-    );
+    expect(turns[0]?.prompt).toContain('Divida o trabalho por arquivo ou área');
+    expect(turns[0]?.prompt).toContain('subtarefa de revisão independente');
+    expect(turns[0]?.prompt).toContain('subtarefas de correção e nova revisão');
+    expect(turns[0]?.prompt).toContain('é scratch');
+    expect(turns[0]?.prompt).toContain('send_message');
+    expect(turns[0]?.systemPrompt).toContain('divida por arquivo ou área');
+    expect(turns[0]?.systemPrompt).toContain('send_message');
     expect(turns[0]?.cwd).toBe(`orgs/${f.orgId}/teams/${team.id}`);
     expect(turns[0]?.systemPrompt).toContain('Sua memória: Lembrete do agente');
     expect(turns[0]?.systemPrompt).toContain(
@@ -3355,6 +3365,46 @@ it('instructs team leaders to place shared deliverables in the task folder', asy
         `tasks/${task.id.slice(0, 12)}`,
       ]),
     );
+  } finally {
+    await f.close();
+  }
+});
+
+it('adds team folder and blocker guidance to member system prompts', async () => {
+  const turns: BrainTurn[] = [];
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run(turn) {
+      turns.push(turn);
+      yield { type: 'done', text: 'Working.', sessionId: null };
+    },
+  }));
+  try {
+    const team = await f.engine.createTeam(f.orgId, {
+      name: 'Team tree',
+      leaderAgentId: f.yardieId,
+    });
+    await f.engine.addTeamMember(f.orgId, team.id, f.outsiderAgentId);
+    await f.engine.createTask({
+      orgId: f.orgId,
+      author: { kind: 'member', memberId: f.memberId },
+      title: 'Team root',
+      criteria: ['Done'],
+      assignee: { kind: 'team', id: team.id },
+      verifierAgentId: f.yardieId,
+      subtasks: [
+        {
+          title: 'Member work',
+          assignee: { kind: 'agent', id: f.outsiderAgentId },
+          criteria: ['Work'],
+        },
+      ],
+    });
+    const memberRunId = f.queue.jobs[1]?.payload.runId;
+    if (!memberRunId) throw new Error('Member task run is missing');
+    await f.engine.executeRun(memberRunId);
+    expect(turns[0]?.systemPrompt).toContain('tasks/<raiz> é scratch');
+    expect(turns[0]?.systemPrompt).toContain('Report');
   } finally {
     await f.close();
   }

@@ -136,6 +136,8 @@ func (j *BrainError) UnmarshalJSON(value []byte) error {
 type BrainEvent interface{}
 
 type BrainTurnWire struct {
+	Verify      bool     `json:"verify,omitempty" yaml:"verify,omitempty" mapstructure:"verify,omitempty"`
+	VerifyRoots []string `json:"verifyRoots,omitempty" yaml:"verifyRoots,omitempty" mapstructure:"verifyRoots,omitempty"`
 	// AddDirs corresponds to the JSON schema field "addDirs".
 	AddDirs []string `json:"addDirs,omitempty,omitzero" yaml:"addDirs,omitempty" mapstructure:"addDirs,omitempty"`
 

@@ -127,6 +127,20 @@
       "when": 1795160000000,
       "tag": "0017_loose_wrecker",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1795160000001,
+      "tag": "0018_perpetual_ben_parker",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1795160000002,
+      "tag": "0019_sparkling_sabretooth",
+      "breakpoints": true
     }
   ]
 }

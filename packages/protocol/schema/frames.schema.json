@@ -322,6 +322,8 @@
             "type": "string"
           }
         },
+        "verify": { "type": "boolean" },
+        "verifyRoots": { "type": "array", "items": { "type": "string" } },
         "orgId": {
           "type": "string",
           "minLength": 1

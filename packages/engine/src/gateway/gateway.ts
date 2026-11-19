@@ -14,6 +14,7 @@ import {
   rejectTask,
   reportTaskBlocker,
   resumeTask,
+  submitTaskReview,
 } from '../tasks';
 import type { EngineEvent, StepDTO } from '../types';
 import { actionHash } from './hash';
@@ -108,7 +109,8 @@ export type ToolDef = {
     | 'approve_task'
     | 'reject_task'
     | 'update_memory'
-    | 'update_team_memory';
+    | 'update_team_memory'
+    | 'submit_review';
   description: string;
   inputSchema: Record<string, unknown>;
 };
@@ -779,6 +781,34 @@ export function createToolGateway(deps: {
           },
         },
       );
+    if (run?.taskId && run.reason === 'task') {
+      const [reviewTask] = await db
+        .select({ parentTaskId: schema.tasks.parentTaskId })
+        .from(schema.tasks)
+        .where(eq(schema.tasks.id, run.taskId));
+      if (reviewTask?.parentTaskId)
+        tools.push({
+          name: 'submit_review',
+          description:
+            'Registre o veredito formal desta subtarefa de revisão. Em changes_requested, liste apontamentos acionáveis.',
+          inputSchema: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['verdict', 'findings'],
+            properties: {
+              verdict: {
+                type: 'string',
+                enum: ['approved', 'changes_requested'],
+              },
+              findings: {
+                type: 'array',
+                maxItems: 20,
+                items: { type: 'string', minLength: 1, maxLength: 2000 },
+              },
+            },
+          },
+        });
+    }
     if (run?.taskId && run.reason === 'verify')
       tools.push(
         {
@@ -996,9 +1026,15 @@ export function createToolGateway(deps: {
       resolve(orgRoot, 'skills', id),
     );
     if (
-      ['Read', 'Glob', 'Grep', 'Write', 'Edit', 'NotebookEdit'].includes(
-        req.tool,
-      )
+      [
+        'Read',
+        'Glob',
+        'Grep',
+        'Write',
+        'Edit',
+        'NotebookEdit',
+        'Bash',
+      ].includes(req.tool)
     ) {
       const teamLeader = alias(schema.agents, 'task_team_leader');
       const [run] = await db
@@ -1120,14 +1156,6 @@ export function createToolGateway(deps: {
     }
     if (isVerify) sharedPaths = [];
     else readOnlyPaths.push(...skillRoots);
-    if (
-      isVerify &&
-      ['Write', 'Edit', 'NotebookEdit', 'Bash'].includes(req.tool)
-    )
-      return {
-        behavior: 'deny' as const,
-        message: 'Execuções verify são somente leitura.',
-      };
     const evaluation = evaluate(req.tool, req.input, req.workdir, req.home, {
       readOnlyPaths,
       sharedPaths,
@@ -1135,6 +1163,12 @@ export function createToolGateway(deps: {
     });
     if (evaluation.decision === 'allow')
       return { behavior: 'allow' as const, updatedInput: req.input };
+    if (isVerify)
+      return {
+        behavior: 'deny' as const,
+        message:
+          'Execuções verify só podem acessar a cópia temporária fornecida.',
+      };
     if (evaluation.decision === 'deny')
       return { behavior: 'deny' as const, message: evaluation.message };
     return createApproval(
@@ -1154,7 +1188,8 @@ export function createToolGateway(deps: {
       | 'report_blocker'
       | 'resume_task'
       | 'approve_task'
-      | 'reject_task',
+      | 'reject_task'
+      | 'submit_review',
     input: unknown,
   ) {
     let taskId: string | null = null;
@@ -1329,6 +1364,35 @@ export function createToolGateway(deps: {
             content: 'Tarefa enviada para verificação.',
             isError: false,
           };
+        } else if (action === 'submit_review') {
+          if (
+            (data.verdict !== 'approved' &&
+              data.verdict !== 'changes_requested') ||
+            !Array.isArray(data.findings) ||
+            data.findings.some((finding) => typeof finding !== 'string')
+          )
+            throw new Error('Entrada inválida para submit_review.');
+          const review = await submitTaskReview(
+            { db, queue, events, clock },
+            {
+              ...taskInput,
+              verdict: data.verdict,
+              findings: data.findings as string[],
+            },
+          );
+          result = review.blocked
+            ? {
+                content:
+                  'Limite de revisões excedido; a tarefa raiz foi bloqueada para decisão humana.',
+                isError: false,
+              }
+            : {
+                content:
+                  review.verdict === 'approved'
+                    ? 'Revisão aprovada.'
+                    : 'Apontamentos registrados; o responsável da tarefa pai foi chamado.',
+                isError: false,
+              };
         } else if (action === 'report_blocker') {
           if (typeof data.reason !== 'string' || typeof data.needs !== 'string')
             throw new Error('Entrada inválida para report_blocker.');
@@ -2217,7 +2281,8 @@ export function createToolGateway(deps: {
       name === 'report_blocker' ||
       name === 'resume_task' ||
       name === 'approve_task' ||
-      name === 'reject_task'
+      name === 'reject_task' ||
+      name === 'submit_review'
     )
       return callTaskTool(ctx, name, req.input);
     if (name === 'send_message') return callSendMessage(ctx, req.input);
