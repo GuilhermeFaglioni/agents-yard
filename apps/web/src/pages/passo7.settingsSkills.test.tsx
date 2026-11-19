@@ -23,6 +23,7 @@ const view = (api: ChatApi, isOwner = true) =>
         theme="dark"
         onTheme={() => {}}
         isOwner={isOwner}
+        tab="skills"
       />
     </Harness>,
   );
@@ -34,11 +35,10 @@ const fileOf = (text: string, name: string, size?: number) => {
 };
 
 describe('Configurações → Skills', () => {
-  it('só o dono vê a seção', async () => {
+  it('não-dono vê a lista, mas sem “＋ Nova skill”', async () => {
     view(createFakeChat().api, false);
-    expect(
-      screen.queryByRole('heading', { name: T('settingsSkills') }),
-    ).toBeNull();
+    expect(await screen.findAllByTestId('skill-row')).toHaveLength(4);
+    expect(screen.queryByText(`＋ ${T('skillNew')}`)).toBeNull();
   });
 
   it('lista com nome, quando usar e selo de escopo', async () => {
