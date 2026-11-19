@@ -42,6 +42,131 @@ type MigrationWarning struct {
 	ActivePath string
 }
 
+type SkillFile struct {
+	Name     string
+	Contents []byte
+}
+
+// PrepareExecution creates and validates the organization-scoped cwd and addDirs.
+// The separate tasks/<id> root remains supported for task drafts.
+func PrepareExecution(home, orgID, agentID, handle, cwd string, addDirs []string) (string, []string, []string, *MigrationWarning, error) {
+	if err := EnsureOrg(home, orgID); err != nil {
+		return "", nil, nil, nil, err
+	}
+	_, warning, err := PrepareAgent(home, orgID, agentID, handle)
+	if err != nil {
+		return "", nil, nil, nil, err
+	}
+	base, err := runnerHome(home)
+	if err != nil {
+		return "", nil, nil, warning, err
+	}
+	workDir, err := ensureAllowedDirectory(base, orgID, cwd)
+	if err != nil {
+		return "", nil, nil, warning, err
+	}
+	resolved := make([]string, 0, len(addDirs))
+	taskDirs := make([]string, 0, len(addDirs))
+	seen := make(map[string]struct{}, len(addDirs))
+	for _, relative := range addDirs {
+		var path string
+		if strings.HasPrefix(relative, "tasks/") {
+			path, err = ensureTaskDirectory(base, relative)
+			if err == nil {
+				taskDirs = append(taskDirs, path)
+			}
+		} else {
+			path, err = ensureAllowedDirectory(base, orgID, relative)
+		}
+		if err != nil {
+			return "", nil, nil, warning, err
+		}
+		if _, exists := seen[path]; exists {
+			continue
+		}
+		seen[path] = struct{}{}
+		resolved = append(resolved, path)
+	}
+	return workDir, resolved, taskDirs, warning, nil
+}
+
+func ensureAllowedDirectory(base, orgID, relative string) (string, error) {
+	if strings.Contains(relative, "\\") || filepath.IsAbs(relative) {
+		return "", fileError("invalid_path", "runner path must be relative")
+	}
+	parts := strings.Split(relative, "/")
+	if len(parts) < 3 || parts[0] != "orgs" || parts[1] != orgID {
+		return "", fileError("invalid_path", "runner path is outside the organization")
+	}
+	if len(parts) == 4 {
+		return ensureScopedDirectory(base, orgID, parts)
+	}
+	if len(parts) != 3 {
+		return "", fileError("invalid_path", "runner path is not an allowed root")
+	}
+	var directory string
+	switch parts[2] {
+	case "workspace":
+		directory = filepath.Join(base, "orgs", orgID, "workspace")
+	default:
+		return "", fileError("invalid_path", "runner path is not an allowed root")
+	}
+	if err := ensurePrivateDirectory(directory); err != nil {
+		return "", err
+	}
+	return directory, nil
+}
+
+func ensureScopedDirectory(base, orgID string, parts []string) (string, error) {
+	if len(parts) != 4 || parts[0] != "orgs" || parts[1] != orgID {
+		return "", fileError("invalid_path", "runner path is outside the organization")
+	}
+	var parent string
+	switch parts[2] {
+	case "skills":
+		if !safeID.MatchString(parts[3]) {
+			return "", fileError("invalid_path", "invalid skill path")
+		}
+		parent = filepath.Join(base, "orgs", orgID, "skills")
+	case "teams":
+		if !safeID.MatchString(parts[3]) {
+			return "", fileError("invalid_path", "invalid team path")
+		}
+		parent = filepath.Join(base, "orgs", orgID, "teams")
+	case "agents":
+		if !safeAgentID.MatchString(parts[3]) {
+			return "", fileError("invalid_path", "invalid agent path")
+		}
+		parent = filepath.Join(base, "orgs", orgID, "agents")
+	default:
+		return "", fileError("invalid_path", "runner path is not an allowed root")
+	}
+	if err := ensurePrivateDirectory(parent); err != nil {
+		return "", err
+	}
+	directory := filepath.Join(parent, parts[3])
+	if err := ensurePrivateDirectory(directory); err != nil {
+		return "", err
+	}
+	return directory, nil
+}
+
+func ensureTaskDirectory(base, relative string) (string, error) {
+	parts := strings.Split(relative, "/")
+	if len(parts) != 2 || parts[0] != "tasks" || !safeID.MatchString(parts[1]) {
+		return "", fileError("invalid_path", "task path must be tasks/<id>")
+	}
+	tasksRoot := filepath.Join(base, "tasks")
+	if err := ensurePrivateDirectory(tasksRoot); err != nil {
+		return "", err
+	}
+	directory := filepath.Join(tasksRoot, parts[1])
+	if err := ensurePrivateDirectory(directory); err != nil {
+		return "", err
+	}
+	return directory, nil
+}
+
 func fileError(code, message string) error {
 	return &Error{Code: code, Message: message}
 }
@@ -61,6 +186,7 @@ func EnsureOrg(home, orgID string) error {
 		filepath.Join(orgRoot, "workspace"),
 		filepath.Join(orgRoot, "teams"),
 		filepath.Join(orgRoot, "agents"),
+		filepath.Join(orgRoot, "skills"),
 	} {
 		if err := ensurePrivateDirectory(directory); err != nil {
 			return err
@@ -133,6 +259,129 @@ func PrepareAgent(home, orgID, agentID, handle string) (string, *MigrationWarnin
 		return "", nil, err
 	}
 	return destination, nil, nil
+}
+
+func MaterializeSkill(home, orgID, skillID, instructions string, files []SkillFile) (string, error) {
+	if !safeID.MatchString(skillID) {
+		return "", fileError("invalid_path", "invalid skill id")
+	}
+	if len(instructions) > MaxFileBytes {
+		return "", fileError("too_large", "skill instructions exceed 10 MiB")
+	}
+	if err := EnsureOrg(home, orgID); err != nil {
+		return "", err
+	}
+	base, err := runnerHome(home)
+	if err != nil {
+		return "", err
+	}
+	root, err := ensureScopedDirectory(base, orgID, []string{"orgs", orgID, "skills", skillID})
+	if err != nil {
+		return "", err
+	}
+	if err := atomicWrite(root, "SKILL.md", []byte(instructions)); err != nil {
+		return "", err
+	}
+	if err := clearSkillAttachments(root); err != nil {
+		return "", err
+	}
+	seen := map[string]struct{}{"skill.md": {}}
+	for _, file := range files {
+		parts, err := skillPathParts(file.Name)
+		if err != nil {
+			return "", err
+		}
+		key := strings.ToLower(strings.Join(parts, "/"))
+		if _, exists := seen[key]; exists {
+			return "", fileError("invalid_path", "duplicate skill file name")
+		}
+		seen[key] = struct{}{}
+		if len(file.Contents) > MaxFileBytes {
+			return "", fileError("too_large", "skill file exceeds 10 MiB")
+		}
+		targetRoot := root
+		for _, part := range parts[:len(parts)-1] {
+			targetRoot = filepath.Join(targetRoot, part)
+			if err := ensurePrivateDirectory(targetRoot); err != nil {
+				return "", err
+			}
+		}
+		if err := atomicWrite(targetRoot, parts[len(parts)-1], file.Contents); err != nil {
+			return "", err
+		}
+	}
+	return root, nil
+}
+
+func clearSkillAttachments(root string) error {
+	children, err := os.ReadDir(root)
+	if err != nil {
+		return mapFileError(err)
+	}
+	for _, child := range children {
+		if child.Name() == "SKILL.md" {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(root, child.Name())); err != nil {
+			return mapFileError(err)
+		}
+	}
+	return nil
+}
+
+func skillPathParts(name string) ([]string, error) {
+	if name == "" || strings.Contains(name, "\\") || strings.ContainsRune(name, '\x00') || filepath.IsAbs(name) {
+		return nil, fileError("invalid_path", "skill file name must be relative")
+	}
+	parts := strings.Split(name, "/")
+	for _, part := range parts {
+		if part == "" || part == "." || part == ".." || filepath.IsAbs(part) {
+			return nil, fileError("invalid_path", "invalid skill file name")
+		}
+	}
+	if strings.EqualFold(strings.Join(parts, "/"), "SKILL.md") {
+		return nil, fileError("invalid_path", "SKILL.md is reserved for skill instructions")
+	}
+	return parts, nil
+}
+
+func atomicWrite(parent, name string, contents []byte) error {
+	if err := requireDirectory(parent); err != nil {
+		return err
+	}
+	target := filepath.Join(parent, name)
+	if current, err := os.Lstat(target); err == nil {
+		if current.Mode()&os.ModeSymlink != 0 || current.IsDir() || !current.Mode().IsRegular() {
+			return fileError("invalid_path", "skill file path is not a regular file")
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return mapFileError(err)
+	}
+	file, err := os.CreateTemp(parent, ".yard-skill-write-*")
+	if err != nil {
+		return mapFileError(err)
+	}
+	temporary := file.Name()
+	defer os.Remove(temporary)
+	if err := file.Chmod(0600); err != nil {
+		file.Close()
+		return err
+	}
+	if _, err := file.Write(contents); err != nil {
+		file.Close()
+		return err
+	}
+	if err := file.Sync(); err != nil {
+		file.Close()
+		return err
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(temporary, target); err != nil {
+		return mapFileError(err)
+	}
+	return syncDirectory(parent)
 }
 
 func unusedLegacyPath(source string) (string, error) {

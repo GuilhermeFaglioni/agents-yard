@@ -76,10 +76,7 @@ it('A8: protocol v7 carries scoped runner paths and filesystem frames', async ()
   expect(toolResult.type).toBe('tool_result');
   expect(migrationConflict.type).toBe('agent.files_migration_conflict');
   expect(turn.prompt).toBe('Turn prompt');
-  expect(turn.addDirs).toEqual([
-    'orgs/org-1/workspace',
-    'tasks/0193abcd1234',
-  ]);
+  expect(turn.addDirs).toEqual(['orgs/org-1/workspace', 'tasks/0193abcd1234']);
   expect(fsList.root).toEqual({ kind: 'workspace' });
   expect(fsList.orgId).toBe('org-1');
   expect(fsResult.ok).toBe(true);
@@ -118,9 +115,9 @@ it('A8: protocol v7 carries scoped runner paths and filesystem frames', async ()
   expect(schema.$defs.hello.properties.protocolVersion.const).toBe(7);
   expect(schema.$defs.fsList.properties.orgId.type).toBe('string');
   expect(schema.$defs.fsList.required).toContain('orgId');
-  expect(
-    schema.$defs.agentFilesMigrationConflict.properties.type.const,
-  ).toBe('agent.files_migration_conflict');
+  expect(schema.$defs.agentFilesMigrationConflict.properties.type.const).toBe(
+    'agent.files_migration_conflict',
+  );
   expect(schema.$defs.brainTurnWire.properties.orgId.type).toBe('string');
   expect(schema.$defs.brainTurnWire.properties.cwd.type).toBe('string');
   expect(schema.$defs.brainTurnWire.properties.agent.properties.effort).toEqual(

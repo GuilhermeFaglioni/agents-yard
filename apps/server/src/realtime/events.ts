@@ -68,6 +68,20 @@ export type EventReference =
       orgId: string;
       agentId: string;
     }
+  | {
+      type: 'agent.files_migration_conflict';
+      orgId: string;
+      agentId: string;
+      legacyPath: string;
+      activePath: string;
+    }
+  | {
+      type: 'file.changed';
+      orgId: string;
+      root: import('@agents-yard/protocol').FsRoot;
+      path: string;
+      action: 'write' | 'mkdir' | 'move' | 'delete';
+    }
   | { type: 'agent.activity'; orgId: string; agentId: string }
   | { type: 'team.updated'; orgId: string; teamId: string }
   | { type: 'team.deleted'; orgId: string; teamId: string };

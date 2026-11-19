@@ -80,10 +80,11 @@ Migração `0015_*` ou posterior:
   leitura bem-sucedida do `SKILL.md` principal por `Read`, o engine registra uma única vez por
   skill/execução o passo `skill_used`. Skills não são consideradas usadas por aparecerem no prompt
   nem por leitura de arquivo de apoio.
-- O filesystem usa frames correlacionados por `id`: `fs.list {id,root,path}`,
-  `fs.read {id,root,path}`, `fs.write {id,root,path,contentBase64}`,
-  `fs.delete {id,root,path}`, `fs.mkdir {id,root,path}`,
-  `fs.move {id,root,from,to}`; resposta `fs.result {id,ok,result?}` ou erro
+- O filesystem usa frames correlacionados por `id`. Cada pedido inclui o `orgId` injetado pelo
+  hub autenticado: `fs.list {id,orgId,root,path}`, `fs.read {id,orgId,root,path}`,
+  `fs.write {id,orgId,root,path,contentBase64}`, `fs.delete {id,orgId,root,path}`,
+  `fs.mkdir {id,orgId,root,path}`, `fs.move {id,orgId,root,from,to}`; resposta
+  `fs.result {id,ok,result?}` ou erro
   `{id,ok:false,error:{code,message}}`.
   `root` é `{kind:'workspace'}` ou `{kind:'team'|'agent',id}`; caminhos são relativos à raiz.
 - O runner autentica a organização pela conexão, valida a raiz, cada segmento e o caminho resolvido.

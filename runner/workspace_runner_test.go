@@ -34,9 +34,9 @@ func TestV7TurnUsesOrganizationCwdAndOnlyMountedRootsAreWritable(t *testing.T) {
 	t.Setenv("SETTINGS_CAPTURE", settingsFile)
 
 	turn := brainTurnWire{
-		OrgID: "org-1",
-		RunID: "run-v7",
-		Agent: brainAgentWire{ID: "12345678-agent", Handle: "helper", Name: "Helper"},
+		OrgID:        "org-1",
+		RunID:        "run-v7",
+		Agent:        brainAgentWire{ID: "12345678-agent", Handle: "helper", Name: "Helper"},
 		SessionKey:   "agent:task",
 		SystemPrompt: "stable",
 		Prompt:       "read the workspace",
@@ -100,8 +100,8 @@ func TestV7TurnUsesOrganizationCwdAndOnlyMountedRootsAreWritable(t *testing.T) {
 	}
 	skillDir := filepath.Join(runnerHome, "orgs", "org-1", "skills", "skill-1")
 	for path, want := range map[string]string{
-		"SKILL.md":       "# Imported skill\n",
-		"refs/intro.md":  "attachment",
+		"SKILL.md":      "# Imported skill\n",
+		"refs/intro.md": "attachment",
 	} {
 		got, err := os.ReadFile(filepath.Join(skillDir, filepath.FromSlash(path)))
 		if err != nil || string(got) != want {

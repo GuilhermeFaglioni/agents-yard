@@ -5,8 +5,25 @@
  * and run json-schema-to-typescript to regenerate this file.
  */
 
-export type AgentsYardRunnerProtocolV6 =
-  Hello | Welcome | Ping | Pong | Request | Event | McpCall | McpResult | Result | Cancel;
+export type AgentsYardRunnerProtocolV7 =
+  | Hello
+  | Welcome
+  | Ping
+  | Pong
+  | Request
+  | Event
+  | McpCall
+  | McpResult
+  | Result
+  | Cancel
+  | FsList
+  | FsRead
+  | FsWrite
+  | FsDelete
+  | FsMkdir
+  | FsMove
+  | FsResult
+  | AgentFilesMigrationConflict;
 export type Result =
   | {
       type: "result";
@@ -33,11 +50,19 @@ export type BrainErrorCode =
   | "protocol"
   | "empty_reply"
   | "unknown";
+export type FsRoot =
+  | {
+      kind: "workspace";
+    }
+  | {
+      kind: "team" | "agent";
+      id: string;
+    };
 
 export interface Hello {
   type: "hello";
   token: string;
-  protocolVersion: 6;
+  protocolVersion: 7;
   os: string;
   arch: string;
   runnerVersion: string;
@@ -83,6 +108,20 @@ export interface BrainTurnWire {
   toolToken: string;
   tools?: string[];
   addDirs?: string[];
+  orgId: string;
+  cwd: string;
+  skills?: SkillWire[];
+}
+export interface SkillWire {
+  id: string;
+  name: string;
+  whenToUse: string;
+  instructionsMarkdown: string;
+  files: SkillFile[];
+}
+export interface SkillFile {
+  name: string;
+  contentBase64: string;
 }
 export interface Event {
   type: "event";
@@ -154,4 +193,73 @@ export interface BrainError {
 export interface Cancel {
   type: "cancel";
   id: string;
+}
+export interface FsList {
+  type: "fs.list";
+  id: string;
+  orgId: string;
+  root: FsRoot;
+  path: string;
+}
+export interface FsRead {
+  type: "fs.read";
+  id: string;
+  orgId: string;
+  root: FsRoot;
+  path: string;
+}
+export interface FsWrite {
+  type: "fs.write";
+  id: string;
+  orgId: string;
+  root: FsRoot;
+  path: string;
+  contentBase64: string;
+}
+export interface FsDelete {
+  type: "fs.delete";
+  id: string;
+  orgId: string;
+  root: FsRoot;
+  path: string;
+}
+export interface FsMkdir {
+  type: "fs.mkdir";
+  id: string;
+  orgId: string;
+  root: FsRoot;
+  path: string;
+}
+export interface FsMove {
+  type: "fs.move";
+  id: string;
+  orgId: string;
+  root: FsRoot;
+  from: string;
+  to: string;
+}
+export interface FsResult {
+  type: "fs.result";
+  id: string;
+  ok: boolean;
+  result?: unknown;
+  error?: FsError;
+}
+export interface FsError {
+  code:
+    | "machine_offline"
+    | "invalid_path"
+    | "not_found"
+    | "already_exists"
+    | "read_only"
+    | "too_large"
+    | "permission_denied"
+    | "internal";
+  message: string;
+}
+export interface AgentFilesMigrationConflict {
+  type: "agent.files_migration_conflict";
+  agentId: string;
+  legacyPath: string;
+  activePath: string;
 }
