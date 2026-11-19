@@ -36,6 +36,7 @@ async function fixture() {
   };
   const auth = createAuth(options);
   const eventBus = createMemoryEventBus();
+  const fileRequests: Array<{ orgId: string; frame: unknown }> = [];
   let deltaHandler: (
     event: import('@agents-yard/engine').EngineEvent & { type: 'run.delta' },
   ) => void | Promise<void> = () => {};
@@ -76,6 +77,22 @@ async function fixture() {
     auth,
     engine: { ...engine, gateway },
     eventBus,
+    fileOperation: async (orgId, frame) => {
+      fileRequests.push({ orgId, frame });
+      return {
+        type: 'fs.result',
+        id: 'runner-file-result',
+        ok: true,
+        result: {
+          file: {
+            name: 'notes.txt',
+            kind: 'file',
+            size: 2,
+            modifiedAt: '2026-11-19T00:00:00.000Z',
+          },
+        },
+      };
+    },
     trustedOrigins: ['http://localhost:3000'],
   });
   return {
@@ -84,6 +101,7 @@ async function fixture() {
     app,
     engine,
     eventBus,
+    fileRequests,
     setDeltaHandler: (handler: typeof deltaHandler) => {
       deltaHandler = handler;
     },
@@ -128,6 +146,55 @@ async function addMemberChannel(
 }
 
 describe('server API', () => {
+  it('lets an organization member mutate workspace files through the runner', async () => {
+    const { db, app, eventBus, fileRequests } = await fixture();
+    const session = await createTestSession(db);
+    const { orgId, memberId } = await addMemberChannel(db, session.user.id);
+    await db
+      .update(schema.members)
+      .set({ role: 'member' })
+      .where(eq(schema.members.id, memberId));
+    const events: import('./realtime/events').EventReference[] = [];
+    await eventBus.subscribe((event) => events.push(event));
+
+    const response = await app.request(
+      `/api/orgs/${orgId}/files/content`,
+      {
+        method: 'PUT',
+        headers: {
+          cookie: session.cookie,
+          origin: 'http://localhost:3000',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          root: 'workspace',
+          path: 'notes.txt',
+          contentBase64: 'aGk=',
+        }),
+      },
+    );
+
+    expect(response.status).toBe(200);
+    expect(fileRequests).toEqual([
+      {
+        orgId,
+        frame: {
+          type: 'fs.write',
+          root: { kind: 'workspace' },
+          path: 'notes.txt',
+          contentBase64: 'aGk=',
+        },
+      },
+    ]);
+    expect(events).toContainEqual({
+      type: 'file.changed',
+      orgId,
+      root: { kind: 'workspace' },
+      path: 'notes.txt',
+      action: 'write',
+    });
+  });
+
   it('A1: abre a mesma DM de pessoa com agente sob concorrência e a mantém privada', async () => {
     const { db, app, eventBus } = await fixture();
     const owner = await createTestSession(db);

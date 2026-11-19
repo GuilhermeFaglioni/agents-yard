@@ -25,6 +25,43 @@ afterEach(async () => {
 });
 
 describe('MachineHub', () => {
+  it('correlates filesystem operations with the authenticated v7 runner', async () => {
+    const { db, hub, socket } = await connectedHub();
+    cleanup.push(() => db.$client.close());
+    const operation = hub.fileOperation('org', {
+      type: 'fs.list',
+      root: { kind: 'workspace' },
+      path: '',
+    });
+    await waitFor(() =>
+      socket.sent.some((value) => JSON.parse(value).type === 'fs.list'),
+    );
+    const frame = JSON.parse(
+      socket.sent.find((value) => JSON.parse(value).type === 'fs.list') ??
+        'null',
+    );
+    expect(frame).toMatchObject({
+      type: 'fs.list',
+      root: { kind: 'workspace' },
+      path: '',
+    });
+    await hub.message(
+      socket,
+      JSON.stringify({
+        type: 'fs.result',
+        id: frame.id,
+        ok: true,
+        result: { entries: [] },
+      }),
+    );
+    await expect(operation).resolves.toEqual({
+      type: 'fs.result',
+      id: frame.id,
+      ok: true,
+      result: { entries: [] },
+    });
+  });
+
   it('preserves shared task directories and tool restrictions in runner requests', async () => {
     const { db, hub, socket } = await connectedHub();
     cleanup.push(() => db.$client.close());
@@ -50,6 +87,7 @@ describe('MachineHub', () => {
     );
 
     expect(frame.turn).toMatchObject({
+      orgId: 'org',
       addDirs: ['tasks/0193abcd1234'],
       tools: ['Read', 'Glob', 'Grep'],
     });
@@ -302,17 +340,21 @@ describe('MachineHub', () => {
     hub.open(v5);
     await hub.message(v5, JSON.stringify(hello(token, 5)));
     expect(v5.closed[0]?.code).toBe(1008);
+    const v6 = new FakeSocket();
+    hub.open(v6);
+    await hub.message(v6, JSON.stringify(hello(token, 6)));
+    expect(v6.closed[0]?.code).toBe(1008);
     const socket1 = new FakeSocket();
     hub.open(socket1);
     await hub.message(socket1, JSON.stringify(hello(token)));
     expect(JSON.parse(socket1.sent[0] ?? 'null')).toEqual({
       type: 'welcome',
-      protocolVersion: 6,
+      protocolVersion: 7,
       machineId: 'machine',
     });
     expect((await db.select().from(schema.machines))[0]).toMatchObject({
       online: true,
-      protocolVersion: 6,
+      protocolVersion: 7,
     });
     now += 1;
     await hub.message(socket1, JSON.stringify({ type: 'ping', ts: 25 }));
@@ -323,7 +365,7 @@ describe('MachineHub', () => {
     expect((await db.select().from(schema.machines))[0]?.lastSeenAt).toEqual(
       new Date(1000),
     );
-    await hub.message(socket1, 'x'.repeat(1024 * 1024 + 1));
+    await hub.message(socket1, 'x'.repeat(16 * 1024 * 1024 + 1));
     expect(socket1.closed.at(-1)?.code).toBe(1009);
     const socket2 = new FakeSocket();
     hub.open(socket2);
@@ -896,7 +938,7 @@ describe('MachineHub', () => {
   });
 });
 
-function hello(token: string, protocolVersion: number = 6) {
+function hello(token: string, protocolVersion: number = 7) {
   return {
     type: 'hello',
     token,
