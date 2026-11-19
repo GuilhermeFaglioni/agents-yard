@@ -2044,7 +2044,10 @@ export function createRunHandlers({
     const skillPrompt = skills.length
       ? `Skills disponíveis (use Read para ler SKILL.md quando relevante):\n${skills.map(({ id, name, whenToUse }) => `- ${name}: ${whenToUse} (../../skills/${id}/SKILL.md)`).join('\n')}\n`
       : '';
-    const skillNameMatch = trigger.body.match(/(?:^|\s)\/([\w-]+)/);
+    const skillNameMatch =
+      trigger.authorKind === 'member'
+        ? trigger.body.match(/(?:^|[^\w-])\/([\w-]+)/)
+        : null;
     if (skillNameMatch) {
       const requestedName = skillNameMatch[1];
       if (requestedName) {
