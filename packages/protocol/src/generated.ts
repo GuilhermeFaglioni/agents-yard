@@ -111,6 +111,8 @@ export interface BrainTurnWire {
   orgId: string;
   cwd: string;
   skills?: SkillWire[];
+  verify?: boolean;
+  verifyRoots?: string[];
 }
 export interface SkillWire {
   id: string;

@@ -136,7 +136,9 @@ export type TaskEventKind =
   | 'edited'
   | 'waiting_children'
   | 'message_sent'
-  | 'run_summary';
+  | 'run_summary'
+  | 'review_verdict'
+  | 'fix_round';
 export type TaskDTO = {
   id: string;
   channelId: string | null;
@@ -166,7 +168,7 @@ export type TaskDTO = {
         handle?: string;
         avatar?: unknown | null;
       };
-  verifier: { id: string; handle: string; name: string };
+  verifier: { id: string; handle: string; name: string } | null;
   createdBy: { kind: 'member' | 'agent'; id: string; name: string };
   sourceMessageId: string | null;
   origin: {

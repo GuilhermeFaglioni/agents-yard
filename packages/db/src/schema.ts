@@ -480,9 +480,7 @@ export const tasks = pgTable(
     assigneeAgentId: text('assignee_agent_id').references(() => agents.id),
     assigneeTeamId: text('assignee_team_id').references(() => teams.id),
     assigneeMemberId: text('assignee_member_id').references(() => members.id),
-    verifierAgentId: text('verifier_agent_id')
-      .notNull()
-      .references(() => agents.id),
+    verifierAgentId: text('verifier_agent_id').references(() => agents.id),
     createdByMemberId: text('created_by_member_id').references(
       () => members.id,
     ),
@@ -570,7 +568,7 @@ export const taskEvents = pgTable(
     unique('task_events_task_seq_unique').on(table.taskId, table.seq),
     check(
       'task_events_kind_check',
-      sql`${table.kind} in ('created', 'started', 'submitted', 'approved', 'rejected', 'blocked', 'unblocked', 'child_blocked', 'commented', 'canceled', 'reminded', 'edited', 'waiting_children', 'message_sent', 'run_summary')`,
+      sql`${table.kind} in ('created', 'started', 'submitted', 'approved', 'rejected', 'blocked', 'unblocked', 'child_blocked', 'commented', 'canceled', 'reminded', 'edited', 'waiting_children', 'message_sent', 'run_summary', 'review_verdict', 'fix_round')`,
     ),
   ],
 );

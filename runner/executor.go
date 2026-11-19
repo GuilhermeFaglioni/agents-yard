@@ -34,6 +34,8 @@ type brainTurnWire struct {
 	CWD             string         `json:"cwd"`
 	AddDirs         []string       `json:"addDirs,omitempty"`
 	Skills          []skillWire    `json:"skills,omitempty"`
+	Verify          bool           `json:"verify,omitempty"`
+	VerifyRoots     []string       `json:"verifyRoots,omitempty"`
 }
 
 type skillWire struct {
@@ -229,6 +231,9 @@ func runTurnWithTimeoutAndMCPAndMigration(ctx context.Context, turn brainTurnWir
 	if ctx.Err() != nil {
 		return failTurn("canceled", "turn canceled", false)
 	}
+	if turn.Verify && turn.OrgID == "" {
+		return failTurn("protocol", "verify requires an organization workspace", false)
+	}
 	bin := os.Getenv("CLAUDE_BIN")
 	if bin == "" {
 		bin = "claude"
@@ -247,48 +252,78 @@ func runTurnWithTimeoutAndMCPAndMigration(ctx context.Context, turn brainTurnWir
 		if runnerHome == "" {
 			runnerHome = filepath.Join(userHome(), ".agents-yard-runner")
 		}
+		if turn.Verify && len(turn.Skills) > 0 {
+			return failTurn("protocol", "verify cannot mount persistent skills", false)
+		}
 		for _, skill := range turn.Skills {
 			eligibleSkillIDs[skill.ID] = struct{}{}
 		}
-		if err := workspace.PruneSkills(runnerHome, turn.OrgID, eligibleSkillIDs); err != nil {
-			return failTurn("protocol", err.Error(), false)
-		}
-		var warning *workspace.MigrationWarning
-		workDir, addDirs, taskDirs, warning, err = workspace.PrepareExecution(
-			runnerHome, turn.OrgID, turn.Agent.ID, turn.Agent.Handle, turn.CWD, turn.AddDirs,
-		)
-		if err != nil {
-			return failTurn("protocol", err.Error(), false)
-		}
-		if warning != nil && migration != nil {
-			if err := migration(*warning); err != nil {
-				return failTurn("unknown", "could not report agent folder migration conflict", true)
+		if turn.Verify {
+			// Verification must not prepare, chmod, migrate, or prune anything in the
+			// persistent runner home. It reads only the already-existing source roots.
+			if len(turn.VerifyRoots) == 0 {
+				return failTurn("protocol", "verify requires at least one source root", false)
 			}
-		}
-		for _, skill := range turn.Skills {
-			files := make([]workspace.SkillFile, 0, len(skill.Files))
-			for _, file := range skill.Files {
-				if len(file.ContentBase64) > 13_981_016 {
-					return failTurn("protocol", "skill attachment exceeds 10 MiB", false)
+			for _, relative := range turn.VerifyRoots {
+				if err := validateVerifyRoot(turn.OrgID, relative); err != nil {
+					return failTurn("protocol", err.Error(), false)
 				}
-				contents, err := base64.StdEncoding.Strict().DecodeString(file.ContentBase64)
-				if err != nil {
-					return failTurn("protocol", "skill attachment is not valid base64", false)
-				}
-				files = append(files, workspace.SkillFile{Name: file.Name, Contents: contents})
 			}
-			skillDir, err := workspace.MaterializeSkill(
-				runnerHome,
-				turn.OrgID,
-				skill.ID,
-				skill.InstructionsMarkdown,
-				files,
+			runnerHomeAbs, absErr := filepath.Abs(runnerHome)
+			if absErr != nil {
+				return failTurn("protocol", "invalid runner home", false)
+			}
+			verifyDir, cleanup, copyErr := copyVerifyRoots(runnerHomeAbs, turn.VerifyRoots)
+			if copyErr != nil {
+				return failTurn("protocol", copyErr.Error(), false)
+			}
+			defer cleanup()
+			workDir, addDirs, taskDirs = verifyDir, []string{verifyDir}, nil
+			if err := os.Mkdir(filepath.Join(verifyDir, ".tmp"), 0700); err != nil {
+				return failTurn("unknown", "could not prepare verifier temporary directory", false)
+			}
+			turn.Prompt = rewriteVerifyPaths(turn.Prompt, runnerHomeAbs, verifyDir, turn.VerifyRoots)
+		} else {
+			if err := workspace.PruneSkills(runnerHome, turn.OrgID, eligibleSkillIDs); err != nil {
+				return failTurn("protocol", err.Error(), false)
+			}
+			var warning *workspace.MigrationWarning
+			workDir, addDirs, taskDirs, warning, err = workspace.PrepareExecution(
+				runnerHome, turn.OrgID, turn.Agent.ID, turn.Agent.Handle, turn.CWD, turn.AddDirs,
 			)
 			if err != nil {
 				return failTurn("protocol", err.Error(), false)
 			}
-			addDirs = append(addDirs, skillDir)
-			skillDirs[skillDir] = struct{}{}
+			if warning != nil && migration != nil {
+				if err := migration(*warning); err != nil {
+					return failTurn("unknown", "could not report agent folder migration conflict", true)
+				}
+			}
+			for _, skill := range turn.Skills {
+				files := make([]workspace.SkillFile, 0, len(skill.Files))
+				for _, file := range skill.Files {
+					if len(file.ContentBase64) > 13_981_016 {
+						return failTurn("protocol", "skill attachment exceeds 10 MiB", false)
+					}
+					contents, err := base64.StdEncoding.Strict().DecodeString(file.ContentBase64)
+					if err != nil {
+						return failTurn("protocol", "skill attachment is not valid base64", false)
+					}
+					files = append(files, workspace.SkillFile{Name: file.Name, Contents: contents})
+				}
+				skillDir, err := workspace.MaterializeSkill(
+					runnerHome,
+					turn.OrgID,
+					skill.ID,
+					skill.InstructionsMarkdown,
+					files,
+				)
+				if err != nil {
+					return failTurn("protocol", err.Error(), false)
+				}
+				addDirs = append(addDirs, skillDir)
+				skillDirs[skillDir] = struct{}{}
+			}
 		}
 	} else {
 		if len(turn.Skills) > 0 {
@@ -329,14 +364,21 @@ func runTurnWithTimeoutAndMCPAndMigration(ctx context.Context, turn brainTurnWir
 		return failTurn("unknown", "could not close system prompt file", false)
 	}
 	writeDirs := []string(nil)
-	if turnHasWriteTools(turn.Tools) {
+	if turn.Verify {
+		writeDirs = []string{workDir}
+	} else if turnHasWriteTools(turn.Tools) {
 		for _, directory := range addDirs {
 			if _, readOnly := skillDirs[directory]; !readOnly {
 				writeDirs = append(writeDirs, directory)
 			}
 		}
 	}
-	sandboxSettingsPath, err := createSandboxSettingsFile(turn.OrgID, eligibleSkillIDs, writeDirs...)
+	var sandboxSettingsPath string
+	if turn.Verify {
+		sandboxSettingsPath, err = createVerifySandboxSettingsFile(turn.OrgID, eligibleSkillIDs, writeDirs...)
+	} else {
+		sandboxSettingsPath, err = createSandboxSettingsFile(turn.OrgID, eligibleSkillIDs, writeDirs...)
+	}
 	if err != nil {
 		return failTurn("unknown", "could not create sandbox settings file", false)
 	}
@@ -355,7 +397,11 @@ func runTurnWithTimeoutAndMCPAndMigration(ctx context.Context, turn brainTurnWir
 	if turn.Tools != nil {
 		nativeTools = strings.Join(turn.Tools, ",")
 	}
-	args := []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--setting-sources", "", "--restricted", "--disable-slash-commands", "--no-chrome", "--tools", nativeTools, "--permission-mode", "manual", "--permission-prompts", "host"}
+	permissionMode := "manual"
+	if turn.Verify {
+		permissionMode = "dontAsk"
+	}
+	args := []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--setting-sources", "", "--restricted", "--disable-slash-commands", "--no-chrome", "--tools", nativeTools, "--permission-mode", permissionMode, "--permission-prompts", "host"}
 	if bridge != nil {
 		args = append(args, "--mcp-config", bridge.configPath, "--strict-mcp-config", "--allowedTools", "mcp__yard", "--permission-prompt-tool", "mcp__yard__permission")
 	}
@@ -376,6 +422,9 @@ func runTurnWithTimeoutAndMCPAndMigration(ctx context.Context, turn brainTurnWir
 	cmd := exec.Command(bin, args...)
 	cmd.Dir = workDir
 	cmd.Env = append(os.Environ(), "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1", "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1")
+	if turn.Verify {
+		cmd.Env = append(cmd.Env, "TMPDIR="+filepath.Join(workDir, ".tmp"))
+	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -666,6 +715,14 @@ func validAgentIDPrefix(value string) bool {
 }
 
 func createSandboxSettingsFile(orgID string, eligibleSkills map[string]struct{}, allowWritePaths ...string) (string, error) {
+	return createSandboxSettingsFileMode(orgID, eligibleSkills, false, allowWritePaths...)
+}
+
+func createVerifySandboxSettingsFile(orgID string, eligibleSkills map[string]struct{}, allowWritePaths ...string) (string, error) {
+	return createSandboxSettingsFileMode(orgID, eligibleSkills, true, allowWritePaths...)
+}
+
+func createSandboxSettingsFileMode(orgID string, eligibleSkills map[string]struct{}, verify bool, allowWritePaths ...string) (string, error) {
 	// Sem home absoluta o denyRead viraria relativo e não protegeria nada: falha fechado.
 	if home, err := os.UserHomeDir(); err != nil || !filepath.IsAbs(home) {
 		return "", fmt.Errorf("sandbox: home do usuário indisponível")
@@ -736,7 +793,7 @@ func createSandboxSettingsFile(orgID string, eligibleSkills map[string]struct{},
 	settings.AutoMemoryEnabled = false
 	settings.Sandbox.Enabled = true
 	settings.Sandbox.AutoAllowBashIfSandboxed = true
-	settings.Sandbox.AllowUnsandboxedCommands = true
+	settings.Sandbox.AllowUnsandboxedCommands = !verify
 	settings.Sandbox.Filesystem.DenyRead = denyRead
 	settings.Sandbox.Filesystem.AllowWrite = append([]string(nil), allowWritePaths...)
 	settings.Sandbox.Network.AllowedDomains = []string{

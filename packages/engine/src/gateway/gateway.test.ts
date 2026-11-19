@@ -861,12 +861,14 @@ it('permite leitura da pasta do responsável apenas durante verify', async () =>
     const runnerHome = '/runner/.agents-yard-runner';
     const ownerPath = `${runnerHome}/orgs/${f.orgId}/agents/${f.yardieId}`;
     const sharedPath = `${runnerHome}/tasks/${root.id.slice(0, 12)}`;
-    const verifierPath = `${runnerHome}/orgs/${f.orgId}/agents/${f.yardieId}`;
-    const teamPath = `${runnerHome}/orgs/${f.orgId}/teams/${team.id}`;
+    const verifierPath = '/tmp/agents-yard-verify';
+    const copyOwnerPath = `${verifierPath}/orgs/${f.orgId}/agents/${f.yardieId}`;
+    const copySharedPath = `${verifierPath}/tasks/${root.id.slice(0, 12)}`;
+    const copyTeamPath = `${verifierPath}/orgs/${f.orgId}/teams/${team.id}`;
     const otherAgentPath = `${runnerHome}/orgs/${f.orgId}/agents/other-agent-id`;
     const read = await gateway.permission(ctx, {
       tool: 'Read',
-      input: { file_path: `${ownerPath}/README.md` },
+      input: { file_path: `${copyOwnerPath}/README.md` },
       workdir: verifierPath,
       home: '/runner',
     });
@@ -874,7 +876,7 @@ it('permite leitura da pasta do responsável apenas durante verify', async () =>
     expect(
       await gateway.permission(ctx, {
         tool: 'Read',
-        input: { file_path: `${teamPath}/handlers.go` },
+        input: { file_path: `${copyTeamPath}/handlers.go` },
         workdir: verifierPath,
         home: '/runner',
       }),
@@ -882,7 +884,7 @@ it('permite leitura da pasta do responsável apenas durante verify', async () =>
     expect(
       await gateway.permission(ctx, {
         tool: 'Read',
-        input: { file_path: `${sharedPath}/README.md` },
+        input: { file_path: `${copySharedPath}/README.md` },
         workdir: verifierPath,
         home: '/runner',
       }),
@@ -890,11 +892,11 @@ it('permite leitura da pasta do responsável apenas durante verify', async () =>
     for (const req of [
       {
         tool: 'Glob',
-        input: { path: ownerPath, pattern: '*.md' },
+        input: { path: copyOwnerPath, pattern: '*.md' },
       },
       {
         tool: 'Grep',
-        input: { path: ownerPath, pattern: 'TODO', glob: '*.md' },
+        input: { path: copyOwnerPath, pattern: 'TODO', glob: '*.md' },
       },
     ]) {
       expect(
@@ -913,6 +915,17 @@ it('permite leitura da pasta do responsável apenas durante verify', async () =>
     });
     expect(write.behavior).toBe('deny');
     expect(
+      await gateway.permission(ctx, {
+        tool: 'Write',
+        input: {
+          file_path: `${copyOwnerPath}/README.md`,
+          content: 'temporary result',
+        },
+        workdir: verifierPath,
+        home: '/runner',
+      }),
+    ).toMatchObject({ behavior: 'allow' });
+    expect(
       (
         await gateway.permission(ctx, {
           tool: 'Write',
@@ -928,21 +941,47 @@ it('permite leitura da pasta do responsável apenas durante verify', async () =>
     const edit = await gateway.permission(ctx, {
       tool: 'Edit',
       input: {
-        file_path: `${ownerPath}/README.md`,
+        file_path: `${copyOwnerPath}/README.md`,
         old_string: 'before',
         new_string: 'after',
       },
       workdir: verifierPath,
       home: '/runner',
     });
-    expect(edit.behavior).toBe('deny');
+    expect(edit.behavior).toBe('allow');
     const notebookEdit = await gateway.permission(ctx, {
       tool: 'NotebookEdit',
-      input: { notebook_path: `${ownerPath}/notes.ipynb` },
+      input: { notebook_path: `${copyOwnerPath}/notes.ipynb` },
       workdir: verifierPath,
       home: '/runner',
     });
-    expect(notebookEdit.behavior).toBe('deny');
+    expect(notebookEdit.behavior).toBe('allow');
+    expect(
+      await gateway.permission(ctx, {
+        tool: 'Bash',
+        input: { command: 'go test ./...', dangerouslyDisableSandbox: false },
+        workdir: verifierPath,
+        home: '/runner',
+      }),
+    ).toMatchObject({ behavior: 'allow' });
+    expect(
+      await gateway.permission(ctx, {
+        tool: 'Bash',
+        input: {
+          command: 'touch /tmp/outside',
+          dangerouslyDisableSandbox: true,
+        },
+        workdir: verifierPath,
+        home: '/runner',
+      }),
+    ).toMatchObject({ behavior: 'deny' });
+    const outsideVerify = await gateway.permission(ctx, {
+      tool: 'Read',
+      input: { file_path: `${otherAgentPath}/README.md` },
+      workdir: verifierPath,
+      home: '/runner',
+    });
+    expect(outsideVerify.behavior).toBe('deny');
     await f.db
       .update(schema.agentRuns)
       .set({ reason: 'task' })
@@ -951,13 +990,13 @@ it('permite leitura da pasta do responsável apenas durante verify', async () =>
       .update(schema.tasks)
       .set({ status: 'in_progress' })
       .where(eq(schema.tasks.id, task.id));
-    const outsideVerify = await gateway.permission(ctx, {
+    const outsideTask = await gateway.permission(ctx, {
       tool: 'Read',
       input: { file_path: `${otherAgentPath}/README.md` },
       workdir: verifierPath,
       home: '/runner',
     });
-    expect(outsideVerify.behavior).not.toBe('allow');
+    expect(outsideTask.behavior).not.toBe('allow');
 
     const taskRead = await gateway.permission(ctx, {
       tool: 'Read',
@@ -991,7 +1030,7 @@ it('permite leitura da pasta do responsável apenas durante verify', async () =>
       .update(schema.agentRuns)
       .set({ agentId: outsiderId })
       .where(eq(schema.agentRuns.id, runId));
-    const outsideTask = await gateway.permission(
+    const unrelatedTaskAccess = await gateway.permission(
       { ...ctx, agentId: outsiderId },
       {
         tool: 'Read',
@@ -1000,7 +1039,7 @@ it('permite leitura da pasta do responsável apenas durante verify', async () =>
         home: '/runner',
       },
     );
-    expect(outsideTask.behavior).toBe('deny');
+    expect(unrelatedTaskAccess.behavior).toBe('deny');
     expect(
       await f.db
         .select({ id: schema.approvals.id })

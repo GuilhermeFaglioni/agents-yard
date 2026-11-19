@@ -8,7 +8,11 @@ import { MessageList } from './MessageList';
 import { TaskBoard } from './TaskBoard';
 import { TaskCard } from './TaskCard';
 import { TaskForm } from './TaskForm';
-import { type TaskDetailProps, TaskDetailView } from './TaskPanel';
+import {
+  type TaskDetailProps,
+  TaskActivityView,
+  TaskDetailView,
+} from './TaskPanel';
 
 const render = (el: React.ReactElement) =>
   renderToString(<I18nextProvider i18n={i18n}>{el}</I18nextProvider>);
@@ -35,6 +39,56 @@ const detail = (
 });
 
 describe('passo 4: UI de tarefas', () => {
+  it('mostra vereditos e rodadas de revisão traduzidos na Atividade', async () => {
+    const originalLanguage = i18n.language;
+    const events = [
+      eventFixture({
+        seq: 1,
+        kind: 'review_verdict',
+        data: {
+          verdict: 'changes_requested',
+          findings: ['Add the missing test'],
+        },
+      }),
+      eventFixture({
+        seq: 2,
+        kind: 'fix_round',
+        data: { round: 1 },
+      }),
+    ];
+    try {
+      await i18n.changeLanguage('pt-BR');
+      const pt = render(
+        <TaskActivityView
+          events={events}
+          feed={{}}
+          taskId="t1"
+          agentName={() => 'Revisor'}
+        />,
+      );
+      expect(pt).toContain('veredito de revisão');
+      expect(pt).toContain('mudanças solicitadas: Add the missing test');
+      expect(pt).toContain('ciclo de correção');
+      expect(pt).toContain('rodada 1 iniciada');
+
+      await i18n.changeLanguage('en-US');
+      const en = render(
+        <TaskActivityView
+          events={events}
+          feed={{}}
+          taskId="t1"
+          agentName={() => 'Reviewer'}
+        />,
+      );
+      expect(en).toContain('review verdict');
+      expect(en).toContain('changes requested: Add the missing test');
+      expect(en).toContain('fix round');
+      expect(en).toContain('round 1 started');
+    } finally {
+      await i18n.changeLanguage(originalLanguage);
+    }
+  });
+
   it('A2: cartão blocked mostra motivo em alerta e o status', () => {
     const html = render(
       <TaskCard

@@ -340,6 +340,7 @@ async function ensureTaskVerifyRun(
   task: typeof schema.tasks.$inferSelect,
 ) {
   if (task.status !== 'in_review') return null;
+  if (!task.verifierAgentId) return null;
   const [activeVerify] = await tx
     .select({ id: schema.agentRuns.id })
     .from(schema.agentRuns)
@@ -881,7 +882,7 @@ async function buildContext(
               ),
             )
             .orderBy(schema.agents.handle);
-          teamPrompt = `Você lidera o time ${team.name} (membros: ${members.map(({ handle }) => `@${handle}`).join(', ')}). Distribua o trabalho criando subtarefas com \`create_task\` para os membros (ou faça você mesmo o que for seu) e escreva os entregáveis na pasta compartilhada da tarefa indicada no prompt, para que os outros membros possam acessá-los. Ordene subtarefas dependentes ou crie-as somente depois que suas dependências terminarem. Se uma filha ficar impedida aguardando outra, use \`resume_task\` quando a dependência estiver satisfeita em vez de deixá-la bloqueada. Depois de distribuir, termine o turno; você será chamado quando as subtarefas terminarem. Não reporte impedimento só por estar esperando. Conclua a tarefa principal quando as subtarefas estiverem prontas.`;
+          teamPrompt = `Você lidera o time ${team.name} (membros: ${members.map(({ handle }) => `@${handle}`).join(', ')}). Divida o trabalho por arquivo ou área e ordene subtarefas dependentes. Use \`create_task\` para delegar e sempre crie uma subtarefa de revisão independente. Aja sobre os apontamentos com subtarefas de correção e nova revisão até aprovação. Entregáveis ficam somente na pasta do time; \`tasks/<raiz>\` é scratch, não copie arquivos para lá. Ao concluir, avise o canal de origem com \`send_message\`.`;
         }
       }
       const taskEvents = await db
@@ -896,6 +897,25 @@ async function buildContext(
         submitted?.data && typeof submitted.data === 'object'
           ? (submitted.data as Record<string, unknown>)
           : {};
+      const [rootTeam] = task.rootTaskId
+        ? await db
+            .select({ id: schema.teams.id })
+            .from(schema.teams)
+            .innerJoin(
+              schema.tasks,
+              eq(schema.tasks.assigneeTeamId, schema.teams.id),
+            )
+            .where(
+              and(
+                eq(schema.tasks.id, task.rootTaskId),
+                isNull(schema.teams.deletedAt),
+              ),
+            )
+        : [];
+      const teamMemberGuidance =
+        rootTeam && !teamPrompt
+          ? 'Esta tarefa pertence a uma árvore de time. Grave entregáveis somente na pasta do time; tasks/<raiz> é scratch e não deve receber cópias. Avise o responsável se houver bloqueios.'
+          : '';
       const treeTasks: {
         id: string;
         parentTaskId: string | null;
@@ -1074,8 +1094,14 @@ async function buildContext(
         ...task.criteria.map(({ id, text }) => `[${id}] ${text}`),
         ...(run.reason === 'task'
           ? [
-              ...(teamPrompt ? [teamPrompt] : []),
-              'Ao terminar chame complete_task com evidência por critério; se não puder, report_blocker.',
+              ...(teamPrompt
+                ? [teamPrompt]
+                : teamMemberGuidance
+                  ? [teamMemberGuidance]
+                  : []),
+              task.parentTaskId
+                ? 'Se esta é a subtarefa de revisão, confira os entregáveis e chame submit_review com verdict=approved ou changes_requested e os apontamentos. Nas demais subtarefas, chame complete_task com evidência por critério. Se não puder terminar, use report_blocker.'
+                : 'Ao terminar chame complete_task com evidência por critério; se não puder, report_blocker.',
               'Se a tarefa pede comunicar algo no chat, use `send_message`; seu texto final não aparece no chat.',
             ]
           : [
@@ -1092,7 +1118,7 @@ async function buildContext(
                     return `[${String(evidence.criterionId ?? '')}] ${String(evidence.text ?? '')}`;
                   })
                 : []),
-              `Verifique cada critério (pode ler arquivos na pasta do responsável: ${taskDir}${teamDir ? `; pasta do time da tarefa: ${teamDir}` : ''}). Você não executa a tarefa nem cria arquivos; só lê e dá o veredito com approve_task ou reject_task. Aprove se todos foram atendidos; senão reprove listando os critérios que falharam e o motivo.`,
+              `Verifique cada critério na cópia temporária das raízes relevantes (responsável: ${taskDir}${teamDir ? `; time: ${teamDir}` : ''}). Rode os comandos citados nos critérios, incluindo testes, vet e build. Não confie no resultado relatado; rejeite critérios que não possam ser verificados. Dê o veredito com approve_task ou reject_task.`,
             ]),
       ].filter(Boolean);
       taskHistoryLines = [];
@@ -1110,6 +1136,17 @@ async function buildContext(
             .replace(/[.!?]+$/, '');
           taskHistoryLines.push(
             `O verificador reprovou: ${reason}. Critérios não atendidos: ${failed}`,
+          );
+        } else if (event.kind === 'review_verdict') {
+          const findings = Array.isArray(data.findings)
+            ? data.findings.map(String).join('; ')
+            : '';
+          taskHistoryLines.push(
+            `Veredito formal da revisão: ${String(data.verdict ?? 'desconhecido')}. Apontamentos: ${findings || 'nenhum'}. Ciclo ${String(data.round ?? '?')}.`,
+          );
+        } else if (event.kind === 'fix_round') {
+          taskHistoryLines.push(
+            `Ciclo de correção ${String(data.round ?? '?')} aberto; crie subtarefas para cada apontamento e agende nova revisão.`,
           );
         } else if (event.kind === 'edited') {
           let person = 'Pessoa';
@@ -2098,13 +2135,38 @@ export function createRunHandlers({
         }
       }
     }
+    let teamSystemPrompt = '';
+    if (run.reason === 'task' && run.taskId) {
+      const [activeTask] = await db
+        .select({ rootTaskId: schema.tasks.rootTaskId })
+        .from(schema.tasks)
+        .where(eq(schema.tasks.id, run.taskId));
+      const rootId = activeTask?.rootTaskId ?? run.taskId;
+      const [rootTask] = await db
+        .select({ assigneeTeamId: schema.tasks.assigneeTeamId })
+        .from(schema.tasks)
+        .where(eq(schema.tasks.id, rootId));
+      if (rootTask?.assigneeTeamId) {
+        const [team] = await db
+          .select({
+            name: schema.teams.name,
+            leaderAgentId: schema.teams.leaderAgentId,
+          })
+          .from(schema.teams)
+          .where(eq(schema.teams.id, rootTask.assigneeTeamId));
+        if (team && team.leaderAgentId === run.agentId)
+          teamSystemPrompt = `Árvore do time ${team.name}: divida por arquivo ou área, ordene dependências e sempre crie uma subtarefa de revisão independente. Corrija cada apontamento com subtarefas e peça nova revisão até aprovação. Entregáveis somente na pasta do time; tasks/<raiz> é scratch, sem cópias. Ao concluir, avise o canal de origem com send_message.\n`;
+        else if (team)
+          teamSystemPrompt = `Árvore do time ${team.name}: grave entregáveis somente na pasta do time; tasks/<raiz> é scratch, sem cópias. Reporte bloqueios ao responsável.\n`;
+      }
+    }
     const systemPrompt =
       run.reason === 'verify'
-        ? 'Você é um verificador independente. Apenas leia as evidências e dê o veredito da tarefa; não a execute nem altere ou crie arquivos.'
-        : `Você é ${agent.name} (@${agent.handle}).\n${agent.instructions}\n${agent.memory ? `Sua memória: ${agent.memory}\n` : ''}${teamMemoryPrompt}${skillPrompt}Responda em texto e no idioma de quem escreveu.\n${WORK_RULES}`;
+        ? 'Você é um verificador independente. Confira os critérios em uma cópia descartável e executável. O cwd começa na raiz da cópia; entre na pasta do responsável ou do time indicada no prompt antes de rodar os comandos citados nos critérios. Rejeite critérios que não possam ser verificados; não aceite resultados relatados sem executar. Escreva somente na cópia temporária.'
+        : `Você é ${agent.name} (@${agent.handle}).\n${agent.instructions}\n${agent.memory ? `Sua memória: ${agent.memory}\n` : ''}${teamMemoryPrompt}${skillPrompt}${teamSystemPrompt}Responda em texto e no idioma de quem escreveu.\n${WORK_RULES}`;
     const tools =
       run.reason === 'verify'
-        ? ['Read', 'Glob', 'Grep']
+        ? ['Read', 'Glob', 'Grep', 'Bash']
         : (agent.tools ?? ['Read', 'Glob', 'Grep', 'Write', 'Edit', 'Bash']);
     const sessionPromptHash = createHash('sha256')
       .update(JSON.stringify({ systemPrompt, tools, skills }))
@@ -2291,6 +2353,28 @@ export function createRunHandlers({
       prompt,
       cwd,
       addDirs: mountedRoots,
+      ...(run.reason === 'verify'
+        ? {
+            verify: true,
+            verifyRoots: [
+              ...(taskWorkspace?.assigneeTeamId
+                ? [`orgs/${run.orgId}/teams/${taskWorkspace.assigneeTeamId}`]
+                : []),
+              ...(taskWorkspace?.assigneeAgentId
+                ? [`orgs/${run.orgId}/agents/${taskWorkspace.assigneeAgentId}`]
+                : []),
+              ...(treeRootWorkspace?.assigneeTeamId &&
+              treeRootWorkspace.assigneeTeamId !== taskWorkspace?.assigneeTeamId
+                ? [
+                    `orgs/${run.orgId}/teams/${treeRootWorkspace.assigneeTeamId}`,
+                  ]
+                : []),
+              ...(started.rootTaskId
+                ? [`tasks/${started.rootTaskId.slice(0, 12)}`]
+                : []),
+            ],
+          }
+        : {}),
       skills,
       tools,
       toolToken: randomBytes(32).toString('base64url'),

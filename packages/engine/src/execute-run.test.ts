@@ -2593,7 +2593,7 @@ it('waits for task children without reminders and wakes the owner after the last
       title: 'Write release notes',
       criteria: ['Release notes are written'],
       assigneeAgentId: f.yardieId,
-      verifierAgentId: f.yardieId,
+      verifierAgentId: f.outsiderAgentId,
       parentTaskId: root.id,
     });
     const canceledChild = await f.engine.createTask({
@@ -2665,7 +2665,7 @@ it('waits for task children without reminders and wakes the owner after the last
     await f.db.insert(schema.agentRuns).values({
       id: verifyRunId,
       orgId: f.orgId,
-      agentId: f.yardieId,
+      agentId: f.outsiderAgentId,
       channelId: f.channelId,
       triggerMessageId: childAnchor.id,
       status: 'running',
@@ -2684,7 +2684,7 @@ it('waits for task children without reminders and wakes the owner after the last
       {
         orgId: f.orgId,
         runId: verifyRunId,
-        agentId: f.yardieId,
+        agentId: f.outsiderAgentId,
         channelId: f.channelId,
         triggerMemberId: f.memberId,
         turnSeq: 1,
@@ -3261,8 +3261,14 @@ it('runs verification with a different agent from the task assignee', async () =
     await f.engine.executeRun(verifyRunId);
 
     expect(turnAgents).toEqual([f.yardieId, verifierId]);
-    expect(verifyTurn).toMatchObject({ tools: ['Read', 'Glob', 'Grep', 'Bash'], verify: true });
+    expect(verifyTurn).toMatchObject({
+      tools: ['Read', 'Glob', 'Grep', 'Bash'],
+      verify: true,
+    });
     expect(verifyTurn?.verifyRoots).toContain(`tasks/${task.id.slice(0, 12)}`);
+    expect(verifyTurn?.verifyRoots).not.toContain(
+      `orgs/${f.orgId}/agents/${f.yardieId}`,
+    );
     expect(verifyTurn?.addDirs).toContain(
       `orgs/${f.orgId}/teams/${verificationTeam.id}`,
     );
@@ -3374,14 +3380,25 @@ it('adds team folder and blocker guidance to member system prompts', async () =>
     },
   }));
   try {
-    const team = await f.engine.createTeam(f.orgId, { name: 'Team tree', leaderAgentId: f.yardieId });
+    const team = await f.engine.createTeam(f.orgId, {
+      name: 'Team tree',
+      leaderAgentId: f.yardieId,
+    });
     await f.engine.addTeamMember(f.orgId, team.id, f.outsiderAgentId);
     await f.engine.createTask({
       orgId: f.orgId,
       author: { kind: 'member', memberId: f.memberId },
-      title: 'Team root', criteria: ['Done'],
-      assignee: { kind: 'team', id: team.id }, verifierAgentId: f.yardieId,
-      subtasks: [{ title: 'Member work', assignee: { kind: 'agent', id: f.outsiderAgentId }, criteria: ['Work'] }],
+      title: 'Team root',
+      criteria: ['Done'],
+      assignee: { kind: 'team', id: team.id },
+      verifierAgentId: f.yardieId,
+      subtasks: [
+        {
+          title: 'Member work',
+          assignee: { kind: 'agent', id: f.outsiderAgentId },
+          criteria: ['Work'],
+        },
+      ],
     });
     const memberRunId = f.queue.jobs[1]?.payload.runId;
     if (!memberRunId) throw new Error('Member task run is missing');

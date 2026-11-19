@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import {
   ApiError,
   type ChatApi,
@@ -37,9 +38,21 @@ const TONE: Record<TaskDTO['status'], TagTone> = {
   canceled: 'accent',
 };
 
-const bodyOf = (e: TaskEventDTO) => {
+const bodyOf = (e: TaskEventDTO, t: TFunction) => {
   const d = e.data as Record<string, unknown> | null;
   if (!d) return '';
+  if (e.kind === 'review_verdict') {
+    const verdict =
+      d.verdict === 'approved'
+        ? t('taskReviewApproved')
+        : t('taskReviewChangesRequested');
+    const findings = Array.isArray(d.findings)
+      ? d.findings.map(String).join('; ')
+      : '';
+    return findings ? `${verdict}: ${findings}` : verdict;
+  }
+  if (e.kind === 'fix_round' && typeof d.round === 'number')
+    return t('taskFixRoundBody', { round: d.round });
   const primary =
     typeof d.body === 'string'
       ? d.body
@@ -409,7 +422,7 @@ export function TaskActivityView({
               />
             </p>
           ) : (
-            bodyOf(e) && <Markdown text={bodyOf(e)} />
+            bodyOf(e, t) && <Markdown text={bodyOf(e, t)} />
           )}
         </>
       ),
