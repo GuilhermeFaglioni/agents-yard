@@ -75,7 +75,7 @@ export interface Hello {
 }
 export interface Welcome {
   type: "welcome";
-  protocolVersion: number;
+  protocolVersion: 7;
   machineId: string;
 }
 export interface Ping {

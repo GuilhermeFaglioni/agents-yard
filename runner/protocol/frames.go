@@ -1750,7 +1750,7 @@ type Welcome struct {
 	MachineId string `json:"machineId" yaml:"machineId" mapstructure:"machineId"`
 
 	// ProtocolVersion corresponds to the JSON schema field "protocolVersion".
-	ProtocolVersion int `json:"protocolVersion" yaml:"protocolVersion" mapstructure:"protocolVersion"`
+	ProtocolVersion interface{} `json:"protocolVersion" yaml:"protocolVersion" mapstructure:"protocolVersion"`
 
 	// Type corresponds to the JSON schema field "type".
 	Type interface{} `json:"type" yaml:"type" mapstructure:"type"`
@@ -1775,9 +1775,6 @@ func (j *Welcome) UnmarshalJSON(value []byte) error {
 	var plain Plain
 	if err := json.Unmarshal(value, &plain); err != nil {
 		return err
-	}
-	if 7 > plain.ProtocolVersion {
-		return fmt.Errorf("field %s: must be >= %v", "protocolVersion", 7)
 	}
 	*j = Welcome(plain)
 	return nil

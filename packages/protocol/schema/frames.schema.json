@@ -118,8 +118,7 @@
           "const": "welcome"
         },
         "protocolVersion": {
-          "type": "integer",
-          "minimum": 7
+          "const": 7
         },
         "machineId": {
           "type": "string"
