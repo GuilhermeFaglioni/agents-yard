@@ -1,0 +1,255 @@
+# Passo 8 — Contratos
+
+Fonte única para MCP, CLI e time dev, separados do passo 7 conforme
+`docs/passos/passo-8.md`. O passo 7 mantém o protocolo v7 para filesystem, `cwd`,
+`addDirs` e skills. O passo 8 eleva o protocolo para v8 e acrescenta `mcpServers`,
+credenciais de CLI e Git. As decisões complementares resolvem as perguntas anteriormente abertas:
+máquina canônica por organização, preservação de legado com sufixo `-legado`, credenciais de
+repo privado por CLI cadastrada, alteração de repo/branch somente para tarefas novas, tipo de time
+imutável e env secreto disponível apenas ao processo da CLI.
+
+## §1 Dados
+
+Migração `0016_*` ou posterior:
+
+- `teams`:
+  - `kind text not null default 'general'` com valores `general` e `dev`. É definido na criação e
+    imutável depois;
+  - `env_instructions text not null default ''`;
+  - `repo_url text null`, `base_branch text null`; obrigatórios para rodar raiz de tarefa `dev`;
+  - `git_credential_cli_id text null` referencia uma CLI da mesma organização e seleciona a
+    credencial usada por clone/fetch de repo privado. Não aceita URL com token embutido. Para repo
+    público pode ficar nulo.
+  - Times existentes migram como `general`, sem alterar líder, membros ou tarefas.
+- `mcp_servers` (por organização): `id,org_id,name,transport ('http'|'stdio'),trusted,auth
+  ('none'|'header'|'oauth'),created_at,updated_at`. Nome é único por organização.
+  - HTTP armazena `url` e `headers_ciphertext`. `auth='header'` exige ao menos um cabeçalho
+    secreto; `none` não envia credencial; `oauth` só vale para HTTP.
+  - stdio armazena `command`, `args` e `env_ciphertext`, com `auth='none'`. Valores cifrados
+    são JSON, nunca texto em claro.
+  - OAuth armazena `oauth_status ('disconnected'|'pending'|'connected'|'expired')`,
+    `oauth_client_id`, `oauth_client_secret_ciphertext`, access/refresh tokens cifrados,
+    `oauth_expires_at`, issuer/resource e timestamps. IDs, estado e expiração não são segredos.
+  - DTOs contêm somente nomes de segredos, `hasCredentials` e estado; nunca valores.
+- `mcp_oauth_attempts`: `id,org_id,mcp_server_id,member_id,state_hash,pkce_verifier_ciphertext,
+  redirect_uri,expires_at,consumed_at,created_at`. `state_hash` é único; state e verifier não
+  são persistidos em claro.
+- `cli_tools` (por organização): `id,org_id,name,command,description,env_ciphertext,trusted,
+  created_at,updated_at`. Nome único; `command` é executável sem argumentos e vars/valores são
+  cifrados juntos.
+- `cli_tool_machine_status`: chave `(cli_tool_id,machine_id)`, availability
+  `installed|missing` e `checked_at`. Configuração alterada/inexistente ou runner sem resposta
+  significa `unknown`.
+- `agent_mcp_servers` e `agent_cli_tools`: vínculos N:N com FKs e PK composta. Cada agente
+  recebe somente configs vinculadas; trocar conjunto é transação substitutiva.
+
+## §2 Time dev e ambiente compartilhado
+
+- A máquina canônica da organização mantém `RUNNER_HOME/orgs/<orgId>/teams/<teamId>/`. Uma tarefa
+  `general` usa essa pasta como ambiente persistente compartilhado e admite tarefas simultâneas;
+  instruções do líder recomendam dividir trabalho por arquivo/pasta.
+- `teams/<teamId>/.cache/` contém caches. Em turnos de time o runner aponta
+  `npm_config_cache`, `PIP_CACHE_DIR`, `BUN_INSTALL_CACHE_DIR` e equivalentes para lá.
+- O time `dev` mantém um clone único em `teams/<teamId>/repo`, separado do cache. Cada tarefa raiz
+  atribuída ao time recebe `teams/<teamId>/worktrees/<rootTaskId-12>` na branch
+  `yard/<rootTaskId-12>`. Subtarefas, inclusive atribuídas a agente, usam o mesmo cwd/worktree.
+- Antes de nova raiz, atualiza a referência de `base_branch` no clone e cria worktree da branch
+  da tarefa sem reclonar. Ao concluir/cancelar raiz, remove worktree e poda metadados, mantém branch.
+  Clone, worktree create/remove são idempotentes; desconexão deixa ação pendente para retry, sem
+  marcar limpeza concluída.
+- Configuração de `repo_url` ou `base_branch` alterada enquanto tarefas estão ativas só vale para
+  tarefas novas. Worktrees ativos mantêm a configuração/código-base capturado ao iniciar.
+- Repo privado usa uma CLI cadastrada na organização selecionada em `git_credential_cli_id`
+  (por exemplo `gh` para GitHub). O runner usa a CLI como credential helper apenas nos subprocessos
+  Git de clone/fetch; segredo não entra em `repo_url`, argumentos, prompt ou Bash do agente. Sem
+  CLI/credencial válida, preflight retorna `git_credentials_required` antes de criar worktree.
+- `kind` não pode ser alterado depois de criado. Time `dev` sem repo/branch válidos não inicia
+  tarefa: retorna `409 team_repository_required`.
+
+## §3 Protocolo v8 (servidor ↔ runner)
+
+- `PROTOCOL_VERSION = 8`. `hello` aceita v8; versões anteriores, inclusive v7, são recusadas
+  para novas execuções após a implantação do passo 8. `welcome.protocolVersion` é 8. A union do
+  protocolo retém os frames v7 de `fs.*` e campos `cwd`, `addDirs` e `skills[]`.
+- `turn` acrescenta os campos:
+  - `mcpServers[]` com `{id,name,transport,...config}` já decifrado no servidor: HTTP (`url`,
+    `headers`) e stdio (`command,args,env`). O runner junta a configuração ao arquivo MCP
+    temporário junto da ponte local `yard`, sem substituí-la;
+  - `env` como `Record<cliToolId,Record<envName,value>>`, contendo somente credenciais das CLIs
+    vinculadas. Credenciais chegam pelo canal autenticado, ficam em memória no runner e nunca entram
+    em log, evento, erro, transcript ou prompt;
+  - `cliTools[]` com `{id,name,command,description}` para prompt e preflight; sem valores de env;
+  - `trustedTools` como allow-list explícita `{mcpServerIds:string[],cliCommands:string[]}`.
+    O runner/gateway não aceita confiança que não veio do cadastro.
+- Credencial de CLI não fica no ambiente do processo Bash. O runner instala wrappers efêmeros dos
+  executáveis cadastrados no `PATH` do turno; ao invocar o executável correspondente, o wrapper
+  injeta apenas o env daquela CLI no processo filho e remove os valores ao encerrar. Assim,
+  `printenv` e comandos encadeados não recebem essas credenciais. O runner não grava valores em
+  arquivo temporário em claro.
+- `cli.check {id,command}` consulta `exec.LookPath` e responde `cli.result
+  {id,availability:'installed'|'missing'}`, sem env. Falha transitória permanece `unknown`.
+  O executor repete o preflight e não injeta env de binário ausente. Colisão de nome de variável
+  entre CLIs com valores diferentes falha fechado com `cli_env_conflict` sem exibir valores.
+- Git é executado exclusivamente no runner:
+  - `git.worktree.create {id,teamId,repoUrl,baseBranch,rootTaskId,credentialCliId?}` garante clone
+    base e worktree/branch idempotentes; retorna o mesmo path em retry;
+  - `git.worktree.remove {id,teamId,rootTaskId}` remove somente worktree, conserva branch/clone;
+  - resposta `git.worktree.result {id,ok,path?}` ou erro tipado. Falhas de Git não apagam clone,
+    cache ou outras branches; erros transitórios são retryable.
+- O runner grava `mcp-config` temporário com modo `0600`, preserva a ponte `yard`, fecha processos
+  e remove temporários ao concluir/cancelar. Nenhum segredo vai para prompt, log, evento de
+  ferramenta, transcript, passo ou DTO.
+- Paridade v8 é obrigatória entre `packages/protocol/schema/frames.schema.json`,
+  `packages/protocol/src/generated.ts`, `runner/protocol/frames.go`,
+  `runner/executor.go`, `apps/server/src/machines/hub.ts` e
+  `packages/protocol/README.md`.
+
+## §4 Motor e gateway
+
+- O motor preserva contexto de mensagem/tarefa/árvore/verificação. Só adiciona dados sem segredo:
+  CLIs em `name — description` (e “não instalado” quando aplicável) e instruções de ambiente de
+  time na execução atribuída a ele.
+- `Bash`, `Edit` e `Write` passam pela decisão do gateway. Ferramentas MCP externas pedem
+  aprovação por padrão; `mcpServerId` em `trustedTools` dispensa aprovação apenas daquele servidor.
+  Ferramentas nativas `mcp__yard__*` mantêm política atual.
+- CLI exige `Bash` habilitado. CLI não confiável segue aprovação Bash normal. CLI confiável dispensa
+  aprovação apenas para uma chamada simples ao executável cadastrado, sem `&&`, `;`, `|`,
+  redirecionamento ou outros operadores de shell. Essa regra evita aprovar comandos adicionais na
+  mesma linha. Confiança não desativa sandbox nem habilita ferramenta Bash.
+- `exec.LookPath` confirma binário no runner; missing significa CLI não utilizável e nenhuma
+  credencial é injetada.
+- `verify` continua read-only: sem Bash, Edit, Write, Web, MCP externo ou CLI; lê somente raízes
+  autorizadas e registra veredito pelas ferramentas atuais.
+
+## §5 Segredos e OAuth
+
+- `SECRETS_KEY` é obrigatória para configurar segredos: chave de 256 bits base64; cifragem AES-256-GCM,
+  nonce aleatório por valor, associated data por organização/tabela/registro/campo e formato
+  versionado. Chave ausente/inválida ou falha de autenticação falha fechado; nunca há fallback em
+  texto claro.
+- Cabeçalhos HTTP, env de MCP stdio, env de CLI, client secret e tokens OAuth são cifrados em repouso.
+  DTOs, logs, eventos e erros nunca devolvem valores. CLI recebe credenciais apenas pelo processo
+  específico da CLI, como descrito em §3.
+- OAuth usa OAuth 2.1 Authorization Code + PKCE S256. O servidor descobre metadados MCP/authorization
+  server e tenta registro dinâmico; se não suportado, owner fornece `client_id` e `client_secret`.
+  Não há implicit flow nem redirect URI arbitrário.
+- `POST .../mcp-servers/:id/connect` cria state aleatório de uso único, verifier PKCE, vínculo
+  org/owner/servidor e validade de 10 minutos; persiste hash do state e verifier cifrado. Redirect
+  usa `BETTER_AUTH_URL` e callback fixo `/api/mcp-oauth/callback`. Callback valida state em
+  comparação constante, servidor, expiração, consumo e redirect; consome antes de trocar code.
+  CSRF/state ausente, reutilizado ou expirado não altera tokens.
+- Access/refresh token ficam cifrados. Renova antes de expirar quando possível; `invalid_grant`,
+  revogação ou refresh vencido marca `expired` e exige reconexão. Access token só é enviado em
+  execução vinculada; status exposto é `connected|expired|pending|disconnected`.
+
+## §6 DTOs, rotas, permissões e eventos
+
+Rotas sob sessão em `/api/orgs/:orgId` validam organização e usam
+`{error:{code,message}}`. Owner configura conexões; membros consultam metadados seguros.
+
+DTOs:
+
+```ts
+TeamDTO += {
+  kind:'general'|'dev', envInstructions:string,
+  repoUrl:string|null, baseBranch:string|null, gitCredentialCliId:string|null
+}
+McpServerDTO = {
+  id,name,transport:'http'|'stdio',auth:'none'|'header'|'oauth',trusted,
+  url?,command?,args?,secretNames:string[],hasCredentials:boolean,
+  oauthStatus:'disconnected'|'pending'|'connected'|'expired',oauthExpiresAt:string|null
+}
+CliToolDTO = {
+  id,name,command,description,trusted,envNames:string[],
+  availability:'installed'|'missing'|'unknown'
+}
+```
+
+- Times: rotas `GET/POST /teams` e `PATCH/DELETE /teams/:teamId` existentes. GET exige
+  membro; alteração owner-only. Create escolhe `kind`; PATCH rejeita mudança de `kind` e permite
+  URL/branch/instruções/CLI de credencial para tarefas novas. `dev` exige URL e branch antes de
+  iniciar tarefa. `envInstructions` e campos novos entram em `team.updated`.
+- MCP: `GET/POST /mcp-servers`, `PATCH/DELETE /mcp-servers/:id`,
+  `POST /mcp-servers/:id/connect`; escrita/conectar owner-only, leitura de metadados por membro.
+  Callback público `GET /api/mcp-oauth/callback` protegido por state/PKCE.
+- CLI: `GET/POST /cli-tools`, `PATCH/DELETE /cli-tools/:id` e
+  `POST /cli-tools/:id/check` `{agentId}` (owner-only) retornam metadados/availability, nunca
+  env. Lista pode receber `agentId` para disponibilidade na máquina do agente.
+- Vínculos: `PUT /agents/:agentId/mcp-servers` `{serverIds:string[]}` e
+  `PUT /agents/:agentId/cli-tools` `{cliToolIds:string[]}` substituem conjunto em transação;
+  owner-only. IDs de outra org/inexistentes → `400 invalid_body`.
+- Eventos após commit: `mcp_server.updated/deleted {orgId,mcpServerId}`,
+  `mcp_oauth.updated {orgId,mcpServerId}`, `cli_tool.updated/deleted {orgId,cliToolId}`.
+  `team.updated` e `agent.updated` hidratam DTO seguro; troca de vínculo publica
+  `agent.updated`. Eventos não levam credenciais. Evento de Git informa estado sem URL com segredo,
+  headers ou env.
+
+## §7 Web (resumo)
+
+- Configurações → MCPs / CLIs: cadastro/edição pelo painel e criação por modal. Segredos mostram
+  “•••• definido” e botão Trocar; nunca são preenchidos no formulário. MCP OAuth mostra Conectar,
+  conectado/expirado e Reconectar. CLI verifica binário durante digitação mas permite salvar quando
+  ausente; mostra instalada/não instalado.
+- Painel de agente expõe Conexões para selecionar MCPs/CLIs. MCP/CLI expirado/ausente fica desativado
+  com ação orientada; CLI ligada com Bash desligado mostra aviso. Confiável explica a política de
+  aprovação.
+- Time: Novo time escolhe Geral/Dev; tipo fica imutável após criar. Ambos aceitam instruções do
+  ambiente. Dev exige URL/branch base e mostra clone único, worktrees ativos e branch por tarefa.
+  Campo credencial seleciona CLI cadastrada para Git privado. Alteração de URL/branch afeta só tarefas
+  novas.
+- PT-BR/EN-US, estados e responsividade seguem o wireframe 07.
+
+## §8 Fatias, dependências e aceite
+
+### 01 — workspace + runner (back; passo 7)
+
+Dependência para 02/03 do passo 7, 03b e 04. Requisitos em
+`docs/specs/passo-7/00-contratos.md`: layout de escopos, migração `*-legado`, montagem,
+protocolo v7 e filesystem.
+
+### 02 — ferramentas + memórias (back; passo 7)
+
+Depende de 01. Ferramentas de agente, memórias de agente/time, rotas e ferramentas
+`update_memory` / `update_team_memory`.
+
+### 03 — skills (back; passo 7)
+
+Depende de 01. Cadastro, importação de SKILL.md, escopos/listas, materialização e leitura sob demanda
+no runner.
+
+### 03 — MCP + CLI back + runner
+
+Depende de 01 e usa protocolo v8.
+
+- **03-A1** Owner gerencia MCP/CLI/vínculos; membro sem owner recebe 403 em escrita; API, logs,
+  erros, eventos e transcripts nunca contêm segredo.
+- **03-A2** Runner combina MCP HTTP/stdio à ponte Yard e fecha/remove config ao terminar/cancelar;
+  servidor sem vínculo não aparece no turno.
+- **03-A3** MCP não confiável pede aprovação, confiável dispensa só para suas ferramentas; CLI recebe
+  env somente no processo do executável vinculado; missing não recebe env; CLI confiável aceita só
+  comando simples registrado sem operador shell.
+- **03-A4** OAuth faz descoberta/registro ou fallback client id/secret, PKCE S256, callback validado,
+  refresh e estados aprovados; state ausente/expirado/reutilizado não troca token.
+
+### 03b — time dev
+
+Depende de 01. Tipo imutável, campos repo/branch/instruções, credencial CLI e operações Git no runner.
+
+- **03b-A1** Times existentes migram como general; dev exige repo/branch antes de rodar; tipo não muda
+  após criação; repo/branch alterados só afetam tarefas novas.
+- **03b-A2** Clone único + worktree/branch exclusiva por raiz; subtarefa reutiliza worktree; raízes
+  concorrentes não interferem; privados usam CLI de credencial selecionada sem expor env a Bash.
+- **03b-A3** Conclusão/cancelamento remove só worktree, mantém branch/clone/cache; retries são
+  idempotentes. Verify reutiliza cwd/worktree em read-only.
+- **03b-A4** Caches e env_instructions são aplicados ao time correto; erros sem credencial não criam
+  worktree parcial.
+
+### 04 — web arquivos
+
+Implementação de Arquivos e links no chat conforme passo 7, depois de 01.
+
+### 05 — web agente/time
+
+Agente/time (ferramentas, memória, skills, Conexões, Configurações → Skills) conforme passo 7,
+depois de 02/03 skills. A seção MCP/CLI/time do painel segue este contrato e depende de 03/03b.
+
