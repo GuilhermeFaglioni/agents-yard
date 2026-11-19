@@ -3342,8 +3342,13 @@ it('gives team leaders invisible delegation, review, fix, channel, and folder gu
     expect(turns[0]?.prompt).toContain('subtarefas de correção e nova revisão');
     expect(turns[0]?.prompt).toContain('é scratch');
     expect(turns[0]?.prompt).toContain('send_message');
+    expect(turns[0]?.prompt).not.toContain(
+      'Ao concluir, avise o canal de origem',
+    );
     expect(turns[0]?.systemPrompt).toContain('divida por arquivo ou área');
-    expect(turns[0]?.systemPrompt).toContain('send_message');
+    expect(turns[0]?.systemPrompt).not.toContain(
+      'Ao concluir, avise o canal de origem',
+    );
     expect(turns[0]?.cwd).toBe(`orgs/${f.orgId}/teams/${team.id}`);
     expect(turns[0]?.systemPrompt).toContain('Sua memória: Lembrete do agente');
     expect(turns[0]?.systemPrompt).toContain(

@@ -29,6 +29,13 @@ export type EventReference =
       eventId: string;
     }
   | {
+      type: 'task.runs.updated';
+      orgId: string;
+      rootTaskId: string;
+      taskId: string;
+      runId: string;
+    }
+  | {
       type: 'approval.updated';
       orgId: string;
       channelId: string | null;
@@ -62,6 +69,15 @@ export type EventReference =
       channelId: string;
       from: import('@agents-yard/engine').MemberRef;
       preview: string;
+    }
+  | {
+      type: 'notification';
+      orgId: string;
+      memberId: string;
+      kind: 'task_done' | 'task_blocked' | 'task_cancelled';
+      channelId: string | null;
+      taskId: string;
+      title: string;
     }
   | {
       type: 'agent.updated' | 'agent.deleted';
@@ -179,6 +195,7 @@ export function createPgEventBus(
               'run.updated',
               'task.updated',
               'task.event',
+              'task.runs.updated',
               'approval.updated',
               'question.updated',
               'channel.created',

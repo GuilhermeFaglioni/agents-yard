@@ -141,6 +141,13 @@
       "when": 1795160000002,
       "tag": "0019_sparkling_sabretooth",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1795160000003,
+      "tag": "0020_yielding_kronos",
+      "breakpoints": true
     }
   ]
 }

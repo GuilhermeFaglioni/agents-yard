@@ -121,6 +121,10 @@ export type TaskStatus =
   | 'done'
   | 'blocked'
   | 'canceled';
+export type TaskRefDTO = {
+  id: string;
+  status: Extract<TaskStatus, 'done' | 'blocked' | 'canceled'>;
+};
 export type TaskEventKind =
   | 'created'
   | 'started'
@@ -261,6 +265,15 @@ export type EngineEvent =
       preview: string;
     }
   | {
+      type: 'notification';
+      orgId: string;
+      memberId: string;
+      kind: 'task_done' | 'task_blocked' | 'task_cancelled';
+      channelId: string | null;
+      taskId: string;
+      title: string;
+    }
+  | {
       type: 'run.updated';
       orgId: string;
       channelId: string | null;
@@ -286,6 +299,7 @@ export type MessageDTO = {
   clientId: string | null;
   rootMessageId: string | null;
   taskId: string | null;
+  taskRef: TaskRefDTO | null;
   sentByTask: { id: string; title: string } | null;
   author:
     | { kind: 'member'; id: string; name: string }
@@ -321,12 +335,15 @@ export type RunDTO = {
     | 'task'
     | 'verify'
     | 'dm'
-    | 'message';
+    | 'message'
+    | `child_${string}`;
   taskId: string | null;
   parentRunId: string | null;
   task: string | null;
   updatedAt: string;
 };
+export type TaskRunDTO = RunDTO & { steps: StepDTO[] };
+export type TaskRunsDTO = { rootTaskId: string; runs: TaskRunDTO[] };
 export type EngineDeps = {
   db: Db;
   queue: JobQueue;

@@ -1891,6 +1891,7 @@ it('cancels the task tree, its active runs, and rejects a non-creator non-owner'
     channelId: fixture.channelId,
     triggerMessageId: childMessageId,
     status: 'running',
+    turnSeq: 1,
     hop: 0,
     reason: 'task',
     taskId: childId,
@@ -1956,4 +1957,257 @@ it('allows a non-owner task creator to cancel their task', async () => {
     memberId,
   });
   expect(canceled.status).toBe('canceled');
+});
+
+it('adds one root task card and notifies the human creator on done, blocked, and canceled transitions', async () => {
+  const fixture = await createEngineFixture();
+  fixtures.push(fixture);
+  const done = await fixture.engine.createTask({
+    orgId: fixture.orgId,
+    originChannelId: fixture.channelId,
+    author: { kind: 'member', memberId: fixture.memberId },
+    title: 'Done root',
+    criteria: ['Done criterion'],
+    assignee: { kind: 'member', id: fixture.memberId },
+  });
+  const doneSignalStart = fixture.events.length;
+  await fixture.engine.completeHumanTask({
+    orgId: fixture.orgId,
+    taskId: done.id,
+    memberId: fixture.memberId,
+    summary: 'Finished',
+    evidence: [
+      { criterionId: done.criteria[0]!.id, text: 'Verified complete' },
+    ],
+  });
+
+  const blocked = await fixture.engine.createTask({
+    orgId: fixture.orgId,
+    originChannelId: fixture.channelId,
+    author: { kind: 'member', memberId: fixture.memberId },
+    title: 'Blocked root',
+    criteria: ['Blocked criterion'],
+    assignee: { kind: 'agent', id: fixture.yardieId },
+  });
+  const blockedRunId = fixture.queue.jobs.at(-1)?.payload.runId;
+  if (!blockedRunId) throw new Error('Blocked task run was not queued');
+  await fixture.db
+    .update(schema.agentRuns)
+    .set({ status: 'running' })
+    .where(eq(schema.agentRuns.id, blockedRunId));
+  const blockedEvents: unknown[] = [];
+  await reportTaskBlocker(
+    {
+      db: fixture.db,
+      queue: fixture.queue,
+      events: {
+        publish(event) {
+          blockedEvents.push(event);
+        },
+      },
+    },
+    {
+      orgId: fixture.orgId,
+      runId: blockedRunId,
+      agentId: fixture.yardieId,
+      turnSeq: 1,
+      reason: 'Need a decision',
+      needs: 'Human input',
+    },
+  );
+
+  const canceled = await fixture.engine.createTask({
+    orgId: fixture.orgId,
+    originChannelId: fixture.channelId,
+    author: { kind: 'member', memberId: fixture.memberId },
+    title: 'Canceled root',
+    criteria: ['Canceled criterion'],
+    assignee: { kind: 'agent', id: fixture.yardieId },
+  });
+  const canceledSignalStart = fixture.events.length;
+  await fixture.engine.cancelTask({
+    orgId: fixture.orgId,
+    taskId: canceled.id,
+    memberId: fixture.memberId,
+  });
+
+  async function completionRef(taskId: string) {
+    const rows = await fixture.db
+      .select({ id: schema.messages.id })
+      .from(schema.messages)
+      .where(eq(schema.messages.taskId, taskId));
+    const messages = await Promise.all(
+      rows.map(({ id }) => fixture.engine.loadMessage(id)),
+    );
+    return messages.flatMap((message) => {
+      const taskRef = (
+        message as typeof message & {
+          taskRef?: { id: string; status: string } | null;
+        }
+      ).taskRef;
+      return taskRef ? [{ message, taskRef }] : [];
+    });
+  }
+  const doneSignals = await completionRef(done.id);
+  const blockedSignals = await completionRef(blocked.id);
+  const canceledSignals = await completionRef(canceled.id);
+  expect(doneSignals).toHaveLength(1);
+  expect(doneSignals[0]?.taskRef).toEqual({ id: done.id, status: 'done' });
+  expect(doneSignals[0]?.message.author).toEqual({ kind: 'system' });
+  expect(blockedSignals).toHaveLength(1);
+  expect(blockedSignals[0]?.taskRef).toEqual({
+    id: blocked.id,
+    status: 'blocked',
+  });
+  expect(canceledSignals).toHaveLength(1);
+  expect(canceledSignals[0]?.taskRef).toEqual({
+    id: canceled.id,
+    status: 'canceled',
+  });
+  expect(
+    fixture.events.slice(doneSignalStart).filter((event) => {
+      const candidate = event as {
+        type?: string;
+        kind?: string;
+        taskId?: string;
+      };
+      return (
+        candidate.type === 'notification' &&
+        candidate.taskId === done.id &&
+        candidate.kind === 'task_done'
+      );
+    }),
+  ).toHaveLength(1);
+  expect(
+    blockedEvents.filter((event) => {
+      const candidate = event as {
+        type?: string;
+        kind?: string;
+        taskId?: string;
+      };
+      return (
+        candidate.type === 'notification' &&
+        candidate.taskId === blocked.id &&
+        candidate.kind === 'task_blocked'
+      );
+    }),
+  ).toHaveLength(1);
+  expect(
+    fixture.events.slice(canceledSignalStart).filter((event) => {
+      const candidate = event as {
+        type?: string;
+        kind?: string;
+        taskId?: string;
+      };
+      return (
+        candidate.type === 'notification' &&
+        candidate.taskId === canceled.id &&
+        candidate.kind === 'task_cancelled'
+      );
+    }),
+  ).toHaveLength(1);
+});
+
+it('publishes the approved root task card and notification after committing the approval', async () => {
+  const fixture = await createEngineFixture();
+  fixtures.push(fixture);
+  const task = await fixture.engine.createTask({
+    orgId: fixture.orgId,
+    originChannelId: fixture.channelId,
+    author: { kind: 'member', memberId: fixture.memberId },
+    title: 'Approved root',
+    criteria: ['Approval is committed'],
+    assignee: { kind: 'agent', id: fixture.yardieId },
+    verifierAgentId: fixture.outsiderAgentId,
+  });
+  const [anchor] = await fixture.db
+    .select({ id: schema.messages.id })
+    .from(schema.messages)
+    .where(eq(schema.messages.taskId, task.id));
+  if (!anchor) throw new Error('Approved task anchor missing');
+  const verifyRunId = newId();
+  await fixture.db.insert(schema.agentRuns).values({
+    id: verifyRunId,
+    orgId: fixture.orgId,
+    agentId: fixture.outsiderAgentId,
+    channelId: fixture.channelId,
+    triggerMessageId: anchor.id,
+    status: 'running',
+    turnSeq: 1,
+    hop: 0,
+    reason: 'verify',
+    taskId: task.id,
+    transcript: { version: 1, turns: [] },
+  });
+  await fixture.db
+    .update(schema.tasks)
+    .set({ status: 'in_review' })
+    .where(eq(schema.tasks.id, task.id));
+  const events: unknown[] = [];
+  let persistedWhenNotified = false;
+  await approveTask(
+    {
+      db: fixture.db,
+      events: {
+        async publish(event) {
+          events.push(event);
+          if (event.type !== 'notification') return;
+          const [updated] = await fixture.db
+            .select({ status: schema.tasks.status })
+            .from(schema.tasks)
+            .where(eq(schema.tasks.id, task.id));
+          const completion = await fixture.db
+            .select({ id: schema.messages.id })
+            .from(schema.messages)
+            .where(
+              and(
+                eq(schema.messages.taskId, task.id),
+                eq(schema.messages.taskRefStatus, 'done'),
+              ),
+            );
+          persistedWhenNotified =
+            updated?.status === 'done' && completion.length === 1;
+        },
+      },
+      queue: fixture.queue,
+    },
+    {
+      orgId: fixture.orgId,
+      runId: verifyRunId,
+      agentId: fixture.outsiderAgentId,
+      turnSeq: 1,
+    },
+  );
+
+  const completion = await fixture.engine.loadMessage(
+    (
+      await fixture.db
+        .select({ id: schema.messages.id })
+        .from(schema.messages)
+        .where(
+          and(
+            eq(schema.messages.taskId, task.id),
+            eq(schema.messages.taskRefStatus, 'done'),
+          ),
+        )
+    )[0]!.id,
+  );
+  expect(completion.taskRef).toEqual({ id: task.id, status: 'done' });
+  expect(persistedWhenNotified).toBe(true);
+  expect(events).toContainEqual(
+    expect.objectContaining({
+      type: 'message.created',
+      channelId: fixture.channelId,
+      taskId: task.id,
+    }),
+  );
+  expect(events).toContainEqual(
+    expect.objectContaining({
+      type: 'notification',
+      memberId: fixture.memberId,
+      kind: 'task_done',
+      taskId: task.id,
+      title: 'Approved root',
+    }),
+  );
 });

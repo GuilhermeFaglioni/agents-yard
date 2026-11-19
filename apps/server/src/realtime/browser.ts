@@ -394,6 +394,60 @@ export function createBrowserRealtime({
     }
   };
 
+  const sendToTaskAndChannel = async (
+    orgId: string,
+    taskId: string,
+    channelId: string | null,
+    serialize: () => Promise<string>,
+  ) => {
+    const candidates = [...sockets].filter(
+      (connection) => connection.orgId === orgId,
+    );
+    const authorized = await Promise.all(
+      candidates.map(async (connection) => {
+        const taskVisible = await canSeeTask(connection, orgId, taskId);
+        const canSeeChannel = channelId
+          ? await isAuthorized(connection, orgId, channelId)
+          : false;
+        return taskVisible || canSeeChannel ? connection : null;
+      }),
+    );
+    const recipients = authorized.filter(
+      (item): item is Connection => item !== null,
+    );
+    if (recipients.length === 0) return;
+    const data = await serialize();
+    if (!data) return;
+    for (const connection of recipients) {
+      if (!sockets.has(connection)) continue;
+      try {
+        connection.socket.send(data);
+      } catch {
+        /* continue with peers */
+      }
+    }
+  };
+
+  const publishTaskRunsUpdated = async (
+    orgId: string,
+    taskId: string,
+    runId: string,
+  ) => {
+    const [task] = await db
+      .select({ id: schema.tasks.id, rootTaskId: schema.tasks.rootTaskId })
+      .from(schema.tasks)
+      .where(and(eq(schema.tasks.id, taskId), eq(schema.tasks.orgId, orgId)));
+    if (!task) return;
+    const rootTaskId = task.rootTaskId ?? task.id;
+    await eventBus.publish({
+      type: 'task.runs.updated',
+      orgId,
+      rootTaskId,
+      taskId,
+      runId,
+    });
+  };
+
   const sendAgentToOrg = async (
     orgId: string,
     agent: AgentDTO,
@@ -456,15 +510,23 @@ export function createBrowserRealtime({
         return;
       }
       if (reference.type === 'notification') {
-        await enqueue(reference.channelId, async () =>
+        await enqueue(`member:${reference.memberId}`, async () =>
           sendToMember(reference.orgId, reference.memberId, async () =>
-            JSON.stringify({
-              type: reference.type,
-              kind: reference.kind,
-              channelId: reference.channelId,
-              from: reference.from,
-              preview: reference.preview,
-            }),
+            reference.kind === 'dm'
+              ? JSON.stringify({
+                  type: reference.type,
+                  kind: reference.kind,
+                  channelId: reference.channelId,
+                  from: reference.from,
+                  preview: reference.preview,
+                })
+              : JSON.stringify({
+                  type: reference.type,
+                  kind: reference.kind,
+                  channelId: reference.channelId,
+                  taskId: reference.taskId,
+                  title: reference.title,
+                }),
           ),
         );
         return;
@@ -588,27 +650,40 @@ export function createBrowserRealtime({
         );
         return;
       }
-      if (reference.type === 'message.created' && reference.taskId) {
-        const taskId = reference.taskId;
-        await enqueue(`task:${taskId}`, async () =>
-          sendToTask(reference.orgId, taskId, async () =>
+      if (reference.type === 'task.runs.updated') {
+        await enqueue(`task:${reference.rootTaskId}`, async () =>
+          sendToTask(reference.orgId, reference.rootTaskId, async () =>
             JSON.stringify({
               type: reference.type,
-              message: await engine.loadMessage(reference.messageId),
+              rootTaskId: reference.rootTaskId,
+              taskId: reference.taskId,
+              runId: reference.runId,
             }),
           ),
         );
         return;
       }
-      if (reference.type === 'run.updated' && reference.taskId) {
+      if (reference.type === 'message.created' && reference.taskId) {
         const taskId = reference.taskId;
-        await enqueue(`task:${taskId}`, async () =>
-          sendToTask(reference.orgId, taskId, async () => {
-            const run = await ignoreMissing(async () =>
-              engine.loadRun(reference.runId),
-            );
-            return run ? JSON.stringify({ type: reference.type, run }) : '';
-          }),
+        await enqueue(reference.channelId ?? `task:${taskId}`, async () =>
+          sendToTaskAndChannel(
+            reference.orgId,
+            taskId,
+            reference.channelId,
+            async () =>
+              JSON.stringify({
+                type: reference.type,
+                message: await engine.loadMessage(reference.messageId),
+              }),
+          ),
+        );
+        return;
+      }
+      if (reference.type === 'run.updated' && reference.taskId) {
+        await publishTaskRunsUpdated(
+          reference.orgId,
+          reference.taskId,
+          reference.runId,
         );
         return;
       }
@@ -873,6 +948,7 @@ export function createBrowserRealtime({
         if (connection.socket === socket) sockets.delete(connection);
     },
     async publishDelta(event: Extract<EngineEvent, { type: 'run.delta' }>) {
+      if (event.taskId) return;
       const publish = async () =>
         JSON.stringify({
           type: 'run.delta',
@@ -881,13 +957,6 @@ export function createBrowserRealtime({
           taskId: event.taskId,
           text: event.text,
         });
-      const taskId = event.taskId;
-      if (taskId) {
-        await enqueue(`task:${taskId}`, async () =>
-          sendToTask(event.orgId, taskId, publish),
-        );
-        return;
-      }
       const channelId = event.channelId;
       if (!channelId) return;
       await enqueue(channelId, async () =>
@@ -903,9 +972,7 @@ export function createBrowserRealtime({
       if (!run) return;
       const taskId = event.step.taskId;
       if (taskId) {
-        await enqueue(`task:${taskId}`, async () =>
-          sendToTask(run.orgId, taskId, async () => JSON.stringify(event)),
-        );
+        await publishTaskRunsUpdated(run.orgId, taskId, event.step.runId);
         return;
       }
       if (!channelId) return;

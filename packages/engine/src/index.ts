@@ -29,6 +29,7 @@ import {
   listTasks,
   loadTask,
   loadTaskActivity,
+  loadTaskTreeRuns,
   loadTaskEvent,
   loadTaskEvents,
   reviewTask,
@@ -139,6 +140,8 @@ export function createEngine(deps: EngineDeps) {
       loadTask(deps.db, orgId, taskId),
     loadTaskActivity: (orgId: string, taskId: string) =>
       loadTaskActivity(deps.db, orgId, taskId),
+    loadTaskTreeRuns: (orgId: string, taskId: string) =>
+      loadTaskTreeRuns(deps.db, orgId, taskId),
     loadTaskEvents: (orgId: string, taskId: string) =>
       loadTaskEvents(deps.db, orgId, taskId),
     loadTaskEvent: (orgId: string, taskId: string, eventId: string) =>
@@ -210,6 +213,9 @@ export type {
   TaskDTO,
   TaskEventDTO,
   TaskEventKind,
+  TaskRefDTO,
+  TaskRunDTO,
+  TaskRunsDTO,
   TaskStatus,
   TeamDTO,
   ToolName,

@@ -22,6 +22,7 @@ import {
   lockTaskTreeForRun,
   publishRelatedTaskChanges,
   publishTaskChanges,
+  publishTaskCompletionSignal,
   remindOrBlockTaskRun,
   resumeRejectedTaskRun,
 } from './tasks';
@@ -882,7 +883,7 @@ async function buildContext(
               ),
             )
             .orderBy(schema.agents.handle);
-          teamPrompt = `Você lidera o time ${team.name} (membros: ${members.map(({ handle }) => `@${handle}`).join(', ')}). Divida o trabalho por arquivo ou área e ordene subtarefas dependentes. Use \`create_task\` para delegar e sempre crie uma subtarefa de revisão independente. Aja sobre os apontamentos com subtarefas de correção e nova revisão até aprovação. Entregáveis ficam somente na pasta do time; \`tasks/<raiz>\` é scratch, não copie arquivos para lá. Ao concluir, avise o canal de origem com \`send_message\`.`;
+          teamPrompt = `Você lidera o time ${team.name} (membros: ${members.map(({ handle }) => `@${handle}`).join(', ')}). Divida o trabalho por arquivo ou área e ordene subtarefas dependentes. Use \`create_task\` para delegar e sempre crie uma subtarefa de revisão independente. Aja sobre os apontamentos com subtarefas de correção e nova revisão até aprovação. Entregáveis ficam somente na pasta do time; \`tasks/<raiz>\` é scratch, não copie arquivos para lá.`;
         }
       }
       const taskEvents = await db
@@ -1462,6 +1463,11 @@ async function commitFailure({
           : [],
       },
     );
+  if (committed.rejectedTaskResume?.completionSignal)
+    await publishTaskCompletionSignal(
+      events,
+      committed.rejectedTaskResume.completionSignal,
+    );
   return committed;
 }
 
@@ -1940,6 +1946,11 @@ async function commitTurn({
           : [],
       },
     );
+  if (result?.rejectedTaskResume?.completionSignal)
+    await publishTaskCompletionSignal(
+      events,
+      result.rejectedTaskResume.completionSignal,
+    );
   return result;
 }
 
@@ -2155,7 +2166,7 @@ export function createRunHandlers({
           .from(schema.teams)
           .where(eq(schema.teams.id, rootTask.assigneeTeamId));
         if (team && team.leaderAgentId === run.agentId)
-          teamSystemPrompt = `Árvore do time ${team.name}: divida por arquivo ou área, ordene dependências e sempre crie uma subtarefa de revisão independente. Corrija cada apontamento com subtarefas e peça nova revisão até aprovação. Entregáveis somente na pasta do time; tasks/<raiz> é scratch, sem cópias. Ao concluir, avise o canal de origem com send_message.\n`;
+          teamSystemPrompt = `Árvore do time ${team.name}: divida por arquivo ou área, ordene dependências e sempre crie uma subtarefa de revisão independente. Corrija cada apontamento com subtarefas e peça nova revisão até aprovação. Entregáveis somente na pasta do time; tasks/<raiz> é scratch, sem cópias.\n`;
         else if (team)
           teamSystemPrompt = `Árvore do time ${team.name}: grave entregáveis somente na pasta do time; tasks/<raiz> é scratch, sem cópias. Reporte bloqueios ao responsável.\n`;
       }
@@ -2830,6 +2841,11 @@ export function createRunHandlers({
                 : [],
             },
           );
+        if (result.rejectedTaskResume?.completionSignal)
+          await publishTaskCompletionSignal(
+            events,
+            result.rejectedTaskResume.completionSignal,
+          );
         await events.publish({
           type: 'run.updated',
           orgId: run.orgId,
@@ -2965,6 +2981,11 @@ export function createRunHandlers({
             ? [changed.rejectedTaskResume.runId]
             : [],
         },
+      );
+    if (changed.rejectedTaskResume?.completionSignal)
+      await publishTaskCompletionSignal(
+        events,
+        changed.rejectedTaskResume.completionSignal,
       );
     await events.publish({
       type: 'run.updated',

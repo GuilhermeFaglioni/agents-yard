@@ -2,6 +2,7 @@ import type { Db } from '@agents-yard/db';
 import { schema } from '@agents-yard/db';
 import { eq } from 'drizzle-orm';
 import { EngineError, type MessageDTO, type RunDTO } from './types';
+import type { TaskRefDTO } from './types';
 
 export async function loadMessage(db: Db, id: string): Promise<MessageDTO> {
   const [row] = await db
@@ -53,6 +54,13 @@ export async function loadMessage(db: Db, id: string): Promise<MessageDTO> {
     clientId: row.message.clientId,
     rootMessageId: row.message.rootMessageId,
     taskId: row.message.taskId,
+    taskRef:
+      row.message.taskId && row.message.taskRefStatus
+        ? {
+            id: row.message.taskId,
+            status: row.message.taskRefStatus as TaskRefDTO['status'],
+          }
+        : null,
     sentByTask: row.sentByTask
       ? { id: row.sentByTask.id, title: row.sentByTask.title }
       : null,
