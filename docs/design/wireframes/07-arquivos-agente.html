@@ -454,10 +454,12 @@ button.sw::before{content:"";position:absolute;inset:-6px 0}
 
           <div class="msg"><span class="av lg" style="--h:215">Y</span><div>
             <div class="who"><b>Yardie</b><time>17:44</time></div>
-            <details class="steps" open><summary>2 passos</summary><div class="list">
+            <details class="steps" open><summary>3 passos</summary><div class="list">
               <span>✓ Leu o pedido</span>
               <span class="mstep">✓ <button class="t" id="memStep" aria-expanded="false">🧠 Atualizou a memória ▾</button></span>
               <div class="mdetail" id="memDetail"><span class="tag n">anexou</span> “O usuário se chama Guilherme.” · <a class="lnk" id="memOpen">ver memória do Yardie</a></div>
+              <span class="mstep">✓ <button class="t" id="tmemStep" aria-expanded="false">🧠 Atualizou a memória do time ▾</button></span>
+              <div class="mdetail" id="tmemDetail"><span class="tag n">anexou</span> “Avisar em #geral após cada deploy.” · <a class="lnk" id="tmemOpen">ver memória do Time Dev</a></div>
             </div></details>
             <p>Anotado, Guilherme! Vou lembrar nas próximas conversas.</p>
           </div></div>
@@ -543,7 +545,7 @@ button.sw::before{content:"";position:absolute;inset:-6px 0}
       <!-- ---- Time ---- -->
       <div class="panel-in pg" id="pg-team">
         <div class="panel-h">
-          <div class="seg sc" id="segT"><span class="thumb"></span><button class="on" data-v="geral">Visão geral</button><button data-v="memb">Membros</button><button data-v="conf">Configurar</button></div>
+          <div class="seg sc" id="segT"><span class="thumb"></span><button class="on" data-v="geral">Visão geral</button><button data-v="memb">Membros</button><button data-v="mem">Memória</button><button data-v="conf">Configurar</button></div>
           <button class="icon-btn closePnl" title="Fechar painel">✕</button>
         </div>
         <div class="panel-body" id="tBody"></div>
@@ -610,7 +612,7 @@ button.sw::before{content:"";position:absolute;inset:-6px 0}
   <div class="wg"><span>Chat</span><button data-w="chat">Link, memória, MCP</button></div>
   <div class="wg"><span>Agente</span><button data-w="ferr">Ferramentas</button><button data-w="conx">Conexões</button><button data-w="mem">Memória</button></div>
   <div class="wg"><span>Config</span><button data-w="mcp">MCPs</button><button data-w="cli">CLIs</button></div>
-  <div class="wg"><span>Time</span><button data-w="time">Dev</button><button data-w="novotime">Novo time</button></div>
+  <div class="wg"><span>Time</span><button data-w="time">Dev</button><button data-w="tmem">Memória do time</button><button data-w="novotime">Novo time</button></div>
   <div class="wg"><button id="ownBtn">Ver como: dono</button></div>
 </div>
 <script>
@@ -737,6 +739,8 @@ $('#upOk').onclick=function(){busy(this,()=>{const t=targetNode(),arr=t?t.ch:TRE
 /* ---------- Chat ---------- */
 $('#memStep').onclick=function(){const o=$('#memDetail').classList.toggle('show');this.setAttribute('aria-expanded',o)};
 $('#memOpen').onclick=()=>openAgent('yardie','mem');
+$('#tmemStep').onclick=function(){const o=$('#tmemDetail').classList.toggle('show');this.setAttribute('aria-expanded',o)};
+$('#tmemOpen').onclick=()=>{go('agentes');setAgTab('tm');openTeam('dev','mem')};
 $('#detBtn').onclick=()=>$('#det').classList.toggle('show');
 $$('[data-appr]').forEach(b=>b.onclick=()=>{const ok=b.dataset.appr==='ok',c=$('#mcpCard');c.classList.remove('attn');c.style.animation='none';c.innerHTML=ok?'<h4>✓ Aprovado <span class="tag">MCP · GitHub</span></h4><div style="color:var(--mut);font-size:13px"><code>github › create_issue</code> executando…</div>':'<h4>✕ Negado <span class="tag">MCP · GitHub</span></h4><div style="color:var(--mut);font-size:13px">Renato Augusto foi avisado e segue sem <code>github › create_issue</code>.</div>';toast(ok?'Ferramenta aprovada':'Ferramenta negada')});
 document.addEventListener('click',e=>{const f=e.target.closest('[data-file]');if(f)openFile(f.dataset.file)});
@@ -759,12 +763,12 @@ const CLIS=[
  {id:'vercel',n:'Vercel',cmd:'vercel',desc:'Deploys e domínios',vars:['VERCEL_TOKEN'],trusted:false,inst:false,ag:0},
  {id:'aws',n:'AWS CLI',cmd:'aws',desc:'Buckets e recursos da AWS',vars:['AWS_ACCESS_KEY_ID','AWS_SECRET_ACCESS_KEY'],trusted:true,inst:true,ag:1,path:'/usr/local/bin/aws'}];
 const TM={
- dev:{n:'Time Dev',i:'TD',h:215,type:'dev',leader:'yardie',members:['yardie','renato','revisor'],desc:'Constrói e publica o site.',url:'https://github.com/acme/site.git',repo:'acme/site',base:'main',env:'Repo em ./repo; rode `bun install` só se o lockfile mudar.',wts:[{id:'a1b2c3d4e5f6',t:'Deploy em produção'},{id:'9f8e7d6c5b4a',t:'Corrigir contraste'}]},
- conteudo:{n:'Time Conteúdo',i:'TC',h:30,type:'geral',leader:'revisor',members:['revisor'],desc:'Textos e imagens do site.',env:'',wts:[]}};
+ dev:{n:'Time Dev',i:'TD',h:215,type:'dev',leader:'yardie',members:['yardie','renato','revisor'],desc:'Constrói e publica o site.',url:'https://github.com/acme/site.git',repo:'acme/site',base:'main',env:'Repo em ./repo; rode `bun install` só se o lockfile mudar.',mem:'Deploy: sempre abrir PR para main, nunca push direto.\nSite em Next.js; testes com bun test.\nAvisar em #geral após cada deploy.',hist:[{m:'anexou',t:'Site em Next.js; testes com bun test.',w:'há 1 h',b:'Renato Augusto'},{m:'anexou',t:'Deploy: sempre abrir PR para main, nunca push direto.',w:'ontem',b:'Yardie'},{m:'substituiu',t:'(texto reescrito · 3 linhas)',w:'há 4 dias',b:'Você, no painel'}],wts:[{id:'a1b2c3d4e5f6',t:'Deploy em produção'},{id:'9f8e7d6c5b4a',t:'Corrigir contraste'}]},
+ conteudo:{n:'Time Conteúdo',i:'TC',h:30,type:'geral',leader:'revisor',members:['revisor'],desc:'Textos e imagens do site.',env:'',mem:'',hist:[],wts:[]}};
 const nonown='<div class="strip nonown warn">Só o dono do workspace edita aqui. Você vê, mas não altera.</div>';
 const avSm=(a)=>`<span class="av" style="--h:${a.h}">${a.i}</span>`;
 function renderCards(){const el=$('#cards');
- el.innerHTML=agTab==='ag'?Object.entries(AG).map(([k,a])=>`<button class="ac${aCur===k&&app.dataset.panel==='true'&&app.dataset.pg==='agent'?' picked':''}" data-ag="${k}"><div class="top"><span class="av big" style="--h:${a.h}">${a.i}<i class="st ${a.st}"></i></span><div><h4>${a.n}</h4><div class="hd">${a.role} · ${a.stl}</div></div></div><div class="foot"><span class="chip">🛠 ${a.tools.size} ferramentas</span><span class="chip">🔌 ${a.conn.size} conexões</span><span class="chip">🧠 ${a.mem.length} car.</span></div></button>`).join(''):Object.entries(TM).map(([k,t])=>`<button class="ac${tCur===k&&app.dataset.panel==='true'&&app.dataset.pg==='team'?' picked':''}" data-tm="${k}"><div class="top"><span class="av big tm" style="--h:${t.h}">${t.i}</span><div><h4>${t.n}</h4><div class="hd">${t.members.length} agentes · líder ${AG[t.leader].n}</div></div></div><div class="foot"><span class="tag ${t.type==='dev'?'info':'n'}">${t.type==='dev'?'Dev':'Geral'}</span>${t.type==='dev'?`<span class="chip">⎇ ${t.repo} · ${t.base}</span><span class="chip">${t.wts.length} worktrees</span>`:'<span class="chip">ambiente compartilhado</span>'}</div></button>`).join('')}
+ el.innerHTML=agTab==='ag'?Object.entries(AG).map(([k,a])=>`<button class="ac${aCur===k&&app.dataset.panel==='true'&&app.dataset.pg==='agent'?' picked':''}" data-ag="${k}"><div class="top"><span class="av big" style="--h:${a.h}">${a.i}<i class="st ${a.st}"></i></span><div><h4>${a.n}</h4><div class="hd">${a.role} · ${a.stl}</div></div></div><div class="foot"><span class="chip">🛠 ${a.tools.size} ferramentas</span><span class="chip">🔌 ${a.conn.size} conexões</span><span class="chip">🧠 ${a.mem.length} car.</span></div></button>`).join(''):Object.entries(TM).map(([k,t])=>`<button class="ac${tCur===k&&app.dataset.panel==='true'&&app.dataset.pg==='team'?' picked':''}" data-tm="${k}"><div class="top"><span class="av big tm" style="--h:${t.h}">${t.i}</span><div><h4>${t.n}</h4><div class="hd">${t.members.length} agentes · líder ${AG[t.leader].n}</div></div></div><div class="foot"><span class="tag ${t.type==='dev'?'info':'n'}">${t.type==='dev'?'Dev':'Geral'}</span>${t.type==='dev'?`<span class="chip">⎇ ${t.repo} · ${t.base}</span><span class="chip">${t.wts.length} worktrees</span>`:'<span class="chip">ambiente compartilhado</span>'}<span class="chip">🧠 ${t.mem.length} car.</span></div></button>`).join('')}
 function setAgTab(t){agTab=t;$$('#agTabs button').forEach(b=>b.classList.toggle('on',b.dataset.t===t));$('#newBtn').textContent=t==='ag'?'＋ Novo agente':'＋ Novo time';app.dataset.pg=t==='ag'?'agent':'team';setPanel(false);renderCards()}
 $('#agTabs').onclick=e=>{const b=e.target.closest('[data-t]');if(b)setAgTab(b.dataset.t)};
 $('#newBtn').onclick=()=>agTab==='tm'?(timeModal(),openM('time')):toast('Modal “Novo agente” em 3 etapas: ver 03-agentes.html. O agente novo nasce com as ferramentas padrão.');
@@ -796,13 +800,16 @@ function vConx(k,a){const cliOn=cliOf(a).length>0,warn=cliOn&&!a.tools.has('Bash
  <div class="k">MCPs · ${mcpOf(a).length} de ${MCPS.length} ligados</div>${MCPS.map(m=>connRow(m,a.conn.has(m.id),'mcp')).join('')}
  <div class="hint" style="margin:6px 0 0">Ferramentas de MCP pedem aprovação, exceto as de MCPs marcados como confiáveis.</div>
  <div class="k">CLIs · ${cliOf(a).length} de ${CLIS.length} ligadas</div>${CLIS.map(c=>connRow(c,a.conn.has(c.id),'cli')).join('')}`}
-function memCount(){const ta=$('#memTa');if(!ta)return;const n=ta.value.length,a=AG[aCur],c=$('#memCnt');c.textContent=n>8000?`${n.toLocaleString('pt-BR')} / 8.000 · excede em ${(n-8000).toLocaleString('pt-BR')}`:`${n.toLocaleString('pt-BR')} / 8.000`;c.className='cnt'+(n>8000?' dan':n>7000?' warn':'');
- const dirty=ta.value!==a.mem;$('#memSave').classList.toggle('dis',!dirty||n>8000);$('#memDisc').classList.toggle('dis',!dirty);$('#memClear').classList.toggle('dis',!a.mem)}
-function vMem(k,a){return`${nonown}<label class="f">Memória de ${a.n}<textarea class="in mem-ta own" id="memTa" placeholder="Nada por aqui ainda. O agente anota o que precisa lembrar — e você também pode escrever.">${esc(a.mem)}</textarea></label>
- <div class="hint" style="margin-top:6px">Entra no prompt como “Sua memória”. O agente escreve aqui com <code>update_memory</code>.</div>
- <div style="display:flex;align-items:center;gap:8px;margin-top:10px"><span class="cnt" id="memCnt"></span><span class="sp"></span><button class="btn ghost sm own" id="memClear">Limpar</button><button class="btn ghost sm own" id="memDisc">Descartar</button><button class="btn pri sm own" id="memSave">Salvar</button></div>
+function memCount(p,o){p=p||'mem';const ta=$('#'+p+'Ta');if(!ta)return;o=o||AG[aCur];const n=ta.value.length,a=o,c=$('#'+p+'Cnt');c.textContent=n>8000?`${n.toLocaleString('pt-BR')} / 8.000 · excede em ${(n-8000).toLocaleString('pt-BR')}`:`${n.toLocaleString('pt-BR')} / 8.000`;c.className='cnt'+(n>8000?' dan':n>7000?' warn':'');
+ const dirty=ta.value!==a.mem;$('#'+p+'Save').classList.toggle('dis',!dirty||n>8000);$('#'+p+'Disc').classList.toggle('dis',!dirty);$('#'+p+'Clear').classList.toggle('dis',!a.mem)}
+function memBody(p,a,label,hint,seeLabel){return`${nonown}<label class="f">${label}<textarea class="in mem-ta own" id="${p}Ta" placeholder="Nada por aqui ainda. Os agentes anotam o que precisam lembrar — e você também pode escrever.">${esc(a.mem)}</textarea></label>
+ <div class="hint" style="margin-top:6px">${hint}</div>
+ <div style="display:flex;align-items:center;gap:8px;margin-top:10px"><span class="cnt" id="${p}Cnt"></span><span class="sp"></span><button class="btn ghost sm own" id="${p}Clear">Limpar</button><button class="btn ghost sm own" id="${p}Disc">Descartar</button><button class="btn pri sm own" id="${p}Save">Salvar</button></div>
  <div class="k">Histórico · passos “Atualizou a memória”</div>
- ${a.hist.length?a.hist.map(h=>`<div class="hist"><span class="tag n">${h.m}</span>“${esc(h.t)}”<small>${h.w} · ${h.b}${h.via?' · <a class="lnk" data-go="chat">ver na conversa</a>':''}</small></div>`).join(''):'<p class="hint">Nenhuma atualização ainda. Quando o agente anotar algo, aparece aqui.</p>'}`}
+ ${a.hist.length?a.hist.map(h=>`<div class="hist"><span class="tag n">${h.m}</span>“${esc(h.t)}”<small>${h.w} · ${h.b}${h.via?' · <a class="lnk" data-go="chat">ver na conversa</a>':''}</small></div>`).join(''):'<p class="hint">Nenhuma atualização ainda. Quando alguém anotar algo, aparece aqui.</p>'}`}
+function vMem(k,a){return memBody('mem',a,'Memória de '+a.n,'Entra no prompt como “Sua memória”. O agente escreve aqui com <code>update_memory</code>.')}
+function memSave(p,a,after){const b=$('#'+p+'Save');if(b.classList.contains('dis'))return;busy(b,()=>{a.mem=$('#'+p+'Ta').value;a.hist.unshift({m:'substituiu',t:'(texto editado · '+a.mem.length+' caracteres)',w:'agora',b:'Você, no painel'});after();toast('🧠 Memória de <b>'+a.n+'</b> salva')},700)}
+function memClear(a,who,after){confirmDlg('Limpar a memória de '+a.n+'?',`<p style="color:var(--mut)">O texto atual (${a.mem.length} caracteres) será apagado e ${who} deixa de lembrar. O histórico de atualizações é mantido.</p>`,'Limpar memória',()=>{a.mem='';a.hist.unshift({m:'substituiu',t:'(memória limpa)',w:'agora',b:'Você, no painel'});after();toast('Memória limpa')})}
 function vAtiv(k,a){return`<div class="tl"><div class="ok">🧠 Atualizou a memória<small>há 2 min · anexou “O usuário se chama Guilherme.”</small></div><div class="ok">✓ Leu o pedido<small>há 2 min</small></div><div>✓ Usou <code>github › list_issues</code><small>há 1 h</small></div><div>✓ Pesquisou na web: “versão atual do Bun”<small>há 2 h</small></div></div>`}
 function vConf(k,a){return`${nonown}<label class="f">Nome<input class="in own" value="${a.n}"></label><div style="height:12px"></div><label class="f">Modelo<select class="in own"><option>${a.model}</option></select></label><p class="hint" style="margin-top:10px">Ferramentas, conexões e memória têm abas próprias. Demais campos: ver 03-agentes.html.</p><p style="margin-top:14px"><button class="btn pri own">Salvar</button> <button class="btn ghost own">Descartar</button></p><div class="danger"><b>Desativar agente</b><p style="color:var(--mut);margin:4px 0 10px;font-size:13px">O agente para de receber pedidos e tarefas. O histórico é mantido.</p><button class="btn dan own">Desativar ${a.n}</button></div>`}
 $('#aBody').addEventListener('click',e=>{const a=AG[aCur];
@@ -811,20 +818,23 @@ $('#aBody').addEventListener('click',e=>{const a=AG[aCur];
  const t=e.target.closest('[data-tool]');if(t){const n=t.dataset.tool;a.tools.has(n)?a.tools.delete(n):a.tools.add(n);aView('ferr');renderCards();return toast(`🛠 ${n} ${a.tools.has(n)?'ligada':'desligada'} para <b>${a.n}</b>`)}
  const c=e.target.closest('[data-conn]');if(c&&!e.target.closest('.lnk')){const n=c.dataset.conn;a.conn.has(n)?a.conn.delete(n):a.conn.add(n);aView('conx');renderCards();return toast(`🔌 Conexão atualizada para <b>${a.n}</b>`)}
  if(e.target.closest('#toolsReset')){a.tools=DEF();aView('ferr');return toast('Ferramentas restauradas ao padrão')}
- if(e.target.closest('#memSave')){const b=$('#memSave');if(b.classList.contains('dis'))return;return busy(b,()=>{a.mem=$('#memTa').value;a.hist.unshift({m:'substituiu',t:'(texto editado · '+a.mem.length+' caracteres)',w:'agora',b:'Você, no painel'});aView('mem');renderCards();toast('🧠 Memória de <b>'+a.n+'</b> salva')},700)}
+ if(e.target.closest('#memSave'))return memSave('mem',a,()=>{aView('mem');renderCards()});
  if(e.target.closest('#memDisc')){return aView('mem')}
- if(e.target.closest('#memClear')){return confirmDlg('Limpar a memória de '+a.n+'?',`<p style="color:var(--mut)">O texto atual (${a.mem.length} caracteres) será apagado e ${a.n.split(' ')[0]} deixa de lembrar. O histórico de atualizações é mantido.</p>`,'Limpar memória',()=>{a.mem='';a.hist.unshift({m:'substituiu',t:'(memória limpa)',w:'agora',b:'Você, no painel'});aView('mem');renderCards();toast('Memória limpa')})}
+ if(e.target.closest('#memClear'))return memClear(a,a.n.split(' ')[0],()=>{aView('mem');renderCards()});
 });
 $('#aBody').addEventListener('input',e=>{if(e.target.id==='memTa')memCount()});
+$('#tBody').addEventListener('input',e=>{if(e.target.id==='tmemTa')memCount('tmem',TM[tCur])});
 
 /* ---------- TIMES ---------- */
 function openTeam(k,tab){tCur=k;app.dataset.pg='team';app.dataset.wide='false';setPanel(true);tView(tab||'geral');renderCards()}
-function tView(v){tTab=v;const t=TM[tCur];$('#tBody').innerHTML=`<div class="view on">${{geral:tGeral,memb:tMemb,conf:tConf}[v](tCur,t)}</div>`;raf(()=>thumb($('#segT'),v))}
+function tMem(k,t){return memBody('tmem',t,'Memória do '+t.n,'Compartilhada por todos os membros do time e somada à memória de cada agente no prompt. Qualquer membro escreve aqui com <code>update_memory</code> (escopo “time”).')}
+function tView(v){tTab=v;const t=TM[tCur];$('#tBody').innerHTML=`<div class="view on">${{geral:tGeral,memb:tMemb,mem:tMem,conf:tConf}[v](tCur,t)}</div>`;raf(()=>thumb($('#segT'),v));if(v==='mem')memCount('tmem',t)}
 $('#segT').onclick=e=>{const b=e.target.closest('[data-v]');if(b)tView(b.dataset.v)};
 function tGeral(k,t){const dev=t.type==='dev';return`<div style="display:flex;gap:14px;align-items:center"><span class="av lg tm" style="--h:${t.h};width:60px;height:60px;font-size:22px">${t.i}</span><div style="flex:1"><h3 style="font-size:17px">${t.n}</h3><div style="color:var(--sub)">${t.members.length} agentes</div></div><span class="tag ${dev?'info':'n'}">${dev?'Dev':'Geral'}</span></div><p style="color:var(--mut);margin-top:12px">${t.desc}</p>
  <div class="k">Líder</div><div class="mem">${avSm(AG[t.leader])}<div style="flex:1">${AG[t.leader].n}<br><small style="color:var(--sub)">Recebe as tarefas do time e distribui</small></div></div>
  ${dev?`<div class="k">Repositório</div><div class="vmeta"><div class="field"><span>URL</span><span class="mono" title="${t.url}">${t.url}</span></div><div class="field"><span>Branch base</span><span class="mono">${t.base}</span></div><div class="field"><span>Clone único</span><span class="mono">teams/${k}/repo</span></div></div>
  <div class="k">Worktrees ativos · ${t.wts.length}</div>${t.wts.map(w=>`<div class="wt"><span>⎇</span><div style="flex:1"><b class="mono" style="font-size:12.5px">yard/${w.id}</b><small>${w.t}</small></div></div>`).join('')}<p class="hint">Cada tarefa raiz ganha seu worktree. Ele é removido quando a tarefa conclui ou cancela; a branch fica.</p>`:`<div class="k">Ambiente</div><div class="strip">🧩 Time geral: execuções simultâneas no mesmo ambiente. O prompt do líder orienta a dividir o trabalho por arquivo ou pasta.</div>`}
+ <div class="k">Memória do time</div>${t.mem?`<div class="strip" style="align-items:flex-start">🧠 <span>${esc(t.mem.split('\n')[0])}${t.mem.includes('\n')?'…':''}<br><small style="color:var(--sub)">${t.mem.length.toLocaleString('pt-BR')} de 8.000 caracteres · <a class="lnk" data-v="mem">Abrir memória</a></small></span></div>`:'<p class="hint">Vazia. Os agentes do time anotam aqui o que vale para todos. <a class="lnk" data-v="mem">Abrir memória</a></p>'}
  <div class="k">Instruções do ambiente</div>${t.env?`<div class="strip" style="align-items:flex-start"><code style="background:none;padding:0;white-space:pre-wrap">${esc(t.env)}</code></div>`:'<p class="hint">Nenhuma instrução. Vão no prompt de quem roda neste time.</p>'}
  <p style="margin-top:14px"><button class="btn sec2" data-v="files">🗂 Ver arquivos do time</button></p>`}
 function tMemb(k,t){return`<div class="k" style="margin-top:0">Membros · ${t.members.length}</div>${t.members.map(m=>`<div class="mem">${avSm(AG[m])}<div style="flex:1">${AG[m].n}<br><small style="color:var(--sub)">${m===t.leader?'Líder':AG[m].role}</small></div></div>`).join('')}`}
@@ -834,7 +844,11 @@ function tConf(k,t){const dev=t.type==='dev';return`${nonown}<div class="fg" dat
  <label class="f only-dev">URL do repositório<input class="in mono own" value="${t.url||''}"></label><label class="f only-dev">Branch base<input class="in mono own" value="${t.base||''}"></label>
  <label class="f">Instruções do ambiente<textarea class="in own">${esc(t.env||'')}</textarea><span class="hint">Vão no prompt de quem roda neste time. Ex.: “repo em ./app; rode bun install só se o lockfile mudar”.</span></label>
  <p><button class="btn pri own" data-act="savecfg">Salvar</button> <button class="btn ghost own">Descartar</button></p></div><div class="danger own"><b>Excluir time</b><p style="color:var(--mut);margin:4px 0 10px;font-size:13px">Os agentes continuam; o time deixa de receber tarefas.</p><button class="btn dan">Excluir ${t.n}</button></div>`}
-$('#tBody').addEventListener('click',e=>{const b=e.target.closest('[data-v="files"]');if(b){root='times';scope.times=tCur;selDir=null;go('arquivos')}});
+$('#tBody').addEventListener('click',e=>{const t=TM[tCur],b=e.target.closest('[data-v="files"]');if(b){root='times';scope.times=tCur;selDir=null;go('arquivos')}
+ const lv=e.target.closest('.lnk[data-v]');if(lv)return tView(lv.dataset.v);
+ if(e.target.closest('#tmemSave'))memSave('tmem',t,()=>{tView('mem');renderCards()});
+ if(e.target.closest('#tmemDisc'))tView('mem');
+ if(e.target.closest('#tmemClear'))memClear(t,'o time',()=>{tView('mem');renderCards()})});
 function timeModal(){$('#timeModalBody').innerHTML=`<div class="fg" data-form="time" data-ktype="geral"><label class="f">Nome<input class="in" placeholder="ex.: Time Dev"></label><label class="f">Descrição<input class="in" placeholder="O que este time faz"></label>
  <label class="f">Líder<select class="in"><option>Yardie</option><option>Revisor</option><option>Renato Augusto</option></select></label>
  <div class="f">Tipo<div class="sg" data-bind="ktype"><button class="on" data-val="geral">Geral</button><button data-val="dev">Dev</button></div>
@@ -842,7 +856,7 @@ function timeModal(){$('#timeModalBody').innerHTML=`<div class="fg" data-form="t
  <div class="only-dev fg"><label class="f">URL do repositório<input class="in mono" id="tmUrl" placeholder="https://github.com/org/repo.git"><span class="errmsg hint" style="color:var(--dan);display:none">Informe a URL do repositório para criar um time Dev.</span></label><label class="f">Branch base<input class="in mono" value="main"></label></div>
  <label class="f">Instruções do ambiente <span class="hint">(opcional)</span><textarea class="in" placeholder="Ex.: repo em ./app; rode bun install só se o lockfile mudar"></textarea><span class="hint">Entram no prompt de quem roda neste time.</span></label></div>`}
 $('#timeOk').onclick=function(){const f=$('#timeModalBody [data-form]');if(f.dataset.ktype==='dev'&&!$('#tmUrl').value.trim()){const u=$('#tmUrl');u.style.borderColor='var(--dan)';u.nextElementSibling.style.display='block';return u.focus()}
- const nm=$('#timeModalBody .in').value.trim()||'Novo time';busy(this,()=>{TM['novo'+Date.now()]={n:nm,i:nm.slice(0,2).toUpperCase(),h:120,type:f.dataset.ktype,leader:'yardie',members:['yardie'],desc:'',url:$('#tmUrl').value,repo:'novo',base:'main',env:'',wts:[]};closeM($('#m-time'));setAgTab('tm');toast('👥 Time <b>'+esc(nm)+'</b> criado ('+(f.dataset.ktype==='dev'?'Dev':'Geral')+')')},800)};
+ const nm=$('#timeModalBody .in').value.trim()||'Novo time';busy(this,()=>{TM['novo'+Date.now()]={n:nm,i:nm.slice(0,2).toUpperCase(),h:120,type:f.dataset.ktype,leader:'yardie',members:['yardie'],desc:'',url:$('#tmUrl').value,repo:'novo',base:'main',env:'',mem:'',hist:[],wts:[]};closeM($('#m-time'));setAgTab('tm');toast('👥 Time <b>'+esc(nm)+'</b> criado ('+(f.dataset.ktype==='dev'?'Dev':'Geral')+')')},800)};
 
 /* ---------- CONFIGURAÇÕES: MCPs e CLIs ---------- */
 function cfgSec(c){$$('#cfgTabs button').forEach(b=>b.classList.toggle('on',b.dataset.c===c));$$('.cfgsec').forEach(s=>s.classList.toggle('on',s.id==='c-'+c));setPanel(false)}
@@ -909,7 +923,7 @@ const W={arq:()=>{go('arquivos');setRoot('ws');setFs('ok')},dev:()=>{go('arquivo
  img:()=>{go('arquivos');setFs('ok');setRoot('ws');openSet.add('workspace/assets/');renderFs();openFile('workspace/assets/logo.png')},
  chat:()=>go('chat'),ferr:()=>{go('agentes');setAgTab('ag');openAgent('renato','ferr')},conx:()=>{go('agentes');setAgTab('ag');openAgent('renato','conx')},mem:()=>{go('agentes');setAgTab('ag');openAgent('yardie','mem')},
  mcp:()=>{go('config');cfgSec('mcp');openCfg('mcp','notion')},cli:()=>{go('config');cfgSec('cli');openCfg('cli','vercel')},
- time:()=>{go('agentes');setAgTab('tm');openTeam('dev','geral')},novotime:()=>{go('agentes');setAgTab('tm');timeModal();openM('time')}};
+ time:()=>{go('agentes');setAgTab('tm');openTeam('dev','geral')},tmem:()=>{go('agentes');setAgTab('tm');openTeam('dev','mem')},novotime:()=>{go('agentes');setAgTab('tm');timeModal();openM('time')}};
 $$('.wf [data-w]').forEach(b=>b.onclick=()=>{const k=b.dataset.w;if(k!=='load'&&k!=='off'&&k!=='vazio')fsMode='ok';W[k]();$$('.wf button').forEach(x=>x.classList.toggle('on',x===b))});
 renderFs();renderCards();renderCfg();
 </script>
