@@ -2997,7 +2997,15 @@ it('instructs team leaders to place shared deliverables in the task folder', asy
     expect(turns[0]?.prompt).toContain(
       'escreva os entregáveis na pasta compartilhada da tarefa',
     );
-    expect(turns[0]?.addDirs).toEqual([`tasks/${task.id.slice(0, 12)}`]);
+    expect(turns[0]?.cwd).toBe(`orgs/${f.orgId}/teams/${team.id}`);
+    expect(turns[0]?.addDirs).toEqual(
+      expect.arrayContaining([
+        `orgs/${f.orgId}/workspace`,
+        `orgs/${f.orgId}/agents/${f.yardieId}`,
+        `orgs/${f.orgId}/teams/${team.id}`,
+        `tasks/${task.id.slice(0, 12)}`,
+      ]),
+    );
   } finally {
     await f.close();
   }

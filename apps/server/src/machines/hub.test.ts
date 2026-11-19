@@ -42,6 +42,7 @@ describe('MachineHub', () => {
     );
     expect(frame).toMatchObject({
       type: 'fs.list',
+      orgId: 'org',
       root: { kind: 'workspace' },
       path: '',
     });
@@ -88,6 +89,7 @@ describe('MachineHub', () => {
 
     expect(frame.turn).toMatchObject({
       orgId: 'org',
+      cwd: 'orgs/org/agents/agent',
       addDirs: ['tasks/0193abcd1234'],
       tools: ['Read', 'Glob', 'Grep'],
     });
@@ -637,7 +639,7 @@ describe('MachineHub', () => {
     expect(await iter.next()).toEqual({ value: undefined, done: true });
   });
 
-  it('cancela quando o consumidor abandona o turno e não envia orgId no fio', async () => {
+  it('cancela quando o consumidor abandona o turno e inclui orgId no protocolo v7', async () => {
     const { db, hub, socket } = await connectedHub();
     cleanup.push(() => db.$client.close());
     const iterator = hub
@@ -650,7 +652,7 @@ describe('MachineHub', () => {
     const request = JSON.parse(
       socket.sent.find((value) => JSON.parse(value).type === 'request') ?? '{}',
     );
-    expect(request.turn.orgId).toBeUndefined();
+    expect(request.turn.orgId).toBe('org');
     await hub.message(
       socket,
       JSON.stringify({
@@ -984,6 +986,7 @@ function brainTurn() {
     systemPrompt: 'stable',
     prompt: 'hello',
     toolToken: 'fixture-turn-token',
+    cwd: 'orgs/org/agents/agent',
   };
 }
 
