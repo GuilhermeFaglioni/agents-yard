@@ -127,6 +127,98 @@ it('03-A3: turns carry eligible skill data out of the prompt and record one succ
   }
 });
 
+it('makes team skills available in member DMs, hints eligible invocations, and excludes outsiders and verify', async () => {
+  const turns: BrainTurn[] = [];
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run(turn) {
+      turns.push(turn);
+      yield { type: 'done', text: 'ok', sessionId: null };
+    },
+  }));
+  try {
+    const noTeamAgentId = newId();
+    const [yardie] = await f.db
+      .select({ machineId: schema.agents.machineId })
+      .from(schema.agents)
+      .where(eq(schema.agents.id, f.yardieId));
+    if (!yardie) throw new Error('Yardie fixture is missing');
+    await f.db.insert(schema.agents).values({
+      id: noTeamAgentId,
+      orgId: f.orgId,
+      name: 'Sem time',
+      handle: 'sem_time',
+      instructions: '',
+      brain: 'claude_code',
+      machineId: yardie.machineId,
+    });
+    const team = await f.engine.createTeam(f.orgId, {
+      name: 'Time Dev',
+      leaderAgentId: f.outsiderAgentId,
+    });
+    await f.engine.addTeamMember(f.orgId, team.id, f.yardieId);
+    const skillId = newId();
+    await f.db.insert(schema.skills).values({
+      id: skillId,
+      orgId: f.orgId,
+      name: 'como-responder-perguntas',
+      whenToUse: 'Responder perguntas',
+      instructionsMarkdown: 'Use this skill',
+      scope: 'teams',
+    });
+    await f.db.insert(schema.skillTeams).values({ skillId, teamId: team.id });
+    const dm = await insertRun(
+      f,
+      'Usando /como-responder-perguntas responda novamente',
+      new Date(),
+    );
+    await f.db
+      .update(schema.agentRuns)
+      .set({ reason: 'dm' })
+      .where(eq(schema.agentRuns.id, dm));
+    await f.engine.executeRun(dm);
+    expect(turns[0]?.skills?.map(({ id }) => id)).toContain(skillId);
+    expect(turns[0]?.prompt).toContain(
+      'O usuário pediu a skill /como-responder-perguntas',
+    );
+    expect(turns[0]?.prompt).toContain(
+      'Leia ../../skills/' + skillId + '/SKILL.md com Read primeiro',
+    );
+
+    const outsider = await insertRun(
+      f,
+      'Usando /como-responder-perguntas responda novamente',
+      new Date(),
+    );
+    await f.db
+      .update(schema.agentRuns)
+      .set({ agentId: noTeamAgentId, reason: 'dm' })
+      .where(eq(schema.agentRuns.id, outsider));
+    await f.engine.executeRun(outsider);
+    expect(turns[1]?.skills?.map(({ id }) => id)).not.toContain(skillId);
+    expect(turns[1]?.prompt).toContain(
+      'A skill /como-responder-perguntas está indisponível para este agente',
+    );
+
+    const verify = await insertRun(
+      f,
+      'Usando /como-responder-perguntas responda novamente',
+      new Date(),
+    );
+    await f.db
+      .update(schema.agentRuns)
+      .set({ reason: 'verify' })
+      .where(eq(schema.agentRuns.id, verify));
+    await f.engine.executeRun(verify);
+    expect(turns[2]?.skills ?? []).toEqual([]);
+    expect(turns[2]?.prompt).toContain(
+      'A skill /como-responder-perguntas está indisponível para este agente',
+    );
+  } finally {
+    await f.close();
+  }
+});
+
 function requireRow<T>(value: T | undefined): T {
   if (value === undefined) throw new Error('Expected a database row');
   return value;
@@ -1603,7 +1695,13 @@ it('A7: retoma a sessão com mensagens novas e systemPrompt estável', async () 
 });
 
 it('A7: inicia sessão nova quando memória, times, skills ou ferramentas mudam', async () => {
-  const scenarios = ['memory', 'team memory', 'skill target', 'tools'] as const;
+  const scenarios = [
+    'memory',
+    'team memory',
+    'skill target',
+    'team skill target',
+    'tools',
+  ] as const;
   for (const scenario of scenarios) {
     const turns: Array<{ resumeSessionId: string | null; prompt: string }> = [];
     const f = await createEngineFixture(() => ({
@@ -1646,6 +1744,27 @@ it('A7: inicia sessão nova quando memória, times, skills ou ferramentas mudam'
           .insert(schema.skillAgents)
           .values({ skillId, agentId: f.yardieId });
       }
+      if (scenario === 'team skill target') {
+        const teamId = newId();
+        await f.db.insert(schema.teams).values({
+          id: teamId,
+          orgId: f.orgId,
+          name: 'Team skill target',
+          leaderAgentId: f.outsiderAgentId,
+        });
+        await f.db
+          .insert(schema.teamMembers)
+          .values({ teamId, agentId: f.yardieId });
+        const skillId = newId();
+        await f.db.insert(schema.skills).values({
+          id: skillId,
+          orgId: f.orgId,
+          name: 'Team skill',
+          whenToUse: 'Team skill use',
+          scope: 'teams',
+        });
+        await f.db.insert(schema.skillTeams).values({ skillId, teamId });
+      }
       const first = await insertRun(
         f,
         'first',
@@ -1661,6 +1780,8 @@ it('A7: inicia sessão nova quando memória, times, skills ou ferramentas mudam'
         await f.db.update(schema.teams).set({ memory: 'Team memory changed.' });
       } else if (scenario === 'skill target') {
         await f.db.delete(schema.skillAgents);
+      } else if (scenario === 'team skill target') {
+        await f.db.delete(schema.skillTeams);
       } else {
         await f.db
           .update(schema.agents)

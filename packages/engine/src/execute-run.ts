@@ -2005,17 +2005,20 @@ export function createRunHandlers({
             );
           eligible = Boolean(target);
         }
-        if (skill.scope === 'teams' && activeTeam?.id) {
-          const [target] = await db
-            .select({ id: schema.skillTeams.teamId })
-            .from(schema.skillTeams)
-            .where(
-              and(
-                eq(schema.skillTeams.skillId, skill.id),
-                eq(schema.skillTeams.teamId, activeTeam.id),
-              ),
-            );
-          eligible = Boolean(target);
+        if (skill.scope === 'teams') {
+          const agentTeamIds = agentTeams.map(({ id }) => id);
+          const targets = agentTeamIds.length
+            ? await db
+                .select({ id: schema.skillTeams.teamId })
+                .from(schema.skillTeams)
+                .where(
+                  and(
+                    eq(schema.skillTeams.skillId, skill.id),
+                    inArray(schema.skillTeams.teamId, agentTeamIds),
+                  ),
+                )
+            : [];
+          eligible = targets.length > 0;
         }
         if (!eligible) continue;
         const files = await db
@@ -2041,6 +2044,31 @@ export function createRunHandlers({
     const skillPrompt = skills.length
       ? `Skills disponíveis (use Read para ler SKILL.md quando relevante):\n${skills.map(({ id, name, whenToUse }) => `- ${name}: ${whenToUse} (../../skills/${id}/SKILL.md)`).join('\n')}\n`
       : '';
+    const skillNameMatch =
+      trigger.authorKind === 'member'
+        ? trigger.body.match(/(?:^|[^\w-])\/([\w-]+)/)
+        : null;
+    if (skillNameMatch) {
+      const requestedName = skillNameMatch[1];
+      if (requestedName) {
+        const knownSkill = await db
+          .select({ id: schema.skills.id, name: schema.skills.name })
+          .from(schema.skills)
+          .where(
+            and(
+              eq(schema.skills.orgId, run.orgId),
+              eq(schema.skills.name, requestedName),
+            ),
+          );
+        const selected = knownSkill[0];
+        if (selected) {
+          const available = skills.find(({ id }) => id === selected.id);
+          prompt += available
+            ? `\nO usuário pediu a skill /${selected.name}. Leia ../../skills/${available.id}/SKILL.md com Read primeiro e siga suas instruções.\n`
+            : `\nA skill /${selected.name} está indisponível para este agente.\n`;
+        }
+      }
+    }
     const systemPrompt =
       run.reason === 'verify'
         ? 'Você é um verificador independente. Apenas leia as evidências e dê o veredito da tarefa; não a execute nem altere ou crie arquivos.'
