@@ -235,6 +235,99 @@ describe('server API', () => {
     expect(events).toHaveLength(0);
   });
 
+  it('routes scoped file reads and mutations through the organization runner', async () => {
+    const { db, app, fileRequests, eventBus } = await fixture();
+    const session = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, session.user.id);
+    const agentId = newId();
+    const teamId = newId();
+    await db.insert(schema.agents).values({
+      id: agentId,
+      orgId,
+      name: 'Helper',
+      handle: 'helper',
+      instructions: '',
+      brain: 'claude_code',
+    });
+    await db.insert(schema.teams).values({
+      id: teamId,
+      orgId,
+      name: 'Dev',
+      leaderAgentId: agentId,
+    });
+    const events: import('./realtime/events').EventReference[] = [];
+    await eventBus.subscribe((event) => {
+      events.push(event);
+    });
+    const headers = {
+      cookie: session.cookie,
+      origin: 'http://localhost:3000',
+      'content-type': 'application/json',
+    };
+
+    const list = await app.request(
+      `/api/orgs/${orgId}/files?root=workspace`,
+      { headers: { cookie: session.cookie } },
+    );
+    const read = await app.request(
+      `/api/orgs/${orgId}/files/content?root=agent%3A${agentId}&path=notes.md`,
+      { headers: { cookie: session.cookie } },
+    );
+    const mkdir = await app.request(`/api/orgs/${orgId}/files/directories`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ root: `team:${teamId}`, path: 'docs' }),
+    });
+    const move = await app.request(`/api/orgs/${orgId}/files/move`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ root: 'workspace', from: 'a.txt', to: 'b.txt' }),
+    });
+    const remove = await app.request(
+      `/api/orgs/${orgId}/files?root=team%3A${teamId}&path=docs%2Fold.txt`,
+      {
+        method: 'DELETE',
+        headers: { cookie: session.cookie, origin: 'http://localhost:3000' },
+      },
+    );
+
+    expect([list.status, read.status, mkdir.status, move.status, remove.status]).toEqual([
+      200, 200, 200, 200, 204,
+    ]);
+    expect(fileRequests.map(({ frame }) => frame)).toEqual([
+      { type: 'fs.list', root: { kind: 'workspace' }, path: '' },
+      {
+        type: 'fs.read',
+        root: { kind: 'agent', id: agentId },
+        path: 'notes.md',
+      },
+      { type: 'fs.mkdir', root: { kind: 'team', id: teamId }, path: 'docs' },
+      {
+        type: 'fs.move',
+        root: { kind: 'workspace' },
+        from: 'a.txt',
+        to: 'b.txt',
+      },
+      {
+        type: 'fs.delete',
+        root: { kind: 'team', id: teamId },
+        path: 'docs/old.txt',
+      },
+    ]);
+    expect(events.map((event) => event.type)).toEqual([
+      'file.changed',
+      'file.changed',
+      'file.changed',
+    ]);
+
+    const crossOrgRoot = await app.request(
+      `/api/orgs/${orgId}/files?root=agent%3Aother-org-agent`,
+      { headers: { cookie: session.cookie } },
+    );
+    expect(crossOrgRoot.status).toBe(404);
+    expect(fileRequests).toHaveLength(5);
+  }, 20_000);
+
   it('A1: abre a mesma DM de pessoa com agente sob concorrência e a mantém privada', async () => {
     const { db, app, eventBus } = await fixture();
     const owner = await createTestSession(db);
