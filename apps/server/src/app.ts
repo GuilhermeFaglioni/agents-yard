@@ -10,9 +10,12 @@ import {
   type MemberRef,
   type MessageDTO,
   type RunDTO,
+  type StepDTO,
   type TaskDTO,
   type TaskEdit,
   type TaskEventDTO,
+  type TaskRunDTO,
+  type TaskRunsDTO,
   type TaskStatus,
   type TeamDTO,
   TeamError,
@@ -192,6 +195,10 @@ type Engine = {
     orgId: string,
     taskId: string,
   ) => Promise<{ messages: MessageDTO[]; runs: RunDTO[] }>;
+  loadTaskTreeRuns: (
+    orgId: string,
+    taskId: string,
+  ) => Promise<{ rootTaskId: string; runs: RunDTO[] }>;
   loadTaskEvents: (orgId: string, taskId: string) => Promise<TaskEventDTO[]>;
   loadTaskEvent: (
     orgId: string,
@@ -1230,6 +1237,136 @@ export function createApp({
     ]);
     return c.json({ task, events, ...activity });
   });
+  app.get('/api/orgs/:orgId/tasks/:taskId/runs', async (c) => {
+    const orgId = c.req.param('orgId');
+    const taskId = c.req.param('taskId');
+    const member = await requireOrg(orgId, c.get('session').user.id);
+    const requestedTask = await engine.loadTask(orgId, taskId);
+    await requireVisibleTask(orgId, requestedTask, member.id);
+    const rootTaskId = requestedTask.rootTaskId ?? requestedTask.id;
+    const rootTask =
+      rootTaskId === requestedTask.id
+        ? requestedTask
+        : await engine.loadTask(orgId, rootTaskId);
+    await requireVisibleTask(orgId, rootTask, member.id);
+    const { runs } = await engine.loadTaskTreeRuns(orgId, rootTaskId);
+    const runIds = runs.map(({ id }) => id);
+    const rows = runIds.length
+      ? await db
+          .select()
+          .from(schema.agentRunSteps)
+          .where(inArray(schema.agentRunSteps.runId, runIds))
+          .orderBy(
+            asc(schema.agentRunSteps.runId),
+            asc(schema.agentRunSteps.seq),
+          )
+      : [];
+    const stepsByRun = new Map<string, StepDTO[]>();
+    const runById = new Map(runs.map((run) => [run.id, run]));
+    const visibleStepKinds = new Set([
+      'tool_call',
+      'tool_result',
+      'delegate',
+      'message_sent',
+      'message',
+      'memory_updated',
+      'team_memory_updated',
+      'skill_used',
+    ]);
+    for (const row of rows) {
+      if (!visibleStepKinds.has(row.kind)) continue;
+      const steps = stepsByRun.get(row.runId) ?? [];
+      if (steps.length >= 50) continue;
+      const run = runById.get(row.runId);
+      if (!run) continue;
+      const data =
+        row.data && typeof row.data === 'object'
+          ? (row.data as Record<string, unknown>)
+          : {};
+      const isFinalMessage =
+        row.kind === 'message' && typeof data.text === 'string';
+      if (row.kind === 'message' && !isFinalMessage) continue;
+      const isMessageSent = row.kind === 'message_sent';
+      const name = typeof data.name === 'string' ? data.name : null;
+      const to = typeof data.to === 'string' ? data.to : null;
+      const summary =
+        row.kind === 'memory_updated'
+          ? 'Atualizou a memória do agente'
+          : row.kind === 'team_memory_updated'
+            ? 'Atualizou a memória do time'
+            : row.kind === 'skill_used'
+              ? `Usou a skill ${String(data.name ?? '')}`
+              : row.kind === 'delegate'
+                ? `Delegou a @${String(data.agent ?? 'agente')}: ${String(data.task ?? '')}`
+                : isMessageSent
+                  ? `Enviou para ${to ?? 'destino'}`
+                  : isFinalMessage
+                    ? String(data.text)
+                    : formatStepSummary({
+                        kind: row.kind as 'tool_call' | 'tool_result',
+                        name,
+                        input: data.input,
+                        output: data.output,
+                      });
+      steps.push({
+        runId: row.runId,
+        channelId: run.channelId,
+        taskId: run.taskId,
+        seq: row.seq,
+        kind: isFinalMessage ? 'final' : (row.kind as StepDTO['kind']),
+        ...(['memory_updated', 'team_memory_updated', 'skill_used'].includes(
+          row.kind,
+        )
+          ? { data }
+          : {}),
+        toolUseId:
+          [
+            'delegate',
+            'memory_updated',
+            'team_memory_updated',
+            'skill_used',
+          ].includes(row.kind) ||
+          isMessageSent ||
+          isFinalMessage
+            ? null
+            : String(data.toolUseId ?? ''),
+        name: isMessageSent ? null : isFinalMessage ? 'final' : name,
+        agent:
+          row.kind === 'delegate' && typeof data.agent === 'string'
+            ? data.agent
+            : null,
+        task:
+          row.kind === 'delegate' && typeof data.task === 'string'
+            ? data.task
+            : null,
+        ...(isMessageSent && to ? { to } : {}),
+        ...(isMessageSent && typeof data.channelId === 'string'
+          ? { targetChannelId: data.channelId }
+          : {}),
+        ...(isMessageSent && typeof data.messageId === 'string'
+          ? { messageId: data.messageId }
+          : {}),
+        summary,
+        ok: isFinalMessage
+          ? true
+          : typeof data.ok === 'boolean'
+            ? data.ok
+            : null,
+        createdAt: row.createdAt.toISOString(),
+      });
+      stepsByRun.set(row.runId, steps);
+    }
+    const response: TaskRunsDTO = {
+      rootTaskId,
+      runs: runs.map(
+        (run): TaskRunDTO => ({
+          ...run,
+          steps: stepsByRun.get(run.id) ?? [],
+        }),
+      ),
+    };
+    return c.json(response);
+  });
   app.post('/api/orgs/:orgId/tasks', async (c) => {
     const orgId = c.req.param('orgId');
     const body = taskCreateInput.safeParse(
@@ -1611,7 +1748,11 @@ export function createApp({
         hiddenSilentRunIds.add(step.runId);
     }
     const visibleRuns = loadedRuns.filter(
-      (run) => !hiddenSilentRunIds.has(run.id),
+      (run) =>
+        !hiddenSilentRunIds.has(run.id) &&
+        run.reason !== 'task' &&
+        run.reason !== 'verify' &&
+        !run.reason.startsWith('child_'),
     );
     const visibleRunIds = visibleRuns.map((run) => run.id);
     const stepRows = visibleRunIds.length

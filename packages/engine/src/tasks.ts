@@ -30,11 +30,93 @@ import { chooseTaskVerifier, reviewCycleStatus } from './task-policy';
 
 type TaskPublishEvent = Extract<
   EngineEvent,
-  { type: 'message.created' | 'run.updated' | 'task.updated' | 'task.event' }
+  {
+    type:
+      | 'message.created'
+      | 'notification'
+      | 'run.updated'
+      | 'task.updated'
+      | 'task.event';
+  }
 >;
 type TaskEventPublisher = {
   publish(event: TaskPublishEvent): void | Promise<void>;
 };
+type CompletionStatus = Extract<TaskStatus, 'done' | 'blocked' | 'canceled'>;
+export type TaskCompletionSignal = {
+  messageId: string | null;
+  orgId: string;
+  channelId: string | null;
+  taskId: string;
+  title: string;
+  status: CompletionStatus;
+  createdByMemberId: string | null;
+};
+
+async function insertTaskCompletionSignal(
+  tx: Parameters<Parameters<Db['transaction']>[0]>[0],
+  task: typeof schema.tasks.$inferSelect,
+  status: CompletionStatus,
+): Promise<TaskCompletionSignal | null> {
+  if (task.parentTaskId) return null;
+  const messageId = task.originChannelId ? newId() : null;
+  if (messageId && task.originChannelId) {
+    const body =
+      status === 'done'
+        ? `Tarefa concluída: ${task.title}`
+        : status === 'blocked'
+          ? `Tarefa bloqueada: ${task.title}`
+          : `Tarefa cancelada: ${task.title}`;
+    await tx.insert(schema.messages).values({
+      id: messageId,
+      orgId: task.orgId,
+      channelId: task.originChannelId,
+      authorKind: 'system',
+      body,
+      hop: 0,
+      taskId: task.id,
+      taskRefStatus: status,
+    });
+  }
+  return {
+    messageId,
+    orgId: task.orgId,
+    channelId: task.originChannelId,
+    taskId: task.id,
+    title: task.title,
+    status,
+    createdByMemberId: task.createdByMemberId,
+  };
+}
+
+export async function publishTaskCompletionSignal(
+  events: TaskEventPublisher,
+  signal: TaskCompletionSignal,
+) {
+  if (signal.messageId && signal.channelId)
+    await events.publish({
+      type: 'message.created',
+      orgId: signal.orgId,
+      channelId: signal.channelId,
+      messageId: signal.messageId,
+      taskId: signal.taskId,
+    });
+  if (!signal.createdByMemberId) return;
+  await events.publish({
+    type: 'notification',
+    orgId: signal.orgId,
+    memberId: signal.createdByMemberId,
+    kind:
+      signal.status === 'done'
+        ? 'task_done'
+        : signal.status === 'blocked'
+          ? 'task_blocked'
+          : 'task_cancelled',
+    channelId: signal.channelId,
+    taskId: signal.taskId,
+    title: signal.title,
+  });
+}
 
 export type TaskDraft = {
   title: string;
@@ -317,6 +399,11 @@ export async function remindOrBlockTaskRun(
     data: blocker,
   });
   const tree = context.taskTree ?? [task];
+  const completionSignal = await insertTaskCompletionSignal(
+    tx,
+    updated,
+    'blocked',
+  );
   const related = await createChildBlockedChanges(tx, {
     taskTree: tree,
     taskRuns: context.taskRuns ?? [],
@@ -333,6 +420,10 @@ export async function remindOrBlockTaskRun(
     eventChanges: [{ task: updated, eventId }, ...related.eventChanges],
     flagChanges: related.flagChanges,
     runChanges: related.runChanges,
+    completionSignals: [
+      ...(completionSignal ? [completionSignal] : []),
+      ...related.completionSignals,
+    ],
   };
 }
 
@@ -379,6 +470,11 @@ export async function blockTaskForRunFailure(
     actor: { kind: 'system' },
     data: blocker,
   });
+  const completionSignal = await insertTaskCompletionSignal(
+    tx,
+    updated,
+    'blocked',
+  );
   const related = await createChildBlockedChanges(tx, {
     taskTree: context.taskTree ?? [task],
     taskRuns: context.taskRuns ?? [],
@@ -394,6 +490,10 @@ export async function blockTaskForRunFailure(
     eventChanges: [{ task: updated, eventId }, ...related.eventChanges],
     flagChanges: related.flagChanges,
     runChanges: related.runChanges,
+    completionSignals: [
+      ...(completionSignal ? [completionSignal] : []),
+      ...related.completionSignals,
+    ],
   };
 }
 
@@ -729,6 +829,44 @@ export async function loadTaskActivity(
     Promise.all(runRows.map(({ id }) => loadRun(db, id))),
   ]);
   return { messages, runs };
+}
+
+export async function loadTaskTreeRuns(
+  db: Db,
+  orgId: string,
+  taskId: string,
+): Promise<{ rootTaskId: string; runs: RunDTO[] }> {
+  const task = await findTask(db, orgId, taskId);
+  const rootTaskId = task.rootTaskId ?? task.id;
+  const treeTasks = await db
+    .select({ id: schema.tasks.id })
+    .from(schema.tasks)
+    .where(
+      and(
+        eq(schema.tasks.orgId, orgId),
+        or(
+          eq(schema.tasks.id, rootTaskId),
+          eq(schema.tasks.rootTaskId, rootTaskId),
+        ),
+      ),
+    );
+  const taskIds = treeTasks.map(({ id }) => id);
+  const runRows = taskIds.length
+    ? await db
+        .select({ id: schema.agentRuns.id })
+        .from(schema.agentRuns)
+        .where(
+          and(
+            eq(schema.agentRuns.orgId, orgId),
+            inArray(schema.agentRuns.taskId, taskIds),
+          ),
+        )
+        .orderBy(asc(schema.agentRuns.createdAt), asc(schema.agentRuns.id))
+    : [];
+  return {
+    rootTaskId,
+    runs: await Promise.all(runRows.map(({ id }) => loadRun(db, id))),
+  };
 }
 
 export async function createTask(
@@ -1720,6 +1858,7 @@ export async function submitTaskReview(
     });
     let blockedRoot: TaskRow | null = null;
     let blockedEvent: string | null = null;
+    let completionSignal: TaskCompletionSignal | null = null;
     if (
       input.verdict === 'changes_requested' &&
       reviewCycleStatus(round) === 'human_decision'
@@ -1740,6 +1879,9 @@ export async function submitTaskReview(
         .where(eq(schema.tasks.id, root.id))
         .returning();
       blockedRoot = blocked ?? null;
+      completionSignal = blockedRoot
+        ? await insertTaskCompletionSignal(tx, blockedRoot, 'blocked')
+        : null;
       blockedEvent = await insertTaskEvent(tx, {
         taskId: root.id,
         orgId: root.orgId,
@@ -1775,6 +1917,7 @@ export async function submitTaskReview(
       reviewTaskEvent,
       blockedRoot,
       blockedEvent,
+      completionSignal,
       parentRun,
     };
   });
@@ -1796,6 +1939,8 @@ export async function submitTaskReview(
     },
     [result.event, ...(result.blockedEvent ? [result.blockedEvent] : [])],
   );
+  if (result.completionSignal)
+    await publishTaskCompletionSignal(deps.events, result.completionSignal);
   return {
     verdict: input.verdict,
     round: result.blockedRoot ? 4 : undefined,
@@ -1976,6 +2121,11 @@ export async function reportTaskBlocker(
       actor: { kind: 'agent', id: input.agentId },
       data: blocker,
     });
+    const completionSignal = await insertTaskCompletionSignal(
+      tx,
+      updated,
+      'blocked',
+    );
     const related = await createChildBlockedChanges(tx, {
       taskTree,
       taskRuns,
@@ -1989,6 +2139,10 @@ export async function reportTaskBlocker(
       task: updated,
       ...related,
       eventChanges: [{ task: updated, eventId }, ...related.eventChanges],
+      completionSignals: [
+        ...(completionSignal ? [completionSignal] : []),
+        ...related.completionSignals,
+      ],
     };
   });
   await publishRelatedTaskChanges(deps.events, result);
@@ -2099,6 +2253,7 @@ export async function resumeTask(
       task: updated,
       eventIds,
       runId: queued.runId ?? null,
+      completionSignal: queued.blocked?.completionSignal ?? null,
       flagChanges,
     };
   });
@@ -2121,6 +2276,8 @@ export async function resumeTask(
       channelId: task.originChannelId,
       taskId: task.id,
     });
+  if (result.completionSignal)
+    await publishTaskCompletionSignal(deps.events, result.completionSignal);
   return loadTask(deps.db, input.orgId, input.taskId);
 }
 
@@ -2166,6 +2323,11 @@ export async function approveTask(
       actor: { kind: 'agent', id: input.agentId },
       data: note ? { note } : {},
     });
+    const completionSignal = await insertTaskCompletionSignal(
+      tx,
+      updated,
+      'done',
+    );
     const eventChanges: { task: TaskRow; eventId: string }[] = [
       { task: updated, eventId },
     ];
@@ -2256,6 +2418,10 @@ export async function approveTask(
       : null;
     return {
       task: updated,
+      completionSignals: [
+        ...(completionSignal ? [completionSignal] : []),
+        ...(parentWake?.completionSignals ?? []),
+      ],
       eventChanges: [...eventChanges, ...(parentWake?.eventChanges ?? [])],
       runChanges: [...runChanges, ...(parentWake?.runChanges ?? [])],
       closers,
@@ -2269,6 +2435,8 @@ export async function approveTask(
       { id: task.id, orgId: task.orgId, channelId: task.originChannelId },
       [eventId],
     );
+  for (const signal of result.completionSignals)
+    await publishTaskCompletionSignal(deps.events, signal);
   for (const task of result.flagChanges)
     await deps.events.publish({
       type: 'task.updated',
@@ -2369,6 +2537,9 @@ export async function rejectTask(
         }),
       );
     }
+    const completionSignal = blocked
+      ? await insertTaskCompletionSignal(tx, updated, 'blocked')
+      : null;
     const eventChanges: { task: TaskRow; eventId: string }[] = eventIds.map(
       (eventId) => ({ task: updated, eventId }),
     );
@@ -2504,6 +2675,10 @@ export async function rejectTask(
         ...(blockedChildChanges?.flagChanges ?? []),
       ],
       blocked,
+      completionSignals: [
+        ...(completionSignal ? [completionSignal] : []),
+        ...(blockedChildChanges?.completionSignals ?? []),
+      ],
     };
   });
   for (const close of result.closers) await close();
@@ -2528,6 +2703,8 @@ export async function rejectTask(
       runId: run.id,
       taskId: run.taskId,
     });
+  for (const signal of result.completionSignals)
+    await publishTaskCompletionSignal(deps.events, signal);
   return { blocked: result.blocked };
 }
 
@@ -2634,6 +2811,7 @@ async function createChildBlockedChanges(
     channelId: string | null;
     taskId: string;
   }[] = [];
+  const completionSignals: TaskCompletionSignal[] = [];
   for (const parent of taskAncestors(input.taskTree, input.blockedTask.id)) {
     const eventId = await insertTaskEvent(tx, {
       taskId: parent.id,
@@ -2666,6 +2844,8 @@ async function createChildBlockedChanges(
         task: queued.blocked.task,
         eventId: queued.blocked.eventId,
       });
+      if (queued.blocked.completionSignal)
+        completionSignals.push(queued.blocked.completionSignal);
       continue;
     }
     const runId = queued.runId;
@@ -2688,7 +2868,7 @@ async function createChildBlockedChanges(
   flagChanges.push(
     ...(await refreshBlockedFlags(tx, input.taskTree, overrides)),
   );
-  return { eventChanges, flagChanges, runChanges };
+  return { eventChanges, flagChanges, runChanges, completionSignals };
 }
 
 export async function publishRelatedTaskChanges(
@@ -2702,6 +2882,7 @@ export async function publishRelatedTaskChanges(
       channelId: string | null;
       taskId: string;
     }[];
+    completionSignals?: TaskCompletionSignal[];
   },
 ) {
   for (const { task, eventId } of changes.eventChanges ?? [])
@@ -2725,6 +2906,8 @@ export async function publishRelatedTaskChanges(
       runId: run.id,
       taskId: run.taskId,
     });
+  for (const signal of changes.completionSignals ?? [])
+    await publishTaskCompletionSignal(events, signal);
 }
 
 async function enqueueTaskRun(
@@ -2803,7 +2986,15 @@ async function enqueueTaskRun(
       actor: { kind: 'system' },
       data: blocker,
     });
-    return { runId: null, blocked: { task: blockedTask, eventId } };
+    const completionSignal = await insertTaskCompletionSignal(
+      tx,
+      blockedTask,
+      'blocked',
+    );
+    return {
+      runId: null,
+      blocked: { task: blockedTask, eventId, completionSignal },
+    };
   }
   const [latestRun] = await tx
     .select({
@@ -2961,6 +3152,9 @@ async function wakeParentAfterTaskChildrenClose(
         },
       ],
       runChanges: [],
+      completionSignals: queued.blocked.completionSignal
+        ? [queued.blocked.completionSignal]
+        : [],
     };
   if (!queued.runId) return null;
   if (childDone && blockedSiblings.length) {
@@ -3219,6 +3413,9 @@ async function submitMemberTask(
       });
       eventChanges.push({ task: updated, eventId: approvedEventId });
     }
+    const completionSignal = directDone
+      ? await insertTaskCompletionSignal(tx, updated, 'done')
+      : null;
 
     const overrides = new Map<string, Partial<TaskRow>>([
       [task.id, { status: finalStatus }],
@@ -3322,6 +3519,10 @@ async function submitMemberTask(
       });
     return {
       task: updated,
+      completionSignals: [
+        ...(completionSignal ? [completionSignal] : []),
+        ...(parentWake?.completionSignals ?? []),
+      ],
       eventChanges: [...eventChanges, ...(parentWake?.eventChanges ?? [])],
       runChanges: [...runChanges, ...(parentWake?.runChanges ?? [])],
       closePublishers,
@@ -3351,6 +3552,8 @@ async function submitMemberTask(
       runId: run.id,
       taskId: run.taskId,
     });
+  for (const signal of result.completionSignals)
+    await publishTaskCompletionSignal(deps.events, signal);
   return {
     task: await loadTask(deps.db, input.orgId, input.taskId),
     directDone: result.directDone,
@@ -3395,6 +3598,7 @@ export async function resumeRejectedTaskRun(
     return {
       task: queued.blocked.task,
       eventId: queued.blocked.eventId,
+      completionSignal: queued.blocked.completionSignal,
     };
   const runId = queued.runId;
   if (!runId) return null;
@@ -3529,6 +3733,7 @@ export async function editTask(
     ];
     let flagChanges: TaskRow[] = [];
     let runId: string | null = null;
+    let completionSignal: TaskCompletionSignal | null = null;
     if (blocked) {
       flagChanges = await refreshBlockedFlags(
         tx,
@@ -3546,6 +3751,7 @@ export async function editTask(
       );
       const queued = await enqueueTaskRun(tx, deps, updated);
       runId = queued.runId;
+      completionSignal = queued.blocked?.completionSignal ?? null;
       if (queued.blocked) eventIds.push(queued.blocked.eventId);
       else
         eventIds.push(
@@ -3558,7 +3764,7 @@ export async function editTask(
           }),
         );
     }
-    return { task: updated, eventIds, runId, flagChanges };
+    return { task: updated, eventIds, runId, flagChanges, completionSignal };
   });
   const updated = await loadTask(deps.db, input.orgId, input.taskId);
   await publishTaskChanges(
@@ -3574,6 +3780,8 @@ export async function editTask(
       channelId: task.originChannelId,
       taskId: task.id,
     });
+  if (result.completionSignal)
+    await publishTaskCompletionSignal(deps.events, result.completionSignal);
   return updated;
 }
 
@@ -3685,6 +3893,7 @@ export async function commentOnTask(
     ];
     const runIds: string[] = [];
     let flagChanges: TaskRow[] = [];
+    let completionSignal: TaskCompletionSignal | null = null;
     if (task.status === 'blocked') {
       const [updated] = await tx
         .update(schema.tasks)
@@ -3715,6 +3924,7 @@ export async function commentOnTask(
         }),
       );
       const queued = await enqueueTaskRun(tx, deps, updated);
+      completionSignal = queued.blocked?.completionSignal ?? null;
       const runId = queued.runId;
       if (runId) runIds.push(runId);
       if (queued.blocked) eventIds.push(queued.blocked.eventId);
@@ -3742,7 +3952,7 @@ export async function commentOnTask(
       if (!updated)
         throw new TeamError(409, 'task_closed', 'Task could not be commented');
     }
-    return { task, eventIds, runIds, flagChanges };
+    return { task, eventIds, runIds, flagChanges, completionSignal };
   });
   const updated = await loadTask(deps.db, input.orgId, input.taskId);
   await publishTaskChanges(
@@ -3762,6 +3972,8 @@ export async function commentOnTask(
       channelId: task.originChannelId,
       taskId: task.id,
     });
+  if (result.completionSignal)
+    await publishTaskCompletionSignal(deps.events, result.completionSignal);
   return updated;
 }
 
@@ -3869,6 +4081,7 @@ export async function cancelTask(
     }
     const statusOverrides = new Map<string, Partial<TaskRow>>();
     const eventIdsByTask: Array<{ task: typeof root; eventId: string }> = [];
+    const completionSignals: TaskCompletionSignal[] = [];
     for (const taskId of taskIds) {
       const task = taskById.get(taskId);
       if (!task || task.status === 'done' || task.status === 'canceled')
@@ -3893,6 +4106,12 @@ export async function cancelTask(
         data: {},
       });
       eventIdsByTask.push({ task, eventId });
+      const completionSignal = await insertTaskCompletionSignal(
+        tx,
+        { ...task, status: 'canceled' },
+        'canceled',
+      );
+      if (completionSignal) completionSignals.push(completionSignal);
     }
     const flagChanges = await refreshBlockedFlags(
       tx,
@@ -3907,6 +4126,10 @@ export async function cancelTask(
     );
     return {
       eventIdsByTask: [...eventIdsByTask, ...(parentWake?.eventChanges ?? [])],
+      completionSignals: [
+        ...completionSignals,
+        ...(parentWake?.completionSignals ?? []),
+      ],
       runRefs: [
         ...runRefs,
         ...(parentWake?.runChanges ?? []).map((run) => ({
@@ -3930,6 +4153,8 @@ export async function cancelTask(
       [eventId],
     );
   }
+  for (const signal of transactionResult.completionSignals)
+    await publishTaskCompletionSignal(deps.events, signal);
   for (const { orgId, channelId, runId, taskId } of transactionResult.runRefs) {
     await deps.events.publish({
       type: 'run.updated',

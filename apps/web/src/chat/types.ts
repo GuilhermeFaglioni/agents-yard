@@ -44,6 +44,11 @@ export type MessageDTO = {
   runId: string | null;
   /** Mensagem `system` que ancora o cartão da tarefa (passo 4); opcional até o servidor entregar. */
   taskId?: string | null;
+  /** Mensagem `system` que reabre o cartão da tarefa quando a raiz fecha. */
+  taskRef?: {
+    id: string;
+    status: 'done' | 'blocked' | 'canceled';
+  } | null;
   /** Raiz da cadeia (§6); opcional para tolerar servidor anterior ao passo 3. */
   rootMessageId?: string | null;
   /** Mensagem enviada por `send_message` dentro de uma tarefa (selo "via tarefa"). */

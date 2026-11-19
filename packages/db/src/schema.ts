@@ -367,6 +367,7 @@ export const messages = pgTable(
     hop: integer('hop').notNull(),
     runId: text('run_id').references((): AnyPgColumn => agentRuns.id),
     taskId: text('task_id').references((): AnyPgColumn => tasks.id),
+    taskRefStatus: text('task_ref_status'),
     sentByTaskId: text('sent_by_task_id').references(
       (): AnyPgColumn => tasks.id,
     ),
@@ -389,6 +390,10 @@ export const messages = pgTable(
       sql`char_length(${table.body}) between 1 and 20000 and length(btrim(${table.body})) > 0`,
     ),
     check('messages_hop_check', sql`${table.hop} >= 0`),
+    check(
+      'messages_task_ref_status_check',
+      sql`${table.taskRefStatus} is null or (${table.authorKind} = 'system' and ${table.taskId} is not null and ${table.taskRefStatus} in ('done', 'blocked', 'canceled'))`,
+    ),
     check(
       'messages_client_id_length_check',
       sql`${table.clientId} is null or char_length(${table.clientId}) <= 64`,
@@ -453,7 +458,7 @@ export const agentRuns = pgTable(
     check('agent_runs_hop_check', sql`${table.hop} >= 0`),
     check(
       'agent_runs_reason_check',
-      sql`${table.reason} in ('mention', 'chief', 'handoff', 'task', 'verify', 'dm', 'message')`,
+      sql`${table.reason} in ('mention', 'chief', 'handoff', 'task', 'verify', 'dm', 'message') or left(${table.reason}, 6) = 'child_'`,
     ),
   ],
 );
