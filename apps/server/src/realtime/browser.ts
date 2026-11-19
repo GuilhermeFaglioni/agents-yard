@@ -492,6 +492,20 @@ export function createBrowserRealtime({
         return;
       }
       if (
+        reference.type === 'skill.updated' ||
+        reference.type === 'skill.deleted'
+      ) {
+        await enqueue(`org:${reference.orgId}`, async () =>
+          sendToOrg(reference.orgId, async () =>
+            JSON.stringify({
+              type: reference.type,
+              skillId: reference.skillId,
+            }),
+          ),
+        );
+        return;
+      }
+      if (
         reference.type === 'team.updated' ||
         reference.type === 'team.deleted'
       ) {

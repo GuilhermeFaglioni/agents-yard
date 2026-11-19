@@ -3,6 +3,7 @@ import {
   type AnyPgColumn,
   boolean,
   check,
+  customType,
   index,
   integer,
   jsonb,
@@ -17,6 +18,11 @@ import {
 
 const createdAt = () =>
   timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
+const bytea = customType<{ data: Buffer; driverData: Buffer }>({
+  dataType() {
+    return 'bytea';
+  },
+});
 
 export const user = pgTable('user', {
   id: text('id').primaryKey(),
@@ -278,6 +284,72 @@ export const teamMembers = pgTable(
       .references(() => agents.id),
   },
   (table) => [primaryKey({ columns: [table.teamId, table.agentId] })],
+);
+export const skills = pgTable(
+  'skills',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    whenToUse: text('when_to_use').notNull(),
+    instructionsMarkdown: text('instructions_markdown').notNull().default(''),
+    scope: text('scope').notNull(),
+    createdAt: createdAt(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    check(
+      'skills_scope_check',
+      sql`${table.scope} in ('workspace', 'teams', 'agents')`,
+    ),
+  ],
+);
+export const skillTeams = pgTable(
+  'skill_teams',
+  {
+    skillId: text('skill_id')
+      .notNull()
+      .references(() => skills.id, { onDelete: 'cascade' }),
+    teamId: text('team_id')
+      .notNull()
+      .references(() => teams.id, { onDelete: 'cascade' }),
+  },
+  (table) => [primaryKey({ columns: [table.skillId, table.teamId] })],
+);
+export const skillAgents = pgTable(
+  'skill_agents',
+  {
+    skillId: text('skill_id')
+      .notNull()
+      .references(() => skills.id, { onDelete: 'cascade' }),
+    agentId: text('agent_id')
+      .notNull()
+      .references(() => agents.id, { onDelete: 'cascade' }),
+  },
+  (table) => [primaryKey({ columns: [table.skillId, table.agentId] })],
+);
+export const skillFiles = pgTable(
+  'skill_files',
+  {
+    id: text('id').primaryKey(),
+    skillId: text('skill_id')
+      .notNull()
+      .references(() => skills.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    content: bytea('content').notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    unique('skill_files_skill_name_unique').on(table.skillId, table.name),
+    check(
+      'skill_files_content_size_check',
+      sql`octet_length(${table.content}) <= 10485760`,
+    ),
+  ],
 );
 export const messages = pgTable(
   'messages',

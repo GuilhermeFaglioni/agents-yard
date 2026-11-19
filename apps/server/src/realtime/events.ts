@@ -84,7 +84,8 @@ export type EventReference =
     }
   | { type: 'agent.activity'; orgId: string; agentId: string }
   | { type: 'team.updated'; orgId: string; teamId: string }
-  | { type: 'team.deleted'; orgId: string; teamId: string };
+  | { type: 'team.deleted'; orgId: string; teamId: string }
+  | { type: 'skill.updated' | 'skill.deleted'; orgId: string; skillId: string };
 export interface EventBus {
   publish(reference: EventReference): Promise<void>;
   subscribe(
@@ -190,6 +191,8 @@ export function createPgEventBus(
               'agent.activity',
               'team.updated',
               'team.deleted',
+              'skill.updated',
+              'skill.deleted',
             ].includes(data.type)
           )
             void Promise.resolve()

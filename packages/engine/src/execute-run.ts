@@ -195,6 +195,72 @@ async function saveToolEvent(
   return { type: 'run.step', step: row };
 }
 
+async function saveSkillUsed(
+  db: Db,
+  run: RunRow,
+  skill: { id: string; name: string },
+  clock: () => Date,
+) {
+  return db.transaction(async (tx) => {
+    await tx.execute(
+      sql`select id from agent_runs where id = ${run.id} for update`,
+    );
+    const [active] = await tx
+      .select({ id: schema.agentRuns.id })
+      .from(schema.agentRuns)
+      .where(
+        and(
+          eq(schema.agentRuns.id, run.id),
+          eq(schema.agentRuns.status, 'running'),
+        ),
+      );
+    if (!active) return null;
+    const rows = await tx
+      .select({ data: schema.agentRunSteps.data })
+      .from(schema.agentRunSteps)
+      .where(
+        and(
+          eq(schema.agentRunSteps.runId, run.id),
+          eq(schema.agentRunSteps.kind, 'skill_used'),
+        ),
+      );
+    if (
+      rows.some(
+        ({ data }) => (data as { skillId?: string }).skillId === skill.id,
+      )
+    )
+      return null;
+    const seq = await nextStepSeq(tx, run.id);
+    const createdAt = clock().toISOString();
+    await tx.insert(schema.agentRunSteps).values({
+      id: newId(),
+      orgId: run.orgId,
+      runId: run.id,
+      seq,
+      kind: 'skill_used',
+      data: { skillId: skill.id, name: skill.name },
+    });
+    return {
+      type: 'run.step' as const,
+      step: {
+        runId: run.id,
+        channelId: run.channelId,
+        taskId: run.taskId,
+        seq,
+        kind: 'skill_used' as const,
+        toolUseId: null,
+        name: null,
+        agent: null,
+        task: null,
+        summary: `Usou a skill ${skill.name}`,
+        data: { skillId: skill.id, name: skill.name },
+        ok: null,
+        createdAt,
+      },
+    };
+  });
+}
+
 const truncateReply = (text: string) => {
   const suffix = '…[truncado]';
   const characters = Array.from(text);
@@ -1848,10 +1914,65 @@ export function createRunHandlers({
               ),
             )
         : [];
+    const skills: NonNullable<BrainTurn['skills']> = [];
+    if (run.reason !== 'verify') {
+      const skillRows = await db
+        .select()
+        .from(schema.skills)
+        .where(eq(schema.skills.orgId, run.orgId));
+      for (const skill of skillRows) {
+        let eligible = skill.scope === 'workspace';
+        if (skill.scope === 'agents') {
+          const [target] = await db
+            .select({ id: schema.skillAgents.agentId })
+            .from(schema.skillAgents)
+            .where(
+              and(
+                eq(schema.skillAgents.skillId, skill.id),
+                eq(schema.skillAgents.agentId, agent.id),
+              ),
+            );
+          eligible = Boolean(target);
+        }
+        if (skill.scope === 'teams' && activeTeam?.id) {
+          const [target] = await db
+            .select({ id: schema.skillTeams.teamId })
+            .from(schema.skillTeams)
+            .where(
+              and(
+                eq(schema.skillTeams.skillId, skill.id),
+                eq(schema.skillTeams.teamId, activeTeam.id),
+              ),
+            );
+          eligible = Boolean(target);
+        }
+        if (!eligible) continue;
+        const files = await db
+          .select({
+            name: schema.skillFiles.name,
+            content: schema.skillFiles.content,
+          })
+          .from(schema.skillFiles)
+          .where(eq(schema.skillFiles.skillId, skill.id));
+        skills.push({
+          id: skill.id,
+          name: skill.name,
+          whenToUse: skill.whenToUse,
+          instructionsMarkdown: skill.instructionsMarkdown,
+          files: files.map(({ name, content }) => ({
+            name,
+            contentBase64: Buffer.from(content).toString('base64'),
+          })),
+        });
+      }
+    }
+    const skillPrompt = skills.length
+      ? `Skills disponíveis (use Read para ler SKILL.md quando relevante):\n${skills.map(({ id, name, whenToUse }) => `- ${name}: ${whenToUse} (skills/${id}/SKILL.md)`).join('\n')}\n`
+      : '';
     const systemPrompt =
       run.reason === 'verify'
         ? 'Você é um verificador independente. Apenas leia as evidências e dê o veredito da tarefa; não a execute nem altere ou crie arquivos.'
-        : `Você é ${agent.name} (@${agent.handle}).\n${agent.instructions}\n${agent.memory ? `Sua memória: ${agent.memory}\n` : ''}${activeTeam?.memory ? `Memória do time: ${activeTeam.memory}\n` : ''}Responda em texto e no idioma de quem escreveu.\n${WORK_RULES}`;
+        : `Você é ${agent.name} (@${agent.handle}).\n${agent.instructions}\n${agent.memory ? `Sua memória: ${agent.memory}\n` : ''}${activeTeam?.memory ? `Memória do time: ${activeTeam.memory}\n` : ''}${skillPrompt}Responda em texto e no idioma de quem escreveu.\n${WORK_RULES}`;
     const started = await db.transaction(async (tx) => {
       const { taskTree } = run.taskId
         ? await lockTaskTreeForRun(tx, run.orgId, run.taskId)
@@ -1997,6 +2118,7 @@ export function createRunHandlers({
       prompt,
       cwd,
       addDirs: mountedRoots,
+      skills,
       tools:
         run.reason === 'verify'
           ? ['Read', 'Glob', 'Grep']
@@ -2019,6 +2141,8 @@ export function createRunHandlers({
       string,
       Extract<BrainEvent, { type: 'tool_call' }>
     >();
+    const skillReads = new Map<string, { id: string; name: string }>();
+    const skillReadStepsEmitted = new Set<string>();
     let finalText = '';
     let sawDone = false;
     let doneSessionId: string | null = null;
@@ -2078,6 +2202,29 @@ export function createRunHandlers({
         if (ev.type === 'tool_call' || ev.type === 'tool_result') {
           if (
             ev.type === 'tool_call' &&
+            ev.name.split('__').at(-1) === 'Read'
+          ) {
+            const input = asRecord(ev.input);
+            const filePath = String(
+              input.file_path ?? input.path ?? '',
+            ).replaceAll('\\', '/');
+            const match = filePath.match(/(?:^|\/)skills\/([^/]+)\/SKILL\.md$/);
+            const skill = match
+              ? skills.find(({ id }) => id === match[1])
+              : undefined;
+            if (skill)
+              skillReads.set(ev.toolUseId, { id: skill.id, name: skill.name });
+          }
+          if (ev.type === 'tool_result' && ev.ok) {
+            const skill = skillReads.get(ev.toolUseId);
+            if (skill && !skillReadStepsEmitted.has(skill.id)) {
+              skillReadStepsEmitted.add(skill.id);
+              const step = await saveSkillUsed(db, run, skill, clock);
+              if (step) await publish(step as unknown as EngineEvent);
+            }
+          }
+          if (
+            ev.type === 'tool_call' &&
             ev.name === 'mcp__yard__send_message'
           ) {
             pendingSendMessageCalls.set(ev.toolUseId, ev);
@@ -2110,8 +2257,14 @@ export function createRunHandlers({
             const hiddenResult =
               ev.type === 'tool_result' &&
               hiddenGatewayToolUseIds.delete(ev.toolUseId);
-            if (!hiddenCall && !hiddenMcpCall && !hiddenResult)
-              await publishToolStep(ev);
+            if (!hiddenCall && !hiddenMcpCall && !hiddenResult) {
+              if (ev.type === 'tool_result' && skillReads.has(ev.toolUseId))
+                await publishToolStep({
+                  ...ev,
+                  output: '[Instruções da skill carregadas]',
+                });
+              else await publishToolStep(ev);
+            }
           }
         }
         if (ev.type === 'session') observedSessionId = ev.sessionId;

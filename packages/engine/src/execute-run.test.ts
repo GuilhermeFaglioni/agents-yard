@@ -31,6 +31,99 @@ it('R1: tool summaries hide machine-specific absolute paths', () => {
   ).toBe('Read secrets.txt');
 });
 
+it('03-A3: turns carry eligible skill data out of the prompt and record one successful SKILL.md read', async () => {
+  const f = await createEngineFixture();
+  try {
+    const skillId = newId();
+    await f.db.insert(schema.skills).values({
+      id: skillId,
+      orgId: f.orgId,
+      name: 'Review',
+      whenToUse: 'When reviewing',
+      instructionsMarkdown: 'SECRET INSTRUCTIONS',
+      scope: 'workspace',
+    });
+    await f.db.insert(schema.skillFiles).values({
+      id: newId(),
+      skillId,
+      name: 'guide.txt',
+      content: Buffer.from('secret bytes'),
+    });
+    let actualTurn: BrainTurn | undefined;
+    const engine = createEngine({
+      db: f.db,
+      queue: new MemoryJobQueue(),
+      brainFor: () => ({
+        kind: 'claude_code',
+        async *run(turn) {
+          actualTurn = turn;
+          yield {
+            type: 'tool_call',
+            toolUseId: 'read-1',
+            name: 'Read',
+            input: { file_path: `orgs/${f.orgId}/skills/${skillId}/SKILL.md` },
+            origin: 'cli',
+          };
+          yield {
+            type: 'tool_result',
+            toolUseId: 'read-1',
+            ok: true,
+            output: 'SECRET INSTRUCTIONS',
+          };
+          yield {
+            type: 'tool_call',
+            toolUseId: 'read-2',
+            name: 'Read',
+            input: { file_path: `orgs/${f.orgId}/skills/${skillId}/SKILL.md` },
+            origin: 'cli',
+          };
+          yield {
+            type: 'tool_result',
+            toolUseId: 'read-2',
+            ok: true,
+            output: 'SECRET INSTRUCTIONS',
+          };
+          yield { type: 'done', text: 'ok', sessionId: null };
+        },
+      }),
+      events: {
+        publish: (event) => {
+          f.events.push(event);
+        },
+      },
+    });
+    const runId = await insertRun(f, 'Review this', new Date());
+    await engine.executeRun(runId);
+    expect(actualTurn?.skills).toEqual([
+      {
+        id: skillId,
+        name: 'Review',
+        whenToUse: 'When reviewing',
+        instructionsMarkdown: 'SECRET INSTRUCTIONS',
+        files: [
+          {
+            name: 'guide.txt',
+            contentBase64: Buffer.from('secret bytes').toString('base64'),
+          },
+        ],
+      },
+    ]);
+    expect(actualTurn?.systemPrompt).toContain('Review: When reviewing');
+    expect(actualTurn?.systemPrompt).not.toContain('SECRET INSTRUCTIONS');
+    expect(
+      await f.db
+        .select()
+        .from(schema.agentRunSteps)
+        .where(eq(schema.agentRunSteps.kind, 'skill_used')),
+    ).toMatchObject([{ runId, data: { skillId, name: 'Review' } }]);
+    expect(
+      JSON.stringify(await f.db.select().from(schema.agentRunSteps)),
+    ).not.toContain('SECRET INSTRUCTIONS');
+  } finally {
+    await f.close();
+  }
+});
+
 function requireRow<T>(value: T | undefined): T {
   if (value === undefined) throw new Error('Expected a database row');
   return value;
