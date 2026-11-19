@@ -223,7 +223,7 @@ export function createMachineHub({
       .from(schema.machines)
       .where(eq(schema.machines.orgId, orgId))
       .orderBy(asc(schema.machines.createdAt), asc(schema.machines.id));
-    if (machines.length !== 1) throw new MachineFileError('machine_offline');
+    if (!machines.length) throw new MachineFileError('machine_offline');
     const machineId = machines[0]?.id;
     const socket = machineId ? sockets.get(machineId) : undefined;
     if (

@@ -193,6 +193,8 @@ export function createPgEventBus(
               'team.deleted',
               'skill.updated',
               'skill.deleted',
+              'file.changed',
+              'agent.files_migration_conflict',
             ].includes(data.type)
           )
             void Promise.resolve()

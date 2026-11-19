@@ -326,7 +326,11 @@ export function evaluate(
   input: unknown,
   workdir: string,
   home: string,
-  context: { readOnlyPaths?: string[]; sharedPaths?: string[] } = {},
+  context: {
+    readOnlyPaths?: string[];
+    sharedPaths?: string[];
+    runnerHome?: string;
+  } = {},
 ): Evaluation {
   if (
     tool.includes('\0') ||
@@ -350,10 +354,18 @@ export function evaluate(
   const readOnlyPaths = context.readOnlyPaths ?? [];
   const sharedPaths = context.sharedPaths ?? [];
   const workdirParent = dirname(cwd);
-  const runnerHome =
-    basename(workdirParent) === 'agents'
-      ? dirname(workdirParent)
-      : resolve(resolvedHome, '.agents-yard-runner');
+  const cwdParts = resolve(cwd).split(sep);
+  const orgsIndex = cwdParts.lastIndexOf('orgs');
+  const inferredRunnerHome =
+    orgsIndex >= 0 &&
+    ['agents', 'teams'].includes(cwdParts[orgsIndex + 2] ?? '')
+      ? cwdParts.slice(0, orgsIndex).join(sep) || sep
+      : basename(workdirParent) === 'agents'
+        ? dirname(workdirParent)
+        : resolve(resolvedHome, '.agents-yard-runner');
+  const runnerHome = context.runnerHome
+    ? resolve(context.runnerHome)
+    : inferredRunnerHome;
   let target: unknown =
     tool === 'Bash' ? { command: str(data.command) } : input;
   let decision: Decision = 'deny';

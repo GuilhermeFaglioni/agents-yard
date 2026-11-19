@@ -1545,6 +1545,7 @@ export function createApp({
                     'message',
                     'memory_updated',
                     'team_memory_updated',
+                    'skill_used',
                   ]),
                 ),
               ),
@@ -1647,9 +1648,12 @@ export function createApp({
             ? { data }
             : {}),
           toolUseId:
-            ['delegate', 'memory_updated', 'team_memory_updated'].includes(
-              row.kind,
-            ) ||
+            [
+              'delegate',
+              'memory_updated',
+              'team_memory_updated',
+              'skill_used',
+            ].includes(row.kind) ||
             isMessageSent ||
             isFinalMessage
               ? null
@@ -1950,7 +1954,7 @@ export function createApp({
         ?.trim();
     const name = field('name');
     const whenToUse = field('description') ?? field('when_to_use');
-    return name && whenToUse
+    return name && name.length <= 200 && whenToUse && whenToUse.length <= 2000
       ? { name, whenToUse, instructionsMarkdown: match[2] ?? '' }
       : null;
   };
@@ -2135,7 +2139,7 @@ export function createApp({
       name
         .split('/')
         .some((segment) => !segment || segment === '.' || segment === '..') ||
-      name === 'SKILL.md'
+      name.toLowerCase() === 'skill.md'
     )
       throw new HttpError(400, 'invalid_body', 'Invalid attachment name');
     if (content.byteLength > 10 * 1024 * 1024)
@@ -2191,14 +2195,17 @@ export function createApp({
         and(eq(schema.skills.id, skillId), eq(schema.skills.orgId, orgId)),
       );
     if (!skill) throw new HttpError(404, 'not_found', 'Skill not found');
-    await db
+    const deleted = await db
       .delete(schema.skillFiles)
       .where(
         and(
           eq(schema.skillFiles.id, fileId),
           eq(schema.skillFiles.skillId, skillId),
         ),
-      );
+      )
+      .returning({ id: schema.skillFiles.id });
+    if (!deleted.length)
+      throw new HttpError(404, 'not_found', 'Attachment not found');
     await publishTeamEvent({ type: 'skill.updated', orgId, skillId });
     return c.body(null, 204);
   });

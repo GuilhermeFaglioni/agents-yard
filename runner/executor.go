@@ -241,10 +241,17 @@ func runTurnWithTimeoutAndMCPAndMigration(ctx context.Context, turn brainTurnWir
 	var addDirs []string
 	var taskDirs []string
 	skillDirs := map[string]struct{}{}
+	eligibleSkillIDs := map[string]struct{}{}
 	if turn.OrgID != "" {
 		runnerHome := os.Getenv("RUNNER_HOME")
 		if runnerHome == "" {
 			runnerHome = filepath.Join(userHome(), ".agents-yard-runner")
+		}
+		for _, skill := range turn.Skills {
+			eligibleSkillIDs[skill.ID] = struct{}{}
+		}
+		if err := workspace.PruneSkills(runnerHome, turn.OrgID, eligibleSkillIDs); err != nil {
+			return failTurn("protocol", err.Error(), false)
 		}
 		var warning *workspace.MigrationWarning
 		workDir, addDirs, taskDirs, warning, err = workspace.PrepareExecution(
@@ -329,7 +336,7 @@ func runTurnWithTimeoutAndMCPAndMigration(ctx context.Context, turn brainTurnWir
 			}
 		}
 	}
-	sandboxSettingsPath, err := createSandboxSettingsFile(writeDirs...)
+	sandboxSettingsPath, err := createSandboxSettingsFile(turn.OrgID, eligibleSkillIDs, writeDirs...)
 	if err != nil {
 		return failTurn("unknown", "could not create sandbox settings file", false)
 	}
@@ -658,7 +665,7 @@ func validAgentIDPrefix(value string) bool {
 	return true
 }
 
-func createSandboxSettingsFile(allowWritePaths ...string) (string, error) {
+func createSandboxSettingsFile(orgID string, eligibleSkills map[string]struct{}, allowWritePaths ...string) (string, error) {
 	// Sem home absoluta o denyRead viraria relativo e não protegeria nada: falha fechado.
 	if home, err := os.UserHomeDir(); err != nil || !filepath.IsAbs(home) {
 		return "", fmt.Errorf("sandbox: home do usuário indisponível")
@@ -695,6 +702,22 @@ func createSandboxSettingsFile(allowWritePaths ...string) (string, error) {
 		}
 	}
 	denyRead = expanded
+	if orgID != "" {
+		orgsRoot := filepath.Join(runnerHome, "orgs")
+		orgs, _ := os.ReadDir(orgsRoot)
+		for _, org := range orgs {
+			if org.Name() != orgID {
+				denyRead = append(denyRead, filepath.Join(orgsRoot, org.Name()))
+			}
+		}
+		skillRoot := filepath.Join(orgsRoot, orgID, "skills")
+		skillEntries, _ := os.ReadDir(skillRoot)
+		for _, entry := range skillEntries {
+			if _, ok := eligibleSkills[entry.Name()]; !ok {
+				denyRead = append(denyRead, filepath.Join(skillRoot, entry.Name()))
+			}
+		}
+	}
 	settings := struct {
 		Sandbox struct {
 			Enabled                  bool `json:"enabled"`
