@@ -2987,6 +2987,14 @@ it('instructs team leaders to place shared deliverables in the task folder', asy
       leaderAgentId: f.yardieId,
     });
     await f.engine.addTeamMember(f.orgId, team.id, f.outsiderAgentId);
+    await f.db
+      .update(schema.agents)
+      .set({ memory: 'Lembrete do agente', tools: ['Read', 'WebSearch'] })
+      .where(eq(schema.agents.id, f.yardieId));
+    await f.db
+      .update(schema.teams)
+      .set({ memory: 'Lembrete compartilhado' })
+      .where(eq(schema.teams.id, team.id));
     const task = await f.engine.createTask({
       orgId: f.orgId,
       channelId: f.channelId,
@@ -3006,6 +3014,11 @@ it('instructs team leaders to place shared deliverables in the task folder', asy
       'escreva os entregáveis na pasta compartilhada da tarefa',
     );
     expect(turns[0]?.cwd).toBe(`orgs/${f.orgId}/teams/${team.id}`);
+    expect(turns[0]?.systemPrompt).toContain('Sua memória: Lembrete do agente');
+    expect(turns[0]?.systemPrompt).toContain(
+      'Memória do time: Lembrete compartilhado',
+    );
+    expect(turns[0]?.tools).toEqual(['Read', 'WebSearch']);
     expect(turns[0]?.addDirs).toEqual(
       expect.arrayContaining([
         `orgs/${f.orgId}/workspace`,

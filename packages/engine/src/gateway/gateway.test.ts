@@ -90,6 +90,7 @@ it('A5: stay_silent aparece no gateway e grava um passo por turno', async () => 
       'stay_silent',
       'delegate',
       'create_task',
+      'update_memory',
       'send_message',
     ]);
     expect(tools[1]?.inputSchema).toEqual({
@@ -121,6 +122,136 @@ it('A5: stay_silent aparece no gateway e grava um passo por turno', async () => 
       { kind: 'silent', data: { turnSeq: 1 } },
       { kind: 'silent', data: { turnSeq: 1 } },
     ]);
+  } finally {
+    await f.close();
+  }
+});
+
+it('persists memory updates atomically and never stores memory text in run steps', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f);
+    const published: unknown[] = [];
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: {
+        publish(event) {
+          published.push(event);
+        },
+      },
+    });
+    expect((await gateway.listTools(ctx)).map(({ name }) => name)).toContain(
+      'update_memory',
+    );
+    expect(
+      await gateway.call(ctx, {
+        name: 'update_memory',
+        input: { mode: 'replace', text: 'remember this' },
+      }),
+    ).toMatchObject({ isError: false });
+    expect(
+      await gateway.call(ctx, {
+        name: 'update_memory',
+        input: { mode: 'append', text: 'and this' },
+      }),
+    ).toMatchObject({ isError: false });
+    const [agent] = await f.db
+      .select()
+      .from(schema.agents)
+      .where(eq(schema.agents.id, f.yardieId));
+    expect(agent?.memory).toBe('remember this\nand this');
+    const steps = await f.db
+      .select()
+      .from(schema.agentRunSteps)
+      .where(eq(schema.agentRunSteps.runId, ctx.runId));
+    expect(steps.map(({ kind }) => kind)).toEqual([
+      'memory_updated',
+      'memory_updated',
+    ]);
+    expect(steps.map(({ data }) => data)).toEqual([
+      { mode: 'replace', chars: 13 },
+      { mode: 'append', chars: 22 },
+    ]);
+    expect(JSON.stringify(steps)).not.toContain('remember this');
+    expect(published).toHaveLength(2);
+    expect(published[0]).toMatchObject({
+      type: 'run.step',
+      step: { kind: 'memory_updated', data: { mode: 'replace', chars: 13 } },
+    });
+    const tooLong = await gateway.call(ctx, {
+      name: 'update_memory',
+      input: { mode: 'append', text: 'x'.repeat(8000) },
+    });
+    expect(tooLong.isError).toBe(true);
+    const [unchanged] = await f.db
+      .select({ memory: schema.agents.memory })
+      .from(schema.agents)
+      .where(eq(schema.agents.id, f.yardieId));
+    expect(unchanged?.memory).toBe('remember this\nand this');
+  } finally {
+    await f.close();
+  }
+});
+
+it('lets a member agent update only the memory of its active team task', async () => {
+  const f = await createEngineFixture();
+  try {
+    const team = await f.engine.createTeam(f.orgId, {
+      name: 'Shared',
+      leaderAgentId: f.yardieId,
+    });
+    await f.engine.createTask({
+      orgId: f.orgId,
+      channelId: f.channelId,
+      author: { kind: 'member', memberId: f.memberId },
+      title: 'Shared task',
+      criteria: ['Done'],
+      assignee: { kind: 'team', id: team.id },
+      verifierAgentId: f.yardieId,
+    });
+    const runId = f.queue.jobs[0]?.payload.runId;
+    if (!runId) throw new Error('Team task run was not queued');
+    await f.db
+      .update(schema.agentRuns)
+      .set({ status: 'running' })
+      .where(eq(schema.agentRuns.id, runId));
+    const ctx: TurnCtx = {
+      orgId: f.orgId,
+      runId,
+      agentId: f.yardieId,
+      channelId: f.channelId,
+      triggerMemberId: f.memberId,
+      turnSeq: 1,
+    };
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish() {} },
+    });
+    expect((await gateway.listTools(ctx)).map(({ name }) => name)).toContain(
+      'update_team_memory',
+    );
+    expect(
+      await gateway.call(ctx, {
+        name: 'update_team_memory',
+        input: { mode: 'replace', text: 'Team note' },
+      }),
+    ).toMatchObject({ isError: false });
+    const [updated] = await f.db
+      .select({ memory: schema.teams.memory })
+      .from(schema.teams)
+      .where(eq(schema.teams.id, team.id));
+    expect(updated?.memory).toBe('Team note');
+    const [step] = await f.db
+      .select()
+      .from(schema.agentRunSteps)
+      .where(eq(schema.agentRunSteps.runId, runId));
+    expect(step).toMatchObject({
+      kind: 'team_memory_updated',
+      data: { teamId: team.id, mode: 'replace', chars: 9 },
+    });
+    expect(JSON.stringify(step)).not.toContain('Team note');
   } finally {
     await f.close();
   }
@@ -164,6 +295,7 @@ it('expõe ferramentas de tarefa somente no contexto task ou verify', async () =
       'stay_silent',
       'delegate',
       'create_task',
+      'update_memory',
       'complete_task',
       'report_blocker',
       'send_message',
@@ -913,6 +1045,7 @@ it('A1: delegate cria uma execução filha explícita e não roteia por menção
       'stay_silent',
       'delegate',
       'create_task',
+      'update_memory',
       'send_message',
     ]);
     const result = await gateway.call(ctx, {

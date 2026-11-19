@@ -239,6 +239,10 @@ it('migrations 0003–0014 preserve populated agents, messages, runs, and legacy
       join(migrationsDir, '0014_bouncy_bastion.sql'),
       join(baselineDir, '0014_bouncy_bastion.sql'),
     );
+    await cp(
+      join(migrationsDir, '0015_clean_nuke.sql'),
+      join(baselineDir, '0015_clean_nuke.sql'),
+    );
     await writeFile(
       join(metadataDir, '_journal.json'),
       JSON.stringify({ ...journal, entries: journal.entries.slice(0, 10) }),
