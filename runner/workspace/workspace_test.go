@@ -92,6 +92,9 @@ func TestFileOperationsAreScopedAndRejectTraversalAndSymlinks(t *testing.T) {
 	if err := EnsureOrg(home, "org-1"); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := Mkdir(home, "org-1", root, "docs"); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := Write(home, "org-1", root, "docs/readme.md", []byte("hello")); err != nil {
 		t.Fatal(err)
 	}
