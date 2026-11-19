@@ -109,7 +109,9 @@ it('03-A3: turns carry eligible skill data out of the prompt and record one succ
       },
     ]);
     expect(actualTurn?.systemPrompt).toContain('Review: When reviewing');
-    expect(actualTurn?.systemPrompt).toContain(`../../skills/${skillId}/SKILL.md`);
+    expect(actualTurn?.systemPrompt).toContain(
+      `../../skills/${skillId}/SKILL.md`,
+    );
     expect(actualTurn?.systemPrompt).not.toContain('SECRET INSTRUCTIONS');
     expect(
       await f.db
@@ -3116,7 +3118,9 @@ it('instructs team leaders to place shared deliverables in the task folder', asy
     expect(turns[0]?.systemPrompt).toContain(
       'use também update_team_memory para registrar informações compartilhadas do time',
     );
-    expect(turns[0]?.systemPrompt).toContain('Nunca use arquivos para guardar memória');
+    expect(turns[0]?.systemPrompt).toContain(
+      'Nunca use arquivos para guardar memória',
+    );
     expect(turns[0]?.tools).toEqual(['Read', 'WebSearch']);
     expect(turns[0]?.addDirs).toEqual(
       expect.arrayContaining([
@@ -3126,6 +3130,105 @@ it('instructs team leaders to place shared deliverables in the task folder', asy
         `tasks/${task.id.slice(0, 12)}`,
       ]),
     );
+  } finally {
+    await f.close();
+  }
+});
+
+it('includes all non-empty team memories in mention and DM prompts, but not outsiders or verify', async () => {
+  const turns: BrainTurn[] = [];
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run(turn) {
+      turns.push(turn);
+      yield { type: 'done', text: 'ok', sessionId: null };
+    },
+  }));
+  try {
+    const zulu = await f.engine.createTeam(f.orgId, {
+      name: 'Zulu',
+      leaderAgentId: f.yardieId,
+    });
+    const alpha = await f.engine.createTeam(f.orgId, {
+      name: 'Alpha',
+      leaderAgentId: f.outsiderAgentId,
+    });
+    const unrelated = await f.engine.createTeam(f.orgId, {
+      name: 'Unrelated',
+      leaderAgentId: f.outsiderAgentId,
+    });
+    await f.engine.addTeamMember(f.orgId, alpha.id, f.yardieId);
+    await f.db
+      .update(schema.teams)
+      .set({ memory: 'Memória Z' })
+      .where(eq(schema.teams.id, zulu.id));
+    await f.db
+      .update(schema.teams)
+      .set({ memory: 'Memória A' })
+      .where(eq(schema.teams.id, alpha.id));
+    await f.db
+      .update(schema.teams)
+      .set({ memory: 'Segredo externo' })
+      .where(eq(schema.teams.id, unrelated.id));
+
+    const mentionRunId = await insertRun(f, '@yardie lembra?', new Date());
+    await f.engine.executeRun(mentionRunId);
+
+    const dmChannelId = newId();
+    await f.db.insert(schema.channels).values({
+      id: dmChannelId,
+      orgId: f.orgId,
+      name: `dm-${dmChannelId.slice(0, 12)}`,
+      kind: 'dm',
+      dmKey: `test-${dmChannelId}`,
+    });
+    await f.db.insert(schema.channelMembers).values({
+      id: newId(),
+      orgId: f.orgId,
+      channelId: dmChannelId,
+      agentId: f.yardieId,
+    });
+    const dmMessageId = newId();
+    const dmRunId = newId();
+    await f.db.insert(schema.messages).values({
+      id: dmMessageId,
+      orgId: f.orgId,
+      channelId: dmChannelId,
+      authorKind: 'member',
+      authorMemberId: f.memberId,
+      body: 'lembra?',
+      hop: 0,
+    });
+    await f.db.insert(schema.agentRuns).values({
+      id: dmRunId,
+      orgId: f.orgId,
+      agentId: f.yardieId,
+      channelId: dmChannelId,
+      triggerMessageId: dmMessageId,
+      status: 'queued',
+      reason: 'dm',
+      hop: 0,
+      turnSeq: 1,
+      transcript: { version: 1, turns: [] },
+    });
+    await f.engine.executeRun(dmRunId);
+
+    const verifyRunId = await insertRun(f, 'verify', new Date());
+    await f.db
+      .update(schema.agentRuns)
+      .set({ reason: 'verify' })
+      .where(eq(schema.agentRuns.id, verifyRunId));
+    await f.engine.executeRun(verifyRunId);
+
+    for (const turn of turns.slice(0, 2)) {
+      expect(turn.systemPrompt).toContain('Memória do time Zulu: Memória Z');
+      expect(turn.systemPrompt).toContain('Memória do time Alpha: Memória A');
+      expect(turn.systemPrompt.indexOf('Memória do time Alpha:')).toBeLessThan(
+        turn.systemPrompt.indexOf('Memória do time Zulu:'),
+      );
+      expect(turn.systemPrompt).not.toContain('Segredo externo');
+    }
+    expect(turns[2]?.systemPrompt).not.toContain('Memória do time');
   } finally {
     await f.close();
   }
