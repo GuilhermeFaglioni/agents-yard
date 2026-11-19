@@ -29,10 +29,10 @@ os arquivos na própria pasta e o revisor não podia lê-la (pediu aprovação e
 - Em tarefas de time, a verificação lê também a pasta `orgs/<orgId>/teams/<teamId>` do time
   responsável, em modo somente leitura, e o gateway inclui essa raiz em `readOnlyPaths`. O prompt
   do verificador informa esse caminho.
-- Quando uma filha termina e há irmãs `blocked`, inicia execução `child_done` para o responsável
-  da tarefa mãe (líder se atribuída ao time), listando a filha concluída e cada irmã impedida com
-  `needs`. Oriente o líder a chamar `resume_task` quando a dependência estiver satisfeita. Mantém
-  os limites por árvore e deduplicação de execuções ativas.
+- Quando uma filha termina e há irmãs `blocked`, inicia uma execução `task` para o responsável da
+  tarefa mãe (líder se atribuída ao time) e registra no evento `started` o motivo `child_done`, a
+  filha concluída e cada irmã impedida com `needs`. Oriente o líder a chamar `resume_task` quando a
+  dependência estiver satisfeita. Mantém os limites por árvore e deduplicação de execuções ativas.
 - `resume_task {taskId,note}` retoma tarefa `blocked` com impedimento `by: 'agent'`, muda para
   `in_progress`, registra `unblocked` e inicia execução do responsável com `note` no prompt. Está
   disponível ao criador, ao responsável da tarefa mãe ou líder do time responsável; não existe em
