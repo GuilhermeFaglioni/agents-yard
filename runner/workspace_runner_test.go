@@ -56,7 +56,11 @@ func TestV7TurnUsesOrganizationCwdAndOnlyMountedRootsAreWritable(t *testing.T) {
 	}
 
 	teamCwd := filepath.Join(runnerHome, "orgs", "org-1", "teams", "team-1")
-	if got, err := os.ReadFile(cwdFile); err != nil || string(got) != teamCwd {
+	expectedCwd, err := filepath.EvalSymlinks(teamCwd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(cwdFile); err != nil || string(got) != expectedCwd {
 		t.Fatalf("Claude cwd mismatch: %q, %v", got, err)
 	}
 	args, err := os.ReadFile(argsFile)
@@ -70,8 +74,12 @@ func TestV7TurnUsesOrganizationCwdAndOnlyMountedRootsAreWritable(t *testing.T) {
 		teamCwd,
 		filepath.Join(runnerHome, "tasks", "0193abcd1234"),
 	} {
-		if !strings.Contains(argsText, "--add-dir\n"+path) {
-			t.Fatalf("Claude args omit mounted root %q: %s", path, argsText)
+		resolved, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(argsText, "--add-dir\n"+resolved) {
+			t.Fatalf("Claude args omit mounted root %q: %s", resolved, argsText)
 		}
 	}
 	settingsPath := ""
