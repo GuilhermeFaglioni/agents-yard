@@ -23,6 +23,29 @@ it('rejects a task with no acceptance criteria', () => {
   ).toThrow('At least one acceptance criterion is required');
 });
 
+it('selects a verifier outside the assignee chain and uses human review when none exists', async () => {
+  const fixture = await createEngineFixture();
+  fixtures.push(fixture);
+  const task = await fixture.engine.createTask({
+    orgId: fixture.orgId,
+    author: { kind: 'member', memberId: fixture.memberId },
+    title: 'Independent verifier',
+    criteria: ['Checked independently'],
+    assignee: { kind: 'agent', id: fixture.yardieId },
+  });
+  expect(task.verifier?.id).toBe(fixture.outsiderAgentId);
+  await fixture.db.update(schema.agents).set({ deletedAt: new Date() })
+    .where(eq(schema.agents.id, fixture.outsiderAgentId));
+  const humanReview = await fixture.engine.createTask({
+    orgId: fixture.orgId,
+    author: { kind: 'member', memberId: fixture.memberId },
+    title: 'Needs a human reviewer',
+    criteria: ['A human decides'],
+    assignee: { kind: 'agent', id: fixture.yardieId },
+  });
+  expect(humanReview.verifier).toBeNull();
+});
+
 it('records review verdicts, wakes the parent, and refuses root submission', async () => {
   const fixture = await createEngineFixture();
   fixtures.push(fixture);
@@ -214,7 +237,7 @@ it('creates and starts a task with its anchor, task run and queued job', async (
     title: 'Review README',
     description: '',
     status: 'in_progress',
-    verifier: { id: fixture.yardieId },
+    verifier: { id: fixture.outsiderAgentId },
     createdBy: { kind: 'member', id: fixture.memberId },
   });
   const anchorRef = fixture.events.find(
@@ -241,6 +264,7 @@ it('creates and starts a task with its anchor, task run and queued job', async (
     triggerMessageId: anchor.id,
     status: 'queued',
   });
+  expect(task.verifier?.id).toBe(fixture.outsiderAgentId);
   expect(fixture.queue.jobs[0]).toMatchObject({
     payload: { runId },
     jobKey: `run:${runId}:1`,
@@ -683,7 +707,7 @@ it('lets an assigned person submit evidence for verification and lets a creator 
   expect(verifyRun).toMatchObject({
     status: 'queued',
     channelId: null,
-    agentId: fixture.yardieId,
+    agentId: assignedToOther.verifier?.id,
   });
   expect(fixture.queue.jobs[0]?.jobKey).toBe(`run:${verifyRun?.id}:1`);
 
@@ -1096,6 +1120,8 @@ it('does not start the assignee run until the verify run finishes rejecting', as
     criteria: ['The change is correct'],
     assigneeAgentId: fixture.yardieId,
   });
+  const verifierId = task.verifier?.id;
+  if (!verifierId) throw new Error('Independent verifier was not selected');
   const taskRunId = fixture.queue.jobs[0]?.payload.runId;
   if (!taskRunId) throw new Error('Task run was not queued');
   const [anchor] = await fixture.db
@@ -1115,7 +1141,7 @@ it('does not start the assignee run until the verify run finishes rejecting', as
   await fixture.db.insert(schema.agentRuns).values({
     id: verifyRunId,
     orgId: fixture.orgId,
-    agentId: fixture.yardieId,
+    agentId: verifierId,
     channelId: fixture.channelId,
     triggerMessageId: anchor.id,
     status: 'running',
@@ -1131,7 +1157,7 @@ it('does not start the assignee run until the verify run finishes rejecting', as
     {
       orgId: fixture.orgId,
       runId: verifyRunId,
-      agentId: fixture.yardieId,
+      agentId: verifierId,
       turnSeq: 1,
       reason: 'A correction is needed',
       failed: [task.criteria[0]?.id ?? ''],
