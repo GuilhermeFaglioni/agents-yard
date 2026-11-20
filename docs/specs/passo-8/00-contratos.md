@@ -299,20 +299,21 @@ Pedido do usuário em 2026-11-20: MCPs e CLIs comuns já vêm pré-configurados;
     Playwright (stdio `npx @playwright/mcp@latest`, sem auth).
   - URLs/comandos são conferidos na implementação contra a documentação oficial; item sem
     confirmação fica fora do catálogo em vez de chutado.
-- **Dados:** `mcp_servers.preset_key text null` e `cli_tools.preset_key text null` (migração nova).
+- **Dados:** `mcp_servers.preset_key text null` e `cli_tools.preset_key text null` (migração nova), com índice único parcial `(org_id,preset_key)` quando não nulo.
   Instalar um preset cria um registro normal (mesma cifragem, vínculos, confiança, OAuth) com
   `preset_key` preenchido; campos fixos do preset (url/command/args/transport) não são editáveis
   pela UI — só segredos, nome exibido, confiável. Um preset pode ser instalado uma vez por org
   (`409 preset_already_installed`); personalizados continuam livres.
-- **Rotas:** `GET /connectors/catalog` (membro) → itens + `installed:{id}|null` por org;
-  `POST /connectors/catalog/:key/install` (owner) `{secrets?, trusted?}` → `McpServerDTO|CliToolDTO`
-  (201). OAuth: após instalar, o front chama o `connect` existente. Atualizar o catálogo no código
+- **Rotas:** `GET /api/orgs/:orgId/connectors/catalog` (membro; `?agentId=` opcional) → `{connectors}` com os presets, `installed:{id}|null`, `oauthStatus` em MCP e `availability` em CLI quando agentId tem máquina canônica;
+  `POST /api/orgs/:orgId/connectors/catalog/:key/install` (owner) `{authMode?, secrets?, trusted?, name?}` → `McpServerDTO|CliToolDTO`
+  (201). Segredos aceitam somente nomes declarados no preset. OAuth: após instalar, o front chama o `connect` existente. Atualizar o catálogo no código
   não altera registros já instalados.
 - **DTOs:** `McpServerDTO`/`CliToolDTO` += `presetKey:string|null`.
 - **Web:** Configurações → Conexões passa a mostrar primeiro a galeria "Disponíveis" (cartões com
   ícone, descrição, estado instalado/conectado/não instalado na máquina, botão Conectar/Instalar)
   e abaixo "Conectores personalizados" (o cadastro manual atual). CLI mostra o comando de instalação
   copiável e "Verificar de novo". Segue wireframe `09-catalogo-conectores.html`.
+- **Presets confirmados até esta implementação:** CLIs `gh`, `glab`, `vercel`, `supabase`, `stripe`, `fly`; MCPs GitHub, Linear, Context7 e Playwright. Notion e Sentry ficaram fora porque não foi possível confirmar os respectivos endpoints/autenticação na documentação oficial consultada. `MCP_ALLOW_PRIVATE_NETWORK=1` altera a política de rede para servidores privados configurados manualmente; não altera nem é necessário para os endpoints públicos fixos dos presets.
 
 ### 06 — catálogo de conectores (back + web)
 

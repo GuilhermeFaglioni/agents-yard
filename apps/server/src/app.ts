@@ -4,6 +4,7 @@ import {
   type AgentDmDTO,
   type AgentDTO,
   type ChannelDTO,
+  connectorCatalog,
   createAuthorizationUrl,
   discoverOAuth,
   EngineError,
@@ -2746,6 +2747,7 @@ export function createApp({
   });
   const mcpDTO = (row: typeof schema.mcpServers.$inferSelect) => ({
     id: row.id,
+    presetKey: row.presetKey,
     name: row.name,
     transport: row.transport,
     auth: row.auth,
@@ -2796,6 +2798,7 @@ export function createApp({
     availability: 'installed' | 'missing' | 'unknown' = 'unknown',
   ) => ({
     id: row.id,
+    presetKey: row.presetKey,
     name: row.name,
     command: row.command,
     description: row.description,
@@ -3334,6 +3337,18 @@ export function createApp({
     if (!existing)
       throw new HttpError(404, 'not_found', 'MCP server not found');
     const patch = body.data;
+    if (
+      existing.presetKey &&
+      (['url', 'command', 'args', 'transport', 'auth'] as const).some(
+        (field) =>
+          patch[field] !== undefined && patch[field] !== existing[field],
+      )
+    )
+      throw new HttpError(
+        400,
+        'preset_field_locked',
+        'Catalog preset fields cannot be changed',
+      );
     if (patch.name && patch.name !== existing.name) {
       const [sameName] = await db
         .select({ id: schema.mcpServers.id })
@@ -3538,6 +3553,250 @@ export function createApp({
       ? (status.availability as 'installed' | 'missing')
       : 'unknown';
   };
+  app.get('/api/orgs/:orgId/connectors/catalog', async (c) => {
+    const orgId = c.req.param('orgId');
+    await requireOrg(orgId, c.get('session').user.id);
+    const [mcps, clis] = await Promise.all([
+      db
+        .select()
+        .from(schema.mcpServers)
+        .where(eq(schema.mcpServers.orgId, orgId)),
+      db.select().from(schema.cliTools).where(eq(schema.cliTools.orgId, orgId)),
+    ]);
+    const agentId = c.req.query('agentId');
+    const [availabilityAgent] = agentId
+      ? await db
+          .select({ machineId: schema.agents.machineId })
+          .from(schema.agents)
+          .where(
+            and(
+              eq(schema.agents.id, agentId),
+              eq(schema.agents.orgId, orgId),
+              isNull(schema.agents.deletedAt),
+            ),
+          )
+      : [];
+    return c.json({
+      connectors: await Promise.all(
+        connectorCatalog.map(async (preset) => {
+          const installed =
+            preset.kind === 'mcp'
+              ? mcps.find((row) => row.presetKey === preset.key)
+              : clis.find((row) => row.presetKey === preset.key);
+          return {
+            ...preset,
+            installed: installed ? { id: installed.id } : null,
+            ...(installed && preset.kind === 'mcp'
+              ? {
+                  oauthStatus: (installed as (typeof mcps)[number]).oauthStatus,
+                }
+              : {}),
+            ...(installed &&
+            preset.kind === 'cli' &&
+            agentId &&
+            availabilityAgent?.machineId
+              ? {
+                  availability: await cliAvailability(
+                    orgId,
+                    installed.id,
+                    agentId,
+                    (installed as (typeof clis)[number]).updatedAt,
+                  ),
+                }
+              : {}),
+          };
+        }),
+      ),
+    });
+  });
+  app.post('/api/orgs/:orgId/connectors/catalog/:key/install', async (c) => {
+    const orgId = c.req.param('orgId'),
+      key = c.req.param('key');
+    await requireOwner(orgId, c.get('session').user.id);
+    const preset = connectorCatalog.find((entry) => entry.key === key);
+    if (!preset)
+      throw new HttpError(404, 'not_found', 'Connector preset not found');
+    const body = z
+      .object({
+        authMode: z.enum(['oauth', 'token']).optional(),
+        secrets: secretRecord.optional(),
+        trusted: z.boolean().optional(),
+        name: z.string().trim().min(1).max(100).optional(),
+      })
+      .strict()
+      .safeParse(await c.req.json().catch(() => null));
+    if (!body.success)
+      throw new HttpError(
+        400,
+        'invalid_body',
+        'Invalid connector installation',
+      );
+    const input = body.data;
+    const allowedSecrets =
+      preset.kind === 'mcp'
+        ? preset.secretFields.map((f) => f.name)
+        : preset.envFields.map((f) => f.name);
+    if (
+      Object.keys(input.secrets ?? {}).some(
+        (name) => !allowedSecrets.includes(name),
+      )
+    )
+      throw new HttpError(
+        400,
+        'invalid_secrets',
+        'Secret field is not supported by this preset',
+      );
+    if (
+      preset.kind === 'mcp' &&
+      preset.authOptions?.includes('token') &&
+      !input.authMode
+    )
+      throw new HttpError(
+        400,
+        'invalid_auth_mode',
+        'Choose an authentication mode',
+      );
+    if (
+      preset.kind === 'mcp' &&
+      input.authMode &&
+      !preset.authOptions?.includes(input.authMode)
+    )
+      throw new HttpError(
+        400,
+        'invalid_auth_mode',
+        'Authentication mode is not available for this preset',
+      );
+    if (
+      preset.kind === 'mcp' &&
+      input.authMode === 'token' &&
+      !Object.keys(input.secrets ?? {}).length
+    )
+      throw new HttpError(
+        400,
+        'invalid_secrets',
+        'A token is required for this authentication mode',
+      );
+    if (
+      preset.kind === 'cli' &&
+      !preset.loginHint &&
+      preset.envFields.some((f) => !f.optional && !input.secrets?.[f.name])
+    )
+      throw new HttpError(
+        400,
+        'invalid_secrets',
+        'Required credential is missing',
+      );
+    const duplicate =
+      preset.kind === 'mcp'
+        ? await db
+            .select({ id: schema.mcpServers.id })
+            .from(schema.mcpServers)
+            .where(
+              and(
+                eq(schema.mcpServers.orgId, orgId),
+                eq(schema.mcpServers.presetKey, key),
+              ),
+            )
+        : await db
+            .select({ id: schema.cliTools.id })
+            .from(schema.cliTools)
+            .where(
+              and(
+                eq(schema.cliTools.orgId, orgId),
+                eq(schema.cliTools.presetKey, key),
+              ),
+            );
+    if (duplicate.length)
+      throw new HttpError(
+        409,
+        'preset_already_installed',
+        'Connector preset is already installed',
+      );
+    const id = newId(),
+      name = input.name ?? preset.name['pt-BR'];
+    if (preset.kind === 'mcp') {
+      const auth =
+        input.authMode === 'token'
+          ? 'header'
+          : input.authMode === 'oauth'
+            ? 'oauth'
+            : preset.auth;
+      const headers: Record<string, string> = {};
+      const secretEnv: Record<string, string> = {};
+      for (const field of preset.secretFields) {
+        const value = input.secrets?.[field.name];
+        if (value === undefined) continue;
+        if (field.header)
+          headers[field.header] = `${field.prefix ?? ''}${value}`;
+        else secretEnv[field.name] = value;
+      }
+      const [row] = await db
+        .insert(schema.mcpServers)
+        .values({
+          id,
+          orgId,
+          name,
+          presetKey: key,
+          transport: preset.transport,
+          auth,
+          trusted: input.trusted ?? preset.trustedDefault,
+          url: preset.url ?? null,
+          command: preset.command ?? null,
+          args: preset.args ?? [],
+          headersCiphertext: encryptFor(
+            headers,
+            orgId,
+            'mcp_servers',
+            id,
+            'headers_ciphertext',
+          ),
+          envCiphertext: encryptFor(
+            secretEnv,
+            orgId,
+            'mcp_servers',
+            id,
+            'env_ciphertext',
+          ),
+        })
+        .returning();
+      if (!row)
+        throw new HttpError(
+          500,
+          'internal_error',
+          'Unable to install connector',
+        );
+      await publishTeamEvent({
+        type: 'mcp_server.updated',
+        orgId,
+        mcpServerId: id,
+      });
+      return c.json(mcpDTO(row), 201);
+    }
+    const envCiphertext = encryptFor(
+      input.secrets,
+      orgId,
+      'cli_tools',
+      id,
+      'env_ciphertext',
+    );
+    const [row] = await db
+      .insert(schema.cliTools)
+      .values({
+        id,
+        orgId,
+        name,
+        presetKey: key,
+        command: preset.command,
+        description: preset.description['pt-BR'],
+        envCiphertext,
+        trusted: input.trusted ?? preset.trustedDefault,
+      })
+      .returning();
+    if (!row)
+      throw new HttpError(500, 'internal_error', 'Unable to install connector');
+    await publishTeamEvent({ type: 'cli_tool.updated', orgId, cliToolId: id });
+    return c.json(cliDTO(row), 201);
+  });
   app.get('/api/orgs/:orgId/cli-tools', async (c) => {
     const orgId = c.req.param('orgId');
     await requireOrg(orgId, c.get('session').user.id);
@@ -3696,6 +3955,22 @@ export function createApp({
     if (!body.success || !Object.keys(body.data).length)
       throw new HttpError(400, 'invalid_body', 'Invalid CLI tool');
     const patch = body.data;
+    const [existingCli] = await db
+      .select()
+      .from(schema.cliTools)
+      .where(and(eq(schema.cliTools.id, id), eq(schema.cliTools.orgId, orgId)));
+    if (!existingCli)
+      throw new HttpError(404, 'not_found', 'CLI tool not found');
+    if (
+      existingCli.presetKey &&
+      patch.command !== undefined &&
+      patch.command !== existingCli.command
+    )
+      throw new HttpError(
+        400,
+        'preset_field_locked',
+        'Catalog preset fields cannot be changed',
+      );
     if (patch.name) {
       const [sameName] = await db
         .select({ id: schema.cliTools.id })
