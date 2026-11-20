@@ -4870,6 +4870,73 @@ describe('server API', () => {
     expect(denied.status).toBe(403);
     expect(await db.select().from(schema.cliToolMachineStatus)).toHaveLength(0);
   });
+  it('02-A1: MCP HTTP headers accept RFC 7230 token names while env keeps the env-name rule', async () => {
+    const previousKey = process.env.SECRETS_KEY;
+    process.env.SECRETS_KEY = Buffer.alloc(32, 8).toString('base64');
+    try {
+      const { db, app } = await fixture();
+      const owner = await createTestSession(db);
+      const { orgId } = await addMemberChannel(db, owner.user.id);
+      const headers = {
+        cookie: owner.cookie,
+        origin: 'http://localhost:3000',
+        'content-type': 'application/json',
+      };
+      const url = `/api/orgs/${orgId}/mcp-servers`;
+      const post = (body: unknown) =>
+        app.request(url, { method: 'POST', headers, body: JSON.stringify(body) });
+      const ok = await post({
+        name: 'api-key-mcp',
+        transport: 'http',
+        auth: 'header',
+        url: 'https://mcp.example.com/mcp',
+        headers: { 'X-API-Key': 'secret-value' },
+      });
+      expect(ok.status).toBe(201);
+      const saved = (await ok.json()) as { id: string; secretNames: string[] };
+      expect(saved.secretNames).toEqual(['X-API-Key']);
+      expect(
+        (
+          await post({
+            name: 'bad-header',
+            transport: 'http',
+            auth: 'header',
+            url: 'https://mcp.example.com/mcp',
+            headers: { 'X Bad:Name': 'v' },
+          })
+        ).status,
+      ).toBe(400);
+      expect(
+        (
+          await post({
+            name: 'stdio-dash',
+            transport: 'stdio',
+            command: 'node',
+            env: { 'X-API-Key': 'v' },
+          })
+        ).status,
+      ).toBe(400);
+      const patched = await app.request(`${url}/${saved.id}`, {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({ headers: { 'Authorization-Token': 'v' } }),
+      });
+      expect(patched.status).toBe(200);
+      const cli = await app.request(`/api/orgs/${orgId}/cli-tools`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          name: 'cli-dash',
+          command: 'gh',
+          env: { 'X-API-Key': 'v' },
+        }),
+      });
+      expect(cli.status).toBe(400);
+    } finally {
+      if (previousKey === undefined) delete process.env.SECRETS_KEY;
+      else process.env.SECRETS_KEY = previousKey;
+    }
+  });
   it('02-A1: OAuth callback consumes state once and stores only encrypted tokens', async () => {
     const previousKey = process.env.SECRETS_KEY;
     const previousAuthUrl = process.env.BETTER_AUTH_URL;
