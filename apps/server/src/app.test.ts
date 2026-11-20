@@ -4925,6 +4925,21 @@ describe('server API', () => {
         }),
       });
       expect(patched.status).toBe(200);
+      const headersOnly = await app.request(`${url}/${saved.id}`, {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({ headers: { 'X-API-Key': 'rotated' } }),
+      });
+      expect(headersOnly.status).toBe(200);
+      expect(((await headersOnly.json()) as { auth: string }).auth).toBe(
+        'header',
+      );
+      const trustOnly = await app.request(`${url}/${saved.id}`, {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({ trusted: true }),
+      });
+      expect(((await trustOnly.json()) as { auth: string }).auth).toBe('header');
       const cli = await app.request(`/api/orgs/${orgId}/cli-tools`, {
         method: 'POST',
         headers,
