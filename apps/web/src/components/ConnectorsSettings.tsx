@@ -1,6 +1,6 @@
 import { AgentAvatar } from '@agents-yard/ui';
 import { useQuery } from '@tanstack/react-query';
-import { type ReactNode, useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError, type ChatApi } from '../chat/api';
 import { avatarConfig } from '../chat/avatar';
@@ -109,7 +109,13 @@ const isQuick = (p: ConnectorPresetDTO) =>
 type PresetState =
   | { kind: 'none' }
   | {
-      kind: 'ok' | 'ready' | 'expired' | 'notfound' | 'disconnected';
+      kind:
+        | 'ok'
+        | 'ready'
+        | 'expired'
+        | 'notfound'
+        | 'disconnected'
+        | 'pending';
       tone: TagTone;
       label: string;
     };
@@ -122,6 +128,8 @@ function stateOf(p: ConnectorPresetDTO): PresetState {
         return { kind: 'ok', tone: 'ok', label: 'connStateConnected' };
       if (p.oauthStatus === 'expired')
         return { kind: 'expired', tone: 'warn', label: 'connStateExpired' };
+      if (p.oauthStatus === 'pending')
+        return { kind: 'pending', tone: 'info', label: 'mcpStatusPending' };
       return {
         kind: 'disconnected',
         tone: 'info',
@@ -137,6 +145,15 @@ function stateOf(p: ConnectorPresetDTO): PresetState {
   return p.envFields.length || p.loginHint
     ? { kind: 'ok', tone: 'ok', label: 'connStateConnected' }
     : { kind: 'ready', tone: 'ok', label: 'connStateReady' };
+}
+
+/** O instalado manda: o `auth`/estado OAuth reais do registro valem mais que o do preset. */
+function withRow(
+  p: ConnectorPresetDTO,
+  row: PresetRow | undefined,
+): ConnectorPresetDTO {
+  if (p.kind !== 'mcp' || !row || !('auth' in row)) return p;
+  return { ...p, auth: row.auth, oauthStatus: row.oauthStatus };
 }
 
 /** Comando copiável (nunca executado pelo produto). */
@@ -330,8 +347,11 @@ function AddCliModal({
   const loc = useLoc();
   const { ref } = useReferenceAgent(api, orgId);
   const [os, setOs] = useState<Os>('macos');
+  const hasFields = preset.envFields.length > 0;
   const [mode, setMode] = useState<'token' | 'login'>(
-    preset.loginHint && preset.gitCredential ? 'login' : 'token',
+    preset.loginHint && !preset.envFields.some((f) => !f.optional)
+      ? 'login'
+      : 'token',
   );
   const [values, setValues] = useState<Record<string, string>>({});
   const [trusted, setTrusted] = useState(false);
@@ -352,7 +372,7 @@ function AddCliModal({
       setCheck('unknown');
     }
   };
-  const tokenMode = !preset.loginHint || mode === 'token';
+  const tokenMode = !preset.loginHint || (hasFields && mode === 'token');
   const missingRequired =
     tokenMode &&
     preset.envFields.some((f) => !f.optional && !values[f.name]?.trim());
@@ -400,7 +420,7 @@ function AddCliModal({
             <em>2</em>
             {t('connStep2Cred')}
           </div>
-          {preset.loginHint && (
+          {preset.loginHint && hasFields && (
             <div
               className="ay-opt3"
               role="radiogroup"
@@ -636,6 +656,17 @@ function useInstall(api: ChatApi, orgId: string): Submit {
         tone: 'ok',
         text: t('connAdded', { name: loc(preset.name) }),
       });
+      if (
+        preset.kind === 'cli' &&
+        (dto as CliToolDTO).availability === 'missing'
+      )
+        toast.push({
+          tone: 'neutral',
+          text: t('connAddedMissing', {
+            name: loc(preset.name),
+            command: preset.command,
+          }),
+        });
       if (preset.kind === 'mcp' && (dto as McpServerDTO).auth === 'oauth')
         await connect(dto.id);
       return true;
@@ -653,12 +684,14 @@ function useInstall(api: ChatApi, orgId: string): Submit {
 
 function Banner({
   preset,
+  mcpAuth,
   state,
   canEdit,
   onConnect,
   connecting,
 }: {
   preset: ConnectorPresetDTO;
+  mcpAuth?: string | undefined;
   state: PresetState;
   canEdit: boolean;
   onConnect: () => void;
@@ -674,7 +707,7 @@ function Banner({
           ? t('connBannerReady')
           : preset.kind === 'cli'
             ? t('connBannerCliOk')
-            : preset.auth === 'oauth'
+            : mcpAuth === 'oauth'
               ? t('connBannerOauthOk')
               : t('connBannerReady')}
       </div>
@@ -686,6 +719,12 @@ function Banner({
         {t('connBannerNotFound', {
           command: preset.kind === 'cli' ? preset.command : '',
         })}
+      </div>
+    );
+  if (state.kind === 'pending')
+    return (
+      <div className="ay-strip info" role="status">
+        {t('connBannerPending')}
       </div>
     );
   return (
@@ -774,6 +813,7 @@ function PresetPanel({
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [nameTaken, setNameTaken] = useState(false);
+  const nameEmpty = form.name.trim() === '';
   const [os, setOs] = useState<Os>('macos');
   const [check, setCheck] = useState<Check>(
     preset.kind === 'cli'
@@ -787,10 +827,19 @@ function PresetPanel({
         Object.fromEntries(Object.entries(swaps).map(([k, v]) => [k, v.value])),
       ),
     }) !== draftSig({ form: base, swaps: {} });
-  const state = stateOf({
-    ...preset,
-    installed: { id: row.id },
-  } as ConnectorPresetDTO);
+  const state = stateOf(
+    withRow(
+      {
+        ...preset,
+        installed: { id: row.id },
+        ...(preset.kind === 'cli' &&
+        (check === 'installed' || check === 'missing')
+          ? { availability: check }
+          : {}),
+      } as ConnectorPresetDTO,
+      row,
+    ),
+  );
   const mcpRow = preset.kind === 'mcp' ? (row as McpServerDTO) : null;
   const cliRow = preset.kind === 'cli' ? (row as CliToolDTO) : null;
 
@@ -877,6 +926,7 @@ function PresetPanel({
       dirty={dirty}
       readOnly={readOnly}
       busy={busy}
+      saveBlocked={nameEmpty}
       onSave={() => void save()}
       onDiscard={() => {
         setForm(base);
@@ -884,6 +934,18 @@ function PresetPanel({
         setNameTaken(false);
       }}
       onClose={onClose}
+      after={
+        preset.kind === 'cli' ? (
+          <div className="ay-sect">
+            <details className="ay-adv" open={state.kind === 'notfound'}>
+              <summary>{t('connHowToInstall')}</summary>
+              <OsPicker value={os} onChange={setOs} />
+              <CodeBox text={preset.install[os]} />
+              <small className="ay-hint-inline">{t('connNeverRuns')}</small>
+            </details>
+          </div>
+        ) : undefined
+      }
       danger={
         <div className="ay-danger-zone">
           <b>{t('connRemoveTitle', { name: row.name })}</b>
@@ -904,6 +966,7 @@ function PresetPanel({
         </div>
         <Banner
           preset={preset}
+          mcpAuth={mcpRow?.auth}
           state={state}
           canEdit={!readOnly}
           connecting={connect.busyId === row.id}
@@ -919,7 +982,7 @@ function PresetPanel({
           <input
             className="ay-field"
             value={form.name}
-            aria-invalid={nameTaken || undefined}
+            aria-invalid={nameTaken || nameEmpty || undefined}
             onChange={(e) => setForm({ ...form, name: e.target.value })}
           />
         </label>
@@ -927,6 +990,11 @@ function PresetPanel({
         {nameTaken && (
           <small className="ay-error" role="alert">
             {t('mcpErrNameTaken')}
+          </small>
+        )}
+        {nameEmpty && (
+          <small className="ay-error" role="alert">
+            {t('errNameRequired')}
           </small>
         )}
         {preset.kind === 'cli' && (
@@ -940,12 +1008,6 @@ function PresetPanel({
                 </Button>
               )}
             </div>
-            <details className="ay-adv" open={state.kind === 'notfound'}>
-              <summary>{t('connHowToInstall')}</summary>
-              <OsPicker value={os} onChange={setOs} />
-              <CodeBox text={preset.install[os]} />
-              <small className="ay-hint-inline">{t('connNeverRuns')}</small>
-            </details>
           </div>
         )}
         <div className="ay-sect">
@@ -1258,6 +1320,19 @@ export function ConnectorsSection({
   const [picked, setPicked] = useState<Picked>(null);
   const [adding, setAdding] = useState<ConnectorPresetDTO | null>(null);
   const [custom, setCustom] = useState(false);
+  const customOpener = useRef<Element | null>(null);
+  const openCustom = () => {
+    customOpener.current = document.activeElement;
+    setCustom(true);
+  };
+  const wasCustom = useRef(false);
+  useEffect(() => {
+    if (wasCustom.current && !custom) {
+      const el = customOpener.current;
+      if (el instanceof HTMLElement && el.isConnected) el.focus();
+    }
+    wasCustom.current = custom;
+  }, [custom]);
   const [quickKey, setQuickKey] = useState<string | null>(null);
   const { agents, ref, settled } = useReferenceAgent(api, orgId);
   const catalog = useQuery({
@@ -1287,17 +1362,18 @@ export function ConnectorsSection({
       `${loc(p.name)} ${loc(p.description)} ${p.kind === 'cli' ? p.command : ''}`
         .toLowerCase()
         .includes(query));
-  const shown = (catalog.data ?? []).filter(matches);
-  const groups = (['mcp', 'cli'] as const)
-    .map((k) => ({ k, list: shown.filter((p) => p.kind === k) }))
-    .filter((g) => g.list.length);
-
   const rowOf = (p: ConnectorPresetDTO): PresetRow | undefined =>
     p.installed
       ? p.kind === 'mcp'
         ? servers.data?.find((s) => s.id === p.installed?.id)
         : tools.data?.find((c) => c.id === p.installed?.id)
       : undefined;
+  const effective = (p: ConnectorPresetDTO) => withRow(p, rowOf(p));
+  const shown = (catalog.data ?? []).filter(matches).map(effective);
+  const groups = (['mcp', 'cli'] as const)
+    .map((k) => ({ k, list: shown.filter((p) => p.kind === k) }))
+    .filter((g) => g.list.length);
+
   const pickedPreset =
     picked?.type === 'preset'
       ? catalog.data?.find((p) => p.key === picked.key)
@@ -1340,12 +1416,7 @@ export function ConnectorsSection({
   const customError = servers.isError || tools.isError;
   const customLoading = !customError && (!servers.data || !tools.data);
   const customAction = isOwner && !customError && !customLoading && (
-    <Button
-      variant="secondary"
-      size="sm"
-      className="own"
-      onClick={() => setCustom(true)}
-    >
+    <Button variant="secondary" size="sm" className="own" onClick={openCustom}>
       {`＋ ${t('connCustomNew')}`}
     </Button>
   );
@@ -1382,14 +1453,16 @@ export function ConnectorsSection({
       ) : (
         <>
           <div className="ay-cat-tools">
-            <input
-              className="ay-field"
-              type="search"
-              value={q}
-              aria-label={t('connSearch')}
-              placeholder={t('connSearchPlaceholder')}
-              onChange={(e) => setQ(e.target.value)}
-            />
+            <div className="ay-search">
+              <input
+                className="ay-field"
+                type="search"
+                value={q}
+                aria-label={t('connSearch')}
+                placeholder={t('connSearchPlaceholder')}
+                onChange={(e) => setQ(e.target.value)}
+              />
+            </div>
             <SegmentedControl
               idPrefix="conn-kind"
               ariaLabel={t('connKindLabel')}
@@ -1441,7 +1514,7 @@ export function ConnectorsSection({
               <h4>{t('connNoResultsTitle')}</h4>
               <p>{t('connNoResultsBody', { q })}</p>
               {isOwner ? (
-                <Button onClick={() => setCustom(true)}>
+                <Button onClick={openCustom}>
                   {`＋ ${t('connCustomNew')}`}
                 </Button>
               ) : (
@@ -1476,9 +1549,7 @@ export function ConnectorsSection({
           isOwner={isOwner}
           askOwner={t('connCustomEmptyOwner')}
           ownerAction={
-            <Button onClick={() => setCustom(true)}>
-              {`＋ ${t('connCustomNew')}`}
-            </Button>
+            <Button onClick={openCustom}>{`＋ ${t('connCustomNew')}`}</Button>
           }
         />
       ) : (

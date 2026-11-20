@@ -708,7 +708,7 @@
   font-weight: 700;
   font-size: 13px;
   letter-spacing: -0.02em;
-  color: var(--ay-accent-fg);
+  color: var(--ay-avatar-fg);
   background: hsl(var(--h) 30% 40%);
 }
 .ay-mono-ico.lg {
@@ -724,9 +724,24 @@
   flex-wrap: wrap;
   margin-bottom: 4px;
 }
-.ay-cat-tools input[type="search"] {
+.ay-search {
+  position: relative;
   flex: 1 1 200px;
   min-width: 0;
+}
+.ay-search input[type="search"] {
+  width: 100%;
+  padding-left: 34px;
+}
+.ay-search::before {
+  content: "⌕";
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  transform: translateY(-52%);
+  color: var(--ay-fg-muted);
+  font-size: 16px;
+  pointer-events: none;
 }
 .ay-cat-gal {
   display: grid;

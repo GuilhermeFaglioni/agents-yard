@@ -47,14 +47,20 @@ describe('revisão do catálogo (web)', () => {
       connectorCatalog: async (o: string, a?: string) =>
         (await base.connectorCatalog(o, a)).map((p) =>
           p.kind === 'mcp'
-            ? { ...p, auth: 'oauth' as const, oauthStatus: 'disconnected' as const }
+            ? {
+                ...p,
+                auth: 'oauth' as const,
+                oauthStatus: 'disconnected' as const,
+              }
             : p,
         ),
     } as ChatApi;
     view(api);
     const card = await cardOf('github-mcp');
     await waitFor(() =>
-      expect(within(card).getByText(T('connStateConnected'), { exact: false })).toBeTruthy(),
+      expect(
+        within(card).getByText(T('connStateConnected'), { exact: false }),
+      ).toBeTruthy(),
     );
     expect(within(card).queryByText(T('connActConnect'))).toBeNull();
     fireEvent.click(card);
@@ -77,7 +83,9 @@ describe('revisão do catálogo (web)', () => {
       expect(login.checked).toBe(true);
       expect(within(dlg).getByText(hint)).toBeTruthy();
       fireEvent.click(
-        within(dlg).getByRole('radio', { name: new RegExp(T('connCredToken')) }),
+        within(dlg).getByRole('radio', {
+          name: new RegExp(T('connCredToken')),
+        }),
       );
       expect(within(dlg).getByLabelText(new RegExp(env))).toBeTruthy();
       const ok = within(dlg).getByRole('button', {
@@ -114,15 +122,21 @@ describe('revisão do catálogo (web)', () => {
     fireEvent.click(await cardOf('supabase'));
     const panel = await screen.findByTestId('edit-panel');
     await waitFor(() =>
-      expect(within(panel).getByText(/supabase/, { selector: '.ay-strip' })).toBeTruthy(),
+      expect(
+        within(panel).getByText(/supabase/, { selector: '.ay-strip' }),
+      ).toBeTruthy(),
     );
     fireEvent.click(within(panel).getByText(T('cliVerify')));
     await waitFor(() =>
       expect(
-        within(panel).queryByText(T('connBannerNotFound', { command: 'supabase' })),
+        within(panel).queryByText(
+          T('connBannerNotFound', { command: 'supabase' }),
+        ),
       ).toBeNull(),
     );
-    expect(within(panel).getByText(T('connBannerCliOk'), { exact: false })).toBeTruthy();
+    expect(
+      within(panel).getByText(T('connBannerCliOk'), { exact: false }),
+    ).toBeTruthy();
   });
 
   it('nome vazio bloqueia Salvar com erro inline e aria-invalid', async () => {
@@ -159,7 +173,9 @@ describe('revisão do catálogo (web)', () => {
       target: { value: 'novo' },
     });
     fireEvent.click(within(panel).getByText(T('agentSave')));
-    await waitFor(() => expect(within(panel).getByText(T('secretSet'))).toBeTruthy());
+    await waitFor(() =>
+      expect(within(panel).getByText(T('secretSet'))).toBeTruthy(),
+    );
   });
 
   it('"Como instalar" fica fora do fieldset desabilitado (não-dono copia)', async () => {
@@ -175,7 +191,9 @@ describe('revisão do catálogo (web)', () => {
     await api.connectMcpServer('o1', 'm5');
     view(api);
     const card = await cardOf('linear-mcp');
-    expect(within(card).getByText(T('mcpStatusPending'), { exact: false })).toBeTruthy();
+    expect(
+      within(card).getByText(T('mcpStatusPending'), { exact: false }),
+    ).toBeTruthy();
     fireEvent.click(card);
     const panel = await screen.findByTestId('edit-panel');
     expect(within(panel).getByText(T('connBannerPending'))).toBeTruthy();
@@ -194,7 +212,9 @@ describe('revisão do catálogo (web)', () => {
     fireEvent.click(within(await cardOf('stripe')).getByText(T('connActAdd')));
     const dlg = await screen.findByRole('dialog');
     fireEvent.click(
-      within(dlg).getByRole('button', { name: T('connAddCmd', { command: 'stripe' }) }),
+      within(dlg).getByRole('button', {
+        name: T('connAddCmd', { command: 'stripe' }),
+      }),
     );
     expect(
       await screen.findByText(
