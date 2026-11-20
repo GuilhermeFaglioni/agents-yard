@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Agents Yard runner protocol v7",
+  "title": "Agents Yard runner protocol v8",
   "oneOf": [
     {
       "$ref": "#/$defs/hello"
@@ -55,6 +55,12 @@
     },
     {
       "$ref": "#/$defs/agentFilesMigrationConflict"
+    },
+    {
+      "$ref": "#/$defs/cliCheck"
+    },
+    {
+      "$ref": "#/$defs/cliResult"
     }
   ],
   "$defs": {
@@ -68,7 +74,7 @@
           "type": "string"
         },
         "protocolVersion": {
-          "const": 7
+          "const": 8
         },
         "os": {
           "type": "string"
@@ -89,14 +95,22 @@
                   "type": "boolean"
                 },
                 "version": {
-                  "type": ["string", "null"]
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               },
-              "required": ["available", "version"],
+              "required": [
+                "available",
+                "version"
+              ],
               "additionalProperties": false
             }
           },
-          "required": ["claude"],
+          "required": [
+            "claude"
+          ],
           "additionalProperties": false
         }
       },
@@ -118,13 +132,17 @@
           "const": "welcome"
         },
         "protocolVersion": {
-          "const": 7
+          "const": 8
         },
         "machineId": {
           "type": "string"
         }
       },
-      "required": ["type", "protocolVersion", "machineId"],
+      "required": [
+        "type",
+        "protocolVersion",
+        "machineId"
+      ],
       "additionalProperties": false
     },
     "ping": {
@@ -137,7 +155,10 @@
           "type": "number"
         }
       },
-      "required": ["type", "ts"],
+      "required": [
+        "type",
+        "ts"
+      ],
       "additionalProperties": false
     },
     "pong": {
@@ -150,7 +171,10 @@
           "type": "number"
         }
       },
-      "required": ["type", "ts"],
+      "required": [
+        "type",
+        "ts"
+      ],
       "additionalProperties": false
     },
     "request": {
@@ -169,7 +193,12 @@
           "$ref": "#/$defs/brainTurnWire"
         }
       },
-      "required": ["type", "id", "op", "turn"],
+      "required": [
+        "type",
+        "id",
+        "op",
+        "turn"
+      ],
       "additionalProperties": false
     },
     "event": {
@@ -204,7 +233,11 @@
           ]
         }
       },
-      "required": ["type", "id", "event"],
+      "required": [
+        "type",
+        "id",
+        "event"
+      ],
       "additionalProperties": false
     },
     "result": {
@@ -225,10 +258,19 @@
               "type": "string"
             },
             "sessionId": {
-              "type": ["string", "null"]
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
-          "required": ["type", "id", "ok", "text", "sessionId"],
+          "required": [
+            "type",
+            "id",
+            "ok",
+            "text",
+            "sessionId"
+          ],
           "additionalProperties": false
         },
         {
@@ -247,7 +289,12 @@
               "$ref": "#/$defs/brainError"
             }
           },
-          "required": ["type", "id", "ok", "error"],
+          "required": [
+            "type",
+            "id",
+            "ok",
+            "error"
+          ],
           "additionalProperties": false
         }
       ]
@@ -262,7 +309,10 @@
           "type": "string"
         }
       },
-      "required": ["type", "id"],
+      "required": [
+        "type",
+        "id"
+      ],
       "additionalProperties": false
     },
     "brainTurnWire": {
@@ -285,21 +335,43 @@
               "type": "string"
             },
             "model": {
-              "type": ["string", "null"]
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "effort": {
-              "type": ["string", "null"],
-              "enum": ["low", "medium", "high", "xhigh", "max", null]
+              "type": [
+                "string",
+                "null"
+              ],
+              "enum": [
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max",
+                null
+              ]
             }
           },
-          "required": ["id", "handle", "name", "model", "effort"],
+          "required": [
+            "id",
+            "handle",
+            "name",
+            "model",
+            "effort"
+          ],
           "additionalProperties": false
         },
         "sessionKey": {
           "type": "string"
         },
         "resumeSessionId": {
-          "type": ["string", "null"]
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "systemPrompt": {
           "type": "string"
@@ -322,8 +394,15 @@
             "type": "string"
           }
         },
-        "verify": { "type": "boolean" },
-        "verifyRoots": { "type": "array", "items": { "type": "string" } },
+        "verify": {
+          "type": "boolean"
+        },
+        "verifyRoots": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "orgId": {
           "type": "string",
           "minLength": 1
@@ -337,6 +416,49 @@
           "items": {
             "$ref": "#/$defs/skillWire"
           }
+        },
+        "mcpServers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/mcpServerWire"
+          }
+        },
+        "env": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        },
+        "cliTools": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/cliToolWire"
+          }
+        },
+        "trustedTools": {
+          "type": "object",
+          "properties": {
+            "mcpServerIds": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "cliCommands": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "mcpServerIds",
+            "cliCommands"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -365,7 +487,8 @@
         "canceled",
         "protocol",
         "empty_reply",
-        "unknown"
+        "unknown",
+        "cli_env_conflict"
       ]
     },
     "brainError": {
@@ -381,7 +504,11 @@
           "type": "boolean"
         }
       },
-      "required": ["code", "message", "retryable"],
+      "required": [
+        "code",
+        "message",
+        "retryable"
+      ],
       "additionalProperties": false
     },
     "sessionEvent": {
@@ -394,7 +521,10 @@
           "type": "string"
         }
       },
-      "required": ["type", "sessionId"],
+      "required": [
+        "type",
+        "sessionId"
+      ],
       "additionalProperties": false
     },
     "textDeltaEvent": {
@@ -407,7 +537,10 @@
           "type": "string"
         }
       },
-      "required": ["type", "text"],
+      "required": [
+        "type",
+        "text"
+      ],
       "additionalProperties": false
     },
     "usageEvent": {
@@ -417,7 +550,10 @@
           "const": "usage"
         },
         "source": {
-          "enum": ["plan", "api"]
+          "enum": [
+            "plan",
+            "api"
+          ]
         },
         "model": {
           "type": "string"
@@ -461,11 +597,17 @@
           "const": "limit"
         },
         "resetsAt": {
-          "type": ["string", "null"],
+          "type": [
+            "string",
+            "null"
+          ],
           "format": "date-time"
         }
       },
-      "required": ["type", "resetsAt"],
+      "required": [
+        "type",
+        "resetsAt"
+      ],
       "additionalProperties": false
     },
     "doneEvent": {
@@ -478,10 +620,17 @@
           "type": "string"
         },
         "sessionId": {
-          "type": ["string", "null"]
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
-      "required": ["type", "text", "sessionId"],
+      "required": [
+        "type",
+        "text",
+        "sessionId"
+      ],
       "additionalProperties": false
     },
     "errorEvent": {
@@ -500,7 +649,12 @@
           "type": "boolean"
         }
       },
-      "required": ["type", "code", "message", "retryable"],
+      "required": [
+        "type",
+        "code",
+        "message",
+        "retryable"
+      ],
       "additionalProperties": false
     },
     "brainEvent": {
@@ -545,10 +699,19 @@
         },
         "input": {},
         "origin": {
-          "enum": ["cli", "native"]
+          "enum": [
+            "cli",
+            "native"
+          ]
         }
       },
-      "required": ["type", "toolUseId", "name", "input", "origin"],
+      "required": [
+        "type",
+        "toolUseId",
+        "name",
+        "input",
+        "origin"
+      ],
       "additionalProperties": false
     },
     "toolResultEvent": {
@@ -567,7 +730,12 @@
           "type": "string"
         }
       },
-      "required": ["type", "toolUseId", "ok", "output"],
+      "required": [
+        "type",
+        "toolUseId",
+        "ok",
+        "output"
+      ],
       "additionalProperties": false
     },
     "mcpCall": {
@@ -586,7 +754,11 @@
           "type": "string"
         },
         "kind": {
-          "enum": ["list", "call", "permission"]
+          "enum": [
+            "list",
+            "call",
+            "permission"
+          ]
         },
         "name": {
           "type": "string"
@@ -627,17 +799,29 @@
           "type": "object",
           "properties": {
             "code": {
-              "enum": ["forbidden", "invalid", "internal", "timeout"]
+              "enum": [
+                "forbidden",
+                "invalid",
+                "internal",
+                "timeout"
+              ]
             },
             "message": {
               "type": "string"
             }
           },
-          "required": ["code", "message"],
+          "required": [
+            "code",
+            "message"
+          ],
           "additionalProperties": false
         }
       },
-      "required": ["type", "id", "ok"],
+      "required": [
+        "type",
+        "id",
+        "ok"
+      ],
       "additionalProperties": false
     },
     "fsRoot": {
@@ -649,21 +833,29 @@
               "const": "workspace"
             }
           },
-          "required": ["kind"],
+          "required": [
+            "kind"
+          ],
           "additionalProperties": false
         },
         {
           "type": "object",
           "properties": {
             "kind": {
-              "enum": ["team", "agent"]
+              "enum": [
+                "team",
+                "agent"
+              ]
             },
             "id": {
               "type": "string",
               "minLength": 1
             }
           },
-          "required": ["kind", "id"],
+          "required": [
+            "kind",
+            "id"
+          ],
           "additionalProperties": false
         }
       ]
@@ -675,7 +867,11 @@
           "type": "string"
         },
         "kind": {
-          "enum": ["file", "directory", "symlink"]
+          "enum": [
+            "file",
+            "directory",
+            "symlink"
+          ]
         },
         "size": {
           "type": "integer",
@@ -686,7 +882,12 @@
           "format": "date-time"
         }
       },
-      "required": ["name", "kind", "size", "modifiedAt"],
+      "required": [
+        "name",
+        "kind",
+        "size",
+        "modifiedAt"
+      ],
       "additionalProperties": false
     },
     "fsError": {
@@ -708,7 +909,10 @@
           "type": "string"
         }
       },
-      "required": ["code", "message"],
+      "required": [
+        "code",
+        "message"
+      ],
       "additionalProperties": false
     },
     "fsList": {
@@ -730,7 +934,13 @@
           "type": "string"
         }
       },
-      "required": ["type", "id", "orgId", "root", "path"],
+      "required": [
+        "type",
+        "id",
+        "orgId",
+        "root",
+        "path"
+      ],
       "additionalProperties": false
     },
     "fsRead": {
@@ -752,7 +962,13 @@
           "type": "string"
         }
       },
-      "required": ["type", "id", "orgId", "root", "path"],
+      "required": [
+        "type",
+        "id",
+        "orgId",
+        "root",
+        "path"
+      ],
       "additionalProperties": false
     },
     "fsWrite": {
@@ -778,7 +994,14 @@
           "maxLength": 13981016
         }
       },
-      "required": ["type", "id", "orgId", "root", "path", "contentBase64"],
+      "required": [
+        "type",
+        "id",
+        "orgId",
+        "root",
+        "path",
+        "contentBase64"
+      ],
       "additionalProperties": false
     },
     "fsDelete": {
@@ -800,7 +1023,13 @@
           "type": "string"
         }
       },
-      "required": ["type", "id", "orgId", "root", "path"],
+      "required": [
+        "type",
+        "id",
+        "orgId",
+        "root",
+        "path"
+      ],
       "additionalProperties": false
     },
     "fsMkdir": {
@@ -822,7 +1051,13 @@
           "type": "string"
         }
       },
-      "required": ["type", "id", "orgId", "root", "path"],
+      "required": [
+        "type",
+        "id",
+        "orgId",
+        "root",
+        "path"
+      ],
       "additionalProperties": false
     },
     "fsMove": {
@@ -847,7 +1082,14 @@
           "type": "string"
         }
       },
-      "required": ["type", "id", "orgId", "root", "from", "to"],
+      "required": [
+        "type",
+        "id",
+        "orgId",
+        "root",
+        "from",
+        "to"
+      ],
       "additionalProperties": false
     },
     "fsResult": {
@@ -867,7 +1109,11 @@
           "$ref": "#/$defs/fsError"
         }
       },
-      "required": ["type", "id", "ok"],
+      "required": [
+        "type",
+        "id",
+        "ok"
+      ],
       "additionalProperties": false
     },
     "agentFilesMigrationConflict": {
@@ -886,7 +1132,12 @@
           "type": "string"
         }
       },
-      "required": ["type", "agentId", "legacyPath", "activePath"],
+      "required": [
+        "type",
+        "agentId",
+        "legacyPath",
+        "activePath"
+      ],
       "additionalProperties": false
     },
     "skillFile": {
@@ -900,7 +1151,10 @@
           "maxLength": 13981016
         }
       },
-      "required": ["name", "contentBase64"],
+      "required": [
+        "name",
+        "contentBase64"
+      ],
       "additionalProperties": false
     },
     "skillWire": {
@@ -925,7 +1179,127 @@
           }
         }
       },
-      "required": ["id", "name", "whenToUse", "instructionsMarkdown", "files"],
+      "required": [
+        "id",
+        "name",
+        "whenToUse",
+        "instructionsMarkdown",
+        "files"
+      ],
+      "additionalProperties": false
+    },
+    "mcpServerWire": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "transport": {
+          "enum": [
+            "http",
+            "stdio"
+          ]
+        },
+        "url": {
+          "type": "string"
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "command": {
+          "type": "string"
+        },
+        "args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "env": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "transport"
+      ],
+      "additionalProperties": false
+    },
+    "cliToolWire": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "command": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "command",
+        "description"
+      ],
+      "additionalProperties": false
+    },
+    "cliCheck": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "cli.check"
+        },
+        "id": {
+          "type": "string"
+        },
+        "command": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "command"
+      ],
+      "additionalProperties": false
+    },
+    "cliResult": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "cli.result"
+        },
+        "id": {
+          "type": "string"
+        },
+        "availability": {
+          "enum": [
+            "installed",
+            "missing"
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "availability"
+      ],
       "additionalProperties": false
     }
   }

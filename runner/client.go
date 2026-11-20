@@ -15,7 +15,7 @@ import (
 	"github.com/coder/websocket"
 )
 
-const protocolVersion = 7
+const protocolVersion = 8
 const runnerVersion = "dev"
 
 func mustJSON(value any) []byte {
@@ -107,6 +107,16 @@ type resultFailureFrame struct {
 type cancelFrame struct {
 	Type string `json:"type"`
 	ID   string `json:"id"`
+}
+type cliCheckFrame struct {
+	Type    string `json:"type"`
+	ID      string `json:"id"`
+	Command string `json:"command"`
+}
+type cliResultFrame struct {
+	Type         string `json:"type"`
+	ID           string `json:"id"`
+	Availability string `json:"availability"`
 }
 
 type migrationConflictFrame struct {
@@ -310,6 +320,18 @@ func runConnectionWithPingInterval(ctx context.Context, conn *websocket.Conn, pi
 				continue
 			case "cancel":
 				manager.cancel(envelope.ID)
+			case "cli.check":
+				var request cliCheckFrame
+				if json.Unmarshal(message.data, &request) != nil || request.ID == "" || request.Command == "" {
+					continue
+				}
+				availability := "installed"
+				if _, err := exec.LookPath(request.Command); err != nil {
+					availability = "missing"
+				}
+				if err := writer.write(connectionCtx, cliResultFrame{Type: "cli.result", ID: request.ID, Availability: availability}); err != nil {
+					return err
+				}
 			case "request":
 				if envelope.Op != "brain.turn" {
 					continue

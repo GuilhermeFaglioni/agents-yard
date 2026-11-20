@@ -150,6 +150,7 @@ const app = createApp({
   engine: { ...engine, gateway },
   eventBus,
   fileOperation: hub.fileOperation,
+  cliCheck: hub.cliCheck,
   trustedOrigins,
 });
 const composed = createServer({

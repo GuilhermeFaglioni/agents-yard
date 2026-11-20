@@ -9,6 +9,10 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "__cli-wrapper" {
+		cliWrapperMain(os.Args[2:])
+		return
+	}
 	address := os.Getenv("RUNNER_URL")
 	if address == "" {
 		address = "ws://localhost:3000/api/runner"

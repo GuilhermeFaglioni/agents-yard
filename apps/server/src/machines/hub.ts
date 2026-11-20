@@ -8,6 +8,7 @@ import type { Db } from '@agents-yard/db';
 import { schema } from '@agents-yard/db';
 import type { BrainEvent, BrainTurn } from '@agents-yard/engine';
 import type {
+  CliResult,
   FsDelete,
   FsList,
   FsMkdir,
@@ -46,6 +47,11 @@ export type FileOperation =
   | Omit<FsDelete, 'id' | 'orgId'>
   | Omit<FsMkdir, 'id' | 'orgId'>
   | Omit<FsMove, 'id' | 'orgId'>;
+type PendingCliCheck = {
+  socket: RunnerSocket;
+  resolve: (availability: CliResult['availability'] | null) => void;
+  timeout: unknown;
+};
 type PendingFile = {
   socket: RunnerSocket;
   resolve(result: FsResult): void;
@@ -82,6 +88,7 @@ const brainErrorCodes = new Set([
   'canceled',
   'protocol',
   'empty_reply',
+  'cli_env_conflict',
   'unknown',
 ]);
 function validEvent(v: unknown): v is BrainEvent {
@@ -186,6 +193,7 @@ export function createMachineHub({
   const sockets = new Map<string, RunnerSocket>();
   const pending = new Map<string, Pending>();
   const pendingFiles = new Map<string, PendingFile>();
+  const pendingCliChecks = new Map<string, PendingCliCheck>();
   const helloTimers = new Map<RunnerSocket, unknown>();
   const heartbeatTimers = new Map<RunnerSocket, unknown>();
   const machineForSocket = new Map<RunnerSocket, string>();
@@ -252,6 +260,33 @@ export function createMachineHub({
       }
     });
   }
+  async function cliCheck(
+    machineId: string,
+    command: string,
+  ): Promise<'installed' | 'missing' | null> {
+    const socket = sockets.get(machineId);
+    if (
+      !socket ||
+      closed.has(socket) ||
+      protocolForSocket.get(socket) !== PROTOCOL_VERSION
+    )
+      return null;
+    const id = randomUUID();
+    return await new Promise((resolve) => {
+      const timeout = timers.setTimeout(() => {
+        pendingCliChecks.delete(id);
+        resolve(null);
+      }, 10_000);
+      pendingCliChecks.set(id, { socket, resolve, timeout });
+      try {
+        send(socket, { type: 'cli.check', id, command });
+      } catch {
+        timers.clearTimeout(timeout);
+        pendingCliChecks.delete(id);
+        resolve(null);
+      }
+    });
+  }
   const disarm = (s: RunnerSocket) => {
     const t = heartbeatTimers.get(s);
     if (t !== undefined) timers.clearTimeout(t);
@@ -266,6 +301,12 @@ export function createMachineHub({
         pending.delete(id);
         activeTurns.delete(id);
       }
+    for (const [id, check] of pendingCliChecks) {
+      if (check.socket !== s) continue;
+      timers.clearTimeout(check.timeout);
+      pendingCliChecks.delete(id);
+      check.resolve(null);
+    }
     for (const [id, operation] of pendingFiles) {
       if (operation.socket !== s) continue;
       timers.clearTimeout(operation.timeout);
@@ -623,6 +664,20 @@ export function createMachineHub({
       }
       return;
     }
+    if (frame.type === 'cli.result') {
+      if (
+        !exactKeys(frame, ['type', 'id', 'availability']) ||
+        typeof frame.id !== 'string' ||
+        !['installed', 'missing'].includes(String(frame.availability))
+      )
+        return;
+      const check = pendingCliChecks.get(frame.id);
+      if (!check || check.socket !== socket) return;
+      timers.clearTimeout(check.timeout);
+      pendingCliChecks.delete(frame.id);
+      check.resolve(frame.availability as 'installed' | 'missing');
+      return;
+    }
     if (frame.type === 'fs.result') {
       if (!validFsResult(frame)) return;
       const operation = pendingFiles.get(frame.id as string);
@@ -786,6 +841,10 @@ export function createMachineHub({
             ...(turn.tools ? { tools: turn.tools } : {}),
             ...(turn.addDirs ? { addDirs: turn.addDirs } : {}),
             ...(turn.skills ? { skills: turn.skills } : {}),
+            ...(turn.mcpServers ? { mcpServers: turn.mcpServers } : {}),
+            ...(turn.env ? { env: turn.env } : {}),
+            ...(turn.cliTools ? { cliTools: turn.cliTools } : {}),
+            ...(turn.trustedTools ? { trustedTools: turn.trustedTools } : {}),
             toolToken,
           },
         });
@@ -822,7 +881,7 @@ export function createMachineHub({
       activeTurns.delete(id);
     }
   }
-  return { open, message, close, request, fileOperation };
+  return { open, message, close, request, fileOperation, cliCheck };
 }
 
 function validFsResult(

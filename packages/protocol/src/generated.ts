@@ -5,7 +5,7 @@
  * and run json-schema-to-typescript to regenerate this file.
  */
 
-export type AgentsYardRunnerProtocolV7 =
+export type AgentsYardRunnerProtocolV8 =
   | Hello
   | Welcome
   | Ping
@@ -23,7 +23,9 @@ export type AgentsYardRunnerProtocolV7 =
   | FsMkdir
   | FsMove
   | FsResult
-  | AgentFilesMigrationConflict;
+  | AgentFilesMigrationConflict
+  | CliCheck
+  | CliResult;
 export type Result =
   | {
       type: "result";
@@ -49,7 +51,8 @@ export type BrainErrorCode =
   | "canceled"
   | "protocol"
   | "empty_reply"
-  | "unknown";
+  | "unknown"
+  | "cli_env_conflict";
 export type FsRoot =
   | {
       kind: "workspace";
@@ -62,7 +65,7 @@ export type FsRoot =
 export interface Hello {
   type: "hello";
   token: string;
-  protocolVersion: 7;
+  protocolVersion: 8;
   os: string;
   arch: string;
   runnerVersion: string;
@@ -75,7 +78,7 @@ export interface Hello {
 }
 export interface Welcome {
   type: "welcome";
-  protocolVersion: 7;
+  protocolVersion: 8;
   machineId: string;
 }
 export interface Ping {
@@ -108,11 +111,22 @@ export interface BrainTurnWire {
   toolToken: string;
   tools?: string[];
   addDirs?: string[];
+  verify?: boolean;
+  verifyRoots?: string[];
   orgId: string;
   cwd: string;
   skills?: SkillWire[];
-  verify?: boolean;
-  verifyRoots?: string[];
+  mcpServers?: McpServerWire[];
+  env?: {
+    [k: string]: {
+      [k: string]: string;
+    };
+  };
+  cliTools?: CliToolWire[];
+  trustedTools?: {
+    mcpServerIds: string[];
+    cliCommands: string[];
+  };
 }
 export interface SkillWire {
   id: string;
@@ -124,6 +138,26 @@ export interface SkillWire {
 export interface SkillFile {
   name: string;
   contentBase64: string;
+}
+export interface McpServerWire {
+  id: string;
+  name: string;
+  transport: "http" | "stdio";
+  url?: string;
+  headers?: {
+    [k: string]: string;
+  };
+  command?: string;
+  args?: string[];
+  env?: {
+    [k: string]: string;
+  };
+}
+export interface CliToolWire {
+  id: string;
+  name: string;
+  command: string;
+  description: string;
 }
 export interface Event {
   type: "event";
@@ -264,4 +298,14 @@ export interface AgentFilesMigrationConflict {
   agentId: string;
   legacyPath: string;
   activePath: string;
+}
+export interface CliCheck {
+  type: "cli.check";
+  id: string;
+  command: string;
+}
+export interface CliResult {
+  type: "cli.result";
+  id: string;
+  availability: "installed" | "missing";
 }

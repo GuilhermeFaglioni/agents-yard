@@ -1,11 +1,11 @@
 # Protocolo servidor ↔ runner
 
-O contrato v7 está em `schema/frames.schema.json`. Gere os tipos TypeScript com `bun run generate` neste pacote.
+O contrato v8 está em `schema/frames.schema.json`. Gere os tipos TypeScript com `bun run generate` neste pacote.
 Para Go, use `mkdir -p ../../runner/protocol && go run github.com/atombender/go-jsonschema@latest -p protocol schema/frames.schema.json > ../../runner/protocol/frames.go`.
 Os tipos Go usados pelo runner são verificados em paridade com o schema e com o artefato gerado em `runner/protocol_test.go`.
 `turn.tools` é opcional: ausente, o runner preserva as ferramentas nativas padrão; presente, restringe o CLI
 à lista recebida. A ponte MCP permanece habilitada independentemente das ferramentas nativas. O handshake
-usa `hello` e `welcome`, com `ping`/`pong` para manter a conexão; runners v6 ou anteriores são recusados.
+usa `hello` e `welcome`, com `ping`/`pong` para manter a conexão; runners v7 ou anteriores são recusados.
 `turn.orgId` e `turn.cwd` identificam a organização e a pasta de trabalho. `cwd` e `addDirs` são caminhos
 relativos ao `RUNNER_HOME`; as pastas `orgs/<orgId>/{workspace,teams/<id>,agents/<id>}` são criadas com modo
 `0700`, liberadas ao Claude com `--add-dir`, e recebem escrita extra no sandbox somente em turnos com
@@ -20,3 +20,13 @@ frames comportam até 16 MiB para acomodar base64. Arquivos são escritos atomic
 Quando a migração encontra a pasta legada e a nova já existe, o runner envia
 `agent.files_migration_conflict` com os caminhos relativos ao `RUNNER_HOME`; o servidor autentica o
 aviso pela máquina e o entrega somente aos owners da organização.
+
+`turn.mcpServers` agrega as conexões ligadas ao agente ao config temporário da ponte Yard; `turn.env`
+leva env de CLI decifrado pelo servidor no canal autenticado; o runner mantém os valores em memória, indexados por CLI; `turn.cliTools` leva apenas
+metadados. `turn.trustedTools` explicita os IDs MCP e comandos CLI confiáveis aprovados pelo servidor.
+O runner grava o config MCP com modo `0600`, preserva a ponte Yard e apaga o arquivo no encerramento.
+Wrappers CLI efêmeros no `PATH` consultam o runner por socket Unix; os valores nunca entram no processo
+Bash, nos arquivos wrapper, nos eventos ou nos erros. Eventos que repetem valores cadastrados são
+redigidos antes de sair do runner.
+
+`cli.check {id,command}` produz `cli.result {id,availability}`; o runner consulta `exec.LookPath` e não inclui credenciais nessa verificação.

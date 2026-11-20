@@ -22,20 +22,45 @@ import (
 )
 
 type brainTurnWire struct {
-	OrgID           string         `json:"orgId"`
-	RunID           string         `json:"runId"`
-	Agent           brainAgentWire `json:"agent"`
-	SessionKey      string         `json:"sessionKey"`
-	ResumeSessionID *string        `json:"resumeSessionId"`
-	SystemPrompt    string         `json:"systemPrompt"`
-	Prompt          string         `json:"prompt"`
-	ToolToken       string         `json:"toolToken"`
-	Tools           []string       `json:"tools,omitempty"`
-	CWD             string         `json:"cwd"`
-	AddDirs         []string       `json:"addDirs,omitempty"`
-	Skills          []skillWire    `json:"skills,omitempty"`
-	Verify          bool           `json:"verify,omitempty"`
-	VerifyRoots     []string       `json:"verifyRoots,omitempty"`
+	OrgID           string                       `json:"orgId"`
+	RunID           string                       `json:"runId"`
+	Agent           brainAgentWire               `json:"agent"`
+	SessionKey      string                       `json:"sessionKey"`
+	ResumeSessionID *string                      `json:"resumeSessionId"`
+	SystemPrompt    string                       `json:"systemPrompt"`
+	Prompt          string                       `json:"prompt"`
+	ToolToken       string                       `json:"toolToken"`
+	Tools           []string                     `json:"tools,omitempty"`
+	CWD             string                       `json:"cwd"`
+	AddDirs         []string                     `json:"addDirs,omitempty"`
+	Skills          []skillWire                  `json:"skills,omitempty"`
+	McpServers      []mcpServerWire              `json:"mcpServers,omitempty"`
+	Env             map[string]map[string]string `json:"env,omitempty"`
+	CliTools        []cliToolWire                `json:"cliTools,omitempty"`
+	TrustedTools    *trustedToolsWire            `json:"trustedTools,omitempty"`
+	Verify          bool                         `json:"verify,omitempty"`
+	VerifyRoots     []string                     `json:"verifyRoots,omitempty"`
+}
+
+type mcpServerWire struct {
+	ID        string            `json:"id"`
+	Name      string            `json:"name"`
+	Transport string            `json:"transport"`
+	URL       string            `json:"url,omitempty"`
+	Headers   map[string]string `json:"headers,omitempty"`
+	Command   string            `json:"command,omitempty"`
+	Args      []string          `json:"args,omitempty"`
+	Env       map[string]string `json:"env,omitempty"`
+}
+type cliToolWire struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Command     string `json:"command"`
+	Description string `json:"description"`
+}
+type trustedToolsWire struct {
+	McpServerIDs []string `json:"mcpServerIds"`
+	CliCommands  []string `json:"cliCommands"`
 }
 
 type skillWire struct {
@@ -228,6 +253,16 @@ func runTurnWithTimeoutAndMCP(ctx context.Context, turn brainTurnWire, emit func
 }
 
 func runTurnWithTimeoutAndMCPAndMigration(ctx context.Context, turn brainTurnWire, emit func(brainEvent) error, idleTimeout time.Duration, exchange func(context.Context, string, string, any, string) (json.RawMessage, error), migration func(workspace.MigrationWarning) error) turnResult {
+	secretValues := collectTurnSecrets(turn)
+	originalEmit := emit
+	emit = func(event brainEvent) error {
+		event.Text = redactSecretString(event.Text, secretValues)
+		event.Output = redactSecretString(event.Output, secretValues)
+		event.Message = redactSecretString(event.Message, secretValues)
+		event.Name = redactSecretString(event.Name, secretValues)
+		event.Input = redactSecretValue(event.Input, secretValues)
+		return originalEmit(event)
+	}
 	if ctx.Err() != nil {
 		return failTurn("canceled", "turn canceled", false)
 	}
@@ -387,11 +422,21 @@ func runTurnWithTimeoutAndMCPAndMigration(ctx context.Context, turn brainTurnWir
 	if exchange != nil {
 		bridge, err = startLocalMCP(func(kind, name string, input any) (json.RawMessage, error) {
 			return exchange(ctx, kind, name, input, workDir)
-		})
+		}, turn.McpServers)
 		if err != nil {
 			return failTurn("unknown", "could not start MCP bridge", false)
 		}
 		defer bridge.close()
+	}
+	wrapper, wrapperErr := setupCLIWrappers(turn)
+	if wrapperErr != nil {
+		if wrapperErr.Error() == "cli_env_conflict" {
+			return failTurn("cli_env_conflict", "Conflicting CLI environment configuration", false)
+		}
+		return failTurn("unknown", "could not prepare CLI tools", false)
+	}
+	if wrapper != nil {
+		defer wrapper.close()
 	}
 	nativeTools := "Read,Edit,Write,Glob,Grep,Bash"
 	if turn.Tools != nil {
@@ -403,7 +448,19 @@ func runTurnWithTimeoutAndMCPAndMigration(ctx context.Context, turn brainTurnWir
 	}
 	args := []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--setting-sources", "", "--restricted", "--disable-slash-commands", "--no-chrome", "--tools", nativeTools, "--permission-mode", permissionMode, "--permission-prompts", "host"}
 	if bridge != nil {
-		args = append(args, "--mcp-config", bridge.configPath, "--strict-mcp-config", "--allowedTools", "mcp__yard", "--permission-prompt-tool", "mcp__yard__permission")
+		allowedMcp := []string{"mcp__yard"}
+		trustedIDs := map[string]bool{}
+		if turn.TrustedTools != nil {
+			for _, id := range turn.TrustedTools.McpServerIDs {
+				trustedIDs[id] = true
+			}
+		}
+		for _, server := range turn.McpServers {
+			if trustedIDs[server.ID] && server.Name != "" {
+				allowedMcp = append(allowedMcp, "mcp__"+server.Name)
+			}
+		}
+		args = append(args, "--mcp-config", bridge.configPath, "--strict-mcp-config", "--allowedTools", strings.Join(allowedMcp, ","), "--permission-prompt-tool", "mcp__yard__permission")
 	}
 	if len(addDirs) > 0 {
 		args = append(args, "--add-dir")
@@ -422,6 +479,9 @@ func runTurnWithTimeoutAndMCPAndMigration(ctx context.Context, turn brainTurnWir
 	cmd := exec.Command(bin, args...)
 	cmd.Dir = workDir
 	cmd.Env = append(os.Environ(), "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1", "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1")
+	if wrapper != nil {
+		cmd.Env = append(cmd.Env, "PATH="+wrapper.pathEnv())
+	}
 	if turn.Verify {
 		cmd.Env = append(cmd.Env, "TMPDIR="+filepath.Join(workDir, ".tmp"))
 	}
@@ -618,7 +678,7 @@ func runTurnWithTimeoutAndMCPAndMigration(ctx context.Context, turn brainTurnWir
 				}
 				_ = json.Unmarshal(row["usage"], &usage)
 				if errorResult {
-					classified := classifyCLIError(finalText, stderr.String())
+					classified := classifyCLIError(redactSecretString(finalText, secretValues), redactSecretString(stderr.String(), secretValues))
 					resultError = &classified
 					goto finished
 				}

@@ -138,3 +138,23 @@ it('A1: migração do passo 4 cria tarefas, eventos e vínculos de execução', 
     await db.$client.close();
   }
 });
+
+it('01-A1: 0021 stores MCP/CLI credentials only in secret ciphertext columns', async () => {
+  const db = await createTestDb();
+  try {
+    const result = await db.execute(
+      sql`select table_name from information_schema.tables where table_schema = 'public' and table_name in ('mcp_servers','cli_tools','agent_mcp_servers','agent_cli_tools','cli_tool_machine_status','mcp_oauth_attempts')`,
+    );
+    expect((result as { rows: unknown[] }).rows).toHaveLength(6);
+    const cols = await db.execute(
+      sql`select column_name from information_schema.columns where table_schema='public' and table_name='cli_tools'`,
+    );
+    const names = (cols as { rows: { column_name: string }[] }).rows.map(
+      ({ column_name }) => column_name,
+    );
+    expect(names).toContain('env_ciphertext');
+    expect(names).not.toContain('env');
+  } finally {
+    await db.$client.close();
+  }
+});

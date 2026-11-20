@@ -24,7 +24,7 @@ type localMCP struct {
 	secret     string
 }
 
-func startLocalMCP(exchange mcpExchange) (*localMCP, error) {
+func startLocalMCP(exchange mcpExchange, registered ...[]mcpServerWire) (*localMCP, error) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, err
@@ -140,7 +140,20 @@ func startLocalMCP(exchange mcpExchange) (*localMCP, error) {
 		bridge.close()
 		return nil, err
 	}
-	cfg := map[string]any{"mcpServers": map[string]any{"yard": map[string]any{"type": "http", "url": fmt.Sprintf("http://127.0.0.1:%d/mcp", listener.Addr().(*net.TCPAddr).Port), "headers": map[string]string{"Authorization": "Bearer " + secret}}}}
+	servers := map[string]any{"yard": map[string]any{"type": "http", "url": fmt.Sprintf("http://127.0.0.1:%d/mcp", listener.Addr().(*net.TCPAddr).Port), "headers": map[string]string{"Authorization": "Bearer " + secret}}}
+	if len(registered) > 0 {
+		for _, server := range registered[0] {
+			if server.Name == "" || server.Name == "yard" {
+				continue
+			}
+			if server.Transport == "http" {
+				servers[server.Name] = map[string]any{"type": "http", "url": server.URL, "headers": server.Headers}
+			} else if server.Transport == "stdio" {
+				servers[server.Name] = map[string]any{"type": "stdio", "command": server.Command, "args": server.Args, "env": server.Env}
+			}
+		}
+	}
+	cfg := map[string]any{"mcpServers": servers}
 	err = json.NewEncoder(file).Encode(cfg)
 	closeErr := file.Close()
 	if err != nil || closeErr != nil {

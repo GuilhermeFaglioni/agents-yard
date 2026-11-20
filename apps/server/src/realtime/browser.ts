@@ -554,6 +554,17 @@ export function createBrowserRealtime({
         return;
       }
       if (
+        reference.type === 'mcp_server.updated' ||
+        reference.type === 'mcp_server.deleted' ||
+        reference.type === 'cli_tool.updated' ||
+        reference.type === 'cli_tool.deleted'
+      ) {
+        await enqueue(`org:${reference.orgId}`, async () =>
+          sendToOrg(reference.orgId, async () => JSON.stringify(reference)),
+        );
+        return;
+      }
+      if (
         reference.type === 'skill.updated' ||
         reference.type === 'skill.deleted'
       ) {

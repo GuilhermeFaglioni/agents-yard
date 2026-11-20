@@ -148,6 +148,13 @@
       "when": 1795160000003,
       "tag": "0020_yielding_kronos",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1795160000004,
+      "tag": "0021_mcp_cli_secrets",
+      "breakpoints": true
     }
   ]
 }
