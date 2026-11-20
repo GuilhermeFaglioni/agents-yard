@@ -92,6 +92,21 @@ describe('MachineHub', () => {
       result: { entries: [] },
     });
   });
+  it('correlates git worktree requests with the authenticated v8 runner', async () => {
+    const { db, hub, socket } = await connectedHub();
+    cleanup.push(() => db.$client.close());
+    const operation = hub.gitWorktreeCreate('org', {
+      teamId: 'team',
+      repoUrl: 'https://example.test/repo.git',
+      baseBranch: 'main',
+      rootTaskId: '0123456789abcdef',
+    });
+    await waitFor(() => socket.sent.some((value) => JSON.parse(value).type === 'git.worktree.create'));
+    const frame = JSON.parse(socket.sent.find((value) => JSON.parse(value).type === 'git.worktree.create') ?? 'null');
+    expect(frame).toMatchObject({ type: 'git.worktree.create', orgId: 'org', teamId: 'team', baseBranch: 'main' });
+    await hub.message(socket, JSON.stringify({ type: 'git.worktree.result', id: frame.id, ok: true, path: '/runner/worktrees/task' }));
+    await expect(operation).resolves.toMatchObject({ ok: true, path: '/runner/worktrees/task' });
+  });
 
   it('publishes folder migration conflicts with the authenticated organization', async () => {
     const { db } = await connectedHub();

@@ -2313,6 +2313,49 @@ export function createRunHandlers({
           .from(schema.tasks)
           .where(eq(schema.tasks.id, taskWorkspace.rootTaskId))
       : [];
+    const devTeamId = treeRootWorkspace?.assigneeTeamId ?? taskWorkspace?.assigneeTeamId;
+    const [devTeamSettings] = devTeamId
+      ? await db.select({
+          id: schema.teams.id,
+          kind: schema.teams.kind,
+          repoUrl: schema.teams.repoUrl,
+          baseBranch: schema.teams.baseBranch,
+          gitCredentialCliId: schema.teams.gitCredentialCliId,
+        }).from(schema.teams).where(and(
+          eq(schema.teams.id, devTeamId),
+          eq(schema.teams.orgId, run.orgId),
+          isNull(schema.teams.deletedAt),
+        ))
+      : [];
+    const [gitCredentialTool] = devTeamSettings?.gitCredentialCliId
+      ? await db.select({
+          id: schema.cliTools.id,
+          command: schema.cliTools.command,
+          envCiphertext: schema.cliTools.envCiphertext,
+        }).from(schema.cliTools).where(and(
+          eq(schema.cliTools.id, devTeamSettings.gitCredentialCliId),
+          eq(schema.cliTools.orgId, run.orgId),
+        ))
+      : [];
+    const gitCredentialEnv = gitCredentialTool?.envCiphertext
+      ? decryptSecret<Record<string, string>>(
+          gitCredentialTool.envCiphertext,
+          process.env.SECRETS_KEY,
+          {
+            orgId: run.orgId,
+            table: 'cli_tools',
+            recordId: gitCredentialTool.id,
+            field: 'env_ciphertext',
+          },
+        )
+      : undefined;
+    const instructionTeamId = devTeamId ?? taskWorkspace?.assigneeTeamId ?? treeRootWorkspace?.assigneeTeamId;
+    const [instructionTeam] = instructionTeamId
+      ? await db
+          .select({ envInstructions: schema.teams.envInstructions })
+          .from(schema.teams)
+          .where(and(eq(schema.teams.id, instructionTeamId), eq(schema.teams.orgId, run.orgId), isNull(schema.teams.deletedAt)))
+      : [];
     const teamIds = new Set(teamRows.map(({ id }) => id));
     if (taskWorkspace?.assigneeTeamId)
       teamIds.add(taskWorkspace.assigneeTeamId);
@@ -2470,7 +2513,10 @@ export function createRunHandlers({
     const cliPrompt = cliTools.length
       ? `\n\nCLIs cadastradas: ${cliTools.map(({ name, description }) => `${name} — ${description}`).join('; ')}.`
       : '';
-    const turnSystemPrompt = systemPrompt + cliPrompt;
+    const envInstructionsPrompt = instructionTeam?.envInstructions.trim()
+      ? `\n\nInstruções de ambiente do time:\n${instructionTeam.envInstructions.trim()}`
+      : '';
+    const turnSystemPrompt = systemPrompt + cliPrompt + envInstructionsPrompt;
     const turn: BrainTurn = {
       orgId: run.orgId,
       runId,
@@ -2515,6 +2561,19 @@ export function createRunHandlers({
       ...(Object.keys(env).length ? { env } : {}),
       ...(cliTools.length ? { cliTools } : {}),
       trustedTools,
+      ...(devTeamSettings?.kind === 'dev' && started.rootTaskId && devTeamSettings.repoUrl && devTeamSettings.baseBranch
+        ? {
+            devWorktree: {
+              teamId: devTeamSettings.id,
+              rootTaskId: started.rootTaskId,
+              repoUrl: devTeamSettings.repoUrl,
+              baseBranch: devTeamSettings.baseBranch,
+              ...(devTeamSettings.gitCredentialCliId ? { credentialCliId: devTeamSettings.gitCredentialCliId } : {}),
+              ...(gitCredentialTool ? { credentialCliCommand: gitCredentialTool.command } : {}),
+              ...(gitCredentialEnv ? { credentialEnv: gitCredentialEnv } : {}),
+            },
+          }
+        : {}),
       toolToken: randomBytes(32).toString('base64url'),
       turnCtx: {
         orgId: run.orgId,

@@ -272,7 +272,7 @@ func TestA15GoBrainErrorCodesMatchSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := schema.Definitions["brainErrorCode"].Enum
-	got := []string{string(brainErrorMachineOffline), string(brainErrorCLIMissing), string(brainErrorCLINotLoggedIn), string(brainErrorPlanLimit), string(brainErrorSessionLost), string(brainErrorTimeout), string(brainErrorCrashed), string(brainErrorCanceled), string(brainErrorProtocol), string(brainErrorEmptyReply), string(brainErrorUnknown), string(brainErrorCLIEnvConflict)}
+	got := []string{string(brainErrorMachineOffline), string(brainErrorCLIMissing), string(brainErrorCLINotLoggedIn), string(brainErrorPlanLimit), string(brainErrorSessionLost), string(brainErrorTimeout), string(brainErrorCrashed), string(brainErrorCanceled), string(brainErrorProtocol), string(brainErrorEmptyReply), string(brainErrorUnknown), string(brainErrorCLIEnvConflict), string(brainErrorGitCredentialsRequired), string(brainErrorGitOperationFailed)}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("A8: Go error codes differ from schema: %v != %v", got, want)
 	}

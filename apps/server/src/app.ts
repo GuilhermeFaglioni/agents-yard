@@ -96,6 +96,11 @@ type Engine = {
       description?: string;
       avatar?: unknown | null;
       leaderAgentId: string;
+      kind?: 'general' | 'dev';
+      envInstructions?: string;
+      repoUrl?: string | null;
+      baseBranch?: string | null;
+      gitCredentialCliId?: string | null;
     },
   ) => Promise<TeamDTO>;
   updateTeam: (
@@ -106,6 +111,10 @@ type Engine = {
       description: string;
       avatar: unknown | null;
       leaderAgentId: string;
+      envInstructions?: string;
+      repoUrl?: string | null;
+      baseBranch?: string | null;
+      gitCredentialCliId?: string | null;
     }>,
   ) => Promise<TeamDTO>;
   deleteTeam: (orgId: string, teamId: string) => Promise<void>;
@@ -327,6 +336,11 @@ const teamCreateInput = z
     description: z.string().max(280).optional(),
     avatar: z.unknown().nullable().optional(),
     leaderAgentId: z.string().min(1),
+    kind: z.enum(['general', 'dev']).optional(),
+    envInstructions: z.string().max(8000).optional(),
+    repoUrl: z.string().url().nullable().optional(),
+    baseBranch: z.string().min(1).max(255).nullable().optional(),
+    gitCredentialCliId: z.string().min(1).nullable().optional(),
   })
   .strict();
 const teamPatchInput = z
@@ -335,6 +349,10 @@ const teamPatchInput = z
     description: z.string().max(280).optional(),
     avatar: z.unknown().nullable().optional(),
     leaderAgentId: z.string().min(1).optional(),
+    envInstructions: z.string().max(8000).optional(),
+    repoUrl: z.string().url().nullable().optional(),
+    baseBranch: z.string().min(1).max(255).nullable().optional(),
+    gitCredentialCliId: z.string().min(1).nullable().optional(),
   })
   .strict()
   .refine((patch) => Object.keys(patch).length > 0);
@@ -1036,6 +1054,11 @@ export function createApp({
         ? { description: body.data.description }
         : {}),
       ...(body.data.avatar !== undefined ? { avatar: body.data.avatar } : {}),
+      ...(body.data.kind !== undefined ? { kind: body.data.kind } : {}),
+      ...(body.data.envInstructions !== undefined ? { envInstructions: body.data.envInstructions } : {}),
+      ...(body.data.repoUrl !== undefined ? { repoUrl: body.data.repoUrl } : {}),
+      ...(body.data.baseBranch !== undefined ? { baseBranch: body.data.baseBranch } : {}),
+      ...(body.data.gitCredentialCliId !== undefined ? { gitCredentialCliId: body.data.gitCredentialCliId } : {}),
     });
     await publishTeamEvent({ type: 'team.updated', orgId, teamId: team.id });
     return c.json({ team }, 201);
@@ -1054,6 +1077,10 @@ export function createApp({
       ...(body.data.leaderAgentId !== undefined
         ? { leaderAgentId: body.data.leaderAgentId }
         : {}),
+      ...(body.data.envInstructions !== undefined ? { envInstructions: body.data.envInstructions } : {}),
+      ...(body.data.repoUrl !== undefined ? { repoUrl: body.data.repoUrl } : {}),
+      ...(body.data.baseBranch !== undefined ? { baseBranch: body.data.baseBranch } : {}),
+      ...(body.data.gitCredentialCliId !== undefined ? { gitCredentialCliId: body.data.gitCredentialCliId } : {}),
     });
     await publishTeamEvent({ type: 'team.updated', orgId, teamId });
     return c.json({ team });

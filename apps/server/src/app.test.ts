@@ -4009,6 +4009,36 @@ describe('server API', () => {
     ).toEqual({ teams: [] });
   });
 
+  it('returns dev team settings and rejects changes to the immutable kind', async () => {
+    const { db, app } = await fixture();
+    const session = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, session.user.id, { agent: true });
+    const [leader] = await db.select().from(schema.agents).where(eq(schema.agents.orgId, orgId));
+    if (!leader) throw new Error('Team leader agent was not seeded');
+    const headers = { cookie: session.cookie, origin: 'http://localhost:3000', 'content-type': 'application/json' };
+    const created = await app.request(`/api/orgs/${orgId}/teams`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ name: 'Dev', leaderAgentId: leader.id, kind: 'dev', envInstructions: 'Use Bun' }),
+    });
+    expect(created.status).toBe(201);
+    const payload = await created.json() as { team: { id: string; kind: string; envInstructions: string; repoUrl: string | null } };
+    expect(payload.team).toMatchObject({ kind: 'dev', envInstructions: 'Use Bun', repoUrl: null });
+    const configured = await app.request(`/api/orgs/${orgId}/teams/${payload.team.id}`, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({ repoUrl: 'https://example.test/repo.git', baseBranch: 'main' }),
+    });
+    expect(configured.status).toBe(200);
+    expect(await configured.json()).toMatchObject({ team: { kind: 'dev', repoUrl: 'https://example.test/repo.git', baseBranch: 'main' } });
+    const immutable = await app.request(`/api/orgs/${orgId}/teams/${payload.team.id}`, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({ kind: 'general' }),
+    });
+    expect(immutable.status).toBe(400);
+  });
+
   it('shows channel-less tasks to organization members and hides private-channel tasks from outsiders', async () => {
     const { db, app, engine } = await fixture();
     const owner = await createTestSession(db);
