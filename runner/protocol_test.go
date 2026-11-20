@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	wireprotocol "github.com/agents-yard/runner/protocol"
 	"os"
 	"reflect"
@@ -179,6 +180,32 @@ func TestA8TurnToolsAndAddDirsMatchV8ProtocolSchemaFields(t *testing.T) {
 	}
 }
 
+func TestGitWorktreeFramesUseV8WireNames(t *testing.T) {
+	frames := []struct {
+		value    any
+		required []string
+	}{
+		{gitWorktreeCreateFrame{ID: "i", OrgID: "o", TeamID: "t", RepoURL: "https://example.test/r.git", BaseBranch: "main", RootTaskID: "r"}, []string{"id", "orgId", "teamId", "repoUrl", "baseBranch", "rootTaskId"}},
+		{gitWorktreeRemoveFrame{ID: "i", OrgID: "o", TeamID: "t", RootTaskID: "r"}, []string{"id", "orgId", "teamId", "rootTaskId"}},
+		{gitWorktreeResultFrame{Type: "git.worktree.result", ID: "i", OK: false, Error: gitWorktreeErrorResponse(errors.New("unsafe_git_path"))}, []string{"type", "id", "ok", "error"}},
+	}
+	for _, frame := range frames {
+		encoded, err := json.Marshal(frame.value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var values map[string]json.RawMessage
+		if err := json.Unmarshal(encoded, &values); err != nil {
+			t.Fatal(err)
+		}
+		for _, key := range frame.required {
+			if _, ok := values[key]; !ok {
+				t.Errorf("frame %T missing %q: %s", frame.value, key, encoded)
+			}
+		}
+	}
+}
+
 func TestVerifyTurnFieldsMatchProtocolSchemaAndGeneratedGoTypes(t *testing.T) {
 	data, err := os.ReadFile("../packages/protocol/schema/frames.schema.json")
 	if err != nil {
@@ -272,7 +299,7 @@ func TestA15GoBrainErrorCodesMatchSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := schema.Definitions["brainErrorCode"].Enum
-	got := []string{string(brainErrorMachineOffline), string(brainErrorCLIMissing), string(brainErrorCLINotLoggedIn), string(brainErrorPlanLimit), string(brainErrorSessionLost), string(brainErrorTimeout), string(brainErrorCrashed), string(brainErrorCanceled), string(brainErrorProtocol), string(brainErrorEmptyReply), string(brainErrorUnknown), string(brainErrorCLIEnvConflict), string(brainErrorGitCredentialsRequired), string(brainErrorGitOperationFailed)}
+	got := []string{string(brainErrorMachineOffline), string(brainErrorCLIMissing), string(brainErrorCLINotLoggedIn), string(brainErrorPlanLimit), string(brainErrorSessionLost), string(brainErrorTimeout), string(brainErrorCrashed), string(brainErrorCanceled), string(brainErrorProtocol), string(brainErrorEmptyReply), string(brainErrorUnknown), string(brainErrorCLIEnvConflict), string(brainErrorGitCredentialsRequired), string(brainErrorGitOperationFailed), string(brainErrorInvalidRepoURL), string(brainErrorInvalidGitRequest), string(brainErrorUnsafeGitPath)}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("A8: Go error codes differ from schema: %v != %v", got, want)
 	}
