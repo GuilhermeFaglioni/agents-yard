@@ -249,3 +249,31 @@ func TestA9RealClaudePermissionMCPFixtureIsRedacted(t *testing.T) {
 		t.Fatal("A9: fixture contains unredacted local paths or session id")
 	}
 }
+
+func TestA1RegisteredMCPServersAreMergedWithYardBridge(t *testing.T) {
+	server, err := startLocalMCP(func(string, string, any) (json.RawMessage, error) { return json.RawMessage(`{}`), nil }, []mcpServerWire{
+		{ID: "http-1", Name: "private-api", Transport: "http", URL: "https://mcp.example.test", Headers: map[string]string{"Authorization": "secret"}},
+		{ID: "stdio-1", Name: "local-api", Transport: "stdio", Command: "local-server", Args: []string{"--stdio"}, Env: map[string]string{"TOKEN": "private"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.close()
+	data, err := os.ReadFile(server.configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config struct {
+		MCPServers map[string]map[string]any `json:"mcpServers"`
+	}
+	if err := json.Unmarshal(data, &config); err != nil {
+		t.Fatal(err)
+	}
+	if len(config.MCPServers) != 3 || config.MCPServers["yard"] == nil || config.MCPServers["private-api"] == nil || config.MCPServers["local-api"] == nil {
+		t.Fatalf("registered MCPs were not merged: %s", data)
+	}
+	info, err := os.Stat(server.configPath)
+	if err != nil || info.Mode().Perm() != 0600 {
+		t.Fatalf("MCP config permissions are not 0600: %v %v", info, err)
+	}
+}

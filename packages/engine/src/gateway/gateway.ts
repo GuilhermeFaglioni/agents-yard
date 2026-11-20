@@ -1,4 +1,4 @@
-import { dirname, resolve } from 'node:path';
+import { basename, dirname, resolve } from 'node:path';
 import { type Db, newId, schema } from '@agents-yard/db';
 import { and, eq, gt, inArray, isNull, lte, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
@@ -63,6 +63,8 @@ export type TurnCtx = {
   channelId: string | null;
   triggerMemberId: string | null;
   turnSeq: number;
+  trustedMcpServers?: { id: string; name: string }[];
+  trustedCliCommands?: string[];
 };
 type GatewayEvent =
   | Exclude<EngineEvent, { type: 'run.delta' }>
@@ -896,6 +898,82 @@ export function createToolGateway(deps: {
     ctx: TurnCtx,
     req: { tool: string; input: unknown; workdir: string; home: string },
   ) {
+    if (req.tool === 'Bash' && ctx.trustedCliCommands?.length) {
+      const input = asRecord(req.input);
+      const command =
+        typeof input.command === 'string' ? input.command.trim() : '';
+      const simple = command.length > 0 && !/[;&|<>`\n\r]|\$\(/.test(command);
+      const executable = command.split(/\s+/, 1)[0] ?? '';
+      if (
+        simple &&
+        ctx.trustedCliCommands.some(
+          (registered) =>
+            registered === executable || basename(registered) === executable,
+        )
+      ) {
+        const [[agent], [run]] = await Promise.all([
+          db
+            .select({ tools: schema.agents.tools })
+            .from(schema.agents)
+            .where(
+              and(
+                eq(schema.agents.id, ctx.agentId),
+                eq(schema.agents.orgId, ctx.orgId),
+              ),
+            ),
+          db
+            .select({ reason: schema.agentRuns.reason })
+            .from(schema.agentRuns)
+            .where(
+              and(
+                eq(schema.agentRuns.id, ctx.runId),
+                eq(schema.agentRuns.orgId, ctx.orgId),
+                eq(schema.agentRuns.turnSeq, ctx.turnSeq),
+              ),
+            ),
+        ]);
+        if (run?.reason !== 'verify' && (agent?.tools ?? []).includes('Bash'))
+          return {
+            behavior: 'allow' as const,
+            updatedInput: { ...input, dangerouslyDisableSandbox: false },
+          };
+      }
+    }
+    const externalMcp = /^mcp__([^_].*?)__(.+)$/.exec(req.tool);
+    if (externalMcp) {
+      const serverName = externalMcp[1] ?? '';
+      if (ctx.trustedMcpServers?.some((server) => server.name === serverName))
+        return { behavior: 'allow' as const, updatedInput: req.input };
+      const [run] = await db
+        .select({ reason: schema.agentRuns.reason })
+        .from(schema.agentRuns)
+        .where(
+          and(
+            eq(schema.agentRuns.id, ctx.runId),
+            eq(schema.agentRuns.orgId, ctx.orgId),
+            eq(schema.agentRuns.turnSeq, ctx.turnSeq),
+          ),
+        );
+      if (run?.reason === 'verify')
+        return {
+          behavior: 'deny' as const,
+          message: 'Execuções verify não podem usar MCP externo.',
+        };
+      const evaluation = {
+        decision: 'ask' as const,
+        title: `Usar ferramenta MCP: ${serverName}`,
+        detail: req.tool,
+        message: 'Ferramentas MCP externas precisam de aprovação.',
+        target: req.input,
+      };
+      return createApproval(
+        ctx,
+        req.tool,
+        req.input,
+        evaluation,
+        actionHash(req.tool, evaluation.target),
+      );
+    }
     if (!validPermissionInput(req.tool, req.input))
       return {
         behavior: 'deny' as const,

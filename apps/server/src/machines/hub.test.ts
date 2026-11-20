@@ -28,15 +28,34 @@ describe('MachineHub', () => {
   it('routes file operations through the oldest canonical machine when several exist', async () => {
     const { db, hub, socket } = await connectedHub();
     cleanup.push(() => db.$client.close());
-    await db.insert(schema.machines).values({ id: 'machine-new', orgId: 'org', name: 'Newer', tokenHash: 'newer-token' });
-    const operation = hub.fileOperation('org', { type: 'fs.list', root: { kind: 'workspace' }, path: '' });
-    await waitFor(() => socket.sent.some((value) => JSON.parse(value).type === 'fs.list'));
+    await db.insert(schema.machines).values({
+      id: 'machine-new',
+      orgId: 'org',
+      name: 'Newer',
+      tokenHash: 'newer-token',
+    });
+    const operation = hub.fileOperation('org', {
+      type: 'fs.list',
+      root: { kind: 'workspace' },
+      path: '',
+    });
+    await waitFor(() =>
+      socket.sent.some((value) => JSON.parse(value).type === 'fs.list'),
+    );
     expect(JSON.parse(socket.sent.at(-1) ?? 'null').orgId).toBe('org');
     const frame = JSON.parse(socket.sent.at(-1) ?? 'null');
-    await hub.message(socket, JSON.stringify({ type: 'fs.result', id: frame.id, ok: true, result: { entries: [] } }));
+    await hub.message(
+      socket,
+      JSON.stringify({
+        type: 'fs.result',
+        id: frame.id,
+        ok: true,
+        result: { entries: [] },
+      }),
+    );
     await expect(operation).resolves.toMatchObject({ ok: true });
   });
-  it('correlates filesystem operations with the authenticated v7 runner', async () => {
+  it('correlates filesystem operations with the authenticated v8 runner', async () => {
     const { db, hub, socket } = await connectedHub();
     cleanup.push(() => db.$client.close());
     const operation = hub.fileOperation('org', {
@@ -344,6 +363,43 @@ describe('MachineHub', () => {
     expect(JSON.parse(blocked.sent[0] ?? 'null').type).toBe('welcome');
   });
 
+  it('01-A1: preflight CLI usa cli.check autenticado e guarda apenas availability', async () => {
+    const db = await createTestDb();
+    cleanup.push(() => db.$client.close());
+    const token = 'cli-token';
+    const tokenHash = await Bun.CryptoHasher.hash('sha256', token, 'hex');
+    await db
+      .insert(schema.organizations)
+      .values({ id: 'org-cli', name: 'Org', slug: 'org-cli' });
+    await db.insert(schema.machines).values({
+      id: 'machine-cli',
+      orgId: 'org-cli',
+      name: 'Runner',
+      tokenHash,
+    });
+    const hub = createMachineHub({ db });
+    const socket = new FakeSocket();
+    hub.open(socket);
+    await hub.message(socket, JSON.stringify(hello(token)));
+    const check = hub.cliCheck('machine-cli', 'gh');
+    const request = JSON.parse(socket.sent[1] ?? 'null') as {
+      type: string;
+      id: string;
+      command: string;
+    };
+    expect(request).toMatchObject({ type: 'cli.check', command: 'gh' });
+    await hub.message(
+      socket,
+      JSON.stringify({
+        type: 'cli.result',
+        id: request.id,
+        availability: 'installed',
+      }),
+    );
+    await expect(check).resolves.toBe('installed');
+    await hub.close(socket);
+  });
+
   it('A6: rejeita token e protocolo inválidos, autentica, grava online e ignora close atrasado', async () => {
     const db = await createTestDb();
     cleanup.push(() => db.$client.close());
@@ -392,17 +448,21 @@ describe('MachineHub', () => {
     hub.open(v6);
     await hub.message(v6, JSON.stringify(hello(token, 6)));
     expect(v6.closed[0]?.code).toBe(1008);
+    const v7 = new FakeSocket();
+    hub.open(v7);
+    await hub.message(v7, JSON.stringify(hello(token, 7)));
+    expect(v7.closed[0]?.code).toBe(1008);
     const socket1 = new FakeSocket();
     hub.open(socket1);
     await hub.message(socket1, JSON.stringify(hello(token)));
     expect(JSON.parse(socket1.sent[0] ?? 'null')).toEqual({
       type: 'welcome',
-      protocolVersion: 7,
+      protocolVersion: 8,
       machineId: 'machine',
     });
     expect((await db.select().from(schema.machines))[0]).toMatchObject({
       online: true,
-      protocolVersion: 7,
+      protocolVersion: 8,
     });
     now += 1;
     await hub.message(socket1, JSON.stringify({ type: 'ping', ts: 25 }));
@@ -685,7 +745,7 @@ describe('MachineHub', () => {
     expect(await iter.next()).toEqual({ value: undefined, done: true });
   });
 
-  it('cancela quando o consumidor abandona o turno e inclui orgId no protocolo v7', async () => {
+  it('cancela quando o consumidor abandona o turno e inclui orgId no protocolo v8', async () => {
     const { db, hub, socket } = await connectedHub();
     cleanup.push(() => db.$client.close());
     const iterator = hub
@@ -986,7 +1046,7 @@ describe('MachineHub', () => {
   });
 });
 
-function hello(token: string, protocolVersion: number = 7) {
+function hello(token: string, protocolVersion: number = 8) {
   return {
     type: 'hello',
     token,

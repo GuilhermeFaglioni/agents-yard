@@ -101,7 +101,17 @@ export type EventReference =
   | { type: 'agent.activity'; orgId: string; agentId: string }
   | { type: 'team.updated'; orgId: string; teamId: string }
   | { type: 'team.deleted'; orgId: string; teamId: string }
-  | { type: 'skill.updated' | 'skill.deleted'; orgId: string; skillId: string };
+  | { type: 'skill.updated' | 'skill.deleted'; orgId: string; skillId: string }
+  | {
+      type: 'mcp_server.updated' | 'mcp_server.deleted';
+      orgId: string;
+      mcpServerId: string;
+    }
+  | {
+      type: 'cli_tool.updated' | 'cli_tool.deleted';
+      orgId: string;
+      cliToolId: string;
+    };
 export interface EventBus {
   publish(reference: EventReference): Promise<void>;
   subscribe(
@@ -210,6 +220,10 @@ export function createPgEventBus(
               'team.deleted',
               'skill.updated',
               'skill.deleted',
+              'mcp_server.updated',
+              'mcp_server.deleted',
+              'cli_tool.updated',
+              'cli_tool.deleted',
               'file.changed',
               'agent.files_migration_conflict',
             ].includes(data.type)

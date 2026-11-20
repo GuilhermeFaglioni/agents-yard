@@ -3018,3 +3018,75 @@ it('A6: anti-loop não reativa agente já executado e bloqueia o canal atual', a
     await f.close();
   }
 });
+
+it('01-A3: external MCP approval is default and trust bypass is scoped to its server', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f);
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish() {} },
+    });
+    const req = {
+      tool: 'mcp__calendar__search',
+      input: { query: 'today' },
+      workdir: '/tmp',
+      home: '/tmp',
+    };
+    const pending = await gateway.permission(ctx, req);
+    expect(pending).toMatchObject({
+      behavior: 'deny',
+      message: expect.stringContaining('Pedi aprovação'),
+    });
+    const trusted = await gateway.permission(
+      { ...ctx, trustedMcpServers: [{ id: 'mcp-1', name: 'calendar' }] },
+      req,
+    );
+    expect(trusted).toMatchObject({ behavior: 'allow' });
+    const trustedCLI = await gateway.permission(
+      { ...ctx, trustedCliCommands: ['gh'] },
+      {
+        tool: 'Bash',
+        input: { command: 'gh auth status', dangerouslyDisableSandbox: true },
+        workdir: '/tmp',
+        home: '/tmp',
+      },
+    );
+    expect(trustedCLI).toMatchObject({
+      behavior: 'allow',
+      updatedInput: { dangerouslyDisableSandbox: false },
+    });
+    const compoundCLI = await gateway.permission(
+      { ...ctx, trustedCliCommands: ['gh'] },
+      {
+        tool: 'Bash',
+        input: {
+          command: 'gh auth status && printenv',
+          dangerouslyDisableSandbox: true,
+        },
+        workdir: '/tmp',
+        home: '/tmp',
+      },
+    );
+    expect(compoundCLI).toMatchObject({
+      behavior: 'deny',
+      message: expect.stringContaining('Pedi aprovação'),
+    });
+    const otherServer = await gateway.permission(
+      { ...ctx, trustedMcpServers: [{ id: 'mcp-1', name: 'mail' }] },
+      req,
+    );
+    expect(otherServer).toMatchObject({
+      behavior: 'deny',
+      message: expect.stringContaining('Pedi aprovação'),
+    });
+    const approvals = await f.db
+      .select()
+      .from(schema.approvals)
+      .where(eq(schema.approvals.runId, ctx.runId));
+    expect(approvals).toHaveLength(2);
+  } finally {
+    await f.close();
+  }
+});

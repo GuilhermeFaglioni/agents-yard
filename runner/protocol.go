@@ -13,5 +13,6 @@ const (
 	brainErrorCanceled       brainErrorCode = "canceled"
 	brainErrorProtocol       brainErrorCode = "protocol"
 	brainErrorEmptyReply     brainErrorCode = "empty_reply"
+	brainErrorCLIEnvConflict brainErrorCode = "cli_env_conflict"
 	brainErrorUnknown        brainErrorCode = "unknown"
 )

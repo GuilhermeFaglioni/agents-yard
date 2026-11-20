@@ -41,6 +41,7 @@ import type { createAuth } from './auth';
 import type { FileOperation } from './machines/hub';
 import { MachineFileError } from './machines/hub';
 import type { EventBus, EventReference } from './realtime/events';
+import { decryptSecret, encryptSecret, secretNames } from './secrets';
 
 type Auth = ReturnType<typeof createAuth>;
 type Session = NonNullable<Awaited<ReturnType<Auth['api']['getSession']>>>;
@@ -445,6 +446,7 @@ export function createApp({
   engine,
   eventBus,
   fileOperation,
+  cliCheck,
   trustedOrigins,
 }: {
   db: Db;
@@ -455,6 +457,10 @@ export function createApp({
     orgId: string,
     operation: FileOperation,
   ) => Promise<FsResult>;
+  cliCheck?: (
+    machineId: string,
+    command: string,
+  ) => Promise<'installed' | 'missing' | null>;
   trustedOrigins: string[];
 }) {
   const app = new Hono<{ Variables: { session: Session } }>();
@@ -2626,6 +2632,558 @@ export function createApp({
       action: 'delete',
     }).catch(() => {});
     return c.body(null, 204);
+  });
+  const mcpDTO = (row: typeof schema.mcpServers.$inferSelect) => ({
+    id: row.id,
+    name: row.name,
+    transport: row.transport,
+    auth: row.auth,
+    trusted: row.trusted,
+    ...(row.url ? { url: row.url } : {}),
+    ...(row.command ? { command: row.command } : {}),
+    ...(row.transport === 'stdio' ? { args: row.args } : {}),
+    secretNames: row.headersCiphertext
+      ? secretNames(
+          decryptSecret<Record<string, string>>(
+            row.headersCiphertext,
+            process.env.SECRETS_KEY,
+            {
+              orgId: row.orgId,
+              table: 'mcp_servers',
+              recordId: row.id,
+              field: 'headers_ciphertext',
+            },
+          ),
+        )
+      : row.envCiphertext
+        ? secretNames(
+            decryptSecret<Record<string, string>>(
+              row.envCiphertext,
+              process.env.SECRETS_KEY,
+              {
+                orgId: row.orgId,
+                table: 'mcp_servers',
+                recordId: row.id,
+                field: 'env_ciphertext',
+              },
+            ),
+          )
+        : [],
+    hasCredentials: Boolean(
+      row.headersCiphertext ||
+        row.envCiphertext ||
+        row.oauthClientSecretCiphertext ||
+        row.oauthAccessTokenCiphertext,
+    ),
+    oauthStatus: row.oauthStatus,
+    oauthExpiresAt: row.oauthExpiresAt?.toISOString() ?? null,
+  });
+  const cliDTO = (
+    row: typeof schema.cliTools.$inferSelect,
+    availability: 'installed' | 'missing' | 'unknown' = 'unknown',
+  ) => ({
+    id: row.id,
+    name: row.name,
+    command: row.command,
+    description: row.description,
+    trusted: row.trusted,
+    envNames: row.envCiphertext
+      ? secretNames(
+          decryptSecret<Record<string, string>>(
+            row.envCiphertext,
+            process.env.SECRETS_KEY,
+            {
+              orgId: row.orgId,
+              table: 'cli_tools',
+              recordId: row.id,
+              field: 'env_ciphertext',
+            },
+          ),
+        )
+      : [],
+    availability,
+  });
+  const secretRecord = z.record(
+    z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/),
+    z.string(),
+  );
+  const mcpInput = z
+    .object({
+      name: z.string().trim().min(1).max(100),
+      transport: z.enum(['http', 'stdio']),
+      auth: z.enum(['none', 'header', 'oauth']).default('none'),
+      trusted: z.boolean().default(false),
+      url: z.string().url().optional(),
+      headers: secretRecord.optional(),
+      command: z.string().min(1).max(256).optional(),
+      args: z.array(z.string().max(2048)).max(64).optional(),
+      env: secretRecord.optional(),
+    })
+    .strict();
+  const cliInput = z
+    .object({
+      name: z.string().trim().min(1).max(100),
+      command: z
+        .string()
+        .min(1)
+        .max(256)
+        .regex(/^[A-Za-z0-9_.+-]+$/),
+      description: z.string().max(1000).default(''),
+      env: secretRecord.optional(),
+      trusted: z.boolean().default(false),
+    })
+    .strict();
+  const encryptFor = (
+    value: Record<string, string> | undefined,
+    orgId: string,
+    table: string,
+    id: string,
+    field: string,
+  ) =>
+    value && Object.keys(value).length
+      ? encryptSecret(value, process.env.SECRETS_KEY, {
+          orgId,
+          table,
+          recordId: id,
+          field,
+        })
+      : null;
+  app.get('/api/orgs/:orgId/mcp-servers', async (c) => {
+    const orgId = c.req.param('orgId');
+    await requireOrg(orgId, c.get('session').user.id);
+    const rows = await db
+      .select()
+      .from(schema.mcpServers)
+      .where(eq(schema.mcpServers.orgId, orgId));
+    return c.json({ mcpServers: rows.map(mcpDTO) });
+  });
+  app.post('/api/orgs/:orgId/mcp-servers', async (c) => {
+    const orgId = c.req.param('orgId');
+    await requireOwner(orgId, c.get('session').user.id);
+    const body = mcpInput.safeParse(await c.req.json().catch(() => null));
+    if (!body.success)
+      throw new HttpError(400, 'invalid_body', 'Invalid MCP server');
+    const input = body.data;
+    if (
+      (input.transport === 'http' &&
+        (!input.url ||
+          (input.auth === 'header' &&
+            !Object.keys(input.headers ?? {}).length) ||
+          (input.auth !== 'header' && input.headers !== undefined) ||
+          input.env)) ||
+      (input.transport === 'stdio' &&
+        (!input.command || input.url || input.headers || input.auth !== 'none'))
+    )
+      throw new HttpError(
+        400,
+        'invalid_body',
+        'Invalid MCP server configuration',
+      );
+    if (input.auth === 'oauth' && input.transport !== 'http')
+      throw new HttpError(400, 'invalid_body', 'OAuth requires HTTP transport');
+    const id = newId();
+    const headersCiphertext = encryptFor(
+      input.headers,
+      orgId,
+      'mcp_servers',
+      id,
+      'headers_ciphertext',
+    );
+    const envCiphertext = encryptFor(
+      input.env,
+      orgId,
+      'mcp_servers',
+      id,
+      'env_ciphertext',
+    );
+    const [row] = await db
+      .insert(schema.mcpServers)
+      .values({
+        id,
+        orgId,
+        name: input.name,
+        transport: input.transport,
+        auth: input.auth,
+        trusted: input.trusted,
+        url: input.url ?? null,
+        command: input.command ?? null,
+        args: input.args ?? [],
+        headersCiphertext,
+        envCiphertext,
+      })
+      .returning();
+    if (!row)
+      throw new HttpError(500, 'internal_error', 'Unable to save MCP server');
+    await publishTeamEvent({
+      type: 'mcp_server.updated',
+      orgId,
+      mcpServerId: id,
+    });
+    return c.json(mcpDTO(row), 201);
+  });
+  app.patch('/api/orgs/:orgId/mcp-servers/:id', async (c) => {
+    const orgId = c.req.param('orgId'),
+      id = c.req.param('id');
+    await requireOwner(orgId, c.get('session').user.id);
+    const body = mcpInput
+      .partial()
+      .strict()
+      .safeParse(await c.req.json().catch(() => null));
+    if (!body.success || !Object.keys(body.data).length)
+      throw new HttpError(400, 'invalid_body', 'Invalid MCP server');
+    const [existing] = await db
+      .select()
+      .from(schema.mcpServers)
+      .where(
+        and(eq(schema.mcpServers.id, id), eq(schema.mcpServers.orgId, orgId)),
+      );
+    if (!existing)
+      throw new HttpError(404, 'not_found', 'MCP server not found');
+    const patch = body.data;
+    const transport = patch.transport ?? existing.transport;
+    const auth = patch.auth ?? existing.auth;
+    const switchingTransport = transport !== existing.transport;
+    const headersCiphertext =
+      patch.headers !== undefined
+        ? encryptFor(
+            patch.headers,
+            orgId,
+            'mcp_servers',
+            id,
+            'headers_ciphertext',
+          )
+        : switchingTransport
+          ? null
+          : existing.headersCiphertext;
+    const envCiphertext =
+      patch.env !== undefined
+        ? encryptFor(patch.env, orgId, 'mcp_servers', id, 'env_ciphertext')
+        : switchingTransport
+          ? null
+          : existing.envCiphertext;
+    const candidateUrl = patch.url ?? existing.url;
+    const candidateCommand = patch.command ?? existing.command;
+    if (
+      (transport === 'http' &&
+        (!candidateUrl ||
+          (auth === 'header' && !headersCiphertext) ||
+          (auth !== 'header' && headersCiphertext) ||
+          patch.env !== undefined)) ||
+      (transport === 'stdio' &&
+        (!candidateCommand ||
+          auth !== 'none' ||
+          headersCiphertext ||
+          patch.url !== undefined ||
+          patch.headers !== undefined))
+    )
+      throw new HttpError(
+        400,
+        'invalid_body',
+        'Invalid MCP server configuration',
+      );
+    const updated = {
+      ...patch,
+      headersCiphertext: switchingTransport
+        ? transport === 'http'
+          ? headersCiphertext
+          : null
+        : auth === 'none'
+          ? null
+          : headersCiphertext,
+      envCiphertext: switchingTransport
+        ? transport === 'stdio'
+          ? envCiphertext
+          : null
+        : envCiphertext,
+      ...(switchingTransport && transport === 'stdio' ? { url: null } : {}),
+      ...(switchingTransport && transport === 'http'
+        ? { command: null, args: [] }
+        : {}),
+      updatedAt: new Date(),
+    };
+    delete (updated as Record<string, unknown>).headers;
+    delete (updated as Record<string, unknown>).env;
+    const [row] = await db
+      .update(schema.mcpServers)
+      .set(updated)
+      .where(
+        and(eq(schema.mcpServers.id, id), eq(schema.mcpServers.orgId, orgId)),
+      )
+      .returning();
+    if (!row) throw new HttpError(404, 'not_found', 'MCP server not found');
+    await publishTeamEvent({
+      type: 'mcp_server.updated',
+      orgId,
+      mcpServerId: id,
+    });
+    return c.json(mcpDTO(row));
+  });
+  app.delete('/api/orgs/:orgId/mcp-servers/:id', async (c) => {
+    const orgId = c.req.param('orgId'),
+      id = c.req.param('id');
+    await requireOwner(orgId, c.get('session').user.id);
+    const rows = await db
+      .delete(schema.mcpServers)
+      .where(
+        and(eq(schema.mcpServers.id, id), eq(schema.mcpServers.orgId, orgId)),
+      )
+      .returning({ id: schema.mcpServers.id });
+    if (!rows.length)
+      throw new HttpError(404, 'not_found', 'MCP server not found');
+    await publishTeamEvent({
+      type: 'mcp_server.deleted',
+      orgId,
+      mcpServerId: id,
+    });
+    return c.body(null, 204);
+  });
+  const cliAvailability = async (
+    orgId: string,
+    cliToolId: string,
+    agentId: string | undefined,
+    updatedAt: Date,
+  ): Promise<'installed' | 'missing' | 'unknown'> => {
+    if (!agentId) return 'unknown';
+    const [agent] = await db
+      .select({ machineId: schema.agents.machineId })
+      .from(schema.agents)
+      .where(
+        and(eq(schema.agents.id, agentId), eq(schema.agents.orgId, orgId)),
+      );
+    if (!agent?.machineId) return 'unknown';
+    const [status] = await db
+      .select()
+      .from(schema.cliToolMachineStatus)
+      .where(
+        and(
+          eq(schema.cliToolMachineStatus.cliToolId, cliToolId),
+          eq(schema.cliToolMachineStatus.machineId, agent.machineId),
+        ),
+      );
+    return status && status.checkedAt >= updatedAt
+      ? (status.availability as 'installed' | 'missing')
+      : 'unknown';
+  };
+  app.get('/api/orgs/:orgId/cli-tools', async (c) => {
+    const orgId = c.req.param('orgId');
+    await requireOrg(orgId, c.get('session').user.id);
+    const rows = await db
+      .select()
+      .from(schema.cliTools)
+      .where(eq(schema.cliTools.orgId, orgId));
+    const agentId = c.req.query('agentId');
+    return c.json({
+      cliTools: await Promise.all(
+        rows.map(async (r) =>
+          cliDTO(r, await cliAvailability(orgId, r.id, agentId, r.updatedAt)),
+        ),
+      ),
+    });
+  });
+  app.post('/api/orgs/:orgId/cli-tools', async (c) => {
+    const orgId = c.req.param('orgId');
+    await requireOwner(orgId, c.get('session').user.id);
+    const body = cliInput.safeParse(await c.req.json().catch(() => null));
+    if (!body.success)
+      throw new HttpError(400, 'invalid_body', 'Invalid CLI tool');
+    const id = newId(),
+      input = body.data;
+    const envCiphertext = encryptFor(
+      input.env,
+      orgId,
+      'cli_tools',
+      id,
+      'env_ciphertext',
+    );
+    const [row] = await db
+      .insert(schema.cliTools)
+      .values({
+        id,
+        orgId,
+        name: input.name,
+        command: input.command,
+        description: input.description,
+        envCiphertext,
+        trusted: input.trusted,
+      })
+      .returning();
+    if (!row)
+      throw new HttpError(500, 'internal_error', 'Unable to save CLI tool');
+    await publishTeamEvent({ type: 'cli_tool.updated', orgId, cliToolId: id });
+    return c.json(cliDTO(row), 201);
+  });
+  app.post('/api/orgs/:orgId/cli-tools/:id/check', async (c) => {
+    const orgId = c.req.param('orgId'),
+      id = c.req.param('id');
+    await requireOwner(orgId, c.get('session').user.id);
+    const body = z
+      .object({ agentId: z.string().min(1) })
+      .strict()
+      .safeParse(await c.req.json().catch(() => null));
+    if (!body.success)
+      throw new HttpError(400, 'invalid_body', 'Invalid CLI check');
+    const [row] = await db
+      .select()
+      .from(schema.cliTools)
+      .where(and(eq(schema.cliTools.id, id), eq(schema.cliTools.orgId, orgId)));
+    if (!row) throw new HttpError(404, 'not_found', 'CLI tool not found');
+    const [agent] = await db
+      .select({ id: schema.agents.id, machineId: schema.agents.machineId })
+      .from(schema.agents)
+      .where(
+        and(
+          eq(schema.agents.id, body.data.agentId),
+          eq(schema.agents.orgId, orgId),
+        ),
+      );
+    if (!agent)
+      throw new HttpError(400, 'invalid_body', 'Invalid CLI check agent');
+    const availability =
+      agent.machineId && cliCheck
+        ? await cliCheck(agent.machineId, row.command)
+        : null;
+    if (availability && agent.machineId)
+      await db
+        .insert(schema.cliToolMachineStatus)
+        .values({
+          cliToolId: id,
+          machineId: agent.machineId,
+          availability,
+          checkedAt: new Date(),
+        })
+        .onConflictDoUpdate({
+          target: [
+            schema.cliToolMachineStatus.cliToolId,
+            schema.cliToolMachineStatus.machineId,
+          ],
+          set: { availability, checkedAt: new Date() },
+        });
+    return c.json(cliDTO(row, availability ?? 'unknown'));
+  });
+  app.patch('/api/orgs/:orgId/cli-tools/:id', async (c) => {
+    const orgId = c.req.param('orgId'),
+      id = c.req.param('id');
+    await requireOwner(orgId, c.get('session').user.id);
+    const body = cliInput
+      .partial()
+      .strict()
+      .safeParse(await c.req.json().catch(() => null));
+    if (!body.success || !Object.keys(body.data).length)
+      throw new HttpError(400, 'invalid_body', 'Invalid CLI tool');
+    const patch = body.data;
+    const values = {
+      ...patch,
+      ...(patch.env
+        ? {
+            envCiphertext: encryptFor(
+              patch.env,
+              orgId,
+              'cli_tools',
+              id,
+              'env_ciphertext',
+            ),
+          }
+        : {}),
+      updatedAt: new Date(),
+    };
+    delete (values as Record<string, unknown>).env;
+    const [row] = await db
+      .update(schema.cliTools)
+      .set(values)
+      .where(and(eq(schema.cliTools.id, id), eq(schema.cliTools.orgId, orgId)))
+      .returning();
+    if (!row) throw new HttpError(404, 'not_found', 'CLI tool not found');
+    await publishTeamEvent({ type: 'cli_tool.updated', orgId, cliToolId: id });
+    return c.json(cliDTO(row));
+  });
+  app.delete('/api/orgs/:orgId/cli-tools/:id', async (c) => {
+    const orgId = c.req.param('orgId'),
+      id = c.req.param('id');
+    await requireOwner(orgId, c.get('session').user.id);
+    const rows = await db
+      .delete(schema.cliTools)
+      .where(and(eq(schema.cliTools.id, id), eq(schema.cliTools.orgId, orgId)))
+      .returning({ id: schema.cliTools.id });
+    if (!rows.length)
+      throw new HttpError(404, 'not_found', 'CLI tool not found');
+    await publishTeamEvent({ type: 'cli_tool.deleted', orgId, cliToolId: id });
+    return c.body(null, 204);
+  });
+  const replaceLinks = async (
+    orgId: string,
+    agentId: string,
+    ids: string[],
+    kind: 'mcp' | 'cli',
+  ) => {
+    const agentRows = await db
+      .select({ id: schema.agents.id })
+      .from(schema.agents)
+      .where(
+        and(eq(schema.agents.id, agentId), eq(schema.agents.orgId, orgId)),
+      );
+    if (!agentRows.length)
+      throw new HttpError(400, 'invalid_body', 'Invalid agent or resource id');
+    const uniqueIds = [...new Set(ids)];
+    if (uniqueIds.length !== ids.length)
+      throw new HttpError(400, 'invalid_body', 'Duplicate resource id');
+    const resource = kind === 'mcp' ? schema.mcpServers : schema.cliTools;
+    const rows = uniqueIds.length
+      ? await db
+          .select({ id: resource.id })
+          .from(resource)
+          .where(
+            and(eq(resource.orgId, orgId), inArray(resource.id, uniqueIds)),
+          )
+      : [];
+    if (rows.length !== uniqueIds.length)
+      throw new HttpError(400, 'invalid_body', 'Invalid agent or resource id');
+    await db.transaction(async (tx) => {
+      if (kind === 'mcp') {
+        await tx
+          .delete(schema.agentMcpServers)
+          .where(eq(schema.agentMcpServers.agentId, agentId));
+        if (uniqueIds.length)
+          await tx
+            .insert(schema.agentMcpServers)
+            .values(uniqueIds.map((mcpServerId) => ({ agentId, mcpServerId })));
+      } else {
+        await tx
+          .delete(schema.agentCliTools)
+          .where(eq(schema.agentCliTools.agentId, agentId));
+        if (uniqueIds.length)
+          await tx
+            .insert(schema.agentCliTools)
+            .values(uniqueIds.map((cliToolId) => ({ agentId, cliToolId })));
+      }
+    });
+  };
+  app.put('/api/orgs/:orgId/agents/:agentId/mcp-servers', async (c) => {
+    const orgId = c.req.param('orgId'),
+      agentId = c.req.param('agentId');
+    await requireOwner(orgId, c.get('session').user.id);
+    const body = z
+      .object({ serverIds: z.array(z.string().min(1)) })
+      .strict()
+      .safeParse(await c.req.json().catch(() => null));
+    if (!body.success)
+      throw new HttpError(400, 'invalid_body', 'Invalid links');
+    await replaceLinks(orgId, agentId, body.data.serverIds, 'mcp');
+    await publishTeamEvent({ type: 'agent.updated', orgId, agentId });
+    return c.json({ ok: true });
+  });
+  app.put('/api/orgs/:orgId/agents/:agentId/cli-tools', async (c) => {
+    const orgId = c.req.param('orgId'),
+      agentId = c.req.param('agentId');
+    await requireOwner(orgId, c.get('session').user.id);
+    const body = z
+      .object({ cliToolIds: z.array(z.string().min(1)) })
+      .strict()
+      .safeParse(await c.req.json().catch(() => null));
+    if (!body.success)
+      throw new HttpError(400, 'invalid_body', 'Invalid links');
+    await replaceLinks(orgId, agentId, body.data.cliToolIds, 'cli');
+    await publishTeamEvent({ type: 'agent.updated', orgId, agentId });
+    return c.json({ ok: true });
   });
   return app;
 }

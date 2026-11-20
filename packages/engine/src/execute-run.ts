@@ -16,6 +16,7 @@ import {
 } from 'drizzle-orm';
 import { getUnreadCount } from './channels';
 import { nextRunHeartbeat } from './run-transition';
+import { decryptSecret } from './secrets';
 import {
   blockTaskForRunFailure,
   insertTaskEvent,
@@ -2348,6 +2349,128 @@ export function createRunHandlers({
       run.reason !== 'verify' && taskWorkspace?.assigneeTeamId
         ? `orgs/${run.orgId}/teams/${taskWorkspace.assigneeTeamId}`
         : agentRoot;
+    const linkedMcp =
+      run.reason === 'verify'
+        ? []
+        : await db
+            .select({ server: schema.mcpServers })
+            .from(schema.agentMcpServers)
+            .innerJoin(
+              schema.mcpServers,
+              eq(schema.agentMcpServers.mcpServerId, schema.mcpServers.id),
+            )
+            .where(
+              and(
+                eq(schema.agentMcpServers.agentId, agent.id),
+                eq(schema.mcpServers.orgId, run.orgId),
+              ),
+            );
+    const linkedCli =
+      run.reason === 'verify'
+        ? []
+        : await db
+            .select({ tool: schema.cliTools })
+            .from(schema.agentCliTools)
+            .innerJoin(
+              schema.cliTools,
+              eq(schema.agentCliTools.cliToolId, schema.cliTools.id),
+            )
+            .where(
+              and(
+                eq(schema.agentCliTools.agentId, agent.id),
+                eq(schema.cliTools.orgId, run.orgId),
+              ),
+            );
+    const mcpServers: NonNullable<BrainTurn['mcpServers']> = [];
+    for (const { server } of linkedMcp) {
+      if (server.auth === 'oauth' && server.oauthStatus !== 'connected')
+        continue;
+      const base = {
+        id: server.id,
+        name: server.name,
+        transport: server.transport as 'http' | 'stdio',
+      };
+      if (server.transport === 'http')
+        mcpServers.push({
+          ...base,
+          transport: 'http',
+          url: server.url ?? '',
+          ...(server.headersCiphertext
+            ? {
+                headers: decryptSecret<Record<string, string>>(
+                  server.headersCiphertext,
+                  process.env.SECRETS_KEY,
+                  {
+                    orgId: run.orgId,
+                    table: 'mcp_servers',
+                    recordId: server.id,
+                    field: 'headers_ciphertext',
+                  },
+                ),
+              }
+            : {}),
+        });
+      else
+        mcpServers.push({
+          ...base,
+          transport: 'stdio',
+          command: server.command ?? '',
+          args: server.args,
+          ...(server.envCiphertext
+            ? {
+                env: decryptSecret<Record<string, string>>(
+                  server.envCiphertext,
+                  process.env.SECRETS_KEY,
+                  {
+                    orgId: run.orgId,
+                    table: 'mcp_servers',
+                    recordId: server.id,
+                    field: 'env_ciphertext',
+                  },
+                ),
+              }
+            : {}),
+        });
+    }
+    const env = Object.fromEntries(
+      linkedCli.flatMap(({ tool }) =>
+        tool.envCiphertext
+          ? [
+              [
+                tool.id,
+                decryptSecret<Record<string, string>>(
+                  tool.envCiphertext,
+                  process.env.SECRETS_KEY,
+                  {
+                    orgId: run.orgId,
+                    table: 'cli_tools',
+                    recordId: tool.id,
+                    field: 'env_ciphertext',
+                  },
+                ),
+              ],
+            ]
+          : [],
+      ),
+    );
+    const cliTools = linkedCli.map(({ tool }) => ({
+      id: tool.id,
+      name: tool.name,
+      command: tool.command,
+      description: tool.description,
+    }));
+    const trustedTools = {
+      mcpServerIds: linkedMcp
+        .filter(({ server }) => server.trusted)
+        .map(({ server }) => server.id),
+      cliCommands: linkedCli
+        .filter(({ tool }) => tool.trusted)
+        .map(({ tool }) => tool.command),
+    };
+    const cliPrompt = cliTools.length
+      ? `\n\nCLIs cadastradas: ${cliTools.map(({ name, description }) => `${name} — ${description}`).join('; ')}.`
+      : '';
+    const turnSystemPrompt = systemPrompt + cliPrompt;
     const turn: BrainTurn = {
       orgId: run.orgId,
       runId,
@@ -2360,7 +2483,7 @@ export function createRunHandlers({
       },
       sessionKey: `${agent.id}:${run.channelId ?? `task:${run.taskId}`}`,
       resumeSessionId,
-      systemPrompt,
+      systemPrompt: turnSystemPrompt,
       prompt,
       cwd,
       addDirs: mountedRoots,
@@ -2388,6 +2511,10 @@ export function createRunHandlers({
         : {}),
       skills,
       tools,
+      ...(mcpServers.length ? { mcpServers } : {}),
+      ...(Object.keys(env).length ? { env } : {}),
+      ...(cliTools.length ? { cliTools } : {}),
+      trustedTools,
       toolToken: randomBytes(32).toString('base64url'),
       turnCtx: {
         orgId: run.orgId,
@@ -2396,6 +2523,12 @@ export function createRunHandlers({
         channelId: run.channelId,
         triggerMemberId: trigger.authorMemberId,
         turnSeq: run.turnSeq,
+        trustedMcpServers: linkedMcp
+          .filter(({ server }) => server.trusted)
+          .map(({ server }) => ({ id: server.id, name: server.name })),
+        trustedCliCommands: linkedCli
+          .filter(({ tool }) => tool.trusted)
+          .map(({ tool }) => tool.command),
       },
     };
     const turnEvents: BrainEvent[] = [];

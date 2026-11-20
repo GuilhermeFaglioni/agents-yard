@@ -4612,4 +4612,109 @@ describe('server API', () => {
       task: { id: task.id, status: 'in_progress', blocker: null },
     });
   });
+  it('01-A1: owner manages encrypted MCP/CLI secrets while members cannot write them', async () => {
+    const previousKey = process.env.SECRETS_KEY;
+    process.env.SECRETS_KEY = Buffer.alloc(32, 9).toString('base64');
+    try {
+      const { db, app } = await fixture();
+      const owner = await createTestSession(db);
+      const { orgId } = await addMemberChannel(db, owner.user.id, {
+        agent: true,
+      });
+      const member = await createTestSession(db);
+      await db
+        .insert(schema.members)
+        .values({ id: newId(), orgId, userId: member.user.id, role: 'member' });
+      const headers = {
+        cookie: owner.cookie,
+        origin: 'http://localhost:3000',
+        'content-type': 'application/json',
+      };
+      const cliResponse = await app.request(`/api/orgs/${orgId}/cli-tools`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          name: 'GitHub CLI',
+          command: 'gh',
+          description: 'GitHub',
+          env: { GH_TOKEN: 'secret-gh-token' },
+          trusted: true,
+        }),
+      });
+      expect(cliResponse.status).toBe(201);
+      const cli = await cliResponse.json();
+      expect(JSON.stringify(cli)).not.toContain('secret-gh-token');
+      expect(cli).toMatchObject({
+        envNames: ['GH_TOKEN'],
+        availability: 'unknown',
+      });
+      const stored = await db
+        .select()
+        .from(schema.cliTools)
+        .where(eq(schema.cliTools.orgId, orgId));
+      expect(stored[0]?.envCiphertext).toBeTruthy();
+      expect(stored[0]?.envCiphertext).not.toContain('secret-gh-token');
+      const [agent] = await db
+        .select()
+        .from(schema.agents)
+        .where(eq(schema.agents.orgId, orgId));
+      if (!agent) throw new Error('fixture agent not found');
+      const cliId = (cli as { id: string }).id;
+      const checked = await app.request(
+        `/api/orgs/${orgId}/cli-tools/${cliId}/check`,
+        {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ agentId: agent.id }),
+        },
+      );
+      expect(checked.status).toBe(200);
+      expect(await checked.json()).toMatchObject({ availability: 'unknown' });
+      const denied = await app.request(`/api/orgs/${orgId}/cli-tools`, {
+        method: 'POST',
+        headers: { ...headers, cookie: member.cookie },
+        body: JSON.stringify({
+          name: 'Bad',
+          command: 'bad',
+          env: { KEY: 'private' },
+        }),
+      });
+      expect(denied.status).toBe(403);
+      const mcpResponse = await app.request(`/api/orgs/${orgId}/mcp-servers`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          name: 'Private API',
+          transport: 'http',
+          auth: 'header',
+          url: 'https://mcp.example.test',
+          headers: { Authorization: 'secret-header' },
+        }),
+      });
+      expect(mcpResponse.status).toBe(201);
+      const mcp = (await mcpResponse.json()) as { id: string };
+      expect(JSON.stringify(mcp)).not.toContain('secret-header');
+      const linked = await app.request(
+        `/api/orgs/${orgId}/agents/${agent.id}/mcp-servers`,
+        {
+          method: 'PUT',
+          headers,
+          body: JSON.stringify({ serverIds: [mcp.id] }),
+        },
+      );
+      expect(linked.status).toBe(200);
+      const cliLinked = await app.request(
+        `/api/orgs/${orgId}/agents/${agent.id}/cli-tools`,
+        {
+          method: 'PUT',
+          headers,
+          body: JSON.stringify({ cliToolIds: [cliId] }),
+        },
+      );
+      expect(cliLinked.status).toBe(200);
+    } finally {
+      if (previousKey === undefined) delete process.env.SECRETS_KEY;
+      else process.env.SECRETS_KEY = previousKey;
+    }
+  });
 });
