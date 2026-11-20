@@ -3220,7 +3220,11 @@ export function createApp({
       .select({ id: schema.agents.id })
       .from(schema.agents)
       .where(
-        and(eq(schema.agents.id, agentId), eq(schema.agents.orgId, orgId)),
+        and(
+          eq(schema.agents.id, agentId),
+          eq(schema.agents.orgId, orgId),
+          isNull(schema.agents.deletedAt),
+        ),
       );
     if (!agentRows.length) {
       const [deletedAgent] = await db
