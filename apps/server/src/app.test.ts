@@ -4775,6 +4775,15 @@ describe('server API', () => {
         },
       );
       expect(cliLinked.status).toBe(200);
+      const listedAgents = (await (
+        await app.request(`/api/orgs/${orgId}/agents`, { headers })
+      ).json()) as {
+        agents: { id: string; mcpServerIds: string[]; cliToolIds: string[] }[];
+      };
+      expect(listedAgents.agents.find((a) => a.id === agent.id)).toMatchObject({
+        mcpServerIds: [mcp.id],
+        cliToolIds: [cliId],
+      });
       await db
         .update(schema.agents)
         .set({ deletedAt: new Date() })
