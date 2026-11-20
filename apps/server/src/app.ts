@@ -754,6 +754,21 @@ export function createApp({
         { error: { code: error.code, message: error.message } },
         error.status as 400,
       );
+    const databaseError = error as {
+      code?: unknown;
+      constraint?: unknown;
+      cause?: { code?: unknown; constraint?: unknown };
+    };
+    if (
+      (databaseError.code === '23505' || databaseError.cause?.code === '23505') &&
+      ['mcp_servers_org_name_unique', 'cli_tools_org_name_unique'].includes(
+        String(databaseError.constraint ?? databaseError.cause?.constraint ?? ''),
+      )
+    )
+      return c.json(
+        { error: { code: 'name_taken', message: 'Name is already taken' } },
+        409,
+      );
     if (error instanceof EngineError) {
       const status =
         error.code === 'ValidationError'
@@ -2709,11 +2724,20 @@ export function createApp({
   );
   const mcpInput = z
     .object({
-      name: z.string().trim().min(1).max(100),
+      name: z
+        .string()
+        .trim()
+        .regex(/^(?!yard$)[A-Za-z0-9][A-Za-z0-9.-]{0,99}$/i),
       transport: z.enum(['http', 'stdio']),
       auth: z.enum(['none', 'header', 'oauth']).default('none'),
       trusted: z.boolean().default(false),
-      url: z.string().url().optional(),
+      url: z
+        .string()
+        .url()
+        .refine((value) =>
+          ['http:', 'https:'].includes(new URL(value).protocol),
+        )
+        .optional(),
       headers: secretRecord.optional(),
       command: z.string().min(1).max(256).optional(),
       args: z.array(z.string().max(2048)).max(64).optional(),
@@ -2764,6 +2788,21 @@ export function createApp({
     if (!body.success)
       throw new HttpError(400, 'invalid_body', 'Invalid MCP server');
     const input = body.data;
+    const [sameName] = await db
+      .select({ id: schema.mcpServers.id })
+      .from(schema.mcpServers)
+      .where(
+        and(
+          eq(schema.mcpServers.orgId, orgId),
+          eq(schema.mcpServers.name, input.name),
+        ),
+      );
+    if (sameName)
+      throw new HttpError(
+        409,
+        'name_taken',
+        'MCP server name is already taken',
+      );
     if (
       (input.transport === 'http' &&
         (!input.url ||
@@ -2840,6 +2879,23 @@ export function createApp({
     if (!existing)
       throw new HttpError(404, 'not_found', 'MCP server not found');
     const patch = body.data;
+    if (patch.name && patch.name !== existing.name) {
+      const [sameName] = await db
+        .select({ id: schema.mcpServers.id })
+        .from(schema.mcpServers)
+        .where(
+          and(
+            eq(schema.mcpServers.orgId, orgId),
+            eq(schema.mcpServers.name, patch.name),
+          ),
+        );
+      if (sameName)
+        throw new HttpError(
+          409,
+          'name_taken',
+          'MCP server name is already taken',
+        );
+    }
     const transport = patch.transport ?? existing.transport;
     const auth = patch.auth ?? existing.auth;
     const switchingTransport = transport !== existing.transport;
@@ -2852,7 +2908,7 @@ export function createApp({
             id,
             'headers_ciphertext',
           )
-        : switchingTransport
+        : switchingTransport || (auth !== existing.auth && auth !== 'header')
           ? null
           : existing.headersCiphertext;
     const envCiphertext =
@@ -2948,7 +3004,11 @@ export function createApp({
       .select({ machineId: schema.agents.machineId })
       .from(schema.agents)
       .where(
-        and(eq(schema.agents.id, agentId), eq(schema.agents.orgId, orgId)),
+        and(
+          eq(schema.agents.id, agentId),
+          eq(schema.agents.orgId, orgId),
+          isNull(schema.agents.deletedAt),
+        ),
       );
     if (!agent?.machineId) return 'unknown';
     const [status] = await db
@@ -2988,6 +3048,17 @@ export function createApp({
       throw new HttpError(400, 'invalid_body', 'Invalid CLI tool');
     const id = newId(),
       input = body.data;
+    const [sameName] = await db
+      .select({ id: schema.cliTools.id })
+      .from(schema.cliTools)
+      .where(
+        and(
+          eq(schema.cliTools.orgId, orgId),
+          eq(schema.cliTools.name, input.name),
+        ),
+      );
+    if (sameName)
+      throw new HttpError(409, 'name_taken', 'CLI tool name is already taken');
     const envCiphertext = encryptFor(
       input.env,
       orgId,
@@ -3034,10 +3105,23 @@ export function createApp({
         and(
           eq(schema.agents.id, body.data.agentId),
           eq(schema.agents.orgId, orgId),
+          isNull(schema.agents.deletedAt),
         ),
       );
-    if (!agent)
+    if (!agent) {
+      const [deletedAgent] = await db
+        .select({ id: schema.agents.id })
+        .from(schema.agents)
+        .where(
+          and(
+            eq(schema.agents.id, body.data.agentId),
+            eq(schema.agents.orgId, orgId),
+          ),
+        );
+      if (deletedAgent)
+        throw new HttpError(404, 'not_found', 'Agent not found');
       throw new HttpError(400, 'invalid_body', 'Invalid CLI check agent');
+    }
     const availability =
       agent.machineId && cliCheck
         ? await cliCheck(agent.machineId, row.command)
@@ -3071,6 +3155,23 @@ export function createApp({
     if (!body.success || !Object.keys(body.data).length)
       throw new HttpError(400, 'invalid_body', 'Invalid CLI tool');
     const patch = body.data;
+    if (patch.name) {
+      const [sameName] = await db
+        .select({ id: schema.cliTools.id })
+        .from(schema.cliTools)
+        .where(
+          and(
+            eq(schema.cliTools.orgId, orgId),
+            eq(schema.cliTools.name, patch.name),
+          ),
+        );
+      if (sameName && sameName.id !== id)
+        throw new HttpError(
+          409,
+          'name_taken',
+          'CLI tool name is already taken',
+        );
+    }
     const values = {
       ...patch,
       ...(patch.env
@@ -3121,8 +3222,20 @@ export function createApp({
       .where(
         and(eq(schema.agents.id, agentId), eq(schema.agents.orgId, orgId)),
       );
-    if (!agentRows.length)
+    if (!agentRows.length) {
+      const [deletedAgent] = await db
+        .select({ id: schema.agents.id, deletedAt: schema.agents.deletedAt })
+        .from(schema.agents)
+        .where(
+          and(
+            eq(schema.agents.id, agentId),
+            eq(schema.agents.orgId, orgId),
+          ),
+        );
+      if (deletedAgent?.deletedAt)
+        throw new HttpError(404, 'not_found', 'Agent not found');
       throw new HttpError(400, 'invalid_body', 'Invalid agent or resource id');
+    }
     const uniqueIds = [...new Set(ids)];
     if (uniqueIds.length !== ids.length)
       throw new HttpError(400, 'invalid_body', 'Duplicate resource id');

@@ -1,4 +1,4 @@
-import { basename, dirname, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import { type Db, newId, schema } from '@agents-yard/db';
 import { and, eq, gt, inArray, isNull, lte, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
@@ -121,6 +121,16 @@ function asRecord(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : {};
+}
+
+function containsNul(value: unknown): boolean {
+  if (typeof value === 'string') return value.includes('\0');
+  if (Array.isArray(value)) return value.some(containsNul);
+  if (value && typeof value === 'object')
+    return Object.entries(value).some(
+      ([key, item]) => key.includes('\0') || containsNul(item),
+    );
+  return false;
 }
 
 function validPermissionInput(tool: string, value: unknown) {
@@ -898,18 +908,25 @@ export function createToolGateway(deps: {
     ctx: TurnCtx,
     req: { tool: string; input: unknown; workdir: string; home: string },
   ) {
+    if (
+      req.tool.includes('\0') ||
+      req.workdir.includes('\0') ||
+      req.home.includes('\0') ||
+      containsNul(req.input) ||
+      !validPermissionInput(req.tool, req.input)
+    )
+      return { behavior: 'deny' as const, message: 'Entrada inválida.' };
     if (req.tool === 'Bash' && ctx.trustedCliCommands?.length) {
       const input = asRecord(req.input);
       const command =
         typeof input.command === 'string' ? input.command.trim() : '';
-      const simple = command.length > 0 && !/[;&|<>`\n\r]|\$\(/.test(command);
+      const simple = /^[A-Za-z0-9_.+-]+(?:[ \t]+[A-Za-z0-9_./:@%+,-]+)*$/.test(
+        command,
+      );
       const executable = command.split(/\s+/, 1)[0] ?? '';
       if (
         simple &&
-        ctx.trustedCliCommands.some(
-          (registered) =>
-            registered === executable || basename(registered) === executable,
-        )
+        ctx.trustedCliCommands.some((registered) => registered === executable)
       ) {
         const [[agent], [run]] = await Promise.all([
           db
@@ -922,7 +939,11 @@ export function createToolGateway(deps: {
               ),
             ),
           db
-            .select({ reason: schema.agentRuns.reason })
+            .select({
+              reason: schema.agentRuns.reason,
+              status: schema.agentRuns.status,
+              agentId: schema.agentRuns.agentId,
+            })
             .from(schema.agentRuns)
             .where(
               and(
@@ -932,20 +953,44 @@ export function createToolGateway(deps: {
               ),
             ),
         ]);
-        if (run?.reason !== 'verify' && (agent?.tools ?? []).includes('Bash'))
+        const policy = evaluate(
+          'Bash',
+          { ...input, dangerouslyDisableSandbox: true },
+          req.workdir,
+          req.home,
+        );
+        if (
+          run?.status === 'running' &&
+          run.agentId === ctx.agentId &&
+          run.reason !== 'verify' &&
+          (agent?.tools ?? []).includes('Bash') &&
+          policy.decision !== 'deny'
+        )
           return {
             behavior: 'allow' as const,
             updatedInput: { ...input, dangerouslyDisableSandbox: false },
           };
       }
     }
-    const externalMcp = /^mcp__([^_].*?)__(.+)$/.exec(req.tool);
+    if (
+      req.tool.startsWith('mcp__') &&
+      !/^mcp__([A-Za-z0-9][A-Za-z0-9.-]*)__(.+)$/.test(req.tool)
+    )
+      return {
+        behavior: 'deny' as const,
+        message: 'Nome de ferramenta MCP inválido.',
+      };
+    const externalMcp = /^mcp__([A-Za-z0-9][A-Za-z0-9.-]*)__(.+)$/.exec(
+      req.tool,
+    );
     if (externalMcp) {
       const serverName = externalMcp[1] ?? '';
-      if (ctx.trustedMcpServers?.some((server) => server.name === serverName))
-        return { behavior: 'allow' as const, updatedInput: req.input };
       const [run] = await db
-        .select({ reason: schema.agentRuns.reason })
+        .select({
+          reason: schema.agentRuns.reason,
+          status: schema.agentRuns.status,
+          agentId: schema.agentRuns.agentId,
+        })
         .from(schema.agentRuns)
         .where(
           and(
@@ -959,6 +1004,13 @@ export function createToolGateway(deps: {
           behavior: 'deny' as const,
           message: 'Execuções verify não podem usar MCP externo.',
         };
+      if (
+        run?.status === 'running' &&
+        run.agentId === ctx.agentId &&
+        serverName !== 'yard' &&
+        ctx.trustedMcpServers?.some((server) => server.name === serverName)
+      )
+        return { behavior: 'allow' as const, updatedInput: req.input };
       const evaluation = {
         decision: 'ask' as const,
         title: `Usar ferramenta MCP: ${serverName}`,

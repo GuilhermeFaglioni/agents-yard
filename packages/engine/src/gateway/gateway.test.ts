@@ -3120,7 +3120,7 @@ it('01-A3: external MCP approval is default and trust bypass is scoped to its se
       .select()
       .from(schema.approvals)
       .where(eq(schema.approvals.runId, ctx.runId));
-    expect(approvals).toHaveLength(2);
+    expect(approvals).toHaveLength(3);
   } finally {
     await f.close();
   }
