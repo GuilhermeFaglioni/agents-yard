@@ -100,8 +100,6 @@ describe('cartão com Atividade', () => {
         />
       </Harness>,
     );
-    expect(
-      within(screen.getByTestId('task-card')).getByTestId('act').textContent,
-    ).toBe('t1');
+    expect(within(screen.getByTestId('task-card')).getByTestId('act').textContent).toBe('t1');
   });
 });

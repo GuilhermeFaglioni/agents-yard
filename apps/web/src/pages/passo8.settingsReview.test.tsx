@@ -62,7 +62,7 @@ describe('EditPanel: foco e teclado', () => {
     await screen.findByTestId('edit-panel');
     esc();
     await waitFor(() => expect(screen.queryByTestId('edit-panel')).toBeNull());
-    expect(document.activeElement).toBe(row);
+    expect(document.activeElement).toBe(row as HTMLElement);
   });
   it('Esc com alterações pede confirmação; descartar devolve o foco à linha', async () => {
     view();
@@ -78,7 +78,7 @@ describe('EditPanel: foco e teclado', () => {
       within(dlg).getByRole('button', { name: T('agentDiscard') }),
     );
     await waitFor(() => expect(screen.queryByTestId('edit-panel')).toBeNull());
-    expect(document.activeElement).toBe(row);
+    expect(document.activeElement).toBe(row as HTMLElement);
   });
   it('Tab no último foco volta ao primeiro; Shift+Tab no primeiro vai ao último', async () => {
     view({ isOwner: false });

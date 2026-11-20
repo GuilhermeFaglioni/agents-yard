@@ -67,8 +67,6 @@ describe('R5: atividade de execuções de tarefa (eventos com taskId)', () => {
   it('expõe a execução ativa vinda do snapshot da tarefa', () => {
     const f = hydrateFeed({}, 't1', [], [run()]);
     expect(liveRunOf(f, 't1')?.id).toBe('r1');
-    expect(
-      liveRunOf(hydrateFeed({}, 't1', [], [run({ status: 'done' })]), 't1'),
-    ).toBeUndefined();
+    expect(liveRunOf(hydrateFeed({}, 't1', [], [run({ status: 'done' })]), 't1')).toBeUndefined();
   });
 });
