@@ -498,11 +498,9 @@ export function ChannelView({
           </div>
           <span className="grow" />
           {other.kind === 'agent' && (
-            <>
-              <Button variant="ghost" onClick={() => openPanelTab('agente')}>
-                {t('dmProfile')}
-              </Button>
-            </>
+            <Button variant="ghost" onClick={() => openPanelTab('agente')}>
+              {t('dmProfile')}
+            </Button>
           )}
           <PanelToggle />
         </header>

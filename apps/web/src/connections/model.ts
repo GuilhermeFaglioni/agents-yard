@@ -19,6 +19,8 @@ export type SecretRow = {
 };
 
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+/** Cabeçalho HTTP: token RFC 7230 (ex.: `X-API-Key`), como no servidor. */
+const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 
 export type SecretsPatch =
   | { kind: 'keep' }
@@ -77,7 +79,7 @@ export type McpDraft = {
   clientSecret: string;
 };
 export type McpErrors = Partial<
-  Record<'name' | 'url' | 'command' | 'header' | 'env', true>
+  Record<'name' | 'url' | 'command' | 'header' | 'headerName' | 'env', true>
 >;
 
 const MCP_NAME = /^(?!yard$)[A-Za-z0-9][A-Za-z0-9.-]{0,99}$/i;
@@ -100,7 +102,9 @@ export function validateMcpDraft(
     if (!isHttpUrl(d.url.trim())) e.url = true;
     if (d.auth === 'header') {
       const keeping = ctx.editing && ctx.headerSet && !d.headerSwap;
-      if (!d.headerName.trim() || (!keeping && !d.headerValue)) e.header = true;
+      if (!d.headerName.trim()) e.header = true;
+      else if (!HEADER_NAME.test(d.headerName.trim())) e.headerName = true;
+      if (!keeping && !d.headerValue) e.header = true;
     }
   } else {
     if (!d.command.trim()) e.command = true;

@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError, type ChatApi } from '../chat/api';
 import type { CliAvailability, CliToolDTO, McpServerDTO } from '../chat/types';
@@ -66,6 +66,8 @@ function useReferenceAgent(api: ChatApi, orgId: string) {
   const ref = agents.data?.find((a) => a.machineId);
   return {
     agents: agents.data,
+    /** `false` só enquanto a primeira resposta não chegou (sucesso ou erro). */
+    settled: !agents.isPending,
     ref: ref ? { id: ref.id, handle: ref.handle } : undefined,
   };
 }
@@ -107,6 +109,7 @@ function SecretRows({
                 <Button
                   variant="secondary"
                   size="sm"
+                  aria-label={t('secretSwapNamed', { name: r.name })}
                   onClick={() => patch(r.id, { swapping: true })}
                 >
                   {t('secretSwap')}
@@ -138,7 +141,11 @@ function SecretRows({
           <button
             type="button"
             className="ay-icon-btn sm"
-            aria-label={t('secretRemove')}
+            aria-label={
+              r.name.trim()
+                ? t('secretRemoveNamed', { name: r.name.trim() })
+                : t('secretRemove')
+            }
             onClick={() => onChange(rows.filter((x) => x.id !== r.id))}
           >
             ✕
@@ -316,6 +323,7 @@ function McpFields({
                   className="ay-field mono"
                   value={draft.headerName}
                   readOnly={keepingHeader}
+                  aria-invalid={errors.headerName || undefined}
                   onChange={(e) => set({ headerName: e.target.value })}
                 />
               </label>
@@ -366,6 +374,11 @@ function McpFields({
               {errors.header && (
                 <small className="ay-error" role="alert">
                   {t('mcpErrHeader')}
+                </small>
+              )}
+              {errors.headerName && (
+                <small className="ay-error" role="alert">
+                  {t('mcpErrHeaderName')}
                 </small>
               )}
             </div>
@@ -489,7 +502,12 @@ function useConnect(api: ChatApi, orgId: string) {
   const { t } = useTranslation();
   const toast = useToast();
   const refresh = useRefresh(orgId);
-  return async (id: string) => {
+  const inflight = useRef(new Set<string>());
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const connect = async (id: string) => {
+    if (inflight.current.has(id)) return;
+    inflight.current.add(id);
+    setBusyId(id);
     try {
       const { authorizationUrl } = await api.connectMcpServer(orgId, id);
       if (!openAuthorization(authorizationUrl)) throw new Error('bad url');
@@ -497,8 +515,12 @@ function useConnect(api: ChatApi, orgId: string) {
       refresh();
     } catch {
       toast.push({ tone: 'bad', text: t('mcpConnectFailed') });
+    } finally {
+      inflight.current.delete(id);
+      setBusyId((cur) => (cur === id ? null : cur));
     }
   };
+  return Object.assign(connect, { busyId });
 }
 
 /** Modal "Novo MCP": com OAuth o botão vira "Criar e conectar" e abre a autorização. */
@@ -569,10 +591,12 @@ function OauthBanner({
   server,
   onConnect,
   canEdit,
+  connecting = false,
 }: {
   server: McpServerDTO;
   onConnect: () => void;
   canEdit: boolean;
+  connecting?: boolean;
 }) {
   const { t } = useTranslation();
   if (server.auth !== 'oauth') return null;
@@ -596,7 +620,12 @@ function OauthBanner({
     >
       <span>{text}</span>
       {canEdit && (
-        <Button variant="secondary" size="sm" onClick={onConnect}>
+        <Button
+          variant="secondary"
+          size="sm"
+          loading={connecting}
+          onClick={onConnect}
+        >
           {expired ? t('mcpReconnect') : t('mcpConnect')}
         </Button>
       )}
@@ -636,20 +665,14 @@ function McpEditor({
     if (Object.keys(e).length) return;
     setBusy(true);
     try {
-      await api.updateMcpServer(
+      const saved = await api.updateMcpServer(
         orgId,
         server.id,
         buildMcpBody(draft, { editing: true, original: server }),
       );
       refresh();
       toast.push({ tone: 'ok', text: t('mcpSaved') });
-      setDraft((d) => ({
-        ...d,
-        headerValue: '',
-        headerSwap: false,
-        clientSecret: '',
-        env: d.env.map((r) => ({ ...r, value: '', swapping: false })),
-      }));
+      setDraft(draftFromMcp(saved));
     } catch (err) {
       if (err instanceof ApiError && err.code === 'name_taken')
         setNameTaken(true);
@@ -663,6 +686,7 @@ function McpEditor({
       <OauthBanner
         server={server}
         canEdit
+        connecting={connect.busyId === server.id}
         onConnect={() => void connect(server.id)}
       />
       <McpFields
@@ -735,30 +759,32 @@ function ConnRow({
   children: React.ReactNode;
   side: React.ReactNode;
 }) {
-  return (
-    // biome-ignore lint/a11y/useSemanticElements: linha com botões aninhados
-    <div
-      className={`ay-trow ay-conn-row${clickable ? ' clickable' : ''}${picked ? ' picked' : ''}`}
-      data-testid="connection-row"
-      {...(clickable
-        ? {
-            role: 'button' as const,
-            tabIndex: 0,
-            onClick: onOpen,
-            onKeyDown: (e: React.KeyboardEvent) => {
-              if (e.target !== e.currentTarget) return;
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault();
-                onOpen();
-              }
-            },
-          }
-        : {})}
-    >
+  const body = (
+    <>
       <span className="ay-ico" aria-hidden="true">
         {icon}
       </span>
       <div className="ay-trow-main">{children}</div>
+    </>
+  );
+  return (
+    <div
+      className={`ay-trow ay-conn-row${clickable ? ' clickable' : ''}${picked ? ' picked' : ''}`}
+      data-testid="connection-row"
+    >
+      {clickable ? (
+        <button
+          type="button"
+          className="ay-conn-open"
+          data-testid="connection-open"
+          aria-pressed={picked}
+          onClick={onOpen}
+        >
+          {body}
+        </button>
+      ) : (
+        <div className="ay-conn-open">{body}</div>
+      )}
       <div className="ay-conn-side">{side}</div>
     </div>
   );
@@ -872,10 +898,8 @@ export function McpSection({
                     <Button
                       variant="secondary"
                       size="sm"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        void connect(s.id);
-                      }}
+                      loading={connect.busyId === s.id}
+                      onClick={() => void connect(s.id)}
                     >
                       {s.oauthStatus === 'expired'
                         ? t('mcpReconnect')
@@ -1224,13 +1248,10 @@ function CliEditor({
     setBusy(true);
     try {
       const body = buildCliBody(draft, { original: tool });
-      await api.updateCliTool(orgId, tool.id, body);
+      const saved = await api.updateCliTool(orgId, tool.id, body);
       refresh();
       toast.push({ tone: 'ok', text: t('cliSaved') });
-      setDraft((d) => ({
-        ...d,
-        env: d.env.map((r) => ({ ...r, value: '', swapping: false })),
-      }));
+      setDraft(draftFromCli(saved));
       if (body.command !== tool.command && ref)
         void api.checkCliTool(orgId, tool.id, ref.id).then(refresh, () => {});
     } catch (err) {
@@ -1317,11 +1338,11 @@ export function CliSection({
   const panel = usePanel();
   const [creating, setCreating] = useState(false);
   const [picked, setPicked] = useState<string | null>(null);
-  const { agents, ref } = useReferenceAgent(api, orgId);
+  const { agents, ref, settled } = useReferenceAgent(api, orgId);
   const tools = useQuery({
     queryKey: [...cliToolsKey(orgId), ref?.id ?? null],
     queryFn: () => api.cliTools(orgId, ref?.id),
-    enabled: !!orgId && agents !== undefined,
+    enabled: !!orgId && settled,
   });
   const current = tools.data?.find((c) => c.id === picked);
   const open = (id: string) => {

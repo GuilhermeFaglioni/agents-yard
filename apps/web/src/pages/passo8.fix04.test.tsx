@@ -1,7 +1,7 @@
 import '../testDom';
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
-import { QueryClient, useQuery } from '@tanstack/react-query';
 import { readFileSync } from 'node:fs';
+import { QueryClient, useQuery } from '@tanstack/react-query';
 import type { ChatApi } from '../chat/api';
 import { createFakeChat } from '../chat/fakes';
 import type { AgentDTO } from '../chat/types';
@@ -99,7 +99,9 @@ describe('linhas de MCP: sem botão dentro de botão', () => {
     expect(connect).toHaveBeenCalledTimes(1);
     release({ authorizationUrl: 'https://auth.exemplo.dev/authorize?state=x' });
     await waitFor(() => expect(open).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect((btn as HTMLButtonElement).disabled).toBe(false));
+    await waitFor(() =>
+      expect((btn as HTMLButtonElement).disabled).toBe(false),
+    );
   });
 });
 
@@ -195,7 +197,9 @@ describe('editar MCP: alternar transporte e autenticação', () => {
     view({ ...api, updateMcpServer: update } as ChatApi, 'mcps');
     await openRow('servidor-teste');
     const panel = await screen.findByTestId('connection-editor');
-    fireEvent.click(within(panel).getByRole('tab', { name: T('mcpTypeStdio') }));
+    fireEvent.click(
+      within(panel).getByRole('tab', { name: T('mcpTypeStdio') }),
+    );
     expect(within(panel).queryByLabelText(T('mcpUrl'))).toBeNull();
     fireEvent.change(within(panel).getByLabelText(T('mcpCommand')), {
       target: { value: 'node' },
@@ -218,7 +222,9 @@ describe('editar MCP: alternar transporte e autenticação', () => {
     view({ ...api, updateMcpServer: update } as ChatApi, 'mcps');
     await openRow('servidor-teste');
     let panel = await screen.findByTestId('connection-editor');
-    fireEvent.click(within(panel).getByRole('tab', { name: T('mcpAuthOauth') }));
+    fireEvent.click(
+      within(panel).getByRole('tab', { name: T('mcpAuthOauth') }),
+    );
     fireEvent.click(within(panel).getByText(T('agentSave')));
     await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
     expect(update.mock.calls[0]?.[2]).toMatchObject({ auth: 'oauth' });
@@ -227,7 +233,9 @@ describe('editar MCP: alternar transporte e autenticação', () => {
     view({ ...api, updateMcpServer: update } as ChatApi, 'mcps');
     await openRow('Notion');
     panel = await screen.findByTestId('connection-editor');
-    fireEvent.click(within(panel).getByRole('tab', { name: T('mcpAuthHeader') }));
+    fireEvent.click(
+      within(panel).getByRole('tab', { name: T('mcpAuthHeader') }),
+    );
     fireEvent.click(within(panel).getByText(T('agentSave')));
     expect(await within(panel).findByText(T('mcpErrHeader'))).toBeTruthy();
     expect(update).toHaveBeenCalledTimes(1);

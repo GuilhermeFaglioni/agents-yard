@@ -1,10 +1,11 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChatApi } from '../chat/api';
 import type { AgentDTO, CliToolDTO, McpServerDTO } from '../chat/types';
 import { cliToolsKey, mcpServersKey } from '../connections/cache';
 import { cliUsable, mcpUsable } from '../connections/model';
-import { applyTeamEvent } from '../team/teamCache';
+import { agentsKey, applyTeamEvent } from '../team/teamCache';
 import { Skeleton } from '../ui/Skeleton';
 import { Tag } from '../ui/Tag';
 import { useToast } from '../ui/Toast';
@@ -17,6 +18,7 @@ function ConnRow({
   name,
   on,
   locked,
+  busy,
   sub,
   tags,
   onToggle,
@@ -25,6 +27,7 @@ function ConnRow({
   name: string;
   on: boolean;
   locked: boolean;
+  busy: boolean;
   sub: React.ReactNode;
   tags: React.ReactNode;
   onToggle: () => void;
@@ -45,9 +48,10 @@ function ConnRow({
         className="ay-switch"
         aria-label={name}
         aria-checked={on}
-        aria-disabled={locked || undefined}
+        aria-disabled={locked || busy || undefined}
+        aria-busy={busy || undefined}
         onClick={() => {
-          if (!locked) onToggle();
+          if (!locked && !busy) onToggle();
         }}
       />
     </div>
@@ -78,6 +82,7 @@ export function AgentConnectionsTab({
   const { t } = useTranslation();
   const qc = useQueryClient();
   const toast = useToast();
+  const [saving, setSaving] = useState(false);
   const mcps = useQuery({
     queryKey: mcpServersKey(orgId),
     queryFn: () => api.mcpServers(orgId),
@@ -92,18 +97,28 @@ export function AgentConnectionsTab({
 
   const linkedMcp = new Set(agent.mcpServerIds);
   const linkedCli = new Set(agent.cliToolIds);
-  const putAgent = (next: Partial<AgentDTO>) =>
+  /** Mescla sobre o agente mais recente do cache, não sobre a prop (pode ter ficado velha durante o request). */
+  const putAgent = (next: Partial<AgentDTO>) => {
+    const latest =
+      qc
+        .getQueryData<AgentDTO[]>(agentsKey(orgId))
+        ?.find((a) => a.id === agent.id) ?? agent;
     applyTeamEvent(qc, orgId, {
       type: 'agent.updated',
-      agent: { ...agent, ...next },
+      agent: { ...latest, ...next },
     });
-  const save = async (run: () => Promise<void>, next: Partial<AgentDTO>) => {
+  };
+  const save = async (run: () => Promise<unknown>, next: Partial<AgentDTO>) => {
+    if (saving) return;
+    setSaving(true);
     try {
       await run();
       putAgent(next);
       toast.push({ tone: 'ok', text: t('connSaved') });
     } catch {
       toast.push({ tone: 'bad', text: t('connSaveFailed') });
+    } finally {
+      setSaving(false);
     }
   };
   const toggleMcp = (m: McpServerDTO) => {
@@ -194,6 +209,7 @@ export function AgentConnectionsTab({
             name={m.name}
             on={linked}
             locked={locked}
+            busy={saving}
             onToggle={() => toggleMcp(m)}
             sub={
               bad ? (
@@ -258,6 +274,7 @@ export function AgentConnectionsTab({
             name={c.name}
             on={linked}
             locked={locked}
+            busy={saving}
             onToggle={() => toggleCli(c)}
             sub={
               bad ? t('connInstallHint', { command: c.command }) : c.description

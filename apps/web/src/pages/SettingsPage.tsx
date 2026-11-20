@@ -76,6 +76,7 @@ export function SettingsView({
       <div className="ay-toolbar">
         <SegmentedControl
           idPrefix="settings-tab"
+          scrollable
           ariaLabel={t('settings')}
           value={current}
           onChange={pick}
