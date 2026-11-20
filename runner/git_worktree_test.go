@@ -110,6 +110,22 @@ func TestGitPrivateCreateRequiresCredentialBeforeCreatingWorktree(t *testing.T) 
 	}
 }
 
+func TestGitLabCredentialHelperUsesAuthGitCredential(t *testing.T) {
+	bin := t.TempDir()
+	glab := filepath.Join(bin, "glab")
+	if err := os.WriteFile(glab, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	helper, err := gitCredentialHelper("glab")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(helper, " auth git-credential") {
+		t.Fatalf("glab credential helper = %q", helper)
+	}
+}
+
 func TestGitWorktreeRejectsSymlinkedTeamDirectory(t *testing.T) {
 	root := t.TempDir()
 	escape := t.TempDir()

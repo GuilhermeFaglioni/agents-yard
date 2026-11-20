@@ -187,7 +187,7 @@ func gitCredentialHelper(command string) (string, error) {
 		return "", fmt.Errorf("git_credentials_required")
 	}
 	safeCommand := "'" + strings.ReplaceAll(command, "'", "'\\''") + "'"
-	if filepath.Base(command) == "gh" {
+	if filepath.Base(command) == "gh" || filepath.Base(command) == "glab" {
 		return "!" + safeCommand + " auth git-credential", nil
 	}
 	return "!" + safeCommand + " git-credential", nil

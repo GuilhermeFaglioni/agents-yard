@@ -841,6 +841,27 @@ export function createApp({
         { error: { code: 'name_taken', message: 'Name is already taken' } },
         409,
       );
+    if (
+      (databaseError.code === '23505' ||
+        databaseError.cause?.code === '23505') &&
+      [
+        'mcp_servers_org_preset_key_unique',
+        'cli_tools_org_preset_key_unique',
+      ].includes(
+        String(
+          databaseError.constraint ?? databaseError.cause?.constraint ?? '',
+        ),
+      )
+    )
+      return c.json(
+        {
+          error: {
+            code: 'preset_already_installed',
+            message: 'Connector preset is already installed',
+          },
+        },
+        409,
+      );
     if (error instanceof EngineError) {
       const status =
         error.code === 'ValidationError'
@@ -3108,9 +3129,9 @@ export function createApp({
       process.env.BETTER_AUTH_URL ??
       'http://localhost:3000';
     try {
-      return `${new URL(raw).origin}/settings?tab=mcps`;
+      return `${new URL(raw).origin}/settings?tab=connectors&kind=mcp`;
     } catch {
-      return 'http://localhost:3000/settings?tab=mcps';
+      return 'http://localhost:3000/settings?tab=connectors&kind=mcp';
     }
   };
   /** Página estática do callback OAuth: nada da query é refletido; CSP restrita com nonce para o redirecionamento. */
@@ -3337,11 +3358,53 @@ export function createApp({
     if (!existing)
       throw new HttpError(404, 'not_found', 'MCP server not found');
     const patch = body.data;
+    const preset = existing.presetKey
+      ? connectorCatalog.find((entry) => entry.key === existing.presetKey)
+      : undefined;
+    if (preset?.kind === 'mcp') {
+      const declaredHeaders = preset.secretFields
+        .map((field) => field.header)
+        .filter((header): header is string => Boolean(header));
+      const declaredEnv = preset.secretFields
+        .filter((field) => !field.header)
+        .map((field) => field.name);
+      if (
+        (patch.headers &&
+          Object.keys(patch.headers).some(
+            (key) => !declaredHeaders.includes(key),
+          )) ||
+        (patch.env &&
+          (preset.transport === 'http' ||
+            Object.keys(patch.env).some((key) => !declaredEnv.includes(key))))
+      )
+        throw new HttpError(
+          400,
+          'invalid_secrets',
+          'Secret field is not supported by this preset',
+        );
+    }
     if (
       existing.presetKey &&
       (['url', 'command', 'args', 'transport', 'auth'] as const).some(
-        (field) =>
-          patch[field] !== undefined && patch[field] !== existing[field],
+        (field) => {
+          if (patch[field] === undefined) return false;
+          if (
+            field === 'args' &&
+            JSON.stringify(patch.args) === JSON.stringify(existing.args)
+          )
+            return false;
+          if (
+            field === 'auth' &&
+            (patch.auth === 'none' || patch.auth === 'header') &&
+            (existing.auth === 'none' || existing.auth === 'header') &&
+            preset?.kind === 'mcp' &&
+            preset.secretFields.some(
+              (secretField) => secretField.header && secretField.optional,
+            )
+          )
+            return false;
+          return patch[field] !== existing[field];
+        },
       )
     )
       throw new HttpError(
@@ -3409,7 +3472,14 @@ export function createApp({
           (auth !== 'oauth' &&
             (patch.oauthClientId !== undefined ||
               patch.oauthClientSecret !== undefined)) ||
-          (auth === 'header' && !headersCiphertext) ||
+          (auth === 'header' &&
+            !headersCiphertext &&
+            !(
+              preset?.kind === 'mcp' &&
+              preset.secretFields.some(
+                (field) => field.header && field.optional,
+              )
+            )) ||
           (auth !== 'header' && headersCiphertext) ||
           patch.env !== undefined)) ||
       (transport === 'stdio' &&
@@ -3522,37 +3592,6 @@ export function createApp({
     });
     return c.body(null, 204);
   });
-  const cliAvailability = async (
-    orgId: string,
-    cliToolId: string,
-    agentId: string | undefined,
-    updatedAt: Date,
-  ): Promise<'installed' | 'missing' | 'unknown'> => {
-    if (!agentId) return 'unknown';
-    const [agent] = await db
-      .select({ machineId: schema.agents.machineId })
-      .from(schema.agents)
-      .where(
-        and(
-          eq(schema.agents.id, agentId),
-          eq(schema.agents.orgId, orgId),
-          isNull(schema.agents.deletedAt),
-        ),
-      );
-    if (!agent?.machineId) return 'unknown';
-    const [status] = await db
-      .select()
-      .from(schema.cliToolMachineStatus)
-      .where(
-        and(
-          eq(schema.cliToolMachineStatus.cliToolId, cliToolId),
-          eq(schema.cliToolMachineStatus.machineId, agent.machineId),
-        ),
-      );
-    return status && status.checkedAt >= updatedAt
-      ? (status.availability as 'installed' | 'missing')
-      : 'unknown';
-  };
   app.get('/api/orgs/:orgId/connectors/catalog', async (c) => {
     const orgId = c.req.param('orgId');
     await requireOrg(orgId, c.get('session').user.id);
@@ -3576,37 +3615,58 @@ export function createApp({
             ),
           )
       : [];
+    const statusRows =
+      availabilityAgent?.machineId && clis.length
+        ? await db
+            .select()
+            .from(schema.cliToolMachineStatus)
+            .where(
+              and(
+                inArray(
+                  schema.cliToolMachineStatus.cliToolId,
+                  clis.map((cli) => cli.id),
+                ),
+                eq(
+                  schema.cliToolMachineStatus.machineId,
+                  availabilityAgent.machineId,
+                ),
+              ),
+            )
+        : [];
     return c.json({
-      connectors: await Promise.all(
-        connectorCatalog.map(async (preset) => {
-          const installed =
-            preset.kind === 'mcp'
-              ? mcps.find((row) => row.presetKey === preset.key)
-              : clis.find((row) => row.presetKey === preset.key);
-          return {
-            ...preset,
-            installed: installed ? { id: installed.id } : null,
-            ...(installed && preset.kind === 'mcp'
-              ? {
-                  oauthStatus: (installed as (typeof mcps)[number]).oauthStatus,
-                }
-              : {}),
-            ...(installed &&
-            preset.kind === 'cli' &&
-            agentId &&
-            availabilityAgent?.machineId
-              ? {
-                  availability: await cliAvailability(
-                    orgId,
-                    installed.id,
-                    agentId,
-                    (installed as (typeof clis)[number]).updatedAt,
-                  ),
-                }
-              : {}),
-          };
-        }),
-      ),
+      connectors: connectorCatalog.map((preset) => {
+        const installed =
+          preset.kind === 'mcp'
+            ? mcps.find((row) => row.presetKey === preset.key)
+            : clis.find((row) => row.presetKey === preset.key);
+        return {
+          ...preset,
+          installed: installed ? { id: installed.id } : null,
+          ...(installed && preset.kind === 'mcp'
+            ? {
+                oauthStatus: (installed as (typeof mcps)[number]).oauthStatus,
+                auth: (installed as (typeof mcps)[number]).auth,
+              }
+            : {}),
+          ...(installed &&
+          preset.kind === 'cli' &&
+          agentId &&
+          availabilityAgent?.machineId
+            ? {
+                availability: (() => {
+                  const status = statusRows.find(
+                    (row) => row.cliToolId === installed.id,
+                  );
+                  return status &&
+                    status.checkedAt >=
+                      (installed as (typeof clis)[number]).updatedAt
+                    ? (status.availability as 'installed' | 'missing')
+                    : 'unknown';
+                })(),
+              }
+            : {}),
+        };
+      }),
     });
   });
   app.post('/api/orgs/:orgId/connectors/catalog/:key/install', async (c) => {
@@ -3669,7 +3729,9 @@ export function createApp({
     if (
       preset.kind === 'mcp' &&
       input.authMode === 'token' &&
-      !Object.keys(input.secrets ?? {}).length
+      preset.secretFields.some(
+        (field) => !field.optional && !input.secrets?.[field.name]?.trim(),
+      )
     )
       throw new HttpError(
         400,
@@ -3679,12 +3741,20 @@ export function createApp({
     if (
       preset.kind === 'cli' &&
       !preset.loginHint &&
-      preset.envFields.some((f) => !f.optional && !input.secrets?.[f.name])
+      preset.envFields.some(
+        (field) => !field.optional && !input.secrets?.[field.name]?.trim(),
+      )
     )
       throw new HttpError(
         400,
         'invalid_secrets',
         'Required credential is missing',
+      );
+    if (Object.values(input.secrets ?? {}).some((value) => !value.trim()))
+      throw new HttpError(
+        400,
+        'invalid_secrets',
+        'Secret values must not be blank',
       );
     const duplicate =
       preset.kind === 'mcp'
@@ -3720,7 +3790,15 @@ export function createApp({
           ? 'header'
           : input.authMode === 'oauth'
             ? 'oauth'
-            : preset.auth;
+            : preset.auth === 'header' &&
+                preset.secretFields.some(
+                  (field) => field.header && field.optional,
+                ) &&
+                !preset.secretFields.some((field) =>
+                  input.secrets?.[field.name]?.trim(),
+                )
+              ? 'none'
+              : preset.auth;
       const headers: Record<string, string> = {};
       const secretEnv: Record<string, string> = {};
       for (const field of preset.secretFields) {
@@ -3797,6 +3875,37 @@ export function createApp({
     await publishTeamEvent({ type: 'cli_tool.updated', orgId, cliToolId: id });
     return c.json(cliDTO(row), 201);
   });
+  const cliAvailability = async (
+    orgId: string,
+    cliToolId: string,
+    agentId: string | undefined,
+    updatedAt: Date,
+  ): Promise<'installed' | 'missing' | 'unknown'> => {
+    if (!agentId) return 'unknown';
+    const [agent] = await db
+      .select({ machineId: schema.agents.machineId })
+      .from(schema.agents)
+      .where(
+        and(
+          eq(schema.agents.id, agentId),
+          eq(schema.agents.orgId, orgId),
+          isNull(schema.agents.deletedAt),
+        ),
+      );
+    if (!agent?.machineId) return 'unknown';
+    const [status] = await db
+      .select()
+      .from(schema.cliToolMachineStatus)
+      .where(
+        and(
+          eq(schema.cliToolMachineStatus.cliToolId, cliToolId),
+          eq(schema.cliToolMachineStatus.machineId, agent.machineId),
+        ),
+      );
+    return status && status.checkedAt >= updatedAt
+      ? (status.availability as 'installed' | 'missing')
+      : 'unknown';
+  };
   app.get('/api/orgs/:orgId/cli-tools', async (c) => {
     const orgId = c.req.param('orgId');
     await requireOrg(orgId, c.get('session').user.id);
@@ -3961,6 +4070,29 @@ export function createApp({
       .where(and(eq(schema.cliTools.id, id), eq(schema.cliTools.orgId, orgId)));
     if (!existingCli)
       throw new HttpError(404, 'not_found', 'CLI tool not found');
+    if (existingCli.presetKey) {
+      const preset = connectorCatalog.find(
+        (entry) => entry.key === existingCli.presetKey,
+      );
+      if (
+        preset?.kind === 'cli' &&
+        patch.env &&
+        Object.keys(patch.env).some(
+          (key) => !preset.envFields.some((field) => field.name === key),
+        )
+      )
+        throw new HttpError(
+          400,
+          'invalid_secrets',
+          'Secret field is not supported by this preset',
+        );
+      if (patch.env && Object.values(patch.env).some((value) => !value.trim()))
+        throw new HttpError(
+          400,
+          'invalid_secrets',
+          'Secret values must not be blank',
+        );
+    }
     if (
       existingCli.presetKey &&
       patch.command !== undefined &&

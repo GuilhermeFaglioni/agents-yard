@@ -181,6 +181,388 @@ describe('server API', () => {
     else process.env.SECRETS_KEY = previousKey;
   });
 
+  it('keeps installed MCP auth in the catalog and allows optional Context7 credentials to be edited', async () => {
+    const previousKey = process.env.SECRETS_KEY;
+    process.env.SECRETS_KEY = Buffer.alloc(32, 11).toString('base64');
+    try {
+      const { db, app, eventBus } = await fixture();
+      const published: unknown[] = [];
+      await eventBus.subscribe((event) => {
+        published.push(event);
+      });
+      const owner = await createTestSession(db);
+      const { orgId } = await addMemberChannel(db, owner.user.id, {
+        agent: true,
+      });
+      const headers = {
+        cookie: owner.cookie,
+        origin: 'http://localhost:3000',
+        'content-type': 'application/json',
+      };
+      const installedGithub = await app.request(
+        `/api/orgs/${orgId}/connectors/catalog/github-mcp/install`,
+        {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            authMode: 'token',
+            secrets: { GITHUB_PAT: 'ghp_test' },
+          }),
+        },
+      );
+      expect(installedGithub.status).toBe(201);
+      const githubDto = (await installedGithub.json()) as { id: string };
+      const listed = await app.request(
+        `/api/orgs/${orgId}/connectors/catalog`,
+        { headers },
+      );
+      const githubPreset = (
+        (await listed.json()) as {
+          connectors: Array<{ key: string; auth?: string }>;
+        }
+      ).connectors.find((preset) => preset.key === 'github-mcp');
+      expect(githubPreset?.auth).toBe('header');
+      expect(JSON.stringify(published)).not.toContain('ghp_test');
+      const oauthOrg = await addMemberChannel(db, owner.user.id);
+      const installedOauth = await app.request(
+        `/api/orgs/${oauthOrg.orgId}/connectors/catalog/github-mcp/install`,
+        { method: 'POST', headers, body: JSON.stringify({ authMode: 'oauth' }) },
+      );
+      expect(installedOauth.status).toBe(201);
+      const oauthCatalog = await app.request(
+        `/api/orgs/${oauthOrg.orgId}/connectors/catalog`,
+        { headers },
+      );
+      const oauthPreset = (
+        (await oauthCatalog.json()) as {
+          connectors: Array<{ key: string; auth?: string }>;
+        }
+      ).connectors.find((preset) => preset.key === 'github-mcp');
+      expect(oauthPreset?.auth).toBe('oauth');
+
+      const installedContext7 = await app.request(
+        `/api/orgs/${orgId}/connectors/catalog/context7-mcp/install`,
+        {
+          method: 'POST',
+          headers,
+          body: '{}',
+        },
+      );
+      expect(installedContext7.status).toBe(201);
+      const context7Dto = (await installedContext7.json()) as {
+        id: string;
+        auth: string;
+      };
+      expect(context7Dto.auth).toBe('none');
+      const edited = await app.request(
+        `/api/orgs/${orgId}/mcp-servers/${context7Dto.id}`,
+        {
+          method: 'PATCH',
+          headers,
+          body: JSON.stringify({ name: 'Context7-editavel', trusted: true }),
+        },
+      );
+      expect(edited.status).toBe(200);
+      expect(await edited.json()).toMatchObject({
+        name: 'Context7-editavel',
+        trusted: true,
+      });
+      const switched = await app.request(
+        `/api/orgs/${orgId}/mcp-servers/${context7Dto.id}`,
+        {
+          method: 'PATCH',
+          headers,
+          body: JSON.stringify({ auth: 'header' }),
+        },
+      );
+      expect(switched.status).toBe(200);
+
+      const playwright = await app.request(
+        `/api/orgs/${orgId}/connectors/catalog/playwright-mcp/install`,
+        {
+          method: 'POST',
+          headers,
+          body: '{}',
+        },
+      );
+      expect(playwright.status).toBe(201);
+      const playwrightDto = (await playwright.json()) as { id: string };
+      expect(playwrightDto).toMatchObject({
+        presetKey: 'playwright-mcp',
+        transport: 'stdio',
+        command: 'npx',
+        args: ['-y', '@playwright/mcp@latest'],
+      });
+      const sameArgs = await app.request(
+        `/api/orgs/${orgId}/mcp-servers/${playwrightDto.id}`,
+        {
+          method: 'PATCH',
+          headers,
+          body: JSON.stringify({ args: ['-y', '@playwright/mcp@latest'] }),
+        },
+      );
+      expect(sameArgs.status).toBe(200);
+      const lockedTransport = await app.request(
+        `/api/orgs/${orgId}/mcp-servers/${playwrightDto.id}`,
+        {
+          method: 'PATCH',
+          headers,
+          body: JSON.stringify({ transport: 'http' }),
+        },
+      );
+      expect(lockedTransport.status).toBe(400);
+      expect(
+        ((await lockedTransport.json()) as { error: { code: string } }).error
+          .code,
+      ).toBe('preset_field_locked');
+
+      const unsupportedHeader = await app.request(
+        `/api/orgs/${orgId}/mcp-servers/${context7Dto.id}`,
+        {
+          method: 'PATCH',
+          headers,
+          body: JSON.stringify({ headers: { 'X-Undeclared': 'secret' } }),
+        },
+      );
+      expect(unsupportedHeader.status).toBe(400);
+      const forbiddenEnv = await app.request(
+        `/api/orgs/${orgId}/mcp-servers/${context7Dto.id}`,
+        {
+          method: 'PATCH',
+          headers,
+          body: JSON.stringify({ env: { CONTEXT7_API_KEY: 'secret' } }),
+        },
+      );
+      expect(forbiddenEnv.status).toBe(400);
+      const lockedAuth = await app.request(
+        `/api/orgs/${orgId}/mcp-servers/${githubDto.id}`,
+        {
+          method: 'PATCH',
+          headers,
+          body: JSON.stringify({ auth: 'oauth' }),
+        },
+      );
+      expect(lockedAuth.status).toBe(400);
+      expect(
+        ((await lockedAuth.json()) as { error: { code: string } }).error.code,
+      ).toBe('preset_field_locked');
+      const blankToken = await app.request(
+        `/api/orgs/${orgId}/connectors/catalog/github-mcp/install`,
+        {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            authMode: 'token',
+            secrets: { GITHUB_PAT: '  ' },
+          }),
+        },
+      );
+      expect(blankToken.status).toBe(400);
+      const undeclaredInstallSecret = await app.request(
+        `/api/orgs/${orgId}/connectors/catalog/github-mcp/install`,
+        {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            authMode: 'token',
+            secrets: { UNKNOWN_TOKEN: 'value' },
+          }),
+        },
+      );
+      expect(undeclaredInstallSecret.status).toBe(400);
+    } finally {
+      if (previousKey === undefined) delete process.env.SECRETS_KEY;
+      else process.env.SECRETS_KEY = previousKey;
+    }
+  }, 20_000);
+
+  it('rejects catalog installation by non-owners and blank required CLI secrets', async () => {
+    const previousKey = process.env.SECRETS_KEY;
+    process.env.SECRETS_KEY = Buffer.alloc(32, 12).toString('base64');
+    try {
+      const { db, app } = await fixture();
+      const owner = await createTestSession(db);
+      const { orgId } = await addMemberChannel(db, owner.user.id, {
+        agent: true,
+      });
+      const member = await createTestSession(db);
+      await db
+        .insert(schema.members)
+        .values({ id: newId(), orgId, userId: member.user.id, role: 'member' });
+      const ownerHeaders = {
+        cookie: owner.cookie,
+        origin: 'http://localhost:3000',
+        'content-type': 'application/json',
+      };
+      const memberHeaders = { ...ownerHeaders, cookie: member.cookie };
+      const forbidden = await app.request(
+        `/api/orgs/${orgId}/connectors/catalog/github-mcp/install`,
+        {
+          method: 'POST',
+          headers: memberHeaders,
+          body: '{}',
+        },
+      );
+      expect(forbidden.status).toBe(403);
+      const blankSecret = await app.request(
+        `/api/orgs/${orgId}/connectors/catalog/vercel/install`,
+        {
+          method: 'POST',
+          headers: ownerHeaders,
+          body: JSON.stringify({ secrets: { VERCEL_TOKEN: '   ' } }),
+        },
+      );
+      expect(blankSecret.status).toBe(400);
+      const loginHintCli = await app.request(
+        `/api/orgs/${orgId}/connectors/catalog/gh/install`,
+        {
+          method: 'POST',
+          headers: ownerHeaders,
+          body: '{}',
+        },
+      );
+      expect(loginHintCli.status).toBe(201);
+      const ghCli = (await loginHintCli.json()) as {
+        id: string;
+        presetKey: string;
+      };
+      expect(ghCli.presetKey).toBe('gh');
+      const [agent] = await db
+        .select()
+        .from(schema.agents)
+        .where(eq(schema.agents.orgId, orgId));
+      if (!agent) throw new Error('fixture agent not found');
+      const machineId = newId();
+      await db
+        .insert(schema.machines)
+        .values({
+          id: machineId,
+          orgId,
+          name: 'catalog runner',
+          tokenHash: newId(),
+        });
+      await db
+        .update(schema.agents)
+        .set({ machineId })
+        .where(eq(schema.agents.id, agent.id));
+      await db.insert(schema.cliToolMachineStatus).values({
+        cliToolId: ghCli.id,
+        machineId,
+        availability: 'installed',
+        checkedAt: new Date(),
+      });
+      const withAvailability = await app.request(
+        `/api/orgs/${orgId}/connectors/catalog?agentId=${agent.id}`,
+        { headers: ownerHeaders },
+      );
+      const ghAvailability = (
+        (await withAvailability.json()) as {
+          connectors: Array<{ key: string; availability?: string }>;
+        }
+      ).connectors.find((entry) => entry.key === 'gh');
+      expect(ghAvailability?.availability).toBe('installed');
+      const team = await app.request(`/api/orgs/${orgId}/teams`, {
+        method: 'POST',
+        headers: ownerHeaders,
+        body: JSON.stringify({
+          name: 'Dev team',
+          kind: 'dev',
+          leaderAgentId: agent.id,
+          gitCredentialCliId: ghCli.id,
+        }),
+      });
+      expect(team.status).toBe(201);
+      const validCliSecret = await app.request(
+        `/api/orgs/${orgId}/connectors/catalog/vercel/install`,
+        {
+          method: 'POST',
+          headers: ownerHeaders,
+          body: JSON.stringify({ secrets: { VERCEL_TOKEN: 'valid-token' } }),
+        },
+      );
+      expect(validCliSecret.status).toBe(201);
+      const vercelDto = (await validCliSecret.json()) as { id: string };
+      const lockedCliCommand = await app.request(
+        `/api/orgs/${orgId}/cli-tools/${vercelDto.id}`,
+        {
+          method: 'PATCH',
+          headers: ownerHeaders,
+          body: JSON.stringify({ command: 'node' }),
+        },
+      );
+      expect(lockedCliCommand.status).toBe(400);
+      expect(
+        ((await lockedCliCommand.json()) as { error: { code: string } }).error
+          .code,
+      ).toBe('preset_field_locked');
+    } finally {
+      if (previousKey === undefined) delete process.env.SECRETS_KEY;
+      else process.env.SECRETS_KEY = previousKey;
+    }
+  }, 20_000);
+
+  it('maps a concurrent duplicate connector install to a stable 409', async () => {
+    const { db, app } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, owner.user.id);
+    const headers = {
+      cookie: owner.cookie,
+      origin: 'http://localhost:3000',
+      'content-type': 'application/json',
+    };
+    const install = () =>
+      app.request(
+        `/api/orgs/${orgId}/connectors/catalog/context7-mcp/install`,
+        {
+          method: 'POST',
+          headers,
+          body: '{}',
+        },
+      );
+    const responses = await Promise.all([install(), install()]);
+    expect(responses.map((response) => response.status).sort()).toEqual([
+      201, 409,
+    ]);
+    const conflict = responses.find((response) => response.status === 409);
+    expect(await conflict?.json()).toMatchObject({
+      error: { code: 'preset_already_installed' },
+    });
+  }, 20_000);
+
+  it('fails closed when installing a connector secret without SECRETS_KEY', async () => {
+    const previousKey = process.env.SECRETS_KEY;
+    delete process.env.SECRETS_KEY;
+    try {
+      const { db, app } = await fixture();
+      const owner = await createTestSession(db);
+      const { orgId } = await addMemberChannel(db, owner.user.id);
+      const response = await app.request(
+        `/api/orgs/${orgId}/connectors/catalog/github-mcp/install`,
+        {
+          method: 'POST',
+          headers: {
+            cookie: owner.cookie,
+            origin: 'http://localhost:3000',
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify({
+            authMode: 'token',
+            secrets: { GITHUB_PAT: 'secret-value' },
+          }),
+        },
+      );
+      expect(response.status).toBe(500);
+      const stored = await db
+        .select()
+        .from(schema.mcpServers)
+        .where(eq(schema.mcpServers.orgId, orgId));
+      expect(stored).toHaveLength(0);
+    } finally {
+      if (previousKey === undefined) delete process.env.SECRETS_KEY;
+      else process.env.SECRETS_KEY = previousKey;
+    }
+  }, 20_000);
+
   it('03-A1/03-A2/03-A4: owner CRUDs skills, validates one scope, imports SKILL.md, and keeps metadata safe', async () => {
     const { db, app, eventBus } = await fixture();
     const published: unknown[] = [];
@@ -5067,7 +5449,7 @@ describe('server API', () => {
       const page = await completed.text();
       expect(page).toContain('Conexão concluída');
       expect(page).toContain('Connection complete');
-      expect(page).toContain('http://localhost:5173/settings?tab=mcps');
+      expect(page).toContain('http://localhost:5173/settings?tab=connectors&kind=mcp');
       expect(page).not.toContain('one-time-code');
       expect(page).not.toContain(state ?? 'no-state');
       const [stored] = await db

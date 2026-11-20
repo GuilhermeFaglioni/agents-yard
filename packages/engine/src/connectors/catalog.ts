@@ -121,7 +121,7 @@ export const connectorCatalog: readonly ConnectorPreset[] = [
     'gh',
     'https://cli.github.com/manual/',
     'brew install gh',
-    'sudo apt install gh',
+    '(type -p wget >/dev/null || (sudo apt update && sudo apt install wget -y)) && sudo mkdir -p -m 755 /etc/apt/keyrings && out=$(mktemp) && wget -nv -O$out https://cli.github.com/packages/githubcli-archive-keyring.gpg && cat $out | sudo tee /etc/apt/keyrings/githubcli-archive-keyring.gpg > /dev/null && sudo chmod go+r /etc/apt/keyrings/githubcli-archive-keyring.gpg && sudo mkdir -p -m 755 /etc/apt/sources.list.d && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" | sudo tee /etc/apt/sources.list.d/github-cli.list > /dev/null && sudo apt update && sudo apt install gh -y',
     [
       field(
         'GH_TOKEN',
@@ -180,7 +180,7 @@ export const connectorCatalog: readonly ConnectorPreset[] = [
     'supabase',
     'https://supabase.com/docs/guides/local-development/cli/getting-started',
     'brew install supabase/tap/supabase',
-    'brew install supabase/tap/supabase',
+    'curl -fsSL https://raw.githubusercontent.com/supabase/cli/main/install | bash',
     [
       field(
         'SUPABASE_ACCESS_TOKEN',
@@ -199,7 +199,17 @@ export const connectorCatalog: readonly ConnectorPreset[] = [
     'https://docs.stripe.com/stripe-cli',
     'brew install stripe',
     'curl -fsSL https://cli.stripe.com/install.sh | sh',
-    [],
+    [
+      field(
+        'STRIPE_API_KEY',
+        'Chave secreta da Stripe',
+        'Stripe secret key',
+        'Opcional; também pode autenticar com `stripe login`.',
+        'Optional; you can also authenticate with `stripe login`.',
+        'https://dashboard.stripe.com/apikeys',
+        true,
+      ),
+    ],
     'stripe login',
   ),
   cli(
@@ -209,7 +219,17 @@ export const connectorCatalog: readonly ConnectorPreset[] = [
     'https://fly.io/docs/flyctl/install/',
     'brew install flyctl',
     'curl -L https://fly.io/install.sh | sh',
-    [],
+    [
+      field(
+        'FLY_API_TOKEN',
+        'Token da Fly.io',
+        'Fly.io API token',
+        'Opcional; também pode autenticar com `fly auth login`.',
+        'Optional; you can also authenticate with `fly auth login`.',
+        'https://fly.io/user/personal_access_tokens',
+        true,
+      ),
+    ],
     'fly auth login',
   ),
   mcp(
