@@ -35,5 +35,8 @@ Times dev usam `git.worktree.create/remove` e resposta `git.worktree.result`. Es
 `orgId` para confinar operações ao diretório da organização autenticada; create é idempotente por
 time e raiz, remove poda somente o worktree e preserva clone e branch. Erros Git são tipados e não
 repetem URL ou saída de subprocesso, que poderia conter dados sensíveis.
+`invalid_repo_url`, `invalid_git_request` e `unsafe_git_path` são determinísticos e não retryable;
+falhas transitórias de Git são retryable. O servidor persiste remoções pendentes vinculadas à máquina
+canônica e usa backoff quando o runner responde `ok:false`.
 Quando presente, `credentialEnv` acompanha somente o frame autenticado de criação e é aplicado
 somente aos subprocessos Git que chamam o helper CLI; não integra `turn.env` nem o ambiente Bash.

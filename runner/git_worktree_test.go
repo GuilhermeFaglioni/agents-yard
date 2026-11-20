@@ -10,6 +10,7 @@ import (
 )
 
 func TestGitWorktreeCreateAndRemoveAreIdempotent(t *testing.T) {
+	t.Setenv("YARD_ALLOW_FILE_GIT_URL", "1")
 	root := t.TempDir()
 	source := filepath.Join(root, "source")
 	bare := filepath.Join(root, "origin.git")
@@ -66,6 +67,32 @@ func TestGitWorktreeCreateAndRemoveAreIdempotent(t *testing.T) {
 	}
 	if _, err := exec.Command("git", "--git-dir", filepath.Join(root, "orgs", "org-1", "teams", req.TeamID, "repo", ".git"), "show-ref", "--verify", "refs/heads/yard/0123456789ab").Output(); err != nil {
 		t.Fatalf("branch should be retained: %v", err)
+	}
+}
+
+func TestGitBranchRefRejectsOptionAndRevisionInjection(t *testing.T) {
+	for _, ref := range []string{"--upload-pack=evil", "main..evil", "main~1", "main^", "main:other", "main\\evil", "main @{x}", "main\n--help"} {
+		if validGitBranchRef(ref) {
+			t.Errorf("accepted unsafe branch %q", ref)
+		}
+	}
+	for _, ref := range []string{"main", "release/v1.2", "feature_fix"} {
+		if !validGitBranchRef(ref) {
+			t.Errorf("rejected valid branch %q", ref)
+		}
+	}
+}
+
+func TestGitRepoURLRejectsDangerousSchemesAndLeadingDashHost(t *testing.T) {
+	for _, raw := range []string{"ext::sh -c evil", "fd::7", "file:///tmp/repo.git", "https://-host/repo.git", "ssh://-host/repo.git"} {
+		if _, err := validateRepoURL(raw); err == nil {
+			t.Errorf("accepted unsafe repository URL %q", raw)
+		}
+	}
+	for _, raw := range []string{"https://example.test/repo.git", "ssh://git@example.test/repo.git", "git://example.test/repo.git"} {
+		if _, err := validateRepoURL(raw); err != nil {
+			t.Errorf("rejected valid repository URL %q: %v", raw, err)
+		}
 	}
 }
 

@@ -10,7 +10,7 @@ imutável e env secreto disponível apenas ao processo da CLI.
 
 ## §1 Dados
 
-Migração `0022_*` ou posterior (`0021` foi usada pela fatia 01):
+Migração `0023_*` ou posterior (`0021` foi usada pela fatia 01):
 
 - `teams`:
   - `kind text not null default 'general'` com valores `general` e `dev`. É definido na criação e
@@ -45,6 +45,8 @@ Migração `0022_*` ou posterior (`0021` foi usada pela fatia 01):
   significa `unknown`.
 - `agent_mcp_servers` e `agent_cli_tools`: vínculos N:N com FKs e PK composta. Cada agente
   recebe somente configs vinculadas; trocar conjunto é transação substitutiva.
+- `git_worktree_cleanups`: pendências duráveis por `(org_id,team_id,root_task_id)`, vinculadas à
+  máquina canônica e com tentativas/próxima data de retry.
 
 ## §2 Time dev e ambiente compartilhado
 
@@ -58,14 +60,21 @@ Migração `0022_*` ou posterior (`0021` foi usada pela fatia 01):
   `yard/<rootTaskId-12>`. Subtarefas, inclusive atribuídas a agente, usam o mesmo cwd/worktree.
 - Antes de nova raiz, atualiza a referência de `base_branch` no clone e cria worktree da branch
   da tarefa sem reclonar. Ao concluir/cancelar raiz, remove worktree e poda metadados, mantém branch.
-  Clone, worktree create/remove são idempotentes; desconexão deixa ação pendente para retry, sem
-  marcar limpeza concluída.
+  Subtarefas e rejeições de verificação não removem o worktree. Clone, worktree create/remove são
+  idempotentes; desconexão deixa ação pendente persistida e vinculada à máquina canônica para retry
+  com backoff, sem marcar limpeza concluída.
+- O workspace aceita o caminho existente `orgs/<org>/teams/<team>/worktrees/<root12>` sem criá-lo;
+  somente `git.worktree.create` pode criar worktrees. Escrita de turnos dev é liberada no worktree,
+  em `tasks/<root12>`, no diretório do agente, no workspace e em `teams/<team>/.cache`.
 - Configuração de `repo_url` ou `base_branch` alterada enquanto tarefas estão ativas só vale para
   tarefas novas. Worktrees ativos mantêm a configuração/código-base capturado ao iniciar.
 - Repo privado usa uma CLI cadastrada na organização selecionada em `git_credential_cli_id`
   (por exemplo `gh` para GitHub). O runner usa a CLI como credential helper apenas nos subprocessos
   Git de clone/fetch; segredo não entra em `repo_url`, argumentos, prompt ou Bash do agente. Sem
   CLI/credencial válida, preflight retorna `git_credentials_required` antes de criar worktree.
+- `base_branch` é uma ref Git estrita e `repo_url` aceita somente `http`, `https`, `ssh` e `git`;
+  esquemas `ext`/`fd`, hosts iniciados por hífen e credenciais embutidas são recusados. Clone é
+  preparado em diretório temporário irmão e renomeado ao concluir, evitando `repo/` parcial.
 - `kind` não pode ser alterado depois de criado. Time `dev` sem repo/branch válidos não inicia
   tarefa: retorna `409 team_repository_required`.
 
@@ -99,6 +108,9 @@ Migração `0022_*` ou posterior (`0021` foi usada pela fatia 01):
   - `git.worktree.remove {id,teamId,rootTaskId}` remove somente worktree, conserva branch/clone;
   - resposta `git.worktree.result {id,ok,path?}` ou erro tipado. Falhas de Git não apagam clone,
     cache ou outras branches; erros transitórios são retryable.
+- Verificação recebe `verify` e `verifyRoots`; roots de worktree são confinadas à organização.
+  Links simbólicos versionados são ignorados na cópia temporária do verificador. Erros determinísticos
+  (`invalid_repo_url`, `invalid_git_request`, `unsafe_git_path`) não são retryable.
 - O runner grava `mcp-config` temporário com modo `0600`, preserva a ponte `yard`, fecha processos
   e remove temporários ao concluir/cancelar. Nenhum segredo vai para prompt, log, evento de
   ferramenta, transcript, passo ou DTO.

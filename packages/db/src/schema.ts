@@ -180,6 +180,15 @@ export const machines = pgTable('machines', {
   lastSeenAt: timestamp('last_seen_at', { withTimezone: true }),
   createdAt: createdAt(),
 });
+export const gitWorktreeCleanups = pgTable('git_worktree_cleanups', {
+  orgId: text('org_id').notNull().references(() => organizations.id),
+  machineId: text('machine_id').notNull().references(() => machines.id),
+  teamId: text('team_id').notNull(),
+  rootTaskId: text('root_task_id').notNull(),
+  attempts: integer('attempts').notNull().default(0),
+  retryAt: timestamp('retry_at', { withTimezone: true }).notNull().defaultNow(),
+  createdAt: createdAt(),
+}, (table) => [primaryKey({ columns: [table.orgId, table.teamId, table.rootTaskId] })]);
 export const agents = pgTable(
   'agents',
   {

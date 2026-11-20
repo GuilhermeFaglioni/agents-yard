@@ -169,6 +169,13 @@
       "when": 1795160000006,
       "tag": "0023_mcp_oauth_expiry",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1795160060006,
+      "tag": "0024_git_worktree_cleanups",
+      "breakpoints": true
     }
   ]
 }

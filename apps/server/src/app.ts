@@ -338,6 +338,15 @@ const dmInput = z
   .object({ kind: z.enum(['agent', 'member']), id: z.string().min(1) })
   .strict();
 const channelReadInput = z.object({ messageId: z.string().min(1) }).strict();
+const gitBranchInput = z.string().min(1).max(255).refine((ref) =>
+  /^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(ref) && !ref.includes('..') && !ref.includes('//') && !ref.includes('@{') && !ref.endsWith('/') && !ref.endsWith('.') && !ref.endsWith('.lock') && !ref.split('/').some((part) => part.startsWith('.') || part.endsWith('.lock')),
+);
+const gitRepoUrlInput = z.string().url().refine((raw) => {
+  try {
+    const parsed = new URL(raw);
+    return ['http:', 'https:', 'ssh:', 'git:'].includes(parsed.protocol) && !!parsed.hostname && !parsed.hostname.startsWith('-') && !parsed.password && (!parsed.username || (parsed.protocol === 'ssh:' && parsed.username === 'git'));
+  } catch { return false; }
+});
 const teamCreateInput = z
   .object({
     name: z.string().trim().min(1).max(80),
@@ -346,8 +355,8 @@ const teamCreateInput = z
     leaderAgentId: z.string().min(1),
     kind: z.enum(['general', 'dev']).optional(),
     envInstructions: z.string().max(8000).optional(),
-    repoUrl: z.string().url().nullable().optional(),
-    baseBranch: z.string().min(1).max(255).nullable().optional(),
+    repoUrl: gitRepoUrlInput.nullable().optional(),
+    baseBranch: gitBranchInput.nullable().optional(),
     gitCredentialCliId: z.string().min(1).nullable().optional(),
   })
   .strict();
@@ -358,8 +367,8 @@ const teamPatchInput = z
     avatar: z.unknown().nullable().optional(),
     leaderAgentId: z.string().min(1).optional(),
     envInstructions: z.string().max(8000).optional(),
-    repoUrl: z.string().url().nullable().optional(),
-    baseBranch: z.string().min(1).max(255).nullable().optional(),
+    repoUrl: gitRepoUrlInput.nullable().optional(),
+    baseBranch: gitBranchInput.nullable().optional(),
     gitCredentialCliId: z.string().min(1).nullable().optional(),
   })
   .strict()

@@ -1107,6 +1107,17 @@ async function buildContext(
       const teamDir = treeRoot?.assigneeTeamId
         ? `orgs/${run.orgId}/teams/${treeRoot.assigneeTeamId}`
         : null;
+      const [verifyTeam] = treeRoot?.assigneeTeamId
+        ? await db.select({ kind: schema.teams.kind }).from(schema.teams).where(and(
+            eq(schema.teams.id, treeRoot.assigneeTeamId),
+            eq(schema.teams.orgId, run.orgId),
+            isNull(schema.teams.deletedAt),
+          ))
+        : [];
+      const verifyRootTaskId = task.rootTaskId ?? task.id;
+      const verifyTeamDir = verifyTeam?.kind === 'dev'
+        ? `${teamDir}/worktrees/${verifyRootTaskId.slice(0, 12)}`
+        : teamDir;
       taskPromptLines = [
         `Tarefa ${task.id.slice(0, 8)}: ${task.title}`,
         task.description,
@@ -1138,7 +1149,7 @@ async function buildContext(
                     return `[${String(evidence.criterionId ?? '')}] ${String(evidence.text ?? '')}`;
                   })
                 : []),
-              `Verifique cada critério na cópia temporária das raízes relevantes (responsável: ${taskDir}${teamDir ? `; time: ${teamDir}` : ''}). Rode os comandos citados nos critérios, incluindo testes, vet e build. Não confie no resultado relatado; rejeite critérios que não possam ser verificados. Dê o veredito com approve_task ou reject_task.`,
+              `Verifique cada critério na cópia temporária das raízes relevantes (responsável: ${taskDir}${verifyTeamDir ? `; time: ${verifyTeamDir}` : ''}). Rode os comandos citados nos critérios, incluindo testes, vet e build. Não confie no resultado relatado; rejeite critérios que não possam ser verificados. Dê o veredito com approve_task ou reject_task.`,
             ]),
       ].filter(Boolean);
       taskHistoryLines = [];
@@ -1982,6 +1993,10 @@ export function createRunHandlers({
   retryDelaysMs = [5000, 30000, 120000],
   gateway,
 }: EngineDeps) {
+  const activeRunAbortControllers = new Map<string, AbortController>();
+  const cancelTaskRuns = (runIds: string[]) => {
+    for (const runId of runIds) activeRunAbortControllers.get(runId)?.abort();
+  };
   const executeRun = async function executeRun(runId: string) {
     const now = clock();
     const [queuedRun] = await db
@@ -2816,11 +2831,10 @@ export function createRunHandlers({
       runId,
       ...(run.taskId ? { taskId: run.taskId } : {}),
     });
+    const runAbortController = new AbortController();
+    activeRunAbortControllers.set(runId, runAbortController);
     try {
-      for await (const ev of brainFor(agent).run(
-        turn,
-        new AbortController().signal,
-      )) {
+      for await (const ev of brainFor(agent).run(turn, runAbortController.signal)) {
         Object.assign(ev, redactSecrets(ev, turnSecrets));
         const tick = clock();
         if (tick.getTime() - lastHeartbeatAt >= 15_000) {
@@ -2936,6 +2950,8 @@ export function createRunHandlers({
         message: e instanceof Error ? e.message : String(e),
         retryable: true,
       };
+    } finally {
+      activeRunAbortControllers.delete(runId);
     }
     for (const call of pendingSendMessageCalls.values())
       await publishToolStep(call);
@@ -3341,6 +3357,7 @@ export function createRunHandlers({
       };
     });
     if (!changed) return false;
+    activeRunAbortControllers.get(runId)?.abort();
     await cascadePublisher?.();
     await closePublisher?.();
     if (changed.taskChange)
@@ -3392,5 +3409,5 @@ export function createRunHandlers({
       });
     return true;
   };
-  return { executeRun, recoverStaleRuns, cancelRun };
+  return { executeRun, recoverStaleRuns, cancelRun, cancelTaskRuns };
 }

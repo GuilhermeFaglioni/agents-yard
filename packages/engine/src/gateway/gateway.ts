@@ -16,7 +16,7 @@ import {
   resumeTask,
   submitTaskReview,
 } from '../tasks';
-import type { EngineEvent, StepDTO } from '../types';
+import type { EngineDeps, EngineEvent, StepDTO } from '../types';
 import { actionHash } from './hash';
 import { evaluate } from './policy';
 
@@ -313,6 +313,7 @@ export function createToolGateway(deps: {
   queue: JobQueue;
   events: GatewayEvents;
   clock?: () => Date;
+  cleanupDevWorktree?: EngineDeps['cleanupDevWorktree'];
 }) {
   const { db, queue, events } = deps;
   const clock = deps.clock ?? (() => new Date());
@@ -1555,7 +1556,7 @@ export function createToolGateway(deps: {
           if (data.note !== undefined && typeof data.note !== 'string')
             throw new Error('Entrada inválida para approve_task.');
           await approveTask(
-            { db, queue, events, clock, gateway: { closeRun } },
+            { db, queue, events, clock, gateway: { closeRun }, cleanupDevWorktree: deps.cleanupDevWorktree },
             {
               ...taskInput,
               ...(typeof data.note === 'string' ? { note: data.note } : {}),

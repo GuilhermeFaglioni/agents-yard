@@ -376,4 +376,6 @@ export type EngineDeps = {
       runId: string,
     ): Promise<() => Promise<void>>;
   };
+  cancelTaskRuns?: (runIds: string[]) => void;
+  cleanupDevWorktree?: (orgId: string, teamId: string, rootTaskId: string) => Promise<void>;
 };

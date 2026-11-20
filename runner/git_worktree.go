@@ -1,23 +1,75 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 )
 
 var gitTeamLocks sync.Map
+var safeGitRef = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]*$`)
+var safeGitID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 
-func lockGitTeam(key string) func() {
-	value, _ := gitTeamLocks.LoadOrStore(key, &sync.Mutex{})
-	lock := value.(*sync.Mutex)
-	lock.Lock()
-	return lock.Unlock
+func validGitBranchRef(ref string) bool {
+	if !safeGitRef.MatchString(ref) || strings.HasPrefix(ref, "-") || strings.HasSuffix(ref, ".") || strings.HasSuffix(ref, ".lock") || strings.Contains(ref, "..") || strings.Contains(ref, "//") || strings.Contains(ref, "@{") || strings.ContainsAny(ref, "~^:?\\[\x00\r\n\t ") || ref == "@" {
+		return false
+	}
+	for _, part := range strings.Split(ref, "/") {
+		if part == "" || strings.HasPrefix(part, ".") || strings.HasSuffix(part, ".lock") {
+			return false
+		}
+	}
+	return true
+}
+
+func validateRepoURL(raw string) (*url.URL, error) {
+	u, err := url.Parse(raw)
+	if err != nil || u == nil {
+		return nil, fmt.Errorf("invalid_repo_url")
+	}
+	switch u.Scheme {
+	case "http", "https", "ssh", "git":
+	case "file":
+		if os.Getenv("YARD_ALLOW_FILE_GIT_URL") != "1" {
+			return nil, fmt.Errorf("invalid_repo_url")
+		}
+	default:
+		return nil, fmt.Errorf("invalid_repo_url")
+	}
+	if u.Host != "" && strings.HasPrefix(u.Host, "-") || strings.HasPrefix(u.Opaque, "-") || strings.HasPrefix(u.Hostname(), "-") {
+		return nil, fmt.Errorf("invalid_repo_url")
+	}
+	if u.Scheme != "file" && u.Host == "" {
+		return nil, fmt.Errorf("invalid_repo_url")
+	}
+	if u.User != nil {
+		username := u.User.Username()
+		_, hasPassword := u.User.Password()
+		if hasPassword || (u.Scheme != "ssh" || username != "git") {
+			return nil, fmt.Errorf("invalid_repo_url")
+		}
+	}
+	return u, nil
+}
+
+func lockGitTeam(ctx context.Context, key string) (func(), bool) {
+	created := make(chan struct{}, 1)
+	created <- struct{}{}
+	value, _ := gitTeamLocks.LoadOrStore(key, created)
+	lock := value.(chan struct{})
+	select {
+	case <-ctx.Done():
+		return nil, false
+	case <-lock:
+		return func() { lock <- struct{}{} }, true
+	}
 }
 
 type gitWorktreeCreateFrame struct {
@@ -39,7 +91,7 @@ type gitWorktreeRemoveFrame struct {
 }
 
 func safeGitPart(s string) bool {
-	return s != "" && s != "." && s != ".." && !strings.ContainsAny(s, "/\\\x00")
+	return safeGitID.MatchString(s) && s != "." && s != ".."
 }
 func checkGitTeamPaths(home, orgID, teamID, root string) error {
 	paths := []string{
@@ -71,10 +123,33 @@ func gitWorktreeError(err error) error {
 	if err == nil {
 		return nil
 	}
+	for _, code := range []string{"invalid_repo_url", "invalid_git_request", "unsafe_git_path", "git_credentials_required"} {
+		if err.Error() == code {
+			return err
+		}
+	}
 	return errors.New("git_operation_failed: retryable")
 }
+
+func gitWorktreeErrorResponse(err error) *gitWorktreeErrorFrame {
+	code, retryable := "git_operation_failed", true
+	switch err.Error() {
+	case "git_credentials_required":
+		code, retryable = "git_credentials_required", false
+	case "invalid_repo_url":
+		code, retryable = "invalid_repo_url", false
+	case "invalid_git_request":
+		code, retryable = "invalid_git_request", false
+	case "unsafe_git_path":
+		code, retryable = "unsafe_git_path", false
+	}
+	return &gitWorktreeErrorFrame{Code: code, Message: "Git operation failed", Retryable: retryable}
+}
 func gitCommand(dir string, args ...string) error {
-	cmd := exec.Command("git", args...)
+	return gitCommandContext(context.Background(), dir, args...)
+}
+func gitCommandContext(ctx context.Context, dir string, args ...string) error {
+	cmd := exec.CommandContext(ctx, "git", args...)
 	if dir != "" {
 		cmd.Dir = dir
 	}
@@ -118,10 +193,13 @@ func gitCredentialHelper(command string) (string, error) {
 	return "!" + safeCommand + " git-credential", nil
 }
 func gitCommandWithCredential(dir, helper string, env map[string]string, args ...string) error {
+	return gitCommandWithCredentialContext(context.Background(), dir, helper, env, args...)
+}
+func gitCommandWithCredentialContext(ctx context.Context, dir, helper string, env map[string]string, args ...string) error {
 	if helper != "" {
 		args = append([]string{"-c", "credential.helper=" + helper}, args...)
 	}
-	cmd := exec.Command("git", args...)
+	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Env = mergeGitEnv(env)
 	if dir != "" {
 		cmd.Dir = dir
@@ -133,11 +211,14 @@ func gitCommandWithCredential(dir, helper string, env map[string]string, args ..
 	return nil
 }
 func preflightGitCredential(req gitWorktreeCreateFrame, helper string) error {
+	return preflightGitCredentialContext(context.Background(), req, helper)
+}
+func preflightGitCredentialContext(ctx context.Context, req gitWorktreeCreateFrame, helper string) error {
 	if req.CredentialCLIID == "" {
 		return nil
 	}
-	args := []string{"-c", "credential.helper=" + helper, "ls-remote", req.RepoURL, "refs/heads/" + req.BaseBranch}
-	cmd := exec.Command("git", args...)
+	args := []string{"-c", "credential.helper=" + helper, "ls-remote", "--", req.RepoURL, "refs/heads/" + req.BaseBranch}
+	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Env = mergeGitEnv(req.CredentialEnv)
 	if _, err := cmd.Output(); err != nil {
 		return fmt.Errorf("git_credentials_required")
@@ -145,34 +226,16 @@ func preflightGitCredential(req gitWorktreeCreateFrame, helper string) error {
 	return nil
 }
 func createGitWorktree(home, orgID string, req gitWorktreeCreateFrame) (string, error) {
-	unlock := lockGitTeam(orgID + "/" + req.TeamID)
+	return createGitWorktreeContext(context.Background(), home, orgID, req)
+}
+func createGitWorktreeContext(ctx context.Context, home, orgID string, req gitWorktreeCreateFrame) (string, error) {
+	unlock, locked := lockGitTeam(ctx, orgID+"/"+req.TeamID)
+	if !locked {
+		return "", ctx.Err()
+	}
 	defer unlock()
-	if !safeGitPart(orgID) || !safeGitPart(req.TeamID) || !safeGitPart(req.RootTaskID) || req.BaseBranch == "" || req.RepoURL == "" {
+	if !safeGitPart(orgID) || !safeGitPart(req.TeamID) || !safeGitPart(req.RootTaskID) || !validGitBranchRef(req.BaseBranch) || req.RepoURL == "" {
 		return "", fmt.Errorf("invalid_git_request")
-	}
-	u, err := url.Parse(req.RepoURL)
-	if err != nil {
-		return "", fmt.Errorf("invalid_repo_url")
-	}
-	if u.Scheme == "" {
-		return "", fmt.Errorf("invalid_repo_url")
-	}
-	if u.User != nil {
-		username := u.User.Username()
-		_, hasPassword := u.User.Password()
-		if hasPassword || (u.Scheme != "ssh" || username != "git") {
-			return "", fmt.Errorf("invalid_repo_url")
-		}
-	}
-	credentialHelper := ""
-	if req.CredentialCLIID != "" {
-		credentialHelper, err = gitCredentialHelper(req.CredentialCLICommand)
-		if err != nil {
-			return "", err
-		}
-		if err := preflightGitCredential(req, credentialHelper); err != nil {
-			return "", err
-		}
 	}
 	teamDir := filepath.Join(home, "orgs", orgID, "teams", req.TeamID)
 	repo := filepath.Join(teamDir, "repo")
@@ -185,12 +248,49 @@ func createGitWorktree(home, orgID string, req gitWorktreeCreateFrame) (string, 
 	if err := checkGitTeamPaths(home, orgID, req.TeamID, root); err != nil {
 		return "", err
 	}
-	if _, err := os.Stat(filepath.Join(repo, ".git")); os.IsNotExist(err) {
-		if err := os.MkdirAll(teamDir, 0700); err != nil {
+	if info, statErr := os.Stat(path); statErr == nil {
+		if !info.IsDir() {
+			return "", fmt.Errorf("unsafe_git_path")
+		}
+		if _, gitErr := os.Stat(filepath.Join(path, ".git")); gitErr != nil {
+			return "", fmt.Errorf("unsafe_git_path")
+		}
+		return path, nil
+	} else if !os.IsNotExist(statErr) {
+		return "", statErr
+	}
+	_, err := validateRepoURL(req.RepoURL)
+	if err != nil {
+		return "", err
+	}
+	credentialHelper := ""
+	if req.CredentialCLIID != "" {
+		credentialHelper, err = gitCredentialHelper(req.CredentialCLICommand)
+		if err != nil {
 			return "", err
 		}
-		args := []string{"clone", "--no-checkout", req.RepoURL, repo}
-		if err := gitCommandWithCredential("", credentialHelper, req.CredentialEnv, args...); err != nil {
+		if err := preflightGitCredentialContext(ctx, req, credentialHelper); err != nil {
+			return "", err
+		}
+	}
+	if err := os.MkdirAll(teamDir, 0700); err != nil {
+		return "", err
+	}
+	if _, err := os.Stat(filepath.Join(repo, ".git")); os.IsNotExist(err) {
+		tmp, err := os.MkdirTemp(teamDir, ".repo-clone-")
+		if err != nil {
+			return "", err
+		}
+		if err := os.Remove(tmp); err != nil {
+			return "", err
+		}
+		args := []string{"clone", "--no-checkout", "--", req.RepoURL, tmp}
+		if err := gitCommandWithCredentialContext(ctx, "", credentialHelper, req.CredentialEnv, args...); err != nil {
+			_ = os.RemoveAll(tmp)
+			return "", err
+		}
+		if err := os.Rename(tmp, repo); err != nil {
+			_ = os.RemoveAll(tmp)
 			return "", err
 		}
 	} else if err != nil {
@@ -199,22 +299,17 @@ func createGitWorktree(home, orgID string, req gitWorktreeCreateFrame) (string, 
 	if err := os.MkdirAll(worktrees, 0700); err != nil {
 		return "", err
 	}
-	if _, err := os.Stat(path); err == nil {
-		return path, nil
-	} else if !os.IsNotExist(err) {
-		return "", err
-	}
-	if err := gitCommandWithCredential(repo, credentialHelper, req.CredentialEnv, "fetch", req.RepoURL, req.BaseBranch); err != nil {
+	if err := gitCommandWithCredentialContext(ctx, repo, credentialHelper, req.CredentialEnv, "fetch", "--", req.RepoURL, req.BaseBranch); err != nil {
 		return "", err
 	}
 	branch := "yard/" + root
-	if err := gitCommand(repo, "branch", branch, "FETCH_HEAD"); err != nil {
+	if err := gitCommandContext(ctx, repo, "branch", branch, "FETCH_HEAD"); err != nil {
 		// A retry after branch creation can safely reuse the captured branch.
-		if _, statErr := exec.Command("git", "-C", repo, "show-ref", "--verify", "refs/heads/"+branch).Output(); statErr != nil {
+		if _, statErr := exec.CommandContext(ctx, "git", "-C", repo, "show-ref", "--verify", "refs/heads/"+branch).Output(); statErr != nil {
 			return "", err
 		}
 	}
-	if err := gitCommand(repo, "worktree", "add", path, branch); err != nil {
+	if err := gitCommandContext(ctx, repo, "worktree", "add", path, branch); err != nil {
 		if _, statErr := os.Stat(filepath.Join(path, ".git")); statErr != nil {
 			return "", err
 		}
@@ -222,7 +317,13 @@ func createGitWorktree(home, orgID string, req gitWorktreeCreateFrame) (string, 
 	return path, nil
 }
 func removeGitWorktree(home, orgID string, req gitWorktreeRemoveFrame) error {
-	unlock := lockGitTeam(orgID + "/" + req.TeamID)
+	return removeGitWorktreeContext(context.Background(), home, orgID, req)
+}
+func removeGitWorktreeContext(ctx context.Context, home, orgID string, req gitWorktreeRemoveFrame) error {
+	unlock, locked := lockGitTeam(ctx, orgID+"/"+req.TeamID)
+	if !locked {
+		return ctx.Err()
+	}
 	defer unlock()
 	if !safeGitPart(orgID) || !safeGitPart(req.TeamID) || !safeGitPart(req.RootTaskID) {
 		return fmt.Errorf("invalid_git_request")
@@ -241,10 +342,10 @@ func removeGitWorktree(home, orgID string, req gitWorktreeRemoveFrame) error {
 	} else if err != nil {
 		return err
 	}
-	if err := gitCommand(repo, "worktree", "remove", "--force", path); err != nil {
+	if err := gitCommandContext(ctx, repo, "worktree", "remove", "--force", path); err != nil {
 		if _, statErr := os.Stat(path); !os.IsNotExist(statErr) {
 			return err
 		}
 	}
-	return gitCommand(repo, "worktree", "prune")
+	return gitCommandContext(ctx, repo, "worktree", "prune")
 }
