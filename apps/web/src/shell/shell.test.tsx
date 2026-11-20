@@ -329,6 +329,11 @@ describe('CommandPalette (⌘K, A4)', () => {
 describe('Sidebar: Times e estado vindo de AgentDTO.activity (R4)', () => {
   const team = (id: string, name: string) => ({
     id,
+    kind: 'general' as const,
+    envInstructions: '',
+    repoUrl: null,
+    baseBranch: null,
+    gitCredentialCliId: null,
     name,
     description: '',
     avatar: null,

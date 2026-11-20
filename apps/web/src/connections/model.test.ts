@@ -314,7 +314,7 @@ describe('activeWorktrees', () => {
       rootTaskId: null,
       assignee: { kind: 'team', id: 'tm1', name: 'Dev' },
       ...over,
-    }) as TaskDTO;
+    }) as unknown as TaskDTO;
   const team = { id: 'tm1' } as TeamDTO;
   it('uma por tarefa raiz ativa do time, com pasta e branch de 12 caracteres', () => {
     const list = activeWorktrees(team, [
@@ -322,7 +322,7 @@ describe('activeWorktrees', () => {
       task({ id: 'zzzzzzzzzzzzzzzz', status: 'done' }),
       task({ id: 'sub0000000000000', parentTaskId: 'a1b2c3d4e5f6a7b8' }),
       task({ id: 'other00000000000', assignee: { kind: 'team', id: 'tm2', name: 'x' } }),
-      task({ id: 'agent0000000000', assignee: { kind: 'agent', id: 'a1', name: 'x' } }),
+      task({ id: 'agent0000000000', assignee: { kind: 'agent', id: 'a1', handle: 'x', name: 'x', avatar: null } }),
     ]);
     expect(list).toEqual([
       { id: 'a1b2c3d4e5f6', taskId: 'a1b2c3d4e5f6a7b8', title: 'Deploy', branch: 'yard/a1b2c3d4e5f6' },

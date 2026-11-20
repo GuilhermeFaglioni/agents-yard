@@ -69,7 +69,7 @@ describe('Configurações → MCPs', () => {
     const notion = await rowOf('Notion');
     expect(within(notion).getByText(T('mcpStatusExpired'))).toBeTruthy();
     expect(within(notion).getByText(T('mcpReconnect'))).toBeTruthy();
-    const local = await rowOf('Servidor de teste');
+    const local = await rowOf('servidor-teste');
     expect(within(local).getByText(T('mcpTrustedYes'))).toBeTruthy();
     // o selo de status só existe em OAuth
     expect(within(local).queryByText(T('mcpStatusConnected'))).toBeNull();
@@ -251,7 +251,7 @@ describe('Configurações → MCPs', () => {
     const api = createFakeChat().api;
     const update = mock(api.updateMcpServer);
     view({ ...api, updateMcpServer: update } as ChatApi, 'mcps');
-    fireEvent.click(await rowOf('Servidor de teste'));
+    fireEvent.click(await rowOf('servidor-teste'));
     const panel = await screen.findByTestId('connection-editor');
     expect(within(panel).getByText(T('secretSet'))).toBeTruthy();
     expect(within(panel).queryByLabelText(T('mcpHeaderValue'))).toBeNull();
@@ -259,13 +259,13 @@ describe('Configurações → MCPs', () => {
       panel.querySelectorAll('input[type="password"]').length,
     ).toBe(0);
     fireEvent.change(within(panel).getByLabelText(T('mcpName')), {
-      target: { value: 'Servidor local' },
+      target: { value: 'servidor-local' },
     });
     fireEvent.click(within(panel).getByText(T('agentSave')));
     await waitFor(() => expect(update).toHaveBeenCalled());
     expect(update.mock.calls[0]?.[1]).toBe('m3');
     expect(update.mock.calls[0]?.[2]).toEqual({
-      name: 'Servidor local',
+      name: 'servidor-local',
       transport: 'http',
       auth: 'header',
       trusted: true,
@@ -277,7 +277,7 @@ describe('Configurações → MCPs', () => {
     const api = createFakeChat().api;
     const update = mock(api.updateMcpServer);
     view({ ...api, updateMcpServer: update } as ChatApi, 'mcps');
-    fireEvent.click(await rowOf('Servidor de teste'));
+    fireEvent.click(await rowOf('servidor-teste'));
     const panel = await screen.findByTestId('connection-editor');
     fireEvent.click(within(panel).getByText(T('secretSwap')));
     const input = within(panel).getByLabelText(T('mcpHeaderValue')) as HTMLInputElement;
