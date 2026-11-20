@@ -69,6 +69,8 @@ const BrainErrorCodeCliMissing BrainErrorCode = "cli_missing"
 const BrainErrorCodeCliNotLoggedIn BrainErrorCode = "cli_not_logged_in"
 const BrainErrorCodeCrashed BrainErrorCode = "crashed"
 const BrainErrorCodeEmptyReply BrainErrorCode = "empty_reply"
+const BrainErrorCodeGitCredentialsRequired BrainErrorCode = "git_credentials_required"
+const BrainErrorCodeGitOperationFailed BrainErrorCode = "git_operation_failed"
 const BrainErrorCodeMachineOffline BrainErrorCode = "machine_offline"
 const BrainErrorCodePlanLimit BrainErrorCode = "plan_limit"
 const BrainErrorCodeProtocol BrainErrorCode = "protocol"
@@ -89,6 +91,8 @@ var enumValues_BrainErrorCode = []interface{}{
 	"empty_reply",
 	"unknown",
 	"cli_env_conflict",
+	"git_credentials_required",
+	"git_operation_failed",
 }
 
 // UnmarshalJSON implements json.Unmarshaler.
@@ -1133,6 +1137,165 @@ func (j *FsWrite) UnmarshalJSON(value []byte) error {
 		return fmt.Errorf("field %s length: must be <= %d", "contentBase64", 13981016)
 	}
 	*j = FsWrite(plain)
+	return nil
+}
+
+type GitWorktreeCreate struct {
+	// BaseBranch corresponds to the JSON schema field "baseBranch".
+	BaseBranch string `json:"baseBranch" yaml:"baseBranch" mapstructure:"baseBranch"`
+
+	// CredentialCliCommand corresponds to the JSON schema field
+	// "credentialCliCommand".
+	CredentialCliCommand *string `json:"credentialCliCommand,omitempty,omitzero" yaml:"credentialCliCommand,omitempty" mapstructure:"credentialCliCommand,omitempty"`
+
+	// CredentialCliId corresponds to the JSON schema field "credentialCliId".
+	CredentialCliId *string `json:"credentialCliId,omitempty,omitzero" yaml:"credentialCliId,omitempty" mapstructure:"credentialCliId,omitempty"`
+
+	// CredentialEnv corresponds to the JSON schema field "credentialEnv".
+	CredentialEnv GitWorktreeCreateCredentialEnv `json:"credentialEnv,omitempty,omitzero" yaml:"credentialEnv,omitempty" mapstructure:"credentialEnv,omitempty"`
+
+	// Id corresponds to the JSON schema field "id".
+	Id string `json:"id" yaml:"id" mapstructure:"id"`
+
+	// OrgId corresponds to the JSON schema field "orgId".
+	OrgId string `json:"orgId" yaml:"orgId" mapstructure:"orgId"`
+
+	// RepoUrl corresponds to the JSON schema field "repoUrl".
+	RepoUrl string `json:"repoUrl" yaml:"repoUrl" mapstructure:"repoUrl"`
+
+	// RootTaskId corresponds to the JSON schema field "rootTaskId".
+	RootTaskId string `json:"rootTaskId" yaml:"rootTaskId" mapstructure:"rootTaskId"`
+
+	// TeamId corresponds to the JSON schema field "teamId".
+	TeamId string `json:"teamId" yaml:"teamId" mapstructure:"teamId"`
+
+	// Type corresponds to the JSON schema field "type".
+	Type interface{} `json:"type" yaml:"type" mapstructure:"type"`
+}
+
+type GitWorktreeCreateCredentialEnv map[string]string
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *GitWorktreeCreate) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["baseBranch"]; raw != nil && !ok {
+		return fmt.Errorf("field baseBranch in GitWorktreeCreate: required")
+	}
+	if _, ok := raw["id"]; raw != nil && !ok {
+		return fmt.Errorf("field id in GitWorktreeCreate: required")
+	}
+	if _, ok := raw["orgId"]; raw != nil && !ok {
+		return fmt.Errorf("field orgId in GitWorktreeCreate: required")
+	}
+	if _, ok := raw["repoUrl"]; raw != nil && !ok {
+		return fmt.Errorf("field repoUrl in GitWorktreeCreate: required")
+	}
+	if _, ok := raw["rootTaskId"]; raw != nil && !ok {
+		return fmt.Errorf("field rootTaskId in GitWorktreeCreate: required")
+	}
+	if _, ok := raw["teamId"]; raw != nil && !ok {
+		return fmt.Errorf("field teamId in GitWorktreeCreate: required")
+	}
+	if _, ok := raw["type"]; raw != nil && !ok {
+		return fmt.Errorf("field type in GitWorktreeCreate: required")
+	}
+	type Plain GitWorktreeCreate
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = GitWorktreeCreate(plain)
+	return nil
+}
+
+type GitWorktreeRemove struct {
+	// Id corresponds to the JSON schema field "id".
+	Id string `json:"id" yaml:"id" mapstructure:"id"`
+
+	// OrgId corresponds to the JSON schema field "orgId".
+	OrgId string `json:"orgId" yaml:"orgId" mapstructure:"orgId"`
+
+	// RootTaskId corresponds to the JSON schema field "rootTaskId".
+	RootTaskId string `json:"rootTaskId" yaml:"rootTaskId" mapstructure:"rootTaskId"`
+
+	// TeamId corresponds to the JSON schema field "teamId".
+	TeamId string `json:"teamId" yaml:"teamId" mapstructure:"teamId"`
+
+	// Type corresponds to the JSON schema field "type".
+	Type interface{} `json:"type" yaml:"type" mapstructure:"type"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *GitWorktreeRemove) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["id"]; raw != nil && !ok {
+		return fmt.Errorf("field id in GitWorktreeRemove: required")
+	}
+	if _, ok := raw["orgId"]; raw != nil && !ok {
+		return fmt.Errorf("field orgId in GitWorktreeRemove: required")
+	}
+	if _, ok := raw["rootTaskId"]; raw != nil && !ok {
+		return fmt.Errorf("field rootTaskId in GitWorktreeRemove: required")
+	}
+	if _, ok := raw["teamId"]; raw != nil && !ok {
+		return fmt.Errorf("field teamId in GitWorktreeRemove: required")
+	}
+	if _, ok := raw["type"]; raw != nil && !ok {
+		return fmt.Errorf("field type in GitWorktreeRemove: required")
+	}
+	type Plain GitWorktreeRemove
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = GitWorktreeRemove(plain)
+	return nil
+}
+
+type GitWorktreeResult struct {
+	// Error corresponds to the JSON schema field "error".
+	Error *BrainError `json:"error,omitempty,omitzero" yaml:"error,omitempty" mapstructure:"error,omitempty"`
+
+	// Id corresponds to the JSON schema field "id".
+	Id string `json:"id" yaml:"id" mapstructure:"id"`
+
+	// Ok corresponds to the JSON schema field "ok".
+	Ok bool `json:"ok" yaml:"ok" mapstructure:"ok"`
+
+	// Path corresponds to the JSON schema field "path".
+	Path *string `json:"path,omitempty,omitzero" yaml:"path,omitempty" mapstructure:"path,omitempty"`
+
+	// Type corresponds to the JSON schema field "type".
+	Type interface{} `json:"type" yaml:"type" mapstructure:"type"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *GitWorktreeResult) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["id"]; raw != nil && !ok {
+		return fmt.Errorf("field id in GitWorktreeResult: required")
+	}
+	if _, ok := raw["ok"]; raw != nil && !ok {
+		return fmt.Errorf("field ok in GitWorktreeResult: required")
+	}
+	if _, ok := raw["type"]; raw != nil && !ok {
+		return fmt.Errorf("field type in GitWorktreeResult: required")
+	}
+	type Plain GitWorktreeResult
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = GitWorktreeResult(plain)
 	return nil
 }
 

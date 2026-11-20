@@ -4009,6 +4009,36 @@ describe('server API', () => {
     ).toEqual({ teams: [] });
   });
 
+  it('returns dev team settings and rejects changes to the immutable kind', async () => {
+    const { db, app } = await fixture();
+    const session = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, session.user.id, { agent: true });
+    const [leader] = await db.select().from(schema.agents).where(eq(schema.agents.orgId, orgId));
+    if (!leader) throw new Error('Team leader agent was not seeded');
+    const headers = { cookie: session.cookie, origin: 'http://localhost:3000', 'content-type': 'application/json' };
+    const created = await app.request(`/api/orgs/${orgId}/teams`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ name: 'Dev', leaderAgentId: leader.id, kind: 'dev', envInstructions: 'Use Bun' }),
+    });
+    expect(created.status).toBe(201);
+    const payload = await created.json() as { team: { id: string; kind: string; envInstructions: string; repoUrl: string | null } };
+    expect(payload.team).toMatchObject({ kind: 'dev', envInstructions: 'Use Bun', repoUrl: null });
+    const configured = await app.request(`/api/orgs/${orgId}/teams/${payload.team.id}`, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({ repoUrl: 'https://example.test/repo.git', baseBranch: 'main' }),
+    });
+    expect(configured.status).toBe(200);
+    expect(await configured.json()).toMatchObject({ team: { kind: 'dev', repoUrl: 'https://example.test/repo.git', baseBranch: 'main' } });
+    const immutable = await app.request(`/api/orgs/${orgId}/teams/${payload.team.id}`, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({ kind: 'general' }),
+    });
+    expect(immutable.status).toBe(400);
+  });
+
   it('shows channel-less tasks to organization members and hides private-channel tasks from outsiders', async () => {
     const { db, app, engine } = await fixture();
     const owner = await createTestSession(db);
@@ -4648,6 +4678,12 @@ describe('server API', () => {
         envNames: ['GH_TOKEN'],
         availability: 'unknown',
       });
+      const duplicateCli = await app.request(`/api/orgs/${orgId}/cli-tools`, {
+        method: 'POST', headers,
+        body: JSON.stringify({ name: 'GitHub CLI', command: 'gh' }),
+      });
+      expect(duplicateCli.status).toBe(409);
+      expect(await duplicateCli.json()).toMatchObject({ error: { code: 'name_taken' } });
       const stored = await db
         .select()
         .from(schema.cliTools)
@@ -4684,7 +4720,7 @@ describe('server API', () => {
         method: 'POST',
         headers,
         body: JSON.stringify({
-          name: 'Private API',
+          name: 'Private-API',
           transport: 'http',
           auth: 'header',
           url: 'https://mcp.example.test',
@@ -4694,6 +4730,17 @@ describe('server API', () => {
       expect(mcpResponse.status).toBe(201);
       const mcp = (await mcpResponse.json()) as { id: string };
       expect(JSON.stringify(mcp)).not.toContain('secret-header');
+      const duplicateMcp = await app.request(`/api/orgs/${orgId}/mcp-servers`, {
+        method: 'POST', headers,
+        body: JSON.stringify({ name: 'Private-API', transport: 'http', auth: 'none', url: 'https://mcp.example.test' }),
+      });
+      expect(duplicateMcp.status).toBe(409);
+      expect(await duplicateMcp.json()).toMatchObject({ error: { code: 'name_taken' } });
+      const invalidMcp = await app.request(`/api/orgs/${orgId}/mcp-servers`, {
+        method: 'POST', headers,
+        body: JSON.stringify({ name: 'api,Bash', transport: 'http', auth: 'none', url: 'file:///tmp/mcp' }),
+      });
+      expect(invalidMcp.status).toBe(400);
       const linked = await app.request(
         `/api/orgs/${orgId}/agents/${agent.id}/mcp-servers`,
         {
@@ -4703,6 +4750,12 @@ describe('server API', () => {
         },
       );
       expect(linked.status).toBe(200);
+      const authCleared = await app.request(`/api/orgs/${orgId}/mcp-servers/${mcp.id}`, {
+        method: 'PATCH', headers, body: JSON.stringify({ auth: 'none' }),
+      });
+      expect(authCleared.status).toBe(200);
+      const [mcpRow] = await db.select().from(schema.mcpServers).where(eq(schema.mcpServers.id, mcp.id));
+      expect(mcpRow?.headersCiphertext).toBeNull();
       const cliLinked = await app.request(
         `/api/orgs/${orgId}/agents/${agent.id}/cli-tools`,
         {
@@ -4712,6 +4765,20 @@ describe('server API', () => {
         },
       );
       expect(cliLinked.status).toBe(200);
+      await db
+        .update(schema.agents)
+        .set({ deletedAt: new Date() })
+        .where(eq(schema.agents.id, agent.id));
+      const deletedAgentCheck = await app.request(
+        `/api/orgs/${orgId}/cli-tools/${cliId}/check`,
+        { method: 'POST', headers, body: JSON.stringify({ agentId: agent.id }) },
+      );
+      expect(deletedAgentCheck.status).toBe(404);
+      const deletedAgentLink = await app.request(
+        `/api/orgs/${orgId}/agents/${agent.id}/cli-tools`,
+        { method: 'PUT', headers, body: JSON.stringify({ cliToolIds: [cliId] }) },
+      );
+      expect(deletedAgentLink.status).toBe(404);
     } finally {
       if (previousKey === undefined) delete process.env.SECRETS_KEY;
       else process.env.SECRETS_KEY = previousKey;
@@ -4774,7 +4841,7 @@ describe('server API', () => {
         method: 'POST',
         headers,
         body: JSON.stringify({
-          name: 'OAuth fake',
+          name: 'OAuth-fake',
           transport: 'http',
           auth: 'oauth',
           url: `http://127.0.0.1:${fakePort}/mcp`,

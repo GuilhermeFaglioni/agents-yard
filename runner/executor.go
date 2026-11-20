@@ -204,6 +204,11 @@ type turnError struct {
 }
 
 var validHandle = regexp.MustCompile(`^[a-z0-9_]{2,32}$`)
+var validExternalMCPName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.-]{0,99}$`)
+
+func validExternalMCPServerName(name string) bool {
+	return validExternalMCPName.MatchString(name) && !strings.EqualFold(name, "yard")
+}
 
 func runTurn(ctx context.Context, turn brainTurnWire, emit func(brainEvent) error) turnResult {
 	return runTurnWithTimeout(ctx, turn, emit, turnIdleTimeout())
@@ -456,7 +461,7 @@ func runTurnWithTimeoutAndMCPAndMigration(ctx context.Context, turn brainTurnWir
 			}
 		}
 		for _, server := range turn.McpServers {
-			if trustedIDs[server.ID] && server.Name != "" {
+			if trustedIDs[server.ID] && validExternalMCPServerName(server.Name) {
 				allowedMcp = append(allowedMcp, "mcp__"+server.Name)
 			}
 		}
@@ -479,6 +484,20 @@ func runTurnWithTimeoutAndMCPAndMigration(ctx context.Context, turn brainTurnWir
 	cmd := exec.Command(bin, args...)
 	cmd.Dir = workDir
 	cmd.Env = append(os.Environ(), "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1", "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1")
+	if strings.HasPrefix(turn.CWD, "orgs/") && strings.Contains(turn.CWD, "/teams/") {
+		parts := strings.Split(filepath.ToSlash(turn.CWD), "/")
+		if len(parts) >= 4 && parts[0] == "orgs" && parts[2] == "teams" {
+			cacheDir := filepath.Join(runnerHome(), "orgs", parts[1], "teams", parts[3], ".cache")
+			if err := os.MkdirAll(cacheDir, 0700); err == nil {
+				cmd.Env = append(cmd.Env,
+					"npm_config_cache="+filepath.Join(cacheDir, "npm"),
+					"PIP_CACHE_DIR="+filepath.Join(cacheDir, "pip"),
+					"BUN_INSTALL_CACHE_DIR="+filepath.Join(cacheDir, "bun"),
+					"XDG_CACHE_HOME="+filepath.Join(cacheDir, "xdg"),
+				)
+			}
+		}
+	}
 	if wrapper != nil {
 		cmd.Env = append(cmd.Env, "PATH="+wrapper.pathEnv())
 	}
@@ -762,7 +781,7 @@ finished:
 	if sessionID == "" {
 		return failTurn("protocol", "Claude Code result omitted session_id", false)
 	}
-	return turnResult{OK: true, Text: truncateResult(finalText), SessionID: sessionID}
+	return turnResult{OK: true, Text: truncateResult(redactSecretString(finalText, secretValues)), SessionID: sessionID}
 }
 
 func validAgentIDPrefix(value string) bool {

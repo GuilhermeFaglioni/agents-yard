@@ -44,11 +44,13 @@ export function decryptSecret<T = Record<string, string>>(
   const [version, nonce64, body64, tag64, extra] = encoded.split('.');
   if (version !== 'v1' || !nonce64 || !body64 || !tag64 || extra !== undefined)
     throw new Error('Invalid encrypted secret');
-  const decipher = createDecipheriv(
-    'aes-256-gcm',
-    keyBytes,
-    Buffer.from(nonce64, 'base64'),
-  );
+  const nonce = Buffer.from(nonce64, 'base64');
+  const tag = Buffer.from(tag64, 'base64');
+  if (nonce.length !== 12 || tag.length !== 16)
+    throw new Error('Invalid encrypted secret');
+  const decipher = createDecipheriv('aes-256-gcm', keyBytes, nonce, {
+    authTagLength: 16,
+  });
   decipher.setAAD(
     Buffer.from(
       JSON.stringify([
@@ -59,7 +61,7 @@ export function decryptSecret<T = Record<string, string>>(
       ]),
     ),
   );
-  decipher.setAuthTag(Buffer.from(tag64, 'base64'));
+  decipher.setAuthTag(tag);
   return JSON.parse(
     Buffer.concat([
       decipher.update(Buffer.from(body64, 'base64')),

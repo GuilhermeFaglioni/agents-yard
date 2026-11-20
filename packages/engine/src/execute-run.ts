@@ -40,6 +40,23 @@ type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 type RunRow = typeof schema.agentRuns.$inferSelect;
 type MessageRow = typeof schema.messages.$inferSelect;
 type AgentRow = typeof schema.agents.$inferSelect;
+function redactSecrets(value: unknown, secrets: string[]): unknown {
+  if (typeof value === 'string')
+    return secrets.reduce(
+      (text, secret) => (secret ? text.replaceAll(secret, '[redacted]') : text),
+      value,
+    );
+  if (Array.isArray(value))
+    return value.map((item) => redactSecrets(item, secrets));
+  if (value && typeof value === 'object')
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [
+        key,
+        redactSecrets(item, secrets),
+      ]),
+    );
+  return value;
+}
 type Transcript = {
   version: 1;
   turns: Array<{
@@ -2181,8 +2198,93 @@ export function createRunHandlers({
       run.reason === 'verify'
         ? ['Read', 'Glob', 'Grep', 'Bash']
         : (agent.tools ?? ['Read', 'Glob', 'Grep', 'Write', 'Edit', 'Bash']);
+    const promptCliLinksQuery =
+      run.reason === 'verify'
+        ? Promise.resolve([])
+        : await db
+            .select({
+              tool: schema.cliTools,
+              availability: schema.cliToolMachineStatus.availability,
+              checkedAt: schema.cliToolMachineStatus.checkedAt,
+            })
+            .from(schema.agentCliTools)
+            .innerJoin(
+              schema.cliTools,
+              eq(schema.agentCliTools.cliToolId, schema.cliTools.id),
+            )
+            .leftJoin(
+              schema.cliToolMachineStatus,
+              and(
+                eq(schema.cliToolMachineStatus.cliToolId, schema.cliTools.id),
+                eq(
+                  schema.cliToolMachineStatus.machineId,
+                  agent.machineId ?? '',
+                ),
+              ),
+            )
+            .where(
+              and(
+                eq(schema.agentCliTools.agentId, agent.id),
+                eq(schema.cliTools.orgId, run.orgId),
+              ),
+            );
+    const promptMcpLinksQuery =
+      run.reason === 'verify'
+        ? Promise.resolve([])
+        : db
+            .select({ server: schema.mcpServers })
+            .from(schema.agentMcpServers)
+            .innerJoin(
+              schema.mcpServers,
+              eq(schema.agentMcpServers.mcpServerId, schema.mcpServers.id),
+            )
+            .where(
+              and(
+                eq(schema.agentMcpServers.agentId, agent.id),
+                eq(schema.mcpServers.orgId, run.orgId),
+              ),
+            );
+    const [promptCliLinks, promptMcpLinks] = await Promise.all([
+      promptCliLinksQuery,
+      promptMcpLinksQuery,
+    ]);
+    const cliAvailability = new Map<
+      string,
+      'installed' | 'missing' | 'unknown'
+    >();
+    for (const { tool, availability, checkedAt } of promptCliLinks) {
+      cliAvailability.set(
+        tool.id,
+        availability && checkedAt && checkedAt >= tool.updatedAt
+          ? (availability as 'installed' | 'missing')
+          : 'unknown',
+      );
+    }
+    const promptConnections = {
+      cli: promptCliLinks.map(({ tool }) => ({
+        id: tool.id,
+        name: tool.name,
+        trusted: tool.trusted,
+        availability: cliAvailability.get(tool.id),
+      })),
+      mcp: promptMcpLinks.map(({ server }) => ({
+        id: server.id,
+        name: server.name,
+        trusted: server.trusted,
+      })),
+    };
+    const finalCliPrompt = promptCliLinks.length
+      ? `\n\nCLIs cadastradas: ${promptCliLinks.map(({ tool }) => `${tool.name} — ${tool.description}${cliAvailability.get(tool.id) === 'missing' ? ' (não instalado)' : ''}`).join('; ')}.`
+      : '';
     const sessionPromptHash = createHash('sha256')
-      .update(JSON.stringify({ systemPrompt, tools, skills }))
+      .update(
+        JSON.stringify({
+          systemPrompt: systemPrompt + finalCliPrompt,
+          tools,
+          skills,
+          connections: promptConnections,
+        }),
+      )
       .digest('hex');
     const promptChanged = Boolean(
       resumeSessionId && storedSessionPromptHash !== sessionPromptHash,
@@ -2314,6 +2416,49 @@ export function createRunHandlers({
           .from(schema.tasks)
           .where(eq(schema.tasks.id, taskWorkspace.rootTaskId))
       : [];
+    const devTeamId = treeRootWorkspace?.assigneeTeamId ?? taskWorkspace?.assigneeTeamId;
+    const [devTeamSettings] = devTeamId
+      ? await db.select({
+          id: schema.teams.id,
+          kind: schema.teams.kind,
+          repoUrl: schema.teams.repoUrl,
+          baseBranch: schema.teams.baseBranch,
+          gitCredentialCliId: schema.teams.gitCredentialCliId,
+        }).from(schema.teams).where(and(
+          eq(schema.teams.id, devTeamId),
+          eq(schema.teams.orgId, run.orgId),
+          isNull(schema.teams.deletedAt),
+        ))
+      : [];
+    const [gitCredentialTool] = devTeamSettings?.gitCredentialCliId
+      ? await db.select({
+          id: schema.cliTools.id,
+          command: schema.cliTools.command,
+          envCiphertext: schema.cliTools.envCiphertext,
+        }).from(schema.cliTools).where(and(
+          eq(schema.cliTools.id, devTeamSettings.gitCredentialCliId),
+          eq(schema.cliTools.orgId, run.orgId),
+        ))
+      : [];
+    const gitCredentialEnv = gitCredentialTool?.envCiphertext
+      ? decryptSecret<Record<string, string>>(
+          gitCredentialTool.envCiphertext,
+          process.env.SECRETS_KEY,
+          {
+            orgId: run.orgId,
+            table: 'cli_tools',
+            recordId: gitCredentialTool.id,
+            field: 'env_ciphertext',
+          },
+        )
+      : undefined;
+    const instructionTeamId = devTeamId ?? taskWorkspace?.assigneeTeamId ?? treeRootWorkspace?.assigneeTeamId;
+    const [instructionTeam] = instructionTeamId
+      ? await db
+          .select({ envInstructions: schema.teams.envInstructions })
+          .from(schema.teams)
+          .where(and(eq(schema.teams.id, instructionTeamId), eq(schema.teams.orgId, run.orgId), isNull(schema.teams.deletedAt)))
+      : [];
     const teamIds = new Set(teamRows.map(({ id }) => id));
     if (taskWorkspace?.assigneeTeamId)
       teamIds.add(taskWorkspace.assigneeTeamId);
@@ -2350,38 +2495,8 @@ export function createRunHandlers({
       run.reason !== 'verify' && taskWorkspace?.assigneeTeamId
         ? `orgs/${run.orgId}/teams/${taskWorkspace.assigneeTeamId}`
         : agentRoot;
-    const linkedMcp =
-      run.reason === 'verify'
-        ? []
-        : await db
-            .select({ server: schema.mcpServers })
-            .from(schema.agentMcpServers)
-            .innerJoin(
-              schema.mcpServers,
-              eq(schema.agentMcpServers.mcpServerId, schema.mcpServers.id),
-            )
-            .where(
-              and(
-                eq(schema.agentMcpServers.agentId, agent.id),
-                eq(schema.mcpServers.orgId, run.orgId),
-              ),
-            );
-    const linkedCli =
-      run.reason === 'verify'
-        ? []
-        : await db
-            .select({ tool: schema.cliTools })
-            .from(schema.agentCliTools)
-            .innerJoin(
-              schema.cliTools,
-              eq(schema.agentCliTools.cliToolId, schema.cliTools.id),
-            )
-            .where(
-              and(
-                eq(schema.agentCliTools.agentId, agent.id),
-                eq(schema.cliTools.orgId, run.orgId),
-              ),
-            );
+    const linkedMcp = promptMcpLinks;
+    const linkedCli = promptCliLinks;
     const mcpServers: NonNullable<BrainTurn['mcpServers']> = [];
     for (const { server } of linkedMcp) {
       if (
@@ -2564,6 +2679,16 @@ export function createRunHandlers({
           : [],
       ),
     );
+    const turnSecrets = [
+      ...Object.values(env).flatMap((values) => Object.values(values)),
+      ...mcpServers.flatMap((server) =>
+        Object.values(
+          server.transport === 'http'
+            ? (server.headers ?? {})
+            : (server.env ?? {}),
+        ),
+      ),
+    ];
     const cliTools = linkedCli.map(({ tool }) => ({
       id: tool.id,
       name: tool.name,
@@ -2579,9 +2704,12 @@ export function createRunHandlers({
         .map(({ tool }) => tool.command),
     };
     const cliPrompt = cliTools.length
-      ? `\n\nCLIs cadastradas: ${cliTools.map(({ name, description }) => `${name} — ${description}`).join('; ')}.`
+      ? `\n\nCLIs cadastradas: ${cliTools.map(({ id, name, description }) => `${name} — ${description}${cliAvailability.get(id) === 'missing' ? ' (não instalado)' : ''}`).join('; ')}.`
       : '';
-    const turnSystemPrompt = systemPrompt + cliPrompt;
+    const envInstructionsPrompt = instructionTeam?.envInstructions.trim()
+      ? `\n\nInstruções de ambiente do time:\n${instructionTeam.envInstructions.trim()}`
+      : '';
+    const turnSystemPrompt = systemPrompt + cliPrompt + envInstructionsPrompt;
     const turn: BrainTurn = {
       orgId: run.orgId,
       runId,
@@ -2626,6 +2754,19 @@ export function createRunHandlers({
       ...(Object.keys(env).length ? { env } : {}),
       ...(cliTools.length ? { cliTools } : {}),
       trustedTools,
+      ...(devTeamSettings?.kind === 'dev' && started.rootTaskId && devTeamSettings.repoUrl && devTeamSettings.baseBranch
+        ? {
+            devWorktree: {
+              teamId: devTeamSettings.id,
+              rootTaskId: started.rootTaskId,
+              repoUrl: devTeamSettings.repoUrl,
+              baseBranch: devTeamSettings.baseBranch,
+              ...(devTeamSettings.gitCredentialCliId ? { credentialCliId: devTeamSettings.gitCredentialCliId } : {}),
+              ...(gitCredentialTool ? { credentialCliCommand: gitCredentialTool.command } : {}),
+              ...(gitCredentialEnv ? { credentialEnv: gitCredentialEnv } : {}),
+            },
+          }
+        : {}),
       toolToken: randomBytes(32).toString('base64url'),
       turnCtx: {
         orgId: run.orgId,
@@ -2680,6 +2821,7 @@ export function createRunHandlers({
         turn,
         new AbortController().signal,
       )) {
+        Object.assign(ev, redactSecrets(ev, turnSecrets));
         const tick = clock();
         if (tick.getTime() - lastHeartbeatAt >= 15_000) {
           await db

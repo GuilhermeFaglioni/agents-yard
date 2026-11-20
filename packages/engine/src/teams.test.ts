@@ -8,6 +8,37 @@ afterEach(async () => {
   for (const fixture of fixtures.splice(0)) await fixture.close();
 });
 
+it('keeps team kind immutable at the engine boundary and requires dev repository before a root task', async () => {
+  const fixture = await createEngineFixture();
+  fixtures.push(fixture);
+  const team = await fixture.engine.createTeam(fixture.orgId, {
+    name: 'Dev',
+    leaderAgentId: fixture.yardieId,
+    kind: 'dev',
+    envInstructions: 'Use Bun',
+  });
+  expect(team).toMatchObject({
+    kind: 'dev',
+    envInstructions: 'Use Bun',
+    repoUrl: null,
+    baseBranch: null,
+    gitCredentialCliId: null,
+  });
+  await expect(fixture.engine.createTask({
+    orgId: fixture.orgId,
+    author: { kind: 'member', memberId: fixture.memberId },
+    title: 'Requires repository',
+    criteria: ['Run safely'],
+    assignee: { kind: 'team', id: team.id },
+    verifierAgentId: fixture.outsiderAgentId,
+  })).rejects.toMatchObject({ status: 409, code: 'team_repository_required' });
+  const configured = await fixture.engine.updateTeam(fixture.orgId, team.id, {
+    repoUrl: 'https://example.test/team/repo.git',
+    baseBranch: 'main',
+  });
+  expect(configured).toMatchObject({ kind: 'dev', repoUrl: 'https://example.test/team/repo.git', baseBranch: 'main' });
+});
+
 it('keeps the leader in the team and returns 409 if the leader is removed', async () => {
   const fixture = await createEngineFixture();
   fixtures.push(fixture);

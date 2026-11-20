@@ -7,6 +7,7 @@ import (
 	"math/rand"
 	"net/url"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -113,6 +114,18 @@ type cliCheckFrame struct {
 	ID      string `json:"id"`
 	Command string `json:"command"`
 }
+type gitWorktreeErrorFrame struct {
+	Code      string `json:"code"`
+	Message   string `json:"message"`
+	Retryable bool   `json:"retryable"`
+}
+type gitWorktreeResultFrame struct {
+	Type  string                 `json:"type"`
+	ID    string                 `json:"id"`
+	OK    bool                   `json:"ok"`
+	Path  string                 `json:"path,omitempty"`
+	Error *gitWorktreeErrorFrame `json:"error,omitempty"`
+}
 type cliResultFrame struct {
 	Type         string `json:"type"`
 	ID           string `json:"id"`
@@ -158,7 +171,7 @@ func dialAndHandshake(ctx context.Context, address, token string, claude executo
 	var welcome welcomeFrame
 	if err := json.Unmarshal(data, &welcome); err != nil || welcome.Type != "welcome" || welcome.ProtocolVersion != protocolVersion || welcome.MachineID == "" {
 		conn.Close(websocket.StatusPolicyViolation, "invalid welcome")
-		return nil, fmt.Errorf("invalid v7 welcome")
+		return nil, fmt.Errorf("invalid v8 welcome")
 	}
 	return conn, nil
 }
@@ -330,6 +343,43 @@ func runConnectionWithPingInterval(ctx context.Context, conn *websocket.Conn, pi
 					availability = "missing"
 				}
 				if err := writer.write(connectionCtx, cliResultFrame{Type: "cli.result", ID: request.ID, Availability: availability}); err != nil {
+					return err
+				}
+			case "git.worktree.create":
+				var request gitWorktreeCreateFrame
+				if json.Unmarshal(message.data, &request) != nil || request.ID == "" {
+					continue
+				}
+				path, err := createGitWorktree(runnerHome(), request.OrgID, request)
+				result := gitWorktreeResultFrame{Type: "git.worktree.result", ID: request.ID, OK: err == nil}
+				if err == nil {
+					result.Path, err = filepath.Rel(runnerHome(), path)
+					result.Path = filepath.ToSlash(result.Path)
+					if err != nil {
+						result.OK = false
+						result.Path = ""
+					}
+				}
+				if err != nil {
+					result.Error = &gitWorktreeErrorFrame{Code: "git_credentials_required", Message: "Git credentials are unavailable", Retryable: false}
+					if err.Error() != "git_credentials_required" {
+						result.Error = &gitWorktreeErrorFrame{Code: "git_operation_failed", Message: "Git operation failed", Retryable: true}
+					}
+				}
+				if err := writer.write(connectionCtx, result); err != nil {
+					return err
+				}
+			case "git.worktree.remove":
+				var request gitWorktreeRemoveFrame
+				if json.Unmarshal(message.data, &request) != nil || request.ID == "" {
+					continue
+				}
+				err := removeGitWorktree(runnerHome(), request.OrgID, request)
+				result := gitWorktreeResultFrame{Type: "git.worktree.result", ID: request.ID, OK: err == nil}
+				if err != nil {
+					result.Error = &gitWorktreeErrorFrame{Code: "git_operation_failed", Message: "Git operation failed", Retryable: true}
+				}
+				if err := writer.write(connectionCtx, result); err != nil {
 					return err
 				}
 			case "request":

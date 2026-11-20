@@ -10,7 +10,7 @@ imutável e env secreto disponível apenas ao processo da CLI.
 
 ## §1 Dados
 
-Migração `0021_*` ou posterior (a master já vai até `0020`):
+Migração `0022_*` ou posterior (`0021` foi usada pela fatia 01):
 
 - `teams`:
   - `kind text not null default 'general'` com valores `general` e `dev`. É definido na criação e
@@ -25,6 +25,9 @@ Migração `0021_*` ou posterior (a master já vai até `0020`):
   ('none'|'header'|'oauth'),created_at,updated_at`. Nome é único por organização.
   - HTTP armazena `url` e `headers_ciphertext`. `auth='header'` exige ao menos um cabeçalho
     secreto; `none` não envia credencial; `oauth` só vale para HTTP.
+  - Nome MCP usa somente letras ASCII, dígitos, ponto e hífen, começa por letra/dígito,
+    não contém `__` nem vírgula e não pode ser `yard` (reservado para a ponte interna).
+    URL HTTP aceita somente os esquemas `http` e `https`.
   - stdio armazena `command`, `args` e `env_ciphertext`, com `auth='none'`. Valores cifrados
     são JSON, nunca texto em claro.
   - OAuth armazena `oauth_status ('disconnected'|'pending'|'connected'|'expired')`,
@@ -91,7 +94,7 @@ Migração `0021_*` ou posterior (a master já vai até `0020`):
   O executor repete o preflight e não injeta env de binário ausente. Colisão de nome de variável
   entre CLIs com valores diferentes falha fechado com `cli_env_conflict` sem exibir valores.
 - Git é executado exclusivamente no runner:
-  - `git.worktree.create {id,teamId,repoUrl,baseBranch,rootTaskId,credentialCliId?}` garante clone
+  - `git.worktree.create {id,orgId,teamId,repoUrl,baseBranch,rootTaskId,credentialCliId?,credentialCliCommand?,credentialEnv?}` garante clone
     base e worktree/branch idempotentes; retorna o mesmo path em retry;
   - `git.worktree.remove {id,teamId,rootTaskId}` remove somente worktree, conserva branch/clone;
   - resposta `git.worktree.result {id,ok,path?}` ou erro tipado. Falhas de Git não apagam clone,
@@ -103,6 +106,14 @@ Migração `0021_*` ou posterior (a master já vai até `0020`):
   `packages/protocol/src/generated.ts`, `runner/protocol/frames.go`,
   `runner/executor.go`, `apps/server/src/machines/hub.ts` e
   `packages/protocol/README.md`.
+- Decisão de segurança da fatia 03: os frames Git incluem também `orgId`, embora os exemplos
+  resumidos acima não o mostrem. Sem esse campo o runner não consegue confinar o caminho canônico
+  `orgs/<orgId>` nem o hub confirmar a organização autenticada. A credencial não é aceita em URL,
+  argumento, prompt ou ambiente geral do Bash; credenciais indisponíveis falham antes de adicionar
+  um worktree.
+- `credentialEnv` só aparece no frame autenticado de criação quando a CLI selecionada tem env
+  cifrado. O runner entrega esses valores aos subprocessos Git que chamam o helper da CLI e os
+  descarta depois; eles nunca entram em `turn.env`, no processo Bash, na URL, em logs ou em eventos.
 
 ## §4 Motor e gateway
 

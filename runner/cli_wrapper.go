@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -43,12 +44,15 @@ func setupCLIWrappers(turn brainTurnWire) (*cliWrapperServer, error) {
 			values[key] = value
 		}
 	}
-	dir, err := os.MkdirTemp("", "yard-cli-")
+	dir, err := os.MkdirTemp("/tmp", "y-")
+	if err != nil {
+		dir, err = os.MkdirTemp("", "y-")
+	}
 	if err != nil {
 		return nil, fmt.Errorf("could not prepare CLI wrappers")
 	}
 	_ = os.Chmod(dir, 0700)
-	socket := filepath.Join(dir, "credentials.sock")
+	socket := filepath.Join(dir, "c.sock")
 	listener, err := net.Listen("unix", socket)
 	if err != nil {
 		_ = os.RemoveAll(dir)
@@ -198,6 +202,7 @@ func collectTurnSecrets(turn brainTurnWire) []string {
 			}
 		}
 	}
+	slices.SortFunc(values, func(a, b string) int { return len(b) - len(a) })
 	return values
 }
 func redactSecretString(value string, secrets []string) string {

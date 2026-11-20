@@ -75,10 +75,35 @@ describe('MCP OAuth', () => {
       );
       expect(publicClient.clientId).toBe('public-client');
       expect(publicClient).not.toHaveProperty('clientSecret');
+      const fallbackClient = await createAuthorizationUrl(
+        {
+          ...metadata,
+          registrationEndpoint: `http://127.0.0.1:${fake.port}/register-unavailable`,
+        },
+        `http://127.0.0.1:${fake.port}/callback`,
+        'fallback-state',
+        'fallback-verifier',
+        { clientId: 'owner-client', clientSecret: 'owner-secret' },
+      );
+      expect(fallbackClient.clientId).toBe('owner-client');
+      expect(fallbackClient.clientSecret).toBe('owner-secret');
+      await expect(
+        createAuthorizationUrl(
+          {
+            ...metadata,
+            registrationEndpoint: `http://127.0.0.1:${fake.port}/register-unavailable`,
+          },
+          `http://127.0.0.1:${fake.port}/callback`,
+          'missing-client-state',
+          'missing-client-verifier',
+        ),
+      ).rejects.toThrow('OAuth client registration required');
       expect(calls.map((call) => call.url)).toEqual([
         '/register',
         '/token',
         '/register-public',
+        '/register-unavailable',
+        '/register-unavailable',
       ]);
     } finally {
       fake.stop(true);

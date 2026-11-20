@@ -16,6 +16,9 @@ import type {
   FsRead,
   FsResult,
   FsWrite,
+  GitWorktreeCreate,
+  GitWorktreeRemove,
+  GitWorktreeResult,
   McpCall,
   McpResult,
 } from '@agents-yard/protocol';
@@ -56,6 +59,12 @@ type PendingFile = {
   socket: RunnerSocket;
   resolve(result: FsResult): void;
   reject(error: MachineFileError): void;
+  timeout: unknown;
+};
+type PendingGit = {
+  socket: RunnerSocket;
+  resolve(result: GitWorktreeResult): void;
+  reject(error: Error): void;
   timeout: unknown;
 };
 export class MachineFileError extends Error {
@@ -193,6 +202,8 @@ export function createMachineHub({
   const sockets = new Map<string, RunnerSocket>();
   const pending = new Map<string, Pending>();
   const pendingFiles = new Map<string, PendingFile>();
+  const pendingGit = new Map<string, PendingGit>();
+  const pendingGitRemovals = new Map<string, { orgId: string; teamId: string; rootTaskId: string }>();
   const pendingCliChecks = new Map<string, PendingCliCheck>();
   const helloTimers = new Map<RunnerSocket, unknown>();
   const heartbeatTimers = new Map<RunnerSocket, unknown>();
@@ -260,6 +271,58 @@ export function createMachineHub({
       }
     });
   }
+  async function canonicalMachineId(orgId: string): Promise<string | null> {
+    const [machine] = await db.select({ id: schema.machines.id }).from(schema.machines)
+      .where(eq(schema.machines.orgId, orgId))
+      .orderBy(asc(schema.machines.createdAt), asc(schema.machines.id));
+    return machine?.id ?? null;
+  }
+  async function gitWorktreeOperation(
+    orgId: string,
+    operation: Omit<GitWorktreeCreate, 'id' | 'orgId'> | Omit<GitWorktreeRemove, 'id' | 'orgId'>,
+    requestedMachineId?: string,
+  ): Promise<GitWorktreeResult> {
+    const machines = await db.select({ id: schema.machines.id }).from(schema.machines)
+      .where(eq(schema.machines.orgId, orgId))
+      .orderBy(asc(schema.machines.createdAt), asc(schema.machines.id));
+    const machineId = requestedMachineId ?? machines[0]?.id;
+    const socket = machineId ? sockets.get(machineId) : undefined;
+    if (!machineId || !socket || closed.has(socket) || orgForSocket.get(socket) !== orgId || protocolForSocket.get(socket) !== PROTOCOL_VERSION)
+      throw new MachineFileError('machine_offline');
+    const id = randomUUID();
+    return await new Promise<GitWorktreeResult>((resolve, reject) => {
+      const timeout = timers.setTimeout(() => {
+        pendingGit.delete(id);
+        reject(new MachineFileError('machine_offline'));
+      }, 30_000);
+      pendingGit.set(id, { socket, resolve, reject, timeout });
+      try { send(socket, { ...operation, id, orgId }); }
+      catch {
+        timers.clearTimeout(timeout);
+        pendingGit.delete(id);
+        reject(new MachineFileError('machine_offline'));
+      }
+    });
+  }
+  function gitWorktreeCreate(orgId: string, operation: Omit<GitWorktreeCreate, 'id' | 'orgId' | 'type'>, machineId?: string) {
+    return gitWorktreeOperation(orgId, { ...operation, type: 'git.worktree.create' }, machineId);
+  }
+  function gitWorktreeRemove(orgId: string, operation: Omit<GitWorktreeRemove, 'id' | 'orgId' | 'type'>, machineId?: string) {
+    const key = `${orgId}/${operation.teamId}/${operation.rootTaskId}`;
+    pendingGitRemovals.set(key, { orgId, teamId: operation.teamId, rootTaskId: operation.rootTaskId });
+    return gitWorktreeOperation(orgId, { ...operation, type: 'git.worktree.remove' }, machineId).then((result) => {
+      if (result.ok) pendingGitRemovals.delete(key);
+      return result;
+    });
+  }
+  function retryPendingGitRemovals(orgId: string, machineId: string) {
+    for (const [key, operation] of pendingGitRemovals) {
+      if (operation.orgId !== orgId) continue;
+      void gitWorktreeOperation(orgId, { type: 'git.worktree.remove', teamId: operation.teamId, rootTaskId: operation.rootTaskId }, machineId)
+        .then((result) => { if (result.ok) pendingGitRemovals.delete(key); })
+        .catch(() => {});
+    }
+  }
   async function cliCheck(
     machineId: string,
     command: string,
@@ -311,6 +374,12 @@ export function createMachineHub({
       if (operation.socket !== s) continue;
       timers.clearTimeout(operation.timeout);
       pendingFiles.delete(id);
+      operation.reject(new MachineFileError('machine_offline'));
+    }
+    for (const [id, operation] of pendingGit) {
+      if (operation.socket !== s) continue;
+      timers.clearTimeout(operation.timeout);
+      pendingGit.delete(id);
       operation.reject(new MachineFileError('machine_offline'));
     }
   };
@@ -522,6 +591,7 @@ export function createMachineHub({
       orgForSocket.set(socket, machine.orgId);
       protocolForSocket.set(socket, frame.protocolVersion as number);
       arm(socket);
+      retryPendingGitRemovals(machine.orgId, machine.id);
       return;
     }
     if (closed.has(socket) || sockets.get(machineId) !== socket) return;
@@ -687,6 +757,15 @@ export function createMachineHub({
       operation.resolve(frame as unknown as FsResult);
       return;
     }
+    if (frame.type === 'git.worktree.result') {
+      if (!validGitWorktreeResult(frame)) return;
+      const operation = pendingGit.get(frame.id);
+      if (!operation || operation.socket !== socket) return;
+      timers.clearTimeout(operation.timeout);
+      pendingGit.delete(frame.id);
+      operation.resolve(frame);
+      return;
+    }
     if (frame.type === 'agent.files_migration_conflict') {
       const orgId = orgForSocket.get(socket);
       if (
@@ -800,7 +879,8 @@ export function createMachineHub({
     }
     const id = randomUUID();
     const toolToken = turn.toolToken || randomBytes(32).toString('base64url');
-    const wireTurn = { ...turn, toolToken };
+    const { devWorktree: _devWorktree, ...publicTurn } = turn;
+    const wireTurn = { ...publicTurn, toolToken };
     const state: Pending = {
       socket,
       queue: [],
@@ -881,7 +961,16 @@ export function createMachineHub({
       activeTurns.delete(id);
     }
   }
-  return { open, message, close, request, fileOperation, cliCheck };
+  return { open, message, close, request, fileOperation, cliCheck, canonicalMachineId, gitWorktreeCreate, gitWorktreeRemove };
+}
+
+function validGitWorktreeResult(value: Record<string, unknown>): value is Record<string, unknown> & GitWorktreeResult {
+  if (typeof value.id !== 'string' || value.type !== 'git.worktree.result' || typeof value.ok !== 'boolean') return false;
+  if (value.ok) return Object.keys(value).every((key) => ['type', 'id', 'ok', 'path'].includes(key)) && (value.path === undefined || typeof value.path === 'string');
+  return exactKeys(value, ['type', 'id', 'ok', 'error']) && isObject(value.error) &&
+    exactKeys(value.error, ['code', 'message', 'retryable']) &&
+    typeof value.error.code === 'string' && ['git_credentials_required', 'git_operation_failed', 'unknown'].includes(value.error.code) &&
+    typeof value.error.message === 'string' && typeof value.error.retryable === 'boolean';
 }
 
 function validFsResult(

@@ -3073,6 +3073,41 @@ it('01-A3: external MCP approval is default and trust bypass is scoped to its se
       behavior: 'deny',
       message: expect.stringContaining('Pedi aprovação'),
     });
+    for (const command of [
+      'gh $(printenv)',
+      'gh `printenv`',
+      'gh\nprintenv',
+      'gh & printenv',
+      'gh || printenv',
+      'gh > /tmp/x',
+      'gh < /tmp/x',
+      'ENV=x gh',
+      'gh $' + '{X}',
+      'gh $X',
+      'gh "&& printenv"',
+      'gh\0',
+      '/tmp/gh',
+    ]) {
+      const denied = await gateway.permission(
+        { ...ctx, trustedCliCommands: ['gh'] },
+        {
+          ...req,
+          tool: 'Bash',
+          input: { command, dangerouslyDisableSandbox: true },
+        },
+      );
+      expect(denied.behavior, command).not.toBe('allow');
+    }
+    const reservedYard = await gateway.permission(
+      { ...ctx, trustedMcpServers: [{ id: 'yard', name: 'yard' }] },
+      { ...req, tool: 'mcp__yard__permission' },
+    );
+    expect(reservedYard.behavior).not.toBe('allow');
+    const ambiguousServer = await gateway.permission(
+      { ...ctx, trustedMcpServers: [{ id: 'api-admin', name: 'api__admin' }] },
+      { ...req, tool: 'mcp__api__admin__run' },
+    );
+    expect(ambiguousServer.behavior).not.toBe('allow');
     const otherServer = await gateway.permission(
       { ...ctx, trustedMcpServers: [{ id: 'mcp-1', name: 'mail' }] },
       req,
@@ -3085,7 +3120,7 @@ it('01-A3: external MCP approval is default and trust bypass is scoped to its se
       .select()
       .from(schema.approvals)
       .where(eq(schema.approvals.runId, ctx.runId));
-    expect(approvals).toHaveLength(2);
+    expect(approvals).toHaveLength(3);
   } finally {
     await f.close();
   }

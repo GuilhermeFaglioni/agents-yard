@@ -61,6 +61,15 @@
     },
     {
       "$ref": "#/$defs/cliResult"
+    },
+    {
+      "$ref": "#/$defs/gitWorktreeCreate"
+    },
+    {
+      "$ref": "#/$defs/gitWorktreeRemove"
+    },
+    {
+      "$ref": "#/$defs/gitWorktreeResult"
     }
   ],
   "$defs": {
@@ -488,7 +497,9 @@
         "protocol",
         "empty_reply",
         "unknown",
-        "cli_env_conflict"
+        "cli_env_conflict",
+        "git_credentials_required",
+        "git_operation_failed"
       ]
     },
     "brainError": {
@@ -1300,6 +1311,50 @@
         "id",
         "availability"
       ],
+      "additionalProperties": false
+    },
+    "gitWorktreeCreate": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "git.worktree.create" },
+        "id": { "type": "string" },
+        "orgId": { "type": "string" },
+        "teamId": { "type": "string" },
+        "repoUrl": { "type": "string" },
+        "baseBranch": { "type": "string" },
+        "rootTaskId": { "type": "string" },
+        "credentialCliId": { "type": "string" },
+        "credentialCliCommand": { "type": "string" },
+        "credentialEnv": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        }
+      },
+      "required": ["type", "id", "orgId", "teamId", "repoUrl", "baseBranch", "rootTaskId"],
+      "additionalProperties": false
+    },
+    "gitWorktreeRemove": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "git.worktree.remove" },
+        "id": { "type": "string" },
+        "orgId": { "type": "string" },
+        "teamId": { "type": "string" },
+        "rootTaskId": { "type": "string" }
+      },
+      "required": ["type", "id", "orgId", "teamId", "rootTaskId"],
+      "additionalProperties": false
+    },
+    "gitWorktreeResult": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "git.worktree.result" },
+        "id": { "type": "string" },
+        "ok": { "type": "boolean" },
+        "path": { "type": "string" },
+        "error": { "$ref": "#/$defs/brainError" }
+      },
+      "required": ["type", "id", "ok"],
       "additionalProperties": false
     }
   }

@@ -59,6 +59,25 @@ func TestA3BrainTurnStreamsSessionTextUsageAndFinalResult(t *testing.T) {
 	}
 }
 
+func TestSuccessfulFinalTextRedactsTurnSecrets(t *testing.T) {
+	fixture, err := os.ReadFile(filepath.Join("testdata", "claude-2.1.323-success.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret := "unique-final-secret"
+	fixture = []byte(strings.ReplaceAll(string(fixture), "Oi! 👋 Tudo bem? Estou pronto para ajudar no projeto. O que você quer fazer?", secret))
+	fake := filepath.Join(t.TempDir(), "claude")
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\ncat >/dev/null\nprintf '%s' '"+strings.ReplaceAll(string(fixture), "'", "'\\''")+"'\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CLAUDE_BIN", fake)
+	t.Setenv("RUNNER_HOME", t.TempDir())
+	result := runTurn(context.Background(), brainTurnWire{Agent: brainAgentWire{ID: "agent-12345678", Handle: "helper"}, Env: map[string]map[string]string{"cli": {"TOKEN": secret}}}, func(brainEvent) error { return nil })
+	if !result.OK || strings.Contains(result.Text, secret) || !strings.Contains(result.Text, "[redacted]") {
+		t.Fatalf("successful final text leaked a secret: %+v", result)
+	}
+}
+
 func TestA6MissingClaudeBinaryIsPermanentCliMissing(t *testing.T) {
 	t.Setenv("CLAUDE_BIN", filepath.Join(t.TempDir(), "missing-claude"))
 	t.Setenv("RUNNER_HOME", t.TempDir())
