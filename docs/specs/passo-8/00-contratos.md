@@ -276,3 +276,48 @@ Depende de 01 (protocolo v8 e CLIs). §1 campos de time, §2 e frames `git.*`.
 Depende de 01–03. §7, seguindo `docs/design/wireframes/07-arquivos-agente.html` (Config → MCPs/CLIs,
 Conexões do agente, aprovação MCP no chat, Novo time Geral/Dev, aba Time dev). Ajuste de texto do
 wireframe: credenciais de CLI **não** entram no ambiente do Bash, só no processo da CLI.
+
+## §9 Catálogo de conectores (presets)
+
+Pedido do usuário em 2026-11-20: MCPs e CLIs comuns já vêm pré-configurados; o owner só instala
+(quando CLI) e conecta. O cadastro manual atual vira "Conector personalizado".
+
+- **Catálogo estático versionado no código** (`packages/engine/src/connectors/catalog.ts`), sem tabela
+  própria. Cada item: `key` (slug estável), `kind:'mcp'|'cli'`, `name`, `description` PT-BR/EN-US,
+  `iconKey`, `homepage`, `docsUrl`.
+  - MCP: `transport`, `url` ou `command/args`, `auth`, `secretFields[]`
+    (`{name,label,help,optional?}` — ex.: header `Authorization` com prefixo `Bearer `), `trustedDefault:false`.
+  - CLI: `command`, `install` por plataforma (`macos`/`linux`: texto de comando sugerido, nunca
+    executado pelo servidor), `auth` = `envFields[]` (ex.: `GH_TOKEN`) e/ou `loginHint`
+    (ex.: `gh auth login` já feito na máquina), `gitCredential:boolean` (pode servir de credencial Git).
+- **Itens iniciais:**
+  - CLIs: `gh` (GitHub, gitCredential), `glab` (GitLab, gitCredential), `vercel`, `supabase`,
+    `stripe`, `fly`.
+  - MCPs: GitHub (`https://api.githubcopilot.com/mcp/`, OAuth ou header PAT), Linear
+    (`https://mcp.linear.app/mcp`, OAuth), Notion (`https://mcp.notion.com/mcp`, OAuth),
+    Sentry (`https://mcp.sentry.dev/mcp`, OAuth), Context7 (http, header opcional),
+    Playwright (stdio `npx @playwright/mcp@latest`, sem auth).
+  - URLs/comandos são conferidos na implementação contra a documentação oficial; item sem
+    confirmação fica fora do catálogo em vez de chutado.
+- **Dados:** `mcp_servers.preset_key text null` e `cli_tools.preset_key text null` (migração nova).
+  Instalar um preset cria um registro normal (mesma cifragem, vínculos, confiança, OAuth) com
+  `preset_key` preenchido; campos fixos do preset (url/command/args/transport) não são editáveis
+  pela UI — só segredos, nome exibido, confiável. Um preset pode ser instalado uma vez por org
+  (`409 preset_already_installed`); personalizados continuam livres.
+- **Rotas:** `GET /connectors/catalog` (membro) → itens + `installed:{id}|null` por org;
+  `POST /connectors/catalog/:key/install` (owner) `{secrets?, trusted?}` → `McpServerDTO|CliToolDTO`
+  (201). OAuth: após instalar, o front chama o `connect` existente. Atualizar o catálogo no código
+  não altera registros já instalados.
+- **DTOs:** `McpServerDTO`/`CliToolDTO` += `presetKey:string|null`.
+- **Web:** Configurações → Conexões passa a mostrar primeiro a galeria "Disponíveis" (cartões com
+  ícone, descrição, estado instalado/conectado/não instalado na máquina, botão Conectar/Instalar)
+  e abaixo "Conectores personalizados" (o cadastro manual atual). CLI mostra o comando de instalação
+  copiável e "Verificar de novo". Segue wireframe `09-catalogo-conectores.html`.
+
+### 06 — catálogo de conectores (back + web)
+
+- **06-A1** Catálogo listado com estado por org; instalar preset cria registro com segredos cifrados
+  e `preset_key`; segunda instalação → 409; campos fixos não editáveis.
+- **06-A2** Preset MCP OAuth instala e conecta pelo fluxo existente; preset CLI mostra instalação,
+  verifica binário e pode ser credencial Git de time dev.
+- **06-A3** Galeria e personalizados seguem o wireframe 09, PT-BR/EN-US, owner/membro.
