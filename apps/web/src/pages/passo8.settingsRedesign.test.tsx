@@ -106,7 +106,9 @@ describe('Aparência, Conta e Geral', () => {
         .getByRole('radio', { name: T('themeDark') })
         .getAttribute('aria-checked'),
     ).toBe('true');
-    fireEvent.click(within(group).getByRole('radio', { name: T('themeLight') }));
+    fireEvent.click(
+      within(group).getByRole('radio', { name: T('themeLight') }),
+    );
     expect(onTheme).toHaveBeenCalledWith('light');
   });
   it('Geral: org, papel e membros somente leitura', async () => {
@@ -114,7 +116,9 @@ describe('Aparência, Conta e Geral', () => {
     expect(screen.getByText('Agents Yard')).toBeTruthy();
     expect(screen.getByText(T('settingsRoleOwner'))).toBeTruthy();
     expect(await screen.findByText('Ana')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: /remover|remove/i })).toBeNull();
+    expect(
+      screen.queryByRole('button', { name: /remover|remove/i }),
+    ).toBeNull();
     cleanup();
     view({ tab: 'workspace', isOwner: false });
     expect(screen.getByText(T('settingsRoleMember'))).toBeTruthy();
@@ -151,7 +155,7 @@ describe.each([
     view({ tab });
     const [row] = await screen.findAllByTestId(rowId);
     fireEvent.keyDown(row as HTMLElement, { key: 'Enter' });
-    const panel = await screen.findByRole('complementary');
+    const panel = await screen.findByTestId('edit-panel');
     const save = within(panel).getByRole('button', {
       name: T('agentSave'),
     }) as HTMLButtonElement;
@@ -168,24 +172,30 @@ describe.each([
     fireEvent.change(field, { target: { value: `${field.value}x` } });
     await waitFor(() => expect(save.disabled).toBe(false));
     expect(discard.disabled).toBe(false);
-    fireEvent.click(within(panel).getByRole('button', { name: T('close') }));
+    const x = () =>
+      within(panel).getByRole('button', { name: T('settingsPanelClose') });
+    fireEvent.click(x());
     expect(await screen.findByRole('alertdialog')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: T('cancel') }));
     fireEvent.click(discard);
     await waitFor(() => expect(save.disabled).toBe(true));
-    fireEvent.click(within(panel).getByRole('button', { name: T('close') }));
-    await waitFor(() => expect(screen.queryByRole('complementary')).toBeNull());
+    fireEvent.click(x());
+    await waitFor(() => expect(screen.queryByTestId('edit-panel')).toBeNull());
   });
   it('não-dono: sem botão primário e painel somente leitura', async () => {
     view({ tab, isOwner: false });
     const [row] = await screen.findAllByTestId(rowId);
     expect(screen.queryByText(`＋ ${T(newKey)}`)).toBeNull();
     fireEvent.click(row as HTMLElement);
-    const panel = await screen.findByRole('complementary');
+    const panel = await screen.findByTestId('edit-panel');
     expect(within(panel).getByText(T('settingsReadOnly'))).toBeTruthy();
     expect(panel.querySelector('fieldset[disabled]')).toBeTruthy();
-    expect(within(panel).queryByRole('button', { name: T('agentSave') })).toBeNull();
-    expect(within(panel).getByRole('button', { name: T('close') })).toBeTruthy();
+    expect(
+      within(panel).queryByRole('button', { name: T('agentSave') }),
+    ).toBeNull();
+    expect(
+      within(panel).getByRole('button', { name: T('close') }),
+    ).toBeTruthy();
   });
 });
 
@@ -198,7 +208,7 @@ describe('estados da seção', () => {
   it.each([
     ['mcps', 'mcpNew'],
     ['clis', 'cliNew'],
-    ['skills', 'skillNew'],
+    ['skills', 'skillsCreateFirst'],
   ] as const)('%s vazio: botão só no cartão de vazio', async (tab, key) => {
     const api = createFakeChat().api;
     empty(api);

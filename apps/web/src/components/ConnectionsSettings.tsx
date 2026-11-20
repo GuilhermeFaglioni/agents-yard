@@ -13,16 +13,25 @@ import {
   validateCliDraft,
   validateMcpDraft,
 } from '../connections/model';
-import { SidePanel, usePanel } from '../shell/AppShell';
 import { agentsKey } from '../team/teamCache';
 import { Button } from '../ui/Button';
 import { Dialog } from '../ui/Dialog';
 import { Modal } from '../ui/Modal';
 import { SegmentedControl } from '../ui/SegmentedControl';
-import { Skeleton } from '../ui/Skeleton';
 import { Switch } from '../ui/Switch';
 import { Tag } from '../ui/Tag';
 import { useToast } from '../ui/Toast';
+import {
+  draftSig,
+  EditPanel,
+  ErrorBar,
+  ListRow,
+  ListSkeleton,
+  NameCell,
+  OwnerStrip,
+  SectionHeader,
+  SetTable,
+} from './settings/parts';
 
 let rowSeq = 0;
 const newRow = (over: Partial<SecretRow> = {}): SecretRow => ({
@@ -638,18 +647,22 @@ function McpEditor({
   api,
   orgId,
   server,
-  onDeleted,
+  readOnly,
+  onClose,
 }: {
   api: ChatApi;
   orgId: string;
   server: McpServerDTO;
-  onDeleted: () => void;
+  readOnly: boolean;
+  onClose: () => void;
 }) {
   const { t } = useTranslation();
   const toast = useToast();
   const refresh = useRefresh(orgId);
   const connect = useConnect(api, orgId);
-  const [draft, setDraft] = useState<McpDraft>(() => draftFromMcp(server));
+  const [base, setBase] = useState<McpDraft>(() => draftFromMcp(server));
+  const [draft, setDraft] = useState<McpDraft>(base);
+  const dirty = draftSig(draft) !== draftSig(base);
   const [errors, setErrors] = useState<ReturnType<typeof validateMcpDraft>>({});
   const [nameTaken, setNameTaken] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -672,7 +685,9 @@ function McpEditor({
       );
       refresh();
       toast.push({ tone: 'ok', text: t('mcpSaved') });
-      setDraft(draftFromMcp(saved));
+      const fresh = draftFromMcp(saved);
+      setBase(fresh);
+      setDraft(fresh);
     } catch (err) {
       if (err instanceof ApiError && err.code === 'name_taken')
         setNameTaken(true);
@@ -682,41 +697,42 @@ function McpEditor({
     }
   };
   return (
-    <div data-testid="connection-editor">
-      <OauthBanner
-        server={server}
-        canEdit
-        connecting={connect.busyId === server.id}
-        onConnect={() => void connect(server.id)}
-      />
-      <McpFields
-        draft={draft}
-        onChange={setDraft}
-        errors={errors}
-        nameTaken={nameTaken}
-        editing
-        original={server}
-      />
-      <div className="ay-form-actions">
-        <Button variant="primary" loading={busy} onClick={() => void save()}>
-          {t('agentSave')}
-        </Button>
-        <Button
-          variant="ghost"
-          onClick={() => {
-            setDraft(draftFromMcp(server));
-            setErrors({});
-          }}
-        >
-          {t('agentDiscard')}
-        </Button>
-      </div>
-      <div className="ay-danger-zone">
-        <b>{t('mcpDangerTitle')}</b>
-        <p>{t('mcpDangerBody')}</p>
-        <Button variant="danger" onClick={() => setConfirm(true)}>
-          {t('mcpDelete', { name: server.name })}
-        </Button>
+    <EditPanel
+      title={server.name}
+      dirty={dirty}
+      readOnly={readOnly}
+      busy={busy}
+      onSave={() => void save()}
+      onDiscard={() => {
+        setDraft(base);
+        setErrors({});
+      }}
+      onClose={onClose}
+      danger={
+        <div className="ay-danger-zone">
+          <b>{t('mcpDangerTitle')}</b>
+          <p>{t('mcpDangerBody')}</p>
+          <Button variant="danger" onClick={() => setConfirm(true)}>
+            {t('mcpDelete', { name: server.name })}
+          </Button>
+        </div>
+      }
+    >
+      <div data-testid="connection-editor">
+        <OauthBanner
+          server={server}
+          canEdit={!readOnly}
+          connecting={connect.busyId === server.id}
+          onConnect={() => void connect(server.id)}
+        />
+        <McpFields
+          draft={draft}
+          onChange={setDraft}
+          errors={errors}
+          nameTaken={nameTaken}
+          editing
+          original={server}
+        />
       </div>
       {confirm && (
         <Dialog
@@ -731,7 +747,7 @@ function McpEditor({
               refresh();
               toast.push({ tone: 'ok', text: t('mcpDeleted') });
               setConfirm(false);
-              onDeleted();
+              onClose();
             } catch {
               setConfirm(false);
               toast.push({ tone: 'bad', text: t('mcpSaveFailed') });
@@ -739,54 +755,7 @@ function McpEditor({
           }}
         />
       )}
-    </div>
-  );
-}
-
-/** Linha de lista de cartões (MCP ou CLI): só o dono abre o editor; as demais pessoas só leem. */
-function ConnRow({
-  icon,
-  picked,
-  clickable,
-  onOpen,
-  children,
-  side,
-}: {
-  icon: string;
-  picked: boolean;
-  clickable: boolean;
-  onOpen: () => void;
-  children: React.ReactNode;
-  side: React.ReactNode;
-}) {
-  const body = (
-    <>
-      <span className="ay-ico" aria-hidden="true">
-        {icon}
-      </span>
-      <div className="ay-trow-main">{children}</div>
-    </>
-  );
-  return (
-    <div
-      className={`ay-trow ay-conn-row${clickable ? ' clickable' : ''}${picked ? ' picked' : ''}`}
-      data-testid="connection-row"
-    >
-      {clickable ? (
-        <button
-          type="button"
-          className="ay-conn-open"
-          data-testid="connection-open"
-          aria-pressed={picked}
-          onClick={onOpen}
-        >
-          {body}
-        </button>
-      ) : (
-        <div className="ay-conn-open">{body}</div>
-      )}
-      <div className="ay-conn-side">{side}</div>
-    </div>
+    </EditPanel>
   );
 }
 
@@ -817,7 +786,13 @@ function ConnectionsEmpty({
   );
 }
 
-/** Configurações → MCPs: lista de cartões, "＋ Novo MCP" em modal e edição no painel. */
+/** Número de agentes + rótulo (visível só no celular, onde a tabela vira cartão). */
+function AgentCount({ count }: { count: number }) {
+  const { t } = useTranslation();
+  return <div className="cc4">{t('connAgentCount', { count })}</div>;
+}
+
+/** Configurações → MCPs: tabela, "＋ Novo MCP" em modal e edição em painel sobreposto. */
 export function McpSection({
   api,
   orgId,
@@ -828,7 +803,6 @@ export function McpSection({
   isOwner?: boolean;
 }) {
   const { t } = useTranslation();
-  const panel = usePanel();
   const connect = useConnect(api, orgId);
   const [creating, setCreating] = useState(false);
   const [picked, setPicked] = useState<string | null>(null);
@@ -839,36 +813,30 @@ export function McpSection({
   });
   const { agents } = useReferenceAgent(api, orgId);
   const current = servers.data?.find((s) => s.id === picked);
-  const open = (id: string) => {
-    setPicked(id);
-    panel.setOpen(true);
-  };
   const users = (id: string) =>
     (agents ?? []).filter((a) => a.mcpServerIds.includes(id)).length;
+  const showAction = isOwner && !servers.isError && !!servers.data?.length;
   return (
-    <section className="ay-settings-sec" aria-labelledby="set-mcps">
-      <div className="ay-sec-head">
-        <div>
-          <h3 id="set-mcps">{t('settingsMcps')}</h3>
-          <p>{t('mcpIntro')}</p>
-        </div>
-        {isOwner && !!servers.data?.length && (
-          <Button variant="primary" onClick={() => setCreating(true)}>
-            {`＋ ${t('mcpNew')}`}
-          </Button>
-        )}
-      </div>
-      {!isOwner && (
-        <div className="ay-strip warn" role="note">
-          {t('mcpOwnerOnly')}
-        </div>
-      )}
+    <section aria-labelledby="set-mcps">
+      <SectionHeader
+        title={t('settingsMcps')}
+        description={t('mcpIntro')}
+        action={
+          showAction && (
+            <Button variant="primary" onClick={() => setCreating(true)}>
+              {`＋ ${t('mcpNew')}`}
+            </Button>
+          )
+        }
+      />
+      {!isOwner && <OwnerStrip text={t('mcpOwnerOnly')} />}
       {servers.isError ? (
-        <p className="ay-error" role="alert">
-          {t('mcpLoadFailed')}
-        </p>
+        <ErrorBar
+          text={t('mcpLoadFailed')}
+          onRetry={() => void servers.refetch()}
+        />
       ) : !servers.data ? (
-        <Skeleton height={56} radius={10} />
+        <ListSkeleton />
       ) : servers.data.length === 0 ? (
         <ConnectionsEmpty
           icon="🔌"
@@ -883,55 +851,76 @@ export function McpSection({
           }
         />
       ) : (
-        servers.data.map((s) => {
-          const bad = s.auth === 'oauth' && s.oauthStatus !== 'connected';
-          return (
-            <ConnRow
-              key={s.id}
-              icon="🔌"
-              picked={s.id === picked}
-              clickable={isOwner}
-              onOpen={() => open(s.id)}
-              side={
-                <>
-                  {isOwner && bad && (
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      loading={connect.busyId === s.id}
-                      onClick={() => void connect(s.id)}
-                    >
-                      {s.oauthStatus === 'expired'
-                        ? t('mcpReconnect')
-                        : t('mcpConnect')}
-                    </Button>
-                  )}
-                  <small>{t('connAgentCount', { count: users(s.id) })}</small>
-                </>
-              }
-            >
-              <b>{s.name}</b>
-              <small className="ay-conn-sub">
-                {s.transport === 'http'
-                  ? s.url
-                  : [s.command, ...(s.args ?? [])].join(' ')}
-              </small>
-              <div className="ay-tags">
-                <Tag tone="accent">
-                  {s.transport === 'http'
-                    ? `http · ${t(`mcpAuthLabel_${s.auth}`)}`
-                    : 'stdio'}
-                </Tag>
-                {mcpStatusTag(s, t)}
-                <Tag tone={s.trusted ? 'ok' : 'warn'}>
-                  {s.trusted ? t('mcpTrustedYes') : t('mcpTrustedNo')}
-                </Tag>
-              </div>
-            </ConnRow>
-          );
-        })
+        <>
+          <SetTable
+            label={t('settingsMcps')}
+            cols="minmax(0,2fr) minmax(0,1.3fr) minmax(0,1.3fr) 96px 14px"
+            head={[
+              t('settingsMcps'),
+              t('mcpColAuth'),
+              t('mcpColState'),
+              t('connColAgents'),
+            ]}
+          >
+            {servers.data.map((s) => {
+              const bad = s.auth === 'oauth' && s.oauthStatus !== 'connected';
+              return (
+                <ListRow
+                  key={s.id}
+                  testId="connection-row"
+                  picked={s.id === picked}
+                  onOpen={() => setPicked(s.id)}
+                >
+                  <NameCell
+                    icon="🔌"
+                    title={s.name}
+                    sub={`${s.transport} · ${
+                      s.transport === 'http'
+                        ? s.url
+                        : [s.command, ...(s.args ?? [])].join(' ')
+                    }`}
+                  />
+                  <div className="cc2">
+                    {s.transport === 'http' ? (
+                      <Tag tone="accent">{t(`mcpAuthLabel_${s.auth}`)}</Tag>
+                    ) : (
+                      <span className="dash">—</span>
+                    )}
+                    {s.trusted && <Tag tone="ok">{t('mcpTrustedYes')}</Tag>}
+                  </div>
+                  <div className="cc3">
+                    {s.transport === 'stdio' ? (
+                      <Tag tone="accent">{t('mcpLocalProcess')}</Tag>
+                    ) : s.auth !== 'oauth' ? (
+                      <span className="dash">—</span>
+                    ) : (
+                      mcpStatusTag(s, t)
+                    )}
+                    {isOwner && bad && (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        loading={connect.busyId === s.id}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void connect(s.id);
+                        }}
+                        onKeyDown={(e) => e.stopPropagation()}
+                      >
+                        {s.oauthStatus === 'expired'
+                          ? t('mcpReconnect')
+                          : t('mcpConnect')}
+                      </Button>
+                    )}
+                  </div>
+                  <AgentCount count={users(s.id)} />
+                </ListRow>
+              );
+            })}
+          </SetTable>
+          <p className="ay-set-note">{t('mcpSecretsNote')}</p>
+        </>
       )}
-      <p className="ay-panel-hint">{t('mcpSecretsNote')}</p>
       {creating && (
         <NewMcpModal
           api={api}
@@ -939,23 +928,15 @@ export function McpSection({
           onClose={() => setCreating(false)}
         />
       )}
-      {isOwner && current && (
-        <SidePanel
-          tabs={[{ id: 'mcp', label: current.name }]}
-          tab="mcp"
-          onTab={() => {}}
-        >
-          <McpEditor
-            key={current.id}
-            api={api}
-            orgId={orgId}
-            server={current}
-            onDeleted={() => {
-              setPicked(null);
-              panel.setOpen(false);
-            }}
-          />
-        </SidePanel>
+      {current && (
+        <McpEditor
+          key={current.id}
+          api={api}
+          orgId={orgId}
+          server={current}
+          readOnly={!isOwner}
+          onClose={() => setPicked(null)}
+        />
       )}
     </section>
   );
@@ -1206,18 +1187,22 @@ function CliEditor({
   api,
   orgId,
   tool,
-  onDeleted,
+  readOnly,
+  onClose,
 }: {
   api: ChatApi;
   orgId: string;
   tool: CliToolDTO;
-  onDeleted: () => void;
+  readOnly: boolean;
+  onClose: () => void;
 }) {
   const { t } = useTranslation();
   const toast = useToast();
   const refresh = useRefresh(orgId);
   const { ref } = useReferenceAgent(api, orgId);
-  const [draft, setDraft] = useState<CliDraft>(() => draftFromCli(tool));
+  const [base, setBase] = useState<CliDraft>(() => draftFromCli(tool));
+  const [draft, setDraft] = useState<CliDraft>(base);
+  const dirty = draftSig(draft) !== draftSig(base);
   const [errors, setErrors] = useState<ReturnType<typeof validateCliDraft>>({});
   const [nameTaken, setNameTaken] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -1251,7 +1236,9 @@ function CliEditor({
       const saved = await api.updateCliTool(orgId, tool.id, body);
       refresh();
       toast.push({ tone: 'ok', text: t('cliSaved') });
-      setDraft(draftFromCli(saved));
+      const fresh = draftFromCli(saved);
+      setBase(fresh);
+      setDraft(fresh);
       if (body.command !== tool.command && ref)
         void api.checkCliTool(orgId, tool.id, ref.id).then(refresh, () => {});
     } catch (err) {
@@ -1263,41 +1250,44 @@ function CliEditor({
     }
   };
   return (
-    <div data-testid="connection-editor">
-      <CliFields
-        draft={draft}
-        onChange={setDraft}
-        errors={errors}
-        nameTaken={nameTaken}
-        status={
-          <span className="ay-vrow">
-            <BinaryStatus state={check} refHandle={ref?.handle} />
-            <Button variant="ghost" size="sm" onClick={() => void verify()}>
-              {t('cliVerify')}
-            </Button>
-          </span>
-        }
-      />
-      <div className="ay-form-actions">
-        <Button variant="primary" loading={busy} onClick={() => void save()}>
-          {t('agentSave')}
-        </Button>
-        <Button
-          variant="ghost"
-          onClick={() => {
-            setDraft(draftFromCli(tool));
-            setErrors({});
-          }}
-        >
-          {t('agentDiscard')}
-        </Button>
-      </div>
-      <div className="ay-danger-zone">
-        <b>{t('cliDangerTitle')}</b>
-        <p>{t('cliDangerBody')}</p>
-        <Button variant="danger" onClick={() => setConfirm(true)}>
-          {t('cliDelete', { name: tool.name })}
-        </Button>
+    <EditPanel
+      title={tool.name}
+      dirty={dirty}
+      readOnly={readOnly}
+      busy={busy}
+      onSave={() => void save()}
+      onDiscard={() => {
+        setDraft(base);
+        setErrors({});
+      }}
+      onClose={onClose}
+      danger={
+        <div className="ay-danger-zone">
+          <b>{t('cliDangerTitle')}</b>
+          <p>{t('cliDangerBody')}</p>
+          <Button variant="danger" onClick={() => setConfirm(true)}>
+            {t('cliDelete', { name: tool.name })}
+          </Button>
+        </div>
+      }
+    >
+      <div data-testid="connection-editor">
+        <CliFields
+          draft={draft}
+          onChange={setDraft}
+          errors={errors}
+          nameTaken={nameTaken}
+          status={
+            <span className="ay-vrow">
+              <BinaryStatus state={check} refHandle={ref?.handle} />
+              {!readOnly && (
+                <Button variant="ghost" size="sm" onClick={() => void verify()}>
+                  {t('cliVerify')}
+                </Button>
+              )}
+            </span>
+          }
+        />
       </div>
       {confirm && (
         <Dialog
@@ -1312,7 +1302,7 @@ function CliEditor({
               refresh();
               toast.push({ tone: 'ok', text: t('cliDeleted') });
               setConfirm(false);
-              onDeleted();
+              onClose();
             } catch {
               setConfirm(false);
               toast.push({ tone: 'bad', text: t('cliSaveFailed') });
@@ -1320,11 +1310,11 @@ function CliEditor({
           }}
         />
       )}
-    </div>
+    </EditPanel>
   );
 }
 
-/** Configurações → CLIs: lista com instalada/não instalado, "＋ Nova CLI" em modal e edição no painel. */
+/** Configurações → CLIs: tabela com instalada/não instalado, "＋ Nova CLI" em modal e edição em painel. */
 export function CliSection({
   api,
   orgId,
@@ -1335,7 +1325,6 @@ export function CliSection({
   isOwner?: boolean;
 }) {
   const { t } = useTranslation();
-  const panel = usePanel();
   const [creating, setCreating] = useState(false);
   const [picked, setPicked] = useState<string | null>(null);
   const { agents, ref, settled } = useReferenceAgent(api, orgId);
@@ -1345,36 +1334,30 @@ export function CliSection({
     enabled: !!orgId && settled,
   });
   const current = tools.data?.find((c) => c.id === picked);
-  const open = (id: string) => {
-    setPicked(id);
-    panel.setOpen(true);
-  };
   const users = (id: string) =>
     (agents ?? []).filter((a) => a.cliToolIds.includes(id)).length;
+  const showAction = isOwner && !tools.isError && !!tools.data?.length;
   return (
-    <section className="ay-settings-sec" aria-labelledby="set-clis">
-      <div className="ay-sec-head">
-        <div>
-          <h3 id="set-clis">{t('settingsClis')}</h3>
-          <p>{t('cliIntro')}</p>
-        </div>
-        {isOwner && !!tools.data?.length && (
-          <Button variant="primary" onClick={() => setCreating(true)}>
-            {`＋ ${t('cliNew')}`}
-          </Button>
-        )}
-      </div>
-      {!isOwner && (
-        <div className="ay-strip warn" role="note">
-          {t('cliOwnerOnly')}
-        </div>
-      )}
+    <section aria-labelledby="set-clis">
+      <SectionHeader
+        title={t('settingsClis')}
+        description={t('cliIntro')}
+        action={
+          showAction && (
+            <Button variant="primary" onClick={() => setCreating(true)}>
+              {`＋ ${t('cliNew')}`}
+            </Button>
+          )
+        }
+      />
+      {!isOwner && <OwnerStrip text={t('cliOwnerOnly')} />}
       {tools.isError ? (
-        <p className="ay-error" role="alert">
-          {t('cliLoadFailed')}
-        </p>
+        <ErrorBar
+          text={t('cliLoadFailed')}
+          onRetry={() => void tools.refetch()}
+        />
       ) : !tools.data ? (
-        <Skeleton height={56} radius={10} />
+        <ListSkeleton />
       ) : tools.data.length === 0 ? (
         <ConnectionsEmpty
           icon="›_"
@@ -1389,36 +1372,53 @@ export function CliSection({
           }
         />
       ) : (
-        tools.data.map((c) => (
-          <ConnRow
-            key={c.id}
-            icon="›_"
-            picked={c.id === picked}
-            clickable={isOwner}
-            onOpen={() => open(c.id)}
-            side={<small>{t('connAgentCount', { count: users(c.id) })}</small>}
+        <>
+          <SetTable
+            label={t('settingsClis')}
+            cols="minmax(0,2.2fr) minmax(0,1.3fr) minmax(0,1.2fr) 96px 14px"
+            head={[
+              t('cliColName'),
+              t('mcpColState'),
+              t('cliColVars'),
+              t('connColAgents'),
+            ]}
           >
-            <span className="ay-conn-name">
-              <b>{c.name}</b> <code>{c.command}</code>
-            </span>
-            <small className="ay-conn-sub">{c.description}</small>
-            <div className="ay-tags">
-              {c.availability === 'installed' ? (
-                <Tag tone="ok">{t('cliInstalled')}</Tag>
-              ) : c.availability === 'missing' ? (
-                <Tag tone="danger">{t('cliMissing')}</Tag>
-              ) : (
-                <Tag tone="accent">{t('cliUnknown')}</Tag>
-              )}
-              {c.trusted && <Tag tone="ok">{t('mcpTrustedYes')}</Tag>}
-              <Tag tone="accent">
-                {t('cliVars', { count: c.envNames.length })}
-              </Tag>
-            </div>
-          </ConnRow>
-        ))
+            {tools.data.map((c) => (
+              <ListRow
+                key={c.id}
+                testId="connection-row"
+                picked={c.id === picked}
+                onOpen={() => setPicked(c.id)}
+              >
+                <NameCell
+                  icon="›_"
+                  title={
+                    <>
+                      {c.name} <code>{c.command}</code>
+                    </>
+                  }
+                  sub={c.description}
+                />
+                <div className="cc2">
+                  {c.availability === 'installed' ? (
+                    <Tag tone="ok">{t('cliInstalled')}</Tag>
+                  ) : c.availability === 'missing' ? (
+                    <Tag tone="danger">{t('cliMissing')}</Tag>
+                  ) : (
+                    <Tag tone="info">{t('cliUnknown')}</Tag>
+                  )}
+                  {c.trusted && <Tag tone="ok">{t('mcpTrustedYes')}</Tag>}
+                </div>
+                <div className="cc3">
+                  {t('cliVars', { count: c.envNames.length })}
+                </div>
+                <AgentCount count={users(c.id)} />
+              </ListRow>
+            ))}
+          </SetTable>
+          <p className="ay-set-note">{t('cliSecretsNote')}</p>
+        </>
       )}
-      <p className="ay-panel-hint">{t('cliSecretsNote')}</p>
       {creating && (
         <NewCliModal
           api={api}
@@ -1426,23 +1426,15 @@ export function CliSection({
           onClose={() => setCreating(false)}
         />
       )}
-      {isOwner && current && (
-        <SidePanel
-          tabs={[{ id: 'cli', label: current.name }]}
-          tab="cli"
-          onTab={() => {}}
-        >
-          <CliEditor
-            key={current.id}
-            api={api}
-            orgId={orgId}
-            tool={current}
-            onDeleted={() => {
-              setPicked(null);
-              panel.setOpen(false);
-            }}
-          />
-        </SidePanel>
+      {current && (
+        <CliEditor
+          key={current.id}
+          api={api}
+          orgId={orgId}
+          tool={current}
+          readOnly={!isOwner}
+          onClose={() => setPicked(null)}
+        />
       )}
     </section>
   );

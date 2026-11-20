@@ -1,0 +1,693 @@
+/* Configurações (passo 8, wireframe 08): navegação lateral por seções + coluna de conteúdo centrada.
+   Só tokens --ay-*. A janela nunca rola: a navegação e a coluna de conteúdo rolam sozinhas (min-height:0).
+   O gutter pertence à navegação e à coluna de conteúdo, nunca à lateral do app (recolhida ou não). */
+.ay-set-urlhint {
+  font: 11.5px var(--ay-font-mono, ui-monospace, monospace);
+  color: var(--ay-fg-subtle);
+}
+.ay-set-layout {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+}
+
+/* ----- navegação agrupada (tablist vertical) ----- */
+.ay-set-nav {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 20px 12px 24px 16px;
+  border-right: 1px solid var(--ay-line);
+  background: color-mix(in srgb, var(--ay-bg-side) 55%, transparent);
+}
+.ay-set-group .gl {
+  padding: 14px 12px 6px;
+  color: var(--ay-fg-subtle);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-weight: 600;
+}
+.ay-set-group:first-child .gl {
+  padding-top: 2px;
+}
+.ay-set-ni {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: var(--ay-fg-muted);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background var(--ay-dur) var(--ay-ease),
+    color var(--ay-dur) var(--ay-ease);
+}
+.ay-set-ni:hover {
+  background: var(--ay-surface-2);
+  color: var(--ay-fg);
+}
+.ay-set-ni:focus-visible {
+  outline: 2px solid var(--ay-accent);
+  outline-offset: 2px;
+}
+.ay-set-ni.on {
+  background: var(--ay-accent-soft);
+  color: var(--ay-fg);
+  font-weight: 600;
+}
+.ay-set-ni.on::before {
+  content: "";
+  position: absolute;
+  left: -16px;
+  top: 8px;
+  bottom: 8px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--ay-accent);
+  animation: ay-set-grow 250ms var(--ay-ease-out);
+}
+@keyframes ay-set-grow {
+  from {
+    transform: scaleY(0);
+  }
+}
+.ay-set-ni .ic {
+  width: 18px;
+  text-align: center;
+  flex: none;
+  font-size: 14px;
+}
+.ay-set-ni .lb {
+  flex: 1;
+}
+.ay-set-ni .chev {
+  display: none;
+  color: var(--ay-fg-subtle);
+}
+
+/* ----- coluna de conteúdo ----- */
+.ay-set-body {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 32px clamp(20px, 4vw, 48px) 72px;
+  scroll-behavior: smooth;
+}
+.ay-set-body::-webkit-scrollbar,
+.ay-set-nav::-webkit-scrollbar,
+.ay-set-edit .eb::-webkit-scrollbar {
+  width: 8px;
+}
+.ay-set-body::-webkit-scrollbar-thumb,
+.ay-set-nav::-webkit-scrollbar-thumb,
+.ay-set-edit .eb::-webkit-scrollbar-thumb {
+  background: var(--ay-line-strong);
+  border-radius: 8px;
+}
+.ay-set-cc {
+  max-width: 760px;
+  margin: 0 auto;
+  animation: ay-page-in var(--ay-dur-page) var(--ay-ease-out) both;
+}
+.ay-set-sh {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  margin-bottom: 24px;
+}
+.ay-set-sh > div {
+  flex: 1;
+  min-width: 0;
+}
+.ay-set-sh h1 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  line-height: 1.25;
+}
+.ay-set-sh p {
+  margin: 4px 0 0;
+  max-width: 58ch;
+  color: var(--ay-fg-muted);
+  font-size: 13.5px;
+}
+.ay-set-gt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 28px 0 10px;
+  color: var(--ay-fg-subtle);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-weight: 600;
+}
+.ay-set-sh + .ay-set-gt {
+  margin-top: 0;
+}
+.ay-set-gt .cnt {
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.ay-set-note {
+  margin: 12px 0 0;
+  color: var(--ay-fg-subtle);
+  font-size: 12.5px;
+}
+.ay-set-ownstrip {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 16px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--ay-warn) 35%, transparent);
+}
+
+/* ----- grupos e linhas de configuração ----- */
+.ay-set-grp {
+  border: 1px solid var(--ay-line);
+  background: var(--ay-surface);
+  border-radius: 14px;
+  overflow: hidden;
+}
+.ay-set-srow {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  padding: 14px 18px;
+  min-height: 60px;
+}
+.ay-set-srow + .ay-set-srow {
+  border-top: 1px solid var(--ay-line);
+}
+.ay-set-srow .l {
+  flex: 1;
+  min-width: 0;
+}
+.ay-set-srow .l b {
+  display: block;
+  font-weight: 600;
+  font-size: 13.5px;
+}
+.ay-set-srow .l small {
+  display: block;
+  margin-top: 1px;
+  color: var(--ay-fg-subtle);
+  font-size: 12.5px;
+}
+.ay-set-srow .ctl {
+  flex: none;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  max-width: 100%;
+}
+.ay-set-srow .val {
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+
+/* Aparência: cartões de pré-visualização (radiogroup) */
+.ay-set-themes {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+  padding: 18px;
+}
+.ay-set-th {
+  display: grid;
+  gap: 10px;
+  text-align: left;
+  padding: 10px;
+  min-height: 28px;
+  border-radius: 14px;
+  border: 1px solid var(--ay-line-strong);
+  background: var(--ay-surface-2);
+  color: var(--ay-fg);
+  font: inherit;
+  cursor: pointer;
+  transition:
+    border-color var(--ay-dur) var(--ay-ease),
+    box-shadow var(--ay-dur) var(--ay-ease),
+    transform var(--ay-dur) var(--ay-ease-out);
+}
+.ay-set-th:hover {
+  transform: translateY(-1px);
+}
+.ay-set-th:focus-visible {
+  outline: 2px solid var(--ay-accent);
+  outline-offset: 2px;
+}
+.ay-set-th[aria-checked="true"] {
+  border-color: color-mix(in srgb, var(--ay-accent) 70%, transparent);
+  box-shadow: 0 0 0 3px var(--ay-accent-soft);
+}
+.ay-set-th .pv {
+  display: grid;
+  grid-template-columns: 28% 1fr;
+  height: 92px;
+  border-radius: 9px;
+  background: var(--ay-bg);
+  border: 1px solid var(--ay-line);
+  overflow: hidden;
+}
+.ay-set-th .pv i {
+  display: block;
+  background: var(--ay-bg-side);
+  border-right: 1px solid var(--ay-line);
+}
+.ay-set-th .pv b {
+  display: grid;
+  gap: 6px;
+  padding: 12px;
+  align-content: start;
+}
+.ay-set-th .pv em {
+  display: block;
+  height: 7px;
+  border-radius: 4px;
+  background: var(--ay-surface-3);
+}
+.ay-set-th .pv em:first-child {
+  width: 60%;
+  background: var(--ay-accent);
+}
+.ay-set-th .pv em:last-child {
+  width: 40%;
+}
+.ay-set-th .nm {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  font-size: 13px;
+}
+.ay-set-th .nm::before {
+  content: "";
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid var(--ay-line-strong);
+}
+.ay-set-th[aria-checked="true"] .nm::before {
+  border-color: var(--ay-accent);
+  background: radial-gradient(var(--ay-accent) 45%, transparent 50%);
+}
+
+/* Conta e membros */
+.ay-set-who {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 18px;
+  border-bottom: 1px solid var(--ay-line);
+}
+.ay-set-who b {
+  font-size: 15px;
+}
+.ay-set-who small {
+  display: block;
+  color: var(--ay-fg-subtle);
+}
+.ay-set-members {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.ay-set-members li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 18px;
+}
+.ay-set-members li + li {
+  border-top: 1px solid var(--ay-line);
+}
+.ay-set-mskel {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 18px;
+}
+
+/* ----- tabela (Skills, MCPs, CLIs) ----- */
+.ay-set-tbl {
+  border: 1px solid var(--ay-line);
+  background: var(--ay-surface);
+  border-radius: 14px;
+  overflow: hidden;
+}
+.ay-set-thead,
+.ay-set-lr {
+  display: grid;
+  grid-template-columns: var(--cols);
+  gap: 14px;
+  align-items: center;
+  padding: 0 18px;
+}
+.ay-set-thead {
+  height: 36px;
+  color: var(--ay-fg-subtle);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  font-weight: 600;
+  border-bottom: 1px solid var(--ay-line);
+  background: color-mix(in srgb, var(--ay-surface-2) 50%, transparent);
+}
+.ay-set-lr {
+  position: relative;
+  min-height: 64px;
+  padding-top: 10px;
+  padding-bottom: 10px;
+  cursor: pointer;
+  transition: background var(--ay-dur) var(--ay-ease);
+  animation: ay-page-in var(--ay-dur-page) var(--ay-ease-out) both;
+}
+.ay-set-lr + .ay-set-lr {
+  border-top: 1px solid var(--ay-line);
+}
+.ay-set-lr:hover {
+  background: color-mix(in srgb, var(--ay-surface-2) 70%, transparent);
+}
+.ay-set-lr:focus-visible {
+  outline: 2px solid var(--ay-accent);
+  outline-offset: -2px;
+}
+.ay-set-lr.picked {
+  background: var(--ay-accent-soft);
+}
+.ay-set-lr.picked::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 10px;
+  bottom: 10px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--ay-accent);
+}
+.ay-set-lr .c1 {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.ay-set-lr .ico {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: var(--ay-surface-2);
+  display: grid;
+  place-items: center;
+  flex: none;
+  font-size: 14px;
+  color: var(--ay-fg-muted);
+}
+.ay-set-lr .m {
+  min-width: 0;
+}
+.ay-set-lr .m b {
+  display: block;
+  font-weight: 650;
+  font-size: 13.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ay-set-lr .m code {
+  font-family: var(--ay-font-mono, ui-monospace, monospace);
+  font-size: 12.5px;
+}
+.ay-set-lr .m small {
+  display: block;
+  color: var(--ay-fg-subtle);
+  font-size: 12.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ay-set-lr .cc2,
+.ay-set-lr .cc3 {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+  align-items: center;
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--ay-fg-muted);
+}
+.ay-set-lr .cc4 {
+  font-size: 12.5px;
+  color: var(--ay-fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+.ay-set-lr .go {
+  color: var(--ay-fg-subtle);
+  font-size: 15px;
+  text-align: right;
+}
+.ay-set-lr .dash {
+  color: var(--ay-fg-subtle);
+}
+.ay-set-lskel {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 18px;
+}
+.ay-set-lskel + .ay-set-lskel {
+  border-top: 1px solid var(--ay-line);
+}
+.ay-set-lskel .grow {
+  flex: 1;
+  display: grid;
+  gap: 6px;
+}
+.ay-set-lskel .ay-skel,
+.ay-set-mskel .ay-skel {
+  display: block;
+}
+
+/* estados: vazio e erro */
+.ay-set-cc .ay-skills-empty {
+  padding: 48px 24px;
+  border: 1px dashed var(--ay-line-strong);
+  border-radius: 14px;
+}
+.ay-set-cc .ay-skills-empty-ill {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 16px;
+  background: var(--ay-accent-soft);
+  color: var(--ay-accent-text);
+  font-size: 22px;
+  opacity: 1;
+}
+.ay-set-errbar {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--ay-danger) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--ay-danger) 30%, transparent);
+  color: var(--ay-danger);
+  font-size: 13.5px;
+}
+
+/* ----- painel de edição (sobrepõe a coluna de conteúdo) ----- */
+.ay-set-edit {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(440px, 100%);
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  background: var(--ay-bg-side);
+  border-left: 1px solid var(--ay-line-strong);
+  box-shadow: var(--ay-shadow-float);
+  animation: ay-set-slide var(--ay-dur-panel) var(--ay-ease-out) both;
+}
+@keyframes ay-set-slide {
+  from {
+    opacity: 0;
+    transform: translateX(28px);
+  }
+}
+.ay-set-edit .eh {
+  height: var(--ay-header-h);
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px 0 16px;
+  border-bottom: 1px solid var(--ay-line);
+}
+.ay-set-edit .eh b {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ay-set-edit .eh .eback {
+  display: none;
+}
+.ay-set-edit .eb {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 18px 16px 24px;
+}
+.ay-set-edit .ef {
+  flex: none;
+  display: flex;
+  gap: 8px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--ay-line);
+  background: var(--ay-bg-side);
+}
+.ay-set-fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.ay-set-fieldset[disabled] .ay-seg,
+.ay-set-fieldset[disabled] .ay-switch {
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+/* ----- celular (≤ 640px): lista de seções → seção em tela cheia com voltar ----- */
+@media (max-width: 640px) {
+  .ay-set-layout {
+    grid-template-columns: 1fr;
+  }
+  .ay-set-nav {
+    border-right: 0;
+    padding: 12px 16px 24px;
+    background: none;
+  }
+  .ay-set-group .gl {
+    padding: 18px 4px 8px;
+  }
+  .ay-set-group:first-child .gl {
+    padding-top: 6px;
+  }
+  .ay-set-ni {
+    height: 52px;
+    padding: 0 14px;
+    border-radius: 0;
+    background: var(--ay-surface);
+    border: 1px solid var(--ay-line);
+    border-bottom: 0;
+    color: var(--ay-fg);
+  }
+  .ay-set-ni.on {
+    font-weight: 400;
+  }
+  .ay-set-ni.on::before {
+    display: none;
+  }
+  .ay-set-ni.first {
+    border-radius: 14px 14px 0 0;
+  }
+  .ay-set-ni.last {
+    border-radius: 0 0 14px 14px;
+    border-bottom: 1px solid var(--ay-line);
+  }
+  .ay-set-ni.first.last {
+    border-radius: 14px;
+  }
+  .ay-set-ni .chev {
+    display: block;
+  }
+  .ay-set-body {
+    padding: 20px 16px 48px;
+  }
+  .ay-set-sh {
+    flex-wrap: wrap;
+  }
+  .ay-set-sh h1 {
+    font-size: 20px;
+  }
+  .ay-set-sh .ay-btn {
+    width: 100%;
+  }
+  .ay-set-srow {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    padding: 14px;
+  }
+  .ay-set-srow .ctl {
+    flex-wrap: wrap;
+  }
+  .ay-set-themes {
+    grid-template-columns: 1fr;
+    padding: 14px;
+  }
+  .ay-set-thead {
+    display: none;
+  }
+  .ay-set-lr {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 10px;
+    padding: 12px 40px 12px 14px;
+  }
+  .ay-set-lr .c1 {
+    flex: 1 1 100%;
+  }
+  .ay-set-lr .go {
+    position: absolute;
+    right: 14px;
+    top: 22px;
+  }
+  .ay-set-lr .cc4::before {
+    content: "· ";
+  }
+  .ay-set-lr .dash {
+    display: none;
+  }
+  .ay-set-edit {
+    width: 100%;
+    border-left: 0;
+    box-shadow: none;
+  }
+  .ay-set-edit .eh .eback {
+    display: grid;
+  }
+  .ay-set-edit .eh .eclose {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ay-set-cc,
+  .ay-set-lr,
+  .ay-set-edit,
+  .ay-set-ni.on::before {
+    animation: none;
+  }
+  .ay-set-ni,
+  .ay-set-th,
+  .ay-set-lr {
+    transition: none;
+  }
+}

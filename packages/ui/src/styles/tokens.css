@@ -5,7 +5,8 @@
  */
 
 :root,
-:root[data-theme="dark"] {
+:root[data-theme="dark"],
+[data-ay-scope][data-theme="dark"] {
   color-scheme: dark;
 
   /* Superfícies (do fundo para a frente) */
@@ -60,7 +61,8 @@
   --ay-avatar-fg: #fff;
 }
 
-:root[data-theme="light"] {
+:root[data-theme="light"],
+[data-ay-scope][data-theme="light"] {
   color-scheme: light;
 
   --ay-bg: #f7f6f3;

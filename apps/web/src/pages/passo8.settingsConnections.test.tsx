@@ -36,8 +36,7 @@ const rowOf = async (name: string) =>
   (await screen.findAllByTestId('connection-row')).find((r) =>
     within(r).queryByText(name),
   ) as HTMLElement;
-const openRow = async (name: string) =>
-  fireEvent.click(within(await rowOf(name)).getByTestId('connection-open'));
+const openRow = async (name: string) => fireEvent.click(await rowOf(name));
 const stubOpen = () => {
   const open = mock(() => null);
   window.open = open as unknown as typeof window.open;
@@ -63,7 +62,8 @@ describe('Configurações → MCPs', () => {
     expect(await screen.findAllByTestId('connection-row')).toHaveLength(4);
     const gh = await rowOf('GitHub');
     expect(within(gh).getByText(T('mcpStatusConnected'))).toBeTruthy();
-    expect(within(gh).getByText(T('mcpTrustedNo'))).toBeTruthy();
+    // selo "confiável" só aparece quando confiável (wireframe 08)
+    expect(within(gh).queryByText(T('mcpTrustedYes'))).toBeNull();
     const notion = await rowOf('Notion');
     expect(within(notion).getByText(T('mcpStatusExpired'))).toBeTruthy();
     expect(within(notion).getByText(T('mcpReconnect'))).toBeTruthy();
@@ -74,14 +74,17 @@ describe('Configurações → MCPs', () => {
     expect(screen.getByText(`＋ ${T('mcpNew')}`)).toBeTruthy();
   });
 
-  it('não-dono vê a lista e a faixa, sem criar nem abrir o editor', async () => {
+  it('não-dono vê a lista e a faixa, sem criar; o painel abre só para leitura', async () => {
     view(createFakeChat().api, 'mcps', false);
     expect(await screen.findAllByTestId('connection-row')).toHaveLength(4);
     expect(screen.getByText(T('mcpOwnerOnly'))).toBeTruthy();
     expect(screen.queryByText(`＋ ${T('mcpNew')}`)).toBeNull();
     expect(screen.queryByText(T('mcpReconnect'))).toBeNull();
-    expect(screen.queryByTestId('connection-open')).toBeNull();
-    expect(screen.queryByTestId('connection-editor')).toBeNull();
+    await openRow('GitHub');
+    const panel = await screen.findByTestId('edit-panel');
+    expect(within(panel).getByText(T('settingsReadOnly'))).toBeTruthy();
+    expect(within(panel).queryByText(T('agentSave'))).toBeNull();
+    expect(within(panel).queryByText(T('mcpReconnect'))).toBeNull();
   });
 
   it('cria HTTP com cabeçalho secreto no modal (campo de senha) e fecha', async () => {
@@ -267,7 +270,7 @@ describe('Configurações → MCPs', () => {
     fireEvent.change(within(panel).getByLabelText(T('mcpName')), {
       target: { value: 'servidor-local' },
     });
-    fireEvent.click(within(panel).getByText(T('agentSave')));
+    fireEvent.click(screen.getByText(T('agentSave')));
     await waitFor(() => expect(update).toHaveBeenCalled());
     expect(update.mock.calls[0]?.[1]).toBe('m3');
     expect(update.mock.calls[0]?.[2]).toEqual({
@@ -292,7 +295,7 @@ describe('Configurações → MCPs', () => {
     expect(input.value).toBe('');
     expect(input.type).toBe('password');
     fireEvent.change(input, { target: { value: 'Bearer novo' } });
-    fireEvent.click(within(panel).getByText(T('agentSave')));
+    fireEvent.click(screen.getByText(T('agentSave')));
     await waitFor(() => expect(update).toHaveBeenCalled());
     expect(update.mock.calls[0]?.[2]).toMatchObject({
       headers: { Authorization: 'Bearer novo' },
@@ -487,7 +490,7 @@ describe('Configurações → CLIs', () => {
     fireEvent.change(within(panel).getByLabelText(T('cliDescription')), {
       target: { value: 'Novo texto' },
     });
-    fireEvent.click(within(panel).getByText(T('agentSave')));
+    fireEvent.click(screen.getByText(T('agentSave')));
     await waitFor(() => expect(update).toHaveBeenCalled());
     expect(update.mock.calls[0]?.[2]).toEqual({
       name: 'GitHub CLI',

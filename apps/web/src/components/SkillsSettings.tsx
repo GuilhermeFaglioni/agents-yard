@@ -3,7 +3,6 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChatApi, SkillFileRef } from '../chat/api';
 import type { SkillDTO, SkillScope } from '../chat/types';
-import { SidePanel, usePanel } from '../shell/AppShell';
 import { skillsKey } from '../skills/cache';
 import { parseSkillMd } from '../skills/skillMd';
 import { agentsKey, teamsKey } from '../team/teamCache';
@@ -13,6 +12,17 @@ import { Modal } from '../ui/Modal';
 import { Skeleton } from '../ui/Skeleton';
 import { Tag } from '../ui/Tag';
 import { useToast } from '../ui/Toast';
+import {
+  draftSig,
+  EditPanel,
+  ErrorBar,
+  ListRow,
+  ListSkeleton,
+  NameCell,
+  OwnerStrip,
+  SectionHeader,
+  SetTable,
+} from './settings/parts';
 
 const MAX_FILE = 10 * 1024 * 1024;
 const SCOPES: SkillScope[] = ['workspace', 'teams', 'agents'];
@@ -385,12 +395,14 @@ function SkillEditor({
   api,
   orgId,
   skill,
-  onDeleted,
+  readOnly,
+  onClose,
 }: {
   api: ChatApi;
   orgId: string;
   skill: SkillDTO;
-  onDeleted: () => void;
+  readOnly: boolean;
+  onClose: () => void;
 }) {
   const { t } = useTranslation();
   const toast = useToast();
@@ -412,10 +424,26 @@ function SkillEditor({
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [notes, setNotes] = useState<string[]>([]);
-  if (content.isError)
-    return <p className="ay-error">{t('skillLoadFailed')}</p>;
-  if (content.data === undefined) return <Skeleton height={200} radius={10} />;
-  const d: Draft = draft ?? {
+  const idle = () => {};
+  if (content.isError || content.data === undefined)
+    return (
+      <EditPanel
+        title={skill.name}
+        dirty={false}
+        onSave={idle}
+        onDiscard={idle}
+        onClose={onClose}
+      >
+        {content.isError ? (
+          <p className="ay-error" role="alert">
+            {t('skillLoadFailed')}
+          </p>
+        ) : (
+          <Skeleton height={200} radius={10} />
+        )}
+      </EditPanel>
+    );
+  const initial: Draft = {
     name: skill.name,
     whenToUse: skill.whenToUse,
     instructionsMarkdown: content.data,
@@ -423,6 +451,8 @@ function SkillEditor({
     teamIds: skill.teamIds,
     agentIds: skill.agentIds,
   };
+  const d: Draft = draft ?? initial;
+  const dirty = draft !== null && draftSig(draft) !== draftSig(initial);
   const save = async () => {
     const e = validate(d);
     setErrors(e);
@@ -472,7 +502,27 @@ function SkillEditor({
     refresh();
   };
   return (
-    <div>
+    <EditPanel
+      title={skill.name}
+      dirty={dirty}
+      readOnly={readOnly}
+      busy={busy}
+      onSave={() => void save()}
+      onDiscard={() => {
+        setDraft(null);
+        setErrors({ name: false, when: false, targets: false });
+      }}
+      onClose={onClose}
+      danger={
+        <div className="ay-danger-zone">
+          <b>{t('skillDangerTitle')}</b>
+          <p>{t('skillDangerBody')}</p>
+          <Button variant="danger" onClick={() => setConfirm(true)}>
+            {t('skillDelete', { name: skill.name })}
+          </Button>
+        </div>
+      }
+    >
       <SkillFields
         api={api}
         orgId={orgId}
@@ -520,21 +570,6 @@ function SkillEditor({
         />
       </label>
       <p className="ay-panel-hint">{t('skillAttachHint')}</p>
-      <div className="ay-form-actions">
-        <Button variant="primary" loading={busy} onClick={() => void save()}>
-          {t('agentSave')}
-        </Button>
-        <Button variant="ghost" onClick={() => setDraft(null)}>
-          {t('agentDiscard')}
-        </Button>
-      </div>
-      <div className="ay-danger-zone">
-        <b>{t('skillDangerTitle')}</b>
-        <p>{t('skillDangerBody')}</p>
-        <Button variant="danger" onClick={() => setConfirm(true)}>
-          {t('skillDelete', { name: skill.name })}
-        </Button>
-      </div>
       {confirm && (
         <Dialog
           title={t('skillDeleteTitle', { name: skill.name })}
@@ -548,7 +583,7 @@ function SkillEditor({
               refresh();
               toast.push({ tone: 'ok', text: t('skillDeleted') });
               setConfirm(false);
-              onDeleted();
+              onClose();
             } catch {
               setConfirm(false);
               toast.push({ tone: 'bad', text: t('skillSaveFailed') });
@@ -556,7 +591,7 @@ function SkillEditor({
           }}
         />
       )}
-    </div>
+    </EditPanel>
   );
 }
 
@@ -587,7 +622,7 @@ export function SkillsEmpty({
   );
 }
 
-/** Configurações → Skills: lista com escopo, "＋ Nova skill" em modal e edição no painel. */
+/** Configurações → Skills: tabela com escopo, "＋ Nova skill" em modal e edição em painel sobreposto. */
 export function SkillsSection({
   api,
   orgId,
@@ -598,7 +633,6 @@ export function SkillsSection({
   isOwner?: boolean;
 }) {
   const { t } = useTranslation();
-  const panel = usePanel();
   const [creating, setCreating] = useState(false);
   const [picked, setPicked] = useState<string | null>(null);
   const skills = useQuery({
@@ -607,22 +641,6 @@ export function SkillsSection({
     enabled: !!orgId,
   });
   const current = skills.data?.find((s) => s.id === picked);
-  const pick = (id: string) => {
-    setPicked(id);
-    panel.setOpen(true);
-  };
-  /** Só o dono abre o editor: a linha vira botão; para os demais é só leitura. */
-  const open = (id: string) => ({
-    role: 'button' as const,
-    tabIndex: 0,
-    onClick: () => pick(id),
-    onKeyDown: (e: React.KeyboardEvent) => {
-      if (e.key === 'Enter' || e.key === ' ') {
-        e.preventDefault();
-        pick(id);
-      }
-    },
-  });
   const scopeLabel = (s: SkillDTO) =>
     t(
       s.scope === 'workspace'
@@ -637,61 +655,70 @@ export function SkillsSection({
       : t(`skillWho_${s.scope}`, {
           count: s.scope === 'teams' ? s.teamIds.length : s.agentIds.length,
         });
+  const showAction = isOwner && !skills.isError && !!skills.data?.length;
   return (
-    <section className="ay-settings-sec" aria-labelledby="set-skills">
-      <div className="ay-sec-head">
-        <div>
-          <h3 id="set-skills">{t('settingsSkills')}</h3>
-          <p>{t('settingsSkillsIntro')}</p>
-        </div>
-        {isOwner && !!skills.data?.length && (
-          <Button variant="primary" onClick={() => setCreating(true)}>
-            {`＋ ${t('skillNew')}`}
-          </Button>
-        )}
-      </div>
-      {!isOwner && (
-        <div className="ay-strip warn" role="note">
-          {t('settingsSkillsOwnerOnly')}
-        </div>
-      )}
+    <section aria-labelledby="set-skills">
+      <SectionHeader
+        title={t('settingsSkills')}
+        description={t('settingsSkillsIntro')}
+        action={
+          showAction && (
+            <Button variant="primary" onClick={() => setCreating(true)}>
+              {`＋ ${t('skillNew')}`}
+            </Button>
+          )
+        }
+      />
+      {!isOwner && <OwnerStrip text={t('settingsSkillsOwnerOnly')} />}
       {skills.isError ? (
-        <p className="ay-error" role="alert">
-          {t('skillsLoadFailed')}
-        </p>
+        <ErrorBar
+          text={t('skillsLoadFailed')}
+          onRetry={() => void skills.refetch()}
+        />
       ) : !skills.data ? (
-        <Skeleton height={56} radius={10} />
+        <ListSkeleton />
       ) : skills.data.length === 0 ? (
         <SkillsEmpty isOwner={isOwner} onCreate={() => setCreating(true)} />
       ) : (
-        skills.data.map((s) => (
-          // biome-ignore lint/a11y/useSemanticElements: linha com tags aninhadas
-          <div
-            className={`ay-trow${isOwner ? ' clickable' : ''}${s.id === picked ? ' picked' : ''}`}
-            key={s.id}
-            data-testid="skill-row"
-            {...(isOwner ? open(s.id) : {})}
+        <>
+          <SetTable
+            label={t('settingsSkills')}
+            cols="minmax(0,2.4fr) minmax(0,1.2fr) minmax(0,1.1fr) 120px 14px"
+            head={[
+              t('settingsSkills'),
+              t('skillColScope'),
+              t('skillColFiles'),
+              t('connColAgents'),
+            ]}
           >
-            <span className="ay-ico" aria-hidden="true">
-              ✦
-            </span>
-            <div className="ay-trow-main">
-              <code>{s.name}</code>
-              <small>{s.whenToUse}</small>
-              <div className="ay-tags">
-                <Tag tone={s.scope === 'workspace' ? 'info' : 'accent'}>
-                  {scopeLabel(s)}
-                </Tag>
-                <Tag tone="accent">
+            {skills.data.map((s) => (
+              <ListRow
+                key={s.id}
+                testId="skill-row"
+                picked={s.id === picked}
+                onOpen={() => setPicked(s.id)}
+              >
+                <NameCell
+                  icon="✦"
+                  title={<code>{s.name}</code>}
+                  sub={s.whenToUse}
+                />
+                <div className="cc2">
+                  <Tag tone={s.scope === 'workspace' ? 'info' : 'accent'}>
+                    {scopeLabel(s)}
+                  </Tag>
+                </div>
+                <div className="cc3">
                   {s.fileNames.length
                     ? t('skillFilesCount', { count: s.fileNames.length })
                     : t('skillNoFiles')}
-                </Tag>
-              </div>
-            </div>
-            <small>{who(s)}</small>
-          </div>
-        ))
+                </div>
+                <div className="cc4">{who(s)}</div>
+              </ListRow>
+            ))}
+          </SetTable>
+          <p className="ay-set-note">{t('skillsPromptNote')}</p>
+        </>
       )}
       {creating && (
         <NewSkillModal
@@ -700,23 +727,15 @@ export function SkillsSection({
           onClose={() => setCreating(false)}
         />
       )}
-      {isOwner && current && (
-        <SidePanel
-          tabs={[{ id: 'skill', label: current.name }]}
-          tab="skill"
-          onTab={() => {}}
-        >
-          <SkillEditor
-            key={current.id}
-            api={api}
-            orgId={orgId}
-            skill={current}
-            onDeleted={() => {
-              setPicked(null);
-              panel.setOpen(false);
-            }}
-          />
-        </SidePanel>
+      {current && (
+        <SkillEditor
+          key={current.id}
+          api={api}
+          orgId={orgId}
+          skill={current}
+          readOnly={!isOwner}
+          onClose={() => setPicked(null)}
+        />
       )}
     </section>
   );

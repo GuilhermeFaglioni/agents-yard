@@ -63,17 +63,17 @@ const agents = (
   );
 
 describe('Configurações em abas (deep link ?tab=)', () => {
-  it('abas Aparência · Conta · Workspace · Skills · MCPs · CLIs', () => {
+  it('abas Aparência · Conta · Geral · Skills · MCPs · CLIs', () => {
     settings(createFakeChat().api);
     const list = screen.getByRole('tablist', { name: T('settings') });
     expect(
       within(list)
         .getAllByRole('tab')
-        .map((x) => x.textContent),
+        .map((x) => x.querySelector('.lb')?.textContent),
     ).toEqual([
       T('settingsAppearance'),
       T('settingsAccount'),
-      T('settingsWorkspace'),
+      T('settingsGeneral'),
       T('settingsSkills'),
       T('settingsMcps'),
       T('settingsClis'),
@@ -109,7 +109,7 @@ describe('Configurações em abas (deep link ?tab=)', () => {
   it('clicar numa aba chama onTab com o id da URL', () => {
     const onTab = mock((_: string) => {});
     settings(createFakeChat().api, { tab: 'appearance', onTab });
-    fireEvent.click(screen.getByRole('tab', { name: T('settingsWorkspace') }));
+    fireEvent.click(screen.getByRole('tab', { name: T('settingsGeneral') }));
     expect(onTab).toHaveBeenCalledWith('workspace');
     fireEvent.click(screen.getByRole('tab', { name: T('settingsSkills') }));
     expect(onTab).toHaveBeenCalledWith('skills');
