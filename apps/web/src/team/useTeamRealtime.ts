@@ -2,12 +2,14 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
 import type { Realtime } from '../chat/realtime';
 import {
+  isConnectionEvent,
   isFileEvent,
   isSkillEvent,
   isTaskEvent,
   isTeamEvent,
   type ServerEvent,
 } from '../chat/types';
+import { applyConnectionEvent } from '../connections/cache';
 import { applySkillEvent } from '../skills/cache';
 import { applyTaskEvent } from '../tasks/taskCache';
 import { applyTeamEvent } from './teamCache';
@@ -31,6 +33,8 @@ export function useTeamRealtime(
         if (isFileEvent(event))
           void qc.invalidateQueries({ queryKey: ['files', orgId] });
         else if (isSkillEvent(event)) applySkillEvent(qc, orgId, event);
+        else if (isConnectionEvent(event))
+          applyConnectionEvent(qc, orgId, event);
         else if (isTeamEvent(event)) applyTeamEvent(qc, orgId, event, selfId);
         else if (isTaskEvent(event)) {
           applyTaskEvent(qc, orgId, event, selfId);
@@ -56,6 +60,8 @@ export function useTeamRealtime(
           'teamSkills',
           'agentMemory',
           'teamMemory',
+          'mcpServers',
+          'cliTools',
         ])
           void qc.invalidateQueries({ queryKey: [key, orgId] });
       },

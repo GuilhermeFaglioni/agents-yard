@@ -124,6 +124,8 @@ type Actions = {
   cardErrors: ChannelState['cardErrors'];
   onDecide: (id: string, decision: 'approve' | 'deny') => void | Promise<void>;
   onAnswer: (id: string, answer: string) => void | Promise<void>;
+  /** Aprovação de MCP: leva a Configurações → MCPs ("marcar como confiável"). */
+  onOpenMcpSettings?: (() => void) | undefined;
 };
 
 function Row({
@@ -265,6 +267,7 @@ function Row({
                         approval={p.approval}
                         error={actions.cardErrors[p.approval.id]}
                         onDecide={actions.onDecide}
+                        onOpenMcpSettings={actions.onOpenMcpSettings}
                       />
                     ) : p.kind === 'question' ? (
                       <QuestionCard
@@ -343,6 +346,7 @@ export function MessageList({
   renderTaskActivity,
   selectedTaskId,
   onSelectTask,
+  onOpenMcpSettings,
   readOnly = false,
 }: {
   state: ChannelState;
@@ -356,6 +360,7 @@ export function MessageList({
   onOpenChannel?: Actions['onOpenChannel'];
   onMakeTask?: Actions['onMakeTask'];
   renderTaskActivity?: Actions['renderTaskActivity'];
+  onOpenMcpSettings?: Actions['onOpenMcpSettings'];
   /** Painel de conversa entre agentes: sem ações de mensagem. */
   readOnly?: boolean;
   selectedTaskId?: Actions['selectedTaskId'];
@@ -438,6 +443,7 @@ export function MessageList({
                   selectedTaskId,
                   onSelectTask,
                   renderTaskActivity,
+                  onOpenMcpSettings,
                 }}
               />
             </Fragment>

@@ -3,9 +3,13 @@ import type {
   AgentDTO,
   ApprovalDTO,
   ChannelDTO,
+  CliAvailability,
+  CliToolDTO,
   Effort,
   FileEntry,
   FileRoot,
+  McpAuth,
+  McpServerDTO,
   MemberRef,
   MessageDTO,
   QuestionDTO,
@@ -14,9 +18,10 @@ import type {
   SkillScope,
   StepDTO,
   TaskDTO,
-  TaskRunsDTO,
   TaskEventDTO,
+  TaskRunsDTO,
   TeamDTO,
+  TeamKind,
   ToolName,
 } from './types';
 
@@ -73,8 +78,37 @@ export type TeamInput = {
   name: string;
   description?: string;
   leaderAgentId: string;
+  /** Passo 8: só na criação; o tipo não muda depois. */
+  kind?: TeamKind;
+  envInstructions?: string;
+  repoUrl?: string | null;
+  baseBranch?: string | null;
+  gitCredentialCliId?: string | null;
 };
-export type TeamPatch = Partial<TeamInput> & { avatar?: unknown | null };
+export type TeamPatch = Partial<Omit<TeamInput, 'kind'>> & {
+  avatar?: unknown | null;
+};
+/** Passo 8: corpos de escrita de MCP/CLI. Segredos só entram aqui, nunca nos DTOs. */
+export type McpServerInput = {
+  name: string;
+  transport: 'http' | 'stdio';
+  auth: McpAuth;
+  trusted: boolean;
+  url?: string;
+  headers?: Record<string, string>;
+  oauthClientId?: string;
+  oauthClientSecret?: string;
+  command?: string;
+  args?: string[];
+  env?: Record<string, string>;
+};
+export type CliToolInput = {
+  name: string;
+  command: string;
+  description: string;
+  trusted: boolean;
+  env?: Record<string, string>;
+};
 export type AssigneeRef = { kind: 'agent' | 'team' | 'member'; id: string };
 export type ChannelPatch = {
   topic?: string;
@@ -166,6 +200,48 @@ export interface ChatApi {
   createTeam(orgId: string, input: TeamInput): Promise<TeamDTO>;
   updateTeam(orgId: string, teamId: string, patch: TeamPatch): Promise<TeamDTO>;
   deleteTeam(orgId: string, teamId: string): Promise<void>;
+  /** Passo 8 §6: MCPs da org (membro lê metadados; dono escreve). 409 `name_taken`. */
+  mcpServers(orgId: string): Promise<McpServerDTO[]>;
+  createMcpServer(orgId: string, input: McpServerInput): Promise<McpServerDTO>;
+  updateMcpServer(
+    orgId: string,
+    id: string,
+    patch: Partial<McpServerInput>,
+  ): Promise<McpServerDTO>;
+  deleteMcpServer(orgId: string, id: string): Promise<void>;
+  /** OAuth: 400 `oauth_unavailable`; a web abre `authorizationUrl`. */
+  connectMcpServer(
+    orgId: string,
+    id: string,
+  ): Promise<{ authorizationUrl: string }>;
+  /** Com `agentId`, a disponibilidade vem da máquina desse agente. */
+  cliTools(orgId: string, agentId?: string): Promise<CliToolDTO[]>;
+  createCliTool(orgId: string, input: CliToolInput): Promise<CliToolDTO>;
+  updateCliTool(
+    orgId: string,
+    id: string,
+    patch: Partial<CliToolInput>,
+  ): Promise<CliToolDTO>;
+  deleteCliTool(orgId: string, id: string): Promise<void>;
+  /** Verifica uma CLI salva na máquina do agente. */
+  checkCliTool(orgId: string, id: string, agentId: string): Promise<CliToolDTO>;
+  /** Verifica um comando ainda não salvo (digitação); não persiste nada. */
+  checkCliCommand(
+    orgId: string,
+    agentId: string,
+    command: string,
+  ): Promise<CliAvailability>;
+  /** Substituem o conjunto inteiro (owner-only). */
+  setAgentMcpServers(
+    orgId: string,
+    agentId: string,
+    serverIds: string[],
+  ): Promise<void>;
+  setAgentCliTools(
+    orgId: string,
+    agentId: string,
+    cliToolIds: string[],
+  ): Promise<void>;
   /** Passo 7 §5: memória do agente (membro lê, dono grava) e do time (membro lê/grava); até 8.000. */
   agentMemory(orgId: string, agentId: string): Promise<string>;
   setAgentMemory(
@@ -434,6 +510,58 @@ export const fetchApi: ChatApi = {
     ),
   deleteTeam: async (orgId, teamId) => {
     await getJson(`/api/orgs/${orgId}/teams/${teamId}`, send('DELETE'));
+  },
+  mcpServers: async (orgId) =>
+    (
+      await getJson<{ mcpServers: McpServerDTO[] }>(
+        `/api/orgs/${orgId}/mcp-servers`,
+      )
+    ).mcpServers,
+  createMcpServer: (orgId, input) =>
+    getJson(`/api/orgs/${orgId}/mcp-servers`, send('POST', input)),
+  updateMcpServer: (orgId, id, patch) =>
+    getJson(`/api/orgs/${orgId}/mcp-servers/${id}`, send('PATCH', patch)),
+  deleteMcpServer: async (orgId, id) => {
+    await getJson(`/api/orgs/${orgId}/mcp-servers/${id}`, send('DELETE'));
+  },
+  connectMcpServer: (orgId, id) =>
+    getJson(`/api/orgs/${orgId}/mcp-servers/${id}/connect`, send('POST')),
+  cliTools: async (orgId, agentId) =>
+    (
+      await getJson<{ cliTools: CliToolDTO[] }>(
+        `/api/orgs/${orgId}/cli-tools${agentId ? `?agentId=${encodeURIComponent(agentId)}` : ''}`,
+      )
+    ).cliTools,
+  createCliTool: (orgId, input) =>
+    getJson(`/api/orgs/${orgId}/cli-tools`, send('POST', input)),
+  updateCliTool: (orgId, id, patch) =>
+    getJson(`/api/orgs/${orgId}/cli-tools/${id}`, send('PATCH', patch)),
+  deleteCliTool: async (orgId, id) => {
+    await getJson(`/api/orgs/${orgId}/cli-tools/${id}`, send('DELETE'));
+  },
+  checkCliTool: (orgId, id, agentId) =>
+    getJson(
+      `/api/orgs/${orgId}/cli-tools/${id}/check`,
+      send('POST', { agentId }),
+    ),
+  checkCliCommand: async (orgId, agentId, command) =>
+    (
+      await getJson<{ availability: CliAvailability }>(
+        `/api/orgs/${orgId}/cli-tools/check-command`,
+        send('POST', { agentId, command }),
+      )
+    ).availability,
+  setAgentMcpServers: async (orgId, agentId, serverIds) => {
+    await getJson(
+      `/api/orgs/${orgId}/agents/${agentId}/mcp-servers`,
+      send('PUT', { serverIds }),
+    );
+  },
+  setAgentCliTools: async (orgId, agentId, cliToolIds) => {
+    await getJson(
+      `/api/orgs/${orgId}/agents/${agentId}/cli-tools`,
+      send('PUT', { cliToolIds }),
+    );
   },
   agentMemory: async (orgId, agentId) =>
     (

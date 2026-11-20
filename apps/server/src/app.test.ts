@@ -25,7 +25,12 @@ afterEach(async () => {
   for (const db of databases.splice(0)) await db.$client.close();
 });
 
-async function fixture() {
+async function fixture(
+  cliCheck?: (
+    machineId: string,
+    command: string,
+  ) => Promise<'installed' | 'missing' | null>,
+) {
   const db = await createTestDb();
   databases.push(db);
   const options = {
@@ -95,6 +100,7 @@ async function fixture() {
       fileRequests.push({ orgId, frame });
       return fileResult;
     },
+    ...(cliCheck ? { cliCheck } : {}),
     trustedOrigins: ['http://localhost:3000'],
   });
   return {
@@ -4775,6 +4781,15 @@ describe('server API', () => {
         },
       );
       expect(cliLinked.status).toBe(200);
+      const listedAgents = (await (
+        await app.request(`/api/orgs/${orgId}/agents`, { headers })
+      ).json()) as {
+        agents: { id: string; mcpServerIds: string[]; cliToolIds: string[] }[];
+      };
+      expect(listedAgents.agents.find((a) => a.id === agent.id)).toMatchObject({
+        mcpServerIds: [mcp.id],
+        cliToolIds: [cliId],
+      });
       await db
         .update(schema.agents)
         .set({ deletedAt: new Date() })
@@ -4793,6 +4808,67 @@ describe('server API', () => {
       if (previousKey === undefined) delete process.env.SECRETS_KEY;
       else process.env.SECRETS_KEY = previousKey;
     }
+  });
+  it('04-A1: owner checks an unsaved CLI command on the agent machine without persisting it', async () => {
+    const calls: string[] = [];
+    const { db, app } = await fixture(async (machineId, command) => {
+      calls.push(`${machineId}:${command}`);
+      return command === 'gh' ? 'installed' : 'missing';
+    });
+    const owner = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, owner.user.id, {
+      agent: true,
+    });
+    const member = await createTestSession(db);
+    await db
+      .insert(schema.members)
+      .values({ id: newId(), orgId, userId: member.user.id, role: 'member' });
+    const [agent] = await db
+      .select()
+      .from(schema.agents)
+      .where(eq(schema.agents.orgId, orgId));
+    if (!agent) throw new Error('fixture agent not found');
+    const machineId = newId();
+    await db
+      .insert(schema.machines)
+      .values({ id: machineId, orgId, name: 'm', tokenHash: newId() });
+    await db
+      .update(schema.agents)
+      .set({ machineId })
+      .where(eq(schema.agents.id, agent.id));
+    const headers = {
+      cookie: owner.cookie,
+      origin: 'http://localhost:3000',
+      'content-type': 'application/json',
+    };
+    const url = `/api/orgs/${orgId}/cli-tools/check-command`;
+    const ok = await app.request(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ agentId: agent.id, command: 'gh' }),
+    });
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toEqual({ availability: 'installed' });
+    const missing = await app.request(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ agentId: agent.id, command: 'nope' }),
+    });
+    expect(await missing.json()).toEqual({ availability: 'missing' });
+    expect(calls).toEqual([`${machineId}:gh`, `${machineId}:nope`]);
+    const invalid = await app.request(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ agentId: agent.id, command: 'gh && rm' }),
+    });
+    expect(invalid.status).toBe(400);
+    const denied = await app.request(url, {
+      method: 'POST',
+      headers: { ...headers, cookie: member.cookie },
+      body: JSON.stringify({ agentId: agent.id, command: 'gh' }),
+    });
+    expect(denied.status).toBe(403);
+    expect(await db.select().from(schema.cliToolMachineStatus)).toHaveLength(0);
   });
   it('02-A1: OAuth callback consumes state once and stores only encrypted tokens', async () => {
     const previousKey = process.env.SECRETS_KEY;

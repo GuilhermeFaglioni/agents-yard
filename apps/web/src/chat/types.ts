@@ -101,6 +101,9 @@ export type AgentDTO = {
   activity: AgentActivity;
   /** Tarefas abertas atribuídas ao agente. */
   openTasks: number;
+  /** Passo 8: MCPs e CLIs vinculados (só ids). */
+  mcpServerIds: string[];
+  cliToolIds: string[];
 };
 
 export type AgentActivity = {
@@ -109,8 +112,16 @@ export type AgentActivity = {
   taskId?: string;
 };
 
+export type TeamKind = 'general' | 'dev';
+
 export type TeamDTO = {
   id: string;
+  /** Passo 8: tipo imutável; `dev` mantém clone único e um worktree por tarefa raiz. */
+  kind: TeamKind;
+  envInstructions: string;
+  repoUrl: string | null;
+  baseBranch: string | null;
+  gitCredentialCliId: string | null;
   name: string;
   description: string;
   avatar: unknown | null;
@@ -410,6 +421,46 @@ export type SkillEvent = {
   skillId: string;
 };
 
+/** Passo 8 §6: cadastro de MCP/CLI mudou (sem credenciais; a web revalida). */
+export type ConnectionEvent =
+  | {
+      type: 'mcp_server.updated' | 'mcp_server.deleted' | 'mcp_oauth.updated';
+      mcpServerId: string;
+    }
+  | { type: 'cli_tool.updated' | 'cli_tool.deleted'; cliToolId: string };
+
+export type McpAuth = 'none' | 'header' | 'oauth';
+export type McpOauthStatus =
+  | 'disconnected'
+  | 'pending'
+  | 'connected'
+  | 'expired';
+/** Nunca carrega valores secretos: só os nomes e se há credencial. */
+export type McpServerDTO = {
+  id: string;
+  name: string;
+  transport: 'http' | 'stdio';
+  auth: McpAuth;
+  trusted: boolean;
+  url?: string;
+  command?: string;
+  args?: string[];
+  secretNames: string[];
+  hasCredentials: boolean;
+  oauthStatus: McpOauthStatus;
+  oauthExpiresAt: string | null;
+};
+export type CliAvailability = 'installed' | 'missing' | 'unknown';
+export type CliToolDTO = {
+  id: string;
+  name: string;
+  command: string;
+  description: string;
+  trusted: boolean;
+  envNames: string[];
+  availability: CliAvailability;
+};
+
 export type SkillScope = 'workspace' | 'teams' | 'agents';
 /** Metadados da skill; nunca instruções nem bytes de anexo. */
 export type SkillDTO = {
@@ -431,10 +482,16 @@ export type ServerEvent =
   | TaskRunsEvent
   | FileEvent
   | FilesMigrationConflictEvent
-  | SkillEvent;
+  | SkillEvent
+  | ConnectionEvent;
 
 export const isSkillEvent = (e: ServerEvent): e is SkillEvent =>
   e.type.startsWith('skill.');
+
+export const isConnectionEvent = (e: ServerEvent): e is ConnectionEvent =>
+  e.type.startsWith('mcp_server.') ||
+  e.type.startsWith('mcp_oauth.') ||
+  e.type.startsWith('cli_tool.');
 
 /** Mensagem de agente vinculada a uma tarefa (R5): `channelId` chega nulo para tarefa sem canal. */
 export const isTaskMessage = (

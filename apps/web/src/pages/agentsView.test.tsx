@@ -290,6 +290,7 @@ describe('R3/A5: times', () => {
     expect(createTeam.mock.calls[0]?.[1]).toEqual({
       name: 'Atendimento',
       leaderAgentId: 'a2',
+      kind: 'general',
     });
     expect(addTeamMember.mock.calls.map((c) => c[2])).toEqual(['a4']);
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());

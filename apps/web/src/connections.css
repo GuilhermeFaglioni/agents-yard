@@ -1,0 +1,185 @@
+/* Passo 8: Configurações → MCPs/CLIs, Conexões do agente, aprovação de MCP e time Dev (wireframe 07). Só tokens --ay-*. */
+.ay-conn-row .ay-conn-name {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ay-conn-row .ay-conn-sub {
+  overflow-wrap: anywhere;
+}
+.ay-conn-side {
+  display: grid;
+  justify-items: end;
+  gap: 4px;
+  flex: none;
+  color: var(--ay-fg-muted);
+  font-size: var(--ay-text-sm);
+}
+.ay-strip-row {
+  display: flex;
+  align-items: center;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+}
+.ay-strip-row > span {
+  flex: 1;
+  min-width: 180px;
+}
+.ay-strip .ok {
+  color: var(--ay-ok);
+}
+/* segredos: nome + "•••• definido"/campo de senha + remover */
+.ay-secrets {
+  display: grid;
+  gap: 8px;
+}
+.ay-kv {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto;
+  align-items: center;
+  gap: 8px;
+}
+.ay-kv-name {
+  font-family: var(--ay-font-mono, ui-monospace, monospace);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.ay-secret {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.ay-secret .ay-field {
+  flex: 1;
+  min-width: 0;
+}
+.ay-secret-set {
+  flex: 1;
+  color: var(--ay-fg-muted);
+  letter-spacing: 0.04em;
+}
+/* chave "Confiável" com explicação */
+.ay-swrow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--ay-surface-2);
+}
+.ay-swrow > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.ay-swrow small {
+  color: var(--ay-fg-muted);
+  white-space: normal;
+}
+.ay-disclosure {
+  justify-self: start;
+  min-height: 28px;
+  padding: 0 4px;
+  background: none;
+  border: 0;
+  border-radius: 8px;
+  color: var(--ay-accent-text);
+  font: inherit;
+  cursor: pointer;
+}
+.ay-disclosure:hover {
+  text-decoration: underline;
+}
+.ay-disclosure:focus-visible {
+  outline: 2px solid var(--ay-accent);
+  outline-offset: 2px;
+}
+/* verificação do binário da CLI */
+.ay-vstat,
+.ay-vrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-height: 28px;
+}
+/* time Dev: repositório, clone único e worktrees ativos */
+.ay-vmeta {
+  display: grid;
+  gap: 2px;
+}
+.ay-vmeta .ay-field-row .mono {
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+.ay-wt {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 6px 10px;
+  margin-bottom: 6px;
+  border-radius: 10px;
+  background: var(--ay-surface-2);
+}
+.ay-wt > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.ay-wt b {
+  font-family: var(--ay-font-mono, ui-monospace, monospace);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.ay-wt small {
+  color: var(--ay-fg-muted);
+}
+.ay-env-pre {
+  margin: 0 0 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--ay-surface-2);
+  font-family: var(--ay-font-mono, ui-monospace, monospace);
+  font-size: 12.5px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* aprovação de MCP: ferramenta em destaque */
+.ay-card-detail.mcp {
+  margin: 4px 0 0;
+  background: none;
+  padding: 0;
+}
+.ay-chip.mono,
+.chip.mono {
+  font-family: var(--ay-font-mono, ui-monospace, monospace);
+}
+@media (max-width: 640px) {
+  .ay-kv {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .ay-kv > :nth-child(2) {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  .ay-kv > :nth-child(3) {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .ay-conn-row {
+    flex-wrap: wrap;
+  }
+  .ay-conn-side {
+    justify-items: start;
+    width: 100%;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ay-disclosure {
+    transition: none;
+  }
+}

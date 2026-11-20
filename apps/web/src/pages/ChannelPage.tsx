@@ -9,6 +9,7 @@ import { offlineAgents } from '../chat/offline';
 import type { Realtime } from '../chat/realtime';
 import type { ChannelDTO, MemberRef } from '../chat/types';
 import { useChannel } from '../chat/useChannel';
+import { AgentConnectionsTab } from '../components/AgentConnectionsTab';
 import { AgentConversations } from '../components/AgentConversations';
 import {
   AgentActivityTab,
@@ -25,6 +26,7 @@ import { ChannelSettings } from '../components/ChannelSettings';
 import { Composer } from '../components/Composer';
 import { MessageList } from '../components/MessageList';
 import { PersonAvatar } from '../components/PersonAvatar';
+import { TaskActivity } from '../components/TaskActivity';
 import { TaskForm, type TaskFormInitial } from '../components/TaskForm';
 import {
   PanelToggle,
@@ -43,7 +45,6 @@ import {
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
 import { Skeleton } from '../ui/Skeleton';
-import { TaskActivity } from '../components/TaskActivity';
 import { useToast } from '../ui/Toast';
 
 const route = getRouteApi('/app/channels/$channelId');
@@ -53,6 +54,7 @@ const TABS = [
   'config',
   'agente',
   'ferramentas',
+  'conexoes',
   'skills',
   'memoria',
   'conversas',
@@ -65,6 +67,7 @@ const CHANNEL_TABS: readonly Tab[] = ['tarefa', 'membros', 'config'];
 const DM_AGENT_TABS: readonly Tab[] = [
   'agente',
   'ferramentas',
+  'conexoes',
   'skills',
   'memoria',
   'conversas',
@@ -174,6 +177,9 @@ export function ChannelPage() {
       onOpenChannel={(id) =>
         void navigate({ to: '/channels/$channelId', params: { channelId: id } })
       }
+      onManageConnections={(tab) =>
+        void navigate({ to: '/settings', search: { tab } })
+      }
       onOpenDm={async (target) => {
         const channel = await api.openDm(org?.id ?? '', target);
         applyTeamEvent(qc, org?.id ?? '', { type: 'channel.created', channel });
@@ -197,6 +203,7 @@ export function ChannelView({
   channelId,
   onOpenTask,
   onOpenChannel,
+  onManageConnections,
   onOpenDm,
 }: {
   api: ChatApi;
@@ -211,6 +218,8 @@ export function ChannelView({
   onOpenTask: (id: string) => void;
   /** Link de passo "Enviou para…": abre a conversa de destino. */
   onOpenChannel?: ((channelId: string) => void) | undefined;
+  /** Conexões do agente: abre Configurações → MCPs/CLIs. */
+  onManageConnections?: ((tab: 'mcps' | 'clis') => void) | undefined;
   /** ✉ Mensagem (lista de membros): abre (ou cria) a DM com a pessoa ou o agente. */
   onOpenDm?:
     | ((target: {
@@ -557,6 +566,7 @@ export function ChannelView({
           onRetry={retry}
           onNearTop={loadOlder}
           onDecide={decideApproval}
+          onOpenMcpSettings={() => onManageConnections?.('mcps')}
           onAnswer={answerQuestion}
           selectedTaskId={
             panel.open && shownTab === 'tarefa' ? selectedTask : null
@@ -655,6 +665,10 @@ export function ChannelView({
                           id: 'ferramentas' as const,
                           label: t('agentPanelTools'),
                         },
+                        {
+                          id: 'conexoes' as const,
+                          label: t('agentPanelConnections'),
+                        },
                         { id: 'skills' as const, label: t('agentPanelSkills') },
                         {
                           id: 'memoria' as const,
@@ -727,6 +741,16 @@ export function ChannelView({
               orgId={orgId}
               agent={dmAgent}
               isOwner={isOwner}
+            />
+          ) : shownTab === 'conexoes' && dmAgent ? (
+            <AgentConnectionsTab
+              key={dmAgent.id}
+              api={api}
+              orgId={orgId}
+              agent={dmAgent}
+              isOwner={isOwner}
+              onManage={onManageConnections}
+              onOpenTools={() => setTab('ferramentas')}
             />
           ) : shownTab === 'skills' && dmAgent ? (
             <AgentSkillsTab

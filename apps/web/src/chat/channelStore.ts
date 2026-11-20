@@ -9,6 +9,7 @@ import {
 import { DONE_VISIBLE_MS } from './runState';
 import {
   type ChannelEvent,
+  isConnectionEvent,
   isMigrationConflict,
   isSkillEvent,
   isTaskEvent,
@@ -179,7 +180,8 @@ export function createChannelStore({
             event.type === 'notification' ||
             event.type === 'task.runs.updated' ||
             event.type === 'file.changed' ||
-            isSkillEvent(event)
+            isSkillEvent(event) ||
+            isConnectionEvent(event)
           )
             return; // toast: vive na lateral; arquivos: tela Arquivos
           const evChannel = eventChannelId(event);

@@ -16,6 +16,8 @@ export const agentFixture = (over: Partial<AgentDTO> = {}): AgentDTO => ({
   teams: [],
   activity: { state: 'idle' },
   openTasks: 0,
+  mcpServerIds: [],
+  cliToolIds: [],
   ...over,
 });
 
@@ -34,6 +36,11 @@ export const channelFixture = (over: Partial<ChannelDTO> = {}): ChannelDTO => ({
 
 export const teamFixture = (over: Partial<TeamDTO> = {}): TeamDTO => ({
   id: 'tm1',
+  kind: 'general',
+  envInstructions: '',
+  repoUrl: null,
+  baseBranch: null,
+  gitCredentialCliId: null,
   name: 'Time Dev',
   description: 'Desenvolvimento e entrega',
   avatar: null,

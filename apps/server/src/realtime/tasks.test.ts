@@ -157,6 +157,8 @@ it('hydrates task references and sends them only to channel members', async () =
           teams: [],
           activity: { state: 'working', runId: 'private-run', taskId },
           openTasks: 1,
+          mcpServerIds: [],
+          cliToolIds: [],
         };
       },
     },
