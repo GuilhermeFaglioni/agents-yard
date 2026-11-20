@@ -246,6 +246,22 @@ export function createFakePasso8(
       'brew install supabase/tap/supabase',
       [field('SUPABASE_ACCESS_TOKEN', 'Token Supabase')],
     ),
+    cliPreset(
+      'stripe',
+      'Stripe CLI',
+      'stripe',
+      'brew install stripe/stripe-cli/stripe',
+      [field('STRIPE_API_KEY', 'Chave de API Stripe', { optional: true })],
+      'stripe login',
+    ),
+    cliPreset(
+      'fly',
+      'Fly.io CLI',
+      'fly',
+      'brew install flyctl',
+      [field('FLY_API_TOKEN', 'Token Fly.io', { optional: true })],
+      'fly auth login',
+    ),
     mcpPreset('github-mcp', 'GitHub', {
       url: 'https://api.githubcopilot.com/mcp/',
       authOptions: ['oauth', 'token'],

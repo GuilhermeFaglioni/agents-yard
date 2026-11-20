@@ -276,6 +276,7 @@ export function EditPanel({
   dirty,
   readOnly = false,
   busy = false,
+  saveBlocked = false,
   onSave,
   onDiscard,
   onClose,
@@ -287,6 +288,8 @@ export function EditPanel({
   dirty: boolean;
   readOnly?: boolean;
   busy?: boolean;
+  /** Impede salvar (ex.: campo obrigatório vazio) mesmo com alterações. */
+  saveBlocked?: boolean;
   onSave: () => void;
   onDiscard: () => void;
   onClose: () => void;
@@ -413,7 +416,7 @@ export function EditPanel({
             <Button
               variant="primary"
               loading={busy}
-              disabled={!dirty}
+              disabled={!dirty || saveBlocked}
               onClick={onSave}
             >
               {t('agentSave')}
