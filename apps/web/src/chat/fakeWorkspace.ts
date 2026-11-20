@@ -91,6 +91,11 @@ export function createFakeWorkspace(emit: (e: ServerEvent) => void) {
       avatar: unknown;
       leader: string;
       members: string[];
+      kind: TeamDTO['kind'];
+      envInstructions: string;
+      repoUrl: string | null;
+      baseBranch: string | null;
+      gitCredentialCliId: string | null;
     }
   >();
   const tasks = new Map<string, TaskDTO>();
@@ -113,6 +118,8 @@ export function createFakeWorkspace(emit: (e: ServerEvent) => void) {
       teams: [],
       activity: s.activity,
       openTasks: 0,
+      mcpServerIds: [],
+      cliToolIds: [],
     });
   const addTeam = (
     id: string,
@@ -120,13 +127,44 @@ export function createFakeWorkspace(emit: (e: ServerEvent) => void) {
     description: string,
     leader: string,
     members: string[],
-  ) => teams.set(id, { id, name, description, avatar: null, leader, members });
+    extra: Partial<
+      Pick<
+        NonNullable<ReturnType<typeof teams.get>>,
+        | 'kind'
+        | 'envInstructions'
+        | 'repoUrl'
+        | 'baseBranch'
+        | 'gitCredentialCliId'
+      >
+    > = {},
+  ) =>
+    teams.set(id, {
+      id,
+      name,
+      description,
+      avatar: null,
+      leader,
+      members,
+      kind: 'general',
+      envInstructions: '',
+      repoUrl: null,
+      baseBranch: null,
+      gitCredentialCliId: null,
+      ...extra,
+    });
   addTeam(
     'tm1',
     'Time Dev',
     'Desenvolvimento, revisão e entrega de software.',
     'a1',
     ['a1', 'a2', 'a3'],
+    {
+      kind: 'dev',
+      repoUrl: 'https://github.com/acme/site.git',
+      baseBranch: 'main',
+      gitCredentialCliId: 'c1',
+      envInstructions: 'Repo em ./repo; rode bun install só se o lockfile mudar.',
+    },
   );
   addTeam(
     'tm2',
@@ -186,6 +224,11 @@ export function createFakeWorkspace(emit: (e: ServerEvent) => void) {
     const lead = agents.get(tm.leader) as AgentDTO;
     return {
       id: tm.id,
+      kind: tm.kind,
+      envInstructions: tm.envInstructions,
+      repoUrl: tm.repoUrl,
+      baseBranch: tm.baseBranch,
+      gitCredentialCliId: tm.gitCredentialCliId,
       name: tm.name,
       description: tm.description,
       avatar: tm.avatar,
@@ -625,6 +668,8 @@ export function createFakeWorkspace(emit: (e: ServerEvent) => void) {
         teams: [],
         activity: { state: 'idle' },
         openTasks: 0,
+        mcpServerIds: [],
+        cliToolIds: [],
       };
       agents.set(a.id, a);
       emit({ type: 'agent.updated', agent: { ...a } });
@@ -665,9 +710,23 @@ export function createFakeWorkspace(emit: (e: ServerEvent) => void) {
       if ([...teams.values()].some((t) => t.name === name))
         throw new ApiError(409, 'team_name_taken');
       const id = `tm${++counter}`;
-      addTeam(id, name, input.description ?? '', input.leaderAgentId, [
+      const kind = input.kind ?? 'general';
+      if (kind === 'dev' && (!input.repoUrl || !input.baseBranch))
+        throw new ApiError(400, 'invalid_body');
+      addTeam(
+        id,
+        name,
+        input.description ?? '',
         input.leaderAgentId,
-      ]);
+        [input.leaderAgentId],
+        {
+          kind,
+          envInstructions: input.envInstructions ?? '',
+          repoUrl: input.repoUrl ?? null,
+          baseBranch: input.baseBranch ?? null,
+          gitCredentialCliId: input.gitCredentialCliId ?? null,
+        },
+      );
       syncAgentTeams();
       const dto = teamDto(id);
       emit({ type: 'team.updated', team: dto });
@@ -685,6 +744,13 @@ export function createFakeWorkspace(emit: (e: ServerEvent) => void) {
       }
       if (patch.description !== undefined) tm.description = patch.description;
       if (patch.avatar !== undefined) tm.avatar = patch.avatar;
+      if (patch.envInstructions !== undefined)
+        tm.envInstructions = patch.envInstructions;
+      if (patch.repoUrl !== undefined) tm.repoUrl = patch.repoUrl ?? null;
+      if (patch.baseBranch !== undefined)
+        tm.baseBranch = patch.baseBranch ?? null;
+      if (patch.gitCredentialCliId !== undefined)
+        tm.gitCredentialCliId = patch.gitCredentialCliId ?? null;
       if (patch.leaderAgentId) {
         if (!agents.has(patch.leaderAgentId))
           throw new ApiError(400, 'invalid_body');
