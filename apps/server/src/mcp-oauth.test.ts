@@ -1,0 +1,29 @@
+import { describe, expect, it } from 'bun:test';
+import { discoverOAuth, createAuthorizationUrl, exchangeAuthorizationCode } from './mcp-oauth';
+
+describe('MCP OAuth', () => {
+  it('discovers, dynamically registers, uses PKCE S256 and exchanges a code against a fake server', async () => {
+    const calls: Array<{ url: string; body?: Record<string, string> }> = [];
+    const fake = Bun.serve({ port: 0, fetch: async (request) => {
+      const url = new URL(request.url);
+      if (url.pathname.endsWith('/.well-known/oauth-protected-resource')) return Response.json({ authorization_servers: [`http://127.0.0.1:${fake.port}/issuer`] });
+      if (url.pathname === '/issuer/.well-known/oauth-authorization-server') return Response.json({ issuer: `http://127.0.0.1:${fake.port}/issuer`, authorization_endpoint: `http://127.0.0.1:${fake.port}/authorize`, token_endpoint: `http://127.0.0.1:${fake.port}/token`, registration_endpoint: `http://127.0.0.1:${fake.port}/register` });
+      const body = request.method === 'POST' ? await request.json() as Record<string, string> : undefined;
+      calls.push({ url: url.pathname, body });
+      if (url.pathname === '/register') return Response.json({ client_id: 'fake-client' });
+      if (url.pathname === '/token') return Response.json({ access_token: 'access-secret', refresh_token: 'refresh-secret', expires_in: 3600 });
+      return new Response('not found', { status: 404 });
+    } });
+    try {
+      const metadata = await discoverOAuth(`http://127.0.0.1:${fake.port}/mcp`);
+      expect(metadata.authorizationEndpoint).toContain('/authorize');
+      const result = await createAuthorizationUrl(metadata, `http://127.0.0.1:${fake.port}/callback`, 'raw-state', 'verifier-value');
+      expect(result.clientId).toBe('fake-client');
+      const authorize = new URL(result.url);
+      expect(authorize.searchParams.get('code_challenge_method')).toBe('S256');
+      const token = await exchangeAuthorizationCode(metadata, { code: 'one-time-code', redirectUri: `http://127.0.0.1:${fake.port}/callback`, clientId: result.clientId, verifier: 'verifier-value' });
+      expect(token.access_token).toBe('access-secret');
+      expect(calls.map((call) => call.url)).toEqual(['/register', '/token']);
+    } finally { fake.stop(true); }
+  });
+});
