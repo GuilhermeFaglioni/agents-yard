@@ -30,7 +30,6 @@ export function createRunnerBrain(
         return;
       }
       let preparedTurn = turn;
-      let worktreeCreated = false;
       if (turn.devWorktree) {
         if (!hub.gitWorktreeCreate || !hub.gitWorktreeRemove) {
           yield { type: 'error', code: 'unknown', message: 'Git worktree operations are unavailable', retryable: true };
@@ -67,32 +66,18 @@ export function createRunnerBrain(
           yield { type: 'error', code: 'protocol', message: 'Runner returned an invalid worktree path', retryable: false };
           return;
         }
-        worktreeCreated = true;
         const teamRoot = `orgs/${turn.orgId}/teams/${turn.devWorktree.teamId}`;
         preparedTurn = {
           ...turn,
           cwd: result.path,
-          addDirs: [...new Set([...(turn.addDirs ?? []), teamRoot, result.path])],
+          addDirs: [...new Set([...(turn.addDirs ?? []).filter((root) => root !== teamRoot), result.path, `${teamRoot}/.cache`])],
           ...(turn.verify && turn.verifyRoots
             ? { verifyRoots: turn.verifyRoots.map((root) => root === teamRoot ? result.path! : root) }
             : {}),
         };
       }
-      let cleanup = false;
-      try {
-        for await (const event of hub.request(turnMachineId, preparedTurn, signal)) {
-          if ((event.type === 'error' && !event.retryable) || (turn.verify && event.type === 'done')) cleanup = true;
-          yield event;
-        }
-      } finally {
-        if (worktreeCreated && (cleanup || signal.aborted)) {
-          const removal = await hub.gitWorktreeRemove?.(turn.orgId, {
-            teamId: turn.devWorktree!.teamId,
-            rootTaskId: turn.devWorktree!.rootTaskId,
-          }, turnMachineId);
-          if (removal && !removal.ok)
-            throw new Error(removal.error?.message ?? 'Git worktree cleanup failed');
-        }
+      for await (const event of hub.request(turnMachineId, preparedTurn, signal)) {
+        yield event;
       }
     },
   };

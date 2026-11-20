@@ -16,5 +16,8 @@ const (
 	brainErrorCLIEnvConflict         brainErrorCode = "cli_env_conflict"
 	brainErrorGitCredentialsRequired brainErrorCode = "git_credentials_required"
 	brainErrorGitOperationFailed     brainErrorCode = "git_operation_failed"
+	brainErrorInvalidRepoURL         brainErrorCode = "invalid_repo_url"
+	brainErrorInvalidGitRequest      brainErrorCode = "invalid_git_request"
+	brainErrorUnsafeGitPath          brainErrorCode = "unsafe_git_path"
 	brainErrorUnknown                brainErrorCode = "unknown"
 )

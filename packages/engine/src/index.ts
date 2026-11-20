@@ -48,7 +48,8 @@ import type { EngineDeps } from './types';
 
 export function createEngine(deps: EngineDeps) {
   const postMessage = createPostMessage(deps);
-  const { executeRun, recoverStaleRuns, cancelRun } = createRunHandlers(deps);
+  const { executeRun, recoverStaleRuns, cancelRun, cancelTaskRuns } = createRunHandlers(deps);
+  const taskDeps: EngineDeps = { ...deps, cancelTaskRuns };
   return {
     listAgents: (orgId: string) => listAgents(deps.db, orgId),
     loadAgent: (orgId: string, agentId: string) =>
@@ -127,11 +128,11 @@ export function createEngine(deps: EngineDeps) {
     commentOnTask: (input: Parameters<typeof commentOnTask>[1]) =>
       commentOnTask(deps, input),
     cancelTask: (input: Parameters<typeof cancelTask>[1]) =>
-      cancelTask(deps, input),
+      cancelTask(taskDeps, input),
     completeHumanTask: (input: Parameters<typeof completeHumanTask>[1]) =>
-      completeHumanTask(deps, input),
+      completeHumanTask(taskDeps, input),
     reviewTask: (input: Parameters<typeof reviewTask>[1]) =>
-      reviewTask(deps, input),
+      reviewTask(taskDeps, input),
     resumeTask: (input: Parameters<typeof resumeTask>[1]) =>
       resumeTask(deps, input),
     listTasks: (input: Parameters<typeof listTasks>[1]) =>

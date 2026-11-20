@@ -71,6 +71,9 @@ const BrainErrorCodeCrashed BrainErrorCode = "crashed"
 const BrainErrorCodeEmptyReply BrainErrorCode = "empty_reply"
 const BrainErrorCodeGitCredentialsRequired BrainErrorCode = "git_credentials_required"
 const BrainErrorCodeGitOperationFailed BrainErrorCode = "git_operation_failed"
+const BrainErrorCodeInvalidRepoURL BrainErrorCode = "invalid_repo_url"
+const BrainErrorCodeInvalidGitRequest BrainErrorCode = "invalid_git_request"
+const BrainErrorCodeUnsafeGitPath BrainErrorCode = "unsafe_git_path"
 const BrainErrorCodeMachineOffline BrainErrorCode = "machine_offline"
 const BrainErrorCodePlanLimit BrainErrorCode = "plan_limit"
 const BrainErrorCodeProtocol BrainErrorCode = "protocol"
@@ -93,6 +96,9 @@ var enumValues_BrainErrorCode = []interface{}{
 	"cli_env_conflict",
 	"git_credentials_required",
 	"git_operation_failed",
+	"invalid_repo_url",
+	"invalid_git_request",
+	"unsafe_git_path",
 }
 
 // UnmarshalJSON implements json.Unmarshaler.

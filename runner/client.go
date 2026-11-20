@@ -350,38 +350,36 @@ func runConnectionWithPingInterval(ctx context.Context, conn *websocket.Conn, pi
 				if json.Unmarshal(message.data, &request) != nil || request.ID == "" {
 					continue
 				}
-				path, err := createGitWorktree(runnerHome(), request.OrgID, request)
-				result := gitWorktreeResultFrame{Type: "git.worktree.result", ID: request.ID, OK: err == nil}
-				if err == nil {
-					result.Path, err = filepath.Rel(runnerHome(), path)
-					result.Path = filepath.ToSlash(result.Path)
+				go func() {
+					home := runnerHome()
+					path, err := createGitWorktreeContext(connectionCtx, home, request.OrgID, request)
+					result := gitWorktreeResultFrame{Type: "git.worktree.result", ID: request.ID, OK: err == nil}
+					if err == nil {
+						result.Path, err = filepath.Rel(home, path)
+						result.Path = filepath.ToSlash(result.Path)
+						if err != nil {
+							result.OK = false
+							result.Path = ""
+						}
+					}
 					if err != nil {
-						result.OK = false
-						result.Path = ""
+						result.Error = gitWorktreeErrorResponse(err)
 					}
-				}
-				if err != nil {
-					result.Error = &gitWorktreeErrorFrame{Code: "git_credentials_required", Message: "Git credentials are unavailable", Retryable: false}
-					if err.Error() != "git_credentials_required" {
-						result.Error = &gitWorktreeErrorFrame{Code: "git_operation_failed", Message: "Git operation failed", Retryable: true}
-					}
-				}
-				if err := writer.write(connectionCtx, result); err != nil {
-					return err
-				}
+					_ = writer.write(connectionCtx, result)
+				}()
 			case "git.worktree.remove":
 				var request gitWorktreeRemoveFrame
 				if json.Unmarshal(message.data, &request) != nil || request.ID == "" {
 					continue
 				}
-				err := removeGitWorktree(runnerHome(), request.OrgID, request)
-				result := gitWorktreeResultFrame{Type: "git.worktree.result", ID: request.ID, OK: err == nil}
-				if err != nil {
-					result.Error = &gitWorktreeErrorFrame{Code: "git_operation_failed", Message: "Git operation failed", Retryable: true}
-				}
-				if err := writer.write(connectionCtx, result); err != nil {
-					return err
-				}
+				go func() {
+					err := removeGitWorktreeContext(connectionCtx, runnerHome(), request.OrgID, request)
+					result := gitWorktreeResultFrame{Type: "git.worktree.result", ID: request.ID, OK: err == nil}
+					if err != nil {
+						result.Error = gitWorktreeErrorResponse(err)
+					}
+					_ = writer.write(connectionCtx, result)
+				}()
 			case "request":
 				if envelope.Op != "brain.turn" {
 					continue

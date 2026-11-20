@@ -57,7 +57,10 @@ export type BrainErrorCode =
   | "unknown"
   | "cli_env_conflict"
   | "git_credentials_required"
-  | "git_operation_failed";
+  | "git_operation_failed"
+  | "invalid_repo_url"
+  | "invalid_git_request"
+  | "unsafe_git_path";
 export type FsRoot =
   | {
       kind: "workspace";

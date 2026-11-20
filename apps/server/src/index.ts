@@ -27,10 +27,15 @@ const auth = createAuth({
 });
 const eventBus = createPgEventBus(pool as never);
 let realtime!: ReturnType<typeof createBrowserRealtime>;
+let hub!: ReturnType<typeof createMachineHub>;
 const queue = createGraphileQueue();
 const gateway = createToolGateway({
   db,
   queue,
+  cleanupDevWorktree: async (orgId, teamId, rootTaskId) => {
+    const result = await hub.gitWorktreeRemove(orgId, { teamId, rootTaskId });
+    if (!result.ok) throw new Error(result.error?.message ?? 'Git worktree cleanup failed');
+  },
   events: {
     publish: async (event) => {
       if (event.type === 'run.step') return realtime.publishStep(event);
@@ -76,7 +81,7 @@ const gateway = createToolGateway({
     },
   },
 });
-const hub = createMachineHub({
+hub = createMachineHub({
   db,
   publishEvent: (event) => eventBus.publish(event),
   mcpCall: async (call, turn) => {
@@ -129,6 +134,10 @@ const engine = createEngine({
   db,
   queue,
   gateway,
+  cleanupDevWorktree: async (orgId, teamId, rootTaskId) => {
+    const result = await hub.gitWorktreeRemove(orgId, { teamId, rootTaskId });
+    if (!result.ok) throw new Error(result.error?.message ?? 'Git worktree cleanup failed');
+  },
   brainFor: (agent) => createRunnerBrain(hub, agent.machineId),
   events: createEngineEvents(
     eventBus,

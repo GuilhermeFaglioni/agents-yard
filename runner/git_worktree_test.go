@@ -72,19 +72,27 @@ func TestGitWorktreeCreateAndRemoveAreIdempotent(t *testing.T) {
 
 func TestGitBranchRefRejectsOptionAndRevisionInjection(t *testing.T) {
 	for _, ref := range []string{"--upload-pack=evil", "main..evil", "main~1", "main^", "main:other", "main\\evil", "main @{x}", "main\n--help"} {
-		if validGitBranchRef(ref) { t.Errorf("accepted unsafe branch %q", ref) }
+		if validGitBranchRef(ref) {
+			t.Errorf("accepted unsafe branch %q", ref)
+		}
 	}
 	for _, ref := range []string{"main", "release/v1.2", "feature_fix"} {
-		if !validGitBranchRef(ref) { t.Errorf("rejected valid branch %q", ref) }
+		if !validGitBranchRef(ref) {
+			t.Errorf("rejected valid branch %q", ref)
+		}
 	}
 }
 
 func TestGitRepoURLRejectsDangerousSchemesAndLeadingDashHost(t *testing.T) {
 	for _, raw := range []string{"ext::sh -c evil", "fd::7", "file:///tmp/repo.git", "https://-host/repo.git", "ssh://-host/repo.git"} {
-		if _, err := validateRepoURL(raw); err == nil { t.Errorf("accepted unsafe repository URL %q", raw) }
+		if _, err := validateRepoURL(raw); err == nil {
+			t.Errorf("accepted unsafe repository URL %q", raw)
+		}
 	}
 	for _, raw := range []string{"https://example.test/repo.git", "ssh://git@example.test/repo.git", "git://example.test/repo.git"} {
-		if _, err := validateRepoURL(raw); err != nil { t.Errorf("rejected valid repository URL %q: %v", raw, err) }
+		if _, err := validateRepoURL(raw); err != nil {
+			t.Errorf("rejected valid repository URL %q: %v", raw, err)
+		}
 	}
 }
 
