@@ -41,6 +41,7 @@ import {
   lt,
   or,
 } from 'drizzle-orm';
+import type { Context } from 'hono';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import type { createAuth } from './auth';
@@ -336,15 +337,41 @@ const dmInput = z
   .object({ kind: z.enum(['agent', 'member']), id: z.string().min(1) })
   .strict();
 const channelReadInput = z.object({ messageId: z.string().min(1) }).strict();
-const gitBranchInput = z.string().min(1).max(255).refine((ref) =>
-  /^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(ref) && !ref.includes('..') && !ref.includes('//') && !ref.includes('@{') && !ref.endsWith('/') && !ref.endsWith('.') && !ref.endsWith('.lock') && !ref.split('/').some((part) => part.startsWith('.') || part.endsWith('.lock')),
-);
-const gitRepoUrlInput = z.string().url().refine((raw) => {
-  try {
-    const parsed = new URL(raw);
-    return ['http:', 'https:', 'ssh:', 'git:'].includes(parsed.protocol) && !!parsed.hostname && !parsed.hostname.startsWith('-') && !parsed.password && (!parsed.username || (parsed.protocol === 'ssh:' && parsed.username === 'git'));
-  } catch { return false; }
-});
+const gitBranchInput = z
+  .string()
+  .min(1)
+  .max(255)
+  .refine(
+    (ref) =>
+      /^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(ref) &&
+      !ref.includes('..') &&
+      !ref.includes('//') &&
+      !ref.includes('@{') &&
+      !ref.endsWith('/') &&
+      !ref.endsWith('.') &&
+      !ref.endsWith('.lock') &&
+      !ref
+        .split('/')
+        .some((part) => part.startsWith('.') || part.endsWith('.lock')),
+  );
+const gitRepoUrlInput = z
+  .string()
+  .url()
+  .refine((raw) => {
+    try {
+      const parsed = new URL(raw);
+      return (
+        ['http:', 'https:', 'ssh:', 'git:'].includes(parsed.protocol) &&
+        !!parsed.hostname &&
+        !parsed.hostname.startsWith('-') &&
+        !parsed.password &&
+        (!parsed.username ||
+          (parsed.protocol === 'ssh:' && parsed.username === 'git'))
+      );
+    } catch {
+      return false;
+    }
+  });
 const teamCreateInput = z
   .object({
     name: z.string().trim().min(1).max(80),
@@ -3071,20 +3098,66 @@ export function createApp({
       );
     }
   });
+  /** Origem do web (configurada no servidor, nunca vinda da query) para voltar a Configurações → MCPs. */
+  const oauthReturnUrl = () => {
+    const raw =
+      process.env.WEB_ORIGIN ??
+      process.env.BETTER_AUTH_URL ??
+      'http://localhost:3000';
+    try {
+      return `${new URL(raw).origin}/settings?tab=mcps`;
+    } catch {
+      return 'http://localhost:3000/settings?tab=mcps';
+    }
+  };
+  /** Página estática do callback OAuth: nada da query é refletido; CSP restrita com nonce para o redirecionamento. */
+  const oauthPage = (
+    c: Context,
+    kind: 'connected' | 'failed',
+    status: 200 | 400,
+  ) => {
+    const nonce = crypto.randomUUID().replaceAll('-', '');
+    const target = oauthReturnUrl();
+    const ok = kind === 'connected';
+    const pt = ok
+      ? [
+          'Conexão concluída',
+          'Você já pode fechar esta aba. Voltando para o Agents Yard…',
+        ]
+      : [
+          'Não foi possível conectar',
+          'A autorização falhou ou expirou. Voltando para o Agents Yard…',
+        ];
+    const en = ok
+      ? [
+          'Connection complete',
+          'You can close this tab. Returning to Agents Yard…',
+        ]
+      : [
+          'Could not connect',
+          'Authorization failed or expired. Returning to Agents Yard…',
+        ];
+    const esc = (v: string) =>
+      v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+    const html = `<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>Agents Yard</title>
+<style nonce="${nonce}">body{font:16px/1.5 system-ui,sans-serif;margin:0;display:grid;place-items:center;min-height:100vh;background:#111;color:#eee}main{max-width:26rem;padding:1.5rem}h1{font-size:1.25rem}h2{font-size:1rem;margin-top:1.5rem}a{color:#8ab4ff}</style></head>
+<body><main data-status="${kind}"><h1>${esc(pt[0] ?? '')}</h1><p>${esc(pt[1] ?? '')}</p><h2>${esc(en[0] ?? '')}</h2><p>${esc(en[1] ?? '')}</p>
+<p><a href="${esc(target)}">Agents Yard</a></p></main>
+<script nonce="${nonce}">setTimeout(function(){try{window.close()}catch(e){}location.replace(${JSON.stringify(target).replace(/</g, '\\u003c')})},1500)</script></body></html>`;
+    return c.body(html, status, {
+      'content-type': 'text/html; charset=utf-8',
+      'cache-control': 'no-store',
+      'content-security-policy': `default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+      'referrer-policy': 'no-referrer',
+      'x-content-type-options': 'nosniff',
+    });
+  };
   app.get('/api/mcp-oauth/callback', async (c) => {
     const state = c.req.query('state'),
       code = c.req.query('code'),
       oauthError = c.req.query('error');
-    if (!state)
-      return c.json(
-        {
-          error: {
-            code: 'oauth_invalid_callback',
-            message: 'OAuth callback is invalid',
-          },
-        },
-        400,
-      );
+    if (!state) return oauthPage(c, 'failed', 400);
     const digest = hashOAuthState(state);
     const [attempt] = await db
       .select()
@@ -3096,15 +3169,7 @@ export function createApp({
       attempt.consumedAt ||
       attempt.expiresAt <= new Date()
     )
-      return c.json(
-        {
-          error: {
-            code: 'oauth_invalid_state',
-            message: 'OAuth state is invalid or expired',
-          },
-        },
-        400,
-      );
+      return oauthPage(c, 'failed', 400);
     const [consumed] = await db
       .update(schema.mcpOauthAttempts)
       .set({ consumedAt: new Date() })
@@ -3116,16 +3181,7 @@ export function createApp({
         ),
       )
       .returning();
-    if (!consumed)
-      return c.json(
-        {
-          error: {
-            code: 'oauth_invalid_state',
-            message: 'OAuth state is invalid or expired',
-          },
-        },
-        400,
-      );
+    if (!consumed) return oauthPage(c, 'failed', 400);
     const [server] = await db
       .select()
       .from(schema.mcpServers)
@@ -3156,15 +3212,7 @@ export function createApp({
       !member ||
       member.role !== 'owner'
     )
-      return c.json(
-        {
-          error: {
-            code: 'oauth_invalid_state',
-            message: 'OAuth state is invalid or expired',
-          },
-        },
-        400,
-      );
+      return oauthPage(c, 'failed', 400);
     if (oauthError) {
       await db
         .update(schema.mcpServers)
@@ -3180,18 +3228,9 @@ export function createApp({
         orgId: attempt.orgId,
         mcpServerId: attempt.mcpServerId,
       });
-      return c.json({ status: 'disconnected' });
+      return oauthPage(c, 'failed', 200);
     }
-    if (!code)
-      return c.json(
-        {
-          error: {
-            code: 'oauth_invalid_callback',
-            message: 'OAuth callback is invalid',
-          },
-        },
-        400,
-      );
+    if (!code) return oauthPage(c, 'failed', 400);
     try {
       const metadata = await discoverOAuth(server.url);
       if (server.oauthIssuer && metadata.issuer !== server.oauthIssuer)
@@ -3258,7 +3297,7 @@ export function createApp({
         orgId: server.orgId,
         mcpServerId: server.id,
       });
-      return c.json({ status: 'connected' });
+      return oauthPage(c, 'connected', 200);
     } catch {
       await db
         .update(schema.mcpServers)
@@ -3269,15 +3308,7 @@ export function createApp({
         orgId: server.orgId,
         mcpServerId: server.id,
       });
-      return c.json(
-        {
-          error: {
-            code: 'oauth_exchange_failed',
-            message: 'OAuth authorization failed',
-          },
-        },
-        400,
-      );
+      return oauthPage(c, 'failed', 400);
     }
   });
   app.patch('/api/orgs/:orgId/mcp-servers/:id', async (c) => {
