@@ -181,6 +181,79 @@ describe('server API', () => {
     else process.env.SECRETS_KEY = previousKey;
   });
 
+  it('keeps installed MCP auth in the catalog and allows optional Context7 credentials to be edited', async () => {
+    const previousKey = process.env.SECRETS_KEY;
+    process.env.SECRETS_KEY = Buffer.alloc(32, 11).toString('base64');
+    try {
+      const { db, app } = await fixture();
+      const owner = await createTestSession(db);
+      const { orgId } = await addMemberChannel(db, owner.user.id);
+      const headers = { cookie: owner.cookie, origin: 'http://localhost:3000', 'content-type': 'application/json' };
+      const installedGithub = await app.request(`/api/orgs/${orgId}/connectors/catalog/github-mcp/install`, {
+        method: 'POST', headers, body: JSON.stringify({ authMode: 'token', secrets: { GITHUB_PAT: 'ghp_test' } }),
+      });
+      expect(installedGithub.status).toBe(201);
+      const githubDto = await installedGithub.json() as { id: string };
+      const listed = await app.request(`/api/orgs/${orgId}/connectors/catalog`, { headers });
+      const githubPreset = (await listed.json() as { connectors: Array<{ key: string; auth?: string }> }).connectors.find((preset) => preset.key === 'github-mcp');
+      expect(githubPreset?.auth).toBe('header');
+
+      const installedContext7 = await app.request(`/api/orgs/${orgId}/connectors/catalog/context7-mcp/install`, {
+        method: 'POST', headers, body: '{}',
+      });
+      expect(installedContext7.status).toBe(201);
+      const context7Dto = await installedContext7.json() as { id: string; auth: string };
+      expect(context7Dto.auth).toBe('none');
+      const edited = await app.request(`/api/orgs/${orgId}/mcp-servers/${context7Dto.id}`, {
+        method: 'PATCH', headers, body: JSON.stringify({ name: 'Context7-editavel', trusted: true }),
+      });
+      expect(edited.status).toBe(200);
+      expect(await edited.json()).toMatchObject({ name: 'Context7-editavel', trusted: true });
+      const switched = await app.request(`/api/orgs/${orgId}/mcp-servers/${context7Dto.id}`, {
+        method: 'PATCH', headers, body: JSON.stringify({ auth: 'header' }),
+      });
+      expect(switched.status).toBe(200);
+
+      const unsupportedHeader = await app.request(`/api/orgs/${orgId}/mcp-servers/${context7Dto.id}`, {
+        method: 'PATCH', headers, body: JSON.stringify({ headers: { 'X-Undeclared': 'secret' } }),
+      });
+      expect(unsupportedHeader.status).toBe(400);
+      const lockedAuth = await app.request(`/api/orgs/${orgId}/mcp-servers/${githubDto.id}`, {
+        method: 'PATCH', headers, body: JSON.stringify({ auth: 'oauth' }),
+      });
+      expect(lockedAuth.status).toBe(400);
+      expect((await lockedAuth.json() as { error: { code: string } }).error.code).toBe('preset_field_locked');
+    } finally {
+      if (previousKey === undefined) delete process.env.SECRETS_KEY;
+      else process.env.SECRETS_KEY = previousKey;
+    }
+  });
+
+  it('rejects catalog installation by non-owners and blank required CLI secrets', async () => {
+    const previousKey = process.env.SECRETS_KEY;
+    process.env.SECRETS_KEY = Buffer.alloc(32, 12).toString('base64');
+    try {
+      const { db, app } = await fixture();
+      const owner = await createTestSession(db);
+      const { orgId } = await addMemberChannel(db, owner.user.id);
+      const member = await createTestSession(db);
+      await db.insert(schema.members).values({ id: newId(), orgId, userId: member.user.id, role: 'member' });
+      const ownerHeaders = { cookie: owner.cookie, origin: 'http://localhost:3000', 'content-type': 'application/json' };
+      const memberHeaders = { ...ownerHeaders, cookie: member.cookie };
+      const forbidden = await app.request(`/api/orgs/${orgId}/connectors/catalog/github-mcp/install`, {
+        method: 'POST', headers: memberHeaders, body: '{}',
+      });
+      expect(forbidden.status).toBe(403);
+      const blankSecret = await app.request(`/api/orgs/${orgId}/connectors/catalog/vercel/install`, {
+        method: 'POST', headers: ownerHeaders, body: JSON.stringify({ secrets: { VERCEL_TOKEN: '   ' } }),
+      });
+      expect(blankSecret.status).toBe(400);
+    } finally {
+      if (previousKey === undefined) delete process.env.SECRETS_KEY;
+      else process.env.SECRETS_KEY = previousKey;
+    }
+  });
+
   it('03-A1/03-A2/03-A4: owner CRUDs skills, validates one scope, imports SKILL.md, and keeps metadata safe', async () => {
     const { db, app, eventBus } = await fixture();
     const published: unknown[] = [];
