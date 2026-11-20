@@ -19,7 +19,7 @@ afterEach(() => {
 
 const mobile = (on: boolean) => {
   window.matchMedia = ((q: string) => ({
-    matches: on && q.includes('640px'),
+    matches: on && q.includes('767px'),
     media: q,
     addEventListener: () => {},
     removeEventListener: () => {},
@@ -242,7 +242,7 @@ describe('estados da seção', () => {
   });
 });
 
-describe('mobile (≤ 640px)', () => {
+describe('mobile (≤ 767px)', () => {
   it('sem seção escolhida mostra a lista de seções; tocar abre a seção com voltar', async () => {
     mobile(true);
     const onTab = mock((_: string) => {});
