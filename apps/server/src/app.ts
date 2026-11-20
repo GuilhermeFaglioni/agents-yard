@@ -3316,6 +3316,10 @@ export function createApp({
       id = c.req.param('id');
     await requireOwner(orgId, c.get('session').user.id);
     const body = mcpInput
+      .extend({
+        auth: z.enum(['none', 'header', 'oauth']).optional(),
+        trusted: z.boolean().optional(),
+      })
       .partial()
       .strict()
       .safeParse(await c.req.json().catch(() => null));
