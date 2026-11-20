@@ -12,6 +12,7 @@
 .ay-toolbar .ay-seg {
   flex: none;
   width: auto;
+  max-width: 100%;
 }
 .ay-toolbar .ay-seg button {
   padding: 0 12px;

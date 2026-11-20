@@ -13,6 +13,8 @@ export const passo8 = {
     secretValuePlaceholder: 'valor secreto',
     secretAdd: 'Variável',
     secretRemove: 'Remover variável',
+    secretRemoveNamed: 'Remover variável {{name}}',
+    secretSwapNamed: 'Trocar valor de {{name}}',
     secretErrName:
       'Use letras, números e _, começando por letra ou _. Sem nomes repetidos.',
     secretErrValue:
@@ -83,6 +85,8 @@ export const passo8 = {
     mcpErrUrl: 'Informe uma URL http ou https.',
     mcpErrCommand: 'Informe o comando.',
     mcpErrHeader: 'Informe o nome e o valor do cabeçalho.',
+    mcpErrHeaderName:
+      'Nome de cabeçalho inválido: use letras, números e - _ . (sem espaços nem dois-pontos).',
     mcpCreated: 'MCP “{{name}}” criado',
     mcpSaved: 'MCP salvo',
     mcpSaveFailed: 'Não foi possível salvar o MCP.',
@@ -243,6 +247,8 @@ export const passo8 = {
     secretValuePlaceholder: 'secret value',
     secretAdd: 'Variable',
     secretRemove: 'Remove variable',
+    secretRemoveNamed: 'Remove variable {{name}}',
+    secretSwapNamed: 'Replace value of {{name}}',
     secretErrName:
       'Use letters, digits and _, starting with a letter or _. No repeated names.',
     secretErrValue:
@@ -312,6 +318,8 @@ export const passo8 = {
     mcpErrUrl: 'Enter an http or https URL.',
     mcpErrCommand: 'Enter the command.',
     mcpErrHeader: 'Enter the header name and value.',
+    mcpErrHeaderName:
+      'Invalid header name: use letters, numbers and - _ . (no spaces or colons).',
     mcpCreated: 'MCP “{{name}}” created',
     mcpSaved: 'MCP saved',
     mcpSaveFailed: 'Could not save the MCP.',

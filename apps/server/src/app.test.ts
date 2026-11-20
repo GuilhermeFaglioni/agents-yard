@@ -4870,11 +4870,83 @@ describe('server API', () => {
     expect(denied.status).toBe(403);
     expect(await db.select().from(schema.cliToolMachineStatus)).toHaveLength(0);
   });
+  it('02-A1: MCP HTTP headers accept RFC 7230 token names while env keeps the env-name rule', async () => {
+    const previousKey = process.env.SECRETS_KEY;
+    process.env.SECRETS_KEY = Buffer.alloc(32, 8).toString('base64');
+    try {
+      const { db, app } = await fixture();
+      const owner = await createTestSession(db);
+      const { orgId } = await addMemberChannel(db, owner.user.id);
+      const headers = {
+        cookie: owner.cookie,
+        origin: 'http://localhost:3000',
+        'content-type': 'application/json',
+      };
+      const url = `/api/orgs/${orgId}/mcp-servers`;
+      const post = (body: unknown) =>
+        app.request(url, { method: 'POST', headers, body: JSON.stringify(body) });
+      const ok = await post({
+        name: 'api-key-mcp',
+        transport: 'http',
+        auth: 'header',
+        url: 'https://mcp.example.com/mcp',
+        headers: { 'X-API-Key': 'secret-value' },
+      });
+      expect(ok.status).toBe(201);
+      const saved = (await ok.json()) as { id: string; secretNames: string[] };
+      expect(saved.secretNames).toEqual(['X-API-Key']);
+      expect(
+        (
+          await post({
+            name: 'bad-header',
+            transport: 'http',
+            auth: 'header',
+            url: 'https://mcp.example.com/mcp',
+            headers: { 'X Bad:Name': 'v' },
+          })
+        ).status,
+      ).toBe(400);
+      expect(
+        (
+          await post({
+            name: 'stdio-dash',
+            transport: 'stdio',
+            command: 'node',
+            env: { 'X-API-Key': 'v' },
+          })
+        ).status,
+      ).toBe(400);
+      const patched = await app.request(`${url}/${saved.id}`, {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({
+          auth: 'header',
+          headers: { 'Authorization-Token': 'v' },
+        }),
+      });
+      expect(patched.status).toBe(200);
+      const cli = await app.request(`/api/orgs/${orgId}/cli-tools`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          name: 'cli-dash',
+          command: 'gh',
+          env: { 'X-API-Key': 'v' },
+        }),
+      });
+      expect(cli.status).toBe(400);
+    } finally {
+      if (previousKey === undefined) delete process.env.SECRETS_KEY;
+      else process.env.SECRETS_KEY = previousKey;
+    }
+  });
   it('02-A1: OAuth callback consumes state once and stores only encrypted tokens', async () => {
     const previousKey = process.env.SECRETS_KEY;
     const previousAuthUrl = process.env.BETTER_AUTH_URL;
     process.env.SECRETS_KEY = Buffer.alloc(32, 8).toString('base64');
     process.env.BETTER_AUTH_URL = 'http://localhost:3000';
+    const previousWebOrigin = process.env.WEB_ORIGIN;
+    process.env.WEB_ORIGIN = 'http://localhost:5173';
     let fakePort = 0;
     let exchangeCount = 0;
     const fake = Bun.serve({
@@ -4948,7 +5020,17 @@ describe('server API', () => {
       const callback = `/api/mcp-oauth/callback?state=${encodeURIComponent(state ?? '')}&code=one-time-code`;
       const completed = await app.request(callback);
       expect(completed.status).toBe(200);
-      expect(await completed.json()).toEqual({ status: 'connected' });
+      expect(completed.headers.get('content-type')).toContain('text/html');
+      const csp = completed.headers.get('content-security-policy') ?? '';
+      expect(csp).toContain("default-src 'none'");
+      expect(csp).not.toContain('unsafe-inline');
+      expect(completed.headers.get('cache-control')).toBe('no-store');
+      const page = await completed.text();
+      expect(page).toContain('Conexão concluída');
+      expect(page).toContain('Connection complete');
+      expect(page).toContain('http://localhost:5173/settings?tab=mcps');
+      expect(page).not.toContain('one-time-code');
+      expect(page).not.toContain(state ?? 'no-state');
       const [stored] = await db
         .select()
         .from(schema.mcpServers)
@@ -4963,9 +5045,19 @@ describe('server API', () => {
       const replay = await app.request(callback);
       expect(replay.status).toBe(400);
       expect(exchangeCount).toBe(1);
-      expect(JSON.stringify(await replay.json())).not.toContain(
-        'fake-access-secret',
+      expect(replay.headers.get('content-type')).toContain('text/html');
+      const replayPage = await replay.text();
+      expect(replayPage).toContain('Não foi possível conectar');
+      expect(replayPage).toContain('Could not connect');
+      expect(replayPage).not.toContain('fake-access-secret');
+      expect(replayPage).not.toContain('one-time-code');
+      const denied = await app.request(
+        `/api/mcp-oauth/callback?state=${encodeURIComponent(state ?? '')}&error=%3Cscript%3Ealert(1)%3C/script%3E&web=https://evil.example`,
       );
+      expect(denied.status).toBe(400);
+      const deniedPage = await denied.text();
+      expect(deniedPage).not.toContain('<script>alert');
+      expect(deniedPage).not.toContain('evil.example');
       expect(
         (await app.request('/api/mcp-oauth/callback?code=without-state'))
           .status,
@@ -5003,6 +5095,8 @@ describe('server API', () => {
       else process.env.SECRETS_KEY = previousKey;
       if (previousAuthUrl === undefined) delete process.env.BETTER_AUTH_URL;
       else process.env.BETTER_AUTH_URL = previousAuthUrl;
+      if (previousWebOrigin === undefined) delete process.env.WEB_ORIGIN;
+      else process.env.WEB_ORIGIN = previousWebOrigin;
     }
   });
 });

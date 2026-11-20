@@ -36,6 +36,8 @@ const rowOf = async (name: string) =>
   (await screen.findAllByTestId('connection-row')).find((r) =>
     within(r).queryByText(name),
   ) as HTMLElement;
+const openRow = async (name: string) =>
+  fireEvent.click(within(await rowOf(name)).getByTestId('connection-open'));
 const stubOpen = () => {
   const open = mock(() => null);
   window.open = open as unknown as typeof window.open;
@@ -78,7 +80,7 @@ describe('Configurações → MCPs', () => {
     expect(screen.getByText(T('mcpOwnerOnly'))).toBeTruthy();
     expect(screen.queryByText(`＋ ${T('mcpNew')}`)).toBeNull();
     expect(screen.queryByText(T('mcpReconnect'))).toBeNull();
-    fireEvent.click(await rowOf('GitHub'));
+    expect(screen.queryByTestId('connection-open')).toBeNull();
     expect(screen.queryByTestId('connection-editor')).toBeNull();
   });
 
@@ -257,7 +259,7 @@ describe('Configurações → MCPs', () => {
     const api = createFakeChat().api;
     const update = mock(api.updateMcpServer);
     view({ ...api, updateMcpServer: update } as ChatApi, 'mcps');
-    fireEvent.click(await rowOf('servidor-teste'));
+    await openRow('servidor-teste');
     const panel = await screen.findByTestId('connection-editor');
     expect(within(panel).getByText(T('secretSet'))).toBeTruthy();
     expect(within(panel).queryByLabelText(T('mcpHeaderValue'))).toBeNull();
@@ -281,7 +283,7 @@ describe('Configurações → MCPs', () => {
     const api = createFakeChat().api;
     const update = mock(api.updateMcpServer);
     view({ ...api, updateMcpServer: update } as ChatApi, 'mcps');
-    fireEvent.click(await rowOf('servidor-teste'));
+    await openRow('servidor-teste');
     const panel = await screen.findByTestId('connection-editor');
     fireEvent.click(within(panel).getByText(T('secretSwap')));
     const input = within(panel).getByLabelText(
@@ -302,7 +304,7 @@ describe('Configurações → MCPs', () => {
     const connect = mock(api.connectMcpServer);
     const open = stubOpen();
     view({ ...api, connectMcpServer: connect } as ChatApi, 'mcps');
-    fireEvent.click(await rowOf('Notion'));
+    await openRow('Notion');
     const panel = await screen.findByTestId('connection-editor');
     expect(within(panel).getByText(T('mcpExpiredBanner'))).toBeTruthy();
     fireEvent.click(within(panel).getByText(T('mcpReconnect')));
@@ -317,7 +319,7 @@ describe('Configurações → MCPs', () => {
     });
     const open = stubOpen();
     view({ ...api, connectMcpServer: connect } as unknown as ChatApi, 'mcps');
-    fireEvent.click(await rowOf('Notion'));
+    await openRow('Notion');
     const panel = await screen.findByTestId('connection-editor');
     fireEvent.click(within(panel).getByText(T('mcpReconnect')));
     expect(await screen.findByText(T('mcpConnectFailed'))).toBeTruthy();
@@ -328,7 +330,7 @@ describe('Configurações → MCPs', () => {
     const api = createFakeChat().api;
     const del = mock(api.deleteMcpServer);
     view({ ...api, deleteMcpServer: del } as ChatApi, 'mcps');
-    fireEvent.click(await rowOf('Filesystem'));
+    await openRow('Filesystem');
     fireEvent.click(
       await screen.findByText(T('mcpDelete', { name: 'Filesystem' })),
     );
@@ -477,7 +479,7 @@ describe('Configurações → CLIs', () => {
       { ...api, updateCliTool: update, checkCliTool: check } as ChatApi,
       'clis',
     );
-    fireEvent.click(await rowOf('GitHub CLI'));
+    await openRow('GitHub CLI');
     const panel = await screen.findByTestId('connection-editor');
     expect(within(panel).getByText('GH_TOKEN')).toBeTruthy();
     expect(within(panel).getByText(T('secretSet'))).toBeTruthy();
@@ -509,7 +511,7 @@ describe('Configurações → CLIs', () => {
     const api = createFakeChat().api;
     const del = mock(api.deleteCliTool);
     view({ ...api, deleteCliTool: del } as ChatApi, 'clis');
-    fireEvent.click(await rowOf('Vercel'));
+    await openRow('Vercel');
     fireEvent.click(
       await screen.findByText(T('cliDelete', { name: 'Vercel' })),
     );
