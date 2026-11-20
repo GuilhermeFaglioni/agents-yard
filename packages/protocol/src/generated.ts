@@ -25,7 +25,10 @@ export type AgentsYardRunnerProtocolV8 =
   | FsResult
   | AgentFilesMigrationConflict
   | CliCheck
-  | CliResult;
+  | CliResult
+  | GitWorktreeCreate
+  | GitWorktreeRemove
+  | GitWorktreeResult;
 export type Result =
   | {
       type: "result";
@@ -52,7 +55,9 @@ export type BrainErrorCode =
   | "protocol"
   | "empty_reply"
   | "unknown"
-  | "cli_env_conflict";
+  | "cli_env_conflict"
+  | "git_credentials_required"
+  | "git_operation_failed";
 export type FsRoot =
   | {
       kind: "workspace";
@@ -308,4 +313,32 @@ export interface CliResult {
   type: "cli.result";
   id: string;
   availability: "installed" | "missing";
+}
+export interface GitWorktreeCreate {
+  type: "git.worktree.create";
+  id: string;
+  orgId: string;
+  teamId: string;
+  repoUrl: string;
+  baseBranch: string;
+  rootTaskId: string;
+  credentialCliId?: string;
+  credentialCliCommand?: string;
+  credentialEnv?: {
+    [k: string]: string;
+  };
+}
+export interface GitWorktreeRemove {
+  type: "git.worktree.remove";
+  id: string;
+  orgId: string;
+  teamId: string;
+  rootTaskId: string;
+}
+export interface GitWorktreeResult {
+  type: "git.worktree.result";
+  id: string;
+  ok: boolean;
+  path?: string;
+  error?: BrainError;
 }

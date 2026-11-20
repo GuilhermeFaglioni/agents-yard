@@ -248,6 +248,14 @@ export const teams = pgTable(
     name: text('name').notNull(),
     description: text('description').notNull().default(''),
     memory: text('memory').notNull().default(''),
+    kind: text('kind').notNull().default('general'),
+    envInstructions: text('env_instructions').notNull().default(''),
+    repoUrl: text('repo_url'),
+    baseBranch: text('base_branch'),
+    gitCredentialCliId: text('git_credential_cli_id').references(
+      () => cliTools.id,
+      { onDelete: 'set null' },
+    ),
     avatar: jsonb('avatar'),
     leaderAgentId: text('leader_agent_id')
       .notNull()
@@ -271,6 +279,7 @@ export const teams = pgTable(
       'teams_memory_length_check',
       sql`char_length(${table.memory}) <= 8000`,
     ),
+    check('teams_kind_check', sql`${table.kind} in ('general', 'dev')`),
   ],
 );
 export const teamMembers = pgTable(

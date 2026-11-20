@@ -30,3 +30,10 @@ Bash, nos arquivos wrapper, nos eventos ou nos erros. Eventos que repetem valore
 redigidos antes de sair do runner.
 
 `cli.check {id,command}` produz `cli.result {id,availability}`; o runner consulta `exec.LookPath` e não inclui credenciais nessa verificação.
+
+Times dev usam `git.worktree.create/remove` e resposta `git.worktree.result`. Esses frames carregam
+`orgId` para confinar operações ao diretório da organização autenticada; create é idempotente por
+time e raiz, remove poda somente o worktree e preserva clone e branch. Erros Git são tipados e não
+repetem URL ou saída de subprocesso, que poderia conter dados sensíveis.
+Quando presente, `credentialEnv` acompanha somente o frame autenticado de criação e é aplicado
+somente aos subprocessos Git que chamam o helper CLI; não integra `turn.env` nem o ambiente Bash.

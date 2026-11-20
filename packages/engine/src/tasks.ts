@@ -952,6 +952,22 @@ export async function createTask(
         'not_member',
         'Task author is not active in this organization',
       );
+    if (!input.parentTaskId && rootAssignee.kind === 'team') {
+      const [team] = await tx
+        .select({
+          kind: schema.teams.kind,
+          repoUrl: schema.teams.repoUrl,
+          baseBranch: schema.teams.baseBranch,
+        })
+        .from(schema.teams)
+        .where(and(
+          eq(schema.teams.id, rootAssignee.id),
+          eq(schema.teams.orgId, input.orgId),
+          isNull(schema.teams.deletedAt),
+        ));
+      if (team?.kind === 'dev' && (!team.repoUrl || !team.baseBranch))
+        throw new TeamError(409, 'team_repository_required', 'Dev teams require a repository URL and base branch');
+    }
     if (originChannelId) {
       const [channel] = await tx
         .select({ id: schema.channels.id })
