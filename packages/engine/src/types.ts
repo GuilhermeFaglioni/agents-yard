@@ -94,6 +94,9 @@ export type AgentDTO = {
     taskId?: string;
   };
   openTasks: number;
+  /** Passo 8: ids dos MCPs e CLIs vinculados (somente ids, nunca segredos). */
+  mcpServerIds: string[];
+  cliToolIds: string[];
 };
 export type ChannelDTO = {
   id: string;

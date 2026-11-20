@@ -45,6 +45,8 @@ const toAgentDTO = (row: typeof schema.agents.$inferSelect): AgentDTO => ({
   teams: [],
   activity: { state: row.machineId ? 'idle' : 'offline' },
   openTasks: 0,
+  mcpServerIds: [],
+  cliToolIds: [],
 });
 
 async function withActivity(
@@ -61,6 +63,16 @@ async function withActivity(
         isNull(schema.teams.deletedAt),
       ),
     );
+  const [mcpLinks, cliLinks] = await Promise.all([
+    db
+      .select({ id: schema.agentMcpServers.mcpServerId })
+      .from(schema.agentMcpServers)
+      .where(eq(schema.agentMcpServers.agentId, row.id)),
+    db
+      .select({ id: schema.agentCliTools.cliToolId })
+      .from(schema.agentCliTools)
+      .where(eq(schema.agentCliTools.agentId, row.id)),
+  ]);
   const taskRows = await db
     .select({ id: schema.tasks.id })
     .from(schema.tasks)
@@ -127,6 +139,8 @@ async function withActivity(
     teams: teamRows,
     activity,
     openTasks: taskRows.length,
+    mcpServerIds: mcpLinks.map(({ id }) => id).sort(),
+    cliToolIds: cliLinks.map(({ id }) => id).sort(),
   };
 }
 
