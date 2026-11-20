@@ -25,6 +25,9 @@ Migração `0022_*` ou posterior (`0021` foi usada pela fatia 01):
   ('none'|'header'|'oauth'),created_at,updated_at`. Nome é único por organização.
   - HTTP armazena `url` e `headers_ciphertext`. `auth='header'` exige ao menos um cabeçalho
     secreto; `none` não envia credencial; `oauth` só vale para HTTP.
+  - Nome MCP usa somente letras ASCII, dígitos, ponto e hífen, começa por letra/dígito,
+    não contém `__` nem vírgula e não pode ser `yard` (reservado para a ponte interna).
+    URL HTTP aceita somente os esquemas `http` e `https`.
   - stdio armazena `command`, `args` e `env_ciphertext`, com `auth='none'`. Valores cifrados
     são JSON, nunca texto em claro.
   - OAuth armazena `oauth_status ('disconnected'|'pending'|'connected'|'expired')`,

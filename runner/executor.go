@@ -204,6 +204,11 @@ type turnError struct {
 }
 
 var validHandle = regexp.MustCompile(`^[a-z0-9_]{2,32}$`)
+var validExternalMCPName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.-]{0,99}$`)
+
+func validExternalMCPServerName(name string) bool {
+	return validExternalMCPName.MatchString(name) && !strings.EqualFold(name, "yard")
+}
 
 func runTurn(ctx context.Context, turn brainTurnWire, emit func(brainEvent) error) turnResult {
 	return runTurnWithTimeout(ctx, turn, emit, turnIdleTimeout())
@@ -456,7 +461,7 @@ func runTurnWithTimeoutAndMCPAndMigration(ctx context.Context, turn brainTurnWir
 			}
 		}
 		for _, server := range turn.McpServers {
-			if trustedIDs[server.ID] && server.Name != "" {
+			if trustedIDs[server.ID] && validExternalMCPServerName(server.Name) {
 				allowedMcp = append(allowedMcp, "mcp__"+server.Name)
 			}
 		}
@@ -776,7 +781,7 @@ finished:
 	if sessionID == "" {
 		return failTurn("protocol", "Claude Code result omitted session_id", false)
 	}
-	return turnResult{OK: true, Text: truncateResult(finalText), SessionID: sessionID}
+	return turnResult{OK: true, Text: truncateResult(redactSecretString(finalText, secretValues)), SessionID: sessionID}
 }
 
 func validAgentIDPrefix(value string) bool {

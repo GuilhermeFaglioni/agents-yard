@@ -2,11 +2,19 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
+
+func init() {
+	if len(os.Args) > 1 && os.Args[1] == "__cli-wrapper" {
+		cliWrapperMain(os.Args[2:])
+		os.Exit(0)
+	}
+}
 
 func TestCLIWrapperKeepsSecretsOutOfBashEnvironmentAndFiles(t *testing.T) {
 	dir := t.TempDir()
@@ -70,6 +78,47 @@ func TestCLIWrapperServerStops(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("wrapper server did not stop")
 	}
+}
+
+func TestCLIWrapperDoesNotLeakIntoFollowingShellCommand(t *testing.T) {
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "cli-env")
+	binary := filepath.Join(dir, "fake-cli")
+	if err := os.WriteFile(binary, []byte("#!/bin/sh\nprintf '%s' \"$CLI_SECRET\" > \"$CLI_MARKER\"\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	server, err := setupCLIWrappers(brainTurnWire{CliTools: []cliToolWire{{ID: "cli", Name: "fake", Command: binary}}, Env: map[string]map[string]string{"cli": {"CLI_SECRET": "sensitive"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.close()
+	cmd := exec.Command("sh", "-c", "fake-cli && printenv CLI_SECRET || true")
+	cmd.Env = append(os.Environ(), "PATH="+server.pathEnv(), "CLI_MARKER="+marker)
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("shell command failed: %v (%s)", err, output)
+	}
+	if strings.Contains(string(output), "sensitive") {
+		t.Fatalf("secret leaked to following command: %q", output)
+	}
+	data, err := os.ReadFile(marker)
+	if err != nil || string(data) != "sensitive" {
+		t.Fatalf("CLI did not receive its secret: %q, %v", data, err)
+	}
+}
+
+func TestCLIWrapperWorksWithLongTMPDIR(t *testing.T) {
+	base := t.TempDir()
+	long := filepath.Join(base, strings.Repeat("x", 70), strings.Repeat("y", 40))
+	if err := os.MkdirAll(long, 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", long)
+	server, err := setupCLIWrappers(brainTurnWire{Env: map[string]map[string]string{"cli": {"TOKEN": "secret"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.close()
 }
 
 func TestSecretsAreRedactedFromRunnerEventsAndErrors(t *testing.T) {

@@ -25,6 +25,15 @@ type localMCP struct {
 }
 
 func startLocalMCP(exchange mcpExchange, registered ...[]mcpServerWire) (*localMCP, error) {
+	if len(registered) > 0 {
+		seen := map[string]bool{}
+		for _, server := range registered[0] {
+			if !validExternalMCPServerName(server.Name) || seen[server.Name] {
+				return nil, fmt.Errorf("invalid MCP server name")
+			}
+			seen[server.Name] = true
+		}
+	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, err
@@ -143,9 +152,6 @@ func startLocalMCP(exchange mcpExchange, registered ...[]mcpServerWire) (*localM
 	servers := map[string]any{"yard": map[string]any{"type": "http", "url": fmt.Sprintf("http://127.0.0.1:%d/mcp", listener.Addr().(*net.TCPAddr).Port), "headers": map[string]string{"Authorization": "Bearer " + secret}}}
 	if len(registered) > 0 {
 		for _, server := range registered[0] {
-			if server.Name == "" || server.Name == "yard" {
-				continue
-			}
 			if server.Transport == "http" {
 				servers[server.Name] = map[string]any{"type": "http", "url": server.URL, "headers": server.Headers}
 			} else if server.Transport == "stdio" {
