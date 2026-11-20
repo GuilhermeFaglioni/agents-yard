@@ -567,14 +567,16 @@
   margin: 0;
   min-width: 0;
 }
+.ay-set-fieldset[disabled] .ay-btn,
+.ay-set-fieldset[disabled] .ay-icon-btn,
 .ay-set-fieldset[disabled] .ay-seg,
 .ay-set-fieldset[disabled] .ay-switch {
   opacity: 0.55;
   pointer-events: none;
 }
 
-/* ----- celular (≤ 640px): lista de seções → seção em tela cheia com voltar ----- */
-@media (max-width: 640px) {
+/* ----- celular (≤ 767px): lista de seções → seção em tela cheia com voltar ----- */
+@media (max-width: 767px) {
   .ay-set-layout {
     grid-template-columns: 1fr;
   }
@@ -666,6 +668,9 @@
     display: none;
   }
   .ay-set-edit {
+    position: fixed;
+    inset: 0;
+    z-index: 40;
     width: 100%;
     border-left: 0;
     box-shadow: none;

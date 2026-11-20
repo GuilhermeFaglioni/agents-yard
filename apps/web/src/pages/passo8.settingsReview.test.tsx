@@ -50,7 +50,9 @@ describe('EditPanel: foco e teclado', () => {
     (row as HTMLElement).focus();
     fireEvent.click(row as HTMLElement);
     const panel = await screen.findByTestId('edit-panel');
-    await waitFor(() => expect(panel.contains(document.activeElement)).toBe(true));
+    await waitFor(() =>
+      expect(panel.contains(document.activeElement)).toBe(true),
+    );
   });
   it('Esc no documento fecha logo após abrir e devolve o foco à linha', async () => {
     view();
@@ -72,7 +74,9 @@ describe('EditPanel: foco e teclado', () => {
     esc();
     const dlg = await screen.findByRole('alertdialog');
     expect(screen.getByTestId('edit-panel')).toBeTruthy();
-    fireEvent.click(within(dlg).getByRole('button', { name: T('agentDiscard') }));
+    fireEvent.click(
+      within(dlg).getByRole('button', { name: T('agentDiscard') }),
+    );
     await waitFor(() => expect(screen.queryByTestId('edit-panel')).toBeNull());
     expect(document.activeElement).toBe(row);
   });

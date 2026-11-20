@@ -430,14 +430,16 @@ function SkillEditor({
       <EditPanel
         title={skill.name}
         dirty={false}
+        readOnly
         onSave={idle}
         onDiscard={idle}
         onClose={onClose}
       >
         {content.isError ? (
-          <p className="ay-error" role="alert">
-            {t('skillLoadFailed')}
-          </p>
+          <ErrorBar
+            text={t('skillLoadFailed')}
+            onRetry={() => void content.refetch()}
+          />
         ) : (
           <Skeleton height={200} radius={10} />
         )}
@@ -534,21 +536,23 @@ function SkillEditor({
       {(filesQ.data ?? []).map((f: SkillFileRef) => (
         <div className="ay-fileline" key={f.id}>
           <span>{f.name}</span>
-          <button
-            type="button"
-            className="ay-icon-btn sm"
-            aria-label={t('skillFileRemove', { name: f.name })}
-            onClick={() =>
-              void api
-                .deleteSkillFile(orgId, skill.id, f.id)
-                .then(refresh)
-                .catch(() =>
-                  toast.push({ tone: 'bad', text: t('skillSaveFailed') }),
-                )
-            }
-          >
-            ✕
-          </button>
+          {!readOnly && (
+            <button
+              type="button"
+              className="ay-icon-btn sm"
+              aria-label={t('skillFileRemove', { name: f.name })}
+              onClick={() =>
+                void api
+                  .deleteSkillFile(orgId, skill.id, f.id)
+                  .then(refresh)
+                  .catch(() =>
+                    toast.push({ tone: 'bad', text: t('skillSaveFailed') }),
+                  )
+              }
+            >
+              ✕
+            </button>
+          )}
         </div>
       ))}
       {notes.map((n) => (
@@ -556,19 +560,21 @@ function SkillEditor({
           {n}
         </p>
       ))}
-      <label className="ay-btn ghost sm">
-        ⭱ {t('skillAttachFile')}
-        <input
-          type="file"
-          hidden
-          multiple
-          aria-label={t('skillAttachFile')}
-          onChange={(e) => {
-            void attach(e.target.files);
-            e.target.value = '';
-          }}
-        />
-      </label>
+      {!readOnly && (
+        <label className="ay-btn ghost sm">
+          ⭱ {t('skillAttachFile')}
+          <input
+            type="file"
+            hidden
+            multiple
+            aria-label={t('skillAttachFile')}
+            onChange={(e) => {
+              void attach(e.target.files);
+              e.target.value = '';
+            }}
+          />
+        </label>
+      )}
       <p className="ay-panel-hint">{t('skillAttachHint')}</p>
       {confirm && (
         <Dialog
@@ -659,6 +665,7 @@ export function SkillsSection({
   return (
     <section aria-labelledby="set-skills">
       <SectionHeader
+        id="set-skills"
         title={t('settingsSkills')}
         description={t('settingsSkillsIntro')}
         action={
@@ -688,7 +695,7 @@ export function SkillsSection({
               t('skillColName'),
               t('skillColScope'),
               t('skillColFiles'),
-              t('connColAgents'),
+              t('skillColReach'),
             ]}
           >
             {skills.data.map((s) => (

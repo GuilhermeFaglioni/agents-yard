@@ -42,7 +42,10 @@ it('run_summary (migração 0014) tem rótulo em PT e EN', () => {
 
 it('review_verdict e fix_round têm rótulo em PT e EN', () => {
   const sql = readFileSync(
-    resolve(import.meta.dir, '../../../../packages/db/drizzle/0018_perpetual_ben_parker.sql'),
+    resolve(
+      import.meta.dir,
+      '../../../../packages/db/drizzle/0018_perpetual_ben_parker.sql',
+    ),
     'utf8',
   );
   expect(sql).toContain("'review_verdict'");

@@ -33,6 +33,7 @@ export const passo8settings = {
     cliColName: 'CLI',
     cliColVars: 'Variáveis',
     skillColScope: 'Escopo',
+    skillColReach: 'Alcance',
     skillColFiles: 'Arquivos',
     skillsPromptNote:
       'Só o nome e a descrição entram sempre no prompt. As instruções completas são lidas quando o agente decide usar a skill.',
@@ -69,6 +70,7 @@ export const passo8settings = {
     cliColName: 'CLI',
     cliColVars: 'Variables',
     skillColScope: 'Scope',
+    skillColReach: 'Reach',
     skillColFiles: 'Files',
     skillsPromptNote:
       'Only the name and description are always in the prompt. The full instructions are read when the agent decides to use the skill.',
