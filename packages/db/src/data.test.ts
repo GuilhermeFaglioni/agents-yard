@@ -288,6 +288,10 @@ it('migrations 0003–0014 preserve populated agents, messages, runs, and legacy
       join(migrationsDir, '0022_dev_teams.sql'),
       join(baselineDir, '0022_dev_teams.sql'),
     );
+    await cp(
+      join(migrationsDir, '0023_mcp_oauth_expiry.sql'),
+      join(baselineDir, '0023_mcp_oauth_expiry.sql'),
+    );
     await writeFile(
       join(metadataDir, '_journal.json'),
       JSON.stringify({ ...journal, entries: journal.entries.slice(0, 10) }),

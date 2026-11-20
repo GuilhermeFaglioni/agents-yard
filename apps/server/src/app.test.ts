@@ -8,7 +8,7 @@ import {
   TeamError,
 } from '@agents-yard/engine';
 import type { FsResult } from '@agents-yard/protocol';
-import { eq, inArray } from 'drizzle-orm';
+import { desc, eq, inArray } from 'drizzle-orm';
 import { createApp } from './app';
 import { createAuth } from './auth';
 import { createBrowserRealtime } from './realtime/browser';
@@ -4782,6 +4782,141 @@ describe('server API', () => {
     } finally {
       if (previousKey === undefined) delete process.env.SECRETS_KEY;
       else process.env.SECRETS_KEY = previousKey;
+    }
+  });
+  it('02-A1: OAuth callback consumes state once and stores only encrypted tokens', async () => {
+    const previousKey = process.env.SECRETS_KEY;
+    const previousAuthUrl = process.env.BETTER_AUTH_URL;
+    process.env.SECRETS_KEY = Buffer.alloc(32, 8).toString('base64');
+    process.env.BETTER_AUTH_URL = 'http://localhost:3000';
+    let fakePort = 0;
+    let exchangeCount = 0;
+    const fake = Bun.serve({
+      port: 0,
+      fetch: async (request) => {
+        const url = new URL(request.url);
+        if (url.pathname.includes('/.well-known/oauth-protected-resource'))
+          return Response.json({
+            authorization_servers: [`http://127.0.0.1:${fakePort}/issuer`],
+          });
+        if (url.pathname === '/.well-known/oauth-authorization-server/issuer')
+          return Response.json({
+            issuer: `http://127.0.0.1:${fakePort}/issuer`,
+            authorization_endpoint: `http://127.0.0.1:${fakePort}/authorize`,
+            token_endpoint: `http://127.0.0.1:${fakePort}/token`,
+            registration_endpoint: `http://127.0.0.1:${fakePort}/register`,
+          });
+        if (url.pathname === '/register')
+          return Response.json({
+            client_id: 'fake-client',
+            client_secret: 'fake-client-secret',
+          });
+        if (url.pathname === '/token') {
+          exchangeCount++;
+          return Response.json({
+            access_token: 'fake-access-secret',
+            refresh_token: 'fake-refresh-secret',
+            expires_in: 3600,
+          });
+        }
+        return new Response('not found', { status: 404 });
+      },
+    });
+    if (!fake.port) throw new Error('Fake OAuth server did not bind a port');
+    fakePort = fake.port;
+    try {
+      const { db, app, eventBus } = await fixture();
+      const published: unknown[] = [];
+      await eventBus.subscribe((event) => {
+        published.push(event);
+      });
+      const owner = await createTestSession(db);
+      const { orgId } = await addMemberChannel(db, owner.user.id);
+      const headers = {
+        cookie: owner.cookie,
+        origin: 'http://localhost:3000',
+        'content-type': 'application/json',
+      };
+      const created = await app.request(`/api/orgs/${orgId}/mcp-servers`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          name: 'OAuth-fake',
+          transport: 'http',
+          auth: 'oauth',
+          url: `http://127.0.0.1:${fakePort}/mcp`,
+        }),
+      });
+      expect(created.status).toBe(201);
+      const server = (await created.json()) as { id: string };
+      const connect = await app.request(
+        `/api/orgs/${orgId}/mcp-servers/${server.id}/connect`,
+        { method: 'POST', headers },
+      );
+      expect(connect.status).toBe(200);
+      const authorizationUrl = (
+        (await connect.json()) as { authorizationUrl: string }
+      ).authorizationUrl;
+      const state = new URL(authorizationUrl).searchParams.get('state');
+      expect(state).toBeTruthy();
+      const callback = `/api/mcp-oauth/callback?state=${encodeURIComponent(state ?? '')}&code=one-time-code`;
+      const completed = await app.request(callback);
+      expect(completed.status).toBe(200);
+      expect(await completed.json()).toEqual({ status: 'connected' });
+      const [stored] = await db
+        .select()
+        .from(schema.mcpServers)
+        .where(eq(schema.mcpServers.id, server.id));
+      expect(stored?.oauthStatus).toBe('connected');
+      expect(stored?.oauthAccessTokenCiphertext).toBeTruthy();
+      expect(stored?.oauthAccessTokenCiphertext).not.toContain(
+        'fake-access-secret',
+      );
+      expect(JSON.stringify(published)).not.toContain('fake-access-secret');
+      expect(JSON.stringify(published)).not.toContain('fake-client-secret');
+      const replay = await app.request(callback);
+      expect(replay.status).toBe(400);
+      expect(exchangeCount).toBe(1);
+      expect(JSON.stringify(await replay.json())).not.toContain(
+        'fake-access-secret',
+      );
+      expect(
+        (await app.request('/api/mcp-oauth/callback?code=without-state'))
+          .status,
+      ).toBe(400);
+      const reconnect = await app.request(
+        `/api/orgs/${orgId}/mcp-servers/${server.id}/connect`,
+        { method: 'POST', headers },
+      );
+      const nextState = new URL(
+        ((await reconnect.json()) as { authorizationUrl: string })
+          .authorizationUrl,
+      ).searchParams.get('state');
+      const [attempt] = await db
+        .select()
+        .from(schema.mcpOauthAttempts)
+        .where(eq(schema.mcpOauthAttempts.mcpServerId, server.id))
+        .orderBy(desc(schema.mcpOauthAttempts.createdAt));
+      if (!attempt || !nextState)
+        throw new Error('OAuth attempt was not persisted');
+      await db
+        .update(schema.mcpOauthAttempts)
+        .set({ expiresAt: new Date(Date.now() - 1000) })
+        .where(eq(schema.mcpOauthAttempts.id, attempt.id));
+      expect(
+        (
+          await app.request(
+            `/api/mcp-oauth/callback?state=${encodeURIComponent(nextState)}&code=expired-code`,
+          )
+        ).status,
+      ).toBe(400);
+      expect(exchangeCount).toBe(1);
+    } finally {
+      fake.stop(true);
+      if (previousKey === undefined) delete process.env.SECRETS_KEY;
+      else process.env.SECRETS_KEY = previousKey;
+      if (previousAuthUrl === undefined) delete process.env.BETTER_AUTH_URL;
+      else process.env.BETTER_AUTH_URL = previousAuthUrl;
     }
   });
 });

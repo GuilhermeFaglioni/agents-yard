@@ -16,7 +16,8 @@ import {
 } from 'drizzle-orm';
 import { getUnreadCount } from './channels';
 import { nextRunHeartbeat } from './run-transition';
-import { decryptSecret } from './secrets';
+import { decryptSecret, encryptSecret } from './secrets';
+import { discoverOAuth, refreshOAuthToken } from './mcp-oauth';
 import {
   blockTaskForRunFailure,
   insertTaskEvent,
@@ -2498,6 +2499,97 @@ export function createRunHandlers({
     const linkedCli = promptCliLinks;
     const mcpServers: NonNullable<BrainTurn['mcpServers']> = [];
     for (const { server } of linkedMcp) {
+      if (
+        server.auth === 'oauth' &&
+        server.oauthStatus === 'connected' &&
+        server.oauthExpiresAt &&
+        server.oauthExpiresAt.getTime() <= Date.now() + 60_000
+      ) {
+        try {
+          if (
+            !server.oauthRefreshTokenCiphertext ||
+            !server.oauthClientId ||
+            !server.url
+          )
+            throw new Error('OAuth refresh unavailable');
+          const refreshToken = decryptSecret<string>(
+            server.oauthRefreshTokenCiphertext,
+            process.env.SECRETS_KEY,
+            {
+              orgId: run.orgId,
+              table: 'mcp_servers',
+              recordId: server.id,
+              field: 'oauth_refresh_token_ciphertext',
+            },
+          );
+          const clientSecret = server.oauthClientSecretCiphertext
+            ? decryptSecret<string>(
+                server.oauthClientSecretCiphertext,
+                process.env.SECRETS_KEY,
+                {
+                  orgId: run.orgId,
+                  table: 'mcp_servers',
+                  recordId: server.id,
+                  field: 'oauth_client_secret_ciphertext',
+                },
+              )
+            : undefined;
+          const renewed = await refreshOAuthToken(
+            await discoverOAuth(server.url),
+            {
+              refreshToken,
+              clientId: server.oauthClientId,
+              ...(clientSecret ? { clientSecret } : {}),
+            },
+          );
+          server.oauthAccessTokenCiphertext = encryptSecret(
+            renewed.access_token,
+            process.env.SECRETS_KEY,
+            {
+              orgId: run.orgId,
+              table: 'mcp_servers',
+              recordId: server.id,
+              field: 'oauth_access_token_ciphertext',
+            },
+          );
+          server.oauthRefreshTokenCiphertext = renewed.refresh_token
+            ? encryptSecret(renewed.refresh_token, process.env.SECRETS_KEY, {
+                orgId: run.orgId,
+                table: 'mcp_servers',
+                recordId: server.id,
+                field: 'oauth_refresh_token_ciphertext',
+              })
+            : server.oauthRefreshTokenCiphertext;
+          server.oauthExpiresAt = renewed.expires_in
+            ? new Date(Date.now() + renewed.expires_in * 1000)
+            : null;
+          await db
+            .update(schema.mcpServers)
+            .set({
+              oauthAccessTokenCiphertext: server.oauthAccessTokenCiphertext,
+              oauthRefreshTokenCiphertext: server.oauthRefreshTokenCiphertext,
+              oauthExpiresAt: server.oauthExpiresAt,
+              updatedAt: new Date(),
+            })
+            .where(
+              and(
+                eq(schema.mcpServers.id, server.id),
+                eq(schema.mcpServers.orgId, run.orgId),
+              ),
+            );
+        } catch {
+          server.oauthStatus = 'expired';
+          await db
+            .update(schema.mcpServers)
+            .set({ oauthStatus: 'expired', updatedAt: new Date() })
+            .where(
+              and(
+                eq(schema.mcpServers.id, server.id),
+                eq(schema.mcpServers.orgId, run.orgId),
+              ),
+            );
+        }
+      }
       if (server.auth === 'oauth' && server.oauthStatus !== 'connected')
         continue;
       const base = {
@@ -2522,6 +2614,25 @@ export function createRunHandlers({
                     field: 'headers_ciphertext',
                   },
                 ),
+              }
+            : {}),
+          ...(server.auth === 'oauth' && server.oauthAccessTokenCiphertext
+            ? {
+                headers: {
+                  ...(server.headersCiphertext
+                    ? decryptSecret<Record<string, string>>(
+                        server.headersCiphertext,
+                        process.env.SECRETS_KEY,
+                        {
+                          orgId: run.orgId,
+                          table: 'mcp_servers',
+                          recordId: server.id,
+                          field: 'headers_ciphertext',
+                        },
+                      )
+                    : {}),
+                  Authorization: `Bearer ${decryptSecret<string>(server.oauthAccessTokenCiphertext, process.env.SECRETS_KEY, { orgId: run.orgId, table: 'mcp_servers', recordId: server.id, field: 'oauth_access_token_ciphertext' })}`,
+                },
               }
             : {}),
         });

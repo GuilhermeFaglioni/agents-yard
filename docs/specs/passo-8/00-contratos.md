@@ -152,6 +152,11 @@ Migração `0022_*` ou posterior (`0021` foi usada pela fatia 01):
 - Access/refresh token ficam cifrados. Renova antes de expirar quando possível; `invalid_grant`,
   revogação ou refresh vencido marca `expired` e exige reconexão. Access token só é enviado em
   execução vinculada; status exposto é `connected|expired|pending|disconnected`.
+- Decisão da fatia 02: o `client_id` e `client_secret` de fallback são configurados somente por
+  owner no cadastro/edição OAuth; se o provedor não publicar endpoint de registro (ou o registro
+  falhar), a conexão falha sem tentar adivinhar credenciais. Callback consome a tentativa antes de
+  qualquer chamada de rede e falha fechado em qualquer erro de troca; erros são genéricos e não
+  refletem valores recebidos.
 
 ## §6 DTOs, rotas, permissões e eventos
 
