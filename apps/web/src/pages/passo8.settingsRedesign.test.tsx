@@ -51,11 +51,11 @@ const view = (
   );
 
 describe('navegação lateral agrupada', () => {
-  it('tablist vertical com 6 abas em 3 grupos e sem controle segmentado', () => {
+  it('tablist vertical com 5 abas em 3 grupos e sem controle segmentado', () => {
     const { container } = view();
     const list = screen.getByRole('tablist');
     expect(list.getAttribute('aria-orientation')).toBe('vertical');
-    expect(within(list).getAllByRole('tab')).toHaveLength(6);
+    expect(within(list).getAllByRole('tab')).toHaveLength(5);
     for (const g of [
       'settingsGroupPersonal',
       'settingsGroupWorkspace',
@@ -75,7 +75,7 @@ describe('navegação lateral agrupada', () => {
     fireEvent.keyDown(ap, { key: 'ArrowDown' });
     expect(onTab).toHaveBeenLastCalledWith('account');
     fireEvent.keyDown(ap, { key: 'ArrowUp' });
-    expect(onTab).toHaveBeenLastCalledWith('clis');
+    expect(onTab).toHaveBeenLastCalledWith('connectors');
   });
   it('cabeçalho de seção: h1 com o nome e a descrição', () => {
     view({ tab: 'account' });
@@ -140,8 +140,7 @@ describe('Aparência, Conta e Geral', () => {
 
 describe.each([
   ['skills', 'skill-row', 'skillNew'],
-  ['mcps', 'connection-row', 'mcpNew'],
-  ['clis', 'connection-row', 'cliNew'],
+  ['connectors', 'connection-row', 'connCustomNew'],
 ] as const)('tabela %s + painel de edição', (tab, rowId, newKey) => {
   it('tabela com cabeçalho de colunas e linhas focáveis', async () => {
     view({ tab });
@@ -206,10 +205,9 @@ describe('estados da seção', () => {
     api.skills = async () => [];
   };
   it.each([
-    ['mcps', 'mcpNew'],
-    ['clis', 'cliNew'],
+    ['connectors', 'connCustomNew'],
     ['skills', 'skillsCreateFirst'],
-  ] as const)('%s vazio: botão só no cartão de vazio', async (tab, key) => {
+  ] as const)('%s vazio: botão no cartão de vazio', async (tab, key) => {
     const api = createFakeChat().api;
     empty(api);
     view({ tab }, api);
@@ -217,7 +215,10 @@ describe('estados da seção', () => {
       tab === 'skills' ? 'skills-empty' : 'connections-empty',
     );
     expect(within(box).getByRole('button')).toBeTruthy();
-    expect(screen.getAllByText(`＋ ${T(key)}`).length).toBe(1);
+    // skills: só o cartão; conectores: cartão + cabeçalho do bloco (wireframe 09)
+    expect(screen.getAllByText(`＋ ${T(key)}`).length).toBe(
+      tab === 'skills' ? 1 : 2,
+    );
   });
   it('erro: role=alert com Tentar de novo e sem ação primária', async () => {
     const api = createFakeChat().api;
@@ -228,17 +229,17 @@ describe('estados da seção', () => {
     };
     view({ tab: 'mcps' }, api);
     const alert = await screen.findByRole('alert');
-    expect(alert.textContent).toContain(T('mcpLoadFailed'));
-    expect(screen.queryByText(`＋ ${T('mcpNew')}`)).toBeNull();
+    expect(alert.textContent).toContain(T('connCustomLoadFailed'));
+    expect(screen.queryByText(`＋ ${T('connCustomNew')}`)).toBeNull();
     fireEvent.click(within(alert).getByRole('button', { name: T('retry') }));
     expect(await screen.findByTestId('connections-empty')).toBeTruthy();
   });
   it('carregando: skeleton com aria-busy e sem ação primária', () => {
     const api = createFakeChat().api;
     api.mcpServers = () => new Promise(() => {});
-    view({ tab: 'mcps' }, api);
+    view({ tab: 'connectors' }, api);
     expect(document.querySelector('[aria-busy="true"]')).toBeTruthy();
-    expect(screen.queryByText(`＋ ${T('mcpNew')}`)).toBeNull();
+    expect(screen.queryByText(`＋ ${T('connCustomNew')}`)).toBeNull();
   });
 });
 

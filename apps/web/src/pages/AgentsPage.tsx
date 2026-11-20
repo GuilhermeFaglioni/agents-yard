@@ -45,6 +45,7 @@ import { Dialog } from '../ui/Dialog';
 import { SegmentedControl } from '../ui/SegmentedControl';
 import { Skeleton } from '../ui/Skeleton';
 import { useToast } from '../ui/Toast';
+import { normalizeSettingsSearch } from './SettingsPage';
 
 const route = getRouteApi('/app/agents');
 const NO_REALTIME: Realtime = { connect: () => () => {} };
@@ -118,7 +119,10 @@ export function AgentsPage() {
         void navigate({ to: '/settings', search: { tab: 'skills' } })
       }
       onManageConnections={(tab) =>
-        void navigate({ to: '/settings', search: { tab } })
+        void navigate({
+          to: '/settings',
+          search: normalizeSettingsSearch({ tab }),
+        })
       }
       onOpenTeamFiles={(teamId) =>
         void navigate({ to: '/files', search: { root: `team:${teamId}` } })

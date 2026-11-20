@@ -3,7 +3,11 @@ import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError, type ChatApi } from '../chat/api';
 import type { CliAvailability, CliToolDTO, McpServerDTO } from '../chat/types';
-import { cliToolsKey, mcpServersKey } from '../connections/cache';
+import {
+  cliToolsKey,
+  connectorCatalogKey,
+  mcpServersKey,
+} from '../connections/cache';
 import {
   buildCliBody,
   buildMcpBody,
@@ -21,20 +25,10 @@ import { SegmentedControl } from '../ui/SegmentedControl';
 import { Switch } from '../ui/Switch';
 import { Tag } from '../ui/Tag';
 import { useToast } from '../ui/Toast';
-import {
-  draftSig,
-  EditPanel,
-  ErrorBar,
-  ListRow,
-  ListSkeleton,
-  NameCell,
-  OwnerStrip,
-  SectionHeader,
-  SetTable,
-} from './settings/parts';
+import { draftSig, EditPanel } from './settings/parts';
 
 let rowSeq = 0;
-const newRow = (over: Partial<SecretRow> = {}): SecretRow => ({
+export const newRow = (over: Partial<SecretRow> = {}): SecretRow => ({
   id: `sr${++rowSeq}`,
   name: '',
   value: '',
@@ -42,20 +36,21 @@ const newRow = (over: Partial<SecretRow> = {}): SecretRow => ({
   swapping: false,
   ...over,
 });
-const savedRows = (names: string[]): SecretRow[] =>
+export const savedRows = (names: string[]): SecretRow[] =>
   names.map((name) => newRow({ name, existing: true }));
 
-function useRefresh(orgId: string) {
+export function useRefresh(orgId: string) {
   const qc = useQueryClient();
   return () => {
     void qc.invalidateQueries({ queryKey: mcpServersKey(orgId) });
     void qc.invalidateQueries({ queryKey: cliToolsKey(orgId) });
+    void qc.invalidateQueries({ queryKey: connectorCatalogKey(orgId) });
     void qc.invalidateQueries({ queryKey: agentsKey(orgId) });
   };
 }
 
 /** Só abre autorização http(s) devolvida pelo servidor, em outra aba e sem vínculo com esta. */
-function openAuthorization(url: string): boolean {
+export function openAuthorization(url: string): boolean {
   try {
     if (!['http:', 'https:'].includes(new URL(url).protocol)) return false;
   } catch {
@@ -66,7 +61,7 @@ function openAuthorization(url: string): boolean {
 }
 
 /** Agente "de referência" para verificar binários: o primeiro com computador conectado. */
-function useReferenceAgent(api: ChatApi, orgId: string) {
+export function useReferenceAgent(api: ChatApi, orgId: string) {
   const agents = useQuery({
     queryKey: agentsKey(orgId),
     queryFn: () => api.agents(orgId),
@@ -181,7 +176,7 @@ function SecretRows({
 }
 
 /** Interruptor "Confiável" com a explicação da política de aprovação. */
-function TrustedSwitch({
+export function TrustedSwitch({
   checked,
   onChange,
   help,
@@ -501,7 +496,7 @@ function McpFields({
   );
 }
 
-const mcpStatusTag = (m: McpServerDTO, t: (k: string) => string) => {
+export const mcpStatusTag = (m: McpServerDTO, t: (k: string) => string) => {
   if (m.auth !== 'oauth') return null;
   switch (m.oauthStatus) {
     case 'connected':
@@ -532,7 +527,7 @@ const mcpStatusTag = (m: McpServerDTO, t: (k: string) => string) => {
 };
 
 /** Inicia o OAuth e abre a autorização do provedor; avisa em toast se o servidor não conseguir. */
-function useConnect(api: ChatApi, orgId: string) {
+export function useConnect(api: ChatApi, orgId: string) {
   const { t } = useTranslation();
   const toast = useToast();
   const refresh = useRefresh(orgId);
@@ -562,10 +557,15 @@ export function NewMcpModal({
   api,
   orgId,
   onClose,
+  title,
+  lead,
 }: {
   api: ChatApi;
   orgId: string;
   onClose: () => void;
+  /** Conector personalizado: título próprio e seletor de tipo no topo. */
+  title?: string;
+  lead?: React.ReactNode;
 }) {
   const { t } = useTranslation();
   const toast = useToast();
@@ -599,7 +599,8 @@ export function NewMcpModal({
     }
   };
   return (
-    <Modal title={t('mcpNewTitle')} onClose={onClose} size="wide">
+    <Modal title={title ?? t('mcpNewTitle')} onClose={onClose} size="wide">
+      {lead}
       <McpFields
         draft={draft}
         onChange={setDraft}
@@ -668,7 +669,7 @@ function OauthBanner({
 }
 
 /** Painel de edição do MCP (editar = painel): formulário, status OAuth e zona de perigo. */
-function McpEditor({
+export function McpEditor({
   api,
   orgId,
   server,
@@ -790,7 +791,7 @@ function McpEditor({
   );
 }
 
-function ConnectionsEmpty({
+export function ConnectionsEmpty({
   icon,
   title,
   body,
@@ -818,160 +819,9 @@ function ConnectionsEmpty({
 }
 
 /** Número de agentes + rótulo (visível só no celular, onde a tabela vira cartão). */
-function AgentCount({ count }: { count: number }) {
+export function AgentCount({ count }: { count: number }) {
   const { t } = useTranslation();
   return <div className="cc4">{t('connAgentCount', { count })}</div>;
-}
-
-/** Configurações → MCPs: tabela, "＋ Novo MCP" em modal e edição em painel sobreposto. */
-export function McpSection({
-  api,
-  orgId,
-  isOwner = true,
-}: {
-  api: ChatApi;
-  orgId: string;
-  isOwner?: boolean;
-}) {
-  const { t } = useTranslation();
-  const connect = useConnect(api, orgId);
-  const [creating, setCreating] = useState(false);
-  const [picked, setPicked] = useState<string | null>(null);
-  const servers = useQuery({
-    queryKey: mcpServersKey(orgId),
-    queryFn: () => api.mcpServers(orgId),
-    enabled: !!orgId,
-  });
-  const { agents } = useReferenceAgent(api, orgId);
-  const current = servers.data?.find((s) => s.id === picked);
-  const users = (id: string) =>
-    (agents ?? []).filter((a) => a.mcpServerIds.includes(id)).length;
-  const showAction = isOwner && !servers.isError && !!servers.data?.length;
-  return (
-    <section aria-labelledby="set-mcps">
-      <SectionHeader
-        id="set-mcps"
-        title={t('settingsMcps')}
-        description={t('mcpIntro')}
-        action={
-          showAction && (
-            <Button variant="primary" onClick={() => setCreating(true)}>
-              {`＋ ${t('mcpNew')}`}
-            </Button>
-          )
-        }
-      />
-      {!isOwner && <OwnerStrip text={t('mcpOwnerOnly')} />}
-      {servers.isError ? (
-        <ErrorBar
-          text={t('mcpLoadFailed')}
-          onRetry={() => void servers.refetch()}
-        />
-      ) : !servers.data ? (
-        <ListSkeleton />
-      ) : servers.data.length === 0 ? (
-        <ConnectionsEmpty
-          icon="🔌"
-          title={t('mcpEmptyTitle')}
-          body={t('mcpEmptyBody')}
-          isOwner={isOwner}
-          askOwner={t('mcpEmptyOwner')}
-          ownerAction={
-            <Button variant="primary" onClick={() => setCreating(true)}>
-              {`＋ ${t('mcpNew')}`}
-            </Button>
-          }
-        />
-      ) : (
-        <>
-          <SetTable
-            label={t('settingsMcps')}
-            cols="minmax(0,2fr) minmax(0,1.3fr) minmax(0,1.3fr) 96px 14px"
-            head={[
-              t('mcpColName'),
-              t('mcpColAuth'),
-              t('mcpColState'),
-              t('connColAgents'),
-            ]}
-          >
-            {servers.data.map((s) => {
-              const bad = s.auth === 'oauth' && s.oauthStatus !== 'connected';
-              return (
-                <ListRow
-                  key={s.id}
-                  testId="connection-row"
-                  picked={s.id === picked}
-                  onOpen={() => setPicked(s.id)}
-                >
-                  <NameCell
-                    icon="🔌"
-                    title={s.name}
-                    sub={`${s.transport} · ${
-                      s.transport === 'http'
-                        ? s.url
-                        : [s.command, ...(s.args ?? [])].join(' ')
-                    }`}
-                  />
-                  <div className="cc2">
-                    {s.transport === 'http' ? (
-                      <Tag tone="accent">{t(`mcpAuthLabel_${s.auth}`)}</Tag>
-                    ) : (
-                      <span className="dash">—</span>
-                    )}
-                    {s.trusted && <Tag tone="ok">{t('mcpTrustedYes')}</Tag>}
-                  </div>
-                  <div className="cc3">
-                    {s.transport === 'stdio' ? (
-                      <Tag tone="accent">{t('mcpLocalProcess')}</Tag>
-                    ) : s.auth !== 'oauth' ? (
-                      <span className="dash">—</span>
-                    ) : (
-                      mcpStatusTag(s, t)
-                    )}
-                    {isOwner && bad && (
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        loading={connect.busyId === s.id}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void connect(s.id);
-                        }}
-                        onKeyDown={(e) => e.stopPropagation()}
-                      >
-                        {s.oauthStatus === 'expired'
-                          ? t('mcpReconnect')
-                          : t('mcpConnect')}
-                      </Button>
-                    )}
-                  </div>
-                  <AgentCount count={users(s.id)} />
-                </ListRow>
-              );
-            })}
-          </SetTable>
-          <p className="ay-set-note">{t('mcpSecretsNote')}</p>
-        </>
-      )}
-      {creating && (
-        <NewMcpModal
-          api={api}
-          orgId={orgId}
-          onClose={() => setCreating(false)}
-        />
-      )}
-      {current && (
-        <McpEditor
-          key={current.id}
-          api={api}
-          orgId={orgId}
-          server={current}
-          readOnly={!isOwner}
-          onClose={() => setPicked(null)}
-        />
-      )}
-    </section>
-  );
 }
 
 /* --------------------------------------------------------------------- CLI */
@@ -991,13 +841,13 @@ const draftFromCli = (c: CliToolDTO): CliDraft => ({
   env: savedRows(c.envNames),
 });
 
-type Check = CliAvailability | 'checking' | 'idle';
+export type Check = CliAvailability | 'checking' | 'idle';
 
 /**
  * Verifica o binário enquanto a pessoa digita (comando ainda não salvo), no computador do agente de
  * referência. Nunca bloqueia o cadastro: ausente só avisa.
  */
-function useBinaryCheck(
+export function useBinaryCheck(
   api: ChatApi,
   orgId: string,
   ref: { id: string } | undefined,
@@ -1034,7 +884,7 @@ function useBinaryCheck(
   return [state, setState];
 }
 
-function BinaryStatus({
+export function BinaryStatus({
   state,
   refHandle,
 }: {
@@ -1159,10 +1009,14 @@ export function NewCliModal({
   api,
   orgId,
   onClose,
+  title,
+  lead,
 }: {
   api: ChatApi;
   orgId: string;
   onClose: () => void;
+  title?: string;
+  lead?: React.ReactNode;
 }) {
   const { t } = useTranslation();
   const toast = useToast();
@@ -1195,7 +1049,8 @@ export function NewCliModal({
     }
   };
   return (
-    <Modal title={t('cliNewTitle')} onClose={onClose} size="wide">
+    <Modal title={title ?? t('cliNewTitle')} onClose={onClose} size="wide">
+      {lead}
       <CliFields
         draft={draft}
         onChange={setDraft}
@@ -1215,7 +1070,7 @@ export function NewCliModal({
   );
 }
 
-function CliEditor({
+export function CliEditor({
   api,
   orgId,
   tool,
@@ -1343,132 +1198,5 @@ function CliEditor({
         />
       )}
     </EditPanel>
-  );
-}
-
-/** Configurações → CLIs: tabela com instalada/não instalado, "＋ Nova CLI" em modal e edição em painel. */
-export function CliSection({
-  api,
-  orgId,
-  isOwner = true,
-}: {
-  api: ChatApi;
-  orgId: string;
-  isOwner?: boolean;
-}) {
-  const { t } = useTranslation();
-  const [creating, setCreating] = useState(false);
-  const [picked, setPicked] = useState<string | null>(null);
-  const { agents, ref, settled } = useReferenceAgent(api, orgId);
-  const tools = useQuery({
-    queryKey: [...cliToolsKey(orgId), ref?.id ?? null],
-    queryFn: () => api.cliTools(orgId, ref?.id),
-    enabled: !!orgId && settled,
-  });
-  const current = tools.data?.find((c) => c.id === picked);
-  const users = (id: string) =>
-    (agents ?? []).filter((a) => a.cliToolIds.includes(id)).length;
-  const showAction = isOwner && !tools.isError && !!tools.data?.length;
-  return (
-    <section aria-labelledby="set-clis">
-      <SectionHeader
-        id="set-clis"
-        title={t('settingsClis')}
-        description={t('cliIntro')}
-        action={
-          showAction && (
-            <Button variant="primary" onClick={() => setCreating(true)}>
-              {`＋ ${t('cliNew')}`}
-            </Button>
-          )
-        }
-      />
-      {!isOwner && <OwnerStrip text={t('cliOwnerOnly')} />}
-      {tools.isError ? (
-        <ErrorBar
-          text={t('cliLoadFailed')}
-          onRetry={() => void tools.refetch()}
-        />
-      ) : !tools.data ? (
-        <ListSkeleton />
-      ) : tools.data.length === 0 ? (
-        <ConnectionsEmpty
-          icon="›_"
-          title={t('cliEmptyTitle')}
-          body={t('cliEmptyBody')}
-          isOwner={isOwner}
-          askOwner={t('cliEmptyOwner')}
-          ownerAction={
-            <Button variant="primary" onClick={() => setCreating(true)}>
-              {`＋ ${t('cliNew')}`}
-            </Button>
-          }
-        />
-      ) : (
-        <>
-          <SetTable
-            label={t('settingsClis')}
-            cols="minmax(0,2.2fr) minmax(0,1.3fr) minmax(0,1.2fr) 96px 14px"
-            head={[
-              t('cliColName'),
-              t('mcpColState'),
-              t('cliColVars'),
-              t('connColAgents'),
-            ]}
-          >
-            {tools.data.map((c) => (
-              <ListRow
-                key={c.id}
-                testId="connection-row"
-                picked={c.id === picked}
-                onOpen={() => setPicked(c.id)}
-              >
-                <NameCell
-                  icon="›_"
-                  title={
-                    <>
-                      {c.name} <code>{c.command}</code>
-                    </>
-                  }
-                  sub={c.description}
-                />
-                <div className="cc2">
-                  {c.availability === 'installed' ? (
-                    <Tag tone="ok">{t('cliInstalled')}</Tag>
-                  ) : c.availability === 'missing' ? (
-                    <Tag tone="danger">{t('cliMissing')}</Tag>
-                  ) : (
-                    <Tag tone="info">{t('cliUnknown')}</Tag>
-                  )}
-                  {c.trusted && <Tag tone="ok">{t('mcpTrustedYes')}</Tag>}
-                </div>
-                <div className="cc3">
-                  {t('cliVars', { count: c.envNames.length })}
-                </div>
-                <AgentCount count={users(c.id)} />
-              </ListRow>
-            ))}
-          </SetTable>
-          <p className="ay-set-note">{t('cliSecretsNote')}</p>
-        </>
-      )}
-      {creating && (
-        <NewCliModal
-          api={api}
-          orgId={orgId}
-          onClose={() => setCreating(false)}
-        />
-      )}
-      {current && (
-        <CliEditor
-          key={current.id}
-          api={api}
-          orgId={orgId}
-          tool={current}
-          readOnly={!isOwner}
-          onClose={() => setPicked(null)}
-        />
-      )}
-    </section>
   );
 }

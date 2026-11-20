@@ -2,6 +2,10 @@ import type { QueryClient } from '@tanstack/react-query';
 import type { ConnectionEvent } from '../chat/types';
 
 export const mcpServersKey = (orgId: string) => ['mcpServers', orgId] as const;
+export const connectorCatalogKey = (orgId: string, agentId?: string | null) =>
+  agentId === undefined
+    ? (['connectorCatalog', orgId] as const)
+    : (['connectorCatalog', orgId, agentId] as const);
 export const cliToolsKey = (orgId: string) => ['cliTools', orgId] as const;
 
 /**
@@ -17,6 +21,7 @@ export function applyConnectionEvent(
   void qc.invalidateQueries({
     queryKey: [isMcp ? 'mcpServers' : 'cliTools', orgId],
   });
+  void qc.invalidateQueries({ queryKey: connectorCatalogKey(orgId) });
   if (event.type.endsWith('.deleted'))
     void qc.invalidateQueries({ queryKey: ['agents', orgId] });
 }

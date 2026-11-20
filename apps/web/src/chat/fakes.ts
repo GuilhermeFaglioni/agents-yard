@@ -59,7 +59,7 @@ const dmChannel = (id: string, dmWith: MemberRef, unread = 0): ChannelDTO => ({
   unread,
 });
 
-export function createFakeChat() {
+export function createFakeChat(opts: { presetSeeds?: boolean } = {}) {
   const handlers = new Set<RealtimeHandlers>();
   const emit = (e: Parameters<RealtimeHandlers['onEvent']>[0]) => {
     for (const h of handlers) h.onEvent(e);
@@ -205,7 +205,7 @@ export function createFakeChat() {
   const api: ChatApi = {
     ...ws.api,
     ...createFakePasso7(ws).api,
-    ...createFakePasso8(ws, emit).api,
+    ...createFakePasso8(ws, emit, opts).api,
     ...createFakeFiles().api,
     createChannel: async (_o, input) => {
       const c = {

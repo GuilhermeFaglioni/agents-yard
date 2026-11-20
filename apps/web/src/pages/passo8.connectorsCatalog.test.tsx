@@ -20,7 +20,8 @@ beforeEach(() => localStorage.clear());
 afterEach(() => {
   cleanup();
   window.open = realOpen;
-  if (realClipboard) Object.defineProperty(navigator, 'clipboard', realClipboard);
+  if (realClipboard)
+    Object.defineProperty(navigator, 'clipboard', realClipboard);
 });
 
 type Tab = 'connectors' | 'mcps' | 'clis';
@@ -53,7 +54,7 @@ const stubOpen = () => {
   return open;
 };
 const spied = () => {
-  const base = createFakeChat().api;
+  const base = createFakeChat({ presetSeeds: true }).api;
   const install = mock(base.installConnector);
   const connect = mock(base.connectMcpServer);
   const checkCmd = mock(base.checkCliCommand);
@@ -104,7 +105,7 @@ describe('rotas e abas', () => {
 
 describe('galeria "Disponíveis"', () => {
   it('agrupa em MCPs e CLIs, só com o que a API devolve (sem Notion/Sentry)', async () => {
-    view(createFakeChat().api);
+    view(createFakeChat({ presetSeeds: true }).api);
     expect(await screen.findByText(T('connGroupMcp'))).toBeTruthy();
     expect(screen.getByText(T('connGroupCli'))).toBeTruthy();
     const keys = (await screen.findAllByTestId('preset-card')).map((c) =>
@@ -117,7 +118,7 @@ describe('galeria "Disponíveis"', () => {
   });
 
   it('cartão: nome, selo do tipo, descrição, selo de estado e ação', async () => {
-    view(createFakeChat().api);
+    view(createFakeChat({ presetSeeds: true }).api);
     const gh = await cardOf('gh');
     expect(within(gh).getByText('GitHub CLI')).toBeTruthy();
     expect(within(gh).getByText('CLI')).toBeTruthy();
@@ -140,7 +141,7 @@ describe('galeria "Disponíveis"', () => {
   });
 
   it('busca por texto e filtro Todos/MCP/CLI; sem resultado oferece o personalizado', async () => {
-    view(createFakeChat().api);
+    view(createFakeChat({ presetSeeds: true }).api);
     await cardOf('gh');
     fireEvent.change(screen.getByLabelText(T('connSearch')), {
       target: { value: 'vercel' },
@@ -150,9 +151,9 @@ describe('galeria "Disponíveis"', () => {
       target: { value: 'zzzz' },
     });
     expect(screen.getByText(T('connNoResultsTitle'))).toBeTruthy();
-    expect(screen.getAllByText(`＋ ${T('connCustomNew')}`).length).toBeGreaterThan(
-      0,
-    );
+    expect(
+      screen.getAllByText(`＋ ${T('connCustomNew')}`).length,
+    ).toBeGreaterThan(0);
     fireEvent.change(screen.getByLabelText(T('connSearch')), {
       target: { value: '' },
     });
@@ -165,25 +166,28 @@ describe('galeria "Disponíveis"', () => {
   });
 
   it('kind=cli (ou tab=clis) já abre filtrado', async () => {
-    view(createFakeChat().api, { tab: 'clis' });
+    view(createFakeChat({ presetSeeds: true }).api, { tab: 'clis' });
     await cardOf('gh');
-    expect(screen.queryByTestId('preset-card') && true).toBe(true);
     expect(
       screen
         .getAllByTestId('preset-card')
         .every((c) => within(c).queryByText('MCP') === null),
     ).toBe(true);
     expect(
-      screen.getByRole('tab', { name: T('connKindCli') }).getAttribute('aria-selected'),
+      screen
+        .getByRole('tab', { name: T('connKindCli') })
+        .getAttribute('aria-selected'),
     ).toBe('true');
   });
 
   it('carregando: skeleton com aria-busy; erro do catálogo com Tentar de novo, separado dos personalizados', async () => {
-    const base = createFakeChat().api;
+    const base = createFakeChat({ presetSeeds: true }).api;
     let fail = true;
     const api = {
       ...base,
-      connectorCatalog: async (...a: Parameters<ChatApi['connectorCatalog']>) => {
+      connectorCatalog: async (
+        ...a: Parameters<ChatApi['connectorCatalog']>
+      ) => {
         if (fail) throw new ApiError(500, 'boom');
         return base.connectorCatalog(...a);
       },
@@ -193,10 +197,14 @@ describe('galeria "Disponíveis"', () => {
     const alert = await screen.findByText(T('connCatalogLoadFailed'));
     expect(alert.closest('[role="alert"]')).toBeTruthy();
     // personalizados carregam à parte
-    expect((await screen.findAllByTestId('connection-row')).length).toBeGreaterThan(0);
+    expect(
+      (await screen.findAllByTestId('connection-row')).length,
+    ).toBeGreaterThan(0);
     fail = false;
     fireEvent.click(
-      within(alert.closest('[role="alert"]') as HTMLElement).getByText(T('retry')),
+      within(alert.closest('[role="alert"]') as HTMLElement).getByText(
+        T('retry'),
+      ),
     );
     expect(await cardOf('gh')).toBeTruthy();
   });
@@ -245,14 +253,16 @@ describe('adicionar MCP', () => {
       within(await cardOf('github-mcp')).getByText(T('connActAdd')),
     );
     const dlg = await screen.findByRole('dialog');
-    expect(within(dlg).getByText('https://api.githubcopilot.com/mcp/')).toBeTruthy();
+    expect(
+      within(dlg).getByText('https://api.githubcopilot.com/mcp/'),
+    ).toBeTruthy();
     expect(within(dlg).getAllByText('🔒').length).toBeGreaterThan(0);
     fireEvent.click(within(dlg).getByLabelText(new RegExp(T('connAuthToken'))));
     const ok = within(dlg).getByRole('button', {
       name: T('connAddWithToken'),
     }) as HTMLButtonElement;
     expect(ok.disabled).toBe(true);
-    fireEvent.change(within(dlg).getByLabelText(/GITHUB_PAT|Token de acesso/), {
+    fireEvent.change(within(dlg).getByLabelText(/GITHUB_PAT/), {
       target: { value: 'ghp_x' },
     });
     expect(ok.disabled).toBe(false);
@@ -274,7 +284,9 @@ describe('adicionar MCP', () => {
     );
     const dlg = await screen.findByRole('dialog');
     fireEvent.click(
-      within(dlg).getByRole('button', { name: T('connAddOauth', { name: 'GitHub' }) }),
+      within(dlg).getByRole('button', {
+        name: T('connAddOauth', { name: 'GitHub' }),
+      }),
     );
     await waitFor(() => expect(connect).toHaveBeenCalled());
     expect(install.mock.calls[0]?.[2]).toMatchObject({ authMode: 'oauth' });
@@ -329,11 +341,13 @@ describe('adicionar CLI (3 passos)', () => {
     fireEvent.click(within(dlg).getByRole('radio', { name: 'macOS' }));
     fireEvent.click(within(dlg).getByText(T('connCopy')));
     expect(writeText).toHaveBeenCalledWith('npm install -g vercel');
-    expect(within(dlg).getByText(T('connNeverRuns'), { exact: false })).toBeTruthy();
+    expect(
+      within(dlg).getByText(T('connNeverRuns'), { exact: false }),
+    ).toBeTruthy();
     // vercel não está instalada na máquina falsa
     expect(await within(dlg).findByText(T('cliMissing'))).toBeTruthy();
     expect(checkCmd.mock.calls[0]?.slice(1)).toEqual(['a1', 'vercel']);
-    fireEvent.click(within(dlg).getByText(T('cliVerifyAgain')));
+    fireEvent.click(within(dlg).getByText(T('cliVerify')));
     await waitFor(() => expect(checkCmd.mock.calls.length).toBe(2));
     expect(install).not.toHaveBeenCalled();
   });
@@ -344,7 +358,9 @@ describe('adicionar CLI (3 passos)', () => {
     fireEvent.click(within(await cardOf('vercel')).getByText(T('connActAdd')));
     const dlg = await screen.findByRole('dialog');
     expect(within(dlg).queryByText(T('connGitStrip'))).toBeNull();
-    fireEvent.click(within(dlg).getByRole('radio', { name: new RegExp(T('connCredToken')) }));
+    fireEvent.click(
+      within(dlg).getByRole('radio', { name: new RegExp(T('connCredToken')) }),
+    );
     const ok = within(dlg).getByRole('button', {
       name: T('connAddCmd', { command: 'vercel' }),
     }) as HTMLButtonElement;
@@ -367,9 +383,15 @@ describe('adicionar CLI (3 passos)', () => {
     fireEvent.click(within(await cardOf('gh')).getByText(T('connActAdd')));
     const dlg = await screen.findByRole('dialog');
     expect(within(dlg).getByText(T('connGitStrip'))).toBeTruthy();
-    fireEvent.click(within(dlg).getByRole('radio', { name: new RegExp(T('connCredLogin')) }));
+    fireEvent.click(
+      within(dlg).getByRole('radio', { name: new RegExp(T('connCredLogin')) }),
+    );
     expect(within(dlg).getByText('gh auth login')).toBeTruthy();
-    fireEvent.click(within(dlg).getByRole('button', { name: T('connAddCmd', { command: 'gh' }) }));
+    fireEvent.click(
+      within(dlg).getByRole('button', {
+        name: T('connAddCmd', { command: 'gh' }),
+      }),
+    );
     await waitFor(() => expect(install).toHaveBeenCalled());
     expect(install.mock.calls[0]?.slice(1)).toEqual(['gh', { trusted: false }]);
   });
@@ -378,8 +400,8 @@ describe('adicionar CLI (3 passos)', () => {
     const { api, install } = spied();
     view(api);
     fireEvent.click(within(await cardOf('gh')).getByText(T('connActAdd')));
-    await screen.findByRole('dialog');
-    fireEvent.keyDown(document, { key: 'Escape' });
+    const dlg = await screen.findByRole('dialog');
+    fireEvent.keyDown(dlg, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(install).not.toHaveBeenCalled();
   });
@@ -396,8 +418,14 @@ describe('painel do preset instalado', () => {
     expect(within(panel).getByText(T('secretSet'))).toBeTruthy();
     expect(within(panel).getByText(T('secretSwap'))).toBeTruthy();
     expect(within(panel).getByText(T('cliVerify'))).toBeTruthy();
-    expect(within(panel).getByText(T('connUsedBy'), { exact: false })).toBeTruthy();
-    fireEvent.click(within(panel).getByRole('button', { name: T('connRemove', { name: 'GitLab CLI' }) }));
+    expect(
+      within(panel).getByText(T('connUsedBy'), { exact: false }),
+    ).toBeTruthy();
+    fireEvent.click(
+      within(panel).getByRole('button', {
+        name: T('connRemove', { name: 'GitLab CLI' }),
+      }),
+    );
     const confirm = await screen.findByRole('alertdialog');
     fireEvent.click(within(confirm).getByText(T('connRemoveConfirm')));
     await waitFor(() => expect(delCli).toHaveBeenCalled());
@@ -428,7 +456,9 @@ describe('painel do preset instalado', () => {
     view(api);
     fireEvent.click(await cardOf('linear-mcp'));
     const panel = await screen.findByTestId('edit-panel');
-    fireEvent.click(within(panel).getAllByText(T('mcpReconnect'))[0] as HTMLElement);
+    fireEvent.click(
+      within(panel).getAllByText(T('mcpReconnect'))[0] as HTMLElement,
+    );
     await waitFor(() => expect(connect).toHaveBeenCalled());
     await waitFor(() => expect(open).toHaveBeenCalled());
   });
@@ -438,9 +468,11 @@ describe('painel do preset instalado', () => {
     view(api);
     fireEvent.click(await cardOf('linear-mcp'));
     const panel = await screen.findByTestId('edit-panel');
-    const save = within(panel).getByText(T('agentSave')).closest('button') as HTMLButtonElement;
+    const save = within(panel)
+      .getByText(T('agentSave'))
+      .closest('button') as HTMLButtonElement;
     expect(save.disabled).toBe(true);
-    fireEvent.change(within(panel).getByLabelText(T('mcpName')), {
+    fireEvent.change(within(panel).getByLabelText(T('connDisplayName')), {
       target: { value: 'Linear2' },
     });
     expect(save.disabled).toBe(false);
@@ -449,7 +481,7 @@ describe('painel do preset instalado', () => {
 
 describe('não-dono', () => {
   it('vê o catálogo e os estados; instalado abre Ver somente leitura; não instalado "Só o dono adiciona"', async () => {
-    view(createFakeChat().api, { owner: false });
+    view(createFakeChat({ presetSeeds: true }).api, { owner: false });
     expect(await screen.findByText(T('connOwnerOnly'))).toBeTruthy();
     const gh = await cardOf('gh');
     expect(within(gh).getByText(T('connOwnerAdds'))).toBeTruthy();
@@ -465,7 +497,7 @@ describe('não-dono', () => {
 
 describe('Conectores personalizados', () => {
   it('abaixo da galeria: só os sem presetKey, com tipo; ＋ Personalizado abre o modal com seletor de tipo', async () => {
-    view(createFakeChat().api);
+    view(createFakeChat({ presetSeeds: true }).api);
     expect(await screen.findByText(T('connCustomTitle'))).toBeTruthy();
     const rows = await screen.findAllByTestId('connection-row');
     expect(rows.some((r) => within(r).queryByText('Notion'))).toBe(true);
@@ -474,21 +506,26 @@ describe('Conectores personalizados', () => {
     fireEvent.click(screen.getByText(`＋ ${T('connCustomNew')}`));
     const dlg = await screen.findByRole('dialog');
     fireEvent.click(within(dlg).getByRole('tab', { name: 'CLI' }));
-    expect(within(dlg).getByLabelText(T('cliCommand'))).toBeTruthy();
-    fireEvent.click(within(dlg).getByRole('tab', { name: 'MCP' }));
-    expect(within(dlg).getByLabelText(T('mcpUrl'))).toBeTruthy();
+    const cli = await screen.findByRole('dialog');
+    expect(within(cli).getByLabelText(T('cliCommand'))).toBeTruthy();
+    fireEvent.click(within(cli).getByRole('tab', { name: 'MCP' }));
+    expect(
+      within(await screen.findByRole('dialog')).getByLabelText(T('mcpUrl')),
+    ).toBeTruthy();
   });
 
   it('linha personalizada abre o painel de edição completo (campos editáveis)', async () => {
-    view(createFakeChat().api);
+    view(createFakeChat({ presetSeeds: true }).api);
     const rows = await screen.findAllByTestId('connection-row');
-    fireEvent.click(rows.find((r) => within(r).queryByText('servidor-teste')) as HTMLElement);
+    fireEvent.click(
+      rows.find((r) => within(r).queryByText('servidor-teste')) as HTMLElement,
+    );
     const panel = await screen.findByTestId('edit-panel');
     expect(within(panel).getByLabelText(T('mcpUrl'))).toBeTruthy();
   });
 
   it('vazio próprio', async () => {
-    const base = createFakeChat().api;
+    const base = createFakeChat({ presetSeeds: true }).api;
     const api = {
       ...base,
       mcpServers: async () => [],

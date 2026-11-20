@@ -5,6 +5,8 @@ import type {
   ChannelDTO,
   CliAvailability,
   CliToolDTO,
+  ConnectorInstallInput,
+  ConnectorPresetDTO,
   Effort,
   FileEntry,
   FileRoot,
@@ -231,6 +233,17 @@ export interface ChatApi {
     agentId: string,
     command: string,
   ): Promise<CliAvailability>;
+  /** Passo 8 · 06: catálogo de presets com estado por org (`agentId` dá a disponibilidade das CLIs). */
+  connectorCatalog(
+    orgId: string,
+    agentId?: string,
+  ): Promise<ConnectorPresetDTO[]>;
+  /** Dono instala um preset: 409 `preset_already_installed`; devolve o MCP/CLI criado. */
+  installConnector(
+    orgId: string,
+    key: string,
+    input: ConnectorInstallInput,
+  ): Promise<McpServerDTO | CliToolDTO>;
   /** Substituem o conjunto inteiro (owner-only). */
   setAgentMcpServers(
     orgId: string,
@@ -551,6 +564,17 @@ export const fetchApi: ChatApi = {
         send('POST', { agentId, command }),
       )
     ).availability,
+  connectorCatalog: async (orgId, agentId) =>
+    (
+      await getJson<{ connectors: ConnectorPresetDTO[] }>(
+        `/api/orgs/${orgId}/connectors/catalog${agentId ? `?agentId=${encodeURIComponent(agentId)}` : ''}`,
+      )
+    ).connectors,
+  installConnector: (orgId, key, input) =>
+    getJson(
+      `/api/orgs/${orgId}/connectors/catalog/${encodeURIComponent(key)}/install`,
+      send('POST', input),
+    ),
   setAgentMcpServers: async (orgId, agentId, serverIds) => {
     await getJson(
       `/api/orgs/${orgId}/agents/${agentId}/mcp-servers`,

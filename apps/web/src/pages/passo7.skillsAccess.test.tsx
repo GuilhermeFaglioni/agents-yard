@@ -63,7 +63,7 @@ const agents = (
   );
 
 describe('Configurações em abas (deep link ?tab=)', () => {
-  it('abas Aparência · Conta · Geral · Skills · MCPs · CLIs', () => {
+  it('abas Aparência · Conta · Geral · Skills · Conectores', () => {
     settings(createFakeChat().api);
     const list = screen.getByRole('tablist', { name: T('settings') });
     expect(
@@ -75,8 +75,7 @@ describe('Configurações em abas (deep link ?tab=)', () => {
       T('settingsAccount'),
       T('settingsGeneral'),
       T('settingsSkills'),
-      T('settingsMcps'),
-      T('settingsClis'),
+      T('settingsConnectors'),
     ]);
   });
 
