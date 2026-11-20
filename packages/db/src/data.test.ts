@@ -316,7 +316,7 @@ it('migrations 0003–0014 preserve populated agents, messages, runs, and legacy
     `);
     await writeFile(
       join(metadataDir, '_journal.json'),
-      await readFile(join(migrationsDir, 'meta/_journal.json')),
+      JSON.stringify({ ...journal, entries: journal.entries.slice(0, 15) }),
     );
     await migrate(db, { migrationsFolder: baselineDir });
 
