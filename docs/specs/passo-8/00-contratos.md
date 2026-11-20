@@ -308,6 +308,8 @@ Pedido do usuário em 2026-11-20: MCPs e CLIs comuns já vêm pré-configurados;
   `POST /api/orgs/:orgId/connectors/catalog/:key/install` (owner) `{authMode?, secrets?, trusted?, name?}` → `McpServerDTO|CliToolDTO`
   (201). Segredos aceitam somente nomes declarados no preset. OAuth: após instalar, o front chama o `connect` existente. Atualizar o catálogo no código
   não altera registros já instalados.
+- Quando instalado, o item MCP da galeria também retorna `auth` do registro (`none|header|oauth`), pois o modo escolhido para GitHub pode diferir do padrão do catálogo. Presets com header opcional podem ser instalados sem chave (`auth:'none'`) e depois alternar `none`/`header` sem segredo; se houver chave, permanece cifrada. PATCH de preset só aceita headers/env declarados pelo preset; MCP HTTP não aceita `env`. `args` é comparado por conteúdo ao validar campos fixos.
+- Valores de segredo obrigatórios precisam conter pelo menos um caractere não branco após `trim`; segredos em branco enviados na instalação retornam `400 invalid_secrets`. Colisões concorrentes no índice de preset retornam `409 preset_already_installed`; colisões de nome retornam `409 name_taken`.
 - **DTOs:** `McpServerDTO`/`CliToolDTO` += `presetKey:string|null`.
 - **Web:** Configurações → Conexões passa a mostrar primeiro a galeria "Disponíveis" (cartões com
   ícone, descrição, estado instalado/conectado/não instalado na máquina, botão Conectar/Instalar)

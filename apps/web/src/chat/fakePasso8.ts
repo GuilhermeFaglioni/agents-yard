@@ -435,6 +435,7 @@ export function createFakePasso8(
         if (p.kind === 'mcp')
           return {
             ...p,
+            auth: (row as McpServerDTO).auth,
             installed: { id: row.id },
             oauthStatus: (row as McpServerDTO).oauthStatus,
           };
@@ -463,7 +464,15 @@ export function createFakePasso8(
             ? 'header'
             : input.authMode === 'oauth'
               ? 'oauth'
-              : preset.auth;
+              : preset.auth === 'header' &&
+                  preset.secretFields.some(
+                    (field) => field.header && field.optional,
+                  ) &&
+                  !preset.secretFields.some((field) =>
+                    input.secrets?.[field.name]?.trim(),
+                  )
+                ? 'none'
+                : preset.auth;
         const dto: McpServerDTO = {
           id: `m${++counter}`,
           name,

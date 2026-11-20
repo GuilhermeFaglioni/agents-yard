@@ -41,14 +41,23 @@ describe('connector catalog', () => {
     expect(stripe?.kind).toBe('cli');
     if (stripe?.kind === 'cli') {
       expect(stripe.loginHint).toBe('stripe login');
-      expect(stripe.envFields.map((field) => field.name)).toContain('STRIPE_API_KEY');
-      expect(stripe.envFields.find((field) => field.name === 'STRIPE_API_KEY')?.optional).toBe(true);
+      expect(stripe.envFields.map((field) => field.name)).toContain(
+        'STRIPE_API_KEY',
+      );
+      expect(
+        stripe.envFields.find((field) => field.name === 'STRIPE_API_KEY')
+          ?.optional,
+      ).toBe(true);
     }
     expect(fly?.kind).toBe('cli');
     if (fly?.kind === 'cli') {
       expect(fly.loginHint).toBe('fly auth login');
-      expect(fly.envFields.map((field) => field.name)).toContain('FLY_API_TOKEN');
-      expect(fly.envFields.find((field) => field.name === 'FLY_API_TOKEN')?.optional).toBe(true);
+      expect(fly.envFields.map((field) => field.name)).toContain(
+        'FLY_API_TOKEN',
+      );
+      expect(
+        fly.envFields.find((field) => field.name === 'FLY_API_TOKEN')?.optional,
+      ).toBe(true);
     }
   });
 });
