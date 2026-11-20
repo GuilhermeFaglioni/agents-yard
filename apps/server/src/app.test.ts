@@ -4735,6 +4735,20 @@ describe('server API', () => {
         },
       );
       expect(cliLinked.status).toBe(200);
+      await db
+        .update(schema.agents)
+        .set({ deletedAt: new Date() })
+        .where(eq(schema.agents.id, agent.id));
+      const deletedAgentCheck = await app.request(
+        `/api/orgs/${orgId}/cli-tools/${cliId}/check`,
+        { method: 'POST', headers, body: JSON.stringify({ agentId: agent.id }) },
+      );
+      expect(deletedAgentCheck.status).toBe(404);
+      const deletedAgentLink = await app.request(
+        `/api/orgs/${orgId}/agents/${agent.id}/cli-tools`,
+        { method: 'PUT', headers, body: JSON.stringify({ cliToolIds: [cliId] }) },
+      );
+      expect(deletedAgentLink.status).toBe(404);
     } finally {
       if (previousKey === undefined) delete process.env.SECRETS_KEY;
       else process.env.SECRETS_KEY = previousKey;
