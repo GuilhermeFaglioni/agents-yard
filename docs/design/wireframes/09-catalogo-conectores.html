@@ -1,0 +1,748 @@
+<!doctype html>
+<html lang="pt-BR" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Wireframe 09 — Catálogo de conectores (MCPs e CLIs pré-configurados)</title>
+<style>
+/* Tokens: mesmos valores de packages/ui/src/styles/tokens.css (--ay-*), com nomes curtos como nos wireframes 01–07.
+   --bg=--ay-bg · --side=--ay-bg-side · --s1/2/3=--ay-surface(-2/-3) · --line/--line2=--ay-line(-strong) · --fg/--mut/--sub=--ay-fg(-muted/-subtle)
+   --ac/--acfg/--acsoft/--actx=--ay-accent(-fg/-soft/-text) · --ok/--warn/--dan/--info=--ay-ok/warn/danger/info */
+:root,.pv[data-theme=dark]{color-scheme:dark;--bg:#141312;--side:#181716;--s1:#1e1d1b;--s2:#262523;--s3:#2f2d2a;--line:rgba(255,255,255,.07);--line2:rgba(255,255,255,.13);--fg:#e9ebec;--mut:#9ba2a6;--sub:#687075;--ac:#d38b6c;--acfg:#2a1409;--acsoft:rgba(211,139,108,.13);--actx:#e3a186;--ok:#6cc08b;--warn:#e0b04f;--dan:#e5726b;--info:#6ba7d9;--out:cubic-bezier(.2,.8,.2,1);--spring:cubic-bezier(.34,1.4,.5,1)}
+:root[data-theme=light],.pv[data-theme=light]{color-scheme:light;--bg:#f7f6f3;--side:#efede8;--s1:#fff;--s2:#f1efea;--s3:#e6e3dc;--line:rgba(0,0,0,.07);--line2:rgba(0,0,0,.14);--fg:#1a1d1f;--mut:#596064;--sub:#737a7e;--ac:#b05a36;--acfg:#fff;--acsoft:rgba(176,90,54,.1);--actx:#b05a36}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%}
+body{font:14px/1.5 Inter,system-ui,sans-serif;background:var(--bg);color:var(--fg);overflow:hidden;-webkit-font-smoothing:antialiased;display:flex;flex-direction:column}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+input,textarea{font:inherit}
+:focus-visible{outline:2px solid var(--ac);outline-offset:2px;border-radius:6px}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+code{font:12.5px ui-monospace,monospace;background:var(--s2);padding:1px 6px;border-radius:6px}
+.mono{font-family:ui-monospace,monospace}
+
+/* ===== Barra do wireframe (fora do produto) ===== */
+.wf{flex:none;display:flex;gap:14px;align-items:center;padding:6px 14px;background:var(--s3);border-bottom:1px solid var(--line2);font-size:12px;overflow-x:auto;white-space:nowrap;z-index:60}
+.wf .wg{display:flex;align-items:center;gap:3px}
+.wf .wg>span{color:var(--sub);padding-right:4px}
+.wf button{padding:4px 10px;border-radius:8px;color:var(--mut)}
+.wf button:hover,.wf button.on{background:var(--s1);color:var(--fg)}
+
+/* ===== Palco / app ===== */
+.stage{flex:1;min-height:0;display:flex;justify-content:center;align-items:stretch;background:var(--bg)}
+.stage.phone{align-items:center;background:var(--s2);padding:12px}
+.stage.phone .app{flex:none;width:390px;height:min(800px,100%);border:1px solid var(--line2);border-radius:28px;box-shadow:0 30px 80px -30px #000}
+.app{position:relative;flex:1;min-width:0;height:100%;display:grid;grid-template-columns:var(--sbw,264px) minmax(0,1fr);overflow:hidden;background:var(--bg);transition:grid-template-columns .28s var(--out)}
+.app[data-rail=true]{--sbw:68px}
+.main{display:flex;flex-direction:column;min-width:0;min-height:0;position:relative}
+.hdr{height:56px;flex:none;display:flex;align-items:center;gap:12px;padding:0 24px;border-bottom:1px solid var(--line);background:color-mix(in srgb,var(--bg) 80%,transparent);backdrop-filter:blur(14px) saturate(1.3);z-index:2}
+.hdr h2{font-size:16px;font-weight:650}
+.sp{flex:1}
+.urlhint{font:11.5px ui-monospace,monospace;color:var(--sub)}
+.icon-btn{width:30px;height:30px;border-radius:8px;display:grid;place-items:center;color:var(--mut);transition:background .15s,color .15s,transform .12s;flex:none}
+.icon-btn:hover{background:var(--s2);color:var(--fg)}.icon-btn:active{transform:scale(.9)}
+.hdr .back{display:none}
+
+/* ===== Lateral do app (resumida; igual aos wireframes anteriores) ===== */
+.sb{background:var(--side);display:flex;flex-direction:column;min-height:0;overflow:hidden;border-right:1px solid var(--line)}
+.sb-top{height:56px;flex:none;display:flex;align-items:center;gap:10px;padding:0 14px;border-bottom:1px solid var(--line)}
+.logo{width:32px;height:32px;border-radius:9px;background:linear-gradient(135deg,#e9a46f,#c9714c);display:grid;place-items:center;font-weight:700;color:#2a1409;flex:none}
+.ws{font-weight:650;white-space:nowrap;flex:1;overflow:hidden}
+.sb-scroll{flex:1;min-height:0;overflow-y:auto;padding:10px}
+.sec-h{display:flex;align-items:center;gap:6px;padding:4px 8px;margin-top:12px;color:var(--sub);font-size:11px;letter-spacing:.08em;text-transform:uppercase;font-weight:600}
+.sec-h .sp{flex:1}
+.it{position:relative;display:flex;align-items:center;gap:10px;height:34px;padding:0 10px;border-radius:9px;color:var(--mut);white-space:nowrap}
+.it:hover{background:var(--s2);color:var(--fg)}
+.it .hash{width:18px;text-align:center;color:var(--sub);flex:none}
+.it .lbl{flex:1;overflow:hidden;text-overflow:ellipsis}
+.sb-foot{flex:none;display:flex;align-items:center;gap:10px;padding:10px 12px;border-top:1px solid var(--line)}
+.me{flex:1;font-weight:550;white-space:nowrap;overflow:hidden}
+.av{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font-size:11px;font-weight:700;color:#fff;flex:none;background:hsl(var(--h) 28% 40%)}
+.icon-btn.gear.on{background:var(--acsoft);color:var(--fg)}
+.app[data-rail=true] .lbl,.app[data-rail=true] .ws,.app[data-rail=true] .me,.app[data-rail=true] .sec-h span{display:none}
+.app[data-rail=true] .it{justify-content:center;padding:0}
+.app[data-rail=true] .sb-top{justify-content:center;padding:0}
+.app[data-rail=true] .sb-top .icon-btn{display:none}
+.app[data-rail=true] .sec-h{justify-content:center}
+.app[data-rail=true] .sb-foot{flex-direction:column;gap:6px;padding:10px 0}
+
+/* ===== Botões / tags / campos ===== */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;height:34px;padding:0 14px;border-radius:10px;font-weight:600;font-size:13px;white-space:nowrap;transition:background .15s,transform .12s,box-shadow .2s,border-color .15s,opacity .15s;position:relative}
+.btn:active{transform:translateY(1px) scale(.98)}
+.btn.pri{background:var(--ac);color:var(--acfg);box-shadow:0 6px 18px -8px var(--ac),inset 0 1px 0 rgba(255,255,255,.2)}
+.btn.pri:hover{filter:brightness(1.06)}
+.btn.sec2{background:var(--s2);border:1px solid var(--line)}.btn.sec2:hover{background:var(--s3);border-color:var(--line2)}
+.btn.ghost{color:var(--mut)}.btn.ghost:hover{background:var(--s2);color:var(--fg)}
+.btn.dan{background:rgba(229,114,107,.14);color:var(--dan);border:1px solid color-mix(in srgb,var(--dan) 35%,transparent)}
+.btn.dan:hover{background:rgba(229,114,107,.22)}
+.btn.sm{height:28px;padding:0 10px;font-size:12.5px;border-radius:8px}
+.btn[disabled]{opacity:.45;pointer-events:none}
+.btn.loading{pointer-events:none;opacity:.85}
+.btn.loading::after{content:"";width:13px;height:13px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:spin .7s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.tag{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:600;padding:1px 8px;border-radius:999px;background:var(--acsoft);color:var(--actx);white-space:nowrap}
+.tag.n{background:var(--s2);color:var(--mut)}.tag.ok{background:rgba(108,192,139,.13);color:var(--ok)}.tag.warn{background:rgba(224,176,79,.14);color:var(--warn)}.tag.info{background:rgba(107,167,217,.14);color:var(--info)}.tag.dan{background:rgba(229,114,107,.14);color:var(--dan)}
+.hint{color:var(--sub);font-size:12.5px;font-weight:400}
+label.f,.f{display:grid;gap:6px;font-size:12.5px;color:var(--mut);font-weight:550}
+.in{font-weight:400;background:var(--bg);border:1px solid var(--line2);border-radius:10px;padding:9px 12px;color:var(--fg);outline:0;transition:border-color .15s,box-shadow .15s;min-width:0;width:100%}
+.in:focus{border-color:var(--ac);box-shadow:0 0 0 3px var(--acsoft)}
+.in[disabled]{opacity:.7}
+textarea.in{resize:vertical;min-height:72px;line-height:1.5}
+textarea.big{min-height:150px}
+.sg{display:inline-flex;background:var(--s1);border:1px solid var(--line);border-radius:10px;padding:2px;gap:2px;max-width:100%}
+.sg button{height:28px;padding:0 12px;border-radius:8px;font-size:12.5px;font-weight:600;color:var(--mut);transition:background .15s,color .15s;white-space:nowrap}
+.sg button.on{background:var(--s3);color:var(--fg)}
+.sw{width:36px;height:20px;border-radius:20px;background:var(--s3);position:relative;transition:background .2s;flex:none}
+.sw::before{content:"";position:absolute;inset:-6px 0}
+.sw::after{content:"";position:absolute;left:2px;top:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:transform .25s var(--spring)}
+.sw.on{background:var(--ac)}.sw.on::after{transform:translateX(16px)}
+fieldset{border:0;padding:0;min-width:0}
+fieldset[disabled] .sg,fieldset[disabled] .sw{opacity:.55;pointer-events:none}
+.strip{display:flex;gap:10px;align-items:flex-start;padding:10px 14px;border-radius:12px;background:var(--s1);border:1px solid var(--line);color:var(--mut);font-size:13px}
+.strip.warn{background:rgba(224,176,79,.09);border-color:color-mix(in srgb,var(--warn) 35%,transparent)}
+.strip.info{background:rgba(107,167,217,.08);border-color:color-mix(in srgb,var(--info) 30%,transparent)}
+.strip .sp{flex:1}
+.errbar{display:flex;gap:12px;align-items:center;padding:12px 16px;border-radius:12px;background:rgba(229,114,107,.1);border:1px solid rgba(229,114,107,.3);color:var(--dan);font-size:13.5px}
+.skel{height:14px;border-radius:7px;background:linear-gradient(90deg,var(--s2),var(--s3),var(--s2));background-size:200% 100%;animation:sh 1.3s infinite}
+@keyframes sh{to{background-position:-200% 0}}
+@keyframes in{from{opacity:0;transform:translateY(8px)}}
+
+/* ===== ESQUELETO DE CONFIGURAÇÕES =====
+   nav lateral de seções (fixa, rola sozinha) + coluna de conteúdo (rola sozinha, largura de leitura centrada). */
+.set{flex:1;min-height:0;display:grid;grid-template-columns:240px minmax(0,1fr)}
+.snav{min-height:0;overflow-y:auto;padding:20px 12px 24px 16px;border-right:1px solid var(--line);background:color-mix(in srgb,var(--side) 55%,transparent)}
+.snav .gl{padding:14px 12px 6px;color:var(--sub);font-size:11px;letter-spacing:.08em;text-transform:uppercase;font-weight:600}
+.snav .gl:first-child{padding-top:2px}
+.ni{position:relative;display:flex;align-items:center;gap:10px;width:100%;height:36px;padding:0 12px;border-radius:9px;color:var(--mut);text-align:left;transition:background .15s,color .15s}
+.ni:hover{background:var(--s2);color:var(--fg)}
+.ni.on{background:var(--acsoft);color:var(--fg);font-weight:600}
+.ni.on::before{content:"";position:absolute;left:-16px;top:8px;bottom:8px;width:3px;border-radius:0 3px 3px 0;background:var(--ac);animation:grow .25s var(--out)}
+@keyframes grow{from{transform:scaleY(0)}}
+.ni .ic{width:18px;text-align:center;flex:none;font-size:14px}
+.ni .lb{flex:1}
+.ni .chev{display:none;color:var(--sub)}
+.sbody{min-height:0;overflow-y:auto;padding:32px clamp(20px,4vw,48px) 72px;scroll-behavior:smooth}
+.sbody::-webkit-scrollbar,.snav::-webkit-scrollbar,.edit .eb::-webkit-scrollbar{width:8px}
+.sbody::-webkit-scrollbar-thumb,.snav::-webkit-scrollbar-thumb,.edit .eb::-webkit-scrollbar-thumb{background:var(--line2);border-radius:8px}
+.cc{max-width:760px;margin:0 auto;animation:in .3s var(--out) both}
+.sh{display:flex;align-items:flex-start;gap:16px;margin-bottom:24px}
+.sh>div{flex:1;min-width:0}
+.sh h1{font-size:22px;font-weight:650;letter-spacing:-.01em;line-height:1.25}
+.sh p{color:var(--mut);font-size:13.5px;margin-top:4px;max-width:58ch}
+.gt{margin:28px 0 10px;color:var(--sub);font-size:11px;letter-spacing:.08em;text-transform:uppercase;font-weight:600;display:flex;align-items:center;gap:8px}
+.gt:first-of-type{margin-top:0}
+.gt .cnt{font-weight:500;letter-spacing:0;text-transform:none}
+.grp{border:1px solid var(--line);background:var(--s1);border-radius:14px;overflow:hidden}
+.srow{display:flex;align-items:center;gap:24px;padding:14px 18px;min-height:60px}
+.srow+.srow{border-top:1px solid var(--line)}
+.srow .l{flex:1;min-width:0}
+.srow .l b{display:block;font-weight:600;font-size:13.5px}
+.srow .l small{display:block;color:var(--sub);font-size:12.5px;margin-top:1px}
+.srow .ctl{flex:none;display:flex;gap:8px;align-items:center;max-width:100%}
+.srow .val{font-weight:550;overflow-wrap:anywhere}
+.note{margin-top:12px;color:var(--sub);font-size:12.5px}
+.strip.own-only{margin-bottom:16px}
+
+/* Aparência: dois cartões de pré-visualização (radiogroup) */
+.themes{display:grid;grid-template-columns:1fr 1fr;gap:14px;padding:18px}
+.th{display:grid;gap:10px;text-align:left;padding:10px;border-radius:14px;border:1px solid var(--line2);background:var(--s2);transition:border-color .15s,box-shadow .15s,transform .15s var(--out)}
+.th:hover{transform:translateY(-1px)}
+.th[aria-checked=true]{border-color:color-mix(in srgb,var(--ac) 70%,transparent);box-shadow:0 0 0 3px var(--acsoft)}
+.th .pv{height:92px;border-radius:9px;background:var(--bg);border:1px solid var(--line);display:grid;grid-template-columns:28% 1fr;overflow:hidden}
+.th .pv i{display:block;background:var(--side);border-right:1px solid var(--line)}
+.th .pv b{display:grid;gap:6px;padding:12px;align-content:start}
+.th .pv b em{display:block;height:7px;border-radius:4px;background:var(--s3)}
+.th .pv b em:first-child{width:60%;background:var(--ac)}
+.th .pv b em:last-child{width:40%}
+.th .nm{display:flex;align-items:center;gap:8px;font-weight:600;font-size:13px}
+.th .nm::before{content:"";width:14px;height:14px;border-radius:50%;border:2px solid var(--line2)}
+.th[aria-checked=true] .nm::before{border-color:var(--ac);background:radial-gradient(var(--ac) 45%,transparent 50%)}
+
+/* Conta / membros */
+.who{display:flex;align-items:center;gap:14px;padding:18px;border-bottom:1px solid var(--line)}
+.who .av{width:48px;height:48px;font-size:17px}
+.who b{font-size:15px}.who small{display:block;color:var(--sub)}
+.mrow{display:flex;align-items:center;gap:12px;padding:10px 18px}
+.mrow+.mrow{border-top:1px solid var(--line)}
+.mrow .av{width:28px;height:28px}
+
+/* ===== Listas como tabela (MCPs, CLIs, Skills) ===== */
+.tbl{border:1px solid var(--line);background:var(--s1);border-radius:14px;overflow:hidden}
+.lh,.lr{display:grid;grid-template-columns:var(--cols);gap:14px;align-items:center;padding:0 18px}
+.lh{height:36px;color:var(--sub);font-size:11px;letter-spacing:.06em;text-transform:uppercase;font-weight:600;border-bottom:1px solid var(--line);background:color-mix(in srgb,var(--s2) 50%,transparent)}
+.lr{min-height:64px;padding-top:10px;padding-bottom:10px;cursor:pointer;transition:background .15s;animation:in .3s var(--out) both;position:relative}
+.lr+.lr{border-top:1px solid var(--line)}
+.lr:hover{background:color-mix(in srgb,var(--s2) 70%,transparent)}
+.lr.picked{background:var(--acsoft)}
+.lr.picked::before{content:"";position:absolute;left:0;top:10px;bottom:10px;width:3px;border-radius:0 3px 3px 0;background:var(--ac)}
+.c1{display:flex;align-items:center;gap:12px;min-width:0}
+.ico{width:34px;height:34px;border-radius:10px;background:var(--s2);display:grid;place-items:center;flex:none;font-size:14px;color:var(--mut)}
+.c1 .m{min-width:0}
+.c1 .m b{display:block;font-weight:650;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.c1 .m small{display:block;color:var(--sub);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cc2,.cc3{display:flex;gap:5px;flex-wrap:wrap;align-items:center;min-width:0;font-size:12.5px;color:var(--mut)}
+.cc4{font-size:12.5px;color:var(--mut);font-variant-numeric:tabular-nums}
+.go{color:var(--sub);font-size:15px;text-align:right}
+.lr .cl{display:none}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--sub);display:inline-block}
+.dot.ok{background:var(--ok)}.dot.warn{background:var(--warn)}.dot.dan{background:var(--dan)}
+.empty{text-align:center;padding:56px 24px;border:1px dashed var(--line2);border-radius:14px;color:var(--mut)}
+.empty .ill{width:52px;height:52px;border-radius:16px;background:var(--acsoft);color:var(--actx);display:grid;place-items:center;font-size:22px;margin:0 auto 14px}
+.empty h3{color:var(--fg);font-size:16px;margin-bottom:4px}
+.empty p{max-width:420px;margin:0 auto 16px;font-size:13.5px}
+.empty .ask{color:var(--sub);font-size:13px;margin:0 auto}
+.lskel{display:flex;align-items:center;gap:12px;padding:14px 18px}
+.lskel+.lskel{border-top:1px solid var(--line)}
+.lskel .skel.c{width:34px;height:34px;border-radius:10px;flex:none}
+
+/* ===== Painel de edição (editar = painel; sobrepõe a coluna de conteúdo) ===== */
+.edit{position:absolute;top:0;right:0;bottom:0;width:min(440px,100%);z-index:6;display:flex;flex-direction:column;background:var(--side);border-left:1px solid var(--line2);box-shadow:-24px 0 60px -30px #000;visibility:hidden;opacity:0;transform:translateX(28px);transition:opacity .25s,transform .3s var(--out),visibility 0s .3s}
+.app[data-edit=true] .edit{visibility:visible;opacity:1;transform:none;transition:opacity .25s,transform .3s var(--out)}
+.edit .eh{height:56px;flex:none;display:flex;align-items:center;gap:8px;padding:0 12px 0 16px;border-bottom:1px solid var(--line)}
+.edit .eh b{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.edit .eh .eback{display:none}
+.edit .eb{flex:1;min-height:0;overflow-y:auto;padding:18px 16px 24px}
+.edit .ef{flex:none;display:flex;gap:8px;padding:12px 16px;border-top:1px solid var(--line);background:var(--side)}
+.fg{display:grid;gap:14px}
+.kv{display:grid;grid-template-columns:1fr 1.2fr 28px;gap:8px;align-items:center}
+.secret{display:flex;gap:6px;align-items:center;min-width:0}
+.sec-set{flex:1;padding:9px 12px;border-radius:10px;background:var(--s2);color:var(--mut);font:12.5px ui-monospace,monospace;letter-spacing:.04em;white-space:nowrap}
+.swrow{display:flex;align-items:center;gap:12px;padding:10px 12px;border:1px solid var(--line);border-radius:12px}
+.swrow>div{flex:1;font-weight:600;font-size:13.5px}
+.swrow small{display:block;color:var(--sub);font-size:12.5px;font-weight:400}
+.k{color:var(--sub);font-size:11px;text-transform:uppercase;letter-spacing:.08em;font-weight:600}
+.danger{margin-top:24px;padding:14px;border:1px solid color-mix(in srgb,var(--dan) 30%,transparent);border-radius:12px;background:rgba(229,114,107,.05)}
+.danger p{color:var(--mut);font-size:13px;margin:4px 0 10px}
+.pick{border:1px solid var(--line);border-radius:12px;padding:4px 12px;background:var(--s1)}
+.prow{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--line)}
+.prow:last-child{border-bottom:0}
+.prow>div{flex:1;min-width:0}
+.fl{display:flex;align-items:center;gap:10px;padding:6px 0}
+.fl>div{flex:1;min-width:0}
+.vstat{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;min-height:22px}
+details.adv summary{cursor:pointer;color:var(--mut);font-size:12.5px;padding:2px 0}
+[data-type=stdio] .only-http,[data-type=http] .only-stdio{display:none}
+[data-auth=none] .au-header,[data-auth=none] .au-oauth,[data-auth=header] .au-oauth,[data-auth=oauth] .au-header{display:none}
+[data-scope=ws] .sc-tm,[data-scope=ws] .sc-ag,[data-scope=tm] .sc-ag,[data-scope=ag] .sc-tm,[data-scope=tm] .sc-ws,[data-scope=ag] .sc-ws{display:none}
+
+/* ===== Modal (criar = modal) / confirmar / toasts ===== */
+.scrim{position:fixed;inset:0;background:rgba(10,9,8,.55);backdrop-filter:blur(6px);display:grid;place-items:center;opacity:0;pointer-events:none;transition:opacity .2s;z-index:40}
+.scrim.show{opacity:1;pointer-events:auto}
+.modal{width:min(560px,92vw);max-height:86vh;display:flex;flex-direction:column;background:var(--s1);border:1px solid var(--line2);border-radius:18px;box-shadow:0 30px 80px -20px #000;transform:translateY(14px) scale(.97);transition:transform .3s var(--spring)}
+.modal.sm{width:min(420px,92vw)}
+.scrim.show .modal{transform:none}
+.modal header{padding:18px 20px 6px;display:flex;align-items:center}.modal header h3{font-size:17px;flex:1}
+.modal .body{padding:8px 20px 16px;overflow-y:auto;display:grid;gap:14px}
+.modal footer{padding:14px 20px;border-top:1px solid var(--line);display:flex;gap:8px;justify-content:flex-end}
+.toasts{position:fixed;right:20px;bottom:20px;z-index:55;display:grid;gap:8px;justify-items:end}
+.toast{display:flex;gap:10px;align-items:center;padding:10px 14px;border-radius:12px;background:var(--s2);border:1px solid var(--line2);box-shadow:0 14px 40px -16px #000;max-width:360px;animation:in .4s var(--out)}
+
+/* ===== Perfil: membro (somente leitura) ===== */
+.app[data-owner=false] .own{display:none!important}
+.app[data-owner=true] .memonly{display:none!important}
+
+/* ===== MOBILE (≤ 640px): nav vira lista de seções; seção abre em tela cheia com voltar =====
+   (regras por [data-vp=mobile], definido por matchMedia(max-width:640px) ou pelo botão "Tela" desta barra) */
+.app[data-vp=mobile]{grid-template-columns:1fr}
+.app[data-vp=mobile] .sb{display:none}
+.app[data-vp=mobile] .hdr{padding:0 8px 0 8px}
+.app[data-vp=mobile] .hdr .back{display:grid}
+.app[data-vp=mobile] .urlhint{display:none}
+.app[data-vp=mobile] .set{grid-template-columns:1fr}
+.app[data-vp=mobile] .snav{border-right:0;padding:12px 16px 24px;background:none}
+.app[data-vp=mobile] .snav .gl{padding:18px 4px 8px}
+.app[data-vp=mobile] .snav .gl:first-child{padding-top:6px}
+.app[data-vp=mobile] .ni{height:52px;padding:0 14px;border-radius:0;background:var(--s1);border:1px solid var(--line);border-bottom:0}
+.app[data-vp=mobile] .ni.on{background:var(--s1);font-weight:400}
+.app[data-vp=mobile] .ni.on::before{display:none}
+.app[data-vp=mobile] .ni.first{border-radius:14px 14px 0 0}
+.app[data-vp=mobile] .ni.last{border-radius:0 0 14px 14px;border-bottom:1px solid var(--line)}
+.app[data-vp=mobile] .ni.first.last{border-radius:14px}
+.app[data-vp=mobile] .ni .chev{display:block}
+.app[data-vp=mobile][data-m=index] .sbody{display:none}
+.app[data-vp=mobile][data-m=section] .snav{display:none}
+.app[data-vp=mobile] .sbody{padding:20px 16px 48px}
+.app[data-vp=mobile] .sh{flex-wrap:wrap}
+.app[data-vp=mobile] .sh h1{font-size:20px}
+.app[data-vp=mobile] .sh .btn{width:100%}
+.app[data-vp=mobile] .srow{flex-direction:column;align-items:stretch;gap:10px;padding:14px}
+.app[data-vp=mobile] .srow .ctl{flex-wrap:wrap}
+.app[data-vp=mobile] .themes{grid-template-columns:1fr;padding:14px}
+.app[data-vp=mobile] .lh{display:none}
+.app[data-vp=mobile] .lr{display:flex;flex-wrap:wrap;gap:8px 10px;padding:12px 40px 12px 14px}
+.app[data-vp=mobile] .lr .c1{flex:1 1 100%}
+.app[data-vp=mobile] .lr .go{position:absolute;right:14px;top:22px}
+.app[data-vp=mobile] .lr .cc4::before{content:"· "}
+.app[data-vp=mobile] .dash{display:none}
+.app[data-vp=mobile] .lr .cl{display:inline;color:var(--sub)}
+.app[data-vp=mobile] .edit{width:100%;border-left:0;box-shadow:none}
+.app[data-vp=mobile] .edit .eh .eback{display:grid}
+.app[data-vp=mobile] .edit .eh .eclose{display:none}
+.app[data-vp=mobile] .kv{grid-template-columns:1fr 28px}
+.app[data-vp=mobile] .kv .secret{grid-column:1/2;grid-row:2}
+body[data-vp=mobile] .scrim{align-items:end}
+body[data-vp=mobile] .modal{width:100%;border-radius:18px 18px 0 0;max-height:92vh}
+body[data-vp=mobile] .modal.sm{width:100%}
+body[data-vp=mobile] .toasts{left:12px;right:12px;justify-items:stretch}
+
+/* ===== NOVO NO 09: galeria de conectores ===== */
+.tools{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:6px}
+.search{position:relative;flex:1;min-width:200px}
+.search .in{padding-left:34px}
+.search::before{content:"⌕";position:absolute;left:12px;top:50%;transform:translateY(-52%);color:var(--sub);font-size:16px;pointer-events:none}
+.gal{display:grid;grid-template-columns:repeat(auto-fill,minmax(228px,1fr));gap:12px}
+.card{display:flex;flex-direction:column;gap:10px;padding:14px;border:1px solid var(--line);background:var(--s1);border-radius:14px;transition:border-color .15s,transform .15s var(--out),background .15s;animation:in .3s var(--out) both;min-width:0}
+.card.click{cursor:pointer}
+.card.click:hover{border-color:var(--line2);transform:translateY(-1px);background:color-mix(in srgb,var(--s2) 40%,var(--s1))}
+.card.picked{border-color:color-mix(in srgb,var(--ac) 60%,transparent);box-shadow:0 0 0 3px var(--acsoft)}
+.card .top{display:flex;align-items:center;gap:10px}
+.card .top b{flex:1;font-weight:650;font-size:14px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.card p{color:var(--mut);font-size:12.5px;line-height:1.45;flex:1;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.card .ft{display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between;min-height:30px}
+.card .ft .tag{flex:0 1 auto;white-space:normal;line-height:1.3;padding:2px 8px}
+.mono-ico{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;flex:none;font-weight:700;font-size:13px;letter-spacing:-.02em;color:#fff;background:hsl(var(--h) 30% 40%)}
+.mono-ico.lg{width:44px;height:44px;border-radius:12px;font-size:16px}
+.kind{font:600 10.5px ui-monospace,monospace;letter-spacing:.04em;color:var(--sub);border:1px solid var(--line2);border-radius:6px;padding:0 5px;flex:none}
+.cskel{height:132px;border-radius:14px;background:linear-gradient(90deg,var(--s1),var(--s2),var(--s1));background-size:200% 100%;animation:sh 1.3s infinite;border:1px solid var(--line)}
+.gt .sp{flex:1}
+.nores{grid-column:1/-1}
+
+/* campos fixos (somente leitura, definidos pelo catálogo) */
+.rof{display:grid;gap:4px;font-size:12.5px;color:var(--mut);font-weight:550}
+.rof .v{display:flex;align-items:center;gap:8px;padding:8px 12px;border-radius:10px;background:var(--s2);border:1px dashed var(--line2);font:12.5px ui-monospace,monospace;color:var(--fg);overflow-wrap:anywhere;font-weight:400}
+.rof .v i{margin-left:auto;font-style:normal;color:var(--sub);flex:none}
+.sect{display:grid;gap:10px;padding-top:2px}
+.sect>.k{margin-top:4px}
+.step{display:grid;gap:10px;padding:14px;border:1px solid var(--line);border-radius:14px;background:var(--bg)}
+.step .sn{display:flex;align-items:center;gap:10px;font-weight:650;font-size:13.5px}
+.step .sn em{width:22px;height:22px;border-radius:50%;background:var(--acsoft);color:var(--actx);display:grid;place-items:center;font:700 12px Inter,sans-serif;font-style:normal;flex:none}
+.codebox{display:flex;align-items:center;gap:8px;padding:8px 8px 8px 12px;border-radius:10px;background:var(--s2);border:1px solid var(--line)}
+.codebox code{flex:1;background:none;padding:0;overflow-x:auto;white-space:nowrap;font-size:12.5px;scrollbar-width:thin}
+.helplink{color:var(--info);font-size:12.5px;text-decoration:none;font-weight:500}
+.helplink:hover{text-decoration:underline}
+.opt3{display:grid;gap:8px}
+.opt3 label.rd{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--line);border-radius:12px;cursor:pointer;transition:border-color .15s,background .15s}
+.opt3 label.rd:has(input:checked){border-color:color-mix(in srgb,var(--ac) 60%,transparent);background:var(--acsoft)}
+.opt3 input{accent-color:var(--ac);margin-top:3px}
+.opt3 b{font-size:13.5px;font-weight:600;display:block}.opt3 small{display:block;color:var(--sub);font-size:12.5px;font-weight:400}
+.agrow{display:flex;align-items:center;gap:10px;padding:7px 0}
+.agrow+.agrow{border-top:1px solid var(--line)}
+.agrow .av{width:24px;height:24px;font-size:10.5px}
+.mhead{display:flex;align-items:center;gap:12px;padding:18px 20px 6px}
+.mhead>div{flex:1;min-width:0}.mhead h3{font-size:17px;line-height:1.25}.mhead small{display:block;color:var(--sub);font-size:12.5px}
+.modal.lg{width:min(600px,94vw)}
+[data-ckind=mcp] .only-cli,[data-ckind=cli] .only-mcp{display:none}
+.app[data-vp=mobile] .gal{grid-template-columns:1fr}
+.app[data-vp=mobile] .tools .sg{width:100%}.app[data-vp=mobile] .tools .sg button{flex:1}
+body[data-vp=mobile] .modal.lg{width:100%}
+body[data-vp=mobile] .mhead{padding:16px 16px 4px}
+</style>
+</head>
+<body data-vp="desktop">
+
+<!-- ===== Barra do wireframe ===== -->
+<div class="wf" role="toolbar" aria-label="Controles do wireframe">
+  <div class="wg" id="wSec"><span>Seção</span><button data-s="connectors">Conectores</button><button data-s="other">Outras (ver 08)</button></div>
+  <div class="wg" id="wFilter"><span>Filtro</span><button data-k="all">Todos</button><button data-k="mcp">MCP</button><button data-k="cli">CLI</button></div>
+  <div class="wg" id="wState"><span>Estado</span><button data-st="ok">Normal</button><button data-st="empty">Nada adicionado</button><button data-st="load">Carregando</button><button data-st="err">Erro</button></div>
+  <div class="wg" id="wOwn"><span>Perfil</span><button data-o="true">Dono</button><button data-o="false">Membro (só vê)</button></div>
+  <div class="wg" id="wVp"><span>Tela</span><button data-v="desktop">Desktop</button><button data-v="mlist">Mobile · lista</button><button data-v="msec">Mobile · seção</button></div>
+  <div class="wg"><span>Abrir</span><button data-demo="cli">Modal CLI (gh)</button><button data-demo="cli2">CLI · token (vercel)</button><button data-demo="mcpt">MCP com token (Context7)</button><button data-demo="mcpo">MCP OAuth/PAT (GitHub)</button><button data-demo="panel">Painel instalado</button><button data-demo="custom">＋ Personalizado</button></div>
+  <div class="wg"><span>Outros</span><button id="bTheme">Tema ◐</button><button id="bRail">Lateral recolhida</button></div>
+</div>
+
+<div class="stage" id="stage">
+<div class="app" id="app" data-rail="false" data-owner="true" data-vp="desktop" data-m="section" data-edit="false">
+
+  <aside class="sb" aria-label="Lateral">
+    <div class="sb-top"><div class="logo">Y</div><span class="ws">Estúdio Argila</span><button class="icon-btn" aria-label="Recolher lateral" id="sbCollapse">⟨</button></div>
+    <div class="sb-scroll">
+      <div class="sec-h"><span>Canais</span></div>
+      <div class="it"><span class="hash">#</span><span class="lbl">geral</span></div>
+      <div class="it"><span class="hash">#</span><span class="lbl">design</span></div>
+      <div class="sec-h"><span>Trabalho</span></div>
+      <div class="it"><span class="hash">☑</span><span class="lbl">Tarefas</span></div>
+      <div class="it"><span class="hash">🗂</span><span class="lbl">Arquivos</span></div>
+      <div class="sec-h"><span>Agentes</span></div>
+      <div class="it"><span class="av" style="--h:20;width:24px;height:24px">R</span><span class="lbl">Renato</span></div>
+      <div class="it"><span class="av" style="--h:200;width:24px;height:24px">Y</span><span class="lbl">Yardie</span></div>
+    </div>
+    <div class="sb-foot"><span class="av" style="--h:30">G</span><span class="me">Guilherme</span><button class="icon-btn gear on" aria-label="Configurações" aria-current="page">⚙</button><button class="icon-btn" aria-label="Tema">◐</button></div>
+  </aside>
+
+  <main class="main">
+    <header class="hdr">
+      <button class="icon-btn back" id="hBack" aria-label="Voltar">‹</button>
+      <h2 id="hTitle">Configurações</h2>
+      <span class="sp"></span>
+      <span class="urlhint" id="urlHint">/settings?tab=connectors</span>
+    </header>
+    <div class="set">
+      <nav class="snav" role="tablist" aria-orientation="vertical" aria-label="Configurações" id="snav"></nav>
+      <div class="sbody" id="sbody" role="tabpanel"><div class="cc" id="cc"></div></div>
+    </div>
+    <aside class="edit" id="edit" aria-label="Detalhes do conector" role="complementary">
+      <div class="eh"><button class="icon-btn eback" data-close-edit aria-label="Voltar">‹</button><b id="eTitle">—</b><button class="icon-btn eclose" data-close-edit aria-label="Fechar painel">✕</button></div>
+      <div class="eb" id="eBody"></div>
+      <div class="ef" id="eFoot"></div>
+    </aside>
+  </main>
+</div>
+</div>
+
+<!-- Modal: adicionar preset (CLI / MCP) -->
+<div class="scrim" id="mAdd"><div class="modal lg" role="dialog" aria-modal="true" aria-labelledby="addT">
+  <div class="mhead" id="addHead"></div>
+  <div class="body" id="addBody"></div>
+  <footer><button class="btn ghost" data-close>Cancelar</button><button class="btn pri" id="addOk">Adicionar</button></footer>
+</div></div>
+<!-- Modal: conector personalizado -->
+<div class="scrim" id="mCus"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="cusT">
+  <header><h3 id="cusT">Conector personalizado</h3><button class="icon-btn" data-close aria-label="Fechar">✕</button></header>
+  <div class="body" id="cusBody"></div>
+  <footer><button class="btn ghost" data-close>Cancelar</button><button class="btn pri" id="cusOk">Criar MCP</button></footer>
+</div></div>
+<!-- Confirmação -->
+<div class="scrim" id="mCf"><div class="modal sm" role="alertdialog" aria-modal="true" aria-labelledby="cfT">
+  <header><h3 id="cfT">Confirmar</h3></header>
+  <div class="body" id="cfB"></div>
+  <footer><button class="btn ghost" data-close>Cancelar</button><button class="btn dan" id="cfOk">Confirmar</button></footer>
+</div></div>
+<div class="toasts" id="toasts" aria-live="polite"></div>
+
+<script>
+const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const app=$('#app');
+
+/* ---------- CATÁLOGO (no produto: packages/engine/src/connectors/catalog.ts — estático, versionado) ----------
+   Comandos de instalação são só TEXTO SUGERIDO: o servidor nunca os executa. URLs/comandos reais são conferidos na implementação. */
+const CAT=[
+ {key:'github',kind:'mcp',n:'GitHub',mono:'GH',h:250,desc:'Repositórios, issues e pull requests do GitHub como ferramentas do agente.',transport:'http',url:'https://api.githubcopilot.com/mcp/',auth:'oauth+header',field:{n:'Authorization',label:'Token de acesso pessoal (PAT)',ph:'github_pat_…',help:'Gere um token com acesso aos repositórios que o agente pode usar.',link:'github.com/settings/personal-access-tokens'}},
+ {key:'linear',kind:'mcp',n:'Linear',mono:'Li',h:265,desc:'Consultar e atualizar issues, projetos e ciclos do Linear.',transport:'http',url:'https://mcp.linear.app/mcp',auth:'oauth'},
+ {key:'notion',kind:'mcp',n:'Notion',mono:'No',h:30,desc:'Ler e escrever páginas e bancos de dados do Notion.',transport:'http',url:'https://mcp.notion.com/mcp',auth:'oauth'},
+ {key:'sentry',kind:'mcp',n:'Sentry',mono:'Se',h:330,desc:'Investigar erros, eventos e releases do Sentry.',transport:'http',url:'https://mcp.sentry.dev/mcp',auth:'oauth'},
+ {key:'context7',kind:'mcp',n:'Context7',mono:'C7',h:170,desc:'Documentação atualizada de bibliotecas, direto no contexto do agente.',transport:'http',url:'https://mcp.context7.com/mcp',auth:'header-opt',field:{n:'Authorization',label:'Chave de API (opcional)',ph:'ctx7sk-…',help:'Sem chave funciona com limite menor de uso. Crie uma chave para ampliar.',link:'context7.com/dashboard',optional:true}},
+ {key:'playwright',kind:'mcp',n:'Playwright',mono:'Pw',h:140,desc:'Abrir páginas e testar interfaces num navegador controlado pelo agente.',transport:'stdio',cmd:'npx',args:'@playwright/mcp@latest',auth:'none'},
+ {key:'gh',kind:'cli',n:'GitHub CLI',mono:'gh',h:250,desc:'Issues, PRs e repositórios do GitHub pela linha de comando.',command:'gh',install:{macos:'brew install gh',linux:'sudo apt install gh'},env:[{n:'GH_TOKEN',label:'Token do GitHub',ph:'ghp_… ou github_pat_…',help:'Token com escopo repo para clonar e abrir PRs.',link:'github.com/settings/tokens'}],login:'gh auth login',git:true,path:'/opt/homebrew/bin/gh'},
+ {key:'glab',kind:'cli',n:'GitLab CLI',mono:'gl',h:15,desc:'Merge requests, issues e pipelines do GitLab.',command:'glab',install:{macos:'brew install glab',linux:'brew install glab'},env:[{n:'GITLAB_TOKEN',label:'Token do GitLab',ph:'glpat-…',help:'Token pessoal com escopo api.',link:'gitlab.com/-/user_settings/personal_access_tokens'}],login:'glab auth login',git:true,path:'/opt/homebrew/bin/glab'},
+ {key:'vercel',kind:'cli',n:'Vercel',mono:'Ve',h:210,desc:'Deploys, domínios e variáveis de ambiente na Vercel.',command:'vercel',install:{macos:'npm i -g vercel',linux:'npm i -g vercel'},env:[{n:'VERCEL_TOKEN',label:'Token da Vercel',ph:'vercel_…',help:'Crie em Account Settings → Tokens.',link:'vercel.com/account/tokens'}],path:'/usr/local/bin/vercel'},
+ {key:'supabase',kind:'cli',n:'Supabase',mono:'Sb',h:155,desc:'Banco, migrações e funções do Supabase.',command:'supabase',install:{macos:'brew install supabase/tap/supabase',linux:'brew install supabase/tap/supabase'},env:[{n:'SUPABASE_ACCESS_TOKEN',label:'Token de acesso',ph:'sbp_…',help:'Crie em Account → Access Tokens.',link:'supabase.com/dashboard/account/tokens'}],path:'/opt/homebrew/bin/supabase'},
+ {key:'stripe',kind:'cli',n:'Stripe',mono:'St',h:275,desc:'Eventos, cobranças e webhooks do Stripe em modo de teste.',command:'stripe',install:{macos:'brew install stripe/stripe-cli/stripe',linux:'brew install stripe/stripe-cli/stripe'},env:[{n:'STRIPE_API_KEY',label:'Chave restrita (teste)',ph:'rk_test_…',help:'Use chave restrita em modo de teste, nunca a chave secreta de produção.',link:'dashboard.stripe.com/test/apikeys'}],path:'/opt/homebrew/bin/stripe'},
+ {key:'fly',kind:'cli',n:'Fly.io',mono:'Fl',h:290,desc:'Apps, máquinas e deploys na Fly.io.',command:'fly',install:{macos:'brew install flyctl',linux:'curl -L https://fly.io/install.sh | sh'},env:[{n:'FLY_API_TOKEN',label:'Token da Fly.io',ph:'fo1_…',help:'Gere com fly tokens create deploy.',link:'fly.io/user/personal_access_tokens'}],login:'fly auth login',path:'/usr/local/bin/fly'}];
+const byKey=k=>CAT.find(c=>c.key===k);
+const AGENTS=[['Renato',20],['Yardie',200],['Revisor',100]];
+
+/* estado instalado por org (no produto: GET /connectors/catalog → installed:{id}|null) */
+const INST0={
+ github:{st:'conn',ag:2,trusted:false,mode:'oauth'},
+ notion:{st:'exp',ag:1,trusted:false,mode:'oauth'},
+ playwright:{st:'ready',ag:1,trusted:true},
+ gh:{st:'conn',ag:2,trusted:false,mode:'token',secrets:['GH_TOKEN'],found:true},
+ vercel:{st:'nf',ag:1,trusted:false,mode:'token',secrets:['VERCEL_TOKEN'],found:false}};
+const INST={};Object.keys(INST0).forEach(k=>INST[k]={...INST0[k]});
+const CUSTOM0=[
+ {id:'local',n:'Servidor de teste',kind:'mcp',sub:'http · http://localhost:8787/mcp',auth:'cabeçalho',st:'—',trusted:true,ag:1},
+ {id:'fs',n:'Arquivos do projeto',kind:'mcp',sub:'stdio · npx -y @modelcontextprotocol/server-filesystem ./workspace',auth:'sem autenticação',st:'proc',trusted:false,ag:1},
+ {id:'aws',n:'AWS CLI',kind:'cli',sub:'aws · Buckets e recursos da AWS',auth:'2 variáveis',st:'ok',trusted:true,ag:1}];
+
+/* ---------- estado da tela ---------- */
+const S={sec:'connectors',st:'ok',owner:true,theme:'dark',vp:'desktop',m:'section',forced:null,edit:null,dirty:false,q:'',kind:'all'};
+const SECS=[
+ {g:'Pessoal',items:[['appearance','◐','Aparência'],['account','☺','Conta']]},
+ {g:'Workspace',items:[['workspace','▣','Geral'],['skills','✦','Skills']]},
+ {g:'Conexões',items:[['connectors','🔌','Conectores']]}];
+const LABEL=Object.fromEntries(SECS.flatMap(g=>g.items.map(i=>[i[0],i[2]])));
+const getInst=k=>S.st==='empty'?null:INST[k]||null;
+const customs=()=>S.st==='empty'?[]:CUSTOM0;
+
+/* ---------- blocos ---------- */
+const sh=(t,d,act='')=>`<div class="sh"><div><h1 id="secT">${t}</h1><p>${d}</p></div>${act}</div>`;
+const ownStrip=txt=>`<div class="strip warn own-only memonly" role="note">🔒 <span class="sp">${txt}</span></div>`;
+const sw=(on,lab)=>`<button class="sw${on?' on':''}" role="switch" aria-checked="${!!on}" aria-label="${lab}" data-sw></button>`;
+const seg=(bind,opts,cur)=>`<div class="sg" role="radiogroup" data-bind="${bind}">${opts.map(([v,l])=>`<button role="radio" aria-checked="${v===cur}" data-val="${v}" class="${v===cur?'on':''}">${l}</button>`).join('')}</div>`;
+const errBar=txt=>`<div class="errbar" role="alert">⚠ <span class="sp" style="flex:1">${txt}</span><button class="btn sec2 sm" data-retry>Tentar de novo</button></div>`;
+const chev='<span class="go" aria-hidden="true">›</span>';
+const mono=(c,lg)=>`<span class="mono-ico${lg?' lg':''}" style="--h:${c.h}" aria-hidden="true">${c.mono}</span>`;
+const kindTag=k=>`<span class="kind">${k==='mcp'?'MCP':'CLI'}</span>`;
+const secretSet=(n,aria)=>`<div class="secret"><span class="sec-set">•••• definido</span><button class="btn sec2 sm" data-act="swap" aria-label="Trocar ${esc(aria||n)}">Trocar</button></div>`;
+const codebox=t=>`<div class="codebox"><code>${esc(t)}</code><button class="btn sec2 sm" data-copy="${esc(t)}" aria-label="Copiar comando">Copiar</button></div>`;
+const rof=(l,v)=>`<div class="rof">${l}<div class="v">${esc(v)}<i title="Definido pelo catálogo" aria-label="somente leitura">🔒</i></div></div>`;
+
+/* estado → selo e ação do cartão */
+function stateOf(c){const i=getInst(c.key);
+ if(!i)return{k:'none',tag:'<span class="tag n">Não adicionado</span>'};
+ if(i.st==='conn')return{k:'conn',tag:'<span class="tag ok"><i class="dot ok"></i>Conectado</span>'};
+ if(i.st==='ready')return{k:'conn',tag:'<span class="tag ok"><i class="dot ok"></i>Pronto</span>'};
+ if(i.st==='exp')return{k:'exp',tag:'<span class="tag warn"><i class="dot warn"></i>Expirado</span>'};
+ return{k:'nf',tag:'<span class="tag warn"><i class="dot warn"></i>Instalado · não encontrado na máquina</span>'}}
+function actOf(c,s){
+ if(!S.owner)return s.k==='none'?'<span class="hint">Só o dono adiciona</span>':`<button class="btn sec2 sm" data-open="${c.key}">Ver</button>`;
+ if(s.k==='none'){
+  if(c.kind==='mcp'&&c.auth==='oauth')return`<button class="btn pri sm" data-quick="${c.key}">Conectar</button>`;
+  if(c.key==='playwright')return`<button class="btn pri sm" data-quick="${c.key}">Adicionar</button>`;
+  return`<button class="btn pri sm" data-add="${c.key}">Adicionar</button>`}
+ if(s.k==='exp')return`<button class="btn pri sm" data-reconn="${c.key}">Reconectar</button>`;
+ return`<button class="btn sec2 sm" data-open="${c.key}">Abrir</button>`}
+function card(c,i){const s=stateOf(c),inst=s.k!=='none';
+ return`<div class="card${inst?' click':''}${S.edit&&S.edit.key===c.key?' picked':''}" role="listitem" ${inst?`tabindex="0" data-open="${c.key}"`:''} style="animation-delay:${Math.min(i,8)*25}ms" aria-label="${esc(c.n)}">
+  <div class="top">${mono(c)}<b>${esc(c.n)}</b>${kindTag(c.kind)}</div><p>${esc(c.desc)}</p><div class="ft">${s.tag}${actOf(c,s)}</div></div>`}
+const galSkel=()=>`<div class="gal" aria-busy="true" aria-label="Carregando catálogo">${Array.from({length:6},()=>'<div class="cskel"></div>').join('')}</div>`;
+const skelRows=n=>`<div class="tbl" aria-busy="true" aria-label="Carregando">${Array.from({length:n},(_,i)=>`<div class="lskel"><div class="skel c"></div><div style="flex:1;display:grid;gap:6px"><div class="skel" style="width:${40+i*8}%"></div><div class="skel" style="width:${60-i*6}%;height:10px"></div></div></div>`).join('')}</div>`;
+
+/* ---------- seção Conectores ---------- */
+function gallery(){
+ const q=S.q.trim().toLowerCase();
+ const match=c=>(S.kind==='all'||c.kind===S.kind)&&(!q||(c.n+' '+c.desc+' '+(c.command||'')).toLowerCase().includes(q));
+ const group=(k,t)=>{const l=CAT.filter(c=>c.kind===k&&match(c));return l.length?`<div class="gt">${t} <span class="cnt">· ${l.length}</span></div><div class="gal" role="list" aria-label="${t}">${l.map(card).join('')}</div>`:''};
+ let html=group('mcp','MCPs')+group('cli','CLIs');
+ if(!html)html=`<div class="empty nores" role="status"><div class="ill">⌕</div><h3>Nada encontrado</h3><p>Nenhum conector do catálogo combina com “${esc(S.q)}”. Se o serviço não estiver na lista, cadastre um conector personalizado.</p>${S.owner?'<button class="btn sec2" data-cus>＋ Conector personalizado</button>':'<p class="ask">Peça ao dono do workspace para cadastrar um conector personalizado.</p>'}</div>`;
+ return html}
+function customTable(){
+ const L=customs();
+ const act=S.owner&&S.st==='ok'?'<button class="btn sec2 sm own" data-cus>＋ Personalizado</button>':'';
+ let body;
+ if(S.st==='load')body=skelRows(2);
+ else if(S.st==='err')body=errBar('Não foi possível carregar os conectores personalizados.');
+ else if(!L.length)body=`<div class="empty" style="padding:32px 24px"><div class="ill">＋</div><h3>Nenhum conector personalizado</h3><p>Use quando o serviço não está no catálogo: um MCP por URL ou comando, ou uma CLI qualquer com suas variáveis secretas.</p>${S.owner?'<button class="btn sec2" data-cus>＋ Personalizado</button>':'<p class="ask">Peça ao dono do workspace para cadastrar um conector personalizado.</p>'}</div>`;
+ else body=`<div class="tbl" style="--cols:minmax(0,2.4fr) minmax(0,1.2fr) minmax(0,1.1fr) 64px 14px" role="list"><div class="lh" aria-hidden="true"><span>Conector</span><span>Tipo</span><span>Estado</span><span>Agentes</span><span></span></div>${L.map(x=>{
+   const st=x.st==='ok'?'<span class="tag ok">instalada</span>':x.st==='proc'?'<span class="tag n">processo local</span>':'<span class="hint dash">—</span>';
+   return`<div class="lr${S.edit&&S.edit.cid===x.id?' picked':''}" role="listitem" tabindex="0" data-copen="${x.id}"><div class="c1"><span class="ico">${x.kind==='mcp'?'🔌':'›_'}</span><div class="m"><b>${esc(x.n)}</b><small>${esc(x.sub)}</small></div></div><div class="cc2"><span class="tag n">${x.kind==='mcp'?'MCP':'CLI'}</span>${x.trusted?'<span class="tag ok">confiável</span>':''}</div><div class="cc3">${st}</div><div class="cc4">${x.ag} <span class="cl">${x.ag===1?'agente':'agentes'}</span></div>${chev}</div>`}).join('')}</div>`;
+ return`<div class="gt" style="margin-top:36px">Conectores personalizados <span class="sp"></span>${act}</div><p class="hint" style="margin:-4px 0 12px">O cadastro manual de antes: qualquer MCP ou CLI que não esteja no catálogo. Os formulários são os do wireframe 08.</p>${body}`}
+function secConnectors(){
+ const showTools=S.st==='ok'||S.st==='empty';
+ const tools=showTools?`<div class="tools"><div class="search"><input class="in" id="q" type="search" value="${esc(S.q)}" placeholder="Buscar conector (ex.: github, deploy…)" aria-label="Buscar conector"></div>${seg('kind',[['all','Todos'],['mcp','MCP'],['cli','CLI']],S.kind)}</div>`:'';
+ let g;
+ if(S.st==='load')g=`<div class="gt">Disponíveis</div>${galSkel()}`;
+ else if(S.st==='err')g=`<div class="gt">Disponíveis</div>${errBar('Não foi possível carregar o catálogo de conectores.')}`;
+ else g=`<div class="gt">Disponíveis <span class="cnt">· ${CAT.length} no catálogo</span></div>${tools}${gallery()}`;
+ return sh('Conectores','Serviços que os agentes podem usar. Escolha no catálogo: o dono só instala (quando for CLI) e conecta. Cada agente escolhe quais usar.')+ownStrip('Só o dono do workspace adiciona, edita e remove conectores. Você vê o catálogo e o estado de cada um.')+g+customTable()+`<p class="note">Segredos (tokens, chaves, variáveis) ficam cifrados no servidor e nunca voltam para o navegador — só “•••• definido”. Credenciais de CLI entram apenas no processo da própria CLI.</p>`}
+function secOther(){return sh(LABEL[S.sec]||'Seção','Sem mudanças neste wireframe.')+`<div class="empty"><div class="ill">▣</div><h3>Igual ao wireframe 08</h3><p>Esta seção não muda. Veja <code>08-configuracoes.html</code>. Aqui o foco é <b>Conectores</b>.</p><button class="btn sec2" data-goconn>Ir para Conectores</button></div>`}
+const RENDER=k=>k==='connectors'?secConnectors():secOther();
+
+/* ---------- agentes que usam ---------- */
+const agList=n=>n?AGENTS.slice(0,n).map(([a,h])=>`<div class="agrow"><span class="av" style="--h:${h}">${a[0]}</span><span>${a}</span></div>`).join(''):'<p class="hint">Nenhum agente usa este conector ainda. Cada agente escolhe em <b>Agentes → Conexões</b>.</p>';
+
+/* ---------- modal: adicionar preset ---------- */
+let addKey=null;
+function installBlock(c){const os=S.os||'macos';return`<div class="step"><div class="sn"><em>1</em>Instalar no computador do agente</div>
+ <div class="sg" role="radiogroup" data-bind="os" style="justify-self:start">${[['macos','macOS'],['linux','Linux']].map(([v,l])=>`<button role="radio" aria-checked="${v===os}" data-val="${v}" class="${v===os?'on':''}">${l}</button>`).join('')}</div>
+ <div id="instCmd">${codebox(c.install[os])}</div>
+ <span class="hint">Copie e rode no terminal do computador onde o agente roda (o runner). O Agents Yard <b>nunca executa</b> este comando por você.</span>
+ <div class="vstat" id="vst" aria-live="polite"><span class="hint">verificando no computador…</span></div></div>`}
+function verify(c,force){const vs=$('#vst');if(!vs)return;vs.innerHTML='<span class="hint">verificando no computador…</span>';
+ clearTimeout(window._vt);window._vt=setTimeout(()=>{const ok=(window._vtry=(window._vtry||0)+1)>1||c.found;
+  vs.innerHTML=ok?`<span class="tag ok">instalada</span><span class="hint mono">${c.path}</span>`:`<span class="tag dan">não encontrado</span><span class="hint">no computador do runner — instale e verifique de novo (você pode adicionar assim mesmo)</span><button class="btn ghost sm" data-act="verify" style="margin-left:auto">Verificar de novo</button>`;
+  if(ok)vs.dataset.found='1';else delete vs.dataset.found},force?700:900)}
+function credBlock(c,mode){
+ const f=c.env[0];
+ const tokenBox=`<label class="f">${f.label} <span class="mono hint">${f.n}</span><input class="in" type="password" id="credIn" placeholder="${f.ph}" autocomplete="off"><span class="hint">${f.help} <a class="helplink" href="#" onclick="return false">Onde pegar ↗ ${f.link}</a></span></label>`;
+ if(!c.login)return`<div class="step"><div class="sn"><em>2</em>Credencial</div>${tokenBox}</div>`;
+ return`<div class="step"><div class="sn"><em>2</em>Credencial</div><div class="opt3" role="radiogroup" aria-label="Como autenticar">
+  <label class="rd"><input type="radio" name="cm" value="token" ${mode==='token'?'checked':''}><span><b>Usar um token</b><small>Guardado cifrado aqui e entregue só ao processo de <code>${c.command}</code>.</small></span></label>
+  <label class="rd"><input type="radio" name="cm" value="login" ${mode==='login'?'checked':''}><span><b>Já fiz login na máquina</b><small>Use o login existente no computador do agente. Nada é guardado aqui.</small></span></label></div>
+  <div data-cm="token" ${mode==='token'?'':'hidden'}>${tokenBox}</div>
+  <div data-cm="login" ${mode==='login'?'':'hidden'}><span class="hint">Rode no terminal do computador do agente (uma vez):</span>${codebox(c.login)}</div></div>`}
+function optsBlock(c){return`<div class="step"><div class="sn"><em>3</em>Opções</div>
+ <div class="swrow"><div>Confiável<small>Comandos <code>${c.command} …</code> rodam sem pedir aprovação do Bash. Desligado por padrão.</small></div>${sw(false,'Confiável')}</div>
+ ${c.git?`<div class="strip info">🔑 <span class="sp"><b>Pode ser credencial Git de time dev.</b> Depois de adicionar, um Time Dev pode usar esta CLI para <code>clone</code>/<code>push</code> (configure em Agentes → Times).</span></div>`:''}</div>`}
+function openAdd(key){const c=byKey(key);if(!c||!S.owner)return;addKey=key;S.os='macos';window._vtry=0;
+ $('#addHead').innerHTML=`${mono(c,1)}<div><h3 id="addT">${c.kind==='cli'?'Adicionar':'Conectar'} ${esc(c.n)}</h3><small>${c.kind==='cli'?'CLI':'MCP'} do catálogo · ${esc(c.desc)}</small></div><button class="icon-btn" data-close aria-label="Fechar">✕</button>`;
+ let b='',ok='Adicionar';
+ if(c.kind==='cli'){
+  b=installBlock(c)+credBlock(c,c.login&&c.key==='gh'?'login':'token')+optsBlock(c)+`<div class="rof">Definido pelo catálogo<div class="v">${esc(c.command)}<i>🔒</i></div></div>`;ok=`Adicionar ${c.command}`;
+ }else{
+  const fixed=c.transport==='http'?rof('URL do servidor',c.url)+rof('Transporte','http'):rof('Comando',c.cmd+' '+c.args)+rof('Transporte','stdio');
+  let auth='';
+  if(c.auth==='oauth+header'){auth=`<div class="step"><div class="sn"><em>1</em>Como autenticar</div><div class="opt3" role="radiogroup" aria-label="Como autenticar">
+   <label class="rd"><input type="radio" name="am" value="oauth" checked><span><b>Entrar com o GitHub (recomendado)</b><small>Abre o login do GitHub. O token renova sozinho.</small></span></label>
+   <label class="rd"><input type="radio" name="am" value="pat"><span><b>Token de acesso pessoal</b><small>Você mesmo controla escopos e validade.</small></span></label></div>
+   <div data-am="pat" hidden><label class="f">${c.field.label}<input class="in" type="password" id="credIn" placeholder="${c.field.ph}" autocomplete="off"><span class="hint">${c.field.help} <a class="helplink" href="#" onclick="return false">Onde pegar ↗ ${c.field.link}</a></span></label></div></div>`;ok='Conectar com o GitHub'}
+  else if(c.auth==='header-opt'){auth=`<div class="step"><div class="sn"><em>1</em>Chave de API <span class="tag n">opcional</span></div><label class="f">${c.field.label}<input class="in" type="password" id="credIn" placeholder="${c.field.ph}" autocomplete="off"><span class="hint">${c.field.help} <a class="helplink" href="#" onclick="return false">Onde pegar ↗ ${c.field.link}</a></span></label></div>`}
+  b=`<div class="step"><div class="sn">O que será adicionado <span class="hint">· campos do catálogo, não editáveis</span></div><div class="fg" style="gap:10px">${fixed}</div></div>`+auth+`<div class="step"><div class="sn"><em>${auth?'2':'1'}</em>Opções</div><div class="swrow"><div>Confiável<small>Ferramentas deste MCP rodam sem pedir aprovação. Desligado por padrão.</small></div>${sw(false,'Confiável')}</div></div>`;
+ }
+ $('#addBody').innerHTML=b;$('#addOk').textContent=ok;$('#addOk').dataset.mode='';$('#addOk').disabled=false;
+ if(c.kind==='cli')verify(c);
+ syncAdd();openM('mAdd')}
+function syncAdd(){const c=byKey(addKey);if(!c)return;const btn=$('#addOk'),inp=$('#credIn');
+ if(c.kind==='cli'){const cm=($('input[name=cm]:checked')||{}).value||'token';const need=cm==='token'&&inp&&!inp.value.trim();btn.disabled=!!need}
+ else if(c.auth==='oauth+header'){const pat=($('input[name=am]:checked')||{}).value==='pat';btn.textContent=pat?'Adicionar com token':'Conectar com o GitHub';btn.disabled=pat&&!inp.value.trim()}
+ else btn.disabled=false}
+$('#addOk').onclick=function(){const c=byKey(addKey);if(!c)return;const trusted=$('#addBody .sw.on')!=null;
+ const isOauth=c.kind==='mcp'&&(c.auth==='oauth'||(c.auth==='oauth+header'&&($('input[name=am]:checked')||{}).value==='oauth'));
+ if(isOauth){toast(`🔐 Abrindo o login de <b>${esc(c.n)}</b> no provedor…`);}
+ busy(this,()=>{closeM($('#mAdd'));
+  if(c.kind==='cli'){const found=!!($('#vst')&&$('#vst').dataset.found);const cm=($('input[name=cm]:checked')||{}).value;
+   INST[c.key]={st:found?'conn':'nf',ag:0,trusted,mode:cm||'token',secrets:cm==='login'?[]:[c.env[0].n],found};
+   toast(found?`✓ <b>${esc(c.n)}</b> adicionada`:`✓ <b>${esc(c.n)}</b> adicionada · <span class="hint">instale <code>${c.command}</code> no computador para usar</span>`)}
+  else{INST[c.key]={st:c.auth==='none'?'ready':'conn',ag:0,trusted,mode:isOauth?'oauth':'token',secrets:isOauth?[]:[c.field?c.field.n:'']};toast(`✓ <b>${esc(c.n)}</b> ${isOauth?'conectado':'adicionado'}`)}
+  S.st='ok';render(true)},isOauth?1500:900)};
+
+/* ---------- painel: preset instalado ---------- */
+function banner(c,i){
+ if(i.st==='conn'||i.st==='ready')return`<div class="strip" style="margin-bottom:14px"><span style="color:var(--ok)">●</span><span class="sp">${c.kind==='mcp'&&i.mode==='oauth'?'Conectado · o token renova sozinho':c.kind==='cli'?'Instalada e autenticada na máquina':'Pronto para usar'}</span></div>`;
+ if(i.st==='exp')return`<div class="strip warn" style="margin-bottom:14px">⚠ <span class="sp">Autorização expirada. Os agentes que usam este MCP ficam sem ele até reconectar.</span><button class="btn pri sm own" data-reconn="${c.key}">Reconectar</button></div>`;
+ return`<div class="strip warn" style="margin-bottom:14px">⚠ <span class="sp"><code>${c.command}</code> não foi encontrado no computador do agente. Instale com o comando abaixo e use “Verificar de novo”.</span></div>`}
+function openPanel(key){const c=byKey(key),i=getInst(key);if(!c||!i)return;
+ S.edit={key};S.dirty=false;$('#eTitle').textContent=c.n;
+ const fixed=c.kind==='mcp'?(c.transport==='http'?rof('URL do servidor',c.url):rof('Comando',c.cmd+' '+c.args))+rof('Transporte',c.transport):rof('Comando',c.command);
+ const secrets=(i.secrets||[]).filter(Boolean).map(n=>{const f=c.kind==='cli'?c.env[0]:c.field;return`<div class="f">${esc(f?f.label:n)} <span class="mono hint">${esc(n)}</span>${secretSet(n,n)}${f?`<span class="hint">${esc(f.help)} <a class="helplink" href="#" onclick="return false">Onde pegar ↗</a></span>`:''}</div>`}).join('');
+ const noSecret=c.kind==='cli'&&i.mode==='login'?`<div class="strip">🔑 <span class="sp">Usa o login já feito no computador (<code>${c.login}</code>). Nada guardado aqui.</span></div>`:c.kind==='mcp'&&i.mode==='oauth'?'<div class="strip">🔐 <span class="sp">Autenticado por OAuth. O token fica cifrado e renova sozinho.</span></div>':'';
+ const cli=c.kind==='cli'?`<div class="sect"><div class="k">Binário na máquina</div><div class="vstat" id="vst" aria-live="polite">${i.found?`<span class="tag ok">instalada</span><span class="hint mono">${c.path}</span><span class="hint">no computador de @renato</span>`:`<span class="tag dan">não encontrado</span><span class="hint">no computador de @renato</span>`}<button class="btn ghost sm" data-act="verifyp" style="margin-left:auto">Verificar de novo</button></div>
+  <details class="adv" ${i.found?'':'open'}><summary>Como instalar</summary><div class="fg" style="gap:8px;margin-top:8px"><div class="sg" role="radiogroup" data-bind="os2" style="justify-self:start">${[['macos','macOS'],['linux','Linux']].map(([v,l])=>`<button role="radio" aria-checked="${v==='macos'}" data-val="${v}" class="${v==='macos'?'on':''}">${l}</button>`).join('')}</div><div id="instCmd">${codebox(c.install.macos)}</div></div></details></div>`:'';
+ $('#eBody').innerHTML=`${S.owner?'':'<div class="strip warn" style="margin-bottom:14px" role="note">🔒 <span class="sp">Somente leitura. Só o dono do workspace edita.</span></div>'}
+ <div style="display:flex;gap:12px;align-items:center;margin-bottom:14px">${mono(c,1)}<div style="flex:1;min-width:0"><b style="font-size:15px">${esc(c.n)}</b> ${kindTag(c.kind)}<div class="hint">${esc(c.desc)}</div></div></div>${banner(c,i)}
+ <fieldset ${S.owner?'':'disabled'}><div class="fg" data-form="preset">
+  <div class="sect"><div class="k">Definido pelo catálogo</div>${fixed}<span class="hint">Não editável: atualizar o catálogo não altera o que já foi adicionado.</span></div>
+  <label class="f">Nome exibido<input class="in" value="${esc(c.n)}"><span class="hint">É como aparece para os agentes.</span></label>
+  ${cli}
+  <div class="sect"><div class="k">Segredos</div>${secrets||noSecret||'<p class="hint">Este conector não usa segredo.</p>'}</div>
+  <div class="swrow"><div>Confiável<small>${c.kind==='cli'?`Comandos <code>${c.command} …</code> rodam sem pedir aprovação do Bash.`:'Ferramentas deste MCP rodam sem pedir aprovação.'}</small></div>${sw(i.trusted,'Confiável')}</div>
+  ${c.git?'<div class="strip info">🔑 <span class="sp">Pode ser <b>credencial Git de time dev</b> (clone/push).</span></div>':''}
+  <div class="sect"><div class="k">Agentes que usam <span class="hint" style="text-transform:none;letter-spacing:0;font-weight:500">· ${i.ag}</span></div><div class="pick" style="padding:2px 12px">${agList(i.ag)}</div></div></div></fieldset>
+ <div class="danger own"><b>Remover ${esc(c.n)}</b><p>Volta ao catálogo como “Não adicionado”. Apaga os segredos guardados e desliga o conector em ${i.ag} ${i.ag===1?'agente':'agentes'}.</p><button class="btn dan" data-act="del" data-n="${esc(c.n)}" data-key="${c.key}">Remover ${esc(c.n)}</button></div>`;
+ $('#eFoot').innerHTML=S.owner?`<button class="btn pri" id="eSave" disabled>Salvar</button><button class="btn ghost" id="eDiscard" disabled>Descartar</button>`:`<button class="btn sec2" data-close-edit>Fechar</button>`;
+ app.dataset.edit='true';render(true);$('#eBody').scrollTop=0}
+function openCustom(id){const x=CUSTOM0.find(v=>v.id===id);if(!x)return;S.edit={cid:id};S.dirty=false;$('#eTitle').textContent=x.n;
+ $('#eBody').innerHTML=`${S.owner?'':'<div class="strip warn" style="margin-bottom:14px" role="note">🔒 <span class="sp">Somente leitura. Só o dono do workspace edita.</span></div>'}<fieldset ${S.owner?'':'disabled'}><div class="fg">
+  <div class="strip info">✎ <span class="sp">Conector personalizado: todos os campos são editáveis. O formulário completo é o do wireframe 08.</span></div>
+  <label class="f">Nome<input class="in" value="${esc(x.n)}"></label>
+  <label class="f">${x.kind==='mcp'?'URL ou comando':'Comando'}<input class="in mono" value="${esc(x.sub.split(' · ')[x.kind==='mcp'?1:0])}"></label>
+  <div class="f">${x.kind==='mcp'?'Cabeçalho / variáveis':'Variáveis secretas'}${secretSet('valor')}</div>
+  <div class="swrow"><div>Confiável<small>Roda sem pedir aprovação.</small></div>${sw(x.trusted,'Confiável')}</div>
+  <div class="sect"><div class="k">Agentes que usam</div><div class="pick" style="padding:2px 12px">${agList(x.ag)}</div></div></div></fieldset>
+ <div class="danger own"><b>Excluir ${esc(x.n)}</b><p>Remove do cadastro e das credenciais guardadas.</p><button class="btn dan" data-act="delc" data-n="${esc(x.n)}" data-id="${id}">Excluir ${esc(x.n)}</button></div>`;
+ $('#eFoot').innerHTML=S.owner?`<button class="btn pri" id="eSave" disabled>Salvar</button><button class="btn ghost" id="eDiscard" disabled>Descartar</button>`:`<button class="btn sec2" data-close-edit>Fechar</button>`;
+ app.dataset.edit='true';render(true);$('#eBody').scrollTop=0}
+function closeEdit(force){
+ if(S.dirty&&!force)return confirmDlg('Descartar alterações?','<p class="hint">As mudanças não salvas neste painel serão perdidas.</p>','Descartar',()=>closeEdit(true));
+ S.edit=null;S.dirty=false;app.dataset.edit='false';render(true)}
+const markDirty=()=>{if(!S.edit||!S.owner)return;S.dirty=true;$('#eSave')&&($('#eSave').disabled=false);$('#eDiscard')&&($('#eDiscard').disabled=false)};
+
+/* ---------- modal: personalizado ---------- */
+function openCustomNew(){if(!S.owner)return;
+ $('#cusBody').innerHTML=`<div class="fg" data-form="custom" data-ckind="mcp" data-auth="none">
+  <div class="f">Tipo${seg('ckind',[['mcp','MCP'],['cli','CLI']],'mcp')}</div>
+  <label class="f">Nome<input class="in" placeholder="ex.: Meu servidor"></label>
+  <label class="f only-mcp">URL do servidor ou comando<input class="in mono" placeholder="https://…/mcp  ou  npx …"></label>
+  <div class="f only-mcp">Autenticação${seg('auth',[['none','Nenhuma'],['header','Cabeçalho'],['oauth','OAuth']],'none')}</div>
+  <label class="f only-cli">Comando<input class="in mono" placeholder="aws"><span class="hint">Só o binário. É o que o agente digita no Bash.</span></label>
+  <label class="f only-cli">Variável secreta<input class="in" type="password" placeholder="valor secreto"></label>
+  <div class="swrow"><div>Confiável<small>Roda sem pedir aprovação. Use só no que você controla.</small></div>${sw(false,'Confiável')}</div>
+  <p class="hint">Formulário completo (stdio, argumentos, variáveis, Avançado do OAuth) como no wireframe 08.</p></div>`;
+ $('#cusOk').textContent='Criar MCP';openM('mCus')}
+$('#cusOk').onclick=function(){const f=$('#cusBody [data-form]');const nm=f.querySelector('.in').value.trim()||'novo';busy(this,()=>{closeM($('#mCus'));toast(`✓ <b>${esc(nm)}</b> criado`)},800)};
+
+/* ---------- modal util / toast ---------- */
+const openM=id=>{const m=$('#'+id);m.classList.add('show');setTimeout(()=>{const f=m.querySelector('input:not([type=radio]),textarea,button.btn.pri');f&&f.focus()},50)};
+const closeM=m=>m.classList.remove('show');
+$$('[data-close]').forEach(b=>b.onclick=()=>closeM(b.closest('.scrim')));
+document.addEventListener('click',e=>{const b=e.target.closest('#addHead [data-close]');if(b)closeM($('#mAdd'))});
+$$('.scrim').forEach(s=>s.addEventListener('mousedown',e=>{if(e.target===s&&s.id!=='mCf')closeM(s)}));
+document.addEventListener('keydown',e=>{if(e.key!=='Escape')return;const m=$$('.scrim.show').pop();if(m)return closeM(m);if(S.edit)closeEdit()});
+let cfFn=null;
+function confirmDlg(t,b,l,fn){$('#cfT').textContent=t;$('#cfB').innerHTML=b;$('#cfOk').textContent=l;cfFn=fn;openM('mCf')}
+$('#cfOk').onclick=function(){busy(this,()=>{closeM($('#mCf'));cfFn&&cfFn()},400)};
+function busy(btn,fn,ms=800){btn.classList.add('loading');setTimeout(()=>{btn.classList.remove('loading');fn()},ms)}
+function toast(h){const t=document.createElement('div');t.className='toast';t.innerHTML=h;$('#toasts').append(t);setTimeout(()=>t.remove(),3400)}
+const copy=t=>{try{navigator.clipboard&&navigator.clipboard.writeText(t)}catch(_){}toast('✓ Comando copiado')};
+
+/* ---------- interações delegadas ---------- */
+document.addEventListener('click',e=>{
+ const cp=e.target.closest('[data-copy]');if(cp){copy(cp.dataset.copy);cp.textContent='Copiado ✓';setTimeout(()=>cp.textContent='Copiar',1400);return}
+ const sg=e.target.closest('.sg[data-bind] button');
+ if(sg){const bar=sg.parentElement,f=bar.closest('[data-form]'),bind=bar.dataset.bind;
+  bar.querySelectorAll('button').forEach(b=>{b.classList.toggle('on',b===sg);b.setAttribute('aria-checked',b===sg)});
+  if(bind==='kind'){S.kind=sg.dataset.val;render(true)}
+  else if(bind==='os'||bind==='os2'){const c=byKey(bind==='os'?addKey:S.edit&&S.edit.key);S.os=sg.dataset.val;if(c)$('#instCmd').innerHTML=codebox(c.install[sg.dataset.val])}
+  else if(f){f.dataset[bind]=sg.dataset.val;if(bind==='ckind'){$('#cusOk').textContent=sg.dataset.val==='mcp'?'Criar MCP':'Criar CLI'}markDirty()}
+  return}
+ const w=e.target.closest('button[data-sw]');if(w){const o=w.classList.toggle('on');w.setAttribute('aria-checked',o);markDirty();return}
+ const a=e.target.closest('[data-act]');
+ if(a){const k=a.dataset.act;
+  if(k==='swap'){const s=a.parentElement;s.innerHTML='<input class="in" type="password" placeholder="novo valor" aria-label="Novo valor"><button class="btn ghost sm" data-act="cancelswap">Cancelar troca</button>';s.firstChild.focus();markDirty()}
+  else if(k==='cancelswap'){const s=a.parentElement;s.innerHTML='<span class="sec-set">•••• definido</span><button class="btn sec2 sm" data-act="swap">Trocar</button>'}
+  else if(k==='verify'){verify(byKey(addKey),true)}
+  else if(k==='verifyp'){const c=byKey(S.edit.key),i=getInst(c.key),vs=$('#vst');vs.innerHTML='<span class="hint">verificando no computador…</span>';setTimeout(()=>{i.found=true;if(i.st==='nf')i.st='conn';vs.innerHTML=`<span class="tag ok">instalada</span><span class="hint mono">${c.path}</span><span class="hint">no computador de @renato</span><button class="btn ghost sm" data-act="verifyp" style="margin-left:auto">Verificar de novo</button>`;render(true);toast(`✓ <code>${c.command}</code> encontrada`)},900)}
+  else if(k==='del')confirmDlg(`Remover “${a.dataset.n}”?`,'<p class="hint">Apaga os segredos guardados e desliga o conector nos agentes. O item volta ao catálogo como “Não adicionado”. Não dá para desfazer.</p>','Remover',()=>{delete INST[a.dataset.key];closeEdit(true);toast(`🗑 ${esc(a.dataset.n)} removido`)});
+  else if(k==='delc')confirmDlg(`Excluir “${a.dataset.n}”?`,'<p class="hint">Remove o cadastro e as credenciais guardadas. Não dá para desfazer.</p>','Excluir',()=>{const ix=CUSTOM0.findIndex(v=>v.id===a.dataset.id);if(ix>=0)CUSTOM0.splice(ix,1);closeEdit(true);toast(`🗑 ${esc(a.dataset.n)} excluído`)});
+  return}
+ const r=e.target.closest('[data-reconn]');
+ if(r){e.stopPropagation();const c=byKey(r.dataset.reconn);toast(`🔐 Abrindo o login de <b>${esc(c.n)}</b> no provedor…`);busy(r,()=>{INST[c.key].st='conn';toast(`✓ <b>${esc(c.n)}</b> conectado`);render(true);if(S.edit&&S.edit.key===c.key)openPanel(c.key)},1400);return}
+ const q=e.target.closest('[data-quick]');
+ if(q){e.stopPropagation();const c=byKey(q.dataset.quick);const oa=c.kind==='mcp'&&c.auth==='oauth';if(oa)toast(`🔐 Abrindo o login de <b>${esc(c.n)}</b> no provedor…`);
+  busy(q,()=>{if(S.st==='empty')S.st='ok';INST[c.key]={st:oa?'conn':'ready',ag:0,trusted:false,mode:oa?'oauth':'none'};toast(`✓ <b>${esc(c.n)}</b> ${oa?'conectado':'adicionado'}`);render(true)},oa?1500:700);return}
+ const ad=e.target.closest('[data-add]');if(ad){e.stopPropagation();openAdd(ad.dataset.add);return}
+ if(e.target.closest('[data-cus]')){e.stopPropagation();openCustomNew();return}
+});
+document.addEventListener('input',e=>{if(e.target.closest('#eBody'))markDirty();if(e.target.id==='credIn')syncAdd()});
+document.addEventListener('change',e=>{
+ if(e.target.name==='cm'){$$('[data-cm]').forEach(d=>d.hidden=d.dataset.cm!==e.target.value);syncAdd()}
+ if(e.target.name==='am'){$$('[data-am]').forEach(d=>d.hidden=e.target.value!=='pat');syncAdd()}});
+$('#eFoot').addEventListener('click',e=>{
+ if(e.target.closest('#eSave')){busy($('#eSave'),()=>{S.dirty=false;$('#eSave').disabled=true;$('#eDiscard').disabled=true;toast('✓ Salvo')},700)}
+ if(e.target.closest('#eDiscard')){const ed=S.edit;S.dirty=false;ed.key?openPanel(ed.key):openCustom(ed.cid)}});
+$$('[data-close-edit]').forEach(b=>b.addEventListener('click',()=>closeEdit()));
+
+/* ---------- navegação / render ---------- */
+function renderNav(){
+ $('#snav').innerHTML=SECS.map(g=>`<div class="gl" role="presentation">${g.g}</div>`+g.items.map(([id,ic,lb],i)=>`<button role="tab" class="ni${S.sec===id&&S.m==='section'||S.sec===id&&S.vp==='desktop'?' on':''}${i===0?' first':''}${i===g.items.length-1?' last':''}" id="tab-${id}" aria-selected="${S.sec===id}" aria-controls="sbody" data-sec="${id}"><span class="ic" aria-hidden="true">${ic}</span><span class="lb">${lb}</span><span class="chev" aria-hidden="true">›</span></button>`).join('')).join('')}
+function render(keepScroll){
+ app.dataset.vp=S.vp;app.dataset.m=S.m;app.dataset.owner=S.owner;document.body.dataset.vp=S.vp;
+ $('#stage').classList.toggle('phone',S.forced!==null&&S.vp==='mobile');
+ document.documentElement.dataset.theme=S.theme;
+ renderNav();
+ const mob=S.vp==='mobile';
+ $('#hTitle').textContent=mob&&S.m==='section'?LABEL[S.sec]:'Configurações';
+ $('#hBack').setAttribute('aria-label',S.m==='section'?'Voltar para Configurações':'Abrir lateral');$('#hBack').textContent=S.m==='section'?'‹':'☰';
+ $('#urlHint').textContent='/settings?tab='+S.sec+(S.sec==='connectors'&&S.kind!=='all'?'&kind='+S.kind:'');
+ const sb=$('#sbody'),y=sb.scrollTop,focusQ=document.activeElement&&document.activeElement.id==='q';
+ const cc=$('#cc');cc.innerHTML=RENDER(S.sec);cc.style.animation='none';cc.offsetHeight;cc.style.animation='';
+ if(focusQ){const q=$('#q');q&&(q.focus(),q.setSelectionRange(q.value.length,q.value.length))}
+ sb.setAttribute('aria-labelledby','tab-'+S.sec);
+ if(keepScroll)sb.scrollTop=y;
+ $$('#wSec button').forEach(b=>b.classList.toggle('on',(b.dataset.s==='connectors')===(S.sec==='connectors')));
+ $$('#wFilter button').forEach(b=>b.classList.toggle('on',b.dataset.k===S.kind));
+ $$('#wState button').forEach(b=>b.classList.toggle('on',b.dataset.st===S.st));
+ $$('#wOwn button').forEach(b=>b.classList.toggle('on',b.dataset.o===String(S.owner)));
+ $$('#wVp button').forEach(b=>b.classList.toggle('on',b.dataset.v==='desktop'?S.vp==='desktop':b.dataset.v==='mlist'?S.vp==='mobile'&&S.m==='index':S.vp==='mobile'&&S.m==='section'));
+}
+const resetEdit=()=>{if(S.edit){S.edit=null;S.dirty=false;app.dataset.edit='false'}};
+$('#snav').addEventListener('click',e=>{const b=e.target.closest('[data-sec]');if(!b)return;resetEdit();S.sec=b.dataset.sec;S.m='section';render();$('#sbody').scrollTop=0});
+$('#snav').addEventListener('keydown',e=>{if(!['ArrowDown','ArrowUp'].includes(e.key))return;const tabs=$$('.ni',$('#snav')),i=tabs.indexOf(document.activeElement);if(i<0)return;e.preventDefault();tabs[(i+(e.key==='ArrowDown'?1:-1)+tabs.length)%tabs.length].focus()});
+$('#hBack').onclick=()=>{if(S.vp!=='mobile')return;if(S.m==='section'){S.m='index';resetEdit();render()}else toast('☰ Abre a gaveta da lateral (como nas outras telas)')};
+$('#sbody').addEventListener('click',e=>{
+ if(e.target.closest('[data-goconn]')){S.sec='connectors';render();return}
+ if(e.target.closest('[data-retry]')){const b=e.target.closest('[data-retry]');busy(b,()=>{S.st='ok';render(true)},900);return}
+ if(e.target.closest('[data-reconn],[data-quick],[data-add],[data-cus]'))return;
+ const o=e.target.closest('[data-open]');if(o){openPanel(o.dataset.open);return}
+ const c=e.target.closest('[data-copen]');if(c)openCustom(c.dataset.copen)});
+$('#sbody').addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&e.target.matches('.lr,.card.click')){e.preventDefault();e.target.click()}});
+$('#sbody').addEventListener('input',e=>{if(e.target.id==='q'){S.q=e.target.value;render(true)}});
+
+/* ---------- barra do wireframe ---------- */
+$('#wSec').onclick=e=>{const b=e.target.closest('[data-s]');if(b){resetEdit();S.sec=b.dataset.s==='other'?'skills':'connectors';S.m='section';render();$('#sbody').scrollTop=0}};
+$('#wFilter').onclick=e=>{const b=e.target.closest('[data-k]');if(b){S.kind=b.dataset.k;S.sec='connectors';S.m='section';render(true)}};
+$('#wState').onclick=e=>{const b=e.target.closest('[data-st]');if(b){resetEdit();S.st=b.dataset.st;S.sec='connectors';S.m='section';render()}};
+$('#wOwn').onclick=e=>{const b=e.target.closest('[data-o]');if(b){S.owner=b.dataset.o==='true';if(S.edit){const ed=S.edit;ed.key?openPanel(ed.key):openCustom(ed.cid)}else render(true)}};
+$('#wVp').onclick=e=>{const b=e.target.closest('[data-v]');if(!b)return;const v=b.dataset.v;
+ if(v==='desktop'){S.forced=null;S.vp=mq.matches?'mobile':'desktop';S.m='section'}else{S.forced=true;S.vp='mobile';S.m=v==='mlist'?'index':'section'}
+ resetEdit();render()};
+$('#bTheme').onclick=()=>{S.theme=S.theme==='dark'?'light':'dark';render(true)};
+$('#bRail').onclick=function(){const r=app.dataset.rail!=='true';app.dataset.rail=r;this.classList.toggle('on',r)};
+$('#sbCollapse').onclick=()=>$('#bRail').click();
+function demo(d){S.sec='connectors';if(S.m==='index')S.m='section';if(S.st!=='ok'&&S.st!=='empty')S.st='ok';render();
+ if(d==='cli')openAdd('gh');else if(d==='cli2')openAdd('vercel');else if(d==='mcpt')openAdd('context7');else if(d==='mcpo')openAdd('github');
+ else if(d==='panel'){if(S.st==='empty')S.st='ok';openPanel('gh')}else if(d==='custom')openCustomNew()}
+$('.wf').addEventListener('click',e=>{const b=e.target.closest('[data-demo]');if(b)demo(b.dataset.demo)});
+const mq=matchMedia('(max-width:767px)');
+const sync=()=>{if(S.forced===null){const was=S.vp;S.vp=mq.matches?'mobile':'desktop';if(was!==S.vp)S.m=S.vp==='mobile'?'index':'section';render(true)}};
+mq.addEventListener('change',sync);
+if(mq.matches){S.vp='mobile';S.m='index'}
+/* atalho: 09-catalogo-conectores.html#st=empty|load|err&own=false&vp=mlist|msec&theme=light&kind=cli&q=git&rail=1&edit=gh|vercel&add=gh|vercel|github|context7&cus=1 */
+(()=>{const q=new URLSearchParams(location.hash.slice(1));if(q.get('st'))S.st=q.get('st');if(q.get('own'))S.owner=q.get('own')==='true';if(q.get('theme'))S.theme=q.get('theme');if(q.get('kind'))S.kind=q.get('kind');if(q.get('q'))S.q=q.get('q');
+ if(q.get('rail')){app.dataset.rail='true';$('#bRail').classList.add('on')}
+ const v=q.get('vp');if(v==='mlist'||v==='msec'){S.forced=true;S.vp='mobile';S.m=v==='mlist'?'index':'section'}
+ render();if(q.get('edit'))openPanel(q.get('edit'));if(q.get('add'))openAdd(q.get('add'));if(q.get('cus'))openCustomNew()})();
+</script>
+</body>
+</html>
