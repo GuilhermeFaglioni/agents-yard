@@ -157,6 +157,30 @@ async function addMemberChannel(
 }
 
 describe('server API', () => {
+  it('installs a catalog preset once and never returns its secret', async () => {
+    const previousKey = process.env.SECRETS_KEY;
+    process.env.SECRETS_KEY = Buffer.alloc(32, 7).toString('base64');
+    const { db, app } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, owner.user.id);
+    const headers = { cookie: owner.cookie, origin: 'http://localhost:3000', 'content-type': 'application/json' };
+    const catalog = await app.request(`/api/orgs/${orgId}/connectors/catalog`, { headers });
+    expect(catalog.status).toBe(200);
+    expect((await catalog.json() as { connectors: unknown[] }).connectors.length).toBeGreaterThan(0);
+    const installed = await app.request(`/api/orgs/${orgId}/connectors/catalog/context7-mcp/install`, {
+      method: 'POST', headers, body: JSON.stringify({ secrets: { CONTEXT7_API_KEY: 'top-secret' } }),
+    });
+    expect(installed.status).toBe(201);
+    const dto = await installed.json() as Record<string, unknown>;
+    expect(dto).toMatchObject({ presetKey: 'context7-mcp', hasCredentials: true });
+    expect(JSON.stringify(dto)).not.toContain('top-secret');
+    const duplicate = await app.request(`/api/orgs/${orgId}/connectors/catalog/context7-mcp/install`, { method: 'POST', headers, body: '{}' });
+    expect(duplicate.status).toBe(409);
+    expect((await duplicate.json() as { error: { code: string } }).error.code).toBe('preset_already_installed');
+    if (previousKey === undefined) delete process.env.SECRETS_KEY;
+    else process.env.SECRETS_KEY = previousKey;
+  });
+
   it('03-A1/03-A2/03-A4: owner CRUDs skills, validates one scope, imports SKILL.md, and keeps metadata safe', async () => {
     const { db, app, eventBus } = await fixture();
     const published: unknown[] = [];

@@ -311,6 +311,7 @@ export const mcpServers = pgTable(
       .notNull()
       .references(() => organizations.id, { onDelete: 'cascade' }),
     name: text('name').notNull(),
+    presetKey: text('preset_key'),
     transport: text('transport').notNull(),
     trusted: boolean('trusted').notNull().default(false),
     auth: text('auth').notNull().default('none'),
@@ -334,6 +335,9 @@ export const mcpServers = pgTable(
   },
   (table) => [
     unique('mcp_servers_org_name_unique').on(table.orgId, table.name),
+    uniqueIndex('mcp_servers_org_preset_key_unique')
+      .on(table.orgId, table.presetKey)
+      .where(sql`${table.presetKey} is not null`),
     check(
       'mcp_servers_transport_check',
       sql`${table.transport} in ('http', 'stdio')`,
@@ -378,6 +382,7 @@ export const cliTools = pgTable(
       .notNull()
       .references(() => organizations.id, { onDelete: 'cascade' }),
     name: text('name').notNull(),
+    presetKey: text('preset_key'),
     command: text('command').notNull(),
     description: text('description').notNull().default(''),
     envCiphertext: text('env_ciphertext'),
@@ -387,7 +392,12 @@ export const cliTools = pgTable(
       .notNull()
       .defaultNow(),
   },
-  (table) => [unique('cli_tools_org_name_unique').on(table.orgId, table.name)],
+  (table) => [
+    unique('cli_tools_org_name_unique').on(table.orgId, table.name),
+    uniqueIndex('cli_tools_org_preset_key_unique')
+      .on(table.orgId, table.presetKey)
+      .where(sql`${table.presetKey} is not null`),
+  ],
 );
 export const cliToolMachineStatus = pgTable(
   'cli_tool_machine_status',
