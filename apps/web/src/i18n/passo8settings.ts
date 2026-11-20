@@ -24,6 +24,8 @@ export const passo8settings = {
     settingsDiscardTitle: 'Descartar alterações?',
     settingsDiscardBody:
       'Você alterou este item e ainda não salvou. Se fechar agora, as alterações se perdem.',
+    mcpColName: 'MCP',
+    skillColName: 'Skill',
     mcpColAuth: 'Autenticação',
     mcpColState: 'Estado',
     mcpLocalProcess: 'processo local',
@@ -58,6 +60,8 @@ export const passo8settings = {
     settingsDiscardTitle: 'Discard changes?',
     settingsDiscardBody:
       'You changed this item and have not saved yet. If you close now, the changes are lost.',
+    mcpColName: 'MCP',
+    skillColName: 'Skill',
     mcpColAuth: 'Authentication',
     mcpColState: 'State',
     mcpLocalProcess: 'local process',

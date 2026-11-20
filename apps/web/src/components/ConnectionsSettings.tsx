@@ -856,7 +856,7 @@ export function McpSection({
             label={t('settingsMcps')}
             cols="minmax(0,2fr) minmax(0,1.3fr) minmax(0,1.3fr) 96px 14px"
             head={[
-              t('settingsMcps'),
+              t('mcpColName'),
               t('mcpColAuth'),
               t('mcpColState'),
               t('connColAgents'),

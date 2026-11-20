@@ -685,7 +685,7 @@ export function SkillsSection({
             label={t('settingsSkills')}
             cols="minmax(0,2.4fr) minmax(0,1.2fr) minmax(0,1.1fr) 120px 14px"
             head={[
-              t('settingsSkills'),
+              t('skillColName'),
               t('skillColScope'),
               t('skillColFiles'),
               t('connColAgents'),
