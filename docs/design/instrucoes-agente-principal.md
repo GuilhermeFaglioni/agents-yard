@@ -18,6 +18,7 @@ Fontes de design, **nesta ordem de consulta**:
    - `03-agentes.html` — agentes e times, painel de edição, builder de avatar
    - `04-login-mobile.html` — login e comportamento responsivo (360px)
    - `05-estados-chat.html` — selos, aprovação, pergunta, tarefa impedida, verificando, falha, offline, toasts
+   - `08-configuracoes.html` — **Configurações** (navegação lateral por seções, listas MCPs/CLIs/Skills em tabela + painel de edição, estados, mobile); prevalece sobre as abas descritas no 07
 3. `design/design-system.md` e `design/tokens.css` / `packages/ui/src/styles/tokens.css` — tokens e componentes
    do design system (cores, raios, sombras, avatar). **Nunca usar cor/medida solta**: só tokens `--ay-*`.
 4. `docs/design/pedidos-ao-agente-principal.md` — regras de produto **novas** que as telas assumem e que o
@@ -39,6 +40,7 @@ Fontes de design, **nesta ordem de consulta**:
 - [ ] **Acessibilidade:** modal com `role="dialog"`, foco preso e devolvido; abas com `role="tablist"`;
       alvos ≥ 28px.
 - [ ] **Testes** cobrem abrir/fechar do painel, modal (Esc/foco), rolagem só no conteúdo e os estados.
+- [ ] **Configurações (`/settings`):** nav de seções agrupadas + coluna de conteúdo centrada (≤760px) com gutter nos dois lados da lateral recolhida/expandida; sem SegmentedControl de seções; cabeçalho de seção (título, descrição, 1 ação primária); listas em tabela + painel de edição; vazio/carregando/erro/não-dono; mobile lista → seção com voltar; `?tab=` preservado (conferir `08-configuracoes.html`).
 - [ ] Se a tela depende de regra de backend ainda inexistente (§4 acima), **não improvise**: sinalize e siga
       `pedidos-ao-agente-principal.md`.
 
