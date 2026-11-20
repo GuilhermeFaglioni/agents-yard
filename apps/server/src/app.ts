@@ -42,6 +42,14 @@ import type { FileOperation } from './machines/hub';
 import { MachineFileError } from './machines/hub';
 import type { EventBus, EventReference } from './realtime/events';
 import { decryptSecret, encryptSecret, secretNames } from './secrets';
+import {
+  createAuthorizationUrl,
+  discoverOAuth,
+  equalOAuthState,
+  exchangeAuthorizationCode,
+  hashOAuthState,
+  newOAuthState,
+} from '@agents-yard/engine';
 
 type Auth = ReturnType<typeof createAuth>;
 type Session = NonNullable<Awaited<ReturnType<Auth['api']['getSession']>>>;
@@ -469,7 +477,11 @@ export function createApp({
   app.get('/api/health', (c) => c.json({ status: 'ok' }));
   app.on(['GET', 'POST'], '/api/auth/*', (c) => auth.handler(c.req.raw));
   app.use('/api/*', async (c, next) => {
-    if (c.req.path === '/api/health' || c.req.path.startsWith('/api/auth/'))
+    if (
+      c.req.path === '/api/health' ||
+      c.req.path === '/api/mcp-oauth/callback' ||
+      c.req.path.startsWith('/api/auth/')
+    )
       return next();
     const session = await auth.api.getSession({ headers: c.req.raw.headers });
     if (!session)
@@ -2715,6 +2727,8 @@ export function createApp({
       trusted: z.boolean().default(false),
       url: z.string().url().optional(),
       headers: secretRecord.optional(),
+      oauthClientId: z.string().trim().min(1).max(512).optional(),
+      oauthClientSecret: z.string().min(1).max(4096).optional(),
       command: z.string().min(1).max(256).optional(),
       args: z.array(z.string().max(2048)).max(64).optional(),
       env: secretRecord.optional(),
@@ -2771,6 +2785,9 @@ export function createApp({
             !Object.keys(input.headers ?? {}).length) ||
           (input.auth !== 'header' && input.headers !== undefined) ||
           input.env)) ||
+      (input.auth !== 'oauth' &&
+        (input.oauthClientId !== undefined ||
+          input.oauthClientSecret !== undefined)) ||
       (input.transport === 'stdio' &&
         (!input.command || input.url || input.headers || input.auth !== 'none'))
     )
@@ -2810,6 +2827,15 @@ export function createApp({
         args: input.args ?? [],
         headersCiphertext,
         envCiphertext,
+        oauthClientId: input.oauthClientId ?? null,
+        oauthClientSecretCiphertext: input.oauthClientSecret
+          ? encryptSecret(input.oauthClientSecret, process.env.SECRETS_KEY, {
+              orgId,
+              table: 'mcp_servers',
+              recordId: id,
+              field: 'oauth_client_secret_ciphertext',
+            })
+          : null,
       })
       .returning();
     if (!row)
@@ -2820,6 +2846,275 @@ export function createApp({
       mcpServerId: id,
     });
     return c.json(mcpDTO(row), 201);
+  });
+  app.post('/api/orgs/:orgId/mcp-servers/:id/connect', async (c) => {
+    const orgId = c.req.param('orgId'),
+      id = c.req.param('id');
+    const owner = await requireOwner(orgId, c.get('session').user.id);
+    const [server] = await db
+      .select()
+      .from(schema.mcpServers)
+      .where(
+        and(eq(schema.mcpServers.id, id), eq(schema.mcpServers.orgId, orgId)),
+      );
+    if (
+      !server ||
+      server.auth !== 'oauth' ||
+      server.transport !== 'http' ||
+      !server.url
+    )
+      throw new HttpError(404, 'not_found', 'OAuth MCP server not found');
+    const redirectUri = `${(process.env.BETTER_AUTH_URL ?? 'http://localhost:3000').replace(/\/$/, '')}/api/mcp-oauth/callback`;
+    try {
+      const metadata = await discoverOAuth(server.url);
+      const state = newOAuthState(),
+        verifier = newOAuthState();
+      const fallback = server.oauthClientId
+        ? {
+            clientId: server.oauthClientId,
+            ...(server.oauthClientSecretCiphertext
+              ? {
+                  clientSecret: decryptSecret<string>(
+                    server.oauthClientSecretCiphertext,
+                    process.env.SECRETS_KEY,
+                    {
+                      orgId,
+                      table: 'mcp_servers',
+                      recordId: id,
+                      field: 'oauth_client_secret_ciphertext',
+                    },
+                  ),
+                }
+              : {}),
+          }
+        : undefined;
+      const client = await createAuthorizationUrl(
+        metadata,
+        redirectUri,
+        state,
+        verifier,
+        fallback,
+      );
+      const attemptId = newId();
+      await db
+        .insert(schema.mcpOauthAttempts)
+        .values({
+          id: attemptId,
+          orgId,
+          mcpServerId: id,
+          memberId: owner.id,
+          stateHash: hashOAuthState(state),
+          pkceVerifierCiphertext: encryptSecret(
+            verifier,
+            process.env.SECRETS_KEY,
+            {
+              orgId,
+              table: 'mcp_oauth_attempts',
+              recordId: attemptId,
+              field: 'pkce_verifier_ciphertext',
+            },
+          ),
+          redirectUri,
+          expiresAt: new Date(Date.now() + 10 * 60_000),
+        });
+      await db
+        .update(schema.mcpServers)
+        .set({
+          oauthStatus: 'pending',
+          oauthClientId: client.clientId,
+          ...(client.clientSecret
+            ? {
+                oauthClientSecretCiphertext: encryptSecret(
+                  client.clientSecret,
+                  process.env.SECRETS_KEY,
+                  {
+                    orgId,
+                    table: 'mcp_servers',
+                    recordId: id,
+                    field: 'oauth_client_secret_ciphertext',
+                  },
+                ),
+              }
+            : {}),
+          oauthIssuer: metadata.issuer,
+          oauthResource: server.url,
+          updatedAt: new Date(),
+        })
+        .where(eq(schema.mcpServers.id, id));
+      await publishTeamEvent({
+        type: 'mcp_oauth.updated',
+        orgId,
+        mcpServerId: id,
+      });
+      return c.json({ authorizationUrl: client.url });
+    } catch {
+      throw new HttpError(
+        400,
+        'oauth_unavailable',
+        'OAuth provider is unavailable',
+      );
+    }
+  });
+  app.get('/api/mcp-oauth/callback', async (c) => {
+    const state = c.req.query('state'),
+      code = c.req.query('code');
+    if (!state || !code)
+      return c.json(
+        {
+          error: {
+            code: 'oauth_invalid_callback',
+            message: 'OAuth callback is invalid',
+          },
+        },
+        400,
+      );
+    const digest = hashOAuthState(state);
+    const [attempt] = await db
+      .select()
+      .from(schema.mcpOauthAttempts)
+      .where(eq(schema.mcpOauthAttempts.stateHash, digest));
+    if (
+      !attempt ||
+      !equalOAuthState(attempt.stateHash, digest) ||
+      attempt.consumedAt ||
+      attempt.expiresAt <= new Date()
+    )
+      return c.json(
+        {
+          error: {
+            code: 'oauth_invalid_state',
+            message: 'OAuth state is invalid or expired',
+          },
+        },
+        400,
+      );
+    const [consumed] = await db
+      .update(schema.mcpOauthAttempts)
+      .set({ consumedAt: new Date() })
+      .where(
+        and(
+          eq(schema.mcpOauthAttempts.id, attempt.id),
+          isNull(schema.mcpOauthAttempts.consumedAt),
+          gte(schema.mcpOauthAttempts.expiresAt, new Date()),
+        ),
+      )
+      .returning();
+    if (!consumed)
+      return c.json(
+        {
+          error: {
+            code: 'oauth_invalid_state',
+            message: 'OAuth state is invalid or expired',
+          },
+        },
+        400,
+      );
+    const [server] = await db
+      .select()
+      .from(schema.mcpServers)
+      .where(
+        and(
+          eq(schema.mcpServers.id, attempt.mcpServerId),
+          eq(schema.mcpServers.orgId, attempt.orgId),
+        ),
+      );
+    if (!server?.url || !server.oauthClientId)
+      return c.json(
+        {
+          error: {
+            code: 'oauth_invalid_state',
+            message: 'OAuth state is invalid or expired',
+          },
+        },
+        400,
+      );
+    try {
+      const metadata = await discoverOAuth(server.url);
+      if (server.oauthIssuer && metadata.issuer !== server.oauthIssuer)
+        throw new Error('OAuth issuer changed');
+      const verifier = decryptSecret<string>(
+        attempt.pkceVerifierCiphertext,
+        process.env.SECRETS_KEY,
+        {
+          orgId: attempt.orgId,
+          table: 'mcp_oauth_attempts',
+          recordId: attempt.id,
+          field: 'pkce_verifier_ciphertext',
+        },
+      );
+      const clientSecret = server.oauthClientSecretCiphertext
+        ? decryptSecret<string>(
+            server.oauthClientSecretCiphertext,
+            process.env.SECRETS_KEY,
+            {
+              orgId: server.orgId,
+              table: 'mcp_servers',
+              recordId: server.id,
+              field: 'oauth_client_secret_ciphertext',
+            },
+          )
+        : undefined;
+      const token = await exchangeAuthorizationCode(metadata, {
+        code,
+        redirectUri: attempt.redirectUri,
+        clientId: server.oauthClientId,
+        verifier,
+        ...(clientSecret ? { clientSecret } : {}),
+      });
+      await db
+        .update(schema.mcpServers)
+        .set({
+          oauthAccessTokenCiphertext: encryptSecret(
+            token.access_token,
+            process.env.SECRETS_KEY,
+            {
+              orgId: server.orgId,
+              table: 'mcp_servers',
+              recordId: server.id,
+              field: 'oauth_access_token_ciphertext',
+            },
+          ),
+          oauthRefreshTokenCiphertext: token.refresh_token
+            ? encryptSecret(token.refresh_token, process.env.SECRETS_KEY, {
+                orgId: server.orgId,
+                table: 'mcp_servers',
+                recordId: server.id,
+                field: 'oauth_refresh_token_ciphertext',
+              })
+            : null,
+          oauthExpiresAt: token.expires_in
+            ? new Date(Date.now() + token.expires_in * 1000)
+            : null,
+          oauthStatus: 'connected',
+          updatedAt: new Date(),
+        })
+        .where(eq(schema.mcpServers.id, server.id));
+      await publishTeamEvent({
+        type: 'mcp_oauth.updated',
+        orgId: server.orgId,
+        mcpServerId: server.id,
+      });
+      return c.json({ status: 'connected' });
+    } catch {
+      await db
+        .update(schema.mcpServers)
+        .set({ oauthStatus: 'expired', updatedAt: new Date() })
+        .where(eq(schema.mcpServers.id, server.id));
+      await publishTeamEvent({
+        type: 'mcp_oauth.updated',
+        orgId: server.orgId,
+        mcpServerId: server.id,
+      });
+      return c.json(
+        {
+          error: {
+            code: 'oauth_exchange_failed',
+            message: 'OAuth authorization failed',
+          },
+        },
+        400,
+      );
+    }
   });
   app.patch('/api/orgs/:orgId/mcp-servers/:id', async (c) => {
     const orgId = c.req.param('orgId'),
@@ -2843,6 +3138,10 @@ export function createApp({
     const transport = patch.transport ?? existing.transport;
     const auth = patch.auth ?? existing.auth;
     const switchingTransport = transport !== existing.transport;
+    const resetOAuth =
+      auth !== 'oauth' ||
+      existing.auth !== auth ||
+      (patch.url !== undefined && patch.url !== existing.url);
     const headersCiphertext =
       patch.headers !== undefined
         ? encryptFor(
@@ -2866,6 +3165,9 @@ export function createApp({
     if (
       (transport === 'http' &&
         (!candidateUrl ||
+          (auth !== 'oauth' &&
+            (patch.oauthClientId !== undefined ||
+              patch.oauthClientSecret !== undefined)) ||
           (auth === 'header' && !headersCiphertext) ||
           (auth !== 'header' && headersCiphertext) ||
           patch.env !== undefined)) ||
@@ -2883,6 +3185,24 @@ export function createApp({
       );
     const updated = {
       ...patch,
+      oauthClientId: patch.oauthClientId ?? existing.oauthClientId,
+      oauthClientSecretCiphertext:
+        patch.oauthClientSecret !== undefined
+          ? encryptSecret(patch.oauthClientSecret, process.env.SECRETS_KEY, {
+              orgId,
+              table: 'mcp_servers',
+              recordId: id,
+              field: 'oauth_client_secret_ciphertext',
+            })
+          : existing.oauthClientSecretCiphertext,
+      ...(resetOAuth
+        ? {
+            oauthStatus: 'disconnected',
+            oauthAccessTokenCiphertext: null,
+            oauthRefreshTokenCiphertext: null,
+            oauthExpiresAt: null,
+          }
+        : {}),
       headersCiphertext: switchingTransport
         ? transport === 'http'
           ? headersCiphertext
@@ -2903,6 +3223,7 @@ export function createApp({
     };
     delete (updated as Record<string, unknown>).headers;
     delete (updated as Record<string, unknown>).env;
+    delete (updated as Record<string, unknown>).oauthClientSecret;
     const [row] = await db
       .update(schema.mcpServers)
       .set(updated)

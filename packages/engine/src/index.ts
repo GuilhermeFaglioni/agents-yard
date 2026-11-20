@@ -166,6 +166,15 @@ export {
   updateChannel,
 } from './channels';
 export { formatStepSummary } from './execute-run';
+export {
+  createAuthorizationUrl,
+  discoverOAuth,
+  equalOAuthState,
+  exchangeAuthorizationCode,
+  hashOAuthState,
+  newOAuthState,
+  refreshOAuthToken,
+} from './mcp-oauth';
 export type {
   ApprovalDTO,
   GatewayEvents,

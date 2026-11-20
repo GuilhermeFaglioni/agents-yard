@@ -556,6 +556,7 @@ export function createBrowserRealtime({
       if (
         reference.type === 'mcp_server.updated' ||
         reference.type === 'mcp_server.deleted' ||
+        reference.type === 'mcp_oauth.updated' ||
         reference.type === 'cli_tool.updated' ||
         reference.type === 'cli_tool.deleted'
       ) {

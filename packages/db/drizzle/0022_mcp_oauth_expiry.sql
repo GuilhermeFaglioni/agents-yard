@@ -1,0 +1,1 @@
+CREATE INDEX "mcp_oauth_attempts_expires_at_idx" ON "mcp_oauth_attempts" USING btree ("expires_at");

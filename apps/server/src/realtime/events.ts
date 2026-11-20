@@ -84,6 +84,7 @@ export type EventReference =
       orgId: string;
       agentId: string;
     }
+  | { type: 'mcp_oauth.updated'; orgId: string; mcpServerId: string }
   | {
       type: 'agent.files_migration_conflict';
       orgId: string;

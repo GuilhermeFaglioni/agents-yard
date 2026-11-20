@@ -330,24 +330,28 @@ export const mcpServers = pgTable(
     ),
   ],
 );
-export const mcpOauthAttempts = pgTable('mcp_oauth_attempts', {
-  id: text('id').primaryKey(),
-  orgId: text('org_id')
-    .notNull()
-    .references(() => organizations.id, { onDelete: 'cascade' }),
-  mcpServerId: text('mcp_server_id')
-    .notNull()
-    .references(() => mcpServers.id, { onDelete: 'cascade' }),
-  memberId: text('member_id')
-    .notNull()
-    .references(() => members.id, { onDelete: 'cascade' }),
-  stateHash: text('state_hash').notNull().unique(),
-  pkceVerifierCiphertext: text('pkce_verifier_ciphertext').notNull(),
-  redirectUri: text('redirect_uri').notNull(),
-  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
-  consumedAt: timestamp('consumed_at', { withTimezone: true }),
-  createdAt: createdAt(),
-});
+export const mcpOauthAttempts = pgTable(
+  'mcp_oauth_attempts',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    mcpServerId: text('mcp_server_id')
+      .notNull()
+      .references(() => mcpServers.id, { onDelete: 'cascade' }),
+    memberId: text('member_id')
+      .notNull()
+      .references(() => members.id, { onDelete: 'cascade' }),
+    stateHash: text('state_hash').notNull().unique(),
+    pkceVerifierCiphertext: text('pkce_verifier_ciphertext').notNull(),
+    redirectUri: text('redirect_uri').notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    consumedAt: timestamp('consumed_at', { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (table) => [index('mcp_oauth_attempts_expires_at_idx').on(table.expiresAt)],
+);
 export const cliTools = pgTable(
   'cli_tools',
   {
