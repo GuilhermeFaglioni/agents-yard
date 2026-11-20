@@ -1,10 +1,5 @@
 import { ApiError, type ChatApi } from './api';
-import type {
-  AgentDTO,
-  CliToolDTO,
-  McpServerDTO,
-  ServerEvent,
-} from './types';
+import type { AgentDTO, CliToolDTO, McpServerDTO, ServerEvent } from './types';
 
 type Api = Pick<
   ChatApi,
@@ -159,7 +154,9 @@ export function createFakePasso8(
         (patch.url !== undefined && patch.url !== row.url);
       Object.assign(row, {
         ...(patch.name !== undefined ? { name: patch.name } : {}),
-        ...(patch.transport !== undefined ? { transport: patch.transport } : {}),
+        ...(patch.transport !== undefined
+          ? { transport: patch.transport }
+          : {}),
         ...(patch.auth !== undefined ? { auth: patch.auth } : {}),
         ...(patch.trusted !== undefined ? { trusted: patch.trusted } : {}),
         ...(patch.url !== undefined ? { url: patch.url } : {}),

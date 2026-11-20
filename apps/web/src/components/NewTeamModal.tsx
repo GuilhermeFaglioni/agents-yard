@@ -50,7 +50,9 @@ export function NewTeamModal({
   const [repoUrl, setRepoUrl] = useState('');
   const [baseBranch, setBranch] = useState('main');
   const [credential, setCredential] = useState('');
-  const [repoErr, setRepoErr] = useState<ReturnType<typeof validateGitRepo>>({});
+  const [repoErr, setRepoErr] = useState<ReturnType<typeof validateGitRepo>>(
+    {},
+  );
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   return (
@@ -202,7 +204,9 @@ export function NewTeamModal({
                 ))}
               </select>
             </label>
-            <small className="ay-hint-inline">{t('teamGitCredentialHelp')}</small>
+            <small className="ay-hint-inline">
+              {t('teamGitCredentialHelp')}
+            </small>
           </>
         )}
         <label>

@@ -167,13 +167,20 @@ export function AgentConnectionsTab({
       {bashOff && (
         <div className="ay-strip warn" role="note">
           <span aria-hidden="true">⚠</span> <span>{t('connBashOff')}</span>{' '}
-          <button type="button" className="ay-lnk" onClick={() => onOpenTools?.()}>
+          <button
+            type="button"
+            className="ay-lnk"
+            onClick={() => onOpenTools?.()}
+          >
             {t('connBashOffLink')}
           </button>
         </div>
       )}
       <div className="ay-k">
-        {t('connMcpCount', { n: mcps.data.filter((m) => linkedMcp.has(m.id)).length, total: mcps.data.length })}
+        {t('connMcpCount', {
+          n: mcps.data.filter((m) => linkedMcp.has(m.id)).length,
+          total: mcps.data.length,
+        })}
       </div>
       {mcps.data.map((m) => {
         const linked = linkedMcp.has(m.id);
@@ -222,7 +229,11 @@ export function AgentConnectionsTab({
                   ) : m.oauthStatus === 'expired' ? (
                     <Tag tone="warn">{t('mcpStatusExpired')}</Tag>
                   ) : (
-                    <Tag tone="accent">{t(`mcpStatus${m.oauthStatus === 'pending' ? 'Pending' : 'Disconnected'}`)}</Tag>
+                    <Tag tone="accent">
+                      {t(
+                        `mcpStatus${m.oauthStatus === 'pending' ? 'Pending' : 'Disconnected'}`,
+                      )}
+                    </Tag>
                   ))}
                 <Tag tone={m.trusted ? 'ok' : 'warn'}>
                   {m.trusted ? t('mcpTrustedYes') : t('mcpTrustedNo')}
@@ -249,9 +260,7 @@ export function AgentConnectionsTab({
             locked={locked}
             onToggle={() => toggleCli(c)}
             sub={
-              bad
-                ? t('connInstallHint', { command: c.command })
-                : c.description
+              bad ? t('connInstallHint', { command: c.command }) : c.description
             }
             tags={
               <>

@@ -17,11 +17,7 @@ afterEach(() => {
   window.open = realOpen;
 });
 
-const view = (
-  api: ChatApi,
-  tab: 'mcps' | 'clis',
-  isOwner = true,
-) =>
+const view = (api: ChatApi, tab: 'mcps' | 'clis', isOwner = true) =>
   render(
     <Harness>
       <SettingsView
@@ -99,7 +95,9 @@ describe('Configurações → MCPs', () => {
       target: { value: 'https://mcp.linear.app/mcp' },
     });
     fireEvent.click(within(dlg).getByRole('tab', { name: T('mcpAuthHeader') }));
-    const value = within(dlg).getByLabelText(T('mcpHeaderValue')) as HTMLInputElement;
+    const value = within(dlg).getByLabelText(
+      T('mcpHeaderValue'),
+    ) as HTMLInputElement;
     expect(value.type).toBe('password');
     fireEvent.change(value, { target: { value: 'Bearer abc' } });
     fireEvent.click(within(dlg).getByText(T('mcpCreate')));
@@ -121,7 +119,11 @@ describe('Configurações → MCPs', () => {
     const connect = mock(api.connectMcpServer);
     const open = stubOpen();
     view(
-      { ...api, createMcpServer: createMcp, connectMcpServer: connect } as ChatApi,
+      {
+        ...api,
+        createMcpServer: createMcp,
+        connectMcpServer: connect,
+      } as ChatApi,
       'mcps',
     );
     fireEvent.click(await screen.findByText(`＋ ${T('mcpNew')}`));
@@ -162,7 +164,9 @@ describe('Configurações → MCPs', () => {
     fireEvent.change(within(dlg).getByLabelText(T('mcpClientId')), {
       target: { value: 'cid' },
     });
-    const secret = within(dlg).getByLabelText(T('mcpClientSecret')) as HTMLInputElement;
+    const secret = within(dlg).getByLabelText(
+      T('mcpClientSecret'),
+    ) as HTMLInputElement;
     expect(secret.type).toBe('password');
     fireEvent.change(secret, { target: { value: 'csec' } });
     fireEvent.click(within(dlg).getByText(T('mcpCreateConnect')));
@@ -241,9 +245,11 @@ describe('Configurações → MCPs', () => {
     const dlg = await screen.findByRole('dialog');
     expect(within(dlg).getByText(T('mcpTrustedHelp'))).toBeTruthy();
     expect(
-      (within(dlg).getByRole('switch', { name: T('mcpTrusted') }) as HTMLElement).getAttribute(
-        'aria-checked',
-      ),
+      (
+        within(dlg).getByRole('switch', {
+          name: T('mcpTrusted'),
+        }) as HTMLElement
+      ).getAttribute('aria-checked'),
     ).toBe('false');
   });
 
@@ -255,9 +261,7 @@ describe('Configurações → MCPs', () => {
     const panel = await screen.findByTestId('connection-editor');
     expect(within(panel).getByText(T('secretSet'))).toBeTruthy();
     expect(within(panel).queryByLabelText(T('mcpHeaderValue'))).toBeNull();
-    expect(
-      panel.querySelectorAll('input[type="password"]').length,
-    ).toBe(0);
+    expect(panel.querySelectorAll('input[type="password"]').length).toBe(0);
     fireEvent.change(within(panel).getByLabelText(T('mcpName')), {
       target: { value: 'servidor-local' },
     });
@@ -280,7 +284,9 @@ describe('Configurações → MCPs', () => {
     fireEvent.click(await rowOf('servidor-teste'));
     const panel = await screen.findByTestId('connection-editor');
     fireEvent.click(within(panel).getByText(T('secretSwap')));
-    const input = within(panel).getByLabelText(T('mcpHeaderValue')) as HTMLInputElement;
+    const input = within(panel).getByLabelText(
+      T('mcpHeaderValue'),
+    ) as HTMLInputElement;
     expect(input.value).toBe('');
     expect(input.type).toBe('password');
     fireEvent.change(input, { target: { value: 'Bearer novo' } });
@@ -334,7 +340,10 @@ describe('Configurações → MCPs', () => {
 
   it('vazio, carregando e erro', async () => {
     const api = createFakeChat().api;
-    const { unmount } = view({ ...api, mcpServers: async () => [] } as ChatApi, 'mcps');
+    const { unmount } = view(
+      { ...api, mcpServers: async () => [] } as ChatApi,
+      'mcps',
+    );
     expect(await screen.findByTestId('connections-empty')).toBeTruthy();
     unmount();
     view(
@@ -376,7 +385,11 @@ describe('Configurações → CLIs', () => {
     const checkCmd = mock(api.checkCliCommand);
     const createCli = mock(api.createCliTool);
     view(
-      { ...api, checkCliCommand: checkCmd, createCliTool: createCli } as ChatApi,
+      {
+        ...api,
+        checkCliCommand: checkCmd,
+        createCliTool: createCli,
+      } as ChatApi,
       'clis',
     );
     fireEvent.click(await screen.findByText(`＋ ${T('cliNew')}`));
@@ -387,12 +400,16 @@ describe('Configurações → CLIs', () => {
     fireEvent.change(within(dlg).getByLabelText(T('cliCommand')), {
       target: { value: 'gh' },
     });
-    expect(await within(dlg).findByText(T('cliInstalled'), {}, { timeout: 3000 })).toBeTruthy();
+    expect(
+      await within(dlg).findByText(T('cliInstalled'), {}, { timeout: 3000 }),
+    ).toBeTruthy();
     expect(checkCmd.mock.calls.at(-1)?.slice(1)).toEqual(['a1', 'gh']);
     fireEvent.change(within(dlg).getByLabelText(T('cliCommand')), {
       target: { value: 'flyctl' },
     });
-    expect(await within(dlg).findByText(T('cliMissing'), {}, { timeout: 3000 })).toBeTruthy();
+    expect(
+      await within(dlg).findByText(T('cliMissing'), {}, { timeout: 3000 }),
+    ).toBeTruthy();
     // ausente não impede salvar
     fireEvent.click(within(dlg).getByText(T('cliCreate')));
     await waitFor(() => expect(createCli).toHaveBeenCalled());
@@ -427,7 +444,9 @@ describe('Configurações → CLIs', () => {
     view({ ...api, createCliTool: createCli } as ChatApi, 'clis');
     fireEvent.click(await screen.findByText(`＋ ${T('cliNew')}`));
     const dlg = await screen.findByRole('dialog');
-    expect(within(dlg).getByText(T('cliTrustedHelp', { command: 'gh' }))).toBeTruthy();
+    expect(
+      within(dlg).getByText(T('cliTrustedHelp', { command: 'gh' })),
+    ).toBeTruthy();
     fireEvent.change(within(dlg).getByLabelText(T('cliName')), {
       target: { value: 'GitHub' },
     });
@@ -491,7 +510,9 @@ describe('Configurações → CLIs', () => {
     const del = mock(api.deleteCliTool);
     view({ ...api, deleteCliTool: del } as ChatApi, 'clis');
     fireEvent.click(await rowOf('Vercel'));
-    fireEvent.click(await screen.findByText(T('cliDelete', { name: 'Vercel' })));
+    fireEvent.click(
+      await screen.findByText(T('cliDelete', { name: 'Vercel' })),
+    );
     fireEvent.click(
       within(await screen.findByRole('alertdialog')).getByText(
         T('cliDeleteConfirm'),

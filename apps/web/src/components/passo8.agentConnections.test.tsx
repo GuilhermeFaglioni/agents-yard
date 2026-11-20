@@ -40,15 +40,25 @@ const sw = (name: string) =>
 describe('aba Conexões do agente', () => {
   it('grupos MCPs e CLIs com chaves, contagem e selos', async () => {
     const api = createFakeChat().api;
-    const agent = { ...(await agentOf(api)), mcpServerIds: ['m1'], cliToolIds: ['c1'] };
+    const agent = {
+      ...(await agentOf(api)),
+      mcpServerIds: ['m1'],
+      cliToolIds: ['c1'],
+    };
     mount(api, agent);
     expect(await screen.findByRole('switch', { name: 'GitHub' })).toBeTruthy();
-    expect(screen.getByText(T('connMcpCount', { n: 1, total: 4 }))).toBeTruthy();
-    expect(screen.getByText(T('connCliCount', { n: 1, total: 3 }))).toBeTruthy();
+    expect(
+      screen.getByText(T('connMcpCount', { n: 1, total: 4 })),
+    ).toBeTruthy();
+    expect(
+      screen.getByText(T('connCliCount', { n: 1, total: 3 })),
+    ).toBeTruthy();
     expect(sw('GitHub').getAttribute('aria-checked')).toBe('true');
     expect(sw('Filesystem').getAttribute('aria-checked')).toBe('false');
     expect(sw('GitHub CLI').getAttribute('aria-checked')).toBe('true');
-    expect(screen.getAllByText(T('mcpStatusConnected')).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(T('mcpStatusConnected')).length).toBeGreaterThan(
+      0,
+    );
     expect(screen.getAllByText(T('mcpTrustedNo')).length).toBeGreaterThan(0);
     expect(screen.getAllByText(T('cliInstalled')).length).toBeGreaterThan(0);
   });
@@ -65,9 +75,13 @@ describe('aba Conexões do agente', () => {
     const api = createFakeChat().api;
     const setMcp = mock(api.setAgentMcpServers);
     const onManage = mock((_tab: 'mcps' | 'clis') => {});
-    mount({ ...api, setAgentMcpServers: setMcp } as ChatApi, await agentOf(api), {
-      onManage,
-    });
+    mount(
+      { ...api, setAgentMcpServers: setMcp } as ChatApi,
+      await agentOf(api),
+      {
+        onManage,
+      },
+    );
     await screen.findByRole('switch', { name: 'Notion' });
     expect(sw('Notion').getAttribute('aria-disabled')).toBe('true');
     expect(sw('Notion').getAttribute('aria-checked')).toBe('false');
@@ -83,7 +97,9 @@ describe('aba Conexões do agente', () => {
     mount({ ...api, setAgentCliTools: setCli } as ChatApi, await agentOf(api));
     await screen.findByRole('switch', { name: 'Vercel' });
     expect(sw('Vercel').getAttribute('aria-disabled')).toBe('true');
-    expect(screen.getByText(T('connInstallHint', { command: 'vercel' }))).toBeTruthy();
+    expect(
+      screen.getByText(T('connInstallHint', { command: 'vercel' })),
+    ).toBeTruthy();
     fireEvent.click(sw('Vercel'));
     expect(setCli).not.toHaveBeenCalled();
   });
@@ -100,8 +116,19 @@ describe('aba Conexões do agente', () => {
     const api = createFakeChat().api;
     const setMcp = mock(api.setAgentMcpServers);
     const setCli = mock(api.setAgentCliTools);
-    const agent = { ...(await agentOf(api)), mcpServerIds: ['m1'], cliToolIds: [] };
-    mount({ ...api, setAgentMcpServers: setMcp, setAgentCliTools: setCli } as ChatApi, agent);
+    const agent = {
+      ...(await agentOf(api)),
+      mcpServerIds: ['m1'],
+      cliToolIds: [],
+    };
+    mount(
+      {
+        ...api,
+        setAgentMcpServers: setMcp,
+        setAgentCliTools: setCli,
+      } as ChatApi,
+      agent,
+    );
     await screen.findByRole('switch', { name: 'Filesystem' });
     fireEvent.click(sw('Filesystem'));
     await waitFor(() => expect(setMcp).toHaveBeenCalled());
@@ -156,12 +183,19 @@ describe('aba Conexões do agente', () => {
   it('não-dono: faixa "só o dono" e chaves bloqueadas', async () => {
     const api = createFakeChat().api;
     const setMcp = mock(api.setAgentMcpServers);
-    mount({ ...api, setAgentMcpServers: setMcp } as ChatApi, await agentOf(api), {
-      isOwner: false,
-    });
+    mount(
+      { ...api, setAgentMcpServers: setMcp } as ChatApi,
+      await agentOf(api),
+      {
+        isOwner: false,
+      },
+    );
     await screen.findByRole('switch', { name: 'GitHub' });
     expect(screen.getByText(T('ownerOnlyStrip'))).toBeTruthy();
-    expect(sw('GitHub').disabled || sw('GitHub').getAttribute('aria-disabled') === 'true').toBe(true);
+    expect(
+      sw('GitHub').disabled ||
+        sw('GitHub').getAttribute('aria-disabled') === 'true',
+    ).toBe(true);
     fireEvent.click(sw('GitHub'));
     expect(setMcp).not.toHaveBeenCalled();
   });
@@ -170,7 +204,11 @@ describe('aba Conexões do agente', () => {
     const api = createFakeChat().api;
     const onManage = mock((_t: 'mcps' | 'clis') => {});
     mount(
-      { ...api, mcpServers: async () => [], cliTools: async () => [] } as ChatApi,
+      {
+        ...api,
+        mcpServers: async () => [],
+        cliTools: async () => [],
+      } as ChatApi,
       await agentOf(api),
       { onManage },
     );
@@ -218,7 +256,9 @@ describe('painel do agente em Agentes e times', () => {
     const i = tabs.indexOf(T('agentPanelTools'));
     expect(tabs[i + 1]).toBe(T('agentPanelConnections'));
     expect(tabs[i + 2]).toBe(T('agentPanelSkills'));
-    fireEvent.click(screen.getByRole('tab', { name: T('agentPanelConnections') }));
+    fireEvent.click(
+      screen.getByRole('tab', { name: T('agentPanelConnections') }),
+    );
     expect(await screen.findByRole('switch', { name: 'GitHub' })).toBeTruthy();
   });
 });

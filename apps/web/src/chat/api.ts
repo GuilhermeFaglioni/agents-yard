@@ -18,8 +18,8 @@ import type {
   SkillScope,
   StepDTO,
   TaskDTO,
-  TaskRunsDTO,
   TaskEventDTO,
+  TaskRunsDTO,
   TeamDTO,
   TeamKind,
   ToolName,
@@ -224,11 +224,7 @@ export interface ChatApi {
   ): Promise<CliToolDTO>;
   deleteCliTool(orgId: string, id: string): Promise<void>;
   /** Verifica uma CLI salva na máquina do agente. */
-  checkCliTool(
-    orgId: string,
-    id: string,
-    agentId: string,
-  ): Promise<CliToolDTO>;
+  checkCliTool(orgId: string, id: string, agentId: string): Promise<CliToolDTO>;
   /** Verifica um comando ainda não salvo (digitação); não persiste nada. */
   checkCliCommand(
     orgId: string,

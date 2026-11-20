@@ -33,7 +33,9 @@ const mount = (a: ApprovalDTO, extra: Record<string, unknown> = {}) =>
 describe('cartão de aprovação de ferramenta MCP', () => {
   it('mostra o selo "MCP · servidor" e a ferramenta como servidor › ferramenta', () => {
     mount(approval());
-    expect(screen.getByText(T('approvalMcpBadge', { server: 'github' }))).toBeTruthy();
+    expect(
+      screen.getByText(T('approvalMcpBadge', { server: 'github' })),
+    ).toBeTruthy();
     expect(screen.getByText('github › create_issue')).toBeTruthy();
     expect(screen.getByText(T('approve'))).toBeTruthy();
     expect(screen.getByText(T('deny'))).toBeTruthy();
@@ -42,16 +44,22 @@ describe('cartão de aprovação de ferramenta MCP', () => {
   it('"Ver detalhes" explica o padrão e como marcar como confiável em Configurações → MCPs', () => {
     const onOpen = mock(() => {});
     mount(approval(), { onOpenMcpSettings: onOpen });
-    expect(screen.queryByText(T('approvalMcpDetails', { server: 'github' }))).toBeNull();
+    expect(
+      screen.queryByText(T('approvalMcpDetails', { server: 'github' })),
+    ).toBeNull();
     fireEvent.click(screen.getByText(new RegExp(T('approvalMore'))));
-    expect(screen.getByText(T('approvalMcpDetails', { server: 'github' }))).toBeTruthy();
+    expect(
+      screen.getByText(T('approvalMcpDetails', { server: 'github' })),
+    ).toBeTruthy();
     fireEvent.click(screen.getByText(T('approvalMcpSettingsLink')));
     expect(onOpen).toHaveBeenCalled();
   });
 
   it('aprovações que não são de MCP continuam iguais', () => {
     mount(approval({ title: 'Executar Bash', detail: 'ls -la' }));
-    expect(screen.queryByText(T('approvalMcpBadge', { server: 'github' }))).toBeNull();
+    expect(
+      screen.queryByText(T('approvalMcpBadge', { server: 'github' })),
+    ).toBeNull();
     expect(screen.getByText('ls -la')).toBeTruthy();
   });
 });

@@ -26,6 +26,7 @@ import { ChannelSettings } from '../components/ChannelSettings';
 import { Composer } from '../components/Composer';
 import { MessageList } from '../components/MessageList';
 import { PersonAvatar } from '../components/PersonAvatar';
+import { TaskActivity } from '../components/TaskActivity';
 import { TaskForm, type TaskFormInitial } from '../components/TaskForm';
 import {
   PanelToggle,
@@ -44,7 +45,6 @@ import {
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
 import { Skeleton } from '../ui/Skeleton';
-import { TaskActivity } from '../components/TaskActivity';
 import { useToast } from '../ui/Toast';
 
 const route = getRouteApi('/app/channels/$channelId');

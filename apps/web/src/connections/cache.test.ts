@@ -25,17 +25,26 @@ describe('applyConnectionEvent', () => {
   });
   it('cli_tool.updated revalida CLIs (inclusive por agente)', () => {
     const qc = seed();
-    applyConnectionEvent(qc, 'o1', { type: 'cli_tool.updated', cliToolId: 'c1' });
+    applyConnectionEvent(qc, 'o1', {
+      type: 'cli_tool.updated',
+      cliToolId: 'c1',
+    });
     expect(stale(qc, [...cliToolsKey('o1')])).toBe(true);
     expect(stale(qc, ['cliTools', 'o1', 'a1'])).toBe(true);
     expect(stale(qc, [...mcpServersKey('o1')])).toBe(false);
   });
   it('deleted também revalida agentes (vínculos caem em cascata)', () => {
     const qc = seed();
-    applyConnectionEvent(qc, 'o1', { type: 'mcp_server.deleted', mcpServerId: 'm1' });
+    applyConnectionEvent(qc, 'o1', {
+      type: 'mcp_server.deleted',
+      mcpServerId: 'm1',
+    });
     expect(stale(qc, ['agents', 'o1'])).toBe(true);
     const qc2 = seed();
-    applyConnectionEvent(qc2, 'o1', { type: 'cli_tool.deleted', cliToolId: 'c1' });
+    applyConnectionEvent(qc2, 'o1', {
+      type: 'cli_tool.deleted',
+      cliToolId: 'c1',
+    });
     expect(stale(qc2, ['agents', 'o1'])).toBe(true);
   });
   it('isConnectionEvent reconhece só os cinco tipos', () => {

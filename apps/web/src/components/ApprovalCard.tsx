@@ -37,7 +37,9 @@ export function ApprovalCard({
       aria-labelledby={`appr-${approval.id}`}
     >
       {pending && <Tag tone="warn">{t('approvalHeading')}</Tag>}
-      {mcp && <Tag tone="accent">{t('approvalMcpBadge', { server: mcp.server })}</Tag>}
+      {mcp && (
+        <Tag tone="accent">{t('approvalMcpBadge', { server: mcp.server })}</Tag>
+      )}
       <h4 id={`appr-${approval.id}`}>
         <ShieldAlert size={16} aria-hidden="true" /> {approval.title}
       </h4>

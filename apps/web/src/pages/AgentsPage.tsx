@@ -7,9 +7,8 @@ import type { Realtime } from '../chat/realtime';
 import type { AgentDTO, TeamDTO } from '../chat/types';
 import { AgentCard, TeamCard } from '../components/AgentCards';
 import { AgentConfigForm } from '../components/AgentConfigForm';
-import { AgentConversations } from '../components/AgentConversations';
-import { cliToolsKey } from '../connections/cache';
 import { AgentConnectionsTab } from '../components/AgentConnectionsTab';
+import { AgentConversations } from '../components/AgentConversations';
 import { AgentActivityTab, AgentProfile } from '../components/AgentPanel';
 import {
   AgentMemoryTab,
@@ -26,6 +25,7 @@ import {
   TeamMembersTab,
   TeamOverview,
 } from '../components/TeamPanel';
+import { cliToolsKey } from '../connections/cache';
 import {
   PanelToggle,
   SidePanel,

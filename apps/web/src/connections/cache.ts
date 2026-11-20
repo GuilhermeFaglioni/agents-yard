@@ -14,7 +14,9 @@ export function applyConnectionEvent(
   event: ConnectionEvent,
 ): void {
   const isMcp = event.type.startsWith('mcp_');
-  void qc.invalidateQueries({ queryKey: [isMcp ? 'mcpServers' : 'cliTools', orgId] });
+  void qc.invalidateQueries({
+    queryKey: [isMcp ? 'mcpServers' : 'cliTools', orgId],
+  });
   if (event.type.endsWith('.deleted'))
     void qc.invalidateQueries({ queryKey: ['agents', orgId] });
 }

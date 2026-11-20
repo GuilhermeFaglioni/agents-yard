@@ -286,7 +286,9 @@ export function TeamConfigTab({
   const [v, setV] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [nameErr, setNameErr] = useState(false);
-  const [repoErr, setRepoErr] = useState<ReturnType<typeof validateGitRepo>>({});
+  const [repoErr, setRepoErr] = useState<ReturnType<typeof validateGitRepo>>(
+    {},
+  );
   const repoChanged =
     dev &&
     (v.repoUrl.trim() !== (team.repoUrl ?? '') ||
@@ -423,7 +425,9 @@ export function TeamConfigTab({
                 ))}
               </select>
             </label>
-            <small className="ay-hint-inline">{t('teamGitCredentialHelp')}</small>
+            <small className="ay-hint-inline">
+              {t('teamGitCredentialHelp')}
+            </small>
           </>
         )}
         <label className="ay-label">

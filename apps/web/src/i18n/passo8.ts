@@ -88,8 +88,7 @@ export const passo8 = {
     mcpSaveFailed: 'Não foi possível salvar o MCP.',
     mcpDeleted: 'MCP excluído',
     mcpDangerTitle: 'Excluir MCP',
-    mcpDangerBody:
-      'Remove do cadastro e desliga em todos os agentes que usam.',
+    mcpDangerBody: 'Remove do cadastro e desliga em todos os agentes que usam.',
     mcpDelete: 'Excluir {{name}}',
     mcpDeleteTitle: 'Excluir “{{name}}”?',
     mcpDeleteBody: 'Não dá para desfazer. Os agentes perdem esse MCP.',
@@ -163,9 +162,9 @@ export const passo8 = {
       'CLIs usam o Bash: pedem a aprovação normal do Bash, exceto as marcadas como confiáveis (só chamadas simples ao executável cadastrado).',
     connReconnectLink: 'reconectar em Configurações',
     connReconnectHint: 'Autorização expirada — o dono precisa',
-    connConnectHint: 'Não conectado — o dono precisa conectar em Configurações.',
-    connInstallHint:
-      'Instale {{command}} no computador do agente para usar.',
+    connConnectHint:
+      'Não conectado — o dono precisa conectar em Configurações.',
+    connInstallHint: 'Instale {{command}} no computador do agente para usar.',
     connBashOff: 'CLIs rodam pelo Bash, que está desligado.',
     connBashOffLink: 'Ligar em Ferramentas',
     connSaved: 'Conexões salvas',
@@ -318,7 +317,8 @@ export const passo8 = {
     mcpSaveFailed: 'Could not save the MCP.',
     mcpDeleted: 'MCP deleted',
     mcpDangerTitle: 'Delete MCP',
-    mcpDangerBody: 'Removes it from the registry and turns it off for every agent using it.',
+    mcpDangerBody:
+      'Removes it from the registry and turns it off for every agent using it.',
     mcpDelete: 'Delete {{name}}',
     mcpDeleteTitle: 'Delete “{{name}}”?',
     mcpDeleteBody: 'This cannot be undone. Agents lose this MCP.',
@@ -360,8 +360,7 @@ export const passo8 = {
     cliVars_other: '{{count}} variables',
     cliVerify: 'Check again',
     cliVerifyOn: 'on @{{handle}}’s computer',
-    cliNoMachine:
-      'No agent with a connected computer to check the binary.',
+    cliNoMachine: 'No agent with a connected computer to check the binary.',
     cliErrName: 'Enter the name.',
     cliErrCommand:
       'Enter only the executable (letters, digits, . _ + -), with no spaces or operators.',
@@ -371,7 +370,8 @@ export const passo8 = {
     cliErrNameTaken: 'A CLI with that name already exists.',
     cliDeleted: 'CLI deleted',
     cliDangerTitle: 'Delete CLI',
-    cliDangerBody: 'Removes it from the registry and turns it off for every agent using it.',
+    cliDangerBody:
+      'Removes it from the registry and turns it off for every agent using it.',
     cliDelete: 'Delete {{name}}',
     cliDeleteTitle: 'Delete “{{name}}”?',
     cliDeleteBody: 'This cannot be undone. Agents lose this CLI.',
@@ -389,7 +389,8 @@ export const passo8 = {
       'CLIs use Bash: they ask for normal Bash approval, except trusted ones (simple calls to the registered executable only).',
     connReconnectLink: 'reconnect in Settings',
     connReconnectHint: 'Authorization expired — the owner needs to',
-    connConnectHint: 'Not connected — the owner needs to connect it in Settings.',
+    connConnectHint:
+      'Not connected — the owner needs to connect it in Settings.',
     connInstallHint: 'Install {{command}} on the agent’s computer to use it.',
     connBashOff: 'CLIs run through Bash, which is turned off.',
     connBashOffLink: 'Turn on in Tools',
@@ -414,7 +415,8 @@ export const passo8 = {
       'Shared environment: several runs at the same time. The leader splits the work by file or folder.',
     teamKindDevHelp:
       'One clone of the repository in the environment; each root task gets its own git worktree and the branch yard/<task>.',
-    teamKindImmutable: 'Set when the team is created; it does not change later.',
+    teamKindImmutable:
+      'Set when the team is created; it does not change later.',
     teamRepoUrl: 'Repository URL',
     teamRepoUrlPlaceholder: 'https://github.com/org/repo.git',
     teamBaseBranch: 'Base branch',
@@ -446,7 +448,8 @@ export const passo8 = {
       'Each root task gets its worktree. It is removed when the task completes or is canceled; the branch stays.',
     teamEnvTitle: 'Environment instructions',
     teamEnvironmentTitle: 'Environment',
-    teamEnvNone: 'No instructions. They go in the prompt of whoever runs in this team.',
+    teamEnvNone:
+      'No instructions. They go in the prompt of whoever runs in this team.',
     teamDevOwnerOnly:
       'Only the workspace owner changes the repository and instructions. You can see them but not change them.',
     teamOpenFiles: 'See team files',

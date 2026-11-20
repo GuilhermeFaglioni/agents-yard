@@ -20,7 +20,9 @@ import {
   validateMcpDraft,
 } from './model';
 
-const row = (over: Partial<Parameters<typeof secretsPatch>[0][number]> = {}) => ({
+const row = (
+  over: Partial<Parameters<typeof secretsPatch>[0][number]> = {},
+) => ({
   id: 'r1',
   name: 'TOKEN',
   value: '',
@@ -43,7 +45,10 @@ describe('secretsPatch', () => {
     ).toEqual({ kind: 'set', env: { TOKEN: 'novo' } });
   });
   it('adicionar variável com outras "definido" pede os valores de todas', () => {
-    const rows = [row(), row({ id: 'r2', name: 'B', existing: false, value: 'x' })];
+    const rows = [
+      row(),
+      row({ id: 'r2', name: 'B', existing: false, value: 'x' }),
+    ];
     expect(secretsPatch(rows, ['TOKEN'])).toEqual({
       kind: 'error',
       reason: 'value',
@@ -97,15 +102,17 @@ const baseMcp = {
 
 describe('validateMcpDraft', () => {
   it('aceita um HTTP sem autenticação', () => {
-    expect(validateMcpDraft(baseMcp, { editing: false, headerSet: false })).toEqual(
-      {},
-    );
+    expect(
+      validateMcpDraft(baseMcp, { editing: false, headerSet: false }),
+    ).toEqual({});
   });
   it('nome: reservado, "__", vírgula e vazio são recusados', () => {
     for (const name of ['', 'yard', 'YARD', 'a__b', 'a,b', '-x', 'a b'])
       expect(
-        validateMcpDraft({ ...baseMcp, name }, { editing: false, headerSet: false })
-          .name,
+        validateMcpDraft(
+          { ...baseMcp, name },
+          { editing: false, headerSet: false },
+        ).name,
       ).toBe(true);
     expect(
       validateMcpDraft(
@@ -117,15 +124,17 @@ describe('validateMcpDraft', () => {
   it('URL só http/https', () => {
     for (const url of ['', 'file:///x', 'ftp://x.com', 'abc'])
       expect(
-        validateMcpDraft({ ...baseMcp, url }, { editing: false, headerSet: false })
-          .url,
+        validateMcpDraft(
+          { ...baseMcp, url },
+          { editing: false, headerSet: false },
+        ).url,
       ).toBe(true);
   });
   it('cabeçalho exige nome e valor na criação; na edição o valor "definido" basta', () => {
     const d = { ...baseMcp, auth: 'header' as const };
-    expect(validateMcpDraft(d, { editing: false, headerSet: false }).header).toBe(
-      true,
-    );
+    expect(
+      validateMcpDraft(d, { editing: false, headerSet: false }).header,
+    ).toBe(true);
     expect(
       validateMcpDraft(
         { ...d, headerValue: 'Bearer x' },
@@ -136,15 +145,17 @@ describe('validateMcpDraft', () => {
       undefined,
     );
     expect(
-      validateMcpDraft({ ...d, headerSwap: true }, { editing: true, headerSet: true })
-        .header,
+      validateMcpDraft(
+        { ...d, headerSwap: true },
+        { editing: true, headerSet: true },
+      ).header,
     ).toBe(true);
   });
   it('stdio exige comando', () => {
     const d = { ...baseMcp, transport: 'stdio' as const, url: '' };
-    expect(validateMcpDraft(d, { editing: false, headerSet: false }).command).toBe(
-      true,
-    );
+    expect(
+      validateMcpDraft(d, { editing: false, headerSet: false }).command,
+    ).toBe(true);
     expect(
       validateMcpDraft(
         { ...d, command: 'npx' },
@@ -169,12 +180,18 @@ describe('buildMcpBody', () => {
       { ...baseMcp, auth: 'header', headerValue: 'Bearer abc' },
       { editing: false, original: null },
     );
-    expect(body).toMatchObject({ auth: 'header', headers: { Authorization: 'Bearer abc' } });
+    expect(body).toMatchObject({
+      auth: 'header',
+      headers: { Authorization: 'Bearer abc' },
+    });
   });
   it('edição sem trocar o cabeçalho não reenvia headers', () => {
     const body = buildMcpBody(
       { ...baseMcp, auth: 'header' },
-      { editing: true, original: { secretNames: ['Authorization'] } as McpServerDTO },
+      {
+        editing: true,
+        original: { secretNames: ['Authorization'] } as McpServerDTO,
+      },
     );
     expect('headers' in body).toBe(false);
   });
@@ -188,7 +205,10 @@ describe('buildMcpBody', () => {
       { ...baseMcp, auth: 'oauth', clientId: 'cid', clientSecret: 'sec' },
       { editing: false, original: null },
     );
-    expect(adv).toMatchObject({ oauthClientId: 'cid', oauthClientSecret: 'sec' });
+    expect(adv).toMatchObject({
+      oauthClientId: 'cid',
+      oauthClientSecret: 'sec',
+    });
   });
   it('stdio: comando, args separados e env só quando mudou', () => {
     const d = {
@@ -262,7 +282,9 @@ describe('usabilidade nas Conexões do agente', () => {
   it('só OAuth não conectado é bloqueado', () => {
     expect(mcpUsable(mcp({}))).toBe(true);
     expect(mcpUsable(mcp({ auth: 'header' }))).toBe(true);
-    expect(mcpUsable(mcp({ auth: 'oauth', oauthStatus: 'connected' }))).toBe(true);
+    expect(mcpUsable(mcp({ auth: 'oauth', oauthStatus: 'connected' }))).toBe(
+      true,
+    );
     for (const oauthStatus of ['expired', 'pending', 'disconnected'] as const)
       expect(mcpUsable(mcp({ auth: 'oauth', oauthStatus }))).toBe(false);
   });
@@ -295,12 +317,12 @@ describe('validateGitRepo', () => {
       'git://host/a/b.git',
     ])
       expect(validateGitRepo(url, 'main')).toEqual({});
-    expect(validateGitRepo('https://github.com/a/b.git', 'a..b').baseBranch).toBe(
-      true,
-    );
-    expect(validateGitRepo('https://github.com/a/b.git', 'feat/x-1').baseBranch).toBe(
-      undefined,
-    );
+    expect(
+      validateGitRepo('https://github.com/a/b.git', 'a..b').baseBranch,
+    ).toBe(true);
+    expect(
+      validateGitRepo('https://github.com/a/b.git', 'feat/x-1').baseBranch,
+    ).toBe(undefined);
   });
 });
 
@@ -321,11 +343,28 @@ describe('activeWorktrees', () => {
       task({ id: 'a1b2c3d4e5f6a7b8', title: 'Deploy' }),
       task({ id: 'zzzzzzzzzzzzzzzz', status: 'done' }),
       task({ id: 'sub0000000000000', parentTaskId: 'a1b2c3d4e5f6a7b8' }),
-      task({ id: 'other00000000000', assignee: { kind: 'team', id: 'tm2', name: 'x' } }),
-      task({ id: 'agent0000000000', assignee: { kind: 'agent', id: 'a1', handle: 'x', name: 'x', avatar: null } }),
+      task({
+        id: 'other00000000000',
+        assignee: { kind: 'team', id: 'tm2', name: 'x' },
+      }),
+      task({
+        id: 'agent0000000000',
+        assignee: {
+          kind: 'agent',
+          id: 'a1',
+          handle: 'x',
+          name: 'x',
+          avatar: null,
+        },
+      }),
     ]);
     expect(list).toEqual([
-      { id: 'a1b2c3d4e5f6', taskId: 'a1b2c3d4e5f6a7b8', title: 'Deploy', branch: 'yard/a1b2c3d4e5f6' },
+      {
+        id: 'a1b2c3d4e5f6',
+        taskId: 'a1b2c3d4e5f6a7b8',
+        title: 'Deploy',
+        branch: 'yard/a1b2c3d4e5f6',
+      },
     ]);
   });
 });

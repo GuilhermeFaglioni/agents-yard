@@ -35,7 +35,6 @@ const mount = (
       />
     </Harness>,
   );
-const tabOf = (name: string) => screen.getByRole('tab', { name });
 const rootTask = (over: Partial<TaskDTO> = {}): TaskDTO =>
   ({
     id: 'a1b2c3d4e5f6a7b8c9d0',
@@ -65,7 +64,9 @@ describe('Novo time: Geral | Dev', () => {
     const dlg = await openNewTeam(createFakeChat().api);
     const kind = within(dlg).getByRole('tablist', { name: T('teamKind') });
     expect(
-      within(kind).getByRole('tab', { name: T('teamKindGeneral') }).getAttribute('aria-selected'),
+      within(kind)
+        .getByRole('tab', { name: T('teamKindGeneral') })
+        .getAttribute('aria-selected'),
     ).toBe('true');
     expect(within(dlg).getByText(T('teamKindGeneralHelp'))).toBeTruthy();
     expect(within(dlg).queryByLabelText(T('teamRepoUrl'))).toBeNull();
@@ -77,9 +78,12 @@ describe('Novo time: Geral | Dev', () => {
     fireEvent.click(within(dlg).getByRole('tab', { name: T('teamKindDev') }));
     expect(within(dlg).getByText(T('teamKindDevHelp'))).toBeTruthy();
     expect(
-      (within(dlg).getByLabelText(T('teamBaseBranch')) as HTMLInputElement).value,
+      (within(dlg).getByLabelText(T('teamBaseBranch')) as HTMLInputElement)
+        .value,
     ).toBe('main');
-    const select = within(dlg).getByLabelText(T('teamGitCredential')) as HTMLSelectElement;
+    const select = within(dlg).getByLabelText(
+      T('teamGitCredential'),
+    ) as HTMLSelectElement;
     const opts = [...select.options].map((o) => o.textContent);
     expect(opts[0]).toBe(T('teamGitCredentialNone'));
     expect(opts).toContain('GitHub CLI');
@@ -163,19 +167,30 @@ describe('painel do time: Visão geral', () => {
   it('Geral mostra o selo e o ambiente compartilhado', async () => {
     mount(createFakeChat().api, { selectedId: 'tm2' });
     expect(await screen.findByText(T('teamEnvShared'))).toBeTruthy();
-    expect(screen.queryByText(T('teamWorktreesTitle', { count: 0 }))).toBeNull();
+    expect(
+      screen.queryByText(T('teamWorktreesTitle', { count: 0 })),
+    ).toBeNull();
   });
 
   it('Dev mostra repositório, branch base, clone único, worktrees ativos e a branch por tarefa', async () => {
-    mount(withTasks(createFakeChat().api, [
-      rootTask(),
-      rootTask({ id: 'zzzzzzzzzzzzzzzzzz', status: 'done' }),
-      rootTask({ id: 'subsubsubsub0000', parentTaskId: 'a1b2c3d4e5f6a7b8c9d0' }),
-    ]));
-    expect(await screen.findByText('https://github.com/acme/site.git')).toBeTruthy();
+    mount(
+      withTasks(createFakeChat().api, [
+        rootTask(),
+        rootTask({ id: 'zzzzzzzzzzzzzzzzzz', status: 'done' }),
+        rootTask({
+          id: 'subsubsubsub0000',
+          parentTaskId: 'a1b2c3d4e5f6a7b8c9d0',
+        }),
+      ]),
+    );
+    expect(
+      await screen.findByText('https://github.com/acme/site.git'),
+    ).toBeTruthy();
     expect(screen.getByText('main')).toBeTruthy();
     expect(screen.getByText('teams/tm1/repo')).toBeTruthy();
-    expect(screen.getByText(T('teamWorktreesTitle', { count: 1 }))).toBeTruthy();
+    expect(
+      screen.getByText(T('teamWorktreesTitle', { count: 1 })),
+    ).toBeTruthy();
     expect(screen.getByText('yard/a1b2c3d4e5f6')).toBeTruthy();
     expect(screen.getByText('Deploy em produção')).toBeTruthy();
     expect(screen.getByText(T('teamWorktreesHint'))).toBeTruthy();
@@ -191,9 +206,13 @@ describe('painel do time: Visão geral', () => {
 
   it('não-dono vê o repositório, o aviso e nenhuma aba de edição', async () => {
     mount(createFakeChat().api, { isOwner: false });
-    expect(await screen.findByText('https://github.com/acme/site.git')).toBeTruthy();
+    expect(
+      await screen.findByText('https://github.com/acme/site.git'),
+    ).toBeTruthy();
     expect(screen.getByText(T('teamDevOwnerOnly'))).toBeTruthy();
-    expect(screen.queryByRole('tab', { name: T('teamPanelConfig') })).toBeNull();
+    expect(
+      screen.queryByRole('tab', { name: T('teamPanelConfig') }),
+    ).toBeNull();
   });
 
   it('cartão do time mostra o tipo', async () => {
@@ -206,7 +225,9 @@ describe('painel do time: Visão geral', () => {
 describe('painel do time: Configurar', () => {
   const openConfig = async (api: ChatApi, id = 'tm1') => {
     mount(api, { selectedId: id });
-    fireEvent.click(await screen.findByRole('tab', { name: T('teamPanelConfig') }));
+    fireEvent.click(
+      await screen.findByRole('tab', { name: T('teamPanelConfig') }),
+    );
   };
 
   it('o tipo é só leitura (definido na criação) e nunca vai no PATCH', async () => {
@@ -219,7 +240,8 @@ describe('painel do time: Configurar', () => {
     expect(within(kind).queryAllByRole('tab')).toHaveLength(0);
     fireEvent.click(screen.getByText(T('agentSave')));
     await waitFor(() => expect(updateTeam).toHaveBeenCalled());
-    expect('kind' in (updateTeam.mock.calls[0]?.[2] as object)).toBe(false);
+    const patch = updateTeam.mock.calls[0]?.[2] ?? {};
+    expect('kind' in patch).toBe(false);
   });
 
   it('mostra URL/branch/credencial/instruções preenchidos e salva as mudanças', async () => {
@@ -227,10 +249,16 @@ describe('painel do time: Configurar', () => {
     const updateTeam = mock(api.updateTeam);
     await openConfig({ ...api, updateTeam } as ChatApi);
     expect(
-      (await screen.findByLabelText(T('teamRepoUrl')) as HTMLInputElement).value,
+      ((await screen.findByLabelText(T('teamRepoUrl'))) as HTMLInputElement)
+        .value,
     ).toBe('https://github.com/acme/site.git');
-    expect((screen.getByLabelText(T('teamBaseBranch')) as HTMLInputElement).value).toBe('main');
-    expect((screen.getByLabelText(T('teamGitCredential')) as HTMLSelectElement).value).toBe('c1');
+    expect(
+      (screen.getByLabelText(T('teamBaseBranch')) as HTMLInputElement).value,
+    ).toBe('main');
+    expect(
+      (screen.getByLabelText(T('teamGitCredential')) as HTMLSelectElement)
+        .value,
+    ).toBe('c1');
     fireEvent.change(screen.getByLabelText(T('teamBaseBranch')), {
       target: { value: 'develop' },
     });
@@ -255,7 +283,9 @@ describe('painel do time: Configurar', () => {
     const url = await screen.findByLabelText(T('teamRepoUrl'));
     expect(screen.getByText(T('teamRepoHint'))).toBeTruthy();
     expect(screen.queryByText(T('teamRepoChangeWarn'))).toBeNull();
-    fireEvent.change(url, { target: { value: 'https://github.com/acme/novo.git' } });
+    fireEvent.change(url, {
+      target: { value: 'https://github.com/acme/novo.git' },
+    });
     const warn = screen.getByText(T('teamRepoChangeWarn'));
     expect(warn.closest('[role="note"]')).toBeTruthy();
   });
@@ -278,8 +308,10 @@ describe('painel do time: Configurar', () => {
     });
     fireEvent.click(screen.getByText(T('agentSave')));
     await waitFor(() => expect(updateTeam).toHaveBeenCalled());
+    const sent = updateTeam.mock.calls[0]?.[2] ?? {};
+    expect('gitCredentialCliId' in sent).toBe(true);
     expect(
-      (updateTeam.mock.calls[0]?.[2] as { gitCredentialCliId: unknown }).gitCredentialCliId,
+      (sent as { gitCredentialCliId?: unknown }).gitCredentialCliId,
     ).toBeNull();
   });
 
@@ -289,7 +321,9 @@ describe('painel do time: Configurar', () => {
     await openConfig({ ...api, updateTeam } as ChatApi, 'tm2');
     expect(await screen.findByLabelText(T('teamEnvInstructions'))).toBeTruthy();
     expect(screen.queryByLabelText(T('teamRepoUrl'))).toBeNull();
-    expect(screen.getByTestId('team-kind').textContent).toContain(T('teamKindGeneral'));
+    expect(screen.getByTestId('team-kind').textContent).toContain(
+      T('teamKindGeneral'),
+    );
     fireEvent.change(screen.getByLabelText(T('teamEnvInstructions')), {
       target: { value: 'tudo em ./textos' },
     });

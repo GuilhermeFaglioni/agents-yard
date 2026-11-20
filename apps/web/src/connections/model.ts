@@ -1,3 +1,4 @@
+import type { CliToolInput, McpServerInput } from '../chat/api';
 import type {
   ApprovalDTO,
   CliToolDTO,
@@ -6,7 +7,6 @@ import type {
   TaskDTO,
   TeamDTO,
 } from '../chat/types';
-import type { CliToolInput, McpServerInput } from '../chat/api';
 import { isActive } from '../tasks/model';
 
 /** Variável secreta do formulário. `existing` = já salva no servidor (valor nunca chega ao navegador). */
@@ -124,9 +124,10 @@ export function buildMcpBody(
     body.url = d.url.trim();
     if (d.auth === 'header') {
       const sameHeader =
-        ctx.editing && !d.headerSwap && d.headerName.trim() === ctx.original?.secretNames[0];
-      if (!sameHeader)
-        body.headers = { [d.headerName.trim()]: d.headerValue };
+        ctx.editing &&
+        !d.headerSwap &&
+        d.headerName.trim() === ctx.original?.secretNames[0];
+      if (!sameHeader) body.headers = { [d.headerName.trim()]: d.headerValue };
     }
     if (d.auth === 'oauth') {
       if (d.clientId.trim()) body.oauthClientId = d.clientId.trim();
@@ -201,7 +202,10 @@ const branchOk = (ref: string) =>
   !ref.split('/').some((p) => p.startsWith('.') || p.endsWith('.lock'));
 
 /** Espelha a validação do servidor: http/https/ssh/git, sem credencial embutida nem host com hífen. */
-export function validateGitRepo(repoUrl: string, baseBranch: string): RepoErrors {
+export function validateGitRepo(
+  repoUrl: string,
+  baseBranch: string,
+): RepoErrors {
   const e: RepoErrors = {};
   const raw = repoUrl.trim();
   let ok = false;
@@ -230,7 +234,10 @@ export type Worktree = {
 };
 
 /** Um worktree por tarefa raiz ativa do time (subtarefas reutilizam o da raiz). */
-export function activeWorktrees(team: Pick<TeamDTO, 'id'>, tasks: TaskDTO[]): Worktree[] {
+export function activeWorktrees(
+  team: Pick<TeamDTO, 'id'>,
+  tasks: TaskDTO[],
+): Worktree[] {
   return tasks
     .filter(
       (t) =>

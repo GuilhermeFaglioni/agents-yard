@@ -163,7 +163,8 @@ export function createFakeWorkspace(emit: (e: ServerEvent) => void) {
       repoUrl: 'https://github.com/acme/site.git',
       baseBranch: 'main',
       gitCredentialCliId: 'c1',
-      envInstructions: 'Repo em ./repo; rode bun install só se o lockfile mudar.',
+      envInstructions:
+        'Repo em ./repo; rode bun install só se o lockfile mudar.',
     },
   );
   addTeam(

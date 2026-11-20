@@ -9,8 +9,8 @@ import {
 import { DONE_VISIBLE_MS } from './runState';
 import {
   type ChannelEvent,
-  isMigrationConflict,
   isConnectionEvent,
+  isMigrationConflict,
   isSkillEvent,
   isTaskEvent,
   isTeamEvent,

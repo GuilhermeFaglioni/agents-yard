@@ -10,7 +10,11 @@ import { cliToolsKey, mcpServersKey } from './cache';
 const { act, cleanup, render } = await import('@testing-library/react');
 afterEach(cleanup);
 
-function Live({ realtime }: { realtime: ReturnType<typeof createFakeChat>['realtime'] }) {
+function Live({
+  realtime,
+}: {
+  realtime: ReturnType<typeof createFakeChat>['realtime'];
+}) {
   useTeamRealtime(realtime, 'o1');
   return null;
 }

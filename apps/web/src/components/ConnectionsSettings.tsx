@@ -2,11 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError, type ChatApi } from '../chat/api';
-import type {
-  CliAvailability,
-  CliToolDTO,
-  McpServerDTO,
-} from '../chat/types';
+import type { CliAvailability, CliToolDTO, McpServerDTO } from '../chat/types';
 import { cliToolsKey, mcpServersKey } from '../connections/cache';
 import {
   buildCliBody,
@@ -215,7 +211,10 @@ const draftFromMcp = (m: McpServerDTO): McpDraft => ({
   url: m.url ?? '',
   auth: m.auth,
   trusted: m.trusted,
-  headerName: m.auth === 'header' ? (m.secretNames[0] ?? 'Authorization') : 'Authorization',
+  headerName:
+    m.auth === 'header'
+      ? (m.secretNames[0] ?? 'Authorization')
+      : 'Authorization',
   command: m.command ?? '',
   args: (m.args ?? []).map(quoteArg).join(' '),
   env: m.transport === 'stdio' ? savedRows(m.secretNames) : [],
@@ -353,7 +352,8 @@ function McpFields({
                           set({
                             headerSwap: false,
                             headerValue: '',
-                            headerName: original?.secretNames[0] ?? 'Authorization',
+                            headerName:
+                              original?.secretNames[0] ?? 'Authorization',
                           })
                         }
                       >
@@ -458,13 +458,29 @@ const mcpStatusTag = (m: McpServerDTO, t: (k: string) => string) => {
   if (m.auth !== 'oauth') return null;
   switch (m.oauthStatus) {
     case 'connected':
-      return <Tag tone="ok"><span aria-hidden="true">●</span> {t('mcpStatusConnected')}</Tag>;
+      return (
+        <Tag tone="ok">
+          <span aria-hidden="true">●</span> {t('mcpStatusConnected')}
+        </Tag>
+      );
     case 'expired':
-      return <Tag tone="warn"><span aria-hidden="true">●</span> {t('mcpStatusExpired')}</Tag>;
+      return (
+        <Tag tone="warn">
+          <span aria-hidden="true">●</span> {t('mcpStatusExpired')}
+        </Tag>
+      );
     case 'pending':
-      return <Tag tone="info"><span aria-hidden="true">●</span> {t('mcpStatusPending')}</Tag>;
+      return (
+        <Tag tone="info">
+          <span aria-hidden="true">●</span> {t('mcpStatusPending')}
+        </Tag>
+      );
     default:
-      return <Tag tone="accent"><span aria-hidden="true">●</span> {t('mcpStatusDisconnected')}</Tag>;
+      return (
+        <Tag tone="accent">
+          <span aria-hidden="true">●</span> {t('mcpStatusDisconnected')}
+        </Tag>
+      );
   }
 };
 
@@ -520,7 +536,8 @@ export function NewMcpModal({
       onClose();
       if (oauth) await connect(created.id);
     } catch (err) {
-      if (err instanceof ApiError && err.code === 'name_taken') setNameTaken(true);
+      if (err instanceof ApiError && err.code === 'name_taken')
+        setNameTaken(true);
       else toast.push({ tone: 'bad', text: t('mcpSaveFailed') });
       setBusy(false);
     }
@@ -573,7 +590,10 @@ function OauthBanner({
       ? t('mcpPendingBanner')
       : t('mcpDisconnectedBanner');
   return (
-    <div className={`ay-strip ${expired ? 'warn' : 'info'} ay-strip-row`} role="note">
+    <div
+      className={`ay-strip ${expired ? 'warn' : 'info'} ay-strip-row`}
+      role="note"
+    >
       <span>{text}</span>
       {canEdit && (
         <Button variant="secondary" size="sm" onClick={onConnect}>
@@ -631,7 +651,8 @@ function McpEditor({
         env: d.env.map((r) => ({ ...r, value: '', swapping: false })),
       }));
     } catch (err) {
-      if (err instanceof ApiError && err.code === 'name_taken') setNameTaken(true);
+      if (err instanceof ApiError && err.code === 'name_taken')
+        setNameTaken(true);
       else toast.push({ tone: 'bad', text: t('mcpSaveFailed') });
     } finally {
       setBusy(false);
@@ -639,7 +660,11 @@ function McpEditor({
   };
   return (
     <div data-testid="connection-editor">
-      <OauthBanner server={server} canEdit onConnect={() => void connect(server.id)} />
+      <OauthBanner
+        server={server}
+        canEdit
+        onConnect={() => void connect(server.id)}
+      />
       <McpFields
         draft={draft}
         onChange={setDraft}
@@ -884,7 +909,11 @@ export function McpSection({
       )}
       <p className="ay-panel-hint">{t('mcpSecretsNote')}</p>
       {creating && (
-        <NewMcpModal api={api} orgId={orgId} onClose={() => setCreating(false)} />
+        <NewMcpModal
+          api={api}
+          orgId={orgId}
+          onClose={() => setCreating(false)}
+        />
       )}
       {isOwner && current && (
         <SidePanel
@@ -1122,7 +1151,8 @@ export function NewCliModal({
       toast.push({ tone: 'ok', text: t('cliCreated', { name: created.name }) });
       onClose();
     } catch (err) {
-      if (err instanceof ApiError && err.code === 'name_taken') setNameTaken(true);
+      if (err instanceof ApiError && err.code === 'name_taken')
+        setNameTaken(true);
       else toast.push({ tone: 'bad', text: t('cliSaveFailed') });
       setBusy(false);
     }
@@ -1204,7 +1234,8 @@ function CliEditor({
       if (body.command !== tool.command && ref)
         void api.checkCliTool(orgId, tool.id, ref.id).then(refresh, () => {});
     } catch (err) {
-      if (err instanceof ApiError && err.code === 'name_taken') setNameTaken(true);
+      if (err instanceof ApiError && err.code === 'name_taken')
+        setNameTaken(true);
       else toast.push({ tone: 'bad', text: t('cliSaveFailed') });
     } finally {
       setBusy(false);
@@ -1368,7 +1399,11 @@ export function CliSection({
       )}
       <p className="ay-panel-hint">{t('cliSecretsNote')}</p>
       {creating && (
-        <NewCliModal api={api} orgId={orgId} onClose={() => setCreating(false)} />
+        <NewCliModal
+          api={api}
+          orgId={orgId}
+          onClose={() => setCreating(false)}
+        />
       )}
       {isOwner && current && (
         <SidePanel
