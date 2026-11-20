@@ -46,6 +46,7 @@ import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
 import { Skeleton } from '../ui/Skeleton';
 import { useToast } from '../ui/Toast';
+import { normalizeSettingsSearch } from './SettingsPage';
 
 const route = getRouteApi('/app/channels/$channelId');
 const TABS = [
@@ -178,7 +179,10 @@ export function ChannelPage() {
         void navigate({ to: '/channels/$channelId', params: { channelId: id } })
       }
       onManageConnections={(tab) =>
-        void navigate({ to: '/settings', search: { tab } })
+        void navigate({
+          to: '/settings',
+          search: normalizeSettingsSearch({ tab }),
+        })
       }
       onOpenDm={async (target) => {
         const channel = await api.openDm(org?.id ?? '', target);

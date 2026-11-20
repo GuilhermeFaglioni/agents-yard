@@ -12,7 +12,10 @@ import { applyTheme, readTheme } from './lib/theme';
 import { createAppRouter } from './router';
 import './styles.css';
 
-const fake = import.meta.env.VITE_FAKE === '1' ? createFakeChat() : null;
+const fake =
+  import.meta.env.VITE_FAKE === '1'
+    ? createFakeChat({ presetSeeds: true })
+    : null;
 const router = createAppRouter({
   getSession: async () => {
     if (fake)

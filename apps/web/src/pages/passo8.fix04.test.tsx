@@ -259,7 +259,7 @@ describe('editar MCP: alternar transporte e autenticação', () => {
     const api = createFakeChat().api;
     const createMcp = mock(api.createMcpServer);
     view({ ...api, createMcpServer: createMcp } as ChatApi, 'mcps');
-    fireEvent.click(await screen.findByText(`＋ ${T('mcpNew')}`));
+    fireEvent.click(await screen.findByText(`＋ ${T('connCustomNew')}`));
     const dlg = await screen.findByRole('dialog');
     fireEvent.change(within(dlg).getByLabelText(T('mcpName')), {
       target: { value: 'Linear' },

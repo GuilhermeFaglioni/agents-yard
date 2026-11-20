@@ -1,5 +1,12 @@
 import { ApiError, type ChatApi } from './api';
-import type { AgentDTO, CliToolDTO, McpServerDTO, ServerEvent } from './types';
+import type {
+  AgentDTO,
+  CliToolDTO,
+  ConnectorPresetDTO,
+  McpServerDTO,
+  PresetSecretField,
+  ServerEvent,
+} from './types';
 
 type Api = Pick<
   ChatApi,
@@ -14,6 +21,8 @@ type Api = Pick<
   | 'deleteCliTool'
   | 'checkCliTool'
   | 'checkCliCommand'
+  | 'connectorCatalog'
+  | 'installConnector'
   | 'setAgentMcpServers'
   | 'setAgentCliTools'
 >;
@@ -22,6 +31,7 @@ type Api = Pick<
 export function createFakePasso8(
   ws: { agents: Map<string, AgentDTO> },
   emit: (e: ServerEvent) => void,
+  opts: { presetSeeds?: boolean } = {},
 ): { api: Api } {
   let counter = 800;
   const mcps: McpServerDTO[] = [
@@ -104,8 +114,167 @@ export function createFakePasso8(
       availability: 'installed',
     },
   ];
+  if (opts.presetSeeds) {
+    mcps.push({
+      id: 'm5',
+      name: 'Linear',
+      transport: 'http',
+      auth: 'oauth',
+      trusted: false,
+      url: 'https://mcp.linear.app/mcp',
+      secretNames: [],
+      hasCredentials: true,
+      oauthStatus: 'expired',
+      oauthExpiresAt: null,
+      presetKey: 'linear-mcp',
+    });
+    clis.push(
+      {
+        id: 'c4',
+        name: 'Supabase CLI',
+        command: 'supabase',
+        description: 'Supabase CLI',
+        trusted: false,
+        envNames: ['SUPABASE_ACCESS_TOKEN'],
+        availability: 'missing',
+        presetKey: 'supabase',
+      },
+      {
+        id: 'c5',
+        name: 'GitLab CLI',
+        command: 'glab',
+        description: 'GitLab CLI',
+        trusted: false,
+        envNames: ['GITLAB_TOKEN'],
+        availability: 'installed',
+        presetKey: 'glab',
+      },
+    );
+  }
   /** Binários "instalados" no computador falso. */
-  const installed = new Set(['gh', 'aws', 'git', 'bun', 'node']);
+  const installed = new Set(['gh', 'glab', 'aws', 'git', 'bun', 'node']);
+  const l = (pt: string, en = pt) => ({ 'pt-BR': pt, 'en-US': en });
+  const field = (
+    name: string,
+    label: string,
+    over: Partial<PresetSecretField> = {},
+  ): PresetSecretField => ({
+    name,
+    label: l(label),
+    help: l('Crie um token.', 'Create a token.'),
+    whereToGet: `https://exemplo.dev/tokens/${name}`,
+    ...over,
+  });
+  const cliPreset = (
+    key: string,
+    name: string,
+    command: string,
+    install: string,
+    envFields: PresetSecretField[],
+    loginHint?: string,
+    gitCredential = false,
+  ): ConnectorPresetDTO => ({
+    key,
+    kind: 'cli',
+    name: l(name),
+    description: l(`CLI do ${name}`, `${name} CLI`),
+    iconKey: key,
+    homepage: `https://exemplo.dev/${key}`,
+    docsUrl: `https://exemplo.dev/${key}`,
+    command,
+    install: { macos: install, linux: install },
+    envFields,
+    ...(loginHint ? { loginHint } : {}),
+    gitCredential,
+    trustedDefault: false,
+    installed: null,
+  });
+  const mcpPreset = (
+    key: string,
+    name: string,
+    over: Partial<Extract<ConnectorPresetDTO, { kind: 'mcp' }>>,
+  ): ConnectorPresetDTO => ({
+    key,
+    kind: 'mcp',
+    name: l(name),
+    description: l(
+      `Conecte ${name} ao agente`,
+      `Connect ${name} to your agent`,
+    ),
+    iconKey: key,
+    homepage: `https://exemplo.dev/${key}`,
+    docsUrl: `https://exemplo.dev/${key}`,
+    transport: 'http',
+    auth: 'oauth',
+    secretFields: [],
+    trustedDefault: false,
+    installed: null,
+    ...over,
+  });
+  /** Catálogo falso: só o que o back confirmou (sem Notion/Sentry). */
+  const catalog: ConnectorPresetDTO[] = [
+    cliPreset(
+      'gh',
+      'GitHub CLI',
+      'gh',
+      'brew install gh',
+      [field('GH_TOKEN', 'Token de acesso pessoal')],
+      'gh auth login',
+      true,
+    ),
+    cliPreset(
+      'glab',
+      'GitLab CLI',
+      'glab',
+      'brew install glab',
+      [field('GITLAB_TOKEN', 'Token do GitLab')],
+      'glab auth login',
+      true,
+    ),
+    cliPreset(
+      'vercel',
+      'Vercel CLI',
+      'vercel',
+      'npm install -g vercel',
+      [field('VERCEL_TOKEN', 'Token Vercel')],
+      'vercel login',
+    ),
+    cliPreset(
+      'supabase',
+      'Supabase CLI',
+      'supabase',
+      'brew install supabase/tap/supabase',
+      [field('SUPABASE_ACCESS_TOKEN', 'Token Supabase')],
+    ),
+    mcpPreset('github-mcp', 'GitHub', {
+      url: 'https://api.githubcopilot.com/mcp/',
+      authOptions: ['oauth', 'token'],
+      secretFields: [
+        field('GITHUB_PAT', 'Token de acesso pessoal', {
+          header: 'Authorization',
+          prefix: 'Bearer ',
+        }),
+      ],
+    }),
+    mcpPreset('linear-mcp', 'Linear', { url: 'https://mcp.linear.app/mcp' }),
+    mcpPreset('context7-mcp', 'Context7', {
+      url: 'https://mcp.context7.com/mcp',
+      auth: 'header',
+      secretFields: [
+        field('CONTEXT7_API_KEY', 'Chave de API Context7', {
+          optional: true,
+          header: 'Authorization',
+          prefix: 'Bearer ',
+        }),
+      ],
+    }),
+    mcpPreset('playwright-mcp', 'Playwright', {
+      transport: 'stdio',
+      command: 'npx',
+      args: ['-y', '@playwright/mcp@latest'],
+      auth: 'none',
+    }),
+  ];
   const notify = (e: object) => emit(e as ServerEvent);
   const names = (v?: Record<string, string>) => Object.keys(v ?? {});
   const find = <T extends { id: string }>(list: T[], id: string): T => {
@@ -254,6 +423,83 @@ export function createFakePasso8(
       if (!agent) throw new ApiError(404, 'not_found');
       if (!agent.machineId) return 'unknown';
       return installed.has(command) ? 'installed' : 'missing';
+    },
+    connectorCatalog: async (_o, agentId) => {
+      const withMachine = agentId && ws.agents.get(agentId)?.machineId;
+      return catalog.map((p) => {
+        const row =
+          p.kind === 'mcp'
+            ? mcps.find((m) => m.presetKey === p.key)
+            : clis.find((c) => c.presetKey === p.key);
+        if (!row) return { ...p, installed: null };
+        if (p.kind === 'mcp')
+          return {
+            ...p,
+            installed: { id: row.id },
+            oauthStatus: (row as McpServerDTO).oauthStatus,
+          };
+        return {
+          ...p,
+          installed: { id: row.id },
+          ...(withMachine
+            ? { availability: (row as CliToolDTO).availability }
+            : {}),
+        };
+      });
+    },
+    installConnector: async (orgId, key, input) => {
+      const preset = catalog.find((p) => p.key === key);
+      if (!preset) throw new ApiError(404, 'not_found');
+      const taken =
+        preset.kind === 'mcp'
+          ? mcps.some((m) => m.presetKey === key)
+          : clis.some((c) => c.presetKey === key);
+      if (taken) throw new ApiError(409, 'preset_already_installed');
+      const name = input.name ?? preset.name['pt-BR'];
+      const secretNames = Object.keys(input.secrets ?? {});
+      if (preset.kind === 'mcp') {
+        const auth =
+          input.authMode === 'token'
+            ? 'header'
+            : input.authMode === 'oauth'
+              ? 'oauth'
+              : preset.auth;
+        const dto: McpServerDTO = {
+          id: `m${++counter}`,
+          name,
+          transport: preset.transport,
+          auth,
+          trusted: input.trusted ?? false,
+          ...(preset.url ? { url: preset.url } : {}),
+          ...(preset.command ? { command: preset.command } : {}),
+          ...(preset.transport === 'stdio' ? { args: preset.args ?? [] } : {}),
+          secretNames: secretNames.length
+            ? preset.secretFields
+                .filter((f) => secretNames.includes(f.name))
+                .map((f) => f.header ?? f.name)
+            : [],
+          hasCredentials: secretNames.length > 0,
+          oauthStatus: 'disconnected',
+          oauthExpiresAt: null,
+          presetKey: key,
+        };
+        mcps.push(dto);
+        notify({ type: 'mcp_server.updated', orgId, mcpServerId: dto.id });
+        return { ...dto };
+      }
+      const dto: CliToolDTO = {
+        id: `c${++counter}`,
+        name,
+        command: preset.command,
+        description: preset.description['pt-BR'],
+        trusted: input.trusted ?? false,
+        envNames: secretNames,
+        availability: 'unknown',
+        presetKey: key,
+      };
+      clis.push(dto);
+      notify({ type: 'cli_tool.updated', orgId, cliToolId: dto.id });
+      return { ...dto };
     },
     setAgentMcpServers: async (_o, agentId, serverIds) => {
       const a = ws.agents.get(agentId);

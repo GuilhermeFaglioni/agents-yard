@@ -37,6 +37,14 @@ const rowOf = async (name: string) =>
     within(r).queryByText(name),
   ) as HTMLElement;
 const openRow = async (name: string) => fireEvent.click(await rowOf(name));
+/** ＋ Personalizado: o modal abre em MCP; "CLI" troca o formulário (remonta o modal). */
+const openNew = async (kind: 'mcp' | 'cli') => {
+  fireEvent.click(await screen.findByText(`＋ ${T('connCustomNew')}`));
+  const dlg = await screen.findByRole('dialog');
+  if (kind === 'mcp') return dlg;
+  fireEvent.click(within(dlg).getByRole('tab', { name: 'CLI' }));
+  return screen.findByRole('dialog');
+};
 const stubOpen = () => {
   const open = mock(() => null);
   window.open = open as unknown as typeof window.open;
@@ -44,14 +52,13 @@ const stubOpen = () => {
 };
 
 describe('Configurações: abas', () => {
-  it('as abas MCPs e CLIs existem depois de Skills', () => {
+  it('Conectores (MCP + CLI) é a última aba, depois de Skills', () => {
     expect(SETTINGS_TABS).toEqual([
       'appearance',
       'account',
       'workspace',
       'skills',
-      'mcps',
-      'clis',
+      'connectors',
     ]);
   });
 });
@@ -71,14 +78,14 @@ describe('Configurações → MCPs', () => {
     expect(within(local).getByText(T('mcpTrustedYes'))).toBeTruthy();
     // o selo de status só existe em OAuth
     expect(within(local).queryByText(T('mcpStatusConnected'))).toBeNull();
-    expect(screen.getByText(`＋ ${T('mcpNew')}`)).toBeTruthy();
+    expect(screen.getByText(`＋ ${T('connCustomNew')}`)).toBeTruthy();
   });
 
   it('não-dono vê a lista e a faixa, sem criar; o painel abre só para leitura', async () => {
     view(createFakeChat().api, 'mcps', false);
     expect(await screen.findAllByTestId('connection-row')).toHaveLength(4);
-    expect(screen.getByText(T('mcpOwnerOnly'))).toBeTruthy();
-    expect(screen.queryByText(`＋ ${T('mcpNew')}`)).toBeNull();
+    expect(screen.getByText(T('connOwnerOnly'))).toBeTruthy();
+    expect(screen.queryByText(`＋ ${T('connCustomNew')}`)).toBeNull();
     expect(screen.queryByText(T('mcpReconnect'))).toBeNull();
     await openRow('GitHub');
     const panel = await screen.findByTestId('edit-panel');
@@ -91,8 +98,7 @@ describe('Configurações → MCPs', () => {
     const api = createFakeChat().api;
     const createMcp = mock(api.createMcpServer);
     view({ ...api, createMcpServer: createMcp } as ChatApi, 'mcps');
-    fireEvent.click(await screen.findByText(`＋ ${T('mcpNew')}`));
-    const dlg = await screen.findByRole('dialog');
+    const dlg = await openNew('mcp');
     fireEvent.change(within(dlg).getByLabelText(T('mcpName')), {
       target: { value: 'Linear' },
     });
@@ -131,8 +137,7 @@ describe('Configurações → MCPs', () => {
       } as ChatApi,
       'mcps',
     );
-    fireEvent.click(await screen.findByText(`＋ ${T('mcpNew')}`));
-    const dlg = await screen.findByRole('dialog');
+    const dlg = await openNew('mcp');
     fireEvent.change(within(dlg).getByLabelText(T('mcpName')), {
       target: { value: 'Asana' },
     });
@@ -155,8 +160,7 @@ describe('Configurações → MCPs', () => {
     const createMcp = mock(api.createMcpServer);
     stubOpen();
     view({ ...api, createMcpServer: createMcp } as ChatApi, 'mcps');
-    fireEvent.click(await screen.findByText(`＋ ${T('mcpNew')}`));
-    const dlg = await screen.findByRole('dialog');
+    const dlg = await openNew('mcp');
     expect(within(dlg).queryByLabelText(T('mcpClientId'))).toBeNull();
     fireEvent.change(within(dlg).getByLabelText(T('mcpName')), {
       target: { value: 'Legacy' },
@@ -188,8 +192,7 @@ describe('Configurações → MCPs', () => {
       throw new ApiError(409, 'name_taken');
     });
     view({ ...api, createMcpServer: createMcp } as unknown as ChatApi, 'mcps');
-    fireEvent.click(await screen.findByText(`＋ ${T('mcpNew')}`));
-    const dlg = await screen.findByRole('dialog');
+    const dlg = await openNew('mcp');
     fireEvent.change(within(dlg).getByLabelText(T('mcpName')), {
       target: { value: 'yard' },
     });
@@ -211,8 +214,7 @@ describe('Configurações → MCPs', () => {
     const api = createFakeChat().api;
     const createMcp = mock(api.createMcpServer);
     view({ ...api, createMcpServer: createMcp } as ChatApi, 'mcps');
-    fireEvent.click(await screen.findByText(`＋ ${T('mcpNew')}`));
-    const dlg = await screen.findByRole('dialog');
+    const dlg = await openNew('mcp');
     fireEvent.click(within(dlg).getByRole('tab', { name: T('mcpTypeStdio') }));
     expect(within(dlg).queryByLabelText(T('mcpUrl'))).toBeNull();
     fireEvent.change(within(dlg).getByLabelText(T('mcpName')), {
@@ -246,8 +248,7 @@ describe('Configurações → MCPs', () => {
 
   it('"Confiável" explica a política de aprovação', async () => {
     view(createFakeChat().api, 'mcps');
-    fireEvent.click(await screen.findByText(`＋ ${T('mcpNew')}`));
-    const dlg = await screen.findByRole('dialog');
+    const dlg = await openNew('mcp');
     expect(within(dlg).getByText(T('mcpTrustedHelp'))).toBeTruthy();
     expect(
       (
@@ -360,12 +361,12 @@ describe('Configurações → MCPs', () => {
       } as ChatApi,
       'mcps',
     );
-    expect(await screen.findByText(T('mcpLoadFailed'))).toBeTruthy();
+    expect(await screen.findByText(T('connCustomLoadFailed'))).toBeTruthy();
   });
 });
 
 describe('Configurações → CLIs', () => {
-  it('lista com comando, instalada/não instalado, confiável e variáveis', async () => {
+  it('lista com comando, instalada/não instalado e confiável', async () => {
     view(createFakeChat().api, 'clis');
     expect(await screen.findAllByTestId('connection-row')).toHaveLength(3);
     const gh = await rowOf('GitHub CLI');
@@ -375,7 +376,6 @@ describe('Configurações → CLIs', () => {
     expect(within(vercel).getByText(T('cliMissing'))).toBeTruthy();
     const aws = await rowOf('AWS CLI');
     expect(within(aws).getByText(T('mcpTrustedYes'))).toBeTruthy();
-    expect(within(aws).getByText(T('cliVars', { count: 2 }))).toBeTruthy();
   });
 
   it('o texto diz que a credencial vai só ao processo da CLI (não ao Bash)', async () => {
@@ -397,8 +397,7 @@ describe('Configurações → CLIs', () => {
       } as ChatApi,
       'clis',
     );
-    fireEvent.click(await screen.findByText(`＋ ${T('cliNew')}`));
-    const dlg = await screen.findByRole('dialog');
+    const dlg = await openNew('cli');
     fireEvent.change(within(dlg).getByLabelText(T('cliName')), {
       target: { value: 'Fly' },
     });
@@ -430,8 +429,7 @@ describe('Configurações → CLIs', () => {
     const api = createFakeChat().api;
     const createCli = mock(api.createCliTool);
     view({ ...api, createCliTool: createCli } as ChatApi, 'clis');
-    fireEvent.click(await screen.findByText(`＋ ${T('cliNew')}`));
-    const dlg = await screen.findByRole('dialog');
+    const dlg = await openNew('cli');
     fireEvent.change(within(dlg).getByLabelText(T('cliName')), {
       target: { value: 'X' },
     });
@@ -447,8 +445,7 @@ describe('Configurações → CLIs', () => {
     const api = createFakeChat().api;
     const createCli = mock(api.createCliTool);
     view({ ...api, createCliTool: createCli } as ChatApi, 'clis');
-    fireEvent.click(await screen.findByText(`＋ ${T('cliNew')}`));
-    const dlg = await screen.findByRole('dialog');
+    const dlg = await openNew('cli');
     expect(
       within(dlg).getByText(T('cliTrustedHelp', { command: 'gh' })),
     ).toBeTruthy();
@@ -506,8 +503,8 @@ describe('Configurações → CLIs', () => {
   it('não-dono não cria nem edita', async () => {
     view(createFakeChat().api, 'clis', false);
     expect(await screen.findAllByTestId('connection-row')).toHaveLength(3);
-    expect(screen.getByText(T('cliOwnerOnly'))).toBeTruthy();
-    expect(screen.queryByText(`＋ ${T('cliNew')}`)).toBeNull();
+    expect(screen.getByText(T('connOwnerOnly'))).toBeTruthy();
+    expect(screen.queryByText(`＋ ${T('connCustomNew')}`)).toBeNull();
   });
 
   it('exclui com confirmação', async () => {

@@ -15,9 +15,9 @@ import { ChannelPage } from './pages/ChannelPage';
 import { FilesPage } from './pages/FilesPage';
 import { LoginPage } from './pages/LoginPage';
 import {
-  SETTINGS_TABS,
+  normalizeSettingsSearch,
   SettingsPage,
-  type SettingsTab,
+  type SettingsSearch,
 } from './pages/SettingsPage';
 import { TasksPage } from './pages/TasksPage';
 
@@ -90,8 +90,6 @@ const channelRoute = createRoute({
   component: ChannelPage,
 });
 
-export type SettingsSearch = { tab?: SettingsTab };
-
 export type AgentsSearch = {
   tab?: 'agents' | 'teams';
   id?: string;
@@ -117,10 +115,7 @@ const settingsRoute = createRoute({
   getParentRoute: () => appRoute,
   path: '/settings',
   validateSearch: (search: Record<string, unknown>): SettingsSearch =>
-    typeof search.tab === 'string' &&
-    (SETTINGS_TABS as readonly string[]).includes(search.tab)
-      ? { tab: search.tab as SettingsTab }
-      : {},
+    normalizeSettingsSearch(search),
   component: SettingsPage,
 });
 

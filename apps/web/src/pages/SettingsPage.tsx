@@ -3,7 +3,7 @@ import { getRouteApi, useNavigate } from '@tanstack/react-router';
 import { type KeyboardEvent, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChatApi } from '../chat/api';
-import { CliSection, McpSection } from '../components/ConnectionsSettings';
+import { ConnectorsSection } from '../components/ConnectorsSettings';
 import { PersonAvatar } from '../components/PersonAvatar';
 import { SkillsSection } from '../components/SkillsSettings';
 import {
@@ -27,17 +27,33 @@ export const SETTINGS_TABS = [
   'account',
   'workspace',
   'skills',
-  'mcps',
-  'clis',
+  'connectors',
 ] as const;
 export type SettingsTab = (typeof SETTINGS_TABS)[number];
+export type ConnectorsKind = 'mcp' | 'cli';
+export type SettingsSearch = { tab?: SettingsTab; kind?: ConnectorsKind };
+/** Valores antigos `tab=mcps|clis` abrem Conectores já filtrados; qualquer outro valor inválido cai no padrão. */
+export function normalizeSettingsSearch(
+  search: Record<string, unknown>,
+): SettingsSearch {
+  const tab = search.tab;
+  if (tab === 'mcps') return { tab: 'connectors', kind: 'mcp' };
+  if (tab === 'clis') return { tab: 'connectors', kind: 'cli' };
+  if (
+    typeof tab !== 'string' ||
+    !(SETTINGS_TABS as readonly string[]).includes(tab)
+  )
+    return {};
+  if (tab === 'connectors' && (search.kind === 'mcp' || search.kind === 'cli'))
+    return { tab, kind: search.kind };
+  return { tab: tab as SettingsTab };
+}
 const TAB_LABEL: Record<SettingsTab, string> = {
   appearance: 'settingsAppearance',
   account: 'settingsAccount',
   workspace: 'settingsGeneral',
   skills: 'settingsSkills',
-  mcps: 'settingsMcps',
-  clis: 'settingsClis',
+  connectors: 'settingsConnectors',
 };
 const TAB_INTRO: Record<'appearance' | 'account' | 'workspace', string> = {
   appearance: 'settingsAppearanceIntro',
@@ -63,10 +79,7 @@ const GROUPS: { label: string; items: { id: SettingsTab; icon: string }[] }[] =
     },
     {
       label: 'settingsGroupConnections',
-      items: [
-        { id: 'mcps', icon: '🔌' },
-        { id: 'clis', icon: '›_' },
-      ],
+      items: [{ id: 'connectors', icon: '🔌' }],
     },
   ];
 
@@ -155,8 +168,10 @@ export function SettingsView({
   onTheme,
   isOwner = false,
   memberId,
-  tab,
+  tab: tabProp,
+  kind: kindProp,
   onTab,
+  onKind,
   onBack,
 }: {
   api: ChatApi;
@@ -170,13 +185,19 @@ export function SettingsView({
   /** Membro atual (marca "você" na lista). */
   memberId?: string | undefined;
   /** Seção ativa (vem de `?tab=`); sem ela a tela guarda a seção sozinha (desktop abre em Aparência). */
-  tab?: SettingsTab | undefined;
+  tab?: SettingsTab | 'mcps' | 'clis' | undefined;
+  /** Filtro de Conectores (`?kind=`); `tab=mcps|clis` já entram filtrados. */
+  kind?: ConnectorsKind | undefined;
   onTab?: (tab: SettingsTab) => void;
+  onKind?: (kind: 'all' | ConnectorsKind) => void;
   /** Mobile: voltar da seção para a lista (limpa `?tab=`). */
   onBack?: () => void;
 }) {
   const { t } = useTranslation();
   const mobile = useSettingsMobile();
+  const norm = normalizeSettingsSearch({ tab: tabProp, kind: kindProp });
+  const tab = norm.tab;
+  const kind = norm.kind;
   const [local, setLocal] = useState<SettingsTab | null>(null);
   const [sectionOpen, setSectionOpen] = useState(!!tab);
   useEffect(() => setSectionOpen(!!tab), [tab]);
@@ -221,7 +242,7 @@ export function SettingsView({
             <h2>{title}</h2>
             <span className="grow" />
             {!mobile && (
-              <span className="ay-set-urlhint">{`/settings?tab=${active}`}</span>
+              <span className="ay-set-urlhint">{`/settings?tab=${active}${active === 'connectors' && kind ? `&kind=${kind}` : ''}`}</span>
             )}
           </header>
           <div className="ay-set-layout">
@@ -368,11 +389,14 @@ export function SettingsView({
                   {active === 'skills' && (
                     <SkillsSection api={api} orgId={orgId} isOwner={isOwner} />
                   )}
-                  {active === 'mcps' && (
-                    <McpSection api={api} orgId={orgId} isOwner={isOwner} />
-                  )}
-                  {active === 'clis' && (
-                    <CliSection api={api} orgId={orgId} isOwner={isOwner} />
+                  {active === 'connectors' && (
+                    <ConnectorsSection
+                      api={api}
+                      orgId={orgId}
+                      isOwner={isOwner}
+                      kind={kind}
+                      {...(onKind ? { onKind } : {})}
+                    />
                   )}
                 </div>
               </div>
@@ -399,7 +423,14 @@ export function SettingsPage() {
       isOwner={org?.role === 'owner'}
       memberId={org?.memberId}
       tab={search.tab}
+      kind={search.kind}
       onTab={(tab) => void navigate({ to: '/settings', search: { tab } })}
+      onKind={(kind) =>
+        void navigate({
+          to: '/settings',
+          search: { tab: 'connectors', ...(kind === 'all' ? {} : { kind }) },
+        })
+      }
       onBack={() => void navigate({ to: '/settings', search: {} })}
       theme={theme}
       onTheme={(next) => {

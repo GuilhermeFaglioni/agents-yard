@@ -449,6 +449,8 @@ export type McpServerDTO = {
   hasCredentials: boolean;
   oauthStatus: McpOauthStatus;
   oauthExpiresAt: string | null;
+  /** Catálogo (passo 8 · 06): chave do preset; `null` = conector personalizado. */
+  presetKey?: string | null;
 };
 export type CliAvailability = 'installed' | 'missing' | 'unknown';
 export type CliToolDTO = {
@@ -459,6 +461,56 @@ export type CliToolDTO = {
   trusted: boolean;
   envNames: string[];
   availability: CliAvailability;
+  presetKey?: string | null;
+};
+
+export type LocalizedText = { 'pt-BR': string; 'en-US': string };
+export type PresetSecretField = {
+  name: string;
+  label: LocalizedText;
+  help: LocalizedText;
+  whereToGet?: string;
+  optional?: boolean;
+  header?: string;
+  prefix?: string;
+};
+type PresetBase = {
+  key: string;
+  name: LocalizedText;
+  description: LocalizedText;
+  iconKey: string;
+  homepage: string;
+  docsUrl: string;
+  trustedDefault: false;
+  /** Registro da org quando já instalado (uma vez por org). */
+  installed: { id: string } | null;
+};
+export type McpPresetDTO = PresetBase & {
+  kind: 'mcp';
+  transport: 'http' | 'stdio';
+  url?: string;
+  command?: string;
+  args?: string[];
+  auth: McpAuth;
+  authOptions?: Array<'oauth' | 'token'>;
+  secretFields: PresetSecretField[];
+  oauthStatus?: McpOauthStatus;
+};
+export type CliPresetDTO = PresetBase & {
+  kind: 'cli';
+  command: string;
+  install: { macos: string; linux: string };
+  envFields: PresetSecretField[];
+  loginHint?: string;
+  gitCredential: boolean;
+  availability?: CliAvailability;
+};
+export type ConnectorPresetDTO = McpPresetDTO | CliPresetDTO;
+export type ConnectorInstallInput = {
+  authMode?: 'oauth' | 'token';
+  secrets?: Record<string, string>;
+  trusted?: boolean;
+  name?: string;
 };
 
 export type SkillScope = 'workspace' | 'teams' | 'agents';

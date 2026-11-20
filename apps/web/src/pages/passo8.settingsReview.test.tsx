@@ -137,7 +137,7 @@ describe('Navegação por teclado', () => {
     const tab = screen.getByRole('tab', { name: T('settingsAccount') });
     fireEvent.keyDown(tab, { key: 'Home' });
     fireEvent.keyDown(tab, { key: 'End' });
-    expect(calls).toEqual(['appearance', 'clis']);
+    expect(calls).toEqual(['appearance', 'connectors']);
   });
   it('grupos dentro do tablist são role=presentation', () => {
     view();
@@ -148,8 +148,7 @@ describe('Navegação por teclado', () => {
   it('seções têm h1 com id referenciado por aria-labelledby', async () => {
     for (const [tab, id] of [
       ['skills', 'set-skills'],
-      ['mcps', 'set-mcps'],
-      ['clis', 'set-clis'],
+      ['connectors', 'set-connectors'],
     ] as const) {
       view({ tab });
       const sec = document.querySelector(`section[aria-labelledby="${id}"]`);
