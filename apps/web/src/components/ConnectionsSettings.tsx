@@ -236,6 +236,58 @@ const draftFromMcp = (m: McpServerDTO): McpDraft => ({
   env: m.transport === 'stdio' ? savedRows(m.secretNames) : [],
 });
 
+/** "Avançado" do OAuth (Client ID/Secret): botão + campos; fora do fieldset em somente leitura. */
+function McpAdvanced({
+  draft,
+  onChange,
+  readOnly = false,
+}: {
+  draft: McpDraft;
+  onChange: (next: McpDraft) => void;
+  readOnly?: boolean;
+}) {
+  const { t } = useTranslation();
+  const [advanced, setAdvanced] = useState(false);
+  const set = (p: Partial<McpDraft>) => onChange({ ...draft, ...p });
+  return (
+    <div className="ay-stack-form">
+      <button
+        type="button"
+        className="ay-disclosure"
+        aria-expanded={advanced}
+        onClick={() => setAdvanced(!advanced)}
+      >
+        <span aria-hidden="true">{advanced ? '▾' : '▸'}</span>{' '}
+        {t('mcpAdvanced')}
+      </button>
+      {advanced && (
+        <div className="ay-stack-form">
+          <label className="ay-label">
+            {t('mcpClientId')}
+            <input
+              className="ay-field mono"
+              value={draft.clientId}
+              readOnly={readOnly}
+              onChange={(e) => set({ clientId: e.target.value })}
+            />
+          </label>
+          <label className="ay-label">
+            {t('mcpClientSecret')}
+            <input
+              className="ay-field"
+              type="password"
+              autoComplete="new-password"
+              value={draft.clientSecret}
+              readOnly={readOnly}
+              onChange={(e) => set({ clientSecret: e.target.value })}
+            />
+          </label>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function McpFields({
   draft,
   onChange,
@@ -243,7 +295,9 @@ function McpFields({
   nameTaken,
   editing,
   original,
+  advancedOutside = false,
 }: {
+  advancedOutside?: boolean;
   draft: McpDraft;
   onChange: (next: McpDraft) => void;
   errors: ReturnType<typeof validateMcpDraft>;
@@ -252,7 +306,6 @@ function McpFields({
   original: McpServerDTO | null;
 }) {
   const { t } = useTranslation();
-  const [advanced, setAdvanced] = useState(false);
   const set = (p: Partial<McpDraft>) => onChange({ ...draft, ...p });
   const headerSaved = !!original && original.auth === 'header';
   const keepingHeader = editing && headerSaved && !draft.headerSwap;
@@ -397,36 +450,8 @@ function McpFields({
               <div className="ay-strip info" role="note">
                 🔐 {t('mcpOauthInfo')}
               </div>
-              <button
-                type="button"
-                className="ay-disclosure"
-                aria-expanded={advanced}
-                onClick={() => setAdvanced(!advanced)}
-              >
-                <span aria-hidden="true">{advanced ? '▾' : '▸'}</span>{' '}
-                {t('mcpAdvanced')}
-              </button>
-              {advanced && (
-                <div className="ay-stack-form">
-                  <label className="ay-label">
-                    {t('mcpClientId')}
-                    <input
-                      className="ay-field mono"
-                      value={draft.clientId}
-                      onChange={(e) => set({ clientId: e.target.value })}
-                    />
-                  </label>
-                  <label className="ay-label">
-                    {t('mcpClientSecret')}
-                    <input
-                      className="ay-field"
-                      type="password"
-                      autoComplete="new-password"
-                      value={draft.clientSecret}
-                      onChange={(e) => set({ clientSecret: e.target.value })}
-                    />
-                  </label>
-                </div>
+              {!advancedOutside && (
+                <McpAdvanced draft={draft} onChange={onChange} />
               )}
             </div>
           )}
@@ -702,6 +727,11 @@ function McpEditor({
       dirty={dirty}
       readOnly={readOnly}
       busy={busy}
+      after={
+        readOnly && draft.transport === 'http' && draft.auth === 'oauth' ? (
+          <McpAdvanced draft={draft} onChange={setDraft} readOnly />
+        ) : undefined
+      }
       onSave={() => void save()}
       onDiscard={() => {
         setDraft(base);
@@ -732,6 +762,7 @@ function McpEditor({
           nameTaken={nameTaken}
           editing
           original={server}
+          advancedOutside={readOnly}
         />
       </div>
       {confirm && (
@@ -819,6 +850,7 @@ export function McpSection({
   return (
     <section aria-labelledby="set-mcps">
       <SectionHeader
+        id="set-mcps"
         title={t('settingsMcps')}
         description={t('mcpIntro')}
         action={
@@ -1340,6 +1372,7 @@ export function CliSection({
   return (
     <section aria-labelledby="set-clis">
       <SectionHeader
+        id="set-clis"
         title={t('settingsClis')}
         description={t('cliIntro')}
         action={

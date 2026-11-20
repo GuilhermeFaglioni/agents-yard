@@ -1531,7 +1531,8 @@ body,
   .ay-scrim {
     place-items: end center;
   }
-  .ay-modal {
+  .ay-modal,
+  .ay-scrim .ay-modal.wide {
     width: 100vw;
     border-radius: 18px 18px 0 0;
   }

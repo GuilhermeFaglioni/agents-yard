@@ -9,6 +9,7 @@ import { SkillsSection } from '../components/SkillsSettings';
 import {
   ErrorBar,
   GroupTitle,
+  PanelDirtyContext,
   PanelSlotContext,
   SectionHeader,
   SettingsGroup,
@@ -107,7 +108,7 @@ function SettingsNav({
       ref={ref}
     >
       {GROUPS.map((g) => (
-        <div className="ay-set-group" key={g.label}>
+        <div className="ay-set-group" role="presentation" key={g.label}>
           <div className="gl" aria-hidden="true">
             {t(g.label)}
           </div>
@@ -153,6 +154,7 @@ export function SettingsView({
   theme,
   onTheme,
   isOwner = false,
+  memberId,
   tab,
   onTab,
   onBack,
@@ -165,6 +167,8 @@ export function SettingsView({
   onTheme: (theme: Theme) => void;
   /** Só o dono cadastra e edita skills, MCPs e CLIs. */
   isOwner?: boolean;
+  /** Membro atual (marca "você" na lista). */
+  memberId?: string | undefined;
   /** Seção ativa (vem de `?tab=`); sem ela a tela guarda a seção sozinha (desktop abre em Aparência). */
   tab?: SettingsTab | undefined;
   onTab?: (tab: SettingsTab) => void;
@@ -177,6 +181,7 @@ export function SettingsView({
   const [sectionOpen, setSectionOpen] = useState(!!tab);
   useEffect(() => setSectionOpen(!!tab), [tab]);
   const [slot, setSlot] = useState<HTMLElement | null>(null);
+  const dirtyGuard = useRef(false);
   const current: SettingsTab | null = tab ?? local;
   const active: SettingsTab = current ?? 'appearance';
   const showIndex = mobile && !sectionOpen;
@@ -200,176 +205,181 @@ export function SettingsView({
   const title = mobile && !showIndex ? t(TAB_LABEL[active]) : t('settings');
   return (
     <div className="ay-page ay-set-page" ref={setSlot}>
-      <PanelSlotContext.Provider value={slot}>
-        <header className="ay-chead">
-          {mobile && !showIndex && (
-            <button
-              type="button"
-              className="ay-icon-btn"
-              aria-label={t('settingsBack')}
-              onClick={back}
-            >
-              ‹
-            </button>
-          )}
-          <h2>{title}</h2>
-          <span className="grow" />
-          {!mobile && (
-            <span className="ay-set-urlhint">{`/settings?tab=${active}`}</span>
-          )}
-        </header>
-        <div className="ay-set-layout">
-          {showNav && (
-            <SettingsNav
-              current={showIndex ? null : active}
-              onPick={pick}
-              label={t('settings')}
-            />
-          )}
-          {showBody && (
-            <div
-              className="ay-set-body"
-              role="tabpanel"
-              id={`settings-view-${active}`}
-              aria-labelledby={`settings-tab-${active}`}
-            >
-              <div className="ay-set-cc" key={active}>
-                {active === 'appearance' && (
-                  <>
-                    <SectionHeader
-                      title={t('settingsAppearance')}
-                      description={t(TAB_INTRO.appearance)}
-                    />
-                    <GroupTitle>{t('settingsTheme')}</GroupTitle>
-                    <SettingsGroup>
-                      <div
-                        className="ay-set-themes"
-                        role="radiogroup"
-                        aria-label={t('settingsTheme')}
-                      >
-                        {(['light', 'dark'] as const).map((th) => (
-                          // biome-ignore lint/a11y/useSemanticElements: cartão de pré-visualização como radio
-                          <button
-                            type="button"
-                            role="radio"
-                            key={th}
-                            aria-checked={theme === th}
-                            className="ay-set-th"
-                            onClick={() => onTheme(th)}
-                          >
-                            <span
-                              className="pv"
-                              data-theme={th}
-                              data-ay-scope=""
-                              aria-hidden="true"
-                            >
-                              <i />
-                              <b>
-                                <em />
-                                <em />
-                                <em />
-                              </b>
-                            </span>
-                            <span className="nm">
-                              {t(th === 'light' ? 'themeLight' : 'themeDark')}
-                            </span>
-                          </button>
-                        ))}
-                      </div>
-                    </SettingsGroup>
-                    <p className="ay-set-note">{t('settingsThemeNote')}</p>
-                  </>
-                )}
-                {active === 'account' && (
-                  <>
-                    <SectionHeader
-                      title={t('settingsAccount')}
-                      description={t(TAB_INTRO.account)}
-                    />
-                    <SettingsGroup>
-                      <div className="ay-set-who">
-                        <PersonAvatar id={user.email} name={user.name} />
-                        <div>
-                          <b>{user.name}</b>
-                          <small>{user.email}</small>
-                        </div>
-                      </div>
-                      <SettingsRow label={t('settingsName')}>
-                        <span className="val">{user.name}</span>
-                      </SettingsRow>
-                      <SettingsRow label={t('settingsEmail')}>
-                        <span className="val">{user.email}</span>
-                      </SettingsRow>
-                    </SettingsGroup>
-                  </>
-                )}
-                {active === 'workspace' && (
-                  <>
-                    <SectionHeader
-                      title={t('settingsGeneral')}
-                      description={t(TAB_INTRO.workspace)}
-                    />
-                    <GroupTitle>{t('settingsWorkspace')}</GroupTitle>
-                    <SettingsGroup>
-                      <SettingsRow label={t('settingsOrgName')}>
-                        <span className="val">{orgName}</span>
-                      </SettingsRow>
-                      <SettingsRow
-                        label={t('settingsRole')}
-                        hint={t('settingsRoleHint')}
-                      >
-                        <Tag tone={isOwner ? 'accent' : 'info'}>
-                          {t(
-                            isOwner
-                              ? 'settingsRoleOwner'
-                              : 'settingsRoleMember',
-                          )}
-                        </Tag>
-                      </SettingsRow>
-                    </SettingsGroup>
-                    <GroupTitle count={members.data?.length}>
-                      {t('settingsMembers')}
-                    </GroupTitle>
-                    {members.isError ? (
-                      <ErrorBar
-                        text={t('settingsMembersFailed')}
-                        onRetry={() => void members.refetch()}
+      <PanelDirtyContext.Provider value={dirtyGuard}>
+        <PanelSlotContext.Provider value={slot}>
+          <header className="ay-chead">
+            {mobile && !showIndex && (
+              <button
+                type="button"
+                className="ay-icon-btn"
+                aria-label={t('settingsBack')}
+                onClick={back}
+              >
+                ‹
+              </button>
+            )}
+            <h2>{title}</h2>
+            <span className="grow" />
+            {!mobile && (
+              <span className="ay-set-urlhint">{`/settings?tab=${active}`}</span>
+            )}
+          </header>
+          <div className="ay-set-layout">
+            {showNav && (
+              <SettingsNav
+                current={showIndex ? null : active}
+                onPick={pick}
+                label={t('settings')}
+              />
+            )}
+            {showBody && (
+              <div
+                className="ay-set-body"
+                role="tabpanel"
+                id={`settings-view-${active}`}
+                aria-labelledby={`settings-tab-${active}`}
+              >
+                <div className="ay-set-cc" key={active}>
+                  {active === 'appearance' && (
+                    <>
+                      <SectionHeader
+                        title={t('settingsAppearance')}
+                        description={t(TAB_INTRO.appearance)}
                       />
-                    ) : members.data ? (
+                      <GroupTitle>{t('settingsTheme')}</GroupTitle>
                       <SettingsGroup>
-                        <ul className="ay-set-members">
-                          {members.data.map((m) => (
-                            <li key={m.id}>
-                              <PersonAvatar id={m.id} name={m.name} small />
-                              <span>{m.name}</span>
-                            </li>
+                        <div
+                          className="ay-set-themes"
+                          role="radiogroup"
+                          aria-label={t('settingsTheme')}
+                        >
+                          {(['light', 'dark'] as const).map((th) => (
+                            // biome-ignore lint/a11y/useSemanticElements: cartão de pré-visualização como radio
+                            <button
+                              type="button"
+                              role="radio"
+                              key={th}
+                              aria-checked={theme === th}
+                              className="ay-set-th"
+                              onClick={() => onTheme(th)}
+                            >
+                              <span
+                                className="pv"
+                                data-theme={th}
+                                data-ay-scope=""
+                                aria-hidden="true"
+                              >
+                                <i />
+                                <b>
+                                  <em />
+                                  <em />
+                                  <em />
+                                </b>
+                              </span>
+                              <span className="nm">
+                                {t(th === 'light' ? 'themeLight' : 'themeDark')}
+                              </span>
+                            </button>
                           ))}
-                        </ul>
-                      </SettingsGroup>
-                    ) : (
-                      <SettingsGroup>
-                        <div className="ay-set-mskel" aria-busy="true">
-                          <Skeleton height={28} width={28} radius="50%" />
-                          <Skeleton height={14} width={140} radius={7} />
                         </div>
                       </SettingsGroup>
-                    )}
-                  </>
-                )}
-                {active === 'skills' && (
-                  <SkillsSection api={api} orgId={orgId} isOwner={isOwner} />
-                )}
-                {active === 'mcps' && (
-                  <McpSection api={api} orgId={orgId} isOwner={isOwner} />
-                )}
-                {active === 'clis' && (
-                  <CliSection api={api} orgId={orgId} isOwner={isOwner} />
-                )}
+                      <p className="ay-set-note">{t('settingsThemeNote')}</p>
+                    </>
+                  )}
+                  {active === 'account' && (
+                    <>
+                      <SectionHeader
+                        title={t('settingsAccount')}
+                        description={t(TAB_INTRO.account)}
+                      />
+                      <SettingsGroup>
+                        <div className="ay-set-who">
+                          <PersonAvatar id={user.email} name={user.name} />
+                          <div>
+                            <b>{user.name}</b>
+                            <small>{user.email}</small>
+                          </div>
+                        </div>
+                        <SettingsRow label={t('settingsName')}>
+                          <span className="val">{user.name}</span>
+                        </SettingsRow>
+                        <SettingsRow label={t('settingsEmail')}>
+                          <span className="val">{user.email}</span>
+                        </SettingsRow>
+                      </SettingsGroup>
+                    </>
+                  )}
+                  {active === 'workspace' && (
+                    <>
+                      <SectionHeader
+                        title={t('settingsGeneral')}
+                        description={t(TAB_INTRO.workspace)}
+                      />
+                      <GroupTitle>{t('settingsWorkspace')}</GroupTitle>
+                      <SettingsGroup>
+                        <SettingsRow label={t('settingsOrgName')}>
+                          <span className="val">{orgName}</span>
+                        </SettingsRow>
+                        <SettingsRow
+                          label={t('settingsRole')}
+                          hint={t('settingsRoleHint')}
+                        >
+                          <Tag tone={isOwner ? 'accent' : 'info'}>
+                            {t(
+                              isOwner
+                                ? 'settingsRoleOwner'
+                                : 'settingsRoleMember',
+                            )}
+                          </Tag>
+                        </SettingsRow>
+                      </SettingsGroup>
+                      <GroupTitle count={members.data?.length}>
+                        {t('settingsMembers')}
+                      </GroupTitle>
+                      {members.isError ? (
+                        <ErrorBar
+                          text={t('settingsMembersFailed')}
+                          onRetry={() => void members.refetch()}
+                        />
+                      ) : members.data ? (
+                        <SettingsGroup>
+                          <ul className="ay-set-members">
+                            {members.data.map((m) => (
+                              <li key={m.id}>
+                                <PersonAvatar id={m.id} name={m.name} small />
+                                <span>{m.name}</span>
+                                {m.id === memberId && (
+                                  <small className="you">{t('you')}</small>
+                                )}
+                              </li>
+                            ))}
+                          </ul>
+                        </SettingsGroup>
+                      ) : (
+                        <SettingsGroup>
+                          <div className="ay-set-mskel" aria-busy="true">
+                            <Skeleton height={28} width={28} radius="50%" />
+                            <Skeleton height={14} width={140} radius={7} />
+                          </div>
+                        </SettingsGroup>
+                      )}
+                    </>
+                  )}
+                  {active === 'skills' && (
+                    <SkillsSection api={api} orgId={orgId} isOwner={isOwner} />
+                  )}
+                  {active === 'mcps' && (
+                    <McpSection api={api} orgId={orgId} isOwner={isOwner} />
+                  )}
+                  {active === 'clis' && (
+                    <CliSection api={api} orgId={orgId} isOwner={isOwner} />
+                  )}
+                </div>
               </div>
-            </div>
-          )}
-        </div>
-      </PanelSlotContext.Provider>
+            )}
+          </div>
+        </PanelSlotContext.Provider>
+      </PanelDirtyContext.Provider>
     </div>
   );
 }
@@ -387,6 +397,7 @@ export function SettingsPage() {
       orgName={org?.name ?? ''}
       user={session.user}
       isOwner={org?.role === 'owner'}
+      memberId={org?.memberId}
       tab={search.tab}
       onTab={(tab) => void navigate({ to: '/settings', search: { tab } })}
       onBack={() => void navigate({ to: '/settings', search: {} })}

@@ -261,3 +261,11 @@ Ordem sugerida: **F1 → F2 → F3 → F4 → F5** (F1 destrava as demais).
 - **Tokens e movimento:** só `--ay-*` (o wireframe usa os nomes curtos mapeados no cabeçalho do CSS); entrada da seção (fade+sobe 8px), painel desliza 28px, item ativo "cresce", `prefers-reduced-motion` respeitado; alvos ≥ 28px.
 - **Wireframe:** barra no topo com **Seção · Estado (Normal/Vazio/Carregando/Erro) · Perfil (Dono/Membro) · Tela (Desktop/Mobile lista/Mobile seção) · Tema · Lateral recolhida · painel e modal de exemplo**; aceita atalho por hash (ver tabela §2).
 
+
+## Configurações — redesenho (desvios aceitos do wireframe 08)
+
+- **Membros sem papel:** a lista de membros mostra avatar + nome (e "você" no membro atual); a API não expõe papel por membro, então o wireframe com papel/tag por linha não se aplica.
+- **Colunas de Skills:** "Escopo" (tag Workspace/Times/Agentes) e "Alcance" (quem usa: "Todos os agentes", "2 times"), no lugar da coluna "Agentes" do wireframe, para o cabeçalho coincidir com o conteúdo.
+- **☰ na barra do shell:** no mobile o menu da gaveta fica na topbar do shell, não no cabeçalho de Configurações; o cabeçalho da seção só traz "‹ voltar".
+- **Breakpoint:** o layout mobile (lista de seções → seção, cartões, painel em tela cheia) vale até **767px**, o mesmo da gaveta (`lib/drawer.ts`), e não 640px; no mobile o painel de edição é `position: fixed` acima da topbar.
+- **Painel de edição:** foco entra no painel ao abrir, Esc fecha (confirma se houver alterações), Tab fica preso e o foco volta à linha de origem; trocar de linha com alterações pendentes pede confirmação. Em somente leitura, "Avançado" (Client ID) do MCP OAuth fica fora do fieldset desabilitado e vai ao fim do formulário.

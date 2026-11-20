@@ -1,8 +1,9 @@
 import {
   createContext,
-  type KeyboardEvent,
   type ReactNode,
   useContext,
+  useEffect,
+  useRef,
   useState,
   useSyncExternalStore,
 } from 'react';
@@ -12,8 +13,11 @@ import { Button } from '../../ui/Button';
 import { Dialog } from '../../ui/Dialog';
 import { Skeleton } from '../../ui/Skeleton';
 
+const FOCUSABLE =
+  'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
+
 /** Largura em que Configurações vira lista de seções → seção em tela cheia (wireframe 08). */
-export const SETTINGS_MOBILE_QUERY = '(max-width: 640px)';
+export const SETTINGS_MOBILE_QUERY = '(max-width: 767px)';
 
 export function useSettingsMobile(): boolean {
   return useSyncExternalStore(
@@ -30,12 +34,19 @@ export function useSettingsMobile(): boolean {
 /** Elemento onde o painel de edição se sobrepõe (a página de Configurações inteira). */
 export const PanelSlotContext = createContext<HTMLElement | null>(null);
 
+/** Painel aberto com alterações pendentes (trocar de linha pede confirmação). */
+export const PanelDirtyContext = createContext<{ current: boolean } | null>(
+  null,
+);
+
 /** Cabeçalho de seção: h1 + descrição + (no máximo) uma ação primária à direita. */
 export function SectionHeader({
+  id,
   title,
   description,
   action,
 }: {
+  id?: string;
   title: string;
   description: string;
   action?: ReactNode;
@@ -43,7 +54,7 @@ export function SectionHeader({
   return (
     <div className="ay-set-sh">
       <div>
-        <h1>{title}</h1>
+        <h1 id={id}>{title}</h1>
         <p>{description}</p>
       </div>
       {action}
@@ -187,6 +198,13 @@ export function ListRow({
   onOpen: () => void;
   children: ReactNode;
 }) {
+  const { t } = useTranslation();
+  const guard = useContext(PanelDirtyContext);
+  const [ask, setAsk] = useState(false);
+  const open = () => {
+    if (!picked && guard?.current) setAsk(true);
+    else onOpen();
+  };
   return (
     // biome-ignore lint/a11y/useSemanticElements: linha de tabela em grid com controles aninhados
     <div
@@ -195,12 +213,12 @@ export function ListRow({
       tabIndex={0}
       data-testid={testId}
       className={`ay-set-lr${picked ? ' picked' : ''}`}
-      onClick={onOpen}
+      onClick={open}
       onKeyDown={(e) => {
         if (e.target !== e.currentTarget) return;
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
-          onOpen();
+          open();
         }
       }}
     >
@@ -208,6 +226,20 @@ export function ListRow({
       <span className="go" aria-hidden="true">
         ›
       </span>
+      {ask && (
+        <Dialog
+          title={t('settingsDiscardTitle')}
+          message={t('settingsDiscardBody')}
+          confirmLabel={t('agentDiscard')}
+          danger
+          onCancel={() => setAsk(false)}
+          onConfirm={() => {
+            setAsk(false);
+            if (guard) guard.current = false;
+            onOpen();
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -248,6 +280,7 @@ export function EditPanel({
   onDiscard,
   onClose,
   danger,
+  after,
   children,
 }: {
   title: string;
@@ -259,24 +292,87 @@ export function EditPanel({
   onClose: () => void;
   /** Zona de perigo (sempre no fim do corpo; oculta em somente leitura). */
   danger?: ReactNode;
+  /** Conteúdo fora do `fieldset disabled` (ex.: expandir "Avançado" em somente leitura). */
+  after?: ReactNode;
   children: ReactNode;
 }) {
   const { t } = useTranslation();
   const slot = useContext(PanelSlotContext);
+  const guard = useContext(PanelDirtyContext);
   const [ask, setAsk] = useState(false);
+  const box = useRef<HTMLElement>(null);
+  const opener = useRef<Element | null>(
+    typeof document === 'undefined' ? null : document.activeElement,
+  );
   const requestClose = () => (dirty && !readOnly ? setAsk(true) : onClose());
-  const onKey = (e: KeyboardEvent) => {
-    if (e.key === 'Escape' && !ask) {
-      e.stopPropagation();
-      requestClose();
-    }
-  };
+  const closeRef = useRef(requestClose);
+  closeRef.current = requestClose;
+
+  useEffect(() => {
+    if (guard) guard.current = dirty && !readOnly;
+    return () => {
+      if (guard) guard.current = false;
+    };
+  }, [guard, dirty, readOnly]);
+
+  // foco inicial dentro do painel; ao fechar, devolve à linha de origem
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    (
+      el.querySelector<HTMLElement>(
+        '.eb input:not([disabled]),.eb textarea:not([disabled]),.eb select:not([disabled])',
+      ) ?? el
+    ).focus();
+    const from = opener.current;
+    return () => {
+      if (from instanceof HTMLElement && from.isConnected) from.focus();
+    };
+  }, []);
+
+  // Esc e Tab valem no documento inteiro enquanto o painel está aberto (sem Dialog por cima)
+  useEffect(() => {
+    const onDoc = (e: globalThis.KeyboardEvent) => {
+      const el = box.current;
+      if (!el || e.defaultPrevented) return;
+      if (document.querySelector('[aria-modal="true"]')) return;
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        closeRef.current();
+        return;
+      }
+      if (e.key !== 'Tab') return;
+      const items = [...el.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
+        (n) => getComputedStyle(n).display !== 'none',
+      );
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (!first || !last) {
+        e.preventDefault();
+        return;
+      }
+      const active = document.activeElement;
+      if (!el.contains(active)) {
+        e.preventDefault();
+        first.focus();
+      } else if (e.shiftKey && (active === first || active === el)) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && active === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener('keydown', onDoc);
+    return () => document.removeEventListener('keydown', onDoc);
+  }, []);
   const panel = (
     <aside
       className="ay-set-edit"
       data-testid="edit-panel"
       aria-label={title}
-      onKeyDown={onKey}
+      tabIndex={-1}
+      ref={box}
     >
       <div className="eh">
         <button
@@ -306,6 +402,7 @@ export function EditPanel({
         <fieldset disabled={readOnly} className="ay-set-fieldset">
           {children}
         </fieldset>
+        {after}
         {!readOnly && danger}
       </div>
       <div className="ef">

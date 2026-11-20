@@ -56,7 +56,7 @@ describe('Configurações: navegação sem overflow (360px)', () => {
       new URL('../settings.css', import.meta.url),
       'utf8',
     );
-    const mobile = css.slice(css.indexOf('@media (max-width: 640px)'));
+    const mobile = css.slice(css.indexOf('@media (max-width: 767px)'));
     expect(mobile).toMatch(
       /\.ay-set-layout\s*{[^}]*grid-template-columns:\s*1fr/,
     );
