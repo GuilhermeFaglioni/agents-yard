@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChatApi } from '../chat/api';
 import { PersonAvatar } from '../components/PersonAvatar';
+import { CliSection, McpSection } from '../components/ConnectionsSettings';
 import { SkillsSection } from '../components/SkillsSettings';
 import { applyTheme, readTheme, THEME_EVENT, type Theme } from '../lib/theme';
 import { PanelToggle } from '../shell/AppShell';
@@ -17,6 +18,8 @@ export const SETTINGS_TABS = [
   'account',
   'workspace',
   'skills',
+  'mcps',
+  'clis',
 ] as const;
 export type SettingsTab = (typeof SETTINGS_TABS)[number];
 const TAB_LABEL: Record<SettingsTab, string> = {
@@ -24,6 +27,8 @@ const TAB_LABEL: Record<SettingsTab, string> = {
   account: 'settingsAccount',
   workspace: 'settingsWorkspace',
   skills: 'settingsSkills',
+  mcps: 'settingsMcps',
+  clis: 'settingsClis',
 };
 
 /** Configurações gerais (README §4): cabeçalho fixo, conteúdo que rola sozinho. */
@@ -44,7 +49,7 @@ export function SettingsView({
   user: { name: string; email: string };
   theme: Theme;
   onTheme: (theme: Theme) => void;
-  /** Só o dono cadastra e edita skills. */
+  /** Só o dono cadastra e edita skills, MCPs e CLIs. */
   isOwner?: boolean;
   /** Aba ativa (vem de `?tab=`); sem ela a tela guarda a aba sozinha. */
   tab?: SettingsTab;
@@ -142,6 +147,12 @@ export function SettingsView({
         )}
         {current === 'skills' && (
           <SkillsSection api={api} orgId={orgId} isOwner={isOwner} />
+        )}
+        {current === 'mcps' && (
+          <McpSection api={api} orgId={orgId} isOwner={isOwner} />
+        )}
+        {current === 'clis' && (
+          <CliSection api={api} orgId={orgId} isOwner={isOwner} />
         )}
       </div>
     </div>
