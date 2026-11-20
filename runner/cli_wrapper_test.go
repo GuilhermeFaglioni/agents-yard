@@ -72,6 +72,16 @@ func TestCLIWrapperServerStops(t *testing.T) {
 	}
 }
 
+func TestCLIWrapperWorksWithLongTMPDIR(t *testing.T) {
+	base := t.TempDir()
+	long := filepath.Join(base, strings.Repeat("x", 70), strings.Repeat("y", 40))
+	if err := os.MkdirAll(long, 0700); err != nil { t.Fatal(err) }
+	t.Setenv("TMPDIR", long)
+	server, err := setupCLIWrappers(brainTurnWire{Env: map[string]map[string]string{"cli": {"TOKEN": "secret"}}})
+	if err != nil { t.Fatal(err) }
+	server.close()
+}
+
 func TestSecretsAreRedactedFromRunnerEventsAndErrors(t *testing.T) {
 	turn := brainTurnWire{Env: map[string]map[string]string{"cli": {"TOKEN": "do-not-record"}}}
 	secrets := collectTurnSecrets(turn)
