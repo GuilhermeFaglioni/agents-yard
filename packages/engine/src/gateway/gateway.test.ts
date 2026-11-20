@@ -3074,13 +3074,27 @@ it('01-A3: external MCP approval is default and trust bypass is scoped to its se
       message: expect.stringContaining('Pedi aprovação'),
     });
     for (const command of [
-      'gh $(printenv)', 'gh `printenv`', 'gh\nprintenv', 'gh & printenv',
-      'gh || printenv', 'gh > /tmp/x', 'gh < /tmp/x', 'ENV=x gh',
-      'gh ${X}', 'gh $X', 'gh "&& printenv"', 'gh\0', '/tmp/gh',
+      'gh $(printenv)',
+      'gh `printenv`',
+      'gh\nprintenv',
+      'gh & printenv',
+      'gh || printenv',
+      'gh > /tmp/x',
+      'gh < /tmp/x',
+      'ENV=x gh',
+      'gh $' + '{X}',
+      'gh $X',
+      'gh "&& printenv"',
+      'gh\0',
+      '/tmp/gh',
     ]) {
       const denied = await gateway.permission(
         { ...ctx, trustedCliCommands: ['gh'] },
-        { ...req, tool: 'Bash', input: { command, dangerouslyDisableSandbox: true } },
+        {
+          ...req,
+          tool: 'Bash',
+          input: { command, dangerouslyDisableSandbox: true },
+        },
       );
       expect(denied.behavior, command).not.toBe('allow');
     }

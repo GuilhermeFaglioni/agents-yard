@@ -4648,6 +4648,12 @@ describe('server API', () => {
         envNames: ['GH_TOKEN'],
         availability: 'unknown',
       });
+      const duplicateCli = await app.request(`/api/orgs/${orgId}/cli-tools`, {
+        method: 'POST', headers,
+        body: JSON.stringify({ name: 'GitHub CLI', command: 'gh' }),
+      });
+      expect(duplicateCli.status).toBe(409);
+      expect(await duplicateCli.json()).toMatchObject({ error: { code: 'name_taken' } });
       const stored = await db
         .select()
         .from(schema.cliTools)
@@ -4684,7 +4690,7 @@ describe('server API', () => {
         method: 'POST',
         headers,
         body: JSON.stringify({
-          name: 'Private API',
+          name: 'Private-API',
           transport: 'http',
           auth: 'header',
           url: 'https://mcp.example.test',
@@ -4694,6 +4700,17 @@ describe('server API', () => {
       expect(mcpResponse.status).toBe(201);
       const mcp = (await mcpResponse.json()) as { id: string };
       expect(JSON.stringify(mcp)).not.toContain('secret-header');
+      const duplicateMcp = await app.request(`/api/orgs/${orgId}/mcp-servers`, {
+        method: 'POST', headers,
+        body: JSON.stringify({ name: 'Private-API', transport: 'http', auth: 'none', url: 'https://mcp.example.test' }),
+      });
+      expect(duplicateMcp.status).toBe(409);
+      expect(await duplicateMcp.json()).toMatchObject({ error: { code: 'name_taken' } });
+      const invalidMcp = await app.request(`/api/orgs/${orgId}/mcp-servers`, {
+        method: 'POST', headers,
+        body: JSON.stringify({ name: 'api,Bash', transport: 'http', auth: 'none', url: 'file:///tmp/mcp' }),
+      });
+      expect(invalidMcp.status).toBe(400);
       const linked = await app.request(
         `/api/orgs/${orgId}/agents/${agent.id}/mcp-servers`,
         {
@@ -4703,6 +4720,12 @@ describe('server API', () => {
         },
       );
       expect(linked.status).toBe(200);
+      const authCleared = await app.request(`/api/orgs/${orgId}/mcp-servers/${mcp.id}`, {
+        method: 'PATCH', headers, body: JSON.stringify({ auth: 'none' }),
+      });
+      expect(authCleared.status).toBe(200);
+      const [mcpRow] = await db.select().from(schema.mcpServers).where(eq(schema.mcpServers.id, mcp.id));
+      expect(mcpRow?.headersCiphertext).toBeNull();
       const cliLinked = await app.request(
         `/api/orgs/${orgId}/agents/${agent.id}/cli-tools`,
         {

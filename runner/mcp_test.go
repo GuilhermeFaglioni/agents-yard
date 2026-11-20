@@ -122,6 +122,19 @@ func TestA1MCPConfigUsesPrivateHTTPBearerAndIsRemoved(t *testing.T) {
 	}
 }
 
+func TestMCPServerNamesCannotInjectAllowedToolsOrCollideWithYard(t *testing.T) {
+	for _, name := range []string{"api,Bash", "api__admin", "yard", "api_admin"} {
+		if _, err := startLocalMCP(func(string, string, any) (json.RawMessage, error) { return json.RawMessage(`{}`), nil }, []mcpServerWire{{ID: "id", Name: name, Transport: "http"}}); err == nil {
+			t.Errorf("unsafe MCP server name accepted: %q", name)
+		}
+	}
+	bridge, err := startLocalMCP(func(string, string, any) (json.RawMessage, error) { return json.RawMessage(`{}`), nil }, []mcpServerWire{{ID: "id", Name: "api-admin", Transport: "http"}})
+	if err != nil {
+		t.Fatalf("safe MCP server name rejected: %v", err)
+	}
+	bridge.close()
+}
+
 func TestA7MCPCallTimesOutAndClosedSocketFails(t *testing.T) {
 	accepted := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
