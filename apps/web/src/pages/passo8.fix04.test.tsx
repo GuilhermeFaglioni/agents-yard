@@ -40,40 +40,42 @@ const rowOf = async (name: string) =>
   (await screen.findAllByTestId('connection-row')).find((r) =>
     within(r).queryByText(name),
   ) as HTMLElement;
-const openRow = async (name: string) =>
-  fireEvent.click(within(await rowOf(name)).getByTestId('connection-open'));
+const openRow = async (name: string) => fireEvent.click(await rowOf(name));
 const stubOpen = () => {
   const open = mock(() => null);
   window.open = open as unknown as typeof window.open;
   return open;
 };
 
-describe('Configurações: tabs sem overflow (360px)', () => {
-  it('o controle de abas rola na horizontal e o CSS limita a largura', () => {
+describe('Configurações: navegação sem overflow (360px)', () => {
+  it('a navegação é uma tablist vertical e o CSS vira coluna única no celular', () => {
     view(createFakeChat().api, 'mcps');
-    const tabs = screen.getByRole('tablist', { name: T('settings') });
-    expect(tabs.className).toContain('sc');
-    const css = readFileSync(new URL('../pages.css', import.meta.url), 'utf8');
-    const rule = css.match(/\.ay-toolbar \.ay-seg \{[^}]*\}/)?.[0] ?? '';
-    expect(rule).toContain('max-width: 100%');
+    const nav = screen.getByRole('tablist', { name: T('settings') });
+    expect(nav.getAttribute('aria-orientation')).toBe('vertical');
+    const css = readFileSync(
+      new URL('../settings.css', import.meta.url),
+      'utf8',
+    );
+    const mobile = css.slice(css.indexOf('@media (max-width: 640px)'));
+    expect(mobile).toMatch(
+      /\.ay-set-layout\s*{[^}]*grid-template-columns:\s*1fr/,
+    );
   });
 });
 
 describe('linhas de MCP: sem botão dentro de botão', () => {
-  it('Reconectar é um <button> irmão da área que abre o painel', async () => {
+  it('Reconectar é um <button> dentro de uma linha que não é botão e não abre o painel', async () => {
     view(createFakeChat().api, 'mcps');
     const row = await rowOf('Notion');
+    expect(row.tagName).not.toBe('BUTTON');
     expect(row.querySelector('[role="button"]')).toBeNull();
     const reconnect = within(row).getByText(T('mcpReconnect'));
     expect(reconnect.closest('button')?.parentElement?.closest('button')).toBe(
       null,
     );
-    const open = within(row).getByTestId('connection-open');
-    expect(open.tagName).toBe('BUTTON');
-    expect(open.contains(reconnect)).toBe(false);
     fireEvent.click(reconnect);
     expect(screen.queryByTestId('connection-editor')).toBeNull();
-    fireEvent.click(open);
+    fireEvent.click(row);
     expect(await screen.findByTestId('connection-editor')).toBeTruthy();
   });
 
@@ -124,7 +126,7 @@ describe('editar MCP/CLI: draft sincroniza com o DTO salvo', () => {
     fireEvent.change(values[values.length - 1] as HTMLElement, {
       target: { value: 'x' },
     });
-    fireEvent.click(within(panel).getByText(T('agentSave')));
+    fireEvent.click(screen.getByText(T('agentSave')));
     await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
     expect(update.mock.calls[0]?.[2]).toMatchObject({
       env: { LOG_LEVEL: 'debug', NEW_VAR: 'x' },
@@ -136,7 +138,7 @@ describe('editar MCP/CLI: draft sincroniza com o DTO salvo', () => {
     fireEvent.change(within(panel).getByLabelText(T('mcpCommand')), {
       target: { value: 'node' },
     });
-    fireEvent.click(within(panel).getByText(T('agentSave')));
+    fireEvent.click(screen.getByText(T('agentSave')));
     await waitFor(() => expect(update).toHaveBeenCalledTimes(2));
     expect(update.mock.calls[1]?.[2]).toMatchObject({ command: 'node' });
     expect(update.mock.calls[1]?.[2]).not.toHaveProperty('env');
@@ -160,7 +162,7 @@ describe('editar MCP/CLI: draft sincroniza com o DTO salvo', () => {
     fireEvent.change(values[values.length - 1] as HTMLElement, {
       target: { value: 'x' },
     });
-    fireEvent.click(within(panel).getByText(T('agentSave')));
+    fireEvent.click(screen.getByText(T('agentSave')));
     await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
     await waitFor(() =>
       expect(within(panel).getAllByText(T('secretSet'))).toHaveLength(2),
@@ -168,7 +170,7 @@ describe('editar MCP/CLI: draft sincroniza com o DTO salvo', () => {
     fireEvent.change(within(panel).getByLabelText(T('cliDescription')), {
       target: { value: 'Outra' },
     });
-    fireEvent.click(within(panel).getByText(T('agentSave')));
+    fireEvent.click(screen.getByText(T('agentSave')));
     await waitFor(() => expect(update).toHaveBeenCalledTimes(2));
     expect(update.mock.calls[1]?.[2]).not.toHaveProperty('env');
   });
@@ -204,7 +206,7 @@ describe('editar MCP: alternar transporte e autenticação', () => {
     fireEvent.change(within(panel).getByLabelText(T('mcpCommand')), {
       target: { value: 'node' },
     });
-    fireEvent.click(within(panel).getByText(T('agentSave')));
+    fireEvent.click(screen.getByText(T('agentSave')));
     await waitFor(() => expect(update).toHaveBeenCalled());
     const body = update.mock.calls[0]?.[2] ?? {};
     expect(body).toMatchObject({
@@ -225,7 +227,7 @@ describe('editar MCP: alternar transporte e autenticação', () => {
     fireEvent.click(
       within(panel).getByRole('tab', { name: T('mcpAuthOauth') }),
     );
-    fireEvent.click(within(panel).getByText(T('agentSave')));
+    fireEvent.click(screen.getByText(T('agentSave')));
     await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
     expect(update.mock.calls[0]?.[2]).toMatchObject({ auth: 'oauth' });
     expect(update.mock.calls[0]?.[2]).not.toHaveProperty('headers');
@@ -236,7 +238,7 @@ describe('editar MCP: alternar transporte e autenticação', () => {
     fireEvent.click(
       within(panel).getByRole('tab', { name: T('mcpAuthHeader') }),
     );
-    fireEvent.click(within(panel).getByText(T('agentSave')));
+    fireEvent.click(screen.getByText(T('agentSave')));
     expect(await within(panel).findByText(T('mcpErrHeader'))).toBeTruthy();
     expect(update).toHaveBeenCalledTimes(1);
     fireEvent.change(within(panel).getByLabelText(T('mcpHeaderName')), {
@@ -245,7 +247,7 @@ describe('editar MCP: alternar transporte e autenticação', () => {
     fireEvent.change(within(panel).getByLabelText(T('mcpHeaderValue')), {
       target: { value: 'k' },
     });
-    fireEvent.click(within(panel).getByText(T('agentSave')));
+    fireEvent.click(screen.getByText(T('agentSave')));
     await waitFor(() => expect(update).toHaveBeenCalledTimes(2));
     expect(update.mock.calls[1]?.[2]).toMatchObject({
       auth: 'header',

@@ -35,15 +35,17 @@ describe('Configurações gerais', () => {
     for (const k of [
       'settingsAppearance',
       'settingsAccount',
-      'settingsWorkspace',
+      'settingsGeneral',
     ]) {
       fireEvent.click(screen.getByRole('tab', { name: T(k) }));
-      expect(screen.getByRole('heading', { name: T(k) })).toBeTruthy();
+      expect(
+        screen.getByRole('heading', { level: 1, name: T(k) }),
+      ).toBeTruthy();
     }
   });
   it('Conta mostra nome e e-mail; Workspace mostra org e membros', async () => {
     view({ tab: 'account' });
-    expect(screen.getByText('ana@x.com')).toBeTruthy();
+    expect(screen.getAllByText('ana@x.com').length).toBeGreaterThan(0);
     cleanup();
     view({ tab: 'workspace' });
     expect(screen.getByText('Agents Yard')).toBeTruthy();
@@ -53,7 +55,7 @@ describe('Configurações gerais', () => {
   it('tema alterna pelo controle', () => {
     const onTheme = mock((_: string) => {});
     view({ onTheme });
-    fireEvent.click(screen.getByRole('tab', { name: T('themeLight') }));
+    fireEvent.click(screen.getByRole('radio', { name: T('themeLight') }));
     expect(onTheme).toHaveBeenCalledWith('light');
   });
   it('falha ao carregar membros mostra erro', async () => {
