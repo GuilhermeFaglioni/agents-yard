@@ -2793,6 +2793,11 @@ export function createApp({
     z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/),
     z.string(),
   );
+  /** Cabeçalhos HTTP: token RFC 7230 (ex.: `X-API-Key`); env de stdio/CLI segue `secretRecord`. */
+  const headerRecord = z.record(
+    z.string().regex(/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/),
+    z.string(),
+  );
   const mcpInput = z
     .object({
       name: z
@@ -2809,7 +2814,7 @@ export function createApp({
           ['http:', 'https:'].includes(new URL(value).protocol),
         )
         .optional(),
-      headers: secretRecord.optional(),
+      headers: headerRecord.optional(),
       oauthClientId: z.string().trim().min(1).max(512).optional(),
       oauthClientSecret: z.string().min(1).max(4096).optional(),
       command: z.string().min(1).max(256).optional(),

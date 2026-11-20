@@ -4919,7 +4919,10 @@ describe('server API', () => {
       const patched = await app.request(`${url}/${saved.id}`, {
         method: 'PATCH',
         headers,
-        body: JSON.stringify({ headers: { 'Authorization-Token': 'v' } }),
+        body: JSON.stringify({
+          auth: 'header',
+          headers: { 'Authorization-Token': 'v' },
+        }),
       });
       expect(patched.status).toBe(200);
       const cli = await app.request(`/api/orgs/${orgId}/cli-tools`, {
