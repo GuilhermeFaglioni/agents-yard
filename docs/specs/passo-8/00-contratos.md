@@ -10,7 +10,7 @@ imutável e env secreto disponível apenas ao processo da CLI.
 
 ## §1 Dados
 
-Migração `0016_*` ou posterior:
+Migração `0021_*` ou posterior (a master já vai até `0020`):
 
 - `teams`:
   - `kind text not null default 'general'` com valores `general` e `dev`. É definido na criação e
@@ -201,55 +201,45 @@ CliToolDTO = {
 
 ## §8 Fatias, dependências e aceite
 
-### 01 — workspace + runner (back; passo 7)
+Passo 7 está na master (arquivos, ferramentas, memórias, skills e ciclo de tarefas). As fatias
+abaixo são só do passo 8. Branch de integração `passo-8`; uma worktree/branch por fatia
+(`passo-8-<fatia>`), commits `test:` antes de `feat:`/`fix:`.
 
-Dependência para 02/03 do passo 7, 03b e 04. Requisitos em
-`docs/specs/passo-7/00-contratos.md`: layout de escopos, migração `*-legado`, montagem,
-protocolo v7 e filesystem.
+### 01 — segredos + MCP/CLI (back + runner, protocolo v8)
 
-### 02 — ferramentas + memórias (back; passo 7)
+Depende só da master. Cobre §1 (exceto campos de time), §3, §4, §5 (cifragem; OAuth fica na 02) e
+§6 de MCP/CLI/vínculos.
 
-Depende de 01. Ferramentas de agente, memórias de agente/time, rotas e ferramentas
-`update_memory` / `update_team_memory`.
+- **01-A1** Owner gerencia MCP/CLI/vínculos; membro sem owner recebe 403 em escrita; API, logs,
+  erros, eventos e transcripts nunca contêm segredo. `SECRETS_KEY` ausente falha fechado.
+- **01-A2** Runner combina MCP HTTP/stdio à ponte Yard e fecha/remove config ao terminar/cancelar;
+  servidor sem vínculo não aparece no turno. v7 é recusado.
+- **01-A3** MCP não confiável pede aprovação, confiável dispensa só para suas ferramentas; CLI recebe
+  env somente no processo do executável vinculado (wrapper), `printenv` no Bash não vê; missing não
+  recebe env; CLI confiável aceita só comando simples registrado sem operador shell.
 
-### 03 — skills (back; passo 7)
+### 02 — OAuth de MCP (back)
 
-Depende de 01. Cadastro, importação de SKILL.md, escopos/listas, materialização e leitura sob demanda
-no runner.
+Depende de 01. §5 OAuth e rota `connect`/callback.
 
-### 03 — MCP + CLI back + runner
-
-Depende de 01 e usa protocolo v8.
-
-- **03-A1** Owner gerencia MCP/CLI/vínculos; membro sem owner recebe 403 em escrita; API, logs,
-  erros, eventos e transcripts nunca contêm segredo.
-- **03-A2** Runner combina MCP HTTP/stdio à ponte Yard e fecha/remove config ao terminar/cancelar;
-  servidor sem vínculo não aparece no turno.
-- **03-A3** MCP não confiável pede aprovação, confiável dispensa só para suas ferramentas; CLI recebe
-  env somente no processo do executável vinculado; missing não recebe env; CLI confiável aceita só
-  comando simples registrado sem operador shell.
-- **03-A4** OAuth faz descoberta/registro ou fallback client id/secret, PKCE S256, callback validado,
+- **02-A1** Descoberta/registro dinâmico ou fallback client id/secret, PKCE S256, callback validado,
   refresh e estados aprovados; state ausente/expirado/reutilizado não troca token.
 
-### 03b — time dev
+### 03 — time dev (back + runner)
 
-Depende de 01. Tipo imutável, campos repo/branch/instruções, credencial CLI e operações Git no runner.
+Depende de 01 (protocolo v8 e CLIs). §1 campos de time, §2 e frames `git.*`.
 
-- **03b-A1** Times existentes migram como general; dev exige repo/branch antes de rodar; tipo não muda
+- **03-A1** Times existentes migram como general; dev exige repo/branch antes de rodar; tipo não muda
   após criação; repo/branch alterados só afetam tarefas novas.
-- **03b-A2** Clone único + worktree/branch exclusiva por raiz; subtarefa reutiliza worktree; raízes
+- **03-A2** Clone único + worktree/branch exclusiva por raiz; subtarefa reutiliza worktree; raízes
   concorrentes não interferem; privados usam CLI de credencial selecionada sem expor env a Bash.
-- **03b-A3** Conclusão/cancelamento remove só worktree, mantém branch/clone/cache; retries são
+- **03-A3** Conclusão/cancelamento remove só worktree, mantém branch/clone/cache; retries são
   idempotentes. Verify reutiliza cwd/worktree em read-only.
-- **03b-A4** Caches e env_instructions são aplicados ao time correto; erros sem credencial não criam
+- **03-A4** Caches e env_instructions são aplicados ao time correto; erros sem credencial não criam
   worktree parcial.
 
-### 04 — web arquivos
+### 04 — web conexões e time dev
 
-Implementação de Arquivos e links no chat conforme passo 7, depois de 01.
-
-### 05 — web agente/time
-
-Agente/time (ferramentas, memória, skills, Conexões, Configurações → Skills) conforme passo 7,
-depois de 02/03 skills. A seção MCP/CLI/time do painel segue este contrato e depende de 03/03b.
-
+Depende de 01–03. §7, seguindo `docs/design/wireframes/07-arquivos-agente.html` (Config → MCPs/CLIs,
+Conexões do agente, aprovação MCP no chat, Novo time Geral/Dev, aba Time dev). Ajuste de texto do
+wireframe: credenciais de CLI **não** entram no ambiente do Bash, só no processo da CLI.
