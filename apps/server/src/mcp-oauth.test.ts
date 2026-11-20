@@ -1,13 +1,18 @@
 import { describe, expect, it } from 'bun:test';
 import {
-  discoverOAuth,
   createAuthorizationUrl,
+  discoverOAuth,
   exchangeAuthorizationCode,
+  refreshOAuthToken,
 } from '@agents-yard/engine';
 
 describe('MCP OAuth', () => {
   it('discovers, dynamically registers, uses PKCE S256 and exchanges a code against a fake server', async () => {
-    const calls: Array<{ url: string; body?: Record<string, string> }> = [];
+    const calls: Array<{
+      url: string;
+      body?: Record<string, string>;
+      authorization?: string;
+    }> = [];
     let fakePort = 0;
     const fake = Bun.serve({
       port: 0,
@@ -23,14 +28,23 @@ describe('MCP OAuth', () => {
             authorization_endpoint: `http://127.0.0.1:${fakePort}/authorize`,
             token_endpoint: `http://127.0.0.1:${fakePort}/token`,
             registration_endpoint: `http://127.0.0.1:${fakePort}/register`,
+            token_endpoint_auth_methods_supported: ['client_secret_basic'],
           });
         const body =
           request.method === 'POST'
             ? Object.fromEntries(new URLSearchParams(await request.text()))
             : undefined;
-        calls.push({ url: url.pathname, ...(body ? { body } : {}) });
+        const authorization = request.headers.get('authorization');
+        calls.push({
+          url: url.pathname,
+          ...(body ? { body } : {}),
+          ...(authorization ? { authorization } : {}),
+        });
         if (url.pathname === '/register')
-          return Response.json({ client_id: 'fake-client' });
+          return Response.json({
+            client_id: 'fake-client',
+            client_secret: 'fake-client-secret',
+          });
         if (url.pathname === '/register-public')
           return Response.json({ client_id: 'public-client' });
         if (url.pathname === '/token')
@@ -56,13 +70,34 @@ describe('MCP OAuth', () => {
       expect(result.clientId).toBe('fake-client');
       const authorize = new URL(result.url);
       expect(authorize.searchParams.get('code_challenge_method')).toBe('S256');
+      expect(authorize.searchParams.get('code_challenge')).toBe(
+        Buffer.from(
+          await crypto.subtle.digest(
+            'SHA-256',
+            new TextEncoder().encode('verifier-value'),
+          ),
+        ).toString('base64url'),
+      );
       const token = await exchangeAuthorizationCode(metadata, {
         code: 'one-time-code',
         redirectUri: `http://127.0.0.1:${fake.port}/callback`,
         clientId: result.clientId,
         verifier: 'verifier-value',
+        ...(result.clientSecret ? { clientSecret: result.clientSecret } : {}),
       });
       expect(token.access_token).toBe('access-secret');
+      expect(calls.find((call) => call.url === '/token')?.body).toMatchObject({
+        code_verifier: 'verifier-value',
+        redirect_uri: `http://127.0.0.1:${fake.port}/callback`,
+        client_id: 'fake-client',
+      });
+      expect(calls.find((call) => call.url === '/token')?.authorization).toBe(
+        `Basic ${Buffer.from('fake-client:fake-client-secret').toString('base64')}`,
+      );
+      await refreshOAuthToken(metadata, {
+        refreshToken: 'refresh',
+        clientId: 'fake-client',
+      });
       const publicClient = await createAuthorizationUrl(
         {
           ...metadata,
@@ -101,6 +136,7 @@ describe('MCP OAuth', () => {
       expect(calls.map((call) => call.url)).toEqual([
         '/register',
         '/token',
+        '/token',
         '/register-public',
         '/register-unavailable',
         '/register-unavailable',
@@ -108,5 +144,8 @@ describe('MCP OAuth', () => {
     } finally {
       fake.stop(true);
     }
+  });
+  it('rejects non HTTP OAuth endpoints', async () => {
+    await expect(discoverOAuth('javascript:alert(1)')).rejects.toThrow();
   });
 });

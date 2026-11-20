@@ -1,4 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { lookup } from 'node:dns/promises';
+import { isIP } from 'node:net';
 
 export type OAuthMetadata = {
   issuer: string;
@@ -6,16 +8,93 @@ export type OAuthMetadata = {
   tokenEndpoint: string;
   registrationEndpoint?: string;
   resource?: string;
+  tokenEndpointAuthMethod?:
+    | 'none'
+    | 'client_secret_basic'
+    | 'client_secret_post';
 };
+export function validateOAuthUrl(value: string): URL {
+  const url = new URL(value);
+  if (url.protocol !== 'http:' && url.protocol !== 'https:')
+    throw new Error('OAuth URL scheme is not allowed');
+  return url;
+}
+const privateAddress = (address: string): boolean => {
+  if (
+    address === '::1' ||
+    address === '::' ||
+    /^f[cd]/i.test(address) ||
+    /^fe[89ab]/i.test(address) ||
+    /^ff/i.test(address) ||
+    /^2001:db8:/i.test(address) ||
+    /^2001:0:/i.test(address) ||
+    /^2002:/i.test(address)
+  )
+    return true;
+  if (address.includes(':'))
+    return (
+      address.toLowerCase().startsWith('::ffff:') &&
+      privateAddress(address.slice(7))
+    );
+  const parts = address.split('.').map(Number);
+  if (parts.length !== 4) return true;
+  const a = parts[0] ?? 0,
+    b = parts[1] ?? 0;
+  return (
+    a === 0 ||
+    a === 10 ||
+    a === 127 ||
+    a >= 224 ||
+    (a === 100 && b >= 64 && b <= 127) ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    (a === 192 && b === 0) ||
+    (a === 198 && b === 51) ||
+    (a === 203 && b === 0) ||
+    (a === 198 && (b === 18 || b === 19))
+  );
+};
+async function checkedFetch(urlValue: string, init?: RequestInit) {
+  const url = validateOAuthUrl(urlValue);
+  const allowPrivate =
+    process.env.MCP_ALLOW_PRIVATE_NETWORK === '1' ||
+    process.env.NODE_ENV === 'test';
+  if (!allowPrivate) {
+    const addresses = isIP(url.hostname)
+      ? [{ address: url.hostname }]
+      : await lookup(url.hostname, { all: true });
+    if (
+      !addresses.length ||
+      addresses.some(({ address }) => privateAddress(address))
+    )
+      throw new Error('OAuth destination is not public');
+  }
+  return fetch(url, {
+    ...init,
+    redirect: 'error',
+    signal: AbortSignal.timeout(10_000),
+  });
+}
 const json = async (url: string, init?: RequestInit) => {
-  const response = await fetch(url, init);
-  if (!response.ok) throw new Error('OAuth provider request failed');
+  const response = await checkedFetch(url, init);
+  if (!response.ok) {
+    const body = (await response.json().catch(() => ({}))) as Record<
+      string,
+      unknown
+    >;
+    throw new Error(
+      typeof body.error === 'string'
+        ? body.error
+        : `OAuth provider request failed (${response.status})`,
+    );
+  }
   return response.json() as Promise<Record<string, unknown>>;
 };
 export async function discoverOAuth(
   resourceUrl: string,
 ): Promise<OAuthMetadata> {
-  const resource = new URL(resourceUrl);
+  const resource = validateOAuthUrl(resourceUrl);
   const resourceMetadata: Record<string, unknown> = await json(
     `${resource.origin}/.well-known/oauth-protected-resource${resource.pathname === '/' ? '' : resource.pathname}`,
   ).catch((): Record<string, unknown> => ({}));
@@ -24,24 +103,56 @@ export async function discoverOAuth(
     : [resource.origin];
   for (const issuerValue of issuers) {
     if (typeof issuerValue !== 'string') continue;
-    const issuer = new URL(issuerValue);
+    let issuer: URL;
+    try {
+      issuer = validateOAuthUrl(issuerValue);
+    } catch {
+      continue;
+    }
     const wellKnown = `${issuer.origin}/.well-known/oauth-authorization-server${issuer.pathname === '/' ? '' : issuer.pathname}`;
     const metadata = await json(wellKnown).catch(() => null);
     if (!metadata) continue;
+    if (metadata.issuer !== issuerValue) continue;
     if (
       typeof metadata.authorization_endpoint === 'string' &&
       typeof metadata.token_endpoint === 'string'
-    )
+    ) {
+      validateOAuthUrl(metadata.authorization_endpoint);
+      validateOAuthUrl(metadata.token_endpoint);
+      if (typeof metadata.registration_endpoint === 'string')
+        validateOAuthUrl(metadata.registration_endpoint);
+      if (
+        typeof metadata.issuer !== 'string' ||
+        metadata.issuer !== issuerValue
+      )
+        continue;
       return {
-        issuer:
-          typeof metadata.issuer === 'string' ? metadata.issuer : issuerValue,
+        issuer: metadata.issuer,
         authorizationEndpoint: metadata.authorization_endpoint,
         tokenEndpoint: metadata.token_endpoint,
         ...(typeof metadata.registration_endpoint === 'string'
           ? { registrationEndpoint: metadata.registration_endpoint }
           : {}),
-        resource: resourceUrl,
+        resource:
+          typeof resourceMetadata.resource === 'string'
+            ? validateOAuthUrl(resourceMetadata.resource).toString()
+            : resourceUrl,
+        tokenEndpointAuthMethod: (() => {
+          const methods = Array.isArray(
+            metadata.token_endpoint_auth_methods_supported,
+          )
+            ? metadata.token_endpoint_auth_methods_supported.map(String)
+            : [];
+          return methods.includes('none')
+            ? 'none'
+            : methods.includes('client_secret_post')
+              ? 'client_secret_post'
+              : methods.includes('client_secret_basic')
+                ? 'client_secret_basic'
+                : 'none';
+        })(),
       };
+    }
   }
   throw new Error('OAuth metadata unavailable');
 }
@@ -60,7 +171,7 @@ export async function createAuthorizationUrl(
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
         redirect_uris: [redirectUri],
-        token_endpoint_auth_method: 'client_secret_post',
+        token_endpoint_auth_method: metadata.tokenEndpointAuthMethod ?? 'none',
       }),
     }).catch(() => null);
     if (typeof registration?.client_id === 'string') {
@@ -73,7 +184,7 @@ export async function createAuthorizationUrl(
   }
   if (!clientId) throw new Error('OAuth client registration required');
   const challenge = createHash('sha256').update(verifier).digest('base64url');
-  const url = new URL(metadata.authorizationEndpoint);
+  const url = validateOAuthUrl(metadata.authorizationEndpoint);
   url.searchParams.set('response_type', 'code');
   url.searchParams.set('client_id', clientId);
   url.searchParams.set('redirect_uri', redirectUri);
@@ -104,11 +215,19 @@ export async function exchangeAuthorizationCode(
     client_id: input.clientId,
     code_verifier: input.verifier,
   });
-  if (input.clientSecret) body.set('client_secret', input.clientSecret);
+  const headers: Record<string, string> = {
+    'content-type': 'application/x-www-form-urlencoded',
+  };
+  if (
+    input.clientSecret &&
+    metadata.tokenEndpointAuthMethod === 'client_secret_basic'
+  ) {
+    headers.authorization = `Basic ${Buffer.from(`${input.clientId}:${input.clientSecret}`).toString('base64')}`;
+  } else if (input.clientSecret) body.set('client_secret', input.clientSecret);
   if (metadata.resource) body.set('resource', metadata.resource);
   const token = await json(metadata.tokenEndpoint, {
     method: 'POST',
-    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    headers,
     body,
   });
   if (typeof token.access_token !== 'string')
@@ -130,11 +249,19 @@ export async function refreshOAuthToken(
     refresh_token: input.refreshToken,
     client_id: input.clientId,
   });
-  if (input.clientSecret) body.set('client_secret', input.clientSecret);
+  const headers: Record<string, string> = {
+    'content-type': 'application/x-www-form-urlencoded',
+  };
+  if (
+    input.clientSecret &&
+    metadata.tokenEndpointAuthMethod === 'client_secret_basic'
+  ) {
+    headers.authorization = `Basic ${Buffer.from(`${input.clientId}:${input.clientSecret}`).toString('base64')}`;
+  } else if (input.clientSecret) body.set('client_secret', input.clientSecret);
   if (metadata.resource) body.set('resource', metadata.resource);
   const token = await json(metadata.tokenEndpoint, {
     method: 'POST',
-    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    headers,
     body,
   });
   if (typeof token.access_token !== 'string')
