@@ -61,6 +61,7 @@ const gateway = createToolGateway({
         return eventBus.publish(event);
       if (event.type === 'channel.created' || event.type === 'message.created')
         return eventBus.publish(event);
+      if (event.type === 'mcp_oauth.updated') return eventBus.publish(event);
       await eventBus.publish({
         type: 'run.updated',
         orgId: event.orgId,

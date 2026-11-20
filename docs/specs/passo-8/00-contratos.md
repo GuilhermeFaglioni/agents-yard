@@ -155,7 +155,12 @@ Migração `0023_*` ou posterior (`0021` foi usada pela fatia 01):
   específico da CLI, como descrito em §3.
 - OAuth usa OAuth 2.1 Authorization Code + PKCE S256. O servidor descobre metadados MCP/authorization
   server e tenta registro dinâmico; se não suportado, owner fornece `client_id` e `client_secret`.
-  Não há implicit flow nem redirect URI arbitrário.
+  O registro escolhe entre os métodos de autenticação do token endpoint anunciados pelo provedor
+  (`none`, `client_secret_basic` ou `client_secret_post`). Não há implicit flow nem redirect URI arbitrário.
+- Toda URL de recurso MCP e endpoint OAuth deve usar `http` ou `https`. Antes de chamar endpoints,
+  o servidor resolve DNS e rejeita destinos loopback, privados, link-local ou reservados; redirects
+  são recusados e chamadas têm timeout. `MCP_ALLOW_PRIVATE_NETWORK=1` desativa o bloqueio para
+  provedores self-hosted/desenvolvimento, e deve ser habilitado somente em redes confiáveis.
 - `POST .../mcp-servers/:id/connect` cria state aleatório de uso único, verifier PKCE, vínculo
   org/owner/servidor e validade de 10 minutos; persiste hash do state e verifier cifrado. Redirect
   usa `BETTER_AUTH_URL` e callback fixo `/api/mcp-oauth/callback`. Callback valida state em

@@ -15,9 +15,9 @@ import {
   sql,
 } from 'drizzle-orm';
 import { getUnreadCount } from './channels';
+import { discoverOAuth, refreshOAuthToken } from './mcp-oauth';
 import { nextRunHeartbeat } from './run-transition';
 import { decryptSecret, encryptSecret } from './secrets';
-import { discoverOAuth, refreshOAuthToken } from './mcp-oauth';
 import {
   blockTaskForRunFailure,
   insertTaskEvent,
@@ -2431,29 +2431,40 @@ export function createRunHandlers({
           .from(schema.tasks)
           .where(eq(schema.tasks.id, taskWorkspace.rootTaskId))
       : [];
-    const devTeamId = treeRootWorkspace?.assigneeTeamId ?? taskWorkspace?.assigneeTeamId;
+    const devTeamId =
+      treeRootWorkspace?.assigneeTeamId ?? taskWorkspace?.assigneeTeamId;
     const [devTeamSettings] = devTeamId
-      ? await db.select({
-          id: schema.teams.id,
-          kind: schema.teams.kind,
-          repoUrl: schema.teams.repoUrl,
-          baseBranch: schema.teams.baseBranch,
-          gitCredentialCliId: schema.teams.gitCredentialCliId,
-        }).from(schema.teams).where(and(
-          eq(schema.teams.id, devTeamId),
-          eq(schema.teams.orgId, run.orgId),
-          isNull(schema.teams.deletedAt),
-        ))
+      ? await db
+          .select({
+            id: schema.teams.id,
+            kind: schema.teams.kind,
+            repoUrl: schema.teams.repoUrl,
+            baseBranch: schema.teams.baseBranch,
+            gitCredentialCliId: schema.teams.gitCredentialCliId,
+          })
+          .from(schema.teams)
+          .where(
+            and(
+              eq(schema.teams.id, devTeamId),
+              eq(schema.teams.orgId, run.orgId),
+              isNull(schema.teams.deletedAt),
+            ),
+          )
       : [];
     const [gitCredentialTool] = devTeamSettings?.gitCredentialCliId
-      ? await db.select({
-          id: schema.cliTools.id,
-          command: schema.cliTools.command,
-          envCiphertext: schema.cliTools.envCiphertext,
-        }).from(schema.cliTools).where(and(
-          eq(schema.cliTools.id, devTeamSettings.gitCredentialCliId),
-          eq(schema.cliTools.orgId, run.orgId),
-        ))
+      ? await db
+          .select({
+            id: schema.cliTools.id,
+            command: schema.cliTools.command,
+            envCiphertext: schema.cliTools.envCiphertext,
+          })
+          .from(schema.cliTools)
+          .where(
+            and(
+              eq(schema.cliTools.id, devTeamSettings.gitCredentialCliId),
+              eq(schema.cliTools.orgId, run.orgId),
+            ),
+          )
       : [];
     const gitCredentialEnv = gitCredentialTool?.envCiphertext
       ? decryptSecret<Record<string, string>>(
@@ -2467,12 +2478,21 @@ export function createRunHandlers({
           },
         )
       : undefined;
-    const instructionTeamId = devTeamId ?? taskWorkspace?.assigneeTeamId ?? treeRootWorkspace?.assigneeTeamId;
+    const instructionTeamId =
+      devTeamId ??
+      taskWorkspace?.assigneeTeamId ??
+      treeRootWorkspace?.assigneeTeamId;
     const [instructionTeam] = instructionTeamId
       ? await db
           .select({ envInstructions: schema.teams.envInstructions })
           .from(schema.teams)
-          .where(and(eq(schema.teams.id, instructionTeamId), eq(schema.teams.orgId, run.orgId), isNull(schema.teams.deletedAt)))
+          .where(
+            and(
+              eq(schema.teams.id, instructionTeamId),
+              eq(schema.teams.orgId, run.orgId),
+              isNull(schema.teams.deletedAt),
+            ),
+          )
       : [];
     const teamIds = new Set(teamRows.map(({ id }) => id));
     if (taskWorkspace?.assigneeTeamId)
@@ -2520,89 +2540,148 @@ export function createRunHandlers({
         server.oauthExpiresAt &&
         server.oauthExpiresAt.getTime() <= Date.now() + 60_000
       ) {
-        try {
-          if (
-            !server.oauthRefreshTokenCiphertext ||
-            !server.oauthClientId ||
-            !server.url
+        const [refreshLock] = await db
+          .update(schema.mcpServers)
+          .set({ oauthStatus: 'pending', updatedAt: new Date() })
+          .where(
+            and(
+              eq(schema.mcpServers.id, server.id),
+              eq(schema.mcpServers.orgId, run.orgId),
+              eq(schema.mcpServers.oauthStatus, 'connected'),
+              lt(
+                schema.mcpServers.oauthExpiresAt,
+                new Date(Date.now() + 60_000),
+              ),
+            ),
           )
-            throw new Error('OAuth refresh unavailable');
-          const refreshToken = decryptSecret<string>(
-            server.oauthRefreshTokenCiphertext,
-            process.env.SECRETS_KEY,
-            {
-              orgId: run.orgId,
-              table: 'mcp_servers',
-              recordId: server.id,
-              field: 'oauth_refresh_token_ciphertext',
-            },
-          );
-          const clientSecret = server.oauthClientSecretCiphertext
-            ? decryptSecret<string>(
-                server.oauthClientSecretCiphertext,
-                process.env.SECRETS_KEY,
-                {
-                  orgId: run.orgId,
-                  table: 'mcp_servers',
-                  recordId: server.id,
-                  field: 'oauth_client_secret_ciphertext',
-                },
-              )
-            : undefined;
-          const renewed = await refreshOAuthToken(
-            await discoverOAuth(server.url),
-            {
-              refreshToken,
-              clientId: server.oauthClientId,
-              ...(clientSecret ? { clientSecret } : {}),
-            },
-          );
-          server.oauthAccessTokenCiphertext = encryptSecret(
-            renewed.access_token,
-            process.env.SECRETS_KEY,
-            {
-              orgId: run.orgId,
-              table: 'mcp_servers',
-              recordId: server.id,
-              field: 'oauth_access_token_ciphertext',
-            },
-          );
-          server.oauthRefreshTokenCiphertext = renewed.refresh_token
-            ? encryptSecret(renewed.refresh_token, process.env.SECRETS_KEY, {
+          .returning({ id: schema.mcpServers.id });
+        if (!refreshLock) {
+          if (server.oauthExpiresAt.getTime() <= Date.now()) continue;
+        } else {
+          try {
+            if (
+              !server.oauthRefreshTokenCiphertext ||
+              !server.oauthClientId ||
+              !server.url
+            )
+              throw new Error('OAuth refresh unavailable');
+            const refreshToken = decryptSecret<string>(
+              server.oauthRefreshTokenCiphertext,
+              process.env.SECRETS_KEY,
+              {
                 orgId: run.orgId,
                 table: 'mcp_servers',
                 recordId: server.id,
                 field: 'oauth_refresh_token_ciphertext',
+              },
+            );
+            const clientSecret = server.oauthClientSecretCiphertext
+              ? decryptSecret<string>(
+                  server.oauthClientSecretCiphertext,
+                  process.env.SECRETS_KEY,
+                  {
+                    orgId: run.orgId,
+                    table: 'mcp_servers',
+                    recordId: server.id,
+                    field: 'oauth_client_secret_ciphertext',
+                  },
+                )
+              : undefined;
+            const renewed = await refreshOAuthToken(
+              await discoverOAuth(server.url),
+              {
+                refreshToken,
+                clientId: server.oauthClientId,
+                ...(clientSecret ? { clientSecret } : {}),
+              },
+            );
+            server.oauthAccessTokenCiphertext = encryptSecret(
+              renewed.access_token,
+              process.env.SECRETS_KEY,
+              {
+                orgId: run.orgId,
+                table: 'mcp_servers',
+                recordId: server.id,
+                field: 'oauth_access_token_ciphertext',
+              },
+            );
+            server.oauthRefreshTokenCiphertext = renewed.refresh_token
+              ? encryptSecret(renewed.refresh_token, process.env.SECRETS_KEY, {
+                  orgId: run.orgId,
+                  table: 'mcp_servers',
+                  recordId: server.id,
+                  field: 'oauth_refresh_token_ciphertext',
+                })
+              : server.oauthRefreshTokenCiphertext;
+            server.oauthExpiresAt = renewed.expires_in
+              ? new Date(Date.now() + renewed.expires_in * 1000)
+              : null;
+            await db
+              .update(schema.mcpServers)
+              .set({
+                oauthAccessTokenCiphertext: server.oauthAccessTokenCiphertext,
+                oauthRefreshTokenCiphertext: server.oauthRefreshTokenCiphertext,
+                oauthExpiresAt: server.oauthExpiresAt,
+                oauthStatus: 'connected',
+                updatedAt: new Date(),
               })
-            : server.oauthRefreshTokenCiphertext;
-          server.oauthExpiresAt = renewed.expires_in
-            ? new Date(Date.now() + renewed.expires_in * 1000)
-            : null;
-          await db
-            .update(schema.mcpServers)
-            .set({
-              oauthAccessTokenCiphertext: server.oauthAccessTokenCiphertext,
-              oauthRefreshTokenCiphertext: server.oauthRefreshTokenCiphertext,
-              oauthExpiresAt: server.oauthExpiresAt,
-              updatedAt: new Date(),
-            })
-            .where(
-              and(
-                eq(schema.mcpServers.id, server.id),
-                eq(schema.mcpServers.orgId, run.orgId),
-              ),
-            );
-        } catch {
-          server.oauthStatus = 'expired';
-          await db
-            .update(schema.mcpServers)
-            .set({ oauthStatus: 'expired', updatedAt: new Date() })
-            .where(
-              and(
-                eq(schema.mcpServers.id, server.id),
-                eq(schema.mcpServers.orgId, run.orgId),
-              ),
-            );
+              .where(
+                and(
+                  eq(schema.mcpServers.id, server.id),
+                  eq(schema.mcpServers.orgId, run.orgId),
+                ),
+              );
+            await events.publish({
+              type: 'mcp_oauth.updated',
+              orgId: run.orgId,
+              mcpServerId: server.id,
+            });
+          } catch (error) {
+            const message = error instanceof Error ? error.message : '';
+            if (/invalid_grant|invalid_client|revok/i.test(message)) {
+              server.oauthStatus = 'expired';
+              await db
+                .update(schema.mcpServers)
+                .set({ oauthStatus: 'expired', updatedAt: new Date() })
+                .where(
+                  and(
+                    eq(schema.mcpServers.id, server.id),
+                    eq(schema.mcpServers.orgId, run.orgId),
+                  ),
+                );
+              await events.publish({
+                type: 'mcp_oauth.updated',
+                orgId: run.orgId,
+                mcpServerId: server.id,
+              });
+            } else if (
+              !server.oauthExpiresAt ||
+              server.oauthExpiresAt.getTime() <= Date.now()
+            ) {
+              await db
+                .update(schema.mcpServers)
+                .set({ oauthStatus: 'connected', updatedAt: new Date() })
+                .where(
+                  and(
+                    eq(schema.mcpServers.id, server.id),
+                    eq(schema.mcpServers.orgId, run.orgId),
+                    eq(schema.mcpServers.oauthStatus, 'pending'),
+                  ),
+                );
+              continue;
+            } else {
+              await db
+                .update(schema.mcpServers)
+                .set({ oauthStatus: 'connected', updatedAt: new Date() })
+                .where(
+                  and(
+                    eq(schema.mcpServers.id, server.id),
+                    eq(schema.mcpServers.orgId, run.orgId),
+                    eq(schema.mcpServers.oauthStatus, 'pending'),
+                  ),
+                );
+            }
+          }
         }
       }
       if (server.auth === 'oauth' && server.oauthStatus !== 'connected')
@@ -2696,13 +2775,16 @@ export function createRunHandlers({
     );
     const turnSecrets = [
       ...Object.values(env).flatMap((values) => Object.values(values)),
-      ...mcpServers.flatMap((server) =>
-        Object.values(
+      ...mcpServers.flatMap((server) => [
+        ...Object.values(
           server.transport === 'http'
             ? (server.headers ?? {})
             : (server.env ?? {}),
         ),
-      ),
+        ...(server.transport === 'http' && server.headers?.Authorization
+          ? [server.headers.Authorization.replace(/^Bearer\s+/i, '')]
+          : []),
+      ]),
     ];
     const cliTools = linkedCli.map(({ tool }) => ({
       id: tool.id,
@@ -2769,15 +2851,22 @@ export function createRunHandlers({
       ...(Object.keys(env).length ? { env } : {}),
       ...(cliTools.length ? { cliTools } : {}),
       trustedTools,
-      ...(devTeamSettings?.kind === 'dev' && started.rootTaskId && devTeamSettings.repoUrl && devTeamSettings.baseBranch
+      ...(devTeamSettings?.kind === 'dev' &&
+      started.rootTaskId &&
+      devTeamSettings.repoUrl &&
+      devTeamSettings.baseBranch
         ? {
             devWorktree: {
               teamId: devTeamSettings.id,
               rootTaskId: started.rootTaskId,
               repoUrl: devTeamSettings.repoUrl,
               baseBranch: devTeamSettings.baseBranch,
-              ...(devTeamSettings.gitCredentialCliId ? { credentialCliId: devTeamSettings.gitCredentialCliId } : {}),
-              ...(gitCredentialTool ? { credentialCliCommand: gitCredentialTool.command } : {}),
+              ...(devTeamSettings.gitCredentialCliId
+                ? { credentialCliId: devTeamSettings.gitCredentialCliId }
+                : {}),
+              ...(gitCredentialTool
+                ? { credentialCliCommand: gitCredentialTool.command }
+                : {}),
               ...(gitCredentialEnv ? { credentialEnv: gitCredentialEnv } : {}),
             },
           }

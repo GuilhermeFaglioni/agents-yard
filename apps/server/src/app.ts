@@ -4,11 +4,17 @@ import {
   type AgentDmDTO,
   type AgentDTO,
   type ChannelDTO,
+  createAuthorizationUrl,
+  discoverOAuth,
   EngineError,
+  equalOAuthState,
+  exchangeAuthorizationCode,
   formatStepSummary,
   GatewayError,
+  hashOAuthState,
   type MemberRef,
   type MessageDTO,
+  newOAuthState,
   type RunDTO,
   type StepDTO,
   type TaskDTO,
@@ -42,14 +48,6 @@ import type { FileOperation } from './machines/hub';
 import { MachineFileError } from './machines/hub';
 import type { EventBus, EventReference } from './realtime/events';
 import { decryptSecret, encryptSecret, secretNames } from './secrets';
-import {
-  createAuthorizationUrl,
-  discoverOAuth,
-  equalOAuthState,
-  exchangeAuthorizationCode,
-  hashOAuthState,
-  newOAuthState,
-} from '@agents-yard/engine';
 
 type Auth = ReturnType<typeof createAuth>;
 type Session = NonNullable<Awaited<ReturnType<Auth['api']['getSession']>>>;
@@ -549,13 +547,17 @@ export function createApp({
         /\/channels\/[^/]+\/members\/[^/]+\/[^/]+$/.test(c.req.path);
       const bodylessFileDelete =
         c.req.method === 'DELETE' && /\/files$/.test(c.req.path);
+      const bodylessMcpConnect =
+        c.req.method === 'POST' &&
+        /\/mcp-servers\/[^/]+\/connect$/.test(c.req.path);
       if (
         contentType !== 'application/json' &&
         !bodylessTaskCancel &&
         !bodylessTeamMember &&
         !bodylessTeamDelete &&
         !bodylessChannelMemberDelete &&
-        !bodylessFileDelete
+        !bodylessFileDelete &&
+        !bodylessMcpConnect
       )
         return c.json(
           {
@@ -799,9 +801,12 @@ export function createApp({
       cause?: { code?: unknown; constraint?: unknown };
     };
     if (
-      (databaseError.code === '23505' || databaseError.cause?.code === '23505') &&
+      (databaseError.code === '23505' ||
+        databaseError.cause?.code === '23505') &&
       ['mcp_servers_org_name_unique', 'cli_tools_org_name_unique'].includes(
-        String(databaseError.constraint ?? databaseError.cause?.constraint ?? ''),
+        String(
+          databaseError.constraint ?? databaseError.cause?.constraint ?? '',
+        ),
       )
     )
       return c.json(
@@ -1091,10 +1096,18 @@ export function createApp({
         : {}),
       ...(body.data.avatar !== undefined ? { avatar: body.data.avatar } : {}),
       ...(body.data.kind !== undefined ? { kind: body.data.kind } : {}),
-      ...(body.data.envInstructions !== undefined ? { envInstructions: body.data.envInstructions } : {}),
-      ...(body.data.repoUrl !== undefined ? { repoUrl: body.data.repoUrl } : {}),
-      ...(body.data.baseBranch !== undefined ? { baseBranch: body.data.baseBranch } : {}),
-      ...(body.data.gitCredentialCliId !== undefined ? { gitCredentialCliId: body.data.gitCredentialCliId } : {}),
+      ...(body.data.envInstructions !== undefined
+        ? { envInstructions: body.data.envInstructions }
+        : {}),
+      ...(body.data.repoUrl !== undefined
+        ? { repoUrl: body.data.repoUrl }
+        : {}),
+      ...(body.data.baseBranch !== undefined
+        ? { baseBranch: body.data.baseBranch }
+        : {}),
+      ...(body.data.gitCredentialCliId !== undefined
+        ? { gitCredentialCliId: body.data.gitCredentialCliId }
+        : {}),
     });
     await publishTeamEvent({ type: 'team.updated', orgId, teamId: team.id });
     return c.json({ team }, 201);
@@ -1113,10 +1126,18 @@ export function createApp({
       ...(body.data.leaderAgentId !== undefined
         ? { leaderAgentId: body.data.leaderAgentId }
         : {}),
-      ...(body.data.envInstructions !== undefined ? { envInstructions: body.data.envInstructions } : {}),
-      ...(body.data.repoUrl !== undefined ? { repoUrl: body.data.repoUrl } : {}),
-      ...(body.data.baseBranch !== undefined ? { baseBranch: body.data.baseBranch } : {}),
-      ...(body.data.gitCredentialCliId !== undefined ? { gitCredentialCliId: body.data.gitCredentialCliId } : {}),
+      ...(body.data.envInstructions !== undefined
+        ? { envInstructions: body.data.envInstructions }
+        : {}),
+      ...(body.data.repoUrl !== undefined
+        ? { repoUrl: body.data.repoUrl }
+        : {}),
+      ...(body.data.baseBranch !== undefined
+        ? { baseBranch: body.data.baseBranch }
+        : {}),
+      ...(body.data.gitCredentialCliId !== undefined
+        ? { gitCredentialCliId: body.data.gitCredentialCliId }
+        : {}),
     });
     await publishTeamEvent({ type: 'team.updated', orgId, teamId });
     return c.json({ team });
@@ -2735,8 +2756,10 @@ export function createApp({
     hasCredentials: Boolean(
       row.headersCiphertext ||
         row.envCiphertext ||
+        row.oauthClientId ||
         row.oauthClientSecretCiphertext ||
-        row.oauthAccessTokenCiphertext,
+        row.oauthAccessTokenCiphertext ||
+        row.oauthRefreshTokenCiphertext,
     ),
     oauthStatus: row.oauthStatus,
     oauthExpiresAt: row.oauthExpiresAt?.toISOString() ?? null,
@@ -2939,6 +2962,12 @@ export function createApp({
       !server.url
     )
       throw new HttpError(404, 'not_found', 'OAuth MCP server not found');
+    if (!process.env.BETTER_AUTH_URL && process.env.NODE_ENV !== 'test')
+      throw new HttpError(
+        500,
+        'oauth_unavailable',
+        'OAuth callback is not configured',
+      );
     const redirectUri = `${(process.env.BETTER_AUTH_URL ?? 'http://localhost:3000').replace(/\/$/, '')}/api/mcp-oauth/callback`;
     try {
       const metadata = await discoverOAuth(server.url);
@@ -2972,26 +3001,33 @@ export function createApp({
       );
       const attemptId = newId();
       await db
-        .insert(schema.mcpOauthAttempts)
-        .values({
-          id: attemptId,
-          orgId,
-          mcpServerId: id,
-          memberId: owner.id,
-          stateHash: hashOAuthState(state),
-          pkceVerifierCiphertext: encryptSecret(
-            verifier,
-            process.env.SECRETS_KEY,
-            {
-              orgId,
-              table: 'mcp_oauth_attempts',
-              recordId: attemptId,
-              field: 'pkce_verifier_ciphertext',
-            },
+        .update(schema.mcpOauthAttempts)
+        .set({ consumedAt: new Date() })
+        .where(
+          and(
+            eq(schema.mcpOauthAttempts.mcpServerId, id),
+            isNull(schema.mcpOauthAttempts.consumedAt),
           ),
-          redirectUri,
-          expiresAt: new Date(Date.now() + 10 * 60_000),
-        });
+        );
+      await db.insert(schema.mcpOauthAttempts).values({
+        id: attemptId,
+        orgId,
+        mcpServerId: id,
+        memberId: owner.id,
+        stateHash: hashOAuthState(state),
+        pkceVerifierCiphertext: encryptSecret(
+          verifier,
+          process.env.SECRETS_KEY,
+          {
+            orgId,
+            table: 'mcp_oauth_attempts',
+            recordId: attemptId,
+            field: 'pkce_verifier_ciphertext',
+          },
+        ),
+        redirectUri,
+        expiresAt: new Date(Date.now() + 10 * 60_000),
+      });
       await db
         .update(schema.mcpServers)
         .set({
@@ -3010,9 +3046,9 @@ export function createApp({
                   },
                 ),
               }
-            : {}),
+            : { oauthClientSecretCiphertext: null }),
           oauthIssuer: metadata.issuer,
-          oauthResource: server.url,
+          oauthResource: metadata.resource ?? server.url,
           updatedAt: new Date(),
         })
         .where(eq(schema.mcpServers.id, id));
@@ -3032,8 +3068,9 @@ export function createApp({
   });
   app.get('/api/mcp-oauth/callback', async (c) => {
     const state = c.req.query('state'),
-      code = c.req.query('code');
-    if (!state || !code)
+      code = c.req.query('code'),
+      oauthError = c.req.query('error');
+    if (!state)
       return c.json(
         {
           error: {
@@ -3093,12 +3130,59 @@ export function createApp({
           eq(schema.mcpServers.orgId, attempt.orgId),
         ),
       );
-    if (!server?.url || !server.oauthClientId)
+    const redirectUriExpected = `${(process.env.BETTER_AUTH_URL ?? 'http://localhost:3000').replace(/\/$/, '')}/api/mcp-oauth/callback`;
+    const member = server
+      ? await memberFor(
+          attempt.orgId,
+          (
+            await db
+              .select({ userId: schema.members.userId })
+              .from(schema.members)
+              .where(eq(schema.members.id, attempt.memberId))
+          )[0]?.userId ?? '',
+        )
+      : undefined;
+    if (
+      !server?.url ||
+      !server.oauthClientId ||
+      server.auth !== 'oauth' ||
+      server.transport !== 'http' ||
+      attempt.redirectUri !== redirectUriExpected ||
+      !member ||
+      member.role !== 'owner'
+    )
       return c.json(
         {
           error: {
             code: 'oauth_invalid_state',
             message: 'OAuth state is invalid or expired',
+          },
+        },
+        400,
+      );
+    if (oauthError) {
+      await db
+        .update(schema.mcpServers)
+        .set({ oauthStatus: 'disconnected', updatedAt: new Date() })
+        .where(
+          and(
+            eq(schema.mcpServers.id, attempt.mcpServerId),
+            eq(schema.mcpServers.orgId, attempt.orgId),
+          ),
+        );
+      await publishTeamEvent({
+        type: 'mcp_oauth.updated',
+        orgId: attempt.orgId,
+        mcpServerId: attempt.mcpServerId,
+      });
+      return c.json({ status: 'disconnected' });
+    }
+    if (!code)
+      return c.json(
+        {
+          error: {
+            code: 'oauth_invalid_callback',
+            message: 'OAuth callback is invalid',
           },
         },
         400,
@@ -3234,6 +3318,16 @@ export function createApp({
       auth !== 'oauth' ||
       existing.auth !== auth ||
       (patch.url !== undefined && patch.url !== existing.url);
+    if (resetOAuth)
+      await db
+        .update(schema.mcpOauthAttempts)
+        .set({ consumedAt: new Date() })
+        .where(
+          and(
+            eq(schema.mcpOauthAttempts.mcpServerId, id),
+            isNull(schema.mcpOauthAttempts.consumedAt),
+          ),
+        );
     const headersCiphertext =
       patch.headers !== undefined
         ? encryptFor(
@@ -3277,7 +3371,11 @@ export function createApp({
       );
     const updated = {
       ...patch,
-      oauthClientId: patch.oauthClientId ?? existing.oauthClientId,
+      oauthClientId: resetOAuth
+        ? auth === 'oauth'
+          ? (patch.oauthClientId ?? existing.oauthClientId)
+          : null
+        : (patch.oauthClientId ?? existing.oauthClientId),
       oauthClientSecretCiphertext:
         patch.oauthClientSecret !== undefined
           ? encryptSecret(patch.oauthClientSecret, process.env.SECRETS_KEY, {
@@ -3286,13 +3384,32 @@ export function createApp({
               recordId: id,
               field: 'oauth_client_secret_ciphertext',
             })
-          : existing.oauthClientSecretCiphertext,
+          : resetOAuth && auth !== 'oauth'
+            ? null
+            : existing.oauthClientSecretCiphertext,
       ...(resetOAuth
         ? {
             oauthStatus: 'disconnected',
             oauthAccessTokenCiphertext: null,
             oauthRefreshTokenCiphertext: null,
             oauthExpiresAt: null,
+            oauthIssuer: null,
+            oauthResource: null,
+            oauthClientId:
+              auth === 'oauth' ? (patch.oauthClientId ?? null) : null,
+            oauthClientSecretCiphertext:
+              auth === 'oauth' && patch.oauthClientSecret !== undefined
+                ? encryptSecret(
+                    patch.oauthClientSecret,
+                    process.env.SECRETS_KEY,
+                    {
+                      orgId,
+                      table: 'mcp_servers',
+                      recordId: id,
+                      field: 'oauth_client_secret_ciphertext',
+                    },
+                  )
+                : null,
           }
         : {}),
       headersCiphertext: switchingTransport
@@ -3588,10 +3705,7 @@ export function createApp({
         .select({ id: schema.agents.id, deletedAt: schema.agents.deletedAt })
         .from(schema.agents)
         .where(
-          and(
-            eq(schema.agents.id, agentId),
-            eq(schema.agents.orgId, orgId),
-          ),
+          and(eq(schema.agents.id, agentId), eq(schema.agents.orgId, orgId)),
         );
       if (deletedAgent?.deletedAt)
         throw new HttpError(404, 'not_found', 'Agent not found');

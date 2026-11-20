@@ -240,6 +240,7 @@ export type MemberRef =
     };
 export type EngineEvent =
   | RunStepEvent
+  | { type: 'mcp_oauth.updated'; orgId: string; mcpServerId: string }
   | {
       type: 'channel.created';
       orgId: string;
