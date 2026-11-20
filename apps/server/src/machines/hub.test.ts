@@ -107,6 +107,23 @@ describe('MachineHub', () => {
     await hub.message(socket, JSON.stringify({ type: 'git.worktree.result', id: frame.id, ok: true, path: '/runner/worktrees/task' }));
     await expect(operation).resolves.toMatchObject({ ok: true, path: '/runner/worktrees/task' });
   });
+  it('retries a pending worktree removal after the canonical runner reconnects', async () => {
+    const { db, hub, socket } = await connectedHub();
+    cleanup.push(() => db.$client.close());
+    const removal = hub.gitWorktreeRemove('org', { teamId: 'team', rootTaskId: '0123456789abcdef' });
+    await waitFor(() => socket.sent.some((value) => JSON.parse(value).type === 'git.worktree.remove'));
+    await hub.close(socket);
+    await expect(removal).rejects.toMatchObject({ code: 'machine_offline' });
+
+    const token = 'secret-token';
+    const replacement = new FakeSocket();
+    hub.open(replacement);
+    await hub.message(replacement, JSON.stringify(hello(token)));
+    await waitFor(() => replacement.sent.some((value) => JSON.parse(value).type === 'git.worktree.remove'));
+    const retry = JSON.parse(replacement.sent.find((value) => JSON.parse(value).type === 'git.worktree.remove') ?? 'null');
+    expect(retry).toMatchObject({ type: 'git.worktree.remove', orgId: 'org', teamId: 'team', rootTaskId: '0123456789abcdef' });
+    await hub.message(replacement, JSON.stringify({ type: 'git.worktree.result', id: retry.id, ok: true }));
+  });
 
   it('publishes folder migration conflicts with the authenticated organization', async () => {
     const { db } = await connectedHub();

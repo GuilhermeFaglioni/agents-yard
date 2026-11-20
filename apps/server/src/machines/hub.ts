@@ -203,6 +203,7 @@ export function createMachineHub({
   const pending = new Map<string, Pending>();
   const pendingFiles = new Map<string, PendingFile>();
   const pendingGit = new Map<string, PendingGit>();
+  const pendingGitRemovals = new Map<string, { orgId: string; teamId: string; rootTaskId: string }>();
   const pendingCliChecks = new Map<string, PendingCliCheck>();
   const helloTimers = new Map<RunnerSocket, unknown>();
   const heartbeatTimers = new Map<RunnerSocket, unknown>();
@@ -307,7 +308,20 @@ export function createMachineHub({
     return gitWorktreeOperation(orgId, { ...operation, type: 'git.worktree.create' }, machineId);
   }
   function gitWorktreeRemove(orgId: string, operation: Omit<GitWorktreeRemove, 'id' | 'orgId' | 'type'>, machineId?: string) {
-    return gitWorktreeOperation(orgId, { ...operation, type: 'git.worktree.remove' }, machineId);
+    const key = `${orgId}/${operation.teamId}/${operation.rootTaskId}`;
+    pendingGitRemovals.set(key, { orgId, teamId: operation.teamId, rootTaskId: operation.rootTaskId });
+    return gitWorktreeOperation(orgId, { ...operation, type: 'git.worktree.remove' }, machineId).then((result) => {
+      if (result.ok) pendingGitRemovals.delete(key);
+      return result;
+    });
+  }
+  function retryPendingGitRemovals(orgId: string, machineId: string) {
+    for (const [key, operation] of pendingGitRemovals) {
+      if (operation.orgId !== orgId) continue;
+      void gitWorktreeOperation(orgId, { type: 'git.worktree.remove', teamId: operation.teamId, rootTaskId: operation.rootTaskId }, machineId)
+        .then((result) => { if (result.ok) pendingGitRemovals.delete(key); })
+        .catch(() => {});
+    }
   }
   async function cliCheck(
     machineId: string,
@@ -577,6 +591,7 @@ export function createMachineHub({
       orgForSocket.set(socket, machine.orgId);
       protocolForSocket.set(socket, frame.protocolVersion as number);
       arm(socket);
+      retryPendingGitRemovals(machine.orgId, machine.id);
       return;
     }
     if (closed.has(socket) || sockets.get(machineId) !== socket) return;
@@ -951,7 +966,7 @@ export function createMachineHub({
 
 function validGitWorktreeResult(value: Record<string, unknown>): value is Record<string, unknown> & GitWorktreeResult {
   if (typeof value.id !== 'string' || value.type !== 'git.worktree.result' || typeof value.ok !== 'boolean') return false;
-  if (value.ok) return Object.keys(value).every((key) => ['type', 'id', 'ok', 'path'].includes(key)) && typeof value.path === 'string';
+  if (value.ok) return Object.keys(value).every((key) => ['type', 'id', 'ok', 'path'].includes(key)) && (value.path === undefined || typeof value.path === 'string');
   return exactKeys(value, ['type', 'id', 'ok', 'error']) && isObject(value.error) &&
     exactKeys(value.error, ['code', 'message', 'retryable']) &&
     typeof value.error.code === 'string' && ['git_credentials_required', 'git_operation_failed', 'unknown'].includes(value.error.code) &&
