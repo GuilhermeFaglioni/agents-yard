@@ -3440,6 +3440,33 @@ export function createApp({
     await publishTeamEvent({ type: 'cli_tool.updated', orgId, cliToolId: id });
     return c.json(cliDTO(row), 201);
   });
+  app.post('/api/orgs/:orgId/cli-tools/check-command', async (c) => {
+    const orgId = c.req.param('orgId');
+    await requireOwner(orgId, c.get('session').user.id);
+    const body = z
+      .object({ agentId: z.string().min(1), command: cliInput.shape.command })
+      .strict()
+      .safeParse(await c.req.json().catch(() => null));
+    if (!body.success)
+      throw new HttpError(400, 'invalid_body', 'Invalid CLI check');
+    const [agent] = await db
+      .select({ machineId: schema.agents.machineId })
+      .from(schema.agents)
+      .where(
+        and(
+          eq(schema.agents.id, body.data.agentId),
+          eq(schema.agents.orgId, orgId),
+          isNull(schema.agents.deletedAt),
+        ),
+      );
+    if (!agent) throw new HttpError(404, 'not_found', 'Agent not found');
+    // Verificação de digitação: não persiste nada (o estado por máquina é só de CLIs salvas).
+    const availability =
+      agent.machineId && cliCheck
+        ? await cliCheck(agent.machineId, body.data.command)
+        : null;
+    return c.json({ availability: availability ?? 'unknown' });
+  });
   app.post('/api/orgs/:orgId/cli-tools/:id/check', async (c) => {
     const orgId = c.req.param('orgId'),
       id = c.req.param('id');
