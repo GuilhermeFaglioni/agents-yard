@@ -68,7 +68,7 @@ it('A8: protocol v7 carries scoped runner paths and filesystem frames', async ()
     ok: true,
     result: { entries: [] },
   };
-  expect(PROTOCOL_VERSION).toBe(7);
+  expect(PROTOCOL_VERSION).toBe(8);
   expect(event.type).toBe('session');
   expect(done.type).toBe('done');
   expect(brainError.type).toBe('error');
@@ -113,8 +113,8 @@ it('A8: protocol v7 carries scoped runner paths and filesystem frames', async ()
     };
   };
   expect(schema.title).toBe('Agents Yard runner protocol v7');
-  expect(schema.$defs.hello.properties.protocolVersion.const).toBe(7);
-  expect(schema.$defs.welcome.properties.protocolVersion.const).toBe(7);
+  expect(schema.$defs.hello.properties.protocolVersion.const).toBe(8);
+  expect(schema.$defs.welcome.properties.protocolVersion.const).toBe(8);
   expect(schema.$defs.fsList.properties.orgId.type).toBe('string');
   expect(schema.$defs.fsList.required).toContain('orgId');
   expect(schema.$defs.agentFilesMigrationConflict.properties.type.const).toBe(
