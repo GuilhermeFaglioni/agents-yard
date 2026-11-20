@@ -4031,6 +4031,16 @@ describe('server API', () => {
     });
     expect(configured.status).toBe(200);
     expect(await configured.json()).toMatchObject({ team: { kind: 'dev', repoUrl: 'https://example.test/repo.git', baseBranch: 'main' } });
+    const unsafeBranch = await app.request(`/api/orgs/${orgId}/teams/${payload.team.id}`, {
+      method: 'PATCH', headers,
+      body: JSON.stringify({ baseBranch: '--upload-pack=evil' }),
+    });
+    expect(unsafeBranch.status).toBe(400);
+    const unsafeRepo = await app.request(`/api/orgs/${orgId}/teams/${payload.team.id}`, {
+      method: 'PATCH', headers,
+      body: JSON.stringify({ repoUrl: 'ext::sh -c evil' }),
+    });
+    expect(unsafeRepo.status).toBe(400);
     const immutable = await app.request(`/api/orgs/${orgId}/teams/${payload.team.id}`, {
       method: 'PATCH',
       headers,
