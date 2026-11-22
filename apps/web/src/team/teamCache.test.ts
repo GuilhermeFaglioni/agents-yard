@@ -91,6 +91,18 @@ describe('A3: eventos do time no cache', () => {
     expect(m?.agents[0]).toMatchObject({ name: 'Bolt 2', handle: 'bolt2' });
   });
 
+  it('agent.updated invalida conectores MCP/CLI (linkedAgentIds)', () => {
+    const qc = setup();
+    qc.setQueryData(['mcpServers', 'o1'], []);
+    qc.setQueryData(['cliTools', 'o1'], []);
+    applyTeamEvent(qc, 'o1', {
+      type: 'agent.updated',
+      agent: agentFixture(),
+    });
+    expect(qc.getQueryState(['mcpServers', 'o1'])?.isInvalidated).toBe(true);
+    expect(qc.getQueryState(['cliTools', 'o1'])?.isInvalidated).toBe(true);
+  });
+
   it('agent.updated de agente novo entra na lista', () => {
     const qc = setup();
     applyTeamEvent(qc, 'o1', {

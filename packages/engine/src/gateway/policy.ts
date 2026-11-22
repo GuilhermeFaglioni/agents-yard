@@ -64,7 +64,14 @@ function credential(path: string, home: string, runnerHome: string) {
     '.ssh',
     '.aws',
     '.config/gcloud',
+    '.config/gh',
+    '.config/glab-cli',
+    '.config/stripe',
     '.claude',
+    '.vercel',
+    '.supabase',
+    '.fly',
+    'Library/Application Support/com.vercel.cli',
     '.gnupg',
     '.netrc',
     '.npmrc',
@@ -107,8 +114,8 @@ function pathDecision(
   readOnlyPaths: string[] = [],
   sharedPaths: string[] = [],
 ): Decision {
-  if (!value || value === '-' || /^[a-z][a-z\d+.-]*:\/\//i.test(value))
-    return 'allow';
+  if (!value || value === '-') return 'allow';
+  if (/^[a-z][a-z\d+.-]*:\/\//i.test(value)) return 'ask';
   if (/^~[^/]/.test(value)) return 'ask';
   const requestedPath = resolvePath(value, cwd, home);
   const path = resolvePhysicalPath(requestedPath);

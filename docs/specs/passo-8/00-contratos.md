@@ -135,10 +135,28 @@ Migração `0023_*` ou posterior (`0021` foi usada pela fatia 01):
 - `Bash`, `Edit` e `Write` passam pela decisão do gateway. Ferramentas MCP externas pedem
   aprovação por padrão; `mcpServerId` em `trustedTools` dispensa aprovação apenas daquele servidor.
   Ferramentas nativas `mcp__yard__*` mantêm política atual.
-- CLI exige `Bash` habilitado. CLI não confiável segue aprovação Bash normal. CLI confiável dispensa
-  aprovação apenas para uma chamada simples ao executável cadastrado, sem `&&`, `;`, `|`,
-  redirecionamento ou outros operadores de shell. Essa regra evita aprovar comandos adicionais na
-  mesma linha. Confiança não desativa sandbox nem habilita ferramenta Bash.
+- CLI exige `Bash` habilitado. CLI não confiável segue aprovação Bash normal. A dispensa de
+  aprovação de CLI confiável segue a tabela declarativa fechada da fatia 07 (07-A5): só presets do
+  catálogo, subcomandos e flags exatos; CLI custom (sem preset) sempre pede aprovação. Bloqueios
+  duros da policy (`deny`) nunca viram pedido de aprovação. `repo clone` valida o destino explícito
+  ou implícito (último segmento do repo) como escrita segura, e o `ls` seguinte só aceita esse destino.
+- `Bash`, `Edit` e `Write` passam pela decisão do gateway. Ferramentas MCP externas pedem aprovação
+  por padrão; `mcpServerId` em `trustedTools` dispensa aprovação apenas daquele servidor. Ferramentas
+  nativas `mcp__yard__*` mantêm política atual. Para sequência composta, cada segmento precisa ser
+  CLI confiável ou utilitário somente-leitura da allowlist (`grep`, `head`, `tail`, `wc`, `sort`,
+  `uniq`, `cut`, `jq`, `ls`, `cat`, `echo`). Aceita `&&`, `||`, `;`, `|`, aspas sem expansão e apenas
+  redirecionamentos `2>&1`, `>/dev/null`, `2>/dev/null`. `--` em argumentos de CLI confiável, flags
+  de escrita de clone (`-u`, `--upload-pack`, `-c`, `--config`, `--template`) e argumentos contendo
+  `@caminho` exigem aprovação. Após `gh/glab repo clone`, só se permite `ls` para inspecionar nomes;
+  utilitários que leem conteúdo de arquivos não são permitidos na sequência.
+- Utilitários usam allowlist estrita de opções completas; abreviações GNU, opções de escrita/execução
+  e operandos de escrita exigem aprovação. `grep` precisa padrão explícito e não aceita `-f`,
+  `--file`, `-r` ou `-R`. `jq` não aceita carregamento de programas/arquivos (`-f`, `--from-file`,
+  `--rawfile`, `--slurpfile`, `-L`, `--args`) nem expressões com `env`, `$ENV`, `input_filename`,
+  `import`, `include`, `input`, `inputs`, `debug`, `stderr`, `getpath`, `$__loc__`, `__prog_args`
+  ou `@sh`. Argumentos de caminho são avaliados como `Read` e só dispensam aprovação quando a policy
+  retorna `allow`; credenciais de CLIs e caminhos externos exigem aprovação ou são negados pela
+  policy. A autorização final mantém sandbox ligado.
 - `exec.LookPath` confirma binário no runner; missing significa CLI não utilizável e nenhuma
   credencial é injetada.
 - `verify` continua read-only: sem Bash, Edit, Write, Web, MCP externo ou CLI; lê somente raízes
@@ -190,11 +208,12 @@ TeamDTO += {
 McpServerDTO = {
   id,name,transport:'http'|'stdio',auth:'none'|'header'|'oauth',trusted,
   url?,command?,args?,secretNames:string[],hasCredentials:boolean,
-  oauthStatus:'disconnected'|'pending'|'connected'|'expired',oauthExpiresAt:string|null
+  oauthStatus:'disconnected'|'pending'|'connected'|'expired',oauthExpiresAt:string|null,
+  linkedAgentIds:string[]
 }
 CliToolDTO = {
   id,name,command,description,trusted,envNames:string[],
-  availability:'installed'|'missing'|'unknown'
+  availability:'installed'|'missing'|'unknown',linkedAgentIds:string[]
 }
 ```
 
@@ -249,7 +268,7 @@ Depende só da master. Cobre §1 (exceto campos de time), §3, §4, §5 (cifrage
   servidor sem vínculo não aparece no turno. v7 é recusado.
 - **01-A3** MCP não confiável pede aprovação, confiável dispensa só para suas ferramentas; CLI recebe
   env somente no processo do executável vinculado (wrapper), `printenv` no Bash não vê; missing não
-  recebe env; CLI confiável aceita só comando simples registrado sem operador shell.
+  recebe env; CLI confiável aceita apenas segmentos seguros do contrato §4.
 
 ### 02 — OAuth de MCP (back)
 
@@ -257,6 +276,23 @@ Depende de 01. §5 OAuth e rota `connect`/callback.
 
 - **02-A1** Descoberta/registro dinâmico ou fallback client id/secret, PKCE S256, callback validado,
   refresh e estados aprovados; state ausente/expirado/reutilizado não troca token.
+
+### 07 — CLI confiável (back)
+
+- **07-A1** Instalação do preset aceita `agentIds` opcionais, valida agentes únicos da organização
+  com erro 400 e grava vínculos junto com o conector na mesma transação.
+- **07-A2** DTOs MCP/CLI expõem `linkedAgentIds`; instalação `gh` com agente informado vincula-o.
+- **07-A3** Os comandos compostos reais com `gh` são liberados somente com `gh` confiável e
+  vinculado e utilitários aprovados; expansão, escrita e segmentos perigosos seguem para aprovação.
+- **07-A4** Instruções do turno explicam chamada direta de CLI confiável e preservação do sandbox
+  salvo necessidade de rede ou escrita fora da pasta.
+- **07-A5** A liberação de CLI usa tabela declarativa fechada por preset e subcomando exato,
+  com flags e posições explicitamente permitidas; o subcomando vem imediatamente após o executável.
+  Flags desconhecidas, clusters, `--`, opções globais antes do subcomando, argumentos com `@` e
+  operações não listadas pedem aprovação por desenho. Clone aceita apenas referência `owner/repo`
+  validada, destino relativo dentro do cwd sem `.claude`/`.git`, seguido apenas de `&& ls` seguro e
+  utilitários de stdin em pipes sem operandos. URLs em argumentos são avaliadas como caminhos, não
+  liberadas automaticamente.
 
 ### 03 — time dev (back + runner)
 
@@ -305,9 +341,11 @@ Pedido do usuário em 2026-11-20: MCPs e CLIs comuns já vêm pré-configurados;
   pela UI — só segredos, nome exibido, confiável. Um preset pode ser instalado uma vez por org
   (`409 preset_already_installed`); personalizados continuam livres.
 - **Rotas:** `GET /api/orgs/:orgId/connectors/catalog` (membro; `?agentId=` opcional) → `{connectors}` com os presets, `installed:{id}|null`, `oauthStatus` em MCP e `availability` em CLI quando agentId tem máquina canônica;
-  `POST /api/orgs/:orgId/connectors/catalog/:key/install` (owner) `{authMode?, secrets?, trusted?, name?}` → `McpServerDTO|CliToolDTO`
+  `POST /api/orgs/:orgId/connectors/catalog/:key/install` (owner) `{authMode?, secrets?, trusted?, name?, agentIds?:string[]}` → `McpServerDTO|CliToolDTO`
   (201). Segredos aceitam somente nomes declarados no preset. OAuth: após instalar, o front chama o `connect` existente. Atualizar o catálogo no código
-  não altera registros já instalados.
+  não altera registros já instalados. `agentIds`, quando informado, deve conter IDs únicos de
+  agentes da mesma organização; IDs inválidos ou externos retornam 400 (`invalid_agent_ids`).
+  Instalação e vínculos ocorrem na mesma transação. DTOs MCP/CLI expõem `linkedAgentIds:string[]`.
 - Quando instalado, o item MCP da galeria também retorna `auth` do registro (`none|header|oauth`), pois o modo escolhido para GitHub pode diferir do padrão do catálogo. Presets com header opcional podem ser instalados sem chave (`auth:'none'`) e depois alternar `none`/`header` sem segredo; se houver chave, permanece cifrada. PATCH de preset só aceita headers/env declarados pelo preset; MCP HTTP não aceita `env`. `args` é comparado por conteúdo ao validar campos fixos.
 - Valores de segredo obrigatórios precisam conter pelo menos um caractere não branco após `trim`; segredos em branco enviados na instalação retornam `400 invalid_secrets`. Colisões concorrentes no índice de preset retornam `409 preset_already_installed`; colisões de nome retornam `409 name_taken`.
 - **DTOs:** `McpServerDTO`/`CliToolDTO` += `presetKey:string|null`.

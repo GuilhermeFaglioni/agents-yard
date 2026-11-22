@@ -2840,6 +2840,80 @@ export function createApp({
       : [],
     availability,
   });
+  const mcpDTOWithLinks = async (
+    row: typeof schema.mcpServers.$inferSelect,
+  ) => {
+    const linked = await db
+      .select({ agentId: schema.agentMcpServers.agentId })
+      .from(schema.agentMcpServers)
+      .where(eq(schema.agentMcpServers.mcpServerId, row.id));
+    return {
+      ...mcpDTO(row),
+      linkedAgentIds: linked.map(({ agentId }) => agentId),
+    };
+  };
+  const mcpDTOsWithLinks = async (
+    rows: (typeof schema.mcpServers.$inferSelect)[],
+  ) => {
+    const ids = rows.map(({ id }) => id);
+    const links = ids.length
+      ? await db
+          .select({
+            resourceId: schema.agentMcpServers.mcpServerId,
+            agentId: schema.agentMcpServers.agentId,
+          })
+          .from(schema.agentMcpServers)
+          .where(inArray(schema.agentMcpServers.mcpServerId, ids))
+      : [];
+    const byId = new Map<string, string[]>();
+    for (const link of links)
+      byId.set(link.resourceId, [
+        ...(byId.get(link.resourceId) ?? []),
+        link.agentId,
+      ]);
+    return rows.map((row) => ({
+      ...mcpDTO(row),
+      linkedAgentIds: byId.get(row.id) ?? [],
+    }));
+  };
+  const cliDTOWithLinks = async (
+    row: typeof schema.cliTools.$inferSelect,
+    availability: 'installed' | 'missing' | 'unknown' = 'unknown',
+  ) => {
+    const linked = await db
+      .select({ agentId: schema.agentCliTools.agentId })
+      .from(schema.agentCliTools)
+      .where(eq(schema.agentCliTools.cliToolId, row.id));
+    return {
+      ...cliDTO(row, availability),
+      linkedAgentIds: linked.map(({ agentId }) => agentId),
+    };
+  };
+  const cliDTOsWithLinks = async (
+    rows: (typeof schema.cliTools.$inferSelect)[],
+    availability: Map<string, 'installed' | 'missing' | 'unknown'> = new Map(),
+  ) => {
+    const ids = rows.map(({ id }) => id);
+    const links = ids.length
+      ? await db
+          .select({
+            resourceId: schema.agentCliTools.cliToolId,
+            agentId: schema.agentCliTools.agentId,
+          })
+          .from(schema.agentCliTools)
+          .where(inArray(schema.agentCliTools.cliToolId, ids))
+      : [];
+    const byId = new Map<string, string[]>();
+    for (const link of links)
+      byId.set(link.resourceId, [
+        ...(byId.get(link.resourceId) ?? []),
+        link.agentId,
+      ]);
+    return rows.map((row) => ({
+      ...cliDTO(row, availability.get(row.id) ?? 'unknown'),
+      linkedAgentIds: byId.get(row.id) ?? [],
+    }));
+  };
   const secretRecord = z.record(
     z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/),
     z.string(),
@@ -2908,7 +2982,7 @@ export function createApp({
       .select()
       .from(schema.mcpServers)
       .where(eq(schema.mcpServers.orgId, orgId));
-    return c.json({ mcpServers: rows.map(mcpDTO) });
+    return c.json({ mcpServers: await mcpDTOsWithLinks(rows) });
   });
   app.post('/api/orgs/:orgId/mcp-servers', async (c) => {
     const orgId = c.req.param('orgId');
@@ -2999,7 +3073,7 @@ export function createApp({
       orgId,
       mcpServerId: id,
     });
-    return c.json(mcpDTO(row), 201);
+    return c.json(await mcpDTOWithLinks(row), 201);
   });
   app.post('/api/orgs/:orgId/mcp-servers/:id/connect', async (c) => {
     const orgId = c.req.param('orgId'),
@@ -3571,7 +3645,7 @@ export function createApp({
       orgId,
       mcpServerId: id,
     });
-    return c.json(mcpDTO(row));
+    return c.json(await mcpDTOWithLinks(row));
   });
   app.delete('/api/orgs/:orgId/mcp-servers/:id', async (c) => {
     const orgId = c.req.param('orgId'),
@@ -3682,6 +3756,7 @@ export function createApp({
         secrets: secretRecord.optional(),
         trusted: z.boolean().optional(),
         name: z.string().trim().min(1).max(100).optional(),
+        agentIds: z.array(z.string().min(1).max(100)).max(100).optional(),
       })
       .strict()
       .safeParse(await c.req.json().catch(() => null));
@@ -3692,6 +3767,24 @@ export function createApp({
         'Invalid connector installation',
       );
     const input = body.data;
+    const agentIds = input.agentIds ?? [];
+    if (
+      new Set(agentIds).size !== agentIds.length ||
+      (agentIds.length > 0 &&
+        (
+          await db
+            .select({ id: schema.agents.id })
+            .from(schema.agents)
+            .where(
+              and(
+                eq(schema.agents.orgId, orgId),
+                isNull(schema.agents.deletedAt),
+                inArray(schema.agents.id, agentIds),
+              ),
+            )
+        ).length !== agentIds.length)
+    )
+      throw new HttpError(400, 'invalid_agent_ids', 'Invalid connector agents');
     const allowedSecrets =
       preset.kind === 'mcp'
         ? preset.secretFields.map((f) => f.name)
@@ -3808,35 +3901,42 @@ export function createApp({
           headers[field.header] = `${field.prefix ?? ''}${value}`;
         else secretEnv[field.name] = value;
       }
-      const [row] = await db
-        .insert(schema.mcpServers)
-        .values({
-          id,
-          orgId,
-          name,
-          presetKey: key,
-          transport: preset.transport,
-          auth,
-          trusted: input.trusted ?? preset.trustedDefault,
-          url: preset.url ?? null,
-          command: preset.command ?? null,
-          args: preset.args ?? [],
-          headersCiphertext: encryptFor(
-            headers,
-            orgId,
-            'mcp_servers',
+      const row = await db.transaction(async (tx) => {
+        const [inserted] = await tx
+          .insert(schema.mcpServers)
+          .values({
             id,
-            'headers_ciphertext',
-          ),
-          envCiphertext: encryptFor(
-            secretEnv,
             orgId,
-            'mcp_servers',
-            id,
-            'env_ciphertext',
-          ),
-        })
-        .returning();
+            name,
+            presetKey: key,
+            transport: preset.transport,
+            auth,
+            trusted: input.trusted ?? preset.trustedDefault,
+            url: preset.url ?? null,
+            command: preset.command ?? null,
+            args: preset.args ?? [],
+            headersCiphertext: encryptFor(
+              headers,
+              orgId,
+              'mcp_servers',
+              id,
+              'headers_ciphertext',
+            ),
+            envCiphertext: encryptFor(
+              secretEnv,
+              orgId,
+              'mcp_servers',
+              id,
+              'env_ciphertext',
+            ),
+          })
+          .returning();
+        if (agentIds.length)
+          await tx
+            .insert(schema.agentMcpServers)
+            .values(agentIds.map((agentId) => ({ agentId, mcpServerId: id })));
+        return inserted;
+      });
       if (!row)
         throw new HttpError(
           500,
@@ -3848,7 +3948,9 @@ export function createApp({
         orgId,
         mcpServerId: id,
       });
-      return c.json(mcpDTO(row), 201);
+      for (const agentId of agentIds)
+        await publishTeamEvent({ type: 'agent.updated', orgId, agentId });
+      return c.json(await mcpDTOWithLinks(row), 201);
     }
     const envCiphertext = encryptFor(
       input.secrets,
@@ -3857,55 +3959,33 @@ export function createApp({
       id,
       'env_ciphertext',
     );
-    const [row] = await db
-      .insert(schema.cliTools)
-      .values({
-        id,
-        orgId,
-        name,
-        presetKey: key,
-        command: preset.command,
-        description: preset.description['pt-BR'],
-        envCiphertext,
-        trusted: input.trusted ?? preset.trustedDefault,
-      })
-      .returning();
+    const row = await db.transaction(async (tx) => {
+      const [inserted] = await tx
+        .insert(schema.cliTools)
+        .values({
+          id,
+          orgId,
+          name,
+          presetKey: key,
+          command: preset.command,
+          description: preset.description['pt-BR'],
+          envCiphertext,
+          trusted: input.trusted ?? preset.trustedDefault,
+        })
+        .returning();
+      if (agentIds.length)
+        await tx
+          .insert(schema.agentCliTools)
+          .values(agentIds.map((agentId) => ({ agentId, cliToolId: id })));
+      return inserted;
+    });
     if (!row)
       throw new HttpError(500, 'internal_error', 'Unable to install connector');
     await publishTeamEvent({ type: 'cli_tool.updated', orgId, cliToolId: id });
-    return c.json(cliDTO(row), 201);
+    for (const agentId of agentIds)
+      await publishTeamEvent({ type: 'agent.updated', orgId, agentId });
+    return c.json(await cliDTOWithLinks(row), 201);
   });
-  const cliAvailability = async (
-    orgId: string,
-    cliToolId: string,
-    agentId: string | undefined,
-    updatedAt: Date,
-  ): Promise<'installed' | 'missing' | 'unknown'> => {
-    if (!agentId) return 'unknown';
-    const [agent] = await db
-      .select({ machineId: schema.agents.machineId })
-      .from(schema.agents)
-      .where(
-        and(
-          eq(schema.agents.id, agentId),
-          eq(schema.agents.orgId, orgId),
-          isNull(schema.agents.deletedAt),
-        ),
-      );
-    if (!agent?.machineId) return 'unknown';
-    const [status] = await db
-      .select()
-      .from(schema.cliToolMachineStatus)
-      .where(
-        and(
-          eq(schema.cliToolMachineStatus.cliToolId, cliToolId),
-          eq(schema.cliToolMachineStatus.machineId, agent.machineId),
-        ),
-      );
-    return status && status.checkedAt >= updatedAt
-      ? (status.availability as 'installed' | 'missing')
-      : 'unknown';
-  };
   app.get('/api/orgs/:orgId/cli-tools', async (c) => {
     const orgId = c.req.param('orgId');
     await requireOrg(orgId, c.get('session').user.id);
@@ -3914,13 +3994,27 @@ export function createApp({
       .from(schema.cliTools)
       .where(eq(schema.cliTools.orgId, orgId));
     const agentId = c.req.query('agentId');
-    return c.json({
-      cliTools: await Promise.all(
-        rows.map(async (r) =>
-          cliDTO(r, await cliAvailability(orgId, r.id, agentId, r.updatedAt)),
-        ),
-      ),
-    });
+    const availability = new Map<string, 'installed' | 'missing' | 'unknown'>();
+    for (const row of rows) availability.set(row.id, 'unknown');
+    if (agentId && rows.length) {
+      const [agent] = await db
+        .select({ machineId: schema.agents.machineId })
+        .from(schema.agents)
+        .where(and(eq(schema.agents.id, agentId), eq(schema.agents.orgId, orgId), isNull(schema.agents.deletedAt)));
+      if (agent?.machineId) {
+        const statuses = await db.select().from(schema.cliToolMachineStatus).where(and(
+          inArray(schema.cliToolMachineStatus.cliToolId, rows.map(({ id }) => id)),
+          eq(schema.cliToolMachineStatus.machineId, agent.machineId),
+        ));
+        const byCli = new Map(statuses.map((status) => [status.cliToolId, status]));
+        for (const row of rows) {
+          const status = byCli.get(row.id);
+          if (status && status.checkedAt >= row.updatedAt)
+            availability.set(row.id, status.availability as 'installed' | 'missing');
+        }
+      }
+    }
+    return c.json({ cliTools: await cliDTOsWithLinks(rows, availability) });
   });
   app.post('/api/orgs/:orgId/cli-tools', async (c) => {
     const orgId = c.req.param('orgId');
@@ -3963,7 +4057,7 @@ export function createApp({
     if (!row)
       throw new HttpError(500, 'internal_error', 'Unable to save CLI tool');
     await publishTeamEvent({ type: 'cli_tool.updated', orgId, cliToolId: id });
-    return c.json(cliDTO(row), 201);
+    return c.json(await cliDTOWithLinks(row), 201);
   });
   app.post('/api/orgs/:orgId/cli-tools/check-command', async (c) => {
     const orgId = c.req.param('orgId');
@@ -4051,7 +4145,7 @@ export function createApp({
           ],
           set: { availability, checkedAt: new Date() },
         });
-    return c.json(cliDTO(row, availability ?? 'unknown'));
+    return c.json(await cliDTOWithLinks(row, availability ?? 'unknown'));
   });
   app.patch('/api/orgs/:orgId/cli-tools/:id', async (c) => {
     const orgId = c.req.param('orgId'),
@@ -4143,7 +4237,7 @@ export function createApp({
       .returning();
     if (!row) throw new HttpError(404, 'not_found', 'CLI tool not found');
     await publishTeamEvent({ type: 'cli_tool.updated', orgId, cliToolId: id });
-    return c.json(cliDTO(row));
+    return c.json(await cliDTOWithLinks(row));
   });
   app.delete('/api/orgs/:orgId/cli-tools/:id', async (c) => {
     const orgId = c.req.param('orgId'),

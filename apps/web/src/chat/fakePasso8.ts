@@ -298,6 +298,10 @@ export function createFakePasso8(
     if (!row) throw new ApiError(404, 'not_found');
     return row;
   };
+  const linkedTo = (k: 'mcp' | 'cli', id: string) =>
+    [...ws.agents.values()]
+      .filter((a) => (k === 'mcp' ? a.mcpServerIds : a.cliToolIds).includes(id))
+      .map((a) => a.id);
   const touchAgents = (mutate: (a: AgentDTO) => void) => {
     for (const a of ws.agents.values()) {
       const before = JSON.stringify([a.mcpServerIds, a.cliToolIds]);
@@ -308,7 +312,8 @@ export function createFakePasso8(
   };
 
   const api: Api = {
-    mcpServers: async () => mcps.map((m) => ({ ...m })),
+    mcpServers: async () =>
+      mcps.map((m) => ({ ...m, linkedAgentIds: linkedTo('mcp', m.id) })),
     createMcpServer: async (orgId, input) => {
       if (mcps.some((m) => m.name === input.name))
         throw new ApiError(409, 'name_taken');
@@ -377,7 +382,8 @@ export function createFakePasso8(
         authorizationUrl: `https://auth.exemplo.dev/authorize?state=${id}`,
       };
     },
-    cliTools: async () => clis.map((c) => ({ ...c })),
+    cliTools: async () =>
+      clis.map((c) => ({ ...c, linkedAgentIds: linkedTo('cli', c.id) })),
     createCliTool: async (orgId, input) => {
       if (clis.some((c) => c.name === input.name))
         throw new ApiError(409, 'name_taken');
@@ -472,6 +478,21 @@ export function createFakePasso8(
           ? mcps.some((m) => m.presetKey === key)
           : clis.some((c) => c.presetKey === key);
       if (taken) throw new ApiError(409, 'preset_already_installed');
+      const agentIds = input.agentIds ?? [];
+      if (
+        new Set(agentIds).size !== agentIds.length ||
+        agentIds.some((id) => !ws.agents.has(id))
+      )
+        throw new ApiError(400, 'invalid_agent_ids');
+      const link = (k: 'mcp' | 'cli', id: string) => {
+        for (const agentId of agentIds) {
+          const a = ws.agents.get(agentId);
+          if (!a) continue;
+          if (k === 'mcp') a.mcpServerIds = [...a.mcpServerIds, id];
+          else a.cliToolIds = [...a.cliToolIds, id];
+          notify({ type: 'agent.updated', agent: { ...a } });
+        }
+      };
       const name = input.name ?? preset.name['pt-BR'];
       const secretNames = Object.keys(input.secrets ?? {});
       if (preset.kind === 'mcp') {
@@ -509,8 +530,9 @@ export function createFakePasso8(
           presetKey: key,
         };
         mcps.push(dto);
+        link('mcp', dto.id);
         notify({ type: 'mcp_server.updated', orgId, mcpServerId: dto.id });
-        return { ...dto };
+        return { ...dto, linkedAgentIds: agentIds };
       }
       const dto: CliToolDTO = {
         id: `c${++counter}`,
@@ -523,8 +545,9 @@ export function createFakePasso8(
         presetKey: key,
       };
       clis.push(dto);
+      link('cli', dto.id);
       notify({ type: 'cli_tool.updated', orgId, cliToolId: dto.id });
-      return { ...dto };
+      return { ...dto, linkedAgentIds: agentIds };
     },
     setAgentMcpServers: async (_o, agentId, serverIds) => {
       const a = ws.agents.get(agentId);

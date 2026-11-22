@@ -451,6 +451,8 @@ export type McpServerDTO = {
   oauthExpiresAt: string | null;
   /** Catálogo (passo 8 · 06): chave do preset; `null` = conector personalizado. */
   presetKey?: string | null;
+  /** Agentes vinculados a este MCP (passo 8 · 07). */
+  linkedAgentIds?: string[];
 };
 export type CliAvailability = 'installed' | 'missing' | 'unknown';
 export type CliToolDTO = {
@@ -462,6 +464,7 @@ export type CliToolDTO = {
   envNames: string[];
   availability: CliAvailability;
   presetKey?: string | null;
+  linkedAgentIds?: string[];
 };
 
 export type LocalizedText = { 'pt-BR': string; 'en-US': string };
@@ -511,6 +514,8 @@ export type ConnectorInstallInput = {
   secrets?: Record<string, string>;
   trusted?: boolean;
   name?: string;
+  /** Agentes que já saem vinculados (400 `invalid_agent_ids` se algum não existir). */
+  agentIds?: string[];
 };
 
 export type SkillScope = 'workspace' | 'teams' | 'agents';

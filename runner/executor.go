@@ -820,7 +820,8 @@ func createSandboxSettingsFileMode(orgID string, eligibleSkills map[string]struc
 		runnerHomes = append(runnerHomes, resolved)
 	}
 	denyRead := []string{
-		"~/.ssh", "~/.aws", "~/.config/gcloud", "~/.claude", "~/.gnupg",
+		"~/.ssh", "~/.aws", "~/.config/gcloud", "~/.config/gh", "~/.config/glab-cli", "~/.config/stripe", "~/.claude", "~/.gnupg",
+		"~/.vercel", "~/.supabase", "~/.fly", "~/Library/Application Support/com.vercel.cli",
 		"~/.netrc", "~/.npmrc", "~/.pypirc", "~/.docker", "~/.kube", "~/.gitconfig", "~/.git-credentials",
 		"<RUNNER_HOME>/config.json", "<RUNNER_HOME>/git", "<RUNNER_HOME>/run",
 	}

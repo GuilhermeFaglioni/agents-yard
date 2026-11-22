@@ -157,6 +157,77 @@ async function addMemberChannel(
 }
 
 describe('server API', () => {
+  it('installs a trusted CLI with agent links and exposes linkedAgentIds', async () => {
+    const previousKey = process.env.SECRETS_KEY;
+    process.env.SECRETS_KEY = Buffer.alloc(32, 17).toString('base64');
+    try {
+      const { db, app, eventBus } = await fixture();
+      const published: unknown[] = [];
+      await eventBus.subscribe((event) => { published.push(event); });
+      const owner = await createTestSession(db);
+      const { orgId } = await addMemberChannel(db, owner.user.id, { agent: true });
+      const [agent] = await db.select().from(schema.agents).where(eq(schema.agents.orgId, orgId));
+      if (!agent) throw new Error('fixture agent not found');
+      const headers = { cookie: owner.cookie, origin: 'http://localhost:3000', 'content-type': 'application/json' };
+      const installed = await app.request(`/api/orgs/${orgId}/connectors/catalog/gh/install`, {
+        method: 'POST', headers, body: JSON.stringify({ trusted: true, agentIds: [agent.id] }),
+      });
+      expect(installed.status).toBe(201);
+      const dto = await installed.json() as { id: string; linkedAgentIds: string[] };
+      expect(dto.linkedAgentIds).toEqual([agent.id]);
+      const links = await db.select().from(schema.agentCliTools).where(eq(schema.agentCliTools.cliToolId, dto.id));
+      expect(links.map((link) => link.agentId)).toEqual([agent.id]);
+      const listed = await app.request(`/api/orgs/${orgId}/cli-tools`, { headers });
+      expect(await listed.json()).toMatchObject({ cliTools: [{ id: dto.id, linkedAgentIds: [agent.id] }] });
+      const patched = await app.request(`/api/orgs/${orgId}/cli-tools/${dto.id}`, {
+        method: 'PATCH', headers, body: JSON.stringify({ trusted: false }),
+      });
+      expect(await patched.json()).toMatchObject({ id: dto.id, linkedAgentIds: [agent.id], trusted: false });
+      expect(published).toContainEqual({ type: 'agent.updated', orgId, agentId: agent.id });
+
+      const linkedMcp = await app.request(`/api/orgs/${orgId}/connectors/catalog/playwright-mcp/install`, {
+        method: 'POST', headers, body: JSON.stringify({ agentIds: [agent.id] }),
+      });
+      expect(linkedMcp.status).toBe(201);
+      const mcpDto = await linkedMcp.json() as { id: string; linkedAgentIds: string[] };
+      expect(mcpDto.linkedAgentIds).toEqual([agent.id]);
+      const listedMcp = await app.request(`/api/orgs/${orgId}/mcp-servers`, { headers });
+      expect(await listedMcp.json()).toMatchObject({ mcpServers: [{ id: mcpDto.id, linkedAgentIds: [agent.id] }] });
+      const patchedMcp = await app.request(`/api/orgs/${orgId}/mcp-servers/${mcpDto.id}`, {
+        method: 'PATCH', headers, body: JSON.stringify({ trusted: true }),
+      });
+      expect(await patchedMcp.json()).toMatchObject({ id: mcpDto.id, linkedAgentIds: [agent.id], trusted: true });
+
+      const duplicateAgentIds = await app.request(`/api/orgs/${orgId}/connectors/catalog/vercel/install`, {
+        method: 'POST', headers, body: JSON.stringify({ agentIds: [agent.id, agent.id] }),
+      });
+      expect(duplicateAgentIds.status).toBe(400);
+      const otherOrgId = newId();
+      const otherAgentId = newId();
+      await db.insert(schema.organizations).values({ id: otherOrgId, name: 'Other', slug: `org-${otherOrgId}` });
+      await db.insert(schema.agents).values({ id: otherAgentId, orgId: otherOrgId, name: 'Other', handle: 'other', instructions: '', brain: 'claude_code' });
+      const foreignAgent = await app.request(`/api/orgs/${orgId}/connectors/catalog/vercel/install`, {
+        method: 'POST', headers, body: JSON.stringify({ agentIds: [otherAgentId] }),
+      });
+      expect(foreignAgent.status).toBe(400);
+      const deletedAgentId = newId();
+      await db.insert(schema.agents).values({ id: deletedAgentId, orgId, name: 'Deleted', handle: 'deleted', instructions: '', brain: 'claude_code', deletedAt: new Date() });
+      const deletedAgent = await app.request(`/api/orgs/${orgId}/connectors/catalog/vercel/install`, {
+        method: 'POST', headers, body: JSON.stringify({ agentIds: [deletedAgentId] }),
+      });
+      expect(deletedAgent.status).toBe(400);
+
+      const invalid = await app.request(`/api/orgs/${orgId}/connectors/catalog/vercel/install`, {
+        method: 'POST', headers, body: JSON.stringify({ agentIds: ['not-an-agent'] }),
+      });
+      expect(invalid.status).toBe(400);
+      expect((await invalid.json() as { error: { code: string } }).error.code).toBe('invalid_agent_ids');
+    } finally {
+      if (previousKey === undefined) delete process.env.SECRETS_KEY;
+      else process.env.SECRETS_KEY = previousKey;
+    }
+  });
+
   it('installs a catalog preset once and never returns its secret', async () => {
     const previousKey = process.env.SECRETS_KEY;
     process.env.SECRETS_KEY = Buffer.alloc(32, 7).toString('base64');

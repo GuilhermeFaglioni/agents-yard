@@ -81,6 +81,25 @@ const asRecord = (value: unknown): Record<string, unknown> =>
     ? (value as Record<string, unknown>)
     : {};
 
+function formatCliPrompt(
+  entries: Array<{
+    name: string;
+    description: string;
+    availability?: string | undefined;
+    trusted?: boolean | undefined;
+  }>,
+) {
+  if (!entries.length) return '';
+  return `\n\nCLIs cadastradas: ${entries
+    .map(
+      ({ name, description, availability, trusted }) =>
+        `${name} — ${description}${availability === 'missing' ? ' (não instalado)' : ''}${trusted ? ' (confiável: pode chamar diretamente)' : ''}`,
+    )
+    .join(
+      '; ',
+    )}.\nCLI confiável usa uma tabela fechada por preset e subcomando: apenas flags e argumentos posicionais declarados são liberados. O subcomando deve vir logo após o executável; flags não listadas, opções antes do subcomando e qualquer outra operação exigem aprovação por desenho. Leia apenas arquivos autorizados dentro da pasta do agente; acessos externos, credenciais, comandos administrativos, execução de código e leituras de arquivos por opções de CLI exigem aprovação. Não use dangerouslyDisableSandbox.`;
+}
+
 /** Resumo de um passo (§7): o mesmo ao vivo (`run.step`) e no GET (dados salvos do passo). */
 export function formatStepSummary(step: {
   kind: 'tool_call' | 'tool_result';
@@ -155,7 +174,7 @@ export const WORK_RULES = [
   'Regras de trabalho:',
   '- Você trabalha na sua pasta; ler, criar e editar arquivos e rodar comandos nela não precisa de permissão.',
   '- Para guardar algo na memória, use update_memory; para registrar informações compartilhadas, use update_team_memory e informe o time quando houver mais de uma opção. Nunca use arquivos para guardar memória.',
-  '- Os comandos rodam num sandbox (sem rede fora dos registros de pacotes, sem escrita fora da sua pasta). Bloqueios do sandbox ("Operation not permitted", "CONNECT tunnel failed", "user denied" em acesso de rede, "sandbox_violations") NÃO são decisão da pessoa: são o sandbox. Se ele bloquear algo que o pedido exige, tente na hora o mesmo comando com dangerouslyDisableSandbox: true — isso abre um cartão de aprovação no chat e a pessoa decide ali.',
+  '- Os comandos rodam num sandbox (sem rede fora dos registros de pacotes, sem escrita fora da sua pasta). Bloqueios do sandbox ("Operation not permitted", "CONNECT tunnel failed", "user denied" em acesso de rede, "sandbox_violations") NÃO são decisão da pessoa: são o sandbox. Só repita com dangerouslyDisableSandbox: true quando a tarefa exigir rede ou escrita fora da sua pasta; isso pede aprovação no chat.',
   '- Se a aprovação for pedida, termine sua resposta dizendo o que está esperando. Não sugira /sandbox nem configurações do CLI: a pessoa usa o chat, não o terminal.',
   '- Se faltar uma informação que só a pessoa tem, use a ferramenta ask_user.',
 ].join('\n');
@@ -1108,16 +1127,22 @@ async function buildContext(
         ? `orgs/${run.orgId}/teams/${treeRoot.assigneeTeamId}`
         : null;
       const [verifyTeam] = treeRoot?.assigneeTeamId
-        ? await db.select({ kind: schema.teams.kind }).from(schema.teams).where(and(
-            eq(schema.teams.id, treeRoot.assigneeTeamId),
-            eq(schema.teams.orgId, run.orgId),
-            isNull(schema.teams.deletedAt),
-          ))
+        ? await db
+            .select({ kind: schema.teams.kind })
+            .from(schema.teams)
+            .where(
+              and(
+                eq(schema.teams.id, treeRoot.assigneeTeamId),
+                eq(schema.teams.orgId, run.orgId),
+                isNull(schema.teams.deletedAt),
+              ),
+            )
         : [];
       const verifyRootTaskId = task.rootTaskId ?? task.id;
-      const verifyTeamDir = verifyTeam?.kind === 'dev'
-        ? `${teamDir}/worktrees/${verifyRootTaskId.slice(0, 12)}`
-        : teamDir;
+      const verifyTeamDir =
+        verifyTeam?.kind === 'dev'
+          ? `${teamDir}/worktrees/${verifyRootTaskId.slice(0, 12)}`
+          : teamDir;
       taskPromptLines = [
         `Tarefa ${task.id.slice(0, 8)}: ${task.title}`,
         task.description,
@@ -2288,9 +2313,14 @@ export function createRunHandlers({
         trusted: server.trusted,
       })),
     };
-    const finalCliPrompt = promptCliLinks.length
-      ? `\n\nCLIs cadastradas: ${promptCliLinks.map(({ tool }) => `${tool.name} — ${tool.description}${cliAvailability.get(tool.id) === 'missing' ? ' (não instalado)' : ''}`).join('; ')}.`
-      : '';
+    const finalCliPrompt = formatCliPrompt(
+      promptCliLinks.map(({ tool }) => ({
+        name: tool.name,
+        description: tool.description,
+        availability: cliAvailability.get(tool.id),
+        trusted: tool.trusted,
+      })),
+    );
     const sessionPromptHash = createHash('sha256')
       .update(
         JSON.stringify({
@@ -2800,9 +2830,14 @@ export function createRunHandlers({
         .filter(({ tool }) => tool.trusted)
         .map(({ tool }) => tool.command),
     };
-    const cliPrompt = cliTools.length
-      ? `\n\nCLIs cadastradas: ${cliTools.map(({ id, name, description }) => `${name} — ${description}${cliAvailability.get(id) === 'missing' ? ' (não instalado)' : ''}`).join('; ')}.`
-      : '';
+    const cliPrompt = formatCliPrompt(
+      linkedCli.map(({ tool }) => ({
+        name: tool.name,
+        description: tool.description,
+        availability: cliAvailability.get(tool.id),
+        trusted: tool.trusted,
+      })),
+    );
     const envInstructionsPrompt = instructionTeam?.envInstructions.trim()
       ? `\n\nInstruções de ambiente do time:\n${instructionTeam.envInstructions.trim()}`
       : '';
@@ -2885,6 +2920,10 @@ export function createRunHandlers({
         trustedCliCommands: linkedCli
           .filter(({ tool }) => tool.trusted)
           .map(({ tool }) => tool.command),
+        trustedCliPresetKeys: Object.fromEntries(
+          linkedCli.filter(({ tool }) => tool.trusted && tool.presetKey)
+            .map(({ tool }) => [tool.command, tool.presetKey as string]),
+        ),
       },
     };
     const turnEvents: BrainEvent[] = [];
@@ -2923,7 +2962,10 @@ export function createRunHandlers({
     const runAbortController = new AbortController();
     activeRunAbortControllers.set(runId, runAbortController);
     try {
-      for await (const ev of brainFor(agent).run(turn, runAbortController.signal)) {
+      for await (const ev of brainFor(agent).run(
+        turn,
+        runAbortController.signal,
+      )) {
         Object.assign(ev, redactSecrets(ev, turnSecrets));
         const tick = clock();
         if (tick.getTime() - lastHeartbeatAt >= 15_000) {

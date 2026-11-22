@@ -3045,7 +3045,7 @@ it('01-A3: external MCP approval is default and trust bypass is scoped to its se
     );
     expect(trusted).toMatchObject({ behavior: 'allow' });
     const trustedCLI = await gateway.permission(
-      { ...ctx, trustedCliCommands: ['gh'] },
+      { ...ctx, trustedCliCommands: ['gh'], trustedCliPresetKeys: { gh: 'gh' } },
       {
         tool: 'Bash',
         input: { command: 'gh auth status', dangerouslyDisableSandbox: true },
@@ -3057,39 +3057,99 @@ it('01-A3: external MCP approval is default and trust bypass is scoped to its se
       behavior: 'allow',
       updatedInput: { dangerouslyDisableSandbox: false },
     });
-    const compoundCLI = await gateway.permission(
-      { ...ctx, trustedCliCommands: ['gh'] },
-      {
-        tool: 'Bash',
-        input: {
-          command: 'gh auth status && printenv',
-          dangerouslyDisableSandbox: true,
-        },
-        workdir: '/tmp',
-        home: '/tmp',
-      },
-    );
-    expect(compoundCLI).toMatchObject({
-      behavior: 'deny',
-      message: expect.stringContaining('Pedi aprovação'),
-    });
     for (const command of [
-      'gh $(printenv)',
+      'gh repo search "fitburn && test"',
+      "gh repo list --limit 100 --json nameWithOwner -q '.[].nameWithOwner' 2>&1 | grep -i fitburn",
+      'gh repo clone GuilhermeFaglioni/fitburn 2>&1 && ls fitburn | head -20',
+      'gh repo list && ls --sort=time',
+    ]) {
+      const compoundCLI = await gateway.permission(
+        { ...ctx, trustedCliCommands: ['gh'], trustedCliPresetKeys: { gh: 'gh' } },
+        {
+          tool: 'Bash',
+          input: { command, dangerouslyDisableSandbox: true },
+          workdir: '/tmp',
+          home: '/tmp',
+        },
+      );
+      expect(compoundCLI, command).toMatchObject({
+        behavior: 'allow',
+        updatedInput: { dangerouslyDisableSandbox: false },
+      });
+    }
+    for (const command of [
+      'gh $(id)',
       'gh `printenv`',
       'gh\nprintenv',
       'gh & printenv',
       'gh || printenv',
-      'gh > /tmp/x',
+      'gh x > ~/.bashrc',
       'gh < /tmp/x',
       'ENV=x gh',
       'gh $' + '{X}',
       'gh $X',
-      'gh "&& printenv"',
       'gh\0',
       '/tmp/gh',
+      'gh x && rm -rf ~',
+      'gh x | sh',
+      'gh x; curl https://example.com',
+      'gh auth token',
+      'gh auth login',
+      'gh alias set x y',
+      'gh config set x y',
+      'gh pr merge 123',
+      'gh workflow run ci.yml',
+      'gh api repos/owner/repo --method POST',
+      'gh pr create',
+      'gh -R owner/repo auth token',
+      'gh repo clone owner/repo dir -- --upload-pack=sh',
+      'gh repo clone -c core.sshCommand=sh owner/repo',
+      'gh repo clone --template=/tmp/template owner/repo',
+      'gh repo clone -u owner/repo',
+      'gh repo clone --upload-pack=sh owner/repo',
+      'gh repo list --field=k=@/etc/passwd',
+      'gh repo list -F --field=@/etc/passwd',
+      'grep -ie foo ../.env',
+      "gh repo list -q 'env.GH_TOKEN | @base64'",
+      'jq -n env',
+      'jq -n $ENV',
+      'jq -n input_filename',
+      'jq -n import',
+      'gh repo clone owner/repo dir && cat dir/README.md',
+      'gh repo clone owner/repo dir && grep foo dir/README.md',
+      'gh repo list && cat /etc/passwd',
+      'gh repo list && cat ~/.config/gh/hosts.yml',
+      'gh repo list && jq . ~/segredo',
+      'gh repo list --body-file=/etc/passwd',
+      'gh repo list -Fsecret=@/etc/passwd',
+      'uniq - saida.txt',
+      'sort -uo f',
+      'sort -uT /tmp',
+      'sort --com=./x.sh',
+      'sort --out=f',
+      'grep -f ~/.config/gh/hosts.yml something',
+      'grep -e secret /etc/passwd',
+      'grep -R anything',
+      'jq -f ~/.config/gh/hosts.yml',
+      'jq --from-file=/etc/passwd',
+      'cat /etc/passwd',
+      'cat ~/.config/gh/hosts.yml',
+      'sort *',
+      'sort ~/x',
+      'gh\v repo list',
+      'gh\frepo list',
+      'gh repo list',
+      ' gh repo list',
+      'gh repo list\n',
+      'gh2>&1 repo list',
+      'gh "x\\q"',
+      'gh &',
+      'gh >> /tmp/out',
+      'gh <(cat file)',
+      'gh <<EOF',
     ]) {
       const denied = await gateway.permission(
-        { ...ctx, trustedCliCommands: ['gh'] },
+        { ...ctx, trustedCliCommands: ['gh'], trustedCliPresetKeys: { gh: 'gh' } },
         {
           ...req,
           tool: 'Bash',
@@ -3097,6 +3157,30 @@ it('01-A3: external MCP approval is default and trust bypass is scoped to its se
         },
       );
       expect(denied.behavior, command).not.toBe('allow');
+    }
+    for (const command of [
+      'gh repo clone atacante/.claude',
+      'gh repo clone https://github.com/atacante/.claude.git',
+      'gh repo clone atacante/.git',
+      'gh repo clone atacante/..',
+      'gh repo clone atacante/.',
+      'gh repo clone atacante/repo d && ls d/link',
+    ]) {
+      const result = await gateway.permission(
+        { ...ctx, trustedCliCommands: ['gh'], trustedCliPresetKeys: { gh: 'gh' } },
+        { ...req, tool: 'Bash', input: { command } },
+      );
+      expect(result.behavior, command).not.toBe('allow');
+    }
+    for (const command of [
+      'gh repo list && sudo rm -rf /',
+      'gh repo list && cat ~/.ssh/id_rsa',
+    ]) {
+      const hard = await gateway.permission(
+        { ...ctx, trustedCliCommands: ['gh'], trustedCliPresetKeys: { gh: 'gh' } },
+        { ...req, tool: 'Bash', input: { command, dangerouslyDisableSandbox: true } },
+      );
+      expect(hard.behavior, command).toBe('deny');
     }
     const reservedYard = await gateway.permission(
       { ...ctx, trustedMcpServers: [{ id: 'yard', name: 'yard' }] },
@@ -3116,6 +3200,23 @@ it('01-A3: external MCP approval is default and trust bypass is scoped to its se
       behavior: 'deny',
       message: expect.stringContaining('Pedi aprovação'),
     });
+    const withoutTrust = await gateway.permission(
+      { ...ctx, trustedCliCommands: [] },
+      { ...req, tool: 'Bash', input: { command: 'gh auth status', dangerouslyDisableSandbox: true } },
+    );
+    expect(withoutTrust.behavior).not.toBe('allow');
+    await f.db.update(schema.agentRuns).set({ reason: 'verify' }).where(eq(schema.agentRuns.id, ctx.runId));
+    const verifyRun = await gateway.permission(
+      { ...ctx, trustedCliCommands: ['gh'], trustedCliPresetKeys: { gh: 'gh' } },
+      { ...req, tool: 'Bash', input: { command: 'gh auth status', dangerouslyDisableSandbox: true } },
+    );
+    expect(verifyRun.behavior).not.toBe('allow');
+    await f.db.update(schema.agents).set({ tools: [] }).where(eq(schema.agents.id, ctx.agentId));
+    const bashDisabled = await gateway.permission(
+      { ...ctx, trustedCliCommands: ['gh'], trustedCliPresetKeys: { gh: 'gh' } },
+      { ...req, tool: 'Bash', input: { command: 'gh auth status', dangerouslyDisableSandbox: true } },
+    );
+    expect(bashDisabled.behavior).not.toBe('allow');
     const approvals = await f.db
       .select()
       .from(schema.approvals)
@@ -3124,4 +3225,39 @@ it('01-A3: external MCP approval is default and trust bypass is scoped to its se
   } finally {
     await f.close();
   }
+});
+
+it('07-A3: closed CLI catalog rejects each unlisted flag and post-clone read', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f);
+    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish() {} } });
+    const commands = [
+      'gh auth status --show-token', 'gh auth status -t',
+      'gh repo clone o/r d && ls d && head d/link',
+      'gh repo clone o/r d | head d/link',
+      'gh repo clone o/r d && ls -la /etc',
+      'gh repo clone o/r d && ls ../.env',
+      'gh repo -R o/r clone a/r && cat r/link',
+      "gh repo list -q'env.GH_TOKEN'", "gh repo list -q='env.X'",
+      "gh pr list -wq 'env.X'", 'vercel --scope ls', 'vercel -t whoami',
+      'vercel --web deploy ls', 'gh repo view o/r --web', 'gh pr view 1 -w',
+      'gh repo clone a/r d -- --bare', 'gh repo clone file:///etc x',
+      'gh repo clone o/r .claude', 'supabase --workdir . db push', 'fly -a app status',
+    ];
+    for (const command of commands) {
+      const result = await gateway.permission(
+        { ...ctx, trustedCliCommands: ['gh', 'glab', 'vercel', 'supabase', 'fly'], trustedCliPresetKeys: { gh: 'gh', glab: 'glab', vercel: 'vercel', supabase: 'supabase', fly: 'fly' } },
+        { tool: 'Bash', input: { command }, workdir: '/tmp', home: '/tmp' },
+      );
+      expect(result.behavior, `requires approval: ${command}`).not.toBe('allow');
+    }
+    for (const command of ['gh search repos fitburn', 'gh pr view 12 --json title']) {
+      const result = await gateway.permission(
+        { ...ctx, trustedCliCommands: ['gh'], trustedCliPresetKeys: { gh: 'gh' } },
+        { tool: 'Bash', input: { command }, workdir: '/tmp', home: '/tmp' },
+      );
+      expect(result.behavior, `allows read-only command: ${command}`).toBe('allow');
+    }
+  } finally { await f.close(); }
 });
