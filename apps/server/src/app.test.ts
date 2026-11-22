@@ -157,6 +157,36 @@ async function addMemberChannel(
 }
 
 describe('server API', () => {
+  it('installs a trusted CLI with agent links and exposes linkedAgentIds', async () => {
+    const previousKey = process.env.SECRETS_KEY;
+    process.env.SECRETS_KEY = Buffer.alloc(32, 17).toString('base64');
+    try {
+      const { db, app } = await fixture();
+      const owner = await createTestSession(db);
+      const { orgId } = await addMemberChannel(db, owner.user.id, { agent: true });
+      const [agent] = await db.select().from(schema.agents).where(eq(schema.agents.orgId, orgId));
+      if (!agent) throw new Error('fixture agent not found');
+      const headers = { cookie: owner.cookie, origin: 'http://localhost:3000', 'content-type': 'application/json' };
+      const installed = await app.request(`/api/orgs/${orgId}/connectors/catalog/gh/install`, {
+        method: 'POST', headers, body: JSON.stringify({ trusted: true, agentIds: [agent.id] }),
+      });
+      expect(installed.status).toBe(201);
+      const dto = await installed.json() as { id: string; linkedAgentIds: string[] };
+      expect(dto.linkedAgentIds).toEqual([agent.id]);
+      const links = await db.select().from(schema.agentCliTools).where(eq(schema.agentCliTools.cliToolId, dto.id));
+      expect(links.map((link) => link.agentId)).toEqual([agent.id]);
+
+      const invalid = await app.request(`/api/orgs/${orgId}/connectors/catalog/vercel/install`, {
+        method: 'POST', headers, body: JSON.stringify({ agentIds: ['not-an-agent'] }),
+      });
+      expect(invalid.status).toBe(400);
+      expect((await invalid.json() as { error: { code: string } }).error.code).toBe('invalid_agent_ids');
+    } finally {
+      if (previousKey === undefined) delete process.env.SECRETS_KEY;
+      else process.env.SECRETS_KEY = previousKey;
+    }
+  });
+
   it('installs a catalog preset once and never returns its secret', async () => {
     const previousKey = process.env.SECRETS_KEY;
     process.env.SECRETS_KEY = Buffer.alloc(32, 7).toString('base64');

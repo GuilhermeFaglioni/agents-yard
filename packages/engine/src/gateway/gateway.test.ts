@@ -3057,36 +3057,41 @@ it('01-A3: external MCP approval is default and trust bypass is scoped to its se
       behavior: 'allow',
       updatedInput: { dangerouslyDisableSandbox: false },
     });
-    const compoundCLI = await gateway.permission(
-      { ...ctx, trustedCliCommands: ['gh'] },
-      {
-        tool: 'Bash',
-        input: {
-          command: 'gh auth status && printenv',
-          dangerouslyDisableSandbox: true,
-        },
-        workdir: '/tmp',
-        home: '/tmp',
-      },
-    );
-    expect(compoundCLI).toMatchObject({
-      behavior: 'deny',
-      message: expect.stringContaining('Pedi aprovação'),
-    });
     for (const command of [
-      'gh $(printenv)',
+      'gh repo search "fitburn && test"',
+      "gh repo list --limit 100 --json nameWithOwner -q '.[].nameWithOwner' 2>&1 | grep -i fitburn",
+      'gh repo clone GuilhermeFaglioni/fitburn 2>&1 && ls fitburn | head -20',
+    ]) {
+      const compoundCLI = await gateway.permission(
+        { ...ctx, trustedCliCommands: ['gh'] },
+        {
+          tool: 'Bash',
+          input: { command, dangerouslyDisableSandbox: true },
+          workdir: '/tmp',
+          home: '/tmp',
+        },
+      );
+      expect(compoundCLI, command).toMatchObject({
+        behavior: 'allow',
+        updatedInput: { dangerouslyDisableSandbox: false },
+      });
+    }
+    for (const command of [
+      'gh $(id)',
       'gh `printenv`',
       'gh\nprintenv',
       'gh & printenv',
       'gh || printenv',
-      'gh > /tmp/x',
+      'gh x > ~/.bashrc',
       'gh < /tmp/x',
       'ENV=x gh',
       'gh $' + '{X}',
       'gh $X',
-      'gh "&& printenv"',
       'gh\0',
       '/tmp/gh',
+      'gh x && rm -rf ~',
+      'gh x | sh',
+      'gh x; curl https://example.com',
     ]) {
       const denied = await gateway.permission(
         { ...ctx, trustedCliCommands: ['gh'] },
