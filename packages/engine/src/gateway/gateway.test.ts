@@ -3252,7 +3252,11 @@ it('07-A3: closed CLI catalog rejects each unlisted flag and post-clone read', a
       );
       expect(result.behavior, `requires approval: ${command}`).not.toBe('allow');
     }
-    for (const command of ['gh search repos fitburn', 'gh pr view 12 --json title']) {
+    for (const command of [
+      'gh search repos fitburn',
+      'gh search repos fitburn --owner GuilhermeFaglioni --json fullName,visibility,description',
+      'gh pr view 12 --json title',
+    ]) {
       const result = await gateway.permission(
         { ...ctx, trustedCliCommands: ['gh'], trustedCliPresetKeys: { gh: 'gh' } },
         { tool: 'Bash', input: { command }, workdir: '/tmp', home: '/tmp' },
