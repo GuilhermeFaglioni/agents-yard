@@ -362,3 +362,10 @@ Pedido do usuário em 2026-11-20: MCPs e CLIs comuns já vêm pré-configurados;
 - **06-A2** Preset MCP OAuth instala e conecta pelo fluxo existente; preset CLI mostra instalação,
   verifica binário e pode ser credencial Git de time dev.
 - **06-A3** Galeria e personalizados seguem o wireframe 09, PT-BR/EN-US, owner/membro.
+
+### 08 — credenciais locais, rede por preset e flags de leitura
+
+- **08-A1** `turn.cliTools[]` inclui `presetKey` opcional (compatível com v8); o runner só consulta credenciais locais para CLIs confiáveis vinculadas por preset. `gh` usa `gh auth token` executado fora do sandbox. O valor é obtido sob demanda, mantido em memória durante o turno, fornecido como `GH_TOKEN` apenas ao processo `gh` pelo wrapper efêmero e incluído na redação. Outros presets ainda não recebem credenciais do host; `glab auth token` permanece desabilitado até confirmação do comando/autenticação suportados.
+- **08-A2** O catálogo fechado associa domínios de rede aos presets confiáveis vinculados: gh (`api.github.com`, `github.com`, `codeload.github.com`, `objects.githubusercontent.com`, `uploads.github.com`), glab (`gitlab.com`), vercel (`api.vercel.com`), supabase (`api.supabase.com`), stripe (`api.stripe.com`) e fly (`api.fly.io`, `api.machines.dev`). O sandbox do Claude Code aplica `allowedDomains` à sessão inteira; outros comandos Bash do turno também podem alcançar esses hosts. O token permanece restrito ao processo da CLI.
+- **08-A3** A tabela gateway aceita apenas flags declaradas por subcomando e valida valores: busca gh permite `--owner`, `--repo`/`-R`, `--json`, `--jq`/`-q`, `--limit`/`-L`, `--language`, `--visibility`, `--sort`, `--order`, `--archived` e `--match`; `--json`/`--jq`/`--limit` só são aceitos onde aplicáveis. `gh search repos fitburn --owner GuilhermeFaglioni --json fullName,visibility,description` é liberado; flags de escrita, leitura de arquivo e valores inseguros continuam exigindo aprovação.
+- **08-A4** Teste Go comprova wrapper sem env cadastrado, `GH_TOKEN` obtido pelo provedor local injetável apenas no subprocesso `gh`, ausência no Bash e domínios corretos nos settings.
