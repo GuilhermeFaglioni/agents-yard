@@ -41,7 +41,7 @@ function resolvePath(value: string, cwd: string, home: string) {
   return normalize(isAbsolute(expanded) ? expanded : resolve(cwd, expanded));
 }
 
-function resolvePhysicalPath(path: string): string | null {
+export function resolvePhysicalPath(path: string): string | null {
   const missing: string[] = [];
   let candidate = path;
   while (true) {

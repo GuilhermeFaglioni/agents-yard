@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"os"
 	"os/exec"
@@ -16,6 +17,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"syscall"
 	"time"
 )
 
@@ -50,6 +53,8 @@ type cliWrapperServer struct {
 	authorize          cliAuthorize
 	closed             chan struct{}
 	started            bool
+	turnCtx            context.Context
+	turnCancel         context.CancelFunc
 }
 
 func setupCLIWrappers(turn brainTurnWire) (*cliWrapperServer, error) {
@@ -101,19 +106,17 @@ func setupCLIWrappersWithAuthorization(turn brainTurnWire, provider cliCredentia
 			trusted[command] = true
 		}
 	}
-	for _, tool := range turn.CliTools {
-		if tool.PresetKey == "gh" && tool.Command == "gh" && trusted[tool.Command] && len(turn.Env[tool.ID]) == 0 && provider != nil {
-			token, e := provider("gh")
-			if e != nil || token == "" {
-				return nil, fmt.Errorf("host credentials unavailable")
-			}
-			turn.Env[tool.ID] = map[string]string{"GH_TOKEN": token}
-		}
-	}
 	values := map[string]string{}
-	for _, env := range turn.Env {
+	for id, env := range turn.Env {
 		for key, value := range env {
-			if !validCLISecretName(key) {
+			command, preset := "", ""
+			for _, tool := range turn.CliTools {
+				if tool.ID == id {
+					command, preset = tool.Command, tool.PresetKey
+					break
+				}
+			}
+			if !validCLISecretNameForPreset(preset, command, key) {
 				return nil, fmt.Errorf("invalid CLI environment")
 			}
 			if previous, ok := values[key]; ok && previous != value {
@@ -122,22 +125,46 @@ func setupCLIWrappersWithAuthorization(turn brainTurnWire, provider cliCredentia
 			values[key] = value
 		}
 	}
-	dir, err := os.MkdirTemp("/tmp", "y-")
-	if err != nil {
-		dir, err = os.MkdirTemp("", "y-")
+	runnerHome := os.Getenv("RUNNER_HOME")
+	if runnerHome == "" {
+		runnerHome = filepath.Join(userHome(), ".agents-yard-runner")
 	}
+	runnerHome, err = filepath.Abs(runnerHome)
 	if err != nil {
 		return nil, fmt.Errorf("could not prepare CLI tools")
 	}
+	if err := os.MkdirAll(runnerHome, 0700); err != nil {
+		return nil, fmt.Errorf("could not prepare CLI tools")
+	}
+	runnerHome, err = filepath.EvalSymlinks(runnerHome)
+	if err != nil {
+		return nil, fmt.Errorf("could not prepare CLI tools")
+	}
+	runRoot := filepath.Join(runnerHome, "run")
+	if err := os.MkdirAll(runRoot, 0700); err != nil {
+		return nil, fmt.Errorf("could not prepare CLI tools: create run directory: %w", err)
+	}
+	info, err := os.Lstat(runRoot)
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return nil, fmt.Errorf("could not prepare CLI tools: unsafe run directory")
+	}
+	if err := os.Chmod(runRoot, 0700); err != nil {
+		return nil, fmt.Errorf("could not prepare CLI tools")
+	}
+	dir, err := os.MkdirTemp(runRoot, "t-")
+	if err != nil {
+		return nil, fmt.Errorf("could not prepare CLI tools: create turn directory: %w", err)
+	}
 	_ = os.Chmod(dir, 0700)
-	socket := filepath.Join(dir, "c.sock")
+	socket := filepath.Join(dir, "s")
 	listener, err := net.Listen("unix", socket)
 	if err != nil {
 		_ = os.RemoveAll(dir)
-		return nil, fmt.Errorf("could not prepare CLI tools")
+		return nil, fmt.Errorf("could not prepare CLI tools: listen on %q: %w", socket, err)
 	}
 	_ = os.Chmod(socket, 0600)
-	server := &cliWrapperServer{listener: listener, dir: dir, path: socket, info: map[string]cliWrapperInfo{}, workdir: root, authorize: authorize, closed: make(chan struct{})}
+	turnCtx, turnCancel := context.WithCancel(context.Background())
+	server := &cliWrapperServer{listener: listener, dir: dir, path: socket, info: map[string]cliWrapperInfo{}, workdir: root, authorize: authorize, closed: make(chan struct{}), turnCtx: turnCtx, turnCancel: turnCancel}
 	seen := map[string]bool{}
 	for _, tool := range turn.CliTools {
 		secret := turn.Env[tool.ID]
@@ -150,13 +177,20 @@ func setupCLIWrappersWithAuthorization(turn brainTurnWire, provider cliCredentia
 		if e != nil {
 			continue
 		}
+		if tool.PresetKey == "gh" && tool.Command == "gh" && trusted[tool.Command] && len(secret) == 0 && provider != nil {
+			token, credentialErr := provider("gh")
+			if credentialErr != nil || token == "" {
+				continue
+			}
+			secret = map[string]string{"GH_TOKEN": token}
+		}
 		if seen[name] {
 			server.close()
 			return nil, fmt.Errorf("duplicate CLI command")
 		}
 		seen[name] = true
 		server.info[tool.ID] = cliWrapperInfo{Path: binary, Env: secret}
-		wrapper := "#!/bin/sh\nexec " + shellQuote(executablePath()) + " __cli-wrapper " + shellQuote(socket) + " " + shellQuote(tool.ID) + " -- \"$@\"\n"
+		wrapper := "#!/bin/sh\nexec " + shellQuote(executablePath()) + " __cli-wrapper \"$YARD_CLI_SOCKET\" " + shellQuote(tool.ID) + " -- \"$@\"\n"
 		if e = os.WriteFile(filepath.Join(dir, name), []byte(wrapper), 0700); e != nil {
 			server.close()
 			return nil, fmt.Errorf("could not prepare CLI tools")
@@ -179,15 +213,26 @@ func validCLISecretName(key string) bool {
 			return false
 		}
 	}
-	reserved := map[string]bool{
-		"PATH": true, "HOME": true, "LANG": true, "TERM": true, "TMPDIR": true,
-		"GH_PAGER": true, "PAGER": true, "NO_COLOR": true, "GH_PROMPT_DISABLED": true,
-		"GH_NO_UPDATE_NOTIFIER": true, "LD_PRELOAD": true, "LD_LIBRARY_PATH": true,
-		"LD_AUDIT": true, "LD_DEBUG": true, "NODE_OPTIONS": true, "BASH_ENV": true,
-		"ENV": true, "IFS": true, "SHELLOPTS": true, "CDPATH": true, "GH_CONFIG_DIR": true,
-		"GIT_DIR": true, "GIT_WORK_TREE": true, "GIT_EXEC_PATH": true, "GIT_CONFIG": true,
+	reserved := map[string]bool{"PATH": true, "HOME": true, "SHELL": true, "LANG": true, "TERM": true, "TMPDIR": true, "BROWSER": true, "PAGER": true, "EDITOR": true, "VISUAL": true, "GH_PAGER": true, "GLAB_PAGER": true, "GH_CONFIG_DIR": true, "GLAB_CONFIG_DIR": true, "NO_COLOR": true, "GH_PROMPT_DISABLED": true, "GH_NO_UPDATE_NOTIFIER": true, "GIT_TERMINAL_PROMPT": true, "BASH_ENV": true, "ENV": true, "IFS": true, "SHELLOPTS": true, "CDPATH": true, "RUBYOPT": true, "PERL5OPT": true, "NODE_OPTIONS": true}
+	return !reserved[key] && !strings.HasSuffix(key, "_PAGER") && !strings.HasPrefix(key, "GIT_") && !strings.HasPrefix(key, "XDG_") && !strings.HasPrefix(key, "LD_") && !strings.HasPrefix(key, "DYLD_") && !strings.HasPrefix(key, "PYTHON")
+}
+func validCLISecretNameForPreset(preset, command, key string) bool {
+	allow := map[string]map[string]bool{
+		"gh":     {"GH_TOKEN": true, "GITHUB_TOKEN": true, "GH_HOST": true, "GH_ENTERPRISE_TOKEN": true},
+		"glab":   {"GITLAB_TOKEN": true, "GITLAB_HOST": true},
+		"vercel": {"VERCEL_TOKEN": true}, "supabase": {"SUPABASE_ACCESS_TOKEN": true},
+		"stripe": {"STRIPE_API_KEY": true}, "fly": {"FLY_API_TOKEN": true},
 	}
-	return !reserved[key] && !strings.HasPrefix(key, "DYLD_") && !strings.HasPrefix(key, "GIT_CONFIG_")
+	if preset == "gh" || command == "gh" {
+		return allow["gh"][key]
+	}
+	if preset == "glab" || command == "glab" {
+		return allow["glab"][key]
+	}
+	if allowed, ok := allow[preset]; ok {
+		return allowed[key]
+	}
+	return validCLISecretName(key)
 }
 func (server *cliWrapperServer) secretValues() []string {
 	if server == nil {
@@ -228,7 +273,9 @@ func (server *cliWrapperServer) handle(conn net.Conn) {
 	defer conn.Close()
 	reader := bufio.NewReader(conn)
 	var req cliProxyRequest
-	if json.NewDecoder(reader).Decode(&req) != nil {
+	decoder := json.NewDecoder(reader)
+	if decoder.Decode(&req) != nil {
+		server.write(conn, cliProxyResponse{Kind: "deny", Data: "invalid CLI proxy request"})
 		return
 	}
 	server.mu.Lock()
@@ -248,18 +295,56 @@ func (server *cliWrapperServer) handle(conn net.Conn) {
 		server.write(conn, cliProxyResponse{Kind: "deny", Data: "CLI command requires approval; ask the user"})
 		return
 	}
-	allow, e := server.authorize(context.Background(), req.ID, req.Argv, cwd)
+	requestCtx, requestCancel := context.WithTimeout(server.turnCtx, 10*time.Minute)
+	defer requestCancel()
+	monitor := io.MultiReader(decoder.Buffered(), reader)
+	go func() {
+		var probe [1]byte
+		for {
+			n, readErr := monitor.Read(probe[:])
+			if n > 0 && !strings.ContainsRune(" \r\n\t", rune(probe[0])) {
+				requestCancel()
+				return
+			}
+			if readErr != nil {
+				requestCancel()
+				return
+			}
+		}
+	}()
+	allow, e := server.authorize(requestCtx, req.ID, req.Argv, cwd)
 	if e != nil || !allow {
-		server.write(conn, cliProxyResponse{Kind: "deny", Data: "CLI command requires approval; ask the user"})
+		server.write(conn, cliProxyResponse{Kind: "deny", Data: "CLI command was denied or approval does not match this argv and cwd; ask the user to approve the exact command without shell expansion"})
 		return
 	}
 	if len(req.Argv) == 0 {
 		server.write(conn, cliProxyResponse{Kind: "exit", Code: 2})
 		return
 	}
-	cmd := exec.Command(info.Path, req.Argv...)
-	cmd.Dir = cwd
-	cmd.Env = minimalCLIEnv(info.Env)
+	ctx, cancel := context.WithTimeout(requestCtx, 10*time.Minute)
+	defer cancel()
+	workTemp, err := os.MkdirTemp("", "yard-cli-cwd-")
+	if err != nil {
+		server.write(conn, cliProxyResponse{Kind: "exit", Code: 126})
+		return
+	}
+	defer os.RemoveAll(workTemp)
+	homeTemp, err := os.MkdirTemp("", "yard-cli-home-")
+	if err != nil {
+		server.write(conn, cliProxyResponse{Kind: "exit", Code: 126})
+		return
+	}
+	defer os.RemoveAll(homeTemp)
+	cmd := exec.CommandContext(ctx, info.Path, req.Argv...)
+	cmd.Dir = workTemp
+	cmd.Env = minimalCLIEnv(info.Env, homeTemp)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		if cmd.Process == nil {
+			return nil
+		}
+		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	}
 	stdout, _ := cmd.StdoutPipe()
 	stderr, _ := cmd.StderrPipe()
 	if err := cmd.Start(); err != nil {
@@ -268,6 +353,8 @@ func (server *cliWrapperServer) handle(conn net.Conn) {
 	}
 	var wg sync.WaitGroup
 	var writeMu sync.Mutex
+	var streamed atomic.Int64
+	const maxCLIOutput = int64(2 * 1024 * 1024)
 	write := func(response cliProxyResponse) {
 		writeMu.Lock()
 		server.write(conn, response)
@@ -308,12 +395,20 @@ func (server *cliWrapperServer) handle(conn net.Conn) {
 				}
 			}
 			if cut > 0 {
+				if streamed.Add(int64(cut)) > maxCLIOutput {
+					cancel()
+					return
+				}
 				safe := redactSecretBytes(pending[:cut], secrets)
 				write(cliProxyResponse{Kind: kind, Data: base64.StdEncoding.EncodeToString(safe)})
 				pending = append(pending[:0], pending[cut:]...)
 			}
 			if e != nil {
 				if len(pending) > 0 {
+					if streamed.Add(int64(len(pending))) > maxCLIOutput {
+						cancel()
+						return
+					}
 					safe := redactSecretBytes(pending, secrets)
 					write(cliProxyResponse{Kind: kind, Data: base64.StdEncoding.EncodeToString(safe)})
 				}
@@ -335,7 +430,209 @@ func (server *cliWrapperServer) handle(conn net.Conn) {
 			code = 126
 		}
 	}
+	if code == 0 {
+		if dest, ok := cliCloneDestination(req.Argv); ok {
+			if moveErr := moveClonedRepository(workTemp, server.workdir, dest); moveErr != nil {
+				code = 1
+				write(cliProxyResponse{Kind: "stderr", Data: base64.StdEncoding.EncodeToString([]byte("clone destination rejected: " + moveErr.Error()))})
+			}
+		}
+	}
 	write(cliProxyResponse{Kind: "exit", Code: code})
+}
+
+func cliCloneDestination(argv []string) (string, bool) {
+	if len(argv) < 2 || argv[0] != "repo" || argv[1] != "clone" {
+		return "", false
+	}
+	if len(argv) != 3 && len(argv) != 4 {
+		return "", true
+	}
+	for _, arg := range argv[2:] {
+		if arg == "" || strings.HasPrefix(arg, "-") {
+			return "", true
+		}
+	}
+	if len(argv) == 4 {
+		return argv[3], true
+	}
+	return strings.TrimSuffix(filepath.Base(strings.TrimSuffix(argv[2], ".git")), ".git"), true
+}
+
+func moveClonedRepository(sourceRoot, workdir, relativeDest string) error {
+	if relativeDest == "" || filepath.IsAbs(relativeDest) {
+		return fmt.Errorf("invalid destination")
+	}
+	parts := strings.FieldsFunc(relativeDest, func(r rune) bool { return r == '/' || r == '\\' })
+	if len(parts) == 0 {
+		return fmt.Errorf("invalid destination")
+	}
+	for _, part := range parts {
+		if part == "" || part == "." || part == ".." || strings.EqualFold(part, ".claude") || strings.EqualFold(part, ".git") {
+			return fmt.Errorf("protected destination")
+		}
+	}
+	root, err := filepath.EvalSymlinks(workdir)
+	if err != nil {
+		return err
+	}
+	root, err = filepath.Abs(root)
+	if err != nil {
+		return err
+	}
+	parent := root
+	for _, part := range parts[:len(parts)-1] {
+		entries, _ := os.ReadDir(parent)
+		for _, entry := range entries {
+			if strings.EqualFold(entry.Name(), part) && entry.Name() != part {
+				return fmt.Errorf("case-insensitive path collision")
+			}
+		}
+		parent = filepath.Join(parent, part)
+		info, e := os.Lstat(parent)
+		if os.IsNotExist(e) {
+			if makeErr := os.Mkdir(parent, 0700); makeErr != nil {
+				return makeErr
+			}
+			info, e = os.Lstat(parent)
+		}
+		if e != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("destination parent must be an existing real directory")
+		}
+	}
+	parent, err = filepath.EvalSymlinks(parent)
+	if err != nil {
+		return err
+	}
+	parent, err = filepath.Abs(parent)
+	if err != nil || !withinPath(root, parent) {
+		return fmt.Errorf("destination escapes task workdir")
+	}
+	name := parts[len(parts)-1]
+	entries, _ := os.ReadDir(parent)
+	for _, entry := range entries {
+		if strings.EqualFold(entry.Name(), name) {
+			return fmt.Errorf("destination already exists")
+		}
+	}
+	destination := filepath.Join(parent, name)
+	sourceParts := append([]string{sourceRoot}, parts...)
+	source := filepath.Join(sourceParts...)
+	info, err := os.Lstat(source)
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("cloned directory missing or unsafe")
+	}
+	// Repeat all mutable path checks immediately before the move.
+	parentNow := root
+	for _, part := range parts[:len(parts)-1] {
+		entries, _ := os.ReadDir(parentNow)
+		for _, entry := range entries {
+			if strings.EqualFold(entry.Name(), part) && entry.Name() != part {
+				return fmt.Errorf("case-insensitive path collision")
+			}
+		}
+		parentNow = filepath.Join(parentNow, part)
+		component, statErr := os.Lstat(parentNow)
+		if statErr != nil || !component.IsDir() || component.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("destination parent changed")
+		}
+	}
+	parentNow, err = filepath.EvalSymlinks(parentNow)
+	if err != nil || !withinPath(root, parentNow) {
+		return fmt.Errorf("destination parent changed")
+	}
+	entries, _ = os.ReadDir(parentNow)
+	for _, entry := range entries {
+		if strings.EqualFold(entry.Name(), name) {
+			return fmt.Errorf("destination already exists")
+		}
+	}
+	if _, err := os.Lstat(destination); err == nil || !os.IsNotExist(err) {
+		return fmt.Errorf("destination already exists")
+	}
+	if err := os.Rename(source, destination); err == nil {
+		return nil
+	} else if !errors.Is(err, syscall.EXDEV) {
+		return err
+	}
+	stage, err := os.MkdirTemp(parent, ".yard-clone-")
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(stage); err != nil {
+		return err
+	}
+	if err := copyCloneTree(source, stage); err != nil {
+		_ = os.RemoveAll(stage)
+		return err
+	}
+	if _, err := os.Lstat(destination); err == nil || !os.IsNotExist(err) {
+		_ = os.RemoveAll(stage)
+		return fmt.Errorf("destination already exists")
+	}
+	parentNow = root
+	for _, part := range parts[:len(parts)-1] {
+		parentNow = filepath.Join(parentNow, part)
+		component, statErr := os.Lstat(parentNow)
+		if statErr != nil || !component.IsDir() || component.Mode()&os.ModeSymlink != 0 {
+			_ = os.RemoveAll(stage)
+			return fmt.Errorf("destination parent changed")
+		}
+	}
+	parentNow, err = filepath.EvalSymlinks(parentNow)
+	if err != nil || !withinPath(root, parentNow) {
+		_ = os.RemoveAll(stage)
+		return fmt.Errorf("destination parent changed")
+	}
+	entries, _ = os.ReadDir(parentNow)
+	for _, entry := range entries {
+		if strings.EqualFold(entry.Name(), name) {
+			_ = os.RemoveAll(stage)
+			return fmt.Errorf("destination already exists")
+		}
+	}
+	return os.Rename(stage, destination)
+}
+
+func copyCloneTree(source, destination string) error {
+	return filepath.WalkDir(source, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		rel, err := filepath.Rel(source, path)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(destination, rel)
+		info, err := os.Lstat(path)
+		if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("clone contains symlink")
+		}
+		if info.IsDir() {
+			return os.MkdirAll(target, info.Mode().Perm())
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("clone contains special file")
+		}
+		in, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		defer in.Close()
+		out, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, info.Mode().Perm())
+		if err != nil {
+			return err
+		}
+		_, err = io.Copy(out, in)
+		closeErr := out.Close()
+		if err != nil {
+			return err
+		}
+		return closeErr
+	})
 }
 func redactSecretBytes(value []byte, secrets []string) []byte {
 	result := append([]byte(nil), value...)
@@ -353,15 +650,25 @@ func withinPath(root, path string) bool {
 	rel, err := filepath.Rel(root, path)
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
-func minimalCLIEnv(secret map[string]string) []string {
+func minimalCLIEnv(secret map[string]string, isolatedHome string) []string {
 	keys := []string{"PATH", "HOME", "LANG", "TERM", "TMPDIR"}
 	result := []string{}
 	for _, key := range keys {
+		if key == "HOME" {
+			result = append(result, "HOME="+isolatedHome)
+			continue
+		}
 		if value := os.Getenv(key); value != "" {
 			result = append(result, key+"="+value)
 		}
 	}
 	result = append(result, "GH_PAGER=cat", "PAGER=cat", "NO_COLOR=1", "GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1")
+	gitConfig := []string{"core.fsmonitor=false", "core.hooksPath=/dev/null", "core.sshCommand=false", "core.askPass=", "core.pager=cat", "protocol.ext.allow=never", "protocol.file.allow=never", "credential.helper=", "filter.lfs.process=", "filter.lfs.smudge=", "filter.lfs.required=false"}
+	result = append(result, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0", "GIT_TEMPLATE_DIR=", "GIT_CONFIG_COUNT="+fmt.Sprint(len(gitConfig)))
+	for i, item := range gitConfig {
+		parts := strings.SplitN(item, "=", 2)
+		result = append(result, fmt.Sprintf("GIT_CONFIG_KEY_%d=%s", i, parts[0]), fmt.Sprintf("GIT_CONFIG_VALUE_%d=%s", i, parts[1]))
+	}
 	for k, v := range secret {
 		result = append(result, k+"="+v)
 	}
@@ -378,9 +685,15 @@ func (server *cliWrapperServer) close() {
 	if server == nil {
 		return
 	}
+	if server.turnCancel != nil {
+		server.turnCancel()
+	}
 	_ = server.listener.Close()
 	if server.started {
 		<-server.closed
+	}
+	if server.turnCancel != nil {
+		server.turnCancel()
 	}
 	_ = os.RemoveAll(server.dir)
 }
@@ -400,18 +713,23 @@ func runCLIWrapperIO(socket, id string, args []string, cwd string, stdout, stder
 		return fmt.Errorf("CLI proxy unavailable")
 	}
 	defer conn.Close()
-	if err = json.NewEncoder(conn).Encode(cliProxyRequest{ID: id, Argv: args, CWD: cwd}); err != nil {
+	request, marshalErr := json.Marshal(cliProxyRequest{ID: id, Argv: args, CWD: cwd})
+	if marshalErr != nil {
+		return marshalErr
+	}
+	if _, err = io.Copy(conn, bytes.NewReader(request)); err != nil {
 		return err
 	}
 	reader := bufio.NewReader(conn)
+	decoder := json.NewDecoder(reader)
 	for {
 		var response cliProxyResponse
-		if err = json.NewDecoder(reader).Decode(&response); err != nil {
-			return fmt.Errorf("CLI proxy unavailable")
+		if err = decoder.Decode(&response); err != nil {
+			return fmt.Errorf("CLI proxy unavailable: %w", err)
 		}
 		switch response.Kind {
 		case "deny":
-			_, _ = fmt.Fprintln(os.Stderr, response.Data)
+			_, _ = fmt.Fprintln(stderr, response.Data)
 			return fmt.Errorf("CLI command requires approval")
 		case "stdout":
 			data, e := base64.StdEncoding.DecodeString(response.Data)

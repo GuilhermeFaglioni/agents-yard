@@ -150,6 +150,15 @@ func (manager *turnManager) authorizeCLI(ctx context.Context, runID string, turn
 	defer timer.Stop()
 	select {
 	case allow := <-ch:
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		manager.mu.Lock()
+		closed := manager.closed
+		manager.mu.Unlock()
+		if closed {
+			return false, fmt.Errorf("runner socket closed")
+		}
 		return allow, nil
 	case <-ctx.Done():
 		return false, ctx.Err()

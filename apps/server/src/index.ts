@@ -1,3 +1,4 @@
+import { homedir } from 'node:os';
 import { db, pool, schema } from '@agents-yard/db';
 import {
   createEngine,
@@ -88,8 +89,8 @@ hub = createMachineHub({
   cliAuthorize: async (request, turn) => {
     const ctx = turn.turnCtx;
     const cli = turn.cliTools?.find((tool) => tool.id === request.cliToolId);
-    if (!ctx || !cli || !/^[A-Za-z0-9_.-]+$/.test(cli.command) || request.argv.some((arg) => arg.includes('\0'))) return false;
-    return gateway.authorizeCLI(ctx, { command: cli.command, argv: request.argv, workdir: request.cwd, home: request.cwd });
+    if (!ctx || !cli || !/^[A-Za-z0-9_.+-]+$/.test(cli.command) || request.argv.some((arg) => arg.includes('\0'))) return false;
+    return gateway.authorizeCLI(ctx, { command: cli.command, argv: request.argv, workdir: request.cwd, home: homedir() });
   },
   mcpCall: async (call, turn) => {
     const ctx = turn.turnCtx;

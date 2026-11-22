@@ -97,7 +97,7 @@ function formatCliPrompt(
     )
     .join(
       '; ',
-    )}.\nCLI confiável usa uma tabela fechada por preset e subcomando: apenas flags e argumentos posicionais declarados são liberados. O subcomando deve vir logo após o executável; flags não listadas, opções antes do subcomando e qualquer outra operação exigem aprovação por desenho. Leia apenas arquivos autorizados dentro da pasta do agente; acessos externos, credenciais, comandos administrativos, execução de código e leituras de arquivos por opções de CLI exigem aprovação. Não use dangerouslyDisableSandbox.`;
+    )}.\nCLI confiável usa uma tabela fechada por preset e subcomando: apenas flags e argumentos posicionais declarados são liberados. O subcomando deve vir logo após o executável; flags não listadas, opções antes do subcomando e qualquer outra operação exigem aprovação por desenho. Em comandos que aceitam repositório, informe sempre -R owner/repo; o proxy não usa o repositório local como contexto. Leia apenas arquivos autorizados dentro da pasta do agente; acessos externos, credenciais, comandos administrativos, execução de código e leituras de arquivos por opções de CLI exigem aprovação. Expansões de shell com $ não geram grants de proxy. Não use dangerouslyDisableSandbox.`;
 }
 
 /** Resumo de um passo (§7): o mesmo ao vivo (`run.step`) e no GET (dados salvos do passo). */
@@ -2815,7 +2815,7 @@ export function createRunHandlers({
           ? [server.headers.Authorization.replace(/^Bearer\s+/i, '')]
           : []),
       ]),
-    ];
+    ].sort((a, b) => b.length - a.length);
     const cliTools = linkedCli.map(({ tool }) => ({
       id: tool.id,
       name: tool.name,
@@ -3085,6 +3085,7 @@ export function createRunHandlers({
       };
     } finally {
       activeRunAbortControllers.delete(runId);
+      gateway?.clearCLIGrants?.(runId);
     }
     for (const call of pendingSendMessageCalls.values())
       await publishToolStep(call);

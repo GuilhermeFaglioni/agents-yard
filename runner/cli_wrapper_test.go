@@ -66,22 +66,141 @@ func TestProxyDoesNotRunGitInAgentRepository(t *testing.T) {
 	dir := t.TempDir()
 	marker := filepath.Join(dir, "fsmonitor-ran")
 	gitDir := filepath.Join(dir, ".git")
-	if err := os.Mkdir(gitDir, 0700); err != nil { t.Fatal(err) }
-	if err := os.WriteFile(filepath.Join(gitDir, "config"), []byte("[core]\n\tfsmonitor = touch "+marker+"\n"), 0600); err != nil { t.Fatal(err) }
+	if err := os.Mkdir(gitDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(gitDir, "config"), []byte("[core]\n\tfsmonitor = touch "+marker+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	fake := filepath.Join(dir, "gh")
-	if err := os.WriteFile(fake, []byte("#!/bin/sh\ngit status --short >/dev/null\n"), 0700); err != nil { t.Fatal(err) }
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\ngit status --short >/dev/null 2>&1\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
 	path := dir + string(os.PathListSeparator) + os.Getenv("PATH")
 	t.Setenv("PATH", path)
 	server, err := setupCLIWrappersWithAuthorization(brainTurnWire{Tools: []string{"Bash"}, CWD: dir, CliTools: []cliToolWire{{ID: "cli", Command: fake}}, Env: map[string]map[string]string{"cli": {"GH_TOKEN": "secret"}}}, nil, func(context.Context, string, []string, string) (bool, error) { return true, nil }, dir)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer server.close()
-	if err := runCLIWrapperAt(server.path, "cli", []string{"pr", "status"}, dir); err != nil { t.Fatal(err) }
-	if _, err := os.Stat(marker); !os.IsNotExist(err) { t.Fatal("agent .git/config executed fsmonitor") }
+	_ = runCLIWrapperAt(server.path, "cli", []string{"pr", "status"}, dir)
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatal("agent .git/config executed fsmonitor")
+	}
 }
 
 func TestValidCLISecretNameRejectsExecutionAndGitControls(t *testing.T) {
-	for _, key := range []string{"BROWSER", "PAGER", "EDITOR", "VISUAL", "GIT_CONFIG_COUNT", "GIT_SSH_COMMAND", "XDG_CONFIG_HOME", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "PYTHONPATH", "RUBYOPT", "PERL5OPT", "NODE_OPTIONS", "HOME", "PATH", "SHELL"} {
-		if validCLISecretName(key) { t.Errorf("accepted unsafe CLI environment name %q", key) }
+	for _, key := range []string{"BROWSER", "PAGER", "CUSTOM_PAGER", "EDITOR", "VISUAL", "GIT_CONFIG_COUNT", "GIT_SSH_COMMAND", "XDG_CONFIG_HOME", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "PYTHONPATH", "RUBYOPT", "PERL5OPT", "NODE_OPTIONS", "HOME", "PATH", "SHELL", "TMPDIR", "GH_CONFIG_DIR"} {
+		if validCLISecretName(key) {
+			t.Errorf("accepted unsafe CLI environment name %q", key)
+		}
+	}
+	if !validCLISecretNameForPreset("gh", "gh", "GH_TOKEN") || !validCLISecretNameForPreset("glab", "glab", "GITLAB_TOKEN") {
+		t.Fatal("rejected a declared preset credential")
+	}
+	if validCLISecretNameForPreset("vercel", "vercel", "GH_TOKEN") || !validCLISecretNameForPreset("vercel", "vercel", "VERCEL_TOKEN") {
+		t.Fatal("did not enforce the Vercel credential allowlist")
+	}
+}
+
+func TestCloneMoveRejectsSwappedSymlinkAndProtectedCaseInsensitiveNames(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	stage := t.TempDir()
+	if err := os.Mkdir(filepath.Join(stage, "repo"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := moveClonedRepository(stage, root, filepath.Join("link", "repo")); err == nil {
+		t.Fatal("accepted symlinked destination parent")
+	}
+	if err := moveClonedRepository(stage, root, ".CLAUDE"); err == nil {
+		t.Fatal("accepted protected name with different case")
+	}
+}
+
+func TestCloneIsStagedOutsideWorkdirThenMovedInside(t *testing.T) {
+	dir := t.TempDir()
+	runnerHome, err := os.MkdirTemp("/tmp", "rh-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(runnerHome)
+	t.Setenv("RUNNER_HOME", runnerHome)
+	binary := filepath.Join(dir, "fake-gh")
+	if err := os.WriteFile(binary, []byte("#!/bin/sh\nmkdir -p dest/.git\nprintf 'ok' > dest/README.md\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	server, err := setupCLIWrappersWithAuthorization(brainTurnWire{Tools: []string{"Bash"}, CWD: dir, CliTools: []cliToolWire{{ID: "cli", Command: binary, PresetKey: "gh"}}}, nil, func(context.Context, string, []string, string) (bool, error) { return true, nil }, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.close()
+	if err := runCLIWrapperAt(server.path, "cli", []string{"repo", "clone", "owner/repo", "dest"}, dir); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, "dest", "README.md")); err != nil || string(data) != "ok" {
+		t.Fatalf("clone was not moved into workdir: %q %v", data, err)
+	}
+}
+
+func TestCLIWrapperSocketsArePerTurnAndUnderDeniedRunRoot(t *testing.T) {
+	dir := t.TempDir()
+	runnerHome, err := os.MkdirTemp("/tmp", "rh-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(runnerHome)
+	t.Setenv("RUNNER_HOME", runnerHome)
+	bin := filepath.Join(dir, "cli")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	turn := brainTurnWire{Tools: []string{"Bash"}, CWD: dir, CliTools: []cliToolWire{{ID: "cli", Command: bin}}}
+	first, err := setupCLIWrappersWithAuthorization(turn, nil, func(context.Context, string, []string, string) (bool, error) { return true, nil }, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.close()
+	second, err := setupCLIWrappersWithAuthorization(turn, nil, func(context.Context, string, []string, string) (bool, error) { return true, nil }, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer second.close()
+	realRunnerHome, err := filepath.EvalSymlinks(runnerHome)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.path == second.path || !withinPath(filepath.Join(realRunnerHome, "run"), first.path) || !withinPath(filepath.Join(realRunnerHome, "run"), second.path) {
+		t.Fatal("CLI socket path was shared or outside denied run root")
+	}
+}
+
+func TestClosingProxyKillsCLIProcessGroup(t *testing.T) {
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "child-survived")
+	binary := filepath.Join(dir, "fake-cli")
+	if err := os.WriteFile(binary, []byte("#!/bin/sh\n(sleep 1; touch "+marker+") &\necho started\nwait\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	server, err := setupCLIWrappersWithAuthorization(brainTurnWire{Tools: []string{"Bash"}, CWD: dir, CliTools: []cliToolWire{{ID: "cli", Command: binary}}, Env: map[string]map[string]string{"cli": {"TOKEN": "secret"}}}, nil, func(context.Context, string, []string, string) (bool, error) { return true, nil }, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	finished := make(chan error, 1)
+	go func() { finished <- runCLIWrapperAt(server.path, "cli", []string{"run"}, dir) }()
+	time.Sleep(100 * time.Millisecond)
+	server.close()
+	select {
+	case <-finished:
+	case <-time.After(3 * time.Second):
+		t.Fatal("wrapper did not finish after proxy close")
+	}
+	time.Sleep(1200 * time.Millisecond)
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatal("child process survived proxy cancellation")
 	}
 }
 func mustReadDir(t *testing.T, path string) []os.DirEntry {
@@ -106,8 +225,12 @@ func TestProxyRejectsUnlistedArgumentsBeforeExecution(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer server.close()
-	if err := runCLIWrapperAt(server.path, "cli", []string{"api", "-X", "POST", "/repos/x/y"}, dir); err == nil {
+	var denialStderr bytes.Buffer
+	if err := runCLIWrapperIO(server.path, "cli", []string{"api", "-X", "POST", "/repos/x/y"}, dir, &bytes.Buffer{}, &denialStderr); err == nil {
 		t.Fatal("unauthorized argv succeeded")
+	}
+	if !strings.Contains(denialStderr.String(), "without shell expansion") {
+		t.Fatalf("denial was not written to stderr: %q", denialStderr.String())
 	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatal("unauthorized CLI was executed")

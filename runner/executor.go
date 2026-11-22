@@ -508,7 +508,7 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 		}
 	}
 	if wrapper != nil {
-		cmd.Env = append(cmd.Env, "PATH="+wrapper.pathEnv())
+		cmd.Env = append(cmd.Env, "PATH="+wrapper.pathEnv(), "YARD_CLI_SOCKET="+wrapper.path)
 	}
 	if turn.Verify {
 		cmd.Env = append(cmd.Env, "TMPDIR="+filepath.Join(workDir, ".tmp"))
@@ -600,15 +600,23 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 			}
 		}
 		if keep > 0 && len(text) > keep && !final {
+			cut := len(text) - keep
+			for cut > 0 && !utf8.RuneStart(text[cut]) {
+				cut--
+			}
 			pendingText.Reset()
-			pendingText.WriteString(text[len(text)-keep:])
-			text = text[:len(text)-keep]
+			pendingText.WriteString(text[cut:])
+			text = text[:cut]
+		} else if keep > 0 && !final {
+			if batchTimer != nil {
+				batchTimer.Stop()
+			}
+			batchTimer = time.NewTimer(50 * time.Millisecond)
+			batchChannel = batchTimer.C
+			return nil
 		} else {
 			pendingText.Reset()
 			batchChannel = nil
-			if !final {
-				return nil
-			}
 		}
 		if batchTimer != nil {
 			batchTimer.Stop()
@@ -779,7 +787,7 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 							if _, skip := skippedToolUse[block.ID]; skip {
 								continue
 							}
-							out := truncateToolOutput(toolOutput(block.Content))
+							out := truncateToolOutput(redactSecretString(toolOutput(block.Content), secretValues))
 							if err := emit(brainEvent{Type: "tool_result", ToolUseID: block.ID, OK: !block.IsError, Output: out}); err != nil {
 								return failTurn("canceled", "event delivery canceled", false)
 							}
@@ -934,34 +942,6 @@ func createSandboxSettingsFileMode(orgID string, eligibleSkills map[string]struc
 		return "", err
 	}
 	return path, nil
-}
-
-func presetNetworkDomains(turn brainTurnWire) []string {
-	trusted := map[string]bool{}
-	if turn.TrustedTools != nil {
-		for _, command := range turn.TrustedTools.CliCommands {
-			trusted[command] = true
-		}
-	}
-	catalog := map[string][]string{
-		"gh":   {"api.github.com", "github.com", "codeload.github.com", "objects.githubusercontent.com", "uploads.github.com"},
-		"glab": {"gitlab.com"}, "vercel": {"api.vercel.com"}, "supabase": {"api.supabase.com"},
-		"stripe": {"api.stripe.com"}, "fly": {"api.fly.io", "api.machines.dev"},
-	}
-	seen := map[string]bool{}
-	result := []string{}
-	for _, tool := range turn.CliTools {
-		if !trusted[tool.Command] || tool.PresetKey == "" || filepath.Base(tool.Command) != tool.PresetKey {
-			continue
-		}
-		for _, domain := range catalog[tool.PresetKey] {
-			if !seen[domain] {
-				seen[domain] = true
-				result = append(result, domain)
-			}
-		}
-	}
-	return result
 }
 
 func prepareTaskDirs(addDirs []string) ([]string, error) {

@@ -18,7 +18,7 @@ import {
 } from '../tasks';
 import type { EngineDeps, EngineEvent, StepDTO } from '../types';
 import { actionHash } from './hash';
-import { evaluate } from './policy';
+import { evaluate, resolvePhysicalPath } from './policy';
 
 const DAY = 24 * 60 * 60 * 1000;
 const ACTIVE_RUN_STATUSES = [
@@ -445,8 +445,8 @@ function cliApprovalHash(command: string, cliCommands: string[], tool: string) {
 type CliFlagKind = 'value' | 'jq' | 'bool' | 'limit' | 'json' | 'repo' | 'owner';
 type CliCommandSpec = { flags: Record<string, CliFlagKind>; positionals: { min: number; max: number; kind: 'ref' | 'path-in-cwd' | 'none' }; jsonFields?: string[] };
 const noFlags: Record<string, CliFlagKind> = {};
-const ghListFlags: Record<string, CliFlagKind> = { '--limit': 'limit', '-L': 'limit', '--json': 'json', '-q': 'jq', '--jq': 'jq', '--template': 'jq', '-t': 'jq', '--state': 'value' };
-const ghViewFlags: Record<string, CliFlagKind> = { '--json': 'json', '-q': 'jq', '--jq': 'jq', '--template': 'jq', '-t': 'jq' };
+const ghListFlags: Record<string, CliFlagKind> = { '--limit': 'limit', '-L': 'limit', '--json': 'json', '-q': 'jq', '--jq': 'jq', '--template': 'jq', '-t': 'jq', '--state': 'value', '--repo': 'repo', '-R': 'repo' };
+const ghViewFlags: Record<string, CliFlagKind> = { '--json': 'json', '-q': 'jq', '--jq': 'jq', '--template': 'jq', '-t': 'jq', '--repo': 'repo', '-R': 'repo' };
 const optionalRef = { min: 0, max: 1, kind: 'ref' as const };
 const noPositionals = { min: 0, max: 0, kind: 'none' as const };
 const ghSearchFlags: Record<string, CliFlagKind> = {
@@ -464,12 +464,12 @@ const ghCommands: Record<string, CliCommandSpec> = {
   'repo clone': { flags: noFlags, positionals: { min: 1, max: 2, kind: 'path-in-cwd' } },
   'pr list': { flags: ghListFlags, positionals: noPositionals },
   'pr view': { flags: ghViewFlags, positionals: optionalRef },
-  'pr status': { flags: noFlags, positionals: noPositionals },
-  'pr diff': { flags: noFlags, positionals: optionalRef },
-  'pr checks': { flags: noFlags, positionals: optionalRef },
+  'pr status': { flags: ghViewFlags, positionals: noPositionals },
+  'pr diff': { flags: ghViewFlags, positionals: optionalRef },
+  'pr checks': { flags: ghViewFlags, positionals: optionalRef },
   'issue list': { flags: ghListFlags, positionals: noPositionals },
   'issue view': { flags: ghViewFlags, positionals: optionalRef },
-  'issue status': { flags: noFlags, positionals: noPositionals },
+  'issue status': { flags: ghViewFlags, positionals: noPositionals },
   'run list': { flags: ghListFlags, positionals: noPositionals },
   'run view': { flags: ghViewFlags, positionals: optionalRef },
   'release list': { flags: ghListFlags, positionals: noPositionals },
@@ -481,15 +481,18 @@ const ghCommands: Record<string, CliCommandSpec> = {
   'search commits': { flags: ghSearchCommitFlags, positionals: { min: 1, max: 8, kind: 'ref' }, jsonFields: ['sha','commit','author','committer','url','repository'] },
   'auth status': { flags: noFlags, positionals: noPositionals },
 };
+const glabRepoFlags: Record<string, CliFlagKind> = { '--repo': 'repo', '-R': 'repo' };
 const glabCommands: Record<string, CliCommandSpec> = {
   'repo list': { flags: noFlags, positionals: noPositionals },
   'repo view': { flags: noFlags, positionals: optionalRef },
   'repo clone': { flags: noFlags, positionals: { min: 1, max: 2, kind: 'path-in-cwd' } },
-  'mr list': { flags: noFlags, positionals: noPositionals },
-  'mr view': { flags: noFlags, positionals: optionalRef },
-  'issue list': { flags: noFlags, positionals: noPositionals },
-  'issue view': { flags: noFlags, positionals: optionalRef },
+  'mr list': { flags: glabRepoFlags, positionals: noPositionals },
+  'mr view': { flags: glabRepoFlags, positionals: optionalRef },
+  'issue list': { flags: glabRepoFlags, positionals: noPositionals },
+  'issue view': { flags: glabRepoFlags, positionals: optionalRef },
 };
+const ghNeedsRepo = new Set(['pr list', 'pr view', 'pr status', 'pr diff', 'pr checks', 'issue list', 'issue view', 'issue status', 'run list', 'run view', 'release list', 'release view']);
+const glabNeedsRepo = new Set(['mr list', 'mr view', 'issue list', 'issue view']);
 const exactCliCommands: Record<string, Set<string>> = {
   vercel: new Set(['whoami', 'ls', 'list']), supabase: new Set(['whoami', 'ls', 'list']),
   stripe: new Set(['whoami', 'ls', 'list']), fly: new Set(['whoami', 'ls', 'list']),
@@ -508,6 +511,7 @@ function safeTrustedCliArgs(words: string[], workdir: string, home: string, pres
   if (!spec) return false;
   const rest = tokens.slice(key.split(' ').length);
   const positional: string[] = [];
+  let repoSpecified = false;
   const unsafeJq = /(?:^|[^\w])(?:env|input_filename|import|include|input|inputs|debug|stderr|getpath|__prog_args)(?:$|[^\w])|\$ENV|\$__loc__|@sh/;
   for (let i = 0; i < rest.length; i++) {
     const arg = rest[i] ?? '';
@@ -530,7 +534,8 @@ function safeTrustedCliArgs(words: string[], workdir: string, home: string, pres
       if (kind === 'jq' && unsafeJq.test(value)) return false;
       if (kind === 'value' && !/^[A-Za-z0-9_,.-]+$/.test(value)) return false;
       if (kind === 'owner' && !/^[A-Za-z0-9-]{1,39}$/.test(value)) return false;
-      if (kind === 'repo' && !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(value)) return false;
+      if (kind === 'repo' && (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(value) || value.split('/').some((part) => part === '.' || part === '..'))) return false;
+      if (kind === 'repo') repoSpecified = true;
       if (kind === 'json' && !/^[A-Za-z][A-Za-z0-9]*(?:,[A-Za-z][A-Za-z0-9]*)*$/.test(value)) return false;
       if (kind === 'json' && spec.jsonFields && value.split(',').some((field) => !spec.jsonFields?.includes(field))) return false;
       if (kind === 'limit' && (!/^\d{1,4}$/.test(value) || Number(value) < 1 || Number(value) > 1000)) return false;
@@ -540,9 +545,11 @@ function safeTrustedCliArgs(words: string[], workdir: string, home: string, pres
   }
   const { min, max, kind } = spec.positionals;
   if (positional.length < min || positional.length > max) return false;
+  if (key === 'repo view' && positional.length === 0 && !repoSpecified) return false;
+  if (((presetKey === 'gh' && ghNeedsRepo.has(key)) || (presetKey === 'glab' && glabNeedsRepo.has(key))) && !repoSpecified) return false;
   if (isCloneSubcommand(words, presetKey)) {
     const ref = positional[0] ?? '';
-    if (!/^(?:[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+|https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\.git)?)$/.test(ref)) return false;
+    if (!validCloneRef(ref)) return false;
     const dest = cloneDestination(positional);
     if (!dest || !isRelativeSafeClonePath(dest) || evaluate('Write', { file_path: dest }, workdir, home).decision !== 'allow') return false;
     return true;
@@ -551,12 +558,17 @@ function safeTrustedCliArgs(words: string[], workdir: string, home: string, pres
   if (kind === 'ref' && positional.some((value) => !(searchQuery ? /^[A-Za-z0-9_.& -]+$/ : /^(?:[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*|\d+)$/).test(value) || value === '.' || value === '..')) return false;
   return true;
 }
+function validCloneRef(ref: string) {
+  if (!/^(?:[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+|https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\.git)?)$/.test(ref)) return false;
+  const path = ref.startsWith('https://') ? ref.slice('https://github.com/'.length).replace(/\.git$/, '') : ref;
+  return path.split('/').every((part) => part !== '.' && part !== '..');
+}
 function cloneDestination(positional: string[]) {
   if (positional[1]) return positional[1];
   return (positional[0] ?? '').split('/').at(-1)?.replace(/\.git$/, '') ?? '';
 }
 function isRelativeSafeClonePath(value: string) {
-  return !value.startsWith('/') && !value.startsWith('~') && !value.split(/[\\/]+/).some((part) => !part || part === '.' || part === '..' || part === '.claude' || part === '.git');
+  return !value.startsWith('/') && !value.startsWith('~') && !value.split(/[\\/]+/).some((part) => !part || part === '.' || part === '..' || ['.claude', '.git'].includes(part.toLowerCase()));
 }
 
 function isPathLike(value: string) {
@@ -880,20 +892,31 @@ export function createToolGateway(deps: {
   const { db, queue, events } = deps;
   const clock = deps.clock ?? (() => new Date());
   const cliProxyGrants = new Map<string, number>();
-  const cliProxyGrantKey = (runId: string, turnSeq: number, command: string, argv: string[]) =>
-    JSON.stringify([runId, turnSeq, command, argv]);
+  const cliProxyGrantKey = (runId: string, turnSeq: number, command: string, argv: string[], cwd: string) =>
+    JSON.stringify([runId, turnSeq, command, argv, cwd]);
+  const clearCLIGrants = (runId: string, turnSeq?: number) => {
+    for (const key of cliProxyGrants.keys()) {
+      try {
+        const parsed = JSON.parse(key) as [string, number];
+        if (parsed[0] === runId && (turnSeq === undefined || parsed[1] !== turnSeq)) cliProxyGrants.delete(key);
+      } catch { cliProxyGrants.delete(key); }
+    }
+  };
 
-  function grantApprovedCLIInvocations(ctx: TurnCtx, input: unknown) {
+  function grantApprovedCLIInvocations(ctx: TurnCtx, input: unknown, workdir: string) {
     if (!ctx.cliCommands?.length) return;
     const command = asRecord(input).command;
     if (typeof command !== 'string') return;
     const segments = trustedCommandSegments(command);
     if (!segments) return;
+    const cwd = resolvePhysicalPath(resolve(workdir));
+    if (!cwd) return;
+    clearCLIGrants(ctx.runId, ctx.turnSeq);
     const expiresAt = Date.now() + 60_000;
     for (const segment of segments) {
       const [executable, ...argv] = segment.words;
       if (executable && ctx.cliCommands.includes(executable))
-        cliProxyGrants.set(cliProxyGrantKey(ctx.runId, ctx.turnSeq, executable, argv), expiresAt);
+        cliProxyGrants.set(cliProxyGrantKey(ctx.runId, ctx.turnSeq, executable, argv, cwd), expiresAt);
     }
   }
 
@@ -1065,6 +1088,7 @@ export function createToolGateway(deps: {
     input: unknown,
     evaluation: ReturnType<typeof evaluate>,
     hash: string,
+    workdir: string,
   ) {
     const channelId = ctx.channelId;
     const result = await db.transaction(async (tx) => {
@@ -1158,7 +1182,7 @@ export function createToolGateway(deps: {
         message: 'A execução não está ativa; não tente repetir a chamada.',
       };
     if (result.status === 'allow') {
-      if (tool === 'Bash') grantApprovedCLIInvocations(ctx, input);
+      if (tool === 'Bash') grantApprovedCLIInvocations(ctx, input, workdir);
       return { behavior: 'allow' as const, updatedInput: input };
     }
     if (result.status === 'limit')
@@ -1548,6 +1572,14 @@ export function createToolGateway(deps: {
       }
       const firstWord = /^\s*([A-Za-z0-9_.-]+)/.exec(command)?.[1];
       if (firstWord && ctx.trustedCliCommands.includes(firstWord)) {
+        const hardDeny = evaluate(
+          'Bash',
+          { ...asRecord(req.input), dangerouslyDisableSandbox: true },
+          req.workdir,
+          req.home,
+        );
+        if (hardDeny.decision === 'deny')
+          return { behavior: 'deny' as const, message: hardDeny.message };
         const base = evaluate(req.tool, req.input, req.workdir, req.home);
         if (base.decision === 'deny')
           return { behavior: 'deny' as const, message: base.message };
@@ -1563,6 +1595,7 @@ export function createToolGateway(deps: {
             message: `A CLI confiável exige aprovação para este subcomando, flag ou argumento: ${command}`,
           },
           cliApprovalHash(command, ctx.cliCommands ?? ctx.trustedCliCommands, req.tool),
+          req.workdir,
         );
       }
     }
@@ -1618,6 +1651,7 @@ export function createToolGateway(deps: {
         req.input,
         evaluation,
         actionHash(req.tool, evaluation.target),
+        req.workdir,
       );
     }
     if (!validPermissionInput(req.tool, req.input))
@@ -1903,6 +1937,7 @@ export function createToolGateway(deps: {
       req.tool === 'Bash' && ctx.cliCommands
         ? cliApprovalHash(typeof asRecord(req.input).command === 'string' ? asRecord(req.input).command as string : '', ctx.cliCommands, req.tool)
         : actionHash(req.tool, evaluation.target),
+      req.workdir,
     );
   }
 
@@ -1928,7 +1963,10 @@ export function createToolGateway(deps: {
     ) return true;
     const now = Date.now();
     for (const [key, expiry] of cliProxyGrants) if (expiry <= now) cliProxyGrants.delete(key);
-    const key = cliProxyGrantKey(ctx.runId, ctx.turnSeq, request.command, request.argv);
+    clearCLIGrants(ctx.runId, ctx.turnSeq);
+    const cwd = resolvePhysicalPath(resolve(request.workdir));
+    if (!cwd) return false;
+    const key = cliProxyGrantKey(ctx.runId, ctx.turnSeq, request.command, request.argv, cwd);
     const expiry = cliProxyGrants.get(key);
     if (!expiry || expiry <= now) return false;
     cliProxyGrants.delete(key);
@@ -3762,6 +3800,7 @@ export function createToolGateway(deps: {
       .where(eq(schema.agentRuns.id, runId));
     if (!run || !['done', 'failed', 'canceled'].includes(run.status))
       return async () => {};
+    clearCLIGrants(runId);
     const approvals = await tx
       .update(schema.approvals)
       .set({ status: 'expired' })
@@ -3858,6 +3897,7 @@ export function createToolGateway(deps: {
     listTools,
     permission,
     authorizeCLI,
+    clearCLIGrants,
     call,
     decideApproval,
     answerQuestion,

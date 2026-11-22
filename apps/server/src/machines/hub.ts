@@ -787,15 +787,22 @@ export function createMachineHub({
         typeof frame.cliToolId === 'string' && Array.isArray(frame.argv) &&
         frame.argv.every((arg) => typeof arg === 'string' && !arg.includes('\0')) &&
         typeof frame.cwd === 'string' && !frame.cwd.includes('\0');
-      const turn = [...activeTurns.values()].find((candidate) =>
-        candidate.runId === frame.runId && candidate.turnCtx?.turnSeq === frame.turnSeq &&
-        candidate.turnCtx?.orgId === orgForSocket.get(socket));
+      const owner = [...activeTurns.entries()].find(([turnId, candidate]) => {
+        const pendingTurn = pending.get(turnId);
+        return candidate.runId === frame.runId && candidate.turnCtx?.turnSeq === frame.turnSeq &&
+          candidate.turnCtx?.orgId === orgForSocket.get(socket) && pendingTurn?.socket === socket && !pendingTurn.done;
+      });
+      const turnId = owner?.[0];
+      const turn = owner?.[1];
+      const pendingOwner = turnId ? pending.get(turnId) : undefined;
       let allow = false;
       if (valid && turn && turn.cliTools?.some((tool) => tool.id === frame.cliToolId) && cliAuthorize) {
         try {
           allow = await cliAuthorize({ runId: frame.runId as string, turnSeq: frame.turnSeq as number, cliToolId: frame.cliToolId as string, argv: frame.argv as string[], cwd: frame.cwd as string }, turn);
         } catch { allow = false; }
       }
+      if (closed.has(socket)) return;
+      if (!turnId || pending.get(turnId) !== pendingOwner || pendingOwner?.done || activeTurns.get(turnId) !== turn) allow = false;
       send(socket, { type: 'cli.authorized', id: typeof frame.id === 'string' ? frame.id : '', allow });
       return;
     }

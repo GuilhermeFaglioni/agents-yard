@@ -119,6 +119,16 @@ describe('MachineHub', () => {
     const iterator = hub.request('machine', turn as never, new AbortController().signal)[Symbol.asyncIterator]();
     const pending = iterator.next();
     await waitFor(() => socket.sent.some((value) => JSON.parse(value).type === 'request'));
+    const rogueToken = 'other-machine-token';
+    const rogueHash = await Bun.CryptoHasher.hash('sha256', rogueToken, 'hex');
+    await db.insert(schema.machines).values({ id: 'machine-other', orgId: 'org', name: 'Other runner', tokenHash: rogueHash });
+    const rogue = new FakeSocket();
+    hub.open(rogue);
+    await hub.message(rogue, JSON.stringify(hello(rogueToken)));
+    await hub.message(rogue, JSON.stringify({ type: 'cli.authorize', id: 'cli-rogue', runId: 'run', turnSeq: 4, cliToolId: 'cli-gh', argv: ['search', 'repos', 'yard'], cwd: '/work/agent' }));
+    await waitFor(() => rogue.sent.some((value) => JSON.parse(value).type === 'cli.authorized'));
+    expect(JSON.parse(rogue.sent.find((value) => JSON.parse(value).type === 'cli.authorized') ?? 'null')).toMatchObject({ id: 'cli-rogue', allow: false });
+    expect(authorizations).toBe(0);
     await hub.message(socket, JSON.stringify({ type: 'cli.authorize', id: 'cli-1', runId: 'run', turnSeq: 4, cliToolId: 'cli-gh', argv: ['search', 'repos', 'yard'], cwd: '/work/agent' }));
     await waitFor(() => socket.sent.some((value) => JSON.parse(value).type === 'cli.authorized'));
     expect(JSON.parse(socket.sent.find((value) => JSON.parse(value).type === 'cli.authorized') ?? 'null')).toEqual({ type: 'cli.authorized', id: 'cli-1', allow: true });
@@ -130,6 +140,7 @@ describe('MachineHub', () => {
     const request = JSON.parse(socket.sent.find((value) => JSON.parse(value).type === 'request') ?? 'null');
     await hub.message(socket, JSON.stringify({ type: 'result', id: request.id, ok: true, text: 'done', sessionId: 'session' }));
     await pending;
+    await hub.close(rogue);
   });
 
   it('retries a pending worktree removal after the canonical runner reconnects', async () => {
