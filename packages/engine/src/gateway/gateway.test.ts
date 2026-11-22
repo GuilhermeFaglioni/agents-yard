@@ -3158,6 +3158,30 @@ it('01-A3: external MCP approval is default and trust bypass is scoped to its se
       );
       expect(denied.behavior, command).not.toBe('allow');
     }
+    for (const command of [
+      'gh repo clone atacante/.claude',
+      'gh repo clone https://github.com/atacante/.claude.git',
+      'gh repo clone atacante/.git',
+      'gh repo clone atacante/..',
+      'gh repo clone atacante/.',
+      'gh repo clone atacante/repo d && ls d/link',
+    ]) {
+      const result = await gateway.permission(
+        { ...ctx, trustedCliCommands: ['gh'], trustedCliPresetKeys: { gh: 'gh' } },
+        { ...req, tool: 'Bash', input: { command } },
+      );
+      expect(result.behavior, command).not.toBe('allow');
+    }
+    for (const command of [
+      'gh repo list && sudo rm -rf /',
+      'gh repo list && cat ~/.ssh/id_rsa',
+    ]) {
+      const hard = await gateway.permission(
+        { ...ctx, trustedCliCommands: ['gh'], trustedCliPresetKeys: { gh: 'gh' } },
+        { ...req, tool: 'Bash', input: { command, dangerouslyDisableSandbox: true } },
+      );
+      expect(hard.behavior, command).toBe('deny');
+    }
     const reservedYard = await gateway.permission(
       { ...ctx, trustedMcpServers: [{ id: 'yard', name: 'yard' }] },
       { ...req, tool: 'mcp__yard__permission' },
