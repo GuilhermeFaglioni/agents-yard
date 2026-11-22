@@ -3202,3 +3202,38 @@ it('01-A3: external MCP approval is default and trust bypass is scoped to its se
     await f.close();
   }
 });
+
+it('07-A3: closed CLI catalog rejects each unlisted flag and post-clone read', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f);
+    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish() {} } });
+    const commands = [
+      'gh auth status --show-token', 'gh auth status -t',
+      'gh repo clone o/r d && ls d && head d/link',
+      'gh repo clone o/r d | head d/link',
+      'gh repo clone o/r d && ls -la /etc',
+      'gh repo clone o/r d && ls ../.env',
+      'gh repo -R o/r clone a/r && cat r/link',
+      "gh repo list -q'env.GH_TOKEN'", "gh repo list -q='env.X'",
+      "gh pr list -wq 'env.X'", 'vercel --scope ls', 'vercel -t whoami',
+      'vercel --web deploy ls', 'gh repo view o/r --web', 'gh pr view 1 -w',
+      'gh repo clone a/r d -- --bare', 'gh repo clone file:///etc x',
+      'gh repo clone o/r .claude', 'supabase --workdir . db push', 'fly -a app status',
+    ];
+    for (const command of commands) {
+      const result = await gateway.permission(
+        { ...ctx, trustedCliCommands: ['gh', 'glab', 'vercel', 'supabase', 'fly'], trustedCliPresetKeys: { gh: 'gh', glab: 'glab', vercel: 'vercel', supabase: 'supabase', fly: 'fly' } },
+        { tool: 'Bash', input: { command }, workdir: '/tmp', home: '/tmp' },
+      );
+      expect(result.behavior, `requires approval: ${command}`).not.toBe('allow');
+    }
+    for (const command of ['gh search repos fitburn', 'gh pr view 12 --json title']) {
+      const result = await gateway.permission(
+        { ...ctx, trustedCliCommands: ['gh'], trustedCliPresetKeys: { gh: 'gh' } },
+        { tool: 'Bash', input: { command }, workdir: '/tmp', home: '/tmp' },
+      );
+      expect(result.behavior, `allows read-only command: ${command}`).toBe('allow');
+    }
+  } finally { await f.close(); }
+});
