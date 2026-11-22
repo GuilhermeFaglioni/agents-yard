@@ -97,7 +97,7 @@ function formatCliPrompt(
     )
     .join(
       '; ',
-    )}.\nCLI confiável só libera comandos compostos e argumentos seguros. Leia apenas arquivos autorizados dentro da pasta do agente; acessos externos, credenciais, comandos administrativos, execução de código e leituras de arquivos por opções de CLI exigem aprovação. Não use dangerouslyDisableSandbox.`;
+    )}.\nCLI confiável usa uma tabela fechada por preset e subcomando: apenas flags e argumentos posicionais declarados são liberados. O subcomando deve vir logo após o executável; flags não listadas, opções antes do subcomando e qualquer outra operação exigem aprovação por desenho. Leia apenas arquivos autorizados dentro da pasta do agente; acessos externos, credenciais, comandos administrativos, execução de código e leituras de arquivos por opções de CLI exigem aprovação. Não use dangerouslyDisableSandbox.`;
 }
 
 /** Resumo de um passo (§7): o mesmo ao vivo (`run.step`) e no GET (dados salvos do passo). */

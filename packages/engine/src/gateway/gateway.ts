@@ -292,9 +292,10 @@ const optionValueFlags: Record<string, Set<string>> = {
 };
 
 /** Accepts only shell syntax that cannot expand or invoke another command. */
-function trustedCommandSegments(command: string): string[][] | null {
+function trustedCommandSegments(command: string): Array<{ words: string[]; operator: string | null }> | null {
   if (/\0|[^\S \t]|\$|`/.test(command)) return null;
-  const segments: string[][] = [];
+  const segments: Array<{ words: string[]; operator: string | null }> = [];
+  let nextOperator: string | null = null;
   let words: string[] = [];
   let word = '';
   let started = false;
@@ -307,7 +308,8 @@ function trustedCommandSegments(command: string): string[][] | null {
   const flushSegment = () => {
     flushWord();
     if (!words.length) return false;
-    segments.push(words);
+    segments.push({ words, operator: nextOperator });
+    nextOperator = null;
     words = [];
     return true;
   };
@@ -365,11 +367,13 @@ function trustedCommandSegments(command: string): string[][] | null {
     }
     if (command.startsWith('&&', i) || command.startsWith('||', i)) {
       if (!flushSegment()) return null;
+      nextOperator = command.slice(i, i + 2);
       i++;
       continue;
     }
     if (char === ';' || char === '|') {
       if (!flushSegment()) return null;
+      nextOperator = char;
       continue;
     }
     if (/[&><(){}*?\[\]~]/.test(char)) return null;
@@ -398,109 +402,127 @@ function isTrustedCommandSequence(
   const segments = trustedCommandSegments(command);
   if (!segments) return null;
   let cloneSeen = false;
-  let lastWasLs = false;
-  const valid = segments.every((words, index) => {
+  let cloneLsSeen = false;
+  const valid = segments.every(({ words, operator }, index) => {
     const executable = words[0];
     if (!executable) return false;
-    const followsLs = lastWasLs;
-    lastWasLs = false;
-    if (cloneSeen && executable !== 'ls' && !(executable === 'head' && followsLs)) return false;
+    if (cloneSeen) {
+      if (!cloneLsSeen) {
+        if (index !== 1 || operator !== '&&' || executable !== 'ls' || !safeUtilityArgs(words, workdir, home)) return false;
+        cloneLsSeen = true;
+        return true;
+      }
+      if (operator !== '|' || !['head', 'tail', 'grep', 'cut', 'sort', 'uniq', 'wc', 'jq'].includes(executable)) return false;
+      if (words.slice(1).some((arg) => !arg.startsWith('-') && arg !== '-')) return false;
+      return safeUtilityArgs(words, workdir, home);
+    }
     if (trustedCommands.includes(executable)) {
       const presetKey = presetKeys[executable];
       if (!presetKey && segments.length > 1) return false;
       const safe = safeTrustedCliArgs(words, workdir, home, presetKey);
-      if (safe && ['gh', 'glab'].includes(executable) && words.slice(1).some((word, i, args) => word === 'clone' && args[i - 1] === 'repo')) cloneSeen = true;
+      if (safe && isCloneSubcommand(words, presetKey)) cloneSeen = true;
       return safe;
     }
     if (index === 0 || !trustedReadOnlyUtilities.has(executable)) return false;
-    if (executable === 'ls') lastWasLs = true;
-    if (cloneSeen && executable === 'ls') return true;
     return safeUtilityArgs(words, workdir, home);
   });
-  return valid ? segments : null;
+  return valid ? segments.map(({ words }) => words) : null;
 }
 
+type CliFlagKind = 'value' | 'jq';
+type CliCommandSpec = { flags: Record<string, CliFlagKind>; positionals: { min: number; max: number; kind: 'ref' | 'path-in-cwd' | 'none' } };
+const noFlags: Record<string, CliFlagKind> = {};
+const ghListFlags: Record<string, CliFlagKind> = { '--limit': 'value', '--json': 'value', '-q': 'jq', '--jq': 'jq', '--template': 'jq', '-t': 'jq', '--state': 'value' };
+const ghViewFlags: Record<string, CliFlagKind> = { '--json': 'value', '-q': 'jq', '--jq': 'jq', '--template': 'jq', '-t': 'jq' };
+const optionalRef = { min: 0, max: 1, kind: 'ref' as const };
+const noPositionals = { min: 0, max: 0, kind: 'none' as const };
+const ghCommands: Record<string, CliCommandSpec> = {
+  'repo list': { flags: ghListFlags, positionals: noPositionals },
+  'repo view': { flags: ghViewFlags, positionals: optionalRef },
+  'repo search': { flags: ghListFlags, positionals: { min: 1, max: 8, kind: 'ref' } },
+  'repo clone': { flags: noFlags, positionals: { min: 1, max: 2, kind: 'path-in-cwd' } },
+  'pr list': { flags: ghListFlags, positionals: noPositionals },
+  'pr view': { flags: ghViewFlags, positionals: optionalRef },
+  'pr status': { flags: noFlags, positionals: noPositionals },
+  'pr diff': { flags: noFlags, positionals: optionalRef },
+  'pr checks': { flags: noFlags, positionals: optionalRef },
+  'issue list': { flags: ghListFlags, positionals: noPositionals },
+  'issue view': { flags: ghViewFlags, positionals: optionalRef },
+  'issue status': { flags: noFlags, positionals: noPositionals },
+  'run list': { flags: ghListFlags, positionals: noPositionals },
+  'run view': { flags: ghViewFlags, positionals: optionalRef },
+  'release list': { flags: ghListFlags, positionals: noPositionals },
+  'release view': { flags: ghViewFlags, positionals: optionalRef },
+  'search repos': { flags: ghListFlags, positionals: { min: 1, max: 8, kind: 'ref' } },
+  'search issues': { flags: ghListFlags, positionals: { min: 1, max: 8, kind: 'ref' } },
+  'search prs': { flags: ghListFlags, positionals: { min: 1, max: 8, kind: 'ref' } },
+  'search code': { flags: ghListFlags, positionals: { min: 1, max: 8, kind: 'ref' } },
+  'search commits': { flags: ghListFlags, positionals: { min: 1, max: 8, kind: 'ref' } },
+  'auth status': { flags: noFlags, positionals: noPositionals },
+};
+const glabCommands: Record<string, CliCommandSpec> = {
+  'repo list': { flags: noFlags, positionals: noPositionals },
+  'repo view': { flags: noFlags, positionals: optionalRef },
+  'repo clone': { flags: noFlags, positionals: { min: 1, max: 2, kind: 'path-in-cwd' } },
+  'mr list': { flags: noFlags, positionals: noPositionals },
+  'mr view': { flags: noFlags, positionals: optionalRef },
+  'issue list': { flags: noFlags, positionals: noPositionals },
+  'issue view': { flags: noFlags, positionals: optionalRef },
+};
+const exactCliCommands: Record<string, Set<string>> = {
+  vercel: new Set(['whoami', 'ls', 'list']), supabase: new Set(['whoami', 'ls', 'list']),
+  stripe: new Set(['whoami', 'ls', 'list']), fly: new Set(['whoami', 'ls', 'list']),
+};
+function isCloneSubcommand(words: string[], presetKey?: string) {
+  return ['gh', 'glab'].includes(presetKey ?? '') && words[1] === 'repo' && words[2] === 'clone';
+}
 function safeTrustedCliArgs(words: string[], workdir: string, home: string, presetKey?: string) {
-  const cli = words[0] ?? '';
-  const args = words.slice(1);
-  const readOnlyByCli: Record<string, Set<string>> = {
-    gh: new Set(['repo list','repo view','repo search','repo clone','pr list','pr view','pr status','pr diff','pr checks','issue list','issue view','issue status','run list','run view','release list','release view','search','status','auth status']),
-    glab: new Set(['repo list','repo view','mr list','mr view','issue list','issue view','ci list','pipeline list','auth status']),
-    vercel: new Set(['ls','inspect','whoami','logs']), supabase: new Set(['projects list','status']),
-    stripe: new Set(['get','list','products list','customers list']), fly: new Set(['status','apps list','info']),
-  };
-  const globalValueFlags = new Set(['-R','--repo','-C','--config-dir','--hostname','--org','--template','--jq','-q','--limit','--json','--state','--web','--branch','-b']);
-  const subcommand: string[] = [];
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i] ?? '';
-    if (arg === '--') return false;
-    if (globalValueFlags.has(arg)) { i++; continue; }
+  const tokens = words.slice(1);
+  if (!presetKey) return false;
+  if (exactCliCommands[presetKey]) return tokens.length === 1 && exactCliCommands[presetKey].has(tokens[0] ?? '');
+  const table = presetKey === 'gh' ? ghCommands : presetKey === 'glab' ? glabCommands : undefined;
+  if (!table) return false;
+  const key = tokens.slice(0, 2).join(' ');
+  const spec = table[key];
+  if (!spec) return false;
+  const rest = tokens.slice(key.split(' ').length);
+  const positional: string[] = [];
+  const unsafeJq = /(?:^|[^\w])(?:env|input_filename|import|include|input|inputs|debug|stderr|getpath|__prog_args)(?:$|[^\w])|\$ENV|\$__loc__|@sh/;
+  for (let i = 0; i < rest.length; i++) {
+    const arg = rest[i] ?? '';
+    if (arg === '--' || arg.includes('@')) return false;
     if (arg.startsWith('-')) {
-      if (/^(?:-R|--repo|-C|--config-dir|--hostname|--org|--template|--jq|-q|--limit|--json|--state|--web|--branch|-b)=/.test(arg)) continue;
+      const eq = arg.indexOf('=');
+      const flag = eq < 0 ? arg : arg.slice(0, eq);
+      const kind = spec.flags[flag];
+      if (!kind || (!flag.startsWith('--') && flag.length !== 2)) return false;
+      let value: string;
+      if (eq >= 0) {
+        if (!flag.startsWith('--')) return false;
+        value = arg.slice(eq + 1);
+      } else value = rest[++i] ?? '';
+      if (!value || value.startsWith('-') || value.includes('@')) return false;
+      if (kind === 'jq' && unsafeJq.test(value)) return false;
+      if (kind === 'value' && !/^[A-Za-z0-9_,.-]+$/.test(value)) return false;
       continue;
     }
-    subcommand.push(arg);
-    if (subcommand.length === 2) break;
+    positional.push(arg);
   }
-  if (presetKey && (!readOnlyByCli[presetKey]?.has(subcommand.join(' ')) || !subcommand.length)) return false;
-  if (!presetKey && ['gh','glab','vercel','supabase','stripe','fly'].includes(cli)) return false;
-  if (presetKey === 'gh' && subcommand.join(' ') === 'repo clone' && args.some((arg) => /^(?:-u|-c)(?:.|$)|^(?:--upload-pack|--config|--template)(?:=|$)/.test(arg))) return false;
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i] ?? '';
-    if (
-      /^(?:--input|--body-file|--file|--output|--from-file|--rawfile|--slurpfile)(?:=|$)/.test(
-        arg,
-      )
-    )
-      return false;
-    if (/^-F(?:$|.)/.test(arg) || /^--field(?:=|$)/.test(arg)) {
-      const value = arg.startsWith('--field=')
-        ? arg.slice('--field='.length)
-        : arg === '-F' || arg === '--field'
-          ? (args[i + 1] ?? '')
-          : arg.startsWith('-F') && arg.includes('=')
-            ? arg.slice(arg.indexOf('=') + 1)
-            : arg.startsWith('-F=')
-              ? arg.slice(3)
-              : arg.startsWith('-F')
-                ? arg.slice(2)
-                : '';
-      if (value.startsWith('@')) return false;
-    }
-    if (arg.includes('@') && /(?:^|=)@[^\s]+/.test(arg)) return false;
-    if (arg === '-F' || arg === '--field') return false;
-    if (arg.startsWith('@') && !readPathAllowed(arg.slice(1), workdir, home))
-      return false;
-    const valuePath = /^--[^=]+=/.test(arg)
-      ? arg.slice(arg.indexOf('=') + 1)
-      : '';
-    if (
-      valuePath &&
-      !readPathAllowed(
-        valuePath.startsWith('@') ? valuePath.slice(1) : valuePath,
-        workdir,
-        home,
-      )
-    )
-      return false;
-    const pathArgument = arg.startsWith('@') ? arg.slice(1) : arg;
-    if (pathArgument !== '-' && !readPathAllowed(pathArgument, workdir, home))
-      return false;
-    const attachedShortValue = /^-[A-Za-z](.+)$/.exec(arg)?.[1] ?? '';
-    if (
-      attachedShortValue &&
-      /(?:^@|^~\/|^\.\.?\/|\/)/.test(attachedShortValue)
-    ) {
-      if (
-        attachedShortValue.startsWith('@') ||
-        !readPathAllowed(attachedShortValue, workdir, home)
-      )
-        return false;
-    }
+  const { min, max, kind } = spec.positionals;
+  if (positional.length < min || positional.length > max) return false;
+  if (isCloneSubcommand(words, presetKey)) {
+    const ref = positional[0] ?? '';
+    if (!/^(?:[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+|https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\.git)?)$/.test(ref)) return false;
+    const dest = positional[1];
+    if (dest && (!isRelativeSafeClonePath(dest) || evaluate('Write', { file_path: dest }, workdir, home).decision !== 'allow')) return false;
+    return true;
   }
-  const unsafeJq = /(?:^|[^\w])(?:env|input_filename|import|include|input|inputs|debug|stderr|getpath|__prog_args)(?:$|[^\w])|\$ENV|\$__loc__|@sh/;
-  for (let i = 0; i < args.length; i++) { const arg = args[i] ?? ''; const jqValue = arg === '-q' || arg === '--jq' || arg === '--template' || arg === '-t' ? (args[i + 1] ?? '') : /^(?:--jq|--template)=/.test(arg) ? arg.slice(arg.indexOf('=') + 1) : ''; if (jqValue && unsafeJq.test(jqValue)) return false; }
-  return Boolean(cli);
+  const searchQuery = key.startsWith('search ') || key === 'repo search';
+  if (kind === 'ref' && positional.some((value) => !(searchQuery ? /^[A-Za-z0-9_.& -]+$/ : /^(?:[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*|\d+)$/).test(value) || value === '.' || value === '..')) return false;
+  return true;
+}
+function isRelativeSafeClonePath(value: string) {
+  return !value.startsWith('/') && !value.startsWith('~') && !value.split(/[\\/]+/).some((part) => !part || part === '.' || part === '..' || part === '.claude' || part === '.git');
 }
 
 function isPathLike(value: string) {
@@ -1470,6 +1492,23 @@ export function createToolGateway(deps: {
             behavior: 'allow' as const,
             updatedInput: { ...input, dangerouslyDisableSandbox: false },
           };
+      }
+      const firstWord = /^\s*([A-Za-z0-9_.-]+)/.exec(command)?.[1];
+      if (firstWord && ctx.trustedCliCommands.includes(firstWord)) {
+        const base = evaluate(req.tool, req.input, req.workdir, req.home);
+        return createApproval(
+          ctx,
+          req.tool,
+          req.input,
+          {
+            ...base,
+            decision: 'ask',
+            title: `Aprovar comando CLI: ${command}`,
+            detail: command,
+            message: `A CLI confiável exige aprovação para este subcomando, flag ou argumento: ${command}`,
+          },
+          actionHash(req.tool, command),
+        );
       }
     }
     if (

@@ -114,8 +114,8 @@ function pathDecision(
   readOnlyPaths: string[] = [],
   sharedPaths: string[] = [],
 ): Decision {
-  if (!value || value === '-' || /^[a-z][a-z\d+.-]*:\/\//i.test(value))
-    return 'allow';
+  if (!value || value === '-') return 'allow';
+  if (/^[a-z][a-z\d+.-]*:\/\//i.test(value)) return 'ask';
   if (/^~[^/]/.test(value)) return 'ask';
   const requestedPath = resolvePath(value, cwd, home);
   const path = resolvePhysicalPath(requestedPath);

@@ -290,6 +290,13 @@ Depende de 01. §5 OAuth e rota `connect`/callback.
   vinculado e utilitários aprovados; expansão, escrita e segmentos perigosos seguem para aprovação.
 - **07-A4** Instruções do turno explicam chamada direta de CLI confiável e preservação do sandbox
   salvo necessidade de rede ou escrita fora da pasta.
+- **07-A5** A liberação de CLI usa tabela declarativa fechada por preset e subcomando exato,
+  com flags e posições explicitamente permitidas; o subcomando vem imediatamente após o executável.
+  Flags desconhecidas, clusters, `--`, opções globais antes do subcomando, argumentos com `@` e
+  operações não listadas pedem aprovação por desenho. Clone aceita apenas referência `owner/repo`
+  validada, destino relativo dentro do cwd sem `.claude`/`.git`, seguido apenas de `&& ls` seguro e
+  utilitários de stdin em pipes sem operandos. URLs em argumentos são avaliadas como caminhos, não
+  liberadas automaticamente.
 
 ### 03 — time dev (back + runner)
 
