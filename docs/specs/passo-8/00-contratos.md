@@ -135,15 +135,11 @@ Migração `0023_*` ou posterior (`0021` foi usada pela fatia 01):
 - `Bash`, `Edit` e `Write` passam pela decisão do gateway. Ferramentas MCP externas pedem
   aprovação por padrão; `mcpServerId` em `trustedTools` dispensa aprovação apenas daquele servidor.
   Ferramentas nativas `mcp__yard__*` mantêm política atual.
-- CLI exige `Bash` habilitado. CLI não confiável segue aprovação Bash normal. Para os seis presets
-  (`gh`, `glab`, `vercel`, `supabase`, `stripe`, `fly`), a dispensa de aprovação usa allowlist
-  estrita de subcomandos somente-leitura. `gh`: `repo list/view/search`, `pr list/view/status/diff/checks`,
-  `issue list/view/status`, `run list/view`, `release list/view`, `search`, `status` e `auth status`;
-  `glab`: `repo list/view`, `mr list/view`, `issue list/view`, `ci list`, `pipeline list`, `auth status`;
-  `vercel`: `ls`, `inspect`, `whoami`, `logs`; `supabase`: `projects list`, `status`; `stripe`:
-  `get`, `list`, `products list`, `customers list`; `fly`: `status`, `apps list`, `info`. Comandos sem
-  subcomando e qualquer subcomando fora da lista pedem aprovação. CLI custom (sem preset) só pode
-  dispensar aprovação em comando simples, sem composição.
+- CLI exige `Bash` habilitado. CLI não confiável segue aprovação Bash normal. A dispensa de
+  aprovação de CLI confiável segue a tabela declarativa fechada da fatia 07 (07-A5): só presets do
+  catálogo, subcomandos e flags exatos; CLI custom (sem preset) sempre pede aprovação. Bloqueios
+  duros da policy (`deny`) nunca viram pedido de aprovação. `repo clone` valida o destino explícito
+  ou implícito (último segmento do repo) como escrita segura, e o `ls` seguinte só aceita esse destino.
 - `Bash`, `Edit` e `Write` passam pela decisão do gateway. Ferramentas MCP externas pedem aprovação
   por padrão; `mcpServerId` em `trustedTools` dispensa aprovação apenas daquele servidor. Ferramentas
   nativas `mcp__yard__*` mantêm política atual. Para sequência composta, cada segmento precisa ser

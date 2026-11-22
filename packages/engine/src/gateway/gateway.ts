@@ -403,24 +403,28 @@ function isTrustedCommandSequence(
   if (!segments) return null;
   let cloneSeen = false;
   let cloneLsSeen = false;
+  let cloneDest = '';
   const valid = segments.every(({ words, operator }, index) => {
     const executable = words[0];
     if (!executable) return false;
     if (cloneSeen) {
       if (!cloneLsSeen) {
         if (index !== 1 || operator !== '&&' || executable !== 'ls' || !safeUtilityArgs(words, workdir, home)) return false;
+        if (words.slice(1).some((arg) => !arg.startsWith('-') && arg.replace(/\/+$/, '') !== cloneDest)) return false;
         cloneLsSeen = true;
         return true;
       }
       if (operator !== '|' || !['head', 'tail', 'grep', 'cut', 'sort', 'uniq', 'wc', 'jq'].includes(executable)) return false;
-      if (words.slice(1).some((arg) => !arg.startsWith('-') && arg !== '-')) return false;
+      if (words.slice(1).some((arg, i, rest) => !arg.startsWith('-') && arg !== '-' && !(/^\d+$/.test(arg) && ['-n', '-c'].includes(rest[i - 1] ?? '')))) return false;
       return safeUtilityArgs(words, workdir, home);
     }
     if (trustedCommands.includes(executable)) {
       const presetKey = presetKeys[executable];
-      if (!presetKey && segments.length > 1) return false;
       const safe = safeTrustedCliArgs(words, workdir, home, presetKey);
-      if (safe && isCloneSubcommand(words, presetKey)) cloneSeen = true;
+      if (safe && isCloneSubcommand(words, presetKey)) {
+        cloneSeen = true;
+        cloneDest = cloneDestination(words.slice(3).filter((arg) => !arg.startsWith('-')));
+      }
       return safe;
     }
     if (index === 0 || !trustedReadOnlyUtilities.has(executable)) return false;
@@ -513,13 +517,17 @@ function safeTrustedCliArgs(words: string[], workdir: string, home: string, pres
   if (isCloneSubcommand(words, presetKey)) {
     const ref = positional[0] ?? '';
     if (!/^(?:[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+|https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\.git)?)$/.test(ref)) return false;
-    const dest = positional[1];
-    if (dest && (!isRelativeSafeClonePath(dest) || evaluate('Write', { file_path: dest }, workdir, home).decision !== 'allow')) return false;
+    const dest = cloneDestination(positional);
+    if (!dest || !isRelativeSafeClonePath(dest) || evaluate('Write', { file_path: dest }, workdir, home).decision !== 'allow') return false;
     return true;
   }
   const searchQuery = key.startsWith('search ') || key === 'repo search';
   if (kind === 'ref' && positional.some((value) => !(searchQuery ? /^[A-Za-z0-9_.& -]+$/ : /^(?:[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*|\d+)$/).test(value) || value === '.' || value === '..')) return false;
   return true;
+}
+function cloneDestination(positional: string[]) {
+  if (positional[1]) return positional[1];
+  return (positional[0] ?? '').split('/').at(-1)?.replace(/\.git$/, '') ?? '';
 }
 function isRelativeSafeClonePath(value: string) {
   return !value.startsWith('/') && !value.startsWith('~') && !value.split(/[\\/]+/).some((part) => !part || part === '.' || part === '..' || part === '.claude' || part === '.git');
@@ -1496,6 +1504,8 @@ export function createToolGateway(deps: {
       const firstWord = /^\s*([A-Za-z0-9_.-]+)/.exec(command)?.[1];
       if (firstWord && ctx.trustedCliCommands.includes(firstWord)) {
         const base = evaluate(req.tool, req.input, req.workdir, req.home);
+        if (base.decision === 'deny')
+          return { behavior: 'deny' as const, message: base.message };
         return createApproval(
           ctx,
           req.tool,
