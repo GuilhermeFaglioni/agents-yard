@@ -1,9 +1,11 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -144,22 +146,58 @@ func TestPresetHostCredentialIsScopedAndAddsSandboxDomains(t *testing.T) {
 	capture := filepath.Join(dir, "token")
 	turn := brainTurnWire{CliTools: []cliToolWire{{ID: "gh", Command: "gh", PresetKey: "gh"}}, TrustedTools: &trustedToolsWire{CliCommands: []string{"gh"}}}
 	server, err := setupCLIWrappersWithCredentialProvider(turn, func(command string) (string, error) {
-		if command != "gh" { t.Fatalf("unexpected credential command: %s", command) }
+		if command != "gh" {
+			t.Fatalf("unexpected credential command: %s", command)
+		}
 		return "host-token", nil
 	})
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer server.close()
 	cmd := exec.Command("sh", "-c", "gh; printenv GH_TOKEN || true")
 	cmd.Env = append(os.Environ(), "PATH="+server.pathEnv(), "TOKEN_CAPTURE="+capture)
 	output, err := cmd.CombinedOutput()
-	if err != nil { t.Fatal(err) }
-	if strings.Contains(string(output), "host-token") { t.Fatalf("host token leaked to Bash: %q", output) }
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(output), "host-token") {
+		t.Fatalf("host token leaked to Bash: %q", output)
+	}
 	got, err := os.ReadFile(capture)
-	if err != nil || string(got) != "host-token" { t.Fatalf("CLI did not receive host token: %q, %v", got, err) }
+	if err != nil || string(got) != "host-token" {
+		t.Fatalf("CLI did not receive host token: %q, %v", got, err)
+	}
 	secrets := collectTurnSecrets(turn)
-	if redactSecretString("host-token", append(secrets, server.secretValues()...)) != "[redacted]" { t.Fatal("host token absent from redaction set") }
+	if redactSecretString("host-token", append(secrets, server.secretValues()...)) != "[redacted]" {
+		t.Fatal("host token absent from redaction set")
+	}
 	domains := presetNetworkDomains(turn)
 	for _, domain := range []string{"api.github.com", "github.com", "codeload.github.com", "objects.githubusercontent.com", "uploads.github.com"} {
-		if !slices.Contains(domains, domain) { t.Errorf("missing sandbox domain %s: %v", domain, domains) }
+		if !slices.Contains(domains, domain) {
+			t.Errorf("missing sandbox domain %s: %v", domain, domains)
+		}
+	}
+	settingsPath, err := createSandboxSettingsFileForTurn(turn, "org-test", map[string]struct{}{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(settingsPath)
+	settings, err := os.ReadFile(settingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded struct {
+		Sandbox struct {
+			Network struct {
+				AllowedDomains []string `json:"allowedDomains"`
+			} `json:"network"`
+		} `json:"sandbox"`
+	}
+	if err := json.Unmarshal(settings, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(decoded.Sandbox.Network.AllowedDomains, "api.github.com") {
+		t.Fatalf("sandbox settings omit preset domain: %v", decoded.Sandbox.Network.AllowedDomains)
 	}
 }

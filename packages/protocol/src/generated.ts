@@ -166,6 +166,7 @@ export interface CliToolWire {
   name: string;
   command: string;
   description: string;
+  presetKey?: string;
 }
 export interface Event {
   type: "event";

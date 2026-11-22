@@ -57,6 +57,7 @@ type cliToolWire struct {
 	Name        string `json:"name"`
 	Command     string `json:"command"`
 	Description string `json:"description"`
+	PresetKey   string `json:"presetKey,omitempty"`
 }
 type trustedToolsWire struct {
 	McpServerIDs []string `json:"mcpServerIds"`
@@ -417,7 +418,7 @@ func runTurnWithTimeoutAndMCPAndMigration(ctx context.Context, turn brainTurnWir
 	if turn.Verify {
 		sandboxSettingsPath, err = createVerifySandboxSettingsFile(turn.OrgID, eligibleSkillIDs, writeDirs...)
 	} else {
-		sandboxSettingsPath, err = createSandboxSettingsFile(turn.OrgID, eligibleSkillIDs, writeDirs...)
+		sandboxSettingsPath, err = createSandboxSettingsFileForTurn(turn, turn.OrgID, eligibleSkillIDs, writeDirs...)
 	}
 	if err != nil {
 		return failTurn("unknown", "could not create sandbox settings file", false)
@@ -440,6 +441,7 @@ func runTurnWithTimeoutAndMCPAndMigration(ctx context.Context, turn brainTurnWir
 		}
 		return failTurn("unknown", "could not prepare CLI tools", false)
 	}
+	secretValues = append(secretValues, wrapper.secretValues()...)
 	if wrapper != nil {
 		defer wrapper.close()
 	}
@@ -794,14 +796,18 @@ func validAgentIDPrefix(value string) bool {
 }
 
 func createSandboxSettingsFile(orgID string, eligibleSkills map[string]struct{}, allowWritePaths ...string) (string, error) {
-	return createSandboxSettingsFileMode(orgID, eligibleSkills, false, allowWritePaths...)
+	return createSandboxSettingsFileMode(orgID, eligibleSkills, false, nil, allowWritePaths...)
+}
+
+func createSandboxSettingsFileForTurn(turn brainTurnWire, orgID string, eligibleSkills map[string]struct{}, allowWritePaths ...string) (string, error) {
+	return createSandboxSettingsFileMode(orgID, eligibleSkills, false, presetNetworkDomains(turn), allowWritePaths...)
 }
 
 func createVerifySandboxSettingsFile(orgID string, eligibleSkills map[string]struct{}, allowWritePaths ...string) (string, error) {
-	return createSandboxSettingsFileMode(orgID, eligibleSkills, true, allowWritePaths...)
+	return createSandboxSettingsFileMode(orgID, eligibleSkills, true, nil, allowWritePaths...)
 }
 
-func createSandboxSettingsFileMode(orgID string, eligibleSkills map[string]struct{}, verify bool, allowWritePaths ...string) (string, error) {
+func createSandboxSettingsFileMode(orgID string, eligibleSkills map[string]struct{}, verify bool, extraDomains []string, allowWritePaths ...string) (string, error) {
 	// Sem home absoluta o denyRead viraria relativo e não protegeria nada: falha fechado.
 	if home, err := os.UserHomeDir(); err != nil || !filepath.IsAbs(home) {
 		return "", fmt.Errorf("sandbox: home do usuário indisponível")
@@ -880,6 +886,7 @@ func createSandboxSettingsFileMode(orgID string, eligibleSkills map[string]struc
 		"registry.npmjs.org", "registry.yarnpkg.com", "pypi.org", "files.pythonhosted.org",
 		"proxy.golang.org", "sum.golang.org", "index.crates.io", "static.crates.io",
 	}
+	settings.Sandbox.Network.AllowedDomains = append(settings.Sandbox.Network.AllowedDomains, extraDomains...)
 	contents, err := json.Marshal(settings)
 	if err != nil {
 		return "", err
@@ -904,6 +911,34 @@ func createSandboxSettingsFileMode(orgID string, eligibleSkills map[string]struc
 		return "", err
 	}
 	return path, nil
+}
+
+func presetNetworkDomains(turn brainTurnWire) []string {
+	trusted := map[string]bool{}
+	if turn.TrustedTools != nil {
+		for _, command := range turn.TrustedTools.CliCommands {
+			trusted[command] = true
+		}
+	}
+	catalog := map[string][]string{
+		"gh":   {"api.github.com", "github.com", "codeload.github.com", "objects.githubusercontent.com", "uploads.github.com"},
+		"glab": {"gitlab.com"}, "vercel": {"api.vercel.com"}, "supabase": {"api.supabase.com"},
+		"stripe": {"api.stripe.com"}, "fly": {"api.fly.io", "api.machines.dev"},
+	}
+	seen := map[string]bool{}
+	result := []string{}
+	for _, tool := range turn.CliTools {
+		if !trusted[tool.Command] || tool.PresetKey == "" || filepath.Base(tool.Command) != tool.PresetKey {
+			continue
+		}
+		for _, domain := range catalog[tool.PresetKey] {
+			if !seen[domain] {
+				seen[domain] = true
+				result = append(result, domain)
+			}
+		}
+	}
+	return result
 }
 
 func prepareTaskDirs(addDirs []string) ([]string, error) {

@@ -23,11 +23,16 @@ aviso pela máquina e o entrega somente aos owners da organização.
 
 `turn.mcpServers` agrega as conexões ligadas ao agente ao config temporário da ponte Yard; `turn.env`
 leva env de CLI decifrado pelo servidor no canal autenticado; o runner mantém os valores em memória, indexados por CLI; `turn.cliTools` leva apenas
-metadados. `turn.trustedTools` explicita os IDs MCP e comandos CLI confiáveis aprovados pelo servidor.
+metadados e o `presetKey` opcional do catálogo (aditivo em v8). `turn.trustedTools` explicita os IDs MCP e comandos CLI confiáveis aprovados pelo servidor.
 O runner grava o config MCP com modo `0600`, preserva a ponte Yard e apaga o arquivo no encerramento.
 Wrappers CLI efêmeros no `PATH` consultam o runner por socket Unix; os valores nunca entram no processo
 Bash, nos arquivos wrapper, nos eventos ou nos erros. Eventos que repetem valores cadastrados são
 redigidos antes de sair do runner.
+Para CLI confiável vinculada ao preset `gh`, quando não há env cadastrado, o runner pode obter `gh auth token`
+no host e entregar o valor somente ao subprocesso `gh` via wrapper; o token é incluído na redação e vive
+somente em memória durante o turno. Os demais presets não obtêm credencial do host. Os domínios de rede
+permitidos são derivados do catálogo de presets confiáveis vinculados e aplicados ao sandbox da sessão;
+por isso outros comandos Bash do mesmo turno também alcançam esses domínios, mas não recebem o token.
 
 `cli.check {id,command}` produz `cli.result {id,availability}`; o runner consulta `exec.LookPath` e não inclui credenciais nessa verificação.
 

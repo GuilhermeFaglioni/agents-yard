@@ -433,13 +433,18 @@ function isTrustedCommandSequence(
   return valid ? segments.map(({ words }) => words) : null;
 }
 
-type CliFlagKind = 'value' | 'jq';
+type CliFlagKind = 'value' | 'jq' | 'bool' | 'limit' | 'json' | 'repo';
 type CliCommandSpec = { flags: Record<string, CliFlagKind>; positionals: { min: number; max: number; kind: 'ref' | 'path-in-cwd' | 'none' } };
 const noFlags: Record<string, CliFlagKind> = {};
-const ghListFlags: Record<string, CliFlagKind> = { '--limit': 'value', '--json': 'value', '-q': 'jq', '--jq': 'jq', '--template': 'jq', '-t': 'jq', '--state': 'value' };
-const ghViewFlags: Record<string, CliFlagKind> = { '--json': 'value', '-q': 'jq', '--jq': 'jq', '--template': 'jq', '-t': 'jq' };
+const ghListFlags: Record<string, CliFlagKind> = { '--limit': 'limit', '-L': 'limit', '--json': 'json', '-q': 'jq', '--jq': 'jq', '--template': 'jq', '-t': 'jq', '--state': 'value' };
+const ghViewFlags: Record<string, CliFlagKind> = { '--json': 'json', '-q': 'jq', '--jq': 'jq', '--template': 'jq', '-t': 'jq' };
 const optionalRef = { min: 0, max: 1, kind: 'ref' as const };
 const noPositionals = { min: 0, max: 0, kind: 'none' as const };
+const ghSearchFlags: Record<string, CliFlagKind> = {
+  '--owner': 'value', '--repo': 'repo', '-R': 'repo', '--json': 'json', '--jq': 'jq', '-q': 'jq',
+  '--limit': 'limit', '-L': 'limit', '--sort': 'value', '--order': 'value', '--language': 'value',
+  '--visibility': 'value', '--archived': 'bool', '--match': 'value',
+};
 const ghCommands: Record<string, CliCommandSpec> = {
   'repo list': { flags: ghListFlags, positionals: noPositionals },
   'repo view': { flags: ghViewFlags, positionals: optionalRef },
@@ -457,11 +462,11 @@ const ghCommands: Record<string, CliCommandSpec> = {
   'run view': { flags: ghViewFlags, positionals: optionalRef },
   'release list': { flags: ghListFlags, positionals: noPositionals },
   'release view': { flags: ghViewFlags, positionals: optionalRef },
-  'search repos': { flags: ghListFlags, positionals: { min: 1, max: 8, kind: 'ref' } },
-  'search issues': { flags: ghListFlags, positionals: { min: 1, max: 8, kind: 'ref' } },
-  'search prs': { flags: ghListFlags, positionals: { min: 1, max: 8, kind: 'ref' } },
-  'search code': { flags: ghListFlags, positionals: { min: 1, max: 8, kind: 'ref' } },
-  'search commits': { flags: ghListFlags, positionals: { min: 1, max: 8, kind: 'ref' } },
+  'search repos': { flags: ghSearchFlags, positionals: { min: 1, max: 8, kind: 'ref' } },
+  'search issues': { flags: ghSearchFlags, positionals: { min: 1, max: 8, kind: 'ref' } },
+  'search prs': { flags: ghSearchFlags, positionals: { min: 1, max: 8, kind: 'ref' } },
+  'search code': { flags: ghSearchFlags, positionals: { min: 1, max: 8, kind: 'ref' } },
+  'search commits': { flags: ghSearchFlags, positionals: { min: 1, max: 8, kind: 'ref' } },
   'auth status': { flags: noFlags, positionals: noPositionals },
 };
 const glabCommands: Record<string, CliCommandSpec> = {
@@ -500,6 +505,10 @@ function safeTrustedCliArgs(words: string[], workdir: string, home: string, pres
       const flag = eq < 0 ? arg : arg.slice(0, eq);
       const kind = spec.flags[flag];
       if (!kind || (!flag.startsWith('--') && flag.length !== 2)) return false;
+      if (kind === 'bool') {
+        if (eq >= 0 && !['true', 'false'].includes(arg.slice(eq + 1))) return false;
+        continue;
+      }
       let value: string;
       if (eq >= 0) {
         if (!flag.startsWith('--')) return false;
@@ -508,6 +517,9 @@ function safeTrustedCliArgs(words: string[], workdir: string, home: string, pres
       if (!value || value.startsWith('-') || value.includes('@')) return false;
       if (kind === 'jq' && unsafeJq.test(value)) return false;
       if (kind === 'value' && !/^[A-Za-z0-9_,.-]+$/.test(value)) return false;
+      if (kind === 'repo' && !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(value)) return false;
+      if (kind === 'json' && !/^[A-Za-z][A-Za-z0-9]*(?:,[A-Za-z][A-Za-z0-9]*)*$/.test(value)) return false;
+      if (kind === 'limit' && (!/^\d{1,4}$/.test(value) || Number(value) < 1 || Number(value) > 1000)) return false;
       continue;
     }
     positional.push(arg);

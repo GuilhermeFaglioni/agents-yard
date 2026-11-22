@@ -2821,6 +2821,7 @@ export function createRunHandlers({
       name: tool.name,
       command: tool.command,
       description: tool.description,
+      ...(tool.presetKey ? { presetKey: tool.presetKey } : {}),
     }));
     const trustedTools = {
       mcpServerIds: linkedMcp

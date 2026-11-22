@@ -32,7 +32,48 @@ type cliWrapperServer struct {
 }
 
 func setupCLIWrappers(turn brainTurnWire) (*cliWrapperServer, error) {
-	if turn.Verify || len(turn.Env) == 0 {
+	return setupCLIWrappersWithCredentialProvider(turn, hostCLICredential)
+}
+
+type cliCredentialProvider func(command string) (string, error)
+
+func hostCLICredential(command string) (string, error) {
+	if command != "gh" {
+		return "", fmt.Errorf("host credentials unsupported")
+	}
+	output, err := exec.Command("gh", "auth", "token").Output()
+	if err != nil {
+		return "", fmt.Errorf("host credentials unavailable")
+	}
+	value := strings.TrimSpace(string(output))
+	if value == "" || strings.ContainsAny(value, "\r\n") {
+		return "", fmt.Errorf("host credentials unavailable")
+	}
+	return value, nil
+}
+
+func setupCLIWrappersWithCredentialProvider(turn brainTurnWire, provider cliCredentialProvider) (*cliWrapperServer, error) {
+	if turn.Verify {
+		return nil, nil
+	}
+	if turn.Env == nil {
+		turn.Env = map[string]map[string]string{}
+	}
+	trusted := map[string]bool{}
+	if turn.TrustedTools != nil {
+		for _, command := range turn.TrustedTools.CliCommands {
+			trusted[command] = true
+		}
+	}
+	for _, tool := range turn.CliTools {
+		if tool.PresetKey != "gh" || tool.Command != "gh" || !trusted[tool.Command] || len(turn.Env[tool.ID]) != 0 || provider == nil {
+			continue
+		}
+		if token, err := provider("gh"); err == nil && token != "" {
+			turn.Env[tool.ID] = map[string]string{"GH_TOKEN": token}
+		}
+	}
+	if len(turn.Env) == 0 && len(turn.CliTools) == 0 {
 		return nil, nil
 	}
 	values := map[string]string{}
@@ -93,6 +134,24 @@ func setupCLIWrappers(turn brainTurnWire) (*cliWrapperServer, error) {
 	server.started = true
 	go server.serve()
 	return server, nil
+}
+
+func (server *cliWrapperServer) secretValues() []string {
+	if server == nil {
+		return nil
+	}
+	server.mu.Lock()
+	defer server.mu.Unlock()
+	values := []string{}
+	for _, info := range server.info {
+		for _, value := range info.Env {
+			if value != "" {
+				values = append(values, value)
+			}
+		}
+	}
+	slices.SortFunc(values, func(a, b string) int { return len(b) - len(a) })
+	return values
 }
 func shellQuote(value string) string { return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'" }
 func executablePath() string {

@@ -90,7 +90,7 @@ Migração `0023_*` ou posterior (`0021` foi usada pela fatia 01):
   - `env` como `Record<cliToolId,Record<envName,value>>`, contendo somente credenciais das CLIs
     vinculadas. Credenciais chegam pelo canal autenticado, ficam em memória no runner e nunca entram
     em log, evento, erro, transcript ou prompt;
-  - `cliTools[]` com `{id,name,command,description}` para prompt e preflight; sem valores de env;
+  - `cliTools[]` com `{id,name,command,description,presetKey?}` para prompt, preflight e políticas do catálogo; sem valores de env;
   - `trustedTools` como allow-list explícita `{mcpServerIds:string[],cliCommands:string[]}`.
     O runner/gateway não aceita confiança que não veio do cadastro.
 - Credencial de CLI não fica no ambiente do processo Bash. O runner instala wrappers efêmeros dos

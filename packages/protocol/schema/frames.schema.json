@@ -1263,6 +1263,9 @@
         },
         "description": {
           "type": "string"
+        },
+        "presetKey": {
+          "type": "string"
         }
       },
       "required": [

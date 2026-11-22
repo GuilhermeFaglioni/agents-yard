@@ -517,6 +517,9 @@ type CliToolWire struct {
 
 	// Name corresponds to the JSON schema field "name".
 	Name string `json:"name" yaml:"name" mapstructure:"name"`
+
+	// PresetKey corresponds to the JSON schema field "presetKey".
+	PresetKey string `json:"presetKey,omitempty" yaml:"presetKey,omitempty" mapstructure:"presetKey,omitempty"`
 }
 
 // UnmarshalJSON implements json.Unmarshaler.
