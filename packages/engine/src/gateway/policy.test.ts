@@ -8,6 +8,9 @@ const workdir = '/h/.agents-yard-runner/agents/yardie-abcd1234';
 const home = '/h';
 
 describe('evaluate policy', () => {
+  it('asks before treating a URL scheme as a CLI path argument', () => {
+    expect(evaluate('Read', { file_path: 'https://example.com/repo' }, workdir, home).decision).toBe('ask');
+  });
   it('blocks local credential directories for connected CLIs', () => {
     for (const path of [
       '~/.config/gh/hosts.yml', '~/.config/glab-cli/config.yml', '~/.vercel/auth.json',
