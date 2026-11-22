@@ -2852,6 +2852,30 @@ export function createApp({
       linkedAgentIds: linked.map(({ agentId }) => agentId),
     };
   };
+  const mcpDTOsWithLinks = async (
+    rows: (typeof schema.mcpServers.$inferSelect)[],
+  ) => {
+    const ids = rows.map(({ id }) => id);
+    const links = ids.length
+      ? await db
+          .select({
+            resourceId: schema.agentMcpServers.mcpServerId,
+            agentId: schema.agentMcpServers.agentId,
+          })
+          .from(schema.agentMcpServers)
+          .where(inArray(schema.agentMcpServers.mcpServerId, ids))
+      : [];
+    const byId = new Map<string, string[]>();
+    for (const link of links)
+      byId.set(link.resourceId, [
+        ...(byId.get(link.resourceId) ?? []),
+        link.agentId,
+      ]);
+    return rows.map((row) => ({
+      ...mcpDTO(row),
+      linkedAgentIds: byId.get(row.id) ?? [],
+    }));
+  };
   const cliDTOWithLinks = async (
     row: typeof schema.cliTools.$inferSelect,
     availability: 'installed' | 'missing' | 'unknown' = 'unknown',
@@ -2864,6 +2888,31 @@ export function createApp({
       ...cliDTO(row, availability),
       linkedAgentIds: linked.map(({ agentId }) => agentId),
     };
+  };
+  const cliDTOsWithLinks = async (
+    rows: (typeof schema.cliTools.$inferSelect)[],
+    availability: Map<string, 'installed' | 'missing' | 'unknown'> = new Map(),
+  ) => {
+    const ids = rows.map(({ id }) => id);
+    const links = ids.length
+      ? await db
+          .select({
+            resourceId: schema.agentCliTools.cliToolId,
+            agentId: schema.agentCliTools.agentId,
+          })
+          .from(schema.agentCliTools)
+          .where(inArray(schema.agentCliTools.cliToolId, ids))
+      : [];
+    const byId = new Map<string, string[]>();
+    for (const link of links)
+      byId.set(link.resourceId, [
+        ...(byId.get(link.resourceId) ?? []),
+        link.agentId,
+      ]);
+    return rows.map((row) => ({
+      ...cliDTO(row, availability.get(row.id) ?? 'unknown'),
+      linkedAgentIds: byId.get(row.id) ?? [],
+    }));
   };
   const secretRecord = z.record(
     z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/),
@@ -2933,7 +2982,7 @@ export function createApp({
       .select()
       .from(schema.mcpServers)
       .where(eq(schema.mcpServers.orgId, orgId));
-    return c.json({ mcpServers: await Promise.all(rows.map(mcpDTOWithLinks)) });
+    return c.json({ mcpServers: await mcpDTOsWithLinks(rows) });
   });
   app.post('/api/orgs/:orgId/mcp-servers', async (c) => {
     const orgId = c.req.param('orgId');
@@ -3899,6 +3948,8 @@ export function createApp({
         orgId,
         mcpServerId: id,
       });
+      for (const agentId of agentIds)
+        await publishTeamEvent({ type: 'agent.updated', orgId, agentId });
       return c.json(await mcpDTOWithLinks(row), 201);
     }
     const envCiphertext = encryptFor(
@@ -3931,6 +3982,8 @@ export function createApp({
     if (!row)
       throw new HttpError(500, 'internal_error', 'Unable to install connector');
     await publishTeamEvent({ type: 'cli_tool.updated', orgId, cliToolId: id });
+    for (const agentId of agentIds)
+      await publishTeamEvent({ type: 'agent.updated', orgId, agentId });
     return c.json(await cliDTOWithLinks(row), 201);
   });
   const cliAvailability = async (
@@ -3972,16 +4025,16 @@ export function createApp({
       .from(schema.cliTools)
       .where(eq(schema.cliTools.orgId, orgId));
     const agentId = c.req.query('agentId');
-    return c.json({
-      cliTools: await Promise.all(
-        rows.map(async (r) =>
-          cliDTOWithLinks(
-            r,
-            await cliAvailability(orgId, r.id, agentId, r.updatedAt),
-          ),
+    const availability = new Map<string, 'installed' | 'missing' | 'unknown'>();
+    await Promise.all(
+      rows.map(async (row) =>
+        availability.set(
+          row.id,
+          await cliAvailability(orgId, row.id, agentId, row.updatedAt),
         ),
       ),
-    });
+    );
+    return c.json({ cliTools: await cliDTOsWithLinks(rows, availability) });
   });
   app.post('/api/orgs/:orgId/cli-tools', async (c) => {
     const orgId = c.req.param('orgId');

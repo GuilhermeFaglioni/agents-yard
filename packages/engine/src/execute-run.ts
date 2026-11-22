@@ -81,6 +81,25 @@ const asRecord = (value: unknown): Record<string, unknown> =>
     ? (value as Record<string, unknown>)
     : {};
 
+function formatCliPrompt(
+  entries: Array<{
+    name: string;
+    description: string;
+    availability?: string | undefined;
+    trusted?: boolean | undefined;
+  }>,
+) {
+  if (!entries.length) return '';
+  return `\n\nCLIs cadastradas: ${entries
+    .map(
+      ({ name, description, availability, trusted }) =>
+        `${name} — ${description}${availability === 'missing' ? ' (não instalado)' : ''}${trusted ? ' (confiável: pode chamar diretamente)' : ''}`,
+    )
+    .join(
+      '; ',
+    )}.\nCLI confiável só libera comandos compostos e argumentos seguros. Leia apenas arquivos autorizados dentro da pasta do agente; acessos externos, credenciais, comandos administrativos, execução de código e leituras de arquivos por opções de CLI exigem aprovação. Não use dangerouslyDisableSandbox.`;
+}
+
 /** Resumo de um passo (§7): o mesmo ao vivo (`run.step`) e no GET (dados salvos do passo). */
 export function formatStepSummary(step: {
   kind: 'tool_call' | 'tool_result';
@@ -2294,9 +2313,14 @@ export function createRunHandlers({
         trusted: server.trusted,
       })),
     };
-    const finalCliPrompt = promptCliLinks.length
-      ? `\n\nCLIs cadastradas: ${promptCliLinks.map(({ tool }) => `${tool.name} — ${tool.description}${cliAvailability.get(tool.id) === 'missing' ? ' (não instalado)' : ''}`).join('; ')}.`
-      : '';
+    const finalCliPrompt = formatCliPrompt(
+      promptCliLinks.map(({ tool }) => ({
+        name: tool.name,
+        description: tool.description,
+        availability: cliAvailability.get(tool.id),
+        trusted: tool.trusted,
+      })),
+    );
     const sessionPromptHash = createHash('sha256')
       .update(
         JSON.stringify({
@@ -2806,14 +2830,14 @@ export function createRunHandlers({
         .filter(({ tool }) => tool.trusted)
         .map(({ tool }) => tool.command),
     };
-    const cliPrompt = cliTools.length
-      ? `\n\nCLIs cadastradas: ${linkedCli
-          .map(
-            ({ tool }) =>
-              `${tool.name} — ${tool.description}${cliAvailability.get(tool.id) === 'missing' ? ' (não instalado)' : ''}${tool.trusted ? ' (confiável: pode chamar diretamente; não use dangerouslyDisableSandbox quando não precisar de rede ou escrita fora da pasta)' : ''}`,
-          )
-          .join('; ')}.`
-      : '';
+    const cliPrompt = formatCliPrompt(
+      linkedCli.map(({ tool }) => ({
+        name: tool.name,
+        description: tool.description,
+        availability: cliAvailability.get(tool.id),
+        trusted: tool.trusted,
+      })),
+    );
     const envInstructionsPrompt = instructionTeam?.envInstructions.trim()
       ? `\n\nInstruções de ambiente do time:\n${instructionTeam.envInstructions.trim()}`
       : '';

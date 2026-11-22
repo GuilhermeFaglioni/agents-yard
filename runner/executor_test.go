@@ -552,7 +552,7 @@ func TestSandboxSettingsArePassedPrivateAndRemovedAfterTurn(t *testing.T) {
 	if settings.AutoMemoryEnabled == nil || *settings.AutoMemoryEnabled || !settings.Sandbox.Enabled || !settings.Sandbox.AutoAllowBashIfSandboxed || !settings.Sandbox.AllowUnsandboxedCommands {
 		t.Fatalf("sandbox flags were not enabled: %+v", settings.Sandbox)
 	}
-	for _, want := range []string{filepath.Join(userHome(), ".ssh"), filepath.Join(runnerHome, "config.json"), filepath.Join(runnerHome, "git"), filepath.Join(runnerHome, "run")} {
+	for _, want := range []string{filepath.Join(userHome(), ".ssh"), filepath.Join(userHome(), ".config", "gh"), filepath.Join(userHome(), ".config", "glab-cli"), filepath.Join(userHome(), ".config", "stripe"), filepath.Join(userHome(), ".vercel"), filepath.Join(userHome(), ".supabase"), filepath.Join(userHome(), ".fly"), filepath.Join(userHome(), "Library", "Application Support", "com.vercel.cli"), filepath.Join(runnerHome, "config.json"), filepath.Join(runnerHome, "git"), filepath.Join(runnerHome, "run")} {
 		if !slices.Contains(settings.Sandbox.Filesystem.DenyRead, want) {
 			t.Errorf("denyRead missing expanded path %q: %v", want, settings.Sandbox.Filesystem.DenyRead)
 		}

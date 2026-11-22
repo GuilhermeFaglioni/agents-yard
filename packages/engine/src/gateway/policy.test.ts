@@ -8,6 +8,14 @@ const workdir = '/h/.agents-yard-runner/agents/yardie-abcd1234';
 const home = '/h';
 
 describe('evaluate policy', () => {
+  it('blocks local credential directories for connected CLIs', () => {
+    for (const path of [
+      '~/.config/gh/hosts.yml', '~/.config/glab-cli/config.yml', '~/.vercel/auth.json',
+      '~/Library/Application Support/com.vercel.cli/auth.json', '~/.supabase/access-token',
+      '~/.config/stripe/config.toml', '~/.fly/config.yml',
+    ])
+      expect(evaluate('Read', { file_path: path }, workdir, home).decision).toBe('deny');
+  });
   it('allows native web tools and mounted v7 roots with explicit runner home', () => {
     const runner = '/h/.agents-yard-runner';
     const v7Workdir = `${runner}/orgs/org-1/agents/agent-12345678`;

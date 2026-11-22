@@ -3096,6 +3096,9 @@ it('01-A3: external MCP approval is default and trust bypass is scoped to its se
       'gh auth login',
       'gh alias set x y',
       'gh config set x y',
+      'gh pr merge 123',
+      'gh workflow run ci.yml',
+      'gh api repos/owner/repo --method POST',
       'gh repo list && cat /etc/passwd',
       'gh repo list && cat ~/.config/gh/hosts.yml',
       'gh repo list && jq . ~/segredo',
@@ -3107,6 +3110,7 @@ it('01-A3: external MCP approval is default and trust bypass is scoped to its se
       'sort --com=./x.sh',
       'sort --out=f',
       'grep -f ~/.config/gh/hosts.yml something',
+      'grep -e secret /etc/passwd',
       'grep -R anything',
       'jq -f ~/.config/gh/hosts.yml',
       'jq --from-file=/etc/passwd',
@@ -3117,6 +3121,8 @@ it('01-A3: external MCP approval is default and trust bypass is scoped to its se
       'gh\v repo list',
       'gh\frepo list',
       'gh repo list',
+      ' gh repo list',
+      'gh repo list\n',
       'gh2>&1 repo list',
       'gh "x\\q"',
       'gh &',
@@ -3152,6 +3158,23 @@ it('01-A3: external MCP approval is default and trust bypass is scoped to its se
       behavior: 'deny',
       message: expect.stringContaining('Pedi aprovação'),
     });
+    const withoutTrust = await gateway.permission(
+      { ...ctx, trustedCliCommands: [] },
+      { ...req, tool: 'Bash', input: { command: 'gh auth status', dangerouslyDisableSandbox: true } },
+    );
+    expect(withoutTrust.behavior).not.toBe('allow');
+    await f.db.update(schema.agentRuns).set({ reason: 'verify' }).where(eq(schema.agentRuns.id, ctx.runId));
+    const verifyRun = await gateway.permission(
+      { ...ctx, trustedCliCommands: ['gh'] },
+      { ...req, tool: 'Bash', input: { command: 'gh auth status', dangerouslyDisableSandbox: true } },
+    );
+    expect(verifyRun.behavior).not.toBe('allow');
+    await f.db.update(schema.agents).set({ tools: [] }).where(eq(schema.agents.id, ctx.agentId));
+    const bashDisabled = await gateway.permission(
+      { ...ctx, trustedCliCommands: ['gh'] },
+      { ...req, tool: 'Bash', input: { command: 'gh auth status', dangerouslyDisableSandbox: true } },
+    );
+    expect(bashDisabled.behavior).not.toBe('allow');
     const approvals = await f.db
       .select()
       .from(schema.approvals)

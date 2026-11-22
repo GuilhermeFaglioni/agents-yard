@@ -98,9 +98,201 @@ const trustedReadOnlyUtilities = new Set([
   'echo',
 ]);
 
+const safeUtilityFlags: Record<string, Set<string>> = {
+  grep: new Set([
+    '-i',
+    '-n',
+    '-v',
+    '-w',
+    '-x',
+    '-E',
+    '-F',
+    '-G',
+    '-e',
+    '-m',
+    '-A',
+    '-B',
+    '-C',
+    '--ignore-case',
+    '--line-number',
+    '--invert-match',
+    '--word-regexp',
+    '--extended-regexp',
+    '--fixed-strings',
+    '--basic-regexp',
+    '--regexp',
+    '--max-count',
+    '--after-context',
+    '--before-context',
+    '--context',
+  ]),
+  head: new Set(['-n', '-c', '--lines', '--bytes']),
+  tail: new Set(['-n', '-c', '-f', '--lines', '--bytes', '--follow']),
+  wc: new Set([
+    '-c',
+    '-l',
+    '-w',
+    '-m',
+    '-L',
+    '--bytes',
+    '--chars',
+    '--lines',
+    '--words',
+    '--max-line-length',
+  ]),
+  cut: new Set([
+    '-b',
+    '-c',
+    '-f',
+    '-d',
+    '-s',
+    '--bytes',
+    '--characters',
+    '--fields',
+    '--delimiter',
+    '--only-delimited',
+  ]),
+  sort: new Set([
+    '-b',
+    '-d',
+    '-f',
+    '-g',
+    '-i',
+    '-M',
+    '-n',
+    '-r',
+    '-R',
+    '-u',
+    '-V',
+    '-h',
+    '--ignore-leading-blanks',
+    '--dictionary-order',
+    '--ignore-case',
+    '--general-numeric-sort',
+    '--ignore-nonprinting',
+    '--month-sort',
+    '--numeric-sort',
+    '--reverse',
+    '--random-sort',
+    '--unique',
+    '--version-sort',
+    '--human-numeric-sort',
+  ]),
+  uniq: new Set([
+    '-c',
+    '-d',
+    '-D',
+    '-f',
+    '-i',
+    '-s',
+    '-u',
+    '-w',
+    '--count',
+    '--repeated',
+    '--all-repeated',
+    '--ignore-case',
+    '--unique',
+    '--skip-fields',
+    '--skip-chars',
+    '--check-chars',
+  ]),
+  jq: new Set([
+    '-c',
+    '-r',
+    '-R',
+    '-s',
+    '-n',
+    '-e',
+    '-M',
+    '-S',
+    '-C',
+    '--compact-output',
+    '--raw-output',
+    '--raw-input',
+    '--slurp',
+    '--null-input',
+    '--exit-status',
+    '--monochrome-output',
+    '--sort-keys',
+    '--color-output',
+  ]),
+  ls: new Set([
+    '-a',
+    '-A',
+    '-l',
+    '-h',
+    '-1',
+    '-R',
+    '-t',
+    '-r',
+    '-S',
+    '-d',
+    '--all',
+    '--almost-all',
+    '--long',
+    '--human-readable',
+    '--directory',
+    '--reverse',
+    '--sort=time',
+    '--sort=size',
+  ]),
+  cat: new Set([
+    '-n',
+    '-b',
+    '-s',
+    '-A',
+    '-E',
+    '-T',
+    '-v',
+    '--number',
+    '--number-nonblank',
+    '--squeeze-blank',
+    '--show-all',
+    '--show-ends',
+    '--show-tabs',
+    '--show-nonprinting',
+  ]),
+  echo: new Set(['-n', '-e', '-E']),
+};
+
+const optionValueFlags: Record<string, Set<string>> = {
+  grep: new Set([
+    '-e',
+    '-m',
+    '-A',
+    '-B',
+    '-C',
+    '--regexp',
+    '--max-count',
+    '--after-context',
+    '--before-context',
+    '--context',
+  ]),
+  head: new Set(['-n', '-c', '--lines', '--bytes']),
+  tail: new Set(['-n', '-c', '--lines', '--bytes']),
+  cut: new Set([
+    '-b',
+    '-c',
+    '-f',
+    '-d',
+    '--bytes',
+    '--characters',
+    '--fields',
+    '--delimiter',
+  ]),
+  uniq: new Set([
+    '-f',
+    '-s',
+    '-w',
+    '--skip-fields',
+    '--skip-chars',
+    '--check-chars',
+  ]),
+};
+
 /** Accepts only shell syntax that cannot expand or invoke another command. */
 function trustedCommandSegments(command: string): string[][] | null {
-  if (/\0|[\r\n]|\$|`|<\(/.test(command)) return null;
+  if (/\0|[^\S \t]|\$|`/.test(command)) return null;
   const segments: string[][] = [];
   let words: string[] = [];
   let word = '';
@@ -120,7 +312,7 @@ function trustedCommandSegments(command: string): string[][] | null {
   };
   const redirectionEndsHere = (end: number) =>
     end === command.length ||
-    /\s/.test(command[end] ?? '') ||
+    /[ \t]/.test(command[end] ?? '') ||
     ['&&', '||', ';', '|'].some((op) => command.startsWith(op, end));
   for (let i = 0; i < command.length; i++) {
     const char = command[i] ?? '';
@@ -128,7 +320,7 @@ function trustedCommandSegments(command: string): string[][] | null {
       if (char === quote) quote = null;
       else if (char === '\\' && quote === '"') {
         const next = command[++i];
-        if (next === undefined) return null;
+        if (next !== '"' && next !== '\\') return null;
         word += next;
       } else word += char;
       started = true;
@@ -139,11 +331,12 @@ function trustedCommandSegments(command: string): string[][] | null {
       started = true;
       continue;
     }
-    if (/\s/.test(char)) {
+    if (/[ \t]/.test(char)) {
       flushWord();
       continue;
     }
     if (
+      !started &&
       command.startsWith('2>&1', i) &&
       redirectionEndsHere(i + '2>&1'.length)
     ) {
@@ -152,19 +345,21 @@ function trustedCommandSegments(command: string): string[][] | null {
       continue;
     }
     if (
-      command.startsWith('>/dev/null', i) &&
-      redirectionEndsHere(i + '>/dev/null'.length)
-    ) {
-      flushWord();
-      i += '>/dev/null'.length - 1;
-      continue;
-    }
-    if (
+      !started &&
       command.startsWith('2>/dev/null', i) &&
       redirectionEndsHere(i + '2>/dev/null'.length)
     ) {
       flushWord();
       i += '2>/dev/null'.length - 1;
+      continue;
+    }
+    if (
+      !started &&
+      command.startsWith('>/dev/null', i) &&
+      redirectionEndsHere(i + '>/dev/null'.length)
+    ) {
+      flushWord();
+      i += '>/dev/null'.length - 1;
       continue;
     }
     if (command.startsWith('&&', i) || command.startsWith('||', i)) {
@@ -176,7 +371,7 @@ function trustedCommandSegments(command: string): string[][] | null {
       if (!flushSegment()) return null;
       continue;
     }
-    if (/[&><(){}*?\[\]]/.test(char)) return null;
+    if (/[&><(){}*?\[\]~]/.test(char)) return null;
     if (char === '\\') {
       const next = command[++i];
       if (next === undefined) return null;
@@ -192,28 +387,221 @@ function trustedCommandSegments(command: string): string[][] | null {
   return segments;
 }
 
-function isTrustedCommandSequence(command: string, trustedCommands: string[]) {
+function isTrustedCommandSequence(
+  command: string,
+  trustedCommands: string[],
+  workdir: string,
+  home: string,
+) {
   const segments = trustedCommandSegments(command);
   if (!segments) return null;
   const valid = segments.every((words, index) => {
     const executable = words[0];
     if (!executable) return false;
-    if (trustedCommands.includes(executable)) return true;
+    if (trustedCommands.includes(executable))
+      return safeTrustedCliArgs(words, workdir, home);
     if (index === 0 || !trustedReadOnlyUtilities.has(executable)) return false;
-    return !words
-      .slice(1)
-      .some(
-        (arg) =>
-          /^(?:-exec(?:dir)?(?:=|$)|--exec(?:dir)?(?:=|$)|-delete$|--delete$|--output(?:=|$)|--compress-program(?:=|$)|--shell(?:=|$))/.test(
-            arg,
-          ) ||
-          (executable === 'sort' &&
-            (/^-o(?:$|.)/.test(arg) ||
-              /^-T(?:$|.)/.test(arg) ||
-              arg.startsWith('--temporary-directory'))),
-      );
+    return safeUtilityArgs(words, workdir, home);
   });
   return valid ? segments : null;
+}
+
+function safeTrustedCliArgs(words: string[], workdir: string, home: string) {
+  const cli = words[0] ?? '';
+  const args = words.slice(1);
+  const blockedByCli: Record<string, Set<string>> = {
+    gh: new Set([
+      'auth token',
+      'auth login',
+      'auth logout',
+      'auth refresh',
+      'auth setup-git',
+      'alias',
+      'extension',
+      'config set',
+      'pr create', 'pr edit', 'pr close', 'pr reopen', 'pr merge', 'pr review',
+      'issue create', 'issue edit', 'issue close', 'issue reopen', 'issue comment',
+      'repo create', 'repo delete', 'repo edit', 'workflow run', 'workflow enable',
+      'workflow disable', 'run rerun', 'run cancel', 'release create',
+      'release edit', 'release delete', 'pr comment', 'pr ready', 'api',
+    ]),
+    glab: new Set([
+      'auth token',
+      'auth login',
+      'auth logout',
+      'alias',
+      'config set',
+      'ci run',
+      'variable set',
+      'mr create', 'mr merge', 'mr close', 'mr approve', 'issue create',
+      'issue close', 'repo create', 'repo delete', 'pipeline retry', 'api',
+    ]),
+    vercel: new Set([
+      'login',
+      'logout',
+      'env pull',
+      'env add',
+      'env rm',
+      'env remove',
+      'deploy', 'project add', 'project rm', 'project remove',
+    ]),
+    supabase: new Set([
+      'login',
+      'logout',
+      'auth token',
+      'secrets set',
+      'secrets unset',
+      'db push', 'db reset', 'migration up', 'migration repair',
+      'functions deploy', 'projects create',
+    ]),
+    stripe: new Set(['login', 'logout', 'listen', 'trigger', 'webhooks listen']),
+    fly: new Set([
+      'auth token', 'ssh', 'console', 'deploy', 'launch', 'scale',
+      'secrets set', 'secrets import', 'apps destroy',
+    ]),
+  };
+  if (
+    blockedByCli[cli]?.has(args.slice(0, 2).join(' ')) ||
+    blockedByCli[cli]?.has(args[0] ?? '')
+  )
+    return false;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] ?? '';
+    if (
+      /^(?:--input|--body-file|--file|--output|--from-file|--rawfile|--slurpfile)(?:=|$)/.test(
+        arg,
+      )
+    )
+      return false;
+    if (/^-F(?:$|.)/.test(arg) || /^--field(?:=|$)/.test(arg)) {
+      const value = arg.startsWith('--field=')
+        ? arg.slice('--field='.length)
+        : arg === '-F' || arg === '--field'
+          ? (args[i + 1] ?? '')
+          : arg.startsWith('-F') && arg.includes('=')
+            ? arg.slice(arg.indexOf('=') + 1)
+            : arg.startsWith('-F=')
+              ? arg.slice(3)
+              : arg.startsWith('-F')
+                ? arg.slice(2)
+                : '';
+      if (value.startsWith('@')) return false;
+    }
+    if (arg.startsWith('@') && !readPathAllowed(arg.slice(1), workdir, home))
+      return false;
+    const valuePath = /^--[^=]+=/.test(arg)
+      ? arg.slice(arg.indexOf('=') + 1)
+      : '';
+    if (
+      valuePath &&
+      !readPathAllowed(
+        valuePath.startsWith('@') ? valuePath.slice(1) : valuePath,
+        workdir,
+        home,
+      )
+    )
+      return false;
+    const pathArgument = arg.startsWith('@') ? arg.slice(1) : arg;
+    if (pathArgument !== '-' && !readPathAllowed(pathArgument, workdir, home))
+      return false;
+    const attachedShortValue = /^-[A-Za-z](.+)$/.exec(arg)?.[1] ?? '';
+    if (
+      attachedShortValue &&
+      /(?:^@|^~\/|^\.\.?\/|\/)/.test(attachedShortValue)
+    ) {
+      if (
+        attachedShortValue.startsWith('@') ||
+        !readPathAllowed(attachedShortValue, workdir, home)
+      )
+        return false;
+    }
+  }
+  return Boolean(cli);
+}
+
+function isPathLike(value: string) {
+  return /^(?:\/|~\/|\.\.?\/|@)/.test(value);
+}
+function readPathAllowed(path: string, workdir: string, home: string) {
+  const result = evaluate('Read', { file_path: path }, workdir, home);
+  return result.decision === 'allow';
+}
+
+function safeUtilityArgs(words: string[], workdir: string, home: string) {
+  const utility = words[0] ?? '';
+  const allowed = safeUtilityFlags[utility];
+  if (!allowed) return false;
+  const args = words.slice(1);
+  const grepHasExplicitPattern = utility === 'grep' && args.some(
+    (arg) => arg === '-e' || arg.startsWith('-e') || arg === '--regexp' || arg.startsWith('--regexp='),
+  );
+  const positional: string[] = [];
+  const values = optionValueFlags[utility] ?? new Set<string>();
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] ?? '';
+    if (/^-\d+$/.test(arg)) continue;
+    if (arg.startsWith('-') && arg !== '-') {
+      const eq = arg.indexOf('=');
+      const flag = eq >= 0 ? arg.slice(0, eq) : arg;
+      if (eq >= 0) {
+        if (!allowed.has(flag)) return false;
+        const v = arg.slice(eq + 1);
+        if (
+          isPathLike(v) &&
+          !readPathAllowed(v.startsWith('@') ? v.slice(1) : v, workdir, home)
+        )
+          return false;
+        continue;
+      }
+      if (arg.startsWith('--')) {
+        if (!allowed.has(arg)) return false;
+        if (values.has(arg)) {
+          const v = args[++i];
+          if (v === undefined) return false;
+          if (
+            isPathLike(v) &&
+            !readPathAllowed(v.startsWith('@') ? v.slice(1) : v, workdir, home)
+          )
+            return false;
+        }
+        continue;
+      }
+      const cluster = arg.slice(1);
+      let consumes = false;
+      for (let j = 0; j < cluster.length; j++) {
+        const f = `-${cluster[j]}`;
+        if (!allowed.has(f)) return false;
+        if (values.has(f)) {
+          let v = cluster.slice(j + 1);
+          if (!v) v = args[++i] ?? '';
+          if (!v) return false;
+          if (
+            isPathLike(v) &&
+            !readPathAllowed(v.startsWith('@') ? v.slice(1) : v, workdir, home)
+          )
+            return false;
+          consumes = true;
+          break;
+        }
+      }
+      if (consumes) continue;
+    }
+    positional.push(arg);
+  }
+  if (utility === 'uniq' && positional.length > 1) return false;
+  const candidates =
+    utility === 'jq'
+      ? positional.slice(1)
+      : utility === 'grep'
+        ? grepHasExplicitPattern ? positional : positional.slice(1)
+        : utility === 'echo'
+          ? []
+          : positional;
+  return candidates.every(
+    (v) =>
+      v === '-' ||
+      readPathAllowed(v.startsWith('@') ? v.slice(1) : v, workdir, home),
+  );
 }
 
 export type GatewayEvents = {
@@ -1053,10 +1441,12 @@ export function createToolGateway(deps: {
     if (req.tool === 'Bash' && ctx.trustedCliCommands?.length) {
       const input = asRecord(req.input);
       const command =
-        typeof input.command === 'string' ? input.command.trim() : '';
+        typeof input.command === 'string' ? input.command : '';
       const segments = isTrustedCommandSequence(
         command,
         ctx.trustedCliCommands,
+        req.workdir,
+        req.home,
       );
       if (segments) {
         const [[agent], [run]] = await Promise.all([
@@ -1084,28 +1474,11 @@ export function createToolGateway(deps: {
               ),
             ),
         ]);
-        const policyAllows = segments.every((words) => {
-          const segmentCommand = words
-            .map((word) => `'${word.replaceAll("'", "'\\''")}'`)
-            .join(' ');
-          const policy = evaluate(
-            'Bash',
-            {
-              ...input,
-              command: segmentCommand,
-              dangerouslyDisableSandbox: true,
-            },
-            req.workdir,
-            req.home,
-          );
-          return policy.decision !== 'deny';
-        });
         if (
           run?.status === 'running' &&
           run.agentId === ctx.agentId &&
           run.reason !== 'verify' &&
-          (agent?.tools ?? []).includes('Bash') &&
-          policyAllows
+          (agent?.tools ?? []).includes('Bash')
         )
           return {
             behavior: 'allow' as const,

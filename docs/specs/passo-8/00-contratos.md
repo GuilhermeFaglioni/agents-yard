@@ -139,11 +139,18 @@ Migração `0023_*` ou posterior (`0021` foi usada pela fatia 01):
   aprovação somente quando o primeiro segmento é um CLI confiável vinculado e cada segmento
   restante é CLI confiável vinculado ou utilitário somente-leitura da allowlist fechada (`grep`,
   `head`, `tail`, `wc`, `sort`, `uniq`, `cut`, `jq`, `ls`, `cat`, `echo`). Aceita `&&`, `||`, `;`,
-  `|`, aspas simples/duplas sem expansão e apenas `2>&1`, `>/dev/null`, `2>/dev/null`; expansão,
-  redirecionamentos fora dessa lista, utilitários/flags perigosos ou segmentos desconhecidos exigem
-  aprovação. Cada CLI continua sujeito à reavaliação da policy com `dangerouslyDisableSandbox:true`;
-  a autorização final mantém sandbox ligado. CLI confiável pode ser chamado diretamente; o agente
-  não deve pedir `dangerouslyDisableSandbox` quando rede ou escrita fora da pasta não forem necessárias.
+  `|`, aspas simples/duplas sem expansão e apenas `2>&1`, `>/dev/null`, `2>/dev/null`. O parser
+  rejeita whitespace não ASCII comum, expansão, globbing sem aspas simples e redirecionamentos fora
+  dessa lista. Utilitários usam allowlist estrita de opções completas; abreviações GNU, clusters com
+  letras não autorizadas, opções de escrita/execução e operandos de escrita exigem aprovação. `uniq`
+  aceita no máximo um arquivo posicional. `grep` não aceita `-f`, `--file`, `-r` ou `-R`; `jq` não
+  aceita carregamento de programas/arquivos (`-f`, `--from-file`, `--rawfile`, `--slurpfile`, `-L`,
+  `--args`). Argumentos de caminho são avaliados como `Read` e só dispensam aprovação quando a
+  policy retorna `allow`; credenciais de CLIs e caminhos externos exigem aprovação ou são negados
+  pela policy. Subcomandos administrativos e opções de leitura de arquivo de CLIs cadastradas
+  (incluindo `auth token/login/logout`, `alias`, `extension`, `config set`, `--input`, `--body-file`
+  e campos `@arquivo`) seguem o fluxo normal de aprovação. A autorização final mantém sandbox ligado.
+  O prompt instrui a não desabilitar o sandbox nem usar CLI confiável para ler arquivos não autorizados.
 - `exec.LookPath` confirma binário no runner; missing significa CLI não utilizável e nenhuma
   credencial é injetada.
 - `verify` continua read-only: sem Bash, Edit, Write, Web, MCP externo ou CLI; lê somente raízes

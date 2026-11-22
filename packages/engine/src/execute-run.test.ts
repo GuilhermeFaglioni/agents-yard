@@ -34,6 +34,20 @@ it('R1: tool summaries hide machine-specific absolute paths', () => {
 it('03-A3: turns carry eligible skill data out of the prompt and record one successful SKILL.md read', async () => {
   const f = await createEngineFixture();
   try {
+    const cliToolId = newId();
+    await f.db.insert(schema.cliTools).values({
+      id: cliToolId,
+      orgId: f.orgId,
+      name: 'GitHub CLI',
+      command: 'gh',
+      description: 'CLI confiável para GitHub',
+      envCiphertext: '',
+      trusted: true,
+    });
+    await f.db.insert(schema.agentCliTools).values({
+      agentId: f.yardieId,
+      cliToolId,
+    });
     const skillId = newId();
     await f.db.insert(schema.skills).values({
       id: skillId,
@@ -109,6 +123,7 @@ it('03-A3: turns carry eligible skill data out of the prompt and record one succ
       },
     ]);
     expect(actualTurn?.systemPrompt).toContain('Review: When reviewing');
+    expect(actualTurn?.systemPrompt).toContain('CLI confiável só libera comandos compostos');
     expect(actualTurn?.systemPrompt).toContain(
       `../../skills/${skillId}/SKILL.md`,
     );
