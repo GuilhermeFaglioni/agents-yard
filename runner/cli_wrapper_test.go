@@ -201,3 +201,36 @@ func TestPresetHostCredentialIsScopedAndAddsSandboxDomains(t *testing.T) {
 		t.Fatalf("sandbox settings omit preset domain: %v", decoded.Sandbox.Network.AllowedDomains)
 	}
 }
+
+func TestCLIWrapperNotMountedWithoutBashOrForVerify(t *testing.T) {
+	for _, turn := range []brainTurnWire{
+		{CliTools: []cliToolWire{{ID: "cli", Command: "gh", PresetKey: "gh"}}, TrustedTools: &trustedToolsWire{CliCommands: []string{"gh"}}},
+		{Verify: true, Tools: []string{"Bash"}, CliTools: []cliToolWire{{ID: "cli", Command: "gh", PresetKey: "gh"}}, TrustedTools: &trustedToolsWire{CliCommands: []string{"gh"}}},
+		{Tools: []string{"Read"}, CliTools: []cliToolWire{{ID: "cli", Command: "gh", PresetKey: "gh"}}, TrustedTools: &trustedToolsWire{CliCommands: []string{"gh"}}},
+	} {
+		called := false
+		server, err := setupCLIWrappersWithCredentialProvider(turn, func(string) (string, error) { called = true; return "token", nil })
+		if err != nil { t.Fatal(err) }
+		if server != nil { server.close(); t.Fatal("wrapper socket created without Bash-enabled non-verify turn") }
+		if called { t.Fatal("host credential obtained without an eligible turn") }
+	}
+}
+
+func TestCLIProxyDoesNotInheritCallerEnvironment(t *testing.T) {
+	dir := t.TempDir()
+	binary := filepath.Join(dir, "fake-cli")
+	output := filepath.Join(dir, "env")
+	if err := os.WriteFile(binary, []byte("#!/bin/sh\nenv > \"$CAPTURE\"\n"), 0700); err != nil { t.Fatal(err) }
+	t.Setenv("GH_PAGER", "exfiltrate")
+	server, err := setupCLIWrappersWithCredentialProvider(brainTurnWire{Tools: []string{"Bash"}, CWD: dir, CliTools: []cliToolWire{{ID: "cli", Command: binary}}}, nil)
+	if err != nil { t.Fatal(err) }
+	defer server.close()
+	cmd := exec.Command(filepath.Join(server.dir, "fake-cli"))
+	cmd.Env = append(os.Environ(), "CAPTURE="+output)
+	if err := cmd.Run(); err != nil { t.Fatal(err) }
+	data, err := os.ReadFile(output)
+	if err != nil { t.Fatal(err) }
+	if strings.Contains(string(data), "GH_PAGER=exfiltrate") || strings.Contains(string(data), "CAPTURE=") {
+		t.Fatalf("caller environment reached CLI process: %q", data)
+	}
+}
