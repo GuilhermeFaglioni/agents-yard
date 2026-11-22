@@ -26,6 +26,7 @@ import { Switch } from '../ui/Switch';
 import { Tag } from '../ui/Tag';
 import { useToast } from '../ui/Toast';
 import { draftSig, EditPanel } from './settings/parts';
+import { TrustedUnlinkedStrip } from './TrustedUnlinked';
 
 let rowSeq = 0;
 export const newRow = (over: Partial<SecretRow> = {}): SecretRow => ({
@@ -765,6 +766,13 @@ export function McpEditor({
           original={server}
           advancedOutside={readOnly}
         />
+        <TrustedUnlinkedStrip
+          api={api}
+          orgId={orgId}
+          kind="mcp"
+          row={server}
+          readOnly={readOnly}
+        />
       </div>
       {confirm && (
         <Dialog
@@ -1174,6 +1182,13 @@ export function CliEditor({
               )}
             </span>
           }
+        />
+        <TrustedUnlinkedStrip
+          api={api}
+          orgId={orgId}
+          kind="cli"
+          row={tool}
+          readOnly={readOnly}
         />
       </div>
       {confirm && (

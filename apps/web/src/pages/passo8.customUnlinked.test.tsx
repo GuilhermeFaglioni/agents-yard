@@ -46,7 +46,9 @@ describe('conector personalizado confiável sem agentes (web)', () => {
     view(base, 'clis');
     await openRow('Fly');
     const panel = await screen.findByTestId('edit-panel');
-    expect(await within(panel).findByText(T('connTrustedUnlinked'))).toBeTruthy();
+    expect(
+      await within(panel).findByText(T('connTrustedUnlinked')),
+    ).toBeTruthy();
     fireEvent.click(
       within(panel).getByRole('button', { name: T('connLinkAgents') }),
     );
@@ -73,7 +75,9 @@ describe('conector personalizado confiável sem agentes (web)', () => {
     view(base, 'mcps');
     await openRow('Meu MCP');
     const panel = await screen.findByTestId('edit-panel');
-    expect(await within(panel).findByText(T('connTrustedUnlinked'))).toBeTruthy();
+    expect(
+      await within(panel).findByText(T('connTrustedUnlinked')),
+    ).toBeTruthy();
     expect(
       within(panel).getByRole('button', { name: T('connLinkAgents') }),
     ).toBeTruthy();

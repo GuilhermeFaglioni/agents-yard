@@ -43,6 +43,12 @@ import {
   useRefresh,
 } from './ConnectionsSettings';
 import {
+  AgentPicker,
+  linkedIdsOf,
+  TrustedUnlinkedStrip,
+  trustedUnlinked,
+} from './TrustedUnlinked';
+import {
   draftSig,
   EditPanel,
   ErrorBar,
@@ -329,53 +335,6 @@ function ModalHead({ preset }: { preset: ConnectorPresetDTO }) {
   );
 }
 
-/** Checkboxes de agentes (multi). Sem vínculo por padrão: ninguém ganha o conector sem escolher. */
-function AgentPicker({
-  agents,
-  value,
-  onChange,
-  legend,
-}: {
-  agents: AgentDTO[];
-  value: string[];
-  onChange: (ids: string[]) => void;
-  legend: string;
-}) {
-  const { t } = useTranslation();
-  return (
-    <fieldset className="ay-chklist" data-testid="agent-picker">
-      <legend>{legend}</legend>
-      {agents.length === 0 && (
-        <small className="ay-hint-inline">{t('connAgentsPickNone')}</small>
-      )}
-      {agents.map((a) => {
-        const on = value.includes(a.id);
-        return (
-          <label className={`ay-chk${on ? ' on' : ''}`} key={a.id}>
-            <input
-              type="checkbox"
-              checked={on}
-              onChange={() =>
-                onChange(
-                  on ? value.filter((id) => id !== a.id) : [...value, a.id],
-                )
-              }
-            />
-            <AgentAvatar
-              config={avatarConfig(a.avatar)}
-              seed={a.id}
-              state="idle"
-              size={24}
-              label={a.name}
-            />
-            {a.name}
-          </label>
-        );
-      })}
-    </fieldset>
-  );
-}
-
 /** Passo de agentes do modal de instalação; avisa quando é confiável e ninguém foi escolhido. */
 function AgentsStep({
   agents,
@@ -406,75 +365,6 @@ function AgentsStep({
         </div>
       )}
     </section>
-  );
-}
-
-/** Vincula agentes a um conector já instalado (adiciona ao conjunto atual de cada agente). */
-function LinkAgentsModal({
-  api,
-  orgId,
-  kind,
-  rowId,
-  name,
-  agents,
-  onClose,
-}: {
-  api: ChatApi;
-  orgId: string;
-  kind: 'mcp' | 'cli';
-  rowId: string;
-  name: string;
-  agents: AgentDTO[];
-  onClose: () => void;
-}) {
-  const { t } = useTranslation();
-  const toast = useToast();
-  const refresh = useRefresh(orgId);
-  const [ids, setIds] = useState<string[]>([]);
-  const [busy, setBusy] = useState(false);
-  const candidates = agents.filter(
-    (a) => !(kind === 'mcp' ? a.mcpServerIds : a.cliToolIds).includes(rowId),
-  );
-  const submit = async () => {
-    setBusy(true);
-    try {
-      for (const a of candidates.filter((c) => ids.includes(c.id)))
-        if (kind === 'mcp')
-          await api.setAgentMcpServers(orgId, a.id, [...a.mcpServerIds, rowId]);
-        else await api.setAgentCliTools(orgId, a.id, [...a.cliToolIds, rowId]);
-      refresh();
-      toast.push({ tone: 'ok', text: t('connLinked', { name }) });
-      onClose();
-    } catch {
-      refresh();
-      toast.push({ tone: 'bad', text: t('connLinkFailed') });
-      setBusy(false);
-    }
-  };
-  return (
-    <Modal title={t('connLinkTitle', { name })} onClose={onClose}>
-      <div className="ay-stack-form">
-        <AgentPicker
-          agents={candidates}
-          value={ids}
-          onChange={setIds}
-          legend={t('connAgentsPickTitle')}
-        />
-      </div>
-      <div className="ay-modal-actions">
-        <Button variant="ghost" onClick={onClose}>
-          {t('cancel')}
-        </Button>
-        <Button
-          variant="primary"
-          loading={busy}
-          disabled={ids.length === 0}
-          onClick={() => void submit()}
-        >
-          {t('connLink')}
-        </Button>
-      </div>
-    </Modal>
   );
 }
 
@@ -956,25 +846,6 @@ function AgentsUsing({ agents }: { agents: AgentDTO[] }) {
   );
 }
 
-/** Agentes vinculados ao conector: o DTO manda `linkedAgentIds`; sem ele, deduz dos vínculos dos agentes. */
-function linkedIdsOf(
-  row: McpServerDTO | CliToolDTO,
-  kind: 'mcp' | 'cli',
-  agents: AgentDTO[] | undefined,
-): string[] | undefined {
-  if (row.linkedAgentIds) return row.linkedAgentIds;
-  return agents
-    ?.filter((a) =>
-      (kind === 'mcp' ? a.mcpServerIds : a.cliToolIds).includes(row.id),
-    )
-    .map((a) => a.id);
-}
-const trustedUnlinked = (
-  row: McpServerDTO | CliToolDTO,
-  kind: 'mcp' | 'cli',
-  agents: AgentDTO[] | undefined,
-) => row.trusted && linkedIdsOf(row, kind, agents)?.length === 0;
-
 type Swap = { on: boolean; value: string };
 
 /** Painel do preset instalado: fixos 🔒, nome, segredos "•••• definido"/Trocar, confiável, agentes e Remover. */
@@ -1120,7 +991,6 @@ function PresetPanel({
         ? a.mcpServerIds.includes(row.id)
         : a.cliToolIds.includes(row.id),
   );
-  const [linking, setLinking] = useState(false);
   return (
     <EditPanel
       title={row.name}
@@ -1281,38 +1151,16 @@ function PresetPanel({
             🔑 {t('connGitBand')}
           </div>
         )}
-        {trustedUnlinked(row, preset.kind, agents) && (
-          <div
-            className="ay-strip warn"
-            role="note"
-            data-testid="trusted-unlinked"
-          >
-            <span aria-hidden="true">⚠</span>{' '}
-            <span>{t('connTrustedUnlinked')}</span>
-            {!readOnly && (
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => setLinking(true)}
-              >
-                {t('connLinkAgents')}
-              </Button>
-            )}
-          </div>
-        )}
-        <AgentsUsing agents={users} />
-      </div>
-      {linking && (
-        <LinkAgentsModal
+        <TrustedUnlinkedStrip
           api={api}
           orgId={orgId}
           kind={preset.kind}
-          rowId={row.id}
-          name={row.name}
-          agents={agents ?? []}
-          onClose={() => setLinking(false)}
+          row={row}
+          readOnly={readOnly}
+          agents={agents}
         />
-      )}
+        <AgentsUsing agents={users} />
+      </div>
       {confirm && (
         <Dialog
           title={t('connRemoveDialogTitle', { name: row.name })}
