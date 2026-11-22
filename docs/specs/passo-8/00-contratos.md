@@ -135,22 +135,32 @@ Migração `0023_*` ou posterior (`0021` foi usada pela fatia 01):
 - `Bash`, `Edit` e `Write` passam pela decisão do gateway. Ferramentas MCP externas pedem
   aprovação por padrão; `mcpServerId` em `trustedTools` dispensa aprovação apenas daquele servidor.
   Ferramentas nativas `mcp__yard__*` mantêm política atual.
-- CLI exige `Bash` habilitado. CLI não confiável segue aprovação Bash normal. CLI confiável dispensa
-  aprovação somente quando o primeiro segmento é um CLI confiável vinculado e cada segmento
-  restante é CLI confiável vinculado ou utilitário somente-leitura da allowlist fechada (`grep`,
-  `head`, `tail`, `wc`, `sort`, `uniq`, `cut`, `jq`, `ls`, `cat`, `echo`). Aceita `&&`, `||`, `;`,
-  `|`, aspas simples/duplas sem expansão e apenas `2>&1`, `>/dev/null`, `2>/dev/null`. O parser
-  rejeita whitespace não ASCII comum, expansão, globbing sem aspas simples e redirecionamentos fora
-  dessa lista. Utilitários usam allowlist estrita de opções completas; abreviações GNU, clusters com
-  letras não autorizadas, opções de escrita/execução e operandos de escrita exigem aprovação. `uniq`
-  aceita no máximo um arquivo posicional. `grep` não aceita `-f`, `--file`, `-r` ou `-R`; `jq` não
-  aceita carregamento de programas/arquivos (`-f`, `--from-file`, `--rawfile`, `--slurpfile`, `-L`,
-  `--args`). Argumentos de caminho são avaliados como `Read` e só dispensam aprovação quando a
-  policy retorna `allow`; credenciais de CLIs e caminhos externos exigem aprovação ou são negados
-  pela policy. Subcomandos administrativos e opções de leitura de arquivo de CLIs cadastradas
-  (incluindo `auth token/login/logout`, `alias`, `extension`, `config set`, `--input`, `--body-file`
-  e campos `@arquivo`) seguem o fluxo normal de aprovação. A autorização final mantém sandbox ligado.
-  O prompt instrui a não desabilitar o sandbox nem usar CLI confiável para ler arquivos não autorizados.
+- CLI exige `Bash` habilitado. CLI não confiável segue aprovação Bash normal. Para os seis presets
+  (`gh`, `glab`, `vercel`, `supabase`, `stripe`, `fly`), a dispensa de aprovação usa allowlist
+  estrita de subcomandos somente-leitura. `gh`: `repo list/view/search`, `pr list/view/status/diff/checks`,
+  `issue list/view/status`, `run list/view`, `release list/view`, `search`, `status` e `auth status`;
+  `glab`: `repo list/view`, `mr list/view`, `issue list/view`, `ci list`, `pipeline list`, `auth status`;
+  `vercel`: `ls`, `inspect`, `whoami`, `logs`; `supabase`: `projects list`, `status`; `stripe`:
+  `get`, `list`, `products list`, `customers list`; `fly`: `status`, `apps list`, `info`. Comandos sem
+  subcomando e qualquer subcomando fora da lista pedem aprovação. CLI custom (sem preset) só pode
+  dispensar aprovação em comando simples, sem composição.
+- `Bash`, `Edit` e `Write` passam pela decisão do gateway. Ferramentas MCP externas pedem aprovação
+  por padrão; `mcpServerId` em `trustedTools` dispensa aprovação apenas daquele servidor. Ferramentas
+  nativas `mcp__yard__*` mantêm política atual. Para sequência composta, cada segmento precisa ser
+  CLI confiável ou utilitário somente-leitura da allowlist (`grep`, `head`, `tail`, `wc`, `sort`,
+  `uniq`, `cut`, `jq`, `ls`, `cat`, `echo`). Aceita `&&`, `||`, `;`, `|`, aspas sem expansão e apenas
+  redirecionamentos `2>&1`, `>/dev/null`, `2>/dev/null`. `--` em argumentos de CLI confiável, flags
+  de escrita de clone (`-u`, `--upload-pack`, `-c`, `--config`, `--template`) e argumentos contendo
+  `@caminho` exigem aprovação. Após `gh/glab repo clone`, só se permite `ls` para inspecionar nomes;
+  utilitários que leem conteúdo de arquivos não são permitidos na sequência.
+- Utilitários usam allowlist estrita de opções completas; abreviações GNU, opções de escrita/execução
+  e operandos de escrita exigem aprovação. `grep` precisa padrão explícito e não aceita `-f`,
+  `--file`, `-r` ou `-R`. `jq` não aceita carregamento de programas/arquivos (`-f`, `--from-file`,
+  `--rawfile`, `--slurpfile`, `-L`, `--args`) nem expressões com `env`, `$ENV`, `input_filename`,
+  `import`, `include`, `input`, `inputs`, `debug`, `stderr`, `getpath`, `$__loc__`, `__prog_args`
+  ou `@sh`. Argumentos de caminho são avaliados como `Read` e só dispensam aprovação quando a policy
+  retorna `allow`; credenciais de CLIs e caminhos externos exigem aprovação ou são negados pela
+  policy. A autorização final mantém sandbox ligado.
 - `exec.LookPath` confirma binário no runner; missing significa CLI não utilizável e nenhuma
   credencial é injetada.
 - `verify` continua read-only: sem Bash, Edit, Write, Web, MCP externo ou CLI; lê somente raízes

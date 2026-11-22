@@ -3986,37 +3986,6 @@ export function createApp({
       await publishTeamEvent({ type: 'agent.updated', orgId, agentId });
     return c.json(await cliDTOWithLinks(row), 201);
   });
-  const cliAvailability = async (
-    orgId: string,
-    cliToolId: string,
-    agentId: string | undefined,
-    updatedAt: Date,
-  ): Promise<'installed' | 'missing' | 'unknown'> => {
-    if (!agentId) return 'unknown';
-    const [agent] = await db
-      .select({ machineId: schema.agents.machineId })
-      .from(schema.agents)
-      .where(
-        and(
-          eq(schema.agents.id, agentId),
-          eq(schema.agents.orgId, orgId),
-          isNull(schema.agents.deletedAt),
-        ),
-      );
-    if (!agent?.machineId) return 'unknown';
-    const [status] = await db
-      .select()
-      .from(schema.cliToolMachineStatus)
-      .where(
-        and(
-          eq(schema.cliToolMachineStatus.cliToolId, cliToolId),
-          eq(schema.cliToolMachineStatus.machineId, agent.machineId),
-        ),
-      );
-    return status && status.checkedAt >= updatedAt
-      ? (status.availability as 'installed' | 'missing')
-      : 'unknown';
-  };
   app.get('/api/orgs/:orgId/cli-tools', async (c) => {
     const orgId = c.req.param('orgId');
     await requireOrg(orgId, c.get('session').user.id);
@@ -4026,14 +3995,25 @@ export function createApp({
       .where(eq(schema.cliTools.orgId, orgId));
     const agentId = c.req.query('agentId');
     const availability = new Map<string, 'installed' | 'missing' | 'unknown'>();
-    await Promise.all(
-      rows.map(async (row) =>
-        availability.set(
-          row.id,
-          await cliAvailability(orgId, row.id, agentId, row.updatedAt),
-        ),
-      ),
-    );
+    for (const row of rows) availability.set(row.id, 'unknown');
+    if (agentId && rows.length) {
+      const [agent] = await db
+        .select({ machineId: schema.agents.machineId })
+        .from(schema.agents)
+        .where(and(eq(schema.agents.id, agentId), eq(schema.agents.orgId, orgId), isNull(schema.agents.deletedAt)));
+      if (agent?.machineId) {
+        const statuses = await db.select().from(schema.cliToolMachineStatus).where(and(
+          inArray(schema.cliToolMachineStatus.cliToolId, rows.map(({ id }) => id)),
+          eq(schema.cliToolMachineStatus.machineId, agent.machineId),
+        ));
+        const byCli = new Map(statuses.map((status) => [status.cliToolId, status]));
+        for (const row of rows) {
+          const status = byCli.get(row.id);
+          if (status && status.checkedAt >= row.updatedAt)
+            availability.set(row.id, status.availability as 'installed' | 'missing');
+        }
+      }
+    }
     return c.json({ cliTools: await cliDTOsWithLinks(rows, availability) });
   });
   app.post('/api/orgs/:orgId/cli-tools', async (c) => {

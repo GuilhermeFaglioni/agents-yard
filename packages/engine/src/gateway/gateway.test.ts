@@ -3045,7 +3045,7 @@ it('01-A3: external MCP approval is default and trust bypass is scoped to its se
     );
     expect(trusted).toMatchObject({ behavior: 'allow' });
     const trustedCLI = await gateway.permission(
-      { ...ctx, trustedCliCommands: ['gh'] },
+      { ...ctx, trustedCliCommands: ['gh'], trustedCliPresetKeys: { gh: 'gh' } },
       {
         tool: 'Bash',
         input: { command: 'gh auth status', dangerouslyDisableSandbox: true },
@@ -3061,9 +3061,10 @@ it('01-A3: external MCP approval is default and trust bypass is scoped to its se
       'gh repo search "fitburn && test"',
       "gh repo list --limit 100 --json nameWithOwner -q '.[].nameWithOwner' 2>&1 | grep -i fitburn",
       'gh repo clone GuilhermeFaglioni/fitburn 2>&1 && ls fitburn | head -20',
+      'gh repo list && ls --sort=time',
     ]) {
       const compoundCLI = await gateway.permission(
-        { ...ctx, trustedCliCommands: ['gh'] },
+        { ...ctx, trustedCliCommands: ['gh'], trustedCliPresetKeys: { gh: 'gh' } },
         {
           tool: 'Bash',
           input: { command, dangerouslyDisableSandbox: true },
@@ -3148,7 +3149,7 @@ it('01-A3: external MCP approval is default and trust bypass is scoped to its se
       'gh <<EOF',
     ]) {
       const denied = await gateway.permission(
-        { ...ctx, trustedCliCommands: ['gh'] },
+        { ...ctx, trustedCliCommands: ['gh'], trustedCliPresetKeys: { gh: 'gh' } },
         {
           ...req,
           tool: 'Bash',
@@ -3182,13 +3183,13 @@ it('01-A3: external MCP approval is default and trust bypass is scoped to its se
     expect(withoutTrust.behavior).not.toBe('allow');
     await f.db.update(schema.agentRuns).set({ reason: 'verify' }).where(eq(schema.agentRuns.id, ctx.runId));
     const verifyRun = await gateway.permission(
-      { ...ctx, trustedCliCommands: ['gh'] },
+      { ...ctx, trustedCliCommands: ['gh'], trustedCliPresetKeys: { gh: 'gh' } },
       { ...req, tool: 'Bash', input: { command: 'gh auth status', dangerouslyDisableSandbox: true } },
     );
     expect(verifyRun.behavior).not.toBe('allow');
     await f.db.update(schema.agents).set({ tools: [] }).where(eq(schema.agents.id, ctx.agentId));
     const bashDisabled = await gateway.permission(
-      { ...ctx, trustedCliCommands: ['gh'] },
+      { ...ctx, trustedCliCommands: ['gh'], trustedCliPresetKeys: { gh: 'gh' } },
       { ...req, tool: 'Bash', input: { command: 'gh auth status', dangerouslyDisableSandbox: true } },
     );
     expect(bashDisabled.behavior).not.toBe('allow');

@@ -65,6 +65,7 @@ export type TurnCtx = {
   turnSeq: number;
   trustedMcpServers?: { id: string; name: string }[];
   trustedCliCommands?: string[];
+  trustedCliPresetKeys?: Record<string, string>;
 };
 type GatewayEvent =
   | Exclude<EngineEvent, { type: 'run.delta' }>
@@ -127,7 +128,7 @@ const safeUtilityFlags: Record<string, Set<string>> = {
     '--context',
   ]),
   head: new Set(['-n', '-c', '--lines', '--bytes']),
-  tail: new Set(['-n', '-c', '-f', '--lines', '--bytes', '--follow']),
+  tail: new Set(['-n', '-c', '--lines', '--bytes']),
   wc: new Set([
     '-c',
     '-l',
@@ -392,79 +393,58 @@ function isTrustedCommandSequence(
   trustedCommands: string[],
   workdir: string,
   home: string,
+  presetKeys: Record<string, string> = {},
 ) {
   const segments = trustedCommandSegments(command);
   if (!segments) return null;
+  let cloneSeen = false;
+  let lastWasLs = false;
   const valid = segments.every((words, index) => {
     const executable = words[0];
     if (!executable) return false;
-    if (trustedCommands.includes(executable))
-      return safeTrustedCliArgs(words, workdir, home);
+    const followsLs = lastWasLs;
+    lastWasLs = false;
+    if (cloneSeen && executable !== 'ls' && !(executable === 'head' && followsLs)) return false;
+    if (trustedCommands.includes(executable)) {
+      const presetKey = presetKeys[executable];
+      if (!presetKey && segments.length > 1) return false;
+      const safe = safeTrustedCliArgs(words, workdir, home, presetKey);
+      if (safe && ['gh', 'glab'].includes(executable) && words.slice(1).some((word, i, args) => word === 'clone' && args[i - 1] === 'repo')) cloneSeen = true;
+      return safe;
+    }
     if (index === 0 || !trustedReadOnlyUtilities.has(executable)) return false;
+    if (executable === 'ls') lastWasLs = true;
+    if (cloneSeen && executable === 'ls') return true;
     return safeUtilityArgs(words, workdir, home);
   });
   return valid ? segments : null;
 }
 
-function safeTrustedCliArgs(words: string[], workdir: string, home: string) {
+function safeTrustedCliArgs(words: string[], workdir: string, home: string, presetKey?: string) {
   const cli = words[0] ?? '';
   const args = words.slice(1);
-  const blockedByCli: Record<string, Set<string>> = {
-    gh: new Set([
-      'auth token',
-      'auth login',
-      'auth logout',
-      'auth refresh',
-      'auth setup-git',
-      'alias',
-      'extension',
-      'config set',
-      'pr create', 'pr edit', 'pr close', 'pr reopen', 'pr merge', 'pr review',
-      'issue create', 'issue edit', 'issue close', 'issue reopen', 'issue comment',
-      'repo create', 'repo delete', 'repo edit', 'workflow run', 'workflow enable',
-      'workflow disable', 'run rerun', 'run cancel', 'release create',
-      'release edit', 'release delete', 'pr comment', 'pr ready', 'api',
-    ]),
-    glab: new Set([
-      'auth token',
-      'auth login',
-      'auth logout',
-      'alias',
-      'config set',
-      'ci run',
-      'variable set',
-      'mr create', 'mr merge', 'mr close', 'mr approve', 'issue create',
-      'issue close', 'repo create', 'repo delete', 'pipeline retry', 'api',
-    ]),
-    vercel: new Set([
-      'login',
-      'logout',
-      'env pull',
-      'env add',
-      'env rm',
-      'env remove',
-      'deploy', 'project add', 'project rm', 'project remove',
-    ]),
-    supabase: new Set([
-      'login',
-      'logout',
-      'auth token',
-      'secrets set',
-      'secrets unset',
-      'db push', 'db reset', 'migration up', 'migration repair',
-      'functions deploy', 'projects create',
-    ]),
-    stripe: new Set(['login', 'logout', 'listen', 'trigger', 'webhooks listen']),
-    fly: new Set([
-      'auth token', 'ssh', 'console', 'deploy', 'launch', 'scale',
-      'secrets set', 'secrets import', 'apps destroy',
-    ]),
+  const readOnlyByCli: Record<string, Set<string>> = {
+    gh: new Set(['repo list','repo view','repo search','repo clone','pr list','pr view','pr status','pr diff','pr checks','issue list','issue view','issue status','run list','run view','release list','release view','search','status','auth status']),
+    glab: new Set(['repo list','repo view','mr list','mr view','issue list','issue view','ci list','pipeline list','auth status']),
+    vercel: new Set(['ls','inspect','whoami','logs']), supabase: new Set(['projects list','status']),
+    stripe: new Set(['get','list','products list','customers list']), fly: new Set(['status','apps list','info']),
   };
-  if (
-    blockedByCli[cli]?.has(args.slice(0, 2).join(' ')) ||
-    blockedByCli[cli]?.has(args[0] ?? '')
-  )
-    return false;
+  const globalValueFlags = new Set(['-R','--repo','-C','--config-dir','--hostname','--org','--template','--jq','-q','--limit','--json','--state','--web','--branch','-b']);
+  const subcommand: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] ?? '';
+    if (arg === '--') return false;
+    if (globalValueFlags.has(arg)) { i++; continue; }
+    if (arg.startsWith('-')) {
+      if (/^(?:-R|--repo|-C|--config-dir|--hostname|--org|--template|--jq|-q|--limit|--json|--state|--web|--branch|-b)=/.test(arg)) continue;
+      continue;
+    }
+    subcommand.push(arg);
+    if (subcommand.length === 2) break;
+  }
+  if (presetKey && (!readOnlyByCli[presetKey]?.has(subcommand.join(' ')) || !subcommand.length)) return false;
+  if (!presetKey && ['gh','glab','vercel','supabase','stripe','fly'].includes(cli)) return false;
+  if (presetKey === 'gh' && subcommand.join(' ') === 'repo clone' && args.some((arg) => /^(?:-u|-c)(?:.|$)|^(?:--upload-pack|--config|--template)(?:=|$)/.test(arg))) return false;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i] ?? '';
     if (
@@ -487,6 +467,8 @@ function safeTrustedCliArgs(words: string[], workdir: string, home: string) {
                 : '';
       if (value.startsWith('@')) return false;
     }
+    if (arg.includes('@') && /(?:^|=)@[^\s]+/.test(arg)) return false;
+    if (arg === '-F' || arg === '--field') return false;
     if (arg.startsWith('@') && !readPathAllowed(arg.slice(1), workdir, home))
       return false;
     const valuePath = /^--[^=]+=/.test(arg)
@@ -516,6 +498,8 @@ function safeTrustedCliArgs(words: string[], workdir: string, home: string) {
         return false;
     }
   }
+  const unsafeJq = /(?:^|[^\w])(?:env|input_filename|import|include|input|inputs|debug|stderr|getpath|__prog_args)(?:$|[^\w])|\$ENV|\$__loc__|@sh/;
+  for (let i = 0; i < args.length; i++) { const arg = args[i] ?? ''; const jqValue = arg === '-q' || arg === '--jq' || arg === '--template' || arg === '-t' ? (args[i + 1] ?? '') : /^(?:--jq|--template)=/.test(arg) ? arg.slice(arg.indexOf('=') + 1) : ''; if (jqValue && unsafeJq.test(jqValue)) return false; }
   return Boolean(cli);
 }
 
@@ -533,7 +517,7 @@ function safeUtilityArgs(words: string[], workdir: string, home: string) {
   if (!allowed) return false;
   const args = words.slice(1);
   const grepHasExplicitPattern = utility === 'grep' && args.some(
-    (arg) => arg === '-e' || arg.startsWith('-e') || arg === '--regexp' || arg.startsWith('--regexp='),
+    (arg) => arg === '-e' || arg.startsWith('-e') || (arg.startsWith('-') && !arg.startsWith('--') && arg.slice(1).includes('e')) || arg === '--regexp' || arg.startsWith('--regexp='),
   );
   const positional: string[] = [];
   const values = optionValueFlags[utility] ?? new Set<string>();
@@ -544,7 +528,7 @@ function safeUtilityArgs(words: string[], workdir: string, home: string) {
       const eq = arg.indexOf('=');
       const flag = eq >= 0 ? arg.slice(0, eq) : arg;
       if (eq >= 0) {
-        if (!allowed.has(flag)) return false;
+        if (!allowed.has(arg) && !allowed.has(flag)) return false;
         const v = arg.slice(eq + 1);
         if (
           isPathLike(v) &&
@@ -589,6 +573,7 @@ function safeUtilityArgs(words: string[], workdir: string, home: string) {
     positional.push(arg);
   }
   if (utility === 'uniq' && positional.length > 1) return false;
+  if (utility === 'jq' && /(?:^|[^\w])(?:env|input_filename|import|include|input|inputs|debug|stderr|getpath|__prog_args)(?:$|[^\w])|\$ENV|\$__loc__|@sh/.test(positional[0] ?? '')) return false;
   const candidates =
     utility === 'jq'
       ? positional.slice(1)
@@ -1447,6 +1432,7 @@ export function createToolGateway(deps: {
         ctx.trustedCliCommands,
         req.workdir,
         req.home,
+        ctx.trustedCliPresetKeys,
       );
       if (segments) {
         const [[agent], [run]] = await Promise.all([
