@@ -93,11 +93,13 @@ Migração `0023_*` ou posterior (`0021` foi usada pela fatia 01):
   - `cliTools[]` com `{id,name,command,description,presetKey?}` para prompt, preflight e políticas do catálogo; sem valores de env;
   - `trustedTools` como allow-list explícita `{mcpServerIds:string[],cliCommands:string[]}`.
     O runner/gateway não aceita confiança que não veio do cadastro.
-- Credencial de CLI não fica no ambiente do processo Bash. O runner instala wrappers efêmeros dos
-  executáveis cadastrados no `PATH` do turno; ao invocar o executável correspondente, o wrapper
-  injeta apenas o env daquela CLI no processo filho e remove os valores ao encerrar. Assim,
-  `printenv` e comandos encadeados não recebem essas credenciais. O runner não grava valores em
-  arquivo temporário em claro.
+- Credenciais de CLI nunca entram no sandbox nem no processo Bash. Para CLIs vinculadas, o runner
+  instala um wrapper efêmero no `PATH`; ele envia ao socket local apenas `{id,argv,cwd}`. O servidor
+  do socket (fora do sandbox) pede autorização ao servidor via WebSocket e, após autorização, executa
+  o binário real fora do sandbox, repassando stdin/stdout/stderr e exit code. O wrapper não recebe
+  segredo algum. O socket não retorna segredos. O env do binário real é uma allowlist mínima mais a
+  credencial cadastrada ou de host. stdin interativo pode não ser suportado pelo proxy; documentar
+  comportamento. O cwd deve resolver para dentro do workdir do turno, inclusive após symlinks.
 - `cli.check {id,command}` consulta `exec.LookPath` e responde `cli.result
   {id,availability:'installed'|'missing'}`, sem env. Falha transitória permanece `unknown`.
   O executor repete o preflight e não injeta env de binário ausente. Colisão de nome de variável
@@ -363,9 +365,10 @@ Pedido do usuário em 2026-11-20: MCPs e CLIs comuns já vêm pré-configurados;
   verifica binário e pode ser credencial Git de time dev.
 - **06-A3** Galeria e personalizados seguem o wireframe 09, PT-BR/EN-US, owner/membro.
 
-### 08 — credenciais locais, rede por preset e flags de leitura
+### 08 — proxy seguro de CLI, credenciais locais e flags de leitura
 
-- **08-A1** `turn.cliTools[]` inclui `presetKey` opcional (compatível com v8); o runner só consulta credenciais locais para CLIs confiáveis vinculadas por preset. `gh` usa `gh auth token` executado fora do sandbox. O valor é obtido sob demanda, mantido em memória durante o turno, fornecido como `GH_TOKEN` apenas ao processo `gh` pelo wrapper efêmero e incluído na redação. Outros presets ainda não recebem credenciais do host; `glab auth token` permanece desabilitado até confirmação do comando/autenticação suportados.
-- **08-A2** O catálogo fechado associa domínios de rede aos presets confiáveis vinculados: gh (`api.github.com`, `github.com`, `codeload.github.com`, `objects.githubusercontent.com`, `uploads.github.com`), glab (`gitlab.com`), vercel (`api.vercel.com`), supabase (`api.supabase.com`), stripe (`api.stripe.com`) e fly (`api.fly.io`, `api.machines.dev`). O sandbox do Claude Code aplica `allowedDomains` à sessão inteira; outros comandos Bash do turno também podem alcançar esses hosts. O token permanece restrito ao processo da CLI.
-- **08-A3** A tabela gateway aceita apenas flags declaradas por subcomando e valida valores: busca gh permite `--owner`, `--repo`/`-R`, `--json`, `--jq`/`-q`, `--limit`/`-L`, `--language`, `--visibility`, `--sort`, `--order`, `--archived` e `--match`; `--json`/`--jq`/`--limit` só são aceitos onde aplicáveis. `gh search repos fitburn --owner GuilhermeFaglioni --json fullName,visibility,description` é liberado; flags de escrita, leitura de arquivo e valores inseguros continuam exigindo aprovação.
-- **08-A4** Teste Go comprova wrapper sem env cadastrado, `GH_TOKEN` obtido pelo provedor local injetável apenas no subprocesso `gh`, ausência no Bash e domínios corretos nos settings.
+- **08-A1** Protocolo v9 acrescenta `cli.authorize {id,runId,turnSeq,cliToolId,argv,cwd}` e `cli.authorized {id,allow}`. O runner recusa v8. O gateway aplica a tabela fechada da fatia 07 diretamente ao argv (fonte única TypeScript); também pode consumir uma aprovação humana correspondente, exata e ainda não usada no turno. Aprovação one-shot é consumida antes de executar. Wrapper imprime orientação clara e retorna não-zero quando recusado.
+- **08-A2** O wrapper não recebe nem devolve segredos: transmite `{id,argv,cwd}` e faz proxy de saída/código de saída. Servidor fora do sandbox só executa após autorização, com cwd contido no workdir após resolução de symlinks e ambiente allowlist (`PATH`, `HOME`, `LANG`, `TERM`, `TMPDIR`, `GH_PAGER=cat`, `PAGER=cat`, `NO_COLOR`, `GH_PROMPT_DISABLED=1`, `GH_NO_UPDATE_NOTIFIER=1`) mais credencial. Token `gh auth token` é obtido fora do sandbox com timeout de 5 s, falha fechada, mantido em memória e redigido junto a todas as credenciais cadastradas. Hostile env do chamador não é propagado. stdin pode não ser suportado e deve ser documentado.
+- **08-A3** Só preparar proxy/obter credencial quando Bash estiver habilitado, fora de verify, e houver CLI vinculada; CLIs não confiáveis passam pelo mesmo proxy e exigem aprovação one-shot. Sem wrappers, não criar socket. Presets não acrescentam `allowedDomains` ao sandbox; manter denyRead das pastas de credencial. Redigir antes de truncar e manter sobreposição entre lotes de texto para evitar segredo partido.
+- **08-A4** A tabela gateway valida flags por subcomando. Testes negativos incluem `--limit 0/1001`, `--json` inválido, `--jq 'env.X'` e `--owner` inválido.
+- **08-A5** Testes Go com CLI falsa comprovam: segredo nunca cruza socket ao sandbox; argv não autorizado não executa; argv autorizado recebe env mínimo e credencial sem herdar GH_PAGER do chamador; cwd externo é negado; falha/timeout de `gh auth token` falha fechado; verify/sem Bash/sem vínculo não cria wrapper.
