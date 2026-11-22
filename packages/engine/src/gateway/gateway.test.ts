@@ -1,6 +1,6 @@
 import { expect, it } from 'bun:test';
 import { newId, schema } from '@agents-yard/db';
-import { and, eq } from 'drizzle-orm';
+import { and, desc, eq } from 'drizzle-orm';
 import { createEngineFixture } from '../test-utils';
 import { createToolGateway, type TurnCtx } from './gateway';
 
@@ -1596,6 +1596,13 @@ it('08-A1: CLI argv authorization consumes the matching one-shot approval', asyn
     const proxyRequest = { command: 'gh', argv: ['auth', 'token'], workdir: '/work/agent', home: '/home/runner' };
     expect(await gateway.authorizeCLI(cliCtx, proxyRequest)).toBe(true);
     expect(await gateway.authorizeCLI(cliCtx, proxyRequest)).toBe(false);
+
+    const differentCwdCommand = { tool: 'Bash', input: { command: 'gh auth status', dangerouslyDisableSandbox: false }, workdir: '/work/agent', home: '/home/runner' };
+    expect((await gateway.permission(cliCtx, differentCwdCommand)).behavior).toBe('deny');
+    const [secondApproval] = await f.db.select().from(schema.approvals).orderBy(desc(schema.approvals.createdAt));
+    await gateway.decideApproval({ orgId: f.orgId, approvalId: must(secondApproval).id, memberId: f.memberId, decision: 'approve' });
+    expect((await gateway.permission(cliCtx, differentCwdCommand)).behavior).toBe('allow');
+    expect(await gateway.authorizeCLI(cliCtx, { ...proxyRequest, argv: ['auth', 'status'], workdir: '/work/other' })).toBe(false);
   } finally { await f.close(); }
 });
 

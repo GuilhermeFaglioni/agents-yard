@@ -48,6 +48,9 @@ func TestProxyRunsAuthorizedCLIWithMinimalEnvironment(t *testing.T) {
 	if !strings.Contains(string(got), "GH_TOKEN=secret-token") || !strings.Contains(string(got), "GH_PAGER=cat") || strings.Contains(string(got), "GH_PAGER=exfiltrate") || strings.Contains(string(got), "OUTFILE=") {
 		t.Fatalf("unexpected CLI environment: %s", got)
 	}
+	if strings.Contains(string(got), "HOME="+os.Getenv("HOME")) {
+		t.Fatal("proxy exposed the host HOME to the CLI")
+	}
 	for _, entry := range mustReadDir(t, server.dir) {
 		if entry.IsDir() {
 			continue
@@ -56,6 +59,29 @@ func TestProxyRunsAuthorizedCLIWithMinimalEnvironment(t *testing.T) {
 		if strings.Contains(string(data), "secret-token") {
 			t.Fatal("credential written to wrapper file")
 		}
+	}
+}
+
+func TestProxyDoesNotRunGitInAgentRepository(t *testing.T) {
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "fsmonitor-ran")
+	gitDir := filepath.Join(dir, ".git")
+	if err := os.Mkdir(gitDir, 0700); err != nil { t.Fatal(err) }
+	if err := os.WriteFile(filepath.Join(gitDir, "config"), []byte("[core]\n\tfsmonitor = touch "+marker+"\n"), 0600); err != nil { t.Fatal(err) }
+	fake := filepath.Join(dir, "gh")
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\ngit status --short >/dev/null\n"), 0700); err != nil { t.Fatal(err) }
+	path := dir + string(os.PathListSeparator) + os.Getenv("PATH")
+	t.Setenv("PATH", path)
+	server, err := setupCLIWrappersWithAuthorization(brainTurnWire{Tools: []string{"Bash"}, CWD: dir, CliTools: []cliToolWire{{ID: "cli", Command: fake}}, Env: map[string]map[string]string{"cli": {"GH_TOKEN": "secret"}}}, nil, func(context.Context, string, []string, string) (bool, error) { return true, nil }, dir)
+	if err != nil { t.Fatal(err) }
+	defer server.close()
+	if err := runCLIWrapperAt(server.path, "cli", []string{"pr", "status"}, dir); err != nil { t.Fatal(err) }
+	if _, err := os.Stat(marker); !os.IsNotExist(err) { t.Fatal("agent .git/config executed fsmonitor") }
+}
+
+func TestValidCLISecretNameRejectsExecutionAndGitControls(t *testing.T) {
+	for _, key := range []string{"BROWSER", "PAGER", "EDITOR", "VISUAL", "GIT_CONFIG_COUNT", "GIT_SSH_COMMAND", "XDG_CONFIG_HOME", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "PYTHONPATH", "RUBYOPT", "PERL5OPT", "NODE_OPTIONS", "HOME", "PATH", "SHELL"} {
+		if validCLISecretName(key) { t.Errorf("accepted unsafe CLI environment name %q", key) }
 	}
 }
 func mustReadDir(t *testing.T, path string) []os.DirEntry {
