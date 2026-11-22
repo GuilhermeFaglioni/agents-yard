@@ -83,6 +83,139 @@ type GatewayEvent =
       question: QuestionDTO;
     }
   | { type: 'run.step'; step: StepDTO };
+
+const trustedReadOnlyUtilities = new Set([
+  'grep',
+  'head',
+  'tail',
+  'wc',
+  'sort',
+  'uniq',
+  'cut',
+  'jq',
+  'ls',
+  'cat',
+  'echo',
+]);
+
+/** Accepts only shell syntax that cannot expand or invoke another command. */
+function trustedCommandSegments(command: string): string[][] | null {
+  if (/\0|[\r\n]|\$|`|<\(/.test(command)) return null;
+  const segments: string[][] = [];
+  let words: string[] = [];
+  let word = '';
+  let started = false;
+  let quote: "'" | '"' | null = null;
+  const flushWord = () => {
+    if (started) words.push(word);
+    word = '';
+    started = false;
+  };
+  const flushSegment = () => {
+    flushWord();
+    if (!words.length) return false;
+    segments.push(words);
+    words = [];
+    return true;
+  };
+  const redirectionEndsHere = (end: number) =>
+    end === command.length ||
+    /\s/.test(command[end] ?? '') ||
+    ['&&', '||', ';', '|'].some((op) => command.startsWith(op, end));
+  for (let i = 0; i < command.length; i++) {
+    const char = command[i] ?? '';
+    if (quote) {
+      if (char === quote) quote = null;
+      else if (char === '\\' && quote === '"') {
+        const next = command[++i];
+        if (next === undefined) return null;
+        word += next;
+      } else word += char;
+      started = true;
+      continue;
+    }
+    if (char === "'" || char === '"') {
+      quote = char;
+      started = true;
+      continue;
+    }
+    if (/\s/.test(char)) {
+      flushWord();
+      continue;
+    }
+    if (
+      command.startsWith('2>&1', i) &&
+      redirectionEndsHere(i + '2>&1'.length)
+    ) {
+      flushWord();
+      i += 3;
+      continue;
+    }
+    if (
+      command.startsWith('>/dev/null', i) &&
+      redirectionEndsHere(i + '>/dev/null'.length)
+    ) {
+      flushWord();
+      i += '>/dev/null'.length - 1;
+      continue;
+    }
+    if (
+      command.startsWith('2>/dev/null', i) &&
+      redirectionEndsHere(i + '2>/dev/null'.length)
+    ) {
+      flushWord();
+      i += '2>/dev/null'.length - 1;
+      continue;
+    }
+    if (command.startsWith('&&', i) || command.startsWith('||', i)) {
+      if (!flushSegment()) return null;
+      i++;
+      continue;
+    }
+    if (char === ';' || char === '|') {
+      if (!flushSegment()) return null;
+      continue;
+    }
+    if (/[&><(){}*?\[\]]/.test(char)) return null;
+    if (char === '\\') {
+      const next = command[++i];
+      if (next === undefined) return null;
+      word += next;
+      started = true;
+      continue;
+    }
+    if (char === '~' && !started) return null;
+    word += char;
+    started = true;
+  }
+  if (quote || !flushSegment()) return null;
+  return segments;
+}
+
+function isTrustedCommandSequence(command: string, trustedCommands: string[]) {
+  const segments = trustedCommandSegments(command);
+  if (!segments) return null;
+  const valid = segments.every((words, index) => {
+    const executable = words[0];
+    if (!executable) return false;
+    if (trustedCommands.includes(executable)) return true;
+    if (index === 0 || !trustedReadOnlyUtilities.has(executable)) return false;
+    return !words
+      .slice(1)
+      .some(
+        (arg) =>
+          /^(?:-exec(?:dir)?(?:=|$)|--exec(?:dir)?(?:=|$)|-delete$|--delete$|--output(?:=|$)|--compress-program(?:=|$)|--shell(?:=|$))/.test(
+            arg,
+          ) ||
+          (executable === 'sort' &&
+            (/^-o(?:$|.)/.test(arg) ||
+              /^-T(?:$|.)/.test(arg) ||
+              arg.startsWith('--temporary-directory'))),
+      );
+  });
+  return valid ? segments : null;
+}
+
 export type GatewayEvents = {
   publish(event: GatewayEvent): void | Promise<void>;
 };
@@ -921,14 +1054,11 @@ export function createToolGateway(deps: {
       const input = asRecord(req.input);
       const command =
         typeof input.command === 'string' ? input.command.trim() : '';
-      const simple = /^[A-Za-z0-9_.+-]+(?:[ \t]+[A-Za-z0-9_./:@%+,-]+)*$/.test(
+      const segments = isTrustedCommandSequence(
         command,
+        ctx.trustedCliCommands,
       );
-      const executable = command.split(/\s+/, 1)[0] ?? '';
-      if (
-        simple &&
-        ctx.trustedCliCommands.some((registered) => registered === executable)
-      ) {
+      if (segments) {
         const [[agent], [run]] = await Promise.all([
           db
             .select({ tools: schema.agents.tools })
@@ -954,18 +1084,28 @@ export function createToolGateway(deps: {
               ),
             ),
         ]);
-        const policy = evaluate(
-          'Bash',
-          { ...input, dangerouslyDisableSandbox: true },
-          req.workdir,
-          req.home,
-        );
+        const policyAllows = segments.every((words) => {
+          const segmentCommand = words
+            .map((word) => `'${word.replaceAll("'", "'\\''")}'`)
+            .join(' ');
+          const policy = evaluate(
+            'Bash',
+            {
+              ...input,
+              command: segmentCommand,
+              dangerouslyDisableSandbox: true,
+            },
+            req.workdir,
+            req.home,
+          );
+          return policy.decision !== 'deny';
+        });
         if (
           run?.status === 'running' &&
           run.agentId === ctx.agentId &&
           run.reason !== 'verify' &&
           (agent?.tools ?? []).includes('Bash') &&
-          policy.decision !== 'deny'
+          policyAllows
         )
           return {
             behavior: 'allow' as const,
@@ -1556,7 +1696,14 @@ export function createToolGateway(deps: {
           if (data.note !== undefined && typeof data.note !== 'string')
             throw new Error('Entrada inválida para approve_task.');
           await approveTask(
-            { db, queue, events, clock, gateway: { closeRun }, cleanupDevWorktree: deps.cleanupDevWorktree },
+            {
+              db,
+              queue,
+              events,
+              clock,
+              gateway: { closeRun },
+              cleanupDevWorktree: deps.cleanupDevWorktree,
+            },
             {
               ...taskInput,
               ...(typeof data.note === 'string' ? { note: data.note } : {}),

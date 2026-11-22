@@ -155,7 +155,7 @@ export const WORK_RULES = [
   'Regras de trabalho:',
   '- Você trabalha na sua pasta; ler, criar e editar arquivos e rodar comandos nela não precisa de permissão.',
   '- Para guardar algo na memória, use update_memory; para registrar informações compartilhadas, use update_team_memory e informe o time quando houver mais de uma opção. Nunca use arquivos para guardar memória.',
-  '- Os comandos rodam num sandbox (sem rede fora dos registros de pacotes, sem escrita fora da sua pasta). Bloqueios do sandbox ("Operation not permitted", "CONNECT tunnel failed", "user denied" em acesso de rede, "sandbox_violations") NÃO são decisão da pessoa: são o sandbox. Se ele bloquear algo que o pedido exige, tente na hora o mesmo comando com dangerouslyDisableSandbox: true — isso abre um cartão de aprovação no chat e a pessoa decide ali.',
+  '- Os comandos rodam num sandbox (sem rede fora dos registros de pacotes, sem escrita fora da sua pasta). Bloqueios do sandbox ("Operation not permitted", "CONNECT tunnel failed", "user denied" em acesso de rede, "sandbox_violations") NÃO são decisão da pessoa: são o sandbox. Só repita com dangerouslyDisableSandbox: true quando a tarefa exigir rede ou escrita fora da sua pasta; isso pede aprovação no chat.',
   '- Se a aprovação for pedida, termine sua resposta dizendo o que está esperando. Não sugira /sandbox nem configurações do CLI: a pessoa usa o chat, não o terminal.',
   '- Se faltar uma informação que só a pessoa tem, use a ferramenta ask_user.',
 ].join('\n');
@@ -1108,16 +1108,22 @@ async function buildContext(
         ? `orgs/${run.orgId}/teams/${treeRoot.assigneeTeamId}`
         : null;
       const [verifyTeam] = treeRoot?.assigneeTeamId
-        ? await db.select({ kind: schema.teams.kind }).from(schema.teams).where(and(
-            eq(schema.teams.id, treeRoot.assigneeTeamId),
-            eq(schema.teams.orgId, run.orgId),
-            isNull(schema.teams.deletedAt),
-          ))
+        ? await db
+            .select({ kind: schema.teams.kind })
+            .from(schema.teams)
+            .where(
+              and(
+                eq(schema.teams.id, treeRoot.assigneeTeamId),
+                eq(schema.teams.orgId, run.orgId),
+                isNull(schema.teams.deletedAt),
+              ),
+            )
         : [];
       const verifyRootTaskId = task.rootTaskId ?? task.id;
-      const verifyTeamDir = verifyTeam?.kind === 'dev'
-        ? `${teamDir}/worktrees/${verifyRootTaskId.slice(0, 12)}`
-        : teamDir;
+      const verifyTeamDir =
+        verifyTeam?.kind === 'dev'
+          ? `${teamDir}/worktrees/${verifyRootTaskId.slice(0, 12)}`
+          : teamDir;
       taskPromptLines = [
         `Tarefa ${task.id.slice(0, 8)}: ${task.title}`,
         task.description,
@@ -2801,7 +2807,12 @@ export function createRunHandlers({
         .map(({ tool }) => tool.command),
     };
     const cliPrompt = cliTools.length
-      ? `\n\nCLIs cadastradas: ${cliTools.map(({ id, name, description }) => `${name} — ${description}${cliAvailability.get(id) === 'missing' ? ' (não instalado)' : ''}`).join('; ')}.`
+      ? `\n\nCLIs cadastradas: ${linkedCli
+          .map(
+            ({ tool }) =>
+              `${tool.name} — ${tool.description}${cliAvailability.get(tool.id) === 'missing' ? ' (não instalado)' : ''}${tool.trusted ? ' (confiável: pode chamar diretamente; não use dangerouslyDisableSandbox quando não precisar de rede ou escrita fora da pasta)' : ''}`,
+          )
+          .join('; ')}.`
       : '';
     const envInstructionsPrompt = instructionTeam?.envInstructions.trim()
       ? `\n\nInstruções de ambiente do time:\n${instructionTeam.envInstructions.trim()}`
@@ -2923,7 +2934,10 @@ export function createRunHandlers({
     const runAbortController = new AbortController();
     activeRunAbortControllers.set(runId, runAbortController);
     try {
-      for await (const ev of brainFor(agent).run(turn, runAbortController.signal)) {
+      for await (const ev of brainFor(agent).run(
+        turn,
+        runAbortController.signal,
+      )) {
         Object.assign(ev, redactSecrets(ev, turnSecrets));
         const tick = clock();
         if (tick.getTime() - lastHeartbeatAt >= 15_000) {
