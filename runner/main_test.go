@@ -21,8 +21,8 @@ func TestA1HelloJSONUsesProtocolVersionSeven(t *testing.T) {
 		t.Fatalf("A1: v1 version field must not be sent: %s", data)
 	}
 	var version int
-	if err := json.Unmarshal(values["protocolVersion"], &version); err != nil || version != 8 {
-		t.Fatalf("A1: expected protocolVersion 8: %s", data)
+	if err := json.Unmarshal(values["protocolVersion"], &version); err != nil || version != 9 {
+		t.Fatalf("A1: expected protocolVersion 9: %s", data)
 	}
 }
 

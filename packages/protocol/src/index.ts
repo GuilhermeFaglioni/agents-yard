@@ -8,4 +8,4 @@ export type BrainEvent =
       message: string;
       retryable: boolean;
     };
-export const PROTOCOL_VERSION = 8;
+export const PROTOCOL_VERSION = 9;

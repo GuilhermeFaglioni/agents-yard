@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -24,6 +25,7 @@ import (
 type brainTurnWire struct {
 	OrgID           string                       `json:"orgId"`
 	RunID           string                       `json:"runId"`
+	TurnSeq         int                          `json:"turnSeq,omitempty"`
 	Agent           brainAgentWire               `json:"agent"`
 	SessionKey      string                       `json:"sessionKey"`
 	ResumeSessionID *string                      `json:"resumeSessionId"`
@@ -259,6 +261,10 @@ func runTurnWithTimeoutAndMCP(ctx context.Context, turn brainTurnWire, emit func
 }
 
 func runTurnWithTimeoutAndMCPAndMigration(ctx context.Context, turn brainTurnWire, emit func(brainEvent) error, idleTimeout time.Duration, exchange func(context.Context, string, string, any, string) (json.RawMessage, error), migration func(workspace.MigrationWarning) error) turnResult {
+	return runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx, turn, emit, idleTimeout, exchange, migration, nil)
+}
+
+func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn brainTurnWire, emit func(brainEvent) error, idleTimeout time.Duration, exchange func(context.Context, string, string, any, string) (json.RawMessage, error), migration func(workspace.MigrationWarning) error, authorize cliAuthorize) turnResult {
 	secretValues := collectTurnSecrets(turn)
 	originalEmit := emit
 	emit = func(event brainEvent) error {
@@ -434,7 +440,7 @@ func runTurnWithTimeoutAndMCPAndMigration(ctx context.Context, turn brainTurnWir
 		}
 		defer bridge.close()
 	}
-	wrapper, wrapperErr := setupCLIWrappers(turn)
+	wrapper, wrapperErr := setupCLIWrappersWithAuthorization(turn, hostCLICredential, authorize, workDir)
 	if wrapperErr != nil {
 		if wrapperErr.Error() == "cli_env_conflict" {
 			return failTurn("cli_env_conflict", "Conflicting CLI environment configuration", false)
@@ -442,6 +448,7 @@ func runTurnWithTimeoutAndMCPAndMigration(ctx context.Context, turn brainTurnWir
 		return failTurn("unknown", "could not prepare CLI tools", false)
 	}
 	secretValues = append(secretValues, wrapper.secretValues()...)
+	slices.SortFunc(secretValues, func(a, b string) int { return len(b) - len(a) })
 	if wrapper != nil {
 		defer wrapper.close()
 	}
@@ -580,13 +587,29 @@ func runTurnWithTimeoutAndMCPAndMigration(ctx context.Context, turn brainTurnWir
 	var pendingText strings.Builder
 	var batchTimer *time.Timer
 	var batchChannel <-chan time.Time
-	flushText := func() error {
+	flushText := func(final bool) error {
 		if pendingText.Len() == 0 {
 			return nil
 		}
-		text := pendingText.String()
-		pendingText.Reset()
-		batchChannel = nil
+		text := redactSecretString(pendingText.String(), secretValues)
+		// Keep enough text to catch a secret split across adjacent provider deltas.
+		keep := 0
+		for _, secret := range secretValues {
+			if n := len(secret) - 1; n > keep {
+				keep = n
+			}
+		}
+		if keep > 0 && len(text) > keep && !final {
+			pendingText.Reset()
+			pendingText.WriteString(text[len(text)-keep:])
+			text = text[:len(text)-keep]
+		} else {
+			pendingText.Reset()
+			batchChannel = nil
+			if !final {
+				return nil
+			}
+		}
 		if batchTimer != nil {
 			batchTimer.Stop()
 		}
@@ -617,7 +640,7 @@ func runTurnWithTimeoutAndMCPAndMigration(ctx context.Context, turn brainTurnWir
 		case <-timer.C:
 			return failTurn("timeout", "Claude Code produced no output before the idle timeout", true)
 		case <-batchChannel:
-			if err := flushText(); err != nil {
+			if err := flushText(false); err != nil {
 				return failTurn("canceled", "event delivery canceled", false)
 			}
 		case item := <-lines:
@@ -625,7 +648,7 @@ func runTurnWithTimeoutAndMCPAndMigration(ctx context.Context, turn brainTurnWir
 				return failTurn("protocol", "could not read Claude Code output", false)
 			}
 			if item.done {
-				_ = flushText()
+				_ = flushText(true)
 				goto finished
 			}
 			if len(item.line) == 0 {
@@ -667,7 +690,7 @@ func runTurnWithTimeoutAndMCPAndMigration(ctx context.Context, turn brainTurnWir
 					}
 				}
 			case "rate_limit_event":
-				if err := flushText(); err != nil {
+				if err := flushText(false); err != nil {
 					return failTurn("canceled", "event delivery canceled", false)
 				}
 				if rateLimitDenied(row) {
@@ -677,7 +700,7 @@ func runTurnWithTimeoutAndMCPAndMigration(ctx context.Context, turn brainTurnWir
 				}
 			case "result":
 				hadResult = true
-				if err := flushText(); err != nil {
+				if err := flushText(true); err != nil {
 					return failTurn("canceled", "event delivery canceled", false)
 				}
 				errorResult := boolField(row["is_error"])
@@ -796,18 +819,19 @@ func validAgentIDPrefix(value string) bool {
 }
 
 func createSandboxSettingsFile(orgID string, eligibleSkills map[string]struct{}, allowWritePaths ...string) (string, error) {
-	return createSandboxSettingsFileMode(orgID, eligibleSkills, false, nil, allowWritePaths...)
+	return createSandboxSettingsFileMode(orgID, eligibleSkills, false, allowWritePaths...)
 }
 
 func createSandboxSettingsFileForTurn(turn brainTurnWire, orgID string, eligibleSkills map[string]struct{}, allowWritePaths ...string) (string, error) {
-	return createSandboxSettingsFileMode(orgID, eligibleSkills, false, presetNetworkDomains(turn), allowWritePaths...)
+	_ = turn
+	return createSandboxSettingsFileMode(orgID, eligibleSkills, false, allowWritePaths...)
 }
 
 func createVerifySandboxSettingsFile(orgID string, eligibleSkills map[string]struct{}, allowWritePaths ...string) (string, error) {
-	return createSandboxSettingsFileMode(orgID, eligibleSkills, true, nil, allowWritePaths...)
+	return createSandboxSettingsFileMode(orgID, eligibleSkills, true, allowWritePaths...)
 }
 
-func createSandboxSettingsFileMode(orgID string, eligibleSkills map[string]struct{}, verify bool, extraDomains []string, allowWritePaths ...string) (string, error) {
+func createSandboxSettingsFileMode(orgID string, eligibleSkills map[string]struct{}, verify bool, allowWritePaths ...string) (string, error) {
 	// Sem home absoluta o denyRead viraria relativo e não protegeria nada: falha fechado.
 	if home, err := os.UserHomeDir(); err != nil || !filepath.IsAbs(home) {
 		return "", fmt.Errorf("sandbox: home do usuário indisponível")
@@ -878,7 +902,7 @@ func createSandboxSettingsFileMode(orgID string, eligibleSkills map[string]struc
 	}{}
 	settings.AutoMemoryEnabled = false
 	settings.Sandbox.Enabled = true
-	settings.Sandbox.AutoAllowBashIfSandboxed = true
+	settings.Sandbox.AutoAllowBashIfSandboxed = false
 	settings.Sandbox.AllowUnsandboxedCommands = !verify
 	settings.Sandbox.Filesystem.DenyRead = denyRead
 	settings.Sandbox.Filesystem.AllowWrite = append([]string(nil), allowWritePaths...)
@@ -886,7 +910,6 @@ func createSandboxSettingsFileMode(orgID string, eligibleSkills map[string]struc
 		"registry.npmjs.org", "registry.yarnpkg.com", "pypi.org", "files.pythonhosted.org",
 		"proxy.golang.org", "sum.golang.org", "index.crates.io", "static.crates.io",
 	}
-	settings.Sandbox.Network.AllowedDomains = append(settings.Sandbox.Network.AllowedDomains, extraDomains...)
 	contents, err := json.Marshal(settings)
 	if err != nil {
 		return "", err

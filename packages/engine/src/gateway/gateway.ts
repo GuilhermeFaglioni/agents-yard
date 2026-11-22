@@ -65,6 +65,7 @@ export type TurnCtx = {
   turnSeq: number;
   trustedMcpServers?: { id: string; name: string }[];
   trustedCliCommands?: string[];
+  cliCommands?: string[];
   trustedCliPresetKeys?: Record<string, string>;
 };
 type GatewayEvent =
@@ -433,18 +434,29 @@ function isTrustedCommandSequence(
   return valid ? segments.map(({ words }) => words) : null;
 }
 
-type CliFlagKind = 'value' | 'jq' | 'bool' | 'limit' | 'json' | 'repo';
-type CliCommandSpec = { flags: Record<string, CliFlagKind>; positionals: { min: number; max: number; kind: 'ref' | 'path-in-cwd' | 'none' } };
+function cliApprovalHash(command: string, cliCommands: string[], tool: string) {
+  const parsed = trustedCommandSegments(command);
+  const words = parsed?.length === 1 ? parsed[0]?.words : undefined;
+  if (!words?.[0] || !cliCommands.includes(words[0])) return actionHash(tool, command);
+  const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+  return actionHash(tool, words.map(quote).join(' '));
+}
+
+type CliFlagKind = 'value' | 'jq' | 'bool' | 'limit' | 'json' | 'repo' | 'owner';
+type CliCommandSpec = { flags: Record<string, CliFlagKind>; positionals: { min: number; max: number; kind: 'ref' | 'path-in-cwd' | 'none' }; jsonFields?: string[] };
 const noFlags: Record<string, CliFlagKind> = {};
 const ghListFlags: Record<string, CliFlagKind> = { '--limit': 'limit', '-L': 'limit', '--json': 'json', '-q': 'jq', '--jq': 'jq', '--template': 'jq', '-t': 'jq', '--state': 'value' };
 const ghViewFlags: Record<string, CliFlagKind> = { '--json': 'json', '-q': 'jq', '--jq': 'jq', '--template': 'jq', '-t': 'jq' };
 const optionalRef = { min: 0, max: 1, kind: 'ref' as const };
 const noPositionals = { min: 0, max: 0, kind: 'none' as const };
 const ghSearchFlags: Record<string, CliFlagKind> = {
-  '--owner': 'value', '--repo': 'repo', '-R': 'repo', '--json': 'json', '--jq': 'jq', '-q': 'jq',
+  '--owner': 'owner', '--repo': 'repo', '-R': 'repo', '--json': 'json', '--jq': 'jq', '-q': 'jq',
   '--limit': 'limit', '-L': 'limit', '--sort': 'value', '--order': 'value', '--language': 'value',
   '--visibility': 'value', '--archived': 'bool', '--match': 'value',
 };
+const ghSearchIssueFlags: Record<string, CliFlagKind> = { '--repo': 'repo', '-R': 'repo', '--json': 'json', '--jq': 'jq', '-q': 'jq', '--limit': 'limit', '-L': 'limit', '--sort': 'value', '--order': 'value', '--state': 'value', '--author': 'owner', '--assignee': 'owner', '--label': 'value', '--milestone': 'value', '--match': 'value' };
+const ghSearchCodeFlags: Record<string, CliFlagKind> = { '--owner': 'owner', '--repo': 'repo', '-R': 'repo', '--json': 'json', '--jq': 'jq', '-q': 'jq', '--limit': 'limit', '-L': 'limit', '--language': 'value', '--filename': 'value', '--extension': 'value', '--match': 'value' };
+const ghSearchCommitFlags: Record<string, CliFlagKind> = { '--owner': 'owner', '--repo': 'repo', '-R': 'repo', '--json': 'json', '--jq': 'jq', '-q': 'jq', '--limit': 'limit', '-L': 'limit', '--author': 'owner', '--committer': 'owner', '--author-date': 'value', '--committer-date': 'value', '--match': 'value' };
 const ghCommands: Record<string, CliCommandSpec> = {
   'repo list': { flags: ghListFlags, positionals: noPositionals },
   'repo view': { flags: ghViewFlags, positionals: optionalRef },
@@ -462,11 +474,11 @@ const ghCommands: Record<string, CliCommandSpec> = {
   'run view': { flags: ghViewFlags, positionals: optionalRef },
   'release list': { flags: ghListFlags, positionals: noPositionals },
   'release view': { flags: ghViewFlags, positionals: optionalRef },
-  'search repos': { flags: ghSearchFlags, positionals: { min: 1, max: 8, kind: 'ref' } },
-  'search issues': { flags: ghSearchFlags, positionals: { min: 1, max: 8, kind: 'ref' } },
-  'search prs': { flags: ghSearchFlags, positionals: { min: 1, max: 8, kind: 'ref' } },
-  'search code': { flags: ghSearchFlags, positionals: { min: 1, max: 8, kind: 'ref' } },
-  'search commits': { flags: ghSearchFlags, positionals: { min: 1, max: 8, kind: 'ref' } },
+  'search repos': { flags: ghSearchFlags, positionals: { min: 1, max: 8, kind: 'ref' }, jsonFields: ['name','fullName','description','visibility','language','stargazersCount','forksCount','updatedAt','url','repositoryTopics'] },
+  'search issues': { flags: ghSearchIssueFlags, positionals: { min: 1, max: 8, kind: 'ref' }, jsonFields: ['number','title','state','author','labels','assignees','createdAt','updatedAt','url','repository'] },
+  'search prs': { flags: ghSearchIssueFlags, positionals: { min: 1, max: 8, kind: 'ref' }, jsonFields: ['number','title','state','author','labels','assignees','createdAt','updatedAt','url','repository','isDraft','mergedAt','reviewDecision'] },
+  'search code': { flags: ghSearchCodeFlags, positionals: { min: 1, max: 8, kind: 'ref' }, jsonFields: ['path','repository','sha','textMatches','url'] },
+  'search commits': { flags: ghSearchCommitFlags, positionals: { min: 1, max: 8, kind: 'ref' }, jsonFields: ['sha','commit','author','committer','url','repository'] },
   'auth status': { flags: noFlags, positionals: noPositionals },
 };
 const glabCommands: Record<string, CliCommandSpec> = {
@@ -517,8 +529,10 @@ function safeTrustedCliArgs(words: string[], workdir: string, home: string, pres
       if (!value || value.startsWith('-') || value.includes('@')) return false;
       if (kind === 'jq' && unsafeJq.test(value)) return false;
       if (kind === 'value' && !/^[A-Za-z0-9_,.-]+$/.test(value)) return false;
+      if (kind === 'owner' && !/^[A-Za-z0-9-]{1,39}$/.test(value)) return false;
       if (kind === 'repo' && !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(value)) return false;
       if (kind === 'json' && !/^[A-Za-z][A-Za-z0-9]*(?:,[A-Za-z][A-Za-z0-9]*)*$/.test(value)) return false;
+      if (kind === 'json' && spec.jsonFields && value.split(',').some((field) => !spec.jsonFields?.includes(field))) return false;
       if (kind === 'limit' && (!/^\d{1,4}$/.test(value) || Number(value) < 1 || Number(value) > 1000)) return false;
       continue;
     }
@@ -865,6 +879,23 @@ export function createToolGateway(deps: {
 }) {
   const { db, queue, events } = deps;
   const clock = deps.clock ?? (() => new Date());
+  const cliProxyGrants = new Map<string, number>();
+  const cliProxyGrantKey = (runId: string, turnSeq: number, command: string, argv: string[]) =>
+    JSON.stringify([runId, turnSeq, command, argv]);
+
+  function grantApprovedCLIInvocations(ctx: TurnCtx, input: unknown) {
+    if (!ctx.cliCommands?.length) return;
+    const command = asRecord(input).command;
+    if (typeof command !== 'string') return;
+    const segments = trustedCommandSegments(command);
+    if (!segments) return;
+    const expiresAt = Date.now() + 60_000;
+    for (const segment of segments) {
+      const [executable, ...argv] = segment.words;
+      if (executable && ctx.cliCommands.includes(executable))
+        cliProxyGrants.set(cliProxyGrantKey(ctx.runId, ctx.turnSeq, executable, argv), expiresAt);
+    }
+  }
 
   async function pendingCount(tx: Tx, ctx: TurnCtx) {
     const steps = await tx
@@ -1126,8 +1157,10 @@ export function createToolGateway(deps: {
         behavior: 'deny' as const,
         message: 'A execução não está ativa; não tente repetir a chamada.',
       };
-    if (result.status === 'allow')
+    if (result.status === 'allow') {
+      if (tool === 'Bash') grantApprovedCLIInvocations(ctx, input);
       return { behavior: 'allow' as const, updatedInput: input };
+    }
     if (result.status === 'limit')
       return {
         behavior: 'deny' as const,
@@ -1529,7 +1562,7 @@ export function createToolGateway(deps: {
             detail: command,
             message: `A CLI confiável exige aprovação para este subcomando, flag ou argumento: ${command}`,
           },
-          actionHash(req.tool, command),
+          cliApprovalHash(command, ctx.cliCommands ?? ctx.trustedCliCommands, req.tool),
         );
       }
     }
@@ -1867,8 +1900,39 @@ export function createToolGateway(deps: {
       req.tool,
       req.input,
       evaluation,
-      actionHash(req.tool, evaluation.target),
+      req.tool === 'Bash' && ctx.cliCommands
+        ? cliApprovalHash(typeof asRecord(req.input).command === 'string' ? asRecord(req.input).command as string : '', ctx.cliCommands, req.tool)
+        : actionHash(req.tool, evaluation.target),
     );
+  }
+
+  async function authorizeCLI(
+    ctx: TurnCtx,
+    request: { command: string; argv: string[]; workdir: string; home: string },
+  ) {
+    if (
+      !ctx.cliCommands?.includes(request.command) ||
+      request.argv.some((arg) => arg.includes('\0')) ||
+      request.workdir.includes('\0') || request.home.includes('\0')
+    ) return false;
+    const [[agent], [run]] = await Promise.all([
+      db.select({ tools: schema.agents.tools }).from(schema.agents)
+        .where(and(eq(schema.agents.id, ctx.agentId), eq(schema.agents.orgId, ctx.orgId))),
+      db.select({ reason: schema.agentRuns.reason, status: schema.agentRuns.status, agentId: schema.agentRuns.agentId, turnSeq: schema.agentRuns.turnSeq }).from(schema.agentRuns)
+        .where(and(eq(schema.agentRuns.id, ctx.runId), eq(schema.agentRuns.orgId, ctx.orgId))),
+    ]);
+    if (run?.status !== 'running' || run.agentId !== ctx.agentId || run.reason === 'verify' || run.turnSeq !== ctx.turnSeq || !(agent?.tools ?? []).includes('Bash')) return false;
+    if (
+      ctx.trustedCliCommands?.includes(request.command) &&
+      safeTrustedCliArgs([request.command, ...request.argv], request.workdir, request.home, ctx.trustedCliPresetKeys?.[request.command])
+    ) return true;
+    const now = Date.now();
+    for (const [key, expiry] of cliProxyGrants) if (expiry <= now) cliProxyGrants.delete(key);
+    const key = cliProxyGrantKey(ctx.runId, ctx.turnSeq, request.command, request.argv);
+    const expiry = cliProxyGrants.get(key);
+    if (!expiry || expiry <= now) return false;
+    cliProxyGrants.delete(key);
+    return true;
   }
 
   async function callTaskTool(
@@ -3793,6 +3857,7 @@ export function createToolGateway(deps: {
   return {
     listTools,
     permission,
+    authorizeCLI,
     call,
     decideApproval,
     answerQuestion,

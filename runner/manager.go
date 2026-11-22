@@ -31,11 +31,13 @@ type turnManager struct {
 	closed     bool
 	mcpPending map[string]chan mcpResultFrame
 	mcpSeq     atomic.Uint64
+	cliPending map[string]chan bool
+	cliSeq     atomic.Uint64
 }
 
 func newTurnManager(ctx context.Context, writer *protocolWriter) *turnManager {
 	connectionCtx, cancel := context.WithCancel(ctx)
-	return &turnManager{ctx: connectionCtx, cancelCtx: cancel, writer: writer, sessions: make(map[string]chan requestFrame), turns: make(map[string]*managedTurn), mcpPending: make(map[string]chan mcpResultFrame)}
+	return &turnManager{ctx: connectionCtx, cancelCtx: cancel, writer: writer, sessions: make(map[string]chan requestFrame), turns: make(map[string]*managedTurn), mcpPending: make(map[string]chan mcpResultFrame), cliPending: make(map[string]chan bool)}
 }
 
 func (manager *turnManager) dispatch(request requestFrame) {
@@ -85,9 +87,9 @@ func (manager *turnManager) runSession(queue <-chan requestFrame) {
 			turn.queued = false
 			turnCtx := turn.ctx
 			manager.mu.Unlock()
-			result := runTurnWithMCPAndMigration(turnCtx, request.Turn, func(event brainEvent) error {
+			result := runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(turnCtx, request.Turn, func(event brainEvent) error {
 				return manager.writer.write(turnCtx, eventFrame{Type: "event", ID: request.ID, Event: event})
-			}, func(ctx context.Context, kind, name string, input any, workdir string) (json.RawMessage, error) {
+			}, turnIdleTimeout(), func(ctx context.Context, kind, name string, input any, workdir string) (json.RawMessage, error) {
 				return manager.callMCP(ctx, request.ID, request.Turn.ToolToken, kind, name, input, workdir)
 			}, func(warning workspace.MigrationWarning) error {
 				base, err := filepath.Abs(runnerHome())
@@ -108,6 +110,8 @@ func (manager *turnManager) runSession(queue <-chan requestFrame) {
 					LegacyPath: filepath.ToSlash(legacyPath),
 					ActivePath: filepath.ToSlash(activePath),
 				})
+			}, func(ctx context.Context, cliToolID string, argv []string, cwd string) (bool, error) {
+				return manager.authorizeCLI(ctx, request.Turn.RunID, request.Turn.TurnSeq, cliToolID, argv, cwd)
 			})
 			if result.OK {
 				_ = manager.writer.write(manager.ctx, resultSuccessFrame{Type: "result", ID: request.ID, Ok: true, Text: truncateResult(result.Text), SessionID: stringPtr(result.SessionID)})
@@ -126,6 +130,45 @@ func (manager *turnManager) runSession(queue <-chan requestFrame) {
 
 func (manager *turnManager) callMCP(ctx context.Context, turnID, token, kind, name string, input any, workdir string) (json.RawMessage, error) {
 	return manager.callMCPWithTimeout(ctx, turnID, token, kind, name, input, workdir, 5*time.Minute)
+}
+
+func (manager *turnManager) authorizeCLI(ctx context.Context, runID string, turnSeq int, cliToolID string, argv []string, cwd string) (bool, error) {
+	id := fmt.Sprintf("cli-%d", manager.cliSeq.Add(1))
+	ch := make(chan bool, 1)
+	manager.mu.Lock()
+	if manager.closed {
+		manager.mu.Unlock()
+		return false, fmt.Errorf("runner socket closed")
+	}
+	manager.cliPending[id] = ch
+	manager.mu.Unlock()
+	defer func() { manager.mu.Lock(); delete(manager.cliPending, id); manager.mu.Unlock() }()
+	if err := manager.writer.write(ctx, cliAuthorizeFrame{Type: "cli.authorize", ID: id, RunID: runID, TurnSeq: turnSeq, CLIToolID: cliToolID, Argv: argv, CWD: cwd}); err != nil {
+		return false, err
+	}
+	timer := time.NewTimer(10 * time.Second)
+	defer timer.Stop()
+	select {
+	case allow := <-ch:
+		return allow, nil
+	case <-ctx.Done():
+		return false, ctx.Err()
+	case <-timer.C:
+		return false, fmt.Errorf("CLI authorization timed out")
+	}
+}
+
+func (manager *turnManager) resolveCLIAuthorization(result cliAuthorizedFrame) {
+	manager.mu.Lock()
+	ch := manager.cliPending[result.ID]
+	manager.mu.Unlock()
+	if ch == nil {
+		return
+	}
+	select {
+	case ch <- result.Allow:
+	default:
+	}
 }
 
 func (manager *turnManager) callMCPWithTimeout(ctx context.Context, turnID, token, kind, name string, input any, workdir string, timeout time.Duration) (json.RawMessage, error) {

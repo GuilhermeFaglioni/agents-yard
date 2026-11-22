@@ -150,8 +150,8 @@ func TestVerifySandboxLimitsWritesAndDisablesUnsandboxedCommands(t *testing.T) {
 	if err := json.Unmarshal(contents, &settings); err != nil {
 		t.Fatal(err)
 	}
-	if !settings.Sandbox.AutoAllowBashIfSandboxed {
-		t.Fatal("sandboxed Bash should run without approval")
+	if settings.Sandbox.AutoAllowBashIfSandboxed {
+		t.Fatal("sandboxed Bash must pass through approval")
 	}
 	if settings.Sandbox.AllowUnsandboxedCommands {
 		t.Fatal("unsandboxed commands must be denied")

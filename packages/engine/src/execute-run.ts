@@ -2921,6 +2921,7 @@ export function createRunHandlers({
         trustedCliCommands: linkedCli
           .filter(({ tool }) => tool.trusted)
           .map(({ tool }) => tool.command),
+        cliCommands: linkedCli.map(({ tool }) => tool.command),
         trustedCliPresetKeys: Object.fromEntries(
           linkedCli.filter(({ tool }) => tool.trusted && tool.presetKey)
             .map(({ tool }) => [tool.command, tool.presetKey as string]),

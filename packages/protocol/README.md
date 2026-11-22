@@ -1,6 +1,6 @@
 # Protocolo servidor ↔ runner
 
-O contrato v8 está em `schema/frames.schema.json`. Gere os tipos TypeScript com `bun run generate` neste pacote.
+O contrato v9 está em `schema/frames.schema.json`. Gere os tipos TypeScript com `bun run generate` neste pacote.
 Para Go, use `mkdir -p ../../runner/protocol && go run github.com/atombender/go-jsonschema@latest -p protocol schema/frames.schema.json > ../../runner/protocol/frames.go`.
 Os tipos Go usados pelo runner são verificados em paridade com o schema e com o artefato gerado em `runner/protocol_test.go`.
 `turn.tools` é opcional: ausente, o runner preserva as ferramentas nativas padrão; presente, restringe o CLI
@@ -23,16 +23,16 @@ aviso pela máquina e o entrega somente aos owners da organização.
 
 `turn.mcpServers` agrega as conexões ligadas ao agente ao config temporário da ponte Yard; `turn.env`
 leva env de CLI decifrado pelo servidor no canal autenticado; o runner mantém os valores em memória, indexados por CLI; `turn.cliTools` leva apenas
-metadados e o `presetKey` opcional do catálogo (aditivo em v8). `turn.trustedTools` explicita os IDs MCP e comandos CLI confiáveis aprovados pelo servidor.
+metadados e o `presetKey` opcional do catálogo (aditivo em v9). `turn.trustedTools` explicita os IDs MCP e comandos CLI confiáveis aprovados pelo servidor.
 O runner grava o config MCP com modo `0600`, preserva a ponte Yard e apaga o arquivo no encerramento.
-Wrappers CLI efêmeros no `PATH` consultam o runner por socket Unix; os valores nunca entram no processo
-Bash, nos arquivos wrapper, nos eventos ou nos erros. Eventos que repetem valores cadastrados são
-redigidos antes de sair do runner.
-Para CLI confiável vinculada ao preset `gh`, quando não há env cadastrado, o runner pode obter `gh auth token`
-no host e entregar o valor somente ao subprocesso `gh` via wrapper; o token é incluído na redação e vive
-somente em memória durante o turno. Os demais presets não obtêm credencial do host. Os domínios de rede
-permitidos são derivados do catálogo de presets confiáveis vinculados e aplicados ao sandbox da sessão;
-por isso outros comandos Bash do mesmo turno também alcançam esses domínios, mas não recebem o token.
+Wrappers CLI efêmeros no `PATH` enviam ao runner somente `{id, argv, cwd}`. O runner autoriza o argv no
+servidor via `cli.authorize`/`cli.authorized` e executa o binário real fora do sandbox, com ambiente
+mínimo e credencial adicionada apenas ao subprocesso da CLI; nomes cadastrados não podem sobrescrever
+PATH, pager ou variáveis de loader dinâmico. A saída é redigida no proxy antes de voltar ao sandbox;
+segredos nunca são enviados pelo socket. O cwd é validado após symlink e precisa permanecer no workdir
+do turno. stdin não é encaminhado pelo proxy. Aprovações humanas para comandos fora da tabela são
+one-shot. Protocolo v9 recusa handshakes v8. Presets não ampliam `allowedDomains` do sandbox; `denyRead`
+das pastas de credenciais continua ativo.
 
 `cli.check {id,command}` produz `cli.result {id,availability}`; o runner consulta `exec.LookPath` e não inclui credenciais nessa verificação.
 

@@ -194,12 +194,14 @@ function validHello(f: Record<string, unknown>) {
 export function createMachineHub({
   db,
   mcpCall,
+  cliAuthorize,
   publishEvent,
   clock = () => new Date(),
   timers = globalThis,
 }: {
   db: Db;
   mcpCall?: (call: McpCall, turn: BrainTurn) => Promise<McpResult> | McpResult;
+  cliAuthorize?: (request: { runId: string; turnSeq: number; cliToolId: string; argv: string[]; cwd: string }, turn: BrainTurn) => Promise<boolean> | boolean;
   publishEvent?: (event: EventReference) => Promise<void>;
   clock?: () => Date;
   timers?: Timers;
@@ -778,6 +780,25 @@ export function createMachineHub({
       check.resolve(frame.availability as 'installed' | 'missing');
       return;
     }
+    if (frame.type === 'cli.authorize') {
+      const valid = exactKeys(frame, ['type', 'id', 'runId', 'turnSeq', 'cliToolId', 'argv', 'cwd']) &&
+        typeof frame.id === 'string' && typeof frame.runId === 'string' &&
+        Number.isSafeInteger(frame.turnSeq) && Number(frame.turnSeq) >= 0 &&
+        typeof frame.cliToolId === 'string' && Array.isArray(frame.argv) &&
+        frame.argv.every((arg) => typeof arg === 'string' && !arg.includes('\0')) &&
+        typeof frame.cwd === 'string' && !frame.cwd.includes('\0');
+      const turn = [...activeTurns.values()].find((candidate) =>
+        candidate.runId === frame.runId && candidate.turnCtx?.turnSeq === frame.turnSeq &&
+        candidate.turnCtx?.orgId === orgForSocket.get(socket));
+      let allow = false;
+      if (valid && turn && turn.cliTools?.some((tool) => tool.id === frame.cliToolId) && cliAuthorize) {
+        try {
+          allow = await cliAuthorize({ runId: frame.runId as string, turnSeq: frame.turnSeq as number, cliToolId: frame.cliToolId as string, argv: frame.argv as string[], cwd: frame.cwd as string }, turn);
+        } catch { allow = false; }
+      }
+      send(socket, { type: 'cli.authorized', id: typeof frame.id === 'string' ? frame.id : '', allow });
+      return;
+    }
     if (frame.type === 'fs.result') {
       if (!validFsResult(frame)) return;
       const operation = pendingFiles.get(frame.id as string);
@@ -942,6 +963,7 @@ export function createMachineHub({
           turn: {
             orgId: turn.orgId,
             runId: turn.runId,
+            ...(turn.turnCtx ? { turnSeq: turn.turnCtx.turnSeq } : {}),
             agent: turn.agent,
             sessionKey: turn.sessionKey,
             resumeSessionId: turn.resumeSessionId,

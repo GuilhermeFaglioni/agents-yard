@@ -71,15 +71,15 @@ const BrainErrorCodeCrashed BrainErrorCode = "crashed"
 const BrainErrorCodeEmptyReply BrainErrorCode = "empty_reply"
 const BrainErrorCodeGitCredentialsRequired BrainErrorCode = "git_credentials_required"
 const BrainErrorCodeGitOperationFailed BrainErrorCode = "git_operation_failed"
-const BrainErrorCodeInvalidRepoURL BrainErrorCode = "invalid_repo_url"
 const BrainErrorCodeInvalidGitRequest BrainErrorCode = "invalid_git_request"
-const BrainErrorCodeUnsafeGitPath BrainErrorCode = "unsafe_git_path"
+const BrainErrorCodeInvalidRepoUrl BrainErrorCode = "invalid_repo_url"
 const BrainErrorCodeMachineOffline BrainErrorCode = "machine_offline"
 const BrainErrorCodePlanLimit BrainErrorCode = "plan_limit"
 const BrainErrorCodeProtocol BrainErrorCode = "protocol"
 const BrainErrorCodeSessionLost BrainErrorCode = "session_lost"
 const BrainErrorCodeTimeout BrainErrorCode = "timeout"
 const BrainErrorCodeUnknown BrainErrorCode = "unknown"
+const BrainErrorCodeUnsafeGitPath BrainErrorCode = "unsafe_git_path"
 
 var enumValues_BrainErrorCode = []interface{}{
 	"machine_offline",
@@ -195,6 +195,9 @@ type BrainTurnWire struct {
 
 	// TrustedTools corresponds to the JSON schema field "trustedTools".
 	TrustedTools *BrainTurnWireTrustedTools `json:"trustedTools,omitempty,omitzero" yaml:"trustedTools,omitempty" mapstructure:"trustedTools,omitempty"`
+
+	// TurnSeq corresponds to the JSON schema field "turnSeq".
+	TurnSeq *int `json:"turnSeq,omitempty,omitzero" yaml:"turnSeq,omitempty" mapstructure:"turnSeq,omitempty"`
 
 	// Verify corresponds to the JSON schema field "verify".
 	Verify *bool `json:"verify,omitempty,omitzero" yaml:"verify,omitempty" mapstructure:"verify,omitempty"`
@@ -372,6 +375,9 @@ func (j *BrainTurnWire) UnmarshalJSON(value []byte) error {
 	if utf8.RuneCountInString(string(plain.OrgId)) < 1 {
 		return fmt.Errorf("field %s length: must be >= %d", "orgId", 1)
 	}
+	if plain.TurnSeq != nil && 0 > *plain.TurnSeq {
+		return fmt.Errorf("field %s: must be >= %v", "turnSeq", 0)
+	}
 	*j = BrainTurnWire(plain)
 	return nil
 }
@@ -402,6 +408,100 @@ func (j *Cancel) UnmarshalJSON(value []byte) error {
 		return err
 	}
 	*j = Cancel(plain)
+	return nil
+}
+
+type CliAuthorize struct {
+	// Argv corresponds to the JSON schema field "argv".
+	Argv []string `json:"argv" yaml:"argv" mapstructure:"argv"`
+
+	// CliToolId corresponds to the JSON schema field "cliToolId".
+	CliToolId string `json:"cliToolId" yaml:"cliToolId" mapstructure:"cliToolId"`
+
+	// Cwd corresponds to the JSON schema field "cwd".
+	Cwd string `json:"cwd" yaml:"cwd" mapstructure:"cwd"`
+
+	// Id corresponds to the JSON schema field "id".
+	Id string `json:"id" yaml:"id" mapstructure:"id"`
+
+	// RunId corresponds to the JSON schema field "runId".
+	RunId string `json:"runId" yaml:"runId" mapstructure:"runId"`
+
+	// TurnSeq corresponds to the JSON schema field "turnSeq".
+	TurnSeq int `json:"turnSeq" yaml:"turnSeq" mapstructure:"turnSeq"`
+
+	// Type corresponds to the JSON schema field "type".
+	Type interface{} `json:"type" yaml:"type" mapstructure:"type"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *CliAuthorize) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["argv"]; raw != nil && !ok {
+		return fmt.Errorf("field argv in CliAuthorize: required")
+	}
+	if _, ok := raw["cliToolId"]; raw != nil && !ok {
+		return fmt.Errorf("field cliToolId in CliAuthorize: required")
+	}
+	if _, ok := raw["cwd"]; raw != nil && !ok {
+		return fmt.Errorf("field cwd in CliAuthorize: required")
+	}
+	if _, ok := raw["id"]; raw != nil && !ok {
+		return fmt.Errorf("field id in CliAuthorize: required")
+	}
+	if _, ok := raw["runId"]; raw != nil && !ok {
+		return fmt.Errorf("field runId in CliAuthorize: required")
+	}
+	if _, ok := raw["turnSeq"]; raw != nil && !ok {
+		return fmt.Errorf("field turnSeq in CliAuthorize: required")
+	}
+	if _, ok := raw["type"]; raw != nil && !ok {
+		return fmt.Errorf("field type in CliAuthorize: required")
+	}
+	type Plain CliAuthorize
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = CliAuthorize(plain)
+	return nil
+}
+
+type CliAuthorized struct {
+	// Allow corresponds to the JSON schema field "allow".
+	Allow bool `json:"allow" yaml:"allow" mapstructure:"allow"`
+
+	// Id corresponds to the JSON schema field "id".
+	Id string `json:"id" yaml:"id" mapstructure:"id"`
+
+	// Type corresponds to the JSON schema field "type".
+	Type interface{} `json:"type" yaml:"type" mapstructure:"type"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *CliAuthorized) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["allow"]; raw != nil && !ok {
+		return fmt.Errorf("field allow in CliAuthorized: required")
+	}
+	if _, ok := raw["id"]; raw != nil && !ok {
+		return fmt.Errorf("field id in CliAuthorized: required")
+	}
+	if _, ok := raw["type"]; raw != nil && !ok {
+		return fmt.Errorf("field type in CliAuthorized: required")
+	}
+	type Plain CliAuthorized
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = CliAuthorized(plain)
 	return nil
 }
 
@@ -519,7 +619,7 @@ type CliToolWire struct {
 	Name string `json:"name" yaml:"name" mapstructure:"name"`
 
 	// PresetKey corresponds to the JSON schema field "presetKey".
-	PresetKey string `json:"presetKey,omitempty" yaml:"presetKey,omitempty" mapstructure:"presetKey,omitempty"`
+	PresetKey *string `json:"presetKey,omitempty,omitzero" yaml:"presetKey,omitempty" mapstructure:"presetKey,omitempty"`
 }
 
 // UnmarshalJSON implements json.Unmarshaler.

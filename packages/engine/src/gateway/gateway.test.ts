@@ -1580,6 +1580,25 @@ it('A4: an approved action is allowed once and a later repeat asks again', async
   }
 });
 
+it('08-A1: CLI argv authorization consumes the matching one-shot approval', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f);
+    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish() {} } });
+    const cliCtx = { ...ctx, trustedCliCommands: ['gh'], cliCommands: ['gh'], trustedCliPresetKeys: { gh: 'gh' } };
+    expect(await gateway.authorizeCLI(cliCtx, { command: 'gh', argv: ['search', 'repos', 'yard', '--limit', '10'], workdir: '/work/agent', home: '/home/runner' })).toBe(true);
+    expect(await gateway.authorizeCLI(cliCtx, { command: 'gh', argv: ['api', '-X', 'POST', '/repos/x/y'], workdir: '/work/agent', home: '/home/runner' })).toBe(false);
+    const original = { tool: 'Bash', input: { command: 'gh auth token', dangerouslyDisableSandbox: false }, workdir: '/work/agent', home: '/home/runner' };
+    expect((await gateway.permission(cliCtx, original)).behavior).toBe('deny');
+    const [approval] = await f.db.select().from(schema.approvals);
+    await gateway.decideApproval({ orgId: f.orgId, approvalId: must(approval).id, memberId: f.memberId, decision: 'approve' });
+    expect((await gateway.permission(cliCtx, original)).behavior).toBe('allow');
+    const proxyRequest = { command: 'gh', argv: ['auth', 'token'], workdir: '/work/agent', home: '/home/runner' };
+    expect(await gateway.authorizeCLI(cliCtx, proxyRequest)).toBe(true);
+    expect(await gateway.authorizeCLI(cliCtx, proxyRequest)).toBe(false);
+  } finally { await f.close(); }
+});
+
 it('A5: the fourth pending request in one turn is denied without creating an approval', async () => {
   const f = await createEngineFixture();
   try {
@@ -3262,6 +3281,19 @@ it('07-A3: closed CLI catalog rejects each unlisted flag and post-clone read', a
         { tool: 'Bash', input: { command }, workdir: '/tmp', home: '/tmp' },
       );
       expect(result.behavior, `allows read-only command: ${command}`).toBe('allow');
+    }
+    for (const command of [
+      'gh search repos fitburn --limit 0',
+      'gh search repos fitburn --limit 1001',
+      'gh search repos fitburn --json notAField',
+      "gh search repos fitburn --jq 'env.X'",
+      'gh search repos fitburn --owner ..',
+    ]) {
+      const result = await gateway.permission(
+        { ...ctx, trustedCliCommands: ['gh'], trustedCliPresetKeys: { gh: 'gh' } },
+        { tool: 'Bash', input: { command }, workdir: '/tmp', home: '/tmp' },
+      );
+      expect(result.behavior, `requires approval: ${command}`).not.toBe('allow');
     }
   } finally { await f.close(); }
 });
