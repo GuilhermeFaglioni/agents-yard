@@ -52,6 +52,21 @@ export const passo8catalog = {
     connColType: 'Tipo',
     connAlreadyInstalled: 'Este conector já foi adicionado.',
     connInstallFailed: 'Não foi possível adicionar o conector.',
+    connAgentsPickTitle: 'Agentes que vão usar',
+    connAgentsPickHelp:
+      'Opcional. Cada agente só usa o conector depois de vinculado; você também pode vincular depois em Agentes → Conexões.',
+    connAgentsPickNone: 'Nenhum agente criado ainda.',
+    connAgentsTrustedHint:
+      'Confiável, mas nenhum agente foi escolhido: ninguém vai usar este conector até você vincular agentes.',
+    connInstallAgentsInvalid:
+      'Algum agente escolhido não existe mais. Atualize a lista e tente de novo.',
+    connTrustedUnlinked: 'Confiável, mas nenhum agente usa este conector.',
+    connNoAgentsTag: 'Sem agentes',
+    connLinkAgents: 'Vincular agentes',
+    connLinkTitle: 'Vincular agentes a {{name}}',
+    connLink: 'Vincular',
+    connLinked: 'Agentes vinculados a {{name}}.',
+    connLinkFailed: 'Não foi possível vincular os agentes.',
     connAdded: '{{name}} adicionado',
     connAddedMissing:
       '{{name}} adicionada · instale {{command}} no computador para usar',
@@ -188,6 +203,21 @@ export const passo8catalog = {
     connColType: 'Type',
     connAlreadyInstalled: 'This connector was already added.',
     connInstallFailed: 'Could not add the connector.',
+    connAgentsPickTitle: 'Agents that will use it',
+    connAgentsPickHelp:
+      'Optional. An agent only uses the connector once linked; you can also link later in Agents → Connections.',
+    connAgentsPickNone: 'No agents yet.',
+    connAgentsTrustedHint:
+      'Trusted, but no agent was picked: nobody will use this connector until you link agents.',
+    connInstallAgentsInvalid:
+      'One of the chosen agents no longer exists. Refresh the list and try again.',
+    connTrustedUnlinked: 'Trusted, but no agent uses this connector.',
+    connNoAgentsTag: 'No agents',
+    connLinkAgents: 'Link agents',
+    connLinkTitle: 'Link agents to {{name}}',
+    connLink: 'Link',
+    connLinked: 'Agents linked to {{name}}.',
+    connLinkFailed: 'Could not link the agents.',
     connAdded: '{{name}} added',
     connAddedMissing:
       '{{name}} added · install {{command}} on the computer to use it',

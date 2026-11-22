@@ -329,17 +329,168 @@ function ModalHead({ preset }: { preset: ConnectorPresetDTO }) {
   );
 }
 
+/** Checkboxes de agentes (multi). Sem vínculo por padrão: ninguém ganha o conector sem escolher. */
+function AgentPicker({
+  agents,
+  value,
+  onChange,
+  legend,
+}: {
+  agents: AgentDTO[];
+  value: string[];
+  onChange: (ids: string[]) => void;
+  legend: string;
+}) {
+  const { t } = useTranslation();
+  return (
+    <fieldset className="ay-chklist" data-testid="agent-picker">
+      <legend>{legend}</legend>
+      {agents.length === 0 && (
+        <small className="ay-hint-inline">{t('connAgentsPickNone')}</small>
+      )}
+      {agents.map((a) => {
+        const on = value.includes(a.id);
+        return (
+          <label className={`ay-chk${on ? ' on' : ''}`} key={a.id}>
+            <input
+              type="checkbox"
+              checked={on}
+              onChange={() =>
+                onChange(
+                  on ? value.filter((id) => id !== a.id) : [...value, a.id],
+                )
+              }
+            />
+            <AgentAvatar
+              config={avatarConfig(a.avatar)}
+              seed={a.id}
+              state="idle"
+              size={24}
+              label={a.name}
+            />
+            {a.name}
+          </label>
+        );
+      })}
+    </fieldset>
+  );
+}
+
+/** Passo de agentes do modal de instalação; avisa quando é confiável e ninguém foi escolhido. */
+function AgentsStep({
+  agents,
+  value,
+  onChange,
+  trusted,
+}: {
+  agents: AgentDTO[] | undefined;
+  value: string[];
+  onChange: (ids: string[]) => void;
+  trusted: boolean;
+}) {
+  const { t } = useTranslation();
+  if (!agents) return null;
+  return (
+    <section className="ay-step">
+      <AgentPicker
+        agents={agents}
+        value={value}
+        onChange={onChange}
+        legend={t('connAgentsPickTitle')}
+      />
+      <small className="ay-hint-inline">{t('connAgentsPickHelp')}</small>
+      {trusted && value.length === 0 && (
+        <div className="ay-strip warn" role="note">
+          <span aria-hidden="true">⚠</span>{' '}
+          <span>{t('connAgentsTrustedHint')}</span>
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** Vincula agentes a um conector já instalado (adiciona ao conjunto atual de cada agente). */
+function LinkAgentsModal({
+  api,
+  orgId,
+  kind,
+  rowId,
+  name,
+  agents,
+  onClose,
+}: {
+  api: ChatApi;
+  orgId: string;
+  kind: 'mcp' | 'cli';
+  rowId: string;
+  name: string;
+  agents: AgentDTO[];
+  onClose: () => void;
+}) {
+  const { t } = useTranslation();
+  const toast = useToast();
+  const refresh = useRefresh(orgId);
+  const [ids, setIds] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const candidates = agents.filter(
+    (a) => !(kind === 'mcp' ? a.mcpServerIds : a.cliToolIds).includes(rowId),
+  );
+  const submit = async () => {
+    setBusy(true);
+    try {
+      for (const a of candidates.filter((c) => ids.includes(c.id)))
+        if (kind === 'mcp')
+          await api.setAgentMcpServers(orgId, a.id, [...a.mcpServerIds, rowId]);
+        else await api.setAgentCliTools(orgId, a.id, [...a.cliToolIds, rowId]);
+      refresh();
+      toast.push({ tone: 'ok', text: t('connLinked', { name }) });
+      onClose();
+    } catch {
+      refresh();
+      toast.push({ tone: 'bad', text: t('connLinkFailed') });
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal title={t('connLinkTitle', { name })} onClose={onClose}>
+      <div className="ay-stack-form">
+        <AgentPicker
+          agents={candidates}
+          value={ids}
+          onChange={setIds}
+          legend={t('connAgentsPickTitle')}
+        />
+      </div>
+      <div className="ay-modal-actions">
+        <Button variant="ghost" onClick={onClose}>
+          {t('cancel')}
+        </Button>
+        <Button
+          variant="primary"
+          loading={busy}
+          disabled={ids.length === 0}
+          onClick={() => void submit()}
+        >
+          {t('connLink')}
+        </Button>
+      </div>
+    </Modal>
+  );
+}
+
 /** Adicionar CLI em 3 passos: instalar (comando por SO + verificação ao vivo), credencial, opções. */
 function AddCliModal({
   api,
   orgId,
   preset,
+  agents,
   onSubmit,
   onClose,
 }: {
   api: ChatApi;
   orgId: string;
   preset: CliPresetDTO;
+  agents: AgentDTO[] | undefined;
   onSubmit: Submit;
   onClose: () => void;
 }) {
@@ -355,6 +506,7 @@ function AddCliModal({
   );
   const [values, setValues] = useState<Record<string, string>>({});
   const [trusted, setTrusted] = useState(false);
+  const [agentIds, setAgentIds] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [check, setCheck] = useBinaryCheck(
     api,
@@ -382,6 +534,7 @@ function AddCliModal({
     const ok = await onSubmit(preset, {
       ...(Object.keys(secrets).length ? { secrets } : {}),
       trusted,
+      ...(agentIds.length ? { agentIds } : {}),
     });
     if (ok) onClose();
     else setBusy(false);
@@ -480,6 +633,12 @@ function AddCliModal({
             onChange={setTrusted}
             help={t('connTrustedCli', { command: preset.command })}
           />
+          <AgentsStep
+            agents={agents}
+            value={agentIds}
+            onChange={setAgentIds}
+            trusted={trusted}
+          />
           {preset.gitCredential && (
             <div className="ay-strip info" role="note">
               <span aria-hidden="true">🔑</span>{' '}
@@ -514,10 +673,12 @@ function AddCliModal({
 /** Adicionar MCP do catálogo: campos fixos 🔒, escolha OAuth/token (GitHub) ou chave opcional (Context7). */
 function AddMcpModal({
   preset,
+  agents,
   onSubmit,
   onClose,
 }: {
   preset: McpPresetDTO;
+  agents: AgentDTO[] | undefined;
   onSubmit: Submit;
   onClose: () => void;
 }) {
@@ -527,6 +688,7 @@ function AddMcpModal({
   const [auth, setAuth] = useState<'oauth' | 'token'>('oauth');
   const [values, setValues] = useState<Record<string, string>>({});
   const [trusted, setTrusted] = useState(false);
+  const [agentIds, setAgentIds] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const name = loc(preset.name);
   const showFields = choice ? auth === 'token' : preset.secretFields.length > 0;
@@ -546,6 +708,7 @@ function AddMcpModal({
       ...(choice ? { authMode: auth } : {}),
       ...(Object.keys(secrets).length ? { secrets } : {}),
       trusted,
+      ...(agentIds.length ? { agentIds } : {}),
     });
     if (ok) onClose();
     else setBusy(false);
@@ -622,6 +785,12 @@ function AddMcpModal({
             onChange={setTrusted}
             help={t('connTrustedMcp')}
           />
+          <AgentsStep
+            agents={agents}
+            value={agentIds}
+            onChange={setAgentIds}
+            trusted={trusted}
+          />
         </section>
       </div>
       <div className="ay-modal-actions">
@@ -673,6 +842,13 @@ function useInstall(api: ChatApi, orgId: string): Submit {
     } catch (err) {
       if (err instanceof ApiError && err.code === 'preset_already_installed') {
         toast.push({ tone: 'neutral', text: t('connAlreadyInstalled') });
+        refresh();
+      } else if (
+        err instanceof ApiError &&
+        err.status === 400 &&
+        err.code === 'invalid_agent_ids'
+      ) {
+        toast.push({ tone: 'bad', text: t('connInstallAgentsInvalid') });
         refresh();
       } else toast.push({ tone: 'bad', text: t('connInstallFailed') });
       return false;
@@ -779,6 +955,25 @@ function AgentsUsing({ agents }: { agents: AgentDTO[] }) {
     </div>
   );
 }
+
+/** Agentes vinculados ao conector: o DTO manda `linkedAgentIds`; sem ele, deduz dos vínculos dos agentes. */
+function linkedIdsOf(
+  row: McpServerDTO | CliToolDTO,
+  kind: 'mcp' | 'cli',
+  agents: AgentDTO[] | undefined,
+): string[] | undefined {
+  if (row.linkedAgentIds) return row.linkedAgentIds;
+  return agents
+    ?.filter((a) =>
+      (kind === 'mcp' ? a.mcpServerIds : a.cliToolIds).includes(row.id),
+    )
+    .map((a) => a.id);
+}
+const trustedUnlinked = (
+  row: McpServerDTO | CliToolDTO,
+  kind: 'mcp' | 'cli',
+  agents: AgentDTO[] | undefined,
+) => row.trusted && linkedIdsOf(row, kind, agents)?.length === 0;
 
 type Swap = { on: boolean; value: string };
 
@@ -917,9 +1112,15 @@ function PresetPanel({
       setBusy(false);
     }
   };
+  const linked = linkedIdsOf(row, preset.kind, agents);
   const users = (agents ?? []).filter((a) =>
-    mcpRow ? a.mcpServerIds.includes(row.id) : a.cliToolIds.includes(row.id),
+    linked
+      ? linked.includes(a.id)
+      : mcpRow
+        ? a.mcpServerIds.includes(row.id)
+        : a.cliToolIds.includes(row.id),
   );
+  const [linking, setLinking] = useState(false);
   return (
     <EditPanel
       title={row.name}
@@ -1080,8 +1281,38 @@ function PresetPanel({
             🔑 {t('connGitBand')}
           </div>
         )}
+        {trustedUnlinked(row, preset.kind, agents) && (
+          <div
+            className="ay-strip warn"
+            role="note"
+            data-testid="trusted-unlinked"
+          >
+            <span aria-hidden="true">⚠</span>{' '}
+            <span>{t('connTrustedUnlinked')}</span>
+            {!readOnly && (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => setLinking(true)}
+              >
+                {t('connLinkAgents')}
+              </Button>
+            )}
+          </div>
+        )}
         <AgentsUsing agents={users} />
       </div>
+      {linking && (
+        <LinkAgentsModal
+          api={api}
+          orgId={orgId}
+          kind={preset.kind}
+          rowId={row.id}
+          name={row.name}
+          agents={agents ?? []}
+          onClose={() => setLinking(false)}
+        />
+      )}
       {confirm && (
         <Dialog
           title={t('connRemoveDialogTitle', { name: row.name })}
@@ -1120,6 +1351,7 @@ function PresetCard({
   index,
   picked,
   busy,
+  unlinked,
   onOpen,
   onAdd,
   onQuick,
@@ -1130,6 +1362,8 @@ function PresetCard({
   index: number;
   picked: boolean;
   busy: boolean;
+  /** Confiável, mas nenhum agente o usa. */
+  unlinked: boolean;
   onOpen: () => void;
   onAdd: () => void;
   onQuick: () => void;
@@ -1213,6 +1447,7 @@ function PresetCard({
             <span aria-hidden="true">●</span> {t(state.label)}
           </Tag>
         )}
+        {unlinked && <Tag tone="warn">{t('connNoAgentsTag')}</Tag>}
         {action}
       </div>
     </div>
@@ -1398,10 +1633,8 @@ export function ConnectorsSection({
     }
   };
 
-  const users = (id: string, k: 'mcp' | 'cli') =>
-    (agents ?? []).filter((a) =>
-      k === 'mcp' ? a.mcpServerIds.includes(id) : a.cliToolIds.includes(id),
-    ).length;
+  const users = (row: McpServerDTO | CliToolDTO, k: 'mcp' | 'cli') =>
+    linkedIdsOf(row, k, agents)?.length ?? 0;
   type Custom =
     | { kind: 'mcp'; row: McpServerDTO }
     | { kind: 'cli'; row: CliToolDTO };
@@ -1497,6 +1730,10 @@ export function ConnectorsSection({
                       isOwner={isOwner}
                       picked={picked?.type === 'preset' && picked.key === p.key}
                       busy={quickKey === p.key}
+                      unlinked={(() => {
+                        const r = rowOf(p);
+                        return !!r && trustedUnlinked(r, p.kind, agents);
+                      })()}
                       onOpen={() => setPicked({ type: 'preset', key: p.key })}
                       onAdd={() => setAdding(p)}
                       onQuick={() => void quick(p)}
@@ -1594,6 +1831,9 @@ export function ConnectorsSection({
               <div className="cc2">
                 <KindTag kind={c.kind} />
                 {c.row.trusted && <Tag tone="ok">{t('mcpTrustedYes')}</Tag>}
+                {trustedUnlinked(c.row, c.kind, agents) && (
+                  <Tag tone="warn">{t('connNoAgentsTag')}</Tag>
+                )}
               </div>
               <div className="cc3">
                 {c.kind === 'mcp' ? (
@@ -1630,7 +1870,7 @@ export function ConnectorsSection({
                   <Tag tone="info">{t('cliUnknown')}</Tag>
                 )}
               </div>
-              <AgentCount count={users(c.row.id, c.kind)} />
+              <AgentCount count={users(c.row, c.kind)} />
             </ListRow>
           ))}
         </SetTable>
@@ -1643,6 +1883,7 @@ export function ConnectorsSection({
           api={api}
           orgId={orgId}
           preset={adding}
+          agents={agents}
           onSubmit={install}
           onClose={() => setAdding(null)}
         />
@@ -1650,6 +1891,7 @@ export function ConnectorsSection({
       {adding?.kind === 'mcp' && (
         <AddMcpModal
           preset={adding}
+          agents={agents}
           onSubmit={install}
           onClose={() => setAdding(null)}
         />

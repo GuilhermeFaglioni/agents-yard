@@ -37,6 +37,13 @@ const openAdd = async (key: string) => {
   return screen.findByRole('dialog');
 };
 
+const submitGh = async (dlg: HTMLElement) => {
+  fireEvent.change(within(dlg).getByLabelText(/GH_TOKEN/), {
+    target: { value: 'ghp_x' },
+  });
+  fireEvent.click(await within(dlg).findByRole('button', { name: /gh/ }));
+};
+
 describe('CLI confiável: vínculo com agentes (web)', () => {
   it('modal de instalação lista agentes em checkboxes, nenhum marcado, e envia agentIds', async () => {
     const base = createFakeChat({ presetSeeds: true }).api;
@@ -52,9 +59,7 @@ describe('CLI confiável: vínculo com agentes (web)', () => {
     expect(yardie.checked).toBe(false);
     fireEvent.click(yardie);
     expect(yardie.checked).toBe(true);
-    fireEvent.click(
-      within(dlg).getByRole('button', { name: /gh/ }) as HTMLElement,
-    );
+    await submitGh(dlg);
     await waitFor(() => expect(install).toHaveBeenCalled());
     const input = install.mock.calls[0]?.[2] as { agentIds?: string[] };
     expect(input.agentIds).toEqual(['a1']);
@@ -67,7 +72,7 @@ describe('CLI confiável: vínculo com agentes (web)', () => {
     const dlg = await openAdd('gh');
     fireEvent.click(within(dlg).getByRole('switch'));
     expect(within(dlg).getByText(T('connAgentsTrustedHint'))).toBeTruthy();
-    fireEvent.click(within(dlg).getByRole('button', { name: /gh/ }));
+    await submitGh(dlg);
     await waitFor(() => expect(install).toHaveBeenCalled());
     const input = install.mock.calls[0]?.[2] as { agentIds?: string[] };
     expect(input.agentIds ?? []).toEqual([]);
@@ -82,7 +87,7 @@ describe('CLI confiável: vínculo com agentes (web)', () => {
       },
     } as ChatApi);
     const dlg = await openAdd('gh');
-    fireEvent.click(within(dlg).getByRole('button', { name: /gh/ }));
+    await submitGh(dlg);
     expect(await screen.findByText(T('connInstallAgentsInvalid'))).toBeTruthy();
     expect(screen.queryByRole('dialog')).toBeTruthy();
   });
@@ -105,7 +110,7 @@ describe('CLI confiável: vínculo com agentes (web)', () => {
     fireEvent.click(within(dlg).getByRole('checkbox', { name: /Yardie/ }));
     fireEvent.click(within(dlg).getByRole('button', { name: T('connLink') }));
     await waitFor(() =>
-      expect(within(panel).queryByText(T('connTrustedUnlinked'))).toBeNull(),
+      expect(screen.queryAllByTestId('trusted-unlinked')).toHaveLength(0),
     );
     expect(
       (await base.cliTools('o1')).find((c) => c.presetKey === 'gh')
