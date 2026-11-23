@@ -85,6 +85,12 @@ const gateway = createToolGateway({
 hub = createMachineHub({
   db,
   publishEvent: (event) => eventBus.publish(event),
+  cliAuthorize: async (request, turn) => {
+    const ctx = turn.turnCtx;
+    const cli = turn.cliTools?.find((tool) => tool.id === request.cliToolId);
+    if (!ctx || !cli || !/^[A-Za-z0-9_.+-]+$/.test(cli.command) || request.argv.some((arg) => arg.includes('\0'))) return false;
+    return gateway.authorizeCLI(ctx, { command: cli.command, argv: request.argv, workdir: request.cwd, home: request.home });
+  },
   mcpCall: async (call, turn) => {
     const ctx = turn.turnCtx;
     if (!ctx)

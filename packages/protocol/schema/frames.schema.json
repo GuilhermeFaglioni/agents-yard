@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Agents Yard runner protocol v8",
+  "title": "Agents Yard runner protocol v9",
   "oneOf": [
     {
       "$ref": "#/$defs/hello"
@@ -57,10 +57,16 @@
       "$ref": "#/$defs/agentFilesMigrationConflict"
     },
     {
+      "$ref": "#/$defs/cliAuthorize"
+    },
+    {
       "$ref": "#/$defs/cliCheck"
     },
     {
       "$ref": "#/$defs/cliResult"
+    },
+    {
+      "$ref": "#/$defs/cliAuthorized"
     },
     {
       "$ref": "#/$defs/gitWorktreeCreate"
@@ -83,7 +89,7 @@
           "type": "string"
         },
         "protocolVersion": {
-          "const": 8
+          "const": 9
         },
         "os": {
           "type": "string"
@@ -141,7 +147,7 @@
           "const": "welcome"
         },
         "protocolVersion": {
-          "const": 8
+          "const": 9
         },
         "machineId": {
           "type": "string"
@@ -468,6 +474,10 @@
             "cliCommands"
           ],
           "additionalProperties": false
+        },
+        "turnSeq": {
+          "type": "integer",
+          "minimum": 0
         }
       },
       "required": [
@@ -1263,6 +1273,9 @@
         },
         "description": {
           "type": "string"
+        },
+        "presetKey": {
+          "type": "string"
         }
       },
       "required": [
@@ -1319,45 +1332,166 @@
     "gitWorktreeCreate": {
       "type": "object",
       "properties": {
-        "type": { "const": "git.worktree.create" },
-        "id": { "type": "string" },
-        "orgId": { "type": "string" },
-        "teamId": { "type": "string" },
-        "repoUrl": { "type": "string" },
-        "baseBranch": { "type": "string" },
-        "rootTaskId": { "type": "string" },
-        "credentialCliId": { "type": "string" },
-        "credentialCliCommand": { "type": "string" },
+        "type": {
+          "const": "git.worktree.create"
+        },
+        "id": {
+          "type": "string"
+        },
+        "orgId": {
+          "type": "string"
+        },
+        "teamId": {
+          "type": "string"
+        },
+        "repoUrl": {
+          "type": "string"
+        },
+        "baseBranch": {
+          "type": "string"
+        },
+        "rootTaskId": {
+          "type": "string"
+        },
+        "credentialCliId": {
+          "type": "string"
+        },
+        "credentialCliCommand": {
+          "type": "string"
+        },
         "credentialEnv": {
           "type": "object",
-          "additionalProperties": { "type": "string" }
+          "additionalProperties": {
+            "type": "string"
+          }
         }
       },
-      "required": ["type", "id", "orgId", "teamId", "repoUrl", "baseBranch", "rootTaskId"],
+      "required": [
+        "type",
+        "id",
+        "orgId",
+        "teamId",
+        "repoUrl",
+        "baseBranch",
+        "rootTaskId"
+      ],
       "additionalProperties": false
     },
     "gitWorktreeRemove": {
       "type": "object",
       "properties": {
-        "type": { "const": "git.worktree.remove" },
-        "id": { "type": "string" },
-        "orgId": { "type": "string" },
-        "teamId": { "type": "string" },
-        "rootTaskId": { "type": "string" }
+        "type": {
+          "const": "git.worktree.remove"
+        },
+        "id": {
+          "type": "string"
+        },
+        "orgId": {
+          "type": "string"
+        },
+        "teamId": {
+          "type": "string"
+        },
+        "rootTaskId": {
+          "type": "string"
+        }
       },
-      "required": ["type", "id", "orgId", "teamId", "rootTaskId"],
+      "required": [
+        "type",
+        "id",
+        "orgId",
+        "teamId",
+        "rootTaskId"
+      ],
       "additionalProperties": false
     },
     "gitWorktreeResult": {
       "type": "object",
       "properties": {
-        "type": { "const": "git.worktree.result" },
-        "id": { "type": "string" },
-        "ok": { "type": "boolean" },
-        "path": { "type": "string" },
-        "error": { "$ref": "#/$defs/brainError" }
+        "type": {
+          "const": "git.worktree.result"
+        },
+        "id": {
+          "type": "string"
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "path": {
+          "type": "string"
+        },
+        "error": {
+          "$ref": "#/$defs/brainError"
+        }
       },
-      "required": ["type", "id", "ok"],
+      "required": [
+        "type",
+        "id",
+        "ok"
+      ],
+      "additionalProperties": false
+    },
+    "cliAuthorize": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "cli.authorize"
+        },
+        "id": {
+          "type": "string"
+        },
+        "runId": {
+          "type": "string"
+        },
+        "turnSeq": {
+          "type": "integer"
+        },
+        "cliToolId": {
+          "type": "string"
+        },
+        "argv": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "home": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "runId",
+        "turnSeq",
+        "cliToolId",
+        "argv",
+        "cwd",
+        "home"
+      ],
+      "additionalProperties": false
+    },
+    "cliAuthorized": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "cli.authorized"
+        },
+        "id": {
+          "type": "string"
+        },
+        "allow": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "allow"
+      ],
       "additionalProperties": false
     }
   }

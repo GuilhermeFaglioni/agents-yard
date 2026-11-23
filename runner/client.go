@@ -16,7 +16,7 @@ import (
 	"github.com/coder/websocket"
 )
 
-const protocolVersion = 8
+const protocolVersion = 9
 const runnerVersion = "dev"
 
 func mustJSON(value any) []byte {
@@ -131,6 +131,21 @@ type cliResultFrame struct {
 	ID           string `json:"id"`
 	Availability string `json:"availability"`
 }
+type cliAuthorizeFrame struct {
+	Type      string   `json:"type"`
+	ID        string   `json:"id"`
+	RunID     string   `json:"runId"`
+	TurnSeq   int      `json:"turnSeq"`
+	CLIToolID string   `json:"cliToolId"`
+	Argv      []string `json:"argv"`
+	CWD       string   `json:"cwd"`
+	Home      string   `json:"home"`
+}
+type cliAuthorizedFrame struct {
+	Type  string `json:"type"`
+	ID    string `json:"id"`
+	Allow bool   `json:"allow"`
+}
 
 type migrationConflictFrame struct {
 	Type       string `json:"type"`
@@ -171,7 +186,7 @@ func dialAndHandshake(ctx context.Context, address, token string, claude executo
 	var welcome welcomeFrame
 	if err := json.Unmarshal(data, &welcome); err != nil || welcome.Type != "welcome" || welcome.ProtocolVersion != protocolVersion || welcome.MachineID == "" {
 		conn.Close(websocket.StatusPolicyViolation, "invalid welcome")
-		return nil, fmt.Errorf("invalid v8 welcome")
+		return nil, fmt.Errorf("invalid v9 welcome")
 	}
 	return conn, nil
 }
@@ -344,6 +359,11 @@ func runConnectionWithPingInterval(ctx context.Context, conn *websocket.Conn, pi
 				}
 				if err := writer.write(connectionCtx, cliResultFrame{Type: "cli.result", ID: request.ID, Availability: availability}); err != nil {
 					return err
+				}
+			case "cli.authorized":
+				var result cliAuthorizedFrame
+				if json.Unmarshal(message.data, &result) == nil {
+					manager.resolveCLIAuthorization(result)
 				}
 			case "git.worktree.create":
 				var request gitWorktreeCreateFrame

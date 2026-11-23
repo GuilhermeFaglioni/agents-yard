@@ -107,6 +107,50 @@ describe('MachineHub', () => {
     await hub.message(socket, JSON.stringify({ type: 'git.worktree.result', id: frame.id, ok: true, path: '/runner/worktrees/task' }));
     await expect(operation).resolves.toMatchObject({ ok: true, path: '/runner/worktrees/task' });
   });
+  it('authorizes CLI argv only for the active run and returns the decision frame', async () => {
+    const { db } = await connectedHub();
+    cleanup.push(() => db.$client.close());
+    let authorizations = 0;
+    let authorizedHome = '';
+    const hub = createMachineHub({ db, cliAuthorize: (request) => { authorizations++; authorizedHome = request.home; return true; } });
+    const socket = new FakeSocket();
+    hub.open(socket);
+    await hub.message(socket, JSON.stringify(hello('secret-token')));
+    const turn = { ...brainTurn(), cliTools: [{ id: 'cli-gh', name: 'GitHub', command: 'gh', description: 'GitHub', presetKey: 'gh' }], turnCtx: { orgId: 'org', runId: 'run', agentId: 'agent', channelId: null, triggerMemberId: null, turnSeq: 4, cliCommands: ['gh'], trustedCliCommands: ['gh'], trustedCliPresetKeys: { gh: 'gh' } } };
+    const iterator = hub.request('machine', turn as never, new AbortController().signal)[Symbol.asyncIterator]();
+    const pending = iterator.next();
+    await waitFor(() => socket.sent.some((value) => JSON.parse(value).type === 'request'));
+    const rogueToken = 'other-machine-token';
+    const rogueHash = await Bun.CryptoHasher.hash('sha256', rogueToken, 'hex');
+    await db.insert(schema.machines).values({ id: 'machine-other', orgId: 'org', name: 'Other runner', tokenHash: rogueHash });
+    const rogue = new FakeSocket();
+    hub.open(rogue);
+    await hub.message(rogue, JSON.stringify(hello(rogueToken)));
+    await hub.message(rogue, JSON.stringify({ type: 'cli.authorize', id: 'cli-rogue', runId: 'run', turnSeq: 4, cliToolId: 'cli-gh', argv: ['search', 'repos', 'yard'], cwd: '/work/agent' }));
+    await waitFor(() => rogue.sent.some((value) => JSON.parse(value).type === 'cli.authorized'));
+    expect(JSON.parse(rogue.sent.find((value) => JSON.parse(value).type === 'cli.authorized') ?? 'null')).toMatchObject({ id: 'cli-rogue', allow: false });
+    expect(authorizations).toBe(0);
+    await hub.message(socket, JSON.stringify({ type: 'cli.authorize', id: 'cli-1', runId: 'run', turnSeq: 4, cliToolId: 'cli-gh', argv: ['search', 'repos', 'yard'], cwd: '/work/agent', home: '/runner/home' }));
+    await waitFor(() => socket.sent.some((value) => JSON.parse(value).type === 'cli.authorized'));
+    expect(JSON.parse(socket.sent.find((value) => JSON.parse(value).type === 'cli.authorized') ?? 'null')).toEqual({ type: 'cli.authorized', id: 'cli-1', allow: true });
+    expect(authorizations).toBe(1);
+    expect(authorizedHome).toBe('/runner/home');
+    for (const [id, home] of [['cli-empty-home', ''], ['cli-relative-home', 'runner/home']]) {
+      await hub.message(socket, JSON.stringify({ type: 'cli.authorize', id, runId: 'run', turnSeq: 4, cliToolId: 'cli-gh', argv: ['search'], cwd: '/work/agent', home }));
+      await waitFor(() => socket.sent.some((value) => JSON.parse(value).type === 'cli.authorized' && JSON.parse(value).id === id));
+      expect(JSON.parse(socket.sent.find((value) => JSON.parse(value).type === 'cli.authorized' && JSON.parse(value).id === id) ?? 'null')).toMatchObject({ id, allow: false });
+    }
+    expect(authorizations).toBe(1);
+    await hub.message(socket, JSON.stringify({ type: 'cli.authorize', id: 'cli-2', runId: 'wrong-run', turnSeq: 4, cliToolId: 'cli-gh', argv: ['auth', 'token'], cwd: '/work/agent' }));
+    await waitFor(() => socket.sent.some((value) => JSON.parse(value).type === 'cli.authorized' && JSON.parse(value).id === 'cli-2'));
+    expect(JSON.parse(socket.sent.find((value) => JSON.parse(value).type === 'cli.authorized' && JSON.parse(value).id === 'cli-2') ?? 'null')).toMatchObject({ id: 'cli-2', allow: false });
+    expect(authorizations).toBe(1);
+    const request = JSON.parse(socket.sent.find((value) => JSON.parse(value).type === 'request') ?? 'null');
+    await hub.message(socket, JSON.stringify({ type: 'result', id: request.id, ok: true, text: 'done', sessionId: 'session' }));
+    await pending;
+    await hub.close(rogue);
+  });
+
   it('retries a pending worktree removal after the canonical runner reconnects', async () => {
     const { db, hub, socket } = await connectedHub();
     cleanup.push(() => db.$client.close());
@@ -489,12 +533,12 @@ describe('MachineHub', () => {
     await hub.message(socket1, JSON.stringify(hello(token)));
     expect(JSON.parse(socket1.sent[0] ?? 'null')).toEqual({
       type: 'welcome',
-      protocolVersion: 8,
+      protocolVersion: 9,
       machineId: 'machine',
     });
     expect((await db.select().from(schema.machines))[0]).toMatchObject({
       online: true,
-      protocolVersion: 8,
+      protocolVersion: 9,
     });
     now += 1;
     await hub.message(socket1, JSON.stringify({ type: 'ping', ts: 25 }));
@@ -1078,7 +1122,7 @@ describe('MachineHub', () => {
   });
 });
 
-function hello(token: string, protocolVersion: number = 8) {
+function hello(token: string, protocolVersion: number = 9) {
   return {
     type: 'hello',
     token,

@@ -5,7 +5,7 @@
  * and run json-schema-to-typescript to regenerate this file.
  */
 
-export type AgentsYardRunnerProtocolV8 =
+export type AgentsYardRunnerProtocolV9 =
   | Hello
   | Welcome
   | Ping
@@ -24,8 +24,10 @@ export type AgentsYardRunnerProtocolV8 =
   | FsMove
   | FsResult
   | AgentFilesMigrationConflict
+  | CliAuthorize
   | CliCheck
   | CliResult
+  | CliAuthorized
   | GitWorktreeCreate
   | GitWorktreeRemove
   | GitWorktreeResult;
@@ -73,7 +75,7 @@ export type FsRoot =
 export interface Hello {
   type: "hello";
   token: string;
-  protocolVersion: 8;
+  protocolVersion: 9;
   os: string;
   arch: string;
   runnerVersion: string;
@@ -86,7 +88,7 @@ export interface Hello {
 }
 export interface Welcome {
   type: "welcome";
-  protocolVersion: 8;
+  protocolVersion: 9;
   machineId: string;
 }
 export interface Ping {
@@ -135,6 +137,7 @@ export interface BrainTurnWire {
     mcpServerIds: string[];
     cliCommands: string[];
   };
+  turnSeq?: number;
 }
 export interface SkillWire {
   id: string;
@@ -166,6 +169,7 @@ export interface CliToolWire {
   name: string;
   command: string;
   description: string;
+  presetKey?: string;
 }
 export interface Event {
   type: "event";
@@ -307,6 +311,16 @@ export interface AgentFilesMigrationConflict {
   legacyPath: string;
   activePath: string;
 }
+export interface CliAuthorize {
+  type: "cli.authorize";
+  id: string;
+  runId: string;
+  turnSeq: number;
+  cliToolId: string;
+  argv: string[];
+  cwd: string;
+  home: string;
+}
 export interface CliCheck {
   type: "cli.check";
   id: string;
@@ -316,6 +330,11 @@ export interface CliResult {
   type: "cli.result";
   id: string;
   availability: "installed" | "missing";
+}
+export interface CliAuthorized {
+  type: "cli.authorized";
+  id: string;
+  allow: boolean;
 }
 export interface GitWorktreeCreate {
   type: "git.worktree.create";

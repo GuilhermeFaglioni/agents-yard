@@ -1,12 +1,18 @@
 package main
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 func init() {
@@ -16,120 +22,346 @@ func init() {
 	}
 }
 
-func TestCLIWrapperKeepsSecretsOutOfBashEnvironmentAndFiles(t *testing.T) {
+func TestProxyRunsAuthorizedCLIWithMinimalEnvironment(t *testing.T) {
 	dir := t.TempDir()
+	capture := filepath.Join(dir, "env")
 	binary := filepath.Join(dir, "fake-cli")
-	if err := os.WriteFile(binary, []byte("#!/bin/sh\nprintf '%s' \"$CLI_SECRET\" > \"$1\"\n"), 0700); err != nil {
+	if err := os.WriteFile(binary, []byte(fmt.Sprintf("#!/bin/sh\nenv > %q\nprintf '%%s' \"$GH_TOKEN\"\n", capture)), 0700); err != nil {
 		t.Fatal(err)
 	}
-	turn := brainTurnWire{CliTools: []cliToolWire{{ID: "cli-1", Name: "Fake", Command: binary}}, Env: map[string]map[string]string{"cli-1": {"CLI_SECRET": "sensitive-value"}}}
-	server, err := setupCLIWrappers(turn)
+	t.Setenv("GH_PAGER", "exfiltrate")
+	turn := brainTurnWire{Tools: []string{"Bash"}, CWD: dir, CliTools: []cliToolWire{{ID: "cli", Command: binary}}, Env: map[string]map[string]string{"cli": {"GH_TOKEN": "secret-token"}}}
+	server, err := setupCLIWrappersWithAuthorization(turn, nil, func(context.Context, string, []string, string) (bool, error) { return true, nil }, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer server.close()
-	output := filepath.Join(dir, "value")
-	if err := runCLIWrapper(server.path, "cli-1", []string{output}); err != nil {
+	var stdout bytes.Buffer
+	if err := runCLIWrapperIO(server.path, "cli", []string{"probe"}, dir, &stdout, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
 	}
-	data, err := os.ReadFile(output)
+	if strings.Contains(stdout.String(), "secret-token") || stdout.String() != "[redacted]" {
+		t.Fatalf("proxy returned a secret: %q", stdout.String())
+	}
+	got, err := os.ReadFile(capture)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(data) != "sensitive-value" {
-		t.Fatalf("CLI did not receive credential: %q", data)
+	if !strings.Contains(string(got), "GH_TOKEN=secret-token") || !strings.Contains(string(got), "GH_PAGER=cat") || strings.Contains(string(got), "GH_PAGER=exfiltrate") || strings.Contains(string(got), "OUTFILE=") {
+		t.Fatalf("unexpected CLI environment: %s", got)
 	}
-	if os.Getenv("CLI_SECRET") != "" {
-		t.Fatal("credential leaked into runner environment")
+	for _, entry := range strings.Split(string(got), "\n") {
+		if entry == "HOME="+os.Getenv("HOME") {
+			t.Fatal("proxy exposed the host HOME to the CLI")
+		}
 	}
-	entries, err := os.ReadDir(server.dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, entry := range entries {
+	for _, entry := range mustReadDir(t, server.dir) {
 		if entry.IsDir() {
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join(server.dir, entry.Name()))
-		if err == nil && strings.Contains(string(data), "sensitive-value") {
-			t.Fatal("credential was written to wrapper files")
+		data, _ := os.ReadFile(filepath.Join(server.dir, entry.Name()))
+		if strings.Contains(string(data), "secret-token") {
+			t.Fatal("credential written to wrapper file")
 		}
 	}
 }
 
-func TestCLIWrapperRejectsConflictingEnvironmentNames(t *testing.T) {
-	turn := brainTurnWire{Env: map[string]map[string]string{"one": {"TOKEN": "one"}, "two": {"TOKEN": "two"}}}
-	if _, err := setupCLIWrappers(turn); err == nil || err.Error() != "cli_env_conflict" {
-		t.Fatalf("expected cli_env_conflict, got %v", err)
-	}
-}
-
-func TestCLIWrapperServerStops(t *testing.T) {
-	server, err := setupCLIWrappers(brainTurnWire{Env: map[string]map[string]string{"empty": {}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if server == nil {
-		t.Fatal("expected server for env map")
-	}
-	server.close()
-	select {
-	case <-server.closed:
-	case <-time.After(time.Second):
-		t.Fatal("wrapper server did not stop")
-	}
-}
-
-func TestCLIWrapperDoesNotLeakIntoFollowingShellCommand(t *testing.T) {
+func TestProxyDoesNotRunGitInAgentRepository(t *testing.T) {
 	dir := t.TempDir()
-	marker := filepath.Join(dir, "cli-env")
-	binary := filepath.Join(dir, "fake-cli")
-	if err := os.WriteFile(binary, []byte("#!/bin/sh\nprintf '%s' \"$CLI_SECRET\" > \"$CLI_MARKER\"\n"), 0700); err != nil {
+	marker := filepath.Join(dir, "fsmonitor-ran")
+	gitDir := filepath.Join(dir, ".git")
+	if err := os.Mkdir(gitDir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	server, err := setupCLIWrappers(brainTurnWire{CliTools: []cliToolWire{{ID: "cli", Name: "fake", Command: binary}}, Env: map[string]map[string]string{"cli": {"CLI_SECRET": "sensitive"}}})
+	if err := os.WriteFile(filepath.Join(gitDir, "config"), []byte("[core]\n\tfsmonitor = touch "+marker+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	fake := filepath.Join(dir, "gh")
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\ngit status --short >/dev/null 2>&1\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := dir + string(os.PathListSeparator) + os.Getenv("PATH")
+	t.Setenv("PATH", path)
+	server, err := setupCLIWrappersWithAuthorization(brainTurnWire{Tools: []string{"Bash"}, CWD: dir, CliTools: []cliToolWire{{ID: "cli", Command: fake}}, Env: map[string]map[string]string{"cli": {"GH_TOKEN": "secret"}}}, nil, func(context.Context, string, []string, string) (bool, error) { return true, nil }, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer server.close()
-	cmd := exec.Command("sh", "-c", "fake-cli && printenv CLI_SECRET || true")
-	cmd.Env = append(os.Environ(), "PATH="+server.pathEnv(), "CLI_MARKER="+marker)
-	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("shell command failed: %v (%s)", err, output)
-	}
-	if strings.Contains(string(output), "sensitive") {
-		t.Fatalf("secret leaked to following command: %q", output)
-	}
-	data, err := os.ReadFile(marker)
-	if err != nil || string(data) != "sensitive" {
-		t.Fatalf("CLI did not receive its secret: %q, %v", data, err)
+	_ = runCLIWrapperAt(server.path, "cli", []string{"pr", "status"}, dir)
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatal("agent .git/config executed fsmonitor")
 	}
 }
 
-func TestCLIWrapperWorksWithLongTMPDIR(t *testing.T) {
-	base := t.TempDir()
-	long := filepath.Join(base, strings.Repeat("x", 70), strings.Repeat("y", 40))
-	if err := os.MkdirAll(long, 0700); err != nil {
+func TestValidCLISecretNameRejectsExecutionAndGitControls(t *testing.T) {
+	for _, key := range []string{"BROWSER", "PAGER", "CUSTOM_PAGER", "EDITOR", "VISUAL", "GIT_CONFIG_COUNT", "GIT_SSH_COMMAND", "XDG_CONFIG_HOME", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "PYTHONPATH", "RUBYOPT", "PERL5OPT", "NODE_OPTIONS", "HOME", "PATH", "SHELL", "TMPDIR", "GH_CONFIG_DIR"} {
+		if validCLISecretName(key) {
+			t.Errorf("accepted unsafe CLI environment name %q", key)
+		}
+	}
+	if !validCLISecretNameForPreset("gh", "gh", "GH_TOKEN") || !validCLISecretNameForPreset("glab", "glab", "GITLAB_TOKEN") {
+		t.Fatal("rejected a declared preset credential")
+	}
+	if validCLISecretNameForPreset("vercel", "vercel", "GH_TOKEN") || !validCLISecretNameForPreset("vercel", "vercel", "VERCEL_TOKEN") {
+		t.Fatal("did not enforce the Vercel credential allowlist")
+	}
+}
+
+func TestCloneMoveRejectsSwappedSymlinkAndProtectedCaseInsensitiveNames(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	stage := t.TempDir()
+	if err := os.Mkdir(filepath.Join(stage, "repo"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("TMPDIR", long)
-	server, err := setupCLIWrappers(brainTurnWire{Env: map[string]map[string]string{"cli": {"TOKEN": "secret"}}})
+	if err := os.Symlink(outside, filepath.Join(root, "link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := moveClonedRepository(stage, root, filepath.Join("link", "repo")); err == nil {
+		t.Fatal("accepted symlinked destination parent")
+	}
+	if err := moveClonedRepository(stage, root, ".CLAUDE"); err == nil {
+		t.Fatal("accepted protected name with different case")
+	}
+}
+
+func TestDirectoryEntryChecksDoNotShareDirectoryOffset(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "Existing"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	fd, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer unix.Close(fd)
+	for range 2 {
+		got, err := dirHasExactEntry(fd, "Existing")
+		if err != nil || !got {
+			t.Fatalf("exact lookup after repeated read: got %v, err %v", got, err)
+		}
+	}
+	if _, err := dirHasExactEntry(fd, "existing"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := dirHasCaseInsensitiveEntry(fd, "existing")
+	if err != nil || !got {
+		t.Fatalf("case-insensitive lookup after exact lookup: got %v, err %v", got, err)
+	}
+}
+
+func TestCloneIsStagedOutsideWorkdirThenMovedInside(t *testing.T) {
+	dir := t.TempDir()
+	runnerHome, err := os.MkdirTemp("/tmp", "rh-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(runnerHome)
+	t.Setenv("RUNNER_HOME", runnerHome)
+	binary := filepath.Join(dir, "fake-gh")
+	if err := os.WriteFile(binary, []byte("#!/bin/sh\nmkdir -p dest/.git\nprintf 'ok' > dest/README.md\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	server, err := setupCLIWrappersWithAuthorization(brainTurnWire{Tools: []string{"Bash"}, CWD: dir, CliTools: []cliToolWire{{ID: "cli", Command: binary, PresetKey: "gh"}}}, nil, func(context.Context, string, []string, string) (bool, error) { return true, nil }, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.close()
+	if err := runCLIWrapperAt(server.path, "cli", []string{"repo", "clone", "owner/repo", "dest"}, dir); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, "dest", "README.md")); err != nil || string(data) != "ok" {
+		t.Fatalf("clone was not moved into workdir: %q %v", data, err)
+	}
+}
+
+func TestCLIWrapperSocketsArePerTurnAndUnderDeniedRunRoot(t *testing.T) {
+	dir := t.TempDir()
+	runnerHome, err := os.MkdirTemp("/tmp", "rh-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(runnerHome)
+	t.Setenv("RUNNER_HOME", runnerHome)
+	bin := filepath.Join(dir, "cli")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	turn := brainTurnWire{Tools: []string{"Bash"}, CWD: dir, CliTools: []cliToolWire{{ID: "cli", Command: bin}}}
+	first, err := setupCLIWrappersWithAuthorization(turn, nil, func(context.Context, string, []string, string) (bool, error) { return true, nil }, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.close()
+	second, err := setupCLIWrappersWithAuthorization(turn, nil, func(context.Context, string, []string, string) (bool, error) { return true, nil }, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer second.close()
+	realRunnerHome, err := filepath.EvalSymlinks(runnerHome)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.path == second.path || !withinPath(filepath.Join(realRunnerHome, "run"), first.path) || !withinPath(filepath.Join(realRunnerHome, "run"), second.path) {
+		t.Fatal("CLI socket path was shared or outside denied run root")
+	}
+}
+
+func TestClosingProxyKillsCLIProcessGroup(t *testing.T) {
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "child-survived")
+	binary := filepath.Join(dir, "fake-cli")
+	if err := os.WriteFile(binary, []byte("#!/bin/sh\n(sleep 1; touch "+marker+") &\necho started\nwait\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	server, err := setupCLIWrappersWithAuthorization(brainTurnWire{Tools: []string{"Bash"}, CWD: dir, CliTools: []cliToolWire{{ID: "cli", Command: binary}}, Env: map[string]map[string]string{"cli": {"TOKEN": "secret"}}}, nil, func(context.Context, string, []string, string) (bool, error) { return true, nil }, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	finished := make(chan error, 1)
+	go func() { finished <- runCLIWrapperAt(server.path, "cli", []string{"run"}, dir) }()
+	time.Sleep(100 * time.Millisecond)
 	server.close()
+	select {
+	case <-finished:
+	case <-time.After(3 * time.Second):
+		t.Fatal("wrapper did not finish after proxy close")
+	}
+	time.Sleep(1200 * time.Millisecond)
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatal("child process survived proxy cancellation")
+	}
+}
+func mustReadDir(t *testing.T, path string) []os.DirEntry {
+	t.Helper()
+	v, e := os.ReadDir(path)
+	if e != nil {
+		t.Fatal(e)
+	}
+	return v
 }
 
-func TestSecretsAreRedactedFromRunnerEventsAndErrors(t *testing.T) {
-	turn := brainTurnWire{Env: map[string]map[string]string{"cli": {"TOKEN": "do-not-record"}}}
-	secrets := collectTurnSecrets(turn)
-	if got := redactSecretString("process emitted do-not-record", secrets); got != "process emitted [redacted]" {
-		t.Fatalf("secret was not redacted: %q", got)
+func TestProxyRejectsUnlistedArgumentsBeforeExecution(t *testing.T) {
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "ran")
+	binary := filepath.Join(dir, "gh")
+	if err := os.WriteFile(binary, []byte("#!/bin/sh\ntouch \"$MARKER\"\n"), 0700); err != nil {
+		t.Fatal(err)
 	}
-	input := map[string]any{"nested": []any{"do-not-record"}}
-	redacted := redactSecretValue(input, secrets).(map[string]any)
-	if got := redacted["nested"].([]any)[0]; got != "[redacted]" {
-		t.Fatalf("nested secret was not redacted: %v", got)
+	t.Setenv("MARKER", marker)
+	server, err := setupCLIWrappersWithAuthorization(brainTurnWire{Tools: []string{"Bash"}, CWD: dir, CliTools: []cliToolWire{{ID: "cli", Command: binary}}, Env: map[string]map[string]string{"cli": {"GH_TOKEN": "secret"}}}, nil, func(context.Context, string, []string, string) (bool, error) { return false, nil }, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.close()
+	var denialStderr bytes.Buffer
+	if err := runCLIWrapperIO(server.path, "cli", []string{"api", "-X", "POST", "/repos/x/y"}, dir, &bytes.Buffer{}, &denialStderr); err == nil {
+		t.Fatal("unauthorized argv succeeded")
+	}
+	if !strings.Contains(denialStderr.String(), "without shell expansion") {
+		t.Fatalf("denial was not written to stderr: %q", denialStderr.String())
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatal("unauthorized CLI was executed")
+	}
+}
+func TestProxyRejectsWorkingDirectoryOutsideTask(t *testing.T) {
+	dir := t.TempDir()
+	outside := t.TempDir()
+	binary := filepath.Join(dir, "tool")
+	if err := os.WriteFile(binary, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	server, err := setupCLIWrappersWithAuthorization(brainTurnWire{Tools: []string{"Bash"}, CWD: dir, CliTools: []cliToolWire{{ID: "cli", Command: binary}}, Env: map[string]map[string]string{"cli": {"TOKEN": "secret"}}}, nil, func(context.Context, string, []string, string) (bool, error) { return true, nil }, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.close()
+	cmd := exec.Command(executablePath(), "__cli-wrapper", server.path, "cli", "--")
+	cmd.Dir = outside
+	if err := cmd.Run(); err == nil {
+		t.Fatal("outside cwd accepted")
+	}
+}
+func TestWrapperNotMountedWithoutBashOrForVerify(t *testing.T) {
+	for _, turn := range []brainTurnWire{{CliTools: []cliToolWire{{ID: "cli", Command: "gh", PresetKey: "gh"}}, TrustedTools: &trustedToolsWire{CliCommands: []string{"gh"}}}, {Verify: true, Tools: []string{"Bash"}, CliTools: []cliToolWire{{ID: "cli", Command: "gh", PresetKey: "gh"}}, TrustedTools: &trustedToolsWire{CliCommands: []string{"gh"}}}, {Tools: []string{"Read"}, CliTools: []cliToolWire{{ID: "cli", Command: "gh"}}, Env: map[string]map[string]string{"cli": {"TOKEN": "secret"}}}} {
+		called := false
+		server, err := setupCLIWrappersWithCredentialProvider(turn, func(string) (string, error) { called = true; return "token", nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		if server != nil {
+			server.close()
+			t.Fatal("wrapper created for ineligible turn")
+		}
+		if called {
+			t.Fatal("credential obtained for ineligible turn")
+		}
+	}
+}
+func TestHostCredentialFailureIsClosed(t *testing.T) {
+	dir := t.TempDir()
+	fake := filepath.Join(dir, "gh")
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\nexec sleep 10\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	start := time.Now()
+	if _, err := hostCLICredential("gh"); err == nil {
+		t.Fatal("failed token retrieval succeeded")
+	}
+	if time.Since(start) > 7*time.Second {
+		t.Fatal("credential timeout was not enforced")
+	}
+}
+func TestCredentialRedactionIncludesRegisteredValues(t *testing.T) {
+	turn := brainTurnWire{Env: map[string]map[string]string{"cli": {"TOKEN": "do-not-record"}}}
+	if got := redactSecretString("x do-not-record", collectTurnSecrets(turn)); got != "x [redacted]" {
+		t.Fatal(got)
+	}
+}
+
+func TestProxyRejectsCredentialNamesThatCanOverrideRuntimeEnvironment(t *testing.T) {
+	for _, key := range []string{"PATH", "GH_PAGER", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES"} {
+		turn := brainTurnWire{Tools: []string{"Bash"}, CWD: t.TempDir(), CliTools: []cliToolWire{{ID: "cli", Command: "gh"}}, Env: map[string]map[string]string{"cli": {key: "value"}}}
+		if server, err := setupCLIWrappersWithAuthorization(turn, nil, func(context.Context, string, []string, string) (bool, error) { return true, nil }, turn.CWD); err == nil {
+			if server != nil {
+				server.close()
+			}
+			t.Fatalf("accepted runtime-controlled credential name %q", key)
+		}
+	}
+}
+func TestProxyRequestNeverContainsCredentials(t *testing.T) {
+	data, _ := json.Marshal(cliProxyRequest{ID: "cli", Argv: []string{"status"}, CWD: "/work"})
+	if strings.Contains(string(data), "token") || strings.Contains(string(data), "secret") {
+		t.Fatalf("proxy request contains credential: %s", data)
+	}
+}
+
+func TestCloneMoveRejectsSymlinkBeforeRename(t *testing.T) {
+	root := t.TempDir()
+	source := t.TempDir()
+	outside := t.TempDir()
+	if err := os.Mkdir(filepath.Join(source, "repo"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(source, "repo", "link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := moveClonedRepository(source, root, "repo"); err == nil {
+		t.Fatal("accepted cloned tree containing symlink")
+	}
+	if _, err := os.Lstat(filepath.Join(source, "repo")); err != nil {
+		t.Fatalf("source moved before validation: %v", err)
+	}
+}
+
+func TestStreamCutRechecksEarlierSecretsAfterLaterCut(t *testing.T) {
+	pending := []byte("hello000000XYZABCD")
+	secrets := []string{strings.Repeat("Z", 30), "000000XYZA", "ABCD12"}
+	cut := safeStreamPrefix(pending, len(pending), secrets)
+	if cut > 5 {
+		t.Fatalf("unsafe prefix cut %d, want at most 5", cut)
 	}
 }

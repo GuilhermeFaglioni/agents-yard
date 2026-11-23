@@ -78,6 +78,30 @@ func TestSuccessfulFinalTextRedactsTurnSecrets(t *testing.T) {
 	}
 }
 
+func TestTextFlushRetainsShortUTF8FragmentUntilFinalRedaction(t *testing.T) {
+	base := t.TempDir()
+	fake := filepath.Join(base, "claude")
+	stream := `{"type":"stream_event","session_id":"s","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"é"}}}`
+	result := `{"type":"result","result":"done","session_id":"s","usage":{}}`
+	script := "#!/bin/sh\ncat >/dev/null\nprintf '%s\\n' '" + stream + "'\nsleep 0.12\nprintf '%s\\n' '" + result + "'\n"
+	if err := os.WriteFile(fake, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CLAUDE_BIN", fake)
+	t.Setenv("RUNNER_HOME", filepath.Join(base, "home"))
+	var deltas []string
+	turn := brainTurnWire{Agent: brainAgentWire{ID: "agent-12345678", Handle: "helper"}, Env: map[string]map[string]string{"cli": {"TOKEN": "0123456789"}}}
+	resultTurn := runTurn(context.Background(), turn, func(event brainEvent) error {
+		if event.Type == "text_delta" {
+			deltas = append(deltas, event.Text)
+		}
+		return nil
+	})
+	if !resultTurn.OK || strings.Join(deltas, "") != "é" {
+		t.Fatalf("short UTF-8 text was dropped or corrupted: result=%+v deltas=%q", resultTurn, strings.Join(deltas, ""))
+	}
+}
+
 func TestA6MissingClaudeBinaryIsPermanentCliMissing(t *testing.T) {
 	t.Setenv("CLAUDE_BIN", filepath.Join(t.TempDir(), "missing-claude"))
 	t.Setenv("RUNNER_HOME", t.TempDir())
@@ -549,8 +573,8 @@ func TestSandboxSettingsArePassedPrivateAndRemovedAfterTurn(t *testing.T) {
 	if err := json.Unmarshal(settingsData, &settings); err != nil {
 		t.Fatalf("invalid sandbox settings JSON: %v", err)
 	}
-	if settings.AutoMemoryEnabled == nil || *settings.AutoMemoryEnabled || !settings.Sandbox.Enabled || !settings.Sandbox.AutoAllowBashIfSandboxed || !settings.Sandbox.AllowUnsandboxedCommands {
-		t.Fatalf("sandbox flags were not enabled: %+v", settings.Sandbox)
+	if settings.AutoMemoryEnabled == nil || *settings.AutoMemoryEnabled || !settings.Sandbox.Enabled || settings.Sandbox.AutoAllowBashIfSandboxed || !settings.Sandbox.AllowUnsandboxedCommands {
+		t.Fatalf("sandbox flags were incorrect: %+v", settings.Sandbox)
 	}
 	for _, want := range []string{filepath.Join(userHome(), ".ssh"), filepath.Join(userHome(), ".config", "gh"), filepath.Join(userHome(), ".config", "glab-cli"), filepath.Join(userHome(), ".config", "stripe"), filepath.Join(userHome(), ".vercel"), filepath.Join(userHome(), ".supabase"), filepath.Join(userHome(), ".fly"), filepath.Join(userHome(), "Library", "Application Support", "com.vercel.cli"), filepath.Join(runnerHome, "config.json"), filepath.Join(runnerHome, "git"), filepath.Join(runnerHome, "run")} {
 		if !slices.Contains(settings.Sandbox.Filesystem.DenyRead, want) {

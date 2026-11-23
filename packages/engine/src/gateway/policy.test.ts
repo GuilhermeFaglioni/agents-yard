@@ -179,7 +179,20 @@ describe('evaluate policy', () => {
       'git push --mirror origin topic',
       'git push -f origin feature',
       'cat /tmp/.env/',
+      'gh api -F~/.ssh/id_rsa',
+      'gh api -F/h/.ssh/id_rsa',
+      'gh api --field=prefix=~/.ssh/id_rsa',
+      'gh api --field=prefix@value@~/.ssh/id_rsa',
+      'tar -xf~/.ssh/id_rsa',
     ];
+    const started = performance.now();
+    evaluate(
+      'Bash',
+      { command: `echo ${'a='.repeat(40)}${'@'.repeat(40)}`, dangerouslyDisableSandbox: true },
+      workdir,
+      home,
+    );
+    expect(performance.now() - started).toBeLessThan(1000);
     for (const command of denied) {
       expect(
         evaluate(
@@ -479,5 +492,17 @@ describe('evaluate policy', () => {
         home,
       ).decision,
     ).toBe('ask');
+  });
+});
+
+describe('fixed bash path options', () => {
+  it('denies protected paths in flag values and @ file references', () => {
+    for (const command of [
+      'gh api -F k=@~/.config/gh/hosts.yml',
+      'gh api --field=k=@~/.config/gh/hosts.yml',
+      'gh api -F@~/.config/gh/hosts.yml',
+      'gh api --body-file=~/.config/gh/hosts.yml',
+    ])
+      expect(evaluate('Bash', { command, dangerouslyDisableSandbox: true }, workdir, home).decision).toBe('deny');
   });
 });

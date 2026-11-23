@@ -16,6 +16,15 @@ func TestTruncateToolOutputKeepsUTF8AtBoundary(t *testing.T) {
 	}
 }
 
+func TestRedactBeforeToolOutputTruncationAt16KiBBoundary(t *testing.T) {
+	secret := "TOKEN-NEAR-BOUNDARY"
+	input := strings.Repeat("x", 16*1024-len(secret)+2) + secret + "tail"
+	got := truncateToolOutput(redactSecretString(input, []string{secret}))
+	if len(got) > 16*1024 || !utf8.ValidString(got) || strings.Contains(got, secret) {
+		t.Fatalf("unsafe truncation result: len=%d valid=%v output=%q", len(got), utf8.ValidString(got), got[len(got)-32:])
+	}
+}
+
 func TestBridgeRejectsSecretWithoutBearerPrefix(t *testing.T) {
 	bridge, err := startLocalMCP(func(string, string, any) (json.RawMessage, error) { return json.RawMessage(`{}`), nil })
 	if err != nil {

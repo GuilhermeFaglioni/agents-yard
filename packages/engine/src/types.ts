@@ -375,6 +375,7 @@ export type EngineDeps = {
   clock?: () => Date;
   retryDelaysMs?: number[];
   gateway?: {
+    clearCLIGrants?(runId: string, turnSeq?: number): void;
     closeRun(
       tx: import('./queue').Tx,
       runId: string,

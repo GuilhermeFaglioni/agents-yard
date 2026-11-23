@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -24,6 +25,7 @@ import (
 type brainTurnWire struct {
 	OrgID           string                       `json:"orgId"`
 	RunID           string                       `json:"runId"`
+	TurnSeq         int                          `json:"turnSeq,omitempty"`
 	Agent           brainAgentWire               `json:"agent"`
 	SessionKey      string                       `json:"sessionKey"`
 	ResumeSessionID *string                      `json:"resumeSessionId"`
@@ -57,6 +59,7 @@ type cliToolWire struct {
 	Name        string `json:"name"`
 	Command     string `json:"command"`
 	Description string `json:"description"`
+	PresetKey   string `json:"presetKey,omitempty"`
 }
 type trustedToolsWire struct {
 	McpServerIDs []string `json:"mcpServerIds"`
@@ -258,6 +261,10 @@ func runTurnWithTimeoutAndMCP(ctx context.Context, turn brainTurnWire, emit func
 }
 
 func runTurnWithTimeoutAndMCPAndMigration(ctx context.Context, turn brainTurnWire, emit func(brainEvent) error, idleTimeout time.Duration, exchange func(context.Context, string, string, any, string) (json.RawMessage, error), migration func(workspace.MigrationWarning) error) turnResult {
+	return runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx, turn, emit, idleTimeout, exchange, migration, nil)
+}
+
+func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn brainTurnWire, emit func(brainEvent) error, idleTimeout time.Duration, exchange func(context.Context, string, string, any, string) (json.RawMessage, error), migration func(workspace.MigrationWarning) error, authorize cliAuthorize) turnResult {
 	secretValues := collectTurnSecrets(turn)
 	originalEmit := emit
 	emit = func(event brainEvent) error {
@@ -417,7 +424,7 @@ func runTurnWithTimeoutAndMCPAndMigration(ctx context.Context, turn brainTurnWir
 	if turn.Verify {
 		sandboxSettingsPath, err = createVerifySandboxSettingsFile(turn.OrgID, eligibleSkillIDs, writeDirs...)
 	} else {
-		sandboxSettingsPath, err = createSandboxSettingsFile(turn.OrgID, eligibleSkillIDs, writeDirs...)
+		sandboxSettingsPath, err = createSandboxSettingsFileForTurn(turn, turn.OrgID, eligibleSkillIDs, writeDirs...)
 	}
 	if err != nil {
 		return failTurn("unknown", "could not create sandbox settings file", false)
@@ -433,13 +440,15 @@ func runTurnWithTimeoutAndMCPAndMigration(ctx context.Context, turn brainTurnWir
 		}
 		defer bridge.close()
 	}
-	wrapper, wrapperErr := setupCLIWrappers(turn)
+	wrapper, wrapperErr := setupCLIWrappersWithAuthorization(turn, hostCLICredential, authorize, workDir)
 	if wrapperErr != nil {
 		if wrapperErr.Error() == "cli_env_conflict" {
 			return failTurn("cli_env_conflict", "Conflicting CLI environment configuration", false)
 		}
 		return failTurn("unknown", "could not prepare CLI tools", false)
 	}
+	secretValues = append(secretValues, wrapper.secretValues()...)
+	slices.SortFunc(secretValues, func(a, b string) int { return len(b) - len(a) })
 	if wrapper != nil {
 		defer wrapper.close()
 	}
@@ -499,7 +508,7 @@ func runTurnWithTimeoutAndMCPAndMigration(ctx context.Context, turn brainTurnWir
 		}
 	}
 	if wrapper != nil {
-		cmd.Env = append(cmd.Env, "PATH="+wrapper.pathEnv())
+		cmd.Env = append(cmd.Env, "PATH="+wrapper.pathEnv(), "YARD_CLI_SOCKET="+wrapper.path)
 	}
 	if turn.Verify {
 		cmd.Env = append(cmd.Env, "TMPDIR="+filepath.Join(workDir, ".tmp"))
@@ -578,16 +587,38 @@ func runTurnWithTimeoutAndMCPAndMigration(ctx context.Context, turn brainTurnWir
 	var pendingText strings.Builder
 	var batchTimer *time.Timer
 	var batchChannel <-chan time.Time
-	flushText := func() error {
+	flushText := func(final bool) error {
 		if pendingText.Len() == 0 {
 			return nil
 		}
-		text := pendingText.String()
-		pendingText.Reset()
-		batchChannel = nil
+		text := redactSecretString(pendingText.String(), secretValues)
+		// Keep enough text to catch a secret split across adjacent provider deltas.
+		keep := 0
+		for _, secret := range secretValues {
+			if n := len(secret) - 1; n > keep {
+				keep = n
+			}
+		}
+		if keep > 0 && len(text) > keep && !final {
+			cut := len(text) - keep
+			for cut > 0 && !utf8.RuneStart(text[cut]) {
+				cut--
+			}
+			pendingText.Reset()
+			pendingText.WriteString(text[cut:])
+			text = text[:cut]
+			batchChannel = nil
+		} else if keep > 0 && !final {
+			batchChannel = nil
+			return nil
+		} else {
+			pendingText.Reset()
+			batchChannel = nil
+		}
 		if batchTimer != nil {
 			batchTimer.Stop()
 		}
+		batchChannel = nil
 		for len(text) > 0 {
 			end := len(text)
 			if end > 256*1024 {
@@ -615,7 +646,7 @@ func runTurnWithTimeoutAndMCPAndMigration(ctx context.Context, turn brainTurnWir
 		case <-timer.C:
 			return failTurn("timeout", "Claude Code produced no output before the idle timeout", true)
 		case <-batchChannel:
-			if err := flushText(); err != nil {
+			if err := flushText(false); err != nil {
 				return failTurn("canceled", "event delivery canceled", false)
 			}
 		case item := <-lines:
@@ -623,7 +654,7 @@ func runTurnWithTimeoutAndMCPAndMigration(ctx context.Context, turn brainTurnWir
 				return failTurn("protocol", "could not read Claude Code output", false)
 			}
 			if item.done {
-				_ = flushText()
+				_ = flushText(true)
 				goto finished
 			}
 			if len(item.line) == 0 {
@@ -665,7 +696,7 @@ func runTurnWithTimeoutAndMCPAndMigration(ctx context.Context, turn brainTurnWir
 					}
 				}
 			case "rate_limit_event":
-				if err := flushText(); err != nil {
+				if err := flushText(false); err != nil {
 					return failTurn("canceled", "event delivery canceled", false)
 				}
 				if rateLimitDenied(row) {
@@ -675,7 +706,7 @@ func runTurnWithTimeoutAndMCPAndMigration(ctx context.Context, turn brainTurnWir
 				}
 			case "result":
 				hadResult = true
-				if err := flushText(); err != nil {
+				if err := flushText(true); err != nil {
 					return failTurn("canceled", "event delivery canceled", false)
 				}
 				errorResult := boolField(row["is_error"])
@@ -754,7 +785,7 @@ func runTurnWithTimeoutAndMCPAndMigration(ctx context.Context, turn brainTurnWir
 							if _, skip := skippedToolUse[block.ID]; skip {
 								continue
 							}
-							out := truncateToolOutput(toolOutput(block.Content))
+							out := truncateToolOutput(redactSecretString(toolOutput(block.Content), secretValues))
 							if err := emit(brainEvent{Type: "tool_result", ToolUseID: block.ID, OK: !block.IsError, Output: out}); err != nil {
 								return failTurn("canceled", "event delivery canceled", false)
 							}
@@ -794,6 +825,11 @@ func validAgentIDPrefix(value string) bool {
 }
 
 func createSandboxSettingsFile(orgID string, eligibleSkills map[string]struct{}, allowWritePaths ...string) (string, error) {
+	return createSandboxSettingsFileMode(orgID, eligibleSkills, false, allowWritePaths...)
+}
+
+func createSandboxSettingsFileForTurn(turn brainTurnWire, orgID string, eligibleSkills map[string]struct{}, allowWritePaths ...string) (string, error) {
+	_ = turn
 	return createSandboxSettingsFileMode(orgID, eligibleSkills, false, allowWritePaths...)
 }
 
@@ -872,7 +908,7 @@ func createSandboxSettingsFileMode(orgID string, eligibleSkills map[string]struc
 	}{}
 	settings.AutoMemoryEnabled = false
 	settings.Sandbox.Enabled = true
-	settings.Sandbox.AutoAllowBashIfSandboxed = true
+	settings.Sandbox.AutoAllowBashIfSandboxed = false
 	settings.Sandbox.AllowUnsandboxedCommands = !verify
 	settings.Sandbox.Filesystem.DenyRead = denyRead
 	settings.Sandbox.Filesystem.AllowWrite = append([]string(nil), allowWritePaths...)

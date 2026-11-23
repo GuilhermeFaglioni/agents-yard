@@ -1,6 +1,6 @@
 import { expect, it } from 'bun:test';
 import { newId, schema } from '@agents-yard/db';
-import { and, eq } from 'drizzle-orm';
+import { and, desc, eq } from 'drizzle-orm';
 import { createEngineFixture } from '../test-utils';
 import { createToolGateway, type TurnCtx } from './gateway';
 
@@ -1580,6 +1580,52 @@ it('A4: an approved action is allowed once and a later repeat asks again', async
   }
 });
 
+it('08-A1: CLI argv authorization consumes the matching one-shot approval', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f);
+    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish() {} } });
+    const cliCtx = { ...ctx, trustedCliCommands: ['gh'], cliCommands: ['gh'], trustedCliPresetKeys: { gh: 'gh' } };
+    expect(await gateway.authorizeCLI(cliCtx, { command: 'gh', argv: ['search', 'repos', 'yard', '--limit', '10'], workdir: '/work/agent', home: '/home/runner' })).toBe(true);
+    expect(await gateway.authorizeCLI(cliCtx, { command: 'gh', argv: ['api', '-X', 'POST', '/repos/x/y'], workdir: '/work/agent', home: '/home/runner' })).toBe(false);
+    const original = { tool: 'Bash', input: { command: 'gh auth token', dangerouslyDisableSandbox: false }, workdir: '/work/agent', home: '/home/runner' };
+    expect((await gateway.permission(cliCtx, original)).behavior).toBe('deny');
+    const [approval] = await f.db.select().from(schema.approvals);
+    await gateway.decideApproval({ orgId: f.orgId, approvalId: must(approval).id, memberId: f.memberId, decision: 'approve' });
+    expect((await gateway.permission(cliCtx, original)).behavior).toBe('allow');
+    const proxyRequest = { command: 'gh', argv: ['auth', 'token'], workdir: '/work/agent', home: '/home/runner' };
+    expect(await gateway.authorizeCLI(cliCtx, proxyRequest)).toBe(true);
+    expect(await gateway.authorizeCLI(cliCtx, proxyRequest)).toBe(false);
+
+    const differentCwdCommand = { tool: 'Bash', input: { command: 'gh api -X POST /repos/x/y', dangerouslyDisableSandbox: false }, workdir: '/work/agent', home: '/home/runner' };
+    expect((await gateway.permission(cliCtx, differentCwdCommand)).behavior).toBe('deny');
+    const [secondApproval] = await f.db.select().from(schema.approvals).orderBy(desc(schema.approvals.createdAt));
+    await gateway.decideApproval({ orgId: f.orgId, approvalId: must(secondApproval).id, memberId: f.memberId, decision: 'approve' });
+    expect((await gateway.permission(cliCtx, differentCwdCommand)).behavior).toBe('allow');
+    expect(await gateway.authorizeCLI(cliCtx, { ...proxyRequest, argv: ['api', '-X', 'POST', '/repos/x/y'], workdir: '/work/other' })).toBe(false);
+    const shellExpansion = { ...differentCwdCommand, input: { command: 'gh api -X POST /repos/$OWNER/$REPO', dangerouslyDisableSandbox: false } };
+    expect((await gateway.permission(cliCtx, shellExpansion)).behavior).toBe('deny');
+    const [expandedApproval] = await f.db.select().from(schema.approvals).orderBy(desc(schema.approvals.createdAt));
+    await gateway.decideApproval({ orgId: f.orgId, approvalId: must(expandedApproval).id, memberId: f.memberId, decision: 'approve' });
+    expect((await gateway.permission(cliCtx, shellExpansion)).behavior).toBe('allow');
+    expect(await gateway.authorizeCLI(cliCtx, { ...proxyRequest, argv: ['api', '-X', 'POST', '/repos/$OWNER/$REPO'] })).toBe(false);
+  } finally { await f.close(); }
+});
+
+it('08-A7: trusted CLI requests cannot turn a hard deny into an approval', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f);
+    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish() {} } });
+    const result = await gateway.permission(
+      { ...ctx, trustedCliCommands: ['gh'], cliCommands: ['gh'], trustedCliPresetKeys: { gh: 'gh' } },
+      { tool: 'Bash', input: { command: 'gh repo list && sudo rm -rf /', dangerouslyDisableSandbox: true }, workdir: '/work/agent', home: '/home/runner' },
+    );
+    expect(result.behavior).toBe('deny');
+    expect(await f.db.select().from(schema.approvals)).toHaveLength(0);
+  } finally { await f.close(); }
+});
+
 it('A5: the fourth pending request in one turn is denied without creating an approval', async () => {
   const f = await createEngineFixture();
   try {
@@ -3101,6 +3147,7 @@ it('01-A3: external MCP approval is default and trust bypass is scoped to its se
       'gh workflow run ci.yml',
       'gh api repos/owner/repo --method POST',
       'gh pr create',
+      'gh pr list',
       'gh -R owner/repo auth token',
       'gh repo clone owner/repo dir -- --upload-pack=sh',
       'gh repo clone -c core.sshCommand=sh owner/repo',
@@ -3164,6 +3211,8 @@ it('01-A3: external MCP approval is default and trust bypass is scoped to its se
       'gh repo clone atacante/.git',
       'gh repo clone atacante/..',
       'gh repo clone atacante/.',
+      'gh repo clone atacante/owner/..',
+      'gh repo clone owner/repo .CLAUDE',
       'gh repo clone atacante/repo d && ls d/link',
     ]) {
       const result = await gateway.permission(
@@ -3252,12 +3301,30 @@ it('07-A3: closed CLI catalog rejects each unlisted flag and post-clone read', a
       );
       expect(result.behavior, `requires approval: ${command}`).not.toBe('allow');
     }
-    for (const command of ['gh search repos fitburn', 'gh pr view 12 --json title']) {
+    for (const command of [
+      'gh search repos fitburn',
+      'gh search repos fitburn --owner GuilhermeFaglioni --json fullName,visibility,description',
+      'gh pr view 12 -R owner/repo --json title',
+      'gh pr list -R owner/repo',
+    ]) {
       const result = await gateway.permission(
         { ...ctx, trustedCliCommands: ['gh'], trustedCliPresetKeys: { gh: 'gh' } },
         { tool: 'Bash', input: { command }, workdir: '/tmp', home: '/tmp' },
       );
       expect(result.behavior, `allows read-only command: ${command}`).toBe('allow');
+    }
+    for (const command of [
+      'gh search repos fitburn --limit 0',
+      'gh search repos fitburn --limit 1001',
+      'gh search repos fitburn --json notAField',
+      "gh search repos fitburn --jq 'env.X'",
+      'gh search repos fitburn --owner ..',
+    ]) {
+      const result = await gateway.permission(
+        { ...ctx, trustedCliCommands: ['gh'], trustedCliPresetKeys: { gh: 'gh' } },
+        { tool: 'Bash', input: { command }, workdir: '/tmp', home: '/tmp' },
+      );
+      expect(result.behavior, `requires approval: ${command}`).not.toBe('allow');
     }
   } finally { await f.close(); }
 });

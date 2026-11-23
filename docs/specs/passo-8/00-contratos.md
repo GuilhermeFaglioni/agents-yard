@@ -2,7 +2,7 @@
 
 Fonte única para MCP, CLI e time dev, separados do passo 7 conforme
 `docs/passos/passo-8.md`. O passo 7 mantém o protocolo v7 para filesystem, `cwd`,
-`addDirs` e skills. O passo 8 eleva o protocolo para v8 e acrescenta `mcpServers`,
+`addDirs` e skills. O passo 8 eleva o protocolo para v9 e acrescenta `mcpServers`,
 credenciais de CLI e Git. As decisões complementares resolvem as perguntas anteriormente abertas:
 máquina canônica por organização, preservação de legado com sufixo `-legado`, credenciais de
 repo privado por CLI cadastrada, alteração de repo/branch somente para tarefas novas, tipo de time
@@ -78,10 +78,10 @@ Migração `0023_*` ou posterior (`0021` foi usada pela fatia 01):
 - `kind` não pode ser alterado depois de criado. Time `dev` sem repo/branch válidos não inicia
   tarefa: retorna `409 team_repository_required`.
 
-## §3 Protocolo v8 (servidor ↔ runner)
+## §3 Protocolo v9 (servidor ↔ runner)
 
-- `PROTOCOL_VERSION = 8`. `hello` aceita v8; versões anteriores, inclusive v7, são recusadas
-  para novas execuções após a implantação do passo 8. `welcome.protocolVersion` é 8. A union do
+- `PROTOCOL_VERSION = 9`. `hello` aceita v9; versões anteriores, inclusive v8, são recusadas
+  para novas execuções após a implantação do passo 8. `welcome.protocolVersion` é 9. A union do
   protocolo retém os frames v7 de `fs.*` e campos `cwd`, `addDirs` e `skills[]`.
 - `turn` acrescenta os campos:
   - `mcpServers[]` com `{id,name,transport,...config}` já decifrado no servidor: HTTP (`url`,
@@ -90,14 +90,36 @@ Migração `0023_*` ou posterior (`0021` foi usada pela fatia 01):
   - `env` como `Record<cliToolId,Record<envName,value>>`, contendo somente credenciais das CLIs
     vinculadas. Credenciais chegam pelo canal autenticado, ficam em memória no runner e nunca entram
     em log, evento, erro, transcript ou prompt;
-  - `cliTools[]` com `{id,name,command,description}` para prompt e preflight; sem valores de env;
+  - `cliTools[]` com `{id,name,command,description,presetKey?}` para prompt, preflight e políticas do catálogo; sem valores de env;
   - `trustedTools` como allow-list explícita `{mcpServerIds:string[],cliCommands:string[]}`.
     O runner/gateway não aceita confiança que não veio do cadastro.
-- Credencial de CLI não fica no ambiente do processo Bash. O runner instala wrappers efêmeros dos
-  executáveis cadastrados no `PATH` do turno; ao invocar o executável correspondente, o wrapper
-  injeta apenas o env daquela CLI no processo filho e remove os valores ao encerrar. Assim,
-  `printenv` e comandos encadeados não recebem essas credenciais. O runner não grava valores em
-  arquivo temporário em claro.
+- Credenciais de CLI nunca entram no sandbox nem no processo Bash. Para CLIs vinculadas, o runner
+  instala um wrapper efêmero no `PATH`; ele envia ao socket local apenas `{id,argv,cwd}`. O servidor
+  do socket (fora do sandbox) pede autorização ao servidor via WebSocket e, após autorização, executa
+  o binário real fora do sandbox, repassando stdin/stdout/stderr e exit code. O wrapper não recebe
+  segredo algum. O socket não retorna segredos. O env do binário real é uma allowlist mínima mais a
+  credencial cadastrada ou de host. stdin interativo pode não ser suportado pelo proxy; documentar
+  comportamento. O cwd informado deve resolver para dentro do workdir do turno, inclusive após symlinks.
+- `cli.authorize {id,runId,turnSeq,cliToolId,argv,cwd}` e `cli.authorized {id,allow}` autorizam cada
+  chamada do wrapper; o hub exige que o socket seja dono do turno ativo e não responde após fechar.
+  Grants one-shot incluem o cwd físico, são consumidos uma vez e limpos ao fim do turno. Comandos
+  com expansão de shell (`$`) não geram grants. Recusas aparecem no stderr.
+- O proxy executa cada CLI em cwd temporário novo, fora do workdir do agente, e usa HOME temporário
+  vazio. Git não lê config global/system, prompts ou helpers de credencial e recebe configuração
+  explícita que desativa fsmonitor, hooks, sshCommand, pager, helpers, filtros LFS e protocolos
+  `ext`/`file`. Credenciais passam apenas por variáveis allowlisted por preset. Comandos que
+  dependem de repositório devem passar `-R owner/repo`; o proxy não usa contexto de repo local.
+- Cada turno tem diretório/socket aleatório em `<RUNNER_HOME>/run/`; o sandbox nega leitura de todo
+  `run/` e recebe o socket por `YARD_CLI_SOCKET`, não por arquivo de configuração legível. O socket
+  não valida ancestralidade do PID cliente: `LOCAL_PEERPID`/`SO_PEERCRED` identificam o peer, mas
+  não fornecem um teste portátil de ancestralidade compatível com os launchers macOS/Linux. A
+  defesa é a capacidade aleatória do caminho, modo `0700` no diretório e `denyRead` do pai.
+- O proxy cancela autorização e processo ao fechar o wrapper/turno, mata o grupo de processos e
+  limita execução a 10 minutos e saída agregada a 2 MiB. Redação ocorre antes do corte de 16 KiB.
+  `repo clone` clona no cwd temporário; imediatamente antes da movimentação valida novamente cada
+  componente sem symlink, o pai físico dentro do workdir, ausência do destino e colisões sem
+  diferenciar maiúsculas/minúsculas com `.claude`/`.git`. Se rename cruzar filesystems, copia apenas
+  arquivos regulares e diretórios, recusando symlinks e arquivos especiais.
 - `cli.check {id,command}` consulta `exec.LookPath` e responde `cli.result
   {id,availability:'installed'|'missing'}`, sem env. Falha transitória permanece `unknown`.
   O executor repete o preflight e não injeta env de binário ausente. Colisão de nome de variável
@@ -114,7 +136,7 @@ Migração `0023_*` ou posterior (`0021` foi usada pela fatia 01):
 - O runner grava `mcp-config` temporário com modo `0600`, preserva a ponte `yard`, fecha processos
   e remove temporários ao concluir/cancelar. Nenhum segredo vai para prompt, log, evento de
   ferramenta, transcript, passo ou DTO.
-- Paridade v8 é obrigatória entre `packages/protocol/schema/frames.schema.json`,
+- Paridade v9 é obrigatória entre `packages/protocol/schema/frames.schema.json`,
   `packages/protocol/src/generated.ts`, `runner/protocol/frames.go`,
   `runner/executor.go`, `apps/server/src/machines/hub.ts` e
   `packages/protocol/README.md`.
@@ -362,3 +384,11 @@ Pedido do usuário em 2026-11-20: MCPs e CLIs comuns já vêm pré-configurados;
 - **06-A2** Preset MCP OAuth instala e conecta pelo fluxo existente; preset CLI mostra instalação,
   verifica binário e pode ser credencial Git de time dev.
 - **06-A3** Galeria e personalizados seguem o wireframe 09, PT-BR/EN-US, owner/membro.
+
+### 08 — proxy seguro de CLI, credenciais locais e flags de leitura
+
+- **08-A1** Protocolo v9 acrescenta `cli.authorize {id,runId,turnSeq,cliToolId,argv,cwd}` e `cli.authorized {id,allow}`. O runner recusa v8. O gateway aplica a tabela fechada da fatia 07 diretamente ao argv (fonte única TypeScript); também pode consumir uma aprovação humana correspondente, exata e ainda não usada no turno e cwd físico. Aprovação one-shot é consumida antes de executar e removida ao fim do turno. Wrapper imprime orientação clara no stderr e retorna não-zero quando recusado.
+- **08-A2** O wrapper não recebe nem devolve segredos: transmite `{id,argv,cwd}` e faz proxy de saída/código de saída. Servidor fora do sandbox só executa após autorização, em cwd e HOME temporários novos, com ambiente allowlist e config Git neutralizada. Token `gh auth token` é obtido fora do sandbox com timeout de 5 s, falha fechada, mantido em memória e redigido junto a todas as credenciais cadastradas. Hostile env do chamador não é propagado; env cadastrado não pode sobrescrever variáveis do runtime, pager, config de execução ou loader dinâmico. Comandos que precisam de repositório usam `-R owner/repo`; stdin interativo não é suportado.
+- **08-A3** Só preparar proxy/obter credencial quando Bash estiver habilitado, fora de verify, e houver CLI vinculada; CLIs não confiáveis passam pelo mesmo proxy e exigem aprovação one-shot. Sem wrappers, não criar socket. Presets não acrescentam `allowedDomains` ao sandbox; manter denyRead das pastas de credencial e de todo `<RUNNER_HOME>/run`. Redigir antes de truncar e manter sobreposição entre lotes de texto para evitar segredo partido.
+- **08-A4** A tabela gateway valida flags por subcomando. Testes negativos incluem `--limit 0/1001`, `--json` inválido, `--jq 'env.X'` e `--owner` inválido.
+- **08-A5** Testes Go com CLI falsa comprovam: segredo nunca cruza socket ao sandbox; argv não autorizado não executa; argv autorizado recebe env mínimo e credencial sem herdar GH_PAGER do chamador; cwd externo é negado; falha/timeout de `gh auth token` falha fechado; verify/sem Bash/sem vínculo não cria wrapper.

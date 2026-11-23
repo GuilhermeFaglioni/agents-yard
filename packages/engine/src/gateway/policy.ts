@@ -41,7 +41,7 @@ function resolvePath(value: string, cwd: string, home: string) {
   return normalize(isAbsolute(expanded) ? expanded : resolve(cwd, expanded));
 }
 
-function resolvePhysicalPath(path: string): string | null {
+export function resolvePhysicalPath(path: string): string | null {
   const missing: string[] = [];
   let candidate = path;
   while (true) {
@@ -214,13 +214,18 @@ function fixedBashDeny(
         return true;
       if (
         words.some(
-          (value) =>
-            pathDecision(
-              value.startsWith('@') ? value.slice(1) : value,
-              cwd,
-              home,
-              runnerHome,
-            ) === 'deny',
+          (value) => {
+            const candidates = new Set([value]);
+            if (value.startsWith('-') && !value.startsWith('--'))
+              for (let index = 2; index < value.length; index++)
+                candidates.add(value.slice(index));
+            for (let index = 0; index < value.length; index++)
+              if (value[index] === '=' || value[index] === '@')
+                candidates.add(value.slice(index + 1));
+            return [...candidates].some((candidate) =>
+              pathDecision(candidate, cwd, home, runnerHome) === 'deny',
+            );
+          },
         )
       )
         return true;

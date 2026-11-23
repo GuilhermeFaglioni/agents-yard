@@ -82,6 +82,12 @@ func TestA8GoV8FramesMatchProtocolSchema(t *testing.T) {
 	}
 }
 
+func TestCliAuthorizeGeneratedFrameIncludesHome(t *testing.T) {
+	if _, ok := reflect.TypeOf(wireprotocol.CliAuthorize{}).FieldByName("Home"); !ok {
+		t.Fatal("generated cli.authorize frame is missing home")
+	}
+}
+
 func TestA8TurnToolsAndAddDirsMatchV8ProtocolSchemaFields(t *testing.T) {
 	data, err := os.ReadFile("../packages/protocol/schema/frames.schema.json")
 	if err != nil {
@@ -123,8 +129,8 @@ func TestA8TurnToolsAndAddDirsMatchV8ProtocolSchemaFields(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if schema.Title != "Agents Yard runner protocol v8" || !ok || tools.Type != "array" || tools.Items.Type != "string" || slices.Contains(schema.Defs.BrainTurnWire.Required, "tools") || !addDirsOK || addDirs.Type != "array" || addDirs.Items.Type != "string" || slices.Contains(schema.Defs.BrainTurnWire.Required, "addDirs") || !slices.Contains(schema.Defs.BrainTurnWire.Required, "orgId") || !slices.Contains(schema.Defs.BrainTurnWire.Required, "cwd") {
-		t.Fatalf("A8: Go turn fields differ from the v8 schema: %+v", schema)
+	if schema.Title != "Agents Yard runner protocol v9" || !ok || tools.Type != "array" || tools.Items.Type != "string" || slices.Contains(schema.Defs.BrainTurnWire.Required, "tools") || !addDirsOK || addDirs.Type != "array" || addDirs.Items.Type != "string" || slices.Contains(schema.Defs.BrainTurnWire.Required, "addDirs") || !slices.Contains(schema.Defs.BrainTurnWire.Required, "orgId") || !slices.Contains(schema.Defs.BrainTurnWire.Required, "cwd") {
+		t.Fatalf("A8: Go turn fields differ from the v9 schema: %+v", schema)
 	}
 
 	encoded, err := json.Marshal(brainTurnWire{OrgID: "org-1", CWD: "orgs/org-1/workspace", Tools: []string{"Read", "Glob", "Grep"}, AddDirs: []string{"orgs/org-1/workspace", "tasks/0193abcd1234"}})
