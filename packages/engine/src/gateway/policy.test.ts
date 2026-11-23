@@ -183,7 +183,16 @@ describe('evaluate policy', () => {
       'gh api -F/h/.ssh/id_rsa',
       'gh api --field=prefix=~/.ssh/id_rsa',
       'gh api --field=prefix@value@~/.ssh/id_rsa',
+      'tar -xf~/.ssh/id_rsa',
     ];
+    const started = performance.now();
+    evaluate(
+      'Bash',
+      { command: `echo ${'a='.repeat(40)}${'@'.repeat(40)}`, dangerouslyDisableSandbox: true },
+      workdir,
+      home,
+    );
+    expect(performance.now() - started).toBeLessThan(1000);
     for (const command of denied) {
       expect(
         evaluate(
