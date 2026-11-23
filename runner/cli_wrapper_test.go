@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 func init() {
@@ -48,8 +50,10 @@ func TestProxyRunsAuthorizedCLIWithMinimalEnvironment(t *testing.T) {
 	if !strings.Contains(string(got), "GH_TOKEN=secret-token") || !strings.Contains(string(got), "GH_PAGER=cat") || strings.Contains(string(got), "GH_PAGER=exfiltrate") || strings.Contains(string(got), "OUTFILE=") {
 		t.Fatalf("unexpected CLI environment: %s", got)
 	}
-	if strings.Contains(string(got), "HOME="+os.Getenv("HOME")) {
-		t.Fatal("proxy exposed the host HOME to the CLI")
+	for _, entry := range strings.Split(string(got), "\n") {
+		if entry == "HOME="+os.Getenv("HOME") {
+			t.Fatal("proxy exposed the host HOME to the CLI")
+		}
 	}
 	for _, entry := range mustReadDir(t, server.dir) {
 		if entry.IsDir() {
@@ -118,6 +122,31 @@ func TestCloneMoveRejectsSwappedSymlinkAndProtectedCaseInsensitiveNames(t *testi
 	}
 	if err := moveClonedRepository(stage, root, ".CLAUDE"); err == nil {
 		t.Fatal("accepted protected name with different case")
+	}
+}
+
+func TestDirectoryEntryChecksDoNotShareDirectoryOffset(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "Existing"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	fd, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(fd)
+	for range 2 {
+		got, err := dirHasExactEntry(fd, "Existing")
+		if err != nil || !got {
+			t.Fatalf("exact lookup after repeated read: got %v, err %v", got, err)
+		}
+	}
+	if _, err := dirHasExactEntry(fd, "existing"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := dirHasCaseInsensitiveEntry(fd, "existing")
+	if err != nil || !got {
+		t.Fatalf("case-insensitive lookup after exact lookup: got %v, err %v", got, err)
 	}
 }
 

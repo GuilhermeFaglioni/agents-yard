@@ -179,6 +179,10 @@ describe('evaluate policy', () => {
       'git push --mirror origin topic',
       'git push -f origin feature',
       'cat /tmp/.env/',
+      'gh api -F~/.ssh/id_rsa',
+      'gh api -F/h/.ssh/id_rsa',
+      'gh api --field=prefix=~/.ssh/id_rsa',
+      'gh api --field=prefix@value@~/.ssh/id_rsa',
     ];
     for (const command of denied) {
       expect(

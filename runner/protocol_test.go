@@ -82,6 +82,12 @@ func TestA8GoV8FramesMatchProtocolSchema(t *testing.T) {
 	}
 }
 
+func TestCliAuthorizeGeneratedFrameIncludesHome(t *testing.T) {
+	if _, ok := reflect.TypeOf(wireprotocol.CliAuthorize{}).FieldByName("Home"); !ok {
+		t.Fatal("generated cli.authorize frame is missing home")
+	}
+}
+
 func TestA8TurnToolsAndAddDirsMatchV8ProtocolSchemaFields(t *testing.T) {
 	data, err := os.ReadFile("../packages/protocol/schema/frames.schema.json")
 	if err != nil {

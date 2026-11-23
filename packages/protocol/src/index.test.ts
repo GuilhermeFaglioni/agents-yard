@@ -4,6 +4,7 @@ import {
   type AgentFilesMigrationConflict,
   type BrainEvent,
   type BrainTurnWire,
+  type CliAuthorize,
   type FsResult,
   PROTOCOL_VERSION,
 } from './index';
@@ -68,6 +69,10 @@ it('A8: protocol v9 carries scoped runner paths and filesystem frames', async ()
     ok: true,
     result: { entries: [] },
   };
+  const cliAuthorize: CliAuthorize = {
+    type: 'cli.authorize', id: 'cli-1', runId: 'run-1', turnSeq: 0,
+    cliToolId: 'gh', argv: ['repo', 'list'], cwd: '/work', home: '/runner/home',
+  };
   expect(PROTOCOL_VERSION).toBe(9);
   expect(event.type).toBe('session');
   expect(done.type).toBe('done');
@@ -80,6 +85,7 @@ it('A8: protocol v9 carries scoped runner paths and filesystem frames', async ()
   expect(fsList.root).toEqual({ kind: 'workspace' });
   expect(fsList.orgId).toBe('org-1');
   expect(fsResult.ok).toBe(true);
+  expect(cliAuthorize.home).toBe('/runner/home');
 
   const schema = JSON.parse(
     await readFile(
@@ -95,6 +101,7 @@ it('A8: protocol v9 carries scoped runner paths and filesystem frames', async ()
       agentFilesMigrationConflict: {
         properties: { type: { const: string } };
       };
+      cliAuthorize: { properties: { home: { type: string } }; required: string[] };
       brainTurnWire: {
         properties: {
           orgId: { type: string };
@@ -117,6 +124,8 @@ it('A8: protocol v9 carries scoped runner paths and filesystem frames', async ()
   expect(schema.$defs.welcome.properties.protocolVersion.const).toBe(9);
   expect(schema.$defs.fsList.properties.orgId.type).toBe('string');
   expect(schema.$defs.fsList.required).toContain('orgId');
+  expect(schema.$defs.cliAuthorize.properties.home.type).toBe('string');
+  expect(schema.$defs.cliAuthorize.required).toContain('home');
   expect(schema.$defs.agentFilesMigrationConflict.properties.type.const).toBe(
     'agent.files_migration_conflict',
   );

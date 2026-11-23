@@ -135,6 +135,12 @@ describe('MachineHub', () => {
     expect(JSON.parse(socket.sent.find((value) => JSON.parse(value).type === 'cli.authorized') ?? 'null')).toEqual({ type: 'cli.authorized', id: 'cli-1', allow: true });
     expect(authorizations).toBe(1);
     expect(authorizedHome).toBe('/runner/home');
+    for (const [id, home] of [['cli-empty-home', ''], ['cli-relative-home', 'runner/home']]) {
+      await hub.message(socket, JSON.stringify({ type: 'cli.authorize', id, runId: 'run', turnSeq: 4, cliToolId: 'cli-gh', argv: ['search'], cwd: '/work/agent', home }));
+      await waitFor(() => socket.sent.some((value) => JSON.parse(value).type === 'cli.authorized' && JSON.parse(value).id === id));
+      expect(JSON.parse(socket.sent.find((value) => JSON.parse(value).type === 'cli.authorized' && JSON.parse(value).id === id) ?? 'null')).toMatchObject({ id, allow: false });
+    }
+    expect(authorizations).toBe(1);
     await hub.message(socket, JSON.stringify({ type: 'cli.authorize', id: 'cli-2', runId: 'wrong-run', turnSeq: 4, cliToolId: 'cli-gh', argv: ['auth', 'token'], cwd: '/work/agent' }));
     await waitFor(() => socket.sent.some((value) => JSON.parse(value).type === 'cli.authorized' && JSON.parse(value).id === 'cli-2'));
     expect(JSON.parse(socket.sent.find((value) => JSON.parse(value).type === 'cli.authorized' && JSON.parse(value).id === 'cli-2') ?? 'null')).toMatchObject({ id: 'cli-2', allow: false });
