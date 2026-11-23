@@ -481,3 +481,15 @@ describe('evaluate policy', () => {
     ).toBe('ask');
   });
 });
+
+describe('fixed bash path options', () => {
+  it('denies protected paths in flag values and @ file references', () => {
+    for (const command of [
+      'gh api -F k=@~/.config/gh/hosts.yml',
+      'gh api --field=k=@~/.config/gh/hosts.yml',
+      'gh api -F@~/.config/gh/hosts.yml',
+      'gh api --body-file=~/.config/gh/hosts.yml',
+    ])
+      expect(evaluate('Bash', { command, dangerouslyDisableSandbox: true }, workdir, home).decision).toBe('deny');
+  });
+});

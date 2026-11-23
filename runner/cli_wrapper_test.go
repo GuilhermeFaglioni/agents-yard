@@ -309,3 +309,22 @@ func TestProxyRequestNeverContainsCredentials(t *testing.T) {
 		t.Fatalf("proxy request contains credential: %s", data)
 	}
 }
+
+func TestCloneMoveRejectsSymlinkBeforeRename(t *testing.T) {
+	root := t.TempDir()
+	source := t.TempDir()
+	outside := t.TempDir()
+	if err := os.Mkdir(filepath.Join(source, "repo"), 0700); err != nil { t.Fatal(err) }
+	if err := os.Symlink(outside, filepath.Join(source, "repo", "link")); err != nil { t.Fatal(err) }
+	if err := moveClonedRepository(source, root, "repo"); err == nil { t.Fatal("accepted cloned tree containing symlink") }
+	if _, err := os.Lstat(filepath.Join(source, "repo")); err != nil { t.Fatalf("source moved before validation: %v", err) }
+}
+
+func TestStreamCutRechecksEarlierSecretsAfterLaterCut(t *testing.T) {
+	pending := []byte("hello000000XYZABCD")
+	secrets := []string{strings.Repeat("Z", 30), "000000XYZA", "ABCD12"}
+	got := safeStreamCut(pending, secrets)
+	if strings.Contains(string(got), "000000XYZA") || strings.Contains(string(got), "ABCD") {
+		t.Fatalf("secret leaked across stream boundary: %q", got)
+	}
+}
