@@ -214,13 +214,19 @@ function fixedBashDeny(
         return true;
       if (
         words.some(
-          (value) =>
-            pathDecision(
-              value.startsWith('@') ? value.slice(1) : value,
-              cwd,
-              home,
-              runnerHome,
-            ) === 'deny',
+          (value) => {
+            const candidates = [value];
+            const eq = value.indexOf('=');
+            if (eq >= 0) candidates.push(value.slice(eq + 1));
+            const at = value.indexOf('@');
+            if (at >= 0) candidates.push(value.slice(at + 1));
+            for (const candidate of [...candidates]) {
+              if (candidate.startsWith('@')) candidates.push(candidate.slice(1));
+            }
+            return candidates.some((candidate) =>
+              pathDecision(candidate, cwd, home, runnerHome) === 'deny',
+            );
+          },
         )
       )
         return true;

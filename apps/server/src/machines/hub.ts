@@ -201,7 +201,7 @@ export function createMachineHub({
 }: {
   db: Db;
   mcpCall?: (call: McpCall, turn: BrainTurn) => Promise<McpResult> | McpResult;
-  cliAuthorize?: (request: { runId: string; turnSeq: number; cliToolId: string; argv: string[]; cwd: string }, turn: BrainTurn) => Promise<boolean> | boolean;
+  cliAuthorize?: (request: { runId: string; turnSeq: number; cliToolId: string; argv: string[]; cwd: string; home: string }, turn: BrainTurn) => Promise<boolean> | boolean;
   publishEvent?: (event: EventReference) => Promise<void>;
   clock?: () => Date;
   timers?: Timers;
@@ -781,12 +781,13 @@ export function createMachineHub({
       return;
     }
     if (frame.type === 'cli.authorize') {
-      const valid = exactKeys(frame, ['type', 'id', 'runId', 'turnSeq', 'cliToolId', 'argv', 'cwd']) &&
+      const valid = exactKeys(frame, ['type', 'id', 'runId', 'turnSeq', 'cliToolId', 'argv', 'cwd', 'home']) &&
         typeof frame.id === 'string' && typeof frame.runId === 'string' &&
         Number.isSafeInteger(frame.turnSeq) && Number(frame.turnSeq) >= 0 &&
         typeof frame.cliToolId === 'string' && Array.isArray(frame.argv) &&
         frame.argv.every((arg) => typeof arg === 'string' && !arg.includes('\0')) &&
-        typeof frame.cwd === 'string' && !frame.cwd.includes('\0');
+        typeof frame.cwd === 'string' && !frame.cwd.includes('\0') &&
+        typeof frame.home === 'string' && !frame.home.includes('\0');
       const owner = [...activeTurns.entries()].find(([turnId, candidate]) => {
         const pendingTurn = pending.get(turnId);
         return candidate.runId === frame.runId && candidate.turnCtx?.turnSeq === frame.turnSeq &&
@@ -798,7 +799,7 @@ export function createMachineHub({
       let allow = false;
       if (valid && turn && turn.cliTools?.some((tool) => tool.id === frame.cliToolId) && cliAuthorize) {
         try {
-          allow = await cliAuthorize({ runId: frame.runId as string, turnSeq: frame.turnSeq as number, cliToolId: frame.cliToolId as string, argv: frame.argv as string[], cwd: frame.cwd as string }, turn);
+          allow = await cliAuthorize({ runId: frame.runId as string, turnSeq: frame.turnSeq as number, cliToolId: frame.cliToolId as string, argv: frame.argv as string[], cwd: frame.cwd as string, home: frame.home as string }, turn);
         } catch { allow = false; }
       }
       if (closed.has(socket)) return;

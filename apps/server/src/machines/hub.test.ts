@@ -111,7 +111,8 @@ describe('MachineHub', () => {
     const { db } = await connectedHub();
     cleanup.push(() => db.$client.close());
     let authorizations = 0;
-    const hub = createMachineHub({ db, cliAuthorize: () => { authorizations++; return true; } });
+    let authorizedHome = '';
+    const hub = createMachineHub({ db, cliAuthorize: (request) => { authorizations++; authorizedHome = request.home; return true; } });
     const socket = new FakeSocket();
     hub.open(socket);
     await hub.message(socket, JSON.stringify(hello('secret-token')));
@@ -129,10 +130,11 @@ describe('MachineHub', () => {
     await waitFor(() => rogue.sent.some((value) => JSON.parse(value).type === 'cli.authorized'));
     expect(JSON.parse(rogue.sent.find((value) => JSON.parse(value).type === 'cli.authorized') ?? 'null')).toMatchObject({ id: 'cli-rogue', allow: false });
     expect(authorizations).toBe(0);
-    await hub.message(socket, JSON.stringify({ type: 'cli.authorize', id: 'cli-1', runId: 'run', turnSeq: 4, cliToolId: 'cli-gh', argv: ['search', 'repos', 'yard'], cwd: '/work/agent' }));
+    await hub.message(socket, JSON.stringify({ type: 'cli.authorize', id: 'cli-1', runId: 'run', turnSeq: 4, cliToolId: 'cli-gh', argv: ['search', 'repos', 'yard'], cwd: '/work/agent', home: '/runner/home' }));
     await waitFor(() => socket.sent.some((value) => JSON.parse(value).type === 'cli.authorized'));
     expect(JSON.parse(socket.sent.find((value) => JSON.parse(value).type === 'cli.authorized') ?? 'null')).toEqual({ type: 'cli.authorized', id: 'cli-1', allow: true });
     expect(authorizations).toBe(1);
+    expect(authorizedHome).toBe('/runner/home');
     await hub.message(socket, JSON.stringify({ type: 'cli.authorize', id: 'cli-2', runId: 'wrong-run', turnSeq: 4, cliToolId: 'cli-gh', argv: ['auth', 'token'], cwd: '/work/agent' }));
     await waitFor(() => socket.sent.some((value) => JSON.parse(value).type === 'cli.authorized' && JSON.parse(value).id === 'cli-2'));
     expect(JSON.parse(socket.sent.find((value) => JSON.parse(value).type === 'cli.authorized' && JSON.parse(value).id === 'cli-2') ?? 'null')).toMatchObject({ id: 'cli-2', allow: false });

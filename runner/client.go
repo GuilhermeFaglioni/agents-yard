@@ -139,6 +139,7 @@ type cliAuthorizeFrame struct {
 	CLIToolID string   `json:"cliToolId"`
 	Argv      []string `json:"argv"`
 	CWD       string   `json:"cwd"`
+	Home      string   `json:"home"`
 }
 type cliAuthorizedFrame struct {
 	Type  string `json:"type"`

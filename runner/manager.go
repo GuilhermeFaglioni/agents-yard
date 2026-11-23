@@ -143,7 +143,7 @@ func (manager *turnManager) authorizeCLI(ctx context.Context, runID string, turn
 	manager.cliPending[id] = ch
 	manager.mu.Unlock()
 	defer func() { manager.mu.Lock(); delete(manager.cliPending, id); manager.mu.Unlock() }()
-	if err := manager.writer.write(ctx, cliAuthorizeFrame{Type: "cli.authorize", ID: id, RunID: runID, TurnSeq: turnSeq, CLIToolID: cliToolID, Argv: argv, CWD: cwd}); err != nil {
+	if err := manager.writer.write(ctx, cliAuthorizeFrame{Type: "cli.authorize", ID: id, RunID: runID, TurnSeq: turnSeq, CLIToolID: cliToolID, Argv: argv, CWD: cwd, Home: userHome()}); err != nil {
 		return false, err
 	}
 	timer := time.NewTimer(10 * time.Second)

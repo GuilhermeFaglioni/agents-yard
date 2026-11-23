@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"golang.org/x/sys/unix"
 	"io"
 	"io/fs"
 	"net"
@@ -381,18 +382,7 @@ func (server *cliWrapperServer) handle(conn net.Conn) {
 				cut -= maxSecret - 1
 			}
 			if e == nil && cut > 0 {
-				for _, secret := range secrets {
-					limit := len(secret) - 1
-					if limit > cut {
-						limit = cut
-					}
-					for overlap := limit; overlap > 0; overlap-- {
-						if bytes.Equal(pending[cut-overlap:cut], []byte(secret[:overlap])) {
-							cut -= overlap
-							break
-						}
-					}
-				}
+				cut = safeStreamPrefix(pending, cut, secrets)
 			}
 			if cut > 0 {
 				if streamed.Add(int64(cut)) > maxCLIOutput {
@@ -480,118 +470,239 @@ func moveClonedRepository(sourceRoot, workdir, relativeDest string) error {
 	if err != nil {
 		return err
 	}
-	parent := root
-	for _, part := range parts[:len(parts)-1] {
-		entries, _ := os.ReadDir(parent)
-		for _, entry := range entries {
-			if strings.EqualFold(entry.Name(), part) && entry.Name() != part {
-				return fmt.Errorf("case-insensitive path collision")
-			}
-		}
-		parent = filepath.Join(parent, part)
-		info, e := os.Lstat(parent)
-		if os.IsNotExist(e) {
-			if makeErr := os.Mkdir(parent, 0700); makeErr != nil {
-				return makeErr
-			}
-			info, e = os.Lstat(parent)
-		}
-		if e != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("destination parent must be an existing real directory")
-		}
-	}
-	parent, err = filepath.EvalSymlinks(parent)
+	parentFD, err := openOrCreateSafeDir(root, parts[:len(parts)-1])
 	if err != nil {
 		return err
 	}
-	parent, err = filepath.Abs(parent)
-	if err != nil || !withinPath(root, parent) {
-		return fmt.Errorf("destination escapes task workdir")
-	}
+	defer unix.Close(parentFD)
 	name := parts[len(parts)-1]
-	entries, _ := os.ReadDir(parent)
-	for _, entry := range entries {
-		if strings.EqualFold(entry.Name(), name) {
-			return fmt.Errorf("destination already exists")
-		}
+	if exists, err := dirHasCaseInsensitiveEntry(parentFD, name); err != nil {
+		return err
+	} else if exists {
+		return fmt.Errorf("destination already exists")
 	}
-	destination := filepath.Join(parent, name)
 	sourceParts := append([]string{sourceRoot}, parts...)
 	source := filepath.Join(sourceParts...)
 	info, err := os.Lstat(source)
 	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 		return fmt.Errorf("cloned directory missing or unsafe")
 	}
-	// Repeat all mutable path checks immediately before the move.
-	parentNow := root
-	for _, part := range parts[:len(parts)-1] {
-		entries, _ := os.ReadDir(parentNow)
-		for _, entry := range entries {
-			if strings.EqualFold(entry.Name(), part) && entry.Name() != part {
-				return fmt.Errorf("case-insensitive path collision")
-			}
-		}
-		parentNow = filepath.Join(parentNow, part)
-		component, statErr := os.Lstat(parentNow)
-		if statErr != nil || !component.IsDir() || component.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("destination parent changed")
-		}
+	if err := validateCloneTree(source); err != nil {
+		return err
 	}
-	parentNow, err = filepath.EvalSymlinks(parentNow)
-	if err != nil || !withinPath(root, parentNow) {
-		return fmt.Errorf("destination parent changed")
+	sourceFD, err := unix.Open(sourceRoot, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return err
 	}
-	entries, _ = os.ReadDir(parentNow)
-	for _, entry := range entries {
-		if strings.EqualFold(entry.Name(), name) {
-			return fmt.Errorf("destination already exists")
-		}
-	}
-	if _, err := os.Lstat(destination); err == nil || !os.IsNotExist(err) {
+	defer unix.Close(sourceFD)
+	sourceName := strings.Join(parts, string(filepath.Separator))
+	if exists, err := dirHasCaseInsensitiveEntry(parentFD, name); err != nil {
+		return err
+	} else if exists {
 		return fmt.Errorf("destination already exists")
 	}
-	if err := os.Rename(source, destination); err == nil {
+	if err := renameatNoReplace(sourceFD, sourceName, parentFD, name); err == nil {
 		return nil
 	} else if !errors.Is(err, syscall.EXDEV) {
 		return err
 	}
-	stage, err := os.MkdirTemp(parent, ".yard-clone-")
+	stageName := fmt.Sprintf(".yard-clone-%d", time.Now().UnixNano())
+	if err := unix.Mkdirat(parentFD, stageName, 0700); err != nil {
+		return err
+	}
+	stageFD, err := unix.Openat(parentFD, stageName, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		_ = unix.Unlinkat(parentFD, stageName, unix.AT_REMOVEDIR)
+		return err
+	}
+	defer unix.Close(stageFD)
+	srcTreeFD, err := unix.Openat(sourceFD, sourceName, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return err
 	}
-	if err := os.Remove(stage); err != nil {
+	defer unix.Close(srcTreeFD)
+	if err := copyCloneFD(srcTreeFD, stageFD); err != nil {
 		return err
 	}
-	if err := copyCloneTree(source, stage); err != nil {
-		_ = os.RemoveAll(stage)
+	if exists, err := dirHasCaseInsensitiveEntry(parentFD, name); err != nil {
 		return err
-	}
-	if _, err := os.Lstat(destination); err == nil || !os.IsNotExist(err) {
-		_ = os.RemoveAll(stage)
+	} else if exists {
 		return fmt.Errorf("destination already exists")
 	}
-	parentNow = root
-	for _, part := range parts[:len(parts)-1] {
-		parentNow = filepath.Join(parentNow, part)
-		component, statErr := os.Lstat(parentNow)
-		if statErr != nil || !component.IsDir() || component.Mode()&os.ModeSymlink != 0 {
-			_ = os.RemoveAll(stage)
-			return fmt.Errorf("destination parent changed")
+	return renameatNoReplace(parentFD, stageName, parentFD, name)
+}
+
+func safeStreamPrefix(pending []byte, cut int, secrets []string) int {
+	for {
+		before := cut
+		for _, secret := range secrets {
+			limit := min(len(secret)-1, cut)
+			for overlap := limit; overlap > 0; overlap-- {
+				if bytes.Equal(pending[cut-overlap:cut], []byte(secret[:overlap])) {
+					cut -= overlap
+					break
+				}
+			}
+		}
+		if cut == before {
+			return cut
 		}
 	}
-	parentNow, err = filepath.EvalSymlinks(parentNow)
-	if err != nil || !withinPath(root, parentNow) {
-		_ = os.RemoveAll(stage)
-		return fmt.Errorf("destination parent changed")
+}
+
+func validateCloneTree(source string) error {
+	return filepath.WalkDir(source, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		info, err := os.Lstat(path)
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() && !info.Mode().IsRegular() {
+			return fmt.Errorf("clone contains unsafe file")
+		}
+		return nil
+	})
+}
+
+func openOrCreateSafeDir(root string, parts []string) (int, error) {
+	fd, err := unix.Open(root, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return -1, err
 	}
-	entries, _ = os.ReadDir(parentNow)
+	for _, part := range parts {
+		hasPart, e := dirHasExactEntry(fd, part)
+		if e != nil {
+			unix.Close(fd)
+			return -1, e
+		}
+		if !hasPart {
+			hasSimilar, e := dirHasCaseInsensitiveEntry(fd, part)
+			if e != nil {
+				unix.Close(fd)
+				return -1, e
+			}
+			if hasSimilar {
+				unix.Close(fd)
+				return -1, fmt.Errorf("case-insensitive path collision")
+			}
+			if e = unix.Mkdirat(fd, part, 0700); e != nil && !errors.Is(e, syscall.EEXIST) {
+				unix.Close(fd)
+				return -1, e
+			}
+		}
+		next, e := unix.Openat(fd, part, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		if e != nil {
+			unix.Close(fd)
+			return -1, e
+		}
+		unix.Close(fd)
+		fd = next
+	}
+	return fd, nil
+}
+
+func dirHasExactEntry(fd int, name string) (bool, error) {
+	dup, err := unix.Dup(fd)
+	if err != nil {
+		return false, err
+	}
+	dir := os.NewFile(uintptr(dup), "destination-parent")
+	defer dir.Close()
+	entries, err := dir.ReadDir(-1)
+	if err != nil {
+		return false, err
+	}
+	for _, entry := range entries {
+		if entry.Name() == name {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func dirHasCaseInsensitiveEntry(fd int, name string) (bool, error) {
+	dup, err := unix.Dup(fd)
+	if err != nil {
+		return false, err
+	}
+	dir := os.NewFile(uintptr(dup), "destination-parent")
+	defer dir.Close()
+	entries, err := dir.ReadDir(-1)
+	if err != nil {
+		return false, err
+	}
 	for _, entry := range entries {
 		if strings.EqualFold(entry.Name(), name) {
-			_ = os.RemoveAll(stage)
-			return fmt.Errorf("destination already exists")
+			return true, nil
 		}
 	}
-	return os.Rename(stage, destination)
+	return false, nil
+}
+
+func copyCloneFD(source, destination int) error {
+	dup, err := unix.Dup(source)
+	if err != nil {
+		return err
+	}
+	dir := os.NewFile(uintptr(dup), "clone-source")
+	entries, err := dir.ReadDir(-1)
+	_ = dir.Close()
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		if info.IsDir() {
+			if err := unix.Mkdirat(destination, name, uint32(info.Mode().Perm())); err != nil {
+				return err
+			}
+			src, err := unix.Openat(source, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+			if err != nil {
+				return err
+			}
+			dst, err := unix.Openat(destination, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+			if err != nil {
+				unix.Close(src)
+				return err
+			}
+			err = copyCloneFD(src, dst)
+			unix.Close(src)
+			unix.Close(dst)
+			if err != nil {
+				return err
+			}
+			continue
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("clone contains special file")
+		}
+		src, err := unix.Openat(source, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		if err != nil {
+			return err
+		}
+		dst, err := unix.Openat(destination, name, unix.O_CREAT|unix.O_EXCL|unix.O_WRONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, uint32(info.Mode().Perm()))
+		if err != nil {
+			unix.Close(src)
+			return err
+		}
+		in, out := os.NewFile(uintptr(src), name), os.NewFile(uintptr(dst), name)
+		_, err = io.Copy(out, in)
+		in.Close()
+		closeErr := out.Close()
+		if err != nil {
+			return err
+		}
+		if closeErr != nil {
+			return closeErr
+		}
+	}
+	return nil
 }
 
 func copyCloneTree(source, destination string) error {

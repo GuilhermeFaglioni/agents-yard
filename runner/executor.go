@@ -607,6 +607,7 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 			pendingText.Reset()
 			pendingText.WriteString(text[cut:])
 			text = text[:cut]
+			batchChannel = nil
 		} else if keep > 0 && !final {
 			if batchTimer != nil {
 				batchTimer.Stop()
@@ -621,6 +622,7 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 		if batchTimer != nil {
 			batchTimer.Stop()
 		}
+		batchChannel = nil
 		for len(text) > 0 {
 			end := len(text)
 			if end > 256*1024 {
