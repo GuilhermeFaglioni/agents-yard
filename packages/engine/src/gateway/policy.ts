@@ -215,22 +215,14 @@ function fixedBashDeny(
       if (
         words.some(
           (value) => {
-            const candidates = [value];
-            if (value.startsWith('-') && !value.startsWith('--') && value.length > 2)
-              candidates.push(value.slice(2));
-            for (let index = 0; index < candidates.length; index++) {
-              const candidate = candidates[index];
-              if (candidate === undefined) continue;
-              for (const separator of ['=', '@']) {
-                let from = 0;
-                while ((from = candidate.indexOf(separator, from)) >= 0) {
-                  candidates.push(candidate.slice(from + 1));
-                  from++;
-                }
-              }
-              if (candidate.startsWith('@')) candidates.push(candidate.slice(1));
-            }
-            return candidates.some((candidate) =>
+            const candidates = new Set([value]);
+            if (value.startsWith('-') && !value.startsWith('--'))
+              for (let index = 2; index < value.length; index++)
+                candidates.add(value.slice(index));
+            for (let index = 0; index < value.length; index++)
+              if (value[index] === '=' || value[index] === '@')
+                candidates.add(value.slice(index + 1));
+            return [...candidates].some((candidate) =>
               pathDecision(candidate, cwd, home, runnerHome) === 'deny',
             );
           },
