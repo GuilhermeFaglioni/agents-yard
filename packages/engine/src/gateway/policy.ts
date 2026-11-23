@@ -216,11 +216,18 @@ function fixedBashDeny(
         words.some(
           (value) => {
             const candidates = [value];
-            const eq = value.indexOf('=');
-            if (eq >= 0) candidates.push(value.slice(eq + 1));
-            const at = value.indexOf('@');
-            if (at >= 0) candidates.push(value.slice(at + 1));
-            for (const candidate of [...candidates]) {
+            if (value.startsWith('-') && !value.startsWith('--') && value.length > 2)
+              candidates.push(value.slice(2));
+            for (let index = 0; index < candidates.length; index++) {
+              const candidate = candidates[index];
+              if (candidate === undefined) continue;
+              for (const separator of ['=', '@']) {
+                let from = 0;
+                while ((from = candidate.indexOf(separator, from)) >= 0) {
+                  candidates.push(candidate.slice(from + 1));
+                  from++;
+                }
+              }
               if (candidate.startsWith('@')) candidates.push(candidate.slice(1));
             }
             return candidates.some((candidate) =>

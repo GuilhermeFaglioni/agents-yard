@@ -4,6 +4,7 @@ import {
   randomUUID,
   timingSafeEqual,
 } from 'node:crypto';
+import { isAbsolute } from 'node:path';
 import type { Db } from '@agents-yard/db';
 import { schema } from '@agents-yard/db';
 import type { BrainEvent, BrainTurn } from '@agents-yard/engine';
@@ -787,7 +788,7 @@ export function createMachineHub({
         typeof frame.cliToolId === 'string' && Array.isArray(frame.argv) &&
         frame.argv.every((arg) => typeof arg === 'string' && !arg.includes('\0')) &&
         typeof frame.cwd === 'string' && !frame.cwd.includes('\0') &&
-        typeof frame.home === 'string' && !frame.home.includes('\0');
+        typeof frame.home === 'string' && frame.home.length > 0 && isAbsolute(frame.home) && !frame.home.includes('\0');
       const owner = [...activeTurns.entries()].find(([turnId, candidate]) => {
         const pendingTurn = pending.get(turnId);
         return candidate.runId === frame.runId && candidate.turnCtx?.turnSeq === frame.turnSeq &&

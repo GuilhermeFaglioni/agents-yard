@@ -421,6 +421,9 @@ type CliAuthorize struct {
 	// Cwd corresponds to the JSON schema field "cwd".
 	Cwd string `json:"cwd" yaml:"cwd" mapstructure:"cwd"`
 
+	// Home corresponds to the JSON schema field "home".
+	Home string `json:"home" yaml:"home" mapstructure:"home"`
+
 	// Id corresponds to the JSON schema field "id".
 	Id string `json:"id" yaml:"id" mapstructure:"id"`
 
@@ -448,6 +451,9 @@ func (j *CliAuthorize) UnmarshalJSON(value []byte) error {
 	}
 	if _, ok := raw["cwd"]; raw != nil && !ok {
 		return fmt.Errorf("field cwd in CliAuthorize: required")
+	}
+	if _, ok := raw["home"]; raw != nil && !ok {
+		return fmt.Errorf("field home in CliAuthorize: required")
 	}
 	if _, ok := raw["id"]; raw != nil && !ok {
 		return fmt.Errorf("field id in CliAuthorize: required")

@@ -609,11 +609,7 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 			text = text[:cut]
 			batchChannel = nil
 		} else if keep > 0 && !final {
-			if batchTimer != nil {
-				batchTimer.Stop()
-			}
-			batchTimer = time.NewTimer(50 * time.Millisecond)
-			batchChannel = batchTimer.C
+			batchChannel = nil
 			return nil
 		} else {
 			pendingText.Reset()

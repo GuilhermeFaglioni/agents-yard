@@ -319,6 +319,7 @@ export interface CliAuthorize {
   cliToolId: string;
   argv: string[];
   cwd: string;
+  home: string;
 }
 export interface CliCheck {
   type: "cli.check";

@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -506,9 +508,24 @@ func moveClonedRepository(sourceRoot, workdir, relativeDest string) error {
 	} else if !errors.Is(err, syscall.EXDEV) {
 		return err
 	}
-	stageName := fmt.Sprintf(".yard-clone-%d", time.Now().UnixNano())
-	if err := unix.Mkdirat(parentFD, stageName, 0700); err != nil {
-		return err
+	var stageName string
+	for range 8 {
+		var randomName [16]byte
+		if _, err := rand.Read(randomName[:]); err != nil {
+			return err
+		}
+		stageName = ".yard-clone-" + hex.EncodeToString(randomName[:])
+		err := unix.Mkdirat(parentFD, stageName, 0700)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, syscall.EEXIST) {
+			return err
+		}
+		stageName = ""
+	}
+	if stageName == "" {
+		return fmt.Errorf("could not allocate clone staging directory")
 	}
 	stageFD, err := unix.Openat(parentFD, stageName, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
@@ -516,6 +533,12 @@ func moveClonedRepository(sourceRoot, workdir, relativeDest string) error {
 		return err
 	}
 	defer unix.Close(stageFD)
+	stageMoved := false
+	defer func() {
+		if !stageMoved {
+			_ = removeCloneTreeAt(parentFD, stageName)
+		}
+	}()
 	srcTreeFD, err := unix.Openat(sourceFD, sourceName, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return err
@@ -529,7 +552,11 @@ func moveClonedRepository(sourceRoot, workdir, relativeDest string) error {
 	} else if exists {
 		return fmt.Errorf("destination already exists")
 	}
-	return renameatNoReplace(parentFD, stageName, parentFD, name)
+	if err := renameatNoReplace(parentFD, stageName, parentFD, name); err != nil {
+		return err
+	}
+	stageMoved = true
+	return nil
 }
 
 func safeStreamPrefix(pending []byte, cut int, secrets []string) int {
@@ -604,7 +631,7 @@ func openOrCreateSafeDir(root string, parts []string) (int, error) {
 }
 
 func dirHasExactEntry(fd int, name string) (bool, error) {
-	dup, err := unix.Dup(fd)
+	dup, err := unix.Openat(fd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return false, err
 	}
@@ -623,7 +650,7 @@ func dirHasExactEntry(fd int, name string) (bool, error) {
 }
 
 func dirHasCaseInsensitiveEntry(fd int, name string) (bool, error) {
-	dup, err := unix.Dup(fd)
+	dup, err := unix.Openat(fd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return false, err
 	}
@@ -705,45 +732,45 @@ func copyCloneFD(source, destination int) error {
 	return nil
 }
 
-func copyCloneTree(source, destination string) error {
-	return filepath.WalkDir(source, func(path string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
+func removeCloneTreeAt(parentFD int, name string) error {
+	dirFD, err := unix.Openat(parentFD, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		if errors.Is(err, syscall.ENOENT) {
+			return nil
 		}
-		rel, err := filepath.Rel(source, path)
+		return err
+	}
+	defer unix.Close(dirFD)
+	readerFD, err := unix.Openat(dirFD, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	dir := os.NewFile(uintptr(readerFD), "clone-stage-cleanup")
+	entries, readErr := dir.ReadDir(-1)
+	_ = dir.Close()
+	if readErr != nil {
+		return readErr
+	}
+	for _, entry := range entries {
+		info, err := entry.Info()
 		if err != nil {
+			if errors.Is(err, syscall.ENOENT) {
+				continue
+			}
 			return err
-		}
-		target := filepath.Join(destination, rel)
-		info, err := os.Lstat(path)
-		if err != nil {
-			return err
-		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("clone contains symlink")
 		}
 		if info.IsDir() {
-			return os.MkdirAll(target, info.Mode().Perm())
-		}
-		if !info.Mode().IsRegular() {
-			return fmt.Errorf("clone contains special file")
-		}
-		in, err := os.Open(path)
-		if err != nil {
+			if err := removeCloneTreeAt(dirFD, entry.Name()); err != nil {
+				return err
+			}
+		} else if err := unix.Unlinkat(dirFD, entry.Name(), 0); err != nil {
+			if errors.Is(err, syscall.ENOENT) {
+				continue
+			}
 			return err
 		}
-		defer in.Close()
-		out, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, info.Mode().Perm())
-		if err != nil {
-			return err
-		}
-		_, err = io.Copy(out, in)
-		closeErr := out.Close()
-		if err != nil {
-			return err
-		}
-		return closeErr
-	})
+	}
+	return unix.Unlinkat(parentFD, name, unix.AT_REMOVEDIR)
 }
 func redactSecretBytes(value []byte, secrets []string) []byte {
 	result := append([]byte(nil), value...)

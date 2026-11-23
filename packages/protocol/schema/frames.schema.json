@@ -1457,6 +1457,9 @@
         },
         "cwd": {
           "type": "string"
+        },
+        "home": {
+          "type": "string"
         }
       },
       "required": [
@@ -1466,7 +1469,8 @@
         "turnSeq",
         "cliToolId",
         "argv",
-        "cwd"
+        "cwd",
+        "home"
       ],
       "additionalProperties": false
     },
