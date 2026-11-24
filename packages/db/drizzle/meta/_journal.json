@@ -190,6 +190,13 @@
       "when": 1795540000000,
       "tag": "0026_routines_due_dates",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1795600000000,
+      "tag": "0029_webhooks_app_events",
+      "breakpoints": true
     }
   ]
 }

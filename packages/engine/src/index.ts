@@ -20,7 +20,7 @@ import {
 import { loadMessage, loadRun } from './dto';
 import { createRunHandlers } from './execute-run';
 import { createPostMessage } from './post-message';
-import { createRoutine, deleteRoutine, listRoutines, maintenanceTick, pauseRoutine, processTaskDeadlines, resumeRoutine, runRoutineNow, tickRoutine, updateRoutine } from './routines';
+import { createRoutine, deleteRoutine, listRoutines, maintenanceTick, pauseRoutine, processRoutineEventOutbox, processTaskDeadlines, resumeRoutine, runRoutineNow, tickRoutine, updateRoutine } from './routines';
 import {
   cancelTask,
   commentOnTask,
@@ -178,8 +178,8 @@ export {
   updateChannel,
 } from './channels';
 export { formatStepSummary } from './execute-run';
-export { createRoutine as createRoutineRecord, deleteRoutine, listRoutines, maintenanceTick, nextCronOccurrence, pauseRoutine, presetCron, processTaskDeadlines, resumeRoutine, runRoutineNow, tickRoutine, updateRoutine } from './routines';
-export type { RoutineCreate, RoutinePreset } from './routines';
+export { createRoutine as createRoutineRecord, deleteRoutine, listRoutines, maintenanceTick, nextCronOccurrence, pauseRoutine, presetCron, processRoutineEventOutbox, processTaskDeadlines, resumeRoutine, runRoutineNow, tickRoutine, updateRoutine } from './routines';
+export type { RoutineCreate, RoutineEventFilter, RoutinePreset } from './routines';
 export {
   createAuthorizationUrl,
   discoverOAuth,

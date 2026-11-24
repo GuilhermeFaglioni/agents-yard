@@ -20,6 +20,7 @@ import { nextRunHeartbeat } from './run-transition';
 import { decryptSecret, encryptSecret } from './secrets';
 import {
   blockTaskForRunFailure,
+  formatUntrustedExternalContent,
   insertTaskEvent,
   lockTaskTreeForRun,
   publishRelatedTaskChanges,
@@ -869,6 +870,7 @@ async function buildContext(
         rootTaskId: schema.tasks.rootTaskId,
         title: schema.tasks.title,
         description: schema.tasks.description,
+        eventContext: schema.tasks.eventContext,
         criteria: schema.tasks.criteria,
         parentTaskId: schema.tasks.parentTaskId,
         assigneeKind: schema.tasks.assigneeKind,
@@ -1146,6 +1148,7 @@ async function buildContext(
       taskPromptLines = [
         `Tarefa ${task.id.slice(0, 8)}: ${task.title}`,
         task.description,
+        ...(task.eventContext ? [formatUntrustedExternalContent(task.eventContext)] : []),
         'Critérios de aceite:',
         ...task.criteria.map(({ id, text }) => `[${id}] ${text}`),
         ...(run.reason === 'task'
