@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -252,16 +253,89 @@ func TestCLIWrapperSocketsArePerTurnAndUnderDeniedRunRoot(t *testing.T) {
 		if !slices.Contains(settings.Sandbox.Filesystem.DenyRead, filepath.Join(realRunnerHome, "run")) ||
 			!slices.Contains(settings.Sandbox.Filesystem.AllowRead, server.dir) ||
 			!slices.Contains(settings.Sandbox.Filesystem.DenyWrite, server.dir) ||
-			!slices.Contains(settings.Sandbox.Network.AllowUnixSockets, server.path) {
+			(runtime.GOOS == "darwin" && !slices.Contains(settings.Sandbox.Network.AllowUnixSockets, server.path)) ||
+			(runtime.GOOS != "darwin" && len(settings.Sandbox.Network.AllowUnixSockets) != 0) {
 			t.Errorf("sandbox did not grant only the current wrapper directory/socket: %+v", settings.Sandbox)
 		}
 		if !slices.Contains(settings.Sandbox.Filesystem.DenyRead, server.info["cli"].Path) {
-			t.Errorf("sandbox can fall through to the real CLI binary %q", server.info["cli"].Path)
+			t.Errorf("sandbox best-effort denyRead missing real CLI binary %q", server.info["cli"].Path)
 		}
 		if slices.Contains(settings.Sandbox.Filesystem.AllowRead, first.dir) && server != first ||
 			slices.Contains(settings.Sandbox.Filesystem.AllowRead, second.dir) && server != second {
 			t.Errorf("sandbox grants access to another turn: %+v", settings.Sandbox.Filesystem.AllowRead)
 		}
+	}
+}
+
+func TestCLIProxyDialFailureIsClear(t *testing.T) {
+	var stderr bytes.Buffer
+	err := runCLIWrapperIO(filepath.Join(t.TempDir(), "missing.sock"), "cli", []string{"--version"}, t.TempDir(), &bytes.Buffer{}, &stderr)
+	if err == nil || err.Error() != "CLI proxy unavailable in this sandbox" {
+		t.Fatalf("dial error = %v, want clear sandbox-unavailable error", err)
+	}
+}
+
+func TestCLIWrapperRejectsGlobMetacharactersInRunnerHome(t *testing.T) {
+	t.Setenv("RUNNER_HOME", filepath.Join(t.TempDir(), "bad[home]"))
+	bin := filepath.Join(t.TempDir(), "gh")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	_, err := setupCLIWrappersWithAuthorization(brainTurnWire{Tools: []string{"Bash"}, CWD: t.TempDir(), CliTools: []cliToolWire{{ID: "gh", Command: bin}}}, nil, nil, t.TempDir())
+	if err == nil || !strings.Contains(err.Error(), "glob metacharacters") {
+		t.Fatalf("setup error = %v, want glob path rejection", err)
+	}
+}
+
+func TestSandboxSettingsRejectGlobMetacharactersInTurnDir(t *testing.T) {
+	turnDir := filepath.Join(t.TempDir(), "turn[unsafe]")
+	if err := os.MkdirAll(turnDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	_, err := createSandboxSettingsFileModeForTurn("", nil, false, &cliWrapperServer{dir: turnDir, info: map[string]cliWrapperInfo{}})
+	if err == nil || !strings.Contains(err.Error(), "glob metacharacters") {
+		t.Fatalf("settings error = %v, want turn path rejection", err)
+	}
+}
+
+func TestCLIRealBinaryDenyReadPathsIncludesPathOccurrencesAndHomebrew(t *testing.T) {
+	first, second := t.TempDir(), t.TempDir()
+	for _, dir := range []string{first, second} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		bin := filepath.Join(dir, "gh")
+		if err := os.WriteFile(bin, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", first+string(os.PathListSeparator)+second)
+	got := cliBinaryDenyReadPaths(cliWrapperInfo{Command: "gh", Path: filepath.Join(first, "gh")})
+	wants := []string{filepath.Join(first, "gh"), filepath.Join(second, "gh")}
+	if runtime.GOOS == "darwin" {
+		wants = append(wants, "/opt/homebrew/opt/gh", "/opt/homebrew/Cellar/gh")
+	}
+	for _, want := range wants {
+		if !slices.Contains(got, want) {
+			t.Errorf("denyRead missing %q: %v", want, got)
+		}
+	}
+}
+
+func TestCLIRealBinaryDenyReadSkipsSharedShims(t *testing.T) {
+	dir := t.TempDir()
+	shimDir := filepath.Join(dir, "shims")
+	if err := os.MkdirAll(shimDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(shimDir, "gh")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", shimDir)
+	got := cliBinaryDenyReadPaths(cliWrapperInfo{Command: "gh", Path: bin})
+	if slices.Contains(got, bin) {
+		t.Fatalf("shared shim was denied: %v", got)
 	}
 }
 
