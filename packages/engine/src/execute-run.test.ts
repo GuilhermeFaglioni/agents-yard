@@ -116,6 +116,70 @@ it('passo 9 03: server bounds total eligible skill bytes for each turn', async (
   }
 });
 
+it('passo 9 re-review: explicitly linked skills get budget priority and omissions are reported', async () => {
+  const f = await createEngineFixture();
+  try {
+    const turns: BrainTurn[] = [];
+    for (const [id, name] of [
+      ['00000000-workspace-a', 'workspace-a'],
+      ['00000000-workspace-b', 'workspace-b'],
+      ['00000000-workspace-c', 'workspace-c'],
+      ['zzzzzzzz-linked', 'linked-review'],
+    ]) {
+      await f.db.insert(schema.skills).values({
+        id, orgId: f.orgId, name, whenToUse: 'Large skill fixture',
+        instructionsMarkdown: 'i'.repeat(350 * 1024),
+        scope: name === 'linked-review' ? 'agents' : 'workspace',
+      });
+    }
+    await f.db.insert(schema.skillAgents).values({ skillId: 'zzzzzzzz-linked', agentId: f.yardieId });
+    const engine = createEngine({
+      db: f.db, queue: new MemoryJobQueue(),
+      brainFor: () => ({ kind: 'claude_code', async *run(turn) { turns.push(turn); yield { type: 'done', text: 'ok', sessionId: null }; } }),
+      events: { publish() {} },
+    });
+    const runId = await insertRun(f, 'Review this', new Date());
+    await engine.executeRun(runId);
+
+    expect(turns[0]?.skills?.map(({ id }) => id)).toContain('zzzzzzzz-linked');
+    expect(turns[0]?.systemPrompt).toContain('Skills não incluídas neste turno');
+    expect(turns[0]?.systemPrompt).toContain('workspace-c');
+    const context = (await f.db.select().from(schema.agentRunSteps).where(eq(schema.agentRunSteps.runId, runId)))
+      .find(({ kind }) => kind === 'context');
+    expect(context?.data).toMatchObject({ omittedSkills: [{ name: 'workspace-c' }] });
+  } finally {
+    await f.close();
+  }
+});
+
+it('passo 9 re-review: a legacy serialized SKILL.md over 64 KiB is omitted with a reason', async () => {
+  const f = await createEngineFixture();
+  try {
+    const turns: BrainTurn[] = [];
+    const name = 'legacy-skill';
+    await f.db.insert(schema.skills).values({
+      id: 'legacy-large-skill', orgId: f.orgId, name,
+      whenToUse: 'd'.repeat(256), instructionsMarkdown: 'i'.repeat(65_400), scope: 'workspace',
+    });
+    const engine = createEngine({
+      db: f.db, queue: new MemoryJobQueue(),
+      brainFor: () => ({ kind: 'claude_code', async *run(turn) { turns.push(turn); yield { type: 'done', text: 'ok', sessionId: null }; } }),
+      events: { publish() {} },
+    });
+    const runId = await insertRun(f, 'Review this', new Date());
+    await engine.executeRun(runId);
+
+    expect(turns[0]?.skills ?? []).toEqual([]);
+    expect(turns[0]?.systemPrompt).toContain('legacy-skill');
+    expect(turns[0]?.systemPrompt).toContain('64 KiB');
+    const context = (await f.db.select().from(schema.agentRunSteps).where(eq(schema.agentRunSteps.runId, runId)))
+      .find(({ kind }) => kind === 'context');
+    expect(context?.data).toMatchObject({ omittedSkills: [{ name, reason: 'SKILL.md exceeds 64 KiB' }] });
+  } finally {
+    await f.close();
+  }
+});
+
 it('03-A3: turns carry eligible skill data out of the prompt and record one successful SKILL.md read', async () => {
   const f = await createEngineFixture();
   try {
@@ -5076,7 +5140,10 @@ it('mantém em privado o texto de espera de task com aprovação pendente', asyn
       (await engine.loadTaskEvents(f.orgId, task.id)).at(-1),
     ).toMatchObject({
       kind: 'run_summary',
-      data: { summary: 'Aguardando aprovação.', reason: 'task', runId },
+      data: {
+        summary: 'Aguardando aprovação.', reason: 'task', runId,
+        throughSeq: expect.any(Number),
+      },
     });
     expect(
       (events as Array<{ type: string }>).some(

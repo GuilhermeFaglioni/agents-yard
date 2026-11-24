@@ -1295,16 +1295,98 @@ describe('server API', () => {
 
     const workspaceSkill = await app.request(base, {
       method: 'POST', headers: { ...headers, 'content-type': 'application/json' },
-      body: JSON.stringify({ name: 'Workspace Skill', whenToUse: 'General', instructionsMarkdown: 'Body', scope: 'workspace', teamIds: [], agentIds: [] }),
+      body: JSON.stringify({ name: 'workspace-skill', whenToUse: 'General', instructionsMarkdown: 'Body', scope: 'workspace', teamIds: [], agentIds: [] }),
     });
     const workspaceSkillId = (await workspaceSkill.json() as { id: string }).id;
     const workspaceFileId = newId();
     await db.insert(schema.skillFiles).values({ id: workspaceFileId, skillId: workspaceSkillId, name: 'existing.txt', content: Buffer.from('x') });
-    expect((await app.request(`${base}/${workspaceSkillId}`, { method: 'PATCH', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ instructionsMarkdown: 'Changed' }) })).status).toBe(404);
-    expect((await app.request(`${base}/${workspaceSkillId}`, { method: 'DELETE', headers })).status).toBe(404);
-    expect((await app.request(`${base}/${workspaceSkillId}/files`, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ name: 'extra.txt', contentBase64: btoa('x') }) })).status).toBe(404);
-    expect((await app.request(`${base}/${workspaceSkillId}/files/${workspaceFileId}`, { method: 'DELETE', headers: { ...headers, 'content-type': 'application/json' } })).status).toBe(404);
+    expect((await app.request(`${base}/${workspaceSkillId}`, { method: 'PATCH', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ instructionsMarkdown: 'Changed' }) })).status).toBe(200);
+    const extraFile = await app.request(`${base}/${workspaceSkillId}/files`, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ name: 'extra.txt', contentBase64: btoa('x') }) });
+    expect(extraFile.status).toBe(201);
+    expect((await app.request(`${base}/${workspaceSkillId}/files/${workspaceFileId}`, { method: 'DELETE', headers: { ...headers, 'content-type': 'application/json' } })).status).toBe(204);
+    expect((await app.request(`${base}/${workspaceSkillId}`, { method: 'DELETE', headers })).status).toBe(204);
   }, 20_000);
+
+  it('passo 9 re-review: passo 7 skill routes continue to work for every scope', async () => {
+    const { db, app } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, owner.user.id, { agent: true });
+    const [agent] = await db.select().from(schema.agents).where(eq(schema.agents.orgId, orgId));
+    if (!agent) throw new Error('fixture agent not found');
+    const teamId = newId();
+    await db.insert(schema.teams).values({ id: teamId, orgId, name: 'Team', leaderAgentId: agent.id });
+    const base = `/api/orgs/${orgId}/skills`;
+    const headers = { cookie: owner.cookie, origin: 'http://localhost:3000', 'content-type': 'application/json' };
+    const targets = [
+      { scope: 'workspace', teamIds: [], agentIds: [] },
+      { scope: 'teams', teamIds: [teamId], agentIds: [] },
+      { scope: 'agents', teamIds: [], agentIds: [agent.id] },
+    ] as const;
+
+    for (const target of targets) {
+      const created = await app.request(base, {
+        method: 'POST', headers,
+        body: JSON.stringify({ name: `${target.scope}-skill`, whenToUse: 'Review code', instructionsMarkdown: 'First', ...target }),
+      });
+      expect(created.status, `${target.scope} create`).toBe(201);
+      const skillId = (await created.json() as { id: string }).id;
+      const patched = await app.request(`${base}/${skillId}`, {
+        method: 'PATCH', headers,
+        body: JSON.stringify({ name: `${target.scope}-updated`, instructionsMarkdown: 'Updated' }),
+      });
+      expect(patched.status, `${target.scope} patch`).toBe(200);
+
+      const attachment = await app.request(`${base}/${skillId}/files`, {
+        method: 'POST', headers,
+        body: JSON.stringify({ name: 'guide.txt', contentBase64: btoa('guide') }),
+      });
+      expect(attachment.status, `${target.scope} file create`).toBe(201);
+      const fileId = (await attachment.json() as { id: string }).id;
+      const removedFile = await app.request(`${base}/${skillId}/files/${fileId}`, { method: 'DELETE', headers });
+      expect(removedFile.status, `${target.scope} file delete`).toBe(204);
+
+      if (target.scope !== 'agents') {
+        const sameScope = await app.request(`${base}/${skillId}/targets`, {
+          method: 'PUT', headers,
+          body: JSON.stringify({ ...target }),
+        });
+        expect(sameScope.status, `${target.scope} targets update`).toBe(200);
+        const changedScope = await app.request(`${base}/${skillId}/targets`, {
+          method: 'PUT', headers,
+          body: JSON.stringify({ scope: 'agents', teamIds: [], agentIds: [agent.id] }),
+        });
+        expect(changedScope.status, `${target.scope} scope change`).toBe(400);
+        const [stored] = await db.select().from(schema.skills).where(eq(schema.skills.id, skillId));
+        expect(stored?.scope).toBe(target.scope);
+      }
+
+      const removed = await app.request(`${base}/${skillId}`, { method: 'DELETE', headers });
+      expect(removed.status, `${target.scope} delete`).toBe(204);
+    }
+  }, 20_000);
+
+  it('passo 9 re-review: skill create and patch names follow the protocol slug rule', async () => {
+    const { db, app } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, owner.user.id);
+    const base = `/api/orgs/${orgId}/skills`;
+    const headers = { cookie: owner.cookie, origin: 'http://localhost:3000', 'content-type': 'application/json' };
+    const invalidCreate = await app.request(base, {
+      method: 'POST', headers,
+      body: JSON.stringify({ name: 'Not A Slug', whenToUse: 'Review', scope: 'workspace', teamIds: [], agentIds: [] }),
+    });
+    expect(invalidCreate.status).toBe(400);
+    const created = await app.request(base, {
+      method: 'POST', headers,
+      body: JSON.stringify({ name: 'valid-skill', whenToUse: 'Review', scope: 'workspace', teamIds: [], agentIds: [] }),
+    });
+    expect(created.status).toBe(201);
+    const skillId = (await created.json() as { id: string }).id;
+    const invalidPatch = await app.request(`${base}/${skillId}`, {
+      method: 'PATCH', headers, body: JSON.stringify({ name: 'Not A Slug' }),
+    });
+    expect(invalidPatch.status).toBe(400);
+  });
 
   it('returns machine_offline when the organization has no file runner', async () => {
     const { db, auth, engine, eventBus } = await fixture();

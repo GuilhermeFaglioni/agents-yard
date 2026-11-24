@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -610,6 +611,178 @@ func TestSandboxSettingsArePassedPrivateAndRemovedAfterTurn(t *testing.T) {
 	}
 	if _, err := os.Stat(settingsPath); !os.IsNotExist(err) {
 		t.Fatalf("sandbox settings should be removed after turn, got stat error %v", err)
+	}
+}
+
+func TestSandboxDeniesSiblingAgentSkillFoldersButLeavesCurrentAgentFolderReadable(t *testing.T) {
+	runnerHome := t.TempDir()
+	t.Setenv("RUNNER_HOME", runnerHome)
+	agentsRoot := filepath.Join(runnerHome, "orgs", "org-1", "agents")
+	for _, agentID := range []string{"current-agent", "sibling-one", "sibling-two"} {
+		if err := os.MkdirAll(filepath.Join(agentsRoot, agentID), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	settingsPath, err := createSandboxSettingsFileForTurn(
+		brainTurnWire{Agent: brainAgentWire{ID: "current-agent"}}, "org-1", nil, nil,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(settingsPath)
+	data, err := os.ReadFile(settingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var settings struct {
+		Sandbox struct {
+			Filesystem struct { DenyRead []string `json:"denyRead"` } `json:"filesystem"`
+		} `json:"sandbox"`
+	}
+	if err := json.Unmarshal(data, &settings); err != nil {
+		t.Fatal(err)
+	}
+	for _, sibling := range []string{"sibling-one", "sibling-two"} {
+		want := filepath.Join(agentsRoot, sibling)
+		if !slices.Contains(settings.Sandbox.Filesystem.DenyRead, want) {
+			t.Errorf("denyRead missing sibling folder %q: %v", want, settings.Sandbox.Filesystem.DenyRead)
+		}
+	}
+	if slices.Contains(settings.Sandbox.Filesystem.DenyRead, filepath.Join(agentsRoot, "current-agent")) {
+		t.Fatalf("current agent folder must remain readable: %v", settings.Sandbox.Filesystem.DenyRead)
+	}
+}
+
+func TestRunnerRejectsPerTurnSkillBytesOverOneMiB(t *testing.T) {
+	fixture, err := os.ReadFile(filepath.Join("testdata", "claude-2.1.323-success.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake := filepath.Join(t.TempDir(), "claude")
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\ncat >/dev/null\nprintf '%s' '"+strings.ReplaceAll(string(fixture), "'", "'\\''")+"'\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CLAUDE_BIN", fake)
+	t.Setenv("RUNNER_HOME", t.TempDir())
+	skills := make([]skillWire, 5)
+	for index := range skills {
+		skills[index] = skillWire{
+			ID: fmt.Sprintf("skill-%d", index), Name: fmt.Sprintf("Skill %d", index),
+			Files: []skillFileWire{
+				{Path: "SKILL.md", Content: strings.Repeat("i", 60*1024)},
+				{Path: "reference.txt", Content: strings.Repeat("x", 200*1024)},
+			},
+		}
+	}
+	result := runTurn(context.Background(), brainTurnWire{
+		OrgID: "org-1", Agent: brainAgentWire{ID: "agent-12345678", Handle: "helper"},
+		CWD: "orgs/org-1/agents/agent-12345678", Skills: skills,
+	}, func(brainEvent) error { return nil })
+	if result.Error == nil || result.Error.Code != "protocol" {
+		t.Fatalf("turn with more than 1 MiB of skills should be rejected, got %+v", result)
+	}
+}
+
+func TestExecutorSerializesTurnsBeforePreparingTheirWorkspaces(t *testing.T) {
+	fixture, err := os.ReadFile(filepath.Join("testdata", "claude-2.1.323-success.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := t.TempDir()
+	runnerHome := filepath.Join(base, "runner-home")
+	startedFile := filepath.Join(base, "started")
+	releaseFile := filepath.Join(base, "release")
+	fake := filepath.Join(base, "claude")
+	script := "#!/bin/sh\necho started >> \"$STARTED_FILE\"\nwhile [ ! -e \"$RELEASE_FILE\" ]; do sleep 0.01; done\ncat >/dev/null\nprintf '%s' '" + strings.ReplaceAll(string(fixture), "'", "'\\''") + "'\n"
+	if err := os.WriteFile(fake, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CLAUDE_BIN", fake)
+	t.Setenv("RUNNER_HOME", runnerHome)
+	t.Setenv("STARTED_FILE", startedFile)
+	t.Setenv("RELEASE_FILE", releaseFile)
+	firstDone := make(chan turnResult, 1)
+	go func() {
+		firstDone <- runTurn(context.Background(), brainTurnWire{
+			OrgID: "org-1", RunID: "first", Agent: brainAgentWire{ID: "agent-12345678", Handle: "helper"},
+			CWD: "orgs/org-1/agents/agent-12345678",
+		}, func(brainEvent) error { return nil })
+	}()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(startedFile); err == nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, err := os.Stat(startedFile); err != nil {
+		t.Fatal("first turn did not reach the fake CLI:", err)
+	}
+	secondDone := make(chan turnResult, 1)
+	go func() {
+		secondDone <- runTurn(context.Background(), brainTurnWire{
+			OrgID: "org-1", RunID: "second", Agent: brainAgentWire{ID: "agent-12345678", Handle: "helper"},
+			CWD: "orgs/org-1/teams/team-12345678",
+		}, func(brainEvent) error { return nil })
+	}()
+	teamDir := filepath.Join(runnerHome, "orgs", "org-1", "teams", "team-12345678")
+	time.Sleep(100 * time.Millisecond)
+	if _, err := os.Stat(teamDir); !os.IsNotExist(err) {
+		t.Errorf("second turn prepared its workspace before acquiring the org-agent lock: %v", err)
+	}
+	if data, err := os.ReadFile(startedFile); err != nil || strings.Count(string(data), "started") != 1 {
+		t.Errorf("second turn started while the first held the lock: %q (%v)", data, err)
+	}
+	if err := os.WriteFile(releaseFile, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if result := <-firstDone; !result.OK {
+		t.Fatalf("first turn failed: %+v", result)
+	}
+	if result := <-secondDone; !result.OK {
+		t.Fatalf("second turn failed: %+v", result)
+	}
+}
+
+func TestExecutorCleansReadOnlyStaleSkillTreeLeftByCrash(t *testing.T) {
+	fixture, err := os.ReadFile(filepath.Join("testdata", "claude-2.1.323-success.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := t.TempDir()
+	runnerHome := filepath.Join(base, "runner-home")
+	fake := filepath.Join(base, "claude")
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\ncat >/dev/null\nprintf '%s' '"+strings.ReplaceAll(string(fixture), "'", "'\\''")+"'\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CLAUDE_BIN", fake)
+	t.Setenv("RUNNER_HOME", runnerHome)
+	stale := filepath.Join(runnerHome, "orgs", "org-1", "agents", "agent-12345678", ".claude", "skills", "crashed-skill")
+	if err := os.MkdirAll(stale, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stale, "SKILL.md"), []byte("stale"), 0400); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(stale, 0500); err != nil {
+		t.Fatal(err)
+	}
+	workDir := filepath.Dir(filepath.Dir(filepath.Dir(stale)))
+	if err := os.Chmod(filepath.Join(workDir, ".claude", "skills"), 0500); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(workDir, ".claude"), 0500); err != nil {
+		t.Fatal(err)
+	}
+	result := runTurn(context.Background(), brainTurnWire{
+		OrgID: "org-1", Agent: brainAgentWire{ID: "agent-12345678", Handle: "helper"},
+		CWD: "orgs/org-1/agents/agent-12345678",
+	}, func(brainEvent) error { return nil })
+	if !result.OK {
+		t.Fatalf("turn failed while cleaning read-only stale skill tree: %+v", result)
+	}
+	if _, err := os.Lstat(stale); !os.IsNotExist(err) {
+		t.Fatalf("stale skill tree survived executor cleanup: %v", err)
 	}
 }
 

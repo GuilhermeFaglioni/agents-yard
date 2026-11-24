@@ -118,6 +118,20 @@ it('passo 9 03: add_rule grant is consumed once per turn, not once per run', asy
   } finally { await f.close(); }
 });
 
+it('passo 9 re-review: task runs never expose or grant add_rule', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f);
+    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish() {} } });
+    const [run] = await f.db.select({ triggerMessageId: schema.agentRuns.triggerMessageId }).from(schema.agentRuns).where(eq(schema.agentRuns.id, ctx.runId));
+    await f.db.update(schema.agentRuns).set({ reason: 'task' }).where(eq(schema.agentRuns.id, ctx.runId));
+    await f.db.update(schema.messages).set({ body: 'Remember this as a rule: Preserve exported APIs.' }).where(eq(schema.messages.id, must(run).triggerMessageId));
+    expect((await gateway.listTools(ctx)).map(({ name }) => name)).not.toContain('add_rule');
+    expect(await gateway.call(ctx, { name: 'add_rule', input: { text: 'Preserve exported APIs.' } })).toMatchObject({ isError: true, content: 'human_authorization_required' });
+    expect(await f.db.select().from(schema.agentRules)).toHaveLength(0);
+  } finally { await f.close(); }
+});
+
 async function runningContext(
   f: Awaited<ReturnType<typeof createEngineFixture>>,
   status = 'running',
