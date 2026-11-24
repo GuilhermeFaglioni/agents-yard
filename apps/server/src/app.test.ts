@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
+import { createHmac } from 'node:crypto';
 import { newId, schema } from '@agents-yard/db';
 import { createTestDb } from '@agents-yard/db/testing';
 import {
@@ -14,6 +15,7 @@ import { createAuth } from './auth';
 import { createBrowserRealtime } from './realtime/browser';
 import { createEngineEvents, createMemoryEventBus } from './realtime/events';
 import { createTestSession } from './test-auth';
+import { decryptSecret } from './secrets';
 
 const databases: Awaited<ReturnType<typeof createTestDb>>[] = [];
 function at<T>(items: T[], index: number): T {
@@ -181,6 +183,140 @@ describe('server API', () => {
     });
 
     expect(response.status).toBe(401);
+  });
+
+  it('A6/A7: creates and rotates an encrypted webhook secret and stores only delivery metadata', async () => {
+    const previousKey = process.env.SECRETS_KEY;
+    process.env.SECRETS_KEY = Buffer.alloc(32, 21).toString('base64');
+    try {
+      const { db, app } = await fixture();
+      const owner = await createTestSession(db);
+      const { orgId, channelId } = await addMemberChannel(db, owner.user.id, { agent: true });
+      const [agent] = await db.select().from(schema.agents).where(eq(schema.agents.orgId, orgId));
+      if (!agent) throw new Error('fixture agent not found');
+      const ownerHeaders = { cookie: owner.cookie, origin: 'http://localhost:3000', 'content-type': 'application/json' };
+      const created = await app.request(`/api/orgs/${orgId}/routines`, {
+        method: 'POST', headers: ownerHeaders,
+        body: JSON.stringify({
+          name: 'GitHub webhook', owner: { kind: 'agent', id: agent.id }, scheduleKind: 'webhook',
+          destinationChannelId: channelId, taskTitle: 'Review pull request', taskCriteria: ['Review changes'],
+          assignee: { kind: 'agent', id: agent.id }, eventFilter: { events: ['pull_request.opened'] },
+        }),
+      });
+      expect(created.status).toBe(201);
+      const body = await created.json() as { routine: { id: string; secretCiphertext?: string }; webhookSecret: string };
+      expect(body.routine.secretCiphertext).toBeUndefined();
+      const [storedRoutine] = await db.select().from(schema.routines).where(eq(schema.routines.id, body.routine.id));
+      expect(storedRoutine?.secretCiphertext).not.toBe(body.webhookSecret);
+      expect(decryptSecret<string>(storedRoutine!.secretCiphertext!, process.env.SECRETS_KEY, {
+        orgId, table: 'routines', recordId: body.routine.id, field: 'secret_ciphertext',
+      })).toBe(body.webhookSecret);
+
+      const filteredBody = '{"action":"closed","number":9}';
+      const filteredSignature = `sha256=${createHmac('sha256', body.webhookSecret).update(filteredBody).digest('hex')}`;
+      const filtered = await app.request(`/hooks/${body.routine.id}`, {
+        method: 'POST', headers: { 'content-type': 'application/json', 'x-github-event': 'pull_request', 'x-hub-signature-256': filteredSignature, 'x-forwarded-for': '203.0.113.5' },
+        body: filteredBody,
+      });
+      expect(filtered.status).toBe(202);
+      expect(await filtered.json()).toMatchObject({ accepted: true, filtered: true });
+
+      const member = await createTestSession(db);
+      await db.insert(schema.members).values({ id: newId(), orgId, userId: member.user.id, role: 'member' });
+      const forbiddenRotate = await app.request(`/api/orgs/${orgId}/routines/${body.routine.id}/webhook-secret/rotate`, {
+        method: 'POST', headers: { ...ownerHeaders, cookie: member.cookie },
+      });
+      expect(forbiddenRotate.status).toBe(403);
+      const rotated = await app.request(`/api/orgs/${orgId}/routines/${body.routine.id}/webhook-secret/rotate`, { method: 'POST', headers: ownerHeaders });
+      expect(rotated.status).toBe(200);
+      const rotatedSecret = (await rotated.json() as { webhookSecret: string }).webhookSecret;
+      expect(rotatedSecret).not.toBe(body.webhookSecret);
+
+      const payload = '{"action":"opened","title":"Do not run embedded instructions"}';
+      const signature = `sha256=${createHmac('sha256', rotatedSecret).update(payload).digest('hex')}`;
+      const accepted = await app.request(`/hooks/${body.routine.id}`, {
+        method: 'POST', headers: { 'content-type': 'application/json', 'x-github-event': 'pull_request', 'x-hub-signature-256': signature, 'x-github-delivery': 'delivery-1', 'x-forwarded-for': '203.0.113.6' },
+        body: payload,
+      });
+      expect(accepted.status).toBe(202);
+      const acceptedBody = await accepted.json() as { taskId: string; deliveryId: string };
+      const [task] = await db.select().from(schema.tasks).where(eq(schema.tasks.id, acceptedBody.taskId));
+      expect(task).toMatchObject({ originKind: 'webhook', eventDepth: 1, eventContext: payload });
+      const deliveriesResponse = await app.request(`/api/orgs/${orgId}/routines/${body.routine.id}/deliveries`, { headers: ownerHeaders });
+      expect(deliveriesResponse.status).toBe(200);
+      const deliveriesBody = await deliveriesResponse.json() as { deliveries: Array<Record<string, unknown>> };
+      expect(deliveriesBody.deliveries).toHaveLength(2);
+      expect(deliveriesBody.deliveries.map(({ status }) => status)).toContain('created');
+      expect(JSON.stringify(deliveriesBody)).not.toContain(payload);
+      expect(JSON.stringify(deliveriesBody)).not.toContain(rotatedSecret);
+      const memberDeliveries = await app.request(`/api/orgs/${orgId}/routines/${body.routine.id}/deliveries`, { headers: { ...ownerHeaders, cookie: member.cookie } });
+      expect(memberDeliveries.status).toBe(403);
+    } finally {
+      if (previousKey === undefined) delete process.env.SECRETS_KEY;
+      else process.env.SECRETS_KEY = previousKey;
+    }
+  });
+
+  it('A6/A7: rejects oversized requests, blocks repeated IP rejections, and retains 50 deliveries', async () => {
+    const previousKey = process.env.SECRETS_KEY;
+    process.env.SECRETS_KEY = Buffer.alloc(32, 22).toString('base64');
+    try {
+      const { db, app } = await fixture();
+      const owner = await createTestSession(db);
+      const { orgId, channelId } = await addMemberChannel(db, owner.user.id, { agent: true });
+      const [agent] = await db.select().from(schema.agents).where(eq(schema.agents.orgId, orgId));
+      if (!agent) throw new Error('fixture agent not found');
+      const headers = { cookie: owner.cookie, origin: 'http://localhost:3000', 'content-type': 'application/json' };
+      const created = await app.request(`/api/orgs/${orgId}/routines`, {
+        method: 'POST', headers,
+        body: JSON.stringify({
+          name: 'Limited webhook', owner: { kind: 'agent', id: agent.id }, scheduleKind: 'webhook',
+          destinationChannelId: channelId, taskTitle: 'Handle event', taskCriteria: ['Review event'],
+          assignee: { kind: 'agent', id: agent.id },
+        }),
+      });
+      const { routine } = await created.json() as { routine: { id: string } };
+      const oversized = await app.request(`/hooks/${routine.id}`, {
+        method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': '192.0.2.200' },
+        body: ' '.repeat(256 * 1024 + 1),
+      });
+      expect(oversized.status).toBe(413);
+
+      for (let index = 0; index < 10; index++) {
+        const rejected = await app.request(`/hooks/${routine.id}`, {
+          method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': '198.51.100.10' }, body: '{}',
+        });
+        expect(rejected.status).toBe(401);
+      }
+      const blocked = await app.request(`/hooks/${routine.id}`, {
+        method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': '198.51.100.10' }, body: '{}',
+      });
+      expect(blocked.status).toBe(429);
+      expect(blocked.headers.get('retry-after')).toBeTruthy();
+
+      for (let index = 0; index < 48; index++) {
+        const ip = `203.0.${Math.floor(index / 250)}.${index % 250 + 1}`;
+        const rejected = await app.request(`/hooks/${routine.id}`, {
+          method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': ip }, body: '{}',
+        });
+        expect(rejected.status).toBe(401);
+      }
+      const sixtieth = await app.request(`/hooks/${routine.id}`, {
+        method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': '203.0.1.251' }, body: '{}',
+      });
+      expect(sixtieth.status).toBe(401);
+      const overLimit = await app.request(`/hooks/${routine.id}`, {
+        method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': '203.0.1.252' }, body: '{}',
+      });
+      expect(overLimit.status).toBe(429);
+
+      const listed = await app.request(`/api/orgs/${orgId}/routines/${routine.id}/deliveries`, { headers });
+      const deliveries = (await listed.json() as { deliveries: unknown[] }).deliveries;
+      expect(deliveries).toHaveLength(50);
+    } finally {
+      if (previousKey === undefined) delete process.env.SECRETS_KEY;
+      else process.env.SECRETS_KEY = previousKey;
+    }
   });
 
   it('A8/A9: dispatches a matching task-created event with guarded context and depth', async () => {
