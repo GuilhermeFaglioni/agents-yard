@@ -18,6 +18,7 @@ Fontes de design, **nesta ordem de consulta**:
    - `03-agentes.html` — agentes e times, painel de edição, builder de avatar
    - `04-login-mobile.html` — login e comportamento responsivo (360px)
    - `05-estados-chat.html` — selos, aprovação, pergunta, tarefa impedida, verificando, falha, offline, toasts
+   - `10-rotinas-regras.html` — **Rotinas** (lista, criar/editar, detalhe com disparos e entregas), prazo e acompanhamento na tarefa, abas **Regras/Skills** do agente, “Lembrar como regra”, check-ups e “só resultado” no chat (passo 9)
    - `08-configuracoes.html` — **Configurações** (navegação lateral por seções, listas MCPs/CLIs/Skills em tabela + painel de edição, estados, mobile); prevalece sobre as abas descritas no 07
 3. `design/design-system.md` e `design/tokens.css` / `packages/ui/src/styles/tokens.css` — tokens e componentes
    do design system (cores, raios, sombras, avatar). **Nunca usar cor/medida solta**: só tokens `--ay-*`.
