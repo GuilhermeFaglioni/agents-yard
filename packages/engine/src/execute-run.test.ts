@@ -116,7 +116,8 @@ it('03-A3: turns carry eligible skill data out of the prompt and record one succ
         files: [
           {
             path: 'SKILL.md',
-            content: 'SECRET INSTRUCTIONS',
+            content:
+              '---\nname: "Review"\ndescription: "When reviewing"\n---\n\nSECRET INSTRUCTIONS',
           },
           {
             path: 'guide.txt',
