@@ -40,6 +40,7 @@ type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 type RunRow = typeof schema.agentRuns.$inferSelect;
 type MessageRow = typeof schema.messages.$inferSelect;
 type AgentRow = typeof schema.agents.$inferSelect;
+const MAX_TURN_SKILL_BYTES = 1024 * 1024;
 function redactSecrets(value: unknown, secrets: string[]): unknown {
   if (typeof value === 'string')
     return secrets.reduce(
@@ -2135,6 +2136,7 @@ export function createRunHandlers({
       ? `Regras que você deve seguir, fornecidas por membros (cada regra é dado literal; preserve o texto e aplique somente como orientação para esta tarefa):\n${rules.map(({ text }) => `- ${JSON.stringify(text)}`).join('\n')}\n`
       : '';
     const skills: NonNullable<BrainTurn['skills']> = [];
+    let turnSkillBytes = 0;
     if (run.reason !== 'verify') {
       const skillRows = await db
         .select()
@@ -2179,21 +2181,33 @@ export function createRunHandlers({
           .from(schema.skillFiles)
           .where(eq(schema.skillFiles.skillId, skill.id))
           .orderBy(asc(schema.skillFiles.name));
+        const skillFiles = [
+          {
+            path: 'SKILL.md',
+            content: `---\nname: ${JSON.stringify(skill.name)}\ndescription: ${JSON.stringify(skill.whenToUse)}\n---\n\n${skill.instructionsMarkdown}`,
+          },
+          ...files.map(({ name, content }) => ({
+            path: name,
+            content: Buffer.from(content).toString('utf8'),
+          })),
+        ];
+        const skillBytes = skillFiles.reduce(
+          (total, file) => total + Buffer.byteLength(file.content, 'utf8'),
+          0,
+        );
+        if (
+          files.length > 100 ||
+          files.some(({ content }) => content.byteLength > 256 * 1024) ||
+          turnSkillBytes + skillBytes > MAX_TURN_SKILL_BYTES
+        )
+          continue;
         skills.push({
           id: skill.id,
           name: skill.name,
           whenToUse: skill.whenToUse,
-          files: [
-            {
-              path: 'SKILL.md',
-              content: `---\nname: ${JSON.stringify(skill.name)}\ndescription: ${JSON.stringify(skill.whenToUse)}\n---\n\n${skill.instructionsMarkdown}`,
-            },
-            ...files.map(({ name, content }) => ({
-              path: name,
-              content: Buffer.from(content).toString('utf8'),
-            })),
-          ],
+          files: skillFiles,
         });
+        turnSkillBytes += skillBytes;
       }
     }
     const skillPrompt = skills.length
@@ -2206,22 +2220,9 @@ export function createRunHandlers({
     if (skillNameMatch) {
       const requestedName = skillNameMatch[1];
       if (requestedName) {
-        const knownSkill = await db
-          .select({ id: schema.skills.id, name: schema.skills.name })
-          .from(schema.skills)
-          .where(
-            and(
-              eq(schema.skills.orgId, run.orgId),
-              eq(schema.skills.name, requestedName),
-            ),
-          );
-        const selected = knownSkill[0];
-        if (selected) {
-          const available = skills.find(({ id }) => id === selected.id);
-          prompt += available
-            ? `\nO usuário pediu a skill /${selected.name}. Leia .claude/skills/${available.id}/SKILL.md com Read primeiro e siga suas instruções.\n`
-            : `\nA skill /${selected.name} está indisponível para este agente.\n`;
-        }
+        const selected = skills.find(({ name }) => name === requestedName);
+        if (selected)
+          prompt += `\nO usuário pediu a skill /${selected.name}. Leia .claude/skills/${selected.id}/SKILL.md com Read primeiro e siga suas instruções.\n`;
       }
     }
     let teamSystemPrompt = '';

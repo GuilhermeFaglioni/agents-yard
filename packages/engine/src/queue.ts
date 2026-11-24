@@ -21,6 +21,7 @@ export interface JobQueue {
 export class MemoryJobQueue implements JobQueue {
   readonly jobs: EngineJob[] = [];
   async enqueue(_tx: Tx, job: EngineJob) {
-    this.jobs.push(job);
+    if (!this.jobs.some(({ jobKey }) => jobKey === job.jobKey))
+      this.jobs.push(job);
   }
 }

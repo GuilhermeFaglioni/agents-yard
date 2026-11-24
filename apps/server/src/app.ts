@@ -28,6 +28,7 @@ import {
   TeamError,
   TOOL_NAMES,
 } from '@agents-yard/engine';
+import { parseSkillMarkdown } from '@agents-yard/protocol';
 import type { FsResult, FsRoot } from '@agents-yard/protocol';
 import { parseAvatarConfig } from '@agents-yard/ui/avatar-config';
 import {
@@ -522,6 +523,13 @@ const skillFileInput = z
     contentBase64: z.string().max(349_528),
   })
   .strict();
+const ruleTextInput = z
+  .string()
+  .trim()
+  .min(1)
+  .refine((text) => Array.from(text).length <= 500, {
+    message: 'Rule text must be at most 500 characters',
+  });
 
 export function createApp({
   db,
@@ -600,6 +608,17 @@ export function createApp({
       const bodylessMcpConnect =
         c.req.method === 'POST' &&
         /\/mcp-servers\/[^/]+\/connect$/.test(c.req.path);
+      const bodylessSkillDelete =
+        c.req.method === 'DELETE' &&
+        /^\/api\/orgs\/[^/]+\/skills\/[^/]+(?:\/files\/[^/]+)?$/.test(
+          c.req.path,
+        );
+      const multipartSkillImport =
+        c.req.method === 'POST' &&
+        /^\/api\/orgs\/[^/]+\/skills\/import-(?:zip|directory)$/.test(
+          c.req.path,
+        ) &&
+        contentType === 'multipart/form-data';
       if (
         contentType !== 'application/json' &&
         !bodylessTaskCancel &&
@@ -607,7 +626,9 @@ export function createApp({
         !bodylessTeamDelete &&
         !bodylessChannelMemberDelete &&
         !bodylessFileDelete &&
-        !bodylessMcpConnect
+        !bodylessMcpConnect &&
+        !bodylessSkillDelete &&
+        !multipartSkillImport
       )
         return c.json(
           {
@@ -2124,7 +2145,7 @@ export function createApp({
     const body = z
       .object({
         decision: z.enum(['approve', 'deny']),
-        rememberRule: z.string().trim().min(1).max(500).optional(),
+        rememberRule: ruleTextInput.optional(),
       })
       .strict()
       .safeParse(await c.req.json().catch(() => null));
@@ -2179,7 +2200,7 @@ export function createApp({
     const agentId = c.req.param('agentId');
     const member = await requireOrg(orgId, c.get('session').user.id);
     const body = z
-      .object({ text: z.string().trim().min(1).max(500) })
+      .object({ text: ruleTextInput })
       .strict()
       .safeParse(await c.req.json().catch(() => null));
     if (!body.success) throw new HttpError(400, 'invalid_body', 'Invalid rule');
@@ -2239,7 +2260,7 @@ export function createApp({
     const ruleId = c.req.param('ruleId');
     const member = await requireOrg(orgId, c.get('session').user.id);
     const body = z
-      .object({ text: z.string().trim().min(1).max(500) })
+      .object({ text: ruleTextInput })
       .strict()
       .safeParse(await c.req.json().catch(() => null));
     if (!body.success) throw new HttpError(400, 'invalid_body', 'Invalid rule');
@@ -2385,6 +2406,27 @@ export function createApp({
       hasInstructions: skill.instructionsMarkdown.length > 0,
     };
   };
+  const serializedSkillMarkdown = (
+    name: string,
+    whenToUse: string,
+    instructionsMarkdown: string,
+  ) =>
+    `---\nname: ${JSON.stringify(name)}\ndescription: ${JSON.stringify(whenToUse)}\n---\n\n${instructionsMarkdown}`;
+  const validateSkillPackageSize = (
+    name: string,
+    whenToUse: string,
+    instructionsMarkdown: string,
+    attachmentBytes: number,
+  ) => {
+    const skillBytes = Buffer.byteLength(
+      serializedSkillMarkdown(name, whenToUse, instructionsMarkdown),
+      'utf8',
+    );
+    if (skillBytes > 64 * 1024)
+      throw new HttpError(413, 'too_large', 'SKILL.md exceeds 64 KiB');
+    if (skillBytes + attachmentBytes > 1024 * 1024)
+      throw new HttpError(413, 'too_large', 'Skill files exceed 1 MiB in total');
+  };
   const validateSkillTargets = async (
     orgId: string,
     scope: string,
@@ -2453,22 +2495,6 @@ export function createApp({
         .set({ scope, updatedAt: new Date() })
         .where(eq(schema.skills.id, skillId));
     });
-  const parseSkillMarkdown = (markdown: string) => {
-    const match = markdown.match(
-      /^---\s*\r?\n([\s\S]*?)\r?\n---\s*(?:\r?\n|$)([\s\S]*)$/,
-    );
-    if (!match) return null;
-    const front = match[1] ?? '';
-    const field = (name: string) =>
-      front
-        .match(new RegExp(`^${name}:\\s*["']?(.+?)["']?\\s*$`, 'mi'))?.[1]
-        ?.trim();
-    const name = field('name');
-    const whenToUse = field('description') ?? field('when_to_use');
-    return name && name.length <= 200 && whenToUse && whenToUse.length <= 2000
-      ? { name, whenToUse, instructionsMarkdown: match[2] ?? '' }
-      : null;
-  };
   app.get('/api/orgs/:orgId/skills', async (c) => {
     const orgId = c.req.param('orgId');
     await requireOrg(orgId, c.get('session').user.id);
@@ -2519,8 +2545,6 @@ export function createApp({
     const whenToUse = imported?.whenToUse ?? body.data.whenToUse;
     const instructionsMarkdown =
       imported?.instructionsMarkdown ?? body.data.instructionsMarkdown ?? '';
-    if (Buffer.byteLength(instructionsMarkdown, 'utf8') > 64 * 1024)
-      throw new HttpError(413, 'too_large', 'SKILL.md exceeds 64 KiB');
     const teamIds = body.data.teamIds ?? [];
     const agentIds = body.data.agentIds ?? [];
     if (
@@ -2533,6 +2557,7 @@ export function createApp({
         'invalid_body',
         'Invalid skill scope or targets',
       );
+    validateSkillPackageSize(name, whenToUse, instructionsMarkdown, 0);
     const skillId = newId();
     await db.transaction(async (tx) => {
       await tx.insert(schema.skills).values({
@@ -2569,6 +2594,15 @@ export function createApp({
         'invalid_body',
         'Agents must belong to this organization',
       );
+    validateSkillPackageSize(
+      imported.name,
+      imported.whenToUse,
+      imported.instructionsMarkdown,
+      imported.files.reduce(
+        (total, file) => total + Buffer.byteLength(file.content, 'utf8'),
+        0,
+      ),
+    );
     const skillId = newId();
     await db.transaction(async (tx) => {
       await tx.insert(schema.skills).values({
@@ -2606,6 +2640,24 @@ export function createApp({
       return value;
     } catch {
       throw new HttpError(400, 'invalid_body', 'Invalid skill agents');
+    }
+  };
+  const parseImportPaths = (form: FormData, files: File[]): string[] => {
+    const raw = form.get('paths');
+    if (raw === null) return files.map((file) => file.name);
+    if (typeof raw !== 'string')
+      throw new HttpError(400, 'invalid_body', 'Invalid skill directory paths');
+    try {
+      const value: unknown = JSON.parse(raw);
+      if (
+        !Array.isArray(value) ||
+        value.length !== files.length ||
+        value.some((path) => typeof path !== 'string')
+      )
+        throw new Error();
+      return value;
+    } catch {
+      throw new HttpError(400, 'invalid_body', 'Invalid skill directory paths');
     }
   };
   app.post(
@@ -2670,10 +2722,11 @@ export function createApp({
         );
       let imported: ReturnType<typeof importSkillZip>;
       try {
+        const paths = parseImportPaths(form, files);
         imported = importSkillDirectory(
           await Promise.all(
-            files.map(async (file) => ({
-              path: file.name,
+            files.map(async (file, index) => ({
+              path: paths[index] ?? file.name,
               content: new Uint8Array(await file.arrayBuffer()),
             })),
           ),
@@ -2699,17 +2752,52 @@ export function createApp({
     );
     if (!body.success)
       throw new HttpError(400, 'invalid_body', 'Invalid skill');
-    if (
-      body.data.instructionsMarkdown &&
-      Buffer.byteLength(body.data.instructionsMarkdown, 'utf8') > 64 * 1024
-    )
-      throw new HttpError(413, 'too_large', 'SKILL.md exceeds 64 KiB');
-    const [row] = await db
-      .update(schema.skills)
-      .set({ ...body.data, updatedAt: new Date() })
-      .where(and(eq(schema.skills.id, skillId), eq(schema.skills.orgId, orgId)))
-      .returning({ id: schema.skills.id });
-    if (!row) throw new HttpError(404, 'not_found', 'Skill not found');
+    const row = await db.transaction(async (tx) => {
+      const [existing] = await tx
+        .select({
+          id: schema.skills.id,
+          name: schema.skills.name,
+          whenToUse: schema.skills.whenToUse,
+          instructionsMarkdown: schema.skills.instructionsMarkdown,
+          scope: schema.skills.scope,
+        })
+        .from(schema.skills)
+        .where(
+          and(eq(schema.skills.id, skillId), eq(schema.skills.orgId, orgId)),
+        )
+        .for('update');
+      if (!existing || existing.scope !== 'agents')
+        throw new HttpError(404, 'not_found', 'Agent skill not found');
+      const nextName = body.data.name ?? existing.name;
+      const nextWhenToUse = body.data.whenToUse ?? existing.whenToUse;
+      const nextInstructions =
+        body.data.instructionsMarkdown ?? existing.instructionsMarkdown;
+      const [stored] = await tx
+        .select({
+          size: sql<number>`coalesce(sum(octet_length(${schema.skillFiles.content})), 0)::int`,
+        })
+        .from(schema.skillFiles)
+        .where(eq(schema.skillFiles.skillId, skillId));
+      validateSkillPackageSize(
+        nextName,
+        nextWhenToUse,
+        nextInstructions,
+        stored?.size ?? 0,
+      );
+      const [updated] = await tx
+        .update(schema.skills)
+        .set({ ...body.data, updatedAt: new Date() })
+        .where(
+          and(
+            eq(schema.skills.id, skillId),
+            eq(schema.skills.orgId, orgId),
+            eq(schema.skills.scope, 'agents'),
+          ),
+        )
+        .returning({ id: schema.skills.id });
+      return updated;
+    });
+    if (!row) throw new HttpError(404, 'not_found', 'Agent skill not found');
     await publishTeamEvent({ type: 'skill.updated', orgId, skillId });
     return c.json(await skillMetadata(orgId, skillId));
   });
@@ -2785,9 +2873,16 @@ export function createApp({
     await requireOwner(orgId, c.get('session').user.id);
     const rows = await db
       .delete(schema.skills)
-      .where(and(eq(schema.skills.id, skillId), eq(schema.skills.orgId, orgId)))
+      .where(
+        and(
+          eq(schema.skills.id, skillId),
+          eq(schema.skills.orgId, orgId),
+          eq(schema.skills.scope, 'agents'),
+        ),
+      )
       .returning({ id: schema.skills.id });
-    if (!rows.length) throw new HttpError(404, 'not_found', 'Skill not found');
+    if (!rows.length)
+      throw new HttpError(404, 'not_found', 'Agent skill not found');
     await publishTeamEvent({ type: 'skill.deleted', orgId, skillId });
     return c.body(null, 204);
   });
@@ -2867,23 +2962,31 @@ export function createApp({
         'Skill files must be UTF-8 text files',
       );
     const [skill] = await db
-      .select({ id: schema.skills.id })
+      .select({ id: schema.skills.id, scope: schema.skills.scope })
       .from(schema.skills)
       .where(
         and(eq(schema.skills.id, skillId), eq(schema.skills.orgId, orgId)),
       );
-    if (!skill) throw new HttpError(404, 'not_found', 'Skill not found');
+    if (!skill || skill.scope !== 'agents')
+      throw new HttpError(404, 'not_found', 'Agent skill not found');
     const fileId = newId();
     try {
       await db.transaction(async (tx) => {
         const [locked] = await tx
-          .select({ id: schema.skills.id })
+          .select({
+            id: schema.skills.id,
+            name: schema.skills.name,
+            whenToUse: schema.skills.whenToUse,
+            instructionsMarkdown: schema.skills.instructionsMarkdown,
+            scope: schema.skills.scope,
+          })
           .from(schema.skills)
           .where(
             and(eq(schema.skills.id, skillId), eq(schema.skills.orgId, orgId)),
           )
           .for('update');
-        if (!locked) throw new HttpError(404, 'not_found', 'Skill not found');
+        if (!locked || locked.scope !== 'agents')
+          throw new HttpError(404, 'not_found', 'Agent skill not found');
         const [stored] = await tx
           .select({
             size: sql<number>`coalesce(sum(octet_length(${schema.skillFiles.content})), 0)::int`,
@@ -2900,6 +3003,18 @@ export function createApp({
           .select({ name: schema.skillFiles.name })
           .from(schema.skillFiles)
           .where(eq(schema.skillFiles.skillId, skillId));
+        if (existingFiles.length >= 100)
+          throw new HttpError(
+            413,
+            'too_large',
+            'Skill may have at most 100 attachments',
+          );
+        validateSkillPackageSize(
+          locked.name,
+          locked.whenToUse,
+          locked.instructionsMarkdown,
+          (stored?.size ?? 0) + content.byteLength,
+        );
         if (
           existingFiles.some(
             (file) => file.name.toLowerCase() === name.toLowerCase(),
@@ -2914,7 +3029,8 @@ export function createApp({
           .insert(schema.skillFiles)
           .values({ id: fileId, skillId, name, content });
       });
-    } catch {
+    } catch (error) {
+      if (error instanceof HttpError) throw error;
       throw new HttpError(
         409,
         'already_exists',
@@ -2947,12 +3063,13 @@ export function createApp({
     const fileId = c.req.param('fileId');
     await requireOwner(orgId, c.get('session').user.id);
     const [skill] = await db
-      .select({ id: schema.skills.id })
+      .select({ id: schema.skills.id, scope: schema.skills.scope })
       .from(schema.skills)
       .where(
         and(eq(schema.skills.id, skillId), eq(schema.skills.orgId, orgId)),
       );
-    if (!skill) throw new HttpError(404, 'not_found', 'Skill not found');
+    if (!skill || skill.scope !== 'agents')
+      throw new HttpError(404, 'not_found', 'Agent skill not found');
     const deleted = await db
       .delete(schema.skillFiles)
       .where(

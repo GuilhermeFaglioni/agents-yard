@@ -437,12 +437,10 @@ export function createBrowserRealtime({
       .select({
         id: schema.tasks.id,
         rootTaskId: schema.tasks.rootTaskId,
-        followUp: schema.tasks.followUp,
       })
       .from(schema.tasks)
       .where(and(eq(schema.tasks.id, taskId), eq(schema.tasks.orgId, orgId)));
     if (!task) return;
-    if (task.followUp !== 'live') return;
     const rootTaskId = task.rootTaskId ?? task.id;
     await eventBus.publish({
       type: 'task.runs.updated',
@@ -704,7 +702,7 @@ export function createBrowserRealtime({
               if (!task || !message) return '';
               if (
                 task.followUp === 'checkups' &&
-                !message.body.startsWith('Check-up:') &&
+                !(message.author.kind === 'system' && message.metadata?.checkup === true) &&
                 !(
                   message.author.kind === 'system' &&
                   ['done', 'blocked', 'canceled'].includes(task.status)

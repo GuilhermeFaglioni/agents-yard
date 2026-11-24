@@ -52,7 +52,7 @@ transacional limitada às 50 entregas mais recentes por rotina. Corpo bruto não
 Rotina armazena somente `secret_ciphertext` (AES-256-GCM com `SECRETS_KEY`, AD por org/tabela/
 registro/campo); segredo nunca sai em DTO, log ou erro.
 
-**R4 — Regras.** `agent_rules`: `id,org_id,agent_id,text varchar(500),author_member_id,source
+**R4 — Regras.** `agent_rules`: `id,org_id,agent_id,text varchar(500),author_member_id nullable (SET NULL quando membro removido),source
 ('approval_denial'|'human_message'|'tool'),source_id null,created_at,updated_at`. Índice
 `(org_id,agent_id,created_at)` e unicidade opcional de texto normalizado por agente para evitar
 duplicatas. Limite de 50 regras por agente aplicado em transação serializável/lock do agente;

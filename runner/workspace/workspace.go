@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 )
@@ -18,6 +19,19 @@ const MaxFileBytes = 10 * 1024 * 1024
 var safeID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 var safeAgentHandle = regexp.MustCompile(`^[a-z0-9_]{2,32}$`)
 var safeAgentID = regexp.MustCompile(`^[A-Za-z0-9_-]{8,128}$`)
+var turnSkillWorkdirLocks sync.Map
+
+// LockTurnSkills serializes a complete turn that uses workDir's .claude/skills tree.
+func LockTurnSkills(workDir string) func() {
+	key, err := filepath.Abs(workDir)
+	if err != nil {
+		key = filepath.Clean(workDir)
+	}
+	value, _ := turnSkillWorkdirLocks.LoadOrStore(key, &sync.Mutex{})
+	lock := value.(*sync.Mutex)
+	lock.Lock()
+	return lock.Unlock
+}
 
 type Root struct {
 	Kind string
@@ -416,7 +430,134 @@ func MaterializeTurnSkill(workDir, skillID, instructions string, files []SkillFi
 			return "", err
 		}
 	}
+	if err := makeTurnSkillReadOnly(root); err != nil {
+		_ = removeTurnSkillEntry(root)
+		return "", err
+	}
 	return root, nil
+}
+
+func makeTurnSkillReadOnly(root string) error {
+	directories := []string{}
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		info, err := os.Lstat(path)
+		if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fileError("invalid_path", "materialized skill contains a symlink")
+		}
+		if info.IsDir() {
+			directories = append(directories, path)
+			return nil
+		}
+		if !info.Mode().IsRegular() {
+			return fileError("invalid_path", "materialized skill contains a special file")
+		}
+		return os.Chmod(path, 0400)
+	})
+	if err != nil {
+		return mapFileError(err)
+	}
+	for index := len(directories) - 1; index >= 0; index-- {
+		if err := os.Chmod(directories[index], 0500); err != nil {
+			return mapFileError(err)
+		}
+	}
+	return nil
+}
+
+// CleanTurnSkills removes stale or agent-created children without following symlinks.
+// A nil provided map removes all children, as needed before starting a new turn.
+func CleanTurnSkills(workDir string, provided map[string]struct{}) error {
+	claudeDir := filepath.Join(workDir, ".claude")
+	claudeInfo, err := os.Lstat(claudeDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return mapFileError(err)
+	}
+	if claudeInfo.Mode()&os.ModeSymlink != 0 || !claudeInfo.IsDir() {
+		return mapFileError(os.Remove(claudeDir))
+	}
+	if err := os.Chmod(claudeDir, 0700); err != nil {
+		return mapFileError(err)
+	}
+	skillsDir := filepath.Join(claudeDir, "skills")
+	skillsInfo, err := os.Lstat(skillsDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return mapFileError(err)
+	}
+	if skillsInfo.Mode()&os.ModeSymlink != 0 || !skillsInfo.IsDir() {
+		return mapFileError(os.Remove(skillsDir))
+	}
+	if err := os.Chmod(skillsDir, 0700); err != nil {
+		return mapFileError(err)
+	}
+	entries, err := os.ReadDir(skillsDir)
+	if err != nil {
+		return mapFileError(err)
+	}
+	for _, entry := range entries {
+		child := filepath.Join(skillsDir, entry.Name())
+		info, err := os.Lstat(child)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return mapFileError(err)
+		}
+		if _, keep := provided[entry.Name()]; keep && info.Mode()&os.ModeSymlink == 0 && info.IsDir() {
+			continue
+		}
+		if err := removeTurnSkillEntry(child); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func removeTurnSkillEntry(path string) error {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return mapFileError(err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return mapFileError(os.Remove(path))
+	}
+	err = filepath.WalkDir(path, func(current string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		item, err := os.Lstat(current)
+		if err != nil {
+			return err
+		}
+		if item.Mode()&os.ModeSymlink != 0 {
+			return nil
+		}
+		if item.IsDir() {
+			return os.Chmod(current, 0700)
+		}
+		if item.Mode().IsRegular() {
+			return os.Chmod(current, 0600)
+		}
+		return nil
+	})
+	if err != nil {
+		return mapFileError(err)
+	}
+	return mapFileError(os.RemoveAll(path))
 }
 
 func RemoveTurnSkill(workDir, skillID string) error {
@@ -432,7 +573,7 @@ func RemoveTurnSkill(workDir, skillID string) error {
 	} else if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
 		return fileError("invalid_path", "turn skill path is not a real directory")
 	}
-	return mapFileError(os.RemoveAll(root))
+	return removeTurnSkillEntry(root)
 }
 
 // PruneSkills removes materialized skills that are no longer eligible for this turn.

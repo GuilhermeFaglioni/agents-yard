@@ -859,12 +859,12 @@ describe('server API', () => {
         teamIds: [],
         agentIds: [],
         skillMarkdown:
-          '---\nname: Imported\ndescription: When needed\n---\n# Instructions',
+          '---\nname: imported\ndescription: When needed\n---\n# Instructions',
       }),
     });
     expect(imported.status).toBe(201);
     expect(await imported.json()).toMatchObject({
-      name: 'Imported',
+      name: 'imported',
       whenToUse: 'When needed',
       hasInstructions: true,
     });
@@ -1298,9 +1298,12 @@ describe('server API', () => {
       body: JSON.stringify({ name: 'Workspace Skill', whenToUse: 'General', instructionsMarkdown: 'Body', scope: 'workspace', teamIds: [], agentIds: [] }),
     });
     const workspaceSkillId = (await workspaceSkill.json() as { id: string }).id;
+    const workspaceFileId = newId();
+    await db.insert(schema.skillFiles).values({ id: workspaceFileId, skillId: workspaceSkillId, name: 'existing.txt', content: Buffer.from('x') });
     expect((await app.request(`${base}/${workspaceSkillId}`, { method: 'PATCH', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ instructionsMarkdown: 'Changed' }) })).status).toBe(404);
     expect((await app.request(`${base}/${workspaceSkillId}`, { method: 'DELETE', headers })).status).toBe(404);
     expect((await app.request(`${base}/${workspaceSkillId}/files`, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ name: 'extra.txt', contentBase64: btoa('x') }) })).status).toBe(404);
+    expect((await app.request(`${base}/${workspaceSkillId}/files/${workspaceFileId}`, { method: 'DELETE', headers: { ...headers, 'content-type': 'application/json' } })).status).toBe(404);
   }, 20_000);
 
   it('returns machine_offline when the organization has no file runner', async () => {

@@ -3,7 +3,7 @@ CREATE TABLE IF NOT EXISTS agent_rules (
   org_id text NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
   agent_id text NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
   text text NOT NULL,
-  author_member_id text NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+  author_member_id text REFERENCES members(id) ON DELETE SET NULL,
   source text NOT NULL,
   source_id text,
   created_at timestamptz NOT NULL DEFAULT now(),
@@ -18,4 +18,6 @@ CREATE UNIQUE INDEX IF NOT EXISTS agent_rules_tool_grant_unique ON agent_rules(a
 --> statement-breakpoint
 ALTER TABLE skill_files DROP CONSTRAINT IF EXISTS skill_files_content_size_check;
 --> statement-breakpoint
-ALTER TABLE skill_files ADD CONSTRAINT skill_files_content_size_check CHECK (octet_length(content) <= 262144);
+ALTER TABLE skill_files ADD CONSTRAINT skill_files_content_size_check CHECK (octet_length(content) <= 262144) NOT VALID;
+--> statement-breakpoint
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS metadata jsonb NOT NULL DEFAULT '{}'::jsonb;

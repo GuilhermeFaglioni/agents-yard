@@ -683,7 +683,6 @@ export async function publishTaskCheckup(
     )?.data as
       | { runId: string; throughSeq: number; checkpoint: number }
       | undefined;
-    if (priorForRun) return null;
     const lastForRun = prior
       .map(
         ({ data }) =>
@@ -691,6 +690,20 @@ export async function publishTaskCheckup(
       )
       .filter((data) => data.runId === runId)
       .sort((a, b) => (b.checkpoint ?? 0) - (a.checkpoint ?? 0))[0];
+    const highestCheckpoint = lastForRun?.checkpoint ?? 0;
+    const enqueueCheckpoint = async (nextCheckpoint: number) => {
+      await deps.queue.enqueue(tx, {
+        name: 'task.follow_up.checkup',
+        payload: { taskId, runId, checkpoint: nextCheckpoint },
+        jobKey: `task-follow-up:${runId}:${nextCheckpoint}`,
+        priority: 2,
+        runAt: new Date(Date.now() + task.followUpInterval * 60_000),
+      });
+    };
+    if (priorForRun || checkpoint <= highestCheckpoint) {
+      await enqueueCheckpoint(highestCheckpoint + 1);
+      return null;
+    }
     const steps = await tx
       .select({
         seq: schema.agentRunSteps.seq,
@@ -709,10 +722,36 @@ export async function publishTaskCheckup(
       .filter(({ kind }) => kind === 'tool_call')
       .map(({ data }) => (data as { name?: string }).name)
       .filter((name): name is string => Boolean(name));
-    const latest = tools.slice(-3);
-    const body = `Check-up: ${steps.length} novos passos, ${tools.length} chamadas de ferramenta${latest.length ? `; últimas ferramentas: ${latest.join(', ')}` : ''}.`;
+    const latestTools = tools.slice(-3);
+    const latestResults = steps
+      .filter(({ kind }) => kind === 'tool_result' || kind === 'message')
+      .map(({ data }) => {
+        const result = data as {
+          output?: unknown;
+          text?: unknown;
+          message?: unknown;
+          result?: unknown;
+          summary?: unknown;
+        };
+        return [
+          result.output,
+          result.text,
+          result.message,
+          result.result,
+          result.summary,
+        ].find((value): value is string => typeof value === 'string');
+      })
+      .filter((value): value is string => Boolean(value))
+      .slice(-3);
+    const blockerSummary = task.blocker
+      ? `; impedimento: ${task.blocker.reason}${task.blocker.needs ? `; precisa: ${task.blocker.needs}` : ''}`
+      : '';
+    const latestSummary = latestResults.length
+      ? `; últimas mensagens/resultados: ${latestResults.join('\n')}`
+      : '';
+    const body = `Check-up: estado ${task.status}; ${steps.length} novos passos, ${tools.length} chamadas de ferramenta${latestTools.length ? `; últimas ferramentas: ${latestTools.join(', ')}` : ''}${blockerSummary}${latestSummary}.`.slice(0, 2000);
     const throughSeq = steps.at(-1)?.seq ?? lastForRun?.throughSeq ?? 0;
-    const messageId = steps.length ? newId() : null;
+    const messageId = steps.length && task.originChannelId ? newId() : null;
     if (messageId)
       await tx
         .insert(schema.messages)
@@ -722,6 +761,7 @@ export async function publishTaskCheckup(
           channelId: task.originChannelId,
           authorKind: 'system',
           body,
+          metadata: { checkup: true },
           hop: 0,
           taskId,
         });
@@ -747,16 +787,10 @@ export async function publishTaskCheckup(
           toolCount: tools.length,
         },
       });
-    const nextCheckpoint = checkpoint + 1;
-    await deps.queue.enqueue(tx, {
-      name: 'task.follow_up.checkup',
-      payload: { taskId, runId, checkpoint: nextCheckpoint },
-      jobKey: `task-follow-up:${runId}:${nextCheckpoint}`,
-      priority: 2,
-      runAt: new Date(Date.now() + task.followUpInterval * 60_000),
-    });
+    const nextCheckpoint = Math.max(checkpoint, highestCheckpoint) + 1;
+    await enqueueCheckpoint(nextCheckpoint);
     return messageId
-      ? { orgId: task.orgId, channelId: task.originChannelId, messageId }
+      ? { orgId: task.orgId, channelId: task.originChannelId!, messageId }
       : null;
   });
   if (result)

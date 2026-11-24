@@ -2,6 +2,7 @@ import { afterEach, expect, it } from 'bun:test';
 import { newId, schema } from '@agents-yard/db';
 import { createTestDb } from '@agents-yard/db/testing';
 import type { MessageDTO, TaskDTO, TaskEventDTO } from '@agents-yard/engine';
+import { eq } from 'drizzle-orm';
 import { createAuth } from '../auth';
 import { createTestSession } from '../test-auth';
 import { createBrowserRealtime } from './browser';

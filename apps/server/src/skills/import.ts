@@ -1,4 +1,5 @@
 import { inflateRawSync } from 'node:zlib';
+import { parseSkillMarkdown as parseSharedSkillMarkdown } from '@agents-yard/protocol';
 
 const TOTAL_LIMIT = 1024 * 1024;
 const FILE_LIMIT = 256 * 1024;
@@ -34,40 +35,9 @@ function fail(message: string): never {
 }
 
 function parseSkillMarkdown(markdown: string) {
-  const match = markdown.match(
-    /^---\s*\r?\n([\s\S]*?)\r?\n---\s*(?:\r?\n|$)([\s\S]*)$/,
-  );
-  if (!match) fail('SKILL.md requires YAML front matter');
-  const fields = new Map<string, string>();
-  for (const line of (match[1] ?? '').split(/\r?\n/)) {
-    if (!line.trim() || line.trimStart().startsWith('#')) continue;
-    const field = line.match(/^(name|description|when_to_use):\s*(.*?)\s*$/);
-    if (!field || fields.has(field[1]!)) fail('Invalid SKILL.md front matter');
-    let value = field[2]!.trim();
-    if (
-      (value.startsWith('"') && value.endsWith('"')) ||
-      (value.startsWith("'") && value.endsWith("'"))
-    )
-      value = value.slice(1, -1);
-    if (!value || /[\[\]{}&*!|>@`]/.test(value))
-      fail('Invalid SKILL.md front matter');
-    fields.set(field[1]!, value);
-  }
-  const name = fields.get('name');
-  const whenToUse = fields.get('description') ?? fields.get('when_to_use');
-  if (
-    !name ||
-    name.length > 200 ||
-    !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name) ||
-    !whenToUse ||
-    whenToUse.length > 2000
-  )
-    fail('SKILL.md requires a valid name and description');
-  return {
-    name: name as string,
-    whenToUse: whenToUse as string,
-    instructionsMarkdown: match[2] ?? '',
-  };
+  const parsed = parseSharedSkillMarkdown(markdown);
+  if (!parsed) fail('SKILL.md requires valid YAML front matter');
+  return parsed;
 }
 
 function safePath(raw: string): string {
@@ -193,7 +163,9 @@ export function importSkillZip(input: Uint8Array): ImportedSkill {
     try {
       if (method === 0) data = Buffer.from(compressedData);
       else if (method === 8)
-        data = inflateRawSync(compressedData, { maxOutputLength: expanded });
+        data = inflateRawSync(compressedData, {
+          maxOutputLength: Math.max(1, expanded),
+        });
       else fail('Unsupported ZIP compression method');
     } catch {
       return fail('Invalid compressed ZIP entry');

@@ -2333,6 +2333,7 @@ it('passo 9 03: checkup summary includes task state, blocker, bounded latest res
   fixtures.push(fixture);
   const task = await fixture.engine.createTask({
     orgId: fixture.orgId,
+    channelId: fixture.channelId,
     author: { kind: 'member', memberId: fixture.memberId },
     title: 'Checkup summary details',
     criteria: ['Done'],
@@ -2345,7 +2346,8 @@ it('passo 9 03: checkup summary includes task state, blocker, bounded latest res
   await fixture.db.update(schema.tasks).set({ blocker: { reason: 'Waiting for access', needs: 'Repository token', by: 'agent' } }).where(eq(schema.tasks.id, task.id));
   await fixture.db.insert(schema.agentRunSteps).values({ id: newId(), orgId: fixture.orgId, runId: run.id, seq: 1, kind: 'tool_result', data: { output: 'R'.repeat(2500) } });
   await fixture.engine.publishTaskCheckup(task.id, run.id, 1);
-  const [message] = await fixture.db.select().from(schema.messages).where(eq(schema.messages.taskId, task.id));
+  const messages = await fixture.db.select().from(schema.messages).where(eq(schema.messages.taskId, task.id));
+  const message = messages.find(({ body }) => body.startsWith('Check-up:'));
   expect(message?.authorKind).toBe('system');
   expect((message as (typeof message & { metadata?: unknown }) | undefined)?.metadata).toMatchObject({ checkup: true });
   expect(message?.body).toContain('in_progress');
@@ -2397,7 +2399,8 @@ it('passo 9 03: checkup without an origin channel does not publish a null-channe
   await fixture.db.update(schema.tasks).set({ originChannelId: null }).where(eq(schema.tasks.id, task.id));
   await fixture.db.insert(schema.agentRunSteps).values({ id: newId(), orgId: fixture.orgId, runId: run.id, seq: 1, kind: 'tool_call', data: { name: 'Read' } });
   fixture.events.length = 0;
+  const before = await fixture.db.select().from(schema.messages).where(eq(schema.messages.taskId, task.id));
   await fixture.engine.publishTaskCheckup(task.id, run.id, 1);
-  expect(fixture.events.filter((event) => event.type === 'message.created')).toHaveLength(0);
-  expect(await fixture.db.select().from(schema.messages).where(eq(schema.messages.taskId, task.id))).toHaveLength(0);
+  expect((fixture.events as Array<{ type: string }>).filter((event) => event.type === 'message.created')).toHaveLength(0);
+  expect(await fixture.db.select().from(schema.messages).where(eq(schema.messages.taskId, task.id))).toHaveLength(before.length);
 });

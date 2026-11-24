@@ -4,8 +4,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"sync"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -345,29 +345,58 @@ func TestPasso9TurnSkillCleanupRemovesStaleAndUnprovidedChildrenSafely(t *testin
 	provided := filepath.Join(skillsDir, "provided")
 	agentCreated := filepath.Join(skillsDir, "agent-created")
 	target := t.TempDir()
-	if err := os.MkdirAll(stale, 0700); err != nil { t.Fatal(err) }
-	if err := os.MkdirAll(provided, 0700); err != nil { t.Fatal(err) }
-	if err := os.MkdirAll(agentCreated, 0700); err != nil { t.Fatal(err) }
-	if err := os.WriteFile(filepath.Join(target, "sentinel"), []byte("keep"), 0600); err != nil { t.Fatal(err) }
-	if err := os.Symlink(target, filepath.Join(skillsDir, "linked")); err != nil { t.Fatal(err) }
-	if err := CleanTurnSkills(workDir, map[string]struct{}{"provided": {}}); err != nil { t.Fatal(err) }
-	for _, removed := range []string{stale, agentCreated, filepath.Join(skillsDir, "linked")} {
-		if _, err := os.Lstat(removed); !errors.Is(err, os.ErrNotExist) { t.Errorf("unprovided child %q remains: %v", removed, err) }
+	if err := os.MkdirAll(stale, 0700); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(target, "sentinel")); err != nil { t.Fatalf("cleanup followed symlink: %v", err) }
-	if _, err := os.Stat(provided); err != nil { t.Fatalf("server-provided child was removed: %v", err) }
-	if err := CleanTurnSkills(workDir, nil); err != nil { t.Fatal(err) }
-	if _, err := os.Lstat(provided); !errors.Is(err, os.ErrNotExist) { t.Fatalf("stale server skill survived next turn cleanup: %v", err) }
+	if err := os.MkdirAll(provided, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(agentCreated, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(target, "sentinel"), []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(skillsDir, "linked")); err != nil {
+		t.Fatal(err)
+	}
+	if err := CleanTurnSkills(workDir, map[string]struct{}{"provided": {}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, removed := range []string{stale, agentCreated, filepath.Join(skillsDir, "linked")} {
+		if _, err := os.Lstat(removed); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("unprovided child %q remains: %v", removed, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(target, "sentinel")); err != nil {
+		t.Fatalf("cleanup followed symlink: %v", err)
+	}
+	if _, err := os.Stat(provided); err != nil {
+		t.Fatalf("server-provided child was removed: %v", err)
+	}
+	if err := CleanTurnSkills(workDir, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(provided); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("stale server skill survived next turn cleanup: %v", err)
+	}
 }
 
 func TestPasso9MaterializedTurnSkillsAreReadOnly(t *testing.T) {
 	workDir := t.TempDir()
 	root, err := MaterializeTurnSkill(workDir, "skill-readonly", "# Instructions\n", nil)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = RemoveTurnSkill(workDir, "skill-readonly") }()
 	for _, path := range []string{root, filepath.Join(root, "SKILL.md")} {
 		info, statErr := os.Stat(path)
-		if statErr != nil { t.Fatal(statErr) }
-		if info.Mode().Perm()&0222 != 0 { t.Errorf("materialized skill path %q is writable: %o", path, info.Mode().Perm()) }
+		if statErr != nil {
+			t.Fatal(statErr)
+		}
+		if info.Mode().Perm()&0222 != 0 {
+			t.Errorf("materialized skill path %q is writable: %o", path, info.Mode().Perm())
+		}
 	}
 }
 

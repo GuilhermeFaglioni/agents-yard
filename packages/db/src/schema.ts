@@ -547,9 +547,9 @@ export const agentRules = pgTable(
       .notNull()
       .references(() => agents.id, { onDelete: 'cascade' }),
     text: text('text').notNull(),
-    authorMemberId: text('author_member_id')
-      .notNull()
-      .references(() => members.id, { onDelete: 'cascade' }),
+    authorMemberId: text('author_member_id').references(() => members.id, {
+      onDelete: 'set null',
+    }),
     source: text('source').notNull(),
     sourceId: text('source_id'),
     createdAt: createdAt(),
@@ -589,6 +589,10 @@ export const messages = pgTable(
     authorAgentId: text('author_agent_id').references(() => agents.id),
     clientId: text('client_id'),
     body: text('body').notNull(),
+    metadata: jsonb('metadata')
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default({}),
     hop: integer('hop').notNull(),
     runId: text('run_id').references((): AnyPgColumn => agentRuns.id),
     taskId: text('task_id').references((): AnyPgColumn => tasks.id),

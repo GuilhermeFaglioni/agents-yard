@@ -351,6 +351,12 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 			if err != nil {
 				return failTurn("protocol", err.Error(), false)
 			}
+			unlockTurnSkills := workspace.LockTurnSkills(workDir)
+			defer unlockTurnSkills()
+			if err := workspace.CleanTurnSkills(workDir, nil); err != nil {
+				return failTurn("protocol", err.Error(), false)
+			}
+			defer func() { _ = workspace.CleanTurnSkills(workDir, eligibleSkillIDs) }()
 			if warning != nil && migration != nil {
 				if err := migration(*warning); err != nil {
 					return failTurn("unknown", "could not report agent folder migration conflict", true)

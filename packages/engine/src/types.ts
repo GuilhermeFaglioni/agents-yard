@@ -327,6 +327,7 @@ export type MessageDTO = {
   id: string;
   channelId: string | null;
   body: string;
+  metadata?: Record<string, unknown>;
   hop: number;
   createdAt: string;
   clientId: string | null;

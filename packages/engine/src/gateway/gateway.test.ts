@@ -64,7 +64,9 @@ it('passo 9 03: negated human requests never offer or grant add_rule', async () 
       'Não guarde isso como regra.',
       'Nunca salve isso como regra.',
       "Don't save this as a rule.",
+      'dont save this as a rule.',
       'Do not store this as a rule.',
+      'Please not save this as a rule.',
       'Please do not keep this as a rule.',
     ]) {
       await f.db.update(schema.messages).set({ body }).where(eq(schema.messages.id, triggerId));

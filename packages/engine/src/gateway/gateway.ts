@@ -19,6 +19,7 @@ import {
 import type { EngineDeps, EngineEvent, StepDTO } from '../types';
 import { actionHash } from './hash';
 import { evaluate, resolvePhysicalPath } from './policy';
+import { isExplicitRuleRequest, ruleTextWasRequested } from './rule-request';
 
 const DAY = 24 * 60 * 60 * 1000;
 const ACTIVE_RUN_STATUSES = [
@@ -1696,9 +1697,7 @@ export function createToolGateway(deps: {
       const explicitRuleRequest =
         trigger?.authorKind === 'member' &&
         Boolean(trigger.authorMemberId) &&
-        /\b(?:remember|save|store|keep)\b.{0,32}\b(?:as\s+(?:a\s+)?rule|this\s+as\s+a\s+rule)\b|\b(?:guarde|salve|registre|lembre)\b.{0,32}\bcomo\s+regra\b/i.test(
-          trigger.body,
-        );
+        isExplicitRuleRequest(trigger.body);
       if (explicitRuleRequest)
         tools.push({
           name: 'add_rule',
@@ -3574,9 +3573,7 @@ export function createToolGateway(deps: {
     const explicit =
       trigger?.authorKind === 'member' &&
       Boolean(trigger.authorMemberId) &&
-      /\b(?:remember|save|store|keep)\b.{0,32}\b(?:as\s+(?:a\s+)?rule|this\s+as\s+a\s+rule)\b|\b(?:guarde|salve|registre|lembre)\b.{0,32}\bcomo\s+regra\b/i.test(
-        trigger.body,
-      );
+      isExplicitRuleRequest(trigger.body);
     if (
       !run ||
       run.status !== 'running' ||
@@ -3585,7 +3582,13 @@ export function createToolGateway(deps: {
       !trigger?.authorMemberId
     )
       return { content: 'human_authorization_required', isError: true };
-    const rule = await db.transaction(async (tx) => {
+    if (!trigger || !ruleTextWasRequested(text, trigger.body))
+      return {
+        content: 'rule_text_must_be_in_human_message',
+        isError: true,
+      };
+    const grantId = `${ctx.runId}:${ctx.turnSeq}`;
+    const outcome = await db.transaction(async (tx) => {
       await lockRun(tx, ctx.runId);
       await tx.execute(
         sql`select id from agents where id = ${ctx.agentId} and org_id = ${ctx.orgId} for update`,
@@ -3597,10 +3600,10 @@ export function createToolGateway(deps: {
           and(
             eq(schema.agentRules.agentId, ctx.agentId),
             eq(schema.agentRules.source, 'tool'),
-            eq(schema.agentRules.sourceId, ctx.runId),
+            eq(schema.agentRules.sourceId, grantId),
           ),
         );
-      if (used) return null;
+      if (used) return { kind: 'used' as const };
       const [count] = await tx
         .select({ count: sql<number>`count(*)::int` })
         .from(schema.agentRules)
@@ -3610,13 +3613,9 @@ export function createToolGateway(deps: {
             eq(schema.agentRules.agentId, ctx.agentId),
           ),
         );
-      if ((count?.count ?? 0) >= 50)
-        throw new GatewayError(
-          'ValidationError',
-          'Agent has reached the 50 rule limit',
-        );
+      if ((count?.count ?? 0) >= 50) return { kind: 'limit' as const };
       const authorMemberId = trigger.authorMemberId;
-      if (!authorMemberId) return null;
+      if (!authorMemberId) return { kind: 'used' as const };
       const [created] = await tx
         .insert(schema.agentRules)
         .values({
@@ -3626,13 +3625,17 @@ export function createToolGateway(deps: {
           text,
           authorMemberId,
           source: 'tool',
-          sourceId: ctx.runId,
+          sourceId: grantId,
         })
         .onConflictDoNothing()
         .returning({ id: schema.agentRules.id });
-      return created ?? null;
+      return created
+        ? { kind: 'created' as const, rule: created }
+        : { kind: 'used' as const };
     });
-    if (!rule)
+    if (outcome.kind === 'limit')
+      return { content: 'agent_rule_limit_reached', isError: true };
+    if (outcome.kind !== 'created')
       return {
         content:
           'A autorização para guardar uma regra já foi usada neste turno.',
@@ -3642,7 +3645,7 @@ export function createToolGateway(deps: {
       type: 'agent.rule.updated',
       orgId: ctx.orgId,
       agentId: ctx.agentId,
-      ruleId: rule.id,
+      ruleId: outcome.rule.id,
     });
     return { content: 'Regra guardada a pedido da pessoa.', isError: false };
   }
