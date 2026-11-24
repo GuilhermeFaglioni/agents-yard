@@ -449,6 +449,48 @@ const ghListFlags: Record<string, CliFlagKind> = { '--limit': 'limit', '-L': 'li
 const ghViewFlags: Record<string, CliFlagKind> = { '--json': 'json', '-q': 'jq', '--jq': 'jq', '--template': 'jq', '-t': 'jq', '--repo': 'repo', '-R': 'repo' };
 const optionalRef = { min: 0, max: 1, kind: 'ref' as const };
 const noPositionals = { min: 0, max: 0, kind: 'none' as const };
+const ghRepoListJsonFields = `
+  archivedAt assignableUsers codeOfConduct contactLinks createdAt defaultBranchRef
+  deleteBranchOnMerge description diskUsage forkCount fundingLinks hasDiscussionsEnabled
+  hasIssuesEnabled hasProjectsEnabled hasWikiEnabled homepageUrl id isArchived
+  isBlankIssuesEnabled isEmpty isFork isInOrganization isMirror isPrivate
+  isSecurityPolicyEnabled isTemplate isUserConfigurationRepository issueTemplates issues
+  labels languages latestRelease licenseInfo mentionableUsers mergeCommitAllowed milestones
+  mirrorUrl name nameWithOwner openGraphImageUrl owner parent primaryLanguage projects
+  projectsV2 pullRequestTemplates pullRequests pushedAt rebaseMergeAllowed repositoryTopics
+  securityPolicyUrl squashMergeAllowed sshUrl stargazerCount templateRepository updatedAt url
+  usesCustomOpenGraphImage viewerCanAdminister viewerDefaultCommitEmail
+  viewerDefaultMergeMethod viewerHasStarred viewerPermission viewerPossibleCommitEmails
+  viewerSubscription visibility watchers
+`.trim().split(/\s+/);
+const ghIssueListJsonFields = `
+  assignees author blockedBy blocking body closed closedAt closedByPullRequestsReferences
+  comments createdAt id isPinned issueType labels milestone number parent projectCards
+  projectItems reactionGroups state stateReason subIssues subIssuesSummary title updatedAt url
+`.trim().split(/\s+/);
+const ghPRListJsonFields = `
+  additions assignees author autoMergeRequest baseRefName baseRefOid body changedFiles closed
+  closedAt closingIssuesReferences comments commits createdAt deletions files fullDatabaseId
+  headRefName headRefOid headRepository headRepositoryOwner id isCrossRepository isDraft labels
+  latestReviews maintainerCanModify mergeCommit mergeStateStatus mergeable mergedAt mergedBy
+  milestone number potentialMergeCommit projectCards projectItems reactionGroups reviewDecision
+  reviewRequests reviews state statusCheckRollup title updatedAt url
+`.trim().split(/\s+/);
+const ghRunListJsonFields = `
+  attempt conclusion createdAt databaseId displayTitle event headBranch headSha name number
+  startedAt status updatedAt url workflowDatabaseId workflowName
+`.trim().split(/\s+/);
+const ghReleaseListJsonFields = `createdAt isDraft isImmutable isLatest isPrerelease name publishedAt tagName`.split(/\s+/);
+const ghSearchRepoJsonFields = `
+  createdAt defaultBranch description forksCount fullName hasDownloads hasIssues hasPages
+  hasProjects hasWiki homepage id isArchived isDisabled isFork isPrivate language license name
+  openIssuesCount owner pushedAt size stargazersCount updatedAt url visibility watchersCount
+`.trim().split(/\s+/);
+const ghSearchIssueJsonFields = `
+  assignees author authorAssociation body closedAt commentsCount createdAt id isLocked
+  isPullRequest labels number repository state title updatedAt url
+`.trim().split(/\s+/);
+const ghSearchPRJsonFields = [...ghSearchIssueJsonFields, 'isDraft'];
 const ghSearchFlags: Record<string, CliFlagKind> = {
   '--owner': 'owner', '--repo': 'repo', '-R': 'repo', '--json': 'json', '--jq': 'jq', '-q': 'jq',
   '--limit': 'limit', '-L': 'limit', '--sort': 'value', '--order': 'value', '--language': 'value',
@@ -458,25 +500,25 @@ const ghSearchIssueFlags: Record<string, CliFlagKind> = { '--repo': 'repo', '-R'
 const ghSearchCodeFlags: Record<string, CliFlagKind> = { '--owner': 'owner', '--repo': 'repo', '-R': 'repo', '--json': 'json', '--jq': 'jq', '-q': 'jq', '--limit': 'limit', '-L': 'limit', '--language': 'value', '--filename': 'value', '--extension': 'value', '--match': 'value' };
 const ghSearchCommitFlags: Record<string, CliFlagKind> = { '--owner': 'owner', '--repo': 'repo', '-R': 'repo', '--json': 'json', '--jq': 'jq', '-q': 'jq', '--limit': 'limit', '-L': 'limit', '--author': 'owner', '--committer': 'owner', '--author-date': 'value', '--committer-date': 'value', '--match': 'value' };
 const ghCommands: Record<string, CliCommandSpec> = {
-  'repo list': { flags: ghListFlags, positionals: noPositionals },
+  'repo list': { flags: ghListFlags, positionals: noPositionals, jsonFields: ghRepoListJsonFields },
   'repo view': { flags: ghViewFlags, positionals: optionalRef },
   'repo search': { flags: ghListFlags, positionals: { min: 1, max: 8, kind: 'ref' } },
   'repo clone': { flags: noFlags, positionals: { min: 1, max: 2, kind: 'path-in-cwd' } },
-  'pr list': { flags: ghListFlags, positionals: noPositionals },
+  'pr list': { flags: ghListFlags, positionals: noPositionals, jsonFields: ghPRListJsonFields },
   'pr view': { flags: ghViewFlags, positionals: optionalRef },
   'pr status': { flags: ghViewFlags, positionals: noPositionals },
   'pr diff': { flags: ghViewFlags, positionals: optionalRef },
   'pr checks': { flags: ghViewFlags, positionals: optionalRef },
-  'issue list': { flags: ghListFlags, positionals: noPositionals },
+  'issue list': { flags: ghListFlags, positionals: noPositionals, jsonFields: ghIssueListJsonFields },
   'issue view': { flags: ghViewFlags, positionals: optionalRef },
   'issue status': { flags: ghViewFlags, positionals: noPositionals },
-  'run list': { flags: ghListFlags, positionals: noPositionals },
+  'run list': { flags: ghListFlags, positionals: noPositionals, jsonFields: ghRunListJsonFields },
   'run view': { flags: ghViewFlags, positionals: optionalRef },
-  'release list': { flags: ghListFlags, positionals: noPositionals },
+  'release list': { flags: ghListFlags, positionals: noPositionals, jsonFields: ghReleaseListJsonFields },
   'release view': { flags: ghViewFlags, positionals: optionalRef },
-  'search repos': { flags: ghSearchFlags, positionals: { min: 1, max: 8, kind: 'ref' }, jsonFields: ['name','fullName','description','visibility','language','stargazersCount','forksCount','updatedAt','url','repositoryTopics'] },
-  'search issues': { flags: ghSearchIssueFlags, positionals: { min: 1, max: 8, kind: 'ref' }, jsonFields: ['number','title','state','author','labels','assignees','createdAt','updatedAt','url','repository'] },
-  'search prs': { flags: ghSearchIssueFlags, positionals: { min: 1, max: 8, kind: 'ref' }, jsonFields: ['number','title','state','author','labels','assignees','createdAt','updatedAt','url','repository','isDraft','mergedAt','reviewDecision'] },
+  'search repos': { flags: ghSearchFlags, positionals: { min: 1, max: 8, kind: 'ref' }, jsonFields: ghSearchRepoJsonFields },
+  'search issues': { flags: ghSearchIssueFlags, positionals: { min: 1, max: 8, kind: 'ref' }, jsonFields: ghSearchIssueJsonFields },
+  'search prs': { flags: ghSearchIssueFlags, positionals: { min: 1, max: 8, kind: 'ref' }, jsonFields: ghSearchPRJsonFields },
   'search code': { flags: ghSearchCodeFlags, positionals: { min: 1, max: 8, kind: 'ref' }, jsonFields: ['path','repository','sha','textMatches','url'] },
   'search commits': { flags: ghSearchCommitFlags, positionals: { min: 1, max: 8, kind: 'ref' }, jsonFields: ['sha','commit','author','committer','url','repository'] },
   'auth status': { flags: noFlags, positionals: noPositionals },

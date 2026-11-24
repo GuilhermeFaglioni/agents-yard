@@ -13,6 +13,7 @@ import (
 	"golang.org/x/sys/unix"
 	"io"
 	"io/fs"
+	"log"
 	"net"
 	"os"
 	"os/exec"
@@ -51,6 +52,7 @@ type cliCredentialProvider func(string) (string, error)
 type cliWrapperServer struct {
 	listener           net.Listener
 	dir, path, workdir string
+	envFile            string
 	mu                 sync.Mutex
 	info               map[string]cliWrapperInfo
 	authorize          cliAuthorize
@@ -178,14 +180,16 @@ func setupCLIWrappersWithAuthorization(turn brainTurnWire, provider cliCredentia
 		}
 		binary, e := exec.LookPath(tool.Command)
 		if e != nil {
-			continue
+			log.Printf("CLI wrapper binary unavailable: command=%q reason=not_found; installing fail-closed wrapper", tool.Command)
+			binary = tool.Command
 		}
 		if tool.PresetKey == "gh" && tool.Command == "gh" && trusted[tool.Command] && len(secret) == 0 && provider != nil {
 			token, credentialErr := provider("gh")
 			if credentialErr != nil || token == "" {
-				continue
+				log.Printf("CLI wrapper credential unavailable: command=%q reason=host_credentials_unavailable; keeping proxy wrapper mounted", tool.Command)
+			} else {
+				secret = map[string]string{"GH_TOKEN": token}
 			}
-			secret = map[string]string{"GH_TOKEN": token}
 		}
 		if seen[name] {
 			server.close()
@@ -200,8 +204,20 @@ func setupCLIWrappersWithAuthorization(turn brainTurnWire, provider cliCredentia
 		}
 	}
 	if len(server.info) == 0 {
+		log.Printf("CLI wrappers not mounted: reason=no_available_commands")
 		server.close()
 		return nil, nil
+	}
+	server.envFile = filepath.Join(dir, "claude-env")
+	envScript := "export PATH=" + shellQuote(dir) + ":\"${PATH:-}\"\n" +
+		"export YARD_CLI_SOCKET=" + shellQuote(socket) + "\n"
+	if err := os.WriteFile(server.envFile, []byte(envScript), 0600); err != nil {
+		server.close()
+		return nil, fmt.Errorf("could not prepare CLI tools: write Claude environment file: %w", err)
+	}
+	if err := os.Chmod(server.envFile, 0600); err != nil {
+		server.close()
+		return nil, fmt.Errorf("could not prepare CLI tools: protect Claude environment file: %w", err)
 	}
 	server.started = true
 	go server.serve()

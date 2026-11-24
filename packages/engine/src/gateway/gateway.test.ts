@@ -3305,6 +3305,8 @@ it('07-A3: closed CLI catalog rejects each unlisted flag and post-clone read', a
       'gh search repos fitburn',
       'gh search repos fitburn --owner GuilhermeFaglioni --json fullName,visibility,description',
       'gh search repos fitburn --owner X --json fullName,isPrivate,url',
+      'gh search issues bug --json authorAssociation,commentsCount,isLocked',
+      'gh pr list -R owner/repo --json closedAt,mergedAt,reviewDecision',
       'gh pr view 12 -R owner/repo --json title',
       'gh pr list -R owner/repo',
     ]) {
@@ -3318,6 +3320,7 @@ it('07-A3: closed CLI catalog rejects each unlisted flag and post-clone read', a
       'gh search repos fitburn --limit 0',
       'gh search repos fitburn --limit 1001',
       'gh search repos fitburn --json notAField',
+      'gh search repos fitburn --json repositoryTopics',
       "gh search repos fitburn --jq 'env.X'",
       'gh search repos fitburn --owner ..',
     ]) {

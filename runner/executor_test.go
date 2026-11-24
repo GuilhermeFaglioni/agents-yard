@@ -721,6 +721,48 @@ func TestVerifyAddDirIsReadOnlyInSandbox(t *testing.T) {
 	}
 }
 
+func TestExecutorPassesClaudeEnvironmentFileForLinkedCLI(t *testing.T) {
+	base := t.TempDir()
+	runnerHome, err := os.MkdirTemp("/tmp", "rh-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(runnerHome)
+	fixture, err := os.ReadFile(filepath.Join("testdata", "claude-2.1.323-success.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cli := filepath.Join(base, "gh")
+	if err := os.WriteFile(cli, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	capture := filepath.Join(base, "capture")
+	fake := filepath.Join(base, "claude")
+	script := "#!/bin/sh\nPATH=/usr/bin:/bin\n. \"$CLAUDE_ENV_FILE\"\ncommand -v gh > \"$CAPTURE\"\nprintf '%s\\n' \"$YARD_CLI_SOCKET\" >> \"$CAPTURE\"\ncat >/dev/null\nprintf '%s' '" + strings.ReplaceAll(string(fixture), "'", "'\\''") + "'\n"
+	if err := os.WriteFile(fake, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CLAUDE_BIN", fake)
+	t.Setenv("RUNNER_HOME", runnerHome)
+	t.Setenv("CAPTURE", capture)
+	result := runTurn(context.Background(), brainTurnWire{
+		Agent: brainAgentWire{ID: "agent-12345678", Handle: "helper"},
+		Tools: []string{"Bash"}, CWD: base,
+		CliTools: []cliToolWire{{ID: "gh-tool", Command: cli}},
+	}, func(brainEvent) error { return nil })
+	if !result.OK {
+		t.Fatalf("linked CLI turn failed: %+v", result.Error)
+	}
+	data, err := os.ReadFile(capture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	if len(lines) != 2 || filepath.Base(filepath.Dir(filepath.Dir(lines[0]))) != "run" || !strings.HasPrefix(filepath.Base(filepath.Dir(lines[0])), "t-") || lines[1] != filepath.Join(filepath.Dir(lines[0]), "s") {
+		t.Fatalf("Claude environment file did not restore wrapper path/socket: %q", data)
+	}
+}
+
 func TestTaskAddDirsRejectPathsOutsideTasksBeforeStartingClaude(t *testing.T) {
 	base := t.TempDir()
 	started := filepath.Join(base, "started")

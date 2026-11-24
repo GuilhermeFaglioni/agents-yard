@@ -216,7 +216,7 @@ func TestCLIWrapperEnvironmentFileOverridesShellSnapshot(t *testing.T) {
 	}
 	defer os.RemoveAll(runnerHome)
 	t.Setenv("RUNNER_HOME", runnerHome)
-	bin := filepath.Join(dir, "fake-gh")
+	bin := filepath.Join(dir, "gh")
 	if err := os.WriteFile(bin, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -244,7 +244,7 @@ func TestCLIWrapperEnvironmentFileOverridesShellSnapshot(t *testing.T) {
 	}
 }
 
-func TestUnavailableCLIWrapperIsLoggedWithoutSecrets(t *testing.T) {
+func TestUnavailableCLIWrapperFailsClosedAndIsLoggedWithoutSecrets(t *testing.T) {
 	dir := t.TempDir()
 	runnerHome, err := os.MkdirTemp("/tmp", "rh-")
 	if err != nil {
@@ -256,15 +256,58 @@ func TestUnavailableCLIWrapperIsLoggedWithoutSecrets(t *testing.T) {
 	previous := log.Writer()
 	log.SetOutput(&logs)
 	defer log.SetOutput(previous)
-	server, err := setupCLIWrappersWithAuthorization(brainTurnWire{Tools: []string{"Bash"}, CWD: dir, CliTools: []cliToolWire{{ID: "gh", Command: "yard-test-command-that-does-not-exist"}}}, nil, nil, dir)
+	command := "yard-test-command-that-does-not-exist"
+	server, err := setupCLIWrappersWithAuthorization(brainTurnWire{Tools: []string{"Bash"}, CWD: dir, CliTools: []cliToolWire{{ID: "gh", Command: command}}}, nil, func(context.Context, string, []string, string) (bool, error) { return true, nil }, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if server != nil {
-		server.close()
+	if server == nil {
+		t.Fatal("missing CLI must leave a fail-closed wrapper mounted")
 	}
-	if !strings.Contains(logs.String(), "CLI wrapper skipped") || !strings.Contains(logs.String(), "not_found") || strings.Contains(logs.String(), "secret") {
+	defer server.close()
+	if server.info["gh"].Path != command {
+		t.Fatalf("missing CLI unexpectedly resolves to another executable: %q", server.info["gh"].Path)
+	}
+	if err := runCLIWrapperAt(server.path, "gh", []string{"--version"}, dir); err == nil {
+		t.Fatal("missing host CLI unexpectedly ran successfully")
+	}
+	if !strings.Contains(logs.String(), "CLI wrapper binary unavailable") || !strings.Contains(logs.String(), "not_found") || strings.Contains(logs.String(), "secret") {
 		t.Fatalf("missing safe skip diagnostic: %q", logs.String())
+	}
+}
+
+func TestCredentialFailureKeepsProxyWrapperMounted(t *testing.T) {
+	dir := t.TempDir()
+	runnerHome, err := os.MkdirTemp("/tmp", "rh-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(runnerHome)
+	t.Setenv("RUNNER_HOME", runnerHome)
+	binary := filepath.Join(dir, "gh")
+	if err := os.WriteFile(binary, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	var logs bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&logs)
+	defer log.SetOutput(previous)
+	turn := brainTurnWire{
+		Tools: []string{"Bash"}, CWD: dir,
+		CliTools:     []cliToolWire{{ID: "gh", Command: "gh", PresetKey: "gh"}},
+		TrustedTools: &trustedToolsWire{CliCommands: []string{"gh"}},
+	}
+	server, err := setupCLIWrappersWithAuthorization(turn, func(string) (string, error) { return "", fmt.Errorf("unavailable") }, func(context.Context, string, []string, string) (bool, error) { return true, nil }, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if server == nil {
+		t.Fatal("credential failure must not remove the proxy wrapper")
+	}
+	defer server.close()
+	if !strings.Contains(logs.String(), "credential unavailable") || len(server.info["gh"].Env) != 0 {
+		t.Fatalf("credential failure was not safely reported: log=%q env=%v", logs.String(), server.info["gh"].Env)
 	}
 }
 
