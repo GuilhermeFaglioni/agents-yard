@@ -22,3 +22,61 @@ describe('routines schedules', () => {
     expect(() => nextCronOccurrence('0 9 * * *', 'Mars/Olympus', new Date())).toThrow();
   });
 });
+
+import { schema } from '@agents-yard/db';
+import { eq } from 'drizzle-orm';
+import { createEngineFixture } from './test-utils';
+
+describe('routine dispatch and deadlines', () => {
+  it('A2/A4: catches up only the latest missed occurrence and creates a normal task with routine origin', async () => {
+    const f = await createEngineFixture();
+    try {
+      await f.db.update(schema.organizations).set({ timezone: 'America/New_York' }).where(eq(schema.organizations.id, f.orgId));
+      const routine = await f.engine.createRoutine({
+        name: 'Daily summary', owner: { kind: 'agent', id: f.yardieId }, createdByMemberId: f.memberId,
+        scheduleKind: 'cron', cronExpression: '0 9 * * *', destinationChannelId: f.channelId,
+        taskTitle: 'Summarize', taskCriteria: ['Post the summary'], assignee: { kind: 'agent', id: f.yardieId },
+      }, new Date('2024-03-01T12:00:00.000Z'));
+      const result = await f.engine.tickRoutine(routine.id, new Date('2024-03-04T15:00:00.000Z'));
+      expect(result?.status).toBe('created');
+      const runs = await f.db.select().from(schema.routineRuns).where(eq(schema.routineRuns.routineId, routine.id));
+      expect(runs).toHaveLength(1);
+      expect(runs[0]?.scheduledFor).toEqual(new Date('2024-03-04T13:00:00.000Z'));
+      const [task] = await f.db.select().from(schema.tasks).where(eq(schema.tasks.id, result!.taskId!));
+      expect(task).toMatchObject({ originKind: 'routine', originId: routine.id, title: 'Summarize', status: 'in_progress' });
+      expect(f.queue.jobs).toHaveLength(1);
+      expect(await f.engine.tickRoutine(routine.id, new Date('2024-03-04T15:00:00.000Z'))).toBeNull();
+    } finally { await f.close(); }
+  });
+
+  it('A3: pause prevents dispatch and resume calculates the next future run', async () => {
+    const f = await createEngineFixture();
+    try {
+      const now = new Date('2024-01-01T08:00:00.000Z');
+      const routine = await f.engine.createRoutine({ name: 'Routine', owner: { kind: 'agent', id: f.yardieId }, createdByMemberId: f.memberId, scheduleKind: 'cron', cronExpression: '0 9 * * *', taskTitle: 'Do it', taskCriteria: ['Done'], assignee: { kind: 'agent', id: f.yardieId } }, now);
+      await f.engine.pauseRoutine(f.orgId, routine.id);
+      expect(await f.engine.tickRoutine(routine.id, new Date('2024-01-01T10:00:00.000Z'))).toBeNull();
+      const resumed = await f.engine.resumeRoutine(f.orgId, routine.id);
+      expect(resumed?.enabled).toBe(true);
+      expect(resumed?.nextRunAt).toEqual(new Date('2024-01-01T09:00:00.000Z'));
+    } finally { await f.close(); }
+  });
+
+  it('A5: reminders and overdue escalation are idempotent and overdue tasks are marked', async () => {
+    const f = await createEngineFixture();
+    try {
+      const now = new Date('2024-04-01T12:00:00.000Z');
+      const task = await f.engine.createTask({ orgId: f.orgId, author: { kind: 'member', memberId: f.memberId }, title: 'Due soon', criteria: ['Done'], assignee: { kind: 'member', id: f.memberId }, dueAt: new Date(now.getTime() + 30 * 60_000) });
+      expect(await f.engine.processTaskDeadlines(now)).toMatchObject({ reminders: 1, escalated: 0 });
+      expect(await f.engine.processTaskDeadlines(now)).toMatchObject({ reminders: 0, escalated: 0 });
+      expect(await f.engine.processTaskDeadlines(new Date(now.getTime() + 31 * 60_000))).toMatchObject({ escalated: 1 });
+      expect(await f.engine.processTaskDeadlines(new Date(now.getTime() + 32 * 60_000))).toMatchObject({ escalated: 0 });
+      const [persisted] = await f.db.select().from(schema.tasks).where(eq(schema.tasks.id, task.id));
+      expect(persisted?.remindedAt).not.toBeNull();
+      expect(persisted?.overdueAt).not.toBeNull();
+      const events = await f.db.select().from(schema.taskEvents).where(eq(schema.taskEvents.taskId, task.id));
+      expect(events.filter((event) => event.kind === 'reminded')).toHaveLength(1);
+      expect(events.filter((event) => event.kind === 'overdue')).toHaveLength(1);
+    } finally { await f.close(); }
+  });
+});
