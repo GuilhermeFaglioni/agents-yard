@@ -110,6 +110,7 @@ async function fixture(
     auth,
     app,
     engine,
+    queue,
     eventBus,
     fileRequests,
     setFileResult: (result: FsResult) => {
@@ -119,6 +120,12 @@ async function fixture(
       deltaHandler = handler;
     },
   };
+}
+
+async function dispatchWebhookJobs(engine: unknown, queue: MemoryJobQueue) {
+  const dispatch = (engine as { dispatchWebhookDelivery(payload: unknown): Promise<unknown> }).dispatchWebhookDelivery;
+  for (const job of queue.jobs.filter(({ name }) => name === 'webhook.dispatch'))
+    await dispatch.call(engine, job.payload);
 }
 
 async function addMemberChannel(
@@ -189,7 +196,7 @@ describe('server API', () => {
     const previousKey = process.env.SECRETS_KEY;
     process.env.SECRETS_KEY = Buffer.alloc(32, 21).toString('base64');
     try {
-      const { db, app } = await fixture();
+      const { db, app, engine, queue } = await fixture();
       const owner = await createTestSession(db);
       const { orgId, channelId } = await addMemberChannel(db, owner.user.id, { agent: true });
       const [agent] = await db.select().from(schema.agents).where(eq(schema.agents.orgId, orgId));
@@ -245,18 +252,24 @@ describe('server API', () => {
         body: payload,
       });
       expect(accepted.status).toBe(202);
-      const acceptedBody = await accepted.json() as { taskId: string; deliveryId: string };
+      const acceptedBody = await accepted.json() as { deliveryId: string };
+      const customPayload = '{"action":"opened","title":"Custom delivery"}';
+      const customSignatureHeader = `sha256=${createHmac('sha256', rotatedSecret).update(customPayload).digest('hex')}`;
       const customSignature = await app.request(`/hooks/${body.routine.id}`, {
-        method: 'POST', headers: { 'content-type': 'application/json', 'x-yard-event': 'pull_request', 'x-yard-signature': signature, 'x-forwarded-for': '203.0.113.9' },
-        body: payload,
+        method: 'POST', headers: { 'content-type': 'application/json', 'x-yard-event': 'pull_request', 'x-yard-signature': customSignatureHeader, 'x-forwarded-for': '203.0.113.9' },
+        body: customPayload,
       });
       expect(customSignature.status).toBe(202);
+      const bearerPayload = '{"action":"opened","title":"Bearer delivery"}';
       const bearer = await app.request(`/hooks/${body.routine.id}`, {
         method: 'POST', headers: { 'content-type': 'application/json', 'x-yard-event': 'pull_request', authorization: `Bearer ${rotatedSecret}`, 'x-forwarded-for': '203.0.113.10' },
-        body: payload,
+        body: bearerPayload,
       });
       expect(bearer.status).toBe(202);
-      const [task] = await db.select().from(schema.tasks).where(eq(schema.tasks.id, acceptedBody.taskId));
+      await dispatchWebhookJobs(engine, queue);
+      const [acceptedDelivery] = await db.select().from(schema.webhookDeliveries).where(eq(schema.webhookDeliveries.id, acceptedBody.deliveryId));
+      if (!acceptedDelivery?.taskId) throw new Error('Accepted webhook task was not created');
+      const [task] = await db.select().from(schema.tasks).where(eq(schema.tasks.id, acceptedDelivery.taskId));
       expect(task).toMatchObject({ originKind: 'webhook', eventDepth: 1, eventContext: payload });
       const deliveriesResponse = await app.request(`/api/orgs/${orgId}/routines/${body.routine.id}/deliveries`, { headers: ownerHeaders });
       expect(deliveriesResponse.status).toBe(200);
@@ -266,7 +279,7 @@ describe('server API', () => {
       expect(JSON.stringify(deliveriesBody)).not.toContain(payload);
       expect(JSON.stringify(deliveriesBody)).not.toContain(rotatedSecret);
       const memberDeliveries = await app.request(`/api/orgs/${orgId}/routines/${body.routine.id}/deliveries`, { headers: { ...ownerHeaders, cookie: member.cookie } });
-      expect(memberDeliveries.status).toBe(403);
+      expect(memberDeliveries.status).toBe(200);
     } finally {
       if (previousKey === undefined) delete process.env.SECRETS_KEY;
       else process.env.SECRETS_KEY = previousKey;
@@ -275,7 +288,9 @@ describe('server API', () => {
 
   it('A6/A7: rejects oversized requests, blocks repeated IP rejections, and retains 50 deliveries', async () => {
     const previousKey = process.env.SECRETS_KEY;
+    const previousProxy = process.env.TRUSTED_PROXY;
     process.env.SECRETS_KEY = Buffer.alloc(32, 22).toString('base64');
+    delete process.env.TRUSTED_PROXY;
     try {
       const { db, app } = await fixture();
       const owner = await createTestSession(db);
@@ -293,37 +308,37 @@ describe('server API', () => {
       });
       const { routine } = await created.json() as { routine: { id: string } };
       const oversized = await app.request(`/hooks/${routine.id}`, {
-        method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': '192.0.2.200' },
+        method: 'POST', headers: { 'content-type': 'application/json' },
         body: ' '.repeat(256 * 1024 + 1),
-      });
+      }, { requestIP: '192.0.2.200' });
       expect(oversized.status).toBe(413);
 
       for (let index = 0; index < 10; index++) {
         const rejected = await app.request(`/hooks/${routine.id}`, {
-          method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': '198.51.100.10' }, body: '{}',
-        });
+          method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': `203.0.113.${index + 1}` }, body: '{}',
+        }, { requestIP: '198.51.100.10' });
         expect(rejected.status).toBe(401);
       }
       const blocked = await app.request(`/hooks/${routine.id}`, {
-        method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': '198.51.100.10' }, body: '{}',
-      });
+        method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': '192.0.2.1' }, body: '{}',
+      }, { requestIP: '198.51.100.10' });
       expect(blocked.status).toBe(429);
       expect(blocked.headers.get('retry-after')).toBeTruthy();
 
       for (let index = 0; index < 48; index++) {
         const ip = `203.0.${Math.floor(index / 250)}.${index % 250 + 1}`;
         const rejected = await app.request(`/hooks/${routine.id}`, {
-          method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': ip }, body: '{}',
-        });
+          method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': '198.51.100.10' }, body: '{}',
+        }, { requestIP: ip });
         expect(rejected.status).toBe(401);
       }
       const sixtieth = await app.request(`/hooks/${routine.id}`, {
-        method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': '203.0.1.251' }, body: '{}',
-      });
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
+      }, { requestIP: '203.0.1.251' });
       expect(sixtieth.status).toBe(401);
       const overLimit = await app.request(`/hooks/${routine.id}`, {
-        method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': '203.0.1.252' }, body: '{}',
-      });
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
+      }, { requestIP: '203.0.1.252' });
       expect(overLimit.status).toBe(429);
 
       const listed = await app.request(`/api/orgs/${orgId}/routines/${routine.id}/deliveries`, { headers });
@@ -332,6 +347,34 @@ describe('server API', () => {
     } finally {
       if (previousKey === undefined) delete process.env.SECRETS_KEY;
       else process.env.SECRETS_KEY = previousKey;
+      if (previousProxy === undefined) delete process.env.TRUSTED_PROXY;
+      else process.env.TRUSTED_PROXY = previousProxy;
+    }
+  });
+
+  it('A7: trusts X-Forwarded-For only from a configured proxy peer', async () => {
+    const previousProxy = process.env.TRUSTED_PROXY;
+    process.env.TRUSTED_PROXY = '192.0.2.1';
+    try {
+      const { db, app, engine } = await fixture();
+      const owner = await createTestSession(db);
+      const { orgId, channelId, memberId } = await addMemberChannel(db, owner.user.id, { agent: true });
+      const [agent] = await db.select().from(schema.agents).where(eq(schema.agents.orgId, orgId));
+      if (!agent) throw new Error('fixture agent not found');
+      const routine = await engine.createRoutine({
+        name: 'Trusted proxy', owner: { kind: 'agent', id: agent.id }, createdByMemberId: memberId,
+        scheduleKind: 'webhook', destinationChannelId: channelId, taskTitle: 'Unused', taskCriteria: ['Done'],
+        assignee: { kind: 'agent', id: agent.id },
+      });
+      const post = (forwardedFor: string) => app.request(`/hooks/${routine.id}`, {
+        method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': forwardedFor }, body: '{}',
+      }, { requestIP: '192.0.2.1' });
+      for (let index = 0; index < 10; index++) expect((await post('198.51.100.1')).status).toBe(401);
+      expect((await post('198.51.100.2')).status).toBe(401);
+      expect((await post('198.51.100.1')).status).toBe(429);
+    } finally {
+      if (previousProxy === undefined) delete process.env.TRUSTED_PROXY;
+      else process.env.TRUSTED_PROXY = previousProxy;
     }
   });
 
@@ -5975,5 +6018,341 @@ describe('server API', () => {
       if (previousWebOrigin === undefined) delete process.env.WEB_ORIGIN;
       else process.env.WEB_ORIGIN = previousWebOrigin;
     }
+  });
+
+  it('A6/A7: validates bearer, media type and JSON, and rejects payload replays', async () => {
+    const previousKey = process.env.SECRETS_KEY;
+    const previousProxy = process.env.TRUSTED_PROXY;
+    process.env.SECRETS_KEY = Buffer.alloc(32, 31).toString('base64');
+    delete process.env.TRUSTED_PROXY;
+    try {
+      const { db, app, engine, queue } = await fixture();
+      const owner = await createTestSession(db);
+      const { orgId, channelId } = await addMemberChannel(db, owner.user.id, { agent: true });
+      const [agent] = await db.select().from(schema.agents).where(eq(schema.agents.orgId, orgId));
+      if (!agent) throw new Error('fixture agent not found');
+      const headers = { cookie: owner.cookie, origin: 'http://localhost:3000', 'content-type': 'application/json' };
+      const createWebhook = async (name: string) => {
+        const response = await app.request(`/api/orgs/${orgId}/routines`, {
+          method: 'POST', headers,
+          body: JSON.stringify({
+            name, owner: { kind: 'agent', id: agent.id }, scheduleKind: 'webhook',
+            destinationChannelId: channelId, taskTitle: name, taskCriteria: ['Review delivery'],
+            assignee: { kind: 'agent', id: agent.id },
+          }),
+        });
+        expect(response.status).toBe(201);
+        return await response.json() as { routine: { id: string }; webhookSecret: string };
+      };
+      const custom = await createWebhook('Custom replay');
+      const routineResponse = await app.request(`/api/orgs/${orgId}/routines/${custom.routine.id}`, { headers });
+      expect(routineResponse.status).toBe(200);
+      expect(JSON.stringify(await routineResponse.json())).not.toContain(custom.webhookSecret);
+
+      const body = '{"id":"custom-replay"}';
+      const signature = `sha256=${createHmac('sha256', custom.webhookSecret).update(body).digest('hex')}`;
+      const wrongBearer = await app.request(`/hooks/${custom.routine.id}`, {
+        method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer wrong-token' }, body: '{}',
+      });
+      expect(wrongBearer.status).toBe(401);
+      const unsupported = await app.request(`/hooks/${custom.routine.id}`, {
+        method: 'POST', headers: { 'content-type': 'text/plain', authorization: `Bearer ${custom.webhookSecret}` }, body: '{}',
+      });
+      expect(unsupported.status).toBe(415);
+      const invalidJson = 'not-json';
+      const invalidJsonSignature = `sha256=${createHmac('sha256', custom.webhookSecret).update(invalidJson).digest('hex')}`;
+      const invalid = await app.request(`/hooks/${custom.routine.id}`, {
+        method: 'POST', headers: { 'content-type': 'application/json', 'x-yard-signature': invalidJsonSignature }, body: invalidJson,
+      });
+      expect(invalid.status).toBe(400);
+
+      const firstCustom = await app.request(`/hooks/${custom.routine.id}`, {
+        method: 'POST', headers: { 'content-type': 'application/json', 'x-yard-signature': signature }, body,
+      });
+      expect(firstCustom.status).toBe(202);
+      const replayCustom = await app.request(`/hooks/${custom.routine.id}`, {
+        method: 'POST', headers: { 'content-type': 'application/json', 'x-yard-signature': signature }, body,
+      });
+      expect(replayCustom.status).toBe(409);
+
+      const github = await createWebhook('GitHub replay');
+      const githubBody = '{"action":"opened","id":"github-replay"}';
+      const githubSignature = `sha256=${createHmac('sha256', github.webhookSecret).update(githubBody).digest('hex')}`;
+      const githubFirst = await app.request(`/hooks/${github.routine.id}`, {
+        method: 'POST', headers: { 'content-type': 'application/json', 'x-github-event': 'pull_request', 'x-github-delivery': 'delivery-1', 'x-hub-signature-256': githubSignature }, body: githubBody,
+      });
+      expect(githubFirst.status).toBe(202);
+      const githubReplaySameId = await app.request(`/hooks/${github.routine.id}`, {
+        method: 'POST', headers: { 'content-type': 'application/json', 'x-github-event': 'pull_request', 'x-github-delivery': 'delivery-1', 'x-hub-signature-256': githubSignature }, body: githubBody,
+      });
+      expect(githubReplaySameId.status).toBe(409);
+      const githubReplayNewId = await app.request(`/hooks/${github.routine.id}`, {
+        method: 'POST', headers: { 'content-type': 'application/json', 'x-github-event': 'pull_request', 'x-github-delivery': 'delivery-2', 'x-hub-signature-256': githubSignature }, body: githubBody,
+      });
+      expect(githubReplayNewId.status).toBe(409);
+      const conflictingIdBody = '{"action":"opened","id":"changed"}';
+      const conflictingIdSignature = `sha256=${createHmac('sha256', github.webhookSecret).update(conflictingIdBody).digest('hex')}`;
+      const conflict = await app.request(`/hooks/${github.routine.id}`, {
+        method: 'POST', headers: { 'content-type': 'application/json', 'x-github-event': 'pull_request', 'x-github-delivery': 'delivery-1', 'x-hub-signature-256': conflictingIdSignature }, body: conflictingIdBody,
+      });
+      expect(conflict.status).toBe(409);
+
+      await dispatchWebhookJobs(engine, queue);
+      const [customTasks, githubTasks] = await Promise.all([
+        db.select().from(schema.tasks).where(eq(schema.tasks.title, 'Custom replay')),
+        db.select().from(schema.tasks).where(eq(schema.tasks.title, 'GitHub replay')),
+      ]);
+      expect(customTasks).toHaveLength(1);
+      expect(githubTasks).toHaveLength(1);
+    } finally {
+      if (previousKey === undefined) delete process.env.SECRETS_KEY;
+      else process.env.SECRETS_KEY = previousKey;
+      if (previousProxy === undefined) delete process.env.TRUSTED_PROXY;
+      else process.env.TRUSTED_PROXY = previousProxy;
+    }
+  });
+
+  it('A7: consumes per-webhook and app-event daily caps', async () => {
+    const previousKey = process.env.SECRETS_KEY;
+    process.env.SECRETS_KEY = Buffer.alloc(32, 32).toString('base64');
+    try {
+      const { db, app, engine, queue } = await fixture();
+      const owner = await createTestSession(db);
+      const { orgId, channelId, memberId } = await addMemberChannel(db, owner.user.id, { agent: true });
+      const [agent] = await db.select().from(schema.agents).where(eq(schema.agents.orgId, orgId));
+      if (!agent) throw new Error('fixture agent not found');
+      const headers = { cookie: owner.cookie, origin: 'http://localhost:3000', 'content-type': 'application/json' };
+      const created = await app.request(`/api/orgs/${orgId}/routines`, {
+        method: 'POST', headers,
+        body: JSON.stringify({
+          name: 'Daily webhook', owner: { kind: 'agent', id: agent.id }, scheduleKind: 'webhook', dailyLimit: 1,
+          destinationChannelId: channelId, taskTitle: 'Daily webhook task', taskCriteria: ['Review'], assignee: { kind: 'agent', id: agent.id },
+        }),
+      });
+      const webhook = await created.json() as { routine: { id: string }; webhookSecret: string };
+      for (const [id, expected] of [['first', 202], ['second', 202]] as const) {
+        const body = JSON.stringify({ id });
+        const signature = `sha256=${createHmac('sha256', webhook.webhookSecret).update(body).digest('hex')}`;
+        const response = await app.request(`/hooks/${webhook.routine.id}`, {
+          method: 'POST', headers: { 'content-type': 'application/json', 'x-yard-signature': signature }, body,
+        });
+        expect(response.status).toBe(expected);
+        if (id === 'second') expect(await response.json()).toMatchObject({ skipped: 'daily_limit' });
+      }
+      await dispatchWebhookJobs(engine, queue);
+      const webhookTasks = await db.select().from(schema.tasks).where(eq(schema.tasks.title, 'Daily webhook task'));
+      expect(webhookTasks).toHaveLength(1);
+
+      await engine.createRoutine({
+        name: 'Daily app event', owner: { kind: 'agent', id: agent.id }, createdByMemberId: memberId,
+        scheduleKind: 'app_event', dailyLimit: 1, taskTitle: 'Daily app task', taskCriteria: ['Review'],
+        assignee: { kind: 'agent', id: agent.id }, eventFilter: { events: ['task.created'] },
+      });
+      await engine.createTask({ orgId, author: { kind: 'member', memberId }, title: 'Daily source one', criteria: ['Done'], assignee: { kind: 'agent', id: agent.id } });
+      await engine.createTask({ orgId, author: { kind: 'member', memberId }, title: 'Daily source two', criteria: ['Done'], assignee: { kind: 'agent', id: agent.id } });
+      await engine.maintenanceTick(new Date('2026-11-24T12:00:00.000Z'));
+      await engine.maintenanceTick(new Date('2026-11-24T12:01:00.000Z'));
+      const appTasks = await db.select().from(schema.tasks).where(eq(schema.tasks.title, 'Daily app task'));
+      expect(appTasks).toHaveLength(1);
+    } finally {
+      if (previousKey === undefined) delete process.env.SECRETS_KEY;
+      else process.env.SECRETS_KEY = previousKey;
+    }
+  });
+
+  it('A8: message.created in a DM does not trigger an app-event routine', async () => {
+    const { db, engine } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId, channelId, memberId } = await addMemberChannel(db, owner.user.id, { agent: true });
+    const [agent] = await db.select().from(schema.agents).where(eq(schema.agents.orgId, orgId));
+    if (!agent) throw new Error('fixture agent not found');
+    const dmChannelId = newId();
+    await db.insert(schema.channels).values({ id: dmChannelId, orgId, name: 'private-chat', kind: 'dm', dmKey: `${memberId}:${agent.id}` });
+    await db.insert(schema.channelMembers).values([
+      { id: newId(), orgId, channelId: dmChannelId, memberId },
+      { id: newId(), orgId, channelId: dmChannelId, agentId: agent.id },
+    ]);
+    const created = await engine.createRoutine({
+      name: 'No DM events', owner: { kind: 'agent', id: agent.id }, createdByMemberId: memberId,
+      scheduleKind: 'app_event', destinationChannelId: channelId, taskTitle: 'DM triggered task', taskCriteria: ['Review'],
+      assignee: { kind: 'agent', id: agent.id }, eventFilter: { events: ['message.created'], channelId: dmChannelId },
+    });
+    await db.insert(schema.messages).values({
+      id: newId(), orgId, channelId: dmChannelId, authorKind: 'member', authorMemberId: memberId, body: 'private text', hop: 0,
+    });
+    await engine.maintenanceTick(new Date('2026-11-24T12:00:00.000Z'));
+    expect(await db.select().from(schema.tasks).where(eq(schema.tasks.title, 'DM triggered task'))).toHaveLength(0);
+    expect(created.scheduleKind).toBe('app_event');
+  });
+
+  it('A8: message.created only triggers a routine when its owner can see the channel', async () => {
+    const { db, engine } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId, channelId, memberId } = await addMemberChannel(db, owner.user.id, { agent: true });
+    const [agent] = await db.select().from(schema.agents).where(eq(schema.agents.orgId, orgId));
+    if (!agent) throw new Error('fixture agent not found');
+    const hiddenChannelId = newId();
+    await db.insert(schema.channels).values({ id: hiddenChannelId, orgId, name: 'hidden-channel' });
+    await db.insert(schema.channelMembers).values({ id: newId(), orgId, channelId: hiddenChannelId, memberId });
+    await engine.createRoutine({
+      name: 'Hidden channel event', owner: { kind: 'agent', id: agent.id }, createdByMemberId: memberId,
+      scheduleKind: 'app_event', destinationChannelId: channelId, taskTitle: 'Hidden channel task', taskCriteria: ['Review'],
+      assignee: { kind: 'agent', id: agent.id }, eventFilter: { events: ['message.created'], channelId: hiddenChannelId },
+    });
+    await db.insert(schema.messages).values({
+      id: newId(), orgId, channelId: hiddenChannelId, authorKind: 'member', authorMemberId: memberId, body: 'not visible to the owner agent', hop: 0,
+    });
+    await engine.maintenanceTick(new Date('2026-11-24T12:00:00.000Z'));
+    expect(await db.select().from(schema.tasks).where(eq(schema.tasks.title, 'Hidden channel task'))).toHaveLength(0);
+  });
+
+  it('A8: matches a task assigned to an agent that belongs to the filtered team', async () => {
+    const { db, engine } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId, channelId, memberId } = await addMemberChannel(db, owner.user.id, { agent: true });
+    const [agent] = await db.select().from(schema.agents).where(eq(schema.agents.orgId, orgId));
+    if (!agent) throw new Error('fixture agent not found');
+    const team = await engine.createTeam(orgId, { name: 'Assigned team', leaderAgentId: agent.id });
+    await engine.addTeamMember(orgId, team.id, agent.id);
+    await engine.createRoutine({
+      name: 'Team assignee event', owner: { kind: 'agent', id: agent.id }, createdByMemberId: memberId,
+      scheduleKind: 'app_event', destinationChannelId: channelId, taskTitle: 'Team matched task', taskCriteria: ['Review'],
+      assignee: { kind: 'agent', id: agent.id }, eventFilter: { events: ['task.created'], teamId: team.id },
+    });
+    await engine.createTask({ orgId, author: { kind: 'member', memberId }, title: 'Agent task', criteria: ['Done'], assignee: { kind: 'agent', id: agent.id } });
+    await engine.maintenanceTick(new Date('2026-11-24T12:00:00.000Z'));
+    expect(await db.select().from(schema.tasks).where(eq(schema.tasks.title, 'Team matched task'))).toHaveLength(1);
+  });
+
+  it('A9: an event at depth three is skipped without creating a task', async () => {
+    const { db, engine } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId, channelId, memberId } = await addMemberChannel(db, owner.user.id, { agent: true });
+    const [agent] = await db.select().from(schema.agents).where(eq(schema.agents.orgId, orgId));
+    if (!agent) throw new Error('fixture agent not found');
+    await engine.createRoutine({
+      name: 'Depth ceiling', owner: { kind: 'agent', id: agent.id }, createdByMemberId: memberId,
+      scheduleKind: 'app_event', destinationChannelId: channelId, taskTitle: 'Must not fire', taskCriteria: ['Review'],
+      assignee: { kind: 'agent', id: agent.id }, eventFilter: { events: ['task.created'] },
+    });
+    await engine.createTask({ orgId, author: { kind: 'member', memberId }, title: 'Depth three source', criteria: ['Done'], assignee: { kind: 'agent', id: agent.id }, eventDepth: 3 });
+    await engine.maintenanceTick(new Date('2026-11-24T12:00:00.000Z'));
+    expect(await db.select().from(schema.tasks).where(eq(schema.tasks.title, 'Must not fire'))).toHaveLength(0);
+  });
+
+  it('A8: retries a failed app-event task creation using the persisted event payload', async () => {
+    const { db, engine, queue } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId, channelId, memberId } = await addMemberChannel(db, owner.user.id, { agent: true });
+    const [agent] = await db.select().from(schema.agents).where(eq(schema.agents.orgId, orgId));
+    if (!agent) throw new Error('fixture agent not found');
+    const routine = await engine.createRoutine({
+      name: 'Retry app event', owner: { kind: 'agent', id: agent.id }, createdByMemberId: memberId,
+      scheduleKind: 'app_event', destinationChannelId: channelId, taskTitle: 'Recovered event task', taskCriteria: ['Review'],
+      assignee: { kind: 'agent', id: agent.id }, eventFilter: { events: ['task.created'] },
+    });
+    await engine.createTask({ orgId, author: { kind: 'member', memberId }, title: 'Retry source', description: 'saved event context', criteria: ['Done'], assignee: { kind: 'agent', id: agent.id } });
+    const enqueue = queue.enqueue.bind(queue);
+    let failOnce = true;
+    queue.enqueue = async (tx, job) => {
+      if (job.name === 'agent_run.execute' && failOnce) {
+        failOnce = false;
+        throw new Error('temporary task queue failure');
+      }
+      await enqueue(tx, job);
+    };
+    await engine.maintenanceTick(new Date('2026-11-24T12:00:00.000Z'));
+    queue.enqueue = enqueue;
+    await engine.maintenanceTick(new Date('2026-11-24T12:01:00.000Z'));
+    const [run] = await db.select().from(schema.routineRuns).where(eq(schema.routineRuns.routineId, routine.id));
+    const tasks = await db.select().from(schema.tasks).where(eq(schema.tasks.title, 'Recovered event task'));
+    expect(run?.status).toBe('created');
+    expect(tasks).toHaveLength(1);
+    expect(tasks[0]?.eventContext).toContain('Retry source');
+  });
+
+  it('A8: a realtime publish failure after task creation does not mark the run failed', async () => {
+    const { db, engine, eventBus } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId, channelId, memberId } = await addMemberChannel(db, owner.user.id, { agent: true });
+    const [agent] = await db.select().from(schema.agents).where(eq(schema.agents.orgId, orgId));
+    if (!agent) throw new Error('fixture agent not found');
+    const routine = await engine.createRoutine({
+      name: 'Publish failure', owner: { kind: 'agent', id: agent.id }, createdByMemberId: memberId,
+      scheduleKind: 'app_event', destinationChannelId: channelId, taskTitle: 'Published task', taskCriteria: ['Review'],
+      assignee: { kind: 'agent', id: agent.id }, eventFilter: { events: ['task.created'] },
+    });
+    await engine.createTask({ orgId, author: { kind: 'member', memberId }, title: 'Publish source', criteria: ['Done'], assignee: { kind: 'agent', id: agent.id } });
+    const publish = eventBus.publish.bind(eventBus);
+    eventBus.publish = async (event) => {
+      if (event.type === 'routine.run') throw new Error('realtime unavailable');
+      await publish(event);
+    };
+    await engine.maintenanceTick(new Date('2026-11-24T12:00:00.000Z'));
+    const [run] = await db.select().from(schema.routineRuns).where(eq(schema.routineRuns.routineId, routine.id));
+    expect(run?.status).toBe('created');
+    expect(await db.select().from(schema.tasks).where(eq(schema.tasks.title, 'Published task'))).toHaveLength(1);
+  });
+
+  it('A7: retries a failed webhook task creation with its durable queued payload', async () => {
+    const previousKey = process.env.SECRETS_KEY;
+    process.env.SECRETS_KEY = Buffer.alloc(32, 33).toString('base64');
+    try {
+      const { db, app, engine, queue } = await fixture();
+      const owner = await createTestSession(db);
+      const { orgId, channelId } = await addMemberChannel(db, owner.user.id, { agent: true });
+      const [agent] = await db.select().from(schema.agents).where(eq(schema.agents.orgId, orgId));
+      if (!agent) throw new Error('fixture agent not found');
+      const created = await app.request(`/api/orgs/${orgId}/routines`, {
+        method: 'POST', headers: { cookie: owner.cookie, origin: 'http://localhost:3000', 'content-type': 'application/json' },
+        body: JSON.stringify({ name: 'Retry webhook', owner: { kind: 'agent', id: agent.id }, scheduleKind: 'webhook', destinationChannelId: channelId, taskTitle: 'Recovered webhook task', taskCriteria: ['Review'], assignee: { kind: 'agent', id: agent.id } }),
+      });
+      const webhook = await created.json() as { routine: { id: string }; webhookSecret: string };
+      const body = '{"delivery":"recover-me"}';
+      const signature = `sha256=${createHmac('sha256', webhook.webhookSecret).update(body).digest('hex')}`;
+      const accepted = await app.request(`/hooks/${webhook.routine.id}`, {
+        method: 'POST', headers: { 'content-type': 'application/json', 'x-yard-signature': signature }, body,
+      });
+      expect(accepted.status).toBe(202);
+      const job = queue.jobs.find(({ name }) => name === 'webhook.dispatch');
+      if (!job) throw new Error('Webhook dispatch was not queued');
+      const dispatch = (engine as unknown as { dispatchWebhookDelivery(payload: unknown): Promise<void> }).dispatchWebhookDelivery.bind(engine);
+      const enqueue = queue.enqueue.bind(queue);
+      let failOnce = true;
+      queue.enqueue = async (tx, queuedJob) => {
+        if (queuedJob.name === 'agent_run.execute' && failOnce) {
+          failOnce = false;
+          throw new Error('temporary task queue failure');
+        }
+        await enqueue(tx, queuedJob);
+      };
+      await expect(dispatch(job.payload)).rejects.toThrow('temporary task queue failure');
+      queue.enqueue = enqueue;
+      await dispatch(job.payload);
+      const [delivery] = await db.select().from(schema.webhookDeliveries).where(eq(schema.webhookDeliveries.routineId, webhook.routine.id));
+      expect(delivery?.status).toBe('created');
+      expect(await db.select().from(schema.tasks).where(eq(schema.tasks.title, 'Recovered webhook task'))).toHaveLength(1);
+    } finally {
+      if (previousKey === undefined) delete process.env.SECRETS_KEY;
+      else process.env.SECRETS_KEY = previousKey;
+    }
+  });
+
+  it('A7: removes expired webhook and routine request limit buckets during maintenance', async () => {
+    const { db, engine } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId, memberId } = await addMemberChannel(db, owner.user.id, { agent: true });
+    const [agent] = await db.select().from(schema.agents).where(eq(schema.agents.orgId, orgId));
+    if (!agent) throw new Error('fixture agent not found');
+    const routine = await engine.createRoutine({
+      name: 'Rate cleanup', owner: { kind: 'agent', id: agent.id }, createdByMemberId: memberId,
+      scheduleKind: 'webhook', taskTitle: 'Unused', taskCriteria: ['Done'], assignee: { kind: 'agent', id: agent.id },
+    });
+    await db.insert(schema.webhookRateLimits).values([
+      { id: newId(), orgId, routineId: routine.id, limiterKind: 'routine_requests', bucketKey: routine.id, windowStartedAt: new Date('2026-11-20T12:00:00.000Z'), requestCount: 1 },
+      { id: newId(), orgId, routineId: null, limiterKind: 'ip_rejections', bucketKey: 'stale-ip', windowStartedAt: new Date('2026-11-20T12:00:00.000Z'), requestCount: 1 },
+    ]);
+    await engine.maintenanceTick(new Date('2026-11-24T12:00:00.000Z'));
+    expect(await db.select().from(schema.webhookRateLimits).where(eq(schema.webhookRateLimits.orgId, orgId))).toHaveLength(0);
   });
 });

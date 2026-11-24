@@ -2922,6 +2922,61 @@ it('A6: repasse acima do hop 4 publica a mensagem sem acordar agente', async () 
   }
 });
 
+it('A9: tarefa criada por agente herda a profundidade e encerra o ciclo em 3', async () => {
+  const f = await createEngineFixture();
+  try {
+    const root = await f.engine.createTask({
+      orgId: f.orgId,
+      channelId: f.channelId,
+      author: { kind: 'member', memberId: f.memberId },
+      title: 'Root at depth two',
+      criteria: ['Done'],
+      assignee: { kind: 'agent', id: f.yardieId },
+      eventDepth: 2,
+    });
+    const runId = f.queue.jobs.find((job) => job.name === 'agent_run.execute')?.payload.runId;
+    if (!runId) throw new Error('Task run was not queued');
+    await f.db.update(schema.agentRuns).set({ status: 'running' }).where(eq(schema.agentRuns.id, runId));
+    const ctx: TurnCtx = {
+      orgId: f.orgId,
+      runId,
+      agentId: f.yardieId,
+      channelId: f.channelId,
+      triggerMemberId: f.memberId,
+      turnSeq: 1,
+    };
+    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish() {} } });
+
+    await f.engine.maintenanceTick(new Date('2026-11-24T12:00:00.000Z'));
+    await f.engine.createRoutine({
+      name: 'Stop at three',
+      owner: { kind: 'agent', id: f.yardieId },
+      createdByMemberId: f.memberId,
+      scheduleKind: 'app_event',
+      taskTitle: 'Generated at depth three',
+      taskCriteria: ['Done'],
+      assignee: { kind: 'agent', id: f.yardieId },
+      eventFilter: { events: ['task.created'], agentId: f.yardieId },
+    });
+    const created = await gateway.call(ctx, {
+      name: 'create_task',
+      input: { title: 'Created by agent', criteria: ['Done'], assignee: 'yardie' },
+    });
+    expect(created.isError).toBe(false);
+
+    await f.engine.maintenanceTick(new Date('2026-11-24T12:01:00.000Z'));
+    await f.engine.maintenanceTick(new Date('2026-11-24T12:02:00.000Z'));
+    const child = await f.db.select().from(schema.tasks).where(eq(schema.tasks.title, 'Created by agent'));
+    const generated = await f.db.select().from(schema.tasks).where(eq(schema.tasks.title, 'Generated at depth three'));
+    expect(child).toHaveLength(1);
+    expect(child[0]?.eventDepth).toBe(2);
+    expect(generated).toHaveLength(1);
+    expect(generated[0]?.eventDepth).toBe(3);
+  } finally {
+    await f.close();
+  }
+});
+
 it('A6: anti-loop não reativa agente já executado e bloqueia o canal atual', async () => {
   const f = await createEngineFixture();
   try {
