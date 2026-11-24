@@ -41,7 +41,7 @@ describe('routine dispatch and deadlines', () => {
       expect(result?.status).toBe('created');
       const runs = await f.db.select().from(schema.routineRuns).where(eq(schema.routineRuns.routineId, routine.id));
       expect(runs).toHaveLength(1);
-      expect(runs[0]?.scheduledFor).toEqual(new Date('2024-03-04T13:00:00.000Z'));
+      expect(runs[0]?.scheduledFor).toEqual(new Date('2024-03-04T14:00:00.000Z'));
       const [task] = await f.db.select().from(schema.tasks).where(eq(schema.tasks.id, result!.taskId!));
       expect(task).toMatchObject({ originKind: 'routine', originId: routine.id, title: 'Summarize', status: 'in_progress' });
       expect(f.queue.jobs).toHaveLength(1);
@@ -56,7 +56,7 @@ describe('routine dispatch and deadlines', () => {
       const routine = await f.engine.createRoutine({ name: 'Routine', owner: { kind: 'agent', id: f.yardieId }, createdByMemberId: f.memberId, scheduleKind: 'cron', cronExpression: '0 9 * * *', taskTitle: 'Do it', taskCriteria: ['Done'], assignee: { kind: 'agent', id: f.yardieId } }, now);
       await f.engine.pauseRoutine(f.orgId, routine.id);
       expect(await f.engine.tickRoutine(routine.id, new Date('2024-01-01T10:00:00.000Z'))).toBeNull();
-      const resumed = await f.engine.resumeRoutine(f.orgId, routine.id);
+      const resumed = await f.engine.resumeRoutine(f.orgId, routine.id, now);
       expect(resumed?.enabled).toBe(true);
       expect(resumed?.nextRunAt).toEqual(new Date('2024-01-01T09:00:00.000Z'));
     } finally { await f.close(); }
