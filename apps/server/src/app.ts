@@ -506,7 +506,7 @@ const skillCreateInput = z
   .strict();
 const skillPatchInput = z
   .object({
-    name: z.string().trim().min(1).max(200).regex(skillSlug).optional(),
+    name: z.string().trim().min(1).max(200).optional(),
     whenToUse: z.string().trim().min(1).max(2000).optional(),
     instructionsMarkdown: z.string().max(100_000).optional(),
   })
@@ -2590,6 +2590,8 @@ export function createApp({
     const orgId = c.req.param('orgId');
     if (!orgId)
       throw new HttpError(400, 'invalid_body', 'Organization is required');
+    if (!skillSlug.test(imported.name))
+      throw new HttpError(400, 'invalid_body', 'Invalid skill name');
     if (!(await validateSkillTargets(orgId, 'agents', [], agentIds)))
       throw new HttpError(
         400,
@@ -2770,6 +2772,12 @@ export function createApp({
         .for('update');
       if (!existing)
         throw new HttpError(404, 'not_found', 'Skill not found');
+      if (
+        body.data.name !== undefined &&
+        body.data.name !== existing.name &&
+        !skillSlug.test(body.data.name)
+      )
+        throw new HttpError(400, 'invalid_body', 'Invalid skill name');
       const nextName = body.data.name ?? existing.name;
       const nextWhenToUse = body.data.whenToUse ?? existing.whenToUse;
       const nextInstructions =
@@ -2780,13 +2788,12 @@ export function createApp({
         })
         .from(schema.skillFiles)
         .where(eq(schema.skillFiles.skillId, skillId));
-      if (existing.scope === 'agents')
-        validateSkillPackageSize(
-          nextName,
-          nextWhenToUse,
-          nextInstructions,
-          stored?.size ?? 0,
-        );
+      validateSkillPackageSize(
+        nextName,
+        nextWhenToUse,
+        nextInstructions,
+        existing.scope === 'agents' ? stored?.size ?? 0 : 0,
+      );
       const [updated] = await tx
         .update(schema.skills)
         .set({ ...body.data, updatedAt: new Date() })
@@ -3050,6 +3057,20 @@ export function createApp({
             .values({ id: fileId, skillId, name, content });
         });
       } else {
+        const existingFiles = await db
+          .select({ name: schema.skillFiles.name })
+          .from(schema.skillFiles)
+          .where(eq(schema.skillFiles.skillId, skillId));
+        if (
+          existingFiles.some(
+            (file) => file.name.toLowerCase() === name.toLowerCase(),
+          )
+        )
+          throw new HttpError(
+            409,
+            'already_exists',
+            'Attachment name already exists',
+          );
         await db.insert(schema.skillFiles).values({
           id: fileId,
           skillId,
@@ -3059,11 +3080,23 @@ export function createApp({
       }
     } catch (error) {
       if (error instanceof HttpError) throw error;
-      throw new HttpError(
-        409,
-        'already_exists',
-        'Attachment name already exists',
-      );
+      const databaseError = error as {
+        code?: unknown;
+        constraint?: unknown;
+        cause?: { code?: unknown; constraint?: unknown };
+      };
+      if (
+        (databaseError.code === '23505' ||
+          databaseError.cause?.code === '23505') &&
+        (databaseError.constraint ?? databaseError.cause?.constraint) ===
+          'skill_files_skill_name_unique'
+      )
+        throw new HttpError(
+          409,
+          'already_exists',
+          'Attachment name already exists',
+        );
+      throw error;
     }
     await publishTeamEvent({ type: 'skill.updated', orgId, skillId });
     return c.json({ id: fileId, name, size: content.byteLength }, 201);

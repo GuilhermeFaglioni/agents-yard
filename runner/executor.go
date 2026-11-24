@@ -350,9 +350,13 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 					}
 				}
 			}
-			unlockTurnSkills := workspace.LockTurnSkills(
+			agentSkillsRoot, pathErr := filepath.Abs(
 				filepath.Join(runnerHome, "orgs", turn.OrgID, "agents", turn.Agent.ID),
 			)
+			if pathErr != nil {
+				return failTurn("protocol", "invalid agent workspace path", false)
+			}
+			unlockTurnSkills := workspace.LockTurnSkills(agentSkillsRoot)
 			defer unlockTurnSkills()
 			var warning *workspace.MigrationWarning
 			workDir, addDirs, taskDirs, warning, err = workspace.PrepareExecution(
@@ -360,6 +364,15 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 			)
 			if err != nil {
 				return failTurn("protocol", err.Error(), false)
+			}
+			resolvedWorkDir, pathErr := filepath.Abs(workDir)
+			if pathErr != nil {
+				return failTurn("protocol", "invalid work directory", false)
+			}
+			// The org-agent lock already covers this path when the agent owns the cwd.
+			if filepath.Clean(resolvedWorkDir) != filepath.Clean(agentSkillsRoot) {
+				unlockWorkDirSkills := workspace.LockTurnSkills(resolvedWorkDir)
+				defer unlockWorkDirSkills()
 			}
 			if err := workspace.CleanTurnSkills(workDir, nil); err != nil {
 				return failTurn("protocol", err.Error(), false)
@@ -911,7 +924,10 @@ func createSandboxSettingsFileModeForTurn(orgID, agentID string, verify bool, wr
 	denyRead = expanded
 	if orgID != "" {
 		orgsRoot := filepath.Join(runnerHome, "orgs")
-		orgs, _ := os.ReadDir(orgsRoot)
+		orgs, err := os.ReadDir(orgsRoot)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return "", fmt.Errorf("sandbox: cannot read organization directories: %w", err)
+		}
 		for _, org := range orgs {
 			if org.Name() != orgID {
 				denyRead = append(denyRead, filepath.Join(orgsRoot, org.Name()))
@@ -919,7 +935,10 @@ func createSandboxSettingsFileModeForTurn(orgID, agentID string, verify bool, wr
 		}
 		denyRead = append(denyRead, filepath.Join(orgsRoot, orgID, "skills"))
 		agentsRoot := filepath.Join(orgsRoot, orgID, "agents")
-		agentEntries, _ := os.ReadDir(agentsRoot)
+		agentEntries, err := os.ReadDir(agentsRoot)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return "", fmt.Errorf("sandbox: cannot read agent directories: %w", err)
+		}
 		for _, entry := range agentEntries {
 			if entry.Name() != agentID {
 				denyRead = append(denyRead, filepath.Join(agentsRoot, entry.Name()))

@@ -670,18 +670,25 @@ export async function publishTaskCheckup(
     )
       return null;
     const prior = await tx
-      .select({ data: schema.taskEvents.data })
+      .select({ seq: schema.taskEvents.seq, data: schema.taskEvents.data })
       .from(schema.taskEvents)
       .where(
         and(
           eq(schema.taskEvents.taskId, taskId),
           eq(schema.taskEvents.kind, 'run_summary'),
         ),
-      );
+      )
+      .orderBy(asc(schema.taskEvents.seq));
     const priorForRun = prior.find(
-      ({ data }) =>
-        (data as { runId?: string; checkpoint?: number }).runId === runId &&
-        (data as { checkpoint?: number }).checkpoint === checkpoint,
+      ({ data }) => {
+        const summary = data as { runId?: string; checkpoint?: unknown };
+        return (
+          summary.runId === runId &&
+          typeof summary.checkpoint === 'number' &&
+          Number.isFinite(summary.checkpoint) &&
+          summary.checkpoint === checkpoint
+        );
+      },
     )?.data as
       | { runId: string; throughSeq: number; checkpoint: number }
       | undefined;
@@ -691,6 +698,11 @@ export async function publishTaskCheckup(
           data as { runId?: string; checkpoint?: number; throughSeq?: number },
       )
       .filter((data) => data.runId === runId)
+      .filter(
+        (data) =>
+          typeof data.checkpoint === 'number' &&
+          Number.isFinite(data.checkpoint),
+      )
       .sort((a, b) => (b.checkpoint ?? 0) - (a.checkpoint ?? 0))[0];
     const highestCheckpoint = lastForRun?.checkpoint ?? 0;
     const enqueueCheckpoint = async (nextCheckpoint: number) => {
