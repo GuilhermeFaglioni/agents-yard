@@ -746,6 +746,121 @@ func TestExecutorSerializesTurnsBeforePreparingTheirWorkspaces(t *testing.T) {
 	}
 }
 
+func TestExecutorIsolatesSkillsWhenDifferentAgentsShareTeamWorkdir(t *testing.T) {
+	fixture, err := os.ReadFile(filepath.Join("testdata", "claude-2.1.323-success.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := t.TempDir()
+	runnerHome := filepath.Join(base, "runner-home")
+	observedFile := filepath.Join(base, "observed")
+	releaseFile := filepath.Join(base, "release")
+	fake := filepath.Join(base, "claude")
+	script := "#!/bin/sh\n" +
+		"seen=none\n" +
+		"if [ -f .claude/skills/first-skill/SKILL.md ]; then seen=first; fi\n" +
+		"if [ -f .claude/skills/second-skill/SKILL.md ]; then\n" +
+		"  if [ \"$seen\" = first ]; then seen=both; else seen=second; fi\n" +
+		"fi\n" +
+		"echo \"$seen\" >> \"$OBSERVED_FILE\"\n" +
+		"while [ ! -e \"$RELEASE_FILE\" ]; do sleep 0.01; done\n" +
+		"cat >/dev/null\n" +
+		"printf '%s' '" + strings.ReplaceAll(string(fixture), "'", "'\\''") + "'\n"
+	if err := os.WriteFile(fake, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CLAUDE_BIN", fake)
+	t.Setenv("RUNNER_HOME", runnerHome)
+	t.Setenv("OBSERVED_FILE", observedFile)
+	t.Setenv("RELEASE_FILE", releaseFile)
+	launch := func(runID, agentID, skillID string) <-chan turnResult {
+		done := make(chan turnResult, 1)
+		go func() {
+			done <- runTurn(context.Background(), brainTurnWire{
+				OrgID: "org-1", RunID: runID,
+				Agent: brainAgentWire{ID: agentID, Handle: strings.ReplaceAll(agentID, "-", "_")},
+				CWD:   "orgs/org-1/teams/team-12345678",
+				Skills: []skillWire{{
+					ID: skillID, Name: skillID, WhenToUse: "Use this skill",
+					Files: []skillFileWire{{Path: "SKILL.md", Content: "Instructions for " + skillID}},
+				}},
+			}, func(brainEvent) error { return nil })
+		}()
+		return done
+	}
+	firstDone := launch("first-run", "agent-11111111", "first-skill")
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(observedFile); err == nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, err := os.Stat(observedFile); err != nil {
+		select {
+		case result := <-firstDone:
+			t.Fatalf("first turn ended before the fake CLI: %+v, error=%v", result, result.Error)
+		default:
+			t.Fatal("first turn did not reach the fake CLI:", err)
+		}
+	}
+	secondDone := launch("second-run", "agent-22222222", "second-skill")
+	time.Sleep(100 * time.Millisecond)
+	observed, err := os.ReadFile(observedFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(observed) != "first\n" {
+		t.Errorf("second agent entered the shared skill tree while first agent held it: %q", observed)
+	}
+	if err := os.WriteFile(releaseFile, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if result := <-firstDone; !result.OK {
+		t.Fatalf("first turn failed: %+v", result)
+	}
+	if result := <-secondDone; !result.OK {
+		t.Fatalf("second turn failed: %+v", result)
+	}
+	observed, err = os.ReadFile(observedFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(observed) != "first\nsecond\n" {
+		t.Errorf("agents saw clobbered or shared skill files: %q", observed)
+	}
+}
+
+func TestSandboxSettingsFailClosedWhenOrganizationDirectoryCannotBeRead(t *testing.T) {
+	t.Run("org list", func(t *testing.T) {
+		runnerHome := t.TempDir()
+		t.Setenv("RUNNER_HOME", runnerHome)
+		if err := os.WriteFile(filepath.Join(runnerHome, "orgs"), []byte("not a directory"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := createSandboxSettingsFileForTurn(brainTurnWire{Agent: brainAgentWire{ID: "current-agent"}}, "org-1", nil); err == nil {
+			t.Fatal("sandbox settings succeeded after ReadDir(orgs) failed")
+		}
+	})
+	t.Run("agent list", func(t *testing.T) {
+		runnerHome := t.TempDir()
+		t.Setenv("RUNNER_HOME", runnerHome)
+		orgsRoot := filepath.Join(runnerHome, "orgs")
+		if err := os.MkdirAll(orgsRoot, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(filepath.Join(orgsRoot, "org-1"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(orgsRoot, "org-1", "agents"), []byte("not a directory"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := createSandboxSettingsFileForTurn(brainTurnWire{Agent: brainAgentWire{ID: "current-agent"}}, "org-1", nil); err == nil {
+			t.Fatal("sandbox settings succeeded after ReadDir(agents) failed")
+		}
+	})
+}
+
 func TestExecutorCleansReadOnlyStaleSkillTreeLeftByCrash(t *testing.T) {
 	fixture, err := os.ReadFile(filepath.Join("testdata", "claude-2.1.323-success.jsonl"))
 	if err != nil {

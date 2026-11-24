@@ -2428,7 +2428,7 @@ it('passo 9 re-review: checkups ignore non-checkpoint summaries and bound each r
     .orderBy(desc(schema.taskEvents.seq)).limit(1);
   await fixture.db.insert(schema.taskEvents).values({
     id: newId(), orgId: fixture.orgId, taskId: task.id, seq: (lastTaskEvent?.seq ?? 0) + 1,
-    kind: 'run_summary', data: { runId: run.id, summary: 'Final result', reason: 'task' },
+    kind: 'run_summary', data: { runId: run.id, checkpoint: '1', throughSeq: 3, summary: 'Final result', reason: 'task' },
   });
   await fixture.engine.publishTaskCheckup(task.id, run.id, 1);
   const messages = await fixture.db.select().from(schema.messages).where(eq(schema.messages.taskId, task.id));

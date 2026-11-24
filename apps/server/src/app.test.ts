@@ -1252,6 +1252,23 @@ describe('server API', () => {
     const importedDto = await imported.json() as { id: string; fileNames: string[] };
     expect(importedDto.fileNames).toContain('nested/guide.txt');
 
+    const invalidImportedDirectory = new FormData();
+    invalidImportedDirectory.append('agentIds', JSON.stringify([agent.id]));
+    invalidImportedDirectory.append('paths', JSON.stringify(['SKILL.md']));
+    invalidImportedDirectory.append(
+      'files',
+      new File(['---\nname: Workspace Skill\ndescription: Review\n---\nBody'], 'upload.bin'),
+    );
+    expect(
+      (
+        await app.request(`${base}/import-directory`, {
+          method: 'POST',
+          headers,
+          body: invalidImportedDirectory,
+        })
+      ).status,
+    ).toBe(400);
+
     await db.insert(schema.skillFiles).values(Array.from({ length: 99 }, (_, index) => ({
       id: newId(), skillId: importedDto.id, name: `extra/${index}.txt`, content: Buffer.from('x'),
     })));
@@ -1293,13 +1310,18 @@ describe('server API', () => {
     });
     expect(duplicateEditorField.status).toBe(400);
 
-    const workspaceSkill = await app.request(base, {
-      method: 'POST', headers: { ...headers, 'content-type': 'application/json' },
-      body: JSON.stringify({ name: 'workspace-skill', whenToUse: 'General', instructionsMarkdown: 'Body', scope: 'workspace', teamIds: [], agentIds: [] }),
+    const workspaceSkillId = newId();
+    await db.insert(schema.skills).values({
+      id: workspaceSkillId, orgId, name: 'Workspace Skill', whenToUse: 'General',
+      instructionsMarkdown: 'Body', scope: 'workspace',
     });
-    const workspaceSkillId = (await workspaceSkill.json() as { id: string }).id;
     const workspaceFileId = newId();
     await db.insert(schema.skillFiles).values({ id: workspaceFileId, skillId: workspaceSkillId, name: 'existing.txt', content: Buffer.from('x') });
+    const caseVariantDuplicate = await app.request(`${base}/${workspaceSkillId}/files`, {
+      method: 'POST', headers: { ...headers, 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'EXISTING.TXT', contentBase64: btoa('x') }),
+    });
+    expect(caseVariantDuplicate.status).toBe(409);
     expect((await app.request(`${base}/${workspaceSkillId}`, { method: 'PATCH', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ instructionsMarkdown: 'Changed' }) })).status).toBe(200);
     const extraFile = await app.request(`${base}/${workspaceSkillId}/files`, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ name: 'extra.txt', contentBase64: btoa('x') }) });
     expect(extraFile.status).toBe(201);
@@ -1330,6 +1352,11 @@ describe('server API', () => {
       });
       expect(created.status, `${target.scope} create`).toBe(201);
       const skillId = (await created.json() as { id: string }).id;
+      const oversizedPatch = await app.request(`${base}/${skillId}`, {
+        method: 'PATCH', headers,
+        body: JSON.stringify({ instructionsMarkdown: 'i'.repeat(64 * 1024) }),
+      });
+      expect(oversizedPatch.status, `${target.scope} SKILL.md size limit`).toBe(413);
       const patched = await app.request(`${base}/${skillId}`, {
         method: 'PATCH', headers,
         body: JSON.stringify({ name: `${target.scope}-updated`, instructionsMarkdown: 'Updated' }),
@@ -1398,6 +1425,23 @@ describe('server API', () => {
       method: 'PATCH', headers, body: JSON.stringify({ name: 'Not A Slug' }),
     });
     expect(invalidPatch.status).toBe(400);
+  });
+
+  it('PATCH keeps an unchanged legacy workspace skill name', async () => {
+    const { db, app } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, owner.user.id);
+    const skillId = newId();
+    await db.insert(schema.skills).values({
+      id: skillId, orgId, name: 'Workspace Skill', whenToUse: 'General',
+      instructionsMarkdown: 'Body', scope: 'workspace',
+    });
+    const patched = await app.request(`/api/orgs/${orgId}/skills/${skillId}`, {
+      method: 'PATCH',
+      headers: { cookie: owner.cookie, origin: 'http://localhost:3000', 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Workspace Skill' }),
+    });
+    expect(patched.status).toBe(200);
   });
 
   it('returns machine_offline when the organization has no file runner', async () => {
