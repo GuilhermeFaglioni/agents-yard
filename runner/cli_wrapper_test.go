@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -206,6 +207,54 @@ func TestCLIWrapperSocketsArePerTurnAndUnderDeniedRunRoot(t *testing.T) {
 	}
 	if first.path == second.path || !withinPath(filepath.Join(realRunnerHome, "run"), first.path) || !withinPath(filepath.Join(realRunnerHome, "run"), second.path) {
 		t.Fatal("CLI socket path was shared or outside denied run root")
+	}
+	for _, server := range []*cliWrapperServer{first, second} {
+		for _, entry := range mustReadDir(t, server.dir) {
+			if entry.Name() == "s" {
+				continue // Unix socket permissions are controlled by allowUnixSockets.
+			}
+			info, err := entry.Info()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if info.Mode().Perm()&0222 != 0 {
+				t.Errorf("turn artifact %q is writable: %o", entry.Name(), info.Mode().Perm())
+			}
+		}
+		settingsPath, err := createSandboxSettingsFileMode("", nil, false, server.dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		settingsData, err := os.ReadFile(settingsPath)
+		_ = os.Remove(settingsPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var settings struct {
+			Sandbox struct {
+				Filesystem struct {
+					DenyRead  []string `json:"denyRead"`
+					AllowRead []string `json:"allowRead"`
+					DenyWrite []string `json:"denyWrite"`
+				} `json:"filesystem"`
+				Network struct {
+					AllowUnixSockets []string `json:"allowUnixSockets"`
+				} `json:"network"`
+			} `json:"sandbox"`
+		}
+		if err := json.Unmarshal(settingsData, &settings); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Contains(settings.Sandbox.Filesystem.DenyRead, filepath.Join(realRunnerHome, "run")) ||
+			!slices.Contains(settings.Sandbox.Filesystem.AllowRead, server.dir) ||
+			!slices.Contains(settings.Sandbox.Filesystem.DenyWrite, server.dir) ||
+			!slices.Contains(settings.Sandbox.Network.AllowUnixSockets, server.path) {
+			t.Errorf("sandbox did not grant only the current wrapper directory/socket: %+v", settings.Sandbox)
+		}
+		if slices.Contains(settings.Sandbox.Filesystem.AllowRead, first.dir) && server != first ||
+			slices.Contains(settings.Sandbox.Filesystem.AllowRead, second.dir) && server != second {
+			t.Errorf("sandbox grants access to another turn: %+v", settings.Sandbox.Filesystem.AllowRead)
+		}
 	}
 }
 
