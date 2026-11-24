@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -204,6 +205,66 @@ func TestCLIWrapperSocketsArePerTurnAndUnderDeniedRunRoot(t *testing.T) {
 	}
 	if first.path == second.path || !withinPath(filepath.Join(realRunnerHome, "run"), first.path) || !withinPath(filepath.Join(realRunnerHome, "run"), second.path) {
 		t.Fatal("CLI socket path was shared or outside denied run root")
+	}
+}
+
+func TestCLIWrapperEnvironmentFileOverridesShellSnapshot(t *testing.T) {
+	dir := t.TempDir()
+	runnerHome, err := os.MkdirTemp("/tmp", "rh-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(runnerHome)
+	t.Setenv("RUNNER_HOME", runnerHome)
+	bin := filepath.Join(dir, "fake-gh")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	server, err := setupCLIWrappersWithAuthorization(brainTurnWire{Tools: []string{"Bash"}, CWD: dir, CliTools: []cliToolWire{{ID: "gh", Command: bin}}}, nil, nil, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.close()
+	envPath := filepath.Join(server.dir, "claude-env")
+	info, err := os.Stat(envPath)
+	if err != nil {
+		t.Fatalf("Claude Code environment file missing: %v", err)
+	}
+	if info.Mode().Perm() != 0600 {
+		t.Fatalf("environment file mode = %o, want 600", info.Mode().Perm())
+	}
+	command := fmt.Sprintf("PATH=/usr/bin:/bin; . %s; command -v gh; printf 'SOCKET=%%s\\n' \"$YARD_CLI_SOCKET\"", shellQuote(envPath))
+	output, err := exec.Command("/bin/sh", "-c", command).CombinedOutput()
+	if err != nil {
+		t.Fatalf("source Claude environment: %v: %s", err, output)
+	}
+	lines := strings.Split(strings.TrimSpace(string(output)), "\n")
+	if len(lines) != 2 || lines[0] != filepath.Join(server.dir, "gh") || lines[1] != "SOCKET="+server.path {
+		t.Fatalf("environment file did not restore wrapper precedence/socket: %q", output)
+	}
+}
+
+func TestUnavailableCLIWrapperIsLoggedWithoutSecrets(t *testing.T) {
+	dir := t.TempDir()
+	runnerHome, err := os.MkdirTemp("/tmp", "rh-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(runnerHome)
+	t.Setenv("RUNNER_HOME", runnerHome)
+	var logs bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&logs)
+	defer log.SetOutput(previous)
+	server, err := setupCLIWrappersWithAuthorization(brainTurnWire{Tools: []string{"Bash"}, CWD: dir, CliTools: []cliToolWire{{ID: "gh", Command: "yard-test-command-that-does-not-exist"}}}, nil, nil, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if server != nil {
+		server.close()
+	}
+	if !strings.Contains(logs.String(), "CLI wrapper skipped") || !strings.Contains(logs.String(), "not_found") || strings.Contains(logs.String(), "secret") {
+		t.Fatalf("missing safe skip diagnostic: %q", logs.String())
 	}
 }
 

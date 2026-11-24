@@ -3304,6 +3304,7 @@ it('07-A3: closed CLI catalog rejects each unlisted flag and post-clone read', a
     for (const command of [
       'gh search repos fitburn',
       'gh search repos fitburn --owner GuilhermeFaglioni --json fullName,visibility,description',
+      'gh search repos fitburn --owner X --json fullName,isPrivate,url',
       'gh pr view 12 -R owner/repo --json title',
       'gh pr list -R owner/repo',
     ]) {
