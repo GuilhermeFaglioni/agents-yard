@@ -9,6 +9,36 @@ function must<T>(value: T | undefined): T {
   return value;
 }
 
+it('A10: add_rule requires an explicit human request and can be consumed once', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f);
+    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish() {} } });
+    expect(await gateway.call(ctx, { name: 'add_rule', input: { text: 'Do this' } })).toMatchObject({ isError: true, content: 'human_authorization_required' });
+    await f.db.update(schema.messages).set({ body: 'Please remember this as a rule: preserve exported APIs.' }).where(eq(schema.messages.id, (await f.db.select({ id: schema.agentRuns.triggerMessageId }).from(schema.agentRuns).where(eq(schema.agentRuns.id, ctx.runId)))[0]?.id ?? ''));
+    expect((await gateway.listTools(ctx)).map(({ name }) => name)).toContain('add_rule');
+    expect(await gateway.call(ctx, { name: 'add_rule', input: { text: 'Preserve exported APIs.' } })).toMatchObject({ isError: false });
+    expect(await gateway.call(ctx, { name: 'add_rule', input: { text: 'A second rule.' } })).toMatchObject({ isError: true });
+    const rules = await f.db.select().from(schema.agentRules).where(eq(schema.agentRules.agentId, ctx.agentId));
+    expect(rules).toHaveLength(1);
+    expect(rules[0]).toMatchObject({ source: 'tool', authorMemberId: f.memberId, text: 'Preserve exported APIs.' });
+  } finally { await f.close(); }
+});
+
+it('A10: rememberRule is committed atomically with a denied approval', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f);
+    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish() {} } });
+    await gateway.permission(ctx, { tool: 'Read', input: { file_path: '/etc/hosts' }, workdir: '/work/agent', home: '/home/runner' });
+    const [approval] = await f.db.select().from(schema.approvals);
+    const decision = await gateway.decideApproval({ orgId: f.orgId, approvalId: must(approval).id, memberId: f.memberId, decision: 'deny', rememberRule: 'Do not read host files.' });
+    expect(decision).toMatchObject({ status: 'denied' });
+    const [rule] = await f.db.select().from(schema.agentRules).where(eq(schema.agentRules.sourceId, must(approval).id));
+    expect(rule).toMatchObject({ source: 'approval_denial', authorMemberId: f.memberId, text: 'Do not read host files.' });
+  } finally { await f.close(); }
+});
+
 async function runningContext(
   f: Awaited<ReturnType<typeof createEngineFixture>>,
   status = 'running',

@@ -8,6 +8,20 @@ it('defines the auth user and tenant organization tables', () => {
   expect(getTableName(organizations)).toBe('organizations');
 });
 
+it('A10: 0027 stores organization-scoped agent rules with bounded text and source', async () => {
+  const db = await createTestDb();
+  try {
+    const tables = await db.execute(sql`select table_name from information_schema.tables where table_schema='public' and table_name='agent_rules'`);
+    expect((tables as { rows: unknown[] }).rows).toHaveLength(1);
+    const constraints = await db.execute(sql`select conname from pg_constraint where conname in ('agent_rules_text_length_check','agent_rules_source_check','skill_files_content_size_check')`);
+    expect((constraints as { rows: unknown[] }).rows).toHaveLength(3);
+    const indexes = await db.execute(sql`select indexname from pg_indexes where schemaname='public' and indexname in ('agent_rules_org_agent_created_idx','agent_rules_tool_grant_unique')`);
+    expect((indexes as { rows: unknown[] }).rows).toHaveLength(2);
+  } finally {
+    await db.$client.close();
+  }
+});
+
 it('02-A1: 0015 adds default tools, bounded memories, and memory step kinds', async () => {
   const db = await createTestDb();
   try {

@@ -113,11 +113,14 @@ it('03-A3: turns carry eligible skill data out of the prompt and record one succ
         id: skillId,
         name: 'Review',
         whenToUse: 'When reviewing',
-        instructionsMarkdown: 'SECRET INSTRUCTIONS',
         files: [
           {
-            name: 'guide.txt',
-            contentBase64: Buffer.from('secret bytes').toString('base64'),
+            path: 'SKILL.md',
+            content: 'SECRET INSTRUCTIONS',
+          },
+          {
+            path: 'guide.txt',
+            content: 'secret bytes',
           },
         ],
       },

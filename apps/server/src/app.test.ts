@@ -157,6 +157,32 @@ async function addMemberChannel(
 }
 
 describe('server API', () => {
+  it('A10: member adds an attributed rule while edits are limited to owner or author', async () => {
+    const { db, app } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, owner.user.id, { agent: true });
+    const [agent] = await db.select().from(schema.agents).where(eq(schema.agents.orgId, orgId));
+    if (!agent) throw new Error('fixture agent not found');
+    const author = await createTestSession(db);
+    const other = await createTestSession(db);
+    const authorId = newId(); const otherId = newId();
+    await db.insert(schema.members).values([{ id: authorId, orgId, userId: author.user.id, role: 'member' }, { id: otherId, orgId, userId: other.user.id, role: 'member' }]);
+    const base = `/api/orgs/${orgId}/agents/${agent.id}/rules`;
+    const headers = (cookie: string) => ({ cookie, origin: 'http://localhost:3000', 'content-type': 'application/json' });
+    const created = await app.request(base, { method: 'POST', headers: headers(author.cookie), body: JSON.stringify({ text: '  Keep exports stable  ' }) });
+    expect(created.status).toBe(201);
+    const dto = (await created.json() as { rule: { id: string; text: string; authorMemberId: string } }).rule;
+    expect(dto).toMatchObject({ text: 'Keep exports stable', authorMemberId: authorId });
+    const denied = await app.request(`${base}/${dto.id}`, { method: 'PATCH', headers: headers(other.cookie), body: JSON.stringify({ text: 'Changed' }) });
+    expect(denied.status).toBe(403);
+    const ownEdit = await app.request(`${base}/${dto.id}`, { method: 'PATCH', headers: headers(author.cookie), body: JSON.stringify({ text: 'Updated by author' }) });
+    expect(ownEdit.status).toBe(200);
+    const ownerEdit = await app.request(`${base}/${dto.id}`, { method: 'PATCH', headers: headers(owner.cookie), body: JSON.stringify({ text: 'Updated by owner' }) });
+    expect(ownerEdit.status).toBe(200);
+    const deleted = await app.request(`${base}/${dto.id}`, { method: 'DELETE', headers: headers(author.cookie) });
+    expect(deleted.status).toBe(204);
+  });
+
   it('installs a trusted CLI with agent links and exposes linkedAgentIds', async () => {
     const previousKey = process.env.SECRETS_KEY;
     process.env.SECRETS_KEY = Buffer.alloc(32, 17).toString('base64');

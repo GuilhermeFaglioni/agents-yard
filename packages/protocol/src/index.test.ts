@@ -123,7 +123,7 @@ it('A13: protocol v10 carries rules, skills, follow-up, and filesystem frames', 
       };
     };
   };
-  expect(schema.title).toBe('Agents Yard runner protocol v9');
+  expect(schema.title).toBe('Agents Yard runner protocol v10');
   expect(schema.$defs.hello.properties.protocolVersion.const).toBe(10);
   expect(schema.$defs.welcome.properties.protocolVersion.const).toBe(10);
   expect(schema.$defs.fsList.properties.orgId.type).toBe('string');

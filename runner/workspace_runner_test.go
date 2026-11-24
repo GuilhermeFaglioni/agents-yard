@@ -50,14 +50,13 @@ func TestV7TurnUsesOrganizationCwdAndOnlyMountedRootsAreWritable(t *testing.T) {
 			"tasks/0193abcd1234",
 		},
 		Skills: []skillWire{{
-			ID:                   "skill-1",
-			Name:                 "Guide",
-			WhenToUse:            "Follow this guide when appropriate.",
-			InstructionsMarkdown: "# Imported skill\n",
-			Files: []skillFileWire{{
-				Name:          "refs/intro.md",
-				ContentBase64: "YXR0YWNobWVudA==",
-			}},
+			ID:        "skill-1",
+			Name:      "Guide",
+			WhenToUse: "Follow this guide when appropriate.",
+			Files: []skillFileWire{
+				{Path: "SKILL.md", Content: "# Imported skill\n"},
+				{Path: "refs/intro.md", Content: "attachment"},
+			},
 		}},
 	}
 	result := runTurnWithTimeout(context.Background(), turn, func(brainEvent) error { return nil }, time.Second)
