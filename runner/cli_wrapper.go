@@ -220,6 +220,7 @@ func setupCLIWrappersWithAuthorization(turn brainTurnWire, provider cliCredentia
 		return nil, fmt.Errorf("could not prepare CLI tools: protect Claude environment file: %w", err)
 	}
 	server.started = true
+	log.Printf("CLI wrappers mounted: count=%d", len(server.info))
 	go server.serve()
 	return server, nil
 }
