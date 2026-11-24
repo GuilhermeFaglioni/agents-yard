@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -207,6 +209,109 @@ func TestCLIWrapperSocketsArePerTurnAndUnderDeniedRunRoot(t *testing.T) {
 	}
 }
 
+func TestCLIWrapperEnvironmentFileOverridesShellSnapshot(t *testing.T) {
+	dir := t.TempDir()
+	runnerHome, err := os.MkdirTemp("/tmp", "rh-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(runnerHome)
+	t.Setenv("RUNNER_HOME", runnerHome)
+	bin := filepath.Join(dir, "gh")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	server, err := setupCLIWrappersWithAuthorization(brainTurnWire{Tools: []string{"Bash"}, CWD: dir, CliTools: []cliToolWire{{ID: "gh", Command: bin}}}, nil, nil, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.close()
+	envPath := filepath.Join(server.dir, "claude-env")
+	info, err := os.Stat(envPath)
+	if err != nil {
+		t.Fatalf("Claude Code environment file missing: %v", err)
+	}
+	if info.Mode().Perm() != 0600 {
+		t.Fatalf("environment file mode = %o, want 600", info.Mode().Perm())
+	}
+	command := fmt.Sprintf("PATH=/usr/bin:/bin; . %s; command -v gh; printf 'SOCKET=%%s\\n' \"$YARD_CLI_SOCKET\"", shellQuote(envPath))
+	output, err := exec.Command("/bin/sh", "-c", command).CombinedOutput()
+	if err != nil {
+		t.Fatalf("source Claude environment: %v: %s", err, output)
+	}
+	lines := strings.Split(strings.TrimSpace(string(output)), "\n")
+	if len(lines) != 2 || lines[0] != filepath.Join(server.dir, "gh") || lines[1] != "SOCKET="+server.path {
+		t.Fatalf("environment file did not restore wrapper precedence/socket: %q", output)
+	}
+}
+
+func TestUnavailableCLIWrapperFailsClosedAndIsLoggedWithoutSecrets(t *testing.T) {
+	dir := t.TempDir()
+	runnerHome, err := os.MkdirTemp("/tmp", "rh-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(runnerHome)
+	t.Setenv("RUNNER_HOME", runnerHome)
+	var logs bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&logs)
+	defer log.SetOutput(previous)
+	command := "yard-test-command-that-does-not-exist"
+	server, err := setupCLIWrappersWithAuthorization(brainTurnWire{Tools: []string{"Bash"}, CWD: dir, CliTools: []cliToolWire{{ID: "gh", Command: command}}}, nil, func(context.Context, string, []string, string) (bool, error) { return true, nil }, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if server == nil {
+		t.Fatal("missing CLI must leave a fail-closed wrapper mounted")
+	}
+	defer server.close()
+	if server.info["gh"].Path != command {
+		t.Fatalf("missing CLI unexpectedly resolves to another executable: %q", server.info["gh"].Path)
+	}
+	if err := runCLIWrapperAt(server.path, "gh", []string{"--version"}, dir); err == nil {
+		t.Fatal("missing host CLI unexpectedly ran successfully")
+	}
+	if !strings.Contains(logs.String(), "CLI wrapper binary unavailable") || !strings.Contains(logs.String(), "not_found") || strings.Contains(logs.String(), "secret") {
+		t.Fatalf("missing safe skip diagnostic: %q", logs.String())
+	}
+}
+
+func TestCredentialFailureKeepsProxyWrapperMounted(t *testing.T) {
+	dir := t.TempDir()
+	runnerHome, err := os.MkdirTemp("/tmp", "rh-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(runnerHome)
+	t.Setenv("RUNNER_HOME", runnerHome)
+	binary := filepath.Join(dir, "gh")
+	if err := os.WriteFile(binary, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	var logs bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&logs)
+	defer log.SetOutput(previous)
+	turn := brainTurnWire{
+		Tools: []string{"Bash"}, CWD: dir,
+		CliTools:     []cliToolWire{{ID: "gh", Command: "gh", PresetKey: "gh"}},
+		TrustedTools: &trustedToolsWire{CliCommands: []string{"gh"}},
+	}
+	server, err := setupCLIWrappersWithAuthorization(turn, func(string) (string, error) { return "", fmt.Errorf("unavailable") }, func(context.Context, string, []string, string) (bool, error) { return true, nil }, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if server == nil {
+		t.Fatal("credential failure must not remove the proxy wrapper")
+	}
+	defer server.close()
+	if !strings.Contains(logs.String(), "credential unavailable") || len(server.info["gh"].Env) != 0 {
+		t.Fatalf("credential failure was not safely reported: log=%q env=%v", logs.String(), server.info["gh"].Env)
+	}
+}
+
 func TestClosingProxyKillsCLIProcessGroup(t *testing.T) {
 	dir := t.TempDir()
 	marker := filepath.Join(dir, "child-survived")
@@ -363,5 +468,60 @@ func TestStreamCutRechecksEarlierSecretsAfterLaterCut(t *testing.T) {
 	cut := safeStreamPrefix(pending, len(pending), secrets)
 	if cut > 5 {
 		t.Fatalf("unsafe prefix cut %d, want at most 5", cut)
+	}
+}
+
+func TestClaudeEnvFileDoesNotAddCurrentDirectoryWhenPathEmpty(t *testing.T) {
+	dir := t.TempDir()
+	rh, err := os.MkdirTemp("/tmp", "yr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(rh)
+	t.Setenv("RUNNER_HOME", rh)
+	bin := filepath.Join(dir, "gh")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	server, err := setupCLIWrappersWithAuthorization(brainTurnWire{Tools: []string{"Bash"}, CWD: dir, CliTools: []cliToolWire{{ID: "gh", Command: bin}}}, nil, nil, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.close()
+	output, err := exec.Command("/bin/sh", "-c", "PATH=; . "+shellQuote(server.envFile)+"; printf '%s' \"$PATH\"").CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %s", err, output)
+	}
+	if string(output) != server.dir {
+		t.Fatalf("PATH = %q, want %q", output, server.dir)
+	}
+}
+
+func TestUnavailableCLIBinaryDropsSecretsAndDeniesBeforeAuthorize(t *testing.T) {
+	dir := t.TempDir()
+	rh, mkErr := os.MkdirTemp("/tmp", "yr")
+	if mkErr != nil {
+		t.Fatal(mkErr)
+	}
+	defer os.RemoveAll(rh)
+	t.Setenv("RUNNER_HOME", rh)
+	authorized := false
+	authorize := func(context.Context, string, []string, string) (bool, error) { authorized = true; return true, nil }
+	server, err := setupCLIWrappersWithAuthorization(brainTurnWire{Tools: []string{"Bash"}, CWD: dir, CliTools: []cliToolWire{{ID: "x", Command: "yard-missing-cli-binary"}}, Env: map[string]map[string]string{"x": {"X_TOKEN": "secret"}}}, nil, authorize, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.close()
+	if info := server.info["x"]; len(info.Env) != 0 || info.Available {
+		t.Fatalf("unavailable binary kept env/availability: %+v", info)
+	}
+	client, peer := net.Pipe()
+	go server.handle(peer)
+	_ = json.NewEncoder(client).Encode(cliProxyRequest{ID: "x", Argv: []string{"list"}, CWD: dir})
+	var resp cliProxyResponse
+	_ = json.NewDecoder(client).Decode(&resp)
+	client.Close()
+	if resp.Kind != "deny" || authorized {
+		t.Fatalf("resp=%+v authorized=%v", resp, authorized)
 	}
 }

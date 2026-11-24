@@ -508,7 +508,11 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 		}
 	}
 	if wrapper != nil {
-		cmd.Env = append(cmd.Env, "PATH="+wrapper.pathEnv(), "YARD_CLI_SOCKET="+wrapper.path)
+		cmd.Env = append(cmd.Env,
+			"PATH="+wrapper.pathEnv(),
+			"YARD_CLI_SOCKET="+wrapper.path,
+			"CLAUDE_ENV_FILE="+wrapper.envFile,
+		)
 	}
 	if turn.Verify {
 		cmd.Env = append(cmd.Env, "TMPDIR="+filepath.Join(workDir, ".tmp"))
