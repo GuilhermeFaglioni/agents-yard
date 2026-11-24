@@ -894,6 +894,7 @@ func cliBinaryDenyReadPaths(info cliWrapperInfo) []string {
 			paths = append(paths, filepath.Join("/opt/homebrew/opt", info.Command), filepath.Join("/opt/homebrew/Cellar", info.Command))
 		}
 	}
+	slices.Sort(paths)
 	return slices.Compact(paths)
 }
 
@@ -908,7 +909,7 @@ func hasSharedCLIShim(path, command string) bool {
 		return false
 	}
 	switch filepath.Base(clean) {
-	case "mise", "asdf", "volta", "pyenv":
+	case "mise", "asdf", "volta", "volta-shim", "pyenv":
 		return true
 	default:
 		return false
@@ -945,6 +946,7 @@ func runCLIWrapperAt(socket, id string, args []string, cwd string) error {
 func runCLIWrapperIO(socket, id string, args []string, cwd string, stdout, stderr io.Writer) error {
 	conn, err := net.Dial("unix", socket)
 	if err != nil {
+		_, _ = fmt.Fprintln(stderr, "CLI proxy unavailable in this sandbox")
 		return fmt.Errorf("CLI proxy unavailable in this sandbox")
 	}
 	defer conn.Close()
