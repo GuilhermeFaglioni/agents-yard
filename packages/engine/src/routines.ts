@@ -14,16 +14,18 @@ function parseField(source: string, min: number, max: number, sunday = false): C
     if (!part || part.split('/').length > 2) throw new Error('Invalid cron component');
     const [rawRangeStep, stepText] = part.split('/');
     const rangeStep = rawRangeStep ?? '';
+    if (stepText !== undefined && !/^\d+$/.test(stepText)) throw new Error('Invalid cron step');
     const step = stepText === undefined ? 1 : Number(stepText);
     if (!Number.isInteger(step) || step < 1) throw new Error('Invalid cron step');
     let start: number;
     let end: number;
     if (rangeStep === '*') { start = min; end = max; }
     else if (rangeStep.includes('-')) {
-      const pieces = rangeStep.split('-').map(Number);
-      if (pieces.length !== 2 || pieces.some((piece) => !Number.isInteger(piece))) throw new Error('Invalid cron range');
-      [start, end] = pieces as [number, number];
+      const pieces = rangeStep.split('-');
+      if (pieces.length !== 2 || pieces.some((piece) => !/^\d+$/.test(piece))) throw new Error('Invalid cron range');
+      [start, end] = pieces.map(Number) as [number, number];
     } else {
+      if (!/^\d+$/.test(rangeStep)) throw new Error('Invalid cron field');
       start = Number(rangeStep);
       end = stepText === undefined ? start : max;
     }
@@ -72,27 +74,65 @@ export function nextCronOccurrence(expression: string, timezone: string, after: 
   };
   const start = Math.floor(after.getTime() / 60_000) * 60_000 + 60_000;
   const firstLocal = fields(new Date(start));
+  const firstLocalAsUtc = Date.UTC(firstLocal.year, firstLocal.month - 1, firstLocal.day, firstLocal.hour, firstLocal.minute);
+  const firstOffset = firstLocalAsUtc - start;
+  const offsetAt = (timestamp: number) => {
+    const local = fields(new Date(timestamp));
+    return Date.UTC(local.year, local.month - 1, local.day, local.hour, local.minute) - timestamp;
+  };
+  const startOffsets = new Set([firstOffset, offsetAt(start - 2 * 60 * 60_000), offsetAt(start + 2 * 60 * 60_000)]);
+  const maxStartOffset = Math.max(...startOffsets);
+  const hours = [...hour.values].sort((a, b) => a - b);
+  const minutes = [...minute.values].sort((a, b) => a - b);
   let calendar = new Date(Date.UTC(firstLocal.year, firstLocal.month - 1, firstLocal.day));
-  for (let offset = 0; offset <= 366; offset++, calendar = new Date(calendar.getTime() + 86_400_000)) {
+  for (let dayOffset = 0; dayOffset <= 366; dayOffset++, calendar = new Date(calendar.getTime() + 86_400_000)) {
     const y = calendar.getUTCFullYear(), m = calendar.getUTCMonth() + 1, d = calendar.getUTCDate();
     const jsWeekday = calendar.getUTCDay();
     const dayMatches = day.values.has(d), weekdayMatches = weekday.values.has(jsWeekday);
     const calendarMatches = day.wildcard ? weekdayMatches : weekday.wildcard ? dayMatches : dayMatches || weekdayMatches;
     if (!month.values.has(m) || !calendarMatches) continue;
-    for (const h of hour.values) for (const min of minute.values) {
+    let earliestForDay: Date | undefined;
+    let repeatedWindowAfterStart = false;
+    candidateLoop: for (const h of hours) for (const min of minutes) {
       const wallUtc = Date.UTC(y, m - 1, d, h, min);
-      const wallAtUtc = fields(new Date(wallUtc));
-      const offset = Date.UTC(wallAtUtc.year, wallAtUtc.month - 1, wallAtUtc.day, wallAtUtc.hour, wallAtUtc.minute) - wallUtc;
-      const candidate = new Date(wallUtc - offset);
-      const actual = fields(candidate);
-      if (actual.year === y && actual.month === m && actual.day === d && actual.hour === h && actual.minute === min && candidate.getTime() >= start) return candidate;
-      // Some wall times repeat at a fall-back transition. The earlier UTC instance wins.
-      const alternate = new Date(candidate.getTime() - 60 * 60_000);
-      const repeated = fields(alternate);
-      if (repeated.year === y && repeated.month === m && repeated.day === d && repeated.hour === h && repeated.minute === min && alternate.getTime() >= start) return alternate;
+      if (repeatedWindowAfterStart && earliestForDay && wallUtc - maxStartOffset >= earliestForDay.getTime()) break candidateLoop;
+      const beforeFirstLocal = dayOffset === 0 && (h < firstLocal.hour || (h === firstLocal.hour && min < firstLocal.minute));
+      // A fall-back can make an earlier wall time occur again later in UTC. Keep
+      // those candidates when the current offset maps them to an instant after start.
+      if (beforeFirstLocal && ![...startOffsets].some((utcOffset) => wallUtc - utcOffset >= start)) continue;
+      const base = wallUtc - offsetAt(wallUtc);
+      const candidateOffsets = new Set([offsetAt(wallUtc), offsetAt(base - 2 * 60 * 60_000), offsetAt(base + 2 * 60 * 60_000)]);
+      const matchesWallTime = (instant: Date) => {
+        const actual = fields(instant);
+        return actual.year === y && actual.month === m && actual.day === d && actual.hour === h && actual.minute === min;
+      };
+      const candidates = [...candidateOffsets]
+        .map((utcOffset) => new Date(wallUtc - utcOffset))
+        .filter(matchesWallTime);
+      if (candidates.some((instant) => instant.getTime() < start) && candidates.some((instant) => instant.getTime() >= start))
+        repeatedWindowAfterStart = true;
+      for (const instant of candidates) {
+        if (instant.getTime() < start) continue;
+        if (!earliestForDay || instant.getTime() < earliestForDay.getTime()) earliestForDay = instant;
+      }
+      if (earliestForDay && !repeatedWindowAfterStart) return earliestForDay;
     }
+    if (earliestForDay) return earliestForDay;
   }
   throw new EngineError('ValidationError', 'Cron has no occurrence in the next year');
+}
+
+/** Finds the latest matching occurrence in [first, now] using a bounded search. */
+function lastCronOccurrence(expression: string, timezone: string, first: Date, now: Date): Date {
+  let low = first.getTime() - 60_000;
+  let high = now.getTime();
+  while (high - low > 1) {
+    const midpoint = Math.floor((low + high) / 2);
+    const next = nextCronOccurrence(expression, timezone, new Date(midpoint));
+    if (next.getTime() <= now.getTime()) low = midpoint;
+    else high = midpoint;
+  }
+  return nextCronOccurrence(expression, timezone, new Date(low));
 }
 
 export type RoutineCreate = {
@@ -156,10 +196,11 @@ export async function createRoutine(db: Db, input: RoutineCreate, now = new Date
     const channel = await db.select({ id: schema.channels.id }).from(schema.channels).where(and(eq(schema.channels.id, input.destinationChannelId), eq(schema.channels.orgId, creator.orgId)));
     if (!channel.length) throw new EngineError('ValidationError', 'Routine destination must be in the organization');
   }
+  if (input.scheduleKind !== 'cron' && input.cronExpression != null)
+    throw new EngineError('ValidationError', 'Only cron schedules accept a cron expression');
   const cron = input.scheduleKind === 'cron' ? input.cronExpression : null;
   const nextRunAt = cron ? nextCronOccurrence(cron, creator.timezone, now) : null;
   if (input.scheduleKind === 'cron' && !cron) throw new EngineError('ValidationError', 'Cron schedule requires an expression');
-  if (input.scheduleKind !== 'cron' && cron) throw new EngineError('ValidationError', 'Only cron schedules accept a cron expression');
   const [routine] = await db.insert(schema.routines).values({
     id: newId(), orgId: creator.orgId,
     name, ownerKind: input.owner.kind, ownerAgentId: input.owner.kind === 'agent' ? input.owner.id : null,
@@ -181,12 +222,7 @@ export async function tickRoutine(deps: Pick<EngineDeps, 'db' | 'queue' | 'event
   const run = await deps.db.transaction(async (tx) => {
     const [locked] = await tx.select().from(schema.routines).where(eq(schema.routines.id, routineId)).for('update');
     if (!locked || !locked.enabled || locked.deletedAt || locked.scheduleKind !== 'cron' || !locked.cronExpression || !locked.nextRunAt || locked.nextRunAt > now) return null;
-    let scheduledFor = locked.nextRunAt;
-    while (true) {
-      const later = nextCronOccurrence(locked.cronExpression, locked.timezone, scheduledFor);
-      if (later > now) break;
-      scheduledFor = later;
-    }
+    const scheduledFor = lastCronOccurrence(locked.cronExpression, locked.timezone, locked.nextRunAt, now);
     const nextRunAt = nextCronOccurrence(locked.cronExpression, locked.timezone, now);
     const parts = new Intl.DateTimeFormat('en-US', { timeZone: locked.timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(scheduledFor);
     const get = (type: string) => parts.find((part) => part.type === type)?.value;
@@ -322,9 +358,10 @@ export async function updateRoutine(db: Db, orgId: string, routineId: string, pa
   const cronExpression = patch.cronExpression === undefined ? current.cronExpression : patch.cronExpression;
   if (current.scheduleKind !== 'cron' && patch.cronExpression !== undefined) throw new EngineError('ValidationError', 'Only cron schedules accept a cron expression');
   if (current.scheduleKind === 'cron' && !cronExpression) throw new EngineError('ValidationError', 'Cron schedule requires an expression');
-  const nextRunAt = current.enabled && current.scheduleKind === 'cron' && patch.cronExpression !== undefined && cronExpression
+  const calculatedNextRunAt = current.scheduleKind === 'cron' && cronExpression
     ? nextCronOccurrence(cronExpression, current.timezone, now)
-    : current.nextRunAt;
+    : null;
+  const nextRunAt = current.enabled ? calculatedNextRunAt : null;
   const assignee = patch.assignee;
   if (patch.taskDescription !== undefined && patch.taskDescription.length > 20_000) throw new EngineError('ValidationError', 'Task description is too long');
   if (patch.followUpInterval !== undefined && ![5, 15, 30, 60].includes(patch.followUpInterval)) throw new EngineError('ValidationError', 'Invalid follow-up interval');
@@ -347,7 +384,8 @@ export async function updateRoutine(db: Db, orgId: string, routineId: string, pa
     ...(assignee ? { assigneeKind: assignee.kind, assigneeAgentId: assignee.kind === 'agent' ? assignee.id : null, assigneeTeamId: assignee.kind === 'team' ? assignee.id : null } : {}),
     ...(patch.followUp ? { followUp: patch.followUp } : {}), ...(patch.followUpInterval ? { followUpInterval: patch.followUpInterval } : {}),
     ...(patch.dailyLimit !== undefined ? { dailyLimit: patch.dailyLimit } : {}), ...(patch.cronExpression !== undefined && current.scheduleKind === 'cron' ? { nextRunAt } : {}), updatedAt: now,
-  }).where(and(eq(schema.routines.id, routineId), eq(schema.routines.orgId, orgId))).returning();
+  }).where(and(eq(schema.routines.id, routineId), eq(schema.routines.orgId, orgId), isNull(schema.routines.deletedAt))).returning();
+  if (!updated) throw new EngineError('NotFound', 'Routine not found');
   return updated;
 }
 export async function runRoutineNow(deps: Pick<EngineDeps, 'db' | 'queue' | 'events'>, orgId: string, routineId: string, now = new Date()) {
@@ -355,7 +393,7 @@ export async function runRoutineNow(deps: Pick<EngineDeps, 'db' | 'queue' | 'eve
   if (!routine) throw new EngineError('NotFound', 'Routine not found');
   if (!routine.enabled) throw new EngineError('ValidationError', 'Paused routines cannot run');
   const run = await deps.db.transaction(async (tx) => {
-    const [locked] = await tx.select().from(schema.routines).where(eq(schema.routines.id, routineId)).for('update');
+    const [locked] = await tx.select().from(schema.routines).where(and(eq(schema.routines.id, routineId), eq(schema.routines.orgId, orgId), isNull(schema.routines.deletedAt))).for('update');
     if (!locked || !locked.enabled || locked.deletedAt) throw new EngineError('NotFound', 'Routine not found');
     const dayKey = new Intl.DateTimeFormat('en-CA', { timeZone: locked.timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
     const existing = await tx.execute(sql`select id from routine_runs where routine_id = ${routineId} and status <> 'skipped' and (scheduled_for at time zone ${locked.timezone})::date = ${dayKey}::date`);
@@ -364,20 +402,20 @@ export async function runRoutineNow(deps: Pick<EngineDeps, 'db' | 'queue' | 'eve
       id: newId(), orgId, routineId, scheduledFor: now, status: count >= locked.dailyLimit ? 'skipped' : 'queued',
       ...(count >= locked.dailyLimit ? { errorCode: 'daily_limit' } : {}), triggerKind: 'manual',
     }).onConflictDoNothing().returning();
-    return created ?? null;
+    return created ? { run: created, routine: locked } : null;
   });
   if (!run) return run;
-  if (run.status === 'skipped') {
-    await deps.events.publish({ type: 'routine.run', orgId: routine.orgId, routineId: routine.id, runId: run.id, taskId: null, status: 'skipped' });
-    return run;
+  if (run.run.status === 'skipped') {
+    await deps.events.publish({ type: 'routine.run', orgId: run.routine.orgId, routineId: run.routine.id, runId: run.run.id, taskId: null, status: 'skipped' });
+    return run.run;
   }
-  return dispatchRoutineRun(deps, routine, run, now);
+  return dispatchRoutineRun(deps, run.routine, run.run, now);
 }
 export async function resumeRoutine(db: Db, orgId: string, routineId: string, now = new Date()) {
   const [row] = await db.select().from(schema.routines).where(and(eq(schema.routines.id, routineId), eq(schema.routines.orgId, orgId), isNull(schema.routines.deletedAt)));
   if (!row) throw new EngineError('NotFound', 'Routine not found');
   const nextRunAt = row.scheduleKind === 'cron' && row.cronExpression ? nextCronOccurrence(row.cronExpression, row.timezone, now) : null;
-  const [updated] = await db.update(schema.routines).set({ enabled: true, nextRunAt, updatedAt: now }).where(eq(schema.routines.id, routineId)).returning();
+  const [updated] = await db.update(schema.routines).set({ enabled: true, nextRunAt, updatedAt: now }).where(and(eq(schema.routines.id, routineId), eq(schema.routines.orgId, orgId), isNull(schema.routines.deletedAt))).returning();
   if (!updated) throw new EngineError('NotFound', 'Routine not found');
   return updated;
 }
