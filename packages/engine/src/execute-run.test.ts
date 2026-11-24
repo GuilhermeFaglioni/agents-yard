@@ -5327,6 +5327,56 @@ it('A4: decisão durante running enfileira retomada no fim do turno', async () =
   }
 });
 
+it('passo 9 re-review: rejected add_rule approval is delivered to the agent', async () => {
+  const prompts: string[] = [];
+  const f = await createEngineFixture();
+  try {
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish() {} },
+    });
+    const engine = createEngine({
+      db: f.db,
+      queue: f.queue,
+      gateway,
+      events: { publish() {} },
+      brainFor: () => ({
+        kind: 'claude_code',
+        async *run(turn) {
+          prompts.push(turn.prompt);
+          if (prompts.length === 1) {
+            const result = await gateway.call(requireTurnCtx(turn), {
+              name: 'add_rule',
+              input: { text: 'Keep private data private.' },
+            });
+            expect(result.isError).toBe(false);
+          }
+          yield { type: 'done', text: 'Received.', sessionId: 's1' };
+        },
+      }),
+    });
+    const runId = await insertRun(f, 'Please remember this', new Date());
+    await engine.executeRun(runId);
+    const [approval] = await f.db
+      .select()
+      .from(schema.approvals)
+      .where(eq(schema.approvals.runId, runId));
+    await gateway.decideApproval({
+      orgId: f.orgId,
+      approvalId: requireRow(approval).id,
+      memberId: f.memberId,
+      decision: 'deny',
+    });
+    await engine.executeRun(runId);
+    expect(prompts[1]).toContain('Regra rejeitada por Member:');
+    expect(prompts[1]).toContain('Keep private data private.');
+    expect(await f.db.select().from(schema.agentRules)).toHaveLength(0);
+  } finally {
+    await f.close();
+  }
+});
+
 it('A5: só retoma quando aprovação e pergunta forem resolvidas', async () => {
   const prompts: string[] = [];
   const f = await createEngineFixture();

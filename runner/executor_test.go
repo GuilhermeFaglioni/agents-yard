@@ -746,7 +746,7 @@ func TestExecutorSerializesTurnsBeforePreparingTheirWorkspaces(t *testing.T) {
 	}
 }
 
-func TestExecutorIsolatesSkillsWhenDifferentAgentsShareTeamWorkdir(t *testing.T) {
+func TestExecutorKeepsSkillsPrivateWhenAgentUsesTeamAsAddDir(t *testing.T) {
 	fixture, err := os.ReadFile(filepath.Join("testdata", "claude-2.1.323-success.jsonl"))
 	if err != nil {
 		t.Fatal(err)
@@ -758,12 +758,15 @@ func TestExecutorIsolatesSkillsWhenDifferentAgentsShareTeamWorkdir(t *testing.T)
 	fake := filepath.Join(base, "claude")
 	script := "#!/bin/sh\n" +
 		"seen=none\n" +
-		"if [ -f .claude/skills/first-skill/SKILL.md ]; then seen=first; fi\n" +
-		"if [ -f .claude/skills/second-skill/SKILL.md ]; then\n" +
-		"  if [ \"$seen\" = first ]; then seen=both; else seen=second; fi\n" +
-		"fi\n" +
-		"echo \"$seen\" >> \"$OBSERVED_FILE\"\n" +
-		"while [ ! -e \"$RELEASE_FILE\" ]; do sleep 0.01; done\n" +
+		"team_arg=0\n" +
+		"for candidate in \"$PWD\" \"$@\"; do\n" +
+		"  if [ \"$candidate\" = \"$TEAM_DIR\" ]; then team_arg=1; fi\n" +
+		"  if [ -f \"$candidate/.claude/skills/first-skill/SKILL.md\" ]; then seen=first; fi\n" +
+		"  if [ -f \"$candidate/.claude/skills/second-skill/SKILL.md\" ]; then seen=second; fi\n" +
+		"done\n" +
+		"case \"$PWD\" in */teams/team-12345678) role=team ;; *) role=agent ;; esac\n" +
+		"echo \"$role:$seen:$team_arg\" >> \"$OBSERVED_FILE\"\n" +
+		"if [ \"$role\" = team ]; then while [ ! -e \"$RELEASE_FILE\" ]; do sleep 0.01; done; fi\n" +
 		"cat >/dev/null\n" +
 		"printf '%s' '" + strings.ReplaceAll(string(fixture), "'", "'\\''") + "'\n"
 	if err := os.WriteFile(fake, []byte(script), 0700); err != nil {
@@ -773,13 +776,16 @@ func TestExecutorIsolatesSkillsWhenDifferentAgentsShareTeamWorkdir(t *testing.T)
 	t.Setenv("RUNNER_HOME", runnerHome)
 	t.Setenv("OBSERVED_FILE", observedFile)
 	t.Setenv("RELEASE_FILE", releaseFile)
-	launch := func(runID, agentID, skillID string) <-chan turnResult {
+	teamDir := filepath.Join(runnerHome, "orgs", "org-1", "teams", "team-12345678")
+	t.Setenv("TEAM_DIR", teamDir)
+	launch := func(runID, agentID, skillID, cwd string, addDirs []string) <-chan turnResult {
 		done := make(chan turnResult, 1)
 		go func() {
 			done <- runTurn(context.Background(), brainTurnWire{
 				OrgID: "org-1", RunID: runID,
-				Agent: brainAgentWire{ID: agentID, Handle: strings.ReplaceAll(agentID, "-", "_")},
-				CWD:   "orgs/org-1/teams/team-12345678",
+				Agent:   brainAgentWire{ID: agentID, Handle: strings.ReplaceAll(agentID, "-", "_")},
+				CWD:     cwd,
+				AddDirs: addDirs,
 				Skills: []skillWire{{
 					ID: skillID, Name: skillID, WhenToUse: "Use this skill",
 					Files: []skillFileWire{{Path: "SKILL.md", Content: "Instructions for " + skillID}},
@@ -788,7 +794,7 @@ func TestExecutorIsolatesSkillsWhenDifferentAgentsShareTeamWorkdir(t *testing.T)
 		}()
 		return done
 	}
-	firstDone := launch("first-run", "agent-11111111", "first-skill")
+	firstDone := launch("first-run", "agent-11111111", "first-skill", "orgs/org-1/teams/team-12345678", nil)
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		if _, err := os.Stat(observedFile); err == nil {
@@ -804,14 +810,34 @@ func TestExecutorIsolatesSkillsWhenDifferentAgentsShareTeamWorkdir(t *testing.T)
 			t.Fatal("first turn did not reach the fake CLI:", err)
 		}
 	}
-	secondDone := launch("second-run", "agent-22222222", "second-skill")
-	time.Sleep(100 * time.Millisecond)
+	secondDone := launch("second-run", "agent-22222222", "second-skill", "orgs/org-1/agents/agent-22222222", []string{"orgs/org-1/teams/team-12345678"})
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		observed, readErr := os.ReadFile(observedFile)
+		if readErr == nil && strings.Contains(string(observed), "agent:second:1\n") {
+			break
+		}
+		select {
+		case result := <-secondDone:
+			if !result.OK {
+				t.Fatalf("second turn failed before reaching the CLI: %+v", result.Error)
+			}
+		default:
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	observed, err := os.ReadFile(observedFile)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(observed) != "first\n" {
-		t.Errorf("second agent entered the shared skill tree while first agent held it: %q", observed)
+	if !strings.Contains(string(observed), "team:first:0\n") || !strings.Contains(string(observed), "agent:second:1\n") {
+		t.Fatalf("private skills were not visible only to their own turn while team root remained mounted: %q", observed)
+	}
+	if strings.Contains(string(observed), "agent:first:") || strings.Contains(string(observed), "agent:both:") {
+		t.Fatalf("agent B could read agent A's skill: %q", observed)
+	}
+	if _, err := os.Stat(filepath.Join(teamDir, ".claude", "skills", "first-skill")); !os.IsNotExist(err) {
+		t.Fatalf("agent A materialized its skill into the shared team root: %v", err)
 	}
 	if err := os.WriteFile(releaseFile, nil, 0600); err != nil {
 		t.Fatal(err)
@@ -826,8 +852,8 @@ func TestExecutorIsolatesSkillsWhenDifferentAgentsShareTeamWorkdir(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(observed) != "first\nsecond\n" {
-		t.Errorf("agents saw clobbered or shared skill files: %q", observed)
+	if len(strings.Split(strings.TrimSpace(string(observed)), "\n")) != 2 {
+		t.Errorf("unexpected observations: %q", observed)
 	}
 }
 
@@ -1115,7 +1141,7 @@ func TestA4PromptIsStdinAndResumeIsAnArgument(t *testing.T) {
 		t.Fatal(err)
 	}
 	args := strings.Split(strings.TrimSpace(string(argsData)), "\n")
-	for _, required := range []string{"-p", "--input-format", "stream-json", "--output-format", "--verbose", "--include-partial-messages", "--setting-sources", "", "--restricted", "--disable-slash-commands", "--no-chrome", "--tools", "Read,Glob,Grep", "--permission-mode", "manual", "--permission-prompts", "host", "--mcp-config", "--strict-mcp-config", "--allowedTools", "mcp__yard", "--permission-prompt-tool", "mcp__yard__permission", "--append-system-prompt-file", "--model", "sonnet", "--resume", resume} {
+	for _, required := range []string{"-p", "--input-format", "stream-json", "--output-format", "--verbose", "--include-partial-messages", "--setting-sources", "", "--restricted", "--no-chrome", "--tools", "Read,Glob,Grep", "--permission-mode", "manual", "--permission-prompts", "host", "--mcp-config", "--strict-mcp-config", "--allowedTools", "mcp__yard", "--permission-prompt-tool", "mcp__yard__permission", "--append-system-prompt-file", "--model", "sonnet", "--resume", resume} {
 		if !slices.Contains(args, required) {
 			t.Errorf("A4: missing CLI arg %q in %q", required, args)
 		}

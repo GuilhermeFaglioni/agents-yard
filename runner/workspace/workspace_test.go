@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -255,13 +256,21 @@ func TestMaterializeTurnSkillUsesClaudeProjectLocationAndCanBeRemoved(t *testing
 
 func TestPasso9TurnSkillWorkdirSerializesConcurrentTurns(t *testing.T) {
 	workDir := t.TempDir()
-	unlockFirst := LockTurnSkills(workDir)
+	unlockFirst, err := LockTurnSkills(context.Background(), workDir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	started := make(chan struct{})
 	acquired := make(chan struct{})
+	secondErr := make(chan error, 1)
 	var once sync.Once
 	go func() {
 		once.Do(func() { close(started) })
-		unlockSecond := LockTurnSkills(workDir)
+		unlockSecond, err := LockTurnSkills(context.Background(), workDir)
+		if err != nil {
+			secondErr <- err
+			return
+		}
 		close(acquired)
 		unlockSecond()
 	}()
@@ -276,6 +285,66 @@ func TestPasso9TurnSkillWorkdirSerializesConcurrentTurns(t *testing.T) {
 	case <-acquired:
 	case <-time.After(time.Second):
 		t.Fatal("second turn did not acquire the skill workdir after release")
+	}
+	select {
+	case err := <-secondErr:
+		t.Fatalf("second turn lock failed: %v", err)
+	default:
+	}
+}
+
+func TestPasso9TurnSkillLockHonorsCanceledWaitingContext(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		ctx  func() (context.Context, context.CancelFunc)
+		want error
+	}{
+		{
+			name: "cancel",
+			ctx: func() (context.Context, context.CancelFunc) {
+				ctx, cancel := context.WithCancel(context.Background())
+				cancel()
+				return ctx, cancel
+			},
+			want: context.Canceled,
+		},
+		{
+			name: "timeout",
+			ctx: func() (context.Context, context.CancelFunc) {
+				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+				return ctx, cancel
+			},
+			want: context.DeadlineExceeded,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			workDir := t.TempDir()
+			unlockFirst, err := LockTurnSkills(context.Background(), workDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer unlockFirst()
+
+			ctx, cancel := tc.ctx()
+			defer cancel()
+			queued := make(chan error, 1)
+			go func() {
+				unlock, err := LockTurnSkills(ctx, workDir)
+				if unlock != nil {
+					unlock()
+				}
+				queued <- err
+			}()
+
+			select {
+			case err := <-queued:
+				if !errors.Is(err, tc.want) {
+					t.Fatalf("queued lock error = %v, want %v", err, tc.want)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("queued turn did not honor cancellation or timeout")
+			}
+		})
 	}
 }
 

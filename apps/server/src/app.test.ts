@@ -1322,6 +1322,17 @@ describe('server API', () => {
       body: JSON.stringify({ name: 'EXISTING.TXT', contentBase64: btoa('x') }),
     });
     expect(caseVariantDuplicate.status).toBe(409);
+    const concurrentCaseVariants = await Promise.all(
+      ['guide.txt', 'GUIDE.TXT', 'Guide.Txt', 'gUiDe.tXt'].map((name) =>
+        app.request(`${base}/${workspaceSkillId}/files`, {
+          method: 'POST',
+          headers: { ...headers, 'content-type': 'application/json' },
+          body: JSON.stringify({ name, contentBase64: btoa(name) }),
+        }),
+      ),
+    );
+    expect(concurrentCaseVariants.filter(({ status }) => status === 201)).toHaveLength(1);
+    expect(concurrentCaseVariants.filter(({ status }) => status === 409)).toHaveLength(3);
     expect((await app.request(`${base}/${workspaceSkillId}`, { method: 'PATCH', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ instructionsMarkdown: 'Changed' }) })).status).toBe(200);
     const extraFile = await app.request(`${base}/${workspaceSkillId}/files`, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ name: 'extra.txt', contentBase64: btoa('x') }) });
     expect(extraFile.status).toBe(201);
