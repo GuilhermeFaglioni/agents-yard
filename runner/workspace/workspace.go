@@ -286,7 +286,9 @@ func MaterializeSkill(home, orgID, skillID, instructions string, files []SkillFi
 	if len(instructions) > 64*1024 {
 		return "", fileError("too_large", "skill instructions exceed 64 KiB")
 	}
-	if len(files) > 100 { return "", fileError("too_large", "skill has too many files") }
+	if len(files) > 100 {
+		return "", fileError("too_large", "skill has too many files")
+	}
 	if err := EnsureOrg(home, orgID); err != nil {
 		return "", err
 	}
@@ -320,8 +322,12 @@ func MaterializeSkill(home, orgID, skillID, instructions string, files []SkillFi
 			return "", fileError("too_large", "skill file exceeds 256 KiB")
 		}
 		totalBytes += len(file.Contents)
-		if totalBytes > 1024*1024 { return "", fileError("too_large", "skill files exceed 1 MiB") }
-		if !utf8.Valid(file.Contents) || strings.IndexByte(string(file.Contents), 0) >= 0 { return "", fileError("invalid_path", "skill files must be UTF-8 text") }
+		if totalBytes > 1024*1024 {
+			return "", fileError("too_large", "skill files exceed 1 MiB")
+		}
+		if !utf8.Valid(file.Contents) || strings.IndexByte(string(file.Contents), 0) >= 0 {
+			return "", fileError("invalid_path", "skill files must be UTF-8 text")
+		}
 		targetRoot := root
 		for _, part := range parts[:len(parts)-1] {
 			targetRoot = filepath.Join(targetRoot, part)
@@ -334,6 +340,99 @@ func MaterializeSkill(home, orgID, skillID, instructions string, files []SkillFi
 		}
 	}
 	return root, nil
+}
+
+// MaterializeTurnSkill mounts one eligible skill where Claude Code discovers project skills.
+// The caller must remove the returned directory when the turn ends.
+func MaterializeTurnSkill(workDir, skillID, instructions string, files []SkillFile) (string, error) {
+	if !safeID.MatchString(skillID) {
+		return "", fileError("invalid_path", "invalid skill id")
+	}
+	if len(instructions) == 0 || len(instructions) > 64*1024 {
+		return "", fileError("too_large", "skill instructions must be between 1 byte and 64 KiB")
+	}
+	claudeDir := filepath.Join(workDir, ".claude")
+	if err := ensurePrivateDirectory(claudeDir); err != nil {
+		return "", err
+	}
+	skillsDir := filepath.Join(claudeDir, "skills")
+	if err := ensurePrivateDirectory(skillsDir); err != nil {
+		return "", err
+	}
+	root := filepath.Join(skillsDir, skillID)
+	if _, err := os.Lstat(root); err == nil {
+		return "", fileError("invalid_path", "turn skill path already exists")
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", mapFileError(err)
+	}
+	if err := ensurePrivateDirectory(root); err != nil {
+		return "", err
+	}
+	if err := atomicWrite(root, "SKILL.md", []byte(instructions)); err != nil {
+		_ = os.RemoveAll(root)
+		return "", err
+	}
+	seen := map[string]struct{}{"skill.md": {}}
+	total := len(instructions)
+	if len(files) > 100 {
+		_ = os.RemoveAll(root)
+		return "", fileError("too_large", "skill has too many files")
+	}
+	for _, file := range files {
+		parts, err := skillPathParts(file.Name)
+		if err != nil {
+			_ = os.RemoveAll(root)
+			return "", err
+		}
+		key := strings.ToLower(strings.Join(parts, "/"))
+		if _, ok := seen[key]; ok {
+			_ = os.RemoveAll(root)
+			return "", fileError("invalid_path", "duplicate skill file name")
+		}
+		seen[key] = struct{}{}
+		if len(file.Contents) > 256*1024 {
+			_ = os.RemoveAll(root)
+			return "", fileError("too_large", "skill file exceeds 256 KiB")
+		}
+		total += len(file.Contents)
+		if total > 1024*1024 {
+			_ = os.RemoveAll(root)
+			return "", fileError("too_large", "skill files exceed 1 MiB")
+		}
+		if !utf8.Valid(file.Contents) || strings.IndexByte(string(file.Contents), 0) >= 0 {
+			_ = os.RemoveAll(root)
+			return "", fileError("invalid_path", "skill files must be UTF-8 text")
+		}
+		parent := root
+		for _, part := range parts[:len(parts)-1] {
+			parent = filepath.Join(parent, part)
+			if err := ensurePrivateDirectory(parent); err != nil {
+				_ = os.RemoveAll(root)
+				return "", err
+			}
+		}
+		if err := atomicWrite(parent, parts[len(parts)-1], file.Contents); err != nil {
+			_ = os.RemoveAll(root)
+			return "", err
+		}
+	}
+	return root, nil
+}
+
+func RemoveTurnSkill(workDir, skillID string) error {
+	if !safeID.MatchString(skillID) {
+		return fileError("invalid_path", "invalid skill id")
+	}
+	root := filepath.Join(workDir, ".claude", "skills", skillID)
+	if info, err := os.Lstat(root); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return mapFileError(err)
+	} else if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return fileError("invalid_path", "turn skill path is not a real directory")
+	}
+	return mapFileError(os.RemoveAll(root))
 }
 
 // PruneSkills removes materialized skills that are no longer eligible for this turn.

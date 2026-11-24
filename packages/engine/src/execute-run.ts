@@ -2188,13 +2188,13 @@ export function createRunHandlers({
             ...files.map(({ name, content }) => ({
               path: name,
               content: Buffer.from(content).toString('utf8'),
-          })),
+            })),
           ],
         });
       }
     }
     const skillPrompt = skills.length
-      ? `Skills disponíveis (use Read para ler SKILL.md quando relevante):\n${skills.map(({ id, name, whenToUse }) => `- ${name}: ${whenToUse} (../../skills/${id}/SKILL.md)`).join('\n')}\n`
+      ? `Skills disponíveis (use Read para ler SKILL.md quando relevante):\n${skills.map(({ id, name, whenToUse }) => `- ${name}: ${whenToUse} (.claude/skills/${id}/SKILL.md)`).join('\n')}\n`
       : '';
     const skillNameMatch =
       trigger.authorKind === 'member'
@@ -2216,7 +2216,7 @@ export function createRunHandlers({
         if (selected) {
           const available = skills.find(({ id }) => id === selected.id);
           prompt += available
-            ? `\nO usuário pediu a skill /${selected.name}. Leia ../../skills/${available.id}/SKILL.md com Read primeiro e siga suas instruções.\n`
+            ? `\nO usuário pediu a skill /${selected.name}. Leia .claude/skills/${available.id}/SKILL.md com Read primeiro e siga suas instruções.\n`
             : `\nA skill /${selected.name} está indisponível para este agente.\n`;
         }
       }

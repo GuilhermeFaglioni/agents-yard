@@ -87,7 +87,6 @@ func TestV7TurnUsesOrganizationCwdAndOnlyMountedRootsAreWritable(t *testing.T) {
 		filepath.Join(runnerHome, "orgs", "org-1", "agents", "12345678-agent"),
 		teamCwd,
 		filepath.Join(runnerHome, "tasks", "0193abcd1234"),
-		filepath.Join(runnerHome, "orgs", "org-1", "skills", "skill-1"),
 	}
 	argsLines := strings.Split(argsText, "\n")
 	addDirArg := -1
@@ -97,15 +96,9 @@ func TestV7TurnUsesOrganizationCwdAndOnlyMountedRootsAreWritable(t *testing.T) {
 			break
 		}
 	}
-	skillDir := filepath.Join(runnerHome, "orgs", "org-1", "skills", "skill-1")
-	for path, want := range map[string]string{
-		"SKILL.md":      "# Imported skill\n",
-		"refs/intro.md": "attachment",
-	} {
-		got, err := os.ReadFile(filepath.Join(skillDir, filepath.FromSlash(path)))
-		if err != nil || string(got) != want {
-			t.Fatalf("unexpected materialized skill file %s: %q, %v", path, got, err)
-		}
+	skillDir := filepath.Join(teamCwd, ".claude", "skills", "skill-1")
+	if _, err := os.Stat(skillDir); !os.IsNotExist(err) {
+		t.Fatalf("temporary skill was not removed after turn: %v", err)
 	}
 	if addDirArg < 0 || len(argsLines) < addDirArg+1+len(paths) {
 		t.Fatalf("Claude args omit mounted roots: %s", argsText)

@@ -289,6 +289,27 @@ func TestMaterializeSkillRemovesAttachmentsAbsentFromTheNextExecution(t *testing
 	}
 }
 
+func TestMaterializeTurnSkillUsesClaudeProjectLocationAndCanBeRemoved(t *testing.T) {
+	workDir := t.TempDir()
+	root, err := MaterializeTurnSkill(workDir, "skill-1", "# Instructions\n", []SkillFile{{Name: "refs/guide.md", Contents: []byte("guide")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(workDir, ".claude", "skills", "skill-1")
+	if root != want {
+		t.Fatalf("root = %q, want %q", root, want)
+	}
+	if got, err := os.ReadFile(filepath.Join(root, "SKILL.md")); err != nil || string(got) != "# Instructions\n" {
+		t.Fatalf("skill content = %q, err = %v", got, err)
+	}
+	if err := RemoveTurnSkill(workDir, "skill-1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(root); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("mounted skill still exists: %v", err)
+	}
+}
+
 func errorCode(err error) string {
 	var target *Error
 	if errors.As(err, &target) {

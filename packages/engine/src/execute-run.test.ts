@@ -75,7 +75,7 @@ it('03-A3: turns carry eligible skill data out of the prompt and record one succ
             type: 'tool_call',
             toolUseId: 'read-1',
             name: 'Read',
-            input: { file_path: `../../skills/${skillId}/SKILL.md` },
+            input: { file_path: `.claude/skills/${skillId}/SKILL.md` },
             origin: 'cli',
           };
           yield {
@@ -88,7 +88,7 @@ it('03-A3: turns carry eligible skill data out of the prompt and record one succ
             type: 'tool_call',
             toolUseId: 'read-2',
             name: 'Read',
-            input: { file_path: `../../skills/${skillId}/SKILL.md` },
+            input: { file_path: `.claude/skills/${skillId}/SKILL.md` },
             origin: 'cli',
           };
           yield {
@@ -126,9 +126,11 @@ it('03-A3: turns carry eligible skill data out of the prompt and record one succ
       },
     ]);
     expect(actualTurn?.systemPrompt).toContain('Review: When reviewing');
-    expect(actualTurn?.systemPrompt).toContain('CLI confiável usa uma tabela fechada');
     expect(actualTurn?.systemPrompt).toContain(
-      `../../skills/${skillId}/SKILL.md`,
+      'CLI confiável usa uma tabela fechada',
+    );
+    expect(actualTurn?.systemPrompt).toContain(
+      `.claude/skills/${skillId}/SKILL.md`,
     );
     expect(actualTurn?.systemPrompt).not.toContain('SECRET INSTRUCTIONS');
     expect(
@@ -200,7 +202,7 @@ it('makes team skills available in member DMs, hints eligible invocations, and e
       'O usuário pediu a skill /como-responder-perguntas',
     );
     expect(turns[0]?.prompt).toContain(
-      'Leia ../../skills/' + skillId + '/SKILL.md com Read primeiro',
+      'Leia .claude/skills/' + skillId + '/SKILL.md com Read primeiro',
     );
 
     const outsider = await insertRun(

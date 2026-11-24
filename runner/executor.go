@@ -303,7 +303,6 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 	var err error
 	var addDirs []string
 	var taskDirs []string
-	skillDirs := map[string]struct{}{}
 	eligibleSkillIDs := map[string]struct{}{}
 	if turn.OrgID != "" {
 		runnerHome := os.Getenv("RUNNER_HOME")
@@ -373,9 +372,8 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 				if instructions == "" {
 					return failTurn("protocol", "skill is missing SKILL.md", false)
 				}
-				skillDir, err := workspace.MaterializeSkill(
-					runnerHome,
-					turn.OrgID,
+				_, err = workspace.MaterializeTurnSkill(
+					workDir,
 					skill.ID,
 					instructions,
 					files,
@@ -383,8 +381,7 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 				if err != nil {
 					return failTurn("protocol", err.Error(), false)
 				}
-				addDirs = append(addDirs, skillDir)
-				skillDirs[skillDir] = struct{}{}
+				defer func(id string) { _ = workspace.RemoveTurnSkill(workDir, id) }(skill.ID)
 			}
 		}
 	} else {
@@ -430,9 +427,7 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 		writeDirs = []string{workDir}
 	} else if turnHasWriteTools(turn.Tools) {
 		for _, directory := range addDirs {
-			if _, readOnly := skillDirs[directory]; !readOnly {
-				writeDirs = append(writeDirs, directory)
-			}
+			writeDirs = append(writeDirs, directory)
 		}
 	}
 	wrapper, wrapperErr := setupCLIWrappersWithAuthorization(turn, hostCLICredential, authorize, workDir)

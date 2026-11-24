@@ -45,12 +45,14 @@ import {
 } from 'drizzle-orm';
 import type { Context } from 'hono';
 import { Hono } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
 import type { createAuth } from './auth';
 import type { FileOperation } from './machines/hub';
 import { MachineFileError } from './machines/hub';
 import type { EventBus, EventReference } from './realtime/events';
 import { decryptSecret, encryptSecret, secretNames } from './secrets';
+import { importSkillDirectory, importSkillZip } from './skills/import';
 
 type Auth = ReturnType<typeof createAuth>;
 type Session = NonNullable<Awaited<ReturnType<Auth['api']['getSession']>>>;
@@ -2523,6 +2525,141 @@ export function createApp({
     await publishTeamEvent({ type: 'skill.updated', orgId, skillId });
     return c.json(await skillMetadata(orgId, skillId), 201);
   });
+  const createImportedSkill = async (
+    c: Context,
+    imported: ReturnType<typeof importSkillZip>,
+    agentIds: string[],
+  ) => {
+    const orgId = c.req.param('orgId');
+    if (!orgId)
+      throw new HttpError(400, 'invalid_body', 'Organization is required');
+    if (!(await validateSkillTargets(orgId, 'agents', [], agentIds)))
+      throw new HttpError(
+        400,
+        'invalid_body',
+        'Agents must belong to this organization',
+      );
+    const skillId = newId();
+    await db.transaction(async (tx) => {
+      await tx.insert(schema.skills).values({
+        id: skillId,
+        orgId,
+        name: imported.name,
+        whenToUse: imported.whenToUse,
+        instructionsMarkdown: imported.instructionsMarkdown,
+        scope: 'agents',
+      });
+      if (agentIds.length)
+        await tx
+          .insert(schema.skillAgents)
+          .values(agentIds.map((agentId) => ({ skillId, agentId })));
+      if (imported.files.length)
+        await tx.insert(schema.skillFiles).values(
+          imported.files.map(({ path, content }) => ({
+            id: newId(),
+            skillId,
+            name: path,
+            content: Buffer.from(content, 'utf8'),
+          })),
+        );
+    });
+    await publishTeamEvent({ type: 'skill.updated', orgId, skillId });
+    return c.json(await skillMetadata(orgId, skillId), 201);
+  };
+  const parseImportTargets = (form: FormData): string[] => {
+    const raw = form.get('agentIds');
+    if (typeof raw !== 'string') return [];
+    try {
+      const value: unknown = JSON.parse(raw);
+      if (!Array.isArray(value) || value.some((id) => typeof id !== 'string'))
+        throw new Error();
+      return value;
+    } catch {
+      throw new HttpError(400, 'invalid_body', 'Invalid skill agents');
+    }
+  };
+  app.post(
+    '/api/orgs/:orgId/skills/import-zip',
+    bodyLimit({ maxSize: 10 * 1024 * 1024 + 64 * 1024 }),
+    async (c) => {
+      const orgId = c.req.param('orgId');
+      await requireOwner(orgId, c.get('session').user.id);
+      const form = await c.req.formData().catch(() => null);
+      const zip = form?.get('file');
+      if (!(zip instanceof File) || zip.size > 10 * 1024 * 1024)
+        throw new HttpError(
+          413,
+          'too_large',
+          'Skill ZIP must be at most 10 MiB',
+        );
+      const agentIds = parseImportTargets(form!);
+      let imported: ReturnType<typeof importSkillZip>;
+      try {
+        imported = importSkillZip(new Uint8Array(await zip.arrayBuffer()));
+      } catch (error) {
+        const message =
+          error instanceof Error ? error.message : 'Invalid skill ZIP';
+        throw new HttpError(
+          message.includes('exceeds') ? 413 : 400,
+          message.includes('exceeds') ? 'too_large' : 'invalid_body',
+          message,
+        );
+      }
+      return createImportedSkill(c, imported, agentIds);
+    },
+  );
+  app.post(
+    '/api/orgs/:orgId/skills/import-directory',
+    bodyLimit({ maxSize: 1024 * 1024 + 64 * 1024 }),
+    async (c) => {
+      const orgId = c.req.param('orgId');
+      await requireOwner(orgId, c.get('session').user.id);
+      const form = await c.req.formData().catch(() => null);
+      if (!form)
+        throw new HttpError(400, 'invalid_body', 'Invalid skill upload');
+      const uploads = form.getAll('files');
+      if (
+        !uploads.length ||
+        uploads.length > 100 ||
+        uploads.some((file) => !(file instanceof File))
+      )
+        throw new HttpError(
+          400,
+          'invalid_body',
+          'Directory upload must contain 1 to 100 files',
+        );
+      const files = uploads as File[];
+      if (
+        files.some((file) => file.size > 256 * 1024) ||
+        files.reduce((sum, file) => sum + file.size, 0) > 1024 * 1024
+      )
+        throw new HttpError(
+          413,
+          'too_large',
+          'Skill files exceed their size limit',
+        );
+      let imported: ReturnType<typeof importSkillZip>;
+      try {
+        imported = importSkillDirectory(
+          await Promise.all(
+            files.map(async (file) => ({
+              path: file.name,
+              content: new Uint8Array(await file.arrayBuffer()),
+            })),
+          ),
+        );
+      } catch (error) {
+        const message =
+          error instanceof Error ? error.message : 'Invalid skill directory';
+        throw new HttpError(
+          message.includes('exceeds') ? 413 : 400,
+          message.includes('exceeds') ? 'too_large' : 'invalid_body',
+          message,
+        );
+      }
+      return createImportedSkill(c, imported, parseImportTargets(form));
+    },
+  );
   app.patch('/api/orgs/:orgId/skills/:skillId', async (c) => {
     const orgId = c.req.param('orgId');
     const skillId = c.req.param('skillId');
@@ -2576,6 +2713,39 @@ export function createApp({
       body.data.teamIds,
       body.data.agentIds,
     );
+    await publishTeamEvent({ type: 'skill.updated', orgId, skillId });
+    return c.json(await skillMetadata(orgId, skillId));
+  });
+  app.put('/api/orgs/:orgId/skills/:skillId/agents', async (c) => {
+    const orgId = c.req.param('orgId');
+    const skillId = c.req.param('skillId');
+    await requireOwner(orgId, c.get('session').user.id);
+    const body = z
+      .object({ agentIds: z.array(z.string().min(1)) })
+      .strict()
+      .safeParse(await c.req.json().catch(() => null));
+    if (
+      !body.success ||
+      !(await validateSkillTargets(orgId, 'agents', [], body.data.agentIds))
+    )
+      throw new HttpError(400, 'invalid_body', 'Invalid skill agent targets');
+    const [skill] = await db
+      .select({ id: schema.skills.id, scope: schema.skills.scope })
+      .from(schema.skills)
+      .where(
+        and(eq(schema.skills.id, skillId), eq(schema.skills.orgId, orgId)),
+      );
+    if (!skill || skill.scope !== 'agents')
+      throw new HttpError(404, 'not_found', 'Agent skill not found');
+    await db.transaction(async (tx) => {
+      await tx
+        .delete(schema.skillAgents)
+        .where(eq(schema.skillAgents.skillId, skillId));
+      if (body.data.agentIds.length)
+        await tx
+          .insert(schema.skillAgents)
+          .values(body.data.agentIds.map((agentId) => ({ skillId, agentId })));
+    });
     await publishTeamEvent({ type: 'skill.updated', orgId, skillId });
     return c.json(await skillMetadata(orgId, skillId));
   });
@@ -2711,8 +2881,8 @@ export function createApp({
             'Attachment name already exists',
           );
         await tx
-        .insert(schema.skillFiles)
-        .values({ id: fileId, skillId, name, content });
+          .insert(schema.skillFiles)
+          .values({ id: fileId, skillId, name, content });
       });
     } catch {
       throw new HttpError(
@@ -4268,7 +4438,7 @@ export function createApp({
                 schema.cliToolMachineStatus.cliToolId,
                 rows.map(({ id }) => id),
               ),
-          eq(schema.cliToolMachineStatus.machineId, agent.machineId),
+              eq(schema.cliToolMachineStatus.machineId, agent.machineId),
             ),
           );
         const byCli = new Map(

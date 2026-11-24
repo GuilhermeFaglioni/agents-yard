@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { importSkillZip } from './import';
+import { importSkillDirectory, importSkillZip } from './import';
 
 function zip(entries: { name: string; data: string; mode?: number }[]) {
   const local: Buffer[] = [];
@@ -8,11 +8,19 @@ function zip(entries: { name: string; data: string; mode?: number }[]) {
   for (const entry of entries) {
     const name = Buffer.from(entry.name);
     const data = Buffer.from(entry.data);
+    let crc = 0xffffffff;
+    for (const byte of data) {
+      crc ^= byte;
+      for (let bit = 0; bit < 8; bit++)
+        crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+    }
+    crc = (crc ^ 0xffffffff) >>> 0;
     const header = Buffer.alloc(30);
     header.writeUInt32LE(0x04034b50, 0);
     header.writeUInt16LE(20, 4);
     header.writeUInt32LE(0, 6);
     header.writeUInt32LE(0, 8);
+    header.writeUInt32LE(crc, 14);
     header.writeUInt32LE(data.length, 18);
     header.writeUInt32LE(data.length, 22);
     header.writeUInt16LE(name.length, 26);
@@ -24,6 +32,7 @@ function zip(entries: { name: string; data: string; mode?: number }[]) {
     c.writeUInt32LE(0, 10);
     c.writeUInt32LE(data.length, 20);
     c.writeUInt32LE(data.length, 24);
+    c.writeUInt32LE(crc, 16);
     c.writeUInt16LE(name.length, 28);
     c.writeUInt32LE(((entry.mode ?? 0o100644) << 16) >>> 0, 38);
     c.writeUInt32LE(offset, 42);
@@ -39,19 +48,78 @@ function zip(entries: { name: string; data: string; mode?: number }[]) {
   end.writeUInt32LE(offset, 16);
   return Buffer.concat([...local, cd, end]);
 }
-const skill = '---\nname: review\ndescription: Review code\n---\n# Instructions';
+const skill =
+  '---\nname: review\ndescription: Review code\n---\n# Instructions';
 
 describe('safe skill ZIP import', () => {
   it('reads SKILL.md and permitted regular text files', () => {
-    expect(importSkillZip(zip([{ name: 'SKILL.md', data: skill }, { name: 'refs/guide.md', data: 'guide' }]))).toMatchObject({ name: 'review', whenToUse: 'Review code', instructionsMarkdown: '# Instructions', files: [{ path: 'refs/guide.md', content: 'guide' }] });
+    expect(
+      importSkillZip(
+        zip([
+          { name: 'SKILL.md', data: skill },
+          { name: 'refs/guide.md', data: 'guide' },
+        ]),
+      ),
+    ).toMatchObject({
+      name: 'review',
+      whenToUse: 'Review code',
+      instructionsMarkdown: '# Instructions',
+      files: [{ path: 'refs/guide.md', content: 'guide' }],
+    });
   });
-  it.each(['../escape.md', '/absolute.md', 'C:/drive.md'])('rejects unsafe path %s', (name) => {
-    expect(() => importSkillZip(zip([{ name: 'SKILL.md', data: skill }, { name, data: 'x' }]))).toThrow();
+  it('imports directory uploads with the same path, type and content limits', () => {
+    expect(
+      importSkillDirectory([
+        { path: 'SKILL.md', content: new TextEncoder().encode(skill) },
+        { path: 'refs/guide.md', content: new TextEncoder().encode('guide') },
+      ]),
+    ).toMatchObject({
+      name: 'review',
+      files: [{ path: 'refs/guide.md', content: 'guide' }],
+    });
+    expect(() =>
+      importSkillDirectory([
+        { path: 'SKILL.md', content: new TextEncoder().encode(skill) },
+        { path: '../escape.txt', content: new Uint8Array([1]) },
+      ]),
+    ).toThrow();
   });
+  it.each(['../escape.md', '/absolute.md', 'C:/drive.md'])(
+    'rejects unsafe path %s',
+    (name) => {
+      expect(() =>
+        importSkillZip(
+          zip([
+            { name: 'SKILL.md', data: skill },
+            { name, data: 'x' },
+          ]),
+        ),
+      ).toThrow();
+    },
+  );
   it('rejects symlinks, duplicate normalized paths and missing/invalid SKILL.md', () => {
-    expect(() => importSkillZip(zip([{ name: 'SKILL.md', data: skill, mode: 0o120777 }, { name: 'target', data: 'x' }]))).toThrow();
-    expect(() => importSkillZip(zip([{ name: 'SKILL.md', data: skill }, { name: 'A.md', data: 'a' }, { name: 'a.MD', data: 'b' }]))).toThrow();
-    expect(() => importSkillZip(zip([{ name: 'other.md', data: 'x' }]))).toThrow();
-    expect(() => importSkillZip(zip([{ name: 'SKILL.md', data: 'no frontmatter' }]))).toThrow();
+    expect(() =>
+      importSkillZip(
+        zip([
+          { name: 'SKILL.md', data: skill, mode: 0o120777 },
+          { name: 'target', data: 'x' },
+        ]),
+      ),
+    ).toThrow();
+    expect(() =>
+      importSkillZip(
+        zip([
+          { name: 'SKILL.md', data: skill },
+          { name: 'A.md', data: 'a' },
+          { name: 'a.MD', data: 'b' },
+        ]),
+      ),
+    ).toThrow();
+    expect(() =>
+      importSkillZip(zip([{ name: 'other.md', data: 'x' }])),
+    ).toThrow();
+    expect(() =>
+      importSkillZip(zip([{ name: 'SKILL.md', data: 'no frontmatter' }])),
+    ).toThrow();
   });
 });
