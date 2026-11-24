@@ -85,6 +85,8 @@ export type AgentDTO = {
   tools: ToolName[];
   model: string | null;
   effort: Effort | null;
+  defaultFollowUp: 'live' | 'checkups' | 'result_only';
+  defaultFollowUpInterval: 5 | 15 | 30 | 60;
   role: 'agent' | 'workspace_bot';
   avatar: unknown | null;
   machineId: string | null;
@@ -172,6 +174,8 @@ export type TaskDTO = {
   description: string;
   criteria: { id: string; text: string }[];
   status: TaskStatus;
+  followUp: 'live' | 'checkups' | 'result_only';
+  followUpInterval: 5 | 15 | 30 | 60;
   assignee:
     | {
         kind: 'agent';

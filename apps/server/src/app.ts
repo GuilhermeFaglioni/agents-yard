@@ -199,6 +199,8 @@ type Engine = {
       assignee: { kind: 'agent' | 'team' | 'member'; id: string };
       criteria?: string[];
     }[];
+    followUp?: 'live' | 'checkups' | 'result_only';
+    followUpInterval?: 5 | 15 | 30 | 60;
   }) => Promise<TaskDTO>;
   listTasks: (input: {
     orgId: string;
@@ -302,6 +304,10 @@ const agentCreateInput = z
     model: z.string().max(200).nullable().optional(),
     effort: effortInput.nullable().optional(),
     tools: toolsInput.optional(),
+    defaultFollowUp: z.enum(['live', 'checkups', 'result_only']).optional(),
+    defaultFollowUpInterval: z
+      .union([z.literal(5), z.literal(15), z.literal(30), z.literal(60)])
+      .optional(),
     channelIds: z.array(z.string().min(1)).optional(),
   })
   .strict();
@@ -318,6 +324,10 @@ const agentPatchInput = z
     effort: effortInput.nullable().optional(),
     avatar: z.unknown().nullable().optional(),
     tools: toolsInput.optional(),
+    defaultFollowUp: z.enum(['live', 'checkups', 'result_only']).optional(),
+    defaultFollowUpInterval: z
+      .union([z.literal(5), z.literal(15), z.literal(30), z.literal(60)])
+      .optional(),
   })
   .strict()
   .refine((patch) => Object.keys(patch).length > 0);
@@ -443,6 +453,10 @@ const taskCreateInput = z
       )
       .max(9)
       .optional(),
+    followUp: z.enum(['live', 'checkups', 'result_only']).optional(),
+    followUpInterval: z
+      .union([z.literal(5), z.literal(15), z.literal(30), z.literal(60)])
+      .optional(),
   })
   .strict();
 const taskCommentInput = z.object({ body: z.string() }).strict();
@@ -467,6 +481,10 @@ const taskEditInput = z
       )
       .min(1)
       .max(20)
+      .optional(),
+    followUp: z.enum(['live', 'checkups', 'result_only']).optional(),
+    followUpInterval: z
+      .union([z.literal(5), z.literal(15), z.literal(30), z.literal(60)])
       .optional(),
   })
   .strict()
@@ -1561,6 +1579,12 @@ export function createApp({
       ...(body.data.verifierAgentId
         ? { verifierAgentId: body.data.verifierAgentId }
         : {}),
+      ...(body.data.followUp !== undefined
+        ? { followUp: body.data.followUp }
+        : {}),
+      ...(body.data.followUpInterval !== undefined
+        ? { followUpInterval: body.data.followUpInterval }
+        : {}),
     });
     return c.json({ task }, 201);
   });
@@ -1653,6 +1677,12 @@ export function createApp({
                 id === undefined ? { text } : { id, text },
               ),
             }
+          : {}),
+        ...(body.data.followUp !== undefined
+          ? { followUp: body.data.followUp }
+          : {}),
+        ...(body.data.followUpInterval !== undefined
+          ? { followUpInterval: body.data.followUpInterval }
           : {}),
       },
     });

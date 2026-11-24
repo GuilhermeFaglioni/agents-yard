@@ -60,6 +60,8 @@ it('hydrates task references and sends them only to channel members', async () =
     verifierAgentId: agentId,
     createdByMemberId: memberId,
     status: 'in_progress',
+    followUp: 'live',
+    followUpInterval: 15,
   });
   const task: TaskDTO = {
     id: taskId,
@@ -68,6 +70,8 @@ it('hydrates task references and sends them only to channel members', async () =
     description: '',
     criteria: [{ id: 'criterion-1', text: 'Install steps are current' }],
     status: 'in_progress',
+    followUp: 'live',
+    followUpInterval: 15,
     assignee: {
       kind: 'agent',
       id: 'agent-1',
@@ -150,6 +154,8 @@ it('hydrates task references and sends them only to channel members', async () =
           tools: ['Read', 'Glob', 'Grep', 'Write', 'Edit', 'Bash'],
           model: null,
           effort: null,
+          defaultFollowUp: 'live',
+          defaultFollowUpInterval: 15,
           role: 'agent',
           avatar: null,
           machineId: null,

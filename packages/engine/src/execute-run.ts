@@ -2465,6 +2465,8 @@ export function createRunHandlers({
             assigneeTeamId: schema.tasks.assigneeTeamId,
             assigneeAgentId: schema.tasks.assigneeAgentId,
             rootTaskId: schema.tasks.rootTaskId,
+            followUp: schema.tasks.followUp,
+            followUpInterval: schema.tasks.followUpInterval,
           })
           .from(schema.tasks)
           .where(
@@ -2902,7 +2904,17 @@ export function createRunHandlers({
         : {}),
       skills,
       rules,
-      followUp: { mode: 'live', intervalMinutes: 15 },
+      followUp: {
+        mode: (taskWorkspace?.followUp ??
+          'live') as BrainTurn['followUp'] extends { mode: infer M }
+          ? M
+          : never,
+        intervalMinutes: (taskWorkspace?.followUpInterval ?? 15) as
+          | 5
+          | 15
+          | 30
+          | 60,
+      },
       tools,
       ...(mcpServers.length ? { mcpServers } : {}),
       ...(Object.keys(env).length ? { env } : {}),

@@ -2215,37 +2215,115 @@ it('publishes the approved root task card and notification after committing the 
 it('A12: task follow-up is inherited from its agent and can be overridden', async () => {
   const fixture = await createEngineFixture();
   fixtures.push(fixture);
-  await fixture.db.update(schema.agents).set({ defaultFollowUp: 'checkups', defaultFollowUpInterval: 30 }).where(eq(schema.agents.id, fixture.yardieId));
+  await fixture.db
+    .update(schema.agents)
+    .set({ defaultFollowUp: 'checkups', defaultFollowUpInterval: 30 })
+    .where(eq(schema.agents.id, fixture.yardieId));
   const inherited = await fixture.engine.createTask({
     orgId: fixture.orgId,
     author: { kind: 'member', memberId: fixture.memberId },
-    title: 'Inherited follow-up', criteria: ['Visible'],
+    title: 'Inherited follow-up',
+    criteria: ['Visible'],
     assignee: { kind: 'agent', id: fixture.yardieId },
   });
-  expect(inherited).toMatchObject({ followUp: 'checkups', followUpInterval: 30 });
+  expect(inherited).toMatchObject({
+    followUp: 'checkups',
+    followUpInterval: 30,
+  });
   const overridden = await fixture.engine.createTask({
     orgId: fixture.orgId,
     author: { kind: 'member', memberId: fixture.memberId },
-    title: 'Override follow-up', criteria: ['Visible'],
+    title: 'Override follow-up',
+    criteria: ['Visible'],
     assignee: { kind: 'agent', id: fixture.yardieId },
-    followUp: 'result_only', followUpInterval: 60,
+    followUp: 'result_only',
+    followUpInterval: 60,
   });
-  expect(overridden).toMatchObject({ followUp: 'result_only', followUpInterval: 60 });
+  expect(overridden).toMatchObject({
+    followUp: 'result_only',
+    followUpInterval: 60,
+  });
 });
 
 it('A12: task follow-up rejects unsupported modes and intervals', async () => {
   const fixture = await createEngineFixture();
   fixtures.push(fixture);
-  await expect(fixture.engine.createTask({
+  await expect(
+    fixture.engine.createTask({
+      orgId: fixture.orgId,
+      author: { kind: 'member', memberId: fixture.memberId },
+      title: 'Invalid mode',
+      criteria: ['Visible'],
+      assignee: { kind: 'agent', id: fixture.yardieId },
+      followUp: 'quiet',
+    } as never),
+  ).rejects.toThrow();
+  await expect(
+    fixture.engine.createTask({
+      orgId: fixture.orgId,
+      author: { kind: 'member', memberId: fixture.memberId },
+      title: 'Invalid interval',
+      criteria: ['Visible'],
+      assignee: { kind: 'agent', id: fixture.yardieId },
+      followUpInterval: 10,
+    } as never),
+  ).rejects.toThrow();
+});
+
+it('A12: checkups publish one deterministic summary per checkpoint and retain steps', async () => {
+  const fixture = await createEngineFixture();
+  fixtures.push(fixture);
+  const task = await fixture.engine.createTask({
     orgId: fixture.orgId,
     author: { kind: 'member', memberId: fixture.memberId },
-    title: 'Invalid mode', criteria: ['Visible'], assignee: { kind: 'agent', id: fixture.yardieId },
-    followUp: 'quiet',
-  } as never)).rejects.toThrow();
-  await expect(fixture.engine.createTask({
-    orgId: fixture.orgId,
-    author: { kind: 'member', memberId: fixture.memberId },
-    title: 'Invalid interval', criteria: ['Visible'], assignee: { kind: 'agent', id: fixture.yardieId },
-    followUpInterval: 10,
-  } as never)).rejects.toThrow();
+    title: 'Checkpointed task',
+    criteria: ['Done'],
+    assignee: { kind: 'agent', id: fixture.yardieId },
+    followUp: 'checkups',
+    followUpInterval: 5,
+  });
+  const run = (
+    await fixture.db
+      .select()
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.taskId, task.id))
+  )[0];
+  if (!run) throw new Error('Run missing');
+  await fixture.db
+    .insert(schema.agentRunSteps)
+    .values({
+      id: newId(),
+      orgId: fixture.orgId,
+      runId: run.id,
+      seq: 1,
+      kind: 'tool_call',
+      data: { name: 'Read', input: { file_path: '/private/path' } },
+    });
+  await fixture.engine.publishTaskCheckup(task.id, run.id, 1);
+  await fixture.engine.publishTaskCheckup(task.id, run.id, 1);
+  const summaries = await fixture.db
+    .select()
+    .from(schema.taskEvents)
+    .where(
+      and(
+        eq(schema.taskEvents.taskId, task.id),
+        eq(schema.taskEvents.kind, 'run_summary'),
+      ),
+    );
+  expect(summaries).toHaveLength(1);
+  expect(summaries[0]?.data).toMatchObject({
+    runId: run.id,
+    checkpoint: 1,
+    stepCount: 1,
+    toolCount: 1,
+  });
+  expect(
+    await fixture.db
+      .select()
+      .from(schema.agentRunSteps)
+      .where(eq(schema.agentRunSteps.runId, run.id)),
+  ).toHaveLength(1);
+  expect(
+    fixture.queue.jobs.filter(({ name }) => name === 'task.follow_up.checkup'),
+  ).toHaveLength(2);
 });

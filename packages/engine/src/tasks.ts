@@ -5,6 +5,7 @@ import {
   asc,
   desc,
   eq,
+  gt,
   inArray,
   isNotNull,
   isNull,
@@ -134,12 +135,16 @@ export type TaskEdit = {
   title?: string;
   description?: string;
   criteria?: { id?: string; text: string }[];
+  followUp?: 'live' | 'checkups' | 'result_only';
+  followUpInterval?: 5 | 15 | 30 | 60;
 };
 
 type ValidatedTaskEdit = {
   title?: string;
   description?: string;
   criteria?: { id?: string; text: string }[];
+  followUp?: 'live' | 'checkups' | 'result_only';
+  followUpInterval?: 5 | 15 | 30 | 60;
 };
 
 /** Validate user-controlled task fields without assigning server-owned IDs. */
@@ -181,6 +186,16 @@ export function validateTaskEdit(input: TaskEdit): ValidatedTaskEdit {
       'At least one task field is required',
     );
   const edit: ValidatedTaskEdit = {};
+  if (input.followUp !== undefined) {
+    if (!['live', 'checkups', 'result_only'].includes(input.followUp))
+      throw new EngineError('ValidationError', 'Invalid follow-up mode');
+    edit.followUp = input.followUp;
+  }
+  if (input.followUpInterval !== undefined) {
+    if (![5, 15, 30, 60].includes(input.followUpInterval))
+      throw new EngineError('ValidationError', 'Invalid follow-up interval');
+    edit.followUpInterval = input.followUpInterval;
+  }
   if (input.title !== undefined) {
     const title = input.title.trim();
     if (title.length < 1 || title.length > 200)
@@ -587,6 +602,8 @@ export async function loadTask(
     description: task.description,
     criteria: task.criteria,
     status: task.status as TaskStatus,
+    followUp: task.followUp as TaskDTO['followUp'],
+    followUpInterval: task.followUpInterval as TaskDTO['followUpInterval'],
     assignee,
     verifier: verifier ?? null,
     createdBy,
@@ -612,6 +629,138 @@ export async function loadTask(
     },
     hasBlockedChild: task.hasBlockedChild,
   };
+}
+
+/** Publish a deterministic progress checkpoint and schedule the next one while its run is active. */
+export async function publishTaskCheckup(
+  deps: Pick<EngineDeps, 'db' | 'queue' | 'events'>,
+  taskId: string,
+  runId: string,
+  checkpoint = 1,
+) {
+  const result = await deps.db.transaction(async (tx) => {
+    const [task] = await tx
+      .select()
+      .from(schema.tasks)
+      .where(eq(schema.tasks.id, taskId))
+      .for('update');
+    const [run] = await tx
+      .select()
+      .from(schema.agentRuns)
+      .where(
+        and(
+          eq(schema.agentRuns.id, runId),
+          eq(schema.agentRuns.taskId, taskId),
+        ),
+      );
+    if (
+      !task ||
+      !run ||
+      task.followUp !== 'checkups' ||
+      !['open', 'in_progress', 'in_review'].includes(task.status) ||
+      ![
+        'queued',
+        'running',
+        'waiting_approval',
+        'waiting_input',
+        'waiting_agents',
+      ].includes(run.status)
+    )
+      return null;
+    const prior = await tx
+      .select({ data: schema.taskEvents.data })
+      .from(schema.taskEvents)
+      .where(
+        and(
+          eq(schema.taskEvents.taskId, taskId),
+          eq(schema.taskEvents.kind, 'run_summary'),
+        ),
+      );
+    const priorForRun = prior.find(
+      ({ data }) =>
+        (data as { runId?: string; checkpoint?: number }).runId === runId &&
+        (data as { checkpoint?: number }).checkpoint === checkpoint,
+    )?.data as
+      | { runId: string; throughSeq: number; checkpoint: number }
+      | undefined;
+    if (priorForRun) return null;
+    const lastForRun = prior
+      .map(
+        ({ data }) =>
+          data as { runId?: string; checkpoint?: number; throughSeq?: number },
+      )
+      .filter((data) => data.runId === runId)
+      .sort((a, b) => (b.checkpoint ?? 0) - (a.checkpoint ?? 0))[0];
+    const steps = await tx
+      .select({
+        seq: schema.agentRunSteps.seq,
+        kind: schema.agentRunSteps.kind,
+        data: schema.agentRunSteps.data,
+      })
+      .from(schema.agentRunSteps)
+      .where(
+        and(
+          eq(schema.agentRunSteps.runId, runId),
+          gt(schema.agentRunSteps.seq, lastForRun?.throughSeq ?? 0),
+        ),
+      )
+      .orderBy(asc(schema.agentRunSteps.seq));
+    const tools = steps
+      .filter(({ kind }) => kind === 'tool_call')
+      .map(({ data }) => (data as { name?: string }).name)
+      .filter((name): name is string => Boolean(name));
+    const latest = tools.slice(-3);
+    const body = `Check-up: ${steps.length} novos passos, ${tools.length} chamadas de ferramenta${latest.length ? `; últimas ferramentas: ${latest.join(', ')}` : ''}.`;
+    const throughSeq = steps.at(-1)?.seq ?? lastForRun?.throughSeq ?? 0;
+    const messageId = steps.length ? newId() : null;
+    if (messageId)
+      await tx
+        .insert(schema.messages)
+        .values({
+          id: messageId,
+          orgId: task.orgId,
+          channelId: task.originChannelId,
+          authorKind: 'system',
+          body,
+          hop: 0,
+          taskId,
+        });
+    const seqRows = await tx
+      .select({ seq: schema.taskEvents.seq })
+      .from(schema.taskEvents)
+      .where(eq(schema.taskEvents.taskId, taskId))
+      .orderBy(desc(schema.taskEvents.seq))
+      .limit(1);
+    await tx
+      .insert(schema.taskEvents)
+      .values({
+        id: newId(),
+        orgId: task.orgId,
+        taskId,
+        seq: (seqRows[0]?.seq ?? 0) + 1,
+        kind: 'run_summary',
+        data: {
+          runId,
+          checkpoint,
+          throughSeq,
+          stepCount: steps.length,
+          toolCount: tools.length,
+        },
+      });
+    const nextCheckpoint = checkpoint + 1;
+    await deps.queue.enqueue(tx, {
+      name: 'task.follow_up.checkup',
+      payload: { taskId, runId, checkpoint: nextCheckpoint },
+      jobKey: `task-follow-up:${runId}:${nextCheckpoint}`,
+      priority: 2,
+      runAt: new Date(Date.now() + task.followUpInterval * 60_000),
+    });
+    return messageId
+      ? { orgId: task.orgId, channelId: task.originChannelId, messageId }
+      : null;
+  });
+  if (result)
+    await deps.events.publish({ type: 'message.created', ...result, taskId });
 }
 
 async function loadAssignee(
@@ -896,9 +1045,21 @@ export async function createTask(
       assignee: { kind: 'agent' | 'team' | 'member'; id: string };
       criteria?: string[];
     }[];
+    followUp?: 'live' | 'checkups' | 'result_only';
+    followUpInterval?: 5 | 15 | 30 | 60;
   },
 ): Promise<TaskDTO> {
   const draft = validateTaskDraft(input);
+  if (
+    input.followUp !== undefined &&
+    !['live', 'checkups', 'result_only'].includes(input.followUp)
+  )
+    throw new EngineError('ValidationError', 'Invalid follow-up mode');
+  if (
+    input.followUpInterval !== undefined &&
+    ![5, 15, 30, 60].includes(input.followUpInterval)
+  )
+    throw new EngineError('ValidationError', 'Invalid follow-up interval');
   let originChannelId: string | null | undefined =
     input.originChannelId ?? input.channelId;
   const originMessageId = input.originMessageId ?? input.sourceMessageId;
@@ -960,13 +1121,19 @@ export async function createTask(
           baseBranch: schema.teams.baseBranch,
         })
         .from(schema.teams)
-        .where(and(
-          eq(schema.teams.id, rootAssignee.id),
-          eq(schema.teams.orgId, input.orgId),
-          isNull(schema.teams.deletedAt),
-        ));
+        .where(
+          and(
+            eq(schema.teams.id, rootAssignee.id),
+            eq(schema.teams.orgId, input.orgId),
+            isNull(schema.teams.deletedAt),
+          ),
+        );
       if (team?.kind === 'dev' && (!team.repoUrl || !team.baseBranch))
-        throw new TeamError(409, 'team_repository_required', 'Dev teams require a repository URL and base branch');
+        throw new TeamError(
+          409,
+          'team_repository_required',
+          'Dev teams require a repository URL and base branch',
+        );
     }
     if (originChannelId) {
       const [channel] = await tx
@@ -1131,6 +1298,8 @@ export async function createTask(
       parentTaskId: string | null;
       rootTaskId: string | null;
       isRoot: boolean;
+      followUp?: 'live' | 'checkups' | 'result_only';
+      followUpInterval?: 5 | 15 | 30 | 60;
     }) => {
       const itemDraft = validateTaskDraft(item);
       const resolved = await resolveTaskAssignee(
@@ -1138,6 +1307,23 @@ export async function createTask(
         input.orgId,
         item.assignee,
       );
+      const [agentDefaults] = resolved.executionAgentId
+        ? await tx
+            .select({
+              mode: schema.agents.defaultFollowUp,
+              interval: schema.agents.defaultFollowUpInterval,
+            })
+            .from(schema.agents)
+            .where(
+              and(
+                eq(schema.agents.id, resolved.executionAgentId),
+                eq(schema.agents.orgId, input.orgId),
+              ),
+            )
+        : [];
+      const followUp = item.followUp ?? agentDefaults?.mode ?? 'live';
+      const followUpInterval =
+        item.followUpInterval ?? agentDefaults?.interval ?? 15;
       const teamLeaderIds = new Set<string>();
       if (item.assignee.kind === 'team') {
         const [leader] = await tx
@@ -1217,6 +1403,8 @@ export async function createTask(
           parentTaskId: item.parentTaskId,
           rootTaskId: item.rootTaskId,
           status: 'in_progress',
+          followUp,
+          followUpInterval,
         })
         .returning();
       if (!task) throw new Error('Task was not created');
@@ -1313,6 +1501,14 @@ export async function createTask(
           jobKey: `run:${runId}:1`,
           priority: 0,
         });
+        if (followUp === 'checkups')
+          await deps.queue.enqueue(tx, {
+            name: 'task.follow_up.checkup',
+            payload: { taskId, runId, checkpoint: 1 },
+            jobKey: `task-follow-up:${runId}:1`,
+            priority: 2,
+            runAt: new Date(Date.now() + followUpInterval * 60_000),
+          });
         runIds.push(runId);
       }
       eventIds.push(
@@ -1335,6 +1531,10 @@ export async function createTask(
       parentTaskId: parentTask?.id ?? null,
       rootTaskId: parentTask ? rootTaskId : null,
       isRoot: true,
+      ...(input.followUp !== undefined ? { followUp: input.followUp } : {}),
+      ...(input.followUpInterval !== undefined
+        ? { followUpInterval: input.followUpInterval }
+        : {}),
     });
     for (const child of subtasks) {
       const childDraft = validateTaskDraft({
@@ -2445,8 +2645,18 @@ export async function approveTask(
       flagChanges,
     };
   });
-  if (!result.task.parentTaskId && result.task.assigneeTeamId && deps.cleanupDevWorktree) {
-    try { await deps.cleanupDevWorktree(result.task.orgId, result.task.assigneeTeamId, result.task.id); } catch {}
+  if (
+    !result.task.parentTaskId &&
+    result.task.assigneeTeamId &&
+    deps.cleanupDevWorktree
+  ) {
+    try {
+      await deps.cleanupDevWorktree(
+        result.task.orgId,
+        result.task.assigneeTeamId,
+        result.task.id,
+      );
+    } catch {}
   }
   for (const close of result.closers) await close();
   for (const { task, eventId } of result.eventChanges)
@@ -3551,8 +3761,19 @@ async function submitMemberTask(
       directDone,
     };
   });
-  if (result.directDone && !result.task.parentTaskId && result.task.assigneeTeamId && deps.cleanupDevWorktree) {
-    try { await deps.cleanupDevWorktree(result.task.orgId, result.task.assigneeTeamId, result.task.id); } catch {}
+  if (
+    result.directDone &&
+    !result.task.parentTaskId &&
+    result.task.assigneeTeamId &&
+    deps.cleanupDevWorktree
+  ) {
+    try {
+      await deps.cleanupDevWorktree(
+        result.task.orgId,
+        result.task.assigneeTeamId,
+        result.task.id,
+      );
+    } catch {}
   }
   for (const close of result.closePublishers) await close();
   for (const { task, eventId } of result.eventChanges)
@@ -3699,7 +3920,10 @@ export async function editTask(
           run.status as (typeof activeRunStatuses)[number],
         ),
     );
-    if (activeRuns.length)
+    const followUpOnly = Object.keys(patch).every(
+      (key) => key === 'followUp' || key === 'followUpInterval',
+    );
+    if (activeRuns.length && !followUpOnly)
       throw new TeamError(
         409,
         'task_active',
@@ -3724,6 +3948,8 @@ export async function editTask(
       .set({
         title: patch.title ?? task.title,
         description: patch.description ?? task.description,
+        followUp: patch.followUp ?? task.followUp,
+        followUpInterval: patch.followUpInterval ?? task.followUpInterval,
         criteria: criteria ?? task.criteria,
         updatedAt: clock(),
         ...(blocked
@@ -3741,6 +3967,20 @@ export async function editTask(
       .returning();
     if (!updated)
       throw new TeamError(409, 'task_closed', 'Task could not be edited');
+    if (
+      updated.followUp === 'checkups' &&
+      activeRuns[0] &&
+      (task.followUp !== 'checkups' || patch.followUpInterval !== undefined)
+    ) {
+      const run = activeRuns[0];
+      await deps.queue.enqueue(tx, {
+        name: 'task.follow_up.checkup',
+        payload: { taskId: task.id, runId: run.id, checkpoint: 1 },
+        jobKey: `task-follow-up:${run.id}:1`,
+        priority: 2,
+        runAt: new Date(clock().getTime() + updated.followUpInterval * 60_000),
+      });
+    }
     const after = {
       title: updated.title,
       description: updated.description,
@@ -4002,7 +4242,15 @@ export async function commentOnTask(
 }
 
 export async function cancelTask(
-  deps: Pick<EngineDeps, 'db' | 'events' | 'gateway' | 'queue' | 'cancelTaskRuns' | 'cleanupDevWorktree'>,
+  deps: Pick<
+    EngineDeps,
+    | 'db'
+    | 'events'
+    | 'gateway'
+    | 'queue'
+    | 'cancelTaskRuns'
+    | 'cleanupDevWorktree'
+  >,
   input: { orgId: string; taskId: string; memberId: string },
 ): Promise<TaskDTO> {
   const transactionResult = await deps.db.transaction(async (tx) => {
@@ -4162,7 +4410,9 @@ export async function cancelTask(
         })),
       ],
       canceledRunIds: runRefs.map(({ runId }) => runId),
-      rootTeamId: candidateRoot.parentTaskId ? null : candidateRoot.assigneeTeamId,
+      rootTeamId: candidateRoot.parentTaskId
+        ? null
+        : candidateRoot.assigneeTeamId,
       rootTaskId: candidateRoot.id,
       closers,
       flagChanges,
@@ -4171,7 +4421,13 @@ export async function cancelTask(
 
   deps.cancelTaskRuns?.(transactionResult.canceledRunIds);
   if (transactionResult.rootTeamId && deps.cleanupDevWorktree) {
-    try { await deps.cleanupDevWorktree(input.orgId, transactionResult.rootTeamId, transactionResult.rootTaskId); } catch {}
+    try {
+      await deps.cleanupDevWorktree(
+        input.orgId,
+        transactionResult.rootTeamId,
+        transactionResult.rootTaskId,
+      );
+    } catch {}
   }
   for (const close of transactionResult.closers) await close();
   let resultTask: TaskDTO | undefined;

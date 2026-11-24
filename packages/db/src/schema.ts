@@ -189,13 +189,13 @@ export const gitWorktreeCleanups = pgTable(
     machineId: text('machine_id')
       .notNull()
       .references(() => machines.id),
-  teamId: text('team_id').notNull(),
-  rootTaskId: text('root_task_id').notNull(),
-  attempts: integer('attempts').notNull().default(0),
+    teamId: text('team_id').notNull(),
+    rootTaskId: text('root_task_id').notNull(),
+    attempts: integer('attempts').notNull().default(0),
     retryAt: timestamp('retry_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
-  createdAt: createdAt(),
+    createdAt: createdAt(),
   },
   (table) => [
     primaryKey({ columns: [table.orgId, table.teamId, table.rootTaskId] }),
@@ -220,6 +220,10 @@ export const agents = pgTable(
     model: text('model'),
     description: text('description').notNull().default(''),
     effort: text('effort'),
+    defaultFollowUp: text('default_follow_up').notNull().default('live'),
+    defaultFollowUpInterval: integer('default_follow_up_interval')
+      .notNull()
+      .default(15),
     role: text('role').notNull().default('agent'),
     deletedAt: timestamp('deleted_at', { withTimezone: true }),
     machineId: text('machine_id').references(() => machines.id),
@@ -252,6 +256,14 @@ export const agents = pgTable(
     check(
       'agents_effort_check',
       sql`${table.effort} is null or ${table.effort} in ('low', 'medium', 'high', 'xhigh', 'max')`,
+    ),
+    check(
+      'agents_default_follow_up_check',
+      sql`${table.defaultFollowUp} in ('live', 'checkups', 'result_only')`,
+    ),
+    check(
+      'agents_default_follow_up_interval_check',
+      sql`${table.defaultFollowUpInterval} in (5, 15, 30, 60)`,
     ),
     check(
       'agents_role_check',
@@ -711,6 +723,8 @@ export const tasks = pgTable(
     ),
     rootTaskId: text('root_task_id').references((): AnyPgColumn => tasks.id),
     status: text('status').notNull(),
+    followUp: text('follow_up').notNull().default('live'),
+    followUpInterval: integer('follow_up_interval').notNull().default(15),
     blocker: jsonb('blocker').$type<TaskBlocker | null>(),
     attempts: integer('attempts').notNull().default(0),
     reminders: integer('reminders').notNull().default(0),
@@ -745,6 +759,14 @@ export const tasks = pgTable(
     check(
       'tasks_status_check',
       sql`${table.status} in ('open', 'in_progress', 'in_review', 'done', 'blocked', 'canceled')`,
+    ),
+    check(
+      'tasks_follow_up_check',
+      sql`${table.followUp} in ('live', 'checkups', 'result_only')`,
+    ),
+    check(
+      'tasks_follow_up_interval_check',
+      sql`${table.followUpInterval} in (5, 15, 30, 60)`,
     ),
     index('tasks_org_status_index').on(table.orgId, table.status),
     index('tasks_origin_channel_created_at_index').on(

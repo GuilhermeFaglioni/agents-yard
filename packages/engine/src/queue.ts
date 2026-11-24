@@ -1,11 +1,19 @@
 import type { Db } from '@agents-yard/db';
-export type EngineJob = {
-  name: 'agent_run.execute';
-  payload: { runId: string };
-  jobKey: string;
-  priority: 0 | 1 | 2;
-  runAt?: Date;
-};
+export type EngineJob =
+  | {
+      name: 'agent_run.execute';
+      payload: { runId: string };
+      jobKey: string;
+      priority: 0 | 1 | 2;
+      runAt?: Date;
+    }
+  | {
+      name: 'task.follow_up.checkup';
+      payload: { taskId: string; runId: string; checkpoint: number };
+      jobKey: string;
+      priority: 0 | 1 | 2;
+      runAt?: Date;
+    };
 export type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 export interface JobQueue {
   enqueue(tx: Tx, job: EngineJob): Promise<void>;

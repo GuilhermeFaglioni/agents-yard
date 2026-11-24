@@ -148,6 +148,7 @@ describe('graphileTaskList', () => {
       async executeRun(runId: string) {
         calls.push(runId);
       },
+      async publishTaskCheckup() {},
     });
 
     await tasks['agent_run.execute']?.({ runId: 'run-456' }, {} as never);
