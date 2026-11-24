@@ -397,7 +397,11 @@ describe('server API', () => {
       }),
     });
     expect(created.status).toBe(201);
-    for (const [id, authorAgentId] of [[newId(), ownerAgent.id], [newId(), otherAgent.id]]) {
+    const messageAuthors: Array<{ id: string; authorAgentId: string }> = [
+      { id: newId(), authorAgentId: ownerAgent.id },
+      { id: newId(), authorAgentId: otherAgent.id },
+    ];
+    for (const { id, authorAgentId } of messageAuthors) {
       await db.insert(schema.messages).values({
         id, orgId, channelId, authorKind: 'agent', authorAgentId, body: 'Please deploy this change', hop: 0,
       });
