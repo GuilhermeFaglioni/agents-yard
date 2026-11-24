@@ -21,6 +21,12 @@ describe('routines schedules', () => {
     expect(() => nextCronOccurrence('0 9 * *', 'UTC', new Date())).toThrow();
     expect(() => nextCronOccurrence('0 9 * * *', 'Mars/Olympus', new Date())).toThrow();
   });
+
+  it('rejects empty cron components and malformed ranges or steps', () => {
+    for (const expression of ['1,,2 9 * * *', '1/2/3 9 * * *', '/5 9 * * *', '-5 9 * * *']) {
+      expect(() => nextCronOccurrence(expression, 'UTC', new Date('2024-01-01T00:00:00Z'))).toThrow();
+    }
+  });
 });
 
 import { schema } from '@agents-yard/db';
@@ -81,6 +87,35 @@ describe('routine dispatch and deadlines', () => {
       expect(events.filter((event) => event.kind === 'overdue')).toHaveLength(1);
     } finally { await f.close(); }
   });
+
+  it('uses a per-task reminder offset and clears deadline markers when the offset changes', async () => {
+    const f = await createEngineFixture();
+    try {
+      const now = new Date('2024-04-01T12:00:00.000Z');
+      const task = await f.engine.createTask({ orgId: f.orgId, author: { kind: 'member', memberId: f.memberId }, title: 'Custom reminder', criteria: ['Done'], assignee: { kind: 'member', id: f.memberId }, dueAt: new Date(now.getTime() + 30 * 60_000), reminderOffsetMinutes: 15 });
+      expect(await f.engine.processTaskDeadlines(now)).toMatchObject({ reminders: 0 });
+      expect(await f.engine.processTaskDeadlines(new Date(now.getTime() + 15 * 60_000))).toMatchObject({ reminders: 1 });
+      await f.engine.editTask({ orgId: f.orgId, taskId: task.id, memberId: f.memberId, patch: { reminderOffsetMinutes: 5 } });
+      const [updated] = await f.db.select().from(schema.tasks).where(eq(schema.tasks.id, task.id));
+      expect(updated).toMatchObject({ reminderOffsetMinutes: 5, remindedAt: null, overdueAt: null });
+    } finally { await f.close(); }
+  });
+
+  it('escalates routine tasks to their creating member and ignores closed tasks', async () => {
+    const f = await createEngineFixture();
+    try {
+      const now = new Date('2024-04-01T12:00:00.000Z');
+      const routine = await f.engine.createRoutine({ name: 'Routine', owner: { kind: 'agent', id: f.yardieId }, createdByMemberId: f.memberId, scheduleKind: 'app_event', taskTitle: 'Due task', taskCriteria: ['Done'], assignee: { kind: 'agent', id: f.yardieId } }, now);
+      const task = await f.engine.createTask({ orgId: f.orgId, author: { kind: 'agent', agentId: f.yardieId }, title: 'Due task', criteria: ['Done'], assignee: { kind: 'agent', id: f.yardieId }, dueAt: new Date(now.getTime() - 1), originKind: 'routine', originId: routine.id });
+      const closed = await f.engine.createTask({ orgId: f.orgId, author: { kind: 'member', memberId: f.memberId }, title: 'Closed', criteria: ['Done'], assignee: { kind: 'member', id: f.memberId }, dueAt: new Date(now.getTime() + 10 * 60_000) });
+      await f.db.update(schema.tasks).set({ status: 'done' }).where(eq(schema.tasks.id, closed.id));
+      const events = f.events as unknown[];
+      expect(await f.engine.processTaskDeadlines(now)).toMatchObject({ reminders: 0, escalated: 1 });
+      expect(events).toContainEqual(expect.objectContaining({ type: 'notification', memberId: f.memberId, kind: 'task_overdue', taskId: task.id }));
+      const [closedRow] = await f.db.select().from(schema.tasks).where(eq(schema.tasks.id, closed.id));
+      expect(closedRow?.remindedAt).toBeNull();
+    } finally { await f.close(); }
+  });
 });
 
 describe('routine limits and retries', () => {
@@ -113,6 +148,20 @@ describe('routine limits and retries', () => {
       expect(runs).toHaveLength(1);
       expect(runs[0]?.status).toBe('created');
       expect(tasks).toHaveLength(1);
+    } finally { await f.close(); }
+  });
+
+  it('manual runs do not collide with scheduled-run dedupe keys and skipped runs do not consume the limit', async () => {
+    const f = await createEngineFixture();
+    try {
+      const now = new Date('2024-06-01T08:00:00.000Z');
+      const routine = await f.engine.createRoutine({ name: 'Retry', owner: { kind: 'agent', id: f.yardieId }, createdByMemberId: f.memberId, scheduleKind: 'cron', cronExpression: '0 9 * * *', taskTitle: 'Do it', taskCriteria: ['Done'], assignee: { kind: 'agent', id: f.yardieId }, dailyLimit: 1 }, now);
+      await f.engine.runRoutineNow(f.orgId, routine.id, now);
+      await f.engine.runRoutineNow(f.orgId, routine.id, new Date(now.getTime() + 1000));
+      const runs = await f.db.select().from(schema.routineRuns).where(eq(schema.routineRuns.routineId, routine.id));
+      expect(runs.map((run) => run.triggerKind)).toEqual(['manual', 'manual']);
+      expect(runs[1]?.status).toBe('skipped');
+      expect(await f.engine.runRoutineNow(f.orgId, routine.id, new Date(now.getTime() + 2000))).not.toBeNull();
     } finally { await f.close(); }
   });
 

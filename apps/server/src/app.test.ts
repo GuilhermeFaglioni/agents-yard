@@ -157,6 +157,32 @@ async function addMemberChannel(
 }
 
 describe('server API', () => {
+  it('returns HTTP 400 for invalid routine cron expressions and timezone values', async () => {
+    const { db, app } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId, channelId } = await addMemberChannel(db, owner.user.id, { agent: true });
+    const [agent] = await db.select({ id: schema.agents.id }).from(schema.agents).where(eq(schema.agents.orgId, orgId));
+    const headers = { cookie: owner.cookie, origin: 'http://localhost:3000', 'content-type': 'application/json' };
+    const body = { name: 'Invalid', owner: { kind: 'agent', id: agent!.id }, scheduleKind: 'cron', cronExpression: '1,,2 9 * * *', destinationChannelId: channelId, taskTitle: 'Summarize', taskCriteria: ['Done'], assignee: { kind: 'agent', id: agent!.id } };
+    const badCron = await app.request(`/api/orgs/${orgId}/routines`, { method: 'POST', headers, body: JSON.stringify(body) });
+    expect(badCron.status).toBe(400);
+    await db.update(schema.organizations).set({ timezone: 'Mars/Olympus' }).where(eq(schema.organizations.id, orgId));
+    const badZone = await app.request(`/api/orgs/${orgId}/routines`, { method: 'POST', headers, body: JSON.stringify({ ...body, cronExpression: '0 9 * * *' }) });
+    expect(badZone.status).toBe(400);
+  });
+
+  it('rejects cron edits on non-cron routines', async () => {
+    const { db, app } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId, channelId } = await addMemberChannel(db, owner.user.id, { agent: true });
+    const [agent] = await db.select({ id: schema.agents.id }).from(schema.agents).where(eq(schema.agents.orgId, orgId));
+    const headers = { cookie: owner.cookie, origin: 'http://localhost:3000', 'content-type': 'application/json' };
+    const response = await app.request(`/api/orgs/${orgId}/routines`, { method: 'POST', headers, body: JSON.stringify({ name: 'Event', owner: { kind: 'agent', id: agent!.id }, scheduleKind: 'app_event', destinationChannelId: channelId, taskTitle: 'Summarize', taskCriteria: ['Done'], assignee: { kind: 'agent', id: agent!.id } }) });
+    const routine = (await response.json() as { routine: { id: string } }).routine;
+    const patched = await app.request(`/api/orgs/${orgId}/routines/${routine.id}`, { method: 'PATCH', headers, body: JSON.stringify({ cronExpression: '0 9 * * *' }) });
+    expect(patched.status).toBe(400);
+  });
+
   it('R14/A3: owner manages routines while ordinary members are read-only', async () => {
     const { db, app, eventBus } = await fixture();
     const owner = await createTestSession(db);
