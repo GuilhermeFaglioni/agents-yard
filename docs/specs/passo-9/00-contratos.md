@@ -213,22 +213,11 @@ Seams de teste são APIs públicas do engine (rotinas, deadlines, regra/skill), 
 `graphileTaskList`, publicação/event bus e validação do frame `turn`. Critérios de aceitação devem
 ter testes nomeados pelo ID (`A1`, etc.) conforme `docs/fluxo-implementacao.md`.
 
-## §6 Decisões em aberto
+## §6 Decisões (dono do produto, 2026-11-24)
 
-1. **Timezone da organização:** schema atual não mostra coluna de fuso. Adicionar
-   `organizations.timezone text not null default 'UTC'` na migração ou obter de configuração
-   existente antes de implementar R6. O contrato assume coluna/configuração IANA persistente.
-2. **Entrega webhook não GitHub:** contrato define `X-Yard-Signature` genérico para não criar
-   endpoint sem autenticação; dono deve confirmar se provedores além de GitHub são necessários
-   nesta versão.
-3. **Teto de taxa:** 60/min por webhook e 10 rejeições/min por IP são defaults operacionais
-   propostos, não explicitamente aprovados no passo. Confirmar limites na revisão da spec.
-4. **Lembrete por tarefa:** a decisão aprova 1h configurável, mas não define forma da configuração.
-   R9 assume offset opcional por tarefa com default 60 minutos; pode ser substituído por setting
-   organizacional se a UX optar por não expor configuração individual.
-5. **Origem polimórfica:** `origin_kind + origin_id` evita FK impossível para rotina/webhook/evento;
-   histórico não deve depender de linha efêmera de evento. Definir retenção de rotinas deletadas
-   antes de permitir hard delete (recomendado soft delete para preservar auditoria).
-6. **“Dono” de tarefa:** aprovação define dono rotina/agente como owner; esclarecer se membro autor
-   pode gerenciar somente as próprias rotinas. A regra acima aplica owner-only para rotinas e
-   skills e autor/owner para regras.
+1. **Fuso da organização:** `organizations.timezone text not null default 'UTC'` (IANA), editável em Configurações.
+2. **Webhooks:** dois formatos neste passo — **GitHub** (`X-Hub-Signature-256` + filtro por `X-GitHub-Event`/`action`) e **custom** (qualquer serviço: assinatura HMAC-SHA256 em `X-Yard-Signature` ou, quando o serviço não assina, token secreto no cabeçalho `Authorization: Bearer`). Nenhum webhook sem autenticação. Integrações específicas de outros provedores ficam para depois.
+3. **Limites:** 60 entregas/min por webhook; 10 rejeições/min por IP → bloqueio temporário.
+4. **Lembrete:** offset por tarefa, padrão 60 min.
+5. **Rotina apagada:** soft delete; histórico preserva origem.
+6. **Permissões:** rotinas e skills só o dono da org; regras dono ou autor. Membros gerenciarem as próprias rotinas fica para depois.
