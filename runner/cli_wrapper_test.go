@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -467,5 +468,50 @@ func TestStreamCutRechecksEarlierSecretsAfterLaterCut(t *testing.T) {
 	cut := safeStreamPrefix(pending, len(pending), secrets)
 	if cut > 5 {
 		t.Fatalf("unsafe prefix cut %d, want at most 5", cut)
+	}
+}
+
+func TestClaudeEnvFileDoesNotAddCurrentDirectoryWhenPathEmpty(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("RUNNER_HOME", t.TempDir())
+	bin := filepath.Join(dir, "gh")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	server, err := setupCLIWrappersWithAuthorization(brainTurnWire{Tools: []string{"Bash"}, CWD: dir, CliTools: []cliToolWire{{ID: "gh", Command: bin}}}, nil, nil, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.close()
+	output, err := exec.Command("/bin/sh", "-c", "PATH=; . "+shellQuote(server.envFile)+"; printf '%s' \"$PATH\"").CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %s", err, output)
+	}
+	if string(output) != server.dir {
+		t.Fatalf("PATH = %q, want %q", output, server.dir)
+	}
+}
+
+func TestUnavailableCLIBinaryDropsSecretsAndDeniesBeforeAuthorize(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("RUNNER_HOME", t.TempDir())
+	authorized := false
+	authorize := func(context.Context, string, []string, string) (bool, error) { authorized = true; return true, nil }
+	server, err := setupCLIWrappersWithAuthorization(brainTurnWire{Tools: []string{"Bash"}, CWD: dir, CliTools: []cliToolWire{{ID: "x", Command: "yard-missing-cli-binary"}}, Env: map[string]map[string]string{"x": {"X_TOKEN": "secret"}}}, nil, authorize, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.close()
+	if info := server.info["x"]; len(info.Env) != 0 || info.Available {
+		t.Fatalf("unavailable binary kept env/availability: %+v", info)
+	}
+	client, peer := net.Pipe()
+	go server.handle(peer)
+	_ = json.NewEncoder(client).Encode(cliProxyRequest{ID: "x", Argv: []string{"list"}, CWD: dir})
+	var resp cliProxyResponse
+	_ = json.NewDecoder(client).Decode(&resp)
+	client.Close()
+	if resp.Kind != "deny" || authorized {
+		t.Fatalf("resp=%+v authorized=%v", resp, authorized)
 	}
 }
