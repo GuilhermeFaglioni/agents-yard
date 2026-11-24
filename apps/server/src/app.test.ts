@@ -411,6 +411,37 @@ describe('server API', () => {
     expect(generated[0]?.createdByAgentId).toBe(ownerAgent.id);
   });
 
+  it('A8: dispatches an event when an agent is added to a filtered team', async () => {
+    const { db, app, engine } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId, channelId } = await addMemberChannel(db, owner.user.id, { agent: true });
+    const [ownerAgent] = await db.select().from(schema.agents).where(eq(schema.agents.orgId, orgId));
+    if (!ownerAgent) throw new Error('fixture agent not found');
+    const [newAgent] = await db.insert(schema.agents).values({
+      id: newId(), orgId, name: 'New Agent', handle: 'newagent', instructions: 'help', brain: 'claude_code',
+    }).returning();
+    if (!newAgent) throw new Error('new agent was not created');
+    const team = await engine.createTeam(orgId, { name: 'Event team', leaderAgentId: ownerAgent.id });
+    const headers = { cookie: owner.cookie, origin: 'http://localhost:3000', 'content-type': 'application/json' };
+    const routine = await app.request(`/api/orgs/${orgId}/routines`, {
+      method: 'POST', headers,
+      body: JSON.stringify({
+        name: 'On team addition', owner: { kind: 'agent', id: ownerAgent.id }, scheduleKind: 'app_event',
+        destinationChannelId: channelId, taskTitle: 'Review new teammate', taskCriteria: ['Check team access'],
+        assignee: { kind: 'agent', id: ownerAgent.id },
+        eventFilter: { events: ['agent.added_to_team'], teamId: team.id, agentId: newAgent.id },
+      }),
+    });
+    expect(routine.status).toBe(201);
+    await engine.addTeamMember(orgId, team.id, newAgent.id);
+    await engine.maintenanceTick(new Date('2026-11-24T12:00:00.000Z'));
+
+    const generated = await db.select().from(schema.tasks).where(eq(schema.tasks.title, 'Review new teammate'));
+    expect(generated).toHaveLength(1);
+    expect(generated[0]?.eventContext).toContain(newAgent.id);
+    expect(generated[0]?.eventDepth).toBe(1);
+  });
+
   it('returns HTTP 400 for invalid routine cron expressions and timezone values', async () => {
     const { db, app } = await fixture();
     const owner = await createTestSession(db);
