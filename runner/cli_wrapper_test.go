@@ -473,7 +473,12 @@ func TestStreamCutRechecksEarlierSecretsAfterLaterCut(t *testing.T) {
 
 func TestClaudeEnvFileDoesNotAddCurrentDirectoryWhenPathEmpty(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("RUNNER_HOME", t.TempDir())
+	rh, err := os.MkdirTemp("/tmp", "yr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(rh)
+	t.Setenv("RUNNER_HOME", rh)
 	bin := filepath.Join(dir, "gh")
 	if err := os.WriteFile(bin, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
 		t.Fatal(err)
@@ -494,7 +499,12 @@ func TestClaudeEnvFileDoesNotAddCurrentDirectoryWhenPathEmpty(t *testing.T) {
 
 func TestUnavailableCLIBinaryDropsSecretsAndDeniesBeforeAuthorize(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("RUNNER_HOME", t.TempDir())
+	rh, mkErr := os.MkdirTemp("/tmp", "yr")
+	if mkErr != nil {
+		t.Fatal(mkErr)
+	}
+	defer os.RemoveAll(rh)
+	t.Setenv("RUNNER_HOME", rh)
 	authorized := false
 	authorize := func(context.Context, string, []string, string) (bool, error) { authorized = true; return true, nil }
 	server, err := setupCLIWrappersWithAuthorization(brainTurnWire{Tools: []string{"Bash"}, CWD: dir, CliTools: []cliToolWire{{ID: "x", Command: "yard-missing-cli-binary"}}, Env: map[string]map[string]string{"x": {"X_TOKEN": "secret"}}}, nil, authorize, dir)

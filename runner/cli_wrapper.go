@@ -44,8 +44,9 @@ func (err cliProxyExitError) Error() string {
 func (err cliProxyExitError) ExitCode() int { return int(err) }
 
 type cliWrapperInfo struct {
-	Path string
-	Env  map[string]string
+	Path      string
+	Env       map[string]string
+	Available bool
 }
 type cliAuthorize func(context.Context, string, []string, string) (bool, error)
 type cliCredentialProvider func(string) (string, error)
@@ -179,11 +180,12 @@ func setupCLIWrappersWithAuthorization(turn brainTurnWire, provider cliCredentia
 			return nil, fmt.Errorf("invalid CLI command")
 		}
 		binary, e := exec.LookPath(tool.Command)
+		available := e == nil
 		if e != nil {
 			log.Printf("CLI wrapper binary unavailable: command=%q reason=not_found; installing fail-closed wrapper", tool.Command)
 			binary = tool.Command
 		}
-		if tool.PresetKey == "gh" && tool.Command == "gh" && trusted[tool.Command] && len(secret) == 0 && provider != nil {
+		if available && tool.PresetKey == "gh" && tool.Command == "gh" && trusted[tool.Command] && len(secret) == 0 && provider != nil {
 			token, credentialErr := provider("gh")
 			if credentialErr != nil || token == "" {
 				log.Printf("CLI wrapper credential unavailable: command=%q reason=host_credentials_unavailable; keeping proxy wrapper mounted", tool.Command)
@@ -196,7 +198,10 @@ func setupCLIWrappersWithAuthorization(turn brainTurnWire, provider cliCredentia
 			return nil, fmt.Errorf("duplicate CLI command")
 		}
 		seen[name] = true
-		server.info[tool.ID] = cliWrapperInfo{Path: binary, Env: secret}
+		if !available {
+			secret = nil
+		}
+		server.info[tool.ID] = cliWrapperInfo{Path: binary, Env: secret, Available: available}
 		wrapper := "#!/bin/sh\nexec " + shellQuote(executablePath()) + " __cli-wrapper \"$YARD_CLI_SOCKET\" " + shellQuote(tool.ID) + " -- \"$@\"\n"
 		if e = os.WriteFile(filepath.Join(dir, name), []byte(wrapper), 0700); e != nil {
 			server.close()
@@ -209,7 +214,7 @@ func setupCLIWrappersWithAuthorization(turn brainTurnWire, provider cliCredentia
 		return nil, nil
 	}
 	server.envFile = filepath.Join(dir, "claude-env")
-	envScript := "export PATH=" + shellQuote(dir) + ":\"${PATH:-}\"\n" +
+	envScript := "export PATH=" + shellQuote(dir) + "\"${PATH:+:$PATH}\"\n" +
 		"export YARD_CLI_SOCKET=" + shellQuote(socket) + "\n"
 	if err := os.WriteFile(server.envFile, []byte(envScript), 0600); err != nil {
 		server.close()
@@ -309,6 +314,10 @@ func (server *cliWrapperServer) handle(conn net.Conn) {
 	cwd, err = filepath.Abs(cwd)
 	if err != nil || !withinPath(server.workdir, cwd) {
 		server.write(conn, cliProxyResponse{Kind: "deny", Data: "working directory must be inside the task workdir"})
+		return
+	}
+	if ok && !info.Available {
+		server.write(conn, cliProxyResponse{Kind: "deny", Data: "CLI command is not installed on this machine"})
 		return
 	}
 	if !ok || server.authorize == nil {
