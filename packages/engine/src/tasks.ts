@@ -952,6 +952,22 @@ export async function createTask(
         'not_member',
         'Task author is not active in this organization',
       );
+    if (!input.parentTaskId && rootAssignee.kind === 'team') {
+      const [team] = await tx
+        .select({
+          kind: schema.teams.kind,
+          repoUrl: schema.teams.repoUrl,
+          baseBranch: schema.teams.baseBranch,
+        })
+        .from(schema.teams)
+        .where(and(
+          eq(schema.teams.id, rootAssignee.id),
+          eq(schema.teams.orgId, input.orgId),
+          isNull(schema.teams.deletedAt),
+        ));
+      if (team?.kind === 'dev' && (!team.repoUrl || !team.baseBranch))
+        throw new TeamError(409, 'team_repository_required', 'Dev teams require a repository URL and base branch');
+    }
     if (originChannelId) {
       const [channel] = await tx
         .select({ id: schema.channels.id })
@@ -2288,6 +2304,7 @@ export async function approveTask(
     queue?: EngineDeps['queue'];
     clock?: () => Date;
     gateway?: EngineDeps['gateway'];
+    cleanupDevWorktree?: EngineDeps['cleanupDevWorktree'];
   },
   input: TaskRunInput & { note?: string },
 ) {
@@ -2428,6 +2445,9 @@ export async function approveTask(
       flagChanges,
     };
   });
+  if (!result.task.parentTaskId && result.task.assigneeTeamId && deps.cleanupDevWorktree) {
+    try { await deps.cleanupDevWorktree(result.task.orgId, result.task.assigneeTeamId, result.task.id); } catch {}
+  }
   for (const close of result.closers) await close();
   for (const { task, eventId } of result.eventChanges)
     await publishTaskChanges(
@@ -3289,6 +3309,7 @@ async function submitMemberTask(
     events: TaskEventPublisher;
     clock?: () => Date;
     gateway?: EngineDeps['gateway'];
+    cleanupDevWorktree?: EngineDeps['cleanupDevWorktree'];
   },
   input: {
     orgId: string;
@@ -3530,6 +3551,9 @@ async function submitMemberTask(
       directDone,
     };
   });
+  if (result.directDone && !result.task.parentTaskId && result.task.assigneeTeamId && deps.cleanupDevWorktree) {
+    try { await deps.cleanupDevWorktree(result.task.orgId, result.task.assigneeTeamId, result.task.id); } catch {}
+  }
   for (const close of result.closePublishers) await close();
   for (const { task, eventId } of result.eventChanges)
     await publishTaskChanges(
@@ -3978,7 +4002,7 @@ export async function commentOnTask(
 }
 
 export async function cancelTask(
-  deps: Pick<EngineDeps, 'db' | 'events' | 'gateway' | 'queue'>,
+  deps: Pick<EngineDeps, 'db' | 'events' | 'gateway' | 'queue' | 'cancelTaskRuns' | 'cleanupDevWorktree'>,
   input: { orgId: string; taskId: string; memberId: string },
 ): Promise<TaskDTO> {
   const transactionResult = await deps.db.transaction(async (tx) => {
@@ -4137,11 +4161,18 @@ export async function cancelTask(
           runId: run.id,
         })),
       ],
+      canceledRunIds: runRefs.map(({ runId }) => runId),
+      rootTeamId: candidateRoot.parentTaskId ? null : candidateRoot.assigneeTeamId,
+      rootTaskId: candidateRoot.id,
       closers,
       flagChanges,
     };
   });
 
+  deps.cancelTaskRuns?.(transactionResult.canceledRunIds);
+  if (transactionResult.rootTeamId && deps.cleanupDevWorktree) {
+    try { await deps.cleanupDevWorktree(input.orgId, transactionResult.rootTeamId, transactionResult.rootTaskId); } catch {}
+  }
   for (const close of transactionResult.closers) await close();
   let resultTask: TaskDTO | undefined;
   for (const { task, eventId } of transactionResult.eventIdsByTask) {

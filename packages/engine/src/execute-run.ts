@@ -15,7 +15,9 @@ import {
   sql,
 } from 'drizzle-orm';
 import { getUnreadCount } from './channels';
+import { discoverOAuth, refreshOAuthToken } from './mcp-oauth';
 import { nextRunHeartbeat } from './run-transition';
+import { decryptSecret, encryptSecret } from './secrets';
 import {
   blockTaskForRunFailure,
   insertTaskEvent,
@@ -38,6 +40,23 @@ type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 type RunRow = typeof schema.agentRuns.$inferSelect;
 type MessageRow = typeof schema.messages.$inferSelect;
 type AgentRow = typeof schema.agents.$inferSelect;
+function redactSecrets(value: unknown, secrets: string[]): unknown {
+  if (typeof value === 'string')
+    return secrets.reduce(
+      (text, secret) => (secret ? text.replaceAll(secret, '[redacted]') : text),
+      value,
+    );
+  if (Array.isArray(value))
+    return value.map((item) => redactSecrets(item, secrets));
+  if (value && typeof value === 'object')
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [
+        key,
+        redactSecrets(item, secrets),
+      ]),
+    );
+  return value;
+}
 type Transcript = {
   version: 1;
   turns: Array<{
@@ -61,6 +80,25 @@ const asRecord = (value: unknown): Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : {};
+
+function formatCliPrompt(
+  entries: Array<{
+    name: string;
+    description: string;
+    availability?: string | undefined;
+    trusted?: boolean | undefined;
+  }>,
+) {
+  if (!entries.length) return '';
+  return `\n\nCLIs cadastradas: ${entries
+    .map(
+      ({ name, description, availability, trusted }) =>
+        `${name} — ${description}${availability === 'missing' ? ' (não instalado)' : ''}${trusted ? ' (confiável: pode chamar diretamente)' : ''}`,
+    )
+    .join(
+      '; ',
+    )}.\nCLI confiável usa uma tabela fechada por preset e subcomando: apenas flags e argumentos posicionais declarados são liberados. O subcomando deve vir logo após o executável; flags não listadas, opções antes do subcomando e qualquer outra operação exigem aprovação por desenho. Em comandos que aceitam repositório, informe sempre -R owner/repo; o proxy não usa o repositório local como contexto. Leia apenas arquivos autorizados dentro da pasta do agente; acessos externos, credenciais, comandos administrativos, execução de código e leituras de arquivos por opções de CLI exigem aprovação. Expansões de shell com $ não geram grants de proxy. Não use dangerouslyDisableSandbox.`;
+}
 
 /** Resumo de um passo (§7): o mesmo ao vivo (`run.step`) e no GET (dados salvos do passo). */
 export function formatStepSummary(step: {
@@ -136,7 +174,7 @@ export const WORK_RULES = [
   'Regras de trabalho:',
   '- Você trabalha na sua pasta; ler, criar e editar arquivos e rodar comandos nela não precisa de permissão.',
   '- Para guardar algo na memória, use update_memory; para registrar informações compartilhadas, use update_team_memory e informe o time quando houver mais de uma opção. Nunca use arquivos para guardar memória.',
-  '- Os comandos rodam num sandbox (sem rede fora dos registros de pacotes, sem escrita fora da sua pasta). Bloqueios do sandbox ("Operation not permitted", "CONNECT tunnel failed", "user denied" em acesso de rede, "sandbox_violations") NÃO são decisão da pessoa: são o sandbox. Se ele bloquear algo que o pedido exige, tente na hora o mesmo comando com dangerouslyDisableSandbox: true — isso abre um cartão de aprovação no chat e a pessoa decide ali.',
+  '- Os comandos rodam num sandbox (sem rede fora dos registros de pacotes, sem escrita fora da sua pasta). Bloqueios do sandbox ("Operation not permitted", "CONNECT tunnel failed", "user denied" em acesso de rede, "sandbox_violations") NÃO são decisão da pessoa: são o sandbox. Só repita com dangerouslyDisableSandbox: true quando a tarefa exigir rede ou escrita fora da sua pasta; isso pede aprovação no chat.',
   '- Se a aprovação for pedida, termine sua resposta dizendo o que está esperando. Não sugira /sandbox nem configurações do CLI: a pessoa usa o chat, não o terminal.',
   '- Se faltar uma informação que só a pessoa tem, use a ferramenta ask_user.',
 ].join('\n');
@@ -1088,6 +1126,23 @@ async function buildContext(
       const teamDir = treeRoot?.assigneeTeamId
         ? `orgs/${run.orgId}/teams/${treeRoot.assigneeTeamId}`
         : null;
+      const [verifyTeam] = treeRoot?.assigneeTeamId
+        ? await db
+            .select({ kind: schema.teams.kind })
+            .from(schema.teams)
+            .where(
+              and(
+                eq(schema.teams.id, treeRoot.assigneeTeamId),
+                eq(schema.teams.orgId, run.orgId),
+                isNull(schema.teams.deletedAt),
+              ),
+            )
+        : [];
+      const verifyRootTaskId = task.rootTaskId ?? task.id;
+      const verifyTeamDir =
+        verifyTeam?.kind === 'dev'
+          ? `${teamDir}/worktrees/${verifyRootTaskId.slice(0, 12)}`
+          : teamDir;
       taskPromptLines = [
         `Tarefa ${task.id.slice(0, 8)}: ${task.title}`,
         task.description,
@@ -1119,7 +1174,7 @@ async function buildContext(
                     return `[${String(evidence.criterionId ?? '')}] ${String(evidence.text ?? '')}`;
                   })
                 : []),
-              `Verifique cada critério na cópia temporária das raízes relevantes (responsável: ${taskDir}${teamDir ? `; time: ${teamDir}` : ''}). Rode os comandos citados nos critérios, incluindo testes, vet e build. Não confie no resultado relatado; rejeite critérios que não possam ser verificados. Dê o veredito com approve_task ou reject_task.`,
+              `Verifique cada critério na cópia temporária das raízes relevantes (responsável: ${taskDir}${verifyTeamDir ? `; time: ${verifyTeamDir}` : ''}). Rode os comandos citados nos critérios, incluindo testes, vet e build. Não confie no resultado relatado; rejeite critérios que não possam ser verificados. Dê o veredito com approve_task ou reject_task.`,
             ]),
       ].filter(Boolean);
       taskHistoryLines = [];
@@ -1963,6 +2018,10 @@ export function createRunHandlers({
   retryDelaysMs = [5000, 30000, 120000],
   gateway,
 }: EngineDeps) {
+  const activeRunAbortControllers = new Map<string, AbortController>();
+  const cancelTaskRuns = (runIds: string[]) => {
+    for (const runId of runIds) activeRunAbortControllers.get(runId)?.abort();
+  };
   const executeRun = async function executeRun(runId: string) {
     const now = clock();
     const [queuedRun] = await db
@@ -2179,8 +2238,98 @@ export function createRunHandlers({
       run.reason === 'verify'
         ? ['Read', 'Glob', 'Grep', 'Bash']
         : (agent.tools ?? ['Read', 'Glob', 'Grep', 'Write', 'Edit', 'Bash']);
+    const promptCliLinksQuery =
+      run.reason === 'verify'
+        ? Promise.resolve([])
+        : await db
+            .select({
+              tool: schema.cliTools,
+              availability: schema.cliToolMachineStatus.availability,
+              checkedAt: schema.cliToolMachineStatus.checkedAt,
+            })
+            .from(schema.agentCliTools)
+            .innerJoin(
+              schema.cliTools,
+              eq(schema.agentCliTools.cliToolId, schema.cliTools.id),
+            )
+            .leftJoin(
+              schema.cliToolMachineStatus,
+              and(
+                eq(schema.cliToolMachineStatus.cliToolId, schema.cliTools.id),
+                eq(
+                  schema.cliToolMachineStatus.machineId,
+                  agent.machineId ?? '',
+                ),
+              ),
+            )
+            .where(
+              and(
+                eq(schema.agentCliTools.agentId, agent.id),
+                eq(schema.cliTools.orgId, run.orgId),
+              ),
+            );
+    const promptMcpLinksQuery =
+      run.reason === 'verify'
+        ? Promise.resolve([])
+        : db
+            .select({ server: schema.mcpServers })
+            .from(schema.agentMcpServers)
+            .innerJoin(
+              schema.mcpServers,
+              eq(schema.agentMcpServers.mcpServerId, schema.mcpServers.id),
+            )
+            .where(
+              and(
+                eq(schema.agentMcpServers.agentId, agent.id),
+                eq(schema.mcpServers.orgId, run.orgId),
+              ),
+            );
+    const [promptCliLinks, promptMcpLinks] = await Promise.all([
+      promptCliLinksQuery,
+      promptMcpLinksQuery,
+    ]);
+    const cliAvailability = new Map<
+      string,
+      'installed' | 'missing' | 'unknown'
+    >();
+    for (const { tool, availability, checkedAt } of promptCliLinks) {
+      cliAvailability.set(
+        tool.id,
+        availability && checkedAt && checkedAt >= tool.updatedAt
+          ? (availability as 'installed' | 'missing')
+          : 'unknown',
+      );
+    }
+    const promptConnections = {
+      cli: promptCliLinks.map(({ tool }) => ({
+        id: tool.id,
+        name: tool.name,
+        trusted: tool.trusted,
+        availability: cliAvailability.get(tool.id),
+      })),
+      mcp: promptMcpLinks.map(({ server }) => ({
+        id: server.id,
+        name: server.name,
+        trusted: server.trusted,
+      })),
+    };
+    const finalCliPrompt = formatCliPrompt(
+      promptCliLinks.map(({ tool }) => ({
+        name: tool.name,
+        description: tool.description,
+        availability: cliAvailability.get(tool.id),
+        trusted: tool.trusted,
+      })),
+    );
     const sessionPromptHash = createHash('sha256')
-      .update(JSON.stringify({ systemPrompt, tools, skills }))
+      .update(
+        JSON.stringify({
+          systemPrompt: systemPrompt + finalCliPrompt,
+          tools,
+          skills,
+          connections: promptConnections,
+        }),
+      )
       .digest('hex');
     const promptChanged = Boolean(
       resumeSessionId && storedSessionPromptHash !== sessionPromptHash,
@@ -2312,6 +2461,69 @@ export function createRunHandlers({
           .from(schema.tasks)
           .where(eq(schema.tasks.id, taskWorkspace.rootTaskId))
       : [];
+    const devTeamId =
+      treeRootWorkspace?.assigneeTeamId ?? taskWorkspace?.assigneeTeamId;
+    const [devTeamSettings] = devTeamId
+      ? await db
+          .select({
+            id: schema.teams.id,
+            kind: schema.teams.kind,
+            repoUrl: schema.teams.repoUrl,
+            baseBranch: schema.teams.baseBranch,
+            gitCredentialCliId: schema.teams.gitCredentialCliId,
+          })
+          .from(schema.teams)
+          .where(
+            and(
+              eq(schema.teams.id, devTeamId),
+              eq(schema.teams.orgId, run.orgId),
+              isNull(schema.teams.deletedAt),
+            ),
+          )
+      : [];
+    const [gitCredentialTool] = devTeamSettings?.gitCredentialCliId
+      ? await db
+          .select({
+            id: schema.cliTools.id,
+            command: schema.cliTools.command,
+            envCiphertext: schema.cliTools.envCiphertext,
+          })
+          .from(schema.cliTools)
+          .where(
+            and(
+              eq(schema.cliTools.id, devTeamSettings.gitCredentialCliId),
+              eq(schema.cliTools.orgId, run.orgId),
+            ),
+          )
+      : [];
+    const gitCredentialEnv = gitCredentialTool?.envCiphertext
+      ? decryptSecret<Record<string, string>>(
+          gitCredentialTool.envCiphertext,
+          process.env.SECRETS_KEY,
+          {
+            orgId: run.orgId,
+            table: 'cli_tools',
+            recordId: gitCredentialTool.id,
+            field: 'env_ciphertext',
+          },
+        )
+      : undefined;
+    const instructionTeamId =
+      devTeamId ??
+      taskWorkspace?.assigneeTeamId ??
+      treeRootWorkspace?.assigneeTeamId;
+    const [instructionTeam] = instructionTeamId
+      ? await db
+          .select({ envInstructions: schema.teams.envInstructions })
+          .from(schema.teams)
+          .where(
+            and(
+              eq(schema.teams.id, instructionTeamId),
+              eq(schema.teams.orgId, run.orgId),
+              isNull(schema.teams.deletedAt),
+            ),
+          )
+      : [];
     const teamIds = new Set(teamRows.map(({ id }) => id));
     if (taskWorkspace?.assigneeTeamId)
       teamIds.add(taskWorkspace.assigneeTeamId);
@@ -2348,6 +2560,289 @@ export function createRunHandlers({
       run.reason !== 'verify' && taskWorkspace?.assigneeTeamId
         ? `orgs/${run.orgId}/teams/${taskWorkspace.assigneeTeamId}`
         : agentRoot;
+    const linkedMcp = promptMcpLinks;
+    const linkedCli = promptCliLinks;
+    const mcpServers: NonNullable<BrainTurn['mcpServers']> = [];
+    for (const { server } of linkedMcp) {
+      if (
+        server.auth === 'oauth' &&
+        server.oauthStatus === 'connected' &&
+        server.oauthExpiresAt &&
+        server.oauthExpiresAt.getTime() <= Date.now() + 60_000
+      ) {
+        const [refreshLock] = await db
+          .update(schema.mcpServers)
+          .set({ oauthStatus: 'pending', updatedAt: new Date() })
+          .where(
+            and(
+              eq(schema.mcpServers.id, server.id),
+              eq(schema.mcpServers.orgId, run.orgId),
+              eq(schema.mcpServers.oauthStatus, 'connected'),
+              lt(
+                schema.mcpServers.oauthExpiresAt,
+                new Date(Date.now() + 60_000),
+              ),
+            ),
+          )
+          .returning({ id: schema.mcpServers.id });
+        if (!refreshLock) {
+          if (server.oauthExpiresAt.getTime() <= Date.now()) continue;
+        } else {
+          try {
+            if (
+              !server.oauthRefreshTokenCiphertext ||
+              !server.oauthClientId ||
+              !server.url
+            )
+              throw new Error('OAuth refresh unavailable');
+            const refreshToken = decryptSecret<string>(
+              server.oauthRefreshTokenCiphertext,
+              process.env.SECRETS_KEY,
+              {
+                orgId: run.orgId,
+                table: 'mcp_servers',
+                recordId: server.id,
+                field: 'oauth_refresh_token_ciphertext',
+              },
+            );
+            const clientSecret = server.oauthClientSecretCiphertext
+              ? decryptSecret<string>(
+                  server.oauthClientSecretCiphertext,
+                  process.env.SECRETS_KEY,
+                  {
+                    orgId: run.orgId,
+                    table: 'mcp_servers',
+                    recordId: server.id,
+                    field: 'oauth_client_secret_ciphertext',
+                  },
+                )
+              : undefined;
+            const renewed = await refreshOAuthToken(
+              await discoverOAuth(server.url),
+              {
+                refreshToken,
+                clientId: server.oauthClientId,
+                ...(clientSecret ? { clientSecret } : {}),
+              },
+            );
+            server.oauthAccessTokenCiphertext = encryptSecret(
+              renewed.access_token,
+              process.env.SECRETS_KEY,
+              {
+                orgId: run.orgId,
+                table: 'mcp_servers',
+                recordId: server.id,
+                field: 'oauth_access_token_ciphertext',
+              },
+            );
+            server.oauthRefreshTokenCiphertext = renewed.refresh_token
+              ? encryptSecret(renewed.refresh_token, process.env.SECRETS_KEY, {
+                  orgId: run.orgId,
+                  table: 'mcp_servers',
+                  recordId: server.id,
+                  field: 'oauth_refresh_token_ciphertext',
+                })
+              : server.oauthRefreshTokenCiphertext;
+            server.oauthExpiresAt = renewed.expires_in
+              ? new Date(Date.now() + renewed.expires_in * 1000)
+              : null;
+            await db
+              .update(schema.mcpServers)
+              .set({
+                oauthAccessTokenCiphertext: server.oauthAccessTokenCiphertext,
+                oauthRefreshTokenCiphertext: server.oauthRefreshTokenCiphertext,
+                oauthExpiresAt: server.oauthExpiresAt,
+                oauthStatus: 'connected',
+                updatedAt: new Date(),
+              })
+              .where(
+                and(
+                  eq(schema.mcpServers.id, server.id),
+                  eq(schema.mcpServers.orgId, run.orgId),
+                ),
+              );
+            await events.publish({
+              type: 'mcp_oauth.updated',
+              orgId: run.orgId,
+              mcpServerId: server.id,
+            });
+          } catch (error) {
+            const message = error instanceof Error ? error.message : '';
+            if (/invalid_grant|invalid_client|revok/i.test(message)) {
+              server.oauthStatus = 'expired';
+              await db
+                .update(schema.mcpServers)
+                .set({ oauthStatus: 'expired', updatedAt: new Date() })
+                .where(
+                  and(
+                    eq(schema.mcpServers.id, server.id),
+                    eq(schema.mcpServers.orgId, run.orgId),
+                  ),
+                );
+              await events.publish({
+                type: 'mcp_oauth.updated',
+                orgId: run.orgId,
+                mcpServerId: server.id,
+              });
+            } else if (
+              !server.oauthExpiresAt ||
+              server.oauthExpiresAt.getTime() <= Date.now()
+            ) {
+              await db
+                .update(schema.mcpServers)
+                .set({ oauthStatus: 'connected', updatedAt: new Date() })
+                .where(
+                  and(
+                    eq(schema.mcpServers.id, server.id),
+                    eq(schema.mcpServers.orgId, run.orgId),
+                    eq(schema.mcpServers.oauthStatus, 'pending'),
+                  ),
+                );
+              continue;
+            } else {
+              await db
+                .update(schema.mcpServers)
+                .set({ oauthStatus: 'connected', updatedAt: new Date() })
+                .where(
+                  and(
+                    eq(schema.mcpServers.id, server.id),
+                    eq(schema.mcpServers.orgId, run.orgId),
+                    eq(schema.mcpServers.oauthStatus, 'pending'),
+                  ),
+                );
+            }
+          }
+        }
+      }
+      if (server.auth === 'oauth' && server.oauthStatus !== 'connected')
+        continue;
+      const base = {
+        id: server.id,
+        name: server.name,
+        transport: server.transport as 'http' | 'stdio',
+      };
+      if (server.transport === 'http')
+        mcpServers.push({
+          ...base,
+          transport: 'http',
+          url: server.url ?? '',
+          ...(server.headersCiphertext
+            ? {
+                headers: decryptSecret<Record<string, string>>(
+                  server.headersCiphertext,
+                  process.env.SECRETS_KEY,
+                  {
+                    orgId: run.orgId,
+                    table: 'mcp_servers',
+                    recordId: server.id,
+                    field: 'headers_ciphertext',
+                  },
+                ),
+              }
+            : {}),
+          ...(server.auth === 'oauth' && server.oauthAccessTokenCiphertext
+            ? {
+                headers: {
+                  ...(server.headersCiphertext
+                    ? decryptSecret<Record<string, string>>(
+                        server.headersCiphertext,
+                        process.env.SECRETS_KEY,
+                        {
+                          orgId: run.orgId,
+                          table: 'mcp_servers',
+                          recordId: server.id,
+                          field: 'headers_ciphertext',
+                        },
+                      )
+                    : {}),
+                  Authorization: `Bearer ${decryptSecret<string>(server.oauthAccessTokenCiphertext, process.env.SECRETS_KEY, { orgId: run.orgId, table: 'mcp_servers', recordId: server.id, field: 'oauth_access_token_ciphertext' })}`,
+                },
+              }
+            : {}),
+        });
+      else
+        mcpServers.push({
+          ...base,
+          transport: 'stdio',
+          command: server.command ?? '',
+          args: server.args,
+          ...(server.envCiphertext
+            ? {
+                env: decryptSecret<Record<string, string>>(
+                  server.envCiphertext,
+                  process.env.SECRETS_KEY,
+                  {
+                    orgId: run.orgId,
+                    table: 'mcp_servers',
+                    recordId: server.id,
+                    field: 'env_ciphertext',
+                  },
+                ),
+              }
+            : {}),
+        });
+    }
+    const env = Object.fromEntries(
+      linkedCli.flatMap(({ tool }) =>
+        tool.envCiphertext
+          ? [
+              [
+                tool.id,
+                decryptSecret<Record<string, string>>(
+                  tool.envCiphertext,
+                  process.env.SECRETS_KEY,
+                  {
+                    orgId: run.orgId,
+                    table: 'cli_tools',
+                    recordId: tool.id,
+                    field: 'env_ciphertext',
+                  },
+                ),
+              ],
+            ]
+          : [],
+      ),
+    );
+    const turnSecrets = [
+      ...Object.values(env).flatMap((values) => Object.values(values)),
+      ...mcpServers.flatMap((server) => [
+        ...Object.values(
+          server.transport === 'http'
+            ? (server.headers ?? {})
+            : (server.env ?? {}),
+        ),
+        ...(server.transport === 'http' && server.headers?.Authorization
+          ? [server.headers.Authorization.replace(/^Bearer\s+/i, '')]
+          : []),
+      ]),
+    ].sort((a, b) => b.length - a.length);
+    const cliTools = linkedCli.map(({ tool }) => ({
+      id: tool.id,
+      name: tool.name,
+      command: tool.command,
+      description: tool.description,
+      ...(tool.presetKey ? { presetKey: tool.presetKey } : {}),
+    }));
+    const trustedTools = {
+      mcpServerIds: linkedMcp
+        .filter(({ server }) => server.trusted)
+        .map(({ server }) => server.id),
+      cliCommands: linkedCli
+        .filter(({ tool }) => tool.trusted)
+        .map(({ tool }) => tool.command),
+    };
+    const cliPrompt = formatCliPrompt(
+      linkedCli.map(({ tool }) => ({
+        name: tool.name,
+        description: tool.description,
+        availability: cliAvailability.get(tool.id),
+        trusted: tool.trusted,
+      })),
+    );
+    const envInstructionsPrompt = instructionTeam?.envInstructions.trim()
+      ? `\n\nInstruções de ambiente do time:\n${instructionTeam.envInstructions.trim()}`
+      : '';
+    const turnSystemPrompt = systemPrompt + cliPrompt + envInstructionsPrompt;
     const turn: BrainTurn = {
       orgId: run.orgId,
       runId,
@@ -2360,7 +2855,7 @@ export function createRunHandlers({
       },
       sessionKey: `${agent.id}:${run.channelId ?? `task:${run.taskId}`}`,
       resumeSessionId,
-      systemPrompt,
+      systemPrompt: turnSystemPrompt,
       prompt,
       cwd,
       addDirs: mountedRoots,
@@ -2388,6 +2883,30 @@ export function createRunHandlers({
         : {}),
       skills,
       tools,
+      ...(mcpServers.length ? { mcpServers } : {}),
+      ...(Object.keys(env).length ? { env } : {}),
+      ...(cliTools.length ? { cliTools } : {}),
+      trustedTools,
+      ...(devTeamSettings?.kind === 'dev' &&
+      started.rootTaskId &&
+      devTeamSettings.repoUrl &&
+      devTeamSettings.baseBranch
+        ? {
+            devWorktree: {
+              teamId: devTeamSettings.id,
+              rootTaskId: started.rootTaskId,
+              repoUrl: devTeamSettings.repoUrl,
+              baseBranch: devTeamSettings.baseBranch,
+              ...(devTeamSettings.gitCredentialCliId
+                ? { credentialCliId: devTeamSettings.gitCredentialCliId }
+                : {}),
+              ...(gitCredentialTool
+                ? { credentialCliCommand: gitCredentialTool.command }
+                : {}),
+              ...(gitCredentialEnv ? { credentialEnv: gitCredentialEnv } : {}),
+            },
+          }
+        : {}),
       toolToken: randomBytes(32).toString('base64url'),
       turnCtx: {
         orgId: run.orgId,
@@ -2396,6 +2915,17 @@ export function createRunHandlers({
         channelId: run.channelId,
         triggerMemberId: trigger.authorMemberId,
         turnSeq: run.turnSeq,
+        trustedMcpServers: linkedMcp
+          .filter(({ server }) => server.trusted)
+          .map(({ server }) => ({ id: server.id, name: server.name })),
+        trustedCliCommands: linkedCli
+          .filter(({ tool }) => tool.trusted)
+          .map(({ tool }) => tool.command),
+        cliCommands: linkedCli.map(({ tool }) => tool.command),
+        trustedCliPresetKeys: Object.fromEntries(
+          linkedCli.filter(({ tool }) => tool.trusted && tool.presetKey)
+            .map(({ tool }) => [tool.command, tool.presetKey as string]),
+        ),
       },
     };
     const turnEvents: BrainEvent[] = [];
@@ -2431,11 +2961,14 @@ export function createRunHandlers({
       runId,
       ...(run.taskId ? { taskId: run.taskId } : {}),
     });
+    const runAbortController = new AbortController();
+    activeRunAbortControllers.set(runId, runAbortController);
     try {
       for await (const ev of brainFor(agent).run(
         turn,
-        new AbortController().signal,
+        runAbortController.signal,
       )) {
+        Object.assign(ev, redactSecrets(ev, turnSecrets));
         const tick = clock();
         if (tick.getTime() - lastHeartbeatAt >= 15_000) {
           await db
@@ -2550,6 +3083,9 @@ export function createRunHandlers({
         message: e instanceof Error ? e.message : String(e),
         retryable: true,
       };
+    } finally {
+      activeRunAbortControllers.delete(runId);
+      gateway?.clearCLIGrants?.(runId);
     }
     for (const call of pendingSendMessageCalls.values())
       await publishToolStep(call);
@@ -2955,6 +3491,7 @@ export function createRunHandlers({
       };
     });
     if (!changed) return false;
+    activeRunAbortControllers.get(runId)?.abort();
     await cascadePublisher?.();
     await closePublisher?.();
     if (changed.taskChange)
@@ -3006,5 +3543,5 @@ export function createRunHandlers({
       });
     return true;
   };
-  return { executeRun, recoverStaleRuns, cancelRun };
+  return { executeRun, recoverStaleRuns, cancelRun, cancelTaskRuns };
 }

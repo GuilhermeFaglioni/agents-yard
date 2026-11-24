@@ -1,11 +1,11 @@
 # Protocolo servidor ↔ runner
 
-O contrato v7 está em `schema/frames.schema.json`. Gere os tipos TypeScript com `bun run generate` neste pacote.
+O contrato v9 está em `schema/frames.schema.json`. Gere os tipos TypeScript com `bun run generate` neste pacote.
 Para Go, use `mkdir -p ../../runner/protocol && go run github.com/atombender/go-jsonschema@latest -p protocol schema/frames.schema.json > ../../runner/protocol/frames.go`.
 Os tipos Go usados pelo runner são verificados em paridade com o schema e com o artefato gerado em `runner/protocol_test.go`.
 `turn.tools` é opcional: ausente, o runner preserva as ferramentas nativas padrão; presente, restringe o CLI
 à lista recebida. A ponte MCP permanece habilitada independentemente das ferramentas nativas. O handshake
-usa `hello` e `welcome`, com `ping`/`pong` para manter a conexão; runners v6 ou anteriores são recusados.
+usa `hello` e `welcome`, com `ping`/`pong` para manter a conexão; runners v7 ou anteriores são recusados.
 `turn.orgId` e `turn.cwd` identificam a organização e a pasta de trabalho. `cwd` e `addDirs` são caminhos
 relativos ao `RUNNER_HOME`; as pastas `orgs/<orgId>/{workspace,teams/<id>,agents/<id>}` são criadas com modo
 `0700`, liberadas ao Claude com `--add-dir`, e recebem escrita extra no sandbox somente em turnos com
@@ -20,3 +20,28 @@ frames comportam até 16 MiB para acomodar base64. Arquivos são escritos atomic
 Quando a migração encontra a pasta legada e a nova já existe, o runner envia
 `agent.files_migration_conflict` com os caminhos relativos ao `RUNNER_HOME`; o servidor autentica o
 aviso pela máquina e o entrega somente aos owners da organização.
+
+`turn.mcpServers` agrega as conexões ligadas ao agente ao config temporário da ponte Yard; `turn.env`
+leva env de CLI decifrado pelo servidor no canal autenticado; o runner mantém os valores em memória, indexados por CLI; `turn.cliTools` leva apenas
+metadados e o `presetKey` opcional do catálogo (aditivo em v9). `turn.trustedTools` explicita os IDs MCP e comandos CLI confiáveis aprovados pelo servidor.
+O runner grava o config MCP com modo `0600`, preserva a ponte Yard e apaga o arquivo no encerramento.
+Wrappers CLI efêmeros no `PATH` enviam ao runner somente `{id, argv, cwd}`. O runner autoriza o argv no
+servidor via `cli.authorize`/`cli.authorized` e executa o binário real fora do sandbox, com ambiente
+mínimo e credencial adicionada apenas ao subprocesso da CLI; nomes cadastrados não podem sobrescrever
+PATH, pager ou variáveis de loader dinâmico. A saída é redigida no proxy antes de voltar ao sandbox;
+segredos nunca são enviados pelo socket. O cwd é validado após symlink e precisa permanecer no workdir
+do turno. stdin não é encaminhado pelo proxy. Aprovações humanas para comandos fora da tabela são
+one-shot. Protocolo v9 recusa handshakes v8. Presets não ampliam `allowedDomains` do sandbox; `denyRead`
+das pastas de credenciais continua ativo.
+
+`cli.check {id,command}` produz `cli.result {id,availability}`; o runner consulta `exec.LookPath` e não inclui credenciais nessa verificação.
+
+Times dev usam `git.worktree.create/remove` e resposta `git.worktree.result`. Esses frames carregam
+`orgId` para confinar operações ao diretório da organização autenticada; create é idempotente por
+time e raiz, remove poda somente o worktree e preserva clone e branch. Erros Git são tipados e não
+repetem URL ou saída de subprocesso, que poderia conter dados sensíveis.
+`invalid_repo_url`, `invalid_git_request` e `unsafe_git_path` são determinísticos e não retryable;
+falhas transitórias de Git são retryable. O servidor persiste remoções pendentes vinculadas à máquina
+canônica e usa backoff quando o runner responde `ok:false`.
+Quando presente, `credentialEnv` acompanha somente o frame autenticado de criação e é aplicado
+somente aos subprocessos Git que chamam o helper CLI; não integra `turn.env` nem o ambiente Bash.

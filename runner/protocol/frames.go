@@ -64,16 +64,22 @@ type BrainError struct {
 type BrainErrorCode string
 
 const BrainErrorCodeCanceled BrainErrorCode = "canceled"
+const BrainErrorCodeCliEnvConflict BrainErrorCode = "cli_env_conflict"
 const BrainErrorCodeCliMissing BrainErrorCode = "cli_missing"
 const BrainErrorCodeCliNotLoggedIn BrainErrorCode = "cli_not_logged_in"
 const BrainErrorCodeCrashed BrainErrorCode = "crashed"
 const BrainErrorCodeEmptyReply BrainErrorCode = "empty_reply"
+const BrainErrorCodeGitCredentialsRequired BrainErrorCode = "git_credentials_required"
+const BrainErrorCodeGitOperationFailed BrainErrorCode = "git_operation_failed"
+const BrainErrorCodeInvalidGitRequest BrainErrorCode = "invalid_git_request"
+const BrainErrorCodeInvalidRepoUrl BrainErrorCode = "invalid_repo_url"
 const BrainErrorCodeMachineOffline BrainErrorCode = "machine_offline"
 const BrainErrorCodePlanLimit BrainErrorCode = "plan_limit"
 const BrainErrorCodeProtocol BrainErrorCode = "protocol"
 const BrainErrorCodeSessionLost BrainErrorCode = "session_lost"
 const BrainErrorCodeTimeout BrainErrorCode = "timeout"
 const BrainErrorCodeUnknown BrainErrorCode = "unknown"
+const BrainErrorCodeUnsafeGitPath BrainErrorCode = "unsafe_git_path"
 
 var enumValues_BrainErrorCode = []interface{}{
 	"machine_offline",
@@ -87,6 +93,12 @@ var enumValues_BrainErrorCode = []interface{}{
 	"protocol",
 	"empty_reply",
 	"unknown",
+	"cli_env_conflict",
+	"git_credentials_required",
+	"git_operation_failed",
+	"invalid_repo_url",
+	"invalid_git_request",
+	"unsafe_git_path",
 }
 
 // UnmarshalJSON implements json.Unmarshaler.
@@ -136,16 +148,23 @@ func (j *BrainError) UnmarshalJSON(value []byte) error {
 type BrainEvent interface{}
 
 type BrainTurnWire struct {
-	Verify      bool     `json:"verify,omitempty" yaml:"verify,omitempty" mapstructure:"verify,omitempty"`
-	VerifyRoots []string `json:"verifyRoots,omitempty" yaml:"verifyRoots,omitempty" mapstructure:"verifyRoots,omitempty"`
 	// AddDirs corresponds to the JSON schema field "addDirs".
 	AddDirs []string `json:"addDirs,omitempty,omitzero" yaml:"addDirs,omitempty" mapstructure:"addDirs,omitempty"`
 
 	// Agent corresponds to the JSON schema field "agent".
 	Agent BrainTurnWireAgent `json:"agent" yaml:"agent" mapstructure:"agent"`
 
+	// CliTools corresponds to the JSON schema field "cliTools".
+	CliTools []CliToolWire `json:"cliTools,omitempty,omitzero" yaml:"cliTools,omitempty" mapstructure:"cliTools,omitempty"`
+
 	// Cwd corresponds to the JSON schema field "cwd".
 	Cwd string `json:"cwd" yaml:"cwd" mapstructure:"cwd"`
+
+	// Env corresponds to the JSON schema field "env".
+	Env BrainTurnWireEnv `json:"env,omitempty,omitzero" yaml:"env,omitempty" mapstructure:"env,omitempty"`
+
+	// McpServers corresponds to the JSON schema field "mcpServers".
+	McpServers []McpServerWire `json:"mcpServers,omitempty,omitzero" yaml:"mcpServers,omitempty" mapstructure:"mcpServers,omitempty"`
 
 	// OrgId corresponds to the JSON schema field "orgId".
 	OrgId string `json:"orgId" yaml:"orgId" mapstructure:"orgId"`
@@ -173,6 +192,18 @@ type BrainTurnWire struct {
 
 	// Tools corresponds to the JSON schema field "tools".
 	Tools []string `json:"tools,omitempty,omitzero" yaml:"tools,omitempty" mapstructure:"tools,omitempty"`
+
+	// TrustedTools corresponds to the JSON schema field "trustedTools".
+	TrustedTools *BrainTurnWireTrustedTools `json:"trustedTools,omitempty,omitzero" yaml:"trustedTools,omitempty" mapstructure:"trustedTools,omitempty"`
+
+	// TurnSeq corresponds to the JSON schema field "turnSeq".
+	TurnSeq *int `json:"turnSeq,omitempty,omitzero" yaml:"turnSeq,omitempty" mapstructure:"turnSeq,omitempty"`
+
+	// Verify corresponds to the JSON schema field "verify".
+	Verify *bool `json:"verify,omitempty,omitzero" yaml:"verify,omitempty" mapstructure:"verify,omitempty"`
+
+	// VerifyRoots corresponds to the JSON schema field "verifyRoots".
+	VerifyRoots []string `json:"verifyRoots,omitempty,omitzero" yaml:"verifyRoots,omitempty" mapstructure:"verifyRoots,omitempty"`
 }
 
 type BrainTurnWireAgent struct {
@@ -267,7 +298,38 @@ func (j *BrainTurnWireAgent) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+type BrainTurnWireEnv map[string]map[string]string
+
 type BrainTurnWireResumeSessionId *string
+
+type BrainTurnWireTrustedTools struct {
+	// CliCommands corresponds to the JSON schema field "cliCommands".
+	CliCommands []string `json:"cliCommands" yaml:"cliCommands" mapstructure:"cliCommands"`
+
+	// McpServerIds corresponds to the JSON schema field "mcpServerIds".
+	McpServerIds []string `json:"mcpServerIds" yaml:"mcpServerIds" mapstructure:"mcpServerIds"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *BrainTurnWireTrustedTools) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["cliCommands"]; raw != nil && !ok {
+		return fmt.Errorf("field cliCommands in BrainTurnWireTrustedTools: required")
+	}
+	if _, ok := raw["mcpServerIds"]; raw != nil && !ok {
+		return fmt.Errorf("field mcpServerIds in BrainTurnWireTrustedTools: required")
+	}
+	type Plain BrainTurnWireTrustedTools
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = BrainTurnWireTrustedTools(plain)
+	return nil
+}
 
 // UnmarshalJSON implements json.Unmarshaler.
 func (j *BrainTurnWire) UnmarshalJSON(value []byte) error {
@@ -313,6 +375,9 @@ func (j *BrainTurnWire) UnmarshalJSON(value []byte) error {
 	if utf8.RuneCountInString(string(plain.OrgId)) < 1 {
 		return fmt.Errorf("field %s length: must be >= %d", "orgId", 1)
 	}
+	if plain.TurnSeq != nil && 0 > *plain.TurnSeq {
+		return fmt.Errorf("field %s: must be >= %v", "turnSeq", 0)
+	}
 	*j = BrainTurnWire(plain)
 	return nil
 }
@@ -343,6 +408,250 @@ func (j *Cancel) UnmarshalJSON(value []byte) error {
 		return err
 	}
 	*j = Cancel(plain)
+	return nil
+}
+
+type CliAuthorize struct {
+	// Argv corresponds to the JSON schema field "argv".
+	Argv []string `json:"argv" yaml:"argv" mapstructure:"argv"`
+
+	// CliToolId corresponds to the JSON schema field "cliToolId".
+	CliToolId string `json:"cliToolId" yaml:"cliToolId" mapstructure:"cliToolId"`
+
+	// Cwd corresponds to the JSON schema field "cwd".
+	Cwd string `json:"cwd" yaml:"cwd" mapstructure:"cwd"`
+
+	// Home corresponds to the JSON schema field "home".
+	Home string `json:"home" yaml:"home" mapstructure:"home"`
+
+	// Id corresponds to the JSON schema field "id".
+	Id string `json:"id" yaml:"id" mapstructure:"id"`
+
+	// RunId corresponds to the JSON schema field "runId".
+	RunId string `json:"runId" yaml:"runId" mapstructure:"runId"`
+
+	// TurnSeq corresponds to the JSON schema field "turnSeq".
+	TurnSeq int `json:"turnSeq" yaml:"turnSeq" mapstructure:"turnSeq"`
+
+	// Type corresponds to the JSON schema field "type".
+	Type interface{} `json:"type" yaml:"type" mapstructure:"type"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *CliAuthorize) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["argv"]; raw != nil && !ok {
+		return fmt.Errorf("field argv in CliAuthorize: required")
+	}
+	if _, ok := raw["cliToolId"]; raw != nil && !ok {
+		return fmt.Errorf("field cliToolId in CliAuthorize: required")
+	}
+	if _, ok := raw["cwd"]; raw != nil && !ok {
+		return fmt.Errorf("field cwd in CliAuthorize: required")
+	}
+	if _, ok := raw["home"]; raw != nil && !ok {
+		return fmt.Errorf("field home in CliAuthorize: required")
+	}
+	if _, ok := raw["id"]; raw != nil && !ok {
+		return fmt.Errorf("field id in CliAuthorize: required")
+	}
+	if _, ok := raw["runId"]; raw != nil && !ok {
+		return fmt.Errorf("field runId in CliAuthorize: required")
+	}
+	if _, ok := raw["turnSeq"]; raw != nil && !ok {
+		return fmt.Errorf("field turnSeq in CliAuthorize: required")
+	}
+	if _, ok := raw["type"]; raw != nil && !ok {
+		return fmt.Errorf("field type in CliAuthorize: required")
+	}
+	type Plain CliAuthorize
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = CliAuthorize(plain)
+	return nil
+}
+
+type CliAuthorized struct {
+	// Allow corresponds to the JSON schema field "allow".
+	Allow bool `json:"allow" yaml:"allow" mapstructure:"allow"`
+
+	// Id corresponds to the JSON schema field "id".
+	Id string `json:"id" yaml:"id" mapstructure:"id"`
+
+	// Type corresponds to the JSON schema field "type".
+	Type interface{} `json:"type" yaml:"type" mapstructure:"type"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *CliAuthorized) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["allow"]; raw != nil && !ok {
+		return fmt.Errorf("field allow in CliAuthorized: required")
+	}
+	if _, ok := raw["id"]; raw != nil && !ok {
+		return fmt.Errorf("field id in CliAuthorized: required")
+	}
+	if _, ok := raw["type"]; raw != nil && !ok {
+		return fmt.Errorf("field type in CliAuthorized: required")
+	}
+	type Plain CliAuthorized
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = CliAuthorized(plain)
+	return nil
+}
+
+type CliCheck struct {
+	// Command corresponds to the JSON schema field "command".
+	Command string `json:"command" yaml:"command" mapstructure:"command"`
+
+	// Id corresponds to the JSON schema field "id".
+	Id string `json:"id" yaml:"id" mapstructure:"id"`
+
+	// Type corresponds to the JSON schema field "type".
+	Type interface{} `json:"type" yaml:"type" mapstructure:"type"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *CliCheck) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["command"]; raw != nil && !ok {
+		return fmt.Errorf("field command in CliCheck: required")
+	}
+	if _, ok := raw["id"]; raw != nil && !ok {
+		return fmt.Errorf("field id in CliCheck: required")
+	}
+	if _, ok := raw["type"]; raw != nil && !ok {
+		return fmt.Errorf("field type in CliCheck: required")
+	}
+	type Plain CliCheck
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = CliCheck(plain)
+	return nil
+}
+
+type CliResult struct {
+	// Availability corresponds to the JSON schema field "availability".
+	Availability CliResultAvailability `json:"availability" yaml:"availability" mapstructure:"availability"`
+
+	// Id corresponds to the JSON schema field "id".
+	Id string `json:"id" yaml:"id" mapstructure:"id"`
+
+	// Type corresponds to the JSON schema field "type".
+	Type interface{} `json:"type" yaml:"type" mapstructure:"type"`
+}
+
+type CliResultAvailability string
+
+const CliResultAvailabilityInstalled CliResultAvailability = "installed"
+const CliResultAvailabilityMissing CliResultAvailability = "missing"
+
+var enumValues_CliResultAvailability = []interface{}{
+	"installed",
+	"missing",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *CliResultAvailability) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_CliResultAvailability {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_CliResultAvailability, v)
+	}
+	*j = CliResultAvailability(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *CliResult) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["availability"]; raw != nil && !ok {
+		return fmt.Errorf("field availability in CliResult: required")
+	}
+	if _, ok := raw["id"]; raw != nil && !ok {
+		return fmt.Errorf("field id in CliResult: required")
+	}
+	if _, ok := raw["type"]; raw != nil && !ok {
+		return fmt.Errorf("field type in CliResult: required")
+	}
+	type Plain CliResult
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = CliResult(plain)
+	return nil
+}
+
+type CliToolWire struct {
+	// Command corresponds to the JSON schema field "command".
+	Command string `json:"command" yaml:"command" mapstructure:"command"`
+
+	// Description corresponds to the JSON schema field "description".
+	Description string `json:"description" yaml:"description" mapstructure:"description"`
+
+	// Id corresponds to the JSON schema field "id".
+	Id string `json:"id" yaml:"id" mapstructure:"id"`
+
+	// Name corresponds to the JSON schema field "name".
+	Name string `json:"name" yaml:"name" mapstructure:"name"`
+
+	// PresetKey corresponds to the JSON schema field "presetKey".
+	PresetKey *string `json:"presetKey,omitempty,omitzero" yaml:"presetKey,omitempty" mapstructure:"presetKey,omitempty"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *CliToolWire) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["command"]; raw != nil && !ok {
+		return fmt.Errorf("field command in CliToolWire: required")
+	}
+	if _, ok := raw["description"]; raw != nil && !ok {
+		return fmt.Errorf("field description in CliToolWire: required")
+	}
+	if _, ok := raw["id"]; raw != nil && !ok {
+		return fmt.Errorf("field id in CliToolWire: required")
+	}
+	if _, ok := raw["name"]; raw != nil && !ok {
+		return fmt.Errorf("field name in CliToolWire: required")
+	}
+	type Plain CliToolWire
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = CliToolWire(plain)
 	return nil
 }
 
@@ -946,6 +1255,165 @@ func (j *FsWrite) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+type GitWorktreeCreate struct {
+	// BaseBranch corresponds to the JSON schema field "baseBranch".
+	BaseBranch string `json:"baseBranch" yaml:"baseBranch" mapstructure:"baseBranch"`
+
+	// CredentialCliCommand corresponds to the JSON schema field
+	// "credentialCliCommand".
+	CredentialCliCommand *string `json:"credentialCliCommand,omitempty,omitzero" yaml:"credentialCliCommand,omitempty" mapstructure:"credentialCliCommand,omitempty"`
+
+	// CredentialCliId corresponds to the JSON schema field "credentialCliId".
+	CredentialCliId *string `json:"credentialCliId,omitempty,omitzero" yaml:"credentialCliId,omitempty" mapstructure:"credentialCliId,omitempty"`
+
+	// CredentialEnv corresponds to the JSON schema field "credentialEnv".
+	CredentialEnv GitWorktreeCreateCredentialEnv `json:"credentialEnv,omitempty,omitzero" yaml:"credentialEnv,omitempty" mapstructure:"credentialEnv,omitempty"`
+
+	// Id corresponds to the JSON schema field "id".
+	Id string `json:"id" yaml:"id" mapstructure:"id"`
+
+	// OrgId corresponds to the JSON schema field "orgId".
+	OrgId string `json:"orgId" yaml:"orgId" mapstructure:"orgId"`
+
+	// RepoUrl corresponds to the JSON schema field "repoUrl".
+	RepoUrl string `json:"repoUrl" yaml:"repoUrl" mapstructure:"repoUrl"`
+
+	// RootTaskId corresponds to the JSON schema field "rootTaskId".
+	RootTaskId string `json:"rootTaskId" yaml:"rootTaskId" mapstructure:"rootTaskId"`
+
+	// TeamId corresponds to the JSON schema field "teamId".
+	TeamId string `json:"teamId" yaml:"teamId" mapstructure:"teamId"`
+
+	// Type corresponds to the JSON schema field "type".
+	Type interface{} `json:"type" yaml:"type" mapstructure:"type"`
+}
+
+type GitWorktreeCreateCredentialEnv map[string]string
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *GitWorktreeCreate) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["baseBranch"]; raw != nil && !ok {
+		return fmt.Errorf("field baseBranch in GitWorktreeCreate: required")
+	}
+	if _, ok := raw["id"]; raw != nil && !ok {
+		return fmt.Errorf("field id in GitWorktreeCreate: required")
+	}
+	if _, ok := raw["orgId"]; raw != nil && !ok {
+		return fmt.Errorf("field orgId in GitWorktreeCreate: required")
+	}
+	if _, ok := raw["repoUrl"]; raw != nil && !ok {
+		return fmt.Errorf("field repoUrl in GitWorktreeCreate: required")
+	}
+	if _, ok := raw["rootTaskId"]; raw != nil && !ok {
+		return fmt.Errorf("field rootTaskId in GitWorktreeCreate: required")
+	}
+	if _, ok := raw["teamId"]; raw != nil && !ok {
+		return fmt.Errorf("field teamId in GitWorktreeCreate: required")
+	}
+	if _, ok := raw["type"]; raw != nil && !ok {
+		return fmt.Errorf("field type in GitWorktreeCreate: required")
+	}
+	type Plain GitWorktreeCreate
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = GitWorktreeCreate(plain)
+	return nil
+}
+
+type GitWorktreeRemove struct {
+	// Id corresponds to the JSON schema field "id".
+	Id string `json:"id" yaml:"id" mapstructure:"id"`
+
+	// OrgId corresponds to the JSON schema field "orgId".
+	OrgId string `json:"orgId" yaml:"orgId" mapstructure:"orgId"`
+
+	// RootTaskId corresponds to the JSON schema field "rootTaskId".
+	RootTaskId string `json:"rootTaskId" yaml:"rootTaskId" mapstructure:"rootTaskId"`
+
+	// TeamId corresponds to the JSON schema field "teamId".
+	TeamId string `json:"teamId" yaml:"teamId" mapstructure:"teamId"`
+
+	// Type corresponds to the JSON schema field "type".
+	Type interface{} `json:"type" yaml:"type" mapstructure:"type"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *GitWorktreeRemove) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["id"]; raw != nil && !ok {
+		return fmt.Errorf("field id in GitWorktreeRemove: required")
+	}
+	if _, ok := raw["orgId"]; raw != nil && !ok {
+		return fmt.Errorf("field orgId in GitWorktreeRemove: required")
+	}
+	if _, ok := raw["rootTaskId"]; raw != nil && !ok {
+		return fmt.Errorf("field rootTaskId in GitWorktreeRemove: required")
+	}
+	if _, ok := raw["teamId"]; raw != nil && !ok {
+		return fmt.Errorf("field teamId in GitWorktreeRemove: required")
+	}
+	if _, ok := raw["type"]; raw != nil && !ok {
+		return fmt.Errorf("field type in GitWorktreeRemove: required")
+	}
+	type Plain GitWorktreeRemove
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = GitWorktreeRemove(plain)
+	return nil
+}
+
+type GitWorktreeResult struct {
+	// Error corresponds to the JSON schema field "error".
+	Error *BrainError `json:"error,omitempty,omitzero" yaml:"error,omitempty" mapstructure:"error,omitempty"`
+
+	// Id corresponds to the JSON schema field "id".
+	Id string `json:"id" yaml:"id" mapstructure:"id"`
+
+	// Ok corresponds to the JSON schema field "ok".
+	Ok bool `json:"ok" yaml:"ok" mapstructure:"ok"`
+
+	// Path corresponds to the JSON schema field "path".
+	Path *string `json:"path,omitempty,omitzero" yaml:"path,omitempty" mapstructure:"path,omitempty"`
+
+	// Type corresponds to the JSON schema field "type".
+	Type interface{} `json:"type" yaml:"type" mapstructure:"type"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *GitWorktreeResult) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["id"]; raw != nil && !ok {
+		return fmt.Errorf("field id in GitWorktreeResult: required")
+	}
+	if _, ok := raw["ok"]; raw != nil && !ok {
+		return fmt.Errorf("field ok in GitWorktreeResult: required")
+	}
+	if _, ok := raw["type"]; raw != nil && !ok {
+		return fmt.Errorf("field type in GitWorktreeResult: required")
+	}
+	type Plain GitWorktreeResult
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = GitWorktreeResult(plain)
+	return nil
+}
+
 type Hello struct {
 	// Arch corresponds to the JSON schema field "arch".
 	Arch string `json:"arch" yaml:"arch" mapstructure:"arch"`
@@ -1286,6 +1754,90 @@ func (j *McpResult) UnmarshalJSON(value []byte) error {
 		return err
 	}
 	*j = McpResult(plain)
+	return nil
+}
+
+type McpServerWire struct {
+	// Args corresponds to the JSON schema field "args".
+	Args []string `json:"args,omitempty,omitzero" yaml:"args,omitempty" mapstructure:"args,omitempty"`
+
+	// Command corresponds to the JSON schema field "command".
+	Command *string `json:"command,omitempty,omitzero" yaml:"command,omitempty" mapstructure:"command,omitempty"`
+
+	// Env corresponds to the JSON schema field "env".
+	Env McpServerWireEnv `json:"env,omitempty,omitzero" yaml:"env,omitempty" mapstructure:"env,omitempty"`
+
+	// Headers corresponds to the JSON schema field "headers".
+	Headers McpServerWireHeaders `json:"headers,omitempty,omitzero" yaml:"headers,omitempty" mapstructure:"headers,omitempty"`
+
+	// Id corresponds to the JSON schema field "id".
+	Id string `json:"id" yaml:"id" mapstructure:"id"`
+
+	// Name corresponds to the JSON schema field "name".
+	Name string `json:"name" yaml:"name" mapstructure:"name"`
+
+	// Transport corresponds to the JSON schema field "transport".
+	Transport McpServerWireTransport `json:"transport" yaml:"transport" mapstructure:"transport"`
+
+	// Url corresponds to the JSON schema field "url".
+	Url *string `json:"url,omitempty,omitzero" yaml:"url,omitempty" mapstructure:"url,omitempty"`
+}
+
+type McpServerWireEnv map[string]string
+
+type McpServerWireHeaders map[string]string
+
+type McpServerWireTransport string
+
+const McpServerWireTransportHttp McpServerWireTransport = "http"
+const McpServerWireTransportStdio McpServerWireTransport = "stdio"
+
+var enumValues_McpServerWireTransport = []interface{}{
+	"http",
+	"stdio",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *McpServerWireTransport) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_McpServerWireTransport {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_McpServerWireTransport, v)
+	}
+	*j = McpServerWireTransport(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *McpServerWire) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["id"]; raw != nil && !ok {
+		return fmt.Errorf("field id in McpServerWire: required")
+	}
+	if _, ok := raw["name"]; raw != nil && !ok {
+		return fmt.Errorf("field name in McpServerWire: required")
+	}
+	if _, ok := raw["transport"]; raw != nil && !ok {
+		return fmt.Errorf("field transport in McpServerWire: required")
+	}
+	type Plain McpServerWire
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = McpServerWire(plain)
 	return nil
 }
 

@@ -1,4 +1,4 @@
-import { dirname, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import { type Db, newId, schema } from '@agents-yard/db';
 import { and, eq, gt, inArray, isNull, lte, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
@@ -16,9 +16,9 @@ import {
   resumeTask,
   submitTaskReview,
 } from '../tasks';
-import type { EngineEvent, StepDTO } from '../types';
+import type { EngineDeps, EngineEvent, StepDTO } from '../types';
 import { actionHash } from './hash';
-import { evaluate } from './policy';
+import { evaluate, resolvePhysicalPath } from './policy';
 
 const DAY = 24 * 60 * 60 * 1000;
 const ACTIVE_RUN_STATUSES = [
@@ -63,6 +63,10 @@ export type TurnCtx = {
   channelId: string | null;
   triggerMemberId: string | null;
   turnSeq: number;
+  trustedMcpServers?: { id: string; name: string }[];
+  trustedCliCommands?: string[];
+  cliCommands?: string[];
+  trustedCliPresetKeys?: Record<string, string>;
 };
 type GatewayEvent =
   | Exclude<EngineEvent, { type: 'run.delta' }>
@@ -81,6 +85,620 @@ type GatewayEvent =
       question: QuestionDTO;
     }
   | { type: 'run.step'; step: StepDTO };
+
+const trustedReadOnlyUtilities = new Set([
+  'grep',
+  'head',
+  'tail',
+  'wc',
+  'sort',
+  'uniq',
+  'cut',
+  'jq',
+  'ls',
+  'cat',
+  'echo',
+]);
+
+const safeUtilityFlags: Record<string, Set<string>> = {
+  grep: new Set([
+    '-i',
+    '-n',
+    '-v',
+    '-w',
+    '-x',
+    '-E',
+    '-F',
+    '-G',
+    '-e',
+    '-m',
+    '-A',
+    '-B',
+    '-C',
+    '--ignore-case',
+    '--line-number',
+    '--invert-match',
+    '--word-regexp',
+    '--extended-regexp',
+    '--fixed-strings',
+    '--basic-regexp',
+    '--regexp',
+    '--max-count',
+    '--after-context',
+    '--before-context',
+    '--context',
+  ]),
+  head: new Set(['-n', '-c', '--lines', '--bytes']),
+  tail: new Set(['-n', '-c', '--lines', '--bytes']),
+  wc: new Set([
+    '-c',
+    '-l',
+    '-w',
+    '-m',
+    '-L',
+    '--bytes',
+    '--chars',
+    '--lines',
+    '--words',
+    '--max-line-length',
+  ]),
+  cut: new Set([
+    '-b',
+    '-c',
+    '-f',
+    '-d',
+    '-s',
+    '--bytes',
+    '--characters',
+    '--fields',
+    '--delimiter',
+    '--only-delimited',
+  ]),
+  sort: new Set([
+    '-b',
+    '-d',
+    '-f',
+    '-g',
+    '-i',
+    '-M',
+    '-n',
+    '-r',
+    '-R',
+    '-u',
+    '-V',
+    '-h',
+    '--ignore-leading-blanks',
+    '--dictionary-order',
+    '--ignore-case',
+    '--general-numeric-sort',
+    '--ignore-nonprinting',
+    '--month-sort',
+    '--numeric-sort',
+    '--reverse',
+    '--random-sort',
+    '--unique',
+    '--version-sort',
+    '--human-numeric-sort',
+  ]),
+  uniq: new Set([
+    '-c',
+    '-d',
+    '-D',
+    '-f',
+    '-i',
+    '-s',
+    '-u',
+    '-w',
+    '--count',
+    '--repeated',
+    '--all-repeated',
+    '--ignore-case',
+    '--unique',
+    '--skip-fields',
+    '--skip-chars',
+    '--check-chars',
+  ]),
+  jq: new Set([
+    '-c',
+    '-r',
+    '-R',
+    '-s',
+    '-n',
+    '-e',
+    '-M',
+    '-S',
+    '-C',
+    '--compact-output',
+    '--raw-output',
+    '--raw-input',
+    '--slurp',
+    '--null-input',
+    '--exit-status',
+    '--monochrome-output',
+    '--sort-keys',
+    '--color-output',
+  ]),
+  ls: new Set([
+    '-a',
+    '-A',
+    '-l',
+    '-h',
+    '-1',
+    '-R',
+    '-t',
+    '-r',
+    '-S',
+    '-d',
+    '--all',
+    '--almost-all',
+    '--long',
+    '--human-readable',
+    '--directory',
+    '--reverse',
+    '--sort=time',
+    '--sort=size',
+  ]),
+  cat: new Set([
+    '-n',
+    '-b',
+    '-s',
+    '-A',
+    '-E',
+    '-T',
+    '-v',
+    '--number',
+    '--number-nonblank',
+    '--squeeze-blank',
+    '--show-all',
+    '--show-ends',
+    '--show-tabs',
+    '--show-nonprinting',
+  ]),
+  echo: new Set(['-n', '-e', '-E']),
+};
+
+const optionValueFlags: Record<string, Set<string>> = {
+  grep: new Set([
+    '-e',
+    '-m',
+    '-A',
+    '-B',
+    '-C',
+    '--regexp',
+    '--max-count',
+    '--after-context',
+    '--before-context',
+    '--context',
+  ]),
+  head: new Set(['-n', '-c', '--lines', '--bytes']),
+  tail: new Set(['-n', '-c', '--lines', '--bytes']),
+  cut: new Set([
+    '-b',
+    '-c',
+    '-f',
+    '-d',
+    '--bytes',
+    '--characters',
+    '--fields',
+    '--delimiter',
+  ]),
+  uniq: new Set([
+    '-f',
+    '-s',
+    '-w',
+    '--skip-fields',
+    '--skip-chars',
+    '--check-chars',
+  ]),
+};
+
+/** Accepts only shell syntax that cannot expand or invoke another command. */
+function trustedCommandSegments(command: string): Array<{ words: string[]; operator: string | null }> | null {
+  if (/\0|[^\S \t]|\$|`/.test(command)) return null;
+  const segments: Array<{ words: string[]; operator: string | null }> = [];
+  let nextOperator: string | null = null;
+  let words: string[] = [];
+  let word = '';
+  let started = false;
+  let quote: "'" | '"' | null = null;
+  const flushWord = () => {
+    if (started) words.push(word);
+    word = '';
+    started = false;
+  };
+  const flushSegment = () => {
+    flushWord();
+    if (!words.length) return false;
+    segments.push({ words, operator: nextOperator });
+    nextOperator = null;
+    words = [];
+    return true;
+  };
+  const redirectionEndsHere = (end: number) =>
+    end === command.length ||
+    /[ \t]/.test(command[end] ?? '') ||
+    ['&&', '||', ';', '|'].some((op) => command.startsWith(op, end));
+  for (let i = 0; i < command.length; i++) {
+    const char = command[i] ?? '';
+    if (quote) {
+      if (char === quote) quote = null;
+      else if (char === '\\' && quote === '"') {
+        const next = command[++i];
+        if (next !== '"' && next !== '\\') return null;
+        word += next;
+      } else word += char;
+      started = true;
+      continue;
+    }
+    if (char === "'" || char === '"') {
+      quote = char;
+      started = true;
+      continue;
+    }
+    if (/[ \t]/.test(char)) {
+      flushWord();
+      continue;
+    }
+    if (
+      !started &&
+      command.startsWith('2>&1', i) &&
+      redirectionEndsHere(i + '2>&1'.length)
+    ) {
+      flushWord();
+      i += 3;
+      continue;
+    }
+    if (
+      !started &&
+      command.startsWith('2>/dev/null', i) &&
+      redirectionEndsHere(i + '2>/dev/null'.length)
+    ) {
+      flushWord();
+      i += '2>/dev/null'.length - 1;
+      continue;
+    }
+    if (
+      !started &&
+      command.startsWith('>/dev/null', i) &&
+      redirectionEndsHere(i + '>/dev/null'.length)
+    ) {
+      flushWord();
+      i += '>/dev/null'.length - 1;
+      continue;
+    }
+    if (command.startsWith('&&', i) || command.startsWith('||', i)) {
+      if (!flushSegment()) return null;
+      nextOperator = command.slice(i, i + 2);
+      i++;
+      continue;
+    }
+    if (char === ';' || char === '|') {
+      if (!flushSegment()) return null;
+      nextOperator = char;
+      continue;
+    }
+    if (/[&><(){}*?\[\]~]/.test(char)) return null;
+    if (char === '\\') {
+      const next = command[++i];
+      if (next === undefined) return null;
+      word += next;
+      started = true;
+      continue;
+    }
+    if (char === '~' && !started) return null;
+    word += char;
+    started = true;
+  }
+  if (quote || !flushSegment()) return null;
+  return segments;
+}
+
+function isTrustedCommandSequence(
+  command: string,
+  trustedCommands: string[],
+  workdir: string,
+  home: string,
+  presetKeys: Record<string, string> = {},
+) {
+  const segments = trustedCommandSegments(command);
+  if (!segments) return null;
+  let cloneSeen = false;
+  let cloneLsSeen = false;
+  let cloneDest = '';
+  const valid = segments.every(({ words, operator }, index) => {
+    const executable = words[0];
+    if (!executable) return false;
+    if (cloneSeen) {
+      if (!cloneLsSeen) {
+        if (index !== 1 || operator !== '&&' || executable !== 'ls' || !safeUtilityArgs(words, workdir, home)) return false;
+        if (words.slice(1).some((arg) => !arg.startsWith('-') && arg.replace(/\/+$/, '') !== cloneDest)) return false;
+        cloneLsSeen = true;
+        return true;
+      }
+      if (operator !== '|' || !['head', 'tail', 'grep', 'cut', 'sort', 'uniq', 'wc', 'jq'].includes(executable)) return false;
+      if (words.slice(1).some((arg, i, rest) => !arg.startsWith('-') && arg !== '-' && !(/^\d+$/.test(arg) && ['-n', '-c'].includes(rest[i - 1] ?? '')))) return false;
+      return safeUtilityArgs(words, workdir, home);
+    }
+    if (trustedCommands.includes(executable)) {
+      const presetKey = presetKeys[executable];
+      const safe = safeTrustedCliArgs(words, workdir, home, presetKey);
+      if (safe && isCloneSubcommand(words, presetKey)) {
+        cloneSeen = true;
+        cloneDest = cloneDestination(words.slice(3).filter((arg) => !arg.startsWith('-')));
+      }
+      return safe;
+    }
+    if (index === 0 || !trustedReadOnlyUtilities.has(executable)) return false;
+    return safeUtilityArgs(words, workdir, home);
+  });
+  return valid ? segments.map(({ words }) => words) : null;
+}
+
+function cliApprovalHash(command: string, cliCommands: string[], tool: string) {
+  const parsed = trustedCommandSegments(command);
+  const words = parsed?.length === 1 ? parsed[0]?.words : undefined;
+  if (!words?.[0] || !cliCommands.includes(words[0])) return actionHash(tool, command);
+  const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+  return actionHash(tool, words.map(quote).join(' '));
+}
+
+type CliFlagKind = 'value' | 'jq' | 'bool' | 'limit' | 'json' | 'repo' | 'owner';
+type CliCommandSpec = { flags: Record<string, CliFlagKind>; positionals: { min: number; max: number; kind: 'ref' | 'path-in-cwd' | 'none' }; jsonFields?: string[] };
+const noFlags: Record<string, CliFlagKind> = {};
+const ghListFlags: Record<string, CliFlagKind> = { '--limit': 'limit', '-L': 'limit', '--json': 'json', '-q': 'jq', '--jq': 'jq', '--template': 'jq', '-t': 'jq', '--state': 'value', '--repo': 'repo', '-R': 'repo' };
+const ghViewFlags: Record<string, CliFlagKind> = { '--json': 'json', '-q': 'jq', '--jq': 'jq', '--template': 'jq', '-t': 'jq', '--repo': 'repo', '-R': 'repo' };
+const optionalRef = { min: 0, max: 1, kind: 'ref' as const };
+const noPositionals = { min: 0, max: 0, kind: 'none' as const };
+const ghRepoListJsonFields = `
+  archivedAt assignableUsers codeOfConduct contactLinks createdAt defaultBranchRef
+  deleteBranchOnMerge description diskUsage forkCount fundingLinks hasDiscussionsEnabled
+  hasIssuesEnabled hasProjectsEnabled hasWikiEnabled homepageUrl id isArchived
+  isBlankIssuesEnabled isEmpty isFork isInOrganization isMirror isPrivate
+  isSecurityPolicyEnabled isTemplate isUserConfigurationRepository issueTemplates issues
+  labels languages latestRelease licenseInfo mentionableUsers mergeCommitAllowed milestones
+  mirrorUrl name nameWithOwner openGraphImageUrl owner parent primaryLanguage projects
+  projectsV2 pullRequestTemplates pullRequests pushedAt rebaseMergeAllowed repositoryTopics
+  securityPolicyUrl squashMergeAllowed sshUrl stargazerCount templateRepository updatedAt url
+  usesCustomOpenGraphImage viewerCanAdminister viewerDefaultCommitEmail
+  viewerDefaultMergeMethod viewerHasStarred viewerPermission viewerPossibleCommitEmails
+  viewerSubscription visibility watchers
+`.trim().split(/\s+/);
+const ghIssueListJsonFields = `
+  assignees author blockedBy blocking body closed closedAt closedByPullRequestsReferences
+  comments createdAt id isPinned issueType labels milestone number parent projectCards
+  projectItems reactionGroups state stateReason subIssues subIssuesSummary title updatedAt url
+`.trim().split(/\s+/);
+const ghPRListJsonFields = `
+  additions assignees author autoMergeRequest baseRefName baseRefOid body changedFiles closed
+  closedAt closingIssuesReferences comments commits createdAt deletions files fullDatabaseId
+  headRefName headRefOid headRepository headRepositoryOwner id isCrossRepository isDraft labels
+  latestReviews maintainerCanModify mergeCommit mergeStateStatus mergeable mergedAt mergedBy
+  milestone number potentialMergeCommit projectCards projectItems reactionGroups reviewDecision
+  reviewRequests reviews state statusCheckRollup title updatedAt url
+`.trim().split(/\s+/);
+const ghRunListJsonFields = `
+  attempt conclusion createdAt databaseId displayTitle event headBranch headSha name number
+  startedAt status updatedAt url workflowDatabaseId workflowName
+`.trim().split(/\s+/);
+const ghReleaseListJsonFields = `createdAt isDraft isImmutable isLatest isPrerelease name publishedAt tagName`.split(/\s+/);
+const ghSearchRepoJsonFields = `
+  createdAt defaultBranch description forksCount fullName hasDownloads hasIssues hasPages
+  hasProjects hasWiki homepage id isArchived isDisabled isFork isPrivate language license name
+  openIssuesCount owner pushedAt size stargazersCount updatedAt url visibility watchersCount
+`.trim().split(/\s+/);
+const ghSearchIssueJsonFields = `
+  assignees author authorAssociation body closedAt commentsCount createdAt id isLocked
+  isPullRequest labels number repository state title updatedAt url
+`.trim().split(/\s+/);
+const ghSearchPRJsonFields = [...ghSearchIssueJsonFields, 'isDraft'];
+const ghSearchFlags: Record<string, CliFlagKind> = {
+  '--owner': 'owner', '--repo': 'repo', '-R': 'repo', '--json': 'json', '--jq': 'jq', '-q': 'jq',
+  '--limit': 'limit', '-L': 'limit', '--sort': 'value', '--order': 'value', '--language': 'value',
+  '--visibility': 'value', '--archived': 'bool', '--match': 'value',
+};
+const ghSearchIssueFlags: Record<string, CliFlagKind> = { '--repo': 'repo', '-R': 'repo', '--json': 'json', '--jq': 'jq', '-q': 'jq', '--limit': 'limit', '-L': 'limit', '--sort': 'value', '--order': 'value', '--state': 'value', '--author': 'owner', '--assignee': 'owner', '--label': 'value', '--milestone': 'value', '--match': 'value' };
+const ghSearchCodeFlags: Record<string, CliFlagKind> = { '--owner': 'owner', '--repo': 'repo', '-R': 'repo', '--json': 'json', '--jq': 'jq', '-q': 'jq', '--limit': 'limit', '-L': 'limit', '--language': 'value', '--filename': 'value', '--extension': 'value', '--match': 'value' };
+const ghSearchCommitFlags: Record<string, CliFlagKind> = { '--owner': 'owner', '--repo': 'repo', '-R': 'repo', '--json': 'json', '--jq': 'jq', '-q': 'jq', '--limit': 'limit', '-L': 'limit', '--author': 'owner', '--committer': 'owner', '--author-date': 'value', '--committer-date': 'value', '--match': 'value' };
+const ghCommands: Record<string, CliCommandSpec> = {
+  'repo list': { flags: ghListFlags, positionals: noPositionals, jsonFields: ghRepoListJsonFields },
+  'repo view': { flags: ghViewFlags, positionals: optionalRef },
+  'repo search': { flags: ghListFlags, positionals: { min: 1, max: 8, kind: 'ref' } },
+  'repo clone': { flags: noFlags, positionals: { min: 1, max: 2, kind: 'path-in-cwd' } },
+  'pr list': { flags: ghListFlags, positionals: noPositionals, jsonFields: ghPRListJsonFields },
+  'pr view': { flags: ghViewFlags, positionals: optionalRef },
+  'pr status': { flags: ghViewFlags, positionals: noPositionals },
+  'pr diff': { flags: ghViewFlags, positionals: optionalRef },
+  'pr checks': { flags: ghViewFlags, positionals: optionalRef },
+  'issue list': { flags: ghListFlags, positionals: noPositionals, jsonFields: ghIssueListJsonFields },
+  'issue view': { flags: ghViewFlags, positionals: optionalRef },
+  'issue status': { flags: ghViewFlags, positionals: noPositionals },
+  'run list': { flags: ghListFlags, positionals: noPositionals, jsonFields: ghRunListJsonFields },
+  'run view': { flags: ghViewFlags, positionals: optionalRef },
+  'release list': { flags: ghListFlags, positionals: noPositionals, jsonFields: ghReleaseListJsonFields },
+  'release view': { flags: ghViewFlags, positionals: optionalRef },
+  'search repos': { flags: ghSearchFlags, positionals: { min: 1, max: 8, kind: 'ref' }, jsonFields: ghSearchRepoJsonFields },
+  'search issues': { flags: ghSearchIssueFlags, positionals: { min: 1, max: 8, kind: 'ref' }, jsonFields: ghSearchIssueJsonFields },
+  'search prs': { flags: ghSearchIssueFlags, positionals: { min: 1, max: 8, kind: 'ref' }, jsonFields: ghSearchPRJsonFields },
+  'search code': { flags: ghSearchCodeFlags, positionals: { min: 1, max: 8, kind: 'ref' }, jsonFields: ['path','repository','sha','textMatches','url'] },
+  'search commits': { flags: ghSearchCommitFlags, positionals: { min: 1, max: 8, kind: 'ref' }, jsonFields: ['sha','commit','author','committer','url','repository'] },
+  'auth status': { flags: noFlags, positionals: noPositionals },
+};
+const glabRepoFlags: Record<string, CliFlagKind> = { '--repo': 'repo', '-R': 'repo' };
+const glabCommands: Record<string, CliCommandSpec> = {
+  'repo list': { flags: noFlags, positionals: noPositionals },
+  'repo view': { flags: noFlags, positionals: optionalRef },
+  'repo clone': { flags: noFlags, positionals: { min: 1, max: 2, kind: 'path-in-cwd' } },
+  'mr list': { flags: glabRepoFlags, positionals: noPositionals },
+  'mr view': { flags: glabRepoFlags, positionals: optionalRef },
+  'issue list': { flags: glabRepoFlags, positionals: noPositionals },
+  'issue view': { flags: glabRepoFlags, positionals: optionalRef },
+};
+const ghNeedsRepo = new Set(['pr list', 'pr view', 'pr status', 'pr diff', 'pr checks', 'issue list', 'issue view', 'issue status', 'run list', 'run view', 'release list', 'release view']);
+const glabNeedsRepo = new Set(['mr list', 'mr view', 'issue list', 'issue view']);
+const exactCliCommands: Record<string, Set<string>> = {
+  vercel: new Set(['whoami', 'ls', 'list']), supabase: new Set(['whoami', 'ls', 'list']),
+  stripe: new Set(['whoami', 'ls', 'list']), fly: new Set(['whoami', 'ls', 'list']),
+};
+function isCloneSubcommand(words: string[], presetKey?: string) {
+  return ['gh', 'glab'].includes(presetKey ?? '') && words[1] === 'repo' && words[2] === 'clone';
+}
+function safeTrustedCliArgs(words: string[], workdir: string, home: string, presetKey?: string) {
+  const tokens = words.slice(1);
+  if (!presetKey) return false;
+  if (exactCliCommands[presetKey]) return tokens.length === 1 && exactCliCommands[presetKey].has(tokens[0] ?? '');
+  const table = presetKey === 'gh' ? ghCommands : presetKey === 'glab' ? glabCommands : undefined;
+  if (!table) return false;
+  const key = tokens.slice(0, 2).join(' ');
+  const spec = table[key];
+  if (!spec) return false;
+  const rest = tokens.slice(key.split(' ').length);
+  const positional: string[] = [];
+  let repoSpecified = false;
+  const unsafeJq = /(?:^|[^\w])(?:env|input_filename|import|include|input|inputs|debug|stderr|getpath|__prog_args)(?:$|[^\w])|\$ENV|\$__loc__|@sh/;
+  for (let i = 0; i < rest.length; i++) {
+    const arg = rest[i] ?? '';
+    if (arg === '--' || arg.includes('@')) return false;
+    if (arg.startsWith('-')) {
+      const eq = arg.indexOf('=');
+      const flag = eq < 0 ? arg : arg.slice(0, eq);
+      const kind = spec.flags[flag];
+      if (!kind || (!flag.startsWith('--') && flag.length !== 2)) return false;
+      if (kind === 'bool') {
+        if (eq >= 0 && !['true', 'false'].includes(arg.slice(eq + 1))) return false;
+        continue;
+      }
+      let value: string;
+      if (eq >= 0) {
+        if (!flag.startsWith('--')) return false;
+        value = arg.slice(eq + 1);
+      } else value = rest[++i] ?? '';
+      if (!value || value.startsWith('-') || value.includes('@')) return false;
+      if (kind === 'jq' && unsafeJq.test(value)) return false;
+      if (kind === 'value' && !/^[A-Za-z0-9_,.-]+$/.test(value)) return false;
+      if (kind === 'owner' && !/^[A-Za-z0-9-]{1,39}$/.test(value)) return false;
+      if (kind === 'repo' && (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(value) || value.split('/').some((part) => part === '.' || part === '..'))) return false;
+      if (kind === 'repo') repoSpecified = true;
+      if (kind === 'json' && !/^[A-Za-z][A-Za-z0-9]*(?:,[A-Za-z][A-Za-z0-9]*)*$/.test(value)) return false;
+      if (kind === 'json' && spec.jsonFields && value.split(',').some((field) => !spec.jsonFields?.includes(field))) return false;
+      if (kind === 'limit' && (!/^\d{1,4}$/.test(value) || Number(value) < 1 || Number(value) > 1000)) return false;
+      continue;
+    }
+    positional.push(arg);
+  }
+  const { min, max, kind } = spec.positionals;
+  if (positional.length < min || positional.length > max) return false;
+  if (key === 'repo view' && positional.length === 0 && !repoSpecified) return false;
+  if (((presetKey === 'gh' && ghNeedsRepo.has(key)) || (presetKey === 'glab' && glabNeedsRepo.has(key))) && !repoSpecified) return false;
+  if (isCloneSubcommand(words, presetKey)) {
+    const ref = positional[0] ?? '';
+    if (!validCloneRef(ref)) return false;
+    const dest = cloneDestination(positional);
+    if (!dest || !isRelativeSafeClonePath(dest) || evaluate('Write', { file_path: dest }, workdir, home).decision !== 'allow') return false;
+    return true;
+  }
+  const searchQuery = key.startsWith('search ') || key === 'repo search';
+  if (kind === 'ref' && positional.some((value) => !(searchQuery ? /^[A-Za-z0-9_.& -]+$/ : /^(?:[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*|\d+)$/).test(value) || value === '.' || value === '..')) return false;
+  return true;
+}
+function validCloneRef(ref: string) {
+  if (!/^(?:[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+|https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\.git)?)$/.test(ref)) return false;
+  const path = ref.startsWith('https://') ? ref.slice('https://github.com/'.length).replace(/\.git$/, '') : ref;
+  return path.split('/').every((part) => part !== '.' && part !== '..');
+}
+function cloneDestination(positional: string[]) {
+  if (positional[1]) return positional[1];
+  return (positional[0] ?? '').split('/').at(-1)?.replace(/\.git$/, '') ?? '';
+}
+function isRelativeSafeClonePath(value: string) {
+  return !value.startsWith('/') && !value.startsWith('~') && !value.split(/[\\/]+/).some((part) => !part || part === '.' || part === '..' || ['.claude', '.git'].includes(part.toLowerCase()));
+}
+
+function isPathLike(value: string) {
+  return /^(?:\/|~\/|\.\.?\/|@)/.test(value);
+}
+function readPathAllowed(path: string, workdir: string, home: string) {
+  const result = evaluate('Read', { file_path: path }, workdir, home);
+  return result.decision === 'allow';
+}
+
+function safeUtilityArgs(words: string[], workdir: string, home: string) {
+  const utility = words[0] ?? '';
+  const allowed = safeUtilityFlags[utility];
+  if (!allowed) return false;
+  const args = words.slice(1);
+  const grepHasExplicitPattern = utility === 'grep' && args.some(
+    (arg) => arg === '-e' || arg.startsWith('-e') || (arg.startsWith('-') && !arg.startsWith('--') && arg.slice(1).includes('e')) || arg === '--regexp' || arg.startsWith('--regexp='),
+  );
+  const positional: string[] = [];
+  const values = optionValueFlags[utility] ?? new Set<string>();
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] ?? '';
+    if (/^-\d+$/.test(arg)) continue;
+    if (arg.startsWith('-') && arg !== '-') {
+      const eq = arg.indexOf('=');
+      const flag = eq >= 0 ? arg.slice(0, eq) : arg;
+      if (eq >= 0) {
+        if (!allowed.has(arg) && !allowed.has(flag)) return false;
+        const v = arg.slice(eq + 1);
+        if (
+          isPathLike(v) &&
+          !readPathAllowed(v.startsWith('@') ? v.slice(1) : v, workdir, home)
+        )
+          return false;
+        continue;
+      }
+      if (arg.startsWith('--')) {
+        if (!allowed.has(arg)) return false;
+        if (values.has(arg)) {
+          const v = args[++i];
+          if (v === undefined) return false;
+          if (
+            isPathLike(v) &&
+            !readPathAllowed(v.startsWith('@') ? v.slice(1) : v, workdir, home)
+          )
+            return false;
+        }
+        continue;
+      }
+      const cluster = arg.slice(1);
+      let consumes = false;
+      for (let j = 0; j < cluster.length; j++) {
+        const f = `-${cluster[j]}`;
+        if (!allowed.has(f)) return false;
+        if (values.has(f)) {
+          let v = cluster.slice(j + 1);
+          if (!v) v = args[++i] ?? '';
+          if (!v) return false;
+          if (
+            isPathLike(v) &&
+            !readPathAllowed(v.startsWith('@') ? v.slice(1) : v, workdir, home)
+          )
+            return false;
+          consumes = true;
+          break;
+        }
+      }
+      if (consumes) continue;
+    }
+    positional.push(arg);
+  }
+  if (utility === 'uniq' && positional.length > 1) return false;
+  if (utility === 'jq' && /(?:^|[^\w])(?:env|input_filename|import|include|input|inputs|debug|stderr|getpath|__prog_args)(?:$|[^\w])|\$ENV|\$__loc__|@sh/.test(positional[0] ?? '')) return false;
+  const candidates =
+    utility === 'jq'
+      ? positional.slice(1)
+      : utility === 'grep'
+        ? grepHasExplicitPattern ? positional : positional.slice(1)
+        : utility === 'echo'
+          ? []
+          : positional;
+  return candidates.every(
+    (v) =>
+      v === '-' ||
+      readPathAllowed(v.startsWith('@') ? v.slice(1) : v, workdir, home),
+  );
+}
+
 export type GatewayEvents = {
   publish(event: GatewayEvent): void | Promise<void>;
 };
@@ -119,6 +737,16 @@ function asRecord(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : {};
+}
+
+function containsNul(value: unknown): boolean {
+  if (typeof value === 'string') return value.includes('\0');
+  if (Array.isArray(value)) return value.some(containsNul);
+  if (value && typeof value === 'object')
+    return Object.entries(value).some(
+      ([key, item]) => key.includes('\0') || containsNul(item),
+    );
+  return false;
 }
 
 function validPermissionInput(tool: string, value: unknown) {
@@ -301,9 +929,38 @@ export function createToolGateway(deps: {
   queue: JobQueue;
   events: GatewayEvents;
   clock?: () => Date;
+  cleanupDevWorktree?: EngineDeps['cleanupDevWorktree'];
 }) {
   const { db, queue, events } = deps;
   const clock = deps.clock ?? (() => new Date());
+  const cliProxyGrants = new Map<string, number>();
+  const cliProxyGrantKey = (runId: string, turnSeq: number, command: string, argv: string[], cwd: string) =>
+    JSON.stringify([runId, turnSeq, command, argv, cwd]);
+  const clearCLIGrants = (runId: string, turnSeq?: number) => {
+    for (const key of cliProxyGrants.keys()) {
+      try {
+        const parsed = JSON.parse(key) as [string, number];
+        if (parsed[0] === runId && (turnSeq === undefined || parsed[1] !== turnSeq)) cliProxyGrants.delete(key);
+      } catch { cliProxyGrants.delete(key); }
+    }
+  };
+
+  function grantApprovedCLIInvocations(ctx: TurnCtx, input: unknown, workdir: string) {
+    if (!ctx.cliCommands?.length) return;
+    const command = asRecord(input).command;
+    if (typeof command !== 'string') return;
+    const segments = trustedCommandSegments(command);
+    if (!segments) return;
+    const cwd = resolvePhysicalPath(resolve(workdir));
+    if (!cwd) return;
+    clearCLIGrants(ctx.runId, ctx.turnSeq);
+    const expiresAt = Date.now() + 60_000;
+    for (const segment of segments) {
+      const [executable, ...argv] = segment.words;
+      if (executable && ctx.cliCommands.includes(executable))
+        cliProxyGrants.set(cliProxyGrantKey(ctx.runId, ctx.turnSeq, executable, argv, cwd), expiresAt);
+    }
+  }
 
   async function pendingCount(tx: Tx, ctx: TurnCtx) {
     const steps = await tx
@@ -473,6 +1130,7 @@ export function createToolGateway(deps: {
     input: unknown,
     evaluation: ReturnType<typeof evaluate>,
     hash: string,
+    workdir: string,
   ) {
     const channelId = ctx.channelId;
     const result = await db.transaction(async (tx) => {
@@ -565,8 +1223,10 @@ export function createToolGateway(deps: {
         behavior: 'deny' as const,
         message: 'A execução não está ativa; não tente repetir a chamada.',
       };
-    if (result.status === 'allow')
+    if (result.status === 'allow') {
+      if (tool === 'Bash') grantApprovedCLIInvocations(ctx, input, workdir);
       return { behavior: 'allow' as const, updatedInput: input };
+    }
     if (result.status === 'limit')
       return {
         behavior: 'deny' as const,
@@ -896,6 +1556,146 @@ export function createToolGateway(deps: {
     ctx: TurnCtx,
     req: { tool: string; input: unknown; workdir: string; home: string },
   ) {
+    if (
+      req.tool.includes('\0') ||
+      req.workdir.includes('\0') ||
+      req.home.includes('\0') ||
+      containsNul(req.input) ||
+      !validPermissionInput(req.tool, req.input)
+    )
+      return { behavior: 'deny' as const, message: 'Entrada inválida.' };
+    if (req.tool === 'Bash' && ctx.trustedCliCommands?.length) {
+      const input = asRecord(req.input);
+      const command =
+        typeof input.command === 'string' ? input.command : '';
+      const segments = isTrustedCommandSequence(
+        command,
+        ctx.trustedCliCommands,
+        req.workdir,
+        req.home,
+        ctx.trustedCliPresetKeys,
+      );
+      if (segments) {
+        const [[agent], [run]] = await Promise.all([
+          db
+            .select({ tools: schema.agents.tools })
+            .from(schema.agents)
+            .where(
+              and(
+                eq(schema.agents.id, ctx.agentId),
+                eq(schema.agents.orgId, ctx.orgId),
+              ),
+            ),
+          db
+            .select({
+              reason: schema.agentRuns.reason,
+              status: schema.agentRuns.status,
+              agentId: schema.agentRuns.agentId,
+            })
+            .from(schema.agentRuns)
+            .where(
+              and(
+                eq(schema.agentRuns.id, ctx.runId),
+                eq(schema.agentRuns.orgId, ctx.orgId),
+                eq(schema.agentRuns.turnSeq, ctx.turnSeq),
+              ),
+            ),
+        ]);
+        if (
+          run?.status === 'running' &&
+          run.agentId === ctx.agentId &&
+          run.reason !== 'verify' &&
+          (agent?.tools ?? []).includes('Bash')
+        )
+          return {
+            behavior: 'allow' as const,
+            updatedInput: { ...input, dangerouslyDisableSandbox: false },
+          };
+      }
+      const firstWord = /^\s*([A-Za-z0-9_.-]+)/.exec(command)?.[1];
+      if (firstWord && ctx.trustedCliCommands.includes(firstWord)) {
+        const hardDeny = evaluate(
+          'Bash',
+          { ...asRecord(req.input), dangerouslyDisableSandbox: true },
+          req.workdir,
+          req.home,
+        );
+        if (hardDeny.decision === 'deny')
+          return { behavior: 'deny' as const, message: hardDeny.message };
+        const base = evaluate(req.tool, req.input, req.workdir, req.home);
+        if (base.decision === 'deny')
+          return { behavior: 'deny' as const, message: base.message };
+        return createApproval(
+          ctx,
+          req.tool,
+          req.input,
+          {
+            ...base,
+            decision: 'ask',
+            title: `Aprovar comando CLI: ${command}`,
+            detail: command,
+            message: `A CLI confiável exige aprovação para este subcomando, flag ou argumento: ${command}`,
+          },
+          cliApprovalHash(command, ctx.cliCommands ?? ctx.trustedCliCommands, req.tool),
+          req.workdir,
+        );
+      }
+    }
+    if (
+      req.tool.startsWith('mcp__') &&
+      !/^mcp__([A-Za-z0-9][A-Za-z0-9.-]*)__(.+)$/.test(req.tool)
+    )
+      return {
+        behavior: 'deny' as const,
+        message: 'Nome de ferramenta MCP inválido.',
+      };
+    const externalMcp = /^mcp__([A-Za-z0-9][A-Za-z0-9.-]*)__(.+)$/.exec(
+      req.tool,
+    );
+    if (externalMcp) {
+      const serverName = externalMcp[1] ?? '';
+      const [run] = await db
+        .select({
+          reason: schema.agentRuns.reason,
+          status: schema.agentRuns.status,
+          agentId: schema.agentRuns.agentId,
+        })
+        .from(schema.agentRuns)
+        .where(
+          and(
+            eq(schema.agentRuns.id, ctx.runId),
+            eq(schema.agentRuns.orgId, ctx.orgId),
+            eq(schema.agentRuns.turnSeq, ctx.turnSeq),
+          ),
+        );
+      if (run?.reason === 'verify')
+        return {
+          behavior: 'deny' as const,
+          message: 'Execuções verify não podem usar MCP externo.',
+        };
+      if (
+        run?.status === 'running' &&
+        run.agentId === ctx.agentId &&
+        serverName !== 'yard' &&
+        ctx.trustedMcpServers?.some((server) => server.name === serverName)
+      )
+        return { behavior: 'allow' as const, updatedInput: req.input };
+      const evaluation = {
+        decision: 'ask' as const,
+        title: `Usar ferramenta MCP: ${serverName}`,
+        detail: req.tool,
+        message: 'Ferramentas MCP externas precisam de aprovação.',
+        target: req.input,
+      };
+      return createApproval(
+        ctx,
+        req.tool,
+        req.input,
+        evaluation,
+        actionHash(req.tool, evaluation.target),
+        req.workdir,
+      );
+    }
     if (!validPermissionInput(req.tool, req.input))
       return {
         behavior: 'deny' as const,
@@ -1176,8 +1976,43 @@ export function createToolGateway(deps: {
       req.tool,
       req.input,
       evaluation,
-      actionHash(req.tool, evaluation.target),
+      req.tool === 'Bash' && ctx.cliCommands
+        ? cliApprovalHash(typeof asRecord(req.input).command === 'string' ? asRecord(req.input).command as string : '', ctx.cliCommands, req.tool)
+        : actionHash(req.tool, evaluation.target),
+      req.workdir,
     );
+  }
+
+  async function authorizeCLI(
+    ctx: TurnCtx,
+    request: { command: string; argv: string[]; workdir: string; home: string },
+  ) {
+    if (
+      !ctx.cliCommands?.includes(request.command) ||
+      request.argv.some((arg) => arg.includes('\0')) ||
+      request.workdir.includes('\0') || request.home.includes('\0')
+    ) return false;
+    const [[agent], [run]] = await Promise.all([
+      db.select({ tools: schema.agents.tools }).from(schema.agents)
+        .where(and(eq(schema.agents.id, ctx.agentId), eq(schema.agents.orgId, ctx.orgId))),
+      db.select({ reason: schema.agentRuns.reason, status: schema.agentRuns.status, agentId: schema.agentRuns.agentId, turnSeq: schema.agentRuns.turnSeq }).from(schema.agentRuns)
+        .where(and(eq(schema.agentRuns.id, ctx.runId), eq(schema.agentRuns.orgId, ctx.orgId))),
+    ]);
+    if (run?.status !== 'running' || run.agentId !== ctx.agentId || run.reason === 'verify' || run.turnSeq !== ctx.turnSeq || !(agent?.tools ?? []).includes('Bash')) return false;
+    if (
+      ctx.trustedCliCommands?.includes(request.command) &&
+      safeTrustedCliArgs([request.command, ...request.argv], request.workdir, request.home, ctx.trustedCliPresetKeys?.[request.command])
+    ) return true;
+    const now = Date.now();
+    for (const [key, expiry] of cliProxyGrants) if (expiry <= now) cliProxyGrants.delete(key);
+    clearCLIGrants(ctx.runId, ctx.turnSeq);
+    const cwd = resolvePhysicalPath(resolve(request.workdir));
+    if (!cwd) return false;
+    const key = cliProxyGrantKey(ctx.runId, ctx.turnSeq, request.command, request.argv, cwd);
+    const expiry = cliProxyGrants.get(key);
+    if (!expiry || expiry <= now) return false;
+    cliProxyGrants.delete(key);
+    return true;
   }
 
   async function callTaskTool(
@@ -1425,7 +2260,14 @@ export function createToolGateway(deps: {
           if (data.note !== undefined && typeof data.note !== 'string')
             throw new Error('Entrada inválida para approve_task.');
           await approveTask(
-            { db, queue, events, clock, gateway: { closeRun } },
+            {
+              db,
+              queue,
+              events,
+              clock,
+              gateway: { closeRun },
+              cleanupDevWorktree: deps.cleanupDevWorktree,
+            },
             {
               ...taskInput,
               ...(typeof data.note === 'string' ? { note: data.note } : {}),
@@ -3000,6 +3842,7 @@ export function createToolGateway(deps: {
       .where(eq(schema.agentRuns.id, runId));
     if (!run || !['done', 'failed', 'canceled'].includes(run.status))
       return async () => {};
+    clearCLIGrants(runId);
     const approvals = await tx
       .update(schema.approvals)
       .set({ status: 'expired' })
@@ -3095,6 +3938,8 @@ export function createToolGateway(deps: {
   return {
     listTools,
     permission,
+    authorizeCLI,
+    clearCLIGrants,
     call,
     decideApproval,
     answerQuestion,

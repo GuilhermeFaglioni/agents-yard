@@ -7,6 +7,7 @@ import type { Realtime } from '../chat/realtime';
 import type { AgentDTO, TeamDTO } from '../chat/types';
 import { AgentCard, TeamCard } from '../components/AgentCards';
 import { AgentConfigForm } from '../components/AgentConfigForm';
+import { AgentConnectionsTab } from '../components/AgentConnectionsTab';
 import { AgentConversations } from '../components/AgentConversations';
 import { AgentActivityTab, AgentProfile } from '../components/AgentPanel';
 import {
@@ -24,6 +25,7 @@ import {
   TeamMembersTab,
   TeamOverview,
 } from '../components/TeamPanel';
+import { cliToolsKey } from '../connections/cache';
 import {
   PanelToggle,
   SidePanel,
@@ -43,12 +45,14 @@ import { Dialog } from '../ui/Dialog';
 import { SegmentedControl } from '../ui/SegmentedControl';
 import { Skeleton } from '../ui/Skeleton';
 import { useToast } from '../ui/Toast';
+import { normalizeSettingsSearch } from './SettingsPage';
 
 const route = getRouteApi('/app/agents');
 const NO_REALTIME: Realtime = { connect: () => () => {} };
 const AGENT_TABS = [
   'profile',
   'tools',
+  'connections',
   'skills',
   'memory',
   'conversations',
@@ -114,6 +118,15 @@ export function AgentsPage() {
       onManageSkills={() =>
         void navigate({ to: '/settings', search: { tab: 'skills' } })
       }
+      onManageConnections={(tab) =>
+        void navigate({
+          to: '/settings',
+          search: normalizeSettingsSearch({ tab }),
+        })
+      }
+      onOpenTeamFiles={(teamId) =>
+        void navigate({ to: '/files', search: { root: `team:${teamId}` } })
+      }
       realtime={realtime}
       onMessage={(agentId) => void openDm(agentId)}
       onOpenChannel={(channelId) =>
@@ -157,6 +170,8 @@ export function AgentsView({
   onNewHandled,
   onOpenTask,
   onManageSkills,
+  onManageConnections,
+  onOpenTeamFiles,
   realtime = NO_REALTIME,
   onMessage,
   onOpenChannel,
@@ -182,6 +197,10 @@ export function AgentsView({
   onOpenTask: (id: string) => void;
   /** "Gerenciar skills" nas abas Skills: leva a `/settings?tab=skills`. */
   onManageSkills?: (() => void) | undefined;
+  /** Leva a Configurações → MCPs/CLIs (conexões do agente). */
+  onManageConnections?: ((tab: 'mcps' | 'clis') => void) | undefined;
+  /** Time Dev: "Ver arquivos do time" abre a tela Arquivos nesse time. */
+  onOpenTeamFiles?: ((teamId: string) => void) | undefined;
 }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
@@ -218,6 +237,12 @@ export function AgentsView({
     onNewHandled?.();
   }, [newKind, isOwner, onNewHandled]);
 
+  const clis = useQuery({
+    queryKey: [...cliToolsKey(orgId), 'teams'],
+    queryFn: () => api.cliTools(orgId),
+    enabled: !!orgId,
+  });
+  const allClis = clis.data ?? [];
   const allAgents = agents.data ?? [];
   const allTeams = teams.data ?? [];
   const allTasks = tasks.data ?? [];
@@ -491,6 +516,7 @@ export function AgentsView({
           tabs={[
             { id: 'profile', label: t('agentPanelProfile') },
             { id: 'tools', label: t('agentPanelTools') },
+            { id: 'connections', label: t('agentPanelConnections') },
             { id: 'skills', label: t('agentPanelSkills') },
             { id: 'memory', label: t('agentPanelMemory') },
             { id: 'conversations', label: t('panelTabConversations') },
@@ -520,6 +546,16 @@ export function AgentsView({
               orgId={orgId}
               agent={agent}
               isOwner={isOwner}
+            />
+          ) : agentTab === 'connections' ? (
+            <AgentConnectionsTab
+              key={agent.id}
+              api={api}
+              orgId={orgId}
+              agent={agent}
+              isOwner={isOwner}
+              onManage={onManageConnections}
+              onOpenTools={() => setAgentTab('tools')}
             />
           ) : agentTab === 'skills' ? (
             <AgentSkillsTab
@@ -613,6 +649,9 @@ export function AgentsView({
           ) : teamTab === 'overview' || !isOwner ? (
             <TeamOverview
               team={team}
+              isOwner={isOwner}
+              clis={allClis}
+              onOpenFiles={onOpenTeamFiles}
               tasks={allTasks.filter(
                 (x) => x.assignee.kind === 'team' && x.assignee.id === team.id,
               )}
@@ -638,6 +677,7 @@ export function AgentsView({
             <TeamConfigTab
               key={team.id}
               team={team}
+              clis={allClis}
               error={teamError}
               onSave={(patch) =>
                 guardTeam(
@@ -662,12 +702,26 @@ export function AgentsView({
       {isOwner && creating === 'team' && (
         <NewTeamModal
           agents={allAgents}
+          clis={allClis}
           onClose={() => setCreating(null)}
           onSubmit={async (draft) => {
             let created = await api.createTeam(orgId, {
               name: draft.name,
               ...(draft.description ? { description: draft.description } : {}),
               leaderAgentId: draft.leaderAgentId,
+              kind: draft.kind,
+              ...(draft.envInstructions
+                ? { envInstructions: draft.envInstructions }
+                : {}),
+              ...(draft.kind === 'dev'
+                ? {
+                    repoUrl: draft.repoUrl,
+                    baseBranch: draft.baseBranch,
+                    ...(draft.gitCredentialCliId
+                      ? { gitCredentialCliId: draft.gitCredentialCliId }
+                      : {}),
+                  }
+                : {}),
             });
             putTeam(created);
             for (const id of draft.memberIds)

@@ -1,6 +1,6 @@
 import { expect, it } from 'bun:test';
 import { newId, schema } from '@agents-yard/db';
-import { and, eq } from 'drizzle-orm';
+import { and, desc, eq } from 'drizzle-orm';
 import { createEngineFixture } from '../test-utils';
 import { createToolGateway, type TurnCtx } from './gateway';
 
@@ -1580,6 +1580,52 @@ it('A4: an approved action is allowed once and a later repeat asks again', async
   }
 });
 
+it('08-A1: CLI argv authorization consumes the matching one-shot approval', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f);
+    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish() {} } });
+    const cliCtx = { ...ctx, trustedCliCommands: ['gh'], cliCommands: ['gh'], trustedCliPresetKeys: { gh: 'gh' } };
+    expect(await gateway.authorizeCLI(cliCtx, { command: 'gh', argv: ['search', 'repos', 'yard', '--limit', '10'], workdir: '/work/agent', home: '/home/runner' })).toBe(true);
+    expect(await gateway.authorizeCLI(cliCtx, { command: 'gh', argv: ['api', '-X', 'POST', '/repos/x/y'], workdir: '/work/agent', home: '/home/runner' })).toBe(false);
+    const original = { tool: 'Bash', input: { command: 'gh auth token', dangerouslyDisableSandbox: false }, workdir: '/work/agent', home: '/home/runner' };
+    expect((await gateway.permission(cliCtx, original)).behavior).toBe('deny');
+    const [approval] = await f.db.select().from(schema.approvals);
+    await gateway.decideApproval({ orgId: f.orgId, approvalId: must(approval).id, memberId: f.memberId, decision: 'approve' });
+    expect((await gateway.permission(cliCtx, original)).behavior).toBe('allow');
+    const proxyRequest = { command: 'gh', argv: ['auth', 'token'], workdir: '/work/agent', home: '/home/runner' };
+    expect(await gateway.authorizeCLI(cliCtx, proxyRequest)).toBe(true);
+    expect(await gateway.authorizeCLI(cliCtx, proxyRequest)).toBe(false);
+
+    const differentCwdCommand = { tool: 'Bash', input: { command: 'gh api -X POST /repos/x/y', dangerouslyDisableSandbox: false }, workdir: '/work/agent', home: '/home/runner' };
+    expect((await gateway.permission(cliCtx, differentCwdCommand)).behavior).toBe('deny');
+    const [secondApproval] = await f.db.select().from(schema.approvals).orderBy(desc(schema.approvals.createdAt));
+    await gateway.decideApproval({ orgId: f.orgId, approvalId: must(secondApproval).id, memberId: f.memberId, decision: 'approve' });
+    expect((await gateway.permission(cliCtx, differentCwdCommand)).behavior).toBe('allow');
+    expect(await gateway.authorizeCLI(cliCtx, { ...proxyRequest, argv: ['api', '-X', 'POST', '/repos/x/y'], workdir: '/work/other' })).toBe(false);
+    const shellExpansion = { ...differentCwdCommand, input: { command: 'gh api -X POST /repos/$OWNER/$REPO', dangerouslyDisableSandbox: false } };
+    expect((await gateway.permission(cliCtx, shellExpansion)).behavior).toBe('deny');
+    const [expandedApproval] = await f.db.select().from(schema.approvals).orderBy(desc(schema.approvals.createdAt));
+    await gateway.decideApproval({ orgId: f.orgId, approvalId: must(expandedApproval).id, memberId: f.memberId, decision: 'approve' });
+    expect((await gateway.permission(cliCtx, shellExpansion)).behavior).toBe('allow');
+    expect(await gateway.authorizeCLI(cliCtx, { ...proxyRequest, argv: ['api', '-X', 'POST', '/repos/$OWNER/$REPO'] })).toBe(false);
+  } finally { await f.close(); }
+});
+
+it('08-A7: trusted CLI requests cannot turn a hard deny into an approval', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f);
+    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish() {} } });
+    const result = await gateway.permission(
+      { ...ctx, trustedCliCommands: ['gh'], cliCommands: ['gh'], trustedCliPresetKeys: { gh: 'gh' } },
+      { tool: 'Bash', input: { command: 'gh repo list && sudo rm -rf /', dangerouslyDisableSandbox: true }, workdir: '/work/agent', home: '/home/runner' },
+    );
+    expect(result.behavior).toBe('deny');
+    expect(await f.db.select().from(schema.approvals)).toHaveLength(0);
+  } finally { await f.close(); }
+});
+
 it('A5: the fourth pending request in one turn is denied without creating an approval', async () => {
   const f = await createEngineFixture();
   try {
@@ -3017,4 +3063,272 @@ it('A6: anti-loop não reativa agente já executado e bloqueia o canal atual', a
   } finally {
     await f.close();
   }
+});
+
+it('01-A3: external MCP approval is default and trust bypass is scoped to its server', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f);
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish() {} },
+    });
+    const req = {
+      tool: 'mcp__calendar__search',
+      input: { query: 'today' },
+      workdir: '/tmp',
+      home: '/tmp',
+    };
+    const pending = await gateway.permission(ctx, req);
+    expect(pending).toMatchObject({
+      behavior: 'deny',
+      message: expect.stringContaining('Pedi aprovação'),
+    });
+    const trusted = await gateway.permission(
+      { ...ctx, trustedMcpServers: [{ id: 'mcp-1', name: 'calendar' }] },
+      req,
+    );
+    expect(trusted).toMatchObject({ behavior: 'allow' });
+    const trustedCLI = await gateway.permission(
+      { ...ctx, trustedCliCommands: ['gh'], trustedCliPresetKeys: { gh: 'gh' } },
+      {
+        tool: 'Bash',
+        input: { command: 'gh auth status', dangerouslyDisableSandbox: true },
+        workdir: '/tmp',
+        home: '/tmp',
+      },
+    );
+    expect(trustedCLI).toMatchObject({
+      behavior: 'allow',
+      updatedInput: { dangerouslyDisableSandbox: false },
+    });
+    for (const command of [
+      'gh repo search "fitburn && test"',
+      "gh repo list --limit 100 --json nameWithOwner -q '.[].nameWithOwner' 2>&1 | grep -i fitburn",
+      'gh repo clone GuilhermeFaglioni/fitburn 2>&1 && ls fitburn | head -20',
+      'gh repo list && ls --sort=time',
+    ]) {
+      const compoundCLI = await gateway.permission(
+        { ...ctx, trustedCliCommands: ['gh'], trustedCliPresetKeys: { gh: 'gh' } },
+        {
+          tool: 'Bash',
+          input: { command, dangerouslyDisableSandbox: true },
+          workdir: '/tmp',
+          home: '/tmp',
+        },
+      );
+      expect(compoundCLI, command).toMatchObject({
+        behavior: 'allow',
+        updatedInput: { dangerouslyDisableSandbox: false },
+      });
+    }
+    for (const command of [
+      'gh $(id)',
+      'gh `printenv`',
+      'gh\nprintenv',
+      'gh & printenv',
+      'gh || printenv',
+      'gh x > ~/.bashrc',
+      'gh < /tmp/x',
+      'ENV=x gh',
+      'gh $' + '{X}',
+      'gh $X',
+      'gh\0',
+      '/tmp/gh',
+      'gh x && rm -rf ~',
+      'gh x | sh',
+      'gh x; curl https://example.com',
+      'gh auth token',
+      'gh auth login',
+      'gh alias set x y',
+      'gh config set x y',
+      'gh pr merge 123',
+      'gh workflow run ci.yml',
+      'gh api repos/owner/repo --method POST',
+      'gh pr create',
+      'gh pr list',
+      'gh -R owner/repo auth token',
+      'gh repo clone owner/repo dir -- --upload-pack=sh',
+      'gh repo clone -c core.sshCommand=sh owner/repo',
+      'gh repo clone --template=/tmp/template owner/repo',
+      'gh repo clone -u owner/repo',
+      'gh repo clone --upload-pack=sh owner/repo',
+      'gh repo list --field=k=@/etc/passwd',
+      'gh repo list -F --field=@/etc/passwd',
+      'grep -ie foo ../.env',
+      "gh repo list -q 'env.GH_TOKEN | @base64'",
+      'jq -n env',
+      'jq -n $ENV',
+      'jq -n input_filename',
+      'jq -n import',
+      'gh repo clone owner/repo dir && cat dir/README.md',
+      'gh repo clone owner/repo dir && grep foo dir/README.md',
+      'gh repo list && cat /etc/passwd',
+      'gh repo list && cat ~/.config/gh/hosts.yml',
+      'gh repo list && jq . ~/segredo',
+      'gh repo list --body-file=/etc/passwd',
+      'gh repo list -Fsecret=@/etc/passwd',
+      'uniq - saida.txt',
+      'sort -uo f',
+      'sort -uT /tmp',
+      'sort --com=./x.sh',
+      'sort --out=f',
+      'grep -f ~/.config/gh/hosts.yml something',
+      'grep -e secret /etc/passwd',
+      'grep -R anything',
+      'jq -f ~/.config/gh/hosts.yml',
+      'jq --from-file=/etc/passwd',
+      'cat /etc/passwd',
+      'cat ~/.config/gh/hosts.yml',
+      'sort *',
+      'sort ~/x',
+      'gh\v repo list',
+      'gh\frepo list',
+      'gh repo list',
+      ' gh repo list',
+      'gh repo list\n',
+      'gh2>&1 repo list',
+      'gh "x\\q"',
+      'gh &',
+      'gh >> /tmp/out',
+      'gh <(cat file)',
+      'gh <<EOF',
+    ]) {
+      const denied = await gateway.permission(
+        { ...ctx, trustedCliCommands: ['gh'], trustedCliPresetKeys: { gh: 'gh' } },
+        {
+          ...req,
+          tool: 'Bash',
+          input: { command, dangerouslyDisableSandbox: true },
+        },
+      );
+      expect(denied.behavior, command).not.toBe('allow');
+    }
+    for (const command of [
+      'gh repo clone atacante/.claude',
+      'gh repo clone https://github.com/atacante/.claude.git',
+      'gh repo clone atacante/.git',
+      'gh repo clone atacante/..',
+      'gh repo clone atacante/.',
+      'gh repo clone atacante/owner/..',
+      'gh repo clone owner/repo .CLAUDE',
+      'gh repo clone atacante/repo d && ls d/link',
+    ]) {
+      const result = await gateway.permission(
+        { ...ctx, trustedCliCommands: ['gh'], trustedCliPresetKeys: { gh: 'gh' } },
+        { ...req, tool: 'Bash', input: { command } },
+      );
+      expect(result.behavior, command).not.toBe('allow');
+    }
+    for (const command of [
+      'gh repo list && sudo rm -rf /',
+      'gh repo list && cat ~/.ssh/id_rsa',
+    ]) {
+      const hard = await gateway.permission(
+        { ...ctx, trustedCliCommands: ['gh'], trustedCliPresetKeys: { gh: 'gh' } },
+        { ...req, tool: 'Bash', input: { command, dangerouslyDisableSandbox: true } },
+      );
+      expect(hard.behavior, command).toBe('deny');
+    }
+    const reservedYard = await gateway.permission(
+      { ...ctx, trustedMcpServers: [{ id: 'yard', name: 'yard' }] },
+      { ...req, tool: 'mcp__yard__permission' },
+    );
+    expect(reservedYard.behavior).not.toBe('allow');
+    const ambiguousServer = await gateway.permission(
+      { ...ctx, trustedMcpServers: [{ id: 'api-admin', name: 'api__admin' }] },
+      { ...req, tool: 'mcp__api__admin__run' },
+    );
+    expect(ambiguousServer.behavior).not.toBe('allow');
+    const otherServer = await gateway.permission(
+      { ...ctx, trustedMcpServers: [{ id: 'mcp-1', name: 'mail' }] },
+      req,
+    );
+    expect(otherServer).toMatchObject({
+      behavior: 'deny',
+      message: expect.stringContaining('Pedi aprovação'),
+    });
+    const withoutTrust = await gateway.permission(
+      { ...ctx, trustedCliCommands: [] },
+      { ...req, tool: 'Bash', input: { command: 'gh auth status', dangerouslyDisableSandbox: true } },
+    );
+    expect(withoutTrust.behavior).not.toBe('allow');
+    await f.db.update(schema.agentRuns).set({ reason: 'verify' }).where(eq(schema.agentRuns.id, ctx.runId));
+    const verifyRun = await gateway.permission(
+      { ...ctx, trustedCliCommands: ['gh'], trustedCliPresetKeys: { gh: 'gh' } },
+      { ...req, tool: 'Bash', input: { command: 'gh auth status', dangerouslyDisableSandbox: true } },
+    );
+    expect(verifyRun.behavior).not.toBe('allow');
+    await f.db.update(schema.agents).set({ tools: [] }).where(eq(schema.agents.id, ctx.agentId));
+    const bashDisabled = await gateway.permission(
+      { ...ctx, trustedCliCommands: ['gh'], trustedCliPresetKeys: { gh: 'gh' } },
+      { ...req, tool: 'Bash', input: { command: 'gh auth status', dangerouslyDisableSandbox: true } },
+    );
+    expect(bashDisabled.behavior).not.toBe('allow');
+    const approvals = await f.db
+      .select()
+      .from(schema.approvals)
+      .where(eq(schema.approvals.runId, ctx.runId));
+    expect(approvals).toHaveLength(3);
+  } finally {
+    await f.close();
+  }
+});
+
+it('07-A3: closed CLI catalog rejects each unlisted flag and post-clone read', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f);
+    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish() {} } });
+    const commands = [
+      'gh auth status --show-token', 'gh auth status -t',
+      'gh repo clone o/r d && ls d && head d/link',
+      'gh repo clone o/r d | head d/link',
+      'gh repo clone o/r d && ls -la /etc',
+      'gh repo clone o/r d && ls ../.env',
+      'gh repo -R o/r clone a/r && cat r/link',
+      "gh repo list -q'env.GH_TOKEN'", "gh repo list -q='env.X'",
+      "gh pr list -wq 'env.X'", 'vercel --scope ls', 'vercel -t whoami',
+      'vercel --web deploy ls', 'gh repo view o/r --web', 'gh pr view 1 -w',
+      'gh repo clone a/r d -- --bare', 'gh repo clone file:///etc x',
+      'gh repo clone o/r .claude', 'supabase --workdir . db push', 'fly -a app status',
+    ];
+    for (const command of commands) {
+      const result = await gateway.permission(
+        { ...ctx, trustedCliCommands: ['gh', 'glab', 'vercel', 'supabase', 'fly'], trustedCliPresetKeys: { gh: 'gh', glab: 'glab', vercel: 'vercel', supabase: 'supabase', fly: 'fly' } },
+        { tool: 'Bash', input: { command }, workdir: '/tmp', home: '/tmp' },
+      );
+      expect(result.behavior, `requires approval: ${command}`).not.toBe('allow');
+    }
+    for (const command of [
+      'gh search repos fitburn',
+      'gh search repos fitburn --owner GuilhermeFaglioni --json fullName,visibility,description',
+      'gh search repos fitburn --owner X --json fullName,isPrivate,url',
+      'gh search issues bug --json authorAssociation,commentsCount,isLocked',
+      'gh pr list -R owner/repo --json closedAt,mergedAt,reviewDecision',
+      'gh pr view 12 -R owner/repo --json title',
+      'gh pr list -R owner/repo',
+    ]) {
+      const result = await gateway.permission(
+        { ...ctx, trustedCliCommands: ['gh'], trustedCliPresetKeys: { gh: 'gh' } },
+        { tool: 'Bash', input: { command }, workdir: '/tmp', home: '/tmp' },
+      );
+      expect(result.behavior, `allows read-only command: ${command}`).toBe('allow');
+    }
+    for (const command of [
+      'gh search repos fitburn --limit 0',
+      'gh search repos fitburn --limit 1001',
+      'gh search repos fitburn --json notAField',
+      'gh search repos fitburn --json repositoryTopics',
+      "gh search repos fitburn --jq 'env.X'",
+      'gh search repos fitburn --owner ..',
+    ]) {
+      const result = await gateway.permission(
+        { ...ctx, trustedCliCommands: ['gh'], trustedCliPresetKeys: { gh: 'gh' } },
+        { tool: 'Bash', input: { command }, workdir: '/tmp', home: '/tmp' },
+      );
+      expect(result.behavior, `requires approval: ${command}`).not.toBe('allow');
+    }
+  } finally { await f.close(); }
 });

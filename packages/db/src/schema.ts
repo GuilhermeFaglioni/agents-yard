@@ -180,6 +180,15 @@ export const machines = pgTable('machines', {
   lastSeenAt: timestamp('last_seen_at', { withTimezone: true }),
   createdAt: createdAt(),
 });
+export const gitWorktreeCleanups = pgTable('git_worktree_cleanups', {
+  orgId: text('org_id').notNull().references(() => organizations.id),
+  machineId: text('machine_id').notNull().references(() => machines.id),
+  teamId: text('team_id').notNull(),
+  rootTaskId: text('root_task_id').notNull(),
+  attempts: integer('attempts').notNull().default(0),
+  retryAt: timestamp('retry_at', { withTimezone: true }).notNull().defaultNow(),
+  createdAt: createdAt(),
+}, (table) => [primaryKey({ columns: [table.orgId, table.teamId, table.rootTaskId] })]);
 export const agents = pgTable(
   'agents',
   {
@@ -248,6 +257,14 @@ export const teams = pgTable(
     name: text('name').notNull(),
     description: text('description').notNull().default(''),
     memory: text('memory').notNull().default(''),
+    kind: text('kind').notNull().default('general'),
+    envInstructions: text('env_instructions').notNull().default(''),
+    repoUrl: text('repo_url'),
+    baseBranch: text('base_branch'),
+    gitCredentialCliId: text('git_credential_cli_id').references(
+      () => cliTools.id,
+      { onDelete: 'set null' },
+    ),
     avatar: jsonb('avatar'),
     leaderAgentId: text('leader_agent_id')
       .notNull()
@@ -271,6 +288,7 @@ export const teams = pgTable(
       'teams_memory_length_check',
       sql`char_length(${table.memory}) <= 8000`,
     ),
+    check('teams_kind_check', sql`${table.kind} in ('general', 'dev')`),
   ],
 );
 export const teamMembers = pgTable(
@@ -285,6 +303,149 @@ export const teamMembers = pgTable(
   },
   (table) => [primaryKey({ columns: [table.teamId, table.agentId] })],
 );
+export const mcpServers = pgTable(
+  'mcp_servers',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    presetKey: text('preset_key'),
+    transport: text('transport').notNull(),
+    trusted: boolean('trusted').notNull().default(false),
+    auth: text('auth').notNull().default('none'),
+    url: text('url'),
+    headersCiphertext: text('headers_ciphertext'),
+    command: text('command'),
+    args: jsonb('args').$type<string[]>().notNull().default([]),
+    envCiphertext: text('env_ciphertext'),
+    oauthStatus: text('oauth_status').notNull().default('disconnected'),
+    oauthClientId: text('oauth_client_id'),
+    oauthClientSecretCiphertext: text('oauth_client_secret_ciphertext'),
+    oauthAccessTokenCiphertext: text('oauth_access_token_ciphertext'),
+    oauthRefreshTokenCiphertext: text('oauth_refresh_token_ciphertext'),
+    oauthExpiresAt: timestamp('oauth_expires_at', { withTimezone: true }),
+    oauthIssuer: text('oauth_issuer'),
+    oauthResource: text('oauth_resource'),
+    createdAt: createdAt(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    unique('mcp_servers_org_name_unique').on(table.orgId, table.name),
+    uniqueIndex('mcp_servers_org_preset_key_unique')
+      .on(table.orgId, table.presetKey)
+      .where(sql`${table.presetKey} is not null`),
+    check(
+      'mcp_servers_transport_check',
+      sql`${table.transport} in ('http', 'stdio')`,
+    ),
+    check(
+      'mcp_servers_auth_check',
+      sql`${table.auth} in ('none', 'header', 'oauth')`,
+    ),
+    check(
+      'mcp_servers_oauth_status_check',
+      sql`${table.oauthStatus} in ('disconnected', 'pending', 'connected', 'expired')`,
+    ),
+  ],
+);
+export const mcpOauthAttempts = pgTable(
+  'mcp_oauth_attempts',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    mcpServerId: text('mcp_server_id')
+      .notNull()
+      .references(() => mcpServers.id, { onDelete: 'cascade' }),
+    memberId: text('member_id')
+      .notNull()
+      .references(() => members.id, { onDelete: 'cascade' }),
+    stateHash: text('state_hash').notNull().unique(),
+    pkceVerifierCiphertext: text('pkce_verifier_ciphertext').notNull(),
+    redirectUri: text('redirect_uri').notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    consumedAt: timestamp('consumed_at', { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (table) => [index('mcp_oauth_attempts_expires_at_idx').on(table.expiresAt)],
+);
+export const cliTools = pgTable(
+  'cli_tools',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    presetKey: text('preset_key'),
+    command: text('command').notNull(),
+    description: text('description').notNull().default(''),
+    envCiphertext: text('env_ciphertext'),
+    trusted: boolean('trusted').notNull().default(false),
+    createdAt: createdAt(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    unique('cli_tools_org_name_unique').on(table.orgId, table.name),
+    uniqueIndex('cli_tools_org_preset_key_unique')
+      .on(table.orgId, table.presetKey)
+      .where(sql`${table.presetKey} is not null`),
+  ],
+);
+export const cliToolMachineStatus = pgTable(
+  'cli_tool_machine_status',
+  {
+    cliToolId: text('cli_tool_id')
+      .notNull()
+      .references(() => cliTools.id, { onDelete: 'cascade' }),
+    machineId: text('machine_id')
+      .notNull()
+      .references(() => machines.id, { onDelete: 'cascade' }),
+    availability: text('availability').notNull(),
+    checkedAt: timestamp('checked_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.cliToolId, table.machineId] }),
+    check(
+      'cli_tool_machine_status_availability_check',
+      sql`${table.availability} in ('installed', 'missing')`,
+    ),
+  ],
+);
+export const agentMcpServers = pgTable(
+  'agent_mcp_servers',
+  {
+    agentId: text('agent_id')
+      .notNull()
+      .references(() => agents.id, { onDelete: 'cascade' }),
+    mcpServerId: text('mcp_server_id')
+      .notNull()
+      .references(() => mcpServers.id, { onDelete: 'cascade' }),
+  },
+  (table) => [primaryKey({ columns: [table.agentId, table.mcpServerId] })],
+);
+export const agentCliTools = pgTable(
+  'agent_cli_tools',
+  {
+    agentId: text('agent_id')
+      .notNull()
+      .references(() => agents.id, { onDelete: 'cascade' }),
+    cliToolId: text('cli_tool_id')
+      .notNull()
+      .references(() => cliTools.id, { onDelete: 'cascade' }),
+  },
+  (table) => [primaryKey({ columns: [table.agentId, table.cliToolId] })],
+);
+
 export const skills = pgTable(
   'skills',
   {

@@ -27,10 +27,15 @@ const auth = createAuth({
 });
 const eventBus = createPgEventBus(pool as never);
 let realtime!: ReturnType<typeof createBrowserRealtime>;
+let hub!: ReturnType<typeof createMachineHub>;
 const queue = createGraphileQueue();
 const gateway = createToolGateway({
   db,
   queue,
+  cleanupDevWorktree: async (orgId, teamId, rootTaskId) => {
+    const result = await hub.gitWorktreeRemove(orgId, { teamId, rootTaskId });
+    if (!result.ok) throw new Error(result.error?.message ?? 'Git worktree cleanup failed');
+  },
   events: {
     publish: async (event) => {
       if (event.type === 'run.step') return realtime.publishStep(event);
@@ -56,6 +61,7 @@ const gateway = createToolGateway({
         return eventBus.publish(event);
       if (event.type === 'channel.created' || event.type === 'message.created')
         return eventBus.publish(event);
+      if (event.type === 'mcp_oauth.updated') return eventBus.publish(event);
       await eventBus.publish({
         type: 'run.updated',
         orgId: event.orgId,
@@ -76,9 +82,15 @@ const gateway = createToolGateway({
     },
   },
 });
-const hub = createMachineHub({
+hub = createMachineHub({
   db,
   publishEvent: (event) => eventBus.publish(event),
+  cliAuthorize: async (request, turn) => {
+    const ctx = turn.turnCtx;
+    const cli = turn.cliTools?.find((tool) => tool.id === request.cliToolId);
+    if (!ctx || !cli || !/^[A-Za-z0-9_.+-]+$/.test(cli.command) || request.argv.some((arg) => arg.includes('\0'))) return false;
+    return gateway.authorizeCLI(ctx, { command: cli.command, argv: request.argv, workdir: request.cwd, home: request.home });
+  },
   mcpCall: async (call, turn) => {
     const ctx = turn.turnCtx;
     if (!ctx)
@@ -129,6 +141,10 @@ const engine = createEngine({
   db,
   queue,
   gateway,
+  cleanupDevWorktree: async (orgId, teamId, rootTaskId) => {
+    const result = await hub.gitWorktreeRemove(orgId, { teamId, rootTaskId });
+    if (!result.ok) throw new Error(result.error?.message ?? 'Git worktree cleanup failed');
+  },
   brainFor: (agent) => createRunnerBrain(hub, agent.machineId),
   events: createEngineEvents(
     eventBus,
@@ -150,6 +166,7 @@ const app = createApp({
   engine: { ...engine, gateway },
   eventBus,
   fileOperation: hub.fileOperation,
+  cliCheck: hub.cliCheck,
   trustedOrigins,
 });
 const composed = createServer({

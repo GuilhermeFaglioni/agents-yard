@@ -59,6 +59,49 @@ func TestA3BrainTurnStreamsSessionTextUsageAndFinalResult(t *testing.T) {
 	}
 }
 
+func TestSuccessfulFinalTextRedactsTurnSecrets(t *testing.T) {
+	fixture, err := os.ReadFile(filepath.Join("testdata", "claude-2.1.323-success.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret := "unique-final-secret"
+	fixture = []byte(strings.ReplaceAll(string(fixture), "Oi! 👋 Tudo bem? Estou pronto para ajudar no projeto. O que você quer fazer?", secret))
+	fake := filepath.Join(t.TempDir(), "claude")
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\ncat >/dev/null\nprintf '%s' '"+strings.ReplaceAll(string(fixture), "'", "'\\''")+"'\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CLAUDE_BIN", fake)
+	t.Setenv("RUNNER_HOME", t.TempDir())
+	result := runTurn(context.Background(), brainTurnWire{Agent: brainAgentWire{ID: "agent-12345678", Handle: "helper"}, Env: map[string]map[string]string{"cli": {"TOKEN": secret}}}, func(brainEvent) error { return nil })
+	if !result.OK || strings.Contains(result.Text, secret) || !strings.Contains(result.Text, "[redacted]") {
+		t.Fatalf("successful final text leaked a secret: %+v", result)
+	}
+}
+
+func TestTextFlushRetainsShortUTF8FragmentUntilFinalRedaction(t *testing.T) {
+	base := t.TempDir()
+	fake := filepath.Join(base, "claude")
+	stream := `{"type":"stream_event","session_id":"s","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"é"}}}`
+	result := `{"type":"result","result":"done","session_id":"s","usage":{}}`
+	script := "#!/bin/sh\ncat >/dev/null\nprintf '%s\\n' '" + stream + "'\nsleep 0.12\nprintf '%s\\n' '" + result + "'\n"
+	if err := os.WriteFile(fake, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CLAUDE_BIN", fake)
+	t.Setenv("RUNNER_HOME", filepath.Join(base, "home"))
+	var deltas []string
+	turn := brainTurnWire{Agent: brainAgentWire{ID: "agent-12345678", Handle: "helper"}, Env: map[string]map[string]string{"cli": {"TOKEN": "0123456789"}}}
+	resultTurn := runTurn(context.Background(), turn, func(event brainEvent) error {
+		if event.Type == "text_delta" {
+			deltas = append(deltas, event.Text)
+		}
+		return nil
+	})
+	if !resultTurn.OK || strings.Join(deltas, "") != "é" {
+		t.Fatalf("short UTF-8 text was dropped or corrupted: result=%+v deltas=%q", resultTurn, strings.Join(deltas, ""))
+	}
+}
+
 func TestA6MissingClaudeBinaryIsPermanentCliMissing(t *testing.T) {
 	t.Setenv("CLAUDE_BIN", filepath.Join(t.TempDir(), "missing-claude"))
 	t.Setenv("RUNNER_HOME", t.TempDir())
@@ -530,16 +573,21 @@ func TestSandboxSettingsArePassedPrivateAndRemovedAfterTurn(t *testing.T) {
 	if err := json.Unmarshal(settingsData, &settings); err != nil {
 		t.Fatalf("invalid sandbox settings JSON: %v", err)
 	}
-	if settings.AutoMemoryEnabled == nil || *settings.AutoMemoryEnabled || !settings.Sandbox.Enabled || !settings.Sandbox.AutoAllowBashIfSandboxed || !settings.Sandbox.AllowUnsandboxedCommands {
-		t.Fatalf("sandbox flags were not enabled: %+v", settings.Sandbox)
+	if settings.AutoMemoryEnabled == nil || *settings.AutoMemoryEnabled || !settings.Sandbox.Enabled || settings.Sandbox.AutoAllowBashIfSandboxed || !settings.Sandbox.AllowUnsandboxedCommands {
+		t.Fatalf("sandbox flags were incorrect: %+v", settings.Sandbox)
 	}
-	for _, want := range []string{filepath.Join(userHome(), ".ssh"), filepath.Join(runnerHome, "config.json"), filepath.Join(runnerHome, "git"), filepath.Join(runnerHome, "run")} {
+	for _, want := range []string{filepath.Join(userHome(), ".ssh"), filepath.Join(userHome(), ".config", "gh"), filepath.Join(userHome(), ".config", "glab-cli"), filepath.Join(userHome(), ".config", "stripe"), filepath.Join(userHome(), ".vercel"), filepath.Join(userHome(), ".supabase"), filepath.Join(userHome(), ".fly"), filepath.Join(userHome(), "Library", "Application Support", "com.vercel.cli"), filepath.Join(runnerHome, "config.json"), filepath.Join(runnerHome, "git"), filepath.Join(runnerHome, "run")} {
 		if !slices.Contains(settings.Sandbox.Filesystem.DenyRead, want) {
 			t.Errorf("denyRead missing expanded path %q: %v", want, settings.Sandbox.Filesystem.DenyRead)
 		}
 	}
 	if !slices.Contains(settings.Sandbox.Network.AllowedDomains, "registry.npmjs.org") {
 		t.Errorf("network allowlist missing registry: %v", settings.Sandbox.Network.AllowedDomains)
+	}
+	for _, forbidden := range []string{"api.github.com", "github.com", "gitlab.com", "api.vercel.com", "supabase.co", "api.supabase.com", "stripe.com", "api.stripe.com", "fly.io", "api.fly.io"} {
+		if slices.Contains(settings.Sandbox.Network.AllowedDomains, forbidden) {
+			t.Errorf("CLI host %q must remain outside the sandbox network allowlist: %v", forbidden, settings.Sandbox.Network.AllowedDomains)
+		}
 	}
 	argsData, err := os.ReadFile(argsFile)
 	if err != nil {
@@ -675,6 +723,48 @@ func TestVerifyAddDirIsReadOnlyInSandbox(t *testing.T) {
 	}
 	if len(settings.Sandbox.Filesystem.AllowWrite) != 0 {
 		t.Fatalf("verify must not gain sandbox write access: %+v", settings.Sandbox.Filesystem.AllowWrite)
+	}
+}
+
+func TestExecutorPassesClaudeEnvironmentFileForLinkedCLI(t *testing.T) {
+	base := t.TempDir()
+	runnerHome, err := os.MkdirTemp("/tmp", "rh-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(runnerHome)
+	fixture, err := os.ReadFile(filepath.Join("testdata", "claude-2.1.323-success.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cli := filepath.Join(base, "gh")
+	if err := os.WriteFile(cli, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	capture := filepath.Join(base, "capture")
+	fake := filepath.Join(base, "claude")
+	script := "#!/bin/sh\nPATH=/usr/bin:/bin\n. \"$CLAUDE_ENV_FILE\"\ncommand -v gh > \"$CAPTURE\"\nprintf '%s\\n' \"$YARD_CLI_SOCKET\" >> \"$CAPTURE\"\ncat >/dev/null\nprintf '%s' '" + strings.ReplaceAll(string(fixture), "'", "'\\''") + "'\n"
+	if err := os.WriteFile(fake, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CLAUDE_BIN", fake)
+	t.Setenv("RUNNER_HOME", runnerHome)
+	t.Setenv("CAPTURE", capture)
+	result := runTurn(context.Background(), brainTurnWire{
+		Agent: brainAgentWire{ID: "agent-12345678", Handle: "helper"},
+		Tools: []string{"Bash"}, CWD: base,
+		CliTools: []cliToolWire{{ID: "gh-tool", Command: cli}},
+	}, func(brainEvent) error { return nil })
+	if !result.OK {
+		t.Fatalf("linked CLI turn failed: %+v", result.Error)
+	}
+	data, err := os.ReadFile(capture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	if len(lines) != 2 || filepath.Base(filepath.Dir(filepath.Dir(lines[0]))) != "run" || !strings.HasPrefix(filepath.Base(filepath.Dir(lines[0])), "t-") || lines[1] != filepath.Join(filepath.Dir(lines[0]), "s") {
+		t.Fatalf("Claude environment file did not restore wrapper path/socket: %q", data)
 	}
 }
 

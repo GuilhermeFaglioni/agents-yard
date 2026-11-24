@@ -28,15 +28,34 @@ describe('MachineHub', () => {
   it('routes file operations through the oldest canonical machine when several exist', async () => {
     const { db, hub, socket } = await connectedHub();
     cleanup.push(() => db.$client.close());
-    await db.insert(schema.machines).values({ id: 'machine-new', orgId: 'org', name: 'Newer', tokenHash: 'newer-token' });
-    const operation = hub.fileOperation('org', { type: 'fs.list', root: { kind: 'workspace' }, path: '' });
-    await waitFor(() => socket.sent.some((value) => JSON.parse(value).type === 'fs.list'));
+    await db.insert(schema.machines).values({
+      id: 'machine-new',
+      orgId: 'org',
+      name: 'Newer',
+      tokenHash: 'newer-token',
+    });
+    const operation = hub.fileOperation('org', {
+      type: 'fs.list',
+      root: { kind: 'workspace' },
+      path: '',
+    });
+    await waitFor(() =>
+      socket.sent.some((value) => JSON.parse(value).type === 'fs.list'),
+    );
     expect(JSON.parse(socket.sent.at(-1) ?? 'null').orgId).toBe('org');
     const frame = JSON.parse(socket.sent.at(-1) ?? 'null');
-    await hub.message(socket, JSON.stringify({ type: 'fs.result', id: frame.id, ok: true, result: { entries: [] } }));
+    await hub.message(
+      socket,
+      JSON.stringify({
+        type: 'fs.result',
+        id: frame.id,
+        ok: true,
+        result: { entries: [] },
+      }),
+    );
     await expect(operation).resolves.toMatchObject({ ok: true });
   });
-  it('correlates filesystem operations with the authenticated v7 runner', async () => {
+  it('correlates filesystem operations with the authenticated v8 runner', async () => {
     const { db, hub, socket } = await connectedHub();
     cleanup.push(() => db.$client.close());
     const operation = hub.fileOperation('org', {
@@ -72,6 +91,82 @@ describe('MachineHub', () => {
       ok: true,
       result: { entries: [] },
     });
+  });
+  it('correlates git worktree requests with the authenticated v8 runner', async () => {
+    const { db, hub, socket } = await connectedHub();
+    cleanup.push(() => db.$client.close());
+    const operation = hub.gitWorktreeCreate('org', {
+      teamId: 'team',
+      repoUrl: 'https://example.test/repo.git',
+      baseBranch: 'main',
+      rootTaskId: '0123456789abcdef',
+    });
+    await waitFor(() => socket.sent.some((value) => JSON.parse(value).type === 'git.worktree.create'));
+    const frame = JSON.parse(socket.sent.find((value) => JSON.parse(value).type === 'git.worktree.create') ?? 'null');
+    expect(frame).toMatchObject({ type: 'git.worktree.create', orgId: 'org', teamId: 'team', baseBranch: 'main' });
+    await hub.message(socket, JSON.stringify({ type: 'git.worktree.result', id: frame.id, ok: true, path: '/runner/worktrees/task' }));
+    await expect(operation).resolves.toMatchObject({ ok: true, path: '/runner/worktrees/task' });
+  });
+  it('authorizes CLI argv only for the active run and returns the decision frame', async () => {
+    const { db } = await connectedHub();
+    cleanup.push(() => db.$client.close());
+    let authorizations = 0;
+    let authorizedHome = '';
+    const hub = createMachineHub({ db, cliAuthorize: (request) => { authorizations++; authorizedHome = request.home; return true; } });
+    const socket = new FakeSocket();
+    hub.open(socket);
+    await hub.message(socket, JSON.stringify(hello('secret-token')));
+    const turn = { ...brainTurn(), cliTools: [{ id: 'cli-gh', name: 'GitHub', command: 'gh', description: 'GitHub', presetKey: 'gh' }], turnCtx: { orgId: 'org', runId: 'run', agentId: 'agent', channelId: null, triggerMemberId: null, turnSeq: 4, cliCommands: ['gh'], trustedCliCommands: ['gh'], trustedCliPresetKeys: { gh: 'gh' } } };
+    const iterator = hub.request('machine', turn as never, new AbortController().signal)[Symbol.asyncIterator]();
+    const pending = iterator.next();
+    await waitFor(() => socket.sent.some((value) => JSON.parse(value).type === 'request'));
+    const rogueToken = 'other-machine-token';
+    const rogueHash = await Bun.CryptoHasher.hash('sha256', rogueToken, 'hex');
+    await db.insert(schema.machines).values({ id: 'machine-other', orgId: 'org', name: 'Other runner', tokenHash: rogueHash });
+    const rogue = new FakeSocket();
+    hub.open(rogue);
+    await hub.message(rogue, JSON.stringify(hello(rogueToken)));
+    await hub.message(rogue, JSON.stringify({ type: 'cli.authorize', id: 'cli-rogue', runId: 'run', turnSeq: 4, cliToolId: 'cli-gh', argv: ['search', 'repos', 'yard'], cwd: '/work/agent' }));
+    await waitFor(() => rogue.sent.some((value) => JSON.parse(value).type === 'cli.authorized'));
+    expect(JSON.parse(rogue.sent.find((value) => JSON.parse(value).type === 'cli.authorized') ?? 'null')).toMatchObject({ id: 'cli-rogue', allow: false });
+    expect(authorizations).toBe(0);
+    await hub.message(socket, JSON.stringify({ type: 'cli.authorize', id: 'cli-1', runId: 'run', turnSeq: 4, cliToolId: 'cli-gh', argv: ['search', 'repos', 'yard'], cwd: '/work/agent', home: '/runner/home' }));
+    await waitFor(() => socket.sent.some((value) => JSON.parse(value).type === 'cli.authorized'));
+    expect(JSON.parse(socket.sent.find((value) => JSON.parse(value).type === 'cli.authorized') ?? 'null')).toEqual({ type: 'cli.authorized', id: 'cli-1', allow: true });
+    expect(authorizations).toBe(1);
+    expect(authorizedHome).toBe('/runner/home');
+    for (const [id, home] of [['cli-empty-home', ''], ['cli-relative-home', 'runner/home']]) {
+      await hub.message(socket, JSON.stringify({ type: 'cli.authorize', id, runId: 'run', turnSeq: 4, cliToolId: 'cli-gh', argv: ['search'], cwd: '/work/agent', home }));
+      await waitFor(() => socket.sent.some((value) => JSON.parse(value).type === 'cli.authorized' && JSON.parse(value).id === id));
+      expect(JSON.parse(socket.sent.find((value) => JSON.parse(value).type === 'cli.authorized' && JSON.parse(value).id === id) ?? 'null')).toMatchObject({ id, allow: false });
+    }
+    expect(authorizations).toBe(1);
+    await hub.message(socket, JSON.stringify({ type: 'cli.authorize', id: 'cli-2', runId: 'wrong-run', turnSeq: 4, cliToolId: 'cli-gh', argv: ['auth', 'token'], cwd: '/work/agent' }));
+    await waitFor(() => socket.sent.some((value) => JSON.parse(value).type === 'cli.authorized' && JSON.parse(value).id === 'cli-2'));
+    expect(JSON.parse(socket.sent.find((value) => JSON.parse(value).type === 'cli.authorized' && JSON.parse(value).id === 'cli-2') ?? 'null')).toMatchObject({ id: 'cli-2', allow: false });
+    expect(authorizations).toBe(1);
+    const request = JSON.parse(socket.sent.find((value) => JSON.parse(value).type === 'request') ?? 'null');
+    await hub.message(socket, JSON.stringify({ type: 'result', id: request.id, ok: true, text: 'done', sessionId: 'session' }));
+    await pending;
+    await hub.close(rogue);
+  });
+
+  it('retries a pending worktree removal after the canonical runner reconnects', async () => {
+    const { db, hub, socket } = await connectedHub();
+    cleanup.push(() => db.$client.close());
+    const removal = hub.gitWorktreeRemove('org', { teamId: 'team', rootTaskId: '0123456789abcdef' });
+    await waitFor(() => socket.sent.some((value) => JSON.parse(value).type === 'git.worktree.remove'));
+    await hub.close(socket);
+    await expect(removal).rejects.toMatchObject({ code: 'machine_offline' });
+
+    const token = 'secret-token';
+    const replacement = new FakeSocket();
+    hub.open(replacement);
+    await hub.message(replacement, JSON.stringify(hello(token)));
+    await waitFor(() => replacement.sent.some((value) => JSON.parse(value).type === 'git.worktree.remove'));
+    const retry = JSON.parse(replacement.sent.find((value) => JSON.parse(value).type === 'git.worktree.remove') ?? 'null');
+    expect(retry).toMatchObject({ type: 'git.worktree.remove', orgId: 'org', teamId: 'team', rootTaskId: '0123456789abcdef' });
+    await hub.message(replacement, JSON.stringify({ type: 'git.worktree.result', id: retry.id, ok: true }));
   });
 
   it('publishes folder migration conflicts with the authenticated organization', async () => {
@@ -344,6 +439,43 @@ describe('MachineHub', () => {
     expect(JSON.parse(blocked.sent[0] ?? 'null').type).toBe('welcome');
   });
 
+  it('01-A1: preflight CLI usa cli.check autenticado e guarda apenas availability', async () => {
+    const db = await createTestDb();
+    cleanup.push(() => db.$client.close());
+    const token = 'cli-token';
+    const tokenHash = await Bun.CryptoHasher.hash('sha256', token, 'hex');
+    await db
+      .insert(schema.organizations)
+      .values({ id: 'org-cli', name: 'Org', slug: 'org-cli' });
+    await db.insert(schema.machines).values({
+      id: 'machine-cli',
+      orgId: 'org-cli',
+      name: 'Runner',
+      tokenHash,
+    });
+    const hub = createMachineHub({ db });
+    const socket = new FakeSocket();
+    hub.open(socket);
+    await hub.message(socket, JSON.stringify(hello(token)));
+    const check = hub.cliCheck('machine-cli', 'gh');
+    const request = JSON.parse(socket.sent[1] ?? 'null') as {
+      type: string;
+      id: string;
+      command: string;
+    };
+    expect(request).toMatchObject({ type: 'cli.check', command: 'gh' });
+    await hub.message(
+      socket,
+      JSON.stringify({
+        type: 'cli.result',
+        id: request.id,
+        availability: 'installed',
+      }),
+    );
+    await expect(check).resolves.toBe('installed');
+    await hub.close(socket);
+  });
+
   it('A6: rejeita token e protocolo inválidos, autentica, grava online e ignora close atrasado', async () => {
     const db = await createTestDb();
     cleanup.push(() => db.$client.close());
@@ -392,17 +524,21 @@ describe('MachineHub', () => {
     hub.open(v6);
     await hub.message(v6, JSON.stringify(hello(token, 6)));
     expect(v6.closed[0]?.code).toBe(1008);
+    const v7 = new FakeSocket();
+    hub.open(v7);
+    await hub.message(v7, JSON.stringify(hello(token, 7)));
+    expect(v7.closed[0]?.code).toBe(1008);
     const socket1 = new FakeSocket();
     hub.open(socket1);
     await hub.message(socket1, JSON.stringify(hello(token)));
     expect(JSON.parse(socket1.sent[0] ?? 'null')).toEqual({
       type: 'welcome',
-      protocolVersion: 7,
+      protocolVersion: 9,
       machineId: 'machine',
     });
     expect((await db.select().from(schema.machines))[0]).toMatchObject({
       online: true,
-      protocolVersion: 7,
+      protocolVersion: 9,
     });
     now += 1;
     await hub.message(socket1, JSON.stringify({ type: 'ping', ts: 25 }));
@@ -685,7 +821,7 @@ describe('MachineHub', () => {
     expect(await iter.next()).toEqual({ value: undefined, done: true });
   });
 
-  it('cancela quando o consumidor abandona o turno e inclui orgId no protocolo v7', async () => {
+  it('cancela quando o consumidor abandona o turno e inclui orgId no protocolo v8', async () => {
     const { db, hub, socket } = await connectedHub();
     cleanup.push(() => db.$client.close());
     const iterator = hub
@@ -986,7 +1122,7 @@ describe('MachineHub', () => {
   });
 });
 
-function hello(token: string, protocolVersion: number = 7) {
+function hello(token: string, protocolVersion: number = 9) {
   return {
     type: 'hello',
     token,

@@ -7,6 +7,7 @@ import (
 	"math/rand"
 	"net/url"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -15,7 +16,7 @@ import (
 	"github.com/coder/websocket"
 )
 
-const protocolVersion = 7
+const protocolVersion = 9
 const runnerVersion = "dev"
 
 func mustJSON(value any) []byte {
@@ -108,6 +109,43 @@ type cancelFrame struct {
 	Type string `json:"type"`
 	ID   string `json:"id"`
 }
+type cliCheckFrame struct {
+	Type    string `json:"type"`
+	ID      string `json:"id"`
+	Command string `json:"command"`
+}
+type gitWorktreeErrorFrame struct {
+	Code      string `json:"code"`
+	Message   string `json:"message"`
+	Retryable bool   `json:"retryable"`
+}
+type gitWorktreeResultFrame struct {
+	Type  string                 `json:"type"`
+	ID    string                 `json:"id"`
+	OK    bool                   `json:"ok"`
+	Path  string                 `json:"path,omitempty"`
+	Error *gitWorktreeErrorFrame `json:"error,omitempty"`
+}
+type cliResultFrame struct {
+	Type         string `json:"type"`
+	ID           string `json:"id"`
+	Availability string `json:"availability"`
+}
+type cliAuthorizeFrame struct {
+	Type      string   `json:"type"`
+	ID        string   `json:"id"`
+	RunID     string   `json:"runId"`
+	TurnSeq   int      `json:"turnSeq"`
+	CLIToolID string   `json:"cliToolId"`
+	Argv      []string `json:"argv"`
+	CWD       string   `json:"cwd"`
+	Home      string   `json:"home"`
+}
+type cliAuthorizedFrame struct {
+	Type  string `json:"type"`
+	ID    string `json:"id"`
+	Allow bool   `json:"allow"`
+}
 
 type migrationConflictFrame struct {
 	Type       string `json:"type"`
@@ -148,7 +186,7 @@ func dialAndHandshake(ctx context.Context, address, token string, claude executo
 	var welcome welcomeFrame
 	if err := json.Unmarshal(data, &welcome); err != nil || welcome.Type != "welcome" || welcome.ProtocolVersion != protocolVersion || welcome.MachineID == "" {
 		conn.Close(websocket.StatusPolicyViolation, "invalid welcome")
-		return nil, fmt.Errorf("invalid v7 welcome")
+		return nil, fmt.Errorf("invalid v9 welcome")
 	}
 	return conn, nil
 }
@@ -310,6 +348,58 @@ func runConnectionWithPingInterval(ctx context.Context, conn *websocket.Conn, pi
 				continue
 			case "cancel":
 				manager.cancel(envelope.ID)
+			case "cli.check":
+				var request cliCheckFrame
+				if json.Unmarshal(message.data, &request) != nil || request.ID == "" || request.Command == "" {
+					continue
+				}
+				availability := "installed"
+				if _, err := exec.LookPath(request.Command); err != nil {
+					availability = "missing"
+				}
+				if err := writer.write(connectionCtx, cliResultFrame{Type: "cli.result", ID: request.ID, Availability: availability}); err != nil {
+					return err
+				}
+			case "cli.authorized":
+				var result cliAuthorizedFrame
+				if json.Unmarshal(message.data, &result) == nil {
+					manager.resolveCLIAuthorization(result)
+				}
+			case "git.worktree.create":
+				var request gitWorktreeCreateFrame
+				if json.Unmarshal(message.data, &request) != nil || request.ID == "" {
+					continue
+				}
+				go func() {
+					home := runnerHome()
+					path, err := createGitWorktreeContext(connectionCtx, home, request.OrgID, request)
+					result := gitWorktreeResultFrame{Type: "git.worktree.result", ID: request.ID, OK: err == nil}
+					if err == nil {
+						result.Path, err = filepath.Rel(home, path)
+						result.Path = filepath.ToSlash(result.Path)
+						if err != nil {
+							result.OK = false
+							result.Path = ""
+						}
+					}
+					if err != nil {
+						result.Error = gitWorktreeErrorResponse(err)
+					}
+					_ = writer.write(connectionCtx, result)
+				}()
+			case "git.worktree.remove":
+				var request gitWorktreeRemoveFrame
+				if json.Unmarshal(message.data, &request) != nil || request.ID == "" {
+					continue
+				}
+				go func() {
+					err := removeGitWorktreeContext(connectionCtx, runnerHome(), request.OrgID, request)
+					result := gitWorktreeResultFrame{Type: "git.worktree.result", ID: request.ID, OK: err == nil}
+					if err != nil {
+						result.Error = gitWorktreeErrorResponse(err)
+					}
+					_ = writer.write(connectionCtx, result)
+				}()
 			case "request":
 				if envelope.Op != "brain.turn" {
 					continue

@@ -101,6 +101,23 @@ func ensureAllowedDirectory(base, orgID, relative string) (string, error) {
 	if len(parts) == 4 {
 		return ensureScopedDirectory(base, orgID, parts)
 	}
+	if len(parts) == 6 && parts[2] == "teams" && parts[4] == "worktrees" && safeID.MatchString(parts[3]) && safeID.MatchString(parts[5]) {
+		// Worktrees are created only by git.worktree.create. Validate every
+		// existing component without creating directories here.
+		path := filepath.Join(base, filepath.FromSlash(relative))
+		current := base
+		for _, part := range parts {
+			current = filepath.Join(current, part)
+			info, err := os.Lstat(current)
+			if err != nil {
+				return "", fileError("invalid_path", "dev worktree does not exist")
+			}
+			if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+				return "", fileError("invalid_path", "dev worktree path is unsafe")
+			}
+		}
+		return path, nil
+	}
 	if len(parts) != 3 {
 		return "", fileError("invalid_path", "runner path is not an allowed root")
 	}

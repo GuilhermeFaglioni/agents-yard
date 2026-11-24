@@ -74,6 +74,9 @@ func TestCopyVerifyRootsCreatesEmptyCopyForMissingTaskScratch(t *testing.T) {
 }
 
 func TestVerifyRootsRejectOutsidePathsAndSymlinks(t *testing.T) {
+	if err := validateVerifyRoot("org1", "orgs/org1/teams/team1/worktrees/012345abcdef"); err != nil {
+		t.Fatalf("dev worktree verify root should be accepted: %v", err)
+	}
 	for _, root := range []string{
 		"../outside",
 		"orgs/org2/agents/agent-12345678",
@@ -97,6 +100,28 @@ func TestVerifyRootsRejectOutsidePathsAndSymlinks(t *testing.T) {
 	}
 	if _, _, err := copyVerifyRoots(runnerHome, []string{"orgs/org1/teams/team1"}); err == nil {
 		t.Fatal("symlinked verify root should be rejected")
+	}
+}
+
+func TestCopyVerifyRootsSkipsVersionedSymlinks(t *testing.T) {
+	runnerHome := t.TempDir()
+	root := filepath.Join(runnerHome, "orgs", "org1", "teams", "team1", "worktrees", "012345abcdef")
+	if err := os.MkdirAll(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "tracked.txt"), []byte("ok"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../../../../../../outside", filepath.Join(root, "tracked-link")); err != nil {
+		t.Fatal(err)
+	}
+	copyRoot, cleanup, err := copyVerifyRoots(runnerHome, []string{"orgs/org1/teams/team1/worktrees/012345abcdef"})
+	if err != nil {
+		t.Fatalf("versioned symlink should be ignored: %v", err)
+	}
+	defer cleanup()
+	if _, err := os.Stat(filepath.Join(copyRoot, "orgs", "org1", "teams", "team1", "worktrees", "012345abcdef", "tracked-link")); !os.IsNotExist(err) {
+		t.Fatalf("symlink should not be copied: %v", err)
 	}
 }
 
@@ -125,8 +150,8 @@ func TestVerifySandboxLimitsWritesAndDisablesUnsandboxedCommands(t *testing.T) {
 	if err := json.Unmarshal(contents, &settings); err != nil {
 		t.Fatal(err)
 	}
-	if !settings.Sandbox.AutoAllowBashIfSandboxed {
-		t.Fatal("sandboxed Bash should run without approval")
+	if settings.Sandbox.AutoAllowBashIfSandboxed {
+		t.Fatal("sandboxed Bash must pass through approval")
 	}
 	if settings.Sandbox.AllowUnsandboxedCommands {
 		t.Fatal("unsandboxed commands must be denied")

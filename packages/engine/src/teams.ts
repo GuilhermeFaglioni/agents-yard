@@ -9,8 +9,13 @@ export type TeamInput = {
   description?: string;
   avatar?: unknown | null;
   leaderAgentId: string;
+  kind?: 'general' | 'dev';
+  envInstructions?: string;
+  repoUrl?: string | null;
+  baseBranch?: string | null;
+  gitCredentialCliId?: string | null;
 };
-export type TeamPatch = Partial<TeamInput>;
+export type TeamPatch = Partial<Omit<TeamInput, 'kind'>>;
 
 function validate(input: TeamInput | TeamPatch, creating = false) {
   const name = input.name?.trim();
@@ -32,6 +37,20 @@ function validate(input: TeamInput | TeamPatch, creating = false) {
       'invalid_body',
       'Team description must be at most 280 characters',
     );
+  if (creating && 'kind' in input && input.kind !== undefined && !['general', 'dev'].includes(input.kind))
+    throw new TeamError(400, 'invalid_body', 'Invalid team kind');
+  if (!creating && 'kind' in input)
+    throw new TeamError(400, 'invalid_body', 'Team kind is immutable');
+  if (input.envInstructions !== undefined && input.envInstructions.length > 8000)
+    throw new TeamError(400, 'invalid_body', 'Environment instructions are too long');
+  if (input.repoUrl !== undefined && input.repoUrl !== null) {
+    try {
+      const parsed = new URL(input.repoUrl);
+      const sshUserAllowed = parsed.protocol === 'ssh:' && parsed.username === 'git';
+      if (!['http:', 'https:', 'ssh:', 'git:'].includes(parsed.protocol) || parsed.password || (parsed.username && !sshUserAllowed)) throw new Error();
+    }
+    catch { throw new TeamError(400, 'invalid_body', 'Invalid repository URL'); }
+  }
   if (creating && !input.leaderAgentId)
     throw new TeamError(400, 'invalid_body', 'A leader is required');
   if (!creating && Object.keys(input).length === 0)
@@ -49,6 +68,11 @@ function validate(input: TeamInput | TeamPatch, creating = false) {
     ...(input.leaderAgentId !== undefined
       ? { leaderAgentId: input.leaderAgentId }
       : {}),
+    ...('kind' in input && input.kind !== undefined ? { kind: input.kind } : {}),
+    ...(input.envInstructions !== undefined ? { envInstructions: input.envInstructions } : {}),
+    ...(input.repoUrl !== undefined ? { repoUrl: input.repoUrl } : {}),
+    ...(input.baseBranch !== undefined ? { baseBranch: input.baseBranch } : {}),
+    ...(input.gitCredentialCliId !== undefined ? { gitCredentialCliId: input.gitCredentialCliId } : {}),
   };
 }
 
@@ -74,6 +98,20 @@ async function activeAgent(
       'invalid_agent',
       'Team members must be active agents in the organization',
     );
+}
+
+async function validGitCredential(
+  tx: Parameters<Parameters<Db['transaction']>[0]>[0],
+  orgId: string,
+  cliToolId: string | null | undefined,
+) {
+  if (!cliToolId) return;
+  const [cli] = await tx
+    .select({ id: schema.cliTools.id })
+    .from(schema.cliTools)
+    .where(and(eq(schema.cliTools.id, cliToolId), eq(schema.cliTools.orgId, orgId)));
+  if (!cli)
+    throw new TeamError(400, 'invalid_body', 'Git credential CLI must belong to the organization');
 }
 
 export async function loadTeam(
@@ -140,6 +178,11 @@ export async function loadTeam(
     );
   return {
     id: team.id,
+    kind: team.kind as TeamDTO['kind'],
+    envInstructions: team.envInstructions,
+    repoUrl: team.repoUrl,
+    baseBranch: team.baseBranch,
+    gitCredentialCliId: team.gitCredentialCliId,
     name: team.name,
     description: team.description,
     avatar: team.avatar,
@@ -168,6 +211,7 @@ export async function createTeam(
   try {
     await db.transaction(async (tx) => {
       await activeAgent(tx, orgId, input.leaderAgentId);
+      await validGitCredential(tx, orgId, input.gitCredentialCliId);
       await tx.insert(schema.teams).values({
         id,
         orgId,
@@ -175,6 +219,11 @@ export async function createTeam(
         description: input.description ?? '',
         avatar: input.avatar ?? null,
         leaderAgentId: input.leaderAgentId,
+        kind: input.kind ?? 'general',
+        envInstructions: input.envInstructions ?? '',
+        repoUrl: input.repoUrl ?? null,
+        baseBranch: input.baseBranch ?? null,
+        gitCredentialCliId: input.gitCredentialCliId ?? null,
       });
       await tx
         .insert(schema.teamMembers)
@@ -213,6 +262,7 @@ export async function updateTeam(
         )
         .for('update');
       if (!team) throw new TeamError(404, 'not_found', 'Team not found');
+      await validGitCredential(tx, orgId, patch.gitCredentialCliId);
       if (patch.leaderAgentId) {
         await activeAgent(tx, orgId, patch.leaderAgentId);
       }

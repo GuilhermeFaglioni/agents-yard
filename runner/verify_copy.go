@@ -10,8 +10,8 @@ import (
 
 // copyVerifyRoots mirrors selected runner roots beneath a private temporary
 // directory. The mirror keeps each root's runner-relative path so rewritten
-// paths in the verifier prompt keep their layout. Symlinks and special files
-// are rejected to prevent the mirror from reaching outside its source roots.
+// paths in the verifier prompt keep their layout. Symlinks are skipped so
+// versioned links cannot escape the source roots.
 func copyVerifyRoots(runnerHome string, relatives []string) (string, func() error, error) {
 	dest, err := os.MkdirTemp("", "agents-yard-verify-*")
 	if err != nil {
@@ -82,7 +82,7 @@ func copyVerifyRoots(runnerHome string, relatives []string) (string, func() erro
 			}
 			to := filepath.Join(target, rel)
 			if entry.Type()&os.ModeSymlink != 0 {
-				return fmt.Errorf("symlink in verify root: %s", rel)
+				return nil
 			}
 			if entry.IsDir() {
 				return os.MkdirAll(to, 0700)
@@ -213,6 +213,9 @@ func validateVerifyRoot(orgID, relative string) error {
 		if parts[2] == "agents" && safeVerifyID(parts[3], 8) {
 			return nil
 		}
+	}
+	if len(parts) == 6 && parts[0] == "orgs" && parts[1] == orgID && parts[2] == "teams" && safeVerifyID(parts[3], 1) && parts[4] == "worktrees" && safeVerifyID(parts[5], 12) {
+		return nil
 	}
 	return fmt.Errorf("verify root is outside the organization workspace")
 }

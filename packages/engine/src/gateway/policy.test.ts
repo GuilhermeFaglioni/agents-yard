@@ -8,6 +8,17 @@ const workdir = '/h/.agents-yard-runner/agents/yardie-abcd1234';
 const home = '/h';
 
 describe('evaluate policy', () => {
+  it('asks before treating a URL scheme as a CLI path argument', () => {
+    expect(evaluate('Read', { file_path: 'https://example.com/repo' }, workdir, home).decision).toBe('ask');
+  });
+  it('blocks local credential directories for connected CLIs', () => {
+    for (const path of [
+      '~/.config/gh/hosts.yml', '~/.config/glab-cli/config.yml', '~/.vercel/auth.json',
+      '~/Library/Application Support/com.vercel.cli/auth.json', '~/.supabase/access-token',
+      '~/.config/stripe/config.toml', '~/.fly/config.yml',
+    ])
+      expect(evaluate('Read', { file_path: path }, workdir, home).decision).toBe('deny');
+  });
   it('allows native web tools and mounted v7 roots with explicit runner home', () => {
     const runner = '/h/.agents-yard-runner';
     const v7Workdir = `${runner}/orgs/org-1/agents/agent-12345678`;
@@ -168,7 +179,20 @@ describe('evaluate policy', () => {
       'git push --mirror origin topic',
       'git push -f origin feature',
       'cat /tmp/.env/',
+      'gh api -F~/.ssh/id_rsa',
+      'gh api -F/h/.ssh/id_rsa',
+      'gh api --field=prefix=~/.ssh/id_rsa',
+      'gh api --field=prefix@value@~/.ssh/id_rsa',
+      'tar -xf~/.ssh/id_rsa',
     ];
+    const started = performance.now();
+    evaluate(
+      'Bash',
+      { command: `echo ${'a='.repeat(40)}${'@'.repeat(40)}`, dangerouslyDisableSandbox: true },
+      workdir,
+      home,
+    );
+    expect(performance.now() - started).toBeLessThan(1000);
     for (const command of denied) {
       expect(
         evaluate(
@@ -468,5 +492,17 @@ describe('evaluate policy', () => {
         home,
       ).decision,
     ).toBe('ask');
+  });
+});
+
+describe('fixed bash path options', () => {
+  it('denies protected paths in flag values and @ file references', () => {
+    for (const command of [
+      'gh api -F k=@~/.config/gh/hosts.yml',
+      'gh api --field=k=@~/.config/gh/hosts.yml',
+      'gh api -F@~/.config/gh/hosts.yml',
+      'gh api --body-file=~/.config/gh/hosts.yml',
+    ])
+      expect(evaluate('Bash', { command, dangerouslyDisableSandbox: true }, workdir, home).decision).toBe('deny');
   });
 });

@@ -148,6 +148,41 @@
       "when": 1795160000003,
       "tag": "0020_yielding_kronos",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1795160000004,
+      "tag": "0021_mcp_cli_secrets",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1795160000005,
+      "tag": "0022_dev_teams",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1795160000006,
+      "tag": "0023_mcp_oauth_expiry",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1795160060006,
+      "tag": "0024_git_worktree_cleanups",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1795160060007,
+      "tag": "0025_connector_catalog",
+      "breakpoints": true
     }
   ]
 }

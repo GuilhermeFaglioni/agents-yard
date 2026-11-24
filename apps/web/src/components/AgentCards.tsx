@@ -178,6 +178,14 @@ export function TeamCard({
         <span className="chip">
           {t('teamAgents', { count: team.members.length })}
         </span>
+        <span className={`ay-tag ${team.kind === 'dev' ? 'info' : 'accent'}`}>
+          {t(team.kind === 'dev' ? 'teamKindDev' : 'teamKindGeneral')}
+        </span>
+        {team.kind === 'dev' && team.baseBranch && (
+          <span className="chip mono">
+            {t('teamKindDevChip', { branch: team.baseBranch })}
+          </span>
+        )}
         <span className="chip end">
           {t('teamActiveTasks', { count: team.activeTasks })}
         </span>

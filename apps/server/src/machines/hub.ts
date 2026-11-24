@@ -4,10 +4,12 @@ import {
   randomUUID,
   timingSafeEqual,
 } from 'node:crypto';
+import { isAbsolute } from 'node:path';
 import type { Db } from '@agents-yard/db';
 import { schema } from '@agents-yard/db';
 import type { BrainEvent, BrainTurn } from '@agents-yard/engine';
 import type {
+  CliResult,
   FsDelete,
   FsList,
   FsMkdir,
@@ -15,11 +17,14 @@ import type {
   FsRead,
   FsResult,
   FsWrite,
+  GitWorktreeCreate,
+  GitWorktreeRemove,
+  GitWorktreeResult,
   McpCall,
   McpResult,
 } from '@agents-yard/protocol';
 import { PROTOCOL_VERSION } from '@agents-yard/protocol';
-import { asc, eq } from 'drizzle-orm';
+import { and, asc, eq, lte, sql } from 'drizzle-orm';
 import type { EventReference } from '../realtime/events';
 
 export interface RunnerSocket {
@@ -46,10 +51,21 @@ export type FileOperation =
   | Omit<FsDelete, 'id' | 'orgId'>
   | Omit<FsMkdir, 'id' | 'orgId'>
   | Omit<FsMove, 'id' | 'orgId'>;
+type PendingCliCheck = {
+  socket: RunnerSocket;
+  resolve: (availability: CliResult['availability'] | null) => void;
+  timeout: unknown;
+};
 type PendingFile = {
   socket: RunnerSocket;
   resolve(result: FsResult): void;
   reject(error: MachineFileError): void;
+  timeout: unknown;
+};
+type PendingGit = {
+  socket: RunnerSocket;
+  resolve(result: GitWorktreeResult): void;
+  reject(error: Error): void;
   timeout: unknown;
 };
 export class MachineFileError extends Error {
@@ -82,6 +98,12 @@ const brainErrorCodes = new Set([
   'canceled',
   'protocol',
   'empty_reply',
+  'cli_env_conflict',
+  'git_credentials_required',
+  'git_operation_failed',
+  'invalid_repo_url',
+  'invalid_git_request',
+  'unsafe_git_path',
   'unknown',
 ]);
 function validEvent(v: unknown): v is BrainEvent {
@@ -173,12 +195,14 @@ function validHello(f: Record<string, unknown>) {
 export function createMachineHub({
   db,
   mcpCall,
+  cliAuthorize,
   publishEvent,
   clock = () => new Date(),
   timers = globalThis,
 }: {
   db: Db;
   mcpCall?: (call: McpCall, turn: BrainTurn) => Promise<McpResult> | McpResult;
+  cliAuthorize?: (request: { runId: string; turnSeq: number; cliToolId: string; argv: string[]; cwd: string; home: string }, turn: BrainTurn) => Promise<boolean> | boolean;
   publishEvent?: (event: EventReference) => Promise<void>;
   clock?: () => Date;
   timers?: Timers;
@@ -186,6 +210,8 @@ export function createMachineHub({
   const sockets = new Map<string, RunnerSocket>();
   const pending = new Map<string, Pending>();
   const pendingFiles = new Map<string, PendingFile>();
+  const pendingGit = new Map<string, PendingGit>();
+  const pendingCliChecks = new Map<string, PendingCliCheck>();
   const helloTimers = new Map<RunnerSocket, unknown>();
   const heartbeatTimers = new Map<RunnerSocket, unknown>();
   const machineForSocket = new Map<RunnerSocket, string>();
@@ -252,6 +278,111 @@ export function createMachineHub({
       }
     });
   }
+  async function canonicalMachineId(orgId: string): Promise<string | null> {
+    const [machine] = await db.select({ id: schema.machines.id }).from(schema.machines)
+      .where(eq(schema.machines.orgId, orgId))
+      .orderBy(asc(schema.machines.createdAt), asc(schema.machines.id));
+    return machine?.id ?? null;
+  }
+  async function gitWorktreeOperation(
+    orgId: string,
+    operation: Omit<GitWorktreeCreate, 'id' | 'orgId'> | Omit<GitWorktreeRemove, 'id' | 'orgId'>,
+    requestedMachineId?: string,
+  ): Promise<GitWorktreeResult> {
+    const machines = await db.select({ id: schema.machines.id }).from(schema.machines)
+      .where(eq(schema.machines.orgId, orgId))
+      .orderBy(asc(schema.machines.createdAt), asc(schema.machines.id));
+    const machineId = requestedMachineId ?? machines[0]?.id;
+    const socket = machineId ? sockets.get(machineId) : undefined;
+    if (!machineId || !socket || closed.has(socket) || orgForSocket.get(socket) !== orgId || protocolForSocket.get(socket) !== PROTOCOL_VERSION)
+      throw new MachineFileError('machine_offline');
+    const id = randomUUID();
+    return await new Promise<GitWorktreeResult>((resolve, reject) => {
+      const timeout = timers.setTimeout(() => {
+        pendingGit.delete(id);
+        reject(new MachineFileError('machine_offline'));
+      }, 30_000);
+      pendingGit.set(id, { socket, resolve, reject, timeout });
+      try { send(socket, { ...operation, id, orgId }); }
+      catch {
+        timers.clearTimeout(timeout);
+        pendingGit.delete(id);
+        reject(new MachineFileError('machine_offline'));
+      }
+    });
+  }
+  function gitWorktreeCreate(orgId: string, operation: Omit<GitWorktreeCreate, 'id' | 'orgId' | 'type'>, machineId?: string) {
+    return gitWorktreeOperation(orgId, { ...operation, type: 'git.worktree.create' }, machineId);
+  }
+  async function gitWorktreeRemove(orgId: string, operation: Omit<GitWorktreeRemove, 'id' | 'orgId' | 'type'>, machineId?: string) {
+    const [canonicalMachine] = await db.select({ id: schema.machines.id }).from(schema.machines)
+      .where(eq(schema.machines.orgId, orgId)).orderBy(asc(schema.machines.createdAt), asc(schema.machines.id));
+    const targetMachineId = machineId ?? canonicalMachine?.id ?? '';
+    if (!targetMachineId) throw new MachineFileError('machine_offline');
+    const retryAt = clock();
+    await db.insert(schema.gitWorktreeCleanups).values({ orgId, machineId: targetMachineId, teamId: operation.teamId, rootTaskId: operation.rootTaskId, attempts: 1, retryAt })
+      .onConflictDoUpdate({ target: [schema.gitWorktreeCleanups.orgId, schema.gitWorktreeCleanups.teamId, schema.gitWorktreeCleanups.rootTaskId], set: { machineId: targetMachineId, attempts: sql`${schema.gitWorktreeCleanups.attempts} + 1`, retryAt } });
+    try {
+      const result = await gitWorktreeOperation(orgId, { ...operation, type: 'git.worktree.remove' }, targetMachineId);
+      if (result.ok) await db.delete(schema.gitWorktreeCleanups).where(and(eq(schema.gitWorktreeCleanups.orgId, orgId), eq(schema.gitWorktreeCleanups.teamId, operation.teamId), eq(schema.gitWorktreeCleanups.rootTaskId, operation.rootTaskId)));
+      else await updateGitCleanupRetry(orgId, operation.teamId, operation.rootTaskId, targetMachineId);
+      return result;
+    } catch (error) {
+      throw error;
+    }
+  }
+  async function updateGitCleanupRetry(orgId: string, teamId: string, rootTaskId: string, machineId: string) {
+    const [row] = await db.select({ attempts: schema.gitWorktreeCleanups.attempts }).from(schema.gitWorktreeCleanups).where(and(
+      eq(schema.gitWorktreeCleanups.orgId, orgId), eq(schema.gitWorktreeCleanups.teamId, teamId), eq(schema.gitWorktreeCleanups.rootTaskId, rootTaskId), eq(schema.gitWorktreeCleanups.machineId, machineId),
+    ));
+    if (!row) return;
+    const attempts = row.attempts + 1;
+    const retryAt = new Date(clock().getTime() + Math.min(60_000, 1_000 * 2 ** Math.min(attempts, 6)));
+    await db.update(schema.gitWorktreeCleanups).set({ attempts, retryAt }).where(and(
+      eq(schema.gitWorktreeCleanups.orgId, orgId), eq(schema.gitWorktreeCleanups.teamId, teamId), eq(schema.gitWorktreeCleanups.rootTaskId, rootTaskId), eq(schema.gitWorktreeCleanups.machineId, machineId),
+    ));
+  }
+  function retryPendingGitRemovals(orgId: string, machineId: string) {
+    void (async () => {
+      const rows = await db.select().from(schema.gitWorktreeCleanups).where(and(
+        eq(schema.gitWorktreeCleanups.orgId, orgId), eq(schema.gitWorktreeCleanups.machineId, machineId), lte(schema.gitWorktreeCleanups.retryAt, clock()),
+      ));
+      for (const operation of rows) {
+        await updateGitCleanupRetry(orgId, operation.teamId, operation.rootTaskId, machineId);
+        try {
+          const result = await gitWorktreeOperation(orgId, { type: 'git.worktree.remove', teamId: operation.teamId, rootTaskId: operation.rootTaskId }, machineId);
+          if (result.ok) await db.delete(schema.gitWorktreeCleanups).where(and(eq(schema.gitWorktreeCleanups.orgId, orgId), eq(schema.gitWorktreeCleanups.teamId, operation.teamId), eq(schema.gitWorktreeCleanups.rootTaskId, operation.rootTaskId)));
+        } catch { /* The durable row remains for the next backoff window. */ }
+      }
+    })().catch(() => {});
+  }
+  async function cliCheck(
+    machineId: string,
+    command: string,
+  ): Promise<'installed' | 'missing' | null> {
+    const socket = sockets.get(machineId);
+    if (
+      !socket ||
+      closed.has(socket) ||
+      protocolForSocket.get(socket) !== PROTOCOL_VERSION
+    )
+      return null;
+    const id = randomUUID();
+    return await new Promise((resolve) => {
+      const timeout = timers.setTimeout(() => {
+        pendingCliChecks.delete(id);
+        resolve(null);
+      }, 10_000);
+      pendingCliChecks.set(id, { socket, resolve, timeout });
+      try {
+        send(socket, { type: 'cli.check', id, command });
+      } catch {
+        timers.clearTimeout(timeout);
+        pendingCliChecks.delete(id);
+        resolve(null);
+      }
+    });
+  }
   const disarm = (s: RunnerSocket) => {
     const t = heartbeatTimers.get(s);
     if (t !== undefined) timers.clearTimeout(t);
@@ -266,10 +397,22 @@ export function createMachineHub({
         pending.delete(id);
         activeTurns.delete(id);
       }
+    for (const [id, check] of pendingCliChecks) {
+      if (check.socket !== s) continue;
+      timers.clearTimeout(check.timeout);
+      pendingCliChecks.delete(id);
+      check.resolve(null);
+    }
     for (const [id, operation] of pendingFiles) {
       if (operation.socket !== s) continue;
       timers.clearTimeout(operation.timeout);
       pendingFiles.delete(id);
+      operation.reject(new MachineFileError('machine_offline'));
+    }
+    for (const [id, operation] of pendingGit) {
+      if (operation.socket !== s) continue;
+      timers.clearTimeout(operation.timeout);
+      pendingGit.delete(id);
       operation.reject(new MachineFileError('machine_offline'));
     }
   };
@@ -481,6 +624,7 @@ export function createMachineHub({
       orgForSocket.set(socket, machine.orgId);
       protocolForSocket.set(socket, frame.protocolVersion as number);
       arm(socket);
+      retryPendingGitRemovals(machine.orgId, machine.id);
       return;
     }
     if (closed.has(socket) || sockets.get(machineId) !== socket) return;
@@ -623,6 +767,47 @@ export function createMachineHub({
       }
       return;
     }
+    if (frame.type === 'cli.result') {
+      if (
+        !exactKeys(frame, ['type', 'id', 'availability']) ||
+        typeof frame.id !== 'string' ||
+        !['installed', 'missing'].includes(String(frame.availability))
+      )
+        return;
+      const check = pendingCliChecks.get(frame.id);
+      if (!check || check.socket !== socket) return;
+      timers.clearTimeout(check.timeout);
+      pendingCliChecks.delete(frame.id);
+      check.resolve(frame.availability as 'installed' | 'missing');
+      return;
+    }
+    if (frame.type === 'cli.authorize') {
+      const valid = exactKeys(frame, ['type', 'id', 'runId', 'turnSeq', 'cliToolId', 'argv', 'cwd', 'home']) &&
+        typeof frame.id === 'string' && typeof frame.runId === 'string' &&
+        Number.isSafeInteger(frame.turnSeq) && Number(frame.turnSeq) >= 0 &&
+        typeof frame.cliToolId === 'string' && Array.isArray(frame.argv) &&
+        frame.argv.every((arg) => typeof arg === 'string' && !arg.includes('\0')) &&
+        typeof frame.cwd === 'string' && !frame.cwd.includes('\0') &&
+        typeof frame.home === 'string' && frame.home.length > 0 && isAbsolute(frame.home) && !frame.home.includes('\0');
+      const owner = [...activeTurns.entries()].find(([turnId, candidate]) => {
+        const pendingTurn = pending.get(turnId);
+        return candidate.runId === frame.runId && candidate.turnCtx?.turnSeq === frame.turnSeq &&
+          candidate.turnCtx?.orgId === orgForSocket.get(socket) && pendingTurn?.socket === socket && !pendingTurn.done;
+      });
+      const turnId = owner?.[0];
+      const turn = owner?.[1];
+      const pendingOwner = turnId ? pending.get(turnId) : undefined;
+      let allow = false;
+      if (valid && turn && turn.cliTools?.some((tool) => tool.id === frame.cliToolId) && cliAuthorize) {
+        try {
+          allow = await cliAuthorize({ runId: frame.runId as string, turnSeq: frame.turnSeq as number, cliToolId: frame.cliToolId as string, argv: frame.argv as string[], cwd: frame.cwd as string, home: frame.home as string }, turn);
+        } catch { allow = false; }
+      }
+      if (closed.has(socket)) return;
+      if (!turnId || pending.get(turnId) !== pendingOwner || pendingOwner?.done || activeTurns.get(turnId) !== turn) allow = false;
+      send(socket, { type: 'cli.authorized', id: typeof frame.id === 'string' ? frame.id : '', allow });
+      return;
+    }
     if (frame.type === 'fs.result') {
       if (!validFsResult(frame)) return;
       const operation = pendingFiles.get(frame.id as string);
@@ -630,6 +815,15 @@ export function createMachineHub({
       timers.clearTimeout(operation.timeout);
       pendingFiles.delete(frame.id as string);
       operation.resolve(frame as unknown as FsResult);
+      return;
+    }
+    if (frame.type === 'git.worktree.result') {
+      if (!validGitWorktreeResult(frame)) return;
+      const operation = pendingGit.get(frame.id);
+      if (!operation || operation.socket !== socket) return;
+      timers.clearTimeout(operation.timeout);
+      pendingGit.delete(frame.id);
+      operation.resolve(frame);
       return;
     }
     if (frame.type === 'agent.files_migration_conflict') {
@@ -745,7 +939,8 @@ export function createMachineHub({
     }
     const id = randomUUID();
     const toolToken = turn.toolToken || randomBytes(32).toString('base64url');
-    const wireTurn = { ...turn, toolToken };
+    const { devWorktree: _devWorktree, ...publicTurn } = turn;
+    const wireTurn = { ...publicTurn, toolToken };
     const state: Pending = {
       socket,
       queue: [],
@@ -777,6 +972,7 @@ export function createMachineHub({
           turn: {
             orgId: turn.orgId,
             runId: turn.runId,
+            ...(turn.turnCtx ? { turnSeq: turn.turnCtx.turnSeq } : {}),
             agent: turn.agent,
             sessionKey: turn.sessionKey,
             resumeSessionId: turn.resumeSessionId,
@@ -786,6 +982,12 @@ export function createMachineHub({
             ...(turn.tools ? { tools: turn.tools } : {}),
             ...(turn.addDirs ? { addDirs: turn.addDirs } : {}),
             ...(turn.skills ? { skills: turn.skills } : {}),
+            ...(turn.mcpServers ? { mcpServers: turn.mcpServers } : {}),
+            ...(turn.env ? { env: turn.env } : {}),
+            ...(turn.verify ? { verify: true } : {}),
+            ...(turn.verifyRoots ? { verifyRoots: turn.verifyRoots } : {}),
+            ...(turn.cliTools ? { cliTools: turn.cliTools } : {}),
+            ...(turn.trustedTools ? { trustedTools: turn.trustedTools } : {}),
             toolToken,
           },
         });
@@ -822,7 +1024,16 @@ export function createMachineHub({
       activeTurns.delete(id);
     }
   }
-  return { open, message, close, request, fileOperation };
+  return { open, message, close, request, fileOperation, cliCheck, canonicalMachineId, gitWorktreeCreate, gitWorktreeRemove };
+}
+
+function validGitWorktreeResult(value: Record<string, unknown>): value is Record<string, unknown> & GitWorktreeResult {
+  if (typeof value.id !== 'string' || value.type !== 'git.worktree.result' || typeof value.ok !== 'boolean') return false;
+  if (value.ok) return Object.keys(value).every((key) => ['type', 'id', 'ok', 'path'].includes(key)) && (value.path === undefined || typeof value.path === 'string');
+  return exactKeys(value, ['type', 'id', 'ok', 'error']) && isObject(value.error) &&
+    exactKeys(value.error, ['code', 'message', 'retryable']) &&
+    typeof value.error.code === 'string' && ['git_credentials_required', 'git_operation_failed', 'unknown'].includes(value.error.code) &&
+    typeof value.error.message === 'string' && typeof value.error.retryable === 'boolean';
 }
 
 function validFsResult(

@@ -94,6 +94,9 @@ export function applyTeamEvent(
       // PATCH de memória e mudança de times mudam o que o agente lê e as skills em vigor
       void qc.invalidateQueries({ queryKey: ['agentMemory', orgId, agent.id] });
       void qc.invalidateQueries({ queryKey: ['agentSkills', orgId, agent.id] });
+      // vínculos agente↔conector mudam `linkedAgentIds` e o aviso de "confiável sem agentes"
+      void qc.invalidateQueries({ queryKey: ['mcpServers', orgId] });
+      void qc.invalidateQueries({ queryKey: ['cliTools', orgId] });
       qc.setQueryData<AgentDTO[]>(agentsKey(orgId), (list) => {
         if (!list) return list;
         return list.some((a) => a.id === agent.id)

@@ -213,6 +213,11 @@ describe('A3: painel da tarefa', () => {
       teams: [
         {
           id: 'tm1',
+          kind: 'general' as const,
+          envInstructions: '',
+          repoUrl: null,
+          baseBranch: null,
+          gitCredentialCliId: null,
           name: 'Time Dev',
           description: '',
           avatar: null,

@@ -303,3 +303,30 @@ func TestFileErrorHasSafeMessage(t *testing.T) {
 		t.Fatalf("unexpected error string: %q", err.Error())
 	}
 }
+
+func TestPrepareExecutionAcceptsExistingDevWorktreeWithoutCreatingIt(t *testing.T) {
+	home := t.TempDir()
+	team := filepath.Join(home, "orgs", "org-1", "teams", "team-1")
+	worktree := filepath.Join(team, "worktrees", "012345abcdef")
+	if err := os.MkdirAll(worktree, 0700); err != nil {
+		t.Fatal(err)
+	}
+	cwd, addDirs, _, _, err := PrepareExecution(home, "org-1", "12345678-agent", "worker", "orgs/org-1/teams/team-1/worktrees/012345abcdef", []string{"orgs/org-1/teams/team-1/worktrees/012345abcdef"})
+	if err != nil {
+		t.Fatalf("dev worktree should be accepted: %v", err)
+	}
+	if cwd != worktree || len(addDirs) != 1 || addDirs[0] != worktree {
+		t.Fatalf("unexpected prepared paths: cwd=%q addDirs=%q", cwd, addDirs)
+	}
+}
+
+func TestPrepareExecutionDoesNotCreateMissingDevWorktree(t *testing.T) {
+	home := t.TempDir()
+	_, _, _, _, err := PrepareExecution(home, "org-1", "12345678-agent", "worker", "orgs/org-1/teams/team-1/worktrees/012345abcdef", nil)
+	if err == nil {
+		t.Fatal("missing worktree must not be created by workspace preparation")
+	}
+	if _, statErr := os.Stat(filepath.Join(home, "orgs", "org-1", "teams", "team-1", "worktrees")); !os.IsNotExist(statErr) {
+		t.Fatalf("workspace preparation created the worktrees directory: %v", statErr)
+	}
+}

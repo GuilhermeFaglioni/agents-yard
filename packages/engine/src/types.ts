@@ -22,7 +22,19 @@ export interface Brain {
   run(turn: BrainTurn, signal: AbortSignal): AsyncIterable<BrainEvent>;
 }
 /** BrainTurn always includes toolToken; new engine turns also include turnCtx. */
-export type BrainTurn = BrainTurnWire & { orgId: string; turnCtx?: TurnCtx };
+export type BrainTurn = BrainTurnWire & {
+  orgId: string;
+  turnCtx?: TurnCtx;
+  devWorktree?: {
+    teamId: string;
+    rootTaskId: string;
+    repoUrl: string;
+    baseBranch: string;
+    credentialCliId?: string;
+    credentialCliCommand?: string;
+    credentialEnv?: Record<string, string>;
+  };
+};
 export type StepDTO = {
   runId: string;
   channelId: string | null;
@@ -82,6 +94,9 @@ export type AgentDTO = {
     taskId?: string;
   };
   openTasks: number;
+  /** Passo 8: ids dos MCPs e CLIs vinculados (somente ids, nunca segredos). */
+  mcpServerIds: string[];
+  cliToolIds: string[];
 };
 export type ChannelDTO = {
   id: string;
@@ -102,6 +117,11 @@ export type AgentDmDTO = {
 };
 export type TeamDTO = {
   id: string;
+  kind: 'general' | 'dev';
+  envInstructions: string;
+  repoUrl: string | null;
+  baseBranch: string | null;
+  gitCredentialCliId: string | null;
   name: string;
   description: string;
   avatar: unknown | null;
@@ -223,6 +243,7 @@ export type MemberRef =
     };
 export type EngineEvent =
   | RunStepEvent
+  | { type: 'mcp_oauth.updated'; orgId: string; mcpServerId: string }
   | {
       type: 'channel.created';
       orgId: string;
@@ -354,9 +375,12 @@ export type EngineDeps = {
   clock?: () => Date;
   retryDelaysMs?: number[];
   gateway?: {
+    clearCLIGrants?(runId: string, turnSeq?: number): void;
     closeRun(
       tx: import('./queue').Tx,
       runId: string,
     ): Promise<() => Promise<void>>;
   };
+  cancelTaskRuns?: (runIds: string[]) => void;
+  cleanupDevWorktree?: (orgId: string, teamId: string, rootTaskId: string) => Promise<void>;
 };

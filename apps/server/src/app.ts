@@ -4,11 +4,18 @@ import {
   type AgentDmDTO,
   type AgentDTO,
   type ChannelDTO,
+  connectorCatalog,
+  createAuthorizationUrl,
+  discoverOAuth,
   EngineError,
+  equalOAuthState,
+  exchangeAuthorizationCode,
   formatStepSummary,
   GatewayError,
+  hashOAuthState,
   type MemberRef,
   type MessageDTO,
+  newOAuthState,
   type RunDTO,
   type StepDTO,
   type TaskDTO,
@@ -35,12 +42,14 @@ import {
   lt,
   or,
 } from 'drizzle-orm';
+import type { Context } from 'hono';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import type { createAuth } from './auth';
 import type { FileOperation } from './machines/hub';
 import { MachineFileError } from './machines/hub';
 import type { EventBus, EventReference } from './realtime/events';
+import { decryptSecret, encryptSecret, secretNames } from './secrets';
 
 type Auth = ReturnType<typeof createAuth>;
 type Session = NonNullable<Awaited<ReturnType<Auth['api']['getSession']>>>;
@@ -95,6 +104,11 @@ type Engine = {
       description?: string;
       avatar?: unknown | null;
       leaderAgentId: string;
+      kind?: 'general' | 'dev';
+      envInstructions?: string;
+      repoUrl?: string | null;
+      baseBranch?: string | null;
+      gitCredentialCliId?: string | null;
     },
   ) => Promise<TeamDTO>;
   updateTeam: (
@@ -105,6 +119,10 @@ type Engine = {
       description: string;
       avatar: unknown | null;
       leaderAgentId: string;
+      envInstructions?: string;
+      repoUrl?: string | null;
+      baseBranch?: string | null;
+      gitCredentialCliId?: string | null;
     }>,
   ) => Promise<TeamDTO>;
   deleteTeam: (orgId: string, teamId: string) => Promise<void>;
@@ -320,12 +338,52 @@ const dmInput = z
   .object({ kind: z.enum(['agent', 'member']), id: z.string().min(1) })
   .strict();
 const channelReadInput = z.object({ messageId: z.string().min(1) }).strict();
+const gitBranchInput = z
+  .string()
+  .min(1)
+  .max(255)
+  .refine(
+    (ref) =>
+      /^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(ref) &&
+      !ref.includes('..') &&
+      !ref.includes('//') &&
+      !ref.includes('@{') &&
+      !ref.endsWith('/') &&
+      !ref.endsWith('.') &&
+      !ref.endsWith('.lock') &&
+      !ref
+        .split('/')
+        .some((part) => part.startsWith('.') || part.endsWith('.lock')),
+  );
+const gitRepoUrlInput = z
+  .string()
+  .url()
+  .refine((raw) => {
+    try {
+      const parsed = new URL(raw);
+      return (
+        ['http:', 'https:', 'ssh:', 'git:'].includes(parsed.protocol) &&
+        !!parsed.hostname &&
+        !parsed.hostname.startsWith('-') &&
+        !parsed.password &&
+        (!parsed.username ||
+          (parsed.protocol === 'ssh:' && parsed.username === 'git'))
+      );
+    } catch {
+      return false;
+    }
+  });
 const teamCreateInput = z
   .object({
     name: z.string().trim().min(1).max(80),
     description: z.string().max(280).optional(),
     avatar: z.unknown().nullable().optional(),
     leaderAgentId: z.string().min(1),
+    kind: z.enum(['general', 'dev']).optional(),
+    envInstructions: z.string().max(8000).optional(),
+    repoUrl: gitRepoUrlInput.nullable().optional(),
+    baseBranch: gitBranchInput.nullable().optional(),
+    gitCredentialCliId: z.string().min(1).nullable().optional(),
   })
   .strict();
 const teamPatchInput = z
@@ -334,6 +392,10 @@ const teamPatchInput = z
     description: z.string().max(280).optional(),
     avatar: z.unknown().nullable().optional(),
     leaderAgentId: z.string().min(1).optional(),
+    envInstructions: z.string().max(8000).optional(),
+    repoUrl: gitRepoUrlInput.nullable().optional(),
+    baseBranch: gitBranchInput.nullable().optional(),
+    gitCredentialCliId: z.string().min(1).nullable().optional(),
   })
   .strict()
   .refine((patch) => Object.keys(patch).length > 0);
@@ -445,6 +507,7 @@ export function createApp({
   engine,
   eventBus,
   fileOperation,
+  cliCheck,
   trustedOrigins,
 }: {
   db: Db;
@@ -455,6 +518,10 @@ export function createApp({
     orgId: string,
     operation: FileOperation,
   ) => Promise<FsResult>;
+  cliCheck?: (
+    machineId: string,
+    command: string,
+  ) => Promise<'installed' | 'missing' | null>;
   trustedOrigins: string[];
 }) {
   const app = new Hono<{ Variables: { session: Session } }>();
@@ -463,7 +530,11 @@ export function createApp({
   app.get('/api/health', (c) => c.json({ status: 'ok' }));
   app.on(['GET', 'POST'], '/api/auth/*', (c) => auth.handler(c.req.raw));
   app.use('/api/*', async (c, next) => {
-    if (c.req.path === '/api/health' || c.req.path.startsWith('/api/auth/'))
+    if (
+      c.req.path === '/api/health' ||
+      c.req.path === '/api/mcp-oauth/callback' ||
+      c.req.path.startsWith('/api/auth/')
+    )
       return next();
     const session = await auth.api.getSession({ headers: c.req.raw.headers });
     if (!session)
@@ -504,13 +575,17 @@ export function createApp({
         /\/channels\/[^/]+\/members\/[^/]+\/[^/]+$/.test(c.req.path);
       const bodylessFileDelete =
         c.req.method === 'DELETE' && /\/files$/.test(c.req.path);
+      const bodylessMcpConnect =
+        c.req.method === 'POST' &&
+        /\/mcp-servers\/[^/]+\/connect$/.test(c.req.path);
       if (
         contentType !== 'application/json' &&
         !bodylessTaskCancel &&
         !bodylessTeamMember &&
         !bodylessTeamDelete &&
         !bodylessChannelMemberDelete &&
-        !bodylessFileDelete
+        !bodylessFileDelete &&
+        !bodylessMcpConnect
       )
         return c.json(
           {
@@ -747,6 +822,45 @@ export function createApp({
       return c.json(
         { error: { code: error.code, message: error.message } },
         error.status as 400,
+      );
+    const databaseError = error as {
+      code?: unknown;
+      constraint?: unknown;
+      cause?: { code?: unknown; constraint?: unknown };
+    };
+    if (
+      (databaseError.code === '23505' ||
+        databaseError.cause?.code === '23505') &&
+      ['mcp_servers_org_name_unique', 'cli_tools_org_name_unique'].includes(
+        String(
+          databaseError.constraint ?? databaseError.cause?.constraint ?? '',
+        ),
+      )
+    )
+      return c.json(
+        { error: { code: 'name_taken', message: 'Name is already taken' } },
+        409,
+      );
+    if (
+      (databaseError.code === '23505' ||
+        databaseError.cause?.code === '23505') &&
+      [
+        'mcp_servers_org_preset_key_unique',
+        'cli_tools_org_preset_key_unique',
+      ].includes(
+        String(
+          databaseError.constraint ?? databaseError.cause?.constraint ?? '',
+        ),
+      )
+    )
+      return c.json(
+        {
+          error: {
+            code: 'preset_already_installed',
+            message: 'Connector preset is already installed',
+          },
+        },
+        409,
       );
     if (error instanceof EngineError) {
       const status =
@@ -1030,6 +1144,19 @@ export function createApp({
         ? { description: body.data.description }
         : {}),
       ...(body.data.avatar !== undefined ? { avatar: body.data.avatar } : {}),
+      ...(body.data.kind !== undefined ? { kind: body.data.kind } : {}),
+      ...(body.data.envInstructions !== undefined
+        ? { envInstructions: body.data.envInstructions }
+        : {}),
+      ...(body.data.repoUrl !== undefined
+        ? { repoUrl: body.data.repoUrl }
+        : {}),
+      ...(body.data.baseBranch !== undefined
+        ? { baseBranch: body.data.baseBranch }
+        : {}),
+      ...(body.data.gitCredentialCliId !== undefined
+        ? { gitCredentialCliId: body.data.gitCredentialCliId }
+        : {}),
     });
     await publishTeamEvent({ type: 'team.updated', orgId, teamId: team.id });
     return c.json({ team }, 201);
@@ -1047,6 +1174,18 @@ export function createApp({
       ...(body.data.avatar !== undefined ? { avatar: body.data.avatar } : {}),
       ...(body.data.leaderAgentId !== undefined
         ? { leaderAgentId: body.data.leaderAgentId }
+        : {}),
+      ...(body.data.envInstructions !== undefined
+        ? { envInstructions: body.data.envInstructions }
+        : {}),
+      ...(body.data.repoUrl !== undefined
+        ? { repoUrl: body.data.repoUrl }
+        : {}),
+      ...(body.data.baseBranch !== undefined
+        ? { baseBranch: body.data.baseBranch }
+        : {}),
+      ...(body.data.gitCredentialCliId !== undefined
+        ? { gitCredentialCliId: body.data.gitCredentialCliId }
         : {}),
     });
     await publishTeamEvent({ type: 'team.updated', orgId, teamId });
@@ -2626,6 +2765,1581 @@ export function createApp({
       action: 'delete',
     }).catch(() => {});
     return c.body(null, 204);
+  });
+  const mcpDTO = (row: typeof schema.mcpServers.$inferSelect) => ({
+    id: row.id,
+    presetKey: row.presetKey,
+    name: row.name,
+    transport: row.transport,
+    auth: row.auth,
+    trusted: row.trusted,
+    ...(row.url ? { url: row.url } : {}),
+    ...(row.command ? { command: row.command } : {}),
+    ...(row.transport === 'stdio' ? { args: row.args } : {}),
+    secretNames: row.headersCiphertext
+      ? secretNames(
+          decryptSecret<Record<string, string>>(
+            row.headersCiphertext,
+            process.env.SECRETS_KEY,
+            {
+              orgId: row.orgId,
+              table: 'mcp_servers',
+              recordId: row.id,
+              field: 'headers_ciphertext',
+            },
+          ),
+        )
+      : row.envCiphertext
+        ? secretNames(
+            decryptSecret<Record<string, string>>(
+              row.envCiphertext,
+              process.env.SECRETS_KEY,
+              {
+                orgId: row.orgId,
+                table: 'mcp_servers',
+                recordId: row.id,
+                field: 'env_ciphertext',
+              },
+            ),
+          )
+        : [],
+    hasCredentials: Boolean(
+      row.headersCiphertext ||
+        row.envCiphertext ||
+        row.oauthClientId ||
+        row.oauthClientSecretCiphertext ||
+        row.oauthAccessTokenCiphertext ||
+        row.oauthRefreshTokenCiphertext,
+    ),
+    oauthStatus: row.oauthStatus,
+    oauthExpiresAt: row.oauthExpiresAt?.toISOString() ?? null,
+  });
+  const cliDTO = (
+    row: typeof schema.cliTools.$inferSelect,
+    availability: 'installed' | 'missing' | 'unknown' = 'unknown',
+  ) => ({
+    id: row.id,
+    presetKey: row.presetKey,
+    name: row.name,
+    command: row.command,
+    description: row.description,
+    trusted: row.trusted,
+    envNames: row.envCiphertext
+      ? secretNames(
+          decryptSecret<Record<string, string>>(
+            row.envCiphertext,
+            process.env.SECRETS_KEY,
+            {
+              orgId: row.orgId,
+              table: 'cli_tools',
+              recordId: row.id,
+              field: 'env_ciphertext',
+            },
+          ),
+        )
+      : [],
+    availability,
+  });
+  const mcpDTOWithLinks = async (
+    row: typeof schema.mcpServers.$inferSelect,
+  ) => {
+    const linked = await db
+      .select({ agentId: schema.agentMcpServers.agentId })
+      .from(schema.agentMcpServers)
+      .where(eq(schema.agentMcpServers.mcpServerId, row.id));
+    return {
+      ...mcpDTO(row),
+      linkedAgentIds: linked.map(({ agentId }) => agentId),
+    };
+  };
+  const mcpDTOsWithLinks = async (
+    rows: (typeof schema.mcpServers.$inferSelect)[],
+  ) => {
+    const ids = rows.map(({ id }) => id);
+    const links = ids.length
+      ? await db
+          .select({
+            resourceId: schema.agentMcpServers.mcpServerId,
+            agentId: schema.agentMcpServers.agentId,
+          })
+          .from(schema.agentMcpServers)
+          .where(inArray(schema.agentMcpServers.mcpServerId, ids))
+      : [];
+    const byId = new Map<string, string[]>();
+    for (const link of links)
+      byId.set(link.resourceId, [
+        ...(byId.get(link.resourceId) ?? []),
+        link.agentId,
+      ]);
+    return rows.map((row) => ({
+      ...mcpDTO(row),
+      linkedAgentIds: byId.get(row.id) ?? [],
+    }));
+  };
+  const cliDTOWithLinks = async (
+    row: typeof schema.cliTools.$inferSelect,
+    availability: 'installed' | 'missing' | 'unknown' = 'unknown',
+  ) => {
+    const linked = await db
+      .select({ agentId: schema.agentCliTools.agentId })
+      .from(schema.agentCliTools)
+      .where(eq(schema.agentCliTools.cliToolId, row.id));
+    return {
+      ...cliDTO(row, availability),
+      linkedAgentIds: linked.map(({ agentId }) => agentId),
+    };
+  };
+  const cliDTOsWithLinks = async (
+    rows: (typeof schema.cliTools.$inferSelect)[],
+    availability: Map<string, 'installed' | 'missing' | 'unknown'> = new Map(),
+  ) => {
+    const ids = rows.map(({ id }) => id);
+    const links = ids.length
+      ? await db
+          .select({
+            resourceId: schema.agentCliTools.cliToolId,
+            agentId: schema.agentCliTools.agentId,
+          })
+          .from(schema.agentCliTools)
+          .where(inArray(schema.agentCliTools.cliToolId, ids))
+      : [];
+    const byId = new Map<string, string[]>();
+    for (const link of links)
+      byId.set(link.resourceId, [
+        ...(byId.get(link.resourceId) ?? []),
+        link.agentId,
+      ]);
+    return rows.map((row) => ({
+      ...cliDTO(row, availability.get(row.id) ?? 'unknown'),
+      linkedAgentIds: byId.get(row.id) ?? [],
+    }));
+  };
+  const secretRecord = z.record(
+    z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/),
+    z.string(),
+  );
+  /** Cabeçalhos HTTP: token RFC 7230 (ex.: `X-API-Key`); env de stdio/CLI segue `secretRecord`. */
+  const headerRecord = z.record(
+    z.string().regex(/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/),
+    z.string(),
+  );
+  const mcpInput = z
+    .object({
+      name: z
+        .string()
+        .trim()
+        .regex(/^(?!yard$)[A-Za-z0-9][A-Za-z0-9.-]{0,99}$/i),
+      transport: z.enum(['http', 'stdio']),
+      auth: z.enum(['none', 'header', 'oauth']).default('none'),
+      trusted: z.boolean().default(false),
+      url: z
+        .string()
+        .url()
+        .refine((value) =>
+          ['http:', 'https:'].includes(new URL(value).protocol),
+        )
+        .optional(),
+      headers: headerRecord.optional(),
+      oauthClientId: z.string().trim().min(1).max(512).optional(),
+      oauthClientSecret: z.string().min(1).max(4096).optional(),
+      command: z.string().min(1).max(256).optional(),
+      args: z.array(z.string().max(2048)).max(64).optional(),
+      env: secretRecord.optional(),
+    })
+    .strict();
+  const cliInput = z
+    .object({
+      name: z.string().trim().min(1).max(100),
+      command: z
+        .string()
+        .min(1)
+        .max(256)
+        .regex(/^[A-Za-z0-9_.+-]+$/),
+      description: z.string().max(1000).default(''),
+      env: secretRecord.optional(),
+      trusted: z.boolean().default(false),
+    })
+    .strict();
+  const encryptFor = (
+    value: Record<string, string> | undefined,
+    orgId: string,
+    table: string,
+    id: string,
+    field: string,
+  ) =>
+    value && Object.keys(value).length
+      ? encryptSecret(value, process.env.SECRETS_KEY, {
+          orgId,
+          table,
+          recordId: id,
+          field,
+        })
+      : null;
+  app.get('/api/orgs/:orgId/mcp-servers', async (c) => {
+    const orgId = c.req.param('orgId');
+    await requireOrg(orgId, c.get('session').user.id);
+    const rows = await db
+      .select()
+      .from(schema.mcpServers)
+      .where(eq(schema.mcpServers.orgId, orgId));
+    return c.json({ mcpServers: await mcpDTOsWithLinks(rows) });
+  });
+  app.post('/api/orgs/:orgId/mcp-servers', async (c) => {
+    const orgId = c.req.param('orgId');
+    await requireOwner(orgId, c.get('session').user.id);
+    const body = mcpInput.safeParse(await c.req.json().catch(() => null));
+    if (!body.success)
+      throw new HttpError(400, 'invalid_body', 'Invalid MCP server');
+    const input = body.data;
+    const [sameName] = await db
+      .select({ id: schema.mcpServers.id })
+      .from(schema.mcpServers)
+      .where(
+        and(
+          eq(schema.mcpServers.orgId, orgId),
+          eq(schema.mcpServers.name, input.name),
+        ),
+      );
+    if (sameName)
+      throw new HttpError(
+        409,
+        'name_taken',
+        'MCP server name is already taken',
+      );
+    if (
+      (input.transport === 'http' &&
+        (!input.url ||
+          (input.auth === 'header' &&
+            !Object.keys(input.headers ?? {}).length) ||
+          (input.auth !== 'header' && input.headers !== undefined) ||
+          input.env)) ||
+      (input.auth !== 'oauth' &&
+        (input.oauthClientId !== undefined ||
+          input.oauthClientSecret !== undefined)) ||
+      (input.transport === 'stdio' &&
+        (!input.command || input.url || input.headers || input.auth !== 'none'))
+    )
+      throw new HttpError(
+        400,
+        'invalid_body',
+        'Invalid MCP server configuration',
+      );
+    if (input.auth === 'oauth' && input.transport !== 'http')
+      throw new HttpError(400, 'invalid_body', 'OAuth requires HTTP transport');
+    const id = newId();
+    const headersCiphertext = encryptFor(
+      input.headers,
+      orgId,
+      'mcp_servers',
+      id,
+      'headers_ciphertext',
+    );
+    const envCiphertext = encryptFor(
+      input.env,
+      orgId,
+      'mcp_servers',
+      id,
+      'env_ciphertext',
+    );
+    const [row] = await db
+      .insert(schema.mcpServers)
+      .values({
+        id,
+        orgId,
+        name: input.name,
+        transport: input.transport,
+        auth: input.auth,
+        trusted: input.trusted,
+        url: input.url ?? null,
+        command: input.command ?? null,
+        args: input.args ?? [],
+        headersCiphertext,
+        envCiphertext,
+        oauthClientId: input.oauthClientId ?? null,
+        oauthClientSecretCiphertext: input.oauthClientSecret
+          ? encryptSecret(input.oauthClientSecret, process.env.SECRETS_KEY, {
+              orgId,
+              table: 'mcp_servers',
+              recordId: id,
+              field: 'oauth_client_secret_ciphertext',
+            })
+          : null,
+      })
+      .returning();
+    if (!row)
+      throw new HttpError(500, 'internal_error', 'Unable to save MCP server');
+    await publishTeamEvent({
+      type: 'mcp_server.updated',
+      orgId,
+      mcpServerId: id,
+    });
+    return c.json(await mcpDTOWithLinks(row), 201);
+  });
+  app.post('/api/orgs/:orgId/mcp-servers/:id/connect', async (c) => {
+    const orgId = c.req.param('orgId'),
+      id = c.req.param('id');
+    const owner = await requireOwner(orgId, c.get('session').user.id);
+    const [server] = await db
+      .select()
+      .from(schema.mcpServers)
+      .where(
+        and(eq(schema.mcpServers.id, id), eq(schema.mcpServers.orgId, orgId)),
+      );
+    if (
+      !server ||
+      server.auth !== 'oauth' ||
+      server.transport !== 'http' ||
+      !server.url
+    )
+      throw new HttpError(404, 'not_found', 'OAuth MCP server not found');
+    if (!process.env.BETTER_AUTH_URL && process.env.NODE_ENV !== 'test')
+      throw new HttpError(
+        500,
+        'oauth_unavailable',
+        'OAuth callback is not configured',
+      );
+    const redirectUri = `${(process.env.BETTER_AUTH_URL ?? 'http://localhost:3000').replace(/\/$/, '')}/api/mcp-oauth/callback`;
+    try {
+      const metadata = await discoverOAuth(server.url);
+      const state = newOAuthState(),
+        verifier = newOAuthState();
+      const fallback = server.oauthClientId
+        ? {
+            clientId: server.oauthClientId,
+            ...(server.oauthClientSecretCiphertext
+              ? {
+                  clientSecret: decryptSecret<string>(
+                    server.oauthClientSecretCiphertext,
+                    process.env.SECRETS_KEY,
+                    {
+                      orgId,
+                      table: 'mcp_servers',
+                      recordId: id,
+                      field: 'oauth_client_secret_ciphertext',
+                    },
+                  ),
+                }
+              : {}),
+          }
+        : undefined;
+      const client = await createAuthorizationUrl(
+        metadata,
+        redirectUri,
+        state,
+        verifier,
+        fallback,
+      );
+      const attemptId = newId();
+      await db
+        .update(schema.mcpOauthAttempts)
+        .set({ consumedAt: new Date() })
+        .where(
+          and(
+            eq(schema.mcpOauthAttempts.mcpServerId, id),
+            isNull(schema.mcpOauthAttempts.consumedAt),
+          ),
+        );
+      await db.insert(schema.mcpOauthAttempts).values({
+        id: attemptId,
+        orgId,
+        mcpServerId: id,
+        memberId: owner.id,
+        stateHash: hashOAuthState(state),
+        pkceVerifierCiphertext: encryptSecret(
+          verifier,
+          process.env.SECRETS_KEY,
+          {
+            orgId,
+            table: 'mcp_oauth_attempts',
+            recordId: attemptId,
+            field: 'pkce_verifier_ciphertext',
+          },
+        ),
+        redirectUri,
+        expiresAt: new Date(Date.now() + 10 * 60_000),
+      });
+      await db
+        .update(schema.mcpServers)
+        .set({
+          oauthStatus: 'pending',
+          oauthClientId: client.clientId,
+          ...(client.clientSecret
+            ? {
+                oauthClientSecretCiphertext: encryptSecret(
+                  client.clientSecret,
+                  process.env.SECRETS_KEY,
+                  {
+                    orgId,
+                    table: 'mcp_servers',
+                    recordId: id,
+                    field: 'oauth_client_secret_ciphertext',
+                  },
+                ),
+              }
+            : { oauthClientSecretCiphertext: null }),
+          oauthIssuer: metadata.issuer,
+          oauthResource: metadata.resource ?? server.url,
+          updatedAt: new Date(),
+        })
+        .where(eq(schema.mcpServers.id, id));
+      await publishTeamEvent({
+        type: 'mcp_oauth.updated',
+        orgId,
+        mcpServerId: id,
+      });
+      return c.json({ authorizationUrl: client.url });
+    } catch {
+      throw new HttpError(
+        400,
+        'oauth_unavailable',
+        'OAuth provider is unavailable',
+      );
+    }
+  });
+  /** Origem do web (configurada no servidor, nunca vinda da query) para voltar a Configurações → MCPs. */
+  const oauthReturnUrl = () => {
+    const raw =
+      process.env.WEB_ORIGIN ??
+      process.env.BETTER_AUTH_URL ??
+      'http://localhost:3000';
+    try {
+      return `${new URL(raw).origin}/settings?tab=connectors&kind=mcp`;
+    } catch {
+      return 'http://localhost:3000/settings?tab=connectors&kind=mcp';
+    }
+  };
+  /** Página estática do callback OAuth: nada da query é refletido; CSP restrita com nonce para o redirecionamento. */
+  const oauthPage = (
+    c: Context,
+    kind: 'connected' | 'failed',
+    status: 200 | 400,
+  ) => {
+    const nonce = crypto.randomUUID().replaceAll('-', '');
+    const target = oauthReturnUrl();
+    const ok = kind === 'connected';
+    const pt = ok
+      ? [
+          'Conexão concluída',
+          'Você já pode fechar esta aba. Voltando para o Agents Yard…',
+        ]
+      : [
+          'Não foi possível conectar',
+          'A autorização falhou ou expirou. Voltando para o Agents Yard…',
+        ];
+    const en = ok
+      ? [
+          'Connection complete',
+          'You can close this tab. Returning to Agents Yard…',
+        ]
+      : [
+          'Could not connect',
+          'Authorization failed or expired. Returning to Agents Yard…',
+        ];
+    const esc = (v: string) =>
+      v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+    const html = `<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>Agents Yard</title>
+<style nonce="${nonce}">body{font:16px/1.5 system-ui,sans-serif;margin:0;display:grid;place-items:center;min-height:100vh;background:#111;color:#eee}main{max-width:26rem;padding:1.5rem}h1{font-size:1.25rem}h2{font-size:1rem;margin-top:1.5rem}a{color:#8ab4ff}</style></head>
+<body><main data-status="${kind}"><h1>${esc(pt[0] ?? '')}</h1><p>${esc(pt[1] ?? '')}</p><h2>${esc(en[0] ?? '')}</h2><p>${esc(en[1] ?? '')}</p>
+<p><a href="${esc(target)}">Agents Yard</a></p></main>
+<script nonce="${nonce}">setTimeout(function(){try{window.close()}catch(e){}location.replace(${JSON.stringify(target).replace(/</g, '\\u003c')})},1500)</script></body></html>`;
+    return c.body(html, status, {
+      'content-type': 'text/html; charset=utf-8',
+      'cache-control': 'no-store',
+      'content-security-policy': `default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+      'referrer-policy': 'no-referrer',
+      'x-content-type-options': 'nosniff',
+    });
+  };
+  app.get('/api/mcp-oauth/callback', async (c) => {
+    const state = c.req.query('state'),
+      code = c.req.query('code'),
+      oauthError = c.req.query('error');
+    if (!state) return oauthPage(c, 'failed', 400);
+    const digest = hashOAuthState(state);
+    const [attempt] = await db
+      .select()
+      .from(schema.mcpOauthAttempts)
+      .where(eq(schema.mcpOauthAttempts.stateHash, digest));
+    if (
+      !attempt ||
+      !equalOAuthState(attempt.stateHash, digest) ||
+      attempt.consumedAt ||
+      attempt.expiresAt <= new Date()
+    )
+      return oauthPage(c, 'failed', 400);
+    const [consumed] = await db
+      .update(schema.mcpOauthAttempts)
+      .set({ consumedAt: new Date() })
+      .where(
+        and(
+          eq(schema.mcpOauthAttempts.id, attempt.id),
+          isNull(schema.mcpOauthAttempts.consumedAt),
+          gte(schema.mcpOauthAttempts.expiresAt, new Date()),
+        ),
+      )
+      .returning();
+    if (!consumed) return oauthPage(c, 'failed', 400);
+    const [server] = await db
+      .select()
+      .from(schema.mcpServers)
+      .where(
+        and(
+          eq(schema.mcpServers.id, attempt.mcpServerId),
+          eq(schema.mcpServers.orgId, attempt.orgId),
+        ),
+      );
+    const redirectUriExpected = `${(process.env.BETTER_AUTH_URL ?? 'http://localhost:3000').replace(/\/$/, '')}/api/mcp-oauth/callback`;
+    const member = server
+      ? await memberFor(
+          attempt.orgId,
+          (
+            await db
+              .select({ userId: schema.members.userId })
+              .from(schema.members)
+              .where(eq(schema.members.id, attempt.memberId))
+          )[0]?.userId ?? '',
+        )
+      : undefined;
+    if (
+      !server?.url ||
+      !server.oauthClientId ||
+      server.auth !== 'oauth' ||
+      server.transport !== 'http' ||
+      attempt.redirectUri !== redirectUriExpected ||
+      !member ||
+      member.role !== 'owner'
+    )
+      return oauthPage(c, 'failed', 400);
+    if (oauthError) {
+      await db
+        .update(schema.mcpServers)
+        .set({ oauthStatus: 'disconnected', updatedAt: new Date() })
+        .where(
+          and(
+            eq(schema.mcpServers.id, attempt.mcpServerId),
+            eq(schema.mcpServers.orgId, attempt.orgId),
+          ),
+        );
+      await publishTeamEvent({
+        type: 'mcp_oauth.updated',
+        orgId: attempt.orgId,
+        mcpServerId: attempt.mcpServerId,
+      });
+      return oauthPage(c, 'failed', 200);
+    }
+    if (!code) return oauthPage(c, 'failed', 400);
+    try {
+      const metadata = await discoverOAuth(server.url);
+      if (server.oauthIssuer && metadata.issuer !== server.oauthIssuer)
+        throw new Error('OAuth issuer changed');
+      const verifier = decryptSecret<string>(
+        attempt.pkceVerifierCiphertext,
+        process.env.SECRETS_KEY,
+        {
+          orgId: attempt.orgId,
+          table: 'mcp_oauth_attempts',
+          recordId: attempt.id,
+          field: 'pkce_verifier_ciphertext',
+        },
+      );
+      const clientSecret = server.oauthClientSecretCiphertext
+        ? decryptSecret<string>(
+            server.oauthClientSecretCiphertext,
+            process.env.SECRETS_KEY,
+            {
+              orgId: server.orgId,
+              table: 'mcp_servers',
+              recordId: server.id,
+              field: 'oauth_client_secret_ciphertext',
+            },
+          )
+        : undefined;
+      const token = await exchangeAuthorizationCode(metadata, {
+        code,
+        redirectUri: attempt.redirectUri,
+        clientId: server.oauthClientId,
+        verifier,
+        ...(clientSecret ? { clientSecret } : {}),
+      });
+      await db
+        .update(schema.mcpServers)
+        .set({
+          oauthAccessTokenCiphertext: encryptSecret(
+            token.access_token,
+            process.env.SECRETS_KEY,
+            {
+              orgId: server.orgId,
+              table: 'mcp_servers',
+              recordId: server.id,
+              field: 'oauth_access_token_ciphertext',
+            },
+          ),
+          oauthRefreshTokenCiphertext: token.refresh_token
+            ? encryptSecret(token.refresh_token, process.env.SECRETS_KEY, {
+                orgId: server.orgId,
+                table: 'mcp_servers',
+                recordId: server.id,
+                field: 'oauth_refresh_token_ciphertext',
+              })
+            : null,
+          oauthExpiresAt: token.expires_in
+            ? new Date(Date.now() + token.expires_in * 1000)
+            : null,
+          oauthStatus: 'connected',
+          updatedAt: new Date(),
+        })
+        .where(eq(schema.mcpServers.id, server.id));
+      await publishTeamEvent({
+        type: 'mcp_oauth.updated',
+        orgId: server.orgId,
+        mcpServerId: server.id,
+      });
+      return oauthPage(c, 'connected', 200);
+    } catch {
+      await db
+        .update(schema.mcpServers)
+        .set({ oauthStatus: 'expired', updatedAt: new Date() })
+        .where(eq(schema.mcpServers.id, server.id));
+      await publishTeamEvent({
+        type: 'mcp_oauth.updated',
+        orgId: server.orgId,
+        mcpServerId: server.id,
+      });
+      return oauthPage(c, 'failed', 400);
+    }
+  });
+  app.patch('/api/orgs/:orgId/mcp-servers/:id', async (c) => {
+    const orgId = c.req.param('orgId'),
+      id = c.req.param('id');
+    await requireOwner(orgId, c.get('session').user.id);
+    const body = mcpInput
+      .extend({
+        auth: z.enum(['none', 'header', 'oauth']).optional(),
+        trusted: z.boolean().optional(),
+      })
+      .partial()
+      .strict()
+      .safeParse(await c.req.json().catch(() => null));
+    if (!body.success || !Object.keys(body.data).length)
+      throw new HttpError(400, 'invalid_body', 'Invalid MCP server');
+    const [existing] = await db
+      .select()
+      .from(schema.mcpServers)
+      .where(
+        and(eq(schema.mcpServers.id, id), eq(schema.mcpServers.orgId, orgId)),
+      );
+    if (!existing)
+      throw new HttpError(404, 'not_found', 'MCP server not found');
+    const patch = body.data;
+    const preset = existing.presetKey
+      ? connectorCatalog.find((entry) => entry.key === existing.presetKey)
+      : undefined;
+    if (preset?.kind === 'mcp') {
+      const declaredHeaders = preset.secretFields
+        .map((field) => field.header)
+        .filter((header): header is string => Boolean(header));
+      const declaredEnv = preset.secretFields
+        .filter((field) => !field.header)
+        .map((field) => field.name);
+      if (
+        (patch.headers &&
+          Object.keys(patch.headers).some(
+            (key) => !declaredHeaders.includes(key),
+          )) ||
+        (patch.env &&
+          (preset.transport === 'http' ||
+            Object.keys(patch.env).some((key) => !declaredEnv.includes(key))))
+      )
+        throw new HttpError(
+          400,
+          'invalid_secrets',
+          'Secret field is not supported by this preset',
+        );
+    }
+    if (
+      existing.presetKey &&
+      (['url', 'command', 'args', 'transport', 'auth'] as const).some(
+        (field) => {
+          if (patch[field] === undefined) return false;
+          if (
+            field === 'args' &&
+            JSON.stringify(patch.args) === JSON.stringify(existing.args)
+          )
+            return false;
+          if (
+            field === 'auth' &&
+            (patch.auth === 'none' || patch.auth === 'header') &&
+            (existing.auth === 'none' || existing.auth === 'header') &&
+            preset?.kind === 'mcp' &&
+            preset.secretFields.some(
+              (secretField) => secretField.header && secretField.optional,
+            )
+          )
+            return false;
+          return patch[field] !== existing[field];
+        },
+      )
+    )
+      throw new HttpError(
+        400,
+        'preset_field_locked',
+        'Catalog preset fields cannot be changed',
+      );
+    if (patch.name && patch.name !== existing.name) {
+      const [sameName] = await db
+        .select({ id: schema.mcpServers.id })
+        .from(schema.mcpServers)
+        .where(
+          and(
+            eq(schema.mcpServers.orgId, orgId),
+            eq(schema.mcpServers.name, patch.name),
+          ),
+        );
+      if (sameName)
+        throw new HttpError(
+          409,
+          'name_taken',
+          'MCP server name is already taken',
+        );
+    }
+    const transport = patch.transport ?? existing.transport;
+    const auth = patch.auth ?? existing.auth;
+    const switchingTransport = transport !== existing.transport;
+    const resetOAuth =
+      auth !== 'oauth' ||
+      existing.auth !== auth ||
+      (patch.url !== undefined && patch.url !== existing.url);
+    if (resetOAuth)
+      await db
+        .update(schema.mcpOauthAttempts)
+        .set({ consumedAt: new Date() })
+        .where(
+          and(
+            eq(schema.mcpOauthAttempts.mcpServerId, id),
+            isNull(schema.mcpOauthAttempts.consumedAt),
+          ),
+        );
+    const headersCiphertext =
+      patch.headers !== undefined
+        ? encryptFor(
+            patch.headers,
+            orgId,
+            'mcp_servers',
+            id,
+            'headers_ciphertext',
+          )
+        : switchingTransport || (auth !== existing.auth && auth !== 'header')
+          ? null
+          : existing.headersCiphertext;
+    const envCiphertext =
+      patch.env !== undefined
+        ? encryptFor(patch.env, orgId, 'mcp_servers', id, 'env_ciphertext')
+        : switchingTransport
+          ? null
+          : existing.envCiphertext;
+    const candidateUrl = patch.url ?? existing.url;
+    const candidateCommand = patch.command ?? existing.command;
+    if (
+      (transport === 'http' &&
+        (!candidateUrl ||
+          (auth !== 'oauth' &&
+            (patch.oauthClientId !== undefined ||
+              patch.oauthClientSecret !== undefined)) ||
+          (auth === 'header' &&
+            !headersCiphertext &&
+            !(
+              preset?.kind === 'mcp' &&
+              preset.secretFields.some(
+                (field) => field.header && field.optional,
+              )
+            )) ||
+          (auth !== 'header' && headersCiphertext) ||
+          patch.env !== undefined)) ||
+      (transport === 'stdio' &&
+        (!candidateCommand ||
+          auth !== 'none' ||
+          headersCiphertext ||
+          patch.url !== undefined ||
+          patch.headers !== undefined))
+    )
+      throw new HttpError(
+        400,
+        'invalid_body',
+        'Invalid MCP server configuration',
+      );
+    const updated = {
+      ...patch,
+      oauthClientId: resetOAuth
+        ? auth === 'oauth'
+          ? (patch.oauthClientId ?? existing.oauthClientId)
+          : null
+        : (patch.oauthClientId ?? existing.oauthClientId),
+      oauthClientSecretCiphertext:
+        patch.oauthClientSecret !== undefined
+          ? encryptSecret(patch.oauthClientSecret, process.env.SECRETS_KEY, {
+              orgId,
+              table: 'mcp_servers',
+              recordId: id,
+              field: 'oauth_client_secret_ciphertext',
+            })
+          : resetOAuth && auth !== 'oauth'
+            ? null
+            : existing.oauthClientSecretCiphertext,
+      ...(resetOAuth
+        ? {
+            oauthStatus: 'disconnected',
+            oauthAccessTokenCiphertext: null,
+            oauthRefreshTokenCiphertext: null,
+            oauthExpiresAt: null,
+            oauthIssuer: null,
+            oauthResource: null,
+            oauthClientId:
+              auth === 'oauth' ? (patch.oauthClientId ?? null) : null,
+            oauthClientSecretCiphertext:
+              auth === 'oauth' && patch.oauthClientSecret !== undefined
+                ? encryptSecret(
+                    patch.oauthClientSecret,
+                    process.env.SECRETS_KEY,
+                    {
+                      orgId,
+                      table: 'mcp_servers',
+                      recordId: id,
+                      field: 'oauth_client_secret_ciphertext',
+                    },
+                  )
+                : null,
+          }
+        : {}),
+      headersCiphertext: switchingTransport
+        ? transport === 'http'
+          ? headersCiphertext
+          : null
+        : auth === 'none'
+          ? null
+          : headersCiphertext,
+      envCiphertext: switchingTransport
+        ? transport === 'stdio'
+          ? envCiphertext
+          : null
+        : envCiphertext,
+      ...(switchingTransport && transport === 'stdio' ? { url: null } : {}),
+      ...(switchingTransport && transport === 'http'
+        ? { command: null, args: [] }
+        : {}),
+      updatedAt: new Date(),
+    };
+    delete (updated as Record<string, unknown>).headers;
+    delete (updated as Record<string, unknown>).env;
+    delete (updated as Record<string, unknown>).oauthClientSecret;
+    const [row] = await db
+      .update(schema.mcpServers)
+      .set(updated)
+      .where(
+        and(eq(schema.mcpServers.id, id), eq(schema.mcpServers.orgId, orgId)),
+      )
+      .returning();
+    if (!row) throw new HttpError(404, 'not_found', 'MCP server not found');
+    await publishTeamEvent({
+      type: 'mcp_server.updated',
+      orgId,
+      mcpServerId: id,
+    });
+    return c.json(await mcpDTOWithLinks(row));
+  });
+  app.delete('/api/orgs/:orgId/mcp-servers/:id', async (c) => {
+    const orgId = c.req.param('orgId'),
+      id = c.req.param('id');
+    await requireOwner(orgId, c.get('session').user.id);
+    const rows = await db
+      .delete(schema.mcpServers)
+      .where(
+        and(eq(schema.mcpServers.id, id), eq(schema.mcpServers.orgId, orgId)),
+      )
+      .returning({ id: schema.mcpServers.id });
+    if (!rows.length)
+      throw new HttpError(404, 'not_found', 'MCP server not found');
+    await publishTeamEvent({
+      type: 'mcp_server.deleted',
+      orgId,
+      mcpServerId: id,
+    });
+    return c.body(null, 204);
+  });
+  app.get('/api/orgs/:orgId/connectors/catalog', async (c) => {
+    const orgId = c.req.param('orgId');
+    await requireOrg(orgId, c.get('session').user.id);
+    const [mcps, clis] = await Promise.all([
+      db
+        .select()
+        .from(schema.mcpServers)
+        .where(eq(schema.mcpServers.orgId, orgId)),
+      db.select().from(schema.cliTools).where(eq(schema.cliTools.orgId, orgId)),
+    ]);
+    const agentId = c.req.query('agentId');
+    const [availabilityAgent] = agentId
+      ? await db
+          .select({ machineId: schema.agents.machineId })
+          .from(schema.agents)
+          .where(
+            and(
+              eq(schema.agents.id, agentId),
+              eq(schema.agents.orgId, orgId),
+              isNull(schema.agents.deletedAt),
+            ),
+          )
+      : [];
+    const statusRows =
+      availabilityAgent?.machineId && clis.length
+        ? await db
+            .select()
+            .from(schema.cliToolMachineStatus)
+            .where(
+              and(
+                inArray(
+                  schema.cliToolMachineStatus.cliToolId,
+                  clis.map((cli) => cli.id),
+                ),
+                eq(
+                  schema.cliToolMachineStatus.machineId,
+                  availabilityAgent.machineId,
+                ),
+              ),
+            )
+        : [];
+    return c.json({
+      connectors: connectorCatalog.map((preset) => {
+        const installed =
+          preset.kind === 'mcp'
+            ? mcps.find((row) => row.presetKey === preset.key)
+            : clis.find((row) => row.presetKey === preset.key);
+        return {
+          ...preset,
+          installed: installed ? { id: installed.id } : null,
+          ...(installed && preset.kind === 'mcp'
+            ? {
+                oauthStatus: (installed as (typeof mcps)[number]).oauthStatus,
+                auth: (installed as (typeof mcps)[number]).auth,
+              }
+            : {}),
+          ...(installed &&
+          preset.kind === 'cli' &&
+          agentId &&
+          availabilityAgent?.machineId
+            ? {
+                availability: (() => {
+                  const status = statusRows.find(
+                    (row) => row.cliToolId === installed.id,
+                  );
+                  return status &&
+                    status.checkedAt >=
+                      (installed as (typeof clis)[number]).updatedAt
+                    ? (status.availability as 'installed' | 'missing')
+                    : 'unknown';
+                })(),
+              }
+            : {}),
+        };
+      }),
+    });
+  });
+  app.post('/api/orgs/:orgId/connectors/catalog/:key/install', async (c) => {
+    const orgId = c.req.param('orgId'),
+      key = c.req.param('key');
+    await requireOwner(orgId, c.get('session').user.id);
+    const preset = connectorCatalog.find((entry) => entry.key === key);
+    if (!preset)
+      throw new HttpError(404, 'not_found', 'Connector preset not found');
+    const body = z
+      .object({
+        authMode: z.enum(['oauth', 'token']).optional(),
+        secrets: secretRecord.optional(),
+        trusted: z.boolean().optional(),
+        name: z.string().trim().min(1).max(100).optional(),
+        agentIds: z.array(z.string().min(1).max(100)).max(100).optional(),
+      })
+      .strict()
+      .safeParse(await c.req.json().catch(() => null));
+    if (!body.success)
+      throw new HttpError(
+        400,
+        'invalid_body',
+        'Invalid connector installation',
+      );
+    const input = body.data;
+    const agentIds = input.agentIds ?? [];
+    if (
+      new Set(agentIds).size !== agentIds.length ||
+      (agentIds.length > 0 &&
+        (
+          await db
+            .select({ id: schema.agents.id })
+            .from(schema.agents)
+            .where(
+              and(
+                eq(schema.agents.orgId, orgId),
+                isNull(schema.agents.deletedAt),
+                inArray(schema.agents.id, agentIds),
+              ),
+            )
+        ).length !== agentIds.length)
+    )
+      throw new HttpError(400, 'invalid_agent_ids', 'Invalid connector agents');
+    const allowedSecrets =
+      preset.kind === 'mcp'
+        ? preset.secretFields.map((f) => f.name)
+        : preset.envFields.map((f) => f.name);
+    if (
+      Object.keys(input.secrets ?? {}).some(
+        (name) => !allowedSecrets.includes(name),
+      )
+    )
+      throw new HttpError(
+        400,
+        'invalid_secrets',
+        'Secret field is not supported by this preset',
+      );
+    if (
+      preset.kind === 'mcp' &&
+      preset.authOptions?.includes('token') &&
+      !input.authMode
+    )
+      throw new HttpError(
+        400,
+        'invalid_auth_mode',
+        'Choose an authentication mode',
+      );
+    if (
+      preset.kind === 'mcp' &&
+      input.authMode &&
+      !preset.authOptions?.includes(input.authMode)
+    )
+      throw new HttpError(
+        400,
+        'invalid_auth_mode',
+        'Authentication mode is not available for this preset',
+      );
+    if (
+      preset.kind === 'mcp' &&
+      input.authMode === 'token' &&
+      preset.secretFields.some(
+        (field) => !field.optional && !input.secrets?.[field.name]?.trim(),
+      )
+    )
+      throw new HttpError(
+        400,
+        'invalid_secrets',
+        'A token is required for this authentication mode',
+      );
+    if (
+      preset.kind === 'cli' &&
+      !preset.loginHint &&
+      preset.envFields.some(
+        (field) => !field.optional && !input.secrets?.[field.name]?.trim(),
+      )
+    )
+      throw new HttpError(
+        400,
+        'invalid_secrets',
+        'Required credential is missing',
+      );
+    if (Object.values(input.secrets ?? {}).some((value) => !value.trim()))
+      throw new HttpError(
+        400,
+        'invalid_secrets',
+        'Secret values must not be blank',
+      );
+    const duplicate =
+      preset.kind === 'mcp'
+        ? await db
+            .select({ id: schema.mcpServers.id })
+            .from(schema.mcpServers)
+            .where(
+              and(
+                eq(schema.mcpServers.orgId, orgId),
+                eq(schema.mcpServers.presetKey, key),
+              ),
+            )
+        : await db
+            .select({ id: schema.cliTools.id })
+            .from(schema.cliTools)
+            .where(
+              and(
+                eq(schema.cliTools.orgId, orgId),
+                eq(schema.cliTools.presetKey, key),
+              ),
+            );
+    if (duplicate.length)
+      throw new HttpError(
+        409,
+        'preset_already_installed',
+        'Connector preset is already installed',
+      );
+    const id = newId(),
+      name = input.name ?? preset.name['pt-BR'];
+    if (preset.kind === 'mcp') {
+      const auth =
+        input.authMode === 'token'
+          ? 'header'
+          : input.authMode === 'oauth'
+            ? 'oauth'
+            : preset.auth === 'header' &&
+                preset.secretFields.some(
+                  (field) => field.header && field.optional,
+                ) &&
+                !preset.secretFields.some((field) =>
+                  input.secrets?.[field.name]?.trim(),
+                )
+              ? 'none'
+              : preset.auth;
+      const headers: Record<string, string> = {};
+      const secretEnv: Record<string, string> = {};
+      for (const field of preset.secretFields) {
+        const value = input.secrets?.[field.name];
+        if (value === undefined) continue;
+        if (field.header)
+          headers[field.header] = `${field.prefix ?? ''}${value}`;
+        else secretEnv[field.name] = value;
+      }
+      const row = await db.transaction(async (tx) => {
+        const [inserted] = await tx
+          .insert(schema.mcpServers)
+          .values({
+            id,
+            orgId,
+            name,
+            presetKey: key,
+            transport: preset.transport,
+            auth,
+            trusted: input.trusted ?? preset.trustedDefault,
+            url: preset.url ?? null,
+            command: preset.command ?? null,
+            args: preset.args ?? [],
+            headersCiphertext: encryptFor(
+              headers,
+              orgId,
+              'mcp_servers',
+              id,
+              'headers_ciphertext',
+            ),
+            envCiphertext: encryptFor(
+              secretEnv,
+              orgId,
+              'mcp_servers',
+              id,
+              'env_ciphertext',
+            ),
+          })
+          .returning();
+        if (agentIds.length)
+          await tx
+            .insert(schema.agentMcpServers)
+            .values(agentIds.map((agentId) => ({ agentId, mcpServerId: id })));
+        return inserted;
+      });
+      if (!row)
+        throw new HttpError(
+          500,
+          'internal_error',
+          'Unable to install connector',
+        );
+      await publishTeamEvent({
+        type: 'mcp_server.updated',
+        orgId,
+        mcpServerId: id,
+      });
+      for (const agentId of agentIds)
+        await publishTeamEvent({ type: 'agent.updated', orgId, agentId });
+      return c.json(await mcpDTOWithLinks(row), 201);
+    }
+    const envCiphertext = encryptFor(
+      input.secrets,
+      orgId,
+      'cli_tools',
+      id,
+      'env_ciphertext',
+    );
+    const row = await db.transaction(async (tx) => {
+      const [inserted] = await tx
+        .insert(schema.cliTools)
+        .values({
+          id,
+          orgId,
+          name,
+          presetKey: key,
+          command: preset.command,
+          description: preset.description['pt-BR'],
+          envCiphertext,
+          trusted: input.trusted ?? preset.trustedDefault,
+        })
+        .returning();
+      if (agentIds.length)
+        await tx
+          .insert(schema.agentCliTools)
+          .values(agentIds.map((agentId) => ({ agentId, cliToolId: id })));
+      return inserted;
+    });
+    if (!row)
+      throw new HttpError(500, 'internal_error', 'Unable to install connector');
+    await publishTeamEvent({ type: 'cli_tool.updated', orgId, cliToolId: id });
+    for (const agentId of agentIds)
+      await publishTeamEvent({ type: 'agent.updated', orgId, agentId });
+    return c.json(await cliDTOWithLinks(row), 201);
+  });
+  app.get('/api/orgs/:orgId/cli-tools', async (c) => {
+    const orgId = c.req.param('orgId');
+    await requireOrg(orgId, c.get('session').user.id);
+    const rows = await db
+      .select()
+      .from(schema.cliTools)
+      .where(eq(schema.cliTools.orgId, orgId));
+    const agentId = c.req.query('agentId');
+    const availability = new Map<string, 'installed' | 'missing' | 'unknown'>();
+    for (const row of rows) availability.set(row.id, 'unknown');
+    if (agentId && rows.length) {
+      const [agent] = await db
+        .select({ machineId: schema.agents.machineId })
+        .from(schema.agents)
+        .where(and(eq(schema.agents.id, agentId), eq(schema.agents.orgId, orgId), isNull(schema.agents.deletedAt)));
+      if (agent?.machineId) {
+        const statuses = await db.select().from(schema.cliToolMachineStatus).where(and(
+          inArray(schema.cliToolMachineStatus.cliToolId, rows.map(({ id }) => id)),
+          eq(schema.cliToolMachineStatus.machineId, agent.machineId),
+        ));
+        const byCli = new Map(statuses.map((status) => [status.cliToolId, status]));
+        for (const row of rows) {
+          const status = byCli.get(row.id);
+          if (status && status.checkedAt >= row.updatedAt)
+            availability.set(row.id, status.availability as 'installed' | 'missing');
+        }
+      }
+    }
+    return c.json({ cliTools: await cliDTOsWithLinks(rows, availability) });
+  });
+  app.post('/api/orgs/:orgId/cli-tools', async (c) => {
+    const orgId = c.req.param('orgId');
+    await requireOwner(orgId, c.get('session').user.id);
+    const body = cliInput.safeParse(await c.req.json().catch(() => null));
+    if (!body.success)
+      throw new HttpError(400, 'invalid_body', 'Invalid CLI tool');
+    const id = newId(),
+      input = body.data;
+    const [sameName] = await db
+      .select({ id: schema.cliTools.id })
+      .from(schema.cliTools)
+      .where(
+        and(
+          eq(schema.cliTools.orgId, orgId),
+          eq(schema.cliTools.name, input.name),
+        ),
+      );
+    if (sameName)
+      throw new HttpError(409, 'name_taken', 'CLI tool name is already taken');
+    const envCiphertext = encryptFor(
+      input.env,
+      orgId,
+      'cli_tools',
+      id,
+      'env_ciphertext',
+    );
+    const [row] = await db
+      .insert(schema.cliTools)
+      .values({
+        id,
+        orgId,
+        name: input.name,
+        command: input.command,
+        description: input.description,
+        envCiphertext,
+        trusted: input.trusted,
+      })
+      .returning();
+    if (!row)
+      throw new HttpError(500, 'internal_error', 'Unable to save CLI tool');
+    await publishTeamEvent({ type: 'cli_tool.updated', orgId, cliToolId: id });
+    return c.json(await cliDTOWithLinks(row), 201);
+  });
+  app.post('/api/orgs/:orgId/cli-tools/check-command', async (c) => {
+    const orgId = c.req.param('orgId');
+    await requireOwner(orgId, c.get('session').user.id);
+    const body = z
+      .object({ agentId: z.string().min(1), command: cliInput.shape.command })
+      .strict()
+      .safeParse(await c.req.json().catch(() => null));
+    if (!body.success)
+      throw new HttpError(400, 'invalid_body', 'Invalid CLI check');
+    const [agent] = await db
+      .select({ machineId: schema.agents.machineId })
+      .from(schema.agents)
+      .where(
+        and(
+          eq(schema.agents.id, body.data.agentId),
+          eq(schema.agents.orgId, orgId),
+          isNull(schema.agents.deletedAt),
+        ),
+      );
+    if (!agent) throw new HttpError(404, 'not_found', 'Agent not found');
+    // Verificação de digitação: não persiste nada (o estado por máquina é só de CLIs salvas).
+    const availability =
+      agent.machineId && cliCheck
+        ? await cliCheck(agent.machineId, body.data.command)
+        : null;
+    return c.json({ availability: availability ?? 'unknown' });
+  });
+  app.post('/api/orgs/:orgId/cli-tools/:id/check', async (c) => {
+    const orgId = c.req.param('orgId'),
+      id = c.req.param('id');
+    await requireOwner(orgId, c.get('session').user.id);
+    const body = z
+      .object({ agentId: z.string().min(1) })
+      .strict()
+      .safeParse(await c.req.json().catch(() => null));
+    if (!body.success)
+      throw new HttpError(400, 'invalid_body', 'Invalid CLI check');
+    const [row] = await db
+      .select()
+      .from(schema.cliTools)
+      .where(and(eq(schema.cliTools.id, id), eq(schema.cliTools.orgId, orgId)));
+    if (!row) throw new HttpError(404, 'not_found', 'CLI tool not found');
+    const [agent] = await db
+      .select({ id: schema.agents.id, machineId: schema.agents.machineId })
+      .from(schema.agents)
+      .where(
+        and(
+          eq(schema.agents.id, body.data.agentId),
+          eq(schema.agents.orgId, orgId),
+          isNull(schema.agents.deletedAt),
+        ),
+      );
+    if (!agent) {
+      const [deletedAgent] = await db
+        .select({ id: schema.agents.id })
+        .from(schema.agents)
+        .where(
+          and(
+            eq(schema.agents.id, body.data.agentId),
+            eq(schema.agents.orgId, orgId),
+          ),
+        );
+      if (deletedAgent)
+        throw new HttpError(404, 'not_found', 'Agent not found');
+      throw new HttpError(400, 'invalid_body', 'Invalid CLI check agent');
+    }
+    const availability =
+      agent.machineId && cliCheck
+        ? await cliCheck(agent.machineId, row.command)
+        : null;
+    if (availability && agent.machineId)
+      await db
+        .insert(schema.cliToolMachineStatus)
+        .values({
+          cliToolId: id,
+          machineId: agent.machineId,
+          availability,
+          checkedAt: new Date(),
+        })
+        .onConflictDoUpdate({
+          target: [
+            schema.cliToolMachineStatus.cliToolId,
+            schema.cliToolMachineStatus.machineId,
+          ],
+          set: { availability, checkedAt: new Date() },
+        });
+    return c.json(await cliDTOWithLinks(row, availability ?? 'unknown'));
+  });
+  app.patch('/api/orgs/:orgId/cli-tools/:id', async (c) => {
+    const orgId = c.req.param('orgId'),
+      id = c.req.param('id');
+    await requireOwner(orgId, c.get('session').user.id);
+    const body = cliInput
+      .partial()
+      .strict()
+      .safeParse(await c.req.json().catch(() => null));
+    if (!body.success || !Object.keys(body.data).length)
+      throw new HttpError(400, 'invalid_body', 'Invalid CLI tool');
+    const patch = body.data;
+    const [existingCli] = await db
+      .select()
+      .from(schema.cliTools)
+      .where(and(eq(schema.cliTools.id, id), eq(schema.cliTools.orgId, orgId)));
+    if (!existingCli)
+      throw new HttpError(404, 'not_found', 'CLI tool not found');
+    if (existingCli.presetKey) {
+      const preset = connectorCatalog.find(
+        (entry) => entry.key === existingCli.presetKey,
+      );
+      if (
+        preset?.kind === 'cli' &&
+        patch.env &&
+        Object.keys(patch.env).some(
+          (key) => !preset.envFields.some((field) => field.name === key),
+        )
+      )
+        throw new HttpError(
+          400,
+          'invalid_secrets',
+          'Secret field is not supported by this preset',
+        );
+      if (patch.env && Object.values(patch.env).some((value) => !value.trim()))
+        throw new HttpError(
+          400,
+          'invalid_secrets',
+          'Secret values must not be blank',
+        );
+    }
+    if (
+      existingCli.presetKey &&
+      patch.command !== undefined &&
+      patch.command !== existingCli.command
+    )
+      throw new HttpError(
+        400,
+        'preset_field_locked',
+        'Catalog preset fields cannot be changed',
+      );
+    if (patch.name) {
+      const [sameName] = await db
+        .select({ id: schema.cliTools.id })
+        .from(schema.cliTools)
+        .where(
+          and(
+            eq(schema.cliTools.orgId, orgId),
+            eq(schema.cliTools.name, patch.name),
+          ),
+        );
+      if (sameName && sameName.id !== id)
+        throw new HttpError(
+          409,
+          'name_taken',
+          'CLI tool name is already taken',
+        );
+    }
+    const values = {
+      ...patch,
+      ...(patch.env
+        ? {
+            envCiphertext: encryptFor(
+              patch.env,
+              orgId,
+              'cli_tools',
+              id,
+              'env_ciphertext',
+            ),
+          }
+        : {}),
+      updatedAt: new Date(),
+    };
+    delete (values as Record<string, unknown>).env;
+    const [row] = await db
+      .update(schema.cliTools)
+      .set(values)
+      .where(and(eq(schema.cliTools.id, id), eq(schema.cliTools.orgId, orgId)))
+      .returning();
+    if (!row) throw new HttpError(404, 'not_found', 'CLI tool not found');
+    await publishTeamEvent({ type: 'cli_tool.updated', orgId, cliToolId: id });
+    return c.json(await cliDTOWithLinks(row));
+  });
+  app.delete('/api/orgs/:orgId/cli-tools/:id', async (c) => {
+    const orgId = c.req.param('orgId'),
+      id = c.req.param('id');
+    await requireOwner(orgId, c.get('session').user.id);
+    const rows = await db
+      .delete(schema.cliTools)
+      .where(and(eq(schema.cliTools.id, id), eq(schema.cliTools.orgId, orgId)))
+      .returning({ id: schema.cliTools.id });
+    if (!rows.length)
+      throw new HttpError(404, 'not_found', 'CLI tool not found');
+    await publishTeamEvent({ type: 'cli_tool.deleted', orgId, cliToolId: id });
+    return c.body(null, 204);
+  });
+  const replaceLinks = async (
+    orgId: string,
+    agentId: string,
+    ids: string[],
+    kind: 'mcp' | 'cli',
+  ) => {
+    const agentRows = await db
+      .select({ id: schema.agents.id })
+      .from(schema.agents)
+      .where(
+        and(
+          eq(schema.agents.id, agentId),
+          eq(schema.agents.orgId, orgId),
+          isNull(schema.agents.deletedAt),
+        ),
+      );
+    if (!agentRows.length) {
+      const [deletedAgent] = await db
+        .select({ id: schema.agents.id, deletedAt: schema.agents.deletedAt })
+        .from(schema.agents)
+        .where(
+          and(eq(schema.agents.id, agentId), eq(schema.agents.orgId, orgId)),
+        );
+      if (deletedAgent?.deletedAt)
+        throw new HttpError(404, 'not_found', 'Agent not found');
+      throw new HttpError(400, 'invalid_body', 'Invalid agent or resource id');
+    }
+    const uniqueIds = [...new Set(ids)];
+    if (uniqueIds.length !== ids.length)
+      throw new HttpError(400, 'invalid_body', 'Duplicate resource id');
+    const resource = kind === 'mcp' ? schema.mcpServers : schema.cliTools;
+    const rows = uniqueIds.length
+      ? await db
+          .select({ id: resource.id })
+          .from(resource)
+          .where(
+            and(eq(resource.orgId, orgId), inArray(resource.id, uniqueIds)),
+          )
+      : [];
+    if (rows.length !== uniqueIds.length)
+      throw new HttpError(400, 'invalid_body', 'Invalid agent or resource id');
+    await db.transaction(async (tx) => {
+      if (kind === 'mcp') {
+        await tx
+          .delete(schema.agentMcpServers)
+          .where(eq(schema.agentMcpServers.agentId, agentId));
+        if (uniqueIds.length)
+          await tx
+            .insert(schema.agentMcpServers)
+            .values(uniqueIds.map((mcpServerId) => ({ agentId, mcpServerId })));
+      } else {
+        await tx
+          .delete(schema.agentCliTools)
+          .where(eq(schema.agentCliTools.agentId, agentId));
+        if (uniqueIds.length)
+          await tx
+            .insert(schema.agentCliTools)
+            .values(uniqueIds.map((cliToolId) => ({ agentId, cliToolId })));
+      }
+    });
+  };
+  app.put('/api/orgs/:orgId/agents/:agentId/mcp-servers', async (c) => {
+    const orgId = c.req.param('orgId'),
+      agentId = c.req.param('agentId');
+    await requireOwner(orgId, c.get('session').user.id);
+    const body = z
+      .object({ serverIds: z.array(z.string().min(1)) })
+      .strict()
+      .safeParse(await c.req.json().catch(() => null));
+    if (!body.success)
+      throw new HttpError(400, 'invalid_body', 'Invalid links');
+    await replaceLinks(orgId, agentId, body.data.serverIds, 'mcp');
+    await publishTeamEvent({ type: 'agent.updated', orgId, agentId });
+    return c.json({ ok: true });
+  });
+  app.put('/api/orgs/:orgId/agents/:agentId/cli-tools', async (c) => {
+    const orgId = c.req.param('orgId'),
+      agentId = c.req.param('agentId');
+    await requireOwner(orgId, c.get('session').user.id);
+    const body = z
+      .object({ cliToolIds: z.array(z.string().min(1)) })
+      .strict()
+      .safeParse(await c.req.json().catch(() => null));
+    if (!body.success)
+      throw new HttpError(400, 'invalid_body', 'Invalid links');
+    await replaceLinks(orgId, agentId, body.data.cliToolIds, 'cli');
+    await publishTeamEvent({ type: 'agent.updated', orgId, agentId });
+    return c.json({ ok: true });
   });
   return app;
 }

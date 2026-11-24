@@ -530,7 +530,7 @@ button.sw::before{content:"";position:absolute;inset:-6px 0}
             <div class="sech"><div style="flex:1"><h2>CLIs</h2><p>Ferramentas de linha de comando autenticadas. O agente as roda pelo <code>Bash</code>.</p></div><button class="btn pri own" data-modal="cli">＋ Nova CLI</button></div>
             <div class="strip nonown warn">Só o dono do workspace cadastra e edita CLIs.</div>
             <div id="cliList"></div>
-            <p class="hint" style="margin-top:6px">As credenciais só entram no ambiente do Bash dos agentes que usam a CLI.</p>
+            <p class="hint" style="margin-top:6px">As credenciais só entram no processo da própria CLI, quando ela roda — o Bash do agente nunca as vê.</p>
           </div>
         </div></div>
       </div>
@@ -945,7 +945,7 @@ function cliForm(c){const x=c||{vars:[],trusted:false};
  return`<div class="fg" data-form="cli"><label class="f">Nome<input class="in" value="${esc(x.n||'')}" placeholder="ex.: GitHub CLI"></label>
  <label class="f">Comando<input class="in mono" data-cmd value="${esc(x.cmd||'')}" placeholder="gh"><span class="vstat" id="vst">${c?(x.inst?`<span class="tag ok">instalada</span><span class="hint mono">${x.path}</span>`:'<span class="tag dan">não instalado</span><span class="hint">no computador do runner — instale para usar</span>'):''}</span></label>
  <label class="f">Descrição de uso<textarea class="in" placeholder="Para que e quando o agente deve usar">${esc(x.desc||'')}</textarea><span class="hint">Entra no prompt: “CLIs disponíveis: <b>${esc(x.cmd||'gh')}</b> — …”.</span></label>
- <div><div class="k" style="margin:0 0 6px">Variáveis secretas</div><div class="fg" style="gap:8px">${x.vars.map(n=>kv(n,1)).join('')}<div><button class="btn ghost sm" data-act="addkv">＋ Variável</button></div></div><div class="hint" style="margin-top:6px">Só entram no ambiente do Bash dos agentes que usam esta CLI. Nunca voltam para o navegador.</div></div>
+ <div><div class="k" style="margin:0 0 6px">Variáveis secretas</div><div class="fg" style="gap:8px">${x.vars.map(n=>kv(n,1)).join('')}<div><button class="btn ghost sm" data-act="addkv">＋ Variável</button></div></div><div class="hint" style="margin-top:6px">Só entram no processo da própria CLI (não no ambiente do Bash). Nunca voltam para o navegador.</div></div>
  <div class="swrow"><div>Confiável<small>Comandos <code>${esc(x.cmd||'gh')} …</code> rodam sem pedir aprovação do Bash.</small></div>${sw(x.trusted,'Confiável')}</div></div>`}
 const pk=(kind,id,lead,name,on)=>`<div class="trow" data-pick="${kind}:${id}">${lead}<div style="flex:1;min-width:0">${esc(name)}</div>${sw(on,name)}</div>`;
 function skillForm(c,pre){const x=c||{files:[],scope:'ws',tms:new Set(),ags:new Set()};

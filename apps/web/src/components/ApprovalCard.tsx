@@ -2,6 +2,7 @@ import { ShieldAlert } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ApprovalDTO } from '../chat/types';
+import { parseMcpApproval } from '../connections/model';
 import { Button } from '../ui/Button';
 import { Tag } from '../ui/Tag';
 
@@ -9,10 +10,13 @@ export function ApprovalCard({
   approval,
   error,
   onDecide,
+  onOpenMcpSettings,
 }: {
   approval: ApprovalDTO;
   error?: 'forbidden' | 'failed' | undefined;
   onDecide: (id: string, decision: 'approve' | 'deny') => void | Promise<void>;
+  /** Aprovação de MCP: link "Configurações → MCPs" nos detalhes. */
+  onOpenMcpSettings?: (() => void) | undefined;
 }) {
   const { t } = useTranslation();
   const [busy, setBusy] = useState(false);
@@ -26,16 +30,26 @@ export function ApprovalCard({
     );
   };
   const who = approval.decidedBy?.name;
+  const mcp = parseMcpApproval(approval);
   return (
     <section
       className={`ay-card ay-appr ${approval.status}`}
       aria-labelledby={`appr-${approval.id}`}
     >
       {pending && <Tag tone="warn">{t('approvalHeading')}</Tag>}
+      {mcp && (
+        <Tag tone="accent">{t('approvalMcpBadge', { server: mcp.server })}</Tag>
+      )}
       <h4 id={`appr-${approval.id}`}>
         <ShieldAlert size={16} aria-hidden="true" /> {approval.title}
       </h4>
-      <pre className="ay-card-detail">{approval.detail}</pre>
+      {mcp ? (
+        <p className="ay-card-detail mcp">
+          <code>{`${mcp.server} › ${mcp.tool}`}</code>
+        </p>
+      ) : (
+        <pre className="ay-card-detail">{approval.detail}</pre>
+      )}
       {pending && error && (
         <div className="ay-msg-status failed" role="alert">
           {error === 'forbidden' ? t('approvalForbidden') : t('actionFailed')}
@@ -66,6 +80,18 @@ export function ApprovalCard({
               {t(more ? 'approvalLess' : 'approvalMore')} {more ? '▴' : '▾'}
             </Button>
           </div>
+          {more && mcp && (
+            <p className="ay-card-more">
+              <span>{t('approvalMcpDetails', { server: mcp.server })}</span>{' '}
+              <button
+                type="button"
+                className="ay-lnk"
+                onClick={() => onOpenMcpSettings?.()}
+              >
+                {t('approvalMcpSettingsLink')}
+              </button>
+            </p>
+          )}
           {more && (
             <p className="ay-card-more">
               {new Date(approval.createdAt).toLocaleTimeString([], {
