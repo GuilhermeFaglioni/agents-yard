@@ -1,6 +1,25 @@
 import { describe, expect, it } from 'bun:test';
 import { nextCronOccurrence, presetCron } from './routines';
 
+function bruteForceDailyOccurrences(timezone: string, hour: number, minute: number, start: Date, end: Date) {
+  const formatter = new Intl.DateTimeFormat('en-US', {
+    timeZone: timezone,
+    year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', hourCycle: 'h23',
+  });
+  const occurrencesByLocalDate = new Map<string, Date>();
+  for (let timestamp = start.getTime(); timestamp <= end.getTime(); timestamp += 60_000) {
+    const parts = formatter.formatToParts(new Date(timestamp));
+    const field = (name: string) => Number(parts.find((part) => part.type === name)?.value);
+    if (field('hour') === hour && field('minute') === minute) {
+      const dateKey = `${field('year')}-${field('month')}-${field('day')}`;
+      const instant = new Date(timestamp);
+      const firstInstant = occurrencesByLocalDate.get(dateKey);
+      if (!firstInstant || instant < firstInstant) occurrencesByLocalDate.set(dateKey, instant);
+    }
+  }
+  return [...occurrencesByLocalDate.values()].sort((a, b) => a.getTime() - b.getTime());
+}
+
 describe('routines schedules', () => {
   it('A1: converts presets into explicit five-field cron expressions', () => {
     expect(presetCron({ kind: 'daily', hour: 9, minute: 5 })).toBe('5 9 * * *');
@@ -29,10 +48,45 @@ describe('routines schedules', () => {
     ).toEqual(new Date('2024-10-27T00:00:00.000Z'));
     expect(
       nextCronOccurrence('15 2 * * *', 'Europe/Berlin', new Date('2024-10-27T00:20:00.000Z')),
-    ).toEqual(new Date('2024-10-27T01:15:00.000Z'));
+    ).toEqual(new Date('2024-10-28T01:15:00.000Z'));
     expect(
       nextCronOccurrence('15,30 2 * * *', 'Europe/Berlin', new Date('2024-10-27T00:20:00.000Z')),
     ).toEqual(new Date('2024-10-27T00:30:00.000Z'));
+  });
+
+  it('does not fire the second instance after the first repeated wall-clock time has passed', () => {
+    expect(
+      nextCronOccurrence('0 2 * * *', 'Europe/Berlin', new Date('2024-10-27T00:00:00.000Z')),
+    ).toEqual(new Date('2024-10-28T01:00:00.000Z'));
+    expect(
+      nextCronOccurrence('30 1 * * *', 'America/New_York', new Date('2024-11-03T05:30:00.000Z')),
+    ).toEqual(new Date('2024-11-04T06:30:00.000Z'));
+  });
+
+  it('matches a brute-force UTC minute sweep around fall-back transitions', () => {
+    const cases = [
+      { timezone: 'Europe/Berlin', hour: 2, minute: 0, cron: '0 2 * * *', from: '2024-10-26T21:00:00.000Z', until: '2024-10-27T04:00:00.000Z' },
+      { timezone: 'America/New_York', hour: 1, minute: 30, cron: '30 1 * * *', from: '2024-11-03T03:00:00.000Z', until: '2024-11-03T09:00:00.000Z' },
+    ];
+    for (const scenario of cases) {
+      const start = new Date(new Date(scenario.from).getTime() - 2 * 86_400_000);
+      const end = new Date(new Date(scenario.until).getTime() + 3 * 86_400_000);
+      const reference = bruteForceDailyOccurrences(scenario.timezone, scenario.hour, scenario.minute, start, end);
+      for (let after = new Date(scenario.from); after <= new Date(scenario.until); after = new Date(after.getTime() + 15 * 60_000)) {
+        const expected = reference.find((candidate) => candidate > after);
+        if (!expected) throw new Error('Brute-force reference did not include a future occurrence');
+        expect(nextCronOccurrence(scenario.cron, scenario.timezone, after)).toEqual(expected);
+      }
+    }
+  });
+
+  it('treats day fields that start with an asterisk as wildcards', () => {
+    expect(
+      nextCronOccurrence('0 9 */2 * 1', 'UTC', new Date('2024-01-02T00:00:00.000Z')),
+    ).toEqual(new Date('2024-01-08T09:00:00.000Z'));
+    expect(
+      nextCronOccurrence('0 9 2 * */2', 'UTC', new Date('2024-01-02T10:00:00.000Z')),
+    ).toEqual(new Date('2024-02-02T09:00:00.000Z'));
   });
 
   it('A1: rejects invalid cron expressions and unknown IANA zones', () => {
@@ -93,6 +147,51 @@ describe('routine dispatch and deadlines', () => {
       const [persisted] = await f.db.select().from(schema.routines).where(eq(schema.routines.id, routine.id));
       expect(persisted?.cronExpression).toBe('0 9 * * *');
       expect(persisted?.nextRunAt).toBeNull();
+    } finally { await f.close(); }
+  });
+
+  it('creates a leap-day routine even when the next run is four years away', async () => {
+    const f = await createEngineFixture();
+    try {
+      await f.db.update(schema.organizations).set({ timezone: 'UTC' }).where(eq(schema.organizations.id, f.orgId));
+      const routine = await f.engine.createRoutine({
+        name: 'Leap day', owner: { kind: 'agent', id: f.yardieId }, createdByMemberId: f.memberId,
+        scheduleKind: 'cron', cronExpression: '0 0 29 2 *', taskTitle: 'Do it', taskCriteria: ['Done'],
+        assignee: { kind: 'agent', id: f.yardieId },
+      }, new Date('2024-03-01T00:00:00.000Z'));
+      expect(routine.nextRunAt).toEqual(new Date('2028-02-29T00:00:00.000Z'));
+    } finally { await f.close(); }
+  });
+
+  it('ticks a leap-day schedule and advances to the next leap day', async () => {
+    const f = await createEngineFixture();
+    try {
+      await f.db.update(schema.organizations).set({ timezone: 'UTC' }).where(eq(schema.organizations.id, f.orgId));
+      const routine = await f.engine.createRoutine({
+        name: 'Leap tick', owner: { kind: 'agent', id: f.yardieId }, createdByMemberId: f.memberId,
+        scheduleKind: 'cron', cronExpression: '0 0 29 2 *', taskTitle: 'Do it', taskCriteria: ['Done'],
+        assignee: { kind: 'agent', id: f.yardieId },
+      }, new Date('2024-02-01T00:00:00.000Z'));
+      const result = await f.engine.tickRoutine(routine.id, new Date('2024-02-29T00:01:00.000Z'));
+      expect(result?.scheduledFor).toEqual(new Date('2024-02-29T00:00:00.000Z'));
+      const [persisted] = await f.db.select().from(schema.routines).where(eq(schema.routines.id, routine.id));
+      expect(persisted?.nextRunAt).toEqual(new Date('2028-02-29T00:00:00.000Z'));
+    } finally { await f.close(); }
+  });
+
+  it('catches up a leap-day tick that arrives a few seconds late', async () => {
+    const f = await createEngineFixture();
+    try {
+      await f.db.update(schema.organizations).set({ timezone: 'UTC' }).where(eq(schema.organizations.id, f.orgId));
+      const routine = await f.engine.createRoutine({
+        name: 'Late leap tick', owner: { kind: 'agent', id: f.yardieId }, createdByMemberId: f.memberId,
+        scheduleKind: 'cron', cronExpression: '0 0 29 2 *', taskTitle: 'Do it', taskCriteria: ['Done'],
+        assignee: { kind: 'agent', id: f.yardieId },
+      }, new Date('2024-02-01T00:00:00.000Z'));
+      const result = await f.engine.tickRoutine(routine.id, new Date('2024-02-29T00:00:05.000Z'));
+      expect(result?.scheduledFor).toEqual(new Date('2024-02-29T00:00:00.000Z'));
+      const [persisted] = await f.db.select().from(schema.routines).where(eq(schema.routines.id, routine.id));
+      expect(persisted?.nextRunAt).toEqual(new Date('2028-02-29T00:00:00.000Z'));
     } finally { await f.close(); }
   });
 
@@ -165,6 +264,69 @@ describe('routine dispatch and deadlines', () => {
     } finally { await f.close(); }
   });
 
+  it('returns ValidationError if a routine is paused after the initial manual-run check', async () => {
+    const f = await createEngineFixture();
+    try {
+      const routine = await f.engine.createRoutine({
+        name: 'Paused mid-request', owner: { kind: 'agent', id: f.yardieId }, createdByMemberId: f.memberId,
+        scheduleKind: 'app_event', taskTitle: 'Do it', taskCriteria: ['Done'], assignee: { kind: 'agent', id: f.yardieId },
+      });
+      const transaction = f.db.transaction.bind(f.db);
+      let paused = false;
+      f.db.transaction = (async (callback: Parameters<typeof f.db.transaction>[0], ...args: unknown[]) => {
+        if (!paused) {
+          paused = true;
+          await f.db.update(schema.routines).set({ enabled: false, nextRunAt: null }).where(eq(schema.routines.id, routine.id));
+        }
+        return (transaction as (...values: unknown[]) => Promise<unknown>)(callback, ...args);
+      }) as typeof f.db.transaction;
+
+      await expect(f.engine.runRoutineNow(f.orgId, routine.id)).rejects.toMatchObject({ code: 'ValidationError' });
+    } finally { await f.close(); }
+  });
+
+  it('updates and resumes routines using the row locked inside the transaction', async () => {
+    const f = await createEngineFixture();
+    try {
+      const now = new Date('2024-01-01T00:00:00.000Z');
+      const updateTarget = await f.engine.createRoutine({
+        name: 'Update target', owner: { kind: 'agent', id: f.yardieId }, createdByMemberId: f.memberId,
+        scheduleKind: 'cron', cronExpression: '0 9 * * *', taskTitle: 'Do it', taskCriteria: ['Done'],
+        assignee: { kind: 'agent', id: f.yardieId },
+      }, now);
+      const resumeTarget = await f.engine.createRoutine({
+        name: 'Resume target', owner: { kind: 'agent', id: f.yardieId }, createdByMemberId: f.memberId,
+        scheduleKind: 'cron', cronExpression: '0 9 * * *', taskTitle: 'Do it', taskCriteria: ['Done'],
+        assignee: { kind: 'agent', id: f.yardieId },
+      }, now);
+      await f.engine.pauseRoutine(f.orgId, updateTarget.id);
+      await f.engine.pauseRoutine(f.orgId, resumeTarget.id);
+
+      const transaction = f.db.transaction.bind(f.db);
+      let changedUpdate = false;
+      f.db.transaction = (async (callback: Parameters<typeof f.db.transaction>[0], ...args: unknown[]) => {
+        if (!changedUpdate) {
+          changedUpdate = true;
+          await f.db.update(schema.routines).set({ enabled: false }).where(eq(schema.routines.id, updateTarget.id));
+        }
+        return (transaction as (...values: unknown[]) => Promise<unknown>)(callback, ...args);
+      }) as typeof f.db.transaction;
+      const updated = await f.engine.updateRoutine(f.orgId, updateTarget.id, { cronExpression: '0 10 * * *' });
+      expect(updated.nextRunAt).toBeNull();
+
+      let changedResume = false;
+      f.db.transaction = (async (callback: Parameters<typeof f.db.transaction>[0], ...args: unknown[]) => {
+        if (!changedResume) {
+          changedResume = true;
+          await f.db.update(schema.routines).set({ cronExpression: '0 10 * * *' }).where(eq(schema.routines.id, resumeTarget.id));
+        }
+        return (transaction as (...values: unknown[]) => Promise<unknown>)(callback, ...args);
+      }) as typeof f.db.transaction;
+      const resumed = await f.engine.resumeRoutine(f.orgId, resumeTarget.id, now);
+      expect(resumed.nextRunAt).toEqual(new Date('2024-01-01T10:00:00.000Z'));
+    } finally { await f.close(); }
+  });
+
   it('A3: pause prevents dispatch and resume calculates the next future run', async () => {
     const f = await createEngineFixture();
     try {
@@ -210,6 +372,30 @@ describe('routine dispatch and deadlines', () => {
     } finally { await f.close(); }
   });
 
+  it('does not mark a task reminded if its due date changes after selection', async () => {
+    const f = await createEngineFixture();
+    try {
+      const now = new Date('2024-04-01T12:00:00.000Z');
+      const task = await f.engine.createTask({
+        orgId: f.orgId, author: { kind: 'member', memberId: f.memberId }, title: 'Moved due date', criteria: ['Done'],
+        assignee: { kind: 'member', id: f.memberId }, dueAt: new Date(now.getTime() + 30 * 60_000),
+      });
+      const transaction = f.db.transaction.bind(f.db);
+      let moved = false;
+      f.db.transaction = (async (callback: Parameters<typeof f.db.transaction>[0], ...args: unknown[]) => {
+        if (!moved) {
+          moved = true;
+          await f.db.update(schema.tasks).set({ dueAt: new Date(now.getTime() + 2 * 60 * 60_000) }).where(eq(schema.tasks.id, task.id));
+        }
+        return (transaction as (...values: unknown[]) => Promise<unknown>)(callback, ...args);
+      }) as typeof f.db.transaction;
+
+      expect(await f.engine.processTaskDeadlines(now)).toMatchObject({ reminders: 0 });
+      const [persisted] = await f.db.select().from(schema.tasks).where(eq(schema.tasks.id, task.id));
+      expect(persisted?.remindedAt).toBeNull();
+    } finally { await f.close(); }
+  });
+
   it('escalates routine tasks to their creating member and ignores closed tasks', async () => {
     const f = await createEngineFixture();
     try {
@@ -228,6 +414,22 @@ describe('routine dispatch and deadlines', () => {
     } finally { await f.close(); }
   });
 
+  it('publishes overdue notifications to the origin channel when no member can be notified', async () => {
+    const f = await createEngineFixture();
+    try {
+      const now = new Date('2024-04-01T12:00:00.000Z');
+      const task = await f.engine.createTask({
+        orgId: f.orgId, originChannelId: f.channelId, author: { kind: 'agent', agentId: f.yardieId },
+        title: 'Agent-owned overdue task', criteria: ['Done'], assignee: { kind: 'agent', id: f.yardieId },
+        dueAt: new Date(now.getTime() - 1),
+      });
+      expect(await f.engine.processTaskDeadlines(now)).toMatchObject({ escalated: 1 });
+      expect(f.events).toContainEqual(expect.objectContaining({
+        type: 'notification', memberId: null, kind: 'task_overdue', channelId: f.channelId, taskId: task.id,
+      }));
+    } finally { await f.close(); }
+  });
+
   it('resets the daily budget at midnight in America/Sao_Paulo', async () => {
     const f = await createEngineFixture();
     try {
@@ -237,6 +439,26 @@ describe('routine dispatch and deadlines', () => {
       const second = await f.engine.runRoutineNow(f.orgId, routine.id, new Date('2024-01-02T03:10:00.000Z'));
       expect(first).toMatchObject({ status: 'created' });
       expect(second).toMatchObject({ status: 'created' });
+    } finally { await f.close(); }
+  });
+
+  it('advances the routine after a scheduled run insert conflict', async () => {
+    const f = await createEngineFixture();
+    try {
+      await f.db.update(schema.organizations).set({ timezone: 'UTC' }).where(eq(schema.organizations.id, f.orgId));
+      const routine = await f.engine.createRoutine({
+        name: 'Deduped tick', owner: { kind: 'agent', id: f.yardieId }, createdByMemberId: f.memberId,
+        scheduleKind: 'cron', cronExpression: '0 9 * * *', taskTitle: 'Do it', taskCriteria: ['Done'],
+        assignee: { kind: 'agent', id: f.yardieId },
+      }, new Date('2024-05-01T08:00:00.000Z'));
+      await f.db.insert(schema.routineRuns).values({
+        id: 'existing-scheduled-run', orgId: f.orgId, routineId: routine.id,
+        scheduledFor: new Date('2024-05-01T09:00:00.000Z'), status: 'queued', triggerKind: 'schedule',
+      });
+
+      expect(await f.engine.tickRoutine(routine.id, new Date('2024-05-01T09:01:00.000Z'))).toBeNull();
+      const [persisted] = await f.db.select().from(schema.routines).where(eq(schema.routines.id, routine.id));
+      expect(persisted?.nextRunAt).toEqual(new Date('2024-05-02T09:00:00.000Z'));
     } finally { await f.close(); }
   });
 

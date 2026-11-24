@@ -2545,7 +2545,7 @@ describe('server API', () => {
     await realtime.closeAll();
   }, 20_000);
 
-  it('delivers channel.unread only to the member whose count changed', async () => {
+  it('delivers member and channel notifications only to their intended recipients', async () => {
     const { db, auth, engine, eventBus } = await fixture();
     const owner = await createTestSession(db);
     const { orgId, channelId, memberId } = await addMemberChannel(
@@ -2598,6 +2598,15 @@ describe('server API', () => {
       },
       preview: 'Resposta direta.',
     });
+    await eventBus.publish({
+      type: 'notification',
+      orgId,
+      memberId: null,
+      kind: 'task_overdue',
+      channelId,
+      taskId: 'task-1',
+      title: 'Tarefa atrasada',
+    });
 
     expect(ownerFrames.map((frame) => JSON.parse(frame))).toEqual([
       { type: 'channel.unread', channelId, unread: 3 },
@@ -2613,6 +2622,13 @@ describe('server API', () => {
           role: 'agent',
         },
         preview: 'Resposta direta.',
+      },
+      {
+        type: 'notification',
+        kind: 'task_overdue',
+        channelId,
+        taskId: 'task-1',
+        title: 'Tarefa atrasada',
       },
     ]);
     expect(peerFrames).toEqual([]);
