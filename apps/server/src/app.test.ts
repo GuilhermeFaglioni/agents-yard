@@ -157,6 +157,86 @@ async function addMemberChannel(
 }
 
 describe('server API', () => {
+  it('returns HTTP 400 for invalid routine cron expressions and timezone values', async () => {
+    const { db, app } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId, channelId } = await addMemberChannel(db, owner.user.id, { agent: true });
+    const [agent] = await db.select({ id: schema.agents.id }).from(schema.agents).where(eq(schema.agents.orgId, orgId));
+    const headers = { cookie: owner.cookie, origin: 'http://localhost:3000', 'content-type': 'application/json' };
+    const body = { name: 'Invalid', owner: { kind: 'agent', id: agent!.id }, scheduleKind: 'cron', cronExpression: '1,,2 9 * * *', destinationChannelId: channelId, taskTitle: 'Summarize', taskCriteria: ['Done'], assignee: { kind: 'agent', id: agent!.id } };
+    const badCron = await app.request(`/api/orgs/${orgId}/routines`, { method: 'POST', headers, body: JSON.stringify(body) });
+    expect(badCron.status).toBe(400);
+    await db.update(schema.organizations).set({ timezone: 'Mars/Olympus' }).where(eq(schema.organizations.id, orgId));
+    const badZone = await app.request(`/api/orgs/${orgId}/routines`, { method: 'POST', headers, body: JSON.stringify({ ...body, cronExpression: '0 9 * * *' }) });
+    expect(badZone.status).toBe(400);
+  });
+
+  it('rejects cron edits on non-cron routines', async () => {
+    const { db, app } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId, channelId } = await addMemberChannel(db, owner.user.id, { agent: true });
+    const [agent] = await db.select({ id: schema.agents.id }).from(schema.agents).where(eq(schema.agents.orgId, orgId));
+    const headers = { cookie: owner.cookie, origin: 'http://localhost:3000', 'content-type': 'application/json' };
+    const response = await app.request(`/api/orgs/${orgId}/routines`, { method: 'POST', headers, body: JSON.stringify({ name: 'Event', owner: { kind: 'agent', id: agent!.id }, scheduleKind: 'app_event', destinationChannelId: channelId, taskTitle: 'Summarize', taskCriteria: ['Done'], assignee: { kind: 'agent', id: agent!.id } }) });
+    const routine = (await response.json() as { routine: { id: string } }).routine;
+    const patched = await app.request(`/api/orgs/${orgId}/routines/${routine.id}`, { method: 'PATCH', headers, body: JSON.stringify({ cronExpression: '0 9 * * *' }) });
+    expect(patched.status).toBe(400);
+  });
+
+  it('R14/A3: owner manages routines while ordinary members are read-only', async () => {
+    const { db, app, eventBus } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId, channelId, memberId } = await addMemberChannel(db, owner.user.id, { agent: true });
+    const [agent] = await db.select({ id: schema.agents.id }).from(schema.agents).where(eq(schema.agents.orgId, orgId));
+    const memberSession = await createTestSession(db);
+    await db.insert(schema.members).values({ id: newId(), orgId, userId: memberSession.user.id, role: 'member' });
+    const ownerHeaders = { cookie: owner.cookie, origin: 'http://localhost:3000', 'content-type': 'application/json' };
+    const memberHeaders = { ...ownerHeaders, cookie: memberSession.cookie };
+    const published: unknown[] = [];
+    await eventBus.subscribe((event) => { published.push(event); });
+    const denied = await app.request(`/api/orgs/${orgId}/routines`, { method: 'POST', headers: memberHeaders, body: JSON.stringify({}) });
+    expect(denied.status).toBe(403);
+    const created = await app.request(`/api/orgs/${orgId}/routines`, { method: 'POST', headers: ownerHeaders, body: JSON.stringify({ name: 'Daily', owner: { kind: 'agent', id: agent!.id }, scheduleKind: 'cron', cronExpression: '0 9 * * *', destinationChannelId: channelId, taskTitle: 'Summarize', taskCriteria: ['Post the summary'], assignee: { kind: 'agent', id: agent!.id } }) });
+    expect(created.status).toBe(201);
+    const { routine } = await created.json() as { routine: { id: string; timezone: string; createdByMemberId: string } };
+    expect(routine.timezone).toBe('UTC');
+    expect(routine.createdByMemberId).toBe(memberId);
+    expect(published).toContainEqual({ type: 'routine.updated', orgId, routineId: routine.id });
+    const read = await app.request(`/api/orgs/${orgId}/routines`, { headers: memberHeaders });
+    expect(read.status).toBe(200);
+    expect((await read.json() as { routines: unknown[] }).routines).toHaveLength(1);
+    const run = await app.request(`/api/orgs/${orgId}/routines/${routine.id}/run`, { method: 'POST', headers: ownerHeaders });
+    expect(run.status).toBe(202);
+    expect(published).toContainEqual(expect.objectContaining({ type: 'routine.run', routineId: routine.id, status: 'created' }));
+    expect((await app.request(`/api/orgs/${orgId}/routines/${routine.id}/pause`, { method: 'POST', headers: ownerHeaders })).status).toBe(200);
+    expect((await app.request(`/api/orgs/${orgId}/routines/${routine.id}/resume`, { method: 'POST', headers: ownerHeaders })).status).toBe(200);
+  });
+
+  it('enforces owner-only routine mutations and organization scoping across routine endpoints', async () => {
+    const { db, app } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId, channelId } = await addMemberChannel(db, owner.user.id, { agent: true });
+    const [agent] = await db.select({ id: schema.agents.id }).from(schema.agents).where(eq(schema.agents.orgId, orgId));
+    const member = await createTestSession(db);
+    await db.insert(schema.members).values({ id: newId(), orgId, userId: member.user.id, role: 'member' });
+    const [foreignOrg] = await db.insert(schema.organizations).values({ id: newId(), name: 'Foreign', slug: newId() }).returning();
+    const ownerHeaders = { cookie: owner.cookie, origin: 'http://localhost:3000', 'content-type': 'application/json' };
+    const memberHeaders = { ...ownerHeaders, cookie: member.cookie };
+    const create = await app.request(`/api/orgs/${orgId}/routines`, { method: 'POST', headers: ownerHeaders, body: JSON.stringify({ name: 'Routine', owner: { kind: 'agent', id: agent!.id }, scheduleKind: 'app_event', destinationChannelId: channelId, taskTitle: 'Task', taskCriteria: ['Done'], assignee: { kind: 'agent', id: agent!.id } }) });
+    const { routine } = await create.json() as { routine: { id: string } };
+    const path = `/api/orgs/${orgId}/routines/${routine.id}`;
+    const memberRequests: [string, string, string?][] = [
+      ['GET', path], ['PATCH', path, '{}'], ['DELETE', path], ['POST', `${path}/pause`], ['POST', `${path}/resume`], ['POST', `${path}/run`], ['GET', `${path}/runs`],
+    ];
+    for (const [method, url, body] of memberRequests) {
+      const response = await app.request(url, { method, headers: memberHeaders, ...(body ? { body } : {}) });
+      expect(response.status).toBe(method === 'GET' ? 200 : 403);
+    }
+    for (const [method, suffix, body] of [['GET', '', undefined], ['PATCH', '', '{}'], ['DELETE', '', undefined], ['POST', '/pause', undefined], ['POST', '/resume', undefined], ['POST', '/run', undefined], ['GET', '/runs', undefined]] as const) {
+      const response = await app.request(`/api/orgs/${foreignOrg!.id}/routines/${routine.id}${suffix}`, { method, headers: ownerHeaders, ...(body ? { body } : {}) });
+      expect(response.status).toBe(403);
+    }
+  });
   it('installs a trusted CLI with agent links and exposes linkedAgentIds', async () => {
     const previousKey = process.env.SECRETS_KEY;
     process.env.SECRETS_KEY = Buffer.alloc(32, 17).toString('base64');
@@ -2465,7 +2545,7 @@ describe('server API', () => {
     await realtime.closeAll();
   }, 20_000);
 
-  it('delivers channel.unread only to the member whose count changed', async () => {
+  it('delivers member and channel notifications only to their intended recipients', async () => {
     const { db, auth, engine, eventBus } = await fixture();
     const owner = await createTestSession(db);
     const { orgId, channelId, memberId } = await addMemberChannel(
@@ -2518,6 +2598,15 @@ describe('server API', () => {
       },
       preview: 'Resposta direta.',
     });
+    await eventBus.publish({
+      type: 'notification',
+      orgId,
+      memberId: null,
+      kind: 'task_overdue',
+      channelId,
+      taskId: 'task-1',
+      title: 'Tarefa atrasada',
+    });
 
     expect(ownerFrames.map((frame) => JSON.parse(frame))).toEqual([
       { type: 'channel.unread', channelId, unread: 3 },
@@ -2533,6 +2622,13 @@ describe('server API', () => {
           role: 'agent',
         },
         preview: 'Resposta direta.',
+      },
+      {
+        type: 'notification',
+        kind: 'task_overdue',
+        channelId,
+        taskId: 'task-1',
+        title: 'Tarefa atrasada',
       },
     ]);
     expect(peerFrames).toEqual([]);

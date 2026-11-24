@@ -196,7 +196,18 @@ type Engine = {
       assignee: { kind: 'agent' | 'team' | 'member'; id: string };
       criteria?: string[];
     }[];
+    dueAt?: Date | null;
+    reminderOffsetMinutes?: number;
+    followUp?: 'live' | 'checkups' | 'result_only';
+    followUpInterval?: 5 | 15 | 30 | 60;
   }) => Promise<TaskDTO>;
+  createRoutine: (input: import('@agents-yard/engine').RoutineCreate) => Promise<typeof schema.routines.$inferSelect>;
+  listRoutines: (orgId: string) => Promise<(typeof schema.routines.$inferSelect)[]>;
+  updateRoutine: (orgId: string, routineId: string, patch: Partial<Pick<import('@agents-yard/engine').RoutineCreate, 'name' | 'cronExpression' | 'destinationChannelId' | 'taskTitle' | 'taskDescription' | 'taskCriteria' | 'assignee' | 'followUp' | 'followUpInterval' | 'dailyLimit'>>) => Promise<typeof schema.routines.$inferSelect | undefined>;
+  pauseRoutine: (orgId: string, routineId: string) => Promise<typeof schema.routines.$inferSelect>;
+  resumeRoutine: (orgId: string, routineId: string) => Promise<typeof schema.routines.$inferSelect>;
+  deleteRoutine: (orgId: string, routineId: string) => Promise<typeof schema.routines.$inferSelect>;
+  runRoutineNow: (orgId: string, routineId: string) => Promise<unknown>;
   listTasks: (input: {
     orgId: string;
     channelId?: string;
@@ -410,6 +421,10 @@ const taskStatusInput = z.enum([
 const taskCreateInput = z
   .object({
     title: z.string(),
+    dueAt: z.string().datetime().nullable().optional(),
+    reminderOffsetMinutes: z.number().int().min(1).max(10080).optional(),
+    followUp: z.enum(['live', 'checkups', 'result_only']).optional(),
+    followUpInterval: z.union([z.literal(5), z.literal(15), z.literal(30), z.literal(60)]).optional(),
     description: z.string().optional(),
     criteria: z.array(z.string()),
     assignee: z
@@ -454,6 +469,8 @@ const taskSubmissionInput = z
 const taskEditInput = z
   .object({
     title: z.string().trim().min(1).max(200).optional(),
+    dueAt: z.string().datetime().nullable().optional(),
+    reminderOffsetMinutes: z.number().int().min(1).max(10080).optional(),
     description: z.string().max(20_000).optional(),
     criteria: z
       .array(
@@ -467,6 +484,20 @@ const taskEditInput = z
   })
   .strict()
   .refine((patch) => Object.keys(patch).length > 0);
+const routineCreateInput = z.object({
+  name: z.string().trim().min(1).max(120),
+  owner: z.object({ kind: z.enum(['agent', 'team']), id: z.string().min(1) }).strict(),
+  scheduleKind: z.enum(['cron', 'webhook', 'app_event']),
+  cronExpression: z.string().max(120).nullable().optional(),
+  destinationChannelId: z.string().min(1).nullable().optional(),
+  taskTitle: z.string().trim().min(1).max(200), taskDescription: z.string().max(20_000).optional(),
+  taskCriteria: z.array(z.string().trim().min(1).max(500)).min(1).max(20),
+  assignee: z.object({ kind: z.enum(['agent', 'team']), id: z.string().min(1) }).strict(),
+  followUp: z.enum(['live', 'checkups', 'result_only']).optional(),
+  followUpInterval: z.union([z.literal(5), z.literal(15), z.literal(30), z.literal(60)]).optional(),
+  dailyLimit: z.number().int().min(1).max(1000).optional(),
+}).strict();
+const routinePatchInput = routineCreateInput.partial().omit({ owner: true, scheduleKind: true }).strict().refine((patch) => Object.keys(patch).length > 0);
 const skillScope = z.enum(['workspace', 'teams', 'agents']);
 const skillCreateInput = z
   .object({
@@ -527,6 +558,7 @@ export function createApp({
   const app = new Hono<{ Variables: { session: Session } }>();
   const publishTeamEvent = (event: EventReference) =>
     eventBus?.publish(event) ?? Promise.resolve();
+  const publishRoutineUpdated = (orgId: string, routineId: string) => publishTeamEvent({ type: 'routine.updated', orgId, routineId });
   app.get('/api/health', (c) => c.json({ status: 'ok' }));
   app.on(['GET', 'POST'], '/api/auth/*', (c) => auth.handler(c.req.raw));
   app.use('/api/*', async (c, next) => {
@@ -565,6 +597,8 @@ export function createApp({
         .toLowerCase();
       const bodylessTaskCancel =
         c.req.method === 'POST' && /\/tasks\/[^/]+\/cancel$/.test(c.req.path);
+      const bodylessRoutineAction = c.req.method === 'POST' && /\/routines\/[^/]+\/(pause|resume|run)$/.test(c.req.path);
+      const bodylessRoutineDelete = c.req.method === 'DELETE' && /\/routines\/[^/]+$/.test(c.req.path);
       const bodylessTeamMember =
         /\/teams\/[^/]+\/members\/[^/]+$/.test(c.req.path) &&
         (c.req.method === 'POST' || c.req.method === 'DELETE');
@@ -581,6 +615,8 @@ export function createApp({
       if (
         contentType !== 'application/json' &&
         !bodylessTaskCancel &&
+        !bodylessRoutineAction &&
+        !bodylessRoutineDelete &&
         !bodylessTeamMember &&
         !bodylessTeamDelete &&
         !bodylessChannelMemberDelete &&
@@ -868,14 +904,18 @@ export function createApp({
           ? 400
           : error.code === 'NotFound'
             ? 404
-            : 403;
+            : error.code === 'Conflict'
+              ? 409
+              : 403;
       const code =
         error.code === 'ValidationError'
           ? 'invalid_body'
           : error.code === 'NotFound'
             ? 'not_found'
-            : 'not_member';
-      return c.json({ error: { code, message: error.message } }, status as 400);
+            : error.code === 'Conflict'
+              ? 'conflict'
+              : 'not_member';
+      return c.json({ error: { code, message: error.message } }, status as 400 | 403 | 404 | 409);
     }
     if (error instanceof GatewayError) {
       const code =
@@ -1321,6 +1361,74 @@ export function createApp({
     });
     return c.body(null, 204);
   });
+  app.get('/api/orgs/:orgId/routines', async (c) => {
+    const orgId = c.req.param('orgId');
+    await requireOrg(orgId, c.get('session').user.id);
+    return c.json({ routines: await engine.listRoutines(orgId) });
+  });
+  app.post('/api/orgs/:orgId/routines', async (c) => {
+    const orgId = c.req.param('orgId');
+    const member = await requireOwner(orgId, c.get('session').user.id);
+    const body = routineCreateInput.safeParse(await c.req.json().catch(() => null));
+    if (!body.success) throw new HttpError(400, 'invalid_body', 'Invalid routine');
+    const input = Object.fromEntries(Object.entries(body.data).filter(([, value]) => value !== undefined)) as Omit<import('@agents-yard/engine').RoutineCreate, 'createdByMemberId'>;
+    const routine = await engine.createRoutine({ ...input, createdByMemberId: member.id });
+    await publishRoutineUpdated(orgId, routine.id);
+    return c.json({ routine }, 201);
+  });
+  app.get('/api/orgs/:orgId/routines/:routineId', async (c) => {
+    const orgId = c.req.param('orgId');
+    await requireOrg(orgId, c.get('session').user.id);
+    const routine = (await engine.listRoutines(orgId)).find(({ id }) => id === c.req.param('routineId'));
+    if (!routine) throw new HttpError(404, 'not_found', 'Routine not found');
+    return c.json({ routine });
+  });
+  app.patch('/api/orgs/:orgId/routines/:routineId', async (c) => {
+    const orgId = c.req.param('orgId');
+    await requireOwner(orgId, c.get('session').user.id);
+    const body = routinePatchInput.safeParse(await c.req.json().catch(() => null));
+    if (!body.success) throw new HttpError(400, 'invalid_body', 'Invalid routine');
+    const patch = Object.fromEntries(Object.entries(body.data).filter(([, value]) => value !== undefined)) as Parameters<typeof engine.updateRoutine>[2];
+    const routine = await engine.updateRoutine(orgId, c.req.param('routineId'), patch);
+    if (!routine) throw new HttpError(404, 'not_found', 'Routine not found');
+    await publishRoutineUpdated(orgId, routine.id);
+    return c.json({ routine });
+  });
+  app.delete('/api/orgs/:orgId/routines/:routineId', async (c) => {
+    const orgId = c.req.param('orgId');
+    await requireOwner(orgId, c.get('session').user.id);
+    const routine = await engine.deleteRoutine(orgId, c.req.param('routineId'));
+    await publishRoutineUpdated(orgId, routine.id);
+    return c.json({ routine });
+  });
+  app.post('/api/orgs/:orgId/routines/:routineId/pause', async (c) => {
+    const orgId = c.req.param('orgId');
+    await requireOwner(orgId, c.get('session').user.id);
+    const routine = await engine.pauseRoutine(orgId, c.req.param('routineId'));
+    await publishRoutineUpdated(orgId, routine.id);
+    return c.json({ routine });
+  });
+  app.post('/api/orgs/:orgId/routines/:routineId/resume', async (c) => {
+    const orgId = c.req.param('orgId');
+    await requireOwner(orgId, c.get('session').user.id);
+    const routine = await engine.resumeRoutine(orgId, c.req.param('routineId'));
+    await publishRoutineUpdated(orgId, routine.id);
+    return c.json({ routine });
+  });
+  app.post('/api/orgs/:orgId/routines/:routineId/run', async (c) => {
+    const orgId = c.req.param('orgId');
+    await requireOwner(orgId, c.get('session').user.id);
+    return c.json({ run: await engine.runRoutineNow(orgId, c.req.param('routineId')) }, 202);
+  });
+  app.get('/api/orgs/:orgId/routines/:routineId/runs', async (c) => {
+    const orgId = c.req.param('orgId');
+    await requireOrg(orgId, c.get('session').user.id);
+    const routineId = c.req.param('routineId');
+    const [routine] = await db.select({ id: schema.routines.id }).from(schema.routines).where(and(eq(schema.routines.id, routineId), eq(schema.routines.orgId, orgId), isNull(schema.routines.deletedAt)));
+    if (!routine) throw new HttpError(404, 'not_found', 'Routine not found');
+    const runs = await db.select().from(schema.routineRuns).where(and(eq(schema.routineRuns.orgId, orgId), eq(schema.routineRuns.routineId, routineId))).orderBy(desc(schema.routineRuns.createdAt)).limit(100);
+    return c.json({ runs });
+  });
   app.get('/api/orgs/:orgId/tasks', async (c) => {
     const orgId = c.req.param('orgId');
     const member = await requireOrg(orgId, c.get('session').user.id);
@@ -1531,6 +1639,10 @@ export function createApp({
       title: body.data.title,
       criteria: body.data.criteria,
       assignee: body.data.assignee,
+      ...(body.data.dueAt !== undefined ? { dueAt: body.data.dueAt ? new Date(body.data.dueAt) : null } : {}),
+      ...(body.data.reminderOffsetMinutes !== undefined ? { reminderOffsetMinutes: body.data.reminderOffsetMinutes } : {}),
+      ...(body.data.followUp ? { followUp: body.data.followUp } : {}),
+      ...(body.data.followUpInterval ? { followUpInterval: body.data.followUpInterval } : {}),
       ...(body.data.originChannelId
         ? { originChannelId: body.data.originChannelId }
         : {}),
@@ -1639,6 +1751,8 @@ export function createApp({
       taskId: c.req.param('taskId'),
       memberId: member.id,
       patch: {
+        ...(body.data.dueAt !== undefined ? { dueAt: body.data.dueAt ? new Date(body.data.dueAt) : null } : {}),
+        ...(body.data.reminderOffsetMinutes !== undefined ? { reminderOffsetMinutes: body.data.reminderOffsetMinutes } : {}),
         ...(body.data.title !== undefined ? { title: body.data.title } : {}),
         ...(body.data.description !== undefined
           ? { description: body.data.description }

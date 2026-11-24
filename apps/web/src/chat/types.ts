@@ -376,7 +376,7 @@ export type DmNotificationEvent = {
 /** Passo 7.16: a tarefa raiz chegou a um estado final (privada ao destinatário). */
 export type TaskNotificationEvent = {
   type: 'notification';
-  kind: 'task_done' | 'task_blocked' | 'task_cancelled';
+  kind: 'task_done' | 'task_blocked' | 'task_cancelled' | 'task_due' | 'task_overdue';
   channelId: string | null;
   taskId: string;
   title: string;

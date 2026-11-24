@@ -55,8 +55,9 @@ const gateway = createToolGateway({
           taskId: event.taskId,
           questionId: event.question.id,
         });
-      if (event.type === 'task.updated' || event.type === 'task.event')
+      if (event.type === 'task.updated' || event.type === 'task.event' || event.type === 'task.overdue')
         return eventBus.publish(event);
+      if (event.type === 'routine.run') return eventBus.publish(event);
       if (event.type === 'channel.unread' || event.type === 'notification')
         return eventBus.publish(event);
       if (event.type === 'channel.created' || event.type === 'message.created')
@@ -180,6 +181,10 @@ const runtime = await startServerRuntime({
   concurrency: env.WORKER_CONCURRENCY,
   migrations: async () => {
     await runMigrations({ pgPool: pool });
+    const firstTick = new Date(Math.floor(Date.now() / 60_000) * 60_000 + 1_000);
+    await db.transaction((tx) => queue.enqueue(tx, {
+      name: 'maintenance.tick', payload: {}, jobKey: `maintenance:${firstTick.toISOString()}`, priority: 2, runAt: firstTick,
+    }));
     // LISTEN pronto antes de servir: nenhum NOTIFY se perde na subida.
     await (realtime.ready as Promise<unknown>);
   },

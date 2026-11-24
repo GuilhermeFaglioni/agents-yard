@@ -158,3 +158,15 @@ it('01-A1: 0021 stores MCP/CLI credentials only in secret ciphertext columns', a
     await db.$client.close();
   }
 });
+
+it('A1: 0026 adds routine, due date, follow-up, and overdue storage contracts', async () => {
+  const db = await createTestDb();
+  try {
+    const columns = await db.execute(sql`select table_name, column_name from information_schema.columns where table_schema = 'public' and (table_name, column_name) in (('organizations','timezone'), ('tasks','due_at'), ('tasks','reminded_at'), ('tasks','overdue_at'), ('tasks','follow_up'), ('tasks','follow_up_interval'), ('tasks','origin_kind'), ('tasks','origin_id'), ('tasks','event_depth'), ('agents','default_follow_up'), ('agents','default_follow_up_interval'))`);
+    expect((columns as { rows: unknown[] }).rows).toHaveLength(11);
+    const tables = await db.execute(sql`select table_name from information_schema.tables where table_schema = 'public' and table_name in ('routines', 'routine_runs')`);
+    expect((tables as { rows: unknown[] }).rows).toHaveLength(2);
+    const indexes = await db.execute(sql`select indexname from pg_indexes where schemaname = 'public' and indexname in ('tasks_due_at_index', 'tasks_overdue_at_index', 'routines_org_enabled_next_run_index', 'routine_runs_status_scheduled_index')`);
+    expect((indexes as { rows: unknown[] }).rows).toHaveLength(4);
+  } finally { await db.$client.close(); }
+});

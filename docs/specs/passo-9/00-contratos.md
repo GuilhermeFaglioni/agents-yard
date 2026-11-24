@@ -13,6 +13,7 @@ anteriores. Dados existentes conservam comportamento.
 **R1 — Tarefas e agentes.** Acrescentar:
 
 - `tasks.due_at timestamptz null`, `reminded_at timestamptz null`, `overdue_at timestamptz null`;
+- `tasks.reminder_offset_minutes integer not null default 60`, permitido de 1 a 10080;
 - `tasks.follow_up text not null default 'live'`, permitido `live|checkups|result_only`;
 - `tasks.follow_up_interval integer not null default 15`, permitido `5|15|30|60`;
 - `tasks.origin_kind text not null default 'manual'`, permitido `manual|routine|webhook|app_event|agent`;
@@ -113,8 +114,9 @@ em `teams.ts`; publicar por outbox/Graphile para não perder evento em crash. Ca
 mesmo teto diário R6. Nenhum evento pode disparar uma rotina recursivamente além desses limites.
 
 **R9 — Prazos.** Worker Graphile periódico consulta tarefas ativas com prazo. Lembrete ao
-responsável em `due_at - reminder_offset`, padrão 1 hora e configuração futura por tarefa (offset
-positivo); `reminded_at` torna entrega idempotente. Ao primeiro tick posterior ao vencimento,
+responsável em `due_at - reminder_offset_minutes`, offset positivo configurável por tarefa, padrão
+60 minutos e limitado a 1..10080; `reminded_at` torna entrega idempotente. Alterar prazo ou offset
+limpa `reminded_at` e `overdue_at` para recalcular. Ao primeiro tick posterior ao vencimento,
 marcar `overdue_at`, persistir evento `task.overdue` e enviar notificação ao criador com link da
 tarefa; se criador for agente, notificar membro criador quando houver, senão canal de origem.
 Prazos iguais ou menores que agora podem ser criados sem lembrete prévio e escalam no primeiro
@@ -189,8 +191,8 @@ segredos. Erros seguem `{error:{code,message}}`.
 - `GET/POST /agents/:agentId/rules`, `PATCH/DELETE /agents/:agentId/rules/:ruleId`.
 - `GET/POST /skills`, `GET/PATCH/DELETE /skills/:skillId`,
   `PUT /skills/:skillId/agents` com `{agentIds:string[]}` substitutivo.
-- Tarefas: `POST/PATCH /tasks` aceitam `dueAt`, `followUp`, `followUpInterval`; DTOs retornam
-  `dueAt`, `overdueAt`, `originKind`, `followUp`, intervalo.
+- Tarefas: `POST/PATCH /tasks` aceitam `dueAt`, `reminderOffsetMinutes` (1..10080), `followUp`, `followUpInterval`; DTOs retornam
+  `dueAt`, `overdueAt`, `reminderOffsetMinutes`, `originKind`, `followUp`, intervalo.
 - Agente: PATCH aceita `defaultFollowUp` e `defaultFollowUpInterval`.
 - Negação: `POST /approvals/:approvalId/decision` aceita `rememberRule` opcional.
 
