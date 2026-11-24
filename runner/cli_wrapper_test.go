@@ -273,6 +273,15 @@ func TestCLIProxyDialFailureIsClear(t *testing.T) {
 	if err == nil || err.Error() != "CLI proxy unavailable in this sandbox" {
 		t.Fatalf("dial error = %v, want clear sandbox-unavailable error", err)
 	}
+	if !strings.Contains(stderr.String(), "CLI proxy unavailable in this sandbox") {
+		t.Fatalf("stderr = %q, want clear message", stderr.String())
+	}
+}
+
+func TestVoltaShimIsShared(t *testing.T) {
+	if !hasSharedCLIShim("/Users/x/.volta/bin/volta-shim", "vercel") {
+		t.Fatal("volta-shim must be treated as a shared shim")
+	}
 }
 
 func TestCLIWrapperRejectsGlobMetacharactersInRunnerHome(t *testing.T) {
