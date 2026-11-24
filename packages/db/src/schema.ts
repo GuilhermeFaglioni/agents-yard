@@ -180,15 +180,27 @@ export const machines = pgTable('machines', {
   lastSeenAt: timestamp('last_seen_at', { withTimezone: true }),
   createdAt: createdAt(),
 });
-export const gitWorktreeCleanups = pgTable('git_worktree_cleanups', {
-  orgId: text('org_id').notNull().references(() => organizations.id),
-  machineId: text('machine_id').notNull().references(() => machines.id),
+export const gitWorktreeCleanups = pgTable(
+  'git_worktree_cleanups',
+  {
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id),
+    machineId: text('machine_id')
+      .notNull()
+      .references(() => machines.id),
   teamId: text('team_id').notNull(),
   rootTaskId: text('root_task_id').notNull(),
   attempts: integer('attempts').notNull().default(0),
-  retryAt: timestamp('retry_at', { withTimezone: true }).notNull().defaultNow(),
+    retryAt: timestamp('retry_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
   createdAt: createdAt(),
-}, (table) => [primaryKey({ columns: [table.orgId, table.teamId, table.rootTaskId] })]);
+  },
+  (table) => [
+    primaryKey({ columns: [table.orgId, table.teamId, table.rootTaskId] }),
+  ],
+);
 export const agents = pgTable(
   'agents',
   {
@@ -508,7 +520,47 @@ export const skillFiles = pgTable(
     unique('skill_files_skill_name_unique').on(table.skillId, table.name),
     check(
       'skill_files_content_size_check',
-      sql`octet_length(${table.content}) <= 10485760`,
+      sql`octet_length(${table.content}) <= 262144`,
+    ),
+  ],
+);
+export const agentRules = pgTable(
+  'agent_rules',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    agentId: text('agent_id')
+      .notNull()
+      .references(() => agents.id, { onDelete: 'cascade' }),
+    text: text('text').notNull(),
+    authorMemberId: text('author_member_id')
+      .notNull()
+      .references(() => members.id, { onDelete: 'cascade' }),
+    source: text('source').notNull(),
+    sourceId: text('source_id'),
+    createdAt: createdAt(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index('agent_rules_org_agent_created_idx').on(
+      table.orgId,
+      table.agentId,
+      table.createdAt,
+    ),
+    uniqueIndex('agent_rules_tool_grant_unique')
+      .on(table.agentId, table.sourceId)
+      .where(sql`${table.source} = 'tool' and ${table.sourceId} is not null`),
+    check(
+      'agent_rules_text_length_check',
+      sql`length(trim(${table.text})) between 1 and 500`,
+    ),
+    check(
+      'agent_rules_source_check',
+      sql`${table.source} in ('approval_denial', 'human_message', 'tool')`,
     ),
   ],
 );

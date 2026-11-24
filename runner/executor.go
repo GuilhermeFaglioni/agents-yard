@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -37,7 +36,9 @@ type brainTurnWire struct {
 	Tools           []string                     `json:"tools,omitempty"`
 	CWD             string                       `json:"cwd"`
 	AddDirs         []string                     `json:"addDirs,omitempty"`
+	Rules           []ruleWire                   `json:"rules,omitempty"`
 	Skills          []skillWire                  `json:"skills,omitempty"`
+	FollowUp        followUpWire                 `json:"followUp"`
 	McpServers      []mcpServerWire              `json:"mcpServers,omitempty"`
 	Env             map[string]map[string]string `json:"env,omitempty"`
 	CliTools        []cliToolWire                `json:"cliTools,omitempty"`
@@ -69,16 +70,24 @@ type trustedToolsWire struct {
 }
 
 type skillWire struct {
-	ID                   string          `json:"id"`
-	Name                 string          `json:"name"`
-	WhenToUse            string          `json:"whenToUse"`
-	InstructionsMarkdown string          `json:"instructionsMarkdown"`
-	Files                []skillFileWire `json:"files"`
+	ID        string          `json:"id"`
+	Name      string          `json:"name"`
+	WhenToUse string          `json:"whenToUse"`
+	Files     []skillFileWire `json:"files"`
 }
 
 type skillFileWire struct {
-	Name          string `json:"name"`
-	ContentBase64 string `json:"contentBase64"`
+	Path    string `json:"path"`
+	Content string `json:"content"`
+}
+
+type ruleWire struct {
+	ID   string `json:"id"`
+	Text string `json:"text"`
+}
+type followUpWire struct {
+	Mode            string `json:"mode"`
+	IntervalMinutes int    `json:"intervalMinutes"`
 }
 
 type brainAgentWire struct {
@@ -350,21 +359,25 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 			}
 			for _, skill := range turn.Skills {
 				files := make([]workspace.SkillFile, 0, len(skill.Files))
+				instructions := ""
 				for _, file := range skill.Files {
-					if len(file.ContentBase64) > 13_981_016 {
-						return failTurn("protocol", "skill attachment exceeds 10 MiB", false)
+					if len(file.Content) > 256*1024 {
+						return failTurn("protocol", "skill file exceeds 256 KiB", false)
 					}
-					contents, err := base64.StdEncoding.Strict().DecodeString(file.ContentBase64)
-					if err != nil {
-						return failTurn("protocol", "skill attachment is not valid base64", false)
+					if file.Path == "SKILL.md" {
+						instructions = file.Content
+						continue
 					}
-					files = append(files, workspace.SkillFile{Name: file.Name, Contents: contents})
+					files = append(files, workspace.SkillFile{Name: file.Path, Contents: []byte(file.Content)})
+				}
+				if instructions == "" {
+					return failTurn("protocol", "skill is missing SKILL.md", false)
 				}
 				skillDir, err := workspace.MaterializeSkill(
 					runnerHome,
 					turn.OrgID,
 					skill.ID,
-					skill.InstructionsMarkdown,
+					instructions,
 					files,
 				)
 				if err != nil {

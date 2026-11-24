@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 const MaxFileBytes = 10 * 1024 * 1024
@@ -282,9 +283,10 @@ func MaterializeSkill(home, orgID, skillID, instructions string, files []SkillFi
 	if !safeID.MatchString(skillID) {
 		return "", fileError("invalid_path", "invalid skill id")
 	}
-	if len(instructions) > MaxFileBytes {
-		return "", fileError("too_large", "skill instructions exceed 10 MiB")
+	if len(instructions) > 64*1024 {
+		return "", fileError("too_large", "skill instructions exceed 64 KiB")
 	}
+	if len(files) > 100 { return "", fileError("too_large", "skill has too many files") }
 	if err := EnsureOrg(home, orgID); err != nil {
 		return "", err
 	}
@@ -303,6 +305,7 @@ func MaterializeSkill(home, orgID, skillID, instructions string, files []SkillFi
 		return "", err
 	}
 	seen := map[string]struct{}{"skill.md": {}}
+	totalBytes := len(instructions)
 	for _, file := range files {
 		parts, err := skillPathParts(file.Name)
 		if err != nil {
@@ -313,9 +316,12 @@ func MaterializeSkill(home, orgID, skillID, instructions string, files []SkillFi
 			return "", fileError("invalid_path", "duplicate skill file name")
 		}
 		seen[key] = struct{}{}
-		if len(file.Contents) > MaxFileBytes {
-			return "", fileError("too_large", "skill file exceeds 10 MiB")
+		if len(file.Contents) > 256*1024 {
+			return "", fileError("too_large", "skill file exceeds 256 KiB")
 		}
+		totalBytes += len(file.Contents)
+		if totalBytes > 1024*1024 { return "", fileError("too_large", "skill files exceed 1 MiB") }
+		if !utf8.Valid(file.Contents) || strings.IndexByte(string(file.Contents), 0) >= 0 { return "", fileError("invalid_path", "skill files must be UTF-8 text") }
 		targetRoot := root
 		for _, part := range parts[:len(parts)-1] {
 			targetRoot = filepath.Join(targetRoot, part)

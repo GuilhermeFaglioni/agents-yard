@@ -22,7 +22,9 @@ export interface Brain {
   run(turn: BrainTurn, signal: AbortSignal): AsyncIterable<BrainEvent>;
 }
 /** BrainTurn always includes toolToken; new engine turns also include turnCtx. */
-export type BrainTurn = BrainTurnWire & {
+export type BrainTurn = Omit<BrainTurnWire, 'followUp'> & {
+  followUp?: BrainTurnWire['followUp'];
+} & {
   orgId: string;
   turnCtx?: TurnCtx;
   devWorktree?: {
@@ -243,6 +245,12 @@ export type MemberRef =
     };
 export type EngineEvent =
   | RunStepEvent
+  | {
+      type: 'agent.rule.updated';
+      orgId: string;
+      agentId: string;
+      ruleId: string;
+    }
   | { type: 'mcp_oauth.updated'; orgId: string; mcpServerId: string }
   | {
       type: 'channel.created';
@@ -382,5 +390,9 @@ export type EngineDeps = {
     ): Promise<() => Promise<void>>;
   };
   cancelTaskRuns?: (runIds: string[]) => void;
-  cleanupDevWorktree?: (orgId: string, teamId: string, rootTaskId: string) => Promise<void>;
+  cleanupDevWorktree?: (
+    orgId: string,
+    teamId: string,
+    rootTaskId: string,
+  ) => Promise<void>;
 };

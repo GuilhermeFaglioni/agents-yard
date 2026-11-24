@@ -202,7 +202,17 @@ export function createMachineHub({
 }: {
   db: Db;
   mcpCall?: (call: McpCall, turn: BrainTurn) => Promise<McpResult> | McpResult;
-  cliAuthorize?: (request: { runId: string; turnSeq: number; cliToolId: string; argv: string[]; cwd: string; home: string }, turn: BrainTurn) => Promise<boolean> | boolean;
+  cliAuthorize?: (
+    request: {
+      runId: string;
+      turnSeq: number;
+      cliToolId: string;
+      argv: string[];
+      cwd: string;
+      home: string;
+    },
+    turn: BrainTurn,
+  ) => Promise<boolean> | boolean;
   publishEvent?: (event: EventReference) => Promise<void>;
   clock?: () => Date;
   timers?: Timers;
@@ -279,22 +289,34 @@ export function createMachineHub({
     });
   }
   async function canonicalMachineId(orgId: string): Promise<string | null> {
-    const [machine] = await db.select({ id: schema.machines.id }).from(schema.machines)
+    const [machine] = await db
+      .select({ id: schema.machines.id })
+      .from(schema.machines)
       .where(eq(schema.machines.orgId, orgId))
       .orderBy(asc(schema.machines.createdAt), asc(schema.machines.id));
     return machine?.id ?? null;
   }
   async function gitWorktreeOperation(
     orgId: string,
-    operation: Omit<GitWorktreeCreate, 'id' | 'orgId'> | Omit<GitWorktreeRemove, 'id' | 'orgId'>,
+    operation:
+      | Omit<GitWorktreeCreate, 'id' | 'orgId'>
+      | Omit<GitWorktreeRemove, 'id' | 'orgId'>,
     requestedMachineId?: string,
   ): Promise<GitWorktreeResult> {
-    const machines = await db.select({ id: schema.machines.id }).from(schema.machines)
+    const machines = await db
+      .select({ id: schema.machines.id })
+      .from(schema.machines)
       .where(eq(schema.machines.orgId, orgId))
       .orderBy(asc(schema.machines.createdAt), asc(schema.machines.id));
     const machineId = requestedMachineId ?? machines[0]?.id;
     const socket = machineId ? sockets.get(machineId) : undefined;
-    if (!machineId || !socket || closed.has(socket) || orgForSocket.get(socket) !== orgId || protocolForSocket.get(socket) !== PROTOCOL_VERSION)
+    if (
+      !machineId ||
+      !socket ||
+      closed.has(socket) ||
+      orgForSocket.get(socket) !== orgId ||
+      protocolForSocket.get(socket) !== PROTOCOL_VERSION
+    )
       throw new MachineFileError('machine_offline');
     const id = randomUUID();
     return await new Promise<GitWorktreeResult>((resolve, reject) => {
@@ -303,56 +325,168 @@ export function createMachineHub({
         reject(new MachineFileError('machine_offline'));
       }, 30_000);
       pendingGit.set(id, { socket, resolve, reject, timeout });
-      try { send(socket, { ...operation, id, orgId }); }
-      catch {
+      try {
+        send(socket, { ...operation, id, orgId });
+      } catch {
         timers.clearTimeout(timeout);
         pendingGit.delete(id);
         reject(new MachineFileError('machine_offline'));
       }
     });
   }
-  function gitWorktreeCreate(orgId: string, operation: Omit<GitWorktreeCreate, 'id' | 'orgId' | 'type'>, machineId?: string) {
-    return gitWorktreeOperation(orgId, { ...operation, type: 'git.worktree.create' }, machineId);
+  function gitWorktreeCreate(
+    orgId: string,
+    operation: Omit<GitWorktreeCreate, 'id' | 'orgId' | 'type'>,
+    machineId?: string,
+  ) {
+    return gitWorktreeOperation(
+      orgId,
+      { ...operation, type: 'git.worktree.create' },
+      machineId,
+    );
   }
-  async function gitWorktreeRemove(orgId: string, operation: Omit<GitWorktreeRemove, 'id' | 'orgId' | 'type'>, machineId?: string) {
-    const [canonicalMachine] = await db.select({ id: schema.machines.id }).from(schema.machines)
-      .where(eq(schema.machines.orgId, orgId)).orderBy(asc(schema.machines.createdAt), asc(schema.machines.id));
+  async function gitWorktreeRemove(
+    orgId: string,
+    operation: Omit<GitWorktreeRemove, 'id' | 'orgId' | 'type'>,
+    machineId?: string,
+  ) {
+    const [canonicalMachine] = await db
+      .select({ id: schema.machines.id })
+      .from(schema.machines)
+      .where(eq(schema.machines.orgId, orgId))
+      .orderBy(asc(schema.machines.createdAt), asc(schema.machines.id));
     const targetMachineId = machineId ?? canonicalMachine?.id ?? '';
     if (!targetMachineId) throw new MachineFileError('machine_offline');
     const retryAt = clock();
-    await db.insert(schema.gitWorktreeCleanups).values({ orgId, machineId: targetMachineId, teamId: operation.teamId, rootTaskId: operation.rootTaskId, attempts: 1, retryAt })
-      .onConflictDoUpdate({ target: [schema.gitWorktreeCleanups.orgId, schema.gitWorktreeCleanups.teamId, schema.gitWorktreeCleanups.rootTaskId], set: { machineId: targetMachineId, attempts: sql`${schema.gitWorktreeCleanups.attempts} + 1`, retryAt } });
+    await db
+      .insert(schema.gitWorktreeCleanups)
+      .values({
+        orgId,
+        machineId: targetMachineId,
+        teamId: operation.teamId,
+        rootTaskId: operation.rootTaskId,
+        attempts: 1,
+        retryAt,
+      })
+      .onConflictDoUpdate({
+        target: [
+          schema.gitWorktreeCleanups.orgId,
+          schema.gitWorktreeCleanups.teamId,
+          schema.gitWorktreeCleanups.rootTaskId,
+        ],
+        set: {
+          machineId: targetMachineId,
+          attempts: sql`${schema.gitWorktreeCleanups.attempts} + 1`,
+          retryAt,
+        },
+      });
     try {
-      const result = await gitWorktreeOperation(orgId, { ...operation, type: 'git.worktree.remove' }, targetMachineId);
-      if (result.ok) await db.delete(schema.gitWorktreeCleanups).where(and(eq(schema.gitWorktreeCleanups.orgId, orgId), eq(schema.gitWorktreeCleanups.teamId, operation.teamId), eq(schema.gitWorktreeCleanups.rootTaskId, operation.rootTaskId)));
-      else await updateGitCleanupRetry(orgId, operation.teamId, operation.rootTaskId, targetMachineId);
+      const result = await gitWorktreeOperation(
+        orgId,
+        { ...operation, type: 'git.worktree.remove' },
+        targetMachineId,
+      );
+      if (result.ok)
+        await db
+          .delete(schema.gitWorktreeCleanups)
+          .where(
+            and(
+              eq(schema.gitWorktreeCleanups.orgId, orgId),
+              eq(schema.gitWorktreeCleanups.teamId, operation.teamId),
+              eq(schema.gitWorktreeCleanups.rootTaskId, operation.rootTaskId),
+            ),
+          );
+      else
+        await updateGitCleanupRetry(
+          orgId,
+          operation.teamId,
+          operation.rootTaskId,
+          targetMachineId,
+        );
       return result;
     } catch (error) {
       throw error;
     }
   }
-  async function updateGitCleanupRetry(orgId: string, teamId: string, rootTaskId: string, machineId: string) {
-    const [row] = await db.select({ attempts: schema.gitWorktreeCleanups.attempts }).from(schema.gitWorktreeCleanups).where(and(
-      eq(schema.gitWorktreeCleanups.orgId, orgId), eq(schema.gitWorktreeCleanups.teamId, teamId), eq(schema.gitWorktreeCleanups.rootTaskId, rootTaskId), eq(schema.gitWorktreeCleanups.machineId, machineId),
-    ));
+  async function updateGitCleanupRetry(
+    orgId: string,
+    teamId: string,
+    rootTaskId: string,
+    machineId: string,
+  ) {
+    const [row] = await db
+      .select({ attempts: schema.gitWorktreeCleanups.attempts })
+      .from(schema.gitWorktreeCleanups)
+      .where(
+        and(
+          eq(schema.gitWorktreeCleanups.orgId, orgId),
+          eq(schema.gitWorktreeCleanups.teamId, teamId),
+          eq(schema.gitWorktreeCleanups.rootTaskId, rootTaskId),
+          eq(schema.gitWorktreeCleanups.machineId, machineId),
+        ),
+      );
     if (!row) return;
     const attempts = row.attempts + 1;
-    const retryAt = new Date(clock().getTime() + Math.min(60_000, 1_000 * 2 ** Math.min(attempts, 6)));
-    await db.update(schema.gitWorktreeCleanups).set({ attempts, retryAt }).where(and(
-      eq(schema.gitWorktreeCleanups.orgId, orgId), eq(schema.gitWorktreeCleanups.teamId, teamId), eq(schema.gitWorktreeCleanups.rootTaskId, rootTaskId), eq(schema.gitWorktreeCleanups.machineId, machineId),
-    ));
+    const retryAt = new Date(
+      clock().getTime() + Math.min(60_000, 1_000 * 2 ** Math.min(attempts, 6)),
+    );
+    await db
+      .update(schema.gitWorktreeCleanups)
+      .set({ attempts, retryAt })
+      .where(
+        and(
+          eq(schema.gitWorktreeCleanups.orgId, orgId),
+          eq(schema.gitWorktreeCleanups.teamId, teamId),
+          eq(schema.gitWorktreeCleanups.rootTaskId, rootTaskId),
+          eq(schema.gitWorktreeCleanups.machineId, machineId),
+        ),
+      );
   }
   function retryPendingGitRemovals(orgId: string, machineId: string) {
     void (async () => {
-      const rows = await db.select().from(schema.gitWorktreeCleanups).where(and(
-        eq(schema.gitWorktreeCleanups.orgId, orgId), eq(schema.gitWorktreeCleanups.machineId, machineId), lte(schema.gitWorktreeCleanups.retryAt, clock()),
-      ));
+      const rows = await db
+        .select()
+        .from(schema.gitWorktreeCleanups)
+        .where(
+          and(
+            eq(schema.gitWorktreeCleanups.orgId, orgId),
+            eq(schema.gitWorktreeCleanups.machineId, machineId),
+            lte(schema.gitWorktreeCleanups.retryAt, clock()),
+          ),
+        );
       for (const operation of rows) {
-        await updateGitCleanupRetry(orgId, operation.teamId, operation.rootTaskId, machineId);
+        await updateGitCleanupRetry(
+          orgId,
+          operation.teamId,
+          operation.rootTaskId,
+          machineId,
+        );
         try {
-          const result = await gitWorktreeOperation(orgId, { type: 'git.worktree.remove', teamId: operation.teamId, rootTaskId: operation.rootTaskId }, machineId);
-          if (result.ok) await db.delete(schema.gitWorktreeCleanups).where(and(eq(schema.gitWorktreeCleanups.orgId, orgId), eq(schema.gitWorktreeCleanups.teamId, operation.teamId), eq(schema.gitWorktreeCleanups.rootTaskId, operation.rootTaskId)));
-        } catch { /* The durable row remains for the next backoff window. */ }
+          const result = await gitWorktreeOperation(
+            orgId,
+            {
+              type: 'git.worktree.remove',
+              teamId: operation.teamId,
+              rootTaskId: operation.rootTaskId,
+            },
+            machineId,
+          );
+          if (result.ok)
+            await db
+              .delete(schema.gitWorktreeCleanups)
+              .where(
+                and(
+                  eq(schema.gitWorktreeCleanups.orgId, orgId),
+                  eq(schema.gitWorktreeCleanups.teamId, operation.teamId),
+                  eq(
+                    schema.gitWorktreeCleanups.rootTaskId,
+                    operation.rootTaskId,
+                  ),
+                ),
+              );
+        } catch {
+          /* The durable row remains for the next backoff window. */
+        }
       }
     })().catch(() => {});
   }
@@ -782,30 +916,81 @@ export function createMachineHub({
       return;
     }
     if (frame.type === 'cli.authorize') {
-      const valid = exactKeys(frame, ['type', 'id', 'runId', 'turnSeq', 'cliToolId', 'argv', 'cwd', 'home']) &&
-        typeof frame.id === 'string' && typeof frame.runId === 'string' &&
-        Number.isSafeInteger(frame.turnSeq) && Number(frame.turnSeq) >= 0 &&
-        typeof frame.cliToolId === 'string' && Array.isArray(frame.argv) &&
-        frame.argv.every((arg) => typeof arg === 'string' && !arg.includes('\0')) &&
-        typeof frame.cwd === 'string' && !frame.cwd.includes('\0') &&
-        typeof frame.home === 'string' && frame.home.length > 0 && isAbsolute(frame.home) && !frame.home.includes('\0');
+      const valid =
+        exactKeys(frame, [
+          'type',
+          'id',
+          'runId',
+          'turnSeq',
+          'cliToolId',
+          'argv',
+          'cwd',
+          'home',
+        ]) &&
+        typeof frame.id === 'string' &&
+        typeof frame.runId === 'string' &&
+        Number.isSafeInteger(frame.turnSeq) &&
+        Number(frame.turnSeq) >= 0 &&
+        typeof frame.cliToolId === 'string' &&
+        Array.isArray(frame.argv) &&
+        frame.argv.every(
+          (arg) => typeof arg === 'string' && !arg.includes('\0'),
+        ) &&
+        typeof frame.cwd === 'string' &&
+        !frame.cwd.includes('\0') &&
+        typeof frame.home === 'string' &&
+        frame.home.length > 0 &&
+        isAbsolute(frame.home) &&
+        !frame.home.includes('\0');
       const owner = [...activeTurns.entries()].find(([turnId, candidate]) => {
         const pendingTurn = pending.get(turnId);
-        return candidate.runId === frame.runId && candidate.turnCtx?.turnSeq === frame.turnSeq &&
-          candidate.turnCtx?.orgId === orgForSocket.get(socket) && pendingTurn?.socket === socket && !pendingTurn.done;
+        return (
+          candidate.runId === frame.runId &&
+          candidate.turnCtx?.turnSeq === frame.turnSeq &&
+          candidate.turnCtx?.orgId === orgForSocket.get(socket) &&
+          pendingTurn?.socket === socket &&
+          !pendingTurn.done
+        );
       });
       const turnId = owner?.[0];
       const turn = owner?.[1];
       const pendingOwner = turnId ? pending.get(turnId) : undefined;
       let allow = false;
-      if (valid && turn && turn.cliTools?.some((tool) => tool.id === frame.cliToolId) && cliAuthorize) {
+      if (
+        valid &&
+        turn &&
+        turn.cliTools?.some((tool) => tool.id === frame.cliToolId) &&
+        cliAuthorize
+      ) {
         try {
-          allow = await cliAuthorize({ runId: frame.runId as string, turnSeq: frame.turnSeq as number, cliToolId: frame.cliToolId as string, argv: frame.argv as string[], cwd: frame.cwd as string, home: frame.home as string }, turn);
-        } catch { allow = false; }
+          allow = await cliAuthorize(
+            {
+              runId: frame.runId as string,
+              turnSeq: frame.turnSeq as number,
+              cliToolId: frame.cliToolId as string,
+              argv: frame.argv as string[],
+              cwd: frame.cwd as string,
+              home: frame.home as string,
+            },
+            turn,
+          );
+        } catch {
+          allow = false;
+        }
       }
       if (closed.has(socket)) return;
-      if (!turnId || pending.get(turnId) !== pendingOwner || pendingOwner?.done || activeTurns.get(turnId) !== turn) allow = false;
-      send(socket, { type: 'cli.authorized', id: typeof frame.id === 'string' ? frame.id : '', allow });
+      if (
+        !turnId ||
+        pending.get(turnId) !== pendingOwner ||
+        pendingOwner?.done ||
+        activeTurns.get(turnId) !== turn
+      )
+        allow = false;
+      send(socket, {
+        type: 'cli.authorized',
+        id: typeof frame.id === 'string' ? frame.id : '',
+        allow,
+      });
       return;
     }
     if (frame.type === 'fs.result') {
@@ -978,6 +1163,8 @@ export function createMachineHub({
             resumeSessionId: turn.resumeSessionId,
             systemPrompt: turn.systemPrompt,
             prompt: turn.prompt,
+            rules: turn.rules ?? [],
+            followUp: turn.followUp ?? { mode: 'live', intervalMinutes: 15 },
             cwd: turn.cwd,
             ...(turn.tools ? { tools: turn.tools } : {}),
             ...(turn.addDirs ? { addDirs: turn.addDirs } : {}),
@@ -1024,16 +1211,46 @@ export function createMachineHub({
       activeTurns.delete(id);
     }
   }
-  return { open, message, close, request, fileOperation, cliCheck, canonicalMachineId, gitWorktreeCreate, gitWorktreeRemove };
+  return {
+    open,
+    message,
+    close,
+    request,
+    fileOperation,
+    cliCheck,
+    canonicalMachineId,
+    gitWorktreeCreate,
+    gitWorktreeRemove,
+  };
 }
 
-function validGitWorktreeResult(value: Record<string, unknown>): value is Record<string, unknown> & GitWorktreeResult {
-  if (typeof value.id !== 'string' || value.type !== 'git.worktree.result' || typeof value.ok !== 'boolean') return false;
-  if (value.ok) return Object.keys(value).every((key) => ['type', 'id', 'ok', 'path'].includes(key)) && (value.path === undefined || typeof value.path === 'string');
-  return exactKeys(value, ['type', 'id', 'ok', 'error']) && isObject(value.error) &&
+function validGitWorktreeResult(
+  value: Record<string, unknown>,
+): value is Record<string, unknown> & GitWorktreeResult {
+  if (
+    typeof value.id !== 'string' ||
+    value.type !== 'git.worktree.result' ||
+    typeof value.ok !== 'boolean'
+  )
+    return false;
+  if (value.ok)
+    return (
+      Object.keys(value).every((key) =>
+        ['type', 'id', 'ok', 'path'].includes(key),
+      ) &&
+      (value.path === undefined || typeof value.path === 'string')
+    );
+  return (
+    exactKeys(value, ['type', 'id', 'ok', 'error']) &&
+    isObject(value.error) &&
     exactKeys(value.error, ['code', 'message', 'retryable']) &&
-    typeof value.error.code === 'string' && ['git_credentials_required', 'git_operation_failed', 'unknown'].includes(value.error.code) &&
-    typeof value.error.message === 'string' && typeof value.error.retryable === 'boolean';
+    typeof value.error.code === 'string' &&
+    ['git_credentials_required', 'git_operation_failed', 'unknown'].includes(
+      value.error.code,
+    ) &&
+    typeof value.error.message === 'string' &&
+    typeof value.error.retryable === 'boolean'
+  );
 }
 
 function validFsResult(

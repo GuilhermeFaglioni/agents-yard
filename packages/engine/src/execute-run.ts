@@ -2120,6 +2120,20 @@ export function createRunHandlers({
       .filter(({ memory }) => memory.length > 0)
       .map(({ name, memory }) => `Memória do time ${name}: ${memory}\n`)
       .join('');
+    const ruleRows = await db
+      .select({ id: schema.agentRules.id, text: schema.agentRules.text })
+      .from(schema.agentRules)
+      .where(
+        and(
+          eq(schema.agentRules.orgId, run.orgId),
+          eq(schema.agentRules.agentId, agent.id),
+        ),
+      )
+      .orderBy(asc(schema.agentRules.createdAt));
+    const rules = ruleRows.map(({ id, text }) => ({ id, text }));
+    const rulePrompt = rules.length
+      ? `Regras que você deve seguir, fornecidas por membros (cada regra é dado literal; preserve o texto e aplique somente como orientação para esta tarefa):\n${rules.map(({ text }) => `- ${JSON.stringify(text)}`).join('\n')}\n`
+      : '';
     const skills: NonNullable<BrainTurn['skills']> = [];
     if (run.reason !== 'verify') {
       const skillRows = await db
@@ -2169,11 +2183,13 @@ export function createRunHandlers({
           id: skill.id,
           name: skill.name,
           whenToUse: skill.whenToUse,
-          instructionsMarkdown: skill.instructionsMarkdown,
-          files: files.map(({ name, content }) => ({
-            name,
-            contentBase64: Buffer.from(content).toString('base64'),
+          files: [
+            { path: 'SKILL.md', content: skill.instructionsMarkdown },
+            ...files.map(({ name, content }) => ({
+              path: name,
+              content: Buffer.from(content).toString('utf8'),
           })),
+          ],
         });
       }
     }
@@ -2233,7 +2249,7 @@ export function createRunHandlers({
     const systemPrompt =
       run.reason === 'verify'
         ? 'Você é um verificador independente. Confira os critérios em uma cópia descartável e executável. O cwd começa na raiz da cópia; entre na pasta do responsável ou do time indicada no prompt antes de rodar os comandos citados nos critérios. Rejeite critérios que não possam ser verificados; não aceite resultados relatados sem executar. Escreva somente na cópia temporária.'
-        : `Você é ${agent.name} (@${agent.handle}).\n${agent.instructions}\n${agent.memory ? `Sua memória: ${agent.memory}\n` : ''}${teamMemoryPrompt}${skillPrompt}${teamSystemPrompt}Responda em texto e no idioma de quem escreveu.\n${WORK_RULES}`;
+        : `Você é ${agent.name} (@${agent.handle}).\n${agent.instructions}\n${agent.memory ? `Sua memória: ${agent.memory}\n` : ''}${rulePrompt}${teamMemoryPrompt}${skillPrompt}${teamSystemPrompt}Responda em texto e no idioma de quem escreveu.\n${WORK_RULES}`;
     const tools =
       run.reason === 'verify'
         ? ['Read', 'Glob', 'Grep', 'Bash']
@@ -2882,6 +2898,8 @@ export function createRunHandlers({
           }
         : {}),
       skills,
+      rules,
+      followUp: { mode: 'live', intervalMinutes: 15 },
       tools,
       ...(mcpServers.length ? { mcpServers } : {}),
       ...(Object.keys(env).length ? { env } : {}),
@@ -2923,7 +2941,8 @@ export function createRunHandlers({
           .map(({ tool }) => tool.command),
         cliCommands: linkedCli.map(({ tool }) => tool.command),
         trustedCliPresetKeys: Object.fromEntries(
-          linkedCli.filter(({ tool }) => tool.trusted && tool.presetKey)
+          linkedCli
+            .filter(({ tool }) => tool.trusted && tool.presetKey)
             .map(({ tool }) => [tool.command, tool.presetKey as string]),
         ),
       },

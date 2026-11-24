@@ -34,7 +34,8 @@ const gateway = createToolGateway({
   queue,
   cleanupDevWorktree: async (orgId, teamId, rootTaskId) => {
     const result = await hub.gitWorktreeRemove(orgId, { teamId, rootTaskId });
-    if (!result.ok) throw new Error(result.error?.message ?? 'Git worktree cleanup failed');
+    if (!result.ok)
+      throw new Error(result.error?.message ?? 'Git worktree cleanup failed');
   },
   events: {
     publish: async (event) => {
@@ -62,6 +63,7 @@ const gateway = createToolGateway({
       if (event.type === 'channel.created' || event.type === 'message.created')
         return eventBus.publish(event);
       if (event.type === 'mcp_oauth.updated') return eventBus.publish(event);
+      if (event.type === 'agent.rule.updated') return eventBus.publish(event);
       await eventBus.publish({
         type: 'run.updated',
         orgId: event.orgId,
@@ -88,8 +90,19 @@ hub = createMachineHub({
   cliAuthorize: async (request, turn) => {
     const ctx = turn.turnCtx;
     const cli = turn.cliTools?.find((tool) => tool.id === request.cliToolId);
-    if (!ctx || !cli || !/^[A-Za-z0-9_.+-]+$/.test(cli.command) || request.argv.some((arg) => arg.includes('\0'))) return false;
-    return gateway.authorizeCLI(ctx, { command: cli.command, argv: request.argv, workdir: request.cwd, home: request.home });
+    if (
+      !ctx ||
+      !cli ||
+      !/^[A-Za-z0-9_.+-]+$/.test(cli.command) ||
+      request.argv.some((arg) => arg.includes('\0'))
+    )
+      return false;
+    return gateway.authorizeCLI(ctx, {
+      command: cli.command,
+      argv: request.argv,
+      workdir: request.cwd,
+      home: request.home,
+    });
   },
   mcpCall: async (call, turn) => {
     const ctx = turn.turnCtx;
@@ -143,7 +156,8 @@ const engine = createEngine({
   gateway,
   cleanupDevWorktree: async (orgId, teamId, rootTaskId) => {
     const result = await hub.gitWorktreeRemove(orgId, { teamId, rootTaskId });
-    if (!result.ok) throw new Error(result.error?.message ?? 'Git worktree cleanup failed');
+    if (!result.ok)
+      throw new Error(result.error?.message ?? 'Git worktree cleanup failed');
   },
   brainFor: (agent) => createRunnerBrain(hub, agent.machineId),
   events: createEngineEvents(
