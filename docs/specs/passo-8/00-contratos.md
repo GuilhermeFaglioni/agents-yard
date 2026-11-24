@@ -111,10 +111,20 @@ Migração `0023_*` ou posterior (`0021` foi usada pela fatia 01):
   dependem de repositório devem passar `-R owner/repo`; o proxy não usa contexto de repo local.
 - Cada turno tem diretório/socket aleatório em `<RUNNER_HOME>/run/`; `denyRead` nega todo `run/`,
   com exceção de leitura somente para o diretório do turno atual por `filesystem.allowRead`.
-  `filesystem.denyWrite` protege esse diretório, e `network.allowUnixSockets` libera somente o
-  socket atual. O shell recebe o socket por `YARD_CLI_SOCKET`, não por arquivo de configuração
-  legível fora da exceção do diretório do turno. Os binários CLI reais também ficam em `denyRead`
-  no sandbox para impedir fallback se o wrapper não for encontrado. O socket
+  `filesystem.denyWrite` protege esse diretório. No macOS, `network.allowUnixSockets` libera somente
+  o socket atual. No Linux Claude Code ignora `allowUnixSockets`, então o proxy CLI no sandbox exige
+  macOS por ora; o wrapper falha fechado com `CLI proxy unavailable in this sandbox` quando não
+  consegue conectar. Não habilitar `allowAllUnixSockets`. O shell recebe o socket por
+  `YARD_CLI_SOCKET`, não por arquivo de configuração legível fora da exceção do diretório do turno.
+  O denyRead dos binários CLI reais é best-effort para evitar fallback acidental, não uma fronteira
+  de segurança: no Seatbelt macOS, negar leitura de um Mach-O não impede `execve`. O runner tenta
+  negar também todas as ocorrências do comando no `PATH` e, no macOS, `/opt/homebrew/opt/<cmd>` e
+  `/opt/homebrew/Cellar/<cmd>`; despachantes mise/asdf/volta/pyenv e caminhos em `shims` são
+  ignorados e registrados no log. A fronteira de segurança é negar leitura das credenciais das CLIs
+  (como `~/.config/gh`) e não permitir hosts das CLIs vinculadas em `allowedDomains`; tokens de host
+  ficam apenas no proxy fora do sandbox. `npx` e `pipx` ainda podem baixar CLIs sem credenciais
+  dentro do sandbox. Caminhos `RUNNER_HOME`/turno contendo `*`, `?`, `[` ou `]` são rejeitados.
+  O socket
   não valida ancestralidade do PID cliente: `LOCAL_PEERPID`/`SO_PEERCRED` identificam o peer, mas
   não fornecem um teste portátil de ancestralidade compatível com os launchers macOS/Linux. A
   defesa é a capacidade aleatória do caminho, `0700` no pai e artefatos do turno não graváveis pelo

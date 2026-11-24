@@ -8,10 +8,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -857,6 +859,9 @@ func createSandboxSettingsFileModeForTurn(orgID string, eligibleSkills map[strin
 	if err != nil {
 		return "", err
 	}
+	if hasGlobMeta(runnerHome) {
+		return "", fmt.Errorf("sandbox: RUNNER_HOME contains glob metacharacters")
+	}
 	// Bloqueia o caminho como configurado e, se for diferente, o resolvido por symlink.
 	runnerHomes := []string{runnerHome}
 	if resolved, e := filepath.EvalSymlinks(runnerHome); e == nil && resolved != runnerHome {
@@ -927,6 +932,10 @@ func createSandboxSettingsFileModeForTurn(orgID string, eligibleSkills map[strin
 		if err != nil {
 			return "", err
 		}
+		if hasGlobMeta(turnDir) {
+			log.Printf("sandbox settings rejected: reason=glob_metacharacters turn_dir=%q", turnDir)
+			return "", fmt.Errorf("sandbox: turn directory contains glob metacharacters")
+		}
 		settings.Sandbox.Filesystem.AllowRead = append(settings.Sandbox.Filesystem.AllowRead, turnDir)
 		settings.Sandbox.Filesystem.DenyWrite = append(settings.Sandbox.Filesystem.DenyWrite, turnDir)
 		if resolved, e := filepath.EvalSymlinks(turnDir); e == nil && resolved != turnDir {
@@ -937,23 +946,18 @@ func createSandboxSettingsFileModeForTurn(orgID string, eligibleSkills map[strin
 			if !info.Available || info.Path == "" {
 				continue
 			}
-			binary, e := filepath.Abs(info.Path)
-			if e != nil {
-				return "", e
-			}
-			denyRead = append(denyRead, binary)
-			if resolved, e := filepath.EvalSymlinks(binary); e == nil && resolved != binary {
-				denyRead = append(denyRead, resolved)
-			}
+			denyRead = append(denyRead, cliBinaryDenyReadPaths(info)...)
 		}
 		settings.Sandbox.Filesystem.DenyRead = denyRead
-		socket, err := filepath.Abs(wrapper.path)
-		if err != nil {
-			return "", err
-		}
-		settings.Sandbox.Network.AllowUnixSockets = append(settings.Sandbox.Network.AllowUnixSockets, socket)
-		if resolved, e := filepath.EvalSymlinks(socket); e == nil && resolved != socket {
-			settings.Sandbox.Network.AllowUnixSockets = append(settings.Sandbox.Network.AllowUnixSockets, resolved)
+		if runtime.GOOS == "darwin" {
+			socket, err := filepath.Abs(wrapper.path)
+			if err != nil {
+				return "", err
+			}
+			settings.Sandbox.Network.AllowUnixSockets = append(settings.Sandbox.Network.AllowUnixSockets, socket)
+			if resolved, e := filepath.EvalSymlinks(socket); e == nil && resolved != socket {
+				settings.Sandbox.Network.AllowUnixSockets = append(settings.Sandbox.Network.AllowUnixSockets, resolved)
+			}
 		}
 	}
 	settings.Sandbox.Network.AllowedDomains = []string{
