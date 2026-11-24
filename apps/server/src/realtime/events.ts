@@ -83,6 +83,15 @@ export type EventReference =
       title: string;
     }
   | {
+      type: 'notification';
+      orgId: string;
+      memberId: null;
+      kind: 'task_overdue';
+      channelId: string;
+      taskId: string;
+      title: string;
+    }
+  | {
       type: 'agent.updated' | 'agent.deleted';
       orgId: string;
       agentId: string;

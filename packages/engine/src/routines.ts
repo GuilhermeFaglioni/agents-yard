@@ -6,10 +6,11 @@ import type { EngineDeps } from './types';
 import { EngineError } from './types';
 
 type CronField = { values: Set<number>; wildcard: boolean };
+const NO_CRON_OCCURRENCE = 'Cron has no occurrence in the next 8 years';
 function parseField(source: string, min: number, max: number, sunday = false): CronField {
   if (!source || source.startsWith('/') || source.startsWith('-')) throw new Error('Invalid cron field');
   const values = new Set<number>();
-  const wildcard = source === '*';
+  const wildcard = source.startsWith('*');
   for (const part of source.split(',')) {
     if (!part || part.split('/').length > 2) throw new Error('Invalid cron component');
     const [rawRangeStep, stepText] = part.split('/');
@@ -74,52 +75,38 @@ export function nextCronOccurrence(expression: string, timezone: string, after: 
   };
   const start = Math.floor(after.getTime() / 60_000) * 60_000 + 60_000;
   const firstLocal = fields(new Date(start));
-  const firstLocalAsUtc = Date.UTC(firstLocal.year, firstLocal.month - 1, firstLocal.day, firstLocal.hour, firstLocal.minute);
-  const firstOffset = firstLocalAsUtc - start;
   const offsetAt = (timestamp: number) => {
     const local = fields(new Date(timestamp));
     return Date.UTC(local.year, local.month - 1, local.day, local.hour, local.minute) - timestamp;
   };
-  const startOffsets = new Set([firstOffset, offsetAt(start - 2 * 60 * 60_000), offsetAt(start + 2 * 60 * 60_000)]);
-  const maxStartOffset = Math.max(...startOffsets);
+  const offsetsForWallTime = (wallUtc: number) => {
+    const offsets = new Set<number>();
+    for (let hours = -36; hours <= 36; hours += 6) offsets.add(offsetAt(wallUtc + hours * 60 * 60_000));
+    return offsets;
+  };
   const hours = [...hour.values].sort((a, b) => a - b);
   const minutes = [...minute.values].sort((a, b) => a - b);
   let calendar = new Date(Date.UTC(firstLocal.year, firstLocal.month - 1, firstLocal.day));
-  for (let dayOffset = 0; dayOffset <= 366; dayOffset++, calendar = new Date(calendar.getTime() + 86_400_000)) {
+  for (let dayOffset = 0; dayOffset <= 366 * 8; dayOffset++, calendar = new Date(calendar.getTime() + 86_400_000)) {
     const y = calendar.getUTCFullYear(), m = calendar.getUTCMonth() + 1, d = calendar.getUTCDate();
     const jsWeekday = calendar.getUTCDay();
     const dayMatches = day.values.has(d), weekdayMatches = weekday.values.has(jsWeekday);
     const calendarMatches = day.wildcard ? weekdayMatches : weekday.wildcard ? dayMatches : dayMatches || weekdayMatches;
     if (!month.values.has(m) || !calendarMatches) continue;
-    let earliestForDay: Date | undefined;
-    let repeatedWindowAfterStart = false;
-    candidateLoop: for (const h of hours) for (const min of minutes) {
+    for (const h of hours) for (const min of minutes) {
       const wallUtc = Date.UTC(y, m - 1, d, h, min);
-      if (repeatedWindowAfterStart && earliestForDay && wallUtc - maxStartOffset >= earliestForDay.getTime()) break candidateLoop;
-      const beforeFirstLocal = dayOffset === 0 && (h < firstLocal.hour || (h === firstLocal.hour && min < firstLocal.minute));
-      // A fall-back can make an earlier wall time occur again later in UTC. Keep
-      // those candidates when the current offset maps them to an instant after start.
-      if (beforeFirstLocal && ![...startOffsets].some((utcOffset) => wallUtc - utcOffset >= start)) continue;
-      const base = wallUtc - offsetAt(wallUtc);
-      const candidateOffsets = new Set([offsetAt(wallUtc), offsetAt(base - 2 * 60 * 60_000), offsetAt(base + 2 * 60 * 60_000)]);
       const matchesWallTime = (instant: Date) => {
         const actual = fields(instant);
         return actual.year === y && actual.month === m && actual.day === d && actual.hour === h && actual.minute === min;
       };
-      const candidates = [...candidateOffsets]
+      const candidates = [...offsetsForWallTime(wallUtc)]
         .map((utcOffset) => new Date(wallUtc - utcOffset))
         .filter(matchesWallTime);
-      if (candidates.some((instant) => instant.getTime() < start) && candidates.some((instant) => instant.getTime() >= start))
-        repeatedWindowAfterStart = true;
-      for (const instant of candidates) {
-        if (instant.getTime() < start) continue;
-        if (!earliestForDay || instant.getTime() < earliestForDay.getTime()) earliestForDay = instant;
-      }
-      if (earliestForDay && !repeatedWindowAfterStart) return earliestForDay;
+      const earliest = candidates.sort((a, b) => a.getTime() - b.getTime())[0];
+      if (earliest && earliest.getTime() >= start) return earliest;
     }
-    if (earliestForDay) return earliestForDay;
   }
-  throw new EngineError('ValidationError', 'Cron has no occurrence in the next year');
+  throw new EngineError('ValidationError', NO_CRON_OCCURRENCE);
 }
 
 /** Finds the latest matching occurrence in [first, now] using a bounded search. */
@@ -128,7 +115,15 @@ function lastCronOccurrence(expression: string, timezone: string, first: Date, n
   let high = now.getTime();
   while (high - low > 1) {
     const midpoint = Math.floor((low + high) / 2);
-    const next = nextCronOccurrence(expression, timezone, new Date(midpoint));
+    let next: Date;
+    try { next = nextCronOccurrence(expression, timezone, new Date(midpoint)); }
+    catch (error) {
+      if (error instanceof EngineError && error.message === NO_CRON_OCCURRENCE) {
+        high = midpoint;
+        continue;
+      }
+      throw error;
+    }
     if (next.getTime() <= now.getTime()) low = midpoint;
     else high = midpoint;
   }
@@ -237,8 +232,8 @@ export async function tickRoutine(deps: Pick<EngineDeps, 'db' | 'queue' | 'event
       status: isOverLimit ? 'skipped' : 'queued', errorCode: isOverLimit ? 'daily_limit' : null,
       triggerKind: 'schedule',
     }).onConflictDoNothing().returning();
-    if (!created) return null;
     await tx.update(schema.routines).set({ lastScheduledAt: scheduledFor, nextRunAt, updatedAt: now }).where(eq(schema.routines.id, routineId));
+    if (!created) return null;
     return { run: created, routine: locked };
   });
   if (!run) return run;
@@ -258,9 +253,12 @@ export async function processTaskDeadlines(deps: Pick<EngineDeps, 'db' | 'events
   ));
   let reminders = 0;
   for (const candidate of dueSoon) {
+    const dueAt = candidate.dueAt;
+    if (!dueAt) continue;
     const eventId = await deps.db.transaction(async (tx) => {
       const [updated] = await tx.update(schema.tasks).set({ remindedAt: clock(), updatedAt: clock() }).where(and(
         eq(schema.tasks.id, candidate.id), isNull(schema.tasks.remindedAt), isNull(schema.tasks.overdueAt),
+        eq(schema.tasks.dueAt, dueAt), sql`${schema.tasks.dueAt} > ${now}`,
         sql`${schema.tasks.status} in ('open', 'in_progress', 'blocked', 'in_review')`,
       )).returning();
       if (!updated) return null;
@@ -300,6 +298,8 @@ export async function processTaskDeadlines(deps: Pick<EngineDeps, 'db' | 'events
     await deps.events.publish({ type: 'task.event', orgId: candidate.orgId, channelId: candidate.originChannelId, taskId: candidate.id, eventId: outcome.eventId });
     if (outcome.notifyMemberId)
       await deps.events.publish({ type: 'notification', orgId: candidate.orgId, memberId: outcome.notifyMemberId, kind: 'task_overdue', channelId: candidate.originChannelId, taskId: candidate.id, title: candidate.title });
+    else if (candidate.originChannelId)
+      await deps.events.publish({ type: 'notification', orgId: candidate.orgId, memberId: null, kind: 'task_overdue', channelId: candidate.originChannelId, taskId: candidate.id, title: candidate.title });
   }
   return { reminders, escalated };
 }
@@ -347,46 +347,48 @@ export async function listRoutines(db: Db, orgId: string) {
 }
 export async function updateRoutine(db: Db, orgId: string, routineId: string, patch: Partial<Pick<RoutineCreate, 'name' | 'cronExpression' | 'destinationChannelId' | 'taskTitle' | 'taskDescription' | 'taskCriteria' | 'assignee' | 'followUp' | 'followUpInterval' | 'dailyLimit'>>, now = new Date()) {
   if (!Object.keys(patch).length) throw new EngineError('ValidationError', 'At least one routine field is required');
-  const [current] = await db.select().from(schema.routines).where(and(eq(schema.routines.id, routineId), eq(schema.routines.orgId, orgId), isNull(schema.routines.deletedAt)));
-  if (!current) throw new EngineError('NotFound', 'Routine not found');
-  const name = patch.name?.trim();
-  if (name !== undefined && (!name || name.length > 120)) throw new EngineError('ValidationError', 'Routine name must be 1–120 characters');
-  const taskTitle = patch.taskTitle?.trim();
-  if (taskTitle !== undefined && (!taskTitle || taskTitle.length > 200)) throw new EngineError('ValidationError', 'Task title must be 1–200 characters');
-  if (patch.taskCriteria && (!patch.taskCriteria.length || patch.taskCriteria.length > 20 || patch.taskCriteria.some((value) => !value.trim() || value.length > 500))) throw new EngineError('ValidationError', 'Invalid task criteria');
-  if (patch.dailyLimit !== undefined && (!Number.isInteger(patch.dailyLimit) || patch.dailyLimit < 1 || patch.dailyLimit > 1000)) throw new EngineError('ValidationError', 'Daily limit must be 1–1000');
-  const cronExpression = patch.cronExpression === undefined ? current.cronExpression : patch.cronExpression;
-  if (current.scheduleKind !== 'cron' && patch.cronExpression !== undefined) throw new EngineError('ValidationError', 'Only cron schedules accept a cron expression');
-  if (current.scheduleKind === 'cron' && !cronExpression) throw new EngineError('ValidationError', 'Cron schedule requires an expression');
-  const calculatedNextRunAt = current.scheduleKind === 'cron' && cronExpression
-    ? nextCronOccurrence(cronExpression, current.timezone, now)
-    : null;
-  const nextRunAt = current.enabled ? calculatedNextRunAt : null;
-  const assignee = patch.assignee;
-  if (patch.taskDescription !== undefined && patch.taskDescription.length > 20_000) throw new EngineError('ValidationError', 'Task description is too long');
-  if (patch.followUpInterval !== undefined && ![5, 15, 30, 60].includes(patch.followUpInterval)) throw new EngineError('ValidationError', 'Invalid follow-up interval');
-  if (patch.followUp !== undefined && !['live', 'checkups', 'result_only'].includes(patch.followUp)) throw new EngineError('ValidationError', 'Invalid follow-up mode');
-  if (assignee) {
-    const rows = assignee.kind === 'agent'
-      ? await db.select({ id: schema.agents.id }).from(schema.agents).where(and(eq(schema.agents.id, assignee.id), eq(schema.agents.orgId, orgId), isNull(schema.agents.deletedAt)))
-      : await db.select({ id: schema.teams.id }).from(schema.teams).where(and(eq(schema.teams.id, assignee.id), eq(schema.teams.orgId, orgId), isNull(schema.teams.deletedAt)));
-    if (!rows.length) throw new EngineError('ValidationError', 'Routine assignee must be active in the organization');
-  }
-  if (patch.destinationChannelId) {
-    const rows = await db.select({ id: schema.channels.id }).from(schema.channels).where(and(eq(schema.channels.id, patch.destinationChannelId), eq(schema.channels.orgId, orgId)));
-    if (!rows.length) throw new EngineError('ValidationError', 'Routine destination must be in the organization');
-  }
-  const [updated] = await db.update(schema.routines).set({
-    ...(name !== undefined ? { name } : {}), ...(patch.cronExpression !== undefined ? { cronExpression } : {}),
-    ...(patch.destinationChannelId !== undefined ? { destinationChannelId: patch.destinationChannelId } : {}),
-    ...(taskTitle !== undefined ? { taskTitle } : {}), ...(patch.taskDescription !== undefined ? { taskDescription: patch.taskDescription } : {}),
-    ...(patch.taskCriteria ? { taskCriteria: patch.taskCriteria.map((value) => value.trim()) } : {}),
-    ...(assignee ? { assigneeKind: assignee.kind, assigneeAgentId: assignee.kind === 'agent' ? assignee.id : null, assigneeTeamId: assignee.kind === 'team' ? assignee.id : null } : {}),
-    ...(patch.followUp ? { followUp: patch.followUp } : {}), ...(patch.followUpInterval ? { followUpInterval: patch.followUpInterval } : {}),
-    ...(patch.dailyLimit !== undefined ? { dailyLimit: patch.dailyLimit } : {}), ...(patch.cronExpression !== undefined && current.scheduleKind === 'cron' ? { nextRunAt } : {}), updatedAt: now,
-  }).where(and(eq(schema.routines.id, routineId), eq(schema.routines.orgId, orgId), isNull(schema.routines.deletedAt))).returning();
-  if (!updated) throw new EngineError('NotFound', 'Routine not found');
-  return updated;
+  return db.transaction(async (tx) => {
+    const [current] = await tx.select().from(schema.routines).where(and(eq(schema.routines.id, routineId), eq(schema.routines.orgId, orgId), isNull(schema.routines.deletedAt))).for('update');
+    if (!current) throw new EngineError('NotFound', 'Routine not found');
+    const name = patch.name?.trim();
+    if (name !== undefined && (!name || name.length > 120)) throw new EngineError('ValidationError', 'Routine name must be 1–120 characters');
+    const taskTitle = patch.taskTitle?.trim();
+    if (taskTitle !== undefined && (!taskTitle || taskTitle.length > 200)) throw new EngineError('ValidationError', 'Task title must be 1–200 characters');
+    if (patch.taskCriteria && (!patch.taskCriteria.length || patch.taskCriteria.length > 20 || patch.taskCriteria.some((value) => !value.trim() || value.length > 500))) throw new EngineError('ValidationError', 'Invalid task criteria');
+    if (patch.dailyLimit !== undefined && (!Number.isInteger(patch.dailyLimit) || patch.dailyLimit < 1 || patch.dailyLimit > 1000)) throw new EngineError('ValidationError', 'Daily limit must be 1–1000');
+    const cronExpression = patch.cronExpression === undefined ? current.cronExpression : patch.cronExpression;
+    if (current.scheduleKind !== 'cron' && patch.cronExpression !== undefined) throw new EngineError('ValidationError', 'Only cron schedules accept a cron expression');
+    if (current.scheduleKind === 'cron' && !cronExpression) throw new EngineError('ValidationError', 'Cron schedule requires an expression');
+    const calculatedNextRunAt = current.scheduleKind === 'cron' && cronExpression
+      ? nextCronOccurrence(cronExpression, current.timezone, now)
+      : null;
+    const nextRunAt = current.enabled ? calculatedNextRunAt : null;
+    const assignee = patch.assignee;
+    if (patch.taskDescription !== undefined && patch.taskDescription.length > 20_000) throw new EngineError('ValidationError', 'Task description is too long');
+    if (patch.followUpInterval !== undefined && ![5, 15, 30, 60].includes(patch.followUpInterval)) throw new EngineError('ValidationError', 'Invalid follow-up interval');
+    if (patch.followUp !== undefined && !['live', 'checkups', 'result_only'].includes(patch.followUp)) throw new EngineError('ValidationError', 'Invalid follow-up mode');
+    if (assignee) {
+      const rows = assignee.kind === 'agent'
+        ? await tx.select({ id: schema.agents.id }).from(schema.agents).where(and(eq(schema.agents.id, assignee.id), eq(schema.agents.orgId, orgId), isNull(schema.agents.deletedAt)))
+        : await tx.select({ id: schema.teams.id }).from(schema.teams).where(and(eq(schema.teams.id, assignee.id), eq(schema.teams.orgId, orgId), isNull(schema.teams.deletedAt)));
+      if (!rows.length) throw new EngineError('ValidationError', 'Routine assignee must be active in the organization');
+    }
+    if (patch.destinationChannelId) {
+      const rows = await tx.select({ id: schema.channels.id }).from(schema.channels).where(and(eq(schema.channels.id, patch.destinationChannelId), eq(schema.channels.orgId, orgId)));
+      if (!rows.length) throw new EngineError('ValidationError', 'Routine destination must be in the organization');
+    }
+    const [updated] = await tx.update(schema.routines).set({
+      ...(name !== undefined ? { name } : {}), ...(patch.cronExpression !== undefined ? { cronExpression } : {}),
+      ...(patch.destinationChannelId !== undefined ? { destinationChannelId: patch.destinationChannelId } : {}),
+      ...(taskTitle !== undefined ? { taskTitle } : {}), ...(patch.taskDescription !== undefined ? { taskDescription: patch.taskDescription } : {}),
+      ...(patch.taskCriteria ? { taskCriteria: patch.taskCriteria.map((value) => value.trim()) } : {}),
+      ...(assignee ? { assigneeKind: assignee.kind, assigneeAgentId: assignee.kind === 'agent' ? assignee.id : null, assigneeTeamId: assignee.kind === 'team' ? assignee.id : null } : {}),
+      ...(patch.followUp ? { followUp: patch.followUp } : {}), ...(patch.followUpInterval ? { followUpInterval: patch.followUpInterval } : {}),
+      ...(patch.dailyLimit !== undefined ? { dailyLimit: patch.dailyLimit } : {}), ...(patch.cronExpression !== undefined && current.scheduleKind === 'cron' ? { nextRunAt } : {}), updatedAt: now,
+    }).where(and(eq(schema.routines.id, routineId), eq(schema.routines.orgId, orgId), isNull(schema.routines.deletedAt))).returning();
+    if (!updated) throw new EngineError('NotFound', 'Routine not found');
+    return updated;
+  });
 }
 export async function runRoutineNow(deps: Pick<EngineDeps, 'db' | 'queue' | 'events'>, orgId: string, routineId: string, now = new Date()) {
   const [routine] = await deps.db.select().from(schema.routines).where(and(eq(schema.routines.id, routineId), eq(schema.routines.orgId, orgId), isNull(schema.routines.deletedAt)));
@@ -394,7 +396,8 @@ export async function runRoutineNow(deps: Pick<EngineDeps, 'db' | 'queue' | 'eve
   if (!routine.enabled) throw new EngineError('ValidationError', 'Paused routines cannot run');
   const run = await deps.db.transaction(async (tx) => {
     const [locked] = await tx.select().from(schema.routines).where(and(eq(schema.routines.id, routineId), eq(schema.routines.orgId, orgId), isNull(schema.routines.deletedAt))).for('update');
-    if (!locked || !locked.enabled || locked.deletedAt) throw new EngineError('NotFound', 'Routine not found');
+    if (!locked || locked.deletedAt) throw new EngineError('NotFound', 'Routine not found');
+    if (!locked.enabled) throw new EngineError('ValidationError', 'Paused routines cannot run');
     const dayKey = new Intl.DateTimeFormat('en-CA', { timeZone: locked.timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
     const existing = await tx.execute(sql`select id from routine_runs where routine_id = ${routineId} and status <> 'skipped' and (scheduled_for at time zone ${locked.timezone})::date = ${dayKey}::date`);
     const count = (existing as { rows?: unknown[] }).rows?.length ?? 0;
@@ -402,9 +405,14 @@ export async function runRoutineNow(deps: Pick<EngineDeps, 'db' | 'queue' | 'eve
       id: newId(), orgId, routineId, scheduledFor: now, status: count >= locked.dailyLimit ? 'skipped' : 'queued',
       ...(count >= locked.dailyLimit ? { errorCode: 'daily_limit' } : {}), triggerKind: 'manual',
     }).onConflictDoNothing().returning();
-    return created ? { run: created, routine: locked } : null;
+    if (created) return { run: created, routine: locked, shouldDispatch: true };
+    const [existingRun] = await tx.select().from(schema.routineRuns).where(and(
+      eq(schema.routineRuns.routineId, routineId), eq(schema.routineRuns.scheduledFor, now), eq(schema.routineRuns.triggerKind, 'manual'),
+    ));
+    if (existingRun) return { run: existingRun, routine: locked, shouldDispatch: false };
+    throw new EngineError('Conflict', 'A manual routine run already exists');
   });
-  if (!run) return run;
+  if (!run.shouldDispatch) return run.run;
   if (run.run.status === 'skipped') {
     await deps.events.publish({ type: 'routine.run', orgId: run.routine.orgId, routineId: run.routine.id, runId: run.run.id, taskId: null, status: 'skipped' });
     return run.run;
@@ -412,12 +420,14 @@ export async function runRoutineNow(deps: Pick<EngineDeps, 'db' | 'queue' | 'eve
   return dispatchRoutineRun(deps, run.routine, run.run, now);
 }
 export async function resumeRoutine(db: Db, orgId: string, routineId: string, now = new Date()) {
-  const [row] = await db.select().from(schema.routines).where(and(eq(schema.routines.id, routineId), eq(schema.routines.orgId, orgId), isNull(schema.routines.deletedAt)));
-  if (!row) throw new EngineError('NotFound', 'Routine not found');
-  const nextRunAt = row.scheduleKind === 'cron' && row.cronExpression ? nextCronOccurrence(row.cronExpression, row.timezone, now) : null;
-  const [updated] = await db.update(schema.routines).set({ enabled: true, nextRunAt, updatedAt: now }).where(and(eq(schema.routines.id, routineId), eq(schema.routines.orgId, orgId), isNull(schema.routines.deletedAt))).returning();
-  if (!updated) throw new EngineError('NotFound', 'Routine not found');
-  return updated;
+  return db.transaction(async (tx) => {
+    const [row] = await tx.select().from(schema.routines).where(and(eq(schema.routines.id, routineId), eq(schema.routines.orgId, orgId), isNull(schema.routines.deletedAt))).for('update');
+    if (!row) throw new EngineError('NotFound', 'Routine not found');
+    const nextRunAt = row.scheduleKind === 'cron' && row.cronExpression ? nextCronOccurrence(row.cronExpression, row.timezone, now) : null;
+    const [updated] = await tx.update(schema.routines).set({ enabled: true, nextRunAt, updatedAt: now }).where(and(eq(schema.routines.id, routineId), eq(schema.routines.orgId, orgId), isNull(schema.routines.deletedAt))).returning();
+    if (!updated) throw new EngineError('NotFound', 'Routine not found');
+    return updated;
+  });
 }
 export async function deleteRoutine(db: Db, orgId: string, routineId: string) {
   const [row] = await db.update(schema.routines).set({ enabled: false, nextRunAt: null, deletedAt: new Date(), updatedAt: new Date() }).where(and(eq(schema.routines.id, routineId), eq(schema.routines.orgId, orgId), isNull(schema.routines.deletedAt))).returning();

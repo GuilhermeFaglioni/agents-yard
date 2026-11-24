@@ -904,14 +904,18 @@ export function createApp({
           ? 400
           : error.code === 'NotFound'
             ? 404
-            : 403;
+            : error.code === 'Conflict'
+              ? 409
+              : 403;
       const code =
         error.code === 'ValidationError'
           ? 'invalid_body'
           : error.code === 'NotFound'
             ? 'not_found'
-            : 'not_member';
-      return c.json({ error: { code, message: error.message } }, status as 400);
+            : error.code === 'Conflict'
+              ? 'conflict'
+              : 'not_member';
+      return c.json({ error: { code, message: error.message } }, status as 400 | 403 | 404 | 409);
     }
     if (error instanceof GatewayError) {
       const code =

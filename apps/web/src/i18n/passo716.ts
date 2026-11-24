@@ -9,6 +9,8 @@ const ptBR = {
   taskNotice_task_done: 'Tarefa “{{title}}” concluída',
   taskNotice_task_blocked: 'Tarefa “{{title}}” aguarda você',
   taskNotice_task_cancelled: 'Tarefa “{{title}}” cancelada',
+  taskNotice_task_due: 'Tarefa “{{title}}” vence em breve',
+  taskNotice_task_overdue: 'Tarefa “{{title}}” está atrasada',
   taskNoticeOpen: 'Abrir tarefa',
 };
 const enUS = {
@@ -21,6 +23,8 @@ const enUS = {
   taskNotice_task_done: 'Task “{{title}}” completed',
   taskNotice_task_blocked: 'Task “{{title}}” is waiting for you',
   taskNotice_task_cancelled: 'Task “{{title}}” canceled',
+  taskNotice_task_due: 'Task “{{title}}” is due soon',
+  taskNotice_task_overdue: 'Task “{{title}}” is overdue',
   taskNoticeOpen: 'Open task',
 };
 

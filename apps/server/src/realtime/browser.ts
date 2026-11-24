@@ -510,6 +510,20 @@ export function createBrowserRealtime({
         return;
       }
       if (reference.type === 'notification') {
+        if (reference.memberId === null) {
+          await enqueue(reference.channelId, async () =>
+            sendToChannel(reference.orgId, reference.channelId, async () =>
+              JSON.stringify({
+                type: reference.type,
+                kind: reference.kind,
+                channelId: reference.channelId,
+                taskId: reference.taskId,
+                title: reference.title,
+              }),
+            ),
+          );
+          return;
+        }
         await enqueue(`member:${reference.memberId}`, async () =>
           sendToMember(reference.orgId, reference.memberId, async () =>
             reference.kind === 'dm'

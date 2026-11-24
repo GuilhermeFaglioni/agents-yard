@@ -11,7 +11,7 @@ export const enginePackage = 'agents-yard-engine';
 export type { BrainErrorCode, BrainEvent, BrainTurnWire };
 export class EngineError extends Error {
   constructor(
-    public readonly code: 'ValidationError' | 'NotFound' | 'Forbidden',
+    public readonly code: 'ValidationError' | 'NotFound' | 'Forbidden' | 'Conflict',
     message: string,
   ) {
     super(message);
@@ -306,6 +306,10 @@ export type EngineEvent =
   | {
       type: 'notification'; orgId: string; memberId: string;
       kind: 'task_due' | 'task_overdue'; channelId: string | null; taskId: string; title: string;
+    }
+  | {
+      type: 'notification'; orgId: string; memberId: null;
+      kind: 'task_overdue'; channelId: string; taskId: string; title: string;
     }
   | {
       type: 'run.updated';
