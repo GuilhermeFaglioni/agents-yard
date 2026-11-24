@@ -157,6 +157,34 @@ async function addMemberChannel(
 }
 
 describe('server API', () => {
+  it('R14/A3: owner manages routines while ordinary members are read-only', async () => {
+    const { db, app, eventBus } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId, channelId, memberId } = await addMemberChannel(db, owner.user.id, { agent: true });
+    const [agent] = await db.select({ id: schema.agents.id }).from(schema.agents).where(eq(schema.agents.orgId, orgId));
+    const memberSession = await createTestSession(db);
+    await db.insert(schema.members).values({ id: newId(), orgId, userId: memberSession.user.id, role: 'member' });
+    const ownerHeaders = { cookie: owner.cookie, origin: 'http://localhost:3000', 'content-type': 'application/json' };
+    const memberHeaders = { ...ownerHeaders, cookie: memberSession.cookie };
+    const published: unknown[] = [];
+    await eventBus.subscribe((event) => { published.push(event); });
+    const denied = await app.request(`/api/orgs/${orgId}/routines`, { method: 'POST', headers: memberHeaders, body: JSON.stringify({}) });
+    expect(denied.status).toBe(403);
+    const created = await app.request(`/api/orgs/${orgId}/routines`, { method: 'POST', headers: ownerHeaders, body: JSON.stringify({ name: 'Daily', owner: { kind: 'agent', id: agent!.id }, scheduleKind: 'cron', cronExpression: '0 9 * * *', destinationChannelId: channelId, taskTitle: 'Summarize', taskCriteria: ['Post the summary'], assignee: { kind: 'agent', id: agent!.id } }) });
+    expect(created.status).toBe(201);
+    const { routine } = await created.json() as { routine: { id: string; timezone: string; createdByMemberId: string } };
+    expect(routine.timezone).toBe('UTC');
+    expect(routine.createdByMemberId).toBe(memberId);
+    expect(published).toContainEqual({ type: 'routine.updated', orgId, routineId: routine.id });
+    const read = await app.request(`/api/orgs/${orgId}/routines`, { headers: memberHeaders });
+    expect(read.status).toBe(200);
+    expect((await read.json() as { routines: unknown[] }).routines).toHaveLength(1);
+    const run = await app.request(`/api/orgs/${orgId}/routines/${routine.id}/run`, { method: 'POST', headers: ownerHeaders });
+    expect(run.status).toBe(202);
+    expect(published).toContainEqual(expect.objectContaining({ type: 'routine.run', routineId: routine.id, status: 'created' }));
+    expect((await app.request(`/api/orgs/${orgId}/routines/${routine.id}/pause`, { method: 'POST', headers: ownerHeaders })).status).toBe(200);
+    expect((await app.request(`/api/orgs/${orgId}/routines/${routine.id}/resume`, { method: 'POST', headers: ownerHeaders })).status).toBe(200);
+  });
   it('installs a trusted CLI with agent links and exposes linkedAgentIds', async () => {
     const previousKey = process.env.SECRETS_KEY;
     process.env.SECRETS_KEY = Buffer.alloc(32, 17).toString('base64');
