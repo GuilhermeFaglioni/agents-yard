@@ -162,7 +162,7 @@ describe('server API', () => {
   it('A6: rejects webhook deliveries without an authentication signature', async () => {
     const { db, app, engine } = await fixture();
     const owner = await createTestSession(db);
-    const { orgId, channelId, memberId } = await addMemberChannel(db, owner.user.id, { agent: true });
+    const { orgId, channelId } = await addMemberChannel(db, owner.user.id, { agent: true });
     const [agent] = await db.select().from(schema.agents).where(eq(schema.agents.orgId, orgId));
     if (!agent) throw new Error('fixture agent not found');
     const routine = await engine.createRoutine({
@@ -351,11 +351,48 @@ describe('server API', () => {
       assignee: { kind: 'agent', id: agent.id },
     });
     await engine.maintenanceTick(new Date('2026-11-24T12:00:00.000Z'));
+    for (let index = 0; index < 3; index++) await engine.maintenanceTick(new Date('2026-11-24T12:00:00.000Z'));
 
     const generated = await db.select().from(schema.tasks).where(eq(schema.tasks.title, 'Handle app event'));
-    expect(generated).toHaveLength(1);
-    expect(generated[0]).toMatchObject({ originKind: 'app_event', eventDepth: 1 });
+    expect(generated).toHaveLength(3);
+    expect(generated.map(({ eventDepth }) => eventDepth).sort()).toEqual([1, 2, 3]);
+    expect(generated[0]).toMatchObject({ originKind: 'app_event' });
     expect(generated[0]?.eventContext).toContain('Source task');
+  });
+
+  it('A8/A9: keyword filters message events and excludes the routine owner agent', async () => {
+    const { db, app, engine } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId, channelId } = await addMemberChannel(db, owner.user.id, { agent: true });
+    const [ownerAgent] = await db.select().from(schema.agents).where(eq(schema.agents.orgId, orgId));
+    if (!ownerAgent) throw new Error('fixture agent not found');
+    const [otherAgent] = await db.insert(schema.agents).values({
+      id: newId(), orgId, name: 'Other Agent', handle: 'otheragent', instructions: 'help', brain: 'claude_code',
+    }).returning();
+    if (!otherAgent) throw new Error('other agent was not created');
+    const headers = { cookie: owner.cookie, origin: 'http://localhost:3000', 'content-type': 'application/json' };
+    const created = await app.request(`/api/orgs/${orgId}/routines`, {
+      method: 'POST', headers,
+      body: JSON.stringify({
+        name: 'On deploy message', owner: { kind: 'agent', id: ownerAgent.id }, scheduleKind: 'app_event',
+        destinationChannelId: channelId, taskTitle: 'Handle deployment', taskCriteria: ['Review the deployment'],
+        assignee: { kind: 'agent', id: ownerAgent.id },
+        eventFilter: { events: ['message.created'], channelId, keyword: 'DEPLOY' },
+      }),
+    });
+    expect(created.status).toBe(201);
+    for (const [id, authorAgentId] of [[newId(), ownerAgent.id], [newId(), otherAgent.id]]) {
+      await db.insert(schema.messages).values({
+        id, orgId, channelId, authorKind: 'agent', authorAgentId, body: 'Please deploy this change', hop: 0,
+      });
+    }
+    await engine.maintenanceTick(new Date('2026-11-24T12:00:00.000Z'));
+
+    const generated = await db.select().from(schema.tasks).where(eq(schema.tasks.title, 'Handle deployment'));
+    expect(generated).toHaveLength(1);
+    expect(generated[0]?.eventContext).toContain('Please deploy this change');
+    expect(generated[0]?.eventDepth).toBe(1);
+    expect(generated[0]?.createdByAgentId).toBe(ownerAgent.id);
   });
 
   it('returns HTTP 400 for invalid routine cron expressions and timezone values', async () => {
