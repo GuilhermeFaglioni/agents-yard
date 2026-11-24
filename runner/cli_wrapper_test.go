@@ -209,6 +209,10 @@ func TestCLIWrapperSocketsArePerTurnAndUnderDeniedRunRoot(t *testing.T) {
 		t.Fatal("CLI socket path was shared or outside denied run root")
 	}
 	for _, server := range []*cliWrapperServer{first, second} {
+		dirInfo, err := os.Stat(server.dir)
+		if err != nil || dirInfo.Mode().Perm() != 0500 {
+			t.Errorf("turn directory mode = %v, err %v; want 500", dirInfo, err)
+		}
 		for _, entry := range mustReadDir(t, server.dir) {
 			if entry.Name() == "s" {
 				continue // Unix socket permissions are controlled by allowUnixSockets.
@@ -221,7 +225,7 @@ func TestCLIWrapperSocketsArePerTurnAndUnderDeniedRunRoot(t *testing.T) {
 				t.Errorf("turn artifact %q is writable: %o", entry.Name(), info.Mode().Perm())
 			}
 		}
-		settingsPath, err := createSandboxSettingsFileMode("", nil, false, server.dir)
+		settingsPath, err := createSandboxSettingsFileModeForTurn("", nil, false, server)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -250,6 +254,9 @@ func TestCLIWrapperSocketsArePerTurnAndUnderDeniedRunRoot(t *testing.T) {
 			!slices.Contains(settings.Sandbox.Filesystem.DenyWrite, server.dir) ||
 			!slices.Contains(settings.Sandbox.Network.AllowUnixSockets, server.path) {
 			t.Errorf("sandbox did not grant only the current wrapper directory/socket: %+v", settings.Sandbox)
+		}
+		if !slices.Contains(settings.Sandbox.Filesystem.DenyRead, server.info["cli"].Path) {
+			t.Errorf("sandbox can fall through to the real CLI binary %q", server.info["cli"].Path)
 		}
 		if slices.Contains(settings.Sandbox.Filesystem.AllowRead, first.dir) && server != first ||
 			slices.Contains(settings.Sandbox.Filesystem.AllowRead, second.dir) && server != second {
@@ -280,8 +287,8 @@ func TestCLIWrapperEnvironmentFileOverridesShellSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Claude Code environment file missing: %v", err)
 	}
-	if info.Mode().Perm() != 0600 {
-		t.Fatalf("environment file mode = %o, want 600", info.Mode().Perm())
+	if info.Mode().Perm() != 0400 {
+		t.Fatalf("environment file mode = %o, want 400", info.Mode().Perm())
 	}
 	command := fmt.Sprintf("PATH=/usr/bin:/bin; . %s; command -v gh; printf 'SOCKET=%%s\\n' \"$YARD_CLI_SOCKET\"", shellQuote(envPath))
 	output, err := exec.Command("/bin/sh", "-c", command).CombinedOutput()

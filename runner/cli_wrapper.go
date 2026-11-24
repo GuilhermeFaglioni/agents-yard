@@ -203,7 +203,7 @@ func setupCLIWrappersWithAuthorization(turn brainTurnWire, provider cliCredentia
 		}
 		server.info[tool.ID] = cliWrapperInfo{Path: binary, Env: secret, Available: available}
 		wrapper := "#!/bin/sh\nexec " + shellQuote(executablePath()) + " __cli-wrapper \"$YARD_CLI_SOCKET\" " + shellQuote(tool.ID) + " -- \"$@\"\n"
-		if e = os.WriteFile(filepath.Join(dir, name), []byte(wrapper), 0700); e != nil {
+		if e = os.WriteFile(filepath.Join(dir, name), []byte(wrapper), 0500); e != nil {
 			server.close()
 			return nil, fmt.Errorf("could not prepare CLI tools")
 		}
@@ -220,9 +220,13 @@ func setupCLIWrappersWithAuthorization(turn brainTurnWire, provider cliCredentia
 		server.close()
 		return nil, fmt.Errorf("could not prepare CLI tools: write Claude environment file: %w", err)
 	}
-	if err := os.Chmod(server.envFile, 0600); err != nil {
+	if err := os.Chmod(server.envFile, 0400); err != nil {
 		server.close()
 		return nil, fmt.Errorf("could not prepare CLI tools: protect Claude environment file: %w", err)
+	}
+	if err := os.Chmod(dir, 0500); err != nil {
+		server.close()
+		return nil, fmt.Errorf("could not prepare CLI tools: protect turn directory: %w", err)
 	}
 	server.started = true
 	log.Printf("CLI wrappers mounted: count=%d", len(server.info))
@@ -859,6 +863,7 @@ func (server *cliWrapperServer) close() {
 	if server.turnCancel != nil {
 		server.turnCancel()
 	}
+	_ = os.Chmod(server.dir, 0700)
 	_ = os.RemoveAll(server.dir)
 }
 func runCLIWrapper(socket, id string, args []string) error {

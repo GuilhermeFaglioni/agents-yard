@@ -109,11 +109,16 @@ Migração `0023_*` ou posterior (`0021` foi usada pela fatia 01):
   explícita que desativa fsmonitor, hooks, sshCommand, pager, helpers, filtros LFS e protocolos
   `ext`/`file`. Credenciais passam apenas por variáveis allowlisted por preset. Comandos que
   dependem de repositório devem passar `-R owner/repo`; o proxy não usa contexto de repo local.
-- Cada turno tem diretório/socket aleatório em `<RUNNER_HOME>/run/`; o sandbox nega leitura de todo
-  `run/` e recebe o socket por `YARD_CLI_SOCKET`, não por arquivo de configuração legível. O socket
+- Cada turno tem diretório/socket aleatório em `<RUNNER_HOME>/run/`; `denyRead` nega todo `run/`,
+  com exceção de leitura somente para o diretório do turno atual por `filesystem.allowRead`.
+  `filesystem.denyWrite` protege esse diretório, e `network.allowUnixSockets` libera somente o
+  socket atual. O shell recebe o socket por `YARD_CLI_SOCKET`, não por arquivo de configuração
+  legível fora da exceção do diretório do turno. Os binários CLI reais também ficam em `denyRead`
+  no sandbox para impedir fallback se o wrapper não for encontrado. O socket
   não valida ancestralidade do PID cliente: `LOCAL_PEERPID`/`SO_PEERCRED` identificam o peer, mas
   não fornecem um teste portátil de ancestralidade compatível com os launchers macOS/Linux. A
-  defesa é a capacidade aleatória do caminho, modo `0700` no diretório e `denyRead` do pai.
+  defesa é a capacidade aleatória do caminho, `0700` no pai e artefatos do turno não graváveis pelo
+  agente; o diretório é removido ao fechar o turno.
 - O proxy cancela autorização e processo ao fechar o wrapper/turno, mata o grupo de processos e
   limita execução a 10 minutos e saída agregada a 2 MiB. Redação ocorre antes do corte de 16 KiB.
   `repo clone` clona no cwd temporário; imediatamente antes da movimentação valida novamente cada
@@ -389,6 +394,6 @@ Pedido do usuário em 2026-11-20: MCPs e CLIs comuns já vêm pré-configurados;
 
 - **08-A1** Protocolo v9 acrescenta `cli.authorize {id,runId,turnSeq,cliToolId,argv,cwd}` e `cli.authorized {id,allow}`. O runner recusa v8. O gateway aplica a tabela fechada da fatia 07 diretamente ao argv (fonte única TypeScript); também pode consumir uma aprovação humana correspondente, exata e ainda não usada no turno e cwd físico. Aprovação one-shot é consumida antes de executar e removida ao fim do turno. Wrapper imprime orientação clara no stderr e retorna não-zero quando recusado.
 - **08-A2** O wrapper não recebe nem devolve segredos: transmite `{id,argv,cwd}` e faz proxy de saída/código de saída. Servidor fora do sandbox só executa após autorização, em cwd e HOME temporários novos, com ambiente allowlist e config Git neutralizada. Token `gh auth token` é obtido fora do sandbox com timeout de 5 s, falha fechada, mantido em memória e redigido junto a todas as credenciais cadastradas. Hostile env do chamador não é propagado; env cadastrado não pode sobrescrever variáveis do runtime, pager, config de execução ou loader dinâmico. Comandos que precisam de repositório usam `-R owner/repo`; stdin interativo não é suportado.
-- **08-A3** Só preparar proxy/obter credencial quando Bash estiver habilitado, fora de verify, e houver CLI vinculada; CLIs não confiáveis passam pelo mesmo proxy e exigem aprovação one-shot. Sem wrappers, não criar socket. Presets não acrescentam `allowedDomains` ao sandbox; manter denyRead das pastas de credencial e de todo `<RUNNER_HOME>/run`. Redigir antes de truncar e manter sobreposição entre lotes de texto para evitar segredo partido.
+- **08-A3** Só preparar proxy/obter credencial quando Bash estiver habilitado, fora de verify, e houver CLI vinculada; CLIs não confiáveis passam pelo mesmo proxy e exigem aprovação one-shot. Sem wrappers, não criar socket. Presets não acrescentam `allowedDomains` ao sandbox; manter `denyRead` das pastas de credencial e de todo `<RUNNER_HOME>/run`, com exceção restrita ao diretório e socket do turno atual conforme §3. Redigir antes de truncar e manter sobreposição entre lotes de texto para evitar segredo partido.
 - **08-A4** A tabela gateway valida flags por subcomando. Testes negativos incluem `--limit 0/1001`, `--json` inválido, `--jq 'env.X'` e `--owner` inválido.
 - **08-A5** Testes Go com CLI falsa comprovam: segredo nunca cruza socket ao sandbox; argv não autorizado não executa; argv autorizado recebe env mínimo e credencial sem herdar GH_PAGER do chamador; cwd externo é negado; falha/timeout de `gh auth token` falha fechado; verify/sem Bash/sem vínculo não cria wrapper.

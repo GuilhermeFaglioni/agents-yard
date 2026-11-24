@@ -420,11 +420,23 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 			}
 		}
 	}
+	wrapper, wrapperErr := setupCLIWrappersWithAuthorization(turn, hostCLICredential, authorize, workDir)
+	if wrapperErr != nil {
+		if wrapperErr.Error() == "cli_env_conflict" {
+			return failTurn("cli_env_conflict", "Conflicting CLI environment configuration", false)
+		}
+		return failTurn("unknown", "could not prepare CLI tools", false)
+	}
+	if wrapper != nil {
+		defer wrapper.close()
+		secretValues = append(secretValues, wrapper.secretValues()...)
+		slices.SortFunc(secretValues, func(a, b string) int { return len(b) - len(a) })
+	}
 	var sandboxSettingsPath string
 	if turn.Verify {
 		sandboxSettingsPath, err = createVerifySandboxSettingsFile(turn.OrgID, eligibleSkillIDs, writeDirs...)
 	} else {
-		sandboxSettingsPath, err = createSandboxSettingsFileForTurn(turn, turn.OrgID, eligibleSkillIDs, writeDirs...)
+		sandboxSettingsPath, err = createSandboxSettingsFileForTurn(turn, turn.OrgID, eligibleSkillIDs, wrapper, writeDirs...)
 	}
 	if err != nil {
 		return failTurn("unknown", "could not create sandbox settings file", false)
@@ -439,18 +451,6 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 			return failTurn("unknown", "could not start MCP bridge", false)
 		}
 		defer bridge.close()
-	}
-	wrapper, wrapperErr := setupCLIWrappersWithAuthorization(turn, hostCLICredential, authorize, workDir)
-	if wrapperErr != nil {
-		if wrapperErr.Error() == "cli_env_conflict" {
-			return failTurn("cli_env_conflict", "Conflicting CLI environment configuration", false)
-		}
-		return failTurn("unknown", "could not prepare CLI tools", false)
-	}
-	secretValues = append(secretValues, wrapper.secretValues()...)
-	slices.SortFunc(secretValues, func(a, b string) int { return len(b) - len(a) })
-	if wrapper != nil {
-		defer wrapper.close()
 	}
 	nativeTools := "Read,Edit,Write,Glob,Grep,Bash"
 	if turn.Tools != nil {
@@ -832,9 +832,8 @@ func createSandboxSettingsFile(orgID string, eligibleSkills map[string]struct{},
 	return createSandboxSettingsFileMode(orgID, eligibleSkills, false, allowWritePaths...)
 }
 
-func createSandboxSettingsFileForTurn(turn brainTurnWire, orgID string, eligibleSkills map[string]struct{}, allowWritePaths ...string) (string, error) {
-	_ = turn
-	return createSandboxSettingsFileMode(orgID, eligibleSkills, false, allowWritePaths...)
+func createSandboxSettingsFileForTurn(turn brainTurnWire, orgID string, eligibleSkills map[string]struct{}, wrapper *cliWrapperServer, allowWritePaths ...string) (string, error) {
+	return createSandboxSettingsFileModeForTurn(orgID, eligibleSkills, false, wrapper, allowWritePaths...)
 }
 
 func createVerifySandboxSettingsFile(orgID string, eligibleSkills map[string]struct{}, allowWritePaths ...string) (string, error) {
@@ -842,6 +841,10 @@ func createVerifySandboxSettingsFile(orgID string, eligibleSkills map[string]str
 }
 
 func createSandboxSettingsFileMode(orgID string, eligibleSkills map[string]struct{}, verify bool, allowWritePaths ...string) (string, error) {
+	return createSandboxSettingsFileModeForTurn(orgID, eligibleSkills, verify, nil, allowWritePaths...)
+}
+
+func createSandboxSettingsFileModeForTurn(orgID string, eligibleSkills map[string]struct{}, verify bool, wrapper *cliWrapperServer, allowWritePaths ...string) (string, error) {
 	// Sem home absoluta o denyRead viraria relativo e não protegeria nada: falha fechado.
 	if home, err := os.UserHomeDir(); err != nil || !filepath.IsAbs(home) {
 		return "", fmt.Errorf("sandbox: home do usuário indisponível")
@@ -903,10 +906,13 @@ func createSandboxSettingsFileMode(orgID string, eligibleSkills map[string]struc
 			AllowUnsandboxedCommands bool `json:"allowUnsandboxedCommands"`
 			Filesystem               struct {
 				DenyRead   []string `json:"denyRead"`
+				AllowRead  []string `json:"allowRead,omitempty"`
 				AllowWrite []string `json:"allowWrite,omitempty"`
+				DenyWrite  []string `json:"denyWrite,omitempty"`
 			} `json:"filesystem"`
 			Network struct {
-				AllowedDomains []string `json:"allowedDomains"`
+				AllowedDomains   []string `json:"allowedDomains"`
+				AllowUnixSockets []string `json:"allowUnixSockets,omitempty"`
 			} `json:"network"`
 		} `json:"sandbox"`
 	}{}
@@ -916,6 +922,40 @@ func createSandboxSettingsFileMode(orgID string, eligibleSkills map[string]struc
 	settings.Sandbox.AllowUnsandboxedCommands = !verify
 	settings.Sandbox.Filesystem.DenyRead = denyRead
 	settings.Sandbox.Filesystem.AllowWrite = append([]string(nil), allowWritePaths...)
+	if wrapper != nil {
+		turnDir, err := filepath.Abs(wrapper.dir)
+		if err != nil {
+			return "", err
+		}
+		settings.Sandbox.Filesystem.AllowRead = append(settings.Sandbox.Filesystem.AllowRead, turnDir)
+		settings.Sandbox.Filesystem.DenyWrite = append(settings.Sandbox.Filesystem.DenyWrite, turnDir)
+		if resolved, e := filepath.EvalSymlinks(turnDir); e == nil && resolved != turnDir {
+			settings.Sandbox.Filesystem.AllowRead = append(settings.Sandbox.Filesystem.AllowRead, resolved)
+			settings.Sandbox.Filesystem.DenyWrite = append(settings.Sandbox.Filesystem.DenyWrite, resolved)
+		}
+		for _, info := range wrapper.info {
+			if !info.Available || info.Path == "" {
+				continue
+			}
+			binary, e := filepath.Abs(info.Path)
+			if e != nil {
+				return "", e
+			}
+			denyRead = append(denyRead, binary)
+			if resolved, e := filepath.EvalSymlinks(binary); e == nil && resolved != binary {
+				denyRead = append(denyRead, resolved)
+			}
+		}
+		settings.Sandbox.Filesystem.DenyRead = denyRead
+		socket, err := filepath.Abs(wrapper.path)
+		if err != nil {
+			return "", err
+		}
+		settings.Sandbox.Network.AllowUnixSockets = append(settings.Sandbox.Network.AllowUnixSockets, socket)
+		if resolved, e := filepath.EvalSymlinks(socket); e == nil && resolved != socket {
+			settings.Sandbox.Network.AllowUnixSockets = append(settings.Sandbox.Network.AllowUnixSockets, resolved)
+		}
+	}
 	settings.Sandbox.Network.AllowedDomains = []string{
 		"registry.npmjs.org", "registry.yarnpkg.com", "pypi.org", "files.pythonhosted.org",
 		"proxy.golang.org", "sum.golang.org", "index.crates.io", "static.crates.io",
