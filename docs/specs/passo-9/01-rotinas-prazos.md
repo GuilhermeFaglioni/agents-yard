@@ -17,3 +17,6 @@ Implementar os contratos R1–R2, R6 e R9: metadados das tarefas/agentes, rotina
 - A3: teto diário, pausa/retomada/run-now são aplicados.
 - A4: tarefa agendada usa `createTask` e registra origem.
 - A5: lembrete e overdue são idempotentes; status fechado não gera nova entrega.
+
+## Refinamento de idempotência (implementação)
+`tasks.routine_run_id` guarda o run da rotina na tarefa raiz e tem unicidade parcial. A criação do run, sua associação à tarefa criada pela trilha comum e a mudança do run para `created` ocorrem na mesma transação do pipeline de tarefa; retries retomam o mesmo run e reutilizam a tarefa associada. Isso fecha a janela de crash entre criar a tarefa e marcar o run concluído.
