@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -44,6 +45,7 @@ func (err cliProxyExitError) Error() string {
 func (err cliProxyExitError) ExitCode() int { return int(err) }
 
 type cliWrapperInfo struct {
+	Command   string
 	Path      string
 	Env       map[string]string
 	Available bool
@@ -139,6 +141,10 @@ func setupCLIWrappersWithAuthorization(turn brainTurnWire, provider cliCredentia
 	if err != nil {
 		return nil, fmt.Errorf("could not prepare CLI tools")
 	}
+	if hasGlobMeta(runnerHome) {
+		log.Printf("CLI wrappers not mounted: reason=glob_metacharacters path=%q", runnerHome)
+		return nil, fmt.Errorf("could not prepare CLI tools: RUNNER_HOME contains glob metacharacters")
+	}
 	if err := os.MkdirAll(runnerHome, 0700); err != nil {
 		return nil, fmt.Errorf("could not prepare CLI tools")
 	}
@@ -162,6 +168,11 @@ func setupCLIWrappersWithAuthorization(turn brainTurnWire, provider cliCredentia
 		return nil, fmt.Errorf("could not prepare CLI tools: create turn directory: %w", err)
 	}
 	_ = os.Chmod(dir, 0700)
+	if hasGlobMeta(dir) {
+		log.Printf("CLI wrappers not mounted: reason=glob_metacharacters path=%q", dir)
+		_ = os.RemoveAll(dir)
+		return nil, fmt.Errorf("could not prepare CLI tools: turn directory contains glob metacharacters")
+	}
 	socket := filepath.Join(dir, "s")
 	listener, err := net.Listen("unix", socket)
 	if err != nil {
@@ -201,9 +212,9 @@ func setupCLIWrappersWithAuthorization(turn brainTurnWire, provider cliCredentia
 		if !available {
 			secret = nil
 		}
-		server.info[tool.ID] = cliWrapperInfo{Path: binary, Env: secret, Available: available}
+		server.info[tool.ID] = cliWrapperInfo{Command: name, Path: binary, Env: secret, Available: available}
 		wrapper := "#!/bin/sh\nexec " + shellQuote(executablePath()) + " __cli-wrapper \"$YARD_CLI_SOCKET\" " + shellQuote(tool.ID) + " -- \"$@\"\n"
-		if e = os.WriteFile(filepath.Join(dir, name), []byte(wrapper), 0700); e != nil {
+		if e = os.WriteFile(filepath.Join(dir, name), []byte(wrapper), 0500); e != nil {
 			server.close()
 			return nil, fmt.Errorf("could not prepare CLI tools")
 		}
@@ -220,9 +231,13 @@ func setupCLIWrappersWithAuthorization(turn brainTurnWire, provider cliCredentia
 		server.close()
 		return nil, fmt.Errorf("could not prepare CLI tools: write Claude environment file: %w", err)
 	}
-	if err := os.Chmod(server.envFile, 0600); err != nil {
+	if err := os.Chmod(server.envFile, 0400); err != nil {
 		server.close()
 		return nil, fmt.Errorf("could not prepare CLI tools: protect Claude environment file: %w", err)
+	}
+	if err := os.Chmod(dir, 0500); err != nil {
+		server.close()
+		return nil, fmt.Errorf("could not prepare CLI tools: protect turn directory: %w", err)
 	}
 	server.started = true
 	log.Printf("CLI wrappers mounted: count=%d", len(server.info))
@@ -845,6 +860,62 @@ func (server *cliWrapperServer) pathEnv() string {
 	}
 	return server.dir + string(os.PathListSeparator) + current
 }
+func hasGlobMeta(path string) bool { return strings.ContainsAny(path, "*?[]") }
+
+func cliBinaryDenyReadPaths(info cliWrapperInfo) []string {
+	paths := []string{}
+	add := func(path string) {
+		if path == "" {
+			return
+		}
+		absolute, err := filepath.Abs(path)
+		if err != nil {
+			return
+		}
+		resolved, resolveErr := filepath.EvalSymlinks(absolute)
+		if resolveErr == nil && hasSharedCLIShim(resolved, info.Command) || hasSharedCLIShim(absolute, info.Command) {
+			log.Printf("CLI binary denyRead skipped dispatcher: command=%q path=%q", info.Command, absolute)
+			return
+		}
+		paths = append(paths, absolute)
+		if resolveErr == nil && resolved != absolute {
+			paths = append(paths, resolved)
+		}
+	}
+	add(info.Path)
+	if info.Command != "" {
+		for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+			if dir == "" {
+				continue
+			}
+			add(filepath.Join(dir, info.Command))
+		}
+		if runtime.GOOS == "darwin" {
+			paths = append(paths, filepath.Join("/opt/homebrew/opt", info.Command), filepath.Join("/opt/homebrew/Cellar", info.Command))
+		}
+	}
+	slices.Sort(paths)
+	return slices.Compact(paths)
+}
+
+func hasSharedCLIShim(path, command string) bool {
+	clean := filepath.Clean(path)
+	for _, part := range strings.Split(clean, string(filepath.Separator)) {
+		if part == "shims" {
+			return true
+		}
+	}
+	if filepath.Base(clean) == command {
+		return false
+	}
+	switch filepath.Base(clean) {
+	case "mise", "asdf", "volta", "volta-shim", "pyenv":
+		return true
+	default:
+		return false
+	}
+}
+
 func (server *cliWrapperServer) close() {
 	if server == nil {
 		return
@@ -859,6 +930,7 @@ func (server *cliWrapperServer) close() {
 	if server.turnCancel != nil {
 		server.turnCancel()
 	}
+	_ = os.Chmod(server.dir, 0700)
 	_ = os.RemoveAll(server.dir)
 }
 func runCLIWrapper(socket, id string, args []string) error {
@@ -874,7 +946,8 @@ func runCLIWrapperAt(socket, id string, args []string, cwd string) error {
 func runCLIWrapperIO(socket, id string, args []string, cwd string, stdout, stderr io.Writer) error {
 	conn, err := net.Dial("unix", socket)
 	if err != nil {
-		return fmt.Errorf("CLI proxy unavailable")
+		_, _ = fmt.Fprintln(stderr, "CLI proxy unavailable in this sandbox")
+		return fmt.Errorf("CLI proxy unavailable in this sandbox")
 	}
 	defer conn.Close()
 	request, marshalErr := json.Marshal(cliProxyRequest{ID: id, Argv: args, CWD: cwd})

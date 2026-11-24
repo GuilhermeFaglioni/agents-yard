@@ -10,6 +10,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -207,6 +209,143 @@ func TestCLIWrapperSocketsArePerTurnAndUnderDeniedRunRoot(t *testing.T) {
 	if first.path == second.path || !withinPath(filepath.Join(realRunnerHome, "run"), first.path) || !withinPath(filepath.Join(realRunnerHome, "run"), second.path) {
 		t.Fatal("CLI socket path was shared or outside denied run root")
 	}
+	for _, server := range []*cliWrapperServer{first, second} {
+		dirInfo, err := os.Stat(server.dir)
+		if err != nil || dirInfo.Mode().Perm() != 0500 {
+			t.Errorf("turn directory mode = %v, err %v; want 500", dirInfo, err)
+		}
+		for _, entry := range mustReadDir(t, server.dir) {
+			if entry.Name() == "s" {
+				continue // Unix socket permissions are controlled by allowUnixSockets.
+			}
+			info, err := entry.Info()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if info.Mode().Perm()&0222 != 0 {
+				t.Errorf("turn artifact %q is writable: %o", entry.Name(), info.Mode().Perm())
+			}
+		}
+		settingsPath, err := createSandboxSettingsFileModeForTurn("", nil, false, server)
+		if err != nil {
+			t.Fatal(err)
+		}
+		settingsData, err := os.ReadFile(settingsPath)
+		_ = os.Remove(settingsPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var settings struct {
+			Sandbox struct {
+				Filesystem struct {
+					DenyRead  []string `json:"denyRead"`
+					AllowRead []string `json:"allowRead"`
+					DenyWrite []string `json:"denyWrite"`
+				} `json:"filesystem"`
+				Network struct {
+					AllowUnixSockets []string `json:"allowUnixSockets"`
+				} `json:"network"`
+			} `json:"sandbox"`
+		}
+		if err := json.Unmarshal(settingsData, &settings); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Contains(settings.Sandbox.Filesystem.DenyRead, filepath.Join(realRunnerHome, "run")) ||
+			!slices.Contains(settings.Sandbox.Filesystem.AllowRead, server.dir) ||
+			!slices.Contains(settings.Sandbox.Filesystem.DenyWrite, server.dir) ||
+			(runtime.GOOS == "darwin" && !slices.Contains(settings.Sandbox.Network.AllowUnixSockets, server.path)) ||
+			(runtime.GOOS != "darwin" && len(settings.Sandbox.Network.AllowUnixSockets) != 0) {
+			t.Errorf("sandbox did not grant only the current wrapper directory/socket: %+v", settings.Sandbox)
+		}
+		if !slices.Contains(settings.Sandbox.Filesystem.DenyRead, server.info["cli"].Path) {
+			t.Errorf("sandbox best-effort denyRead missing real CLI binary %q", server.info["cli"].Path)
+		}
+		if slices.Contains(settings.Sandbox.Filesystem.AllowRead, first.dir) && server != first ||
+			slices.Contains(settings.Sandbox.Filesystem.AllowRead, second.dir) && server != second {
+			t.Errorf("sandbox grants access to another turn: %+v", settings.Sandbox.Filesystem.AllowRead)
+		}
+	}
+}
+
+func TestCLIProxyDialFailureIsClear(t *testing.T) {
+	var stderr bytes.Buffer
+	err := runCLIWrapperIO(filepath.Join(t.TempDir(), "missing.sock"), "cli", []string{"--version"}, t.TempDir(), &bytes.Buffer{}, &stderr)
+	if err == nil || err.Error() != "CLI proxy unavailable in this sandbox" {
+		t.Fatalf("dial error = %v, want clear sandbox-unavailable error", err)
+	}
+	if !strings.Contains(stderr.String(), "CLI proxy unavailable in this sandbox") {
+		t.Fatalf("stderr = %q, want clear message", stderr.String())
+	}
+}
+
+func TestVoltaShimIsShared(t *testing.T) {
+	if !hasSharedCLIShim("/Users/x/.volta/bin/volta-shim", "vercel") {
+		t.Fatal("volta-shim must be treated as a shared shim")
+	}
+}
+
+func TestCLIWrapperRejectsGlobMetacharactersInRunnerHome(t *testing.T) {
+	t.Setenv("RUNNER_HOME", filepath.Join(t.TempDir(), "bad[home]"))
+	bin := filepath.Join(t.TempDir(), "gh")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	_, err := setupCLIWrappersWithAuthorization(brainTurnWire{Tools: []string{"Bash"}, CWD: t.TempDir(), CliTools: []cliToolWire{{ID: "gh", Command: bin}}}, nil, nil, t.TempDir())
+	if err == nil || !strings.Contains(err.Error(), "glob metacharacters") {
+		t.Fatalf("setup error = %v, want glob path rejection", err)
+	}
+}
+
+func TestSandboxSettingsRejectGlobMetacharactersInTurnDir(t *testing.T) {
+	turnDir := filepath.Join(t.TempDir(), "turn[unsafe]")
+	if err := os.MkdirAll(turnDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	_, err := createSandboxSettingsFileModeForTurn("", nil, false, &cliWrapperServer{dir: turnDir, info: map[string]cliWrapperInfo{}})
+	if err == nil || !strings.Contains(err.Error(), "glob metacharacters") {
+		t.Fatalf("settings error = %v, want turn path rejection", err)
+	}
+}
+
+func TestCLIRealBinaryDenyReadPathsIncludesPathOccurrencesAndHomebrew(t *testing.T) {
+	first, second := t.TempDir(), t.TempDir()
+	for _, dir := range []string{first, second} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		bin := filepath.Join(dir, "gh")
+		if err := os.WriteFile(bin, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", first+string(os.PathListSeparator)+second)
+	got := cliBinaryDenyReadPaths(cliWrapperInfo{Command: "gh", Path: filepath.Join(first, "gh")})
+	wants := []string{filepath.Join(first, "gh"), filepath.Join(second, "gh")}
+	if runtime.GOOS == "darwin" {
+		wants = append(wants, "/opt/homebrew/opt/gh", "/opt/homebrew/Cellar/gh")
+	}
+	for _, want := range wants {
+		if !slices.Contains(got, want) {
+			t.Errorf("denyRead missing %q: %v", want, got)
+		}
+	}
+}
+
+func TestCLIRealBinaryDenyReadSkipsSharedShims(t *testing.T) {
+	dir := t.TempDir()
+	shimDir := filepath.Join(dir, "shims")
+	if err := os.MkdirAll(shimDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(shimDir, "gh")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", shimDir)
+	got := cliBinaryDenyReadPaths(cliWrapperInfo{Command: "gh", Path: bin})
+	if slices.Contains(got, bin) {
+		t.Fatalf("shared shim was denied: %v", got)
+	}
 }
 
 func TestCLIWrapperEnvironmentFileOverridesShellSnapshot(t *testing.T) {
@@ -231,8 +370,8 @@ func TestCLIWrapperEnvironmentFileOverridesShellSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Claude Code environment file missing: %v", err)
 	}
-	if info.Mode().Perm() != 0600 {
-		t.Fatalf("environment file mode = %o, want 600", info.Mode().Perm())
+	if info.Mode().Perm() != 0400 {
+		t.Fatalf("environment file mode = %o, want 400", info.Mode().Perm())
 	}
 	command := fmt.Sprintf("PATH=/usr/bin:/bin; . %s; command -v gh; printf 'SOCKET=%%s\\n' \"$YARD_CLI_SOCKET\"", shellQuote(envPath))
 	output, err := exec.Command("/bin/sh", "-c", command).CombinedOutput()

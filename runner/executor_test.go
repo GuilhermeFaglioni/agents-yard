@@ -584,6 +584,11 @@ func TestSandboxSettingsArePassedPrivateAndRemovedAfterTurn(t *testing.T) {
 	if !slices.Contains(settings.Sandbox.Network.AllowedDomains, "registry.npmjs.org") {
 		t.Errorf("network allowlist missing registry: %v", settings.Sandbox.Network.AllowedDomains)
 	}
+	for _, forbidden := range []string{"api.github.com", "github.com", "gitlab.com", "api.vercel.com", "supabase.co", "api.supabase.com", "stripe.com", "api.stripe.com", "fly.io", "api.fly.io"} {
+		if slices.Contains(settings.Sandbox.Network.AllowedDomains, forbidden) {
+			t.Errorf("CLI host %q must remain outside the sandbox network allowlist: %v", forbidden, settings.Sandbox.Network.AllowedDomains)
+		}
+	}
 	argsData, err := os.ReadFile(argsFile)
 	if err != nil {
 		t.Fatal(err)
