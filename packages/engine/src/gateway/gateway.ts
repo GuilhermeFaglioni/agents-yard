@@ -19,7 +19,6 @@ import {
 import type { EngineDeps, EngineEvent, StepDTO } from '../types';
 import { actionHash } from './hash';
 import { evaluate, resolvePhysicalPath } from './policy';
-import { isExplicitRuleRequest, ruleTextWasRequested } from './rule-request';
 
 const DAY = 24 * 60 * 60 * 1000;
 const ACTIVE_RUN_STATUSES = [
@@ -1684,7 +1683,6 @@ export function createToolGateway(deps: {
             .select({
               authorKind: schema.messages.authorKind,
               authorMemberId: schema.messages.authorMemberId,
-              body: schema.messages.body,
             })
             .from(schema.messages)
             .where(
@@ -1694,16 +1692,15 @@ export function createToolGateway(deps: {
               ),
             )
         : [];
-      const explicitRuleRequest =
-        run?.reason !== 'task' &&
+      const humanConversation =
+        ['mention', 'dm', 'chief'].includes(run.reason) &&
         trigger?.authorKind === 'member' &&
-        Boolean(trigger.authorMemberId) &&
-        isExplicitRuleRequest(trigger.body);
-      if (explicitRuleRequest)
+        Boolean(trigger.authorMemberId);
+      if (humanConversation)
         tools.push({
           name: 'add_rule',
           description:
-            'Guarde uma regra que a pessoa pediu explicitamente para memorizar.',
+            'Peça aprovação humana para salvar uma regra permanente para este agente.',
           inputSchema: {
             type: 'object',
             additionalProperties: false,
@@ -3475,6 +3472,7 @@ export function createToolGateway(deps: {
     const text = typeof data.text === 'string' ? data.text.trim() : '';
     if (
       !text ||
+      text.includes('\0') ||
       Array.from(text).length > 500 ||
       Object.keys(data).some((key) => key !== 'text')
     )
@@ -3485,7 +3483,6 @@ export function createToolGateway(deps: {
       };
     const [run] = await db
       .select({
-        agentId: schema.agentRuns.agentId,
         triggerMessageId: schema.agentRuns.triggerMessageId,
         turnSeq: schema.agentRuns.turnSeq,
         status: schema.agentRuns.status,
@@ -3504,7 +3501,6 @@ export function createToolGateway(deps: {
           .select({
             authorKind: schema.messages.authorKind,
             authorMemberId: schema.messages.authorMemberId,
-            body: schema.messages.body,
           })
           .from(schema.messages)
           .where(
@@ -3514,85 +3510,104 @@ export function createToolGateway(deps: {
             ),
           )
       : [];
-    const explicit =
-      run?.reason !== 'task' &&
-      trigger?.authorKind === 'member' &&
-      Boolean(trigger.authorMemberId) &&
-      isExplicitRuleRequest(trigger.body);
     if (
       !run ||
       run.status !== 'running' ||
       run.turnSeq !== ctx.turnSeq ||
-      !explicit ||
-      !trigger?.authorMemberId
+      !['mention', 'dm', 'chief'].includes(run.reason) ||
+      trigger?.authorKind !== 'member' ||
+      !trigger.authorMemberId
     )
       return { content: 'human_authorization_required', isError: true };
-    if (!trigger || !ruleTextWasRequested(text, trigger.body))
-      return {
-        content: 'rule_text_must_be_in_human_message',
-        isError: true,
-      };
-    const grantId = `${ctx.runId}:${ctx.turnSeq}`;
     const outcome = await db.transaction(async (tx) => {
       await lockRun(tx, ctx.runId);
-      await tx.execute(
-        sql`select id from agents where id = ${ctx.agentId} and org_id = ${ctx.orgId} for update`,
-      );
-      const [used] = await tx
-        .select({ id: schema.agentRules.id })
-        .from(schema.agentRules)
-        .where(
-          and(
-            eq(schema.agentRules.agentId, ctx.agentId),
-            eq(schema.agentRules.source, 'tool'),
-            eq(schema.agentRules.sourceId, grantId),
-          ),
-        );
-      if (used) return { kind: 'used' as const };
-      const [count] = await tx
-        .select({ count: sql<number>`count(*)::int` })
-        .from(schema.agentRules)
-        .where(
-          and(
-            eq(schema.agentRules.orgId, ctx.orgId),
-            eq(schema.agentRules.agentId, ctx.agentId),
-          ),
-        );
-      if ((count?.count ?? 0) >= 50) return { kind: 'limit' as const };
-      const authorMemberId = trigger.authorMemberId;
-      if (!authorMemberId) return { kind: 'used' as const };
-      const [created] = await tx
-        .insert(schema.agentRules)
-        .values({
-          id: newId(),
-          orgId: ctx.orgId,
-          agentId: ctx.agentId,
-          text,
-          authorMemberId,
-          source: 'tool',
-          sourceId: grantId,
+      const [lockedRun] = await tx
+        .select({
+          status: schema.agentRuns.status,
+          turnSeq: schema.agentRuns.turnSeq,
         })
-        .onConflictDoNothing()
-        .returning({ id: schema.agentRules.id });
-      return created
-        ? { kind: 'created' as const, rule: created }
-        : { kind: 'used' as const };
+        .from(schema.agentRuns)
+        .where(
+          and(
+            eq(schema.agentRuns.id, ctx.runId),
+            eq(schema.agentRuns.orgId, ctx.orgId),
+            eq(schema.agentRuns.agentId, ctx.agentId),
+          ),
+        );
+      if (lockedRun?.status !== 'running' || lockedRun.turnSeq !== ctx.turnSeq)
+        return { kind: 'invalid' as const };
+      const [existing] = await tx
+        .select()
+        .from(schema.approvals)
+        .where(
+          and(
+            eq(schema.approvals.runId, ctx.runId),
+            eq(schema.approvals.toolName, 'add_rule'),
+            eq(schema.approvals.status, 'pending'),
+          ),
+        );
+      if (existing) return { kind: 'existing' as const, approval: existing };
+      if ((await pendingCount(tx, ctx)) >= 3) return { kind: 'limit' as const };
+      const [agent] = await tx
+        .select({ name: schema.agents.name })
+        .from(schema.agents)
+        .where(
+          and(
+            eq(schema.agents.orgId, ctx.orgId),
+            eq(schema.agents.id, ctx.agentId),
+          ),
+        );
+      if (!agent) return { kind: 'invalid' as const };
+      const id = newId();
+      const title = `Salvar regra para ${agent.name}: ${text}`;
+      const [approval] = await tx
+        .insert(schema.approvals)
+        .values({
+          id,
+          orgId: ctx.orgId,
+          runId: ctx.runId,
+          agentId: ctx.agentId,
+          channelId: ctx.channelId,
+          toolName: 'add_rule',
+          input: { text },
+          actionHash: actionHash('add_rule', { text }),
+          title,
+          detail: 'Salvar esta regra na memória persistente do agente.',
+          expiresAt: new Date(clock().getTime() + DAY),
+        })
+        .returning();
+      if (!approval) return { kind: 'invalid' as const };
+      await insertStep(tx, ctx.orgId, ctx.runId, 'approval', {
+        approvalId: id,
+        status: 'pending',
+        turnSeq: ctx.turnSeq,
+      });
+      return { kind: 'created' as const, approval };
     });
     if (outcome.kind === 'limit')
-      return { content: 'agent_rule_limit_reached', isError: true };
-    if (outcome.kind !== 'created')
       return {
-        content:
-          'A autorização para guardar uma regra já foi usada neste turno.',
+        content: 'O limite de pedidos pendentes neste turno foi atingido.',
         isError: true,
       };
+    if (outcome.kind === 'invalid')
+      return { content: 'human_authorization_required', isError: true };
+    if (outcome.kind === 'existing')
+      return {
+        content: `Já existe uma aprovação pendente: ${outcome.approval.title}. Não tente de novo; aguarde a decisão humana.`,
+        isError: true,
+      };
+    const approval = await approvalDTO(db, outcome.approval);
     await events.publish({
-      type: 'agent.rule.updated',
+      type: 'approval.updated',
       orgId: ctx.orgId,
-      agentId: ctx.agentId,
-      ruleId: outcome.rule.id,
+      channelId: ctx.channelId,
+      taskId: approval.taskId,
+      approval,
     });
-    return { content: 'Regra guardada a pedido da pessoa.', isError: false };
+    return {
+      content: `Pedi aprovação para: ${approval.title}. Termine sua resposta informando que a pessoa pode aprovar ou rejeitar.`,
+      isError: false,
+    };
   }
 
   async function call(ctx: TurnCtx, req: { name: string; input: unknown }) {
@@ -4033,6 +4048,11 @@ export function createToolGateway(deps: {
         .from(schema.approvals)
         .where(eq(schema.approvals.id, candidate.id));
       if (!row) throw new GatewayError('NotFound', 'Approval not found');
+      if (row.toolName === 'add_rule' && input.rememberRule !== undefined)
+        throw new GatewayError(
+          'ValidationError',
+          'An add_rule approval cannot save a separate rule when denied',
+        );
       const [member] = await tx
         .select()
         .from(schema.members)
@@ -4052,13 +4072,16 @@ export function createToolGateway(deps: {
             .from(schema.messages)
             .where(eq(schema.messages.id, run.triggerMessageId))
         : [];
-      if (
-        !member ||
-        (member.role !== 'owner' &&
-          trigger?.authorMemberId !== member.id &&
-          (!run?.taskId ||
-            !(await memberCanSeeTask(tx, input.orgId, member.id, run.taskId))))
-      )
+      const canDecide =
+        member &&
+        (row.toolName === 'add_rule' ||
+          member.role === 'owner' ||
+          trigger?.authorMemberId === member.id ||
+          Boolean(
+            run?.taskId &&
+              (await memberCanSeeTask(tx, input.orgId, member.id, run.taskId)),
+          ));
+      if (!canDecide)
         throw new GatewayError(
           'Forbidden',
           'Member cannot decide this approval',
@@ -4124,6 +4147,47 @@ export function createToolGateway(deps: {
             source: 'approval_denial',
             sourceId: row.id,
           });
+      }
+      if (row.toolName === 'add_rule' && input.decision === 'approve') {
+        const data = asRecord(row.input);
+        const text = typeof data.text === 'string' ? data.text : '';
+        if (
+          !text.trim() ||
+          Array.from(text).length > 500 ||
+          Object.keys(data).some((key) => key !== 'text')
+        )
+          throw new GatewayError(
+            'ValidationError',
+            'Invalid add_rule approval input',
+          );
+        if (!run) throw new GatewayError('NotFound', 'Approval run not found');
+        await tx.execute(
+          sql`select id from agents where id = ${run.agentId} and org_id = ${input.orgId} for update`,
+        );
+        const [count] = await tx
+          .select({ count: sql<number>`count(*)::int` })
+          .from(schema.agentRules)
+          .where(
+            and(
+              eq(schema.agentRules.orgId, input.orgId),
+              eq(schema.agentRules.agentId, run.agentId),
+            ),
+          );
+        if ((count?.count ?? 0) >= 50)
+          throw new GatewayError(
+            'ValidationError',
+            'Agent has reached the 50 rule limit',
+          );
+        ruleId = newId();
+        await tx.insert(schema.agentRules).values({
+          id: ruleId,
+          orgId: input.orgId,
+          agentId: run.agentId,
+          text,
+          authorMemberId: input.memberId,
+          source: 'add_rule',
+          sourceId: row.id,
+        });
       }
       const runChange = await resumeIfReady(tx, row.runId);
       return { row: updated, runChange, agentId: run?.agentId, ruleId };

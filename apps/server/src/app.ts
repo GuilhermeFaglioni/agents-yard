@@ -3057,25 +3057,44 @@ export function createApp({
             .values({ id: fileId, skillId, name, content });
         });
       } else {
-        const existingFiles = await db
-          .select({ name: schema.skillFiles.name })
-          .from(schema.skillFiles)
-          .where(eq(schema.skillFiles.skillId, skillId));
-        if (
-          existingFiles.some(
-            (file) => file.name.toLowerCase() === name.toLowerCase(),
+        await db.transaction(async (tx) => {
+          const [locked] = await tx
+            .select({ id: schema.skills.id, scope: schema.skills.scope })
+            .from(schema.skills)
+            .where(
+              and(
+                eq(schema.skills.id, skillId),
+                eq(schema.skills.orgId, orgId),
+              ),
+            )
+            .for('update');
+          if (!locked) throw new HttpError(404, 'not_found', 'Skill not found');
+          if (locked.scope !== skill.scope)
+            throw new HttpError(
+              409,
+              'conflict',
+              'Skill changed during attachment upload',
+            );
+          const existingFiles = await tx
+            .select({ name: schema.skillFiles.name })
+            .from(schema.skillFiles)
+            .where(eq(schema.skillFiles.skillId, skillId));
+          if (
+            existingFiles.some(
+              (file) => file.name.toLowerCase() === name.toLowerCase(),
+            )
           )
-        )
-          throw new HttpError(
-            409,
-            'already_exists',
-            'Attachment name already exists',
-          );
-        await db.insert(schema.skillFiles).values({
-          id: fileId,
-          skillId,
-          name,
-          content,
+            throw new HttpError(
+              409,
+              'already_exists',
+              'Attachment name already exists',
+            );
+          await tx.insert(schema.skillFiles).values({
+            id: fileId,
+            skillId,
+            name,
+            content,
+          });
         });
       }
     } catch (error) {

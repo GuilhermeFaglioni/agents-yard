@@ -677,8 +677,7 @@ export async function publishTaskCheckup(
           eq(schema.taskEvents.taskId, taskId),
           eq(schema.taskEvents.kind, 'run_summary'),
         ),
-      )
-      .orderBy(asc(schema.taskEvents.seq));
+      );
     const priorForRun = prior.find(
       ({ data }) => {
         const summary = data as { runId?: string; checkpoint?: unknown };

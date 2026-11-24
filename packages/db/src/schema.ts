@@ -572,7 +572,7 @@ export const agentRules = pgTable(
     ),
     check(
       'agent_rules_source_check',
-      sql`${table.source} in ('approval_denial', 'human_message', 'tool')`,
+      sql`${table.source} in ('approval_denial', 'human_message', 'tool', 'add_rule')`,
     ),
   ],
 );

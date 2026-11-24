@@ -564,11 +564,17 @@ async function collectDeliveries(tx: Tx, runId: string): Promise<Delivery[]> {
       if (member?.name) person = member.name;
     }
     const line =
-      row.status === 'approved'
-        ? `Aprovado por ${person}: ${row.title}. Pode executar agora.`
-        : row.status === 'denied'
-          ? `Negado por ${person}: ${row.title}. Não execute; siga sem isso ou proponha alternativa.`
-          : `Pedido de aprovação expirou: ${row.title}.`;
+      row.toolName === 'add_rule'
+        ? row.status === 'approved'
+          ? `Regra aprovada por ${person}: ${row.title}. A regra foi salva.`
+          : row.status === 'denied'
+            ? `Regra rejeitada por ${person}: ${row.title}. A regra não foi salva.`
+            : `Pedido para salvar regra expirou: ${row.title}. A regra não foi salva.`
+        : row.status === 'approved'
+          ? `Aprovado por ${person}: ${row.title}. Pode executar agora.`
+          : row.status === 'denied'
+            ? `Negado por ${person}: ${row.title}. Não execute; siga sem isso ou proponha alternativa.`
+            : `Pedido de aprovação expirou: ${row.title}.`;
     deliveries.push({
       id: row.id,
       kind: 'approval',

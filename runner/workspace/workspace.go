@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -19,18 +20,65 @@ const MaxFileBytes = 10 * 1024 * 1024
 var safeID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 var safeAgentHandle = regexp.MustCompile(`^[a-z0-9_]{2,32}$`)
 var safeAgentID = regexp.MustCompile(`^[A-Za-z0-9_-]{8,128}$`)
-var turnSkillWorkdirLocks sync.Map
+var turnSkillWorkdirLocks = struct {
+	sync.Mutex
+	entries map[string]*turnSkillLock
+}{entries: make(map[string]*turnSkillLock)}
 
-// LockTurnSkills serializes a complete turn that uses workDir's .claude/skills tree.
-func LockTurnSkills(workDir string) func() {
+type turnSkillLock struct {
+	gate  chan struct{}
+	users int
+}
+
+// LockTurnSkills serializes access to a workdir's legacy .claude/skills tree.
+// A queued turn can abandon the lock when its context is canceled or expires.
+func LockTurnSkills(ctx context.Context, workDir string) (func(), error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	key, err := filepath.Abs(workDir)
 	if err != nil {
 		key = filepath.Clean(workDir)
 	}
-	value, _ := turnSkillWorkdirLocks.LoadOrStore(key, &sync.Mutex{})
-	lock := value.(*sync.Mutex)
-	lock.Lock()
-	return lock.Unlock
+	turnSkillWorkdirLocks.Lock()
+	lock := turnSkillWorkdirLocks.entries[key]
+	if lock == nil {
+		lock = &turnSkillLock{gate: make(chan struct{}, 1)}
+		turnSkillWorkdirLocks.entries[key] = lock
+	}
+	lock.users++
+	turnSkillWorkdirLocks.Unlock()
+
+	select {
+	case lock.gate <- struct{}{}:
+		if err := ctx.Err(); err != nil {
+			<-lock.gate
+			releaseTurnSkillLockRef(key, lock)
+			return nil, err
+		}
+		var once sync.Once
+		return func() {
+			once.Do(func() {
+				<-lock.gate
+				releaseTurnSkillLockRef(key, lock)
+			})
+		}, nil
+	case <-ctx.Done():
+		releaseTurnSkillLockRef(key, lock)
+		return nil, ctx.Err()
+	}
+}
+
+func releaseTurnSkillLockRef(key string, lock *turnSkillLock) {
+	turnSkillWorkdirLocks.Lock()
+	lock.users--
+	if lock.users == 0 && turnSkillWorkdirLocks.entries[key] == lock {
+		delete(turnSkillWorkdirLocks.entries, key)
+	}
+	turnSkillWorkdirLocks.Unlock()
 }
 
 type Root struct {

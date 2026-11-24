@@ -303,7 +303,7 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 	var err error
 	var addDirs []string
 	var taskDirs []string
-	eligibleSkillIDs := map[string]struct{}{}
+	var privateTurnDir string
 	if turn.OrgID != "" {
 		runnerHome := os.Getenv("RUNNER_HOME")
 		if runnerHome == "" {
@@ -311,9 +311,6 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 		}
 		if turn.Verify && len(turn.Skills) > 0 {
 			return failTurn("protocol", "verify cannot mount persistent skills", false)
-		}
-		for _, skill := range turn.Skills {
-			eligibleSkillIDs[skill.ID] = struct{}{}
 		}
 		if turn.Verify {
 			// Verification must not prepare, chmod, migrate, or prune anything in the
@@ -356,7 +353,13 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 			if pathErr != nil {
 				return failTurn("protocol", "invalid agent workspace path", false)
 			}
-			unlockTurnSkills := workspace.LockTurnSkills(agentSkillsRoot)
+			unlockTurnSkills, lockErr := workspace.LockTurnSkills(ctx, agentSkillsRoot)
+			if lockErr != nil {
+				if errors.Is(lockErr, context.DeadlineExceeded) {
+					return failTurn("timeout", "turn timed out while waiting for skills", true)
+				}
+				return failTurn("canceled", "turn canceled while waiting for skills", false)
+			}
 			defer unlockTurnSkills()
 			var warning *workspace.MigrationWarning
 			workDir, addDirs, taskDirs, warning, err = workspace.PrepareExecution(
@@ -371,13 +374,24 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 			}
 			// The org-agent lock already covers this path when the agent owns the cwd.
 			if filepath.Clean(resolvedWorkDir) != filepath.Clean(agentSkillsRoot) {
-				unlockWorkDirSkills := workspace.LockTurnSkills(resolvedWorkDir)
+				unlockWorkDirSkills, lockErr := workspace.LockTurnSkills(ctx, resolvedWorkDir)
+				if lockErr != nil {
+					if errors.Is(lockErr, context.DeadlineExceeded) {
+						return failTurn("timeout", "turn timed out while waiting for skills", true)
+					}
+					return failTurn("canceled", "turn canceled while waiting for skills", false)
+				}
 				defer unlockWorkDirSkills()
 			}
 			if err := workspace.CleanTurnSkills(workDir, nil); err != nil {
 				return failTurn("protocol", err.Error(), false)
 			}
-			defer func() { _ = workspace.CleanTurnSkills(workDir, eligibleSkillIDs) }()
+			defer func() { _ = workspace.CleanTurnSkills(workDir, nil) }()
+			privateTurnDir, err = createPrivateTurnDirectory(runnerHome)
+			if err != nil {
+				return failTurn("unknown", "could not prepare private turn directory", false)
+			}
+			defer func() { _ = os.RemoveAll(privateTurnDir) }()
 			if warning != nil && migration != nil {
 				if err := migration(*warning); err != nil {
 					return failTurn("unknown", "could not report agent folder migration conflict", true)
@@ -400,7 +414,7 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 					return failTurn("protocol", "skill is missing SKILL.md", false)
 				}
 				_, err = workspace.MaterializeTurnSkill(
-					workDir,
+					privateTurnDir,
 					skill.ID,
 					instructions,
 					files,
@@ -408,8 +422,10 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 				if err != nil {
 					return failTurn("protocol", err.Error(), false)
 				}
-				defer func(id string) { _ = workspace.RemoveTurnSkill(workDir, id) }(skill.ID)
+				defer func(id string) { _ = workspace.RemoveTurnSkill(privateTurnDir, id) }(skill.ID)
 			}
+			turn.Prompt = rewriteTurnSkillPaths(turn.Prompt, privateTurnDir, turn.Skills)
+			turn.SystemPrompt = rewriteTurnSkillPaths(turn.SystemPrompt, privateTurnDir, turn.Skills)
 		}
 	} else {
 		if len(turn.Skills) > 0 {
@@ -457,6 +473,9 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 			writeDirs = append(writeDirs, directory)
 		}
 	}
+	if privateTurnDir != "" {
+		addDirs = append(addDirs, privateTurnDir)
+	}
 	wrapper, wrapperErr := setupCLIWrappersWithAuthorization(turn, hostCLICredential, authorize, workDir)
 	if wrapperErr != nil {
 		if wrapperErr.Error() == "cli_env_conflict" {
@@ -473,7 +492,7 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 	if turn.Verify {
 		sandboxSettingsPath, err = createVerifySandboxSettingsFile(turn.OrgID, writeDirs...)
 	} else {
-		sandboxSettingsPath, err = createSandboxSettingsFileForTurn(turn, turn.OrgID, wrapper, writeDirs...)
+		sandboxSettingsPath, err = createSandboxSettingsFileForTurnWithPrivateDir(turn, turn.OrgID, wrapper, privateTurnDir, writeDirs...)
 	}
 	if err != nil {
 		return failTurn("unknown", "could not create sandbox settings file", false)
@@ -497,7 +516,7 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 	if turn.Verify {
 		permissionMode = "dontAsk"
 	}
-	args := []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--setting-sources", "", "--restricted", "--disable-slash-commands", "--no-chrome", "--tools", nativeTools, "--permission-mode", permissionMode, "--permission-prompts", "host"}
+	args := []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--setting-sources", "", "--restricted", "--no-chrome", "--tools", nativeTools, "--permission-mode", permissionMode, "--permission-prompts", "host"}
 	if bridge != nil {
 		allowedMcp := []string{"mcp__yard"}
 		trustedIDs := map[string]bool{}
@@ -869,8 +888,58 @@ func createSandboxSettingsFile(orgID string, allowWritePaths ...string) (string,
 	return createSandboxSettingsFileMode(orgID, "", false, allowWritePaths...)
 }
 
+func createPrivateTurnDirectory(runnerHome string) (string, error) {
+	runnerHome, err := filepath.Abs(runnerHome)
+	if err != nil || hasGlobMeta(runnerHome) {
+		return "", fmt.Errorf("invalid runner home for private turn directory")
+	}
+	if err := os.MkdirAll(runnerHome, 0700); err != nil {
+		return "", err
+	}
+	if resolved, err := filepath.EvalSymlinks(runnerHome); err == nil {
+		runnerHome = resolved
+	}
+	runRoot := filepath.Join(runnerHome, "run")
+	if err := os.MkdirAll(runRoot, 0700); err != nil {
+		return "", err
+	}
+	info, err := os.Lstat(runRoot)
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return "", fmt.Errorf("unsafe runner turn directory")
+	}
+	if err := os.Chmod(runRoot, 0700); err != nil {
+		return "", err
+	}
+	turnDir, err := os.MkdirTemp(runRoot, "t-")
+	if err != nil {
+		return "", err
+	}
+	if hasGlobMeta(turnDir) {
+		_ = os.RemoveAll(turnDir)
+		return "", fmt.Errorf("private turn directory contains glob characters")
+	}
+	if err := os.Chmod(turnDir, 0700); err != nil {
+		_ = os.RemoveAll(turnDir)
+		return "", err
+	}
+	return turnDir, nil
+}
+
+func rewriteTurnSkillPaths(text, turnDir string, skills []skillWire) string {
+	for _, skill := range skills {
+		relative := filepath.ToSlash(filepath.Join(".claude", "skills", skill.ID)) + "/"
+		private := filepath.Join(turnDir, ".claude", "skills", skill.ID) + string(filepath.Separator)
+		text = strings.ReplaceAll(text, relative, private)
+	}
+	return text
+}
+
 func createSandboxSettingsFileForTurn(turn brainTurnWire, orgID string, wrapper *cliWrapperServer, allowWritePaths ...string) (string, error) {
-	return createSandboxSettingsFileModeForTurn(orgID, turn.Agent.ID, false, wrapper, allowWritePaths...)
+	return createSandboxSettingsFileForTurnWithPrivateDir(turn, orgID, wrapper, "", allowWritePaths...)
+}
+
+func createSandboxSettingsFileForTurnWithPrivateDir(turn brainTurnWire, orgID string, wrapper *cliWrapperServer, privateTurnDir string, allowWritePaths ...string) (string, error) {
+	return createSandboxSettingsFileModeForTurnAndPrivateDir(orgID, turn.Agent.ID, false, wrapper, privateTurnDir, allowWritePaths...)
 }
 
 func createVerifySandboxSettingsFile(orgID string, allowWritePaths ...string) (string, error) {
@@ -882,6 +951,10 @@ func createSandboxSettingsFileMode(orgID, agentID string, verify bool, allowWrit
 }
 
 func createSandboxSettingsFileModeForTurn(orgID, agentID string, verify bool, wrapper *cliWrapperServer, allowWritePaths ...string) (string, error) {
+	return createSandboxSettingsFileModeForTurnAndPrivateDir(orgID, agentID, verify, wrapper, "", allowWritePaths...)
+}
+
+func createSandboxSettingsFileModeForTurnAndPrivateDir(orgID, agentID string, verify bool, wrapper *cliWrapperServer, privateTurnDir string, allowWritePaths ...string) (string, error) {
 	// Sem home absoluta o denyRead viraria relativo e não protegeria nada: falha fechado.
 	if home, err := os.UserHomeDir(); err != nil || !filepath.IsAbs(home) {
 		return "", fmt.Errorf("sandbox: home do usuário indisponível")
@@ -969,6 +1042,22 @@ func createSandboxSettingsFileModeForTurn(orgID, agentID string, verify bool, wr
 	settings.Sandbox.AllowUnsandboxedCommands = !verify
 	settings.Sandbox.Filesystem.DenyRead = denyRead
 	settings.Sandbox.Filesystem.AllowWrite = append([]string(nil), allowWritePaths...)
+	if privateTurnDir != "" {
+		turnDir, err := filepath.Abs(privateTurnDir)
+		if err != nil {
+			return "", err
+		}
+		if hasGlobMeta(turnDir) {
+			log.Printf("sandbox settings rejected: reason=glob_metacharacters turn_dir=%q", turnDir)
+			return "", fmt.Errorf("sandbox: private turn directory contains glob metacharacters")
+		}
+		settings.Sandbox.Filesystem.AllowRead = append(settings.Sandbox.Filesystem.AllowRead, turnDir)
+		settings.Sandbox.Filesystem.DenyWrite = append(settings.Sandbox.Filesystem.DenyWrite, turnDir)
+		if resolved, e := filepath.EvalSymlinks(turnDir); e == nil && resolved != turnDir {
+			settings.Sandbox.Filesystem.AllowRead = append(settings.Sandbox.Filesystem.AllowRead, resolved)
+			settings.Sandbox.Filesystem.DenyWrite = append(settings.Sandbox.Filesystem.DenyWrite, resolved)
+		}
+	}
 	if wrapper != nil {
 		turnDir, err := filepath.Abs(wrapper.dir)
 		if err != nil {
