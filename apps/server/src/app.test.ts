@@ -162,7 +162,7 @@ describe('server API', () => {
   it('A6: rejects webhook deliveries without an authentication signature', async () => {
     const { db, app, engine } = await fixture();
     const owner = await createTestSession(db);
-    const { orgId, channelId } = await addMemberChannel(db, owner.user.id, { agent: true });
+    const { orgId, channelId, memberId } = await addMemberChannel(db, owner.user.id, { agent: true });
     const [agent] = await db.select().from(schema.agents).where(eq(schema.agents.orgId, orgId));
     if (!agent) throw new Error('fixture agent not found');
     const routine = await engine.createRoutine({
