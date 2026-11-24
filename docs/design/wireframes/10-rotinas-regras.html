@@ -1,0 +1,834 @@
+<!doctype html>
+<html lang="pt-BR" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Wireframe 10 — Rotinas, prazos, regras e skills (passo 9)</title>
+<style>
+/* Tokens: mesmos valores de packages/ui/src/styles/tokens.css (--ay-*), com nomes curtos como nos wireframes 01–09.
+   --bg=--ay-bg · --side=--ay-bg-side · --s1/2/3=--ay-surface(-2/-3) · --line/--line2=--ay-line(-strong) · --fg/--mut/--sub=--ay-fg(-muted/-subtle)
+   --ac/--acfg/--acsoft/--actx=--ay-accent(-fg/-soft/-text) · --ok/--warn/--dan/--info=--ay-ok/warn/danger/info */
+:root,.pv[data-theme=dark]{color-scheme:dark;--bg:#141312;--side:#181716;--s1:#1e1d1b;--s2:#262523;--s3:#2f2d2a;--line:rgba(255,255,255,.07);--line2:rgba(255,255,255,.13);--fg:#e9ebec;--mut:#9ba2a6;--sub:#687075;--ac:#d38b6c;--acfg:#2a1409;--acsoft:rgba(211,139,108,.13);--actx:#e3a186;--ok:#6cc08b;--warn:#e0b04f;--dan:#e5726b;--info:#6ba7d9;--out:cubic-bezier(.2,.8,.2,1);--spring:cubic-bezier(.34,1.4,.5,1)}
+:root[data-theme=light],.pv[data-theme=light]{color-scheme:light;--bg:#f7f6f3;--side:#efede8;--s1:#fff;--s2:#f1efea;--s3:#e6e3dc;--line:rgba(0,0,0,.07);--line2:rgba(0,0,0,.14);--fg:#1a1d1f;--mut:#596064;--sub:#737a7e;--ac:#b05a36;--acfg:#fff;--acsoft:rgba(176,90,54,.1);--actx:#b05a36}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%}
+body{font:14px/1.5 Inter,system-ui,sans-serif;background:var(--bg);color:var(--fg);overflow:hidden;-webkit-font-smoothing:antialiased;display:flex;flex-direction:column}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+input,textarea,select{font:inherit}
+:focus-visible{outline:2px solid var(--ac);outline-offset:2px;border-radius:6px}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+code{font:12.5px ui-monospace,monospace;background:var(--s2);padding:1px 6px;border-radius:6px}
+pre{font:12.5px ui-monospace,monospace;background:var(--s1);border:1px solid var(--line);border-radius:10px;padding:10px 14px;margin:6px 0;overflow:auto}
+.mono{font-family:ui-monospace,monospace}
+a.lnk{color:var(--actx);text-decoration:none;cursor:pointer}a.lnk:hover{text-decoration:underline}
+
+/* ===== Barra do wireframe (fora do produto) ===== */
+.wf{flex:none;display:flex;gap:14px;align-items:center;padding:6px 14px;background:var(--s3);border-bottom:1px solid var(--line2);font-size:12px;overflow-x:auto;white-space:nowrap;z-index:60}
+.wf .wg{display:flex;align-items:center;gap:3px}
+.wf .wg>span{color:var(--sub);padding-right:4px}
+.wf button{padding:4px 10px;border-radius:8px;color:var(--mut)}
+.wf button:hover,.wf button.on{background:var(--s1);color:var(--fg)}
+
+/* ===== Palco / app ===== */
+.stage{flex:1;min-height:0;display:flex;justify-content:center;align-items:stretch;background:var(--bg)}
+.stage.phone{align-items:center;background:var(--s2);padding:12px}
+.stage.phone .app{flex:none;width:390px;height:min(800px,100%);border:1px solid var(--line2);border-radius:28px;box-shadow:0 30px 80px -30px #000}
+.app{position:relative;flex:1;min-width:0;height:100%;display:grid;grid-template-columns:var(--sbw,264px) minmax(0,1fr);overflow:hidden;background:var(--bg);transition:grid-template-columns .28s var(--out)}
+.app[data-rail=true]{--sbw:68px}
+.main{display:flex;flex-direction:column;min-width:0;min-height:0;position:relative}
+.hdr{height:56px;flex:none;display:flex;align-items:center;gap:12px;padding:0 24px;border-bottom:1px solid var(--line);background:color-mix(in srgb,var(--bg) 80%,transparent);backdrop-filter:blur(14px) saturate(1.3);z-index:2}
+.hdr h2{font-size:16px;font-weight:650}
+.sp{flex:1}
+.urlhint{font:11.5px ui-monospace,monospace;color:var(--sub)}
+.icon-btn{width:30px;height:30px;border-radius:8px;display:grid;place-items:center;color:var(--mut);transition:background .15s,color .15s,transform .12s;flex:none}
+.icon-btn:hover{background:var(--s2);color:var(--fg)}.icon-btn:active{transform:scale(.9)}
+.icon-btn.act-ok:hover{color:var(--ok)}.icon-btn.act-warn:hover{color:var(--warn)}.icon-btn.act-ac:hover{color:var(--actx)}
+.hdr .back{display:none}
+
+/* ===== Lateral do app (resumida; igual aos wireframes anteriores) ===== */
+.sb{background:var(--side);display:flex;flex-direction:column;min-height:0;overflow:hidden;border-right:1px solid var(--line)}
+.sb-top{height:56px;flex:none;display:flex;align-items:center;gap:10px;padding:0 14px;border-bottom:1px solid var(--line)}
+.logo{width:32px;height:32px;border-radius:9px;background:linear-gradient(135deg,#e9a46f,#c9714c);display:grid;place-items:center;font-weight:700;color:#2a1409;flex:none}
+.ws{font-weight:650;white-space:nowrap;flex:1;overflow:hidden}
+.sb-scroll{flex:1;min-height:0;overflow-y:auto;padding:10px}
+.sec-h{display:flex;align-items:center;gap:6px;padding:4px 8px;margin-top:12px;color:var(--sub);font-size:11px;letter-spacing:.08em;text-transform:uppercase;font-weight:600}
+.sec-h .sp{flex:1}
+.it{position:relative;display:flex;align-items:center;gap:10px;height:34px;padding:0 10px;border-radius:9px;color:var(--mut);white-space:nowrap;width:100%;text-align:left;transition:background .15s,color .15s}
+.it:hover{background:var(--s2);color:var(--fg)}
+.it.on{background:var(--acsoft);color:var(--fg);font-weight:600}
+.it.on::before{content:"";position:absolute;left:-10px;top:7px;bottom:7px;width:3px;border-radius:0 3px 3px 0;background:var(--ac);animation:grow .25s var(--out)}
+@keyframes grow{from{transform:scaleY(0)}}
+.it .hash{width:18px;text-align:center;color:var(--sub);flex:none}
+.it .lbl{flex:1;overflow:hidden;text-overflow:ellipsis}
+.it .new{font-size:10px;font-weight:700;padding:0 6px;border-radius:999px;background:var(--acsoft);color:var(--actx)}
+.sb-foot{flex:none;display:flex;align-items:center;gap:10px;padding:10px 12px;border-top:1px solid var(--line)}
+.me{flex:1;font-weight:550;white-space:nowrap;overflow:hidden}
+.av{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font-size:11px;font-weight:700;color:#fff;flex:none;background:hsl(var(--h) 28% 40%);position:relative}
+.av.sq{border-radius:8px}.av.lg{width:40px;height:40px;font-size:15px}.av.xs{width:20px;height:20px;font-size:10px}
+.app[data-rail=true] .lbl,.app[data-rail=true] .ws,.app[data-rail=true] .me,.app[data-rail=true] .sec-h span,.app[data-rail=true] .it .new{display:none}
+.app[data-rail=true] .it{justify-content:center;padding:0}
+.app[data-rail=true] .sb-top{justify-content:center;padding:0}
+.app[data-rail=true] .sb-top .icon-btn{display:none}
+.app[data-rail=true] .sec-h{justify-content:center}
+.app[data-rail=true] .sb-foot{flex-direction:column;gap:6px;padding:10px 0}
+
+/* ===== Botões / tags / campos ===== */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;height:34px;padding:0 14px;border-radius:10px;font-weight:600;font-size:13px;white-space:nowrap;transition:background .15s,transform .12s,box-shadow .2s,border-color .15s,opacity .15s;position:relative}
+.btn:active{transform:translateY(1px) scale(.98)}
+.btn.pri{background:var(--ac);color:var(--acfg);box-shadow:0 6px 18px -8px var(--ac),inset 0 1px 0 rgba(255,255,255,.2)}
+.btn.pri:hover{filter:brightness(1.06)}
+.btn.sec2{background:var(--s2);border:1px solid var(--line)}.btn.sec2:hover{background:var(--s3);border-color:var(--line2)}
+.btn.ghost{color:var(--mut)}.btn.ghost:hover{background:var(--s2);color:var(--fg)}
+.btn.dan{background:rgba(229,114,107,.14);color:var(--dan);border:1px solid color-mix(in srgb,var(--dan) 35%,transparent)}
+.btn.dan:hover{background:rgba(229,114,107,.22)}
+.btn.sm{height:28px;padding:0 10px;font-size:12.5px;border-radius:8px}
+.btn[disabled]{opacity:.45;pointer-events:none}
+.btn.loading{pointer-events:none;opacity:.85}
+.btn.loading::after{content:"";width:13px;height:13px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:spin .7s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.tag{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:600;padding:1px 8px;border-radius:999px;background:var(--acsoft);color:var(--actx);white-space:nowrap}
+.tag.n{background:var(--s2);color:var(--mut)}.tag.ok{background:rgba(108,192,139,.13);color:var(--ok)}.tag.warn{background:rgba(224,176,79,.14);color:var(--warn)}.tag.info{background:rgba(107,167,217,.14);color:var(--info)}.tag.dan{background:rgba(229,114,107,.14);color:var(--dan)}
+.hint{color:var(--sub);font-size:12.5px;font-weight:400}
+label.f,.f{display:grid;gap:6px;font-size:12.5px;color:var(--mut);font-weight:550}
+.in{font-weight:400;background:var(--bg);border:1px solid var(--line2);border-radius:10px;padding:9px 12px;color:var(--fg);outline:0;transition:border-color .15s,box-shadow .15s;min-width:0;width:100%}
+.in:focus{border-color:var(--ac);box-shadow:0 0 0 3px var(--acsoft)}
+.in.bad{border-color:var(--dan);box-shadow:0 0 0 3px rgba(229,114,107,.14)}
+.in[disabled]{opacity:.7}
+textarea.in{resize:vertical;min-height:72px;line-height:1.5}
+textarea.big{min-height:170px}
+.err{color:var(--dan);font-size:12.5px;font-weight:500}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.sg{display:inline-flex;background:var(--s1);border:1px solid var(--line);border-radius:10px;padding:2px;gap:2px;max-width:100%;flex-wrap:wrap}
+.sg button{height:28px;padding:0 12px;border-radius:8px;font-size:12.5px;font-weight:600;color:var(--mut);transition:background .15s,color .15s;white-space:nowrap}
+.sg button.on{background:var(--s3);color:var(--fg)}
+.sw{width:36px;height:20px;border-radius:20px;background:var(--s3);position:relative;transition:background .2s;flex:none}
+.sw::before{content:"";position:absolute;inset:-6px 0}
+.sw::after{content:"";position:absolute;left:2px;top:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:transform .25s var(--spring)}
+.sw.on{background:var(--ac)}.sw.on::after{transform:translateX(16px)}
+fieldset{border:0;padding:0;min-width:0}
+fieldset[disabled] .sg,fieldset[disabled] .sw{opacity:.55;pointer-events:none}
+.strip{display:flex;gap:10px;align-items:flex-start;padding:10px 14px;border-radius:12px;background:var(--s1);border:1px solid var(--line);color:var(--mut);font-size:13px}
+.strip.warn{background:rgba(224,176,79,.09);border-color:color-mix(in srgb,var(--warn) 35%,transparent)}
+.strip.info{background:rgba(107,167,217,.08);border-color:color-mix(in srgb,var(--info) 30%,transparent)}
+.strip.dan{background:rgba(229,114,107,.09);border-color:color-mix(in srgb,var(--dan) 35%,transparent);color:var(--dan)}
+.strip .sp{flex:1}
+.errbar{display:flex;gap:12px;align-items:center;padding:12px 16px;border-radius:12px;background:rgba(229,114,107,.1);border:1px solid rgba(229,114,107,.3);color:var(--dan);font-size:13.5px}
+.skel{height:14px;border-radius:7px;background:linear-gradient(90deg,var(--s2),var(--s3),var(--s2));background-size:200% 100%;animation:sh 1.3s infinite}
+@keyframes sh{to{background-position:-200% 0}}
+@keyframes in{from{opacity:0;transform:translateY(8px)}}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--sub);display:inline-block}
+.dot.ok{background:var(--ok)}.dot.warn{background:var(--warn)}.dot.dan{background:var(--dan)}.dot.work{background:var(--ac);animation:pulse 1.4s infinite}
+@keyframes pulse{50%{opacity:.35}}
+
+/* ===== Páginas (a janela não rola; só .page rola) ===== */
+.page{flex:1;min-height:0;overflow-y:auto;padding:32px clamp(20px,4vw,48px) 72px}
+.page::-webkit-scrollbar,.edit .eb::-webkit-scrollbar,.modal .body::-webkit-scrollbar,.msgs::-webkit-scrollbar{width:8px}
+.page::-webkit-scrollbar-thumb,.edit .eb::-webkit-scrollbar-thumb,.modal .body::-webkit-scrollbar-thumb,.msgs::-webkit-scrollbar-thumb{background:var(--line2);border-radius:8px}
+.cc{max-width:1040px;margin:0 auto;animation:in .3s var(--out) both}
+.sh{display:flex;align-items:flex-start;gap:16px;margin-bottom:22px}
+.sh>div{flex:1;min-width:0}
+.sh h1{font-size:22px;font-weight:650;letter-spacing:-.01em;line-height:1.25;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.sh p{color:var(--mut);font-size:13.5px;margin-top:4px;max-width:62ch}
+.crumb{display:inline-flex;align-items:center;gap:6px;color:var(--mut);font-size:13px;margin-bottom:10px;padding:2px 8px 2px 4px;border-radius:8px}
+.crumb:hover{background:var(--s2);color:var(--fg)}
+.gt{margin:26px 0 10px;color:var(--sub);font-size:11px;letter-spacing:.08em;text-transform:uppercase;font-weight:600;display:flex;align-items:center;gap:8px}
+.gt .cnt{font-weight:500;letter-spacing:0;text-transform:none}
+.grp{border:1px solid var(--line);background:var(--s1);border-radius:14px;overflow:hidden}
+.note{margin-top:12px;color:var(--sub);font-size:12.5px}
+.strip.own-only{margin-bottom:16px}
+.app[data-owner=false] .own{display:none!important}
+.app[data-owner=true] .memonly{display:none!important}
+
+/* tabelas (como 08) */
+.tbl{border:1px solid var(--line);background:var(--s1);border-radius:14px;overflow:hidden}
+.lh,.lr{display:grid;grid-template-columns:var(--cols);gap:14px;align-items:center;padding:0 18px}
+.lh{height:36px;color:var(--sub);font-size:11px;letter-spacing:.06em;text-transform:uppercase;font-weight:600;border-bottom:1px solid var(--line);background:color-mix(in srgb,var(--s2) 50%,transparent)}
+.lr{min-height:64px;padding-top:10px;padding-bottom:10px;transition:background .15s;animation:in .3s var(--out) both;position:relative}
+.lr[data-open-rt],.lr[data-open-task]{cursor:pointer}
+.lr+.lr{border-top:1px solid var(--line)}
+.lr:hover{background:color-mix(in srgb,var(--s2) 70%,transparent)}
+.lr.picked{background:var(--acsoft)}
+.lr.picked::before{content:"";position:absolute;left:0;top:10px;bottom:10px;width:3px;border-radius:0 3px 3px 0;background:var(--ac)}
+.lr.off .c1 .m b{color:var(--mut)}
+.c1{display:flex;align-items:center;gap:12px;min-width:0}
+.ico{width:34px;height:34px;border-radius:10px;background:var(--s2);display:grid;place-items:center;flex:none;font-size:14px;color:var(--mut)}
+.ico.cron{color:var(--info)}.ico.hook{color:var(--actx)}.ico.evt{color:var(--ok)}
+.c1 .m{min-width:0}
+.c1 .m b{display:block;font-weight:650;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.c1 .m small{display:block;color:var(--sub);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cc2,.cc3{display:flex;gap:6px;flex-wrap:wrap;align-items:center;min-width:0;font-size:12.5px;color:var(--mut)}
+.cc4{font-size:12.5px;color:var(--mut);font-variant-numeric:tabular-nums}
+.cc5{display:flex;gap:2px;align-items:center;justify-content:flex-end}
+.lr .cl{display:none}
+.who{display:flex;align-items:center;gap:8px;min-width:0}.who span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.empty{text-align:center;padding:56px 24px;border:1px dashed var(--line2);border-radius:14px;color:var(--mut)}
+.empty .ill{width:52px;height:52px;border-radius:16px;background:var(--acsoft);color:var(--actx);display:grid;place-items:center;font-size:22px;margin:0 auto 14px}
+.empty h3{color:var(--fg);font-size:16px;margin-bottom:4px}
+.empty p{max-width:440px;margin:0 auto 16px;font-size:13.5px}
+.empty.sm{padding:30px 20px}.empty.sm p{margin-bottom:0}
+.lskel{display:flex;align-items:center;gap:12px;padding:14px 18px}
+.lskel+.lskel{border-top:1px solid var(--line)}
+.lskel .skel.c{width:34px;height:34px;border-radius:10px;flex:none}
+
+/* detalhe da rotina */
+.facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.fact{background:var(--s1);padding:12px 16px;min-width:0}
+.fact .k{display:block;color:var(--sub);font-size:11px;text-transform:uppercase;letter-spacing:.08em;font-weight:600;margin-bottom:3px}
+.fact .v{font-weight:550;font-size:13.5px;overflow-wrap:anywhere;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.tplbox{padding:14px 18px;display:grid;gap:10px}
+.tplbox .k{color:var(--sub);font-size:11px;text-transform:uppercase;letter-spacing:.08em;font-weight:600}
+.tplbox ul{margin:2px 0 0 18px;color:var(--mut);font-size:13.5px}
+.urlrow{display:flex;gap:6px;align-items:center;min-width:0}
+.urlrow code{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:8px 12px;border-radius:10px;font-size:12.5px}
+.tabs{margin:26px 0 12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+
+/* ===== Painel de edição (ver/editar = painel à direita) ===== */
+.edit{position:absolute;top:0;right:0;bottom:0;width:min(460px,100%);z-index:6;display:flex;flex-direction:column;background:var(--side);border-left:1px solid var(--line2);box-shadow:-24px 0 60px -30px #000;visibility:hidden;opacity:0;transform:translateX(28px);transition:opacity .25s,transform .3s var(--out),visibility 0s .3s}
+.app[data-edit=true] .edit{visibility:visible;opacity:1;transform:none;transition:opacity .25s,transform .3s var(--out)}
+.edit .eh{min-height:56px;flex:none;display:flex;align-items:center;gap:8px;padding:0 12px 0 16px;border-bottom:1px solid var(--line)}
+.edit .eh b{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.edit .eh .eback{display:none}
+.edit .etabs{flex:none;padding:10px 16px 0}
+.edit .eb{flex:1;min-height:0;overflow-y:auto;padding:16px 16px 24px}
+.edit .ef{flex:none;display:flex;gap:8px;padding:12px 16px;border-top:1px solid var(--line);background:var(--side)}
+.fg{display:grid;gap:14px}
+.swrow{display:flex;align-items:center;gap:12px;padding:10px 12px;border:1px solid var(--line);border-radius:12px}
+.swrow>div{flex:1;font-weight:600;font-size:13.5px}
+.swrow small{display:block;color:var(--sub);font-size:12.5px;font-weight:400}
+.danger{margin-top:24px;padding:14px;border:1px solid color-mix(in srgb,var(--dan) 30%,transparent);border-radius:12px;background:rgba(229,114,107,.05)}
+.danger p{color:var(--mut);font-size:13px;margin:4px 0 10px}
+.fsec{display:grid;gap:12px;padding:14px;border:1px solid var(--line);border-radius:14px;background:var(--s1)}
+.fsec>h4{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--sub);font-weight:600}
+.fsec.sub{background:color-mix(in srgb,var(--s2) 50%,transparent)}
+.cnt-line{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--sub)}
+.cnt-line .over{color:var(--dan);font-weight:600}
+.next3{display:flex;gap:6px;flex-wrap:wrap}
+.secret-reveal{display:grid;gap:8px;padding:12px;border-radius:12px;background:rgba(224,176,79,.09);border:1px solid color-mix(in srgb,var(--warn) 35%,transparent)}
+.sec-set{flex:1;padding:9px 12px;border-radius:10px;background:var(--s2);color:var(--mut);font:12.5px ui-monospace,monospace;letter-spacing:.04em;white-space:nowrap}
+.secret{display:flex;gap:6px;align-items:center;min-width:0}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:3px 6px 3px 10px;border-radius:999px;background:var(--s2);border:1px solid var(--line2);font:12px ui-monospace,monospace}
+.chip button{width:18px;height:18px;border-radius:50%;color:var(--mut)}.chip button:hover{background:var(--s3);color:var(--fg)}
+
+/* gatilho: mostra só o bloco do tipo escolhido */
+[data-trig=cron] .t-hook,[data-trig=cron] .t-evt,[data-trig=hook] .t-cron,[data-trig=hook] .t-evt,[data-trig=evt] .t-cron,[data-trig=evt] .t-hook{display:none}
+[data-ek=task] .e-msg,[data-ek=task] .e-mem,[data-ek=msg] .e-task,[data-ek=msg] .e-mem,[data-ek=member] .e-task,[data-ek=member] .e-msg{display:none}
+[data-form]:not([data-preset=custom]) .p-custom{display:none}
+[data-preset=custom] .p-std{display:none}
+[data-dest=ch] .d-dm,[data-dest=dm] .d-ch{display:none}
+[data-who=ag] .w-tm,[data-who=tm] .w-ag{display:none}
+[data-form]:not([data-fu=check]) .only-check{display:none}
+[data-skmode=up] .sk-ed,[data-skmode=ed] .sk-up{display:none}
+
+/* ===== Tarefas ===== */
+.due{display:inline-flex;align-items:center;gap:5px;font-size:12.5px;color:var(--mut)}
+.late-banner{display:flex;gap:10px;align-items:flex-start;padding:10px 14px;border-radius:12px;background:rgba(229,114,107,.09);border:1px solid color-mix(in srgb,var(--dan) 35%,transparent);font-size:13px;color:var(--mut);margin-bottom:14px}
+.late-banner b{color:var(--dan)}
+.tl{display:grid;gap:0;margin:0}
+.tl div{display:flex;gap:10px;padding:6px 0;font-size:13px;color:var(--mut)}
+.tl time{color:var(--sub);min-width:84px;font-size:12px}
+
+/* ===== Agente: regras e skills ===== */
+.rule{display:grid;gap:6px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--s1);animation:in .3s var(--out) both}
+.rule p{font-size:13.5px;color:var(--fg);overflow-wrap:anywhere}
+.rule .meta{display:flex;gap:6px;align-items:center;flex-wrap:wrap;color:var(--sub);font-size:12px}
+.rule .meta .sp{flex:1}
+.rule .acts{display:flex;gap:2px}
+.rule.editing{border-color:color-mix(in srgb,var(--ac) 60%,transparent)}
+.rules-head{display:flex;align-items:center;gap:10px;margin-bottom:12px}
+.meter{height:5px;border-radius:5px;background:var(--s3);overflow:hidden;flex:1}.meter i{display:block;height:100%;width:var(--w);background:var(--ac);border-radius:5px}
+.meter.full i{background:var(--warn)}
+.skrow{display:flex;align-items:center;gap:12px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--s1)}
+.skrow .m{flex:1;min-width:0}
+.skrow .m b{display:block;font-size:13.5px}.skrow .m small{display:block;color:var(--sub);font-size:12.5px}
+.drop{display:grid;gap:8px;justify-items:center;text-align:center;padding:22px 16px;border:1.5px dashed var(--line2);border-radius:14px;color:var(--mut);transition:border-color .15s,background .15s}
+.drop:hover{border-color:var(--ac);background:var(--acsoft)}
+.valrow{display:flex;gap:8px;align-items:center;font-size:12.5px;color:var(--mut)}
+.agrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px}
+.acard{display:flex;gap:12px;align-items:center;padding:14px;border:1px solid var(--line);background:var(--s1);border-radius:14px;text-align:left;transition:border-color .15s,transform .15s var(--out)}
+.acard:hover{border-color:var(--line2);transform:translateY(-1px)}
+.acard.picked{border-color:color-mix(in srgb,var(--ac) 60%,transparent);box-shadow:0 0 0 3px var(--acsoft)}
+.acard small{display:block;color:var(--sub);font-size:12.5px}
+
+/* ===== Chat ===== */
+.chat{flex:1;min-height:0;display:flex;flex-direction:column}
+.msgs{flex:1;min-height:0;overflow-y:auto;padding:22px 24px}
+.col{max-width:860px;margin:0 auto}
+.day{display:flex;align-items:center;gap:12px;color:var(--sub);font-size:12px;margin:6px 0 14px}.day::before,.day::after{content:"";flex:1;height:1px;background:var(--line)}
+.msg{display:grid;grid-template-columns:40px 1fr;gap:14px;padding:8px 10px;margin:0 -10px;border-radius:12px;animation:in .35s var(--out) both}
+.msg .who2{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}.msg .who2 b{font-weight:650}.msg .who2 time{color:var(--sub);font-size:12px}
+.msg p{margin:2px 0}
+.msg ul{margin:4px 0 4px 18px;color:var(--mut)}
+.mention{background:var(--acsoft);color:var(--actx);border-radius:6px;padding:0 5px}
+.sysline{display:flex;align-items:center;gap:8px;color:var(--sub);font-size:12.5px;padding:4px 0 4px 54px}
+.card{position:relative;border-radius:14px;background:var(--s1);border:1px solid var(--line);padding:14px 16px;margin-top:6px;max-width:560px;box-shadow:0 14px 40px -22px #000}
+.card.attn{border-color:color-mix(in srgb,var(--warn) 40%,transparent);animation:breathe 2.8s ease-in-out infinite}
+.card.denied{border-color:color-mix(in srgb,var(--dan) 35%,transparent)}
+@keyframes breathe{50%{box-shadow:0 0 0 4px rgba(224,176,79,.08),0 14px 40px -22px #000}}
+.card h4{font-size:14px;display:flex;gap:8px;align-items:center;margin-bottom:4px}
+.card .row{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
+.card.task{display:grid;gap:8px}
+.steps{margin:4px 0;color:var(--sub);font-size:12.5px}
+.steps .list{border-left:2px solid var(--line2);margin:4px 0 4px 4px;padding-left:12px;display:grid;gap:3px}
+.checkup{display:grid;gap:4px;padding:10px 12px;border-radius:12px;background:color-mix(in srgb,var(--info) 7%,transparent);border:1px solid color-mix(in srgb,var(--info) 25%,transparent);margin-top:4px;max-width:560px}
+.checkup .hd{display:flex;gap:8px;align-items:center;font-size:12px;color:var(--info);font-weight:600}
+.checkup p{font-size:13px;color:var(--mut)}
+.silent{display:flex;gap:8px;align-items:center;padding:6px 12px;border-radius:999px;border:1px dashed var(--line2);color:var(--sub);font-size:12.5px;width:fit-content;max-width:100%}
+.bar{height:5px;border-radius:5px;background:var(--s3);overflow:hidden}.bar i{display:block;height:100%;width:var(--w);background:var(--ac);border-radius:5px}
+.composer{flex:none;padding:0 24px 18px}
+.composer .box{max-width:860px;margin:0 auto;background:var(--s1);border:1px solid var(--line2);border-radius:16px;padding:10px 14px;color:var(--sub)}
+
+/* ===== Modal / confirmar / toasts ===== */
+.scrim{position:fixed;inset:0;background:rgba(10,9,8,.55);backdrop-filter:blur(6px);display:grid;place-items:center;opacity:0;pointer-events:none;transition:opacity .2s;z-index:40}
+.scrim.show{opacity:1;pointer-events:auto}
+.modal{width:min(560px,92vw);max-height:90vh;display:flex;flex-direction:column;background:var(--s1);border:1px solid var(--line2);border-radius:18px;box-shadow:0 30px 80px -20px #000;transform:translateY(14px) scale(.97);transition:transform .3s var(--spring)}
+.modal.lg{width:min(700px,94vw)}
+.modal.sm{width:min(420px,92vw)}
+.scrim.show .modal{transform:none}
+.modal header{padding:18px 20px 6px;display:flex;align-items:center}.modal header h3{font-size:17px;flex:1}
+.modal .body{padding:8px 20px 16px;overflow-y:auto;display:grid;gap:14px}
+.modal footer{padding:14px 20px;border-top:1px solid var(--line);display:flex;gap:8px;justify-content:flex-end}
+.toasts{position:fixed;right:20px;bottom:20px;z-index:55;display:grid;gap:8px;justify-items:end}
+.toast{display:flex;gap:10px;align-items:center;padding:10px 14px;border-radius:12px;background:var(--s2);border:1px solid var(--line2);box-shadow:0 14px 40px -16px #000;max-width:360px;animation:in .4s var(--out)}
+
+/* ===== MOBILE (≤ 640px): lateral vira gaveta, tabela vira cartões, painel em tela cheia, modal em folha ===== */
+.app[data-vp=mobile]{grid-template-columns:1fr}
+.app[data-vp=mobile] .sb{display:none}
+.app[data-vp=mobile][data-drawer=true] .sb{display:flex;position:absolute;inset:0 18% 0 0;z-index:30;box-shadow:24px 0 60px -20px #000}
+.app[data-vp=mobile] .hdr{padding:0 8px}
+.app[data-vp=mobile] .hdr .back{display:grid}
+.app[data-vp=mobile] .urlhint{display:none}
+.app[data-vp=mobile] .page{padding:20px 16px 48px}
+.app[data-vp=mobile] .sh{flex-wrap:wrap}.app[data-vp=mobile] .sh h1{font-size:20px}.app[data-vp=mobile] .sh>.btn{width:100%}
+.app[data-vp=mobile] .lh{display:none}
+.app[data-vp=mobile] .lr{display:flex;flex-wrap:wrap;gap:8px 10px;padding:12px 14px}
+.app[data-vp=mobile] .lr .c1{flex:1 1 100%}
+.app[data-vp=mobile] .lr .cc4::before{content:"· "}
+.app[data-vp=mobile] .lr .cl{display:inline;color:var(--sub)}
+.app[data-vp=mobile] .lr .cc5{margin-left:auto}
+.app[data-vp=mobile] .facts{grid-template-columns:1fr 1fr}
+.app[data-vp=mobile] .row2{grid-template-columns:1fr}
+.app[data-vp=mobile] .edit{width:100%;border-left:0;box-shadow:none}
+.app[data-vp=mobile] .edit .eh .eback{display:grid}
+.app[data-vp=mobile] .edit .eh .eclose{display:none}
+.app[data-vp=mobile] .msgs{padding:16px 12px}
+.app[data-vp=mobile] .msg{grid-template-columns:32px 1fr;gap:10px}
+.app[data-vp=mobile] .msg .av.lg{width:32px;height:32px;font-size:13px}
+.app[data-vp=mobile] .sysline{padding-left:42px}
+.app[data-vp=mobile] .composer{padding:0 12px 12px}
+body[data-vp=mobile] .scrim{align-items:end}
+body[data-vp=mobile] .modal,body[data-vp=mobile] .modal.lg{width:100%;border-radius:18px 18px 0 0;max-height:92vh}
+body[data-vp=mobile] .modal.sm{width:100%}
+body[data-vp=mobile] .toasts{left:12px;right:12px;justify-items:stretch}
+</style>
+</head>
+<body data-vp="desktop">
+
+<!-- ===== Barra do wireframe (fora do produto) ===== -->
+<div class="wf" role="toolbar" aria-label="Controles do wireframe">
+  <div class="wg" id="wScr"><span>Tela</span>
+    <button data-s="list">Rotinas · lista</button><button data-s="detail">Rotina · detalhe</button><button data-s="tasks">Tarefas</button><button data-s="agents">Agente</button><button data-s="chat">Chat</button>
+  </div>
+  <div class="wg" id="wState"><span>Estado</span>
+    <button data-st="ok">Normal</button><button data-st="empty">Vazio</button><button data-st="load">Carregando</button><button data-st="err">Erro</button>
+  </div>
+  <div class="wg" id="wOwn"><span>Perfil</span><button data-o="true">Dono</button><button data-o="false">Membro (leitura)</button></div>
+  <div class="wg" id="wVp"><span>Tela</span><button data-v="desktop">Desktop</button><button data-v="mobile">Mobile</button></div>
+  <div class="wg"><span>Painel do agente</span><button data-ag="perfil">Perfil</button><button data-ag="regras">Regras</button><button data-ag="regras-full">Regras 50/50</button><button data-ag="skills">Skills</button></div>
+  <div class="wg" id="wFu"><span>Chat · acompanhamento</span><button data-fu="live">Ao vivo</button><button data-fu="check">Check-ups</button><button data-fu="result">Só resultado</button></div>
+  <div class="wg"><span>Criar</span><button data-new="rt:cron">Rotina · agenda</button><button data-new="rt:hook">Rotina · webhook</button><button data-new="rt:evt">Rotina · evento</button><button data-new="task">Tarefa</button><button data-new="skill">Skill</button></div>
+  <div class="wg"><span>Outros</span><button id="bTheme">Tema ◐</button><button id="bRail">Lateral recolhida</button><button id="bDeny">Negar aprovação</button></div>
+</div>
+
+<div class="stage" id="stage">
+<div class="app" id="app" data-rail="false" data-owner="true" data-vp="desktop" data-drawer="false" data-edit="false">
+
+  <!-- Lateral do app (resumida) -->
+  <aside class="sb" aria-label="Lateral">
+    <div class="sb-top"><div class="logo">Y</div><span class="ws">Estúdio Argila</span><button class="icon-btn" aria-label="Recolher lateral" id="sbCollapse">⟨</button></div>
+    <div class="sb-scroll" id="sbScroll">
+      <div class="sec-h"><span>Canais</span></div>
+      <button class="it" data-go="chat"><span class="hash">#</span><span class="lbl">geral</span></button>
+      <button class="it" data-go="chat"><span class="hash">#</span><span class="lbl">design</span></button>
+      <div class="sec-h"><span>Trabalho</span></div>
+      <button class="it" data-go="tasks" id="itTasks"><span class="hash">☑</span><span class="lbl">Tarefas</span></button>
+      <button class="it" data-go="list" id="itRoutines"><span class="hash">↻</span><span class="lbl">Rotinas</span><span class="new">novo</span></button>
+      <button class="it" data-go="tasks"><span class="hash">🗂</span><span class="lbl">Arquivos</span></button>
+      <div class="sec-h"><span>Agentes</span><span class="sp"></span><button class="icon-btn" aria-label="Agentes e times" style="width:24px;height:24px" data-go="agents">⚙</button></div>
+      <button class="it" data-go="agents"><span class="av xs" style="--h:20">R</span><span class="lbl">Renato</span></button>
+      <button class="it" data-go="agents"><span class="av xs" style="--h:200">Y</span><span class="lbl">Yardie</span></button>
+      <button class="it" data-go="agents"><span class="av xs" style="--h:100">V</span><span class="lbl">Revisor</span></button>
+    </div>
+    <div class="sb-foot"><span class="av" style="--h:30">G</span><span class="me">Guilherme</span><button class="icon-btn" aria-label="Configurações">⚙</button><button class="icon-btn" aria-label="Tema">◐</button></div>
+  </aside>
+
+  <main class="main">
+    <header class="hdr">
+      <button class="icon-btn back" id="hBack" aria-label="Abrir lateral">☰</button>
+      <h2 id="hTitle">Rotinas</h2>
+      <span class="sp"></span>
+      <span class="urlhint" id="urlHint">/routines</span>
+    </header>
+    <div id="pg" style="flex:1;min-height:0;display:flex;flex-direction:column"></div>
+
+    <!-- Painel lateral direito: editar rotina · tarefa · agente (regras/skills) -->
+    <aside class="edit" id="edit" aria-label="Painel" role="complementary">
+      <div class="eh"><button class="icon-btn eback" data-close-edit aria-label="Voltar">‹</button><b id="eTitle">—</b><button class="icon-btn eclose" data-close-edit aria-label="Fechar painel">✕</button></div>
+      <div class="etabs" id="eTabs"></div>
+      <div class="eb" id="eBody"></div>
+      <div class="ef" id="eFoot"></div>
+    </aside>
+  </main>
+</div>
+</div>
+
+<!-- Modal de criação (criar = modal) -->
+<div class="scrim" id="mNew"><div class="modal lg" role="dialog" aria-modal="true" aria-labelledby="mNewT" id="mNewM">
+  <header><h3 id="mNewT">Novo</h3><button class="icon-btn" data-close aria-label="Fechar">✕</button></header>
+  <div class="body" id="mNewBody"></div>
+  <footer><button class="btn ghost" data-close>Cancelar</button><button class="btn pri" id="mNewOk">Criar</button></footer>
+</div></div>
+<!-- Confirmação -->
+<div class="scrim" id="mCf"><div class="modal sm" role="alertdialog" aria-modal="true" aria-labelledby="cfT">
+  <header><h3 id="cfT">Confirmar</h3></header>
+  <div class="body" id="cfB"></div>
+  <footer><button class="btn ghost" data-close>Cancelar</button><button class="btn dan" id="cfOk">Confirmar</button></footer>
+</div></div>
+<div class="toasts" id="toasts" aria-live="polite"></div>
+
+<script>
+const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const app=$('#app');
+
+/* ---------- dados de exemplo ---------- */
+const TZ='America/Sao_Paulo';
+const AGENTS=[['renato','Renato',20],['yardie','Yardie',200],['revisor','Revisor',100]];
+const TEAMS=[['dev','Time Dev',200],['design','Time Design',300]];
+const CHANNELS=['#geral','#design','#dev'];
+const FU={live:'Ao vivo',check:'Check-ups',result:'Só resultado',def:'Padrão do responsável'};
+const EVT={task_created:'Tarefa criada',task_done:'Tarefa concluída',task_blocked:'Tarefa impedida',task_late:'Tarefa atrasada',msg:'Mensagem em canal',member:'Membro adicionado a time'};
+const RT=[
+ {id:'rt1',n:'Resumo diário do #geral',trig:'cron',sum:'Todo dia às 09:00',preset:'daily',dest:'#geral',who:'ag',whoN:'Yardie',hue:200,next:'amanhã, 09:00',today:1,cap:24,st:'on',fu:'def',
+  tpl:{t:'Resumir o #geral de ontem',d:'Leia as mensagens de ontem no #geral e poste um resumo curto com decisões e pendências.',c:['Resumo postado no #geral','Cita decisões e pendências','Até 10 linhas']}},
+ {id:'rt2',n:'Revisar PR aberto',trig:'hook',sum:'GitHub · pull_request.opened',preset:'daily',dest:'#dev',who:'ag',whoN:'Revisor',hue:100,next:'ao receber evento',today:3,cap:24,st:'on',fu:'result',hookId:'rt_8f3kq2xz',
+  tpl:{t:'Revisar o PR “{{pull_request.title}}”',d:'Revise o pull request recebido: contexto, riscos, testes e sugestões objetivas. O corpo do evento chega como contexto externo.',c:['Comentário de revisão postado em #dev','Riscos e testes citados']}},
+ {id:'rt3',n:'Revisar quando o Time Dev concluir',trig:'evt',sum:'Tarefa concluída · Time Dev',preset:'daily',dest:'#dev',who:'ag',whoN:'Revisor',hue:100,next:'ao ocorrer o evento',today:0,cap:24,st:'on',fu:'live',ek:'task_done',
+  tpl:{t:'Revisar a tarefa “{{tarefa.titulo}}”',d:'Revise o resultado da tarefa concluída pelo Time Dev.',c:['Revisão postada','Pontos de atenção listados']}},
+ {id:'rt4',n:'Relatório semanal de design',trig:'cron',sum:'Toda segunda às 08:30',preset:'monday',dest:'#design',who:'tm',whoN:'Time Design',hue:300,next:'— pausada',today:0,cap:24,st:'off',fu:'check',
+  tpl:{t:'Relatório semanal',d:'Consolide o que o Time Design entregou na semana.',c:['Relatório postado em #design']}},
+ {id:'rt5',n:'Boas-vindas a quem entra no Time Dev',trig:'evt',sum:'Membro adicionado · Time Dev',preset:'daily',dest:'DM do novo membro',who:'ag',whoN:'Renato',hue:20,next:'ao ocorrer o evento',today:24,cap:24,st:'on',fu:'result',ek:'member',
+  tpl:{t:'Dar boas-vindas a {{membro.nome}}',d:'Envie uma mensagem de boas-vindas com os links principais do time.',c:['Mensagem enviada por DM']}}];
+const rt=id=>RT.find(r=>r.id===id);
+const DISP={
+ cron:[['hoje, 09:00','Agenda','#142 Resumir o #geral de ontem','verificando'],['ontem, 09:00','Agenda','#131 Resumir o #geral de ontem','concluída'],['ter, 09:00','Rodar agora · Guilherme','#127 Resumir o #geral de ontem','concluída'],['seg, 09:00','Agenda (rodou ao voltar do desligamento)','#119 Resumir o #geral de ontem','concluída'],['dom, 09:00','Agenda','#112 Resumir o #geral de ontem','impedida']],
+ hook:[['hoje, 14:02','Webhook · GitHub','#150 Revisar o PR “Corrige login no Safari”','em andamento'],['hoje, 11:40','Webhook · GitHub','#147 Revisar o PR “Atualiza dependências”','concluída'],['hoje, 09:15','Webhook · GitHub','#143 Revisar o PR “Novo botão de tema”','concluída'],['ontem, 17:20','Rodar agora · Guilherme','#134 Revisar o PR de teste','concluída']],
+ evt:[['hoje, 15:10','Evento · tarefa concluída (#146)','#151 Revisar a tarefa “Atualizar README”','em andamento'],['ontem, 18:02','Evento · tarefa concluída (#133)','#136 Revisar a tarefa “Ajustar menu”','concluída'],['ontem, 11:30','Evento · tarefa concluída (#130)','— ignorado: laço (3 níveis de cadeia)','ignorado'],['seg, 10:00','Evento · tarefa concluída (#118)','— ignorado: teto diário (24/24)','ignorado']]};
+const DELIV=[['hoje, 14:02','pull_request.opened',202,'ok','#150'],['hoje, 13:55','pull_request.synchronize',200,'ok','filtrada'],['hoje, 11:40','pull_request.opened',202,'ok','#147'],['hoje, 10:12','pull_request.opened',401,'bad','—'],['hoje, 09:15','pull_request.opened',202,'ok','#143'],['ontem, 22:40','push',200,'ok','filtrada'],['ontem, 17:21','pull_request.opened',429,'ok','limite de taxa'],['ontem, 16:03','pull_request.opened',413,'ok','corpo > 256 KB']];
+const TASKS=[
+ {id:150,t:'Revisar o PR “Corrige login no Safari”',who:'Revisor',hue:100,org:'Rotina Revisar PR aberto',orgK:'hook',due:'hoje, 18:00',dueS:'ok',st:'Em andamento',fu:'result'},
+ {id:142,t:'Resumir o #geral de ontem',who:'Yardie',hue:200,org:'Rotina Resumo diário',orgK:'cron',due:'hoje, 10:00',dueS:'soon',dueTxt:'vence em 1 h',st:'Verificando',fu:'check'},
+ {id:138,t:'Corrigir login no Safari',who:'Renato',hue:20,org:'Manual · Marina',orgK:'',due:'ontem, 18:00',dueS:'late',dueTxt:'atrasada há 15 h',st:'Em andamento',fu:'live'},
+ {id:121,t:'Atualizar o README',who:'Renato',hue:20,org:'Manual · Guilherme',orgK:'',due:'',dueS:'',st:'Concluída',fu:'def'}];
+let RULES=[
+ {id:1,t:'Nunca rode `rm -rf` fora de ~/projetos/site.',by:'Guilherme',src:'Aprovação negada',d:'22 nov'},
+ {id:2,t:'Responda sempre em português do Brasil, com frases curtas.',by:'Marina Costa',src:'Conversa',d:'20 nov'},
+ {id:3,t:'Antes de abrir um PR, rode `npm test` e cole o resultado.',by:'Guilherme',src:'Pedido ao agente (add_rule)',d:'19 nov'},
+ {id:4,t:'Não altere nada em /infra sem perguntar antes.',by:'Pedro Alves',src:'Manual',d:'15 nov'}];
+const SK=[
+ {id:'revisao-pr',n:'revisao-pr',desc:'Revisar um pull request: contexto, riscos, testes e sugestões objetivas.',on:true,ag:2},
+ {id:'deploy',n:'deploy',desc:'Publicar o site na Vercel depois de rodar os testes.',on:false,ag:1},
+ {id:'estilo',n:'estilo-de-texto',desc:'Tom de voz e regras de escrita do estúdio.',on:true,ag:3}];
+
+/* ---------- estado ---------- */
+const S={scr:'list',st:'ok',owner:true,theme:'dark',vp:'desktop',forced:null,rt:'rt2',dtab:'disp',edit:null,atab:'regras',full:false,fu:'live',deny:'idle',dirty:false,rtEdit:null};
+
+/* ---------- blocos ---------- */
+const sh=(t,d,act='')=>`<div class="sh"><div><h1>${t}</h1><p>${d}</p></div>${act}</div>`;
+const ownStrip=txt=>`<div class="strip warn own-only memonly" role="note">🔒 <span class="sp">${txt}</span></div>`;
+const sw=(on,lab,k='')=>`<button class="sw${on?' on':''}" role="switch" aria-checked="${!!on}" aria-label="${esc(lab)}" data-sw="${k}"></button>`;
+const seg=(bind,opts,cur,lab='')=>`<div class="sg" role="radiogroup" aria-label="${esc(lab)}" data-bind="${bind}">${opts.map(([v,l])=>`<button role="radio" aria-checked="${v===cur}" data-val="${v}" class="${v===cur?'on':''}">${l}</button>`).join('')}</div>`;
+const av=(h,n,c='')=>`<span class="av ${c}" style="--h:${h}">${n[0]}</span>`;
+const skelRows=n=>`<div class="tbl" aria-busy="true" aria-label="Carregando">${Array.from({length:n},(_,i)=>`<div class="lskel"><div class="skel c"></div><div style="flex:1;display:grid;gap:6px"><div class="skel" style="width:${40+i*8}%"></div><div class="skel" style="width:${60-i*6}%;height:10px"></div></div></div>`).join('')}</div>`;
+const errBar=txt=>`<div class="errbar" role="alert">⚠ <span style="flex:1">${txt}</span><button class="btn sec2 sm" data-retry>Tentar de novo</button></div>`;
+const emptyBox=(ill,t,body,ask,btn,act)=>`<div class="empty"><div class="ill">${ill}</div><h3>${t}</h3><p>${body}</p>${btn?`<button class="btn pri own" data-act="${act}">${btn}</button>`:''}<p class="hint memonly" style="margin:0 auto">${ask}</p></div>`;
+const wrapPage=h=>`<div class="page" id="page"><div class="cc">${h}</div></div>`;
+const trigIcon={cron:'⏰',hook:'⇢',evt:'⚡'};
+const trigName={cron:'Agenda',hook:'Webhook',evt:'Evento do app'};
+const stTag=r=>r.st==='off'?'<span class="tag n"><i class="dot"></i>pausada</span>':r.today>=r.cap?'<span class="tag warn"><i class="dot warn"></i>teto atingido</span>':'<span class="tag ok"><i class="dot ok"></i>ativa</span>';
+const taskStatusTag=s=>({'Concluída':'<span class="tag ok">concluída</span>','Verificando':'<span class="tag info">⏳ verificando</span>','Em andamento':'<span class="tag info"><i class="dot work"></i>em andamento</span>','Impedida':'<span class="tag warn">impedida</span>'}[s]||'');
+const dispTag=s=>({'concluída':'<span class="tag ok">tarefa concluída</span>','verificando':'<span class="tag info">⏳ verificando</span>','em andamento':'<span class="tag info"><i class="dot work"></i>em andamento</span>','impedida':'<span class="tag warn">impedida</span>','ignorado':'<span class="tag n">ignorado</span>'}[s]);
+const taskLink=t=>{const m=String(t).match(/^#(\d+)\s*(.*)$/);return m?`<a class="lnk" tabindex="0" role="link" data-task="${m[1]}">#${m[1]}</a> ${esc(m[2])}`:esc(t)};
+const followSeg=(cur,withDef,lab)=>`${seg('fu',[...(withDef?[['def','Padrão do responsável']]:[]),['live','Ao vivo'],['check','Check-ups'],['result','Só resultado']],cur,lab||'Acompanhamento')}
+ <div class="only-check" style="display:flex;gap:8px;align-items:center;margin-top:2px"><span class="hint">A cada</span>${seg('iv',[['5','5 min'],['15','15 min'],['30','30 min'],['60','60 min']],'15','Intervalo dos check-ups')}</div>
+ <span class="hint">Ao vivo: cada passo aparece. Check-ups: um resumo periódico. Só resultado: apenas a mensagem final, impedimento ou aprovação. <b>Aprovações sempre aparecem.</b></span>`;
+
+/* ================= TELA: Rotinas (lista) ================= */
+function rtRow(r){
+ const who=`<span class="who">${av(r.hue,r.whoN,r.who==='tm'?'sq xs':'xs')}<span>${r.whoN}${r.who==='tm'?' <span class="hint">(time)</span>':''}</span></span>`;
+ const acts=`<span class="cc5 own"><button class="icon-btn ${r.st==='on'?'act-warn':'act-ok'}" data-act="${r.st==='on'?'pause':'resume'}" data-id="${r.id}" aria-label="${r.st==='on'?'Pausar':'Retomar'} ${esc(r.n)}" title="${r.st==='on'?'Pausar':'Retomar'}">${r.st==='on'?'⏸':'▶'}</button><button class="icon-btn act-ac" data-act="runnow" data-id="${r.id}" aria-label="Rodar agora ${esc(r.n)}" title="Rodar agora"${r.st==='off'?' disabled style="opacity:.4;pointer-events:none"':''}>⚡</button></span>`;
+ return `<div class="lr${r.st==='off'?' off':''}" role="listitem" tabindex="0" data-open-rt="${r.id}"><div class="c1"><span class="ico ${r.trig}">${trigIcon[r.trig]}</span><div class="m"><b>${esc(r.n)}</b><small>posta em ${esc(r.dest)}</small></div></div>
+ <div class="cc2"><span class="tag n">${trigName[r.trig]}</span><span>${esc(r.sum)}</span></div>
+ <div class="cc3">${who}</div>
+ <div class="cc3">${r.st==='off'?'<span class="hint">—</span>':esc(r.next)}</div>
+ <div class="cc4">${r.today} / ${r.cap} <span class="cl">hoje</span></div>
+ <div class="cc3">${stTag(r)}${acts}</div></div>`}
+function screenList(){
+ const empty=S.st==='empty';
+ let body;
+ if(S.st==='load')body=skelRows(4);
+ else if(S.st==='err')body=errBar('Não foi possível carregar as rotinas.');
+ else if(empty)body=emptyBox('↻','Nenhuma rotina ainda','Uma <b>rotina</b> faz um agente começar trabalho sozinho: em um horário, quando chega um webhook (ex.: GitHub) ou quando algo acontece no app. Cada disparo cria uma tarefa normal.','Peça ao dono do workspace para criar a primeira rotina.','＋ Criar primeira rotina','new-rt');
+ else body=`<div class="tbl" style="--cols:minmax(0,2fr) minmax(0,1.7fr) minmax(0,1.1fr) minmax(0,1.1fr) 70px minmax(0,1.5fr)" role="list"><div class="lh" aria-hidden="true"><span>Rotina</span><span>Gatilho</span><span>Responsável</span><span>Próxima execução</span><span>Hoje</span><span>Status</span></div>${RT.map(rtRow).join('')}</div>
+  <p class="note">Fuso da organização: <b>${TZ}</b>. “Hoje” conta os disparos do dia contra o teto diário da rotina. Disparo perdido com o servidor fora do ar roda <b>uma vez</b> ao voltar — não acumula.</p>`;
+ return wrapPage(sh('Rotinas','Agentes que começam trabalho sem ninguém pedir. Cada disparo cria uma tarefa com origem “rotina X”.',S.st==='ok'?`<button class="btn pri own" data-act="new-rt">＋ Nova rotina</button>`:'')+ownStrip('Só o dono do workspace cria, edita, pausa e roda rotinas. Você vê a lista e o histórico.')+body)}
+
+/* ================= TELA: Rotina (detalhe) ================= */
+function screenDetail(){
+ const r=rt(S.rt)||RT[0],isHook=r.trig==='hook';
+ const tab=isHook||S.dtab==='disp'?S.dtab:'disp';
+ const url=`https://agentsyard.exemplo.dev/hooks/${r.hookId||'rt_8f3kq2xz'}`;
+ let list;
+ const rows=S.st==='empty'?[]:DISP[r.trig];
+ if(S.st==='load')list=skelRows(3);
+ else if(S.st==='err')list=errBar('Não foi possível carregar o histórico.');
+ else if(tab==='disp'){
+  list=rows.length?`<div class="tbl" style="--cols:minmax(0,1fr) minmax(0,1.7fr) minmax(0,2.4fr) minmax(0,1.2fr)" role="list" id="tabpanel" aria-labelledby="dt-disp"><div class="lh" aria-hidden="true"><span>Data</span><span>Origem</span><span>Tarefa criada</span><span>Status</span></div>${rows.map(x=>`<div class="lr" role="listitem"><div class="cc3">${x[0]}</div><div class="cc3">${esc(x[1])}</div><div class="cc3">${taskLink(x[2])}</div><div class="cc3">${dispTag(x[3])}</div></div>`).join('')}</div>`
+  :`<div class="empty sm" id="tabpanel"><h3>Ainda não disparou</h3><p>${r.trig==='cron'?'O primeiro disparo é '+esc(r.next)+'. Use <b>Rodar agora</b> para testar o modelo de tarefa.':'Quando o gatilho acontecer, cada disparo aparece aqui com a tarefa criada.'}</p></div>`}
+ else{
+  list=S.st==='empty'?`<div class="empty sm" id="tabpanel"><h3>Nenhuma entrega recebida</h3><p>Envie um <code>POST</code> para a URL acima (ou configure o webhook no GitHub) e a entrega aparece aqui.</p></div>`
+  :`<div class="tbl" style="--cols:minmax(0,1fr) minmax(0,1.6fr) minmax(0,1.5fr) minmax(0,1.1fr) minmax(0,1.2fr)" role="list" id="tabpanel" aria-labelledby="dt-del"><div class="lh" aria-hidden="true"><span>Data</span><span>Evento</span><span>Resposta HTTP</span><span>Assinatura</span><span>Resultado</span></div>${DELIV.map(x=>`<div class="lr" role="listitem"><div class="cc3">${x[0]}</div><div class="cc3 mono">${x[1]}</div><div class="cc3"><span class="tag ${x[2]===202||x[2]===200?'ok':x[2]===429?'warn':'dan'}">${x[2]} ${({202:'aceita',200:'ok',401:'recusada',413:'corpo grande',429:'limite de taxa'})[x[2]]}</span></div><div class="cc3">${x[3]==='ok'?'<span class="tag ok">✓ ok</span>':'<span class="tag dan">✕ recusada</span>'}</div><div class="cc3">${x[4].startsWith('#')?taskLink(x[4]+' tarefa'):`<span class="hint">${x[4]}</span>`}</div></div>`).join('')}</div><p class="note">Mostrando as últimas 8 de 50 entregas guardadas. Entregas com assinatura recusada nunca criam tarefa.</p>`}
+ const facts=`<div class="facts"><div class="fact"><span class="k">Gatilho</span><span class="v"><span class="tag n">${trigName[r.trig]}</span> ${esc(r.sum)}</span></div><div class="fact"><span class="k">Responsável</span><span class="v">${av(r.hue,r.whoN,'xs '+(r.who==='tm'?'sq':''))} ${r.whoN}</span></div><div class="fact"><span class="k">Posta em</span><span class="v">${esc(r.dest)}</span></div><div class="fact"><span class="k">Próxima execução</span><span class="v">${r.st==='off'?'— pausada':esc(r.next)}</span></div><div class="fact"><span class="k">Hoje / teto diário</span><span class="v">${r.today} / ${r.cap} ${r.today>=r.cap?'<span class="tag warn">teto atingido</span>':''}</span></div><div class="fact"><span class="k">Acompanhamento</span><span class="v">${r.fu==='def'?'Padrão do responsável':FU[r.fu]}${r.fu==='check'?' · 15 min':''}</span></div></div>`;
+ const hook=isHook?`<div class="gt">Webhook</div><div class="grp tplbox"><div class="urlrow"><code>POST ${esc(url)}</code><button class="btn sec2 sm" data-act="copy" data-v="${esc(url)}">Copiar URL</button></div><div class="secret"><span class="sec-set">•••• segredo definido</span><span class="hint">Formato GitHub (<code>X-Hub-Signature-256</code>) · filtro <code>pull_request.opened</code> · ≤ 256 KB · limite de taxa por webhook</span></div></div>`:'';
+ const tpl=`<div class="gt">Modelo de tarefa</div><div class="grp tplbox"><div><span class="k">Título</span><div>${esc(r.tpl.t)}</div></div><div><span class="k">Descrição</span><div style="color:var(--mut);font-size:13.5px">${esc(r.tpl.d)}</div></div><div><span class="k">Critérios de aceite</span><ul>${r.tpl.c.map(c=>`<li>${esc(c)}</li>`).join('')}</ul></div></div>`;
+ const tabs=`<div class="tabs"><div class="sg" role="tablist" aria-label="Histórico"><button role="tab" id="dt-disp" aria-selected="${tab==='disp'}" class="${tab==='disp'?'on':''}" data-dtab="disp">Disparos</button>${isHook?`<button role="tab" id="dt-del" aria-selected="${tab==='del'}" class="${tab==='del'?'on':''}" data-dtab="del">Entregas do webhook</button>`:''}</div><span class="hint">${tab==='disp'?'Cada disparo cria uma tarefa com origem “rotina '+esc(r.n)+'”.':'Últimas 50 entregas recebidas.'}</span></div>`;
+ const head=`<a class="crumb" role="link" tabindex="0" data-act="back-list">‹ Rotinas</a>${sh(esc(r.n)+' '+stTag(r),`Criada por Guilherme · ${trigName[r.trig].toLowerCase()} · fuso ${TZ}`,`<div style="display:flex;gap:8px;flex-wrap:wrap" class="own"><button class="btn sec2" data-act="${r.st==='on'?'pause':'resume'}" data-id="${r.id}">${r.st==='on'?'⏸ Pausar':'▶ Retomar'}</button><button class="btn sec2" data-act="runnow" data-id="${r.id}"${r.st==='off'?' disabled':''}>⚡ Rodar agora</button><button class="btn pri" data-act="edit-rt" data-id="${r.id}">Editar</button></div>`)}`;
+ const lat=r.st==='off'?'<div class="strip warn" style="margin-bottom:16px">⏸ <span class="sp">Rotina pausada: nenhum gatilho cria tarefa até retomar. “Rodar agora” também fica desligado.</span></div>':r.today>=r.cap?`<div class="strip warn" style="margin-bottom:16px">⚠ <span class="sp">Teto diário atingido (${r.today}/${r.cap}). Novos gatilhos de hoje são ignorados e registrados. Zera à meia-noite (${TZ}).</span></div>`:'';
+ return wrapPage(head+ownStrip('Só o dono do workspace edita, pausa e roda rotinas.')+lat+facts+hook+tpl+tabs+list)}
+
+/* ================= TELA: Tarefas ================= */
+function dueCell(t){
+ if(!t.due)return '<span class="hint">sem prazo</span>';
+ if(t.dueS==='late')return `<span class="due">${t.due}</span><span class="tag dan">⚠ atrasada</span>`;
+ if(t.dueS==='soon')return `<span class="due">${t.due}</span><span class="tag warn">⏰ ${t.dueTxt}</span>`;
+ return `<span class="due">${t.due}</span>`}
+function screenTasks(){
+ let body;
+ if(S.st==='load')body=skelRows(4);
+ else if(S.st==='err')body=errBar('Não foi possível carregar as tarefas.');
+ else if(S.st==='empty')body=emptyBox('☑','Nenhuma tarefa ainda','Crie uma tarefa para um agente ou time. Defina um prazo e como quer acompanhar o trabalho.','','＋ Nova tarefa','new-task');
+ else body=`<div class="tbl" style="--cols:minmax(0,2.4fr) minmax(0,1.1fr) minmax(0,1.6fr) minmax(0,1.9fr) minmax(0,1.2fr)" role="list"><div class="lh" aria-hidden="true"><span>Tarefa</span><span>Responsável</span><span>Origem</span><span>Prazo</span><span>Status</span></div>${TASKS.map(t=>`<div class="lr${S.edit&&S.edit.k==='task'&&S.edit.id===t.id?' picked':''}" role="listitem" tabindex="0" data-open-task="${t.id}"><div class="c1"><span class="ico">☑</span><div class="m"><b>#${t.id} ${esc(t.t)}</b><small>Acompanhamento: ${t.fu==='def'?'padrão do agente':FU[t.fu]}</small></div></div><div class="cc3"><span class="who">${av(t.hue,t.who,'xs')}<span>${t.who}</span></span></div><div class="cc3">${t.orgK?`<span class="tag n">${trigIcon[t.orgK]} rotina</span>`:''}<span class="hint">${esc(t.org)}</span></div><div class="cc3">${dueCell(t)}</div><div class="cc3">${taskStatusTag(t.st)}</div></div>`).join('')}</div>`;
+ return wrapPage(sh('Tarefas','Trabalho de agentes e times, com prazo opcional e acompanhamento configurável.',S.st==='ok'?`<button class="btn pri" data-act="new-task">＋ Nova tarefa</button>`:'')+body)}
+
+/* ================= TELA: Agentes ================= */
+function screenAgents(){
+ const body=S.st==='load'?skelRows(2):S.st==='err'?errBar('Não foi possível carregar os agentes.'):`<div class="agrid">${AGENTS.map(([k,n,h])=>`<button class="acard${S.edit&&S.edit.k==='agent'&&S.edit.id===k?' picked':''}" data-open-agent="${k}">${av(h,n,'lg')}<div><b>${n}</b><small>${k==='renato'?'online · '+RULES.length+' regras · 2 skills':k==='yardie'?'chefe do Time Dev':'revisor'}</small></div></button>`).join('')}</div>`;
+ return wrapPage(sh('Agentes e times','Clique num agente para abrir o painel: Perfil, Regras e Skills.')+body)}
+
+/* ================= TELA: Chat ================= */
+function approvalCard(){
+ const rs=RULES.length;
+ if(S.deny==='idle')return `<div class="card attn" id="apr"><h4>⚠ Aguardando sua aprovação</h4><div style="color:var(--mut);font-size:13px">Renato quer executar um comando.</div><pre>rm -rf ./dist ./cache</pre><div class="row"><button class="btn pri" data-act="approve">Aprovar</button><button class="btn sec2" data-act="deny">Negar</button></div></div>`;
+ if(S.deny==='form')return `<div class="card" id="apr" data-form="deny"><h4>Negar este comando</h4><pre>rm -rf ./dist ./cache</pre>
+  <div class="fg" style="margin-top:8px"><label class="f">Motivo para o agente (opcional)<textarea class="in" data-reason style="min-height:56px">Não apague cache sem eu pedir.</textarea></label>
+  <div class="swrow"><div>Lembrar como regra<small>O agente passa a seguir isto sempre, em toda conversa. Fica na aba Regras de Renato (${rs}/50).</small></div>${sw(S.remember,'Lembrar como regra','remember')}</div>
+  ${S.remember?`<label class="f">Regra (editável)<textarea class="in" data-rule maxlength="520" aria-describedby="rcnt">Nunca rode \`rm -rf\` em ./dist ou ./cache sem eu pedir.</textarea><span class="cnt-line" id="rcnt"><span>Será gravada com você como autor · origem “Aprovação negada”.</span><span>56 / 500</span></span></label>`:''}</div>
+  <div class="row"><button class="btn dan" data-act="confirm-deny">Negar${S.remember?' e lembrar':''}</button><button class="btn ghost" data-act="cancel-deny">Cancelar</button></div></div>`;
+ return `<div class="card denied" id="apr"><h4>✕ Você negou o comando <span class="tag dan">negado</span></h4><pre>rm -rf ./dist ./cache</pre>${S.remember?`<div class="strip" style="margin-top:8px">📌 <span class="sp">Regra salva em Renato: “Nunca rode <code>rm -rf</code> em ./dist ou ./cache sem eu pedir.” <a class="lnk" role="link" tabindex="0" data-act="open-rules">Ver regras</a></span></div>`:`<div class="hint" style="margin-top:6px">Negado sem regra. <a class="lnk" role="link" tabindex="0" data-act="deny">Lembrar como regra</a></div>`}</div>`}
+function screenChat(){
+ if(S.st==='load')return `<div class="chat"><div class="msgs"><div class="col">${[0,1,2].map(()=>`<div class="msg"><div class="skel" style="width:40px;height:40px;border-radius:50%"></div><div style="display:grid;gap:8px"><div class="skel" style="width:140px"></div><div class="skel" style="width:70%"></div></div></div>`).join('')}</div></div></div>`;
+ if(S.st==='err')return `<div class="chat"><div class="msgs"><div class="col">${errBar('Não foi possível carregar a conversa.')}</div></div></div>`;
+ if(S.st==='empty')return `<div class="chat"><div class="msgs"><div class="col"><div class="empty"><div class="ill">#</div><h3>Canal vazio</h3><p>Quando uma rotina disparar aqui, a tarefa criada e o acompanhamento aparecem nesta conversa.</p></div></div></div></div>`;
+ const fu=S.fu;
+ const final=`<div class="msg"><span class="av lg" style="--h:200">Y</span><div><div class="who2"><b>Yardie</b><time>09:41</time><span class="tag ok">✓ concluída · verificada</span></div><p><b>Resumo de ontem no #geral</b></p><ul><li>Decidimos adiar o lançamento para quinta.</li><li>Marina assume o texto do onboarding.</li><li>Pendente: revisar o contraste do tema claro.</li></ul></div></div>`;
+ let mid='';
+ if(fu==='live')mid=`<div class="msg"><span class="av lg" style="--h:200">Y<i class="dot work" style="position:absolute;right:-1px;bottom:-1px;border:2px solid var(--bg);width:12px;height:12px"></i></span><div><div class="who2"><b>Yardie</b><time>09:02</time><span class="tag info">trabalhando na tarefa</span></div><div class="steps"><div class="list"><div>📖 Leu #geral (42 mensagens)</div><div>🧩 Agrupou por assunto</div><div>✍ Escreveu o rascunho do resumo</div><div>✔ Conferiu os critérios de aceite</div></div></div></div></div>`;
+ else if(fu==='check')mid=`<div class="msg"><span class="av lg" style="--h:200">Y</span><div><div class="who2"><b>Yardie</b><time>09:15</time><span class="tag info">check-up · a cada 15 min</span></div><div class="checkup"><div class="hd">⏱ Check-up 1 de 2</div><p>Li as 42 mensagens do #geral e separei por assunto. <b>Falta:</b> escrever o resumo e conferir os critérios.</p></div></div></div>
+ <div class="msg"><span class="av lg" style="--h:200">Y</span><div><div class="who2"><b>Yardie</b><time>09:30</time><span class="tag info">check-up · a cada 15 min</span></div><div class="checkup"><div class="hd">⏱ Check-up 2 de 2</div><p>Rascunho pronto, 3 decisões e 1 pendência citadas. <b>Falta:</b> conferir os critérios e postar.</p></div></div></div>`;
+ else mid=`<div class="sysline"><span class="silent">🔕 Acompanhamento: só resultado — os passos intermediários ficam ocultos. Aprovações, impedimentos e a mensagem final continuam aparecendo.</span></div>`;
+ const t=TASKS[1];
+ return `<div class="chat"><div class="msgs"><div class="col">
+  <div class="day">Hoje</div>
+  <div class="msg"><span class="av lg" style="--h:200">Y</span><div><div class="who2"><b>Yardie</b><time>09:00</time><span class="tag">⚡ rotina Resumo diário do #geral</span></div><p>Disparei a rotina e criei uma tarefa para mim.</p>
+   <div class="card task"><h4>☑ #${t.id} ${esc(t.t)} <span class="tag n">${FU[fu]}</span></h4><div class="hint">Origem: rotina Resumo diário do #geral · prazo hoje, 10:00 <span class="tag warn">⏰ vence em 1 h</span></div><div class="bar"><i style="--w:${fu==='result'?'30':'70'}%"></i></div></div></div></div>
+  ${mid}
+  <div class="msg"><span class="av lg" style="--h:20">R</span><div><div class="who2"><b>Renato</b><time>09:20</time><span class="tag info">trabalhando na tarefa #138</span></div><p>Preciso limpar o build antes de seguir com a correção do login.</p>${approvalCard()}</div></div>
+  ${final}
+  <div class="msg"><span class="av lg" style="--h:30">⏰</span><div><div class="who2"><b>Lembrete de prazo</b><time>ontem 17:00</time><span class="tag warn">1 h antes</span></div><p><span class="mention">@renato</span> a tarefa <a class="lnk" role="link" tabindex="0" data-task="138">#138 Corrigir login no Safari</a> vence às 18:00.</p></div></div>
+  <div class="msg"><span class="av lg" style="--h:30">⚠</span><div><div class="who2"><b>Prazo vencido</b><time>ontem 18:00</time><span class="tag dan">⚠ atrasada</span></div><p><span class="mention">@marina</span> a tarefa <a class="lnk" role="link" tabindex="0" data-task="138">#138 Corrigir login no Safari</a> venceu sem conclusão. Responsável: Renato. Marquei como <b>atrasada</b>.</p></div></div>
+ </div></div>
+ <div class="composer"><div class="box">Mensagem para #geral — use @ para chamar um agente</div></div></div>`}
+
+/* ================= Formulários ================= */
+const sel=(opts,cur,extra='')=>`<select class="in" ${extra}>${opts.map(o=>Array.isArray(o)?`<option value="${o[0]}"${o[0]===cur?' selected':''}>${o[1]}</option>`:`<option${o===cur?' selected':''}>${o}</option>`).join('')}</select>`;
+function routineForm(x,trig){
+ x=x||{trig:trig||'cron',n:'',preset:'daily',dest:'#geral',who:'ag',whoN:'Yardie',cap:24,fu:'def',ek:'task_done',tpl:{t:'',d:'',c:[]}};
+ const isNew=!x.id,url=`https://agentsyard.exemplo.dev/hooks/${x.hookId||'rt_new9c4d1a'}`;
+ const hasSecret=!isNew&&x.trig==='hook';
+ return `<div class="fg" data-form="rt" data-trig="${x.trig}" data-preset="${x.preset}" data-ek="${(x.ek||'task_done').startsWith('task')?'task':x.ek==='msg'?'msg':x.ek==='member'?'member':'task'}" data-dest="${x.dest==='DM do novo membro'?'dm':'ch'}" data-who="${x.who}" data-fu="${x.fu}">
+ <label class="f">Nome da rotina<input class="in" value="${esc(x.n)}" placeholder="ex.: Resumo diário do #geral" aria-required="true"></label>
+
+ <div class="fsec"><h4>1 · Gatilho</h4>
+  <div class="f">Quando dispara${seg('trig',[['cron','⏰ Agenda'],['hook','⇢ Webhook'],['evt','⚡ Evento do app']],x.trig,'Tipo de gatilho')}</div>
+
+  <div class="t-cron fg">
+   <div class="f">Repetição${seg('preset',[['daily','Todo dia'],['weekdays','Dias úteis'],['monday','Toda segunda'],['custom','Personalizado (cron)']],x.preset,'Repetição')}</div>
+   <div class="p-std f"><span>Horário</span><div style="display:flex;gap:10px;align-items:center"><input class="in" type="time" value="09:00" style="width:140px" aria-label="Horário"><span class="hint">Fuso da organização: <b>${TZ}</b></span></div></div>
+   <div class="p-custom f"><span>Expressão cron <span class="hint">(minuto hora dia mês dia-da-semana)</span></span><input class="in mono" data-cron value="0 9 * * 1-5" aria-describedby="cronmsg"><span id="cronmsg" class="hint">Lê-se: dias úteis às 09:00 (${TZ}).</span></div>
+   <div class="f"><span>Próximas execuções</span><div class="next3"><span class="tag n">amanhã 09:00</span><span class="tag n">qui 09:00</span><span class="tag n">sex 09:00</span></div></div>
+   <div class="strip">ℹ <span class="sp">Se o servidor estiver fora do ar na hora, a rotina roda <b>uma vez</b> quando voltar — não acumula disparos perdidos.</span></div>
+  </div>
+
+  <div class="t-hook fg">
+   <div class="f">URL única do webhook<div class="urlrow"><code>POST ${esc(url)}</code><button class="btn sec2 sm" data-act="copy" data-v="${esc(url)}">Copiar</button></div></div>
+   <div class="f">Segredo (assinatura HMAC)<div id="secbox">${hasSecret?`<div class="secret"><span class="sec-set">•••• definido</span><button class="btn sec2 sm" data-act="rotate">Girar segredo</button></div>`:`<div class="secret"><span class="sec-set">será gerado ao salvar</span><button class="btn sec2 sm" data-act="reveal">Gerar agora</button></div>`}</div><span class="hint">O segredo aparece <b>uma única vez</b>; depois só “•••• definido”. Entregas com assinatura inválida são recusadas (401).</span></div>
+   <div class="f">Formato${seg('hfmt',[['gh','GitHub (X-Hub-Signature-256)'],['gen','Genérico (HMAC-SHA256)']],'gh','Formato do webhook')}</div>
+   <div class="f">Filtro por evento <span class="hint">(opcional — vazio aceita tudo)</span><div class="chips" id="evChips"><span class="chip">pull_request.opened<button data-act="rmchip" aria-label="Remover filtro pull_request.opened">✕</button></span></div><div style="display:flex;gap:8px"><input class="in mono" placeholder="ex.: pull_request.opened" aria-label="Novo filtro"><button class="btn sec2" data-act="addchip">Adicionar</button></div></div>
+   <div class="strip warn">⚠ <span class="sp">O corpo recebido (JSON, ≤ 256 KB) vira contexto da tarefa, marcado como <b>conteúdo externo não confiável</b> no prompt do agente. Há limite de taxa por webhook.</span></div>
+  </div>
+
+  <div class="t-evt fg">
+   <label class="f">Evento do app<select class="in" data-evsel aria-label="Evento do app"><optgroup label="Tarefas">${['task_created','task_done','task_blocked','task_late'].map(k=>`<option value="${k}"${x.ek===k?' selected':''}>${EVT[k]}</option>`).join('')}</optgroup><optgroup label="Conversa"><option value="msg"${x.ek==='msg'?' selected':''}>${EVT.msg}</option></optgroup><optgroup label="Times"><option value="member"${x.ek==='member'?' selected':''}>${EVT.member}</option></optgroup></select></label>
+   <div class="e-task row2"><label class="f">Time <span class="hint">(filtro)</span>${sel([['','Qualquer time'],...TEAMS.map(t=>[t[0],t[1]])],x.id==='rt3'?'dev':'')}</label><label class="f">Agente <span class="hint">(filtro)</span>${sel([['','Qualquer agente'],...AGENTS.map(a=>[a[0],a[1]])],'')}</label><label class="f">Responsável <span class="hint">(filtro)</span>${sel([['','Qualquer responsável'],['guilherme','Guilherme'],['marina','Marina Costa'],...AGENTS.map(a=>[a[0],a[1]])],'')}</label></div>
+   <div class="e-msg fg"><label class="f">Canal${sel(CHANNELS,'#geral')}</label><label class="f">Palavra-chave <span class="hint">(opcional)</span><input class="in" placeholder="ex.: urgente"></label><span class="hint">Nunca dispara por mensagem do próprio agente da rotina.</span></div>
+   <div class="e-mem"><label class="f">Time${sel(TEAMS.map(t=>[t[0],t[1]]),'dev')}</label><span class="hint">Dispara quando uma pessoa <b>ou agente</b> é adicionado ao time.</span></div>
+   <div class="strip">ℹ <span class="sp">O evento vira contexto da tarefa criada. Proteção contra laço: uma tarefa criada por evento não dispara o mesmo evento em cadeia por mais de 3 níveis, além do teto diário.</span></div>
+  </div>
+ </div>
+
+ <div class="fsec"><h4>2 · Destino</h4>
+  <div class="f">Onde a rotina posta${seg('dest',[['ch','Canal'],['dm','DM']],x.dest==='DM do novo membro'?'dm':'ch','Destino')}</div>
+  <label class="f d-ch">Canal${sel(CHANNELS,x.dest)}</label>
+  <label class="f d-dm">Mensagem direta para${sel([['evt','Quem disparou o evento'],['guilherme','Guilherme'],['marina','Marina Costa']],'evt')}</label>
+ </div>
+
+ <div class="fsec"><h4>3 · Modelo de tarefa <span style="text-transform:none;letter-spacing:0;font-weight:400">— cada disparo cria uma tarefa assim</span></h4>
+  <label class="f">Título<input class="in" value="${esc(x.tpl.t)}" placeholder="ex.: Resumir o #geral de ontem"></label>
+  <label class="f">Descrição<textarea class="in">${esc(x.tpl.d)}</textarea></label>
+  <label class="f">Critérios de aceite <span class="hint">(um por linha — usados na verificação, como no passo 4)</span><textarea class="in">${esc(x.tpl.c.join('\n'))}</textarea></label>
+  <div class="f">Responsável${seg('who',[['ag','Agente'],['tm','Time']],x.who,'Tipo de responsável')}<div class="w-ag">${sel(AGENTS.map(a=>[a[0],a[1]]),(AGENTS.find(a=>a[1]===x.whoN)||AGENTS[1])[0])}</div><div class="w-tm">${sel(TEAMS.map(t=>[t[0],t[1]]),'design')}<span class="hint">O líder do time distribui a tarefa.</span></div></div>
+  <span class="hint t-hook t-evt">Use <code>{{campo}}</code> para trazer dados do evento no título e na descrição (ex.: <code>{{pull_request.title}}</code>).</span>
+ </div>
+
+ <div class="fsec"><h4>4 · Limites e acompanhamento</h4>
+  <label class="f">Teto de execuções por dia<input class="in" type="number" min="1" max="500" value="${x.cap}" style="width:120px"><span class="hint">Padrão 24. Evita laço e custo inesperado; passou do teto, os gatilhos do dia são ignorados e registrados.</span></label>
+  <div class="f">Acompanhamento padrão das tarefas criadas${followSeg(x.fu,true,'Acompanhamento padrão')}</div>
+ </div>
+ </div>`}
+
+function taskForm(){
+ return `<div class="fg" data-form="task" data-who="ag" data-fu="def">
+ <label class="f">Título<input class="in" placeholder="ex.: Corrigir login no Safari" aria-required="true"></label>
+ <label class="f">Descrição<textarea class="in"></textarea></label>
+ <label class="f">Critérios de aceite <span class="hint">(um por linha)</span><textarea class="in"></textarea></label>
+ <div class="f">Responsável${seg('who',[['ag','Agente'],['tm','Time']],'ag','Tipo de responsável')}<div class="w-ag">${sel(AGENTS.map(a=>[a[0],a[1]]),'renato')}</div><div class="w-tm">${sel(TEAMS.map(t=>[t[0],t[1]]),'dev')}</div></div>
+ <div class="fsec sub"><h4>Prazo</h4><div class="row2"><label class="f">Data<input class="in" type="date" id="dDate"></label><label class="f">Hora<input class="in" type="time" id="dTime" value="18:00"></label></div>
+  <span class="hint">Opcional. O responsável é lembrado <b>1 h antes</b>. Vencida sem conclusão, a tarefa fica <span class="tag dan">⚠ atrasada</span> e o criador é avisado por mensagem.</span></div>
+ <div class="fsec sub"><h4>Acompanhamento</h4>${followSeg('def',true,'Acompanhamento')}</div></div>`}
+
+function skillForm(){
+ return `<div class="fg" data-form="skill" data-skmode="up">
+ <div class="f">Como cadastrar${seg('skmode',[['up','Subir pasta ou .zip'],['ed','Escrever SKILL.md']],'up','Modo de cadastro')}</div>
+ <div class="sk-up fg">
+  <div class="drop" role="group" aria-label="Enviar skill"><span style="font-size:22px">⭱</span><b style="color:var(--fg)">Arraste uma pasta ou um .zip aqui</b><span class="hint">A pasta precisa ter um <code>SKILL.md</code> na raiz. Até 10 MB no total.</span><div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center"><button class="btn sec2 sm" data-act="pickup">Escolher pasta</button><button class="btn sec2 sm" data-act="pickup">Escolher .zip</button></div></div>
+  <div id="upres" class="fg" style="gap:6px"><div class="valrow hint">Nada enviado ainda.</div></div>
+ </div>
+ <div class="sk-ed fg"><label class="f">SKILL.md<textarea class="in mono big" spellcheck="false" aria-describedby="skhint">---
+name: minha-skill
+description: Uma frase dizendo quando o agente deve usar esta skill
+---
+
+# Passo a passo
+
+1. …</textarea><span id="skhint" class="hint">Formato do Claude Code: cabeçalho <code>name</code> (minúsculas e hífen) e <code>description</code>, depois as instruções em Markdown.</span></label></div>
+ <div class="swrow"><div>Ligar em Renato ao salvar<small>Cada agente escolhe quais skills usa; o runner monta só as ligadas.</small></div>${sw(true,'Ligar em Renato')}</div></div>`}
+
+/* ================= Painel lateral ================= */
+function taskPanel(t){
+ return `${t.dueS==='late'?`<div class="late-banner">⚠ <div><b>Atrasada há 15 h.</b> O prazo era ${t.due}. Renato foi lembrado às 17:00 e Marina (criadora) foi avisada às 18:00.</div></div>`:''}
+ <div class="fg"><div class="fsec"><h4>Detalhes</h4><div class="facts" style="grid-template-columns:1fr 1fr;border:0"><div class="fact"><span class="k">Responsável</span><span class="v">${av(t.hue,t.who,'xs')} ${t.who}</span></div><div class="fact"><span class="k">Status</span><span class="v">${taskStatusTag(t.st)}</span></div><div class="fact"><span class="k">Origem</span><span class="v">${esc(t.org)}</span></div><div class="fact"><span class="k">Prazo</span><span class="v">${t.due?t.due:'sem prazo'} ${t.dueS==='late'?'<span class="tag dan">⚠ atrasada</span>':t.dueS==='soon'?`<span class="tag warn">⏰ ${t.dueTxt}</span>`:''}</span></div></div></div>
+ <div class="fsec"><h4>Acompanhamento</h4><div class="f">Como acompanhar esta tarefa${followSeg(t.fu,true,'Acompanhamento da tarefa')}</div></div>
+ <div class="fsec"><h4>Prazo e lembretes</h4><div class="tl"><div><time>1 h antes</time>Lembrete ao responsável</div><div><time>no prazo</time>Se vencida sem conclusão: aviso ao criador + selo “atrasada”</div></div></div></div>`}
+function ruleHtml(r,editing){
+ if(editing)return `<div class="rule editing" data-rule-id="${r.id}"><label class="f">Editar regra<textarea class="in" data-redit maxlength="520">${esc(r.t)}</textarea></label><div class="cnt-line"><span></span><span data-rc>${r.t.length} / 500</span></div><div style="display:flex;gap:8px"><button class="btn pri sm" data-act="save-rule" data-id="${r.id}">Salvar</button><button class="btn ghost sm" data-act="cancel-rule">Cancelar</button></div></div>`;
+ return `<div class="rule" data-rule-id="${r.id}"><p>${esc(r.t).replace(/`([^`]+)`/g,'<code>$1</code>')}</p><div class="meta"><span class="who">${av(30,r.by,'xs')}<span>${esc(r.by)}</span></span><span class="tag n">${esc(r.src)}</span><span>· ${r.d}</span><span class="sp"></span><span class="acts"><button class="icon-btn" data-act="edit-rule" data-id="${r.id}" aria-label="Editar regra">✎</button><button class="icon-btn act-warn" data-act="del-rule" data-id="${r.id}" aria-label="Apagar regra">🗑</button></span></div></div>`}
+let editingRule=null;
+function agentPanel(){
+ const n=S.full?50:RULES.length,full=n>=50;
+ if(S.atab==='perfil')return `<div class="fg"><div class="strip">ℹ <span class="sp">Renato · online · usa 2 skills · segue ${n} regras.</span></div>
+  <div class="fsec" data-form="agent" data-fu="check"><h4>Acompanhamento padrão</h4>${followSeg('check',false,'Acompanhamento padrão do agente')}<span class="hint">Vale para tarefas que não escolherem outro modo. Cada tarefa e cada rotina podem sobrescrever.</span></div></div>`;
+ if(S.atab==='regras'){
+  if(S.st==='load')return skelRows(3);
+  if(S.st==='err')return errBar('Não foi possível carregar as regras.');
+  const list=S.st==='empty'||(!RULES.length&&!S.full)?`<div class="empty sm"><div class="ill">📌</div><h3>Nenhuma regra ainda</h3><p>Regras são ordens suas que o agente sempre segue. Escreva uma aqui, ou marque “Lembrar como regra” ao negar uma aprovação.</p></div>`:S.full?`${RULES.map(r=>ruleHtml(r,editingRule===r.id)).join('')}<div class="hint" style="text-align:center">… e mais ${50-RULES.length} regras</div>`:RULES.map(r=>ruleHtml(r,editingRule===r.id)).join('');
+  return `<div class="fg"><div class="rules-head"><b>Regras que o agente deve seguir</b><span class="sp"></span><span class="tag ${full?'warn':'n'}" id="rcount">${n}/50</span></div><div class="meter${full?' full':''}"><i style="--w:${n*2}%"></i></div>
+  <p class="hint">Entram no prompt como “Regras que você deve seguir”. Diferente da memória livre: o agente <b>não</b> edita regras sozinho — só você (e quem tem acesso) edita ou apaga.</p>
+  ${full?'<div class="strip warn">⚠ <span class="sp">Limite de 50 regras atingido. Apague ou una regras para adicionar outra.</span></div>':''}
+  <div class="fsec sub" data-form="rule"><label class="f">Nova regra<textarea class="in" data-new-rule maxlength="520" placeholder="ex.: Nunca faça deploy às sextas." ${full?'disabled':''}></textarea></label><div class="cnt-line"><span>Máx. 500 caracteres</span><span id="nrc">0 / 500</span></div><div><button class="btn pri sm" data-act="add-rule" id="addRule" disabled>＋ Adicionar regra</button></div></div>
+  ${list}</div>`}
+ // skills
+ if(S.st==='load')return skelRows(3);
+ if(S.st==='err')return errBar('Não foi possível carregar as skills.');
+ const items=S.st==='empty'?[]:SK;
+ return `<div class="fg"><div class="rules-head"><b>Skills da organização</b><span class="sp"></span><button class="btn sec2 sm own" data-new="skill">＋ Nova skill</button></div>
+ <p class="hint">Liga ou desliga por agente. O runner monta só as skills ligadas deste agente (<code>.claude/skills</code>). Skills do workspace (passo 7) continuam valendo.</p>
+ ${items.length?items.map(s=>`<div class="skrow"><span class="ico">✦</span><div class="m"><b class="mono">${s.n}</b><small>${esc(s.desc)}</small></div><span class="hint">${s.ag} ${s.ag===1?'agente':'agentes'}</span>${sw(s.on,'Usar '+s.n+' no Renato','sk:'+s.id)}</div>`).join(''):`<div class="empty sm"><div class="ill">✦</div><h3>Nenhuma skill na organização</h3><p>Cadastre uma skill (subindo a pasta/zip ou escrevendo o SKILL.md) e depois ligue nos agentes que devem usá-la.</p><p class="own" style="margin-top:12px"><button class="btn pri sm" data-new="skill">＋ Cadastrar primeira skill</button></p><p class="hint memonly" style="margin:10px auto 0">Peça ao dono do workspace para cadastrar a primeira skill.</p></div>`}
+ <div class="strip memonly">🔒 <span class="sp">Só o dono liga skills e cadastra novas.</span></div></div>`}
+function openPanel(k,id){
+ if(k==='task')id=+id;
+ S.edit={k,id};S.dirty=false;editingRule=null;
+ const eb=$('#eBody'),et=$('#eTitle'),tabs=$('#eTabs'),ft=$('#eFoot');
+ tabs.innerHTML='';ft.innerHTML='';
+ if(k==='rt'){const r=rt(id);et.textContent='Editar rotina';eb.innerHTML=`${S.owner?'':'<div class="strip warn" style="margin-bottom:14px">🔒 <span class="sp">Somente leitura. Só o dono edita.</span></div>'}<fieldset ${S.owner?'':'disabled'}>${routineForm(r)}</fieldset><div class="danger own"><b>Excluir rotina</b><p>Remove a rotina e o histórico de disparos. As tarefas já criadas continuam.</p><button class="btn dan" data-act="del-rt" data-n="${esc(r.n)}">Excluir ${esc(r.n)}</button></div>`;
+  ft.innerHTML=S.owner?`<button class="btn pri" id="eSave" disabled>Salvar</button><button class="btn ghost" id="eDiscard" disabled>Descartar</button>`:`<button class="btn sec2" data-close-edit>Fechar</button>`}
+ else if(k==='task'){const t=TASKS.find(x=>x.id===id);et.textContent=`#${t.id} ${t.t}`;eb.innerHTML=taskPanel(t);ft.innerHTML=`<button class="btn pri" id="eSave" disabled>Salvar</button><button class="btn ghost" data-close-edit>Fechar</button>`}
+ else{const a=AGENTS.find(x=>x[0]===id);et.innerHTML=`${av(a[2],a[1],'xs')} ${a[1]}`;et.style.display='flex';et.style.gap='8px';et.style.alignItems='center';agentTabs();eb.innerHTML=agentPanel()}
+ if(k!=='agent'){et.style.display=''}
+ app.dataset.edit='true';render(true);$('#eBody').scrollTop=0}
+function agentTabs(){const n=S.full?50:RULES.length;$('#eTabs').innerHTML=`<div class="sg" role="tablist" aria-label="Painel do agente">${[['perfil','Perfil'],['regras',`Regras <span class="tag n" style="margin-left:4px">${n}</span>`],['skills','Skills']].map(([v,l])=>`<button role="tab" aria-selected="${S.atab===v}" class="${S.atab===v?'on':''}" data-atab="${v}">${l}</button>`).join('')}</div>`}
+function rerenderAgent(){agentTabs();$('#eBody').innerHTML=agentPanel();$('#eFoot').innerHTML=''}
+function closePanel(force){
+ if(S.dirty&&!force)return confirmDlg('Descartar alterações?','<p class="hint">As mudanças não salvas neste painel serão perdidas.</p>','Descartar',()=>closePanel(true));
+ S.edit=null;S.dirty=false;app.dataset.edit='false';render(true)}
+const markDirty=()=>{if(!S.edit||!S.owner)return;S.dirty=true;$('#eSave')&&($('#eSave').disabled=false);$('#eDiscard')&&($('#eDiscard').disabled=false)};
+
+/* ================= Modais / toasts ================= */
+const openM=id=>{const m=$('#'+id);m.classList.add('show');setTimeout(()=>{const f=m.querySelector('input,textarea,button.btn.pri');f&&f.focus()},50)};
+const closeM=m=>m.classList.remove('show');
+let newKind=null;
+function openNew(kind,trig){
+ if(kind!=='task'&&kind!=='skill'&&!S.owner)return toast('🔒 Só o dono cria rotinas');
+ if(kind==='skill'&&!S.owner)return toast('🔒 Só o dono cadastra skills');
+ newKind=kind;const mm=$('#mNewM');mm.classList.toggle('lg',kind==='rt');
+ const T={rt:['Nova rotina','Criar rotina',()=>routineForm(null,trig)],task:['Nova tarefa','Criar tarefa',taskForm],skill:['Nova skill','Cadastrar skill',skillForm]}[kind];
+ $('#mNewT').textContent=T[0];$('#mNewOk').textContent=T[1];$('#mNewBody').innerHTML=T[2]();openM('mNew')}
+$$('[data-close]').forEach(b=>b.onclick=()=>closeM(b.closest('.scrim')));
+$$('.scrim').forEach(s=>s.addEventListener('mousedown',e=>{if(e.target===s&&s.id!=='mCf')closeM(s)}));
+document.addEventListener('keydown',e=>{if(e.key!=='Escape')return;const m=$$('.scrim.show').pop();if(m)return closeM(m);if(S.edit)closePanel()});
+let cfFn=null;
+function confirmDlg(t,b,l,fn){$('#cfT').textContent=t;$('#cfB').innerHTML=b;$('#cfOk').textContent=l;cfFn=fn;openM('mCf')}
+$('#cfOk').onclick=function(){busy(this,()=>{closeM($('#mCf'));cfFn&&cfFn()},400)};
+function busy(btn,fn,ms=800){btn.classList.add('loading');setTimeout(()=>{btn.classList.remove('loading');fn()},ms)}
+function toast(h){const t=document.createElement('div');t.className='toast';t.innerHTML=h;$('#toasts').append(t);setTimeout(()=>t.remove(),3400)}
+$('#mNewOk').onclick=function(){const nm=($('#mNewBody .in')||{}).value||'';
+ busy(this,()=>{closeM($('#mNew'));
+  if(newKind==='rt'){const f=$('#mNewBody [data-form]');const hook=f.dataset.trig==='hook';toast(hook?`✓ Rotina criada. <b>Copie o segredo agora</b> — ele não será mostrado de novo.`:`✓ Rotina <b>${esc(nm||'nova')}</b> criada`)}
+  else if(newKind==='task'){const d=$('#dDate'),has=d&&d.value;toast(`✓ Tarefa criada${has?' com prazo — lembrete 1 h antes':''}`)}
+  else toast('✓ Skill cadastrada e ligada em Renato')},800)};
+
+/* ================= Interações (delegadas) ================= */
+document.addEventListener('click',e=>{
+ const sg=e.target.closest('.sg[data-bind] button');
+ if(sg){const bar=sg.parentElement,f=bar.closest('[data-form]');bar.querySelectorAll('button').forEach(b=>{b.classList.toggle('on',b===sg);b.setAttribute('aria-checked',b===sg)});
+  const bind=bar.dataset.bind;if(f){const map={trig:'trig',preset:'preset',dest:'dest',who:'who',fu:'fu',skmode:'skmode'};if(map[bind])f.dataset[map[bind]]=sg.dataset.val}
+  if(bind==='trig'&&f&&f.closest('#mNew')){const l={cron:'Criar rotina',hook:'Criar e gerar segredo',evt:'Criar rotina'};$('#mNewOk').textContent=l[sg.dataset.val]}
+  markDirty();return}
+ const w=e.target.closest('button[data-sw]');
+ if(w){const o=w.classList.toggle('on');w.setAttribute('aria-checked',o);const k=w.dataset.sw;
+  if(k==='remember'){S.remember=o;rerenderChat();return}
+  if(k.startsWith('sk:')){const s=SK.find(x=>x.id===k.slice(3));s.on=o;toast(o?`✓ <b>${s.n}</b> ligada em Renato`:`<b>${s.n}</b> desligada em Renato`)}
+  markDirty();return}
+ const tb=e.target.closest('[data-atab]');if(tb){S.atab=tb.dataset.atab;editingRule=null;rerenderAgent();return}
+ const dt=e.target.closest('[data-dtab]');if(dt){S.dtab=dt.dataset.dtab;render(true);return}
+ const g=e.target.closest('[data-go]');if(g){go(g.dataset.go);return}
+ const tk=e.target.closest('[data-task]');if(tk){e.stopPropagation();S.scr='tasks';S.st='ok';render();openPanel('task',+tk.dataset.task);return}
+ const ot=e.target.closest('[data-open-task]');if(ot){openPanel('task',+ot.dataset.openTask);return}
+ const oa=e.target.closest('[data-open-agent]');if(oa){S.atab='regras';openPanel('agent',oa.dataset.openAgent);return}
+ const a=e.target.closest('[data-act]');
+ if(a){e.stopPropagation();act(a)}
+ else{const orow=e.target.closest('[data-open-rt]');if(orow){S.rt=orow.dataset.openRt;S.scr='detail';S.dtab='disp';S.st='ok';render();$('#page')&&($('#page').scrollTop=0)}}
+});
+function act(a){const k=a.dataset.act,id=a.dataset.id;
+ if(k==='new-rt')openNew('rt');
+ else if(k==='new-task')openNew('task');
+ else if(k==='back-list'){S.scr='list';S.st='ok';render()}
+ else if(k==='edit-rt'){if(!S.owner)return;openPanel('rt',id)}
+ else if(k==='pause'||k==='resume'){const r=rt(id);r.st=k==='pause'?'off':'on';if(k==='pause')r.next='— pausada';else r.next=r.trig==='cron'?'amanhã, 09:00':'ao receber evento';toast(k==='pause'?`⏸ <b>${esc(r.n)}</b> pausada`:`▶ <b>${esc(r.n)}</b> retomada`);render(true)}
+ else if(k==='runnow'){const r=rt(id);busy(a,()=>{r.today=Math.min(r.cap,r.today+1);toast(`⚡ Rotina <b>${esc(r.n)}</b> rodou: tarefa <a class="lnk" role="link" data-task="${r.id==='rt1'?142:150}">#${r.id==='rt1'?142:150}</a> criada`);render(true)},900)}
+ else if(k==='copy'){try{navigator.clipboard&&navigator.clipboard.writeText(a.dataset.v)}catch(_){}toast('📋 Copiado')}
+ else if(k==='reveal'||k==='rotate'){
+  const run=()=>{const box=a.closest('#secbox');box.innerHTML=`<div class="secret-reveal"><b style="color:var(--warn);font-size:12.5px">⚠ Copie agora — este segredo não será mostrado de novo</b><div class="urlrow"><code>whsec_9f3a7c21e0b84d5aa1c62f7be9d3014c</code><button class="btn sec2 sm" data-act="copy" data-v="whsec_9f3a7c21e0b84d5aa1c62f7be9d3014c">Copiar</button></div><span class="hint">Cole no GitHub em Settings → Webhooks → Secret. Entregas assinadas com o segredo antigo passam a ser recusadas.</span></div>`;markDirty()};
+  if(k==='rotate')confirmDlg('Girar o segredo?','<p class="hint">O segredo atual deixa de valer na hora. Atualize o GitHub com o novo valor ou as entregas serão recusadas (401).</p>','Girar segredo',run);else run()}
+ else if(k==='addchip'){const i=a.previousElementSibling,v=i.value.trim();if(!v)return;$('#evChips').insertAdjacentHTML('beforeend',`<span class="chip">${esc(v)}<button data-act="rmchip" aria-label="Remover filtro ${esc(v)}">✕</button></span>`);i.value='';markDirty()}
+ else if(k==='rmchip'){a.parentElement.remove();markDirty()}
+ else if(k==='del-rt')confirmDlg(`Excluir “${a.dataset.n}”?`,'<p class="hint">Remove a rotina e o histórico. As tarefas já criadas continuam. Não dá para desfazer.</p>','Excluir',()=>{closePanel(true);S.scr='list';render();toast(`🗑 ${esc(a.dataset.n)} excluída`)});
+ else if(k==='pickup'){$('#upres').innerHTML=`<div class="valrow"><span class="tag ok">✓ SKILL.md encontrado</span><span>nome <code>revisao-pr</code> · 3 arquivos · 12 KB</span></div><div class="valrow"><span class="tag ok">✓ descrição presente</span></div><div class="valrow hint">Se faltar o <code>SKILL.md</code> ou passar de 10 MB, o envio é recusado com o motivo.</div>`}
+ else if(k==='open-rules'){S.atab='regras';S.scr='agents';render();openPanel('agent','renato')}
+ else if(k==='deny'){S.deny='form';rerenderChat()}
+ else if(k==='cancel-deny'){S.deny='idle';rerenderChat()}
+ else if(k==='approve'){a.closest('.card').outerHTML=`<div class="card" id="apr"><h4>✓ Você aprovou <span class="tag ok">aprovado</span></h4><pre>rm -rf ./dist ./cache</pre></div>`}
+ else if(k==='confirm-deny')busy(a,()=>{S.deny='done';if(S.remember){RULES.unshift({id:Date.now(),t:'Nunca rode `rm -rf` em ./dist ou ./cache sem eu pedir.',by:'Guilherme',src:'Aprovação negada',d:'hoje'});toast('📌 Negado · regra salva em <b>Renato</b>')}else toast('✕ Comando negado');rerenderChat()},700)
+ else if(k==='edit-rule'){editingRule=+id;rerenderAgent()}
+ else if(k==='cancel-rule'){editingRule=null;rerenderAgent()}
+ else if(k==='save-rule'){const r=RULES.find(x=>x.id===+id),v=$('[data-redit]').value.trim();if(!v||v.length>500)return;r.t=v;editingRule=null;rerenderAgent();toast('✓ Regra atualizada')}
+ else if(k==='del-rule')confirmDlg('Apagar esta regra?','<p class="hint">O agente deixa de segui-la na próxima conversa. Não dá para desfazer.</p>','Apagar',()=>{RULES=RULES.filter(x=>x.id!==+id);rerenderAgent();toast('🗑 Regra apagada')});
+ else if(k==='add-rule'){const t=$('[data-new-rule]'),v=t.value.trim();if(!v||v.length>500)return;busy(a,()=>{RULES.unshift({id:Date.now(),t:v,by:'Guilherme',src:'Manual',d:'hoje'});rerenderAgent();toast('📌 Regra adicionada')},500)}
+}
+document.addEventListener('input',e=>{
+ if(e.target.closest('#eBody')&&!e.target.matches('[data-new-rule],[data-redit]'))markDirty();
+ if(e.target.matches('[data-new-rule]')){const n=e.target.value.length,c=$('#nrc');c.textContent=n+' / 500';c.className=n>500?'over':'';e.target.classList.toggle('bad',n>500);$('#addRule').disabled=!e.target.value.trim()||n>500}
+ if(e.target.matches('[data-redit]')){const n=e.target.value.length,c=$('[data-rc]');c.textContent=n+' / 500';c.className=n>500?'over':'';e.target.classList.toggle('bad',n>500)}
+ if(e.target.matches('[data-cron]')){const ok=e.target.value.trim().split(/\s+/).length===5,m=$('#cronmsg');e.target.classList.toggle('bad',!ok);m.className=ok?'hint':'err';m.textContent=ok?'Expressão válida. Próximas execuções recalculadas no fuso '+TZ+'.':'Expressão inválida: use 5 campos (minuto hora dia mês dia-da-semana).'}
+});
+document.addEventListener('change',e=>{if(e.target.matches('[data-evsel]')){const f=e.target.closest('[data-form]'),v=e.target.value;f.dataset.ek=v.startsWith('task')?'task':v;markDirty()}});
+document.addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&e.target.matches('.lr[data-open-rt],.lr[data-open-task],a.lnk,.crumb')){e.preventDefault();e.target.click()}});
+$('#eFoot').addEventListener('click',e=>{
+ if(e.target.closest('#eSave')){busy($('#eSave'),()=>{S.dirty=false;$('#eSave').disabled=true;$('#eDiscard')&&($('#eDiscard').disabled=true);toast('✓ Salvo')},700)}
+ if(e.target.closest('#eDiscard')){const {k,id}=S.edit;S.dirty=false;openPanel(k,id)}});
+$$('[data-close-edit]').forEach(b=>b.addEventListener('click',()=>closePanel()));
+document.addEventListener('click',e=>{if(e.target.closest('[data-close-edit]'))closePanel()});
+document.addEventListener('click',e=>{if(e.target.closest('[data-retry]')){const b=e.target.closest('[data-retry]');busy(b,()=>{S.st='ok';render(true)},900)}});
+
+/* ================= Navegação / render ================= */
+const TITLE={list:['Rotinas','/routines'],detail:['Rotinas','/routines/:id'],tasks:['Tarefas','/tasks'],agents:['Agentes e times','/agents'],chat:['# geral','/channels/geral']};
+function go(s){if(S.edit){S.edit=null;S.dirty=false;app.dataset.edit='false'}S.scr=s;S.st='ok';app.dataset.drawer='false';render();const p=$('#page');p&&(p.scrollTop=0)}
+function rerenderChat(){const m=$('.msgs');const y=m?m.scrollTop:0;render(true);const m2=$('.msgs');m2&&(m2.scrollTop=y)}
+function render(keep){
+ app.dataset.vp=S.vp;app.dataset.owner=S.owner;document.body.dataset.vp=S.vp;
+ $('#stage').classList.toggle('phone',S.forced!==null&&S.vp==='mobile');
+ document.documentElement.dataset.theme=S.theme;
+ const t=TITLE[S.scr];$('#hTitle').textContent=S.scr==='detail'&&rt(S.rt)?rt(S.rt).n:t[0];$('#urlHint').textContent=t[1].replace(':id',S.rt);
+ $('#hBack').textContent=S.vp==='mobile'&&S.scr==='detail'?'‹':'☰';
+ $$('#sbScroll .it').forEach(b=>b.classList.remove('on'));
+ const act={list:'#itRoutines',detail:'#itRoutines',tasks:'#itTasks'}[S.scr];act&&$(act).classList.add('on');
+ const pg=$('#pg'),y=$('#page')?$('#page').scrollTop:0;
+ pg.innerHTML=({list:screenList,detail:screenDetail,tasks:screenTasks,agents:screenAgents,chat:screenChat})[S.scr]();
+ if(keep&&$('#page'))$('#page').scrollTop=y;
+ // atualiza o painel aberto de agente quando muda estado/perfil
+ if(S.edit&&S.edit.k==='agent'){agentTabs();if(!keep)$('#eBody').innerHTML=agentPanel()}
+ $$('#wScr button').forEach(b=>b.classList.toggle('on',b.dataset.s===S.scr));
+ $$('#wState button').forEach(b=>b.classList.toggle('on',b.dataset.st===S.st));
+ $$('#wOwn button').forEach(b=>b.classList.toggle('on',b.dataset.o===String(S.owner)));
+ $$('#wVp button').forEach(b=>b.classList.toggle('on',b.dataset.v===S.vp));
+ $$('#wFu button').forEach(b=>b.classList.toggle('on',b.dataset.fu===S.fu));
+}
+$('#hBack').onclick=()=>{if(S.vp!=='mobile')return;if(S.scr==='detail'){go('list');return}app.dataset.drawer=app.dataset.drawer==='true'?'false':'true'};
+$('#wScr').onclick=e=>{const b=e.target.closest('[data-s]');if(b)go(b.dataset.s)};
+$('#wState').onclick=e=>{const b=e.target.closest('[data-st]');if(b){S.st=b.dataset.st;render(true);if(S.edit&&S.edit.k==='agent')rerenderAgent()}};
+$('#wOwn').onclick=e=>{const b=e.target.closest('[data-o]');if(b){S.owner=b.dataset.o==='true';if(S.edit&&S.edit.k!=='agent'){const {k,id}=S.edit;openPanel(k,id)}else{render(true);if(S.edit)rerenderAgent()}}};
+$('#wVp').onclick=e=>{const b=e.target.closest('[data-v]');if(!b)return;if(b.dataset.v==='desktop'){S.forced=null;S.vp=mq.matches?'mobile':'desktop'}else{S.forced=true;S.vp='mobile'}app.dataset.drawer='false';render(true)};
+$('#wFu').onclick=e=>{const b=e.target.closest('[data-fu]');if(b){S.fu=b.dataset.fu;S.scr='chat';S.st='ok';if(S.edit){S.edit=null;app.dataset.edit='false'}render()}};
+document.querySelector('.wf').addEventListener('click',e=>{
+ const ag=e.target.closest('[data-ag]');if(ag){let v=ag.dataset.ag;S.full=v==='regras-full';S.atab=v==='regras-full'?'regras':v;S.scr='agents';S.st='ok';openPanel('agent','renato');if(S.full)rerenderAgent()}
+ const nw=e.target.closest('[data-new]');if(nw){const [k,t]=nw.dataset.new.split(':');if(k==='skill'){S.owner=true}openNew(k,t);if(k==='rt'){const b=$$('#mNewBody .sg[data-bind=trig] button').find(x=>x.dataset.val===t);if(b)b.click()}}});
+$('#bTheme').onclick=()=>{S.theme=S.theme==='dark'?'light':'dark';render(true)};
+$('#bRail').onclick=function(){const r=app.dataset.rail!=='true';app.dataset.rail=r;this.classList.toggle('on',r)};
+$('#sbCollapse').onclick=()=>$('#bRail').click();
+$('#bDeny').onclick=()=>{S.scr='chat';S.st='ok';S.deny='form';S.remember=true;if(S.edit){S.edit=null;app.dataset.edit='false'}render()};
+S.remember=true;
+const mq=matchMedia('(max-width:640px)');
+mq.addEventListener('change',()=>{if(S.forced===null){S.vp=mq.matches?'mobile':'desktop';render(true)}});
+if(mq.matches)S.vp='mobile';
+/* atalho: 10-rotinas-regras.html#scr=list|detail|tasks|agents|chat&rt=rt2&st=empty&own=false&vp=m&theme=light&rail=1&fu=check|result&tab=perfil|regras|skills&new=rt:hook|task|skill&deny=1&edit=rt:rt1 */
+(()=>{const q=new URLSearchParams(location.hash.slice(1));
+ if(q.get('scr')&&TITLE[q.get('scr')])S.scr=q.get('scr');if(q.get('rt')&&rt(q.get('rt')))S.rt=q.get('rt');if(q.get('st'))S.st=q.get('st');if(q.get('own'))S.owner=q.get('own')==='true';if(q.get('theme'))S.theme=q.get('theme');if(q.get('fu'))S.fu=q.get('fu');if(q.get('dtab'))S.dtab=q.get('dtab');
+ if(q.get('rail')){app.dataset.rail='true';$('#bRail').classList.add('on')}
+ if(q.get('vp')==='m'){S.forced=true;S.vp='mobile'}
+ if(q.get('deny')){S.scr='chat';S.deny='form'}
+ render();
+ if(q.get('tab')){S.atab=q.get('tab');S.full=q.get('full')==='1';S.scr='agents';render();openPanel('agent','renato')}
+ const ed=q.get('edit');if(ed){const [k,id]=ed.split(':');openPanel(k,id)}
+ const nw=q.get('new');if(nw){const [k,t]=nw.split(':');openNew(k,t);if(k==='rt'&&t){const b=$$('#mNewBody .sg[data-bind=trig] button').find(x=>x.dataset.val===t);if(b)b.click()}}})();
+</script>
+</body>
+</html>
