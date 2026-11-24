@@ -91,7 +91,7 @@ export function nextCronOccurrence(expression: string, timezone: string, after: 
     const y = calendar.getUTCFullYear(), m = calendar.getUTCMonth() + 1, d = calendar.getUTCDate();
     const jsWeekday = calendar.getUTCDay();
     const dayMatches = day.values.has(d), weekdayMatches = weekday.values.has(jsWeekday);
-    const calendarMatches = day.wildcard ? weekdayMatches : weekday.wildcard ? dayMatches : dayMatches || weekdayMatches;
+    const calendarMatches = day.wildcard || weekday.wildcard ? dayMatches && weekdayMatches : dayMatches || weekdayMatches;
     if (!month.values.has(m) || !calendarMatches) continue;
     for (const h of hours) for (const min of minutes) {
       const wallUtc = Date.UTC(y, m - 1, d, h, min);
@@ -258,7 +258,7 @@ export async function processTaskDeadlines(deps: Pick<EngineDeps, 'db' | 'events
     const eventId = await deps.db.transaction(async (tx) => {
       const [updated] = await tx.update(schema.tasks).set({ remindedAt: clock(), updatedAt: clock() }).where(and(
         eq(schema.tasks.id, candidate.id), isNull(schema.tasks.remindedAt), isNull(schema.tasks.overdueAt),
-        eq(schema.tasks.dueAt, dueAt), sql`${schema.tasks.dueAt} > ${now}`,
+        eq(schema.tasks.dueAt, dueAt), eq(schema.tasks.reminderOffsetMinutes, candidate.reminderOffsetMinutes), sql`${schema.tasks.dueAt} > ${now}`,
         sql`${schema.tasks.status} in ('open', 'in_progress', 'blocked', 'in_review')`,
       )).returning();
       if (!updated) return null;
@@ -423,6 +423,7 @@ export async function resumeRoutine(db: Db, orgId: string, routineId: string, no
   return db.transaction(async (tx) => {
     const [row] = await tx.select().from(schema.routines).where(and(eq(schema.routines.id, routineId), eq(schema.routines.orgId, orgId), isNull(schema.routines.deletedAt))).for('update');
     if (!row) throw new EngineError('NotFound', 'Routine not found');
+    if (row.enabled) return row;
     const nextRunAt = row.scheduleKind === 'cron' && row.cronExpression ? nextCronOccurrence(row.cronExpression, row.timezone, now) : null;
     const [updated] = await tx.update(schema.routines).set({ enabled: true, nextRunAt, updatedAt: now }).where(and(eq(schema.routines.id, routineId), eq(schema.routines.orgId, orgId), isNull(schema.routines.deletedAt))).returning();
     if (!updated) throw new EngineError('NotFound', 'Routine not found');
