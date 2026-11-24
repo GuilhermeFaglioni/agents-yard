@@ -37,6 +37,7 @@ describe('routine dispatch and deadlines', () => {
         scheduleKind: 'cron', cronExpression: '0 9 * * *', destinationChannelId: f.channelId,
         taskTitle: 'Summarize', taskCriteria: ['Post the summary'], assignee: { kind: 'agent', id: f.yardieId },
       }, new Date('2024-03-01T12:00:00.000Z'));
+      if (!routine) throw new Error('routine should have been created');
       const result = await f.engine.tickRoutine(routine.id, new Date('2024-03-04T15:00:00.000Z'));
       expect(result?.status).toBe('created');
       const runs = await f.db.select().from(schema.routineRuns).where(eq(schema.routineRuns.routineId, routine.id));
@@ -54,6 +55,7 @@ describe('routine dispatch and deadlines', () => {
     try {
       const now = new Date('2024-01-01T08:00:00.000Z');
       const routine = await f.engine.createRoutine({ name: 'Routine', owner: { kind: 'agent', id: f.yardieId }, createdByMemberId: f.memberId, scheduleKind: 'cron', cronExpression: '0 9 * * *', taskTitle: 'Do it', taskCriteria: ['Done'], assignee: { kind: 'agent', id: f.yardieId } }, now);
+      if (!routine) throw new Error('routine should have been created');
       await f.engine.pauseRoutine(f.orgId, routine.id);
       expect(await f.engine.tickRoutine(routine.id, new Date('2024-01-01T10:00:00.000Z'))).toBeNull();
       const resumed = await f.engine.resumeRoutine(f.orgId, routine.id, now);
@@ -79,4 +81,39 @@ describe('routine dispatch and deadlines', () => {
       expect(events.filter((event) => event.kind === 'overdue')).toHaveLength(1);
     } finally { await f.close(); }
   });
+});
+
+describe('routine limits and retries', () => {
+  it('A3: run now observes the daily limit and records a skipped run', async () => {
+    const f = await createEngineFixture();
+    try {
+      const now = new Date('2024-05-01T08:00:00.000Z');
+      const routine = await f.engine.createRoutine({ name: 'Limited', owner: { kind: 'agent', id: f.yardieId }, createdByMemberId: f.memberId, scheduleKind: 'cron', cronExpression: '0 9 * * *', taskTitle: 'Do it', taskCriteria: ['Done'], assignee: { kind: 'agent', id: f.yardieId }, dailyLimit: 1 }, now);
+      if (!routine) throw new Error('routine should have been created');
+      const first = await f.engine.runRoutineNow(f.orgId, routine.id, now);
+      const second = await f.engine.runRoutineNow(f.orgId, routine.id, new Date(now.getTime() + 1000));
+      expect(first).toMatchObject({ status: 'created' });
+      expect(second).toMatchObject({ status: 'skipped', errorCode: 'daily_limit' });
+    } finally { await f.close(); }
+  });
+
+  it('A2: a failed transient dispatch retries the same routine run without duplicating its task', async () => {
+    const f = await createEngineFixture();
+    try {
+      const now = new Date('2024-06-01T08:00:00.000Z');
+      const routine = await f.engine.createRoutine({ name: 'Retry', owner: { kind: 'agent', id: f.yardieId }, createdByMemberId: f.memberId, scheduleKind: 'cron', cronExpression: '0 9 * * *', taskTitle: 'Do it', taskCriteria: ['Done'], assignee: { kind: 'agent', id: f.yardieId } }, now);
+      if (!routine) throw new Error('routine should have been created');
+      const enqueue = f.queue.enqueue.bind(f.queue);
+      let fail = true;
+      f.queue.enqueue = async (tx, job) => { if (fail) { fail = false; throw new Error('temporary queue failure'); } await enqueue(tx, job); };
+      await expect(f.engine.tickRoutine(routine.id, new Date('2024-06-01T10:00:00.000Z'))).rejects.toThrow('temporary queue failure');
+      await f.engine.maintenanceTick(new Date('2024-06-01T10:01:00.000Z'));
+      const runs = await f.db.select().from(schema.routineRuns).where(eq(schema.routineRuns.routineId, routine.id));
+      const tasks = await f.db.select().from(schema.tasks).where(eq(schema.tasks.routineRunId, runs[0]!.id));
+      expect(runs).toHaveLength(1);
+      expect(runs[0]?.status).toBe('created');
+      expect(tasks).toHaveLength(1);
+    } finally { await f.close(); }
+  });
+
 });
