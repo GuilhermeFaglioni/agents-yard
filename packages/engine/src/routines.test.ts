@@ -80,13 +80,13 @@ describe('routines schedules', () => {
     }
   });
 
-  it('treats day fields that start with an asterisk as wildcards', () => {
+  it('uses Vixie AND semantics when a day field starts with an asterisk', () => {
     expect(
       nextCronOccurrence('0 9 */2 * 1', 'UTC', new Date('2024-01-02T00:00:00.000Z')),
-    ).toEqual(new Date('2024-01-08T09:00:00.000Z'));
+    ).toEqual(new Date('2024-01-15T09:00:00.000Z'));
     expect(
       nextCronOccurrence('0 9 2 * */2', 'UTC', new Date('2024-01-02T10:00:00.000Z')),
-    ).toEqual(new Date('2024-02-02T09:00:00.000Z'));
+    ).toEqual(new Date('2024-03-02T09:00:00.000Z'));
   });
 
   it('A1: rejects invalid cron expressions and unknown IANA zones', () => {
