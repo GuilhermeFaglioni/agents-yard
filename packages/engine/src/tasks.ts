@@ -44,6 +44,8 @@ type TaskEventPublisher = {
   publish(event: TaskPublishEvent): void | Promise<void>;
 };
 type CompletionStatus = Extract<TaskStatus, 'done' | 'blocked' | 'canceled'>;
+const truncateCodePoints = (value: string, max: number) =>
+  Array.from(value).slice(0, max).join('');
 export type TaskCompletionSignal = {
   messageId: string | null;
   orgId: string;
@@ -742,14 +744,18 @@ export async function publishTaskCheckup(
         ].find((value): value is string => typeof value === 'string');
       })
       .filter((value): value is string => Boolean(value))
-      .slice(-3);
+      .slice(-3)
+      .map((value) => truncateCodePoints(value, 600));
     const blockerSummary = task.blocker
       ? `; impedimento: ${task.blocker.reason}${task.blocker.needs ? `; precisa: ${task.blocker.needs}` : ''}`
       : '';
     const latestSummary = latestResults.length
       ? `; últimas mensagens/resultados: ${latestResults.join('\n')}`
       : '';
-    const body = `Check-up: estado ${task.status}; ${steps.length} novos passos, ${tools.length} chamadas de ferramenta${latestTools.length ? `; últimas ferramentas: ${latestTools.join(', ')}` : ''}${blockerSummary}${latestSummary}.`.slice(0, 2000);
+    const body = truncateCodePoints(
+      `Check-up: estado ${task.status}; ${steps.length} novos passos, ${tools.length} chamadas de ferramenta${latestTools.length ? `; últimas ferramentas: ${latestTools.join(', ')}` : ''}${blockerSummary}${latestSummary}.`,
+      2000,
+    );
     const throughSeq = steps.at(-1)?.seq ?? lastForRun?.throughSeq ?? 0;
     const messageId = steps.length && task.originChannelId ? newId() : null;
     if (messageId)

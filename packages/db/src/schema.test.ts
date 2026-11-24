@@ -26,13 +26,15 @@ it('passo 9 03: legacy skill attachments do not block migration and rules surviv
   const db = await createTestDb();
   try {
     const constraints = await db.execute(sql`
-      select conname, convalidated, confdeltype
+      select conname, convalidated, confdeltype, pg_get_constraintdef(oid) as definition
       from pg_constraint
       where conname in ('skill_files_content_size_check', 'agent_rules_author_member_id_fkey')
     `);
-    const rows = (constraints as { rows: Array<{ conname: string; convalidated: boolean; confdeltype: string }> }).rows;
+    const rows = (constraints as { rows: Array<{ conname: string; convalidated: boolean; confdeltype: string; definition: string }> }).rows;
     expect(rows).toHaveLength(2);
-    expect(rows.find((row) => row.conname === 'skill_files_content_size_check')?.convalidated).toBe(false);
+    const sizeCheck = rows.find((row) => row.conname === 'skill_files_content_size_check');
+    expect(sizeCheck?.convalidated).toBe(false);
+    expect(sizeCheck?.definition).toContain('10485760');
     expect(rows.find((row) => row.conname === 'agent_rules_author_member_id_fkey')?.confdeltype).toBe('n');
   } finally {
     await db.$client.close();

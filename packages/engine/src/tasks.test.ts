@@ -2431,12 +2431,14 @@ it('passo 9 re-review: checkups ignore non-checkpoint summaries and bound each r
     kind: 'run_summary', data: { runId: run.id, summary: 'Final result', reason: 'task' },
   });
   await fixture.engine.publishTaskCheckup(task.id, run.id, 1);
-  const [message] = await fixture.db.select().from(schema.messages).where(eq(schema.messages.taskId, task.id));
+  const messages = await fixture.db.select().from(schema.messages).where(eq(schema.messages.taskId, task.id));
+  const message = messages.find(({ body }) => body.startsWith('Check-up:'));
   if (!message) throw new Error('Checkup message missing');
   expect(message.body).toContain('FIRST:');
   expect(message.body).toContain('SECOND:');
   expect(message.body).toContain('THIRD:');
   expect(Array.from(message.body).length).toBeLessThanOrEqual(2000);
+  expect(message.body.length).toBeGreaterThan(2000);
   expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(message.body)).toBe(false);
   const [summary] = await fixture.db.select().from(schema.taskEvents)
     .where(and(eq(schema.taskEvents.taskId, task.id), eq(schema.taskEvents.kind, 'run_summary')))

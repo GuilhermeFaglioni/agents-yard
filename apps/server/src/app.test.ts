@@ -745,7 +745,7 @@ describe('server API', () => {
       method: 'POST',
       headers,
       body: JSON.stringify({
-        name: 'Revisão',
+        name: 'revisao',
         whenToUse: 'Quando revisar',
         instructionsMarkdown: '# Faça',
         scope: 'agents',
@@ -756,7 +756,7 @@ describe('server API', () => {
     expect(created.status).toBe(201);
     const dto = (await created.json()) as Record<string, unknown>;
     expect(dto).toMatchObject({
-      name: 'Revisão',
+      name: 'revisao',
       scope: 'agents',
       agentIds: [agent.id],
       hasInstructions: true,
@@ -793,7 +793,7 @@ describe('server API', () => {
       method: 'POST',
       headers,
       body: JSON.stringify({
-        name: 'Inválida',
+        name: 'invalida',
         whenToUse: '',
         instructionsMarkdown: '',
         scope: 'teams',
@@ -1342,6 +1342,18 @@ describe('server API', () => {
       });
       expect(attachment.status, `${target.scope} file create`).toBe(201);
       const fileId = (await attachment.json() as { id: string }).id;
+      const longFileName = await app.request(`${base}/${skillId}/files`, {
+        method: 'POST', headers,
+        body: JSON.stringify({ name: `${'a'.repeat(1025)}.txt`, contentBase64: btoa('guide') }),
+      });
+      expect(longFileName.status, `${target.scope} file name limit`).toBe(400);
+      if (target.scope === 'workspace') {
+        const legacyLargeFile = await app.request(`${base}/${skillId}/files`, {
+          method: 'POST', headers,
+          body: JSON.stringify({ name: 'legacy.bin', contentBase64: Buffer.alloc(300 * 1024, 65).toString('base64') }),
+        });
+        expect(legacyLargeFile.status, 'workspace legacy attachment size').toBe(201);
+      }
       const removedFile = await app.request(`${base}/${skillId}/files/${fileId}`, { method: 'DELETE', headers });
       expect(removedFile.status, `${target.scope} file delete`).toBe(204);
 

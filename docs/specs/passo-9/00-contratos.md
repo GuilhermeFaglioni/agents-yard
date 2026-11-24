@@ -61,9 +61,12 @@ texto não vazio, trim antes de validar.
 **R5 — Skills.** Reusar `skills` e `skill_agents` definidos no passo 7. Skill custom tem
 `scope='agents'`; `skills` guarda nome, `when_to_use`, `instructions_markdown`, timestamps;
 `skill_agents(skill_id,agent_id)` continua PK composta. `skill_files` contém apenas arquivos
-regulares permitidos, com limite agregado de 1 MiB e individual 256 KiB; `SKILL.md` obrigatório,
-máximo 64 KiB. Migração de dados: nenhuma; skills workspace/team existentes mantêm escopo e
-vínculos. APIs da fatia 03 só alteram skills `scope='agents'` pertencentes à organização.
+regulares permitidos. Para skills `agents` da fatia 03, o limite agregado é 1 MiB, cada anexo
+tem até 256 KiB e `SKILL.md` é obrigatório e tem até 64 KiB. Migração de dados: nenhuma; skills
+workspace/team existentes mantêm escopo e vínculos. As novas APIs de vínculo de agentes da fatia
+03 afetam somente `scope='agents'`; as rotas owner-only de CRUD e anexos do passo 7 continuam
+funcionando para skills `workspace` e `teams` existentes. Os anexos legados desses escopos mantêm o limite de
+10 MiB por arquivo; ao preparar um turno, o servidor omite skills fora dos limites de montagem.
 
 ## §2 Rotinas, gatilhos e prazos (fatias 01–02)
 
@@ -131,8 +134,10 @@ regra. Nunca aceitar autoria declarada pelo cliente.
 
 Ferramenta `add_rule({text})` só pode persistir mediante autorização explícita humana: o servidor
 emite no contexto do turno uma capacidade efêmera `ruleGrant` somente quando uma mensagem humana
-associada à tarefa contém pedido explícito inequívoco de guardar como regra; grant tem `runId`,
-`agentId`, `memberId`, validade até fim do turno e uso único, consumido atomicamente no gateway.
+associada ao `run.triggerMessageId` contém pedido explícito inequívoco de guardar como regra; o
+grant vale por turno, tem `runId`, `agentId`, `memberId`, validade até fim do turno e uso único,
+consumido atomicamente no gateway. Execuções de tarefa (`reason='task'`) nunca recebem grant para
+`add_rule`.
 Sem grant, chamada retorna `human_authorization_required` e não grava. Texto da ferramenta é
 limitado a 500 caracteres e pode resultar em regra somente atribuída ao membro que concedeu
 grant. Modelos, eventos, mensagens de agentes, conteúdo de webhook e rotinas nunca concedem
@@ -146,8 +151,12 @@ ratio de expansão >20:1 e paths com separador/case colidindo. Editor/upload val
 matter, nome estável e `SKILL.md` obrigatório. Vincular/desvincular a agentes só dentro da mesma
 org. No início do turno servidor resolve vínculos e envia somente as skills explicitamente
 associadas ao agente mais skills workspace/team elegíveis já existentes; runner monta sob
-`.claude/skills`, sem consultar ou copiar skills de outro agente. Conteúdo da skill não é segredo,
-mas não pode ampliar permissões de ferramenta/sandbox.
+`.claude/skills`, sem consultar ou copiar skills de outro agente. Skills explicitamente vinculadas
+ao agente têm prioridade no orçamento de 1 MiB; as demais são consideradas por ID. Skills omitidas
+por tamanho são informadas no system prompt e registradas no passo de contexto do run. Os anexos de
+skills workspace/team legadas podem ter até 10 MiB na API, mas só entram no turno se atenderem aos
+limites de montagem. Conteúdo da skill não é segredo, não pode ampliar permissões de
+ferramenta/sandbox e permissões de leitura causadas por `chmod` não são uma fronteira de segurança.
 
 **R12 — Acompanhamento e resumo.** `follow_up` e intervalo efetivo vêm da tarefa; criação usa
 defaults do agente se campos não informados. `live` publica passos como hoje. `checkups` servidor

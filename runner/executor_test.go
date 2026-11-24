@@ -624,7 +624,7 @@ func TestSandboxDeniesSiblingAgentSkillFoldersButLeavesCurrentAgentFolderReadabl
 		}
 	}
 	settingsPath, err := createSandboxSettingsFileForTurn(
-		brainTurnWire{Agent: brainAgentWire{ID: "current-agent"}}, "org-1", nil, nil,
+		brainTurnWire{Agent: brainAgentWire{ID: "current-agent"}}, "org-1", nil,
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -636,7 +636,9 @@ func TestSandboxDeniesSiblingAgentSkillFoldersButLeavesCurrentAgentFolderReadabl
 	}
 	var settings struct {
 		Sandbox struct {
-			Filesystem struct { DenyRead []string `json:"denyRead"` } `json:"filesystem"`
+			Filesystem struct {
+				DenyRead []string `json:"denyRead"`
+			} `json:"filesystem"`
 		} `json:"sandbox"`
 	}
 	if err := json.Unmarshal(data, &settings); err != nil {

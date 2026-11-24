@@ -155,11 +155,6 @@ func ensureScopedDirectory(base, orgID string, parts []string) (string, error) {
 	}
 	var parent string
 	switch parts[2] {
-	case "skills":
-		if !safeID.MatchString(parts[3]) {
-			return "", fileError("invalid_path", "invalid skill path")
-		}
-		parent = filepath.Join(base, "orgs", orgID, "skills")
 	case "teams":
 		if !safeID.MatchString(parts[3]) {
 			return "", fileError("invalid_path", "invalid team path")
@@ -291,69 +286,6 @@ func PrepareAgent(home, orgID, agentID, handle string) (string, *MigrationWarnin
 		return "", nil, err
 	}
 	return destination, nil, nil
-}
-
-func MaterializeSkill(home, orgID, skillID, instructions string, files []SkillFile) (string, error) {
-	if !safeID.MatchString(skillID) {
-		return "", fileError("invalid_path", "invalid skill id")
-	}
-	if len(instructions) > 64*1024 {
-		return "", fileError("too_large", "skill instructions exceed 64 KiB")
-	}
-	if len(files) > 100 {
-		return "", fileError("too_large", "skill has too many files")
-	}
-	if err := EnsureOrg(home, orgID); err != nil {
-		return "", err
-	}
-	base, err := runnerHome(home)
-	if err != nil {
-		return "", err
-	}
-	root, err := ensureScopedDirectory(base, orgID, []string{"orgs", orgID, "skills", skillID})
-	if err != nil {
-		return "", err
-	}
-	if err := atomicWrite(root, "SKILL.md", []byte(instructions)); err != nil {
-		return "", err
-	}
-	if err := clearSkillAttachments(root); err != nil {
-		return "", err
-	}
-	seen := map[string]struct{}{"skill.md": {}}
-	totalBytes := len(instructions)
-	for _, file := range files {
-		parts, err := skillPathParts(file.Name)
-		if err != nil {
-			return "", err
-		}
-		key := strings.ToLower(strings.Join(parts, "/"))
-		if _, exists := seen[key]; exists {
-			return "", fileError("invalid_path", "duplicate skill file name")
-		}
-		seen[key] = struct{}{}
-		if len(file.Contents) > 256*1024 {
-			return "", fileError("too_large", "skill file exceeds 256 KiB")
-		}
-		totalBytes += len(file.Contents)
-		if totalBytes > 1024*1024 {
-			return "", fileError("too_large", "skill files exceed 1 MiB")
-		}
-		if !utf8.Valid(file.Contents) || strings.IndexByte(string(file.Contents), 0) >= 0 {
-			return "", fileError("invalid_path", "skill files must be UTF-8 text")
-		}
-		targetRoot := root
-		for _, part := range parts[:len(parts)-1] {
-			targetRoot = filepath.Join(targetRoot, part)
-			if err := ensurePrivateDirectory(targetRoot); err != nil {
-				return "", err
-			}
-		}
-		if err := atomicWrite(targetRoot, parts[len(parts)-1], file.Contents); err != nil {
-			return "", err
-		}
-	}
-	return root, nil
 }
 
 // MaterializeTurnSkill mounts one eligible skill where Claude Code discovers project skills.
@@ -574,55 +506,6 @@ func RemoveTurnSkill(workDir, skillID string) error {
 		return fileError("invalid_path", "turn skill path is not a real directory")
 	}
 	return removeTurnSkillEntry(root)
-}
-
-// PruneSkills removes materialized skills that are no longer eligible for this turn.
-func PruneSkills(home, orgID string, eligible map[string]struct{}) error {
-	base, err := runnerHome(home)
-	if err != nil {
-		return err
-	}
-	root := filepath.Join(base, "orgs", orgID, "skills")
-	entries, err := os.ReadDir(root)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return mapFileError(err)
-	}
-	for _, entry := range entries {
-		if _, ok := eligible[entry.Name()]; ok {
-			continue
-		}
-		path := filepath.Join(root, entry.Name())
-		info, err := os.Lstat(path)
-		if err != nil {
-			return mapFileError(err)
-		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			return fileError("invalid_path", "skill directory cannot be a symlink")
-		}
-		if err := os.RemoveAll(path); err != nil {
-			return mapFileError(err)
-		}
-	}
-	return nil
-}
-
-func clearSkillAttachments(root string) error {
-	children, err := os.ReadDir(root)
-	if err != nil {
-		return mapFileError(err)
-	}
-	for _, child := range children {
-		if child.Name() == "SKILL.md" {
-			continue
-		}
-		if err := os.RemoveAll(filepath.Join(root, child.Name())); err != nil {
-			return mapFileError(err)
-		}
-	}
-	return nil
 }
 
 func skillPathParts(name string) ([]string, error) {

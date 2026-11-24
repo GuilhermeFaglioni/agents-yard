@@ -341,9 +341,19 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 			}
 			turn.Prompt = rewriteVerifyPaths(turn.Prompt, runnerHomeAbs, verifyDir, turn.VerifyRoots)
 		} else {
-			if err := workspace.PruneSkills(runnerHome, turn.OrgID, eligibleSkillIDs); err != nil {
-				return failTurn("protocol", err.Error(), false)
+			var totalSkillBytes int
+			for _, skill := range turn.Skills {
+				for _, file := range skill.Files {
+					totalSkillBytes += len(file.Content)
+					if totalSkillBytes > 1024*1024 {
+						return failTurn("protocol", "turn skills exceed 1 MiB", false)
+					}
+				}
 			}
+			unlockTurnSkills := workspace.LockTurnSkills(
+				filepath.Join(runnerHome, "orgs", turn.OrgID, "agents", turn.Agent.ID),
+			)
+			defer unlockTurnSkills()
 			var warning *workspace.MigrationWarning
 			workDir, addDirs, taskDirs, warning, err = workspace.PrepareExecution(
 				runnerHome, turn.OrgID, turn.Agent.ID, turn.Agent.Handle, turn.CWD, turn.AddDirs,
@@ -351,8 +361,6 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 			if err != nil {
 				return failTurn("protocol", err.Error(), false)
 			}
-			unlockTurnSkills := workspace.LockTurnSkills(workDir)
-			defer unlockTurnSkills()
 			if err := workspace.CleanTurnSkills(workDir, nil); err != nil {
 				return failTurn("protocol", err.Error(), false)
 			}
@@ -450,9 +458,9 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 	}
 	var sandboxSettingsPath string
 	if turn.Verify {
-		sandboxSettingsPath, err = createVerifySandboxSettingsFile(turn.OrgID, eligibleSkillIDs, writeDirs...)
+		sandboxSettingsPath, err = createVerifySandboxSettingsFile(turn.OrgID, writeDirs...)
 	} else {
-		sandboxSettingsPath, err = createSandboxSettingsFileForTurn(turn, turn.OrgID, eligibleSkillIDs, wrapper, writeDirs...)
+		sandboxSettingsPath, err = createSandboxSettingsFileForTurn(turn, turn.OrgID, wrapper, writeDirs...)
 	}
 	if err != nil {
 		return failTurn("unknown", "could not create sandbox settings file", false)
@@ -844,23 +852,23 @@ func validAgentIDPrefix(value string) bool {
 	return true
 }
 
-func createSandboxSettingsFile(orgID string, eligibleSkills map[string]struct{}, allowWritePaths ...string) (string, error) {
-	return createSandboxSettingsFileMode(orgID, eligibleSkills, false, allowWritePaths...)
+func createSandboxSettingsFile(orgID string, allowWritePaths ...string) (string, error) {
+	return createSandboxSettingsFileMode(orgID, "", false, allowWritePaths...)
 }
 
-func createSandboxSettingsFileForTurn(turn brainTurnWire, orgID string, eligibleSkills map[string]struct{}, wrapper *cliWrapperServer, allowWritePaths ...string) (string, error) {
-	return createSandboxSettingsFileModeForTurn(orgID, eligibleSkills, false, wrapper, allowWritePaths...)
+func createSandboxSettingsFileForTurn(turn brainTurnWire, orgID string, wrapper *cliWrapperServer, allowWritePaths ...string) (string, error) {
+	return createSandboxSettingsFileModeForTurn(orgID, turn.Agent.ID, false, wrapper, allowWritePaths...)
 }
 
-func createVerifySandboxSettingsFile(orgID string, eligibleSkills map[string]struct{}, allowWritePaths ...string) (string, error) {
-	return createSandboxSettingsFileMode(orgID, eligibleSkills, true, allowWritePaths...)
+func createVerifySandboxSettingsFile(orgID string, allowWritePaths ...string) (string, error) {
+	return createSandboxSettingsFileMode(orgID, "", true, allowWritePaths...)
 }
 
-func createSandboxSettingsFileMode(orgID string, eligibleSkills map[string]struct{}, verify bool, allowWritePaths ...string) (string, error) {
-	return createSandboxSettingsFileModeForTurn(orgID, eligibleSkills, verify, nil, allowWritePaths...)
+func createSandboxSettingsFileMode(orgID, agentID string, verify bool, allowWritePaths ...string) (string, error) {
+	return createSandboxSettingsFileModeForTurn(orgID, agentID, verify, nil, allowWritePaths...)
 }
 
-func createSandboxSettingsFileModeForTurn(orgID string, eligibleSkills map[string]struct{}, verify bool, wrapper *cliWrapperServer, allowWritePaths ...string) (string, error) {
+func createSandboxSettingsFileModeForTurn(orgID, agentID string, verify bool, wrapper *cliWrapperServer, allowWritePaths ...string) (string, error) {
 	// Sem home absoluta o denyRead viraria relativo e não protegeria nada: falha fechado.
 	if home, err := os.UserHomeDir(); err != nil || !filepath.IsAbs(home) {
 		return "", fmt.Errorf("sandbox: home do usuário indisponível")
@@ -909,11 +917,12 @@ func createSandboxSettingsFileModeForTurn(orgID string, eligibleSkills map[strin
 				denyRead = append(denyRead, filepath.Join(orgsRoot, org.Name()))
 			}
 		}
-		skillRoot := filepath.Join(orgsRoot, orgID, "skills")
-		skillEntries, _ := os.ReadDir(skillRoot)
-		for _, entry := range skillEntries {
-			if _, ok := eligibleSkills[entry.Name()]; !ok {
-				denyRead = append(denyRead, filepath.Join(skillRoot, entry.Name()))
+		denyRead = append(denyRead, filepath.Join(orgsRoot, orgID, "skills"))
+		agentsRoot := filepath.Join(orgsRoot, orgID, "agents")
+		agentEntries, _ := os.ReadDir(agentsRoot)
+		for _, entry := range agentEntries {
+			if entry.Name() != agentID {
+				denyRead = append(denyRead, filepath.Join(agentsRoot, entry.Name()))
 			}
 		}
 	}

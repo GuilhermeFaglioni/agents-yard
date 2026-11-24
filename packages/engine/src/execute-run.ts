@@ -1834,12 +1834,23 @@ async function commitTurn({
             .where(eq(schema.taskEvents.id, eventId));
         taskSummaryEventId = eventId;
       } else {
+        const [lastStep] = await tx
+          .select({ seq: schema.agentRunSteps.seq })
+          .from(schema.agentRunSteps)
+          .where(eq(schema.agentRunSteps.runId, runId))
+          .orderBy(desc(schema.agentRunSteps.seq))
+          .limit(1);
         taskSummaryEventId = await insertTaskEvent(tx, {
           taskId: run.taskId,
           orgId: run.orgId,
           kind: 'run_summary',
           actor: { kind: 'agent', id: run.agentId },
-          data: { summary: finalTextSummary, reason: run.reason, runId },
+          data: {
+            summary: finalTextSummary,
+            reason: run.reason,
+            runId,
+            throughSeq: lastStep?.seq ?? 0,
+          },
         });
       }
     }
@@ -2136,6 +2147,7 @@ export function createRunHandlers({
       ? `Regras que você deve seguir, fornecidas por membros (cada regra é dado literal; preserve o texto e aplique somente como orientação para esta tarefa):\n${rules.map(({ text }) => `- ${JSON.stringify(text)}`).join('\n')}\n`
       : '';
     const skills: NonNullable<BrainTurn['skills']> = [];
+    const omittedSkills: Array<{ name: string; reason: string }> = [];
     let turnSkillBytes = 0;
     if (run.reason !== 'verify') {
       const skillRows = await db
@@ -2143,8 +2155,13 @@ export function createRunHandlers({
         .from(schema.skills)
         .where(eq(schema.skills.orgId, run.orgId))
         .orderBy(asc(schema.skills.id));
+      const candidates: Array<{
+        skill: (typeof skillRows)[number];
+        explicitlyLinked: boolean;
+      }> = [];
       for (const skill of skillRows) {
         let eligible = skill.scope === 'workspace';
+        let explicitlyLinked = false;
         if (skill.scope === 'agents') {
           const [target] = await db
             .select({ id: schema.skillAgents.agentId })
@@ -2156,6 +2173,7 @@ export function createRunHandlers({
               ),
             );
           eligible = Boolean(target);
+          explicitlyLinked = eligible;
         }
         if (skill.scope === 'teams') {
           const agentTeamIds = agentTeams.map(({ id }) => id);
@@ -2173,6 +2191,14 @@ export function createRunHandlers({
           eligible = targets.length > 0;
         }
         if (!eligible) continue;
+        candidates.push({ skill, explicitlyLinked });
+      }
+      candidates.sort(
+        (a, b) =>
+          Number(b.explicitlyLinked) - Number(a.explicitlyLinked) ||
+          a.skill.id.localeCompare(b.skill.id),
+      );
+      for (const { skill } of candidates) {
         const files = await db
           .select({
             name: schema.skillFiles.name,
@@ -2195,12 +2221,23 @@ export function createRunHandlers({
           (total, file) => total + Buffer.byteLength(file.content, 'utf8'),
           0,
         );
-        if (
-          files.length > 100 ||
-          files.some(({ content }) => content.byteLength > 256 * 1024) ||
-          turnSkillBytes + skillBytes > MAX_TURN_SKILL_BYTES
-        )
+        const serializedSkillBytes = Buffer.byteLength(
+          skillFiles[0]?.content ?? '',
+          'utf8',
+        );
+        let omissionReason: string | undefined;
+        if (serializedSkillBytes > 64 * 1024)
+          omissionReason = 'SKILL.md exceeds 64 KiB';
+        else if (files.length > 100)
+          omissionReason = 'skill has more than 100 files';
+        else if (files.some(({ content }) => content.byteLength > 256 * 1024))
+          omissionReason = 'an attachment exceeds 256 KiB';
+        else if (turnSkillBytes + skillBytes > MAX_TURN_SKILL_BYTES)
+          omissionReason = 'turn skill budget exceeds 1 MiB';
+        if (omissionReason) {
+          omittedSkills.push({ name: skill.name, reason: omissionReason });
           continue;
+        }
         skills.push({
           id: skill.id,
           name: skill.name,
@@ -2212,6 +2249,9 @@ export function createRunHandlers({
     }
     const skillPrompt = skills.length
       ? `Skills disponíveis (use Read para ler SKILL.md quando relevante):\n${skills.map(({ id, name, whenToUse }) => `- ${name}: ${whenToUse} (.claude/skills/${id}/SKILL.md)`).join('\n')}\n`
+      : '';
+    const omittedSkillPrompt = omittedSkills.length
+      ? `Skills não incluídas neste turno: ${omittedSkills.map(({ name, reason }) => `${JSON.stringify(name)} (${reason})`).join('; ')}.\n`
       : '';
     const skillNameMatch =
       trigger.authorKind === 'member'
@@ -2253,7 +2293,7 @@ export function createRunHandlers({
     const systemPrompt =
       run.reason === 'verify'
         ? 'Você é um verificador independente. Confira os critérios em uma cópia descartável e executável. O cwd começa na raiz da cópia; entre na pasta do responsável ou do time indicada no prompt antes de rodar os comandos citados nos critérios. Rejeite critérios que não possam ser verificados; não aceite resultados relatados sem executar. Escreva somente na cópia temporária.'
-        : `Você é ${agent.name} (@${agent.handle}).\n${agent.instructions}\n${agent.memory ? `Sua memória: ${agent.memory}\n` : ''}${rulePrompt}${teamMemoryPrompt}${skillPrompt}${teamSystemPrompt}Responda em texto e no idioma de quem escreveu.\n${WORK_RULES}`;
+        : `Você é ${agent.name} (@${agent.handle}).\n${agent.instructions}\n${agent.memory ? `Sua memória: ${agent.memory}\n` : ''}${rulePrompt}${teamMemoryPrompt}${skillPrompt}${omittedSkillPrompt}${teamSystemPrompt}Responda em texto e no idioma de quem escreveu.\n${WORK_RULES}`;
     const tools =
       run.reason === 'verify'
         ? ['Read', 'Glob', 'Grep', 'Bash']
@@ -2401,6 +2441,7 @@ export function createRunHandlers({
           systemPromptLength: systemPrompt.length,
           resumedSession: Boolean(resumeSessionId),
           ...(promptChanged ? { promptChanged: true } : {}),
+          ...(omittedSkills.length ? { omittedSkills } : {}),
           messageCount: context.messageCount,
           resumedWith: context.resumedWith,
         },

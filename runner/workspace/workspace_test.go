@@ -232,65 +232,6 @@ func TestReadRejectsLegacyLargeFiles(t *testing.T) {
 	}
 }
 
-func TestMaterializeSkillWritesConfinedFilesAndRejectsUnsafeNames(t *testing.T) {
-	home := t.TempDir()
-	skillPath, err := MaterializeSkill(home, "org-1", "skill-1", "# Instructions\n", []SkillFile{
-		{Name: "references/guide.md", Contents: []byte("read this")},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if skillPath != filepath.Join(home, "orgs", "org-1", "skills", "skill-1") {
-		t.Fatalf("unexpected skill folder: %q", skillPath)
-	}
-	for path, want := range map[string]string{
-		"SKILL.md":            "# Instructions\n",
-		"references/guide.md": "read this",
-	} {
-		got, err := os.ReadFile(filepath.Join(skillPath, filepath.FromSlash(path)))
-		if err != nil || string(got) != want {
-			t.Fatalf("unexpected skill file %s: %q, %v", path, got, err)
-		}
-	}
-	if _, err := MaterializeSkill(home, "org-1", "skill-2", "instructions", []SkillFile{
-		{Name: "../outside.txt", Contents: []byte("escape")},
-	}); errorCode(err) != "invalid_path" {
-		t.Fatalf("skill file traversal should be rejected, got %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(home, "orgs", "outside.txt")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("skill traversal wrote outside its organization: %v", err)
-	}
-	if _, err := MaterializeSkill(home, "org-1", "skill-3", "instructions", []SkillFile{
-		{Name: "large.bin", Contents: make([]byte, MaxFileBytes+1)},
-	}); errorCode(err) != "too_large" {
-		t.Fatalf("oversized skill attachment should be rejected, got %v", err)
-	}
-}
-
-func TestMaterializeSkillRemovesAttachmentsAbsentFromTheNextExecution(t *testing.T) {
-	home := t.TempDir()
-	root, err := MaterializeSkill(home, "org-1", "skill-1", "first", []SkillFile{
-		{Name: "old.md", Contents: []byte("old root attachment")},
-		{Name: "references/old.md", Contents: []byte("old nested attachment")},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := MaterializeSkill(home, "org-1", "skill-1", "updated", []SkillFile{
-		{Name: "references/current.md", Contents: []byte("current attachment")},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	for _, stale := range []string{"old.md", "references/old.md"} {
-		if _, err := os.Lstat(filepath.Join(root, filepath.FromSlash(stale))); !errors.Is(err, os.ErrNotExist) {
-			t.Errorf("stale attachment %q still exists: %v", stale, err)
-		}
-	}
-	if got, err := os.ReadFile(filepath.Join(root, "references", "current.md")); err != nil || string(got) != "current attachment" {
-		t.Fatalf("current attachment missing: %q (%v)", got, err)
-	}
-}
-
 func TestMaterializeTurnSkillUsesClaudeProjectLocationAndCanBeRemoved(t *testing.T) {
 	workDir := t.TempDir()
 	root, err := MaterializeTurnSkill(workDir, "skill-1", "# Instructions\n", []SkillFile{{Name: "refs/guide.md", Contents: []byte("guide")}})

@@ -1695,6 +1695,7 @@ export function createToolGateway(deps: {
             )
         : [];
       const explicitRuleRequest =
+        run?.reason !== 'task' &&
         trigger?.authorKind === 'member' &&
         Boolean(trigger.authorMemberId) &&
         isExplicitRuleRequest(trigger.body);
@@ -2137,63 +2138,6 @@ export function createToolGateway(deps: {
     sharedPaths.push(
       ...memberships.map(({ id }) => resolve(orgRoot, 'teams', id)),
     );
-    const eligibleSkills = await db
-      .select({ id: schema.skills.id, scope: schema.skills.scope })
-      .from(schema.skills)
-      .where(eq(schema.skills.orgId, ctx.orgId));
-    const eligibleSkillIds: string[] = [];
-    const agentSkillTargets = await db
-      .select({ skillId: schema.skillAgents.skillId })
-      .from(schema.skillAgents)
-      .where(eq(schema.skillAgents.agentId, ctx.agentId));
-    const teamSkillTargets = memberships.length
-      ? await db
-          .select({
-            skillId: schema.skillTeams.skillId,
-            teamId: schema.skillTeams.teamId,
-          })
-          .from(schema.skillTeams)
-          .where(
-            inArray(
-              schema.skillTeams.teamId,
-              memberships.map(({ id }) => id),
-            ),
-          )
-      : [];
-    const [activeTaskTeam] = await db
-      .select({
-        teamId: schema.tasks.assigneeTeamId,
-        reason: schema.agentRuns.reason,
-      })
-      .from(schema.agentRuns)
-      .innerJoin(schema.tasks, eq(schema.tasks.id, schema.agentRuns.taskId))
-      .where(
-        and(
-          eq(schema.agentRuns.id, ctx.runId),
-          eq(schema.agentRuns.orgId, ctx.orgId),
-        ),
-      );
-    for (const skill of eligibleSkills) {
-      if (skill.scope === 'workspace') eligibleSkillIds.push(skill.id);
-      else if (
-        skill.scope === 'agents' &&
-        agentSkillTargets.some(({ skillId }) => skillId === skill.id)
-      )
-        eligibleSkillIds.push(skill.id);
-      else if (
-        skill.scope === 'teams' &&
-        activeTaskTeam?.reason !== 'verify' &&
-        activeTaskTeam?.teamId &&
-        teamSkillTargets.some(
-          ({ skillId, teamId }) =>
-            skillId === skill.id && teamId === activeTaskTeam.teamId,
-        )
-      )
-        eligibleSkillIds.push(skill.id);
-    }
-    const skillRoots = eligibleSkillIds.map((id) =>
-      resolve(orgRoot, 'skills', id),
-    );
     if (
       [
         'Read',
@@ -2324,7 +2268,6 @@ export function createToolGateway(deps: {
       }
     }
     if (isVerify) sharedPaths = [];
-    else readOnlyPaths.push(...skillRoots);
     const evaluation = evaluate(req.tool, req.input, req.workdir, req.home, {
       readOnlyPaths,
       sharedPaths,
@@ -3546,6 +3489,7 @@ export function createToolGateway(deps: {
         triggerMessageId: schema.agentRuns.triggerMessageId,
         turnSeq: schema.agentRuns.turnSeq,
         status: schema.agentRuns.status,
+        reason: schema.agentRuns.reason,
       })
       .from(schema.agentRuns)
       .where(
@@ -3571,6 +3515,7 @@ export function createToolGateway(deps: {
           )
       : [];
     const explicit =
+      run?.reason !== 'task' &&
       trigger?.authorKind === 'member' &&
       Boolean(trigger.authorMemberId) &&
       isExplicitRuleRequest(trigger.body);

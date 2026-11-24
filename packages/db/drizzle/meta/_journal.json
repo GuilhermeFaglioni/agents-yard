@@ -197,6 +197,13 @@
       "when": 1795570000001,
       "tag": "0028_task_follow_up",
       "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1795570000002,
+      "tag": "0029_legacy_skill_attachments",
+      "breakpoints": true
     }
   ]
 }

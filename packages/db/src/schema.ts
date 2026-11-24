@@ -532,7 +532,7 @@ export const skillFiles = pgTable(
     unique('skill_files_skill_name_unique').on(table.skillId, table.name),
     check(
       'skill_files_content_size_check',
-      sql`octet_length(${table.content}) <= 262144`,
+      sql`octet_length(${table.content}) <= 10485760`,
     ),
   ],
 );

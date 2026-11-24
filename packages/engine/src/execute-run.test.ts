@@ -82,14 +82,15 @@ it('passo 9 03: server bounds total eligible skill bytes for each turn', async (
   const f = await createEngineFixture();
   try {
     const turns: BrainTurn[] = [];
-    for (let index = 0; index < 3; index++) {
+    for (let index = 0; index < 5; index++) {
+      const id = `large-skill-${index}`;
       await f.db.insert(schema.skills).values({
-        id: newId(),
-        orgId: f.orgId,
-        name: `large-skill-${index}`,
-        whenToUse: 'Large skill fixture',
-        instructionsMarkdown: 'i'.repeat(350 * 1024),
-        scope: 'workspace',
+        id, orgId: f.orgId, name: id, whenToUse: 'Large skill fixture',
+        instructionsMarkdown: 'i'.repeat(1024), scope: 'workspace',
+      });
+      await f.db.insert(schema.skillFiles).values({
+        id: newId(), skillId: id, name: 'payload.txt',
+        content: Buffer.alloc(250 * 1024, 65),
       });
     }
     const engine = createEngine({
@@ -124,12 +125,17 @@ it('passo 9 re-review: explicitly linked skills get budget priority and omission
       ['00000000-workspace-a', 'workspace-a'],
       ['00000000-workspace-b', 'workspace-b'],
       ['00000000-workspace-c', 'workspace-c'],
+      ['00000000-workspace-d', 'workspace-d'],
       ['zzzzzzzz-linked', 'linked-review'],
-    ]) {
+    ] as const) {
       await f.db.insert(schema.skills).values({
         id, orgId: f.orgId, name, whenToUse: 'Large skill fixture',
-        instructionsMarkdown: 'i'.repeat(350 * 1024),
+        instructionsMarkdown: 'i'.repeat(1024),
         scope: name === 'linked-review' ? 'agents' : 'workspace',
+      });
+      await f.db.insert(schema.skillFiles).values({
+        id: newId(), skillId: id, name: 'payload.txt',
+        content: Buffer.alloc(250 * 1024, 65),
       });
     }
     await f.db.insert(schema.skillAgents).values({ skillId: 'zzzzzzzz-linked', agentId: f.yardieId });
@@ -143,10 +149,10 @@ it('passo 9 re-review: explicitly linked skills get budget priority and omission
 
     expect(turns[0]?.skills?.map(({ id }) => id)).toContain('zzzzzzzz-linked');
     expect(turns[0]?.systemPrompt).toContain('Skills não incluídas neste turno');
-    expect(turns[0]?.systemPrompt).toContain('workspace-c');
+    expect(turns[0]?.systemPrompt).toContain('workspace-d');
     const context = (await f.db.select().from(schema.agentRunSteps).where(eq(schema.agentRunSteps.runId, runId)))
       .find(({ kind }) => kind === 'context');
-    expect(context?.data).toMatchObject({ omittedSkills: [{ name: 'workspace-c' }] });
+    expect(context?.data).toMatchObject({ omittedSkills: [{ name: 'workspace-d' }] });
   } finally {
     await f.close();
   }
