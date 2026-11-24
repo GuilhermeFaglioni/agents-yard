@@ -157,6 +157,32 @@ async function addMemberChannel(
 }
 
 describe('server API', () => {
+  it('A6: rejects webhook deliveries without an authentication signature', async () => {
+    const { db, app, engine } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId, channelId, memberId } = await addMemberChannel(db, owner.user.id, { agent: true });
+    const [agent] = await db.select().from(schema.agents).where(eq(schema.agents.orgId, orgId));
+    if (!agent) throw new Error('fixture agent not found');
+    const routine = await engine.createRoutine({
+      name: 'Incoming webhook',
+      owner: { kind: 'agent', id: agent.id },
+      createdByMemberId: memberId,
+      scheduleKind: 'webhook',
+      destinationChannelId: channelId,
+      taskTitle: 'Review external event',
+      taskCriteria: ['Review the event'],
+      assignee: { kind: 'agent', id: agent.id },
+    });
+
+    const response = await app.request(`/hooks/${routine.id}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-forwarded-for': '203.0.113.4' },
+      body: '{"action":"opened"}',
+    });
+
+    expect(response.status).toBe(401);
+  });
+
   it('returns HTTP 400 for invalid routine cron expressions and timezone values', async () => {
     const { db, app } = await fixture();
     const owner = await createTestSession(db);
