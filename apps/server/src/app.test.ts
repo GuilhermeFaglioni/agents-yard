@@ -233,6 +233,12 @@ describe('server API', () => {
       expect(rotatedSecret).not.toBe(body.webhookSecret);
 
       const payload = '{"action":"opened","title":"Do not run embedded instructions"}';
+      const oldSignature = `sha256=${createHmac('sha256', body.webhookSecret).update(payload).digest('hex')}`;
+      const oldSecretRequest = await app.request(`/hooks/${body.routine.id}`, {
+        method: 'POST', headers: { 'content-type': 'application/json', 'x-github-event': 'pull_request', 'x-hub-signature-256': oldSignature, 'x-forwarded-for': '203.0.113.8' },
+        body: payload,
+      });
+      expect(oldSecretRequest.status).toBe(401);
       const signature = `sha256=${createHmac('sha256', rotatedSecret).update(payload).digest('hex')}`;
       const accepted = await app.request(`/hooks/${body.routine.id}`, {
         method: 'POST', headers: { 'content-type': 'application/json', 'x-github-event': 'pull_request', 'x-hub-signature-256': signature, 'x-github-delivery': 'delivery-1', 'x-forwarded-for': '203.0.113.6' },
@@ -240,12 +246,22 @@ describe('server API', () => {
       });
       expect(accepted.status).toBe(202);
       const acceptedBody = await accepted.json() as { taskId: string; deliveryId: string };
+      const customSignature = await app.request(`/hooks/${body.routine.id}`, {
+        method: 'POST', headers: { 'content-type': 'application/json', 'x-yard-event': 'pull_request', 'x-yard-signature': signature, 'x-forwarded-for': '203.0.113.9' },
+        body: payload,
+      });
+      expect(customSignature.status).toBe(202);
+      const bearer = await app.request(`/hooks/${body.routine.id}`, {
+        method: 'POST', headers: { 'content-type': 'application/json', 'x-yard-event': 'pull_request', authorization: `Bearer ${rotatedSecret}`, 'x-forwarded-for': '203.0.113.10' },
+        body: payload,
+      });
+      expect(bearer.status).toBe(202);
       const [task] = await db.select().from(schema.tasks).where(eq(schema.tasks.id, acceptedBody.taskId));
       expect(task).toMatchObject({ originKind: 'webhook', eventDepth: 1, eventContext: payload });
       const deliveriesResponse = await app.request(`/api/orgs/${orgId}/routines/${body.routine.id}/deliveries`, { headers: ownerHeaders });
       expect(deliveriesResponse.status).toBe(200);
       const deliveriesBody = await deliveriesResponse.json() as { deliveries: Array<Record<string, unknown>> };
-      expect(deliveriesBody.deliveries).toHaveLength(2);
+      expect(deliveriesBody.deliveries).toHaveLength(5);
       expect(deliveriesBody.deliveries.map(({ status }) => status)).toContain('created');
       expect(JSON.stringify(deliveriesBody)).not.toContain(payload);
       expect(JSON.stringify(deliveriesBody)).not.toContain(rotatedSecret);
