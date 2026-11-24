@@ -348,6 +348,38 @@ func TestPasso9TurnSkillLockHonorsCanceledWaitingContext(t *testing.T) {
 	}
 }
 
+func TestPasso9TurnSkillLockResolvesSymlinkAliases(t *testing.T) {
+	realDir := t.TempDir()
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(realDir, alias); err != nil {
+		t.Fatal(err)
+	}
+	unlock, err := LockTurnSkills(context.Background(), realDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	queued := make(chan error, 1)
+	go func() {
+		unlockAlias, err := LockTurnSkills(ctx, alias)
+		if unlockAlias != nil {
+			unlockAlias()
+		}
+		queued <- err
+	}()
+	select {
+	case err := <-queued:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("symlink alias acquired a second lock instead of sharing the real path lock: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("symlink alias lock did not honor cancellation")
+	}
+}
+
 func TestPasso9TurnSkillCleanupRemovesStaleAndUnprovidedChildrenSafely(t *testing.T) {
 	workDir := t.TempDir()
 	skillsDir := filepath.Join(workDir, ".claude", "skills")

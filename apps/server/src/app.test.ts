@@ -202,6 +202,23 @@ describe('server API', () => {
     expect(await response.json()).toMatchObject({ error: { code: 'rule_limit' } });
   });
 
+  it('passo 9 re-review: rules reject NUL and Unicode control or format characters', async () => {
+    const { db, app } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, owner.user.id, { agent: true });
+    const [agent] = await db.select().from(schema.agents).where(eq(schema.agents.orgId, orgId));
+    if (!agent) throw new Error('fixture agent not found');
+    for (const text of ['Keep this rule\u0000 hidden', 'Keep this\u0001 rule', 'Keep this\u200B rule']) {
+      const response = await app.request(`/api/orgs/${orgId}/agents/${agent.id}/rules`, {
+        method: 'POST',
+        headers: { cookie: owner.cookie, origin: 'http://localhost:3000', 'content-type': 'application/json' },
+        body: JSON.stringify({ text }),
+      });
+      expect(response.status, JSON.stringify(text)).toBe(400);
+    }
+    expect(await db.select().from(schema.agentRules)).toHaveLength(0);
+  });
+
   it('passo 9 03: rememberRule API counts Unicode code points', async () => {
     const { db, app } = await fixture();
     const owner = await createTestSession(db);

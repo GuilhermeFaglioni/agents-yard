@@ -100,6 +100,120 @@ it('passo 9 re-review: add_rule enforces the rule limit when approval is granted
   } finally { await f.close(); }
 });
 
+it('passo 9 re-review: add_rule rejects control and format characters', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f);
+    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish() {} } });
+    for (const text of ['Keep this\u0001 rule', 'Keep this\u200B rule']) {
+      expect(await gateway.call(ctx, { name: 'add_rule', input: { text } })).toMatchObject({ isError: true });
+    }
+    expect(await f.db.select().from(schema.approvals).where(eq(schema.approvals.runId, ctx.runId))).toHaveLength(0);
+  } finally { await f.close(); }
+});
+
+it('passo 9 re-review: remembered human rules reject control and format characters', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f);
+    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish() {} } });
+    await gateway.permission(ctx, { tool: 'Read', input: { file_path: '/etc/hosts' }, workdir: '/work/agent', home: '/home/runner' });
+    const [approval] = await f.db.select().from(schema.approvals).where(eq(schema.approvals.runId, ctx.runId));
+    for (const rememberRule of ['Do not read\u0001 files.', 'Do not read\u200B files.']) {
+      await expect(gateway.decideApproval({
+        orgId: f.orgId,
+        approvalId: must(approval).id,
+        memberId: f.memberId,
+        decision: 'deny',
+        rememberRule,
+      })).rejects.toMatchObject({ code: 'ValidationError' });
+    }
+    expect(await f.db.select().from(schema.agentRules)).toHaveLength(0);
+    expect(await f.db.select().from(schema.approvals).where(eq(schema.approvals.id, must(approval).id))).toMatchObject([{ status: 'pending' }]);
+  } finally { await f.close(); }
+});
+
+it('passo 9 re-review: add_rule approvals require visibility of the run channel', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f);
+    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish() {} } });
+    await gateway.call(ctx, { name: 'add_rule', input: { text: 'Keep private data private.' } });
+    const [approval] = await f.db.select().from(schema.approvals).where(eq(schema.approvals.runId, ctx.runId));
+    await expect(gateway.decideApproval({
+      orgId: f.orgId,
+      approvalId: must(approval).id,
+      memberId: f.outsiderMemberId,
+      decision: 'approve',
+    })).rejects.toMatchObject({ code: 'Forbidden' });
+    expect(await f.db.select().from(schema.approvals).where(eq(schema.approvals.id, must(approval).id))).toMatchObject([{ status: 'pending' }]);
+    expect(await f.db.select().from(schema.agentRules)).toHaveLength(0);
+  } finally { await f.close(); }
+});
+
+it('passo 9 re-review: concurrent add_rule approvals save the rule only once', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f);
+    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish() {} } });
+    await gateway.call(ctx, { name: 'add_rule', input: { text: 'Keep exported APIs stable.' } });
+    const [approval] = await f.db.select().from(schema.approvals).where(eq(schema.approvals.runId, ctx.runId));
+    const decisions = await Promise.allSettled([1, 2].map(() => gateway.decideApproval({
+      orgId: f.orgId,
+      approvalId: must(approval).id,
+      memberId: f.memberId,
+      decision: 'approve',
+    })));
+    expect(decisions.filter((item) => item.status === 'fulfilled')).toHaveLength(1);
+    expect(decisions.filter((item) => item.status === 'rejected')).toHaveLength(1);
+    expect(await f.db.select().from(schema.agentRules).where(eq(schema.agentRules.agentId, ctx.agentId))).toMatchObject([
+      expect.objectContaining({ text: 'Keep exported APIs stable.', source: 'add_rule' }),
+    ]);
+  } finally { await f.close(); }
+});
+
+it('passo 9 re-review: concurrent add_rule approvals cannot pass the 50 rule limit', async () => {
+  const f = await createEngineFixture();
+  try {
+    const first = await runningContext(f);
+    const second = await runningContext(f);
+    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish() {} } });
+    await gateway.call(first, { name: 'add_rule', input: { text: 'First concurrent rule.' } });
+    await gateway.call(second, { name: 'add_rule', input: { text: 'Second concurrent rule.' } });
+    const approvals = await f.db.select().from(schema.approvals).where(eq(schema.approvals.toolName, 'add_rule'));
+    await f.db.insert(schema.agentRules).values(Array.from({ length: 49 }, (_, index) => ({
+      id: newId(), orgId: f.orgId, agentId: first.agentId, text: `Existing rule ${index}`,
+      authorMemberId: f.memberId, source: 'human_message',
+    })));
+    const decisions = await Promise.allSettled(approvals.map((approval) => gateway.decideApproval({
+      orgId: f.orgId,
+      approvalId: approval.id,
+      memberId: f.memberId,
+      decision: 'approve',
+    })));
+    expect(decisions.filter((item) => item.status === 'fulfilled')).toHaveLength(1);
+    expect(decisions.filter((item) => item.status === 'rejected')).toHaveLength(1);
+    expect(await f.db.select().from(schema.agentRules).where(eq(schema.agentRules.agentId, first.agentId))).toHaveLength(50);
+    const finalApprovals = await f.db.select().from(schema.approvals).where(eq(schema.approvals.toolName, 'add_rule'));
+    expect(finalApprovals.map((approval) => approval.status).sort()).toEqual(['approved', 'pending']);
+  } finally { await f.close(); }
+});
+
+it('passo 9 re-review: an expired add_rule approval does not save a rule', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f);
+    let now = new Date('2026-11-17T12:00:00.000Z');
+    const gateway = createToolGateway({ db: f.db, queue: f.queue, clock: () => now, events: { publish() {} } });
+    await gateway.call(ctx, { name: 'add_rule', input: { text: 'Do not store after expiry.' } });
+    now = new Date(now.getTime() + 25 * 60 * 60 * 1000);
+    expect(await gateway.expirePending()).toBe(1);
+    const [approval] = await f.db.select().from(schema.approvals).where(eq(schema.approvals.runId, ctx.runId));
+    expect(approval?.status).toBe('expired');
+    expect(await f.db.select().from(schema.agentRules).where(eq(schema.agentRules.agentId, ctx.agentId))).toHaveLength(0);
+  } finally { await f.close(); }
+});
+
 it('A10: rememberRule is committed atomically with a denied approval', async () => {
   const f = await createEngineFixture();
   try {

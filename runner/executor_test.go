@@ -755,17 +755,20 @@ func TestExecutorKeepsSkillsPrivateWhenAgentUsesTeamAsAddDir(t *testing.T) {
 	runnerHome := filepath.Join(base, "runner-home")
 	observedFile := filepath.Join(base, "observed")
 	releaseFile := filepath.Join(base, "release")
+	teamPrompt := filepath.Join(base, "team-prompt")
+	agentPrompt := filepath.Join(base, "agent-prompt")
+	teamSettings := filepath.Join(base, "team-settings")
+	agentSettings := filepath.Join(base, "agent-settings")
+	teamContent := filepath.Join(base, "team-content")
+	agentContent := filepath.Join(base, "agent-content")
 	fake := filepath.Join(base, "claude")
 	script := "#!/bin/sh\n" +
-		"seen=none\n" +
-		"team_arg=0\n" +
-		"for candidate in \"$PWD\" \"$@\"; do\n" +
-		"  if [ \"$candidate\" = \"$TEAM_DIR\" ]; then team_arg=1; fi\n" +
-		"  if [ -f \"$candidate/.claude/skills/first-skill/SKILL.md\" ]; then seen=first; fi\n" +
-		"  if [ -f \"$candidate/.claude/skills/second-skill/SKILL.md\" ]; then seen=second; fi\n" +
-		"done\n" +
-		"case \"$PWD\" in */teams/team-12345678) role=team ;; *) role=agent ;; esac\n" +
-		"echo \"$role:$seen:$team_arg\" >> \"$OBSERVED_FILE\"\n" +
+		"case \"$PWD\" in */teams/team-12345678) role=team; prompt_out=\"$TEAM_PROMPT\"; settings_out=\"$TEAM_SETTINGS\"; content_out=\"$TEAM_CONTENT\" ;; *) role=agent; prompt_out=\"$AGENT_PROMPT\"; settings_out=\"$AGENT_SETTINGS\"; content_out=\"$AGENT_CONTENT\" ;; esac\n" +
+		"prompt_file=''\nsettings_file=''\nprevious=''\n" +
+		"for arg in \"$@\"; do if [ \"$previous\" = '--append-system-prompt-file' ]; then prompt_file=\"$arg\"; fi; if [ \"$previous\" = '--settings' ]; then settings_file=\"$arg\"; fi; previous=\"$arg\"; done\n" +
+		"cp \"$prompt_file\" \"$prompt_out\"\ncp \"$settings_file\" \"$settings_out\"\n" +
+		"skill_path=$(sed -n 's/^Read this skill: //p' \"$prompt_file\")\nskill_text=missing\nif [ -f \"$skill_path\" ]; then skill_text=$(cat \"$skill_path\"); fi\nprintf '%s' \"$skill_text\" > \"$content_out\"\n" +
+		"echo \"$role:$skill_path:$skill_text\" >> \"$OBSERVED_FILE\"\n" +
 		"if [ \"$role\" = team ]; then while [ ! -e \"$RELEASE_FILE\" ]; do sleep 0.01; done; fi\n" +
 		"cat >/dev/null\n" +
 		"printf '%s' '" + strings.ReplaceAll(string(fixture), "'", "'\\''") + "'\n"
@@ -776,6 +779,12 @@ func TestExecutorKeepsSkillsPrivateWhenAgentUsesTeamAsAddDir(t *testing.T) {
 	t.Setenv("RUNNER_HOME", runnerHome)
 	t.Setenv("OBSERVED_FILE", observedFile)
 	t.Setenv("RELEASE_FILE", releaseFile)
+	t.Setenv("TEAM_PROMPT", teamPrompt)
+	t.Setenv("AGENT_PROMPT", agentPrompt)
+	t.Setenv("TEAM_SETTINGS", teamSettings)
+	t.Setenv("AGENT_SETTINGS", agentSettings)
+	t.Setenv("TEAM_CONTENT", teamContent)
+	t.Setenv("AGENT_CONTENT", agentContent)
 	teamDir := filepath.Join(runnerHome, "orgs", "org-1", "teams", "team-12345678")
 	t.Setenv("TEAM_DIR", teamDir)
 	launch := func(runID, agentID, skillID, cwd string, addDirs []string) <-chan turnResult {
@@ -783,9 +792,10 @@ func TestExecutorKeepsSkillsPrivateWhenAgentUsesTeamAsAddDir(t *testing.T) {
 		go func() {
 			done <- runTurn(context.Background(), brainTurnWire{
 				OrgID: "org-1", RunID: runID,
-				Agent:   brainAgentWire{ID: agentID, Handle: strings.ReplaceAll(agentID, "-", "_")},
-				CWD:     cwd,
-				AddDirs: addDirs,
+				Agent:        brainAgentWire{ID: agentID, Handle: strings.ReplaceAll(agentID, "-", "_")},
+				CWD:          cwd,
+				AddDirs:      addDirs,
+				SystemPrompt: "Read this skill: .claude/skills/" + skillID + "/SKILL.md",
 				Skills: []skillWire{{
 					ID: skillID, Name: skillID, WhenToUse: "Use this skill",
 					Files: []skillFileWire{{Path: "SKILL.md", Content: "Instructions for " + skillID}},
@@ -814,7 +824,7 @@ func TestExecutorKeepsSkillsPrivateWhenAgentUsesTeamAsAddDir(t *testing.T) {
 	deadline = time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		observed, readErr := os.ReadFile(observedFile)
-		if readErr == nil && strings.Contains(string(observed), "agent:second:1\n") {
+		if readErr == nil && strings.Contains(string(observed), "agent:") {
 			break
 		}
 		select {
@@ -830,11 +840,41 @@ func TestExecutorKeepsSkillsPrivateWhenAgentUsesTeamAsAddDir(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(observed), "team:first:0\n") || !strings.Contains(string(observed), "agent:second:1\n") {
-		t.Fatalf("private skills were not visible only to their own turn while team root remained mounted: %q", observed)
+	teamPromptBytes, err := os.ReadFile(teamPrompt)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if strings.Contains(string(observed), "agent:first:") || strings.Contains(string(observed), "agent:both:") {
-		t.Fatalf("agent B could read agent A's skill: %q", observed)
+	agentPromptBytes, err := os.ReadFile(agentPrompt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	teamSettingsBytes, err := os.ReadFile(teamSettings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agentSettingsBytes, err := os.ReadFile(agentSettings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	teamContentBytes, err := os.ReadFile(teamContent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agentContentBytes, err := os.ReadFile(agentContent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(teamPromptBytes), "first-skill") || strings.Contains(string(teamPromptBytes), "second-skill") || string(teamContentBytes) != "Instructions for first-skill" {
+		t.Fatalf("team turn did not read only its own skill path: prompt=%q content=%q", teamPromptBytes, teamContentBytes)
+	}
+	if !strings.Contains(string(agentPromptBytes), "second-skill") || strings.Contains(string(agentPromptBytes), "first-skill") || string(agentContentBytes) != "Instructions for second-skill" {
+		t.Fatalf("agent turn did not read only its own skill path: prompt=%q content=%q", agentPromptBytes, agentContentBytes)
+	}
+	if strings.Contains(string(teamSettingsBytes), "second-skill") || strings.Contains(string(agentSettingsBytes), "first-skill") {
+		t.Fatalf("each turn's sandbox settings must expose only its session skill path: team=%q agent=%q", teamSettingsBytes, agentSettingsBytes)
+	}
+	if !strings.Contains(string(observed), "team:") || !strings.Contains(string(observed), "agent:") {
+		t.Fatalf("both turns must reach Claude while skill cleanup locks are released: %q", observed)
 	}
 	if _, err := os.Stat(filepath.Join(teamDir, ".claude", "skills", "first-skill")); !os.IsNotExist(err) {
 		t.Fatalf("agent A materialized its skill into the shared team root: %v", err)
@@ -1141,7 +1181,7 @@ func TestA4PromptIsStdinAndResumeIsAnArgument(t *testing.T) {
 		t.Fatal(err)
 	}
 	args := strings.Split(strings.TrimSpace(string(argsData)), "\n")
-	for _, required := range []string{"-p", "--input-format", "stream-json", "--output-format", "--verbose", "--include-partial-messages", "--setting-sources", "", "--restricted", "--no-chrome", "--tools", "Read,Glob,Grep", "--permission-mode", "manual", "--permission-prompts", "host", "--mcp-config", "--strict-mcp-config", "--allowedTools", "mcp__yard", "--permission-prompt-tool", "mcp__yard__permission", "--append-system-prompt-file", "--model", "sonnet", "--resume", resume} {
+	for _, required := range []string{"-p", "--input-format", "stream-json", "--output-format", "--verbose", "--include-partial-messages", "--setting-sources", "", "--restricted", "--no-chrome", "--disable-slash-commands", "--system-prompt-snapshot", "off", "--tools", "Read,Glob,Grep", "--permission-mode", "manual", "--permission-prompts", "host", "--mcp-config", "--strict-mcp-config", "--allowedTools", "mcp__yard", "--permission-prompt-tool", "mcp__yard__permission", "--append-system-prompt-file", "--model", "sonnet", "--resume", resume} {
 		if !slices.Contains(args, required) {
 			t.Errorf("A4: missing CLI arg %q in %q", required, args)
 		}

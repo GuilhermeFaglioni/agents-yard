@@ -17,14 +17,14 @@ func TestV7TurnUsesOrganizationCwdAndOnlyMountedRootsAreWritable(t *testing.T) {
 	argsFile := filepath.Join(base, "args")
 	cwdFile := filepath.Join(base, "cwd")
 	settingsFile := filepath.Join(base, "settings")
-	skillCapture := filepath.Join(base, "skill-visible")
+	skillCapture := filepath.Join(base, "skill-read-by-prompt")
 	promptCapture := filepath.Join(base, "prompt")
 	fixture, err := os.ReadFile(filepath.Join("testdata", "claude-2.1.323-success.jsonl"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	fake := filepath.Join(base, "claude")
-	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$ARGS_CAPTURE\"\nprintf '%s' \"$PWD\" > \"$CWD_CAPTURE\"\nskill_seen=none\nfor candidate in \"$PWD\" \"$@\"; do if [ -f \"$candidate/.claude/skills/skill-1/SKILL.md\" ]; then skill_seen=skill-1; fi; done\nprintf '%s' \"$skill_seen\" > \"$SKILL_CAPTURE\"\nwhile [ \"$1\" != \"--settings\" ]; do shift; done\nshift\ncp \"$1\" \"$SETTINGS_CAPTURE\"\ncat > \"$PROMPT_CAPTURE\"\nprintf '%s' '" + strings.ReplaceAll(string(fixture), "'", "'\\''") + "'\n"
+	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$ARGS_CAPTURE\"\nprintf '%s' \"$PWD\" > \"$CWD_CAPTURE\"\nprevious=''\nfor arg in \"$@\"; do\n  if [ \"$previous\" = '--settings' ]; then cp \"$arg\" \"$SETTINGS_CAPTURE\"; fi\n  if [ \"$previous\" = '--append-system-prompt-file' ]; then cp \"$arg\" \"$PROMPT_CAPTURE\"; fi\n  previous=\"$arg\"\ndone\nskill_path=$(sed -n 's/^Read this skill: //p' \"$PROMPT_CAPTURE\")\nif [ -f \"$skill_path\" ]; then cat \"$skill_path\" > \"$SKILL_CAPTURE\"; fi\ncat >/dev/null\nprintf '%s' '" + strings.ReplaceAll(string(fixture), "'", "'\\''") + "'\n"
 	if err := os.WriteFile(fake, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -42,8 +42,8 @@ func TestV7TurnUsesOrganizationCwdAndOnlyMountedRootsAreWritable(t *testing.T) {
 		RunID:        "run-v7",
 		Agent:        brainAgentWire{ID: "12345678-agent", Handle: "helper", Name: "Helper"},
 		SessionKey:   "agent:task",
-		SystemPrompt: "stable",
-		Prompt:       "read .claude/skills/skill-1/SKILL.md",
+		SystemPrompt: "Read this skill: .claude/skills/skill-1/SKILL.md",
+		Prompt:       "read the selected skill",
 		ToolToken:    "tool-token",
 		CWD:          "orgs/org-1/teams/team-1",
 		Tools:        []string{"Read", "Write"},
@@ -86,8 +86,8 @@ func TestV7TurnUsesOrganizationCwdAndOnlyMountedRootsAreWritable(t *testing.T) {
 		t.Fatal(err)
 	}
 	argsText := string(args)
-	if strings.Contains(argsText, "--disable-slash-commands") {
-		t.Fatal("Claude Code skills are disabled in the runner arguments")
+	if !strings.Contains(argsText, "--disable-slash-commands") {
+		t.Fatal("Claude slash-command and skill discovery must stay disabled")
 	}
 	paths := []string{
 		filepath.Join(runnerHome, "orgs", "org-1", "workspace"),
@@ -115,16 +115,25 @@ func TestV7TurnUsesOrganizationCwdAndOnlyMountedRootsAreWritable(t *testing.T) {
 			t.Fatalf("Claude args mounted root %d is %q, want %q: %s", index, argsLines[addDirArg+1+index], path, argsText)
 		}
 	}
-	turnSkillsRoot := argsLines[addDirArg+1+len(paths)]
-	if !strings.Contains(turnSkillsRoot, filepath.Join("run", "t-")) {
-		t.Fatalf("private turn skills directory is not mounted with --add-dir: %q", turnSkillsRoot)
+	if len(argsLines) > addDirArg+1+len(paths) && argsLines[addDirArg+1+len(paths)] != "--settings" {
+		t.Fatalf("skills must not be added as a discovery directory: %q", argsLines[addDirArg+1+len(paths)])
 	}
-	if got, err := os.ReadFile(skillCapture); err != nil || string(got) != "skill-1" {
-		t.Fatalf("Claude CLI could not discover the skill under the --add-dir root: %q, %v", got, err)
+	if got, err := os.ReadFile(skillCapture); err != nil || string(got) != "# Imported skill\n" {
+		t.Fatalf("Read path in the system prompt did not resolve to the skill: %q, %v", got, err)
 	}
 	prompt, err := os.ReadFile(promptCapture)
-	if err != nil || !strings.Contains(string(prompt), filepath.Join(turnSkillsRoot, ".claude", "skills", "skill-1", "SKILL.md")) {
-		t.Fatalf("skill prompt path was not rewritten into the private turn directory: %q, %v", prompt, err)
+	if err != nil {
+		t.Fatalf("could not read appended system prompt: %v", err)
+	}
+	promptText := string(prompt)
+	skillFileSuffix := filepath.Join(".claude", "skills", "skill-1", "SKILL.md")
+	skillPath := strings.TrimSpace(strings.TrimPrefix(promptText, "Read this skill: "))
+	if strings.TrimPrefix(promptText, "Read this skill: ") == promptText || !strings.HasSuffix(skillPath, skillFileSuffix) {
+		t.Fatalf("skill path was not rewritten into the stable session directory: %q, %v", prompt, err)
+	}
+	turnSkillsRoot := strings.TrimSuffix(skillPath, skillFileSuffix)
+	if !strings.HasPrefix(turnSkillsRoot, filepath.Join(runnerHome, "run", "skills", "org-1", "12345678-agent", "session-")) {
+		t.Fatalf("skill path is not scoped to this agent session: %q", turnSkillsRoot)
 	}
 	settings, err := os.ReadFile(settingsFile)
 	if err != nil {
