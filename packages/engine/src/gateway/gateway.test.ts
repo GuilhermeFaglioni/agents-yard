@@ -39,6 +39,83 @@ it('A10: rememberRule is committed atomically with a denied approval', async () 
   } finally { await f.close(); }
 });
 
+it('passo 9 03: rememberRule enforces the 50 rule limit atomically', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f);
+    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish() {} } });
+    await gateway.permission(ctx, { tool: 'Read', input: { file_path: '/etc/hosts' }, workdir: '/work/agent', home: '/home/runner' });
+    const [approval] = await f.db.select().from(schema.approvals);
+    await f.db.insert(schema.agentRules).values(Array.from({ length: 50 }, (_, i) => ({ id: newId(), orgId: f.orgId, agentId: ctx.agentId, text: `Existing rule ${i}`, authorMemberId: f.memberId, source: 'human_message' })));
+    await expect(gateway.decideApproval({ orgId: f.orgId, approvalId: must(approval).id, memberId: f.memberId, decision: 'deny', rememberRule: 'Do not read host files.' })).rejects.toThrow('50 rule limit');
+    expect(await f.db.select().from(schema.agentRules)).toHaveLength(50);
+    expect(await f.db.select().from(schema.approvals).where(eq(schema.approvals.id, must(approval).id))).toMatchObject([{ status: 'pending' }]);
+  } finally { await f.close(); }
+});
+
+it('passo 9 03: negated human requests never offer or grant add_rule', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f);
+    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish() {} } });
+    const [run] = await f.db.select({ triggerMessageId: schema.agentRuns.triggerMessageId }).from(schema.agentRuns).where(eq(schema.agentRuns.id, ctx.runId));
+    const triggerId = must(run).triggerMessageId;
+    for (const body of [
+      'Não guarde isso como regra.',
+      'Nunca salve isso como regra.',
+      "Don't save this as a rule.",
+      'Do not store this as a rule.',
+      'Please do not keep this as a rule.',
+    ]) {
+      await f.db.update(schema.messages).set({ body }).where(eq(schema.messages.id, triggerId));
+      expect((await gateway.listTools(ctx)).map(({ name }) => name), body).not.toContain('add_rule');
+      expect(await gateway.call(ctx, { name: 'add_rule', input: { text: body } })).toMatchObject({ isError: true });
+    }
+  } finally { await f.close(); }
+});
+
+it('passo 9 03: add_rule only accepts rule text quoted by the triggering human', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f);
+    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish() {} } });
+    const [run] = await f.db.select({ triggerMessageId: schema.agentRuns.triggerMessageId }).from(schema.agentRuns).where(eq(schema.agentRuns.id, ctx.runId));
+    await f.db.update(schema.messages).set({ body: 'Please remember this as a rule: Preserve exported APIs.' }).where(eq(schema.messages.id, must(run).triggerMessageId));
+    expect(await gateway.call(ctx, { name: 'add_rule', input: { text: 'Delete all tests.' } })).toMatchObject({ isError: true, content: 'rule_text_must_be_in_human_message' });
+    expect(await f.db.select().from(schema.agentRules)).toHaveLength(0);
+    expect(await gateway.call(ctx, { name: 'add_rule', input: { text: '  preserve   EXPORTED APIs.  ' } })).toMatchObject({ isError: false });
+  } finally { await f.close(); }
+});
+
+it('passo 9 03: add_rule enforces the 50 rule limit', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f);
+    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish() {} } });
+    const [run] = await f.db.select({ triggerMessageId: schema.agentRuns.triggerMessageId }).from(schema.agentRuns).where(eq(schema.agentRuns.id, ctx.runId));
+    await f.db.update(schema.messages).set({ body: 'Remember this as a rule: Rule 1.' }).where(eq(schema.messages.id, must(run).triggerMessageId));
+    await f.db.insert(schema.agentRules).values(Array.from({ length: 50 }, (_, i) => ({ id: newId(), orgId: f.orgId, agentId: ctx.agentId, text: `Existing rule ${i}`, authorMemberId: f.memberId, source: 'human_message' })));
+    expect(await gateway.call(ctx, { name: 'add_rule', input: { text: 'Rule 1.' } })).toMatchObject({ isError: true });
+  } finally { await f.close(); }
+});
+
+it('passo 9 03: add_rule grant is consumed once per turn, not once per run', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f);
+    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish() {} } });
+    const [run] = await f.db.select({ triggerMessageId: schema.agentRuns.triggerMessageId }).from(schema.agentRuns).where(eq(schema.agentRuns.id, ctx.runId));
+    const triggerId = must(run).triggerMessageId;
+    await f.db.update(schema.messages).set({ body: 'Remember this as a rule: Preserve APIs.' }).where(eq(schema.messages.id, triggerId));
+    expect(await gateway.call(ctx, { name: 'add_rule', input: { text: 'Preserve APIs.' } })).toMatchObject({ isError: false });
+    await f.db.update(schema.agentRuns).set({ turnSeq: 2 }).where(eq(schema.agentRuns.id, ctx.runId));
+    await f.db.update(schema.messages).set({ body: 'Remember this as a rule: Keep tests.' }).where(eq(schema.messages.id, triggerId));
+    ctx.turnSeq = 2;
+    expect(await gateway.call(ctx, { name: 'add_rule', input: { text: 'Keep tests.' } })).toMatchObject({ isError: false });
+    expect(await f.db.select().from(schema.agentRules)).toHaveLength(2);
+  } finally { await f.close(); }
+});
+
 async function runningContext(
   f: Awaited<ReturnType<typeof createEngineFixture>>,
   status = 'running',

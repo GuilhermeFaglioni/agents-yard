@@ -4,8 +4,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestPrepareAgentMovesLegacyFolderAndIsIdempotent(t *testing.T) {
@@ -307,6 +309,65 @@ func TestMaterializeTurnSkillUsesClaudeProjectLocationAndCanBeRemoved(t *testing
 	}
 	if _, err := os.Stat(root); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("mounted skill still exists: %v", err)
+	}
+}
+
+func TestPasso9TurnSkillWorkdirSerializesConcurrentTurns(t *testing.T) {
+	workDir := t.TempDir()
+	unlockFirst := LockTurnSkills(workDir)
+	started := make(chan struct{})
+	acquired := make(chan struct{})
+	var once sync.Once
+	go func() {
+		once.Do(func() { close(started) })
+		unlockSecond := LockTurnSkills(workDir)
+		close(acquired)
+		unlockSecond()
+	}()
+	<-started
+	select {
+	case <-acquired:
+		t.Fatal("second turn acquired the skill workdir while the first turn held it")
+	case <-time.After(30 * time.Millisecond):
+	}
+	unlockFirst()
+	select {
+	case <-acquired:
+	case <-time.After(time.Second):
+		t.Fatal("second turn did not acquire the skill workdir after release")
+	}
+}
+
+func TestPasso9TurnSkillCleanupRemovesStaleAndUnprovidedChildrenSafely(t *testing.T) {
+	workDir := t.TempDir()
+	skillsDir := filepath.Join(workDir, ".claude", "skills")
+	stale := filepath.Join(skillsDir, "stale")
+	provided := filepath.Join(skillsDir, "provided")
+	agentCreated := filepath.Join(skillsDir, "agent-created")
+	target := t.TempDir()
+	if err := os.MkdirAll(stale, 0700); err != nil { t.Fatal(err) }
+	if err := os.MkdirAll(provided, 0700); err != nil { t.Fatal(err) }
+	if err := os.MkdirAll(agentCreated, 0700); err != nil { t.Fatal(err) }
+	if err := os.WriteFile(filepath.Join(target, "sentinel"), []byte("keep"), 0600); err != nil { t.Fatal(err) }
+	if err := os.Symlink(target, filepath.Join(skillsDir, "linked")); err != nil { t.Fatal(err) }
+	if err := CleanTurnSkills(workDir, map[string]struct{}{"provided": {}}); err != nil { t.Fatal(err) }
+	for _, removed := range []string{stale, agentCreated, filepath.Join(skillsDir, "linked")} {
+		if _, err := os.Lstat(removed); !errors.Is(err, os.ErrNotExist) { t.Errorf("unprovided child %q remains: %v", removed, err) }
+	}
+	if _, err := os.Stat(filepath.Join(target, "sentinel")); err != nil { t.Fatalf("cleanup followed symlink: %v", err) }
+	if _, err := os.Stat(provided); err != nil { t.Fatalf("server-provided child was removed: %v", err) }
+	if err := CleanTurnSkills(workDir, nil); err != nil { t.Fatal(err) }
+	if _, err := os.Lstat(provided); !errors.Is(err, os.ErrNotExist) { t.Fatalf("stale server skill survived next turn cleanup: %v", err) }
+}
+
+func TestPasso9MaterializedTurnSkillsAreReadOnly(t *testing.T) {
+	workDir := t.TempDir()
+	root, err := MaterializeTurnSkill(workDir, "skill-readonly", "# Instructions\n", nil)
+	if err != nil { t.Fatal(err) }
+	for _, path := range []string{root, filepath.Join(root, "SKILL.md")} {
+		info, statErr := os.Stat(path)
+		if statErr != nil { t.Fatal(statErr) }
+		if info.Mode().Perm()&0222 != 0 { t.Errorf("materialized skill path %q is writable: %o", path, info.Mode().Perm()) }
 	}
 }
 

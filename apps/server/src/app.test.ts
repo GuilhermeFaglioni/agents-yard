@@ -183,6 +183,61 @@ describe('server API', () => {
     expect(deleted.status).toBe(204);
   });
 
+  it('passo 9 03: rules POST enforces the 50 rule agent limit', async () => {
+    const { db, app } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId, memberId } = await addMemberChannel(db, owner.user.id, { agent: true });
+    const [agent] = await db.select().from(schema.agents).where(eq(schema.agents.orgId, orgId));
+    if (!agent) throw new Error('fixture agent not found');
+    await db.insert(schema.agentRules).values(Array.from({ length: 50 }, (_, index) => ({
+      id: newId(), orgId, agentId: agent.id, text: `Existing rule ${index}`,
+      authorMemberId: memberId, source: 'human_message',
+    })));
+    const response = await app.request(`/api/orgs/${orgId}/agents/${agent.id}/rules`, {
+      method: 'POST',
+      headers: { cookie: owner.cookie, origin: 'http://localhost:3000', 'content-type': 'application/json' },
+      body: JSON.stringify({ text: 'The fifty-first rule' }),
+    });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ error: { code: 'rule_limit' } });
+  });
+
+  it('passo 9 03: rememberRule API counts Unicode code points', async () => {
+    const { db, app } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId, channelId, memberId } = await addMemberChannel(db, owner.user.id, { agent: true });
+    const [agent] = await db.select().from(schema.agents).where(eq(schema.agents.orgId, orgId));
+    if (!agent) throw new Error('fixture agent not found');
+    const runId = newId();
+    const triggerMessageId = newId();
+    const approvalId = newId();
+    await db.insert(schema.messages).values({
+      id: triggerMessageId, orgId, channelId, authorKind: 'member', authorMemberId: memberId,
+      body: 'Deny this action', hop: 0,
+    });
+    await db.insert(schema.agentRuns).values({
+      id: runId, orgId, agentId: agent.id, channelId, triggerMessageId,
+      status: 'waiting_approval', hop: 1, turnSeq: 1, transcript: { version: 1, turns: [] },
+    });
+    await db.insert(schema.approvals).values({
+      id: approvalId, orgId, runId, agentId: agent.id, channelId, toolName: 'Read',
+      input: {}, actionHash: 'hash', title: 'Read a file', detail: 'Needs approval',
+    });
+    const response = await app.request(`/api/orgs/${orgId}/approvals/${approvalId}/decision`, {
+      method: 'POST',
+      headers: { cookie: owner.cookie, origin: 'http://localhost:3000', 'content-type': 'application/json' },
+      body: JSON.stringify({ decision: 'deny', rememberRule: '🧭'.repeat(300) }),
+    });
+    expect(response.status).toBe(200);
+    expect((await db.select().from(schema.agentRules)).map(({ text }) => Array.from(text).length)).toEqual([300]);
+    const tooLong = await app.request(`/api/orgs/${orgId}/approvals/${newId()}/decision`, {
+      method: 'POST',
+      headers: { cookie: owner.cookie, origin: 'http://localhost:3000', 'content-type': 'application/json' },
+      body: JSON.stringify({ decision: 'deny', rememberRule: '🧭'.repeat(501) }),
+    });
+    expect(tooLong.status).toBe(400);
+  });
+
   it('installs a trusted CLI with agent links and exposes linkedAgentIds', async () => {
     const previousKey = process.env.SECRETS_KEY;
     process.env.SECRETS_KEY = Buffer.alloc(32, 17).toString('base64');
@@ -1176,6 +1231,76 @@ describe('server API', () => {
     );
     expect(crossOrgRoot.status).toBe(404);
     expect(fileRequests).toHaveLength(5);
+  }, 20_000);
+
+  it('passo 9 03: attachment API shares turn size and file-count limits and accepts safe relative upload paths', async () => {
+    const { db, app } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, owner.user.id, { agent: true });
+    const [agent] = await db.select().from(schema.agents).where(eq(schema.agents.orgId, orgId));
+    if (!agent) throw new Error('fixture agent not found');
+    const headers = { cookie: owner.cookie, origin: 'http://localhost:3000' };
+    const base = `/api/orgs/${orgId}/skills`;
+
+    const directory = new FormData();
+    directory.append('agentIds', JSON.stringify([agent.id]));
+    directory.append('paths', JSON.stringify(['SKILL.md', 'nested/guide.txt']));
+    directory.append('files', new File(['---\nname: folder-skill\ndescription: Review\n---\nBody'], 'upload.bin'));
+    directory.append('files', new File(['guide'], 'upload.bin'));
+    const imported = await app.request(`${base}/import-directory`, { method: 'POST', headers, body: directory });
+    expect(imported.status).toBe(201);
+    const importedDto = await imported.json() as { id: string; fileNames: string[] };
+    expect(importedDto.fileNames).toContain('nested/guide.txt');
+
+    await db.insert(schema.skillFiles).values(Array.from({ length: 99 }, (_, index) => ({
+      id: newId(), skillId: importedDto.id, name: `extra/${index}.txt`, content: Buffer.from('x'),
+    })));
+    const hundredFirst = await app.request(`${base}/${importedDto.id}/files`, {
+      method: 'POST', headers: { ...headers, 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'overflow.txt', contentBase64: btoa('x') }),
+    });
+    expect(hundredFirst.status).toBe(413);
+
+    const largeSkill = await app.request(base, {
+      method: 'POST', headers: { ...headers, 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'size-cap', whenToUse: 'Review', instructionsMarkdown: 'i'.repeat(63 * 1024), scope: 'agents', teamIds: [], agentIds: [agent.id] }),
+    });
+    expect(largeSkill.status).toBe(201);
+    const largeSkillId = (await largeSkill.json() as { id: string }).id;
+    await db.insert(schema.skillFiles).values(Array.from({ length: 3 }, (_, index) => ({
+      id: newId(), skillId: largeSkillId, name: `large/${index}.txt`, content: Buffer.alloc(256 * 1024, 65),
+    })));
+    const aggregateOverflow = await app.request(`${base}/${largeSkillId}/files`, {
+      method: 'POST', headers: { ...headers, 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'large/last.txt', contentBase64: Buffer.alloc(256 * 1024, 65).toString('base64') }),
+    });
+    expect(aggregateOverflow.status).toBe(413);
+
+    const traversal = new FormData();
+    traversal.append('agentIds', JSON.stringify([agent.id]));
+    traversal.append('paths', JSON.stringify(['../escape.txt']));
+    traversal.append('files', new File(['bad'], 'upload.txt'));
+    expect((await app.request(`${base}/import-directory`, { method: 'POST', headers, body: traversal })).status).toBe(400);
+
+    const malformedEditorSkill = await app.request(base, {
+      method: 'POST', headers: { ...headers, 'content-type': 'application/json' },
+      body: JSON.stringify({ scope: 'workspace', teamIds: [], agentIds: [], skillMarkdown: '---\nname: Not A Slug\ndescription: Review\n---\nBody' }),
+    });
+    expect(malformedEditorSkill.status).toBe(400);
+    const duplicateEditorField = await app.request(base, {
+      method: 'POST', headers: { ...headers, 'content-type': 'application/json' },
+      body: JSON.stringify({ scope: 'workspace', teamIds: [], agentIds: [], skillMarkdown: '---\nname: first\nname: second\ndescription: Review\n---\nBody' }),
+    });
+    expect(duplicateEditorField.status).toBe(400);
+
+    const workspaceSkill = await app.request(base, {
+      method: 'POST', headers: { ...headers, 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Workspace Skill', whenToUse: 'General', instructionsMarkdown: 'Body', scope: 'workspace', teamIds: [], agentIds: [] }),
+    });
+    const workspaceSkillId = (await workspaceSkill.json() as { id: string }).id;
+    expect((await app.request(`${base}/${workspaceSkillId}`, { method: 'PATCH', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ instructionsMarkdown: 'Changed' }) })).status).toBe(404);
+    expect((await app.request(`${base}/${workspaceSkillId}`, { method: 'DELETE', headers })).status).toBe(404);
+    expect((await app.request(`${base}/${workspaceSkillId}/files`, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ name: 'extra.txt', contentBase64: btoa('x') }) })).status).toBe(404);
   }, 20_000);
 
   it('returns machine_offline when the organization has no file runner', async () => {

@@ -31,6 +31,91 @@ it('R1: tool summaries hide machine-specific absolute paths', () => {
   ).toBe('Read secrets.txt');
 });
 
+it('passo 9 03: persisted rules are injected as literal system prompt data', async () => {
+  const f = await createEngineFixture();
+  try {
+    const text = 'Keep exported APIs stable.';
+    await f.db.insert(schema.agentRules).values({
+      id: newId(), orgId: f.orgId, agentId: f.yardieId, text,
+      authorMemberId: f.memberId, source: 'human_message',
+    });
+    let prompt = '';
+    const engine = createEngine({
+      db: f.db,
+      queue: new MemoryJobQueue(),
+      brainFor: () => ({ kind: 'claude_code', async *run(turn) { prompt = turn.systemPrompt; yield { type: 'done', text: 'ok', sessionId: null }; } }),
+      events: { publish() {} },
+    });
+    const runId = await insertRun(f, 'Please review this', new Date());
+    await engine.executeRun(runId);
+    expect(prompt).toContain('Regras que você deve seguir');
+    expect(prompt).toContain(JSON.stringify(text));
+  } finally {
+    await f.close();
+  }
+});
+
+it('passo 9 03: slash skill hints do not disclose other agents\' skill names', async () => {
+  const f = await createEngineFixture();
+  try {
+    const skillId = newId();
+    await f.db.insert(schema.skills).values({
+      id: skillId, orgId: f.orgId, name: 'private-review-skill', whenToUse: 'Private',
+      instructionsMarkdown: 'private', scope: 'agents',
+    });
+    await f.db.insert(schema.skillAgents).values({ skillId, agentId: f.outsiderAgentId });
+    let prompt = '';
+    const engine = createEngine({
+      db: f.db, queue: new MemoryJobQueue(),
+      brainFor: () => ({ kind: 'claude_code', async *run(turn) { prompt = turn.prompt; yield { type: 'done', text: 'ok', sessionId: null }; } }),
+      events: { publish() {} },
+    });
+    const runId = await insertRun(f, '/private-review-skill', new Date());
+    await engine.executeRun(runId);
+    expect(prompt).not.toContain('A skill /private-review-skill está indisponível');
+  } finally {
+    await f.close();
+  }
+});
+
+it('passo 9 03: server bounds total eligible skill bytes for each turn', async () => {
+  const f = await createEngineFixture();
+  try {
+    const turns: BrainTurn[] = [];
+    for (let index = 0; index < 3; index++) {
+      await f.db.insert(schema.skills).values({
+        id: newId(),
+        orgId: f.orgId,
+        name: `large-skill-${index}`,
+        whenToUse: 'Large skill fixture',
+        instructionsMarkdown: 'i'.repeat(350 * 1024),
+        scope: 'workspace',
+      });
+    }
+    const engine = createEngine({
+      db: f.db,
+      queue: new MemoryJobQueue(),
+      brainFor: () => ({
+        kind: 'claude_code',
+        async *run(turn) {
+          turns.push(turn);
+          yield { type: 'done', text: 'ok', sessionId: null };
+        },
+      }),
+      events: { publish() {} },
+    });
+    await engine.executeRun(await insertRun(f, 'Review this', new Date()));
+    const files = turns[0]?.skills?.flatMap(({ files }) => files) ?? [];
+    const totalBytes = files.reduce(
+      (total, file) => total + Buffer.byteLength(file.content, 'utf8'),
+      0,
+    );
+    expect(totalBytes).toBeLessThanOrEqual(1024 * 1024);
+  } finally {
+    await f.close();
+  }
+});
+
 it('03-A3: turns carry eligible skill data out of the prompt and record one successful SKILL.md read', async () => {
   const f = await createEngineFixture();
   try {
@@ -217,9 +302,7 @@ it('makes team skills available in member DMs, hints eligible invocations, and e
       .where(eq(schema.agentRuns.id, outsider));
     await f.engine.executeRun(outsider);
     expect(turns[1]?.skills?.map(({ id }) => id)).not.toContain(skillId);
-    expect(turns[1]?.prompt).toContain(
-      'A skill /como-responder-perguntas está indisponível para este agente',
-    );
+    expect(turns[1]?.prompt).not.toContain('está indisponível para este agente');
 
     const verify = await insertRun(
       f,
@@ -232,9 +315,7 @@ it('makes team skills available in member DMs, hints eligible invocations, and e
       .where(eq(schema.agentRuns.id, verify));
     await f.engine.executeRun(verify);
     expect(turns[2]?.skills ?? []).toEqual([]);
-    expect(turns[2]?.prompt).toContain(
-      'A skill /como-responder-perguntas está indisponível para este agente',
-    );
+    expect(turns[2]?.prompt).not.toContain('está indisponível para este agente');
   } finally {
     await f.close();
   }
