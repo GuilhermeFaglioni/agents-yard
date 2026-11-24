@@ -2211,3 +2211,41 @@ it('publishes the approved root task card and notification after committing the 
     }),
   );
 });
+
+it('A12: task follow-up is inherited from its agent and can be overridden', async () => {
+  const fixture = await createEngineFixture();
+  fixtures.push(fixture);
+  await fixture.db.update(schema.agents).set({ defaultFollowUp: 'checkups', defaultFollowUpInterval: 30 }).where(eq(schema.agents.id, fixture.yardieId));
+  const inherited = await fixture.engine.createTask({
+    orgId: fixture.orgId,
+    author: { kind: 'member', memberId: fixture.memberId },
+    title: 'Inherited follow-up', criteria: ['Visible'],
+    assignee: { kind: 'agent', id: fixture.yardieId },
+  });
+  expect(inherited).toMatchObject({ followUp: 'checkups', followUpInterval: 30 });
+  const overridden = await fixture.engine.createTask({
+    orgId: fixture.orgId,
+    author: { kind: 'member', memberId: fixture.memberId },
+    title: 'Override follow-up', criteria: ['Visible'],
+    assignee: { kind: 'agent', id: fixture.yardieId },
+    followUp: 'result_only', followUpInterval: 60,
+  });
+  expect(overridden).toMatchObject({ followUp: 'result_only', followUpInterval: 60 });
+});
+
+it('A12: task follow-up rejects unsupported modes and intervals', async () => {
+  const fixture = await createEngineFixture();
+  fixtures.push(fixture);
+  await expect(fixture.engine.createTask({
+    orgId: fixture.orgId,
+    author: { kind: 'member', memberId: fixture.memberId },
+    title: 'Invalid mode', criteria: ['Visible'], assignee: { kind: 'agent', id: fixture.yardieId },
+    followUp: 'quiet',
+  } as never)).rejects.toThrow();
+  await expect(fixture.engine.createTask({
+    orgId: fixture.orgId,
+    author: { kind: 'member', memberId: fixture.memberId },
+    title: 'Invalid interval', criteria: ['Visible'], assignee: { kind: 'agent', id: fixture.yardieId },
+    followUpInterval: 10,
+  } as never)).rejects.toThrow();
+});
