@@ -676,6 +676,7 @@ export const tasks = pgTable(
     dueAt: timestamp('due_at', { withTimezone: true }),
     remindedAt: timestamp('reminded_at', { withTimezone: true }),
     overdueAt: timestamp('overdue_at', { withTimezone: true }),
+    reminderOffsetMinutes: integer('reminder_offset_minutes').notNull().default(60),
     followUp: text('follow_up').notNull().default('live'),
     followUpInterval: integer('follow_up_interval').notNull().default(15),
     originKind: text('origin_kind').notNull().default('manual'),
@@ -726,12 +727,13 @@ export const tasks = pgTable(
       table.status,
     ),
     index('tasks_due_at_index').on(table.orgId, table.dueAt).where(sql`${table.dueAt} is not null and ${table.status} in ('open', 'in_progress', 'blocked', 'in_review')`),
-    index('tasks_overdue_at_index').on(table.orgId, table.overdueAt).where(sql`${table.overdueAt} is not null`),
+    index('tasks_overdue_at_index').on(table.orgId, table.overdueAt.desc()).where(sql`${table.overdueAt} is not null`),
     uniqueIndex('tasks_routine_run_unique').on(table.routineRunId).where(sql`${table.routineRunId} is not null`),
     check('tasks_follow_up_check', sql`${table.followUp} in ('live', 'checkups', 'result_only')`),
     check('tasks_follow_up_interval_check', sql`${table.followUpInterval} in (5, 15, 30, 60)`),
     check('tasks_origin_kind_check', sql`${table.originKind} in ('manual', 'routine', 'webhook', 'app_event', 'agent')`),
     check('tasks_event_depth_check', sql`${table.eventDepth} between 0 and 3`),
+    check('tasks_reminder_offset_check', sql`${table.reminderOffsetMinutes} between 1 and 10080`),
   ],
 );
 
@@ -784,15 +786,16 @@ export const routineRuns = pgTable('routine_runs', {
   status: text('status').notNull(),
   taskId: text('task_id').references(() => tasks.id),
   errorCode: text('error_code'),
+  attempts: integer('attempts').notNull().default(0),
   triggerKind: text('trigger_kind').notNull(),
   eventDepth: integer('event_depth').notNull().default(0),
   createdAt: createdAt(),
 }, (table) => [
-  unique('routine_runs_dedupe_unique').on(table.routineId, table.scheduledFor, table.triggerKind),
+  uniqueIndex('routine_runs_dedupe_unique').on(table.routineId, table.scheduledFor, table.triggerKind).where(sql`${table.triggerKind} <> 'manual'`),
   check('routine_runs_status_check', sql`${table.status} in ('queued', 'running', 'created', 'failed', 'skipped')`),
   check('routine_runs_trigger_kind_check', sql`${table.triggerKind} in ('schedule', 'manual', 'webhook', 'app_event')`),
   check('routine_runs_event_depth_check', sql`${table.eventDepth} between 0 and 3`),
-  index('routine_runs_org_routine_created_index').on(table.orgId, table.routineId, table.createdAt),
+  index('routine_runs_org_routine_created_index').on(table.orgId, table.routineId, table.createdAt.desc()),
   index('routine_runs_status_scheduled_index').on(table.status, table.scheduledFor),
 ]);
 export const taskEvents = pgTable(
@@ -816,7 +819,7 @@ export const taskEvents = pgTable(
     unique('task_events_task_seq_unique').on(table.taskId, table.seq),
     check(
       'task_events_kind_check',
-      sql`${table.kind} in ('created', 'started', 'submitted', 'approved', 'rejected', 'blocked', 'unblocked', 'child_blocked', 'commented', 'canceled', 'reminded', 'edited', 'waiting_children', 'message_sent', 'run_summary', 'review_verdict', 'fix_round')`,
+      sql`${table.kind} in ('created', 'started', 'submitted', 'approved', 'rejected', 'blocked', 'unblocked', 'child_blocked', 'commented', 'canceled', 'reminded', 'overdue', 'edited', 'waiting_children', 'message_sent', 'run_summary', 'review_verdict', 'fix_round')`,
     ),
   ],
 );

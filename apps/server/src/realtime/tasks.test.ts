@@ -88,6 +88,7 @@ it('hydrates task references and sends them only to channel members', async () =
     completedAt: null,
     dueAt: null,
     overdueAt: null,
+    reminderOffsetMinutes: 60,
     originKind: 'manual',
     followUp: 'live',
     followUpInterval: 15,

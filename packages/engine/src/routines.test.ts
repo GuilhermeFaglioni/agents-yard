@@ -114,6 +114,31 @@ describe('routine dispatch and deadlines', () => {
       expect(events).toContainEqual(expect.objectContaining({ type: 'notification', memberId: f.memberId, kind: 'task_overdue', taskId: task.id }));
       const [closedRow] = await f.db.select().from(schema.tasks).where(eq(schema.tasks.id, closed.id));
       expect(closedRow?.remindedAt).toBeNull();
+      const reminderEvents = await f.db.select().from(schema.taskEvents).where(eq(schema.taskEvents.taskId, task.id));
+      expect(reminderEvents.filter((event) => event.kind === 'reminded')).toHaveLength(0);
+    } finally { await f.close(); }
+  });
+
+  it('resets the daily budget at midnight in America/Sao_Paulo', async () => {
+    const f = await createEngineFixture();
+    try {
+      await f.db.update(schema.organizations).set({ timezone: 'America/Sao_Paulo' }).where(eq(schema.organizations.id, f.orgId));
+      const routine = await f.engine.createRoutine({ name: 'Boundary', owner: { kind: 'agent', id: f.yardieId }, createdByMemberId: f.memberId, scheduleKind: 'cron', cronExpression: '0 9 * * *', taskTitle: 'Do it', taskCriteria: ['Done'], assignee: { kind: 'agent', id: f.yardieId }, dailyLimit: 1 }, new Date('2024-01-01T12:00:00.000Z'));
+      const first = await f.engine.runRoutineNow(f.orgId, routine.id, new Date('2024-01-02T02:50:00.000Z'));
+      const second = await f.engine.runRoutineNow(f.orgId, routine.id, new Date('2024-01-02T03:10:00.000Z'));
+      expect(first).toMatchObject({ status: 'created' });
+      expect(second).toMatchObject({ status: 'created' });
+    } finally { await f.close(); }
+  });
+
+  it('soft deleting a routine preserves origin on its existing tasks', async () => {
+    const f = await createEngineFixture();
+    try {
+      const routine = await f.engine.createRoutine({ name: 'Keep origin', owner: { kind: 'agent', id: f.yardieId }, createdByMemberId: f.memberId, scheduleKind: 'app_event', taskTitle: 'Do it', taskCriteria: ['Done'], assignee: { kind: 'agent', id: f.yardieId } });
+      const task = await f.engine.createTask({ orgId: f.orgId, author: { kind: 'agent', agentId: f.yardieId }, title: 'Do it', criteria: ['Done'], assignee: { kind: 'agent', id: f.yardieId }, originKind: 'routine', originId: routine.id });
+      await f.engine.deleteRoutine(f.orgId, routine.id);
+      const [persisted] = await f.db.select().from(schema.tasks).where(eq(schema.tasks.id, task.id));
+      expect(persisted).toMatchObject({ originKind: 'routine', originId: routine.id });
     } finally { await f.close(); }
   });
 });

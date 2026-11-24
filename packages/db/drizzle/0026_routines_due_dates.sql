@@ -14,6 +14,10 @@ ALTER TABLE "tasks" ADD COLUMN "reminded_at" timestamp with time zone;
 --> statement-breakpoint
 ALTER TABLE "tasks" ADD COLUMN "overdue_at" timestamp with time zone;
 --> statement-breakpoint
+ALTER TABLE "tasks" ADD COLUMN "reminder_offset_minutes" integer DEFAULT 60 NOT NULL;
+--> statement-breakpoint
+ALTER TABLE "tasks" ADD CONSTRAINT "tasks_reminder_offset_check" CHECK ("reminder_offset_minutes" between 1 and 10080);
+--> statement-breakpoint
 ALTER TABLE "tasks" ADD COLUMN "follow_up" text DEFAULT 'live' NOT NULL;
 --> statement-breakpoint
 ALTER TABLE "tasks" ADD COLUMN "follow_up_interval" integer DEFAULT 15 NOT NULL;
@@ -34,7 +38,7 @@ ALTER TABLE "tasks" ADD CONSTRAINT "tasks_event_depth_check" CHECK ("event_depth
 --> statement-breakpoint
 CREATE INDEX "tasks_due_at_index" ON "tasks" USING btree ("org_id", "due_at") WHERE "due_at" is not null and "status" in ('open', 'in_progress', 'blocked', 'in_review');
 --> statement-breakpoint
-CREATE INDEX "tasks_overdue_at_index" ON "tasks" USING btree ("org_id", "overdue_at") WHERE "overdue_at" is not null;
+CREATE INDEX "tasks_overdue_at_index" ON "tasks" USING btree ("org_id", "overdue_at" DESC) WHERE "overdue_at" is not null;
 --> statement-breakpoint
 CREATE TABLE "routines" (
  "id" text PRIMARY KEY, "org_id" text NOT NULL REFERENCES "organizations"("id"), "name" text NOT NULL,
@@ -65,13 +69,14 @@ CREATE TABLE "routine_runs" (
  "id" text PRIMARY KEY, "org_id" text NOT NULL REFERENCES "organizations"("id"),
  "routine_id" text NOT NULL REFERENCES "routines"("id"), "scheduled_for" timestamp with time zone NOT NULL,
  "started_at" timestamp with time zone DEFAULT now() NOT NULL, "finished_at" timestamp with time zone,
- "status" text NOT NULL, "task_id" text REFERENCES "tasks"("id"), "error_code" text,
+ "status" text NOT NULL, "task_id" text REFERENCES "tasks"("id"), "error_code" text, "attempts" integer DEFAULT 0 NOT NULL,
  "trigger_kind" text NOT NULL, "event_depth" integer DEFAULT 0 NOT NULL, "created_at" timestamp with time zone DEFAULT now() NOT NULL,
- CONSTRAINT "routine_runs_dedupe_unique" UNIQUE ("routine_id", "scheduled_for", "trigger_kind"),
  CONSTRAINT "routine_runs_status_check" CHECK ("status" in ('queued', 'running', 'created', 'failed', 'skipped')),
  CONSTRAINT "routine_runs_trigger_kind_check" CHECK ("trigger_kind" in ('schedule', 'manual', 'webhook', 'app_event')),
  CONSTRAINT "routine_runs_event_depth_check" CHECK ("event_depth" between 0 and 3)
 );
+--> statement-breakpoint
+CREATE UNIQUE INDEX "routine_runs_dedupe_unique" ON "routine_runs" ("routine_id", "scheduled_for", "trigger_kind") WHERE "trigger_kind" <> 'manual';
 --> statement-breakpoint
 CREATE INDEX "routine_runs_org_routine_created_index" ON "routine_runs" USING btree ("org_id", "routine_id", "created_at" DESC);
 --> statement-breakpoint

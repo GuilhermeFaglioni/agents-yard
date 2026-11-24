@@ -7,9 +7,11 @@ import { EngineError } from './types';
 
 type CronField = { values: Set<number>; wildcard: boolean };
 function parseField(source: string, min: number, max: number, sunday = false): CronField {
+  if (!source || source.startsWith('/') || source.startsWith('-')) throw new Error('Invalid cron field');
   const values = new Set<number>();
   const wildcard = source === '*';
   for (const part of source.split(',')) {
+    if (!part || part.split('/').length > 2) throw new Error('Invalid cron component');
     const [rawRangeStep, stepText] = part.split('/');
     const rangeStep = rawRangeStep ?? '';
     const step = stepText === undefined ? 1 : Number(stepText);
@@ -19,7 +21,7 @@ function parseField(source: string, min: number, max: number, sunday = false): C
     if (rangeStep === '*') { start = min; end = max; }
     else if (rangeStep.includes('-')) {
       const pieces = rangeStep.split('-').map(Number);
-      if (pieces.length !== 2) throw new Error('Invalid cron range');
+      if (pieces.length !== 2 || pieces.some((piece) => !Number.isInteger(piece))) throw new Error('Invalid cron range');
       [start, end] = pieces as [number, number];
     } else {
       start = Number(rangeStep);
@@ -54,26 +56,41 @@ export function presetCron(preset: RoutinePreset): string {
   return `${preset.minute} ${preset.hour} * * ${preset.dayOfWeek}`;
 }
 
-function localParts(date: Date, timezone: string) {
-  const parts = new Intl.DateTimeFormat('en-US', { timeZone: timezone, year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', weekday: 'short', hourCycle: 'h23' }).formatToParts(date);
-  const get = (type: string) => parts.find((part) => part.type === type)?.value ?? '';
-  return { minute: Number(get('minute')), hour: Number(get('hour')), day: Number(get('day')), month: Number(get('month')), year: Number(get('year')), weekday: ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].indexOf(get('weekday')) };
-}
-
 /** Finds the next matching minute in the supplied IANA zone; repeated wall-clock times use the first UTC occurrence. */
 export function nextCronOccurrence(expression: string, timezone: string, after: Date): Date {
-  const [minute, hour, day, month, weekday] = parseCron(expression);
-  try { new Intl.DateTimeFormat('en-US', { timeZone: timezone }).format(after); }
+  let parsed: ReturnType<typeof parseCron>;
+  try { parsed = parseCron(expression); }
+  catch { throw new EngineError('ValidationError', 'Invalid cron expression'); }
+  const [minute, hour, day, month, weekday] = parsed;
+  let formatter: Intl.DateTimeFormat;
+  try { formatter = new Intl.DateTimeFormat('en-US', { timeZone: timezone, year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', hourCycle: 'h23' }); formatter.format(after); }
   catch { throw new EngineError('ValidationError', 'Unknown IANA timezone'); }
+  const fields = (date: Date) => {
+    const parts = formatter.formatToParts(date);
+    const get = (type: string) => Number(parts.find((part) => part.type === type)?.value);
+    return { year: get('year'), month: get('month'), day: get('day'), hour: get('hour'), minute: get('minute') };
+  };
   const start = Math.floor(after.getTime() / 60_000) * 60_000 + 60_000;
-  // A valid five-field cron has at least one occurrence within a calendar year.
-  for (let ms = start; ms <= start + 366 * 24 * 60 * 60_000; ms += 60_000) {
-    const local = localParts(new Date(ms), timezone);
-    const dayMatches = day.values.has(local.day);
-    const weekdayMatches = weekday.values.has(local.weekday);
+  const firstLocal = fields(new Date(start));
+  let calendar = new Date(Date.UTC(firstLocal.year, firstLocal.month - 1, firstLocal.day));
+  for (let offset = 0; offset <= 366; offset++, calendar = new Date(calendar.getTime() + 86_400_000)) {
+    const y = calendar.getUTCFullYear(), m = calendar.getUTCMonth() + 1, d = calendar.getUTCDate();
+    const jsWeekday = calendar.getUTCDay();
+    const dayMatches = day.values.has(d), weekdayMatches = weekday.values.has(jsWeekday);
     const calendarMatches = day.wildcard ? weekdayMatches : weekday.wildcard ? dayMatches : dayMatches || weekdayMatches;
-    if (minute.values.has(local.minute) && hour.values.has(local.hour) && month.values.has(local.month) && calendarMatches)
-      return new Date(ms);
+    if (!month.values.has(m) || !calendarMatches) continue;
+    for (const h of hour.values) for (const min of minute.values) {
+      const wallUtc = Date.UTC(y, m - 1, d, h, min);
+      const wallAtUtc = fields(new Date(wallUtc));
+      const offset = Date.UTC(wallAtUtc.year, wallAtUtc.month - 1, wallAtUtc.day, wallAtUtc.hour, wallAtUtc.minute) - wallUtc;
+      const candidate = new Date(wallUtc - offset);
+      const actual = fields(candidate);
+      if (actual.year === y && actual.month === m && actual.day === d && actual.hour === h && actual.minute === min && candidate.getTime() >= start) return candidate;
+      // Some wall times repeat at a fall-back transition. The earlier UTC instance wins.
+      const alternate = new Date(candidate.getTime() - 60 * 60_000);
+      const repeated = fields(alternate);
+      if (repeated.year === y && repeated.month === m && repeated.day === d && repeated.hour === h && repeated.minute === min && alternate.getTime() >= start) return alternate;
+    }
   }
   throw new EngineError('ValidationError', 'Cron has no occurrence in the next year');
 }
@@ -99,7 +116,9 @@ async function dispatchRoutineRun(deps: Pick<EngineDeps, 'db' | 'queue' | 'event
     await deps.events.publish({ type: 'routine.run', orgId: routine.orgId, routineId: routine.id, runId: run.id, taskId: task.id, status: 'created' });
     return { ...run, status: 'created', taskId: task.id };
   } catch (error) {
-    await deps.db.update(schema.routineRuns).set({ status: 'failed', errorCode: error instanceof Error ? error.name : 'unknown', finishedAt: now }).where(eq(schema.routineRuns.id, run.id));
+    const attempts = run.attempts + 1;
+    const permanent = error instanceof EngineError && ['ValidationError', 'NotFound', 'Forbidden'].includes(error.code);
+    await deps.db.update(schema.routineRuns).set({ status: 'failed', attempts, errorCode: permanent ? `permanent:${error.code}` : error instanceof Error ? error.name : 'unknown', finishedAt: now }).where(eq(schema.routineRuns.id, run.id));
     await deps.events.publish({ type: 'routine.run', orgId: routine.orgId, routineId: routine.id, runId: run.id, taskId: null, status: 'failed' });
     throw error;
   }
@@ -159,21 +178,21 @@ export async function createRoutine(db: Db, input: RoutineCreate, now = new Date
 
 /** Processes the most recent missed occurrence and advances directly to a future run. */
 export async function tickRoutine(deps: Pick<EngineDeps, 'db' | 'queue' | 'events'>, routineId: string, now = new Date()) {
-  const [routine] = await deps.db.select().from(schema.routines).where(and(eq(schema.routines.id, routineId), eq(schema.routines.enabled, true), isNull(schema.routines.deletedAt)));
-  if (!routine || routine.scheduleKind !== 'cron' || !routine.cronExpression || !routine.nextRunAt || routine.nextRunAt > now) return null;
-  let scheduledFor = routine.nextRunAt;
-  for (let count = 0; count < 527_040; count++) {
-    const later = nextCronOccurrence(routine.cronExpression, routine.timezone, scheduledFor);
-    if (later > now) break;
-    scheduledFor = later;
-  }
-  const nextRunAt = nextCronOccurrence(routine.cronExpression, routine.timezone, now);
-  const dayKey = new Intl.DateTimeFormat('en-CA', { timeZone: routine.timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(scheduledFor);
   const run = await deps.db.transaction(async (tx) => {
     const [locked] = await tx.select().from(schema.routines).where(eq(schema.routines.id, routineId)).for('update');
-    if (!locked || !locked.enabled || locked.deletedAt || !locked.nextRunAt || locked.nextRunAt > now) return null;
+    if (!locked || !locked.enabled || locked.deletedAt || locked.scheduleKind !== 'cron' || !locked.cronExpression || !locked.nextRunAt || locked.nextRunAt > now) return null;
+    let scheduledFor = locked.nextRunAt;
+    while (true) {
+      const later = nextCronOccurrence(locked.cronExpression, locked.timezone, scheduledFor);
+      if (later > now) break;
+      scheduledFor = later;
+    }
+    const nextRunAt = nextCronOccurrence(locked.cronExpression, locked.timezone, now);
+    const parts = new Intl.DateTimeFormat('en-US', { timeZone: locked.timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(scheduledFor);
+    const get = (type: string) => parts.find((part) => part.type === type)?.value;
+    const dayKey = `${get('year')}-${get('month')}-${get('day')}`;
     // Compare local dates in SQL to make the daily budget atomic under a row lock.
-    const dayRuns = await tx.execute(sql`select id from routine_runs where routine_id = ${routineId} and (scheduled_for at time zone ${locked.timezone})::date = ${dayKey}::date`);
+    const dayRuns = await tx.execute(sql`select id from routine_runs where routine_id = ${routineId} and status <> 'skipped' and (scheduled_for at time zone ${locked.timezone})::date = ${dayKey}::date`);
     const existingCount = (dayRuns as { rows?: unknown[] }).rows?.length ?? 0;
     const runId = newId();
     const isOverLimit = existingCount >= locked.dailyLimit;
@@ -182,15 +201,16 @@ export async function tickRoutine(deps: Pick<EngineDeps, 'db' | 'queue' | 'event
       status: isOverLimit ? 'skipped' : 'queued', errorCode: isOverLimit ? 'daily_limit' : null,
       triggerKind: 'schedule',
     }).onConflictDoNothing().returning();
-    await tx.update(schema.routines).set({ lastScheduledAt: locked.nextRunAt, nextRunAt, updatedAt: now }).where(eq(schema.routines.id, routineId));
-    return created ?? null;
+    if (!created) return null;
+    await tx.update(schema.routines).set({ lastScheduledAt: scheduledFor, nextRunAt, updatedAt: now }).where(eq(schema.routines.id, routineId));
+    return { run: created, routine: locked };
   });
   if (!run) return run;
-  if (run.status === 'skipped') {
-    await deps.events.publish({ type: 'routine.run', orgId: routine.orgId, routineId: routine.id, runId: run.id, taskId: null, status: 'skipped' });
-    return run;
+  if (run.run.status === 'skipped') {
+    await deps.events.publish({ type: 'routine.run', orgId: run.routine.orgId, routineId: run.routine.id, runId: run.run.id, taskId: null, status: 'skipped' });
+    return run.run;
   }
-  return dispatchRoutineRun(deps, routine, run, now);
+  return dispatchRoutineRun(deps, run.routine, run.run, now);
 }
 
 export async function processTaskDeadlines(deps: Pick<EngineDeps, 'db' | 'events' | 'clock'>, now = new Date()) {
@@ -198,7 +218,7 @@ export async function processTaskDeadlines(deps: Pick<EngineDeps, 'db' | 'events
   const dueSoon = await deps.db.select().from(schema.tasks).where(and(
     isNull(schema.tasks.remindedAt), isNull(schema.tasks.overdueAt),
     sql`${schema.tasks.status} in ('open', 'in_progress', 'blocked', 'in_review')`,
-    sql`${schema.tasks.dueAt} > ${now}`, sql`${schema.tasks.dueAt} <= ${new Date(now.getTime() + 60 * 60_000)}`,
+    sql`${schema.tasks.dueAt} > ${now}`, sql`${schema.tasks.dueAt} - (${schema.tasks.reminderOffsetMinutes} * interval '1 minute') <= ${now}`,
   ));
   let reminders = 0;
   for (const candidate of dueSoon) {
@@ -230,15 +250,20 @@ export async function processTaskDeadlines(deps: Pick<EngineDeps, 'db' | 'events
       )).returning();
       if (!updated) return null;
       const eventId = await insertTaskEvent(tx, { taskId: updated.id, orgId: updated.orgId, kind: 'overdue', actor: { kind: 'system' }, data: { dueAt: updated.dueAt?.toISOString() } });
-      return { eventId, updated };
+      let notifyMemberId = updated.createdByMemberId;
+      if (!notifyMemberId && updated.originKind === 'routine' && updated.originId) {
+        const [routine] = await tx.select({ createdByMemberId: schema.routines.createdByMemberId }).from(schema.routines).where(and(eq(schema.routines.id, updated.originId), eq(schema.routines.orgId, updated.orgId)));
+        notifyMemberId = routine?.createdByMemberId ?? null;
+      }
+      return { eventId, updated, notifyMemberId };
     });
     if (!outcome) continue;
     escalated++;
     await deps.events.publish({ type: 'task.overdue', orgId: candidate.orgId, channelId: candidate.originChannelId, taskId: candidate.id });
     await deps.events.publish({ type: 'task.updated', orgId: candidate.orgId, channelId: candidate.originChannelId, taskId: candidate.id });
     await deps.events.publish({ type: 'task.event', orgId: candidate.orgId, channelId: candidate.originChannelId, taskId: candidate.id, eventId: outcome.eventId });
-    if (candidate.createdByMemberId)
-      await deps.events.publish({ type: 'notification', orgId: candidate.orgId, memberId: candidate.createdByMemberId, kind: 'task_overdue', channelId: candidate.originChannelId, taskId: candidate.id, title: candidate.title });
+    if (outcome.notifyMemberId)
+      await deps.events.publish({ type: 'notification', orgId: candidate.orgId, memberId: outcome.notifyMemberId, kind: 'task_overdue', channelId: candidate.originChannelId, taskId: candidate.id, title: candidate.title });
   }
   return { reminders, escalated };
 }
@@ -252,13 +277,28 @@ export async function maintenanceTick(deps: EngineDeps, now = new Date()) {
     eq(schema.routines.enabled, true), isNull(schema.routines.deletedAt),
     eq(schema.routines.scheduleKind, 'cron'), sql`${schema.routines.nextRunAt} <= ${now}`,
   ));
-  for (const { id } of due) await tickRoutine(deps, id, now);
+  for (const { id } of due) {
+    try { await tickRoutine(deps, id, now); }
+    catch (error) { console.error('maintenance routine tick failed', { routineId: id, error }); }
+  }
   const pendingRuns = await deps.db.select().from(schema.routineRuns).where(sql`${schema.routineRuns.status} in ('queued', 'failed')`);
   for (const run of pendingRuns) {
-    const [routine] = await deps.db.select().from(schema.routines).where(and(eq(schema.routines.id, run.routineId), eq(schema.routines.orgId, run.orgId)));
-    if (routine && !routine.deletedAt) await dispatchRoutineRun(deps, routine, run, now);
+    try {
+      const [routine] = await deps.db.select().from(schema.routines).where(and(eq(schema.routines.id, run.routineId), eq(schema.routines.orgId, run.orgId)));
+      if (!routine || routine.deletedAt || !routine.enabled) {
+        if (!routine || routine.deletedAt) await deps.db.update(schema.routineRuns).set({ status: 'failed', errorCode: 'permanent:missing_routine', finishedAt: now }).where(eq(schema.routineRuns.id, run.id));
+        continue;
+      }
+      if (run.status === 'failed') {
+        if (run.attempts >= 5 || run.errorCode?.startsWith('permanent:')) continue;
+        const delay = Math.min(60 * 60_000, 60_000 * 2 ** Math.max(0, run.attempts - 1));
+        if (run.finishedAt && run.finishedAt.getTime() + delay > now.getTime()) continue;
+      }
+      await dispatchRoutineRun(deps, routine, run, now);
+    } catch (error) { console.error('maintenance routine run failed', { runId: run.id, routineId: run.routineId, error }); }
   }
-  return processTaskDeadlines(deps, now);
+  try { return await processTaskDeadlines(deps, now); }
+  catch (error) { console.error('maintenance task deadlines failed', { error }); throw error; }
 }
 
 export async function pauseRoutine(db: Db, orgId: string, routineId: string) {
@@ -280,8 +320,11 @@ export async function updateRoutine(db: Db, orgId: string, routineId: string, pa
   if (patch.taskCriteria && (!patch.taskCriteria.length || patch.taskCriteria.length > 20 || patch.taskCriteria.some((value) => !value.trim() || value.length > 500))) throw new EngineError('ValidationError', 'Invalid task criteria');
   if (patch.dailyLimit !== undefined && (!Number.isInteger(patch.dailyLimit) || patch.dailyLimit < 1 || patch.dailyLimit > 1000)) throw new EngineError('ValidationError', 'Daily limit must be 1–1000');
   const cronExpression = patch.cronExpression === undefined ? current.cronExpression : patch.cronExpression;
+  if (current.scheduleKind !== 'cron' && patch.cronExpression !== undefined) throw new EngineError('ValidationError', 'Only cron schedules accept a cron expression');
   if (current.scheduleKind === 'cron' && !cronExpression) throw new EngineError('ValidationError', 'Cron schedule requires an expression');
-  const nextRunAt = current.enabled && cronExpression ? nextCronOccurrence(cronExpression, current.timezone, now) : current.nextRunAt;
+  const nextRunAt = current.enabled && current.scheduleKind === 'cron' && patch.cronExpression !== undefined && cronExpression
+    ? nextCronOccurrence(cronExpression, current.timezone, now)
+    : current.nextRunAt;
   const assignee = patch.assignee;
   if (patch.taskDescription !== undefined && patch.taskDescription.length > 20_000) throw new EngineError('ValidationError', 'Task description is too long');
   if (patch.followUpInterval !== undefined && ![5, 15, 30, 60].includes(patch.followUpInterval)) throw new EngineError('ValidationError', 'Invalid follow-up interval');
@@ -303,7 +346,7 @@ export async function updateRoutine(db: Db, orgId: string, routineId: string, pa
     ...(patch.taskCriteria ? { taskCriteria: patch.taskCriteria.map((value) => value.trim()) } : {}),
     ...(assignee ? { assigneeKind: assignee.kind, assigneeAgentId: assignee.kind === 'agent' ? assignee.id : null, assigneeTeamId: assignee.kind === 'team' ? assignee.id : null } : {}),
     ...(patch.followUp ? { followUp: patch.followUp } : {}), ...(patch.followUpInterval ? { followUpInterval: patch.followUpInterval } : {}),
-    ...(patch.dailyLimit !== undefined ? { dailyLimit: patch.dailyLimit } : {}), ...(cronExpression ? { nextRunAt } : {}), updatedAt: now,
+    ...(patch.dailyLimit !== undefined ? { dailyLimit: patch.dailyLimit } : {}), ...(patch.cronExpression !== undefined && current.scheduleKind === 'cron' ? { nextRunAt } : {}), updatedAt: now,
   }).where(and(eq(schema.routines.id, routineId), eq(schema.routines.orgId, orgId))).returning();
   return updated;
 }
@@ -315,7 +358,7 @@ export async function runRoutineNow(deps: Pick<EngineDeps, 'db' | 'queue' | 'eve
     const [locked] = await tx.select().from(schema.routines).where(eq(schema.routines.id, routineId)).for('update');
     if (!locked || !locked.enabled || locked.deletedAt) throw new EngineError('NotFound', 'Routine not found');
     const dayKey = new Intl.DateTimeFormat('en-CA', { timeZone: locked.timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
-    const existing = await tx.execute(sql`select id from routine_runs where routine_id = ${routineId} and (scheduled_for at time zone ${locked.timezone})::date = ${dayKey}::date`);
+    const existing = await tx.execute(sql`select id from routine_runs where routine_id = ${routineId} and status <> 'skipped' and (scheduled_for at time zone ${locked.timezone})::date = ${dayKey}::date`);
     const count = (existing as { rows?: unknown[] }).rows?.length ?? 0;
     const [created] = await tx.insert(schema.routineRuns).values({
       id: newId(), orgId, routineId, scheduledFor: now, status: count >= locked.dailyLimit ? 'skipped' : 'queued',

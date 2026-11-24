@@ -135,6 +135,7 @@ export type TaskEdit = {
   description?: string;
   criteria?: { id?: string; text: string }[];
   dueAt?: Date | null;
+  reminderOffsetMinutes?: number;
 };
 
 type ValidatedTaskEdit = {
@@ -142,6 +143,7 @@ type ValidatedTaskEdit = {
   description?: string;
   criteria?: { id?: string; text: string }[];
   dueAt?: Date | null;
+  reminderOffsetMinutes?: number;
 };
 
 /** Validate user-controlled task fields without assigning server-owned IDs. */
@@ -238,6 +240,11 @@ export function validateTaskEdit(input: TaskEdit): ValidatedTaskEdit {
     if (input.dueAt !== null && (!(input.dueAt instanceof Date) || Number.isNaN(input.dueAt.getTime())))
       throw new EngineError('ValidationError', 'Due date must be a valid timestamp');
     edit.dueAt = input.dueAt;
+  }
+  if (input.reminderOffsetMinutes !== undefined) {
+    if (!Number.isInteger(input.reminderOffsetMinutes) || input.reminderOffsetMinutes < 1 || input.reminderOffsetMinutes > 10080)
+      throw new EngineError('ValidationError', 'Reminder offset must be 1–10080 minutes');
+    edit.reminderOffsetMinutes = input.reminderOffsetMinutes;
   }
   return edit;
 }
@@ -614,6 +621,7 @@ export async function loadTask(
     completedAt: task.completedAt?.toISOString() ?? null,
     dueAt: task.dueAt?.toISOString() ?? null,
     overdueAt: task.overdueAt?.toISOString() ?? null,
+    reminderOffsetMinutes: task.reminderOffsetMinutes,
     originKind: task.originKind as TaskDTO['originKind'],
     followUp: task.followUp as TaskDTO['followUp'],
     followUpInterval: task.followUpInterval as TaskDTO['followUpInterval'],
@@ -910,6 +918,7 @@ export async function createTask(
       criteria?: string[];
     }[];
     dueAt?: Date | null;
+    reminderOffsetMinutes?: number;
     followUp?: 'live' | 'checkups' | 'result_only';
     followUpInterval?: 5 | 15 | 30 | 60;
     originKind?: 'manual' | 'routine' | 'webhook' | 'app_event' | 'agent';
@@ -924,6 +933,8 @@ export async function createTask(
     throw new EngineError('ValidationError', 'Invalid follow-up mode');
   if (input.followUpInterval && ![5, 15, 30, 60].includes(input.followUpInterval))
     throw new EngineError('ValidationError', 'Invalid follow-up interval');
+  if (input.reminderOffsetMinutes !== undefined && (!Number.isInteger(input.reminderOffsetMinutes) || input.reminderOffsetMinutes < 1 || input.reminderOffsetMinutes > 10080))
+    throw new EngineError('ValidationError', 'Reminder offset must be 1–10080 minutes');
   let originChannelId: string | null | undefined =
     input.originChannelId ?? input.channelId;
   const originMessageId = input.originMessageId ?? input.sourceMessageId;
@@ -1252,6 +1263,7 @@ export async function createTask(
           rootTaskId: item.rootTaskId,
           status: 'in_progress',
           dueAt: item.isRoot ? input.dueAt ?? null : null,
+          reminderOffsetMinutes: item.isRoot ? input.reminderOffsetMinutes ?? 60 : 60,
           followUp: item.isRoot ? input.followUp ?? 'live' : 'live',
           followUpInterval: item.isRoot ? input.followUpInterval ?? 15 : 15,
           originKind: item.isRoot ? input.originKind ?? 'manual' : 'manual',
@@ -3768,7 +3780,9 @@ export async function editTask(
         title: patch.title ?? task.title,
         description: patch.description ?? task.description,
         criteria: criteria ?? task.criteria,
-        ...(patch.dueAt !== undefined ? { dueAt: patch.dueAt, remindedAt: null, overdueAt: null } : {}),
+        ...(patch.dueAt !== undefined ? { dueAt: patch.dueAt } : {}),
+        ...(patch.dueAt !== undefined || patch.reminderOffsetMinutes !== undefined ? { remindedAt: null, overdueAt: null } : {}),
+        ...(patch.reminderOffsetMinutes !== undefined ? { reminderOffsetMinutes: patch.reminderOffsetMinutes } : {}),
         updatedAt: clock(),
         ...(blocked
           ? {

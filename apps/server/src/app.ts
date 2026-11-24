@@ -197,6 +197,7 @@ type Engine = {
       criteria?: string[];
     }[];
     dueAt?: Date | null;
+    reminderOffsetMinutes?: number;
     followUp?: 'live' | 'checkups' | 'result_only';
     followUpInterval?: 5 | 15 | 30 | 60;
   }) => Promise<TaskDTO>;
@@ -421,6 +422,7 @@ const taskCreateInput = z
   .object({
     title: z.string(),
     dueAt: z.string().datetime().nullable().optional(),
+    reminderOffsetMinutes: z.number().int().min(1).max(10080).optional(),
     followUp: z.enum(['live', 'checkups', 'result_only']).optional(),
     followUpInterval: z.union([z.literal(5), z.literal(15), z.literal(30), z.literal(60)]).optional(),
     description: z.string().optional(),
@@ -468,6 +470,7 @@ const taskEditInput = z
   .object({
     title: z.string().trim().min(1).max(200).optional(),
     dueAt: z.string().datetime().nullable().optional(),
+    reminderOffsetMinutes: z.number().int().min(1).max(10080).optional(),
     description: z.string().max(20_000).optional(),
     criteria: z
       .array(
@@ -1633,6 +1636,7 @@ export function createApp({
       criteria: body.data.criteria,
       assignee: body.data.assignee,
       ...(body.data.dueAt !== undefined ? { dueAt: body.data.dueAt ? new Date(body.data.dueAt) : null } : {}),
+      ...(body.data.reminderOffsetMinutes !== undefined ? { reminderOffsetMinutes: body.data.reminderOffsetMinutes } : {}),
       ...(body.data.followUp ? { followUp: body.data.followUp } : {}),
       ...(body.data.followUpInterval ? { followUpInterval: body.data.followUpInterval } : {}),
       ...(body.data.originChannelId
@@ -1744,6 +1748,7 @@ export function createApp({
       memberId: member.id,
       patch: {
         ...(body.data.dueAt !== undefined ? { dueAt: body.data.dueAt ? new Date(body.data.dueAt) : null } : {}),
+        ...(body.data.reminderOffsetMinutes !== undefined ? { reminderOffsetMinutes: body.data.reminderOffsetMinutes } : {}),
         ...(body.data.title !== undefined ? { title: body.data.title } : {}),
         ...(body.data.description !== undefined
           ? { description: body.data.description }

@@ -215,6 +215,7 @@ export type TaskDTO = {
   completedAt: string | null;
   dueAt: string | null;
   overdueAt: string | null;
+  reminderOffsetMinutes: number;
   originKind: 'manual' | 'routine' | 'webhook' | 'app_event' | 'agent';
   followUp: 'live' | 'checkups' | 'result_only';
   followUpInterval: 5 | 15 | 30 | 60;

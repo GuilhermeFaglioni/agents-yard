@@ -211,6 +211,32 @@ describe('server API', () => {
     expect((await app.request(`/api/orgs/${orgId}/routines/${routine.id}/pause`, { method: 'POST', headers: ownerHeaders })).status).toBe(200);
     expect((await app.request(`/api/orgs/${orgId}/routines/${routine.id}/resume`, { method: 'POST', headers: ownerHeaders })).status).toBe(200);
   });
+
+  it('enforces owner-only routine mutations and organization scoping across routine endpoints', async () => {
+    const { db, app } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId, channelId } = await addMemberChannel(db, owner.user.id, { agent: true });
+    const [agent] = await db.select({ id: schema.agents.id }).from(schema.agents).where(eq(schema.agents.orgId, orgId));
+    const member = await createTestSession(db);
+    await db.insert(schema.members).values({ id: newId(), orgId, userId: member.user.id, role: 'member' });
+    const [foreignOrg] = await db.insert(schema.organizations).values({ id: newId(), name: 'Foreign', slug: newId() }).returning();
+    const ownerHeaders = { cookie: owner.cookie, origin: 'http://localhost:3000', 'content-type': 'application/json' };
+    const memberHeaders = { ...ownerHeaders, cookie: member.cookie };
+    const create = await app.request(`/api/orgs/${orgId}/routines`, { method: 'POST', headers: ownerHeaders, body: JSON.stringify({ name: 'Routine', owner: { kind: 'agent', id: agent!.id }, scheduleKind: 'app_event', destinationChannelId: channelId, taskTitle: 'Task', taskCriteria: ['Done'], assignee: { kind: 'agent', id: agent!.id } }) });
+    const { routine } = await create.json() as { routine: { id: string } };
+    const path = `/api/orgs/${orgId}/routines/${routine.id}`;
+    const memberRequests: [string, string, string?][] = [
+      ['GET', path], ['PATCH', path, '{}'], ['DELETE', path], ['POST', `${path}/pause`], ['POST', `${path}/resume`], ['POST', `${path}/run`], ['GET', `${path}/runs`],
+    ];
+    for (const [method, url, body] of memberRequests) {
+      const response = await app.request(url, { method, headers: memberHeaders, ...(body ? { body } : {}) });
+      expect(response.status).toBe(method === 'GET' ? 200 : 403);
+    }
+    for (const [method, suffix, body] of [['GET', '', undefined], ['PATCH', '', '{}'], ['DELETE', '', undefined], ['POST', '/pause', undefined], ['POST', '/resume', undefined], ['POST', '/run', undefined], ['GET', '/runs', undefined]] as const) {
+      const response = await app.request(`/api/orgs/${foreignOrg!.id}/routines/${routine.id}${suffix}`, { method, headers: ownerHeaders, ...(body ? { body } : {}) });
+      expect(response.status).toBe(403);
+    }
+  });
   it('installs a trusted CLI with agent links and exposes linkedAgentIds', async () => {
     const previousKey = process.env.SECRETS_KEY;
     process.env.SECRETS_KEY = Buffer.alloc(32, 17).toString('base64');
