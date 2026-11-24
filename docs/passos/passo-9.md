@@ -17,11 +17,11 @@ correção humana ("não faça isso de novo"), com skills próprias e acompanham
 | Aprendizado ("não faça isso de novo") | Ao negar uma aprovação ou responder a um agente, a pessoa pode marcar **"Lembrar como regra"**; o agente também ganha a ferramenta `add_rule {text}` quando a pessoa pede explicitamente. Regras ficam em `agent_rules` (texto ≤ 500, autor, origem), entram no system prompt como "Regras que você deve seguir" e aparecem na aba Memória (editar/apagar). Diferente da memória livre: regra é ordem do humano, o agente não edita sozinho. Máx. 50 regras por agente. |
 | Skills por agente | Skill = pasta com `SKILL.md` (formato Claude Code) cadastrada na org (subir zip/pasta ou criar no editor). Cada agente escolhe quais usa; o runner monta só as skills do agente (`.claude/skills`). Skills do workspace (passo 7) continuam. |
 | Acompanhamento | Configuração por tarefa (padrão por agente): **ao vivo** (passos aparecem como hoje), **check-ups** (resumo periódico; intervalo escolhido pela pessoa entre 5, 15, 30 ou 60 min, padrão 15) ou **só resultado** (apenas a mensagem final, impedimento ou aprovação). Aprovações sempre aparecem. |
-| Telas | Lateral ganha **Rotinas** (lista, criar/editar, histórico de disparos e entregas de webhook). Aba **Regras** e **Skills** no painel do agente. Campo prazo e acompanhamento no formulário de tarefa. Wireframe novo em `docs/design/wireframes/09-rotinas-regras.html` antes da UI. |
+| Telas | Lateral ganha **Rotinas** (lista, criar/editar, histórico de disparos e entregas de webhook). Aba **Regras** e **Skills** no painel do agente. Campo prazo e acompanhamento no formulário de tarefa. Wireframe em `docs/design/wireframes/10-rotinas-regras.html` antes da UI. |
 | Protocolo | v10: `turn.rules[]`, `turn.skills[]`, `turn.followUp` (modo de acompanhamento). Runner v9 recusado no `hello`. |
 
 ## Fatias (proposta)
-0. **Contratos + wireframe** (orquestrador + Sonnet): `docs/specs/passo-9/00-contratos.md`, wireframe 09.
+0. **Contratos + wireframe** (orquestrador + Sonnet): `docs/specs/passo-9/00-contratos.md`, wireframe 10.
 1. **01 rotinas + prazos back** (Luna): modelo, cron, criação de tarefa, `dueAt`, lembretes, escalonamento.
 2. **02 webhooks + eventos back** (Luna): rota, HMAC, filtro, taxa, registro de entregas, contexto não confiável; gatilhos por evento interno com proteção contra laço.
 3. **03 regras + skills + acompanhamento back/runner** (Luna): `agent_rules`, `add_rule`, skills por agente, protocolo v10, modo de acompanhamento.
