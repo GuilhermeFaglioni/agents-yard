@@ -20,6 +20,7 @@ import {
 import { loadMessage, loadRun } from './dto';
 import { createRunHandlers } from './execute-run';
 import { createPostMessage } from './post-message';
+import { createRoutine, deleteRoutine, listRoutines, maintenanceTick, pauseRoutine, processTaskDeadlines, resumeRoutine, runRoutineNow, tickRoutine, updateRoutine } from './routines';
 import {
   cancelTask,
   commentOnTask,
@@ -135,6 +136,16 @@ export function createEngine(deps: EngineDeps) {
       reviewTask(taskDeps, input),
     resumeTask: (input: Parameters<typeof resumeTask>[1]) =>
       resumeTask(deps, input),
+    createRoutine: (input: Parameters<typeof createRoutine>[1], now?: Date) => createRoutine(deps.db, input, now ?? deps.clock?.()),
+    listRoutines: (orgId: string) => listRoutines(deps.db, orgId),
+    updateRoutine: (orgId: string, routineId: string, patch: Parameters<typeof updateRoutine>[3]) => updateRoutine(deps.db, orgId, routineId, patch, deps.clock?.()),
+    runRoutineNow: (orgId: string, routineId: string, now?: Date) => runRoutineNow(deps, orgId, routineId, now ?? deps.clock?.()),
+    tickRoutine: (routineId: string, now?: Date) => tickRoutine(deps, routineId, now ?? deps.clock?.()),
+    pauseRoutine: (orgId: string, routineId: string) => pauseRoutine(deps.db, orgId, routineId),
+    resumeRoutine: (orgId: string, routineId: string, now?: Date) => resumeRoutine(deps.db, orgId, routineId, now ?? deps.clock?.()),
+    deleteRoutine: (orgId: string, routineId: string) => deleteRoutine(deps.db, orgId, routineId),
+    processTaskDeadlines: (now?: Date) => processTaskDeadlines(deps, now ?? deps.clock?.()),
+    maintenanceTick: (now?: Date) => maintenanceTick(deps, now ?? deps.clock?.()),
     listTasks: (input: Parameters<typeof listTasks>[1]) =>
       listTasks(deps.db, input),
     loadTask: (orgId: string, taskId: string) =>
@@ -167,6 +178,8 @@ export {
   updateChannel,
 } from './channels';
 export { formatStepSummary } from './execute-run';
+export { createRoutine as createRoutineRecord, deleteRoutine, listRoutines, maintenanceTick, nextCronOccurrence, pauseRoutine, presetCron, processTaskDeadlines, resumeRoutine, runRoutineNow, tickRoutine, updateRoutine } from './routines';
+export type { RoutineCreate, RoutinePreset } from './routines';
 export {
   createAuthorizationUrl,
   discoverOAuth,

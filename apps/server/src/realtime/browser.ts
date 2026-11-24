@@ -554,6 +554,13 @@ export function createBrowserRealtime({
         return;
       }
       if (
+        reference.type === 'routine.updated' ||
+        reference.type === 'routine.run'
+      ) {
+        await sendToOrg(reference.orgId, async () => JSON.stringify(reference));
+        return;
+      }
+      if (
         reference.type === 'mcp_server.updated' ||
         reference.type === 'mcp_server.deleted' ||
         reference.type === 'mcp_oauth.updated' ||
@@ -634,11 +641,12 @@ export function createBrowserRealtime({
       }
       if (
         reference.type === 'task.updated' ||
+        reference.type === 'task.overdue' ||
         reference.type === 'task.event'
       ) {
         await enqueue(`task:${reference.taskId}`, async () =>
           sendToTask(reference.orgId, reference.taskId, async () => {
-            if (reference.type === 'task.updated') {
+            if (reference.type === 'task.updated' || reference.type === 'task.overdue') {
               const task = await ignoreMissing(async () =>
                 engine.loadTask?.(reference.orgId, reference.taskId),
               );

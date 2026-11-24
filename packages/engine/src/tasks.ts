@@ -134,12 +134,14 @@ export type TaskEdit = {
   title?: string;
   description?: string;
   criteria?: { id?: string; text: string }[];
+  dueAt?: Date | null;
 };
 
 type ValidatedTaskEdit = {
   title?: string;
   description?: string;
   criteria?: { id?: string; text: string }[];
+  dueAt?: Date | null;
 };
 
 /** Validate user-controlled task fields without assigning server-owned IDs. */
@@ -231,6 +233,11 @@ export function validateTaskEdit(input: TaskEdit): ValidatedTaskEdit {
         'Each acceptance criterion must be 1–500 characters',
       );
     edit.criteria = criteria;
+  }
+  if (input.dueAt !== undefined) {
+    if (input.dueAt !== null && (!(input.dueAt instanceof Date) || Number.isNaN(input.dueAt.getTime())))
+      throw new EngineError('ValidationError', 'Due date must be a valid timestamp');
+    edit.dueAt = input.dueAt;
   }
   return edit;
 }
@@ -605,6 +612,11 @@ export async function loadTask(
     createdAt: task.createdAt.toISOString(),
     updatedAt: task.updatedAt.toISOString(),
     completedAt: task.completedAt?.toISOString() ?? null,
+    dueAt: task.dueAt?.toISOString() ?? null,
+    overdueAt: task.overdueAt?.toISOString() ?? null,
+    originKind: task.originKind as TaskDTO['originKind'],
+    followUp: task.followUp as TaskDTO['followUp'],
+    followUpInterval: task.followUpInterval as TaskDTO['followUpInterval'],
     subtasks,
     progress: {
       done: subtasks.filter(({ status }) => status === 'done').length,
@@ -874,6 +886,7 @@ export async function createTask(
     db: Db;
     queue: EngineDeps['queue'];
     events: TaskEventPublisher;
+    clock?: () => Date;
   },
   input: {
     orgId: string;
@@ -896,9 +909,21 @@ export async function createTask(
       assignee: { kind: 'agent' | 'team' | 'member'; id: string };
       criteria?: string[];
     }[];
+    dueAt?: Date | null;
+    followUp?: 'live' | 'checkups' | 'result_only';
+    followUpInterval?: 5 | 15 | 30 | 60;
+    originKind?: 'manual' | 'routine' | 'webhook' | 'app_event' | 'agent';
+    originId?: string | null;
+    routineRunId?: string;
   },
 ): Promise<TaskDTO> {
   const draft = validateTaskDraft(input);
+  if (input.dueAt !== undefined && input.dueAt !== null && Number.isNaN(input.dueAt.getTime()))
+    throw new EngineError('ValidationError', 'Due date must be a valid timestamp');
+  if (input.followUp && !['live', 'checkups', 'result_only'].includes(input.followUp))
+    throw new EngineError('ValidationError', 'Invalid follow-up mode');
+  if (input.followUpInterval && ![5, 15, 30, 60].includes(input.followUpInterval))
+    throw new EngineError('ValidationError', 'Invalid follow-up interval');
   let originChannelId: string | null | undefined =
     input.originChannelId ?? input.channelId;
   const originMessageId = input.originMessageId ?? input.sourceMessageId;
@@ -925,6 +950,15 @@ export async function createTask(
       ? { kind: 'member', id: input.author.memberId }
       : { kind: 'agent', id: input.author.agentId };
   const result = await deps.db.transaction(async (tx) => {
+    if (input.routineRunId) {
+      const [routineRun] = await tx.select().from(schema.routineRuns).where(eq(schema.routineRuns.id, input.routineRunId)).for('update');
+      if (!routineRun) throw new EngineError('ValidationError', 'Routine run does not exist');
+      const [existingTask] = await tx.select({ id: schema.tasks.id }).from(schema.tasks).where(eq(schema.tasks.routineRunId, input.routineRunId));
+      if (existingTask) {
+        await tx.update(schema.routineRuns).set({ status: 'created', taskId: existingTask.id, finishedAt: (deps.clock ?? (() => new Date()))() }).where(eq(schema.routineRuns.id, input.routineRunId));
+        return { taskId: existingTask.id, changes: [] };
+      }
+    }
     const authorRows =
       input.author.kind === 'member'
         ? await tx
@@ -1217,6 +1251,12 @@ export async function createTask(
           parentTaskId: item.parentTaskId,
           rootTaskId: item.rootTaskId,
           status: 'in_progress',
+          dueAt: item.isRoot ? input.dueAt ?? null : null,
+          followUp: item.isRoot ? input.followUp ?? 'live' : 'live',
+          followUpInterval: item.isRoot ? input.followUpInterval ?? 15 : 15,
+          originKind: item.isRoot ? input.originKind ?? 'manual' : 'manual',
+          originId: item.isRoot ? input.originId ?? null : null,
+          routineRunId: item.isRoot ? input.routineRunId ?? null : null,
         })
         .returning();
       if (!task) throw new Error('Task was not created');
@@ -1348,6 +1388,9 @@ export async function createTask(
         rootTaskId: parentTask ? rootTaskId : taskId,
         isRoot: false,
       });
+    }
+    if (input.routineRunId) {
+      await tx.update(schema.routineRuns).set({ status: 'created', taskId, finishedAt: (deps.clock ?? (() => new Date()))() }).where(eq(schema.routineRuns.id, input.routineRunId));
     }
     return { taskId, changes };
   });
@@ -3725,6 +3768,7 @@ export async function editTask(
         title: patch.title ?? task.title,
         description: patch.description ?? task.description,
         criteria: criteria ?? task.criteria,
+        ...(patch.dueAt !== undefined ? { dueAt: patch.dueAt, remindedAt: null, overdueAt: null } : {}),
         updatedAt: clock(),
         ...(blocked
           ? {

@@ -157,6 +157,7 @@ export type TaskEventKind =
   | 'commented'
   | 'canceled'
   | 'reminded'
+  | 'overdue'
   | 'edited'
   | 'waiting_children'
   | 'message_sent'
@@ -212,6 +213,11 @@ export type TaskDTO = {
   createdAt: string;
   updatedAt: string;
   completedAt: string | null;
+  dueAt: string | null;
+  overdueAt: string | null;
+  originKind: 'manual' | 'routine' | 'webhook' | 'app_event' | 'agent';
+  followUp: 'live' | 'checkups' | 'result_only';
+  followUpInterval: 5 | 15 | 30 | 60;
   subtasks: {
     id: string;
     title: string;
@@ -262,6 +268,8 @@ export type EngineEvent =
       channelId: string | null;
       taskId: string;
     }
+  | { type: 'task.overdue'; orgId: string; channelId: string | null; taskId: string }
+  | { type: 'routine.run'; orgId: string; routineId: string; runId: string; taskId: string | null; status: 'created' | 'failed' | 'skipped' }
   | {
       type: 'task.event';
       orgId: string;
@@ -293,6 +301,10 @@ export type EngineEvent =
       channelId: string | null;
       taskId: string;
       title: string;
+    }
+  | {
+      type: 'notification'; orgId: string; memberId: string;
+      kind: 'task_due' | 'task_overdue'; channelId: string | null; taskId: string; title: string;
     }
   | {
       type: 'run.updated';
