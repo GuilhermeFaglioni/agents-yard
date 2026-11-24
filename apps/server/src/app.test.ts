@@ -183,6 +183,45 @@ describe('server API', () => {
     expect(response.status).toBe(401);
   });
 
+  it('A8/A9: dispatches a matching task-created event with guarded context and depth', async () => {
+    const { db, app, engine } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId, channelId, memberId } = await addMemberChannel(db, owner.user.id, { agent: true });
+    const [agent] = await db.select().from(schema.agents).where(eq(schema.agents.orgId, orgId));
+    if (!agent) throw new Error('fixture agent not found');
+    const headers = { cookie: owner.cookie, origin: 'http://localhost:3000', 'content-type': 'application/json' };
+    const response = await app.request(`/api/orgs/${orgId}/routines`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        name: 'On task created',
+        owner: { kind: 'agent', id: agent.id },
+        scheduleKind: 'app_event',
+        destinationChannelId: channelId,
+        taskTitle: 'Handle app event',
+        taskCriteria: ['Review the source task'],
+        assignee: { kind: 'agent', id: agent.id },
+        eventFilter: { events: ['task.created'], agentId: agent.id },
+      }),
+    });
+    expect(response.status).toBe(201);
+
+    await engine.createTask({
+      orgId,
+      author: { kind: 'member', memberId },
+      title: 'Source task',
+      description: 'Source task details',
+      criteria: ['Source is complete'],
+      assignee: { kind: 'agent', id: agent.id },
+    });
+    await engine.maintenanceTick(new Date('2026-11-24T12:00:00.000Z'));
+
+    const generated = await db.select().from(schema.tasks).where(eq(schema.tasks.title, 'Handle app event'));
+    expect(generated).toHaveLength(1);
+    expect(generated[0]).toMatchObject({ originKind: 'app_event', eventDepth: 1 });
+    expect(generated[0]?.eventContext).toContain('Source task');
+  });
+
   it('returns HTTP 400 for invalid routine cron expressions and timezone values', async () => {
     const { db, app } = await fixture();
     const owner = await createTestSession(db);
