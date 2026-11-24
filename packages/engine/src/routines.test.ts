@@ -17,6 +17,24 @@ describe('routines schedules', () => {
     ).toEqual(new Date('2024-11-03T14:00:00.000Z'));
   });
 
+  it('returns the earliest matching hour and minute regardless of cron token order', () => {
+    expect(
+      nextCronOccurrence('30,0 14,9 * * *', 'UTC', new Date('2024-01-01T00:00:00.000Z')),
+    ).toEqual(new Date('2024-01-01T09:00:00.000Z'));
+  });
+
+  it('returns the first UTC instance of a repeated wall-clock time', () => {
+    expect(
+      nextCronOccurrence('0 2 * * *', 'Europe/Berlin', new Date('2024-10-26T23:30:00.000Z')),
+    ).toEqual(new Date('2024-10-27T00:00:00.000Z'));
+    expect(
+      nextCronOccurrence('15 2 * * *', 'Europe/Berlin', new Date('2024-10-27T00:20:00.000Z')),
+    ).toEqual(new Date('2024-10-27T01:15:00.000Z'));
+    expect(
+      nextCronOccurrence('15,30 2 * * *', 'Europe/Berlin', new Date('2024-10-27T00:20:00.000Z')),
+    ).toEqual(new Date('2024-10-27T00:30:00.000Z'));
+  });
+
   it('A1: rejects invalid cron expressions and unknown IANA zones', () => {
     expect(() => nextCronOccurrence('0 9 * *', 'UTC', new Date())).toThrow();
     expect(() => nextCronOccurrence('0 9 * * *', 'Mars/Olympus', new Date())).toThrow();
@@ -27,6 +45,20 @@ describe('routines schedules', () => {
       expect(() => nextCronOccurrence(expression, 'UTC', new Date('2024-01-01T00:00:00Z'))).toThrow();
     }
   });
+
+  it('rejects non-decimal numeric cron tokens', () => {
+    for (const expression of [
+      '1,-5 * * * *',
+      '1,/5 * * * *',
+      '0x5 * * * *',
+      '+5 * * * *',
+      '1e1 * * * *',
+      '*/0x2 * * * *',
+      '0 1-0x5 * * *',
+    ]) {
+      expect(() => nextCronOccurrence(expression, 'UTC', new Date('2024-01-01T00:00:00Z'))).toThrow();
+    }
+  });
 });
 
 import { schema } from '@agents-yard/db';
@@ -34,6 +66,36 @@ import { eq } from 'drizzle-orm';
 import { createEngineFixture } from './test-utils';
 
 describe('routine dispatch and deadlines', () => {
+  it('rejects cron expressions on non-cron schedules', async () => {
+    const f = await createEngineFixture();
+    try {
+      await expect(f.engine.createRoutine({
+        name: 'Event routine', owner: { kind: 'agent', id: f.yardieId }, createdByMemberId: f.memberId,
+        scheduleKind: 'app_event', cronExpression: 'not a cron', taskTitle: 'Do it', taskCriteria: ['Done'],
+        assignee: { kind: 'agent', id: f.yardieId },
+      })).rejects.toMatchObject({ code: 'ValidationError' });
+    } finally { await f.close(); }
+  });
+
+  it('validates cron changes on paused routines without persisting invalid values', async () => {
+    const f = await createEngineFixture();
+    try {
+      const now = new Date('2024-01-01T08:00:00.000Z');
+      const routine = await f.engine.createRoutine({
+        name: 'Paused cron', owner: { kind: 'agent', id: f.yardieId }, createdByMemberId: f.memberId,
+        scheduleKind: 'cron', cronExpression: '0 9 * * *', taskTitle: 'Do it', taskCriteria: ['Done'],
+        assignee: { kind: 'agent', id: f.yardieId },
+      }, now);
+      await f.engine.pauseRoutine(f.orgId, routine.id);
+
+      await expect(f.engine.updateRoutine(f.orgId, routine.id, { cronExpression: 'not a cron' }))
+        .rejects.toMatchObject({ code: 'ValidationError' });
+      const [persisted] = await f.db.select().from(schema.routines).where(eq(schema.routines.id, routine.id));
+      expect(persisted?.cronExpression).toBe('0 9 * * *');
+      expect(persisted?.nextRunAt).toBeNull();
+    } finally { await f.close(); }
+  });
+
   it('A2/A4: catches up only the latest missed occurrence and creates a normal task with routine origin', async () => {
     const f = await createEngineFixture();
     try {
@@ -53,6 +115,53 @@ describe('routine dispatch and deadlines', () => {
       expect(task).toMatchObject({ originKind: 'routine', originId: routine.id, title: 'Summarize', status: 'in_progress' });
       expect(f.queue.jobs).toHaveLength(1);
       expect(await f.engine.tickRoutine(routine.id, new Date('2024-03-04T15:00:00.000Z'))).toBeNull();
+    } finally { await f.close(); }
+  });
+
+  it('catches up a frequent schedule after a long outage without replaying every missed minute', async () => {
+    const f = await createEngineFixture();
+    try {
+      const start = new Date('2024-01-01T00:00:00.000Z');
+      const now = new Date('2024-03-01T00:00:00.000Z');
+      const routine = await f.engine.createRoutine({
+        name: 'Frequent schedule', owner: { kind: 'agent', id: f.yardieId }, createdByMemberId: f.memberId,
+        scheduleKind: 'cron', cronExpression: '* * * * *', taskTitle: 'Do it', taskCriteria: ['Done'],
+        assignee: { kind: 'agent', id: f.yardieId },
+      }, start);
+
+      const began = performance.now();
+      const result = await f.engine.tickRoutine(routine.id, now);
+      const elapsed = performance.now() - began;
+
+      expect(result?.status).toBe('created');
+      expect(result?.scheduledFor).toEqual(new Date('2024-03-01T00:00:00.000Z'));
+      const [persisted] = await f.db.select().from(schema.routines).where(eq(schema.routines.id, routine.id));
+      expect(persisted?.nextRunAt).toEqual(new Date('2024-03-01T00:01:00.000Z'));
+      expect(elapsed).toBeLessThan(2_000);
+    } finally { await f.close(); }
+  });
+
+  it('dispatches a manual run using the row read under the lock', async () => {
+    const f = await createEngineFixture();
+    try {
+      const routine = await f.engine.createRoutine({
+        name: 'Locked row', owner: { kind: 'agent', id: f.yardieId }, createdByMemberId: f.memberId,
+        scheduleKind: 'app_event', taskTitle: 'Before lock', taskCriteria: ['Done'],
+        assignee: { kind: 'agent', id: f.yardieId },
+      });
+      const transaction = f.db.transaction.bind(f.db);
+      let changed = false;
+      f.db.transaction = (async (callback: Parameters<typeof f.db.transaction>[0], ...args: unknown[]) => {
+        if (!changed) {
+          changed = true;
+          await f.db.update(schema.routines).set({ taskTitle: 'After lock read' }).where(eq(schema.routines.id, routine.id));
+        }
+        return (transaction as (...values: unknown[]) => Promise<unknown>)(callback, ...args);
+      }) as typeof f.db.transaction;
+
+      const result = await f.engine.runRoutineNow(f.orgId, routine.id);
+      const [task] = await f.db.select().from(schema.tasks).where(eq(schema.tasks.id, result!.taskId!));
+      expect(task?.title).toBe('After lock read');
     } finally { await f.close(); }
   });
 
