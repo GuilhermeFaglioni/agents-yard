@@ -2184,7 +2184,10 @@ export function createRunHandlers({
           name: skill.name,
           whenToUse: skill.whenToUse,
           files: [
-            { path: 'SKILL.md', content: skill.instructionsMarkdown },
+            {
+              path: 'SKILL.md',
+              content: `---\nname: ${JSON.stringify(skill.name)}\ndescription: ${JSON.stringify(skill.whenToUse)}\n---\n\n${skill.instructionsMarkdown}`,
+            },
             ...files.map(({ name, content }) => ({
               path: name,
               content: Buffer.from(content).toString('utf8'),
