@@ -161,11 +161,14 @@ org. No início do turno servidor resolve vínculos e envia somente as skills ex
 associadas ao agente mais skills workspace/team elegíveis já existentes; runner monta sob
 `.claude/skills` em um caminho estável e privado por sessão em
 `RUNNER_HOME/run/skills/<org>/<agent>/<session>`. O system prompt lista os caminhos dos arquivos e
-o agente os lê sob demanda com `Read`; eles não são descobertos automaticamente nem adicionados
-com `--add-dir`. O sandbox permite leitura somente nesse caminho da sessão e bloqueia escrita.
-Skills nunca são materializadas em workDirs compartilhados. O runner limpa árvores antigas
-`.claude/skills` do workDir ao iniciar e terminar turnos para remover materializações de versões
-anteriores. Skills explicitamente vinculadas ao agente têm prioridade no orçamento de 1 MiB; as
+o agente os lê sob demanda com `Read`; não há descoberta automática (`--disable-slash-commands`).
+A raiz da sessão entra em `--add-dir` porque `--restricted` só permite ferramentas de arquivo em
+diretórios de trabalho; escrita continua negada porque o runner usa `--permission-mode
+manual|dontAsk` com `--permission-prompts host` (todo Write/Edit passa pelo gateway, que nega
+escrita nessa raiz) e o sandbox nega escrita via Bash. O sandbox permite leitura somente nesse
+caminho da sessão. Skills nunca são materializadas em workDirs, e o runner não toca em
+`.claude/skills` de workDirs (skills versionadas do projeto são preservadas); nenhuma versão
+publicada materializou skills em workDir, então não há limpeza legada. Skills explicitamente vinculadas ao agente têm prioridade no orçamento de 1 MiB; as
 demais são consideradas por ID. Skills omitidas por tamanho são informadas no system prompt e
 registradas no passo de contexto do run. Os anexos de skills workspace/team legadas podem ter até
 10 MiB na API, mas só entram no turno se atenderem aos limites de montagem. Conteúdo da skill não
