@@ -4,7 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"encoding/base64"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -37,7 +37,9 @@ type brainTurnWire struct {
 	Tools           []string                     `json:"tools,omitempty"`
 	CWD             string                       `json:"cwd"`
 	AddDirs         []string                     `json:"addDirs,omitempty"`
+	Rules           []ruleWire                   `json:"rules,omitempty"`
 	Skills          []skillWire                  `json:"skills,omitempty"`
+	FollowUp        followUpWire                 `json:"followUp"`
 	McpServers      []mcpServerWire              `json:"mcpServers,omitempty"`
 	Env             map[string]map[string]string `json:"env,omitempty"`
 	CliTools        []cliToolWire                `json:"cliTools,omitempty"`
@@ -69,16 +71,24 @@ type trustedToolsWire struct {
 }
 
 type skillWire struct {
-	ID                   string          `json:"id"`
-	Name                 string          `json:"name"`
-	WhenToUse            string          `json:"whenToUse"`
-	InstructionsMarkdown string          `json:"instructionsMarkdown"`
-	Files                []skillFileWire `json:"files"`
+	ID        string          `json:"id"`
+	Name      string          `json:"name"`
+	WhenToUse string          `json:"whenToUse"`
+	Files     []skillFileWire `json:"files"`
 }
 
 type skillFileWire struct {
-	Name          string `json:"name"`
-	ContentBase64 string `json:"contentBase64"`
+	Path    string `json:"path"`
+	Content string `json:"content"`
+}
+
+type ruleWire struct {
+	ID   string `json:"id"`
+	Text string `json:"text"`
+}
+type followUpWire struct {
+	Mode            string `json:"mode"`
+	IntervalMinutes int    `json:"intervalMinutes"`
 }
 
 type brainAgentWire struct {
@@ -210,6 +220,7 @@ type turnError struct {
 
 var validHandle = regexp.MustCompile(`^[a-z0-9_]{2,32}$`)
 var validExternalMCPName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.-]{0,99}$`)
+var safePrivateSkillsPathID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 
 func validExternalMCPServerName(name string) bool {
 	return validExternalMCPName.MatchString(name) && !strings.EqualFold(name, "yard")
@@ -267,6 +278,11 @@ func runTurnWithTimeoutAndMCPAndMigration(ctx context.Context, turn brainTurnWir
 }
 
 func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn brainTurnWire, emit func(brainEvent) error, idleTimeout time.Duration, exchange func(context.Context, string, string, any, string) (json.RawMessage, error), migration func(workspace.MigrationWarning) error, authorize cliAuthorize) turnResult {
+	unlockSession, lockErr := runnerSessionTurns.acquire(ctx, turn.SessionKey)
+	if lockErr != nil {
+		return failTurn("canceled", "turn canceled while waiting for session", false)
+	}
+	defer unlockSession()
 	secretValues := collectTurnSecrets(turn)
 	originalEmit := emit
 	emit = func(event brainEvent) error {
@@ -294,8 +310,7 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 	var err error
 	var addDirs []string
 	var taskDirs []string
-	skillDirs := map[string]struct{}{}
-	eligibleSkillIDs := map[string]struct{}{}
+	var privateSkillsRoot string
 	if turn.OrgID != "" {
 		runnerHome := os.Getenv("RUNNER_HOME")
 		if runnerHome == "" {
@@ -303,9 +318,6 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 		}
 		if turn.Verify && len(turn.Skills) > 0 {
 			return failTurn("protocol", "verify cannot mount persistent skills", false)
-		}
-		for _, skill := range turn.Skills {
-			eligibleSkillIDs[skill.ID] = struct{}{}
 		}
 		if turn.Verify {
 			// Verification must not prepare, chmod, migrate, or prune anything in the
@@ -333,8 +345,14 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 			}
 			turn.Prompt = rewriteVerifyPaths(turn.Prompt, runnerHomeAbs, verifyDir, turn.VerifyRoots)
 		} else {
-			if err := workspace.PruneSkills(runnerHome, turn.OrgID, eligibleSkillIDs); err != nil {
-				return failTurn("protocol", err.Error(), false)
+			var totalSkillBytes int
+			for _, skill := range turn.Skills {
+				for _, file := range skill.Files {
+					totalSkillBytes += len(file.Content)
+					if totalSkillBytes > 1024*1024 {
+						return failTurn("protocol", "turn skills exceed 1 MiB", false)
+					}
+				}
 			}
 			var warning *workspace.MigrationWarning
 			workDir, addDirs, taskDirs, warning, err = workspace.PrepareExecution(
@@ -348,31 +366,27 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 					return failTurn("unknown", "could not report agent folder migration conflict", true)
 				}
 			}
-			for _, skill := range turn.Skills {
-				files := make([]workspace.SkillFile, 0, len(skill.Files))
-				for _, file := range skill.Files {
-					if len(file.ContentBase64) > 13_981_016 {
-						return failTurn("protocol", "skill attachment exceeds 10 MiB", false)
-					}
-					contents, err := base64.StdEncoding.Strict().DecodeString(file.ContentBase64)
-					if err != nil {
-						return failTurn("protocol", "skill attachment is not valid base64", false)
-					}
-					files = append(files, workspace.SkillFile{Name: file.Name, Contents: contents})
-				}
-				skillDir, err := workspace.MaterializeSkill(
-					runnerHome,
-					turn.OrgID,
-					skill.ID,
-					skill.InstructionsMarkdown,
-					files,
+			if len(turn.Skills) > 0 {
+				privateSkillsRoot, err = createPrivateSessionSkillsDirectory(
+					runnerHome, turn.OrgID, turn.Agent.ID, turn.SessionKey,
 				)
 				if err != nil {
 					return failTurn("protocol", err.Error(), false)
 				}
-				addDirs = append(addDirs, skillDir)
-				skillDirs[skillDir] = struct{}{}
+				if err := rebuildPrivateSessionSkills(ctx, privateSkillsRoot, turn.Skills); err != nil {
+					if errors.Is(err, context.DeadlineExceeded) {
+						return failTurn("timeout", "turn timed out while waiting for skills", true)
+					}
+					if errors.Is(err, context.Canceled) {
+						return failTurn("canceled", "turn canceled while waiting for skills", false)
+					}
+					return failTurn("protocol", err.Error(), false)
+				}
+				addDirs = append(addDirs, privateSkillsRoot)
+				defer func() { _ = cleanupPrivateSessionSkills(privateSkillsRoot) }()
 			}
+			turn.Prompt = rewriteTurnSkillPaths(turn.Prompt, privateSkillsRoot, turn.Skills)
+			turn.SystemPrompt = rewriteTurnSkillPaths(turn.SystemPrompt, privateSkillsRoot, turn.Skills)
 		}
 	} else {
 		if len(turn.Skills) > 0 {
@@ -417,9 +431,10 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 		writeDirs = []string{workDir}
 	} else if turnHasWriteTools(turn.Tools) {
 		for _, directory := range addDirs {
-			if _, readOnly := skillDirs[directory]; !readOnly {
-				writeDirs = append(writeDirs, directory)
+			if privateSkillsRoot != "" && directory == privateSkillsRoot {
+				continue
 			}
+			writeDirs = append(writeDirs, directory)
 		}
 	}
 	wrapper, wrapperErr := setupCLIWrappersWithAuthorization(turn, hostCLICredential, authorize, workDir)
@@ -436,9 +451,9 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 	}
 	var sandboxSettingsPath string
 	if turn.Verify {
-		sandboxSettingsPath, err = createVerifySandboxSettingsFile(turn.OrgID, eligibleSkillIDs, writeDirs...)
+		sandboxSettingsPath, err = createVerifySandboxSettingsFile(turn.OrgID, writeDirs...)
 	} else {
-		sandboxSettingsPath, err = createSandboxSettingsFileForTurn(turn, turn.OrgID, eligibleSkillIDs, wrapper, writeDirs...)
+		sandboxSettingsPath, err = createSandboxSettingsFileForTurnWithPrivateDir(turn, turn.OrgID, wrapper, privateSkillsRoot, writeDirs...)
 	}
 	if err != nil {
 		return failTurn("unknown", "could not create sandbox settings file", false)
@@ -462,7 +477,7 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 	if turn.Verify {
 		permissionMode = "dontAsk"
 	}
-	args := []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--setting-sources", "", "--restricted", "--disable-slash-commands", "--no-chrome", "--tools", nativeTools, "--permission-mode", permissionMode, "--permission-prompts", "host"}
+	args := []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--setting-sources", "", "--restricted", "--no-chrome", "--disable-slash-commands", "--tools", nativeTools, "--permission-mode", permissionMode, "--permission-prompts", "host"}
 	if bridge != nil {
 		allowedMcp := []string{"mcp__yard"}
 		trustedIDs := map[string]bool{}
@@ -830,23 +845,155 @@ func validAgentIDPrefix(value string) bool {
 	return true
 }
 
-func createSandboxSettingsFile(orgID string, eligibleSkills map[string]struct{}, allowWritePaths ...string) (string, error) {
-	return createSandboxSettingsFileMode(orgID, eligibleSkills, false, allowWritePaths...)
+func createSandboxSettingsFile(orgID string, allowWritePaths ...string) (string, error) {
+	return createSandboxSettingsFileMode(orgID, "", false, allowWritePaths...)
 }
 
-func createSandboxSettingsFileForTurn(turn brainTurnWire, orgID string, eligibleSkills map[string]struct{}, wrapper *cliWrapperServer, allowWritePaths ...string) (string, error) {
-	return createSandboxSettingsFileModeForTurn(orgID, eligibleSkills, false, wrapper, allowWritePaths...)
+func createPrivateSessionSkillsDirectory(runnerHome, orgID, agentID, sessionKey string) (string, error) {
+	if !safePrivateSkillsPathID.MatchString(orgID) || !safePrivateSkillsPathID.MatchString(agentID) || sessionKey == "" {
+		return "", fmt.Errorf("invalid identity for private session skills")
+	}
+	runnerHome, err := filepath.Abs(runnerHome)
+	if err != nil || hasGlobMeta(runnerHome) {
+		return "", fmt.Errorf("invalid runner home for private session skills")
+	}
+	if err := os.MkdirAll(runnerHome, 0700); err != nil {
+		return "", err
+	}
+	if resolved, err := filepath.EvalSymlinks(runnerHome); err == nil {
+		runnerHome = resolved
+	}
+	runRoot := filepath.Join(runnerHome, "run")
+	if err := os.MkdirAll(runRoot, 0700); err != nil {
+		return "", err
+	}
+	skillsRoot := filepath.Join(runRoot, "skills")
+	orgRoot := filepath.Join(skillsRoot, orgID)
+	agentRoot := filepath.Join(orgRoot, agentID)
+	sessionHash := sha256.Sum256([]byte(sessionKey))
+	sessionRoot := filepath.Join(agentRoot, fmt.Sprintf("session-%x", sessionHash))
+	if hasGlobMeta(sessionRoot) {
+		return "", fmt.Errorf("private session skills path contains glob characters")
+	}
+	for _, directory := range []string{runRoot, skillsRoot, orgRoot, agentRoot, sessionRoot} {
+		if err := ensurePrivateRunnerDirectory(directory); err != nil {
+			return "", err
+		}
+	}
+	return sessionRoot, nil
 }
 
-func createVerifySandboxSettingsFile(orgID string, eligibleSkills map[string]struct{}, allowWritePaths ...string) (string, error) {
-	return createSandboxSettingsFileMode(orgID, eligibleSkills, true, allowWritePaths...)
+func ensurePrivateRunnerDirectory(path string) error {
+	if err := os.Mkdir(path, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+		return err
+	}
+	info, err := os.Lstat(path)
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("unsafe private session skills directory")
+	}
+	return os.Chmod(path, 0700)
 }
 
-func createSandboxSettingsFileMode(orgID string, eligibleSkills map[string]struct{}, verify bool, allowWritePaths ...string) (string, error) {
-	return createSandboxSettingsFileModeForTurn(orgID, eligibleSkills, verify, nil, allowWritePaths...)
+func rebuildPrivateSessionSkills(ctx context.Context, sessionRoot string, skills []skillWire) error {
+	unlock, err := workspace.LockTurnSkills(ctx, sessionRoot)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if err := workspace.CleanTurnSkills(sessionRoot, nil); err != nil {
+		return err
+	}
+	completed := false
+	defer func() {
+		if !completed {
+			_ = workspace.CleanTurnSkills(sessionRoot, nil)
+		}
+	}()
+	for _, skill := range skills {
+		files := make([]workspace.SkillFile, 0, len(skill.Files))
+		instructions := ""
+		for _, file := range skill.Files {
+			if len(file.Content) > 256*1024 {
+				return fmt.Errorf("skill file exceeds 256 KiB")
+			}
+			if file.Path == "SKILL.md" {
+				instructions = file.Content
+				continue
+			}
+			files = append(files, workspace.SkillFile{Name: file.Path, Contents: []byte(file.Content)})
+		}
+		if instructions == "" {
+			return fmt.Errorf("skill is missing SKILL.md")
+		}
+		if _, err := workspace.MaterializeTurnSkill(sessionRoot, skill.ID, instructions, files); err != nil {
+			return err
+		}
+	}
+	completed = true
+	return nil
 }
 
-func createSandboxSettingsFileModeForTurn(orgID string, eligibleSkills map[string]struct{}, verify bool, wrapper *cliWrapperServer, allowWritePaths ...string) (string, error) {
+func cleanupPrivateSessionSkills(sessionRoot string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	unlock, err := workspace.LockTurnSkills(ctx, sessionRoot)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return removePrivateSessionSkills(sessionRoot)
+}
+
+func removePrivateSessionSkills(sessionRoot string) error {
+	info, err := os.Lstat(sessionRoot)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("unsafe private session skills directory")
+	}
+	if err := workspace.CleanTurnSkills(sessionRoot, nil); err != nil {
+		return err
+	}
+	if err := os.RemoveAll(filepath.Join(sessionRoot, ".claude")); err != nil {
+		return err
+	}
+	return os.Remove(sessionRoot)
+}
+
+func rewriteTurnSkillPaths(text, turnDir string, skills []skillWire) string {
+	for _, skill := range skills {
+		relative := filepath.ToSlash(filepath.Join(".claude", "skills", skill.ID)) + "/"
+		private := filepath.Join(turnDir, ".claude", "skills", skill.ID) + string(filepath.Separator)
+		text = strings.ReplaceAll(text, relative, private)
+	}
+	return text
+}
+
+func createSandboxSettingsFileForTurn(turn brainTurnWire, orgID string, wrapper *cliWrapperServer, allowWritePaths ...string) (string, error) {
+	return createSandboxSettingsFileForTurnWithPrivateDir(turn, orgID, wrapper, "", allowWritePaths...)
+}
+
+func createSandboxSettingsFileForTurnWithPrivateDir(turn brainTurnWire, orgID string, wrapper *cliWrapperServer, privateTurnDir string, allowWritePaths ...string) (string, error) {
+	return createSandboxSettingsFileModeForTurnAndPrivateDir(orgID, turn.Agent.ID, false, wrapper, privateTurnDir, allowWritePaths...)
+}
+
+func createVerifySandboxSettingsFile(orgID string, allowWritePaths ...string) (string, error) {
+	return createSandboxSettingsFileMode(orgID, "", true, allowWritePaths...)
+}
+
+func createSandboxSettingsFileMode(orgID, agentID string, verify bool, allowWritePaths ...string) (string, error) {
+	return createSandboxSettingsFileModeForTurn(orgID, agentID, verify, nil, allowWritePaths...)
+}
+
+func createSandboxSettingsFileModeForTurn(orgID, agentID string, verify bool, wrapper *cliWrapperServer, allowWritePaths ...string) (string, error) {
+	return createSandboxSettingsFileModeForTurnAndPrivateDir(orgID, agentID, verify, wrapper, "", allowWritePaths...)
+}
+
+func createSandboxSettingsFileModeForTurnAndPrivateDir(orgID, agentID string, verify bool, wrapper *cliWrapperServer, privateTurnDir string, allowWritePaths ...string) (string, error) {
 	// Sem home absoluta o denyRead viraria relativo e não protegeria nada: falha fechado.
 	if home, err := os.UserHomeDir(); err != nil || !filepath.IsAbs(home) {
 		return "", fmt.Errorf("sandbox: home do usuário indisponível")
@@ -889,17 +1036,24 @@ func createSandboxSettingsFileModeForTurn(orgID string, eligibleSkills map[strin
 	denyRead = expanded
 	if orgID != "" {
 		orgsRoot := filepath.Join(runnerHome, "orgs")
-		orgs, _ := os.ReadDir(orgsRoot)
+		orgs, err := os.ReadDir(orgsRoot)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return "", fmt.Errorf("sandbox: cannot read organization directories: %w", err)
+		}
 		for _, org := range orgs {
 			if org.Name() != orgID {
 				denyRead = append(denyRead, filepath.Join(orgsRoot, org.Name()))
 			}
 		}
-		skillRoot := filepath.Join(orgsRoot, orgID, "skills")
-		skillEntries, _ := os.ReadDir(skillRoot)
-		for _, entry := range skillEntries {
-			if _, ok := eligibleSkills[entry.Name()]; !ok {
-				denyRead = append(denyRead, filepath.Join(skillRoot, entry.Name()))
+		denyRead = append(denyRead, filepath.Join(orgsRoot, orgID, "skills"))
+		agentsRoot := filepath.Join(orgsRoot, orgID, "agents")
+		agentEntries, err := os.ReadDir(agentsRoot)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return "", fmt.Errorf("sandbox: cannot read agent directories: %w", err)
+		}
+		for _, entry := range agentEntries {
+			if entry.Name() != agentID {
+				denyRead = append(denyRead, filepath.Join(agentsRoot, entry.Name()))
 			}
 		}
 	}
@@ -927,6 +1081,22 @@ func createSandboxSettingsFileModeForTurn(orgID string, eligibleSkills map[strin
 	settings.Sandbox.AllowUnsandboxedCommands = !verify
 	settings.Sandbox.Filesystem.DenyRead = denyRead
 	settings.Sandbox.Filesystem.AllowWrite = append([]string(nil), allowWritePaths...)
+	if privateTurnDir != "" {
+		turnDir, err := filepath.Abs(privateTurnDir)
+		if err != nil {
+			return "", err
+		}
+		if hasGlobMeta(turnDir) {
+			log.Printf("sandbox settings rejected: reason=glob_metacharacters turn_dir=%q", turnDir)
+			return "", fmt.Errorf("sandbox: private turn directory contains glob metacharacters")
+		}
+		settings.Sandbox.Filesystem.AllowRead = append(settings.Sandbox.Filesystem.AllowRead, turnDir)
+		settings.Sandbox.Filesystem.DenyWrite = append(settings.Sandbox.Filesystem.DenyWrite, turnDir)
+		if resolved, e := filepath.EvalSymlinks(turnDir); e == nil && resolved != turnDir {
+			settings.Sandbox.Filesystem.AllowRead = append(settings.Sandbox.Filesystem.AllowRead, resolved)
+			settings.Sandbox.Filesystem.DenyWrite = append(settings.Sandbox.Filesystem.DenyWrite, resolved)
+		}
+	}
 	if wrapper != nil {
 		turnDir, err := filepath.Abs(wrapper.dir)
 		if err != nil {

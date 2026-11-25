@@ -49,6 +49,9 @@ export async function loadMessage(db: Db, id: string): Promise<MessageDTO> {
     id: row.message.id,
     channelId: row.message.channelId,
     body: row.message.body,
+    ...(Object.keys(row.message.metadata ?? {}).length
+      ? { metadata: row.message.metadata }
+      : {}),
     hop: row.message.hop,
     createdAt: row.message.createdAt.toISOString(),
     clientId: row.message.clientId,

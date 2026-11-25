@@ -10,9 +10,9 @@ import (
 	"testing"
 )
 
-func TestA8GoV8FramesMatchProtocolSchema(t *testing.T) {
+func TestA13GoV10FramesMatchProtocolSchema(t *testing.T) {
 	effort := "low"
-	turn := brainTurnWire{OrgID: "org-1", RunID: "run-1", Agent: brainAgentWire{ID: "agent-1", Handle: "helper", Name: "Helper", Effort: &effort}, SessionKey: "agent-1:channel-1", SystemPrompt: "system", Prompt: "prompt", ToolToken: "turn-secret", CWD: "orgs/org-1/agents/agent-1", Tools: []string{"Read", "Glob", "Grep"}, AddDirs: []string{"orgs/org-1/workspace", "tasks/0193abcd1234"}}
+	turn := brainTurnWire{OrgID: "org-1", RunID: "run-1", Agent: brainAgentWire{ID: "agent-1", Handle: "helper", Name: "Helper", Effort: &effort}, SessionKey: "agent-1:channel-1", SystemPrompt: "system", Prompt: "prompt", ToolToken: "turn-secret", CWD: "orgs/org-1/agents/agent-1", Tools: []string{"Read", "Glob", "Grep"}, AddDirs: []string{"orgs/org-1/workspace", "tasks/0193abcd1234"}, Rules: []ruleWire{{ID: "rule-1", Text: "Preserve exports"}}, Skills: []skillWire{{ID: "skill-1", Name: "review", WhenToUse: "Reviews", Files: []skillFileWire{{Path: "SKILL.md", Content: "# Review"}}}}, FollowUp: followUpWire{Mode: "checkups", IntervalMinutes: 15}}
 	samples := []struct {
 		name  string
 		value any
@@ -51,10 +51,13 @@ func TestA8GoV8FramesMatchProtocolSchema(t *testing.T) {
 			if sample.name == "request" {
 				var request struct {
 					Turn struct {
-						Agent map[string]json.RawMessage `json:"agent"`
-						OrgID string                     `json:"orgId"`
-						CWD   string                     `json:"cwd"`
-						Tools []string                   `json:"tools"`
+						Agent    map[string]json.RawMessage `json:"agent"`
+						OrgID    string                     `json:"orgId"`
+						CWD      string                     `json:"cwd"`
+						Tools    []string                   `json:"tools"`
+						Rules    []ruleWire                 `json:"rules"`
+						Skills   []skillWire                `json:"skills"`
+						FollowUp followUpWire               `json:"followUp"`
 					} `json:"turn"`
 				}
 				if err := json.Unmarshal(data, &request); err != nil {
@@ -73,6 +76,9 @@ func TestA8GoV8FramesMatchProtocolSchema(t *testing.T) {
 				}
 				if !reflect.DeepEqual(request.Turn.Tools, []string{"Read", "Glob", "Grep"}) {
 					t.Errorf("A8: request tools do not match the TypeScript contract: %v", request.Turn.Tools)
+				}
+				if !reflect.DeepEqual(request.Turn.Rules, turn.Rules) || !reflect.DeepEqual(request.Turn.Skills, turn.Skills) || request.Turn.FollowUp != turn.FollowUp {
+					t.Errorf("A13: v10 learning/follow-up fields did not round-trip: %+v", request.Turn)
 				}
 			}
 			if _, old := actual["version"]; old {
@@ -129,8 +135,8 @@ func TestA8TurnToolsAndAddDirsMatchV8ProtocolSchemaFields(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if schema.Title != "Agents Yard runner protocol v9" || !ok || tools.Type != "array" || tools.Items.Type != "string" || slices.Contains(schema.Defs.BrainTurnWire.Required, "tools") || !addDirsOK || addDirs.Type != "array" || addDirs.Items.Type != "string" || slices.Contains(schema.Defs.BrainTurnWire.Required, "addDirs") || !slices.Contains(schema.Defs.BrainTurnWire.Required, "orgId") || !slices.Contains(schema.Defs.BrainTurnWire.Required, "cwd") {
-		t.Fatalf("A8: Go turn fields differ from the v9 schema: %+v", schema)
+	if schema.Title != "Agents Yard runner protocol v10" || !ok || tools.Type != "array" || tools.Items.Type != "string" || slices.Contains(schema.Defs.BrainTurnWire.Required, "tools") || !addDirsOK || addDirs.Type != "array" || addDirs.Items.Type != "string" || slices.Contains(schema.Defs.BrainTurnWire.Required, "addDirs") || !slices.Contains(schema.Defs.BrainTurnWire.Required, "orgId") || !slices.Contains(schema.Defs.BrainTurnWire.Required, "cwd") || !slices.Contains(schema.Defs.BrainTurnWire.Required, "followUp") {
+		t.Fatalf("A13: Go turn fields differ from the v10 schema: %+v", schema)
 	}
 
 	encoded, err := json.Marshal(brainTurnWire{OrgID: "org-1", CWD: "orgs/org-1/workspace", Tools: []string{"Read", "Glob", "Grep"}, AddDirs: []string{"orgs/org-1/workspace", "tasks/0193abcd1234"}})

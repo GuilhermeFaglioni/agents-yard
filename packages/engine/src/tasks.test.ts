@@ -1,6 +1,6 @@
 import { afterEach, expect, it } from 'bun:test';
 import { newId, schema } from '@agents-yard/db';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, inArray } from 'drizzle-orm';
 import {
   approveTask,
   blockTaskForRunFailure,
@@ -2217,4 +2217,238 @@ it('publishes the approved root task card and notification after committing the 
       title: 'Approved root',
     }),
   );
+});
+
+it('A12: task follow-up is inherited from its agent and can be overridden', async () => {
+  const fixture = await createEngineFixture();
+  fixtures.push(fixture);
+  await fixture.db
+    .update(schema.agents)
+    .set({ defaultFollowUp: 'checkups', defaultFollowUpInterval: 30 })
+    .where(eq(schema.agents.id, fixture.yardieId));
+  const inherited = await fixture.engine.createTask({
+    orgId: fixture.orgId,
+    author: { kind: 'member', memberId: fixture.memberId },
+    title: 'Inherited follow-up',
+    criteria: ['Visible'],
+    assignee: { kind: 'agent', id: fixture.yardieId },
+  });
+  expect(inherited).toMatchObject({
+    followUp: 'checkups',
+    followUpInterval: 30,
+  });
+  const overridden = await fixture.engine.createTask({
+    orgId: fixture.orgId,
+    author: { kind: 'member', memberId: fixture.memberId },
+    title: 'Override follow-up',
+    criteria: ['Visible'],
+    assignee: { kind: 'agent', id: fixture.yardieId },
+    followUp: 'result_only',
+    followUpInterval: 60,
+  });
+  expect(overridden).toMatchObject({
+    followUp: 'result_only',
+    followUpInterval: 60,
+  });
+});
+
+it('A12: task follow-up rejects unsupported modes and intervals', async () => {
+  const fixture = await createEngineFixture();
+  fixtures.push(fixture);
+  await expect(
+    fixture.engine.createTask({
+      orgId: fixture.orgId,
+      author: { kind: 'member', memberId: fixture.memberId },
+      title: 'Invalid mode',
+      criteria: ['Visible'],
+      assignee: { kind: 'agent', id: fixture.yardieId },
+      followUp: 'quiet',
+    } as never),
+  ).rejects.toThrow();
+  await expect(
+    fixture.engine.createTask({
+      orgId: fixture.orgId,
+      author: { kind: 'member', memberId: fixture.memberId },
+      title: 'Invalid interval',
+      criteria: ['Visible'],
+      assignee: { kind: 'agent', id: fixture.yardieId },
+      followUpInterval: 10,
+    } as never),
+  ).rejects.toThrow();
+});
+
+it('A12: checkups publish one deterministic summary per checkpoint and retain steps', async () => {
+  const fixture = await createEngineFixture();
+  fixtures.push(fixture);
+  const task = await fixture.engine.createTask({
+    orgId: fixture.orgId,
+    author: { kind: 'member', memberId: fixture.memberId },
+    title: 'Checkpointed task',
+    criteria: ['Done'],
+    assignee: { kind: 'agent', id: fixture.yardieId },
+    followUp: 'checkups',
+    followUpInterval: 5,
+  });
+  const run = (
+    await fixture.db
+      .select()
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.taskId, task.id))
+  )[0];
+  if (!run) throw new Error('Run missing');
+  await fixture.db
+    .insert(schema.agentRunSteps)
+    .values({
+      id: newId(),
+      orgId: fixture.orgId,
+      runId: run.id,
+      seq: 1,
+      kind: 'tool_call',
+      data: { name: 'Read', input: { file_path: '/private/path' } },
+    });
+  await fixture.engine.publishTaskCheckup(task.id, run.id, 1);
+  await fixture.engine.publishTaskCheckup(task.id, run.id, 1);
+  const summaries = await fixture.db
+    .select()
+    .from(schema.taskEvents)
+    .where(
+      and(
+        eq(schema.taskEvents.taskId, task.id),
+        eq(schema.taskEvents.kind, 'run_summary'),
+      ),
+    );
+  expect(summaries).toHaveLength(1);
+  expect(summaries[0]?.data).toMatchObject({
+    runId: run.id,
+    checkpoint: 1,
+    stepCount: 1,
+    toolCount: 1,
+  });
+  expect(
+    await fixture.db
+      .select()
+      .from(schema.agentRunSteps)
+      .where(eq(schema.agentRunSteps.runId, run.id)),
+  ).toHaveLength(1);
+  expect(
+    fixture.queue.jobs.filter(({ name }) => name === 'task.follow_up.checkup'),
+  ).toHaveLength(2);
+});
+
+it('passo 9 03: checkup summary includes task state, blocker, bounded latest result, and metadata', async () => {
+  const fixture = await createEngineFixture();
+  fixtures.push(fixture);
+  const task = await fixture.engine.createTask({
+    orgId: fixture.orgId,
+    channelId: fixture.channelId,
+    author: { kind: 'member', memberId: fixture.memberId },
+    title: 'Checkup summary details',
+    criteria: ['Done'],
+    assignee: { kind: 'agent', id: fixture.yardieId },
+    followUp: 'checkups',
+    followUpInterval: 5,
+  });
+  const [run] = await fixture.db.select().from(schema.agentRuns).where(eq(schema.agentRuns.taskId, task.id));
+  if (!run) throw new Error('Run missing');
+  await fixture.db.update(schema.tasks).set({ blocker: { reason: 'Waiting for access', needs: 'Repository token', by: 'agent' } }).where(eq(schema.tasks.id, task.id));
+  await fixture.db.insert(schema.agentRunSteps).values({ id: newId(), orgId: fixture.orgId, runId: run.id, seq: 1, kind: 'tool_result', data: { output: 'R'.repeat(2500) } });
+  await fixture.engine.publishTaskCheckup(task.id, run.id, 1);
+  const messages = await fixture.db.select().from(schema.messages).where(eq(schema.messages.taskId, task.id));
+  const message = messages.find(({ body }) => body.startsWith('Check-up:'));
+  expect(message?.authorKind).toBe('system');
+  expect((message as (typeof message & { metadata?: unknown }) | undefined)?.metadata).toMatchObject({ checkup: true });
+  expect(message?.body).toContain('in_progress');
+  expect(message?.body).toContain('Waiting for access');
+  expect(message?.body.length).toBeLessThanOrEqual(2000);
+  expect(message?.body).toContain('R'.repeat(100));
+});
+
+it('passo 9 03: a resumed checkup chain advances past its highest recorded checkpoint', async () => {
+  const fixture = await createEngineFixture();
+  fixtures.push(fixture);
+  const task = await fixture.engine.createTask({
+    orgId: fixture.orgId,
+    author: { kind: 'member', memberId: fixture.memberId },
+    title: 'Resume checkups',
+    criteria: ['Done'],
+    assignee: { kind: 'agent', id: fixture.yardieId },
+    followUp: 'checkups',
+    followUpInterval: 5,
+  });
+  const [run] = await fixture.db.select().from(schema.agentRuns).where(eq(schema.agentRuns.taskId, task.id));
+  if (!run) throw new Error('Run missing');
+  const [lastEvent] = await fixture.db.select({ seq: schema.taskEvents.seq }).from(schema.taskEvents).where(eq(schema.taskEvents.taskId, task.id)).orderBy(desc(schema.taskEvents.seq)).limit(1);
+  await fixture.db.insert(schema.taskEvents).values({
+    id: newId(), orgId: fixture.orgId, taskId: task.id, seq: (lastEvent?.seq ?? 0) + 1,
+    kind: 'run_summary', data: { runId: run.id, checkpoint: 1, throughSeq: 0, stepCount: 0, toolCount: 0 },
+  });
+  const before = fixture.queue.jobs.filter(({ name }) => name === 'task.follow_up.checkup').length;
+  await fixture.engine.publishTaskCheckup(task.id, run.id, 1);
+  const checks = fixture.queue.jobs.filter(({ name }) => name === 'task.follow_up.checkup');
+  expect(checks.length).toBe(before + 1);
+  expect(checks.at(-1)?.payload).toMatchObject({ taskId: task.id, runId: run.id, checkpoint: 2 });
+});
+
+it('passo 9 03: checkup without an origin channel does not publish a null-channel message', async () => {
+  const fixture = await createEngineFixture();
+  fixtures.push(fixture);
+  const task = await fixture.engine.createTask({
+    orgId: fixture.orgId,
+    author: { kind: 'member', memberId: fixture.memberId },
+    title: 'Channel-less checkup',
+    criteria: ['Done'],
+    assignee: { kind: 'agent', id: fixture.yardieId },
+    followUp: 'checkups',
+    followUpInterval: 5,
+  });
+  const [run] = await fixture.db.select().from(schema.agentRuns).where(eq(schema.agentRuns.taskId, task.id));
+  if (!run) throw new Error('Run missing');
+  await fixture.db.update(schema.tasks).set({ originChannelId: null }).where(eq(schema.tasks.id, task.id));
+  await fixture.db.insert(schema.agentRunSteps).values({ id: newId(), orgId: fixture.orgId, runId: run.id, seq: 1, kind: 'tool_call', data: { name: 'Read' } });
+  fixture.events.length = 0;
+  const before = await fixture.db.select().from(schema.messages).where(eq(schema.messages.taskId, task.id));
+  await fixture.engine.publishTaskCheckup(task.id, run.id, 1);
+  expect((fixture.events as Array<{ type: string }>).filter((event) => event.type === 'message.created')).toHaveLength(0);
+  expect(await fixture.db.select().from(schema.messages).where(eq(schema.messages.taskId, task.id))).toHaveLength(before.length);
+});
+
+it('passo 9 re-review: checkups ignore non-checkpoint summaries and bound each result by code point', async () => {
+  const fixture = await createEngineFixture();
+  fixtures.push(fixture);
+  const task = await fixture.engine.createTask({
+    orgId: fixture.orgId,
+    channelId: fixture.channelId,
+    author: { kind: 'member', memberId: fixture.memberId },
+    title: 'Unicode checkup', criteria: ['Done'],
+    assignee: { kind: 'agent', id: fixture.yardieId },
+    followUp: 'checkups', followUpInterval: 5,
+  });
+  const [run] = await fixture.db.select().from(schema.agentRuns).where(eq(schema.agentRuns.taskId, task.id));
+  if (!run) throw new Error('Run missing');
+  await fixture.db.insert(schema.agentRunSteps).values([
+    { id: newId(), orgId: fixture.orgId, runId: run.id, seq: 1, kind: 'tool_result', data: { output: `FIRST:${'a'.repeat(1500)}` } },
+    { id: newId(), orgId: fixture.orgId, runId: run.id, seq: 2, kind: 'tool_result', data: { output: `SECOND:${'b'.repeat(1500)}` } },
+    { id: newId(), orgId: fixture.orgId, runId: run.id, seq: 3, kind: 'tool_result', data: { output: `THIRD:${'😀'.repeat(1800)}` } },
+  ]);
+  const [lastTaskEvent] = await fixture.db.select({ seq: schema.taskEvents.seq })
+    .from(schema.taskEvents).where(eq(schema.taskEvents.taskId, task.id))
+    .orderBy(desc(schema.taskEvents.seq)).limit(1);
+  await fixture.db.insert(schema.taskEvents).values({
+    id: newId(), orgId: fixture.orgId, taskId: task.id, seq: (lastTaskEvent?.seq ?? 0) + 1,
+    kind: 'run_summary', data: { runId: run.id, checkpoint: '1', throughSeq: 3, summary: 'Final result', reason: 'task' },
+  });
+  await fixture.engine.publishTaskCheckup(task.id, run.id, 1);
+  const messages = await fixture.db.select().from(schema.messages).where(eq(schema.messages.taskId, task.id));
+  const message = messages.find(({ body }) => body.startsWith('Check-up:'));
+  if (!message) throw new Error('Checkup message missing');
+  expect(message.body).toContain('FIRST:');
+  expect(message.body).toContain('SECOND:');
+  expect(message.body).toContain('THIRD:');
+  expect(Array.from(message.body).length).toBeLessThanOrEqual(2000);
+  expect(message.body.length).toBeGreaterThan(2000);
+  expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(message.body)).toBe(false);
+  const [summary] = await fixture.db.select().from(schema.taskEvents)
+    .where(and(eq(schema.taskEvents.taskId, task.id), eq(schema.taskEvents.kind, 'run_summary')))
+    .orderBy(desc(schema.taskEvents.seq)).limit(1);
+  expect(summary?.data).toMatchObject({ checkpoint: 1, throughSeq: 3 });
 });

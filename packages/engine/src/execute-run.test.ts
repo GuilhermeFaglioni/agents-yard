@@ -31,6 +31,138 @@ it('R1: tool summaries hide machine-specific absolute paths', () => {
   ).toBe('Read secrets.txt');
 });
 
+it('passo 9 03: persisted rules are injected as literal system prompt data', async () => {
+  const f = await createEngineFixture();
+  try {
+    const text = 'Keep exported APIs stable.';
+    await f.db.insert(schema.agentRules).values({
+      id: newId(), orgId: f.orgId, agentId: f.yardieId, text,
+      authorMemberId: f.memberId, source: 'human_message',
+    });
+    let prompt = '';
+    const engine = createEngine({
+      db: f.db,
+      queue: new MemoryJobQueue(),
+      brainFor: () => ({ kind: 'claude_code', async *run(turn) { prompt = turn.systemPrompt; yield { type: 'done', text: 'ok', sessionId: null }; } }),
+      events: { publish() {} },
+    });
+    const runId = await insertRun(f, 'Please review this', new Date());
+    await engine.executeRun(runId);
+    expect(prompt).toContain('Regras que você deve seguir');
+    expect(prompt).toContain(JSON.stringify(text));
+  } finally {
+    await f.close();
+  }
+});
+
+it('passo 9 03: server bounds total eligible skill bytes for each turn', async () => {
+  const f = await createEngineFixture();
+  try {
+    const turns: BrainTurn[] = [];
+    for (let index = 0; index < 5; index++) {
+      const id = `large-skill-${index}`;
+      await f.db.insert(schema.skills).values({
+        id, orgId: f.orgId, name: id, whenToUse: 'Large skill fixture',
+        instructionsMarkdown: 'i'.repeat(1024), scope: 'workspace',
+      });
+      await f.db.insert(schema.skillFiles).values({
+        id: newId(), skillId: id, name: 'payload.txt',
+        content: Buffer.alloc(250 * 1024, 65),
+      });
+    }
+    const engine = createEngine({
+      db: f.db,
+      queue: new MemoryJobQueue(),
+      brainFor: () => ({
+        kind: 'claude_code',
+        async *run(turn) {
+          turns.push(turn);
+          yield { type: 'done', text: 'ok', sessionId: null };
+        },
+      }),
+      events: { publish() {} },
+    });
+    await engine.executeRun(await insertRun(f, 'Review this', new Date()));
+    const files = turns[0]?.skills?.flatMap(({ files }) => files) ?? [];
+    const totalBytes = files.reduce(
+      (total, file) => total + Buffer.byteLength(file.content, 'utf8'),
+      0,
+    );
+    expect(totalBytes).toBeLessThanOrEqual(1024 * 1024);
+  } finally {
+    await f.close();
+  }
+});
+
+it('passo 9 re-review: explicitly linked skills get budget priority and omissions are reported', async () => {
+  const f = await createEngineFixture();
+  try {
+    const turns: BrainTurn[] = [];
+    for (const [id, name] of [
+      ['00000000-workspace-a', 'workspace-a'],
+      ['00000000-workspace-b', 'workspace-b'],
+      ['00000000-workspace-c', 'workspace-c'],
+      ['00000000-workspace-d', 'workspace-d'],
+      ['zzzzzzzz-linked', 'linked-review'],
+    ] as const) {
+      await f.db.insert(schema.skills).values({
+        id, orgId: f.orgId, name, whenToUse: 'Large skill fixture',
+        instructionsMarkdown: 'i'.repeat(1024),
+        scope: name === 'linked-review' ? 'agents' : 'workspace',
+      });
+      await f.db.insert(schema.skillFiles).values({
+        id: newId(), skillId: id, name: 'payload.txt',
+        content: Buffer.alloc(250 * 1024, 65),
+      });
+    }
+    await f.db.insert(schema.skillAgents).values({ skillId: 'zzzzzzzz-linked', agentId: f.yardieId });
+    const engine = createEngine({
+      db: f.db, queue: new MemoryJobQueue(),
+      brainFor: () => ({ kind: 'claude_code', async *run(turn) { turns.push(turn); yield { type: 'done', text: 'ok', sessionId: null }; } }),
+      events: { publish() {} },
+    });
+    const runId = await insertRun(f, 'Review this', new Date());
+    await engine.executeRun(runId);
+
+    expect(turns[0]?.skills?.map(({ id }) => id)).toContain('zzzzzzzz-linked');
+    expect(turns[0]?.systemPrompt).toContain('Skills não incluídas neste turno');
+    expect(turns[0]?.systemPrompt).toContain('workspace-d');
+    const context = (await f.db.select().from(schema.agentRunSteps).where(eq(schema.agentRunSteps.runId, runId)))
+      .find(({ kind }) => kind === 'context');
+    expect(context?.data).toMatchObject({ omittedSkills: [{ name: 'workspace-d' }] });
+  } finally {
+    await f.close();
+  }
+});
+
+it('passo 9 re-review: a legacy serialized SKILL.md over 64 KiB is omitted with a reason', async () => {
+  const f = await createEngineFixture();
+  try {
+    const turns: BrainTurn[] = [];
+    const name = 'legacy-skill';
+    await f.db.insert(schema.skills).values({
+      id: 'legacy-large-skill', orgId: f.orgId, name,
+      whenToUse: 'd'.repeat(256), instructionsMarkdown: 'i'.repeat(65_400), scope: 'workspace',
+    });
+    const engine = createEngine({
+      db: f.db, queue: new MemoryJobQueue(),
+      brainFor: () => ({ kind: 'claude_code', async *run(turn) { turns.push(turn); yield { type: 'done', text: 'ok', sessionId: null }; } }),
+      events: { publish() {} },
+    });
+    const runId = await insertRun(f, 'Review this', new Date());
+    await engine.executeRun(runId);
+
+    expect(turns[0]?.skills ?? []).toEqual([]);
+    expect(turns[0]?.systemPrompt).toContain('legacy-skill');
+    expect(turns[0]?.systemPrompt).toContain('64 KiB');
+    const context = (await f.db.select().from(schema.agentRunSteps).where(eq(schema.agentRunSteps.runId, runId)))
+      .find(({ kind }) => kind === 'context');
+    expect(context?.data).toMatchObject({ omittedSkills: [{ name, reason: 'SKILL.md exceeds 64 KiB' }] });
+  } finally {
+    await f.close();
+  }
+});
+
 it('03-A3: turns carry eligible skill data out of the prompt and record one successful SKILL.md read', async () => {
   const f = await createEngineFixture();
   try {
@@ -75,7 +207,7 @@ it('03-A3: turns carry eligible skill data out of the prompt and record one succ
             type: 'tool_call',
             toolUseId: 'read-1',
             name: 'Read',
-            input: { file_path: `../../skills/${skillId}/SKILL.md` },
+            input: { file_path: `.claude/skills/${skillId}/SKILL.md` },
             origin: 'cli',
           };
           yield {
@@ -88,7 +220,7 @@ it('03-A3: turns carry eligible skill data out of the prompt and record one succ
             type: 'tool_call',
             toolUseId: 'read-2',
             name: 'Read',
-            input: { file_path: `../../skills/${skillId}/SKILL.md` },
+            input: { file_path: `.claude/skills/${skillId}/SKILL.md` },
             origin: 'cli',
           };
           yield {
@@ -113,19 +245,25 @@ it('03-A3: turns carry eligible skill data out of the prompt and record one succ
         id: skillId,
         name: 'Review',
         whenToUse: 'When reviewing',
-        instructionsMarkdown: 'SECRET INSTRUCTIONS',
         files: [
           {
-            name: 'guide.txt',
-            contentBase64: Buffer.from('secret bytes').toString('base64'),
+            path: 'SKILL.md',
+            content:
+              '---\nname: "Review"\ndescription: "When reviewing"\n---\n\nSECRET INSTRUCTIONS',
+          },
+          {
+            path: 'guide.txt',
+            content: 'secret bytes',
           },
         ],
       },
     ]);
     expect(actualTurn?.systemPrompt).toContain('Review: When reviewing');
-    expect(actualTurn?.systemPrompt).toContain('CLI confiável usa uma tabela fechada');
     expect(actualTurn?.systemPrompt).toContain(
-      `../../skills/${skillId}/SKILL.md`,
+      'CLI confiável usa uma tabela fechada',
+    );
+    expect(actualTurn?.systemPrompt).toContain(
+      `.claude/skills/${skillId}/SKILL.md`,
     );
     expect(actualTurn?.systemPrompt).not.toContain('SECRET INSTRUCTIONS');
     expect(
@@ -142,7 +280,7 @@ it('03-A3: turns carry eligible skill data out of the prompt and record one succ
   }
 });
 
-it('makes team skills available in member DMs, hints eligible invocations, and excludes outsiders and verify', async () => {
+it('lists eligible skills in the system prompt, hints requested skills, and excludes outsiders and verify', async () => {
   const turns: BrainTurn[] = [];
   const f = await createEngineFixture(() => ({
     kind: 'claude_code',
@@ -193,11 +331,15 @@ it('makes team skills available in member DMs, hints eligible invocations, and e
       .where(eq(schema.agentRuns.id, dm));
     await f.engine.executeRun(dm);
     expect(turns[0]?.skills?.map(({ id }) => id)).toContain(skillId);
+    expect(turns[0]?.systemPrompt).toContain(
+      `- como-responder-perguntas: Responder perguntas (.claude/skills/${skillId}/SKILL.md)`,
+    );
+    expect(turns[0]?.systemPrompt).toContain('use Read para ler SKILL.md quando relevante');
     expect(turns[0]?.prompt).toContain(
       'O usuário pediu a skill /como-responder-perguntas',
     );
     expect(turns[0]?.prompt).toContain(
-      'Leia ../../skills/' + skillId + '/SKILL.md com Read primeiro',
+      'Leia .claude/skills/' + skillId + '/SKILL.md com Read primeiro',
     );
 
     const outsider = await insertRun(
@@ -211,9 +353,7 @@ it('makes team skills available in member DMs, hints eligible invocations, and e
       .where(eq(schema.agentRuns.id, outsider));
     await f.engine.executeRun(outsider);
     expect(turns[1]?.skills?.map(({ id }) => id)).not.toContain(skillId);
-    expect(turns[1]?.prompt).toContain(
-      'A skill /como-responder-perguntas está indisponível para este agente',
-    );
+    expect(turns[1]?.prompt).not.toContain('está indisponível para este agente');
 
     const verify = await insertRun(
       f,
@@ -226,9 +366,7 @@ it('makes team skills available in member DMs, hints eligible invocations, and e
       .where(eq(schema.agentRuns.id, verify));
     await f.engine.executeRun(verify);
     expect(turns[2]?.skills ?? []).toEqual([]);
-    expect(turns[2]?.prompt).toContain(
-      'A skill /como-responder-perguntas está indisponível para este agente',
-    );
+    expect(turns[2]?.prompt).not.toContain('está indisponível para este agente');
   } finally {
     await f.close();
   }
@@ -4989,7 +5127,10 @@ it('mantém em privado o texto de espera de task com aprovação pendente', asyn
       (await engine.loadTaskEvents(f.orgId, task.id)).at(-1),
     ).toMatchObject({
       kind: 'run_summary',
-      data: { summary: 'Aguardando aprovação.', reason: 'task', runId },
+      data: {
+        summary: 'Aguardando aprovação.', reason: 'task', runId,
+        throughSeq: expect.any(Number),
+      },
     });
     expect(
       (events as Array<{ type: string }>).some(
@@ -5162,6 +5303,56 @@ it('A4: decisão durante running enfileira retomada no fim do turno', async () =
     expect(f.queue.jobs[0]).toMatchObject({ jobKey: `run:${runId}:2` });
     await engine.executeRun(runId);
     expect(prompts[1]).toContain('Negado por Member:');
+  } finally {
+    await f.close();
+  }
+});
+
+it('passo 9 re-review: rejected add_rule approval is delivered to the agent', async () => {
+  const prompts: string[] = [];
+  const f = await createEngineFixture();
+  try {
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish() {} },
+    });
+    const engine = createEngine({
+      db: f.db,
+      queue: f.queue,
+      gateway,
+      events: { publish() {} },
+      brainFor: () => ({
+        kind: 'claude_code',
+        async *run(turn) {
+          prompts.push(turn.prompt);
+          if (prompts.length === 1) {
+            const result = await gateway.call(requireTurnCtx(turn), {
+              name: 'add_rule',
+              input: { text: 'Keep private data private.' },
+            });
+            expect(result.isError).toBe(false);
+          }
+          yield { type: 'done', text: 'Received.', sessionId: 's1' };
+        },
+      }),
+    });
+    const runId = await insertRun(f, 'Please remember this', new Date());
+    await engine.executeRun(runId);
+    const [approval] = await f.db
+      .select()
+      .from(schema.approvals)
+      .where(eq(schema.approvals.runId, runId));
+    await gateway.decideApproval({
+      orgId: f.orgId,
+      approvalId: requireRow(approval).id,
+      memberId: f.memberId,
+      decision: 'deny',
+    });
+    await engine.executeRun(runId);
+    expect(prompts[1]).toContain('Regra rejeitada por Member:');
+    expect(prompts[1]).toContain('Keep private data private.');
+    expect(await f.db.select().from(schema.agentRules)).toHaveLength(0);
   } finally {
     await f.close();
   }

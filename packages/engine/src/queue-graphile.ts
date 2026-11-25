@@ -7,6 +7,11 @@ type EngineTaskHandler = {
   executeRun(runId: string): Promise<void>;
   maintenanceTick?(): Promise<unknown>;
   dispatchWebhookDelivery?(payload: WebhookDispatchPayload): Promise<void>;
+  publishTaskCheckup(
+    taskId: string,
+    runId: string,
+    checkpoint: number,
+  ): Promise<void>;
 };
 
 export function createGraphileQueue(): JobQueue {
@@ -34,6 +39,14 @@ export function graphileTaskList(engine: EngineTaskHandler): TaskList {
     'webhook.dispatch': async (payload) => {
       if (!engine.dispatchWebhookDelivery) throw new Error('Webhook dispatcher is unavailable');
       await engine.dispatchWebhookDelivery(payload as WebhookDispatchPayload);
+    },
+    'task.follow_up.checkup': async (payload) => {
+      const { taskId, runId, checkpoint } = payload as {
+        taskId: string;
+        runId: string;
+        checkpoint: number;
+      };
+      await engine.publishTaskCheckup(taskId, runId, checkpoint);
     },
   };
 }

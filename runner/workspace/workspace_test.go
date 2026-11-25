@@ -1,11 +1,14 @@
 package workspace
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 func TestPrepareAgentMovesLegacyFolderAndIsIdempotent(t *testing.T) {
@@ -230,62 +233,212 @@ func TestReadRejectsLegacyLargeFiles(t *testing.T) {
 	}
 }
 
-func TestMaterializeSkillWritesConfinedFilesAndRejectsUnsafeNames(t *testing.T) {
-	home := t.TempDir()
-	skillPath, err := MaterializeSkill(home, "org-1", "skill-1", "# Instructions\n", []SkillFile{
-		{Name: "references/guide.md", Contents: []byte("read this")},
-	})
+func TestMaterializeTurnSkillCanBeReadAtPromptPathAndRemoved(t *testing.T) {
+	workDir := t.TempDir()
+	root, err := MaterializeTurnSkill(workDir, "skill-1", "# Instructions\n", []SkillFile{{Name: "refs/guide.md", Contents: []byte("guide")}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if skillPath != filepath.Join(home, "orgs", "org-1", "skills", "skill-1") {
-		t.Fatalf("unexpected skill folder: %q", skillPath)
+	want := filepath.Join(workDir, ".claude", "skills", "skill-1")
+	if root != want {
+		t.Fatalf("root = %q, want %q", root, want)
 	}
-	for path, want := range map[string]string{
-		"SKILL.md":            "# Instructions\n",
-		"references/guide.md": "read this",
-	} {
-		got, err := os.ReadFile(filepath.Join(skillPath, filepath.FromSlash(path)))
-		if err != nil || string(got) != want {
-			t.Fatalf("unexpected skill file %s: %q, %v", path, got, err)
-		}
+	if got, err := os.ReadFile(filepath.Join(root, "SKILL.md")); err != nil || string(got) != "# Instructions\n" {
+		t.Fatalf("skill content = %q, err = %v", got, err)
 	}
-	if _, err := MaterializeSkill(home, "org-1", "skill-2", "instructions", []SkillFile{
-		{Name: "../outside.txt", Contents: []byte("escape")},
-	}); errorCode(err) != "invalid_path" {
-		t.Fatalf("skill file traversal should be rejected, got %v", err)
+	if err := RemoveTurnSkill(workDir, "skill-1"); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(home, "orgs", "outside.txt")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("skill traversal wrote outside its organization: %v", err)
-	}
-	if _, err := MaterializeSkill(home, "org-1", "skill-3", "instructions", []SkillFile{
-		{Name: "large.bin", Contents: make([]byte, MaxFileBytes+1)},
-	}); errorCode(err) != "too_large" {
-		t.Fatalf("oversized skill attachment should be rejected, got %v", err)
+	if _, err := os.Stat(root); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("mounted skill still exists: %v", err)
 	}
 }
 
-func TestMaterializeSkillRemovesAttachmentsAbsentFromTheNextExecution(t *testing.T) {
-	home := t.TempDir()
-	root, err := MaterializeSkill(home, "org-1", "skill-1", "first", []SkillFile{
-		{Name: "old.md", Contents: []byte("old root attachment")},
-		{Name: "references/old.md", Contents: []byte("old nested attachment")},
-	})
+func TestPasso9TurnSkillWorkdirSerializesConcurrentTurns(t *testing.T) {
+	workDir := t.TempDir()
+	unlockFirst, err := LockTurnSkills(context.Background(), workDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := MaterializeSkill(home, "org-1", "skill-1", "updated", []SkillFile{
-		{Name: "references/current.md", Contents: []byte("current attachment")},
-	}); err != nil {
+	started := make(chan struct{})
+	acquired := make(chan struct{})
+	secondErr := make(chan error, 1)
+	var once sync.Once
+	go func() {
+		once.Do(func() { close(started) })
+		unlockSecond, err := LockTurnSkills(context.Background(), workDir)
+		if err != nil {
+			secondErr <- err
+			return
+		}
+		close(acquired)
+		unlockSecond()
+	}()
+	<-started
+	select {
+	case <-acquired:
+		t.Fatal("second turn acquired the skill workdir while the first turn held it")
+	case <-time.After(30 * time.Millisecond):
+	}
+	unlockFirst()
+	select {
+	case <-acquired:
+	case <-time.After(time.Second):
+		t.Fatal("second turn did not acquire the skill workdir after release")
+	}
+	select {
+	case err := <-secondErr:
+		t.Fatalf("second turn lock failed: %v", err)
+	default:
+	}
+}
+
+func TestPasso9TurnSkillLockHonorsCanceledWaitingContext(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		ctx  func() (context.Context, context.CancelFunc)
+		want error
+	}{
+		{
+			name: "cancel",
+			ctx: func() (context.Context, context.CancelFunc) {
+				ctx, cancel := context.WithCancel(context.Background())
+				cancel()
+				return ctx, cancel
+			},
+			want: context.Canceled,
+		},
+		{
+			name: "timeout",
+			ctx: func() (context.Context, context.CancelFunc) {
+				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+				return ctx, cancel
+			},
+			want: context.DeadlineExceeded,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			workDir := t.TempDir()
+			unlockFirst, err := LockTurnSkills(context.Background(), workDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer unlockFirst()
+
+			ctx, cancel := tc.ctx()
+			defer cancel()
+			queued := make(chan error, 1)
+			go func() {
+				unlock, err := LockTurnSkills(ctx, workDir)
+				if unlock != nil {
+					unlock()
+				}
+				queued <- err
+			}()
+
+			select {
+			case err := <-queued:
+				if !errors.Is(err, tc.want) {
+					t.Fatalf("queued lock error = %v, want %v", err, tc.want)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("queued turn did not honor cancellation or timeout")
+			}
+		})
+	}
+}
+
+func TestPasso9TurnSkillLockResolvesSymlinkAliases(t *testing.T) {
+	realDir := t.TempDir()
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(realDir, alias); err != nil {
 		t.Fatal(err)
 	}
-	for _, stale := range []string{"old.md", "references/old.md"} {
-		if _, err := os.Lstat(filepath.Join(root, filepath.FromSlash(stale))); !errors.Is(err, os.ErrNotExist) {
-			t.Errorf("stale attachment %q still exists: %v", stale, err)
+	unlock, err := LockTurnSkills(context.Background(), realDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	queued := make(chan error, 1)
+	go func() {
+		unlockAlias, err := LockTurnSkills(ctx, alias)
+		if unlockAlias != nil {
+			unlockAlias()
+		}
+		queued <- err
+	}()
+	select {
+	case err := <-queued:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("symlink alias acquired a second lock instead of sharing the real path lock: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("symlink alias lock did not honor cancellation")
+	}
+}
+
+func TestPasso9TurnSkillCleanupRemovesStaleAndUnprovidedChildrenSafely(t *testing.T) {
+	workDir := t.TempDir()
+	skillsDir := filepath.Join(workDir, ".claude", "skills")
+	stale := filepath.Join(skillsDir, "stale")
+	provided := filepath.Join(skillsDir, "provided")
+	agentCreated := filepath.Join(skillsDir, "agent-created")
+	target := t.TempDir()
+	if err := os.MkdirAll(stale, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(provided, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(agentCreated, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(target, "sentinel"), []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(skillsDir, "linked")); err != nil {
+		t.Fatal(err)
+	}
+	if err := CleanTurnSkills(workDir, map[string]struct{}{"provided": {}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, removed := range []string{stale, agentCreated, filepath.Join(skillsDir, "linked")} {
+		if _, err := os.Lstat(removed); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("unprovided child %q remains: %v", removed, err)
 		}
 	}
-	if got, err := os.ReadFile(filepath.Join(root, "references", "current.md")); err != nil || string(got) != "current attachment" {
-		t.Fatalf("current attachment missing: %q (%v)", got, err)
+	if _, err := os.Stat(filepath.Join(target, "sentinel")); err != nil {
+		t.Fatalf("cleanup followed symlink: %v", err)
+	}
+	if _, err := os.Stat(provided); err != nil {
+		t.Fatalf("server-provided child was removed: %v", err)
+	}
+	if err := CleanTurnSkills(workDir, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(provided); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("stale server skill survived next turn cleanup: %v", err)
+	}
+}
+
+func TestPasso9MaterializedTurnSkillsAreReadOnly(t *testing.T) {
+	workDir := t.TempDir()
+	root, err := MaterializeTurnSkill(workDir, "skill-readonly", "# Instructions\n", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = RemoveTurnSkill(workDir, "skill-readonly") }()
+	for _, path := range []string{root, filepath.Join(root, "SKILL.md")} {
+		info, statErr := os.Stat(path)
+		if statErr != nil {
+			t.Fatal(statErr)
+		}
+		if info.Mode().Perm()&0222 != 0 {
+			t.Errorf("materialized skill path %q is writable: %o", path, info.Mode().Perm())
+		}
 	}
 }
 

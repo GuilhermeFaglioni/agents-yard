@@ -73,7 +73,8 @@ export const passo7skills = {
     skillNewTitle: 'Nova skill',
     skillEditTitle: 'Skill',
     skillName: 'Nome',
-    skillNameHint: 'Minúsculas e hífen. É como o agente a chama.',
+    skillNameHint:
+      'Use minúsculas, números e hífens simples entre palavras (ex.: revisar-pr), sem espaços ou acentos.',
     skillWhen: 'Quando usar',
     skillWhenHint: 'Fica sempre no prompt. Escreva para o agente decidir.',
     skillInstructions: 'Instruções (Markdown)',
@@ -206,7 +207,8 @@ export const passo7skills = {
     skillNewTitle: 'New skill',
     skillEditTitle: 'Skill',
     skillName: 'Name',
-    skillNameHint: 'Lowercase and hyphens. It is how the agent calls it.',
+    skillNameHint:
+      'Use lowercase letters, numbers, and single hyphens between words (e.g. review-pr), with no spaces or accents.',
     skillWhen: 'When to use',
     skillWhenHint: 'Always in the prompt. Write it so the agent can decide.',
     skillInstructions: 'Instructions (Markdown)',

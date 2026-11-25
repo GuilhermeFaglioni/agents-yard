@@ -434,7 +434,10 @@ export function createBrowserRealtime({
     runId: string,
   ) => {
     const [task] = await db
-      .select({ id: schema.tasks.id, rootTaskId: schema.tasks.rootTaskId })
+      .select({
+        id: schema.tasks.id,
+        rootTaskId: schema.tasks.rootTaskId,
+      })
       .from(schema.tasks)
       .where(and(eq(schema.tasks.id, taskId), eq(schema.tasks.orgId, orgId)));
     if (!task) return;
@@ -704,11 +707,40 @@ export function createBrowserRealtime({
             reference.orgId,
             taskId,
             reference.channelId,
-            async () =>
-              JSON.stringify({
-                type: reference.type,
-                message: await engine.loadMessage(reference.messageId),
-              }),
+            async () => {
+              const [task] = await db
+                .select({
+                  followUp: schema.tasks.followUp,
+                  status: schema.tasks.status,
+                })
+                .from(schema.tasks)
+                .where(
+                  and(
+                    eq(schema.tasks.id, taskId),
+                    eq(schema.tasks.orgId, reference.orgId),
+                  ),
+                );
+              const message = await engine.loadMessage(reference.messageId);
+              if (!task || !message) return '';
+              if (
+                task.followUp === 'checkups' &&
+                !(message.author.kind === 'system' && message.metadata?.checkup === true) &&
+                !(
+                  message.author.kind === 'system' &&
+                  ['done', 'blocked', 'canceled'].includes(task.status)
+                )
+              )
+                return '';
+              if (
+                task.followUp === 'result_only' &&
+                !(
+                  message.author.kind === 'system' &&
+                  ['done', 'blocked', 'canceled'].includes(task.status)
+                )
+              )
+                return '';
+              return JSON.stringify({ type: reference.type, message });
+            },
           ),
         );
         return;

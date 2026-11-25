@@ -16,7 +16,7 @@ import (
 	"github.com/coder/websocket"
 )
 
-const protocolVersion = 9
+const protocolVersion = 10
 const runnerVersion = "dev"
 
 func mustJSON(value any) []byte {
@@ -186,7 +186,7 @@ func dialAndHandshake(ctx context.Context, address, token string, claude executo
 	var welcome welcomeFrame
 	if err := json.Unmarshal(data, &welcome); err != nil || welcome.Type != "welcome" || welcome.ProtocolVersion != protocolVersion || welcome.MachineID == "" {
 		conn.Close(websocket.StatusPolicyViolation, "invalid welcome")
-		return nil, fmt.Errorf("invalid v9 welcome")
+		return nil, fmt.Errorf("invalid v10 welcome")
 	}
 	return conn, nil
 }

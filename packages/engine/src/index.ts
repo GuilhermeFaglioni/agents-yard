@@ -35,6 +35,7 @@ import {
   loadTaskTreeRuns,
   loadTaskEvent,
   loadTaskEvents,
+  publishTaskCheckup,
   reviewTask,
   resumeTask,
 } from './tasks';
@@ -51,7 +52,8 @@ import type { EngineDeps } from './types';
 
 export function createEngine(deps: EngineDeps) {
   const postMessage = createPostMessage(deps);
-  const { executeRun, recoverStaleRuns, cancelRun, cancelTaskRuns } = createRunHandlers(deps);
+  const { executeRun, recoverStaleRuns, cancelRun, cancelTaskRuns } =
+    createRunHandlers(deps);
   const taskDeps: EngineDeps = { ...deps, cancelTaskRuns };
   return {
     listAgents: (orgId: string) => listAgents(deps.db, orgId),
@@ -123,6 +125,8 @@ export function createEngine(deps: EngineDeps) {
     ) => removeChannelMember(deps.db, channelId, kind, id),
     postMessage,
     executeRun,
+    publishTaskCheckup: (taskId: string, runId: string, checkpoint?: number) =>
+      publishTaskCheckup(deps, taskId, runId, checkpoint),
     recoverStaleRuns,
     cancelRun,
     createTask: (input: Parameters<typeof createTask>[1]) =>
@@ -186,6 +190,7 @@ export {
 export { formatStepSummary } from './execute-run';
 export { createRoutine as createRoutineRecord, deleteRoutine, dispatchWebhookDelivery, listRoutines, maintenanceTick, nextCronOccurrence, pauseRoutine, presetCron, processRoutineEventOutbox, processTaskDeadlines, resumeRoutine, runRoutineNow, tickRoutine, updateRoutine } from './routines';
 export type { RoutineCreate, RoutineEventFilter, RoutinePreset, WebhookDispatchPayload } from './routines';
+export { publishTaskCheckup } from './tasks';
 export {
   createAuthorizationUrl,
   discoverOAuth,
@@ -251,4 +256,8 @@ export type {
 } from './types';
 export { EngineError, enginePackage, TOOL_NAMES } from './types';
 export { connectorCatalog } from './connectors/catalog';
-export type { ConnectorPreset, McpPreset, CliPreset } from './connectors/catalog';
+export type {
+  ConnectorPreset,
+  McpPreset,
+  CliPreset,
+} from './connectors/catalog';
