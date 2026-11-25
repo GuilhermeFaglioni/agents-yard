@@ -181,6 +181,22 @@ describe('Aba Skills do agente', () => {
     });
   });
 
+  it('o modal do agente importa o ZIP já ligado ao agente (passo 9)', async () => {
+    const api = createFakeChat().api;
+    const importSkillZip = mock(api.importSkillZip);
+    await open({}, { ...api, importSkillZip } as ChatApi);
+    fireEvent.click(await screen.findByText(`＋ ${T('skillNew')}`));
+    const dlg = await screen.findByRole('dialog');
+    const zip = new File(['zip'], 'subida.zip', { type: 'application/zip' });
+    fireEvent.change(within(dlg).getByLabelText(T('skillPickZip')), {
+      target: { files: [zip] },
+    });
+    await waitFor(() => expect(importSkillZip).toHaveBeenCalled());
+    expect(importSkillZip.mock.calls[0]?.[2]).toEqual(['a3']);
+    const created = (await api.skills('o1')).find((s) => s.name === 'subida');
+    expect(created?.agentIds).toEqual(['a3']);
+  });
+
   it('“Gerenciar skills” aponta para /settings?tab=skills e chama onManageSkills', async () => {
     const onManageSkills = mock(() => {});
     await open({ onManageSkills });

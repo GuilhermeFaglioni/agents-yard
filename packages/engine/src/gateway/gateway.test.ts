@@ -113,7 +113,7 @@ it('passo 9 re-review: add_rule enforces the rule limit when approval is granted
       approvalId: must(approval).id,
       memberId: f.memberId,
       decision: 'approve',
-    })).rejects.toThrow('50 rule limit');
+    })).rejects.toMatchObject({ code: 'RuleLimit', message: expect.stringContaining('50 rule limit') });
     expect(await f.db.select().from(schema.agentRules).where(eq(schema.agentRules.agentId, ctx.agentId))).toHaveLength(50);
     expect(await f.db.select().from(schema.approvals).where(eq(schema.approvals.id, must(approval).id))).toMatchObject([{ status: 'pending' }]);
   } finally { await f.close(); }

@@ -446,7 +446,19 @@ it('passo 9 03: realtime filters checkups and result_only while publishing task 
   loadedMessage = { ...loadedMessage, id: newId(), body: 'Check-up: persisted summary', author: { kind: 'system' }, metadata: { checkup: true } };
   await eventBus.publish({ type: 'message.created', orgId, channelId: null, messageId: loadedMessage.id, taskId });
   expect(JSON.parse(creatorFrames.at(-1) ?? 'null')).toMatchObject({ type: 'message.created', message: { metadata: { checkup: true } } });
+  // âncora "Tarefa: …" (mensagem do sistema sem metadata.checkup): chega ao vivo em check-ups e só resultado
+  const anchor = (id: string): typeof loadedMessage => ({ ...loadedMessage, id, body: 'Tarefa: Channel-less review', author: { kind: 'system' }, metadata: {} });
+  loadedMessage = anchor(newId());
+  await eventBus.publish({ type: 'message.created', orgId, channelId: null, messageId: loadedMessage.id, taskId });
+  expect(JSON.parse(creatorFrames.at(-1) ?? 'null')).toMatchObject({ type: 'message.created', message: { body: 'Tarefa: Channel-less review' } });
   await db.update(schema.tasks).set({ followUp: 'result_only' }).where(eq(schema.tasks.id, taskId));
+  loadedMessage = anchor(newId());
+  await eventBus.publish({ type: 'message.created', orgId, channelId: null, messageId: loadedMessage.id, taskId });
+  expect(JSON.parse(creatorFrames.at(-1) ?? 'null')).toMatchObject({ type: 'message.created', message: { id: loadedMessage.id } });
+  loadedMessage = { ...loadedMessage, id: newId(), body: 'Check-up: hidden in result_only', metadata: { checkup: true } };
+  const beforeHiddenCheckup = creatorFrames.length;
+  await eventBus.publish({ type: 'message.created', orgId, channelId: null, messageId: loadedMessage.id, taskId });
+  expect(creatorFrames).toHaveLength(beforeHiddenCheckup);
   const afterCheckup = creatorFrames.length;
   loadedMessage = { ...loadedMessage, id: newId(), body: 'Intermediate output', author: { kind: 'agent', id: agentId, name: 'Reviewer', handle: 'reviewer', avatar: null } };
   await eventBus.publish({ type: 'message.created', orgId, channelId: null, messageId: loadedMessage.id, taskId });

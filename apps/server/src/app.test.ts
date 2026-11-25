@@ -335,6 +335,41 @@ describe('server API', () => {
     expect(tooLong.status).toBe(400);
   });
 
+  it('passo 9 re-review: denying with rememberRule at the 50 rule cap answers 409 rule_limit', async () => {
+    const { db, app } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId, channelId, memberId } = await addMemberChannel(db, owner.user.id, { agent: true });
+    const [agent] = await db.select().from(schema.agents).where(eq(schema.agents.orgId, orgId));
+    if (!agent) throw new Error('fixture agent not found');
+    await db.insert(schema.agentRules).values(Array.from({ length: 50 }, (_, index) => ({
+      id: newId(), orgId, agentId: agent.id, text: `Existing rule ${index}`,
+      authorMemberId: memberId, source: 'human_message',
+    })));
+    const runId = newId();
+    const triggerMessageId = newId();
+    const approvalId = newId();
+    await db.insert(schema.messages).values({
+      id: triggerMessageId, orgId, channelId, authorKind: 'member', authorMemberId: memberId,
+      body: 'Deny this action', hop: 0,
+    });
+    await db.insert(schema.agentRuns).values({
+      id: runId, orgId, agentId: agent.id, channelId, triggerMessageId,
+      status: 'waiting_approval', hop: 1, turnSeq: 1, transcript: { version: 1, turns: [] },
+    });
+    await db.insert(schema.approvals).values({
+      id: approvalId, orgId, runId, agentId: agent.id, channelId, toolName: 'Read',
+      input: {}, actionHash: 'hash', title: 'Read a file', detail: 'Needs approval',
+    });
+    const response = await app.request(`/api/orgs/${orgId}/approvals/${approvalId}/decision`, {
+      method: 'POST',
+      headers: { cookie: owner.cookie, origin: 'http://localhost:3000', 'content-type': 'application/json' },
+      body: JSON.stringify({ decision: 'deny', rememberRule: 'One rule too many' }),
+    });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ error: { code: 'rule_limit' } });
+    expect(await db.select().from(schema.approvals).where(eq(schema.approvals.id, approvalId))).toMatchObject([{ status: 'pending' }]);
+  });
+
   it('installs a trusted CLI with agent links and exposes linkedAgentIds', async () => {
     const previousKey = process.env.SECRETS_KEY;
     process.env.SECRETS_KEY = Buffer.alloc(32, 17).toString('base64');

@@ -129,10 +129,10 @@ describe('passo 9 fix-web H1 · acompanhamento no canal (buildRows)', () => {
     }
   });
 
-  it('só resultado: sem passos nem mensagens intermediárias; resultado final, aprovação e pergunta ficam', () => {
+  it('só resultado: sem passos nem mensagens do agente; aprovação e pergunta ficam', () => {
     const r = runRow('result_only');
     expect(kinds(r)).not.toContain('steps');
-    expect(texts(r)).toEqual(['final']);
+    expect(texts(r)).toEqual([]);
     expect(kinds(r)).toContain('approval');
     expect(kinds(r)).toContain('question');
     expect(r?.silent).toBe(true);
@@ -141,7 +141,7 @@ describe('passo 9 fix-web H1 · acompanhamento no canal (buildRows)', () => {
   it('check-ups: mesmo filtro nos passos e mensagens do agente da execução', () => {
     const r = runRow('checkups');
     expect(kinds(r)).not.toContain('steps');
-    expect(texts(r)).toEqual(['final']);
+    expect(texts(r)).toEqual([]);
     expect(kinds(r)).toContain('approval');
     expect(kinds(r)).toContain('question');
     expect(r?.silent).toBe(true);

@@ -208,3 +208,17 @@ describe('Configurações → Skills', () => {
     await waitFor(() => expect(deleteSkill).toHaveBeenCalled());
   });
 });
+
+describe('fake setSkillTargets', () => {
+  it('rejeita lista vazia com 400, como o servidor (agentes e times)', async () => {
+    const api = createFakeChat().api;
+    const [skill] = await api.skills('o1');
+    if (!skill) throw new Error('sem skill de fixture');
+    await expect(
+      api.setSkillTargets('o1', skill.id, { scope: 'agents', agentIds: [] }),
+    ).rejects.toMatchObject({ status: 400 });
+    await expect(
+      api.setSkillTargets('o1', skill.id, { scope: 'teams', teamIds: [] }),
+    ).rejects.toMatchObject({ status: 400 });
+  });
+});

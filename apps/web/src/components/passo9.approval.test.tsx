@@ -140,6 +140,41 @@ describe('A18 · "Lembrar como regra" ao negar', () => {
   });
 });
 
+describe('negar com "Lembrar como regra" no teto de 50 regras', () => {
+  it('mostra ruleLimitReached, mantém o formulário aberto e deixa negar sem a regra', async () => {
+    const onDecide = mock(async (..._a: unknown[]) => {});
+    const { rerender } = render(
+      <Harness shell={false}>
+        <ApprovalCard approval={approval()} onDecide={onDecide} />
+      </Harness>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: T('deny') }));
+    fireEvent.click(
+      screen.getByRole('switch', { name: T('rememberRuleLabel') }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: T('denyConfirm') }));
+    await waitFor(() => expect(onDecide).toHaveBeenCalledTimes(1));
+    rerender(
+      <Harness shell={false}>
+        <ApprovalCard
+          approval={approval()}
+          onDecide={onDecide}
+          error="ruleLimit"
+        />
+      </Harness>,
+    );
+    expect(screen.getByRole('alert').textContent).toContain(
+      T('ruleLimitReached'),
+    );
+    const sw = screen.getByRole('switch', { name: T('rememberRuleLabel') });
+    expect(sw.getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(sw);
+    fireEvent.click(screen.getByRole('button', { name: T('denyConfirm') }));
+    await waitFor(() => expect(onDecide).toHaveBeenCalledTimes(2));
+    expect(onDecide.mock.calls[1]).toEqual(['ap1', 'deny']);
+  });
+});
+
 describe('foco ao negar', () => {
   it('abrir o formulário de negação leva o foco ao interruptor; ligar leva ao campo da regra', () => {
     render(
