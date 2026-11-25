@@ -1,5 +1,9 @@
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it, spyOn } from 'bun:test';
+import { schema } from '@agents-yard/db';
+import { eq } from 'drizzle-orm';
 import { nextCronOccurrence, presetCron } from './routines';
+import { createEngine } from './index';
+import { createEngineFixture } from './test-utils';
 
 function bruteForceDailyOccurrences(timezone: string, hour: number, minute: number, start: Date, end: Date) {
   const formatter = new Intl.DateTimeFormat('en-US', {
@@ -475,6 +479,37 @@ describe('routine dispatch and deadlines', () => {
 });
 
 describe('routine limits and retries', () => {
+  it('logs a post-commit routine publish failure without failing the run', async () => {
+    const f = await createEngineFixture();
+    const logged = spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const routine = await f.engine.createRoutine({
+        name: 'Realtime unavailable', owner: { kind: 'agent', id: f.yardieId }, createdByMemberId: f.memberId,
+        scheduleKind: 'app_event', taskTitle: 'Committed routine task', taskCriteria: ['Done'],
+        assignee: { kind: 'agent', id: f.yardieId },
+      });
+      const engine = createEngine({
+        db: f.db,
+        queue: f.queue,
+        brainFor: () => { throw new Error('unused'); },
+        events: {
+          publish(event) {
+            if (event.type === 'routine.run') throw new Error('realtime unavailable');
+          },
+        },
+      });
+
+      const run = await engine.runRoutineNow(f.orgId, routine.id, new Date('2026-11-24T12:00:00.000Z'));
+
+      expect(run).toMatchObject({ status: 'created' });
+      expect(await f.db.select().from(schema.tasks).where(eq(schema.tasks.title, 'Committed routine task'))).toHaveLength(1);
+      expect(logged).toHaveBeenCalled();
+    } finally {
+      logged.mockRestore();
+      await f.close();
+    }
+  });
+
   it('A3: run now observes the daily limit and records a skipped run', async () => {
     const f = await createEngineFixture();
     try {
