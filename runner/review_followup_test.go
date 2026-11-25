@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -21,6 +22,7 @@ func TestResumedSessionRebuildsSkillAtStablePromptPath(t *testing.T) {
 	runnerHome := filepath.Join(base, "runner-home")
 	fake := filepath.Join(base, "claude")
 	script := "#!/bin/sh\n" +
+		"printf '%s\\n' \"$@\" > \"$ARGS_CAPTURE\"\n" +
 		"previous=''\n" +
 		"for arg in \"$@\"; do\n" +
 		"  if [ \"$previous\" = '--append-system-prompt-file' ]; then cp \"$arg\" \"$PROMPT_CAPTURE\"; fi\n" +
@@ -38,13 +40,16 @@ func TestResumedSessionRebuildsSkillAtStablePromptPath(t *testing.T) {
 	resumeID := "00000000-0000-4000-8000-000000000123"
 	var skillPaths []string
 	var systemPrompts []string
+	var turnArgs [][]string
 	for turnNumber := 1; turnNumber <= 2; turnNumber++ {
 		promptFile := filepath.Join(base, "prompt-"+strconv.Itoa(turnNumber))
 		pathFile := filepath.Join(base, "skill-path-"+strconv.Itoa(turnNumber))
 		contentFile := filepath.Join(base, "skill-content-"+strconv.Itoa(turnNumber))
+		argsFile := filepath.Join(base, "args-"+strconv.Itoa(turnNumber))
 		t.Setenv("PROMPT_CAPTURE", promptFile)
 		t.Setenv("SKILL_PATH_CAPTURE", pathFile)
 		t.Setenv("SKILL_CONTENT_CAPTURE", contentFile)
+		t.Setenv("ARGS_CAPTURE", argsFile)
 		turn := brainTurnWire{
 			OrgID: "org-1", RunID: "run-resume", SessionKey: "agent-12345678:channel-1",
 			Agent:        brainAgentWire{ID: "agent-12345678", Handle: "helper", Name: "Helper"},
@@ -77,12 +82,24 @@ func TestResumedSessionRebuildsSkillAtStablePromptPath(t *testing.T) {
 			t.Fatalf("turn %d system prompt does not name its readable skill path: %q, %v", turnNumber, prompt, err)
 		}
 		systemPrompts = append(systemPrompts, string(prompt))
+		args, err := os.ReadFile(argsFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		turnArgs = append(turnArgs, strings.Fields(string(args)))
 	}
 	if skillPaths[0] != skillPaths[1] {
 		t.Fatalf("resumed session skill path changed: %q then %q", skillPaths[0], skillPaths[1])
 	}
 	if systemPrompts[0] != systemPrompts[1] {
 		t.Fatalf("resumed session system prompt changed between turns: %q then %q", systemPrompts[0], systemPrompts[1])
+	}
+	if slices.Contains(turnArgs[0], "--resume") {
+		t.Fatalf("turn 1 unexpectedly resumed a session: %q", turnArgs[0])
+	}
+	resumeIndex := slices.Index(turnArgs[1], "--resume")
+	if resumeIndex < 0 || resumeIndex+1 >= len(turnArgs[1]) || turnArgs[1][resumeIndex+1] != resumeID {
+		t.Fatalf("turn 2 must resume session %q, got args %q", resumeID, turnArgs[1])
 	}
 }
 
@@ -104,10 +121,11 @@ func TestRunnerStartupSweepsCrashLeftoversOnlyWhileHomeLockHeld(t *testing.T) {
 	if err := os.Chmod(crashedSkill, 0500); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(filepath.Join(runRoot, "skills", "org-1", "agent-1"), 0700); err != nil {
+	staleSessionSkills := filepath.Join(runRoot, "skills", "org-1", "agent-1", "session-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+	if err := os.MkdirAll(filepath.Join(staleSessionSkills, ".claude", "skills", "stale-skill"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(runRoot, "skills", "org-1", "agent-1", "sentinel"), []byte("keep"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(staleSessionSkills, ".claude", "skills", "stale-skill", "SKILL.md"), []byte("stale"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	start := func() *exec.Cmd {
@@ -146,8 +164,8 @@ func TestRunnerStartupSweepsCrashLeftoversOnlyWhileHomeLockHeld(t *testing.T) {
 			t.Fatalf("startup left crashed turn directory %q behind: %v", name, err)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(runRoot, "skills", "org-1", "agent-1", "sentinel")); err != nil {
-		t.Fatalf("startup removed the stable session skills root: %v", err)
+	if _, err := os.Lstat(staleSessionSkills); !os.IsNotExist(err) {
+		t.Fatalf("startup left a crashed session skills directory behind: %v", err)
 	}
 
 	liveLeftover := filepath.Join(runRoot, "t-created-while-running")
@@ -187,6 +205,87 @@ func TestRunnerStartupHelperProcess(t *testing.T) {
 		return
 	}
 	main()
+}
+
+func TestTurnsWithSameSessionKeyRunSerially(t *testing.T) {
+	fixture, err := os.ReadFile(filepath.Join("testdata", "claude-2.1.323-success.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := t.TempDir()
+	runnerHome := filepath.Join(base, "runner-home")
+	fake := filepath.Join(base, "claude")
+	firstStarted := filepath.Join(base, "first-started")
+	firstComplete := filepath.Join(base, "first-complete")
+	secondStarted := filepath.Join(base, "second-started")
+	releaseFirst := filepath.Join(base, "release-first")
+	reservation := filepath.Join(base, "first-reservation")
+	script := "#!/bin/sh\n" +
+		"if [ ! -e \"$FIRST_COMPLETE\" ]; then\n" +
+		"  if mkdir \"$FIRST_RESERVATION\" 2>/dev/null; then\n" +
+		"    : > \"$FIRST_STARTED\"\n" +
+		"    while [ ! -e \"$RELEASE_FIRST\" ]; do sleep 0.01; done\n" +
+		"    : > \"$FIRST_COMPLETE\"\n" +
+		"    rmdir \"$FIRST_RESERVATION\"\n" +
+		"  else\n" +
+		"    : > \"$SECOND_STARTED\"\n" +
+		"  fi\n" +
+		"else\n" +
+		"  : > \"$SECOND_STARTED\"\n" +
+		"fi\n" +
+		"cat >/dev/null\n" +
+		"printf '%s' '" + strings.ReplaceAll(string(fixture), "'", "'\\''") + "'\n"
+	if err := os.WriteFile(fake, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CLAUDE_BIN", fake)
+	t.Setenv("RUNNER_HOME", runnerHome)
+	t.Setenv("FIRST_STARTED", firstStarted)
+	t.Setenv("FIRST_COMPLETE", firstComplete)
+	t.Setenv("SECOND_STARTED", secondStarted)
+	t.Setenv("RELEASE_FIRST", releaseFirst)
+	t.Setenv("FIRST_RESERVATION", reservation)
+	turn := brainTurnWire{
+		OrgID: "org-1", Agent: brainAgentWire{ID: "agent-12345678", Handle: "helper", Name: "Helper"},
+		SessionKey: "agent-12345678:channel-1", CWD: "orgs/org-1/agents/agent-12345678",
+	}
+	results := make(chan turnResult, 2)
+	go func() {
+		results <- runTurnWithTimeout(context.Background(), turn, func(brainEvent) error { return nil }, 5*time.Second)
+	}()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(firstStarted); err == nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, err := os.Stat(firstStarted); err != nil {
+		t.Fatalf("first same-session turn did not start: %v", err)
+	}
+	go func() {
+		results <- runTurnWithTimeout(context.Background(), turn, func(brainEvent) error { return nil }, 5*time.Second)
+	}()
+	time.Sleep(100 * time.Millisecond)
+	if _, err := os.Stat(secondStarted); err == nil {
+		t.Fatal("second same-session turn started before the first turn finished")
+	}
+	if err := os.WriteFile(releaseFirst, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		select {
+		case result := <-results:
+			if !result.OK {
+				t.Fatalf("same-session turn failed: %+v", result.Error)
+			}
+		case <-time.After(6 * time.Second):
+			t.Fatal("same-session turn did not finish")
+		}
+	}
+	if _, err := os.Stat(secondStarted); err != nil {
+		t.Fatalf("second turn did not run after the first finished: %v", err)
+	}
 }
 
 func TestTurnsUsingEachOthersWorkdirsDoNotDeadlockSkillCleanup(t *testing.T) {

@@ -928,7 +928,7 @@ func TestSandboxSettingsFailClosedWhenOrganizationDirectoryCannotBeRead(t *testi
 	})
 }
 
-func TestExecutorCleansReadOnlyStaleSkillTreeLeftByCrash(t *testing.T) {
+func TestExecutorPreservesReadOnlyProjectSkillTreeInWorkdir(t *testing.T) {
 	fixture, err := os.ReadFile(filepath.Join("testdata", "claude-2.1.323-success.jsonl"))
 	if err != nil {
 		t.Fatal(err)
@@ -958,6 +958,12 @@ func TestExecutorCleansReadOnlyStaleSkillTreeLeftByCrash(t *testing.T) {
 	if err := os.Chmod(filepath.Join(workDir, ".claude"), 0500); err != nil {
 		t.Fatal(err)
 	}
+	defer func() {
+		_ = os.Chmod(filepath.Join(workDir, ".claude"), 0700)
+		_ = os.Chmod(filepath.Join(workDir, ".claude", "skills"), 0700)
+		_ = os.Chmod(stale, 0700)
+		_ = os.RemoveAll(filepath.Join(workDir, ".claude"))
+	}()
 	result := runTurn(context.Background(), brainTurnWire{
 		OrgID: "org-1", Agent: brainAgentWire{ID: "agent-12345678", Handle: "helper"},
 		CWD: "orgs/org-1/agents/agent-12345678",
@@ -965,8 +971,9 @@ func TestExecutorCleansReadOnlyStaleSkillTreeLeftByCrash(t *testing.T) {
 	if !result.OK {
 		t.Fatalf("turn failed while cleaning read-only stale skill tree: %+v", result)
 	}
-	if _, err := os.Lstat(stale); !os.IsNotExist(err) {
-		t.Fatalf("stale skill tree survived executor cleanup: %v", err)
+	contents, err := os.ReadFile(filepath.Join(stale, "SKILL.md"))
+	if err != nil || string(contents) != "stale" {
+		t.Fatalf("project skill tree was removed or changed by the turn: %q, %v", contents, err)
 	}
 }
 
@@ -1187,8 +1194,8 @@ func TestA4PromptIsStdinAndResumeIsAnArgument(t *testing.T) {
 			t.Errorf("A4: missing CLI arg %q in %q", required, args)
 		}
 	}
-	if !hasArgSequence(args, "--system-prompt-snapshot", "off") {
-		t.Errorf("A4: system prompt snapshots must be off to preserve the resumed system prompt: %q", args)
+	if slices.Contains(args, "--system-prompt-snapshot") {
+		t.Errorf("A4: unsupported system prompt snapshot flag must not be passed: %q", args)
 	}
 	if !hasArgSequence(args, "--setting-sources", "") {
 		t.Errorf("A4: settings sources must be empty: %q", args)

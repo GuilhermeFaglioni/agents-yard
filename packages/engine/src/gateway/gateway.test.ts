@@ -112,6 +112,19 @@ it('passo 9 re-review: add_rule rejects control and format characters', async ()
   } finally { await f.close(); }
 });
 
+it('passo 9 re-review: add_rule checks controls after trimming', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f);
+    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish() {} } });
+    expect(await gateway.call(ctx, { name: 'add_rule', input: { text: '\uFEFFKeep exported APIs stable.\uFEFF' } })).toMatchObject({ isError: false });
+    const [approval] = await f.db.select().from(schema.approvals).where(eq(schema.approvals.runId, ctx.runId));
+    expect(approval?.input).toEqual({ text: 'Keep exported APIs stable.' });
+    await gateway.decideApproval({ orgId: f.orgId, approvalId: must(approval).id, memberId: f.memberId, decision: 'approve' });
+    expect(await f.db.select().from(schema.agentRules).where(eq(schema.agentRules.agentId, ctx.agentId))).toMatchObject([{ text: 'Keep exported APIs stable.' }]);
+  } finally { await f.close(); }
+});
+
 it('passo 9 re-review: remembered human rules reject control and format characters', async () => {
   const f = await createEngineFixture();
   try {
@@ -128,8 +141,14 @@ it('passo 9 re-review: remembered human rules reject control and format characte
         rememberRule,
       })).rejects.toMatchObject({ code: 'ValidationError' });
     }
-    expect(await f.db.select().from(schema.agentRules)).toHaveLength(0);
-    expect(await f.db.select().from(schema.approvals).where(eq(schema.approvals.id, must(approval).id))).toMatchObject([{ status: 'pending' }]);
+    await gateway.decideApproval({
+      orgId: f.orgId,
+      approvalId: must(approval).id,
+      memberId: f.memberId,
+      decision: 'deny',
+      rememberRule: '\uFEFFDo not read host files.\uFEFF',
+    });
+    expect(await f.db.select().from(schema.agentRules).where(eq(schema.agentRules.agentId, ctx.agentId))).toMatchObject([{ text: 'Do not read host files.' }]);
   } finally { await f.close(); }
 });
 

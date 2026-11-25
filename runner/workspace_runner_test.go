@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -63,12 +64,25 @@ func TestV7TurnUsesOrganizationCwdAndOnlyMountedRootsAreWritable(t *testing.T) {
 			},
 		}},
 	}
+	teamCwd := filepath.Join(runnerHome, "orgs", "org-1", "teams", "team-1")
+	projectSkill := filepath.Join(teamCwd, ".claude", "skills", "project-guide", "SKILL.md")
+	if err := os.MkdirAll(filepath.Dir(projectSkill), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(projectSkill, []byte("tracked team skill\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := exec.Command("git", "-C", teamCwd, "init").Run(); err != nil {
+		t.Fatal(err)
+	}
+	if err := exec.Command("git", "-C", teamCwd, "add", ".claude/skills/project-guide/SKILL.md").Run(); err != nil {
+		t.Fatal(err)
+	}
 	result := runTurnWithTimeout(context.Background(), turn, func(brainEvent) error { return nil }, time.Second)
 	if !result.OK {
 		t.Fatalf("v7 turn failed: %+v", result.Error)
 	}
 
-	teamCwd := filepath.Join(runnerHome, "orgs", "org-1", "teams", "team-1")
 	expectedCwd, err := filepath.EvalSymlinks(teamCwd)
 	if err != nil {
 		t.Fatal(err)
@@ -107,6 +121,9 @@ func TestV7TurnUsesOrganizationCwdAndOnlyMountedRootsAreWritable(t *testing.T) {
 	if _, err := os.Stat(skillDir); !os.IsNotExist(err) {
 		t.Fatalf("temporary skill was not removed after turn: %v", err)
 	}
+	if got, err := os.ReadFile(projectSkill); err != nil || string(got) != "tracked team skill\n" {
+		t.Fatalf("tracked team skill was removed or changed by the turn: %q, %v", got, err)
+	}
 	if addDirArg < 0 || len(argsLines) < addDirArg+1+len(paths) {
 		t.Fatalf("Claude args omit mounted roots: %s", argsText)
 	}
@@ -114,9 +131,6 @@ func TestV7TurnUsesOrganizationCwdAndOnlyMountedRootsAreWritable(t *testing.T) {
 		if argsLines[addDirArg+1+index] != path {
 			t.Fatalf("Claude args mounted root %d is %q, want %q: %s", index, argsLines[addDirArg+1+index], path, argsText)
 		}
-	}
-	if len(argsLines) > addDirArg+1+len(paths) && argsLines[addDirArg+1+len(paths)] != "--settings" {
-		t.Fatalf("skills must not be added as a discovery directory: %q", argsLines[addDirArg+1+len(paths)])
 	}
 	if got, err := os.ReadFile(skillCapture); err != nil || string(got) != "# Imported skill\n" {
 		t.Fatalf("Read path in the system prompt did not resolve to the skill: %q, %v", got, err)
@@ -138,6 +152,12 @@ func TestV7TurnUsesOrganizationCwdAndOnlyMountedRootsAreWritable(t *testing.T) {
 	}
 	if !strings.HasPrefix(turnSkillsRoot, filepath.Join(resolvedRunnerHome, "run", "skills", "org-1", "12345678-agent", "session-")) {
 		t.Fatalf("skill path is not scoped to this agent session: %q", turnSkillsRoot)
+	}
+	if len(argsLines) <= addDirArg+1+len(paths) || argsLines[addDirArg+1+len(paths)] != turnSkillsRoot {
+		t.Fatalf("Claude args must add the private skills root for reading: %s", argsText)
+	}
+	if len(argsLines) > addDirArg+2+len(paths) && argsLines[addDirArg+2+len(paths)] != "--settings" {
+		t.Fatalf("unexpected argument after mounted skill root: %q", argsLines[addDirArg+2+len(paths)])
 	}
 	settings, err := os.ReadFile(settingsFile)
 	if err != nil {
