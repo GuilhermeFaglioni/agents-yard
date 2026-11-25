@@ -215,10 +215,10 @@ describe('fake setSkillTargets', () => {
     const [skill] = await api.skills('o1');
     if (!skill) throw new Error('sem skill de fixture');
     await expect(
-      api.setSkillTargets('o1', skill.id, { scope: 'agents', agentIds: [] }),
+      api.setSkillTargets('o1', skill.id, { scope: 'agents', teamIds: [], agentIds: [] }),
     ).rejects.toMatchObject({ status: 400 });
     await expect(
-      api.setSkillTargets('o1', skill.id, { scope: 'teams', teamIds: [] }),
+      api.setSkillTargets('o1', skill.id, { scope: 'teams', teamIds: [], agentIds: [] }),
     ).rejects.toMatchObject({ status: 400 });
   });
 });

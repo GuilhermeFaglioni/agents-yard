@@ -1024,6 +1024,7 @@ export class GatewayError extends Error {
       | 'Forbidden'
       | 'NotFound'
       | 'Conflict'
+      | 'RuleLimit'
       | 'ValidationError',
     message: string,
   ) {
@@ -4196,7 +4197,7 @@ export function createToolGateway(deps: {
           );
         if ((count?.count ?? 0) >= 50)
           throw new GatewayError(
-            'ValidationError',
+            'RuleLimit',
             'Agent has reached the 50 rule limit',
           );
         ruleId = newId();
@@ -4241,7 +4242,7 @@ export function createToolGateway(deps: {
           );
         if ((count?.count ?? 0) >= 50)
           throw new GatewayError(
-            'ValidationError',
+            'RuleLimit',
             'Agent has reached the 50 rule limit',
           );
         ruleId = newId();

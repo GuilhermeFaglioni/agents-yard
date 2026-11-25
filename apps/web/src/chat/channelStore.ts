@@ -132,7 +132,10 @@ export function createChannelStore({
       dispatch({ type: 'event', event: await call() });
       return true;
     } catch (e) {
-      if (e instanceof ApiError && e.status === 409) await reload();
+      // teto de regras ao negar com "Lembrar como regra": a aprovação segue pendente, nada a recarregar
+      if (e instanceof ApiError && e.status === 409 && e.code === 'rule_limit')
+        dispatch({ type: 'cardError', id, error: 'ruleLimit' });
+      else if (e instanceof ApiError && e.status === 409) await reload();
       else
         dispatch({
           type: 'cardError',

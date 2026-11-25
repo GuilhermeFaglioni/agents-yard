@@ -16,7 +16,9 @@ describe('skillDirectoryEntries', () => {
     expect(entries.map((e) => e.path)).toEqual(['SKILL.md', 'ref/guide.md']);
   });
   it('sem caminho relativo usa o nome do arquivo', () => {
-    expect(skillDirectoryEntries([file('SKILL.md', '')]).map((e) => e.path)).toEqual(['SKILL.md']);
+    expect(
+      skillDirectoryEntries([file('SKILL.md', '')]).map((e) => e.path),
+    ).toEqual(['SKILL.md']);
   });
   it('ignora arquivos ocultos do sistema', () => {
     const entries = skillDirectoryEntries([

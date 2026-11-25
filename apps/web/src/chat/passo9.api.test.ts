@@ -102,7 +102,15 @@ describe('passo 9 · rotas da web de agente (R10–R14)', () => {
   });
 
   it('o erro da API guarda código e a mensagem de validação', async () => {
-    record({ error: { code: 'invalid_body', message: 'Skill ZIP contains a symlink' } }, 400);
+    record(
+      {
+        error: {
+          code: 'invalid_body',
+          message: 'Skill ZIP contains a symlink',
+        },
+      },
+      400,
+    );
     const err = await fetchApi
       .importSkillZip('o1', new File(['z'], 'a.zip'), [])
       .catch((e: unknown) => e);

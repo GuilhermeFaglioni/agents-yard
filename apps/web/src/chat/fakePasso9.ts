@@ -7,7 +7,10 @@ type Api = Pick<
 >;
 
 /** Regras falsas (passo 9) para `VITE_FAKE=1` e testes: mesmo contrato das rotas do servidor. */
-export function createFakePasso9(): { api: Api; rules: Map<string, RuleDTO[]> } {
+export function createFakePasso9(): {
+  api: Api;
+  rules: Map<string, RuleDTO[]>;
+} {
   let counter = 9000;
   const day = (d: number) => new Date(Date.UTC(2026, 10, d, 12)).toISOString();
   const rules = new Map<string, RuleDTO[]>([

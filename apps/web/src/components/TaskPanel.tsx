@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import type { TFunction } from 'i18next';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import {
   ApiError,
   type ChatApi,
@@ -28,6 +28,7 @@ import {
 import { applyTaskEvent, taskDetailKey } from '../tasks/taskCache';
 import { hydrateFeed, liveRunOf, type TaskFeed } from '../tasks/taskFeed';
 import { liveRunOfTree, taskRunsKey } from '../tasks/taskRuns';
+import { TaskActivity } from './TaskActivity';
 import { Button } from '../ui/Button';
 import { Dialog } from '../ui/Dialog';
 import { Tag, type TagTone } from '../ui/Tag';
@@ -35,7 +36,6 @@ import { AssigneeAvatar } from './Assignee';
 import { Markdown } from './Markdown';
 import { SentLabel } from './StepsList';
 import { SubmissionModal } from './SubmissionModal';
-import { TaskActivity } from './TaskActivity';
 import { TaskForm } from './TaskForm';
 
 const TONE: Record<TaskDTO['status'], TagTone> = {

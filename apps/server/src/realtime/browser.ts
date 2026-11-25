@@ -735,21 +735,14 @@ export function createBrowserRealtime({
                 );
               const message = await engine.loadMessage(reference.messageId);
               if (!task || !message) return '';
-              if (
-                task.followUp === 'checkups' &&
-                !(message.author.kind === 'system' && message.metadata?.checkup === true) &&
-                !(
-                  message.author.kind === 'system' &&
-                  ['done', 'blocked', 'canceled'].includes(task.status)
-                )
-              )
+              // espelha `hiddenByFollowUp` do web: checkups oculta só as mensagens do agente;
+              // result_only oculta também os check-ups. Âncora, resultado e impedimento (sistema) passam.
+              if (task.followUp === 'checkups' && message.author.kind !== 'system')
                 return '';
               if (
                 task.followUp === 'result_only' &&
-                !(
-                  message.author.kind === 'system' &&
-                  ['done', 'blocked', 'canceled'].includes(task.status)
-                )
+                (message.author.kind !== 'system' ||
+                  message.metadata?.checkup === true)
               )
                 return '';
               return JSON.stringify({ type: reference.type, message });

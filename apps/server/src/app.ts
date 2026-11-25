@@ -968,7 +968,9 @@ export function createApp({
             ? 'not_found'
             : error.code === 'ValidationError'
               ? 'invalid_body'
-              : error.message;
+              : error.code === 'RuleLimit'
+                ? 'rule_limit'
+                : error.message;
       const status =
         error.code === 'Forbidden'
           ? 403

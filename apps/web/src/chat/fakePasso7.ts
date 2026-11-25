@@ -158,6 +158,12 @@ export function createFakePasso7(ws: Ws): { api: Api } {
       },
       setSkillTargets: async (_o, id, t) => {
         const r = find(id);
+        // como o servidor: o escopo exige ao menos um destino
+        if (
+          (t.scope === 'agents' && t.agentIds.length === 0) ||
+          (t.scope === 'teams' && t.teamIds.length === 0)
+        )
+          throw new ApiError(400, 'invalid_body');
         r.scope = t.scope;
         r.teamIds = t.scope === 'teams' ? [...t.teamIds] : [];
         r.agentIds = t.scope === 'agents' ? [...t.agentIds] : [];
@@ -189,7 +195,14 @@ export function createFakePasso7(ws: Ws): { api: Api } {
       importSkillDirectory: async (_o, entries, agentIds) => {
         const name = entries[0]?.path.split('/')[0] ?? 'pasta';
         const r: Row = {
-          ...skill(`s${++counter}`, name, 'Importada de pasta', 'agents', [], agentIds),
+          ...skill(
+            `s${++counter}`,
+            name,
+            'Importada de pasta',
+            'agents',
+            [],
+            agentIds,
+          ),
           body: '',
         };
         rows.push(r);

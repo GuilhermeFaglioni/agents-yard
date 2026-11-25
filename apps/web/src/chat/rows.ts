@@ -218,11 +218,7 @@ export function buildRows(
       ];
     const silent = !!followUpTask && followUpOf(followUpTask).mode !== 'live';
     const runMsgs = msgsByRun.get(runId) ?? [];
-    const allMsgs = silent
-      ? !run || isTerminal(run.status)
-        ? runMsgs.slice(-1)
-        : []
-      : runMsgs;
+    const allMsgs = silent ? [] : runMsgs;
     const allSteps = silent ? [] : visibleSteps(state.steps[runId] ?? []);
     const allApprovals = Object.values(state.approvals)
       .filter((a) => a.runId === runId)

@@ -28,7 +28,7 @@ export type ChannelState = {
   approvals: Record<string, ApprovalDTO>;
   questions: Record<string, QuestionDTO>;
   /** Erro da última ação num cartão (aprovação/pergunta), por id. */
-  cardErrors: Record<string, 'forbidden' | 'failed'>;
+  cardErrors: Record<string, 'forbidden' | 'failed' | 'ruleLimit'>;
   /** Estado visual efêmero do avatar após terminar (3 s): `done` ou `blocked`, por runId. */
   flash: Record<string, 'done' | 'blocked'>;
   /** Tarefas do canal por id (cartão na conversa, passo 4). */
@@ -57,7 +57,11 @@ export type ChannelAction =
       questions?: QuestionDTO[];
     }
   | { type: 'tasksLoaded'; tasks: TaskDTO[] }
-  | { type: 'cardError'; id: string; error: 'forbidden' | 'failed' }
+  | {
+      type: 'cardError';
+      id: string;
+      error: 'forbidden' | 'failed' | 'ruleLimit';
+    }
   | { type: 'older'; messages: MessageDTO[] }
   | {
       type: 'optimistic';

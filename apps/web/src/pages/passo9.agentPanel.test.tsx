@@ -36,9 +36,15 @@ describe('painel do agente · passo 9', () => {
     const tabs = screen.getAllByRole('tab').map((t) => t.textContent);
     expect(tabs.some((x) => x?.startsWith(T('agentPanelRules')))).toBe(true);
     fireEvent.click(
-      screen.getAllByRole('tab').find((x) => x.textContent?.startsWith(T('agentPanelRules'))) as HTMLElement,
+      screen
+        .getAllByRole('tab')
+        .find((x) =>
+          x.textContent?.startsWith(T('agentPanelRules')),
+        ) as HTMLElement,
     );
-    expect(await screen.findByText('Responda sempre em português.')).toBeTruthy();
+    expect(
+      await screen.findByText('Responda sempre em português.'),
+    ).toBeTruthy();
   });
 
   it('o Perfil traz o acompanhamento padrão', async () => {

@@ -14,7 +14,7 @@ export function QuestionCard({
   onAnswer,
 }: {
   question: QuestionDTO;
-  error?: 'forbidden' | 'failed' | undefined;
+  error?: 'forbidden' | 'failed' | 'ruleLimit' | undefined;
   onAnswer: (
     id: string,
     answer: string,

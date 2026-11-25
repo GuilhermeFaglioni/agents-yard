@@ -17,7 +17,12 @@ export function ruleProblem(text: string): RuleProblem {
 
 /** Sugestão de regra a partir de um texto livre: uma linha, espaços colapsados, até 500 caracteres. */
 export function oneLine(text: string, max = RULE_TEXT_MAX): string {
-  return Array.from(text.replace(/[\p{Cc}\p{Cf}]+/gu, ' ').replace(/\s+/g, ' ').trim())
+  return Array.from(
+    text
+      .replace(/[\p{Cc}\p{Cf}]+/gu, ' ')
+      .replace(/\s+/g, ' ')
+      .trim(),
+  )
     .slice(0, max)
     .join('');
 }

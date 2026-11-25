@@ -18,7 +18,7 @@ export function ApprovalCard({
   onOpenRules,
 }: {
   approval: ApprovalDTO;
-  error?: 'forbidden' | 'failed' | undefined;
+  error?: 'forbidden' | 'failed' | 'ruleLimit' | undefined;
   onDecide: (
     id: string,
     decision: 'approve' | 'deny',
@@ -96,7 +96,11 @@ export function ApprovalCard({
       )}
       {pending && error && (
         <div className="ay-msg-status failed" role="alert">
-          {error === 'forbidden' ? t('approvalForbidden') : t('actionFailed')}
+          {error === 'forbidden'
+            ? t('approvalForbidden')
+            : error === 'ruleLimit'
+              ? t('ruleLimitReached')
+              : t('actionFailed')}
         </div>
       )}
       {pending && denying ? (
