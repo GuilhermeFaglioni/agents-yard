@@ -220,6 +220,17 @@ export async function dispatchWebhookDelivery(
   const existingTask = run.taskId
     ? (await deps.db.select().from(schema.tasks).where(eq(schema.tasks.id, run.taskId)))[0]
     : (await deps.db.select().from(schema.tasks).where(eq(schema.tasks.routineRunId, run.id)))[0];
+  if (!existingTask && (!routine.enabled || routine.deletedAt || routine.scheduleKind !== 'webhook')) {
+    await deps.db.transaction(async (tx) => {
+      await tx.update(schema.routineRuns).set({
+        status: 'failed', errorCode: 'permanent:routine_unavailable', finishedAt: now,
+      }).where(eq(schema.routineRuns.id, run.id));
+      await tx.update(schema.webhookDeliveries).set({
+        status: 'rejected', httpStatus: 410, errorCode: 'routine_unavailable',
+      }).where(eq(schema.webhookDeliveries.id, delivery.id));
+    });
+    return;
+  }
   let taskId = existingTask?.id;
   if (!taskId && run.attempts >= 10) {
     await deps.db.update(schema.webhookDeliveries).set({ status: 'failed', httpStatus: 500, errorCode: 'dispatch_failed' }).where(eq(schema.webhookDeliveries.id, delivery.id));
