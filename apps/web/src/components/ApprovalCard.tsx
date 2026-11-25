@@ -110,6 +110,7 @@ export function ApprovalCard({
               labelledBy={`rem-${approval.id}`}
               checked={remember}
               onChange={setRemember}
+              autoFocus
             />
           </div>
           {remember && (
@@ -117,6 +118,7 @@ export function ApprovalCard({
               label={t('ruleDenyFieldLabel')}
               value={rule}
               onChange={setRule}
+              autoFocus
             />
           )}
           <div className="ay-card-actions">

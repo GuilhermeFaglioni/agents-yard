@@ -1,9 +1,10 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Fragment, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ApiError, type ChatApi } from '../chat/api';
+import type { ChatApi } from '../chat/api';
 import { type AgentDTO, RULE_LIMIT, type RuleDTO } from '../chat/types';
 import { agentRulesKey } from '../rules/cache';
+import { ruleErrorKey } from '../rules/errors';
 import { ruleProblem } from '../rules/text';
 import { Button } from '../ui/Button';
 import { Dialog } from '../ui/Dialog';
@@ -68,7 +69,15 @@ export function AgentRulesTab({
   const [deleting, setDeleting] = useState<RuleDTO | null>(null);
   const [removing, setRemoving] = useState(false);
 
-  if (rules.isError) return <p className="ay-error">{t('rulesLoadFailed')}</p>;
+  if (rules.isError)
+    return (
+      <div>
+        <p className="ay-error">{t('rulesLoadFailed')}</p>
+        <Button variant="secondary" onClick={() => void rules.refetch()}>
+          {t('retry')}
+        </Button>
+      </div>
+    );
   if (!rules.data) return <Skeleton height={160} radius={10} />;
   const list = rules.data;
   const full = list.length >= RULE_LIMIT;
@@ -79,17 +88,7 @@ export function AgentRulesTab({
   const canChange = (r: RuleDTO) =>
     isOwner || (!!memberId && r.authorMemberId === memberId);
   const fail = (e: unknown) => {
-    const code = e instanceof ApiError ? e.code : undefined;
-    toast.push({
-      tone: 'bad',
-      text: t(
-        e instanceof ApiError && e.status === 403
-          ? 'ruleForbidden'
-          : code === 'rule_limit'
-            ? 'ruleLimitReached'
-            : 'ruleFailed',
-      ),
-    });
+    toast.push({ tone: 'bad', text: t(ruleErrorKey(e)) });
     void qc.invalidateQueries({ queryKey: key });
   };
   const refresh = () => qc.invalidateQueries({ queryKey: key });
@@ -232,14 +231,14 @@ export function AgentRulesTab({
                     <span className="ay-rule-actions">
                       <Button
                         variant="ghost"
-                        aria-label={t('ruleEdit')}
+                        aria-label={t('ruleEditAria', { text: r.text })}
                         onClick={() => setEditing({ id: r.id, text: r.text })}
                       >
                         {t('ruleEdit')}
                       </Button>
                       <Button
                         variant="ghost"
-                        aria-label={t('ruleDelete')}
+                        aria-label={t('ruleDeleteAria', { text: r.text })}
                         onClick={() => setDeleting(r)}
                       >
                         {t('ruleDelete')}

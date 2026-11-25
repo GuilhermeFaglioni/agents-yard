@@ -1,15 +1,13 @@
 import type { ApprovalDTO } from '../chat/types';
 
-const TITLE = /^Salvar regra para (.*?): ([\s\S]+)$/;
-
 /**
- * Pedido criado pela ferramenta `add_rule` (R10): o título é "Salvar regra para <agente>: <texto>" e o texto
- * é exatamente o que será salvo. Usa `toolName` quando o servidor o envia; sem ele, reconhece pelo título.
+ * Pedido criado pela ferramenta `add_rule` (R10): o servidor manda `toolName` e `addRule` com o texto exato
+ * guardado no pedido. O cartão só se baseia nesses campos; o título é só texto de exibição (nome de agente
+ * com ":" tornaria qualquer parse de título ambíguo, e outra ferramenta poderia imitá-lo).
  */
 export function parseAddRule(
-  approval: Pick<ApprovalDTO, 'title' | 'toolName'>,
+  approval: Pick<ApprovalDTO, 'toolName' | 'addRule'>,
 ): { agent: string; text: string } | null {
-  if (approval.toolName && approval.toolName !== 'add_rule') return null;
-  const m = TITLE.exec(approval.title);
-  return m ? { agent: m[1] as string, text: m[2] as string } : null;
+  if (approval.toolName !== 'add_rule' || !approval.addRule) return null;
+  return { agent: approval.addRule.agentName, text: approval.addRule.text };
 }

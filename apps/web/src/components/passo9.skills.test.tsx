@@ -114,11 +114,14 @@ describe('A17 · aba Skills do agente: vínculo', () => {
   });
 
   it('falha ao vincular mostra aviso', async () => {
-    await mount({
-      setSkillAgents: async () => {
-        throw new ApiError(400, 'invalid_body');
-      },
-    } as Partial<ChatApi>);
+    await mount(
+      {
+        setSkillAgents: async () => {
+          throw new ApiError(400, 'invalid_body');
+        },
+      } as Partial<ChatApi>,
+      { agentId: 'a5' },
+    );
     await screen.findByText('deploy');
     fireEvent.click(sw('deploy'));
     expect(await screen.findByText(T('skillTargetsFailed'))).toBeTruthy();
@@ -199,9 +202,9 @@ describe('A17 · cadastro de skill pelo agente', () => {
     fireEvent.click(
       within(dlg).getByRole('button', { name: T('skillCreateAgent') }),
     );
-    expect((await within(dlg).findByRole('alert')).textContent).toContain(
-      'Skill package exceeds 1 MiB',
-    );
+    const alert = await within(dlg).findByRole('alert');
+    expect(alert.textContent).toContain(T('apiErr_invalid_body'));
+    expect(alert.textContent).not.toContain('Skill package exceeds 1 MiB');
     expect(screen.getByRole('dialog')).toBeTruthy();
   });
 
@@ -223,7 +226,7 @@ describe('A17 · cadastro de skill pelo agente', () => {
     expect(await screen.findByText('novo-fluxo')).toBeTruthy();
   });
 
-  it('ZIP recusado: mostra a mensagem de validação da API', async () => {
+  it('ZIP recusado: mostra o motivo traduzido a partir do código da API', async () => {
     await mount({
       importSkillZip: async () => {
         throw new ApiError(400, 'invalid_body', 'Skill ZIP contains a symlink');
@@ -235,7 +238,8 @@ describe('A17 · cadastro de skill pelo agente', () => {
     });
     const alert = await within(dlg).findByRole('alert');
     expect(alert.textContent).toContain(T('skillImportFailed'));
-    expect(alert.textContent).toContain('Skill ZIP contains a symlink');
+    expect(alert.textContent).toContain(T('apiErr_invalid_body'));
+    expect(alert.textContent).not.toContain('Skill ZIP contains a symlink');
   });
 
   it('importa uma pasta com caminhos relativos à raiz', async () => {

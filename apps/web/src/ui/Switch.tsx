@@ -7,12 +7,14 @@ export function Switch({
   label,
   labelledBy,
   disabled,
+  autoFocus,
 }: {
   checked: boolean;
   onChange: (next: boolean) => void;
   label?: string;
   labelledBy?: string;
   disabled?: boolean;
+  autoFocus?: boolean;
 }) {
   const id = useId();
   return (
@@ -25,6 +27,8 @@ export function Switch({
       aria-label={labelledBy ? undefined : label}
       aria-labelledby={labelledBy}
       disabled={disabled}
+      // biome-ignore lint/a11y/noAutofocus: foco deliberado quando o interruptor aparece por ação do usuário
+      autoFocus={autoFocus}
       onClick={() => onChange(!checked)}
     />
   );

@@ -24,9 +24,11 @@ export const passo9 = {
     ruleUpdated: 'Regra atualizada',
     ruleDeleted: 'Regra apagada',
     ruleEdit: 'Editar',
+    ruleEditAria: 'Editar regra: {{text}}',
     ruleEditLabel: 'Editar regra',
     ruleSave: 'Salvar regra',
     ruleDelete: 'Apagar',
+    ruleDeleteAria: 'Apagar regra: {{text}}',
     ruleDeleteTitle: 'Apagar esta regra?',
     ruleDeleteBody:
       'O agente deixa de segui-la na próxima conversa. Não dá para desfazer.',
@@ -36,7 +38,8 @@ export const passo9 = {
     ruleFailed: 'Não foi possível salvar a regra.',
     ruleAuthorUnknown: 'ex-membro',
     ruleSource_approval_denial: 'Aprovação negada',
-    ruleSource_human_message: 'Manual',
+    // Mensagem ou resposta do membro no chat e o formulário da aba usam o mesmo endpoint e a mesma origem.
+    ruleSource_human_message: 'Conversa',
     ruleSource_add_rule: 'Pedido ao agente',
     ruleSource_tool: 'Pedido ao agente',
     // "Lembrar como regra"
@@ -52,6 +55,8 @@ export const passo9 = {
     ruleFromAnswerSaved: 'Resposta enviada e regra salva.',
     ruleFromAnswerFailed:
       'A resposta foi enviada, mas não foi possível salvar a regra.',
+    ruleFromAnswerLimit:
+      'A resposta foi enviada, mas o agente já tem 50 regras: apague uma para salvar esta.',
     // Pedido add_rule
     addRuleBadge: 'Nova regra',
     addRuleHeading: 'Salvar regra para {{agent}}',
@@ -76,6 +81,14 @@ export const passo9 = {
     skillImported: 'Skill “{{name}}” cadastrada e ligada.',
     skillImportFailed: 'A skill foi recusada.',
     skillCreateFailed: 'Não foi possível cadastrar a skill.',
+    skillAgentsCount_one: '{{count}} agente',
+    skillAgentsCount_other: '{{count}} agentes',
+    apiErr_invalid_body:
+      'O servidor recusou o conteúdo: confira os campos, os nomes e os caminhos dos arquivos.',
+    apiErr_too_large: 'O conteúdo passa do tamanho permitido.',
+    apiErr_not_found: 'Não encontrado: talvez já tenha sido apagado.',
+    apiErr_forbidden: 'Você não tem permissão para isso.',
+    apiErr_unknown: 'Algo deu errado. Tente de novo.',
     skillLinkOwnerNote: 'Só o dono liga skills e cadastra novas.',
     // Acompanhamento
     followUp_default: 'Padrão do responsável',
@@ -124,9 +137,11 @@ export const passo9 = {
     ruleUpdated: 'Rule updated',
     ruleDeleted: 'Rule deleted',
     ruleEdit: 'Edit',
+    ruleEditAria: 'Edit rule: {{text}}',
     ruleEditLabel: 'Edit rule',
     ruleSave: 'Save rule',
     ruleDelete: 'Delete',
+    ruleDeleteAria: 'Delete rule: {{text}}',
     ruleDeleteTitle: 'Delete this rule?',
     ruleDeleteBody:
       'The agent stops following it from the next conversation. This cannot be undone.',
@@ -136,7 +151,7 @@ export const passo9 = {
     ruleFailed: 'Could not save the rule.',
     ruleAuthorUnknown: 'former member',
     ruleSource_approval_denial: 'Denied approval',
-    ruleSource_human_message: 'Manual',
+    ruleSource_human_message: 'Conversation',
     ruleSource_add_rule: 'Agent request',
     ruleSource_tool: 'Agent request',
     rememberRuleLabel: 'Remember as a rule',
@@ -151,6 +166,8 @@ export const passo9 = {
     ruleFromAnswerSaved: 'Answer sent and rule saved.',
     ruleFromAnswerFailed:
       'The answer was sent, but the rule could not be saved.',
+    ruleFromAnswerLimit:
+      'The answer was sent, but the agent already has 50 rules: delete one to save this.',
     addRuleBadge: 'New rule',
     addRuleHeading: 'Save rule for {{agent}}',
     addRuleNote:
@@ -173,6 +190,14 @@ export const passo9 = {
     skillImported: 'Skill “{{name}}” added and linked.',
     skillImportFailed: 'The skill was rejected.',
     skillCreateFailed: 'Could not add the skill.',
+    skillAgentsCount_one: '{{count}} agent',
+    skillAgentsCount_other: '{{count}} agents',
+    apiErr_invalid_body:
+      'The server rejected the content: check the fields, names and file paths.',
+    apiErr_too_large: 'The content is over the allowed size.',
+    apiErr_not_found: 'Not found: it may have been deleted already.',
+    apiErr_forbidden: 'You are not allowed to do that.',
+    apiErr_unknown: 'Something went wrong. Try again.',
     skillLinkOwnerNote: 'Only the owner links and adds skills.',
     followUp_default: 'Assignee default',
     followUp_live: 'Live',

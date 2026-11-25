@@ -29,6 +29,7 @@ import { PersonAvatar } from '../components/PersonAvatar';
 import { TaskActivity } from '../components/TaskActivity';
 import { TaskForm, type TaskFormInitial } from '../components/TaskForm';
 import { agentRulesKey } from '../rules/cache';
+import { ruleErrorKey } from '../rules/errors';
 import {
   PanelToggle,
   SidePanel,
@@ -312,8 +313,16 @@ export function ChannelView({
       await api.createRule(orgId, agentId, opts.rememberRule);
       void qc.invalidateQueries({ queryKey: agentRulesKey(orgId, agentId) });
       toast.push({ tone: 'ok', text: t('ruleFromAnswerSaved') });
-    } catch {
-      toast.push({ tone: 'bad', text: t('ruleFromAnswerFailed') });
+    } catch (e) {
+      // 409 `rule_limit`: a resposta valeu, só a regra não coube nas 50
+      toast.push({
+        tone: 'bad',
+        text: t(
+          ruleErrorKey(e) === 'ruleLimitReached'
+            ? 'ruleFromAnswerLimit'
+            : 'ruleFromAnswerFailed',
+        ),
+      });
     }
   };
   const name = summary?.name ?? '';

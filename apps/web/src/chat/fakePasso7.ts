@@ -166,6 +166,8 @@ export function createFakePasso7(ws: Ws): { api: Api } {
       setSkillAgents: async (_o, id, agentIds) => {
         const r = find(id);
         if (r.scope !== 'agents') throw new ApiError(404, 'not_found');
+        // como o servidor: o escopo "agentes" exige ao menos um destino
+        if (agentIds.length === 0) throw new ApiError(400, 'invalid_body');
         r.agentIds = [...agentIds];
         return dto(r);
       },

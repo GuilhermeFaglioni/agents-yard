@@ -186,25 +186,33 @@ function Row({
             </Fragment>
           );
         }
+        const silentLine = row.silent && (
+          <div className="ay-strip ay-silent" role="note">
+            <span aria-hidden="true">🔕</span> {t('followUpSilentLine')}
+          </div>
+        );
         if (row.activity)
           return (
-            <div key={row.key} className="ay-activity" role="status">
-              <Avatar row={row} size={20} />
-              <span className="ay-dots" aria-hidden="true">
-                <i />
-                <i />
-                <i />
-              </span>
-              <span>
-                {t('agentWorking', { name: m.author.name })}
-                {row.badge?.kind === 'requested' && (
-                  <span className="ay-activity-by">
-                    {' · '}
-                    {t('badgeRequestedBy', { handle: row.badge.by })}
-                  </span>
-                )}
-              </span>
-            </div>
+            <Fragment key={row.key}>
+              <div className="ay-activity" role="status">
+                <Avatar row={row} size={20} />
+                <span className="ay-dots" aria-hidden="true">
+                  <i />
+                  <i />
+                  <i />
+                </span>
+                <span>
+                  {t('agentWorking', { name: m.author.name })}
+                  {row.badge?.kind === 'requested' && (
+                    <span className="ay-activity-by">
+                      {' · '}
+                      {t('badgeRequestedBy', { handle: row.badge.by })}
+                    </span>
+                  )}
+                </span>
+              </div>
+              {silentLine}
+            </Fragment>
           );
         return (
           <Fragment key={row.key}>
@@ -343,6 +351,7 @@ function Row({
                 )}
               </div>
             </article>
+            {silentLine}
           </Fragment>
         );
       })}

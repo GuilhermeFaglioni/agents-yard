@@ -1,8 +1,9 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ApiError, type ChatApi } from '../chat/api';
+import type { ChatApi } from '../chat/api';
 import type { SkillDTO } from '../chat/types';
+import { apiErrorKey } from '../rules/errors';
 import { parseSkillMd } from '../skills/skillMd';
 import { skillDirectoryEntries } from '../skills/upload';
 import { Button } from '../ui/Button';
@@ -54,7 +55,7 @@ export function AgentSkillModal({
     } catch (e) {
       setProblem({
         title: t(failKey),
-        detail: e instanceof ApiError ? e.detail : undefined,
+        detail: t(apiErrorKey(e)),
       });
     } finally {
       setBusy(false);
@@ -173,7 +174,7 @@ export function AgentSkillModal({
             {problem.detail && (
               <>
                 {' '}
-                — <code>{problem.detail}</code>
+                — <span>{problem.detail}</span>
               </>
             )}
           </p>

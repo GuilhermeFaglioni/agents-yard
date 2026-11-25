@@ -226,6 +226,11 @@ function SkillRow({
           </Tag>
         </div>
       </div>
+      {skill.scope === 'agents' && (
+        <span className="ay-hint-sm">
+          {t('skillAgentsCount', { count: skill.agentIds.length })}
+        </span>
+      )}
       <button
         type="button"
         role="switch"
@@ -286,7 +291,20 @@ function SkillsList({
     queryFn: loadEffective,
   });
   if (all.isError || effective.isError)
-    return <p className="ay-error">{t('skillsLoadFailed')}</p>;
+    return (
+      <div>
+        <p className="ay-error">{t('skillsLoadFailed')}</p>
+        <Button
+          variant="secondary"
+          onClick={() => {
+            if (all.isError) void all.refetch();
+            if (effective.isError) void effective.refetch();
+          }}
+        >
+          {t('retry')}
+        </Button>
+      </div>
+    );
   if (!all.data || !effective.data)
     return <Skeleton height={120} radius={10} />;
   const on = new Set(effective.data.map((s) => s.id));
@@ -295,8 +313,8 @@ function SkillsList({
     const next = list.includes(subjectId)
       ? list.filter((x) => x !== subjectId)
       : [...list, subjectId];
-    // time: o escopo exige ao menos um destino; agente: `PUT /agents` aceita lista vazia (passo 9)
-    if (kind === 'teams' && next.length === 0) {
+    // o servidor recusa lista vazia (400) em `PUT /agents` e em `PUT /targets`: o escopo exige ao menos um destino
+    if (next.length === 0) {
       toast.push({ tone: 'neutral', text: t('skillLastTarget') });
       return;
     }

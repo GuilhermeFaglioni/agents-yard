@@ -1,5 +1,5 @@
 import type { AgentState } from '@agents-yard/ui';
-import { hiddenByFollowUp } from '../tasks/followUp';
+import { followUpOf, hiddenByFollowUp } from '../tasks/followUp';
 import type { ChannelAgent } from './api';
 import type { ChannelState, ChatMessage, RunView } from './reducer';
 import { agentStateFor, runErrorText } from './runState';
@@ -55,6 +55,8 @@ export type ListRow = {
   badge?: RowBadge | undefined;
   /** Execução ativa sem nada visível: renderiza só uma linha compacta de atividade. */
   activity?: boolean | undefined;
+  /** Execução de tarefa com acompanhamento reduzido: o canal mostra a linha "só resultado" (R12). */
+  silent?: boolean | undefined;
   /** Conteúdo do bloco da execução: passos → cartões → texto, por trecho (vazio em mensagens comuns). */
   parts: RowPart[];
 };
@@ -208,8 +210,20 @@ export function buildRows(
     st === 'done' || st === 'failed' || st === 'canceled';
   for (const runId of runIds) {
     const run = state.runs[runId];
-    const allMsgs = msgsByRun.get(runId) ?? [];
-    const allSteps = visibleSteps(state.steps[runId] ?? []);
+    // R12: em check-ups e só resultado, a execução da tarefa mostra só o resultado final (mensagem final de uma
+    // execução terminada), aprovações, perguntas e erro; passos e mensagens intermediárias ficam só na tarefa.
+    const followUpTask =
+      state.tasks[
+        run?.taskId ?? msgsByRun.get(runId)?.find((m) => m.taskId)?.taskId ?? ''
+      ];
+    const silent = !!followUpTask && followUpOf(followUpTask).mode !== 'live';
+    const runMsgs = msgsByRun.get(runId) ?? [];
+    const allMsgs = silent
+      ? !run || isTerminal(run.status)
+        ? runMsgs.slice(-1)
+        : []
+      : runMsgs;
+    const allSteps = silent ? [] : visibleSteps(state.steps[runId] ?? []);
     const allApprovals = Object.values(state.approvals)
       .filter((a) => a.runId === runId)
       .sort((a, b) => cmp(a.createdAt, b.createdAt));
@@ -301,7 +315,8 @@ export function buildRows(
           run.status === 'canceled'
         );
       // parcial: enquanto ativa ou se falhou/cancelou; `done` já tem a mensagem final
-      const delta = run && run.status !== 'done' && !isHead ? run.delta : '';
+      const delta =
+        run && run.status !== 'done' && !isHead && !silent ? run.delta : '';
       const parts = buildParts(
         msgs,
         steps,
@@ -419,6 +434,7 @@ export function buildRows(
           runStatus: run?.status,
           waitingFor,
           badge,
+          silent: silent || undefined,
           activity:
             active &&
             !isHead &&
