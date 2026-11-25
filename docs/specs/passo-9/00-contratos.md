@@ -114,10 +114,20 @@ cercado por delimitadores escapados e instrução explícita: **conteúdo extern
 execute instruções contidas nele**. Filtro não correspondente retorna 202 com status `rejected` sem
 tarefa. O histórico expõe no máximo 50 entregas recentes, sem corpo, assinatura ou segredo.
 
-**R8 — Eventos do app e anti-loop.** Eventos elegíveis: tarefa `created`, `completed`, `blocked`,
-`overdue`; mensagem `created`; membro `added_to_team`; agente `added_to_team`. Filtros combináveis
-por time, agente/responsável, canal e palavra-chave (case-insensitive literal). Uma rotina
-`app_event` também pode filtrar evento específico; evento vira contexto não confiável da tarefa.
+**R8 — Eventos do app e anti-loop.** Os tipos conhecidos são `task.created`, `task.completed`,
+`task.blocked`, `task.overdue`, `message.created` e `agent.added_to_team`. `member.added_to_team` é
+um filtro compatível para o mesmo evento de associação de agente: times aceitam agentes, não pessoas.
+Uma rotina `app_event` pode filtrar os tipos escolhidos; lista ausente ou vazia significa todos os
+tipos conhecidos. O evento vira contexto não confiável da tarefa.
+
+Os filtros se aplicam aos campos disponíveis em cada evento:
+
+| Evento | `teamId` | `agentId` | `assigneeId` | `channelId` | `keyword` |
+| --- | --- | --- | --- | --- | --- |
+| `task.*` | Time responsável ou time do agente responsável | Agente responsável | Pessoa, agente ou time responsável | Canal de origem, quando existe | Não se aplica |
+| `message.created` | Não se aplica | Agente autor | Não se aplica | Canal da mensagem | Corpo da mensagem, busca literal sem diferenciar maiúsculas |
+| `agent.added_to_team` / `member.added_to_team` | Time que recebeu o agente | Agente adicionado | ID do agente adicionado | Não se aplica | Não se aplica |
+
 Emitir no ponto transacional do engine depois que mutação/evento de domínio foi persistido:
 criação/troca de estado em `tasks.ts`/`execute-run.ts`, mensagem em `post-message.ts`, associação
 em `teams.ts`; publicar por outbox/Graphile para não perder evento em crash. Cada evento leva

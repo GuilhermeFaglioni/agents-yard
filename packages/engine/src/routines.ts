@@ -294,7 +294,7 @@ export async function createRoutine(db: Db, input: RoutineCreate, now = new Date
   if (!name || name.length > 120) throw new EngineError('ValidationError', 'Routine name must be 1–120 characters');
   if (!input.taskCriteria.length || input.taskCriteria.length > 20 || input.taskCriteria.some((item) => !item.trim() || item.length > 500))
     throw new EngineError('ValidationError', 'Invalid task criteria');
-  if (input.eventFilter?.events?.length && (input.eventFilter.events.length > 50 || input.eventFilter.events.some((event) => !event.trim() || event.length > 100)))
+  if (input.eventFilter?.events?.length && (input.eventFilter.events.length > 50 || input.eventFilter.events.some((event) => !event.trim() || event.length > 100 || !appEventKinds.has(event))))
     throw new EngineError('ValidationError', 'Invalid event filter');
   if (input.eventFilter?.keyword !== undefined && (input.eventFilter.keyword.trim().length === 0 || input.eventFilter.keyword.length > 200))
     throw new EngineError('ValidationError', 'Invalid event keyword filter');
@@ -452,7 +452,9 @@ function eventMatchesRoutine(
   if (!appEventKinds.has(event.eventType)) return false;
   const data = event.eventData;
   const filter = routine.eventFilter ?? {};
-  if (filter.events?.length && !filter.events.includes(event.eventType)) return false;
+  if (filter.events?.length && !filter.events.some((kind) =>
+    kind === event.eventType || (kind === 'member.added_to_team' && event.eventType === 'agent.added_to_team'),
+  )) return false;
   if (filter.teamId && filter.teamId !== (data.assigneeTeamId ?? data.teamId) && !agentTeamIds.has(filter.teamId)) return false;
   if (filter.agentId && filter.agentId !== (data.assigneeAgentId ?? data.agentId ?? data.authorAgentId)) return false;
   const assigneeId = data.assigneeAgentId ?? data.assigneeTeamId ?? data.assigneeMemberId ?? data.agentId ?? data.memberId;
@@ -689,7 +691,7 @@ export async function updateRoutine(db: Db, orgId: string, routineId: string, pa
     if (taskTitle !== undefined && (!taskTitle || taskTitle.length > 200)) throw new EngineError('ValidationError', 'Task title must be 1–200 characters');
     if (patch.taskCriteria && (!patch.taskCriteria.length || patch.taskCriteria.length > 20 || patch.taskCriteria.some((value) => !value.trim() || value.length > 500))) throw new EngineError('ValidationError', 'Invalid task criteria');
     if (patch.dailyLimit !== undefined && (!Number.isInteger(patch.dailyLimit) || patch.dailyLimit < 1 || patch.dailyLimit > 1000)) throw new EngineError('ValidationError', 'Daily limit must be 1–1000');
-    if (patch.eventFilter?.events && (patch.eventFilter.events.length > 50 || patch.eventFilter.events.some((event) => !event.trim() || event.length > 100))) throw new EngineError('ValidationError', 'Invalid event filter');
+    if (patch.eventFilter?.events && (patch.eventFilter.events.length > 50 || patch.eventFilter.events.some((event) => !event.trim() || event.length > 100 || !appEventKinds.has(event)))) throw new EngineError('ValidationError', 'Invalid event filter');
     if (patch.eventFilter?.keyword !== undefined && (!patch.eventFilter.keyword.trim() || patch.eventFilter.keyword.length > 200)) throw new EngineError('ValidationError', 'Invalid event keyword filter');
     const cronExpression = patch.cronExpression === undefined ? current.cronExpression : patch.cronExpression;
     if (current.scheduleKind !== 'cron' && patch.cronExpression !== undefined) throw new EngineError('ValidationError', 'Only cron schedules accept a cron expression');
