@@ -404,6 +404,7 @@ async function ensureTaskVerifyRun(
     status: 'queued',
     turnSeq: 1,
     hop: 0,
+    eventDepth: task.eventDepth,
     reason: 'verify',
     taskId: task.id,
     transcript: { version: 1, turns: [] },

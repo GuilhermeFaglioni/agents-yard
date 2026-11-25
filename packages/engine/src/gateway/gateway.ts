@@ -2424,6 +2424,10 @@ export function createToolGateway(deps: {
               eq(schema.tasks.id, run.taskId), eq(schema.tasks.orgId, ctx.orgId),
             ))
           : [];
+        if (run.taskId && !parentTask)
+          throw new Error(
+            'The originating task is unavailable, so event depth cannot be established.',
+          );
         const title = data.title;
         const description = data.description;
         const criteria = data.criteria;
@@ -2527,7 +2531,7 @@ export function createToolGateway(deps: {
             assignee: { kind: assignee.kind, id: assignee.id },
             ...(verifierAgentId ? { verifierAgentId } : {}),
             ...(run.taskId ? { parentTaskId: run.taskId } : {}),
-            eventDepth: parentTask?.eventDepth ?? 0,
+            eventDepth: run.eventDepth,
           },
         );
         taskId = task.id;
@@ -3179,6 +3183,7 @@ export function createToolGateway(deps: {
           status: 'queued',
           turnSeq: 1,
           hop,
+          eventDepth: run.eventDepth,
           reason: 'message',
           transcript: { version: 1, turns: [] },
         });
@@ -3830,6 +3835,7 @@ export function createToolGateway(deps: {
           status: 'queued',
           turnSeq: 1,
           hop: parent.hop + 1,
+          eventDepth: parent.eventDepth,
           reason: 'handoff',
           parentRunId: parent.id,
           task: normalizedTask,

@@ -225,6 +225,13 @@
       "when": 1795600000000,
       "tag": "0031_webhooks_app_events",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1795629902415,
+      "tag": "0032_milky_mystique",
+      "breakpoints": true
     }
   ]
 }

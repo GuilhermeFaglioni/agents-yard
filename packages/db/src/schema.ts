@@ -668,6 +668,7 @@ export const agentRuns = pgTable(
     parentRunId: text('parent_run_id').references(
       (): AnyPgColumn => agentRuns.id,
     ),
+    eventDepth: integer('event_depth').notNull().default(0),
     task: text('task'),
     heartbeatAt: timestamp('heartbeat_at', { withTimezone: true }),
     startedAt: timestamp('started_at', { withTimezone: true }),
@@ -684,6 +685,7 @@ export const agentRuns = pgTable(
       sql`${table.status} in ('queued', 'running', 'waiting_approval', 'waiting_input', 'waiting_agents', 'done', 'failed', 'canceled')`,
     ),
     check('agent_runs_hop_check', sql`${table.hop} >= 0`),
+    check('agent_runs_event_depth_check', sql`${table.eventDepth} between 0 and 3`),
     check(
       'agent_runs_reason_check',
       sql`${table.reason} in ('mention', 'chief', 'handoff', 'task', 'verify', 'dm', 'message') or left(${table.reason}, 6) = 'child_'`,
