@@ -27,7 +27,6 @@ import {
   type TaskRunsDTO,
   type TaskStatus,
   type TeamDTO,
-  type Tx,
   type WebhookDispatchPayload,
   TeamError,
   TOOL_NAMES,

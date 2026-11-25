@@ -35,7 +35,8 @@ export interface JobQueue {
   enqueue(tx: Tx, job: EngineJob): Promise<void>;
 }
 export class MemoryJobQueue implements JobQueue {
-  readonly jobs: EngineJob[] = [];
+  // The in-memory queue is a test helper; callers inspect the heterogeneous payloads.
+  readonly jobs: (EngineJob & { payload: any })[] = [];
   async enqueue(_tx: Tx, job: EngineJob) {
     if (!this.jobs.some(({ jobKey }) => jobKey === job.jobKey))
       this.jobs.push(job);

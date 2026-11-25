@@ -21,7 +21,7 @@ export function createGraphileQueue(): JobQueue {
         identifier => ${job.name},
         payload => ${JSON.stringify(job.payload)}::json,
         run_at => ${job.runAt ?? null},
-        max_attempts => ${job.maxAttempts ?? 1},
+        max_attempts => ${('maxAttempts' in job ? job.maxAttempts : undefined) ?? 1},
         job_key => ${job.jobKey},
         priority => ${job.priority}
       )`);
