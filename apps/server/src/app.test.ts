@@ -1512,6 +1512,26 @@ describe('server API', () => {
     }
   }, 20_000);
 
+  it('passo 9 fix-web: PUT /skills/:id/agents rejects an empty list with 400', async () => {
+    const { db, app } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, owner.user.id, { agent: true });
+    const [agent] = await db.select().from(schema.agents).where(eq(schema.agents.orgId, orgId));
+    if (!agent) throw new Error('fixture agent not found');
+    const base = `/api/orgs/${orgId}/skills`;
+    const headers = { cookie: owner.cookie, origin: 'http://localhost:3000', 'content-type': 'application/json' };
+    const created = await app.request(base, {
+      method: 'POST', headers,
+      body: JSON.stringify({ name: 'agent-only', whenToUse: 'Review code', instructionsMarkdown: 'First', scope: 'agents', teamIds: [], agentIds: [agent.id] }),
+    });
+    expect(created.status).toBe(201);
+    const skillId = (await created.json() as { id: string }).id;
+    const empty = await app.request(`${base}/${skillId}/agents`, { method: 'PUT', headers, body: JSON.stringify({ agentIds: [] }) });
+    expect(empty.status).toBe(400);
+    const stillLinked = await db.select().from(schema.skillAgents).where(eq(schema.skillAgents.skillId, skillId));
+    expect(stillLinked).toHaveLength(1);
+  }, 20_000);
+
   it('passo 9 re-review: skill create and patch names follow the protocol slug rule', async () => {
     const { db, app } = await fixture();
     const owner = await createTestSession(db);

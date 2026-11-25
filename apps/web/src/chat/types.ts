@@ -246,6 +246,8 @@ export type ApprovalDTO = {
   detail: string;
   /** Passo 9: ferramenta que pediu a aprovação (`add_rule` ganha cartão próprio); opcional. */
   toolName?: string | undefined;
+  /** Só em `toolName === 'add_rule'`: o texto exato guardado no pedido (R10); o cartão nunca lê o título. */
+  addRule?: { agentId: string; agentName: string; text: string } | undefined;
   status: 'pending' | 'approved' | 'denied' | 'expired';
   decidedBy: { id: string; name: string } | null;
   expiresAt: string;

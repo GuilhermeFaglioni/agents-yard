@@ -43,6 +43,47 @@ const openModal = async () => {
   return screen.getByRole('dialog');
 };
 
+describe('passo 9 fix-web · aba Skills: linhas e nova tentativa', () => {
+  it('cada skill mostra quantos agentes a usam', async () => {
+    await mount();
+    await screen.findByText('deploy');
+    expect(screen.getByText(T('skillAgentsCount', { count: 1 }))).toBeTruthy();
+  });
+
+  it('erro ao carregar oferece "Tentar de novo"', async () => {
+    let calls = 0;
+    await mount((base) => ({
+      skills: async (o: string) => {
+        calls += 1;
+        if (calls === 1) throw new Error('x');
+        return base.skills(o);
+      },
+    }));
+    expect(await screen.findByText(T('skillsLoadFailed'))).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: T('retry') }));
+    expect(await screen.findByText('deploy')).toBeTruthy();
+  });
+
+  it('erros da API viram texto traduzido, não a mensagem em inglês do servidor', async () => {
+    await mount({
+      createSkill: async () => {
+        throw new ApiError(413, 'too_large', 'SKILL.md exceeds 64 KiB');
+      },
+    } as Partial<ChatApi>);
+    await screen.findByText('deploy');
+    const d2 = await openModal();
+    fireEvent.click(
+      within(d2).getByRole('radio', { name: T('skillModeEditor') }),
+    );
+    fireEvent.change(within(d2).getByLabelText(T('skillMdLabel')), {
+      target: { value: '---\nname: nova\ndescription: Quando\n---\nCorpo' },
+    });
+    fireEvent.click(within(d2).getByText(T('skillCreateAgent')));
+    expect(await within(d2).findByText(T('apiErr_too_large'))).toBeTruthy();
+    expect(within(d2).queryByText(/exceeds 64 KiB/)).toBeNull();
+  });
+});
+
 describe('A17 · aba Skills do agente: vínculo', () => {
   it('liga uma skill de escopo agentes somando o agente (PUT /agents)', async () => {
     const setSkillAgents = mock(createFakeChat().api.setSkillAgents);
@@ -56,14 +97,20 @@ describe('A17 · aba Skills do agente: vínculo', () => {
     ]);
   });
 
-  it('desliga mesmo o último agente (lista vazia é válida)', async () => {
+  it('tirar o último agente do escopo avisa em vez de chamar a API (o servidor recusa lista vazia)', async () => {
     const setSkillAgents = mock(createFakeChat().api.setSkillAgents);
     await mount({ setSkillAgents } as Partial<ChatApi>);
     await screen.findByText('deploy');
     fireEvent.click(sw('deploy'));
-    await waitFor(() => expect(setSkillAgents).toHaveBeenCalled());
-    expect(setSkillAgents.mock.calls[0]?.slice(1)).toEqual(['s2', []]);
-    expect(screen.queryByText(T('skillLastTarget'))).toBeNull();
+    expect(await screen.findByText(T('skillLastTarget'))).toBeTruthy();
+    expect(setSkillAgents).not.toHaveBeenCalled();
+  });
+
+  it('o fake recusa lista vazia como o servidor (400)', async () => {
+    const api = createFakeChat().api;
+    await expect(api.setSkillAgents('o1', 's2', [])).rejects.toMatchObject({
+      status: 400,
+    });
   });
 
   it('falha ao vincular mostra aviso', async () => {

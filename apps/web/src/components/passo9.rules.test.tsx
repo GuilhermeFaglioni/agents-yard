@@ -49,6 +49,8 @@ const ruleP = (text: string) => (_: string, el: Element | null) =>
   el.textContent === text.replaceAll('`', '');
 const field = () =>
   screen.getByLabelText(T('ruleNewLabel')) as HTMLTextAreaElement;
+const editName = (n: string) => n.startsWith(T('ruleEditAria', { text: '' }));
+const delName = (n: string) => n.startsWith(T('ruleDeleteAria', { text: '' }));
 const type = (el: HTMLElement, value: string) =>
   fireEvent.change(el, { target: { value } });
 
@@ -130,12 +132,8 @@ describe('A17 · aba Regras do agente', () => {
     await setup({}, { isOwner: false, memberId: 'm2' });
     await screen.findByText('Responda sempre em português.');
     // Bia (m2) é autora de r2 e não de r1
-    expect(screen.getAllByRole('button', { name: T('ruleEdit') })).toHaveLength(
-      1,
-    );
-    expect(
-      screen.getAllByRole('button', { name: T('ruleDelete') }),
-    ).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: editName })).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: delName })).toHaveLength(1);
   });
 
   it('o dono edita e apaga qualquer regra', async () => {
@@ -144,11 +142,9 @@ describe('A17 · aba Regras do agente', () => {
     const deleteRule = mock(base.deleteRule);
     await setup({ updateRule, deleteRule } as Partial<ChatApi>, {}, base);
     await screen.findByText('Responda sempre em português.');
-    expect(screen.getAllByRole('button', { name: T('ruleEdit') })).toHaveLength(
-      2,
-    );
+    expect(screen.getAllByRole('button', { name: editName })).toHaveLength(2);
     fireEvent.click(
-      screen.getAllByRole('button', { name: T('ruleEdit') })[1] as HTMLElement,
+      screen.getAllByRole('button', { name: editName })[1] as HTMLElement,
     );
     const ta = screen.getByLabelText(T('ruleEditLabel')) as HTMLTextAreaElement;
     expect(ta.value).toBe('Responda sempre em português.');
@@ -163,7 +159,7 @@ describe('A17 · aba Regras do agente', () => {
     expect(await screen.findByText('Responda em pt-BR.')).toBeTruthy();
     fireEvent.click(
       screen.getAllByRole('button', {
-        name: T('ruleDelete'),
+        name: delName,
       })[0] as HTMLElement,
     );
     fireEvent.click(
@@ -192,7 +188,7 @@ describe('A17 · aba Regras do agente', () => {
     await screen.findByText('Responda sempre em português.');
     fireEvent.click(
       screen.getAllByRole('button', {
-        name: T('ruleDelete'),
+        name: delName,
       })[0] as HTMLElement,
     );
     fireEvent.click(
@@ -214,6 +210,79 @@ describe('A17 · aba Regras do agente', () => {
       },
     } as Partial<ChatApi>);
     expect(await screen.findByText(T('rulesLoadFailed'))).toBeTruthy();
+  });
+});
+
+describe('passo 9 fix-web · regras: origem, acessibilidade e nova tentativa', () => {
+  it('regra salva a partir da conversa (resposta a pergunta ou mensagem) tem origem "Conversa"', async () => {
+    await setup();
+    await screen.findByText('Responda sempre em português.');
+    expect(screen.getByText('Conversa')).toBeTruthy();
+    expect(screen.queryByText('Manual')).toBeNull();
+  });
+
+  it('editar e apagar levam o texto da regra no nome acessível', async () => {
+    await setup();
+    await screen.findByText('Responda sempre em português.');
+    expect(
+      screen.getByRole('button', {
+        name: T('ruleEditAria', { text: 'Responda sempre em português.' }),
+      }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole('button', {
+        name: T('ruleDeleteAria', {
+          text: 'Nunca rode `rm -rf` sem eu pedir.',
+        }),
+      }),
+    ).toBeTruthy();
+  });
+
+  it('o contador e o erro descrevem o campo; só o erro é aria-live', async () => {
+    await setup();
+    await screen.findByText('Responda sempre em português.');
+    type(field(), 'x'.repeat(501));
+    const ids = (field().getAttribute('aria-describedby') ?? '').split(' ');
+    const described = ids.map((id) => document.getElementById(id));
+    expect(described.every((el) => !!el)).toBe(true);
+    const counter = described.find((el) =>
+      el?.textContent?.includes(T('ruleCounter', { n: 501 })),
+    );
+    expect(counter).toBeTruthy();
+    expect(counter?.getAttribute('aria-live')).toBeNull();
+    const error = described.find((el) =>
+      el?.textContent?.includes(T('ruleOver', { n: 1 })),
+    );
+    expect(error).toBeTruthy();
+    expect(
+      error?.getAttribute('aria-live') === 'polite' ||
+        error?.getAttribute('role') === 'alert',
+    ).toBe(true);
+    type(field(), 'ok');
+    expect(
+      (field().getAttribute('aria-describedby') ?? '').split(' '),
+    ).toHaveLength(1);
+  });
+
+  it('erro ao carregar oferece "Tentar de novo" e recarrega', async () => {
+    const base = createFakeChat().api;
+    let calls = 0;
+    await setup(
+      {
+        agentRules: async (o: string, a: string) => {
+          calls += 1;
+          if (calls === 1) throw new Error('x');
+          return base.agentRules(o, a);
+        },
+      } as Partial<ChatApi>,
+      {},
+      base,
+    );
+    expect(await screen.findByText(T('rulesLoadFailed'))).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: T('retry') }));
+    expect(
+      await screen.findByText('Responda sempre em português.'),
+    ).toBeTruthy();
   });
 });
 

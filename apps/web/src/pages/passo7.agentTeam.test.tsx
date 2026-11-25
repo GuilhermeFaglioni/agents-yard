@@ -195,15 +195,15 @@ describe('agente: aba Skills', () => {
     ]);
   });
 
-  it('tirar o último agente do escopo é válido (lista vazia)', async () => {
+  it('tirar o último agente do escopo avisa em vez de chamar a API', async () => {
     const api = fake();
     const setSkillAgents = mock(api.setSkillAgents);
     mount({ ...api, setSkillAgents } as ChatApi);
     await openTab(T('agentPanelSkills'));
     await screen.findByText('deploy');
     fireEvent.click(sw('deploy'));
-    await waitFor(() => expect(setSkillAgents).toHaveBeenCalled());
-    expect(setSkillAgents.mock.calls[0]?.slice(1)).toEqual(['s2', []]);
+    expect(await screen.findByText(T('skillLastTarget'))).toBeTruthy();
+    expect(setSkillAgents).not.toHaveBeenCalled();
   });
 
   it('Read desligado: avisa que as instruções ficam indisponíveis', async () => {

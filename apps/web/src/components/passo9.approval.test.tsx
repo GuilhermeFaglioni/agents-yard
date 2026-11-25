@@ -140,6 +140,24 @@ describe('A18 · "Lembrar como regra" ao negar', () => {
   });
 });
 
+describe('foco ao negar', () => {
+  it('abrir o formulário de negação leva o foco ao interruptor; ligar leva ao campo da regra', () => {
+    render(
+      <Harness shell={false}>
+        <ApprovalCard approval={approval()} onDecide={async () => {}} />
+      </Harness>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: T('deny') }));
+    expect(document.activeElement).toBe(
+      screen.getByRole('switch', { name: T('rememberRuleLabel') }),
+    );
+    fireEvent.click(
+      screen.getByRole('switch', { name: T('rememberRuleLabel') }),
+    );
+    expect(document.activeElement).toBe(field());
+  });
+});
+
 describe('cartão do pedido add_rule', () => {
   const addRule = (over: Partial<ApprovalDTO> = {}) =>
     approval({
@@ -147,6 +165,11 @@ describe('cartão do pedido add_rule', () => {
       title: 'Salvar regra para Renato: Responda sempre em português.',
       detail: 'Salvar esta regra na memória persistente do agente.',
       toolName: 'add_rule',
+      addRule: {
+        agentId: 'a3',
+        agentName: 'Renato',
+        text: 'Responda sempre em português.',
+      },
       ...over,
     });
 
@@ -185,7 +208,59 @@ describe('cartão do pedido add_rule', () => {
     await waitFor(() => expect(onDecide).toHaveBeenCalledWith('ap2', 'deny'));
   });
 
-  it('reconhece o pedido pelo título quando o DTO não traz toolName', () => {
+  it('nome de agente com dois-pontos: mostra exatamente o texto guardado, não o do título', () => {
+    render(
+      <Harness shell={false}>
+        <ApprovalCard
+          approval={addRule({
+            title: 'Salvar regra para Time: Dev: Use: aspas simples.',
+            addRule: {
+              agentId: 'a3',
+              agentName: 'Time: Dev',
+              text: 'Use: aspas simples.',
+            },
+          })}
+          onDecide={async () => {}}
+        />
+      </Harness>,
+    );
+    expect(screen.getByTestId('add-rule-text').textContent).toBe(
+      'Use: aspas simples.',
+    );
+  });
+
+  it('título "Salvar regra para…" com outro toolName é uma aprovação comum', () => {
+    render(
+      <Harness shell={false}>
+        <ApprovalCard
+          approval={approval({
+            title: 'Salvar regra para Renato: apagar tudo',
+            detail: 'rm -rf /',
+            toolName: 'Bash',
+          })}
+          onDecide={async () => {}}
+        />
+      </Harness>,
+    );
+    expect(screen.queryByTestId('add-rule-text')).toBeNull();
+    expect(screen.getByText('rm -rf /')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: T('deny') }));
+    expect(
+      screen.getByRole('switch', { name: T('rememberRuleLabel') }),
+    ).toBeTruthy();
+  });
+
+  it('sem os campos estruturados (add_rule sem addRule, ou sem toolName) não adivinha pelo título', () => {
+    render(
+      <Harness shell={false}>
+        <ApprovalCard
+          approval={addRule({ addRule: undefined })}
+          onDecide={async () => {}}
+        />
+      </Harness>,
+    );
+    expect(screen.queryByTestId('add-rule-text')).toBeNull();
+    cleanup();
     render(
       <Harness shell={false}>
         <ApprovalCard
@@ -194,9 +269,7 @@ describe('cartão do pedido add_rule', () => {
         />
       </Harness>,
     );
-    expect(screen.getByTestId('add-rule-text').textContent).toBe(
-      'Responda sempre em português.',
-    );
+    expect(screen.queryByTestId('add-rule-text')).toBeNull();
   });
 });
 
