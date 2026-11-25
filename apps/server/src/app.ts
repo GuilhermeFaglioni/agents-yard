@@ -1,6 +1,7 @@
 import type { Db } from '@agents-yard/db';
 import { newId, schema } from '@agents-yard/db';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { isIP } from 'node:net';
 import {
   type AgentDmDTO,
   type AgentDTO,
@@ -586,8 +587,17 @@ function eventNameFromWebhook(headers: Headers, payload: unknown) {
 function webhookClientIp(socketIp: string | undefined, headers: Headers) {
   const peerIp = socketIp?.trim() || 'unknown';
   const trustedProxies = (process.env.TRUSTED_PROXY ?? '').split(',').map((value) => value.trim()).filter(Boolean);
-  const forwarded = trustedProxies.includes(peerIp) ? headers.get('x-forwarded-for')?.split(',')[0]?.trim() : undefined;
-  const ip = forwarded || peerIp;
+  let ip = peerIp;
+  if (trustedProxies.includes(peerIp)) {
+    const forwarded = headers.get('x-forwarded-for')?.split(',') ?? [];
+    for (const value of forwarded.reverse()) {
+      const candidate = value.trim();
+      if (!candidate || isIP(candidate) === 0 || trustedProxies.includes(candidate))
+        continue;
+      ip = candidate;
+      break;
+    }
+  }
   return createHash('sha256').update(ip.slice(0, 255), 'utf8').digest('hex');
 }
 async function insertWebhookDelivery(tx: DbTx, delivery: typeof schema.webhookDeliveries.$inferInsert) {
