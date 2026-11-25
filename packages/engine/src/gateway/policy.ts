@@ -113,6 +113,7 @@ function pathDecision(
   write = false,
   readOnlyPaths: string[] = [],
   sharedPaths: string[] = [],
+  sessionSkillsRoot?: string,
 ): Decision {
   if (!value || value === '-') return 'allow';
   if (/^[a-z][a-z\d+.-]*:\/\//i.test(value)) return 'ask';
@@ -120,6 +121,17 @@ function pathDecision(
   const requestedPath = resolvePath(value, cwd, home);
   const path = resolvePhysicalPath(requestedPath);
   if (!path) return 'ask';
+  if (sessionSkillsRoot) {
+    const lexicalSkillsRoot = resolve(sessionSkillsRoot);
+    const resolvedSkillsRoot = resolvePhysicalPath(lexicalSkillsRoot);
+    if (
+      resolvedSkillsRoot &&
+      (inside(requestedPath, lexicalSkillsRoot) ||
+        inside(requestedPath, resolvedSkillsRoot)) &&
+      inside(path, resolvedSkillsRoot)
+    )
+      return write ? 'deny' : 'allow';
+  }
   if (
     credential(requestedPath, home, runnerHome) ||
     credential(path, home, runnerHome)
@@ -342,6 +354,7 @@ export function evaluate(
     readOnlyPaths?: string[];
     sharedPaths?: string[];
     runnerHome?: string;
+    sessionSkillsRoot?: string;
   } = {},
 ): Evaluation {
   if (
@@ -365,6 +378,7 @@ export function evaluate(
   const cwd = resolvePhysicalPath(resolve(workdir)) ?? resolve(workdir);
   const readOnlyPaths = context.readOnlyPaths ?? [];
   const sharedPaths = context.sharedPaths ?? [];
+  const sessionSkillsRoot = context.sessionSkillsRoot;
   const workdirParent = dirname(cwd);
   const cwdParts = resolve(cwd).split(sep);
   const orgsIndex = cwdParts.lastIndexOf('orgs');
@@ -406,6 +420,7 @@ export function evaluate(
           write,
           readOnlyPaths,
           sharedPaths,
+          sessionSkillsRoot,
         ),
       );
     const pattern = str(data.pattern);
@@ -421,6 +436,7 @@ export function evaluate(
             false,
             readOnlyPaths,
             sharedPaths,
+            sessionSkillsRoot,
           ),
         );
     if (tool === 'Grep') {
@@ -437,6 +453,7 @@ export function evaluate(
               false,
               readOnlyPaths,
               sharedPaths,
+              sessionSkillsRoot,
             ),
           );
     }

@@ -181,15 +181,27 @@ export const machines = pgTable('machines', {
   lastSeenAt: timestamp('last_seen_at', { withTimezone: true }),
   createdAt: createdAt(),
 });
-export const gitWorktreeCleanups = pgTable('git_worktree_cleanups', {
-  orgId: text('org_id').notNull().references(() => organizations.id),
-  machineId: text('machine_id').notNull().references(() => machines.id),
-  teamId: text('team_id').notNull(),
-  rootTaskId: text('root_task_id').notNull(),
-  attempts: integer('attempts').notNull().default(0),
-  retryAt: timestamp('retry_at', { withTimezone: true }).notNull().defaultNow(),
-  createdAt: createdAt(),
-}, (table) => [primaryKey({ columns: [table.orgId, table.teamId, table.rootTaskId] })]);
+export const gitWorktreeCleanups = pgTable(
+  'git_worktree_cleanups',
+  {
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id),
+    machineId: text('machine_id')
+      .notNull()
+      .references(() => machines.id),
+    teamId: text('team_id').notNull(),
+    rootTaskId: text('root_task_id').notNull(),
+    attempts: integer('attempts').notNull().default(0),
+    retryAt: timestamp('retry_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.orgId, table.teamId, table.rootTaskId] }),
+  ],
+);
 export const agents = pgTable(
   'agents',
   {
@@ -246,6 +258,14 @@ export const agents = pgTable(
     ),
     check('agents_default_follow_up_check', sql`${table.defaultFollowUp} in ('live', 'checkups', 'result_only')`),
     check('agents_default_follow_up_interval_check', sql`${table.defaultFollowUpInterval} in (5, 15, 30, 60)`),
+    check(
+      'agents_default_follow_up_check',
+      sql`${table.defaultFollowUp} in ('live', 'checkups', 'result_only')`,
+    ),
+    check(
+      'agents_default_follow_up_interval_check',
+      sql`${table.defaultFollowUpInterval} in (5, 15, 30, 60)`,
+    ),
     check(
       'agents_role_check',
       sql`${table.role} in ('agent', 'workspace_bot')`,
@@ -517,6 +537,46 @@ export const skillFiles = pgTable(
     ),
   ],
 );
+export const agentRules = pgTable(
+  'agent_rules',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    agentId: text('agent_id')
+      .notNull()
+      .references(() => agents.id, { onDelete: 'cascade' }),
+    text: text('text').notNull(),
+    authorMemberId: text('author_member_id').references(() => members.id, {
+      onDelete: 'set null',
+    }),
+    source: text('source').notNull(),
+    sourceId: text('source_id'),
+    createdAt: createdAt(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index('agent_rules_org_agent_created_idx').on(
+      table.orgId,
+      table.agentId,
+      table.createdAt,
+    ),
+    uniqueIndex('agent_rules_tool_grant_unique')
+      .on(table.agentId, table.sourceId)
+      .where(sql`${table.source} = 'tool' and ${table.sourceId} is not null`),
+    check(
+      'agent_rules_text_length_check',
+      sql`length(trim(${table.text})) between 1 and 500`,
+    ),
+    check(
+      'agent_rules_source_check',
+      sql`${table.source} in ('approval_denial', 'human_message', 'tool', 'add_rule')`,
+    ),
+  ],
+);
 export const messages = pgTable(
   'messages',
   {
@@ -530,6 +590,10 @@ export const messages = pgTable(
     authorAgentId: text('author_agent_id').references(() => agents.id),
     clientId: text('client_id'),
     body: text('body').notNull(),
+    metadata: jsonb('metadata')
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default({}),
     hop: integer('hop').notNull(),
     runId: text('run_id').references((): AnyPgColumn => agentRuns.id),
     taskId: text('task_id').references((): AnyPgColumn => tasks.id),
@@ -664,6 +728,8 @@ export const tasks = pgTable(
     ),
     rootTaskId: text('root_task_id').references((): AnyPgColumn => tasks.id),
     status: text('status').notNull(),
+    followUp: text('follow_up').notNull().default('live'),
+    followUpInterval: integer('follow_up_interval').notNull().default(15),
     blocker: jsonb('blocker').$type<TaskBlocker | null>(),
     attempts: integer('attempts').notNull().default(0),
     reminders: integer('reminders').notNull().default(0),
@@ -677,8 +743,6 @@ export const tasks = pgTable(
     remindedAt: timestamp('reminded_at', { withTimezone: true }),
     overdueAt: timestamp('overdue_at', { withTimezone: true }),
     reminderOffsetMinutes: integer('reminder_offset_minutes').notNull().default(60),
-    followUp: text('follow_up').notNull().default('live'),
-    followUpInterval: integer('follow_up_interval').notNull().default(15),
     originKind: text('origin_kind').notNull().default('manual'),
     originId: text('origin_id'),
     routineRunId: text('routine_run_id'),
@@ -708,6 +772,14 @@ export const tasks = pgTable(
     check(
       'tasks_status_check',
       sql`${table.status} in ('open', 'in_progress', 'in_review', 'done', 'blocked', 'canceled')`,
+    ),
+    check(
+      'tasks_follow_up_check',
+      sql`${table.followUp} in ('live', 'checkups', 'result_only')`,
+    ),
+    check(
+      'tasks_follow_up_interval_check',
+      sql`${table.followUpInterval} in (5, 15, 30, 60)`,
     ),
     index('tasks_org_status_index').on(table.orgId, table.status),
     index('tasks_origin_channel_created_at_index').on(

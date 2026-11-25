@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Agents Yard runner protocol v9",
+  "title": "Agents Yard runner protocol v10",
   "oneOf": [
     {
       "$ref": "#/$defs/hello"
@@ -89,7 +89,7 @@
           "type": "string"
         },
         "protocolVersion": {
-          "const": 9
+          "const": 10
         },
         "os": {
           "type": "string"
@@ -147,7 +147,7 @@
           "const": "welcome"
         },
         "protocolVersion": {
-          "const": 9
+          "const": 10
         },
         "machineId": {
           "type": "string"
@@ -478,6 +478,15 @@
         "turnSeq": {
           "type": "integer",
           "minimum": 0
+        },
+        "rules": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ruleWire"
+          }
+        },
+        "followUp": {
+          "$ref": "#/$defs/followUpWire"
         }
       },
       "required": [
@@ -489,7 +498,8 @@
         "systemPrompt",
         "prompt",
         "toolToken",
-        "cwd"
+        "cwd",
+        "followUp"
       ],
       "additionalProperties": false
     },
@@ -1167,17 +1177,16 @@
     "skillFile": {
       "type": "object",
       "properties": {
-        "name": {
+        "path": {
           "type": "string"
         },
-        "contentBase64": {
-          "type": "string",
-          "maxLength": 13981016
+        "content": {
+          "type": "string"
         }
       },
       "required": [
-        "name",
-        "contentBase64"
+        "path",
+        "content"
       ],
       "additionalProperties": false
     },
@@ -1193,9 +1202,6 @@
         "whenToUse": {
           "type": "string"
         },
-        "instructionsMarkdown": {
-          "type": "string"
-        },
         "files": {
           "type": "array",
           "items": {
@@ -1207,7 +1213,6 @@
         "id",
         "name",
         "whenToUse",
-        "instructionsMarkdown",
         "files"
       ],
       "additionalProperties": false
@@ -1491,6 +1496,47 @@
         "type",
         "id",
         "allow"
+      ],
+      "additionalProperties": false
+    },
+    "ruleWire": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "followUpWire": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "enum": [
+            "live",
+            "checkups",
+            "result_only"
+          ]
+        },
+        "intervalMinutes": {
+          "enum": [
+            5,
+            15,
+            30,
+            60
+          ]
+        }
+      },
+      "required": [
+        "mode",
+        "intervalMinutes"
       ],
       "additionalProperties": false
     }

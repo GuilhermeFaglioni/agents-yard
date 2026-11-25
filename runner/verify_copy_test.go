@@ -129,7 +129,7 @@ func TestVerifySandboxLimitsWritesAndDisablesUnsandboxedCommands(t *testing.T) {
 	runnerHome := t.TempDir()
 	t.Setenv("RUNNER_HOME", runnerHome)
 	allowed := filepath.Join(t.TempDir(), "verify-copy")
-	settingsPath, err := createVerifySandboxSettingsFile("org1", map[string]struct{}{}, allowed)
+	settingsPath, err := createVerifySandboxSettingsFile("org1", allowed)
 	if err != nil {
 		t.Fatal(err)
 	}

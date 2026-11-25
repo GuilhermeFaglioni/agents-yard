@@ -22,7 +22,9 @@ export interface Brain {
   run(turn: BrainTurn, signal: AbortSignal): AsyncIterable<BrainEvent>;
 }
 /** BrainTurn always includes toolToken; new engine turns also include turnCtx. */
-export type BrainTurn = BrainTurnWire & {
+export type BrainTurn = Omit<BrainTurnWire, 'followUp'> & {
+  followUp?: BrainTurnWire['followUp'];
+} & {
   orgId: string;
   turnCtx?: TurnCtx;
   devWorktree?: {
@@ -83,6 +85,8 @@ export type AgentDTO = {
   tools: ToolName[];
   model: string | null;
   effort: Effort | null;
+  defaultFollowUp: 'live' | 'checkups' | 'result_only';
+  defaultFollowUpInterval: 5 | 15 | 30 | 60;
   role: 'agent' | 'workspace_bot';
   avatar: unknown | null;
   machineId: string | null;
@@ -250,6 +254,12 @@ export type MemberRef =
     };
 export type EngineEvent =
   | RunStepEvent
+  | {
+      type: 'agent.rule.updated';
+      orgId: string;
+      agentId: string;
+      ruleId: string;
+    }
   | { type: 'mcp_oauth.updated'; orgId: string; mcpServerId: string }
   | {
       type: 'channel.created';
@@ -332,6 +342,7 @@ export type MessageDTO = {
   id: string;
   channelId: string | null;
   body: string;
+  metadata?: Record<string, unknown>;
   hop: number;
   createdAt: string;
   clientId: string | null;
@@ -399,5 +410,9 @@ export type EngineDeps = {
     ): Promise<() => Promise<void>>;
   };
   cancelTaskRuns?: (runIds: string[]) => void;
-  cleanupDevWorktree?: (orgId: string, teamId: string, rootTaskId: string) => Promise<void>;
+  cleanupDevWorktree?: (
+    orgId: string,
+    teamId: string,
+    rootTaskId: string,
+  ) => Promise<void>;
 };

@@ -163,6 +163,9 @@ type BrainTurnWire struct {
 	// Env corresponds to the JSON schema field "env".
 	Env BrainTurnWireEnv `json:"env,omitempty,omitzero" yaml:"env,omitempty" mapstructure:"env,omitempty"`
 
+	// FollowUp corresponds to the JSON schema field "followUp".
+	FollowUp FollowUpWire `json:"followUp" yaml:"followUp" mapstructure:"followUp"`
+
 	// McpServers corresponds to the JSON schema field "mcpServers".
 	McpServers []McpServerWire `json:"mcpServers,omitempty,omitzero" yaml:"mcpServers,omitempty" mapstructure:"mcpServers,omitempty"`
 
@@ -174,6 +177,9 @@ type BrainTurnWire struct {
 
 	// ResumeSessionId corresponds to the JSON schema field "resumeSessionId".
 	ResumeSessionId BrainTurnWireResumeSessionId `json:"resumeSessionId" yaml:"resumeSessionId" mapstructure:"resumeSessionId"`
+
+	// Rules corresponds to the JSON schema field "rules".
+	Rules []RuleWire `json:"rules,omitempty,omitzero" yaml:"rules,omitempty" mapstructure:"rules,omitempty"`
 
 	// RunId corresponds to the JSON schema field "runId".
 	RunId string `json:"runId" yaml:"runId" mapstructure:"runId"`
@@ -342,6 +348,9 @@ func (j *BrainTurnWire) UnmarshalJSON(value []byte) error {
 	}
 	if _, ok := raw["cwd"]; raw != nil && !ok {
 		return fmt.Errorf("field cwd in BrainTurnWire: required")
+	}
+	if _, ok := raw["followUp"]; raw != nil && !ok {
+		return fmt.Errorf("field followUp in BrainTurnWire: required")
 	}
 	if _, ok := raw["orgId"]; raw != nil && !ok {
 		return fmt.Errorf("field orgId in BrainTurnWire: required")
@@ -765,6 +774,96 @@ func (j *Event) UnmarshalJSON(value []byte) error {
 		return err
 	}
 	*j = Event(plain)
+	return nil
+}
+
+type FollowUpWire struct {
+	// IntervalMinutes corresponds to the JSON schema field "intervalMinutes".
+	IntervalMinutes FollowUpWireIntervalMinutes `json:"intervalMinutes" yaml:"intervalMinutes" mapstructure:"intervalMinutes"`
+
+	// Mode corresponds to the JSON schema field "mode".
+	Mode FollowUpWireMode `json:"mode" yaml:"mode" mapstructure:"mode"`
+}
+
+type FollowUpWireIntervalMinutes float64
+
+var enumValues_FollowUpWireIntervalMinutes = []interface{}{
+	5.0,
+	15.0,
+	30.0,
+	60.0,
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *FollowUpWireIntervalMinutes) UnmarshalJSON(value []byte) error {
+	var v float64
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_FollowUpWireIntervalMinutes {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_FollowUpWireIntervalMinutes, v)
+	}
+	*j = FollowUpWireIntervalMinutes(v)
+	return nil
+}
+
+type FollowUpWireMode string
+
+const FollowUpWireModeCheckups FollowUpWireMode = "checkups"
+const FollowUpWireModeLive FollowUpWireMode = "live"
+const FollowUpWireModeResultOnly FollowUpWireMode = "result_only"
+
+var enumValues_FollowUpWireMode = []interface{}{
+	"live",
+	"checkups",
+	"result_only",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *FollowUpWireMode) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_FollowUpWireMode {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_FollowUpWireMode, v)
+	}
+	*j = FollowUpWireMode(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *FollowUpWire) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["intervalMinutes"]; raw != nil && !ok {
+		return fmt.Errorf("field intervalMinutes in FollowUpWire: required")
+	}
+	if _, ok := raw["mode"]; raw != nil && !ok {
+		return fmt.Errorf("field mode in FollowUpWire: required")
+	}
+	type Plain FollowUpWire
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = FollowUpWire(plain)
 	return nil
 }
 
@@ -1942,6 +2041,35 @@ func (j *Request) UnmarshalJSON(value []byte) error {
 
 type Result interface{}
 
+type RuleWire struct {
+	// Id corresponds to the JSON schema field "id".
+	Id string `json:"id" yaml:"id" mapstructure:"id"`
+
+	// Text corresponds to the JSON schema field "text".
+	Text string `json:"text" yaml:"text" mapstructure:"text"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *RuleWire) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["id"]; raw != nil && !ok {
+		return fmt.Errorf("field id in RuleWire: required")
+	}
+	if _, ok := raw["text"]; raw != nil && !ok {
+		return fmt.Errorf("field text in RuleWire: required")
+	}
+	type Plain RuleWire
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = RuleWire(plain)
+	return nil
+}
+
 type SessionEvent struct {
 	// SessionId corresponds to the JSON schema field "sessionId".
 	SessionId string `json:"sessionId" yaml:"sessionId" mapstructure:"sessionId"`
@@ -1972,11 +2100,11 @@ func (j *SessionEvent) UnmarshalJSON(value []byte) error {
 }
 
 type SkillFile struct {
-	// ContentBase64 corresponds to the JSON schema field "contentBase64".
-	ContentBase64 string `json:"contentBase64" yaml:"contentBase64" mapstructure:"contentBase64"`
+	// Content corresponds to the JSON schema field "content".
+	Content string `json:"content" yaml:"content" mapstructure:"content"`
 
-	// Name corresponds to the JSON schema field "name".
-	Name string `json:"name" yaml:"name" mapstructure:"name"`
+	// Path corresponds to the JSON schema field "path".
+	Path string `json:"path" yaml:"path" mapstructure:"path"`
 }
 
 // UnmarshalJSON implements json.Unmarshaler.
@@ -1985,19 +2113,16 @@ func (j *SkillFile) UnmarshalJSON(value []byte) error {
 	if err := json.Unmarshal(value, &raw); err != nil {
 		return err
 	}
-	if _, ok := raw["contentBase64"]; raw != nil && !ok {
-		return fmt.Errorf("field contentBase64 in SkillFile: required")
+	if _, ok := raw["content"]; raw != nil && !ok {
+		return fmt.Errorf("field content in SkillFile: required")
 	}
-	if _, ok := raw["name"]; raw != nil && !ok {
-		return fmt.Errorf("field name in SkillFile: required")
+	if _, ok := raw["path"]; raw != nil && !ok {
+		return fmt.Errorf("field path in SkillFile: required")
 	}
 	type Plain SkillFile
 	var plain Plain
 	if err := json.Unmarshal(value, &plain); err != nil {
 		return err
-	}
-	if utf8.RuneCountInString(string(plain.ContentBase64)) > 13981016 {
-		return fmt.Errorf("field %s length: must be <= %d", "contentBase64", 13981016)
 	}
 	*j = SkillFile(plain)
 	return nil
@@ -2009,10 +2134,6 @@ type SkillWire struct {
 
 	// Id corresponds to the JSON schema field "id".
 	Id string `json:"id" yaml:"id" mapstructure:"id"`
-
-	// InstructionsMarkdown corresponds to the JSON schema field
-	// "instructionsMarkdown".
-	InstructionsMarkdown string `json:"instructionsMarkdown" yaml:"instructionsMarkdown" mapstructure:"instructionsMarkdown"`
 
 	// Name corresponds to the JSON schema field "name".
 	Name string `json:"name" yaml:"name" mapstructure:"name"`
@@ -2032,9 +2153,6 @@ func (j *SkillWire) UnmarshalJSON(value []byte) error {
 	}
 	if _, ok := raw["id"]; raw != nil && !ok {
 		return fmt.Errorf("field id in SkillWire: required")
-	}
-	if _, ok := raw["instructionsMarkdown"]; raw != nil && !ok {
-		return fmt.Errorf("field instructionsMarkdown in SkillWire: required")
 	}
 	if _, ok := raw["name"]; raw != nil && !ok {
 		return fmt.Errorf("field name in SkillWire: required")

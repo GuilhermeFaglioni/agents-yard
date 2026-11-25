@@ -528,17 +528,21 @@ describe('MachineHub', () => {
     hub.open(v7);
     await hub.message(v7, JSON.stringify(hello(token, 7)));
     expect(v7.closed[0]?.code).toBe(1008);
+    const v9 = new FakeSocket();
+    hub.open(v9);
+    await hub.message(v9, JSON.stringify(hello(token, 9)));
+    expect(v9.closed[0]?.code).toBe(1008);
     const socket1 = new FakeSocket();
     hub.open(socket1);
     await hub.message(socket1, JSON.stringify(hello(token)));
     expect(JSON.parse(socket1.sent[0] ?? 'null')).toEqual({
       type: 'welcome',
-      protocolVersion: 9,
+      protocolVersion: 10,
       machineId: 'machine',
     });
     expect((await db.select().from(schema.machines))[0]).toMatchObject({
       online: true,
-      protocolVersion: 9,
+      protocolVersion: 10,
     });
     now += 1;
     await hub.message(socket1, JSON.stringify({ type: 'ping', ts: 25 }));
@@ -1122,7 +1126,7 @@ describe('MachineHub', () => {
   });
 });
 
-function hello(token: string, protocolVersion: number = 9) {
+function hello(token: string, protocolVersion: number = 10) {
   return {
     type: 'hello',
     token,

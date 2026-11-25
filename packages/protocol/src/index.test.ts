@@ -9,7 +9,7 @@ import {
   PROTOCOL_VERSION,
 } from './index';
 
-it('A8: protocol v9 carries scoped runner paths and filesystem frames', async () => {
+it('A13: protocol v10 carries rules, skills, follow-up, and filesystem frames', async () => {
   const event: BrainEvent = { type: 'session', sessionId: 'session-1' };
   const done: BrainEvent = { type: 'done', text: 'complete', sessionId: null };
   const brainError: BrainEvent = {
@@ -55,6 +55,9 @@ it('A8: protocol v9 carries scoped runner paths and filesystem frames', async ()
     cwd: 'orgs/org-1/agents/agent-1',
     tools: ['Read', 'Glob', 'Grep'],
     addDirs: ['orgs/org-1/workspace', 'tasks/0193abcd1234'],
+    rules: [{ id: 'rule-1', text: 'Evite ações destrutivas' }],
+    skills: [{ id: 'skill-1', name: 'review', whenToUse: 'Revisões', files: [{ path: 'SKILL.md', content: '# Review' }] }],
+    followUp: { mode: 'checkups', intervalMinutes: 15 },
   };
   const fsList = {
     type: 'fs.list',
@@ -73,7 +76,7 @@ it('A8: protocol v9 carries scoped runner paths and filesystem frames', async ()
     type: 'cli.authorize', id: 'cli-1', runId: 'run-1', turnSeq: 0,
     cliToolId: 'gh', argv: ['repo', 'list'], cwd: '/work', home: '/runner/home',
   };
-  expect(PROTOCOL_VERSION).toBe(9);
+  expect(PROTOCOL_VERSION).toBe(10);
   expect(event.type).toBe('session');
   expect(done.type).toBe('done');
   expect(brainError.type).toBe('error');
@@ -82,6 +85,7 @@ it('A8: protocol v9 carries scoped runner paths and filesystem frames', async ()
   expect(migrationConflict.type).toBe('agent.files_migration_conflict');
   expect(turn.prompt).toBe('Turn prompt');
   expect(turn.addDirs).toEqual(['orgs/org-1/workspace', 'tasks/0193abcd1234']);
+  expect(turn.followUp).toEqual({ mode: 'checkups', intervalMinutes: 15 });
   expect(fsList.root).toEqual({ kind: 'workspace' });
   expect(fsList.orgId).toBe('org-1');
   expect(fsResult.ok).toBe(true);
@@ -119,9 +123,9 @@ it('A8: protocol v9 carries scoped runner paths and filesystem frames', async ()
       };
     };
   };
-  expect(schema.title).toBe('Agents Yard runner protocol v9');
-  expect(schema.$defs.hello.properties.protocolVersion.const).toBe(9);
-  expect(schema.$defs.welcome.properties.protocolVersion.const).toBe(9);
+  expect(schema.title).toBe('Agents Yard runner protocol v10');
+  expect(schema.$defs.hello.properties.protocolVersion.const).toBe(10);
+  expect(schema.$defs.welcome.properties.protocolVersion.const).toBe(10);
   expect(schema.$defs.fsList.properties.orgId.type).toBe('string');
   expect(schema.$defs.fsList.required).toContain('orgId');
   expect(schema.$defs.cliAuthorize.properties.home.type).toBe('string');

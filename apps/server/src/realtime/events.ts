@@ -116,6 +116,12 @@ export type EventReference =
   | { type: 'team.deleted'; orgId: string; teamId: string }
   | { type: 'skill.updated' | 'skill.deleted'; orgId: string; skillId: string }
   | {
+      type: 'agent.rule.updated';
+      orgId: string;
+      agentId: string;
+      ruleId: string;
+    }
+  | {
       type: 'mcp_server.updated' | 'mcp_server.deleted';
       orgId: string;
       mcpServerId: string;

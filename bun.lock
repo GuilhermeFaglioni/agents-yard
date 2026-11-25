@@ -32,6 +32,7 @@
     "apps/web": {
       "name": "@agents-yard/web",
       "dependencies": {
+        "@agents-yard/protocol": "workspace:*",
         "@agents-yard/ui": "workspace:*",
         "@tanstack/react-query": "^5.90.7",
         "@tanstack/react-router": "^1.133.27",

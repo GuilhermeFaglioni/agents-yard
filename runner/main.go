@@ -21,6 +21,11 @@ func main() {
 	if token == "" {
 		log.Fatal("RUNNER_TOKEN é obrigatório")
 	}
+	unlockRunnerHome, err := acquireRunnerHomeLockAndSweep(runnerHome())
+	if err != nil {
+		log.Fatal("could not start runner: ", err)
+	}
+	defer unlockRunnerHome()
 	bin := os.Getenv("CLAUDE_BIN")
 	claude := detectClaude(bin)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

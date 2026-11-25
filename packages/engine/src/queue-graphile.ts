@@ -5,6 +5,11 @@ import type { EngineJob, JobQueue, Tx } from './queue';
 type EngineTaskHandler = {
   executeRun(runId: string): Promise<void>;
   maintenanceTick?(): Promise<unknown>;
+  publishTaskCheckup(
+    taskId: string,
+    runId: string,
+    checkpoint: number,
+  ): Promise<void>;
 };
 
 export function createGraphileQueue(): JobQueue {
@@ -29,5 +34,13 @@ export function graphileTaskList(engine: EngineTaskHandler): TaskList {
       await engine.executeRun(runId);
     },
     'maintenance.tick': async () => { await engine.maintenanceTick?.(); },
+    'task.follow_up.checkup': async (payload) => {
+      const { taskId, runId, checkpoint } = payload as {
+        taskId: string;
+        runId: string;
+        checkpoint: number;
+      };
+      await engine.publishTaskCheckup(taskId, runId, checkpoint);
+    },
   };
 }

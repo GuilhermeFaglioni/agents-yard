@@ -5,7 +5,7 @@
  * and run json-schema-to-typescript to regenerate this file.
  */
 
-export type AgentsYardRunnerProtocolV9 =
+export type AgentsYardRunnerProtocolV10 =
   | Hello
   | Welcome
   | Ping
@@ -75,7 +75,7 @@ export type FsRoot =
 export interface Hello {
   type: "hello";
   token: string;
-  protocolVersion: 9;
+  protocolVersion: 10;
   os: string;
   arch: string;
   runnerVersion: string;
@@ -88,7 +88,7 @@ export interface Hello {
 }
 export interface Welcome {
   type: "welcome";
-  protocolVersion: 9;
+  protocolVersion: 10;
   machineId: string;
 }
 export interface Ping {
@@ -138,17 +138,18 @@ export interface BrainTurnWire {
     cliCommands: string[];
   };
   turnSeq?: number;
+  rules?: RuleWire[];
+  followUp: FollowUpWire;
 }
 export interface SkillWire {
   id: string;
   name: string;
   whenToUse: string;
-  instructionsMarkdown: string;
   files: SkillFile[];
 }
 export interface SkillFile {
-  name: string;
-  contentBase64: string;
+  path: string;
+  content: string;
 }
 export interface McpServerWire {
   id: string;
@@ -170,6 +171,14 @@ export interface CliToolWire {
   command: string;
   description: string;
   presetKey?: string;
+}
+export interface RuleWire {
+  id: string;
+  text: string;
+}
+export interface FollowUpWire {
+  mode: "live" | "checkups" | "result_only";
+  intervalMinutes: 5 | 15 | 30 | 60;
 }
 export interface Event {
   type: "event";
