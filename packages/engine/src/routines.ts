@@ -1,6 +1,6 @@
 import { newId, schema } from '@agents-yard/db';
 import type { Db } from '@agents-yard/db';
-import { and, asc, eq, inArray, isNotNull, isNull, lt, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull, lt, lte, or, sql } from 'drizzle-orm';
 import { createTask, insertTaskEvent } from './tasks';
 import type { EngineDeps } from './types';
 import { EngineError } from './types';
@@ -481,7 +481,10 @@ async function reserveAppEventRun(
 /** Dispatches persisted domain events; the outbox row remains until all matching routines finish. */
 export async function processRoutineEventOutbox(deps: Pick<EngineDeps, 'db' | 'queue' | 'events'>, now = new Date()) {
   const events = await deps.db.select().from(schema.routineEventOutbox)
-    .where(isNull(schema.routineEventOutbox.processedAt))
+    .where(and(
+      isNull(schema.routineEventOutbox.processedAt),
+      or(isNull(schema.routineEventOutbox.nextAttemptAt), lte(schema.routineEventOutbox.nextAttemptAt, now)),
+    ))
     .orderBy(asc(schema.routineEventOutbox.occurredAt), asc(schema.routineEventOutbox.id)).limit(100);
   const messageIds = [...new Set(events.flatMap((event) =>
     event.eventType === 'message.created' && typeof event.eventData.messageId === 'string'
@@ -556,6 +559,7 @@ export async function processRoutineEventOutbox(deps: Pick<EngineDeps, 'db' | 'q
   };
   let processed = 0;
   for (const event of dispatchEvents) {
+    let retryAt: Date | null = null;
     try {
       if (event.eventDepth < 3 && appEventKinds.has(event.eventType)) {
         for (const candidate of candidatesByOrg.get(event.orgId) ?? []) {
@@ -573,7 +577,10 @@ export async function processRoutineEventOutbox(deps: Pick<EngineDeps, 'db' | 'q
           if (run.status === 'failed' && (run.attempts >= 5 || run.errorCode?.startsWith('permanent:'))) continue;
           if (run.status === 'failed' && run.finishedAt) {
             const delay = Math.min(60 * 60_000, 60_000 * 2 ** Math.max(0, run.attempts - 1));
-            if (run.finishedAt.getTime() + delay > now.getTime()) throw new Error('app_event_retry_delayed');
+            if (run.finishedAt.getTime() + delay > now.getTime()) {
+              retryAt = new Date(run.finishedAt.getTime() + delay);
+              throw new Error('app_event_retry_delayed');
+            }
           }
           const context = JSON.stringify({ type: event.eventType, occurredAt: event.occurredAt.toISOString(), ...event.eventData });
           await dispatchRoutineRun(deps, routine, run, now, {
@@ -581,14 +588,18 @@ export async function processRoutineEventOutbox(deps: Pick<EngineDeps, 'db' | 'q
           });
         }
       }
-      await deps.db.update(schema.routineEventOutbox).set({ processedAt: now, errorCode: null }).where(eq(schema.routineEventOutbox.id, event.id));
+      await deps.db.update(schema.routineEventOutbox).set({ processedAt: now, errorCode: null, nextAttemptAt: null }).where(eq(schema.routineEventOutbox.id, event.id));
       processed++;
     } catch (error) {
-      if (error instanceof Error && error.message === 'app_event_retry_delayed') continue;
+      if (error instanceof Error && error.message === 'app_event_retry_delayed') {
+        await deps.db.update(schema.routineEventOutbox).set({ nextAttemptAt: retryAt }).where(eq(schema.routineEventOutbox.id, event.id));
+        continue;
+      }
       const attempts = event.attempts + 1;
       const terminal = attempts >= 10;
       await deps.db.update(schema.routineEventOutbox).set({
         attempts,
+        nextAttemptAt: terminal ? null : new Date(now.getTime() + Math.min(60 * 60_000, 60_000 * 2 ** Math.max(0, attempts - 1))),
         errorCode: terminal ? 'permanent:attempt_limit' : error instanceof Error ? error.name : 'unknown',
         ...(terminal ? { processedAt: now } : {}),
       }).where(eq(schema.routineEventOutbox.id, event.id));

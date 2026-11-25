@@ -926,6 +926,7 @@ export const routineEventOutbox = pgTable('routine_event_outbox', {
   eventData: jsonb('event_data').$type<Record<string, unknown>>().notNull(),
   occurredAt: timestamp('occurred_at', { withTimezone: true }).notNull().defaultNow(),
   processedAt: timestamp('processed_at', { withTimezone: true }),
+  nextAttemptAt: timestamp('next_attempt_at', { withTimezone: true }),
   attempts: integer('attempts').notNull().default(0),
   errorCode: text('error_code'),
   createdAt: createdAt(),

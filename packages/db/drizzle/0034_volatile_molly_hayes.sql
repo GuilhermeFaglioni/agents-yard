@@ -1,0 +1,1 @@
+ALTER TABLE "routine_event_outbox" ADD COLUMN "next_attempt_at" timestamp with time zone;
