@@ -11,7 +11,7 @@ import type {
   TaskEventDTO,
   TeamDTO,
 } from '@agents-yard/engine';
-import { TeamError } from '@agents-yard/engine';
+import { approvalToolFields, TeamError } from '@agents-yard/engine';
 import { and, eq } from 'drizzle-orm';
 import type { createAuth } from '../auth';
 import { createMemoryEventBus, type EventBus } from './events';
@@ -676,10 +676,7 @@ export function createBrowserRealtime({
       ) {
         await enqueue(`task:${reference.taskId}`, async () =>
           sendToTask(reference.orgId, reference.taskId, async () => {
-            if (
-              reference.type === 'task.updated' ||
-              reference.type === 'task.overdue'
-            ) {
+            if (reference.type === 'task.updated' || reference.type === 'task.overdue') {
               const task = await ignoreMissing(async () =>
                 engine.loadTask?.(reference.orgId, reference.taskId),
               );
@@ -740,10 +737,7 @@ export function createBrowserRealtime({
               if (!task || !message) return '';
               if (
                 task.followUp === 'checkups' &&
-                !(
-                  message.author.kind === 'system' &&
-                  message.metadata?.checkup === true
-                ) &&
+                !(message.author.kind === 'system' && message.metadata?.checkup === true) &&
                 !(
                   message.author.kind === 'system' &&
                   ['done', 'blocked', 'canceled'].includes(task.status)
@@ -801,6 +795,7 @@ export function createBrowserRealtime({
                 taskId,
                 title: approval.title,
                 detail: approval.detail,
+                ...(await approvalToolFields(db, approval)),
                 status: approval.status,
                 decidedBy: approval.decidedByMemberId
                   ? {
@@ -920,6 +915,7 @@ export function createBrowserRealtime({
                 taskId: reference.taskId,
                 title: a.title,
                 detail: a.detail,
+                ...(await approvalToolFields(db, a)),
                 status: a.status,
                 decidedBy: a.decidedByMemberId
                   ? { id: a.decidedByMemberId, name: row.memberName ?? '' }
