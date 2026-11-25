@@ -102,7 +102,94 @@ func sweepCrashTurnDirectories(runRoot string) error {
 			return err
 		}
 	}
+	return sweepCrashSessionSkills(filepath.Join(runRoot, "skills"))
+}
+
+func sweepCrashSessionSkills(skillsRoot string) error {
+	rootInfo, err := os.Lstat(skillsRoot)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !rootInfo.IsDir() || rootInfo.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("unsafe runner session skills directory")
+	}
+	orgs, err := os.ReadDir(skillsRoot)
+	if err != nil {
+		return err
+	}
+	for _, org := range orgs {
+		orgPath := filepath.Join(skillsRoot, org.Name())
+		orgInfo, err := os.Lstat(orgPath)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !orgInfo.IsDir() || orgInfo.Mode()&os.ModeSymlink != 0 {
+			continue
+		}
+		agents, err := os.ReadDir(orgPath)
+		if err != nil {
+			return err
+		}
+		for _, agent := range agents {
+			agentPath := filepath.Join(orgPath, agent.Name())
+			agentInfo, err := os.Lstat(agentPath)
+			if os.IsNotExist(err) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			if !agentInfo.IsDir() || agentInfo.Mode()&os.ModeSymlink != 0 {
+				continue
+			}
+			sessions, err := os.ReadDir(agentPath)
+			if err != nil {
+				return err
+			}
+			for _, session := range sessions {
+				if !isPrivateSessionSkillsName(session.Name()) {
+					continue
+				}
+				sessionPath := filepath.Join(agentPath, session.Name())
+				sessionInfo, err := os.Lstat(sessionPath)
+				if os.IsNotExist(err) {
+					continue
+				}
+				if err != nil {
+					return err
+				}
+				if !sessionInfo.IsDir() || sessionInfo.Mode()&os.ModeSymlink != 0 {
+					continue
+				}
+				if err := makeCrashDirectoryRemovable(sessionPath); err != nil {
+					return err
+				}
+				if err := os.RemoveAll(sessionPath); err != nil {
+					return err
+				}
+			}
+		}
+	}
 	return nil
+}
+
+func isPrivateSessionSkillsName(name string) bool {
+	const prefix = "session-"
+	if len(name) != len(prefix)+64 || name[:len(prefix)] != prefix {
+		return false
+	}
+	for _, char := range name[len(prefix):] {
+		if !(char >= '0' && char <= '9' || char >= 'a' && char <= 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 func makeCrashDirectoryRemovable(path string) error {

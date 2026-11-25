@@ -1922,7 +1922,13 @@ export function createToolGateway(deps: {
 
   async function permission(
     ctx: TurnCtx,
-    req: { tool: string; input: unknown; workdir: string; home: string },
+    req: {
+      tool: string;
+      input: unknown;
+      workdir: string;
+      home: string;
+      sessionSkillsRoot?: string;
+    },
   ) {
     if (
       req.tool.includes('\0') ||
@@ -2273,6 +2279,9 @@ export function createToolGateway(deps: {
       readOnlyPaths,
       sharedPaths,
       runnerHome,
+      ...(req.sessionSkillsRoot
+        ? { sessionSkillsRoot: req.sessionSkillsRoot }
+        : {}),
     });
     if (evaluation.decision === 'allow')
       return { behavior: 'allow' as const, updatedInput: req.input };
@@ -3477,7 +3486,7 @@ export function createToolGateway(deps: {
     const text = rawText.trim();
     if (
       !text ||
-      containsRuleControl(rawText) ||
+      containsRuleControl(text) ||
       Array.from(text).length > 500 ||
       Object.keys(data).some((key) => key !== 'text')
     )
@@ -4032,7 +4041,7 @@ export function createToolGateway(deps: {
     if (
       input.rememberRule !== undefined &&
       (input.decision !== 'deny' ||
-        containsRuleControl(input.rememberRule) ||
+        containsRuleControl(input.rememberRule.trim()) ||
         !input.rememberRule.trim() ||
         Array.from(input.rememberRule.trim()).length > 500)
     )
@@ -4170,11 +4179,12 @@ export function createToolGateway(deps: {
       }
       if (row.toolName === 'add_rule' && input.decision === 'approve') {
         const data = asRecord(row.input);
-        const text = typeof data.text === 'string' ? data.text : '';
+        const trimmedText =
+          typeof data.text === 'string' ? data.text.trim() : '';
         if (
-          !text.trim() ||
-          containsRuleControl(text) ||
-          Array.from(text).length > 500 ||
+          !trimmedText ||
+          containsRuleControl(trimmedText) ||
+          Array.from(trimmedText).length > 500 ||
           Object.keys(data).some((key) => key !== 'text')
         )
           throw new GatewayError(
@@ -4204,7 +4214,7 @@ export function createToolGateway(deps: {
           id: ruleId,
           orgId: input.orgId,
           agentId: run.agentId,
-          text,
+          text: trimmedText,
           authorMemberId: input.memberId,
           source: 'add_rule',
           sourceId: row.id,

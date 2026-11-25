@@ -31,8 +31,8 @@ type turnSkillLock struct {
 	users int
 }
 
-// LockTurnSkills serializes cleanup of the legacy .claude/skills trees at the
-// given paths. Every path is resolved and keys are acquired in sorted order so
+// LockTurnSkills serializes updates and cleanup of runner-owned .claude/skills
+// trees. Every path is resolved and keys are acquired in sorted order so
 // overlapping cleanup windows cannot deadlock.
 func LockTurnSkills(ctx context.Context, workDirs ...string) (func(), error) {
 	if ctx == nil {
@@ -493,8 +493,8 @@ func makeTurnSkillReadOnly(root string) error {
 	return nil
 }
 
-// CleanTurnSkills removes stale or agent-created children without following symlinks.
-// A nil provided map removes all children, as needed before starting a new turn.
+// CleanTurnSkills removes children from a runner-owned .claude/skills tree
+// without following symlinks. A nil provided map removes all children.
 func CleanTurnSkills(workDir string, provided map[string]struct{}) error {
 	claudeDir := filepath.Join(workDir, ".claude")
 	claudeInfo, err := os.Lstat(claudeDir)

@@ -278,6 +278,11 @@ func runTurnWithTimeoutAndMCPAndMigration(ctx context.Context, turn brainTurnWir
 }
 
 func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn brainTurnWire, emit func(brainEvent) error, idleTimeout time.Duration, exchange func(context.Context, string, string, any, string) (json.RawMessage, error), migration func(workspace.MigrationWarning) error, authorize cliAuthorize) turnResult {
+	unlockSession, lockErr := runnerSessionTurns.acquire(ctx, turn.SessionKey)
+	if lockErr != nil {
+		return failTurn("canceled", "turn canceled while waiting for session", false)
+	}
+	defer unlockSession()
 	secretValues := collectTurnSecrets(turn)
 	originalEmit := emit
 	emit = func(event brainEvent) error {
@@ -349,12 +354,6 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 					}
 				}
 			}
-			agentSkillsRoot, pathErr := filepath.Abs(
-				filepath.Join(runnerHome, "orgs", turn.OrgID, "agents", turn.Agent.ID),
-			)
-			if pathErr != nil {
-				return failTurn("protocol", "invalid agent workspace path", false)
-			}
 			var warning *workspace.MigrationWarning
 			workDir, addDirs, taskDirs, warning, err = workspace.PrepareExecution(
 				runnerHome, turn.OrgID, turn.Agent.ID, turn.Agent.Handle, turn.CWD, turn.AddDirs,
@@ -362,35 +361,6 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 			if err != nil {
 				return failTurn("protocol", err.Error(), false)
 			}
-			resolvedWorkDir, pathErr := filepath.Abs(workDir)
-			if pathErr != nil {
-				return failTurn("protocol", "invalid work directory", false)
-			}
-			unlockCleanup, lockErr := workspace.LockTurnSkills(ctx, agentSkillsRoot, resolvedWorkDir)
-			if lockErr != nil {
-				if errors.Is(lockErr, context.DeadlineExceeded) {
-					return failTurn("timeout", "turn timed out while waiting for skills", true)
-				}
-				if errors.Is(lockErr, context.Canceled) {
-					return failTurn("canceled", "turn canceled while waiting for skills", false)
-				}
-				return failTurn("protocol", "could not lock skill cleanup paths", false)
-			}
-			if err := workspace.CleanTurnSkills(workDir, nil); err != nil {
-				unlockCleanup()
-				return failTurn("protocol", err.Error(), false)
-			}
-			unlockCleanup()
-			defer func() {
-				cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-				defer cancel()
-				unlock, lockErr := workspace.LockTurnSkills(cleanupCtx, agentSkillsRoot, resolvedWorkDir)
-				if lockErr != nil {
-					return
-				}
-				defer unlock()
-				_ = workspace.CleanTurnSkills(workDir, nil)
-			}()
 			if warning != nil && migration != nil {
 				if err := migration(*warning); err != nil {
 					return failTurn("unknown", "could not report agent folder migration conflict", true)
@@ -412,6 +382,7 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 					}
 					return failTurn("protocol", err.Error(), false)
 				}
+				addDirs = append(addDirs, privateSkillsRoot)
 				defer func() { _ = cleanupPrivateSessionSkills(privateSkillsRoot) }()
 			}
 			turn.Prompt = rewriteTurnSkillPaths(turn.Prompt, privateSkillsRoot, turn.Skills)
@@ -460,6 +431,9 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 		writeDirs = []string{workDir}
 	} else if turnHasWriteTools(turn.Tools) {
 		for _, directory := range addDirs {
+			if privateSkillsRoot != "" && directory == privateSkillsRoot {
+				continue
+			}
 			writeDirs = append(writeDirs, directory)
 		}
 	}
@@ -503,7 +477,7 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 	if turn.Verify {
 		permissionMode = "dontAsk"
 	}
-	args := []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--setting-sources", "", "--restricted", "--no-chrome", "--disable-slash-commands", "--system-prompt-snapshot", "off", "--tools", nativeTools, "--permission-mode", permissionMode, "--permission-prompts", "host"}
+	args := []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--setting-sources", "", "--restricted", "--no-chrome", "--disable-slash-commands", "--tools", nativeTools, "--permission-mode", permissionMode, "--permission-prompts", "host"}
 	if bridge != nil {
 		allowedMcp := []string{"mcp__yard"}
 		trustedIDs := map[string]bool{}

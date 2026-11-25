@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { resolve, sep } from 'node:path';
 import { db, pool, schema } from '@agents-yard/db';
 import {
   createEngine,
@@ -114,6 +116,27 @@ hub = createMachineHub({
         error: { code: 'forbidden', message: 'Turn context unavailable' },
       };
     try {
+      const sessionSkillsRoot = turn.skills?.length
+        ? (() => {
+            const workdirParts = resolve(call.workdir).split(sep);
+            const orgsIndex = workdirParts.lastIndexOf('orgs');
+            const runnerHome =
+              orgsIndex >= 0
+                ? workdirParts.slice(0, orgsIndex).join(sep) || sep
+                : resolve(call.home, '.agents-yard-runner');
+            const sessionHash = createHash('sha256')
+              .update(turn.sessionKey)
+              .digest('hex');
+            return resolve(
+              runnerHome,
+              'run',
+              'skills',
+              turn.orgId,
+              turn.agent.id,
+              `session-${sessionHash}`,
+            );
+          })()
+        : undefined;
       const result =
         call.kind === 'list'
           ? { tools: await gateway.listTools(ctx) }
@@ -123,6 +146,7 @@ hub = createMachineHub({
                 input: call.input,
                 workdir: call.workdir,
                 home: call.home,
+                ...(sessionSkillsRoot ? { sessionSkillsRoot } : {}),
               })
             : await gateway.call(ctx, {
                 name: call.name ?? '',
