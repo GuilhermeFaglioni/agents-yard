@@ -479,6 +479,27 @@ describe('routine dispatch and deadlines', () => {
 });
 
 describe('routine limits and retries', () => {
+  it('validates app-event filters against known event kinds on create and update', async () => {
+    const f = await createEngineFixture();
+    try {
+      await expect(f.engine.createRoutine({
+        name: 'Unknown event on create', owner: { kind: 'agent', id: f.yardieId }, createdByMemberId: f.memberId,
+        scheduleKind: 'app_event', taskTitle: 'Do it', taskCriteria: ['Done'],
+        assignee: { kind: 'agent', id: f.yardieId }, eventFilter: { events: ['task.unknown'] },
+      })).rejects.toMatchObject({ code: 'ValidationError' });
+      const routine = await f.engine.createRoutine({
+        name: 'Unknown event on update', owner: { kind: 'agent', id: f.yardieId }, createdByMemberId: f.memberId,
+        scheduleKind: 'app_event', taskTitle: 'Do it', taskCriteria: ['Done'],
+        assignee: { kind: 'agent', id: f.yardieId }, eventFilter: { events: ['message.created'] },
+      });
+      await expect(f.engine.updateRoutine(f.orgId, routine.id, {
+        eventFilter: { events: ['task.unknown'] },
+      })).rejects.toMatchObject({ code: 'ValidationError' });
+    } finally {
+      await f.close();
+    }
+  });
+
   it('logs a post-commit routine publish failure without failing the run', async () => {
     const f = await createEngineFixture();
     const logged = spyOn(console, 'error').mockImplementation(() => {});

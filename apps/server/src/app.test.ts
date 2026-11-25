@@ -526,7 +526,7 @@ describe('server API', () => {
         name: 'On team addition', owner: { kind: 'agent', id: ownerAgent.id }, scheduleKind: 'app_event',
         destinationChannelId: channelId, taskTitle: 'Review new teammate', taskCriteria: ['Check team access'],
         assignee: { kind: 'agent', id: ownerAgent.id },
-        eventFilter: { events: ['agent.added_to_team'], teamId: team.id, agentId: newAgent.id },
+        eventFilter: { events: ['member.added_to_team'], teamId: team.id, agentId: newAgent.id },
       }),
     });
     expect(routine.status).toBe(201);
