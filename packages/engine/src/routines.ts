@@ -1,6 +1,6 @@
 import { newId, schema } from '@agents-yard/db';
 import type { Db } from '@agents-yard/db';
-import { and, asc, eq, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull, lt, sql } from 'drizzle-orm';
 import { createTask, insertTaskEvent } from './tasks';
 import type { EngineDeps } from './types';
 import { EngineError } from './types';
@@ -140,6 +140,7 @@ function lastCronOccurrence(expression: string, timezone: string, first: Date, n
 }
 
 export type RoutineCreate = {
+  id?: string; secretCiphertext?: string;
   name: string; owner: { kind: 'agent'; id: string } | { kind: 'team'; id: string };
   createdByMemberId: string; scheduleKind: 'cron' | 'webhook' | 'app_event'; cronExpression?: string | null;
   destinationChannelId?: string | null; taskTitle: string; taskDescription?: string; taskCriteria: string[];
@@ -155,6 +156,14 @@ type RoutineDispatchContext = {
   eventContext?: string;
 };
 
+export type WebhookDispatchPayload = {
+  deliveryId: string;
+  routineId: string;
+  runId: string;
+  payloadSha256: string;
+  eventContext: string;
+};
+
 async function dispatchRoutineRun(
   deps: Pick<EngineDeps, 'db' | 'queue' | 'events'>,
   routine: typeof schema.routines.$inferSelect,
@@ -162,8 +171,10 @@ async function dispatchRoutineRun(
   now: Date,
   context: RoutineDispatchContext = {},
 ) {
+  const [existingTask] = await deps.db.select().from(schema.tasks).where(eq(schema.tasks.routineRunId, run.id));
+  let taskId = existingTask?.id;
   try {
-    const task = await createTask({ db: deps.db, queue: deps.queue, events: deps.events }, {
+    taskId ??= (await createTask({ db: deps.db, queue: deps.queue, events: deps.events }, {
       orgId: routine.orgId, ...(routine.destinationChannelId ? { originChannelId: routine.destinationChannelId } : {}),
       author: routine.ownerKind === 'agent' && routine.ownerAgentId ? { kind: 'agent', agentId: routine.ownerAgentId } : { kind: 'member', memberId: routine.createdByMemberId },
       title: routine.taskTitle, description: routine.taskDescription, criteria: routine.taskCriteria,
@@ -172,16 +183,89 @@ async function dispatchRoutineRun(
       eventDepth: context.eventDepth ?? run.eventDepth,
       ...(context.eventContext !== undefined ? { eventContext: context.eventContext } : {}),
       followUp: routine.followUp as 'live' | 'checkups' | 'result_only', followUpInterval: routine.followUpInterval as 5 | 15 | 30 | 60,
-    });
-    await deps.events.publish({ type: 'routine.run', orgId: routine.orgId, routineId: routine.id, runId: run.id, taskId: task.id, status: 'created' });
-    return { ...run, status: 'created', taskId: task.id };
+    })).id;
   } catch (error) {
-    const attempts = run.attempts + 1;
-    const permanent = error instanceof EngineError && ['ValidationError', 'NotFound', 'Forbidden'].includes(error.code);
-    await deps.db.update(schema.routineRuns).set({ status: 'failed', attempts, errorCode: permanent ? `permanent:${error.code}` : error instanceof Error ? error.name : 'unknown', finishedAt: now }).where(eq(schema.routineRuns.id, run.id));
-    await deps.events.publish({ type: 'routine.run', orgId: routine.orgId, routineId: routine.id, runId: run.id, taskId: null, status: 'failed' });
-    throw error;
+    const [committedTask] = await deps.db.select({ id: schema.tasks.id }).from(schema.tasks).where(eq(schema.tasks.routineRunId, run.id));
+    if (!committedTask) {
+      const attempts = run.attempts + 1;
+      const permanent = error instanceof EngineError && ['ValidationError', 'NotFound', 'Forbidden'].includes(error.code);
+      await deps.db.update(schema.routineRuns).set({ status: 'failed', attempts, errorCode: permanent ? `permanent:${error.code}` : error instanceof Error ? error.name : 'unknown', finishedAt: now }).where(eq(schema.routineRuns.id, run.id));
+      await deps.events.publish({ type: 'routine.run', orgId: routine.orgId, routineId: routine.id, runId: run.id, taskId: null, status: 'failed' });
+      throw error;
+    }
+    taskId = committedTask.id;
   }
+  await deps.db.update(schema.routineRuns).set({ status: 'created', taskId: taskId!, errorCode: null, finishedAt: now }).where(eq(schema.routineRuns.id, run.id));
+  await deps.events.publish({ type: 'routine.run', orgId: routine.orgId, routineId: routine.id, runId: run.id, taskId: taskId!, status: 'created' });
+  return { ...run, status: 'created', taskId: taskId! };
+}
+
+export async function dispatchWebhookDelivery(
+  deps: Pick<EngineDeps, 'db' | 'queue' | 'events'>,
+  payload: WebhookDispatchPayload,
+  now = new Date(),
+) {
+  const [delivery] = await deps.db.select().from(schema.webhookDeliveries).where(and(
+    eq(schema.webhookDeliveries.id, payload.deliveryId), eq(schema.webhookDeliveries.routineId, payload.routineId),
+  ));
+  const [routine] = await deps.db.select().from(schema.routines).where(and(
+    eq(schema.routines.id, payload.routineId), eq(schema.routines.orgId, delivery?.orgId ?? ''),
+  ));
+  const [run] = await deps.db.select().from(schema.routineRuns).where(and(
+    eq(schema.routineRuns.id, payload.runId), eq(schema.routineRuns.routineId, payload.routineId),
+  ));
+  if (!delivery || !routine || !run) throw new EngineError('NotFound', 'Webhook delivery is no longer available');
+  if (run.status === 'skipped') return;
+
+  const existingTask = run.taskId
+    ? (await deps.db.select().from(schema.tasks).where(eq(schema.tasks.id, run.taskId)))[0]
+    : (await deps.db.select().from(schema.tasks).where(eq(schema.tasks.routineRunId, run.id)))[0];
+  let taskId = existingTask?.id;
+  if (!taskId && run.attempts >= 10) {
+    await deps.db.update(schema.webhookDeliveries).set({ status: 'failed', httpStatus: 500, errorCode: 'dispatch_failed' }).where(eq(schema.webhookDeliveries.id, delivery.id));
+    return;
+  }
+  if (!taskId) {
+    try {
+      taskId = (await createTask({ db: deps.db, queue: deps.queue, events: deps.events }, {
+        orgId: routine.orgId,
+        ...(routine.destinationChannelId ? { originChannelId: routine.destinationChannelId } : {}),
+        author: routine.ownerKind === 'agent' && routine.ownerAgentId
+          ? { kind: 'agent', agentId: routine.ownerAgentId }
+          : { kind: 'member', memberId: routine.createdByMemberId },
+        title: routine.taskTitle,
+        description: routine.taskDescription,
+        criteria: routine.taskCriteria,
+        assignee: { kind: routine.assigneeKind as 'agent' | 'team', id: routine.assigneeAgentId ?? routine.assigneeTeamId! },
+        followUp: routine.followUp as 'live' | 'checkups' | 'result_only',
+        followUpInterval: routine.followUpInterval as 5 | 15 | 30 | 60,
+        originKind: 'webhook', originId: delivery.id, routineRunId: run.id,
+        eventDepth: run.eventDepth, eventContext: payload.eventContext,
+      })).id;
+    } catch (error) {
+      const [committedTask] = await deps.db.select({ id: schema.tasks.id }).from(schema.tasks).where(eq(schema.tasks.routineRunId, run.id));
+      if (committedTask) {
+        taskId = committedTask.id;
+      } else {
+        const attempts = run.attempts + 1;
+        const permanent = error instanceof EngineError && ['ValidationError', 'NotFound', 'Forbidden'].includes(error.code);
+        const terminal = permanent || attempts >= 10;
+        await deps.db.update(schema.routineRuns).set({
+          status: 'failed', attempts,
+          errorCode: permanent ? `permanent:${error.code}` : error instanceof Error ? error.name : 'unknown',
+          finishedAt: now,
+        }).where(eq(schema.routineRuns.id, run.id));
+        if (terminal) {
+          await deps.db.update(schema.webhookDeliveries).set({ status: 'failed', httpStatus: 500, errorCode: 'dispatch_failed' }).where(eq(schema.webhookDeliveries.id, delivery.id));
+          return;
+        }
+        throw error;
+      }
+    }
+  }
+  await deps.db.update(schema.routineRuns).set({ status: 'created', taskId: taskId!, errorCode: null, finishedAt: now }).where(eq(schema.routineRuns.id, run.id));
+  await deps.db.update(schema.webhookDeliveries).set({ status: 'created', httpStatus: 202, taskId: taskId!, errorCode: null }).where(eq(schema.webhookDeliveries.id, delivery.id));
+  await deps.events.publish({ type: 'routine.run', orgId: routine.orgId, routineId: routine.id, runId: run.id, taskId: taskId!, status: 'created' });
 }
 
 export async function createRoutine(db: Db, input: RoutineCreate, now = new Date()) {
@@ -226,7 +310,7 @@ export async function createRoutine(db: Db, input: RoutineCreate, now = new Date
   const nextRunAt = cron ? nextCronOccurrence(cron, creator.timezone, now) : null;
   if (input.scheduleKind === 'cron' && !cron) throw new EngineError('ValidationError', 'Cron schedule requires an expression');
   const [routine] = await db.insert(schema.routines).values({
-    id: newId(), orgId: creator.orgId,
+    id: input.id ?? newId(), orgId: creator.orgId,
     name, ownerKind: input.owner.kind, ownerAgentId: input.owner.kind === 'agent' ? input.owner.id : null,
     ownerTeamId: input.owner.kind === 'team' ? input.owner.id : null, createdByMemberId: input.createdByMemberId,
     timezone: creator.timezone, scheduleKind: input.scheduleKind, cronExpression: cron ?? null,
@@ -236,6 +320,7 @@ export async function createRoutine(db: Db, input: RoutineCreate, now = new Date
     assigneeKind: input.assignee.kind, assigneeAgentId: input.assignee.kind === 'agent' ? input.assignee.id : null,
     assigneeTeamId: input.assignee.kind === 'team' ? input.assignee.id : null, followUp: input.followUp ?? 'live',
     followUpInterval: input.followUpInterval ?? 15, dailyLimit: input.dailyLimit ?? 24,
+    ...(input.secretCiphertext ? { secretCiphertext: input.secretCiphertext } : {}),
     nextRunAt,
   }).returning();
   if (!routine) throw new Error('Routine was not created');
@@ -338,12 +423,16 @@ const appEventKinds = new Set([
   'task.created', 'task.completed', 'task.blocked', 'task.overdue',
   'message.created', 'member.added_to_team', 'agent.added_to_team',
 ]);
-function eventMatchesRoutine(routine: typeof schema.routines.$inferSelect, event: typeof schema.routineEventOutbox.$inferSelect) {
+function eventMatchesRoutine(
+  routine: typeof schema.routines.$inferSelect,
+  event: typeof schema.routineEventOutbox.$inferSelect,
+  agentTeamIds: ReadonlySet<string> = new Set(),
+) {
   if (!appEventKinds.has(event.eventType)) return false;
   const data = event.eventData;
   const filter = routine.eventFilter ?? {};
   if (filter.events?.length && !filter.events.includes(event.eventType)) return false;
-  if (filter.teamId && filter.teamId !== (data.assigneeTeamId ?? data.teamId)) return false;
+  if (filter.teamId && filter.teamId !== (data.assigneeTeamId ?? data.teamId) && !agentTeamIds.has(filter.teamId)) return false;
   if (filter.agentId && filter.agentId !== (data.assigneeAgentId ?? data.agentId ?? data.authorAgentId)) return false;
   const assigneeId = data.assigneeAgentId ?? data.assigneeTeamId ?? data.assigneeMemberId ?? data.agentId ?? data.memberId;
   if (filter.assigneeId && filter.assigneeId !== assigneeId) return false;
@@ -361,13 +450,14 @@ async function reserveAppEventRun(
   routineId: string,
   event: typeof schema.routineEventOutbox.$inferSelect,
   now: Date,
+  agentTeamIds: ReadonlySet<string> = new Set(),
 ) {
   return db.transaction(async (tx) => {
     const [routine] = await tx.select().from(schema.routines).where(and(
       eq(schema.routines.id, routineId), eq(schema.routines.orgId, event.orgId),
       eq(schema.routines.enabled, true), eq(schema.routines.scheduleKind, 'app_event'), isNull(schema.routines.deletedAt),
     )).for('update');
-    if (!routine || !eventMatchesRoutine(routine, event)) return null;
+    if (!routine || !eventMatchesRoutine(routine, event, agentTeamIds)) return null;
     const [existingRun] = await tx.select().from(schema.routineRuns).where(and(
       eq(schema.routineRuns.routineId, routine.id), eq(schema.routineRuns.sourceEventId, event.id),
     ));
@@ -393,17 +483,53 @@ export async function processRoutineEventOutbox(deps: Pick<EngineDeps, 'db' | 'q
   const events = await deps.db.select().from(schema.routineEventOutbox)
     .where(isNull(schema.routineEventOutbox.processedAt))
     .orderBy(asc(schema.routineEventOutbox.occurredAt), asc(schema.routineEventOutbox.id)).limit(100);
+  const eligibleEvents = events.filter((event) => event.eventDepth < 3 && appEventKinds.has(event.eventType));
+  const orgIds = [...new Set(eligibleEvents.map(({ orgId }) => orgId))];
+  const candidates = orgIds.length ? await deps.db.select().from(schema.routines).where(and(
+    inArray(schema.routines.orgId, orgIds), eq(schema.routines.enabled, true),
+    eq(schema.routines.scheduleKind, 'app_event'), isNull(schema.routines.deletedAt),
+  )) : [];
+  const candidatesByOrg = new Map<string, typeof candidates>();
+  for (const routine of candidates) candidatesByOrg.set(routine.orgId, [...(candidatesByOrg.get(routine.orgId) ?? []), routine]);
+  const eventAgentIds = [...new Set(eligibleEvents.flatMap(({ eventData }) =>
+    typeof eventData.assigneeAgentId === 'string' ? [eventData.assigneeAgentId] : [],
+  ))];
+  const eventTeamRows = eventAgentIds.length ? await deps.db.select({ agentId: schema.teamMembers.agentId, teamId: schema.teamMembers.teamId })
+    .from(schema.teamMembers).where(inArray(schema.teamMembers.agentId, eventAgentIds)) : [];
+  const agentTeams = new Map<string, Set<string>>();
+  for (const row of eventTeamRows) agentTeams.set(row.agentId, (agentTeams.get(row.agentId) ?? new Set()).add(row.teamId));
+  const eventChannelIds = [...new Set(eligibleEvents.flatMap(({ eventType, eventData }) =>
+    eventType === 'message.created' && typeof eventData.channelId === 'string' ? [eventData.channelId] : [],
+  ))];
+  const channelRows = eventChannelIds.length ? await deps.db.select({ id: schema.channels.id, orgId: schema.channels.orgId, kind: schema.channels.kind })
+    .from(schema.channels).where(inArray(schema.channels.id, eventChannelIds)) : [];
+  const channelsById = new Map(channelRows.map((row) => [row.id, row]));
+  const channelAgentRows = eventChannelIds.length ? await deps.db.select({ channelId: schema.channelMembers.channelId, agentId: schema.channelMembers.agentId })
+    .from(schema.channelMembers).where(and(inArray(schema.channelMembers.channelId, eventChannelIds), isNotNull(schema.channelMembers.agentId))) : [];
+  const channelAgents = new Set(channelAgentRows.map(({ channelId, agentId }) => `${channelId}\0${agentId}`));
+  const ownerTeamIds = [...new Set(candidates.flatMap(({ ownerTeamId }) => ownerTeamId ? [ownerTeamId] : []))];
+  const ownerTeamRows = ownerTeamIds.length ? await deps.db.select({ teamId: schema.teamMembers.teamId, agentId: schema.teamMembers.agentId })
+    .from(schema.teamMembers).where(inArray(schema.teamMembers.teamId, ownerTeamIds)) : [];
+  const ownerTeamAgents = new Map<string, Set<string>>();
+  for (const row of ownerTeamRows) ownerTeamAgents.set(row.teamId, (ownerTeamAgents.get(row.teamId) ?? new Set()).add(row.agentId));
+  const ownerCanSeeMessage = (routine: typeof schema.routines.$inferSelect, event: typeof schema.routineEventOutbox.$inferSelect) => {
+    if (event.eventType !== 'message.created') return true;
+    const channelId = typeof event.eventData.channelId === 'string' ? event.eventData.channelId : '';
+    const channel = channelsById.get(channelId);
+    if (!channel || channel.orgId !== routine.orgId || channel.kind === 'dm') return false;
+    if (routine.ownerAgentId) return channelAgents.has(`${channelId}\0${routine.ownerAgentId}`);
+    const teamAgents = routine.ownerTeamId ? ownerTeamAgents.get(routine.ownerTeamId) : undefined;
+    return !!teamAgents && [...teamAgents].some((agentId) => channelAgents.has(`${channelId}\0${agentId}`));
+  };
   let processed = 0;
   for (const event of events) {
     try {
       if (event.eventDepth < 3 && appEventKinds.has(event.eventType)) {
-        const routines = await deps.db.select().from(schema.routines).where(and(
-          eq(schema.routines.orgId, event.orgId), eq(schema.routines.enabled, true),
-          eq(schema.routines.scheduleKind, 'app_event'), isNull(schema.routines.deletedAt),
-        ));
-        for (const candidate of routines) {
-          if (!eventMatchesRoutine(candidate, event)) continue;
-          const reserved = await reserveAppEventRun(deps.db, candidate.id, event, now);
+        for (const candidate of candidatesByOrg.get(event.orgId) ?? []) {
+          const data = event.eventData;
+          const assigneeAgentId = typeof data.assigneeAgentId === 'string' ? data.assigneeAgentId : '';
+          if (!eventMatchesRoutine(candidate, event, agentTeams.get(assigneeAgentId)) || !ownerCanSeeMessage(candidate, event)) continue;
+          const reserved = await reserveAppEventRun(deps.db, candidate.id, event, now, agentTeams.get(assigneeAgentId));
           if (!reserved) continue;
           const { routine, run } = reserved;
           if (run.status === 'created') continue;
@@ -426,9 +552,12 @@ export async function processRoutineEventOutbox(deps: Pick<EngineDeps, 'db' | 'q
       processed++;
     } catch (error) {
       if (error instanceof Error && error.message === 'app_event_retry_delayed') continue;
+      const attempts = event.attempts + 1;
+      const terminal = attempts >= 10;
       await deps.db.update(schema.routineEventOutbox).set({
-        attempts: sql`${schema.routineEventOutbox.attempts} + 1`,
-        errorCode: error instanceof Error ? error.name : 'unknown',
+        attempts,
+        errorCode: terminal ? 'permanent:attempt_limit' : error instanceof Error ? error.name : 'unknown',
+        ...(terminal ? { processedAt: now } : {}),
       }).where(eq(schema.routineEventOutbox.id, event.id));
     }
   }
@@ -436,6 +565,8 @@ export async function processRoutineEventOutbox(deps: Pick<EngineDeps, 'db' | 'q
 }
 
 export async function maintenanceTick(deps: EngineDeps, now = new Date()) {
+  const expiredRateLimitCutoff = new Date(now.getTime() - 24 * 60 * 60_000);
+  await deps.db.delete(schema.webhookRateLimits).where(lt(schema.webhookRateLimits.windowStartedAt, expiredRateLimitCutoff));
   const next = new Date(Math.floor(now.getTime() / 60_000) * 60_000 + 60_000);
   await deps.db.transaction((tx) => deps.queue.enqueue(tx, {
     name: 'maintenance.tick', payload: {}, jobKey: `maintenance:${next.toISOString()}`, priority: 2, runAt: next,

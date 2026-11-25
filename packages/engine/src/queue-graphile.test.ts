@@ -128,16 +128,26 @@ describe('createGraphileQueue', () => {
     expect(queries[0]?.sql).toContain('graphile_worker.add_job');
     expect(queries[0]?.sql).toContain('identifier =>');
     expect(queries[0]?.sql).toContain('payload =>');
-    expect(queries[0]?.sql).toContain('max_attempts => 1');
+    expect(queries[0]?.sql).toContain('max_attempts =>');
     expect(queries[0]?.sql).toContain('job_key =>');
     expect(queries[0]?.sql).toContain('priority =>');
     expect(queries[0]?.params).toEqual([
       'agent_run.execute',
       JSON.stringify({ runId: 'run-123' }),
       runAt,
+      1,
       'run:run-123:1',
       2,
     ]);
+
+    await createGraphileQueue().enqueue(tx as never, {
+      name: 'webhook.dispatch',
+      payload: { deliveryId: 'delivery-123' },
+      jobKey: 'webhook:delivery-123',
+      priority: 1,
+      maxAttempts: 10,
+    });
+    expect(queries[1]?.params[3]).toBe(10);
   });
 });
 

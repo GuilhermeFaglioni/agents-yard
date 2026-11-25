@@ -8,11 +8,15 @@ ALTER TABLE tasks ADD CONSTRAINT tasks_event_context_size_check CHECK (event_con
 --> statement-breakpoint
 ALTER TABLE routine_runs ADD COLUMN source_event_id text;
 --> statement-breakpoint
+ALTER TABLE routine_runs ADD COLUMN payload_sha256 text;
+--> statement-breakpoint
 DROP INDEX routine_runs_dedupe_unique;
 --> statement-breakpoint
 CREATE UNIQUE INDEX routine_runs_schedule_dedupe_unique ON routine_runs (routine_id, scheduled_for, trigger_kind) WHERE trigger_kind = 'schedule';
 --> statement-breakpoint
 CREATE UNIQUE INDEX routine_runs_source_event_unique ON routine_runs (routine_id, source_event_id) WHERE source_event_id IS NOT NULL;
+--> statement-breakpoint
+CREATE INDEX routine_runs_webhook_payload_window_index ON routine_runs (routine_id, payload_sha256, scheduled_for DESC) WHERE payload_sha256 IS NOT NULL;
 --> statement-breakpoint
 CREATE TABLE webhook_deliveries (
   id text PRIMARY KEY,

@@ -2050,6 +2050,11 @@ export function createToolGateway(deps: {
         throw new Error('A execução não está ativa para usar esta ferramenta.');
       taskId = run.taskId;
       if (action === 'create_task') {
+        const [parentTask] = run.taskId
+          ? await db.select({ eventDepth: schema.tasks.eventDepth }).from(schema.tasks).where(and(
+              eq(schema.tasks.id, run.taskId), eq(schema.tasks.orgId, ctx.orgId),
+            ))
+          : [];
         const title = data.title;
         const description = data.description;
         const criteria = data.criteria;
@@ -2153,6 +2158,7 @@ export function createToolGateway(deps: {
             assignee: { kind: assignee.kind, id: assignee.id },
             ...(verifierAgentId ? { verifierAgentId } : {}),
             ...(run.taskId ? { parentTaskId: run.taskId } : {}),
+            eventDepth: parentTask?.eventDepth ?? 0,
           },
         );
         taskId = task.id;

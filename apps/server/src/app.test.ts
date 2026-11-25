@@ -6338,6 +6338,50 @@ describe('server API', () => {
     }
   });
 
+  it('A7: keeps a webhook delivery created when task publication fails after commit', async () => {
+    const previousKey = process.env.SECRETS_KEY;
+    process.env.SECRETS_KEY = Buffer.alloc(32, 34).toString('base64');
+    try {
+      const { db, app, engine, queue, eventBus } = await fixture();
+      const owner = await createTestSession(db);
+      const { orgId, channelId } = await addMemberChannel(db, owner.user.id, { agent: true });
+      const [agent] = await db.select().from(schema.agents).where(eq(schema.agents.orgId, orgId));
+      if (!agent) throw new Error('fixture agent not found');
+      const created = await app.request(`/api/orgs/${orgId}/routines`, {
+        method: 'POST', headers: { cookie: owner.cookie, origin: 'http://localhost:3000', 'content-type': 'application/json' },
+        body: JSON.stringify({ name: 'Published webhook', owner: { kind: 'agent', id: agent.id }, scheduleKind: 'webhook', destinationChannelId: channelId, taskTitle: 'Committed webhook task', taskCriteria: ['Review'], assignee: { kind: 'agent', id: agent.id } }),
+      });
+      const webhook = await created.json() as { routine: { id: string }; webhookSecret: string };
+      const body = '{"delivery":"publish-failure"}';
+      const signature = `sha256=${createHmac('sha256', webhook.webhookSecret).update(body).digest('hex')}`;
+      const accepted = await app.request(`/hooks/${webhook.routine.id}`, {
+        method: 'POST', headers: { 'content-type': 'application/json', 'x-yard-signature': signature }, body,
+      });
+      expect(accepted.status).toBe(202);
+      const job = queue.jobs.find(({ name }) => name === 'webhook.dispatch');
+      if (!job) throw new Error('Webhook dispatch was not queued');
+      const publish = eventBus.publish.bind(eventBus);
+      let failOnce = true;
+      eventBus.publish = async (event) => {
+        if (event.type === 'task.updated' && failOnce) {
+          failOnce = false;
+          throw new Error('realtime unavailable after task commit');
+        }
+        await publish(event);
+      };
+      const dispatch = (engine as unknown as { dispatchWebhookDelivery(payload: unknown): Promise<void> }).dispatchWebhookDelivery;
+      await dispatch(job.payload);
+      const [delivery] = await db.select().from(schema.webhookDeliveries).where(eq(schema.webhookDeliveries.routineId, webhook.routine.id));
+      const [run] = await db.select().from(schema.routineRuns).where(eq(schema.routineRuns.routineId, webhook.routine.id));
+      expect(delivery?.status).toBe('created');
+      expect(run?.status).toBe('created');
+      expect(await db.select().from(schema.tasks).where(eq(schema.tasks.title, 'Committed webhook task'))).toHaveLength(1);
+    } finally {
+      if (previousKey === undefined) delete process.env.SECRETS_KEY;
+      else process.env.SECRETS_KEY = previousKey;
+    }
+  });
+
   it('A7: removes expired webhook and routine request limit buckets during maintenance', async () => {
     const { db, engine } = await fixture();
     const owner = await createTestSession(db);

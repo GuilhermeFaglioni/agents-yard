@@ -1,10 +1,12 @@
 import { sql } from 'drizzle-orm';
 import type { TaskList } from 'graphile-worker';
 import type { EngineJob, JobQueue, Tx } from './queue';
+import type { WebhookDispatchPayload } from './routines';
 
 type EngineTaskHandler = {
   executeRun(runId: string): Promise<void>;
   maintenanceTick?(): Promise<unknown>;
+  dispatchWebhookDelivery?(payload: WebhookDispatchPayload): Promise<void>;
 };
 
 export function createGraphileQueue(): JobQueue {
@@ -14,7 +16,7 @@ export function createGraphileQueue(): JobQueue {
         identifier => ${job.name},
         payload => ${JSON.stringify(job.payload)}::json,
         run_at => ${job.runAt ?? null},
-        max_attempts => 1,
+        max_attempts => ${job.maxAttempts ?? 1},
         job_key => ${job.jobKey},
         priority => ${job.priority}
       )`);
@@ -29,5 +31,9 @@ export function graphileTaskList(engine: EngineTaskHandler): TaskList {
       await engine.executeRun(runId);
     },
     'maintenance.tick': async () => { await engine.maintenanceTick?.(); },
+    'webhook.dispatch': async (payload) => {
+      if (!engine.dispatchWebhookDelivery) throw new Error('Webhook dispatcher is unavailable');
+      await engine.dispatchWebhookDelivery(payload as WebhookDispatchPayload);
+    },
   };
 }

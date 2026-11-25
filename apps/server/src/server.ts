@@ -29,7 +29,7 @@ type Realtime = {
   close(socket: Socket): void | Promise<void>;
   closeAll?: () => Promise<void>;
 };
-type App = { fetch(request: Request): Response | Promise<Response> };
+type App = { fetch(request: Request, env?: { requestIP?: string }): Response | Promise<Response> };
 
 export function createServer({
   app,
@@ -74,6 +74,7 @@ export function createServer({
       request: Request,
       server: {
         upgrade(request: Request, options: { data: Socket['data'] }): boolean;
+        requestIP?(request: Request): { address: string } | null;
       },
     ) {
       const path = new URL(request.url).pathname;
@@ -88,7 +89,8 @@ export function createServer({
           ? undefined
           : new Response('WebSocket upgrade required', { status: 426 });
       }
-      const response = await app.fetch(request);
+      const address = server.requestIP?.(request)?.address;
+      const response = await app.fetch(request, address ? { requestIP: address } : {});
       if (production && response.status === 404 && !path.startsWith('/api/'))
         return webApp.fetch(request);
       return response;

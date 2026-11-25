@@ -801,6 +801,7 @@ export const routineRuns = pgTable('routine_runs', {
   triggerKind: text('trigger_kind').notNull(),
   eventDepth: integer('event_depth').notNull().default(0),
   sourceEventId: text('source_event_id'),
+  payloadSha256: text('payload_sha256'),
   createdAt: createdAt(),
 }, (table) => [
   uniqueIndex('routine_runs_schedule_dedupe_unique').on(table.routineId, table.scheduledFor, table.triggerKind).where(sql`${table.triggerKind} = 'schedule'`),
@@ -809,6 +810,7 @@ export const routineRuns = pgTable('routine_runs', {
   check('routine_runs_trigger_kind_check', sql`${table.triggerKind} in ('schedule', 'manual', 'webhook', 'app_event')`),
   check('routine_runs_event_depth_check', sql`${table.eventDepth} between 0 and 3`),
   index('routine_runs_org_routine_created_index').on(table.orgId, table.routineId, table.createdAt.desc()),
+  index('routine_runs_webhook_payload_window_index').on(table.routineId, table.payloadSha256, table.scheduledFor.desc()).where(sql`${table.payloadSha256} is not null`),
   index('routine_runs_status_scheduled_index').on(table.status, table.scheduledFor),
 ]);
 
