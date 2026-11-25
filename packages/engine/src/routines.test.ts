@@ -119,11 +119,30 @@ describe('routines schedules', () => {
   });
 });
 
-import { schema } from '@agents-yard/db';
-import { eq } from 'drizzle-orm';
-import { createEngineFixture } from './test-utils';
-
 describe('routine dispatch and deadlines', () => {
+  it('accepts provider event names on webhook routines', async () => {
+    const f = await createEngineFixture();
+    try {
+      const routine = await f.engine.createRoutine({
+        name: 'GitHub webhook',
+        owner: { kind: 'agent', id: f.yardieId },
+        createdByMemberId: f.memberId,
+        scheduleKind: 'webhook',
+        taskTitle: 'Review pull request',
+        taskCriteria: ['Review changes'],
+        assignee: { kind: 'agent', id: f.yardieId },
+        eventFilter: { events: ['pull_request.opened'] },
+      });
+      const updated = await f.engine.updateRoutine(f.orgId, routine.id, {
+        eventFilter: { events: ['pull_request.closed'] },
+      });
+      expect(routine.scheduleKind).toBe('webhook');
+      expect(updated.id).toBe(routine.id);
+    } finally {
+      await f.close();
+    }
+  });
+
   it('rejects cron expressions on non-cron schedules', async () => {
     const f = await createEngineFixture();
     try {
