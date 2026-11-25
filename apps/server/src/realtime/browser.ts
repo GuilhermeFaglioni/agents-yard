@@ -603,6 +603,19 @@ export function createBrowserRealtime({
         );
         return;
       }
+      if (reference.type === 'agent.rule.updated') {
+        // só ids: a web revalida a lista de regras do agente (R14)
+        await enqueue(`org:${reference.orgId}`, async () =>
+          sendToOrg(reference.orgId, async () =>
+            JSON.stringify({
+              type: reference.type,
+              agentId: reference.agentId,
+              ruleId: reference.ruleId,
+            }),
+          ),
+        );
+        return;
+      }
       if (
         reference.type === 'team.updated' ||
         reference.type === 'team.deleted'
@@ -663,7 +676,10 @@ export function createBrowserRealtime({
       ) {
         await enqueue(`task:${reference.taskId}`, async () =>
           sendToTask(reference.orgId, reference.taskId, async () => {
-            if (reference.type === 'task.updated' || reference.type === 'task.overdue') {
+            if (
+              reference.type === 'task.updated' ||
+              reference.type === 'task.overdue'
+            ) {
               const task = await ignoreMissing(async () =>
                 engine.loadTask?.(reference.orgId, reference.taskId),
               );
@@ -724,7 +740,10 @@ export function createBrowserRealtime({
               if (!task || !message) return '';
               if (
                 task.followUp === 'checkups' &&
-                !(message.author.kind === 'system' && message.metadata?.checkup === true) &&
+                !(
+                  message.author.kind === 'system' &&
+                  message.metadata?.checkup === true
+                ) &&
                 !(
                   message.author.kind === 'system' &&
                   ['done', 'blocked', 'canceled'].includes(task.status)

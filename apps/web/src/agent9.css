@@ -1,0 +1,240 @@
+/* Passo 9 · fatia 05: Regras, "Lembrar como regra", skills por agente e acompanhamento (wireframe 10). */
+
+/* ===== Regras ===== */
+.ay-rules {
+  display: grid;
+  gap: var(--ay-space-3);
+}
+.ay-rules-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ay-space-2);
+}
+.ay-meter {
+  height: 6px;
+  border-radius: var(--ay-radius-pill);
+  background: var(--ay-surface-3);
+  overflow: hidden;
+}
+.ay-meter > i {
+  display: block;
+  height: 100%;
+  background: var(--ay-accent);
+  border-radius: inherit;
+  transition: width var(--ay-dur) var(--ay-ease);
+}
+.ay-meter.full > i {
+  background: var(--ay-warn);
+}
+.ay-rule-new,
+.ay-rule-field {
+  display: grid;
+  gap: var(--ay-space-2);
+}
+.ay-rule-new {
+  padding: var(--ay-space-3);
+  border: 1px solid var(--ay-line);
+  border-radius: var(--ay-radius-md);
+  background: var(--ay-surface);
+}
+.ay-rule-field label {
+  display: grid;
+  gap: 6px;
+  font-size: var(--ay-text-sm);
+  color: var(--ay-fg-muted);
+}
+.ay-rule-field textarea {
+  min-height: 72px;
+  resize: vertical;
+}
+.ay-rule-meta {
+  display: flex;
+  gap: var(--ay-space-3);
+  justify-content: flex-end;
+  font-size: var(--ay-text-xs);
+}
+.ay-rule-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--ay-space-2);
+}
+.ay-rule {
+  padding: var(--ay-space-3);
+  border: 1px solid var(--ay-line);
+  border-radius: var(--ay-radius-md);
+  background: var(--ay-surface);
+  display: grid;
+  gap: var(--ay-space-2);
+}
+.ay-rule.editing {
+  border-color: var(--ay-accent);
+}
+.ay-rule-text {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.ay-rule-text code,
+.ay-card-detail.add-rule code {
+  font-family: var(--ay-font-mono);
+  background: var(--ay-surface-3);
+  padding: 0 4px;
+  border-radius: var(--ay-radius-sm);
+}
+.ay-rule-meta-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ay-space-2);
+  font-size: var(--ay-text-xs);
+  color: var(--ay-fg-muted);
+}
+.ay-rule-who {
+  font-weight: 600;
+  color: var(--ay-fg);
+}
+.ay-rule-actions {
+  margin-left: auto;
+  display: inline-flex;
+  gap: 2px;
+}
+.ay-rule-actions .ay-btn {
+  min-height: 28px;
+}
+.ay-empty-sm {
+  text-align: center;
+  padding: var(--ay-space-4);
+  border: 1px dashed var(--ay-line-strong);
+  border-radius: var(--ay-radius-md);
+}
+.ay-empty-sm h4 {
+  margin: 0 0 4px;
+}
+
+/* ===== "Lembrar como regra" no cartão ===== */
+.ay-deny-form {
+  display: grid;
+  gap: var(--ay-space-3);
+  margin-top: var(--ay-space-2);
+}
+.ay-swrow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ay-space-3);
+  margin-top: var(--ay-space-2);
+}
+.ay-swrow small {
+  display: block;
+  color: var(--ay-fg-muted);
+  font-size: var(--ay-text-xs);
+}
+.ay-card-detail.add-rule {
+  margin: var(--ay-space-2) 0;
+  padding: var(--ay-space-2) var(--ay-space-3);
+  border-left: 3px solid var(--ay-accent);
+  background: var(--ay-accent-soft);
+  border-radius: 0 var(--ay-radius-sm) var(--ay-radius-sm) 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* ===== Acompanhamento ===== */
+.ay-followup {
+  display: grid;
+  gap: var(--ay-space-2);
+}
+.ay-followup-modes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ay-space-2);
+}
+.ay-radio {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 var(--ay-space-3);
+  border: 1px solid var(--ay-line);
+  border-radius: var(--ay-radius-pill);
+  background: var(--ay-surface);
+  cursor: pointer;
+  font-size: var(--ay-text-sm);
+  transition:
+    background var(--ay-dur-fast) var(--ay-ease),
+    border-color var(--ay-dur-fast) var(--ay-ease);
+}
+.ay-radio:hover:not(.off) {
+  background: var(--ay-surface-2);
+}
+.ay-radio.on {
+  border-color: var(--ay-accent);
+  background: var(--ay-accent-soft);
+  color: var(--ay-accent-text);
+}
+.ay-radio.off {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+.ay-radio:focus-within {
+  outline: 2px solid var(--ay-accent);
+  outline-offset: 2px;
+}
+.ay-followup-every {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ay-space-2);
+  font-size: var(--ay-text-sm);
+  color: var(--ay-fg-muted);
+}
+.ay-fusec {
+  margin-top: var(--ay-space-4);
+}
+.ay-checkup {
+  display: grid;
+  gap: var(--ay-space-2);
+  border-left: 3px solid var(--ay-info);
+}
+.ay-checkup-hd {
+  display: flex;
+  align-items: center;
+  gap: var(--ay-space-2);
+  font-size: var(--ay-text-xs);
+  color: var(--ay-fg-muted);
+}
+
+/* ===== Nova skill do agente ===== */
+.ay-skill-agent {
+  display: grid;
+  gap: var(--ay-space-3);
+}
+.ay-skill-drop {
+  display: grid;
+  gap: var(--ay-space-2);
+  padding: var(--ay-space-4);
+  border: 1px dashed var(--ay-line-strong);
+  border-radius: var(--ay-radius-md);
+}
+.ay-pick {
+  display: grid;
+  gap: 6px;
+  font-size: var(--ay-text-sm);
+  font-weight: 600;
+}
+.ay-pick input[type="file"] {
+  font-weight: 400;
+  min-height: 28px;
+}
+.ay-mono {
+  font-family: var(--ay-font-mono);
+  font-size: var(--ay-text-sm);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ay-meter > i,
+  .ay-radio {
+    transition: none;
+  }
+}

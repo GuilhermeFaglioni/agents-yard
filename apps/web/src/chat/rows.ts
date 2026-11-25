@@ -1,4 +1,5 @@
 import type { AgentState } from '@agents-yard/ui';
+import { hiddenByFollowUp } from '../tasks/followUp';
 import type { ChannelAgent } from './api';
 import type { ChannelState, ChatMessage, RunView } from './reducer';
 import { agentStateFor, runErrorText } from './runState';
@@ -198,7 +199,11 @@ export function buildRows(
   };
   const blocks: Block[] = [];
   // `sentByTask`: enviada via send_message numa execução de tarefa; é mensagem própria, não resposta da run.
-  const plain = state.messages.filter((m) => !m.runId || !!m.sentByTask);
+  const plain = state.messages.filter(
+    (m) =>
+      (!m.runId || !!m.sentByTask) &&
+      !hiddenByFollowUp(m, state.tasks[m.sentByTask?.id ?? m.taskId ?? '']),
+  );
   const isTerminal = (st: string | undefined) =>
     st === 'done' || st === 'failed' || st === 'canceled';
   for (const runId of runIds) {

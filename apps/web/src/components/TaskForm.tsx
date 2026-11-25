@@ -15,6 +15,7 @@ import {
   validateTaskForm,
 } from '../tasks/model';
 import { Button } from '../ui/Button';
+import { FollowUpPicker, type FollowUpValue } from './FollowUpPicker';
 
 export type TaskFormInitial = {
   title?: string;
@@ -90,6 +91,11 @@ export function TaskForm({
   const [subtasks, setSubtasks] = useState<
     { title: string; assignee: string }[]
   >([]);
+  // 'default' = o acompanhamento padrão do responsável (não manda nada ao servidor)
+  const [followUp, setFollowUp] = useState<FollowUpValue>({
+    mode: 'default',
+    interval: 15,
+  });
   const [errors, setErrors] = useState<TaskFormErrors>({});
   const [serverError, setServerError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -125,6 +131,14 @@ export function TaskForm({
           criteria: cleaned.map((c) => c.text),
           assignee: ref as NonNullable<typeof ref>,
           ...(verifier ? { verifierAgentId: verifier } : {}),
+          ...(followUp.mode !== 'default'
+            ? {
+                followUp: followUp.mode,
+                ...(followUp.mode === 'checkups'
+                  ? { followUpInterval: followUp.interval }
+                  : {}),
+              }
+            : {}),
           ...(originChannelId ? { originChannelId } : {}),
           ...(originChannelId && initial?.sourceMessageId
             ? { originMessageId: initial.sourceMessageId }
@@ -278,6 +292,15 @@ export function TaskForm({
               </select>
             </label>
           </div>
+          <fieldset>
+            <legend>{t('followUpTaskTitle')}</legend>
+            <FollowUpPicker
+              label={t('followUpTaskLabel')}
+              value={followUp}
+              allowDefault
+              onChange={setFollowUp}
+            />
+          </fieldset>
           <fieldset>
             <legend>{t('taskSubtasksOptional')}</legend>
             {subtasks.map((st, i) => (

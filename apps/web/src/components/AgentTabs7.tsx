@@ -23,6 +23,7 @@ import { Skeleton } from '../ui/Skeleton';
 import { Switch } from '../ui/Switch';
 import { Tag, type TagTone } from '../ui/Tag';
 import { useToast } from '../ui/Toast';
+import { AgentSkillModal } from './AgentSkillModal';
 import { MemoryEditor } from './MemoryEditor';
 import { NewSkillModal, type SkillPreset, SkillsEmpty } from './SkillsSettings';
 
@@ -294,30 +295,43 @@ function SkillsList({
     const next = list.includes(subjectId)
       ? list.filter((x) => x !== subjectId)
       : [...list, subjectId];
-    if (next.length === 0) {
+    // time: o escopo exige ao menos um destino; agente: `PUT /agents` aceita lista vazia (passo 9)
+    if (kind === 'teams' && next.length === 0) {
       toast.push({ tone: 'neutral', text: t('skillLastTarget') });
       return;
     }
     try {
-      await api.setSkillTargets(orgId, s.id, {
-        scope: kind,
-        teamIds: kind === 'teams' ? next : [],
-        agentIds: kind === 'agents' ? next : [],
-      });
+      if (kind === 'agents') await api.setSkillAgents(orgId, s.id, next);
+      else
+        await api.setSkillTargets(orgId, s.id, {
+          scope: kind,
+          teamIds: next,
+          agentIds: [],
+        });
       for (const key of ['skills', 'agentSkills', 'teamSkills'])
         void qc.invalidateQueries({ queryKey: [key, orgId] });
     } catch {
       toast.push({ tone: 'bad', text: t('skillTargetsFailed') });
     }
   };
-  const modal = creating && (
-    <NewSkillModal
-      api={api}
-      orgId={orgId}
-      preset={preset}
-      onClose={() => setCreating(false)}
-    />
-  );
+  const modal =
+    creating &&
+    (kind === 'agents' ? (
+      <AgentSkillModal
+        api={api}
+        orgId={orgId}
+        agentId={subjectId}
+        agentName={preset.name}
+        onClose={() => setCreating(false)}
+      />
+    ) : (
+      <NewSkillModal
+        api={api}
+        orgId={orgId}
+        preset={preset}
+        onClose={() => setCreating(false)}
+      />
+    ));
   if (all.data.length === 0)
     return (
       <div>

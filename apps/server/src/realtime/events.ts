@@ -2,7 +2,14 @@ import type { EngineEvent } from '@agents-yard/engine';
 
 export type EventReference =
   | { type: 'routine.updated'; orgId: string; routineId: string }
-  | { type: 'routine.run'; orgId: string; routineId: string; runId: string; taskId: string | null; status: 'created' | 'failed' | 'skipped' }
+  | {
+      type: 'routine.run';
+      orgId: string;
+      routineId: string;
+      runId: string;
+      taskId: string | null;
+      status: 'created' | 'failed' | 'skipped';
+    }
   | {
       type: 'message.created';
       orgId: string;
@@ -23,7 +30,12 @@ export type EventReference =
       channelId: string | null;
       taskId: string;
     }
-  | { type: 'task.overdue'; orgId: string; channelId: string | null; taskId: string }
+  | {
+      type: 'task.overdue';
+      orgId: string;
+      channelId: string | null;
+      taskId: string;
+    }
   | {
       type: 'task.event';
       orgId: string;
@@ -77,7 +89,12 @@ export type EventReference =
       type: 'notification';
       orgId: string;
       memberId: string;
-      kind: 'task_done' | 'task_blocked' | 'task_cancelled' | 'task_due' | 'task_overdue';
+      kind:
+        | 'task_done'
+        | 'task_blocked'
+        | 'task_cancelled'
+        | 'task_due'
+        | 'task_overdue';
       channelId: string | null;
       taskId: string;
       title: string;
@@ -242,6 +259,7 @@ export function createPgEventBus(
               'team.deleted',
               'skill.updated',
               'skill.deleted',
+              'agent.rule.updated',
               'mcp_server.updated',
               'mcp_server.deleted',
               'cli_tool.updated',

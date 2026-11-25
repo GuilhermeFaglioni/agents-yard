@@ -4,12 +4,14 @@ import type { Realtime } from '../chat/realtime';
 import {
   isConnectionEvent,
   isFileEvent,
+  isRuleEvent,
   isSkillEvent,
   isTaskEvent,
   isTeamEvent,
   type ServerEvent,
 } from '../chat/types';
 import { applyConnectionEvent } from '../connections/cache';
+import { applyRuleEvent } from '../rules/cache';
 import { applySkillEvent } from '../skills/cache';
 import { applyTaskEvent } from '../tasks/taskCache';
 import { applyTeamEvent } from './teamCache';
@@ -33,6 +35,7 @@ export function useTeamRealtime(
         if (isFileEvent(event))
           void qc.invalidateQueries({ queryKey: ['files', orgId] });
         else if (isSkillEvent(event)) applySkillEvent(qc, orgId, event);
+        else if (isRuleEvent(event)) applyRuleEvent(qc, orgId, event);
         else if (isConnectionEvent(event))
           applyConnectionEvent(qc, orgId, event);
         else if (isTeamEvent(event)) applyTeamEvent(qc, orgId, event, selfId);
@@ -59,6 +62,7 @@ export function useTeamRealtime(
           'agentSkills',
           'teamSkills',
           'agentMemory',
+          'agentRules',
           'teamMemory',
           'mcpServers',
           'cliTools',

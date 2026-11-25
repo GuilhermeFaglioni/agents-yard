@@ -10,11 +10,14 @@ import type {
   Effort,
   FileEntry,
   FileRoot,
+  FollowUpInterval,
+  FollowUpMode,
   McpAuth,
   McpServerDTO,
   MemberRef,
   MessageDTO,
   QuestionDTO,
+  RuleDTO,
   RunDTO,
   SkillDTO,
   SkillScope,
@@ -32,6 +35,8 @@ export class ApiError extends Error {
   constructor(
     public readonly status: number,
     public readonly code?: string,
+    /** Mensagem de validação do servidor (`{error:{message}}`), quando houver. */
+    public readonly detail?: string,
   ) {
     super(`HTTP ${status}`);
   }
@@ -61,6 +66,9 @@ export type AgentInput = {
 export type AgentPatch = Partial<AgentInput> & {
   avatar?: unknown | null;
   tools?: ToolName[];
+  /** Passo 9 R12/R14. */
+  defaultFollowUp?: FollowUpMode;
+  defaultFollowUpInterval?: FollowUpInterval;
 };
 export type SkillInput = {
   name: string;
@@ -153,6 +161,9 @@ export type TaskInput = {
   originChannelId?: string;
   originMessageId?: string;
   parentTaskId?: string;
+  /** Passo 9 R12: ausente = padrão do responsável. */
+  followUp?: FollowUpMode;
+  followUpInterval?: FollowUpInterval;
   subtasks?: { title: string; assignee: AssigneeRef; criteria?: string[] }[];
 };
 /** Conclusão por pessoa e "mover para revisão": evidência cobrindo todos os critérios. */
@@ -283,6 +294,34 @@ export interface ChatApi {
     skillId: string,
     targets: SkillTargets,
   ): Promise<SkillDTO>;
+  /** Passo 9 R14: substitui os agentes de uma skill de escopo `agents` (lista vazia vale). */
+  setSkillAgents(
+    orgId: string,
+    skillId: string,
+    agentIds: string[],
+  ): Promise<SkillDTO>;
+  /** Passo 9 R11: importa ZIP (≤ 10 MiB) já ligado aos agentes; erros de validação vêm em `ApiError.detail`. */
+  importSkillZip(
+    orgId: string,
+    file: File,
+    agentIds: string[],
+  ): Promise<SkillDTO>;
+  /** Passo 9 R11: importa pasta (caminhos relativos à raiz, `SKILL.md` na raiz). */
+  importSkillDirectory(
+    orgId: string,
+    entries: { path: string; file: File }[],
+    agentIds: string[],
+  ): Promise<SkillDTO>;
+  /** Passo 9 R10/R14: regras do agente (qualquer membro lê e adiciona; dono ou autor edita/apaga). */
+  agentRules(orgId: string, agentId: string): Promise<RuleDTO[]>;
+  createRule(orgId: string, agentId: string, text: string): Promise<RuleDTO>;
+  updateRule(
+    orgId: string,
+    agentId: string,
+    ruleId: string,
+    text: string,
+  ): Promise<RuleDTO>;
+  deleteRule(orgId: string, agentId: string, ruleId: string): Promise<void>;
   deleteSkill(orgId: string, skillId: string): Promise<void>;
   /** 413 `too_large` acima de 10 MiB; 409 `already_exists`. */
   addSkillFile(
@@ -341,6 +380,8 @@ export interface ChatApi {
     orgId: string,
     approvalId: string,
     decision: 'approve' | 'deny',
+    /** Passo 9 R10: só com `deny`; grava a negação e a regra de forma atômica. */
+    opts?: { rememberRule?: string },
   ): Promise<ApprovalDTO>;
   /** §7: 409 already_answered | expired. */
   answerQuestion(
@@ -414,9 +455,9 @@ async function getJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, { credentials: 'include', ...init });
   if (!res.ok) {
     const body = (await res.json().catch(() => null)) as {
-      error?: { code?: string };
+      error?: { code?: string; message?: string };
     } | null;
-    throw new ApiError(res.status, body?.error?.code);
+    throw new ApiError(res.status, body?.error?.code, body?.error?.message);
   }
   if (res.status === 204) return undefined as T;
   const text = await res.text();
@@ -646,6 +687,57 @@ export const fetchApi: ChatApi = {
       `/api/orgs/${orgId}/skills/${skillId}/targets`,
       send('PUT', targets),
     ),
+  setSkillAgents: (orgId, skillId, agentIds) =>
+    getJson(
+      `/api/orgs/${orgId}/skills/${skillId}/agents`,
+      send('PUT', { agentIds }),
+    ),
+  importSkillZip: (orgId, file, agentIds) => {
+    const form = new FormData();
+    form.append('file', file);
+    form.append('agentIds', JSON.stringify(agentIds));
+    return getJson(`/api/orgs/${orgId}/skills/import-zip`, {
+      method: 'POST',
+      body: form,
+    });
+  },
+  importSkillDirectory: (orgId, entries, agentIds) => {
+    const form = new FormData();
+    for (const e of entries) form.append('files', e.file);
+    form.append('paths', JSON.stringify(entries.map((e) => e.path)));
+    form.append('agentIds', JSON.stringify(agentIds));
+    return getJson(`/api/orgs/${orgId}/skills/import-directory`, {
+      method: 'POST',
+      body: form,
+    });
+  },
+  agentRules: async (orgId, agentId) =>
+    unwrap<RuleDTO[]>(
+      await getJson(`/api/orgs/${orgId}/agents/${agentId}/rules`),
+      'rules',
+    ),
+  createRule: async (orgId, agentId, text) =>
+    unwrap<RuleDTO>(
+      await getJson(
+        `/api/orgs/${orgId}/agents/${agentId}/rules`,
+        send('POST', { text }),
+      ),
+      'rule',
+    ),
+  updateRule: async (orgId, agentId, ruleId, text) =>
+    unwrap<RuleDTO>(
+      await getJson(
+        `/api/orgs/${orgId}/agents/${agentId}/rules/${ruleId}`,
+        send('PATCH', { text }),
+      ),
+      'rule',
+    ),
+  deleteRule: async (orgId, agentId, ruleId) => {
+    await getJson(
+      `/api/orgs/${orgId}/agents/${agentId}/rules/${ruleId}`,
+      send('DELETE'),
+    );
+  },
   deleteSkill: async (orgId, skillId) => {
     await getJson(`/api/orgs/${orgId}/skills/${skillId}`, send('DELETE'));
   },
@@ -718,11 +810,14 @@ export const fetchApi: ChatApi = {
       send('DELETE'),
     );
   },
-  decideApproval: async (orgId, approvalId, decision) =>
+  decideApproval: async (orgId, approvalId, decision, opts) =>
     (
       await getJson<{ approval: ApprovalDTO }>(
         `/api/orgs/${orgId}/approvals/${approvalId}/decision`,
-        postJson({ decision }),
+        postJson({
+          decision,
+          ...(opts?.rememberRule ? { rememberRule: opts.rememberRule } : {}),
+        }),
       )
     ).approval,
   answerQuestion: async (orgId, questionId, answer) =>

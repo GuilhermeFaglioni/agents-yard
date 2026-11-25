@@ -53,6 +53,32 @@ export type MessageDTO = {
   rootMessageId?: string | null;
   /** Mensagem enviada por `send_message` dentro de uma tarefa (selo "via tarefa"). */
   sentByTask?: { id: string; title: string } | null;
+  /** Passo 9 R12: o resumo de check-up chega como mensagem `system` com `metadata.checkup`. */
+  metadata?: Record<string, unknown>;
+};
+
+/** Passo 9 R12: modo de acompanhamento e intervalo dos check-ups (minutos). */
+export type FollowUpMode = 'live' | 'checkups' | 'result_only';
+export type FollowUpInterval = 5 | 15 | 30 | 60;
+
+/** Passo 9 R4/R10: regra permanente de um agente (ordem humana). */
+export const RULE_LIMIT = 50;
+export const RULE_TEXT_MAX = 500;
+export type RuleSource =
+  | 'approval_denial'
+  | 'human_message'
+  | 'add_rule'
+  | 'tool';
+export type RuleDTO = {
+  id: string;
+  agentId: string;
+  text: string;
+  /** Nulo quando o membro autor foi removido. */
+  authorMemberId: string | null;
+  source: RuleSource;
+  sourceId: string | null;
+  createdAt: string;
+  updatedAt: string;
 };
 
 export type RunReason =
@@ -104,6 +130,9 @@ export type AgentDTO = {
   /** Passo 8: MCPs e CLIs vinculados (só ids). */
   mcpServerIds: string[];
   cliToolIds: string[];
+  /** Passo 9 R12: acompanhamento padrão das tarefas do agente (ausente em servidor anterior). */
+  defaultFollowUp?: FollowUpMode;
+  defaultFollowUpInterval?: FollowUpInterval;
 };
 
 export type AgentActivity = {
@@ -215,6 +244,8 @@ export type ApprovalDTO = {
   channelId: string;
   title: string;
   detail: string;
+  /** Passo 9: ferramenta que pediu a aprovação (`add_rule` ganha cartão próprio); opcional. */
+  toolName?: string | undefined;
   status: 'pending' | 'approved' | 'denied' | 'expired';
   decidedBy: { id: string; name: string } | null;
   expiresAt: string;
@@ -307,6 +338,9 @@ export type TaskDTO = {
   progress: { done: number; total: number };
   /** Existe descendente impedida (qualquer nível). */
   hasBlockedChild: boolean;
+  /** Passo 9 R12: acompanhamento da tarefa (ausente em servidor anterior = ao vivo, 15). */
+  followUp?: FollowUpMode;
+  followUpInterval?: FollowUpInterval;
 };
 
 export type TaskEventKind =
@@ -376,7 +410,12 @@ export type DmNotificationEvent = {
 /** Passo 7.16: a tarefa raiz chegou a um estado final (privada ao destinatário). */
 export type TaskNotificationEvent = {
   type: 'notification';
-  kind: 'task_done' | 'task_blocked' | 'task_cancelled' | 'task_due' | 'task_overdue';
+  kind:
+    | 'task_done'
+    | 'task_blocked'
+    | 'task_cancelled'
+    | 'task_due'
+    | 'task_overdue';
   channelId: string | null;
   taskId: string;
   title: string;
@@ -419,6 +458,13 @@ export type FileEvent = {
 export type SkillEvent = {
   type: 'skill.updated' | 'skill.deleted';
   skillId: string;
+};
+
+/** Passo 9 R14: regras de um agente mudaram (a web revalida a lista). */
+export type RuleEvent = {
+  type: 'agent.rule.updated';
+  agentId: string;
+  ruleId: string;
 };
 
 /** Passo 8 §6: cadastro de MCP/CLI mudou (sem credenciais; a web revalida). */
@@ -540,10 +586,14 @@ export type ServerEvent =
   | FileEvent
   | FilesMigrationConflictEvent
   | SkillEvent
+  | RuleEvent
   | ConnectionEvent;
 
 export const isSkillEvent = (e: ServerEvent): e is SkillEvent =>
   e.type.startsWith('skill.');
+
+export const isRuleEvent = (e: ServerEvent): e is RuleEvent =>
+  e.type === 'agent.rule.updated';
 
 export const isConnectionEvent = (e: ServerEvent): e is ConnectionEvent =>
   e.type.startsWith('mcp_server.') ||
@@ -564,6 +614,7 @@ export const isTaskEvent = (e: ServerEvent): e is TaskEvent =>
 
 export const isTeamEvent = (e: ServerEvent): e is TeamEvent =>
   e.type !== 'agent.files_migration_conflict' &&
+  e.type !== 'agent.rule.updated' &&
   (e.type.startsWith('channel.') ||
     e.type.startsWith('agent.') ||
     e.type.startsWith('team.'));
