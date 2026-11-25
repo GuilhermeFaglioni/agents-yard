@@ -722,8 +722,13 @@ export function createApp({
   trustedOrigins: string[];
 }) {
   const app = new Hono<{ Bindings: { requestIP?: string }; Variables: { session: Session } }>();
-  const publishTeamEvent = (event: EventReference) =>
-    eventBus?.publish(event) ?? Promise.resolve();
+  const publishTeamEvent = async (event: EventReference) => {
+    try {
+      await eventBus?.publish(event);
+    } catch (error) {
+      console.error('post-commit realtime publish failed', { eventType: event.type, error });
+    }
+  };
   const publishRoutineUpdated = (orgId: string, routineId: string) => publishTeamEvent({ type: 'routine.updated', orgId, routineId });
   app.post('/hooks/:routineId', async (c) => {
     const routineId = c.req.param('routineId');

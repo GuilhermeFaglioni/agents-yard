@@ -156,6 +156,16 @@ type RoutineDispatchContext = {
   eventContext?: string;
 };
 
+type RoutinePublishEvent = Parameters<EngineDeps['events']['publish']>[0];
+
+async function publishAfterCommit(events: EngineDeps['events'], event: RoutinePublishEvent) {
+  try {
+    await events.publish(event);
+  } catch (error) {
+    console.error('routine post-commit publish failed', { eventType: event.type, error });
+  }
+}
+
 export type WebhookDispatchPayload = {
   deliveryId: string;
   routineId: string;
@@ -190,13 +200,13 @@ async function dispatchRoutineRun(
       const attempts = run.attempts + 1;
       const permanent = error instanceof EngineError && ['ValidationError', 'NotFound', 'Forbidden'].includes(error.code);
       await deps.db.update(schema.routineRuns).set({ status: 'failed', attempts, errorCode: permanent ? `permanent:${error.code}` : error instanceof Error ? error.name : 'unknown', finishedAt: now }).where(eq(schema.routineRuns.id, run.id));
-      await deps.events.publish({ type: 'routine.run', orgId: routine.orgId, routineId: routine.id, runId: run.id, taskId: null, status: 'failed' });
+      await publishAfterCommit(deps.events, { type: 'routine.run', orgId: routine.orgId, routineId: routine.id, runId: run.id, taskId: null, status: 'failed' });
       throw error;
     }
     taskId = committedTask.id;
   }
   await deps.db.update(schema.routineRuns).set({ status: 'created', taskId: taskId!, errorCode: null, finishedAt: now }).where(eq(schema.routineRuns.id, run.id));
-  await deps.events.publish({ type: 'routine.run', orgId: routine.orgId, routineId: routine.id, runId: run.id, taskId: taskId!, status: 'created' });
+  await publishAfterCommit(deps.events, { type: 'routine.run', orgId: routine.orgId, routineId: routine.id, runId: run.id, taskId: taskId!, status: 'created' });
   return { ...run, status: 'created', taskId: taskId! };
 }
 
@@ -276,7 +286,7 @@ export async function dispatchWebhookDelivery(
   }
   await deps.db.update(schema.routineRuns).set({ status: 'created', taskId: taskId!, errorCode: null, finishedAt: now }).where(eq(schema.routineRuns.id, run.id));
   await deps.db.update(schema.webhookDeliveries).set({ status: 'created', httpStatus: 202, taskId: taskId!, errorCode: null }).where(eq(schema.webhookDeliveries.id, delivery.id));
-  await deps.events.publish({ type: 'routine.run', orgId: routine.orgId, routineId: routine.id, runId: run.id, taskId: taskId!, status: 'created' });
+  await publishAfterCommit(deps.events, { type: 'routine.run', orgId: routine.orgId, routineId: routine.id, runId: run.id, taskId: taskId!, status: 'created' });
 }
 
 export async function createRoutine(db: Db, input: RoutineCreate, now = new Date()) {
@@ -364,7 +374,7 @@ export async function tickRoutine(deps: Pick<EngineDeps, 'db' | 'queue' | 'event
   });
   if (!run) return run;
   if (run.run.status === 'skipped') {
-    await deps.events.publish({ type: 'routine.run', orgId: run.routine.orgId, routineId: run.routine.id, runId: run.run.id, taskId: null, status: 'skipped' });
+    await publishAfterCommit(deps.events, { type: 'routine.run', orgId: run.routine.orgId, routineId: run.routine.id, runId: run.run.id, taskId: null, status: 'skipped' });
     return run.run;
   }
   return dispatchRoutineRun(deps, run.routine, run.run, now);
@@ -392,10 +402,10 @@ export async function processTaskDeadlines(deps: Pick<EngineDeps, 'db' | 'events
     });
     if (!eventId) continue;
     reminders++;
-    await deps.events.publish({ type: 'task.updated', orgId: candidate.orgId, channelId: candidate.originChannelId, taskId: candidate.id });
-    await deps.events.publish({ type: 'task.event', orgId: candidate.orgId, channelId: candidate.originChannelId, taskId: candidate.id, eventId });
+    await publishAfterCommit(deps.events, { type: 'task.updated', orgId: candidate.orgId, channelId: candidate.originChannelId, taskId: candidate.id });
+    await publishAfterCommit(deps.events, { type: 'task.event', orgId: candidate.orgId, channelId: candidate.originChannelId, taskId: candidate.id, eventId });
     if (candidate.assigneeKind === 'member' && candidate.assigneeMemberId)
-      await deps.events.publish({ type: 'notification', orgId: candidate.orgId, memberId: candidate.assigneeMemberId, kind: 'task_due', channelId: candidate.originChannelId, taskId: candidate.id, title: candidate.title });
+      await publishAfterCommit(deps.events, { type: 'notification', orgId: candidate.orgId, memberId: candidate.assigneeMemberId, kind: 'task_due', channelId: candidate.originChannelId, taskId: candidate.id, title: candidate.title });
   }
   const overdue = await deps.db.select().from(schema.tasks).where(and(
     isNull(schema.tasks.overdueAt), sql`${schema.tasks.dueAt} <= ${now}`,
@@ -419,13 +429,13 @@ export async function processTaskDeadlines(deps: Pick<EngineDeps, 'db' | 'events
     });
     if (!outcome) continue;
     escalated++;
-    await deps.events.publish({ type: 'task.overdue', orgId: candidate.orgId, channelId: candidate.originChannelId, taskId: candidate.id });
-    await deps.events.publish({ type: 'task.updated', orgId: candidate.orgId, channelId: candidate.originChannelId, taskId: candidate.id });
-    await deps.events.publish({ type: 'task.event', orgId: candidate.orgId, channelId: candidate.originChannelId, taskId: candidate.id, eventId: outcome.eventId });
+    await publishAfterCommit(deps.events, { type: 'task.overdue', orgId: candidate.orgId, channelId: candidate.originChannelId, taskId: candidate.id });
+    await publishAfterCommit(deps.events, { type: 'task.updated', orgId: candidate.orgId, channelId: candidate.originChannelId, taskId: candidate.id });
+    await publishAfterCommit(deps.events, { type: 'task.event', orgId: candidate.orgId, channelId: candidate.originChannelId, taskId: candidate.id, eventId: outcome.eventId });
     if (outcome.notifyMemberId)
-      await deps.events.publish({ type: 'notification', orgId: candidate.orgId, memberId: outcome.notifyMemberId, kind: 'task_overdue', channelId: candidate.originChannelId, taskId: candidate.id, title: candidate.title });
+      await publishAfterCommit(deps.events, { type: 'notification', orgId: candidate.orgId, memberId: outcome.notifyMemberId, kind: 'task_overdue', channelId: candidate.originChannelId, taskId: candidate.id, title: candidate.title });
     else if (candidate.originChannelId)
-      await deps.events.publish({ type: 'notification', orgId: candidate.orgId, memberId: null, kind: 'task_overdue', channelId: candidate.originChannelId, taskId: candidate.id, title: candidate.title });
+      await publishAfterCommit(deps.events, { type: 'notification', orgId: candidate.orgId, memberId: null, kind: 'task_overdue', channelId: candidate.originChannelId, taskId: candidate.id, title: candidate.title });
   }
   return { reminders, escalated };
 }
@@ -582,7 +592,7 @@ export async function processRoutineEventOutbox(deps: Pick<EngineDeps, 'db' | 'q
           const { routine, run } = reserved;
           if (run.status === 'created') continue;
           if (run.status === 'skipped') {
-            await deps.events.publish({ type: 'routine.run', orgId: routine.orgId, routineId: routine.id, runId: run.id, taskId: null, status: 'skipped' });
+            await publishAfterCommit(deps.events, { type: 'routine.run', orgId: routine.orgId, routineId: routine.id, runId: run.id, taskId: null, status: 'skipped' });
             continue;
           }
           if (run.status === 'failed' && (run.attempts >= 5 || run.errorCode?.startsWith('permanent:'))) continue;
@@ -740,7 +750,7 @@ export async function runRoutineNow(deps: Pick<EngineDeps, 'db' | 'queue' | 'eve
   });
   if (!run.shouldDispatch) return run.run;
   if (run.run.status === 'skipped') {
-    await deps.events.publish({ type: 'routine.run', orgId: run.routine.orgId, routineId: run.routine.id, runId: run.run.id, taskId: null, status: 'skipped' });
+    await publishAfterCommit(deps.events, { type: 'routine.run', orgId: run.routine.orgId, routineId: run.routine.id, runId: run.run.id, taskId: null, status: 'skipped' });
     return run.run;
   }
   return dispatchRoutineRun(deps, run.routine, run.run, now);
