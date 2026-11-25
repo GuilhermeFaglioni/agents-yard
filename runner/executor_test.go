@@ -685,7 +685,7 @@ func TestRunnerRejectsPerTurnSkillBytesOverOneMiB(t *testing.T) {
 	}
 }
 
-func TestExecutorSerializesTurnsBeforePreparingTheirWorkspaces(t *testing.T) {
+func TestExecutorReleasesSkillCleanupLocksBeforeRunningClaude(t *testing.T) {
 	fixture, err := os.ReadFile(filepath.Join("testdata", "claude-2.1.323-success.jsonl"))
 	if err != nil {
 		t.Fatal(err)
@@ -729,11 +729,11 @@ func TestExecutorSerializesTurnsBeforePreparingTheirWorkspaces(t *testing.T) {
 	}()
 	teamDir := filepath.Join(runnerHome, "orgs", "org-1", "teams", "team-12345678")
 	time.Sleep(100 * time.Millisecond)
-	if _, err := os.Stat(teamDir); !os.IsNotExist(err) {
-		t.Errorf("second turn prepared its workspace before acquiring the org-agent lock: %v", err)
+	if _, err := os.Stat(teamDir); err != nil {
+		t.Errorf("second turn did not prepare its workspace while the first CLI was running: %v", err)
 	}
-	if data, err := os.ReadFile(startedFile); err != nil || strings.Count(string(data), "started") != 1 {
-		t.Errorf("second turn started while the first held the lock: %q (%v)", data, err)
+	if data, err := os.ReadFile(startedFile); err != nil || strings.Count(string(data), "started") != 2 {
+		t.Errorf("second turn remained blocked by a full-run skill lock: %q (%v)", data, err)
 	}
 	if err := os.WriteFile(releaseFile, nil, 0600); err != nil {
 		t.Fatal(err)
@@ -792,6 +792,7 @@ func TestExecutorKeepsSkillsPrivateWhenAgentUsesTeamAsAddDir(t *testing.T) {
 		go func() {
 			done <- runTurn(context.Background(), brainTurnWire{
 				OrgID: "org-1", RunID: runID,
+				SessionKey:   agentID + ":channel-1",
 				Agent:        brainAgentWire{ID: agentID, Handle: strings.ReplaceAll(agentID, "-", "_")},
 				CWD:          cwd,
 				AddDirs:      addDirs,
@@ -1180,11 +1181,17 @@ func TestA4PromptIsStdinAndResumeIsAnArgument(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	args := strings.Split(strings.TrimSpace(string(argsData)), "\n")
-	for _, required := range []string{"-p", "--input-format", "stream-json", "--output-format", "--verbose", "--include-partial-messages", "--setting-sources", "", "--restricted", "--no-chrome", "--disable-slash-commands", "--system-prompt-snapshot", "off", "--tools", "Read,Glob,Grep", "--permission-mode", "manual", "--permission-prompts", "host", "--mcp-config", "--strict-mcp-config", "--allowedTools", "mcp__yard", "--permission-prompt-tool", "mcp__yard__permission", "--append-system-prompt-file", "--model", "sonnet", "--resume", resume} {
+	args := strings.Split(strings.TrimSuffix(string(argsData), "\n"), "\n")
+	for _, required := range []string{"-p", "--input-format", "stream-json", "--output-format", "--verbose", "--include-partial-messages", "--restricted", "--no-chrome", "--disable-slash-commands", "--tools", "Read,Glob,Grep", "--permission-mode", "manual", "--permission-prompts", "host", "--mcp-config", "--strict-mcp-config", "--allowedTools", "mcp__yard", "--permission-prompt-tool", "mcp__yard__permission", "--append-system-prompt-file", "--model", "sonnet", "--resume", resume} {
 		if !slices.Contains(args, required) {
 			t.Errorf("A4: missing CLI arg %q in %q", required, args)
 		}
+	}
+	if !hasArgSequence(args, "--system-prompt-snapshot", "off") {
+		t.Errorf("A4: system prompt snapshots must be off to preserve the resumed system prompt: %q", args)
+	}
+	if !hasArgSequence(args, "--setting-sources", "") {
+		t.Errorf("A4: settings sources must be empty: %q", args)
 	}
 	if slices.Contains(args, "--safe-mode") {
 		t.Fatal("A8: safe mode disables the Yard MCP server")
@@ -1248,6 +1255,15 @@ func TestA4PromptIsStdinAndResumeIsAnArgument(t *testing.T) {
 	if input.Type != "user" || input.Message.Role != "user" || len(input.Message.Content) != 1 || input.Message.Content[0].Text != "prompt only on stdin" {
 		t.Fatalf("A4: unexpected prompt stdin: %+v", input)
 	}
+}
+
+func hasArgSequence(args []string, sequence ...string) bool {
+	for start := 0; start+len(sequence) <= len(args); start++ {
+		if slices.Equal(args[start:start+len(sequence)], sequence) {
+			return true
+		}
+	}
+	return false
 }
 
 func TestA5CapturedClaudeToolTurnsEmitEventsInOrder(t *testing.T) {

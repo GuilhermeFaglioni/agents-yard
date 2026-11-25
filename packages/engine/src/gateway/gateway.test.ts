@@ -210,6 +210,12 @@ it('passo 9 re-review: an expired add_rule approval does not save a rule', async
     expect(await gateway.expirePending()).toBe(1);
     const [approval] = await f.db.select().from(schema.approvals).where(eq(schema.approvals.runId, ctx.runId));
     expect(approval?.status).toBe('expired');
+    await expect(gateway.decideApproval({
+      orgId: f.orgId,
+      approvalId: must(approval).id,
+      memberId: f.memberId,
+      decision: 'approve',
+    })).rejects.toMatchObject({ code: 'Conflict' });
     expect(await f.db.select().from(schema.agentRules).where(eq(schema.agentRules.agentId, ctx.agentId))).toHaveLength(0);
   } finally { await f.close(); }
 });

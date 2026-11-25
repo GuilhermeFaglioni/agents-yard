@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -30,19 +31,61 @@ type turnSkillLock struct {
 	users int
 }
 
-// LockTurnSkills serializes access to a workdir's legacy .claude/skills tree.
-// A queued turn can abandon the lock when its context is canceled or expires.
-func LockTurnSkills(ctx context.Context, workDir string) (func(), error) {
+// LockTurnSkills serializes cleanup of the legacy .claude/skills trees at the
+// given paths. Every path is resolved and keys are acquired in sorted order so
+// overlapping cleanup windows cannot deadlock.
+func LockTurnSkills(ctx context.Context, workDirs ...string) (func(), error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	key, err := filepath.Abs(workDir)
-	if err != nil {
-		key = filepath.Clean(workDir)
+	if len(workDirs) == 0 {
+		return nil, fmt.Errorf("at least one skills cleanup path is required")
 	}
+	keys := make([]string, 0, len(workDirs))
+	seen := make(map[string]struct{}, len(workDirs))
+	for _, workDir := range workDirs {
+		key, err := filepath.EvalSymlinks(workDir)
+		if err != nil {
+			return nil, fmt.Errorf("resolve skills cleanup path: %w", err)
+		}
+		key, err = filepath.Abs(key)
+		if err != nil {
+			return nil, err
+		}
+		key = filepath.Clean(key)
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+
+	var unlocks []func()
+	for _, key := range keys {
+		unlock, err := lockTurnSkillPath(ctx, key)
+		if err != nil {
+			for index := len(unlocks) - 1; index >= 0; index-- {
+				unlocks[index]()
+			}
+			return nil, err
+		}
+		unlocks = append(unlocks, unlock)
+	}
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			for index := len(unlocks) - 1; index >= 0; index-- {
+				unlocks[index]()
+			}
+		})
+	}, nil
+}
+
+func lockTurnSkillPath(ctx context.Context, key string) (func(), error) {
 	turnSkillWorkdirLocks.Lock()
 	lock := turnSkillWorkdirLocks.entries[key]
 	if lock == nil {
@@ -336,8 +379,8 @@ func PrepareAgent(home, orgID, agentID, handle string) (string, *MigrationWarnin
 	return destination, nil, nil
 }
 
-// MaterializeTurnSkill mounts one eligible skill where Claude Code discovers project skills.
-// The caller must remove the returned directory when the turn ends.
+// MaterializeTurnSkill writes one eligible skill at the path listed in the
+// system prompt. The caller must remove the returned directory when the turn ends.
 func MaterializeTurnSkill(workDir, skillID, instructions string, files []SkillFile) (string, error) {
 	if !safeID.MatchString(skillID) {
 		return "", fileError("invalid_path", "invalid skill id")

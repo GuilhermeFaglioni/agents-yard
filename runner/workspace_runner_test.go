@@ -87,7 +87,7 @@ func TestV7TurnUsesOrganizationCwdAndOnlyMountedRootsAreWritable(t *testing.T) {
 	}
 	argsText := string(args)
 	if !strings.Contains(argsText, "--disable-slash-commands") {
-		t.Fatal("Claude slash-command and skill discovery must stay disabled")
+		t.Fatal("Claude slash commands must stay disabled; skills are read from the system prompt")
 	}
 	paths := []string{
 		filepath.Join(runnerHome, "orgs", "org-1", "workspace"),
@@ -131,8 +131,12 @@ func TestV7TurnUsesOrganizationCwdAndOnlyMountedRootsAreWritable(t *testing.T) {
 	if strings.TrimPrefix(promptText, "Read this skill: ") == promptText || !strings.HasSuffix(skillPath, skillFileSuffix) {
 		t.Fatalf("skill path was not rewritten into the stable session directory: %q, %v", prompt, err)
 	}
-	turnSkillsRoot := strings.TrimSuffix(skillPath, skillFileSuffix)
-	if !strings.HasPrefix(turnSkillsRoot, filepath.Join(runnerHome, "run", "skills", "org-1", "12345678-agent", "session-")) {
+	turnSkillsRoot := filepath.Clean(strings.TrimSuffix(skillPath, skillFileSuffix))
+	resolvedRunnerHome, err := filepath.EvalSymlinks(runnerHome)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(turnSkillsRoot, filepath.Join(resolvedRunnerHome, "run", "skills", "org-1", "12345678-agent", "session-")) {
 		t.Fatalf("skill path is not scoped to this agent session: %q", turnSkillsRoot)
 	}
 	settings, err := os.ReadFile(settingsFile)
@@ -142,6 +146,7 @@ func TestV7TurnUsesOrganizationCwdAndOnlyMountedRootsAreWritable(t *testing.T) {
 	var config struct {
 		Sandbox struct {
 			Filesystem struct {
+				DenyRead   []string `json:"denyRead"`
 				AllowWrite []string `json:"allowWrite"`
 				AllowRead  []string `json:"allowRead"`
 				DenyWrite  []string `json:"denyWrite"`
@@ -156,6 +161,14 @@ func TestV7TurnUsesOrganizationCwdAndOnlyMountedRootsAreWritable(t *testing.T) {
 	}
 	if !contains(config.Sandbox.Filesystem.AllowRead, turnSkillsRoot) || !contains(config.Sandbox.Filesystem.DenyWrite, turnSkillsRoot) {
 		t.Fatalf("private skills directory must be readable and read-only: %+v", config.Sandbox.Filesystem)
+	}
+	if !contains(config.Sandbox.Filesystem.DenyRead, filepath.Join(resolvedRunnerHome, "run")) {
+		t.Fatalf("runner run directory must be unreadable by default: %+v", config.Sandbox.Filesystem.DenyRead)
+	}
+	for _, allowed := range config.Sandbox.Filesystem.AllowRead {
+		if strings.HasPrefix(allowed, filepath.Join(resolvedRunnerHome, "run")+string(filepath.Separator)) && allowed != turnSkillsRoot {
+			t.Fatalf("sandbox granted another session's private skills path: %q", allowed)
+		}
 	}
 	if contains(config.Sandbox.Filesystem.AllowWrite, turnSkillsRoot) {
 		t.Fatalf("private skills directory must not be granted write access: %+v", config.Sandbox.Filesystem.AllowWrite)

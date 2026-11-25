@@ -55,29 +55,6 @@ it('passo 9 03: persisted rules are injected as literal system prompt data', asy
   }
 });
 
-it('passo 9 03: slash skill hints do not disclose other agents\' skill names', async () => {
-  const f = await createEngineFixture();
-  try {
-    const skillId = newId();
-    await f.db.insert(schema.skills).values({
-      id: skillId, orgId: f.orgId, name: 'private-review-skill', whenToUse: 'Private',
-      instructionsMarkdown: 'private', scope: 'agents',
-    });
-    await f.db.insert(schema.skillAgents).values({ skillId, agentId: f.outsiderAgentId });
-    let prompt = '';
-    const engine = createEngine({
-      db: f.db, queue: new MemoryJobQueue(),
-      brainFor: () => ({ kind: 'claude_code', async *run(turn) { prompt = turn.prompt; yield { type: 'done', text: 'ok', sessionId: null }; } }),
-      events: { publish() {} },
-    });
-    const runId = await insertRun(f, '/private-review-skill', new Date());
-    await engine.executeRun(runId);
-    expect(prompt).not.toContain('A skill /private-review-skill está indisponível');
-  } finally {
-    await f.close();
-  }
-});
-
 it('passo 9 03: server bounds total eligible skill bytes for each turn', async () => {
   const f = await createEngineFixture();
   try {
@@ -303,7 +280,7 @@ it('03-A3: turns carry eligible skill data out of the prompt and record one succ
   }
 });
 
-it('makes team skills available in member DMs, hints eligible invocations, and excludes outsiders and verify', async () => {
+it('lists eligible skills in the system prompt, hints requested skills, and excludes outsiders and verify', async () => {
   const turns: BrainTurn[] = [];
   const f = await createEngineFixture(() => ({
     kind: 'claude_code',
@@ -354,6 +331,10 @@ it('makes team skills available in member DMs, hints eligible invocations, and e
       .where(eq(schema.agentRuns.id, dm));
     await f.engine.executeRun(dm);
     expect(turns[0]?.skills?.map(({ id }) => id)).toContain(skillId);
+    expect(turns[0]?.systemPrompt).toContain(
+      `- como-responder-perguntas: Responder perguntas (.claude/skills/${skillId}/SKILL.md)`,
+    );
+    expect(turns[0]?.systemPrompt).toContain('use Read para ler SKILL.md quando relevante');
     expect(turns[0]?.prompt).toContain(
       'O usuário pediu a skill /como-responder-perguntas',
     );

@@ -1062,6 +1062,10 @@ function containsNul(value: unknown): boolean {
   return false;
 }
 
+function containsRuleControl(text: string): boolean {
+  return /[\p{Cc}\p{Cf}]/u.test(text);
+}
+
 function validPermissionInput(tool: string, value: unknown) {
   const supported = [
     'Bash',
@@ -3469,10 +3473,11 @@ export function createToolGateway(deps: {
 
   async function callAddRule(ctx: TurnCtx, input: unknown) {
     const data = asRecord(input);
-    const text = typeof data.text === 'string' ? data.text.trim() : '';
+    const rawText = typeof data.text === 'string' ? data.text : '';
+    const text = rawText.trim();
     if (
       !text ||
-      text.includes('\0') ||
+      containsRuleControl(rawText) ||
       Array.from(text).length > 500 ||
       Object.keys(data).some((key) => key !== 'text')
     )
@@ -4027,6 +4032,7 @@ export function createToolGateway(deps: {
     if (
       input.rememberRule !== undefined &&
       (input.decision !== 'deny' ||
+        containsRuleControl(input.rememberRule) ||
         !input.rememberRule.trim() ||
         Array.from(input.rememberRule.trim()).length > 500)
     )
@@ -4072,15 +4078,29 @@ export function createToolGateway(deps: {
             .from(schema.messages)
             .where(eq(schema.messages.id, run.triggerMessageId))
         : [];
+      const [channelVisibility] =
+        member && row.toolName === 'add_rule' && row.channelId
+          ? await tx
+              .select({ id: schema.channelMembers.id })
+              .from(schema.channelMembers)
+              .where(
+                and(
+                  eq(schema.channelMembers.orgId, row.orgId),
+                  eq(schema.channelMembers.channelId, row.channelId),
+                  eq(schema.channelMembers.memberId, member.id),
+                ),
+              )
+          : [];
       const canDecide =
         member &&
-        (row.toolName === 'add_rule' ||
-          member.role === 'owner' ||
-          trigger?.authorMemberId === member.id ||
-          Boolean(
-            run?.taskId &&
-              (await memberCanSeeTask(tx, input.orgId, member.id, run.taskId)),
-          ));
+        (row.toolName === 'add_rule'
+          ? Boolean(channelVisibility)
+          : member.role === 'owner' ||
+            trigger?.authorMemberId === member.id ||
+            Boolean(
+              run?.taskId &&
+                (await memberCanSeeTask(tx, input.orgId, member.id, run.taskId)),
+            ));
       if (!canDecide)
         throw new GatewayError(
           'Forbidden',
@@ -4153,6 +4173,7 @@ export function createToolGateway(deps: {
         const text = typeof data.text === 'string' ? data.text : '';
         if (
           !text.trim() ||
+          containsRuleControl(text) ||
           Array.from(text).length > 500 ||
           Object.keys(data).some((key) => key !== 'text')
         )

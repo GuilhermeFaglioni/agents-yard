@@ -233,7 +233,7 @@ func TestReadRejectsLegacyLargeFiles(t *testing.T) {
 	}
 }
 
-func TestMaterializeTurnSkillUsesClaudeProjectLocationAndCanBeRemoved(t *testing.T) {
+func TestMaterializeTurnSkillCanBeReadAtPromptPathAndRemoved(t *testing.T) {
 	workDir := t.TempDir()
 	root, err := MaterializeTurnSkill(workDir, "skill-1", "# Instructions\n", []SkillFile{{Name: "refs/guide.md", Contents: []byte("guide")}})
 	if err != nil {

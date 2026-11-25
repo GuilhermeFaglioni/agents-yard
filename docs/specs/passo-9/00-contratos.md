@@ -62,7 +62,9 @@ texto não vazio, trim antes de validar.
 `scope='agents'`; `skills` guarda nome, `when_to_use`, `instructions_markdown`, timestamps;
 `skill_agents(skill_id,agent_id)` continua PK composta. `skill_files` contém apenas arquivos
 regulares permitidos. Para skills `agents` da fatia 03, o limite agregado é 1 MiB, cada anexo
-tem até 256 KiB e `SKILL.md` é obrigatório e tem até 64 KiB. Migração de dados: nenhuma; skills
+tem até 256 KiB e `SKILL.md` é obrigatório e tem até 64 KiB. O system prompt lista os caminhos
+dos arquivos; o agente os lê sob demanda com `Read`, sem descoberta automática de skills.
+Migração de dados: nenhuma; skills
 workspace/team existentes mantêm escopo e vínculos. As novas APIs de vínculo de agentes da fatia
 03 afetam somente `scope='agents'`; as rotas owner-only de CRUD e anexos do passo 7 continuam
 funcionando para skills `workspace` e `teams` existentes. Os anexos legados desses escopos mantêm o limite de
@@ -138,10 +140,12 @@ persiste diretamente: cada chamada válida cria um pedido de aprovação comum, 
 `add_rule` pendente por execução. A heurística de linguagem não autoriza nem bloqueia a chamada;
 o servidor oferece a ferramenta em todas essas conversas e deixa a pessoa decidir no cartão
 “Salvar regra para <agente>: <texto>”. O texto exibido no cartão é exatamente o texto que será
-salvo, após remover espaços nas bordas, com limite de 500 pontos de código.
+salvo, após remover espaços nas bordas, com limite de 500 pontos de código e sem caracteres
+Unicode das categorias `Cc` ou `Cf`.
 
-Somente um membro humano da organização pode decidir esse pedido. Na aprovação, a gravação da
-regra e a decisão são atômicas, respeitam o limite de 50 regras e registram a pessoa que aprovou
+Somente um membro humano da organização que tenha visibilidade do canal da execução pode decidir
+esse pedido. Na aprovação, a gravação da regra e a decisão são atômicas, respeitam o limite de 50
+regras e registram a pessoa que aprovou
 como autora e `source='add_rule'`. Na rejeição ou expiração nada é salvo; a próxima retomada
 informa ao agente que a regra foi rejeitada ou que o pedido expirou. Execuções de tarefa,
 verificação, delegação e mensagens de agentes não oferecem nem aceitam `add_rule`. Regras são
@@ -155,8 +159,10 @@ ratio de expansão >20:1 e paths com separador/case colidindo. Editor/upload val
 matter, nome estável e `SKILL.md` obrigatório. Vincular/desvincular a agentes só dentro da mesma
 org. No início do turno servidor resolve vínculos e envia somente as skills explicitamente
 associadas ao agente mais skills workspace/team elegíveis já existentes; runner monta sob
-`.claude/skills` de um diretório privado por turno sob `RUNNER_HOME/run`, passa esse diretório com
-`--add-dir` para descoberta de skills pelo Claude Code e o mantém somente leitura no sandbox.
+`.claude/skills` em um caminho estável e privado por sessão em
+`RUNNER_HOME/run/skills/<org>/<agent>/<session>`. O system prompt lista os caminhos dos arquivos e
+o agente os lê sob demanda com `Read`; eles não são descobertos automaticamente nem adicionados
+com `--add-dir`. O sandbox permite leitura somente nesse caminho da sessão e bloqueia escrita.
 Skills nunca são materializadas em workDirs compartilhados. O runner limpa árvores antigas
 `.claude/skills` do workDir ao iniciar e terminar turnos para remover materializações de versões
 anteriores. Skills explicitamente vinculadas ao agente têm prioridade no orçamento de 1 MiB; as
@@ -221,7 +227,7 @@ aprovações, perguntas, resultado ou transições de estado.
 |---|---|---|
 | 01 rotinas + prazos back | R1–R2, R6, R9; motor, schema atual, Graphile | A1: presets cron respeitam fuso/DST e tick idempotente; A2: recuperação após downtime agenda somente um disparo; A3: teto diário, pause/resume/run-now corretos; A4: tarefa gerada segue pipeline normal e registra origem; A5: lembrete único e escalonamento idempotente marcam tarefa atrasada. |
 | 02 webhooks + eventos back | R3, R7–R8; 01 para rotina/tarefa e event bus | A6: HMAC válido aceita, assinatura incorreta/ausente e payload >256 KiB rejeitam; A7: filtro, rate limit e últimas 50 entregas corretos sem vazar corpo/segredo; A8: evento elegível cria tarefa com contexto não confiável; A9: dedupe, profundidade máxima 3, exclusão da mensagem do agente e teto diário bloqueiam loops. |
-| 03 regras + skills + acompanhamento back/runner | R4–R5, R10–R13; base de gateway/skills v9 | A10: limites de regra e rememberRule negado são atômicos; add_rule só salva após aprovação humana, tem no máximo um pedido pendente por execução e respeita o teto de 50 regras ao aprovar; A11: parser ZIP/editor recusa traversal, symlink e limites; somente skills vinculadas/elegíveis são descobertas de um diretório privado por turno; A12: modos filtram realtime/resumo sem remover transcript nem esconder aprovações; A13: v10 round-trip TS/Go e v9 recusado. |
+| 03 regras + skills + acompanhamento back/runner | R4–R5, R10–R13; base de gateway/skills v9 | A10: limites de regra e rememberRule negado são atômicos; add_rule só salva após aprovação humana visível no canal, tem no máximo um pedido pendente por execução e respeita o teto de 50 regras ao aprovar; A11: parser ZIP/editor recusa traversal, symlink e limites; somente skills vinculadas/elegíveis são listadas com caminhos no system prompt e lidas sob demanda de um diretório privado por sessão; A12: modos filtram realtime/resumo sem remover transcript nem esconder aprovações; A13: v10 round-trip TS/Go e v9 recusado. |
 | 04 web rotinas | APIs R14 e wireframe `docs/design/wireframes/10-rotinas-regras.html`; 01–02 | A14: owner cria/edita/pausa/retoma/roda agora e consulta histórico; membro sem owner recebe 403; A15: prazo/acompanhamento aparecem e persistem no formulário; A16: segredo só aparece após rotação e histórico não expõe corpo. |
 | 05 web agente | APIs R10–R14; depende de 03 | A17: abas Regras/Skills CRUD e vínculo por agente respeitam escopo; A18: ação “Lembrar como regra” envia texto junto da negação; A19: default de acompanhamento persiste e modo da tarefa pode ser substituído. |
 

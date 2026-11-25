@@ -527,6 +527,9 @@ const skillFileInput = z
   .strict();
 const ruleTextInput = z
   .string()
+  .refine((text) => !/[\p{Cc}\p{Cf}]/u.test(text), {
+    message: 'Rule text cannot contain control or format characters',
+  })
   .trim()
   .min(1)
   .refine((text) => Array.from(text).length <= 500, {
