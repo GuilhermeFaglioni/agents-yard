@@ -483,7 +483,40 @@ export async function processRoutineEventOutbox(deps: Pick<EngineDeps, 'db' | 'q
   const events = await deps.db.select().from(schema.routineEventOutbox)
     .where(isNull(schema.routineEventOutbox.processedAt))
     .orderBy(asc(schema.routineEventOutbox.occurredAt), asc(schema.routineEventOutbox.id)).limit(100);
-  const eligibleEvents = events.filter((event) => event.eventDepth < 3 && appEventKinds.has(event.eventType));
+  const messageIds = [...new Set(events.flatMap((event) =>
+    event.eventType === 'message.created' && typeof event.eventData.messageId === 'string'
+      ? [event.eventData.messageId]
+      : [],
+  ))];
+  const messageRows = messageIds.length ? await deps.db.select({
+    id: schema.messages.id,
+    channelId: schema.messages.channelId,
+    body: schema.messages.body,
+    authorKind: schema.messages.authorKind,
+    authorAgentId: schema.messages.authorAgentId,
+    authorMemberId: schema.messages.authorMemberId,
+    taskId: schema.messages.taskId,
+    sentByTaskId: schema.messages.sentByTaskId,
+  }).from(schema.messages).where(inArray(schema.messages.id, messageIds)) : [];
+  const messagesById = new Map(messageRows.map((message) => [message.id, message]));
+  const dispatchEvents = events.map((event) => {
+    if (event.eventType !== 'message.created' || typeof event.eventData.messageId !== 'string') return event;
+    const message = messagesById.get(event.eventData.messageId);
+    if (!message) return event;
+    return {
+      ...event,
+      eventData: {
+        messageId: message.id,
+        channelId: message.channelId,
+        body: message.body,
+        authorKind: message.authorKind,
+        authorAgentId: message.authorAgentId,
+        authorMemberId: message.authorMemberId,
+        taskId: message.taskId ?? message.sentByTaskId,
+      },
+    };
+  });
+  const eligibleEvents = dispatchEvents.filter((event) => event.eventDepth < 3 && appEventKinds.has(event.eventType));
   const orgIds = [...new Set(eligibleEvents.map(({ orgId }) => orgId))];
   const candidates = orgIds.length ? await deps.db.select().from(schema.routines).where(and(
     inArray(schema.routines.orgId, orgIds), eq(schema.routines.enabled, true),
@@ -522,7 +555,7 @@ export async function processRoutineEventOutbox(deps: Pick<EngineDeps, 'db' | 'q
     return !!teamAgents && [...teamAgents].some((agentId) => channelAgents.has(`${channelId}\0${agentId}`));
   };
   let processed = 0;
-  for (const event of events) {
+  for (const event of dispatchEvents) {
     try {
       if (event.eventDepth < 3 && appEventKinds.has(event.eventType)) {
         for (const candidate of candidatesByOrg.get(event.orgId) ?? []) {
@@ -567,6 +600,11 @@ export async function processRoutineEventOutbox(deps: Pick<EngineDeps, 'db' | 'q
 export async function maintenanceTick(deps: EngineDeps, now = new Date()) {
   const expiredRateLimitCutoff = new Date(now.getTime() - 24 * 60 * 60_000);
   await deps.db.delete(schema.webhookRateLimits).where(lt(schema.webhookRateLimits.windowStartedAt, expiredRateLimitCutoff));
+  const outboxRetentionCutoff = new Date(now.getTime() - 7 * 24 * 60 * 60_000);
+  await deps.db.delete(schema.routineEventOutbox).where(and(
+    isNotNull(schema.routineEventOutbox.processedAt),
+    lt(schema.routineEventOutbox.processedAt, outboxRetentionCutoff),
+  ));
   const next = new Date(Math.floor(now.getTime() / 60_000) * 60_000 + 60_000);
   await deps.db.transaction((tx) => deps.queue.enqueue(tx, {
     name: 'maintenance.tick', payload: {}, jobKey: `maintenance:${next.toISOString()}`, priority: 2, runAt: next,
