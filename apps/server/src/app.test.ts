@@ -369,9 +369,10 @@ describe('server API', () => {
       const post = (forwardedFor: string) => app.request(`/hooks/${routine.id}`, {
         method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': forwardedFor }, body: '{}',
       }, { requestIP: '192.0.2.1' });
-      for (let index = 0; index < 10; index++) expect((await post('198.51.100.1')).status).toBe(401);
-      expect((await post('198.51.100.2')).status).toBe(401);
-      expect((await post('198.51.100.1')).status).toBe(429);
+      for (let index = 0; index < 10; index++)
+        expect((await post('198.51.100.1, 198.51.100.2')).status).toBe(401);
+      expect((await post('198.51.100.2')).status).toBe(429);
+      expect((await post('198.51.100.1')).status).toBe(401);
     } finally {
       if (previousProxy === undefined) delete process.env.TRUSTED_PROXY;
       else process.env.TRUSTED_PROXY = previousProxy;
