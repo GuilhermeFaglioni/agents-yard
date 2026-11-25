@@ -6576,6 +6576,66 @@ describe('server API', () => {
     expect(await db.select().from(schema.tasks).where(eq(schema.tasks.title, 'Hidden channel task'))).toHaveLength(0);
   });
 
+  it('A8: stores message IDs only for active listeners and hydrates message bodies at dispatch', async () => {
+    const { db, engine } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId, channelId, memberId } = await addMemberChannel(db, owner.user.id, { agent: true });
+    const [agent] = await db.select().from(schema.agents).where(eq(schema.agents.orgId, orgId));
+    if (!agent) throw new Error('fixture agent not found');
+    const routine = await engine.createRoutine({
+      name: 'Deferred message body', owner: { kind: 'agent', id: agent.id }, createdByMemberId: memberId,
+      scheduleKind: 'app_event', destinationChannelId: channelId, taskTitle: 'Hydrated message task', taskCriteria: ['Review the message'],
+      assignee: { kind: 'agent', id: agent.id }, eventFilter: { events: ['message.created'], keyword: 'DEPLOY' },
+    });
+    const messageId = newId();
+    await db.insert(schema.messages).values({
+      id: messageId, orgId, channelId, authorKind: 'member', authorMemberId: memberId,
+      body: 'DEPLOY the service after review.', hop: 0,
+    });
+    const [outboxEvent] = (await db.select().from(schema.routineEventOutbox)).filter(
+      (event) => event.eventType === 'message.created' && event.eventData.messageId === messageId,
+    );
+    expect(outboxEvent?.eventData).toEqual({ messageId });
+    await engine.maintenanceTick(new Date('2026-11-24T12:00:00.000Z'));
+    const [task] = await db.select().from(schema.tasks).where(eq(schema.tasks.title, 'Hydrated message task'));
+    expect(task?.eventContext).toContain('DEPLOY the service after review.');
+    expect(task?.originId).toBe(outboxEvent?.id);
+
+    await engine.pauseRoutine(orgId, routine.id);
+    const ignoredMessageId = newId();
+    await db.insert(schema.messages).values({
+      id: ignoredMessageId, orgId, channelId, authorKind: 'member', authorMemberId: memberId,
+      body: 'No listener remains.', hop: 0,
+    });
+    const ignoredEvents = (await db.select().from(schema.routineEventOutbox)).filter(
+      (event) => event.eventType === 'message.created' && event.eventData.messageId === ignoredMessageId,
+    );
+    expect(ignoredEvents).toHaveLength(0);
+  });
+
+  it('A8: maintenance removes processed outbox rows older than seven days', async () => {
+    const { db, engine } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, owner.user.id, { agent: true });
+    const now = new Date('2026-11-24T12:00:00.000Z');
+    const oldId = newId();
+    const recentId = newId();
+    await db.insert(schema.routineEventOutbox).values([
+      {
+        id: oldId, orgId, eventType: 'task.created', eventDepth: 0, eventData: {},
+        occurredAt: new Date('2026-11-01T12:00:00.000Z'), processedAt: new Date(now.getTime() - 8 * 24 * 60 * 60_000),
+      },
+      {
+        id: recentId, orgId, eventType: 'task.created', eventDepth: 0, eventData: {},
+        occurredAt: new Date('2026-11-01T12:00:00.000Z'), processedAt: new Date(now.getTime() - 6 * 24 * 60 * 60_000),
+      },
+    ]);
+
+    await engine.maintenanceTick(now);
+
+    expect(await db.select({ id: schema.routineEventOutbox.id }).from(schema.routineEventOutbox)).toEqual([{ id: recentId }]);
+  });
+
   it('A8: matches a task assigned to an agent that belongs to the filtered team', async () => {
     const { db, engine } = await fixture();
     const owner = await createTestSession(db);
