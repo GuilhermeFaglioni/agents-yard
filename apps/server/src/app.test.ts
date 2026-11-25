@@ -9,7 +9,7 @@ import {
   TeamError,
 } from '@agents-yard/engine';
 import type { FsResult } from '@agents-yard/protocol';
-import { desc, eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, inArray } from 'drizzle-orm';
 import { createApp } from './app';
 import { createAuth } from './auth';
 import { createBrowserRealtime } from './realtime/browser';
@@ -324,6 +324,11 @@ describe('server API', () => {
       }, { requestIP: '198.51.100.10' });
       expect(blocked.status).toBe(429);
       expect(blocked.headers.get('retry-after')).toBeTruthy();
+      const blockedDeliveries = await db.select().from(schema.webhookDeliveries).where(and(
+        eq(schema.webhookDeliveries.routineId, routine.id),
+        eq(schema.webhookDeliveries.errorCode, 'ip_blocked'),
+      ));
+      expect(blockedDeliveries).toHaveLength(0);
 
       for (let index = 0; index < 48; index++) {
         const ip = `203.0.${Math.floor(index / 250)}.${index % 250 + 1}`;
@@ -349,6 +354,50 @@ describe('server API', () => {
       else process.env.SECRETS_KEY = previousKey;
       if (previousProxy === undefined) delete process.env.TRUSTED_PROXY;
       else process.env.TRUSTED_PROXY = previousProxy;
+    }
+  });
+
+  it('A7: rejected delivery retention does not evict accepted deliveries', async () => {
+    const previousKey = process.env.SECRETS_KEY;
+    process.env.SECRETS_KEY = Buffer.alloc(32, 44).toString('base64');
+    try {
+      const { db, app } = await fixture();
+      const owner = await createTestSession(db);
+      const { orgId, channelId } = await addMemberChannel(db, owner.user.id, { agent: true });
+      const [agent] = await db.select().from(schema.agents).where(eq(schema.agents.orgId, orgId));
+      if (!agent) throw new Error('fixture agent not found');
+      const created = await app.request(`/api/orgs/${orgId}/routines`, {
+        method: 'POST',
+        headers: { cookie: owner.cookie, origin: 'http://localhost:3000', 'content-type': 'application/json' },
+        body: JSON.stringify({
+          name: 'Separate delivery caps', owner: { kind: 'agent', id: agent.id }, scheduleKind: 'webhook',
+          destinationChannelId: channelId, taskTitle: 'Handle event', taskCriteria: ['Review event'],
+          assignee: { kind: 'agent', id: agent.id },
+        }),
+      });
+      const webhook = await created.json() as { routine: { id: string }; webhookSecret: string };
+      const acceptedBody = '{"delivery":"accepted"}';
+      const signature = `sha256=${createHmac('sha256', webhook.webhookSecret).update(acceptedBody).digest('hex')}`;
+      const accepted = await app.request(`/hooks/${webhook.routine.id}`, {
+        method: 'POST', headers: { 'content-type': 'application/json', 'x-yard-signature': signature }, body: acceptedBody,
+      }, { requestIP: '192.0.2.10' });
+      expect(accepted.status).toBe(202);
+
+      for (let index = 0; index < 55; index++) {
+        const rejected = await app.request(`/hooks/${webhook.routine.id}`, {
+          method: 'POST', headers: { 'content-type': 'application/json' }, body: `{"delivery":"rejected-${index}"}`,
+        }, { requestIP: `198.51.100.${index + 1}` });
+        expect(rejected.status).toBe(401);
+      }
+
+      const deliveries = await db.select().from(schema.webhookDeliveries).where(
+        eq(schema.webhookDeliveries.routineId, webhook.routine.id),
+      );
+      expect(deliveries.filter(({ status }) => status === 'rejected')).toHaveLength(50);
+      expect(deliveries.some(({ status, httpStatus }) => status === 'queued' && httpStatus === 202)).toBe(true);
+    } finally {
+      if (previousKey === undefined) delete process.env.SECRETS_KEY;
+      else process.env.SECRETS_KEY = previousKey;
     }
   });
 
