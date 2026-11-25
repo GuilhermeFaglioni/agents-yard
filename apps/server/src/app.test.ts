@@ -9,7 +9,7 @@ import {
   TeamError,
 } from '@agents-yard/engine';
 import type { FsResult } from '@agents-yard/protocol';
-import { and, desc, eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import { createApp } from './app';
 import { createAuth } from './auth';
 import { createBrowserRealtime } from './realtime/browser';
@@ -6634,6 +6634,48 @@ describe('server API', () => {
     await engine.maintenanceTick(now);
 
     expect(await db.select({ id: schema.routineEventOutbox.id }).from(schema.routineEventOutbox)).toEqual([{ id: recentId }]);
+  });
+
+  it('A8: delayed outbox retries persist and honor next_attempt_at', async () => {
+    const { db, engine, queue } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId, channelId, memberId } = await addMemberChannel(db, owner.user.id, { agent: true });
+    const [agent] = await db.select().from(schema.agents).where(eq(schema.agents.orgId, orgId));
+    if (!agent) throw new Error('fixture agent not found');
+    await engine.createRoutine({
+      name: 'Delayed outbox retry', owner: { kind: 'agent', id: agent.id }, createdByMemberId: memberId,
+      scheduleKind: 'app_event', destinationChannelId: channelId, taskTitle: 'Retry task', taskCriteria: ['Review'],
+      assignee: { kind: 'agent', id: agent.id }, eventFilter: { events: ['task.created'] },
+    });
+    const source = await engine.createTask({
+      orgId, author: { kind: 'member', memberId }, title: 'Retry event source', criteria: ['Done'],
+      assignee: { kind: 'agent', id: agent.id },
+    });
+    const [sourceEvent] = (await db.select().from(schema.routineEventOutbox)).filter(
+      (event) => event.eventType === 'task.created' && event.eventData.taskId === source.id,
+    );
+    if (!sourceEvent) throw new Error('Task event was not persisted');
+    const enqueue = queue.enqueue.bind(queue);
+    let taskRunAttempts = 0;
+    queue.enqueue = async (tx, job) => {
+      if (job.name === 'agent_run.execute') {
+        taskRunAttempts++;
+        if (taskRunAttempts === 1) throw new Error('temporary queue failure');
+      }
+      await enqueue(tx, job);
+    };
+    const now = new Date('2026-11-24T12:00:00.000Z');
+    await engine.maintenanceTick(now);
+    const retryData = await db.execute(sql`select next_attempt_at from routine_event_outbox where id = ${sourceEvent.id}`) as {
+      rows?: Array<{ next_attempt_at: Date | string | null }>;
+    };
+    const nextAttemptAt = retryData.rows?.[0]?.next_attempt_at;
+    expect(nextAttemptAt).not.toBeNull();
+    expect(taskRunAttempts).toBe(1);
+
+    await db.execute(sql`update routine_event_outbox set next_attempt_at = ${new Date(now.getTime() + 10 * 60_000)} where id = ${sourceEvent.id}`);
+    await engine.maintenanceTick(new Date(now.getTime() + 2 * 60_000));
+    expect(taskRunAttempts).toBe(1);
   });
 
   it('A8: matches a task assigned to an agent that belongs to the filtered team', async () => {
