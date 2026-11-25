@@ -1,0 +1,254 @@
+import '../testDom';
+import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
+import { QueryClient } from '@tanstack/react-query';
+import type { ChatApi } from '../chat/api';
+import { createFakeChat } from '../chat/fakes';
+import type { Realtime, RealtimeHandlers } from '../chat/realtime';
+import type { AgentDTO, RuleDTO } from '../chat/types';
+import { agentRulesKey, applyRuleEvent } from '../rules/cache';
+import { useTeamRealtime } from '../team/useTeamRealtime';
+import { Harness, T } from '../testShell';
+import { AgentRulesTab } from './AgentRulesTab';
+
+const { act, cleanup, fireEvent, render, waitFor, within } = await import(
+  '@testing-library/react'
+);
+const screen = within(document.body);
+beforeEach(() => localStorage.clear());
+afterEach(cleanup);
+
+const members = async () => [
+  { id: 'm1', name: 'Ana' },
+  { id: 'm2', name: 'Bia' },
+];
+const setup = async (
+  over: Partial<ChatApi> = {},
+  props: { isOwner?: boolean; memberId?: string } = {},
+  qc = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+) => {
+  const api = { ...createFakeChat().api, orgMembers: members, ...over } as ChatApi;
+  const agent = (await api.agents('o1')).find((a) => a.id === 'a3') as AgentDTO;
+  render(
+    <Harness shell={false} qc={qc}>
+      <AgentRulesTab
+        api={api}
+        orgId="o1"
+        agent={agent}
+        isOwner={props.isOwner ?? true}
+        memberId={props.memberId ?? 'm1'}
+      />
+    </Harness>,
+  );
+  return { api, qc };
+};
+const field = () =>
+  screen.getByLabelText(T('ruleNewLabel')) as HTMLTextAreaElement;
+const type = (el: HTMLElement, value: string) =>
+  fireEvent.change(el, { target: { value } });
+
+describe('A17 · aba Regras do agente', () => {
+  it('lista texto, autor, origem e data, com o contador x/50', async () => {
+    await setup();
+    expect(
+      await screen.findByText('Nunca rode `rm -rf` sem eu pedir.'),
+    ).toBeTruthy();
+    expect(screen.getByText('Ana')).toBeTruthy();
+    expect(screen.getByText('Bia')).toBeTruthy();
+    expect(screen.getByText(T('ruleSource_approval_denial'))).toBeTruthy();
+    expect(screen.getByText(T('ruleSource_human_message'))).toBeTruthy();
+    expect(screen.getByText(T('rulesCount', { n: 2, max: 50 }))).toBeTruthy();
+    expect(screen.getAllByRole('time')).toHaveLength(2);
+  });
+
+  it('qualquer membro adiciona (texto aparado) e o contador de caracteres anda', async () => {
+    const base = createFakeChat().api;
+    const createRule = mock(base.createRule);
+    await setup({ createRule } as Partial<ChatApi>, {
+      isOwner: false,
+      memberId: 'm3',
+    });
+    await screen.findByText('Responda sempre em português.');
+    expect(screen.getByText(T('ruleCounter', { n: 0 }))).toBeTruthy();
+    type(field(), '  Nunca faça deploy às sextas.  ');
+    expect(screen.getByText(T('ruleCounter', { n: 32 }))).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: T('ruleAdd') }));
+    await waitFor(() => expect(createRule).toHaveBeenCalled());
+    expect(createRule.mock.calls[0]?.slice(1)).toEqual([
+      'a3',
+      'Nunca faça deploy às sextas.',
+    ]);
+    expect(
+      await screen.findByText('Nunca faça deploy às sextas.'),
+    ).toBeTruthy();
+    expect(field().value).toBe('');
+  });
+
+  it('texto vazio ou acima de 500 caracteres desabilita "Adicionar"', async () => {
+    await setup();
+    await screen.findByText('Responda sempre em português.');
+    const add = screen.getByRole('button', {
+      name: T('ruleAdd'),
+    }) as HTMLButtonElement;
+    expect(add.disabled).toBe(true);
+    type(field(), 'x'.repeat(501));
+    expect(add.disabled).toBe(true);
+    expect(screen.getByRole('alert').textContent).toContain(
+      T('ruleOver', { n: 1 }),
+    );
+    type(field(), 'x'.repeat(500));
+    expect(add.disabled).toBe(false);
+  });
+
+  it('50/50: avisa o limite e desabilita adicionar', async () => {
+    const many: RuleDTO[] = Array.from({ length: 50 }, (_, i) => ({
+      id: `r${i}`,
+      agentId: 'a3',
+      text: `Regra ${i}`,
+      authorMemberId: 'm1',
+      source: 'human_message',
+      sourceId: null,
+      createdAt: '2026-11-20T12:00:00.000Z',
+      updatedAt: '2026-11-20T12:00:00.000Z',
+    }));
+    await setup({ agentRules: async () => many } as Partial<ChatApi>);
+    expect(await screen.findByText(T('rulesFull'))).toBeTruthy();
+    expect(field().disabled).toBe(true);
+    expect(
+      (screen.getByRole('button', { name: T('ruleAdd') }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+  });
+
+  it('só o dono ou o autor vê editar/apagar', async () => {
+    await setup({}, { isOwner: false, memberId: 'm2' });
+    await screen.findByText('Responda sempre em português.');
+    // Bia (m2) é autora de r2 e não de r1
+    expect(screen.getAllByRole('button', { name: T('ruleEdit') })).toHaveLength(
+      1,
+    );
+    expect(
+      screen.getAllByRole('button', { name: T('ruleDelete') }),
+    ).toHaveLength(1);
+  });
+
+  it('o dono edita e apaga qualquer regra', async () => {
+    const base = createFakeChat().api;
+    const updateRule = mock(base.updateRule);
+    const deleteRule = mock(base.deleteRule);
+    await setup({ updateRule, deleteRule } as Partial<ChatApi>);
+    await screen.findByText('Responda sempre em português.');
+    expect(screen.getAllByRole('button', { name: T('ruleEdit') })).toHaveLength(
+      2,
+    );
+    fireEvent.click(screen.getAllByRole('button', { name: T('ruleEdit') })[1] as HTMLElement);
+    const ta = screen.getByLabelText(T('ruleEditLabel')) as HTMLTextAreaElement;
+    expect(ta.value).toBe('Responda sempre em português.');
+    type(ta, 'Responda em pt-BR.');
+    fireEvent.click(screen.getByRole('button', { name: T('ruleSave') }));
+    await waitFor(() => expect(updateRule).toHaveBeenCalled());
+    expect(updateRule.mock.calls[0]?.slice(1)).toEqual([
+      'a3',
+      'r2',
+      'Responda em pt-BR.',
+    ]);
+    expect(await screen.findByText('Responda em pt-BR.')).toBeTruthy();
+    fireEvent.click(screen.getAllByRole('button', { name: T('ruleDelete') })[0] as HTMLElement);
+    fireEvent.click(
+      within(screen.getByRole('dialog')).getByRole('button', {
+        name: T('ruleDeleteConfirm'),
+      }),
+    );
+    await waitFor(() => expect(deleteRule).toHaveBeenCalled());
+    expect(deleteRule.mock.calls[0]?.slice(1)).toEqual(['a3', 'r1']);
+    await waitFor(() =>
+      expect(screen.queryByText('Nunca rode `rm -rf` sem eu pedir.')).toBeNull(),
+    );
+  });
+
+  it('403 do servidor vira aviso, não quebra a lista', async () => {
+    const base = createFakeChat().api;
+    const { ApiError } = await import('../chat/api');
+    await setup({
+      deleteRule: async () => {
+        throw new ApiError(403, 'forbidden');
+      },
+      updateRule: base.updateRule,
+    } as Partial<ChatApi>);
+    await screen.findByText('Responda sempre em português.');
+    fireEvent.click(screen.getAllByRole('button', { name: T('ruleDelete') })[0] as HTMLElement);
+    fireEvent.click(
+      within(screen.getByRole('dialog')).getByRole('button', {
+        name: T('ruleDeleteConfirm'),
+      }),
+    );
+    expect(await screen.findByText(T('ruleForbidden'))).toBeTruthy();
+    expect(screen.getByText('Responda sempre em português.')).toBeTruthy();
+  });
+
+  it('estado vazio e erro de carregamento', async () => {
+    await setup({ agentRules: async () => [] } as Partial<ChatApi>);
+    expect(await screen.findByText(T('rulesEmptyTitle'))).toBeTruthy();
+    cleanup();
+    await setup({
+      agentRules: async () => {
+        throw new Error('x');
+      },
+    } as Partial<ChatApi>);
+    expect(await screen.findByText(T('rulesLoadFailed'))).toBeTruthy();
+  });
+});
+
+describe('agent.rule.updated em tempo real', () => {
+  it('revalida só as regras do agente', async () => {
+    const qc = new QueryClient();
+    qc.setQueryData(agentRulesKey('o1', 'a3'), []);
+    qc.setQueryData(agentRulesKey('o1', 'a4'), []);
+    applyRuleEvent(qc, 'o1', {
+      type: 'agent.rule.updated',
+      agentId: 'a3',
+      ruleId: 'r1',
+    });
+    expect(qc.getQueryState(agentRulesKey('o1', 'a3'))?.isInvalidated).toBe(
+      true,
+    );
+    expect(qc.getQueryState(agentRulesKey('o1', 'a4'))?.isInvalidated).toBe(
+      false,
+    );
+  });
+
+  it('o evento chegando pelo realtime atualiza a lista aberta', async () => {
+    let handlers: RealtimeHandlers | undefined;
+    const realtime: Realtime = {
+      connect: (_o, h) => {
+        handlers = h;
+        return () => {};
+      },
+    };
+    const fake = createFakeChat();
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const api = { ...fake.api, orgMembers: members } as ChatApi;
+    const agent = (await api.agents('o1')).find((a) => a.id === 'a3') as AgentDTO;
+    const Live = () => {
+      useTeamRealtime(realtime, 'o1');
+      return (
+        <AgentRulesTab api={api} orgId="o1" agent={agent} isOwner memberId="m1" />
+      );
+    };
+    render(
+      <Harness shell={false} qc={qc}>
+        <Live />
+      </Harness>,
+    );
+    await screen.findByText('Responda sempre em português.');
+    await api.createRule('o1', 'a3', 'Regra vinda de outra aba.');
+    expect(screen.queryByText('Regra vinda de outra aba.')).toBeNull();
+    act(() =>
+      handlers?.onEvent({
+        type: 'agent.rule.updated',
+        agentId: 'a3',
+        ruleId: 'rx',
+      }),
+    );
+    expect(await screen.findByText('Regra vinda de outra aba.')).toBeTruthy();
+  });
+});
