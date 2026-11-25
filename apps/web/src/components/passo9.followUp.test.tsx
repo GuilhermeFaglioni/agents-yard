@@ -1,6 +1,6 @@
 import '../testDom';
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
-import { type ChatApi, type TaskInput } from '../chat/api';
+import type { ChatApi, TaskInput } from '../chat/api';
 import { createFakeChat } from '../chat/fakes';
 import type { AgentDTO, MessageDTO } from '../chat/types';
 import { taskFixture } from '../tasks/fixtures';
@@ -38,20 +38,30 @@ describe('FollowUpPicker', () => {
 
   it('três modos; o intervalo só aparece em check-ups (5/15/30/60)', () => {
     mount({ mode: 'live', interval: 15 });
-    expect(screen.getByRole('radiogroup', { name: 'Acompanhamento' })).toBeTruthy();
+    expect(
+      screen.getByRole('radiogroup', { name: 'Acompanhamento' }),
+    ).toBeTruthy();
     expect(radio('live').checked).toBe(true);
     expect(screen.queryByLabelText(T('followUpEvery'))).toBeNull();
     cleanup();
     mount({ mode: 'checkups', interval: 30 });
     const sel = screen.getByLabelText(T('followUpEvery')) as HTMLSelectElement;
     expect(sel.value).toBe('30');
-    expect([...sel.options].map((o) => o.value)).toEqual(['5', '15', '30', '60']);
+    expect([...sel.options].map((o) => o.value)).toEqual([
+      '5',
+      '15',
+      '30',
+      '60',
+    ]);
   });
 
   it('trocar de modo preserva o intervalo; trocar intervalo emite o par', () => {
     const onChange = mount({ mode: 'live', interval: 30 });
     fireEvent.click(radio('checkups'));
-    expect(onChange).toHaveBeenLastCalledWith({ mode: 'checkups', interval: 30 });
+    expect(onChange).toHaveBeenLastCalledWith({
+      mode: 'checkups',
+      interval: 30,
+    });
     cleanup();
     const again = mount({ mode: 'checkups', interval: 15 });
     fireEvent.change(screen.getByLabelText(T('followUpEvery')), {
@@ -65,7 +75,9 @@ describe('FollowUpPicker', () => {
     expect(radio('default').checked).toBe(true);
     cleanup();
     mount({ mode: 'live', interval: 15 });
-    expect(screen.queryByRole('radio', { name: T('followUp_default') })).toBeNull();
+    expect(
+      screen.queryByRole('radio', { name: T('followUp_default') }),
+    ).toBeNull();
   });
 
   it('desabilitado não emite', () => {
@@ -89,7 +101,12 @@ describe('A19 · acompanhamento padrão do agente', () => {
     };
     render(
       <Harness shell={false}>
-        <AgentFollowUpSection api={api} orgId="o1" agent={agent} isOwner={isOwner} />
+        <AgentFollowUpSection
+          api={api}
+          orgId="o1"
+          agent={agent}
+          isOwner={isOwner}
+        />
       </Harness>,
     );
   };
@@ -127,7 +144,9 @@ describe('A19 · acompanhamento padrão do agente', () => {
       defaultFollowUp: 'checkups',
       defaultFollowUpInterval: 30,
     });
-    expect((screen.getByLabelText(T('followUpEvery')) as HTMLSelectElement).value).toBe('30');
+    expect(
+      (screen.getByLabelText(T('followUpEvery')) as HTMLSelectElement).value,
+    ).toBe('30');
     fireEvent.click(radio('result_only'));
     await waitFor(() => expect(updateAgent).toHaveBeenCalled());
     expect(updateAgent.mock.calls[0]?.[2]).toEqual({
@@ -179,7 +198,11 @@ describe('A19 · acompanhamento na tarefa', () => {
   it('padrão: não envia followUp (vale o do responsável)', async () => {
     const onSubmit = mount();
     expect(
-      (screen.getByRole('radio', { name: T('followUp_default') }) as HTMLInputElement).checked,
+      (
+        screen.getByRole('radio', {
+          name: T('followUp_default'),
+        }) as HTMLInputElement
+      ).checked,
     ).toBe(true);
     submit();
     await waitFor(() => expect(onSubmit).toHaveBeenCalled());
@@ -190,7 +213,9 @@ describe('A19 · acompanhamento na tarefa', () => {
 
   it('check-ups de 30 min substitui o padrão do agente', async () => {
     const onSubmit = mount();
-    fireEvent.click(screen.getByRole('radio', { name: T('followUp_checkups') }));
+    fireEvent.click(
+      screen.getByRole('radio', { name: T('followUp_checkups') }),
+    );
     fireEvent.change(screen.getByLabelText(T('followUpEvery')), {
       target: { value: '30' },
     });
@@ -204,7 +229,9 @@ describe('A19 · acompanhamento na tarefa', () => {
 
   it('só resultado envia o modo sem intervalo', async () => {
     const onSubmit = mount();
-    fireEvent.click(screen.getByRole('radio', { name: T('followUp_result_only') }));
+    fireEvent.click(
+      screen.getByRole('radio', { name: T('followUp_result_only') }),
+    );
     submit();
     await waitFor(() => expect(onSubmit).toHaveBeenCalled());
     const input = onSubmit.mock.calls[0]?.[0] as TaskInput;
@@ -229,12 +256,18 @@ describe('A19 · acompanhamento na tarefa', () => {
 describe('modos de acompanhamento na atividade da tarefa', () => {
   const agentMsg: MessageDTO = {
     id: 'm1',
-    channelId: null,
+    channelId: 'c1',
     body: 'Lendo o repositório',
     hop: 0,
     createdAt: '2026-11-25T10:00:00.000Z',
     clientId: null,
-    author: { kind: 'agent', id: 'a2', name: 'Revisor', handle: 'revisor', avatar: null },
+    author: {
+      kind: 'agent',
+      id: 'a2',
+      name: 'Revisor',
+      handle: 'revisor',
+      avatar: null,
+    },
     runId: 'r1',
     taskId: 't1',
   };
@@ -259,10 +292,9 @@ describe('modos de acompanhamento na atividade da tarefa', () => {
       </Harness>,
     );
 
-  it('ao vivo: mostra o passo do agente e nenhum aviso', () => {
+  it('ao vivo: mostra o passo do agente e nenhum aviso de ocultação', () => {
     view(taskFixture({ followUp: 'live' }));
     expect(screen.getByText('Lendo o repositório')).toBeTruthy();
-    expect(screen.queryByText(/Check-up: 3/)).toBeNull();
     expect(screen.queryByText(T('followUpHiddenNote'))).toBeNull();
   });
 

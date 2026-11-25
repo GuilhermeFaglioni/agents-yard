@@ -30,7 +30,7 @@ const field = () =>
 
 describe('A18 · "Lembrar como regra" ao negar', () => {
   it('negar sem marcar envia só a decisão', async () => {
-    const onDecide = mock(async () => {});
+    const onDecide = mock(async (..._a: unknown[]) => {});
     render(
       <Harness shell={false}>
         <ApprovalCard approval={approval()} onDecide={onDecide} />
@@ -44,19 +44,21 @@ describe('A18 · "Lembrar como regra" ao negar', () => {
   });
 
   it('marcar abre o campo pré-preenchido e editável, e envia o texto com a negação', async () => {
-    const onDecide = mock(async () => {});
+    const onDecide = mock(async (..._a: unknown[]) => {});
     render(
       <Harness shell={false}>
         <ApprovalCard approval={approval()} onDecide={onDecide} />
       </Harness>,
     );
     fireEvent.click(screen.getByRole('button', { name: T('deny') }));
-    fireEvent.click(screen.getByRole('switch', { name: T('rememberRuleLabel') }));
+    fireEvent.click(
+      screen.getByRole('switch', { name: T('rememberRuleLabel') }),
+    );
     expect(field().value).toContain('rm -rf ./dist ./cache');
     fireEvent.change(field(), {
       target: { value: '  Nunca rode `rm -rf` sem eu pedir.  ' },
     });
-    expect(screen.getByText(T('ruleCounter', { n: 32 }))).toBeTruthy();
+    expect(screen.getByText(T('ruleCounter', { n: 33 }))).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: T('denyConfirm') }));
     await waitFor(() => expect(onDecide).toHaveBeenCalled());
     expect(onDecide.mock.calls[0]).toEqual([
@@ -69,11 +71,16 @@ describe('A18 · "Lembrar como regra" ao negar', () => {
   it('regra vazia ou acima de 500 caracteres bloqueia a confirmação', () => {
     render(
       <Harness shell={false}>
-        <ApprovalCard approval={approval()} onDecide={mock(async () => {})} />
+        <ApprovalCard
+          approval={approval()}
+          onDecide={mock(async (..._a: unknown[]) => {})}
+        />
       </Harness>,
     );
     fireEvent.click(screen.getByRole('button', { name: T('deny') }));
-    fireEvent.click(screen.getByRole('switch', { name: T('rememberRuleLabel') }));
+    fireEvent.click(
+      screen.getByRole('switch', { name: T('rememberRuleLabel') }),
+    );
     const ok = screen.getByRole('button', {
       name: T('denyConfirm'),
     }) as HTMLButtonElement;
@@ -87,7 +94,7 @@ describe('A18 · "Lembrar como regra" ao negar', () => {
   });
 
   it('Cancelar volta aos botões sem decidir', () => {
-    const onDecide = mock(async () => {});
+    const onDecide = mock(async (..._a: unknown[]) => {});
     render(
       <Harness shell={false}>
         <ApprovalCard approval={approval()} onDecide={onDecide} />
@@ -111,9 +118,13 @@ describe('A18 · "Lembrar como regra" ao negar', () => {
       </Harness>,
     );
     fireEvent.click(screen.getByRole('button', { name: T('deny') }));
-    fireEvent.click(screen.getByRole('switch', { name: T('rememberRuleLabel') }));
+    fireEvent.click(
+      screen.getByRole('switch', { name: T('rememberRuleLabel') }),
+    );
     fireEvent.click(screen.getByRole('button', { name: T('denyConfirm') }));
-    await waitFor(() => expect(screen.getByText(T('ruleRemembered'))).toBeTruthy());
+    await waitFor(() =>
+      expect(screen.queryByText(T('ruleRemembered'))).toBeNull(),
+    );
     rerender(
       <Harness shell={false}>
         <ApprovalCard
@@ -123,6 +134,7 @@ describe('A18 · "Lembrar como regra" ao negar', () => {
         />
       </Harness>,
     );
+    expect(screen.getByText(T('ruleRemembered'))).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: T('ruleSeeRules') }));
     expect(onOpenRules).toHaveBeenCalledWith('a3');
   });
@@ -139,7 +151,7 @@ describe('cartão do pedido add_rule', () => {
     });
 
   it('mostra o texto exato que será salvo, com aprovar e negar', async () => {
-    const onDecide = mock(async () => {});
+    const onDecide = mock(async (..._a: unknown[]) => {});
     render(
       <Harness shell={false}>
         <ApprovalCard approval={addRule()} onDecide={onDecide} />
@@ -154,18 +166,22 @@ describe('cartão do pedido add_rule', () => {
       'Responda sempre em português.',
     );
     fireEvent.click(screen.getByRole('button', { name: T('approve') }));
-    await waitFor(() => expect(onDecide).toHaveBeenCalledWith('ap2', 'approve'));
+    await waitFor(() =>
+      expect(onDecide).toHaveBeenCalledWith('ap2', 'approve'),
+    );
   });
 
   it('negar o pedido não oferece "Lembrar como regra"', async () => {
-    const onDecide = mock(async () => {});
+    const onDecide = mock(async (..._a: unknown[]) => {});
     render(
       <Harness shell={false}>
         <ApprovalCard approval={addRule()} onDecide={onDecide} />
       </Harness>,
     );
     fireEvent.click(screen.getByRole('button', { name: T('deny') }));
-    expect(screen.queryByRole('switch', { name: T('rememberRuleLabel') })).toBeNull();
+    expect(
+      screen.queryByRole('switch', { name: T('rememberRuleLabel') }),
+    ).toBeNull();
     await waitFor(() => expect(onDecide).toHaveBeenCalledWith('ap2', 'deny'));
   });
 
@@ -199,7 +215,7 @@ describe('responder a uma pergunta do agente com "Lembrar como regra"', () => {
   });
 
   it('envia a resposta e a regra (texto da resposta, editável)', async () => {
-    const onAnswer = mock(async () => {});
+    const onAnswer = mock(async (..._a: unknown[]) => {});
     render(
       <Harness shell={false}>
         <QuestionCard question={question()} onAnswer={onAnswer} />
@@ -208,7 +224,9 @@ describe('responder a uma pergunta do agente com "Lembrar como regra"', () => {
     fireEvent.change(screen.getByLabelText(T('answerLabel')), {
       target: { value: 'Use bun' },
     });
-    fireEvent.click(screen.getByRole('switch', { name: T('rememberRuleLabel') }));
+    fireEvent.click(
+      screen.getByRole('switch', { name: T('rememberRuleLabel') }),
+    );
     fireEvent.change(screen.getByLabelText(T('ruleDenyFieldLabel')), {
       target: { value: 'Sempre use bun, nunca npm.' },
     });
@@ -222,7 +240,7 @@ describe('responder a uma pergunta do agente com "Lembrar como regra"', () => {
   });
 
   it('sem marcar, responde como antes', async () => {
-    const onAnswer = mock(async () => {});
+    const onAnswer = mock(async (..._a: unknown[]) => {});
     render(
       <Harness shell={false}>
         <QuestionCard question={question()} onAnswer={onAnswer} />
