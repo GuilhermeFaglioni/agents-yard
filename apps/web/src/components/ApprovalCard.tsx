@@ -3,31 +3,64 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ApprovalDTO } from '../chat/types';
 import { parseMcpApproval } from '../connections/model';
+import { parseAddRule } from '../rules/addRule';
+import { oneLine, ruleProblem } from '../rules/text';
 import { Button } from '../ui/Button';
+import { Switch } from '../ui/Switch';
 import { Tag } from '../ui/Tag';
+import { RuleField } from './RuleField';
 
 export function ApprovalCard({
   approval,
   error,
   onDecide,
   onOpenMcpSettings,
+  onOpenRules,
 }: {
   approval: ApprovalDTO;
-  error?: 'forbidden' | 'failed' | undefined;
-  onDecide: (id: string, decision: 'approve' | 'deny') => void | Promise<void>;
+  error?: 'forbidden' | 'failed' | 'ruleLimit' | undefined;
+  onDecide: (
+    id: string,
+    decision: 'approve' | 'deny',
+    opts?: { rememberRule: string },
+  ) => unknown;
   /** Aprovação de MCP: link "Configurações → MCPs" nos detalhes. */
   onOpenMcpSettings?: (() => void) | undefined;
+  /** "Ver regras" depois de negar com "Lembrar como regra": abre a aba Regras do agente. */
+  onOpenRules?: ((agentId: string) => void) | undefined;
 }) {
   const { t } = useTranslation();
   const [busy, setBusy] = useState(false);
   const [more, setMore] = useState(false);
+  const [denying, setDenying] = useState(false);
+  const [remember, setRemember] = useState(false);
+  const [rule, setRule] = useState('');
+  // intenção de lembrar: o cartão só afirma "regra salva" quando a negação chega como `denied`
+  const [wantedRule, setWantedRule] = useState(false);
   const pending = approval.status === 'pending';
-  const decide = (d: 'approve' | 'deny') => {
+  const addRule = parseAddRule(approval);
+  const decide = (d: 'approve' | 'deny', opts?: { rememberRule: string }) => {
     setBusy(true);
     // Volta a habilitar quando a ação termina (inclusive se o reload após 409 falhar).
-    void Promise.resolve(onDecide(approval.id, d)).finally(() =>
-      setBusy(false),
+    const call = opts
+      ? onDecide(approval.id, d, opts)
+      : onDecide(approval.id, d);
+    void Promise.resolve(call).finally(() => setBusy(false));
+  };
+  const startDeny = () => {
+    // pedido add_rule: negar é só não salvar; não há o que "lembrar"
+    if (addRule) return decide('deny');
+    setRule(
+      t('ruleDenyPrefill', {
+        what: oneLine(approval.detail || approval.title, 400),
+      }),
     );
+    setDenying(true);
+  };
+  const confirmDeny = () => {
+    const text = rule.trim();
+    setWantedRule(remember);
+    decide('deny', remember ? { rememberRule: text } : undefined);
   };
   const who = approval.decidedBy?.name;
   const mcp = parseMcpApproval(approval);
@@ -37,13 +70,24 @@ export function ApprovalCard({
       aria-labelledby={`appr-${approval.id}`}
     >
       {pending && <Tag tone="warn">{t('approvalHeading')}</Tag>}
+      {addRule && <Tag tone="accent">{t('addRuleBadge')}</Tag>}
       {mcp && (
         <Tag tone="accent">{t('approvalMcpBadge', { server: mcp.server })}</Tag>
       )}
       <h4 id={`appr-${approval.id}`}>
         <ShieldAlert size={16} aria-hidden="true" /> {approval.title}
       </h4>
-      {mcp ? (
+      {addRule ? (
+        <>
+          <blockquote
+            className="ay-card-detail add-rule"
+            data-testid="add-rule-text"
+          >
+            {addRule.text}
+          </blockquote>
+          {pending && <p className="ay-card-more">{t('addRuleNote')}</p>}
+        </>
+      ) : mcp ? (
         <p className="ay-card-detail mcp">
           <code>{`${mcp.server} › ${mcp.tool}`}</code>
         </p>
@@ -52,10 +96,55 @@ export function ApprovalCard({
       )}
       {pending && error && (
         <div className="ay-msg-status failed" role="alert">
-          {error === 'forbidden' ? t('approvalForbidden') : t('actionFailed')}
+          {error === 'forbidden'
+            ? t('approvalForbidden')
+            : error === 'ruleLimit'
+              ? t('ruleLimitReached')
+              : t('actionFailed')}
         </div>
       )}
-      {pending ? (
+      {pending && denying ? (
+        <div className="ay-deny-form">
+          <div className="ay-swrow">
+            <div>
+              <span id={`rem-${approval.id}`}>{t('rememberRuleLabel')}</span>
+              <small>{t('rememberRuleHint')}</small>
+            </div>
+            <Switch
+              labelledBy={`rem-${approval.id}`}
+              checked={remember}
+              onChange={setRemember}
+              autoFocus
+            />
+          </div>
+          {remember && (
+            <RuleField
+              label={t('ruleDenyFieldLabel')}
+              value={rule}
+              onChange={setRule}
+              autoFocus
+            />
+          )}
+          <div className="ay-card-actions">
+            <Button
+              variant="danger"
+              disabled={
+                (busy && !error) || (remember && ruleProblem(rule) !== null)
+              }
+              onClick={confirmDeny}
+            >
+              {t('denyConfirm')}
+            </Button>
+            <Button
+              variant="ghost"
+              disabled={busy && !error}
+              onClick={() => setDenying(false)}
+            >
+              {t('ruleDenyCancel')}
+            </Button>
+          </div>
+        </div>
+      ) : pending ? (
         <>
           <div className="ay-card-actions">
             <Button
@@ -68,7 +157,7 @@ export function ApprovalCard({
             <Button
               variant="secondary"
               disabled={busy && !error}
-              onClick={() => decide('deny')}
+              onClick={startDeny}
             >
               {t('deny')}
             </Button>
@@ -118,6 +207,20 @@ export function ApprovalCard({
               ? t('approvalApproved')
               : t('approvalDenied')}
           {who && ` · ${t('byPerson', { name: who })}`}
+        </p>
+      )}
+      {approval.status === 'denied' && wantedRule && (
+        <p className="ay-card-result">
+          <span aria-hidden="true">📌</span> {t('ruleRemembered')}{' '}
+          {onOpenRules && (
+            <button
+              type="button"
+              className="ay-lnk"
+              onClick={() => onOpenRules(approval.agentId)}
+            >
+              {t('ruleSeeRules')}
+            </button>
+          )}
         </p>
       )}
     </section>

@@ -201,7 +201,11 @@ export type {
   ToolDef,
   TurnCtx,
 } from './gateway/gateway';
-export { createToolGateway, GatewayError } from './gateway/gateway';
+export {
+  approvalToolFields,
+  createToolGateway,
+  GatewayError,
+} from './gateway/gateway';
 export { actionHash } from './gateway/hash';
 export type { Decision, Evaluation } from './gateway/policy';
 export { evaluate } from './gateway/policy';

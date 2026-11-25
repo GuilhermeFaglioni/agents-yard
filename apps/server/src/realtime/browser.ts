@@ -11,7 +11,7 @@ import type {
   TaskEventDTO,
   TeamDTO,
 } from '@agents-yard/engine';
-import { TeamError } from '@agents-yard/engine';
+import { approvalToolFields, TeamError } from '@agents-yard/engine';
 import { and, eq } from 'drizzle-orm';
 import type { createAuth } from '../auth';
 import { createMemoryEventBus, type EventBus } from './events';
@@ -603,6 +603,19 @@ export function createBrowserRealtime({
         );
         return;
       }
+      if (reference.type === 'agent.rule.updated') {
+        // só ids: a web revalida a lista de regras do agente (R14)
+        await enqueue(`org:${reference.orgId}`, async () =>
+          sendToOrg(reference.orgId, async () =>
+            JSON.stringify({
+              type: reference.type,
+              agentId: reference.agentId,
+              ruleId: reference.ruleId,
+            }),
+          ),
+        );
+        return;
+      }
       if (
         reference.type === 'team.updated' ||
         reference.type === 'team.deleted'
@@ -722,21 +735,14 @@ export function createBrowserRealtime({
                 );
               const message = await engine.loadMessage(reference.messageId);
               if (!task || !message) return '';
-              if (
-                task.followUp === 'checkups' &&
-                !(message.author.kind === 'system' && message.metadata?.checkup === true) &&
-                !(
-                  message.author.kind === 'system' &&
-                  ['done', 'blocked', 'canceled'].includes(task.status)
-                )
-              )
+              // espelha `hiddenByFollowUp` do web: checkups oculta só as mensagens do agente;
+              // result_only oculta também os check-ups. Âncora, resultado e impedimento (sistema) passam.
+              if (task.followUp === 'checkups' && message.author.kind !== 'system')
                 return '';
               if (
                 task.followUp === 'result_only' &&
-                !(
-                  message.author.kind === 'system' &&
-                  ['done', 'blocked', 'canceled'].includes(task.status)
-                )
+                (message.author.kind !== 'system' ||
+                  message.metadata?.checkup === true)
               )
                 return '';
               return JSON.stringify({ type: reference.type, message });
@@ -782,6 +788,7 @@ export function createBrowserRealtime({
                 taskId,
                 title: approval.title,
                 detail: approval.detail,
+                ...(await approvalToolFields(db, approval)),
                 status: approval.status,
                 decidedBy: approval.decidedByMemberId
                   ? {
@@ -901,6 +908,7 @@ export function createBrowserRealtime({
                 taskId: reference.taskId,
                 title: a.title,
                 detail: a.detail,
+                ...(await approvalToolFields(db, a)),
                 status: a.status,
                 decidedBy: a.decidedByMemberId
                   ? { id: a.decidedByMemberId, name: row.memberName ?? '' }

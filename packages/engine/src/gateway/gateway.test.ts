@@ -39,6 +39,25 @@ it('A10: add_rule only creates one pending approval per run and persists on appr
   } finally { await f.close(); }
 });
 
+it('passo 9 fix-web: approval DTO carries toolName and structured addRule from the stored input', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f);
+    await f.db.update(schema.agents).set({ name: 'Time: Dev' }).where(eq(schema.agents.id, ctx.agentId));
+    const published: Array<{ type: string; approval?: Record<string, unknown> }> = [];
+    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish(e: never) { published.push(e); } } });
+    await gateway.call(ctx, { name: 'add_rule', input: { text: '  Use: colons freely.  ' } });
+    const created = published.find((e) => e.type === 'approval.updated')?.approval;
+    expect(created).toMatchObject({
+      toolName: 'add_rule',
+      addRule: { agentId: ctx.agentId, agentName: 'Time: Dev', text: 'Use: colons freely.' },
+    });
+    const [row] = await f.db.select().from(schema.approvals).where(eq(schema.approvals.runId, ctx.runId));
+    const denied = await gateway.decideApproval({ orgId: f.orgId, approvalId: must(row).id, memberId: f.memberId, decision: 'deny' });
+    expect(denied).toMatchObject({ toolName: 'add_rule', addRule: { text: 'Use: colons freely.' } });
+  } finally { await f.close(); }
+});
+
 it('passo 9 re-review: bypass phrasings create approvals without storing rules', async () => {
   const f = await createEngineFixture();
   try {
@@ -94,7 +113,7 @@ it('passo 9 re-review: add_rule enforces the rule limit when approval is granted
       approvalId: must(approval).id,
       memberId: f.memberId,
       decision: 'approve',
-    })).rejects.toThrow('50 rule limit');
+    })).rejects.toMatchObject({ code: 'RuleLimit', message: expect.stringContaining('50 rule limit') });
     expect(await f.db.select().from(schema.agentRules).where(eq(schema.agentRules.agentId, ctx.agentId))).toHaveLength(50);
     expect(await f.db.select().from(schema.approvals).where(eq(schema.approvals.id, must(approval).id))).toMatchObject([{ status: 'pending' }]);
   } finally { await f.close(); }

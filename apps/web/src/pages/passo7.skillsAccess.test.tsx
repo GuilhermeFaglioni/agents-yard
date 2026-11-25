@@ -157,32 +157,21 @@ describe('Aba Skills do agente', () => {
     fireEvent.click(screen.getByRole('tab', { name: T('agentPanelSkills') }));
   };
 
-  it('dono vê “＋ Nova skill” e o modal abre com o agente preselecionado', async () => {
+  it('dono vê “＋ Nova skill”; o modal do agente cria a skill já ligada a ele (passo 9)', async () => {
     const api = createFakeChat().api;
     const createSkill = mock(api.createSkill);
     await open({}, { ...api, createSkill } as ChatApi);
     fireEvent.click(await screen.findByText(`＋ ${T('skillNew')}`));
     const dlg = await screen.findByRole('dialog');
-    expect(
-      (
-        within(dlg).getByRole('radio', {
-          name: T('skillScopeAgents'),
-        }) as HTMLInputElement
-      ).checked,
-    ).toBe(true);
-    expect(
-      (within(dlg).getByLabelText('@teste') as HTMLInputElement).checked,
-    ).toBe(true);
-    expect(
-      (within(dlg).getByLabelText('@revisor') as HTMLInputElement).checked,
-    ).toBe(false);
-    fireEvent.change(within(dlg).getByLabelText(T('skillName')), {
-      target: { value: 'nova' },
+    fireEvent.click(
+      within(dlg).getByRole('radio', { name: T('skillModeEditor') }),
+    );
+    fireEvent.change(within(dlg).getByLabelText(T('skillMdLabel')), {
+      target: {
+        value: '---\nname: nova\ndescription: Quando precisar\n---\nCorpo',
+      },
     });
-    fireEvent.change(within(dlg).getByLabelText(T('skillWhen')), {
-      target: { value: 'Quando precisar' },
-    });
-    fireEvent.click(within(dlg).getByText(T('skillCreate')));
+    fireEvent.click(within(dlg).getByText(T('skillCreateAgent')));
     await waitFor(() => expect(createSkill).toHaveBeenCalled());
     expect(createSkill.mock.calls[0]?.[1]).toMatchObject({
       name: 'nova',
@@ -190,6 +179,22 @@ describe('Aba Skills do agente', () => {
       agentIds: ['a3'],
       teamIds: [],
     });
+  });
+
+  it('o modal do agente importa o ZIP já ligado ao agente (passo 9)', async () => {
+    const api = createFakeChat().api;
+    const importSkillZip = mock(api.importSkillZip);
+    await open({}, { ...api, importSkillZip } as ChatApi);
+    fireEvent.click(await screen.findByText(`＋ ${T('skillNew')}`));
+    const dlg = await screen.findByRole('dialog');
+    const zip = new File(['zip'], 'subida.zip', { type: 'application/zip' });
+    fireEvent.change(within(dlg).getByLabelText(T('skillPickZip')), {
+      target: { files: [zip] },
+    });
+    await waitFor(() => expect(importSkillZip).toHaveBeenCalled());
+    expect(importSkillZip.mock.calls[0]?.[2]).toEqual(['a3']);
+    const created = (await api.skills('o1')).find((s) => s.name === 'subida');
+    expect(created?.agentIds).toEqual(['a3']);
   });
 
   it('“Gerenciar skills” aponta para /settings?tab=skills e chama onManageSkills', async () => {
@@ -218,8 +223,8 @@ describe('Aba Skills do agente', () => {
     fireEvent.click(screen.getByText(`＋ ${T('skillsCreateFirst')}`));
     const dlg = await screen.findByRole('dialog');
     expect(
-      (within(dlg).getByLabelText('@teste') as HTMLInputElement).checked,
-    ).toBe(true);
+      within(dlg).getByRole('radio', { name: T('skillModeUpload') }),
+    ).toBeTruthy();
   });
 
   it('vazio (não-dono): “peça ao dono”, sem botão', async () => {

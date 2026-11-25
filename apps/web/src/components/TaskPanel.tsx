@@ -16,6 +16,7 @@ import type {
   TeamDTO,
 } from '../chat/types';
 import { useTaskFeed } from '../tasks/feedContext';
+import { followUpOf, hiddenByFollowUp, isCheckup } from '../tasks/followUp';
 import {
   criterionView,
   isClosed,
@@ -194,6 +195,12 @@ export function TaskDetailView(p: TaskDetailProps) {
           <small>{t('taskVerifier')}</small>
         </span>
       </div>
+      <div className="ay-k">{t('followUpTaskRow')}</div>
+      <p className="ay-panel-hint">
+        {t(`followUp_${followUpOf(task).mode}`)}
+        {followUpOf(task).mode === 'checkups' &&
+          ` · ${t('followUpMinutes', { n: followUpOf(task).interval })}`}
+      </p>
 
       <div className="ay-k">
         {task.subtasks.length > 0
@@ -382,6 +389,7 @@ export function TaskActivityView({
   events,
   feed,
   taskId,
+  task,
   agentName,
   liveRun,
   onOpenChannel,
@@ -389,6 +397,8 @@ export function TaskActivityView({
   events: TaskEventDTO[];
   feed: TaskFeed;
   taskId: string;
+  /** Acompanhamento da tarefa: em check-ups/só resultado o chat esconde passos; os detalhes continuam inteiros. */
+  task?: Pick<TaskDTO, 'followUp' | 'followUpInterval'> | undefined;
   agentName: (agentId: string) => string;
   /** Execução em curso (da árvore); sem ela, vale a do feed. */
   liveRun?: Pick<RunDTO, 'agentId' | 'status'> | undefined;
@@ -439,13 +449,21 @@ export function TaskActivityView({
       ),
     })),
     ...(feed[taskId]?.messages ?? [])
-      .filter((m) => m.author.kind === 'agent')
+      .filter(
+        (m) =>
+          (m.author.kind === 'agent' || isCheckup(m)) &&
+          !hiddenByFollowUp(m, task),
+      )
       .map((m) => ({
         key: `m${m.id}`,
         at: m.createdAt,
         node: (
           <>
-            <b>{m.author.kind === 'agent' ? m.author.name : ''}</b>
+            <b>
+              {m.author.kind === 'agent'
+                ? m.author.name
+                : t('checkupBadge', { n: followUpOf(task ?? {}).interval })}
+            </b>
             <Markdown text={m.body} />
           </>
         ),
@@ -454,6 +472,11 @@ export function TaskActivityView({
   const live = liveRun ?? liveRunOf(feed, taskId);
   return (
     <div className="ay-tl">
+      {followUpOf(task ?? {}).mode !== 'live' && (
+        <div className="ay-strip" role="note">
+          <span aria-hidden="true">🔕</span> {t('followUpHiddenNote')}
+        </div>
+      )}
       {items.length === 0 && !live && (
         <p className="ay-panel-hint">{t('taskActivityEmpty')}</p>
       )}
@@ -585,6 +608,7 @@ export function TaskPanel({
           events={events}
           feed={fullFeed}
           taskId={task.id}
+          task={task}
           agentName={(id) => agents.find((a) => a.id === id)?.name ?? '…'}
           liveRun={liveRunOfTree(tree.data?.runs, task.id)}
           onOpenChannel={onSeeConversation}

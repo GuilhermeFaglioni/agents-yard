@@ -38,6 +38,10 @@ export type ApprovalDTO = {
   taskId: string | null;
   title: string;
   detail: string;
+  /** Ferramenta que pediu a aprovação; `add_rule` traz também `addRule` (R10). */
+  toolName: string;
+  /** Só em `add_rule`: o texto exato guardado no pedido; a web nunca lê o título para isso. */
+  addRule?: { agentId: string; agentName: string; text: string };
   status: ApprovalStatus;
   decidedBy: { id: string; name: string } | null;
   expiresAt: string;
@@ -1020,6 +1024,7 @@ export class GatewayError extends Error {
       | 'Forbidden'
       | 'NotFound'
       | 'Conflict'
+      | 'RuleLimit'
       | 'ValidationError',
     message: string,
   ) {
@@ -1143,6 +1148,36 @@ async function insertStep(
   });
 }
 
+/**
+ * Campos estruturais do DTO de aprovação: `toolName` e, em `add_rule`, `addRule` com o texto salvo no pedido
+ * (`input.text`, já aparado na criação). Compartilhado por todas as rotas/eventos que montam o DTO.
+ */
+export async function approvalToolFields(
+  db: Db,
+  row: Pick<
+    typeof schema.approvals.$inferSelect,
+    'toolName' | 'input' | 'agentId' | 'orgId'
+  >,
+): Promise<Pick<ApprovalDTO, 'toolName' | 'addRule'>> {
+  if (row.toolName !== 'add_rule') return { toolName: row.toolName };
+  const data = asRecord(row.input);
+  const text = typeof data.text === 'string' ? data.text : null;
+  if (text === null) return { toolName: row.toolName };
+  const [agent] = await db
+    .select({ name: schema.agents.name })
+    .from(schema.agents)
+    .where(
+      and(
+        eq(schema.agents.orgId, row.orgId),
+        eq(schema.agents.id, row.agentId),
+      ),
+    );
+  return {
+    toolName: row.toolName,
+    addRule: { agentId: row.agentId, agentName: agent?.name ?? '', text },
+  };
+}
+
 async function approvalDTO(
   db: Db,
   row: typeof schema.approvals.$inferSelect,
@@ -1168,6 +1203,7 @@ async function approvalDTO(
     taskId: run?.taskId ?? null,
     title: row.title,
     detail: row.detail,
+    ...(await approvalToolFields(db, row)),
     status: row.status as ApprovalStatus,
     decidedBy,
     expiresAt: row.expiresAt.toISOString(),
@@ -4161,7 +4197,7 @@ export function createToolGateway(deps: {
           );
         if ((count?.count ?? 0) >= 50)
           throw new GatewayError(
-            'ValidationError',
+            'RuleLimit',
             'Agent has reached the 50 rule limit',
           );
         ruleId = newId();
@@ -4206,7 +4242,7 @@ export function createToolGateway(deps: {
           );
         if ((count?.count ?? 0) >= 50)
           throw new GatewayError(
-            'ValidationError',
+            'RuleLimit',
             'Agent has reached the 50 rule limit',
           );
         ruleId = newId();

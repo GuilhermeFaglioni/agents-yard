@@ -28,6 +28,7 @@ import {
   TeamError,
   TOOL_NAMES,
 } from '@agents-yard/engine';
+import { approvalToolFields } from '@agents-yard/engine';
 import { parseSkillMarkdown } from '@agents-yard/protocol';
 import type { FsResult, FsRoot } from '@agents-yard/protocol';
 import { parseAvatarConfig } from '@agents-yard/ui/avatar-config';
@@ -967,7 +968,9 @@ export function createApp({
             ? 'not_found'
             : error.code === 'ValidationError'
               ? 'invalid_body'
-              : error.message;
+              : error.code === 'RuleLimit'
+                ? 'rule_limit'
+                : error.message;
       const status =
         error.code === 'Forbidden'
           ? 403
@@ -2213,20 +2216,23 @@ export function createApp({
             ),
         ])
       : [[], []];
-    const approvals = approvalRows.map(({ row, memberName }) => ({
-      id: row.id,
-      runId: row.runId,
-      agentId: row.agentId,
-      channelId: row.channelId,
-      title: row.title,
-      detail: row.detail,
-      status: row.status,
-      decidedBy: row.decidedByMemberId
-        ? { id: row.decidedByMemberId, name: memberName ?? '' }
-        : null,
-      expiresAt: row.expiresAt.toISOString(),
-      createdAt: row.createdAt.toISOString(),
-    }));
+    const approvals = await Promise.all(
+      approvalRows.map(async ({ row, memberName }) => ({
+        id: row.id,
+        runId: row.runId,
+        agentId: row.agentId,
+        channelId: row.channelId,
+        title: row.title,
+        detail: row.detail,
+        ...(await approvalToolFields(db, row)),
+        status: row.status,
+        decidedBy: row.decidedByMemberId
+          ? { id: row.decidedByMemberId, name: memberName ?? '' }
+          : null,
+        expiresAt: row.expiresAt.toISOString(),
+        createdAt: row.createdAt.toISOString(),
+      })),
+    );
     const questions = questionRows.map(({ row, memberName }) => ({
       id: row.id,
       runId: row.runId,

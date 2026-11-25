@@ -9,7 +9,9 @@ import { AgentCard, TeamCard } from '../components/AgentCards';
 import { AgentConfigForm } from '../components/AgentConfigForm';
 import { AgentConnectionsTab } from '../components/AgentConnectionsTab';
 import { AgentConversations } from '../components/AgentConversations';
+import { AgentFollowUpSection } from '../components/AgentFollowUpSection';
 import { AgentActivityTab, AgentProfile } from '../components/AgentPanel';
+import { AgentRulesTab } from '../components/AgentRulesTab';
 import {
   AgentMemoryTab,
   AgentSkillsTab,
@@ -54,6 +56,7 @@ const AGENT_TABS = [
   'tools',
   'connections',
   'skills',
+  'rules',
   'memory',
   'conversations',
   'activity',
@@ -98,6 +101,7 @@ export function AgentsPage() {
       api={api}
       orgId={org?.id ?? ''}
       isOwner={org?.role === 'owner'}
+      memberId={org?.memberId}
       tab={search.tab ?? 'agents'}
       selectedId={search.id}
       newKind={search.new}
@@ -161,6 +165,7 @@ export function AgentsView({
   api,
   orgId,
   isOwner,
+  memberId,
   tab,
   selectedId,
   newKind,
@@ -180,6 +185,8 @@ export function AgentsView({
   orgId: string;
   /** Só o dono cria/edita/apaga agentes e times. */
   isOwner: boolean;
+  /** Meu id de membro: o autor de uma regra a edita/apaga mesmo sem ser dono. */
+  memberId?: string | undefined;
   tab: AgentsTab;
   selectedId?: string | undefined;
   /** `?new=agent|team` (atalho "+" da lateral): abre o modal ao entrar. */
@@ -518,6 +525,7 @@ export function AgentsView({
             { id: 'tools', label: t('agentPanelTools') },
             { id: 'connections', label: t('agentPanelConnections') },
             { id: 'skills', label: t('agentPanelSkills') },
+            { id: 'rules', label: t('agentPanelRules') },
             { id: 'memory', label: t('agentPanelMemory') },
             { id: 'conversations', label: t('panelTabConversations') },
             { id: 'activity', label: t('agentPanelActivity') },
@@ -531,15 +539,24 @@ export function AgentsView({
           {!agent ? (
             <p className="ay-panel-hint">{t('agentPanelSelect')}</p>
           ) : agentTab === 'profile' ? (
-            <AgentProfile
-              agent={agent}
-              tasks={allTasks.filter(
-                (x) =>
-                  x.assignee.kind === 'agent' && x.assignee.id === agent.id,
-              )}
-              onOpenTask={onOpenTask}
-              onMessage={onMessage}
-            />
+            <>
+              <AgentProfile
+                agent={agent}
+                tasks={allTasks.filter(
+                  (x) =>
+                    x.assignee.kind === 'agent' && x.assignee.id === agent.id,
+                )}
+                onOpenTask={onOpenTask}
+                onMessage={onMessage}
+              />
+              <AgentFollowUpSection
+                key={agent.id}
+                api={api}
+                orgId={orgId}
+                agent={agent}
+                isOwner={isOwner}
+              />
+            </>
           ) : agentTab === 'tools' ? (
             <AgentToolsTab
               api={api}
@@ -565,6 +582,15 @@ export function AgentsView({
               agent={agent}
               isOwner={isOwner}
               onManageSkills={onManageSkills}
+            />
+          ) : agentTab === 'rules' ? (
+            <AgentRulesTab
+              key={agent.id}
+              api={api}
+              orgId={orgId}
+              agent={agent}
+              isOwner={isOwner}
+              memberId={memberId}
             />
           ) : agentTab === 'memory' ? (
             <AgentMemoryTab

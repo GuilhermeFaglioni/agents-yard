@@ -242,6 +242,7 @@ export function createPgEventBus(
               'team.deleted',
               'skill.updated',
               'skill.deleted',
+              'agent.rule.updated',
               'mcp_server.updated',
               'mcp_server.deleted',
               'cli_tool.updated',

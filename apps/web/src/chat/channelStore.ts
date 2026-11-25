@@ -11,6 +11,7 @@ import {
   type ChannelEvent,
   isConnectionEvent,
   isMigrationConflict,
+  isRuleEvent,
   isSkillEvent,
   isTaskEvent,
   isTeamEvent,
@@ -122,11 +123,19 @@ export function createChannelStore({
       });
 
   /** 200 → aplica o evento; 403 → mensagem no cartão; 409 → recarrega o estado real. */
-  const act = async (id: string, call: () => Promise<ChannelEvent>) => {
+  /** `true` quando a ação valeu (quem chama pode encadear algo, ex.: salvar a regra da resposta). */
+  const act = async (
+    id: string,
+    call: () => Promise<ChannelEvent>,
+  ): Promise<boolean> => {
     try {
       dispatch({ type: 'event', event: await call() });
+      return true;
     } catch (e) {
-      if (e instanceof ApiError && e.status === 409) await reload();
+      // teto de regras ao negar com "Lembrar como regra": a aprovação segue pendente, nada a recarregar
+      if (e instanceof ApiError && e.status === 409 && e.code === 'rule_limit')
+        dispatch({ type: 'cardError', id, error: 'ruleLimit' });
+      else if (e instanceof ApiError && e.status === 409) await reload();
       else
         dispatch({
           type: 'cardError',
@@ -134,6 +143,7 @@ export function createChannelStore({
           error:
             e instanceof ApiError && e.status === 403 ? 'forbidden' : 'failed',
         });
+      return false;
     }
   };
 
@@ -181,6 +191,7 @@ export function createChannelStore({
             event.type === 'task.runs.updated' ||
             event.type === 'file.changed' ||
             isSkillEvent(event) ||
+            isRuleEvent(event) ||
             isConnectionEvent(event)
           )
             return; // toast: vive na lateral; arquivos: tela Arquivos
@@ -215,10 +226,16 @@ export function createChannelStore({
       });
       void post(clientId, body);
     },
-    decideApproval: (approvalId: string, decision: 'approve' | 'deny') =>
+    decideApproval: (
+      approvalId: string,
+      decision: 'approve' | 'deny',
+      opts?: { rememberRule: string },
+    ) =>
       act(approvalId, async () => ({
         type: 'approval.updated' as const,
-        approval: await api.decideApproval(orgId, approvalId, decision),
+        approval: opts
+          ? await api.decideApproval(orgId, approvalId, decision, opts)
+          : await api.decideApproval(orgId, approvalId, decision),
       })),
     answerQuestion: (questionId: string, answer: string) =>
       act(questionId, async () => ({
