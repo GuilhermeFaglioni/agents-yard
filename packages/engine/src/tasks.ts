@@ -43,6 +43,19 @@ type TaskPublishEvent = Extract<
 type TaskEventPublisher = {
   publish(event: TaskPublishEvent): void | Promise<void>;
 };
+async function publishTaskEvent(
+  events: TaskEventPublisher,
+  event: TaskPublishEvent,
+) {
+  try {
+    await events.publish(event);
+  } catch (error) {
+    console.error('post-commit task publish failed', {
+      eventType: event.type,
+      error,
+    });
+  }
+}
 type CompletionStatus = Extract<TaskStatus, 'done' | 'blocked' | 'canceled'>;
 export function formatUntrustedExternalContent(content: string): string {
   const byteLength = Buffer.byteLength(content, 'utf8');
@@ -108,7 +121,7 @@ export async function publishTaskCompletionSignal(
   signal: TaskCompletionSignal,
 ) {
   if (signal.messageId && signal.channelId)
-    await events.publish({
+    await publishTaskEvent(events, {
       type: 'message.created',
       orgId: signal.orgId,
       channelId: signal.channelId,
@@ -116,7 +129,7 @@ export async function publishTaskCompletionSignal(
       taskId: signal.taskId,
     });
   if (!signal.createdByMemberId) return;
-  await events.publish({
+  await publishTaskEvent(events, {
     type: 'notification',
     orgId: signal.orgId,
     memberId: signal.createdByMemberId,
@@ -325,7 +338,7 @@ async function taskEventReferences(
   eventIds: string[],
 ) {
   for (const eventId of eventIds)
-    await events.publish({
+    await publishTaskEvent(events, {
       type: 'task.event',
       orgId: task.orgId,
       channelId: task.channelId,
@@ -343,7 +356,7 @@ export async function publishTaskChanges(
     messageIds = [],
   }: { runIds?: string[]; messageIds?: string[] } = {},
 ) {
-  await events.publish({
+  await publishTaskEvent(events, {
     type: 'task.updated',
     orgId: task.orgId,
     channelId: task.channelId,
@@ -351,7 +364,7 @@ export async function publishTaskChanges(
   });
   await taskEventReferences(events, task, eventIds);
   for (const messageId of messageIds)
-    await events.publish({
+    await publishTaskEvent(events, {
       type: 'message.created',
       orgId: task.orgId,
       channelId: task.channelId,
@@ -359,7 +372,7 @@ export async function publishTaskChanges(
       taskId: task.id,
     });
   for (const runId of runIds)
-    await events.publish({
+    await publishTaskEvent(events, {
       type: 'run.updated',
       orgId: task.orgId,
       channelId: task.channelId,
@@ -840,7 +853,7 @@ export async function publishTaskCheckup(
       : null;
   });
   if (result)
-    await deps.events.publish({ type: 'message.created', ...result, taskId });
+    await publishTaskEvent(deps.events, { type: 'message.created', ...result, taskId });
 }
 
 async function loadAssignee(
@@ -2039,14 +2052,14 @@ export async function completeTask(
       [eventId],
     );
   for (const task of result.flagChanges)
-    await deps.events.publish({
+    await publishTaskEvent(deps.events, {
       type: 'task.updated',
       orgId: task.orgId,
       channelId: task.originChannelId,
       taskId: task.id,
     });
   for (const run of result.runRefs)
-    await deps.events.publish({
+    await publishTaskEvent(deps.events, {
       type: 'run.updated',
       orgId: run.orgId,
       channelId: run.channelId,
@@ -2602,7 +2615,7 @@ export async function resumeTask(
     },
   );
   for (const task of result.flagChanges)
-    await deps.events.publish({
+    await publishTaskEvent(deps.events, {
       type: 'task.updated',
       orgId: task.orgId,
       channelId: task.originChannelId,
@@ -2784,14 +2797,14 @@ export async function approveTask(
   for (const signal of result.completionSignals)
     await publishTaskCompletionSignal(deps.events, signal);
   for (const task of result.flagChanges)
-    await deps.events.publish({
+    await publishTaskEvent(deps.events, {
       type: 'task.updated',
       orgId: task.orgId,
       channelId: task.originChannelId,
       taskId: task.id,
     });
   for (const run of result.runChanges)
-    await deps.events.publish({
+    await publishTaskEvent(deps.events, {
       type: 'run.updated',
       orgId: run.orgId,
       channelId: run.channelId,
@@ -3035,14 +3048,14 @@ export async function rejectTask(
       [eventId],
     );
   for (const task of result.flagChanges)
-    await deps.events.publish({
+    await publishTaskEvent(deps.events, {
       type: 'task.updated',
       orgId: task.orgId,
       channelId: task.originChannelId,
       taskId: task.id,
     });
   for (const run of result.runRefs)
-    await deps.events.publish({
+    await publishTaskEvent(deps.events, {
       type: 'run.updated',
       orgId: run.orgId,
       channelId: run.channelId,
@@ -3238,14 +3251,14 @@ export async function publishRelatedTaskChanges(
       [eventId],
     );
   for (const task of changes.flagChanges ?? [])
-    await events.publish({
+    await publishTaskEvent(events, {
       type: 'task.updated',
       orgId: task.orgId,
       channelId: task.originChannelId,
       taskId: task.id,
     });
   for (const run of changes.runChanges ?? [])
-    await events.publish({
+    await publishTaskEvent(events, {
       type: 'run.updated',
       orgId: run.orgId,
       channelId: run.channelId,
@@ -3901,14 +3914,14 @@ async function submitMemberTask(
       [eventId],
     );
   for (const task of result.flagChanges)
-    await deps.events.publish({
+    await publishTaskEvent(deps.events, {
       type: 'task.updated',
       orgId: task.orgId,
       channelId: task.originChannelId,
       taskId: task.id,
     });
   for (const run of result.runChanges)
-    await deps.events.publish({
+    await publishTaskEvent(deps.events, {
       type: 'run.updated',
       orgId: run.orgId,
       channelId: run.channelId,
@@ -4159,7 +4172,7 @@ export async function editTask(
     { runIds: result.runId ? [result.runId] : [] },
   );
   for (const task of result.flagChanges)
-    await deps.events.publish({
+    await publishTaskEvent(deps.events, {
       type: 'task.updated',
       orgId: task.orgId,
       channelId: task.originChannelId,
@@ -4351,7 +4364,7 @@ export async function commentOnTask(
     { runIds: result.runIds },
   );
   for (const task of result.flagChanges)
-    await deps.events.publish({
+    await publishTaskEvent(deps.events, {
       type: 'task.updated',
       orgId: task.orgId,
       channelId: task.originChannelId,
@@ -4564,7 +4577,7 @@ export async function cancelTask(
   for (const signal of transactionResult.completionSignals)
     await publishTaskCompletionSignal(deps.events, signal);
   for (const { orgId, channelId, runId, taskId } of transactionResult.runRefs) {
-    await deps.events.publish({
+    await publishTaskEvent(deps.events, {
       type: 'run.updated',
       orgId,
       channelId,
@@ -4573,7 +4586,7 @@ export async function cancelTask(
     });
   }
   for (const task of transactionResult.flagChanges)
-    await deps.events.publish({
+    await publishTaskEvent(deps.events, {
       type: 'task.updated',
       orgId: task.orgId,
       channelId: task.originChannelId,
