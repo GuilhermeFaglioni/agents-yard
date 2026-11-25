@@ -602,10 +602,16 @@ function webhookClientIp(socketIp: string | undefined, headers: Headers) {
 }
 async function insertWebhookDelivery(tx: DbTx, delivery: typeof schema.webhookDeliveries.$inferInsert) {
   await tx.insert(schema.webhookDeliveries).values(delivery);
-  await tx.execute(sql`delete from webhook_deliveries where routine_id = ${delivery.routineId} and id not in (
-    select id from webhook_deliveries where routine_id = ${delivery.routineId}
-    order by received_at desc, id desc limit 50
-  )`);
+  await tx.execute(sql`delete from webhook_deliveries
+    where routine_id = ${delivery.routineId} and status = 'rejected' and id not in (
+      select id from webhook_deliveries where routine_id = ${delivery.routineId} and status = 'rejected'
+      order by received_at desc, id desc limit 50
+    )`);
+  await tx.execute(sql`delete from webhook_deliveries
+    where routine_id = ${delivery.routineId} and status <> 'rejected' and id not in (
+      select id from webhook_deliveries where routine_id = ${delivery.routineId} and status <> 'rejected'
+      order by received_at desc, id desc limit 50
+    )`);
 }
 function safeRoutineDto(routine: typeof schema.routines.$inferSelect) {
   const { secretCiphertext, ...dto } = routine;
@@ -740,7 +746,6 @@ export function createApp({
     };
     if (requestSlot.blockedUntil) {
       const retryAfter = Math.max(1, Math.ceil((requestSlot.blockedUntil.getTime() - now.getTime()) / 1000));
-      await recordRejected(429, 'ip_blocked', null, null, false);
       c.header('Retry-After', String(retryAfter));
       return c.json({ error: { code: 'rate_limited', message: 'Webhook requests are temporarily blocked' } }, 429);
     }
