@@ -11,9 +11,11 @@ import {
   type ChannelEvent,
   isConnectionEvent,
   isMigrationConflict,
+  isRoutineEvent,
   isRuleEvent,
   isSkillEvent,
   isTaskEvent,
+  isTaskOverdueEvent,
   isTeamEvent,
   type MessageAuthor,
 } from './types';
@@ -192,6 +194,8 @@ export function createChannelStore({
             event.type === 'file.changed' ||
             isSkillEvent(event) ||
             isRuleEvent(event) ||
+            isRoutineEvent(event) ||
+            isTaskOverdueEvent(event) ||
             isConnectionEvent(event)
           )
             return; // toast: vive na lateral; arquivos: tela Arquivos

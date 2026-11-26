@@ -11,6 +11,7 @@ import {
 import { Skeleton } from '../ui/Skeleton';
 import { Tag, type TagTone } from '../ui/Tag';
 import { AssigneeAvatar } from './Assignee';
+import { DueTag } from './DueTag';
 
 export type BoardView = 'status' | 'assignee';
 
@@ -73,6 +74,7 @@ export function BoardCard({
           task.status === 'done' ? (
           <Tag tone={STATUS_TONE[task.status]}>{t(label)}</Tag>
         ) : null}
+        <DueTag task={task} compact />
         {waiting && <Tag tone="warn">{t('taskWaitingSubtasks')}</Tag>}
         {task.hasBlockedChild && task.status !== 'blocked' && (
           <Tag tone="danger">{t('taskChildBlocked')}</Tag>

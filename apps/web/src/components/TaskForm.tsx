@@ -7,6 +7,13 @@ import {
   type TaskPatch,
 } from '../chat/api';
 import {
+  DEFAULT_REMINDER_MINUTES,
+  joinDue,
+  REMINDER_OPTIONS,
+  reminderParts,
+  splitDue,
+} from '../tasks/due';
+import {
   assigneeValue,
   MAX_CRITERIA,
   parseAssignee,
@@ -25,6 +32,9 @@ export type TaskFormInitial = {
   criteria?: { id?: string; text: string }[];
   /** Pré-seleção de "Atribuir a" (`kind:id`). */
   assignee?: string;
+  /** Edição: prazo salvo (ISO) e antecedência do lembrete. */
+  dueAt?: string | null;
+  reminderOffsetMinutes?: number;
 };
 
 export type TaskFormPeople = {
@@ -96,6 +106,12 @@ export function TaskForm({
     mode: 'default',
     interval: 15,
   });
+  const initialDue = splitDue(initial?.dueAt);
+  const [dueDate, setDueDate] = useState(initialDue.date);
+  const [dueTime, setDueTime] = useState(initialDue.time);
+  const [reminder, setReminder] = useState(
+    initial?.reminderOffsetMinutes ?? DEFAULT_REMINDER_MINUTES,
+  );
   const [errors, setErrors] = useState<TaskFormErrors>({});
   const [serverError, setServerError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -116,6 +132,15 @@ export function TaskForm({
       const cleaned = criteria
         .map((c) => ({ ...c, text: c.text.trim() }))
         .filter((c) => c.text);
+      const dueAt = joinDue(dueDate, dueTime);
+      // edição: só manda o prazo e o lembrete quando mudaram (o resto do PATCH segue como antes)
+      const dueChanged =
+        dueDate !== initialDue.date ||
+        (!!dueDate && dueTime !== initialDue.time);
+      const reminderChanged =
+        !!dueDate &&
+        reminder !==
+          (initial?.reminderOffsetMinutes ?? DEFAULT_REMINDER_MINUTES);
       if (onSubmitEdit)
         await onSubmitEdit({
           title: title.trim(),
@@ -123,6 +148,9 @@ export function TaskForm({
           criteria: cleaned.map((c) =>
             c.id ? { id: c.id, text: c.text } : { text: c.text },
           ),
+          ...(dueChanged || reminderChanged
+            ? { dueAt, ...(dueAt ? { reminderOffsetMinutes: reminder } : {}) }
+            : {}),
         });
       else
         await onSubmit?.({
@@ -131,6 +159,7 @@ export function TaskForm({
           criteria: cleaned.map((c) => c.text),
           assignee: ref as NonNullable<typeof ref>,
           ...(verifier ? { verifierAgentId: verifier } : {}),
+          ...(dueAt ? { dueAt, reminderOffsetMinutes: reminder } : {}),
           ...(followUp.mode !== 'default'
             ? {
                 followUp: followUp.mode,
@@ -252,6 +281,55 @@ export function TaskForm({
             )}
           </small>
         )}
+      </fieldset>
+      <fieldset>
+        <legend>{t('taskDueTitle')}</legend>
+        <div className="ay-two">
+          <label>
+            {t('taskDueDate')}
+            <input
+              className="ay-field"
+              type="date"
+              value={dueDate}
+              onChange={(e) => setDueDate(e.target.value)}
+            />
+          </label>
+          <label>
+            {t('taskDueTime')}
+            <input
+              className="ay-field"
+              type="time"
+              value={dueTime}
+              disabled={!dueDate}
+              onChange={(e) => setDueTime(e.target.value)}
+            />
+          </label>
+        </div>
+        <label>
+          {t('taskReminder')}
+          <select
+            className="ay-field"
+            value={String(reminder)}
+            disabled={!dueDate}
+            onChange={(e) => setReminder(Number(e.target.value))}
+          >
+            {(REMINDER_OPTIONS.includes(reminder)
+              ? REMINDER_OPTIONS
+              : [...REMINDER_OPTIONS, reminder].sort((a, b) => a - b)
+            ).map((n) => {
+              const part = reminderParts(n);
+              return (
+                <option key={n} value={String(n)}>
+                  {t('taskReminderBefore', {
+                    n: part.n,
+                    unit: t(`dueUnit_${part.unit}`),
+                  })}
+                </option>
+              );
+            })}
+          </select>
+        </label>
+        <small className="ay-panel-hint">{t('taskDueHint')}</small>
       </fieldset>
       {!editing && (
         <>

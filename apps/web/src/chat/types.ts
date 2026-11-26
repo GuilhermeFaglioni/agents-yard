@@ -343,6 +343,11 @@ export type TaskDTO = {
   /** Passo 9 R12: acompanhamento da tarefa (ausente em servidor anterior = ao vivo, 15). */
   followUp?: FollowUpMode;
   followUpInterval?: FollowUpInterval;
+  /** Passo 9 R1/R9: prazo opcional, marca de atraso e antecedência do lembrete (ausentes em servidor anterior). */
+  dueAt?: string | null;
+  overdueAt?: string | null;
+  reminderOffsetMinutes?: number;
+  originKind?: 'manual' | 'routine' | 'webhook' | 'app_event' | 'agent';
 };
 
 export type TaskEventKind =
@@ -464,6 +469,90 @@ export type RuleEvent = {
   ruleId: string;
 };
 
+/** Passo 9 R2/R14: rotina (DTO seguro: o segredo do webhook nunca vem). */
+export type RoutineScheduleKind = 'cron' | 'webhook' | 'app_event';
+export type RoutineEventFilter = {
+  events?: string[];
+  teamId?: string;
+  agentId?: string;
+  assigneeId?: string;
+  channelId?: string;
+  keyword?: string;
+};
+export type RoutineDTO = {
+  id: string;
+  orgId: string;
+  name: string;
+  ownerKind: 'agent' | 'team';
+  ownerAgentId: string | null;
+  ownerTeamId: string | null;
+  createdByMemberId: string;
+  enabled: boolean;
+  /** Fuso IANA da organização, capturado na criação. */
+  timezone: string;
+  scheduleKind: RoutineScheduleKind;
+  cronExpression: string | null;
+  destinationChannelId: string | null;
+  taskTitle: string;
+  taskDescription: string;
+  taskCriteria: string[];
+  eventFilter: RoutineEventFilter;
+  assigneeKind: 'agent' | 'team';
+  assigneeAgentId: string | null;
+  assigneeTeamId: string | null;
+  followUp: FollowUpMode;
+  followUpInterval: FollowUpInterval;
+  dailyLimit: number;
+  lastScheduledAt: string | null;
+  nextRunAt: string | null;
+  deletedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+export type RoutineRunStatus =
+  | 'queued'
+  | 'running'
+  | 'created'
+  | 'failed'
+  | 'skipped';
+/** Um disparo (`routine_runs`): sem corpo de webhook. */
+export type RoutineRunDTO = {
+  id: string;
+  routineId: string;
+  scheduledFor: string;
+  startedAt: string;
+  finishedAt: string | null;
+  status: RoutineRunStatus;
+  taskId: string | null;
+  errorCode: string | null;
+  attempts: number;
+  triggerKind: 'schedule' | 'manual' | 'webhook' | 'app_event';
+  eventDepth: number;
+  createdAt: string;
+};
+/** Uma entrega de webhook (últimas 50): só hash do corpo, nunca corpo nem assinatura. */
+export type WebhookDeliveryDTO = {
+  id: string;
+  routineId: string;
+  receivedAt: string;
+  eventName: string | null;
+  status: 'accepted' | 'rejected' | 'queued' | 'created' | 'failed';
+  httpStatus: number;
+  taskId: string | null;
+  errorCode: string | null;
+};
+export type RoutineEvent =
+  | { type: 'routine.updated'; routineId: string }
+  | {
+      type: 'routine.run';
+      routineId: string;
+      runId: string;
+      taskId: string | null;
+      status: 'created' | 'failed' | 'skipped';
+    };
+/** `task.overdue`: a tarefa passou do prazo (a web revalida as tarefas). */
+export type TaskOverdueEvent = { type: 'task.overdue'; taskId: string };
+
 /** Passo 8 §6: cadastro de MCP/CLI mudou (sem credenciais; a web revalida). */
 export type ConnectionEvent =
   | {
@@ -584,6 +673,8 @@ export type ServerEvent =
   | FilesMigrationConflictEvent
   | SkillEvent
   | RuleEvent
+  | RoutineEvent
+  | TaskOverdueEvent
   | ConnectionEvent;
 
 export const isSkillEvent = (e: ServerEvent): e is SkillEvent =>
@@ -591,6 +682,12 @@ export const isSkillEvent = (e: ServerEvent): e is SkillEvent =>
 
 export const isRuleEvent = (e: ServerEvent): e is RuleEvent =>
   e.type === 'agent.rule.updated';
+
+export const isRoutineEvent = (e: ServerEvent): e is RoutineEvent =>
+  e.type === 'routine.updated' || e.type === 'routine.run';
+
+export const isTaskOverdueEvent = (e: ServerEvent): e is TaskOverdueEvent =>
+  e.type === 'task.overdue';
 
 export const isConnectionEvent = (e: ServerEvent): e is ConnectionEvent =>
   e.type.startsWith('mcp_server.') ||

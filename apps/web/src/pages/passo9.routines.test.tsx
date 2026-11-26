@@ -110,12 +110,15 @@ describe('A14 · lista de rotinas', () => {
       screen.queryByRole('button', { name: /Pausar|Retomar|Rodar agora/ }),
     ).toBeNull();
   });
-  it('clicar numa linha abre o detalhe (teclado: Enter)', async () => {
+  it('clicar na linha ou no nome (botão, alcançável por teclado) abre o detalhe', async () => {
     const onOpenRoutine = mock((_: string) => {});
     list(fake(), { onOpenRoutine });
     const row = (await screen.findAllByRole('listitem'))[0] as HTMLElement;
-    fireEvent.keyDown(row, { key: 'Enter' });
-    expect(onOpenRoutine).toHaveBeenCalledWith('rt1');
+    click(within(row).getByRole('button', { name: 'Resumo diário do #geral' }));
+    expect(onOpenRoutine).toHaveBeenCalledTimes(1);
+    click(row);
+    expect(onOpenRoutine).toHaveBeenCalledTimes(2);
+    expect(onOpenRoutine).toHaveBeenLastCalledWith('rt1');
   });
   it('pausar e retomar chamam a API e avisam com toast', async () => {
     const base = fake();
@@ -362,12 +365,14 @@ describe('A14/A16 · detalhe da rotina', () => {
     ).toBeTruthy();
     expect(screen.getByText(T('routineSecretSet'))).toBeTruthy();
     click(screen.getByRole('tab', { name: T('routineTabDeliveries') }));
-    const rows = await screen.findAllByRole('listitem');
-    expect(rows.length).toBe(4);
-    expect(screen.getByText(/202/)).toBeTruthy();
-    expect(screen.getByText(/401/)).toBeTruthy();
-    expect(screen.getByText(/429/)).toBeTruthy();
-    expect(screen.getByText('pull_request.opened')).toBeTruthy();
+    const table = within(
+      await screen.findByRole('list', { name: T('routineTabDeliveries') }),
+    );
+    expect(table.getAllByRole('listitem').length).toBe(4);
+    expect(table.getAllByText(/^202 /).length).toBe(2);
+    expect(table.getByText(/^401 /)).toBeTruthy();
+    expect(table.getByText(/^429 /)).toBeTruthy();
+    expect(table.getByText('pull_request.opened')).toBeTruthy();
     expect(
       screen.getByText(T('routineDeliveriesNote', { n: 50 })),
     ).toBeTruthy();
@@ -449,7 +454,7 @@ describe('A14 · editar no painel direito', () => {
       T('routineName'),
     )) as HTMLInputElement;
     expect(nameField.value).toBe('Resumo diário do #geral');
-    expect(screen.getByText(/America\/Sao_Paulo/)).toBeTruthy();
+    expect(screen.getAllByText(/America\/Sao_Paulo/).length).toBeGreaterThan(0);
     type(nameField, 'Resumo novo');
     click(screen.getByRole('button', { name: T('routineSave') }));
     await waitFor(() => expect(updateRoutine).toHaveBeenCalled());

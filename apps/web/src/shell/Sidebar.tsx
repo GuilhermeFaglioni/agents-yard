@@ -276,7 +276,7 @@ export function Sidebar(p: SidebarProps) {
         <Section
           id="tasks"
           userId={p.userId}
-          label={t('tasksTitle')}
+          label={t('workTitle')}
           rail={p.rail}
         >
           {item({
@@ -295,6 +295,16 @@ export function Sidebar(p: SidebarProps) {
               p.pendingTasks > 0
                 ? { n: p.pendingTasks, tone: 'warn' }
                 : undefined,
+          })}
+          {item({
+            href: '/routines',
+            label: t('routinesNavAll'),
+            tip: t('routinesNavAll'),
+            icon: (
+              <span className="hash" aria-hidden="true">
+                ↻
+              </span>
+            ),
           })}
         </Section>
 

@@ -3,6 +3,7 @@ import type { TaskDTO } from '../chat/types';
 import { criteriaProgress, STATUS_KEY } from '../tasks/model';
 import { Button } from '../ui/Button';
 import { Tag, type TagTone } from '../ui/Tag';
+import { DueTag } from './DueTag';
 import { Markdown } from './Markdown';
 
 const TONE: Record<TaskDTO['status'], TagTone> = {
@@ -76,6 +77,7 @@ export function TaskCard({
             : task.verifier.name}
         </span>
         <span>{t('taskCriteriaCount', { done, total })}</span>
+        <DueTag task={task} compact />
       </div>
       {total > 0 && (
         <div

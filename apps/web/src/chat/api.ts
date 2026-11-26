@@ -17,6 +17,9 @@ import type {
   MemberRef,
   MessageDTO,
   QuestionDTO,
+  RoutineDTO,
+  RoutineEventFilter,
+  RoutineRunDTO,
   RuleDTO,
   RunDTO,
   SkillDTO,
@@ -28,6 +31,7 @@ import type {
   TeamDTO,
   TeamKind,
   ToolName,
+  WebhookDeliveryDTO,
 } from './types';
 
 /** Erro HTTP com o status e, quando o corpo traz `{error:{code}}`, o código (a UI distingue 403/409). */
@@ -164,6 +168,9 @@ export type TaskInput = {
   /** Passo 9 R12: ausente = padrão do responsável. */
   followUp?: FollowUpMode;
   followUpInterval?: FollowUpInterval;
+  /** Passo 9 R9: prazo (ISO) e antecedência do lembrete (1..10080 min). */
+  dueAt?: string;
+  reminderOffsetMinutes?: number;
   subtasks?: { title: string; assignee: AssigneeRef; criteria?: string[] }[];
 };
 /** Conclusão por pessoa e "mover para revisão": evidência cobrindo todos os critérios. */
@@ -176,7 +183,30 @@ export type TaskPatch = {
   title?: string;
   description?: string;
   criteria?: { id?: string; text: string }[];
+  /** `null` remove o prazo. */
+  dueAt?: string | null;
+  reminderOffsetMinutes?: number;
 };
+/** Passo 9 R14: corpo de criação de rotina (o servidor valida; ver `routines/model.ts`). */
+export type RoutineInput = {
+  name: string;
+  owner: { kind: 'agent' | 'team'; id: string };
+  scheduleKind: 'cron' | 'webhook' | 'app_event';
+  cronExpression?: string | null;
+  destinationChannelId?: string | null;
+  taskTitle: string;
+  taskDescription?: string;
+  taskCriteria: string[];
+  assignee: { kind: 'agent' | 'team'; id: string };
+  followUp?: FollowUpMode;
+  followUpInterval?: FollowUpInterval;
+  dailyLimit?: number;
+  eventFilter?: RoutineEventFilter;
+};
+/** O dono e o tipo de gatilho não mudam depois de criada. */
+export type RoutinePatch = Partial<
+  Omit<RoutineInput, 'owner' | 'scheduleKind'>
+>;
 export type PostResult = { message: MessageDTO; runs: RunDTO[] };
 
 /** Camada HTTP (contrato §7). Testes usam fakes desta interface. */
@@ -323,6 +353,32 @@ export interface ChatApi {
   ): Promise<RuleDTO>;
   deleteRule(orgId: string, agentId: string, ruleId: string): Promise<void>;
   deleteSkill(orgId: string, skillId: string): Promise<void>;
+  /** Passo 9 R14: rotinas (membro lê; dono escreve). */
+  routines(orgId: string): Promise<RoutineDTO[]>;
+  routine(orgId: string, routineId: string): Promise<RoutineDTO>;
+  /** `webhookSecret` só vem na criação de webhook (uma única vez). */
+  createRoutine(
+    orgId: string,
+    input: RoutineInput,
+  ): Promise<{ routine: RoutineDTO; webhookSecret?: string }>;
+  updateRoutine(
+    orgId: string,
+    routineId: string,
+    patch: RoutinePatch,
+  ): Promise<RoutineDTO>;
+  deleteRoutine(orgId: string, routineId: string): Promise<void>;
+  pauseRoutine(orgId: string, routineId: string): Promise<RoutineDTO>;
+  resumeRoutine(orgId: string, routineId: string): Promise<RoutineDTO>;
+  /** "Rodar agora": 202; 400 se pausada; 409 `conflict` se já há execução manual. */
+  runRoutine(orgId: string, routineId: string): Promise<RoutineRunDTO>;
+  routineRuns(orgId: string, routineId: string): Promise<RoutineRunDTO[]>;
+  /** Últimas 50 entregas, sem corpo nem assinatura. */
+  routineDeliveries(
+    orgId: string,
+    routineId: string,
+  ): Promise<WebhookDeliveryDTO[]>;
+  /** Devolve o segredo novo, mostrado uma única vez. */
+  rotateWebhookSecret(orgId: string, routineId: string): Promise<string>;
   /** 413 `too_large` acima de 10 MiB; 409 `already_exists`. */
   addSkillFile(
     orgId: string,
@@ -741,6 +797,70 @@ export const fetchApi: ChatApi = {
   deleteSkill: async (orgId, skillId) => {
     await getJson(`/api/orgs/${orgId}/skills/${skillId}`, send('DELETE'));
   },
+  routines: async (orgId) =>
+    unwrap<RoutineDTO[]>(
+      await getJson(`/api/orgs/${orgId}/routines`),
+      'routines',
+    ),
+  routine: async (orgId, routineId) =>
+    unwrap<RoutineDTO>(
+      await getJson(`/api/orgs/${orgId}/routines/${routineId}`),
+      'routine',
+    ),
+  createRoutine: (orgId, input) =>
+    getJson(`/api/orgs/${orgId}/routines`, send('POST', input)),
+  updateRoutine: async (orgId, routineId, patch) =>
+    unwrap<RoutineDTO>(
+      await getJson(
+        `/api/orgs/${orgId}/routines/${routineId}`,
+        send('PATCH', patch),
+      ),
+      'routine',
+    ),
+  deleteRoutine: async (orgId, routineId) => {
+    await getJson(`/api/orgs/${orgId}/routines/${routineId}`, send('DELETE'));
+  },
+  pauseRoutine: async (orgId, routineId) =>
+    unwrap<RoutineDTO>(
+      await getJson(
+        `/api/orgs/${orgId}/routines/${routineId}/pause`,
+        send('POST'),
+      ),
+      'routine',
+    ),
+  resumeRoutine: async (orgId, routineId) =>
+    unwrap<RoutineDTO>(
+      await getJson(
+        `/api/orgs/${orgId}/routines/${routineId}/resume`,
+        send('POST'),
+      ),
+      'routine',
+    ),
+  runRoutine: async (orgId, routineId) =>
+    unwrap<RoutineRunDTO>(
+      await getJson(
+        `/api/orgs/${orgId}/routines/${routineId}/run`,
+        send('POST'),
+      ),
+      'run',
+    ),
+  routineRuns: async (orgId, routineId) =>
+    unwrap<RoutineRunDTO[]>(
+      await getJson(`/api/orgs/${orgId}/routines/${routineId}/runs`),
+      'runs',
+    ),
+  routineDeliveries: async (orgId, routineId) =>
+    unwrap<WebhookDeliveryDTO[]>(
+      await getJson(`/api/orgs/${orgId}/routines/${routineId}/deliveries`),
+      'deliveries',
+    ),
+  rotateWebhookSecret: async (orgId, routineId) =>
+    (
+      await getJson<{ webhookSecret: string }>(
+        `/api/orgs/${orgId}/routines/${routineId}/webhook-secret/rotate`,
+        send('POST'),
+      )
+    ).webhookSecret,
   addSkillFile: (orgId, skillId, name, contentBase64) =>
     getJson(
       `/api/orgs/${orgId}/skills/${skillId}/files`,
