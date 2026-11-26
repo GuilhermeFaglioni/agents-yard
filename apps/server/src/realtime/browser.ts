@@ -572,7 +572,8 @@ export function createBrowserRealtime({
       }
       if (
         reference.type === 'routine.updated' ||
-        reference.type === 'routine.run'
+        reference.type === 'routine.run' ||
+        reference.type === 'webhook.delivery'
       ) {
         await sendToOrg(reference.orgId, async () => JSON.stringify(reference));
         return;

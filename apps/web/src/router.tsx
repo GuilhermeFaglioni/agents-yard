@@ -14,6 +14,7 @@ import { AppLayout } from './pages/AppLayout';
 import { ChannelPage } from './pages/ChannelPage';
 import { FilesPage } from './pages/FilesPage';
 import { LoginPage } from './pages/LoginPage';
+import { RoutineDetailPage, RoutinesPage } from './pages/RoutinesPage';
 import {
   normalizeSettingsSearch,
   SettingsPage,
@@ -127,6 +128,18 @@ const tasksRoute = createRoute({
   component: TasksPage,
 });
 
+const routinesRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/routines',
+  component: RoutinesPage,
+});
+
+const routineDetailRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/routines/$routineId',
+  component: RoutineDetailPage,
+});
+
 export type FilesRouteSearch = { root?: string; file?: string };
 
 const filesRoute = createRoute({
@@ -150,6 +163,8 @@ export const routeTree = rootRoute.addChildren([
     channelRoute,
     agentsRoute,
     tasksRoute,
+    routinesRoute,
+    routineDetailRoute,
     filesRoute,
     settingsRoute,
   ]),

@@ -725,6 +725,8 @@ export function createApp({
       console.error('post-commit realtime publish failed', { eventType: event.type, error });
     }
   };
+  const publishWebhookDelivery = (orgId: string, routineId: string, deliveryId: string, status: string) =>
+    publishTeamEvent({ type: 'webhook.delivery', orgId, routineId, deliveryId, status });
   const publishRoutineUpdated = (orgId: string, routineId: string) => publishTeamEvent({ type: 'routine.updated', orgId, routineId });
   app.post('/hooks/:routineId', async (c) => {
     const routineId = c.req.param('routineId');
@@ -737,13 +739,15 @@ export function createApp({
     const ipHash = webhookClientIp(c.env?.requestIP, c.req.raw.headers);
     const requestSlot = await consumeWebhookRequest(db, routine, ipHash, now);
     const recordRejected = async (status: number, errorCode: string, payloadSha256: string | null, eventName: string | null, countIpRejection = true) => {
+      const deliveryId = newId();
       await db.transaction(async (tx) => {
         await insertWebhookDelivery(tx, {
-          id: newId(), orgId: routine.orgId, routineId, receivedAt: now, eventName,
+          id: deliveryId, orgId: routine.orgId, routineId, receivedAt: now, eventName,
           status: 'rejected', httpStatus: status, payloadSha256, errorCode,
         });
         if (countIpRejection) await incrementWebhookIpRejections(tx, routine.orgId, routine.id, ipHash, now);
       });
+      await publishWebhookDelivery(routine.orgId, routineId, deliveryId, 'rejected');
     };
     if (requestSlot.blockedUntil) {
       const retryAfter = Math.max(1, Math.ceil((requestSlot.blockedUntil.getTime() - now.getTime()) / 1000));
@@ -808,10 +812,12 @@ export function createApp({
     }
     const eventFilter = routine.eventFilter ?? {};
     if (eventFilter.events?.length && (!eventName || !eventFilter.events.includes(eventName))) {
+      const filteredId = newId();
       await db.transaction((tx) => insertWebhookDelivery(tx, {
-        id: newId(), orgId: routine.orgId, routineId, receivedAt: now, eventName,
+        id: filteredId, orgId: routine.orgId, routineId, receivedAt: now, eventName,
         status: 'rejected', httpStatus: 202, payloadSha256, errorCode: 'event_filter',
       }));
+      await publishWebhookDelivery(routine.orgId, routineId, filteredId, 'rejected');
       return c.json({ accepted: true, filtered: true }, 202);
     }
 
@@ -838,11 +844,12 @@ export function createApp({
         eq(schema.routineRuns.payloadSha256, payloadSha256), gte(schema.routineRuns.scheduledFor, duplicateSince),
       )).limit(1);
       if (existingRun || duplicateRun) {
+        const duplicateDeliveryId = newId();
         await insertWebhookDelivery(tx, {
-          id: newId(), orgId: locked.orgId, routineId, receivedAt: now, eventName,
+          id: duplicateDeliveryId, orgId: locked.orgId, routineId, receivedAt: now, eventName,
           status: 'rejected', httpStatus: 409, payloadSha256, errorCode: 'duplicate_delivery',
         });
-        return { kind: 'duplicate' as const };
+        return { kind: 'duplicate' as const, deliveryId: duplicateDeliveryId };
       }
       const localDay = new Intl.DateTimeFormat('en-CA', { timeZone: locked.timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
       const dayRuns = await tx.execute(sql`select id from routine_runs where routine_id = ${routineId} and status <> 'skipped' and (scheduled_for at time zone ${locked.timezone})::date = ${localDay}::date`);
@@ -865,7 +872,7 @@ export function createApp({
       if (!overLimit) await engine.enqueueWebhookDispatch(tx, {
         deliveryId, routineId, runId: persistedRun.id, payloadSha256, eventContext: bodyText,
       });
-      return { kind: 'reserved' as const, delivery, run: persistedRun, overLimit: persistedRun.status === 'skipped' };
+      return { kind: 'reserved' as const, existed: !!existingDelivery, delivery, run: persistedRun, overLimit: persistedRun.status === 'skipped' };
     });
     if (!reservation) return c.json({ error: { code: 'not_found', message: 'Webhook not found' } }, 404);
     if (reservation.kind === 'conflict') {
@@ -874,8 +881,10 @@ export function createApp({
     }
     if (reservation.kind === 'duplicate') {
       await db.transaction((tx) => incrementWebhookIpRejections(tx, routine.orgId, routine.id, ipHash, now));
+      await publishWebhookDelivery(routine.orgId, routineId, reservation.deliveryId, 'rejected');
       return c.json({ error: { code: 'duplicate_delivery', message: 'Webhook delivery was already received' } }, 409);
     }
+    if (!reservation.existed) await publishWebhookDelivery(routine.orgId, routineId, reservation.delivery.id, reservation.delivery.status);
     if (reservation.overLimit) return c.json({ accepted: true, skipped: 'daily_limit', deliveryId }, 202);
     return c.json({ accepted: true, deliveryId }, 202);
   });
