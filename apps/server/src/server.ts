@@ -91,6 +91,8 @@ export function createServer({
       }
       const address = server.requestIP?.(request)?.address;
       const response = await app.fetch(request, address ? { requestIP: address } : {});
+      if (response.status === 404 && path.startsWith('/hooks/'))
+        return Response.json({ error: { code: 'not_found', message: 'Webhook not found' } }, { status: 404 });
       if (production && response.status === 404 && !path.startsWith('/api/'))
         return webApp.fetch(request);
       return response;

@@ -289,6 +289,30 @@ export async function dispatchWebhookDelivery(
   await publishAfterCommit(deps.events, { type: 'routine.run', orgId: routine.orgId, routineId: routine.id, runId: run.id, taskId: taskId!, status: 'created' });
 }
 
+const eventFilterFieldSupport: Record<string, ReadonlySet<string>> = {
+  keyword: new Set(['message.created']),
+  channelId: new Set(['task.created', 'task.completed', 'task.blocked', 'task.overdue', 'message.created']),
+  assigneeId: new Set(['task.created', 'task.completed', 'task.blocked', 'task.overdue', 'member.added_to_team', 'agent.added_to_team']),
+};
+/** Rejects filters that can never match for the routine's trigger kind / selected events. */
+function assertEventFilterMatchable(scheduleKind: string, filter: RoutineEventFilter | undefined) {
+  if (!filter) return;
+  const keys = Object.entries(filter).filter(([, value]) => value !== undefined).map(([key]) => key);
+  if (scheduleKind === 'cron' && keys.length > 0) throw new EngineError('ValidationError', 'Cron routines do not accept an event filter');
+  if (scheduleKind === 'webhook') {
+    const unsupported = keys.filter((key) => key !== 'events');
+    if (unsupported.length) throw new EngineError('ValidationError', `Webhook routines only filter by events (unsupported: ${unsupported.join(', ')})`);
+    return;
+  }
+  if (scheduleKind !== 'app_event') return;
+  const selected = filter.events?.length ? filter.events : [...appEventKinds];
+  for (const [field, supported] of Object.entries(eventFilterFieldSupport)) {
+    if (!keys.includes(field)) continue;
+    const canMatch = selected.some((kind) => supported.has(kind) || (kind === 'member.added_to_team' && supported.has('agent.added_to_team')));
+    if (!canMatch) throw new EngineError('ValidationError', `Event filter "${field}" can never match the selected events`);
+  }
+}
+
 export async function createRoutine(db: Db, input: RoutineCreate, now = new Date()) {
   const name = input.name.trim();
   if (!name || name.length > 120) throw new EngineError('ValidationError', 'Routine name must be 1–120 characters');
@@ -296,6 +320,7 @@ export async function createRoutine(db: Db, input: RoutineCreate, now = new Date
     throw new EngineError('ValidationError', 'Invalid task criteria');
   if (input.eventFilter?.events?.length && (input.eventFilter.events.length > 50 || input.eventFilter.events.some((event) => !event.trim() || event.length > 100 || (input.scheduleKind === 'app_event' && !appEventKinds.has(event)))))
     throw new EngineError('ValidationError', 'Invalid event filter');
+  assertEventFilterMatchable(input.scheduleKind, input.eventFilter);
   if (input.eventFilter?.keyword !== undefined && (input.eventFilter.keyword.trim().length === 0 || input.eventFilter.keyword.length > 200))
     throw new EngineError('ValidationError', 'Invalid event keyword filter');
   if (!input.taskTitle.trim() || input.taskTitle.trim().length > 200 || (input.taskDescription?.length ?? 0) > 20_000)
@@ -692,6 +717,7 @@ export async function updateRoutine(db: Db, orgId: string, routineId: string, pa
     if (patch.taskCriteria && (!patch.taskCriteria.length || patch.taskCriteria.length > 20 || patch.taskCriteria.some((value) => !value.trim() || value.length > 500))) throw new EngineError('ValidationError', 'Invalid task criteria');
     if (patch.dailyLimit !== undefined && (!Number.isInteger(patch.dailyLimit) || patch.dailyLimit < 1 || patch.dailyLimit > 1000)) throw new EngineError('ValidationError', 'Daily limit must be 1–1000');
     if (patch.eventFilter?.events && (patch.eventFilter.events.length > 50 || patch.eventFilter.events.some((event) => !event.trim() || event.length > 100 || (current.scheduleKind === 'app_event' && !appEventKinds.has(event))))) throw new EngineError('ValidationError', 'Invalid event filter');
+    assertEventFilterMatchable(current.scheduleKind, patch.eventFilter);
     if (patch.eventFilter?.keyword !== undefined && (!patch.eventFilter.keyword.trim() || patch.eventFilter.keyword.length > 200)) throw new EngineError('ValidationError', 'Invalid event keyword filter');
     const cronExpression = patch.cronExpression === undefined ? current.cronExpression : patch.cronExpression;
     if (current.scheduleKind !== 'cron' && patch.cronExpression !== undefined) throw new EngineError('ValidationError', 'Only cron schedules accept a cron expression');

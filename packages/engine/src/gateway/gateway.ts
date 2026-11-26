@@ -2531,7 +2531,7 @@ export function createToolGateway(deps: {
             assignee: { kind: assignee.kind, id: assignee.id },
             ...(verifierAgentId ? { verifierAgentId } : {}),
             ...(run.taskId ? { parentTaskId: run.taskId } : {}),
-            eventDepth: run.eventDepth,
+            eventDepth: Math.max(run.eventDepth, parentTask?.eventDepth ?? 0),
           },
         );
         taskId = task.id;

@@ -601,14 +601,10 @@ function webhookClientIp(socketIp: string | undefined, headers: Headers) {
 }
 async function insertWebhookDelivery(tx: DbTx, delivery: typeof schema.webhookDeliveries.$inferInsert) {
   await tx.insert(schema.webhookDeliveries).values(delivery);
+  // Retention: at most 50 finished rows per routine; queued (not yet processed) deliveries are never deleted.
   await tx.execute(sql`delete from webhook_deliveries
-    where routine_id = ${delivery.routineId} and status = 'rejected' and id not in (
-      select id from webhook_deliveries where routine_id = ${delivery.routineId} and status = 'rejected'
-      order by received_at desc, id desc limit 50
-    )`);
-  await tx.execute(sql`delete from webhook_deliveries
-    where routine_id = ${delivery.routineId} and status <> 'rejected' and id not in (
-      select id from webhook_deliveries where routine_id = ${delivery.routineId} and status <> 'rejected'
+    where routine_id = ${delivery.routineId} and status <> 'queued' and id not in (
+      select id from webhook_deliveries where routine_id = ${delivery.routineId} and status <> 'queued'
       order by received_at desc, id desc limit 50
     )`);
 }
@@ -624,7 +620,7 @@ async function consumeWebhookRequest(db: Db, routine: typeof schema.routines.$in
       .from(schema.webhookRateLimits)
       .where(and(
         eq(schema.webhookRateLimits.limiterKind, 'ip_rejections'),
-        eq(schema.webhookRateLimits.bucketKey, ipHash),
+        eq(schema.webhookRateLimits.bucketKey, `${routine.id}:${ipHash}`),
         sql`${schema.webhookRateLimits.blockedUntil} > ${now}`,
       ))
       .orderBy(desc(schema.webhookRateLimits.windowStartedAt)).limit(1);
@@ -639,10 +635,10 @@ async function consumeWebhookRequest(db: Db, routine: typeof schema.routines.$in
     return { blockedUntil: null, count: bucket?.requestCount ?? 0 };
   });
 }
-async function incrementWebhookIpRejections(tx: DbTx, orgId: string, ipHash: string, now: Date) {
+async function incrementWebhookIpRejections(tx: DbTx, orgId: string, routineId: string, ipHash: string, now: Date) {
   const windowStartedAt = new Date(Math.floor(now.getTime() / 60_000) * 60_000);
   await tx.insert(schema.webhookRateLimits).values({
-    id: newId(), orgId, routineId: null, limiterKind: 'ip_rejections', bucketKey: ipHash,
+    id: newId(), orgId, routineId, limiterKind: 'ip_rejections', bucketKey: `${routineId}:${ipHash}`,
     windowStartedAt, requestCount: 1,
   }).onConflictDoUpdate({
     target: [schema.webhookRateLimits.limiterKind, schema.webhookRateLimits.bucketKey, schema.webhookRateLimits.windowStartedAt],
@@ -745,7 +741,7 @@ export function createApp({
           id: newId(), orgId: routine.orgId, routineId, receivedAt: now, eventName,
           status: 'rejected', httpStatus: status, payloadSha256, errorCode,
         });
-        if (countIpRejection) await incrementWebhookIpRejections(tx, routine.orgId, ipHash, now);
+        if (countIpRejection) await incrementWebhookIpRejections(tx, routine.orgId, routine.id, ipHash, now);
       });
     };
     if (requestSlot.blockedUntil) {
@@ -802,6 +798,7 @@ export function createApp({
       await recordRejected(400, 'invalid_json', payloadSha256, null);
       return c.json({ error: { code: 'invalid_json', message: 'Webhook body must be valid JSON' } }, 400);
     }
+    if (c.req.header('x-github-event')?.trim().toLowerCase() === 'ping') return c.json({ ok: true, pong: true }, 200);
     const eventName = eventNameFromWebhook(c.req.raw.headers, payload);
     const eventFilter = routine.eventFilter ?? {};
     if (eventFilter.events?.length && (!eventName || !eventFilter.events.includes(eventName))) {
@@ -813,7 +810,11 @@ export function createApp({
     }
 
     const providerDeliveryId = c.req.header('x-github-delivery')?.trim();
-    const deliveryId = providerDeliveryId && providerDeliveryId.length <= 200
+    if (providerDeliveryId && providerDeliveryId.length > 200) {
+      await recordRejected(400, 'invalid_delivery_id', payloadSha256, eventName);
+      return c.json({ error: { code: 'invalid_delivery_id', message: 'X-GitHub-Delivery must be at most 200 characters' } }, 400);
+    }
+    const deliveryId = providerDeliveryId
       ? createHash('sha256').update(`${routineId}:${providerDeliveryId}`).digest('hex')
       : newId();
     const reservation = await db.transaction(async (tx) => {
@@ -871,7 +872,7 @@ export function createApp({
       return c.json({ error: { code: 'delivery_conflict', message: 'Webhook delivery identifier was reused with another body' } }, 409);
     }
     if (reservation.kind === 'duplicate') {
-      await db.transaction((tx) => incrementWebhookIpRejections(tx, routine.orgId, ipHash, now));
+      await db.transaction((tx) => incrementWebhookIpRejections(tx, routine.orgId, routine.id, ipHash, now));
       return c.json({ error: { code: 'duplicate_delivery', message: 'Webhook payload was already received within the last 24 hours' } }, 409);
     }
     if (reservation.overLimit) return c.json({ accepted: true, skipped: 'daily_limit', deliveryId }, 202);
