@@ -9,6 +9,11 @@ const { cleanup, fireEvent, render, waitFor, within } = await import(
   '@testing-library/react'
 );
 const screen = within(document.body);
+/** Linhas de dados de uma tabela ARIA (sem a linha de cabeçalho). */
+const dataRows = (table: HTMLElement) =>
+  within(table)
+    .getAllByRole('row')
+    .filter((r) => within(r).queryAllByRole('columnheader').length === 0);
 beforeEach(() => localStorage.clear());
 afterEach(cleanup);
 
@@ -54,7 +59,9 @@ const fake = () => createFakeChat().api;
 describe('A14 · lista de rotinas', () => {
   it('tabela com gatilho, responsável, próxima execução, teto e status', async () => {
     list(fake());
-    const rows = await screen.findAllByRole('listitem');
+    const rows = dataRows(
+      await screen.findByRole('table', { name: T('routinesTitle') }),
+    );
     expect(rows.length).toBeGreaterThanOrEqual(3);
     const first = within(rows[0] as HTMLElement);
     expect(first.getByText('Resumo diário do #geral')).toBeTruthy();
@@ -113,7 +120,9 @@ describe('A14 · lista de rotinas', () => {
   it('clicar na linha ou no nome (botão, alcançável por teclado) abre o detalhe', async () => {
     const onOpenRoutine = mock((_: string) => {});
     list(fake(), { onOpenRoutine });
-    const row = (await screen.findAllByRole('listitem'))[0] as HTMLElement;
+    const row = dataRows(
+      await screen.findByRole('table', { name: T('routinesTitle') }),
+    )[0] as HTMLElement;
     click(within(row).getByRole('button', { name: 'Resumo diário do #geral' }));
     expect(onOpenRoutine).toHaveBeenCalledTimes(1);
     click(row);
@@ -365,10 +374,11 @@ describe('A14/A16 · detalhe da rotina', () => {
     ).toBeTruthy();
     expect(screen.getByText(T('routineSecretSet'))).toBeTruthy();
     click(screen.getByRole('tab', { name: T('routineTabDeliveries') }));
-    const table = within(
-      await screen.findByRole('list', { name: T('routineTabDeliveries') }),
-    );
-    expect(table.getAllByRole('listitem').length).toBe(4);
+    const tableEl = await screen.findByRole('table', {
+      name: T('routineTabDeliveries'),
+    });
+    const table = within(tableEl);
+    expect(dataRows(tableEl).length).toBe(4);
     expect(table.getAllByText(/^202 /).length).toBe(2);
     expect(table.getByText(/^401 /)).toBeTruthy();
     expect(table.getByText(/^429 /)).toBeTruthy();

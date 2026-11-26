@@ -61,3 +61,20 @@ describe('eventos de rotina em tempo real', () => {
     expect(stale(qc, ['tasks', 'o1', {}])).toBe(true);
   });
 });
+
+describe('webhook.delivery em tempo real', () => {
+  it('é um evento de rotina e revalida só as entregas daquela rotina', () => {
+    const event = {
+      type: 'webhook.delivery',
+      routineId: 'rt1',
+      deliveryId: 'd1',
+      status: 'rejected',
+    } as const;
+    expect(isRoutineEvent(event as never)).toBe(true);
+    const qc = seed();
+    applyRoutineEvent(qc, 'o1', event);
+    expect(stale(qc, routineDeliveriesKey('o1', 'rt1'))).toBe(true);
+    expect(stale(qc, routineRunsKey('o1', 'rt1'))).toBeFalsy();
+    expect(stale(qc, ['tasks', 'o1', {}])).toBeFalsy();
+  });
+});

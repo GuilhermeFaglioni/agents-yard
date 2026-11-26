@@ -690,6 +690,63 @@ describe('server API', () => {
     expect(patched.status).toBe(400);
   });
 
+  it('00-contratos §4: publishes webhook.delivery after recording a delivery, including rejected ones', async () => {
+    const previousKey = process.env.SECRETS_KEY;
+    process.env.SECRETS_KEY = Buffer.alloc(32, 22).toString('base64');
+    try {
+      const { db, app, eventBus } = await fixture();
+      const owner = await createTestSession(db);
+      const { orgId, channelId } = await addMemberChannel(db, owner.user.id, { agent: true });
+      const [agent] = await db.select().from(schema.agents).where(eq(schema.agents.orgId, orgId));
+      if (!agent) throw new Error('fixture agent not found');
+      const headers = { cookie: owner.cookie, origin: 'http://localhost:3000', 'content-type': 'application/json' };
+      const created = await app.request(`/api/orgs/${orgId}/routines`, {
+        method: 'POST', headers,
+        body: JSON.stringify({
+          name: 'Events', owner: { kind: 'agent', id: agent.id }, scheduleKind: 'webhook',
+          destinationChannelId: channelId, taskTitle: 'Handle', taskCriteria: ['Do it'],
+          assignee: { kind: 'agent', id: agent.id }, eventFilter: { events: ['pull_request.opened'] },
+        }),
+      });
+      const body = await created.json() as { routine: { id: string }; webhookSecret: string };
+      const published: Array<Record<string, unknown>> = [];
+      await eventBus.subscribe((event) => { published.push(event as Record<string, unknown>); });
+      const deliveries = () => published.filter((e) => e.type === 'webhook.delivery');
+
+      const rejected = await app.request(`/hooks/${body.routine.id}`, {
+        method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': '203.0.113.31' }, body: '{}',
+      });
+      expect(rejected.status).toBe(401);
+      expect(deliveries()).toHaveLength(1);
+      expect(deliveries()[0]).toMatchObject({ type: 'webhook.delivery', orgId, routineId: body.routine.id, status: 'rejected' });
+      expect(typeof deliveries()[0]?.deliveryId).toBe('string');
+
+      const payload = '{"action":"opened"}';
+      const signature = `sha256=${createHmac('sha256', body.webhookSecret).update(payload).digest('hex')}`;
+      const accepted = await app.request(`/hooks/${body.routine.id}`, {
+        method: 'POST', headers: { 'content-type': 'application/json', 'x-github-event': 'pull_request', 'x-hub-signature-256': signature, 'x-forwarded-for': '203.0.113.32' },
+        body: payload,
+      });
+      expect(accepted.status).toBe(202);
+      const { deliveryId } = await accepted.json() as { deliveryId: string };
+      expect(deliveries()).toHaveLength(2);
+      expect(deliveries()[1]).toMatchObject({ type: 'webhook.delivery', orgId, routineId: body.routine.id, deliveryId, status: 'queued' });
+
+      const other = '{"action":"closed"}';
+      const otherSignature = `sha256=${createHmac('sha256', body.webhookSecret).update(other).digest('hex')}`;
+      const filtered = await app.request(`/hooks/${body.routine.id}`, {
+        method: 'POST', headers: { 'content-type': 'application/json', 'x-github-event': 'pull_request', 'x-hub-signature-256': otherSignature, 'x-forwarded-for': '203.0.113.33' },
+        body: other,
+      });
+      expect(filtered.status).toBe(202);
+      expect(deliveries()).toHaveLength(3);
+      expect(deliveries()[2]).toMatchObject({ status: 'rejected' });
+    } finally {
+      if (previousKey === undefined) delete process.env.SECRETS_KEY;
+      else process.env.SECRETS_KEY = previousKey;
+    }
+  });
+
   it('R14/A3: owner manages routines while ordinary members are read-only', async () => {
     const { db, app, eventBus } = await fixture();
     const owner = await createTestSession(db);

@@ -425,3 +425,39 @@ describe('auxiliares', () => {
     expect(runsToday(runs, 'America/Sao_Paulo', now)).toBe(1);
   });
 });
+
+describe('revisão · patch de edição e eventos do app', () => {
+  it('o patch só leva cronExpression quando a agenda mudou', () => {
+    const current = routine({ cronExpression: '30 8 * * 1' });
+    const same = buildRoutinePatch(routineToForm(current), current);
+    expect('cronExpression' in same).toBe(false);
+    const changed = buildRoutinePatch(
+      { ...routineToForm(current), time: '10:00' },
+      current,
+    );
+    expect(changed.cronExpression).toBe('0 10 * * 1');
+    const renamed = buildRoutinePatch(
+      { ...routineToForm(current), name: 'Outro nome' },
+      current,
+    );
+    expect('cronExpression' in renamed).toBe(false);
+    expect(renamed.name).toBe('Outro nome');
+  });
+  it('rotina de evento do app com vários eventos mantém todos ao salvar', () => {
+    const current = routine({
+      scheduleKind: 'app_event',
+      cronExpression: null,
+      eventFilter: {
+        events: ['task.completed', 'task.blocked', 'task.overdue'],
+        teamId: 'tm1',
+      },
+    });
+    const patch = buildRoutinePatch(routineToForm(current), current);
+    expect(patch.eventFilter?.events).toEqual([
+      'task.completed',
+      'task.blocked',
+      'task.overdue',
+    ]);
+    expect(patch.eventFilter?.teamId).toBe('tm1');
+  });
+});

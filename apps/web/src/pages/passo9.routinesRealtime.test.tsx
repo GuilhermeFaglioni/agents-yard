@@ -9,6 +9,11 @@ import { RoutineDetailView, RoutinesView } from './RoutinesPage';
 
 const { act, cleanup, render, within } = await import('@testing-library/react');
 const screen = within(document.body);
+/** Linhas de dados de uma tabela ARIA (sem a linha de cabeçalho). */
+const dataRows = (table: HTMLElement) =>
+  within(table)
+    .getAllByRole('row')
+    .filter((r) => within(r).queryAllByRole('columnheader').length === 0);
 beforeEach(() => localStorage.clear());
 afterEach(cleanup);
 
@@ -86,8 +91,10 @@ describe('A14 · tempo real das rotinas', () => {
         <Live />
       </Harness>,
     );
-    const list = await screen.findByRole('list', { name: T('routineTabRuns') });
-    expect(within(list).getAllByRole('listitem').length).toBe(2);
+    const list = await screen.findByRole('table', {
+      name: T('routineTabRuns'),
+    });
+    expect(dataRows(list).length).toBe(2);
     await fake.api.runRoutine('o1', 'rt1');
     emit({
       type: 'routine.run',
@@ -98,9 +105,8 @@ describe('A14 · tempo real das rotinas', () => {
     });
     await new Promise((r) => setTimeout(r, 20));
     expect(
-      within(
-        await screen.findByRole('list', { name: T('routineTabRuns') }),
-      ).getAllByRole('listitem').length,
+      dataRows(await screen.findByRole('table', { name: T('routineTabRuns') }))
+        .length,
     ).toBe(3);
   });
 });
