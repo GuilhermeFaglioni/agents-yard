@@ -92,7 +92,8 @@ export const passo9routines = {
     routineCronHint: '(minuto hora dia mês dia-da-semana)',
     routineCronHelp:
       'Cinco campos separados por espaço. Ex.: 0 9 * * 1-5 = dias úteis às 09:00.',
-    routineTimezoneOrg: 'Usa o fuso da organização.',
+    routineTimezoneOrg: 'Fuso da organização: {{tz}} (Configurações → Geral).',
+    routineTimezoneFromSettings: 'O fuso vem das Configurações → Geral.',
     routineTimezoneIs: 'Fuso da rotina: {{tz}}',
     routineMissedNote:
       'Se o servidor estiver fora do ar na hora, a rotina roda uma vez quando voltar — não acumula disparos perdidos.',
@@ -364,7 +365,8 @@ export const passo9routines = {
     routineCronHint: '(minute hour day month weekday)',
     routineCronHelp:
       'Five space-separated fields. E.g. 0 9 * * 1-5 = weekdays at 09:00.',
-    routineTimezoneOrg: 'Uses the organization time zone.',
+    routineTimezoneOrg: 'Organization time zone: {{tz}} (Settings → General).',
+    routineTimezoneFromSettings: 'The time zone comes from Settings → General.',
     routineTimezoneIs: 'Routine time zone: {{tz}}',
     routineMissedNote:
       'If the server is down at that time, the routine runs once when it is back — missed runs do not pile up.',

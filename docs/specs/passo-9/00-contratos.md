@@ -241,6 +241,10 @@ criação/edição/pausa/retomada/remoção de rotina, webhook, regra e skill ex
 autor de regra pode editar/apagar sua regra. DTO nunca devolve segredos. Erros seguem
 `{error:{code,message}}`.
 
+- `GET/PATCH /settings` (ajustes da org): `GET` → `{settings:{timezone}}` para qualquer membro; `PATCH`
+  `{timezone}` (zona IANA; inválida → 400 `invalid_body`; só owner → 403 `not_owner`) → `{settings:{timezone}}`.
+  Mudar o fuso **não reescreve** rotinas existentes: cada rotina guarda o fuso capturado na criação.
+  A org nasce com UTC; o seed usa `SEED_TIMEZONE` (padrão `America/Sao_Paulo`, inválido → UTC).
 - `GET/POST /routines`, `GET/PATCH/DELETE /routines/:id`, `POST /routines/:id/pause`,
   `/resume`, `/run`, `GET /routines/:id/runs`, `GET /routines/:id/deliveries`.
 - `POST /routines/:id/webhook-secret/rotate` retorna segredo apenas uma vez no create/rotate;

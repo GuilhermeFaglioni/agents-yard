@@ -491,3 +491,34 @@ describe('A14 · editar no painel direito', () => {
     await waitFor(() => expect(onBack).toHaveBeenCalled());
   });
 });
+
+describe('fuso da organização no formulário de nova rotina', () => {
+  it('mostra o fuso real da organização, não só "usa o fuso da organização"', async () => {
+    const api = createFakeChat().api;
+    api.orgSettings = async () => ({ timezone: 'America/Sao_Paulo' });
+    list(api);
+    await screen.findByText('Resumo diário do #geral');
+    click(screen.getByRole('button', { name: new RegExp(T('routineNew')) }));
+    const dialog = await screen.findByRole('dialog');
+    expect(
+      await within(dialog).findByText(
+        T('routineTimezoneOrg', { tz: 'America/Sao_Paulo' }),
+      ),
+    ).toBeTruthy();
+  });
+
+  it('se o fuso da organização não carrega, avisa que vem de Configurações em vez de "…"', async () => {
+    const api = createFakeChat().api;
+    api.orgSettings = async () => {
+      throw new Error('boom');
+    };
+    list(api);
+    await screen.findByText('Resumo diário do #geral');
+    click(screen.getByRole('button', { name: new RegExp(T('routineNew')) }));
+    const dialog = await screen.findByRole('dialog');
+    expect(
+      await within(dialog).findByText(T('routineTimezoneFromSettings')),
+    ).toBeTruthy();
+    expect(within(dialog).queryByText(/…/)).toBeNull();
+  });
+});

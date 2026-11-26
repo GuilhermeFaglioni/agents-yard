@@ -419,7 +419,8 @@ function secWorkspace(){
  else members=`<div class="grp">${MEMBERS.map(([n,h,tag])=>`<div class="mrow"><span class="av" style="--h:${h}">${n[0]}</span><span style="flex:1">${n}</span>${tag?`<span class="tag n">${tag}</span>`:''}</div>`).join('')}</div>`;
  return sh('Geral','Nome do workspace e quem faz parte dele.')+
  `<div class="gt">Workspace</div><div class="grp"><div class="srow"><div class="l"><b>Nome da organização</b></div><div class="ctl val">${USER.org}</div></div>
-  <div class="srow"><div class="l"><b>Seu papel</b><small>Só o dono cadastra skills, MCPs e CLIs.</small></div><div class="ctl"><span class="tag ${S.owner?'':'n'}">${S.owner?'dono':'membro'}</span></div></div></div>
+  <div class="srow"><div class="l"><b>Seu papel</b><small>Só o dono cadastra skills, MCPs e CLIs.</small></div><div class="ctl"><span class="tag ${S.owner?'':'n'}">${S.owner?'dono':'membro'}</span></div></div>
+  <div class="srow"><div class="l"><b>Fuso horário</b><small>Rotinas novas usam este fuso para “todo dia às 07:30”. Rotinas já criadas mantêm o fuso que tinham.</small></div><div class="ctl"><span class="val">America/Sao_Paulo</span></div></div></div>
   <div class="gt">Membros ${S.st==='ok'?`<span class="cnt">· ${MEMBERS.length}</span>`:''}</div>${members}`}
 
 /* lista genérica: cabeçalho de tabela + linhas; estados vazio/carregando/erro */

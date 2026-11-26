@@ -268,6 +268,7 @@ Ordem sugerida: **F1 → F2 → F3 → F4 → F5** (F1 destrava as demais).
 
 - **Membros sem papel:** a lista de membros mostra avatar + nome (e "você" no membro atual); a API não expõe papel por membro, então o wireframe com papel/tag por linha não se aplica.
 - **Colunas de Skills:** "Escopo" (tag Workspace/Times/Agentes) e "Alcance" (quem usa: "Todos os agentes", "2 times"), no lugar da coluna "Agentes" do wireframe, para o cabeçalho coincidir com o conteúdo.
+- **Fuso horário (passo 9 · 06):** Geral → Workspace ganha a linha “Fuso horário” depois de “Seu papel” (select com zonas IANA; o dono troca e salva ao escolher, membros só leem), com a dica de que rotinas já criadas não mudam; o wireframe mostra só o valor.
 - **☰ na barra do shell:** no mobile o menu da gaveta fica na topbar do shell, não no cabeçalho de Configurações; o cabeçalho da seção só traz "‹ voltar".
 - **Breakpoint:** o layout mobile (lista de seções → seção, cartões, painel em tela cheia) vale até **767px**, o mesmo da gaveta (`lib/drawer.ts`), e não 640px; no mobile o painel de edição é `position: fixed` acima da topbar.
 - **Painel de edição:** foco entra no painel ao abrir, Esc fecha (confirma se houver alterações), Tab fica preso e o foco volta à linha de origem; trocar de linha com alterações pendentes pede confirmação. Em somente leitura, "Avançado" (Client ID) do MCP OAuth fica fora do fieldset desabilitado e vai ao fim do formulário.
@@ -307,7 +308,7 @@ Ordem sugerida: **F1 → F2 → F3 → F4 → F5** (F1 destrava as demais).
   - **Resultado final no painel da tarefa:** em `result_only`, o canal mostra o cartão da tarefa e o estado terminal dela (concluída, impedida ou cancelada); o resultado completo fica no painel da tarefa, não é repetido como mensagem do agente no canal. Em silêncio (check-ups e só resultado) nenhuma mensagem do agente aparece no canal, nem a final; a âncora “Tarefa: …” e as mensagens do sistema continuam (check-ups só no modo check-ups).
   - **Skills do agente:** a aba não deixa tirar o último agente de uma skill de escopo “Agentes” (o servidor recusa lista vazia com 400); o aviso manda trocar o escopo em Configurações → Skills.
 - **Decisões da implementação web de rotinas (passo 9 · 04; o contrato do back-end vence o wireframe, v1):**
-  - **Fuso só exibido:** o formulário mostra o fuso da rotina (o da organização) e não o edita; a configuração de fuso da organização é item posterior.
+  - **Fuso só exibido:** o formulário mostra o fuso da rotina (o da organização) e não o edita; o fuso da organização se altera em Configurações → Geral.
   - **Só a próxima execução:** não existe “próximas 3 execuções”; a lista e o detalhe mostram apenas `nextRunAt`.
   - **Teto na lista, contagem no detalhe:** a lista mostra “teto N/dia”; “hoje X / N” e o selo “teto atingido” aparecem só no detalhe, onde os disparos do dia já estão carregados.
   - **Destino é só canal:** sem DM; “Sem destino” é a alternativa. Canal apagado ou privado (fora da lista de quem vê) aparece como “canal indisponível”.
@@ -323,3 +324,11 @@ Ordem sugerida: **F1 → F2 → F3 → F4 → F5** (F1 destrava as demais).
   - **Tempo real:** além de `routine.updated`/`routine.run`, o evento `webhook.delivery` (`{orgId, routineId, deliveryId, status}`, também para entregas recusadas) revalida a lista de entregas da rotina.
   - **Acessibilidade:** as listas são tabelas ARIA com cabeçalhos de coluna expostos; no celular cada campo do cartão leva o próprio rótulo; erros e dicas dos campos se ligam por `aria-describedby`; no detalhe a ordem de títulos é h1 → h2.
 - **Mobile (≤640px):** lateral em gaveta, tabelas viram cartões, painel em tela cheia com voltar, modais em folha de baixo.
+
+## Fuso horário da organização (passo 9 · fatia 06)
+
+- **Onde:** Configurações → Geral, grupo Workspace, como linha `.srow` **"Fuso horário"** logo abaixo de Papel: rótulo + dica à esquerda, `select` à direita (mobile: empilha). Opções = `Intl.supportedValuesOf('timeZone')` mais UTC e o fuso salvo, em ordem alfabética.
+- **Quem muda:** todos leem; só o dono altera (membro vê o select desabilitado). **Salva ao escolher** (como o tema), com toast "Fuso horário atualizado."; erro vira faixa `role="alert"` com mensagem mapeada (403 só dono, 400 inválido, genérico) e o select volta ao valor salvo.
+- **Dica:** "Rotinas novas usam este fuso… Rotinas já criadas mantêm o fuso que tinham." Mudar o fuso nunca reescreve rotinas existentes.
+- **Formulário de rotina:** a dica sob o horário mostra o fuso real ("Fuso da organização: America/Sao_Paulo (Configurações → Geral).") em vez de só "usa o fuso da organização".
+- **Origem do fuso:** hoje a org só nasce pelo seed (cadastro está desligado), que usa `SEED_TIMEZONE` (padrão `America/Sao_Paulo`). Quando houver cadastro/onboarding, o web envia `Intl.DateTimeFormat().resolvedOptions().timeZone` e o servidor valida (IANA, senão UTC) com `resolveTimeZone` de `@agents-yard/db`.

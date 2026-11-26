@@ -11,6 +11,7 @@ export async function seedDevWorkspace({
   baseURL,
   runnerToken,
   password,
+  timezone = process.env.SEED_TIMEZONE || 'America/Sao_Paulo',
   log = console.log,
 }: {
   db: Db;
@@ -18,6 +19,8 @@ export async function seedDevWorkspace({
   baseURL: string;
   runnerToken: string;
   password: string;
+  /** Fuso da org criada (IANA; inválido vira UTC). Padrão: `SEED_TIMEZONE` ou America/Sao_Paulo. */
+  timezone?: string;
   log?: (message: string) => void;
 }) {
   if (!runnerToken) throw new Error('RUNNER_TOKEN is required to seed');
@@ -75,6 +78,7 @@ export async function seedDevWorkspace({
   const workspace = await seedWorkspace(db, {
     ownerUserId: existing.id,
     runnerTokenHash: createHash('sha256').update(runnerToken).digest('hex'),
+    timezone,
   });
   const instructions =
     'Você pode criar e editar arquivos na sua pasta de trabalho e rodar comandos para realizar tarefas. Use ask_user quando faltar uma informação que só a pessoa pode fornecer. Explique brevemente o que estiver fazendo e aguarde aprovação para ações sensíveis.';

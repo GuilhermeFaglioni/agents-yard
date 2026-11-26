@@ -186,3 +186,35 @@ it('R9: rodar o seed com outra SEED_PASSWORD atualiza a senha de dev', async () 
     await db.$client.close();
   }
 });
+
+it('seed cria a org com o fuso de SEED_TIMEZONE (padrão America/Sao_Paulo; inválido vira UTC)', async () => {
+  const previous = process.env.SEED_TIMEZONE;
+  const run = async () => {
+    const db = await createTestDb();
+    try {
+      await seedDevWorkspace({
+        db,
+        secret: 'test-secret-that-is-at-least-32-characters-long',
+        baseURL: 'http://localhost:3000',
+        runnerToken: 'test-runner-token',
+        password: 'a-long-test-password',
+        log: () => {},
+      });
+      const [org] = await db.select().from(schema.organizations);
+      return org?.timezone;
+    } finally {
+      await db.$client.close();
+    }
+  };
+  try {
+    delete process.env.SEED_TIMEZONE;
+    expect(await run()).toBe('America/Sao_Paulo');
+    process.env.SEED_TIMEZONE = 'Europe/Lisbon';
+    expect(await run()).toBe('Europe/Lisbon');
+    process.env.SEED_TIMEZONE = 'Nope/Nowhere';
+    expect(await run()).toBe('UTC');
+  } finally {
+    if (previous === undefined) delete process.env.SEED_TIMEZONE;
+    else process.env.SEED_TIMEZONE = previous;
+  }
+});
