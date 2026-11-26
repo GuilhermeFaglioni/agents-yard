@@ -86,7 +86,8 @@ export function RoutineForm({
 }: {
   routine?: RoutineDTO | undefined;
   people: RoutineFormPeople;
-  onSubmit: (values: RoutineFormValues) => Promise<unknown>;
+  /** `baseline`: a versão da rotina que o formulário carregou (não a mais recente do cache). */
+  onSubmit: (values: RoutineFormValues, baseline?: RoutineFormValues) => Promise<unknown>;
   onClose: () => void;
   inModal?: boolean;
 }) {
@@ -144,7 +145,7 @@ export function RoutineForm({
     if (Object.keys(found).length > 0 || !assignee) return;
     setBusy(true);
     try {
-      await onSubmit(values);
+      await onSubmit(values, baseline.current ? JSON.parse(baseline.current) : undefined);
       baseline.current = JSON.stringify(v);
     } catch (err) {
       setServerError(routineErrorKey(err));

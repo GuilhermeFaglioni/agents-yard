@@ -428,6 +428,17 @@ describe('auxiliares', () => {
 });
 
 describe('revisão · patch de edição e eventos do app', () => {
+  it('compara com a versão que o formulário carregou, não com a mais recente', () => {
+    const loaded = routine({ cronExpression: '30 8 * * 1' });
+    const changedByOther = routine({ cronExpression: '0 9 * * 1' });
+    const formValues = { ...routineToForm(loaded), name: 'Só renomeei' };
+    const patch = buildRoutinePatch(
+      formValues,
+      changedByOther,
+      routineToForm(loaded),
+    );
+    expect('cronExpression' in patch).toBe(false);
+  });
   it('o patch só leva cronExpression quando a agenda mudou', () => {
     const current = routine({ cronExpression: '30 8 * * 1' });
     const same = buildRoutinePatch(routineToForm(current), current);

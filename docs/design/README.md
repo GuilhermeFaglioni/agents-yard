@@ -310,7 +310,7 @@ Ordem sugerida: **F1 → F2 → F3 → F4 → F5** (F1 destrava as demais).
   - **Fuso só exibido:** o formulário mostra o fuso da rotina (o da organização) e não o edita; a configuração de fuso da organização é item posterior.
   - **Só a próxima execução:** não existe “próximas 3 execuções”; a lista e o detalhe mostram apenas `nextRunAt`.
   - **Teto na lista, contagem no detalhe:** a lista mostra “teto N/dia”; “hoje X / N” e o selo “teto atingido” aparecem só no detalhe, onde os disparos do dia já estão carregados.
-  - **Destino é só canal:** sem DM; “Sem destino” é a alternativa. Canal apagado aparece como “canal removido”.
+  - **Destino é só canal:** sem DM; “Sem destino” é a alternativa. Canal apagado ou privado (fora da lista de quem vê) aparece como “canal indisponível”.
   - **Sem modelos `{{campo}}`:** o título, a descrição e os critérios da tarefa são texto fixo; o corpo do webhook entra como contexto **não confiável** da tarefa, e o evento do app como contexto.
   - **Acompanhamento da rotina:** só **Ao vivo**, **Check-ups** (5·15·30·60 min) e **Só resultado**; não há “Padrão do responsável”.
   - **Dono = responsável:** a rotina pertence a quem executa a tarefa (agente ou time); não há campo de dono separado.

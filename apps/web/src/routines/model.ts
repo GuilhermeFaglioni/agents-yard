@@ -287,11 +287,12 @@ export function buildRoutineInput(
 export function buildRoutinePatch(
   v: RoutineFormValues,
   current?: RoutineDTO,
+  baseline?: RoutineFormValues,
 ): RoutinePatch {
   const { cronExpression, ...rest } = commonFields(v);
   if (cronExpression === undefined) return rest;
-  if (current) {
-    const before = routineToForm(current);
+  if (current || baseline) {
+    const before = baseline ?? routineToForm(current as RoutineDTO);
     const same =
       before.repeat === v.repeat &&
       (v.repeat === 'custom'

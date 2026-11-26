@@ -277,7 +277,7 @@ describe('revisão 6 · nits', () => {
     expect(await screen.findByText(`410 ${T('routineHttp_410')}`)).toBeTruthy();
     expect(screen.getByText(`500 ${T('routineHttp_500')}`)).toBeTruthy();
   });
-  it('canal de destino que não existe mais mostra "canal removido"', async () => {
+  it('canal de destino fora da lista do usuário (apagado ou privado) mostra "canal indisponível"', async () => {
     const base = createFakeChat().api;
     const [r] = await base.routines('o1');
     if (!r) throw new Error('seed');

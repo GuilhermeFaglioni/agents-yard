@@ -725,11 +725,11 @@ function EditPanel({
         routine={routine}
         people={people}
         onClose={onClose}
-        onSubmit={async (values) => {
+        onSubmit={async (values, baseline) => {
           const saved = await api.updateRoutine(
             orgId,
             routine.id,
-            buildRoutinePatch(values, routine),
+            buildRoutinePatch(values, routine, baseline),
           );
           qc.setQueryData(routineKey(orgId, routine.id), saved);
           void qc.invalidateQueries({ queryKey: routinesKey(orgId) });
