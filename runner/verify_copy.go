@@ -200,7 +200,7 @@ func validateVerifyRoot(orgID, relative string) error {
 	parts := strings.Split(relative, "/")
 	if len(parts) == 2 && parts[0] == "tasks" && len(parts[1]) == 12 {
 		for _, r := range parts[1] {
-			if !(r >= '0' && r <= '9' || r >= 'a' && r <= 'f') {
+			if !(r >= '0' && r <= '9' || r >= 'a' && r <= 'f' || r == '-') {
 				return fmt.Errorf("invalid verify task root")
 			}
 		}

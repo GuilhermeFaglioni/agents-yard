@@ -74,6 +74,9 @@ func TestCopyVerifyRootsCreatesEmptyCopyForMissingTaskScratch(t *testing.T) {
 }
 
 func TestVerifyRootsRejectOutsidePathsAndSymlinks(t *testing.T) {
+	if err := validateVerifyRoot("org1", "tasks/01a21770-d7b"); err != nil {
+		t.Fatalf("uuid task root prefix rejected: %v", err)
+	}
 	if err := validateVerifyRoot("org1", "orgs/org1/teams/team1/worktrees/012345abcdef"); err != nil {
 		t.Fatalf("dev worktree verify root should be accepted: %v", err)
 	}
