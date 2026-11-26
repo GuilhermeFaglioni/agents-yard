@@ -417,7 +417,12 @@ export type DmNotificationEvent = {
 /** Passo 7.16: a tarefa raiz chegou a um estado final (privada ao destinatário). */
 export type TaskNotificationEvent = {
   type: 'notification';
-  kind: 'task_done' | 'task_blocked' | 'task_cancelled' | 'task_due' | 'task_overdue';
+  kind:
+    | 'task_done'
+    | 'task_blocked'
+    | 'task_cancelled'
+    | 'task_due'
+    | 'task_overdue';
   channelId: string | null;
   taskId: string;
   title: string;
@@ -543,6 +548,13 @@ export type WebhookDeliveryDTO = {
 };
 export type RoutineEvent =
   | { type: 'routine.updated'; routineId: string }
+  /** Uma entrega de webhook foi registrada (inclusive recusada): só a lista de entregas revalida. */
+  | {
+      type: 'webhook.delivery';
+      routineId: string;
+      deliveryId: string;
+      status: string;
+    }
   | {
       type: 'routine.run';
       routineId: string;
@@ -684,7 +696,9 @@ export const isRuleEvent = (e: ServerEvent): e is RuleEvent =>
   e.type === 'agent.rule.updated';
 
 export const isRoutineEvent = (e: ServerEvent): e is RoutineEvent =>
-  e.type === 'routine.updated' || e.type === 'routine.run';
+  e.type === 'routine.updated' ||
+  e.type === 'routine.run' ||
+  e.type === 'webhook.delivery';
 
 export const isTaskOverdueEvent = (e: ServerEvent): e is TaskOverdueEvent =>
   e.type === 'task.overdue';

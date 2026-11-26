@@ -1,3 +1,5 @@
+// biome-ignore-all lint/a11y/useSemanticElements: tabelas em grade CSS: linhas e células `div` com papéis ARIA de tabela (o cabeçalho de colunas fica exposto)
+// biome-ignore-all lint/a11y/useFocusableInteractive: as linhas só agrupam células; o foco fica nos botões de cada linha
 import {
   type UseQueryResult,
   useQuery,
@@ -16,6 +18,7 @@ import {
   RoutineStatusTag,
   RoutineSummaryText,
   responsibleName,
+  runStatusKey,
   SecretModal,
   useCopy,
   useRoutineActions,
@@ -89,6 +92,36 @@ const fmt = (iso: string | null | undefined, language: string, tz?: string) =>
         ...(tz ? { timeZone: tz } : {}),
       })
     : '—';
+
+/** Célula de tabela ARIA; o rótulo do campo só aparece no celular, quando a linha vira cartão. */
+function Cell({
+  label,
+  className,
+  children,
+}: {
+  label: string;
+  className?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div role="cell" {...(className ? { className } : {})}>
+      <span className="ay-rt-cl">{label}</span>
+      {children}
+    </div>
+  );
+}
+
+function HeadRow({ labels }: { labels: string[] }) {
+  return (
+    <div className="ay-rt-head" role="row">
+      {labels.map((l) => (
+        <span key={l} role="columnheader">
+          {l}
+        </span>
+      ))}
+    </div>
+  );
+}
 
 function ListSkeleton() {
   const { t } = useTranslation();
@@ -187,8 +220,12 @@ function RoutineRow({
   const off = !routine.enabled;
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: o teclado usa o botão com o nome da rotina
-    <li className={`ay-rt-row${off ? ' off' : ''}`} onClick={onOpen}>
-      <div className="ay-rt-c1">
+    <div
+      role="row"
+      className={`ay-rt-row${off ? ' off' : ''}`}
+      onClick={onOpen}
+    >
+      <div role="cell" className="ay-rt-c1">
         <span
           className={`ay-rt-ico ${routine.scheduleKind}`}
           aria-hidden="true"
@@ -210,22 +247,24 @@ function RoutineRow({
           {routine.name}
         </button>
       </div>
-      <div className="ay-rt-c2">
+      <Cell label={t('routineColTrigger')} className="ay-rt-c2">
         <Tag tone="accent">{t(`routineTrigger_${routine.scheduleKind}`)}</Tag>
         <span>
           <RoutineSummaryText routine={routine} />
         </span>
-      </div>
-      <div className="ay-rt-c3">{responsible}</div>
-      <div className="ay-rt-c3">
+      </Cell>
+      <Cell label={t('routineColResponsible')} className="ay-rt-c3">
+        {responsible}
+      </Cell>
+      <Cell label={t('routineColNext')} className="ay-rt-c3">
         {off || routine.scheduleKind !== 'cron'
           ? '—'
           : fmt(routine.nextRunAt, i18n.language, routine.timezone)}
-      </div>
-      <div className="ay-rt-c4">
+      </Cell>
+      <Cell label={t('routineColCap')} className="ay-rt-c4">
         {t('routineCap', { n: routine.dailyLimit })}
-      </div>
-      <div className="ay-rt-c5">
+      </Cell>
+      <Cell label={t('routineColStatus')} className="ay-rt-c5">
         <RoutineStatusTag routine={routine} />
         {isOwner && (
           <span className="ay-rt-acts">
@@ -259,8 +298,8 @@ function RoutineRow({
             </button>
           </span>
         )}
-      </div>
-    </li>
+      </Cell>
+    </div>
   );
 }
 
@@ -356,16 +395,22 @@ export function RoutinesView({
             </div>
           ) : (
             <>
-              <div className="ay-rt-table">
-                <div className="ay-rt-head" aria-hidden="true">
-                  <span>{t('routineColRoutine')}</span>
-                  <span>{t('routineColTrigger')}</span>
-                  <span>{t('routineColResponsible')}</span>
-                  <span>{t('routineColNext')}</span>
-                  <span>{t('routineColCap')}</span>
-                  <span>{t('routineColStatus')}</span>
-                </div>
-                <ul className="ay-rt-list" aria-label={t('routinesTitle')}>
+              <div
+                className="ay-rt-table"
+                role="table"
+                aria-label={t('routinesTitle')}
+              >
+                <HeadRow
+                  labels={[
+                    t('routineColRoutine'),
+                    t('routineColTrigger'),
+                    t('routineColResponsible'),
+                    t('routineColNext'),
+                    t('routineColCap'),
+                    t('routineColStatus'),
+                  ]}
+                />
+                <div className="ay-rt-list" role="rowgroup">
                   {list.map((r) => (
                     <RoutineRow
                       key={r.id}
@@ -377,7 +422,7 @@ export function RoutinesView({
                       actions={actions}
                     />
                   ))}
-                </ul>
+                </div>
               </div>
               <p className="ay-panel-hint">{t('routinesFootnote')}</p>
             </>
@@ -422,7 +467,9 @@ const DELIVERY_TONE: Record<WebhookDeliveryDTO['status'], TagTone> = {
 };
 const httpTone = (code: number): TagTone =>
   code < 300 ? 'ok' : code === 429 ? 'warn' : 'danger';
-const KNOWN_HTTP = new Set([200, 202, 400, 401, 404, 409, 413, 429, 503]);
+const KNOWN_HTTP = new Set([
+  200, 202, 400, 401, 404, 409, 410, 413, 429, 500, 503,
+]);
 
 function TaskLink({
   id,
@@ -453,34 +500,38 @@ function RunsTable({
   onOpenTask: (id: string) => void;
 }) {
   const { t, i18n } = useTranslation();
-  const statusKey = (r: RoutineRunDTO) =>
-    r.status === 'skipped' && r.errorCode === 'daily_limit'
-      ? 'routineRunStatus_skipped_daily_limit'
-      : r.status === 'skipped' && r.errorCode === 'loop_depth'
-        ? 'routineRunStatus_skipped_loop_depth'
-        : `routineRunStatus_${r.status}`;
   return (
-    <div className="ay-rt-hist runs">
-      <div className="ay-rt-head" aria-hidden="true">
-        <span>{t('routineColDate')}</span>
-        <span>{t('routineColOrigin')}</span>
-        <span>{t('routineColTask')}</span>
-        <span>{t('routineColStatus')}</span>
-      </div>
-      <ul className="ay-rt-list" aria-label={t('routineTabRuns')}>
+    <div
+      className="ay-rt-hist runs"
+      role="table"
+      aria-label={t('routineTabRuns')}
+    >
+      <HeadRow
+        labels={[
+          t('routineColDate'),
+          t('routineColOrigin'),
+          t('routineColTask'),
+          t('routineColStatus'),
+        ]}
+      />
+      <div className="ay-rt-list" role="rowgroup">
         {runs.map((r) => (
-          <li className="ay-rt-row static" key={r.id}>
-            <div>{fmt(r.scheduledFor, i18n.language)}</div>
-            <div>{t(`routineRunTrigger_${r.triggerKind}`)}</div>
-            <div>
+          <div className="ay-rt-row static" role="row" key={r.id}>
+            <Cell label={t('routineColDate')}>
+              {fmt(r.scheduledFor, i18n.language)}
+            </Cell>
+            <Cell label={t('routineColOrigin')}>
+              {t(`routineRunTrigger_${r.triggerKind}`)}
+            </Cell>
+            <Cell label={t('routineColTask')}>
               <TaskLink id={r.taskId} onOpen={onOpenTask} />
-            </div>
-            <div>
-              <Tag tone={RUN_TONE[r.status]}>{t(statusKey(r))}</Tag>
-            </div>
-          </li>
+            </Cell>
+            <Cell label={t('routineColStatus')}>
+              <Tag tone={RUN_TONE[r.status]}>{t(runStatusKey(r))}</Tag>
+            </Cell>
+          </div>
         ))}
-      </ul>
+      </div>
     </div>
   );
 }
@@ -495,39 +546,47 @@ function DeliveriesTable({
   const { t, i18n } = useTranslation();
   return (
     <>
-      <div className="ay-rt-hist deliveries">
-        <div className="ay-rt-head" aria-hidden="true">
-          <span>{t('routineColDate')}</span>
-          <span>{t('routineColEvent')}</span>
-          <span>{t('routineColHttp')}</span>
-          <span>{t('routineColResult')}</span>
-          <span>{t('routineColTask')}</span>
-        </div>
-        <ul className="ay-rt-list" aria-label={t('routineTabDeliveries')}>
+      <div
+        className="ay-rt-hist deliveries"
+        role="table"
+        aria-label={t('routineTabDeliveries')}
+      >
+        <HeadRow
+          labels={[
+            t('routineColDate'),
+            t('routineColEvent'),
+            t('routineColHttp'),
+            t('routineColResult'),
+            t('routineColTask'),
+          ]}
+        />
+        <div className="ay-rt-list" role="rowgroup">
           {deliveries.map((d) => (
-            <li className="ay-rt-row static" key={d.id}>
-              <div>{fmt(d.receivedAt, i18n.language)}</div>
-              <div className="ay-mono">
+            <div className="ay-rt-row static" role="row" key={d.id}>
+              <Cell label={t('routineColDate')}>
+                {fmt(d.receivedAt, i18n.language)}
+              </Cell>
+              <Cell label={t('routineColEvent')} className="ay-mono">
                 {d.eventName ?? <span className="ay-panel-hint">—</span>}
-              </div>
-              <div>
+              </Cell>
+              <Cell label={t('routineColHttp')}>
                 <Tag tone={httpTone(d.httpStatus)}>
                   {KNOWN_HTTP.has(d.httpStatus)
                     ? `${d.httpStatus} ${t(`routineHttp_${d.httpStatus}`)}`
                     : String(d.httpStatus)}
                 </Tag>
-              </div>
-              <div>
+              </Cell>
+              <Cell label={t('routineColResult')}>
                 <Tag tone={DELIVERY_TONE[d.status]}>
                   {t(`routineDeliveryStatus_${d.status}`)}
                 </Tag>
-              </div>
-              <div>
+              </Cell>
+              <Cell label={t('routineColTask')}>
                 <TaskLink id={d.taskId} onOpen={onOpenTask} />
-              </div>
-            </li>
+              </Cell>
+            </div>
           ))}
-        </ul>
+        </div>
       </div>
       <p className="ay-panel-hint">{t('routineDeliveriesNote', { n: 50 })}</p>
     </>
@@ -559,6 +618,7 @@ function History({
   const result = active === 'runs' ? runs : deliveries;
   return (
     <section className="ay-rt-histwrap">
+      <h2 className="sr-only">{t('routineHistory')}</h2>
       <div className="ay-rt-tabs">
         <SegmentedControl
           idPrefix="routine-hist"
@@ -593,7 +653,7 @@ function History({
         ) : active === 'runs' ? (
           (runs.data ?? []).length === 0 ? (
             <div className="ay-rt-empty">
-              <h4>{t('routineRunsEmptyTitle')}</h4>
+              <h3>{t('routineRunsEmptyTitle')}</h3>
               <p>
                 {t(
                   routine.scheduleKind === 'cron'
@@ -607,7 +667,7 @@ function History({
           )
         ) : (deliveries.data ?? []).length === 0 ? (
           <div className="ay-rt-empty">
-            <h4>{t('routineDeliveriesEmptyTitle')}</h4>
+            <h3>{t('routineDeliveriesEmptyTitle')}</h3>
             <p>{t('routineDeliveriesEmptyBody')}</p>
           </div>
         ) : (
@@ -661,7 +721,7 @@ function EditPanel({
   return (
     <>
       <RoutineForm
-        key={routine.updatedAt}
+        key={routine.id}
         routine={routine}
         people={people}
         onClose={onClose}
@@ -669,7 +729,7 @@ function EditPanel({
           const saved = await api.updateRoutine(
             orgId,
             routine.id,
-            buildRoutinePatch(values),
+            buildRoutinePatch(values, routine),
           );
           qc.setQueryData(routineKey(orgId, routine.id), saved);
           void qc.invalidateQueries({ queryKey: routinesKey(orgId) });
@@ -895,7 +955,9 @@ export function RoutineDetailView({
                 {destination
                   ? `#${destination.name}`
                   : r.destinationChannelId
-                    ? '…'
+                    ? people.ready
+                      ? t('routineDestinationRemoved')
+                      : '…'
                     : t('routineDestinationNone')}
               </span>
             </div>
@@ -927,7 +989,7 @@ export function RoutineDetailView({
 
           {isHook && (
             <>
-              <h3 className="ay-rt-gt">{t('routineHookTitle')}</h3>
+              <h2 className="ay-rt-gt">{t('routineHookTitle')}</h2>
               <div className="ay-rt-box">
                 <div className="ay-rt-urlrow">
                   <code>POST {url}</code>
@@ -954,7 +1016,7 @@ export function RoutineDetailView({
             </>
           )}
 
-          <h3 className="ay-rt-gt">{t('routineSecTemplate')}</h3>
+          <h2 className="ay-rt-gt">{t('routineSecTemplate')}</h2>
           <div className="ay-rt-box">
             <div>
               <span className="k">{t('routineTaskTitle')}</span>
@@ -969,8 +1031,9 @@ export function RoutineDetailView({
             <div>
               <span className="k">{t('routineCriteria')}</span>
               <ul>
-                {r.taskCriteria.map((c) => (
-                  <li key={c}>{c}</li>
+                {r.taskCriteria.map((c, i) => (
+                  // biome-ignore lint/suspicious/noArrayIndexKey: critérios podem repetir; índice + texto é estável
+                  <li key={`${i}-${c}`}>{c}</li>
                 ))}
               </ul>
             </div>

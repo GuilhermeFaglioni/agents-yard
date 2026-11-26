@@ -19,6 +19,10 @@ export function applyRoutineEvent(
   event: RoutineEvent,
 ): void {
   const id = event.routineId;
+  if (event.type === 'webhook.delivery') {
+    void qc.invalidateQueries({ queryKey: routineDeliveriesKey(orgId, id) });
+    return;
+  }
   void qc.invalidateQueries({ queryKey: routinesKey(orgId) });
   void qc.invalidateQueries({ queryKey: routineKey(orgId, id) });
   void qc.invalidateQueries({ queryKey: routineRunsKey(orgId, id) });

@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChannelAgent } from '../chat/api';
 import type { RoutineDTO } from '../chat/types';
@@ -95,6 +95,25 @@ export function RoutineForm({
   const [v, setV] = useState<RoutineFormValues>(() =>
     routine ? routineToForm(routine) : emptyRoutineForm(),
   );
+  // Só informa a ajuda do webhook (cabeçalhos a configurar); não é enviado nem gravado.
+  const [hookFormat, setHookFormat] = useState<'github' | 'generic'>('github');
+  // Última versão da rotina que o formulário refletiu: edição em andamento nunca é sobrescrita
+  // por um refetch em tempo real; sem edição pendente, o formulário acompanha a rotina.
+  const baseline = useRef(
+    routine ? JSON.stringify(routineToForm(routine)) : '',
+  );
+  const current = useRef(v);
+  current.current = v;
+  const updatedAt = routine?.updatedAt;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reage só a uma nova versão da rotina
+  useEffect(() => {
+    if (!routine) return;
+    const next = routineToForm(routine);
+    const dirty = JSON.stringify(current.current) !== baseline.current;
+    if (dirty) return;
+    baseline.current = JSON.stringify(next);
+    setV(next);
+  }, [updatedAt]);
   const [eventDraft, setEventDraft] = useState('');
   const [errors, setErrors] = useState<RoutineFormErrors>({});
   const [serverError, setServerError] = useState<string | null>(null);
@@ -126,6 +145,7 @@ export function RoutineForm({
     setBusy(true);
     try {
       await onSubmit(values);
+      baseline.current = JSON.stringify(v);
     } catch (err) {
       setServerError(routineErrorKey(err));
     } finally {
@@ -141,10 +161,18 @@ export function RoutineForm({
   const fieldError = (field: keyof RoutineFormErrors) => {
     const code = errors[field];
     return code ? (
-      <small className="ay-error" role="alert">
+      <small id={`${uid}-${field}-err`} className="ay-error" role="alert">
         {t(errKey(field, code))}
       </small>
     ) : null;
+  };
+  /** Liga o campo ao erro (quando há) e à dica (quando existe). */
+  const describe = (field: keyof RoutineFormErrors, hintId?: string) => {
+    const ids = [
+      errors[field] ? `${uid}-${field}-err` : '',
+      hintId ? `${uid}-${hintId}` : '',
+    ].filter(Boolean);
+    return ids.length > 0 ? { 'aria-describedby': ids.join(' ') } : {};
   };
   const dayOptions = [1, 2, 3, 4, 5, 6, 0].map((d) => ({
     id: d,
@@ -171,6 +199,7 @@ export function RoutineForm({
           value={v.name}
           placeholder={t('routineNamePlaceholder')}
           aria-invalid={!!errors.name}
+          {...describe('name')}
           onChange={(e) => set('name', e.target.value)}
         />
       </label>
@@ -218,7 +247,7 @@ export function RoutineForm({
                     value={v.cron}
                     placeholder="0 9 * * 1-5"
                     aria-invalid={!!errors.cron}
-                    aria-describedby={`${uid}-cron`}
+                    {...describe('cron', 'cron')}
                     onChange={(e) => set('cron', e.target.value)}
                   />
                 </label>
@@ -252,13 +281,14 @@ export function RoutineForm({
                     type="time"
                     value={v.time}
                     aria-invalid={!!errors.time}
+                    {...describe('time', 'tz')}
                     onChange={(e) => set('time', e.target.value)}
                   />
                 </label>
               </div>
             )}
             {errors.time && fieldError('time')}
-            <small className="ay-panel-hint">
+            <small id={`${uid}-tz`} className="ay-panel-hint">
               {routine
                 ? t('routineTimezoneIs', { tz: routine.timezone })
                 : t('routineTimezoneOrg')}
@@ -280,6 +310,18 @@ export function RoutineForm({
                 {t('routineHookUrlAfterSave')}
               </small>
             )}
+            <Seg
+              label={t('routineHookFormat')}
+              value={hookFormat}
+              onChange={setHookFormat}
+              options={(['github', 'generic'] as const).map((f) => ({
+                id: f,
+                label: t(`routineHookFormat_${f}`),
+              }))}
+            />
+            <small className="ay-panel-hint">
+              {t(`routineHookFormatHelp_${hookFormat}`)}
+            </small>
             <div className="ay-rt-chipsbox">
               <span className="ay-panel-hint">
                 {t('routineEventFilter')} {t('routineEventFilterHint')}
@@ -312,6 +354,8 @@ export function RoutineForm({
                 <input
                   className="ay-field ay-mono"
                   aria-label={t('routineEventNew')}
+                  aria-invalid={!!errors.events}
+                  {...describe('events')}
                   placeholder="pull_request.opened"
                   maxLength={MAX_EVENT + 20}
                   value={eventDraft}
@@ -347,7 +391,11 @@ export function RoutineForm({
                 className="ay-field"
                 value={v.appEvent}
                 onChange={(e) =>
-                  set('appEvent', e.target.value as AppEventKind)
+                  setV((prev) => ({
+                    ...prev,
+                    appEvent: e.target.value as AppEventKind,
+                    appEventsRest: [],
+                  }))
                 }
               >
                 <optgroup label={t('routineEvGroupTasks')}>
@@ -371,6 +419,15 @@ export function RoutineForm({
                 </optgroup>
               </select>
             </label>
+            {v.appEventsRest.length > 0 && (
+              <small className="ay-panel-hint">
+                {t('routineEventsKept', {
+                  events: v.appEventsRest
+                    .map((e) => t(`routineAppEvent_${e}`, { defaultValue: e }))
+                    .join(', '),
+                })}
+              </small>
+            )}
             <div className="ay-two">
               {fields.includes('teamId') && (
                 <label>
@@ -493,6 +550,7 @@ export function RoutineForm({
                     value={v.keyword}
                     maxLength={MAX_KEYWORD + 50}
                     aria-invalid={!!errors.keyword}
+                    {...describe('keyword')}
                     onChange={(e) => set('keyword', e.target.value)}
                   />
                 </label>
@@ -539,6 +597,7 @@ export function RoutineForm({
             value={v.taskTitle}
             maxLength={MAX_TITLE + 50}
             aria-invalid={!!errors.taskTitle}
+            {...describe('taskTitle')}
             onChange={(e) => set('taskTitle', e.target.value)}
           />
         </label>
@@ -551,6 +610,7 @@ export function RoutineForm({
             maxLength={MAX_DESCRIPTION + 100}
             value={v.taskDescription}
             aria-invalid={!!errors.taskDescription}
+            {...describe('taskDescription')}
             onChange={(e) => set('taskDescription', e.target.value)}
           />
         </label>
@@ -567,6 +627,7 @@ export function RoutineForm({
             rows={3}
             value={v.criteria}
             aria-invalid={!!errors.criteria}
+            {...describe('criteria')}
             onChange={(e) => set('criteria', e.target.value)}
           />
         </label>
@@ -577,6 +638,7 @@ export function RoutineForm({
             className="ay-field"
             value={assignee}
             aria-invalid={!!errors.assignee}
+            {...describe('assignee', 'assignee')}
             onChange={(e) => set('assignee', e.target.value)}
           >
             {people.agents.length > 0 && (
@@ -599,7 +661,9 @@ export function RoutineForm({
             )}
           </select>
         </label>
-        <small className="ay-panel-hint">{t('routineAssigneeHint')}</small>
+        <small id={`${uid}-assignee`} className="ay-panel-hint">
+          {t('routineAssigneeHint')}
+        </small>
         {fieldError('assignee')}
       </fieldset>
 
@@ -614,7 +678,7 @@ export function RoutineForm({
             max={MAX_DAILY_LIMIT}
             value={v.dailyLimit}
             aria-invalid={!!errors.dailyLimit}
-            aria-describedby={`${uid}-cap`}
+            {...describe('dailyLimit', 'cap')}
             onChange={(e) => set('dailyLimit', e.target.value)}
           />
         </label>
@@ -642,7 +706,13 @@ export function RoutineForm({
           {t('cancel')}
         </Button>
         <Button type="submit" variant="primary" loading={busy}>
-          {t(editing ? 'routineSave' : 'routineCreate')}
+          {t(
+            editing
+              ? 'routineSave'
+              : v.kind === 'webhook'
+                ? 'routineCreateHook'
+                : 'routineCreate',
+          )}
         </Button>
       </div>
     </form>

@@ -275,37 +275,38 @@ describe('validação espelha o servidor', () => {
   });
 });
 
+const routine = (over: Partial<RoutineDTO> = {}): RoutineDTO => ({
+  id: 'rt1',
+  orgId: 'o1',
+  name: 'Resumo',
+  ownerKind: 'agent',
+  ownerAgentId: 'a3',
+  ownerTeamId: null,
+  createdByMemberId: 'm1',
+  enabled: true,
+  timezone: 'America/Sao_Paulo',
+  scheduleKind: 'cron',
+  cronExpression: '30 8 * * 1',
+  destinationChannelId: 'c1',
+  taskTitle: 'Resumir',
+  taskDescription: 'desc',
+  taskCriteria: ['a', 'b'],
+  eventFilter: {},
+  assigneeKind: 'team',
+  assigneeAgentId: null,
+  assigneeTeamId: 'tm1',
+  followUp: 'checkups',
+  followUpInterval: 30,
+  dailyLimit: 12,
+  lastScheduledAt: null,
+  nextRunAt: null,
+  deletedAt: null,
+  createdAt: '2026-11-20T12:00:00.000Z',
+  updatedAt: '2026-11-20T12:00:00.000Z',
+  ...over,
+});
+
 describe('DTO → formulário', () => {
-  const routine = (over: Partial<RoutineDTO> = {}): RoutineDTO => ({
-    id: 'rt1',
-    orgId: 'o1',
-    name: 'Resumo',
-    ownerKind: 'agent',
-    ownerAgentId: 'a3',
-    ownerTeamId: null,
-    createdByMemberId: 'm1',
-    enabled: true,
-    timezone: 'America/Sao_Paulo',
-    scheduleKind: 'cron',
-    cronExpression: '30 8 * * 1',
-    destinationChannelId: 'c1',
-    taskTitle: 'Resumir',
-    taskDescription: 'desc',
-    taskCriteria: ['a', 'b'],
-    eventFilter: {},
-    assigneeKind: 'team',
-    assigneeAgentId: null,
-    assigneeTeamId: 'tm1',
-    followUp: 'checkups',
-    followUpInterval: 30,
-    dailyLimit: 12,
-    lastScheduledAt: null,
-    nextRunAt: null,
-    deletedAt: null,
-    createdAt: '2026-11-20T12:00:00.000Z',
-    updatedAt: '2026-11-20T12:00:00.000Z',
-    ...over,
-  });
   it('cron de preset volta como preset com horário e dia', () => {
     const f = routineToForm(routine());
     expect(f).toMatchObject({

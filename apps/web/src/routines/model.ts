@@ -85,6 +85,8 @@ export type RoutineFormValues = {
   /** Webhook: filtros por nome de evento (ex.: `pull_request.opened`). */
   events: string[];
   appEvent: AppEventKind;
+  /** Outros eventos do mesmo filtro (rotina criada por API com vários): preservados ao salvar. */
+  appEventsRest: string[];
   filterTeamId: string;
   filterAgentId: string;
   filterAssigneeId: string;
@@ -111,6 +113,7 @@ export const emptyRoutineForm = (): RoutineFormValues => ({
   cron: '',
   events: [],
   appEvent: 'task.completed',
+  appEventsRest: [],
   filterTeamId: '',
   filterAgentId: '',
   filterAssigneeId: '',
@@ -201,7 +204,9 @@ function eventFilterOf(v: RoutineFormValues): RoutineEventFilter | undefined {
   if (v.kind === 'webhook')
     return v.events.length > 0 ? { events: [...v.events] } : {};
   if (v.kind !== 'app_event') return undefined;
-  const filter: RoutineEventFilter = { events: [v.appEvent] };
+  const filter: RoutineEventFilter = {
+    events: [v.appEvent, ...v.appEventsRest],
+  };
   const fields = filterFieldsFor(v.appEvent);
   const pick = (field: FilterField, value: string) => {
     const text = value.trim();
@@ -275,8 +280,28 @@ export function buildRoutineInput(
   };
 }
 
-export const buildRoutinePatch = (v: RoutineFormValues): RoutinePatch =>
-  commonFields(v);
+/**
+ * Patch de edição. `cronExpression` só vai quando a agenda mudou: o servidor recalcula `nextRunAt`
+ * a cada envio dele, então reenviar a mesma agenda adiantaria ou atrasaria a próxima execução.
+ */
+export function buildRoutinePatch(
+  v: RoutineFormValues,
+  current?: RoutineDTO,
+): RoutinePatch {
+  const { cronExpression, ...rest } = commonFields(v);
+  if (cronExpression === undefined) return rest;
+  if (current) {
+    const before = routineToForm(current);
+    const same =
+      before.repeat === v.repeat &&
+      (v.repeat === 'custom'
+        ? cronOf(before) === cronExpression
+        : before.time === v.time &&
+          (v.repeat !== 'weekly' || before.dayOfWeek === v.dayOfWeek));
+    if (same) return rest;
+  }
+  return { ...rest, cronExpression };
+}
 
 const pad = (n: number) => String(n).padStart(2, '0');
 
@@ -284,7 +309,8 @@ export function routineToForm(r: RoutineDTO): RoutineFormValues {
   const base = emptyRoutineForm();
   const preset = r.cronExpression ? cronToPreset(r.cronExpression) : null;
   const filter = r.eventFilter ?? {};
-  const known = APP_EVENT_KINDS.find((k) => k === filter.events?.[0]);
+  const events = filter.events ?? [];
+  const known = APP_EVENT_KINDS.find((k) => events.includes(k));
   return {
     ...base,
     name: r.name,
@@ -302,6 +328,10 @@ export function routineToForm(r: RoutineDTO): RoutineFormValues {
       : {}),
     events: r.scheduleKind === 'webhook' ? [...(filter.events ?? [])] : [],
     appEvent: known ?? base.appEvent,
+    appEventsRest:
+      r.scheduleKind === 'app_event' && known
+        ? events.filter((e) => e !== known)
+        : [],
     filterTeamId: filter.teamId ?? '',
     filterAgentId: filter.agentId ?? '',
     filterAssigneeId: filter.assigneeId ?? '',

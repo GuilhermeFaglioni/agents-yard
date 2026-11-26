@@ -1,7 +1,7 @@
 import { useQueries, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import type { ChatApi } from '../chat/api';
-import type { RoutineDTO } from '../chat/types';
+import type { RoutineDTO, RoutineRunDTO } from '../chat/types';
 import {
   routineDeliveriesKey,
   routineKey,
@@ -16,6 +16,17 @@ import { Modal } from '../ui/Modal';
 import { Tag } from '../ui/Tag';
 import { useToast } from '../ui/Toast';
 import type { RoutineFormPeople } from './RoutineForm';
+
+/** Chave de i18n do status de um disparo (o ignorado por teto diário tem texto próprio). */
+export const runStatusKey = (r: Pick<RoutineRunDTO, 'status' | 'errorCode'>) =>
+  r.status === 'skipped' && r.errorCode === 'daily_limit'
+    ? 'routineRunStatus_skipped_daily_limit'
+    : `routineRunStatus_${r.status}`;
+
+const isSkippedRun = (out: unknown): out is RoutineRunDTO =>
+  typeof out === 'object' &&
+  out !== null &&
+  (out as { status?: unknown }).status === 'skipped';
 
 /** Texto do gatilho (preset legível, cron, filtro do webhook ou evento do app). */
 export function RoutineSummaryText({ routine }: { routine: RoutineDTO }) {
@@ -123,8 +134,17 @@ export function useRoutineActions(api: ChatApi, orgId: string) {
     (work: (r: RoutineDTO) => Promise<unknown>, done: string) =>
     async (r: RoutineDTO) => {
       try {
-        await work(r);
-        toast.push({ tone: 'ok', text: t(done, { name: r.name }) });
+        const out = await work(r);
+        // "Rodar agora" responde 202 mesmo quando o teto diário ignora o disparo: o motivo vai ao toast
+        if (isSkippedRun(out))
+          toast.push({
+            tone: 'neutral',
+            text: t('routineRunSkippedToast', {
+              name: r.name,
+              reason: t(runStatusKey(out)),
+            }),
+          });
+        else toast.push({ tone: 'ok', text: t(done, { name: r.name }) });
       } catch (e) {
         toast.push({ tone: 'bad', text: t(routineErrorKey(e)) });
       } finally {

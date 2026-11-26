@@ -249,7 +249,7 @@
   border: 1px dashed var(--ay-line-strong);
   border-radius: var(--ay-radius-lg);
 }
-.ay-rt-empty h4 {
+.ay-rt-empty h3 {
   margin: 0 0 4px;
   color: var(--ay-fg);
 }
@@ -351,10 +351,22 @@
   color: var(--ay-fg-subtle);
 }
 
-/* ===== Celular: a tabela vira cartões ===== */
+.ay-rt-cl {
+  display: none;
+}
+
+/* ===== Celular: a tabela vira cartões (cada campo leva o próprio rótulo) ===== */
 @media (max-width: 767px) {
   .ay-rt-head {
     display: none;
+  }
+  .ay-rt-cl {
+    display: block;
+    flex-basis: 100%;
+    color: var(--ay-fg-subtle);
+    font-size: var(--ay-text-xs);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
   }
   .ay-rt-row {
     grid-template-columns: 1fr;

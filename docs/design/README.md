@@ -306,4 +306,20 @@ Ordem sugerida: **F1 → F2 → F3 → F4 → F5** (F1 destrava as demais).
   - **Acompanhamento no canal:** em check-ups e só resultado, a execução da tarefa mostra apenas aprovações, perguntas e erro, mais a faixa “acompanhamento silencioso”; passos e mensagens intermediárias continuam completos nos detalhes da tarefa (Atividade). Os eventos de passo de tarefa já não vão ao canal em tempo real; o filtro da web cobre também o histórico recarregado.
   - **Resultado final no painel da tarefa:** em `result_only`, o canal mostra o cartão da tarefa e o estado terminal dela (concluída, impedida ou cancelada); o resultado completo fica no painel da tarefa, não é repetido como mensagem do agente no canal. Em silêncio (check-ups e só resultado) nenhuma mensagem do agente aparece no canal, nem a final; a âncora “Tarefa: …” e as mensagens do sistema continuam (check-ups só no modo check-ups).
   - **Skills do agente:** a aba não deixa tirar o último agente de uma skill de escopo “Agentes” (o servidor recusa lista vazia com 400); o aviso manda trocar o escopo em Configurações → Skills.
+- **Decisões da implementação web de rotinas (passo 9 · 04; o contrato do back-end vence o wireframe, v1):**
+  - **Fuso só exibido:** o formulário mostra o fuso da rotina (o da organização) e não o edita; a configuração de fuso da organização é item posterior.
+  - **Só a próxima execução:** não existe “próximas 3 execuções”; a lista e o detalhe mostram apenas `nextRunAt`.
+  - **Teto na lista, contagem no detalhe:** a lista mostra “teto N/dia”; “hoje X / N” e o selo “teto atingido” aparecem só no detalhe, onde os disparos do dia já estão carregados.
+  - **Destino é só canal:** sem DM; “Sem destino” é a alternativa. Canal apagado aparece como “canal removido”.
+  - **Sem modelos `{{campo}}`:** o título, a descrição e os critérios da tarefa são texto fixo; o corpo do webhook entra como contexto **não confiável** da tarefa, e o evento do app como contexto.
+  - **Acompanhamento da rotina:** só **Ao vivo**, **Check-ups** (5·15·30·60 min) e **Só resultado**; não há “Padrão do responsável”.
+  - **Dono = responsável:** a rotina pertence a quem executa a tarefa (agente ou time); não há campo de dono separado.
+  - **Agenda semanal com seletor de dia (R6):** em vez de “Toda segunda”, o preset **Toda semana** tem seletor do dia da semana; os presets viram cron explícito.
+  - **Origem da tarefa:** a tarefa criada por rotina mostra “Criada por uma rotina”, sem o nome da rotina.
+  - **Formato do webhook (GitHub / Genérico):** seletor **só informativo** no formulário, não é enviado nem gravado: troca a ajuda sobre quais cabeçalhos configurar (a rotina aceita os dois). O botão de criar do webhook é **Criar e gerar segredo**.
+  - **Edição sem perder o que foi digitado:** o formulário do painel é chaveado pelo id da rotina; um refetch em tempo real só o atualiza quando não há edição pendente. O patch só leva `cronExpression` quando a agenda mudou (o servidor recalcula a próxima execução a cada envio).
+  - **Rodar agora com teto:** o servidor responde 202 com disparo `skipped`; a tela avisa o motivo (“ignorado: teto diário”) em vez do toast de sucesso.
+  - **Evento do app com vários eventos:** o formulário edita um evento, mas os demais eventos do filtro (rotina criada por API) são preservados ao salvar até a pessoa escolher outro evento.
+  - **Tempo real:** além de `routine.updated`/`routine.run`, o evento `webhook.delivery` (`{orgId, routineId, deliveryId, status}`, também para entregas recusadas) revalida a lista de entregas da rotina.
+  - **Acessibilidade:** as listas são tabelas ARIA com cabeçalhos de coluna expostos; no celular cada campo do cartão leva o próprio rótulo; erros e dicas dos campos se ligam por `aria-describedby`; no detalhe a ordem de títulos é h1 → h2.
 - **Mobile (≤640px):** lateral em gaveta, tabelas viram cartões, painel em tela cheia com voltar, modais em folha de baixo.

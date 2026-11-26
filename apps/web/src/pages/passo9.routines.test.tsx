@@ -277,7 +277,7 @@ describe('A14/A16 · criar rotina (modal)', () => {
     type(d.getByLabelText(T('routineEventNew')), 'pull_request.opened');
     click(d.getByRole('button', { name: T('routineEventAdd') }));
     expect(d.getByText('pull_request.opened')).toBeTruthy();
-    click(d.getByRole('button', { name: T('routineCreate') }));
+    click(d.getByRole('button', { name: T('routineCreateHook') }));
     await waitFor(() => expect(createRoutine).toHaveBeenCalled());
     expect(createRoutine.mock.calls[0]?.[1]).toMatchObject({
       scheduleKind: 'webhook',

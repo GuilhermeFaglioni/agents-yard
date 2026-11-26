@@ -2,6 +2,7 @@ import type { EngineEvent } from '@agents-yard/engine';
 
 export type EventReference =
   | { type: 'routine.updated'; orgId: string; routineId: string }
+  | { type: 'webhook.delivery'; orgId: string; routineId: string; deliveryId: string; status: string }
   | { type: 'routine.run'; orgId: string; routineId: string; runId: string; taskId: string | null; status: 'created' | 'failed' | 'skipped' }
   | {
       type: 'message.created';
@@ -226,6 +227,7 @@ export function createPgEventBus(
               'task.overdue',
               'routine.updated',
               'routine.run',
+              'webhook.delivery',
               'task.event',
               'task.runs.updated',
               'approval.updated',
