@@ -109,10 +109,10 @@ aviso no boot. Histórico: no máximo 50 entregas finalizadas por rotina; entreg
 podadas. `X-Yard-Event` (genérico) fornece o nome do evento como `X-GitHub-Event`, com `.<action>`
 anexado quando o payload tem `action`. `X-GitHub-Event: ping` responde 200 `{ok:true}` sem criar
 tarefa. `X-GitHub-Delivery` (≤ 200 caracteres, senão 400) é o id de idempotência; reenvio do mesmo
-id com outro corpo é 409, e o mesmo corpo é deduplicado numa janela de 24 h (409). Rotina `cron`
+id com outro corpo é 409 e o mesmo id com o mesmo corpo é 409 sempre (idempotência permanente); sem id, o mesmo corpo é deduplicado numa janela de 24 h (409). Rotina `cron`
 rejeita `eventFilter`; webhook só filtra por `events`; filtros que nunca casam (ex.: `keyword` fora
 de `message.created`) são rejeitados com 400. Eventos de app propagam a profundidade da cadeia
-(`create_task` usa o máximo entre run e tarefa pai; `agent.added_to_team` lê `yard.event_depth`).
+(`create_task` usa o máximo entre run e tarefa pai; `agent.added_to_team` lê `yard.event_depth`, padrão 0 — hoje nenhum caminho o define, pois a entrada em time vem só de ação humana; fica latente para quando um agente puder adicionar membros). `teamId`/`agentId` casam em qualquer evento (time do agente, autor), por isso não são validados por evento.
 
 Entrega aceita grava hash SHA-256, status e metadados e, na mesma transação, reserva `routine_runs`
 e enfileira um job Graphile com o contexto limitado a 256 KiB. O endpoint retorna 202 após o commit;

@@ -798,8 +798,13 @@ export function createApp({
       await recordRejected(400, 'invalid_json', payloadSha256, null);
       return c.json({ error: { code: 'invalid_json', message: 'Webhook body must be valid JSON' } }, 400);
     }
-    if (c.req.header('x-github-event')?.trim().toLowerCase() === 'ping') return c.json({ ok: true, pong: true }, 200);
+    if (c.req.header('x-github-event')?.trim().toLowerCase() === 'ping') return c.json({ ok: true }, 200);
     const eventName = eventNameFromWebhook(c.req.raw.headers, payload);
+    const providerDeliveryId = c.req.header('x-github-delivery')?.trim();
+    if (providerDeliveryId && providerDeliveryId.length > 200) {
+      await recordRejected(400, 'invalid_delivery_id', payloadSha256, eventName);
+      return c.json({ error: { code: 'invalid_delivery_id', message: 'X-GitHub-Delivery must be at most 200 characters' } }, 400);
+    }
     const eventFilter = routine.eventFilter ?? {};
     if (eventFilter.events?.length && (!eventName || !eventFilter.events.includes(eventName))) {
       await db.transaction((tx) => insertWebhookDelivery(tx, {
@@ -809,11 +814,6 @@ export function createApp({
       return c.json({ accepted: true, filtered: true }, 202);
     }
 
-    const providerDeliveryId = c.req.header('x-github-delivery')?.trim();
-    if (providerDeliveryId && providerDeliveryId.length > 200) {
-      await recordRejected(400, 'invalid_delivery_id', payloadSha256, eventName);
-      return c.json({ error: { code: 'invalid_delivery_id', message: 'X-GitHub-Delivery must be at most 200 characters' } }, 400);
-    }
     const deliveryId = providerDeliveryId
       ? createHash('sha256').update(`${routineId}:${providerDeliveryId}`).digest('hex')
       : newId();
@@ -873,7 +873,7 @@ export function createApp({
     }
     if (reservation.kind === 'duplicate') {
       await db.transaction((tx) => incrementWebhookIpRejections(tx, routine.orgId, routine.id, ipHash, now));
-      return c.json({ error: { code: 'duplicate_delivery', message: 'Webhook payload was already received within the last 24 hours' } }, 409);
+      return c.json({ error: { code: 'duplicate_delivery', message: 'Webhook delivery was already received' } }, 409);
     }
     if (reservation.overLimit) return c.json({ accepted: true, skipped: 'daily_limit', deliveryId }, 202);
     return c.json({ accepted: true, deliveryId }, 202);

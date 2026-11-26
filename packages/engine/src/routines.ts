@@ -297,7 +297,7 @@ const eventFilterFieldSupport: Record<string, ReadonlySet<string>> = {
 /** Rejects filters that can never match for the routine's trigger kind / selected events. */
 function assertEventFilterMatchable(scheduleKind: string, filter: RoutineEventFilter | undefined) {
   if (!filter) return;
-  const keys = Object.entries(filter).filter(([, value]) => value !== undefined).map(([key]) => key);
+  const keys = Object.entries(filter).filter(([, value]) => value !== undefined && !(Array.isArray(value) && value.length === 0)).map(([key]) => key);
   if (scheduleKind === 'cron' && keys.length > 0) throw new EngineError('ValidationError', 'Cron routines do not accept an event filter');
   if (scheduleKind === 'webhook') {
     const unsupported = keys.filter((key) => key !== 'events');
