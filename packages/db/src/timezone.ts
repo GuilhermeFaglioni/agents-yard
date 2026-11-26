@@ -16,11 +16,15 @@ export function resolveTimeZone(value: unknown): string {
   }
 }
 
-/** Verdadeiro quando `value` é uma zona IANA aceita (rejeita o que `resolveTimeZone` trocaria por UTC, exceto o próprio UTC). */
+/** Verdadeiro quando `value` é texto não vazio, o Intl aceita como zona e não é um deslocamento (`+03:00`). */
 export function isValidTimeZone(value: unknown): value is string {
-  return (
-    typeof value === 'string' &&
-    (resolveTimeZone(value) !== DEFAULT_TIME_ZONE ||
-      value.trim().toUpperCase() === 'UTC')
-  );
+  if (typeof value !== 'string') return false;
+  const zone = value.trim();
+  if (!zone || /^[+-]/.test(zone)) return false;
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: zone });
+    return true;
+  } catch {
+    return false;
+  }
 }

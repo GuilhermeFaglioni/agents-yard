@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { getRouteApi, useNavigate } from '@tanstack/react-router';
-import { type KeyboardEvent, useEffect, useRef, useState } from 'react';
+import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChatApi } from '../chat/api';
 import { ConnectorsSection } from '../components/ConnectorsSettings';
@@ -16,8 +16,8 @@ import {
   SettingsRow,
   useSettingsMobile,
 } from '../components/settings/parts';
-import { settingsTimezoneErrorKey, timeZoneOptions } from '../lib/timezones';
 import { applyTheme, readTheme, THEME_EVENT, type Theme } from '../lib/theme';
+import { settingsTimezoneErrorKey, timeZoneOptions } from '../lib/timezones';
 import { Skeleton } from '../ui/Skeleton';
 import { Tag } from '../ui/Tag';
 import { useToast } from '../ui/Toast';
@@ -118,36 +118,57 @@ function TimezoneRow({
   const saved = settings.data?.timezone;
   const value = save.isPending && save.variables ? save.variables : saved;
   const zones = timeZoneOptions(saved);
+  const uid = useId();
+  const selectId = `${uid}-tz`;
+  const hintId = `${uid}-tz-hint`;
+  const errId = `${uid}-tz-err`;
+  const showError = !!error || settings.isError;
+  const describedBy = showError ? `${hintId} ${errId}` : hintId;
   return (
     <>
       <SettingsRow
         label={t('settingsTimezone')}
         hint={t('settingsTimezoneHint')}
+        htmlFor={selectId}
+        hintId={hintId}
       >
-        <select
-          className="ay-field"
-          aria-label={t('settingsTimezone')}
-          value={value ?? ''}
-          disabled={!isOwner || !saved || save.isPending}
-          onChange={(e) => {
-            setError(null);
-            save.mutate(e.target.value);
-          }}
-        >
-          {!saved && <option value="" />}
-          {zones.map((z) => (
-            <option key={z} value={z}>
-              {z}
-            </option>
-          ))}
-        </select>
+        {settings.isPending ? (
+          <span aria-busy="true" role="status" aria-label={t('loading')}>
+            <Skeleton height={32} width={220} radius={8} />
+          </span>
+        ) : (
+          <select
+            id={selectId}
+            className="ay-field"
+            value={value ?? ''}
+            disabled={!isOwner || !saved}
+            aria-busy={save.isPending || undefined}
+            aria-invalid={!!error || undefined}
+            aria-describedby={describedBy}
+            onChange={(e) => {
+              if (save.isPending) return;
+              setError(null);
+              save.mutate(e.target.value);
+            }}
+          >
+            {!saved && <option value="" />}
+            {zones.map((z) => (
+              <option key={z} value={z}>
+                {z}
+              </option>
+            ))}
+          </select>
+        )}
       </SettingsRow>
-      {(error || settings.isError) && (
+      {showError && (
         <ErrorBar
+          id={errId}
           text={t(error ?? 'settingsTimezoneLoadFailed')}
           onRetry={() => {
-            setError(null);
-            if (settings.isError) void settings.refetch();
+            if (error && save.variables) {
+              setError(null);
+              save.mutate(save.variables);
+            } else if (settings.isError) void settings.refetch();
           }}
         />
       )}

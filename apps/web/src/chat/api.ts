@@ -359,7 +359,7 @@ export interface ChatApi {
   orgSettings(orgId: string): Promise<OrgSettings>;
   updateOrgSettings(
     orgId: string,
-    patch: Partial<OrgSettings>,
+    patch: { timezone: string },
   ): Promise<OrgSettings>;
   /** Passo 9 R14: rotinas (membro lê; dono escreve). */
   routines(orgId: string): Promise<RoutineDTO[]>;

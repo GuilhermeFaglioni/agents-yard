@@ -256,7 +256,7 @@ export function createFakeChat(opts: { presetSeeds?: boolean } = {}) {
     orgMembers: async () => [{ id: 'm1', name: 'Ana' }],
     orgSettings: async () => ({ timezone: orgTimezone }),
     updateOrgSettings: async (_o, patch) => {
-      orgTimezone = patch.timezone ?? orgTimezone;
+      orgTimezone = patch.timezone;
       return { timezone: orgTimezone };
     },
     addMember: async () => {},

@@ -268,6 +268,7 @@ Ordem sugerida: **F1 → F2 → F3 → F4 → F5** (F1 destrava as demais).
 
 - **Membros sem papel:** a lista de membros mostra avatar + nome (e "você" no membro atual); a API não expõe papel por membro, então o wireframe com papel/tag por linha não se aplica.
 - **Colunas de Skills:** "Escopo" (tag Workspace/Times/Agentes) e "Alcance" (quem usa: "Todos os agentes", "2 times"), no lugar da coluna "Agentes" do wireframe, para o cabeçalho coincidir com o conteúdo.
+- **Fuso horário (passo 9 · 06):** Geral → Workspace ganha a linha “Fuso horário” depois de “Seu papel” (select com zonas IANA; o dono troca e salva ao escolher, membros só leem), com a dica de que rotinas já criadas não mudam; o wireframe mostra só o valor.
 - **☰ na barra do shell:** no mobile o menu da gaveta fica na topbar do shell, não no cabeçalho de Configurações; o cabeçalho da seção só traz "‹ voltar".
 - **Breakpoint:** o layout mobile (lista de seções → seção, cartões, painel em tela cheia) vale até **767px**, o mesmo da gaveta (`lib/drawer.ts`), e não 640px; no mobile o painel de edição é `position: fixed` acima da topbar.
 - **Painel de edição:** foco entra no painel ao abrir, Esc fecha (confirma se houver alterações), Tab fica preso e o foco volta à linha de origem; trocar de linha com alterações pendentes pede confirmação. Em somente leitura, "Avançado" (Client ID) do MCP OAuth fica fora do fieldset desabilitado e vai ao fim do formulário.
@@ -307,7 +308,7 @@ Ordem sugerida: **F1 → F2 → F3 → F4 → F5** (F1 destrava as demais).
   - **Resultado final no painel da tarefa:** em `result_only`, o canal mostra o cartão da tarefa e o estado terminal dela (concluída, impedida ou cancelada); o resultado completo fica no painel da tarefa, não é repetido como mensagem do agente no canal. Em silêncio (check-ups e só resultado) nenhuma mensagem do agente aparece no canal, nem a final; a âncora “Tarefa: …” e as mensagens do sistema continuam (check-ups só no modo check-ups).
   - **Skills do agente:** a aba não deixa tirar o último agente de uma skill de escopo “Agentes” (o servidor recusa lista vazia com 400); o aviso manda trocar o escopo em Configurações → Skills.
 - **Decisões da implementação web de rotinas (passo 9 · 04; o contrato do back-end vence o wireframe, v1):**
-  - **Fuso só exibido:** o formulário mostra o fuso da rotina (o da organização) e não o edita; a configuração de fuso da organização é item posterior.
+  - **Fuso só exibido:** o formulário mostra o fuso da rotina (o da organização) e não o edita; o fuso da organização se altera em Configurações → Geral.
   - **Só a próxima execução:** não existe “próximas 3 execuções”; a lista e o detalhe mostram apenas `nextRunAt`.
   - **Teto na lista, contagem no detalhe:** a lista mostra “teto N/dia”; “hoje X / N” e o selo “teto atingido” aparecem só no detalhe, onde os disparos do dia já estão carregados.
   - **Destino é só canal:** sem DM; “Sem destino” é a alternativa. Canal apagado ou privado (fora da lista de quem vê) aparece como “canal indisponível”.

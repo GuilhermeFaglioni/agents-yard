@@ -301,7 +301,9 @@ export function RoutineForm({
             <small id={`${uid}-tz`} className="ay-panel-hint">
               {routine
                 ? t('routineTimezoneIs', { tz: routine.timezone })
-                : t('routineTimezoneOrg', { tz: orgTimezone ?? '…' })}
+                : orgTimezone
+                  ? t('routineTimezoneOrg', { tz: orgTimezone })
+                  : t('routineTimezoneFromSettings')}
             </small>
             <p className="ay-banner info" role="note">
               <span aria-hidden="true">ℹ</span> {t('routineMissedNote')}
