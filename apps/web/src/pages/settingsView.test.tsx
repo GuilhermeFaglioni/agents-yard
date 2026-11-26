@@ -1,10 +1,11 @@
 import '../testDom';
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
+import { ApiError } from '../chat/api';
 import { createFakeChat } from '../chat/fakes';
 import { Harness, T } from '../testShell';
 import { SettingsView } from './SettingsPage';
 
-const { cleanup, fireEvent, render, within } = await import(
+const { cleanup, fireEvent, render, waitFor, within } = await import(
   '@testing-library/react'
 );
 const screen = within(document.body);
@@ -65,5 +66,42 @@ describe('Configurações gerais', () => {
     };
     view({ api, tab: 'workspace' });
     expect(await screen.findByRole('alert')).toBeTruthy();
+  });
+  describe('Fuso horário', () => {
+    const withTz = (tz = 'UTC') => {
+      const api = createFakeChat().api;
+      const update = mock(async (_o: string, patch: { timezone: string }) => patch);
+      api.orgSettings = async () => ({ timezone: tz });
+      api.updateOrgSettings = update;
+      return { api, update };
+    };
+    it('dono vê o fuso atual, troca e salva; a dica avisa que rotinas existentes não mudam', async () => {
+      const { api, update } = withTz();
+      view({ api, tab: 'workspace', isOwner: true });
+      const select = (await screen.findByLabelText(T('settingsTimezone'))) as HTMLSelectElement;
+      await waitFor(() => expect(select.value).toBe('UTC'));
+      expect(screen.getByText(T('settingsTimezoneHint'))).toBeTruthy();
+      fireEvent.change(select, { target: { value: 'America/Sao_Paulo' } });
+      await waitFor(() => expect(update).toHaveBeenCalledWith('o1', { timezone: 'America/Sao_Paulo' }));
+    });
+    it('membro só lê (select desabilitado)', async () => {
+      const { api } = withTz('America/Sao_Paulo');
+      view({ api, tab: 'workspace', isOwner: false });
+      const select = (await screen.findByLabelText(T('settingsTimezone'))) as HTMLSelectElement;
+      await waitFor(() => expect(select.value).toBe('America/Sao_Paulo'));
+      expect(select.disabled).toBe(true);
+    });
+    it('falha ao salvar mostra erro mapeado e volta ao valor salvo', async () => {
+      const { api } = withTz();
+      api.updateOrgSettings = async () => {
+        throw new ApiError(400, 'invalid_body');
+      };
+      view({ api, tab: 'workspace', isOwner: true });
+      const select = (await screen.findByLabelText(T('settingsTimezone'))) as HTMLSelectElement;
+      await waitFor(() => expect(select.value).toBe('UTC'));
+      fireEvent.change(select, { target: { value: 'Europe/Lisbon' } });
+      expect((await screen.findByRole('alert')).textContent).toContain(T('settingsTimezoneErrInvalid'));
+      await waitFor(() => expect(select.value).toBe('UTC'));
+    });
   });
 });

@@ -747,6 +747,47 @@ describe('server API', () => {
     }
   });
 
+  it('fuso da org: membro lê, só o dono altera, valida IANA e não reescreve rotinas existentes', async () => {
+    const { db, app, engine } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId, channelId, memberId } = await addMemberChannel(db, owner.user.id, { agent: true });
+    const [agent] = await db.select({ id: schema.agents.id }).from(schema.agents).where(eq(schema.agents.orgId, orgId));
+    const memberSession = await createTestSession(db);
+    await db.insert(schema.members).values({ id: newId(), orgId, userId: memberSession.user.id, role: 'member' });
+    const ownerHeaders = { cookie: owner.cookie, origin: 'http://localhost:3000', 'content-type': 'application/json' };
+    const memberHeaders = { ...ownerHeaders, cookie: memberSession.cookie };
+    const url = `/api/orgs/${orgId}/settings`;
+    const routine = await engine.createRoutine({
+      name: 'Daily', owner: { kind: 'agent', id: agent!.id }, createdByMemberId: memberId, scheduleKind: 'cron',
+      cronExpression: '0 9 * * *', destinationChannelId: channelId, taskTitle: 'T', taskCriteria: ['Done'],
+      assignee: { kind: 'agent', id: agent!.id },
+    });
+    expect(routine.timezone).toBe('UTC');
+
+    const read = await app.request(url, { headers: memberHeaders });
+    expect(read.status).toBe(200);
+    expect(await read.json()).toEqual({ settings: { timezone: 'UTC' } });
+
+    const patch = (headers: Record<string, string>, body: unknown) =>
+      app.request(url, { method: 'PATCH', headers, body: JSON.stringify(body) });
+    expect((await patch(memberHeaders, { timezone: 'America/Sao_Paulo' })).status).toBe(403);
+    for (const bad of [{ timezone: 'Mars/Olympus' }, { timezone: '' }, { timezone: 3 }, {}])
+      expect((await patch(ownerHeaders, bad)).status).toBe(400);
+    const ok = await patch(ownerHeaders, { timezone: 'America/Sao_Paulo' });
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toEqual({ settings: { timezone: 'America/Sao_Paulo' } });
+    expect(await (await app.request(url, { headers: ownerHeaders })).json()).toEqual({ settings: { timezone: 'America/Sao_Paulo' } });
+
+    const [stored] = await db.select().from(schema.routines).where(eq(schema.routines.id, routine.id));
+    expect(stored?.timezone).toBe('UTC');
+    const another = await engine.createRoutine({
+      name: 'Later', owner: { kind: 'agent', id: agent!.id }, createdByMemberId: memberId, scheduleKind: 'cron',
+      cronExpression: '0 9 * * *', destinationChannelId: channelId, taskTitle: 'T', taskCriteria: ['Done'],
+      assignee: { kind: 'agent', id: agent!.id },
+    });
+    expect(another.timezone).toBe('America/Sao_Paulo');
+  });
+
   it('R14/A3: owner manages routines while ordinary members are read-only', async () => {
     const { db, app, eventBus } = await fixture();
     const owner = await createTestSession(db);
