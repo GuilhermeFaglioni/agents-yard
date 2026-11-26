@@ -410,6 +410,19 @@ export async function deleteAgent(
       .update(schema.agents)
       .set({ deletedAt: new Date() })
       .where(eq(schema.agents.id, agentId));
+    // Rotinas cujo dono ou responsável é o agente removido param de disparar.
+    await tx
+      .update(schema.routines)
+      .set({ enabled: false, updatedAt: new Date() })
+      .where(
+        and(
+          eq(schema.routines.orgId, orgId),
+          or(
+            eq(schema.routines.ownerAgentId, agentId),
+            eq(schema.routines.assigneeAgentId, agentId),
+          ),
+        ),
+      );
     return {
       affectedChannelIds: [...new Set(memberships.map((m) => m.channelId))],
     };

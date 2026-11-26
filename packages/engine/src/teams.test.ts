@@ -279,3 +279,18 @@ it('allows reusing a team name after soft deletion', async () => {
   });
   expect(replacement.name).toBe('Reusable');
 });
+
+it('removing an agent disables routines it owns or is assigned to', async () => {
+  const fixture = await createEngineFixture();
+  fixtures.push(fixture);
+  {
+    const routine = await fixture.engine.createRoutine({
+      name: 'Owned by outsider', owner: { kind: 'agent', id: fixture.outsiderAgentId }, createdByMemberId: fixture.memberId,
+      scheduleKind: 'cron', cronExpression: '0 9 * * *', taskTitle: 'Do it', taskCriteria: ['Done'],
+      assignee: { kind: 'agent', id: fixture.outsiderAgentId },
+    });
+    await fixture.engine.deleteAgent(fixture.orgId, fixture.outsiderAgentId);
+    const [row] = await fixture.db.select().from(schema.routines).where(eq(schema.routines.id, routine.id));
+    expect(row?.enabled).toBe(false);
+  }
+});

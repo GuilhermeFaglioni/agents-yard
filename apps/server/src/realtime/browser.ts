@@ -575,7 +575,10 @@ export function createBrowserRealtime({
         reference.type === 'routine.run' ||
         reference.type === 'webhook.delivery'
       ) {
-        await sendToOrg(reference.orgId, async () => JSON.stringify(reference));
+        // routine.run carrega taskId; a tarefa pode estar em canal privado, então o id não vai para a org.
+        const { taskId: _taskId, ...orgSafe } =
+          reference as typeof reference & { taskId?: string };
+        await sendToOrg(reference.orgId, async () => JSON.stringify(orgSafe));
         return;
       }
       if (
@@ -677,7 +680,10 @@ export function createBrowserRealtime({
       ) {
         await enqueue(`task:${reference.taskId}`, async () =>
           sendToTask(reference.orgId, reference.taskId, async () => {
-            if (reference.type === 'task.updated' || reference.type === 'task.overdue') {
+            if (
+              reference.type === 'task.updated' ||
+              reference.type === 'task.overdue'
+            ) {
               const task = await ignoreMissing(async () =>
                 engine.loadTask?.(reference.orgId, reference.taskId),
               );
@@ -738,7 +744,10 @@ export function createBrowserRealtime({
               if (!task || !message) return '';
               // espelha `hiddenByFollowUp` do web: checkups oculta só as mensagens do agente;
               // result_only oculta também os check-ups. Âncora, resultado e impedimento (sistema) passam.
-              if (task.followUp === 'checkups' && message.author.kind !== 'system')
+              if (
+                task.followUp === 'checkups' &&
+                message.author.kind !== 'system'
+              )
                 return '';
               if (
                 task.followUp === 'result_only' &&
