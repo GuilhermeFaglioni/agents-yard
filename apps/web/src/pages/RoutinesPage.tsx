@@ -176,12 +176,17 @@ function NewRoutineModal({
 }) {
   const { t } = useTranslation();
   const people = useRoutinePeople(api, orgId);
+  const settings = useQuery({
+    queryKey: ['orgSettings', orgId],
+    queryFn: () => api.orgSettings(orgId),
+  });
   const qc = useQueryClient();
   const toast = useToast();
   return (
     <Modal title={t('routineNewTitle')} onClose={onClose} size="wide">
       <RoutineForm
         inModal
+        orgTimezone={settings.data?.timezone}
         people={people}
         onClose={onClose}
         onSubmit={async (values: RoutineFormValues) => {

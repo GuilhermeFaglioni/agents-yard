@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { getRouteApi, useNavigate } from '@tanstack/react-router';
 import { type KeyboardEvent, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -16,9 +16,11 @@ import {
   SettingsRow,
   useSettingsMobile,
 } from '../components/settings/parts';
+import { settingsTimezoneErrorKey, timeZoneOptions } from '../lib/timezones';
 import { applyTheme, readTheme, THEME_EVENT, type Theme } from '../lib/theme';
 import { Skeleton } from '../ui/Skeleton';
 import { Tag } from '../ui/Tag';
+import { useToast } from '../ui/Toast';
 
 const route = getRouteApi('/app/settings');
 
@@ -82,6 +84,76 @@ const GROUPS: { label: string; items: { id: SettingsTab; icon: string }[] }[] =
       items: [{ id: 'connectors', icon: '🔌' }],
     },
   ];
+
+/** Fuso horário da org: todos leem, só o dono altera (salva ao escolher). Rotinas já criadas não mudam. */
+function TimezoneRow({
+  api,
+  orgId,
+  isOwner,
+}: {
+  api: ChatApi;
+  orgId: string;
+  isOwner: boolean;
+}) {
+  const { t } = useTranslation();
+  const toast = useToast();
+  const qc = useQueryClient();
+  const key = ['orgSettings', orgId];
+  const settings = useQuery({
+    queryKey: key,
+    queryFn: () => api.orgSettings(orgId),
+    enabled: !!orgId,
+  });
+  const [error, setError] = useState<string | null>(null);
+  const save = useMutation({
+    mutationFn: (timezone: string) =>
+      api.updateOrgSettings(orgId, { timezone }),
+    onSuccess: (next) => {
+      setError(null);
+      qc.setQueryData(key, next);
+      toast.push({ tone: 'ok', text: t('settingsTimezoneSaved') });
+    },
+    onError: (e) => setError(settingsTimezoneErrorKey(e)),
+  });
+  const saved = settings.data?.timezone;
+  const value = save.isPending && save.variables ? save.variables : saved;
+  const zones = timeZoneOptions(saved);
+  return (
+    <>
+      <SettingsRow
+        label={t('settingsTimezone')}
+        hint={t('settingsTimezoneHint')}
+      >
+        <select
+          className="ay-field"
+          aria-label={t('settingsTimezone')}
+          value={value ?? ''}
+          disabled={!isOwner || !saved || save.isPending}
+          onChange={(e) => {
+            setError(null);
+            save.mutate(e.target.value);
+          }}
+        >
+          {!saved && <option value="" />}
+          {zones.map((z) => (
+            <option key={z} value={z}>
+              {z}
+            </option>
+          ))}
+        </select>
+      </SettingsRow>
+      {(error || settings.isError) && (
+        <ErrorBar
+          text={t(error ?? 'settingsTimezoneLoadFailed')}
+          onRetry={() => {
+            setError(null);
+            if (settings.isError) void settings.refetch();
+          }}
+        />
+      )}
+    </>
+  );
+}
 
 /** Navegação de seções: tablist vertical, ↑/↓ (e Home/End) trocam a seção. */
 function SettingsNav({
@@ -353,6 +425,11 @@ export function SettingsView({
                             )}
                           </Tag>
                         </SettingsRow>
+                        <TimezoneRow
+                          api={api}
+                          orgId={orgId}
+                          isOwner={isOwner}
+                        />
                       </SettingsGroup>
                       <GroupTitle count={members.data?.length}>
                         {t('settingsMembers')}

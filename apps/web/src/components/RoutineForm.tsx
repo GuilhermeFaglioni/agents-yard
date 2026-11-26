@@ -83,13 +83,19 @@ export function RoutineForm({
   onSubmit,
   onClose,
   inModal = false,
+  orgTimezone,
 }: {
   routine?: RoutineDTO | undefined;
   people: RoutineFormPeople;
   /** `baseline`: a versão da rotina que o formulário carregou (não a mais recente do cache). */
-  onSubmit: (values: RoutineFormValues, baseline?: RoutineFormValues) => Promise<unknown>;
+  onSubmit: (
+    values: RoutineFormValues,
+    baseline?: RoutineFormValues,
+  ) => Promise<unknown>;
   onClose: () => void;
   inModal?: boolean;
+  /** Fuso da organização (rotina nova nasce com ele); a edição mostra o da própria rotina. */
+  orgTimezone?: string | undefined;
 }) {
   const { t, i18n } = useTranslation();
   const editing = !!routine;
@@ -145,7 +151,10 @@ export function RoutineForm({
     if (Object.keys(found).length > 0 || !assignee) return;
     setBusy(true);
     try {
-      await onSubmit(values, baseline.current ? JSON.parse(baseline.current) : undefined);
+      await onSubmit(
+        values,
+        baseline.current ? JSON.parse(baseline.current) : undefined,
+      );
       baseline.current = JSON.stringify(v);
     } catch (err) {
       setServerError(routineErrorKey(err));
@@ -292,7 +301,7 @@ export function RoutineForm({
             <small id={`${uid}-tz`} className="ay-panel-hint">
               {routine
                 ? t('routineTimezoneIs', { tz: routine.timezone })
-                : t('routineTimezoneOrg')}
+                : t('routineTimezoneOrg', { tz: orgTimezone ?? '…' })}
             </small>
             <p className="ay-banner info" role="note">
               <span aria-hidden="true">ℹ</span> {t('routineMissedNote')}

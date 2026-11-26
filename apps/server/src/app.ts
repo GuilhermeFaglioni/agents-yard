@@ -1,5 +1,10 @@
 import type { Db } from '@agents-yard/db';
-import { newId, schema } from '@agents-yard/db';
+import {
+  isValidTimeZone,
+  newId,
+  resolveTimeZone,
+  schema,
+} from '@agents-yard/db';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { isIP } from 'node:net';
 import {
@@ -521,6 +526,9 @@ const routineEventFilterInput = z.object({
   channelId: z.string().min(1).optional(),
   keyword: z.string().trim().min(1).max(200).optional(),
 }).strict();
+const orgSettingsPatchInput = z
+  .object({ timezone: z.string().refine(isValidTimeZone) })
+  .strict();
 const routineCreateInput = z.object({
   name: z.string().trim().min(1).max(120),
   owner: z.object({ kind: z.enum(['agent', 'team']), id: z.string().min(1) }).strict(),
@@ -1704,6 +1712,31 @@ export function createApp({
       unread,
     });
     return c.body(null, 204);
+  });
+  app.get('/api/orgs/:orgId/settings', async (c) => {
+    const orgId = c.req.param('orgId');
+    await requireOrg(orgId, c.get('session').user.id);
+    const [org] = await db
+      .select({ timezone: schema.organizations.timezone })
+      .from(schema.organizations)
+      .where(eq(schema.organizations.id, orgId));
+    return c.json({ settings: { timezone: org?.timezone ?? 'UTC' } });
+  });
+  // Só vale para rotinas criadas depois; cada rotina guarda o fuso do momento da criação.
+  app.patch('/api/orgs/:orgId/settings', async (c) => {
+    const orgId = c.req.param('orgId');
+    await requireOwner(orgId, c.get('session').user.id);
+    const body = orgSettingsPatchInput.safeParse(
+      await c.req.json().catch(() => null),
+    );
+    if (!body.success)
+      throw new HttpError(400, 'invalid_body', 'Invalid time zone');
+    const timezone = resolveTimeZone(body.data.timezone);
+    await db
+      .update(schema.organizations)
+      .set({ timezone })
+      .where(eq(schema.organizations.id, orgId));
+    return c.json({ settings: { timezone } });
   });
   app.get('/api/orgs/:orgId/routines', async (c) => {
     const orgId = c.req.param('orgId');

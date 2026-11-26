@@ -3,6 +3,13 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core';
 import { Pool } from 'pg';
 import * as schema from './schema';
+import { resolveTimeZone } from './timezone';
+
+export {
+  DEFAULT_TIME_ZONE,
+  isValidTimeZone,
+  resolveTimeZone,
+} from './timezone';
 
 const connectionString =
   process.env.DATABASE_URL ??
@@ -24,7 +31,8 @@ export async function seedWorkspace(
   {
     ownerUserId,
     runnerTokenHash,
-  }: { ownerUserId: string; runnerTokenHash: string },
+    timezone,
+  }: { ownerUserId: string; runnerTokenHash: string; timezone?: string },
 ) {
   await database
     .insert(schema.organizations)
@@ -32,6 +40,7 @@ export async function seedWorkspace(
       id: newId(),
       name: 'Agents Yard',
       slug: 'yard',
+      timezone: resolveTimeZone(timezone),
     })
     .onConflictDoNothing();
   const [org] = await database

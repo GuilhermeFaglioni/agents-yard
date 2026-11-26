@@ -46,6 +46,8 @@ export class ApiError extends Error {
   }
 }
 
+export type OrgSettings = { timezone: string };
+
 export type Me = {
   user: { id: string; name: string; email: string };
   orgs: {
@@ -353,6 +355,12 @@ export interface ChatApi {
   ): Promise<RuleDTO>;
   deleteRule(orgId: string, agentId: string, ruleId: string): Promise<void>;
   deleteSkill(orgId: string, skillId: string): Promise<void>;
+  /** Ajustes da org: membro lê, dono altera. O fuso só vale para rotinas criadas depois. */
+  orgSettings(orgId: string): Promise<OrgSettings>;
+  updateOrgSettings(
+    orgId: string,
+    patch: Partial<OrgSettings>,
+  ): Promise<OrgSettings>;
   /** Passo 9 R14: rotinas (membro lê; dono escreve). */
   routines(orgId: string): Promise<RoutineDTO[]>;
   routine(orgId: string, routineId: string): Promise<RoutineDTO>;
@@ -797,6 +805,16 @@ export const fetchApi: ChatApi = {
   deleteSkill: async (orgId, skillId) => {
     await getJson(`/api/orgs/${orgId}/skills/${skillId}`, send('DELETE'));
   },
+  orgSettings: async (orgId) =>
+    unwrap<OrgSettings>(
+      await getJson(`/api/orgs/${orgId}/settings`),
+      'settings',
+    ),
+  updateOrgSettings: async (orgId, patch) =>
+    unwrap<OrgSettings>(
+      await getJson(`/api/orgs/${orgId}/settings`, send('PATCH', patch)),
+      'settings',
+    ),
   routines: async (orgId) =>
     unwrap<RoutineDTO[]>(
       await getJson(`/api/orgs/${orgId}/routines`),

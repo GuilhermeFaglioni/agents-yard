@@ -323,3 +323,11 @@ Ordem sugerida: **F1 → F2 → F3 → F4 → F5** (F1 destrava as demais).
   - **Tempo real:** além de `routine.updated`/`routine.run`, o evento `webhook.delivery` (`{orgId, routineId, deliveryId, status}`, também para entregas recusadas) revalida a lista de entregas da rotina.
   - **Acessibilidade:** as listas são tabelas ARIA com cabeçalhos de coluna expostos; no celular cada campo do cartão leva o próprio rótulo; erros e dicas dos campos se ligam por `aria-describedby`; no detalhe a ordem de títulos é h1 → h2.
 - **Mobile (≤640px):** lateral em gaveta, tabelas viram cartões, painel em tela cheia com voltar, modais em folha de baixo.
+
+## Fuso horário da organização (passo 9 · fatia 06)
+
+- **Onde:** Configurações → Geral, grupo Workspace, como linha `.srow` **"Fuso horário"** logo abaixo de Papel: rótulo + dica à esquerda, `select` à direita (mobile: empilha). Opções = `Intl.supportedValuesOf('timeZone')` mais UTC e o fuso salvo, em ordem alfabética.
+- **Quem muda:** todos leem; só o dono altera (membro vê o select desabilitado). **Salva ao escolher** (como o tema), com toast "Fuso horário atualizado."; erro vira faixa `role="alert"` com mensagem mapeada (403 só dono, 400 inválido, genérico) e o select volta ao valor salvo.
+- **Dica:** "Rotinas novas usam este fuso… Rotinas já criadas mantêm o fuso que tinham." Mudar o fuso nunca reescreve rotinas existentes.
+- **Formulário de rotina:** a dica sob o horário mostra o fuso real ("Fuso da organização: America/Sao_Paulo (Configurações → Geral).") em vez de só "usa o fuso da organização".
+- **Origem do fuso:** hoje a org só nasce pelo seed (cadastro está desligado), que usa `SEED_TIMEZONE` (padrão `America/Sao_Paulo`). Quando houver cadastro/onboarding, o web envia `Intl.DateTimeFormat().resolvedOptions().timeZone` e o servidor valida (IANA, senão UTC) com `resolveTimeZone` de `@agents-yard/db`.

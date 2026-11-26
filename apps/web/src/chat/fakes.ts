@@ -66,6 +66,7 @@ export function createFakeChat(opts: { presetSeeds?: boolean } = {}) {
     for (const h of handlers) h.onEvent(e);
   };
   let counter = 100;
+  let orgTimezone = 'America/Sao_Paulo';
   const seed: MessageDTO[] = [
     msg(1, 30, {
       body: 'Bom dia! O login quebra no Safari com SameSite=None.',
@@ -253,6 +254,11 @@ export function createFakeChat(opts: { presetSeeds?: boolean } = {}) {
       return next;
     },
     orgMembers: async () => [{ id: 'm1', name: 'Ana' }],
+    orgSettings: async () => ({ timezone: orgTimezone }),
+    updateOrgSettings: async (_o, patch) => {
+      orgTimezone = patch.timezone ?? orgTimezone;
+      return { timezone: orgTimezone };
+    },
     addMember: async () => {},
     removeMember: async () => {},
     me: async () => ({
