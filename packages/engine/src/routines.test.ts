@@ -1,5 +1,9 @@
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it, spyOn } from 'bun:test';
+import { schema } from '@agents-yard/db';
+import { eq, sql } from 'drizzle-orm';
 import { nextCronOccurrence, presetCron } from './routines';
+import { createEngine } from './index';
+import { createEngineFixture } from './test-utils';
 
 function bruteForceDailyOccurrences(timezone: string, hour: number, minute: number, start: Date, end: Date) {
   const formatter = new Intl.DateTimeFormat('en-US', {
@@ -115,11 +119,30 @@ describe('routines schedules', () => {
   });
 });
 
-import { schema } from '@agents-yard/db';
-import { eq } from 'drizzle-orm';
-import { createEngineFixture } from './test-utils';
-
 describe('routine dispatch and deadlines', () => {
+  it('accepts provider event names on webhook routines', async () => {
+    const f = await createEngineFixture();
+    try {
+      const routine = await f.engine.createRoutine({
+        name: 'GitHub webhook',
+        owner: { kind: 'agent', id: f.yardieId },
+        createdByMemberId: f.memberId,
+        scheduleKind: 'webhook',
+        taskTitle: 'Review pull request',
+        taskCriteria: ['Review changes'],
+        assignee: { kind: 'agent', id: f.yardieId },
+        eventFilter: { events: ['pull_request.opened'] },
+      });
+      const updated = await f.engine.updateRoutine(f.orgId, routine.id, {
+        eventFilter: { events: ['pull_request.closed'] },
+      });
+      expect(routine.scheduleKind).toBe('webhook');
+      expect(updated.id).toBe(routine.id);
+    } finally {
+      await f.close();
+    }
+  });
+
   it('rejects cron expressions on non-cron schedules', async () => {
     const f = await createEngineFixture();
     try {
@@ -475,6 +498,58 @@ describe('routine dispatch and deadlines', () => {
 });
 
 describe('routine limits and retries', () => {
+  it('validates app-event filters against known event kinds on create and update', async () => {
+    const f = await createEngineFixture();
+    try {
+      await expect(f.engine.createRoutine({
+        name: 'Unknown event on create', owner: { kind: 'agent', id: f.yardieId }, createdByMemberId: f.memberId,
+        scheduleKind: 'app_event', taskTitle: 'Do it', taskCriteria: ['Done'],
+        assignee: { kind: 'agent', id: f.yardieId }, eventFilter: { events: ['task.unknown'] },
+      })).rejects.toMatchObject({ code: 'ValidationError' });
+      const routine = await f.engine.createRoutine({
+        name: 'Unknown event on update', owner: { kind: 'agent', id: f.yardieId }, createdByMemberId: f.memberId,
+        scheduleKind: 'app_event', taskTitle: 'Do it', taskCriteria: ['Done'],
+        assignee: { kind: 'agent', id: f.yardieId }, eventFilter: { events: ['message.created'] },
+      });
+      await expect(f.engine.updateRoutine(f.orgId, routine.id, {
+        eventFilter: { events: ['task.unknown'] },
+      })).rejects.toMatchObject({ code: 'ValidationError' });
+    } finally {
+      await f.close();
+    }
+  });
+
+  it('logs a post-commit routine publish failure without failing the run', async () => {
+    const f = await createEngineFixture();
+    const logged = spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const routine = await f.engine.createRoutine({
+        name: 'Realtime unavailable', owner: { kind: 'agent', id: f.yardieId }, createdByMemberId: f.memberId,
+        scheduleKind: 'app_event', taskTitle: 'Committed routine task', taskCriteria: ['Done'],
+        assignee: { kind: 'agent', id: f.yardieId },
+      });
+      const engine = createEngine({
+        db: f.db,
+        queue: f.queue,
+        brainFor: () => { throw new Error('unused'); },
+        events: {
+          publish(event) {
+            if (event.type === 'routine.run') throw new Error('realtime unavailable');
+          },
+        },
+      });
+
+      const run = await engine.runRoutineNow(f.orgId, routine.id, new Date('2026-11-24T12:00:00.000Z'));
+
+      expect(run).toMatchObject({ status: 'created' });
+      expect(await f.db.select().from(schema.tasks).where(eq(schema.tasks.title, 'Committed routine task'))).toHaveLength(1);
+      expect(logged).toHaveBeenCalled();
+    } finally {
+      logged.mockRestore();
+      await f.close();
+    }
+  });
+
   it('A3: run now observes the daily limit and records a skipped run', async () => {
     const f = await createEngineFixture();
     try {
@@ -518,6 +593,20 @@ describe('routine limits and retries', () => {
       expect(runs.map((run) => run.triggerKind)).toEqual(['manual', 'manual']);
       expect(runs[1]?.status).toBe('skipped');
       expect(await f.engine.runRoutineNow(f.orgId, routine.id, new Date(now.getTime() + 2000))).not.toBeNull();
+    } finally { await f.close(); }
+  });
+
+  it('agent.added_to_team carries the transaction event depth (yard.event_depth), defaulting to 0', async () => {
+    const f = await createEngineFixture();
+    try {
+      const [team] = await f.db.insert(schema.teams).values({ id: 'team-depth', orgId: f.orgId, name: 'Depth', leaderAgentId: f.yardieId }).returning();
+      if (!team) throw new Error('team not created');
+      await f.db.transaction(async (tx) => {
+        await tx.execute(sql`select set_config('yard.event_depth', '2', true)`);
+        await tx.insert(schema.teamMembers).values({ teamId: team.id, agentId: f.yardieId });
+      });
+      const events = await f.db.select().from(schema.routineEventOutbox).where(eq(schema.routineEventOutbox.eventType, 'agent.added_to_team'));
+      expect(events.map(({ eventDepth }) => eventDepth)).toEqual([2]);
     } finally { await f.close(); }
   });
 

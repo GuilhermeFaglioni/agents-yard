@@ -3274,6 +3274,151 @@ it('A6: repasse acima do hop 4 publica a mensagem sem acordar agente', async () 
   }
 });
 
+it('A9: create_task usa a maior profundidade da cadeia (run ou tarefa pai)', async () => {
+  const f = await createEngineFixture();
+  try {
+    await f.engine.createTask({
+      orgId: f.orgId, channelId: f.channelId, author: { kind: 'member', memberId: f.memberId },
+      title: 'Parent at depth two', criteria: ['Done'], assignee: { kind: 'agent', id: f.yardieId }, eventDepth: 2,
+    });
+    const runId = f.queue.jobs.find((job) => job.name === 'agent_run.execute')?.payload.runId;
+    if (!runId) throw new Error('Task run was not queued');
+    await f.db.update(schema.agentRuns).set({ status: 'running', eventDepth: 1 }).where(eq(schema.agentRuns.id, runId));
+    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish() {} } });
+    const created = await gateway.call(
+      { orgId: f.orgId, runId, agentId: f.yardieId, channelId: f.channelId, triggerMemberId: f.memberId, turnSeq: 1 },
+      { name: 'create_task', input: { title: 'Max depth child', criteria: ['Done'], assignee: 'yardie' } },
+    );
+    expect(created.isError).toBe(false);
+    const [child] = await f.db.select().from(schema.tasks).where(eq(schema.tasks.title, 'Max depth child'));
+    expect(child?.eventDepth).toBe(2);
+  } finally {
+    await f.close();
+  }
+});
+
+it('A9: tarefa criada por agente herda a profundidade e encerra o ciclo em 3', async () => {
+  const f = await createEngineFixture();
+  try {
+    const root = await f.engine.createTask({
+      orgId: f.orgId,
+      channelId: f.channelId,
+      author: { kind: 'member', memberId: f.memberId },
+      title: 'Root at depth two',
+      criteria: ['Done'],
+      assignee: { kind: 'agent', id: f.yardieId },
+      eventDepth: 2,
+    });
+    const runId = f.queue.jobs.find((job) => job.name === 'agent_run.execute')?.payload.runId;
+    if (!runId) throw new Error('Task run was not queued');
+    await f.db.update(schema.agentRuns).set({ status: 'running' }).where(eq(schema.agentRuns.id, runId));
+    const ctx: TurnCtx = {
+      orgId: f.orgId,
+      runId,
+      agentId: f.yardieId,
+      channelId: f.channelId,
+      triggerMemberId: f.memberId,
+      turnSeq: 1,
+    };
+    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish() {} } });
+
+    await f.engine.maintenanceTick(new Date('2026-11-24T12:00:00.000Z'));
+    await f.engine.createRoutine({
+      name: 'Stop at three',
+      owner: { kind: 'agent', id: f.yardieId },
+      createdByMemberId: f.memberId,
+      scheduleKind: 'app_event',
+      taskTitle: 'Generated at depth three',
+      taskCriteria: ['Done'],
+      assignee: { kind: 'agent', id: f.yardieId },
+      eventFilter: { events: ['task.created'], agentId: f.yardieId },
+    });
+    const created = await gateway.call(ctx, {
+      name: 'create_task',
+      input: { title: 'Created by agent', criteria: ['Done'], assignee: 'yardie' },
+    });
+    expect(created.isError).toBe(false);
+
+    await f.engine.maintenanceTick(new Date('2026-11-24T12:01:00.000Z'));
+    await f.engine.maintenanceTick(new Date('2026-11-24T12:02:00.000Z'));
+    const child = await f.db.select().from(schema.tasks).where(eq(schema.tasks.title, 'Created by agent'));
+    const generated = await f.db.select().from(schema.tasks).where(eq(schema.tasks.title, 'Generated at depth three'));
+    expect(child).toHaveLength(1);
+    expect(child[0]?.eventDepth).toBe(2);
+    expect(generated).toHaveLength(1);
+    expect(generated[0]?.eventDepth).toBe(3);
+  } finally {
+    await f.close();
+  }
+});
+
+it('A9: event depth survives a task mention and the chat reply', async () => {
+  const f = await createEngineFixture();
+  try {
+    await f.db.insert(schema.channelMembers).values({
+      id: newId(), orgId: f.orgId, channelId: f.channelId, agentId: f.outsiderAgentId,
+    });
+    const routine = await f.engine.createRoutine({
+      name: 'Depth three message listener',
+      owner: { kind: 'agent', id: f.yardieId },
+      createdByMemberId: f.memberId,
+      scheduleKind: 'app_event',
+      destinationChannelId: f.channelId,
+      taskTitle: 'Must not fire after chat reply',
+      taskCriteria: ['Review the reply'],
+      assignee: { kind: 'agent', id: f.yardieId },
+      eventFilter: { events: ['message.created'], channelId: f.channelId },
+    });
+    const task = await f.engine.createTask({
+      orgId: f.orgId,
+      channelId: f.channelId,
+      author: { kind: 'member', memberId: f.memberId },
+      title: 'Depth three task',
+      criteria: ['Send the update'],
+      assignee: { kind: 'agent', id: f.yardieId },
+      eventDepth: 3,
+    });
+    const runId = f.queue.jobs.find((job) => job.name === 'agent_run.execute')?.payload.runId;
+    if (!runId) throw new Error('Task run was not queued');
+    await f.db.update(schema.agentRuns).set({ status: 'running' }).where(eq(schema.agentRuns.id, runId));
+    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish() {} } });
+    const sent = await gateway.call({
+      orgId: f.orgId,
+      runId,
+      agentId: f.yardieId,
+      channelId: f.channelId,
+      triggerMemberId: f.memberId,
+      turnSeq: 1,
+    }, {
+      name: 'send_message',
+      input: { to: '#geral', text: 'Revisor, confira o resultado.', mentions: ['agente_de_fora'] },
+    });
+    expect(sent.isError).toBe(false);
+    const [taskMessage] = await f.db.select().from(schema.messages).where(eq(schema.messages.sentByTaskId, task.id));
+    if (!taskMessage) throw new Error('Task message was not created');
+    const [chatRun] = await f.db.select().from(schema.agentRuns).where(eq(schema.agentRuns.triggerMessageId, taskMessage.id));
+    if (!chatRun) throw new Error('Mention did not create a chat run');
+    await f.db.insert(schema.messages).values({
+      id: newId(),
+      orgId: f.orgId,
+      channelId: f.channelId,
+      authorKind: 'agent',
+      authorAgentId: f.outsiderAgentId,
+      body: 'A chat reply to the task message.',
+      hop: 1,
+      runId: chatRun.id,
+      rootMessageId: taskMessage.rootMessageId ?? taskMessage.id,
+    });
+
+    await f.engine.maintenanceTick(new Date('2026-11-24T12:00:00.000Z'));
+
+    expect(await f.db.select().from(schema.routineRuns).where(eq(schema.routineRuns.routineId, routine.id))).toHaveLength(0);
+    expect(await f.db.select().from(schema.tasks).where(eq(schema.tasks.title, 'Must not fire after chat reply'))).toHaveLength(0);
+  } finally {
+    await f.close();
+  }
+});
+
 it('A6: anti-loop não reativa agente já executado e bloqueia o canal atual', async () => {
   const f = await createEngineFixture();
   try {

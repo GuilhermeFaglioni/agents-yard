@@ -208,6 +208,10 @@ const app = createApp({
   cliCheck: hub.cliCheck,
   trustedOrigins,
 });
+if (env.NODE_ENV === 'production' && !process.env.TRUSTED_PROXY?.trim())
+  console.warn(
+    'TRUSTED_PROXY is not set: webhook IP rate limiting uses the direct peer address. Behind a reverse proxy, all senders share the proxy IP; set TRUSTED_PROXY to its address(es).',
+  );
 const composed = createServer({
   app,
   hub,

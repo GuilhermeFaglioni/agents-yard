@@ -222,6 +222,7 @@ export function createPostMessage({
           status: 'queued',
           turnSeq: 1,
           hop: 0,
+          eventDepth: 0,
           reason,
           transcript: { version: 1, turns: [] },
         });

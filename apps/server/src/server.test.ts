@@ -75,3 +75,28 @@ describe('createServer routing', () => {
     expect(response?.status).toBe(426);
   });
 });
+
+describe('createServer production fallback', () => {
+  it('returns 404 JSON for unknown /hooks paths instead of the SPA', async () => {
+    const server = createServer({
+      app: { fetch: async () => new Response('not found', { status: 404 }) },
+      hub: { open() {}, message() {}, close() {} },
+      realtime: { open() {}, message() {}, close() {} },
+      production: true,
+      webRoot: '/nonexistent',
+      readFile: async () => '<html>spa</html>',
+    });
+    const bunServer = { upgrade: () => true };
+    const hooks = await server.fetch(
+      new Request('http://localhost/hooks/abc'),
+      bunServer as never,
+    );
+    expect(hooks?.status).toBe(404);
+    expect(hooks?.headers.get('content-type')).toContain('application/json');
+    const spa = await server.fetch(
+      new Request('http://localhost/settings'),
+      bunServer as never,
+    );
+    expect(await spa?.text()).toContain('spa');
+  });
+});

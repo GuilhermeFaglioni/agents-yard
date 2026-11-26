@@ -1,6 +1,6 @@
 import { newId, schema } from '@agents-yard/db';
 import type { Db } from '@agents-yard/db';
-import { and, eq, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull, lt, lte, or, sql } from 'drizzle-orm';
 import { createTask, insertTaskEvent } from './tasks';
 import type { EngineDeps } from './types';
 import { EngineError } from './types';
@@ -48,6 +48,15 @@ export type RoutinePreset =
   | { kind: 'daily'; hour: number; minute: number }
   | { kind: 'weekdays'; hour: number; minute: number }
   | { kind: 'weekly'; dayOfWeek: number; hour: number; minute: number };
+
+export type RoutineEventFilter = {
+  events?: string[];
+  teamId?: string;
+  agentId?: string;
+  assigneeId?: string;
+  channelId?: string;
+  keyword?: string;
+};
 
 export function presetCron(preset: RoutinePreset): string {
   if (!Number.isInteger(preset.hour) || preset.hour < 0 || preset.hour > 23 || !Number.isInteger(preset.minute) || preset.minute < 0 || preset.minute > 59)
@@ -131,31 +140,176 @@ function lastCronOccurrence(expression: string, timezone: string, first: Date, n
 }
 
 export type RoutineCreate = {
+  id?: string; secretCiphertext?: string;
   name: string; owner: { kind: 'agent'; id: string } | { kind: 'team'; id: string };
   createdByMemberId: string; scheduleKind: 'cron' | 'webhook' | 'app_event'; cronExpression?: string | null;
   destinationChannelId?: string | null; taskTitle: string; taskDescription?: string; taskCriteria: string[];
   assignee: { kind: 'agent' | 'team'; id: string }; followUp?: 'live' | 'checkups' | 'result_only';
   followUpInterval?: 5 | 15 | 30 | 60; dailyLimit?: number;
+  eventFilter?: RoutineEventFilter;
 };
 
-async function dispatchRoutineRun(deps: Pick<EngineDeps, 'db' | 'queue' | 'events'>, routine: typeof schema.routines.$inferSelect, run: typeof schema.routineRuns.$inferSelect, now: Date) {
+type RoutineDispatchContext = {
+  originKind?: 'routine' | 'webhook' | 'app_event';
+  originId?: string;
+  eventDepth?: number;
+  eventContext?: string;
+};
+
+type RoutinePublishEvent = Parameters<EngineDeps['events']['publish']>[0];
+
+async function publishAfterCommit(events: EngineDeps['events'], event: RoutinePublishEvent) {
   try {
-    const task = await createTask({ db: deps.db, queue: deps.queue, events: deps.events }, {
+    await events.publish(event);
+  } catch (error) {
+    console.error('routine post-commit publish failed', { eventType: event.type, error });
+  }
+}
+
+export type WebhookDispatchPayload = {
+  deliveryId: string;
+  routineId: string;
+  runId: string;
+  payloadSha256: string;
+  eventContext: string;
+};
+
+async function dispatchRoutineRun(
+  deps: Pick<EngineDeps, 'db' | 'queue' | 'events'>,
+  routine: typeof schema.routines.$inferSelect,
+  run: typeof schema.routineRuns.$inferSelect,
+  now: Date,
+  context: RoutineDispatchContext = {},
+) {
+  const [existingTask] = await deps.db.select().from(schema.tasks).where(eq(schema.tasks.routineRunId, run.id));
+  let taskId = existingTask?.id;
+  try {
+    taskId ??= (await createTask({ db: deps.db, queue: deps.queue, events: deps.events }, {
       orgId: routine.orgId, ...(routine.destinationChannelId ? { originChannelId: routine.destinationChannelId } : {}),
       author: routine.ownerKind === 'agent' && routine.ownerAgentId ? { kind: 'agent', agentId: routine.ownerAgentId } : { kind: 'member', memberId: routine.createdByMemberId },
       title: routine.taskTitle, description: routine.taskDescription, criteria: routine.taskCriteria,
       assignee: { kind: routine.assigneeKind as 'agent' | 'team', id: routine.assigneeAgentId ?? routine.assigneeTeamId! },
-      originKind: 'routine', originId: routine.id, routineRunId: run.id,
+      originKind: context.originKind ?? 'routine', originId: context.originId ?? routine.id, routineRunId: run.id,
+      eventDepth: context.eventDepth ?? run.eventDepth,
+      ...(context.eventContext !== undefined ? { eventContext: context.eventContext } : {}),
       followUp: routine.followUp as 'live' | 'checkups' | 'result_only', followUpInterval: routine.followUpInterval as 5 | 15 | 30 | 60,
-    });
-    await deps.events.publish({ type: 'routine.run', orgId: routine.orgId, routineId: routine.id, runId: run.id, taskId: task.id, status: 'created' });
-    return { ...run, status: 'created', taskId: task.id };
+    })).id;
   } catch (error) {
-    const attempts = run.attempts + 1;
-    const permanent = error instanceof EngineError && ['ValidationError', 'NotFound', 'Forbidden'].includes(error.code);
-    await deps.db.update(schema.routineRuns).set({ status: 'failed', attempts, errorCode: permanent ? `permanent:${error.code}` : error instanceof Error ? error.name : 'unknown', finishedAt: now }).where(eq(schema.routineRuns.id, run.id));
-    await deps.events.publish({ type: 'routine.run', orgId: routine.orgId, routineId: routine.id, runId: run.id, taskId: null, status: 'failed' });
-    throw error;
+    const [committedTask] = await deps.db.select({ id: schema.tasks.id }).from(schema.tasks).where(eq(schema.tasks.routineRunId, run.id));
+    if (!committedTask) {
+      const attempts = run.attempts + 1;
+      const permanent = error instanceof EngineError && ['ValidationError', 'NotFound', 'Forbidden'].includes(error.code);
+      await deps.db.update(schema.routineRuns).set({ status: 'failed', attempts, errorCode: permanent ? `permanent:${error.code}` : error instanceof Error ? error.name : 'unknown', finishedAt: now }).where(eq(schema.routineRuns.id, run.id));
+      await publishAfterCommit(deps.events, { type: 'routine.run', orgId: routine.orgId, routineId: routine.id, runId: run.id, taskId: null, status: 'failed' });
+      throw error;
+    }
+    taskId = committedTask.id;
+  }
+  await deps.db.update(schema.routineRuns).set({ status: 'created', taskId: taskId!, errorCode: null, finishedAt: now }).where(eq(schema.routineRuns.id, run.id));
+  await publishAfterCommit(deps.events, { type: 'routine.run', orgId: routine.orgId, routineId: routine.id, runId: run.id, taskId: taskId!, status: 'created' });
+  return { ...run, status: 'created', taskId: taskId! };
+}
+
+export async function dispatchWebhookDelivery(
+  deps: Pick<EngineDeps, 'db' | 'queue' | 'events'>,
+  payload: WebhookDispatchPayload,
+  now = new Date(),
+) {
+  const [delivery] = await deps.db.select().from(schema.webhookDeliveries).where(and(
+    eq(schema.webhookDeliveries.id, payload.deliveryId), eq(schema.webhookDeliveries.routineId, payload.routineId),
+  ));
+  const [routine] = await deps.db.select().from(schema.routines).where(and(
+    eq(schema.routines.id, payload.routineId), eq(schema.routines.orgId, delivery?.orgId ?? ''),
+  ));
+  const [run] = await deps.db.select().from(schema.routineRuns).where(and(
+    eq(schema.routineRuns.id, payload.runId), eq(schema.routineRuns.routineId, payload.routineId),
+  ));
+  if (!delivery || !routine || !run) throw new EngineError('NotFound', 'Webhook delivery is no longer available');
+  if (run.status === 'skipped') return;
+
+  const existingTask = run.taskId
+    ? (await deps.db.select().from(schema.tasks).where(eq(schema.tasks.id, run.taskId)))[0]
+    : (await deps.db.select().from(schema.tasks).where(eq(schema.tasks.routineRunId, run.id)))[0];
+  if (!existingTask && (!routine.enabled || routine.deletedAt || routine.scheduleKind !== 'webhook')) {
+    await deps.db.transaction(async (tx) => {
+      await tx.update(schema.routineRuns).set({
+        status: 'failed', errorCode: 'permanent:routine_unavailable', finishedAt: now,
+      }).where(eq(schema.routineRuns.id, run.id));
+      await tx.update(schema.webhookDeliveries).set({
+        status: 'rejected', httpStatus: 410, errorCode: 'routine_unavailable',
+      }).where(eq(schema.webhookDeliveries.id, delivery.id));
+    });
+    return;
+  }
+  let taskId = existingTask?.id;
+  if (!taskId && run.attempts >= 10) {
+    await deps.db.update(schema.webhookDeliveries).set({ status: 'failed', httpStatus: 500, errorCode: 'dispatch_failed' }).where(eq(schema.webhookDeliveries.id, delivery.id));
+    return;
+  }
+  if (!taskId) {
+    try {
+      taskId = (await createTask({ db: deps.db, queue: deps.queue, events: deps.events }, {
+        orgId: routine.orgId,
+        ...(routine.destinationChannelId ? { originChannelId: routine.destinationChannelId } : {}),
+        author: routine.ownerKind === 'agent' && routine.ownerAgentId
+          ? { kind: 'agent', agentId: routine.ownerAgentId }
+          : { kind: 'member', memberId: routine.createdByMemberId },
+        title: routine.taskTitle,
+        description: routine.taskDescription,
+        criteria: routine.taskCriteria,
+        assignee: { kind: routine.assigneeKind as 'agent' | 'team', id: routine.assigneeAgentId ?? routine.assigneeTeamId! },
+        followUp: routine.followUp as 'live' | 'checkups' | 'result_only',
+        followUpInterval: routine.followUpInterval as 5 | 15 | 30 | 60,
+        originKind: 'webhook', originId: delivery.id, routineRunId: run.id,
+        eventDepth: run.eventDepth, eventContext: payload.eventContext,
+      })).id;
+    } catch (error) {
+      const [committedTask] = await deps.db.select({ id: schema.tasks.id }).from(schema.tasks).where(eq(schema.tasks.routineRunId, run.id));
+      if (committedTask) {
+        taskId = committedTask.id;
+      } else {
+        const attempts = run.attempts + 1;
+        const permanent = error instanceof EngineError && ['ValidationError', 'NotFound', 'Forbidden'].includes(error.code);
+        const terminal = permanent || attempts >= 10;
+        await deps.db.update(schema.routineRuns).set({
+          status: 'failed', attempts,
+          errorCode: permanent ? `permanent:${error.code}` : error instanceof Error ? error.name : 'unknown',
+          finishedAt: now,
+        }).where(eq(schema.routineRuns.id, run.id));
+        if (terminal) {
+          await deps.db.update(schema.webhookDeliveries).set({ status: 'failed', httpStatus: 500, errorCode: 'dispatch_failed' }).where(eq(schema.webhookDeliveries.id, delivery.id));
+          return;
+        }
+        throw error;
+      }
+    }
+  }
+  await deps.db.update(schema.routineRuns).set({ status: 'created', taskId: taskId!, errorCode: null, finishedAt: now }).where(eq(schema.routineRuns.id, run.id));
+  await deps.db.update(schema.webhookDeliveries).set({ status: 'created', httpStatus: 202, taskId: taskId!, errorCode: null }).where(eq(schema.webhookDeliveries.id, delivery.id));
+  await publishAfterCommit(deps.events, { type: 'routine.run', orgId: routine.orgId, routineId: routine.id, runId: run.id, taskId: taskId!, status: 'created' });
+}
+
+const eventFilterFieldSupport: Record<string, ReadonlySet<string>> = {
+  keyword: new Set(['message.created']),
+  channelId: new Set(['task.created', 'task.completed', 'task.blocked', 'task.overdue', 'message.created']),
+  assigneeId: new Set(['task.created', 'task.completed', 'task.blocked', 'task.overdue', 'member.added_to_team', 'agent.added_to_team']),
+};
+/** Rejects filters that can never match for the routine's trigger kind / selected events. */
+function assertEventFilterMatchable(scheduleKind: string, filter: RoutineEventFilter | undefined) {
+  if (!filter) return;
+  const keys = Object.entries(filter).filter(([, value]) => value !== undefined && !(Array.isArray(value) && value.length === 0)).map(([key]) => key);
+  if (scheduleKind === 'cron' && keys.length > 0) throw new EngineError('ValidationError', 'Cron routines do not accept an event filter');
+  if (scheduleKind === 'webhook') {
+    const unsupported = keys.filter((key) => key !== 'events');
+    if (unsupported.length) throw new EngineError('ValidationError', `Webhook routines only filter by events (unsupported: ${unsupported.join(', ')})`);
+    return;
+  }
+  if (scheduleKind !== 'app_event') return;
+  const selected = filter.events?.length ? filter.events : [...appEventKinds];
+  for (const [field, supported] of Object.entries(eventFilterFieldSupport)) {
+    if (!keys.includes(field)) continue;
+    const canMatch = selected.some((kind) => supported.has(kind) || (kind === 'member.added_to_team' && supported.has('agent.added_to_team')));
+    if (!canMatch) throw new EngineError('ValidationError', `Event filter "${field}" can never match the selected events`);
   }
 }
 
@@ -164,6 +318,11 @@ export async function createRoutine(db: Db, input: RoutineCreate, now = new Date
   if (!name || name.length > 120) throw new EngineError('ValidationError', 'Routine name must be 1–120 characters');
   if (!input.taskCriteria.length || input.taskCriteria.length > 20 || input.taskCriteria.some((item) => !item.trim() || item.length > 500))
     throw new EngineError('ValidationError', 'Invalid task criteria');
+  if (input.eventFilter?.events?.length && (input.eventFilter.events.length > 50 || input.eventFilter.events.some((event) => !event.trim() || event.length > 100 || (input.scheduleKind === 'app_event' && !appEventKinds.has(event)))))
+    throw new EngineError('ValidationError', 'Invalid event filter');
+  assertEventFilterMatchable(input.scheduleKind, input.eventFilter);
+  if (input.eventFilter?.keyword !== undefined && (input.eventFilter.keyword.trim().length === 0 || input.eventFilter.keyword.length > 200))
+    throw new EngineError('ValidationError', 'Invalid event keyword filter');
   if (!input.taskTitle.trim() || input.taskTitle.trim().length > 200 || (input.taskDescription?.length ?? 0) > 20_000)
     throw new EngineError('ValidationError', 'Invalid routine task template');
   if (input.dailyLimit !== undefined && (!Number.isInteger(input.dailyLimit) || input.dailyLimit < 1 || input.dailyLimit > 1000))
@@ -197,15 +356,17 @@ export async function createRoutine(db: Db, input: RoutineCreate, now = new Date
   const nextRunAt = cron ? nextCronOccurrence(cron, creator.timezone, now) : null;
   if (input.scheduleKind === 'cron' && !cron) throw new EngineError('ValidationError', 'Cron schedule requires an expression');
   const [routine] = await db.insert(schema.routines).values({
-    id: newId(), orgId: creator.orgId,
+    id: input.id ?? newId(), orgId: creator.orgId,
     name, ownerKind: input.owner.kind, ownerAgentId: input.owner.kind === 'agent' ? input.owner.id : null,
     ownerTeamId: input.owner.kind === 'team' ? input.owner.id : null, createdByMemberId: input.createdByMemberId,
     timezone: creator.timezone, scheduleKind: input.scheduleKind, cronExpression: cron ?? null,
     destinationChannelId: input.destinationChannelId ?? null, taskTitle: input.taskTitle,
     taskDescription: input.taskDescription ?? '', taskCriteria: input.taskCriteria.map((item) => item.trim()),
+    eventFilter: input.eventFilter ?? {},
     assigneeKind: input.assignee.kind, assigneeAgentId: input.assignee.kind === 'agent' ? input.assignee.id : null,
     assigneeTeamId: input.assignee.kind === 'team' ? input.assignee.id : null, followUp: input.followUp ?? 'live',
     followUpInterval: input.followUpInterval ?? 15, dailyLimit: input.dailyLimit ?? 24,
+    ...(input.secretCiphertext ? { secretCiphertext: input.secretCiphertext } : {}),
     nextRunAt,
   }).returning();
   if (!routine) throw new Error('Routine was not created');
@@ -238,7 +399,7 @@ export async function tickRoutine(deps: Pick<EngineDeps, 'db' | 'queue' | 'event
   });
   if (!run) return run;
   if (run.run.status === 'skipped') {
-    await deps.events.publish({ type: 'routine.run', orgId: run.routine.orgId, routineId: run.routine.id, runId: run.run.id, taskId: null, status: 'skipped' });
+    await publishAfterCommit(deps.events, { type: 'routine.run', orgId: run.routine.orgId, routineId: run.routine.id, runId: run.run.id, taskId: null, status: 'skipped' });
     return run.run;
   }
   return dispatchRoutineRun(deps, run.routine, run.run, now);
@@ -266,10 +427,10 @@ export async function processTaskDeadlines(deps: Pick<EngineDeps, 'db' | 'events
     });
     if (!eventId) continue;
     reminders++;
-    await deps.events.publish({ type: 'task.updated', orgId: candidate.orgId, channelId: candidate.originChannelId, taskId: candidate.id });
-    await deps.events.publish({ type: 'task.event', orgId: candidate.orgId, channelId: candidate.originChannelId, taskId: candidate.id, eventId });
+    await publishAfterCommit(deps.events, { type: 'task.updated', orgId: candidate.orgId, channelId: candidate.originChannelId, taskId: candidate.id });
+    await publishAfterCommit(deps.events, { type: 'task.event', orgId: candidate.orgId, channelId: candidate.originChannelId, taskId: candidate.id, eventId });
     if (candidate.assigneeKind === 'member' && candidate.assigneeMemberId)
-      await deps.events.publish({ type: 'notification', orgId: candidate.orgId, memberId: candidate.assigneeMemberId, kind: 'task_due', channelId: candidate.originChannelId, taskId: candidate.id, title: candidate.title });
+      await publishAfterCommit(deps.events, { type: 'notification', orgId: candidate.orgId, memberId: candidate.assigneeMemberId, kind: 'task_due', channelId: candidate.originChannelId, taskId: candidate.id, title: candidate.title });
   }
   const overdue = await deps.db.select().from(schema.tasks).where(and(
     isNull(schema.tasks.overdueAt), sql`${schema.tasks.dueAt} <= ${now}`,
@@ -293,18 +454,216 @@ export async function processTaskDeadlines(deps: Pick<EngineDeps, 'db' | 'events
     });
     if (!outcome) continue;
     escalated++;
-    await deps.events.publish({ type: 'task.overdue', orgId: candidate.orgId, channelId: candidate.originChannelId, taskId: candidate.id });
-    await deps.events.publish({ type: 'task.updated', orgId: candidate.orgId, channelId: candidate.originChannelId, taskId: candidate.id });
-    await deps.events.publish({ type: 'task.event', orgId: candidate.orgId, channelId: candidate.originChannelId, taskId: candidate.id, eventId: outcome.eventId });
+    await publishAfterCommit(deps.events, { type: 'task.overdue', orgId: candidate.orgId, channelId: candidate.originChannelId, taskId: candidate.id });
+    await publishAfterCommit(deps.events, { type: 'task.updated', orgId: candidate.orgId, channelId: candidate.originChannelId, taskId: candidate.id });
+    await publishAfterCommit(deps.events, { type: 'task.event', orgId: candidate.orgId, channelId: candidate.originChannelId, taskId: candidate.id, eventId: outcome.eventId });
     if (outcome.notifyMemberId)
-      await deps.events.publish({ type: 'notification', orgId: candidate.orgId, memberId: outcome.notifyMemberId, kind: 'task_overdue', channelId: candidate.originChannelId, taskId: candidate.id, title: candidate.title });
+      await publishAfterCommit(deps.events, { type: 'notification', orgId: candidate.orgId, memberId: outcome.notifyMemberId, kind: 'task_overdue', channelId: candidate.originChannelId, taskId: candidate.id, title: candidate.title });
     else if (candidate.originChannelId)
-      await deps.events.publish({ type: 'notification', orgId: candidate.orgId, memberId: null, kind: 'task_overdue', channelId: candidate.originChannelId, taskId: candidate.id, title: candidate.title });
+      await publishAfterCommit(deps.events, { type: 'notification', orgId: candidate.orgId, memberId: null, kind: 'task_overdue', channelId: candidate.originChannelId, taskId: candidate.id, title: candidate.title });
   }
   return { reminders, escalated };
 }
 
+const appEventKinds = new Set([
+  'task.created', 'task.completed', 'task.blocked', 'task.overdue',
+  'message.created', 'member.added_to_team', 'agent.added_to_team',
+]);
+function eventMatchesRoutine(
+  routine: typeof schema.routines.$inferSelect,
+  event: typeof schema.routineEventOutbox.$inferSelect,
+  agentTeamIds: ReadonlySet<string> = new Set(),
+) {
+  if (!appEventKinds.has(event.eventType)) return false;
+  const data = event.eventData;
+  const filter = routine.eventFilter ?? {};
+  if (filter.events?.length && !filter.events.some((kind) =>
+    kind === event.eventType || (kind === 'member.added_to_team' && event.eventType === 'agent.added_to_team'),
+  )) return false;
+  if (filter.teamId && filter.teamId !== (data.assigneeTeamId ?? data.teamId) && !agentTeamIds.has(filter.teamId)) return false;
+  if (filter.agentId && filter.agentId !== (data.assigneeAgentId ?? data.agentId ?? data.authorAgentId)) return false;
+  const assigneeId = data.assigneeAgentId ?? data.assigneeTeamId ?? data.assigneeMemberId ?? data.agentId ?? data.memberId;
+  if (filter.assigneeId && filter.assigneeId !== assigneeId) return false;
+  if (filter.channelId && filter.channelId !== data.channelId) return false;
+  if (filter.keyword) {
+    const body = typeof data.body === 'string' ? data.body : '';
+    if (!body.toLowerCase().includes(filter.keyword.toLowerCase())) return false;
+  }
+  if (event.eventType === 'message.created' && routine.ownerAgentId && data.authorAgentId === routine.ownerAgentId) return false;
+  return true;
+}
+
+async function reserveAppEventRun(
+  db: Db,
+  routineId: string,
+  event: typeof schema.routineEventOutbox.$inferSelect,
+  now: Date,
+  agentTeamIds: ReadonlySet<string> = new Set(),
+) {
+  return db.transaction(async (tx) => {
+    const [routine] = await tx.select().from(schema.routines).where(and(
+      eq(schema.routines.id, routineId), eq(schema.routines.orgId, event.orgId),
+      eq(schema.routines.enabled, true), eq(schema.routines.scheduleKind, 'app_event'), isNull(schema.routines.deletedAt),
+    )).for('update');
+    if (!routine || !eventMatchesRoutine(routine, event, agentTeamIds)) return null;
+    const [existingRun] = await tx.select().from(schema.routineRuns).where(and(
+      eq(schema.routineRuns.routineId, routine.id), eq(schema.routineRuns.sourceEventId, event.id),
+    ));
+    if (existingRun) return { routine, run: existingRun, created: false };
+    const dayKey = new Intl.DateTimeFormat('en-CA', { timeZone: routine.timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(event.occurredAt);
+    const dayRuns = await tx.execute(sql`select id from routine_runs where routine_id = ${routine.id} and status <> 'skipped' and (scheduled_for at time zone ${routine.timezone})::date = ${dayKey}::date`);
+    const isOverLimit = ((dayRuns as { rows?: unknown[] }).rows?.length ?? 0) >= routine.dailyLimit;
+    const [run] = await tx.insert(schema.routineRuns).values({
+      id: newId(), orgId: routine.orgId, routineId: routine.id, scheduledFor: event.occurredAt,
+      status: isOverLimit ? 'skipped' : 'queued', ...(isOverLimit ? { errorCode: 'daily_limit' } : {}),
+      triggerKind: 'app_event', eventDepth: event.eventDepth + 1, sourceEventId: event.id,
+    }).onConflictDoNothing().returning();
+    if (run) return { routine, run, created: true };
+    const [conflict] = await tx.select().from(schema.routineRuns).where(and(
+      eq(schema.routineRuns.routineId, routine.id), eq(schema.routineRuns.sourceEventId, event.id),
+    ));
+    return conflict ? { routine, run: conflict, created: false } : null;
+  });
+}
+
+/** Dispatches persisted domain events; the outbox row remains until all matching routines finish. */
+export async function processRoutineEventOutbox(deps: Pick<EngineDeps, 'db' | 'queue' | 'events'>, now = new Date()) {
+  const events = await deps.db.select().from(schema.routineEventOutbox)
+    .where(and(
+      isNull(schema.routineEventOutbox.processedAt),
+      or(isNull(schema.routineEventOutbox.nextAttemptAt), lte(schema.routineEventOutbox.nextAttemptAt, now)),
+    ))
+    .orderBy(asc(schema.routineEventOutbox.occurredAt), asc(schema.routineEventOutbox.id)).limit(100);
+  const messageIds = [...new Set(events.flatMap((event) =>
+    event.eventType === 'message.created' && typeof event.eventData.messageId === 'string'
+      ? [event.eventData.messageId]
+      : [],
+  ))];
+  const messageRows = messageIds.length ? await deps.db.select({
+    id: schema.messages.id,
+    channelId: schema.messages.channelId,
+    body: schema.messages.body,
+    authorKind: schema.messages.authorKind,
+    authorAgentId: schema.messages.authorAgentId,
+    authorMemberId: schema.messages.authorMemberId,
+    taskId: schema.messages.taskId,
+    sentByTaskId: schema.messages.sentByTaskId,
+  }).from(schema.messages).where(inArray(schema.messages.id, messageIds)) : [];
+  const messagesById = new Map(messageRows.map((message) => [message.id, message]));
+  const dispatchEvents = events.map((event) => {
+    if (event.eventType !== 'message.created' || typeof event.eventData.messageId !== 'string') return event;
+    const message = messagesById.get(event.eventData.messageId);
+    if (!message) return event;
+    return {
+      ...event,
+      eventData: {
+        messageId: message.id,
+        channelId: message.channelId,
+        body: message.body,
+        authorKind: message.authorKind,
+        authorAgentId: message.authorAgentId,
+        authorMemberId: message.authorMemberId,
+        taskId: message.taskId ?? message.sentByTaskId,
+      },
+    };
+  });
+  const eligibleEvents = dispatchEvents.filter((event) => event.eventDepth < 3 && appEventKinds.has(event.eventType));
+  const orgIds = [...new Set(eligibleEvents.map(({ orgId }) => orgId))];
+  const candidates = orgIds.length ? await deps.db.select().from(schema.routines).where(and(
+    inArray(schema.routines.orgId, orgIds), eq(schema.routines.enabled, true),
+    eq(schema.routines.scheduleKind, 'app_event'), isNull(schema.routines.deletedAt),
+  )) : [];
+  const candidatesByOrg = new Map<string, typeof candidates>();
+  for (const routine of candidates) candidatesByOrg.set(routine.orgId, [...(candidatesByOrg.get(routine.orgId) ?? []), routine]);
+  const eventAgentIds = [...new Set(eligibleEvents.flatMap(({ eventData }) =>
+    typeof eventData.assigneeAgentId === 'string' ? [eventData.assigneeAgentId] : [],
+  ))];
+  const eventTeamRows = eventAgentIds.length ? await deps.db.select({ agentId: schema.teamMembers.agentId, teamId: schema.teamMembers.teamId })
+    .from(schema.teamMembers).where(inArray(schema.teamMembers.agentId, eventAgentIds)) : [];
+  const agentTeams = new Map<string, Set<string>>();
+  for (const row of eventTeamRows) agentTeams.set(row.agentId, (agentTeams.get(row.agentId) ?? new Set()).add(row.teamId));
+  const eventChannelIds = [...new Set(eligibleEvents.flatMap(({ eventType, eventData }) =>
+    eventType === 'message.created' && typeof eventData.channelId === 'string' ? [eventData.channelId] : [],
+  ))];
+  const channelRows = eventChannelIds.length ? await deps.db.select({ id: schema.channels.id, orgId: schema.channels.orgId, kind: schema.channels.kind })
+    .from(schema.channels).where(inArray(schema.channels.id, eventChannelIds)) : [];
+  const channelsById = new Map(channelRows.map((row) => [row.id, row]));
+  const channelAgentRows = eventChannelIds.length ? await deps.db.select({ channelId: schema.channelMembers.channelId, agentId: schema.channelMembers.agentId })
+    .from(schema.channelMembers).where(and(inArray(schema.channelMembers.channelId, eventChannelIds), isNotNull(schema.channelMembers.agentId))) : [];
+  const channelAgents = new Set(channelAgentRows.map(({ channelId, agentId }) => `${channelId}\0${agentId}`));
+  const ownerTeamIds = [...new Set(candidates.flatMap(({ ownerTeamId }) => ownerTeamId ? [ownerTeamId] : []))];
+  const ownerTeamRows = ownerTeamIds.length ? await deps.db.select({ teamId: schema.teamMembers.teamId, agentId: schema.teamMembers.agentId })
+    .from(schema.teamMembers).where(inArray(schema.teamMembers.teamId, ownerTeamIds)) : [];
+  const ownerTeamAgents = new Map<string, Set<string>>();
+  for (const row of ownerTeamRows) ownerTeamAgents.set(row.teamId, (ownerTeamAgents.get(row.teamId) ?? new Set()).add(row.agentId));
+  const ownerCanSeeMessage = (routine: typeof schema.routines.$inferSelect, event: typeof schema.routineEventOutbox.$inferSelect) => {
+    if (event.eventType !== 'message.created') return true;
+    const channelId = typeof event.eventData.channelId === 'string' ? event.eventData.channelId : '';
+    const channel = channelsById.get(channelId);
+    if (!channel || channel.orgId !== routine.orgId || channel.kind === 'dm') return false;
+    if (routine.ownerAgentId) return channelAgents.has(`${channelId}\0${routine.ownerAgentId}`);
+    const teamAgents = routine.ownerTeamId ? ownerTeamAgents.get(routine.ownerTeamId) : undefined;
+    return !!teamAgents && [...teamAgents].some((agentId) => channelAgents.has(`${channelId}\0${agentId}`));
+  };
+  let processed = 0;
+  for (const event of dispatchEvents) {
+    let retryAt: Date | null = null;
+    try {
+      if (event.eventDepth < 3 && appEventKinds.has(event.eventType)) {
+        for (const candidate of candidatesByOrg.get(event.orgId) ?? []) {
+          const data = event.eventData;
+          const assigneeAgentId = typeof data.assigneeAgentId === 'string' ? data.assigneeAgentId : '';
+          if (!eventMatchesRoutine(candidate, event, agentTeams.get(assigneeAgentId)) || !ownerCanSeeMessage(candidate, event)) continue;
+          const reserved = await reserveAppEventRun(deps.db, candidate.id, event, now, agentTeams.get(assigneeAgentId));
+          if (!reserved) continue;
+          const { routine, run } = reserved;
+          if (run.status === 'created') continue;
+          if (run.status === 'skipped') {
+            await publishAfterCommit(deps.events, { type: 'routine.run', orgId: routine.orgId, routineId: routine.id, runId: run.id, taskId: null, status: 'skipped' });
+            continue;
+          }
+          if (run.status === 'failed' && (run.attempts >= 5 || run.errorCode?.startsWith('permanent:'))) continue;
+          if (run.status === 'failed' && run.finishedAt) {
+            const delay = Math.min(60 * 60_000, 60_000 * 2 ** Math.max(0, run.attempts - 1));
+            if (run.finishedAt.getTime() + delay > now.getTime()) {
+              retryAt = new Date(run.finishedAt.getTime() + delay);
+              throw new Error('app_event_retry_delayed');
+            }
+          }
+          const context = JSON.stringify({ type: event.eventType, occurredAt: event.occurredAt.toISOString(), ...event.eventData });
+          await dispatchRoutineRun(deps, routine, run, now, {
+            originKind: 'app_event', originId: event.id, eventDepth: event.eventDepth + 1, eventContext: context,
+          });
+        }
+      }
+      await deps.db.update(schema.routineEventOutbox).set({ processedAt: now, errorCode: null, nextAttemptAt: null }).where(eq(schema.routineEventOutbox.id, event.id));
+      processed++;
+    } catch (error) {
+      if (error instanceof Error && error.message === 'app_event_retry_delayed') {
+        await deps.db.update(schema.routineEventOutbox).set({ nextAttemptAt: retryAt }).where(eq(schema.routineEventOutbox.id, event.id));
+        continue;
+      }
+      const attempts = event.attempts + 1;
+      const terminal = attempts >= 10;
+      await deps.db.update(schema.routineEventOutbox).set({
+        attempts,
+        nextAttemptAt: terminal ? null : new Date(now.getTime() + Math.min(60 * 60_000, 60_000 * 2 ** Math.max(0, attempts - 1))),
+        errorCode: terminal ? 'permanent:attempt_limit' : error instanceof Error ? error.name : 'unknown',
+        ...(terminal ? { processedAt: now } : {}),
+      }).where(eq(schema.routineEventOutbox.id, event.id));
+    }
+  }
+  return { processed };
+}
+
 export async function maintenanceTick(deps: EngineDeps, now = new Date()) {
+  const expiredRateLimitCutoff = new Date(now.getTime() - 24 * 60 * 60_000);
+  await deps.db.delete(schema.webhookRateLimits).where(lt(schema.webhookRateLimits.windowStartedAt, expiredRateLimitCutoff));
+  const outboxRetentionCutoff = new Date(now.getTime() - 7 * 24 * 60 * 60_000);
+  await deps.db.delete(schema.routineEventOutbox).where(and(
+    isNotNull(schema.routineEventOutbox.processedAt),
+    lt(schema.routineEventOutbox.processedAt, outboxRetentionCutoff),
+  ));
   const next = new Date(Math.floor(now.getTime() / 60_000) * 60_000 + 60_000);
   await deps.db.transaction((tx) => deps.queue.enqueue(tx, {
     name: 'maintenance.tick', payload: {}, jobKey: `maintenance:${next.toISOString()}`, priority: 2, runAt: next,
@@ -317,7 +676,7 @@ export async function maintenanceTick(deps: EngineDeps, now = new Date()) {
     try { await tickRoutine(deps, id, now); }
     catch (error) { console.error('maintenance routine tick failed', { routineId: id, error }); }
   }
-  const pendingRuns = await deps.db.select().from(schema.routineRuns).where(sql`${schema.routineRuns.status} in ('queued', 'failed')`);
+  const pendingRuns = await deps.db.select().from(schema.routineRuns).where(sql`${schema.routineRuns.status} in ('queued', 'failed') and ${schema.routineRuns.triggerKind} in ('schedule', 'manual')`);
   for (const run of pendingRuns) {
     try {
       const [routine] = await deps.db.select().from(schema.routines).where(and(eq(schema.routines.id, run.routineId), eq(schema.routines.orgId, run.orgId)));
@@ -333,6 +692,7 @@ export async function maintenanceTick(deps: EngineDeps, now = new Date()) {
       await dispatchRoutineRun(deps, routine, run, now);
     } catch (error) { console.error('maintenance routine run failed', { runId: run.id, routineId: run.routineId, error }); }
   }
+  await processRoutineEventOutbox(deps, now);
   try { return await processTaskDeadlines(deps, now); }
   catch (error) { console.error('maintenance task deadlines failed', { error }); throw error; }
 }
@@ -345,7 +705,7 @@ export async function pauseRoutine(db: Db, orgId: string, routineId: string) {
 export async function listRoutines(db: Db, orgId: string) {
   return db.select().from(schema.routines).where(and(eq(schema.routines.orgId, orgId), isNull(schema.routines.deletedAt))).orderBy(schema.routines.createdAt);
 }
-export async function updateRoutine(db: Db, orgId: string, routineId: string, patch: Partial<Pick<RoutineCreate, 'name' | 'cronExpression' | 'destinationChannelId' | 'taskTitle' | 'taskDescription' | 'taskCriteria' | 'assignee' | 'followUp' | 'followUpInterval' | 'dailyLimit'>>, now = new Date()) {
+export async function updateRoutine(db: Db, orgId: string, routineId: string, patch: Partial<Pick<RoutineCreate, 'name' | 'cronExpression' | 'destinationChannelId' | 'taskTitle' | 'taskDescription' | 'taskCriteria' | 'assignee' | 'followUp' | 'followUpInterval' | 'dailyLimit' | 'eventFilter'>>, now = new Date()) {
   if (!Object.keys(patch).length) throw new EngineError('ValidationError', 'At least one routine field is required');
   return db.transaction(async (tx) => {
     const [current] = await tx.select().from(schema.routines).where(and(eq(schema.routines.id, routineId), eq(schema.routines.orgId, orgId), isNull(schema.routines.deletedAt))).for('update');
@@ -356,6 +716,9 @@ export async function updateRoutine(db: Db, orgId: string, routineId: string, pa
     if (taskTitle !== undefined && (!taskTitle || taskTitle.length > 200)) throw new EngineError('ValidationError', 'Task title must be 1–200 characters');
     if (patch.taskCriteria && (!patch.taskCriteria.length || patch.taskCriteria.length > 20 || patch.taskCriteria.some((value) => !value.trim() || value.length > 500))) throw new EngineError('ValidationError', 'Invalid task criteria');
     if (patch.dailyLimit !== undefined && (!Number.isInteger(patch.dailyLimit) || patch.dailyLimit < 1 || patch.dailyLimit > 1000)) throw new EngineError('ValidationError', 'Daily limit must be 1–1000');
+    if (patch.eventFilter?.events && (patch.eventFilter.events.length > 50 || patch.eventFilter.events.some((event) => !event.trim() || event.length > 100 || (current.scheduleKind === 'app_event' && !appEventKinds.has(event))))) throw new EngineError('ValidationError', 'Invalid event filter');
+    assertEventFilterMatchable(current.scheduleKind, patch.eventFilter);
+    if (patch.eventFilter?.keyword !== undefined && (!patch.eventFilter.keyword.trim() || patch.eventFilter.keyword.length > 200)) throw new EngineError('ValidationError', 'Invalid event keyword filter');
     const cronExpression = patch.cronExpression === undefined ? current.cronExpression : patch.cronExpression;
     if (current.scheduleKind !== 'cron' && patch.cronExpression !== undefined) throw new EngineError('ValidationError', 'Only cron schedules accept a cron expression');
     if (current.scheduleKind === 'cron' && !cronExpression) throw new EngineError('ValidationError', 'Cron schedule requires an expression');
@@ -385,6 +748,7 @@ export async function updateRoutine(db: Db, orgId: string, routineId: string, pa
       ...(assignee ? { assigneeKind: assignee.kind, assigneeAgentId: assignee.kind === 'agent' ? assignee.id : null, assigneeTeamId: assignee.kind === 'team' ? assignee.id : null } : {}),
       ...(patch.followUp ? { followUp: patch.followUp } : {}), ...(patch.followUpInterval ? { followUpInterval: patch.followUpInterval } : {}),
       ...(patch.dailyLimit !== undefined ? { dailyLimit: patch.dailyLimit } : {}), ...(patch.cronExpression !== undefined && current.scheduleKind === 'cron' ? { nextRunAt } : {}), updatedAt: now,
+      ...(patch.eventFilter !== undefined ? { eventFilter: patch.eventFilter } : {}),
     }).where(and(eq(schema.routines.id, routineId), eq(schema.routines.orgId, orgId), isNull(schema.routines.deletedAt))).returning();
     if (!updated) throw new EngineError('NotFound', 'Routine not found');
     return updated;
@@ -414,7 +778,7 @@ export async function runRoutineNow(deps: Pick<EngineDeps, 'db' | 'queue' | 'eve
   });
   if (!run.shouldDispatch) return run.run;
   if (run.run.status === 'skipped') {
-    await deps.events.publish({ type: 'routine.run', orgId: run.routine.orgId, routineId: run.routine.id, runId: run.run.id, taskId: null, status: 'skipped' });
+    await publishAfterCommit(deps.events, { type: 'routine.run', orgId: run.routine.orgId, routineId: run.routine.id, runId: run.run.id, taskId: null, status: 'skipped' });
     return run.run;
   }
   return dispatchRoutineRun(deps, run.routine, run.run, now);
