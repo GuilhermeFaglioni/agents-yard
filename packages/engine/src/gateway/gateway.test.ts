@@ -3255,6 +3255,29 @@ it('A6: repasse acima do hop 4 publica a mensagem sem acordar agente', async () 
   }
 });
 
+it('A9: create_task usa a maior profundidade da cadeia (run ou tarefa pai)', async () => {
+  const f = await createEngineFixture();
+  try {
+    await f.engine.createTask({
+      orgId: f.orgId, channelId: f.channelId, author: { kind: 'member', memberId: f.memberId },
+      title: 'Parent at depth two', criteria: ['Done'], assignee: { kind: 'agent', id: f.yardieId }, eventDepth: 2,
+    });
+    const runId = f.queue.jobs.find((job) => job.name === 'agent_run.execute')?.payload.runId;
+    if (!runId) throw new Error('Task run was not queued');
+    await f.db.update(schema.agentRuns).set({ status: 'running', eventDepth: 1 }).where(eq(schema.agentRuns.id, runId));
+    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish() {} } });
+    const created = await gateway.call(
+      { orgId: f.orgId, runId, agentId: f.yardieId, channelId: f.channelId, triggerMemberId: f.memberId, turnSeq: 1 },
+      { name: 'create_task', input: { title: 'Max depth child', criteria: ['Done'], assignee: 'yardie' } },
+    );
+    expect(created.isError).toBe(false);
+    const [child] = await f.db.select().from(schema.tasks).where(eq(schema.tasks.title, 'Max depth child'));
+    expect(child?.eventDepth).toBe(2);
+  } finally {
+    await f.close();
+  }
+});
+
 it('A9: tarefa criada por agente herda a profundidade e encerra o ciclo em 3', async () => {
   const f = await createEngineFixture();
   try {

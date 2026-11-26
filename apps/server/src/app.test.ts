@@ -401,6 +401,131 @@ describe('server API', () => {
     }
   });
 
+  describe('webhook review fixes', () => {
+    async function webhookFixture(seed: number, extra: Record<string, unknown> = {}) {
+      const previousKey = process.env.SECRETS_KEY;
+      process.env.SECRETS_KEY = Buffer.alloc(32, seed).toString('base64');
+      const { db, app } = await fixture();
+      const owner = await createTestSession(db);
+      const { orgId, channelId } = await addMemberChannel(db, owner.user.id, { agent: true });
+      const [agent] = await db.select().from(schema.agents).where(eq(schema.agents.orgId, orgId));
+      if (!agent) throw new Error('fixture agent not found');
+      const headers = { cookie: owner.cookie, origin: 'http://localhost:3000', 'content-type': 'application/json' };
+      const create = (body: Record<string, unknown>) => app.request(`/api/orgs/${orgId}/routines`, {
+        method: 'POST', headers, body: JSON.stringify({
+          name: 'Hook', owner: { kind: 'agent', id: agent.id }, scheduleKind: 'webhook',
+          destinationChannelId: channelId, taskTitle: 'Handle', taskCriteria: ['Review'],
+          assignee: { kind: 'agent', id: agent.id }, ...extra, ...body,
+        }),
+      });
+      const makeHook = async (body: Record<string, unknown> = {}) => {
+        const response = await create(body);
+        expect(response.status).toBe(201);
+        return await response.json() as { routine: { id: string }; webhookSecret: string };
+      };
+      const restore = () => {
+        if (previousKey === undefined) delete process.env.SECRETS_KEY;
+        else process.env.SECRETS_KEY = previousKey;
+      };
+      return { db, app, orgId, agent, create, makeHook, restore };
+    }
+    const signed = (secret: string, body: string, headers: Record<string, string> = {}) => ({
+      'content-type': 'application/json', 'x-yard-signature': `sha256=${createHmac('sha256', secret).update(body).digest('hex')}`, ...headers,
+    });
+
+    it('retention never deletes queued deliveries and caps finished rows at 50 in total', async () => {
+      const f = await webhookFixture(61);
+      try {
+        const hook = await f.makeHook();
+        const base = Date.now() - 3_600_000;
+        await f.db.insert(schema.webhookDeliveries).values([
+          { id: newId(), orgId: f.orgId, routineId: hook.routine.id, receivedAt: new Date(base), status: 'queued', httpStatus: 202, payloadSha256: 'q' },
+          ...Array.from({ length: 30 }, (_, i) => ({
+            id: newId(), orgId: f.orgId, routineId: hook.routine.id, receivedAt: new Date(base + 1000 * (i + 1)),
+            status: 'rejected', httpStatus: 401, payloadSha256: `r${i}`,
+          })),
+          ...Array.from({ length: 30 }, (_, i) => ({
+            id: newId(), orgId: f.orgId, routineId: hook.routine.id, receivedAt: new Date(base + 100_000 + 1000 * i),
+            status: 'created', httpStatus: 202, payloadSha256: `c${i}`,
+          })),
+        ]);
+        const response = await f.app.request(`/hooks/${hook.routine.id}`, {
+          method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
+        }, { requestIP: '198.51.100.7' });
+        expect(response.status).toBe(401);
+        const rows = await f.db.select().from(schema.webhookDeliveries).where(eq(schema.webhookDeliveries.routineId, hook.routine.id));
+        expect(rows.filter(({ status }) => status === 'queued')).toHaveLength(1);
+        expect(rows.filter(({ status }) => status !== 'queued')).toHaveLength(50);
+      } finally { f.restore(); }
+    });
+
+    it('scopes the IP rejection block to the routine', async () => {
+      const f = await webhookFixture(62);
+      const previousProxy = process.env.TRUSTED_PROXY;
+      delete process.env.TRUSTED_PROXY;
+      try {
+        const a = await f.makeHook({ name: 'A' });
+        const b = await f.makeHook({ name: 'B' });
+        for (let i = 0; i < 10; i++) {
+          const r = await f.app.request(`/hooks/${a.routine.id}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }, { requestIP: '198.51.100.9' });
+          expect(r.status).toBe(401);
+        }
+        expect((await f.app.request(`/hooks/${a.routine.id}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }, { requestIP: '198.51.100.9' })).status).toBe(429);
+        const body = '{"ok":1}';
+        const other = await f.app.request(`/hooks/${b.routine.id}`, { method: 'POST', headers: signed(b.webhookSecret, body), body }, { requestIP: '198.51.100.9' });
+        expect(other.status).toBe(202);
+      } finally {
+        if (previousProxy === undefined) delete process.env.TRUSTED_PROXY;
+        else process.env.TRUSTED_PROXY = previousProxy;
+        f.restore();
+      }
+    });
+
+    it('answers GitHub ping with 200 and creates no task or run', async () => {
+      const f = await webhookFixture(63);
+      try {
+        const hook = await f.makeHook();
+        const body = '{"zen":"Keep it logically awesome."}';
+        const response = await f.app.request(`/hooks/${hook.routine.id}`, {
+          method: 'POST', headers: signed(hook.webhookSecret, body, { 'x-github-event': 'ping' }), body,
+        }, { requestIP: '198.51.100.20' });
+        expect(response.status).toBe(200);
+        expect(await response.json()).toMatchObject({ ok: true });
+        expect(await f.db.select().from(schema.routineRuns).where(eq(schema.routineRuns.routineId, hook.routine.id))).toHaveLength(0);
+        expect(await f.db.select().from(schema.tasks).where(eq(schema.tasks.orgId, f.orgId))).toHaveLength(0);
+      } finally { f.restore(); }
+    });
+
+    it('rejects X-GitHub-Delivery longer than 200 characters with 400', async () => {
+      const f = await webhookFixture(64);
+      try {
+        const hook = await f.makeHook();
+        const body = '{"a":1}';
+        const response = await f.app.request(`/hooks/${hook.routine.id}`, {
+          method: 'POST', headers: signed(hook.webhookSecret, body, { 'x-github-delivery': 'x'.repeat(201) }), body,
+        }, { requestIP: '198.51.100.21' });
+        expect(response.status).toBe(400);
+        expect(await f.db.select().from(schema.routineRuns).where(eq(schema.routineRuns.routineId, hook.routine.id))).toHaveLength(0);
+      } finally { f.restore(); }
+    });
+
+    it('rejects eventFilter on cron routines and filter fields that can never match', async () => {
+      const f = await webhookFixture(65);
+      try {
+        const cron = await f.create({ scheduleKind: 'cron', cronExpression: '0 9 * * *', eventFilter: { events: ['x'] } });
+        expect(cron.status).toBe(400);
+        const keyword = await f.create({ scheduleKind: 'app_event', eventFilter: { events: ['task.created'], keyword: 'deploy' } });
+        expect(keyword.status).toBe(400);
+        const channel = await f.create({ scheduleKind: 'app_event', eventFilter: { events: ['member.added_to_team'], channelId: 'c1' } });
+        expect(channel.status).toBe(400);
+        const valid = await f.create({ scheduleKind: 'app_event', eventFilter: { events: ['message.created'], keyword: 'deploy', channelId: 'c1' } });
+        expect(valid.status).toBe(201);
+        const hookWithAgent = await f.create({ scheduleKind: 'webhook', eventFilter: { agentId: 'a1' } });
+        expect(hookWithAgent.status).toBe(400);
+      } finally { f.restore(); }
+    });
+  });
+
   it('A7: trusts X-Forwarded-For only from a configured proxy peer', async () => {
     const previousProxy = process.env.TRUSTED_PROXY;
     process.env.TRUSTED_PROXY = '192.0.2.1';

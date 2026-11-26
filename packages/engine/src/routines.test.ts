@@ -1,6 +1,6 @@
 import { describe, expect, it, spyOn } from 'bun:test';
 import { schema } from '@agents-yard/db';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { nextCronOccurrence, presetCron } from './routines';
 import { createEngine } from './index';
 import { createEngineFixture } from './test-utils';
@@ -593,6 +593,20 @@ describe('routine limits and retries', () => {
       expect(runs.map((run) => run.triggerKind)).toEqual(['manual', 'manual']);
       expect(runs[1]?.status).toBe('skipped');
       expect(await f.engine.runRoutineNow(f.orgId, routine.id, new Date(now.getTime() + 2000))).not.toBeNull();
+    } finally { await f.close(); }
+  });
+
+  it('agent.added_to_team carries the transaction event depth (yard.event_depth), defaulting to 0', async () => {
+    const f = await createEngineFixture();
+    try {
+      const [team] = await f.db.insert(schema.teams).values({ id: 'team-depth', orgId: f.orgId, name: 'Depth', leaderAgentId: f.yardieId }).returning();
+      if (!team) throw new Error('team not created');
+      await f.db.transaction(async (tx) => {
+        await tx.execute(sql`select set_config('yard.event_depth', '2', true)`);
+        await tx.insert(schema.teamMembers).values({ teamId: team.id, agentId: f.yardieId });
+      });
+      const events = await f.db.select().from(schema.routineEventOutbox).where(eq(schema.routineEventOutbox.eventType, 'agent.added_to_team'));
+      expect(events.map(({ eventDepth }) => eventDepth)).toEqual([2]);
     } finally { await f.close(); }
   });
 
