@@ -70,7 +70,9 @@ describe('Configurações gerais', () => {
   describe('Fuso horário', () => {
     const withTz = (tz = 'UTC') => {
       const api = createFakeChat().api;
-      const update = mock(async (_o: string, patch: { timezone: string }) => patch);
+      const update = mock(
+        async (_o: string, patch: { timezone: string }) => patch,
+      );
       api.orgSettings = async () => ({ timezone: tz });
       api.updateOrgSettings = update;
       return { api, update };
@@ -78,16 +80,24 @@ describe('Configurações gerais', () => {
     it('dono vê o fuso atual, troca e salva; a dica avisa que rotinas existentes não mudam', async () => {
       const { api, update } = withTz();
       view({ api, tab: 'workspace', isOwner: true });
-      const select = (await screen.findByLabelText(T('settingsTimezone'))) as HTMLSelectElement;
+      const select = (await screen.findByLabelText(
+        T('settingsTimezone'),
+      )) as HTMLSelectElement;
       await waitFor(() => expect(select.value).toBe('UTC'));
       expect(screen.getByText(T('settingsTimezoneHint'))).toBeTruthy();
       fireEvent.change(select, { target: { value: 'America/Sao_Paulo' } });
-      await waitFor(() => expect(update).toHaveBeenCalledWith('o1', { timezone: 'America/Sao_Paulo' }));
+      await waitFor(() =>
+        expect(update).toHaveBeenCalledWith('o1', {
+          timezone: 'America/Sao_Paulo',
+        }),
+      );
     });
     it('membro só lê (select desabilitado)', async () => {
       const { api } = withTz('America/Sao_Paulo');
       view({ api, tab: 'workspace', isOwner: false });
-      const select = (await screen.findByLabelText(T('settingsTimezone'))) as HTMLSelectElement;
+      const select = (await screen.findByLabelText(
+        T('settingsTimezone'),
+      )) as HTMLSelectElement;
       await waitFor(() => expect(select.value).toBe('America/Sao_Paulo'));
       expect(select.disabled).toBe(true);
     });
@@ -97,11 +107,101 @@ describe('Configurações gerais', () => {
         throw new ApiError(400, 'invalid_body');
       };
       view({ api, tab: 'workspace', isOwner: true });
-      const select = (await screen.findByLabelText(T('settingsTimezone'))) as HTMLSelectElement;
+      const select = (await screen.findByLabelText(
+        T('settingsTimezone'),
+      )) as HTMLSelectElement;
       await waitFor(() => expect(select.value).toBe('UTC'));
       fireEvent.change(select, { target: { value: 'Europe/Lisbon' } });
-      expect((await screen.findByRole('alert')).textContent).toContain(T('settingsTimezoneErrInvalid'));
+      expect((await screen.findByRole('alert')).textContent).toContain(
+        T('settingsTimezoneErrInvalid'),
+      );
       await waitFor(() => expect(select.value).toBe('UTC'));
+    });
+    it('mantém o foco no select durante o salvamento (aria-busy, sem desabilitar) e ignora trocas', async () => {
+      const { api } = withTz();
+      let release: () => void = () => {};
+      const gate = new Promise<void>((r) => (release = r));
+      const calls: string[] = [];
+      api.updateOrgSettings = async (_o, patch) => {
+        calls.push(patch.timezone);
+        await gate;
+        return patch;
+      };
+      view({ api, tab: 'workspace', isOwner: true });
+      const select = (await screen.findByLabelText(
+        T('settingsTimezone'),
+      )) as HTMLSelectElement;
+      await waitFor(() => expect(select.value).toBe('UTC'));
+      select.focus();
+      fireEvent.change(select, { target: { value: 'Europe/Lisbon' } });
+      await waitFor(() =>
+        expect(select.getAttribute('aria-busy')).toBe('true'),
+      );
+      expect(select.disabled).toBe(false);
+      expect(document.activeElement).toBe(select);
+      fireEvent.change(select, { target: { value: 'Asia/Tokyo' } });
+      expect(calls).toEqual(['Europe/Lisbon']);
+      release();
+      await waitFor(() =>
+        expect(select.getAttribute('aria-busy')).not.toBe('true'),
+      );
+      expect(document.activeElement).toBe(select);
+    });
+    it('liga dica e erro ao select (aria-describedby, aria-invalid) com label real', async () => {
+      const { api } = withTz();
+      api.updateOrgSettings = async () => {
+        throw new ApiError(400, 'invalid_body');
+      };
+      view({ api, tab: 'workspace', isOwner: true });
+      const select = (await screen.findByLabelText(
+        T('settingsTimezone'),
+      )) as HTMLSelectElement;
+      await waitFor(() => expect(select.value).toBe('UTC'));
+      expect(select.getAttribute('aria-invalid')).not.toBe('true');
+      const hint = screen.getByText(T('settingsTimezoneHint'));
+      expect(select.getAttribute('aria-describedby')!.split(' ')).toContain(
+        hint.id,
+      );
+      fireEvent.change(select, { target: { value: 'Europe/Lisbon' } });
+      const alert = await screen.findByRole('alert');
+      await waitFor(() =>
+        expect(select.getAttribute('aria-invalid')).toBe('true'),
+      );
+      const errEl = alert.querySelector('[id]');
+      expect(errEl).toBeTruthy();
+      expect(select.getAttribute('aria-describedby')!.split(' ')).toContain(
+        errEl!.id,
+      );
+      expect(select.hasAttribute('aria-label')).toBe(false);
+    });
+    it('enquanto carrega mostra linha esqueleto com aria-busy, sem select vazio', async () => {
+      const { api } = withTz();
+      api.orgSettings = () => new Promise(() => {});
+      view({ api, tab: 'workspace', isOwner: true });
+      await waitFor(() =>
+        expect(document.querySelector('[aria-busy="true"]')).toBeTruthy(),
+      );
+      expect(screen.queryByLabelText(T('settingsTimezone'))).toBeNull();
+    });
+    it('"Tentar de novo" após falha ao salvar refaz o salvamento', async () => {
+      const { api } = withTz();
+      let n = 0;
+      const seen: string[] = [];
+      api.updateOrgSettings = async (_o, patch) => {
+        seen.push(patch.timezone);
+        if (++n === 1) throw new ApiError(500, 'boom');
+        return patch;
+      };
+      view({ api, tab: 'workspace', isOwner: true });
+      const select = (await screen.findByLabelText(
+        T('settingsTimezone'),
+      )) as HTMLSelectElement;
+      await waitFor(() => expect(select.value).toBe('UTC'));
+      fireEvent.change(select, { target: { value: 'Europe/Lisbon' } });
+      fireEvent.click(await screen.findByRole('button', { name: T('retry') }));
+      await waitFor(() =>
+        expect(seen).toEqual(['Europe/Lisbon', 'Europe/Lisbon']),
+      );
     });
   });
 });
