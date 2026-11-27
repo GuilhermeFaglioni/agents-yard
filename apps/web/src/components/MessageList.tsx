@@ -13,8 +13,10 @@ import { avatarConfig } from '../chat/avatar';
 import { groupRows } from '../chat/grouping';
 import type { ChannelState, ChatMessage } from '../chat/reducer';
 import { buildRows, type ListRow } from '../chat/rows';
+import { followUpOf, isCheckup } from '../tasks/followUp';
 import { Tag, type TagTone } from '../ui/Tag';
 import { ApprovalCard } from './ApprovalCard';
+import { CheckupCard } from './CheckupCard';
 import { Markdown, Mentions } from './Markdown';
 import { PersonAvatar } from './PersonAvatar';
 import { QuestionCard } from './QuestionCard';
@@ -122,8 +124,18 @@ type Actions = {
   onMakeTask?: ((message: ChatMessage) => void) | undefined;
   renderTaskActivity?: ((taskId: string) => ReactNode) | undefined;
   cardErrors: ChannelState['cardErrors'];
-  onDecide: (id: string, decision: 'approve' | 'deny') => void | Promise<void>;
-  onAnswer: (id: string, answer: string) => void | Promise<void>;
+  onDecide: (
+    id: string,
+    decision: 'approve' | 'deny',
+    opts?: { rememberRule: string },
+  ) => unknown;
+  onAnswer: (
+    id: string,
+    answer: string,
+    opts?: { rememberRule: string },
+  ) => unknown;
+  /** "Ver regras" depois de negar com "Lembrar como regra". */
+  onOpenRules?: ((agentId: string) => void) | undefined;
   /** Aprovação de MCP: leva a Configurações → MCPs ("marcar como confiável"). */
   onOpenMcpSettings?: (() => void) | undefined;
 };
@@ -149,7 +161,12 @@ function Row({
           const task = row.taskId ? actions.tasks[row.taskId] : undefined;
           return (
             <Fragment key={row.key}>
-              {task ? (
+              {isCheckup(m) ? (
+                <CheckupCard
+                  message={m}
+                  intervalMinutes={task ? followUpOf(task).interval : 15}
+                />
+              ) : task ? (
                 // a âncora é só o cartão; o texto "Tarefa: …" não repete acima dele
                 <TaskCard
                   task={
@@ -169,25 +186,33 @@ function Row({
             </Fragment>
           );
         }
+        const silentLine = row.silent && (
+          <div className="ay-strip ay-silent" role="note">
+            <span aria-hidden="true">🔕</span> {t('followUpSilentLine')}
+          </div>
+        );
         if (row.activity)
           return (
-            <div key={row.key} className="ay-activity" role="status">
-              <Avatar row={row} size={20} />
-              <span className="ay-dots" aria-hidden="true">
-                <i />
-                <i />
-                <i />
-              </span>
-              <span>
-                {t('agentWorking', { name: m.author.name })}
-                {row.badge?.kind === 'requested' && (
-                  <span className="ay-activity-by">
-                    {' · '}
-                    {t('badgeRequestedBy', { handle: row.badge.by })}
-                  </span>
-                )}
-              </span>
-            </div>
+            <Fragment key={row.key}>
+              <div className="ay-activity" role="status">
+                <Avatar row={row} size={20} />
+                <span className="ay-dots" aria-hidden="true">
+                  <i />
+                  <i />
+                  <i />
+                </span>
+                <span>
+                  {t('agentWorking', { name: m.author.name })}
+                  {row.badge?.kind === 'requested' && (
+                    <span className="ay-activity-by">
+                      {' · '}
+                      {t('badgeRequestedBy', { handle: row.badge.by })}
+                    </span>
+                  )}
+                </span>
+              </div>
+              {silentLine}
+            </Fragment>
           );
         return (
           <Fragment key={row.key}>
@@ -268,6 +293,7 @@ function Row({
                         error={actions.cardErrors[p.approval.id]}
                         onDecide={actions.onDecide}
                         onOpenMcpSettings={actions.onOpenMcpSettings}
+                        onOpenRules={actions.onOpenRules}
                       />
                     ) : p.kind === 'question' ? (
                       <QuestionCard
@@ -325,6 +351,7 @@ function Row({
                 )}
               </div>
             </article>
+            {silentLine}
           </Fragment>
         );
       })}
@@ -347,6 +374,7 @@ export function MessageList({
   selectedTaskId,
   onSelectTask,
   onOpenMcpSettings,
+  onOpenRules,
   readOnly = false,
 }: {
   state: ChannelState;
@@ -361,6 +389,7 @@ export function MessageList({
   onMakeTask?: Actions['onMakeTask'];
   renderTaskActivity?: Actions['renderTaskActivity'];
   onOpenMcpSettings?: Actions['onOpenMcpSettings'];
+  onOpenRules?: Actions['onOpenRules'];
   /** Painel de conversa entre agentes: sem ações de mensagem. */
   readOnly?: boolean;
   selectedTaskId?: Actions['selectedTaskId'];
@@ -444,6 +473,7 @@ export function MessageList({
                   onSelectTask,
                   renderTaskActivity,
                   onOpenMcpSettings,
+                  onOpenRules,
                 }}
               />
             </Fragment>

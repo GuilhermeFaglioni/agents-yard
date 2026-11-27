@@ -20,6 +20,9 @@ import {
 import { loadMessage, loadRun } from './dto';
 import { createRunHandlers } from './execute-run';
 import { createPostMessage } from './post-message';
+import { createRoutine, deleteRoutine, dispatchWebhookDelivery, listRoutines, maintenanceTick, pauseRoutine, processRoutineEventOutbox, processTaskDeadlines, resumeRoutine, runRoutineNow, tickRoutine, updateRoutine } from './routines';
+import type { WebhookDispatchPayload } from './routines';
+import type { Tx } from './queue';
 import {
   cancelTask,
   commentOnTask,
@@ -32,6 +35,7 @@ import {
   loadTaskTreeRuns,
   loadTaskEvent,
   loadTaskEvents,
+  publishTaskCheckup,
   reviewTask,
   resumeTask,
 } from './tasks';
@@ -48,7 +52,8 @@ import type { EngineDeps } from './types';
 
 export function createEngine(deps: EngineDeps) {
   const postMessage = createPostMessage(deps);
-  const { executeRun, recoverStaleRuns, cancelRun, cancelTaskRuns } = createRunHandlers(deps);
+  const { executeRun, recoverStaleRuns, cancelRun, cancelTaskRuns } =
+    createRunHandlers(deps);
   const taskDeps: EngineDeps = { ...deps, cancelTaskRuns };
   return {
     listAgents: (orgId: string) => listAgents(deps.db, orgId),
@@ -120,6 +125,8 @@ export function createEngine(deps: EngineDeps) {
     ) => removeChannelMember(deps.db, channelId, kind, id),
     postMessage,
     executeRun,
+    publishTaskCheckup: (taskId: string, runId: string, checkpoint?: number) =>
+      publishTaskCheckup(deps, taskId, runId, checkpoint),
     recoverStaleRuns,
     cancelRun,
     createTask: (input: Parameters<typeof createTask>[1]) =>
@@ -135,6 +142,20 @@ export function createEngine(deps: EngineDeps) {
       reviewTask(taskDeps, input),
     resumeTask: (input: Parameters<typeof resumeTask>[1]) =>
       resumeTask(deps, input),
+    createRoutine: (input: Parameters<typeof createRoutine>[1], now?: Date) => createRoutine(deps.db, input, now ?? deps.clock?.()),
+    listRoutines: (orgId: string) => listRoutines(deps.db, orgId),
+    updateRoutine: (orgId: string, routineId: string, patch: Parameters<typeof updateRoutine>[3]) => updateRoutine(deps.db, orgId, routineId, patch, deps.clock?.()),
+    runRoutineNow: (orgId: string, routineId: string, now?: Date) => runRoutineNow(deps, orgId, routineId, now ?? deps.clock?.()),
+    enqueueWebhookDispatch: (tx: Tx, payload: WebhookDispatchPayload) => deps.queue.enqueue(tx, {
+      name: 'webhook.dispatch', payload, jobKey: `webhook:${payload.deliveryId}`, priority: 1, maxAttempts: 10,
+    }),
+    dispatchWebhookDelivery: (payload: WebhookDispatchPayload) => dispatchWebhookDelivery(deps, payload, deps.clock?.()),
+    tickRoutine: (routineId: string, now?: Date) => tickRoutine(deps, routineId, now ?? deps.clock?.()),
+    pauseRoutine: (orgId: string, routineId: string) => pauseRoutine(deps.db, orgId, routineId),
+    resumeRoutine: (orgId: string, routineId: string, now?: Date) => resumeRoutine(deps.db, orgId, routineId, now ?? deps.clock?.()),
+    deleteRoutine: (orgId: string, routineId: string) => deleteRoutine(deps.db, orgId, routineId),
+    processTaskDeadlines: (now?: Date) => processTaskDeadlines(deps, now ?? deps.clock?.()),
+    maintenanceTick: (now?: Date) => maintenanceTick(deps, now ?? deps.clock?.()),
     listTasks: (input: Parameters<typeof listTasks>[1]) =>
       listTasks(deps.db, input),
     loadTask: (orgId: string, taskId: string) =>
@@ -167,6 +188,9 @@ export {
   updateChannel,
 } from './channels';
 export { formatStepSummary } from './execute-run';
+export { createRoutine as createRoutineRecord, deleteRoutine, dispatchWebhookDelivery, listRoutines, maintenanceTick, nextCronOccurrence, pauseRoutine, presetCron, processRoutineEventOutbox, processTaskDeadlines, resumeRoutine, runRoutineNow, tickRoutine, updateRoutine } from './routines';
+export type { RoutineCreate, RoutineEventFilter, RoutinePreset, WebhookDispatchPayload } from './routines';
+export { publishTaskCheckup } from './tasks';
 export {
   createAuthorizationUrl,
   discoverOAuth,
@@ -183,7 +207,11 @@ export type {
   ToolDef,
   TurnCtx,
 } from './gateway/gateway';
-export { createToolGateway, GatewayError } from './gateway/gateway';
+export {
+  approvalToolFields,
+  createToolGateway,
+  GatewayError,
+} from './gateway/gateway';
 export { actionHash } from './gateway/hash';
 export type { Decision, Evaluation } from './gateway/policy';
 export { evaluate } from './gateway/policy';
@@ -232,4 +260,8 @@ export type {
 } from './types';
 export { EngineError, enginePackage, TOOL_NAMES } from './types';
 export { connectorCatalog } from './connectors/catalog';
-export type { ConnectorPreset, McpPreset, CliPreset } from './connectors/catalog';
+export type {
+  ConnectorPreset,
+  McpPreset,
+  CliPreset,
+} from './connectors/catalog';

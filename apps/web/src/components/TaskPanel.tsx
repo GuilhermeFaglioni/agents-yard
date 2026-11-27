@@ -16,6 +16,7 @@ import type {
   TeamDTO,
 } from '../chat/types';
 import { useTaskFeed } from '../tasks/feedContext';
+import { followUpOf, hiddenByFollowUp, isCheckup } from '../tasks/followUp';
 import {
   criterionView,
   isClosed,
@@ -32,6 +33,7 @@ import { Button } from '../ui/Button';
 import { Dialog } from '../ui/Dialog';
 import { Tag, type TagTone } from '../ui/Tag';
 import { AssigneeAvatar } from './Assignee';
+import { DueTag } from './DueTag';
 import { Markdown } from './Markdown';
 import { SentLabel } from './StepsList';
 import { SubmissionModal } from './SubmissionModal';
@@ -105,7 +107,7 @@ export type TaskDetailProps = {
 
 /** Aba "Detalhes" (wireframe 02): faixa, atribuída a, verificador, subtarefas, critérios, origem e ações. */
 export function TaskDetailView(p: TaskDetailProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { task } = p;
   const [comment, setComment] = useState('');
   const [sub, setSub] = useState('');
@@ -194,6 +196,35 @@ export function TaskDetailView(p: TaskDetailProps) {
           <small>{t('taskVerifier')}</small>
         </span>
       </div>
+      <div className="ay-k">{t('taskDueRow')}</div>
+      <p className="ay-panel-hint ay-due-row">
+        {task.dueAt ? (
+          <>
+            <time dateTime={task.dueAt}>
+              {new Date(task.dueAt).toLocaleString(i18n.language, {
+                dateStyle: 'medium',
+                timeStyle: 'short',
+              })}
+            </time>{' '}
+            <DueTag task={task} />
+            {!closed && (
+              <small className="ay-due-reminder">
+                {t('taskDueReminderLine', {
+                  n: task.reminderOffsetMinutes ?? 60,
+                })}
+              </small>
+            )}
+          </>
+        ) : (
+          t('taskDueNone')
+        )}
+      </p>
+      <div className="ay-k">{t('followUpTaskRow')}</div>
+      <p className="ay-panel-hint">
+        {t(`followUp_${followUpOf(task).mode}`)}
+        {followUpOf(task).mode === 'checkups' &&
+          ` · ${t('followUpMinutes', { n: followUpOf(task).interval })}`}
+      </p>
 
       <div className="ay-k">
         {task.subtasks.length > 0
@@ -300,6 +331,19 @@ export function TaskDetailView(p: TaskDetailProps) {
           </button>
         )}
       </p>
+      {task.originKind && task.originKind !== 'manual' && (
+        <p className="ay-td-origin">
+          {t(
+            task.originKind === 'routine'
+              ? 'taskOriginRoutine'
+              : task.originKind === 'webhook'
+                ? 'taskOriginWebhook'
+                : task.originKind === 'app_event'
+                  ? 'taskOriginAppEvent'
+                  : 'taskOriginAgent',
+          )}
+        </p>
+      )}
 
       {!closed && (
         <>
@@ -382,6 +426,7 @@ export function TaskActivityView({
   events,
   feed,
   taskId,
+  task,
   agentName,
   liveRun,
   onOpenChannel,
@@ -389,6 +434,8 @@ export function TaskActivityView({
   events: TaskEventDTO[];
   feed: TaskFeed;
   taskId: string;
+  /** Acompanhamento da tarefa: em check-ups/só resultado o chat esconde passos; os detalhes continuam inteiros. */
+  task?: Pick<TaskDTO, 'followUp' | 'followUpInterval'> | undefined;
   agentName: (agentId: string) => string;
   /** Execução em curso (da árvore); sem ela, vale a do feed. */
   liveRun?: Pick<RunDTO, 'agentId' | 'status'> | undefined;
@@ -439,13 +486,21 @@ export function TaskActivityView({
       ),
     })),
     ...(feed[taskId]?.messages ?? [])
-      .filter((m) => m.author.kind === 'agent')
+      .filter(
+        (m) =>
+          (m.author.kind === 'agent' || isCheckup(m)) &&
+          !hiddenByFollowUp(m, task),
+      )
       .map((m) => ({
         key: `m${m.id}`,
         at: m.createdAt,
         node: (
           <>
-            <b>{m.author.kind === 'agent' ? m.author.name : ''}</b>
+            <b>
+              {m.author.kind === 'agent'
+                ? m.author.name
+                : t('checkupBadge', { n: followUpOf(task ?? {}).interval })}
+            </b>
             <Markdown text={m.body} />
           </>
         ),
@@ -454,6 +509,11 @@ export function TaskActivityView({
   const live = liveRun ?? liveRunOf(feed, taskId);
   return (
     <div className="ay-tl">
+      {followUpOf(task ?? {}).mode !== 'live' && (
+        <div className="ay-strip" role="note">
+          <span aria-hidden="true">🔕</span> {t('followUpHiddenNote')}
+        </div>
+      )}
       {items.length === 0 && !live && (
         <p className="ay-panel-hint">{t('taskActivityEmpty')}</p>
       )}
@@ -585,6 +645,7 @@ export function TaskPanel({
           events={events}
           feed={fullFeed}
           taskId={task.id}
+          task={task}
           agentName={(id) => agents.find((a) => a.id === id)?.name ?? '…'}
           liveRun={liveRunOfTree(tree.data?.runs, task.id)}
           onOpenChannel={onSeeConversation}
@@ -603,6 +664,8 @@ export function TaskPanel({
           title: task.title,
           description: task.description,
           criteria: task.criteria.map((c) => ({ id: c.id, text: c.text })),
+          dueAt: task.dueAt ?? null,
+          reminderOffsetMinutes: task.reminderOffsetMinutes ?? 60,
         }}
         onClose={() => setEditing(false)}
         onSubmitEdit={async (patch: TaskPatch) => {

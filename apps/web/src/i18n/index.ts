@@ -6,6 +6,9 @@ import { passo7skills } from './passo7skills';
 import { passo8 } from './passo8';
 import { passo8catalog } from './passo8catalog';
 import { passo8settings } from './passo8settings';
+import { passo9 } from './passo9';
+import { passo9routines } from './passo9routines';
+import { passo9timezone } from './passo9timezone';
 import { passo716 } from './passo716';
 
 void i18n.init({
@@ -25,6 +28,9 @@ void i18n.init({
         ...passo8['pt-BR'],
         ...passo8settings['pt-BR'],
         ...passo8catalog['pt-BR'],
+        ...passo9['pt-BR'],
+        ...passo9routines['pt-BR'],
+        ...passo9timezone['pt-BR'],
         title: 'Agents Yard',
         today: 'Hoje',
         channelCreatedToast: 'Canal #{{name}} criado',
@@ -265,6 +271,9 @@ void i18n.init({
         ...passo8['en-US'],
         ...passo8settings['en-US'],
         ...passo8catalog['en-US'],
+        ...passo9['en-US'],
+        ...passo9routines['en-US'],
+        ...passo9timezone['en-US'],
         title: 'Agents Yard',
         today: 'Today',
         channelCreatedToast: 'Channel #{{name}} created',

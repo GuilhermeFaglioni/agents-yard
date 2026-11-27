@@ -2,6 +2,7 @@ import { afterEach, expect, it } from 'bun:test';
 import { newId, schema } from '@agents-yard/db';
 import { createTestDb } from '@agents-yard/db/testing';
 import type { MessageDTO, TaskDTO, TaskEventDTO } from '@agents-yard/engine';
+import { eq } from 'drizzle-orm';
 import { createAuth } from '../auth';
 import { createTestSession } from '../test-auth';
 import { createBrowserRealtime } from './browser';
@@ -60,6 +61,8 @@ it('hydrates task references and sends them only to channel members', async () =
     verifierAgentId: agentId,
     createdByMemberId: memberId,
     status: 'in_progress',
+    followUp: 'live',
+    followUpInterval: 15,
   });
   const task: TaskDTO = {
     id: taskId,
@@ -68,6 +71,8 @@ it('hydrates task references and sends them only to channel members', async () =
     description: '',
     criteria: [{ id: 'criterion-1', text: 'Install steps are current' }],
     status: 'in_progress',
+    followUp: 'live',
+    followUpInterval: 15,
     assignee: {
       kind: 'agent',
       id: 'agent-1',
@@ -86,6 +91,10 @@ it('hydrates task references and sends them only to channel members', async () =
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
     completedAt: null,
+    dueAt: null,
+    overdueAt: null,
+    reminderOffsetMinutes: 60,
+    originKind: 'manual',
     subtasks: [],
     progress: { done: 0, total: 0 },
     hasBlockedChild: false,
@@ -150,6 +159,8 @@ it('hydrates task references and sends them only to channel members', async () =
           tools: ['Read', 'Glob', 'Grep', 'Write', 'Edit', 'Bash'],
           model: null,
           effort: null,
+          defaultFollowUp: 'live',
+          defaultFollowUpInterval: 15,
           role: 'agent',
           avatar: null,
           machineId: null,
@@ -227,7 +238,7 @@ it('hydrates task references and sends them only to channel members', async () =
   await realtime.closeAll();
 }, 20_000);
 
-it('routes channel-less run deltas, steps, approvals and questions by task visibility', async () => {
+it('passo 9 03: realtime filters checkups and result_only while publishing task state signals', async () => {
   const db = await createTestDb();
   databases.push(db);
   const creator = await createTestSession(db);
@@ -274,6 +285,7 @@ it('routes channel-less run deltas, steps, approvals and questions by task visib
     verifierAgentId: agentId,
     createdByMemberId: creatorMemberId,
     status: 'in_progress',
+    followUp: 'checkups',
   });
   await db.insert(schema.messages).values({
     id: triggerMessageId,
@@ -326,13 +338,20 @@ it('routes channel-less run deltas, steps, approvals and questions by task visib
     rateLimit: false,
   });
   const eventBus = createMemoryEventBus();
+  let loadedMessage: MessageDTO & { metadata?: { checkup?: boolean } } = {
+    id: newId(), channelId: null, body: 'Check-up: fabricated by agent', hop: 0,
+    createdAt: new Date().toISOString(), clientId: null, rootMessageId: null,
+    taskId, taskRef: null, sentByTask: null,
+    author: { kind: 'agent', id: agentId, name: 'Reviewer', handle: 'reviewer', avatar: null },
+    runId,
+  };
   const realtime = createBrowserRealtime({
     db,
     auth,
     eventBus,
     engine: {
       async loadMessage() {
-        throw new Error('Unexpected message reference');
+        return loadedMessage;
       },
       async loadRun() {
         throw new Error('Unexpected run reference');
@@ -421,6 +440,34 @@ it('routes channel-less run deltas, steps, approvals and questions by task visib
     expect(events[1]).toMatchObject({ taskId, approval: { taskId } });
     expect(events[2]).toMatchObject({ taskId, question: { taskId } });
   }
+  const priorFrameCount = creatorFrames.length;
+  await eventBus.publish({ type: 'message.created', orgId, channelId: null, messageId: loadedMessage.id, taskId });
+  expect(creatorFrames).toHaveLength(priorFrameCount);
+  loadedMessage = { ...loadedMessage, id: newId(), body: 'Check-up: persisted summary', author: { kind: 'system' }, metadata: { checkup: true } };
+  await eventBus.publish({ type: 'message.created', orgId, channelId: null, messageId: loadedMessage.id, taskId });
+  expect(JSON.parse(creatorFrames.at(-1) ?? 'null')).toMatchObject({ type: 'message.created', message: { metadata: { checkup: true } } });
+  // âncora "Tarefa: …" (mensagem do sistema sem metadata.checkup): chega ao vivo em check-ups e só resultado
+  const anchor = (id: string): typeof loadedMessage => ({ ...loadedMessage, id, body: 'Tarefa: Channel-less review', author: { kind: 'system' }, metadata: {} });
+  loadedMessage = anchor(newId());
+  await eventBus.publish({ type: 'message.created', orgId, channelId: null, messageId: loadedMessage.id, taskId });
+  expect(JSON.parse(creatorFrames.at(-1) ?? 'null')).toMatchObject({ type: 'message.created', message: { body: 'Tarefa: Channel-less review' } });
+  await db.update(schema.tasks).set({ followUp: 'result_only' }).where(eq(schema.tasks.id, taskId));
+  loadedMessage = anchor(newId());
+  await eventBus.publish({ type: 'message.created', orgId, channelId: null, messageId: loadedMessage.id, taskId });
+  expect(JSON.parse(creatorFrames.at(-1) ?? 'null')).toMatchObject({ type: 'message.created', message: { id: loadedMessage.id } });
+  loadedMessage = { ...loadedMessage, id: newId(), body: 'Check-up: hidden in result_only', metadata: { checkup: true } };
+  const beforeHiddenCheckup = creatorFrames.length;
+  await eventBus.publish({ type: 'message.created', orgId, channelId: null, messageId: loadedMessage.id, taskId });
+  expect(creatorFrames).toHaveLength(beforeHiddenCheckup);
+  const afterCheckup = creatorFrames.length;
+  loadedMessage = { ...loadedMessage, id: newId(), body: 'Intermediate output', author: { kind: 'agent', id: agentId, name: 'Reviewer', handle: 'reviewer', avatar: null } };
+  await eventBus.publish({ type: 'message.created', orgId, channelId: null, messageId: loadedMessage.id, taskId });
+  expect(creatorFrames).toHaveLength(afterCheckup);
+  await realtime.publishStep({
+    type: 'run.step',
+    step: { runId, channelId: null, taskId, seq: 2, kind: 'tool_result', toolUseId: 'tool-2', name: null, agent: null, task: null, summary: 'State changed', ok: true, createdAt: new Date().toISOString() },
+  });
+  expect(JSON.parse(creatorFrames.at(-1) ?? 'null')).toMatchObject({ type: 'task.runs.updated', taskId, runId });
   realtime.close(creatorSocket);
   realtime.close(peerSocket);
   await realtime.closeAll();
@@ -607,5 +654,50 @@ it('updates task activity by rootTaskId and sends completion notifications to th
   });
   realtime.close(creatorSocket);
   realtime.close(peerSocket);
+  await realtime.closeAll();
+}, 20_000);
+
+it('passo 9 fix-web: forwards agent.rule.updated (ids only) to every browser of the org', async () => {
+  const db = await createTestDb();
+  databases.push(db);
+  const session = await createTestSession(db);
+  const orgId = newId();
+  await db
+    .insert(schema.organizations)
+    .values({ id: orgId, name: 'Org', slug: orgId });
+  await db.insert(schema.members).values({
+    id: newId(),
+    orgId,
+    userId: session.user.id,
+    role: 'member',
+  });
+  const eventBus = createMemoryEventBus();
+  const auth = createAuth({
+    db,
+    secret: 'test-secret-that-is-at-least-32-characters-long',
+    baseURL: 'http://localhost:3000',
+    trustedOrigins: ['http://localhost:3000'],
+    rateLimit: false,
+  });
+  const realtime = createBrowserRealtime({ db, auth, eventBus, engine: {} as never });
+  await realtime.ready;
+  const frames: string[] = [];
+  const socket = { send: (frame: string) => frames.push(frame), close() {} };
+  await realtime.open(
+    socket,
+    new Request(`http://localhost/api/ws?orgId=${orgId}`, {
+      headers: { cookie: session.cookie },
+    }),
+  );
+  await eventBus.publish({
+    type: 'agent.rule.updated',
+    orgId,
+    agentId: 'agent-1',
+    ruleId: 'rule-1',
+  });
+  expect(frames.map((f) => JSON.parse(f))).toEqual([
+    { type: 'agent.rule.updated', agentId: 'agent-1', ruleId: 'rule-1' },
+  ]);
+  realtime.close(socket);
   await realtime.closeAll();
 }, 20_000);

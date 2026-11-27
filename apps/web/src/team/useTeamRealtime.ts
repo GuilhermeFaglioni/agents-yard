@@ -4,12 +4,17 @@ import type { Realtime } from '../chat/realtime';
 import {
   isConnectionEvent,
   isFileEvent,
+  isRoutineEvent,
+  isRuleEvent,
   isSkillEvent,
   isTaskEvent,
+  isTaskOverdueEvent,
   isTeamEvent,
   type ServerEvent,
 } from '../chat/types';
 import { applyConnectionEvent } from '../connections/cache';
+import { applyRoutineEvent } from '../routines/cache';
+import { applyRuleEvent } from '../rules/cache';
 import { applySkillEvent } from '../skills/cache';
 import { applyTaskEvent } from '../tasks/taskCache';
 import { applyTeamEvent } from './teamCache';
@@ -33,7 +38,13 @@ export function useTeamRealtime(
         if (isFileEvent(event))
           void qc.invalidateQueries({ queryKey: ['files', orgId] });
         else if (isSkillEvent(event)) applySkillEvent(qc, orgId, event);
-        else if (isConnectionEvent(event))
+        else if (isRuleEvent(event)) applyRuleEvent(qc, orgId, event);
+        else if (isRoutineEvent(event)) applyRoutineEvent(qc, orgId, event);
+        else if (isTaskOverdueEvent(event)) {
+          // o servidor marcou a tarefa como atrasada: lista e painel revalidam
+          void qc.invalidateQueries({ queryKey: ['tasks', orgId] });
+          void qc.invalidateQueries({ queryKey: ['task', orgId] });
+        } else if (isConnectionEvent(event))
           applyConnectionEvent(qc, orgId, event);
         else if (isTeamEvent(event)) applyTeamEvent(qc, orgId, event, selfId);
         else if (isTaskEvent(event)) {
@@ -59,6 +70,11 @@ export function useTeamRealtime(
           'agentSkills',
           'teamSkills',
           'agentMemory',
+          'agentRules',
+          'routines',
+          'routine',
+          'routineRuns',
+          'routineDeliveries',
           'teamMemory',
           'mcpServers',
           'cliTools',

@@ -306,6 +306,16 @@ export async function deleteTeam(
     )
     .returning({ id: schema.teams.id });
   if (!row) throw new TeamError(404, 'not_found', 'Team not found');
+  // Rotinas cujo dono ou responsável é o time removido param de disparar.
+  await db
+    .update(schema.routines)
+    .set({ enabled: false, updatedAt: new Date() })
+    .where(
+      and(
+        eq(schema.routines.orgId, orgId),
+        sql`(${schema.routines.ownerTeamId} = ${teamId} or ${schema.routines.assigneeTeamId} = ${teamId})`,
+      ),
+    );
 }
 
 export async function addTeamMember(

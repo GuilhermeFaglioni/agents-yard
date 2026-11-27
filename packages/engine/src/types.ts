@@ -11,7 +11,7 @@ export const enginePackage = 'agents-yard-engine';
 export type { BrainErrorCode, BrainEvent, BrainTurnWire };
 export class EngineError extends Error {
   constructor(
-    public readonly code: 'ValidationError' | 'NotFound' | 'Forbidden',
+    public readonly code: 'ValidationError' | 'NotFound' | 'Forbidden' | 'Conflict',
     message: string,
   ) {
     super(message);
@@ -22,7 +22,9 @@ export interface Brain {
   run(turn: BrainTurn, signal: AbortSignal): AsyncIterable<BrainEvent>;
 }
 /** BrainTurn always includes toolToken; new engine turns also include turnCtx. */
-export type BrainTurn = BrainTurnWire & {
+export type BrainTurn = Omit<BrainTurnWire, 'followUp'> & {
+  followUp?: BrainTurnWire['followUp'];
+} & {
   orgId: string;
   turnCtx?: TurnCtx;
   devWorktree?: {
@@ -83,6 +85,8 @@ export type AgentDTO = {
   tools: ToolName[];
   model: string | null;
   effort: Effort | null;
+  defaultFollowUp: 'live' | 'checkups' | 'result_only';
+  defaultFollowUpInterval: 5 | 15 | 30 | 60;
   role: 'agent' | 'workspace_bot';
   avatar: unknown | null;
   machineId: string | null;
@@ -157,6 +161,7 @@ export type TaskEventKind =
   | 'commented'
   | 'canceled'
   | 'reminded'
+  | 'overdue'
   | 'edited'
   | 'waiting_children'
   | 'message_sent'
@@ -212,6 +217,12 @@ export type TaskDTO = {
   createdAt: string;
   updatedAt: string;
   completedAt: string | null;
+  dueAt: string | null;
+  overdueAt: string | null;
+  reminderOffsetMinutes: number;
+  originKind: 'manual' | 'routine' | 'webhook' | 'app_event' | 'agent';
+  followUp: 'live' | 'checkups' | 'result_only';
+  followUpInterval: 5 | 15 | 30 | 60;
   subtasks: {
     id: string;
     title: string;
@@ -243,6 +254,12 @@ export type MemberRef =
     };
 export type EngineEvent =
   | RunStepEvent
+  | {
+      type: 'agent.rule.updated';
+      orgId: string;
+      agentId: string;
+      ruleId: string;
+    }
   | { type: 'mcp_oauth.updated'; orgId: string; mcpServerId: string }
   | {
       type: 'channel.created';
@@ -262,6 +279,8 @@ export type EngineEvent =
       channelId: string | null;
       taskId: string;
     }
+  | { type: 'task.overdue'; orgId: string; channelId: string | null; taskId: string }
+  | { type: 'routine.run'; orgId: string; routineId: string; runId: string; taskId: string | null; status: 'created' | 'failed' | 'skipped' }
   | {
       type: 'task.event';
       orgId: string;
@@ -295,6 +314,14 @@ export type EngineEvent =
       title: string;
     }
   | {
+      type: 'notification'; orgId: string; memberId: string;
+      kind: 'task_due' | 'task_overdue'; channelId: string | null; taskId: string; title: string;
+    }
+  | {
+      type: 'notification'; orgId: string; memberId: null;
+      kind: 'task_overdue'; channelId: string; taskId: string; title: string;
+    }
+  | {
       type: 'run.updated';
       orgId: string;
       channelId: string | null;
@@ -315,6 +342,7 @@ export type MessageDTO = {
   id: string;
   channelId: string | null;
   body: string;
+  metadata?: Record<string, unknown>;
   hop: number;
   createdAt: string;
   clientId: string | null;
@@ -382,5 +410,9 @@ export type EngineDeps = {
     ): Promise<() => Promise<void>>;
   };
   cancelTaskRuns?: (runIds: string[]) => void;
-  cleanupDevWorktree?: (orgId: string, teamId: string, rootTaskId: string) => Promise<void>;
+  cleanupDevWorktree?: (
+    orgId: string,
+    teamId: string,
+    rootTaskId: string,
+  ) => Promise<void>;
 };

@@ -14,6 +14,8 @@ export type AgentInput = {
   avatar?: unknown | null;
   channelIds?: string[];
   tools?: ToolName[];
+  defaultFollowUp?: 'live' | 'checkups' | 'result_only';
+  defaultFollowUpInterval?: 5 | 15 | 30 | 60;
 };
 
 export type AgentPatch = Partial<Omit<AgentInput, 'channelIds'>> & {
@@ -38,6 +40,9 @@ const toAgentDTO = (row: typeof schema.agents.$inferSelect): AgentDTO => ({
   tools: (row.tools ?? [...TOOL_NAMES.slice(0, 6)]) as ToolName[],
   model: row.model,
   effort: row.effort as AgentDTO['effort'],
+  defaultFollowUp: row.defaultFollowUp as AgentDTO['defaultFollowUp'],
+  defaultFollowUpInterval:
+    row.defaultFollowUpInterval as AgentDTO['defaultFollowUpInterval'],
   role: row.role as AgentDTO['role'],
   avatar: row.avatar,
   machineId: row.machineId,
@@ -226,6 +231,8 @@ export async function createAgent(
           brain: 'claude_code',
           model: input.model ?? null,
           effort: input.effort ?? null,
+          defaultFollowUp: input.defaultFollowUp ?? 'live',
+          defaultFollowUpInterval: input.defaultFollowUpInterval ?? 15,
           avatar: input.avatar ?? null,
           machineId: machines.length === 1 ? (machines[0]?.id ?? null) : null,
         })
@@ -300,6 +307,12 @@ export async function updateAgent(
         ...(patch.effort === undefined ? {} : { effort: patch.effort }),
         ...(patch.avatar === undefined ? {} : { avatar: patch.avatar }),
         ...(patch.tools === undefined ? {} : { tools: patch.tools }),
+        ...(patch.defaultFollowUp === undefined
+          ? {}
+          : { defaultFollowUp: patch.defaultFollowUp }),
+        ...(patch.defaultFollowUpInterval === undefined
+          ? {}
+          : { defaultFollowUpInterval: patch.defaultFollowUpInterval }),
       })
       .where(
         and(eq(schema.agents.id, agentId), isNull(schema.agents.deletedAt)),
@@ -397,6 +410,19 @@ export async function deleteAgent(
       .update(schema.agents)
       .set({ deletedAt: new Date() })
       .where(eq(schema.agents.id, agentId));
+    // Rotinas cujo dono ou responsável é o agente removido param de disparar.
+    await tx
+      .update(schema.routines)
+      .set({ enabled: false, updatedAt: new Date() })
+      .where(
+        and(
+          eq(schema.routines.orgId, orgId),
+          or(
+            eq(schema.routines.ownerAgentId, agentId),
+            eq(schema.routines.assigneeAgentId, agentId),
+          ),
+        ),
+      );
     return {
       affectedChannelIds: [...new Set(memberships.map((m) => m.channelId))],
     };

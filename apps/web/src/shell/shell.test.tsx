@@ -459,3 +459,28 @@ describe('passo 7: item Arquivos na lateral', () => {
     expect(onNavigate).toHaveBeenCalledWith('/files');
   });
 });
+
+describe('passo 9: item Rotinas na lateral', () => {
+  it('fica logo abaixo de Tarefas, leva a /routines e fica ativo também no detalhe', () => {
+    const onNavigate = mock((_h: string) => {});
+    const { unmount } = render(
+      wrap(<Sidebar {...sbProps({ onNavigate, pathname: '/routines' })} />),
+    );
+    const tasks = screen.getByRole('link', { name: `${T('tasksNavAll')} (3)` });
+    const routines = screen.getByRole('link', { name: T('routinesNavAll') });
+    expect(routines.getAttribute('aria-current')).toBe('page');
+    expect(
+      tasks.compareDocumentPosition(routines) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    fireEvent.click(routines);
+    expect(onNavigate).toHaveBeenCalledWith('/routines');
+    unmount();
+    render(wrap(<Sidebar {...sbProps({ pathname: '/routines/rt1' })} />));
+    expect(
+      screen
+        .getByRole('link', { name: T('routinesNavAll') })
+        .getAttribute('aria-current'),
+    ).toBe('page');
+  });
+});

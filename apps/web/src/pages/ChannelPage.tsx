@@ -28,12 +28,15 @@ import { MessageList } from '../components/MessageList';
 import { PersonAvatar } from '../components/PersonAvatar';
 import { TaskActivity } from '../components/TaskActivity';
 import { TaskForm, type TaskFormInitial } from '../components/TaskForm';
+import { agentRulesKey } from '../rules/cache';
+import { ruleErrorKey } from '../rules/errors';
 import {
   PanelToggle,
   SidePanel,
   usePanel,
   usePanelTab,
 } from '../shell/AppShell';
+import { panelTabKey, writeString } from '../shell/prefs';
 import { presenceFromAgents } from '../shell/presence';
 import { applyTaskEvent, taskDetailKey, tasksKey } from '../tasks/taskCache';
 import {
@@ -184,6 +187,13 @@ export function ChannelPage() {
           search: normalizeSettingsSearch({ tab }),
         })
       }
+      onOpenRules={(agentId) => {
+        writeString(panelTabKey(session.user.id, 'agent'), 'rules');
+        void navigate({
+          to: '/agents',
+          search: { tab: 'agents', id: agentId },
+        });
+      }}
       onOpenDm={async (target) => {
         const channel = await api.openDm(org?.id ?? '', target);
         applyTeamEvent(qc, org?.id ?? '', { type: 'channel.created', channel });
@@ -208,6 +218,7 @@ export function ChannelView({
   onOpenTask,
   onOpenChannel,
   onManageConnections,
+  onOpenRules,
   onOpenDm,
 }: {
   api: ChatApi;
@@ -224,6 +235,8 @@ export function ChannelView({
   onOpenChannel?: ((channelId: string) => void) | undefined;
   /** Conexões do agente: abre Configurações → MCPs/CLIs. */
   onManageConnections?: ((tab: 'mcps' | 'clis') => void) | undefined;
+  /** "Ver regras" no cartão de aprovação negada: abre a aba Regras do agente. */
+  onOpenRules?: ((agentId: string) => void) | undefined;
   /** ✉ Mensagem (lista de membros): abre (ou cria) a DM com a pessoa ou o agente. */
   onOpenDm?:
     | ((target: {
@@ -287,6 +300,31 @@ export function ChannelView({
     channelId,
     author: { kind: 'member', id: memberId, name: userName },
   });
+  /** Responder ao agente com "Lembrar como regra": a regra só é salva se a resposta valeu (R10). */
+  const answerWithRule = async (
+    id: string,
+    answer: string,
+    opts?: { rememberRule: string },
+  ) => {
+    const ok = await answerQuestion(id, answer);
+    const agentId = state.questions[id]?.agentId;
+    if (!ok || !opts || !agentId) return;
+    try {
+      await api.createRule(orgId, agentId, opts.rememberRule);
+      void qc.invalidateQueries({ queryKey: agentRulesKey(orgId, agentId) });
+      toast.push({ tone: 'ok', text: t('ruleFromAnswerSaved') });
+    } catch (e) {
+      // 409 `rule_limit`: a resposta valeu, só a regra não coube nas 50
+      toast.push({
+        tone: 'bad',
+        text: t(
+          ruleErrorKey(e) === 'ruleLimitReached'
+            ? 'ruleFromAnswerLimit'
+            : 'ruleFromAnswerFailed',
+        ),
+      });
+    }
+  };
   const name = summary?.name ?? '';
   const channel: ChannelDTO = {
     id: channelId,
@@ -569,7 +607,8 @@ export function ChannelView({
           onNearTop={loadOlder}
           onDecide={decideApproval}
           onOpenMcpSettings={() => onManageConnections?.('mcps')}
-          onAnswer={answerQuestion}
+          onAnswer={answerWithRule}
+          onOpenRules={onOpenRules}
           selectedTaskId={
             panel.open && shownTab === 'tarefa' ? selectedTask : null
           }

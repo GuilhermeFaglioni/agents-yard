@@ -99,9 +99,9 @@ describe('task.runs.updated', () => {
 describe('notification de tarefa', () => {
   const seen: unknown[] = [];
   const notify = (n: unknown) => seen.push(n);
-  it('task_done/blocked/canceled viram aviso; dm e outros são ignorados', () => {
+  it('notificações de tarefa viram aviso; dm é ignorada', () => {
     seen.length = 0;
-    for (const kind of ['task_done', 'task_blocked', 'task_cancelled'] as const)
+    for (const kind of ['task_done', 'task_blocked', 'task_cancelled', 'task_due', 'task_overdue'] as const)
       expect(
         applyTaskNotification({
           event: {
@@ -130,6 +130,8 @@ describe('notification de tarefa', () => {
       { kind: 'task_done', taskId: 't1', title: 'X' },
       { kind: 'task_blocked', taskId: 't1', title: 'X' },
       { kind: 'task_cancelled', taskId: 't1', title: 'X' },
+      { kind: 'task_due', taskId: 't1', title: 'X' },
+      { kind: 'task_overdue', taskId: 't1', title: 'X' },
     ]);
   });
 });

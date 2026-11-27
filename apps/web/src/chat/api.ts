@@ -10,11 +10,17 @@ import type {
   Effort,
   FileEntry,
   FileRoot,
+  FollowUpInterval,
+  FollowUpMode,
   McpAuth,
   McpServerDTO,
   MemberRef,
   MessageDTO,
   QuestionDTO,
+  RoutineDTO,
+  RoutineEventFilter,
+  RoutineRunDTO,
+  RuleDTO,
   RunDTO,
   SkillDTO,
   SkillScope,
@@ -25,6 +31,7 @@ import type {
   TeamDTO,
   TeamKind,
   ToolName,
+  WebhookDeliveryDTO,
 } from './types';
 
 /** Erro HTTP com o status e, quando o corpo traz `{error:{code}}`, o código (a UI distingue 403/409). */
@@ -32,10 +39,14 @@ export class ApiError extends Error {
   constructor(
     public readonly status: number,
     public readonly code?: string,
+    /** Mensagem de validação do servidor (`{error:{message}}`), quando houver. */
+    public readonly detail?: string,
   ) {
     super(`HTTP ${status}`);
   }
 }
+
+export type OrgSettings = { timezone: string };
 
 export type Me = {
   user: { id: string; name: string; email: string };
@@ -61,6 +72,9 @@ export type AgentInput = {
 export type AgentPatch = Partial<AgentInput> & {
   avatar?: unknown | null;
   tools?: ToolName[];
+  /** Passo 9 R12/R14. */
+  defaultFollowUp?: FollowUpMode;
+  defaultFollowUpInterval?: FollowUpInterval;
 };
 export type SkillInput = {
   name: string;
@@ -153,6 +167,12 @@ export type TaskInput = {
   originChannelId?: string;
   originMessageId?: string;
   parentTaskId?: string;
+  /** Passo 9 R12: ausente = padrão do responsável. */
+  followUp?: FollowUpMode;
+  followUpInterval?: FollowUpInterval;
+  /** Passo 9 R9: prazo (ISO) e antecedência do lembrete (1..10080 min). */
+  dueAt?: string;
+  reminderOffsetMinutes?: number;
   subtasks?: { title: string; assignee: AssigneeRef; criteria?: string[] }[];
 };
 /** Conclusão por pessoa e "mover para revisão": evidência cobrindo todos os critérios. */
@@ -165,7 +185,30 @@ export type TaskPatch = {
   title?: string;
   description?: string;
   criteria?: { id?: string; text: string }[];
+  /** `null` remove o prazo. */
+  dueAt?: string | null;
+  reminderOffsetMinutes?: number;
 };
+/** Passo 9 R14: corpo de criação de rotina (o servidor valida; ver `routines/model.ts`). */
+export type RoutineInput = {
+  name: string;
+  owner: { kind: 'agent' | 'team'; id: string };
+  scheduleKind: 'cron' | 'webhook' | 'app_event';
+  cronExpression?: string | null;
+  destinationChannelId?: string | null;
+  taskTitle: string;
+  taskDescription?: string;
+  taskCriteria: string[];
+  assignee: { kind: 'agent' | 'team'; id: string };
+  followUp?: FollowUpMode;
+  followUpInterval?: FollowUpInterval;
+  dailyLimit?: number;
+  eventFilter?: RoutineEventFilter;
+};
+/** O dono e o tipo de gatilho não mudam depois de criada. */
+export type RoutinePatch = Partial<
+  Omit<RoutineInput, 'owner' | 'scheduleKind'>
+>;
 export type PostResult = { message: MessageDTO; runs: RunDTO[] };
 
 /** Camada HTTP (contrato §7). Testes usam fakes desta interface. */
@@ -283,7 +326,67 @@ export interface ChatApi {
     skillId: string,
     targets: SkillTargets,
   ): Promise<SkillDTO>;
+  /** Passo 9 R14: substitui os agentes de uma skill de escopo `agents` (lista vazia vale). */
+  setSkillAgents(
+    orgId: string,
+    skillId: string,
+    agentIds: string[],
+  ): Promise<SkillDTO>;
+  /** Passo 9 R11: importa ZIP (≤ 10 MiB) já ligado aos agentes; erros de validação vêm em `ApiError.detail`. */
+  importSkillZip(
+    orgId: string,
+    file: File,
+    agentIds: string[],
+  ): Promise<SkillDTO>;
+  /** Passo 9 R11: importa pasta (caminhos relativos à raiz, `SKILL.md` na raiz). */
+  importSkillDirectory(
+    orgId: string,
+    entries: { path: string; file: File }[],
+    agentIds: string[],
+  ): Promise<SkillDTO>;
+  /** Passo 9 R10/R14: regras do agente (qualquer membro lê e adiciona; dono ou autor edita/apaga). */
+  agentRules(orgId: string, agentId: string): Promise<RuleDTO[]>;
+  createRule(orgId: string, agentId: string, text: string): Promise<RuleDTO>;
+  updateRule(
+    orgId: string,
+    agentId: string,
+    ruleId: string,
+    text: string,
+  ): Promise<RuleDTO>;
+  deleteRule(orgId: string, agentId: string, ruleId: string): Promise<void>;
   deleteSkill(orgId: string, skillId: string): Promise<void>;
+  /** Ajustes da org: membro lê, dono altera. O fuso só vale para rotinas criadas depois. */
+  orgSettings(orgId: string): Promise<OrgSettings>;
+  updateOrgSettings(
+    orgId: string,
+    patch: { timezone: string },
+  ): Promise<OrgSettings>;
+  /** Passo 9 R14: rotinas (membro lê; dono escreve). */
+  routines(orgId: string): Promise<RoutineDTO[]>;
+  routine(orgId: string, routineId: string): Promise<RoutineDTO>;
+  /** `webhookSecret` só vem na criação de webhook (uma única vez). */
+  createRoutine(
+    orgId: string,
+    input: RoutineInput,
+  ): Promise<{ routine: RoutineDTO; webhookSecret?: string }>;
+  updateRoutine(
+    orgId: string,
+    routineId: string,
+    patch: RoutinePatch,
+  ): Promise<RoutineDTO>;
+  deleteRoutine(orgId: string, routineId: string): Promise<void>;
+  pauseRoutine(orgId: string, routineId: string): Promise<RoutineDTO>;
+  resumeRoutine(orgId: string, routineId: string): Promise<RoutineDTO>;
+  /** "Rodar agora": 202; 400 se pausada; 409 `conflict` se já há execução manual. */
+  runRoutine(orgId: string, routineId: string): Promise<RoutineRunDTO>;
+  routineRuns(orgId: string, routineId: string): Promise<RoutineRunDTO[]>;
+  /** Últimas 50 entregas, sem corpo nem assinatura. */
+  routineDeliveries(
+    orgId: string,
+    routineId: string,
+  ): Promise<WebhookDeliveryDTO[]>;
+  /** Devolve o segredo novo, mostrado uma única vez. */
+  rotateWebhookSecret(orgId: string, routineId: string): Promise<string>;
   /** 413 `too_large` acima de 10 MiB; 409 `already_exists`. */
   addSkillFile(
     orgId: string,
@@ -341,6 +444,8 @@ export interface ChatApi {
     orgId: string,
     approvalId: string,
     decision: 'approve' | 'deny',
+    /** Passo 9 R10: só com `deny`; grava a negação e a regra de forma atômica. */
+    opts?: { rememberRule?: string },
   ): Promise<ApprovalDTO>;
   /** §7: 409 already_answered | expired. */
   answerQuestion(
@@ -414,9 +519,9 @@ async function getJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, { credentials: 'include', ...init });
   if (!res.ok) {
     const body = (await res.json().catch(() => null)) as {
-      error?: { code?: string };
+      error?: { code?: string; message?: string };
     } | null;
-    throw new ApiError(res.status, body?.error?.code);
+    throw new ApiError(res.status, body?.error?.code, body?.error?.message);
   }
   if (res.status === 204) return undefined as T;
   const text = await res.text();
@@ -646,9 +751,134 @@ export const fetchApi: ChatApi = {
       `/api/orgs/${orgId}/skills/${skillId}/targets`,
       send('PUT', targets),
     ),
+  setSkillAgents: (orgId, skillId, agentIds) =>
+    getJson(
+      `/api/orgs/${orgId}/skills/${skillId}/agents`,
+      send('PUT', { agentIds }),
+    ),
+  importSkillZip: (orgId, file, agentIds) => {
+    const form = new FormData();
+    form.append('file', file);
+    form.append('agentIds', JSON.stringify(agentIds));
+    return getJson(`/api/orgs/${orgId}/skills/import-zip`, {
+      method: 'POST',
+      body: form,
+    });
+  },
+  importSkillDirectory: (orgId, entries, agentIds) => {
+    const form = new FormData();
+    for (const e of entries) form.append('files', e.file);
+    form.append('paths', JSON.stringify(entries.map((e) => e.path)));
+    form.append('agentIds', JSON.stringify(agentIds));
+    return getJson(`/api/orgs/${orgId}/skills/import-directory`, {
+      method: 'POST',
+      body: form,
+    });
+  },
+  agentRules: async (orgId, agentId) =>
+    unwrap<RuleDTO[]>(
+      await getJson(`/api/orgs/${orgId}/agents/${agentId}/rules`),
+      'rules',
+    ),
+  createRule: async (orgId, agentId, text) =>
+    unwrap<RuleDTO>(
+      await getJson(
+        `/api/orgs/${orgId}/agents/${agentId}/rules`,
+        send('POST', { text }),
+      ),
+      'rule',
+    ),
+  updateRule: async (orgId, agentId, ruleId, text) =>
+    unwrap<RuleDTO>(
+      await getJson(
+        `/api/orgs/${orgId}/agents/${agentId}/rules/${ruleId}`,
+        send('PATCH', { text }),
+      ),
+      'rule',
+    ),
+  deleteRule: async (orgId, agentId, ruleId) => {
+    await getJson(
+      `/api/orgs/${orgId}/agents/${agentId}/rules/${ruleId}`,
+      send('DELETE'),
+    );
+  },
   deleteSkill: async (orgId, skillId) => {
     await getJson(`/api/orgs/${orgId}/skills/${skillId}`, send('DELETE'));
   },
+  orgSettings: async (orgId) =>
+    unwrap<OrgSettings>(
+      await getJson(`/api/orgs/${orgId}/settings`),
+      'settings',
+    ),
+  updateOrgSettings: async (orgId, patch) =>
+    unwrap<OrgSettings>(
+      await getJson(`/api/orgs/${orgId}/settings`, send('PATCH', patch)),
+      'settings',
+    ),
+  routines: async (orgId) =>
+    unwrap<RoutineDTO[]>(
+      await getJson(`/api/orgs/${orgId}/routines`),
+      'routines',
+    ),
+  routine: async (orgId, routineId) =>
+    unwrap<RoutineDTO>(
+      await getJson(`/api/orgs/${orgId}/routines/${routineId}`),
+      'routine',
+    ),
+  createRoutine: (orgId, input) =>
+    getJson(`/api/orgs/${orgId}/routines`, send('POST', input)),
+  updateRoutine: async (orgId, routineId, patch) =>
+    unwrap<RoutineDTO>(
+      await getJson(
+        `/api/orgs/${orgId}/routines/${routineId}`,
+        send('PATCH', patch),
+      ),
+      'routine',
+    ),
+  deleteRoutine: async (orgId, routineId) => {
+    await getJson(`/api/orgs/${orgId}/routines/${routineId}`, send('DELETE'));
+  },
+  pauseRoutine: async (orgId, routineId) =>
+    unwrap<RoutineDTO>(
+      await getJson(
+        `/api/orgs/${orgId}/routines/${routineId}/pause`,
+        send('POST'),
+      ),
+      'routine',
+    ),
+  resumeRoutine: async (orgId, routineId) =>
+    unwrap<RoutineDTO>(
+      await getJson(
+        `/api/orgs/${orgId}/routines/${routineId}/resume`,
+        send('POST'),
+      ),
+      'routine',
+    ),
+  runRoutine: async (orgId, routineId) =>
+    unwrap<RoutineRunDTO>(
+      await getJson(
+        `/api/orgs/${orgId}/routines/${routineId}/run`,
+        send('POST'),
+      ),
+      'run',
+    ),
+  routineRuns: async (orgId, routineId) =>
+    unwrap<RoutineRunDTO[]>(
+      await getJson(`/api/orgs/${orgId}/routines/${routineId}/runs`),
+      'runs',
+    ),
+  routineDeliveries: async (orgId, routineId) =>
+    unwrap<WebhookDeliveryDTO[]>(
+      await getJson(`/api/orgs/${orgId}/routines/${routineId}/deliveries`),
+      'deliveries',
+    ),
+  rotateWebhookSecret: async (orgId, routineId) =>
+    (
+      await getJson<{ webhookSecret: string }>(
+        `/api/orgs/${orgId}/routines/${routineId}/webhook-secret/rotate`,
+        send('POST'),
+      )
+    ).webhookSecret,
   addSkillFile: (orgId, skillId, name, contentBase64) =>
     getJson(
       `/api/orgs/${orgId}/skills/${skillId}/files`,
@@ -718,11 +948,14 @@ export const fetchApi: ChatApi = {
       send('DELETE'),
     );
   },
-  decideApproval: async (orgId, approvalId, decision) =>
+  decideApproval: async (orgId, approvalId, decision, opts) =>
     (
       await getJson<{ approval: ApprovalDTO }>(
         `/api/orgs/${orgId}/approvals/${approvalId}/decision`,
-        postJson({ decision }),
+        postJson({
+          decision,
+          ...(opts?.rememberRule ? { rememberRule: opts.rememberRule } : {}),
+        }),
       )
     ).approval,
   answerQuestion: async (orgId, questionId, answer) =>

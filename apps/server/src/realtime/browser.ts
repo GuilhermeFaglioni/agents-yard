@@ -11,7 +11,7 @@ import type {
   TaskEventDTO,
   TeamDTO,
 } from '@agents-yard/engine';
-import { TeamError } from '@agents-yard/engine';
+import { approvalToolFields, TeamError } from '@agents-yard/engine';
 import { and, eq } from 'drizzle-orm';
 import type { createAuth } from '../auth';
 import { createMemoryEventBus, type EventBus } from './events';
@@ -434,7 +434,10 @@ export function createBrowserRealtime({
     runId: string,
   ) => {
     const [task] = await db
-      .select({ id: schema.tasks.id, rootTaskId: schema.tasks.rootTaskId })
+      .select({
+        id: schema.tasks.id,
+        rootTaskId: schema.tasks.rootTaskId,
+      })
       .from(schema.tasks)
       .where(and(eq(schema.tasks.id, taskId), eq(schema.tasks.orgId, orgId)));
     if (!task) return;
@@ -510,6 +513,20 @@ export function createBrowserRealtime({
         return;
       }
       if (reference.type === 'notification') {
+        if (reference.memberId === null) {
+          await enqueue(reference.channelId, async () =>
+            sendToChannel(reference.orgId, reference.channelId, async () =>
+              JSON.stringify({
+                type: reference.type,
+                kind: reference.kind,
+                channelId: reference.channelId,
+                taskId: reference.taskId,
+                title: reference.title,
+              }),
+            ),
+          );
+          return;
+        }
         await enqueue(`member:${reference.memberId}`, async () =>
           sendToMember(reference.orgId, reference.memberId, async () =>
             reference.kind === 'dm'
@@ -554,6 +571,17 @@ export function createBrowserRealtime({
         return;
       }
       if (
+        reference.type === 'routine.updated' ||
+        reference.type === 'routine.run' ||
+        reference.type === 'webhook.delivery'
+      ) {
+        // routine.run carrega taskId; a tarefa pode estar em canal privado, então o id não vai para a org.
+        const { taskId: _taskId, ...orgSafe } =
+          reference as typeof reference & { taskId?: string };
+        await sendToOrg(reference.orgId, async () => JSON.stringify(orgSafe));
+        return;
+      }
+      if (
         reference.type === 'mcp_server.updated' ||
         reference.type === 'mcp_server.deleted' ||
         reference.type === 'mcp_oauth.updated' ||
@@ -574,6 +602,19 @@ export function createBrowserRealtime({
             JSON.stringify({
               type: reference.type,
               skillId: reference.skillId,
+            }),
+          ),
+        );
+        return;
+      }
+      if (reference.type === 'agent.rule.updated') {
+        // só ids: a web revalida a lista de regras do agente (R14)
+        await enqueue(`org:${reference.orgId}`, async () =>
+          sendToOrg(reference.orgId, async () =>
+            JSON.stringify({
+              type: reference.type,
+              agentId: reference.agentId,
+              ruleId: reference.ruleId,
             }),
           ),
         );
@@ -634,11 +675,15 @@ export function createBrowserRealtime({
       }
       if (
         reference.type === 'task.updated' ||
+        reference.type === 'task.overdue' ||
         reference.type === 'task.event'
       ) {
         await enqueue(`task:${reference.taskId}`, async () =>
           sendToTask(reference.orgId, reference.taskId, async () => {
-            if (reference.type === 'task.updated') {
+            if (
+              reference.type === 'task.updated' ||
+              reference.type === 'task.overdue'
+            ) {
               const task = await ignoreMissing(async () =>
                 engine.loadTask?.(reference.orgId, reference.taskId),
               );
@@ -682,11 +727,36 @@ export function createBrowserRealtime({
             reference.orgId,
             taskId,
             reference.channelId,
-            async () =>
-              JSON.stringify({
-                type: reference.type,
-                message: await engine.loadMessage(reference.messageId),
-              }),
+            async () => {
+              const [task] = await db
+                .select({
+                  followUp: schema.tasks.followUp,
+                  status: schema.tasks.status,
+                })
+                .from(schema.tasks)
+                .where(
+                  and(
+                    eq(schema.tasks.id, taskId),
+                    eq(schema.tasks.orgId, reference.orgId),
+                  ),
+                );
+              const message = await engine.loadMessage(reference.messageId);
+              if (!task || !message) return '';
+              // espelha `hiddenByFollowUp` do web: checkups oculta só as mensagens do agente;
+              // result_only oculta também os check-ups. Âncora, resultado e impedimento (sistema) passam.
+              if (
+                task.followUp === 'checkups' &&
+                message.author.kind !== 'system'
+              )
+                return '';
+              if (
+                task.followUp === 'result_only' &&
+                (message.author.kind !== 'system' ||
+                  message.metadata?.checkup === true)
+              )
+                return '';
+              return JSON.stringify({ type: reference.type, message });
+            },
           ),
         );
         return;
@@ -728,6 +798,7 @@ export function createBrowserRealtime({
                 taskId,
                 title: approval.title,
                 detail: approval.detail,
+                ...(await approvalToolFields(db, approval)),
                 status: approval.status,
                 decidedBy: approval.decidedByMemberId
                   ? {
@@ -847,6 +918,7 @@ export function createBrowserRealtime({
                 taskId: reference.taskId,
                 title: a.title,
                 detail: a.detail,
+                ...(await approvalToolFields(db, a)),
                 status: a.status,
                 decidedBy: a.decidedByMemberId
                   ? { id: a.decidedByMemberId, name: row.memberName ?? '' }

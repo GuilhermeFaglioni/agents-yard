@@ -29,6 +29,22 @@ describe('evaluate policy', () => {
     const customRunner = '/h/custom-runner';
     expect(evaluate('Read', { file_path: `${customRunner}/config.json` }, `${customRunner}/orgs/org-1/agents/agent-12345678`, '/h').decision).toBe('deny');
   });
+  it('allows reads only inside the active runner session skills root', async () => {
+    const runner = await mkdtemp(join(tmpdir(), 'runner-session-skills-'));
+    try {
+      const sessionRoot = join(runner, 'run', 'skills', 'org-1', 'agent-1', `session-${'a'.repeat(64)}`);
+      const skillFile = join(sessionRoot, '.claude', 'skills', 'guide', 'SKILL.md');
+      const privateRunFile = join(runner, 'run', 'tokens.json');
+      await mkdir(join(sessionRoot, '.claude', 'skills', 'guide'), { recursive: true });
+      await mkdir(join(runner, 'run'), { recursive: true });
+      const context = { runnerHome: runner, sessionSkillsRoot: sessionRoot };
+      expect(evaluate('Read', { file_path: skillFile }, workdir, home, context).decision).toBe('allow');
+      expect(evaluate('Write', { file_path: skillFile, content: 'tampered' }, workdir, home, context).decision).toBe('deny');
+      expect(evaluate('Read', { file_path: privateRunFile }, workdir, home, context).decision).toBe('deny');
+    } finally {
+      await rm(runner, { recursive: true, force: true });
+    }
+  });
   it('routes native writes outside mounted v7 roots to approval', () => {
     const runner = '/h/.agents-yard-runner';
     const workdir = `${runner}/orgs/org-1/agents/agent-12345678`;

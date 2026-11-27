@@ -105,6 +105,20 @@ describe('passo 2: ações dos cartões na store', () => {
     expect(t.store.getState().approvals.ap1?.status).toBe('denied');
   });
 
+  it('passo 9: 409 rule_limit ao negar com regra vira erro no cartão, sem recarregar', async () => {
+    const t = setup({
+      decideApproval: async () => {
+        throw new ApiError(409, 'rule_limit');
+      },
+    });
+    await tick();
+    const before = t.loads();
+    await t.store.decideApproval('ap1', 'deny', { rememberRule: 'Regra' });
+    await tick();
+    expect(t.loads()).toBe(before);
+    expect(t.store.getState().cardErrors.ap1).toBe('ruleLimit');
+  });
+
   it('A7: responder pergunta (200 e 409) segue a mesma regra', async () => {
     const ok = setup({ answerQuestion: async () => question('answered') });
     await ok.store.answerQuestion('q1', 'dev');

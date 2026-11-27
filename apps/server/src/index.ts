@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { resolve, sep } from 'node:path';
 import { db, pool, schema } from '@agents-yard/db';
 import {
   createEngine,
@@ -34,7 +36,8 @@ const gateway = createToolGateway({
   queue,
   cleanupDevWorktree: async (orgId, teamId, rootTaskId) => {
     const result = await hub.gitWorktreeRemove(orgId, { teamId, rootTaskId });
-    if (!result.ok) throw new Error(result.error?.message ?? 'Git worktree cleanup failed');
+    if (!result.ok)
+      throw new Error(result.error?.message ?? 'Git worktree cleanup failed');
   },
   events: {
     publish: async (event) => {
@@ -55,13 +58,15 @@ const gateway = createToolGateway({
           taskId: event.taskId,
           questionId: event.question.id,
         });
-      if (event.type === 'task.updated' || event.type === 'task.event')
+      if (event.type === 'task.updated' || event.type === 'task.event' || event.type === 'task.overdue')
         return eventBus.publish(event);
+      if (event.type === 'routine.run') return eventBus.publish(event);
       if (event.type === 'channel.unread' || event.type === 'notification')
         return eventBus.publish(event);
       if (event.type === 'channel.created' || event.type === 'message.created')
         return eventBus.publish(event);
       if (event.type === 'mcp_oauth.updated') return eventBus.publish(event);
+      if (event.type === 'agent.rule.updated') return eventBus.publish(event);
       await eventBus.publish({
         type: 'run.updated',
         orgId: event.orgId,
@@ -88,8 +93,19 @@ hub = createMachineHub({
   cliAuthorize: async (request, turn) => {
     const ctx = turn.turnCtx;
     const cli = turn.cliTools?.find((tool) => tool.id === request.cliToolId);
-    if (!ctx || !cli || !/^[A-Za-z0-9_.+-]+$/.test(cli.command) || request.argv.some((arg) => arg.includes('\0'))) return false;
-    return gateway.authorizeCLI(ctx, { command: cli.command, argv: request.argv, workdir: request.cwd, home: request.home });
+    if (
+      !ctx ||
+      !cli ||
+      !/^[A-Za-z0-9_.+-]+$/.test(cli.command) ||
+      request.argv.some((arg) => arg.includes('\0'))
+    )
+      return false;
+    return gateway.authorizeCLI(ctx, {
+      command: cli.command,
+      argv: request.argv,
+      workdir: request.cwd,
+      home: request.home,
+    });
   },
   mcpCall: async (call, turn) => {
     const ctx = turn.turnCtx;
@@ -101,6 +117,27 @@ hub = createMachineHub({
         error: { code: 'forbidden', message: 'Turn context unavailable' },
       };
     try {
+      const sessionSkillsRoot = turn.skills?.length
+        ? (() => {
+            const workdirParts = resolve(call.workdir).split(sep);
+            const orgsIndex = workdirParts.lastIndexOf('orgs');
+            const runnerHome =
+              orgsIndex >= 0
+                ? workdirParts.slice(0, orgsIndex).join(sep) || sep
+                : resolve(call.home, '.agents-yard-runner');
+            const sessionHash = createHash('sha256')
+              .update(turn.sessionKey)
+              .digest('hex');
+            return resolve(
+              runnerHome,
+              'run',
+              'skills',
+              turn.orgId,
+              turn.agent.id,
+              `session-${sessionHash}`,
+            );
+          })()
+        : undefined;
       const result =
         call.kind === 'list'
           ? { tools: await gateway.listTools(ctx) }
@@ -110,6 +147,7 @@ hub = createMachineHub({
                 input: call.input,
                 workdir: call.workdir,
                 home: call.home,
+                ...(sessionSkillsRoot ? { sessionSkillsRoot } : {}),
               })
             : await gateway.call(ctx, {
                 name: call.name ?? '',
@@ -143,7 +181,8 @@ const engine = createEngine({
   gateway,
   cleanupDevWorktree: async (orgId, teamId, rootTaskId) => {
     const result = await hub.gitWorktreeRemove(orgId, { teamId, rootTaskId });
-    if (!result.ok) throw new Error(result.error?.message ?? 'Git worktree cleanup failed');
+    if (!result.ok)
+      throw new Error(result.error?.message ?? 'Git worktree cleanup failed');
   },
   brainFor: (agent) => createRunnerBrain(hub, agent.machineId),
   events: createEngineEvents(
@@ -169,6 +208,10 @@ const app = createApp({
   cliCheck: hub.cliCheck,
   trustedOrigins,
 });
+if (env.NODE_ENV === 'production' && !process.env.TRUSTED_PROXY?.trim())
+  console.warn(
+    'TRUSTED_PROXY is not set: webhook IP rate limiting uses the direct peer address. Behind a reverse proxy, all senders share the proxy IP; set TRUSTED_PROXY to its address(es).',
+  );
 const composed = createServer({
   app,
   hub,
@@ -180,6 +223,10 @@ const runtime = await startServerRuntime({
   concurrency: env.WORKER_CONCURRENCY,
   migrations: async () => {
     await runMigrations({ pgPool: pool });
+    const firstTick = new Date(Math.floor(Date.now() / 60_000) * 60_000 + 1_000);
+    await db.transaction((tx) => queue.enqueue(tx, {
+      name: 'maintenance.tick', payload: {}, jobKey: `maintenance:${firstTick.toISOString()}`, priority: 2, runAt: firstTick,
+    }));
     // LISTEN pronto antes de servir: nenhum NOTIFY se perde na subida.
     await (realtime.ready as Promise<unknown>);
   },

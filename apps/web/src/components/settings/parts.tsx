@@ -85,17 +85,28 @@ export function SettingsGroup({ children }: { children: ReactNode }) {
 export function SettingsRow({
   label,
   hint,
+  htmlFor,
+  hintId,
   children,
 }: {
   label: string;
   hint?: string;
+  /** Quando informado, o rótulo vira um `<label>` real ligado ao controle. */
+  htmlFor?: string;
+  hintId?: string;
   children: ReactNode;
 }) {
   return (
     <div className="ay-set-srow">
       <div className="l">
-        <b>{label}</b>
-        {hint && <small>{hint}</small>}
+        {htmlFor ? (
+          <label htmlFor={htmlFor}>
+            <b>{label}</b>
+          </label>
+        ) : (
+          <b>{label}</b>
+        )}
+        {hint && <small id={hintId}>{hint}</small>}
       </div>
       <div className="ctl">{children}</div>
     </div>
@@ -114,14 +125,16 @@ export function OwnerStrip({ text }: { text: string }) {
 export function ErrorBar({
   text,
   onRetry,
+  id,
 }: {
   text: string;
   onRetry: () => void;
+  id?: string;
 }) {
   const { t } = useTranslation();
   return (
     <div className="ay-set-errbar" role="alert">
-      <span>
+      <span id={id}>
         <span aria-hidden="true">⚠ </span>
         {text}
       </span>

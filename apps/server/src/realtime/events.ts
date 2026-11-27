@@ -1,6 +1,22 @@
 import type { EngineEvent } from '@agents-yard/engine';
 
 export type EventReference =
+  | { type: 'routine.updated'; orgId: string; routineId: string }
+  | {
+      type: 'webhook.delivery';
+      orgId: string;
+      routineId: string;
+      deliveryId: string;
+      status: string;
+    }
+  | {
+      type: 'routine.run';
+      orgId: string;
+      routineId: string;
+      runId: string;
+      taskId: string | null;
+      status: 'created' | 'failed' | 'skipped';
+    }
   | {
       type: 'message.created';
       orgId: string;
@@ -17,6 +33,12 @@ export type EventReference =
     }
   | {
       type: 'task.updated';
+      orgId: string;
+      channelId: string | null;
+      taskId: string;
+    }
+  | {
+      type: 'task.overdue';
       orgId: string;
       channelId: string | null;
       taskId: string;
@@ -74,8 +96,22 @@ export type EventReference =
       type: 'notification';
       orgId: string;
       memberId: string;
-      kind: 'task_done' | 'task_blocked' | 'task_cancelled';
+      kind:
+        | 'task_done'
+        | 'task_blocked'
+        | 'task_cancelled'
+        | 'task_due'
+        | 'task_overdue';
       channelId: string | null;
+      taskId: string;
+      title: string;
+    }
+  | {
+      type: 'notification';
+      orgId: string;
+      memberId: null;
+      kind: 'task_overdue';
+      channelId: string;
       taskId: string;
       title: string;
     }
@@ -103,6 +139,12 @@ export type EventReference =
   | { type: 'team.updated'; orgId: string; teamId: string }
   | { type: 'team.deleted'; orgId: string; teamId: string }
   | { type: 'skill.updated' | 'skill.deleted'; orgId: string; skillId: string }
+  | {
+      type: 'agent.rule.updated';
+      orgId: string;
+      agentId: string;
+      ruleId: string;
+    }
   | {
       type: 'mcp_server.updated' | 'mcp_server.deleted';
       orgId: string;
@@ -205,6 +247,10 @@ export function createPgEventBus(
               'message.created',
               'run.updated',
               'task.updated',
+              'task.overdue',
+              'routine.updated',
+              'routine.run',
+              'webhook.delivery',
               'task.event',
               'task.runs.updated',
               'approval.updated',
@@ -221,6 +267,7 @@ export function createPgEventBus(
               'team.deleted',
               'skill.updated',
               'skill.deleted',
+              'agent.rule.updated',
               'mcp_server.updated',
               'mcp_server.deleted',
               'cli_tool.updated',

@@ -23,6 +23,7 @@ import { Skeleton } from '../ui/Skeleton';
 import { Switch } from '../ui/Switch';
 import { Tag, type TagTone } from '../ui/Tag';
 import { useToast } from '../ui/Toast';
+import { AgentSkillModal } from './AgentSkillModal';
 import { MemoryEditor } from './MemoryEditor';
 import { NewSkillModal, type SkillPreset, SkillsEmpty } from './SkillsSettings';
 
@@ -225,6 +226,11 @@ function SkillRow({
           </Tag>
         </div>
       </div>
+      {skill.scope === 'agents' && (
+        <span className="ay-hint-sm">
+          {t('skillAgentsCount', { count: skill.agentIds.length })}
+        </span>
+      )}
       <button
         type="button"
         role="switch"
@@ -285,7 +291,20 @@ function SkillsList({
     queryFn: loadEffective,
   });
   if (all.isError || effective.isError)
-    return <p className="ay-error">{t('skillsLoadFailed')}</p>;
+    return (
+      <div>
+        <p className="ay-error">{t('skillsLoadFailed')}</p>
+        <Button
+          variant="secondary"
+          onClick={() => {
+            if (all.isError) void all.refetch();
+            if (effective.isError) void effective.refetch();
+          }}
+        >
+          {t('retry')}
+        </Button>
+      </div>
+    );
   if (!all.data || !effective.data)
     return <Skeleton height={120} radius={10} />;
   const on = new Set(effective.data.map((s) => s.id));
@@ -294,30 +313,43 @@ function SkillsList({
     const next = list.includes(subjectId)
       ? list.filter((x) => x !== subjectId)
       : [...list, subjectId];
+    // o servidor recusa lista vazia (400) em `PUT /agents` e em `PUT /targets`: o escopo exige ao menos um destino
     if (next.length === 0) {
       toast.push({ tone: 'neutral', text: t('skillLastTarget') });
       return;
     }
     try {
-      await api.setSkillTargets(orgId, s.id, {
-        scope: kind,
-        teamIds: kind === 'teams' ? next : [],
-        agentIds: kind === 'agents' ? next : [],
-      });
+      if (kind === 'agents') await api.setSkillAgents(orgId, s.id, next);
+      else
+        await api.setSkillTargets(orgId, s.id, {
+          scope: kind,
+          teamIds: next,
+          agentIds: [],
+        });
       for (const key of ['skills', 'agentSkills', 'teamSkills'])
         void qc.invalidateQueries({ queryKey: [key, orgId] });
     } catch {
       toast.push({ tone: 'bad', text: t('skillTargetsFailed') });
     }
   };
-  const modal = creating && (
-    <NewSkillModal
-      api={api}
-      orgId={orgId}
-      preset={preset}
-      onClose={() => setCreating(false)}
-    />
-  );
+  const modal =
+    creating &&
+    (kind === 'agents' ? (
+      <AgentSkillModal
+        api={api}
+        orgId={orgId}
+        agentId={subjectId}
+        agentName={preset.name}
+        onClose={() => setCreating(false)}
+      />
+    ) : (
+      <NewSkillModal
+        api={api}
+        orgId={orgId}
+        preset={preset}
+        onClose={() => setCreating(false)}
+      />
+    ));
   if (all.data.length === 0)
     return (
       <div>

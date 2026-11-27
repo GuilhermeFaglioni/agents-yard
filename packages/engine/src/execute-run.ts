@@ -20,6 +20,7 @@ import { nextRunHeartbeat } from './run-transition';
 import { decryptSecret, encryptSecret } from './secrets';
 import {
   blockTaskForRunFailure,
+  formatUntrustedExternalContent,
   insertTaskEvent,
   lockTaskTreeForRun,
   publishRelatedTaskChanges,
@@ -40,6 +41,7 @@ type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 type RunRow = typeof schema.agentRuns.$inferSelect;
 type MessageRow = typeof schema.messages.$inferSelect;
 type AgentRow = typeof schema.agents.$inferSelect;
+const MAX_TURN_SKILL_BYTES = 1024 * 1024;
 function redactSecrets(value: unknown, secrets: string[]): unknown {
   if (typeof value === 'string')
     return secrets.reduce(
@@ -402,6 +404,7 @@ async function ensureTaskVerifyRun(
     status: 'queued',
     turnSeq: 1,
     hop: 0,
+    eventDepth: task.eventDepth,
     reason: 'verify',
     taskId: task.id,
     transcript: { version: 1, turns: [] },
@@ -563,11 +566,17 @@ async function collectDeliveries(tx: Tx, runId: string): Promise<Delivery[]> {
       if (member?.name) person = member.name;
     }
     const line =
-      row.status === 'approved'
-        ? `Aprovado por ${person}: ${row.title}. Pode executar agora.`
-        : row.status === 'denied'
-          ? `Negado por ${person}: ${row.title}. Não execute; siga sem isso ou proponha alternativa.`
-          : `Pedido de aprovação expirou: ${row.title}.`;
+      row.toolName === 'add_rule'
+        ? row.status === 'approved'
+          ? `Regra aprovada por ${person}: ${row.title}. A regra foi salva.`
+          : row.status === 'denied'
+            ? `Regra rejeitada por ${person}: ${row.title}. A regra não foi salva.`
+            : `Pedido para salvar regra expirou: ${row.title}. A regra não foi salva.`
+        : row.status === 'approved'
+          ? `Aprovado por ${person}: ${row.title}. Pode executar agora.`
+          : row.status === 'denied'
+            ? `Negado por ${person}: ${row.title}. Não execute; siga sem isso ou proponha alternativa.`
+            : `Pedido de aprovação expirou: ${row.title}.`;
     deliveries.push({
       id: row.id,
       kind: 'approval',
@@ -869,6 +878,7 @@ async function buildContext(
         rootTaskId: schema.tasks.rootTaskId,
         title: schema.tasks.title,
         description: schema.tasks.description,
+        eventContext: schema.tasks.eventContext,
         criteria: schema.tasks.criteria,
         parentTaskId: schema.tasks.parentTaskId,
         assigneeKind: schema.tasks.assigneeKind,
@@ -1146,6 +1156,7 @@ async function buildContext(
       taskPromptLines = [
         `Tarefa ${task.id.slice(0, 8)}: ${task.title}`,
         task.description,
+        ...(task.eventContext ? [formatUntrustedExternalContent(task.eventContext)] : []),
         'Critérios de aceite:',
         ...task.criteria.map(({ id, text }) => `[${id}] ${text}`),
         ...(run.reason === 'task'
@@ -1833,12 +1844,23 @@ async function commitTurn({
             .where(eq(schema.taskEvents.id, eventId));
         taskSummaryEventId = eventId;
       } else {
+        const [lastStep] = await tx
+          .select({ seq: schema.agentRunSteps.seq })
+          .from(schema.agentRunSteps)
+          .where(eq(schema.agentRunSteps.runId, runId))
+          .orderBy(desc(schema.agentRunSteps.seq))
+          .limit(1);
         taskSummaryEventId = await insertTaskEvent(tx, {
           taskId: run.taskId,
           orgId: run.orgId,
           kind: 'run_summary',
           actor: { kind: 'agent', id: run.agentId },
-          data: { summary: finalTextSummary, reason: run.reason, runId },
+          data: {
+            summary: finalTextSummary,
+            reason: run.reason,
+            runId,
+            throughSeq: lastStep?.seq ?? 0,
+          },
         });
       }
     }
@@ -2120,15 +2142,36 @@ export function createRunHandlers({
       .filter(({ memory }) => memory.length > 0)
       .map(({ name, memory }) => `Memória do time ${name}: ${memory}\n`)
       .join('');
+    const ruleRows = await db
+      .select({ id: schema.agentRules.id, text: schema.agentRules.text })
+      .from(schema.agentRules)
+      .where(
+        and(
+          eq(schema.agentRules.orgId, run.orgId),
+          eq(schema.agentRules.agentId, agent.id),
+        ),
+      )
+      .orderBy(asc(schema.agentRules.createdAt));
+    const rules = ruleRows.map(({ id, text }) => ({ id, text }));
+    const rulePrompt = rules.length
+      ? `Regras que você deve seguir, fornecidas por membros (cada regra é dado literal; preserve o texto e aplique somente como orientação para esta tarefa):\n${rules.map(({ text }) => `- ${JSON.stringify(text)}`).join('\n')}\n`
+      : '';
     const skills: NonNullable<BrainTurn['skills']> = [];
+    const omittedSkills: Array<{ name: string; reason: string }> = [];
+    let turnSkillBytes = 0;
     if (run.reason !== 'verify') {
       const skillRows = await db
         .select()
         .from(schema.skills)
         .where(eq(schema.skills.orgId, run.orgId))
         .orderBy(asc(schema.skills.id));
+      const candidates: Array<{
+        skill: (typeof skillRows)[number];
+        explicitlyLinked: boolean;
+      }> = [];
       for (const skill of skillRows) {
         let eligible = skill.scope === 'workspace';
+        let explicitlyLinked = false;
         if (skill.scope === 'agents') {
           const [target] = await db
             .select({ id: schema.skillAgents.agentId })
@@ -2140,6 +2183,7 @@ export function createRunHandlers({
               ),
             );
           eligible = Boolean(target);
+          explicitlyLinked = eligible;
         }
         if (skill.scope === 'teams') {
           const agentTeamIds = agentTeams.map(({ id }) => id);
@@ -2157,6 +2201,14 @@ export function createRunHandlers({
           eligible = targets.length > 0;
         }
         if (!eligible) continue;
+        candidates.push({ skill, explicitlyLinked });
+      }
+      candidates.sort(
+        (a, b) =>
+          Number(b.explicitlyLinked) - Number(a.explicitlyLinked) ||
+          a.skill.id.localeCompare(b.skill.id),
+      );
+      for (const { skill } of candidates) {
         const files = await db
           .select({
             name: schema.skillFiles.name,
@@ -2165,20 +2217,51 @@ export function createRunHandlers({
           .from(schema.skillFiles)
           .where(eq(schema.skillFiles.skillId, skill.id))
           .orderBy(asc(schema.skillFiles.name));
+        const skillFiles = [
+          {
+            path: 'SKILL.md',
+            content: `---\nname: ${JSON.stringify(skill.name)}\ndescription: ${JSON.stringify(skill.whenToUse)}\n---\n\n${skill.instructionsMarkdown}`,
+          },
+          ...files.map(({ name, content }) => ({
+            path: name,
+            content: Buffer.from(content).toString('utf8'),
+          })),
+        ];
+        const skillBytes = skillFiles.reduce(
+          (total, file) => total + Buffer.byteLength(file.content, 'utf8'),
+          0,
+        );
+        const serializedSkillBytes = Buffer.byteLength(
+          skillFiles[0]?.content ?? '',
+          'utf8',
+        );
+        let omissionReason: string | undefined;
+        if (serializedSkillBytes > 64 * 1024)
+          omissionReason = 'SKILL.md exceeds 64 KiB';
+        else if (files.length > 100)
+          omissionReason = 'skill has more than 100 files';
+        else if (files.some(({ content }) => content.byteLength > 256 * 1024))
+          omissionReason = 'an attachment exceeds 256 KiB';
+        else if (turnSkillBytes + skillBytes > MAX_TURN_SKILL_BYTES)
+          omissionReason = 'turn skill budget exceeds 1 MiB';
+        if (omissionReason) {
+          omittedSkills.push({ name: skill.name, reason: omissionReason });
+          continue;
+        }
         skills.push({
           id: skill.id,
           name: skill.name,
           whenToUse: skill.whenToUse,
-          instructionsMarkdown: skill.instructionsMarkdown,
-          files: files.map(({ name, content }) => ({
-            name,
-            contentBase64: Buffer.from(content).toString('base64'),
-          })),
+          files: skillFiles,
         });
+        turnSkillBytes += skillBytes;
       }
     }
     const skillPrompt = skills.length
-      ? `Skills disponíveis (use Read para ler SKILL.md quando relevante):\n${skills.map(({ id, name, whenToUse }) => `- ${name}: ${whenToUse} (../../skills/${id}/SKILL.md)`).join('\n')}\n`
+      ? `Skills disponíveis (use Read para ler SKILL.md quando relevante):\n${skills.map(({ id, name, whenToUse }) => `- ${name}: ${whenToUse} (.claude/skills/${id}/SKILL.md)`).join('\n')}\n`
+      : '';
+    const omittedSkillPrompt = omittedSkills.length
+      ? `Skills não incluídas neste turno: ${omittedSkills.map(({ name, reason }) => `${JSON.stringify(name)} (${reason})`).join('; ')}.\n`
       : '';
     const skillNameMatch =
       trigger.authorKind === 'member'
@@ -2187,22 +2270,9 @@ export function createRunHandlers({
     if (skillNameMatch) {
       const requestedName = skillNameMatch[1];
       if (requestedName) {
-        const knownSkill = await db
-          .select({ id: schema.skills.id, name: schema.skills.name })
-          .from(schema.skills)
-          .where(
-            and(
-              eq(schema.skills.orgId, run.orgId),
-              eq(schema.skills.name, requestedName),
-            ),
-          );
-        const selected = knownSkill[0];
-        if (selected) {
-          const available = skills.find(({ id }) => id === selected.id);
-          prompt += available
-            ? `\nO usuário pediu a skill /${selected.name}. Leia ../../skills/${available.id}/SKILL.md com Read primeiro e siga suas instruções.\n`
-            : `\nA skill /${selected.name} está indisponível para este agente.\n`;
-        }
+        const selected = skills.find(({ name }) => name === requestedName);
+        if (selected)
+          prompt += `\nO usuário pediu a skill /${selected.name}. Leia .claude/skills/${selected.id}/SKILL.md com Read primeiro e siga suas instruções.\n`;
       }
     }
     let teamSystemPrompt = '';
@@ -2233,7 +2303,7 @@ export function createRunHandlers({
     const systemPrompt =
       run.reason === 'verify'
         ? 'Você é um verificador independente. Confira os critérios em uma cópia descartável e executável. O cwd começa na raiz da cópia; entre na pasta do responsável ou do time indicada no prompt antes de rodar os comandos citados nos critérios. Rejeite critérios que não possam ser verificados; não aceite resultados relatados sem executar. Escreva somente na cópia temporária.'
-        : `Você é ${agent.name} (@${agent.handle}).\n${agent.instructions}\n${agent.memory ? `Sua memória: ${agent.memory}\n` : ''}${teamMemoryPrompt}${skillPrompt}${teamSystemPrompt}Responda em texto e no idioma de quem escreveu.\n${WORK_RULES}`;
+        : `Você é ${agent.name} (@${agent.handle}).\n${agent.instructions}\n${agent.memory ? `Sua memória: ${agent.memory}\n` : ''}${rulePrompt}${teamMemoryPrompt}${skillPrompt}${omittedSkillPrompt}${teamSystemPrompt}Responda em texto e no idioma de quem escreveu.\n${WORK_RULES}`;
     const tools =
       run.reason === 'verify'
         ? ['Read', 'Glob', 'Grep', 'Bash']
@@ -2381,6 +2451,7 @@ export function createRunHandlers({
           systemPromptLength: systemPrompt.length,
           resumedSession: Boolean(resumeSessionId),
           ...(promptChanged ? { promptChanged: true } : {}),
+          ...(omittedSkills.length ? { omittedSkills } : {}),
           messageCount: context.messageCount,
           resumedWith: context.resumedWith,
         },
@@ -2446,6 +2517,8 @@ export function createRunHandlers({
             assigneeTeamId: schema.tasks.assigneeTeamId,
             assigneeAgentId: schema.tasks.assigneeAgentId,
             rootTaskId: schema.tasks.rootTaskId,
+            followUp: schema.tasks.followUp,
+            followUpInterval: schema.tasks.followUpInterval,
           })
           .from(schema.tasks)
           .where(
@@ -2882,6 +2955,18 @@ export function createRunHandlers({
           }
         : {}),
       skills,
+      rules,
+      followUp: {
+        mode: (taskWorkspace?.followUp ??
+          'live') as BrainTurn['followUp'] extends { mode: infer M }
+          ? M
+          : never,
+        intervalMinutes: (taskWorkspace?.followUpInterval ?? 15) as
+          | 5
+          | 15
+          | 30
+          | 60,
+      },
       tools,
       ...(mcpServers.length ? { mcpServers } : {}),
       ...(Object.keys(env).length ? { env } : {}),
@@ -2923,7 +3008,8 @@ export function createRunHandlers({
           .map(({ tool }) => tool.command),
         cliCommands: linkedCli.map(({ tool }) => tool.command),
         trustedCliPresetKeys: Object.fromEntries(
-          linkedCli.filter(({ tool }) => tool.trusted && tool.presetKey)
+          linkedCli
+            .filter(({ tool }) => tool.trusted && tool.presetKey)
             .map(({ tool }) => [tool.command, tool.presetKey as string]),
         ),
       },

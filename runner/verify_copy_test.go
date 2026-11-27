@@ -74,6 +74,9 @@ func TestCopyVerifyRootsCreatesEmptyCopyForMissingTaskScratch(t *testing.T) {
 }
 
 func TestVerifyRootsRejectOutsidePathsAndSymlinks(t *testing.T) {
+	if err := validateVerifyRoot("org1", "tasks/01a21770-d7b"); err != nil {
+		t.Fatalf("uuid task root prefix rejected: %v", err)
+	}
 	if err := validateVerifyRoot("org1", "orgs/org1/teams/team1/worktrees/012345abcdef"); err != nil {
 		t.Fatalf("dev worktree verify root should be accepted: %v", err)
 	}
@@ -129,7 +132,7 @@ func TestVerifySandboxLimitsWritesAndDisablesUnsandboxedCommands(t *testing.T) {
 	runnerHome := t.TempDir()
 	t.Setenv("RUNNER_HOME", runnerHome)
 	allowed := filepath.Join(t.TempDir(), "verify-copy")
-	settingsPath, err := createVerifySandboxSettingsFile("org1", map[string]struct{}{}, allowed)
+	settingsPath, err := createVerifySandboxSettingsFile("org1", allowed)
 	if err != nil {
 		t.Fatal(err)
 	}

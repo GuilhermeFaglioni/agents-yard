@@ -2,6 +2,7 @@ import { createFakeFiles } from '../files/fakeFiles';
 import { ApiError, type ChatApi } from './api';
 import { createFakePasso7 } from './fakePasso7';
 import { createFakePasso8 } from './fakePasso8';
+import { createFakePasso9 } from './fakePasso9';
 import { createFakeWorkspace } from './fakeWorkspace';
 import type { Realtime, RealtimeHandlers } from './realtime';
 import type {
@@ -65,6 +66,7 @@ export function createFakeChat(opts: { presetSeeds?: boolean } = {}) {
     for (const h of handlers) h.onEvent(e);
   };
   let counter = 100;
+  let orgTimezone = 'America/Sao_Paulo';
   const seed: MessageDTO[] = [
     msg(1, 30, {
       body: 'Bom dia! O login quebra no Safari com SameSite=None.',
@@ -206,6 +208,7 @@ export function createFakeChat(opts: { presetSeeds?: boolean } = {}) {
     ...ws.api,
     ...createFakePasso7(ws).api,
     ...createFakePasso8(ws, emit, opts).api,
+    ...createFakePasso9().api,
     ...createFakeFiles().api,
     createChannel: async (_o, input) => {
       const c = {
@@ -251,6 +254,11 @@ export function createFakeChat(opts: { presetSeeds?: boolean } = {}) {
       return next;
     },
     orgMembers: async () => [{ id: 'm1', name: 'Ana' }],
+    orgSettings: async () => ({ timezone: orgTimezone }),
+    updateOrgSettings: async (_o, patch) => {
+      orgTimezone = patch.timezone;
+      return { timezone: orgTimezone };
+    },
     addMember: async () => {},
     removeMember: async () => {},
     me: async () => ({

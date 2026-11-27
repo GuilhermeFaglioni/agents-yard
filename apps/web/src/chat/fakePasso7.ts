@@ -19,6 +19,9 @@ type Api = Pick<
   | 'createSkill'
   | 'updateSkill'
   | 'setSkillTargets'
+  | 'setSkillAgents'
+  | 'importSkillZip'
+  | 'importSkillDirectory'
   | 'deleteSkill'
   | 'addSkillFile'
   | 'deleteSkillFile'
@@ -155,9 +158,54 @@ export function createFakePasso7(ws: Ws): { api: Api } {
       },
       setSkillTargets: async (_o, id, t) => {
         const r = find(id);
+        // como o servidor: o escopo exige ao menos um destino
+        if (
+          (t.scope === 'agents' && t.agentIds.length === 0) ||
+          (t.scope === 'teams' && t.teamIds.length === 0)
+        )
+          throw new ApiError(400, 'invalid_body');
         r.scope = t.scope;
         r.teamIds = t.scope === 'teams' ? [...t.teamIds] : [];
         r.agentIds = t.scope === 'agents' ? [...t.agentIds] : [];
+        return dto(r);
+      },
+      setSkillAgents: async (_o, id, agentIds) => {
+        const r = find(id);
+        if (r.scope !== 'agents') throw new ApiError(404, 'not_found');
+        // como o servidor: o escopo "agentes" exige ao menos um destino
+        if (agentIds.length === 0) throw new ApiError(400, 'invalid_body');
+        r.agentIds = [...agentIds];
+        return dto(r);
+      },
+      importSkillZip: async (_o, file, agentIds) => {
+        const r: Row = {
+          ...skill(
+            `s${++counter}`,
+            file.name.replace(/\.zip$/i, ''),
+            'Importada de ZIP',
+            'agents',
+            [],
+            agentIds,
+          ),
+          body: '',
+        };
+        rows.push(r);
+        return dto(r);
+      },
+      importSkillDirectory: async (_o, entries, agentIds) => {
+        const name = entries[0]?.path.split('/')[0] ?? 'pasta';
+        const r: Row = {
+          ...skill(
+            `s${++counter}`,
+            name,
+            'Importada de pasta',
+            'agents',
+            [],
+            agentIds,
+          ),
+          body: '',
+        };
+        rows.push(r);
         return dto(r);
       },
       deleteSkill: async (_o, id) => {

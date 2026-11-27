@@ -226,7 +226,7 @@ func TestCLIWrapperSocketsArePerTurnAndUnderDeniedRunRoot(t *testing.T) {
 				t.Errorf("turn artifact %q is writable: %o", entry.Name(), info.Mode().Perm())
 			}
 		}
-		settingsPath, err := createSandboxSettingsFileModeForTurn("", nil, false, server)
+		settingsPath, err := createSandboxSettingsFileModeForTurn("", "", false, server)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -301,7 +301,7 @@ func TestSandboxSettingsRejectGlobMetacharactersInTurnDir(t *testing.T) {
 	if err := os.MkdirAll(turnDir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	_, err := createSandboxSettingsFileModeForTurn("", nil, false, &cliWrapperServer{dir: turnDir, info: map[string]cliWrapperInfo{}})
+	_, err := createSandboxSettingsFileModeForTurn("", "", false, &cliWrapperServer{dir: turnDir, info: map[string]cliWrapperInfo{}})
 	if err == nil || !strings.Contains(err.Error(), "glob metacharacters") {
 		t.Fatalf("settings error = %v, want turn path rejection", err)
 	}

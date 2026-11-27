@@ -180,30 +180,30 @@ describe('agente: aba Skills', () => {
     expect(sw('deploy').getAttribute('aria-disabled')).toBeNull();
   });
 
-  it('owner liga uma skill de escopo agentes via PUT targets (soma o agente)', async () => {
+  it('owner liga uma skill de escopo agentes via PUT agents (soma o agente)', async () => {
     const api = fake();
-    const setSkillTargets = mock(api.setSkillTargets);
-    mount({ ...api, setSkillTargets } as ChatApi, { selectedId: 'a5' });
+    const setSkillAgents = mock(api.setSkillAgents);
+    mount({ ...api, setSkillAgents } as ChatApi, { selectedId: 'a5' });
     await openTab(T('agentPanelSkills'));
     await screen.findByText('deploy');
     expect(sw('deploy').getAttribute('aria-checked')).toBe('false');
     fireEvent.click(sw('deploy'));
-    await waitFor(() => expect(setSkillTargets).toHaveBeenCalled());
-    expect(setSkillTargets.mock.calls[0]?.slice(1)).toEqual([
+    await waitFor(() => expect(setSkillAgents).toHaveBeenCalled());
+    expect(setSkillAgents.mock.calls[0]?.slice(1)).toEqual([
       's2',
-      { scope: 'agents', teamIds: [], agentIds: ['a3', 'a5'] },
+      ['a3', 'a5'],
     ]);
   });
 
   it('tirar o último agente do escopo avisa em vez de chamar a API', async () => {
     const api = fake();
-    const setSkillTargets = mock(api.setSkillTargets);
-    mount({ ...api, setSkillTargets } as ChatApi);
+    const setSkillAgents = mock(api.setSkillAgents);
+    mount({ ...api, setSkillAgents } as ChatApi);
     await openTab(T('agentPanelSkills'));
     await screen.findByText('deploy');
     fireEvent.click(sw('deploy'));
     expect(await screen.findByText(T('skillLastTarget'))).toBeTruthy();
-    expect(setSkillTargets).not.toHaveBeenCalled();
+    expect(setSkillAgents).not.toHaveBeenCalled();
   });
 
   it('Read desligado: avisa que as instruções ficam indisponíveis', async () => {
