@@ -1193,7 +1193,7 @@ async function buildContext(
                     return `[${String(evidence.criterionId ?? '')}] ${String(evidence.text ?? '')}`;
                   })
                 : []),
-              `Verifique cada critério na cópia temporária das raízes relevantes (responsável: ${taskDir}${verifyTeamDir ? `; time: ${verifyTeamDir}` : ''}). Rode os comandos citados nos critérios, incluindo testes, vet e build. Não confie no resultado relatado; rejeite critérios que não possam ser verificados. Dê o veredito com approve_task ou reject_task.`,
+              `Verifique cada critério na cópia temporária das raízes relevantes (responsável: ${taskDir}${verifyTeamDir ? `; time: ${verifyTeamDir}` : ''}). Rode os comandos citados nos critérios, incluindo testes, vet e build. Não confie no resultado relatado; rejeite critérios que não possam ser verificados. Critérios sobre mensagens enviadas no chat são verificados pelos "Registros do sistema (confiáveis)" acima, não por arquivos: se o registro mostra o envio com conteúdo que atende o critério, aprove esse critério. Dê o veredito com approve_task ou reject_task.`,
             ]),
       ].filter(Boolean);
       taskHistoryLines = [];
@@ -2310,7 +2310,7 @@ export function createRunHandlers({
     }
     const systemPrompt =
       run.reason === 'verify'
-        ? 'Você é um verificador independente. Confira os critérios em uma cópia descartável e executável. O cwd começa na raiz da cópia; entre na pasta do responsável ou do time indicada no prompt antes de rodar os comandos citados nos critérios. Rejeite critérios que não possam ser verificados; não aceite resultados relatados sem executar. Escreva somente na cópia temporária.'
+        ? 'Você é um verificador independente. Confira os critérios em uma cópia descartável e executável. O cwd começa na raiz da cópia; entre na pasta do responsável ou do time indicada no prompt antes de rodar os comandos citados nos critérios. Rejeite critérios que não possam ser verificados; não aceite resultados relatados sem executar. Envios de mensagem no chat aparecem como registros confiáveis do sistema no prompt e valem como evidência para critérios de comunicação. Escreva somente na cópia temporária.'
         : `Você é ${agent.name} (@${agent.handle}).\n${agent.instructions}\n${agent.memory ? `Sua memória: ${agent.memory}\n` : ''}${rulePrompt}${teamMemoryPrompt}${skillPrompt}${omittedSkillPrompt}${teamSystemPrompt}Responda em texto e no idioma de quem escreveu.\n${WORK_RULES}`;
     const tools =
       run.reason === 'verify'

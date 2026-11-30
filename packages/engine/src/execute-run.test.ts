@@ -3436,6 +3436,9 @@ it('runs verification with a different agent from the task assignee', async () =
     expect(verifyTurn?.prompt).toContain(
       'Registros do sistema (confiáveis):\nEnviou para #geral: «Mensagem enviada pelo sistema.»',
     );
+    expect(verifyTurn?.prompt).toContain(
+      'Critérios sobre mensagens enviadas no chat são verificados pelos "Registros do sistema (confiáveis)"',
+    );
     expect(verifyTurn?.prompt).toContain('Child without a delivery');
     expect(verifyTurn?.prompt).toContain('Child criterion');
     expect(verifyTurn?.prompt).toContain('sem entrega');
