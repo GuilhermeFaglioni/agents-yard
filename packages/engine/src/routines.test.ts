@@ -1,7 +1,7 @@
 import { describe, expect, it, spyOn } from 'bun:test';
 import { schema } from '@agents-yard/db';
 import { eq, sql } from 'drizzle-orm';
-import { nextCronOccurrence, presetCron } from './routines';
+import { nextCronOccurrence, presetCron, processRoutineEventOutbox } from './routines';
 import { createEngine } from './index';
 import { createEngineFixture } from './test-utils';
 
@@ -498,6 +498,22 @@ describe('routine dispatch and deadlines', () => {
 });
 
 describe('routine limits and retries', () => {
+  it('an app-event routine never fires on the tasks it created itself', async () => {
+    const f = await createEngineFixture();
+    try {
+      const routine = await f.engine.createRoutine({
+        name: 'Self loop', owner: { kind: 'agent', id: f.yardieId }, createdByMemberId: f.memberId,
+        scheduleKind: 'app_event', taskTitle: 'Review', taskCriteria: ['Done'],
+        assignee: { kind: 'agent', id: f.yardieId }, eventFilter: { events: ['task.completed'] },
+      });
+      const first = await f.engine.runRoutineNow(f.orgId, routine.id);
+      await f.db.update(schema.tasks).set({ status: 'done' }).where(eq(schema.tasks.id, first.taskId!));
+      await processRoutineEventOutbox({ db: f.db, queue: f.queue, events: f.events as never });
+      const runs = await f.db.select().from(schema.routineRuns).where(eq(schema.routineRuns.routineId, routine.id));
+      expect(runs).toHaveLength(1);
+    } finally { await f.close(); }
+  });
+
   it('validates app-event filters against known event kinds on create and update', async () => {
     const f = await createEngineFixture();
     try {

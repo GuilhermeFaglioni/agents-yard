@@ -879,6 +879,7 @@ async function buildContext(
         title: schema.tasks.title,
         description: schema.tasks.description,
         eventContext: schema.tasks.eventContext,
+        originChannelId: schema.tasks.originChannelId,
         criteria: schema.tasks.criteria,
         parentTaskId: schema.tasks.parentTaskId,
         assigneeKind: schema.tasks.assigneeKind,
@@ -1153,9 +1154,16 @@ async function buildContext(
         verifyTeam?.kind === 'dev'
           ? `${teamDir}/worktrees/${verifyRootTaskId.slice(0, 12)}`
           : teamDir;
+      const [taskChannel] = task.originChannelId
+        ? await db.select({ name: schema.channels.name, kind: schema.channels.kind }).from(schema.channels)
+          .where(eq(schema.channels.id, task.originChannelId)).limit(1)
+        : [];
       taskPromptLines = [
         `Tarefa ${task.id.slice(0, 8)}: ${task.title}`,
         task.description,
+        ...(taskChannel && taskChannel.kind !== 'dm'
+          ? [`Canal da tarefa: #${taskChannel.name}. Quando a tarefa pedir para postar ou avisar algo, use esse canal.`]
+          : []),
         ...(task.eventContext ? [formatUntrustedExternalContent(task.eventContext)] : []),
         'Critérios de aceite:',
         ...task.criteria.map(({ id, text }) => `[${id}] ${text}`),

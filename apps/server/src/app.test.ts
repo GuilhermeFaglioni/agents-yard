@@ -985,10 +985,9 @@ describe('server API', () => {
       .select()
       .from(schema.tasks)
       .where(eq(schema.tasks.title, 'Handle app event'));
-    expect(generated).toHaveLength(3);
-    expect(generated.map(({ eventDepth }) => eventDepth).sort()).toEqual([
-      1, 2, 3,
-    ]);
+    // A rotina não dispara pelas próprias tarefas: só a tarefa de origem gera um disparo.
+    expect(generated).toHaveLength(1);
+    expect(generated[0]?.eventDepth).toBe(1);
     expect(generated[0]).toMatchObject({ originKind: 'app_event' });
     expect(generated[0]?.eventContext).toContain('Source task');
   });

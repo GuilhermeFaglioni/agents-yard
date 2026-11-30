@@ -605,6 +605,12 @@ export async function processRoutineEventOutbox(deps: Pick<EngineDeps, 'db' | 'q
     const teamAgents = routine.ownerTeamId ? ownerTeamAgents.get(routine.ownerTeamId) : undefined;
     return !!teamAgents && [...teamAgents].some((agentId) => channelAgents.has(`${channelId}\0${agentId}`));
   };
+  // Uma rotina nunca dispara pelas tarefas que ela mesma criou (evita laço revisor → revisor).
+  const eventTaskIds = [...new Set(eligibleEvents.flatMap(({ eventData }) => typeof eventData.taskId === 'string' ? [eventData.taskId] : []))];
+  const taskRoutineRows = eventTaskIds.length ? await deps.db.select({ taskId: schema.tasks.id, routineId: schema.routineRuns.routineId })
+    .from(schema.tasks).innerJoin(schema.routineRuns, eq(schema.routineRuns.id, schema.tasks.routineRunId))
+    .where(inArray(schema.tasks.id, eventTaskIds)) : [];
+  const taskRoutine = new Map(taskRoutineRows.map(({ taskId, routineId }) => [taskId, routineId]));
   let processed = 0;
   for (const event of dispatchEvents) {
     let retryAt: Date | null = null;
@@ -614,6 +620,7 @@ export async function processRoutineEventOutbox(deps: Pick<EngineDeps, 'db' | 'q
           const data = event.eventData;
           const assigneeAgentId = typeof data.assigneeAgentId === 'string' ? data.assigneeAgentId : '';
           if (!eventMatchesRoutine(candidate, event, agentTeams.get(assigneeAgentId)) || !ownerCanSeeMessage(candidate, event)) continue;
+          if (typeof data.taskId === 'string' && taskRoutine.get(data.taskId) === candidate.id) continue;
           const reserved = await reserveAppEventRun(deps.db, candidate.id, event, now, agentTeams.get(assigneeAgentId));
           if (!reserved) continue;
           const { routine, run } = reserved;
