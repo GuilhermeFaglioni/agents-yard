@@ -311,6 +311,18 @@
 
 /* ===== Mobile ===== */
 @media (max-width: 767px) {
+  /* painel Tela: no fluxo, abaixo da conversa (não cobre a tela inteira) */
+  .ay-sheet:has(.ay-screen-wrap) {
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+  .ay-sidepanel:has(.ay-screen-wrap) {
+    position: static;
+    inset: auto;
+    max-height: 55vh;
+    overflow-y: auto;
+    border-left: 0;
+    border-top: 1px solid var(--ay-line);
+  }
   /* modais viram bottom sheet (.ay-sheet-modal = o próprio .ay-modal) */
   .ay-scrim {
     place-items: end center;

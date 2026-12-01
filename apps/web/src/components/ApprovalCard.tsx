@@ -105,9 +105,7 @@ export function ApprovalCard({
         </>
       ) : desktop ? (
         <p className="ay-card-detail untrusted">
-          {approval.toolName === 'desktop_session' && (
-            <small>{t('scrReasonUntrusted')} </small>
-          )}
+          <small>{t('scrReasonUntrusted')} </small>
           {approval.detail}
         </p>
       ) : mcp ? (

@@ -60,6 +60,8 @@ export function DesktopApprovalDialog({
         <div className="ay-strip warn">{t('desktopApprovalWarn')}</div>
       ) : (
         <div className="ay-strip dan">
+          <small>{t('scrReasonUntrusted')}</small>
+          <br />
           <b>{approval.title}</b> · {approval.detail}
         </div>
       )}

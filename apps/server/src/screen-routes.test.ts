@@ -408,15 +408,29 @@ it('A46: passos screenshot vêm em GET messages e GET tasks/:id/runs com evidenc
   expect(ownerStep).toMatchObject({ kind: 'screenshot', evidenceId: taskDesktopEv.evidenceId });
   expect(ownerStep?.hidden).toBeFalsy();
 
-  // Controlador ativo da sessão de desktop também vê o passo de desktop sem hidden
+  // O seam simula um controlador comum autorizado pelo relay, distinto do dono e do iniciador.
+  const controller = await createTestSession(f.db);
+  const controllerMemberId = newId();
+  await f.db.insert(schema.members).values({ id: controllerMemberId, orgId: f.orgId, userId: controller.user.id, role: 'member' });
+  await f.db.insert(schema.channelMembers).values({ id: newId(), orgId: f.orgId, channelId: f.channelId, memberId: controllerMemberId });
   const session = await f.service.startDesktopSession({ orgId: f.orgId, runId: taskRunId, agentId: f.agentId, machineId: f.machineId, approvalId: null, validity: '15m' });
-  await f.relay.take({ orgId: f.orgId, runId: taskRunId, sessionId: session.sessionId, memberId: f.ownerMemberId });
-  // Note: relay.take exige dono/iniciador; se o controlador for o iniciador, ele já vê. Testamos aqui que não quebra com sessão ativa.
-  const starterControllerRuns = (await (await f.call(f.member, 'GET', `/tasks/${taskId}/runs`)).json()) as {
+  f.relay.controllerOf = (sessionId) => sessionId === session.sessionId ? controllerMemberId : null;
+
+  const controllerRuns = (await (await f.call(controller, 'GET', `/tasks/${taskId}/runs`)).json()) as {
     runs: Array<{ id: string; steps: Array<{ kind: string; evidenceId?: string | null; hidden?: boolean }> }>;
   };
-  expect(starterControllerRuns.runs[0]?.steps.find((s) => s.kind === 'screenshot')).toMatchObject({
+  expect(controllerRuns.runs[0]?.steps.find((s) => s.kind === 'screenshot')).toMatchObject({
     kind: 'screenshot',
     evidenceId: taskDesktopEv.evidenceId,
+  });
+  expect(controllerRuns.runs[0]?.steps.find((s) => s.kind === 'screenshot')?.hidden).toBeFalsy();
+
+  const plainMemberRuns = (await (await f.call(third, 'GET', `/tasks/${taskId}/runs`)).json()) as {
+    runs: Array<{ id: string; steps: Array<{ kind: string; evidenceId?: string | null; hidden?: boolean }> }>;
+  };
+  expect(plainMemberRuns.runs[0]?.steps.find((s) => s.kind === 'screenshot')).toMatchObject({
+    kind: 'screenshot',
+    hidden: true,
+    evidenceId: null,
   });
 });

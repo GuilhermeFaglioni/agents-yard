@@ -135,6 +135,10 @@ export const passo10 = {
     scrPermRevoked:
       'A permissão do macOS foi revogada. A sessão de desktop terminou.',
     scrDesktopHidden: 'Tela do desktop oculta',
+    scrSubErr_viewer_limit:
+      'O limite de 4 pessoas vendo esta tela foi atingido.',
+    scrSubErr_screen_forbidden: 'Você não tem acesso a esta tela.',
+    scrSubErr_other: 'Não foi possível conectar à tela ao vivo.',
 
     desktopApprovalReview: 'Analisar pedido',
     desktopApprovalTitle: '{{name}} quer controlar o desktop',
@@ -303,6 +307,10 @@ export const passo10 = {
     scrPermRevoked:
       'The macOS permission was revoked. The desktop session ended.',
     scrDesktopHidden: 'Desktop screen hidden',
+    scrSubErr_viewer_limit:
+      'The limit of 4 viewers for this screen was reached.',
+    scrSubErr_screen_forbidden: 'You do not have access to this screen.',
+    scrSubErr_other: 'Could not connect to the live screen.',
 
     desktopApprovalReview: 'Review request',
     desktopApprovalTitle: '{{name}} wants to control the desktop',

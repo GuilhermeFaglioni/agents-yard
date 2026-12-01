@@ -61,6 +61,7 @@ export function ScreenPanel({
   );
   const [ended, setEnded] = useState<EndReason | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [subErr, setSubErr] = useState<string | null>(null);
   const [serverCanControl, setServerCanControl] = useState<boolean | undefined>(
     undefined,
   );
@@ -164,7 +165,10 @@ export function ScreenPanel({
     let retry: ReturnType<typeof setTimeout> | undefined;
     const c = realtime.screen(orgId, runId, {
       onSubscribed: (r) => {
-        if (r.ok) clearTimeout(lost);
+        if (r.ok) {
+          clearTimeout(lost);
+          setSubErr(null);
+        } else setSubErr(r.code ?? 'other');
       },
       onFrame: (f) => setFrames((cur) => ({ ...cur, [f.sessionKind]: f })),
       onClose: () => {
@@ -325,6 +329,24 @@ export function ScreenPanel({
             )}
           </div>
         )
+      )}
+      {subErr && (
+        <div className="ay-strip dan" role="alert">
+          {t(
+            subErr === 'viewer_limit' || subErr === 'screen_forbidden'
+              ? `scrSubErr_${subErr}`
+              : 'scrSubErr_other',
+          )}{' '}
+          <Button
+            size="sm"
+            onClick={() => {
+              setSubErr(null);
+              setAttempt((n) => n + 1);
+            }}
+          >
+            {t('retry')}
+          </Button>
+        </div>
       )}
       {error && (
         <div className="ay-strip warn" role="alert">

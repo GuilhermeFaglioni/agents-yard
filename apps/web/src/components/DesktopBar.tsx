@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChatApi } from '../chat/api';
 import type { Realtime } from '../chat/realtime';
@@ -91,6 +91,8 @@ export function DesktopBarHost({
   const [live, setLive] = useState<Live[]>([]);
   const [visible, setVisible] = useState<Record<string, boolean>>({});
   const [now, setNow] = useState(Date.now());
+  // sessões encerradas por evento: um snapshot atrasado não pode ressuscitá-las
+  const endedIds = useRef(new Set<string>());
   const enabledIds = agents
     .filter((a) => a.desktopEnabled)
     .map((a) => a.id)
@@ -119,7 +121,11 @@ export function DesktopBarHost({
       const fresh = all.flat();
       setLive((cur) => [
         ...cur,
-        ...fresh.filter((f) => !cur.some((c) => c.sessionId === f.sessionId)),
+        ...fresh.filter(
+          (f) =>
+            !endedIds.current.has(f.sessionId) &&
+            !cur.some((c) => c.sessionId === f.sessionId),
+        ),
       ]);
     });
     return () => {
@@ -132,7 +138,8 @@ export function DesktopBarHost({
       realtime.connect(orgId, {
         onEvent: (e) => {
           if (!isScreenEvent(e)) return;
-          if (e.type === 'desktop.session.started')
+          if (e.type === 'desktop.session.started') {
+            endedIds.current.delete(e.sessionId);
             setLive((cur) =>
               cur.some((c) => c.sessionId === e.sessionId)
                 ? cur
@@ -146,8 +153,10 @@ export function DesktopBarHost({
                     },
                   ],
             );
-          else if (e.type === 'desktop.session.ended')
+          } else if (e.type === 'desktop.session.ended') {
+            endedIds.current.add(e.sessionId);
             setLive((cur) => cur.filter((c) => c.sessionId !== e.sessionId));
+          }
         },
       }),
     [realtime, orgId],
