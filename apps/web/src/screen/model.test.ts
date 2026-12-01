@@ -12,7 +12,9 @@ import {
 
 describe('A34 · entradas da aba', () => {
   it('A34: domínio em minúsculas, sem esquema, porta, caminho nem espaços', () => {
-    expect(parseDomainInput(' HTTPS://Noticias.Exemplo.com:8080/a/b?x=1 ')).toEqual({
+    expect(
+      parseDomainInput(' HTTPS://Noticias.Exemplo.com:8080/a/b?x=1 '),
+    ).toEqual({
       ok: true,
       domain: 'noticias.exemplo.com',
     });
@@ -23,7 +25,14 @@ describe('A34 · entradas da aba', () => {
   });
   it('A34: recusa vazio, sem ponto, com espaço ou caracteres inválidos', () => {
     expect(parseDomainInput('   ')).toEqual({ ok: false, error: 'empty' });
-    for (const bad of ['com', 'a b.com', 'exe mplo.com', '-x.com', 'a..com', 'a@b.com'])
+    for (const bad of [
+      'com',
+      'a b.com',
+      'exe mplo.com',
+      '-x.com',
+      'a..com',
+      'a@b.com',
+    ])
       expect(parseDomainInput(bad)).toEqual({ ok: false, error: 'invalid' });
   });
   it('A34: app por nome conhecido ou por bundle id; nome desconhecido pede o bundle id', () => {
@@ -38,7 +47,10 @@ describe('A34 · entradas da aba', () => {
       name: 'TextEdit',
     });
     expect(parseAppInput('')).toEqual({ ok: false, error: 'empty' });
-    expect(parseAppInput('App Qualquer')).toEqual({ ok: false, error: 'unknown' });
+    expect(parseAppInput('App Qualquer')).toEqual({
+      ok: false,
+      error: 'unknown',
+    });
   });
 });
 
@@ -66,16 +78,26 @@ describe('A39 · tempo restante', () => {
 
 describe('A35/A36 · erros da API viram chaves de texto', () => {
   it('A36: controle e parada', () => {
-    expect(screenErrorKey(new ApiError(409, 'screen_control_taken'))).toBe('scrErr_taken');
-    expect(screenErrorKey(new ApiError(403, 'not_owner_or_starter'))).toBe('scrErr_forbidden');
-    expect(screenErrorKey(new ApiError(404, 'screen_not_found'))).toBe('scrErr_gone');
+    expect(screenErrorKey(new ApiError(409, 'screen_control_taken'))).toBe(
+      'scrErr_taken',
+    );
+    expect(screenErrorKey(new ApiError(403, 'not_owner_or_starter'))).toBe(
+      'scrErr_forbidden',
+    );
+    expect(screenErrorKey(new ApiError(404, 'screen_not_found'))).toBe(
+      'scrErr_gone',
+    );
     expect(screenErrorKey(new Error('x'))).toBe('scrErr_failed');
   });
   it('A35: limpeza de perfil', () => {
-    expect(resetErrorKey('browser_session_active')).toBe('bdErr_browser_session_active');
+    expect(resetErrorKey('browser_session_active')).toBe(
+      'bdErr_browser_session_active',
+    );
     expect(resetErrorKey('runner_offline')).toBe('bdErr_runner_offline');
     expect(resetErrorKey('reset_in_progress')).toBe('bdErr_reset_in_progress');
-    expect(resetErrorKey('session_active')).toBe('bdErr_browser_session_active');
+    expect(resetErrorKey('session_active')).toBe(
+      'bdErr_browser_session_active',
+    );
     expect(resetErrorKey('nope')).toBe('bdErr_failed');
     expect(resetErrorKey(undefined)).toBe('bdErr_failed');
   });

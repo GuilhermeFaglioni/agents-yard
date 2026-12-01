@@ -31,7 +31,10 @@ import { TaskActivity } from '../components/TaskActivity';
 import { TaskForm, type TaskFormInitial } from '../components/TaskForm';
 import { agentRulesKey } from '../rules/cache';
 import { ruleErrorKey } from '../rules/errors';
-import { useActiveScreenRun } from '../screen/useActiveScreenRun';
+import {
+  screenCandidateRunIds,
+  useActiveScreenRun,
+} from '../screen/useActiveScreenRun';
 import {
   PanelToggle,
   SidePanel,
@@ -417,14 +420,11 @@ export function ChannelView({
   const offline = offlineAgents(state, agents);
   const dmTabs = other?.kind === 'agent' ? DM_AGENT_TABS : DM_PERSON_TABS;
   const baseTabs = other ? dmTabs : CHANNEL_TABS;
-  const liveRuns = Object.values(state.runs).filter(
-    (r) => !['done', 'failed', 'canceled'].includes(r.status),
-  );
   const screenRunId = useActiveScreenRun(
     api,
     realtime,
     orgId,
-    liveRuns.map((r) => r.id),
+    screenCandidateRunIds(state.runs),
   );
   const screenRun = screenRunId ? state.runs[screenRunId] : undefined;
   const screenAgent = screenRun

@@ -14,7 +14,9 @@ export type FakeScreenConn = {
   inputs: Array<{ sessionId: string; input: ScreenInput }>;
   closed: boolean;
   subscribed(result?: ScreenSubscribeResult): void;
-  frame(frame: Partial<ScreenFrame> & { sessionKind: 'browser' | 'desktop' }): void;
+  frame(
+    frame: Partial<ScreenFrame> & { sessionKind: 'browser' | 'desktop' },
+  ): void;
   drop(): void;
 };
 
