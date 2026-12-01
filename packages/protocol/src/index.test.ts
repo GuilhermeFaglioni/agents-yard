@@ -170,6 +170,9 @@ it('A20: protocolo v11 exige hello.capabilities e carrega os frames de tela', as
     'browserProfileDelete', 'browserProfileDeleted',
   ])
     expect(defs[name]).toBeDefined();
+  expect(defs.screenInput.required).toContain('sessionKind');
+  expect(defs.capabilitiesRefresh).toBeDefined();
+  expect(defs.capabilitiesUpdated).toBeDefined();
   expect(defs.screenFrame.properties.data.maxLength).toBe(273068);
   expect(defs.evidenceStored.required).toEqual(expect.arrayContaining(['runId', 'seq', 'kind', 'evidenceId', 'ok']));
   expect(defs.brainTurnWire.properties.browser).toBeDefined();

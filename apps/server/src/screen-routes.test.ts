@@ -256,7 +256,10 @@ it('A22: permissões da máquina: membro lê, só o dono pede nova checagem', as
   const f = await fixture();
   expect(await (await f.call(f.member, 'GET', `/machines/${f.machineId}/permissions`)).json()).toMatchObject({ machineId: f.machineId, online: true, desktop: { accessibility: 'granted' } });
   expect((await f.call(f.member, 'POST', `/machines/${f.machineId}/permissions/recheck`)).status).toBe(403);
-  expect((await f.call(f.owner, 'POST', `/machines/${f.machineId}/permissions/recheck`)).status).toBe(200);
+  const recheck = await f.call(f.owner, 'POST', `/machines/${f.machineId}/permissions/recheck`);
+  expect(recheck.status).toBe(202);
+  expect(f.sent).toContainEqual([f.machineId, { type: 'capabilities.refresh' }]);
+  expect(f.published).toHaveLength(0);
   expect((await f.call(f.owner, 'GET', `/machines/${newId()}/permissions`)).status).toBe(404);
 });
 

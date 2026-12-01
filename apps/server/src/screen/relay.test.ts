@@ -23,6 +23,8 @@ class Sock {
 }
 
 function harness() {
+  const currentRoles = { ...roles };
+  let currentTime = 0;
   const toRunner: Array<{ machineId: string; frame: Record<string, unknown> }> =
     [];
   const logs: unknown[][] = [];
@@ -38,7 +40,7 @@ function harness() {
       toRunner.push({ machineId, frame: frame as Record<string, unknown> });
     },
     viewer: async (_org, _run, memberId) =>
-      roles[memberId] ?? (roles.stranger as Role),
+      currentRoles[memberId] ?? (currentRoles.stranger as Role),
     findSession: async (_org, runId, kind) => ({
       sessionId: `${runId}-${kind}`,
       machineId: 'm1',
@@ -49,6 +51,7 @@ function harness() {
     log: (...args) => {
       logs.push(args);
     },
+    now: () => currentTime,
     setTimeout: (fn, ms) => {
       const t = { fn, ms, id: timers.length };
       timers.push(t);
@@ -59,7 +62,15 @@ function harness() {
       if (t) t.cancelled = true;
     },
   });
-  return { relay, toRunner, logs, published, timers };
+  return {
+    relay,
+    toRunner,
+    logs,
+    published,
+    timers,
+    currentRoles,
+    advance: (ms: number) => { currentTime += ms; },
+  };
 }
 const frame = (
   kind: 'browser' | 'desktop',
@@ -317,8 +328,8 @@ it('A28: screen.input só com controle e nunca registra, publica nem persiste te
   expect(
     toRunner.filter((x) => x.frame.type === 'screen.input').map((x) => x.frame),
   ).toEqual([
-    { type: 'screen.input', runId: 'r1', kind: 'text', text: SECRET },
-    { type: 'screen.input', runId: 'r1', kind: 'key', key: 'Enter' },
+    { type: 'screen.input', runId: 'r1', sessionKind: 'browser', kind: 'text', text: SECRET },
+    { type: 'screen.input', runId: 'r1', sessionKind: 'browser', kind: 'key', key: 'Enter' },
   ]);
   // outro membro não injeta input
   await expect(
@@ -350,6 +361,37 @@ it('A28: screen.input só com controle e nunca registra, publica nem persiste te
         JSON.stringify(l).includes('"kind":"text"'),
     ),
   ).toBe(true);
+});
+
+it('rev final: revalida o acesso ao entregar frames e encerra inscrição sem acesso', async () => {
+  const { relay, currentRoles, advance } = harness();
+  const owner = new Sock();
+  await relay.subscribe({ orgId: 'o1', runId: 'r1', memberId: 'owner', socket: owner });
+  await relay.take({ orgId: 'o1', runId: 'r1', sessionId: 'r1-desktop', memberId: 'owner' });
+
+  advance(5_001);
+  currentRoles.owner = { canSee: false, isOwner: false, isStarter: false };
+  await relay.onFrame(ctx, frame('browser'));
+
+  expect(owner.sent.filter((entry) => entry.type === 'screen.frame')).toHaveLength(0);
+  expect(relay.controllerOf('r1-desktop')).toBeNull();
+});
+
+it('rev final: membro que perde papel de dono não conserva controle nem envia input', async () => {
+  const { relay, currentRoles, advance, toRunner } = harness();
+  const owner = new Sock();
+  await relay.subscribe({ orgId: 'o1', runId: 'r1', memberId: 'owner', socket: owner });
+  await relay.take({ orgId: 'o1', runId: 'r1', sessionId: 'r1-desktop', memberId: 'owner' });
+
+  advance(5_001);
+  currentRoles.owner = { canSee: true, isOwner: false, isStarter: false };
+  await expect(relay.input({
+    orgId: 'o1', runId: 'r1', sessionId: 'r1-desktop', memberId: 'owner',
+    input: { kind: 'text', text: 'não deve passar' },
+  })).rejects.toMatchObject({ code: 'no_control' });
+
+  expect(relay.controllerOf('r1-desktop')).toBeNull();
+  expect(toRunner.some((item) => item.frame.type === 'screen.input')).toBe(false);
 });
 
 it('rev 7/15: o teto de 4 conta pessoas, não abas; inscrições simultâneas não furam o teto', async () => {

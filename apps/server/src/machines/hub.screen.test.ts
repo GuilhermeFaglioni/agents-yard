@@ -126,6 +126,18 @@ it('R15: screen.frame, screen.ended, control.ack e permissions seguem para o ser
   expect((m?.capabilities as { desktop: { screenRecording: string } }).desktop.screenRecording).toBe('granted');
 });
 
+it('rev final: capabilities.updated do runner atualiza a máquina e publica a nova permissão', async () => {
+  const { hub, socket, calls, db } = await setup();
+  const updated = {
+    browser: { installed: false },
+    desktop: { platform: 'darwin', supported: true, hostApp: 'Agents Yard', accessibility: 'denied', screenRecording: 'granted' },
+  };
+  await hub.message(socket, JSON.stringify({ type: 'capabilities.updated', capabilities: updated }));
+  const [machine] = await db.select().from(schema.machines).where(eq(schema.machines.id, 'machine'));
+  expect(machine?.capabilities).toEqual(updated);
+  expect(calls).toContainEqual(['permissions', { orgId: 'org', machineId: 'machine' }, { accessibility: 'denied', screenRecording: 'granted' }]);
+});
+
 it('A33: evidence.upload devolve evidence.stored com o kind; acima de 1 MiB é recusado sem chamar o serviço', async () => {
   const { hub, socket, calls } = await setup();
   const up = { type: 'evidence.upload', runId: 'r1', seq: 3, kind: 'browser', mime: 'image/jpeg', data: Buffer.from('x').toString('base64') };
