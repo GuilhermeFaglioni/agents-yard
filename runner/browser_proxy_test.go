@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestA9_BlockedIPs(t *testing.T) {
@@ -202,5 +204,78 @@ func TestA9_LaunchArgs(t *testing.T) {
 		if !found {
 			t.Errorf("falta %q em %v", w, args)
 		}
+	}
+}
+
+func TestR11_MoreBlockedRanges(t *testing.T) {
+	for _, s := range []string{"64:ff9b::7f00:1", "64:ff9b::a00:1", "2002:7f00:1::1", "2002:c0a8:1::1", "224.0.0.1", "239.255.255.250", "ff02::1"} {
+		if !isBlockedIP(net.ParseIP(s)) {
+			t.Errorf("%s deveria ser bloqueado", s)
+		}
+	}
+	found := false
+	for _, a := range chromiumArgs("http://127.0.0.1:1") {
+		found = found || a == "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"
+	}
+	if !found {
+		t.Fatal("falta a flag de WebRTC")
+	}
+}
+
+func TestR10_ConnectForwardsBufferedBytes(t *testing.T) {
+	ln, _ := net.Listen("tcp", "127.0.0.1:0")
+	defer ln.Close()
+	got := make(chan string, 1)
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		buf := make([]byte, 5)
+		n, _ := io.ReadFull(c, buf)
+		got <- string(buf[:n])
+		c.Close()
+	}()
+	rig := newRig(t, map[string][]string{"ok.exemplo.com": {"93.184.216.34"}}, ln.Addr().String())
+	pu, _ := url.Parse(rig.url)
+	conn, _ := net.Dial("tcp", pu.Host)
+	defer conn.Close()
+	// o CONNECT e os primeiros bytes do túnel na MESMA escrita
+	fmt.Fprintf(conn, "CONNECT ok.exemplo.com:443 HTTP/1.1\r\nHost: ok.exemplo.com:443\r\n\r\nhello")
+	select {
+	case s := <-got:
+		if s != "hello" {
+			t.Fatalf("%q", s)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("bytes já lidos do cliente foram perdidos")
+	}
+}
+
+func TestR22_CloseTearsDownTunnels(t *testing.T) {
+	ln, _ := net.Listen("tcp", "127.0.0.1:0")
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() { time.Sleep(time.Minute); c.Close() }()
+		}
+	}()
+	rig := newRig(t, map[string][]string{"ok.exemplo.com": {"93.184.216.34"}}, ln.Addr().String())
+	pu, _ := url.Parse(rig.url)
+	conn, _ := net.Dial("tcp", pu.Host)
+	defer conn.Close()
+	fmt.Fprintf(conn, "CONNECT ok.exemplo.com:443 HTTP/1.1\r\nHost: ok.exemplo.com:443\r\n\r\n")
+	br := bufio.NewReader(conn)
+	if resp, err := http.ReadResponse(br, nil); err != nil || resp.StatusCode != 200 {
+		t.Fatalf("%v %v", resp, err)
+	}
+	rig.proxy.Close()
+	conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if _, err := br.ReadByte(); err == nil || strings.Contains(err.Error(), "timeout") {
+		t.Fatalf("o túnel deveria ser derrubado no Close: %v", err)
 	}
 }

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"image"
 	"image/color"
@@ -56,9 +57,16 @@ type fakeSession struct {
 	closed        bool
 	tabs          []TabInfo
 	blockedAction *NavVerdict
+	opened        []string
+	resolveCalls  map[string]int
+	resolveHook   func(key string, n int) (ElementInfo, bool)
+	shotHook      func()
+	armed         bool
 }
 
 func (s *fakeSession) SetNavGuard(g func(string) NavVerdict) { s.guard = g }
+func (s *fakeSession) SetSubmitPolicy(func(string) bool)     {}
+func (s *fakeSession) AllowSubmit(on bool)                   { s.mu.Lock(); s.armed = on; s.mu.Unlock() }
 func (s *fakeSession) page() fakePage {
 	if p, ok := s.pages[s.cur]; ok {
 		return p
@@ -81,6 +89,7 @@ func (s *fakeSession) navigate(u string) ActionResult {
 func (s *fakeSession) Open(ctx context.Context, rawURL string, newTab bool) (ActionResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.opened = append(s.opened, rawURL)
 	return s.navigate(rawURL), nil
 }
 func (s *fakeSession) key(t ClickTarget) string {
@@ -94,7 +103,19 @@ func (s *fakeSession) key(t ClickTarget) string {
 	}
 }
 func (s *fakeSession) Resolve(ctx context.Context, t ClickTarget) (ElementInfo, error) {
-	return s.elements[s.key(t)], nil
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	k := s.key(t)
+	if s.resolveCalls == nil {
+		s.resolveCalls = map[string]int{}
+	}
+	s.resolveCalls[k]++
+	if s.resolveHook != nil {
+		if info, ok := s.resolveHook(k, s.resolveCalls[k]); ok {
+			return info, nil
+		}
+	}
+	return s.elements[k], nil
 }
 func (s *fakeSession) ResolveRef(ctx context.Context, ref string) (ElementInfo, error) {
 	return s.elements[ref], nil
@@ -121,6 +142,9 @@ func (s *fakeSession) Read(ctx context.Context, maxChars int) (ReadResult, error
 	return ReadResult{URL: s.cur, Title: p.Title, Text: p.Text, Nodes: p.Nodes}, nil
 }
 func (s *fakeSession) Screenshot(ctx context.Context, fullPage bool, quality int) ([]byte, error) {
+	if hook := s.shotHook; hook != nil {
+		hook()
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	img := image.NewRGBA(image.Rect(0, 0, 1600, 900))
@@ -138,7 +162,11 @@ func (s *fakeSession) Screenshot(ctx context.Context, fullPage bool, quality int
 	_ = jpeg.Encode(&buf, img, &jpeg.Options{Quality: quality})
 	return buf.Bytes(), nil
 }
-func (s *fakeSession) FocusSensitive(ctx context.Context) bool { return s.focusSens }
+func (s *fakeSession) FocusSensitive(ctx context.Context) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.focusSens
+}
 func (s *fakeSession) Tabs(ctx context.Context) ([]TabInfo, error) {
 	if s.tabs != nil {
 		return s.tabs, nil
@@ -171,10 +199,18 @@ type fakeDriver struct {
 	sessions  []*fakeSession
 	opts      []LaunchOptions
 	setup     func(*fakeSession)
+	gate      chan struct{} // se não nulo, Launch espera
+	entered   chan struct{}
 }
 
 func (d *fakeDriver) Installed() (bool, string) { return d.installed, "fake-1" }
 func (d *fakeDriver) Launch(ctx context.Context, o LaunchOptions) (BrowserSession, error) {
+	if d.entered != nil {
+		d.entered <- struct{}{}
+	}
+	if d.gate != nil {
+		<-d.gate
+	}
 	s := &fakeSession{
 		pages:     map[string]fakePage{},
 		redirects: map[string]string{},
@@ -299,4 +335,9 @@ func text(r toolResult) string {
 		}
 	}
 	return b.String()
+}
+
+func toJSON(v any) string {
+	b, _ := json.Marshal(v)
+	return string(b)
 }

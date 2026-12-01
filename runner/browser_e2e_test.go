@@ -3,10 +3,13 @@ package main
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -117,5 +120,145 @@ func TestA9_RealChromiumSSRFAndSubmit(t *testing.T) {
 	r = mgr.Call(context.Background(), c, "browser_click", map[string]any{"text": "Ir"}, approve)
 	if r.Code != "approval_pending" || asked != "browser_submit" {
 		t.Fatalf("clique em envio: %+v %s", r, asked)
+	}
+}
+
+// ---- revisão: contornos do portão de envio e SSRF por subrecurso (Chromium real) ----
+
+func e2eBypassServer(t *testing.T, posts *[]string, mu *sync.Mutex) *httptest.Server {
+	pages := map[string]string{
+		"/js": `<html><body style="margin:0"><form id=f method=POST action="/post"><input name=q value=x></form>
+<a href="#" onclick="document.getElementById('f').submit();return false" style="position:absolute;left:20px;top:20px;width:120px;height:40px;display:block">Ir</a></body></html>`,
+		"/iframe": `<html><body style="margin:0"><iframe src="/inner" style="position:absolute;left:0;top:0;width:300px;height:120px;border:0"></iframe></body></html>`,
+		"/inner":  `<html><body style="margin:0"><form method=POST action="/post"><input name=q value=x><button type=submit style="position:absolute;left:20px;top:20px;width:120px;height:40px">Enviar</button></form></body></html>`,
+		"/shadow": `<html><body style="margin:0"><x-btn style="position:absolute;left:20px;top:20px;display:block;width:120px;height:40px"></x-btn>
+<script>const r=document.querySelector('x-btn').attachShadow({mode:'open'});r.innerHTML='<form method=POST action="/post" style="margin:0"><button type=submit style="width:120px;height:40px">Enviar</button></form>';</script></body></html>`,
+		"/long": `<html><body>` + strings.Repeat("x", 300) + `</body></html>`,
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			mu.Lock()
+			*posts = append(*posts, r.URL.Path)
+			mu.Unlock()
+			fmt.Fprint(w, "<html><body>enviado</body></html>")
+			return
+		}
+		p, ok := pages[r.URL.Path]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprint(w, p)
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func TestA8_RealChromiumSubmitBypasses(t *testing.T) {
+	if os.Getenv("BROWSER_E2E") != "1" {
+		t.Skip("defina BROWSER_E2E=1")
+	}
+	var posts []string
+	var mu sync.Mutex
+	srv := e2eBypassServer(t, &posts, &mu)
+	host := strings.TrimPrefix(srv.URL, "http://")
+	driver := newPlaywrightDriver()
+	t.Cleanup(driver.Shutdown)
+	mgr := newBrowserManager(browserManagerOptions{Driver: driver, Home: t.TempDir(), AllowLoopback: true, Emit: func(any) {}})
+	t.Cleanup(mgr.Shutdown)
+	cases := []struct {
+		name, path string
+		tool       string
+		args       map[string]any
+	}{
+		{"form.submit() por JS", "/js", "browser_click", map[string]any{"text": "Ir"}},
+		{"x,y em iframe", "/iframe", "browser_click", map[string]any{"x": 50.0, "y": 40.0}},
+		{"x,y em shadow DOM", "/shadow", "browser_click", map[string]any{"x": 50.0, "y": 40.0}},
+	}
+	for i, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := browserCall{OrgID: "o", AgentID: fmt.Sprintf("bp%d", i), RunID: fmt.Sprintf("r%d", i), Cfg: browserTurnWire{Enabled: true, Domains: []browserDomain{{Domain: "127.0.0.1"}}}}
+			asked := []string{}
+			approve := func(_ context.Context, tool string, in map[string]any) (string, error) {
+				asked = append(asked, tool)
+				return "approval_pending", nil
+			}
+			mgr.Call(context.Background(), c, "browser_open", map[string]any{"url": "http://" + host + tc.path}, approve)
+			r := mgr.Call(context.Background(), c, tc.tool, tc.args, approve)
+			time.Sleep(1500 * time.Millisecond)
+			mu.Lock()
+			defer mu.Unlock()
+			if len(posts) != 0 {
+				t.Fatalf("POST chegou ao servidor sem aprovação: %v (resultado %s)", posts, text(r))
+			}
+			if r.Code != "approval_pending" || len(asked) == 0 || asked[len(asked)-1] != "browser_submit" {
+				t.Fatalf("esperava pedido browser_submit: %+v %v", r, asked)
+			}
+		})
+	}
+}
+
+func TestA9_RealChromiumSubresourcesAndRedirects(t *testing.T) {
+	if os.Getenv("BROWSER_E2E") != "1" {
+		t.Skip("defina BROWSER_E2E=1")
+	}
+	var hits int32
+	internal := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&hits, 1)
+		fmt.Fprint(w, "segredo-interno")
+	}))
+	defer internal.Close()
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/redir":
+			http.Redirect(w, r, internal.URL+"/r", http.StatusFound)
+		default:
+			fmt.Fprintf(w, `<html><head><title>pub</title></head><body>
+<img src="%[1]s/img.png"><iframe src="%[1]s/frame"></iframe>
+<script>fetch("%[1]s/fetch").catch(()=>{}); fetch("http://10.0.0.1/x").catch(()=>{}); fetch("http://169.254.169.254/latest").catch(()=>{});</script>
+</body></html>`, internal.URL)
+		}
+	}))
+	defer site.Close()
+	siteAddr := strings.TrimPrefix(site.URL, "http://")
+	driver := newPlaywrightDriver()
+	t.Cleanup(driver.Shutdown)
+	mgr := newBrowserManager(browserManagerOptions{
+		Driver: driver, Home: t.TempDir(), Emit: func(any) {},
+		Lookup: func(ctx context.Context, host string) ([]net.IP, error) {
+			return []net.IP{net.ParseIP("93.184.216.34")}, nil
+		},
+		Dial: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, network, siteAddr)
+		},
+	})
+	t.Cleanup(mgr.Shutdown)
+	c := browserCall{OrgID: "o", AgentID: "ssrf2", RunID: "r", Cfg: browserTurnWire{Enabled: true, Domains: []browserDomain{{Domain: "exemplo.com"}}}}
+	r := mgr.Call(context.Background(), c, "browser_open", map[string]any{"url": "http://www.exemplo.com/"}, nil)
+	if !strings.Contains(text(r), "pub") {
+		t.Fatalf("página pública deveria abrir: %s", text(r))
+	}
+	time.Sleep(1500 * time.Millisecond)
+	mgr.Call(context.Background(), c, "browser_open", map[string]any{"url": "http://www.exemplo.com/redir"}, nil)
+	time.Sleep(500 * time.Millisecond)
+	if n := atomic.LoadInt32(&hits); n != 0 {
+		t.Fatalf("o servidor interno recebeu %d requisições (img, iframe, fetch ou redirect)", n)
+	}
+}
+
+func TestR13_RealChromiumReadMaxChars(t *testing.T) {
+	if os.Getenv("BROWSER_E2E") != "1" {
+		t.Skip("defina BROWSER_E2E=1")
+	}
+	var posts []string
+	var mu sync.Mutex
+	srv := e2eBypassServer(t, &posts, &mu)
+	mgr := e2eManager(t)
+	c := browserCall{OrgID: "o", AgentID: "rd", RunID: "r", Cfg: browserTurnWire{Enabled: true, Domains: []browserDomain{{Domain: "127.0.0.1"}}}}
+	mgr.Call(context.Background(), c, "browser_open", map[string]any{"url": srv.URL + "/long"}, nil)
+	r := mgr.Call(context.Background(), c, "browser_read", map[string]any{"maxChars": 50.0}, nil)
+	if !strings.Contains(text(r), "[truncado]") {
+		t.Fatalf("%s", text(r))
 	}
 }
