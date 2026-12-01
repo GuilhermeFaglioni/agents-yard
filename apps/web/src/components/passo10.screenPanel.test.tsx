@@ -117,6 +117,19 @@ describe('A36 · painel Tela', () => {
     expect(screen.getByText(T('scrWatchOnly'))).toBeTruthy();
   });
 
+  it('A45: usa canControl devolvido por GET /runs/:runId/screen mesmo se a prop diferir', async () => {
+    mount([browser], {
+      canControl: true,
+      api: {
+        runScreen: mock(async () => ({ canControl: false, sessions: [browser] })),
+      },
+    });
+    await screen.findByRole('status', { name: T('scrWaitingFrame') });
+    expect(screen.queryByRole('button', { name: T('scrTake') })).toBeNull();
+    expect(screen.queryByRole('button', { name: T('scrStop') })).toBeNull();
+    expect(screen.getByText(T('scrWatchOnly'))).toBeTruthy();
+  });
+
   it('A36: assumir chama a API, mostra Devolver ao agente e passa a enviar entrada', async () => {
     const { kit, api } = mount([browser]);
     fireEvent.click(await screen.findByRole('button', { name: T('scrTake') }));
