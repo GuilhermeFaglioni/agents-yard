@@ -407,7 +407,7 @@ ou gravar em passo. O hub rejeita `screen.input` sem controle humano ativo daque
 - `PATCH` mesma rota (dono): `{browserEnabled?, desktopEnabled?}`; `PUT …/browser-domains` e
   `PUT …/desktop-apps` (dono, substitutivos). Desktop em plataforma não-macOS → 400
   `desktop_unsupported_platform`; ligar sem permissão é permitido com `warnings:['desktop_permissions_missing']`.
-- `POST …/browser-profile/reset` (dono) → 202; 409 `browser_session_active`, 409 `runner_offline`, 409 `reset_in_progress`.
+- `POST …/browser-profile/reset` (dono) → 202; 409 `browser_session_active`, 409 `runner_offline`, 409 `reset_in_progress`. O resultado chega pelo evento realtime `browser.profile.reset {agentId, ok, code?}` (org); o runner pode recusar com `session_active` por corrida com o 409 do servidor, e a UI mostra o erro.
 - `GET /machines/:machineId/permissions` (membro) e `POST …/permissions/recheck` (dono). Nenhuma rota concede.
 - `GET /runs/:runId/screen` → **`{sessions:[{kind, sessionId, controlledBy:null|{memberId,name}, helpRequested:
   null|{motivo,at}, expiresAt?}]}`** (um run pode ter sessão de navegador e de desktop ao mesmo tempo; **200** com as sessões de desktop **omitidas** para quem não tem direito a vê-las, e lista vazia = sem sessão; **403 `screen_forbidden` só** quando a pessoa não tem acesso à conversa). `GET …/evidence/:id` (R4).
