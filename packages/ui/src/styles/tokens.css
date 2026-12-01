@@ -23,7 +23,7 @@
   /* Texto */
   --ay-fg: #e9ebec;
   --ay-fg-muted: #9ba2a6;
-  --ay-fg-subtle: #687075;
+  --ay-fg-subtle: #8f979b;
 
   /* Acento (argila) */
   --ay-accent: #d38b6c;
@@ -76,7 +76,7 @@
 
   --ay-fg: #1a1d1f;
   --ay-fg-muted: #596064;
-  --ay-fg-subtle: #737a7e;
+  --ay-fg-subtle: #5f666a;
 
   --ay-accent: #b05a36;
   --ay-accent-fg: #ffffff;
@@ -85,7 +85,7 @@
 
   --ay-ok: #2f8a4f;
   --ay-warn: #a06a0a;
-  --ay-danger: #c8453f;
+  --ay-danger: #b3261e;
   --ay-info: #2d6fa8;
 
   --ay-glass: rgba(255, 255, 255, 0.62);

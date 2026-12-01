@@ -3,10 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
 import { ApiError, type ChatApi } from '../chat/api';
 import { createFakeChat } from '../chat/fakes';
 import type { AgentDTO } from '../chat/types';
+import { type AgentsTab, AgentsView } from '../pages/AgentsPage';
 import { createFakeScreenRealtime } from '../screen/fakeScreen';
 import type { BrowserDesktopDTO } from '../screen/types';
 import { Harness, T } from '../testShell';
-import { type AgentsTab, AgentsView } from '../pages/AgentsPage';
 import { AgentBrowserDesktopTab } from './AgentBrowserDesktopTab';
 
 const { act, cleanup, fireEvent, render, waitFor, within } = await import(
@@ -60,7 +60,10 @@ function mount(opts: {
     putBrowserDomains: mock(async () => ({ domains: [] })),
     putDesktopApps: mock(async () => ({ apps: [] })),
     resetBrowserProfile: mock(async () => {}),
-    recheckPermissions: mock(async () => ({ machineId: 'mc1', ...dto().runner })),
+    recheckPermissions: mock(async () => ({
+      machineId: 'mc1',
+      ...dto().runner,
+    })),
     ...opts.api,
   } as unknown as ChatApi;
   render(
@@ -143,13 +146,19 @@ describe('A34 · aba Navegador e desktop', () => {
         desktopEnabled: true,
       }),
     );
-    expect(await screen.findByText(T('bdWarn_desktop_permissions_missing'))).toBeTruthy();
+    expect(
+      await screen.findByText(T('bdWarn_desktop_permissions_missing')),
+    ).toBeTruthy();
   });
 
   it('A34: adiciona domínio normalizado e marca "ações livres" por domínio', async () => {
     const { api } = mount({});
-    const input = (await screen.findByLabelText(T('bdDomainInput'))) as HTMLInputElement;
-    fireEvent.change(input, { target: { value: 'HTTPS://Blog.Exemplo.com/x' } });
+    const input = (await screen.findByLabelText(
+      T('bdDomainInput'),
+    )) as HTMLInputElement;
+    fireEvent.change(input, {
+      target: { value: 'HTTPS://Blog.Exemplo.com/x' },
+    });
     fireEvent.click(screen.getByRole('button', { name: T('bdDomainAdd') }));
     await waitFor(() =>
       expect(api.putBrowserDomains).toHaveBeenCalledWith('o1', 'a3', [
@@ -179,7 +188,7 @@ describe('A34 · aba Navegador e desktop', () => {
     );
     await waitFor(() =>
       expect(api.putBrowserDomains).toHaveBeenLastCalledWith('o1', 'a3', [
-        { domain: 'noticias.exemplo.com', freeActions: false },
+        { domain: 'noticias.exemplo.com', freeActions: true },
       ]),
     );
   });
@@ -227,9 +236,11 @@ describe('A34 · aba Navegador e desktop', () => {
     expect(fs?.hasAttribute('disabled')).toBe(true);
     expect(fs?.textContent).toContain('noticias.exemplo.com');
     expect(
-      (screen.getByRole('switch', {
-        name: T('bdBrowserToggle', { name: 'Renato' }),
-      }) as HTMLButtonElement).disabled,
+      (
+        screen.getByRole('switch', {
+          name: T('bdBrowserToggle', { name: 'Renato' }),
+        }) as HTMLButtonElement
+      ).disabled,
     ).toBe(true);
   });
 
@@ -240,7 +251,9 @@ describe('A34 · aba Navegador e desktop', () => {
     expect(dlg.textContent).toContain('runner browser-install');
     expect(dlg.textContent).toContain('Terminal');
     expect(dlg.textContent).toContain(T('bdGuideHostNote'));
-    const links = [...dlg.querySelectorAll('a')].map((a) => a.getAttribute('href'));
+    const links = [...dlg.querySelectorAll('a')].map((a) =>
+      a.getAttribute('href'),
+    );
     expect(links).toContain(
       'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility',
     );
@@ -251,7 +264,9 @@ describe('A34 · aba Navegador e desktop', () => {
 
   it('A34: "Verificar de novo" chama a rota de reverificação do dono', async () => {
     const { api } = mount({});
-    fireEvent.click(await screen.findByRole('button', { name: T('bdRecheck') }));
+    fireEvent.click(
+      await screen.findByRole('button', { name: T('bdRecheck') }),
+    );
     await waitFor(() => expect(api.recheckPermissions).toHaveBeenCalled());
   });
 });
@@ -259,19 +274,33 @@ describe('A34 · aba Navegador e desktop', () => {
 describe('A35 · limpar perfil', () => {
   it('A35: pede confirmação; cancelar não chama a API; confirmar chama', async () => {
     const { api } = mount({});
-    fireEvent.click(await screen.findByRole('button', { name: T('bdResetBtn') }));
-    const dlg = await screen.findByRole('alertdialog', { name: T('bdResetTitle') });
+    fireEvent.click(
+      await screen.findByRole('button', { name: T('bdResetBtn') }),
+    );
+    const dlg = await screen.findByRole('alertdialog', {
+      name: T('bdResetTitle'),
+    });
     fireEvent.click(within(dlg).getByRole('button', { name: T('cancel') }));
     expect(api.resetBrowserProfile).not.toHaveBeenCalled();
-    fireEvent.click(await screen.findByRole('button', { name: T('bdResetBtn') }));
-    const dlg2 = await screen.findByRole('alertdialog', { name: T('bdResetTitle') });
-    fireEvent.click(within(dlg2).getByRole('button', { name: T('bdResetConfirm') }));
+    fireEvent.click(
+      await screen.findByRole('button', { name: T('bdResetBtn') }),
+    );
+    const dlg2 = await screen.findByRole('alertdialog', {
+      name: T('bdResetTitle'),
+    });
+    fireEvent.click(
+      within(dlg2).getByRole('button', { name: T('bdResetConfirm') }),
+    );
     await waitFor(() =>
       expect(api.resetBrowserProfile).toHaveBeenCalledWith('o1', 'a3'),
     );
   });
 
-  for (const code of ['browser_session_active', 'runner_offline', 'reset_in_progress']) {
+  for (const code of [
+    'browser_session_active',
+    'runner_offline',
+    'reset_in_progress',
+  ]) {
     it(`A35: 409 ${code} mostra a faixa de erro no diálogo`, async () => {
       mount({
         api: {
@@ -280,11 +309,19 @@ describe('A35 · limpar perfil', () => {
           }) as never,
         },
       });
-      fireEvent.click(await screen.findByRole('button', { name: T('bdResetBtn') }));
-      const dlg = await screen.findByRole('alertdialog', { name: T('bdResetTitle') });
-      fireEvent.click(within(dlg).getByRole('button', { name: T('bdResetConfirm') }));
+      fireEvent.click(
+        await screen.findByRole('button', { name: T('bdResetBtn') }),
+      );
+      const dlg = await screen.findByRole('alertdialog', {
+        name: T('bdResetTitle'),
+      });
+      fireEvent.click(
+        within(dlg).getByRole('button', { name: T('bdResetConfirm') }),
+      );
       const alert = await within(document.body).findByRole('alert');
-      expect(alert.textContent).toContain(T(`bdErr_${code}`, { name: 'Renato' }));
+      expect(alert.textContent).toContain(
+        T(`bdErr_${code}`, { name: 'Renato' }),
+      );
     });
   }
 
@@ -303,7 +340,11 @@ describe('A35 · limpar perfil', () => {
       T('bdErr_browser_session_active', { name: 'Renato' }),
     );
     act(() =>
-      kit.emit({ type: 'browser.profile.reset', agentId: 'a3', ok: true } as never),
+      kit.emit({
+        type: 'browser.profile.reset',
+        agentId: 'a3',
+        ok: true,
+      } as never),
     );
     expect(await screen.findByText(T('bdResetDone'))).toBeTruthy();
   });
@@ -312,7 +353,11 @@ describe('A35 · limpar perfil', () => {
     const { kit } = mount({});
     await screen.findByRole('button', { name: T('bdResetBtn') });
     act(() =>
-      kit.emit({ type: 'browser.profile.reset', agentId: 'zz', ok: false } as never),
+      kit.emit({
+        type: 'browser.profile.reset',
+        agentId: 'zz',
+        ok: false,
+      } as never),
     );
     expect(screen.queryByRole('alert')).toBeNull();
   });
@@ -329,14 +374,18 @@ describe('A40 · estados da aba', () => {
       throw new Error('x');
     });
     mount({ api: { browserDesktop: fail as never } });
-    expect((await screen.findByRole('alert')).textContent).toContain(T('bdLoadFailed'));
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      T('bdLoadFailed'),
+    );
     fireEvent.click(screen.getByRole('button', { name: T('retry') }));
     await waitFor(() => expect(fail.mock.calls.length).toBeGreaterThan(1));
   });
 
   it('A40: runner off-line mostra alerta', async () => {
     mount({ data: dto({ runner: runner({ online: false }) }) });
-    expect((await screen.findByRole('alert')).textContent).toContain(T('bdRunnerOffline'));
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      T('bdRunnerOffline'),
+    );
   });
 
   it('A40: Chromium não instalado mostra o comando', async () => {
@@ -360,11 +409,15 @@ describe('A40 · estados da aba', () => {
         }),
       }),
     });
-    expect((await screen.findByRole('alert')).textContent).toContain(T('bdUnsupported'));
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      T('bdUnsupported'),
+    );
     expect(
-      (screen.getByRole('switch', {
-        name: T('bdDesktopToggle', { name: 'Renato' }),
-      }) as HTMLButtonElement).disabled,
+      (
+        screen.getByRole('switch', {
+          name: T('bdDesktopToggle', { name: 'Renato' }),
+        }) as HTMLButtonElement
+      ).disabled,
     ).toBe(true);
   });
 

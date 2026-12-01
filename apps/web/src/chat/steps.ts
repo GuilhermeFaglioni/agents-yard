@@ -14,6 +14,10 @@ export type StepLine = {
   targetChannelId?: string | null;
   /** Passos de memória/skill: só modo, contagem e nome (nunca o texto). */
   data?: Record<string, unknown> | undefined;
+  /** Passo 10: evidência (`screenshot`). */
+  runId?: string;
+  evidenceId?: string | null;
+  hidden?: boolean;
 };
 
 /**
@@ -58,6 +62,18 @@ export function stepLines(steps: StepDTO[]): StepLine[] {
         ok: s.ok ?? true,
         kind: s.kind,
         data: s.data,
+      });
+    } else if (s.kind === 'screenshot') {
+      lines.push({
+        seq: s.seq,
+        name: 'screenshot',
+        summary: s.summary,
+        ok: s.ok ?? true,
+        kind: 'screenshot',
+        data: s.data,
+        runId: s.runId,
+        evidenceId: s.evidenceId ?? null,
+        hidden: s.hidden === true,
       });
     } else if (s.kind === 'final') {
       lines.push({

@@ -9,10 +9,6 @@ const tokens = readFileSync(
 );
 const css = readFileSync(resolve(import.meta.dir, 'screen.css'), 'utf8');
 
-const block = (selector: string) => {
-  const m = new RegExp(`${selector}\\s*\\{([^}]*)\\}`).exec(tokens);
-  return m?.[1] ?? '';
-};
 const tokenOf = (body: string, name: string) =>
   new RegExp(`${name}:\\s*(#[0-9a-fA-F]{6})`).exec(body)?.[1] ?? '';
 const lum = (hex: string) => {
@@ -27,11 +23,16 @@ const ratio = (a: string, b: string) => {
   return ((hi ?? 0) + 0.05) / ((lo ?? 0) + 0.05);
 };
 // dark = primeiro bloco com --ay-bg; light = o do tema claro
-const dark = block(':root');
-const light = /\[data-theme=["']?light["']?\][^{]*\{([^}]*)\}/.exec(tokens)?.[1] ?? '';
+const dark =
+  /:root\[data-theme="dark"\][^{]*\{([^}]*)\}/.exec(tokens)?.[1] ?? '';
+const light =
+  /:root\[data-theme="light"\][^{]*\{([^}]*)\}/.exec(tokens)?.[1] ?? '';
 
 describe('A42 · tokens e CSS', () => {
-  for (const [name, body] of [['escuro', dark], ['claro', light]] as const) {
+  for (const [name, body] of [
+    ['escuro', dark],
+    ['claro', light],
+  ] as const) {
     it(`A42: --ay-fg-subtle ≥ 4.5:1 sobre bg, surface e surface-2 no tema ${name}`, () => {
       const fg = tokenOf(body, '--ay-fg-subtle');
       for (const bg of ['--ay-bg', '--ay-surface', '--ay-surface-2'])
@@ -59,11 +60,15 @@ describe('A42 · tokens e CSS', () => {
 
   it('A42: a barra tem borda de perigo e texto --ay-fg', () => {
     expect(css).toMatch(/\.ay-deskbar\s*\{[^}]*color:\s*var\(--ay-fg\)/s);
-    expect(css).toMatch(/\.ay-deskbar\s*\{[^}]*border-bottom:[^;]*var\(--ay-danger\)/s);
+    expect(css).toMatch(
+      /\.ay-deskbar\s*\{[^}]*border-bottom:[^;]*var\(--ay-danger\)/s,
+    );
   });
 
   it('A42: PT-BR e EN-US têm as mesmas chaves, sem valor vazio', () => {
-    expect(Object.keys(passo10['en-US']).sort()).toEqual(Object.keys(passo10['pt-BR']).sort());
+    expect(Object.keys(passo10['en-US']).sort()).toEqual(
+      Object.keys(passo10['pt-BR']).sort(),
+    );
     for (const lang of ['pt-BR', 'en-US'] as const)
       for (const [k, v] of Object.entries(passo10[lang]))
         expect([k, typeof v === 'string' && v.length > 0]).toEqual([k, true]);

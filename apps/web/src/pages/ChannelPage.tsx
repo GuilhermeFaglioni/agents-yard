@@ -26,10 +26,12 @@ import { ChannelSettings } from '../components/ChannelSettings';
 import { Composer } from '../components/Composer';
 import { MessageList } from '../components/MessageList';
 import { PersonAvatar } from '../components/PersonAvatar';
+import { ScreenPanel } from '../components/ScreenPanel';
 import { TaskActivity } from '../components/TaskActivity';
 import { TaskForm, type TaskFormInitial } from '../components/TaskForm';
 import { agentRulesKey } from '../rules/cache';
 import { ruleErrorKey } from '../rules/errors';
+import { useActiveScreenRun } from '../screen/useActiveScreenRun';
 import {
   PanelToggle,
   SidePanel,
@@ -64,6 +66,7 @@ const TABS = [
   'conversas',
   'tarefas',
   'atividade',
+  'tela',
 ] as const;
 type Tab = (typeof TABS)[number];
 const CHANNEL_TABS: readonly Tab[] = ['tarefa', 'membros', 'config'];
@@ -414,10 +417,28 @@ export function ChannelView({
   const offline = offlineAgents(state, agents);
   const dmTabs = other?.kind === 'agent' ? DM_AGENT_TABS : DM_PERSON_TABS;
   const baseTabs = other ? dmTabs : CHANNEL_TABS;
+  const liveRuns = Object.values(state.runs).filter(
+    (r) => !['done', 'failed', 'canceled'].includes(r.status),
+  );
+  const screenRunId = useActiveScreenRun(
+    api,
+    realtime,
+    orgId,
+    liveRuns.map((r) => r.id),
+  );
+  const screenRun = screenRunId ? state.runs[screenRunId] : undefined;
+  const screenAgent = screenRun
+    ? (allAgents.data ?? []).find((a) => a.id === screenRun.agentId)
+    : undefined;
+  const starter = state.messages.find(
+    (m) => m.id === screenRun?.triggerMessageId,
+  )?.author;
+  const startedByMe = starter?.kind === 'member' && starter.id === memberId;
+  const withScreen = screenRunId ? [...baseTabs, 'tela' as Tab] : baseTabs;
   const validTabs: readonly Tab[] =
-    roConv && !baseTabs.includes('conversas')
-      ? [...baseTabs, 'conversas']
-      : baseTabs;
+    roConv && !withScreen.includes('conversas')
+      ? [...withScreen, 'conversas']
+      : withScreen;
   const convAgent = roConv
     ? (allAgents.data ?? []).find((a) => a.id === roConv.agentId)
     : dmAgent;
@@ -429,6 +450,12 @@ export function ChannelView({
     setTab('conversas');
     panel.setOpen(true);
   };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: só quando a execução com tela muda
+  useEffect(() => {
+    if (!screenRunId) return;
+    setTab('tela');
+    panel.setOpenTransient(true);
+  }, [screenRunId]);
   const shownTab: Tab = validTabs.includes(tab) ? tab : (validTabs[0] as Tab);
   const openPanelTab = (next: Tab) => {
     setTab(next);
@@ -606,6 +633,7 @@ export function ChannelView({
           onRetry={retry}
           onNearTop={loadOlder}
           onDecide={decideApproval}
+          isOwner={isOwner}
           onOpenMcpSettings={() => onManageConnections?.('mcps')}
           onAnswer={answerWithRule}
           onOpenRules={onOpenRules}
@@ -732,6 +760,9 @@ export function ChannelView({
                   { id: 'membros' as const, label: t('panelTabMembers') },
                   { id: 'config' as const, label: t('panelTabConfig') },
                 ]),
+            ...(screenRunId
+              ? [{ id: 'tela' as const, label: t('agentPanelScreen') }]
+              : []),
             ...(roConv && !(other?.kind === 'agent')
               ? [
                   {
@@ -744,7 +775,18 @@ export function ChannelView({
           tab={shownTab}
           onTab={setTab}
         >
-          {shownTab === 'tarefa' ? (
+          {shownTab === 'tela' && screenRunId ? (
+            <ScreenPanel
+              key={screenRunId}
+              api={api}
+              realtime={realtime}
+              orgId={orgId}
+              runId={screenRunId}
+              agentName={screenAgent?.name ?? ''}
+              memberId={memberId}
+              canControl={isOwner || startedByMe}
+            />
+          ) : shownTab === 'tarefa' ? (
             <TaskTab
               api={api}
               orgId={orgId}

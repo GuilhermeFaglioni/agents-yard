@@ -12,6 +12,7 @@ const LIVE = new Set([
   'waiting_approval',
   'waiting_input',
   'waiting_agents',
+  'waiting_human',
 ]);
 
 /** Mensagens com `taskId` (entregues a quem pode ver a tarefa, mesmo sem canal) alimentam o feed; as execuções vêm de `GET /tasks/:id/runs`. */

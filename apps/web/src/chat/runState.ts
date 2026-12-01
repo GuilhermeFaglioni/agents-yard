@@ -3,6 +3,10 @@ import type { RunErrorCode } from './types';
 type Lang = 'pt-BR' | 'en-US';
 
 const texts: Record<RunErrorCode, Record<Lang, string>> = {
+  help_timeout: {
+    'pt-BR': 'Ninguém assumiu o pedido de ajuda a tempo.',
+    'en-US': 'Nobody answered the help request in time.',
+  },
   machine_offline: {
     'pt-BR': 'A máquina do agente está offline.',
     'en-US': "The agent's machine is offline.",
@@ -80,6 +84,7 @@ export function agentStateFor(
     case 'waiting_approval':
     case 'waiting_input':
     case 'waiting_agents':
+    case 'waiting_human':
       return { state: 'waiting', queued: false };
     case 'done':
     case 'failed':

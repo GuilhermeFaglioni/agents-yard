@@ -127,8 +127,11 @@ type Actions = {
   onDecide: (
     id: string,
     decision: 'approve' | 'deny',
-    opts?: { rememberRule: string },
+    opts?: { rememberRule: string } | { validity: '15m' | '1h' | 'run' },
   ) => unknown;
+  /** Passo 10: só o dono decide aprovações de desktop. */
+  isOwner?: boolean | undefined;
+  agentNames?: Record<string, string>;
   onAnswer: (
     id: string,
     answer: string,
@@ -292,6 +295,10 @@ function Row({
                         approval={p.approval}
                         error={actions.cardErrors[p.approval.id]}
                         onDecide={actions.onDecide}
+                        isOwner={actions.isOwner ?? false}
+                        agentName={
+                          actions.agentNames?.[p.approval.agentId] ?? ''
+                        }
                         onOpenMcpSettings={actions.onOpenMcpSettings}
                         onOpenRules={actions.onOpenRules}
                       />
@@ -375,6 +382,7 @@ export function MessageList({
   onSelectTask,
   onOpenMcpSettings,
   onOpenRules,
+  isOwner,
   readOnly = false,
 }: {
   state: ChannelState;
@@ -390,6 +398,7 @@ export function MessageList({
   renderTaskActivity?: Actions['renderTaskActivity'];
   onOpenMcpSettings?: Actions['onOpenMcpSettings'];
   onOpenRules?: Actions['onOpenRules'];
+  isOwner?: boolean | undefined;
   /** Painel de conversa entre agentes: sem ações de mensagem. */
   readOnly?: boolean;
   selectedTaskId?: Actions['selectedTaskId'];
@@ -474,6 +483,10 @@ export function MessageList({
                   renderTaskActivity,
                   onOpenMcpSettings,
                   onOpenRules,
+                  isOwner,
+                  agentNames: Object.fromEntries(
+                    agents.map((a) => [a.id, a.name]),
+                  ),
                 }}
               />
             </Fragment>

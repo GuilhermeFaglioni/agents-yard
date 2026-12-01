@@ -11,8 +11,10 @@ import { useTranslation } from 'react-i18next';
 import { avatarConfig } from '../chat/avatar';
 import { applyDmLive, channelEntries, dmEntries } from '../chat/dm';
 import type { RunDTO } from '../chat/types';
+import { DesktopBarHost } from '../components/DesktopBar';
 import { NewDmModal } from '../components/NewDmModal';
 import { PersonAvatar } from '../components/PersonAvatar';
+import { EvidenceProvider } from '../components/StepsList';
 import { useMigrationConflictNotice } from '../files/migrationConflict';
 import { FileLinkContext, fileHref } from '../files/WorkspaceLinks';
 import { applyTheme, readTheme, THEME_EVENT } from '../lib/theme';
@@ -25,10 +27,10 @@ import {
 import { presenceFromAgents, trackRuns } from '../shell/presence';
 import { Sidebar } from '../shell/Sidebar';
 import { TaskFeedContext } from '../tasks/feedContext';
-import { applyTaskNotification } from '../tasks/taskNotice';
-import { applyTaskRunsEvent } from '../tasks/taskRuns';
 import { tasksKey } from '../tasks/taskCache';
 import { type TaskFeed, trackTaskFeed } from '../tasks/taskFeed';
+import { applyTaskNotification } from '../tasks/taskNotice';
+import { applyTaskRunsEvent } from '../tasks/taskRuns';
 import { usePendingCount } from '../tasks/usePending';
 import { agentsKey, applyTeamEvent, teamsKey } from '../team/teamCache';
 import { useTeamRealtime } from '../team/useTeamRealtime';
@@ -270,6 +272,15 @@ function Layout() {
       <AppShell
         userId={session.user.id}
         onOpenPalette={() => setPalette(true)}
+        banner={
+          <DesktopBarHost
+            api={api}
+            realtime={router.options.context.realtime}
+            orgId={orgId}
+            isOwner={org?.role === 'owner'}
+            agents={agents.data ?? []}
+          />
+        }
         sidebar={({ rail, toggleRail, isMobile, closeDrawer }) => (
           <Sidebar
             userId={session.user.id}
@@ -307,7 +318,14 @@ function Layout() {
       >
         <FileLinkContext.Provider value={(path) => navigate(fileHref(path))}>
           <TaskFeedContext.Provider value={feed}>
-            <Outlet />
+            <EvidenceProvider
+              value={{
+                orgId,
+                canSeeDesktop: org?.role === 'owner' ? true : undefined,
+              }}
+            >
+              <Outlet />
+            </EvidenceProvider>
           </TaskFeedContext.Provider>
         </FileLinkContext.Provider>
       </AppShell>

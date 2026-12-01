@@ -1,3 +1,4 @@
+import type { BrowserDesktopDTO, ScreenSessionDTO } from '../screen/types';
 import type {
   AgentDmDTO,
   AgentDTO,
@@ -445,8 +446,41 @@ export interface ChatApi {
     approvalId: string,
     decision: 'approve' | 'deny',
     /** Passo 9 R10: só com `deny`; grava a negação e a regra de forma atômica. */
-    opts?: { rememberRule?: string },
+    opts?: { rememberRule?: string; validity?: '15m' | '1h' | 'run' },
   ): Promise<ApprovalDTO>;
+  /** Passo 10 (R16): configuração de navegador e desktop do agente. */
+  browserDesktop(orgId: string, agentId: string): Promise<BrowserDesktopDTO>;
+  patchBrowserDesktop(
+    orgId: string,
+    agentId: string,
+    patch: { browserEnabled?: boolean; desktopEnabled?: boolean },
+  ): Promise<BrowserDesktopDTO>;
+  putBrowserDomains(
+    orgId: string,
+    agentId: string,
+    domains: Array<{ domain: string; freeActions: boolean }>,
+  ): Promise<unknown>;
+  putDesktopApps(
+    orgId: string,
+    agentId: string,
+    apps: Array<{ bundleId: string; name: string }>,
+  ): Promise<unknown>;
+  resetBrowserProfile(orgId: string, agentId: string): Promise<void>;
+  recheckPermissions(orgId: string, machineId: string): Promise<unknown>;
+  runScreen(
+    orgId: string,
+    runId: string,
+  ): Promise<{ sessions: ScreenSessionDTO[] }>;
+  screenControl(
+    orgId: string,
+    runId: string,
+    body: { sessionId: string; action: 'take' | 'release' },
+  ): Promise<{ ok: boolean; controlledBy: string | null }>;
+  screenStop(
+    orgId: string,
+    runId: string,
+    body: { sessionId: string },
+  ): Promise<{ ok: boolean; ended: boolean }>;
   /** §7: 409 already_answered | expired. */
   answerQuestion(
     orgId: string,
@@ -955,9 +989,44 @@ export const fetchApi: ChatApi = {
         postJson({
           decision,
           ...(opts?.rememberRule ? { rememberRule: opts.rememberRule } : {}),
+          ...(opts?.validity ? { validity: opts.validity } : {}),
         }),
       )
     ).approval,
+  browserDesktop: (orgId, agentId) =>
+    getJson(`/api/orgs/${orgId}/agents/${agentId}/browser-desktop`),
+  patchBrowserDesktop: (orgId, agentId, patch) =>
+    getJson(
+      `/api/orgs/${orgId}/agents/${agentId}/browser-desktop`,
+      send('PATCH', patch),
+    ),
+  putBrowserDomains: (orgId, agentId, domains) =>
+    getJson(
+      `/api/orgs/${orgId}/agents/${agentId}/browser-desktop/browser-domains`,
+      send('PUT', { domains }),
+    ),
+  putDesktopApps: (orgId, agentId, apps) =>
+    getJson(
+      `/api/orgs/${orgId}/agents/${agentId}/browser-desktop/desktop-apps`,
+      send('PUT', { apps }),
+    ),
+  resetBrowserProfile: async (orgId, agentId) => {
+    await getJson(
+      `/api/orgs/${orgId}/agents/${agentId}/browser-desktop/browser-profile/reset`,
+      send('POST'),
+    );
+  },
+  recheckPermissions: (orgId, machineId) =>
+    getJson(
+      `/api/orgs/${orgId}/machines/${machineId}/permissions/recheck`,
+      send('POST'),
+    ),
+  runScreen: (orgId, runId) =>
+    getJson(`/api/orgs/${orgId}/runs/${runId}/screen`),
+  screenControl: (orgId, runId, body) =>
+    getJson(`/api/orgs/${orgId}/runs/${runId}/screen/control`, postJson(body)),
+  screenStop: (orgId, runId, body) =>
+    getJson(`/api/orgs/${orgId}/runs/${runId}/screen/stop`, postJson(body)),
   answerQuestion: async (orgId, questionId, answer) =>
     (
       await getJson<{ question: QuestionDTO }>(

@@ -10,7 +10,10 @@ export type RunErrorCode =
   | 'protocol'
   | 'empty_reply'
   | 'unknown'
-  | 'stale';
+  | 'stale'
+  | 'help_timeout';
+
+import type { ScreenServerEvent } from '../screen/types';
 
 export type RunStatus =
   | 'queued'
@@ -18,6 +21,7 @@ export type RunStatus =
   | 'waiting_approval'
   | 'waiting_input'
   | 'waiting_agents'
+  | 'waiting_human'
   | 'done'
   | 'failed'
   | 'canceled';
@@ -133,6 +137,9 @@ export type AgentDTO = {
   /** Passo 9 R12: acompanhamento padrão das tarefas do agente (ausente em servidor anterior). */
   defaultFollowUp?: FollowUpMode;
   defaultFollowUpInterval?: FollowUpInterval;
+  /** Passo 10 R1. */
+  browserEnabled?: boolean;
+  desktopEnabled?: boolean;
 };
 
 export type AgentActivity = {
@@ -219,7 +226,11 @@ export type StepDTO = {
     | 'final'
     | 'memory_updated'
     | 'team_memory_updated'
-    | 'skill_used';
+    | 'skill_used'
+    | 'screenshot';
+  /** Passo 10: evidência (`screenshot`); `data.kind` é browser|desktop. */
+  evidenceId?: string | null;
+  hidden?: boolean;
   /** Passos de memória/skill: só modo, contagem e ids, nunca o texto (passo 7 §1). */
   data?: Record<string, unknown>;
   /** Só em passo `message_sent`: destino ("#canal", "@handle" ou nome) e a conversa/mensagem. */
@@ -248,6 +259,9 @@ export type ApprovalDTO = {
   toolName?: string | undefined;
   /** Só em `toolName === 'add_rule'`: o texto exato guardado no pedido (R10); o cartão nunca lê o título. */
   addRule?: { agentId: string; agentName: string; text: string } | undefined;
+  /** Passo 10: só o dono decide aprovações de desktop; `validity` é a escolha da pessoa. */
+  deciderScope?: 'channel' | 'owner' | undefined;
+  validity?: '15m' | '1h' | 'run' | null | undefined;
   status: 'pending' | 'approved' | 'denied' | 'expired';
   decidedBy: { id: string; name: string } | null;
   expiresAt: string;
@@ -687,7 +701,8 @@ export type ServerEvent =
   | RuleEvent
   | RoutineEvent
   | TaskOverdueEvent
-  | ConnectionEvent;
+  | ConnectionEvent
+  | ScreenServerEvent;
 
 export const isSkillEvent = (e: ServerEvent): e is SkillEvent =>
   e.type.startsWith('skill.');

@@ -9,6 +9,11 @@ import { Button } from '../ui/Button';
 import { Switch } from '../ui/Switch';
 import { Tag } from '../ui/Tag';
 import { RuleField } from './RuleField';
+import {
+  DesktopApprovalDialog,
+  isBrowserApproval,
+  isDesktopApproval,
+} from './ScreenApproval';
 
 export function ApprovalCard({
   approval,
@@ -16,14 +21,19 @@ export function ApprovalCard({
   onDecide,
   onOpenMcpSettings,
   onOpenRules,
+  isOwner = false,
+  agentName = '',
 }: {
   approval: ApprovalDTO;
   error?: 'forbidden' | 'failed' | 'ruleLimit' | undefined;
   onDecide: (
     id: string,
     decision: 'approve' | 'deny',
-    opts?: { rememberRule: string },
+    opts?: { rememberRule: string } | { validity: '15m' | '1h' | 'run' },
   ) => unknown;
+  /** Passo 10: só o dono decide o desktop; os demais veem o diálogo desabilitado. */
+  isOwner?: boolean;
+  agentName?: string;
   /** Aprovação de MCP: link "Configurações → MCPs" nos detalhes. */
   onOpenMcpSettings?: (() => void) | undefined;
   /** "Ver regras" depois de negar com "Lembrar como regra": abre a aba Regras do agente. */
@@ -39,6 +49,9 @@ export function ApprovalCard({
   const [wantedRule, setWantedRule] = useState(false);
   const pending = approval.status === 'pending';
   const addRule = parseAddRule(approval);
+  const [dialog, setDialog] = useState(false);
+  const desktop = isDesktopApproval(approval);
+  const browserTool = isBrowserApproval(approval);
   const decide = (d: 'approve' | 'deny', opts?: { rememberRule: string }) => {
     setBusy(true);
     // Volta a habilitar quando a ação termina (inclusive se o reload após 409 falhar).
@@ -49,7 +62,8 @@ export function ApprovalCard({
   };
   const startDeny = () => {
     // pedido add_rule: negar é só não salvar; não há o que "lembrar"
-    if (addRule) return decide('deny');
+    // pedido add_rule e ferramentas de navegador: negar é direto (não há regra a lembrar)
+    if (addRule || browserTool) return decide('deny');
     setRule(
       t('ruleDenyPrefill', {
         what: oneLine(approval.detail || approval.title, 400),
@@ -71,6 +85,8 @@ export function ApprovalCard({
     >
       {pending && <Tag tone="warn">{t('approvalHeading')}</Tag>}
       {addRule && <Tag tone="accent">{t('addRuleBadge')}</Tag>}
+      {desktop && <Tag tone="warn">{t('approvalDesktopBadge')}</Tag>}
+      {browserTool && <Tag tone="accent">{t('approvalBrowserBadge')}</Tag>}
       {mcp && (
         <Tag tone="accent">{t('approvalMcpBadge', { server: mcp.server })}</Tag>
       )}
@@ -87,6 +103,13 @@ export function ApprovalCard({
           </blockquote>
           {pending && <p className="ay-card-more">{t('addRuleNote')}</p>}
         </>
+      ) : desktop ? (
+        <p className="ay-card-detail untrusted">
+          {approval.toolName === 'desktop_session' && (
+            <small>{t('scrReasonUntrusted')} </small>
+          )}
+          {approval.detail}
+        </p>
       ) : mcp ? (
         <p className="ay-card-detail mcp">
           <code>{`${mcp.server} › ${mcp.tool}`}</code>
@@ -103,7 +126,30 @@ export function ApprovalCard({
               : t('actionFailed')}
         </div>
       )}
-      {pending && denying ? (
+      {pending && desktop ? (
+        <>
+          <div className="ay-card-actions">
+            <Button
+              variant="primary"
+              onClick={(e) => {
+                e.currentTarget.focus();
+                setDialog(true);
+              }}
+            >
+              {t('desktopApprovalReview')}
+            </Button>
+          </div>
+          {dialog && (
+            <DesktopApprovalDialog
+              approval={approval}
+              agentName={agentName}
+              isOwner={isOwner}
+              onDecide={onDecide}
+              onClose={() => setDialog(false)}
+            />
+          )}
+        </>
+      ) : pending && denying ? (
         <div className="ay-deny-form">
           <div className="ay-swrow">
             <div>
@@ -207,6 +253,9 @@ export function ApprovalCard({
               ? t('approvalApproved')
               : t('approvalDenied')}
           {who && ` · ${t('byPerson', { name: who })}`}
+          {approval.status === 'approved' &&
+            approval.validity &&
+            ` · ${t(`validity_${approval.validity}`)}`}
         </p>
       )}
       {approval.status === 'denied' && wantedRule && (
