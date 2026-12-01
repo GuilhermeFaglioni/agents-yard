@@ -415,7 +415,7 @@ func runConnectionWithPingInterval(ctx context.Context, conn *websocket.Conn, pi
 					manager.resolveMCP(result)
 				}
 			case "screen.watch", "screen.control", "screen.input", "screen.stop", "browser.help.resolved", "browser.profile.delete", "evidence.stored":
-				handleBrowserFrame(manager.browser, envelope.Type, message.data)
+				routeScreenFrame(manager.browser, manager.desktop, envelope.Type, message.data)
 			case "fs.list", "fs.read", "fs.write", "fs.delete", "fs.mkdir", "fs.move":
 				var request fsOperationFrame
 				if json.Unmarshal(message.data, &request) != nil || request.ID == "" {

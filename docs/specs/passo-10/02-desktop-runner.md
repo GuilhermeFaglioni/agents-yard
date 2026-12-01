@@ -44,7 +44,7 @@ qualquer lugar; os testes reais ficam atrás de `DESKTOP_E2E=1` e são **somente
   `HostApp`, `Permissions`, `ScreenSize` (pontos), `Capture` (JPEG da tela principal), `Frontmost`,
   `WindowOwnerAt(x,y)`, `Focus`, `Click`, `Type`, `Key`, `Scroll`, `ReleaseAll`. Plataforma diferente de `darwin`
   (ou `darwin` sem cgo): toda `desktop_*` devolve `desktop_unsupported_platform`, antes de qualquer outra checagem.
-- **R2 (R14) Permissões e capacidades.** `desktopCapabilities()` devolve `{platform, supported, hostApp?,
+- **R2 (R14) Permissões e capacidades.** `desktopManager.Capabilities()` devolve `{platform, supported, hostApp?,
   accessibility, screenRecording}` com `granted|denied|unknown` (só `granted` libera). O runner reavalia a cada
   30 s **quando há sessão ou espectador** e na entrada de cada chamada; mudança emite `screen.permissions`.
   Sem alguma permissão `granted` a chamada devolve `desktop_permissions_missing` (sem agir). Perdê-la **durante a
@@ -107,7 +107,7 @@ qualquer lugar; os testes reais ficam atrás de `DESKTOP_E2E=1` e são **somente
   ferramentas e emite `screen.ended` (`reason` = o do frame). Não espera a ação terminar; alvo ≤ 1 s.
 - **R14 (R2) Motivos de `screen.ended`.** `stopped_by_user`, `run_ended`, `disabled`, `expired` vêm do
   `screen.stop`; `expired` e `permissions_revoked` também nascem no runner; `error` quando o driver falha de
-  forma irrecuperável (captura/entrada devolvendo erro de plataforma). Um `screen.ended` por sessão.
+  forma irrecuperável (captura/entrada devolvendo erro de plataforma). Um `screen.ended` por sessão. Sessão recém-criada que nunca agiu e é recusada por permissão é descartada sem `screen.ended`.
 - **R15 (R11b) Controle humano.** `screen.control take` responde `screen.control.ack{ok:true}` e daí as chamadas do
   agente devolvem `human_control` até `release`; `screen.input` só é aplicado com controle ativo, é executado fora
   da goroutine de leitura e **nunca** é logado (nem corpo, nem erro). Sem sessão: `ack{ok:false, code:'no_session'}`.
@@ -131,7 +131,7 @@ Fluxo MCP pelo `newDesktopExchange` com um `server` falso. Nada nos testes unit�
 |---|---|---|
 | A12 | Sem `turn.desktop.enabled` não há `desktop_*` no `tools/list` e a chamada devolve `desktop_disabled`; com ele e sem sessão toda chamada (menos `desktop_request_session`, que passa ao servidor) devolve `desktop_session_required` | `TestA12_ToolsList`, `TestA12_SessionRequired` |
 | A13 | `desktop_screenshot|click|type|key|scroll` fazem o efeito no driver, com coordenadas convertidas da imagem para pontos | `TestA13_Effects`, `TestA13_InputValidation`, `TestA13_MinInterval` |
-| A14 | Sem Acessibilidade/Gravação o runner reporta `denied` e recusa; revogação na sessão encerra com `permissions_revoked`; `screen.permissions` ao mudar | `TestA14_Capabilities`, `TestA14_Refuses`, `TestA14_Revoked` |
+| A14 | Sem Acessibilidade/Gravação o runner reporta `denied` e recusa; revogação na sessão encerra com `permissions_revoked`; `screen.permissions` ao mudar; falha fatal do driver encerra com `error` | `TestA14_Capabilities`, `TestA14_Refuses`, `TestA14_Revoked`, `TestA14_PeriodicCheck`, `TestA14_DriverFatal` |
 | A15 | Foco seguro recusa `desktop_type` e tecla imprimível; foco desconhecido recusa; tecla não imprimível não consulta | `TestA15_SecureFocus`, `TestA15_UnknownFocus` |
 | A16 | `cmd+q`, `cmd+space`, `cmd+v`, texto em Terminal, `osascript`, `cmd+w` ×3, Ajustes/Spotlight e tecla de envio geram `desktop_dangerous`; clique em janela de app fora da lista e digitação com app fora da lista → `desktop_app_not_allowed`; Dock → `desktop_dangerous` | `TestA16_DangerousKeys`, `TestA16_DangerousText`, `TestA16_AppAllowlist`, `TestA16_DockRule`, `TestA16_SubmitKeys`, `TestA16_ApprovalFlow` |
 | A17 | `screen.stop` interrompe em ≤ 1 s, cancela a ação e solta teclas e botões | `TestA17_StopImmediate` |
@@ -140,16 +140,16 @@ Fluxo MCP pelo `newDesktopExchange` com um `server` falso. Nada nos testes unit�
 | A20 | Uma sessão por máquina | `TestA20_OneSessionPerMachine` |
 | A21 | Screenshot em bloco de imagem, evidência, recusa com foco seguro | `TestA21_Screenshot`, `TestA21_ScreenshotSensitive`, `TestA21_Evidence` |
 | A22 | Frames: só com espectador, só se mudar, ≤ 2/s, tamanho, marcador sensível | `TestA22_Frames*` |
-| A23 | Controle humano e `screen.input` | `TestA23_HumanControl` |
+| A23 | Controle humano, `screen.input` e roteamento navegador/desktop | `TestA23_HumanControl`, `TestA23_RoutingAndSecrecy` |
 | A24 | Ciclo de vida: shutdown e `enabled=false` | `TestA24_Lifecycle` |
 | A25 | Parser de teclas e lista perigosa (puros) | `TestA25_ParseKeys`, `TestA25_DangerText` |
-| A26 | `hopTracker` por cadeia e `Type` zera a navegação | `TestA26_HopTrackerPerChain` |
+| A26 | `hopTracker` conta por cadeia, não por sessão (`Type` também chama `resetNav`, conferido na revisão) | `TestA26_HopTrackerPerChain` |
 | A27 | Real, somente leitura (`DESKTOP_E2E=1`) | `TestA27_RealReadOnly` |
 
 ## Notas de implementação e pendências para a fatia 03
 
 - O runner já liga `manager.desktop` (`runner/manager.go`) e `screen.*` para o desktop (`runner/client.go`);
-  `PROTOCOL_VERSION` continua 10 e `hello.capabilities` não é enviado (fatia 03 chama `desktopCapabilities()`).
+  `PROTOCOL_VERSION` continua 10 e `hello.capabilities` não é enviado (fatia 03 chama `desktopManager.Capabilities()`).
 - `evidence.stored` precisa de `kind` (`browser|desktop`): as duas numerações de evidência são independentes.
 - Aprovar um clique no Dock/SystemUI **não** inclui um app na lista (o app clicado não é conhecido no runner);
   só o `approvedApps` do turno amplia a lista. Pergunta em aberto para o produto.

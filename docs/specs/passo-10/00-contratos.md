@@ -204,6 +204,9 @@ pedir `browser_submit`. O bloqueio responde 204 e mantém o documento atual (nad
 11. **Resíduo aceito (B10):** a conferência do alvo e o clique não são atômicos num único `evaluate`; o POST
 amarrado ao destino e a conferência dupla reduzem a janela;
 12. o texto da página nunca altera a lista nem as permissões (R10). A aprovação mostra domínio e caminho, sem query.
+13. **Resíduo aceito (dados no caminho):** o portão de GET com query por script (item 8) não cobre dados
+codificados no **caminho** da URL; o risco fica limitado pelo teto de **1024 caracteres** de caminho (item 3) e
+pelo sigilo do contexto, como nos itens 6 e 9.
 
 **R6b — Imagens ao modelo.** `browser_screenshot` e `desktop_screenshot` voltam como **blocos de imagem MCP**
 `{type:'image', data:<base64>, mimeType:'image/jpeg'}`. `runner/mcp.go` hoje converte `content` string em um
