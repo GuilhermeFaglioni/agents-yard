@@ -58,6 +58,13 @@ describe('A42 · tokens e CSS', () => {
     expect(css).toMatch(/:focus-visible[^{]*\{[^}]*2px/s);
   });
 
+  it('A42: no mobile o painel Tela entra no fluxo, abaixo da conversa (não cobre a tela)', () => {
+    const mobile = /@media \(max-width: 767px\)\s*\{([\s\S]*)$/.exec(css)?.[1] ?? '';
+    const rule = /\.ay-sidepanel:has\(\.ay-screen-wrap\)\s*\{([^}]*)\}/.exec(mobile)?.[1] ?? '';
+    expect(rule).toMatch(/position:\s*static/);
+    expect(rule).not.toMatch(/position:\s*fixed/);
+  });
+
   it('A42: a barra tem borda de perigo e texto --ay-fg', () => {
     expect(css).toMatch(/\.ay-deskbar\s*\{[^}]*color:\s*var\(--ay-fg\)/s);
     expect(css).toMatch(

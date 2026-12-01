@@ -241,6 +241,41 @@ describe('A39 · host da barra (carga inicial e eventos)', () => {
     ).toContain(T('deskBarText', { name: 'Renato' }));
   });
 
+  it('A39: snapshot atrasado não ressuscita sessão encerrada por evento durante a carga', async () => {
+    let release: (v: unknown) => void = () => {};
+    const kit = createFakeScreenRealtime();
+    const api = {
+      ...createFakeChat().api,
+      browserDesktop: mock(
+        () =>
+          new Promise((resolve) => {
+            release = resolve;
+          }),
+      ),
+      runScreen: mock(async () => ({ sessions: [] })),
+      screenStop: mock(async () => ({ ok: true, ended: true })),
+    } as unknown as ChatApi;
+    render(
+      <Harness shell={false}>
+        <DesktopBarHost api={api} realtime={kit.realtime} orgId="o1" isOwner agents={agents} />
+      </Harness>,
+    );
+    await waitFor(() => expect(api.browserDesktop).toHaveBeenCalled());
+    act(() =>
+      kit.emit({ type: 'desktop.session.ended', runId: 'r1', agentId: 'a3', sessionId: 's-d', endReason: 'stopped_by_user' } as never),
+    );
+    await act(async () => {
+      release({
+        settings: { browserEnabled: false, desktopEnabled: true, browserProfileResetAt: null },
+        domains: [],
+        apps: [],
+        runner: { online: true, browser: { installed: true }, desktop: { platform: 'darwin', supported: true, accessibility: 'granted', screenRecording: 'granted' } },
+        activeSessions: [{ kind: 'desktop', sessionId: 's-d', runId: 'r1' }],
+      });
+    });
+    expect(screen.queryByRole('status', { name: BAR })).toBeNull();
+  });
+
   it('A39: quem não é dono nem enxerga a sessão no run vê a barra sem Parar', async () => {
     mountHost({ isOwner: false, visible: false });
     const bar = await screen.findByRole('status', { name: BAR });

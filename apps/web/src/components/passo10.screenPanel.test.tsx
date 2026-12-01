@@ -271,6 +271,23 @@ describe('A36 · painel Tela', () => {
   });
 });
 
+describe('A36 · falha ao ligar o canal da tela', () => {
+  for (const code of ['viewer_limit', 'screen_forbidden']) {
+    it(`A36: subscribed ok:false (${code}) mostra erro visível com "Tentar de novo"`, async () => {
+      const { kit } = mount([browser]);
+      await screen.findByRole('status', { name: T('scrWaitingFrame') });
+      act(() => kit.conns[0]?.subscribed({ ok: false, code }));
+      const alert = await screen.findByRole('alert');
+      expect(alert.textContent).toContain(T(`scrSubErr_${code}`));
+      const before = kit.conns.length;
+      fireEvent.click(within(alert).getByRole('button', { name: T('retry') }));
+      await waitFor(() => expect(kit.conns.length).toBe(before + 1));
+      act(() => kit.conns.at(-1)?.subscribed({ ok: true }));
+      await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    });
+  }
+});
+
 describe('A37 · pedido de ajuda', () => {
   const help = {
     ...browser,

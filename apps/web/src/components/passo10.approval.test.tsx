@@ -129,6 +129,14 @@ describe('A38 · atalho perigoso', () => {
     await waitFor(() => expect(onDecide).toHaveBeenCalledWith('ap1', 'approve'));
   });
 
+  it('A38: o motivo/resumo do atalho perigoso também é rotulado como não confiável (cartão e diálogo)', async () => {
+    mount(dangerous, true);
+    expect(document.body.textContent).toContain(T('scrReasonUntrusted'));
+    fireEvent.click(screen.getByRole('button', { name: T('desktopApprovalReview') }));
+    const dlg = await screen.findByRole('dialog');
+    expect(dlg.textContent).toContain(T('scrReasonUntrusted'));
+  });
+
   it('A38: membro vê a variante desabilitada', async () => {
     mount(dangerous, false);
     fireEvent.click(screen.getByRole('button', { name: T('desktopApprovalReview') }));
