@@ -175,7 +175,7 @@ fieldset[disabled] .sg,fieldset[disabled] .sw{opacity:.55;pointer-events:none}
 .deskbar .lim{font-weight:500;color:var(--mut)}
 .deskbar .btn.dan{background:var(--s1);height:32px;min-width:64px}
 :root[data-theme=light]{--dan:#b3261e;--sub:#5f666a} /* propostas: --ay-danger (claro) e --ay-fg-subtle >= 4.5:1 sobre --bg/--s1/--s2 */
-:root,.pv[data-theme=dark]{--sub:#8f979b} /* proposta: --ay-danger do tema claro precisa >= 4.5:1 sobre --s1 */
+:root,.pv[data-theme=dark]{--sub:#8f979b} /* proposta: --ay-fg-subtle, >= 4.5:1 sobre --bg/--s1/--s2 */
 .msgs{padding:20px 24px;display:grid;gap:14px;align-content:start;overflow-y:auto;flex:1;min-height:0}
 .msg{display:flex;gap:10px}.msg .b{background:var(--s1);border:1px solid var(--line);border-radius:12px;padding:8px 12px;font-size:13.5px;max-width:560px}
 .chatgrid{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) minmax(320px,440px)}
@@ -266,7 +266,7 @@ function tab(){
   <div><b>Permissões do macOS</b>${perm('Acessibilidade','Necessária para clicar e digitar',!pm&&!un)}${perm('Gravação de Tela','Necessária para ver a tela',!pm&&!un)}</div>
   <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button class="btn sec2 sm" id="bGd2">Como conceder</button><button class="btn ghost sm">Verificar de novo</button><span class="hint">Runner: <span class="dot ${offl?'dan':'ok'}"></span> ${offl?'off-line':'online · macOS'}</span></div></div>
  </fieldset></div></div>`}
-const frame=(c,label,msg)=>`<div class="screen ${c}"><div class="sh2"><span class="dot ${S.lv==='help'||S.lv==='timeout'?'warn':'work'}"></span><b>Tela</b>${S.lv==='agent'?'<span class="sg" role="tablist" aria-label="Sessões"><button class="on" role="tab" aria-selected="true">Navegador</button><button role="tab" aria-selected="false">Desktop</button></span>':`<span class="tag n">${isDesk()?'Desktop':'Navegador'}</span>`}<span class="sp"></span><span class="mono">~2 fps</span></div>
+const frame=(c,label,msg)=>`<div class="screen ${c}"><div class="sh2"><span class="dot ${S.lv==='help'||S.lv==='timeout'?'warn':'work'}"></span><b>Tela</b>${(S.lv==='agent'&&S.ctl)?'<span class="sg" role="tablist" aria-label="Sessões"><button class="on" role="tab" aria-selected="true">Navegador</button><button role="tab" aria-selected="false">Desktop</button></span>':`<span class="tag n">${isDesk()?'Desktop':'Navegador'}</span>`}<span class="sp"></span><span class="mono">~2 fps</span></div>
  <div class="viewport" role="img" aria-label="Imagem ao vivo da tela de ${AG}">${isDesk()?'':'<div class="url">https://noticias.exemplo.com</div>'}${msg||'Imagem ao vivo (JPEG reduzido)'}<span class="badge tag ${c==='mine'?'':'n'}">${label}</span></div></div>`;
 const isDesk=()=>/desk|expir|permsess|denied|exp-appr/.test(S.lv);
 function deskTxt(){return S.lv==='expiring'?'expira em ≤ 60 s':'12 min restantes'}
