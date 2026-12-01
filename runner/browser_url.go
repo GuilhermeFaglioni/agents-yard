@@ -73,18 +73,18 @@ func decideNav(rawURL string, cfg browserTurnWire, approved map[string]bool) Nav
 	clean := stripQuery(rawURL)
 	for _, d := range cfg.Domains {
 		if domainMatches(host, d.Domain) {
-			return NavVerdict{Kind: "allow", Domain: host, URL: clean}
+			return NavVerdict{Kind: "allow", Domain: host, URL: clean, RawURL: rawURL}
 		}
 	}
 	if approved[host] {
-		return NavVerdict{Kind: "allow", Domain: host, URL: clean}
+		return NavVerdict{Kind: "allow", Domain: host, URL: clean, RawURL: rawURL}
 	}
 	for _, d := range cfg.ApprovedDomains {
 		if strings.EqualFold(d, host) {
-			return NavVerdict{Kind: "allow", Domain: host, URL: clean}
+			return NavVerdict{Kind: "allow", Domain: host, URL: clean, RawURL: rawURL}
 		}
 	}
-	return NavVerdict{Kind: "approval", Code: "approval_pending", Domain: host, URL: clean}
+	return NavVerdict{Kind: "approval", Code: "approval_pending", Domain: host, URL: clean, RawURL: rawURL}
 }
 
 func freeActions(host string, cfg browserTurnWire) bool {

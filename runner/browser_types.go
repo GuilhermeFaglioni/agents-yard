@@ -80,7 +80,8 @@ type NavVerdict struct {
 	Kind   string
 	Code   string
 	Domain string
-	URL    string // sem query nem fragmento
+	URL    string // sem query nem fragmento (para mostrar na aprovação)
+	RawURL string // URL original, para reabrir após a aprovação
 }
 
 type ActionResult struct {
@@ -145,6 +146,9 @@ type LaunchOptions struct {
 
 type BrowserSession interface {
 	SetNavGuard(func(rawURL string) NavVerdict)
+	// SetSubmitPolicy informa se um destino tem "ações livres"; AllowSubmit arma a liberação de POST de navegação.
+	SetSubmitPolicy(free func(rawURL string) bool)
+	AllowSubmit(on bool)
 	Open(ctx context.Context, rawURL string, newTab bool) (ActionResult, error)
 	Resolve(ctx context.Context, target ClickTarget) (ElementInfo, error)
 	ResolveRef(ctx context.Context, ref string) (ElementInfo, error)

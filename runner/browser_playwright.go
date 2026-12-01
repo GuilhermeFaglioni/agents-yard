@@ -28,7 +28,11 @@ func (d *playwrightDriver) start() (*playwright.Playwright, error) {
 	if d.pw != nil {
 		return d.pw, nil
 	}
-	pw, err := playwright.Run(&playwright.RunOptions{SkipInstallBrowsers: true, Stdout: nil, Stderr: nil})
+	dir := driverDir()
+	if !driverReady(dir) {
+		return nil, fmt.Errorf("driver do Playwright não instalado; rode `runner browser-install`")
+	}
+	pw, err := playwright.Run(&playwright.RunOptions{DriverDirectory: dir, SkipInstallBrowsers: true})
 	if err != nil {
 		return nil, err
 	}
@@ -63,15 +67,13 @@ func (d *playwrightDriver) Shutdown() {
 	}
 }
 
-func installBrowser() error {
-	return playwright.Install(&playwright.RunOptions{Browsers: []string{"chromium"}})
-}
-
 type pwSession struct {
 	bctx    playwright.BrowserContext
 	mu      sync.Mutex
 	page    playwright.Page
 	guard   func(string) NavVerdict
+	free    func(string) bool
+	armed   bool
 	blocked *NavVerdict
 }
 
@@ -102,7 +104,7 @@ func (d *playwrightDriver) Launch(ctx context.Context, opts LaunchOptions) (Brow
 		s.page = p
 		s.mu.Unlock()
 		if pages := bctx.Pages(); len(pages) > browserMaxTabs {
-			_ = p.Close()
+			go func() { _ = p.Close() }()
 			s.mu.Lock()
 			s.page = pages[0]
 			s.mu.Unlock()
@@ -118,33 +120,79 @@ func (d *playwrightDriver) Launch(ctx context.Context, opts LaunchOptions) (Brow
 	return s, nil
 }
 
-func (s *pwSession) route(r playwright.Route) {
-	req := r.Request()
-	rawURL := req.URL()
-	scheme := strings.ToLower(strings.SplitN(rawURL, ":", 2)[0])
-	topLevel := req.IsNavigationRequest() && req.Frame() != nil && req.Frame().ParentFrame() == nil
-	if topLevel {
-		s.mu.Lock()
-		guard := s.guard
-		s.mu.Unlock()
-		if guard != nil && scheme != "about" {
-			if v := guard(rawURL); v.Kind != "allow" {
-				s.mu.Lock()
-				s.blocked = &v
-				s.mu.Unlock()
-				_ = r.Abort("blockedbyclient")
-				return
+type routeInput struct {
+	URL, Method string
+	Navigation  bool // requisição de navegação (documento ou frame)
+	TopLevel    bool
+	Guard       func(string) NavVerdict
+	SubmitFree  func(string) bool
+	SubmitArmed bool
+}
+
+type routeVerdict struct {
+	Action  string // continue | abort
+	Blocked *NavVerdict
+}
+
+// decideRoute concentra a política de rede do navegador (testável sem Chromium):
+// navegação de topo passa pelo guarda (sem guarda = fail-closed), e todo POST de navegação,
+// em qualquer frame, exige aprovação de envio, salvo domínio com ações livres.
+func decideRoute(in routeInput) routeVerdict {
+	scheme := strings.ToLower(strings.SplitN(in.URL, ":", 2)[0])
+	if in.Navigation && in.TopLevel {
+		if in.Guard == nil {
+			return routeVerdict{Action: "abort", Blocked: &NavVerdict{Kind: "blocked", Code: "browser_url_blocked"}}
+		}
+		if scheme != "about" {
+			if v := in.Guard(in.URL); v.Kind != "allow" {
+				return routeVerdict{Action: "abort", Blocked: &v}
 			}
 		}
 	} else {
 		switch scheme {
 		case "http", "https", "ws", "wss", "data", "blob", "about":
 		default:
-			_ = r.Abort("blockedbyclient")
-			return
+			return routeVerdict{Action: "abort"}
 		}
 	}
+	if in.Navigation && strings.EqualFold(in.Method, "POST") && !in.SubmitArmed && !(in.SubmitFree != nil && in.SubmitFree(in.URL)) {
+		return routeVerdict{Action: "abort", Blocked: &NavVerdict{Kind: "submit", Domain: hostOf(in.URL), URL: stripQuery(in.URL), RawURL: in.URL}}
+	}
+	return routeVerdict{Action: "continue"}
+}
+
+func (s *pwSession) route(r playwright.Route) {
+	req := r.Request()
+	s.mu.Lock()
+	in := routeInput{
+		URL: req.URL(), Method: req.Method(), Navigation: req.IsNavigationRequest(),
+		Guard: s.guard, SubmitFree: s.free, SubmitArmed: s.armed,
+	}
+	s.mu.Unlock()
+	in.TopLevel = in.Navigation && req.Frame() != nil && req.Frame().ParentFrame() == nil
+	v := decideRoute(in)
+	if v.Action == "abort" {
+		if v.Blocked != nil {
+			s.mu.Lock()
+			s.blocked = v.Blocked
+			s.mu.Unlock()
+		}
+		_ = r.Abort("blockedbyclient")
+		return
+	}
 	_ = r.Continue()
+}
+
+func (s *pwSession) SetSubmitPolicy(free func(string) bool) {
+	s.mu.Lock()
+	s.free = free
+	s.mu.Unlock()
+}
+
+func (s *pwSession) AllowSubmit(on bool) {
+	s.mu.Lock()
+	s.armed = on
+	s.mu.Unlock()
 }
 
 func (s *pwSession) SetNavGuard(g func(string) NavVerdict) {
@@ -199,13 +247,29 @@ func (s *pwSession) Open(ctx context.Context, rawURL string, newTab bool) (Actio
 	return ActionResult{Page: s.pageInfo(p, status)}, nil
 }
 
-const infoJS = `(el) => {
+const sensJS = `const AC = /(^|\s)(current-password|new-password|one-time-code|cc-[a-z-]+)(\s|$)/;
+  const isSens = (el) => {
+    if (!el || !el.tagName) return false;
+    const tag = el.tagName.toLowerCase();
+    const type = (el.getAttribute('type') || '').toLowerCase();
+    const ac = (el.getAttribute('autocomplete') || '').toLowerCase();
+    if (tag === 'input' && type === 'password') return true;
+    if ((tag === 'input' || tag === 'textarea' || tag === 'select') && AC.test(ac)) return true;
+    if (el.isContentEditable) {
+      if (AC.test(ac)) return true;
+      const f = el.closest('form');
+      if (f && f.querySelector('input[type=password]')) return true;
+    }
+    return false;
+  };`
+
+var infoJS = strings.Replace(`(el) => {
+  /*SENS*/
   if (!el) return null;
   const t = el.closest('button,input,a,select,textarea') || el;
   const tag = t.tagName.toLowerCase();
   const type = (t.getAttribute('type') || '').toLowerCase();
-  const ac = (t.getAttribute('autocomplete') || '').toLowerCase();
-  const sensitive = tag === 'input' && (type === 'password' || /(^|\s)(current-password|new-password|one-time-code|cc-[a-z-]+)(\s|$)/.test(ac));
+  const sensitive = isSens(t);
   const form = t.form || t.closest('form');
   let submit = false;
   if (form) {
@@ -219,9 +283,10 @@ const infoJS = `(el) => {
   }
   const fields = form ? Array.from(form.elements).map(e => e.name || e.id).filter(Boolean) : [];
   return {tag, type, sensitive, submit, inForm: !!form, formAction: action, fields};
-}`
+}`, "/*SENS*/", sensJS, 1)
 
-const snapshotJS = `() => {
+var snapshotJS = strings.Replace(`() => {
+  /*SENS*/
   let n = window.__ayN || 0;
   const out = [];
   const sel = 'a,button,input,select,textarea,summary,[role=button],[role=link],[role=textbox],[onclick],[contenteditable=true]';
@@ -234,24 +299,62 @@ const snapshotJS = `() => {
     let ref = el.getAttribute('data-ay-ref');
     if (!ref) { ref = 'e' + (++n); el.setAttribute('data-ay-ref', ref); }
     const tag = el.tagName.toLowerCase();
-    const ac = (el.getAttribute('autocomplete') || '').toLowerCase();
-    const sensitive = tag === 'input' && (type === 'password' || /(^|\s)(current-password|new-password|one-time-code|cc-[a-z-]+)(\s|$)/.test(ac));
+    const sensitive = isSens(el);
     const roles = {a: 'link', button: 'button', select: 'combobox', textarea: 'textbox', summary: 'button'};
     const role = el.getAttribute('role') || roles[tag] || (tag === 'input' ? (['checkbox','radio','submit','button'].includes(type) ? (type === 'submit' ? 'button' : type) : 'textbox') : 'generic');
     const name = (el.getAttribute('aria-label') || (el.labels && el.labels[0] && el.labels[0].innerText) || el.innerText || el.getAttribute('placeholder') || el.getAttribute('title') || el.getAttribute('alt') || el.getAttribute('name') || '').trim().slice(0, 80);
-    const value = sensitive ? '' : ((tag === 'input' || tag === 'textarea' || tag === 'select') && type !== 'submit' ? String(el.value || '').slice(0, 200) : '');
-    out.push({ref, role, name, value, sensitive});
+    let value = '';
+    if (!sensitive && (tag === 'input' || tag === 'textarea' || tag === 'select') && type !== 'submit') value = String(el.value || '').slice(0, 200);
+    if (!sensitive && el.isContentEditable && tag !== 'input' && tag !== 'textarea') value = String(el.innerText || '').slice(0, 200);
+    out.push({ref, role, name: sensitive ? name.slice(0, 40) : name, value, sensitive});
   });
   window.__ayN = n;
   return out;
-}`
+}`, "/*SENS*/", sensJS, 1)
 
-const focusSensitiveJS = `() => {
-  const el = document.activeElement;
-  if (!el || el.tagName.toLowerCase() !== 'input') return false;
-  const type = (el.getAttribute('type') || '').toLowerCase();
-  const ac = (el.getAttribute('autocomplete') || '').toLowerCase();
-  return type === 'password' || /(^|\s)(current-password|new-password|one-time-code|cc-[a-z-]+)(\s|$)/.test(ac);
+var focusSensitiveJS = strings.Replace(`() => {
+  /*SENS*/
+  let el = document.activeElement;
+  for (let i = 0; i < 10 && el; i++) {
+    if (el.shadowRoot && el.shadowRoot.activeElement) { el = el.shadowRoot.activeElement; continue; }
+    if (el.tagName === 'IFRAME' || el.tagName === 'FRAME') {
+      try {
+        const d = el.contentDocument;
+        if (!d) return true;
+        if (d.activeElement && d.activeElement !== d.body) { el = d.activeElement; continue; }
+        return false;
+      } catch (e) { return true; }
+    }
+    break;
+  }
+  return isSens(el);
+}`, "/*SENS*/", sensJS, 1)
+
+// hit-test que atravessa shadow roots e iframes; mode 'flag' diz se não foi possível resolver (fail-closed)
+var hitJS = `([x, y, mode]) => {
+  const hit = (doc, x, y, depth) => {
+    let el = doc.elementFromPoint(x, y);
+    for (let i = 0; i < 12 && el; i++) {
+      if (el.shadowRoot) {
+        const inner = el.shadowRoot.elementFromPoint(x, y);
+        if (inner && inner !== el) { el = inner; continue; }
+      } else if (el.tagName.includes('-') && !el.shadowRoot && el.children.length === 0) {
+        return {el, unresolved: true};
+      }
+      if (el.tagName === 'IFRAME' || el.tagName === 'FRAME') {
+        let d = null;
+        try { d = el.contentDocument; } catch (e) {}
+        if (!d || depth > 4) return {el, unresolved: true};
+        const r = el.getBoundingClientRect();
+        const inner = hit(d, x - r.left - el.clientLeft, y - r.top - el.clientTop, depth + 1);
+        return inner.el ? inner : {el, unresolved: false};
+      }
+      break;
+    }
+    return {el, unresolved: false};
+  };
+  const res = hit(document, x, y, 0);
+  return mode === 'flag' ? res.unresolved : res.el;
 }`
 
 func refSelector(ref string) string {
@@ -291,7 +394,14 @@ func (s *pwSession) Resolve(ctx context.Context, t ClickTarget) (ElementInfo, er
 		h, err = p.GetByText(t.Text).First().ElementHandle(playwright.LocatorElementHandleOptions{Timeout: playwright.Float(5000)})
 	case t.X != nil && t.Y != nil:
 		var jsh playwright.JSHandle
-		jsh, err = p.EvaluateHandle(`([x, y]) => document.elementFromPoint(x, y)`, []float64{*t.X, *t.Y})
+		var flag any
+		if flag, err = p.Evaluate(hitJS, []any{*t.X, *t.Y, "flag"}); err == nil {
+			if unresolved, _ := flag.(bool); unresolved {
+				// não dá para ver o que há sob o clique (iframe de outra origem, shadow DOM fechado): trata como envio
+				return ElementInfo{Tag: "unresolved", Submit: true, InForm: true}, nil
+			}
+			jsh, err = p.EvaluateHandle(hitJS, []any{*t.X, *t.Y, "el"})
+		}
 		if err == nil && jsh != nil {
 			h = jsh.AsElement()
 		}
@@ -354,7 +464,7 @@ func (s *pwSession) Read(ctx context.Context, maxChars int) (ReadResult, error) 
 	p := s.cur()
 	title, _ := p.Title()
 	res := ReadResult{URL: p.URL(), Title: title}
-	body, err := p.Evaluate(`() => document.body ? document.body.innerText : ''`)
+	body, err := p.Evaluate(`(n) => document.body ? document.body.innerText.slice(0, n + 1) : ''`, maxChars)
 	if err != nil {
 		return res, err
 	}

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 type browserManagerOptions struct {
@@ -24,6 +25,7 @@ type browserManagerOptions struct {
 	Emit          func(frame any)
 	AllowLoopback bool // só testes com Chromium real
 	Lookup        lookupFunc
+	Dial          dialFunc
 }
 
 type helpState struct {
@@ -38,26 +40,34 @@ type browserState struct {
 	freeze                map[string]bool
 	freezeStart           time.Time
 	humanControl          bool
-	evidenceSeq           int
 	frameSeq              int
 	hasFrame              bool
 	lastHash              [32]byte
 	lastFrameAt           time.Time
 	lastPlaceholder       bool
+	ready                 chan struct{} // fechado quando o lançamento termina
+	launchErr             *toolResult
+	armedNext             bool
 }
 
 type browserManager struct {
-	opts     browserManagerOptions
-	mu       sync.Mutex
-	states   map[string]*browserState // por agente
-	approved map[string]map[string]bool
-	watching map[string]bool
-	helps    map[string]*helpState
-	evidence map[string]string // runID -> pasta de evidência
-	proxy    *ssrfProxy
-	proxyURL string
-	closed   bool
-	stopLoop context.CancelFunc
+	opts      browserManagerOptions
+	mu        sync.Mutex
+	states    map[string]*browserState // por agente
+	approved  map[string]map[string]bool
+	watching  map[string]bool
+	helps     map[string]*helpState
+	evidence  map[string]string // runID -> pasta de evidência
+	evSeq     map[string]int    // runID -> último número de evidência
+	proxyMu   sync.Mutex
+	qmu       sync.Mutex
+	jobs      []func()
+	working   bool
+	inputHook func()
+	proxy     *ssrfProxy
+	proxyURL  string
+	closed    bool
+	stopLoop  context.CancelFunc
 }
 
 func newBrowserManager(opts browserManagerOptions) *browserManager {
@@ -76,7 +86,7 @@ func newBrowserManager(opts browserManagerOptions) *browserManager {
 	if opts.Emit == nil {
 		opts.Emit = func(any) {}
 	}
-	return &browserManager{opts: opts, states: map[string]*browserState{}, approved: map[string]map[string]bool{}, watching: map[string]bool{}, helps: map[string]*helpState{}, evidence: map[string]string{}}
+	return &browserManager{opts: opts, states: map[string]*browserState{}, approved: map[string]map[string]bool{}, watching: map[string]bool{}, helps: map[string]*helpState{}, evidence: map[string]string{}, evSeq: map[string]int{}}
 }
 
 // Start roda o relógio de ociosidade e a produção de frames.
@@ -105,11 +115,19 @@ func (m *browserManager) Capabilities() browserCapabilities {
 	return browserCapabilities{Installed: installed, Version: version}
 }
 
+func safeID(id string) bool { return safeAgentID.MatchString(id) && id != "." && id != ".." }
+
 func (m *browserManager) ProfileDir(orgID, agentID string) string {
+	if !safeID(orgID) || !safeID(agentID) {
+		return ""
+	}
 	return filepath.Join(m.opts.Home, "orgs", orgID, "agents", agentID, "browser-profile")
 }
 
 func (m *browserManager) EvidencePath(orgID, agentID, runID string, seq int) string {
+	if !safeID(orgID) || !safeID(agentID) || !safeID(runID) {
+		return ""
+	}
 	return filepath.Join(m.opts.Home, "orgs", orgID, "agents", agentID, "evidence", runID, fmt.Sprintf("%d.jpg", seq))
 }
 
@@ -148,10 +166,12 @@ func errResult(code, message string) toolResult {
 }
 
 func (m *browserManager) ensureProxy() (string, error) {
+	m.proxyMu.Lock()
+	defer m.proxyMu.Unlock()
 	if m.proxyURL != "" {
 		return m.proxyURL, nil
 	}
-	p := newSSRFProxy(m.opts.Lookup, nil)
+	p := newSSRFProxy(m.opts.Lookup, m.opts.Dial)
 	p.allowLoopback = m.opts.AllowLoopback
 	u, err := p.Start()
 	if err != nil {
@@ -213,50 +233,101 @@ func (m *browserManager) guardFor(c browserCall) func(string) NavVerdict {
 }
 
 func (m *browserManager) acquire(c browserCall, open bool) (*browserState, *toolResult) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.closed {
-		r := errResult("browser_closed", "o runner está encerrando")
+	if !safeID(c.OrgID) || !safeID(c.AgentID) || !safeID(c.RunID) {
+		r := errResult("invalid_input", "identificação inválida")
 		return nil, &r
 	}
-	st := m.states[c.AgentID]
-	if st != nil && st.runID != c.RunID {
-		r := errResult("browser_busy", "outra execução deste agente usa o navegador; tente de novo depois")
-		return nil, &r
-	}
-	if st == nil {
+	for {
+		m.mu.Lock()
+		if m.closed {
+			m.mu.Unlock()
+			r := errResult("browser_closed", "o runner está encerrando")
+			return nil, &r
+		}
+		st := m.states[c.AgentID]
+		if st != nil && st.runID != c.RunID {
+			m.mu.Unlock()
+			r := errResult("browser_busy", "outra execução deste agente usa o navegador; tente de novo depois")
+			return nil, &r
+		}
+		if st != nil && st.ready != nil {
+			ready := st.ready
+			m.mu.Unlock()
+			<-ready
+			continue
+		}
+		if st != nil {
+			if st.launchErr != nil {
+				m.mu.Unlock()
+				return nil, st.launchErr
+			}
+			st.clearFreeze("approval", m.opts.Now())
+			st.touch(m.opts.Now())
+			m.mu.Unlock()
+			m.configure(st, c)
+			return st, nil
+		}
 		if !open {
+			m.mu.Unlock()
 			r := errResult("browser_no_session", "abra uma página com browser_open primeiro")
 			return nil, &r
 		}
-		if installed, _ := m.opts.Driver.Installed(); !installed {
-			r := errResult("browser_not_installed", "Chromium não instalado; rode `runner browser-install`")
-			return nil, &r
-		}
-		proxyURL, err := m.ensureProxy()
-		if err != nil {
-			r := errResult("browser_error", "não foi possível iniciar o proxy local")
-			return nil, &r
-		}
-		ctx := c.Ctx
-		if ctx == nil {
-			ctx = context.Background()
-		}
-		sess, err := m.opts.Driver.Launch(ctx, LaunchOptions{ProfileDir: m.ProfileDir(c.OrgID, c.AgentID), ProxyURL: proxyURL})
-		if err != nil {
-			r := errResult("browser_error", "não foi possível abrir o navegador")
-			return nil, &r
-		}
-		st = &browserState{agentID: c.AgentID, orgID: c.OrgID, runID: c.RunID, sess: sess, freeze: map[string]bool{}, lastActive: m.opts.Now()}
+		// reserva a sessão sob o lock e lança fora dele
+		st = &browserState{agentID: c.AgentID, orgID: c.OrgID, runID: c.RunID, freeze: map[string]bool{}, lastActive: m.opts.Now(), ready: make(chan struct{})}
 		m.states[c.AgentID] = st
-		if h := m.helps[c.RunID]; h != nil && h.outcome == "" {
-			st.setFreeze("help", m.opts.Now())
+		m.mu.Unlock()
+		fail := m.launch(st, c)
+		m.mu.Lock()
+		ready := st.ready
+		st.ready = nil
+		if fail != nil {
+			st.launchErr = fail
+			if m.states[c.AgentID] == st {
+				delete(m.states, c.AgentID)
+			}
 		}
+		m.mu.Unlock()
+		close(ready)
+		if fail != nil {
+			return nil, fail
+		}
+		m.configure(st, c)
+		return st, nil
 	}
-	st.clearFreeze("approval", m.opts.Now())
-	st.touch(m.opts.Now())
+}
+
+func (m *browserManager) launch(st *browserState, c browserCall) *toolResult {
+	if installed, _ := m.opts.Driver.Installed(); !installed {
+		r := errResult("browser_not_installed", "Chromium não instalado; rode `runner browser-install`")
+		return &r
+	}
+	proxyURL, err := m.ensureProxy()
+	if err != nil {
+		r := errResult("browser_error", "não foi possível iniciar o proxy local")
+		return &r
+	}
+	ctx := c.Ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	sess, err := m.opts.Driver.Launch(ctx, LaunchOptions{ProfileDir: m.ProfileDir(c.OrgID, c.AgentID), ProxyURL: proxyURL})
+	if err != nil {
+		r := errResult("browser_error", "não foi possível abrir o navegador")
+		return &r
+	}
+	m.mu.Lock()
+	st.sess = sess
+	if h := m.helps[c.RunID]; h != nil && h.outcome == "" {
+		st.setFreeze("help", m.opts.Now())
+	}
+	m.mu.Unlock()
+	return nil
+}
+
+func (m *browserManager) configure(st *browserState, c browserCall) {
 	st.sess.SetNavGuard(m.guardFor(c))
-	return st, nil
+	cfg := c.Cfg
+	st.sess.SetSubmitPolicy(func(raw string) bool { return freeActions(hostOf(raw), cfg) })
 }
 
 // Call executa uma ferramenta browser_*.
@@ -272,7 +343,7 @@ func (m *browserManager) Call(ctx context.Context, c browserCall, name string, a
 		st := m.states[c.AgentID]
 		m.mu.Unlock()
 		if st != nil && st.runID == c.RunID {
-			m.closeState(st, "run_ended")
+			m.closeState(st, "closed_by_agent")
 		} else if st != nil {
 			return errResult("browser_busy", "outra execução deste agente usa o navegador")
 		}
@@ -287,6 +358,14 @@ func (m *browserManager) Call(ctx context.Context, c browserCall, name string, a
 	if fail != nil {
 		return *fail
 	}
+	m.mu.Lock()
+	armed := st.armedNext
+	st.armedNext = false
+	m.mu.Unlock()
+	if armed {
+		st.sess.AllowSubmit(true)
+	}
+	defer st.sess.AllowSubmit(false)
 	var res toolResult
 	switch name {
 	case "browser_open":
@@ -371,7 +450,7 @@ func (m *browserManager) gateNav(ctx context.Context, c browserCall, v NavVerdic
 		r := pendingResult()
 		return &r
 	default:
-		r := errResult("browser_domain_not_approved", "domínio "+v.Domain+" não aprovado")
+		r := errResult("browser_domain_not_approved", "domínio não aprovado")
 		return &r
 	}
 }
@@ -389,6 +468,7 @@ func (m *browserManager) gateSubmit(ctx context.Context, c browserCall, st *brow
 	}
 	host := hostOf(action)
 	if freeActions(host, c.Cfg) {
+		st.sess.AllowSubmit(true)
 		return nil
 	}
 	fields := info.FieldNames
@@ -401,6 +481,7 @@ func (m *browserManager) gateSubmit(ctx context.Context, c browserCall, st *brow
 	}
 	switch status {
 	case "approved":
+		st.sess.AllowSubmit(true)
 		return nil
 	case "approval_pending":
 		r := pendingResult()
@@ -427,11 +508,14 @@ func (m *browserManager) afterAction(ctx context.Context, c browserCall, st *bro
 	if res.Blocked == nil {
 		return formatPage(res)
 	}
+	if res.Blocked.Kind == "submit" {
+		return m.afterBlockedSubmit(ctx, st, *res.Blocked, approve)
+	}
 	if fail := m.gateNav(ctx, c, *res.Blocked, approve); fail != nil {
 		return *fail
 	}
 	// aprovado: refaz a navegação que foi abortada
-	reopened, err := st.sess.Open(ctx, res.Blocked.URL, false)
+	reopened, err := st.sess.Open(ctx, res.Blocked.RawURL, false)
 	if err != nil {
 		return errResult("browser_error", "falha ao navegar")
 	}
@@ -439,6 +523,37 @@ func (m *browserManager) afterAction(ctx context.Context, c browserCall, st *bro
 		return errResult("browser_domain_not_approved", "domínio não aprovado")
 	}
 	return formatPage(reopened)
+}
+
+// afterBlockedSubmit trata um POST de navegação abortado (ex.: form.submit() por JS ou envio dentro de iframe).
+func (m *browserManager) afterBlockedSubmit(ctx context.Context, st *browserState, v NavVerdict, approve approvalFunc) toolResult {
+	status, fail := m.askApproval(ctx, approve, "browser_submit", map[string]any{"domain": v.Domain, "formAction": v.URL, "fields": []string{}})
+	if fail != nil {
+		return *fail
+	}
+	switch status {
+	case "approved":
+		m.mu.Lock()
+		st.armedNext = true
+		m.mu.Unlock()
+		return textResult("Envio aprovado. Repita a ação para concluí-lo.")
+	case "approval_pending":
+		return pendingResult()
+	default:
+		return errResult("browser_submit_not_approved", "envio de formulário não aprovado")
+	}
+}
+
+func sameTarget(a, b ElementInfo) bool {
+	if a.Tag != b.Tag || a.Submit != b.Submit || a.InForm != b.InForm || a.FormAction != b.FormAction || a.Sensitive != b.Sensitive || len(a.FieldNames) != len(b.FieldNames) {
+		return false
+	}
+	for i := range a.FieldNames {
+		if a.FieldNames[i] != b.FieldNames[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func (m *browserManager) toolOpen(ctx context.Context, c browserCall, st *browserState, args map[string]any, approve approvalFunc) toolResult {
@@ -496,6 +611,10 @@ func (m *browserManager) toolClick(ctx context.Context, c browserCall, st *brows
 			return *fail
 		}
 	}
+	// o alvo pode mudar entre o portão e a ação: confere de novo antes de agir
+	if again, err := st.sess.Resolve(ctx, target); err != nil || !sameTarget(info, again) {
+		return errResult("browser_target_changed", "a página mudou antes do clique; leia a página e tente de novo")
+	}
 	res, err := st.sess.Click(ctx, target)
 	if err != nil {
 		return errResult("browser_error", "falha ao clicar")
@@ -508,7 +627,7 @@ func (m *browserManager) toolType(ctx context.Context, c browserCall, st *browse
 	if ref == "" {
 		return errResult("invalid_input", "ref é obrigatório")
 	}
-	if len(text) > browserMaxTypeText {
+	if utf8.RuneCountInString(text) > browserMaxTypeText {
 		return errResult("invalid_input", "text excede 4000 caracteres")
 	}
 	info, err := st.sess.ResolveRef(ctx, ref)
@@ -524,6 +643,9 @@ func (m *browserManager) toolType(ctx context.Context, c browserCall, st *browse
 		if fail := m.gateSubmit(ctx, c, st, info, approve); fail != nil {
 			return *fail
 		}
+	}
+	if again, err := st.sess.ResolveRef(ctx, ref); err != nil || !sameTarget(info, again) {
+		return errResult("browser_target_changed", "a página mudou antes de digitar; leia a página e tente de novo")
 	}
 	res, err := st.sess.Type(ctx, ref, text, submit)
 	if err != nil {
@@ -614,8 +736,8 @@ func (m *browserManager) toolScreenshot(ctx context.Context, st *browserState, a
 		return errResult("screenshot_too_large", "a captura excede 1 MiB")
 	}
 	m.mu.Lock()
-	st.evidenceSeq++
-	seq := st.evidenceSeq
+	m.evSeq[st.runID]++
+	seq := m.evSeq[st.runID]
 	path := m.EvidencePath(st.orgID, st.agentID, st.runID, seq)
 	m.evidence[st.runID] = filepath.Dir(path)
 	m.mu.Unlock()
@@ -692,8 +814,12 @@ func (m *browserManager) toolWaitHuman(ctx context.Context, st *browserState, ar
 		delete(m.helps, st.runID)
 		m.mu.Unlock()
 		status := "released"
-		if h.outcome != "resolved" {
+		switch h.outcome {
+		case "resolved":
+		case "cancelled", "timeout":
 			status = "cancelled"
+		default:
+			status = "still_waiting"
 		}
 		return textResult(fmt.Sprintf(`{"status":%q}`, status))
 	case <-timer.C:
@@ -707,6 +833,10 @@ func (m *browserManager) toolWaitHuman(ctx context.Context, st *browserState, ar
 func (m *browserManager) HelpRequested(agentID, runID string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if prev := m.helps[runID]; prev != nil && prev.outcome == "" {
+		prev.outcome = "superseded"
+		close(prev.done)
+	}
 	m.helps[runID] = &helpState{done: make(chan struct{})}
 	if st := m.states[agentID]; st != nil {
 		st.setFreeze("help", m.opts.Now())
@@ -735,8 +865,11 @@ func (m *browserManager) closeState(st *browserState, reason string) {
 		return
 	}
 	delete(m.states, st.agentID)
+	sess := st.sess
 	m.mu.Unlock()
-	_ = st.sess.Close()
+	if sess != nil {
+		_ = sess.Close()
+	}
 	if reason != "" {
 		m.opts.Emit(screenEndedOut{Type: "screen.ended", RunID: st.runID, SessionKind: "browser", Reason: reason, EndedAt: m.opts.Now().UTC().Format(time.RFC3339)})
 	}
@@ -767,6 +900,8 @@ func (m *browserManager) RunEnded(runID string) {
 	delete(m.approved, runID)
 	delete(m.watching, runID)
 	delete(m.helps, runID)
+	delete(m.evidence, runID)
+	delete(m.evSeq, runID)
 	m.mu.Unlock()
 }
 
@@ -775,7 +910,7 @@ func (m *browserManager) Sweep() {
 	m.mu.Lock()
 	var idle []*browserState
 	for _, st := range m.states {
-		if len(st.freeze) == 0 && now.Sub(st.lastActive) >= m.opts.IdleTimeout {
+		if st.sess != nil && len(st.freeze) == 0 && now.Sub(st.lastActive) >= m.opts.IdleTimeout {
 			idle = append(idle, st)
 		}
 	}
@@ -803,7 +938,9 @@ func (m *browserManager) Shutdown() {
 	proxy := m.proxy
 	m.mu.Unlock()
 	for _, st := range states {
-		_ = st.sess.Close()
+		if st.sess != nil {
+			_ = st.sess.Close()
+		}
 	}
 	if proxy != nil {
 		proxy.Close()
@@ -829,7 +966,7 @@ func (m *browserManager) Tick() {
 	m.mu.Lock()
 	var list []*browserState
 	for _, st := range m.states {
-		if m.watching[st.runID] {
+		if m.watching[st.runID] && st.sess != nil {
 			list = append(list, st)
 		}
 	}
@@ -839,37 +976,55 @@ func (m *browserManager) Tick() {
 	}
 }
 
+func (m *browserManager) current(st *browserState) bool {
+	return m.states[st.agentID] == st && st.sess != nil
+}
+
+func (m *browserManager) placeholderFrame(st *browserState, now time.Time) {
+	m.mu.Lock()
+	if !m.current(st) || st.lastPlaceholder {
+		m.mu.Unlock()
+		return
+	}
+	st.frameSeq++
+	st.hasFrame, st.lastPlaceholder, st.lastFrameAt = true, true, now
+	frame := screenFrameOut{Type: "screen.frame", RunID: st.runID, SessionKind: "browser", Seq: st.frameSeq, TS: now.UnixMilli(), Mime: "image/jpeg", Placeholder: "sensitive_focus"}
+	m.mu.Unlock()
+	m.opts.Emit(frame)
+}
+
 func (m *browserManager) frame(st *browserState) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	now := m.opts.Now()
 	m.mu.Lock()
-	since := now.Sub(st.lastFrameAt)
-	hasFrame := st.hasFrame
+	if !m.current(st) {
+		m.mu.Unlock()
+		return
+	}
+	hasFrame, since := st.hasFrame, now.Sub(st.lastFrameAt)
 	m.mu.Unlock()
 	if hasFrame && since < frameMinInterval {
 		return
 	}
-	sensitive := st.sess.FocusSensitive(ctx)
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if sensitive {
-		if st.lastPlaceholder {
-			return
-		}
-		st.frameSeq++
-		st.hasFrame, st.lastPlaceholder, st.lastFrameAt = true, true, now
-		m.opts.Emit(screenFrameOut{Type: "screen.frame", RunID: st.runID, SessionKind: "browser", Seq: st.frameSeq, TS: now.UnixMilli(), Mime: "image/jpeg", Placeholder: "sensitive_focus"})
+	if st.sess.FocusSensitive(ctx) {
+		m.placeholderFrame(st, now)
 		return
 	}
-	m.mu.Unlock()
 	raw, err := st.sess.Screenshot(ctx, false, 80)
-	m.mu.Lock()
 	if err != nil {
 		return
 	}
+	// o foco pode ter ido para um campo sensível durante a captura
+	if st.sess.FocusSensitive(ctx) {
+		m.placeholderFrame(st, now)
+		return
+	}
 	hash := sha256.Sum256(raw)
-	if st.hasFrame && !st.lastPlaceholder && hash == st.lastHash && now.Sub(st.lastFrameAt) < frameKeepAlive {
+	m.mu.Lock()
+	unchanged := st.hasFrame && !st.lastPlaceholder && hash == st.lastHash && now.Sub(st.lastFrameAt) < frameKeepAlive
+	m.mu.Unlock()
+	if unchanged {
 		return
 	}
 	var data []byte
@@ -887,13 +1042,23 @@ func (m *browserManager) frame(st *browserState) {
 	if data == nil {
 		return // não cabe: descarta
 	}
+	m.mu.Lock()
+	if !m.current(st) {
+		m.mu.Unlock()
+		return
+	}
 	st.frameSeq++
 	st.hasFrame, st.lastPlaceholder, st.lastHash, st.lastFrameAt = true, false, hash, now
-	m.opts.Emit(screenFrameOut{Type: "screen.frame", RunID: st.runID, SessionKind: "browser", Seq: st.frameSeq, TS: now.UnixMilli(), Width: w, Height: h, Mime: "image/jpeg", Data: base64.StdEncoding.EncodeToString(data)})
+	frame := screenFrameOut{Type: "screen.frame", RunID: st.runID, SessionKind: "browser", Seq: st.frameSeq, TS: now.UnixMilli(), Width: w, Height: h, Mime: "image/jpeg", Data: base64.StdEncoding.EncodeToString(data)}
+	m.mu.Unlock()
+	m.opts.Emit(frame)
 }
 
 func (m *browserManager) Control(runID, sessionID, action, memberID string) {
 	st := m.byRun(runID)
+	if st != nil && st.sess == nil {
+		st = nil
+	}
 	ack := screenControlAck{Type: "screen.control.ack", RunID: runID, Action: action}
 	if st == nil || (action != "take" && action != "release") {
 		ack.Code = "no_session"
@@ -918,7 +1083,7 @@ func (m *browserManager) Control(runID, sessionID, action, memberID string) {
 // Input aplica `screen.input`; sem controle humano ativo é descartado. Nunca registra o conteúdo.
 func (m *browserManager) Input(runID string, in ScreenInput) {
 	st := m.byRun(runID)
-	if st == nil {
+	if st == nil || st.sess == nil {
 		return
 	}
 	m.mu.Lock()
@@ -970,4 +1135,47 @@ func (m *browserManager) EvidenceStored(runID string, seq int, evidenceID string
 	}
 	body, _ := json.Marshal(map[string]any{"evidenceId": evidenceID, "ok": ok, "code": code})
 	_ = os.WriteFile(filepath.Join(dir, fmt.Sprintf("%d.json", seq)), body, 0o600)
+}
+
+// enqueue roda trabalho fora da goroutine que lê o websocket, mantendo a ordem de chegada.
+func (m *browserManager) enqueue(fn func()) {
+	m.qmu.Lock()
+	m.jobs = append(m.jobs, fn)
+	start := !m.working
+	m.working = true
+	m.qmu.Unlock()
+	if !start {
+		return
+	}
+	go func() {
+		for {
+			m.qmu.Lock()
+			if len(m.jobs) == 0 {
+				m.working = false
+				m.qmu.Unlock()
+				return
+			}
+			job := m.jobs[0]
+			m.jobs = m.jobs[1:]
+			m.qmu.Unlock()
+			job()
+		}
+	}()
+}
+
+// Flush espera o que já está na fila (testes e encerramento).
+func (m *browserManager) Flush() {
+	done := make(chan struct{})
+	m.enqueue(func() { close(done) })
+	<-done
+}
+
+// InputAsync enfileira `screen.input`; o conteúdo nunca é registrado.
+func (m *browserManager) InputAsync(runID string, in ScreenInput) {
+	m.enqueue(func() {
+		if hook := m.inputHook; hook != nil {
+			hook()
+		}
+		m.Input(runID, in)
+	})
 }

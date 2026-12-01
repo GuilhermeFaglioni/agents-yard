@@ -114,7 +114,7 @@ func handleBrowserFrame(mgr *browserManager, frameType string, data []byte) {
 			ScreenInput
 		}
 		if json.Unmarshal(data, &f) == nil {
-			mgr.Input(f.RunID, f.ScreenInput)
+			mgr.InputAsync(f.RunID, f.ScreenInput)
 		}
 	case "screen.stop":
 		var f struct {
@@ -139,7 +139,7 @@ func handleBrowserFrame(mgr *browserManager, frameType string, data []byte) {
 			AgentID   string `json:"agentId"`
 		}
 		if json.Unmarshal(data, &f) == nil {
-			mgr.ProfileDelete(f.RequestID, f.AgentID)
+			mgr.enqueue(func() { mgr.ProfileDelete(f.RequestID, f.AgentID) })
 		}
 	case "evidence.stored":
 		var f struct {

@@ -61,8 +61,15 @@ não confiável, produz frames ao vivo e fecha a sessão por ociosidade.
   `screen.control.ack`; `screen.input` só é aplicado com controle ativo e nunca é logado; `release` descongela.
 - **R13 Perfil.** Perfil em `<home>/orgs/<org>/agents/<agent>/browser-profile`, persistente por agente.
   `browser.profile.delete` fecha a sessão, apaga o perfil e responde `browser.profile.deleted`.
-- **R14 Instalação.** `runner browser-install` instala o Chromium do playwright-go.
-  `browserCapabilities()` informa `installed`.
+- **R14 Instalação.** `runner browser-install` monta o driver (tarball npm `playwright-core@1.57.0` com sha512
+  fixado; Node do sistema ≥ 18 ou o tarball oficial v22.12.0 com SHA-256 fixado) e instala o Chromium; divergência
+  de checksum falha fechado. `browserCapabilities()` informa `installed`.
+- **R15 (revisão) POST de navegação.** Todo POST de navegação em qualquer frame exige `browser_submit`; sem guarda
+  de navegação o runner recusa (fail-closed); o hit-test de `x,y` atravessa iframes e shadow DOM e, sem
+  resolver, trata como envio. Entre o portão e a ação o alvo é conferido de novo (`browser_target_changed`).
+- **R16 (revisão) Robustez.** Evidência numerada por run; `m.mu` nunca preso em lançamento do Chromium nem em
+  `Emit`; `screen.input` e `browser.profile.delete` saem da goroutine de leitura; ids validados; `browser_close`
+  emite `closed_by_agent`; túneis CONNECT fecham com o proxy.
 
 ## Seams de teste
 
@@ -91,17 +98,8 @@ não confiável, produz frames ao vivo e fecha a sessão por ociosidade.
 
 ## Notas de implementação e pendências para a fatia 03
 
-- `PROTOCOL_VERSION` continua 10 no runner e `hello.capabilities` não é enviado: o bump e o recebimento ficam
-  com a fatia 03. O runner já expõe `browserManager.Capabilities()`.
-- O runner trata os frames `screen.watch|control|input|stop`, `browser.help.resolved`,
-  `browser.profile.delete` e `evidence.stored`, e emite `screen.frame|ended|control.ack` e
-  `browser.profile.deleted`.
-- As chamadas `browser_*` rodam no runner e não passam pelo servidor: a criação de `screen_sessions` no
-  "primeiro `mcp.call browser_*`" (A33c) e o envio da imagem de evidência (`mcp.result.images`) precisam de um
-  gancho definido na fatia 03 (pergunta em aberto).
-- A frase de system prompt do R10 e a pasta de evidência por tarefa (`tasks/<rootTaskId-12>/evidence/`) dependem
-  de dados do turno que o servidor ainda não envia; hoje a evidência vai para
-  `orgs/<org>/agents/<agent>/evidence/<runId>/`.
-- Instalação: o playwright-go 1.57 baixa o driver de CDNs que hoje respondem 404/400. O teste real foi rodado
-  com o driver montado à mão em `~/Library/Caches/ms-playwright-go/1.57.0` (pacote `playwright-core@1.57.0` e
-  `node`). Rodar com `BROWSER_E2E=1 go test -run 'Real|A9_Real' ./runner`.
+- `PROTOCOL_VERSION` continua 10 no runner e `hello.capabilities` não é enviado (fatia 03).
+- O que o servidor precisa para fechar a fatia (`screen.started`, `evidence.upload`, filtro do marcador por
+  espectador) está em `00-contratos.md` §4. O runner ainda não emite `screen.started` nem `evidence.upload`.
+- A frase de system prompt do R10 e a pasta de evidência por tarefa dependem de dados do turno (fatia 03).
+- Testes com Chromium real: `runner browser-install` e `BROWSER_E2E=1 go test ./runner`.

@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -15,7 +16,7 @@ import (
 
 var blockedNets = func() []*net.IPNet {
 	var nets []*net.IPNet
-	for _, cidr := range []string{"127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "0.0.0.0/8", "100.64.0.0/10", "::1/128", "fc00::/7", "fe80::/10", "::/128"} {
+	for _, cidr := range []string{"127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "0.0.0.0/8", "100.64.0.0/10", "::1/128", "fc00::/7", "fe80::/10", "::/128", "224.0.0.0/4", "240.0.0.0/4", "ff00::/8", "64:ff9b::/96", "2002::/16"} {
 		_, n, _ := net.ParseCIDR(cidr)
 		nets = append(nets, n)
 	}
@@ -47,6 +48,9 @@ type ssrfProxy struct {
 	server        *http.Server
 	listener      net.Listener
 	transport     *http.Transport
+	tunnelMu      sync.Mutex
+	tunnels       map[net.Conn]struct{}
+	closed        bool
 }
 
 func defaultLookup(ctx context.Context, host string) ([]net.IP, error) {
@@ -132,7 +136,33 @@ func (p *ssrfProxy) Start() (string, error) {
 	return "http://" + listener.Addr().String(), nil
 }
 
+func (p *ssrfProxy) track(c net.Conn) bool {
+	p.tunnelMu.Lock()
+	defer p.tunnelMu.Unlock()
+	if p.closed {
+		return false
+	}
+	if p.tunnels == nil {
+		p.tunnels = map[net.Conn]struct{}{}
+	}
+	p.tunnels[c] = struct{}{}
+	return true
+}
+
+func (p *ssrfProxy) untrack(c net.Conn) {
+	p.tunnelMu.Lock()
+	delete(p.tunnels, c)
+	p.tunnelMu.Unlock()
+	_ = c.Close()
+}
+
 func (p *ssrfProxy) Close() {
+	p.tunnelMu.Lock()
+	p.closed = true
+	for c := range p.tunnels {
+		_ = c.Close()
+	}
+	p.tunnelMu.Unlock()
 	if p.server != nil {
 		_ = p.server.Close()
 	}
@@ -200,14 +230,24 @@ func (p *ssrfProxy) handleConnect(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unsupported", http.StatusInternalServerError)
 		return
 	}
-	client, _, err := hj.Hijack()
+	client, rw, err := hj.Hijack()
 	if err != nil {
 		upstream.Close()
 		return
 	}
+	if !p.track(client) || !p.track(upstream) {
+		client.Close()
+		upstream.Close()
+		return
+	}
 	_, _ = client.Write([]byte("HTTP/1.1 200 Connection Established\r\n\r\n"))
-	go func() { _, _ = io.Copy(upstream, client); upstream.Close() }()
-	go func() { _, _ = io.Copy(client, upstream); client.Close() }()
+	// bytes que o servidor HTTP já leu do cliente (ex.: início do handshake TLS) precisam seguir ao destino
+	if n := rw.Reader.Buffered(); n > 0 {
+		buffered, _ := rw.Reader.Peek(n)
+		_, _ = upstream.Write(buffered)
+	}
+	go func() { _, _ = io.Copy(upstream, client); p.untrack(upstream); p.untrack(client) }()
+	go func() { _, _ = io.Copy(client, upstream); p.untrack(upstream); p.untrack(client) }()
 }
 
 // chromiumArgs: o navegador não resolve DNS e não tem bypass de localhost (R6c).
@@ -222,5 +262,6 @@ func chromiumArgs(proxyURL string) []string {
 		"--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE " + host,
 		"--disable-background-networking",
 		"--no-first-run",
+		"--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
 	}
 }
