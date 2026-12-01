@@ -128,7 +128,7 @@ func TestR9_DecideRoute(t *testing.T) {
 		{"sem guarda é fail-closed", routeInput{URL: "https://a.com/", Method: "GET", Navigation: true, TopLevel: true}, true, false},
 		{"POST de topo", routeInput{URL: "https://a.com/p", Method: "POST", Navigation: true, TopLevel: true, Guard: allow}, true, true},
 		{"POST em iframe", routeInput{URL: "https://a.com/p", Method: "POST", Navigation: true, Guard: allow}, true, true},
-		{"POST armado", routeInput{URL: "https://a.com/p", Method: "POST", Navigation: true, TopLevel: true, Guard: allow, SubmitArmed: true}, false, false},
+		{"POST armado", routeInput{URL: "https://a.com/p", Method: "POST", Navigation: true, TopLevel: true, Guard: allow, SubmitArmed: "https://a.com/p"}, false, false},
 		{"POST em domínio livre", routeInput{URL: "https://a.com/p", Method: "POST", Navigation: true, Guard: allow, SubmitFree: func(string) bool { return true }}, false, false},
 		{"fetch POST não é navegação", routeInput{URL: "https://a.com/p", Method: "POST", Guard: allow}, false, false},
 		{"GET em iframe", routeInput{URL: "https://a.com/", Method: "GET", Navigation: true, Guard: allow}, false, false},

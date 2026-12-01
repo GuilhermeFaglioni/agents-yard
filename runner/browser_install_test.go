@@ -132,3 +132,10 @@ func TestR8_PinnedConfigIsComplete(t *testing.T) {
 		t.Fatalf("pins: %+v", cfg)
 	}
 }
+
+func writeFile(t *testing.T, p string) {
+	t.Helper()
+	if err := os.WriteFile(p, []byte("x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -61,7 +61,10 @@ type fakeSession struct {
 	resolveCalls  map[string]int
 	resolveHook   func(key string, n int) (ElementInfo, bool)
 	shotHook      func()
-	armed         bool
+	armedDest     string
+	armedAtClick  string
+	pageURL       string // sobrescreve a URL devolvida pelo clique (ex.: chrome-error)
+	closeHook     func()
 }
 
 func (s *fakeSession) SetNavGuard(g func(string) NavVerdict) { s.guard = g }
@@ -124,6 +127,10 @@ func (s *fakeSession) Click(ctx context.Context, t ClickTarget) (ActionResult, e
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.clicked = append(s.clicked, s.key(t))
+	s.armedAtClick = s.armedDest
+	if s.pageURL != "" {
+		return ActionResult{Summary: "x", Page: PageInfo{Title: "Erro", URL: s.pageURL}}, nil
+	}
 	if u, ok := s.links[s.key(t)]; ok {
 		return s.navigate(u), nil
 	}
@@ -182,6 +189,9 @@ func (s *fakeSession) Input(ctx context.Context, in ScreenInput) error {
 	return nil
 }
 func (s *fakeSession) Close() error {
+	if hook := s.closeHook; hook != nil {
+		hook()
+	}
 	s.mu.Lock()
 	s.closed = true
 	s.mu.Unlock()

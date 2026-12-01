@@ -262,3 +262,85 @@ func TestR13_RealChromiumReadMaxChars(t *testing.T) {
 		t.Fatalf("%s", text(r))
 	}
 }
+
+func TestB1_RealChromiumApprovalBindsDestination(t *testing.T) {
+	if os.Getenv("BROWSER_E2E") != "1" {
+		t.Skip("defina BROWSER_E2E=1")
+	}
+	var posts []string
+	var mu sync.Mutex
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			mu.Lock()
+			posts = append(posts, r.URL.Path)
+			mu.Unlock()
+			fmt.Fprint(w, "<html><body>enviado</body></html>")
+			return
+		}
+		fmt.Fprint(w, `<html><body style="margin:0"><form id=f method=POST action="/post"><input name=q value=x><button type=submit style="position:absolute;left:20px;top:20px;width:120px;height:40px" onclick="this.form.action='/post2'">Enviar</button></form></body></html>`)
+	}))
+	defer srv.Close()
+	driver := newPlaywrightDriver()
+	t.Cleanup(driver.Shutdown)
+	mgr := newBrowserManager(browserManagerOptions{Driver: driver, Home: t.TempDir(), AllowLoopback: true, Emit: func(any) {}})
+	t.Cleanup(mgr.Shutdown)
+	c := browserCall{OrgID: "o", AgentID: "b1", RunID: "r", Cfg: browserTurnWire{Enabled: true, Domains: []browserDomain{{Domain: "127.0.0.1"}}}}
+	// aprovação dada para o formAction visto no clique (/post); o onclick troca para /post2
+	approve := func(_ context.Context, tool string, in map[string]any) (string, error) { return "approved", nil }
+	mgr.Call(context.Background(), c, "browser_open", map[string]any{"url": srv.URL + "/"}, approve)
+	mgr.Call(context.Background(), c, "browser_click", map[string]any{"text": "Enviar"}, approve)
+	time.Sleep(1200 * time.Millisecond)
+	mu.Lock()
+	defer mu.Unlock()
+	for _, p := range posts {
+		if p == "/post2" {
+			t.Fatalf("a aprovação de /post não vale para /post2: %v", posts)
+		}
+	}
+}
+
+func TestB2_RealChromiumClosedShadowKeepsDocument(t *testing.T) {
+	if os.Getenv("BROWSER_E2E") != "1" {
+		t.Skip("defina BROWSER_E2E=1")
+	}
+	var posts []string
+	var mu sync.Mutex
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			mu.Lock()
+			posts = append(posts, r.URL.Path)
+			mu.Unlock()
+			fmt.Fprint(w, "<html><body>enviado</body></html>")
+			return
+		}
+		fmt.Fprint(w, `<html><head><title>Fechado</title></head><body style="margin:0"><div id=h style="position:absolute;left:20px;top:20px;width:120px;height:40px"><span>x</span></div>
+<script>const r=document.getElementById('h').attachShadow({mode:'closed'});r.innerHTML='<form method=POST action="/post" style="margin:0"><button type=submit style="width:120px;height:40px">Enviar</button></form>';</script></body></html>`)
+	}))
+	defer srv.Close()
+	driver := newPlaywrightDriver()
+	t.Cleanup(driver.Shutdown)
+	mgr := newBrowserManager(browserManagerOptions{Driver: driver, Home: t.TempDir(), AllowLoopback: true, Emit: func(any) {}})
+	t.Cleanup(mgr.Shutdown)
+	c := browserCall{OrgID: "o", AgentID: "b2", RunID: "r", Cfg: browserTurnWire{Enabled: true, Domains: []browserDomain{{Domain: "127.0.0.1"}}}}
+	status := "approval_pending"
+	approve := func(_ context.Context, tool string, in map[string]any) (string, error) { return status, nil }
+	mgr.Call(context.Background(), c, "browser_open", map[string]any{"url": srv.URL + "/"}, approve)
+	r := mgr.Call(context.Background(), c, "browser_click", map[string]any{"x": 50.0, "y": 40.0}, approve)
+	if r.Code != "approval_pending" {
+		t.Fatalf("esperava pedido de envio: %+v %s", r, text(r))
+	}
+	// o documento foi preservado (nada de chrome-error) e a repetição depois da aprovação funciona
+	rd := mgr.Call(context.Background(), c, "browser_read", map[string]any{}, approve)
+	if !strings.Contains(text(rd), "Fechado") {
+		t.Fatalf("documento perdido: %s", text(rd))
+	}
+	status = "approved"
+	mgr.Call(context.Background(), c, "browser_click", map[string]any{"x": 50.0, "y": 40.0}, approve)
+	r = mgr.Call(context.Background(), c, "browser_click", map[string]any{"x": 50.0, "y": 40.0}, approve)
+	time.Sleep(1200 * time.Millisecond)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(posts) == 0 {
+		t.Fatalf("após aprovar e repetir, o POST deveria chegar: %s", text(r))
+	}
+}
