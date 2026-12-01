@@ -5,9 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Wireframe 11 — Navegador e desktop do agente (passo 10)</title>
 <style>
-/* Tokens: mesmos valores de packages/ui/src/styles/tokens.css (--ay-*), com nomes curtos como nos wireframes 01–09.
-   --bg=--ay-bg · --side=--ay-bg-side · --s1/2/3=--ay-surface(-2/-3) · --line/--line2=--ay-line(-strong) · --fg/--mut/--sub=--ay-fg(-muted/-subtle)
-   --ac/--acfg/--acsoft/--actx=--ay-accent(-fg/-soft/-text) · --ok/--warn/--dan/--info=--ay-ok/warn/danger/info */
+/* Tokens --ay-* com nomes curtos (ver packages/ui/src/styles/tokens.css). */
 :root,.pv[data-theme=dark]{color-scheme:dark;--bg:#141312;--side:#181716;--s1:#1e1d1b;--s2:#262523;--s3:#2f2d2a;--line:rgba(255,255,255,.07);--line2:rgba(255,255,255,.13);--fg:#e9ebec;--mut:#9ba2a6;--sub:#687075;--ac:#d38b6c;--acfg:#2a1409;--acsoft:rgba(211,139,108,.13);--actx:#e3a186;--ok:#6cc08b;--warn:#e0b04f;--dan:#e5726b;--info:#6ba7d9;--out:cubic-bezier(.2,.8,.2,1);--spring:cubic-bezier(.34,1.4,.5,1)}
 :root[data-theme=light],.pv[data-theme=light]{color-scheme:light;--bg:#f7f6f3;--side:#efede8;--s1:#fff;--s2:#f1efea;--s3:#e6e3dc;--line:rgba(0,0,0,.07);--line2:rgba(0,0,0,.14);--fg:#1a1d1f;--mut:#596064;--sub:#737a7e;--ac:#b05a36;--acfg:#fff;--acsoft:rgba(176,90,54,.1);--actx:#b05a36}
 *{box-sizing:border-box;margin:0}
@@ -207,7 +205,7 @@ body[data-vp=mobile] .modal,body[data-vp=mobile] .modal.sm{width:min(390px,100%)
   <div class="wg" id="wSt"><span>Aba · estado</span><button data-st="ok">Normal</button><button data-st="perm">Permissões faltando</button><button data-st="off">Desligado</button><button data-st="offline">Runner off-line</button><button data-st="nochrome">Chromium não instalado</button><button data-st="unsup">Sem suporte (não-macOS)</button><button data-st="load">Carregando</button><button data-st="err">Erro</button><button data-st="member">Membro (leitura)</button></div>
   <div class="wg" id="wLv"><span>Tela ao vivo</span><button data-lv="agent">Agente controla</button><button data-lv="help">Pedido de ajuda</button><button data-lv="timeout">Ajuda expirou (falhou)</button><button data-lv="mine">Assumi controle</button><button data-lv="taken">409 outro controla</button><button data-lv="wsloss">Conexão perdida</button><button data-lv="desk">Desktop</button><button data-lv="deskmine">Desktop · assumi</button><button data-lv="expiring">Sessão expirando</button><button data-lv="expired">Sessão expirada</button><button data-lv="permsess">Permissão revogada</button><button data-lv="denied">Aprovação negada</button><button data-lv="exp-appr">Aprovação expirou</button><button data-lv="load">Carregando</button><button data-lv="none">Sem sessão</button></div>
   <div class="wg" id="wVp"><span>Viewport</span><button data-v="desktop">Desktop</button><button data-v="mobile">Mobile</button></div>
-  <div class="wg" id="wPf"><span>Perfil</span><button data-o="true">Dono / quem iniciou</button><button data-o="false">Outro membro</button></div>
+  <div class="wg" id="wPf"><span>Perfil</span><button data-o="owner">Dono</button><button data-o="starter">Quem iniciou a execução</button><button data-o="other">Outro membro</button></div>
   <div class="wg"><span>Diálogos</span><button id="bAppr">Aprovar desktop</button><button id="bDng">Atalho perigoso</button><button id="bReset">Limpar perfil</button><button id="bReset2">Limpar · 409</button><button id="bGuide">Assistente</button></div>
   <div class="wg"><span>Outros</span><button id="bTheme">Tema ◐</button></div>
 </div>
@@ -239,7 +237,8 @@ body[data-vp=mobile] .modal,body[data-vp=mobile] .modal.sm{width:min(390px,100%)
 <script>
 const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
 const AG='Renato';
-const S={scr:'tab',st:'ok',lv:'agent',theme:'dark',vp:'desktop',owner:true};
+function setRole(r){S.owner=r==='owner';S.ctl=r!=='other'}
+const S={scr:'tab',st:'ok',lv:'agent',theme:'dark',vp:'desktop',owner:true,ctl:true};
 const sw=(on,label)=>`<button class="sw ${on?'on':''}" role="switch" aria-checked="${on}" aria-label="${label}"></button>`;
 const perm=(n,h,ok)=>`<div class="perm"><div><b>${n}</b><small>${h}</small></div>${ok?'<span class="tag ok">Concedida</span>':'<span class="tag warn">Falta conceder</span>'}</div>`;
 const chips=a=>`<div class="chips">${a.map(x=>`<span class="chip">${x}<button aria-label="Remover ${x}">✕</button></span>`).join('')}</div>`;
@@ -267,19 +266,19 @@ function tab(){
   <div><b>Permissões do macOS</b>${perm('Acessibilidade','Necessária para clicar e digitar',!pm&&!un)}${perm('Gravação de Tela','Necessária para ver a tela',!pm&&!un)}</div>
   <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button class="btn sec2 sm" id="bGd2">Como conceder</button><button class="btn ghost sm">Verificar de novo</button><span class="hint">Runner: <span class="dot ${offl?'dan':'ok'}"></span> ${offl?'off-line':'online · macOS'}</span></div></div>
  </fieldset></div></div>`}
-const frame=(c,label,msg)=>`<div class="screen ${c}"><div class="sh2"><span class="dot ${S.lv==='help'||S.lv==='timeout'?'warn':'work'}"></span><b>Tela</b><span class="tag n">${isDesk()?'Desktop':'Navegador'}</span><span class="sp"></span><span class="mono">~2 fps</span></div>
+const frame=(c,label,msg)=>`<div class="screen ${c}"><div class="sh2"><span class="dot ${S.lv==='help'||S.lv==='timeout'?'warn':'work'}"></span><b>Tela</b>${S.lv==='agent'?'<span class="sg" role="tablist" aria-label="Sessões"><button class="on" role="tab" aria-selected="true">Navegador</button><button role="tab" aria-selected="false">Desktop</button></span>':`<span class="tag n">${isDesk()?'Desktop':'Navegador'}</span>`}<span class="sp"></span><span class="mono">~2 fps</span></div>
  <div class="viewport" role="img" aria-label="Imagem ao vivo da tela de ${AG}">${isDesk()?'':'<div class="url">https://noticias.exemplo.com</div>'}${msg||'Imagem ao vivo (JPEG reduzido)'}<span class="badge tag ${c==='mine'?'':'n'}">${label}</span></div></div>`;
 const isDesk=()=>/desk|expir|permsess|denied|exp-appr/.test(S.lv);
-function deskTxt(){return S.lv==='expiring'?'expira em menos de 1 min':'12 min restantes'}
-function bar(){const on=['desk','expiring','deskmine'].includes(S.lv);return on?`<div class="deskbar" role="status"><span class="pulse"></span>${AG} controlando o desktop <span class="lim">· ${deskTxt()}</span><span class="sp"></span>${S.owner?`<button class="btn dan" aria-label="Parar ${AG}">Parar</button>`:''}</div>`:''}
+function deskTxt(){return S.lv==='expiring'?'expira em ≤ 60 s':'12 min restantes'}
+function bar(){const on=['desk','expiring','deskmine'].includes(S.lv);return on?`<div class="deskbar" role="status"><span class="pulse"></span>${AG} controlando o desktop <span class="lim">· ${deskTxt()}</span><span class="sp"></span>${S.ctl?`<button class="btn dan" aria-label="Parar ${AG}">Parar</button>`:''}</div>`:''}
 function live(){
  const lv=S.lv;
  const take=`<button class="btn sec2" id="bTake">Assumir controle</button>`;
- const btn=!S.owner?'':(lv==='mine'||lv==='deskmine')?'<button class="btn pri" id="bRel">Devolver ao agente</button>':['none','denied','exp-appr','expired','timeout','permsess','load'].includes(lv)?'':take;
- const stopb=(!S.owner||['none','load','expired','timeout','permsess','denied','exp-appr'].includes(lv))?'':'<button class="btn dan" style="margin-left:auto">Parar</button>';
+ const btn=!S.ctl?'':(lv==='mine'||lv==='deskmine')?'<button class="btn pri" id="bRel">Devolver ao agente</button>':['none','denied','exp-appr','expired','timeout','permsess','load'].includes(lv)?'':take;
+ const stopb=(!S.ctl||['none','load','expired','timeout','permsess','denied','exp-appr'].includes(lv))?'':'<button class="btn dan" style="margin-left:auto">Parar</button>';
  let top='';
- if(lv==='help')top=`<div class="helpbar" role="alert"><div><b>${AG} pede ajuda</b><small class="untrusted">Motivo escrito pelo agente (não confiável): “Encontrei uma tela de login. Preciso que você entre na conta.”</small></div>${S.owner?'<button class="btn pri sm" id="bTake2">Assumir controle</button>':''}</div>`;
- if(lv==='timeout')top=`<div class="helpbar" role="alert"><div><b>O pedido de ajuda de ${AG} expirou</b><small>Ninguém assumiu em 30 min. A execução falhou (<code>help_timeout</code>) e o navegador foi fechado.</small></div>${S.owner?'<button class="btn sec2 sm">Tentar de novo</button>':''}</div>`;
+ if(lv==='help')top=`<div class="helpbar" role="alert"><div><b>${AG} pede ajuda</b><small class="untrusted">Motivo escrito pelo agente (não confiável): “Encontrei uma tela de login. Preciso que você entre na conta.”</small></div>${S.ctl?'<button class="btn pri sm" id="bTake2">Assumir controle</button>':''}</div>`;
+ if(lv==='timeout')top=`<div class="helpbar" role="alert"><div><b>O pedido de ajuda de ${AG} expirou</b><small>Ninguém assumiu em 30 min. A execução falhou (<code>help_timeout</code>) e o navegador foi fechado.</small></div>${S.ctl?'<button class="btn sec2 sm">Tentar de novo</button>':''}</div>`;
  if(lv==='taken')top=`<div class="strip warn" style="margin:12px 24px 0" role="alert">Maria já está controlando a tela. Peça a ela para devolver ao agente.</div>`;
  if(lv==='wsloss')top=`<div class="strip info" style="margin:12px 24px 0" role="status">Sua conexão caiu por mais de 30 s. O controle foi devolvido a ${AG} automaticamente.</div>`;
  if(lv==='permsess')top=`<div class="strip dan" style="margin:12px 24px 0" role="alert">A permissão de Acessibilidade foi revogada. A sessão de desktop terminou. <button class="btn sec2 sm" id="bGd4">Como conceder</button></div>`;
@@ -288,10 +287,10 @@ function live(){
  else if(lv==='none')side=`<div class="empty sm"><h3>Sem sessão ativa</h3><p>A tela aparece aqui quando ${AG} abrir o navegador ou o desktop.</p></div>`;
  else if(lv==='expired'||lv==='permsess')side=frame('', 'Encerrada',lv==='expired'?'A sessão de desktop expirou. Para continuar, ${AG} precisa pedir uma nova aprovação.'.replace('${AG}',AG):'Sessão encerrada.');
  else if(lv==='denied'||lv==='exp-appr')side=`<div class="empty sm"><h3>Desktop não liberado</h3><p>${lv==='denied'?'O dono negou o pedido.':'O pedido expirou sem decisão.'} ${AG} segue sem as ferramentas de desktop.</p></div>`;
- else if(!S.owner&&isDesk())side=`<div class="empty sm"><h3>Tela do desktop oculta</h3><p>A imagem do desktop é visível só ao dono e a quem iniciou a execução.</p></div>`;
+ else if(!S.ctl&&isDesk())side=`<div class="empty sm"><h3>Tela do desktop oculta</h3><p>A imagem do desktop é visível só ao dono e a quem iniciou a execução.</p></div>`;
  else side=`${frame(lv==='mine'||lv==='deskmine'?'mine':'',(lv==='mine'||lv==='deskmine')?'Você controla':lv==='help'?'Agente pausado':'Agente controla')}
  <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${btn}${stopb}</div>
- <div class="hint">${S.owner?'':'<span class="hint">Você só acompanha: assumir e parar são do dono e de quem iniciou a execução.</span><br>'}${(lv==='mine'||lv==='deskmine')?`${AG} está pausado. Seu mouse e teclado vão para a tela. O que você digita, inclusive senhas, não é gravado.`:'Você só assiste. Para entrar numa conta, use Assumir controle.'}</div>`;
+ <div class="hint">${S.ctl?'':'<span class="hint">Você só acompanha: assumir e parar são do dono e de quem iniciou a execução.</span><br>'}${(lv==='mine'||lv==='deskmine')?`${AG} está pausado. Seu mouse e teclado vão para a tela. O que você digita, inclusive senhas, não é gravado.`:'Você só assiste. Para entrar numa conta, use Assumir controle.'}</div>`;
  const apr=(lv==='denied'||lv==='exp-appr')?`<div class="msg"><span class="av" style="--h:20">R</span><div class="apcard"><b>${lv==='denied'?'Aprovação negada':'Aprovação expirada'} · controle do desktop</b><span class="hint">${lv==='denied'?'Negada por Guilherme.':'Sem decisão no prazo.'}</span></div></div>`:'';
  return `<div class="chatgrid"><section style="display:flex;flex-direction:column;min-height:0">${top}<div class="msgs">
   <div class="msg"><span class="av" style="--h:30">G</span><div class="b">Abra o site de notícias e me diga o título da principal.</div></div>
@@ -324,7 +323,7 @@ function render(){
  $('#app').dataset.vp=S.vp;$('#stage').classList.toggle('phone',S.vp==='mobile');
  $('#pg').innerHTML=S.scr==='tab'?tab():live();$('#bar').innerHTML=bar();
  $('#hT').textContent=S.scr==='tab'?AG:'Tarefa · Notícia principal';$('#uH').textContent=S.scr==='tab'?'/agents/renato?tab=browser':'/tasks/t1';
- $$('#wScr button').forEach(b=>b.classList.toggle('on',b.dataset.s===S.scr));$$('#wSt button').forEach(b=>b.classList.toggle('on',b.dataset.st===S.st));$$('#wLv button').forEach(b=>b.classList.toggle('on',b.dataset.lv===S.lv));$$('#wVp button').forEach(b=>b.classList.toggle('on',b.dataset.v===S.vp));$$('#wPf button').forEach(b=>b.classList.toggle('on',(b.dataset.o==='true')===S.owner));
+ $$('#wScr button').forEach(b=>b.classList.toggle('on',b.dataset.s===S.scr));$$('#wSt button').forEach(b=>b.classList.toggle('on',b.dataset.st===S.st));$$('#wLv button').forEach(b=>b.classList.toggle('on',b.dataset.lv===S.lv));$$('#wVp button').forEach(b=>b.classList.toggle('on',b.dataset.v===S.vp));$$('#wPf button').forEach(b=>b.classList.toggle('on',b.dataset.o===(S.owner?'owner':S.ctl?'starter':'other')));
  const g=(i,f)=>{const e=$(i);if(e)e.onclick=f};
  g('#bRs',()=>{resetDlg(false);open('#mRs')});g('#bGd2',()=>open('#mGd'));g('#bGd3',()=>open('#mGd'));g('#bGd4',()=>open('#mGd'));
  g('#bTake',()=>{if(S.lv==='taken')return;S.lv='mine';render()});g('#bTake2',()=>{S.lv='mine';render()});g('#bRel',()=>{S.lv='agent';render()});
@@ -335,11 +334,11 @@ $('#wScr').onclick=e=>{const b=e.target.closest('[data-s]');if(b){S.scr=b.datase
 $('#wSt').onclick=e=>{const b=e.target.closest('[data-st]');if(b){S.st=b.dataset.st;S.scr='tab';render()}};
 $('#wLv').onclick=e=>{const b=e.target.closest('[data-lv]');if(b){S.lv=b.dataset.lv;S.scr='live';render()}};
 $('#wVp').onclick=e=>{const b=e.target.closest('[data-v]');if(b){S.vp=b.dataset.v;render()}};
-$('#wPf').onclick=e=>{const b=e.target.closest('[data-o]');if(b){S.owner=b.dataset.o==='true';render()}};
+$('#wPf').onclick=e=>{const b=e.target.closest('[data-o]');if(b){setRole(b.dataset.o);render()}};
 $('#bAppr').onclick=()=>{apprDlg();open('#mAp')};$('#bDng').onclick=()=>{dngDlg();open('#mDg')};$('#bReset').onclick=()=>{resetDlg(false);open('#mRs')};$('#bReset2').onclick=()=>{resetDlg(true);open('#mRs')};$('#bGuide').onclick=()=>open('#mGd');
 $('#bTheme').onclick=()=>{S.theme=S.theme==='dark'?'light':'dark';render()};
-/* atalho: 11-navegador-desktop.html#scr=tab|live&st=ok|perm|off|offline|nochrome|unsup|load|err&lv=agent|help|timeout|mine|taken|wsloss|desk|deskmine|expiring|expired|permsess|denied|exp-appr|load|none&own=false&vp=mobile&theme=light&open=appr|dng|reset|reset409|guide */
-(()=>{const q=new URLSearchParams(location.hash.slice(1));for(const k of ['scr','st','lv','theme','vp'])if(q.get(k))S[k]=q.get(k);if(q.get('own'))S.owner=q.get('own')==='true';render();const o=q.get('open');
+/* atalho: 11-navegador-desktop.html#scr=tab|live&st=ok|perm|off|offline|nochrome|unsup|load|err&lv=agent|help|timeout|mine|taken|wsloss|desk|deskmine|expiring|expired|permsess|denied|exp-appr|load|none&own=owner|starter|other&vp=mobile&theme=light&open=appr|dng|reset|reset409|guide */
+(()=>{const q=new URLSearchParams(location.hash.slice(1));for(const k of ['scr','st','lv','theme','vp'])if(q.get(k))S[k]=q.get(k);if(q.get('own'))setRole({true:'owner',false:'other'}[q.get('own')]||q.get('own'));render();const o=q.get('open');
  if(o==='appr'){apprDlg();open('#mAp')}else if(o==='reset'){resetDlg(false);open('#mRs')}else if(o==='reset409'){resetDlg(true);open('#mRs')}else if(o==='dng'){dngDlg();open('#mDg')}else if(o==='guide')open('#mGd')})();
 </script>
 </body>
