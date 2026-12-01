@@ -13,6 +13,7 @@ import "C"
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -96,9 +97,24 @@ func (d *darwinDesktop) Capture(ctx context.Context) ([]byte, error) {
 	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	if err := exec.CommandContext(cctx, "/usr/sbin/screencapture", "-x", "-m", "-t", "jpg", path).Run(); err != nil {
-		return nil, err
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, fmt.Errorf("%w: captura: %v", errDesktopFatal, err)
 	}
-	return os.ReadFile(path)
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("%w: captura: %v", errDesktopFatal, err)
+	}
+	return b, nil
+}
+
+// evErr: falha ao criar ou postar um evento é erro da plataforma e encerra a sessão com `error`.
+func evErr(rc C.int) error {
+	if rc != 0 {
+		return errDesktopFatal
+	}
+	return nil
 }
 
 func cstr(buf []C.char) string { return C.GoString(&buf[0]) }
@@ -150,11 +166,11 @@ func (d *darwinDesktop) Click(ctx context.Context, x, y float64, button string) 
 	d.lastX, d.lastY = x, y
 	d.buttons[int(b)] = true
 	d.mu.Unlock()
-	C.yd_mouse_click(C.double(x), C.double(y), b)
+	rc := C.yd_mouse_click(C.double(x), C.double(y), b)
 	d.mu.Lock()
 	delete(d.buttons, int(b))
 	d.mu.Unlock()
-	return nil
+	return evErr(rc)
 }
 
 func (d *darwinDesktop) Type(ctx context.Context, text string) error {
@@ -169,7 +185,9 @@ func (d *darwinDesktop) Type(ctx context.Context, text string) error {
 			continue
 		}
 		units := utf16.Encode([]rune{r})
-		C.yd_type_utf16((*C.uint16_t)(unsafe.Pointer(&units[0])), C.int(len(units)))
+		if err := evErr(C.yd_type_utf16((*C.uint16_t)(unsafe.Pointer(&units[0])), C.int(len(units)))); err != nil {
+			return err
+		}
 		time.Sleep(4 * time.Millisecond)
 	}
 	return nil
@@ -220,7 +238,10 @@ func (d *darwinDesktop) Key(ctx context.Context, c KeyCombo) error {
 		d.mu.Lock()
 		d.held[code] = true
 		d.mu.Unlock()
-		C.yd_key(C.int(code), C.uint64_t(flags), 1)
+		if err := evErr(C.yd_key(C.int(code), C.uint64_t(flags), 1)); err != nil {
+			release()
+			return err
+		}
 	}
 	defer release()
 	code, ok := keyCodes[c.Key]
@@ -229,19 +250,18 @@ func (d *darwinDesktop) Key(ctx context.Context, c KeyCombo) error {
 		if len(units) == 0 {
 			return errors.New("tecla desconhecida")
 		}
-		C.yd_type_utf16((*C.uint16_t)(unsafe.Pointer(&units[0])), C.int(len(units)))
-		return nil
+		return evErr(C.yd_type_utf16((*C.uint16_t)(unsafe.Pointer(&units[0])), C.int(len(units))))
 	}
 	d.mu.Lock()
 	d.held[code] = true
 	d.mu.Unlock()
-	C.yd_key(C.int(code), C.uint64_t(flags), 1)
+	rc := C.yd_key(C.int(code), C.uint64_t(flags), 1)
 	time.Sleep(10 * time.Millisecond)
 	C.yd_key(C.int(code), C.uint64_t(flags), 0)
 	d.mu.Lock()
 	delete(d.held, code)
 	d.mu.Unlock()
-	return nil
+	return evErr(rc)
 }
 
 func (d *darwinDesktop) Scroll(ctx context.Context, x, y, dx, dy float64) error {
@@ -249,8 +269,7 @@ func (d *darwinDesktop) Scroll(ctx context.Context, x, y, dx, dy float64) error 
 		return err
 	}
 	// dy positivo rola para baixo: a roda do macOS usa o sinal contrário
-	C.yd_scroll(C.double(x), C.double(y), C.int(-dx), C.int(-dy))
-	return nil
+	return evErr(C.yd_scroll(C.double(x), C.double(y), C.int(-dx), C.int(-dy)))
 }
 
 func (d *darwinDesktop) ReleaseAll() error {

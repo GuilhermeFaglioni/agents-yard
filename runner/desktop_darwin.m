@@ -45,7 +45,6 @@ int yd_window_owner(double x, double y, char *bundle, int bl, char *name, int nl
 			CGRect r;
 			if (!CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)w[(id)kCGWindowBounds], &r)) continue;
 			if (!CGRectContainsPoint(r, pt)) continue;
-			if ([w[(id)kCGWindowAlpha] doubleValue] < 0.01) continue;
 			pid_t pid = [w[(id)kCGWindowOwnerPID] intValue];
 			if (pid == self) continue;
 			NSString *owner = w[(id)kCGWindowOwnerName];
@@ -113,43 +112,47 @@ int yd_focus(int *secure, char *role, int rl) {
 	}
 }
 
-static void post(CGEventRef e) {
-	if (!e) return;
+static int post(CGEventRef e) {
+	if (!e) return -1;
 	CGEventPost(kCGHIDEventTap, e);
 	CFRelease(e);
+	return 0;
 }
 
 static CGEventType downType(int b) { return b == 1 ? kCGEventRightMouseDown : b == 2 ? kCGEventOtherMouseDown : kCGEventLeftMouseDown; }
 static CGEventType upType(int b) { return b == 1 ? kCGEventRightMouseUp : b == 2 ? kCGEventOtherMouseUp : kCGEventLeftMouseUp; }
 static CGMouseButton cgButton(int b) { return b == 1 ? kCGMouseButtonRight : b == 2 ? kCGMouseButtonCenter : kCGMouseButtonLeft; }
 
-void yd_mouse_click(double x, double y, int button) {
+int yd_mouse_click(double x, double y, int button) {
 	CGPoint p = CGPointMake(x, y);
-	post(CGEventCreateMouseEvent(NULL, kCGEventMouseMoved, p, kCGMouseButtonLeft));
+	if (post(CGEventCreateMouseEvent(NULL, kCGEventMouseMoved, p, kCGMouseButtonLeft)) != 0) return -1;
 	usleep(15000);
 	CGEventRef down = CGEventCreateMouseEvent(NULL, downType(button), p, cgButton(button));
+	if (!down) return -1;
 	CGEventSetIntegerValueField(down, kCGMouseEventClickState, 1);
 	post(down);
 	usleep(15000);
 	CGEventRef up = CGEventCreateMouseEvent(NULL, upType(button), p, cgButton(button));
+	if (!up) return -1;
 	CGEventSetIntegerValueField(up, kCGMouseEventClickState, 1);
-	post(up);
+	return post(up);
 }
 
-void yd_mouse_up(int button, double x, double y) {
-	post(CGEventCreateMouseEvent(NULL, upType(button), CGPointMake(x, y), cgButton(button)));
+int yd_mouse_up(int button, double x, double y) {
+	return post(CGEventCreateMouseEvent(NULL, upType(button), CGPointMake(x, y), cgButton(button)));
 }
 
-void yd_key(int keycode, uint64_t flags, int down) {
+int yd_key(int keycode, uint64_t flags, int down) {
 	CGEventRef e = CGEventCreateKeyboardEvent(NULL, (CGKeyCode)keycode, down ? true : false);
-	if (!e) return;
+	if (!e) return -1;
 	CGEventSetFlags(e, (CGEventFlags)flags);
-	post(e);
+	return post(e);
 }
 
-void yd_type_utf16(const uint16_t *chars, int n) {
+int yd_type_utf16(const uint16_t *chars, int n) {
 	CGEventRef down = CGEventCreateKeyboardEvent(NULL, 0, true);
 	CGEventRef up = CGEventCreateKeyboardEvent(NULL, 0, false);
+	int rc = -1;
 	if (down && up) {
 		CGEventSetFlags(down, 0);
 		CGEventSetFlags(up, 0);
@@ -157,13 +160,15 @@ void yd_type_utf16(const uint16_t *chars, int n) {
 		CGEventKeyboardSetUnicodeString(up, n, chars);
 		CGEventPost(kCGHIDEventTap, down);
 		CGEventPost(kCGHIDEventTap, up);
+		rc = 0;
 	}
 	if (down) CFRelease(down);
 	if (up) CFRelease(up);
+	return rc;
 }
 
-void yd_scroll(double x, double y, int dx, int dy) {
-	post(CGEventCreateMouseEvent(NULL, kCGEventMouseMoved, CGPointMake(x, y), kCGMouseButtonLeft));
+int yd_scroll(double x, double y, int dx, int dy) {
+	if (post(CGEventCreateMouseEvent(NULL, kCGEventMouseMoved, CGPointMake(x, y), kCGMouseButtonLeft)) != 0) return -1;
 	usleep(15000);
-	post(CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitPixel, 2, dy, dx));
+	return post(CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitPixel, 2, dy, dx));
 }

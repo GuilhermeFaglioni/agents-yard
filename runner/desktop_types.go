@@ -19,6 +19,8 @@ const (
 	desktopEvidenceEvery  = time.Second
 	desktopDangerWindow   = 5 * time.Second
 	desktopFrameWidth     = 1024
+	desktopTypeChunk      = 16
+	desktopTypedKeep      = 512
 )
 
 // errDesktopFatal marca uma falha irrecuperável do driver (ex.: sem servidor de janelas): encerra a sessão com `error`.
@@ -122,3 +124,28 @@ type desktopSessionStatus struct {
 	Expiring  bool
 	ExpiresAt time.Time
 }
+
+// typedBuffer guarda os últimos caracteres digitados num app e campo (zera ao trocar de app, de campo ou ao clicar).
+type typedBuffer struct {
+	app, role string
+	buf       []rune
+}
+
+func (b *typedBuffer) view(app, role string) string {
+	if b.app != app || b.role != role {
+		return ""
+	}
+	return string(b.buf)
+}
+
+func (b *typedBuffer) add(app, role, text string) {
+	if b.app != app || b.role != role {
+		b.app, b.role, b.buf = app, role, nil
+	}
+	b.buf = append(b.buf, []rune(text)...)
+	if len(b.buf) > desktopTypedKeep {
+		b.buf = append([]rune(nil), b.buf[len(b.buf)-desktopTypedKeep:]...)
+	}
+}
+
+func (b *typedBuffer) reset() { b.app, b.role, b.buf = "", "", nil }

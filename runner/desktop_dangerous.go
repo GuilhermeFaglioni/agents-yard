@@ -45,6 +45,22 @@ var alwaysDangerousApps = map[string]bool{
 	"com.apple.Automator": true, "com.apple.Spotlight": true,
 }
 
+// passwordApps: gerenciadores de senhas. Pedem aprovação a cada ação e suspendem captura e frames.
+var passwordApps = map[string]bool{
+	"com.apple.Passwords": true, "com.apple.keychainaccess": true,
+	"com.1password.1password": true, "com.agilebits.onepassword7": true, "com.agilebits.onepassword-osx": true, "com.1password.1password7": true,
+	"com.bitwarden.desktop": true, "org.keepassxc.keepassxc": true, "com.lastpass.LastPass": true, "com.dashlane.dashlanephonefinal": true,
+}
+
+// documentApps: apps onde Enter numa área de texto é só quebra de linha. IDEs e terminais nunca entram aqui.
+var documentApps = map[string]bool{"com.apple.TextEdit": true, "com.apple.Notes": true, "com.apple.iWork.Pages": true}
+
+func init() {
+	for id := range passwordApps {
+		alwaysDangerousApps[id] = true
+	}
+}
+
 // systemUIApps: cliques sob o Dock e o SystemUIServer/Central de Controle passam por aprovação.
 var systemUIApps = map[string]string{
 	"com.apple.dock": "Dock", "com.apple.systemuiserver": "barra de menus", "com.apple.controlcenter": "Central de Controle",

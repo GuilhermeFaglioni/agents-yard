@@ -35,6 +35,8 @@ type desktopSession struct {
 	ended                     bool
 	lastAction                time.Time
 	humanControl              bool
+	inflight                  context.CancelFunc
+	typed                     typedBuffer
 	cmdW                      cmdWHistory
 	frameSeq                  int
 	hasFrame                  bool
@@ -60,7 +62,9 @@ type desktopManager struct {
 	qmu      sync.Mutex
 	jobs     []func()
 	working  bool
-	wg       sync.WaitGroup
+	stopMu   sync.Mutex
+	stops    []chan struct{}
+	endedOrd []string
 }
 
 func newDesktopManager(opts desktopManagerOptions) *desktopManager {
@@ -89,7 +93,7 @@ func (m *desktopManager) Start(ctx context.Context) {
 	m.mu.Lock()
 	m.stopLoop = cancel
 	m.mu.Unlock()
-	go func() {
+	loop := func(fn func()) {
 		ticker := time.NewTicker(250 * time.Millisecond)
 		defer ticker.Stop()
 		for {
@@ -97,11 +101,12 @@ func (m *desktopManager) Start(ctx context.Context) {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				m.Sweep()
-				m.Tick()
+				fn()
 			}
 		}
-	}()
+	}
+	go loop(m.Sweep) // expiração e permissões não esperam a captura de frames
+	go loop(m.Tick)
 }
 
 func (m *desktopManager) Capabilities() desktopCapabilities {
@@ -182,8 +187,13 @@ func (m *desktopManager) end(s *desktopSession, reason string) {
 	}
 	m.sess = nil
 	s.ended = true
-	m.endedIDs[s.id] = true
+	m.markEnded(s.id)
 	delete(m.watching, s.runID)
+	if reason != "expired" && reason != "permissions_revoked" {
+		delete(m.evSeq, s.runID)
+		delete(m.evLast, s.runID)
+		delete(m.evDir, s.runID)
+	}
 	m.mu.Unlock()
 	s.cancel()
 	_ = m.opts.Driver.ReleaseAll()
@@ -241,9 +251,12 @@ func (m *desktopManager) acquire(c desktopCall) (sess *desktopSession, created b
 		}
 		var exp time.Time
 		if dur > 0 {
-			exp = granted.Add(dur)
-			if !now.Before(exp) {
-				m.endedIDs[w.SessionID] = true
+			// prazo local: o tempo que resta pelo relógio de parede da concessão, contado dali em diante
+			// pelo relógio monotônico de `now` (um ajuste do relógio do sistema não estende a sessão)
+			remaining := granted.Add(dur).Sub(now)
+			exp = now.Add(remaining)
+			if remaining <= 0 {
+				m.markEnded(w.SessionID)
 				m.mu.Unlock()
 				return fail("desktop_session_required", "a sessão de desktop expirou; peça outra com desktop_request_session")
 			}
@@ -265,6 +278,19 @@ func (m *desktopManager) discard(s *desktopSession) {
 	s.ended = true
 	m.mu.Unlock()
 	s.cancel()
+}
+
+// markEnded (com m.mu) lembra os últimos 256 ids de sessões encerradas para o mesmo turno não as reviver.
+func (m *desktopManager) markEnded(id string) {
+	if m.endedIDs[id] {
+		return
+	}
+	m.endedIDs[id] = true
+	m.endedOrd = append(m.endedOrd, id)
+	if len(m.endedOrd) > 256 {
+		delete(m.endedIDs, m.endedOrd[0])
+		m.endedOrd = m.endedOrd[1:]
+	}
 }
 
 func approvedSet(ids []string) map[string]bool {
@@ -344,9 +370,23 @@ func (m *desktopManager) Call(ctx context.Context, c desktopCall, name string, a
 
 	sess.actMu.Lock()
 	defer sess.actMu.Unlock()
-	if m.isEnded(sess) {
+	m.mu.Lock()
+	ended, humanNow := sess.ended, sess.humanControl
+	if !ended && !humanNow {
+		sess.inflight = cancel // assumir o controle cancela a ação em curso
+	}
+	m.mu.Unlock()
+	if ended {
 		return errResult("desktop_session_required", "a sessão de desktop terminou")
 	}
+	if humanNow {
+		return errResult("human_control", "a pessoa assumiu o controle; aguarde ela devolver")
+	}
+	defer func() {
+		m.mu.Lock()
+		sess.inflight = nil
+		m.mu.Unlock()
+	}()
 	var res toolResult
 	if name == "desktop_screenshot" {
 		res = m.toolScreenshot(actCtx, c, sess)
@@ -383,6 +423,12 @@ func (m *desktopManager) imageDims() (imgW, imgH int, scale float64, err error) 
 // driverFail traduz erro do driver: cancelamento vira parada; fatal encerra com `error`.
 func (m *desktopManager) driverFail(ctx context.Context, s *desktopSession, err error) toolResult {
 	if ctx.Err() != nil || m.isEnded(s) {
+		m.mu.Lock()
+		human := s.humanControl && !s.ended
+		m.mu.Unlock()
+		if human {
+			return errResult("human_control", "a pessoa assumiu o controle; a ação foi interrompida")
+		}
 		return errResult("desktop_stopped", "a ação foi interrompida")
 	}
 	if errors.Is(err, errDesktopFatal) {
@@ -478,6 +524,7 @@ func (m *desktopManager) toolAct(ctx context.Context, c desktopCall, s *desktopS
 		}
 	}
 	ptX, ptY := px*scale, py*scale
+	m.pace(ctx, s) // o ritmo vem antes das leituras: nada mudou entre a checagem e o evento
 
 	// 1) apps: em primeiro plano e (clique/rolagem) sob o ponto
 	front, ferr := d.Frontmost()
@@ -486,6 +533,7 @@ func (m *desktopManager) toolAct(ctx context.Context, c desktopCall, s *desktopS
 	}
 	apps := []AppInfo{front}
 	underIdx := -1
+	var underBundle string
 	if hasPoint {
 		owner, found, oerr := d.WindowOwnerAt(ptX, ptY)
 		if oerr != nil {
@@ -496,6 +544,7 @@ func (m *desktopManager) toolAct(ctx context.Context, c desktopCall, s *desktopS
 		}
 		apps = append(apps, owner)
 		underIdx = 1
+		underBundle = owner.BundleID
 	}
 	var reasons []dangerReason
 	for i, a := range apps {
@@ -553,13 +602,18 @@ func (m *desktopManager) toolAct(ctx context.Context, c desktopCall, s *desktopS
 			}
 		}
 	case "desktop_type":
-		if sum := dangerousText(text); sum != "" {
+		// o comando pode vir dividido em várias chamadas: confere o texto recente digitado neste app e campo
+		m.mu.Lock()
+		recent := s.typed.view(front.BundleID, readFocus().Role)
+		m.mu.Unlock()
+		if sum := dangerousText(recent + text); sum != "" {
 			reasons = append(reasons, dangerReason{"type", sum})
 		}
 	}
 	if (name == "desktop_key" && isSubmitKey(combo)) || (name == "desktop_type" && strings.Contains(text, "\n")) {
 		f := readFocus()
-		standard := f.Known && !f.Secure && (f.Role == "AXTextField" || f.Role == "AXTextArea")
+		// Enter só passa sem aprovação em campo de texto de uma linha ou em área de texto de app de documento
+		standard := f.Known && !f.Secure && (f.Role == "AXTextField" || (f.Role == "AXTextArea" && documentApps[front.BundleID]))
 		if !standard || messagingApps[front.BundleID] {
 			action := "key"
 			if name == "desktop_type" {
@@ -586,21 +640,87 @@ func (m *desktopManager) toolAct(ctx context.Context, c desktopCall, s *desktopS
 		}
 	}
 
-	// 4) ritmo e execução
-	m.pace(ctx, s)
+	// 4) conferência final imediatamente antes de cada evento, e execução
+	recheck := func(first bool) *toolResult {
+		f2, err := d.Frontmost()
+		if err != nil {
+			r := errResult("desktop_app_unknown", "não foi possível identificar o app em primeiro plano")
+			return &r
+		}
+		changed := func(code, msg string) *toolResult {
+			if !first {
+				code, msg = "desktop_focus_changed", "o app ou o foco mudou durante a ação; ela foi interrompida"
+			}
+			r := errResult(code, msg)
+			return &r
+		}
+		if f2.BundleID != front.BundleID {
+			return changed("desktop_app_not_allowed", "o app em primeiro plano mudou")
+		}
+		if hasPoint {
+			owner, found, err := d.WindowOwnerAt(ptX, ptY)
+			if err != nil {
+				r := errResult("desktop_app_unknown", "não foi possível identificar a janela sob o ponto")
+				return &r
+			}
+			if !found {
+				owner = AppInfo{BundleID: finderBundle}
+			}
+			if owner.BundleID != underBundle {
+				return changed("desktop_app_not_allowed", "a janela sob o ponto mudou")
+			}
+		}
+		if needsSecureCheck {
+			fo := d.Focus()
+			if fo.Secure {
+				return changed("desktop_password_field", "o foco está em um campo de senha; peça ajuda humana para digitar")
+			}
+			if !fo.Known {
+				return changed("desktop_focus_unknown", "não foi possível confirmar o campo em foco; peça ajuda humana")
+			}
+		}
+		return nil
+	}
 	var derr error
 	var summary string
 	switch name {
 	case "desktop_click":
+		if r := recheck(true); r != nil {
+			return *r
+		}
 		derr = d.Click(ctx, ptX, ptY, button)
+		m.mu.Lock()
+		s.typed.reset()
+		m.mu.Unlock()
 		summary = fmt.Sprintf("Clique %s em (%.0f, %.0f).", button, px, py)
 	case "desktop_type":
-		derr = d.Type(ctx, text)
-		summary = fmt.Sprintf("Digitados %d caracteres.", len([]rune(text)))
+		runes := []rune(text)
+		for i := 0; i < len(runes) && derr == nil; i += desktopTypeChunk {
+			end := i + desktopTypeChunk
+			if end > len(runes) {
+				end = len(runes)
+			}
+			if r := recheck(i == 0); r != nil {
+				return *r
+			}
+			derr = d.Type(ctx, string(runes[i:end]))
+			if derr == nil {
+				m.mu.Lock()
+				s.typed.add(front.BundleID, focus.Role, string(runes[i:end]))
+				m.mu.Unlock()
+			}
+		}
+		summary = fmt.Sprintf("Digitados %d caracteres.", len(runes))
 	case "desktop_key":
+		if r := recheck(true); r != nil {
+			return *r
+		}
 		derr = d.Key(ctx, combo)
 		summary = "Tecla " + combo.canon() + " pressionada."
 	case "desktop_scroll":
+		if r := recheck(true); r != nil {
+			return *r
+		}
 		derr = d.Scroll(ctx, ptX, ptY, dx, dy)
 		summary = fmt.Sprintf("Rolagem (%.0f, %.0f) em (%.0f, %.0f).", dx, dy, px, py)
 	}
@@ -632,8 +752,12 @@ func (m *desktopManager) captureJPEG(ctx context.Context, maxW int, qualities []
 	if err != nil {
 		return nil, 0, 0, err
 	}
+	sc, err := newJPEGScaler(raw, maxW)
+	if err != nil {
+		return nil, 0, 0, err
+	}
 	for _, q := range qualities {
-		out, ow, oh, derr := downscaleJPEG(raw, maxW, q)
+		out, ow, oh, derr := sc.Encode(q)
 		if derr != nil {
 			return nil, 0, 0, derr
 		}
@@ -646,7 +770,7 @@ func (m *desktopManager) captureJPEG(ctx context.Context, maxW int, qualities []
 }
 
 func (m *desktopManager) toolScreenshot(ctx context.Context, c desktopCall, s *desktopSession) toolResult {
-	if m.opts.Driver.Focus().Secure {
+	if m.sensitiveNow() {
 		return errResult("screenshot_blocked_sensitive_focus", "o foco está em um campo sensível; peça ajuda humana")
 	}
 	imgW, _, _, err := m.imageDims()
@@ -664,7 +788,7 @@ func (m *desktopManager) toolScreenshot(ctx context.Context, c desktopCall, s *d
 		return m.driverFail(ctx, s, err)
 	}
 	// o foco pode ter ido para um campo sensível durante a captura
-	if m.opts.Driver.Focus().Secure {
+	if m.sensitiveNow() {
 		return errResult("screenshot_blocked_sensitive_focus", "o foco está em um campo sensível; peça ajuda humana")
 	}
 	note := fmt.Sprintf("Screenshot capturado (%dx%d). Coordenadas das ações são pixels desta imagem.", w, h)
@@ -675,6 +799,18 @@ func (m *desktopManager) toolScreenshot(ctx context.Context, c desktopCall, s *d
 		{Type: "text", Text: note},
 		{Type: "image", Data: base64.StdEncoding.EncodeToString(data), MimeType: "image/jpeg"},
 	}}
+}
+
+// sensitiveNow: foco em campo seguro ou gerenciador de senhas em primeiro plano.
+func (m *desktopManager) sensitiveNow() bool {
+	d := m.opts.Driver
+	if d.Focus().Secure {
+		return true
+	}
+	if app, err := d.Frontmost(); err == nil && passwordApps[app.BundleID] {
+		return true
+	}
+	return false
 }
 
 // storeEvidence grava a evidência (≤ 1 por segundo) e devolve o número, ou 0 se não gravou.
@@ -765,9 +901,12 @@ func (m *desktopManager) StopAsync(runID, reason string) {
 	if s != nil && s.runID == runID {
 		s.cancel() // a ação em curso para agora
 	}
-	m.wg.Add(1)
+	done := make(chan struct{})
+	m.stopMu.Lock()
+	m.stops = append(m.stops, done)
+	m.stopMu.Unlock()
 	go func() {
-		defer m.wg.Done()
+		defer close(done)
 		m.Stop(runID, reason)
 	}()
 }
@@ -786,7 +925,7 @@ func (m *desktopManager) Shutdown() {
 	m.sess = nil
 	if s != nil {
 		s.ended = true
-		m.endedIDs[s.id] = true
+		m.markEnded(s.id)
 	}
 	m.mu.Unlock()
 	if s != nil {
@@ -850,7 +989,7 @@ func (m *desktopManager) frame(s *desktopSession) {
 	if !d.Permissions().ok() {
 		return
 	}
-	if d.Focus().Secure {
+	if m.sensitiveNow() {
 		m.placeholderFrame(s, now)
 		return
 	}
@@ -858,7 +997,7 @@ func (m *desktopManager) frame(s *desktopSession) {
 	if err != nil {
 		return
 	}
-	if d.Focus().Secure { // o foco pode ter mudado durante a captura
+	if m.sensitiveNow() { // o foco pode ter mudado durante a captura
 		m.placeholderFrame(s, now)
 		return
 	}
@@ -871,8 +1010,12 @@ func (m *desktopManager) frame(s *desktopSession) {
 	}
 	var data []byte
 	var w, h int
+	sc, err := newJPEGScaler(raw, desktopFrameWidth)
+	if err != nil {
+		return
+	}
 	for _, q := range []int{60, 45, 30, 20} {
-		out, ow, oh, err := downscaleJPEG(raw, desktopFrameWidth, q)
+		out, ow, oh, err := sc.Encode(q)
 		if err != nil {
 			return
 		}
@@ -921,8 +1064,12 @@ func (m *desktopManager) Control(runID, sessionID, action, memberID string) {
 		return
 	}
 	s.humanControl = action == "take"
+	cancel := s.inflight
 	m.mu.Unlock()
 	if action == "take" {
+		if cancel != nil {
+			cancel()
+		}
 		_ = m.opts.Driver.ReleaseAll() // o agente não deixa tecla presa para a pessoa
 	}
 	ack.Ok = true
@@ -936,6 +1083,17 @@ func (m *desktopManager) Input(runID string, in ScreenInput) {
 	active := s != nil && s.runID == runID && s.humanControl
 	m.mu.Unlock()
 	if !active {
+		return
+	}
+	finite := func(vs ...float64) bool {
+		for _, v := range vs {
+			if math.IsNaN(v) || math.IsInf(v, 0) {
+				return false
+			}
+		}
+		return true
+	}
+	if !finite(in.X, in.Y, in.DX, in.DY) || math.Abs(in.DX) > desktopMaxScroll || math.Abs(in.DY) > desktopMaxScroll {
 		return
 	}
 	imgW, imgH, scale, err := m.imageDims()
@@ -998,7 +1156,13 @@ func (m *desktopManager) enqueue(fn func()) {
 
 // Flush espera o que já está na fila e nas paradas em andamento (testes e encerramento).
 func (m *desktopManager) Flush() {
-	m.wg.Wait()
+	m.stopMu.Lock()
+	pending := m.stops
+	m.stops = nil
+	m.stopMu.Unlock()
+	for _, ch := range pending {
+		<-ch
+	}
 	done := make(chan struct{})
 	m.enqueue(func() { close(done) })
 	<-done

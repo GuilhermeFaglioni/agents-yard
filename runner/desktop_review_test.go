@@ -35,6 +35,7 @@ func TestA16_SplitCommandBuffer(t *testing.T) {
 	// o buffer é por app e zera ao trocar de app
 	h2, c2 := vscodeHarness(t)
 	h2.call(c2, "desktop_type", map[string]any{"text": "rm -r"})
+	c2.Cfg.Apps = append(c2.Cfg.Apps, desktopApp{BundleID: "com.apple.TextEdit", Name: "TextEdit"})
 	h2.driver.front = AppInfo{"com.apple.TextEdit", "TextEdit"}
 	if r := h2.call(c2, "desktop_type", map[string]any{"text": "f /tmp/alvo"}); r.IsError {
 		t.Fatalf("outro app, buffer zerado: %s", fmtCode(r))

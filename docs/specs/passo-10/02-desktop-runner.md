@@ -83,9 +83,9 @@ qualquer lugar; os testes reais ficam atrás de `DESKTOP_E2E=1` e são **somente
   a aprovação **substitui** a checagem de app permitido, vale só para a ação e nunca amplia a lista. Resposta do
   gateway: `approved` executa; `approval_pending` → `approval_pending` (mesma forma da fatia 01); `denied|expired`
   → `desktop_action_denied`.
-- **R9 (R11a) Teclas de envio.** `return`, `enter`, `cmd+return` e `\n` em `desktop_type` pedem
-  `desktop_dangerous` quando o foco **não** é `AXTextField`/`AXTextArea` (inclui foco desconhecido) ou o app em
-  primeiro plano é de mensagens/e-mail (`com.apple.MobileSMS`, `com.apple.mail`, `com.tinyspeck.slackmacgap`,
+- **R9 (R11a) Teclas de envio.** `return`, `enter`, `cmd+return` e `\n` em `desktop_type` são **perigosas por padrão**:
+  só passam com foco em `AXTextField` ou em `AXTextArea` de app de documento (TextEdit, Notas, Pages; IDEs e
+  terminais nunca). Foco desconhecido pede aprovação, e o app em primeiro plano de mensagens/e-mail também (`com.apple.MobileSMS`, `com.apple.mail`, `com.tinyspeck.slackmacgap`,
   `net.whatsapp.WhatsApp`, `ru.keepcoder.Telegram`, `com.hnc.Discord`).
 - **R10 (R9b) Campos seguros.** Antes de `desktop_type` e de `desktop_key` com caractere imprimível (sem `cmd`
   nem `ctrl`) o runner consulta o foco: `Secure` → `desktop_password_field`; foco indeterminado (`!Known`) →
@@ -153,3 +153,24 @@ Fluxo MCP pelo `newDesktopExchange` com um `server` falso. Nada nos testes unit�
 - `evidence.stored` precisa de `kind` (`browser|desktop`): as duas numerações de evidência são independentes.
 - Aprovar um clique no Dock/SystemUI **não** inclui um app na lista (o app clicado não é conhecido no runner);
   só o `approvedApps` do turno amplia a lista. Pergunta em aberto para o produto.
+
+## Revisão (achados 1–15)
+
+- **R19 Texto dividido.** Buffer dos últimos 512 caracteres digitados por app e campo (zera ao trocar de app, de
+  campo ou ao clicar), somado ao texto novo antes de `dangerousText` (A16).
+- **R20 Controle humano.** `take` cancela a ação em curso (sem encerrar a sessão) e a chamada que já esperava a
+  vez confere `humanControl` de novo: `human_control` (A23).
+- **R21 Relógio.** O prazo é `now + (grantedAt + validade - now)` calculado na chegada, com o relógio monotônico
+  de `now`; `SessionStatus` e `Sweep` usam esse prazo (A18).
+- **R22 Corrida entre checagem e evento.** O ritmo (100 ms) vem antes das leituras; app, janela sob o ponto e foco
+  são lidos de novo imediatamente antes de cada evento (`desktop_app_not_allowed`/`desktop_password_field`);
+  `desktop_type` vai em blocos de 16 caracteres e entre blocos a mudança de app ou de foco seguro interrompe com
+  `desktop_focus_changed` (A15, A16).
+- **R23 Janelas transparentes.** O hit-test não ignora janelas com alpha baixo.
+- **R24 Senhas.** Gerenciadores de senhas entram em `alwaysDangerousApps`; em primeiro plano bloqueiam captura e
+  suspendem frames com o marcador (A21).
+- **R25 Robustez.** Varredura com relógio próprio; imagem decodificada uma vez e reduzida com `x/image/draw`
+  (navegador e desktop); `screen.input` valida `X,Y,DX,DY` (finitos, `|dx|,|dy|` ≤ 3000); eventos nulos do
+  CoreGraphics e falhas de captura são fatais (`error`); `StopAsync`/`Flush` sem corrida; `endedIDs` limitado a
+  256 e mapas de evidência liberados ao fim do run; `Location` ilegível é bloqueado (A28).
+- Cliques no Dock/SystemUI valem só para o clique. `evidence.stored` ganha `kind` (§4 do contrato).
