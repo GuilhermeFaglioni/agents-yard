@@ -18,28 +18,30 @@ import (
 // Fake em memória do DesktopDriver e harness da fatia 02. Nenhum teste unitário toca o SO.
 
 type fakeDesktop struct {
-	mu        sync.Mutex
-	platform  string
-	supported bool
-	perms     DesktopPermissions
-	screenW   float64
-	screenH   float64
-	front     AppInfo
-	frontErr  error
-	owner     func(x, y float64) (AppInfo, bool, error)
-	focus     FocusInfo
-	shot      color.RGBA
-	noisy     bool
-	captures  int
-	events    []string
-	clicks    []fakeClick
-	typed     []string
-	keys      []KeyCombo
-	scrolls   []fakeScroll
-	released  int
-	focusN    int
-	typeHook  func(ctx context.Context) error // bloqueia a digitação (teste de Parar)
-	clickErr  error
+	mu           sync.Mutex
+	platform     string
+	supported    bool
+	perms        DesktopPermissions
+	screenW      float64
+	screenH      float64
+	front        AppInfo
+	frontErr     error
+	owner        func(x, y float64) (AppInfo, bool, error)
+	focus        FocusInfo
+	shot         color.RGBA
+	noisy        bool
+	captures     int
+	events       []string
+	clicks       []fakeClick
+	typed        []string
+	keys         []KeyCombo
+	scrolls      []fakeScroll
+	released     int
+	focusN       int
+	typeHook     func(ctx context.Context) error // bloqueia a digitação (teste de Parar)
+	clickErr     error
+	focusFn      func() FocusInfo
+	captureDelay time.Duration
 }
 
 type fakeClick struct {
@@ -72,9 +74,12 @@ func (d *fakeDesktop) ScreenSize() (float64, float64, error) { return d.screenW,
 func (d *fakeDesktop) Capture(ctx context.Context) ([]byte, error) {
 	d.mu.Lock()
 	d.captures++
-	noisy, shot := d.noisy, d.shot
+	noisy, shot, delay := d.noisy, d.shot, d.captureDelay
 	w, h := int(d.screenW), int(d.screenH)
 	d.mu.Unlock()
+	if delay > 0 {
+		time.Sleep(delay)
+	}
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
 	rng := rand.New(rand.NewSource(1))
 	for i := 0; i < len(img.Pix); i += 4 {
@@ -106,6 +111,9 @@ func (d *fakeDesktop) Focus() FocusInfo {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.focusN++
+	if d.focusFn != nil {
+		return d.focusFn()
+	}
 	return d.focus
 }
 func (d *fakeDesktop) setFocus(f FocusInfo) { d.mu.Lock(); d.focus = f; d.mu.Unlock() }
