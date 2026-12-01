@@ -102,14 +102,14 @@ func TestA13_Effects(t *testing.T) {
 	h := newDesktopHarness(t)
 	c := h.deskCall("run1")
 	// tela 2000x1000 pt → imagem 1568x784; (784,392) é o centro = (1000,500) pt
-	if r := h.call(c, "desktop_click", map[string]any{"x": 784.0, "y": 392.0, "button": "right"}); r.IsError {
+	if r := h.call(c, "desktop_click", map[string]any{"x": 784.0, "y": 392.0, "button": "middle"}); r.IsError {
 		t.Fatalf("click: %s", fmtCode(r))
 	}
 	if len(h.driver.clicks) != 1 {
 		t.Fatal("sem clique")
 	}
 	got := h.driver.clicks[0]
-	if got.Button != "right" || got.X < 999 || got.X > 1001 || got.Y < 499 || got.Y > 501 {
+	if got.Button != "middle" || got.X < 999 || got.X > 1001 || got.Y < 499 || got.Y > 501 {
 		t.Fatalf("clique convertido: %+v", got)
 	}
 	if r := h.call(c, "desktop_type", map[string]any{"text": "olá"}); r.IsError || len(h.driver.typed) != 1 || h.driver.typed[0] != "olá" {
