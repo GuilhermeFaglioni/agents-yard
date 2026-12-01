@@ -10,9 +10,16 @@ export function useActiveScreenRun(
   realtime: Realtime,
   orgId: string,
   runIds: string[],
+  /**
+   * O servidor manda `browser.session.*` só a quem assina a conversa/tarefa, não à organização;
+   * por isso, enquanto há execução viva, consulta `GET /runs/:id/screen` a cada `pollMs`.
+   */
+  opts: { poll?: boolean; pollMs?: number } = {},
 ): string | null {
   const [active, setActive] = useState<string[]>([]);
   const key = runIds.join(',');
+  const poll = opts.poll ?? false;
+  const pollMs = opts.pollMs ?? 3000;
   // biome-ignore lint/correctness/useExhaustiveDependencies: `key` resume `runIds`
   useEffect(() => {
     let alive = true;
@@ -31,6 +38,11 @@ export function useActiveScreenRun(
         () => {},
       );
     for (const id of runIds) void check(id);
+    const timer = poll
+      ? setInterval(() => {
+          for (const id of runIds) void check(id);
+        }, pollMs)
+      : undefined;
     const off = realtime.connect(orgId, {
       onEvent: (e) => {
         if (!isScreenEvent(e) || !('runId' in e) || !runIds.includes(e.runId))
@@ -42,9 +54,10 @@ export function useActiveScreenRun(
     });
     return () => {
       alive = false;
+      clearInterval(timer);
       off();
     };
-  }, [api, realtime, orgId, key]);
+  }, [api, realtime, orgId, key, poll, pollMs]);
   return runIds.find((id) => active.includes(id)) ?? null;
 }
 

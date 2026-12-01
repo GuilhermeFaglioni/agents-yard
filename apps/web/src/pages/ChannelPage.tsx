@@ -425,6 +425,11 @@ export function ChannelView({
     realtime,
     orgId,
     screenCandidateRunIds(state.runs),
+    {
+      poll: Object.values(state.runs).some(
+        (r) => !['done', 'failed', 'canceled'].includes(r.status),
+      ),
+    },
   );
   const screenRun = screenRunId ? state.runs[screenRunId] : undefined;
   const screenAgent = screenRun

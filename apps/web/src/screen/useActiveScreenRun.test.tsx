@@ -7,8 +7,8 @@ import { useActiveScreenRun } from './useActiveScreenRun';
 const { cleanup, render, waitFor } = await import('@testing-library/react');
 afterEach(cleanup);
 
+const kit = createFakeScreenRealtime();
 function Probe(p: { api: ChatApi; poll: boolean }) {
-  const kit = createFakeScreenRealtime();
   const id = useActiveScreenRun(p.api, kit.realtime, 'o1', ['r1'], {
     poll: p.poll,
     pollMs: 15,
@@ -22,7 +22,14 @@ const apiWith = (calls: { n: number }, startAt: number) =>
       return {
         sessions:
           calls.n >= startAt
-            ? [{ kind: 'browser', sessionId: 's', controlledBy: null, helpRequested: null }]
+            ? [
+                {
+                  kind: 'browser',
+                  sessionId: 's',
+                  controlledBy: null,
+                  helpRequested: null,
+                },
+              ]
             : [],
       };
     }),

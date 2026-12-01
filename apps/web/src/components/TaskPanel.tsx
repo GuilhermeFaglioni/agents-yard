@@ -45,14 +45,28 @@ function TaskScreen(p: {
   api: ChatApi;
   realtime: Realtime;
   orgId: string;
-  runId: string;
+  runIds: string[];
+  live: boolean;
   agentName: string;
   memberId: string;
-  canControl: boolean;
+  canControl: (runId: string) => boolean;
 }) {
-  const active = useActiveScreenRun(p.api, p.realtime, p.orgId, [p.runId]);
+  const active = useActiveScreenRun(p.api, p.realtime, p.orgId, p.runIds, {
+    poll: p.live,
+  });
   if (!active) return null;
-  return <ScreenPanel key={active} {...p} />;
+  return (
+    <ScreenPanel
+      key={active}
+      api={p.api}
+      realtime={p.realtime}
+      orgId={p.orgId}
+      runId={active}
+      agentName={p.agentName}
+      memberId={p.memberId}
+      canControl={p.canControl(active)}
+    />
+  );
 }
 
 import { SubmissionModal } from './SubmissionModal';
@@ -707,20 +721,37 @@ export function TaskPanel({
     task.assignee.kind === 'team'
       ? (teams.find((x) => x.id === task.assignee.id)?.leader.name ?? null)
       : null;
+  const screenRunIds = [
+    ...new Set([
+      ...(liveRun ? [liveRun.id] : []),
+      ...(tree.data?.runs ?? [])
+        .filter((r) => r.taskId === task.id)
+        .map((r) => r.id)
+        .sort()
+        .reverse()
+        .slice(0, 5),
+    ]),
+  ];
   const agentName =
     agents.find((a) => a.id === liveRun?.agentId)?.name ??
     (task.assignee.kind === 'agent' ? task.assignee.name : '');
   return (
     <>
-      {realtime && liveRun && (
+      {realtime && (
         <TaskScreen
           api={api}
           realtime={realtime}
           orgId={orgId}
-          runId={liveRun.id}
+          runIds={screenRunIds}
+          live={!!liveRun}
           agentName={agentName}
           memberId={memberId ?? ''}
-          canControl={isOwner || liveRun.startedByMemberId === memberId}
+          canControl={(id) =>
+            isOwner ||
+            (tree.data?.runs ?? []).find((r) => r.id === id)
+              ?.startedByMemberId === memberId ||
+            (liveRun?.id === id && liveRun.startedByMemberId === memberId)
+          }
         />
       )}
       <TaskDetailView
