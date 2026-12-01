@@ -648,7 +648,8 @@ export function createBrowserRealtime({
         if (
           event.type === 'desktop.session.started' ||
           event.type === 'desktop.session.ended' ||
-          event.type === 'screen.permissions.changed'
+          event.type === 'screen.permissions.changed' ||
+          event.type === 'browser.profile.reset'
         ) {
           await enqueue(`org:${reference.orgId}`, async () => {
             for (const connection of sockets) {
@@ -1092,7 +1093,11 @@ export function createBrowserRealtime({
       } catch {
         return; // nunca registra o corpo (pode carregar teclas)
       }
-      if (!value || typeof value !== 'object' || typeof value.runId !== 'string')
+      if (
+        !value ||
+        typeof value !== 'object' ||
+        typeof value.runId !== 'string'
+      )
         return;
       const [member] = await db
         .select({ id: schema.members.id })
@@ -1118,7 +1123,11 @@ export function createBrowserRealtime({
           memberId: member.id,
           socket,
         });
-        reply({ type: 'screen.subscribed', runId: value.runId, ...(result.ok ? { ok: true } : { ok: false, code: result.code }) });
+        reply({
+          type: 'screen.subscribed',
+          runId: value.runId,
+          ...(result.ok ? { ok: true } : { ok: false, code: result.code }),
+        });
       } else if (value.type === 'screen.unsubscribe') {
         screen.unsubscribe(socket);
       } else if (

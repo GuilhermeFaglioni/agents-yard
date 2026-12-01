@@ -4280,7 +4280,7 @@ export function createToolGateway(deps: {
           ...(bundleId ? { bundleId } : {}),
         },
         title: summary,
-        detail: `Ação perigosa no desktop (${String(raw.action)})`,
+        detail: `Ação perigosa no desktop (${String(raw.action)})${bundleId ? ` · app ${bundleId}` : ''}`,
       };
     }
     // O domínio vem sempre da URL (nunca do que o agente declara) e sai em punycode minúsculo.

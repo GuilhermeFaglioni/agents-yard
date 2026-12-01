@@ -132,9 +132,12 @@ async function withActivity(
     : [];
   const waiting =
     run &&
-    ['waiting_approval', 'waiting_input', 'waiting_agents', 'waiting_human'].includes(
-      run.status,
-    );
+    [
+      'waiting_approval',
+      'waiting_input',
+      'waiting_agents',
+      'waiting_human',
+    ].includes(run.status);
   const activity: AgentDTO['activity'] = run
     ? {
         state: waiting ? 'waiting' : 'working',

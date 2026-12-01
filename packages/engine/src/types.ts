@@ -11,7 +11,11 @@ export const enginePackage = 'agents-yard-engine';
 export type { BrainErrorCode, BrainEvent, BrainTurnWire };
 export class EngineError extends Error {
   constructor(
-    public readonly code: 'ValidationError' | 'NotFound' | 'Forbidden' | 'Conflict',
+    public readonly code:
+      | 'ValidationError'
+      | 'NotFound'
+      | 'Forbidden'
+      | 'Conflict',
     message: string,
   ) {
     super(message);
@@ -282,8 +286,20 @@ export type EngineEvent =
       channelId: string | null;
       taskId: string;
     }
-  | { type: 'task.overdue'; orgId: string; channelId: string | null; taskId: string }
-  | { type: 'routine.run'; orgId: string; routineId: string; runId: string; taskId: string | null; status: 'created' | 'failed' | 'skipped' }
+  | {
+      type: 'task.overdue';
+      orgId: string;
+      channelId: string | null;
+      taskId: string;
+    }
+  | {
+      type: 'routine.run';
+      orgId: string;
+      routineId: string;
+      runId: string;
+      taskId: string | null;
+      status: 'created' | 'failed' | 'skipped';
+    }
   | {
       type: 'task.event';
       orgId: string;
@@ -317,12 +333,22 @@ export type EngineEvent =
       title: string;
     }
   | {
-      type: 'notification'; orgId: string; memberId: string;
-      kind: 'task_due' | 'task_overdue'; channelId: string | null; taskId: string; title: string;
+      type: 'notification';
+      orgId: string;
+      memberId: string;
+      kind: 'task_due' | 'task_overdue';
+      channelId: string | null;
+      taskId: string;
+      title: string;
     }
   | {
-      type: 'notification'; orgId: string; memberId: null;
-      kind: 'task_overdue'; channelId: string; taskId: string; title: string;
+      type: 'notification';
+      orgId: string;
+      memberId: null;
+      kind: 'task_overdue';
+      channelId: string;
+      taskId: string;
+      title: string;
     }
   | {
       type: 'run.updated';

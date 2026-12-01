@@ -96,21 +96,48 @@ export interface ScreenFrameSink {
   ): Promise<void> | void;
   ended(
     ctx: MachineCtx,
-    frame: { runId: string; sessionKind: 'browser' | 'desktop'; reason: string; endedAt: string },
+    frame: {
+      runId: string;
+      sessionKind: 'browser' | 'desktop';
+      reason: string;
+      endedAt: string;
+    },
   ): Promise<void> | void;
-  frame(ctx: MachineCtx, frame: Record<string, unknown> & { runId: string; sessionKind: 'browser' | 'desktop' }): Promise<void> | void;
-  controlAck(ctx: MachineCtx, frame: Record<string, unknown>): Promise<void> | void;
+  frame(
+    ctx: MachineCtx,
+    frame: Record<string, unknown> & {
+      runId: string;
+      sessionKind: 'browser' | 'desktop';
+    },
+  ): Promise<void> | void;
+  controlAck(
+    ctx: MachineCtx,
+    frame: Record<string, unknown>,
+  ): Promise<void> | void;
   permissions(
     ctx: MachineCtx,
     frame: { accessibility: string; screenRecording: string },
   ): Promise<void> | void;
-  profileDeleted?(ctx: MachineCtx, frame: Record<string, unknown>): Promise<void> | void;
+  profileDeleted?(
+    ctx: MachineCtx,
+    frame: Record<string, unknown>,
+  ): Promise<void> | void;
   evidenceUpload(
     ctx: MachineCtx,
-    frame: { runId: string; seq: number; kind: 'browser' | 'desktop'; mime: string; data: string },
+    frame: {
+      runId: string;
+      seq: number;
+      kind: 'browser' | 'desktop';
+      mime: string;
+      data: string;
+    },
   ): Promise<{ evidenceId?: string; ok: boolean; code?: string }>;
 }
-function onlyKeys(v: Record<string, unknown>, required: string[], optional: string[] = []) {
+function onlyKeys(
+  v: Record<string, unknown>,
+  required: string[],
+  optional: string[] = [],
+) {
   const keys = Object.keys(v);
   return (
     required.every((key) => key in v) &&
@@ -126,7 +153,11 @@ function validCapabilities(v: unknown) {
     typeof browser.installed === 'boolean' &&
     (browser.version === undefined || typeof browser.version === 'string') &&
     isObject(desktop) &&
-    onlyKeys(desktop, ['platform', 'supported', 'accessibility', 'screenRecording'], ['hostApp']) &&
+    onlyKeys(
+      desktop,
+      ['platform', 'supported', 'accessibility', 'screenRecording'],
+      ['hostApp'],
+    ) &&
     ['darwin', 'linux', 'windows'].includes(String(desktop.platform)) &&
     typeof desktop.supported === 'boolean' &&
     (desktop.hostApp === undefined || typeof desktop.hostApp === 'string') &&
@@ -1195,26 +1226,55 @@ export function createMachineHub({
       return;
     }
     const screenOrg = orgForSocket.get(socket);
-    if (screenOrg && screen && String(frame.type).match(/^(screen\.|evidence\.|browser\.profile)/)) {
+    if (
+      screenOrg &&
+      screen &&
+      String(frame.type).match(/^(screen\.|evidence\.|browser\.profile)/)
+    ) {
       const ctx = { orgId: screenOrg, machineId };
       const settle = (work: Promise<void> | void) =>
         Promise.resolve(work).catch(() => {});
       if (frame.type === 'screen.started') {
         if (
-          !exactKeys(frame, ['type', 'runId', 'agentId', 'sessionKind', 'startedAt']) ||
+          !exactKeys(frame, [
+            'type',
+            'runId',
+            'agentId',
+            'sessionKind',
+            'startedAt',
+          ]) ||
           typeof frame.runId !== 'string' ||
           typeof frame.agentId !== 'string' ||
           frame.sessionKind !== 'browser' ||
           typeof frame.startedAt !== 'string'
         )
           return;
-        await settle(screen.started(ctx, { runId: frame.runId, agentId: frame.agentId, startedAt: frame.startedAt }));
+        await settle(
+          screen.started(ctx, {
+            runId: frame.runId,
+            agentId: frame.agentId,
+            startedAt: frame.startedAt,
+          }),
+        );
         return;
       }
       if (frame.type === 'screen.frame') {
         const placeholder = frame.placeholder;
         if (
-          !onlyKeys(frame, ['type', 'runId', 'sessionKind', 'seq', 'ts', 'width', 'height', 'mime'], ['data', 'placeholder']) ||
+          !onlyKeys(
+            frame,
+            [
+              'type',
+              'runId',
+              'sessionKind',
+              'seq',
+              'ts',
+              'width',
+              'height',
+              'mime',
+            ],
+            ['data', 'placeholder'],
+          ) ||
           typeof frame.runId !== 'string' ||
           !isKind(frame.sessionKind) ||
           frame.mime !== 'image/jpeg' ||
@@ -1222,7 +1282,8 @@ export function createMachineHub({
           !Number.isFinite(frame.ts) ||
           (placeholder !== undefined && placeholder !== 'sensitive_focus') ||
           (frame.data !== undefined &&
-            (typeof frame.data !== 'string' || frame.data.length > FRAME_MAX_BASE64)) ||
+            (typeof frame.data !== 'string' ||
+              frame.data.length > FRAME_MAX_BASE64)) ||
           (frame.data === undefined) === (placeholder === undefined)
         )
           return;
@@ -1231,14 +1292,27 @@ export function createMachineHub({
       }
       if (frame.type === 'screen.ended') {
         if (
-          !exactKeys(frame, ['type', 'runId', 'sessionKind', 'reason', 'endedAt']) ||
+          !exactKeys(frame, [
+            'type',
+            'runId',
+            'sessionKind',
+            'reason',
+            'endedAt',
+          ]) ||
           typeof frame.runId !== 'string' ||
           !isKind(frame.sessionKind) ||
           !END_REASONS.includes(String(frame.reason)) ||
           typeof frame.endedAt !== 'string'
         )
           return;
-        await settle(screen.ended(ctx, { runId: frame.runId, sessionKind: frame.sessionKind, reason: frame.reason as string, endedAt: frame.endedAt }));
+        await settle(
+          screen.ended(ctx, {
+            runId: frame.runId,
+            sessionKind: frame.sessionKind,
+            reason: frame.reason as string,
+            endedAt: frame.endedAt,
+          }),
+        );
         return;
       }
       if (frame.type === 'screen.control.ack') {
@@ -1297,7 +1371,12 @@ export function createMachineHub({
           typeof frame.data !== 'string'
         )
           return;
-        const stored = { type: 'evidence.stored', runId: frame.runId, seq: frame.seq, kind: frame.kind };
+        const stored = {
+          type: 'evidence.stored',
+          runId: frame.runId,
+          seq: frame.seq,
+          kind: frame.kind,
+        };
         let outcome: { evidenceId?: string; ok: boolean; code?: string };
         if (Buffer.byteLength(frame.data, 'base64') > EVIDENCE_MAX_BYTES)
           outcome = { ok: false, code: 'evidence_limit' };

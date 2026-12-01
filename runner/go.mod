@@ -7,6 +7,7 @@ require github.com/coder/websocket v1.8.13
 require (
 	github.com/playwright-community/playwright-go v0.5700.1
 	golang.org/x/image v0.24.0
+	golang.org/x/net v0.35.0
 	golang.org/x/sys v0.30.0
 )
 
@@ -14,4 +15,5 @@ require (
 	github.com/deckarep/golang-set/v2 v2.8.0 // indirect
 	github.com/go-jose/go-jose/v3 v3.0.4 // indirect
 	github.com/go-stack/stack v1.8.1 // indirect
+	golang.org/x/text v0.22.0 // indirect
 )

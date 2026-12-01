@@ -53,6 +53,13 @@ export type ScreenEvent =
     }
   | { type: 'screen.permissions.changed'; orgId: string; machineId: string }
   | {
+      type: 'browser.profile.reset';
+      orgId: string;
+      agentId: string;
+      ok: boolean;
+      code?: string;
+    }
+  | {
       type: 'screen.control.changed';
       orgId: string;
       runId: string;
@@ -771,6 +778,7 @@ export function createScreenService(deps: {
         );
       return row ? ({ ok: true, evidenceId: row.id } as const) : null;
     };
+    let written = false;
     try {
       return await db.transaction(async (tx) => {
         // Serializa os limites por organização: contagem e inserção na mesma seção crítica.
@@ -837,6 +845,7 @@ export function createScreenService(deps: {
         });
         // Arquivo depois da linha; se a gravação falhar, a transação desfaz tudo.
         await store.write(path, bytes);
+        written = true;
         return { ok: true, evidenceId: id };
       });
     } catch (error) {
@@ -847,10 +856,13 @@ export function createScreenService(deps: {
         const found = await existing();
         if (found) return found;
       }
-      try {
-        await store.remove?.(path);
-      } catch {
-        /* nada a limpar */
+      // Só apaga o que esta chamada gravou: num reenvio o arquivo existente é de outra.
+      if (written) {
+        try {
+          await store.remove?.(path);
+        } catch {
+          /* nada a limpar */
+        }
       }
       return { ok: false, code: 'write_failed' };
     }

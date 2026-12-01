@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	xdraw "golang.org/x/image/draw"
+	"golang.org/x/net/idna"
 	"image"
 	"image/jpeg"
 	"net/url"
@@ -34,17 +35,26 @@ func stripQuery(raw string) string {
 	return u.String()
 }
 
+// asciiHost leva o host a minúsculas e punycode (IDN), para comparar sempre na mesma forma.
+func asciiHost(host string) string {
+	host = strings.ToLower(host)
+	if ascii, err := idna.Lookup.ToASCII(host); err == nil {
+		return ascii
+	}
+	return host
+}
+
 func hostOf(raw string) string {
 	u, err := url.Parse(raw)
 	if err != nil {
 		return ""
 	}
-	return strings.ToLower(u.Hostname())
+	return asciiHost(u.Hostname())
 }
 
 // domainMatches: a lista do agente casa o domínio e seus subdomínios.
 func domainMatches(host, domain string) bool {
-	host, domain = strings.ToLower(host), strings.ToLower(strings.TrimPrefix(domain, "."))
+	host, domain = asciiHost(host), asciiHost(strings.TrimPrefix(domain, "."))
 	return host == domain || strings.HasSuffix(host, "."+domain)
 }
 
@@ -64,7 +74,7 @@ func decideNav(rawURL string, cfg browserTurnWire, approved map[string]bool) Nav
 	default:
 		return NavVerdict{Kind: "blocked", Code: "browser_url_blocked"}
 	}
-	host := strings.ToLower(u.Hostname())
+	host := asciiHost(u.Hostname())
 	if host == "" {
 		return NavVerdict{Kind: "invalid", Code: "browser_url_invalid"}
 	}

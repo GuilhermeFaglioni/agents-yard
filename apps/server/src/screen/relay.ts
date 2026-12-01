@@ -168,6 +168,18 @@ export function createScreenRelay(deps: {
       desktop: viewerCount(input.runId, 'desktop'),
     };
     subs.add(sub);
+    // Reconectou: os timers de devolução pendentes deste membro nesta execução deixam de valer.
+    for (const [sessionId, controller] of controllers) {
+      if (
+        controller.memberId !== input.memberId ||
+        controller.runId !== input.runId
+      )
+        continue;
+      const timer = lossTimers.get(sessionId);
+      if (timer === undefined) continue;
+      clearTimer(timer);
+      lossTimers.delete(sessionId);
+    }
     bySocket.set(input.socket, [...(bySocket.get(input.socket) ?? []), sub]);
     for (const kind of ['browser', 'desktop'] as const)
       if (before[kind] === 0 && entitled(sub, kind))

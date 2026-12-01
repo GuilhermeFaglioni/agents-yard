@@ -92,7 +92,8 @@ export function normalizeDomain(raw: string): string | null {
   return domain;
 }
 
-export function registerScreenRoutes(
+  // biome-ignore lint/suspicious/noExplicitAny: o app real carrega Variables próprias
+  app: Hono<any>,
   app: Hono<any>,
   kit: Kit,
   deps: ScreenRouteDeps,
@@ -427,6 +428,14 @@ export function registerScreenRoutes(
               .update(schema.agents)
               .set({ browserProfileResetAt: new Date() })
               .where(eq(schema.agents.id, agentId));
+          // A UI mostra o resultado (inclusive a recusa `session_active` do runner).
+          await publish({
+            type: 'browser.profile.reset',
+            orgId,
+            agentId,
+            ok: result.ok,
+            ...(result.code ? { code: result.code } : {}),
+          });
         })
         .catch(() => {})
         .finally(() => resetInFlight.delete(agentId));
