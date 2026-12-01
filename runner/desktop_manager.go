@@ -552,6 +552,8 @@ func (m *desktopManager) toolAct(ctx context.Context, c desktopCall, s *desktopS
 	var reasons []dangerReason
 	for i, a := range apps {
 		switch {
+		case browserApps[a.BundleID]:
+			return errResult("desktop_app_not_allowed", fmt.Sprintf("o app %s é um navegador e fica fora do controle do desktop; use as ferramentas browser_*", a.Name))
 		case alwaysDangerousApps[a.BundleID]:
 			if name == "desktop_type" && terminalApps[a.BundleID] {
 				reasons = append(reasons, dangerReason{"type", "Texto em " + a.Name})
@@ -607,7 +609,7 @@ func (m *desktopManager) toolAct(ctx context.Context, c desktopCall, s *desktopS
 	case "desktop_type":
 		// o comando pode vir dividido em várias chamadas: confere o texto recente digitado neste app e campo
 		m.mu.Lock()
-		recent := s.typed.view(front.BundleID, readFocus().Role, now)
+		recent := s.typed.view(front.BundleID, readFocus().Role)
 		m.mu.Unlock()
 		if sum := dangerousText(recent + text); sum != "" {
 			reasons = append(reasons, dangerReason{"type", sum})
@@ -616,7 +618,7 @@ func (m *desktopManager) toolAct(ctx context.Context, c desktopCall, s *desktopS
 	if name == "desktop_key" {
 		if ch := keyChar(combo); ch != "" { // tecla imprimível também monta comandos
 			m.mu.Lock()
-			recent := s.typed.view(front.BundleID, readFocus().Role, now)
+			recent := s.typed.view(front.BundleID, readFocus().Role)
 			m.mu.Unlock()
 			if sum := dangerousText(recent + ch); sum != "" {
 				reasons = append(reasons, dangerReason{"key", sum})
@@ -629,7 +631,7 @@ func (m *desktopManager) toolAct(ctx context.Context, c desktopCall, s *desktopS
 	if (name == "desktop_key" && isSubmitKey(combo)) || (name == "desktop_type" && hasLineBreak(text)) {
 		f := readFocus()
 		// Enter só passa sem aprovação em campo de texto de uma linha ou em área de texto de app de documento
-		standard := f.Known && !f.Secure && ((f.Role == "AXTextField" && !browserApps[front.BundleID]) || (f.Role == "AXTextArea" && documentApps[front.BundleID]))
+		standard := f.Known && !f.Secure && documentApps[front.BundleID] && (f.Role == "AXTextField" || f.Role == "AXTextArea")
 		if !standard || messagingApps[front.BundleID] {
 			action := "key"
 			if name == "desktop_type" {
@@ -719,7 +721,7 @@ func (m *desktopManager) toolAct(ctx context.Context, c desktopCall, s *desktopS
 			derr = d.Type(ctx, string(runes[i:end]))
 			if derr == nil {
 				m.mu.Lock()
-				s.typed.add(front.BundleID, focus.Role, string(runes[i:end]), m.opts.Now())
+				s.typed.add(front.BundleID, focus.Role, string(runes[i:end]))
 				m.mu.Unlock()
 			}
 		}
@@ -732,7 +734,7 @@ func (m *desktopManager) toolAct(ctx context.Context, c desktopCall, s *desktopS
 		if derr == nil {
 			if ch := keyChar(combo); ch != "" {
 				m.mu.Lock()
-				s.typed.add(front.BundleID, focus.Role, ch, m.opts.Now())
+				s.typed.add(front.BundleID, focus.Role, ch)
 				m.mu.Unlock()
 			}
 		}

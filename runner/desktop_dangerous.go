@@ -28,6 +28,10 @@ var dangerousKeys = func() map[string]string {
 		"cmd+c":             "Atalho cmd+c (área de transferência)",
 		"cmd+x":             "Atalho cmd+x (área de transferência)",
 		"cmd+v":             "Atalho cmd+v (área de transferência)",
+		"cmd+down":          "Atalho cmd+seta para baixo (abrir item)",
+		"cmd+o":             "Atalho cmd+o (abrir arquivo)",
+		"cmd+shift+g":       "Atalho cmd+shift+g (ir para a pasta)",
+		"ctrl+cmd+space":    "Atalho ctrl+cmd+espaço (emojis e símbolos)",
 	} {
 		out[mustCanon(k)] = summary
 	}
@@ -47,7 +51,7 @@ var dangerousPatterns = func() []*regexp.Regexp {
 		`\b(python[0-9.]*|perl|ruby|node|php) -\w*[ce]\b`,
 		`\|\s*(sudo )?(sh|bash|zsh|fish|dash|python[0-9.]*|perl|ruby|node)\b`,
 		`\b(curl|wget)\b.*\|`,
-		"`|\\$\\(",
+		"[`$\\{]", // substituição de comando, variáveis e expansões de shell
 	} {
 		out = append(out, regexp.MustCompile(p))
 	}
@@ -63,8 +67,12 @@ func normalizeCommand(text string) string {
 		}
 		return unicode.ToLower(r)
 	}, text)
-	return strings.Join(strings.Fields(text), " ")
+	text = strings.Join(strings.Fields(text), " ")
+	// /bin/rm, ./rm, ~/bin/rm -> rm
+	return cmdPathRE.ReplaceAllString(text, "${1}${2}")
 }
+
+var cmdPathRE = regexp.MustCompile(`(^|[\s|;&(])(?:~|\.{1,2})?(?:/[^\s/|;&()]+)*/([^\s/|;&()]+)`)
 
 var terminalApps = map[string]bool{
 	"com.apple.Terminal": true, "com.googlecode.iterm2": true, "dev.warp.Warp-Stable": true, "dev.warp.Warp": true,
@@ -115,7 +123,7 @@ const finderBundle = "com.apple.finder"
 // dangerousKey devolve o resumo (vazio = não é perigoso).
 func dangerousKey(c KeyCombo) string {
 	if isPaste(c) {
-		return "Colar (cmd+v ou ctrl+v)"
+		return "Colar: o conteúdo da área de transferência foi colocado pelo agente (não é exibido aqui)"
 	}
 	return dangerousKeys[c.canon()]
 }
@@ -128,7 +136,7 @@ func isCmdW(c KeyCombo) bool { return c.canon() == "cmd+w" }
 // dangerousText devolve um resumo sem o texto digitado (vazio = não é perigoso).
 func dangerousText(text string) string {
 	norm := normalizeCommand(text)
-	if hasRecursiveForceRM(norm) {
+	if hasRecursiveRM(norm) {
 		return "Texto com comando sensível"
 	}
 	for _, re := range dangerousPatterns {
@@ -153,31 +161,21 @@ func (h *cmdWHistory) record(now time.Time) int {
 	return len(h.at)
 }
 
-// hasRecursiveForceRM acha `rm` com recursivo e força, em qualquer ordem e agrupamento de flags
-// (-rf, -fr, -r -f, --recursive --force). Usa o texto normalizado.
-func hasRecursiveForceRM(norm string) bool {
+// hasRecursiveRM acha `rm` recursivo (-r, -R, -rf, --recursive) com as flags em qualquer posição dos argumentos,
+// até o próximo separador de comando. Usa o texto normalizado.
+func hasRecursiveRM(norm string) bool {
 	tokens := strings.Fields(norm)
 	for i, tok := range tokens {
-		if tok != "rm" && !strings.HasSuffix(tok, ";rm") && !strings.HasSuffix(tok, "&&rm") {
+		if tok != "rm" {
 			continue
 		}
-		rec, force := false, false
 		for _, f := range tokens[i+1:] {
-			if !strings.HasPrefix(f, "-") {
+			if strings.ContainsAny(f, ";|&") {
 				break
 			}
-			switch {
-			case f == "--recursive":
-				rec = true
-			case f == "--force":
-				force = true
-			case !strings.HasPrefix(f, "--"):
-				rec = rec || strings.ContainsAny(f, "r")
-				force = force || strings.Contains(f, "f")
+			if f == "--recursive" || (strings.HasPrefix(f, "-") && !strings.HasPrefix(f, "--") && strings.Contains(f, "r")) {
+				return true
 			}
-		}
-		if rec && force {
-			return true
 		}
 	}
 	return false

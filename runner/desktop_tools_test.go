@@ -403,7 +403,7 @@ func TestA16_TerminalText(t *testing.T) {
 
 func TestA16_AppAllowlist(t *testing.T) {
 	h := newDesktopHarness(t)
-	h.driver.front = AppInfo{"com.apple.Safari", "Safari"}
+	h.driver.front = AppInfo{"com.apple.Preview", "Preview"}
 	c := h.deskCall("run1")
 	for _, tool := range []string{"desktop_type", "desktop_key", "desktop_click", "desktop_scroll"} {
 		if r := h.call(c, tool, argsFor(tool)); r.Code != "desktop_app_not_allowed" {
@@ -414,7 +414,7 @@ func TestA16_AppAllowlist(t *testing.T) {
 		t.Fatal("recusa direta, sem aprovação nem ação")
 	}
 	// app aprovado na sessão (turn.desktop.session.approvedApps)
-	c.Cfg.Session.ApprovedApps = []string{"com.apple.Safari"}
+	c.Cfg.Session.ApprovedApps = []string{"com.apple.Preview"}
 	if r := h.call(c, "desktop_type", map[string]any{"text": "oi"}); r.IsError {
 		t.Fatalf("aprovado na sessão: %s", fmtCode(r))
 	}
