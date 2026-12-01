@@ -2,12 +2,13 @@ import { expect, it } from 'bun:test';
 import { mkdirSync, readFileSync, writeFileSync, copyFileSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import { migrate } from 'drizzle-orm/pglite/migrator';
 import { createTestDb } from './testing';
 
-const drizzleDir = new URL('../drizzle/', import.meta.url).pathname;
+const drizzleDir = fileURLToPath(new URL('../drizzle/', import.meta.url));
 const journal = JSON.parse(readFileSync(join(drizzleDir, 'meta/_journal.json'), 'utf8')) as {
   entries: Array<{ idx: number; tag: string }>;
 };
