@@ -912,6 +912,8 @@ export function createBrowserRealtime({
         return;
       }
       if (!('channelId' in reference) || !reference.channelId) return;
+      if (reference.type === 'channel.members')
+        await screen?.invalidateOrganization(reference.orgId);
       const channelId = reference.channelId;
       await enqueue(channelId, async () => {
         await sendToChannel(reference.orgId, channelId, async () => {

@@ -130,14 +130,15 @@ type TabInfo struct {
 }
 
 type ScreenInput struct {
-	Kind   string  `json:"kind"`
-	X      float64 `json:"x,omitempty"`
-	Y      float64 `json:"y,omitempty"`
-	Button string  `json:"button,omitempty"`
-	Key    string  `json:"key,omitempty"`
-	Text   string  `json:"text,omitempty"`
-	DX     float64 `json:"dx,omitempty"`
-	DY     float64 `json:"dy,omitempty"`
+	Kind        string  `json:"kind"`
+	SessionKind string  `json:"sessionKind"`
+	X           float64 `json:"x,omitempty"`
+	Y           float64 `json:"y,omitempty"`
+	Button      string  `json:"button,omitempty"`
+	Key         string  `json:"key,omitempty"`
+	Text        string  `json:"text,omitempty"`
+	DX          float64 `json:"dx,omitempty"`
+	DY          float64 `json:"dy,omitempty"`
 }
 
 type LaunchOptions struct {

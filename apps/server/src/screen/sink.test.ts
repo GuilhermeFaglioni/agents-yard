@@ -45,6 +45,7 @@ async function setup() {
   };
   await run('runA');
   const registered: Array<[string, string, string]> = [];
+  const published: Array<{ type: string; orgId: string; event: Record<string, unknown> }> = [];
   const service = createScreenService({
     db,
     evidence: { dir: '/e', write: async () => {} },
@@ -63,9 +64,9 @@ async function setup() {
       sessionEnded() {},
     } as never,
     gateway: { denyScreenApprovals: async () => 0 },
-    publish: async () => {},
+    publish: async (event) => { published.push(event as never); },
   });
-  return { db, orgId, m1, m2, agentId, run, sink, registered, service };
+  return { db, orgId, m1, m2, agentId, run, sink, registered, service, published };
 }
 
 it('A3b/rev 1: screen.started de outra execução do mesmo agente não registra a sessão alheia', async () => {
@@ -105,4 +106,19 @@ it('rev 19: evidence.upload de outra máquina é recusado', async () => {
   expect(
     await f.sink.evidenceUpload({ orgId: f.orgId, machineId: f.m1 }, frame),
   ).toMatchObject({ ok: true });
+});
+
+it('rev final: capacidades reavaliadas pelo runner são publicadas para a organização', async () => {
+  const f = await setup();
+  await f.sink.permissions(
+    { orgId: f.orgId, machineId: f.m1 },
+    { accessibility: 'denied', screenRecording: 'granted' },
+  );
+  expect(f.published).toEqual([
+    {
+      type: 'screen.event',
+      orgId: f.orgId,
+      event: { type: 'screen.permissions.changed', orgId: f.orgId, machineId: f.m1 },
+    },
+  ]);
 });

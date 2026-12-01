@@ -7,6 +7,8 @@
 
 export type AgentsYardRunnerProtocolV11 =
   | Hello
+  | CapabilitiesRefresh
+  | CapabilitiesUpdated
   | Welcome
   | Ping
   | Pong
@@ -113,6 +115,13 @@ export interface HelloCapabilities {
     accessibility: "granted" | "denied" | "unknown";
     screenRecording: "granted" | "denied" | "unknown";
   };
+}
+export interface CapabilitiesRefresh {
+  type: "capabilities.refresh";
+}
+export interface CapabilitiesUpdated {
+  type: "capabilities.updated";
+  capabilities: HelloCapabilities;
 }
 export interface Welcome {
   type: "welcome";
@@ -488,6 +497,7 @@ export interface ScreenControlAck {
 export interface ScreenInput {
   type: "screen.input";
   runId: string;
+  sessionKind: "browser" | "desktop";
   kind: "mouse" | "key" | "scroll" | "text";
   x?: number;
   y?: number;

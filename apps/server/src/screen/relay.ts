@@ -6,6 +6,7 @@ export const FRAME_MAX_BASE64 = 273068;
 export const MAX_VIEWERS = 4;
 export const CONTROL_LOSS_MS = 30_000;
 const MAX_INPUT_PER_SECOND = 60;
+const VIEWER_CACHE_TTL_MS = 5_000;
 
 type Kind = 'browser' | 'desktop';
 type Viewer = { canSee: boolean; isOwner: boolean; isStarter: boolean };
@@ -64,6 +65,11 @@ export function createScreenRelay(deps: {
     memberId: string;
     viewer: Viewer;
   };
+  type CachedViewer = {
+    viewer: Viewer;
+    expiresAt: number;
+    pending?: Promise<Viewer>;
+  };
   const subs = new Set<Sub>();
   const bySocket = new Map<Socket, Sub[]>();
   const sessions = new Map<
@@ -76,8 +82,40 @@ export function createScreenRelay(deps: {
   >();
   const lossTimers = new Map<string, unknown>();
   const inputWindow = new Map<string, { start: number; count: number }>();
+  const viewerCache = new Map<string, CachedViewer>();
 
   const sessionKey = (runId: string, kind: Kind) => `${runId}:${kind}`;
+  const viewerKey = (orgId: string, runId: string, memberId: string) =>
+    `${orgId}\0${runId}\0${memberId}`;
+
+  async function currentViewer(
+    orgId: string,
+    runId: string,
+    memberId: string,
+  ): Promise<Viewer> {
+    const key = viewerKey(orgId, runId, memberId);
+    const cached = viewerCache.get(key);
+    if (cached?.pending) return cached.pending;
+    if (cached && cached.expiresAt > now()) return cached.viewer;
+    const denied: Viewer = { canSee: false, isOwner: false, isStarter: false };
+    const pending = deps
+      .viewer(orgId, runId, memberId)
+      .catch(() => denied)
+      .then((viewer) => {
+        if (viewerCache.get(key)?.pending === pending)
+          viewerCache.set(key, {
+            viewer,
+            expiresAt: now() + VIEWER_CACHE_TTL_MS,
+          });
+        return viewer;
+      });
+    viewerCache.set(key, {
+      viewer: cached?.viewer ?? denied,
+      expiresAt: 0,
+      pending,
+    });
+    return pending;
+  }
 
   async function resolveSession(orgId: string, runId: string, kind: Kind) {
     const known = sessions.get(sessionKey(runId, kind));
@@ -138,7 +176,11 @@ export function createScreenRelay(deps: {
   }): Promise<
     { ok: true } | { ok: false; code: 'screen_forbidden' | 'viewer_limit' }
   > {
-    const viewer = await deps.viewer(input.orgId, input.runId, input.memberId);
+    const viewer = await currentViewer(
+      input.orgId,
+      input.runId,
+      input.memberId,
+    );
     if (!viewer.canSee) return { ok: false, code: 'screen_forbidden' };
     const sub: Sub = { ...input, viewer };
     for (const kind of ['browser', 'desktop'] as const)
@@ -187,18 +229,6 @@ export function createScreenRelay(deps: {
     return { ok: true };
   }
 
-  function unsubscribe(socket: Socket) {
-    const list = bySocket.get(socket) ?? [];
-    bySocket.delete(socket);
-    for (const sub of list) {
-      subs.delete(sub);
-      for (const kind of ['browser', 'desktop'] as const)
-        if (viewerCount(sub.runId, kind) === 0 && entitled(sub, kind))
-          sendWatch(sub.runId, kind, false);
-    }
-    return list;
-  }
-
   const safeSend = (socket: Socket, payload: unknown) => {
     try {
       socket.send(JSON.stringify(payload));
@@ -206,6 +236,62 @@ export function createScreenRelay(deps: {
       /* socket fechado */
     }
   };
+
+  function removeSubscription(sub: Sub) {
+    subs.delete(sub);
+    const list = bySocket.get(sub.socket) ?? [];
+    const remaining = list.filter((item) => item !== sub);
+    if (remaining.length) bySocket.set(sub.socket, remaining);
+    else bySocket.delete(sub.socket);
+    for (const kind of ['browser', 'desktop'] as const)
+      if (viewerCount(sub.runId, kind) === 0)
+        sendWatch(sub.runId, kind, false);
+  }
+
+  async function releaseMemberControls(
+    orgId: string,
+    runId: string,
+    memberId: string,
+  ) {
+    const sessionIds = new Set<string>();
+    for (const [key, controller] of controllers) {
+      if (
+        controller.memberId === memberId &&
+        controller.orgId === orgId &&
+        controller.runId === runId &&
+        bySessionId(key)
+      )
+        sessionIds.add(key);
+    }
+    for (const sessionId of sessionIds)
+      await release({ orgId, runId, sessionId, memberId }, true).catch(() => {});
+  }
+
+  async function refreshAuthorization(
+    orgId: string,
+    runId: string,
+    memberId: string,
+  ) {
+    const viewer = await currentViewer(orgId, runId, memberId);
+    for (const sub of [...subs])
+      if (
+        sub.orgId === orgId &&
+        sub.runId === runId &&
+        sub.memberId === memberId
+      ) {
+        sub.viewer = viewer;
+        if (!viewer.canSee) removeSubscription(sub);
+      }
+    if (!viewer.canSee || (!viewer.isOwner && !viewer.isStarter))
+      await releaseMemberControls(orgId, runId, memberId);
+    return viewer;
+  }
+
+  function unsubscribe(socket: Socket) {
+    const list = [...(bySocket.get(socket) ?? [])];
+    for (const sub of list) removeSubscription(sub);
+    return list;
+  }
 
   async function onFrame(
     ctx: { orgId: string; machineId: string },
@@ -233,11 +319,17 @@ export function createScreenRelay(deps: {
       frame.sessionKind,
     );
     if (!session || session.machineId !== ctx.machineId) return;
-    const controller = controllers.get(
-      sessionKey(frame.runId, frame.sessionKind),
-    )?.memberId;
-    for (const sub of subs) {
+    for (const sub of [...subs]) {
       if (sub.runId !== frame.runId || sub.orgId !== ctx.orgId) continue;
+      const viewer = await refreshAuthorization(
+        sub.orgId,
+        sub.runId,
+        sub.memberId,
+      );
+      if (!viewer.canSee || !subs.has(sub)) continue;
+      const controller = controllers.get(
+        sessionKey(frame.runId, frame.sessionKind),
+      )?.memberId;
       if (!entitled(sub, frame.sessionKind, controller)) continue;
       // O marcador de foco sensível vai a todos, menos ao controlador humano que está digitando.
       if (
@@ -259,7 +351,7 @@ export function createScreenRelay(deps: {
     sessionId: string,
     memberId: string,
   ) {
-    const viewer = await deps.viewer(orgId, runId, memberId);
+    const viewer = await refreshAuthorization(orgId, runId, memberId);
     if (!viewer.isOwner && !viewer.isStarter)
       throw new ScreenRelayError('not_owner_or_starter');
     const session = await sessionById(orgId, runId, sessionId);
@@ -366,9 +458,18 @@ export function createScreenRelay(deps: {
     memberId: string;
     input: Record<string, unknown>;
   }) {
+    const viewer = await refreshAuthorization(
+      args.orgId,
+      args.runId,
+      args.memberId,
+    );
     const session = await sessionById(args.orgId, args.runId, args.sessionId);
     const controller = session ? controllers.get(session.sessionId) : undefined;
-    if (!session || controller?.memberId !== args.memberId)
+    if (
+      !session ||
+      controller?.memberId !== args.memberId ||
+      (!viewer.isOwner && !viewer.isStarter)
+    )
       throw new ScreenRelayError('no_control');
     const body = args.input;
     const kinds = ['mouse', 'key', 'scroll', 'text'];
@@ -398,6 +499,7 @@ export function createScreenRelay(deps: {
     deps.sendToRunner(session.machineId, {
       type: 'screen.input',
       runId: args.runId,
+      sessionKind: session.kind,
       ...body,
     });
   }
@@ -461,6 +563,34 @@ export function createScreenRelay(deps: {
     sessions.set(sessionKey(runId, kind), { ...ref, orgId, runId, kind });
   }
 
+  function invalidateViewer(orgId: string, runId: string, memberId: string) {
+    viewerCache.delete(viewerKey(orgId, runId, memberId));
+  }
+
+  async function invalidateOrganization(orgId: string) {
+    const prefix = `${orgId}\0`;
+    for (const key of viewerCache.keys())
+      if (key.startsWith(prefix)) viewerCache.delete(key);
+    const targets = new Map<string, { runId: string; memberId: string }>();
+    for (const sub of subs)
+      if (sub.orgId === orgId)
+        targets.set(`${sub.runId}\0${sub.memberId}`, {
+          runId: sub.runId,
+          memberId: sub.memberId,
+        });
+    for (const controller of controllers.values())
+      if (controller.orgId === orgId)
+        targets.set(`${controller.runId}\0${controller.memberId}`, {
+          runId: controller.runId,
+          memberId: controller.memberId,
+        });
+    await Promise.all(
+      [...targets.values()].map(({ runId, memberId }) =>
+        refreshAuthorization(orgId, runId, memberId),
+      ),
+    );
+  }
+
   return {
     subscribe,
     unsubscribe,
@@ -472,6 +602,8 @@ export function createScreenRelay(deps: {
     controllerOf,
     sessionEnded,
     registerSession,
+    invalidateViewer,
+    invalidateOrganization,
   };
 }
 export type ScreenRelay = ReturnType<typeof createScreenRelay>;

@@ -120,6 +120,26 @@ func (m *desktopManager) Capabilities() desktopCapabilities {
 	return caps
 }
 
+// RefreshCapabilities relê as permissões sob pedido e encerra uma sessão que perdeu acesso ao SO.
+func (m *desktopManager) RefreshCapabilities() desktopCapabilities {
+	d := m.opts.Driver
+	caps := desktopCapabilities{Platform: d.Platform(), Supported: d.Supported(), HostApp: d.HostApp(), Accessibility: "unknown", ScreenRecording: "unknown"}
+	if !caps.Supported {
+		return caps
+	}
+	perms := d.Permissions()
+	caps.Accessibility, caps.ScreenRecording = perms.Accessibility, perms.ScreenRecording
+	now := m.opts.Now()
+	m.mu.Lock()
+	m.perm, m.permSeen, m.permAt = perms, true, now
+	s := m.sess
+	m.mu.Unlock()
+	if s != nil && !perms.ok() {
+		m.end(s, "permissions_revoked")
+	}
+	return caps
+}
+
 func (m *desktopManager) EvidencePath(orgID, agentID, runID string, seq int) string {
 	if !safeID(orgID) || !safeID(agentID) || !safeID(runID) {
 		return ""

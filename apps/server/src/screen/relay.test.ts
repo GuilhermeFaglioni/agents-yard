@@ -390,8 +390,23 @@ it('rev final: membro que perde papel de dono não conserva controle nem envia i
     input: { kind: 'text', text: 'não deve passar' },
   })).rejects.toMatchObject({ code: 'no_control' });
 
+  await relay.onFrame(ctx, frame('desktop'));
+  expect(owner.sent.filter((entry) => entry.type === 'screen.frame')).toHaveLength(0);
   expect(relay.controllerOf('r1-desktop')).toBeNull();
   expect(toRunner.some((item) => item.frame.type === 'screen.input')).toBe(false);
+});
+
+it('rev final: channel.members invalida o cache e encerra acesso revogado sem esperar o TTL', async () => {
+  const { relay, currentRoles } = harness();
+  const owner = new Sock();
+  await relay.subscribe({ orgId: 'o1', runId: 'r1', memberId: 'owner', socket: owner });
+  await relay.take({ orgId: 'o1', runId: 'r1', sessionId: 'r1-desktop', memberId: 'owner' });
+
+  currentRoles.owner = { canSee: false, isOwner: false, isStarter: false };
+  await relay.invalidateOrganization('o1');
+
+  expect(relay.controllerOf('r1-desktop')).toBeNull();
+  expect(relay.unsubscribe(owner)).toHaveLength(0);
 });
 
 it('rev 7/15: o teto de 4 conta pessoas, não abas; inscrições simultâneas não furam o teto', async () => {

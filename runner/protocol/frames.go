@@ -627,6 +627,58 @@ func (j *Cancel) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+type CapabilitiesRefresh struct {
+	// Type corresponds to the JSON schema field "type".
+	Type interface{} `json:"type" yaml:"type" mapstructure:"type"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *CapabilitiesRefresh) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["type"]; raw != nil && !ok {
+		return fmt.Errorf("field type in CapabilitiesRefresh: required")
+	}
+	type Plain CapabilitiesRefresh
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = CapabilitiesRefresh(plain)
+	return nil
+}
+
+type CapabilitiesUpdated struct {
+	// Capabilities corresponds to the JSON schema field "capabilities".
+	Capabilities HelloCapabilities `json:"capabilities" yaml:"capabilities" mapstructure:"capabilities"`
+
+	// Type corresponds to the JSON schema field "type".
+	Type interface{} `json:"type" yaml:"type" mapstructure:"type"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *CapabilitiesUpdated) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["capabilities"]; raw != nil && !ok {
+		return fmt.Errorf("field capabilities in CapabilitiesUpdated: required")
+	}
+	if _, ok := raw["type"]; raw != nil && !ok {
+		return fmt.Errorf("field type in CapabilitiesUpdated: required")
+	}
+	type Plain CapabilitiesUpdated
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = CapabilitiesUpdated(plain)
+	return nil
+}
+
 type CliAuthorize struct {
 	// Argv corresponds to the JSON schema field "argv".
 	Argv []string `json:"argv" yaml:"argv" mapstructure:"argv"`
@@ -3212,6 +3264,9 @@ type ScreenInput struct {
 	// RunId corresponds to the JSON schema field "runId".
 	RunId string `json:"runId" yaml:"runId" mapstructure:"runId"`
 
+	// SessionKind corresponds to the JSON schema field "sessionKind".
+	SessionKind ScreenInputSessionKind `json:"sessionKind" yaml:"sessionKind" mapstructure:"sessionKind"`
+
 	// Text corresponds to the JSON schema field "text".
 	Text *string `json:"text,omitempty,omitzero" yaml:"text,omitempty" mapstructure:"text,omitempty"`
 
@@ -3259,6 +3314,36 @@ func (j *ScreenInputKind) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+type ScreenInputSessionKind string
+
+const ScreenInputSessionKindBrowser ScreenInputSessionKind = "browser"
+const ScreenInputSessionKindDesktop ScreenInputSessionKind = "desktop"
+
+var enumValues_ScreenInputSessionKind = []interface{}{
+	"browser",
+	"desktop",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ScreenInputSessionKind) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_ScreenInputSessionKind {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_ScreenInputSessionKind, v)
+	}
+	*j = ScreenInputSessionKind(v)
+	return nil
+}
+
 // UnmarshalJSON implements json.Unmarshaler.
 func (j *ScreenInput) UnmarshalJSON(value []byte) error {
 	var raw map[string]interface{}
@@ -3270,6 +3355,9 @@ func (j *ScreenInput) UnmarshalJSON(value []byte) error {
 	}
 	if _, ok := raw["runId"]; raw != nil && !ok {
 		return fmt.Errorf("field runId in ScreenInput: required")
+	}
+	if _, ok := raw["sessionKind"]; raw != nil && !ok {
+		return fmt.Errorf("field sessionKind in ScreenInput: required")
 	}
 	if _, ok := raw["type"]; raw != nil && !ok {
 		return fmt.Errorf("field type in ScreenInput: required")

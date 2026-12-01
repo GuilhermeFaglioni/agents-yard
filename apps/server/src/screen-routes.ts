@@ -459,9 +459,11 @@ export function registerScreenRoutes(
       const machine = await machineOf(orgId, machineId);
       if (!machine || machine.id !== machineId)
         throw new HttpError(404, 'not_found', 'Machine not found');
-      // Nenhuma rota concede permissão; o runner reavalia a cada 30 s e informa por `screen.permissions`.
-      await publish({ type: 'screen.permissions.changed', orgId, machineId });
-      return c.json({ machineId, ...runnerView(machine) });
+      if (!hub.isOnline(machineId))
+        throw new HttpError(409, 'runner_offline', 'Runner is offline');
+      if (!hub.sendToMachine(machineId, { type: 'capabilities.refresh' }))
+        throw new HttpError(409, 'runner_offline', 'Runner is offline');
+      return c.json({ machineId, refreshing: true }, 202);
     },
   );
 

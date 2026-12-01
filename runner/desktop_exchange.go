@@ -104,9 +104,29 @@ func handleDesktopFrame(mgr *desktopManager, frameType string, data []byte) {
 }
 
 // routeScreenFrame decide entre navegador e desktop. `screen.control` vai a quem é dono do `sessionId`; o
-// `screen.input` (sem sessionId) vai ao desktop quando a pessoa o controla, senão ao navegador.
+// `screen.input` vai ao gerenciador identificado por sessionKind, mesmo com as duas sessões controladas.
 func routeScreenFrame(browser *browserManager, desktop *desktopManager, frameType string, data []byte) {
 	switch frameType {
+	case "capabilities.refresh":
+		var f struct {
+			Type string `json:"type"`
+		}
+		if json.Unmarshal(data, &f) != nil || f.Type != frameType {
+			return
+		}
+		caps := helloCapabilitiesWire{}
+		if browser != nil {
+			caps.Browser = browser.Capabilities()
+		}
+		if desktop != nil {
+			caps.Desktop = desktop.RefreshCapabilities()
+		}
+		out := capabilitiesUpdatedOut{Type: "capabilities.updated", Capabilities: caps}
+		if desktop != nil {
+			desktop.opts.Emit(out)
+		} else if browser != nil {
+			browser.opts.Emit(out)
+		}
 	case "screen.control":
 		var f struct {
 			SessionID string `json:"sessionId"`
@@ -118,13 +138,18 @@ func routeScreenFrame(browser *browserManager, desktop *desktopManager, frameTyp
 		handleBrowserFrame(browser, frameType, data)
 	case "screen.input":
 		var f struct {
-			RunID string `json:"runId"`
+			RunID       string `json:"runId"`
+			SessionKind string `json:"sessionKind"`
 		}
-		if desktop != nil && json.Unmarshal(data, &f) == nil && desktop.HumanControlled(f.RunID) {
-			handleDesktopFrame(desktop, frameType, data)
+		if json.Unmarshal(data, &f) != nil {
 			return
 		}
-		handleBrowserFrame(browser, frameType, data)
+		switch f.SessionKind {
+		case "desktop":
+			handleDesktopFrame(desktop, frameType, data)
+		case "browser":
+			handleBrowserFrame(browser, frameType, data)
+		}
 	case "screen.watch", "screen.stop":
 		handleBrowserFrame(browser, frameType, data)
 		handleDesktopFrame(desktop, frameType, data)

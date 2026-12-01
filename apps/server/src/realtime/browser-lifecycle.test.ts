@@ -60,4 +60,22 @@ describe('ciclo de vida do socket do navegador', () => {
     await opening;
     expect(socket.closes).toEqual([1001]);
   });
+
+  it('channel.members invalida as autorizações em cache do relay de tela', async () => {
+    const eventBus = createMemoryEventBus();
+    const invalidated: string[] = [];
+    const rt = createBrowserRealtime({
+      db: {} as Db,
+      auth: { api: { getSession: async () => null } } as never,
+      engine: {} as never,
+      eventBus,
+      screen: {
+        invalidateOrganization: async (orgId: string) => { invalidated.push(orgId); },
+      } as never,
+    });
+    await rt.ready;
+    await eventBus.publish({ type: 'channel.members', orgId: 'o1', channelId: 'c1' });
+    expect(invalidated).toEqual(['o1']);
+    await rt.closeAll();
+  });
 });

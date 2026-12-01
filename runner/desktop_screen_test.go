@@ -356,24 +356,24 @@ func TestA23_HumanControl(t *testing.T) {
 func TestA23_RoutingAndSecrecy(t *testing.T) {
 	h, _ := frameSetupDesktop(t)
 	br := newBrowserHarness(t)
-  openPage(t, br, baseCall("run1"), "https://exemplo.com/")
-  br.mgr.Control("run1", "sess-browser", "take", "m1")
+	openPage(t, br, baseCall("run1"), "https://exemplo.com/")
+	br.mgr.Control("run1", "sess-browser", "take", "m1")
 	route := func(typ, body string) { routeScreenFrame(br.mgr, h.mgr, typ, []byte(body)) }
 	route("screen.control", `{"runId":"run1","sessionId":"sess-run1","action":"take","memberId":"m1"}`)
 	h.mgr.Flush()
-	if len(h.acks()) != 1 || len(br.of("ack")) != 0 {
+	if len(h.acks()) != 1 || len(br.of("ack")) != 1 {
 		t.Fatalf("a sessão de desktop responde sozinha: %d %d", len(h.acks()), len(br.of("ack")))
 	}
-  route("screen.input", `{"runId":"run1","sessionKind":"desktop","kind":"text","text":"senha-super-secreta"}`)
+	route("screen.input", `{"runId":"run1","sessionKind":"desktop","kind":"text","text":"senha-super-secreta"}`)
 	h.mgr.Flush()
 	if len(h.driver.typed) != 1 || h.driver.typed[0] != "senha-super-secreta" {
 		t.Fatalf("entrada humana aplicada: %v", h.driver.typed)
 	}
-  route("screen.input", `{"runId":"run1","sessionKind":"browser","kind":"text","text":"entrada-do-browser"}`)
-  br.mgr.Flush()
-  if len(br.driver.last().inputs) != 1 || br.driver.last().inputs[0].Text != "entrada-do-browser" || len(h.driver.typed) != 1 {
-    t.Fatalf("entrada de browser não deve ser enviada ao desktop controlado: browser=%+v desktop=%v", br.driver.last().inputs, h.driver.typed)
-  }
+	route("screen.input", `{"runId":"run1","sessionKind":"browser","kind":"text","text":"entrada-do-browser"}`)
+	br.mgr.Flush()
+	if len(br.driver.last().inputs) != 1 || br.driver.last().inputs[0].Text != "entrada-do-browser" || len(h.driver.typed) != 1 {
+		t.Fatalf("entrada de browser não deve ser enviada ao desktop controlado: browser=%+v desktop=%v", br.driver.last().inputs, h.driver.typed)
+	}
 	// nada do conteúdo vai em frames emitidos
 	h.mu.Lock()
 	all, _ := json.Marshal(h.emitted)
@@ -383,29 +383,29 @@ func TestA23_RoutingAndSecrecy(t *testing.T) {
 	}
 	// sessionId desconhecido cai no navegador (que responde no_session)
 	route("screen.control", `{"runId":"outro","sessionId":"x","action":"take","memberId":"m1"}`)
-	if len(br.of("ack")) != 1 || len(h.acks()) != 1 {
+	if len(br.of("ack")) != 2 || len(h.acks()) != 1 {
 		t.Fatalf("o resto segue ao navegador: %d %d", len(br.of("ack")), len(h.acks()))
 	}
 }
 
 func TestA23_CapabilitiesRefreshReportsCurrentPermissions(t *testing.T) {
-  h, _ := frameSetupDesktop(t)
-  h.driver.setPerms(DesktopPermissions{Accessibility: "denied", ScreenRecording: "granted"})
-  routeScreenFrame(nil, h.mgr, "capabilities.refresh", []byte(`{"type":"capabilities.refresh"}`))
-  h.mgr.Flush()
-  h.mu.Lock()
-  defer h.mu.Unlock()
-  for _, emitted := range h.emitted {
-    frame, ok := emitted.(map[string]any)
-    if ok && frame["type"] == "capabilities.updated" {
-      caps, _ := frame["capabilities"].(map[string]any)
-      desktop, _ := caps["desktop"].(map[string]any)
-      if desktop["accessibility"] == "denied" && desktop["screenRecording"] == "granted" {
-        return
-      }
-    }
-  }
-  t.Fatalf("runner should reply with fresh capabilities: %+v", h.emitted)
+	h, _ := frameSetupDesktop(t)
+	h.driver.setPerms(DesktopPermissions{Accessibility: "denied", ScreenRecording: "granted"})
+	routeScreenFrame(nil, h.mgr, "capabilities.refresh", []byte(`{"type":"capabilities.refresh"}`))
+	h.mgr.Flush()
+	if ended := h.ended(); len(ended) != 1 || ended[0].Reason != "permissions_revoked" {
+		t.Fatalf("permissão revogada precisa encerrar a sessão: %+v", ended)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, emitted := range h.emitted {
+		if frame, ok := emitted.(capabilitiesUpdatedOut); ok && frame.Type == "capabilities.updated" {
+			if frame.Capabilities.Desktop.Accessibility == "denied" && frame.Capabilities.Desktop.ScreenRecording == "granted" {
+				return
+			}
+		}
+	}
+	t.Fatalf("runner should reply with fresh capabilities: %+v", h.emitted)
 }
 
 func TestA24_Lifecycle(t *testing.T) {

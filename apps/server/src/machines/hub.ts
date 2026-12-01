@@ -20,6 +20,7 @@ import type {
   GitWorktreeCreate,
   GitWorktreeRemove,
   GitWorktreeResult,
+  HelloCapabilities,
   McpCall,
   McpResult,
 } from '@agents-yard/protocol';
@@ -1229,7 +1230,8 @@ export function createMachineHub({
     if (
       screenOrg &&
       screen &&
-      String(frame.type).match(/^(screen\.|evidence\.|browser\.profile)/)
+      (String(frame.type).match(/^(screen\.|evidence\.|browser\.profile)/) ||
+        frame.type === 'capabilities.updated')
     ) {
       const ctx = { orgId: screenOrg, machineId };
       const settle = (work: Promise<void> | void) =>
@@ -1357,6 +1359,25 @@ export function createMachineHub({
           screen.permissions(ctx, {
             accessibility: frame.accessibility as string,
             screenRecording: frame.screenRecording as string,
+          }),
+        );
+        return;
+      }
+      if (frame.type === 'capabilities.updated') {
+        if (
+          !exactKeys(frame, ['type', 'capabilities']) ||
+          !validCapabilities(frame.capabilities)
+        )
+          return;
+        const capabilities = frame.capabilities as HelloCapabilities;
+        await db
+          .update(schema.machines)
+          .set({ capabilities })
+          .where(eq(schema.machines.id, machineId));
+        await settle(
+          screen.permissions(ctx, {
+            accessibility: capabilities.desktop.accessibility,
+            screenRecording: capabilities.desktop.screenRecording,
           }),
         );
         return;

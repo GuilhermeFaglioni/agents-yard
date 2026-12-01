@@ -49,6 +49,11 @@ type helloCapabilitiesWire struct {
 	Desktop desktopCapabilities `json:"desktop"`
 }
 
+type capabilitiesUpdatedOut struct {
+	Type         string                `json:"type"`
+	Capabilities helloCapabilitiesWire `json:"capabilities"`
+}
+
 // capabilitiesProvider lê o estado atual do navegador e do desktop; os testes o substituem.
 var capabilitiesProvider = defaultCapabilities
 
@@ -431,7 +436,7 @@ func runConnectionWithPingInterval(ctx context.Context, conn *websocket.Conn, pi
 				if json.Unmarshal(message.data, &result) == nil {
 					manager.resolveMCP(result)
 				}
-			case "screen.watch", "screen.control", "screen.input", "screen.stop", "browser.help.resolved", "browser.profile.delete", "evidence.stored":
+			case "screen.watch", "screen.control", "screen.input", "screen.stop", "browser.help.resolved", "browser.profile.delete", "evidence.stored", "capabilities.refresh":
 				routeScreenFrame(manager.browser, manager.desktop, envelope.Type, message.data)
 			case "fs.list", "fs.read", "fs.write", "fs.delete", "fs.mkdir", "fs.move":
 				var request fsOperationFrame

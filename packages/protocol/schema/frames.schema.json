@@ -6,6 +6,12 @@
       "$ref": "#/$defs/hello"
     },
     {
+      "$ref": "#/$defs/capabilitiesRefresh"
+    },
+    {
+      "$ref": "#/$defs/capabilitiesUpdated"
+    },
+    {
       "$ref": "#/$defs/welcome"
     },
     {
@@ -1955,6 +1961,12 @@
         "runId": {
           "type": "string"
         },
+        "sessionKind": {
+          "enum": [
+            "browser",
+            "desktop"
+          ]
+        },
         "kind": {
           "enum": [
             "mouse",
@@ -1988,7 +2000,36 @@
       "required": [
         "type",
         "runId",
+        "sessionKind",
         "kind"
+      ],
+      "additionalProperties": false
+    },
+    "capabilitiesRefresh": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "capabilities.refresh"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false
+    },
+    "capabilitiesUpdated": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "capabilities.updated"
+        },
+        "capabilities": {
+          "$ref": "#/$defs/helloCapabilities"
+        }
+      },
+      "required": [
+        "type",
+        "capabilities"
       ],
       "additionalProperties": false
     },
