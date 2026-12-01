@@ -705,26 +705,32 @@ const ruleTextInput = z
 
 async function cleanupDeletedAgentScreens(
   screen: ScreenRouteDeps,
+  db: Db,
   orgId: string,
   agentId: string,
   machineId: string | null,
 ) {
-  const { service, hub, relay } = screen;
-  const ended = await service.endAgentSessions(
+  const { service, hub, gateway } = screen;
+  // `screen.stop` e o relay saem do `onEnded` do serviço.
+  await service.endAgentSessions(
     orgId,
     agentId,
     ['browser', 'desktop'],
     'disabled',
   );
-  for (const session of ended) {
-    hub.sendToMachine(session.machineId, {
-      type: 'screen.stop',
-      runId: session.runId,
-      sessionKind: session.kind,
-      reason: 'disabled',
-    });
-    relay.sessionEnded(session.runId, session.kind);
-  }
+  const pending = await db
+    .select({ runId: schema.approvals.runId })
+    .from(schema.approvals)
+    .where(
+      and(
+        eq(schema.approvals.orgId, orgId),
+        eq(schema.approvals.agentId, agentId),
+        eq(schema.approvals.status, 'pending'),
+        inArray(schema.approvals.toolName, ['desktop_session', 'desktop_dangerous']),
+      ),
+    );
+  for (const runId of new Set(pending.map((p) => p.runId)))
+    await gateway.denyScreenApprovals(orgId, runId, 'disabled');
   if (!machineId) return;
   const result = await hub.deleteBrowserProfile(machineId, agentId);
   if (!result.ok && screen.rememberProfileDeletion)
@@ -1518,6 +1524,7 @@ export function createApp({
     if (screen)
       await cleanupDeletedAgentScreens(
         screen,
+        db,
         orgId,
         c.req.param('agentId'),
         doomed?.machineId ?? null,

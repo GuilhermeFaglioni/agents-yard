@@ -1213,6 +1213,7 @@ const SYSTEM_REASONS: Record<string, string> = {
   expired: 'a sessão de desktop expirou',
   desktop_machine_busy: 'outro agente usa o desktop dessa máquina',
   desktop_disabled: 'o desktop foi desligado',
+  desktop_permissions_missing: 'as permissões do macOS não estão concedidas',
 };
 const VALIDITY_LABEL: Record<string, string> = { '15m': '15 min', '1h': '1 h' };
 const APPROVAL_PENDING_TEXT =
@@ -1253,6 +1254,13 @@ function cleanText(value: unknown, max: number) {
   return Array.from(value.replace(CONTROL_OR_FORMAT, '').trim())
     .slice(0, max)
     .join('');
+}
+
+/** Texto de pedido do agente: sem controle/Cf; vazio ou acima do limite vira '' (rejeitado, nunca truncado). */
+function strictText(value: unknown, max: number) {
+  if (typeof value !== 'string') return '';
+  const cleaned = value.replace(CONTROL_OR_FORMAT, '').trim();
+  return Array.from(cleaned).length > max ? '' : cleaned;
 }
 
 async function approvalDTO(
@@ -1362,6 +1370,12 @@ export function createToolGateway(deps: {
   events: GatewayEvents;
   clock?: () => Date;
   cleanupDevWorktree?: EngineDeps['cleanupDevWorktree'];
+  /** Encerra as sessões de tela da execução quando ela termina (passo 10). */
+  endRunSessions?: (
+    orgId: string,
+    runId: string,
+    reason: 'run_ended',
+  ) => Promise<unknown>;
 }) {
   const { db, queue, events } = deps;
   const clock = deps.clock ?? (() => new Date());
@@ -4253,41 +4267,60 @@ export function createToolGateway(deps: {
       const summary = cleanText(raw.summary, 300);
       if (!summary || !['key', 'type', 'app'].includes(String(raw.action)))
         return null;
+      const bundleId =
+        raw.action === 'app' &&
+        typeof raw.bundleId === 'string' &&
+        /^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$/.test(raw.bundleId)
+          ? raw.bundleId
+          : undefined;
       return {
-        input: { action: raw.action, summary },
+        input: {
+          action: raw.action,
+          summary,
+          ...(bundleId ? { bundleId } : {}),
+        },
         title: summary,
         detail: `Ação perigosa no desktop (${String(raw.action)})`,
       };
     }
-    const stripUrl = (value: unknown) => {
+    // O domínio vem sempre da URL (nunca do que o agente declara) e sai em punycode minúsculo.
+    const parseHttp = (value: unknown) => {
       try {
         const url = new URL(String(value));
         if (!['http:', 'https:'].includes(url.protocol)) return null;
-        return `${url.origin}${url.pathname}`;
+        return { host: url.hostname.toLowerCase(), clean: `${url.origin}${url.pathname}` };
       } catch {
         return null;
       }
     };
+    const declaredMatches = (host: string) => {
+      if (raw.domain === undefined || raw.domain === '') return true;
+      if (typeof raw.domain !== 'string' || /[\s/:?#@\\]/.test(raw.domain))
+        return false;
+      try {
+        return new URL(`http://${raw.domain}`).hostname.toLowerCase() === host;
+      } catch {
+        return false;
+      }
+    };
     if (tool === 'browser_navigate') {
-      const url = stripUrl(raw.url);
-      const domain = cleanText(raw.domain, 253).toLowerCase();
-      if (!url || !domain) return null;
+      const target = parseHttp(raw.url);
+      if (!target?.host || !declaredMatches(target.host)) return null;
       return {
-        input: { domain, url },
-        title: `Abrir ${domain}`,
-        detail: url,
+        input: { domain: target.host, url: target.clean },
+        title: `Abrir ${target.host}`,
+        detail: target.clean,
       };
     }
-    const formAction = stripUrl(raw.formAction);
-    const domain = cleanText(raw.domain, 253).toLowerCase();
+    const action = parseHttp(raw.formAction);
     const fields = Array.isArray(raw.fields)
       ? raw.fields.slice(0, 50).map((field) => cleanText(field, 100))
       : null;
-    if (!formAction || !domain || !fields) return null;
+    if (!action?.host || !declaredMatches(action.host) || !fields) return null;
     return {
-      input: { domain, formAction, fields },
-      title: `Enviar formulário em ${domain}`,
-      detail: `${formAction}: ${fields.join(', ')}`,
+      input: { domain: action.host, formAction: action.clean, fields },
+      title: `Enviar formulário em ${action.host}`,
+      detail: `${action.clean}: ${fields.join(', ')}`,
     };
   }
 
@@ -4421,7 +4454,65 @@ export function createToolGateway(deps: {
     return flags;
   }
 
+  async function isVerifyRun(ctx: TurnCtx) {
+    const [run] = await db
+      .select({ reason: schema.agentRuns.reason })
+      .from(schema.agentRuns)
+      .where(
+        and(
+          eq(schema.agentRuns.id, ctx.runId),
+          eq(schema.agentRuns.orgId, ctx.orgId),
+        ),
+      );
+    return run?.reason === 'verify';
+  }
+  const VERIFY_DENIED = {
+    content: 'Execuções verify não usam navegador nem desktop.',
+    isError: true,
+  };
+
+  /** Checagens comuns do pedido de sessão de desktop (ocupada, desligado, permissões). */
+  async function desktopSessionPrecheck(ctx: TurnCtx) {
+    const flags = await agentFlags(ctx);
+    if (!flags?.desktopEnabled)
+      return { error: 'desktop_not_enabled' } as const;
+    const machine = await machineForAgent(db, ctx.orgId, flags.machineId);
+    if (!desktopReady(machine?.capabilities as MachineCapabilities | null))
+      return {
+        error:
+          'desktop_permissions_missing: o macOS precisa conceder Acessibilidade e Gravação de Tela ao runner.',
+      } as const;
+    const [own] = await db
+      .select({ id: schema.screenSessions.id })
+      .from(schema.screenSessions)
+      .where(
+        and(
+          eq(schema.screenSessions.agentId, ctx.agentId),
+          eq(schema.screenSessions.kind, 'desktop'),
+          isNull(schema.screenSessions.endedAt),
+        ),
+      );
+    if (own) return { own: true } as const;
+    const [busy] = await db
+      .select({ id: schema.screenSessions.id })
+      .from(schema.screenSessions)
+      .where(
+        and(
+          eq(schema.screenSessions.machineId, machine?.id ?? ''),
+          eq(schema.screenSessions.kind, 'desktop'),
+          isNull(schema.screenSessions.endedAt),
+        ),
+      );
+    if (busy)
+      return {
+        error:
+          'desktop_machine_busy: outro agente usa o desktop desta máquina agora. Tente de novo depois.',
+      } as const;
+    return { ok: true } as const;
+  }
+
   async function callYardRequestApproval(ctx: TurnCtx, value: unknown) {
+    if (await isVerifyRun(ctx)) return VERIFY_DENIED;
     const data = asRecord(value);
     const tool = data.tool_name;
     if (
@@ -4440,6 +4531,10 @@ export function createToolGateway(deps: {
       return { content: 'browser_disabled', isError: true };
     if (tool.startsWith('desktop_') && !flags?.desktopEnabled)
       return { content: 'desktop_not_enabled', isError: true };
+    if (tool === 'desktop_session') {
+      const check = await desktopSessionPrecheck(ctx);
+      if ('error' in check) return { content: check.error, isError: true };
+    }
     const result = await requestScreenApproval(
       ctx,
       tool as ScreenApprovalTool,
@@ -4468,52 +4563,20 @@ export function createToolGateway(deps: {
   }
 
   async function callDesktopRequestSession(ctx: TurnCtx, value: unknown) {
-    const motivo = cleanText(asRecord(value).motivo, 500);
+    if (await isVerifyRun(ctx)) return VERIFY_DENIED;
+    const motivo = strictText(asRecord(value).motivo, 500);
     if (!motivo)
       return {
         content: 'Entrada inválida: informe motivo com 1 a 500 caracteres.',
         isError: true,
       };
-    const flags = await agentFlags(ctx);
-    if (!flags?.desktopEnabled)
-      return { content: 'desktop_not_enabled', isError: true };
-    const machine = await machineForAgent(db, ctx.orgId, flags.machineId);
-    if (!desktopReady(machine?.capabilities as MachineCapabilities | null))
+    const check = await desktopSessionPrecheck(ctx);
+    if ('error' in check) return { content: check.error, isError: true };
+    if ('own' in check)
       return {
         content:
-          'desktop_permissions_missing: o macOS precisa conceder Acessibilidade e Gravação de Tela ao runner.',
-        isError: true,
-      };
-    const [own] = await db
-      .select({ id: schema.screenSessions.id })
-      .from(schema.screenSessions)
-      .where(
-        and(
-          eq(schema.screenSessions.agentId, ctx.agentId),
-          eq(schema.screenSessions.kind, 'desktop'),
-          isNull(schema.screenSessions.endedAt),
-        ),
-      );
-    if (own)
-      return {
-        content: 'Você já tem uma sessão de desktop ativa. Use as ferramentas desktop_*.',
+          'Você já tem uma sessão de desktop ativa. Use as ferramentas desktop_*.',
         isError: false,
-      };
-    const [busy] = await db
-      .select({ id: schema.screenSessions.id })
-      .from(schema.screenSessions)
-      .where(
-        and(
-          eq(schema.screenSessions.machineId, machine?.id ?? ''),
-          eq(schema.screenSessions.kind, 'desktop'),
-          isNull(schema.screenSessions.endedAt),
-        ),
-      );
-    if (busy)
-      return {
-        content:
-          'desktop_machine_busy: outro agente usa o desktop desta máquina agora. Tente de novo depois.',
-        isError: true,
       };
     const result = await requestScreenApproval(ctx, 'desktop_session', {
       requestedReason: motivo,
@@ -4540,7 +4603,8 @@ export function createToolGateway(deps: {
   }
 
   async function callRequestHumanHelp(ctx: TurnCtx, value: unknown) {
-    const motivo = cleanText(asRecord(value).motivo, 500);
+    if (await isVerifyRun(ctx)) return VERIFY_DENIED;
+    const motivo = strictText(asRecord(value).motivo, 500);
     if (!motivo)
       return {
         content: 'Entrada inválida: informe motivo com 1 a 500 caracteres.',
@@ -4936,7 +5000,10 @@ export function createToolGateway(deps: {
       let desktopSession: Awaited<
         ReturnType<typeof createDesktopSessionTx>
       > | null = null;
-      if (needsValidity) {
+      if (
+        input.decision === 'approve' &&
+        DESKTOP_APPROVAL_TOOLS.includes(row.toolName)
+      ) {
         const [agent] = await tx
           .select()
           .from(schema.agents)
@@ -4949,8 +5016,13 @@ export function createToolGateway(deps: {
         const machine = agent?.desktopEnabled
           ? await machineForAgent(tx, row.orgId, agent.machineId)
           : null;
-        if (!agent?.desktopEnabled || !machine) desktopConflict = 'desktop_disabled';
-        else {
+        if (!agent?.desktopEnabled || !machine)
+          desktopConflict = 'desktop_disabled';
+        else if (
+          !desktopReady(machine.capabilities as MachineCapabilities | null)
+        )
+          desktopConflict = 'desktop_permissions_missing';
+        else if (needsValidity) {
           try {
             desktopSession = await createDesktopSessionTx(
               tx,
@@ -5452,6 +5524,11 @@ export function createToolGateway(deps: {
       canceledChildren.push(child);
     }
     return async () => {
+      try {
+        await deps.endRunSessions?.(run.orgId, runId, 'run_ended');
+      } catch {
+        /* a varredura de 30 s encerra o que sobrar */
+      }
       for (const row of approvals) {
         const approval = await approvalDTO(db, row);
         await events.publish({

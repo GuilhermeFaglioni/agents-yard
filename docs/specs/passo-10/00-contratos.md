@@ -115,7 +115,7 @@ arquivos locais; a UI lê do servidor. Por isso há **duas cópias com papéis d
 screenshot em `RUNNER_HOME/tasks/<rootTaskId-12>/evidence/<runId>/<seq>.jpg` (os 12 primeiros caracteres do ID da tarefa
 raiz; sem tarefa, `RUNNER_HOME/orgs/<orgId>/agents/<agentId>/evidence/<runId>/`), pasta passada em
 `turn.addDirs` ao turno de verificação e limpa pela mesma política dos rascunhos de tarefa; (b) o **servidor**
-recebe a imagem em `mcp.result.images` (R6b) e guarda a cópia para a UI em `EVIDENCE_DIR/<orgId>/<runId>/<seq>.jpg`
+recebe a imagem em `mcp.result.images` (R6b) e guarda a cópia para a UI em `EVIDENCE_DIR/<orgId>/<runId>/<kind>-<seq>.jpg` (o nome leva o `kind`, pois as numerações de navegador e desktop são independentes; a imagem chega por `evidence.upload`)
 e na linha `run_evidence(id, org_id, run_id, agent_id, kind 'browser'|'desktop', path, bytes, sha256, created_at)`.
 O servidor confirma com **`evidence.stored`** (servidor → runner, `{runId, seq, evidenceId, ok, code?}`;
 `code:'evidence_limit'` quando excede os limites); o runner grava o `evidenceId` num sidecar `<seq>.json` no mesmo diretório (`…/evidence/<runId>/`).

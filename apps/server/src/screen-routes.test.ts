@@ -280,8 +280,9 @@ it('rev 17: excluir o agente nega as aprovações de desktop pendentes', async (
   const messageId = newId();
   const runId = newId();
   await f.db.insert(schema.messages).values({ id: messageId, orgId: f.orgId, channelId: f.channelId, authorKind: 'member', authorMemberId: f.ownerMemberId, body: 'x', hop: 0 });
-  await f.db.insert(schema.agentRuns).values({ id: runId, orgId: f.orgId, agentId: f.agentId, channelId: f.channelId, triggerMessageId: messageId, status: 'waiting_approval', hop: 1, turnSeq: 1, transcript: { version: 1, turns: [] } });
+  await f.db.insert(schema.agentRuns).values({ id: runId, orgId: f.orgId, agentId: f.agentId, channelId: f.channelId, triggerMessageId: messageId, status: 'done', hop: 1, turnSeq: 1, transcript: { version: 1, turns: [] } });
   await f.db.insert(schema.approvals).values({ id: newId(), orgId: f.orgId, runId, agentId: f.agentId, toolName: 'desktop_session', input: {}, actionHash: 'h', title: 't', detail: 'd', deciderScope: 'owner' });
+  f.hub.deleteBrowserProfile = async () => ({ ok: true });
   const res = await f.call(f.owner, 'DELETE', `/agents/${f.agentId}`);
   expect(res.status).toBe(204);
   const [approval] = await f.db.select().from(schema.approvals);

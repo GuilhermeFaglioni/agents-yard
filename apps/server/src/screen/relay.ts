@@ -110,15 +110,14 @@ export function createScreenRelay(deps: {
         sub.viewer.isStarter ||
         controller === sub.memberId;
 
+  /** O teto de 4 conta pessoas (membros distintos), não abas. */
   function viewerCount(runId: string, kind: Kind) {
-    let n = 0;
+    const controller = controllers.get(sessionKey(runId, kind))?.memberId;
+    const members = new Set<string>();
     for (const sub of subs)
-      if (
-        sub.runId === runId &&
-        entitled(sub, kind, controllers.get(sessionKey(runId, kind))?.memberId)
-      )
-        n++;
-    return n;
+      if (sub.runId === runId && entitled(sub, kind, controller))
+        members.add(sub.memberId);
+    return members.size;
   }
   function sendWatch(runId: string, kind: Kind, watching: boolean) {
     const session = sessions.get(sessionKey(runId, kind));
@@ -142,12 +141,28 @@ export function createScreenRelay(deps: {
     const viewer = await deps.viewer(input.orgId, input.runId, input.memberId);
     if (!viewer.canSee) return { ok: false, code: 'screen_forbidden' };
     const sub: Sub = { ...input, viewer };
-    for (const kind of ['browser', 'desktop'] as const) {
-      if (!entitled(sub, kind)) continue;
-      await resolveSession(input.orgId, input.runId, kind);
-      if (viewerCount(input.runId, kind) >= MAX_VIEWERS)
+    for (const kind of ['browser', 'desktop'] as const)
+      if (entitled(sub, kind))
+        await resolveSession(input.orgId, input.runId, kind);
+    // Daqui em diante é síncrono: checar o teto e inscrever não podem ser separados por um await.
+    const alreadyViewing = (kind: Kind) =>
+      [...subs].some(
+        (other) =>
+          other.runId === input.runId &&
+          other.memberId === input.memberId &&
+          entitled(
+            other,
+            kind,
+            controllers.get(sessionKey(input.runId, kind))?.memberId,
+          ),
+      );
+    for (const kind of ['browser', 'desktop'] as const)
+      if (
+        entitled(sub, kind) &&
+        !alreadyViewing(kind) &&
+        viewerCount(input.runId, kind) >= MAX_VIEWERS
+      )
         return { ok: false, code: 'viewer_limit' };
-    }
     const before = {
       browser: viewerCount(input.runId, 'browser'),
       desktop: viewerCount(input.runId, 'desktop'),
@@ -218,7 +233,11 @@ export function createScreenRelay(deps: {
         controller === sub.memberId
       )
         continue;
-      safeSend(sub.socket, { ...frame });
+      if (frame.placeholder === 'sensitive_focus') {
+        // O marcador nunca leva imagem (R9e).
+        const { data: _omitted, ...marker } = frame;
+        safeSend(sub.socket, marker);
+      } else safeSend(sub.socket, { ...frame });
     }
   }
 
@@ -280,6 +299,9 @@ export function createScreenRelay(deps: {
     const timer = lossTimers.get(session.sessionId);
     if (timer !== undefined) clearTimer(timer);
     lossTimers.delete(session.sessionId);
+    // Sem WebSocket aberto o controlador já está "perdido": o relógio de 30 s começa agora.
+    if (!hasSocket(input.memberId, input.runId))
+      armLoss(session.sessionId, input.memberId, input.orgId, input.runId);
     deps.sendToRunner(session.machineId, {
       type: 'screen.control',
       runId: input.runId,
@@ -350,7 +372,7 @@ export function createScreenRelay(deps: {
     if (!valid) {
       // Sigilo: o registro leva só o tipo e o tamanho, nunca o conteúdo.
       log('invalid_input', {
-        kind: typeof body?.kind === 'string' ? body.kind : null,
+        kind: kinds.includes(String(body?.kind)) ? body.kind : null,
         size: JSON.stringify(body ?? null).length,
       });
       throw new ScreenRelayError('invalid_input');
@@ -368,10 +390,28 @@ export function createScreenRelay(deps: {
     });
   }
 
+  function armLoss(
+    sessionId: string,
+    memberId: string,
+    orgId: string,
+    runId: string,
+  ) {
+    if (lossTimers.has(sessionId)) return;
+    const handle = setTimer(() => {
+      lossTimers.delete(sessionId);
+      if (controllers.get(sessionId)?.memberId !== memberId) return;
+      void release({ orgId, runId, sessionId, memberId }, true).catch(() => {});
+    }, CONTROL_LOSS_MS);
+    lossTimers.set(sessionId, handle);
+  }
+  const hasSocket = (memberId: string, runId: string) =>
+    [...subs].some((sub) => sub.memberId === memberId && sub.runId === runId);
+
   /** Perder o WebSocket do controlador por 30 s devolve o controle (R11b). */
   function socketClosed(socket: Socket) {
     const closed = unsubscribe(socket);
     for (const sub of closed) {
+      if (hasSocket(sub.memberId, sub.runId)) continue; // outra aba continua aberta
       for (const [sessionId, controller] of [...controllers.entries()]) {
         if (
           controller.memberId !== sub.memberId ||
@@ -379,22 +419,7 @@ export function createScreenRelay(deps: {
         )
           continue;
         if (!bySessionId(sessionId)) continue;
-        if (lossTimers.has(sessionId)) continue;
-        const handle = setTimer(() => {
-          lossTimers.delete(sessionId);
-          const current = controllers.get(sessionId);
-          if (current?.memberId !== sub.memberId) return;
-          void release(
-            {
-              orgId: sub.orgId,
-              runId: sub.runId,
-              sessionId,
-              memberId: sub.memberId,
-            },
-            true,
-          ).catch(() => {});
-        }, CONTROL_LOSS_MS);
-        lossTimers.set(sessionId, handle);
+        armLoss(sessionId, sub.memberId, sub.orgId, sub.runId);
       }
     }
   }

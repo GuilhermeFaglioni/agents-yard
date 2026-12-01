@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { Db } from '@agents-yard/db';
-import { newId, schema } from '@agents-yard/db';
+import { newId, resolveTimeZone, schema } from '@agents-yard/db';
 import type { BrainErrorCode } from '@agents-yard/protocol';
 import {
   and,
@@ -18,7 +18,7 @@ import { getUnreadCount } from './channels';
 import { discoverOAuth, refreshOAuthToken } from './mcp-oauth';
 import { approvalDeliveryLine } from './gateway/gateway';
 import { nextRunHeartbeat } from './run-transition';
-import { buildScreenTurn } from './screen';
+import { buildScreenTurn, formatClock } from './screen';
 import { decryptSecret, encryptSecret } from './secrets';
 import {
   blockTaskForRunFailure,
@@ -557,6 +557,17 @@ async function collectDeliveries(tx: Tx, runId: string): Promise<Delivery[]> {
     .from(schema.agentQuestions)
     .where(eq(schema.agentQuestions.runId, runId));
   const deliveries: Delivery[] = [];
+  let zone: string | undefined;
+  const orgTimeZone = async () => {
+    if (zone) return zone;
+    const [org] = await tx
+      .select({ timezone: schema.organizations.timezone })
+      .from(schema.organizations)
+      .innerJoin(schema.agentRuns, eq(schema.agentRuns.orgId, schema.organizations.id))
+      .where(eq(schema.agentRuns.id, runId));
+    zone = resolveTimeZone(org?.timezone);
+    return zone;
+  };
   for (const row of approvals) {
     if (row.deliveredAt || row.status === 'pending') continue;
     let person = 'Uma pessoa';
@@ -571,13 +582,12 @@ async function collectDeliveries(tx: Tx, runId: string): Promise<Delivery[]> {
     const decidedAt = row.decidedAt ?? row.createdAt;
     const until =
       row.validity === '15m' || row.validity === '1h'
-        ? new Date(
-            decidedAt.getTime() + (row.validity === '15m' ? 15 : 60) * 60_000,
-          ).toLocaleTimeString('pt-BR', {
-            hour: '2-digit',
-            minute: '2-digit',
-            timeZone: 'America/Sao_Paulo',
-          })
+        ? formatClock(
+            new Date(
+              decidedAt.getTime() + (row.validity === '15m' ? 15 : 60) * 60_000,
+            ),
+            await orgTimeZone(),
+          )
         : undefined;
     const line = approvalDeliveryLine(row, person, {
       ...(until ? { until } : {}),

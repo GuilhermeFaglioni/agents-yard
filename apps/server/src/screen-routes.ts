@@ -75,7 +75,16 @@ const BUNDLE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$/;
 const DESKTOP_APPROVAL_TOOLS = ['desktop_session', 'desktop_dangerous'];
 
 export function normalizeDomain(raw: string): string | null {
-  const domain = raw.trim().toLowerCase();
+  const typed = raw.trim();
+  // Esquema, porta, caminho, usuário, IPv6 e controles nunca entram.
+  if (!typed || typed.length > 253 || /[\s\p{Cc}\p{Cf}/:?#@\\[\]]/u.test(typed))
+    return null;
+  let domain: string;
+  try {
+    domain = new URL(`http://${typed}`).hostname.toLowerCase(); // IDN vira punycode
+  } catch {
+    return null;
+  }
   if (!domain || domain.length > 253 || !DOMAIN_RE.test(domain)) return null;
   // Sufixos públicos (com, co.uk, github.io…) nunca entram: a lista liberaria a internet inteira.
   const parsed = parseDomain(domain, { allowPrivateDomains: true });
@@ -199,28 +208,6 @@ export function registerScreenRoutes(
     };
   };
 
-  async function stopSessions(
-    orgId: string,
-    sessions: Array<{
-      sessionId: string;
-      kind: 'browser' | 'desktop';
-      runId: string;
-      machineId: string;
-      endReason: string;
-    }>,
-  ) {
-    for (const s of sessions) {
-      hub.sendToMachine(s.machineId, {
-        type: 'screen.stop',
-        runId: s.runId,
-        sessionKind: s.kind,
-        reason: s.endReason,
-      });
-      relay.sessionEnded(s.runId, s.kind);
-    }
-    void orgId;
-  }
-
   const ownerOf = async (
     c: { get(key: 'session'): { user: { id: string } } },
     orgId: string,
@@ -274,13 +261,8 @@ export function registerScreenRoutes(
     if (body.data.desktopEnabled === false && agent.desktopEnabled)
       kinds.push('desktop');
     if (kinds.length) {
-      const ended = await service.endAgentSessions(
-        orgId,
-        agentId,
-        kinds,
-        'disabled',
-      );
-      await stopSessions(orgId, ended);
+      // O aviso ao runner (`screen.stop`) e o relay saem do `onEnded` do serviço, uma vez só.
+      await service.endAgentSessions(orgId, agentId, kinds, 'disabled');
       if (kinds.includes('desktop')) {
         const pending = await db
           .select({ runId: schema.approvals.runId })
@@ -391,16 +373,14 @@ export function registerScreenRoutes(
           .delete(schema.agentDesktopApps)
           .where(eq(schema.agentDesktopApps.agentId, agentId));
         if (body.data.apps.length)
-          await tx
-            .insert(schema.agentDesktopApps)
-            .values(
-              body.data.apps.map((app) => ({
-                id: newId(),
-                orgId,
-                agentId,
-                ...app,
-              })),
-            );
+          await tx.insert(schema.agentDesktopApps).values(
+            body.data.apps.map((app) => ({
+              id: newId(),
+              orgId,
+              agentId,
+              ...app,
+            })),
+          );
       });
       await kit.publishTeamEvent({ type: 'agent.updated', orgId, agentId });
       return c.json({ apps: body.data.apps });
@@ -560,10 +540,14 @@ export function registerScreenRoutes(
       throw new HttpError(404, 'screen_not_found', 'Evidence not found');
     if (result.hidden) return c.json({ hidden: true, kind: result.kind });
     const bytes = await service.readEvidence(result.path);
+    // Só serve o que de fato é JPEG (FF D8 FF), nunca conteúdo adivinhado pelo navegador.
+    if (bytes[0] !== 0xff || bytes[1] !== 0xd8 || bytes[2] !== 0xff)
+      throw new HttpError(404, 'screen_not_found', 'Evidence not found');
     return new Response(bytes as BodyInit, {
       headers: {
         'content-type': result.mime,
         'cache-control': 'private, max-age=60',
+        'x-content-type-options': 'nosniff',
       },
     });
   });
@@ -642,12 +626,7 @@ export function registerScreenRoutes(
     if (!session)
       throw new HttpError(404, 'screen_not_found', 'Session not found');
     const member = await kit.requireOrg(orgId, c.get('session').user.id);
-    hub.sendToMachine(session.machineId, {
-      type: 'screen.stop',
-      runId,
-      sessionKind: session.kind,
-      reason: 'stopped_by_user',
-    });
+    // `screen.stop` sai do `onEnded` do serviço (uma única vez).
     const ended = await service.endSession({
       orgId,
       sessionId: session.id,

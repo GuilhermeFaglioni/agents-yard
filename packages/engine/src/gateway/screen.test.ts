@@ -198,6 +198,7 @@ it('A33b/A29: aprovar com máquina ocupada → 409 e denied; desktop desligado �
     await expect(gateway.decideApproval({ orgId: f.orgId, approvalId: approval.id, memberId: f.memberId, decision: 'approve', validity: '15m' })).rejects.toMatchObject({ code: 'Conflict', message: 'desktop_machine_busy' });
     expect((await one(f.db.select().from(schema.approvals).where(eq(schema.approvals.id, approval.id)))).status).toBe('denied');
     expect(await f.db.select().from(schema.screenSessions).where(eq(schema.screenSessions.runId, ctx.runId))).toHaveLength(0);
+    await f.db.delete(schema.screenSessions);
 
     // desktop desligado
     const ctx2 = await runCtx(f);

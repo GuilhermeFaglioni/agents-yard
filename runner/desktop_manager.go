@@ -54,6 +54,7 @@ type desktopManager struct {
 	evSeq    map[string]int
 	evLast   map[string]time.Time
 	evDir    map[string]string
+	taskRoot map[string]string
 	perm     DesktopPermissions
 	permSeen bool
 	permAt   time.Time
@@ -84,7 +85,7 @@ func newDesktopManager(opts desktopManagerOptions) *desktopManager {
 			}
 		}
 	}
-	return &desktopManager{opts: opts, endedIDs: map[string]bool{}, watching: map[string]bool{}, evSeq: map[string]int{}, evLast: map[string]time.Time{}, evDir: map[string]string{}}
+	return &desktopManager{opts: opts, endedIDs: map[string]bool{}, watching: map[string]bool{}, evSeq: map[string]int{}, evLast: map[string]time.Time{}, evDir: map[string]string{}, taskRoot: map[string]string{}}
 }
 
 // Start roda a varredura (expiração, permissões) e a produção de frames.
@@ -123,7 +124,20 @@ func (m *desktopManager) EvidencePath(orgID, agentID, runID string, seq int) str
 	if !safeID(orgID) || !safeID(agentID) || !safeID(runID) {
 		return ""
 	}
+	if root := m.taskRoot[runID]; root != "" {
+		return filepath.Join(m.opts.Home, "tasks", root, "evidence", runID, "desktop", fmt.Sprintf("%d.jpg", seq))
+	}
 	return filepath.Join(m.opts.Home, "orgs", orgID, "agents", agentID, "evidence", runID, "desktop", fmt.Sprintf("%d.jpg", seq))
+}
+
+// SetTaskRoot informa a tarefa raiz do run (A33): a evidência vai para tasks/<raiz>/evidence/<run>/desktop/.
+func (m *desktopManager) SetTaskRoot(runID, root string) {
+	if !safeID(runID) || !validTaskRoot(root) {
+		return
+	}
+	m.mu.Lock()
+	m.taskRoot[runID] = root
+	m.mu.Unlock()
 }
 
 func (m *desktopManager) ToolDefs() []map[string]any {
@@ -193,6 +207,7 @@ func (m *desktopManager) end(s *desktopSession, reason string) {
 		delete(m.evSeq, s.runID)
 		delete(m.evLast, s.runID)
 		delete(m.evDir, s.runID)
+		delete(m.taskRoot, s.runID)
 	}
 	m.mu.Unlock()
 	s.cancel()

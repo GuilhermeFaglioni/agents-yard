@@ -60,6 +60,7 @@ type browserManager struct {
 	helps     map[string]*helpState
 	evidence  map[string]string // runID -> pasta de evidência
 	evSeq     map[string]int    // runID -> último número de evidência
+	taskRoot  map[string]string // runID -> 12 primeiros caracteres da tarefa raiz
 	proxyMu   sync.Mutex
 	qmu       sync.Mutex
 	jobs      []func()
@@ -87,7 +88,7 @@ func newBrowserManager(opts browserManagerOptions) *browserManager {
 	if opts.Emit == nil {
 		opts.Emit = func(any) {}
 	}
-	return &browserManager{opts: opts, states: map[string]*browserState{}, approved: map[string]map[string]bool{}, watching: map[string]bool{}, helps: map[string]*helpState{}, evidence: map[string]string{}, evSeq: map[string]int{}}
+	return &browserManager{opts: opts, states: map[string]*browserState{}, approved: map[string]map[string]bool{}, watching: map[string]bool{}, helps: map[string]*helpState{}, evidence: map[string]string{}, evSeq: map[string]int{}, taskRoot: map[string]string{}}
 }
 
 // Start roda o relógio de ociosidade e a produção de frames.
@@ -129,7 +130,20 @@ func (m *browserManager) EvidencePath(orgID, agentID, runID string, seq int) str
 	if !safeID(orgID) || !safeID(agentID) || !safeID(runID) {
 		return ""
 	}
+	if root := m.taskRoot[runID]; root != "" {
+		return filepath.Join(m.opts.Home, "tasks", root, "evidence", runID, fmt.Sprintf("%d.jpg", seq))
+	}
 	return filepath.Join(m.opts.Home, "orgs", orgID, "agents", agentID, "evidence", runID, fmt.Sprintf("%d.jpg", seq))
+}
+
+// SetTaskRoot informa a tarefa raiz do run: a evidência vai para tasks/<raiz>/evidence/<run>/ (A33).
+func (m *browserManager) SetTaskRoot(runID, root string) {
+	if !safeID(runID) || !validTaskRoot(root) {
+		return
+	}
+	m.mu.Lock()
+	m.taskRoot[runID] = root
+	m.mu.Unlock()
 }
 
 func (m *browserManager) ToolDefs() []map[string]any {
@@ -926,6 +940,7 @@ func (m *browserManager) RunEnded(runID string) {
 	delete(m.helps, runID)
 	delete(m.evidence, runID)
 	delete(m.evSeq, runID)
+	delete(m.taskRoot, runID)
 	m.mu.Unlock()
 }
 
@@ -1142,7 +1157,10 @@ func (m *browserManager) ProfileDelete(requestID, agentID string) {
 	st := m.states[agentID]
 	m.mu.Unlock()
 	if st != nil {
-		m.closeState(st, "disabled")
+		// Espelha o 409 browser_session_active do servidor: nunca apaga o perfil com sessão aberta.
+		out.Code = "session_active"
+		m.opts.Emit(out)
+		return
 	}
 	matches, _ := filepath.Glob(filepath.Join(m.opts.Home, "orgs", "*", "agents", agentID, "browser-profile"))
 	out.Ok = true

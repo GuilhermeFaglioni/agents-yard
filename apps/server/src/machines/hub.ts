@@ -1223,7 +1223,7 @@ export function createMachineHub({
           (placeholder !== undefined && placeholder !== 'sensitive_focus') ||
           (frame.data !== undefined &&
             (typeof frame.data !== 'string' || frame.data.length > FRAME_MAX_BASE64)) ||
-          (frame.data === undefined && placeholder === undefined)
+          (frame.data === undefined) === (placeholder === undefined)
         )
           return;
         await settle(screen.frame(ctx, frame as never));

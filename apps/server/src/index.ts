@@ -15,11 +15,12 @@ import { run, runMigrations } from 'graphile-worker';
 import { createApp } from './app';
 import { createAuth } from './auth';
 import { env } from './env';
-import { createMachineHub, type ScreenFrameSink } from './machines/hub';
+import { createMachineHub } from './machines/hub';
 import { createRunnerBrain } from './machines/runner-brain';
 import { createBrowserRealtime } from './realtime/browser';
 import { createEngineEvents, createPgEventBus } from './realtime/events';
 import { createScreenRelay } from './screen/relay';
+import { createScreenSink } from './screen/sink';
 import { startServerRuntime } from './runtime';
 import { createServer } from './server';
 
@@ -37,6 +38,8 @@ const queue = createGraphileQueue();
 const gateway = createToolGateway({
   db,
   queue,
+  endRunSessions: (orgId, runId, reason) =>
+    screenService.endRunSessions(orgId, runId, reason),
   cleanupDevWorktree: async (orgId, teamId, rootTaskId) => {
     const result = await hub.gitWorktreeRemove(orgId, { teamId, rootTaskId });
     if (!result.ok)
@@ -162,86 +165,13 @@ const screenRelay = createScreenRelay({
   // Sigilo: o relay só registra metadados (nunca `text`/`key`).
   log: (name, meta) => console.warn(name, meta),
 });
-const screenSink: ScreenFrameSink = {
-  async started(ctx, frame) {
-    const [run] = await db
-      .select({ agentId: schema.agentRuns.agentId })
-      .from(schema.agentRuns)
-      .where(and(eq(schema.agentRuns.id, frame.runId), eq(schema.agentRuns.orgId, ctx.orgId)));
-    if (!run || run.agentId !== frame.agentId) return;
-    const session = await screenService.ensureBrowserSession({
-      orgId: ctx.orgId,
-      runId: frame.runId,
-      agentId: frame.agentId,
-      machineId: ctx.machineId,
-    });
-    screenRelay.registerSession(ctx.orgId, frame.runId, 'browser', {
-      sessionId: session.sessionId,
-      machineId: ctx.machineId,
-    });
-  },
-  async ended(ctx, frame) {
-    const [row] = await db
-      .select({ id: schema.screenSessions.id })
-      .from(schema.screenSessions)
-      .where(
-        and(
-          eq(schema.screenSessions.orgId, ctx.orgId),
-          eq(schema.screenSessions.runId, frame.runId),
-          eq(schema.screenSessions.kind, frame.sessionKind),
-          eq(schema.screenSessions.machineId, ctx.machineId),
-          isNull(schema.screenSessions.endedAt),
-        ),
-      );
-    if (!row) return;
-    await screenService.endSession({
-      orgId: ctx.orgId,
-      sessionId: row.id,
-      reason: frame.reason as never,
-    });
-  },
-  frame: (ctx, frame) => screenRelay.onFrame(ctx, frame as never),
-  controlAck: () => {},
-  async permissions(ctx, frame) {
-    await eventBus.publish({
-      type: 'screen.event',
-      orgId: ctx.orgId,
-      event: { type: 'screen.permissions.changed', orgId: ctx.orgId, machineId: ctx.machineId },
-    });
-    if (frame.accessibility === 'granted' && frame.screenRecording === 'granted') return;
-    // Permissão revogada: as aprovações de desktop pendentes dos agentes desta máquina morrem.
-    const pending = await db
-      .select({ runId: schema.approvals.runId })
-      .from(schema.approvals)
-      .innerJoin(schema.agents, eq(schema.agents.id, schema.approvals.agentId))
-      .where(
-        and(
-          eq(schema.approvals.orgId, ctx.orgId),
-          eq(schema.agents.machineId, ctx.machineId),
-          eq(schema.approvals.status, 'pending'),
-          inArray(schema.approvals.toolName, ['desktop_session', 'desktop_dangerous']),
-        ),
-      );
-    for (const runId of new Set(pending.map((p) => p.runId)))
-      await gateway.denyScreenApprovals(ctx.orgId, runId, 'permissions_revoked');
-  },
-  async evidenceUpload(ctx, frame) {
-    const [run] = await db
-      .select({ agentId: schema.agentRuns.agentId })
-      .from(schema.agentRuns)
-      .where(and(eq(schema.agentRuns.id, frame.runId), eq(schema.agentRuns.orgId, ctx.orgId)));
-    if (!run) return { ok: false, code: 'not_found' };
-    return screenService.storeEvidence({
-      orgId: ctx.orgId,
-      runId: frame.runId,
-      agentId: run.agentId,
-      kind: frame.kind,
-      seq: frame.seq,
-      mime: frame.mime,
-      data: frame.data,
-    });
-  },
-};
+const screenSink = createScreenSink({
+  db,
+  service: screenService,
+  relay: screenRelay,
+  gateway,
+  publish: (event) => eventBus.publish(event),
+});
 hub = createMachineHub({
   db,
   screen: screenSink,
