@@ -378,10 +378,12 @@ as aprovações usam o caminho do passo 2 (R3).**
 | `screen.frame` | runner → servidor | `{runId, sessionKind, seq, ts, width, height, mime:'image/jpeg', data?, placeholder?:'sensitive_focus'}`; `data` ≤ 273068 chars |
 | `screen.control` | servidor → runner | `{runId, sessionId, action:'take'\|'release', memberId}` |
 | `screen.control.ack` | runner → servidor | `{runId, action, ok, code?}` |
-| `screen.input` | servidor → runner | `{runId, kind:'mouse'\|'key'\|'scroll'\|'text', x?, y?, button?, key?, text?, dx?, dy?}`; só com controle humano; ≤ 60/s |
+| `screen.input` | servidor → runner | `{runId, sessionKind:'browser'\|'desktop', kind:'mouse'\|'key'\|'scroll'\|'text', x?, y?, button?, key?, text?, dx?, dy?}`; só com controle humano; ≤ 60/s |
 | `screen.stop` | servidor → runner | `{runId, sessionKind, reason:'stopped_by_user'\|'run_ended'\|'disabled'\|'expired'}` |
 | `screen.ended` | runner → servidor | `{runId, sessionKind, reason (mapa em R2), endedAt}` |
 | `screen.permissions` | runner → servidor | `{accessibility, screenRecording}` |
+| `capabilities.refresh` | servidor → runner | `{}`; reavalia as capacidades atuais quando o dono pede nova checagem |
+| `capabilities.updated` | runner → servidor | `{capabilities: hello.capabilities}`; atualiza a máquina e publica `screen.permissions.changed` |
 | `browser.help.resolved` | servidor → runner | `{runId, outcome:'resolved'\|'cancelled'\|'timeout'}` |
 | `screen.started` | runner → servidor | `{runId, agentId, sessionKind:'browser', startedAt}`; enviado quando a sessão de navegador abre, para o servidor criar `screen_sessions` (A33c; as `browser_*` rodam no runner e não passam por `mcp.call`) |
 | `evidence.upload` | runner → servidor | `{runId, seq, kind:'browser', mime:'image/jpeg', data}` (≤ 1 MiB decodificado) com o JPEG da evidência; alternativa: `images` no `mcp.result`. O servidor responde `evidence.stored`, e o runner grava o sidecar `<seq>.json` |
@@ -408,7 +410,9 @@ ou gravar em passo. O hub rejeita `screen.input` sem controle humano ativo daque
   `PUT …/desktop-apps` (dono, substitutivos). Desktop em plataforma não-macOS → 400
   `desktop_unsupported_platform`; ligar sem permissão é permitido com `warnings:['desktop_permissions_missing']`.
 - `POST …/browser-profile/reset` (dono) → 202; 409 `browser_session_active`, 409 `runner_offline`, 409 `reset_in_progress`. O resultado chega pelo evento realtime `browser.profile.reset {agentId, ok, code?}` (org); o runner pode recusar com `session_active` por corrida com o 409 do servidor, e a UI mostra o erro.
-- `GET /machines/:machineId/permissions` (membro) e `POST …/permissions/recheck` (dono). Nenhuma rota concede.
+- `GET /machines/:machineId/permissions` (membro) e `POST …/permissions/recheck` (dono). A segunda envia
+  `capabilities.refresh` ao runner online e responde **202**; o runner devolve `capabilities.updated`, que o
+  servidor persiste e publica como `screen.permissions.changed`. Nenhuma rota concede permissão.
 - `GET /runs/:runId/screen` → **`{sessions:[{kind, sessionId, controlledBy:null|{memberId,name}, helpRequested:
   null|{motivo,at}, expiresAt?}]}`** (um run pode ter sessão de navegador e de desktop ao mesmo tempo; **200** com as sessões de desktop **omitidas** para quem não tem direito a vê-las, e lista vazia = sem sessão; **403 `screen_forbidden` só** quando a pessoa não tem acesso à conversa). `GET …/evidence/:id` (R4).
 - `POST /runs/:runId/screen/control {sessionId, action:'take'|'release'}` e `POST /runs/:runId/screen/stop {sessionId}`.
