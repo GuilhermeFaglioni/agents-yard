@@ -422,7 +422,6 @@ const CAT=[
  {key:'notion',kind:'mcp',n:'Notion',mono:'No',h:30,desc:'Ler e escrever páginas e bancos de dados do Notion.',transport:'http',url:'https://mcp.notion.com/mcp',auth:'oauth'},
  {key:'sentry',kind:'mcp',n:'Sentry',mono:'Se',h:330,desc:'Investigar erros, eventos e releases do Sentry.',transport:'http',url:'https://mcp.sentry.dev/mcp',auth:'oauth'},
  {key:'context7',kind:'mcp',n:'Context7',mono:'C7',h:170,desc:'Documentação atualizada de bibliotecas, direto no contexto do agente.',transport:'http',url:'https://mcp.context7.com/mcp',auth:'header-opt',field:{n:'Authorization',label:'Chave de API (opcional)',ph:'ctx7sk-…',help:'Sem chave funciona com limite menor de uso. Crie uma chave para ampliar.',link:'context7.com/dashboard',optional:true}},
- {key:'playwright',kind:'mcp',n:'Playwright',mono:'Pw',h:140,desc:'Abrir páginas e testar interfaces num navegador controlado pelo agente.',transport:'stdio',cmd:'npx',args:'@playwright/mcp@latest',auth:'none'},
  {key:'gh',kind:'cli',n:'GitHub CLI',mono:'gh',h:250,desc:'Issues, PRs e repositórios do GitHub pela linha de comando.',command:'gh',install:{macos:'brew install gh',linux:'sudo apt install gh'},env:[{n:'GH_TOKEN',label:'Token do GitHub',ph:'ghp_… ou github_pat_…',help:'Token com escopo repo para clonar e abrir PRs.',link:'github.com/settings/tokens'}],login:'gh auth login',git:true,path:'/opt/homebrew/bin/gh'},
  {key:'glab',kind:'cli',n:'GitLab CLI',mono:'gl',h:15,desc:'Merge requests, issues e pipelines do GitLab.',command:'glab',install:{macos:'brew install glab',linux:'brew install glab'},env:[{n:'GITLAB_TOKEN',label:'Token do GitLab',ph:'glpat-…',help:'Token pessoal com escopo api.',link:'gitlab.com/-/user_settings/personal_access_tokens'}],login:'glab auth login',git:true,path:'/opt/homebrew/bin/glab'},
  {key:'vercel',kind:'cli',n:'Vercel',mono:'Ve',h:210,desc:'Deploys, domínios e variáveis de ambiente na Vercel.',command:'vercel',install:{macos:'npm i -g vercel',linux:'npm i -g vercel'},env:[{n:'VERCEL_TOKEN',label:'Token da Vercel',ph:'vercel_…',help:'Crie em Account Settings → Tokens.',link:'vercel.com/account/tokens'}],path:'/usr/local/bin/vercel'},
@@ -436,7 +435,6 @@ const AGENTS=[['Renato',20],['Yardie',200],['Revisor',100]];
 const INST0={
  github:{st:'conn',ag:2,trusted:false,mode:'oauth'},
  notion:{st:'exp',ag:1,trusted:false,mode:'oauth'},
- playwright:{st:'ready',ag:1,trusted:true},
  gh:{st:'conn',ag:2,trusted:false,mode:'token',secrets:['GH_TOKEN'],found:true},
  vercel:{st:'nf',ag:1,trusted:false,mode:'token',secrets:['VERCEL_TOKEN'],found:false}};
 const INST={};Object.keys(INST0).forEach(k=>INST[k]={...INST0[k]});
@@ -479,7 +477,6 @@ function actOf(c,s){
  if(!S.owner)return s.k==='none'?'<span class="hint">Só o dono adiciona</span>':`<button class="btn sec2 sm" data-open="${c.key}">Ver</button>`;
  if(s.k==='none'){
   if(c.kind==='mcp'&&c.auth==='oauth')return`<button class="btn pri sm" data-quick="${c.key}">Conectar</button>`;
-  if(c.key==='playwright')return`<button class="btn pri sm" data-quick="${c.key}">Adicionar</button>`;
   return`<button class="btn pri sm" data-add="${c.key}">Adicionar</button>`}
  if(s.k==='exp')return`<button class="btn pri sm" data-reconn="${c.key}">Reconectar</button>`;
  return`<button class="btn sec2 sm" data-open="${c.key}">Abrir</button>`}

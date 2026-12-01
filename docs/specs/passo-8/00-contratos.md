@@ -368,8 +368,8 @@ Pedido do usuário em 2026-11-20: MCPs e CLIs comuns já vêm pré-configurados;
     `stripe`, `fly`.
   - MCPs: GitHub (`https://api.githubcopilot.com/mcp/`, OAuth ou header PAT), Linear
     (`https://mcp.linear.app/mcp`, OAuth), Notion (`https://mcp.notion.com/mcp`, OAuth),
-    Sentry (`https://mcp.sentry.dev/mcp`, OAuth), Context7 (http, header opcional),
-    Playwright (stdio `npx @playwright/mcp@latest`, sem auth).
+    Sentry (`https://mcp.sentry.dev/mcp`, OAuth), Context7 (http, header opcional).
+    (Playwright removido no passo 10: o navegador nativo do agente o substitui.)
   - URLs/comandos são conferidos na implementação contra a documentação oficial; item sem
     confirmação fica fora do catálogo em vez de chutado.
 - **Dados:** `mcp_servers.preset_key text null` e `cli_tools.preset_key text null` (migração nova), com índice único parcial `(org_id,preset_key)` quando não nulo.
@@ -390,7 +390,7 @@ Pedido do usuário em 2026-11-20: MCPs e CLIs comuns já vêm pré-configurados;
   ícone, descrição, estado instalado/conectado/não instalado na máquina, botão Conectar/Instalar)
   e abaixo "Conectores personalizados" (o cadastro manual atual). CLI mostra o comando de instalação
   copiável e "Verificar de novo". Segue wireframe `09-catalogo-conectores.html`.
-- **Presets confirmados até esta implementação:** CLIs `gh`, `glab`, `vercel`, `supabase`, `stripe`, `fly`; MCPs GitHub, Linear, Context7 e Playwright. Notion e Sentry ficaram fora porque não foi possível confirmar os respectivos endpoints/autenticação na documentação oficial consultada. `MCP_ALLOW_PRIVATE_NETWORK=1` altera a política de rede para servidores privados configurados manualmente; não altera nem é necessário para os endpoints públicos fixos dos presets.
+- **Presets confirmados até esta implementação:** CLIs `gh`, `glab`, `vercel`, `supabase`, `stripe`, `fly`; MCPs GitHub, Linear e Context7 (o preset Playwright foi removido no passo 10). Notion e Sentry ficaram fora porque não foi possível confirmar os respectivos endpoints/autenticação na documentação oficial consultada. `MCP_ALLOW_PRIVATE_NETWORK=1` altera a política de rede para servidores privados configurados manualmente; não altera nem é necessário para os endpoints públicos fixos dos presets.
 
 ### 06 — catálogo de conectores (back + web)
 
