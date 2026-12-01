@@ -60,6 +60,7 @@ import { z } from 'zod';
 import type { createAuth } from './auth';
 import type { FileOperation } from './machines/hub';
 import { MachineFileError } from './machines/hub';
+import { registerScreenRoutes, type ScreenRouteDeps } from './screen-routes';
 import type { EventBus, EventReference } from './realtime/events';
 import { decryptSecret, encryptSecret, secretNames } from './secrets';
 import { importSkillDirectory, importSkillZip } from './skills/import';
@@ -702,6 +703,40 @@ const ruleTextInput = z
     message: 'Rule text must be at most 500 characters',
   });
 
+async function cleanupDeletedAgentScreens(
+  screen: ScreenRouteDeps,
+  db: Db,
+  orgId: string,
+  agentId: string,
+  machineId: string | null,
+) {
+  const { service, hub, gateway } = screen;
+  // `screen.stop` e o relay saem do `onEnded` do serviço.
+  await service.endAgentSessions(
+    orgId,
+    agentId,
+    ['browser', 'desktop'],
+    'disabled',
+  );
+  const pending = await db
+    .select({ runId: schema.approvals.runId })
+    .from(schema.approvals)
+    .where(
+      and(
+        eq(schema.approvals.orgId, orgId),
+        eq(schema.approvals.agentId, agentId),
+        eq(schema.approvals.status, 'pending'),
+        inArray(schema.approvals.toolName, ['desktop_session', 'desktop_dangerous']),
+      ),
+    );
+  for (const runId of new Set(pending.map((p) => p.runId)))
+    await gateway.denyScreenApprovals(orgId, runId, 'disabled');
+  if (!machineId) return;
+  const result = await hub.deleteBrowserProfile(machineId, agentId);
+  if (!result.ok && screen.rememberProfileDeletion)
+    await screen.rememberProfileDeletion(orgId, machineId, agentId);
+}
+
 export function createApp({
   db,
   auth,
@@ -709,8 +744,10 @@ export function createApp({
   eventBus,
   fileOperation,
   cliCheck,
+  screen,
   trustedOrigins,
 }: {
+  screen?: ScreenRouteDeps;
   db: Db;
   auth: Auth;
   engine: Engine;
@@ -1270,7 +1307,9 @@ export function createApp({
     if (error instanceof GatewayError) {
       const code =
         error.code === 'Forbidden'
-          ? 'not_allowed'
+          ? error.message === 'not_owner'
+            ? 'not_owner'
+            : 'not_allowed'
           : error.code === 'NotFound'
             ? 'not_found'
             : error.code === 'ValidationError'
@@ -1468,7 +1507,28 @@ export function createApp({
   app.delete('/api/orgs/:orgId/agents/:agentId', async (c) => {
     const orgId = c.req.param('orgId');
     await requireOwner(orgId, c.get('session').user.id);
+    const doomed = screen
+      ? (
+          await db
+            .select({ machineId: schema.agents.machineId })
+            .from(schema.agents)
+            .where(
+              and(
+                eq(schema.agents.id, c.req.param('agentId')),
+                eq(schema.agents.orgId, orgId),
+              ),
+            )
+        )[0]
+      : undefined;
     const result = await engine.deleteAgent(orgId, c.req.param('agentId'));
+    if (screen)
+      await cleanupDeletedAgentScreens(
+        screen,
+        db,
+        orgId,
+        c.req.param('agentId'),
+        doomed?.machineId ?? null,
+      );
     await publishTeamEvent({
       type: 'agent.deleted',
       orgId,
@@ -2288,6 +2348,7 @@ export function createApp({
             'waiting_approval',
             'waiting_input',
             'waiting_agents',
+            'waiting_human',
           ]),
           isNotNull(schema.agentRuns.taskId),
         ),
@@ -2633,6 +2694,7 @@ export function createApp({
       .object({
         decision: z.enum(['approve', 'deny']),
         rememberRule: ruleTextInput.optional(),
+        validity: z.enum(['15m', '1h', 'run']).optional(),
       })
       .strict()
       .safeParse(await c.req.json().catch(() => null));
@@ -2652,6 +2714,7 @@ export function createApp({
       ...(body.data.rememberRule
         ? { rememberRule: body.data.rememberRule }
         : {}),
+      ...(body.data.validity ? { validity: body.data.validity } : {}),
     });
     return c.json({ approval });
   });
@@ -4881,7 +4944,7 @@ export function createApp({
     await requireOwner(orgId, c.get('session').user.id);
     const preset = connectorCatalog.find((entry) => entry.key === key);
     if (!preset)
-      throw new HttpError(404, 'not_found', 'Connector preset not found');
+      throw new HttpError(404, 'preset_not_found', 'Connector preset not found');
     const body = z
       .object({
         authMode: z.enum(['oauth', 'token']).optional(),
@@ -5492,6 +5555,12 @@ export function createApp({
     await publishTeamEvent({ type: 'agent.updated', orgId, agentId });
     return c.json({ ok: true });
   });
+  if (screen)
+    registerScreenRoutes(
+      app,
+      { db, requireOrg, requireOwner, HttpError, publishTeamEvent },
+      screen,
+    );
   return app;
 }
 

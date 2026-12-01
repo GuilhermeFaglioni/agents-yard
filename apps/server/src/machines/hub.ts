@@ -74,6 +74,99 @@ export class MachineFileError extends Error {
   }
 }
 const MAX_FRAME_BYTES = 16 * 1024 * 1024;
+const FRAME_MAX_BASE64 = 273068;
+const EVIDENCE_MAX_BYTES = 1024 * 1024;
+const PERMISSION_STATES = ['granted', 'denied', 'unknown'];
+const END_REASONS = [
+  'expired',
+  'run_ended',
+  'stopped_by_user',
+  'disabled',
+  'permissions_revoked',
+  'idle',
+  'closed_by_agent',
+  'error',
+];
+type MachineCtx = { orgId: string; machineId: string };
+/** Destino dos frames de tela v11 (passo 10). Sempre recebe org e máquina autenticadas pelo hub. */
+export interface ScreenFrameSink {
+  started(
+    ctx: MachineCtx,
+    frame: { runId: string; agentId: string; startedAt: string },
+  ): Promise<void> | void;
+  ended(
+    ctx: MachineCtx,
+    frame: {
+      runId: string;
+      sessionKind: 'browser' | 'desktop';
+      reason: string;
+      endedAt: string;
+    },
+  ): Promise<void> | void;
+  frame(
+    ctx: MachineCtx,
+    frame: Record<string, unknown> & {
+      runId: string;
+      sessionKind: 'browser' | 'desktop';
+    },
+  ): Promise<void> | void;
+  controlAck(
+    ctx: MachineCtx,
+    frame: Record<string, unknown>,
+  ): Promise<void> | void;
+  permissions(
+    ctx: MachineCtx,
+    frame: { accessibility: string; screenRecording: string },
+  ): Promise<void> | void;
+  profileDeleted?(
+    ctx: MachineCtx,
+    frame: Record<string, unknown>,
+  ): Promise<void> | void;
+  evidenceUpload(
+    ctx: MachineCtx,
+    frame: {
+      runId: string;
+      seq: number;
+      kind: 'browser' | 'desktop';
+      mime: string;
+      data: string;
+    },
+  ): Promise<{ evidenceId?: string; ok: boolean; code?: string }>;
+}
+function onlyKeys(
+  v: Record<string, unknown>,
+  required: string[],
+  optional: string[] = [],
+) {
+  const keys = Object.keys(v);
+  return (
+    required.every((key) => key in v) &&
+    keys.every((key) => required.includes(key) || optional.includes(key))
+  );
+}
+function validCapabilities(v: unknown) {
+  if (!isObject(v) || !exactKeys(v, ['browser', 'desktop'])) return false;
+  const { browser, desktop } = v;
+  return (
+    isObject(browser) &&
+    onlyKeys(browser, ['installed'], ['version']) &&
+    typeof browser.installed === 'boolean' &&
+    (browser.version === undefined || typeof browser.version === 'string') &&
+    isObject(desktop) &&
+    onlyKeys(
+      desktop,
+      ['platform', 'supported', 'accessibility', 'screenRecording'],
+      ['hostApp'],
+    ) &&
+    ['darwin', 'linux', 'windows'].includes(String(desktop.platform)) &&
+    typeof desktop.supported === 'boolean' &&
+    (desktop.hostApp === undefined || typeof desktop.hostApp === 'string') &&
+    PERMISSION_STATES.includes(String(desktop.accessibility)) &&
+    PERMISSION_STATES.includes(String(desktop.screenRecording))
+  );
+}
+const isKind = (v: unknown): v is 'browser' | 'desktop' =>
+  v === 'browser' || v === 'desktop';
 const errorEvent = (
   code: 'machine_offline' | 'crashed' | 'canceled' | 'protocol',
   message: string,
@@ -167,6 +260,7 @@ function validHello(f: Record<string, unknown>) {
   if (!isObject(ex) || !isObject(ex.claude)) return false;
   const cl = ex.claude;
   return (
+    validCapabilities(f.capabilities) &&
     f.type === 'hello' &&
     typeof f.token === 'string' &&
     f.token.length > 0 &&
@@ -185,6 +279,7 @@ function validHello(f: Record<string, unknown>) {
         'arch',
         'runnerVersion',
         'executors',
+        'capabilities',
       ].includes(k),
     ) &&
     Object.keys(ex).length === 1 &&
@@ -197,9 +292,11 @@ export function createMachineHub({
   mcpCall,
   cliAuthorize,
   publishEvent,
+  screen,
   clock = () => new Date(),
   timers = globalThis,
 }: {
+  screen?: ScreenFrameSink;
   db: Db;
   mcpCall?: (call: McpCall, turn: BrainTurn) => Promise<McpResult> | McpResult;
   cliAuthorize?: (
@@ -222,6 +319,14 @@ export function createMachineHub({
   const pendingFiles = new Map<string, PendingFile>();
   const pendingGit = new Map<string, PendingGit>();
   const pendingCliChecks = new Map<string, PendingCliCheck>();
+  const pendingProfiles = new Map<
+    string,
+    {
+      socket: RunnerSocket;
+      resolve(result: { ok: boolean; code?: string }): void;
+      timeout: unknown;
+    }
+  >();
   const helloTimers = new Map<RunnerSocket, unknown>();
   const heartbeatTimers = new Map<RunnerSocket, unknown>();
   const machineForSocket = new Map<RunnerSocket, string>();
@@ -517,6 +622,63 @@ export function createMachineHub({
       }
     });
   }
+  function sendToMachine(machineId: string, frame: unknown) {
+    const socket = sockets.get(machineId);
+    if (!socket || closed.has(socket)) return false;
+    try {
+      send(socket, frame);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  function isOnline(machineId: string) {
+    const socket = sockets.get(machineId);
+    return Boolean(socket && !closed.has(socket));
+  }
+  function deleteBrowserProfile(
+    machineId: string,
+    agentId: string,
+  ): Promise<{ ok: boolean; code?: string }> {
+    const socket = sockets.get(machineId);
+    if (!socket || closed.has(socket))
+      return Promise.resolve({ ok: false, code: 'runner_offline' });
+    const requestId = randomUUID();
+    return new Promise((resolve) => {
+      const timeout = timers.setTimeout(() => {
+        pendingProfiles.delete(requestId);
+        resolve({ ok: false, code: 'timeout' });
+      }, 30_000);
+      pendingProfiles.set(requestId, { socket, resolve, timeout });
+      try {
+        send(socket, { type: 'browser.profile.delete', requestId, agentId });
+      } catch {
+        timers.clearTimeout(timeout);
+        pendingProfiles.delete(requestId);
+        resolve({ ok: false, code: 'runner_offline' });
+      }
+    });
+  }
+  /** Pedidos de apagar perfil feitos com o runner off-line: o runner os consome ao reconectar. */
+  function retryPendingProfileDeletions(machineId: string) {
+    void (async () => {
+      const rows = await db
+        .select()
+        .from(schema.profileDeletions)
+        .where(eq(schema.profileDeletions.machineId, machineId));
+      for (const row of rows) {
+        await db
+          .update(schema.profileDeletions)
+          .set({ attempts: row.attempts + 1 })
+          .where(eq(schema.profileDeletions.id, row.id));
+        const result = await deleteBrowserProfile(machineId, row.agentId);
+        if (result.ok)
+          await db
+            .delete(schema.profileDeletions)
+            .where(eq(schema.profileDeletions.id, row.id));
+      }
+    })().catch(() => {});
+  }
   const disarm = (s: RunnerSocket) => {
     const t = heartbeatTimers.get(s);
     if (t !== undefined) timers.clearTimeout(t);
@@ -542,6 +704,12 @@ export function createMachineHub({
       timers.clearTimeout(operation.timeout);
       pendingFiles.delete(id);
       operation.reject(new MachineFileError('machine_offline'));
+    }
+    for (const [id, operation] of pendingProfiles) {
+      if (operation.socket !== s) continue;
+      timers.clearTimeout(operation.timeout);
+      pendingProfiles.delete(id);
+      operation.resolve({ ok: false, code: 'runner_offline' });
     }
     for (const [id, operation] of pendingGit) {
       if (operation.socket !== s) continue;
@@ -687,6 +855,7 @@ export function createMachineHub({
           .set({
             online: true,
             protocolVersion: frame.protocolVersion as number,
+            capabilities: frame.capabilities,
             lastSeenAt: clock(),
           })
           .where(eq(schema.machines.id, machine.id));
@@ -759,6 +928,7 @@ export function createMachineHub({
       protocolForSocket.set(socket, frame.protocolVersion as number);
       arm(socket);
       retryPendingGitRemovals(machine.orgId, machine.id);
+      retryPendingProfileDeletions(machine.id);
       return;
     }
     if (closed.has(socket) || sockets.get(machineId) !== socket) return;
@@ -845,6 +1015,25 @@ export function createMachineHub({
           error: { code: 'forbidden', message: 'Turn is no longer active' },
         });
         return;
+      }
+      if (
+        screen &&
+        frame.kind === 'call' &&
+        typeof frame.name === 'string' &&
+        frame.name.startsWith('browser_')
+      ) {
+        const orgId = orgForSocket.get(socket);
+        if (orgId)
+          await Promise.resolve(
+            screen.started(
+              { orgId, machineId },
+              {
+                runId: turn.runId,
+                agentId: turn.agent.id,
+                startedAt: clock().toISOString(),
+              },
+            ),
+          ).catch(() => {});
       }
       let timeoutHandle: unknown;
       try {
@@ -1036,6 +1225,198 @@ export function createMachineHub({
         );
       return;
     }
+    const screenOrg = orgForSocket.get(socket);
+    if (
+      screenOrg &&
+      screen &&
+      String(frame.type).match(/^(screen\.|evidence\.|browser\.profile)/)
+    ) {
+      const ctx = { orgId: screenOrg, machineId };
+      const settle = (work: Promise<void> | void) =>
+        Promise.resolve(work).catch(() => {});
+      if (frame.type === 'screen.started') {
+        if (
+          !exactKeys(frame, [
+            'type',
+            'runId',
+            'agentId',
+            'sessionKind',
+            'startedAt',
+          ]) ||
+          typeof frame.runId !== 'string' ||
+          typeof frame.agentId !== 'string' ||
+          frame.sessionKind !== 'browser' ||
+          typeof frame.startedAt !== 'string'
+        )
+          return;
+        await settle(
+          screen.started(ctx, {
+            runId: frame.runId,
+            agentId: frame.agentId,
+            startedAt: frame.startedAt,
+          }),
+        );
+        return;
+      }
+      if (frame.type === 'screen.frame') {
+        const placeholder = frame.placeholder;
+        if (
+          !onlyKeys(
+            frame,
+            [
+              'type',
+              'runId',
+              'sessionKind',
+              'seq',
+              'ts',
+              'width',
+              'height',
+              'mime',
+            ],
+            ['data', 'placeholder'],
+          ) ||
+          typeof frame.runId !== 'string' ||
+          !isKind(frame.sessionKind) ||
+          frame.mime !== 'image/jpeg' ||
+          !Number.isFinite(frame.seq) ||
+          !Number.isFinite(frame.ts) ||
+          (placeholder !== undefined && placeholder !== 'sensitive_focus') ||
+          (frame.data !== undefined &&
+            (typeof frame.data !== 'string' ||
+              frame.data.length > FRAME_MAX_BASE64)) ||
+          (frame.data === undefined) === (placeholder === undefined)
+        )
+          return;
+        await settle(screen.frame(ctx, frame as never));
+        return;
+      }
+      if (frame.type === 'screen.ended') {
+        if (
+          !exactKeys(frame, [
+            'type',
+            'runId',
+            'sessionKind',
+            'reason',
+            'endedAt',
+          ]) ||
+          typeof frame.runId !== 'string' ||
+          !isKind(frame.sessionKind) ||
+          !END_REASONS.includes(String(frame.reason)) ||
+          typeof frame.endedAt !== 'string'
+        )
+          return;
+        await settle(
+          screen.ended(ctx, {
+            runId: frame.runId,
+            sessionKind: frame.sessionKind,
+            reason: frame.reason as string,
+            endedAt: frame.endedAt,
+          }),
+        );
+        return;
+      }
+      if (frame.type === 'screen.control.ack') {
+        if (
+          !onlyKeys(frame, ['type', 'runId', 'action', 'ok'], ['code']) ||
+          typeof frame.runId !== 'string' ||
+          !['take', 'release'].includes(String(frame.action)) ||
+          typeof frame.ok !== 'boolean'
+        )
+          return;
+        await settle(screen.controlAck(ctx, frame));
+        return;
+      }
+      if (frame.type === 'screen.permissions') {
+        if (
+          !exactKeys(frame, ['type', 'accessibility', 'screenRecording']) ||
+          !PERMISSION_STATES.includes(String(frame.accessibility)) ||
+          !PERMISSION_STATES.includes(String(frame.screenRecording))
+        )
+          return;
+        const [row] = await db
+          .select({ capabilities: schema.machines.capabilities })
+          .from(schema.machines)
+          .where(eq(schema.machines.id, machineId));
+        const current = (row?.capabilities ?? {}) as {
+          desktop?: Record<string, unknown>;
+        };
+        await db
+          .update(schema.machines)
+          .set({
+            capabilities: {
+              ...current,
+              desktop: {
+                ...(current.desktop ?? {}),
+                accessibility: frame.accessibility,
+                screenRecording: frame.screenRecording,
+              },
+            },
+          })
+          .where(eq(schema.machines.id, machineId));
+        await settle(
+          screen.permissions(ctx, {
+            accessibility: frame.accessibility as string,
+            screenRecording: frame.screenRecording as string,
+          }),
+        );
+        return;
+      }
+      if (frame.type === 'evidence.upload') {
+        if (
+          !exactKeys(frame, ['type', 'runId', 'seq', 'kind', 'mime', 'data']) ||
+          typeof frame.runId !== 'string' ||
+          !Number.isSafeInteger(frame.seq) ||
+          !isKind(frame.kind) ||
+          frame.mime !== 'image/jpeg' ||
+          typeof frame.data !== 'string'
+        )
+          return;
+        const stored = {
+          type: 'evidence.stored',
+          runId: frame.runId,
+          seq: frame.seq,
+          kind: frame.kind,
+        };
+        let outcome: { evidenceId?: string; ok: boolean; code?: string };
+        if (Buffer.byteLength(frame.data, 'base64') > EVIDENCE_MAX_BYTES)
+          outcome = { ok: false, code: 'evidence_limit' };
+        else
+          outcome = await screen
+            .evidenceUpload(ctx, {
+              runId: frame.runId,
+              seq: frame.seq as number,
+              kind: frame.kind,
+              mime: frame.mime,
+              data: frame.data,
+            })
+            .catch(() => ({ ok: false, code: 'evidence_limit' }));
+        if (!closed.has(socket) && sockets.get(machineId) === socket)
+          send(socket, {
+            ...stored,
+            evidenceId: outcome.evidenceId ?? '',
+            ok: outcome.ok,
+            ...(outcome.code ? { code: outcome.code } : {}),
+          });
+        return;
+      }
+      if (frame.type === 'browser.profile.deleted') {
+        if (
+          !onlyKeys(frame, ['type', 'requestId', 'ok'], ['code']) ||
+          typeof frame.requestId !== 'string' ||
+          typeof frame.ok !== 'boolean'
+        )
+          return;
+        const pendingDelete = pendingProfiles.get(frame.requestId);
+        if (!pendingDelete || pendingDelete.socket !== socket) return;
+        timers.clearTimeout(pendingDelete.timeout);
+        pendingProfiles.delete(frame.requestId);
+        pendingDelete.resolve({
+          ok: frame.ok,
+          ...(typeof frame.code === 'string' ? { code: frame.code } : {}),
+        });
+        return;
+      }
+    }
     if (frame.type === 'result') {
       if (typeof frame.id !== 'string' || typeof frame.ok !== 'boolean') return;
       const p = pending.get(frame.id);
@@ -1175,6 +1556,8 @@ export function createMachineHub({
             ...(turn.verifyRoots ? { verifyRoots: turn.verifyRoots } : {}),
             ...(turn.cliTools ? { cliTools: turn.cliTools } : {}),
             ...(turn.trustedTools ? { trustedTools: turn.trustedTools } : {}),
+            browser: turn.browser ?? { enabled: false, domains: [] },
+            desktop: turn.desktop ?? { enabled: false, apps: [] },
             toolToken,
           },
         });
@@ -1221,6 +1604,9 @@ export function createMachineHub({
     canonicalMachineId,
     gitWorktreeCreate,
     gitWorktreeRemove,
+    sendToMachine,
+    isOnline,
+    deleteBrowserProfile,
   };
 }
 

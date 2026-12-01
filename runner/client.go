@@ -16,7 +16,7 @@ import (
 	"github.com/coder/websocket"
 )
 
-const protocolVersion = 10
+const protocolVersion = 11
 const runnerVersion = "dev"
 
 func mustJSON(value any) []byte {
@@ -33,13 +33,29 @@ type executorInfo struct {
 }
 
 type helloFrame struct {
-	Type            string             `json:"type"`
-	Token           string             `json:"token"`
-	ProtocolVersion int                `json:"protocolVersion"`
-	OS              string             `json:"os"`
-	Arch            string             `json:"arch"`
-	RunnerVersion   string             `json:"runnerVersion"`
-	Executors       helloExecutorsWire `json:"executors"`
+	Type            string                `json:"type"`
+	Token           string                `json:"token"`
+	ProtocolVersion int                   `json:"protocolVersion"`
+	OS              string                `json:"os"`
+	Arch            string                `json:"arch"`
+	RunnerVersion   string                `json:"runnerVersion"`
+	Executors       helloExecutorsWire    `json:"executors"`
+	Capabilities    helloCapabilitiesWire `json:"capabilities"`
+}
+
+// helloCapabilitiesWire é o `hello.capabilities` do protocolo v11 (obrigatório).
+type helloCapabilitiesWire struct {
+	Browser browserCapabilities `json:"browser"`
+	Desktop desktopCapabilities `json:"desktop"`
+}
+
+// capabilitiesProvider lê o estado atual do navegador e do desktop; os testes o substituem.
+var capabilitiesProvider = defaultCapabilities
+
+func defaultCapabilities() helloCapabilitiesWire {
+	browser := newBrowserManager(browserManagerOptions{Driver: newPlaywrightDriver(), Home: runnerHome()}).Capabilities()
+	desktop := newDesktopManager(desktopManagerOptions{Driver: newDesktopDriver(), Home: runnerHome()}).Capabilities()
+	return helloCapabilitiesWire{Browser: browser, Desktop: desktop}
 }
 
 type helloExecutorsWire struct {
@@ -174,6 +190,7 @@ func dialAndHandshake(ctx context.Context, address, token string, claude executo
 		OS: runtime.GOOS, Arch: runtime.GOARCH, RunnerVersion: runnerVersion,
 	}
 	hello.Executors.Claude = claude
+	hello.Capabilities = capabilitiesProvider()
 	if err := conn.Write(ctx, websocket.MessageText, mustJSON(hello)); err != nil {
 		conn.Close(websocket.StatusInternalError, "hello failed")
 		return nil, fmt.Errorf("send hello: %w", err)
@@ -186,7 +203,7 @@ func dialAndHandshake(ctx context.Context, address, token string, claude executo
 	var welcome welcomeFrame
 	if err := json.Unmarshal(data, &welcome); err != nil || welcome.Type != "welcome" || welcome.ProtocolVersion != protocolVersion || welcome.MachineID == "" {
 		conn.Close(websocket.StatusPolicyViolation, "invalid welcome")
-		return nil, fmt.Errorf("invalid v10 welcome")
+		return nil, fmt.Errorf("invalid v11 welcome")
 	}
 	return conn, nil
 }

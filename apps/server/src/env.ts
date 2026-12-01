@@ -11,8 +11,15 @@ const envSchema = z.object({
   RUNNER_TOKEN: z.string().min(1).optional(),
   WORKER_CONCURRENCY: z.coerce.number().int().positive().default(4),
   SEED_PASSWORD: z.string().min(1).optional(),
+  DATA_DIR: z.string().min(1).default('./data'),
+  EVIDENCE_DIR: z.string().min(1).optional(),
 });
 
-export const parseEnv = (input: Record<string, unknown>) =>
-  envSchema.parse(input);
+export const parseEnv = (input: Record<string, unknown>) => {
+  const parsed = envSchema.parse(input);
+  return {
+    ...parsed,
+    EVIDENCE_DIR: parsed.EVIDENCE_DIR ?? `${parsed.DATA_DIR}/evidence`,
+  };
+};
 export const env = parseEnv(Bun.env);

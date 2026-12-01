@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -108,6 +110,10 @@ func (manager *turnManager) runSession(queue <-chan requestFrame) {
 				continue
 			}
 			turn.queued = false
+			if root := taskRootFromAddDirs(request.Turn.AddDirs); root != "" {
+				manager.browser.SetTaskRoot(request.Turn.RunID, root)
+				manager.desktop.SetTaskRoot(request.Turn.RunID, root)
+			}
 			turnCtx := turn.ctx
 			manager.mu.Unlock()
 			result := runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(turnCtx, request.Turn, func(event brainEvent) error {
@@ -302,3 +308,17 @@ func (manager *turnManager) close() {
 }
 
 func stringPtr(value string) *string { return &value }
+
+var taskRootPattern = regexp.MustCompile(`^[A-Za-z0-9-]{12}$`)
+
+func validTaskRoot(root string) bool { return taskRootPattern.MatchString(root) }
+
+// taskRootFromAddDirs extrai a raiz da tarefa de `tasks/<id12>` em turn.addDirs.
+func taskRootFromAddDirs(dirs []string) string {
+	for _, dir := range dirs {
+		if rest, ok := strings.CutPrefix(dir, "tasks/"); ok && validTaskRoot(rest) {
+			return rest
+		}
+	}
+	return ""
+}

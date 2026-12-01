@@ -532,17 +532,21 @@ describe('MachineHub', () => {
     hub.open(v9);
     await hub.message(v9, JSON.stringify(hello(token, 9)));
     expect(v9.closed[0]?.code).toBe(1008);
+    const v10 = new FakeSocket();
+    hub.open(v10);
+    await hub.message(v10, JSON.stringify(hello(token, 10)));
+    expect(v10.closed[0]?.code).toBe(1008);
     const socket1 = new FakeSocket();
     hub.open(socket1);
     await hub.message(socket1, JSON.stringify(hello(token)));
     expect(JSON.parse(socket1.sent[0] ?? 'null')).toEqual({
       type: 'welcome',
-      protocolVersion: 10,
+      protocolVersion: 11,
       machineId: 'machine',
     });
     expect((await db.select().from(schema.machines))[0]).toMatchObject({
       online: true,
-      protocolVersion: 10,
+      protocolVersion: 11,
     });
     now += 1;
     await hub.message(socket1, JSON.stringify({ type: 'ping', ts: 25 }));
@@ -1126,7 +1130,7 @@ describe('MachineHub', () => {
   });
 });
 
-function hello(token: string, protocolVersion: number = 10) {
+function hello(token: string, protocolVersion: number = 11) {
   return {
     type: 'hello',
     token,
@@ -1135,6 +1139,10 @@ function hello(token: string, protocolVersion: number = 10) {
     arch: 'x64',
     runnerVersion: 'test',
     executors: { claude: { available: true, version: '1' } },
+    capabilities: {
+      browser: { installed: false },
+      desktop: { platform: 'linux', supported: false, accessibility: 'unknown', screenRecording: 'unknown' },
+    },
   };
 }
 

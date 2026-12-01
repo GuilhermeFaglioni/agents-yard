@@ -1,6 +1,6 @@
 # Protocolo servidor ↔ runner
 
-O contrato v10 está em `schema/frames.schema.json`. Gere os tipos TypeScript com `bun run generate` neste pacote.
+O contrato v11 está em `schema/frames.schema.json`. Gere os tipos TypeScript com `bun run generate` neste pacote.
 Para Go, use `mkdir -p ../../runner/protocol && go run github.com/atombender/go-jsonschema@latest -p protocol schema/frames.schema.json > ../../runner/protocol/frames.go`.
 Os tipos Go usados pelo runner são verificados em paridade com o schema e com o artefato gerado em `runner/protocol_test.go`.
 `turn.tools` é opcional: ausente, o runner preserva as ferramentas nativas padrão; presente, restringe o CLI
@@ -45,3 +45,14 @@ falhas transitórias de Git são retryable. O servidor persiste remoções pende
 canônica e usa backoff quando o runner responde `ok:false`.
 Quando presente, `credentialEnv` acompanha somente o frame autenticado de criação e é aplicado
 somente aos subprocessos Git que chamam o helper CLI; não integra `turn.env` nem o ambiente Bash.
+
+## v11 (passo 10: navegador e desktop)
+
+`PROTOCOL_VERSION=11`: `hello.capabilities` é obrigatório (`browser.installed/version` e `desktop.platform/
+supported/hostApp/accessibility/screenRecording`) e `hello` v10 ou anterior é recusado com fechamento 1008.
+`turn.browser` e `turn.desktop` acompanham todo turno (o servidor completa `enabled:false`). Frames novos:
+`screen.started`, `screen.frame` (`data` ≤ 273068 caracteres base64), `screen.watch`, `screen.control` e
+`screen.control.ack`, `screen.input`, `screen.stop`, `screen.ended`, `screen.permissions`, `evidence.upload` e
+`evidence.stored` (sempre com `kind`), `browser.help.resolved`, `browser.profile.delete/deleted`. `screen.input`
+(`text`, `key`) nunca é persistido, logado nem publicado pelo servidor. `mcp.result.images` (≤ 2 JPEG) existe no
+schema; hoje a imagem de evidência chega por `evidence.upload`.

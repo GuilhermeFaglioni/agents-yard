@@ -633,6 +633,7 @@ func TestA14_ProfileDelete(t *testing.T) {
 	dir := h.mgr.ProfileDir("org1", "agent1")
 	mustMkdirAll(t, dir)
 	mustWrite(t, dir+"/Cookies", "x")
+	h.mgr.RunEnded("run1")
 	h.mgr.ProfileDelete("req1", "agent1")
 	if fileExists(dir) || !h.driver.last().isClosed() {
 		t.Fatal("perfil apagado e sessão fechada")

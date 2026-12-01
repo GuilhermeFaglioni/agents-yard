@@ -1,14 +1,16 @@
 import { createHash } from 'node:crypto';
-import { resolve, sep } from 'node:path';
-import { db, pool, schema } from '@agents-yard/db';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { dirname, resolve, sep } from 'node:path';
+import { db, newId, pool, schema } from '@agents-yard/db';
 import {
   createEngine,
   createGraphileQueue,
+  createScreenService,
   createToolGateway,
   GatewayError,
   graphileTaskList,
 } from '@agents-yard/engine';
-import { eq } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import { run, runMigrations } from 'graphile-worker';
 import { createApp } from './app';
 import { createAuth } from './auth';
@@ -17,6 +19,8 @@ import { createMachineHub } from './machines/hub';
 import { createRunnerBrain } from './machines/runner-brain';
 import { createBrowserRealtime } from './realtime/browser';
 import { createEngineEvents, createPgEventBus } from './realtime/events';
+import { createScreenRelay } from './screen/relay';
+import { createScreenSink } from './screen/sink';
 import { startServerRuntime } from './runtime';
 import { createServer } from './server';
 
@@ -34,6 +38,8 @@ const queue = createGraphileQueue();
 const gateway = createToolGateway({
   db,
   queue,
+  endRunSessions: (orgId, runId, reason) =>
+    screenService.endRunSessions(orgId, runId, reason),
   cleanupDevWorktree: async (orgId, teamId, rootTaskId) => {
     const result = await hub.gitWorktreeRemove(orgId, { teamId, rootTaskId });
     if (!result.ok)
@@ -58,13 +64,33 @@ const gateway = createToolGateway({
           taskId: event.taskId,
           questionId: event.question.id,
         });
-      if (event.type === 'task.updated' || event.type === 'task.event' || event.type === 'task.overdue')
+      if (
+        event.type === 'task.updated' ||
+        event.type === 'task.event' ||
+        event.type === 'task.overdue'
+      )
         return eventBus.publish(event);
       if (event.type === 'routine.run') return eventBus.publish(event);
       if (event.type === 'channel.unread' || event.type === 'notification')
         return eventBus.publish(event);
       if (event.type === 'channel.created' || event.type === 'message.created')
         return eventBus.publish(event);
+      if (event.type === 'screen.event') {
+        await eventBus.publish(event);
+        if (event.event.type === 'browser.help.resolved') {
+          const [agent] = await db
+            .select({ machineId: schema.agents.machineId })
+            .from(schema.agents)
+            .where(eq(schema.agents.id, event.event.agentId));
+          if (agent?.machineId)
+            hub.sendToMachine(agent.machineId, {
+              type: 'browser.help.resolved',
+              runId: event.event.runId,
+              outcome: event.event.outcome,
+            });
+        }
+        return;
+      }
       if (event.type === 'mcp_oauth.updated') return eventBus.publish(event);
       if (event.type === 'agent.rule.updated') return eventBus.publish(event);
       await eventBus.publish({
@@ -87,8 +113,86 @@ const gateway = createToolGateway({
     },
   },
 });
+const evidenceDir = resolve(env.EVIDENCE_DIR);
+const screenService = createScreenService({
+  db,
+  publish: (event) =>
+    eventBus.publish({ type: 'screen.event', orgId: event.orgId, event }),
+  denyApprovals: (orgId, runId, reason) =>
+    gateway.denyScreenApprovals(orgId, runId, reason),
+  evidence: {
+    dir: evidenceDir,
+    write: async (path, bytes) => {
+      await mkdir(dirname(path), { recursive: true });
+      await writeFile(path, bytes);
+    },
+    read: async (path) => new Uint8Array(await readFile(path)),
+    remove: async (path) => {
+      await rm(path, { force: true });
+    },
+  },
+  onEnded: (info) => {
+    screenRelay.sessionEnded(info.runId, info.kind);
+    const reason = (
+      {
+        expired: 'expired',
+        run_ended: 'run_ended',
+        stopped_by_user: 'stopped_by_user',
+        disabled: 'disabled',
+      } as Record<string, string>
+    )[info.endReason];
+    // Só as razões originadas no servidor vão ao runner; as do runner ele já conhece.
+    if (reason)
+      hub.sendToMachine(info.machineId, {
+        type: 'screen.stop',
+        runId: info.runId,
+        sessionKind: info.kind,
+        reason,
+      });
+  },
+});
+const screenRelay = createScreenRelay({
+  sendToRunner: (machineId, frame) => hub.sendToMachine(machineId, frame),
+  viewer: async (orgId, runId, memberId) => {
+    const roles = await screenService.viewerRoles(orgId, runId, memberId);
+    return {
+      canSee: roles.canSee,
+      isOwner: roles.isOwner,
+      isStarter: roles.isStarter,
+    };
+  },
+  findSession: async (orgId, runId, kind) => {
+    const [row] = await db
+      .select({
+        sessionId: schema.screenSessions.id,
+        machineId: schema.screenSessions.machineId,
+      })
+      .from(schema.screenSessions)
+      .where(
+        and(
+          eq(schema.screenSessions.orgId, orgId),
+          eq(schema.screenSessions.runId, runId),
+          eq(schema.screenSessions.kind, kind),
+          isNull(schema.screenSessions.endedAt),
+        ),
+      );
+    return row ?? null;
+  },
+  publish: (event) =>
+    eventBus.publish({ type: 'screen.event', orgId: event.orgId, event }),
+  // Sigilo: o relay só registra metadados (nunca `text`/`key`).
+  log: (name, meta) => console.warn(name, meta),
+});
+const screenSink = createScreenSink({
+  db,
+  service: screenService,
+  relay: screenRelay,
+  gateway,
+  publish: (event) => eventBus.publish(event),
+});
 hub = createMachineHub({
   db,
+  screen: screenSink,
   publishEvent: (event) => eventBus.publish(event),
   cliAuthorize: async (request, turn) => {
     const ctx = turn.turnCtx;
@@ -198,7 +302,13 @@ const engine = createEngine({
     },
   ),
 });
-realtime = createBrowserRealtime({ db, auth, engine, eventBus });
+realtime = createBrowserRealtime({
+  db,
+  auth,
+  engine,
+  eventBus,
+  screen: screenRelay,
+});
 const app = createApp({
   db,
   auth,
@@ -206,6 +316,19 @@ const app = createApp({
   eventBus,
   fileOperation: hub.fileOperation,
   cliCheck: hub.cliCheck,
+  screen: {
+    service: screenService,
+    relay: screenRelay,
+    hub,
+    gateway,
+    cancelRun: (runId) => engine.cancelRun(runId),
+    publish: (event) => eventBus.publish(event),
+    rememberProfileDeletion: async (orgId, machineId, agentId) => {
+      await db
+        .insert(schema.profileDeletions)
+        .values({ id: newId(), orgId, machineId, agentId });
+    },
+  },
   trustedOrigins,
 });
 if (env.NODE_ENV === 'production' && !process.env.TRUSTED_PROXY?.trim())
@@ -223,10 +346,18 @@ const runtime = await startServerRuntime({
   concurrency: env.WORKER_CONCURRENCY,
   migrations: async () => {
     await runMigrations({ pgPool: pool });
-    const firstTick = new Date(Math.floor(Date.now() / 60_000) * 60_000 + 1_000);
-    await db.transaction((tx) => queue.enqueue(tx, {
-      name: 'maintenance.tick', payload: {}, jobKey: `maintenance:${firstTick.toISOString()}`, priority: 2, runAt: firstTick,
-    }));
+    const firstTick = new Date(
+      Math.floor(Date.now() / 60_000) * 60_000 + 1_000,
+    );
+    await db.transaction((tx) =>
+      queue.enqueue(tx, {
+        name: 'maintenance.tick',
+        payload: {},
+        jobKey: `maintenance:${firstTick.toISOString()}`,
+        priority: 2,
+        runAt: firstTick,
+      }),
+    );
     // LISTEN pronto antes de servir: nenhum NOTIFY se perde na subida.
     await (realtime.ready as Promise<unknown>);
   },
@@ -239,7 +370,15 @@ const runtime = await startServerRuntime({
       noHandleSignals: true,
     }),
   recoverStaleRuns: engine.recoverStaleRuns,
-  expirePending: gateway.expirePending,
+  expirePending: async () => {
+    await gateway.expirePending();
+    await gateway.expireHelps();
+    await screenService.purgeEvidence();
+  },
+  sweepScreens: async () => {
+    await screenService.sweep();
+    await gateway.expireHelps();
+  },
   serve: () => Bun.serve({ port: env.PORT, ...composed }),
   closeBrowser: () => realtime.closeAll(),
   closeDatabase: () => pool.end(),
