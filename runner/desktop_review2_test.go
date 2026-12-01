@@ -11,24 +11,24 @@ import (
 // B1a: clique no meio do comando não zera o buffer.
 func TestA16_ClickKeepsBuffer(t *testing.T) {
 	h, c := vscodeHarness(t)
-	h.call(c, "desktop_type", map[string]any{"text": "rm -r"})
+	h.call(c, "desktop_type", map[string]any{"text": "rm "})
 	if r := h.call(c, "desktop_click", map[string]any{"x": 10.0, "y": 10.0}); r.IsError {
 		t.Fatalf("clique: %s", fmtCode(r))
 	}
-	if r := h.call(c, "desktop_type", map[string]any{"text": "f /tmp/alvo\r"}); r.Code != "approval_pending" {
+	if r := h.call(c, "desktop_type", map[string]any{"text": "-rf /tmp/alvo\r"}); r.Code != "approval_pending" {
 		t.Fatalf("o buffer sobrevive ao clique: %s", fmtCode(r))
 	}
-	// 60 s parado zera o buffer; trocar de campo também
+	// não há expiração por ociosidade; só trocar de app ou de campo zera
 	h2, c2 := vscodeHarness(t)
-	h2.call(c2, "desktop_type", map[string]any{"text": "rm -r"})
-	h2.clock.Advance(61 * time.Second)
-	if r := h2.call(c2, "desktop_type", map[string]any{"text": "f x"}); r.IsError {
-		t.Fatalf("ocioso há 61 s: %s", fmtCode(r))
+	h2.call(c2, "desktop_type", map[string]any{"text": "rm "})
+	h2.clock.Advance(10 * time.Minute)
+	if r := h2.call(c2, "desktop_type", map[string]any{"text": "-rf x"}); r.Code != "approval_pending" {
+		t.Fatalf("parado há 10 min o buffer continua: %s", fmtCode(r))
 	}
 	h3, c3 := vscodeHarness(t)
-	h3.call(c3, "desktop_type", map[string]any{"text": "rm -r"})
+	h3.call(c3, "desktop_type", map[string]any{"text": "rm "})
 	h3.driver.setFocus(FocusInfo{Known: true, Role: "AXTextField"})
-	if r := h3.call(c3, "desktop_type", map[string]any{"text": "f x"}); r.IsError {
+	if r := h3.call(c3, "desktop_type", map[string]any{"text": "-rf x"}); r.IsError {
 		t.Fatalf("outro campo: %s", fmtCode(r))
 	}
 }
@@ -74,11 +74,11 @@ func TestA25_SubmitKeyAliases(t *testing.T) {
 // B1d: teclas imprimíveis por desktop_key alimentam o buffer.
 func TestA16_KeysFeedBuffer(t *testing.T) {
 	h, c := vscodeHarness(t)
-	h.call(c, "desktop_type", map[string]any{"text": "rm -"})
-	if r := h.call(c, "desktop_key", map[string]any{"keys": "r"}); r.IsError {
-		t.Fatalf("r: %s", fmtCode(r))
+	h.call(c, "desktop_type", map[string]any{"text": "rm "})
+	if r := h.call(c, "desktop_key", map[string]any{"keys": "-"}); r.IsError {
+		t.Fatalf("-: %s", fmtCode(r))
 	}
-	if r := h.call(c, "desktop_key", map[string]any{"keys": "f"}); r.Code != "approval_pending" || h.asked[0]["action"] != "key" {
+	if r := h.call(c, "desktop_key", map[string]any{"keys": "r"}); r.Code != "approval_pending" || h.asked[0]["action"] != "key" {
 		t.Fatalf("rm -rf montado por teclas: %s", fmtCode(r))
 	}
 	h2, c2 := vscodeHarness(t)
@@ -87,25 +87,6 @@ func TestA16_KeysFeedBuffer(t *testing.T) {
 	h2.call(c2, "desktop_key", map[string]any{"keys": "space"})
 	if r := h2.call(c2, "desktop_type", map[string]any{"text": "-rf x"}); r.Code != "approval_pending" {
 		t.Fatalf("teclas + texto: %s", fmtCode(r))
-	}
-}
-
-// B2: Enter em AXTextField exige aprovação nos navegadores.
-func TestA16_BrowserEnter(t *testing.T) {
-	for _, id := range []string{"com.google.Chrome", "com.apple.Safari", "org.mozilla.firefox", "com.microsoft.edgemac", "com.brave.Browser", "company.thebrowser.Browser"} {
-		h := newDesktopHarness(t)
-		h.driver.front = AppInfo{id, "Navegador"}
-		h.driver.setFocus(FocusInfo{Known: true, Role: "AXTextField"})
-		c := h.deskCall("run1")
-		c.Cfg.Apps = []desktopApp{{BundleID: id, Name: "Navegador"}}
-		if r := h.call(c, "desktop_key", map[string]any{"keys": "return"}); r.Code != "approval_pending" {
-			t.Fatalf("%s: %s", id, fmtCode(r))
-		}
-	}
-	h := newDesktopHarness(t)
-	h.driver.setFocus(FocusInfo{Known: true, Role: "AXTextField"})
-	if r := h.call(h.deskCall("run1"), "desktop_key", map[string]any{"keys": "return"}); r.IsError || h.askedN() != 0 {
-		t.Fatalf("app nativo: %s", fmtCode(r))
 	}
 }
 

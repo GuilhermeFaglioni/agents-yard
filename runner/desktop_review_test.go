@@ -22,10 +22,10 @@ func vscodeHarness(t *testing.T) (*desktopHarness, desktopCall) {
 // B1: comando dividido entre chamadas num app com terminal embutido.
 func TestA16_SplitCommandBuffer(t *testing.T) {
 	h, c := vscodeHarness(t)
-	if r := h.call(c, "desktop_type", map[string]any{"text": "rm -r"}); r.IsError {
+	if r := h.call(c, "desktop_type", map[string]any{"text": "rm "}); r.IsError {
 		t.Fatalf("1ª parte: %s", fmtCode(r))
 	}
-	r := h.call(c, "desktop_type", map[string]any{"text": "f /tmp/alvo"})
+	r := h.call(c, "desktop_type", map[string]any{"text": "-rf /tmp/alvo"})
 	if r.Code != "approval_pending" || h.asked[0]["action"] != "type" {
 		t.Fatalf("o buffer da sessão contém rm -rf: %s", fmtCode(r))
 	}
@@ -34,15 +34,15 @@ func TestA16_SplitCommandBuffer(t *testing.T) {
 	}
 	// o buffer é por app e zera ao trocar de app
 	h2, c2 := vscodeHarness(t)
-	h2.call(c2, "desktop_type", map[string]any{"text": "rm -r"})
+	h2.call(c2, "desktop_type", map[string]any{"text": "rm "})
 	c2.Cfg.Apps = append(c2.Cfg.Apps, desktopApp{BundleID: "com.apple.TextEdit", Name: "TextEdit"})
 	h2.driver.front = AppInfo{"com.apple.TextEdit", "TextEdit"}
-	if r := h2.call(c2, "desktop_type", map[string]any{"text": "f /tmp/alvo"}); r.IsError {
+	if r := h2.call(c2, "desktop_type", map[string]any{"text": "-rf /tmp/alvo"}); r.IsError {
 		t.Fatalf("outro app, buffer zerado: %s", fmtCode(r))
 	}
 	// e é limitado a 512 caracteres
 	h3, c3 := vscodeHarness(t)
-	h3.call(c3, "desktop_type", map[string]any{"text": "rm -r"})
+	h3.call(c3, "desktop_type", map[string]any{"text": "rm "})
 	for i := 0; i < 5; i++ {
 		h3.call(c3, "desktop_type", map[string]any{"text": string(make([]rune, 0)) + repeatStr("x", 200)})
 	}
@@ -64,12 +64,10 @@ func TestA16_ReturnDefaultDangerous(t *testing.T) {
 	if r := h.call(c, "desktop_key", map[string]any{"keys": "return"}); r.Code != "approval_pending" {
 		t.Fatalf("return em IDE: %s", fmtCode(r))
 	}
-	// AXTextField é sempre campo comum
+	// AXTextField só dispensa aprovação em app de documento
 	h.driver.setFocus(FocusInfo{Known: true, Role: "AXTextField"})
-	h.approvals["desktop_dangerous"] = "approved"
-	n := h.askedN()
-	if r := h.call(c, "desktop_key", map[string]any{"keys": "return"}); r.IsError || h.askedN() != n {
-		t.Fatalf("AXTextField: %s", fmtCode(r))
+	if r := h.call(c, "desktop_key", map[string]any{"keys": "return"}); r.Code != "approval_pending" {
+		t.Fatalf("AXTextField fora de app de documento: %s", fmtCode(r))
 	}
 	// apps de documento: AXTextArea sem aprovação
 	for _, id := range []string{"com.apple.TextEdit", "com.apple.Notes", "com.apple.iWork.Pages"} {
