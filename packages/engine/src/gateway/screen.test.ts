@@ -274,3 +274,104 @@ it('A30: sem navegador nem desktop ligados não existe request_human_help', asyn
     expect((await gateway.call(ctx, { name: 'request_human_help', input: { motivo: 'x' } })).isError).toBe(true);
   } finally { await f.close(); }
 });
+
+it('rev 3/11: aprovar desktop_dangerous com desktop desligado → desktop_disabled; permissões faltando na decisão', async () => {
+  const f = await createEngineFixture();
+  try {
+    const { gateway } = await setup(f);
+    const ctx = await runCtx(f);
+    await gateway.call(ctx, { name: 'yard_request_approval', input: { tool_name: 'desktop_dangerous', input: { action: 'key', summary: 'cmd+q' } } });
+    const row = await one(f.db.select().from(schema.approvals).where(eq(schema.approvals.runId, ctx.runId)));
+    await f.db.update(schema.agents).set({ desktopEnabled: false }).where(eq(schema.agents.id, f.yardieId));
+    await expect(gateway.decideApproval({ orgId: f.orgId, approvalId: row.id, memberId: f.memberId, decision: 'approve' })).rejects.toMatchObject({ code: 'Conflict', message: 'desktop_disabled' });
+    const ctx2 = await runCtx(f);
+    await f.db.update(schema.agents).set({ desktopEnabled: true }).where(eq(schema.agents.id, f.yardieId));
+    await gateway.call(ctx2, { name: 'yard_request_approval', input: { tool_name: 'desktop_session', input: { requestedReason: 'x' } } });
+    const pending = await one(f.db.select().from(schema.approvals).where(and(eq(schema.approvals.runId, ctx2.runId), eq(schema.approvals.status, 'pending'))));
+    await f.db.update(schema.machines).set({ capabilities: { ...MAC, desktop: { ...MAC.desktop, accessibility: 'denied' } } });
+    await expect(gateway.decideApproval({ orgId: f.orgId, approvalId: pending.id, memberId: f.memberId, decision: 'approve', validity: '15m' })).rejects.toMatchObject({ code: 'Conflict', message: 'desktop_permissions_missing' });
+    expect(await f.db.select().from(schema.screenSessions)).toHaveLength(0);
+  } finally { await f.close(); }
+});
+
+it('rev 11: yard_request_approval desktop_session usa as checagens de ocupada/permissão e não cria aprovação', async () => {
+  const f = await createEngineFixture();
+  try {
+    const { gateway, now } = await setup(f);
+    const ctx = await runCtx(f);
+    const other = await runCtx(f, { agentId: f.outsiderAgentId });
+    const machineId = (await one(f.db.select().from(schema.machines))).id;
+    await f.db.insert(schema.screenSessions).values({ id: newId(), orgId: f.orgId, agentId: f.outsiderAgentId, runId: other.runId, kind: 'desktop', machineId, validity: 'run', startedAt: now.value });
+    const busy = await gateway.call(ctx, { name: 'yard_request_approval', input: { tool_name: 'desktop_session', input: { requestedReason: 'a' } } });
+    expect(busy.isError).toBe(true);
+    expect(busy.content).toContain('desktop_machine_busy');
+    await f.db.update(schema.machines).set({ capabilities: { ...MAC, desktop: { ...MAC.desktop, screenRecording: 'denied' } } });
+    expect((await gateway.call(ctx, { name: 'yard_request_approval', input: { tool_name: 'desktop_session', input: { requestedReason: 'a' } } })).content).toContain('desktop_permissions_missing');
+    expect(await f.db.select().from(schema.approvals).where(eq(schema.approvals.runId, ctx.runId))).toHaveLength(0);
+  } finally { await f.close(); }
+});
+
+it('rev 12/20: execuções verify são recusadas e motivo > 500 é rejeitado sem truncar', async () => {
+  const f = await createEngineFixture();
+  try {
+    const { gateway } = await setup(f, { desktop: true, browser: true });
+    const ctx = await runCtx(f);
+    for (const [name, input] of [['request_human_help', { motivo: 'x'.repeat(501) }], ['desktop_request_session', { motivo: 'x'.repeat(501) }]] as const) {
+      expect((await gateway.call(ctx, { name, input })).isError, name).toBe(true);
+    }
+    expect(await f.db.select().from(schema.runHumanHelp)).toHaveLength(0);
+    expect(await f.db.select().from(schema.approvals)).toHaveLength(0);
+    await f.db.update(schema.agentRuns).set({ reason: 'verify' }).where(eq(schema.agentRuns.id, ctx.runId));
+    for (const [name, input] of [
+      ['request_human_help', { motivo: 'ok' }],
+      ['desktop_request_session', { motivo: 'ok' }],
+      ['yard_request_approval', { tool_name: 'browser_navigate', input: { domain: 'a.com', url: 'https://a.com/' } }],
+    ] as const)
+      expect((await gateway.call(ctx, { name, input })).isError, name).toBe(true);
+  } finally { await f.close(); }
+});
+
+it('rev 6/8: o domínio da aprovação sai da URL; divergência é recusada; IDN vira punycode', async () => {
+  const f = await createEngineFixture();
+  try {
+    const { gateway } = await setup(f, { desktop: true, browser: true });
+    const ctx = await runCtx(f);
+    const call = (tool_name: string, input: Record<string, unknown>) => gateway.call(ctx, { name: 'yard_request_approval', input: { tool_name, input } });
+    expect((await call('browser_navigate', { domain: 'confiavel.com', url: 'https://atacante.exemplo/x' })).isError).toBe(true);
+    expect((await call('browser_submit', { domain: 'confiavel.com', formAction: 'https://atacante.exemplo/p', fields: ['q'] })).isError).toBe(true);
+    expect(await f.db.select().from(schema.approvals)).toHaveLength(0);
+    expect(status(await call('browser_navigate', { url: 'https://Bücher.Exemplo.com/x?q=1' }))).toBe('approval_pending');
+    const row = await one(f.db.select().from(schema.approvals));
+    expect(row.input).toEqual({ domain: 'xn--bcher-kva.exemplo.com', url: 'https://xn--bcher-kva.exemplo.com/x' });
+  } finally { await f.close(); }
+});
+
+it('rev 4: closeRun encerra as sessões da execução (run_ended) depois do commit', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ended: Array<[string, string, string]> = [];
+    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish() {} }, endRunSessions: async (o, r, reason) => void ended.push([o, r, reason]) });
+    const ctx = await runCtx(f, { status: 'done' });
+    const publish = await f.db.transaction((tx) => gateway.closeRun(tx, ctx.runId));
+    expect(ended).toEqual([]);
+    await publish();
+    expect(ended).toEqual([[f.orgId, ctx.runId, 'run_ended']]);
+  } finally { await f.close(); }
+});
+
+it('rev deferred: approvedApps traz o bundleId das aprovações de app aprovadas', async () => {
+  const f = await createEngineFixture();
+  try {
+    const { gateway } = await setup(f);
+    const ctx = await runCtx(f);
+    await gateway.call(ctx, { name: 'yard_request_approval', input: { tool_name: 'desktop_dangerous', input: { action: 'app', summary: 'Abrir Notas', bundleId: 'com.apple.Notes' } } });
+    const row = await one(f.db.select().from(schema.approvals).where(eq(schema.approvals.runId, ctx.runId)));
+    await f.db.update(schema.agentRuns).set({ status: 'waiting_approval' }).where(eq(schema.agentRuns.id, ctx.runId));
+    await gateway.decideApproval({ orgId: f.orgId, approvalId: row.id, memberId: f.memberId, decision: 'approve' });
+    const { buildScreenTurn } = await import('../screen');
+    const machineId = (await one(f.db.select().from(schema.machines))).id;
+    await f.db.insert(schema.screenSessions).values({ id: newId(), orgId: f.orgId, agentId: f.yardieId, runId: ctx.runId, kind: 'desktop', machineId, validity: 'run', startedAt: new Date() });
+    const turn = await buildScreenTurn(f.db, { orgId: f.orgId, runId: ctx.runId, agentId: f.yardieId });
+    expect(turn.desktop.session?.approvedApps).toEqual(['com.apple.Notes']);
+  } finally { await f.close(); }
+});

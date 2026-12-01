@@ -7,6 +7,7 @@ const roles: Record<string, Role> = {
   starter: { canSee: true, isOwner: false, isStarter: true },
   peer: { canSee: true, isOwner: false, isStarter: false },
   stranger: { canSee: false, isOwner: false, isStarter: false },
+  ...Object.fromEntries(['v1', 'v2', 'v3', 'v4', 'v5'].map((m) => [m, { canSee: true, isOwner: true, isStarter: false }])),
 };
 
 class Sock {
@@ -344,4 +345,51 @@ it('A28: screen.input só com controle e nunca registra, publica nem persiste te
         JSON.stringify(l).includes('"kind":"text"'),
     ),
   ).toBe(true);
+});
+
+it('rev 7/15: o teto de 4 conta pessoas, não abas; inscrições simultâneas não furam o teto', async () => {
+  const { relay } = harness();
+  const tabs = [0, 1, 2, 3, 4, 5].map(() => new Sock());
+  for (const t of tabs) expect((await relay.subscribe({ orgId: 'o1', runId: 'r1', memberId: 'v1', socket: t })).ok).toBe(true);
+  const { relay: relay2 } = harness();
+  const racers = await Promise.all(['v1', 'v2', 'v3', 'v4', 'v5'].map((m) => relay2.subscribe({ orgId: 'o1', runId: 'r1', memberId: m, socket: new Sock() })));
+  expect(racers.filter((r) => r.ok)).toHaveLength(4);
+});
+
+it('rev 5: o marcador sensitive_focus nunca leva data', async () => {
+  const { relay } = harness();
+  const owner = new Sock();
+  await relay.subscribe({ orgId: 'o1', runId: 'r1', memberId: 'owner', socket: owner });
+  await relay.onFrame(ctx, { ...frame('browser', { placeholder: 'sensitive_focus' }) });
+  const got = owner.sent.find((x) => x.placeholder === 'sensitive_focus');
+  expect(got).toBeDefined();
+  expect(got && 'data' in got).toBe(false);
+});
+
+it('rev 13/14: sem WS o timer de 30 s arma no take; fechar uma aba com outra aberta não devolve', async () => {
+  const { relay, timers } = harness();
+  await relay.take({ orgId: 'o1', runId: 'r1', sessionId: 'r1-browser', memberId: 'starter' });
+  expect(timers.at(-1)?.ms).toBe(30_000); // starter não tem socket
+  timers.at(-1)?.fn();
+  await Promise.resolve();
+  expect(relay.controllerOf('r1-browser')).toBeNull();
+
+  const h = harness();
+  const a = new Sock();
+  const b = new Sock();
+  await h.relay.subscribe({ orgId: 'o1', runId: 'r1', memberId: 'starter', socket: a });
+  await h.relay.subscribe({ orgId: 'o1', runId: 'r1', memberId: 'starter', socket: b });
+  await h.relay.take({ orgId: 'o1', runId: 'r1', sessionId: 'r1-browser', memberId: 'starter' });
+  const before = h.timers.length;
+  h.relay.socketClosed(a);
+  expect(h.timers.length).toBe(before);
+  h.relay.socketClosed(b);
+  expect(h.timers.length).toBe(before + 1);
+});
+
+it('rev 21: o log de entrada inválida só leva tipos conhecidos', async () => {
+  const { relay, logs } = harness();
+  await relay.take({ orgId: 'o1', runId: 'r1', sessionId: 'r1-browser', memberId: 'owner' });
+  await expect(relay.input({ orgId: 'o1', runId: 'r1', sessionId: 'r1-browser', memberId: 'owner', input: { kind: 'SENHA-123', text: 'x' } })).rejects.toMatchObject({ code: 'invalid_input' });
+  expect(JSON.stringify(logs)).not.toContain('SENHA-123');
 });

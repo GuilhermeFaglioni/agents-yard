@@ -63,3 +63,11 @@ it('A21: desktop só liga com macOS e as duas permissões granted; sessão viva 
     });
   } finally { await f.close(); }
 });
+
+it('rev deferred: horário das linhas usa o fuso da organização', async () => {
+  const { formatClock } = await import('./screen');
+  const d = new Date('2026-12-01T15:15:00Z');
+  expect(formatClock(d, 'America/Sao_Paulo')).toBe('12:15');
+  expect(formatClock(d, 'UTC')).toBe('15:15');
+  expect(formatClock(d, 'fuso-invalido')).toBe('15:15');
+});

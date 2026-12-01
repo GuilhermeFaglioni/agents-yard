@@ -113,6 +113,7 @@ it('R15: screen.frame, screen.ended, control.ack e permissions seguem para o ser
   await hub.message(socket, JSON.stringify({ ...frame, data: 'A'.repeat(273069) }));
   await hub.message(socket, JSON.stringify({ ...frame, data: undefined, placeholder: 'sensitive_focus' }));
   await hub.message(socket, JSON.stringify({ ...frame, placeholder: 'other' }));
+  await hub.message(socket, JSON.stringify({ ...frame, placeholder: 'sensitive_focus' })); // data + placeholder
   expect(calls.filter((c) => c[0] === 'frame')).toHaveLength(2);
   await hub.message(socket, JSON.stringify({ type: 'screen.ended', runId: 'r1', sessionKind: 'desktop', reason: 'expired', endedAt: '2026-12-01T12:15:00Z' }));
   await hub.message(socket, JSON.stringify({ type: 'screen.ended', runId: 'r1', sessionKind: 'desktop', reason: 'runner_lost', endedAt: 'x' }));

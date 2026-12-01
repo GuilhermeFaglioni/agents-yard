@@ -5,6 +5,7 @@ import { createScreenService, EVIDENCE_LIMITS } from './screen';
 import { createEngineFixture } from './test-utils';
 
 type Fixture = Awaited<ReturnType<typeof createEngineFixture>>;
+const jpg = (text: string) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.from(text)]).toString('base64');
 
 async function setup(f: Fixture, now = { value: new Date('2026-12-01T12:00:00Z') }) {
   const events: Array<Record<string, unknown>> = [];
@@ -126,12 +127,12 @@ it('A27/A33: evidência grava arquivo, linha e passo; aplica limites; desktop oc
   try {
     const { svc, writes } = await setup(f);
     const runId = await makeRun(f);
-    const jpeg = Buffer.from('jpegbytes').toString('base64');
+    const jpeg = jpg('jpegbytes');
     const ok = await svc.storeEvidence({ orgId: f.orgId, runId, agentId: f.yardieId, kind: 'desktop', seq: 1, mime: 'image/jpeg', data: jpeg });
     expect(ok).toMatchObject({ ok: true });
     expect([...writes.keys()]).toEqual([`/evidence/${f.orgId}/${runId}/desktop-1.jpg`]);
     const [row] = await f.db.select().from(schema.runEvidence).where(eq(schema.runEvidence.runId, runId));
-    expect(row).toMatchObject({ kind: 'desktop', bytes: 9, seq: 1 });
+    expect(row).toMatchObject({ kind: 'desktop', bytes: 12, seq: 1 });
     const steps = await f.db.select().from(schema.agentRunSteps).where(and(eq(schema.agentRunSteps.runId, runId), eq(schema.agentRunSteps.kind, 'screenshot')));
     expect(steps).toHaveLength(1);
     expect(steps[0]?.evidenceId).toBe(ok.evidenceId as string);
@@ -145,7 +146,7 @@ it('A27/A33: evidência grava arquivo, linha e passo; aplica limites; desktop oc
     const browser = await svc.storeEvidence({ orgId: f.orgId, runId, agentId: f.yardieId, kind: 'browser', seq: 1, mime: 'image/jpeg', data: jpeg });
     expect(await svc.getEvidence({ orgId: f.orgId, runId, evidenceId: browser.evidenceId as string, memberId: f.outsiderMemberId })).toMatchObject({ hidden: false, kind: 'browser' });
     // limites
-    const big = Buffer.alloc(EVIDENCE_LIMITS.maxBytes + 1).toString('base64');
+    const big = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(EVIDENCE_LIMITS.maxBytes)]).toString('base64');
     expect(await svc.storeEvidence({ orgId: f.orgId, runId, agentId: f.yardieId, kind: 'browser', seq: 2, mime: 'image/jpeg', data: big })).toEqual({ ok: false, code: 'evidence_limit' });
     expect(await svc.storeEvidence({ orgId: f.orgId, runId, agentId: f.yardieId, kind: 'browser', seq: 3, mime: 'image/png', data: jpeg })).toEqual({ ok: false, code: 'evidence_limit' });
     for (let i = 10; i < 10 + EVIDENCE_LIMITS.perRun; i++)
@@ -160,11 +161,62 @@ it('A33: limite por organização e retenção de 30 dias', async () => {
     const { svc, now, writes } = await setup(f);
     const runId = await makeRun(f);
     await f.db.insert(schema.runEvidence).values({ id: newId(), orgId: f.orgId, runId, agentId: f.yardieId, kind: 'browser', seq: 500, path: '/x/old.jpg', bytes: EVIDENCE_LIMITS.perOrg, sha256: 'x', createdAt: new Date(now.value.getTime() - 31 * 86_400_000) });
-    const jpeg = Buffer.from('jpeg').toString('base64');
+    const jpeg = jpg('jpeg');
     expect(await svc.storeEvidence({ orgId: f.orgId, runId, agentId: f.yardieId, kind: 'browser', seq: 1, mime: 'image/jpeg', data: jpeg })).toEqual({ ok: false, code: 'evidence_limit' });
     writes.set('/x/old.jpg', 1);
     expect(await svc.purgeEvidence()).toBe(1);
     expect(writes.has('/x/old.jpg')).toBe(false);
     expect((await svc.storeEvidence({ orgId: f.orgId, runId, agentId: f.yardieId, kind: 'browser', seq: 1, mime: 'image/jpeg', data: jpeg })).ok).toBe(true);
+  } finally { await f.close(); }
+});
+
+it('rev 2: limites atômicos sob concorrência, duplicata concorrente e limpeza do arquivo em falha', async () => {
+  const f = await createEngineFixture();
+  try {
+    const { svc, writes } = await setup(f);
+    const runId = await makeRun(f);
+    const results = await Promise.all(
+      Array.from({ length: EVIDENCE_LIMITS.perRun + 8 }, (_, i) =>
+        svc.storeEvidence({ orgId: f.orgId, runId, agentId: f.yardieId, kind: 'browser', seq: i + 1, mime: 'image/jpeg', data: jpg(`x${i}`) }),
+      ),
+    );
+    expect(results.filter((r) => r.ok)).toHaveLength(EVIDENCE_LIMITS.perRun);
+    expect(await f.db.select().from(schema.runEvidence).where(eq(schema.runEvidence.runId, runId))).toHaveLength(EVIDENCE_LIMITS.perRun);
+    expect(writes.size).toBe(EVIDENCE_LIMITS.perRun);
+    // mesma sequência em paralelo: uma linha só, ambos ok com o mesmo id
+    const run2 = await makeRun(f);
+    const [a, b] = await Promise.all([1, 2].map(() => svc.storeEvidence({ orgId: f.orgId, runId: run2, agentId: f.yardieId, kind: 'desktop', seq: 7, mime: 'image/jpeg', data: jpg('dup') })));
+    expect(a?.ok && b?.ok && a.evidenceId === b.evidenceId).toBe(true);
+    // falha ao gravar: sem linha e sem arquivo órfão
+    const removed: string[] = [];
+    const failing = createScreenService({ db: f.db, evidence: { dir: '/ev', write: async () => { throw new Error('disco cheio'); }, remove: async (p) => void removed.push(p) } });
+    const run3 = await makeRun(f);
+    expect(await failing.storeEvidence({ orgId: f.orgId, runId: run3, agentId: f.yardieId, kind: 'browser', seq: 1, mime: 'image/jpeg', data: jpg('z') })).toMatchObject({ ok: false });
+    expect(await f.db.select().from(schema.runEvidence).where(eq(schema.runEvidence.runId, run3))).toHaveLength(0);
+  } finally { await f.close(); }
+});
+
+it('rev 18/19: só JPEG de verdade e só da máquina do agente', async () => {
+  const f = await createEngineFixture();
+  try {
+    const { svc, machineId } = await setup(f);
+    const runId = await makeRun(f);
+    const base = { orgId: f.orgId, runId, agentId: f.yardieId, kind: 'browser' as const, seq: 1, mime: 'image/jpeg' };
+    expect((await svc.storeEvidence({ ...base, data: Buffer.from('<html>').toString('base64') })).ok).toBe(false);
+    expect(await svc.storeEvidence({ ...base, machineId: 'outra-maquina', data: jpg('a') })).toMatchObject({ ok: false, code: 'not_found' });
+    expect((await svc.storeEvidence({ ...base, machineId, data: jpg('a') })).ok).toBe(true);
+  } finally { await f.close(); }
+});
+
+it('rev 10: falha em denyApprovals não impede encerrar a sessão', async () => {
+  const f = await createEngineFixture();
+  try {
+    const events: unknown[] = [];
+    const svc = createScreenService({ db: f.db, publish: (e) => void events.push(e), denyApprovals: async () => { throw new Error('boom'); } });
+    const [machine] = await f.db.select().from(schema.machines);
+    const runId = await makeRun(f);
+    const d = await svc.startDesktopSession({ orgId: f.orgId, runId, agentId: f.yardieId, machineId: machine?.id as string, approvalId: null, validity: 'run' });
+    await expect(svc.endSession({ orgId: f.orgId, sessionId: d.sessionId, reason: 'stopped_by_user' })).resolves.toMatchObject({ endReason: 'stopped_by_user' });
+    expect(events.some((e) => (e as { type: string }).type === 'desktop.session.ended')).toBe(true);
   } finally { await f.close(); }
 });

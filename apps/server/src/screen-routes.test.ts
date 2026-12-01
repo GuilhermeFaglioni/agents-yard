@@ -37,10 +37,16 @@ async function fixture() {
     deleteBrowserProfile: () => new Promise<{ ok: boolean }>((resolve) => profileDeletes.push({ resolve })),
   };
   const evidenceFiles = new Map<string, Uint8Array>();
+  const relayRef: { current?: { sessionEnded(runId: string, kind: 'browser' | 'desktop'): void } } = {};
   const service = createScreenService({
     db,
     publish: async () => {},
     denyApprovals: (orgId, runId, reason) => gateway.denyScreenApprovals(orgId, runId, reason),
+    onEnded: (info) => {
+      relayRef.current?.sessionEnded(info.runId, info.kind);
+      if (['expired', 'run_ended', 'stopped_by_user', 'disabled'].includes(info.endReason))
+        sent.push([info.machineId, { type: 'screen.stop', runId: info.runId, sessionKind: info.kind, reason: info.endReason }]);
+    },
     evidence: { dir: '/ev', write: async (p, b) => void evidenceFiles.set(p, b), read: async (p) => evidenceFiles.get(p) ?? new Uint8Array(), remove: async () => {} },
   });
   const relay = createScreenRelay({
@@ -49,6 +55,7 @@ async function fixture() {
     findSession: async () => null,
     publish: async () => {},
   });
+  relayRef.current = relay;
   const app = createApp({
     db, auth, engine: { ...engine, gateway }, eventBus,
     screen: { service, relay, hub, gateway },
@@ -116,7 +123,7 @@ it('A22: domínios normalizados, sufixo público e formato inválido → invalid
   const ok = await put([{ domain: 'Exemplo.COM', freeActions: true }, { domain: 'noticias.co.uk' }]);
   expect(ok.status).toBe(200);
   expect(await ok.json()).toMatchObject({ domains: [{ domain: 'exemplo.com', freeActions: true }, { domain: 'noticias.co.uk', freeActions: false }] });
-  for (const bad of ['com', 'co.uk', 'github.io', 'https://x.com', 'x.com:8080', 'x.com/caminho', 'sem espaço.com', '']) {
+  for (const bad of ['com', '[::1]', 'a.com\u0000', 'co.uk', 'github.io', 'https://x.com', 'x.com:8080', 'x.com/caminho', 'sem espaço.com', '']) {
     const res = await put([{ domain: bad }]);
     expect(res.status, bad).toBe(400);
     expect(((await res.json()) as { error: { code: string } }).error.code, bad).toBe('invalid_domain');
@@ -230,14 +237,15 @@ it('A27: GET evidence de desktop nega quem não pode ver (hidden) e entrega a im
   const runId = newId();
   await f.db.insert(schema.messages).values({ id: messageId, orgId: f.orgId, channelId: f.channelId, authorKind: 'member', authorMemberId: f.ownerMemberId, body: 'x', hop: 0 });
   await f.db.insert(schema.agentRuns).values({ id: runId, orgId: f.orgId, agentId: f.agentId, channelId: f.channelId, triggerMessageId: messageId, status: 'running', hop: 1, turnSeq: 1, transcript: { version: 1, turns: [] } });
-  const stored = await f.service.storeEvidence({ orgId: f.orgId, runId, agentId: f.agentId, kind: 'desktop', seq: 1, mime: 'image/jpeg', data: Buffer.from('jpg').toString('base64') });
+  const stored = await f.service.storeEvidence({ orgId: f.orgId, runId, agentId: f.agentId, kind: 'desktop', seq: 1, mime: 'image/jpeg', data: Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.from('jpg')]).toString('base64') });
   const hidden = await f.call(f.member, 'GET', `/runs/${runId}/evidence/${stored.evidenceId}`);
   expect(hidden.status).toBe(200);
   expect(await hidden.json()).toEqual({ hidden: true, kind: 'desktop' });
   const owner = await f.call(f.owner, 'GET', `/runs/${runId}/evidence/${stored.evidenceId}`);
   expect(owner.status).toBe(200);
   expect(owner.headers.get('content-type')).toBe('image/jpeg');
-  expect(Buffer.from(await owner.arrayBuffer()).toString()).toBe('jpg');
+  expect(Buffer.from(await owner.arrayBuffer()).subarray(3).toString()).toBe('jpg');
+  expect(owner.headers.get('x-content-type-options')).toBe('nosniff');
 });
 
 it('A22: permissões da máquina: membro lê, só o dono pede nova checagem', async () => {
@@ -246,4 +254,36 @@ it('A22: permissões da máquina: membro lê, só o dono pede nova checagem', as
   expect((await f.call(f.member, 'POST', `/machines/${f.machineId}/permissions/recheck`)).status).toBe(403);
   expect((await f.call(f.owner, 'POST', `/machines/${f.machineId}/permissions/recheck`)).status).toBe(200);
   expect((await f.call(f.owner, 'GET', `/machines/${newId()}/permissions`)).status).toBe(404);
+});
+
+it('rev 8: IDN vira punycode antes de validar', async () => {
+  const f = await fixture();
+  const res = await f.call(f.owner, 'PUT', `/agents/${f.agentId}/browser-desktop/browser-domains`, { domains: [{ domain: 'Bücher.exemplo.com' }] });
+  expect(res.status).toBe(200);
+  expect(await res.json()).toMatchObject({ domains: [{ domain: 'xn--bcher-kva.exemplo.com' }] });
+});
+
+it('rev 16: Parar manda screen.stop uma única vez', async () => {
+  const f = await fixture();
+  const messageId = newId();
+  const runId = newId();
+  await f.db.insert(schema.messages).values({ id: messageId, orgId: f.orgId, channelId: f.channelId, authorKind: 'member', authorMemberId: f.ownerMemberId, body: 'x', hop: 0 });
+  await f.db.insert(schema.agentRuns).values({ id: runId, orgId: f.orgId, agentId: f.agentId, channelId: f.channelId, triggerMessageId: messageId, status: 'running', hop: 1, turnSeq: 1, transcript: { version: 1, turns: [] } });
+  const s = await f.service.ensureBrowserSession({ orgId: f.orgId, runId, agentId: f.agentId, machineId: f.machineId });
+  const res = await f.call(f.owner, 'POST', `/runs/${runId}/screen/stop`, { sessionId: s.sessionId });
+  expect(res.status).toBe(200);
+  expect(f.sent.filter(([, fr]) => fr.type === 'screen.stop')).toHaveLength(1);
+});
+
+it('rev 17: excluir o agente nega as aprovações de desktop pendentes', async () => {
+  const f = await fixture();
+  const messageId = newId();
+  const runId = newId();
+  await f.db.insert(schema.messages).values({ id: messageId, orgId: f.orgId, channelId: f.channelId, authorKind: 'member', authorMemberId: f.ownerMemberId, body: 'x', hop: 0 });
+  await f.db.insert(schema.agentRuns).values({ id: runId, orgId: f.orgId, agentId: f.agentId, channelId: f.channelId, triggerMessageId: messageId, status: 'waiting_approval', hop: 1, turnSeq: 1, transcript: { version: 1, turns: [] } });
+  await f.db.insert(schema.approvals).values({ id: newId(), orgId: f.orgId, runId, agentId: f.agentId, toolName: 'desktop_session', input: {}, actionHash: 'h', title: 't', detail: 'd', deciderScope: 'owner' });
+  const res = await f.call(f.owner, 'DELETE', `/agents/${f.agentId}`);
+  expect(res.status).toBe(204);
+  const [approval] = await f.db.select().from(schema.approvals);
+  expect(approval?.status).toBe('denied');
 });
