@@ -417,8 +417,9 @@ it('A46: passos screenshot vêm em GET messages e GET tasks/:id/runs com evidenc
   f.relay.controllerOf = (sessionId) => sessionId === session.sessionId ? controllerMemberId : null;
 
   const controllerRuns = (await (await f.call(controller, 'GET', `/tasks/${taskId}/runs`)).json()) as {
-    runs: Array<{ id: string; steps: Array<{ kind: string; evidenceId?: string | null; hidden?: boolean }> }>;
+    runs: Array<{ id: string; startedByMemberId: string | null; steps: Array<{ kind: string; evidenceId?: string | null; hidden?: boolean }> }>;
   };
+  expect(controllerRuns.runs[0]?.startedByMemberId).toBe(f.memberMemberId);
   expect(controllerRuns.runs[0]?.steps.find((s) => s.kind === 'screenshot')).toMatchObject({
     kind: 'screenshot',
     evidenceId: taskDesktopEv.evidenceId,
