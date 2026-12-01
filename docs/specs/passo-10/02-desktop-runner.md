@@ -189,3 +189,16 @@ Fluxo MCP pelo `newDesktopExchange` com um `server` falso. Nada nos testes unit�
   `defaults write`, `networksetup`, `csrutil`, `nvram`, substituição de comando.
 - **R31** A numeração de evidência só zera em `run_ended`; `remaining` limitado à validade; `m.stops` podado; o prazo
   carrega leitura monotônica (testes `TestA16_*`, `TestA24_EvidenceCountersOnlyOnRunEnded`, `TestA18_*`).
+
+## 3ª revisão
+
+- **R32** Navegadores (Chrome, Safari, Firefox, Edge, Brave, Arc, Opera, Vivaldi) nunca são controlados pelo
+  desktop: `desktop_app_not_allowed` ("use as ferramentas `browser_*`"), mesmo na lista do dono ou aprovados.
+- **R33** Enter só dispensa aprovação em `AXTextField`/`AXTextArea` de app de documento (substitui R9 e R28);
+  Finder fora da lista padrão; `cmd+o`, `cmd+down`, `cmd+shift+g` e `ctrl+cmd+space` são `desktop_dangerous`.
+- **R34** Normalização: caminho antes do comando removido (`/bin/rm`), `$`, `{` e crase perigosos, `rm` com `-r`
+  em qualquer posição conta mesmo sem `-f` (substitui o "recursivo e forçado" de R30).
+- **R35** O buffer de texto só zera ao trocar de app ou de campo, sem expiração por ociosidade (substitui R26).
+- **R36** A aprovação de colar informa que o conteúdo da área de transferência veio do agente, sem exibi-lo.
+- Testes: `TestA16_BrowsersExcluded`, `TestA16_FinderAndOpenKeys`, `TestA16_EnterTextFieldOnlyDocumentApps`,
+  `TestA25_DangerTextNormalization`, `TestA16_PasteSummary`, `TestA16_ClickKeepsBuffer`.
