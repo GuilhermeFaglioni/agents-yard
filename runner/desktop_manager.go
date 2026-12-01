@@ -468,7 +468,7 @@ func desktopAsk(ctx context.Context, approve approvalFunc, tool string, input ma
 	return status, nil
 }
 
-type dangerReason struct{ action, summary string }
+type dangerReason struct{ action, summary, bundleID string }
 
 func (m *desktopManager) allowed(c desktopCall, s *desktopSession, bundle string) bool {
 	m.mu.Lock()
@@ -571,12 +571,12 @@ func (m *desktopManager) toolAct(ctx context.Context, c desktopCall, s *desktopS
 			return errResult("desktop_app_not_allowed", fmt.Sprintf("o app %s é um navegador e fica fora do controle do desktop; use as ferramentas browser_*", a.Name))
 		case alwaysDangerousApps[a.BundleID]:
 			if name == "desktop_type" && terminalApps[a.BundleID] {
-				reasons = append(reasons, dangerReason{"type", "Texto em " + a.Name})
+				reasons = append(reasons, dangerReason{"type", "Texto em " + a.Name, ""})
 			} else {
-				reasons = append(reasons, dangerReason{"app", "Ação em " + a.Name})
+				reasons = append(reasons, dangerReason{"app", "Ação em " + a.Name, a.BundleID})
 			}
 		case systemUIApps[a.BundleID] != "":
-			reasons = append(reasons, dangerReason{"app", "Clique em " + systemUIApps[a.BundleID]})
+			reasons = append(reasons, dangerReason{"app", "Clique em " + systemUIApps[a.BundleID], ""})
 		case !m.allowed(c, s, a.BundleID):
 			where := "em primeiro plano"
 			if i == underIdx {
@@ -611,14 +611,14 @@ func (m *desktopManager) toolAct(ctx context.Context, c desktopCall, s *desktopS
 	switch name {
 	case "desktop_key":
 		if sum := dangerousKey(combo); sum != "" {
-			reasons = append(reasons, dangerReason{"key", sum})
+			reasons = append(reasons, dangerReason{"key", sum, ""})
 		}
 		if isCmdW(combo) {
 			m.mu.Lock()
 			n := s.cmdW.record(now)
 			m.mu.Unlock()
 			if n >= 3 {
-				reasons = append(reasons, dangerReason{"key", "Fechar janelas em sequência (cmd+w)"})
+				reasons = append(reasons, dangerReason{"key", "Fechar janelas em sequência (cmd+w)", ""})
 			}
 		}
 	case "desktop_type":
@@ -627,7 +627,7 @@ func (m *desktopManager) toolAct(ctx context.Context, c desktopCall, s *desktopS
 		recent := s.typed.view(front.BundleID, readFocus().Role)
 		m.mu.Unlock()
 		if sum := dangerousText(recent + text); sum != "" {
-			reasons = append(reasons, dangerReason{"type", sum})
+			reasons = append(reasons, dangerReason{"type", sum, ""})
 		}
 	}
 	if name == "desktop_key" {
@@ -636,12 +636,12 @@ func (m *desktopManager) toolAct(ctx context.Context, c desktopCall, s *desktopS
 			recent := s.typed.view(front.BundleID, readFocus().Role)
 			m.mu.Unlock()
 			if sum := dangerousText(recent + ch); sum != "" {
-				reasons = append(reasons, dangerReason{"key", sum})
+				reasons = append(reasons, dangerReason{"key", sum, ""})
 			}
 		}
 	}
 	if name == "desktop_click" && button == "right" {
-		reasons = append(reasons, dangerReason{"app", "Clique com o botão direito (menu de colar)"})
+		reasons = append(reasons, dangerReason{"app", "Clique com o botão direito (menu de colar)", ""})
 	}
 	if (name == "desktop_key" && isSubmitKey(combo)) || (name == "desktop_type" && hasLineBreak(text)) {
 		f := readFocus()
@@ -652,7 +652,7 @@ func (m *desktopManager) toolAct(ctx context.Context, c desktopCall, s *desktopS
 			if name == "desktop_type" {
 				action = "type"
 			}
-			reasons = append(reasons, dangerReason{action, "Tecla de envio fora de um campo de texto padrão ou em app de mensagens"})
+			reasons = append(reasons, dangerReason{action, "Tecla de envio fora de um campo de texto padrão ou em app de mensagens", ""})
 		}
 	}
 	if len(reasons) > 0 {
@@ -660,7 +660,11 @@ func (m *desktopManager) toolAct(ctx context.Context, c desktopCall, s *desktopS
 		for _, r := range reasons {
 			sums = append(sums, r.summary)
 		}
-		status, fail := desktopAsk(ctx, approve, "desktop_dangerous", map[string]any{"action": reasons[0].action, "summary": strings.Join(sums, "; ")})
+		input := map[string]any{"action": reasons[0].action, "summary": strings.Join(sums, "; ")}
+		if reasons[0].action == "app" && reasons[0].bundleID != "" {
+			input["bundleId"] = reasons[0].bundleID
+		}
+		status, fail := desktopAsk(ctx, approve, "desktop_dangerous", input)
 		if fail != nil {
 			return *fail
 		}
