@@ -1,0 +1,187 @@
+import '../testDom';
+import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
+import type { ApprovalDTO } from '../chat/types';
+import { Harness, T } from '../testShell';
+import { ApprovalCard } from './ApprovalCard';
+
+const { cleanup, fireEvent, render, waitFor, within } = await import(
+  '@testing-library/react'
+);
+const screen = within(document.body);
+beforeEach(() => localStorage.clear());
+afterEach(cleanup);
+
+const approval = (over: Partial<ApprovalDTO> = {}): ApprovalDTO => ({
+  id: 'ap1',
+  runId: 'r1',
+  agentId: 'a3',
+  channelId: 'c1',
+  title: 'Sessão de desktop',
+  detail: 'abrir o app Notas e escrever “teste”',
+  toolName: 'desktop_session',
+  deciderScope: 'owner',
+  status: 'pending',
+  decidedBy: null,
+  expiresAt: '2026-12-01T12:10:00.000Z',
+  createdAt: '2026-12-01T12:00:00.000Z',
+  ...over,
+});
+
+function mount(a: ApprovalDTO, isOwner: boolean) {
+  const onDecide = mock(async (..._args: unknown[]) => {});
+  render(
+    <Harness shell={false}>
+      <ApprovalCard
+        approval={a}
+        onDecide={onDecide}
+        isOwner={isOwner}
+        agentName="Renato"
+      />
+    </Harness>,
+  );
+  return onDecide;
+}
+const openDialog = async () => {
+  const trigger = screen.getByRole('button', { name: T('desktopApprovalReview') });
+  fireEvent.click(trigger);
+  return {
+    trigger,
+    dlg: await screen.findByRole('dialog', {
+      name: T('desktopApprovalTitle', { name: 'Renato' }),
+    }),
+  };
+};
+
+describe('A38 · aprovação de sessão de desktop', () => {
+  it('A38: três validades, 15 min pré-marcada, motivo rotulado como não confiável', async () => {
+    mount(approval(), true);
+    const { dlg } = await openDialog();
+    const radios = within(dlg).getAllByRole('radio') as HTMLInputElement[];
+    expect(radios.length).toBe(3);
+    expect(radios.map((r) => r.checked)).toEqual([true, false, false]);
+    expect(within(dlg).getByLabelText(T('validity_15m'), { exact: false })).toBeTruthy();
+    expect(within(dlg).getByLabelText(T('validity_1h'), { exact: false })).toBeTruthy();
+    expect(within(dlg).getByLabelText(T('validity_run'), { exact: false })).toBeTruthy();
+    expect(dlg.textContent).toContain(T('scrReasonUntrusted'));
+    expect(dlg.textContent).toContain('abrir o app Notas');
+  });
+
+  for (const [value, label] of [
+    ['15m', 'validity_15m'],
+    ['1h', 'validity_1h'],
+    ['run', 'validity_run'],
+  ] as const) {
+    it(`A38: aprovar com validade ${value} envia validity e nunca rememberRule`, async () => {
+      const onDecide = mount(approval(), true);
+      const { dlg } = await openDialog();
+      fireEvent.click(within(dlg).getByLabelText(T(label), { exact: false }));
+      fireEvent.click(within(dlg).getByRole('button', { name: T('approve') }));
+      await waitFor(() =>
+        expect(onDecide).toHaveBeenCalledWith('ap1', 'approve', { validity: value }),
+      );
+    });
+  }
+
+  it('A38: negar não envia validade nem regra', async () => {
+    const onDecide = mount(approval(), true);
+    const { dlg } = await openDialog();
+    fireEvent.click(within(dlg).getByRole('button', { name: T('deny') }));
+    await waitFor(() => expect(onDecide).toHaveBeenCalledWith('ap1', 'deny'));
+  });
+
+  it('A38: membro vê controles desabilitados e o aviso "só o dono"', async () => {
+    const onDecide = mount(approval(), false);
+    const { dlg } = await openDialog();
+    expect(dlg.querySelector('fieldset')?.hasAttribute('disabled')).toBe(true);
+    expect(within(dlg).getByText(T('desktopOwnerOnly'))).toBeTruthy();
+    for (const name of ['approve', 'deny'])
+      expect((within(dlg).getByRole('button', { name: T(name) }) as HTMLButtonElement).disabled).toBe(true);
+    expect(onDecide).not.toHaveBeenCalled();
+  });
+
+  it('A38/A42: Esc fecha o diálogo e devolve o foco ao gatilho', async () => {
+    mount(approval(), true);
+    const { dlg, trigger } = await openDialog();
+    fireEvent.keyDown(dlg, { key: 'Escape' });
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).toBeNull(),
+    );
+    expect(document.activeElement).toBe(trigger);
+  });
+});
+
+describe('A38 · atalho perigoso', () => {
+  const dangerous = approval({
+    toolName: 'desktop_dangerous',
+    title: 'Atalho cmd+space',
+    detail: 'Ação perigosa no desktop (key)',
+  });
+
+  it('A38: sem seletor de validade; "Aprovar esta ação" envia só a decisão', async () => {
+    const onDecide = mount(dangerous, true);
+    fireEvent.click(screen.getByRole('button', { name: T('desktopApprovalReview') }));
+    const dlg = await screen.findByRole('dialog', {
+      name: T('desktopDangerTitle', { name: 'Renato' }),
+    });
+    expect(within(dlg).queryAllByRole('radio').length).toBe(0);
+    expect(dlg.textContent).toContain('Atalho cmd+space');
+    fireEvent.click(within(dlg).getByRole('button', { name: T('desktopApproveAction') }));
+    await waitFor(() => expect(onDecide).toHaveBeenCalledWith('ap1', 'approve'));
+  });
+
+  it('A38: membro vê a variante desabilitada', async () => {
+    mount(dangerous, false);
+    fireEvent.click(screen.getByRole('button', { name: T('desktopApprovalReview') }));
+    const dlg = await screen.findByRole('dialog');
+    expect(dlg.querySelector('fieldset')?.hasAttribute('disabled')).toBe(true);
+    expect(
+      (within(dlg).getByRole('button', { name: T('desktopApproveAction') }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+  });
+});
+
+describe('A38 · navegador e estados finais', () => {
+  it('A38: browser_navigate usa o cartão comum, marcado Navegador; negar não oferece "lembrar"', async () => {
+    const onDecide = mount(
+      approval({
+        toolName: 'browser_navigate',
+        deciderScope: 'channel',
+        title: 'Abrir blog.exemplo.com',
+        detail: 'https://blog.exemplo.com/post',
+      }),
+      false,
+    );
+    expect(screen.getByText(T('approvalBrowserBadge'))).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: T('deny') }));
+    expect(screen.queryByLabelText(T('ruleDenyFieldLabel'))).toBeNull();
+    await waitFor(() => expect(onDecide).toHaveBeenCalledWith('ap1', 'deny'));
+  });
+
+  it('A38: browser_submit também é decidido por qualquer membro', async () => {
+    const onDecide = mount(
+      approval({
+        toolName: 'browser_submit',
+        deciderScope: 'channel',
+        title: 'Enviar formulário em blog.exemplo.com',
+        detail: 'https://blog.exemplo.com/login: email',
+      }),
+      false,
+    );
+    fireEvent.click(screen.getByRole('button', { name: T('approve') }));
+    await waitFor(() => expect(onDecide).toHaveBeenCalledWith('ap1', 'approve'));
+  });
+
+  it('A38: negada e expirada mostram o desfecho; sem botões', () => {
+    mount(approval({ status: 'denied', decidedBy: { id: 'm1', name: 'Guilherme' } }), true);
+    expect(screen.getByText(new RegExp(T('approvalDenied')))).toBeTruthy();
+    expect(screen.queryByRole('button', { name: T('desktopApprovalReview') })).toBeNull();
+    cleanup();
+    mount(approval({ status: 'expired' }), true);
+    expect(screen.getByText(new RegExp(T('approvalExpired')))).toBeTruthy();
+  });
+
+  it('A38: aprovada mostra a validade escolhida', () => {
+    mount(approval({ status: 'approved', validity: '1h', decidedBy: { id: 'm1', name: 'Guilherme' } }), true);
+    expect(screen.getByText(new RegExp(T('validity_1h')))).toBeTruthy();
+  });
+});
