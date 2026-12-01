@@ -105,4 +105,35 @@ func isPrintableKey(c KeyCombo) bool {
 	return c.Key == "space" || utf8.RuneCountInString(c.Key) == 1
 }
 
-func isSubmitKey(c KeyCombo) bool { return c.Key == "return" || c.Key == "enter" }
+// isSubmitKey: return/enter (com qualquer modificador) e os equivalentes de terminal ctrl+j e ctrl+m.
+func isSubmitKey(c KeyCombo) bool {
+	if c.Key == "return" || c.Key == "enter" {
+		return true
+	}
+	return c.has("ctrl") && (c.Key == "j" || c.Key == "m")
+}
+
+// isLineBreak: caracteres que o terminal ou o app tratam como Enter.
+func isLineBreak(r rune) bool {
+	switch r {
+	case '\r', '\n', '\v', '\f', '\u0085', '\u2028', '\u2029':
+		return true
+	}
+	return false
+}
+
+func hasLineBreak(s string) bool { return strings.ContainsFunc(s, isLineBreak) }
+
+// keyChar é o caractere que uma tecla imprimível digita (vazio se não imprime).
+func keyChar(c KeyCombo) string {
+	if !isPrintableKey(c) {
+		return ""
+	}
+	if c.Key == "space" {
+		return " "
+	}
+	if c.has("shift") {
+		return strings.ToUpper(c.Key)
+	}
+	return c.Key
+}

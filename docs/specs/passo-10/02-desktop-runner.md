@@ -174,3 +174,18 @@ Fluxo MCP pelo `newDesktopExchange` com um `server` falso. Nada nos testes unit�
   CoreGraphics e falhas de captura são fatais (`error`); `StopAsync`/`Flush` sem corrida; `endedIDs` limitado a
   256 e mapas de evidência liberados ao fim do run; `Location` ilegível é bloqueado (A28).
 - Cliques no Dock/SystemUI valem só para o clique. `evidence.stored` ganha `kind` (§4 do contrato).
+
+## 2ª revisão
+
+- **R26** O buffer de texto não zera ao clicar; zera ao trocar de app ou de campo e após 60 s sem digitar; teclas
+  imprimíveis de `desktop_key` também o alimentam e o conferem.
+- **R27** `\r \n \v \f U+0085 U+2028 U+2029` em `desktop_type` contam como envio (e viram Return no `Type` do macOS);
+  `ctrl+j`, `ctrl+m` e `ctrl+return` são teclas de envio.
+- **R28** Enter em `AXTextField` não dispensa aprovação em navegadores.
+- **R29** Qualquer combinação com `cmd+v`/`ctrl+v` e o clique direito pedem `desktop_dangerous`; colar checa campo
+  seguro/desconhecido como digitar.
+- **R30** Termos perigosos por padrões normalizados (aspas e barras removidas): `rm` recursivo+forçado em qualquer
+  ordem, `dd`, `mkfs`, `security`, `curl|wget` com pipe, `sh|bash|zsh -c`, `python -c`, `eval`, `chmod`, `launchctl`,
+  `defaults write`, `networksetup`, `csrutil`, `nvram`, substituição de comando.
+- **R31** A numeração de evidência só zera em `run_ended`; `remaining` limitado à validade; `m.stops` podado; o prazo
+  carrega leitura monotônica (testes `TestA16_*`, `TestA24_EvidenceCountersOnlyOnRunEnded`, `TestA18_*`).

@@ -178,7 +178,7 @@ func (d *darwinDesktop) Type(ctx context.Context, text string) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if r == '\n' {
+		if isLineBreak(r) {
 			if err := d.Key(ctx, KeyCombo{Key: "return"}); err != nil {
 				return err
 			}

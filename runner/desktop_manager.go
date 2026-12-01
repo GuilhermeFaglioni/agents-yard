@@ -189,7 +189,7 @@ func (m *desktopManager) end(s *desktopSession, reason string) {
 	s.ended = true
 	m.markEnded(s.id)
 	delete(m.watching, s.runID)
-	if reason != "expired" && reason != "permissions_revoked" {
+	if reason == "run_ended" {
 		delete(m.evSeq, s.runID)
 		delete(m.evLast, s.runID)
 		delete(m.evDir, s.runID)
@@ -254,6 +254,9 @@ func (m *desktopManager) acquire(c desktopCall) (sess *desktopSession, created b
 			// prazo local: o tempo que resta pelo relógio de parede da concessão, contado dali em diante
 			// pelo relógio monotônico de `now` (um ajuste do relógio do sistema não estende a sessão)
 			remaining := granted.Add(dur).Sub(now)
+			if remaining > dur {
+				remaining = dur // concessão "no futuro" (relógios desencontrados) não passa da validade
+			}
 			exp = now.Add(remaining)
 			if remaining <= 0 {
 				m.markEnded(w.SessionID)
@@ -575,7 +578,7 @@ func (m *desktopManager) toolAct(ctx context.Context, c desktopCall, s *desktopS
 		}
 		return focus
 	}
-	needsSecureCheck := name == "desktop_type" || (name == "desktop_key" && isPrintableKey(combo))
+	needsSecureCheck := name == "desktop_type" || (name == "desktop_key" && (isPrintableKey(combo) || isPaste(combo)))
 	if needsSecureCheck {
 		f := readFocus()
 		if f.Secure {
@@ -604,16 +607,29 @@ func (m *desktopManager) toolAct(ctx context.Context, c desktopCall, s *desktopS
 	case "desktop_type":
 		// o comando pode vir dividido em várias chamadas: confere o texto recente digitado neste app e campo
 		m.mu.Lock()
-		recent := s.typed.view(front.BundleID, readFocus().Role)
+		recent := s.typed.view(front.BundleID, readFocus().Role, now)
 		m.mu.Unlock()
 		if sum := dangerousText(recent + text); sum != "" {
 			reasons = append(reasons, dangerReason{"type", sum})
 		}
 	}
-	if (name == "desktop_key" && isSubmitKey(combo)) || (name == "desktop_type" && strings.Contains(text, "\n")) {
+	if name == "desktop_key" {
+		if ch := keyChar(combo); ch != "" { // tecla imprimível também monta comandos
+			m.mu.Lock()
+			recent := s.typed.view(front.BundleID, readFocus().Role, now)
+			m.mu.Unlock()
+			if sum := dangerousText(recent + ch); sum != "" {
+				reasons = append(reasons, dangerReason{"key", sum})
+			}
+		}
+	}
+	if name == "desktop_click" && button == "right" {
+		reasons = append(reasons, dangerReason{"app", "Clique com o botão direito (menu de colar)"})
+	}
+	if (name == "desktop_key" && isSubmitKey(combo)) || (name == "desktop_type" && hasLineBreak(text)) {
 		f := readFocus()
 		// Enter só passa sem aprovação em campo de texto de uma linha ou em área de texto de app de documento
-		standard := f.Known && !f.Secure && (f.Role == "AXTextField" || (f.Role == "AXTextArea" && documentApps[front.BundleID]))
+		standard := f.Known && !f.Secure && ((f.Role == "AXTextField" && !browserApps[front.BundleID]) || (f.Role == "AXTextArea" && documentApps[front.BundleID]))
 		if !standard || messagingApps[front.BundleID] {
 			action := "key"
 			if name == "desktop_type" {
@@ -689,9 +705,6 @@ func (m *desktopManager) toolAct(ctx context.Context, c desktopCall, s *desktopS
 			return *r
 		}
 		derr = d.Click(ctx, ptX, ptY, button)
-		m.mu.Lock()
-		s.typed.reset()
-		m.mu.Unlock()
 		summary = fmt.Sprintf("Clique %s em (%.0f, %.0f).", button, px, py)
 	case "desktop_type":
 		runes := []rune(text)
@@ -706,7 +719,7 @@ func (m *desktopManager) toolAct(ctx context.Context, c desktopCall, s *desktopS
 			derr = d.Type(ctx, string(runes[i:end]))
 			if derr == nil {
 				m.mu.Lock()
-				s.typed.add(front.BundleID, focus.Role, string(runes[i:end]))
+				s.typed.add(front.BundleID, focus.Role, string(runes[i:end]), m.opts.Now())
 				m.mu.Unlock()
 			}
 		}
@@ -716,6 +729,13 @@ func (m *desktopManager) toolAct(ctx context.Context, c desktopCall, s *desktopS
 			return *r
 		}
 		derr = d.Key(ctx, combo)
+		if derr == nil {
+			if ch := keyChar(combo); ch != "" {
+				m.mu.Lock()
+				s.typed.add(front.BundleID, focus.Role, ch, m.opts.Now())
+				m.mu.Unlock()
+			}
+		}
 		summary = "Tecla " + combo.canon() + " pressionada."
 	case "desktop_scroll":
 		if r := recheck(true); r != nil {
@@ -906,7 +926,17 @@ func (m *desktopManager) StopAsync(runID, reason string) {
 	m.stops = append(m.stops, done)
 	m.stopMu.Unlock()
 	go func() {
-		defer close(done)
+		defer func() {
+			close(done)
+			m.stopMu.Lock()
+			for i, ch := range m.stops {
+				if ch == done {
+					m.stops = append(m.stops[:i], m.stops[i+1:]...)
+					break
+				}
+			}
+			m.stopMu.Unlock()
+		}()
 		m.Stop(runID, reason)
 	}()
 }

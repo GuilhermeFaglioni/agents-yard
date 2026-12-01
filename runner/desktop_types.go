@@ -125,27 +125,30 @@ type desktopSessionStatus struct {
 	ExpiresAt time.Time
 }
 
-// typedBuffer guarda os últimos caracteres digitados num app e campo (zera ao trocar de app, de campo ou ao clicar).
+// typedBuffer guarda os últimos caracteres digitados num app e campo. Zera ao trocar de app ou de campo e depois
+// de 60 s sem digitar; clicar NÃO zera (o comando pode ser montado com cliques no meio).
 type typedBuffer struct {
 	app, role string
 	buf       []rune
+	at        time.Time
 }
 
-func (b *typedBuffer) view(app, role string) string {
-	if b.app != app || b.role != role {
+const desktopTypedIdle = 60 * time.Second
+
+func (b *typedBuffer) view(app, role string, now time.Time) string {
+	if b.app != app || b.role != role || now.Sub(b.at) > desktopTypedIdle {
 		return ""
 	}
 	return string(b.buf)
 }
 
-func (b *typedBuffer) add(app, role, text string) {
-	if b.app != app || b.role != role {
+func (b *typedBuffer) add(app, role, text string, now time.Time) {
+	if b.app != app || b.role != role || now.Sub(b.at) > desktopTypedIdle {
 		b.app, b.role, b.buf = app, role, nil
 	}
+	b.at = now
 	b.buf = append(b.buf, []rune(text)...)
 	if len(b.buf) > desktopTypedKeep {
 		b.buf = append([]rune(nil), b.buf[len(b.buf)-desktopTypedKeep:]...)
 	}
 }
-
-func (b *typedBuffer) reset() { b.app, b.role, b.buf = "", "", nil }

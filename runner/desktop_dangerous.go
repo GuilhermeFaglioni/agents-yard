@@ -1,8 +1,10 @@
 package main
 
 import (
+	"regexp"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // Lista fixa de ações que pedem `desktop_dangerous` (contrato R11a).
@@ -32,7 +34,37 @@ var dangerousKeys = func() map[string]string {
 	return out
 }()
 
-var dangerousTerms = []string{"sudo", "rm -rf", "killall", "shutdown", "reboot", "diskutil", "osascript", "pbcopy", "pbpaste", "open -a"}
+// Padrões de comando perigoso, aplicados ao texto normalizado (minúsculas, sem aspas nem barras, espaços colapsados).
+var dangerousPatterns = func() []*regexp.Regexp {
+	var out []*regexp.Regexp
+	for _, p := range []string{
+		`\b(sudo|killall|shutdown|reboot|diskutil|osascript|pbcopy|pbpaste|eval|chmod|chown|launchctl|csrutil|nvram|networksetup|mkfs(\.\w+)?)\b`,
+		`\bdd (if|of)=`,
+		`\bopen -a\b`,
+		`\bsecurity (find|add|delete|import|export|dump|unlock|lock|list|set|create|authorizationdb|-\w)`,
+		`\bdefaults (write|delete|import)\b`,
+		`\b(sh|bash|zsh|fish|dash)( -\w*)? -\w*c\b`,
+		`\b(python[0-9.]*|perl|ruby|node|php) -\w*[ce]\b`,
+		`\|\s*(sudo )?(sh|bash|zsh|fish|dash|python[0-9.]*|perl|ruby|node)\b`,
+		`\b(curl|wget)\b.*\|`,
+		"`|\\$\\(",
+	} {
+		out = append(out, regexp.MustCompile(p))
+	}
+	return out
+}()
+
+// normalizeCommand tira aspas, barras invertidas e caracteres invisíveis e colapsa espaços.
+func normalizeCommand(text string) string {
+	text = strings.Map(func(r rune) rune {
+		switch {
+		case r == '"' || r == '\'' || r == '\\' || r == '\u200b' || r == '\u200c' || r == '\u200d' || r == '\ufeff' || r == '\u00ad':
+			return -1
+		}
+		return unicode.ToLower(r)
+	}, text)
+	return strings.Join(strings.Fields(text), " ")
+}
 
 var terminalApps = map[string]bool{
 	"com.apple.Terminal": true, "com.googlecode.iterm2": true, "dev.warp.Warp-Stable": true, "dev.warp.Warp": true,
@@ -71,18 +103,36 @@ var messagingApps = map[string]bool{
 	"net.whatsapp.WhatsApp": true, "ru.keepcoder.Telegram": true, "com.hnc.Discord": true,
 }
 
+// browserApps: Enter num campo de texto de navegador envia formulários, então sempre pede aprovação.
+var browserApps = map[string]bool{
+	"com.google.Chrome": true, "com.google.Chrome.canary": true, "com.apple.Safari": true, "com.apple.SafariTechnologyPreview": true,
+	"org.mozilla.firefox": true, "com.microsoft.edgemac": true, "com.brave.Browser": true, "company.thebrowser.Browser": true,
+	"com.operasoftware.Opera": true, "com.vivaldi.Vivaldi": true,
+}
+
 const finderBundle = "com.apple.finder"
 
 // dangerousKey devolve o resumo (vazio = não é perigoso).
-func dangerousKey(c KeyCombo) string { return dangerousKeys[c.canon()] }
+func dangerousKey(c KeyCombo) string {
+	if isPaste(c) {
+		return "Colar (cmd+v ou ctrl+v)"
+	}
+	return dangerousKeys[c.canon()]
+}
+
+// isPaste: qualquer combinação com cmd+v ou ctrl+v.
+func isPaste(c KeyCombo) bool { return c.Key == "v" && (c.has("cmd") || c.has("ctrl")) }
 
 func isCmdW(c KeyCombo) bool { return c.canon() == "cmd+w" }
 
 // dangerousText devolve um resumo sem o texto digitado (vazio = não é perigoso).
 func dangerousText(text string) string {
-	norm := strings.Join(strings.Fields(strings.ToLower(text)), " ")
-	for _, term := range dangerousTerms {
-		if strings.Contains(norm, term) {
+	norm := normalizeCommand(text)
+	if hasRecursiveForceRM(norm) {
+		return "Texto com comando sensível"
+	}
+	for _, re := range dangerousPatterns {
+		if re.MatchString(norm) {
 			return "Texto com comando sensível"
 		}
 	}
@@ -101,4 +151,34 @@ func (h *cmdWHistory) record(now time.Time) int {
 	}
 	h.at = append(kept, now)
 	return len(h.at)
+}
+
+// hasRecursiveForceRM acha `rm` com recursivo e força, em qualquer ordem e agrupamento de flags
+// (-rf, -fr, -r -f, --recursive --force). Usa o texto normalizado.
+func hasRecursiveForceRM(norm string) bool {
+	tokens := strings.Fields(norm)
+	for i, tok := range tokens {
+		if tok != "rm" && !strings.HasSuffix(tok, ";rm") && !strings.HasSuffix(tok, "&&rm") {
+			continue
+		}
+		rec, force := false, false
+		for _, f := range tokens[i+1:] {
+			if !strings.HasPrefix(f, "-") {
+				break
+			}
+			switch {
+			case f == "--recursive":
+				rec = true
+			case f == "--force":
+				force = true
+			case !strings.HasPrefix(f, "--"):
+				rec = rec || strings.ContainsAny(f, "r")
+				force = force || strings.Contains(f, "f")
+			}
+		}
+		if rec && force {
+			return true
+		}
+	}
+	return false
 }
