@@ -720,7 +720,7 @@ export function TaskPanel({
           runId={liveRun.id}
           agentName={agentName}
           memberId={memberId ?? ''}
-          canControl={isOwner || isCreator}
+          canControl={isOwner || liveRun.startedByMemberId === memberId}
         />
       )}
       <TaskDetailView

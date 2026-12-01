@@ -162,9 +162,11 @@ export function DesktopBarHost({
         (r) =>
           setVisible((v) => ({
             ...v,
-            [l.sessionId]: r.sessions.some(
-              (s) => s.sessionId === l.sessionId && s.kind === 'desktop',
-            ),
+            [l.sessionId]:
+              r.canControl ??
+              r.sessions.some(
+                (s) => s.sessionId === l.sessionId && s.kind === 'desktop',
+              ),
           })),
         () => setVisible((v) => ({ ...v, [l.sessionId]: false })),
       );

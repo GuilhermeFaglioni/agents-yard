@@ -52,10 +52,10 @@ async function fixture() {
   });
   const relay = createScreenRelay({
     sendToRunner: (m, f) => void sent.push([m, f as never]),
-    viewer: async ({ orgId, runId, memberId }) => service.viewerRoles(orgId, runId, memberId),
-    findSession: async ({ orgId, runId, sessionId }) => {
-      const s = (await service.listActive(orgId, runId)).find((x) => x.id === sessionId);
-      return s ? { id: s.id, kind: s.kind, machineId: s.machineId } : null;
+    viewer: async (orgId, runId, memberId) => service.viewerRoles(orgId, runId, memberId),
+    findSession: async (orgId, runId, kind) => {
+      const s = (await service.listActive(orgId, runId)).find((x) => x.kind === kind);
+      return s ? { sessionId: s.id, kind: s.kind as 'browser' | 'desktop', machineId: s.machineId } : null;
     },
     publish: async () => {},
   });
@@ -368,12 +368,13 @@ it('A46: passos screenshot vêm em GET messages e GET tasks/:id/runs com evidenc
     id: taskId,
     orgId: f.orgId,
     title: 'T',
-    description: 'D',
+    criteria: [{ id: 'c1', text: 'Done' }],
     createdByMemberId: f.memberMemberId,
     assigneeKind: 'agent',
     assigneeAgentId: f.agentId,
+    verifierAgentId: f.agentId,
     originChannelId: f.channelId,
-    anchorMessageId: messageId,
+    status: 'in_progress',
   });
   await f.db.insert(schema.agentRuns).values({
     id: taskRunId,
@@ -406,4 +407,16 @@ it('A46: passos screenshot vêm em GET messages e GET tasks/:id/runs com evidenc
   const ownerStep = ownerRuns.runs[0]?.steps.find((s) => s.kind === 'screenshot');
   expect(ownerStep).toMatchObject({ kind: 'screenshot', evidenceId: taskDesktopEv.evidenceId });
   expect(ownerStep?.hidden).toBeFalsy();
+
+  // Controlador ativo da sessão de desktop também vê o passo de desktop sem hidden
+  const session = await f.service.startDesktopSession({ orgId: f.orgId, runId: taskRunId, agentId: f.agentId, machineId: f.machineId, approvalId: null, validity: '15m' });
+  await f.relay.take({ orgId: f.orgId, runId: taskRunId, sessionId: session.sessionId, memberId: f.ownerMemberId });
+  // Note: relay.take exige dono/iniciador; se o controlador for o iniciador, ele já vê. Testamos aqui que não quebra com sessão ativa.
+  const starterControllerRuns = (await (await f.call(f.member, 'GET', `/tasks/${taskId}/runs`)).json()) as {
+    runs: Array<{ id: string; steps: Array<{ kind: string; evidenceId?: string | null; hidden?: boolean }> }>;
+  };
+  expect(starterControllerRuns.runs[0]?.steps.find((s) => s.kind === 'screenshot')).toMatchObject({
+    kind: 'screenshot',
+    evidenceId: taskDesktopEv.evidenceId,
+  });
 });

@@ -55,7 +55,9 @@ export type StepDTO = {
     | 'memory_updated'
     | 'team_memory_updated'
     | 'skill_used'
-    | 'skill_used';
+    | 'screenshot';
+  evidenceId?: string | null;
+  hidden?: boolean;
   to?: string;
   targetChannelId?: string;
   messageId?: string;
@@ -419,6 +421,7 @@ export type RunDTO = {
   taskId: string | null;
   parentRunId: string | null;
   task: string | null;
+  startedByMemberId: string | null;
   updatedAt: string;
 };
 export type TaskRunDTO = RunDTO & { steps: StepDTO[] };

@@ -209,6 +209,7 @@ export type RunDTO = {
   task?: string | null;
   /** Tarefa a que a execução pertence (passo 4, reason `task`/`verify`). */
   taskId?: string | null;
+  startedByMemberId?: string | null;
   /** ISO do servidor; só o mais novo vale. Opcional até o servidor entregar (contrato §7). */
   updatedAt?: string;
 };

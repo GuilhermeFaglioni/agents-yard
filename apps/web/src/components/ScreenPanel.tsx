@@ -61,9 +61,13 @@ export function ScreenPanel({
   );
   const [ended, setEnded] = useState<EndReason | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [serverCanControl, setServerCanControl] = useState<boolean | undefined>(
+    undefined,
+  );
   const conn = useRef<ScreenConnection | null>(null);
   const mineRef = useRef<string | null>(null);
   mineRef.current = mine;
+  const mayControl = serverCanControl ?? canControl;
 
   useEffect(() => {
     let live = true;
@@ -71,6 +75,8 @@ export function ScreenPanel({
       .runScreen(orgId, runId)
       .then((r) => {
         if (!live) return;
+        if (typeof r.canControl === 'boolean')
+          setServerCanControl(r.canControl);
         setSessions(r.sessions);
         const mineS = r.sessions.find(
           (s) => s.controlledBy?.memberId === memberId,
@@ -312,7 +318,7 @@ export function ScreenPanel({
                 {t('scrUntrusted')} <span>{helpNow.motivo}</span>
               </small>
             </div>
-            {canControl && session && !iMine && (
+            {mayControl && session && !iMine && (
               <Button variant="primary" size="sm" onClick={() => void take()}>
                 {t('scrTake')}
               </Button>
@@ -404,7 +410,7 @@ export function ScreenPanel({
             )}
             {label && <span className="ay-viewport-badge">{label}</span>}
           </div>
-          {canControl && (
+          {mayControl && (
             <div className="ay-screen-actions">
               {iMine ? (
                 <Button variant="primary" onClick={() => void release()}>
@@ -419,7 +425,7 @@ export function ScreenPanel({
             </div>
           )}
           <p className="ay-panel-hint">
-            {!canControl
+            {!mayControl
               ? t('scrWatchOnly')
               : iMine
                 ? t('scrNotRecorded')

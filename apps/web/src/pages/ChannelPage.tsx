@@ -430,10 +430,9 @@ export function ChannelView({
   const screenAgent = screenRun
     ? (allAgents.data ?? []).find((a) => a.id === screenRun.agentId)
     : undefined;
-  const starter = state.messages.find(
-    (m) => m.id === screenRun?.triggerMessageId,
-  )?.author;
-  const startedByMe = starter?.kind === 'member' && starter.id === memberId;
+  const startedByMe =
+    screenRun?.startedByMemberId != null &&
+    screenRun.startedByMemberId === memberId;
   const withScreen = screenRunId ? [...baseTabs, 'tela' as Tab] : baseTabs;
   const validTabs: readonly Tab[] =
     roConv && !withScreen.includes('conversas')

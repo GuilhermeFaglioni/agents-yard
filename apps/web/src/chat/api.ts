@@ -470,7 +470,7 @@ export interface ChatApi {
   runScreen(
     orgId: string,
     runId: string,
-  ): Promise<{ sessions: ScreenSessionDTO[] }>;
+  ): Promise<{ canControl?: boolean; sessions: ScreenSessionDTO[] }>;
   screenControl(
     orgId: string,
     runId: string,

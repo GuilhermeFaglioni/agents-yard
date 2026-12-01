@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { type Db, newId, schema } from '@agents-yard/db';
 import type { BrowserTurnWire, DesktopTurnWire } from '@agents-yard/protocol';
 import { and, asc, eq, inArray, isNull, lt, sql } from 'drizzle-orm';
+import { resolveRunStarter } from './dto';
 
 /** Passo 10 · fatia 03: sessões de tela, evidência e configuração do turno (browser/desktop). */
 
@@ -660,21 +661,7 @@ export function createScreenService(deps: {
         isStarter: false,
         canSee: false,
       };
-    let starterId: string | null = null;
-    let task: typeof schema.tasks.$inferSelect | undefined;
-    if (run.taskId) {
-      [task] = await db
-        .select()
-        .from(schema.tasks)
-        .where(eq(schema.tasks.id, run.taskId));
-      starterId = task?.createdByMemberId ?? task?.assigneeMemberId ?? null;
-    } else {
-      const [trigger] = await db
-        .select({ authorMemberId: schema.messages.authorMemberId })
-        .from(schema.messages)
-        .where(eq(schema.messages.id, run.triggerMessageId));
-      starterId = trigger?.authorMemberId ?? null;
-    }
+    const { starterId, task } = await resolveRunStarter(db, run);
     const isOwner = member.role === 'owner';
     const isStarter = starterId === memberId;
     let canSee = false;

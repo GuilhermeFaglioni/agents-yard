@@ -515,6 +515,7 @@ export function registerScreenRoutes(
       names.set(controller, row?.name ?? '');
     }
     return c.json({
+      canControl: roles.isOwner || roles.isStarter,
       sessions: visible.map((s) => {
         const controller = relay.controllerOf(s.id);
         return {

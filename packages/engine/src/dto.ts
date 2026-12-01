@@ -72,12 +72,37 @@ export async function loadMessage(db: Db, id: string): Promise<MessageDTO> {
   };
 }
 
+export async function resolveRunStarter(
+  db: Db,
+  run: { taskId: string | null; triggerMessageId: string },
+): Promise<{
+  starterId: string | null;
+  task: typeof schema.tasks.$inferSelect | undefined;
+}> {
+  if (run.taskId) {
+    const [task] = await db
+      .select()
+      .from(schema.tasks)
+      .where(eq(schema.tasks.id, run.taskId));
+    return {
+      starterId: task?.createdByMemberId ?? task?.assigneeMemberId ?? null,
+      task,
+    };
+  }
+  const [trigger] = await db
+    .select({ authorMemberId: schema.messages.authorMemberId })
+    .from(schema.messages)
+    .where(eq(schema.messages.id, run.triggerMessageId));
+  return { starterId: trigger?.authorMemberId ?? null, task: undefined };
+}
+
 export async function loadRun(db: Db, id: string): Promise<RunDTO> {
   const [r] = await db
     .select()
     .from(schema.agentRuns)
     .where(eq(schema.agentRuns.id, id));
   if (!r) throw new EngineError('NotFound', 'Run not found');
+  const { starterId } = await resolveRunStarter(db, r);
   return {
     id: r.id,
     agentId: r.agentId,
@@ -89,6 +114,7 @@ export async function loadRun(db: Db, id: string): Promise<RunDTO> {
     taskId: r.taskId,
     parentRunId: r.parentRunId,
     task: r.task,
+    startedByMemberId: starterId,
     updatedAt: new Date(
       Math.max(
         r.finishedAt?.getTime() ?? 0,
