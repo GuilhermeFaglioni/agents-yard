@@ -92,8 +92,8 @@ export function normalizeDomain(raw: string): string | null {
   return domain;
 }
 
+export function registerScreenRoutes(
   // biome-ignore lint/suspicious/noExplicitAny: o app real carrega Variables próprias
-  app: Hono<any>,
   app: Hono<any>,
   kit: Kit,
   deps: ScreenRouteDeps,
