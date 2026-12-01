@@ -143,7 +143,9 @@ failed, canceled`). `recoverStaleRuns` ignora `waiting_human`, como os demais `w
 (2) Node do sistema se existir e for **≥ 18**; senão o tarball oficial **v22.12.0** com **SHA-256 fixado** por
 plataforma (darwin/linux, x64/arm64); (3) `playwright install chromium`. Qualquer divergência de checksum
 **falha fechado** e não instala nada. O driver fica em `RUNNER_HOME/playwright-driver/1.57.0`. Documentado no
-assistente (§6).
+assistente (§6). **Risco aceito:** o Chromium vem da CDN do Playwright **sem hash fixado** (o `playwright install`
+só confere o que a própria CDN publica); o que fica fixado é o driver e o Node.
+
 `hello.capabilities.browser.installed` informa o estado; sem Chromium, `browser_not_installed`. Sessão:
 `launchPersistentContext` no perfil; **uma por agente, serializada**: a sessão **pertence ao run que a abriu**; outro run do mesmo agente que chame `browser_*` recebe `browser_busy` (`isError`; pode tentar de novo depois) e a sessão fecha quando o run dono termina (`run_ended`). Segunda abertura do mesmo run reaproveita. Fecha após **10 min
 ociosos** (`BROWSER_IDLE_MS=600000`) desde a última chamada de ferramenta **ou entrada humana**; o **relógio
@@ -186,7 +188,12 @@ inclui as `browser_*` **somente quando `turn.browser.enabled`**; sem isso a cham
 7. **Todo POST de navegação, em qualquer frame** (inclui `form.submit()` por JS e envio dentro de iframe), é
 abortado no runner e pede `browser_submit` salvo domínio com "ações livres"; o clique por `x,y` resolve o
 elemento atravessando iframes e shadow DOM e, se não conseguir resolver, **trata como envio** (fail-closed);
-8. o texto da página nunca altera a lista nem as permissões (R10). A aprovação mostra domínio e caminho, sem query.
+8. **A aprovação de envio vale para um destino**: o runner arma a URL do `formAction` sem query e libera **um** POST
+cuja URL sem query seja igual; qualquer outro destino (outro caminho ou domínio, inclusive em subframe) volta a
+pedir `browser_submit`. O bloqueio responde 204 e mantém o documento atual (nada de `chrome-error`);
+9. **Resíduo aceito (B10):** a conferência do alvo e o clique não são atômicos num único `evaluate`; o POST
+amarrado ao destino e a conferência dupla reduzem a janela;
+10. o texto da página nunca altera a lista nem as permissões (R10). A aprovação mostra domínio e caminho, sem query.
 
 **R6b — Imagens ao modelo.** `browser_screenshot` e `desktop_screenshot` voltam como **blocos de imagem MCP**
 `{type:'image', data:<base64>, mimeType:'image/jpeg'}`. `runner/mcp.go` hoje converte `content` string em um

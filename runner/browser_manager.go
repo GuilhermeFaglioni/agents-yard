@@ -47,7 +47,7 @@ type browserState struct {
 	lastPlaceholder       bool
 	ready                 chan struct{} // fechado quando o lançamento termina
 	launchErr             *toolResult
-	armedNext             bool
+	armedNext             string
 }
 
 type browserManager struct {
@@ -316,6 +316,12 @@ func (m *browserManager) launch(st *browserState, c browserCall) *toolResult {
 		return &r
 	}
 	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		_ = sess.Close()
+		r := errResult("browser_closed", "o runner está encerrando")
+		return &r
+	}
 	st.sess = sess
 	if h := m.helps[c.RunID]; h != nil && h.outcome == "" {
 		st.setFreeze("help", m.opts.Now())
@@ -360,12 +366,12 @@ func (m *browserManager) Call(ctx context.Context, c browserCall, name string, a
 	}
 	m.mu.Lock()
 	armed := st.armedNext
-	st.armedNext = false
+	st.armedNext = ""
 	m.mu.Unlock()
-	if armed {
-		st.sess.AllowSubmit(true)
+	if armed != "" {
+		st.sess.AllowSubmit(armed)
 	}
-	defer st.sess.AllowSubmit(false)
+	defer st.sess.AllowSubmit("")
 	var res toolResult
 	switch name {
 	case "browser_open":
@@ -468,7 +474,6 @@ func (m *browserManager) gateSubmit(ctx context.Context, c browserCall, st *brow
 	}
 	host := hostOf(action)
 	if freeActions(host, c.Cfg) {
-		st.sess.AllowSubmit(true)
 		return nil
 	}
 	fields := info.FieldNames
@@ -481,7 +486,7 @@ func (m *browserManager) gateSubmit(ctx context.Context, c browserCall, st *brow
 	}
 	switch status {
 	case "approved":
-		st.sess.AllowSubmit(true)
+		st.sess.AllowSubmit(stripQuery(action))
 		return nil
 	case "approval_pending":
 		r := pendingResult()
@@ -493,6 +498,9 @@ func (m *browserManager) gateSubmit(ctx context.Context, c browserCall, st *brow
 }
 
 func formatPage(res ActionResult) toolResult {
+	if strings.HasPrefix(res.Page.URL, "chrome-error:") {
+		return errResult("browser_navigation_failed", "a navegação falhou; a página anterior pode ter sido perdida")
+	}
 	body := res.Summary
 	if res.Page.URL != "" || res.Page.Title != "" {
 		body = fmt.Sprintf("Título: %s\nURL: %s\nStatus: %d", res.Page.Title, stripQuery(res.Page.URL), res.Page.Status)
@@ -534,7 +542,7 @@ func (m *browserManager) afterBlockedSubmit(ctx context.Context, st *browserStat
 	switch status {
 	case "approved":
 		m.mu.Lock()
-		st.armedNext = true
+		st.armedNext = v.URL
 		m.mu.Unlock()
 		return textResult("Envio aprovado. Repita a ação para concluí-lo.")
 	case "approval_pending":
@@ -1056,10 +1064,10 @@ func (m *browserManager) frame(st *browserState) {
 
 func (m *browserManager) Control(runID, sessionID, action, memberID string) {
 	st := m.byRun(runID)
-	if st != nil && st.sess == nil {
+	ack := screenControlAck{Type: "screen.control.ack", RunID: runID, Action: action}
+	if st != nil && !m.launched(st) {
 		st = nil
 	}
-	ack := screenControlAck{Type: "screen.control.ack", RunID: runID, Action: action}
 	if st == nil || (action != "take" && action != "release") {
 		ack.Code = "no_session"
 		m.opts.Emit(ack)
@@ -1083,10 +1091,11 @@ func (m *browserManager) Control(runID, sessionID, action, memberID string) {
 // Input aplica `screen.input`; sem controle humano ativo é descartado. Nunca registra o conteúdo.
 func (m *browserManager) Input(runID string, in ScreenInput) {
 	st := m.byRun(runID)
-	if st == nil || st.sess == nil {
+	if st == nil || !m.launched(st) {
 		return
 	}
 	m.mu.Lock()
+	sess := st.sess
 	active := st.humanControl
 	if active {
 		st.touch(m.opts.Now())
@@ -1097,7 +1106,7 @@ func (m *browserManager) Input(runID string, in ScreenInput) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	_ = st.sess.Input(ctx, in)
+	_ = sess.Input(ctx, in)
 }
 
 var safeAgentID = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
@@ -1178,4 +1187,10 @@ func (m *browserManager) InputAsync(runID string, in ScreenInput) {
 		}
 		m.Input(runID, in)
 	})
+}
+
+func (m *browserManager) launched(st *browserState) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return st.sess != nil
 }

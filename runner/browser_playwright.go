@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/playwright-community/playwright-go"
 )
@@ -73,7 +74,8 @@ type pwSession struct {
 	page    playwright.Page
 	guard   func(string) NavVerdict
 	free    func(string) bool
-	armed   bool
+	armed   string
+	routeCh chan struct{}
 	blocked *NavVerdict
 }
 
@@ -94,7 +96,7 @@ func (d *playwrightDriver) Launch(ctx context.Context, opts LaunchOptions) (Brow
 	if err != nil {
 		return nil, err
 	}
-	s := &pwSession{bctx: bctx}
+	s := &pwSession{bctx: bctx, routeCh: make(chan struct{}, 1)}
 	if err := bctx.Route("**/*", s.route); err != nil {
 		_ = bctx.Close()
 		return nil, err
@@ -126,7 +128,7 @@ type routeInput struct {
 	TopLevel    bool
 	Guard       func(string) NavVerdict
 	SubmitFree  func(string) bool
-	SubmitArmed bool
+	SubmitArmed string // destino (URL sem query) liberado para UM POST
 }
 
 type routeVerdict struct {
@@ -155,7 +157,7 @@ func decideRoute(in routeInput) routeVerdict {
 			return routeVerdict{Action: "abort"}
 		}
 	}
-	if in.Navigation && strings.EqualFold(in.Method, "POST") && !in.SubmitArmed && !(in.SubmitFree != nil && in.SubmitFree(in.URL)) {
+	if in.Navigation && strings.EqualFold(in.Method, "POST") && stripQuery(in.URL) != in.SubmitArmed && !(in.SubmitFree != nil && in.SubmitFree(in.URL)) {
 		return routeVerdict{Action: "abort", Blocked: &NavVerdict{Kind: "submit", Domain: hostOf(in.URL), URL: stripQuery(in.URL), RawURL: in.URL}}
 	}
 	return routeVerdict{Action: "continue"}
@@ -176,9 +178,23 @@ func (s *pwSession) route(r playwright.Route) {
 			s.mu.Lock()
 			s.blocked = v.Blocked
 			s.mu.Unlock()
+			select {
+			case s.routeCh <- struct{}{}:
+			default:
+			}
 		}
-		_ = r.Abort("blockedbyclient")
+		if in.Navigation {
+			// 204 cancela a navegação mas mantém o documento atual (Abort deixaria a página em chrome-error)
+			_ = r.Fulfill(playwright.RouteFulfillOptions{Status: playwright.Int(204)})
+		} else {
+			_ = r.Abort("blockedbyclient")
+		}
 		return
+	}
+	if in.Navigation && strings.EqualFold(in.Method, "POST") && in.SubmitArmed != "" && stripQuery(in.URL) == in.SubmitArmed {
+		s.mu.Lock()
+		s.armed = "" // o armamento vale para um único POST
+		s.mu.Unlock()
 	}
 	_ = r.Continue()
 }
@@ -189,9 +205,9 @@ func (s *pwSession) SetSubmitPolicy(free func(string) bool) {
 	s.mu.Unlock()
 }
 
-func (s *pwSession) AllowSubmit(on bool) {
+func (s *pwSession) AllowSubmit(dest string) {
 	s.mu.Lock()
-	s.armed = on
+	s.armed = dest
 	s.mu.Unlock()
 }
 
@@ -416,6 +432,20 @@ func (s *pwSession) ResolveRef(ctx context.Context, ref string) (ElementInfo, er
 	return s.Resolve(ctx, ClickTarget{Ref: ref})
 }
 
+// awaitRoute dá tempo ao handler de rota (assíncrono) de decidir antes de lermos o resultado da ação.
+func (s *pwSession) awaitRoute() {
+	s.mu.Lock()
+	already := s.blocked != nil
+	s.mu.Unlock()
+	if already {
+		return
+	}
+	select {
+	case <-s.routeCh:
+	case <-time.After(300 * time.Millisecond):
+	}
+}
+
 func (s *pwSession) settle(p playwright.Page, status int) ActionResult {
 	_ = p.WaitForLoadState(playwright.PageWaitForLoadStateOptions{State: playwright.LoadStateDomcontentloaded, Timeout: playwright.Float(3000)})
 	if b := s.takeBlocked(); b != nil {
@@ -426,6 +456,10 @@ func (s *pwSession) settle(p playwright.Page, status int) ActionResult {
 
 func (s *pwSession) Click(ctx context.Context, t ClickTarget) (ActionResult, error) {
 	s.takeBlocked()
+	select {
+	case <-s.routeCh:
+	default:
+	}
 	p := s.cur()
 	var err error
 	switch {
@@ -435,6 +469,9 @@ func (s *pwSession) Click(ctx context.Context, t ClickTarget) (ActionResult, err
 		err = p.GetByText(t.Text).First().Click(playwright.LocatorClickOptions{Timeout: playwright.Float(10000)})
 	case t.X != nil && t.Y != nil:
 		err = p.Mouse().Click(*t.X, *t.Y)
+	}
+	if err == nil {
+		s.awaitRoute()
 	}
 	if b := s.takeBlocked(); b != nil {
 		return ActionResult{Blocked: b}, nil
@@ -453,9 +490,14 @@ func (s *pwSession) Type(ctx context.Context, ref, text string, submit bool) (Ac
 		return ActionResult{}, err
 	}
 	if submit {
+		select {
+		case <-s.routeCh:
+		default:
+		}
 		if err := loc.Press("Enter", playwright.LocatorPressOptions{Timeout: playwright.Float(10000)}); err != nil {
 			return ActionResult{}, err
 		}
+		s.awaitRoute()
 	}
 	return s.settle(s.cur(), 0), nil
 }

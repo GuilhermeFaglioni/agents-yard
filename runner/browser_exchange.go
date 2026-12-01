@@ -123,7 +123,7 @@ func handleBrowserFrame(mgr *browserManager, frameType string, data []byte) {
 			Reason      string `json:"reason"`
 		}
 		if json.Unmarshal(data, &f) == nil && f.SessionKind == "browser" {
-			mgr.Stop(f.RunID, f.Reason)
+			mgr.enqueue(func() { mgr.Stop(f.RunID, f.Reason) })
 		}
 	case "browser.help.resolved":
 		var f struct {

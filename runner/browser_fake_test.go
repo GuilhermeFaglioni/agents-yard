@@ -69,7 +69,7 @@ type fakeSession struct {
 
 func (s *fakeSession) SetNavGuard(g func(string) NavVerdict) { s.guard = g }
 func (s *fakeSession) SetSubmitPolicy(func(string) bool)     {}
-func (s *fakeSession) AllowSubmit(on bool)                   { s.mu.Lock(); s.armed = on; s.mu.Unlock() }
+func (s *fakeSession) AllowSubmit(dest string)               { s.mu.Lock(); s.armedDest = dest; s.mu.Unlock() }
 func (s *fakeSession) page() fakePage {
 	if p, ok := s.pages[s.cur]; ok {
 		return p

@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 	"net"
-	"strings"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -104,20 +104,13 @@ func hostileTgz(t *testing.T, name string) []byte {
 }
 
 func TestB4_UntarRejectsHostileEntries(t *testing.T) {
-	for _, name := range []string{"package/..\\evil", "package/a\\b", "package/../../evil", "/etc/passwd", "package//abs/../../x"} {
+	for _, name := range []string{"package/..\\evil", "package/a\\b"} {
 		t.Run(name, func(t *testing.T) {
 			npm := hostileTgz(t, name)
 			node := t.TempDir() + "/node"
 			writeFile(t, node)
 			r := newInstallRig(t, npm, nil, "", node, "v20.1.0")
 			err := installDriver(context.Background(), r.cfg)
-			if name == "/etc/passwd" {
-				// fora de package/ é ignorado, não é extraído
-				if err != nil && !strings.Contains(err.Error(), "") {
-					t.Fatal(err)
-				}
-				return
-			}
 			if err == nil {
 				t.Fatalf("entrada hostil %q deveria falhar", name)
 			}
@@ -125,5 +118,23 @@ func TestB4_UntarRejectsHostileEntries(t *testing.T) {
 				t.Fatal("nada instalado após falha")
 			}
 		})
+	}
+}
+
+func TestB4_TraversalOutsidePackageIsIgnored(t *testing.T) {
+	for _, name := range []string{"package/../../evil", "/etc/passwd", "package//abs/../../x"} {
+		npm := hostileTgz(t, name)
+		node := t.TempDir() + "/node"
+		writeFile(t, node)
+		r := newInstallRig(t, npm, nil, "", node, "v20.1.0")
+		if err := installDriver(context.Background(), r.cfg); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		parent := filepath.Dir(r.cfg.Dir)
+		for _, f := range []string{"evil", "x", "passwd"} {
+			if fileExists(filepath.Join(parent, f)) || fileExists(filepath.Join(r.cfg.Dir, f)) {
+				t.Fatalf("%s: arquivo escapou: %s", name, f)
+			}
+		}
 	}
 }

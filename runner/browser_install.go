@@ -133,11 +133,14 @@ func untar(data []byte, dest string, keep func(name string) (string, bool)) erro
 		if err != nil {
 			return err
 		}
+		if strings.Contains(hdr.Name, "\\") {
+			return fmt.Errorf("entrada inválida no pacote: %q", hdr.Name)
+		}
 		rel, ok := keep(path.Clean(hdr.Name))
 		if !ok || hdr.Typeflag != tar.TypeReg && hdr.Typeflag != tar.TypeDir {
 			continue
 		}
-		if rel == "" || strings.HasPrefix(rel, "..") || path.IsAbs(rel) || strings.Contains(rel, "/../") {
+		if rel == "" || strings.HasPrefix(rel, "..") || path.IsAbs(rel) || strings.Contains(rel, "/../") || !filepath.IsLocal(filepath.FromSlash(rel)) {
 			return fmt.Errorf("entrada inválida no pacote: %s", hdr.Name)
 		}
 		target := filepath.Join(dest, filepath.FromSlash(rel))

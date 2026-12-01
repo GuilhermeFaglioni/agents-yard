@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -16,7 +17,7 @@ import (
 
 var blockedNets = func() []*net.IPNet {
 	var nets []*net.IPNet
-	for _, cidr := range []string{"127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "0.0.0.0/8", "100.64.0.0/10", "::1/128", "fc00::/7", "fe80::/10", "::/128", "224.0.0.0/4", "240.0.0.0/4", "ff00::/8", "64:ff9b::/96", "2002::/16"} {
+	for _, cidr := range []string{"127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "0.0.0.0/8", "100.64.0.0/10", "::1/128", "fc00::/7", "fe80::/10", "::/128", "224.0.0.0/4", "240.0.0.0/4", "ff00::/8", "2002::/16"} {
 		_, n, _ := net.ParseCIDR(cidr)
 		nets = append(nets, n)
 	}
@@ -29,6 +30,9 @@ func isBlockedIP(ip net.IP) bool {
 	}
 	if v4 := ip.To4(); v4 != nil {
 		ip = v4
+	} else if len(ip) == net.IPv6len && ip[0] == 0x00 && ip[1] == 0x64 && ip[2] == 0xff && ip[3] == 0x9b && bytes.Equal(ip[4:12], make([]byte, 8)) {
+		// NAT64 (64:ff9b::/96): vale o IPv4 embutido
+		return isBlockedIP(net.IP(ip[12:16]))
 	}
 	for _, n := range blockedNets {
 		if n.Contains(ip) {

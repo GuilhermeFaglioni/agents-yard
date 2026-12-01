@@ -96,6 +96,11 @@ não confiável, produz frames ao vivo e fecha a sessão por ociosidade.
 | A13 | Controle humano e `screen.input` | `TestA13_HumanControl` |
 | A14 | Exclusão de perfil | `TestA14_ProfileDelete` |
 
+- **R17 (2ª revisão) Destino amarrado.** `AllowSubmit(dest)` arma um destino (URL sem query), consumido no primeiro
+  POST que casa e limpo ao fim da chamada. Bloqueios de navegação respondem 204 (o documento é preservado); Click e
+  Type com envio esperam até 300 ms pela decisão da rota; página em `chrome-error` vira `browser_navigation_failed`.
+  `screen.stop` e `browser.profile.delete` saem da goroutine de leitura. NAT64 vale pelo IPv4 embutido.
+
 ## Notas de implementação e pendências para a fatia 03
 
 - `PROTOCOL_VERSION` continua 10 no runner e `hello.capabilities` não é enviado (fatia 03).
