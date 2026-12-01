@@ -135,7 +135,7 @@ Detalhe: onde uma biblioteca open source madura resolve, usamos em vez de escrev
 | UI | shadcn/ui + Tailwind | avaliar |
 | PWA | `vite-plugin-pwa` | decidido |
 | Editor de mensagem | Tiptap | avaliar |
-| Navegador do agente | Playwright | avaliar |
+| Navegador do agente | playwright-go (driver embutido) + Chromium instalado por `runner browser-install` | decidido (passo 10) |
 | Desktop do agente (ver ao vivo) | noVNC | avaliar |
 | WebSocket no Go | `coder/websocket` | avaliar |
 

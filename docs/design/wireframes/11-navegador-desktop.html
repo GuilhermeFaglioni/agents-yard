@@ -1,0 +1,345 @@
+<!doctype html>
+<html lang="pt-BR" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Wireframe 11 — Navegador e desktop do agente (passo 10)</title>
+<style>
+/* Tokens --ay-* com nomes curtos (ver packages/ui/src/styles/tokens.css). */
+:root,.pv[data-theme=dark]{color-scheme:dark;--bg:#141312;--side:#181716;--s1:#1e1d1b;--s2:#262523;--s3:#2f2d2a;--line:rgba(255,255,255,.07);--line2:rgba(255,255,255,.13);--fg:#e9ebec;--mut:#9ba2a6;--sub:#687075;--ac:#d38b6c;--acfg:#2a1409;--acsoft:rgba(211,139,108,.13);--actx:#e3a186;--ok:#6cc08b;--warn:#e0b04f;--dan:#e5726b;--info:#6ba7d9;--out:cubic-bezier(.2,.8,.2,1);--spring:cubic-bezier(.34,1.4,.5,1)}
+:root[data-theme=light],.pv[data-theme=light]{color-scheme:light;--bg:#f7f6f3;--side:#efede8;--s1:#fff;--s2:#f1efea;--s3:#e6e3dc;--line:rgba(0,0,0,.07);--line2:rgba(0,0,0,.14);--fg:#1a1d1f;--mut:#596064;--sub:#737a7e;--ac:#b05a36;--acfg:#fff;--acsoft:rgba(176,90,54,.1);--actx:#b05a36}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%}
+body{font:14px/1.5 Inter,system-ui,sans-serif;background:var(--bg);color:var(--fg);overflow:hidden;-webkit-font-smoothing:antialiased;display:flex;flex-direction:column}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+input,textarea,select{font:inherit}
+:focus-visible{outline:2px solid var(--ac);outline-offset:2px;border-radius:6px}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+code{font:12.5px ui-monospace,monospace;background:var(--s2);padding:1px 6px;border-radius:6px}
+pre{font:12.5px ui-monospace,monospace;background:var(--s1);border:1px solid var(--line);border-radius:10px;padding:10px 14px;margin:6px 0;overflow:auto}
+.mono{font-family:ui-monospace,monospace}
+a.lnk{color:var(--actx);text-decoration:none;cursor:pointer}a.lnk:hover{text-decoration:underline}
+
+/* ===== Barra do wireframe (fora do produto) ===== */
+.wf{flex:none;display:flex;gap:14px;align-items:center;padding:6px 14px;background:var(--s3);border-bottom:1px solid var(--line2);font-size:12px;overflow-x:auto;white-space:nowrap;z-index:60}
+.wf .wg{display:flex;align-items:center;gap:3px}
+.wf .wg>span{color:var(--sub);padding-right:4px}
+.wf button{padding:4px 10px;border-radius:8px;color:var(--mut)}
+.wf button:hover,.wf button.on{background:var(--s1);color:var(--fg)}
+
+/* ===== Palco / app ===== */
+.stage{flex:1;min-height:0;display:flex;justify-content:center;align-items:stretch;background:var(--bg)}
+.stage.phone{align-items:center;background:var(--s2);padding:12px}
+.stage.phone .app{flex:none;width:390px;height:min(800px,100%);border:1px solid var(--line2);border-radius:28px;box-shadow:0 30px 80px -30px #000}
+.app{position:relative;flex:1;min-width:0;height:100%;display:grid;grid-template-columns:var(--sbw,264px) minmax(0,1fr);overflow:hidden;background:var(--bg);transition:grid-template-columns .28s var(--out)}
+.app[data-rail=true]{--sbw:68px}
+.main{display:flex;flex-direction:column;min-width:0;min-height:0;position:relative}
+.hdr{height:56px;flex:none;display:flex;align-items:center;gap:12px;padding:0 24px;border-bottom:1px solid var(--line);background:color-mix(in srgb,var(--bg) 80%,transparent);backdrop-filter:blur(14px) saturate(1.3);z-index:2}
+.hdr h2{font-size:16px;font-weight:650}
+.sp{flex:1}
+.urlhint{font:11.5px ui-monospace,monospace;color:var(--sub)}
+.icon-btn{width:30px;height:30px;border-radius:8px;display:grid;place-items:center;color:var(--mut);transition:background .15s,color .15s,transform .12s;flex:none}
+.icon-btn:hover{background:var(--s2);color:var(--fg)}.icon-btn:active{transform:scale(.9)}
+.icon-btn.act-ok:hover{color:var(--ok)}.icon-btn.act-warn:hover{color:var(--warn)}.icon-btn.act-ac:hover{color:var(--actx)}
+.hdr .back{display:none}
+
+/* ===== Lateral do app (resumida; igual aos wireframes anteriores) ===== */
+.sb{background:var(--side);display:flex;flex-direction:column;min-height:0;overflow:hidden;border-right:1px solid var(--line)}
+.sb-top{height:56px;flex:none;display:flex;align-items:center;gap:10px;padding:0 14px;border-bottom:1px solid var(--line)}
+.logo{width:32px;height:32px;border-radius:9px;background:linear-gradient(135deg,#e9a46f,#c9714c);display:grid;place-items:center;font-weight:700;color:#2a1409;flex:none}
+.ws{font-weight:650;white-space:nowrap;flex:1;overflow:hidden}
+.sb-scroll{flex:1;min-height:0;overflow-y:auto;padding:10px}
+.sec-h{display:flex;align-items:center;gap:6px;padding:4px 8px;margin-top:12px;color:var(--sub);font-size:11px;letter-spacing:.08em;text-transform:uppercase;font-weight:600}
+.sec-h .sp{flex:1}
+.it{position:relative;display:flex;align-items:center;gap:10px;height:34px;padding:0 10px;border-radius:9px;color:var(--mut);white-space:nowrap;width:100%;text-align:left;transition:background .15s,color .15s}
+.it:hover{background:var(--s2);color:var(--fg)}
+.it.on{background:var(--acsoft);color:var(--fg);font-weight:600}
+.it.on::before{content:"";position:absolute;left:-10px;top:7px;bottom:7px;width:3px;border-radius:0 3px 3px 0;background:var(--ac);animation:grow .25s var(--out)}
+@keyframes grow{from{transform:scaleY(0)}}
+.it .hash{width:18px;text-align:center;color:var(--sub);flex:none}
+.it .lbl{flex:1;overflow:hidden;text-overflow:ellipsis}
+.it .new{font-size:10px;font-weight:700;padding:0 6px;border-radius:999px;background:var(--acsoft);color:var(--actx)}
+.sb-foot{flex:none;display:flex;align-items:center;gap:10px;padding:10px 12px;border-top:1px solid var(--line)}
+.me{flex:1;font-weight:550;white-space:nowrap;overflow:hidden}
+.av{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font-size:11px;font-weight:700;color:#fff;flex:none;background:hsl(var(--h) 28% 40%);position:relative}
+.av.sq{border-radius:8px}.av.lg{width:40px;height:40px;font-size:15px}.av.xs{width:20px;height:20px;font-size:10px}
+.app[data-rail=true] .lbl,.app[data-rail=true] .ws,.app[data-rail=true] .me,.app[data-rail=true] .sec-h span,.app[data-rail=true] .it .new{display:none}
+.app[data-rail=true] .it{justify-content:center;padding:0}
+.app[data-rail=true] .sb-top{justify-content:center;padding:0}
+.app[data-rail=true] .sb-top .icon-btn{display:none}
+.app[data-rail=true] .sec-h{justify-content:center}
+.app[data-rail=true] .sb-foot{flex-direction:column;gap:6px;padding:10px 0}
+
+/* ===== Botões / tags / campos ===== */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;height:34px;padding:0 14px;border-radius:10px;font-weight:600;font-size:13px;white-space:nowrap;transition:background .15s,transform .12s,box-shadow .2s,border-color .15s,opacity .15s;position:relative}
+.btn:active{transform:translateY(1px) scale(.98)}
+.btn.pri{background:var(--ac);color:var(--acfg);box-shadow:0 6px 18px -8px var(--ac),inset 0 1px 0 rgba(255,255,255,.2)}
+.btn.pri:hover{filter:brightness(1.06)}
+.btn.sec2{background:var(--s2);border:1px solid var(--line)}.btn.sec2:hover{background:var(--s3);border-color:var(--line2)}
+.btn.ghost{color:var(--mut)}.btn.ghost:hover{background:var(--s2);color:var(--fg)}
+.btn.dan{background:rgba(229,114,107,.14);color:var(--dan);border:1px solid color-mix(in srgb,var(--dan) 35%,transparent)}
+.btn.dan:hover{background:rgba(229,114,107,.22)}
+.btn.sm{height:28px;padding:0 10px;font-size:12.5px;border-radius:8px}
+.btn[disabled]{opacity:.45;pointer-events:none}
+.btn.loading{pointer-events:none;opacity:.85}
+.btn.loading::after{content:"";width:13px;height:13px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:spin .7s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.tag{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:600;padding:1px 8px;border-radius:999px;background:var(--acsoft);color:var(--actx);white-space:nowrap}
+.tag.n{background:var(--s2);color:var(--mut)}.tag.ok{background:rgba(108,192,139,.13);color:var(--ok)}.tag.warn{background:rgba(224,176,79,.14);color:var(--warn)}.tag.info{background:rgba(107,167,217,.14);color:var(--info)}.tag.dan{background:rgba(229,114,107,.14);color:var(--dan)}
+.hint{color:var(--sub);font-size:12.5px;font-weight:400}
+label.f,.f{display:grid;gap:6px;font-size:12.5px;color:var(--mut);font-weight:550}
+.in{font-weight:400;background:var(--bg);border:1px solid var(--line2);border-radius:10px;padding:9px 12px;color:var(--fg);outline:0;transition:border-color .15s,box-shadow .15s;min-width:0;width:100%}
+.in:focus{border-color:var(--ac);box-shadow:0 0 0 3px var(--acsoft)}
+.in.bad{border-color:var(--dan);box-shadow:0 0 0 3px rgba(229,114,107,.14)}
+.in[disabled]{opacity:.7}
+textarea.in{resize:vertical;min-height:72px;line-height:1.5}
+textarea.big{min-height:170px}
+.err{color:var(--dan);font-size:12.5px;font-weight:500}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.sg{display:inline-flex;background:var(--s1);border:1px solid var(--line);border-radius:10px;padding:2px;gap:2px;max-width:100%;flex-wrap:wrap}
+.sg button{height:28px;padding:0 12px;border-radius:8px;font-size:12.5px;font-weight:600;color:var(--mut);transition:background .15s,color .15s;white-space:nowrap}
+.sg button.on{background:var(--s3);color:var(--fg)}
+.sw{width:36px;height:20px;border-radius:20px;background:var(--s3);position:relative;transition:background .2s;flex:none}
+.sw::before{content:"";position:absolute;inset:-6px 0}
+.sw::after{content:"";position:absolute;left:2px;top:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:transform .25s var(--spring)}
+.sw.on{background:var(--ac)}.sw.on::after{transform:translateX(16px)}
+fieldset{border:0;padding:0;min-width:0}
+fieldset[disabled] .sg,fieldset[disabled] .sw{opacity:.55;pointer-events:none}
+.strip{display:flex;gap:10px;align-items:flex-start;padding:10px 14px;border-radius:12px;background:var(--s1);border:1px solid var(--line);color:var(--mut);font-size:13px}
+.strip.warn{background:rgba(224,176,79,.09);border-color:color-mix(in srgb,var(--warn) 35%,transparent)}
+.strip.info{background:rgba(107,167,217,.08);border-color:color-mix(in srgb,var(--info) 30%,transparent)}
+.strip.dan{background:rgba(229,114,107,.09);border-color:color-mix(in srgb,var(--dan) 35%,transparent);color:var(--dan)}
+.strip .sp{flex:1}
+.errbar{display:flex;gap:12px;align-items:center;padding:12px 16px;border-radius:12px;background:rgba(229,114,107,.1);border:1px solid rgba(229,114,107,.3);color:var(--dan);font-size:13.5px}
+.skel{height:14px;border-radius:7px;background:linear-gradient(90deg,var(--s2),var(--s3),var(--s2));background-size:200% 100%;animation:sh 1.3s infinite}
+@keyframes sh{to{background-position:-200% 0}}
+@keyframes in{from{opacity:0;transform:translateY(8px)}}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--sub);display:inline-block}
+.dot.ok{background:var(--ok)}.dot.warn{background:var(--warn)}.dot.dan{background:var(--dan)}.dot.work{background:var(--ac);animation:pulse 1.4s infinite}
+@keyframes pulse{50%{opacity:.35}}
+
+/* ===== Páginas (a janela não rola; só .page rola) ===== */
+.page{flex:1;min-height:0;overflow-y:auto;padding:32px clamp(20px,4vw,48px) 72px}
+.page::-webkit-scrollbar,.edit .eb::-webkit-scrollbar,.modal .body::-webkit-scrollbar,.msgs::-webkit-scrollbar{width:8px}
+.page::-webkit-scrollbar-thumb,.edit .eb::-webkit-scrollbar-thumb,.modal .body::-webkit-scrollbar-thumb,.msgs::-webkit-scrollbar-thumb{background:var(--line2);border-radius:8px}
+.cc{max-width:1040px;margin:0 auto;animation:in .3s var(--out) both}
+.sh{display:flex;align-items:flex-start;gap:16px;margin-bottom:22px}
+.sh>div{flex:1;min-width:0}
+.sh h1{font-size:22px;font-weight:650;letter-spacing:-.01em;line-height:1.25;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.sh p{color:var(--mut);font-size:13.5px;margin-top:4px;max-width:62ch}
+.crumb{display:inline-flex;align-items:center;gap:6px;color:var(--mut);font-size:13px;margin-bottom:10px;padding:2px 8px 2px 4px;border-radius:8px}
+.crumb:hover{background:var(--s2);color:var(--fg)}
+.gt{margin:26px 0 10px;color:var(--sub);font-size:11px;letter-spacing:.08em;text-transform:uppercase;font-weight:600;display:flex;align-items:center;gap:8px}
+.gt .cnt{font-weight:500;letter-spacing:0;text-transform:none}
+.grp{border:1px solid var(--line);background:var(--s1);border-radius:14px;overflow:hidden}
+.note{margin-top:12px;color:var(--sub);font-size:12.5px}
+.strip.own-only{margin-bottom:16px}
+.app[data-owner=false] .own{display:none!important}
+.app[data-owner=true] .memonly{display:none!important}
+.scrim{position:fixed;inset:0;background:rgba(10,9,8,.55);backdrop-filter:blur(6px);display:grid;place-items:center;opacity:0;pointer-events:none;transition:opacity .2s;z-index:40}
+.scrim.show{opacity:1;pointer-events:auto}
+.modal{width:min(560px,92vw);max-height:90vh;display:flex;flex-direction:column;background:var(--s1);border:1px solid var(--line2);border-radius:18px;box-shadow:0 30px 80px -20px #000;transform:translateY(14px) scale(.97);transition:transform .3s var(--spring)}
+.modal.lg{width:min(700px,94vw)}
+.modal.sm{width:min(420px,92vw)}
+.scrim.show .modal{transform:none}
+.modal header{padding:18px 20px 6px;display:flex;align-items:center}.modal header h3{font-size:17px;flex:1}
+.modal .body{padding:8px 20px 16px;overflow-y:auto;display:grid;gap:14px}
+.modal footer{padding:14px 20px;border-top:1px solid var(--line);display:flex;gap:8px;justify-content:flex-end}
+.toasts{position:fixed;right:20px;bottom:20px;z-index:55;display:grid;gap:8px;justify-items:end}
+.edit{position:static;width:auto}
+.tabs2{display:flex;gap:2px;border-bottom:1px solid var(--line);margin-bottom:18px;overflow-x:auto}
+.tabs2 button{height:38px;padding:0 14px;color:var(--mut);font-weight:600;font-size:13px;border-bottom:2px solid transparent;white-space:nowrap}
+.tabs2 button.on{color:var(--fg);border-color:var(--ac)}
+.card{border:1px solid var(--line);background:var(--s1);border-radius:14px;padding:16px 18px;display:grid;gap:12px;margin-bottom:14px}
+.card h3{font-size:14.5px;display:flex;align-items:center;gap:8px}
+.perm{display:flex;align-items:center;gap:12px;padding:10px 0;border-top:1px solid var(--line)}
+.perm>div{flex:1}.perm small{display:block;color:var(--sub);font-size:12.5px}
+.steps{margin:6px 0 0 18px;color:var(--mut);font-size:13px;display:grid;gap:4px}
+.swrow{display:flex;align-items:center;gap:12px;padding:10px 12px;border:1px solid var(--line);border-radius:12px}
+.swrow>div{flex:1;font-weight:600;font-size:13.5px}.swrow small{display:block;color:var(--sub);font-size:12.5px;font-weight:400}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:2px 4px 2px 10px;border-radius:999px;background:var(--s2);font-size:12.5px}
+.chip button{width:20px;height:20px;border-radius:50%;color:var(--mut)}
+.screen{border:1px solid var(--line2);border-radius:14px;overflow:hidden;background:var(--s1);display:flex;flex-direction:column}
+.screen .sh2{display:flex;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid var(--line);font-size:12.5px;color:var(--mut)}
+.screen .sh2 .sp{flex:1}
+.viewport{aspect-ratio:16/10;background:repeating-linear-gradient(45deg,var(--s2),var(--s2) 12px,var(--s3) 12px,var(--s3) 24px);display:grid;place-items:center;color:var(--mut);font-size:13px;position:relative;text-align:center;padding:12px}
+.viewport .url{position:absolute;top:8px;left:10px;right:10px;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:3px 10px;font:11.5px ui-monospace,monospace;color:var(--mut);text-align:left}
+.viewport .badge{position:absolute;bottom:8px;right:10px}
+.screen.mine{border-color:var(--ac)}.screen.mine .viewport{cursor:crosshair}
+.helpbar{display:flex;gap:12px;align-items:center;padding:12px 14px;margin:12px 24px 0;border-radius:12px;background:rgba(224,176,79,.1);border:1px solid color-mix(in srgb,var(--warn) 40%,transparent)}
+.helpbar>div{flex:1;font-size:13.5px}.helpbar small{display:block;color:var(--mut)}
+/* barra fixa do desktop: fundo neutro + borda de perigo (contraste do texto = --fg sobre --s2); Parar = .btn.dan */
+.deskbar{flex:none;display:flex;gap:12px;align-items:center;padding:8px 16px;background:var(--s2);color:var(--fg);border-bottom:2px solid var(--dan);font-weight:600;font-size:13.5px;z-index:30}
+.deskbar .sp{flex:1}.deskbar .pulse{width:9px;height:9px;border-radius:50%;background:var(--dan);animation:pulse 1.4s infinite;flex:none}
+.deskbar .lim{font-weight:500;color:var(--mut)}
+.deskbar .btn.dan{background:var(--s1);height:32px;min-width:64px}
+:root[data-theme=light]{--dan:#b3261e;--sub:#5f666a} /* propostas: --ay-danger (claro) e --ay-fg-subtle >= 4.5:1 sobre --bg/--s1/--s2 */
+:root,.pv[data-theme=dark]{--sub:#8f979b} /* proposta: --ay-fg-subtle, >= 4.5:1 sobre --bg/--s1/--s2 */
+.msgs{padding:20px 24px;display:grid;gap:14px;align-content:start;overflow-y:auto;flex:1;min-height:0}
+.msg{display:flex;gap:10px}.msg .b{background:var(--s1);border:1px solid var(--line);border-radius:12px;padding:8px 12px;font-size:13.5px;max-width:560px}
+.chatgrid{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) minmax(320px,440px)}
+.chatgrid>aside{border-left:1px solid var(--line);padding:14px;overflow-y:auto;background:var(--side);display:grid;gap:12px;align-content:start}
+.seg{display:grid;gap:8px}
+.opt{display:flex;gap:10px;align-items:center;padding:10px 12px;border:1px solid var(--line2);border-radius:12px;cursor:pointer}
+.opt:has(input:checked){border-color:var(--ac);background:var(--acsoft)}
+.opt small{display:block;color:var(--sub)}
+.apcard{border:1px solid var(--line2);background:var(--s1);border-radius:12px;padding:12px 14px;display:grid;gap:6px;max-width:560px}
+.untrusted{font-size:12.5px;color:var(--mut);border-left:3px solid var(--line2);padding-left:10px}
+/* mobile: o wireframe usa .stage.phone + data-vp (media query nao enxerga a moldura de 390px) */
+.app[data-vp=mobile]{grid-template-columns:1fr!important}
+.app[data-vp=mobile] .sb{display:none}
+.app[data-vp=mobile] .chatgrid{grid-template-columns:1fr;overflow-y:auto}
+.app[data-vp=mobile] .chatgrid>aside{border-left:0;border-top:1px solid var(--line)}
+.app[data-vp=mobile] .page{padding:20px 16px 60px}
+.app[data-vp=mobile] .helpbar{margin:12px 16px 0;flex-wrap:wrap}
+.app[data-vp=mobile] .deskbar{flex-wrap:wrap;padding:8px 12px}
+body[data-vp=mobile] .scrim{place-items:end center}
+body[data-vp=mobile] .modal,body[data-vp=mobile] .modal.sm{width:min(390px,100%);border-radius:18px 18px 0 0;max-height:85vh}
+@media (max-width:767px){.app{grid-template-columns:1fr!important}.sb{display:none}.chatgrid{grid-template-columns:1fr;overflow-y:auto}.chatgrid>aside{border-left:0;border-top:1px solid var(--line)}}
+</style>
+</head>
+<body data-vp="desktop">
+<div class="wf" role="toolbar" aria-label="Controles do wireframe">
+  <div class="wg" id="wScr"><span>Tela</span><button data-s="tab">Aba do agente</button><button data-s="live">Tela ao vivo</button></div>
+  <div class="wg" id="wSt"><span>Aba · estado</span><button data-st="ok">Normal</button><button data-st="perm">Permissões faltando</button><button data-st="off">Desligado</button><button data-st="offline">Runner off-line</button><button data-st="nochrome">Chromium não instalado</button><button data-st="unsup">Sem suporte (não-macOS)</button><button data-st="load">Carregando</button><button data-st="err">Erro</button><button data-st="member">Membro (leitura)</button></div>
+  <div class="wg" id="wLv"><span>Tela ao vivo</span><button data-lv="agent">Agente controla</button><button data-lv="help">Pedido de ajuda</button><button data-lv="timeout">Ajuda expirou (falhou)</button><button data-lv="mine">Assumi controle</button><button data-lv="taken">409 outro controla</button><button data-lv="wsloss">Conexão perdida</button><button data-lv="desk">Desktop</button><button data-lv="deskmine">Desktop · assumi</button><button data-lv="expiring">Sessão expirando</button><button data-lv="expired">Sessão expirada</button><button data-lv="permsess">Permissão revogada</button><button data-lv="denied">Aprovação negada</button><button data-lv="exp-appr">Aprovação expirou</button><button data-lv="load">Carregando</button><button data-lv="none">Sem sessão</button></div>
+  <div class="wg" id="wVp"><span>Viewport</span><button data-v="desktop">Desktop</button><button data-v="mobile">Mobile</button></div>
+  <div class="wg" id="wPf"><span>Perfil</span><button data-o="owner">Dono</button><button data-o="starter">Quem iniciou a execução</button><button data-o="other">Outro membro</button></div>
+  <div class="wg"><span>Diálogos</span><button id="bAppr">Aprovar desktop</button><button id="bDng">Atalho perigoso</button><button id="bReset">Limpar perfil</button><button id="bReset2">Limpar · 409</button><button id="bGuide">Assistente</button></div>
+  <div class="wg"><span>Outros</span><button id="bTheme">Tema ◐</button></div>
+</div>
+<div class="stage" id="stage"><div class="app" id="app" data-vp="desktop" style="--sbw:240px">
+  <aside class="sb" aria-label="Lateral"><div class="sb-top"><div class="logo">Y</div><span class="ws">Estúdio Argila</span></div>
+   <div class="sb-scroll"><div class="sec-h"><span>Canais</span></div><button class="it"><span class="hash">#</span><span class="lbl">geral</span></button>
+   <div class="sec-h"><span>Agentes</span></div><button class="it on"><span class="av xs" style="--h:20">R</span><span class="lbl">Renato</span></button><button class="it"><span class="av xs" style="--h:200">Y</span><span class="lbl">Yardie</span></button></div>
+   <div class="sb-foot"><span class="av" style="--h:30">G</span><span class="me">Guilherme</span></div></aside>
+  <main class="main"><div id="bar"></div><header class="hdr"><h2 id="hT">Renato</h2><span class="sp"></span><span class="urlhint" id="uH"></span></header><div id="pg" style="flex:1;min-height:0;display:flex;flex-direction:column"></div></main>
+</div></div>
+
+<div class="scrim" id="mAp"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="apT">
+ <header><h3 id="apT"></h3></header><div class="body" id="apB"></div><footer id="apF"></footer></div></div>
+<div class="scrim" id="mDg"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="dgT">
+ <header><h3 id="dgT">Renato quer fazer uma ação perigosa</h3></header>
+ <div class="body" id="dgB"></div><footer id="dgF"></footer></div></div>
+<div class="scrim" id="mRs"><div class="modal sm" role="alertdialog" aria-modal="true" aria-labelledby="rsT">
+ <header><h3 id="rsT">Limpar o perfil do navegador?</h3></header>
+ <div class="body" id="rsB"></div><footer id="rsF"></footer></div></div>
+<div class="scrim" id="mGd"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="gdT">
+ <header><h3 id="gdT">Configurar o runner no Mac</h3></header>
+ <div class="body"><p class="hint">O Agents Yard só explica; quem concede é você, nos Ajustes do Sistema.</p>
+  <b>1 · Instalar o Chromium (uma vez)</b><pre>runner browser-install</pre>
+  <b>2 · Permissões do macOS</b><p class="hint">O macOS concede ao <b>app que inicia o runner</b>: o Terminal/iTerm onde ele roda ou, se rodar por launchd, o binário do runner. App detectado: <code>Terminal</code>.</p>
+  <ol class="steps"><li><b>Ajustes do Sistema → Privacidade e Segurança → Acessibilidade</b>: ligue esse app.</li><li><b>Gravação de Tela e Áudio do Sistema</b>: ligue o mesmo app.</li><li>Reinicie o runner se o macOS pedir.</li><li>Volte aqui e toque em <b>Verificar de novo</b>.</li></ol>
+  <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sec2 sm">Abrir Acessibilidade ↗</button><button class="btn sec2 sm">Abrir Gravação de Tela ↗</button></div></div>
+ <footer><button class="btn ghost" data-close>Fechar</button><button class="btn pri" data-close>Verificar de novo</button></footer></div></div>
+<div class="toasts" id="toasts" aria-live="polite"></div>
+<script>
+const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
+const AG='Renato';
+function setRole(r){S.owner=r==='owner';S.ctl=r!=='other'}
+const S={scr:'tab',st:'ok',lv:'agent',theme:'dark',vp:'desktop',owner:true,ctl:true};
+const sw=(on,label)=>`<button class="sw ${on?'on':''}" role="switch" aria-checked="${on}" aria-label="${label}"></button>`;
+const perm=(n,h,ok)=>`<div class="perm"><div><b>${n}</b><small>${h}</small></div>${ok?'<span class="tag ok">Concedida</span>':'<span class="tag warn">Falta conceder</span>'}</div>`;
+const chips=a=>`<div class="chips">${a.map(x=>`<span class="chip">${x}<button aria-label="Remover ${x}">✕</button></span>`).join('')}</div>`;
+function tab(){
+ const st=S.st,mem=!S.owner,off=st==='off',pm=st==='perm',offl=st==='offline',nc=st==='nochrome',un=st==='unsup';
+ if(st==='load')return `<div class="page" aria-busy="true"><div class="cc"><div class="skel" style="width:40%;height:22px;margin-bottom:18px"></div><div class="skel" style="height:90px;margin-bottom:12px"></div><div class="skel" style="height:140px"></div></div></div>`;
+ if(st==='err')return `<div class="page"><div class="cc"><div class="errbar" role="alert">Não foi possível carregar as configurações de navegador e desktop. <button class="btn sec2 sm">Tentar de novo</button></div></div></div>`;
+ return `<div class="page"><div class="cc">
+ <div class="tabs2" role="tablist">${['Perfil','Ferramentas','Conexões','Skills','Regras','Navegador e desktop','Memória','Atividade'].map(t=>`<button role="tab" class="${t==='Navegador e desktop'?'on':''}" aria-selected="${t==='Navegador e desktop'}">${t}</button>`).join('')}</div>
+ ${mem?'<div class="strip warn own-only">Só o dono do workspace liga ou desliga o navegador e o desktop.</div>':''}
+ ${offl?'<div class="strip dan" role="alert">O runner está off-line. Não dá para verificar permissões nem limpar o perfil. <button class="btn sec2 sm">Verificar de novo</button></div>':''}
+ <fieldset ${mem?'disabled':''}>
+ <div class="card"><h3>Navegador <span class="tag ${off?'n':nc?'warn':'ok'}">${off?'Desligado':nc?'Chromium não instalado':'Ligado'}</span></h3>
+  <div class="swrow"><div>Permitir que ${AG} use um navegador<small>Chromium próprio no computador do runner, com perfil só dele. A sessão fecha após 10 min parada.</small></div>${sw(!off,'Navegador')}</div>
+  ${nc?'<div class="strip warn">O Chromium ainda não está instalado nesse computador. Rode <code>runner browser-install</code> e verifique de novo. <button class="btn sec2 sm" id="bGd3">Como instalar</button></div>':''}
+  <div class="strip info">Logins ficam salvos no perfil do agente. Você entra uma vez em <b>Assumir controle</b>. Senhas nunca passam pelo agente nem são gravadas pelo servidor.</div>
+  <div><b>Domínios permitidos</b><div class="hint" style="margin:2px 0 8px">Navegar para outro domínio pede a sua aprovação. "Ações livres" dispensa aprovação para enviar formulários naquele domínio.</div>
+   ${chips(['noticias.exemplo.com','exemplo.org · ações livres'])}<div style="margin-top:8px;display:flex;gap:8px"><input class="in" placeholder="dominio.com" aria-label="Novo domínio"><button class="btn sec2 sm">Adicionar</button></div></div>
+  <div style="display:flex;align-items:center;gap:10px"><div style="flex:1"><b>Perfil do navegador</b><div class="hint">Cookies e logins salvos. Última limpeza: nunca</div></div><button class="btn dan sm" id="bRs">Limpar perfil…</button></div></div>
+ <div class="card"><h3>Desktop <span class="tag ${off?'n':un?'dan':pm?'warn':'ok'}">${off?'Desligado':un?'Sem suporte':pm?'Permissões faltando':'Ligado'}</span></h3>
+  ${un?'<div class="strip dan" role="alert">O computador do runner não é um Mac. O controle de desktop só funciona no macOS.</div>':''}
+  <div class="swrow"><div>Permitir que ${AG} controle o desktop<small>Usa a tela e o mouse do Mac do runner. Desligado por padrão. Cada sessão pede a aprovação do dono (15 min, 1 h ou fim da execução).</small></div>${sw(!off&&!un,'Desktop')}</div>
+  <div class="strip warn">Com o desktop ligado, ${AG} pode ver tudo na tela. Atalhos perigosos, abrir o Spotlight e texto em terminal pedem aprovação do dono; ${AG} nunca digita em campos de senha.</div>
+  <div><b>Apps permitidos</b><div class="hint" style="margin:2px 0 8px">Abrir qualquer outro app pede aprovação.</div>${chips(['Notas','Calculadora'])}<div style="margin-top:8px;display:flex;gap:8px"><input class="in" placeholder="Nome ou bundle id" aria-label="Novo app"><button class="btn sec2 sm">Adicionar</button></div></div>
+  <div><b>Permissões do macOS</b>${perm('Acessibilidade','Necessária para clicar e digitar',!pm&&!un)}${perm('Gravação de Tela','Necessária para ver a tela',!pm&&!un)}</div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button class="btn sec2 sm" id="bGd2">Como conceder</button><button class="btn ghost sm">Verificar de novo</button><span class="hint">Runner: <span class="dot ${offl?'dan':'ok'}"></span> ${offl?'off-line':'online · macOS'}</span></div></div>
+ </fieldset></div></div>`}
+const frame=(c,label,msg)=>`<div class="screen ${c}"><div class="sh2"><span class="dot ${S.lv==='help'||S.lv==='timeout'?'warn':'work'}"></span><b>Tela</b>${(S.lv==='agent'&&S.ctl)?'<span class="sg" role="tablist" aria-label="Sessões"><button class="on" role="tab" aria-selected="true">Navegador</button><button role="tab" aria-selected="false">Desktop</button></span>':`<span class="tag n">${isDesk()?'Desktop':'Navegador'}</span>`}<span class="sp"></span><span class="mono">~2 fps</span></div>
+ <div class="viewport" role="img" aria-label="Imagem ao vivo da tela de ${AG}">${isDesk()?'':'<div class="url">https://noticias.exemplo.com</div>'}${msg||'Imagem ao vivo (JPEG reduzido)'}<span class="badge tag ${c==='mine'?'':'n'}">${label}</span></div></div>`;
+const isDesk=()=>/desk|expir|permsess|denied|exp-appr/.test(S.lv);
+function deskTxt(){return S.lv==='expiring'?'expira em ≤ 60 s':'12 min restantes'}
+function bar(){const on=['desk','expiring','deskmine'].includes(S.lv);return on?`<div class="deskbar" role="status"><span class="pulse"></span>${AG} controlando o desktop <span class="lim">· ${deskTxt()}</span><span class="sp"></span>${S.ctl?`<button class="btn dan" aria-label="Parar ${AG}">Parar</button>`:''}</div>`:''}
+function live(){
+ const lv=S.lv;
+ const take=`<button class="btn sec2" id="bTake">Assumir controle</button>`;
+ const btn=!S.ctl?'':(lv==='mine'||lv==='deskmine')?'<button class="btn pri" id="bRel">Devolver ao agente</button>':['none','denied','exp-appr','expired','timeout','permsess','load'].includes(lv)?'':take;
+ const stopb=(!S.ctl||['none','load','expired','timeout','permsess','denied','exp-appr'].includes(lv))?'':'<button class="btn dan" style="margin-left:auto">Parar</button>';
+ let top='';
+ if(lv==='help')top=`<div class="helpbar" role="alert"><div><b>${AG} pede ajuda</b><small class="untrusted">Motivo escrito pelo agente (não confiável): “Encontrei uma tela de login. Preciso que você entre na conta.”</small></div>${S.ctl?'<button class="btn pri sm" id="bTake2">Assumir controle</button>':''}</div>`;
+ if(lv==='timeout')top=`<div class="helpbar" role="alert"><div><b>O pedido de ajuda de ${AG} expirou</b><small>Ninguém assumiu em 30 min. A execução falhou (<code>help_timeout</code>) e o navegador foi fechado.</small></div>${S.ctl?'<button class="btn sec2 sm">Tentar de novo</button>':''}</div>`;
+ if(lv==='taken')top=`<div class="strip warn" style="margin:12px 24px 0" role="alert">Maria já está controlando a tela. Peça a ela para devolver ao agente.</div>`;
+ if(lv==='wsloss')top=`<div class="strip info" style="margin:12px 24px 0" role="status">Sua conexão caiu por mais de 30 s. O controle foi devolvido a ${AG} automaticamente.</div>`;
+ if(lv==='permsess')top=`<div class="strip dan" style="margin:12px 24px 0" role="alert">A permissão de Acessibilidade foi revogada. A sessão de desktop terminou. <button class="btn sec2 sm" id="bGd4">Como conceder</button></div>`;
+ let side;
+ if(lv==='load')side=`<div class="skel" style="height:220px;border-radius:14px" aria-busy="true"></div><div class="skel" style="height:34px"></div>`;
+ else if(lv==='none')side=`<div class="empty sm"><h3>Sem sessão ativa</h3><p>A tela aparece aqui quando ${AG} abrir o navegador ou o desktop.</p></div>`;
+ else if(lv==='expired'||lv==='permsess')side=frame('', 'Encerrada',lv==='expired'?'A sessão de desktop expirou. Para continuar, ${AG} precisa pedir uma nova aprovação.'.replace('${AG}',AG):'Sessão encerrada.');
+ else if(lv==='denied'||lv==='exp-appr')side=`<div class="empty sm"><h3>Desktop não liberado</h3><p>${lv==='denied'?'O dono negou o pedido.':'O pedido expirou sem decisão.'} ${AG} segue sem as ferramentas de desktop.</p></div>`;
+ else if(!S.ctl&&isDesk())side=`<div class="empty sm"><h3>Tela do desktop oculta</h3><p>A imagem do desktop é visível só ao dono e a quem iniciou a execução.</p></div>`;
+ else side=`${frame(lv==='mine'||lv==='deskmine'?'mine':'',(lv==='mine'||lv==='deskmine')?'Você controla':lv==='help'?'Agente pausado':'Agente controla')}
+ <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${btn}${stopb}</div>
+ <div class="hint">${S.ctl?'':'<span class="hint">Você só acompanha: assumir e parar são do dono e de quem iniciou a execução.</span><br>'}${(lv==='mine'||lv==='deskmine')?`${AG} está pausado. Seu mouse e teclado vão para a tela. O que você digita, inclusive senhas, não é gravado.`:'Você só assiste. Para entrar numa conta, use Assumir controle.'}</div>`;
+ const apr=(lv==='denied'||lv==='exp-appr')?`<div class="msg"><span class="av" style="--h:20">R</span><div class="apcard"><b>${lv==='denied'?'Aprovação negada':'Aprovação expirada'} · controle do desktop</b><span class="hint">${lv==='denied'?'Negada por Guilherme.':'Sem decisão no prazo.'}</span></div></div>`:'';
+ return `<div class="chatgrid"><section style="display:flex;flex-direction:column;min-height:0">${top}<div class="msgs">
+  <div class="msg"><span class="av" style="--h:30">G</span><div class="b">Abra o site de notícias e me diga o título da principal.</div></div>
+  <div class="msg"><span class="av" style="--h:20">R</span><div class="b">Abrindo o site… <span class="tag info">browser_open</span> <span class="tag info">browser_read</span><br><small class="hint">Texto da página lido como conteúdo externo não confiável.</small></div></div>${apr}</div></section>
+ <aside aria-label="Tela do agente">${side}</aside></div>`}
+function apprDlg(){
+ $('#apT').textContent=`${AG} quer controlar o desktop`;
+ $('#apB').innerHTML=`<div class="strip warn">Ele poderá ver a tela do Mac, mover o mouse e digitar. Você acompanha ao vivo e pode parar a qualquer momento. Senhas nunca são digitadas pelo agente.</div>
+  <div class="untrusted"><span class="hint">Motivo escrito pelo agente (texto não confiável):</span><br>abrir o app Notas e escrever “teste”</div>
+  ${S.owner?'':'<div class="strip info">Só o dono do workspace decide esta aprovação.</div>'}
+  <fieldset class="seg" ${S.owner?'':'disabled'}><legend class="hint">Por quanto tempo?</legend>
+   <label class="opt"><input type="radio" name="v" checked><div><b>15 minutos</b><small>Pré-selecionado</small></div></label>
+   <label class="opt"><input type="radio" name="v"><div><b>1 hora</b></div></label>
+   <label class="opt"><input type="radio" name="v"><div><b>Até o fim da execução</b><small>Termina junto com a execução, com ou sem tarefa</small></div></label></fieldset>`;
+ $('#apF').innerHTML=`<button class="btn ghost" data-close ${S.owner?'':'disabled'}>Negar</button><button class="btn pri" data-close ${S.owner?'':'disabled'}>Aprovar</button>`;
+ bindClose()}
+function dngDlg(){
+ $('#dgB').innerHTML=`<div class="strip dan">Atalho: <code>cmd+space</code> (abrir o Spotlight) · A aprovação vale só para esta ação.</div>
+  <p class="untrusted">Resumo gerado pelo runner. O texto digitado não aparece aqui.</p>
+  ${S.owner?'':'<div class="strip info">Só o dono do workspace decide esta aprovação.</div>'}
+  <fieldset ${S.owner?'':'disabled'}><p class="hint">Não há duração a escolher: aprovar vale uma vez.</p></fieldset>`;
+ $('#dgF').innerHTML=`<button class="btn ghost" data-close ${S.owner?'':'disabled'}>Negar</button><button class="btn pri" data-close ${S.owner?'':'disabled'}>Aprovar esta ação</button>`;bindClose()}
+function resetDlg(c){
+ $('#rsB').innerHTML=c?`<div class="strip dan" role="alert">${AG} está usando o navegador agora (409). Pare a execução e tente de novo.</div>`:`<p>Apaga cookies e logins salvos de ${AG}. Ele precisará entrar de novo nos sites. Não pode ser desfeito.</p>`;
+ $('#rsF').innerHTML=c?`<button class="btn ghost" data-close>Fechar</button>`:`<button class="btn ghost" data-close>Cancelar</button><button class="btn dan" data-close>Limpar perfil</button>`;bindClose()}
+const bindClose=()=>$$('[data-close]').forEach(b=>b.onclick=()=>b.closest('.scrim').classList.remove('show'));
+const open=s=>$(s).classList.add('show');
+function render(){
+ document.documentElement.dataset.theme=S.theme;document.body.dataset.vp=S.vp;
+ $('#app').dataset.vp=S.vp;$('#stage').classList.toggle('phone',S.vp==='mobile');
+ $('#pg').innerHTML=S.scr==='tab'?tab():live();$('#bar').innerHTML=bar();
+ $('#hT').textContent=S.scr==='tab'?AG:'Tarefa · Notícia principal';$('#uH').textContent=S.scr==='tab'?'/agents/renato?tab=browser':'/tasks/t1';
+ $$('#wScr button').forEach(b=>b.classList.toggle('on',b.dataset.s===S.scr));$$('#wSt button').forEach(b=>b.classList.toggle('on',b.dataset.st===S.st));$$('#wLv button').forEach(b=>b.classList.toggle('on',b.dataset.lv===S.lv));$$('#wVp button').forEach(b=>b.classList.toggle('on',b.dataset.v===S.vp));$$('#wPf button').forEach(b=>b.classList.toggle('on',b.dataset.o===(S.owner?'owner':S.ctl?'starter':'other')));
+ const g=(i,f)=>{const e=$(i);if(e)e.onclick=f};
+ g('#bRs',()=>{resetDlg(false);open('#mRs')});g('#bGd2',()=>open('#mGd'));g('#bGd3',()=>open('#mGd'));g('#bGd4',()=>open('#mGd'));
+ g('#bTake',()=>{if(S.lv==='taken')return;S.lv='mine';render()});g('#bTake2',()=>{S.lv='mine';render()});g('#bRel',()=>{S.lv='agent';render()});
+ $$('.sw').forEach(s=>s.onclick=()=>{s.classList.toggle('on');s.setAttribute('aria-checked',s.classList.contains('on'))})}
+bindClose();
+document.addEventListener('keydown',e=>{if(e.key==='Escape')$$('.scrim.show').forEach(x=>x.classList.remove('show'))});
+$('#wScr').onclick=e=>{const b=e.target.closest('[data-s]');if(b){S.scr=b.dataset.s;render()}};
+$('#wSt').onclick=e=>{const b=e.target.closest('[data-st]');if(b){S.st=b.dataset.st;S.scr='tab';render()}};
+$('#wLv').onclick=e=>{const b=e.target.closest('[data-lv]');if(b){S.lv=b.dataset.lv;S.scr='live';render()}};
+$('#wVp').onclick=e=>{const b=e.target.closest('[data-v]');if(b){S.vp=b.dataset.v;render()}};
+$('#wPf').onclick=e=>{const b=e.target.closest('[data-o]');if(b){setRole(b.dataset.o);render()}};
+$('#bAppr').onclick=()=>{apprDlg();open('#mAp')};$('#bDng').onclick=()=>{dngDlg();open('#mDg')};$('#bReset').onclick=()=>{resetDlg(false);open('#mRs')};$('#bReset2').onclick=()=>{resetDlg(true);open('#mRs')};$('#bGuide').onclick=()=>open('#mGd');
+$('#bTheme').onclick=()=>{S.theme=S.theme==='dark'?'light':'dark';render()};
+/* atalho: 11-navegador-desktop.html#scr=tab|live&st=ok|perm|off|offline|nochrome|unsup|load|err&lv=agent|help|timeout|mine|taken|wsloss|desk|deskmine|expiring|expired|permsess|denied|exp-appr|load|none&own=owner|starter|other&vp=mobile&theme=light&open=appr|dng|reset|reset409|guide */
+(()=>{const q=new URLSearchParams(location.hash.slice(1));for(const k of ['scr','st','lv','theme','vp'])if(q.get(k))S[k]=q.get(k);if(q.get('own'))setRole({true:'owner',false:'other'}[q.get('own')]||q.get('own'));render();const o=q.get('open');
+ if(o==='appr'){apprDlg();open('#mAp')}else if(o==='reset'){resetDlg(false);open('#mRs')}else if(o==='reset409'){resetDlg(true);open('#mRs')}else if(o==='dng'){dngDlg();open('#mDg')}else if(o==='guide')open('#mGd')})();
+</script>
+</body>
+</html>
