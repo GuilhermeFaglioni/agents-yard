@@ -105,7 +105,10 @@ func TestA9_RealChromiumSSRFAndSubmit(t *testing.T) {
 	t.Cleanup(mgr.Shutdown)
 	c.AgentID, c.RunID = "form", "r2"
 	asked := ""
-	approve := func(_ context.Context, tool string, in map[string]any) (string, error) { asked = tool; return "approval_pending", nil }
+	approve := func(_ context.Context, tool string, in map[string]any) (string, error) {
+		asked = tool
+		return "approval_pending", nil
+	}
 	mgr.Call(context.Background(), c, "browser_open", map[string]any{"url": "http://" + host + "/"}, approve)
 	r = mgr.Call(context.Background(), c, "browser_read", map[string]any{"mode": "a11y"}, approve)
 	if !strings.Contains(text(r), "button") {
