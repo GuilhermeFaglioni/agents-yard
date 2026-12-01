@@ -5,7 +5,7 @@
  * and run json-schema-to-typescript to regenerate this file.
  */
 
-export type AgentsYardRunnerProtocolV10 =
+export type AgentsYardRunnerProtocolV11 =
   | Hello
   | Welcome
   | Ping
@@ -30,7 +30,21 @@ export type AgentsYardRunnerProtocolV10 =
   | CliAuthorized
   | GitWorktreeCreate
   | GitWorktreeRemove
-  | GitWorktreeResult;
+  | GitWorktreeResult
+  | ScreenStarted
+  | ScreenFrame
+  | ScreenWatch
+  | ScreenControl
+  | ScreenControlAck
+  | ScreenInput
+  | ScreenStop
+  | ScreenEnded
+  | ScreenPermissions
+  | EvidenceUpload
+  | EvidenceStored
+  | BrowserHelpResolved
+  | BrowserProfileDelete
+  | BrowserProfileDeleted;
 export type Result =
   | {
       type: "result";
@@ -75,7 +89,7 @@ export type FsRoot =
 export interface Hello {
   type: "hello";
   token: string;
-  protocolVersion: 10;
+  protocolVersion: 11;
   os: string;
   arch: string;
   runnerVersion: string;
@@ -85,10 +99,24 @@ export interface Hello {
       version: string | null;
     };
   };
+  capabilities: HelloCapabilities;
+}
+export interface HelloCapabilities {
+  browser: {
+    installed: boolean;
+    version?: string;
+  };
+  desktop: {
+    platform: "darwin" | "linux" | "windows";
+    supported: boolean;
+    hostApp?: string;
+    accessibility: "granted" | "denied" | "unknown";
+    screenRecording: "granted" | "denied" | "unknown";
+  };
 }
 export interface Welcome {
   type: "welcome";
-  protocolVersion: 10;
+  protocolVersion: 11;
   machineId: string;
 }
 export interface Ping {
@@ -140,6 +168,8 @@ export interface BrainTurnWire {
   turnSeq?: number;
   rules?: RuleWire[];
   followUp: FollowUpWire;
+  browser?: BrowserTurnWire;
+  desktop?: DesktopTurnWire;
 }
 export interface SkillWire {
   id: string;
@@ -179,6 +209,28 @@ export interface RuleWire {
 export interface FollowUpWire {
   mode: "live" | "checkups" | "result_only";
   intervalMinutes: 5 | 15 | 30 | 60;
+}
+export interface BrowserTurnWire {
+  enabled: boolean;
+  domains: {
+    domain: string;
+    freeActions: boolean;
+  }[];
+  approvedDomains?: string[];
+}
+export interface DesktopTurnWire {
+  enabled: boolean;
+  apps: {
+    bundleId: string;
+    name: string;
+  }[];
+  session?: {
+    sessionId: string;
+    validity: "15m" | "1h" | "run";
+    grantedAt: string;
+    expiresAt?: string;
+    approvedApps: string[];
+  };
 }
 export interface Event {
   type: "event";
@@ -241,6 +293,27 @@ export interface McpResult {
     code: "forbidden" | "invalid" | "internal" | "timeout";
     message: string;
   };
+  /**
+   * @maxItems 2
+   */
+  images?:
+    | []
+    | [
+        {
+          mime: "image/jpeg";
+          data: string;
+        }
+      ]
+    | [
+        {
+          mime: "image/jpeg";
+          data: string;
+        },
+        {
+          mime: "image/jpeg";
+          data: string;
+        }
+      ];
 }
 export interface BrainError {
   code: BrainErrorCode;
@@ -372,4 +445,114 @@ export interface GitWorktreeResult {
   ok: boolean;
   path?: string;
   error?: BrainError;
+}
+export interface ScreenStarted {
+  type: "screen.started";
+  runId: string;
+  agentId: string;
+  sessionKind: "browser";
+  startedAt: string;
+}
+export interface ScreenFrame {
+  type: "screen.frame";
+  runId: string;
+  sessionKind: "browser" | "desktop";
+  seq: number;
+  ts: number;
+  width: number;
+  height: number;
+  mime: "image/jpeg";
+  data?: string;
+  placeholder?: "sensitive_focus";
+}
+export interface ScreenWatch {
+  type: "screen.watch";
+  runId: string;
+  sessionKind: "browser" | "desktop";
+  watching: boolean;
+}
+export interface ScreenControl {
+  type: "screen.control";
+  runId: string;
+  sessionId: string;
+  action: "take" | "release";
+  memberId: string;
+}
+export interface ScreenControlAck {
+  type: "screen.control.ack";
+  runId: string;
+  action: "take" | "release";
+  ok: boolean;
+  code?: string;
+}
+export interface ScreenInput {
+  type: "screen.input";
+  runId: string;
+  kind: "mouse" | "key" | "scroll" | "text";
+  x?: number;
+  y?: number;
+  button?: string;
+  key?: string;
+  text?: string;
+  dx?: number;
+  dy?: number;
+}
+export interface ScreenStop {
+  type: "screen.stop";
+  runId: string;
+  sessionKind: "browser" | "desktop";
+  reason: "stopped_by_user" | "run_ended" | "disabled" | "expired";
+}
+export interface ScreenEnded {
+  type: "screen.ended";
+  runId: string;
+  sessionKind: "browser" | "desktop";
+  reason:
+    | "expired"
+    | "run_ended"
+    | "stopped_by_user"
+    | "disabled"
+    | "permissions_revoked"
+    | "idle"
+    | "closed_by_agent"
+    | "error";
+  endedAt: string;
+}
+export interface ScreenPermissions {
+  type: "screen.permissions";
+  accessibility: "granted" | "denied" | "unknown";
+  screenRecording: "granted" | "denied" | "unknown";
+}
+export interface EvidenceUpload {
+  type: "evidence.upload";
+  runId: string;
+  seq: number;
+  kind: "browser" | "desktop";
+  mime: "image/jpeg";
+  data: string;
+}
+export interface EvidenceStored {
+  type: "evidence.stored";
+  runId: string;
+  seq: number;
+  kind: "browser" | "desktop";
+  evidenceId: string;
+  ok: boolean;
+  code?: string;
+}
+export interface BrowserHelpResolved {
+  type: "browser.help.resolved";
+  runId: string;
+  outcome: "resolved" | "cancelled" | "timeout";
+}
+export interface BrowserProfileDelete {
+  type: "browser.profile.delete";
+  requestId: string;
+  agentId: string;
+}
+export interface BrowserProfileDeleted {
+  type: "browser.profile.deleted";
+  requestId: string;
+  ok: boolean;
+  code?: string;
 }

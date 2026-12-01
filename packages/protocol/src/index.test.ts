@@ -76,7 +76,7 @@ it('A13: protocol carries rules, skills, follow-up, and filesystem frames', asyn
     type: 'cli.authorize', id: 'cli-1', runId: 'run-1', turnSeq: 0,
     cliToolId: 'gh', argv: ['repo', 'list'], cwd: '/work', home: '/runner/home',
   };
-  expect(PROTOCOL_VERSION).toBe(10);
+  expect(PROTOCOL_VERSION).toBe(11);
   expect(event.type).toBe('session');
   expect(done.type).toBe('done');
   expect(brainError.type).toBe('error');
@@ -123,9 +123,9 @@ it('A13: protocol carries rules, skills, follow-up, and filesystem frames', asyn
       };
     };
   };
-  expect(schema.title).toBe('Agents Yard runner protocol v10');
-  expect(schema.$defs.hello.properties.protocolVersion.const).toBe(10);
-  expect(schema.$defs.welcome.properties.protocolVersion.const).toBe(10);
+  expect(schema.title).toBe('Agents Yard runner protocol v11');
+  expect(schema.$defs.hello.properties.protocolVersion.const).toBe(11);
+  expect(schema.$defs.welcome.properties.protocolVersion.const).toBe(11);
   expect(schema.$defs.fsList.properties.orgId.type).toBe('string');
   expect(schema.$defs.fsList.required).toContain('orgId');
   expect(schema.$defs.cliAuthorize.properties.home.type).toBe('string');

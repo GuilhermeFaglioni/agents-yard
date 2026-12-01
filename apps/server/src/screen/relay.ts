@@ -1,0 +1,440 @@
+/**
+ * Relay de tela (passo 10 · fatia 03), só em memória: nada que passa aqui (frames, `screen.input`)
+ * é persistido, registrado ou publicado no event bus. Ver `docs/specs/passo-10/03-back.md` R8.
+ */
+export const FRAME_MAX_BASE64 = 273068;
+export const MAX_VIEWERS = 4;
+export const CONTROL_LOSS_MS = 30_000;
+const MAX_INPUT_PER_SECOND = 60;
+
+type Kind = 'browser' | 'desktop';
+type Viewer = { canSee: boolean; isOwner: boolean; isStarter: boolean };
+type Socket = { send(data: string): unknown };
+type SessionRef = { sessionId: string; machineId: string };
+type RelayEvent = {
+  type: 'screen.control.changed';
+  orgId: string;
+  runId: string;
+  sessionId: string;
+  controlledBy: string | null;
+  auto?: true;
+};
+
+export class ScreenRelayError extends Error {
+  constructor(
+    public readonly code:
+      | 'screen_forbidden'
+      | 'viewer_limit'
+      | 'not_owner_or_starter'
+      | 'screen_control_taken'
+      | 'screen_not_found'
+      | 'no_control'
+      | 'invalid_input'
+      | 'rate_limited',
+  ) {
+    super(code);
+  }
+}
+
+const INPUT_KEYS = ['kind', 'x', 'y', 'button', 'key', 'text', 'dx', 'dy'];
+
+export function createScreenRelay(deps: {
+  sendToRunner(machineId: string, frame: Record<string, unknown>): unknown;
+  viewer(orgId: string, runId: string, memberId: string): Promise<Viewer>;
+  findSession(
+    orgId: string,
+    runId: string,
+    kind: Kind,
+  ): Promise<SessionRef | null>;
+  publish(event: RelayEvent): Promise<void> | void;
+  log?: (...args: unknown[]) => void;
+  now?: () => number;
+  setTimeout?: (fn: () => void, ms: number) => unknown;
+  clearTimeout?: (handle: unknown) => void;
+}) {
+  const log = deps.log ?? (() => {});
+  const now = deps.now ?? Date.now;
+  const setTimer = deps.setTimeout ?? ((fn, ms) => setTimeout(fn, ms));
+  const clearTimer = deps.clearTimeout ?? ((h) => clearTimeout(h as never));
+
+  type Sub = {
+    socket: Socket;
+    orgId: string;
+    runId: string;
+    memberId: string;
+    viewer: Viewer;
+  };
+  const subs = new Set<Sub>();
+  const bySocket = new Map<Socket, Sub[]>();
+  const sessions = new Map<
+    string,
+    SessionRef & { orgId: string; runId: string; kind: Kind }
+  >();
+  const controllers = new Map<
+    string,
+    { memberId: string; orgId: string; runId: string }
+  >();
+  const lossTimers = new Map<string, unknown>();
+  const inputWindow = new Map<string, { start: number; count: number }>();
+
+  const sessionKey = (runId: string, kind: Kind) => `${runId}:${kind}`;
+
+  async function resolveSession(orgId: string, runId: string, kind: Kind) {
+    const known = sessions.get(sessionKey(runId, kind));
+    if (known) return known;
+    const found = await deps.findSession(orgId, runId, kind);
+    if (!found) return null;
+    const entry = { ...found, orgId, runId, kind };
+    sessions.set(sessionKey(runId, kind), entry);
+    return entry;
+  }
+  function bySessionId(sessionId: string) {
+    for (const entry of sessions.values())
+      if (entry.sessionId === sessionId) return entry;
+    return null;
+  }
+  async function sessionById(orgId: string, runId: string, sessionId: string) {
+    const cached = bySessionId(sessionId);
+    if (cached && cached.runId === runId) return cached;
+    for (const kind of ['browser', 'desktop'] as const) {
+      const entry = await resolveSession(orgId, runId, kind);
+      if (entry?.sessionId === sessionId) return entry;
+    }
+    return null;
+  }
+
+  const entitled = (sub: Sub, kind: Kind, controller?: string) =>
+    kind === 'browser'
+      ? sub.viewer.canSee
+      : sub.viewer.isOwner ||
+        sub.viewer.isStarter ||
+        controller === sub.memberId;
+
+  function viewerCount(runId: string, kind: Kind) {
+    let n = 0;
+    for (const sub of subs)
+      if (
+        sub.runId === runId &&
+        entitled(sub, kind, controllers.get(sessionKey(runId, kind))?.memberId)
+      )
+        n++;
+    return n;
+  }
+  function sendWatch(runId: string, kind: Kind, watching: boolean) {
+    const session = sessions.get(sessionKey(runId, kind));
+    if (!session) return;
+    deps.sendToRunner(session.machineId, {
+      type: 'screen.watch',
+      runId,
+      sessionKind: kind,
+      watching,
+    });
+  }
+
+  async function subscribe(input: {
+    orgId: string;
+    runId: string;
+    memberId: string;
+    socket: Socket;
+  }): Promise<
+    { ok: true } | { ok: false; code: 'screen_forbidden' | 'viewer_limit' }
+  > {
+    const viewer = await deps.viewer(input.orgId, input.runId, input.memberId);
+    if (!viewer.canSee) return { ok: false, code: 'screen_forbidden' };
+    const sub: Sub = { ...input, viewer };
+    for (const kind of ['browser', 'desktop'] as const) {
+      if (!entitled(sub, kind)) continue;
+      await resolveSession(input.orgId, input.runId, kind);
+      if (viewerCount(input.runId, kind) >= MAX_VIEWERS)
+        return { ok: false, code: 'viewer_limit' };
+    }
+    const before = {
+      browser: viewerCount(input.runId, 'browser'),
+      desktop: viewerCount(input.runId, 'desktop'),
+    };
+    subs.add(sub);
+    bySocket.set(input.socket, [...(bySocket.get(input.socket) ?? []), sub]);
+    for (const kind of ['browser', 'desktop'] as const)
+      if (before[kind] === 0 && entitled(sub, kind))
+        sendWatch(input.runId, kind, true);
+    return { ok: true };
+  }
+
+  function unsubscribe(socket: Socket) {
+    const list = bySocket.get(socket) ?? [];
+    bySocket.delete(socket);
+    for (const sub of list) {
+      subs.delete(sub);
+      for (const kind of ['browser', 'desktop'] as const)
+        if (viewerCount(sub.runId, kind) === 0 && entitled(sub, kind))
+          sendWatch(sub.runId, kind, false);
+    }
+    return list;
+  }
+
+  const safeSend = (socket: Socket, payload: unknown) => {
+    try {
+      socket.send(JSON.stringify(payload));
+    } catch {
+      /* socket fechado */
+    }
+  };
+
+  async function onFrame(
+    ctx: { orgId: string; machineId: string },
+    frame: {
+      runId: string;
+      sessionKind: Kind;
+      data?: string;
+      placeholder?: string;
+      [key: string]: unknown;
+    },
+  ) {
+    if (
+      typeof frame.data === 'string' &&
+      frame.data.length > FRAME_MAX_BASE64
+    ) {
+      log('screen_frame_dropped', {
+        runId: frame.runId,
+        sessionKind: frame.sessionKind,
+      });
+      return;
+    }
+    const session = await resolveSession(
+      ctx.orgId,
+      frame.runId,
+      frame.sessionKind,
+    );
+    if (!session || session.machineId !== ctx.machineId) return;
+    const controller = controllers.get(
+      sessionKey(frame.runId, frame.sessionKind),
+    )?.memberId;
+    for (const sub of subs) {
+      if (sub.runId !== frame.runId || sub.orgId !== ctx.orgId) continue;
+      if (!entitled(sub, frame.sessionKind, controller)) continue;
+      // O marcador de foco sensível vai a todos, menos ao controlador humano que está digitando.
+      if (
+        frame.placeholder === 'sensitive_focus' &&
+        controller === sub.memberId
+      )
+        continue;
+      safeSend(sub.socket, { ...frame });
+    }
+  }
+
+  async function authorizeControl(
+    orgId: string,
+    runId: string,
+    sessionId: string,
+    memberId: string,
+  ) {
+    const viewer = await deps.viewer(orgId, runId, memberId);
+    if (!viewer.isOwner && !viewer.isStarter)
+      throw new ScreenRelayError('not_owner_or_starter');
+    const session = await sessionById(orgId, runId, sessionId);
+    if (!session) throw new ScreenRelayError('screen_not_found');
+    return session;
+  }
+
+  async function announce(
+    session: { orgId: string; runId: string; sessionId: string },
+    controlledBy: string | null,
+    auto?: true,
+  ) {
+    await deps.publish({
+      type: 'screen.control.changed',
+      orgId: session.orgId,
+      runId: session.runId,
+      sessionId: session.sessionId,
+      controlledBy,
+      ...(auto ? { auto } : {}),
+    });
+  }
+
+  async function take(input: {
+    orgId: string;
+    runId: string;
+    sessionId: string;
+    memberId: string;
+  }) {
+    const session = await authorizeControl(
+      input.orgId,
+      input.runId,
+      input.sessionId,
+      input.memberId,
+    );
+    const current = controllers.get(session.sessionId);
+    if (current && current.memberId !== input.memberId)
+      throw new ScreenRelayError('screen_control_taken');
+    controllers.set(session.sessionId, {
+      memberId: input.memberId,
+      orgId: input.orgId,
+      runId: input.runId,
+    });
+    // O controlador do desktop passa a ter direito aos frames dele (R12).
+    controllers.set(sessionKey(input.runId, session.kind), {
+      memberId: input.memberId,
+      orgId: input.orgId,
+      runId: input.runId,
+    });
+    const timer = lossTimers.get(session.sessionId);
+    if (timer !== undefined) clearTimer(timer);
+    lossTimers.delete(session.sessionId);
+    deps.sendToRunner(session.machineId, {
+      type: 'screen.control',
+      runId: input.runId,
+      sessionId: session.sessionId,
+      action: 'take',
+      memberId: input.memberId,
+    });
+    await announce(session, input.memberId);
+    return { sessionId: session.sessionId };
+  }
+
+  async function release(
+    input: {
+      orgId: string;
+      runId: string;
+      sessionId: string;
+      memberId: string;
+    },
+    auto?: true,
+  ) {
+    const session = auto
+      ? await sessionById(input.orgId, input.runId, input.sessionId)
+      : await authorizeControl(
+          input.orgId,
+          input.runId,
+          input.sessionId,
+          input.memberId,
+        );
+    if (!session) throw new ScreenRelayError('screen_not_found');
+    controllers.delete(session.sessionId);
+    controllers.delete(sessionKey(input.runId, session.kind));
+    const timer = lossTimers.get(session.sessionId);
+    if (timer !== undefined) clearTimer(timer);
+    lossTimers.delete(session.sessionId);
+    deps.sendToRunner(session.machineId, {
+      type: 'screen.control',
+      runId: input.runId,
+      sessionId: session.sessionId,
+      action: 'release',
+      memberId: input.memberId,
+    });
+    await announce(session, null, auto);
+    return { sessionId: session.sessionId };
+  }
+
+  async function input(args: {
+    orgId: string;
+    runId: string;
+    sessionId: string;
+    memberId: string;
+    input: Record<string, unknown>;
+  }) {
+    const session = await sessionById(args.orgId, args.runId, args.sessionId);
+    const controller = session ? controllers.get(session.sessionId) : undefined;
+    if (!session || controller?.memberId !== args.memberId)
+      throw new ScreenRelayError('no_control');
+    const body = args.input;
+    const kinds = ['mouse', 'key', 'scroll', 'text'];
+    const valid =
+      body &&
+      typeof body === 'object' &&
+      kinds.includes(String(body.kind)) &&
+      Object.keys(body).every((key) => INPUT_KEYS.includes(key)) &&
+      (body.text === undefined ||
+        (typeof body.text === 'string' && body.text.length <= 4000)) &&
+      (body.key === undefined ||
+        (typeof body.key === 'string' && body.key.length <= 64));
+    if (!valid) {
+      // Sigilo: o registro leva só o tipo e o tamanho, nunca o conteúdo.
+      log('invalid_input', {
+        kind: typeof body?.kind === 'string' ? body.kind : null,
+        size: JSON.stringify(body ?? null).length,
+      });
+      throw new ScreenRelayError('invalid_input');
+    }
+    const t = now();
+    const window = inputWindow.get(session.sessionId);
+    if (!window || t - window.start >= 1000)
+      inputWindow.set(session.sessionId, { start: t, count: 1 });
+    else if (++window.count > MAX_INPUT_PER_SECOND)
+      throw new ScreenRelayError('rate_limited');
+    deps.sendToRunner(session.machineId, {
+      type: 'screen.input',
+      runId: args.runId,
+      ...body,
+    });
+  }
+
+  /** Perder o WebSocket do controlador por 30 s devolve o controle (R11b). */
+  function socketClosed(socket: Socket) {
+    const closed = unsubscribe(socket);
+    for (const sub of closed) {
+      for (const [sessionId, controller] of [...controllers.entries()]) {
+        if (
+          controller.memberId !== sub.memberId ||
+          controller.runId !== sub.runId
+        )
+          continue;
+        if (!bySessionId(sessionId)) continue;
+        if (lossTimers.has(sessionId)) continue;
+        const handle = setTimer(() => {
+          lossTimers.delete(sessionId);
+          const current = controllers.get(sessionId);
+          if (current?.memberId !== sub.memberId) return;
+          void release(
+            {
+              orgId: sub.orgId,
+              runId: sub.runId,
+              sessionId,
+              memberId: sub.memberId,
+            },
+            true,
+          ).catch(() => {});
+        }, CONTROL_LOSS_MS);
+        lossTimers.set(sessionId, handle);
+      }
+    }
+  }
+
+  function controllerOf(sessionId: string) {
+    return controllers.get(sessionId)?.memberId ?? null;
+  }
+  /** O controle some junto com a sessão (fim, Parar, desligar). */
+  function sessionEnded(runId: string, kind: Kind) {
+    const entry = sessions.get(sessionKey(runId, kind));
+    if (entry) {
+      controllers.delete(entry.sessionId);
+      const timer = lossTimers.get(entry.sessionId);
+      if (timer !== undefined) clearTimer(timer);
+      lossTimers.delete(entry.sessionId);
+      inputWindow.delete(entry.sessionId);
+    }
+    controllers.delete(sessionKey(runId, kind));
+    sessions.delete(sessionKey(runId, kind));
+  }
+  function registerSession(
+    orgId: string,
+    runId: string,
+    kind: Kind,
+    ref: SessionRef,
+  ) {
+    sessions.set(sessionKey(runId, kind), { ...ref, orgId, runId, kind });
+  }
+
+  return {
+    subscribe,
+    unsubscribe,
+    onFrame,
+    take,
+    release: (input: Parameters<typeof release>[0]) => release(input),
+    input,
+    socketClosed,
+    controllerOf,
+    sessionEnded,
+    registerSession,
+  };
+}
+export type ScreenRelay = ReturnType<typeof createScreenRelay>;

@@ -857,6 +857,7 @@ func (m *desktopManager) storeEvidence(c desktopCall, data []byte) int {
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		return 0
 	}
+	m.opts.Emit(evidenceUploadOut{Type: "evidence.upload", RunID: c.RunID, Seq: seq, Kind: "desktop", Mime: "image/jpeg", Data: base64.StdEncoding.EncodeToString(data)})
 	return seq
 }
 

@@ -122,3 +122,18 @@ evidência do navegador.
 | A31 | Catálogo sem Playwright; `preset_key` nulo | `passo10.test.ts` "A31", `engine catalog.test.ts`, `screen-routes.test.ts` "A31" |
 | A32 | Migrações aditivas sobre base do passo 9 | `passo10.test.ts` "A32" |
 | A33/A33b/A33c | Evidência e limites; máquina ocupada na decisão → 409; sessão criada em `screen.started` | `screen.test.ts` "A33", `gateway/screen.test.ts` "A33b", `hub.screen.test.ts` "A33c" |
+
+## Notas de implementação (ajustes feitos durante a fatia)
+
+- Acréscimos aditivos à migração além de A32: `machines.capabilities`, `run_human_help`, `approvals.system_reason`
+  (motivo do cancelamento pelo sistema, entregue como "Cancelado: <motivo>.") e `run_evidence.seq`.
+- Arquivo de evidência no servidor: `EVIDENCE_DIR/<orgId>/<runId>/<kind>-<seq>.jpg` (o contrato dizia `<seq>.jpg`; as
+  numerações de navegador e desktop são independentes).
+- Sufixo público (`invalid_domain`): dependência `tldts` (Public Suffix List completa, inclui `github.io`).
+- Hora de "válida até" na linha de retomada do desktop usa `America/Sao_Paulo`.
+- Turnos `verify` não recebem navegador nem desktop (o hub completa `enabled:false`).
+- Eventos de realtime viajam como `screen.event` (`browser|desktop.session.started|ended`, `browser.help.requested|
+  resolved`, `screen.control.changed`, `screen.permissions.changed`); `desktop.*` e permissões vão a toda a organização
+  (a barra fixa aparece em todas as telas), os demais à conversa/tarefa da execução.
+- Adiado: `mcp.result.images` (a imagem chega por `evidence.upload`), `approvedApps` preenchido, pasta de evidência
+  por tarefa em `turn.addDirs` do verificador, limite de `screen.input` entre processos, UI (fatia 04).

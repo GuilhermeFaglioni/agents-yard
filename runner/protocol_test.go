@@ -18,7 +18,7 @@ func TestA13GoV10FramesMatchProtocolSchema(t *testing.T) {
 		value any
 		keys  []string
 	}{
-		{"hello", helloFrame{Type: "hello", Token: "secret", ProtocolVersion: protocolVersion, OS: "darwin", Arch: "arm64", RunnerVersion: "test", Executors: helloExecutors(executorInfo{Available: true, Version: stringPtr("2.1.323")})}, []string{"type", "token", "protocolVersion", "os", "arch", "runnerVersion", "executors"}},
+		{"hello", helloFrame{Type: "hello", Token: "secret", ProtocolVersion: protocolVersion, OS: "darwin", Arch: "arm64", RunnerVersion: "test", Executors: helloExecutors(executorInfo{Available: true, Version: stringPtr("2.1.323")})}, []string{"type", "token", "protocolVersion", "os", "arch", "runnerVersion", "executors", "capabilities"}},
 		{"welcome", welcomeFrame{Type: "welcome", ProtocolVersion: protocolVersion, MachineID: "machine-1"}, []string{"type", "protocolVersion", "machineId"}},
 		{"ping", pingFrame{Type: "ping", Ts: 1}, []string{"type", "ts"}},
 		{"pong", pongFrame{Type: "pong", Ts: 1}, []string{"type", "ts"}},

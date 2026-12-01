@@ -87,6 +87,9 @@ export type AgentDTO = {
   effort: Effort | null;
   defaultFollowUp: 'live' | 'checkups' | 'result_only';
   defaultFollowUpInterval: 5 | 15 | 30 | 60;
+  /** Passo 10: o dono liga navegador e desktop por agente (padrão desligado). */
+  browserEnabled?: boolean;
+  desktopEnabled?: boolean;
   role: 'agent' | 'workspace_bot';
   avatar: unknown | null;
   machineId: string | null;
@@ -373,10 +376,11 @@ export type RunDTO = {
     | 'waiting_approval'
     | 'waiting_input'
     | 'waiting_agents'
+    | 'waiting_human'
     | 'done'
     | 'failed'
     | 'canceled';
-  errorCode: BrainErrorCode | 'stale' | null;
+  errorCode: BrainErrorCode | 'stale' | 'help_timeout' | null;
   reason:
     | 'mention'
     | 'chief'

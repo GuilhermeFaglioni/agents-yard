@@ -17,8 +17,9 @@
     "@agents-yard/ui": "workspace:*",
     "better-auth": "^1.4.9",
     "drizzle-orm": "^0.44.7",
-    "hono": "^4.10.6",
     "graphile-worker": "^0.18.0",
+    "hono": "^4.10.6",
+    "tldts": "^7.6.4",
     "zod": "^4.1.12"
   },
   "devDependencies": {

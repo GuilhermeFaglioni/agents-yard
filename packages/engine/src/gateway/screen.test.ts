@@ -83,7 +83,7 @@ const one = async <T>(p: Promise<T[]>) => {
 it('A23: desktop_session nasce pendente, só do dono, expira em 10 min e trunca requestedReason', async () => {
   const f = await createEngineFixture();
   try {
-    const { gateway, now } = await setup(f);
+    const { gateway, now } = await setup(f, { desktop: true, browser: true });
     const ctx = await runCtx(f);
     const long = `${'x'.repeat(250)}\u0007​ fim`;
     const res = await gateway.call(ctx, {
@@ -187,7 +187,7 @@ it('A25: desktop_request_session recusa máquina ocupada e agente desligado sem 
 it('A33b/A29: aprovar com máquina ocupada → 409 e denied; desktop desligado → desktop_disabled; revogação nega pendentes', async () => {
   const f = await createEngineFixture();
   try {
-    const { gateway, now } = await setup(f);
+    const { gateway, now } = await setup(f, { desktop: true, browser: true });
     const machineId = (await one(f.db.select().from(schema.machines))).id;
     const ctx = await runCtx(f, { status: 'running' });
     await gateway.call(ctx, { name: 'yard_request_approval', input: { tool_name: 'desktop_session', input: { requestedReason: 'a' } } });

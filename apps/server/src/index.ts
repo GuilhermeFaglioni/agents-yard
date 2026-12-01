@@ -1,22 +1,25 @@
 import { createHash } from 'node:crypto';
-import { resolve, sep } from 'node:path';
-import { db, pool, schema } from '@agents-yard/db';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { dirname, resolve, sep } from 'node:path';
+import { db, newId, pool, schema } from '@agents-yard/db';
 import {
   createEngine,
   createGraphileQueue,
+  createScreenService,
   createToolGateway,
   GatewayError,
   graphileTaskList,
 } from '@agents-yard/engine';
-import { eq } from 'drizzle-orm';
+import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { run, runMigrations } from 'graphile-worker';
 import { createApp } from './app';
 import { createAuth } from './auth';
 import { env } from './env';
-import { createMachineHub } from './machines/hub';
+import { createMachineHub, type ScreenFrameSink } from './machines/hub';
 import { createRunnerBrain } from './machines/runner-brain';
 import { createBrowserRealtime } from './realtime/browser';
 import { createEngineEvents, createPgEventBus } from './realtime/events';
+import { createScreenRelay } from './screen/relay';
 import { startServerRuntime } from './runtime';
 import { createServer } from './server';
 
@@ -65,6 +68,22 @@ const gateway = createToolGateway({
         return eventBus.publish(event);
       if (event.type === 'channel.created' || event.type === 'message.created')
         return eventBus.publish(event);
+      if (event.type === 'screen.event') {
+        await eventBus.publish(event);
+        if (event.event.type === 'browser.help.resolved') {
+          const [agent] = await db
+            .select({ machineId: schema.agents.machineId })
+            .from(schema.agents)
+            .where(eq(schema.agents.id, event.event.agentId));
+          if (agent?.machineId)
+            hub.sendToMachine(agent.machineId, {
+              type: 'browser.help.resolved',
+              runId: event.event.runId,
+              outcome: event.event.outcome,
+            });
+        }
+        return;
+      }
       if (event.type === 'mcp_oauth.updated') return eventBus.publish(event);
       if (event.type === 'agent.rule.updated') return eventBus.publish(event);
       await eventBus.publish({
@@ -87,8 +106,145 @@ const gateway = createToolGateway({
     },
   },
 });
+const evidenceDir = resolve(env.EVIDENCE_DIR);
+const screenService = createScreenService({
+  db,
+  publish: (event) => eventBus.publish({ type: 'screen.event', orgId: event.orgId, event }),
+  denyApprovals: (orgId, runId, reason) =>
+    gateway.denyScreenApprovals(orgId, runId, reason),
+  evidence: {
+    dir: evidenceDir,
+    write: async (path, bytes) => {
+      await mkdir(dirname(path), { recursive: true });
+      await writeFile(path, bytes);
+    },
+    read: async (path) => new Uint8Array(await readFile(path)),
+    remove: async (path) => {
+      await rm(path, { force: true });
+    },
+  },
+  onEnded: (info) => {
+    screenRelay.sessionEnded(info.runId, info.kind);
+    const reason = (
+      { expired: 'expired', run_ended: 'run_ended', stopped_by_user: 'stopped_by_user', disabled: 'disabled' } as Record<string, string>
+    )[info.endReason];
+    // Só as razões originadas no servidor vão ao runner; as do runner ele já conhece.
+    if (reason)
+      hub.sendToMachine(info.machineId, {
+        type: 'screen.stop',
+        runId: info.runId,
+        sessionKind: info.kind,
+        reason,
+      });
+  },
+});
+const screenRelay = createScreenRelay({
+  sendToRunner: (machineId, frame) => hub.sendToMachine(machineId, frame),
+  viewer: async (orgId, runId, memberId) => {
+    const roles = await screenService.viewerRoles(orgId, runId, memberId);
+    return { canSee: roles.canSee, isOwner: roles.isOwner, isStarter: roles.isStarter };
+  },
+  findSession: async (orgId, runId, kind) => {
+    const [row] = await db
+      .select({ sessionId: schema.screenSessions.id, machineId: schema.screenSessions.machineId })
+      .from(schema.screenSessions)
+      .where(
+        and(
+          eq(schema.screenSessions.orgId, orgId),
+          eq(schema.screenSessions.runId, runId),
+          eq(schema.screenSessions.kind, kind),
+          isNull(schema.screenSessions.endedAt),
+        ),
+      );
+    return row ?? null;
+  },
+  publish: (event) => eventBus.publish({ type: 'screen.event', orgId: event.orgId, event }),
+  // Sigilo: o relay só registra metadados (nunca `text`/`key`).
+  log: (name, meta) => console.warn(name, meta),
+});
+const screenSink: ScreenFrameSink = {
+  async started(ctx, frame) {
+    const [run] = await db
+      .select({ agentId: schema.agentRuns.agentId })
+      .from(schema.agentRuns)
+      .where(and(eq(schema.agentRuns.id, frame.runId), eq(schema.agentRuns.orgId, ctx.orgId)));
+    if (!run || run.agentId !== frame.agentId) return;
+    const session = await screenService.ensureBrowserSession({
+      orgId: ctx.orgId,
+      runId: frame.runId,
+      agentId: frame.agentId,
+      machineId: ctx.machineId,
+    });
+    screenRelay.registerSession(ctx.orgId, frame.runId, 'browser', {
+      sessionId: session.sessionId,
+      machineId: ctx.machineId,
+    });
+  },
+  async ended(ctx, frame) {
+    const [row] = await db
+      .select({ id: schema.screenSessions.id })
+      .from(schema.screenSessions)
+      .where(
+        and(
+          eq(schema.screenSessions.orgId, ctx.orgId),
+          eq(schema.screenSessions.runId, frame.runId),
+          eq(schema.screenSessions.kind, frame.sessionKind),
+          eq(schema.screenSessions.machineId, ctx.machineId),
+          isNull(schema.screenSessions.endedAt),
+        ),
+      );
+    if (!row) return;
+    await screenService.endSession({
+      orgId: ctx.orgId,
+      sessionId: row.id,
+      reason: frame.reason as never,
+    });
+  },
+  frame: (ctx, frame) => screenRelay.onFrame(ctx, frame as never),
+  controlAck: () => {},
+  async permissions(ctx, frame) {
+    await eventBus.publish({
+      type: 'screen.event',
+      orgId: ctx.orgId,
+      event: { type: 'screen.permissions.changed', orgId: ctx.orgId, machineId: ctx.machineId },
+    });
+    if (frame.accessibility === 'granted' && frame.screenRecording === 'granted') return;
+    // Permissão revogada: as aprovações de desktop pendentes dos agentes desta máquina morrem.
+    const pending = await db
+      .select({ runId: schema.approvals.runId })
+      .from(schema.approvals)
+      .innerJoin(schema.agents, eq(schema.agents.id, schema.approvals.agentId))
+      .where(
+        and(
+          eq(schema.approvals.orgId, ctx.orgId),
+          eq(schema.agents.machineId, ctx.machineId),
+          eq(schema.approvals.status, 'pending'),
+          inArray(schema.approvals.toolName, ['desktop_session', 'desktop_dangerous']),
+        ),
+      );
+    for (const runId of new Set(pending.map((p) => p.runId)))
+      await gateway.denyScreenApprovals(ctx.orgId, runId, 'permissions_revoked');
+  },
+  async evidenceUpload(ctx, frame) {
+    const [run] = await db
+      .select({ agentId: schema.agentRuns.agentId })
+      .from(schema.agentRuns)
+      .where(and(eq(schema.agentRuns.id, frame.runId), eq(schema.agentRuns.orgId, ctx.orgId)));
+    if (!run) return { ok: false, code: 'not_found' };
+    return screenService.storeEvidence({
+      orgId: ctx.orgId,
+      runId: frame.runId,
+      agentId: run.agentId,
+      kind: frame.kind,
+      seq: frame.seq,
+      mime: frame.mime,
+      data: frame.data,
+    });
+  },
+};
 hub = createMachineHub({
   db,
+  screen: screenSink,
   publishEvent: (event) => eventBus.publish(event),
   cliAuthorize: async (request, turn) => {
     const ctx = turn.turnCtx;
@@ -198,7 +354,13 @@ const engine = createEngine({
     },
   ),
 });
-realtime = createBrowserRealtime({ db, auth, engine, eventBus });
+realtime = createBrowserRealtime({
+  db,
+  auth,
+  engine,
+  eventBus,
+  screen: screenRelay,
+});
 const app = createApp({
   db,
   auth,
@@ -206,6 +368,17 @@ const app = createApp({
   eventBus,
   fileOperation: hub.fileOperation,
   cliCheck: hub.cliCheck,
+  screen: {
+    service: screenService,
+    relay: screenRelay,
+    hub,
+    gateway,
+    cancelRun: (runId) => engine.cancelRun(runId),
+    publish: (event) => eventBus.publish(event),
+    rememberProfileDeletion: async (orgId, machineId, agentId) => {
+      await db.insert(schema.profileDeletions).values({ id: newId(), orgId, machineId, agentId });
+    },
+  },
   trustedOrigins,
 });
 if (env.NODE_ENV === 'production' && !process.env.TRUSTED_PROXY?.trim())
@@ -239,7 +412,15 @@ const runtime = await startServerRuntime({
       noHandleSignals: true,
     }),
   recoverStaleRuns: engine.recoverStaleRuns,
-  expirePending: gateway.expirePending,
+  expirePending: async () => {
+    await gateway.expirePending();
+    await gateway.expireHelps();
+    await screenService.purgeEvidence();
+  },
+  sweepScreens: async () => {
+    await screenService.sweep();
+    await gateway.expireHelps();
+  },
   serve: () => Bun.serve({ port: env.PORT, ...composed }),
   closeBrowser: () => realtime.closeAll(),
   closeDatabase: () => pool.end(),

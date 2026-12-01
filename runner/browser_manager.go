@@ -293,6 +293,7 @@ func (m *browserManager) acquire(c browserCall, open bool) (*browserState, *tool
 			return nil, fail
 		}
 		m.configure(st, c)
+		m.opts.Emit(screenStartedOut{Type: "screen.started", RunID: st.runID, AgentID: st.agentID, SessionKind: "browser", StartedAt: m.opts.Now().UTC().Format(time.RFC3339)})
 		return st, nil
 	}
 }
@@ -769,6 +770,7 @@ func (m *browserManager) toolScreenshot(ctx context.Context, st *browserState, a
 			note += " Falha ao gravar a evidência local."
 		}
 	}
+	m.opts.Emit(evidenceUploadOut{Type: "evidence.upload", RunID: st.runID, Seq: seq, Kind: "browser", Mime: "image/jpeg", Data: base64.StdEncoding.EncodeToString(data)})
 	return toolResult{Content: []contentBlock{
 		{Type: "text", Text: note},
 		{Type: "image", Data: base64.StdEncoding.EncodeToString(data), MimeType: "image/jpeg"},

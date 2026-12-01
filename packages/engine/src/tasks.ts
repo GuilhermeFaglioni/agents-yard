@@ -708,6 +708,7 @@ export async function publishTaskCheckup(
         'waiting_approval',
         'waiting_input',
         'waiting_agents',
+        'waiting_human',
       ].includes(run.status)
     )
       return null;
@@ -3073,6 +3074,7 @@ const activeRunStatuses = [
   'waiting_approval',
   'waiting_input',
   'waiting_agents',
+  'waiting_human',
 ] as const;
 
 type TaskRow = typeof schema.tasks.$inferSelect;

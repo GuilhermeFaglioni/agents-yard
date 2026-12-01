@@ -304,8 +304,10 @@ describe('adicionar MCP', () => {
     } as ChatApi;
     view(failing);
     fireEvent.click(
-      within(await cardOf('linear-mcp')).getByText(T('connActAdd')),
+      within(await cardOf('context7-mcp')).getByText(T('connActAdd')),
     );
+    const dlg = await screen.findByRole('dialog');
+    fireEvent.click(within(dlg).getByRole('button', { name: T('connActAdd') }));
     expect(await screen.findByText(T('connAlreadyInstalled'))).toBeTruthy();
   });
 });

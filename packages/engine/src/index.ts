@@ -213,6 +213,21 @@ export {
   GatewayError,
 } from './gateway/gateway';
 export { actionHash } from './gateway/hash';
+export type {
+  EndReason,
+  MachineCapabilities,
+  ScreenEvent,
+  ScreenService,
+  Validity,
+} from './screen';
+export {
+  BROWSER_PROMPT,
+  buildScreenTurn,
+  createScreenService,
+  desktopReady,
+  EVIDENCE_LIMITS,
+  ScreenError,
+} from './screen';
 export type { Decision, Evaluation } from './gateway/policy';
 export { evaluate } from './gateway/policy';
 export type { EngineJob, JobQueue, Tx } from './queue';

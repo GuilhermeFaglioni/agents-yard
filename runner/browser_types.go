@@ -187,6 +187,25 @@ type screenFrameOut struct {
 	Placeholder string `json:"placeholder,omitempty"`
 }
 
+// screenStartedOut avisa o servidor que a sessão de navegador abriu (`screen.started`, protocolo v11).
+type screenStartedOut struct {
+	Type        string `json:"type"`
+	RunID       string `json:"runId"`
+	AgentID     string `json:"agentId"`
+	SessionKind string `json:"sessionKind"`
+	StartedAt   string `json:"startedAt"`
+}
+
+// evidenceUploadOut leva o JPEG da evidência ao servidor (`evidence.upload`).
+type evidenceUploadOut struct {
+	Type  string `json:"type"`
+	RunID string `json:"runId"`
+	Seq   int    `json:"seq"`
+	Kind  string `json:"kind"`
+	Mime  string `json:"mime"`
+	Data  string `json:"data"`
+}
+
 type screenEndedOut struct {
 	Type        string `json:"type"`
 	RunID       string `json:"runId"`
