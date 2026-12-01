@@ -457,3 +457,11 @@ it('rev 21: o log de entrada inválida só leva tipos conhecidos', async () => {
   ).rejects.toMatchObject({ code: 'invalid_input' });
   expect(JSON.stringify(logs)).not.toContain('SENHA-123');
 });
+
+it('N2: reconectar limpa o timer de devolução pendente do membro', async () => {
+  const { relay, timers } = harness();
+  await relay.take({ orgId: 'o1', runId: 'r1', sessionId: 'r1-browser', memberId: 'starter' });
+  expect(timers[0]?.cancelled).toBeFalsy();
+  await relay.subscribe({ orgId: 'o1', runId: 'r1', memberId: 'starter', socket: new Sock() });
+  expect(timers[0]?.cancelled).toBe(true);
+});

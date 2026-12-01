@@ -220,3 +220,22 @@ it('rev 10: falha em denyApprovals não impede encerrar a sessão', async () => 
     expect(events.some((e) => (e as { type: string }).type === 'desktop.session.ended')).toBe(true);
   } finally { await f.close(); }
 });
+
+it('N1: erro antes da gravação num reenvio não apaga o arquivo existente', async () => {
+  const f = await createEngineFixture();
+  try {
+    const { svc, writes } = await setup(f);
+    const runId = await makeRun(f);
+    const base = { orgId: f.orgId, runId, agentId: f.yardieId, kind: 'browser' as const, seq: 1, mime: 'image/jpeg', data: jpg('a') };
+    expect((await svc.storeEvidence(base)).ok).toBe(true);
+    const removed: string[] = [];
+    const broken = Object.create(f.db);
+    broken.transaction = async () => {
+      throw new Error('lock timeout');
+    };
+    const flaky = createScreenService({ db: broken, evidence: { dir: '/evidence', write: async () => {}, remove: async (p) => void removed.push(p) } });
+    expect((await flaky.storeEvidence(base)).ok).toBe(false);
+    expect(removed).toEqual([]);
+    expect(writes.size).toBe(1);
+  } finally { await f.close(); }
+});

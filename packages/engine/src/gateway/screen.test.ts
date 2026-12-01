@@ -376,3 +376,14 @@ it('rev deferred: approvedApps traz o bundleId das aprovações de app aprovadas
     expect(turn.desktop.session?.approvedApps).toEqual(['com.apple.Notes']);
   } finally { await f.close(); }
 });
+
+it('N4: o detalhe da aprovação de app mostra o bundleId', async () => {
+  const f = await createEngineFixture();
+  try {
+    const { gateway } = await setup(f);
+    const ctx = await runCtx(f);
+    await gateway.call(ctx, { name: 'yard_request_approval', input: { tool_name: 'desktop_dangerous', input: { action: 'app', summary: 'Abrir Notas', bundleId: 'com.apple.Notes' } } });
+    const row = await one(f.db.select().from(schema.approvals).where(eq(schema.approvals.runId, ctx.runId)));
+    expect(row.detail).toContain('com.apple.Notes');
+  } finally { await f.close(); }
+});

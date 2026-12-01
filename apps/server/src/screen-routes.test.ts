@@ -29,6 +29,7 @@ async function fixture() {
   const engine = createEngine({ db, queue, brainFor: () => ({ kind: 'claude_code' as const, async *run() {} }), events: createEngineEvents(eventBus, () => {}) });
   const gateway = createToolGateway({ db, queue, events: { publish() {} } });
   const sent: Array<[string, Record<string, unknown>]> = [];
+  const published: Array<{ type: string; event: Record<string, unknown> }> = [];
   const profileDeletes: Array<{ resolve: (v: { ok: boolean }) => void }> = [];
   const hub = {
     online: true,
@@ -58,7 +59,7 @@ async function fixture() {
   relayRef.current = relay;
   const app = createApp({
     db, auth, engine: { ...engine, gateway }, eventBus,
-    screen: { service, relay, hub, gateway },
+    screen: { service, relay, hub, gateway, publish: (e) => void published.push(e) },
     trustedOrigins: ['http://localhost:3000'],
   });
   const owner = await createTestSession(db);
@@ -87,7 +88,7 @@ async function fixture() {
       headers: { cookie: who.cookie, origin: 'http://localhost:3000', 'content-type': 'application/json' },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
-  return { db, app, owner, member, orgId, ownerMemberId, memberMemberId, channelId, machineId, agentId, call, sent, hub, profileDeletes, service, gateway };
+  return { published, db, app, owner, member, orgId, ownerMemberId, memberMemberId, channelId, machineId, agentId, call, sent, hub, profileDeletes, service, gateway };
 }
 
 it('A22: config do agente: GET para membros, PATCH/PUT/reset só do dono', async () => {
@@ -287,4 +288,15 @@ it('rev 17: excluir o agente nega as aprovações de desktop pendentes', async (
   expect(res.status).toBe(204);
   const [approval] = await f.db.select().from(schema.approvals);
   expect(approval?.status).toBe('denied');
+});
+
+it('N5: recusa do runner no reset do perfil vira evento de realtime', async () => {
+  const f = await fixture();
+  const url = `/agents/${f.agentId}/browser-desktop/browser-profile/reset`;
+  expect((await f.call(f.owner, 'POST', url)).status).toBe(202);
+  f.profileDeletes[0]?.resolve({ ok: false, code: 'session_active' } as never);
+  for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 0));
+  expect(f.published.find((e) => e.event.type === 'browser.profile.reset')?.event).toMatchObject({ agentId: f.agentId, ok: false, code: 'session_active' });
+  const [agent] = await f.db.select().from(schema.agents).where(eq(schema.agents.id, f.agentId));
+  expect(agent?.browserProfileResetAt).toBeNull();
 });

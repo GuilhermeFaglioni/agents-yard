@@ -75,3 +75,16 @@ func TestReview_DockClickOmitsBundleID(t *testing.T) {
 		t.Fatalf("Dock não informa bundleId: %v", h.asked[0])
 	}
 }
+
+func TestN3_IDNHostIsPunycodeBeforeMatching(t *testing.T) {
+	cfg := browserTurnWire{Enabled: true, Domains: []browserDomain{{Domain: "xn--bcher-kva.exemplo.com"}}}
+	if v := decideNav("https://bücher.exemplo.com/a", cfg, nil); v.Kind != "allow" {
+		t.Fatalf("IDN deve casar pelo punycode: %+v", v)
+	}
+	if got := hostOf("https://Bücher.Exemplo.com/"); got != "xn--bcher-kva.exemplo.com" {
+		t.Fatalf("hostOf: %q", got)
+	}
+	if !domainMatches("bücher.exemplo.com", "exemplo.com") {
+		t.Fatal("domainMatches deve normalizar")
+	}
+}
