@@ -39,6 +39,7 @@ type fakeDesktop struct {
 	released  int
 	focusN    int
 	typeHook  func(ctx context.Context) error // bloqueia a digitação (teste de Parar)
+	clickErr  error
 }
 
 type fakeClick struct {
@@ -110,9 +111,12 @@ func (d *fakeDesktop) Focus() FocusInfo {
 func (d *fakeDesktop) setFocus(f FocusInfo) { d.mu.Lock(); d.focus = f; d.mu.Unlock() }
 func (d *fakeDesktop) Click(ctx context.Context, x, y float64, button string) error {
 	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.clickErr != nil {
+		return d.clickErr
+	}
 	d.clicks = append(d.clicks, fakeClick{x, y, button})
 	d.events = append(d.events, "click")
-	d.mu.Unlock()
 	return nil
 }
 func (d *fakeDesktop) Type(ctx context.Context, text string) error {

@@ -731,3 +731,23 @@ func TestA20_OneSessionPerMachine(t *testing.T) {
 		t.Fatalf("máquina livre: %s", fmtCode(r))
 	}
 }
+
+func TestA14_DriverFatal(t *testing.T) {
+	h := newDesktopHarness(t)
+	c := h.deskCall("run1")
+	h.driver.mu.Lock()
+	h.driver.clickErr = testErr{}
+	h.driver.mu.Unlock()
+	if r := h.call(c, "desktop_click", map[string]any{"x": 1.0, "y": 1.0}); r.Code != "desktop_error" || len(h.ended()) != 0 {
+		t.Fatalf("falha comum não encerra a sessão: %s %+v", fmtCode(r), h.ended())
+	}
+	h.driver.mu.Lock()
+	h.driver.clickErr = errDesktopFatal
+	h.driver.mu.Unlock()
+	if r := h.call(c, "desktop_click", map[string]any{"x": 1.0, "y": 1.0}); r.Code != "desktop_error" {
+		t.Fatalf("fatal: %s", fmtCode(r))
+	}
+	if e := h.ended(); len(e) != 1 || e[0].Reason != "error" {
+		t.Fatalf("ended: %+v", e)
+	}
+}
