@@ -71,17 +71,20 @@ func (d *playwrightDriver) Shutdown() {
 }
 
 type pwSession struct {
-	bctx       playwright.BrowserContext
-	mu         sync.Mutex
-	page       playwright.Page
-	guard      func(string) NavVerdict
-	free       func(string) bool
-	armed      string
-	routeCh    chan struct{}
-	navSeen    int
-	inflight   int
-	redirectOK map[string]bool
-	blocked    *NavVerdict
+	bctx        playwright.BrowserContext
+	mu          sync.Mutex
+	page        playwright.Page
+	guard       func(string) NavVerdict
+	free        func(string) bool
+	armed       string
+	routeCh     chan struct{}
+	navSeen     int
+	inflight    int
+	redirectOK  map[string]int // 1 = navegação legítima (open/link), 2 = salto de redirecionamento validado
+	redirecting int
+	hops        int
+	lastStatus  int
+	blocked     *NavVerdict
 }
 
 func (d *playwrightDriver) Launch(ctx context.Context, opts LaunchOptions) (BrowserSession, error) {
@@ -237,8 +240,13 @@ func (s *pwSession) route(r playwright.Route) {
 		s.mu.Lock()
 		s.navSeen++
 		s.inflight++
-		in.RedirectOK = s.redirectOK[in.URL]
-		delete(s.redirectOK, in.URL)
+		key := normURL(in.URL)
+		kind := s.redirectOK[key]
+		delete(s.redirectOK, key)
+		in.RedirectOK = kind != 0
+		if kind == 2 && s.redirecting > 0 {
+			s.redirecting--
+		}
 		s.mu.Unlock()
 	}
 	v := decideRoute(in)
@@ -273,7 +281,30 @@ func (s *pwSession) route(r playwright.Route) {
 		s.followRedirect(r, req, in, resp, status, location)
 		return
 	}
+	s.mu.Lock()
+	s.hops, s.lastStatus = 0, status
+	s.mu.Unlock()
 	_ = r.Fulfill(playwright.RouteFulfillOptions{Response: resp})
+}
+
+func normURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return raw
+	}
+	u.Fragment = ""
+	return u.String()
+}
+
+const maxRedirectHops = 20
+
+// markRedirect (com s.mu) registra o destino de um salto já validado; o route o consome uma única vez.
+func (s *pwSession) markRedirect(dest string) {
+	if s.redirectOK == nil {
+		s.redirectOK = map[string]int{}
+	}
+	s.redirectOK[normURL(dest)] = 2
+	s.redirecting++
 }
 
 func (s *pwSession) block(v *NavVerdict) {
@@ -291,6 +322,18 @@ func (s *pwSession) block(v *NavVerdict) {
 
 // followRedirect valida o salto e o executa como uma NOVA navegação (que volta ao route), nunca dentro do Chromium.
 func (s *pwSession) followRedirect(r playwright.Route, req playwright.Request, in routeInput, resp playwright.APIResponse, status int, location string) {
+	s.mu.Lock()
+	s.hops++
+	tooMany := s.hops > maxRedirectHops
+	if tooMany {
+		s.hops = 0
+	}
+	s.mu.Unlock()
+	if tooMany {
+		s.block(&NavVerdict{Kind: "blocked", Code: "browser_url_blocked"})
+		_ = r.Fulfill(playwright.RouteFulfillOptions{Status: playwright.Int(204)})
+		return
+	}
 	s.mu.Lock()
 	red := redirectInput{Method: in.Method, Status: status, From: in.URL, Location: location, TopLevel: in.TopLevel, Guard: s.guard, SubmitFree: s.free, SubmitArmed: s.armed}
 	s.mu.Unlock()
@@ -311,7 +354,13 @@ func (s *pwSession) followRedirect(r playwright.Route, req playwright.Request, i
 		// 307/308 preservam o método e o corpo: reenvia como formulário (só application/x-www-form-urlencoded)
 		data, _ := req.PostData()
 		values, perr := url.ParseQuery(data)
-		if ct, _ := req.HeaderValue("content-type"); perr != nil || !strings.Contains(strings.ToLower(ct), "application/x-www-form-urlencoded") {
+		ct := ""
+		for k, v := range req.Headers() { // HeaderValue() bloqueia dentro do handler
+			if strings.EqualFold(k, "content-type") {
+				ct = v
+			}
+		}
+		if perr != nil || !strings.Contains(strings.ToLower(ct), "application/x-www-form-urlencoded") {
 			s.block(&NavVerdict{Kind: "blocked", Code: "browser_url_blocked"})
 			_ = r.Fulfill(playwright.RouteFulfillOptions{Status: playwright.Int(204)})
 			return
@@ -324,16 +373,14 @@ func (s *pwSession) followRedirect(r playwright.Route, req playwright.Request, i
 		}
 		s.mu.Lock()
 		s.armed = stripQuery(dest)
+		s.markRedirect(dest)
 		s.mu.Unlock()
 		body = fmt.Sprintf(`<!doctype html><meta charset="utf-8"><form id="f" method="POST" action="%s">%s</form><script>document.getElementById("f").submit()</script>`, html.EscapeString(dest), fields.String())
 	} else {
 		quoted, _ := json.Marshal(dest)
 		body = fmt.Sprintf(`<!doctype html><meta charset="utf-8"><script>location.replace(%s)</script>`, quoted)
 		s.mu.Lock()
-		if s.redirectOK == nil {
-			s.redirectOK = map[string]bool{}
-		}
-		s.redirectOK[dest] = true
+		s.markRedirect(dest)
 		s.mu.Unlock()
 	}
 	_ = r.Fulfill(playwright.RouteFulfillOptions{Status: playwright.Int(200), Headers: headers, Body: body})
@@ -363,6 +410,8 @@ func (s *pwSession) cur() playwright.Page {
 	return s.page
 }
 
+func (s *pwSession) TakePending() *NavVerdict { return s.takeBlocked() }
+
 func (s *pwSession) takeBlocked() *NavVerdict {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -377,7 +426,7 @@ func (s *pwSession) pageInfo(p playwright.Page, status int) PageInfo {
 }
 
 func (s *pwSession) Open(ctx context.Context, rawURL string, newTab bool) (ActionResult, error) {
-	s.takeBlocked()
+	s.resetNav()
 	p := s.cur()
 	if newTab {
 		np, err := s.bctx.NewPage()
@@ -389,23 +438,63 @@ func (s *pwSession) Open(ctx context.Context, rawURL string, newTab bool) (Actio
 		s.page = np
 		s.mu.Unlock()
 	}
+	key := normURL(rawURL)
 	s.mu.Lock()
 	if s.redirectOK == nil {
-		s.redirectOK = map[string]bool{}
+		s.redirectOK = map[string]int{}
 	}
-	s.redirectOK[rawURL] = true // navegação iniciada pelo runner (browser_open), não por script da página
+	s.redirectOK[key] = 1 // navegação iniciada pelo runner (browser_open), não por script da página
+	s.lastStatus = 0
 	s.mu.Unlock()
-	resp, err := p.Goto(rawURL, playwright.PageGotoOptions{Timeout: playwright.Float(30000), WaitUntil: playwright.WaitUntilStateDomcontentloaded})
+	defer func() {
+		s.mu.Lock()
+		if s.redirectOK[key] == 1 {
+			delete(s.redirectOK, key)
+		}
+		s.mu.Unlock()
+	}()
+	type gotoResult struct {
+		resp playwright.Response
+		err  error
+	}
+	done := make(chan gotoResult, 1)
+	go func() {
+		resp, err := p.Goto(rawURL, playwright.PageGotoOptions{Timeout: playwright.Float(30000), WaitUntil: playwright.WaitUntilStateDomcontentloaded})
+		done <- gotoResult{resp, err}
+	}()
+	var gr gotoResult
+wait:
+	for { // um bloqueio cancela a navegação: não espera o Goto expirar
+		select {
+		case gr = <-done:
+			break wait
+		case <-time.After(10 * time.Millisecond):
+			s.mu.Lock()
+			blocked := s.blocked != nil
+			s.mu.Unlock()
+			if blocked {
+				break wait
+			}
+		}
+	}
+	resp, err := gr.resp, gr.err
+	s.awaitRoute() // encadeamentos de redirecionamento continuam depois do primeiro documento
 	if b := s.takeBlocked(); b != nil {
 		return ActionResult{Blocked: b}, nil
 	}
 	if err != nil {
 		return ActionResult{}, err
 	}
+	_ = p.WaitForLoadState(playwright.PageWaitForLoadStateOptions{State: playwright.LoadStateDomcontentloaded, Timeout: playwright.Float(5000)})
 	status := 0
 	if resp != nil {
 		status = resp.Status()
 	}
+	s.mu.Lock()
+	if s.lastStatus != 0 {
+		status = s.lastStatus
+	}
+	s.mu.Unlock()
 	return ActionResult{Page: s.pageInfo(p, status)}, nil
 }
 
@@ -588,7 +677,7 @@ func (s *pwSession) decided() {
 
 func (s *pwSession) resetNav() {
 	s.mu.Lock()
-	s.navSeen, s.inflight = 0, 0
+	s.navSeen, s.inflight, s.redirecting, s.hops = 0, 0, 0, 0
 	s.mu.Unlock()
 }
 
@@ -598,11 +687,11 @@ func (s *pwSession) awaitRoute() {
 	start := time.Now()
 	for {
 		s.mu.Lock()
-		blocked, seen, inflight := s.blocked != nil, s.navSeen, s.inflight
+		blocked, seen, inflight, redirecting := s.blocked != nil, s.navSeen, s.inflight, s.redirecting > 0
 		s.mu.Unlock()
 		elapsed := time.Since(start)
 		switch {
-		case blocked, seen > 0 && inflight == 0, seen == 0 && elapsed >= 100*time.Millisecond, elapsed >= 15*time.Second:
+		case blocked, seen > 0 && inflight == 0 && !redirecting, seen == 0 && !redirecting && elapsed >= 100*time.Millisecond, elapsed >= 15*time.Second:
 			return
 		}
 		time.Sleep(5 * time.Millisecond)
@@ -618,7 +707,6 @@ func (s *pwSession) settle(p playwright.Page, status int) ActionResult {
 }
 
 func (s *pwSession) Click(ctx context.Context, t ClickTarget) (ActionResult, error) {
-	s.takeBlocked()
 	s.resetNav()
 	select {
 	case <-s.routeCh:
@@ -627,12 +715,20 @@ func (s *pwSession) Click(ctx context.Context, t ClickTarget) (ActionResult, err
 	p := s.cur()
 	var err error
 	if info, rerr := s.Resolve(ctx, t); rerr == nil && info.Tag == "a" && info.Href != "" {
-		s.mu.Lock() // clique em link com href: navegação do usuário, não envio de formulário
+		key := normURL(info.Href)
+		s.mu.Lock() // clique em link com href: navegação do usuário, só para este clique
 		if s.redirectOK == nil {
-			s.redirectOK = map[string]bool{}
+			s.redirectOK = map[string]int{}
 		}
-		s.redirectOK[info.Href] = true
+		s.redirectOK[key] = 1
 		s.mu.Unlock()
+		defer func() {
+			s.mu.Lock()
+			if s.redirectOK[key] == 1 {
+				delete(s.redirectOK, key)
+			}
+			s.mu.Unlock()
+		}()
 	}
 	switch {
 	case t.Ref != "":
@@ -655,7 +751,6 @@ func (s *pwSession) Click(ctx context.Context, t ClickTarget) (ActionResult, err
 }
 
 func (s *pwSession) Type(ctx context.Context, ref, text string, submit bool) (ActionResult, error) {
-	s.takeBlocked()
 	p := s.cur()
 	loc := p.Locator(refSelector(ref)).First()
 	if err := loc.Fill(strings.ReplaceAll(text, "\n", ""), playwright.LocatorFillOptions{Timeout: playwright.Float(10000)}); err != nil {

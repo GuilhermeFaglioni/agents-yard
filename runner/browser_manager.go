@@ -373,6 +373,19 @@ func (m *browserManager) Call(ctx context.Context, c browserCall, name string, a
 		st.sess.AllowSubmit(armed)
 	}
 	defer st.sess.AllowSubmit("")
+	if name != "browser_wait_human" {
+		// um bloqueio que ocorreu fora de uma chamada (meta refresh, timer) precisa chegar ao portão
+		if v := st.sess.TakePending(); v != nil {
+			if r := m.afterAction(ctx, c, st, ActionResult{Blocked: v}, approve); r.IsError {
+				if r.Code == "approval_pending" {
+					m.mu.Lock()
+					st.setFreeze("approval", m.opts.Now())
+					m.mu.Unlock()
+				}
+				return r
+			}
+		}
+	}
 	var res toolResult
 	switch name {
 	case "browser_open":

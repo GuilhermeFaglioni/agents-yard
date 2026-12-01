@@ -150,6 +150,8 @@ type BrowserSession interface {
 	SetNavGuard(func(rawURL string) NavVerdict)
 	// SetSubmitPolicy informa se um destino tem "ações livres"; AllowSubmit arma a liberação de POST de navegação.
 	SetSubmitPolicy(free func(rawURL string) bool)
+	// TakePending devolve (e limpa) um bloqueio assíncrono ainda não tratado (meta refresh, location por timer).
+	TakePending() *NavVerdict
 	AllowSubmit(dest string) // arma UM destino (URL sem query); "" desarma
 	Open(ctx context.Context, rawURL string, newTab bool) (ActionResult, error)
 	Resolve(ctx context.Context, target ClickTarget) (ElementInfo, error)
