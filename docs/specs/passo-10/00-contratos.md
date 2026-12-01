@@ -188,12 +188,22 @@ inclui as `browser_*` **somente quando `turn.browser.enabled`**; sem isso a cham
 7. **Todo POST de navegação, em qualquer frame** (inclui `form.submit()` por JS e envio dentro de iframe), é
 abortado no runner e pede `browser_submit` salvo domínio com "ações livres"; o clique por `x,y` resolve o
 elemento atravessando iframes e shadow DOM e, se não conseguir resolver, **trata como envio** (fail-closed);
-8. **A aprovação de envio vale para um destino**: o runner arma a URL do `formAction` sem query e libera **um** POST
+8. **Redirecionamentos HTTP (3xx):** o Chromium segue o 3xx sem passar o salto pelo `route`, então o runner busca
+toda navegação com `route.Fetch` (sem seguir redirecionamento, pelo proxy SSRF), valida o `Location` (domínio da
+lista para navegação de topo; `307/308` com corpo só para o destino armado ou domínio livre) e o executa como
+**nova navegação** (volta ao `route`), nunca dentro do Chromium. Vale para HTTP e HTTPS. `307/308` com corpo é
+reenviado como formulário e só para `application/x-www-form-urlencoded`; outros tipos são recusados.
+Pop-ups seguem o mesmo `route` (contexto inteiro). **GET com query disparado por script** (sem ser `browser_open`
+nem clique em link) conta como envio e pede `browser_submit`; o limite de query de 512 continua;
+9. **Risco aceito (fetch/XHR):** requisições `fetch`/XHR e subrecursos a domínios fora da lista não passam pelo
+guarda de domínio (só pelo proxy SSRF); o vazamento por eles é mitigado pelos limites de URL e pelo sigilo do
+contexto, como já descrito no item 6;
+10. **A aprovação de envio vale para um destino**: o runner arma a URL do `formAction` sem query e libera **um** POST
 cuja URL sem query seja igual; qualquer outro destino (outro caminho ou domínio, inclusive em subframe) volta a
 pedir `browser_submit`. O bloqueio responde 204 e mantém o documento atual (nada de `chrome-error`);
-9. **Resíduo aceito (B10):** a conferência do alvo e o clique não são atômicos num único `evaluate`; o POST
+11. **Resíduo aceito (B10):** a conferência do alvo e o clique não são atômicos num único `evaluate`; o POST
 amarrado ao destino e a conferência dupla reduzem a janela;
-10. o texto da página nunca altera a lista nem as permissões (R10). A aprovação mostra domínio e caminho, sem query.
+12. o texto da página nunca altera a lista nem as permissões (R10). A aprovação mostra domínio e caminho, sem query.
 
 **R6b — Imagens ao modelo.** `browser_screenshot` e `desktop_screenshot` voltam como **blocos de imagem MCP**
 `{type:'image', data:<base64>, mimeType:'image/jpeg'}`. `runner/mcp.go` hoje converte `content` string em um

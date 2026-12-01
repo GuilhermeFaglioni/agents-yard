@@ -16,7 +16,9 @@ import (
 // ---- unidade: política de redirecionamento e GET suspeito ----
 
 func TestRD_DecideRedirect(t *testing.T) {
-	guard := func(raw string) NavVerdict { return decideNav(raw, browserTurnWire{Domains: []browserDomain{{Domain: "exemplo.com"}}}, nil) }
+	guard := func(raw string) NavVerdict {
+		return decideNav(raw, browserTurnWire{Domains: []browserDomain{{Domain: "exemplo.com"}}}, nil)
+	}
 	cases := []struct {
 		name    string
 		in      redirectInput

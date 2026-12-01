@@ -104,6 +104,7 @@ type ElementInfo struct {
 	InForm     bool     `json:"inForm"`
 	FormAction string   `json:"formAction"`
 	FieldNames []string `json:"fields"`
+	Href       string   `json:"href"`
 }
 
 type A11yNode struct {
@@ -140,8 +141,9 @@ type ScreenInput struct {
 }
 
 type LaunchOptions struct {
-	ProfileDir string
-	ProxyURL   string
+	ProfileDir  string
+	ProxyURL    string
+	InsecureTLS bool // só testes (certificado autoassinado)
 }
 
 type BrowserSession interface {

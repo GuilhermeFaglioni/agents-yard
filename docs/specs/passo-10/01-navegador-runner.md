@@ -101,6 +101,12 @@ não confiável, produz frames ao vivo e fecha a sessão por ociosidade.
   Type com envio esperam até 300 ms pela decisão da rota; página em `chrome-error` vira `browser_navigation_failed`.
   `screen.stop` e `browser.profile.delete` saem da goroutine de leitura. NAT64 vale pelo IPv4 embutido.
 
+- **R18 (3ª revisão) Redirecionamentos.** Toda navegação é buscada com `route.Fetch` sem seguir 3xx; cada salto é
+  validado (`decideRedirect`) e refeito como nova navegação; `307/308` com corpo exigem destino armado. GET com
+  query por script vale como envio. `browser_open` e clique em link marcam o destino como navegação legítima. O
+  runner espera o veredito das requisições de navegação da ação (contador por navegação), com janela de 100 ms
+  quando nada navega. E2E reais para 302/307/308 em HTTP e HTTPS.
+
 ## Notas de implementação e pendências para a fatia 03
 
 - `PROTOCOL_VERSION` continua 10 no runner e `hello.capabilities` não é enviado (fatia 03).

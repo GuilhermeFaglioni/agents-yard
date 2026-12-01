@@ -26,6 +26,7 @@ type browserManagerOptions struct {
 	AllowLoopback bool // só testes com Chromium real
 	Lookup        lookupFunc
 	Dial          dialFunc
+	InsecureTLS   bool
 }
 
 type helpState struct {
@@ -310,7 +311,7 @@ func (m *browserManager) launch(st *browserState, c browserCall) *toolResult {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	sess, err := m.opts.Driver.Launch(ctx, LaunchOptions{ProfileDir: m.ProfileDir(c.OrgID, c.AgentID), ProxyURL: proxyURL})
+	sess, err := m.opts.Driver.Launch(ctx, LaunchOptions{ProfileDir: m.ProfileDir(c.OrgID, c.AgentID), ProxyURL: proxyURL, InsecureTLS: m.opts.InsecureTLS})
 	if err != nil {
 		r := errResult("browser_error", "não foi possível abrir o navegador")
 		return &r

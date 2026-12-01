@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"html"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -69,14 +71,17 @@ func (d *playwrightDriver) Shutdown() {
 }
 
 type pwSession struct {
-	bctx    playwright.BrowserContext
-	mu      sync.Mutex
-	page    playwright.Page
-	guard   func(string) NavVerdict
-	free    func(string) bool
-	armed   string
-	routeCh chan struct{}
-	blocked *NavVerdict
+	bctx       playwright.BrowserContext
+	mu         sync.Mutex
+	page       playwright.Page
+	guard      func(string) NavVerdict
+	free       func(string) bool
+	armed      string
+	routeCh    chan struct{}
+	navSeen    int
+	inflight   int
+	redirectOK map[string]bool
+	blocked    *NavVerdict
 }
 
 func (d *playwrightDriver) Launch(ctx context.Context, opts LaunchOptions) (BrowserSession, error) {
@@ -88,10 +93,12 @@ func (d *playwrightDriver) Launch(ctx context.Context, opts LaunchOptions) (Brow
 		return nil, err
 	}
 	bctx, err := pw.Chromium.LaunchPersistentContext(opts.ProfileDir, playwright.BrowserTypeLaunchPersistentContextOptions{
-		Headless:        playwright.Bool(true),
-		AcceptDownloads: playwright.Bool(false),
-		Args:            chromiumArgs(opts.ProxyURL),
-		Viewport:        &playwright.Size{Width: 1280, Height: 800},
+		Headless:          playwright.Bool(true),
+		AcceptDownloads:   playwright.Bool(false),
+		Args:              chromiumArgs(opts.ProxyURL),
+		Viewport:          &playwright.Size{Width: 1280, Height: 800},
+		Proxy:             &playwright.Proxy{Server: opts.ProxyURL},
+		IgnoreHttpsErrors: playwright.Bool(opts.InsecureTLS),
 	})
 	if err != nil {
 		return nil, err
@@ -123,12 +130,15 @@ func (d *playwrightDriver) Launch(ctx context.Context, opts LaunchOptions) (Brow
 }
 
 type routeInput struct {
-	URL, Method string
-	Navigation  bool // requisição de navegação (documento ou frame)
-	TopLevel    bool
-	Guard       func(string) NavVerdict
-	SubmitFree  func(string) bool
-	SubmitArmed string // destino (URL sem query) liberado para UM POST
+	URL, Method  string
+	Navigation   bool // requisição de navegação (documento ou frame)
+	TopLevel     bool
+	Guard        func(string) NavVerdict
+	SubmitFree   func(string) bool
+	SubmitArmed  string // destino (URL sem query) liberado para UM POST
+	SecFetchSite string
+	SecFetchUser string
+	RedirectOK   bool // destino já validado como salto de redirecionamento
 }
 
 type routeVerdict struct {
@@ -160,6 +170,48 @@ func decideRoute(in routeInput) routeVerdict {
 	if in.Navigation && strings.EqualFold(in.Method, "POST") && stripQuery(in.URL) != in.SubmitArmed && !(in.SubmitFree != nil && in.SubmitFree(in.URL)) {
 		return routeVerdict{Action: "abort", Blocked: &NavVerdict{Kind: "submit", Domain: hostOf(in.URL), URL: stripQuery(in.URL), RawURL: in.URL}}
 	}
+	// GET com query disparado por script (sem ativação do usuário) pode ser um formulário GET com dados: conta como envio
+	if in.Navigation && in.TopLevel && !in.RedirectOK && strings.EqualFold(in.Method, "GET") && strings.Contains(in.URL, "?") &&
+		in.SecFetchSite != "none" && in.SecFetchUser != "?1" && stripQuery(in.URL) != in.SubmitArmed && !(in.SubmitFree != nil && in.SubmitFree(in.URL)) {
+		return routeVerdict{Action: "abort", Blocked: &NavVerdict{Kind: "submit", Domain: hostOf(in.URL), URL: stripQuery(in.URL), RawURL: in.URL}}
+	}
+	return routeVerdict{Action: "continue"}
+}
+
+type redirectInput struct {
+	Method, From, Location string
+	Status                 int
+	TopLevel               bool
+	Guard                  func(string) NavVerdict
+	SubmitFree             func(string) bool
+	SubmitArmed            string
+}
+
+// decideRedirect valida cada salto 3xx antes de ele ser seguido (o Chromium não passa saltos de
+// redirecionamento pelo route, então o runner os resolve, um a um, em route.Fetch).
+func decideRedirect(in redirectInput) routeVerdict {
+	base, err := url.Parse(in.From)
+	ref, err2 := url.Parse(in.Location)
+	if err != nil || err2 != nil {
+		return routeVerdict{Action: "abort", Blocked: &NavVerdict{Kind: "invalid", Code: "browser_url_invalid"}}
+	}
+	destURL := base.ResolveReference(ref)
+	dest := destURL.String()
+	if sc := strings.ToLower(destURL.Scheme); sc != "http" && sc != "https" {
+		return routeVerdict{Action: "abort", Blocked: &NavVerdict{Kind: "blocked", Code: "browser_url_blocked"}}
+	}
+	keepsBody := (in.Status == 307 || in.Status == 308) && !strings.EqualFold(in.Method, "GET") && !strings.EqualFold(in.Method, "HEAD")
+	if keepsBody && stripQuery(dest) != in.SubmitArmed && !(in.SubmitFree != nil && in.SubmitFree(dest)) {
+		return routeVerdict{Action: "abort", Blocked: &NavVerdict{Kind: "submit", Domain: hostOf(dest), URL: stripQuery(dest), RawURL: dest}}
+	}
+	if in.TopLevel {
+		if in.Guard == nil {
+			return routeVerdict{Action: "abort", Blocked: &NavVerdict{Kind: "blocked", Code: "browser_url_blocked"}}
+		}
+		if v := in.Guard(dest); v.Kind != "allow" {
+			return routeVerdict{Action: "abort", Blocked: &v}
+		}
+	}
 	return routeVerdict{Action: "continue"}
 }
 
@@ -172,17 +224,26 @@ func (s *pwSession) route(r playwright.Route) {
 	}
 	s.mu.Unlock()
 	in.TopLevel = in.Navigation && req.Frame() != nil && req.Frame().ParentFrame() == nil
-	v := decideRoute(in)
-	if v.Action == "abort" {
-		if v.Blocked != nil {
-			s.mu.Lock()
-			s.blocked = v.Blocked
-			s.mu.Unlock()
-			select {
-			case s.routeCh <- struct{}{}:
-			default:
+	if in.Navigation {
+		defer s.decided()
+		for k, v := range req.Headers() { // AllHeaders() bloqueia dentro do handler
+			switch strings.ToLower(k) {
+			case "sec-fetch-site":
+				in.SecFetchSite = v
+			case "sec-fetch-user":
+				in.SecFetchUser = v
 			}
 		}
+		s.mu.Lock()
+		s.navSeen++
+		s.inflight++
+		in.RedirectOK = s.redirectOK[in.URL]
+		delete(s.redirectOK, in.URL)
+		s.mu.Unlock()
+	}
+	v := decideRoute(in)
+	if v.Action == "abort" {
+		s.block(v.Blocked)
 		if in.Navigation {
 			// 204 cancela a navegação mas mantém o documento atual (Abort deixaria a página em chrome-error)
 			_ = r.Fulfill(playwright.RouteFulfillOptions{Status: playwright.Int(204)})
@@ -191,12 +252,91 @@ func (s *pwSession) route(r playwright.Route) {
 		}
 		return
 	}
-	if in.Navigation && strings.EqualFold(in.Method, "POST") && in.SubmitArmed != "" && stripQuery(in.URL) == in.SubmitArmed {
+	if !in.Navigation {
+		_ = r.Continue()
+		return
+	}
+	if strings.EqualFold(in.Method, "POST") && in.SubmitArmed != "" && stripQuery(in.URL) == in.SubmitArmed {
 		s.mu.Lock()
 		s.armed = "" // o armamento vale para um único POST
 		s.mu.Unlock()
 	}
-	_ = r.Continue()
+	// navegação: busca sem seguir redirecionamentos para validar cada salto
+	resp, err := r.Fetch(playwright.RouteFetchOptions{MaxRedirects: playwright.Int(0)})
+	if err != nil {
+		_ = r.Abort("failed")
+		return
+	}
+	status := resp.Status()
+	location := resp.Headers()["location"]
+	if status >= 300 && status < 400 && location != "" {
+		s.followRedirect(r, req, in, resp, status, location)
+		return
+	}
+	_ = r.Fulfill(playwright.RouteFulfillOptions{Response: resp})
+}
+
+func (s *pwSession) block(v *NavVerdict) {
+	if v == nil {
+		return
+	}
+	s.mu.Lock()
+	s.blocked = v
+	s.mu.Unlock()
+	select {
+	case s.routeCh <- struct{}{}:
+	default:
+	}
+}
+
+// followRedirect valida o salto e o executa como uma NOVA navegação (que volta ao route), nunca dentro do Chromium.
+func (s *pwSession) followRedirect(r playwright.Route, req playwright.Request, in routeInput, resp playwright.APIResponse, status int, location string) {
+	s.mu.Lock()
+	red := redirectInput{Method: in.Method, Status: status, From: in.URL, Location: location, TopLevel: in.TopLevel, Guard: s.guard, SubmitFree: s.free, SubmitArmed: s.armed}
+	s.mu.Unlock()
+	if v := decideRedirect(red); v.Action != "continue" {
+		s.block(v.Blocked)
+		_ = r.Fulfill(playwright.RouteFulfillOptions{Status: playwright.Int(204)})
+		return
+	}
+	base, _ := url.Parse(in.URL)
+	ref, _ := url.Parse(location)
+	dest := base.ResolveReference(ref).String()
+	headers := map[string]string{"content-type": "text/html; charset=utf-8", "cache-control": "no-store"}
+	if sc := resp.Headers()["set-cookie"]; sc != "" {
+		headers["set-cookie"] = sc
+	}
+	var body string
+	if (status == 307 || status == 308) && !strings.EqualFold(in.Method, "GET") && !strings.EqualFold(in.Method, "HEAD") {
+		// 307/308 preservam o método e o corpo: reenvia como formulário (só application/x-www-form-urlencoded)
+		data, _ := req.PostData()
+		values, perr := url.ParseQuery(data)
+		if ct, _ := req.HeaderValue("content-type"); perr != nil || !strings.Contains(strings.ToLower(ct), "application/x-www-form-urlencoded") {
+			s.block(&NavVerdict{Kind: "blocked", Code: "browser_url_blocked"})
+			_ = r.Fulfill(playwright.RouteFulfillOptions{Status: playwright.Int(204)})
+			return
+		}
+		var fields strings.Builder
+		for k, vs := range values {
+			for _, v := range vs {
+				fmt.Fprintf(&fields, `<input type="hidden" name="%s" value="%s">`, html.EscapeString(k), html.EscapeString(v))
+			}
+		}
+		s.mu.Lock()
+		s.armed = stripQuery(dest)
+		s.mu.Unlock()
+		body = fmt.Sprintf(`<!doctype html><meta charset="utf-8"><form id="f" method="POST" action="%s">%s</form><script>document.getElementById("f").submit()</script>`, html.EscapeString(dest), fields.String())
+	} else {
+		quoted, _ := json.Marshal(dest)
+		body = fmt.Sprintf(`<!doctype html><meta charset="utf-8"><script>location.replace(%s)</script>`, quoted)
+		s.mu.Lock()
+		if s.redirectOK == nil {
+			s.redirectOK = map[string]bool{}
+		}
+		s.redirectOK[dest] = true
+		s.mu.Unlock()
+	}
+	_ = r.Fulfill(playwright.RouteFulfillOptions{Status: playwright.Int(200), Headers: headers, Body: body})
 }
 
 func (s *pwSession) SetSubmitPolicy(free func(string) bool) {
@@ -249,6 +389,12 @@ func (s *pwSession) Open(ctx context.Context, rawURL string, newTab bool) (Actio
 		s.page = np
 		s.mu.Unlock()
 	}
+	s.mu.Lock()
+	if s.redirectOK == nil {
+		s.redirectOK = map[string]bool{}
+	}
+	s.redirectOK[rawURL] = true // navegação iniciada pelo runner (browser_open), não por script da página
+	s.mu.Unlock()
 	resp, err := p.Goto(rawURL, playwright.PageGotoOptions{Timeout: playwright.Float(30000), WaitUntil: playwright.WaitUntilStateDomcontentloaded})
 	if b := s.takeBlocked(); b != nil {
 		return ActionResult{Blocked: b}, nil
@@ -298,7 +444,7 @@ var infoJS = strings.Replace(`(el) => {
     action = new URL(own || form.getAttribute('action') || location.href, location.href).href;
   }
   const fields = form ? Array.from(form.elements).map(e => e.name || e.id).filter(Boolean) : [];
-  return {tag, type, sensitive, submit, inForm: !!form, formAction: action, fields};
+  return {tag, type, sensitive, submit, inForm: !!form, formAction: action, fields, href: tag === 'a' ? t.href : ''};
 }`, "/*SENS*/", sensJS, 1)
 
 var snapshotJS = strings.Replace(`() => {
@@ -432,17 +578,34 @@ func (s *pwSession) ResolveRef(ctx context.Context, ref string) (ElementInfo, er
 	return s.Resolve(ctx, ClickTarget{Ref: ref})
 }
 
-// awaitRoute dá tempo ao handler de rota (assíncrono) de decidir antes de lermos o resultado da ação.
-func (s *pwSession) awaitRoute() {
+func (s *pwSession) decided() {
 	s.mu.Lock()
-	already := s.blocked != nil
-	s.mu.Unlock()
-	if already {
-		return
+	if s.inflight > 0 {
+		s.inflight--
 	}
-	select {
-	case <-s.routeCh:
-	case <-time.After(300 * time.Millisecond):
+	s.mu.Unlock()
+}
+
+func (s *pwSession) resetNav() {
+	s.mu.Lock()
+	s.navSeen, s.inflight = 0, 0
+	s.mu.Unlock()
+}
+
+// awaitRoute espera o veredito das requisições de navegação que a ação disparou, em vez de um atraso fixo:
+// sem navegação, volta após uma janela curta de observação.
+func (s *pwSession) awaitRoute() {
+	start := time.Now()
+	for {
+		s.mu.Lock()
+		blocked, seen, inflight := s.blocked != nil, s.navSeen, s.inflight
+		s.mu.Unlock()
+		elapsed := time.Since(start)
+		switch {
+		case blocked, seen > 0 && inflight == 0, seen == 0 && elapsed >= 100*time.Millisecond, elapsed >= 15*time.Second:
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }
 
@@ -456,12 +619,21 @@ func (s *pwSession) settle(p playwright.Page, status int) ActionResult {
 
 func (s *pwSession) Click(ctx context.Context, t ClickTarget) (ActionResult, error) {
 	s.takeBlocked()
+	s.resetNav()
 	select {
 	case <-s.routeCh:
 	default:
 	}
 	p := s.cur()
 	var err error
+	if info, rerr := s.Resolve(ctx, t); rerr == nil && info.Tag == "a" && info.Href != "" {
+		s.mu.Lock() // clique em link com href: navegação do usuário, não envio de formulário
+		if s.redirectOK == nil {
+			s.redirectOK = map[string]bool{}
+		}
+		s.redirectOK[info.Href] = true
+		s.mu.Unlock()
+	}
 	switch {
 	case t.Ref != "":
 		err = p.Locator(refSelector(t.Ref)).First().Click(playwright.LocatorClickOptions{Timeout: playwright.Float(10000)})
