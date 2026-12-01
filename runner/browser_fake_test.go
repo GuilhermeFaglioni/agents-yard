@@ -65,11 +65,19 @@ type fakeSession struct {
 	armedAtClick  string
 	pageURL       string // sobrescreve a URL devolvida pelo clique (ex.: chrome-error)
 	closeHook     func()
+	pending       *NavVerdict
 }
 
 func (s *fakeSession) SetNavGuard(g func(string) NavVerdict) { s.guard = g }
-func (s *fakeSession) SetSubmitPolicy(func(string) bool)     {}
-func (s *fakeSession) AllowSubmit(dest string)               { s.mu.Lock(); s.armedDest = dest; s.mu.Unlock() }
+func (s *fakeSession) TakePending() *NavVerdict {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v := s.pending
+	s.pending = nil
+	return v
+}
+func (s *fakeSession) SetSubmitPolicy(func(string) bool) {}
+func (s *fakeSession) AllowSubmit(dest string)           { s.mu.Lock(); s.armedDest = dest; s.mu.Unlock() }
 func (s *fakeSession) page() fakePage {
 	if p, ok := s.pages[s.cur]; ok {
 		return p
