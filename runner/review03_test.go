@@ -54,3 +54,24 @@ func TestA33_TaskRootFromAddDirs(t *testing.T) {
 		t.Fatalf("traversal deve ser ignorado: %q", got)
 	}
 }
+
+func TestReview_AppApprovalCarriesBundleID(t *testing.T) {
+	h := newDesktopHarness(t)
+	h.driver.front = AppInfo{"com.apple.systempreferences", "Ajustes do Sistema"}
+	c := h.deskCall("run1")
+	if r := h.call(c, "desktop_key", map[string]any{"keys": "a"}); r.Code != "approval_pending" {
+		t.Fatalf("%s", fmtCode(r))
+	}
+	if h.asked[0]["action"] != "app" || h.asked[0]["bundleId"] != "com.apple.systempreferences" {
+		t.Fatalf("bundleId esperado: %v", h.asked[0])
+	}
+}
+
+func TestReview_DockClickOmitsBundleID(t *testing.T) {
+	h := newDesktopHarness(t)
+	h.driver.owner = func(x, y float64) (AppInfo, bool, error) { return AppInfo{"com.apple.dock", "Dock"}, true, nil }
+	h.call(h.deskCall("run1"), "desktop_click", map[string]any{"x": 10.0, "y": 10.0})
+	if _, has := h.asked[0]["bundleId"]; has {
+		t.Fatalf("Dock não informa bundleId: %v", h.asked[0])
+	}
+}
