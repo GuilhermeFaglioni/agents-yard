@@ -61,6 +61,7 @@ export function AppShell({
   userId,
   sidebar,
   onOpenPalette,
+  banner,
   children,
 }: {
   userId: string;
@@ -71,6 +72,8 @@ export function AppShell({
     closeDrawer: () => void;
   }) => ReactNode;
   onOpenPalette: () => void;
+  /** Faixa fixa no topo de toda tela (ex.: barra do desktop); vem antes de tudo no foco. */
+  banner?: ReactNode;
   children: ReactNode;
 }) {
   const { t } = useTranslation();
@@ -193,6 +196,7 @@ export function AppShell({
         />
         <div className="ay-sheet">
           <main className="ay-main">
+            {banner}
             <div className="ay-topbar">
               <button
                 type="button"

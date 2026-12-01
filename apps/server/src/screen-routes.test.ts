@@ -52,8 +52,11 @@ async function fixture() {
   });
   const relay = createScreenRelay({
     sendToRunner: (m, f) => void sent.push([m, f as never]),
-    viewer: async () => ({ canSee: true, isOwner: true, isStarter: false }),
-    findSession: async () => null,
+    viewer: async (orgId, runId, memberId) => service.viewerRoles(orgId, runId, memberId),
+    findSession: async (orgId, runId, kind) => {
+      const s = (await service.listActive(orgId, runId)).find((x) => x.kind === kind);
+      return s ? { sessionId: s.id, kind: s.kind as 'browser' | 'desktop', machineId: s.machineId } : null;
+    },
     publish: async () => {},
   });
   relayRef.current = relay;
@@ -88,7 +91,7 @@ async function fixture() {
       headers: { cookie: who.cookie, origin: 'http://localhost:3000', 'content-type': 'application/json' },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
-  return { published, db, app, owner, member, orgId, ownerMemberId, memberMemberId, channelId, machineId, agentId, call, sent, hub, profileDeletes, service, gateway };
+  return { published, db, app, owner, member, orgId, ownerMemberId, memberMemberId, channelId, machineId, agentId, call, sent, hub, profileDeletes, service, gateway, relay };
 }
 
 it('A22: config do agente: GET para membros, PATCH/PUT/reset só do dono', async () => {
@@ -299,4 +302,136 @@ it('N5: recusa do runner no reset do perfil vira evento de realtime', async () =
   expect(f.published.find((e) => e.event.type === 'browser.profile.reset')?.event).toMatchObject({ agentId: f.agentId, ok: false, code: 'session_active' });
   const [agent] = await f.db.select().from(schema.agents).where(eq(schema.agents.id, f.agentId));
   expect(agent?.browserProfileResetAt).toBeNull();
+});
+
+it('A45: GET /runs/:runId/screen devolve canControl e runs incluem startedByMemberId', async () => {
+  const f = await fixture();
+  const messageId = newId();
+  const runId = newId();
+  await f.db.insert(schema.messages).values({ id: messageId, orgId: f.orgId, channelId: f.channelId, authorKind: 'member', authorMemberId: f.memberMemberId, body: 'x', hop: 0 });
+  await f.db.insert(schema.agentRuns).values({ id: runId, orgId: f.orgId, agentId: f.agentId, channelId: f.channelId, triggerMessageId: messageId, status: 'running', hop: 1, turnSeq: 1, transcript: { version: 1, turns: [] } });
+  await f.service.ensureBrowserSession({ orgId: f.orgId, runId, agentId: f.agentId, machineId: f.machineId });
+
+  const third = await createTestSession(f.db);
+  const thirdMemberId = newId();
+  await f.db.insert(schema.members).values({ id: thirdMemberId, orgId: f.orgId, userId: third.user.id, role: 'member' });
+  await f.db.insert(schema.channelMembers).values({ id: newId(), orgId: f.orgId, channelId: f.channelId, memberId: thirdMemberId });
+
+  const ownerScreen = (await (await f.call(f.owner, 'GET', `/runs/${runId}/screen`)).json()) as { canControl: boolean };
+  const starterScreen = (await (await f.call(f.member, 'GET', `/runs/${runId}/screen`)).json()) as { canControl: boolean };
+  const otherScreen = (await (await f.call(third, 'GET', `/runs/${runId}/screen`)).json()) as { canControl: boolean };
+  expect(ownerScreen.canControl).toBe(true);
+  expect(starterScreen.canControl).toBe(true);
+  expect(otherScreen.canControl).toBe(false);
+
+  const feed = (await (await f.call(f.member, 'GET', `/channels/${f.channelId}/messages`)).json()) as { runs: Array<{ id: string; startedByMemberId: string | null }> };
+  expect(feed.runs.find((r) => r.id === runId)?.startedByMemberId).toBe(f.memberMemberId);
+});
+
+it('A46: passos screenshot vêm em GET messages e GET tasks/:id/runs com evidenceId e hidden por visibilidade', async () => {
+  const f = await fixture();
+  const messageId = newId();
+  const runId = newId();
+  const taskId = newId();
+  const taskRunId = newId();
+  const third = await createTestSession(f.db);
+  const thirdMemberId = newId();
+  await f.db.insert(schema.members).values({ id: thirdMemberId, orgId: f.orgId, userId: third.user.id, role: 'member' });
+  await f.db.insert(schema.channelMembers).values({ id: newId(), orgId: f.orgId, channelId: f.channelId, memberId: thirdMemberId });
+
+  await f.db.insert(schema.messages).values({ id: messageId, orgId: f.orgId, channelId: f.channelId, authorKind: 'member', authorMemberId: f.memberMemberId, body: 'x', hop: 0 });
+  await f.db.insert(schema.agentRuns).values({ id: runId, orgId: f.orgId, agentId: f.agentId, channelId: f.channelId, triggerMessageId: messageId, status: 'running', hop: 1, turnSeq: 1, transcript: { version: 1, turns: [] } });
+  const jpg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.from('jpg')]).toString('base64');
+  const browserEv = await f.service.storeEvidence({ orgId: f.orgId, runId, agentId: f.agentId, kind: 'browser', seq: 1, mime: 'image/jpeg', data: jpg });
+  const desktopEv = await f.service.storeEvidence({ orgId: f.orgId, runId, agentId: f.agentId, kind: 'desktop', seq: 1, mime: 'image/jpeg', data: jpg });
+
+  // Outro membro: vê browser com evidenceId, vê desktop com hidden:true e evidenceId:null
+  const otherFeed = (await (await f.call(third, 'GET', `/channels/${f.channelId}/messages`)).json()) as {
+    steps: Array<{ kind: string; evidenceId?: string | null; hidden?: boolean; data?: { kind?: string } }>;
+  };
+  const otherBrowser = otherFeed.steps.find((s) => s.kind === 'screenshot' && s.data?.kind === 'browser');
+  const otherDesktop = otherFeed.steps.find((s) => s.kind === 'screenshot' && s.data?.kind === 'desktop');
+  expect(otherBrowser).toMatchObject({ kind: 'screenshot', evidenceId: browserEv.evidenceId });
+  expect(otherBrowser?.hidden).toBeFalsy();
+  expect(otherDesktop).toMatchObject({ kind: 'screenshot', hidden: true, evidenceId: null });
+
+  // Iniciador e dono: veem desktop com evidenceId e sem hidden
+  const starterFeed = (await (await f.call(f.member, 'GET', `/channels/${f.channelId}/messages`)).json()) as {
+    steps: Array<{ kind: string; evidenceId?: string | null; hidden?: boolean; data?: { kind?: string } }>;
+  };
+  const starterDesktop = starterFeed.steps.find((s) => s.kind === 'screenshot' && s.data?.kind === 'desktop');
+  expect(starterDesktop).toMatchObject({ kind: 'screenshot', evidenceId: desktopEv.evidenceId });
+  expect(starterDesktop?.hidden).toBeFalsy();
+
+  // Tarefa: GET /tasks/:taskId/runs também inclui screenshot com a mesma regra
+  await f.db.insert(schema.tasks).values({
+    id: taskId,
+    orgId: f.orgId,
+    title: 'T',
+    criteria: [{ id: 'c1', text: 'Done' }],
+    createdByMemberId: f.memberMemberId,
+    assigneeKind: 'agent',
+    assigneeAgentId: f.agentId,
+    verifierAgentId: f.agentId,
+    originChannelId: f.channelId,
+    status: 'in_progress',
+  });
+  await f.db.insert(schema.agentRuns).values({
+    id: taskRunId,
+    orgId: f.orgId,
+    agentId: f.agentId,
+    channelId: f.channelId,
+    taskId,
+    reason: 'task',
+    triggerMessageId: messageId,
+    status: 'running',
+    hop: 1,
+    turnSeq: 1,
+    transcript: { version: 1, turns: [] },
+  });
+  const taskDesktopEv = await f.service.storeEvidence({ orgId: f.orgId, runId: taskRunId, agentId: f.agentId, kind: 'desktop', seq: 1, mime: 'image/jpeg', data: jpg });
+
+  const otherRuns = (await (await f.call(third, 'GET', `/tasks/${taskId}/runs`)).json()) as {
+    runs: Array<{ id: string; startedByMemberId: string | null; steps: Array<{ kind: string; evidenceId?: string | null; hidden?: boolean }> }>;
+  };
+  expect(otherRuns.runs[0]?.startedByMemberId).toBe(f.memberMemberId);
+  expect(otherRuns.runs[0]?.steps.find((s) => s.kind === 'screenshot')).toMatchObject({
+    kind: 'screenshot',
+    hidden: true,
+    evidenceId: null,
+  });
+
+  const ownerRuns = (await (await f.call(f.owner, 'GET', `/tasks/${taskId}/runs`)).json()) as {
+    runs: Array<{ id: string; steps: Array<{ kind: string; evidenceId?: string | null; hidden?: boolean }> }>;
+  };
+  const ownerStep = ownerRuns.runs[0]?.steps.find((s) => s.kind === 'screenshot');
+  expect(ownerStep).toMatchObject({ kind: 'screenshot', evidenceId: taskDesktopEv.evidenceId });
+  expect(ownerStep?.hidden).toBeFalsy();
+
+  // O seam simula um controlador comum autorizado pelo relay, distinto do dono e do iniciador.
+  const controller = await createTestSession(f.db);
+  const controllerMemberId = newId();
+  await f.db.insert(schema.members).values({ id: controllerMemberId, orgId: f.orgId, userId: controller.user.id, role: 'member' });
+  await f.db.insert(schema.channelMembers).values({ id: newId(), orgId: f.orgId, channelId: f.channelId, memberId: controllerMemberId });
+  const session = await f.service.startDesktopSession({ orgId: f.orgId, runId: taskRunId, agentId: f.agentId, machineId: f.machineId, approvalId: null, validity: '15m' });
+  f.relay.controllerOf = (sessionId) => sessionId === session.sessionId ? controllerMemberId : null;
+
+  const controllerRuns = (await (await f.call(controller, 'GET', `/tasks/${taskId}/runs`)).json()) as {
+    runs: Array<{ id: string; startedByMemberId: string | null; steps: Array<{ kind: string; evidenceId?: string | null; hidden?: boolean }> }>;
+  };
+  expect(controllerRuns.runs[0]?.startedByMemberId).toBe(f.memberMemberId);
+  expect(controllerRuns.runs[0]?.steps.find((s) => s.kind === 'screenshot')).toMatchObject({
+    kind: 'screenshot',
+    evidenceId: taskDesktopEv.evidenceId,
+  });
+  expect(controllerRuns.runs[0]?.steps.find((s) => s.kind === 'screenshot')?.hidden).toBeFalsy();
+
+  const plainMemberRuns = (await (await f.call(third, 'GET', `/tasks/${taskId}/runs`)).json()) as {
+    runs: Array<{ id: string; steps: Array<{ kind: string; evidenceId?: string | null; hidden?: boolean }> }>;
+  };
+  expect(plainMemberRuns.runs[0]?.steps.find((s) => s.kind === 'screenshot')).toMatchObject({
+    kind: 'screenshot',
+    hidden: true,
+    evidenceId: null,
+  });
 });

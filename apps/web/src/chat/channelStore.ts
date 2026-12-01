@@ -1,3 +1,4 @@
+import { isScreenEvent } from '../screen/types';
 import { ApiError, type ChatApi } from './api';
 import type { Realtime } from './realtime';
 import {
@@ -196,7 +197,8 @@ export function createChannelStore({
             isRuleEvent(event) ||
             isRoutineEvent(event) ||
             isTaskOverdueEvent(event) ||
-            isConnectionEvent(event)
+            isConnectionEvent(event) ||
+            isScreenEvent(event)
           )
             return; // toast: vive na lateral; arquivos: tela Arquivos
           const evChannel = eventChannelId(event);
@@ -233,7 +235,7 @@ export function createChannelStore({
     decideApproval: (
       approvalId: string,
       decision: 'approve' | 'deny',
-      opts?: { rememberRule: string },
+      opts?: { rememberRule?: string; validity?: '15m' | '1h' | 'run' },
     ) =>
       act(approvalId, async () => ({
         type: 'approval.updated' as const,

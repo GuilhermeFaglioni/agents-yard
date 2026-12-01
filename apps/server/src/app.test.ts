@@ -6220,6 +6220,7 @@ describe('server API', () => {
       taskId: null,
       parentRunId: null,
       task: null,
+      startedByMemberId: null,
       updatedAt: new Date().toISOString(),
     };
     let messageLoads = 0;

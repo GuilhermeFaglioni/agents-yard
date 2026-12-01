@@ -1,0 +1,341 @@
+/* Passo 10 · fatia 04: navegador e desktop (wireframe 11). Só tokens --ay-*; nenhum valor de cor solto. */
+
+/* ===== Aba do agente ===== */
+.ay-bd {
+  display: grid;
+  gap: var(--ay-space-3);
+}
+.ay-bd-set {
+  display: grid;
+  gap: var(--ay-space-3);
+  border: 0;
+  padding: 0;
+  min-width: 0;
+}
+.ay-bd-set[disabled] .ay-switch,
+.ay-bd-set[disabled] .ay-bd-chip {
+  opacity: 0.6;
+}
+.ay-bd-card {
+  display: grid;
+  gap: var(--ay-space-3);
+  padding: var(--ay-space-3);
+  border: 1px solid var(--ay-line);
+  border-radius: var(--ay-radius-md);
+  background: var(--ay-surface);
+}
+.ay-bd-card h4 {
+  display: flex;
+  align-items: center;
+  gap: var(--ay-space-2);
+}
+.ay-bd-row {
+  display: flex;
+  align-items: center;
+  gap: var(--ay-space-2);
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.ay-bd-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  list-style: none;
+  padding: 0;
+  margin: 0 0 var(--ay-space-2);
+}
+.ay-bd-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px 2px 10px;
+  border-radius: var(--ay-radius-pill);
+  background: var(--ay-surface-2);
+  font-size: var(--ay-text-sm);
+}
+.ay-bd-free {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 32px;
+  color: var(--ay-fg-muted);
+}
+.ay-bd-chip .ay-icon-btn {
+  min-width: 32px;
+  min-height: 32px;
+}
+.ay-bd-add {
+  display: flex;
+  gap: var(--ay-space-2);
+}
+.ay-bd-add input {
+  flex: 1;
+  min-width: 0;
+  min-height: 32px;
+}
+.ay-bd-perm {
+  display: flex;
+  align-items: center;
+  gap: var(--ay-space-3);
+  padding: var(--ay-space-2) 0;
+  border-top: 1px solid var(--ay-line);
+}
+.ay-bd-perm > div {
+  flex: 1;
+}
+.ay-bd-perm small {
+  display: block;
+  color: var(--ay-fg-subtle);
+}
+.ay-bd-pre {
+  background: var(--ay-surface-2);
+  border-radius: var(--ay-radius-md);
+  padding: var(--ay-space-2) var(--ay-space-3);
+  overflow: auto;
+}
+.ay-bd-steps {
+  margin: 0 0 var(--ay-space-2) 18px;
+  display: grid;
+  gap: 4px;
+  color: var(--ay-fg-muted);
+}
+.ay-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ay-fg-subtle);
+}
+.ay-dot.ok {
+  background: var(--ay-ok);
+}
+.ay-dot.bad {
+  background: var(--ay-danger);
+}
+.ay-dot.warn {
+  background: var(--ay-warn);
+}
+.ay-dot.work {
+  background: var(--ay-accent);
+}
+
+/* ===== Painel Tela ===== */
+.ay-screen-wrap {
+  display: grid;
+  gap: var(--ay-space-3);
+}
+.ay-screen {
+  display: grid;
+  gap: var(--ay-space-2);
+}
+.ay-screen-head {
+  display: flex;
+  align-items: center;
+  gap: var(--ay-space-2);
+  flex-wrap: wrap;
+}
+.ay-viewport {
+  position: relative;
+  aspect-ratio: 16 / 10;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border: 1px solid var(--ay-line);
+  border-radius: var(--ay-radius-md);
+  background: var(--ay-surface-2);
+  color: var(--ay-fg-muted);
+}
+.ay-screen.mine .ay-viewport {
+  border-color: var(--ay-accent);
+  cursor: crosshair;
+}
+.ay-viewport img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  user-select: none;
+}
+.ay-viewport-msg {
+  padding: var(--ay-space-3);
+  text-align: center;
+}
+.ay-viewport-badge {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  padding: 1px 8px;
+  border-radius: var(--ay-radius-pill);
+  background: var(--ay-surface);
+  color: var(--ay-fg-muted);
+  font-size: var(--ay-text-sm);
+}
+.ay-screen-actions {
+  display: flex;
+  gap: var(--ay-space-2);
+  align-items: center;
+  flex-wrap: wrap;
+}
+.ay-screen-actions .ay-btn.danger {
+  margin-left: auto;
+}
+.ay-help {
+  display: flex;
+  gap: var(--ay-space-3);
+  align-items: center;
+  padding: var(--ay-space-3);
+  border-radius: var(--ay-radius-md);
+  border: 1px solid var(--ay-warn);
+  background: var(--ay-surface-2);
+  color: var(--ay-fg);
+}
+.ay-help > div {
+  flex: 1;
+}
+.ay-help small {
+  display: block;
+  color: var(--ay-fg-muted);
+}
+.ay-untrusted {
+  border-left: 3px solid var(--ay-line);
+  padding-left: var(--ay-space-2);
+  color: var(--ay-fg-muted);
+  overflow-wrap: anywhere;
+}
+
+/* ===== Aprovações de desktop ===== */
+.ay-validity {
+  display: grid;
+  gap: var(--ay-space-2);
+  border: 0;
+  padding: 0;
+  min-width: 0;
+}
+.ay-validity legend {
+  color: var(--ay-fg-subtle);
+  margin-bottom: var(--ay-space-2);
+}
+.ay-opt {
+  display: flex;
+  align-items: center;
+  gap: var(--ay-space-2);
+  min-height: 32px;
+  padding: var(--ay-space-2) var(--ay-space-3);
+  border: 1px solid var(--ay-line);
+  border-radius: var(--ay-radius-md);
+  cursor: pointer;
+}
+.ay-opt:has(input:checked) {
+  border-color: var(--ay-accent);
+  background: var(--ay-surface-2);
+}
+.ay-opt small {
+  display: block;
+  color: var(--ay-fg-subtle);
+}
+
+/* ===== Barra fixa do desktop ===== */
+.ay-deskbars {
+  display: grid;
+  flex: none;
+  z-index: 30;
+}
+.ay-deskbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ay-space-3);
+  padding: 8px var(--ay-space-4);
+  background: var(--ay-surface-2);
+  color: var(--ay-fg);
+  border-bottom: 2px solid var(--ay-danger);
+  font-weight: 600;
+}
+.ay-deskbar-sp {
+  flex: 1;
+}
+.ay-deskbar-lim {
+  font-weight: 500;
+  color: var(--ay-fg-muted);
+}
+.ay-deskbar[data-expiring="true"] .ay-deskbar-lim {
+  color: var(--ay-fg);
+  font-weight: 700;
+}
+.ay-deskbar-pulse {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--ay-danger);
+  animation: ay-deskbar-pulse 1.4s infinite;
+}
+@keyframes ay-deskbar-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+.ay-deskbar .ay-btn {
+  min-height: 32px;
+  min-width: 64px;
+}
+
+/* ===== Evidência ===== */
+.ay-evidence {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ay-evidence-img {
+  max-width: 220px;
+  border-radius: var(--ay-radius-md);
+  border: 1px solid var(--ay-line);
+}
+
+/* ===== Acessibilidade comum ===== */
+.ay-bd button,
+.ay-screen-wrap button,
+.ay-deskbar button {
+  min-height: 32px;
+}
+.ay-bd :focus-visible,
+.ay-screen-wrap :focus-visible,
+.ay-deskbar :focus-visible,
+.ay-validity :focus-visible {
+  outline: 2px solid var(--ay-accent);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ay-deskbar-pulse {
+    animation: none;
+  }
+}
+
+/* ===== Mobile ===== */
+@media (max-width: 767px) {
+  /* painel Tela: no fluxo, abaixo da conversa (não cobre a tela inteira) */
+  .ay-sheet:has(.ay-screen-wrap) {
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+  .ay-sidepanel:has(.ay-screen-wrap) {
+    position: static;
+    inset: auto;
+    max-height: 55vh;
+    overflow-y: auto;
+    border-left: 0;
+    border-top: 1px solid var(--ay-line);
+  }
+  /* modais viram bottom sheet (.ay-sheet-modal = o próprio .ay-modal) */
+  .ay-scrim {
+    place-items: end center;
+  }
+  .ay-scrim .ay-modal {
+    width: 100%;
+    max-height: 85vh;
+    border-radius: var(--ay-radius-lg) var(--ay-radius-lg) 0 0;
+  }
+  .ay-deskbar {
+    padding: 8px var(--ay-space-3);
+  }
+  .ay-bd-add {
+    flex-wrap: wrap;
+  }
+}

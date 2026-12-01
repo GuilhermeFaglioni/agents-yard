@@ -137,3 +137,10 @@ evidência do navegador.
   (a barra fixa aparece em todas as telas), os demais à conversa/tarefa da execução.
 - Adiado: `mcp.result.images` (a imagem chega por `evidence.upload`), `approvedApps` preenchido, pasta de evidência
   por tarefa em `turn.addDirs` do verificador, limite de `screen.input` entre processos, UI (fatia 04).
+
+## Fatia 04 complementos
+
+- **R12 (`canControl` e `startedByMemberId`).** `loadRun` (`RunDTO.startedByMemberId`) expõe o membro que iniciou a execução usando a mesma regra de `viewerRoles` (`task.createdByMemberId ?? task.assigneeMemberId` em tarefa, ou `trigger.authorMemberId` em conversa). `GET /runs/:runId/screen` inclui `canControl: roles.isOwner || roles.isStarter`, reusando exatamente a checagem aplicada em `control` e `stop`. A web (`ChannelPage`, `TaskPanel`, `ScreenPanel`) usa esses campos em vez da heurística local.
+- **R13 (passos `screenshot`).** `GET /tasks/:taskId/runs` e `GET /channels/:channelId/messages` incluem passos `screenshot` de `agent_run_steps` (contando também como passo visível na filtragem de execuções silenciosas), com `data` (`{kind, seq}`), `evidenceId` e `hidden`. Quando `data.kind === 'desktop'`, aplica a regra de visibilidade de desktop (dono, quem iniciou a execução ou controlador ativo da sessão de desktop); para os demais espectadores, devolve `hidden: true` e `evidenceId: null`.
+- **A45.** `RunDTO.startedByMemberId` e `GET /runs/:runId/screen` `canControl` refletem dono/iniciador em conversa e em tarefa; a web usa `startedByMemberId`/`canControl` sem heurística local.
+- **A46.** `GET /tasks/:taskId/runs` e `GET /channels/:channelId/messages` devolvem passos `screenshot` com `evidenceId` para navegador e para desktop quando permitido (dono, iniciador ou controlador), e com `hidden: true` + `evidenceId: null` para outro membro.

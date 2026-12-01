@@ -1,5 +1,6 @@
 import {
   Brain,
+  Camera,
   Check,
   FileText,
   Mail,
@@ -12,6 +13,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
+import { createContext, useContext, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { type StepLine, stepLines } from '../chat/steps';
 import type { StepDTO } from '../chat/types';
@@ -30,6 +32,8 @@ const iconFor = (name: string | null) => {
       return Brain;
     case 'skill_used':
       return Sparkles;
+    case 'screenshot':
+      return Camera;
     case 'Bash':
       return Terminal;
     case 'Read':
@@ -44,6 +48,44 @@ const iconFor = (name: string | null) => {
       return Wrench;
   }
 };
+
+export type EvidenceCtx = {
+  orgId: string;
+  /** Quem sabidamente vê o desktop (dono); `undefined` = desconhecido (o servidor decide). */
+  canSeeDesktop?: boolean | undefined;
+};
+const EvidenceContext = createContext<EvidenceCtx | null>(null);
+export const EvidenceProvider = EvidenceContext.Provider;
+
+/** Passo `screenshot`: miniatura (R9). Desktop oculto, ou que falha ao carregar, vira só o aviso. */
+function EvidenceLabel({ line }: { line: StepLine }) {
+  const { t } = useTranslation();
+  const ctx = useContext(EvidenceContext);
+  const [failed, setFailed] = useState(false);
+  const kind = line.data?.kind === 'desktop' ? 'desktop' : 'browser';
+  const blocked =
+    kind === 'desktop' &&
+    (line.hidden || failed || ctx?.canSeeDesktop === false);
+  return (
+    <span className="ay-evidence">
+      <span>{t(`evidenceLabel_${kind}`)}</span>
+      {blocked ? (
+        <small className="ay-panel-hint">{t('evidenceDesktopHidden')}</small>
+      ) : (
+        line.evidenceId &&
+        ctx && (
+          <img
+            className="ay-evidence-img"
+            src={`/api/orgs/${ctx.orgId}/runs/${line.runId}/evidence/${line.evidenceId}`}
+            alt={t(`evidenceAlt_${kind}`)}
+            loading="lazy"
+            onError={() => setFailed(true)}
+          />
+        )
+      )}
+    </span>
+  );
+}
 
 /** Passos da execução (R3): aberta enquanto roda, recolhida ("N passos") depois. */
 export function StepsList({
@@ -80,6 +122,8 @@ export function StepsList({
                 ) : l.kind === 'memory_updated' ||
                   l.kind === 'team_memory_updated' ? (
                   <MemoryLabel line={l} />
+                ) : l.kind === 'screenshot' ? (
+                  <EvidenceLabel line={l} />
                 ) : l.kind === 'skill_used' ? (
                   <SkillLabel line={l} />
                 ) : (

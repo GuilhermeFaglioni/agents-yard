@@ -1,9 +1,5 @@
 import type { QueryClient } from '@tanstack/react-query';
-import type {
-  TaskRunDTO,
-  TaskRunsDTO,
-  TaskRunsEvent,
-} from '../chat/types';
+import type { TaskRunDTO, TaskRunsDTO, TaskRunsEvent } from '../chat/types';
 
 export const taskRunsKey = (orgId: string, taskId: string) =>
   ['taskRuns', orgId, taskId] as const;
@@ -62,6 +58,7 @@ const LIVE = new Set([
   'waiting_approval',
   'waiting_input',
   'waiting_agents',
+  'waiting_human',
 ]);
 
 /** Execução em curso da tarefa (a mais recente), a partir da árvore carregada. */

@@ -9,6 +9,7 @@ const WAITING = new Set([
   'waiting_approval',
   'waiting_input',
   'waiting_agents',
+  'waiting_human',
 ]);
 
 /** Execuções abertas por id (só `run.updated` interessa). Terminais saem do mapa. */
