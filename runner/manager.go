@@ -33,11 +33,23 @@ type turnManager struct {
 	mcpSeq     atomic.Uint64
 	cliPending map[string]chan bool
 	cliSeq     atomic.Uint64
+	browser    *browserManager
 }
 
 func newTurnManager(ctx context.Context, writer *protocolWriter) *turnManager {
 	connectionCtx, cancel := context.WithCancel(ctx)
-	return &turnManager{ctx: connectionCtx, cancelCtx: cancel, writer: writer, sessions: make(map[string]chan requestFrame), turns: make(map[string]*managedTurn), mcpPending: make(map[string]chan mcpResultFrame), cliPending: make(map[string]chan bool)}
+	manager := &turnManager{ctx: connectionCtx, cancelCtx: cancel, writer: writer, sessions: make(map[string]chan requestFrame), turns: make(map[string]*managedTurn), mcpPending: make(map[string]chan mcpResultFrame), cliPending: make(map[string]chan bool)}
+	manager.browser = newBrowserManager(browserManagerOptions{
+		Driver: newPlaywrightDriver(),
+		Home:   runnerHome(),
+		Emit: func(frame any) {
+			if writer != nil {
+				_ = writer.write(connectionCtx, frame)
+			}
+		},
+	})
+	manager.browser.Start(connectionCtx)
+	return manager
 }
 
 func (manager *turnManager) dispatch(request requestFrame) {
@@ -90,7 +102,14 @@ func (manager *turnManager) runSession(queue <-chan requestFrame) {
 			result := runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(turnCtx, request.Turn, func(event brainEvent) error {
 				return manager.writer.write(turnCtx, eventFrame{Type: "event", ID: request.ID, Event: event})
 			}, turnIdleTimeout(), func(ctx context.Context, kind, name string, input any, workdir string) (json.RawMessage, error) {
-				return manager.callMCP(ctx, request.ID, request.Turn.ToolToken, kind, name, input, workdir)
+				call := browserCall{OrgID: request.Turn.OrgID, AgentID: request.Turn.Agent.ID, RunID: request.Turn.RunID, Ctx: ctx}
+				if request.Turn.Browser != nil {
+					call.Cfg = *request.Turn.Browser
+				}
+				server := func(kind, name string, input any) (json.RawMessage, error) {
+					return manager.callMCP(ctx, request.ID, request.Turn.ToolToken, kind, name, input, workdir)
+				}
+				return newBrowserExchange(manager.browser, call, server)(kind, name, input)
 			}, func(warning workspace.MigrationWarning) error {
 				base, err := filepath.Abs(runnerHome())
 				if err != nil {
@@ -258,6 +277,7 @@ func (manager *turnManager) close() {
 	}
 	manager.cancelCtx()
 	manager.mu.Unlock()
+	manager.browser.Shutdown()
 	manager.sessionWG.Wait()
 	manager.mu.Lock()
 	manager.sessions = make(map[string]chan requestFrame)

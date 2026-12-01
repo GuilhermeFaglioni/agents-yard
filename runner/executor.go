@@ -46,6 +46,7 @@ type brainTurnWire struct {
 	TrustedTools    *trustedToolsWire            `json:"trustedTools,omitempty"`
 	Verify          bool                         `json:"verify,omitempty"`
 	VerifyRoots     []string                     `json:"verifyRoots,omitempty"`
+	Browser         *browserTurnWire             `json:"browser,omitempty"`
 }
 
 type mcpServerWire struct {

@@ -59,6 +59,7 @@ digitado ou frame. **Sessão de navegador:** o servidor cria a linha ao receber 
 | `disabled` | servidor (`screen.stop`) | agente desligado, apagado |
 | `permissions_revoked` | runner (`screen.ended`) | perda de Acessibilidade/Gravação de Tela |
 | `idle` | runner (`screen.ended`) | 10 min de ociosidade do navegador |
+| `closed_by_agent` | runner (`screen.ended`) | o agente chamou `browser_close` |
 | `error` | runner (`screen.ended`) | falha do driver |
 | `runner_lost` | servidor | máquina fora por > 60 s |
 
@@ -136,8 +137,15 @@ failed, canceled`). `recoverStaleRuns` ignora `waiting_human`, como os demais `w
 
 ## §2 Navegador (fatia 01)
 
-**R5 — Runtime e sessão.** O runner usa **playwright-go com o driver embutido**; o **Chromium não vem
-junto**: `runner browser-install` (equivale a `playwright install chromium`), documentado no assistente (§6).
+**R5 — Runtime e sessão.** O runner usa **playwright-go**; nem o driver nem o Chromium vêm junto.
+`runner browser-install` monta o driver e baixa o Chromium, sem depender das CDNs do playwright-go (hoje 404):
+(1) tarball `playwright-core@1.57.0` do registro npm, **versão exata** e **integridade sha512 fixada** no código;
+(2) Node do sistema se existir e for **≥ 18**; senão o tarball oficial **v22.12.0** com **SHA-256 fixado** por
+plataforma (darwin/linux, x64/arm64); (3) `playwright install chromium`. Qualquer divergência de checksum
+**falha fechado** e não instala nada. O driver fica em `RUNNER_HOME/playwright-driver/1.57.0`. Documentado no
+assistente (§6). **Risco aceito:** o Chromium vem da CDN do Playwright **sem hash fixado** (o `playwright install`
+só confere o que a própria CDN publica); o que fica fixado é o driver e o Node.
+
 `hello.capabilities.browser.installed` informa o estado; sem Chromium, `browser_not_installed`. Sessão:
 `launchPersistentContext` no perfil; **uma por agente, serializada**: a sessão **pertence ao run que a abriu**; outro run do mesmo agente que chame `browser_*` recebe `browser_busy` (`isError`; pode tentar de novo depois) e a sessão fecha quando o run dono termina (`run_ended`). Segunda abertura do mesmo run reaproveita. Fecha após **10 min
 ociosos** (`BROWSER_IDLE_MS=600000`) desde a última chamada de ferramenta **ou entrada humana**; o **relógio
@@ -177,7 +185,25 @@ inclui as `browser_*` **somente quando `turn.browser.enabled`**; sem isso a cham
    marcado "ações livres"** (só o dono marca);
 5. **Aprovar `noticias.exemplo.com` aprova só esse host exato**, nunca o domínio pai nem outros subdomínios (a lista do agente, ao contrário, casa o domínio e seus subdomínios);
 6. **Risco aceito:** a lista de domínios controla só a **navegação de topo**; subrecursos, iframes e `fetch` a domínios fora da lista carregam normalmente (o proxy de R6c só barra SSRF). Exfiltração por subrecurso é mitigada por R6a.3 (limites de URL) e pelo sigilo do contexto, não pela lista;
-7. o texto da página nunca altera a lista nem as permissões (R10). A aprovação mostra domínio e caminho, sem query.
+7. **Todo POST de navegação, em qualquer frame** (inclui `form.submit()` por JS e envio dentro de iframe), é
+abortado no runner e pede `browser_submit` salvo domínio com "ações livres"; o clique por `x,y` resolve o
+elemento atravessando iframes e shadow DOM e, se não conseguir resolver, **trata como envio** (fail-closed);
+8. **Redirecionamentos HTTP (3xx):** o Chromium segue o 3xx sem passar o salto pelo `route`, então o runner busca
+toda navegação com `route.Fetch` (sem seguir redirecionamento, pelo proxy SSRF), valida o `Location` (domínio da
+lista para navegação de topo; `307/308` com corpo só para o destino armado ou domínio livre) e o executa como
+**nova navegação** (volta ao `route`), nunca dentro do Chromium. Vale para HTTP e HTTPS. `307/308` com corpo é
+reenviado como formulário e só para `application/x-www-form-urlencoded`; outros tipos são recusados.
+Pop-ups seguem o mesmo `route` (contexto inteiro). **GET com query disparado por script** (sem ser `browser_open`
+nem clique em link) conta como envio e pede `browser_submit`; o limite de query de 512 continua;
+9. **Risco aceito (fetch/XHR):** requisições `fetch`/XHR e subrecursos a domínios fora da lista não passam pelo
+guarda de domínio (só pelo proxy SSRF); o vazamento por eles é mitigado pelos limites de URL e pelo sigilo do
+contexto, como já descrito no item 6;
+10. **A aprovação de envio vale para um destino**: o runner arma a URL do `formAction` sem query e libera **um** POST
+cuja URL sem query seja igual; qualquer outro destino (outro caminho ou domínio, inclusive em subframe) volta a
+pedir `browser_submit`. O bloqueio responde 204 e mantém o documento atual (nada de `chrome-error`);
+11. **Resíduo aceito (B10):** a conferência do alvo e o clique não são atômicos num único `evaluate`; o POST
+amarrado ao destino e a conferência dupla reduzem a janela;
+12. o texto da página nunca altera a lista nem as permissões (R10). A aprovação mostra domínio e caminho, sem query.
 
 **R6b — Imagens ao modelo.** `browser_screenshot` e `desktop_screenshot` voltam como **blocos de imagem MCP**
 `{type:'image', data:<base64>, mimeType:'image/jpeg'}`. `runner/mcp.go` hoje converte `content` string em um
@@ -354,7 +380,13 @@ as aprovações usam o caminho do passo 2 (R3).**
 | `screen.ended` | runner → servidor | `{runId, sessionKind, reason (mapa em R2), endedAt}` |
 | `screen.permissions` | runner → servidor | `{accessibility, screenRecording}` |
 | `browser.help.resolved` | servidor → runner | `{runId, outcome:'resolved'\|'cancelled'\|'timeout'}` |
+| `screen.started` | runner → servidor | `{runId, agentId, sessionKind:'browser', startedAt}`; enviado quando a sessão de navegador abre, para o servidor criar `screen_sessions` (A33c; as `browser_*` rodam no runner e não passam por `mcp.call`) |
+| `evidence.upload` | runner → servidor | `{runId, seq, kind:'browser', mime:'image/jpeg', data}` (≤ 1 MiB decodificado) com o JPEG da evidência; alternativa: `images` no `mcp.result`. O servidor responde `evidence.stored`, e o runner grava o sidecar `<seq>.json` |
 | `browser.profile.delete` / `browser.profile.deleted` | servidor → runner / runner → servidor | `{requestId, agentId}` / `{requestId, ok, code?}` |
+
+**Filtro do marcador sensível:** o runner envia um único `screen.frame` com `placeholder:'sensitive_focus'` por
+sessão; é o **servidor** que o entrega a cada espectador (o controlador humano que digita pode ver a tela, os
+demais só o marcador).
 
 **Sigilo de `screen.input`:** `text`, `key` e coordenadas são dados em trânsito. **Proibido** persistir, logar
 (erro de validação registra só `kind` e tamanho), publicar no event bus, emitir como `tool_call`/`tool_result`

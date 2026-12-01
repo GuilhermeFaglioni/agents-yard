@@ -13,6 +13,12 @@ func main() {
 		cliWrapperMain(os.Args[2:])
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "browser-install" {
+		if err := installBrowser(); err != nil {
+			log.Fatal("browser-install: ", err)
+		}
+		return
+	}
 	address := os.Getenv("RUNNER_URL")
 	if address == "" {
 		address = "ws://localhost:3000/api/runner"
