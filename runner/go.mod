@@ -6,6 +6,7 @@ require github.com/coder/websocket v1.8.13
 
 require (
 	github.com/playwright-community/playwright-go v0.5700.1
+	golang.org/x/image v0.24.0
 	golang.org/x/sys v0.30.0
 )
 

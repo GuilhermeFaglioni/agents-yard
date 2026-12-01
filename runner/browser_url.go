@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"fmt"
+	xdraw "golang.org/x/image/draw"
 	"image"
 	"image/jpeg"
 	"net/url"
@@ -96,13 +97,18 @@ func freeActions(host string, cfg browserTurnWire) bool {
 	return false
 }
 
-// downscaleJPEG reduz a largura para no máx. maxW (vizinho mais próximo) e recodifica.
-func downscaleJPEG(data []byte, maxW, quality int) (out []byte, width, height int, err error) {
-	img, err := jpeg.Decode(bytes.NewReader(data))
+// jpegScaler decodifica o JPEG uma vez e o recodifica em várias qualidades (reduz a largura, nunca amplia).
+type jpegScaler struct {
+	img  image.Image
+	w, h int
+}
+
+func newJPEGScaler(data []byte, maxW int) (*jpegScaler, error) {
+	src, err := jpeg.Decode(bytes.NewReader(data))
 	if err != nil {
-		return nil, 0, 0, err
+		return nil, err
 	}
-	b := img.Bounds()
+	b := src.Bounds()
 	w, h := b.Dx(), b.Dy()
 	if w > maxW {
 		nw, nh := maxW, h*maxW/w
@@ -110,17 +116,25 @@ func downscaleJPEG(data []byte, maxW, quality int) (out []byte, width, height in
 			nh = 1
 		}
 		dst := image.NewRGBA(image.Rect(0, 0, nw, nh))
-		for y := 0; y < nh; y++ {
-			sy := b.Min.Y + y*h/nh
-			for x := 0; x < nw; x++ {
-				dst.Set(x, y, img.At(b.Min.X+x*w/nw, sy))
-			}
-		}
-		img, w, h = dst, nw, nh
+		xdraw.ApproxBiLinear.Scale(dst, dst.Bounds(), src, b, xdraw.Src, nil)
+		return &jpegScaler{img: dst, w: nw, h: nh}, nil
 	}
+	return &jpegScaler{img: src, w: w, h: h}, nil
+}
+
+func (s *jpegScaler) Encode(quality int) (out []byte, width, height int, err error) {
 	var buf bytes.Buffer
-	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: quality}); err != nil {
+	if err := jpeg.Encode(&buf, s.img, &jpeg.Options{Quality: quality}); err != nil {
 		return nil, 0, 0, err
 	}
-	return buf.Bytes(), w, h, nil
+	return buf.Bytes(), s.w, s.h, nil
+}
+
+// downscaleJPEG reduz a largura para no máx. maxW e recodifica.
+func downscaleJPEG(data []byte, maxW, quality int) (out []byte, width, height int, err error) {
+	sc, err := newJPEGScaler(data, maxW)
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	return sc.Encode(quality)
 }

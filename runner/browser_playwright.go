@@ -82,7 +82,7 @@ type pwSession struct {
 	inflight    int
 	redirectOK  map[string]int // 1 = navegação legítima (open/link), 2 = salto de redirecionamento validado
 	redirecting int
-	hops        int
+	hops        hopTracker
 	lastStatus  int
 	blocked     *NavVerdict
 }
@@ -282,7 +282,8 @@ func (s *pwSession) route(r playwright.Route) {
 		return
 	}
 	s.mu.Lock()
-	s.hops, s.lastStatus = 0, status
+	s.hops.Done(normURL(in.URL))
+	s.lastStatus = status
 	s.mu.Unlock()
 	_ = r.Fulfill(playwright.RouteFulfillOptions{Response: resp})
 }
@@ -297,6 +298,46 @@ func normURL(raw string) string {
 }
 
 const maxRedirectHops = 20
+
+// hopTracker conta os saltos de redirecionamento por CADEIA (não por sessão): cada salto aprovado passa a
+// contagem da URL de origem para a de destino; uma cadeia que termina libera a entrada.
+type hopTracker struct {
+	m     map[string]int
+	total int // rede de segurança: URLs que o Chromium normaliza diferente não fecham o laço
+}
+
+// Advance registra o salto from→to e devolve o número do salto nesta cadeia (a partir de 1).
+func (h *hopTracker) Advance(from, to string) (n int, tooMany bool) {
+	if h.m == nil {
+		h.m = map[string]int{}
+	}
+	n = h.m[from] + 1
+	delete(h.m, from)
+	h.total++
+	if n > maxRedirectHops || h.total > maxRedirectHops*5 {
+		return n, true
+	}
+	h.m[to] = n
+	return n, false
+}
+
+// Done encerra a cadeia que chegou em url.
+func (h *hopTracker) Done(url string) { delete(h.m, url) }
+
+func (h *hopTracker) Reset() { h.m, h.total = nil, 0 }
+
+// resolveLocation resolve o cabeçalho Location contra a URL da requisição.
+func resolveLocation(base, location string) (string, bool) {
+	b, err := url.Parse(base)
+	if err != nil {
+		return "", false
+	}
+	r, err := url.Parse(location)
+	if err != nil {
+		return "", false
+	}
+	return b.ResolveReference(r).String(), true
+}
 
 // markRedirect (com s.mu) registra o destino de um salto já validado; o route o consome uma única vez.
 func (s *pwSession) markRedirect(dest string) {
@@ -323,10 +364,9 @@ func (s *pwSession) block(v *NavVerdict) {
 // followRedirect valida o salto e o executa como uma NOVA navegação (que volta ao route), nunca dentro do Chromium.
 func (s *pwSession) followRedirect(r playwright.Route, req playwright.Request, in routeInput, resp playwright.APIResponse, status int, location string) {
 	s.mu.Lock()
-	s.hops++
-	tooMany := s.hops > maxRedirectHops
-	if tooMany {
-		s.hops = 0
+	tooMany := false
+	if dest, ok := resolveLocation(in.URL, location); ok {
+		_, tooMany = s.hops.Advance(normURL(in.URL), normURL(dest))
 	}
 	s.mu.Unlock()
 	if tooMany {
@@ -677,7 +717,8 @@ func (s *pwSession) decided() {
 
 func (s *pwSession) resetNav() {
 	s.mu.Lock()
-	s.navSeen, s.inflight, s.redirecting, s.hops = 0, 0, 0, 0
+	s.navSeen, s.inflight, s.redirecting = 0, 0, 0
+	s.hops.Reset()
 	s.mu.Unlock()
 }
 
@@ -751,6 +792,7 @@ func (s *pwSession) Click(ctx context.Context, t ClickTarget) (ActionResult, err
 }
 
 func (s *pwSession) Type(ctx context.Context, ref, text string, submit bool) (ActionResult, error) {
+	s.resetNav()
 	p := s.cur()
 	loc := p.Locator(refSelector(ref)).First()
 	if err := loc.Fill(strings.ReplaceAll(text, "\n", ""), playwright.LocatorFillOptions{Timeout: playwright.Float(10000)}); err != nil {

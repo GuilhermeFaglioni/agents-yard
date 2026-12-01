@@ -1051,8 +1051,12 @@ func (m *browserManager) frame(st *browserState) {
 	}
 	var data []byte
 	var w, h int
+	sc, err := newJPEGScaler(raw, frameMaxWidth)
+	if err != nil {
+		return
+	}
 	for _, q := range []int{60, 45, 30, 20} {
-		out, ow, oh, err := downscaleJPEG(raw, frameMaxWidth, q)
+		out, ow, oh, err := sc.Encode(q)
 		if err != nil {
 			return
 		}

@@ -34,6 +34,7 @@ type turnManager struct {
 	cliPending map[string]chan bool
 	cliSeq     atomic.Uint64
 	browser    *browserManager
+	desktop    *desktopManager
 }
 
 func newTurnManager(ctx context.Context, writer *protocolWriter) *turnManager {
@@ -49,6 +50,16 @@ func newTurnManager(ctx context.Context, writer *protocolWriter) *turnManager {
 		},
 	})
 	manager.browser.Start(connectionCtx)
+	manager.desktop = newDesktopManager(desktopManagerOptions{
+		Driver: newDesktopDriver(),
+		Home:   runnerHome(),
+		Emit: func(frame any) {
+			if writer != nil {
+				_ = writer.write(connectionCtx, frame)
+			}
+		},
+	})
+	manager.desktop.Start(connectionCtx)
 	return manager
 }
 
@@ -109,7 +120,11 @@ func (manager *turnManager) runSession(queue <-chan requestFrame) {
 				server := func(kind, name string, input any) (json.RawMessage, error) {
 					return manager.callMCP(ctx, request.ID, request.Turn.ToolToken, kind, name, input, workdir)
 				}
-				return newBrowserExchange(manager.browser, call, server)(kind, name, input)
+				dcall := desktopCall{OrgID: request.Turn.OrgID, AgentID: request.Turn.Agent.ID, RunID: request.Turn.RunID, Ctx: ctx}
+				if request.Turn.Desktop != nil {
+					dcall.Cfg = *request.Turn.Desktop
+				}
+				return newDesktopExchange(manager.desktop, dcall, newBrowserExchange(manager.browser, call, server))(kind, name, input)
 			}, func(warning workspace.MigrationWarning) error {
 				base, err := filepath.Abs(runnerHome())
 				if err != nil {
@@ -278,6 +293,7 @@ func (manager *turnManager) close() {
 	manager.cancelCtx()
 	manager.mu.Unlock()
 	manager.browser.Shutdown()
+	manager.desktop.Shutdown()
 	manager.sessionWG.Wait()
 	manager.mu.Lock()
 	manager.sessions = make(map[string]chan requestFrame)

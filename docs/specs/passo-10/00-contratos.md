@@ -204,6 +204,9 @@ pedir `browser_submit`. O bloqueio responde 204 e mantém o documento atual (nad
 11. **Resíduo aceito (B10):** a conferência do alvo e o clique não são atômicos num único `evaluate`; o POST
 amarrado ao destino e a conferência dupla reduzem a janela;
 12. o texto da página nunca altera a lista nem as permissões (R10). A aprovação mostra domínio e caminho, sem query.
+13. **Resíduo aceito (dados no caminho):** o portão de GET com query por script (item 8) não cobre dados
+codificados no **caminho** da URL; o risco fica limitado pelo teto de **1024 caracteres** de caminho (item 3) e
+pelo sigilo do contexto, como nos itens 6 e 9.
 
 **R6b — Imagens ao modelo.** `browser_screenshot` e `desktop_screenshot` voltam como **blocos de imagem MCP**
 `{type:'image', data:<base64>, mimeType:'image/jpeg'}`. `runner/mcp.go` hoje converte `content` string em um
@@ -297,13 +300,13 @@ enquanto houver sessão de desktop ativa (§6); estado "**expirando**" quando re
 **R11a — Atalhos, apps e texto perigosos.** Lista **fixa** no runner (`dangerous.go`) mais **apps permitidos
 do agente** (`agent_desktop_apps`) mais **apps aprovados na sessão**. Pedem `desktop_dangerous` (só o dono,
 sem lembrar entre sessões), a cada ocorrência: `cmd+q`, `cmd+shift+q`, `ctrl+cmd+q`, `cmd+option+esc`,
-`cmd+w` ≥ 3 vezes em 5 s, **`cmd+space`**, **`cmd+c|x|v`**; **qualquer texto em Terminal/iTerm/Warp ou shell**,
+`cmd+w` ≥ 3 vezes em 5 s, **`cmd+space`**, **`cmd+c|x`**, **qualquer combinação com `cmd+v` ou `ctrl+v`** (colar; recusa foco seguro ou desconhecido; o resumo da aprovação diz que o conteúdo da área de transferência foi colocado pelo agente, sem mostrá-lo), **clique com o botão direito**, atalhos que abrem app ou arquivo (`cmd+o`, `cmd+down`, `cmd+shift+g`, `ctrl+cmd+space`) e, se um dia existir, duplo clique; **qualquer texto em Terminal/iTerm/Warp ou shell**,
 e texto contendo `sudo`, `rm -rf`, `killall`, `shutdown`, `reboot`, `diskutil`, `osascript`, `pbcopy`,
 `pbpaste`, `open -a`; **abrir ou focar app fora da lista** e sempre Ajustes do Sistema, Terminal e apps que
 executam scripts. **Detecção por ação:** a cada `desktop_click|type|key|scroll` o runner lê o **app em
 primeiro plano** (`NSWorkspace.frontmostApplication`) e, para cliques/rolagem, o **app dono da janela sob
 (x,y)** (`CGWindowListCopyWindowInfo`); se não for de app permitido (lista ∪ aprovados na sessão), a ação é
-**recusada** com `desktop_app_not_allowed` (**cliques no Dock e no SystemUIServer/Central de Controle** passam por `desktop_dangerous` `action:'app'`, cuja aprovação inclui o app na sessão; o **desktop do Finder** só é permitido se o Finder estiver na lista). **Teclas de envio** (`return`, `enter`, `cmd+return`, ou `\n` em `desktop_type`) pedem `desktop_dangerous` quando o foco **não é um campo de texto padrão** (`AXTextField`/`AXTextArea`) ou o app em primeiro plano é de mensagens/e-mail (`com.apple.MobileSMS`, `com.apple.mail`, `com.tinyspeck.slackmacgap`, `net.whatsapp.WhatsApp`, `ru.keepcoder.Telegram`, `com.hnc.Discord`). Sem decisão em 10 min, negada.
+**recusada** com `desktop_app_not_allowed` (**cliques no Dock e no SystemUIServer/Central de Controle** passam por `desktop_dangerous` `action:'app'`, cuja aprovação vale **só para aquele clique** e não inclui app algum na lista; o **desktop do Finder** só é permitido se o Finder estiver na lista). **Teclas de envio** (`return`, `enter`, `cmd+return`, ou `\n` em `desktop_type`) **são perigosas por padrão** e só passam sem aprovação com foco em `AXTextField` ou `AXTextArea` de um **app de documento** (TextEdit `com.apple.TextEdit`, Notas `com.apple.Notes`, Pages `com.apple.iWork.Pages`); em qualquer outro app (inclusive o Finder, que não está na lista padrão) pedem aprovação; IDEs e terminais nunca são apps de documento; também pedem aprovação quando o app em primeiro plano é de mensagens/e-mail (`com.apple.MobileSMS`, `com.apple.mail`, `com.tinyspeck.slackmacgap`, `net.whatsapp.WhatsApp`, `ru.keepcoder.Telegram`, `com.hnc.Discord`). **Texto dividido:** o runner guarda os **últimos 512 caracteres digitados** (por `desktop_type` ou tecla imprimível) por app e campo na sessão (zera **só** ao trocar de app ou de campo; clicar e esperar não zeram). O texto é normalizado (caminho antes do comando removido, aspas e barras ignoradas); `$`, `{` e crase contam como perigosos; `rm` com `-r` em qualquer posição conta, com ou sem `-f`. **Navegadores** (Chrome, Safari, Firefox, Edge, Brave, Arc, Opera, Vivaldi) ficam **fora do controle do desktop**, mesmo que o dono os adicione: `desktop_app_not_allowed` orientando a usar `browser_*` e aplica a lista de termos perigosos ao buffer somado ao texto novo. Gerenciadores de senhas (`com.apple.Passwords`, `com.apple.keychainaccess`, 1Password, Bitwarden, KeePassXC, LastPass, Dashlane) pedem aprovação a cada ação e, em primeiro plano, suspendem captura e frames (marcador `sensitive_focus`). Entre a checagem e cada evento o runner confere de novo app, janela sob o ponto e foco, e digita em blocos de 16 caracteres conferindo entre eles. Sem decisão em 10 min, negada.
 
 **R11b — Assumir controle e devolver.** Quem pode: **dono ou quem iniciou a execução** (`403
 not_owner_or_starter`). (1) `POST …/screen/control {action:'take'}`; (2) `screen.control` ao runner, que pausa
@@ -370,7 +373,7 @@ as aprovações usam o caminho do passo 2 (R3).**
 | Mensagem | Direção | Campos |
 |---|---|---|
 | `mcp.result` (existente) | runner → servidor | ganha `images?` (R6b) |
-| `evidence.stored` | servidor → runner | `{runId, seq, evidenceId, ok, code?}` (R4) |
+| `evidence.stored` | servidor → runner | `{runId, seq, kind:'browser'\|'desktop', evidenceId, ok, code?}` (R4); `kind` é obrigatório, pois a numeração de evidência do navegador e a do desktop são independentes |
 | `screen.watch` | servidor → runner | `{runId, sessionKind:'browser'\|'desktop', watching}` |
 | `screen.frame` | runner → servidor | `{runId, sessionKind, seq, ts, width, height, mime:'image/jpeg', data?, placeholder?:'sensitive_focus'}`; `data` ≤ 273068 chars |
 | `screen.control` | servidor → runner | `{runId, sessionId, action:'take'\|'release', memberId}` |
