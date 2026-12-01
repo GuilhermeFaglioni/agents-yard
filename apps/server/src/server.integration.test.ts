@@ -232,16 +232,20 @@ it('A10: the in-memory runner requests permission, receives approval, resumes an
     JSON.stringify({
       type: 'hello',
       token,
-      protocolVersion: 10,
+      protocolVersion: 11,
       os: 'test',
       arch: 'test',
       runnerVersion: 'test',
       executors: { claude: { available: true, version: 'test' } },
+      capabilities: {
+        browser: { installed: false },
+        desktop: { platform: 'linux', supported: false, accessibility: 'unknown', screenRecording: 'unknown' },
+      },
     }),
   );
   expect(runnerFrames[0]).toEqual({
     type: 'welcome',
-    protocolVersion: 10,
+    protocolVersion: 11,
     machineId,
   });
 

@@ -9,7 +9,7 @@ import {
   PROTOCOL_VERSION,
 } from './index';
 
-it('A13: protocol v10 carries rules, skills, follow-up, and filesystem frames', async () => {
+it('A13: protocol carries rules, skills, follow-up, and filesystem frames', async () => {
   const event: BrainEvent = { type: 'session', sessionId: 'session-1' };
   const done: BrainEvent = { type: 'done', text: 'complete', sessionId: null };
   const brainError: BrainEvent = {
@@ -155,4 +155,32 @@ it('A13: protocol v10 carries rules, skills, follow-up, and filesystem frames', 
   expect(schema.$defs.brainTurnWire.required).not.toContain('tools');
   expect(schema.$defs.brainTurnWire.required).not.toContain('addDirs');
   expect(turn.tools).toEqual(['Read', 'Glob', 'Grep']);
+});
+
+it('A20: protocolo v11 exige hello.capabilities e carrega os frames de tela', async () => {
+  expect(PROTOCOL_VERSION).toBe(11);
+  const schema = JSON.parse(await readFile(new URL('../schema/frames.schema.json', import.meta.url), 'utf8'));
+  const defs = schema.$defs;
+  expect(defs.hello.required).toContain('capabilities');
+  expect(defs.hello.properties.protocolVersion.const).toBe(11);
+  expect(defs.welcome.properties.protocolVersion.const).toBe(11);
+  for (const name of [
+    'screenStarted', 'screenFrame', 'screenWatch', 'screenControl', 'screenControlAck', 'screenInput', 'screenStop',
+    'screenEnded', 'screenPermissions', 'evidenceUpload', 'evidenceStored', 'browserHelpResolved',
+    'browserProfileDelete', 'browserProfileDeleted',
+  ])
+    expect(defs[name]).toBeDefined();
+  expect(defs.screenFrame.properties.data.maxLength).toBe(273068);
+  expect(defs.evidenceStored.required).toEqual(expect.arrayContaining(['runId', 'seq', 'kind', 'evidenceId', 'ok']));
+  expect(defs.brainTurnWire.properties.browser).toBeDefined();
+  expect(defs.brainTurnWire.properties.desktop).toBeDefined();
+  const hello: import('./index').Hello = {
+    type: 'hello', token: 't', protocolVersion: 11, os: 'darwin', arch: 'arm64', runnerVersion: 'x',
+    executors: { claude: { available: true, version: '1' } },
+    capabilities: {
+      browser: { installed: true, version: '1.57.0' },
+      desktop: { platform: 'darwin', supported: true, accessibility: 'granted', screenRecording: 'denied' },
+    },
+  };
+  expect(hello.capabilities.desktop.screenRecording).toBe('denied');
 });
