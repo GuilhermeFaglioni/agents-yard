@@ -201,6 +201,45 @@ it('R8: descarta frame acima de 273068 caracteres, máx. 4 espectadores, watch p
   ).toHaveLength(1);
 });
 
+it('R8: uma sessão criada depois da inscrição passa a receber screen.watch', async () => {
+  const toRunner: Array<{ machineId: string; frame: Record<string, unknown> }> = [];
+  const relay = createScreenRelay({
+    sendToRunner: (machineId, frame) => {
+      toRunner.push({ machineId, frame });
+    },
+    viewer: async () => ({ canSee: true, isOwner: true, isStarter: false }),
+    findSession: async () => null,
+    publish: async () => {},
+  });
+  const socket = new Sock();
+
+  await relay.subscribe({
+    orgId: 'o1',
+    runId: 'r1',
+    memberId: 'owner',
+    socket,
+  });
+  expect(toRunner).toHaveLength(0);
+
+  // A execução abre o browser via mcp.call depois que a aba Tela já se inscreveu.
+  relay.registerSession('o1', 'r1', 'browser', {
+    sessionId: 'session-r1-browser',
+    machineId: 'm1',
+  });
+
+  expect(toRunner).toEqual([
+    {
+      machineId: 'm1',
+      frame: {
+        type: 'screen.watch',
+        runId: 'r1',
+        sessionKind: 'browser',
+        watching: true,
+      },
+    },
+  ]);
+});
+
 it('R8: assumir/devolver só dono ou iniciador, um controlador por sessão e devolução automática após 30 s', async () => {
   const { relay, toRunner, published, timers } = harness();
   await expect(
