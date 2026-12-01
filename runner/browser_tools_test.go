@@ -421,10 +421,10 @@ func TestA8_SubmitNeedsApproval(t *testing.T) {
 		tool string
 		args map[string]any
 	}{
-		"ref":    {"browser_click", map[string]any{"ref": "e1"}},
-		"text":   {"browser_click", map[string]any{"text": "Enviar"}},
-		"xy":     {"browser_click", map[string]any{"x": x, "y": y}},
-		"submit": {"browser_type", map[string]any{"ref": "e2", "text": "oi", "submit": true}},
+		"ref":     {"browser_click", map[string]any{"ref": "e1"}},
+		"text":    {"browser_click", map[string]any{"text": "Enviar"}},
+		"xy":      {"browser_click", map[string]any{"x": x, "y": y}},
+		"submit":  {"browser_type", map[string]any{"ref": "e2", "text": "oi", "submit": true}},
 		"newline": {"browser_type", map[string]any{"ref": "e2", "text": "oi\n"}},
 	}
 	for name, tc := range cases {

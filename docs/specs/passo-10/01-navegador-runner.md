@@ -88,3 +88,20 @@ não confiável, produz frames ao vivo e fecha a sessão por ociosidade.
 | A12 | `tools/list`/`browser_disabled`; `mcp.go` aceita lista de blocos | `TestA12_*`, `TestMCPContentBlocks` |
 | A13 | Controle humano e `screen.input` | `TestA13_HumanControl` |
 | A14 | Exclusão de perfil | `TestA14_ProfileDelete` |
+
+## Notas de implementação e pendências para a fatia 03
+
+- `PROTOCOL_VERSION` continua 10 no runner e `hello.capabilities` não é enviado: o bump e o recebimento ficam
+  com a fatia 03. O runner já expõe `browserManager.Capabilities()`.
+- O runner trata os frames `screen.watch|control|input|stop`, `browser.help.resolved`,
+  `browser.profile.delete` e `evidence.stored`, e emite `screen.frame|ended|control.ack` e
+  `browser.profile.deleted`.
+- As chamadas `browser_*` rodam no runner e não passam pelo servidor: a criação de `screen_sessions` no
+  "primeiro `mcp.call browser_*`" (A33c) e o envio da imagem de evidência (`mcp.result.images`) precisam de um
+  gancho definido na fatia 03 (pergunta em aberto).
+- A frase de system prompt do R10 e a pasta de evidência por tarefa (`tasks/<rootTaskId-12>/evidence/`) dependem
+  de dados do turno que o servidor ainda não envia; hoje a evidência vai para
+  `orgs/<org>/agents/<agent>/evidence/<runId>/`.
+- Instalação: o playwright-go 1.57 baixa o driver de CDNs que hoje respondem 404/400. O teste real foi rodado
+  com o driver montado à mão em `~/Library/Caches/ms-playwright-go/1.57.0` (pacote `playwright-core@1.57.0` e
+  `node`). Rodar com `BROWSER_E2E=1 go test -run 'Real|A9_Real' ./runner`.
