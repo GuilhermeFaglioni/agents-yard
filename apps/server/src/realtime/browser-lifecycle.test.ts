@@ -1,7 +1,14 @@
-import { describe, expect, it } from 'bun:test';
-import type { Db } from '@agents-yard/db';
+import { afterEach, describe, expect, it } from 'bun:test';
+import { newId, schema, type Db } from '@agents-yard/db';
+import { createTestDb } from '@agents-yard/db/testing';
+import { createTestSession } from '../test-auth';
 import { createBrowserRealtime } from './browser';
 import { createMemoryEventBus } from './events';
+
+const databases: Awaited<ReturnType<typeof createTestDb>>[] = [];
+afterEach(async () => {
+  for (const db of databases.splice(0)) await db.$client.close();
+});
 
 const fakeSocket = () => {
   const closes: number[] = [];
@@ -59,6 +66,62 @@ describe('ciclo de vida do socket do navegador', () => {
     release();
     await opening;
     expect(socket.closes).toEqual([1001]);
+  });
+
+  it('preserva screen.subscribe enviado enquanto o socket ainda autentica', async () => {
+    const db = await createTestDb();
+    databases.push(db);
+    const session = await createTestSession(db);
+    const orgId = newId();
+    const memberId = newId();
+    await db.insert(schema.organizations).values({ id: orgId, name: 'Org', slug: orgId });
+    await db.insert(schema.members).values({
+      id: memberId,
+      orgId,
+      userId: session.user.id,
+      role: 'owner',
+    });
+
+    let authStarted!: () => void;
+    let releaseAuth!: () => void;
+    const started = new Promise<void>((resolve) => { authStarted = resolve; });
+    const gate = new Promise<void>((resolve) => { releaseAuth = resolve; });
+    const subscribed: Array<{ runId: string; memberId: string }> = [];
+    const socket = fakeSocket();
+    const rt = createBrowserRealtime({
+      db,
+      auth: {
+        api: {
+          getSession: async () => {
+            authStarted();
+            await gate;
+            return { user: session.user };
+          },
+        },
+      } as never,
+      engine: {} as never,
+      eventBus: createMemoryEventBus(),
+      screen: {
+        subscribe: async (input: { runId: string; memberId: string }) => {
+          subscribed.push(input);
+          return { ok: true };
+        },
+      } as never,
+    });
+    await rt.ready;
+
+    const opening = rt.open(
+      socket,
+      new Request(`http://localhost/api/ws?orgId=${orgId}`),
+    );
+    await started;
+    await rt.message(socket, JSON.stringify({ type: 'screen.subscribe', runId: 'r1' }));
+    releaseAuth();
+    await opening;
+
+    expect(subscribed).toEqual([{ runId: 'r1', memberId }]);
+    expect(socket.closes).toEqual([]);
+    await rt.closeAll();
   });
 
   it('channel.members invalida as autorizações em cache do relay de tela', async () => {
