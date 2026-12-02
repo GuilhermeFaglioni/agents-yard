@@ -629,5 +629,5 @@ it('inscrição repetida do mesmo socket para a execução é idempotente', asyn
   await relay.subscribe(input);
   await relay.onFrame(ctx, frame('browser'));
   expect(socket.sent.filter((item) => item.type === 'screen.frame')).toHaveLength(1);
-  expect(toRunner.filter((item) => item.frame.type === 'screen.watch' && item.frame.watching === true)).toHaveLength(1);
+  expect(toRunner.filter((item) => item.frame.type === 'screen.watch' && item.frame.sessionKind === 'browser' && item.frame.watching === true)).toHaveLength(1);
 });

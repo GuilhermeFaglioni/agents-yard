@@ -194,6 +194,16 @@ export function createScreenRelay(deps: {
         await resolveSession(input.orgId, input.runId, kind);
     if (closedSockets.has(input.socket))
       return { ok: false, code: 'screen_forbidden' };
+    if (
+      [...subs].some(
+        (other) =>
+          other.socket === input.socket &&
+          other.orgId === input.orgId &&
+          other.runId === input.runId &&
+          other.memberId === input.memberId,
+      )
+    )
+      return { ok: true };
     // Daqui em diante é síncrono: checar o teto e inscrever não podem ser separados por um await.
     const alreadyViewing = (kind: Kind) =>
       [...subs].some(
