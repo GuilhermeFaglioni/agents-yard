@@ -46,6 +46,7 @@ type Socket = {
   close(code?: number, reason?: string): void;
 };
 type Connection = { socket: Socket; userId: string; orgId: string };
+const MAX_EARLY_SCREEN_RUN_ID_LENGTH = 256;
 
 export function createBrowserRealtime({
   db,
@@ -1148,7 +1149,11 @@ export function createBrowserRealtime({
         // The web client subscribes immediately on open, so retain this small, non-sensitive intent.
         if (pending.has(socket) && value.type === 'screen.subscribe') {
           const runIds = earlyScreenSubscriptions.get(socket) ?? [];
-          if (runIds.length < 8 && !runIds.includes(value.runId))
+          if (
+            value.runId.length <= MAX_EARLY_SCREEN_RUN_ID_LENGTH &&
+            runIds.length < 8 &&
+            !runIds.includes(value.runId)
+          )
             earlyScreenSubscriptions.set(socket, [...runIds, value.runId]);
         }
         return;
