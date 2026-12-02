@@ -71,6 +71,7 @@ export function createScreenRelay(deps: {
     pending?: Promise<Viewer>;
   };
   const subs = new Set<Sub>();
+  const closedSockets = new WeakSet<Socket>();
   const bySocket = new Map<Socket, Sub[]>();
   const sessions = new Map<
     string,
@@ -181,11 +182,15 @@ export function createScreenRelay(deps: {
       input.runId,
       input.memberId,
     );
+    if (closedSockets.has(input.socket))
+      return { ok: false, code: 'screen_forbidden' };
     if (!viewer.canSee) return { ok: false, code: 'screen_forbidden' };
     const sub: Sub = { ...input, viewer };
     for (const kind of ['browser', 'desktop'] as const)
       if (entitled(sub, kind))
         await resolveSession(input.orgId, input.runId, kind);
+    if (closedSockets.has(input.socket))
+      return { ok: false, code: 'screen_forbidden' };
     // Daqui em diante é síncrono: checar o teto e inscrever não podem ser separados por um await.
     const alreadyViewing = (kind: Kind) =>
       [...subs].some(
@@ -523,6 +528,7 @@ export function createScreenRelay(deps: {
 
   /** Perder o WebSocket do controlador por 30 s devolve o controle (R11b). */
   function socketClosed(socket: Socket) {
+    closedSockets.add(socket);
     const closed = unsubscribe(socket);
     for (const sub of closed) {
       if (hasSocket(sub.memberId, sub.runId)) continue; // outra aba continua aberta

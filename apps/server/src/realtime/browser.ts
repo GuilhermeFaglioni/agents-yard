@@ -1083,7 +1083,7 @@ export function createBrowserRealtime({
           eq(schema.members.userId, connection.userId),
         ),
       );
-    if (!member) return;
+    if (!member || !sockets.has(connection)) return;
     const result = await screen.subscribe({
       orgId: connection.orgId,
       runId,
