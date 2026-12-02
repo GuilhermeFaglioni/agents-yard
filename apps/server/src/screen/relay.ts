@@ -560,7 +560,12 @@ export function createScreenRelay(deps: {
     kind: Kind,
     ref: SessionRef,
   ) {
-    sessions.set(sessionKey(runId, kind), { ...ref, orgId, runId, kind });
+    const key = sessionKey(runId, kind);
+    const wasKnown = sessions.has(key);
+    sessions.set(key, { ...ref, orgId, runId, kind });
+    // A inscrição pode chegar antes de a sessão criada pelo mcp.call existir.
+    // Nesse caso subscribe não conseguiu enviar o watch; reenvia quando o runner registra a sessão.
+    if (!wasKnown && viewerCount(runId, kind) > 0) sendWatch(runId, kind, true);
   }
 
   function invalidateViewer(orgId: string, runId: string, memberId: string) {

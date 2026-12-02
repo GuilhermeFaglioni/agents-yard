@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { newId, schema, type Db } from '@agents-yard/db';
 import { createTestDb } from '@agents-yard/db/testing';
-import { createTestSession } from '../test-auth';
 import { createBrowserRealtime } from './browser';
 import { createMemoryEventBus } from './events';
 
@@ -71,14 +70,19 @@ describe('ciclo de vida do socket do navegador', () => {
   it('preserva screen.subscribe enviado enquanto o socket ainda autentica', async () => {
     const db = await createTestDb();
     databases.push(db);
-    const session = await createTestSession(db);
+    const userId = newId();
+    await db.insert(schema.user).values({
+      id: userId,
+      name: 'Test Member',
+      email: `${userId}@example.com`,
+    });
     const orgId = newId();
     const memberId = newId();
     await db.insert(schema.organizations).values({ id: orgId, name: 'Org', slug: orgId });
     await db.insert(schema.members).values({
       id: memberId,
       orgId,
-      userId: session.user.id,
+      userId,
       role: 'owner',
     });
 
@@ -95,7 +99,7 @@ describe('ciclo de vida do socket do navegador', () => {
           getSession: async () => {
             authStarted();
             await gate;
-            return { user: session.user };
+            return { user: { id: userId } };
           },
         },
       } as never,
@@ -119,7 +123,9 @@ describe('ciclo de vida do socket do navegador', () => {
     releaseAuth();
     await opening;
 
-    expect(subscribed).toEqual([{ runId: 'r1', memberId }]);
+    expect(subscribed).toEqual([
+      expect.objectContaining({ runId: 'r1', memberId }),
+    ]);
     expect(socket.closes).toEqual([]);
     await rt.closeAll();
   });

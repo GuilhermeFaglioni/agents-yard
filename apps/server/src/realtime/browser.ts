@@ -63,6 +63,7 @@ export function createBrowserRealtime({
 }) {
   const sockets = new Set<Connection>();
   const pending = new Set<Socket>();
+  const earlyScreenSubscriptions = new Map<Socket, string[]>();
   const channelQueues = new Map<string, Promise<void>>();
 
   const enqueue = (channelId: string, deliver: () => Promise<void>) => {
@@ -1067,6 +1068,41 @@ export function createBrowserRealtime({
     sockets.add({ socket, userId: session.user.id, orgId });
   };
 
+  const subscribeScreen = async (
+    socket: Socket,
+    connection: Connection,
+    runId: string,
+  ) => {
+    if (!screen) return;
+    const [member] = await db
+      .select({ id: schema.members.id })
+      .from(schema.members)
+      .where(
+        and(
+          eq(schema.members.orgId, connection.orgId),
+          eq(schema.members.userId, connection.userId),
+        ),
+      );
+    if (!member) return;
+    const result = await screen.subscribe({
+      orgId: connection.orgId,
+      runId,
+      memberId: member.id,
+      socket,
+    });
+    try {
+      socket.send(
+        JSON.stringify({
+          type: 'screen.subscribed',
+          runId,
+          ...(result.ok ? { ok: true } : { ok: false, code: result.code }),
+        }),
+      );
+    } catch {
+      /* socket fechado */
+    }
+  };
+
   return {
     eventBus,
     ready,
@@ -1074,16 +1110,21 @@ export function createBrowserRealtime({
       pending.add(socket);
       try {
         await openInner(socket, request);
+        const runIds = earlyScreenSubscriptions.get(socket);
+        earlyScreenSubscriptions.delete(socket);
+        const connection = [...sockets].find((item) => item.socket === socket);
+        if (runIds && connection)
+          for (const runId of runIds)
+            await subscribeScreen(socket, connection, runId);
       } catch {
         if (pending.has(socket)) socket.close(1011, 'internal error');
       } finally {
         pending.delete(socket);
+        earlyScreenSubscriptions.delete(socket);
       }
     },
     async message(socket: Socket, message: string | ArrayBuffer | Uint8Array) {
       if (!screen) return;
-      const connection = [...sockets].find((item) => item.socket === socket);
-      if (!connection) return;
       let value: Record<string, unknown>;
       try {
         const text =
@@ -1101,6 +1142,21 @@ export function createBrowserRealtime({
         typeof value.runId !== 'string'
       )
         return;
+      const connection = [...sockets].find((item) => item.socket === socket);
+      if (!connection) {
+        // Bun can deliver the first client frame before the async auth in `open` finishes.
+        // The web client subscribes immediately on open, so retain this small, non-sensitive intent.
+        if (pending.has(socket) && value.type === 'screen.subscribe') {
+          const runIds = earlyScreenSubscriptions.get(socket) ?? [];
+          if (runIds.length < 8 && !runIds.includes(value.runId))
+            earlyScreenSubscriptions.set(socket, [...runIds, value.runId]);
+        }
+        return;
+      }
+      if (value.type === 'screen.subscribe') {
+        await subscribeScreen(socket, connection, value.runId);
+        return;
+      }
       const [member] = await db
         .select({ id: schema.members.id })
         .from(schema.members)
@@ -1118,19 +1174,7 @@ export function createBrowserRealtime({
           /* socket fechado */
         }
       };
-      if (value.type === 'screen.subscribe') {
-        const result = await screen.subscribe({
-          orgId: connection.orgId,
-          runId: value.runId,
-          memberId: member.id,
-          socket,
-        });
-        reply({
-          type: 'screen.subscribed',
-          runId: value.runId,
-          ...(result.ok ? { ok: true } : { ok: false, code: result.code }),
-        });
-      } else if (value.type === 'screen.unsubscribe') {
+      if (value.type === 'screen.unsubscribe') {
         screen.unsubscribe(socket);
       } else if (
         value.type === 'screen.input' &&
@@ -1157,6 +1201,7 @@ export function createBrowserRealtime({
     },
     close(socket: Socket) {
       screen?.socketClosed(socket);
+      earlyScreenSubscriptions.delete(socket);
       pending.delete(socket);
       for (const connection of sockets)
         if (connection.socket === socket) sockets.delete(connection);
@@ -1216,6 +1261,7 @@ export function createBrowserRealtime({
       }
       sockets.clear();
       pending.clear();
+      earlyScreenSubscriptions.clear();
     },
   };
 }
