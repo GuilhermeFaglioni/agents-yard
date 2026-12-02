@@ -29,6 +29,7 @@ export class ScreenRelayError extends Error {
       | 'not_owner_or_starter'
       | 'screen_control_taken'
       | 'screen_not_found'
+      | 'screen_runner_unavailable'
       | 'no_control'
       | 'invalid_input'
       | 'rate_limited',
@@ -396,6 +397,14 @@ export function createScreenRelay(deps: {
     const current = controllers.get(session.sessionId);
     if (current && current.memberId !== input.memberId)
       throw new ScreenRelayError('screen_control_taken');
+    const sent = deps.sendToRunner(session.machineId, {
+      type: 'screen.control',
+      runId: input.runId,
+      sessionId: session.sessionId,
+      action: 'take',
+      memberId: input.memberId,
+    });
+    if (sent === false) throw new ScreenRelayError('screen_runner_unavailable');
     controllers.set(session.sessionId, {
       memberId: input.memberId,
       orgId: input.orgId,
@@ -413,13 +422,6 @@ export function createScreenRelay(deps: {
     // Sem WebSocket aberto o controlador já está "perdido": o relógio de 30 s começa agora.
     if (!hasSocket(input.memberId, input.runId))
       armLoss(session.sessionId, input.memberId, input.orgId, input.runId);
-    deps.sendToRunner(session.machineId, {
-      type: 'screen.control',
-      runId: input.runId,
-      sessionId: session.sessionId,
-      action: 'take',
-      memberId: input.memberId,
-    });
     await announce(session, input.memberId);
     return { sessionId: session.sessionId };
   }

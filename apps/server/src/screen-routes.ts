@@ -571,6 +571,8 @@ export function registerScreenRoutes(
           ? 403
           : error.code === 'screen_control_taken'
             ? 409
+            : error.code === 'screen_runner_unavailable'
+              ? 503
             : error.code === 'screen_not_found'
               ? 404
               : 400;
