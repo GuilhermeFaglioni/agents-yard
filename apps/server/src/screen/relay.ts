@@ -73,6 +73,7 @@ export function createScreenRelay(deps: {
   const subs = new Set<Sub>();
   const closedSockets = new WeakSet<Socket>();
   const bySocket = new Map<Socket, Sub[]>();
+  const watchState = new Map<string, boolean>();
   const sessions = new Map<
     string,
     SessionRef & { orgId: string; runId: string; kind: Kind }
@@ -161,12 +162,13 @@ export function createScreenRelay(deps: {
   function sendWatch(runId: string, kind: Kind, watching: boolean) {
     const session = sessions.get(sessionKey(runId, kind));
     if (!session) return;
-    deps.sendToRunner(session.machineId, {
+    const sent = deps.sendToRunner(session.machineId, {
       type: 'screen.watch',
       runId,
       sessionKind: kind,
       watching,
     });
+    watchState.set(sessionKey(runId, kind), sent === false ? false : watching);
   }
 
   async function subscribe(input: {
@@ -559,6 +561,7 @@ export function createScreenRelay(deps: {
     }
     controllers.delete(sessionKey(runId, kind));
     sessions.delete(sessionKey(runId, kind));
+    watchState.delete(sessionKey(runId, kind));
   }
   function registerSession(
     orgId: string,
@@ -567,11 +570,11 @@ export function createScreenRelay(deps: {
     ref: SessionRef,
   ) {
     const key = sessionKey(runId, kind);
-    const wasKnown = sessions.has(key);
     sessions.set(key, { ...ref, orgId, runId, kind });
     // A inscrição pode chegar antes de a sessão criada pelo mcp.call existir.
-    // Nesse caso subscribe não conseguiu enviar o watch; reenvia quando o runner registra a sessão.
-    if (!wasKnown && viewerCount(runId, kind) > 0) sendWatch(runId, kind, true);
+    // Reenvia quando o runner registra a sessão se ainda não recebeu o watch.
+    if (viewerCount(runId, kind) > 0 && watchState.get(key) !== true)
+      sendWatch(runId, kind, true);
   }
 
   function invalidateViewer(orgId: string, runId: string, memberId: string) {
