@@ -120,6 +120,7 @@ describe('ciclo de vida do socket do navegador', () => {
     );
     await started;
     await rt.message(socket, JSON.stringify({ type: 'screen.subscribe', runId: 'r1' }));
+    await rt.message(socket, JSON.stringify({ type: 'screen.subscribe', runId: 'x'.repeat(257) }));
     releaseAuth();
     await opening;
 
