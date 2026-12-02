@@ -620,3 +620,14 @@ it('não assume controle quando o runner está indisponível', async () => {
   expect(relay.controllerOf('r1-browser')).toBeNull();
   expect(published).toHaveLength(0);
 });
+
+it('inscrição repetida do mesmo socket para a execução é idempotente', async () => {
+  const { relay, toRunner } = harness();
+  const socket = new Sock();
+  const input = { orgId: 'o1', runId: 'r1', memberId: 'owner', socket };
+  await relay.subscribe(input);
+  await relay.subscribe(input);
+  await relay.onFrame(ctx, frame('browser'));
+  expect(socket.sent.filter((item) => item.type === 'screen.frame')).toHaveLength(1);
+  expect(toRunner.filter((item) => item.frame.type === 'screen.watch' && item.frame.watching === true)).toHaveLength(1);
+});
