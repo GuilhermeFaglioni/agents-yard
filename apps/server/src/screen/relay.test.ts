@@ -561,3 +561,28 @@ it('N2: reconectar limpa o timer de devolução pendente do membro', async () =>
   await relay.subscribe({ orgId: 'o1', runId: 'r1', memberId: 'starter', socket: new Sock() });
   expect(timers[0]?.cancelled).toBe(true);
 });
+
+it('não inscreve socket que fecha enquanto a sessão é resolvida', async () => {
+  let release!: (value: { sessionId: string; machineId: string } | null) => void;
+  let started!: () => void;
+  const finding = new Promise<void>((resolve) => { started = resolve; });
+  const toRunner: Array<Record<string, unknown>> = [];
+  const relay = createScreenRelay({
+    sendToRunner: (_machineId, frame) => { toRunner.push(frame); },
+    viewer: async () => ({ canSee: true, isOwner: true, isStarter: false }),
+    findSession: async (_orgId, _runId, kind) =>
+      kind === 'browser'
+        ? await new Promise((resolve) => { release = resolve; started(); })
+        : null,
+    publish: () => {},
+  });
+  const socket = new Sock();
+  const subscribing = relay.subscribe({ orgId: 'o1', runId: 'r1', memberId: 'owner', socket });
+  await finding;
+  relay.socketClosed(socket);
+  release({ sessionId: 'r1-browser', machineId: 'm1' });
+  await subscribing;
+  await relay.onFrame(ctx, frame('browser'));
+  expect(socket.sent.filter((item) => item.type === 'screen.frame')).toHaveLength(0);
+  expect(toRunner.some((item) => item.type === 'screen.watch' && item.watching === true)).toBe(false);
+});
