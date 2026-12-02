@@ -586,3 +586,23 @@ it('não inscreve socket que fecha enquanto a sessão é resolvida', async () =>
   expect(socket.sent.filter((item) => item.type === 'screen.frame')).toHaveLength(0);
   expect(toRunner.some((item) => item.type === 'screen.watch' && item.watching === true)).toBe(false);
 });
+
+it('envia screen.watch ao registrar sessão já resolvida no cache', async () => {
+  let sessionAvailable = false;
+  const toRunner: Array<Record<string, unknown>> = [];
+  const relay = createScreenRelay({
+    sendToRunner: (_machineId, frame) => { toRunner.push(frame); },
+    viewer: async () => ({ canSee: true, isOwner: true, isStarter: false }),
+    findSession: async (_orgId, runId, kind) =>
+      sessionAvailable && kind === 'browser'
+        ? { sessionId: `${runId}-browser`, machineId: 'm1' }
+        : null,
+    publish: () => {},
+  });
+  await relay.subscribe({ orgId: 'o1', runId: 'r1', memberId: 'owner', socket: new Sock() });
+  sessionAvailable = true;
+  await relay.take({ orgId: 'o1', runId: 'r1', sessionId: 'r1-browser', memberId: 'owner' });
+  toRunner.length = 0;
+  relay.registerSession('o1', 'r1', 'browser', { sessionId: 'r1-browser', machineId: 'm1' });
+  expect(toRunner).toContainEqual({ type: 'screen.watch', runId: 'r1', sessionKind: 'browser', watching: true });
+});
