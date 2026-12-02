@@ -606,3 +606,17 @@ it('envia screen.watch ao registrar sessão já resolvida no cache', async () =>
   relay.registerSession('o1', 'r1', 'browser', { sessionId: 'r1-browser', machineId: 'm1' });
   expect(toRunner).toContainEqual({ type: 'screen.watch', runId: 'r1', sessionKind: 'browser', watching: true });
 });
+
+it('não assume controle quando o runner está indisponível', async () => {
+  const published: Array<Record<string, unknown>> = [];
+  const relay = createScreenRelay({
+    sendToRunner: () => false,
+    viewer: async () => ({ canSee: true, isOwner: true, isStarter: false }),
+    findSession: async (_orgId, runId, kind) => ({ sessionId: `${runId}-${kind}`, machineId: 'm1' }),
+    publish: (event) => { published.push(event); },
+  });
+  await expect(relay.take({ orgId: 'o1', runId: 'r1', sessionId: 'r1-browser', memberId: 'owner' }))
+    .rejects.toMatchObject({ code: 'screen_runner_unavailable' });
+  expect(relay.controllerOf('r1-browser')).toBeNull();
+  expect(published).toHaveLength(0);
+});
