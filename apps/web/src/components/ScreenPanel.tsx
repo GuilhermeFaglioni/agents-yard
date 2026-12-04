@@ -1,3 +1,4 @@
+import { mapContainPoint } from './screenCoords';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError, type ChatApi } from '../chat/api';
@@ -259,13 +260,18 @@ export function ScreenPanel({
   }, [iMine]);
   const onMouseDown = (e: React.MouseEvent<HTMLImageElement>) => {
     if (!frame) return;
-    const r = e.currentTarget.getBoundingClientRect();
-    if (!r.width || !r.height) return;
+    const p = mapContainPoint(
+      e.currentTarget.getBoundingClientRect(),
+      frame,
+      e.clientX,
+      e.clientY,
+    );
     e.preventDefault();
+    if (!p) return;
     send({
       kind: 'mouse',
-      x: Math.round((e.clientX - r.left) * (frame.width / r.width)),
-      y: Math.round((e.clientY - r.top) * (frame.height / r.height)),
+      x: p.x,
+      y: p.y,
       button: e.button === 2 ? 'right' : e.button === 1 ? 'middle' : 'left',
     });
   };
