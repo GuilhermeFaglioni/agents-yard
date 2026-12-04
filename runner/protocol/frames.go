@@ -3261,17 +3261,26 @@ type ScreenInput struct {
 	// Kind corresponds to the JSON schema field "kind".
 	Kind ScreenInputKind `json:"kind" yaml:"kind" mapstructure:"kind"`
 
+	// NavAction corresponds to the JSON schema field "navAction".
+	NavAction *ScreenInputNavAction `json:"navAction,omitempty,omitzero" yaml:"navAction,omitempty" mapstructure:"navAction,omitempty"`
+
 	// RunId corresponds to the JSON schema field "runId".
 	RunId string `json:"runId" yaml:"runId" mapstructure:"runId"`
 
 	// SessionKind corresponds to the JSON schema field "sessionKind".
 	SessionKind ScreenInputSessionKind `json:"sessionKind" yaml:"sessionKind" mapstructure:"sessionKind"`
 
+	// TabId corresponds to the JSON schema field "tabId".
+	TabId *string `json:"tabId,omitempty,omitzero" yaml:"tabId,omitempty" mapstructure:"tabId,omitempty"`
+
 	// Text corresponds to the JSON schema field "text".
 	Text *string `json:"text,omitempty,omitzero" yaml:"text,omitempty" mapstructure:"text,omitempty"`
 
 	// Type corresponds to the JSON schema field "type".
 	Type interface{} `json:"type" yaml:"type" mapstructure:"type"`
+
+	// Url corresponds to the JSON schema field "url".
+	Url *string `json:"url,omitempty,omitzero" yaml:"url,omitempty" mapstructure:"url,omitempty"`
 
 	// X corresponds to the JSON schema field "x".
 	X *float64 `json:"x,omitempty,omitzero" yaml:"x,omitempty" mapstructure:"x,omitempty"`
@@ -3284,6 +3293,7 @@ type ScreenInputKind string
 
 const ScreenInputKindKey ScreenInputKind = "key"
 const ScreenInputKindMouse ScreenInputKind = "mouse"
+const ScreenInputKindNav ScreenInputKind = "nav"
 const ScreenInputKindScroll ScreenInputKind = "scroll"
 const ScreenInputKindText ScreenInputKind = "text"
 
@@ -3292,6 +3302,7 @@ var enumValues_ScreenInputKind = []interface{}{
 	"key",
 	"scroll",
 	"text",
+	"nav",
 }
 
 // UnmarshalJSON implements json.Unmarshaler.
@@ -3311,6 +3322,46 @@ func (j *ScreenInputKind) UnmarshalJSON(value []byte) error {
 		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_ScreenInputKind, v)
 	}
 	*j = ScreenInputKind(v)
+	return nil
+}
+
+type ScreenInputNavAction string
+
+const ScreenInputNavActionBack ScreenInputNavAction = "back"
+const ScreenInputNavActionForward ScreenInputNavAction = "forward"
+const ScreenInputNavActionGoto ScreenInputNavAction = "goto"
+const ScreenInputNavActionReload ScreenInputNavAction = "reload"
+const ScreenInputNavActionTabActivate ScreenInputNavAction = "tab_activate"
+const ScreenInputNavActionTabClose ScreenInputNavAction = "tab_close"
+const ScreenInputNavActionTabNew ScreenInputNavAction = "tab_new"
+
+var enumValues_ScreenInputNavAction = []interface{}{
+	"goto",
+	"back",
+	"forward",
+	"reload",
+	"tab_new",
+	"tab_activate",
+	"tab_close",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ScreenInputNavAction) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_ScreenInputNavAction {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_ScreenInputNavAction, v)
+	}
+	*j = ScreenInputNavAction(v)
 	return nil
 }
 
@@ -3367,7 +3418,51 @@ func (j *ScreenInput) UnmarshalJSON(value []byte) error {
 	if err := json.Unmarshal(value, &plain); err != nil {
 		return err
 	}
+	if plain.TabId != nil && utf8.RuneCountInString(string(*plain.TabId)) > 64 {
+		return fmt.Errorf("field %s length: must be <= %d", "tabId", 64)
+	}
+	if plain.Url != nil && utf8.RuneCountInString(string(*plain.Url)) > 2048 {
+		return fmt.Errorf("field %s length: must be <= %d", "url", 2048)
+	}
 	*j = ScreenInput(plain)
+	return nil
+}
+
+type ScreenNavResult struct {
+	// Code corresponds to the JSON schema field "code".
+	Code *string `json:"code,omitempty,omitzero" yaml:"code,omitempty" mapstructure:"code,omitempty"`
+
+	// Ok corresponds to the JSON schema field "ok".
+	Ok bool `json:"ok" yaml:"ok" mapstructure:"ok"`
+
+	// RunId corresponds to the JSON schema field "runId".
+	RunId string `json:"runId" yaml:"runId" mapstructure:"runId"`
+
+	// Type corresponds to the JSON schema field "type".
+	Type interface{} `json:"type" yaml:"type" mapstructure:"type"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ScreenNavResult) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["ok"]; raw != nil && !ok {
+		return fmt.Errorf("field ok in ScreenNavResult: required")
+	}
+	if _, ok := raw["runId"]; raw != nil && !ok {
+		return fmt.Errorf("field runId in ScreenNavResult: required")
+	}
+	if _, ok := raw["type"]; raw != nil && !ok {
+		return fmt.Errorf("field type in ScreenNavResult: required")
+	}
+	type Plain ScreenNavResult
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = ScreenNavResult(plain)
 	return nil
 }
 
@@ -3619,6 +3714,100 @@ func (j *ScreenStop) UnmarshalJSON(value []byte) error {
 		return err
 	}
 	*j = ScreenStop(plain)
+	return nil
+}
+
+type ScreenTabs struct {
+	// RunId corresponds to the JSON schema field "runId".
+	RunId string `json:"runId" yaml:"runId" mapstructure:"runId"`
+
+	// SessionKind corresponds to the JSON schema field "sessionKind".
+	SessionKind interface{} `json:"sessionKind" yaml:"sessionKind" mapstructure:"sessionKind"`
+
+	// Tabs corresponds to the JSON schema field "tabs".
+	Tabs []ScreenTabsTabsElem `json:"tabs" yaml:"tabs" mapstructure:"tabs"`
+
+	// Type corresponds to the JSON schema field "type".
+	Type interface{} `json:"type" yaml:"type" mapstructure:"type"`
+}
+
+type ScreenTabsTabsElem struct {
+	// Active corresponds to the JSON schema field "active".
+	Active bool `json:"active" yaml:"active" mapstructure:"active"`
+
+	// Id corresponds to the JSON schema field "id".
+	Id string `json:"id" yaml:"id" mapstructure:"id"`
+
+	// Title corresponds to the JSON schema field "title".
+	Title string `json:"title" yaml:"title" mapstructure:"title"`
+
+	// Url corresponds to the JSON schema field "url".
+	Url string `json:"url" yaml:"url" mapstructure:"url"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ScreenTabsTabsElem) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["active"]; raw != nil && !ok {
+		return fmt.Errorf("field active in ScreenTabsTabsElem: required")
+	}
+	if _, ok := raw["id"]; raw != nil && !ok {
+		return fmt.Errorf("field id in ScreenTabsTabsElem: required")
+	}
+	if _, ok := raw["title"]; raw != nil && !ok {
+		return fmt.Errorf("field title in ScreenTabsTabsElem: required")
+	}
+	if _, ok := raw["url"]; raw != nil && !ok {
+		return fmt.Errorf("field url in ScreenTabsTabsElem: required")
+	}
+	type Plain ScreenTabsTabsElem
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if utf8.RuneCountInString(string(plain.Id)) > 64 {
+		return fmt.Errorf("field %s length: must be <= %d", "id", 64)
+	}
+	if utf8.RuneCountInString(string(plain.Title)) > 200 {
+		return fmt.Errorf("field %s length: must be <= %d", "title", 200)
+	}
+	if utf8.RuneCountInString(string(plain.Url)) > 2048 {
+		return fmt.Errorf("field %s length: must be <= %d", "url", 2048)
+	}
+	*j = ScreenTabsTabsElem(plain)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ScreenTabs) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["runId"]; raw != nil && !ok {
+		return fmt.Errorf("field runId in ScreenTabs: required")
+	}
+	if _, ok := raw["sessionKind"]; raw != nil && !ok {
+		return fmt.Errorf("field sessionKind in ScreenTabs: required")
+	}
+	if _, ok := raw["tabs"]; raw != nil && !ok {
+		return fmt.Errorf("field tabs in ScreenTabs: required")
+	}
+	if _, ok := raw["type"]; raw != nil && !ok {
+		return fmt.Errorf("field type in ScreenTabs: required")
+	}
+	type Plain ScreenTabs
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if len(plain.Tabs) > 20 {
+		return fmt.Errorf("field %s length: must be <= %d", "tabs", 20)
+	}
+	*j = ScreenTabs(plain)
 	return nil
 }
 

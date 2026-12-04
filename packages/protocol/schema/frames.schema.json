@@ -90,6 +90,12 @@
       "$ref": "#/$defs/screenFrame"
     },
     {
+      "$ref": "#/$defs/screenTabs"
+    },
+    {
+      "$ref": "#/$defs/screenNavResult"
+    },
+    {
       "$ref": "#/$defs/screenWatch"
     },
     {
@@ -1972,7 +1978,8 @@
             "mouse",
             "key",
             "scroll",
-            "text"
+            "text",
+            "nav"
           ]
         },
         "x": {
@@ -1995,6 +2002,25 @@
         },
         "dy": {
           "type": "number"
+        },
+        "navAction": {
+          "enum": [
+            "goto",
+            "back",
+            "forward",
+            "reload",
+            "tab_new",
+            "tab_activate",
+            "tab_close"
+          ]
+        },
+        "url": {
+          "type": "string",
+          "maxLength": 2048
+        },
+        "tabId": {
+          "type": "string",
+          "maxLength": 64
         }
       },
       "required": [
@@ -2269,6 +2295,81 @@
       "required": [
         "type",
         "requestId",
+        "ok"
+      ],
+      "additionalProperties": false
+    },
+    "screenTabs": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "screen.tabs"
+        },
+        "runId": {
+          "type": "string"
+        },
+        "sessionKind": {
+          "const": "browser"
+        },
+        "tabs": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "maxLength": 64
+              },
+              "url": {
+                "type": "string",
+                "maxLength": 2048
+              },
+              "title": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "active": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "url",
+              "title",
+              "active"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "type",
+        "runId",
+        "sessionKind",
+        "tabs"
+      ],
+      "additionalProperties": false
+    },
+    "screenNavResult": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "screen.nav.result"
+        },
+        "runId": {
+          "type": "string"
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "code": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "runId",
         "ok"
       ],
       "additionalProperties": false
