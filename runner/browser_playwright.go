@@ -831,7 +831,7 @@ func (s *pwSession) Read(ctx context.Context, maxChars int) (ReadResult, error) 
 func (s *pwSession) Screenshot(ctx context.Context, fullPage bool, quality int) ([]byte, error) {
 	return s.cur().Screenshot(playwright.PageScreenshotOptions{
 		Type: playwright.ScreenshotTypeJpeg, Quality: playwright.Int(quality), FullPage: playwright.Bool(fullPage),
-		Timeout: playwright.Float(10000),
+		Scale: playwright.ScreenshotScaleCss, Timeout: playwright.Float(10000),
 	})
 }
 

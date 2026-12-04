@@ -1069,6 +1069,10 @@ func (m *desktopManager) frame(s *desktopSession) {
 	if err != nil {
 		return
 	}
+	screenW, screenH, err := d.ScreenSize()
+	if err != nil || screenW <= 0 || screenH <= 0 {
+		return
+	}
 	if m.sensitiveNow() { // o foco pode ter mudado durante a captura
 		m.placeholderFrame(s, now)
 		return
@@ -1081,18 +1085,17 @@ func (m *desktopManager) frame(s *desktopSession) {
 		return
 	}
 	var data []byte
-	var w, h int
 	sc, err := newJPEGScaler(raw, desktopFrameWidth)
 	if err != nil {
 		return
 	}
 	for _, q := range []int{60, 45, 30, 20} {
-		out, ow, oh, err := sc.Encode(q)
+		out, _, _, err := sc.Encode(q)
 		if err != nil {
 			return
 		}
 		if base64.StdEncoding.EncodedLen(len(out)) <= frameMaxBase64 {
-			data, w, h = out, ow, oh
+			data = out
 			break
 		}
 	}
@@ -1106,7 +1109,8 @@ func (m *desktopManager) frame(s *desktopSession) {
 	}
 	s.frameSeq++
 	s.hasFrame, s.lastPlaceholder, s.lastHash, s.lastFrameAt = true, false, hash, now
-	frame := screenFrameOut{Type: "screen.frame", RunID: s.runID, SessionKind: "desktop", Seq: s.frameSeq, TS: now.UnixMilli(), Width: w, Height: h, Mime: "image/jpeg", Data: base64.StdEncoding.EncodeToString(data)}
+	// width/height são pontos lógicos aceitos por ScreenInput; o JPEG reduzido é só transporte.
+	frame := screenFrameOut{Type: "screen.frame", RunID: s.runID, SessionKind: "desktop", Seq: s.frameSeq, TS: now.UnixMilli(), Width: int(math.Round(screenW)), Height: int(math.Round(screenH)), Mime: "image/jpeg", Data: base64.StdEncoding.EncodeToString(data)}
 	m.mu.Unlock()
 	m.opts.Emit(frame)
 }
@@ -1168,14 +1172,14 @@ func (m *desktopManager) Input(runID string, in ScreenInput) {
 	if !finite(in.X, in.Y, in.DX, in.DY) || math.Abs(in.DX) > desktopMaxScroll || math.Abs(in.DY) > desktopMaxScroll {
 		return
 	}
-	imgW, imgH, scale, err := m.imageDims()
-	if err != nil {
+	screenW, screenH, err := m.opts.Driver.ScreenSize()
+	if err != nil || screenW <= 0 || screenH <= 0 {
 		return
 	}
 	ctx, cancel := context.WithTimeout(s.actCtx, 5*time.Second)
 	defer cancel()
 	d := m.opts.Driver
-	x, y := math.Min(math.Max(in.X, 0), float64(imgW-1))*scale, math.Min(math.Max(in.Y, 0), float64(imgH-1))*scale
+	x, y := math.Min(math.Max(in.X, 0), screenW-1), math.Min(math.Max(in.Y, 0), screenH-1)
 	switch in.Kind {
 	case "mouse":
 		button := in.Button

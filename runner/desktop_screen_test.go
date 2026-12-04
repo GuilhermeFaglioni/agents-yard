@@ -308,7 +308,7 @@ func TestA22_FrameSize(t *testing.T) {
 	h.mgr.Watch("run1", true)
 	h.mgr.Tick()
 	for _, f := range h.frames() {
-		if len(f.Data) > 273068 || f.Width > 1024 {
+		if len(f.Data) > 273068 || f.Width != 2000 || f.Height != 1000 {
 			t.Fatalf("limite: %d %d", len(f.Data), f.Width)
 		}
 	}
@@ -357,7 +357,7 @@ func TestA23_HumanControl(t *testing.T) {
 	h.mgr.Input("run1", ScreenInput{Kind: "key", Key: "cmd+a"})
 	h.mgr.Input("run1", ScreenInput{Kind: "scroll", X: 784, Y: 392, DY: 40})
 	d := h.driver
-	if len(d.clicks) != 1 || d.clicks[0].X < 999 || d.clicks[0].X > 1001 || len(d.typed) != 1 || len(d.keys) != 1 || len(d.scrolls) != 2 || d.scrolls[1].X < 999 || d.scrolls[1].X > 1001 {
+	if len(d.clicks) != 1 || d.clicks[0].X != 784 || d.clicks[0].Y != 392 || len(d.typed) != 1 || len(d.keys) != 1 || len(d.scrolls) != 2 || d.scrolls[1].X != 784 || d.scrolls[1].Y != 392 {
 		t.Fatalf("entrada humana: %+v %v %v %v", d.clicks, d.typed, d.keys, d.scrolls)
 	}
 	h.mgr.Control("run1", "sess-run1", "release", "m1")
