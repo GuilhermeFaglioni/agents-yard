@@ -309,6 +309,36 @@
   }
 }
 
+/* Tela ampliada ao assumir controle: sobreposição de viewport inteiro.
+   A imagem tem o tamanho exato do quadro (sem faixas), então o mapeamento
+   de coordenadas pelo getBoundingClientRect continua correto. */
+.ay-screen.full {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+  padding: var(--ay-space-3);
+  background: var(--ay-surface);
+  overflow: auto;
+}
+.ay-screen.full .ay-viewport {
+  aspect-ratio: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+}
+.ay-screen.full .ay-viewport img {
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: fill;
+}
+.ay-screen-toggle {
+  margin-left: auto;
+}
+
 /* ===== Mobile ===== */
 @media (max-width: 767px) {
   /* painel Tela: no fluxo, abaixo da conversa (não cobre a tela inteira) */

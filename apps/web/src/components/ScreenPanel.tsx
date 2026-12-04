@@ -65,6 +65,7 @@ export function ScreenPanel({
   const [serverCanControl, setServerCanControl] = useState<boolean | undefined>(
     undefined,
   );
+  const [minimized, setMinimized] = useState(false);
   const conn = useRef<ScreenConnection | null>(null);
   const mineRef = useRef<string | null>(null);
   mineRef.current = mine;
@@ -201,6 +202,11 @@ export function ScreenPanel({
       ? (list.find((s) => s.helpRequested)?.helpRequested ?? null)
       : help;
   const iMine = !!session && mine === session.sessionId;
+  const full = iMine && !minimized;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reabre ampliada a cada novo controle
+  useEffect(() => {
+    if (!iMine) setMinimized(false);
+  }, [iMine]);
 
   const take = async () => {
     if (!session) return;
@@ -375,7 +381,9 @@ export function ScreenPanel({
           </div>
         )
       ) : (
-        <section className={`ay-screen${iMine ? ' mine' : ''}`}>
+        <section
+          className={`ay-screen${iMine ? ' mine' : ''}${full ? ' full' : ''}`}
+        >
           <div className="ay-screen-head">
             <span
               className={`ay-dot ${helpNow ? 'warn' : 'work'}`}
@@ -401,6 +409,15 @@ export function ScreenPanel({
               </Tag>
             )}
             {expiring && <Tag tone="warn">{t('scrExpiring')}</Tag>}
+            {iMine && (
+              <Button
+                size="sm"
+                className="ay-screen-toggle"
+                onClick={() => setMinimized((m) => !m)}
+              >
+                {t(full ? 'scrMinimize' : 'scrExpand')}
+              </Button>
+            )}
           </div>
           {/* biome-ignore lint/a11y/noStaticElementInteractions: a área captura o teclado e o mouse só enquanto a pessoa controla */}
           <div
@@ -419,6 +436,11 @@ export function ScreenPanel({
                 src={`data:${frame.mime};base64,${frame.data}`}
                 alt={t('scrLiveAlt', { name: agentName })}
                 draggable={false}
+                style={
+                  frame.width && frame.height
+                    ? { aspectRatio: `${frame.width} / ${frame.height}` }
+                    : undefined
+                }
                 onMouseDown={iMine ? onMouseDown : undefined}
               />
             ) : (

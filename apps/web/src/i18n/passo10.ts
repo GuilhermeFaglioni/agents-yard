@@ -103,6 +103,8 @@ export const passo10 = {
       'Campo sensível em foco: a imagem fica oculta enquanto alguém digita.',
     scrTake: 'Assumir controle',
     scrRelease: 'Devolver ao agente',
+    scrMinimize: 'Minimizar tela',
+    scrExpand: 'Ampliar tela',
     scrStop: 'Parar',
     scrWatchOnly:
       'Você só acompanha: assumir e parar são do dono e de quem iniciou a execução.',
@@ -275,6 +277,8 @@ export const passo10 = {
       'A sensitive field has focus: the image is hidden while someone types.',
     scrTake: 'Take control',
     scrRelease: 'Hand back to the agent',
+    scrMinimize: 'Minimize screen',
+    scrExpand: 'Enlarge screen',
     scrStop: 'Stop',
     scrWatchOnly:
       'You are only watching: taking control and stopping are for the owner and whoever started the run.',
