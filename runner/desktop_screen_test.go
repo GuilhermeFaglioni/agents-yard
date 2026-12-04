@@ -222,10 +222,12 @@ func TestA22_FramesOnlyWithWatcher(t *testing.T) {
 		t.Fatalf("com espectador, 1 frame: %d", len(h.frames()))
 	}
 	f := h.frames()[0]
-	if f.Type != "screen.frame" || f.RunID != "run1" || f.SessionKind != "desktop" || f.Mime != "image/jpeg" || f.Width != 1024 || f.Height == 0 || f.Seq != 1 {
-		t.Fatalf("frame: %+v", f)
+	if f.Type != "screen.frame" || f.RunID != "run1" || f.SessionKind != "desktop" || f.Mime != "image/jpeg" || f.Width != 2000 || f.Height != 1000 || f.Seq != 1 {
+		t.Fatalf("metadados do frame: tipo=%s sessão=%s dimensões=%dx%d sequência=%d", f.Type, f.SessionKind, f.Width, f.Height, f.Seq)
 	}
-	decodeJPEG(t, f.Data)
+	if img := decodeJPEG(t, f.Data); img.Bounds().Dx() != 1024 {
+		t.Fatalf("JPEG reduzido para transporte: %v", img.Bounds())
+	}
 	h.mgr.Watch("run1", false)
 	h.clock.Advance(time.Minute)
 	h.mgr.Tick()
@@ -238,6 +240,28 @@ func TestA22_FramesOnlyWithWatcher(t *testing.T) {
 	h2.mgr.Tick()
 	if len(h2.frames()) != 0 || h2.driver.capturesN() != 0 {
 		t.Fatal("sem sessão não captura")
+	}
+}
+
+func TestA23_RetinaHumanInputUsesLogicalScreenCoordinates(t *testing.T) {
+	h, _ := frameSetupDesktop(t)
+	h.driver.screenW, h.driver.screenH, h.driver.captureScale = 1440, 900, 2
+	h.mgr.Watch("run1", true)
+	h.mgr.Tick()
+	frames := h.frames()
+	if len(frames) != 1 || frames[0].Width != 1440 || frames[0].Height != 900 {
+		if len(frames) == 0 {
+			t.Fatal("frame Retina não foi emitido")
+		}
+		t.Fatalf("frame deve anunciar 1440x900 pontos lógicos, got %dx%d", frames[0].Width, frames[0].Height)
+	}
+	if img := decodeJPEG(t, frames[0].Data); img.Bounds().Dx() != 1024 {
+		t.Fatalf("JPEG permanece reduzido, got %v", img.Bounds())
+	}
+	h.mgr.Control("run1", "sess-run1", "take", "m1")
+	h.mgr.Input("run1", ScreenInput{Kind: "mouse", X: 720, Y: 450, Button: "left"})
+	if clicks := h.driver.clicks; len(clicks) != 1 || clicks[0].X != 720 || clicks[0].Y != 450 {
+		t.Fatalf("clique no centro de tela Retina deve chegar em (720,450) pontos, got %+v", clicks)
 	}
 }
 

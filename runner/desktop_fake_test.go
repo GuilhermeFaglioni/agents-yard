@@ -24,6 +24,7 @@ type fakeDesktop struct {
 	perms        DesktopPermissions
 	screenW      float64
 	screenH      float64
+	captureScale int
 	front        AppInfo
 	frontErr     error
 	owner        func(x, y float64) (AppInfo, bool, error)
@@ -54,7 +55,7 @@ func newFakeDesktop() *fakeDesktop {
 	return &fakeDesktop{
 		platform: "darwin", supported: true,
 		perms:   DesktopPermissions{Accessibility: "granted", ScreenRecording: "granted"},
-		screenW: 2000, screenH: 1000,
+		screenW: 2000, screenH: 1000, captureScale: 1,
 		front: AppInfo{BundleID: "com.apple.TextEdit", Name: "TextEdit"},
 		focus: FocusInfo{Known: true, Role: "AXTextArea"},
 		shot:  color.RGBA{10, 20, 30, 255},
@@ -75,7 +76,7 @@ func (d *fakeDesktop) Capture(ctx context.Context) ([]byte, error) {
 	d.mu.Lock()
 	d.captures++
 	noisy, shot, delay := d.noisy, d.shot, d.captureDelay
-	w, h := int(d.screenW), int(d.screenH)
+	w, h := int(d.screenW)*d.captureScale, int(d.screenH)*d.captureScale
 	d.mu.Unlock()
 	if delay > 0 {
 		time.Sleep(delay)
