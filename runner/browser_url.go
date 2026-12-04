@@ -109,8 +109,9 @@ func freeActions(host string, cfg browserTurnWire) bool {
 
 // jpegScaler decodifica o JPEG uma vez e o recodifica em várias qualidades (reduz a largura, nunca amplia).
 type jpegScaler struct {
-	img  image.Image
-	w, h int
+	img              image.Image
+	w, h             int
+	sourceW, sourceH int
 }
 
 func newJPEGScaler(data []byte, maxW int) (*jpegScaler, error) {
@@ -120,6 +121,7 @@ func newJPEGScaler(data []byte, maxW int) (*jpegScaler, error) {
 	}
 	b := src.Bounds()
 	w, h := b.Dx(), b.Dy()
+	sourceW, sourceH := w, h
 	if w > maxW {
 		nw, nh := maxW, h*maxW/w
 		if nh < 1 {
@@ -127,9 +129,9 @@ func newJPEGScaler(data []byte, maxW int) (*jpegScaler, error) {
 		}
 		dst := image.NewRGBA(image.Rect(0, 0, nw, nh))
 		xdraw.ApproxBiLinear.Scale(dst, dst.Bounds(), src, b, xdraw.Src, nil)
-		return &jpegScaler{img: dst, w: nw, h: nh}, nil
+		return &jpegScaler{img: dst, w: nw, h: nh, sourceW: sourceW, sourceH: sourceH}, nil
 	}
-	return &jpegScaler{img: src, w: w, h: h}, nil
+	return &jpegScaler{img: src, w: w, h: h, sourceW: sourceW, sourceH: sourceH}, nil
 }
 
 func (s *jpegScaler) Encode(quality int) (out []byte, width, height int, err error) {

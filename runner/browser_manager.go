@@ -1067,18 +1067,17 @@ func (m *browserManager) frame(st *browserState) {
 		return
 	}
 	var data []byte
-	var w, h int
 	sc, err := newJPEGScaler(raw, frameMaxWidth)
 	if err != nil {
 		return
 	}
 	for _, q := range []int{60, 45, 30, 20} {
-		out, ow, oh, err := sc.Encode(q)
+		out, _, _, err := sc.Encode(q)
 		if err != nil {
 			return
 		}
 		if base64.StdEncoding.EncodedLen(len(out)) <= frameMaxBase64 {
-			data, w, h = out, ow, oh
+			data = out
 			break
 		}
 	}
@@ -1092,7 +1091,9 @@ func (m *browserManager) frame(st *browserState) {
 	}
 	st.frameSeq++
 	st.hasFrame, st.lastPlaceholder, st.lastHash, st.lastFrameAt = true, false, hash, now
-	frame := screenFrameOut{Type: "screen.frame", RunID: st.runID, SessionKind: "browser", Seq: st.frameSeq, TS: now.UnixMilli(), Width: w, Height: h, Mime: "image/jpeg", Data: base64.StdEncoding.EncodeToString(data)}
+	// width/height são as coordenadas do viewport do Playwright; o JPEG é reduzido
+	// para transporte, mas os cliques do browser precisam voltar à escala original.
+	frame := screenFrameOut{Type: "screen.frame", RunID: st.runID, SessionKind: "browser", Seq: st.frameSeq, TS: now.UnixMilli(), Width: sc.sourceW, Height: sc.sourceH, Mime: "image/jpeg", Data: base64.StdEncoding.EncodeToString(data)}
 	m.mu.Unlock()
 	m.opts.Emit(frame)
 }
