@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"encoding/base64"
 	"image/color"
+	"image/jpeg"
 	"testing"
 	"time"
 )
@@ -26,11 +28,16 @@ func TestA6_FramesOnlyWithWatcher(t *testing.T) {
 		t.Fatalf("com espectador, 1 frame: %d", len(h.frames()))
 	}
 	f := h.frames()[0]
-	if f.Type != "screen.frame" || f.RunID != "run1" || f.SessionKind != "browser" || f.Mime != "image/jpeg" || f.Width > 1024 || f.Width == 0 || f.Height == 0 {
-		t.Fatalf("frame: %+v", f)
+	if f.Type != "screen.frame" || f.RunID != "run1" || f.SessionKind != "browser" || f.Mime != "image/jpeg" || f.Width != 1600 || f.Height != 900 {
+		t.Fatalf("frame metadata should match the original browser viewport, got %dx%d", f.Width, f.Height)
 	}
-	if _, err := base64.StdEncoding.DecodeString(f.Data); err != nil {
+	data, err := base64.StdEncoding.DecodeString(f.Data)
+	if err != nil {
 		t.Fatal(err)
+	}
+	config, err := jpeg.DecodeConfig(bytes.NewReader(data))
+	if err != nil || config.Width != 1024 || config.Height != 576 {
+		t.Fatalf("imagem reduzida, mas metadados preservam o viewport: config=%+v err=%v", config, err)
 	}
 	h.mgr.Watch("run1", false)
 	h.clock.Advance(time.Minute)
