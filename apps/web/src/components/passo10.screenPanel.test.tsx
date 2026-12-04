@@ -181,6 +181,24 @@ describe('A36 · painel Tela', () => {
     for (const spy of logs) spy.mockRestore();
   });
 
+  it('A36: ao assumir, a tela abre ampliada com Devolver e Parar; minimizar não devolve o controle', async () => {
+    const { kit, api } = mount([browser]);
+    fireEvent.click(await screen.findByRole('button', { name: T('scrTake') }));
+    const release = await screen.findByRole('button', { name: T('scrRelease') });
+    const section = release.closest('section') as HTMLElement;
+    expect(section.classList.contains('full')).toBe(true);
+    expect(screen.getByRole('button', { name: T('scrStop') })).toBeTruthy();
+    fireEvent.keyDown(section, { key: 'Escape' });
+    expect(section.classList.contains('full')).toBe(true);
+    expect(api.screenControl).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: T('scrMinimize') }));
+    expect(section.classList.contains('full')).toBe(false);
+    expect(api.screenControl).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: T('scrExpand') }));
+    expect(section.classList.contains('full')).toBe(true);
+    void kit;
+  });
+
   it('A36: Devolver ao agente libera e volta o botão Assumir', async () => {
     const { api } = mount([browser]);
     fireEvent.click(await screen.findByRole('button', { name: T('scrTake') }));
