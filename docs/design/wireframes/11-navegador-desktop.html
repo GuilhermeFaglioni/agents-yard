@@ -164,9 +164,41 @@ fieldset[disabled] .sg,fieldset[disabled] .sw{opacity:.55;pointer-events:none}
 .screen .sh2{display:flex;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid var(--line);font-size:12.5px;color:var(--mut)}
 .screen .sh2 .sp{flex:1}
 .viewport{aspect-ratio:16/10;background:repeating-linear-gradient(45deg,var(--s2),var(--s2) 12px,var(--s3) 12px,var(--s3) 24px);display:grid;place-items:center;color:var(--mut);font-size:13px;position:relative;text-align:center;padding:12px}
-.viewport .url{position:absolute;top:8px;left:10px;right:10px;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:3px 10px;font:11.5px ui-monospace,monospace;color:var(--mut);text-align:left}
 .viewport .badge{position:absolute;bottom:8px;right:10px}
 .screen.mine{border-color:var(--ac)}.screen.mine .viewport{cursor:crosshair}
+.screen .sh2{flex-wrap:wrap}
+/* faixa de abas + barra de endereço (R7): só quem controla edita; título e URL vêm da web e entram como texto */
+.navw{background:var(--side);border-bottom:1px solid var(--line)}
+.tabstrip{display:flex;align-items:flex-end;gap:2px;padding:6px 8px 0;overflow-x:auto;scrollbar-width:thin}
+.btab{display:flex;align-items:center;flex:0 1 180px;min-width:104px;max-width:200px;height:32px;border-radius:9px 9px 0 0;color:var(--mut);border:1px solid transparent;border-bottom:0;transition:background .15s,color .15s}
+.btab:hover{background:var(--s2);color:var(--fg)}
+.btab.on{background:var(--s1);color:var(--fg);border-color:var(--line2);box-shadow:inset 0 2px 0 var(--ac)}
+.btab>.tl{flex:1;min-width:0;height:100%;padding:0 4px 0 10px;text-align:left;font-size:12.5px;font-weight:550}
+.btab .tt{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.btab .x{width:24px;height:24px;margin-right:4px;border-radius:6px;color:var(--sub);font-size:16px;line-height:1;flex:none}
+.btab .x:hover{background:var(--s3);color:var(--fg)}
+.tabnew{width:28px;height:28px;margin:0 0 2px 2px;font-size:18px}
+.addr{display:flex;align-items:center;gap:2px;padding:6px 8px;background:var(--s1)}
+.addr .icon-btn{font-size:15px}
+.addr .in{height:32px;padding:0 12px;border-radius:999px;font:12.5px ui-monospace,monospace;margin-left:4px;flex:1}
+.addr .tag{margin-left:6px}
+.navw.ro .addr .in{background:var(--s2);border-color:var(--line);color:var(--mut);cursor:default}
+.navw.ro .btab:hover{background:transparent;color:var(--mut)}.navw.ro .btab.on:hover{background:var(--s1);color:var(--fg)}
+.navw.ro .btab .x,.navw.ro .tabnew,.navw.ro .addr .icon-btn{opacity:.4;cursor:not-allowed}
+.navw .icon-btn[disabled]{pointer-events:none}.btab button[disabled]{cursor:default}
+.navw .navErr{margin:0 8px 8px;padding:6px 10px;font-size:12.5px;align-items:center;font-weight:500}
+.navw .navErr .icon-btn{width:24px;height:24px}
+/* tela cheia de quem controla (R7). No produto: position:fixed;inset:0 sobre a janela inteira, fundo inert. Aqui: absolute dentro do .app para caber na moldura mobile */
+.fullov{position:absolute;inset:0;z-index:50;background:var(--bg);display:flex;flex-direction:column;animation:in .25s var(--out) both}
+.fullbar{flex:none;display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 14px;background:var(--s2);color:var(--fg);border-bottom:2px solid var(--ac)}
+.fullbar .sp{flex:1}.fullbar .fb-act{display:flex;gap:8px}
+.fullbar .btn{height:32px}
+.tag.mineb{background:var(--ac);color:var(--acfg);font-size:12px;padding:3px 10px}
+.tag.mineb .pl{width:8px;height:8px;border-radius:50%;background:var(--acfg);animation:pulse 1.4s infinite}
+.fitwrap{flex:1;min-height:0;container-type:size;display:grid;place-items:center;background:var(--s3)}
+.fitimg{width:min(100cqw,calc(100cqh*1.6));aspect-ratio:16/10;background:repeating-linear-gradient(45deg,var(--s2),var(--s2) 12px,var(--s3) 12px,var(--s3) 24px);display:grid;place-items:center;text-align:center;color:var(--mut);font-size:13px;padding:12px;cursor:crosshair;outline:1px solid var(--line2)}
+.ffoot{flex:none;display:flex;gap:12px;align-items:center;padding:6px 14px;border-top:1px solid var(--line);background:var(--s1);font-size:12px;color:var(--mut)}
+.ffoot .sp{flex:1}
 .helpbar{display:flex;gap:12px;align-items:center;padding:12px 14px;margin:12px 24px 0;border-radius:12px;background:rgba(224,176,79,.1);border:1px solid color-mix(in srgb,var(--warn) 40%,transparent)}
 .helpbar>div{flex:1;font-size:13.5px}.helpbar small{display:block;color:var(--mut)}
 /* barra fixa do desktop: fundo neutro + borda de perigo (contraste do texto = --fg sobre --s2); Parar = .btn.dan */
@@ -194,6 +226,11 @@ fieldset[disabled] .sg,fieldset[disabled] .sw{opacity:.55;pointer-events:none}
 .app[data-vp=mobile] .page{padding:20px 16px 60px}
 .app[data-vp=mobile] .helpbar{margin:12px 16px 0;flex-wrap:wrap}
 .app[data-vp=mobile] .deskbar{flex-wrap:wrap;padding:8px 12px}
+.app[data-vp=mobile] .fullbar{padding:8px 12px}.app[data-vp=mobile] .fullbar>.hint{display:none}
+.app[data-vp=mobile] .fb-act{flex:1 1 100%}.app[data-vp=mobile] .fb-act .btn{flex:1;height:36px}
+.app[data-vp=mobile] .fullbar>.btn{height:36px}
+.app[data-vp=mobile] .navw .icon-btn{width:36px;height:36px}.app[data-vp=mobile] .btab{min-width:120px}
+.app[data-vp=mobile] .ffoot .hint{display:none}
 body[data-vp=mobile] .scrim{place-items:end center}
 body[data-vp=mobile] .modal,body[data-vp=mobile] .modal.sm{width:min(390px,100%);border-radius:18px 18px 0 0;max-height:85vh}
 @media (max-width:767px){.app{grid-template-columns:1fr!important}.sb{display:none}.chatgrid{grid-template-columns:1fr;overflow-y:auto}.chatgrid>aside{border-left:0;border-top:1px solid var(--line)}}
@@ -203,7 +240,7 @@ body[data-vp=mobile] .modal,body[data-vp=mobile] .modal.sm{width:min(390px,100%)
 <div class="wf" role="toolbar" aria-label="Controles do wireframe">
   <div class="wg" id="wScr"><span>Tela</span><button data-s="tab">Aba do agente</button><button data-s="live">Tela ao vivo</button></div>
   <div class="wg" id="wSt"><span>Aba · estado</span><button data-st="ok">Normal</button><button data-st="perm">Permissões faltando</button><button data-st="off">Desligado</button><button data-st="offline">Runner off-line</button><button data-st="nochrome">Chromium não instalado</button><button data-st="unsup">Sem suporte (não-macOS)</button><button data-st="load">Carregando</button><button data-st="err">Erro</button><button data-st="member">Membro (leitura)</button></div>
-  <div class="wg" id="wLv"><span>Tela ao vivo</span><button data-lv="agent">Agente controla</button><button data-lv="help">Pedido de ajuda</button><button data-lv="timeout">Ajuda expirou (falhou)</button><button data-lv="mine">Assumi controle</button><button data-lv="taken">409 outro controla</button><button data-lv="wsloss">Conexão perdida</button><button data-lv="desk">Desktop</button><button data-lv="deskmine">Desktop · assumi</button><button data-lv="expiring">Sessão expirando</button><button data-lv="expired">Sessão expirada</button><button data-lv="permsess">Permissão revogada</button><button data-lv="denied">Aprovação negada</button><button data-lv="exp-appr">Aprovação expirou</button><button data-lv="load">Carregando</button><button data-lv="none">Sem sessão</button></div>
+  <div class="wg" id="wLv"><span>Tela ao vivo</span><button data-lv="agent">Agente controla</button><button data-lv="help">Pedido de ajuda</button><button data-lv="timeout">Ajuda expirou (falhou)</button><button data-lv="mine">Assumi controle</button><button data-lv="mineerr">Assumi · erro na barra</button><button data-lv="full">Tela cheia</button><button data-lv="fullerr">Tela cheia · erro</button><button data-lv="othctl">Outro controla (leitura)</button><button data-lv="deskfull">Desktop · tela cheia</button><button data-lv="taken">409 outro controla</button><button data-lv="wsloss">Conexão perdida</button><button data-lv="desk">Desktop</button><button data-lv="deskmine">Desktop · assumi</button><button data-lv="expiring">Sessão expirando</button><button data-lv="expired">Sessão expirada</button><button data-lv="permsess">Permissão revogada</button><button data-lv="denied">Aprovação negada</button><button data-lv="exp-appr">Aprovação expirou</button><button data-lv="load">Carregando</button><button data-lv="none">Sem sessão</button></div>
   <div class="wg" id="wVp"><span>Viewport</span><button data-v="desktop">Desktop</button><button data-v="mobile">Mobile</button></div>
   <div class="wg" id="wPf"><span>Perfil</span><button data-o="owner">Dono</button><button data-o="starter">Quem iniciou a execução</button><button data-o="other">Outro membro</button></div>
   <div class="wg"><span>Diálogos</span><button id="bAppr">Aprovar desktop</button><button id="bDng">Atalho perigoso</button><button id="bReset">Limpar perfil</button><button id="bReset2">Limpar · 409</button><button id="bGuide">Assistente</button></div>
@@ -214,7 +251,7 @@ body[data-vp=mobile] .modal,body[data-vp=mobile] .modal.sm{width:min(390px,100%)
    <div class="sb-scroll"><div class="sec-h"><span>Canais</span></div><button class="it"><span class="hash">#</span><span class="lbl">geral</span></button>
    <div class="sec-h"><span>Agentes</span></div><button class="it on"><span class="av xs" style="--h:20">R</span><span class="lbl">Renato</span></button><button class="it"><span class="av xs" style="--h:200">Y</span><span class="lbl">Yardie</span></button></div>
    <div class="sb-foot"><span class="av" style="--h:30">G</span><span class="me">Guilherme</span></div></aside>
-  <main class="main"><div id="bar"></div><header class="hdr"><h2 id="hT">Renato</h2><span class="sp"></span><span class="urlhint" id="uH"></span></header><div id="pg" style="flex:1;min-height:0;display:flex;flex-direction:column"></div></main>
+  <main class="main"><div id="bar"></div><header class="hdr"><h2 id="hT">Renato</h2><span class="sp"></span><span class="urlhint" id="uH"></span></header><div id="pg" style="flex:1;min-height:0;display:flex;flex-direction:column"></div></main><div id="ov"></div>
 </div></div>
 
 <div class="scrim" id="mAp"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="apT">
@@ -238,7 +275,24 @@ body[data-vp=mobile] .modal,body[data-vp=mobile] .modal.sm{width:min(390px,100%)
 const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
 const AG='Renato';
 function setRole(r){S.owner=r==='owner';S.ctl=r!=='other'}
-const S={scr:'tab',st:'ok',lv:'agent',theme:'dark',vp:'desktop',owner:true,ctl:true};
+const TABS0=()=>[{id:'t1',title:'Notícias · Principal',url:'https://noticias.exemplo.com/',active:true},{id:'t2',title:'Exemplo Org — Início e página de apresentação da equipe',url:'https://exemplo.org/'},{id:'t3',title:'<b>Oferta!</b> clique <img src=x onerror=alert(1)>',url:'https://noticias.exemplo.com/promo'}];
+const S={scr:'tab',st:'ok',lv:'agent',theme:'dark',vp:'desktop',owner:true,ctl:true,tabs:TABS0(),err:null,attempt:null,n:3};
+const esc=t=>String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const ERR={domain_not_allowed:'Domínio fora da lista permitida',invalid_url:'Endereço inválido. Use http ou https.',tab_not_found:'Aba não encontrada. Ela já foi fechada.',last_tab:'Não dá para fechar a última aba'};
+const MINE=['mine','mineerr','full','fullerr','deskmine','deskfull'],FULL=['full','fullerr','deskfull'];
+const mine=()=>S.ctl&&MINE.includes(S.lv),oth=()=>S.lv==='othctl'||(!S.ctl&&MINE.includes(S.lv));
+/* R7: ed=true só para quem controla; os outros veem as abas e o endereço em modo leitura */
+function navbar(ed){
+ const t=S.tabs,a=t.find(x=>x.active)||t[0],d=ed?'':'disabled',bad=S.err==='domain_not_allowed'||S.err==='invalid_url';
+ return `<div class="navw ${ed?'':'ro'}" role="group" aria-label="Navegação do navegador de ${AG}">
+  <div class="tabstrip" role="tablist" aria-label="Abas">${t.map(x=>`<div class="btab ${x.active?'on':''}"><button class="tl" role="tab" aria-selected="${!!x.active}" data-tab="${x.id}" ${d} title="${esc(x.title)}"><span class="tt">${esc(x.title)}</span></button><button class="x" data-tabx="${x.id}" aria-label="Fechar aba ${esc(x.title)}" ${d}>×</button></div>`).join('')}<button class="icon-btn tabnew" data-tabnew aria-label="Nova aba" ${d}>+</button></div>
+  <div class="addr"><button class="icon-btn" aria-label="Voltar" ${d}>←</button><button class="icon-btn" aria-label="Avançar" ${d}>→</button><button class="icon-btn" aria-label="Recarregar" ${d}>↻</button>
+   <input class="in ${bad?'bad':''}" data-addr aria-label="Endereço" ${bad?'aria-invalid="true" aria-describedby="nvErr"':''} ${ed?'':'readonly aria-readonly="true"'} value="${esc(S.err&&S.attempt?S.attempt:a.url)}" spellcheck="false" autocomplete="off">${ed?'':'<span class="tag n">Só leitura</span>'}</div>
+  ${S.err?`<div class="strip dan navErr" id="nvErr" role="alert">${ERR[S.err]}<span class="sp"></span><button class="icon-btn" data-errx aria-label="Dispensar erro">×</button></div>`:''}</div>`}
+function gotoUrl(v){let u=null;try{u=new URL(/^[a-z][a-z0-9+.-]*:/i.test(v)?v:'https://'+v)}catch(_){}
+ if(!v||!u||!/^https?:$/.test(u.protocol)){S.err='invalid_url';S.attempt=v;return render()}
+ if(!/(^|\.)(noticias\.exemplo\.com|exemplo\.org)$/.test(u.hostname)){S.err='domain_not_allowed';S.attempt=v;return render()}
+ const a=S.tabs.find(x=>x.active);a.url=u.href;a.title='Página · '+u.hostname;S.err=null;S.attempt=null;render()}
 const sw=(on,label)=>`<button class="sw ${on?'on':''}" role="switch" aria-checked="${on}" aria-label="${label}"></button>`;
 const perm=(n,h,ok)=>`<div class="perm"><div><b>${n}</b><small>${h}</small></div>${ok?'<span class="tag ok">Concedida</span>':'<span class="tag warn">Falta conceder</span>'}</div>`;
 const chips=a=>`<div class="chips">${a.map(x=>`<span class="chip">${x}<button aria-label="Remover ${x}">✕</button></span>`).join('')}</div>`;
@@ -266,15 +320,17 @@ function tab(){
   <div><b>Permissões do macOS</b>${perm('Acessibilidade','Necessária para clicar e digitar',!pm&&!un)}${perm('Gravação de Tela','Necessária para ver a tela',!pm&&!un)}</div>
   <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button class="btn sec2 sm" id="bGd2">Como conceder</button><button class="btn ghost sm">Verificar de novo</button><span class="hint">Runner: <span class="dot ${offl?'dan':'ok'}"></span> ${offl?'off-line':'online · macOS'}</span></div></div>
  </fieldset></div></div>`}
-const frame=(c,label,msg)=>`<div class="screen ${c}"><div class="sh2"><span class="dot ${S.lv==='help'||S.lv==='timeout'?'warn':'work'}"></span><b>Tela</b>${(S.lv==='agent'&&S.ctl)?'<span class="sg" role="tablist" aria-label="Sessões"><button class="on" role="tab" aria-selected="true">Navegador</button><button role="tab" aria-selected="false">Desktop</button></span>':`<span class="tag n">${isDesk()?'Desktop':'Navegador'}</span>`}<span class="sp"></span><span class="mono">~2 fps</span></div>
- <div class="viewport" role="img" aria-label="Imagem ao vivo da tela de ${AG}">${isDesk()?'':'<div class="url">https://noticias.exemplo.com</div>'}${msg||'Imagem ao vivo (JPEG reduzido)'}<span class="badge tag ${c==='mine'?'':'n'}">${label}</span></div></div>`;
+const frame=(c,label,msg)=>{const m=mine(),o=oth();
+ return `<div class="screen ${c}"><div class="sh2"><span class="dot ${S.lv==='help'||S.lv==='timeout'?'warn':'work'}"></span><b>Tela</b>${(S.lv==='agent'&&S.ctl)?'<span class="sg" role="tablist" aria-label="Sessões"><button class="on" role="tab" aria-selected="true">Navegador</button><button role="tab" aria-selected="false">Desktop</button></span>':`<span class="tag n">${isDesk()?'Desktop':'Navegador'}</span>`}<span class="sp"></span><span class="mono">${m||o?'até 10 fps':'~2 fps'}</span>${m?'<button class="btn ghost sm" data-full>⤢ Ampliar tela</button>':''}</div>
+ ${isDesk()?'':navbar(m)}
+ <div class="viewport" role="img" aria-label="Imagem ao vivo da tela de ${AG}">${msg||'Imagem ao vivo (JPEG reduzido)'}<span class="badge tag ${c==='mine'?'':'n'}">${label}</span></div></div>`};
 const isDesk=()=>/desk|expir|permsess|denied|exp-appr/.test(S.lv);
 function deskTxt(){return S.lv==='expiring'?'expira em ≤ 60 s':'12 min restantes'}
 function bar(){const on=['desk','expiring','deskmine'].includes(S.lv);return on?`<div class="deskbar" role="status"><span class="pulse"></span>${AG} controlando o desktop <span class="lim">· ${deskTxt()}</span><span class="sp"></span>${S.ctl?`<button class="btn dan" aria-label="Parar ${AG}">Parar</button>`:''}</div>`:''}
 function live(){
  const lv=S.lv;
  const take=`<button class="btn sec2" id="bTake">Assumir controle</button>`;
- const btn=!S.ctl?'':(lv==='mine'||lv==='deskmine')?'<button class="btn pri" id="bRel">Devolver ao agente</button>':['none','denied','exp-appr','expired','timeout','permsess','load'].includes(lv)?'':take;
+ const btn=!S.ctl?'':mine()?'<button class="btn pri" data-rel>Devolver ao agente</button>':['none','denied','exp-appr','expired','timeout','permsess','load','othctl'].includes(lv)?'':take;
  const stopb=(!S.ctl||['none','load','expired','timeout','permsess','denied','exp-appr'].includes(lv))?'':'<button class="btn dan" style="margin-left:auto">Parar</button>';
  let top='';
  if(lv==='help')top=`<div class="helpbar" role="alert"><div><b>${AG} pede ajuda</b><small class="untrusted">Motivo escrito pelo agente (não confiável): “Encontrei uma tela de login. Preciso que você entre na conta.”</small></div>${S.ctl?'<button class="btn pri sm" id="bTake2">Assumir controle</button>':''}</div>`;
@@ -288,14 +344,22 @@ function live(){
  else if(lv==='expired'||lv==='permsess')side=frame('', 'Encerrada',lv==='expired'?'A sessão de desktop expirou. Para continuar, ${AG} precisa pedir uma nova aprovação.'.replace('${AG}',AG):'Sessão encerrada.');
  else if(lv==='denied'||lv==='exp-appr')side=`<div class="empty sm"><h3>Desktop não liberado</h3><p>${lv==='denied'?'O dono negou o pedido.':'O pedido expirou sem decisão.'} ${AG} segue sem as ferramentas de desktop.</p></div>`;
  else if(!S.ctl&&isDesk())side=`<div class="empty sm"><h3>Tela do desktop oculta</h3><p>A imagem do desktop é visível só ao dono e a quem iniciou a execução.</p></div>`;
- else side=`${frame(lv==='mine'||lv==='deskmine'?'mine':'',(lv==='mine'||lv==='deskmine')?'Você controla':lv==='help'?'Agente pausado':'Agente controla')}
+ else side=`${frame(mine()?'mine':'',mine()?'Você controla':oth()?'Maria controla':lv==='help'?'Agente pausado':'Agente controla')}
  <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${btn}${stopb}</div>
- <div class="hint">${S.ctl?'':'<span class="hint">Você só acompanha: assumir e parar são do dono e de quem iniciou a execução.</span><br>'}${(lv==='mine'||lv==='deskmine')?`${AG} está pausado. Seu mouse e teclado vão para a tela. O que você digita, inclusive senhas, não é gravado.`:'Você só assiste. Para entrar numa conta, use Assumir controle.'}</div>`;
+ <div class="hint">${S.ctl?'':'<span class="hint">Você só acompanha: assumir e parar são do dono e de quem iniciou a execução.</span><br>'}${mine()?`${AG} está pausado. Seu mouse e teclado vão para a tela. O que você digita, inclusive senhas, não é gravado.${isDesk()?'':' O que você digita na barra de endereço também não vai para a página.'}`:oth()?'Maria controla a tela e navega por ela. Você só acompanha.':`Você só assiste. ${isDesk()?'Para entrar numa conta, use Assumir controle.':'Para navegar ou entrar numa conta, use Assumir controle.'}`}</div>`;
  const apr=(lv==='denied'||lv==='exp-appr')?`<div class="msg"><span class="av" style="--h:20">R</span><div class="apcard"><b>${lv==='denied'?'Aprovação negada':'Aprovação expirada'} · controle do desktop</b><span class="hint">${lv==='denied'?'Negada por Guilherme.':'Sem decisão no prazo.'}</span></div></div>`:'';
  return `<div class="chatgrid"><section style="display:flex;flex-direction:column;min-height:0">${top}<div class="msgs">
   <div class="msg"><span class="av" style="--h:30">G</span><div class="b">Abra o site de notícias e me diga o título da principal.</div></div>
   <div class="msg"><span class="av" style="--h:20">R</span><div class="b">Abrindo o site… <span class="tag info">browser_open</span> <span class="tag info">browser_read</span><br><small class="hint">Texto da página lido como conteúdo externo não confiável.</small></div></div>${apr}</div></section>
  <aside aria-label="Tela do agente">${side}</aside></div>`}
+function fullov(){
+ if(S.scr!=='live'||!mine()||!FULL.includes(S.lv))return '';
+ const d=isDesk();
+ return `<div class="fullov" role="dialog" aria-modal="true" aria-label="Tela ampliada de ${AG}">
+  <div class="fullbar"><span class="tag mineb"><span class="pl"></span>Você controla</span><span class="hint">${AG} está pausado</span><span class="sp"></span><button class="btn sec2 sm" data-min>⤡ Minimizar tela</button><div class="fb-act"><button class="btn pri sm" data-rel>Devolver ao agente</button><button class="btn dan sm">Parar</button></div></div>
+  ${d?'':navbar(true)}
+  <div class="fitwrap"><div class="fitimg" role="img" aria-label="Imagem ao vivo da tela de ${AG}, ajustada à janela">Imagem ao vivo<br>ajustada à tela, sem cortar</div></div>
+  <div class="ffoot"><span class="mono">até 10 fps</span><span class="sp"></span><span class="hint">${d?'Seu mouse e teclado vão para o desktop.':'O que você digita na barra de endereço não vai para a página.'} O que você digita não é gravado.</span></div></div>`}
 function apprDlg(){
  $('#apT').textContent=`${AG} quer controlar o desktop`;
  $('#apB').innerHTML=`<div class="strip warn">Ele poderá ver a tela do Mac, mover o mouse e digitar. Você acompanha ao vivo e pode parar a qualquer momento. Senhas nunca são digitadas pelo agente.</div>
@@ -321,24 +385,36 @@ const open=s=>$(s).classList.add('show');
 function render(){
  document.documentElement.dataset.theme=S.theme;document.body.dataset.vp=S.vp;
  $('#app').dataset.vp=S.vp;$('#stage').classList.toggle('phone',S.vp==='mobile');
- $('#pg').innerHTML=S.scr==='tab'?tab():live();$('#bar').innerHTML=bar();
+ $('#pg').innerHTML=S.scr==='tab'?tab():live();$('#bar').innerHTML=bar();$('#ov').innerHTML=fullov();
  $('#hT').textContent=S.scr==='tab'?AG:'Tarefa · Notícia principal';$('#uH').textContent=S.scr==='tab'?'/agents/renato?tab=browser':'/tasks/t1';
  $$('#wScr button').forEach(b=>b.classList.toggle('on',b.dataset.s===S.scr));$$('#wSt button').forEach(b=>b.classList.toggle('on',b.dataset.st===S.st));$$('#wLv button').forEach(b=>b.classList.toggle('on',b.dataset.lv===S.lv));$$('#wVp button').forEach(b=>b.classList.toggle('on',b.dataset.v===S.vp));$$('#wPf button').forEach(b=>b.classList.toggle('on',b.dataset.o===(S.owner?'owner':S.ctl?'starter':'other')));
  const g=(i,f)=>{const e=$(i);if(e)e.onclick=f};
  g('#bRs',()=>{resetDlg(false);open('#mRs')});g('#bGd2',()=>open('#mGd'));g('#bGd3',()=>open('#mGd'));g('#bGd4',()=>open('#mGd'));
- g('#bTake',()=>{if(S.lv==='taken')return;S.lv='mine';render()});g('#bTake2',()=>{S.lv='mine';render()});g('#bRel',()=>{S.lv='agent';render()});
+ g('#bTake',()=>{if(S.lv==='taken')return;S.lv='mine';render()});g('#bTake2',()=>{S.lv='mine';render()});
  $$('.sw').forEach(s=>s.onclick=()=>{s.classList.toggle('on');s.setAttribute('aria-checked',s.classList.contains('on'))})}
 bindClose();
 document.addEventListener('keydown',e=>{if(e.key==='Escape')$$('.scrim.show').forEach(x=>x.classList.remove('show'))});
 $('#wScr').onclick=e=>{const b=e.target.closest('[data-s]');if(b){S.scr=b.dataset.s;render()}};
 $('#wSt').onclick=e=>{const b=e.target.closest('[data-st]');if(b){S.st=b.dataset.st;S.scr='tab';render()}};
-$('#wLv').onclick=e=>{const b=e.target.closest('[data-lv]');if(b){S.lv=b.dataset.lv;S.scr='live';render()}};
+const errLv=()=>{S.err=/err$/.test(S.lv)?'domain_not_allowed':null;S.attempt=S.err?'https://site-estranho.net/login':null};
+$('#wLv').onclick=e=>{const b=e.target.closest('[data-lv]');if(b){S.lv=b.dataset.lv;S.scr='live';errLv();render()}};
+document.addEventListener('click',e=>{const b=e.target.closest('[data-rel],[data-full],[data-min],[data-tab],[data-tabx],[data-tabnew],[data-errx]');if(!b||b.disabled)return;
+ const d=b.dataset,t=S.tabs;
+ if('rel' in d){S.lv='agent';S.err=null;S.attempt=null}
+ else if('full' in d)S.lv={mine:'full',mineerr:'fullerr',deskmine:'deskfull'}[S.lv]||S.lv;
+ else if('min' in d)S.lv={full:'mine',fullerr:'mineerr',deskfull:'deskmine'}[S.lv]||S.lv;
+ else if(d.tab){t.forEach(x=>x.active=x.id===d.tab);S.err=null}
+ else if(d.tabx){if(t.length<2)S.err='last_tab';else{const i=t.findIndex(x=>x.id===d.tabx),was=t[i].active;t.splice(i,1);if(was)t[Math.max(0,i-1)].active=true;S.err=null}S.attempt=null}
+ else if('tabnew' in d){t.forEach(x=>x.active=false);t.push({id:'t'+(++S.n),title:'Nova aba',url:'about:blank',active:true});S.err=null;S.attempt=null}
+ else if('errx' in d){S.err=null;S.attempt=null}
+ render()});
+document.addEventListener('keydown',e=>{const i=e.target.closest&&e.target.closest('[data-addr]');if(!i||e.key!=='Enter'||i.readOnly)return;e.preventDefault();gotoUrl(i.value.trim())});
 $('#wVp').onclick=e=>{const b=e.target.closest('[data-v]');if(b){S.vp=b.dataset.v;render()}};
 $('#wPf').onclick=e=>{const b=e.target.closest('[data-o]');if(b){setRole(b.dataset.o);render()}};
 $('#bAppr').onclick=()=>{apprDlg();open('#mAp')};$('#bDng').onclick=()=>{dngDlg();open('#mDg')};$('#bReset').onclick=()=>{resetDlg(false);open('#mRs')};$('#bReset2').onclick=()=>{resetDlg(true);open('#mRs')};$('#bGuide').onclick=()=>open('#mGd');
 $('#bTheme').onclick=()=>{S.theme=S.theme==='dark'?'light':'dark';render()};
-/* atalho: 11-navegador-desktop.html#scr=tab|live&st=ok|perm|off|offline|nochrome|unsup|load|err&lv=agent|help|timeout|mine|taken|wsloss|desk|deskmine|expiring|expired|permsess|denied|exp-appr|load|none&own=owner|starter|other&vp=mobile&theme=light&open=appr|dng|reset|reset409|guide */
-(()=>{const q=new URLSearchParams(location.hash.slice(1));for(const k of ['scr','st','lv','theme','vp'])if(q.get(k))S[k]=q.get(k);if(q.get('own'))setRole({true:'owner',false:'other'}[q.get('own')]||q.get('own'));render();const o=q.get('open');
+/* atalho: 11-navegador-desktop.html#scr=tab|live&st=ok|perm|off|offline|nochrome|unsup|load|err&lv=agent|help|timeout|mine|mineerr|full|fullerr|othctl|taken|wsloss|desk|deskmine|deskfull|expiring|expired|permsess|denied|exp-appr|load|none&own=owner|starter|other&vp=mobile&theme=light&open=appr|dng|reset|reset409|guide */
+(()=>{const q=new URLSearchParams(location.hash.slice(1));for(const k of ['scr','st','lv','theme','vp'])if(q.get(k))S[k]=q.get(k);if(/err$/.test(S.lv)){S.err='domain_not_allowed';S.attempt='https://site-estranho.net/login'}if(q.get('own'))setRole({true:'owner',false:'other'}[q.get('own')]||q.get('own'));render();const o=q.get('open');
  if(o==='appr'){apprDlg();open('#mAp')}else if(o==='reset'){resetDlg(false);open('#mRs')}else if(o==='reset409'){resetDlg(true);open('#mRs')}else if(o==='dng'){dngDlg();open('#mDg')}else if(o==='guide')open('#mGd')})();
 </script>
 </body>
