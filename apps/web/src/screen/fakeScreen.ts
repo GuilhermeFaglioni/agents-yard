@@ -21,6 +21,7 @@ export type FakeScreenConn = {
   ): void;
   tabs(value: ScreenTabs): void;
   navResult(value: ScreenNavResult): void;
+  rejected(code: string): void;
   drop(): void;
 };
 
@@ -55,6 +56,7 @@ export function createFakeScreenRealtime() {
           }),
         tabs: (value) => handlers.onTabs?.(value),
         navResult: (value) => handlers.onNavResult?.(value),
+        rejected: (code) => handlers.onInputRejected?.(code),
         drop: () => {
           conn.closed = true;
           handlers.onClose();

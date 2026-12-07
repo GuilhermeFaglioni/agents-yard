@@ -407,3 +407,21 @@ describe('A6 · tela cheia e foco', () => {
     expect(inputs(kit)).toEqual([]);
   });
 });
+
+describe('A6 · rejeição do servidor na barra', () => {
+  it('URL rejeitada pelo servidor mostra erro na barra', async () => {
+    const { kit } = mount([browser]);
+    await takeControl(kit);
+    fireEvent.change(address(), { target: { value: 'https://exemplo.org/' + 'a'.repeat(2100) } });
+    fireEvent.keyDown(address(), { key: 'Enter' });
+    act(() => kit.conns[0]?.rejected('invalid_input'));
+    expect(screen.getByText(T('scrNavErr_invalid_url'))).toBeTruthy();
+  });
+
+  it('rejeição de entrada que não é de navegação não mostra erro na barra', async () => {
+    const { kit } = mount([browser]);
+    await takeControl(kit);
+    act(() => kit.conns[0]?.rejected('rate_limited'));
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+});
