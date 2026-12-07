@@ -7,6 +7,7 @@ import (
 	"image/jpeg"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -74,6 +75,56 @@ func TestA2_TabsSanitizeAndOnlyEmitWhileWatching(t *testing.T) {
 	}
 	if got.Tabs[1].URL != "about:blank" {
 		t.Fatalf("esquema inválido precisa virar about:blank: %+v", got.Tabs[1])
+	}
+}
+
+func TestA2_URLUserInfoIsRemovedBeforeTruncation(t *testing.T) {
+	url := "https://user:secret@example.com/" + strings.Repeat("a", browserMaxURL-len("https://user:secret@example.com/")-1) + "%20tail"
+	got := sanitizeTabURL(url)
+	if got == "about:blank" || len(got) > browserMaxURL || strings.Contains(got, "secret") {
+		t.Fatalf("URL válida precisa ser sanitizada antes do limite: %q", got)
+	}
+}
+
+func TestA1_ReleaseAndRetakeDiscardQueuedNavigation(t *testing.T) {
+	h, _ := frameSetup(t)
+	s := h.driver.last()
+	h.mgr.Control("run1", "sess-run1", "take", "ana")
+	entered := make(chan struct{})
+	resume := make(chan struct{})
+	var once sync.Once
+	h.mgr.inputHook = func() {
+		once.Do(func() {
+			close(entered)
+			<-resume
+		})
+	}
+	h.mgr.InputAsync("run1", ScreenInput{Kind: "key", Key: "a"})
+	<-entered
+	h.mgr.InputAsync("run1", ScreenInput{Kind: "nav", NavAction: "goto", URL: "https://exemplo.com/ana"})
+	h.mgr.Control("run1", "sess-run1", "release", "ana")
+	h.mgr.Control("run1", "sess-run1", "take", "bruno")
+	close(resume)
+	h.mgr.Flush()
+	s.mu.Lock()
+	currentURL := s.cur
+	s.mu.Unlock()
+	if currentURL == "https://exemplo.com/ana" {
+		t.Fatal("navegação enfileirada por Ana não pode executar sob o controle de Bruno")
+	}
+}
+
+func TestA1_ReleaseDuringCaptureDropsSlowBrowserFrame(t *testing.T) {
+	h, _ := frameSetup(t)
+	h.mgr.Watch("run1", true)
+	h.mgr.Control("run1", "sess-run1", "take", "ana")
+	before := len(h.frames())
+	s := h.driver.last()
+	s.shotHook = func() { h.mgr.Control("run1", "sess-run1", "release", "ana") }
+	h.clock.Advance(100 * time.Millisecond)
+	h.mgr.Tick()
+	if got := len(h.frames()); got != before {
+		t.Fatalf("captura iniciada no intervalo rápido não pode escapar após release: %d -> %d frames", before, got)
 	}
 }
 

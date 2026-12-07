@@ -418,6 +418,17 @@ it('A3: repassa screen.tabs aos viewers e entrega o último ao novo inscrito', a
   expect(late.sent).toContainEqual(tabs);
 });
 
+it('A3: descarta screen.tabs quando a sessão termina durante a resolução', async () => {
+  const { relay } = harness();
+  const owner = new Sock();
+  await relay.subscribe({ orgId: 'o1', runId: 'r1', memberId: 'owner', socket: owner });
+  const tabs = { type: 'screen.tabs', runId: 'r1', sessionKind: 'browser' as const, tabs: [] };
+  const pending = relay.onTabs(ctx, tabs);
+  relay.sessionEnded('r1', 'browser');
+  await pending;
+  expect(owner.sent).not.toContainEqual(tabs);
+});
+
 it('A4: nav só entra pelo controlador e screen.nav.result só volta para ele', async () => {
   const { relay, toRunner, logs, published } = harness();
   const owner = new Sock();
@@ -428,11 +439,18 @@ it('A4: nav só entra pelo controlador e screen.nav.result só volta para ele', 
   await expect(relay.input({ orgId: 'o1', runId: 'r1', sessionId: 'r1-browser', memberId: 'peer', input: nav })).rejects.toMatchObject({ code: 'no_control' });
   await relay.take({ orgId: 'o1', runId: 'r1', sessionId: 'r1-browser', memberId: 'owner' });
   await relay.input({ orgId: 'o1', runId: 'r1', sessionId: 'r1-browser', memberId: 'owner', input: nav });
-  expect(toRunner.at(-1)?.frame).toEqual({ type: 'screen.input', runId: 'r1', sessionKind: 'browser', ...nav });
-  const result = { type: 'screen.nav.result', runId: 'r1', ok: false, code: 'domain_not_allowed' };
+  const sentNav = toRunner.at(-1)?.frame;
+  expect(sentNav).toMatchObject({ type: 'screen.input', runId: 'r1', sessionKind: 'browser', ...nav, controlEpoch: 1, requestId: expect.any(String) });
+  const result = { type: 'screen.nav.result', runId: 'r1', controlEpoch: 1, requestId: sentNav?.requestId, ok: false, code: 'domain_not_allowed' };
   await relay.onNavResult(ctx, result);
-  expect(owner.sent).toContainEqual(result);
+  expect(owner.sent).toContainEqual({ type: 'screen.nav.result', runId: 'r1', ok: false, code: 'domain_not_allowed' });
   expect(peer.sent).not.toContainEqual(result);
+
+  await relay.release({ orgId: 'o1', runId: 'r1', sessionId: 'r1-browser', memberId: 'owner' });
+  await relay.take({ orgId: 'o1', runId: 'r1', sessionId: 'r1-browser', memberId: 'peer' });
+  const oldResultCount = peer.sent.filter((item) => item.type === 'screen.nav.result').length;
+  await relay.onNavResult(ctx, result);
+  expect(peer.sent.filter((item) => item.type === 'screen.nav.result')).toHaveLength(oldResultCount);
 
   const secretUrl = 'https://example.com/private?token=nav-secret';
   await relay.input({ orgId: 'o1', runId: 'r1', sessionId: 'r1-browser', memberId: 'owner', input: { ...nav, url: secretUrl } });
