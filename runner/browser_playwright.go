@@ -85,6 +85,8 @@ type pwSession struct {
 	hops        hopTracker
 	lastStatus  int
 	blocked     *NavVerdict
+	tabIDs      map[playwright.Page]string
+	nextTabID   uint64
 }
 
 func (d *playwrightDriver) Launch(ctx context.Context, opts LaunchOptions) (BrowserSession, error) {
@@ -846,12 +848,39 @@ func (s *pwSession) FocusSensitive(ctx context.Context) bool {
 
 func (s *pwSession) Tabs(ctx context.Context) ([]TabInfo, error) {
 	cur := s.cur()
+	pages := s.bctx.Pages()
+	live := make(map[playwright.Page]struct{}, len(pages))
+	for _, page := range pages {
+		live[page] = struct{}{}
+	}
+	s.mu.Lock()
+	for page := range s.tabIDs {
+		if _, ok := live[page]; !ok {
+			delete(s.tabIDs, page)
+		}
+	}
+	s.mu.Unlock()
 	var tabs []TabInfo
-	for i, p := range s.bctx.Pages() {
+	for i, p := range pages {
 		title, _ := p.Title()
-		tabs = append(tabs, TabInfo{Index: i, Title: title, URL: p.URL(), Active: p == cur})
+		tabs = append(tabs, TabInfo{ID: s.idForPage(p), Index: i, Title: title, URL: p.URL(), Active: p == cur})
 	}
 	return tabs, nil
+}
+
+func (s *pwSession) idForPage(page playwright.Page) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.tabIDs == nil {
+		s.tabIDs = map[playwright.Page]string{}
+	}
+	if id := s.tabIDs[page]; id != "" {
+		return id
+	}
+	s.nextTabID++
+	id := fmt.Sprintf("tab-%d", s.nextTabID)
+	s.tabIDs[page] = id
+	return id
 }
 
 func (s *pwSession) SwitchTab(ctx context.Context, index int) error {
@@ -865,11 +894,24 @@ func (s *pwSession) SwitchTab(ctx context.Context, index int) error {
 	return pages[index].BringToFront()
 }
 
+func (s *pwSession) NewTab(ctx context.Context) error {
+	p, err := s.bctx.NewPage()
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.page = p
+	s.mu.Unlock()
+	return nil
+}
+
 func (s *pwSession) CloseTab(ctx context.Context, index int) error {
 	pages := s.bctx.Pages()
 	if index < 0 || index >= len(pages) {
 		return fmt.Errorf("aba inexistente")
 	}
+	active := s.cur()
+	closingActive := pages[index] == active
 	if err := pages[index].Close(); err != nil {
 		return err
 	}
@@ -881,10 +923,37 @@ func (s *pwSession) CloseTab(ctx context.Context, index int) error {
 		}
 		remaining = []playwright.Page{p}
 	}
+	if !closingActive {
+		for _, page := range remaining {
+			if page == active {
+				s.mu.Lock()
+				s.page = active
+				s.mu.Unlock()
+				return nil
+			}
+		}
+	}
 	s.mu.Lock()
 	s.page = remaining[0]
 	s.mu.Unlock()
 	return nil
+}
+
+func (s *pwSession) NavigateHistory(ctx context.Context, action string) error {
+	p := s.cur()
+	switch action {
+	case "back":
+		_, err := p.GoBack()
+		return err
+	case "forward":
+		_, err := p.GoForward()
+		return err
+	case "reload":
+		_, err := p.Reload()
+		return err
+	default:
+		return fmt.Errorf("ação de histórico inválida")
+	}
 }
 
 func (s *pwSession) Input(ctx context.Context, in ScreenInput) error {

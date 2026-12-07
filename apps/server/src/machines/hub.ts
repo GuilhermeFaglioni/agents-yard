@@ -111,6 +111,14 @@ export interface ScreenFrameSink {
       sessionKind: 'browser' | 'desktop';
     },
   ): Promise<void> | void;
+  tabs?(
+    ctx: MachineCtx,
+    frame: Record<string, unknown> & { runId: string; sessionKind: 'browser' },
+  ): Promise<void> | void;
+  navResult?(
+    ctx: MachineCtx,
+    frame: Record<string, unknown> & { runId: string },
+  ): Promise<void> | void;
   controlAck(
     ctx: MachineCtx,
     frame: Record<string, unknown>,
@@ -1290,6 +1298,49 @@ export function createMachineHub({
         )
           return;
         await settle(screen.frame(ctx, frame as never));
+        return;
+      }
+      if (frame.type === 'screen.tabs') {
+        if (
+          !exactKeys(frame, ['type', 'runId', 'sessionKind', 'tabs']) ||
+          typeof frame.runId !== 'string' ||
+          frame.sessionKind !== 'browser' ||
+          !Array.isArray(frame.tabs) ||
+          frame.tabs.length > 20 ||
+          !frame.tabs.every(
+            (tab) =>
+              isObject(tab) &&
+              exactKeys(tab, ['id', 'url', 'title', 'active']) &&
+              typeof tab.id === 'string' &&
+              Array.from(tab.id).length <= 64 &&
+              typeof tab.url === 'string' &&
+              Array.from(tab.url).length <= 2048 &&
+              typeof tab.title === 'string' &&
+              Array.from(tab.title).length <= 200 &&
+              typeof tab.active === 'boolean',
+          )
+        )
+          return;
+        await settle(screen.tabs?.(ctx, frame as never));
+        return;
+      }
+      if (frame.type === 'screen.nav.result') {
+        if (
+          !onlyKeys(frame, ['type', 'runId', 'ok'], ['code']) ||
+          typeof frame.runId !== 'string' ||
+          typeof frame.ok !== 'boolean' ||
+          (frame.code !== undefined &&
+            (typeof frame.code !== 'string' ||
+              ![
+                'domain_not_allowed',
+                'invalid_url',
+                'tab_not_found',
+                'last_tab',
+                'tab_limit',
+              ].includes(frame.code)))
+        )
+          return;
+        await settle(screen.navResult?.(ctx, frame as never));
         return;
       }
       if (frame.type === 'screen.ended') {

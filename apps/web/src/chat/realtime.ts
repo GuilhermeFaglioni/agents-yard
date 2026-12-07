@@ -2,6 +2,8 @@ import type {
   ScreenConnection,
   ScreenFrame,
   ScreenHandlers,
+  ScreenNavResult,
+  ScreenTabs,
 } from '../screen/types';
 import type { ServerEvent } from './types';
 
@@ -51,6 +53,10 @@ export const wsRealtime: Realtime = {
         });
       else if (value.type === 'screen.frame')
         handlers.onFrame(value as unknown as ScreenFrame);
+      else if (value.type === 'screen.tabs')
+        handlers.onTabs?.(value as unknown as ScreenTabs);
+      else if (value.type === 'screen.nav.result')
+        handlers.onNavResult?.(value as unknown as ScreenNavResult);
       else if (value.type === 'screen.input.rejected')
         handlers.onInputRejected?.(String(value.code ?? ''));
     };

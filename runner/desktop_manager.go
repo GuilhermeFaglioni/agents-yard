@@ -95,7 +95,7 @@ func (m *desktopManager) Start(ctx context.Context) {
 	m.stopLoop = cancel
 	m.mu.Unlock()
 	loop := func(fn func()) {
-		ticker := time.NewTicker(250 * time.Millisecond)
+		ticker := time.NewTicker(100 * time.Millisecond)
 		defer ticker.Stop()
 		for {
 			select {
@@ -1052,9 +1052,12 @@ func (m *desktopManager) frame(s *desktopSession) {
 		m.mu.Unlock()
 		return
 	}
-	hasFrame, since := s.hasFrame, now.Sub(s.lastFrameAt)
+	hasFrame, since, minInterval := s.hasFrame, now.Sub(s.lastFrameAt), frameMinInterval
+	if s.humanControl {
+		minInterval = frameControlInterval
+	}
 	m.mu.Unlock()
-	if hasFrame && since < frameMinInterval {
+	if hasFrame && since < minInterval {
 		return
 	}
 	d := m.opts.Driver

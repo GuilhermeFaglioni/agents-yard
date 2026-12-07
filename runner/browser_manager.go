@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -36,6 +37,7 @@ type helpState struct {
 
 type browserState struct {
 	agentID, orgID, runID string
+	cfg                   browserTurnWire
 	sess                  BrowserSession
 	lastActive            time.Time
 	freeze                map[string]bool
@@ -46,6 +48,10 @@ type browserState struct {
 	lastHash              [32]byte
 	lastFrameAt           time.Time
 	lastPlaceholder       bool
+	tabsSnapshot          string
+	tabsLastSent          time.Time
+	tabsPending           bool
+	tabsSent              bool
 	ready                 chan struct{} // fechado quando o lançamento termina
 	launchErr             *toolResult
 	armedNext             string
@@ -98,7 +104,7 @@ func (m *browserManager) Start(ctx context.Context) {
 	m.stopLoop = cancel
 	m.mu.Unlock()
 	go func() {
-		ticker := time.NewTicker(250 * time.Millisecond)
+		ticker := time.NewTicker(100 * time.Millisecond)
 		defer ticker.Stop()
 		for {
 			select {
@@ -347,6 +353,9 @@ func (m *browserManager) launch(st *browserState, c browserCall) *toolResult {
 }
 
 func (m *browserManager) configure(st *browserState, c browserCall) {
+	m.mu.Lock()
+	st.cfg = c.Cfg
+	m.mu.Unlock()
 	st.sess.SetNavGuard(m.guardFor(c))
 	cfg := c.Cfg
 	st.sess.SetSubmitPolicy(func(raw string) bool { return freeActions(hostOf(raw), cfg) })
@@ -993,11 +1002,21 @@ func (m *browserManager) Shutdown() {
 
 func (m *browserManager) Watch(runID string, on bool) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
+	var st *browserState
 	if on {
 		m.watching[runID] = true
+		st = m.stateByRunLocked(runID)
+		if st != nil {
+			st.tabsSent = false
+			st.tabsPending = false
+			st.tabsSnapshot = ""
+		}
 	} else {
 		delete(m.watching, runID)
+	}
+	m.mu.Unlock()
+	if on && st != nil {
+		m.updateTabs(st, true)
 	}
 }
 
@@ -1011,7 +1030,99 @@ func (m *browserManager) Tick() {
 	}
 	m.mu.Unlock()
 	for _, st := range list {
+		m.updateTabs(st, false)
 		m.frame(st)
+	}
+}
+
+func (m *browserManager) stateByRunLocked(runID string) *browserState {
+	for _, st := range m.states {
+		if st.runID == runID && st.sess != nil {
+			return st
+		}
+	}
+	return nil
+}
+
+func capText(value string, max int) string {
+	runes := []rune(value)
+	if len(runes) > max {
+		return string(runes[:max])
+	}
+	return value
+}
+
+func sanitizeTabURL(raw string) string {
+	if len(raw) > browserMaxURL {
+		raw = raw[:browserMaxURL]
+		for !utf8.ValidString(raw) {
+			raw = raw[:len(raw)-1]
+		}
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (!strings.EqualFold(u.Scheme, "http") && !strings.EqualFold(u.Scheme, "https")) || u.Host == "" {
+		return "about:blank"
+	}
+	u.User = nil
+	clean := u.String()
+	if len(clean) > browserMaxURL {
+		clean = clean[:browserMaxURL]
+		for !utf8.ValidString(clean) {
+			clean = clean[:len(clean)-1]
+		}
+	}
+	return clean
+}
+
+func (m *browserManager) updateTabs(st *browserState, force bool) {
+	m.mu.Lock()
+	if !m.current(st) || !m.watching[st.runID] {
+		m.mu.Unlock()
+		return
+	}
+	sess := st.sess
+	m.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	tabs, err := sess.Tabs(ctx)
+	if err != nil {
+		return
+	}
+	if len(tabs) > 20 {
+		tabs = tabs[:20]
+	}
+	out := screenTabsOut{Type: "screen.tabs", RunID: st.runID, SessionKind: "browser", Tabs: make([]screenTab, 0, len(tabs))}
+	for _, tab := range tabs {
+		id := tab.ID
+		if id == "" {
+			id = fmt.Sprintf("tab-%d", tab.Index)
+		}
+		out.Tabs = append(out.Tabs, screenTab{ID: capText(id, 64), URL: sanitizeTabURL(tab.URL), Title: capText(tab.Title, 200), Active: tab.Active})
+	}
+	snapshot, err := json.Marshal(out.Tabs)
+	if err != nil {
+		return
+	}
+	now := m.opts.Now()
+	m.mu.Lock()
+	if !m.current(st) || !m.watching[st.runID] {
+		m.mu.Unlock()
+		return
+	}
+	changed := string(snapshot) != st.tabsSnapshot
+	if changed {
+		st.tabsSnapshot = string(snapshot)
+		st.tabsPending = true
+	}
+	shouldSend := force || !st.tabsSent || (st.tabsPending && now.Sub(st.tabsLastSent) >= 250*time.Millisecond)
+	if shouldSend {
+		st.tabsSent = true
+		st.tabsPending = false
+		st.tabsLastSent = now
+	}
+	m.mu.Unlock()
+	if shouldSend {
+		m.opts.Emit(out)
 	}
 }
 
@@ -1041,9 +1152,12 @@ func (m *browserManager) frame(st *browserState) {
 		m.mu.Unlock()
 		return
 	}
-	hasFrame, since := st.hasFrame, now.Sub(st.lastFrameAt)
+	hasFrame, since, minInterval := st.hasFrame, now.Sub(st.lastFrameAt), frameMinInterval
+	if st.humanControl {
+		minInterval = frameControlInterval
+	}
 	m.mu.Unlock()
-	if hasFrame && since < frameMinInterval {
+	if hasFrame && since < minInterval {
 		return
 	}
 	if st.sess.FocusSensitive(ctx) {
@@ -1142,7 +1256,115 @@ func (m *browserManager) Input(runID string, in ScreenInput) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	if in.Kind == "nav" {
+		m.navigateHuman(ctx, st, sess, in)
+		return
+	}
 	_ = sess.Input(ctx, in)
+}
+
+func (m *browserManager) navigateHuman(ctx context.Context, st *browserState, sess BrowserSession, in ScreenInput) {
+	result := screenNavResult{Type: "screen.nav.result", RunID: st.runID}
+	fail := func(code string) {
+		result.Code = code
+		m.opts.Emit(result)
+	}
+	var err error
+	switch in.NavAction {
+	case "goto", "tab_new":
+		if in.NavAction == "tab_new" {
+			tabs, tabsErr := sess.Tabs(ctx)
+			if tabsErr != nil {
+				fail("invalid_url")
+				return
+			}
+			if len(tabs) >= browserMaxTabs {
+				fail("tab_limit")
+				return
+			}
+		}
+		urlValue := in.URL
+		if urlValue == "" && in.NavAction == "tab_new" {
+			err = sess.NewTab(ctx)
+			break
+		}
+		if len(urlValue) > browserMaxURL {
+			fail("invalid_url")
+			return
+		}
+		parsed, parseErr := url.Parse(urlValue)
+		if parseErr != nil || parsed.User != nil {
+			fail("invalid_url")
+			return
+		}
+		m.mu.Lock()
+		cfg := st.cfg
+		approved := map[string]bool{}
+		for domain := range m.approved[st.runID] {
+			approved[domain] = true
+		}
+		m.mu.Unlock()
+		verdict := decideNav(urlValue, cfg, approved)
+		if verdict.Kind != "allow" {
+			if verdict.Kind == "approval" {
+				fail("domain_not_allowed")
+			} else {
+				fail("invalid_url")
+			}
+			return
+		}
+		opened, openErr := sess.Open(ctx, urlValue, in.NavAction == "tab_new")
+		err = openErr
+		if opened.Blocked != nil {
+			if opened.Blocked.Kind == "approval" {
+				fail("domain_not_allowed")
+			} else {
+				fail("invalid_url")
+			}
+			return
+		}
+	case "back", "forward", "reload":
+		err = sess.NavigateHistory(ctx, in.NavAction)
+	case "tab_activate", "tab_close":
+		tabs, tabsErr := sess.Tabs(ctx)
+		if tabsErr != nil {
+			fail("tab_not_found")
+			return
+		}
+		index := -1
+		for _, tab := range tabs {
+			id := tab.ID
+			if id == "" {
+				id = fmt.Sprintf("tab-%d", tab.Index)
+			}
+			if id == in.TabID {
+				index = tab.Index
+				break
+			}
+		}
+		if index < 0 {
+			fail("tab_not_found")
+			return
+		}
+		if in.NavAction == "tab_activate" {
+			err = sess.SwitchTab(ctx, index)
+		} else if len(tabs) <= 1 {
+			fail("last_tab")
+			return
+		} else {
+			err = sess.CloseTab(ctx, index)
+		}
+	default:
+		fail("invalid_url")
+		return
+	}
+	if err != nil {
+		fail("invalid_url")
+		return
+	}
+	result.OK = true
+	m.opts.Emit(result)
+	m.updateTabs(st, false)
 }
 
 var safeAgentID = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)

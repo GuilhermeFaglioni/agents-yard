@@ -14,7 +14,7 @@ Origem: teste real em 2026-12-04. Durante o "Assumir controle", a tela ficou len
   - Só vale para quem controla a sessão (o controlador atual) e só em `sessionKind` `browser`. O servidor descarta o resto, como já faz com os outros inputs.
   - O conteúdo não entra em log, evento nem banco.
 - **R5 · allowlist:** `goto` e `tab_new` com `url` passam pela mesma checagem de domínio do agente, com allowlist, IDN e sufixo público. O proxy anti-SSRF continua valendo.
-  - Os erros possíveis são `domain_not_allowed`, `invalid_url` e `tab_not_found`.
+  - Os erros possíveis são `domain_not_allowed`, `invalid_url`, `tab_not_found`, `last_tab` e `tab_limit`.
   - O runner responde `screen.nav.result {type, runId, ok, code?}`, e o servidor repassa a resposta só ao controlador.
   - `tab_new` sem `url` abre `about:blank`. Fechar a última aba é recusado com `last_tab`.
 - **R6 · conteúdo não confiável:** `title` e `url` vêm da web. A UI os mostra só como texto, nunca como HTML nem como link clicável fora do painel.
@@ -33,3 +33,22 @@ Origem: teste real em 2026-12-04. Durante o "Assumir controle", a tela ficou len
 - **A4** (servidor): `nav` vindo de quem não controla é descartado; `screen.nav.result` vai só ao controlador.
 - **A5** (runner): `goto` para domínio fora da allowlist retorna `domain_not_allowed` e não navega; `back`, `forward`, `reload` e as ações de aba funcionam; fechar a última aba retorna `last_tab`.
 - **A6** (web): a barra e as abas aparecem; ficam desabilitadas para quem não controla; Enter envia `nav goto`; o erro aparece traduzido; títulos são mostrados como texto.
+
+## Mensagens para a web
+
+No WebSocket realtime, o servidor envia ao inscrito autorizado `screen.tabs` com a lista completa e
+`screen.nav.result` somente ao controlador atual:
+
+```ts
+{ type: 'screen.tabs'; runId: string; sessionKind: 'browser'; tabs: Array<{
+  id: string; url: string; title: string; active: boolean;
+}> }
+{ type: 'screen.nav.result'; runId: string; ok: boolean; code?:
+  'domain_not_allowed' | 'invalid_url' | 'tab_not_found' | 'last_tab' | 'tab_limit' }
+```
+
+Para navegar, a web envia `{type:'screen.input', runId, sessionId, input}`. `input` é
+`{kind:'nav', navAction:'goto', url}`; ações `back`, `forward` e `reload` levam somente `navAction`;
+`tab_new` leva `url` opcional; `tab_activate` e `tab_close` levam `tabId`. O servidor acrescenta
+`sessionKind:'browser'` e encaminha o input ao runner somente para o controlador. A URL e o título
+de `screen.tabs` são conteúdo não confiável e devem ser renderizados como texto.

@@ -4,7 +4,9 @@ import type {
   ScreenFrame,
   ScreenHandlers,
   ScreenInput,
+  ScreenNavResult,
   ScreenSubscribeResult,
+  ScreenTabs,
 } from './types';
 
 /** Conexão de tela falsa: guarda as entradas enviadas (só para o teste) e deixa o teste derrubar o WS. */
@@ -17,6 +19,8 @@ export type FakeScreenConn = {
   frame(
     frame: Partial<ScreenFrame> & { sessionKind: 'browser' | 'desktop' },
   ): void;
+  tabs(value: ScreenTabs): void;
+  navResult(value: ScreenNavResult): void;
   drop(): void;
 };
 
@@ -49,6 +53,8 @@ export function createFakeScreenRealtime() {
             data: 'AAAA',
             ...f,
           }),
+        tabs: (value) => handlers.onTabs?.(value),
+        navResult: (value) => handlers.onNavResult?.(value),
         drop: () => {
           conn.closed = true;
           handlers.onClose();

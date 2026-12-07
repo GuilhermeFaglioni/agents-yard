@@ -8,7 +8,10 @@ import type { ScreenRelay } from './relay';
 export function createScreenSink(deps: {
   db: Db;
   service: ScreenService;
-  relay: Pick<ScreenRelay, 'registerSession' | 'onFrame' | 'sessionEnded'>;
+  relay: Pick<
+    ScreenRelay,
+    'registerSession' | 'onFrame' | 'onTabs' | 'onNavResult' | 'sessionEnded'
+  >;
   gateway: {
     denyScreenApprovals(
       orgId: string,
@@ -71,6 +74,8 @@ export function createScreenSink(deps: {
       });
     },
     frame: (ctx, frame) => relay.onFrame(ctx, frame as never),
+    tabs: (ctx, frame) => relay.onTabs(ctx, frame as never),
+    navResult: (ctx, frame) => relay.onNavResult(ctx, frame as never),
     controlAck: () => {},
     async permissions(ctx, frame) {
       await deps.publish({

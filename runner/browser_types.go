@@ -20,6 +20,7 @@ const (
 	browserReadMax       = 50000
 	browserMaxScreenshot = 1 << 20
 	frameMinInterval     = 500 * time.Millisecond
+	frameControlInterval = 100 * time.Millisecond
 	frameKeepAlive       = 5 * time.Second
 	frameMaxWidth        = 1024
 	frameMaxBase64       = 273068
@@ -123,6 +124,7 @@ type ReadResult struct {
 }
 
 type TabInfo struct {
+	ID     string
 	Index  int
 	Title  string
 	URL    string
@@ -132,6 +134,9 @@ type TabInfo struct {
 type ScreenInput struct {
 	Kind        string  `json:"kind"`
 	SessionKind string  `json:"sessionKind"`
+	NavAction   string  `json:"navAction,omitempty"`
+	URL         string  `json:"url,omitempty"`
+	TabID       string  `json:"tabId,omitempty"`
 	X           float64 `json:"x,omitempty"`
 	Y           float64 `json:"y,omitempty"`
 	Button      string  `json:"button,omitempty"`
@@ -163,8 +168,10 @@ type BrowserSession interface {
 	Screenshot(ctx context.Context, fullPage bool, quality int) ([]byte, error)
 	FocusSensitive(ctx context.Context) bool
 	Tabs(ctx context.Context) ([]TabInfo, error)
+	NewTab(ctx context.Context) error
 	SwitchTab(ctx context.Context, index int) error
 	CloseTab(ctx context.Context, index int) error
+	NavigateHistory(ctx context.Context, action string) error
 	Input(ctx context.Context, in ScreenInput) error
 	Close() error
 }
@@ -221,6 +228,27 @@ type screenControlAck struct {
 	Action string `json:"action"`
 	Ok     bool   `json:"ok"`
 	Code   string `json:"code,omitempty"`
+}
+
+type screenTab struct {
+	ID     string `json:"id"`
+	URL    string `json:"url"`
+	Title  string `json:"title"`
+	Active bool   `json:"active"`
+}
+
+type screenTabsOut struct {
+	Type        string      `json:"type"`
+	RunID       string      `json:"runId"`
+	SessionKind string      `json:"sessionKind"`
+	Tabs        []screenTab `json:"tabs"`
+}
+
+type screenNavResult struct {
+	Type  string `json:"type"`
+	RunID string `json:"runId"`
+	OK    bool   `json:"ok"`
+	Code  string `json:"code,omitempty"`
 }
 
 type profileDeletedOut struct {

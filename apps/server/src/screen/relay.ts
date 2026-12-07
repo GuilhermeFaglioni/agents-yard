@@ -38,7 +38,28 @@ export class ScreenRelayError extends Error {
   }
 }
 
-const INPUT_KEYS = ['kind', 'x', 'y', 'button', 'key', 'text', 'dx', 'dy'];
+const INPUT_KEYS = [
+  'kind',
+  'x',
+  'y',
+  'button',
+  'key',
+  'text',
+  'dx',
+  'dy',
+  'navAction',
+  'url',
+  'tabId',
+];
+const NAV_ACTIONS = [
+  'goto',
+  'back',
+  'forward',
+  'reload',
+  'tab_new',
+  'tab_activate',
+  'tab_close',
+];
 
 export function createScreenRelay(deps: {
   sendToRunner(machineId: string, frame: Record<string, unknown>): unknown;
@@ -85,6 +106,7 @@ export function createScreenRelay(deps: {
   >();
   const lossTimers = new Map<string, unknown>();
   const inputWindow = new Map<string, { start: number; count: number }>();
+  const lastTabs = new Map<string, Record<string, unknown>>();
   const viewerCache = new Map<string, CachedViewer>();
 
   const sessionKey = (runId: string, kind: Kind) => `${runId}:${kind}`;
@@ -244,6 +266,16 @@ export function createScreenRelay(deps: {
     for (const kind of ['browser', 'desktop'] as const)
       if (before[kind] === 0 && entitled(sub, kind))
         sendWatch(input.runId, kind, true);
+    const cachedTabs = lastTabs.get(sessionKey(input.runId, 'browser'));
+    if (cachedTabs && viewer.canSee) {
+      const currentViewer = await refreshAuthorization(
+        input.orgId,
+        input.runId,
+        input.memberId,
+      );
+      if (currentViewer.canSee && subs.has(sub))
+        safeSend(input.socket, cachedTabs);
+    }
     return { ok: true };
   }
 
@@ -262,8 +294,7 @@ export function createScreenRelay(deps: {
     if (remaining.length) bySocket.set(sub.socket, remaining);
     else bySocket.delete(sub.socket);
     for (const kind of ['browser', 'desktop'] as const)
-      if (viewerCount(sub.runId, kind) === 0)
-        sendWatch(sub.runId, kind, false);
+      if (viewerCount(sub.runId, kind) === 0) sendWatch(sub.runId, kind, false);
   }
 
   async function releaseMemberControls(
@@ -282,7 +313,9 @@ export function createScreenRelay(deps: {
         sessionIds.add(key);
     }
     for (const sessionId of sessionIds)
-      await release({ orgId, runId, sessionId, memberId }, true).catch(() => {});
+      await release({ orgId, runId, sessionId, memberId }, true).catch(
+        () => {},
+      );
   }
 
   async function refreshAuthorization(
@@ -360,6 +393,71 @@ export function createScreenRelay(deps: {
         const { data: _omitted, ...marker } = frame;
         safeSend(sub.socket, marker);
       } else safeSend(sub.socket, { ...frame });
+    }
+  }
+
+  async function onTabs(
+    ctx: { orgId: string; machineId: string },
+    frame: {
+      runId: string;
+      sessionKind: 'browser';
+      tabs: unknown[];
+      [key: string]: unknown;
+    },
+  ) {
+    const session = await resolveSession(ctx.orgId, frame.runId, 'browser');
+    if (
+      !session ||
+      session.machineId !== ctx.machineId ||
+      frame.tabs.length > 20
+    )
+      return;
+    const payload = { ...frame };
+    lastTabs.set(sessionKey(frame.runId, 'browser'), payload);
+    for (const sub of [...subs]) {
+      if (sub.runId !== frame.runId || sub.orgId !== ctx.orgId) continue;
+      const viewer = await refreshAuthorization(
+        sub.orgId,
+        sub.runId,
+        sub.memberId,
+      );
+      if (viewer.canSee && subs.has(sub)) safeSend(sub.socket, payload);
+    }
+  }
+
+  async function onNavResult(
+    ctx: { orgId: string; machineId: string },
+    frame: { runId: string; [key: string]: unknown },
+  ) {
+    const session = await resolveSession(ctx.orgId, frame.runId, 'browser');
+    if (!session || session.machineId !== ctx.machineId) return;
+    const controller = controllers.get(sessionKey(frame.runId, 'browser'));
+    if (
+      !controller ||
+      controller.orgId !== ctx.orgId ||
+      controller.runId !== frame.runId
+    )
+      return;
+    for (const sub of [...subs]) {
+      if (
+        sub.runId !== frame.runId ||
+        sub.orgId !== ctx.orgId ||
+        sub.memberId !== controller.memberId
+      )
+        continue;
+      const viewer = await refreshAuthorization(
+        sub.orgId,
+        sub.runId,
+        sub.memberId,
+      );
+      const current = controllers.get(sessionKey(frame.runId, 'browser'));
+      if (
+        viewer.canSee &&
+        subs.has(sub) &&
+        current?.memberId === controller.memberId &&
+        current.orgId === controller.orgId
+      )
+        safeSend(sub.socket, frame);
     }
   }
 
@@ -491,11 +589,45 @@ export function createScreenRelay(deps: {
     )
       throw new ScreenRelayError('no_control');
     const body = args.input;
-    const kinds = ['mouse', 'key', 'scroll', 'text'];
+    const kinds = ['mouse', 'key', 'scroll', 'text', 'nav'];
+    const action = String(body?.navAction ?? '');
+    const navFieldsValid =
+      body?.kind !== 'nav' ||
+      (session.kind === 'browser' &&
+        NAV_ACTIONS.includes(action) &&
+        (body.url === undefined ||
+          (typeof body.url === 'string' && body.url.length <= 2048)) &&
+        (body.tabId === undefined ||
+          (typeof body.tabId === 'string' && body.tabId.length <= 64)) &&
+        (action === 'goto'
+          ? typeof body.url === 'string' && body.tabId === undefined
+          : action === 'tab_new'
+            ? body.tabId === undefined
+            : ['tab_activate', 'tab_close'].includes(action)
+              ? typeof body.tabId === 'string' && body.url === undefined
+              : body.url === undefined && body.tabId === undefined));
+    const navKeysValid =
+      body?.kind !== 'nav' ||
+      Object.keys(body).every((key) =>
+        [
+          'kind',
+          'navAction',
+          ...(action === 'goto' || action === 'tab_new' ? ['url'] : []),
+          ...(action === 'tab_activate' || action === 'tab_close'
+            ? ['tabId']
+            : []),
+        ].includes(key),
+      );
+    const nonNavFieldsValid =
+      body?.kind === 'nav' ||
+      ['navAction', 'url', 'tabId'].every((key) => body?.[key] === undefined);
     const valid =
       body &&
       typeof body === 'object' &&
       kinds.includes(String(body.kind)) &&
+      navFieldsValid &&
+      navKeysValid &&
+      nonNavFieldsValid &&
       Object.keys(body).every((key) => INPUT_KEYS.includes(key)) &&
       (body.text === undefined ||
         (typeof body.text === 'string' && body.text.length <= 4000)) &&
@@ -572,6 +704,7 @@ export function createScreenRelay(deps: {
       inputWindow.delete(entry.sessionId);
     }
     controllers.delete(sessionKey(runId, kind));
+    if (kind === 'browser') lastTabs.delete(sessionKey(runId, kind));
     sessions.delete(sessionKey(runId, kind));
     watchState.delete(sessionKey(runId, kind));
   }
@@ -628,6 +761,8 @@ export function createScreenRelay(deps: {
     controllerOf,
     sessionEnded,
     registerSession,
+    onTabs,
+    onNavResult,
     invalidateViewer,
     invalidateOrganization,
   };

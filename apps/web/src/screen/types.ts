@@ -49,8 +49,42 @@ export type ScreenFrame = {
   placeholder?: 'sensitive_focus';
 };
 
+export type ScreenTab = {
+  id: string;
+  url: string;
+  title: string;
+  active: boolean;
+};
+export type ScreenTabs = {
+  type: 'screen.tabs';
+  runId: string;
+  sessionKind: 'browser';
+  tabs: ScreenTab[];
+};
+export type ScreenNavResult = {
+  type: 'screen.nav.result';
+  runId: string;
+  ok: boolean;
+  code?:
+    | 'domain_not_allowed'
+    | 'invalid_url'
+    | 'tab_not_found'
+    | 'last_tab'
+    | 'tab_limit';
+};
+
 export type ScreenInput = {
-  kind: 'mouse' | 'key' | 'scroll' | 'text';
+  kind: 'mouse' | 'key' | 'scroll' | 'text' | 'nav';
+  navAction?:
+    | 'goto'
+    | 'back'
+    | 'forward'
+    | 'reload'
+    | 'tab_new'
+    | 'tab_activate'
+    | 'tab_close';
+  url?: string;
+  tabId?: string;
   x?: number;
   y?: number;
   button?: 'left' | 'right' | 'middle';
@@ -65,6 +99,8 @@ export type ScreenSubscribeResult = { ok: boolean; code?: string };
 export type ScreenHandlers = {
   onSubscribed(result: ScreenSubscribeResult): void;
   onFrame(frame: ScreenFrame): void;
+  onTabs?(tabs: ScreenTabs): void;
+  onNavResult?(result: ScreenNavResult): void;
   onClose(): void;
   onInputRejected?(code: string): void;
 };
