@@ -56,6 +56,9 @@ type fakeSession struct {
 	noisy         bool
 	closed        bool
 	tabs          []TabInfo
+	historyActions []string
+	switches      []int
+	closes        []int
 	blockedAction *NavVerdict
 	opened        []string
 	resolveCalls  map[string]int
@@ -197,9 +200,24 @@ func (s *fakeSession) NewTab(ctx context.Context) error {
 	s.tabs = append(s.tabs, TabInfo{ID: fmt.Sprintf("tab-%d", len(s.tabs)), Index: len(s.tabs), URL: "about:blank", Active: true})
 	return nil
 }
-func (s *fakeSession) SwitchTab(ctx context.Context, i int) error               { return nil }
-func (s *fakeSession) CloseTab(ctx context.Context, i int) error                { return nil }
-func (s *fakeSession) NavigateHistory(ctx context.Context, action string) error { return nil }
+func (s *fakeSession) SwitchTab(ctx context.Context, i int) error {
+	s.mu.Lock()
+	s.switches = append(s.switches, i)
+	s.mu.Unlock()
+	return nil
+}
+func (s *fakeSession) CloseTab(ctx context.Context, i int) error {
+	s.mu.Lock()
+	s.closes = append(s.closes, i)
+	s.mu.Unlock()
+	return nil
+}
+func (s *fakeSession) NavigateHistory(ctx context.Context, action string) error {
+	s.mu.Lock()
+	s.historyActions = append(s.historyActions, action)
+	s.mu.Unlock()
+	return nil
+}
 func (s *fakeSession) Input(ctx context.Context, in ScreenInput) error {
 	s.mu.Lock()
 	s.inputs = append(s.inputs, in)

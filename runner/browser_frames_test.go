@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"image/color"
 	"image/jpeg"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -134,12 +135,20 @@ func TestA5_HumanNavigationUsesAllowlistAndSupportsActions(t *testing.T) {
 		h.mgr.InputAsync("run1", ScreenInput{Kind: "nav", SessionKind: "browser", NavAction: action})
 		h.mgr.Flush()
 	}
+	h.mgr.InputAsync("run1", ScreenInput{Kind: "nav", NavAction: "tab_activate", TabID: "tab-1"})
+	h.mgr.Flush()
 	h.mgr.InputAsync("run1", ScreenInput{Kind: "nav", NavAction: "goto", URL: "https://exemplo.com/proxima"})
 	h.mgr.Flush()
 	h.mgr.InputAsync("run1", ScreenInput{Kind: "nav", NavAction: "tab_close", TabID: "tab-0"})
 	h.mgr.Flush()
 	if len(h.driver.last().opened) != 2 || h.driver.last().opened[1] != "https://exemplo.com/proxima" {
 		t.Fatalf("goto permitido: opened=%v emitted=%+v", h.driver.last().opened, h.emitted)
+	}
+	session := h.driver.last()
+	if !reflect.DeepEqual(session.historyActions, []string{"back", "forward", "reload"}) ||
+		!reflect.DeepEqual(session.switches, []int{1}) ||
+		!reflect.DeepEqual(session.closes, []int{0}) {
+		t.Fatalf("ações humanas encaminhadas incorretamente: history=%v switch=%v close=%v", session.historyActions, session.switches, session.closes)
 	}
 	_ = c
 }
