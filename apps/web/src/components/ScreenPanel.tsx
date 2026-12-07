@@ -71,6 +71,7 @@ export function ScreenPanel({
   const [minimized, setMinimized] = useState(false);
   const [tabs, setTabs] = useState<ScreenTab[] | null>(null);
   const [navError, setNavError] = useState<string | null>(null);
+  const navPending = useRef(false);
   const conn = useRef<ScreenConnection | null>(null);
   const mineRef = useRef<string | null>(null);
   mineRef.current = mine;
@@ -182,7 +183,15 @@ export function ScreenPanel({
       },
       onFrame: (f) => setFrames((cur) => ({ ...cur, [f.sessionKind]: f })),
       onTabs: (m) => setTabs(m.tabs),
-      onNavResult: (r) => setNavError(r.ok ? null : (r.code ?? 'failed')),
+      onNavResult: (r) => {
+        navPending.current = false;
+        setNavError(r.ok ? null : (r.code ?? 'failed'));
+      },
+      onInputRejected: (code) => {
+        if (!navPending.current) return;
+        navPending.current = false;
+        setNavError(code === 'invalid_input' ? 'invalid_url' : code || 'failed');
+      },
       onClose: () => {
         if (mineRef.current && !lost)
           lost = setTimeout(() => {
@@ -275,7 +284,9 @@ export function ScreenPanel({
   };
 
   const send = (input: ScreenInput) => {
-    if (session && iMine) conn.current?.sendInput(session.sessionId, input);
+    if (!session || !iMine) return;
+    navPending.current = input.kind === 'nav';
+    conn.current?.sendInput(session.sessionId, input);
   };
   const viewport = useRef<HTMLDivElement>(null);
   const onMouseDown = (e: React.MouseEvent<HTMLImageElement>) => {
