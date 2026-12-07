@@ -76,6 +76,35 @@ func TestA2_TabsSanitizeAndOnlyEmitWhileWatching(t *testing.T) {
 	}
 }
 
+func TestA2_TabChangesAreDebouncedTo250Milliseconds(t *testing.T) {
+	h, _ := frameSetup(t)
+	h.mgr.Watch("run1", true)
+	countTabs := func() int {
+		n := 0
+		for _, event := range h.emitted {
+			if _, ok := event.(screenTabsOut); ok {
+				n++
+			}
+		}
+		return n
+	}
+	if countTabs() != 1 {
+		t.Fatalf("watch envia a lista inicial: %d", countTabs())
+	}
+	s := h.driver.last()
+	s.tabs = []TabInfo{{ID: "tab-0", Index: 0, URL: "https://exemplo.com/mudou", Active: true}}
+	h.clock.Advance(200 * time.Millisecond)
+	h.mgr.Tick()
+	if countTabs() != 1 {
+		t.Fatalf("mudança antes de 250 ms deve aguardar debounce: %d", countTabs())
+	}
+	h.clock.Advance(50 * time.Millisecond)
+	h.mgr.Tick()
+	if countTabs() != 2 {
+		t.Fatalf("mudança deve ser enviada ao completar 250 ms: %d", countTabs())
+	}
+}
+
 func TestA5_HumanNavigationUsesAllowlistAndSupportsActions(t *testing.T) {
 	h, c := frameSetup(t)
 	h.mgr.Control("run1", "sess-run1", "take", "m1")
@@ -113,6 +142,26 @@ func TestA5_HumanNavigationUsesAllowlistAndSupportsActions(t *testing.T) {
 		t.Fatalf("goto permitido: opened=%v emitted=%+v", h.driver.last().opened, h.emitted)
 	}
 	_ = c
+}
+
+func TestA5_HumanNavigationEnforcesEightTabLimit(t *testing.T) {
+	h, _ := frameSetup(t)
+	h.mgr.Control("run1", "sess-run1", "take", "m1")
+	for i := 0; i < browserMaxTabs-1; i++ {
+		h.mgr.InputAsync("run1", ScreenInput{Kind: "nav", NavAction: "tab_new"})
+		h.mgr.Flush()
+	}
+	h.mgr.InputAsync("run1", ScreenInput{Kind: "nav", NavAction: "tab_new"})
+	h.mgr.Flush()
+	var result screenNavResult
+	for _, event := range h.emitted {
+		if r, ok := event.(screenNavResult); ok {
+			result = r
+		}
+	}
+	if result.OK || result.Code != "tab_limit" {
+		t.Fatalf("nona aba deve respeitar o teto de oito: %+v", result)
+	}
 }
 
 func TestA6_FramesOnlyWithWatcher(t *testing.T) {
