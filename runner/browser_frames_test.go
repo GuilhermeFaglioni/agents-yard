@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"image/color"
 	"image/jpeg"
+	"strings"
 	"testing"
 	"time"
 )
@@ -14,6 +15,104 @@ func frameSetup(t *testing.T) (*browserHarness, browserCall) {
 	c := baseCall("run1")
 	openPage(t, h, c, "https://exemplo.com/")
 	return h, c
+}
+
+func TestA1_HumanControlRaisesFrameRateAndReleaseRestoresIt(t *testing.T) {
+	h, _ := frameSetup(t)
+	s := h.driver.last()
+	h.mgr.Watch("run1", true)
+	h.mgr.Tick()
+	s.mu.Lock()
+	s.shot = color.RGBA{R: 0, G: 220, A: 255}
+	s.mu.Unlock()
+	h.mgr.Control("run1", "sess-run1", "take", "m1")
+	h.clock.Advance(100 * time.Millisecond)
+	h.mgr.Tick()
+	if len(h.frames()) != 2 {
+		t.Fatalf("controle humano permite novo frame em 100 ms: %d", len(h.frames()))
+	}
+	s.mu.Lock()
+	s.shot = color.RGBA{B: 220, A: 255}
+	s.mu.Unlock()
+	h.mgr.Control("run1", "sess-run1", "release", "m1")
+	h.clock.Advance(100 * time.Millisecond)
+	h.mgr.Tick()
+	if len(h.frames()) != 2 {
+		t.Fatalf("release restaura o limite de 500 ms: %d", len(h.frames()))
+	}
+	h.clock.Advance(400 * time.Millisecond)
+	h.mgr.Tick()
+	if len(h.frames()) != 3 {
+		t.Fatalf("após 500 ms o frame volta a sair: %d", len(h.frames()))
+	}
+}
+
+func TestA2_TabsSanitizeAndOnlyEmitWhileWatching(t *testing.T) {
+	h, _ := frameSetup(t)
+	s := h.driver.last()
+	s.tabs = make([]TabInfo, 21)
+	for i := range s.tabs {
+		s.tabs[i] = TabInfo{ID: strings.Repeat("x", 70), Index: i, URL: "https://user:secret@example.com/" + strings.Repeat("a", 2100), Title: strings.Repeat("ação", 60), Active: i == 0}
+	}
+	s.tabs[1].URL = "javascript:alert(1)"
+	h.mgr.Tick()
+	for _, event := range h.emitted {
+		if _, ok := event.(screenTabsOut); ok {
+			t.Fatal("abas não são enviadas sem watch")
+		}
+	}
+	h.mgr.Watch("run1", true)
+	var got screenTabsOut
+	for _, event := range h.emitted {
+		if tabs, ok := event.(screenTabsOut); ok {
+			got = tabs
+		}
+	}
+	if len(got.Tabs) != 20 || len(got.Tabs[0].ID) > 64 || len([]rune(got.Tabs[0].Title)) > 200 || len(got.Tabs[0].URL) > 2048 || strings.Contains(got.Tabs[0].URL, "secret") {
+		t.Fatalf("limites e userinfo: %+v", got)
+	}
+	if got.Tabs[1].URL != "about:blank" {
+		t.Fatalf("esquema inválido precisa virar about:blank: %+v", got.Tabs[1])
+	}
+}
+
+func TestA5_HumanNavigationUsesAllowlistAndSupportsActions(t *testing.T) {
+	h, c := frameSetup(t)
+	h.mgr.Control("run1", "sess-run1", "take", "m1")
+	h.mgr.InputAsync("run1", ScreenInput{Kind: "nav", NavAction: "tab_close", TabID: "tab-0"})
+	h.mgr.Flush()
+	var lastTabResult screenNavResult
+	for _, event := range h.emitted {
+		if r, ok := event.(screenNavResult); ok {
+			lastTabResult = r
+		}
+	}
+	if lastTabResult.OK || lastTabResult.Code != "last_tab" {
+		t.Fatalf("fechar a última aba é recusado: %+v", lastTabResult)
+	}
+	h.mgr.InputAsync("run1", ScreenInput{Kind: "nav", NavAction: "goto", URL: "https://fora.com/"})
+	h.mgr.Flush()
+	var result screenNavResult
+	for _, event := range h.emitted {
+		if r, ok := event.(screenNavResult); ok {
+			result = r
+		}
+	}
+	if result.OK || result.Code != "domain_not_allowed" || len(h.driver.last().opened) != 1 {
+		t.Fatalf("domínio fora da lista não navega: result=%+v opened=%v", result, h.driver.last().opened)
+	}
+	for _, action := range []string{"back", "forward", "reload", "tab_new"} {
+		h.mgr.InputAsync("run1", ScreenInput{Kind: "nav", SessionKind: "browser", NavAction: action})
+		h.mgr.Flush()
+	}
+	h.mgr.InputAsync("run1", ScreenInput{Kind: "nav", NavAction: "goto", URL: "https://exemplo.com/proxima"})
+	h.mgr.Flush()
+	h.mgr.InputAsync("run1", ScreenInput{Kind: "nav", NavAction: "tab_close", TabID: "tab-0"})
+	h.mgr.Flush()
+	if len(h.driver.last().opened) != 2 || h.driver.last().opened[1] != "https://exemplo.com/proxima" {
+		t.Fatalf("goto permitido: opened=%v emitted=%+v", h.driver.last().opened, h.emitted)
+	}
+	_ = c
 }
 
 func TestA6_FramesOnlyWithWatcher(t *testing.T) {

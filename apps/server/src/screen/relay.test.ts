@@ -402,6 +402,45 @@ it('A28: screen.input só com controle e nunca registra, publica nem persiste te
   ).toBe(true);
 });
 
+it('A3: repassa screen.tabs aos viewers e entrega o último ao novo inscrito', async () => {
+  const { relay, currentRoles } = harness();
+  currentRoles.late = { canSee: true, isOwner: false, isStarter: false };
+  const owner = new Sock();
+  const peer = new Sock();
+  await relay.subscribe({ orgId: 'o1', runId: 'r1', memberId: 'owner', socket: owner });
+  await relay.subscribe({ orgId: 'o1', runId: 'r1', memberId: 'peer', socket: peer });
+  const tabs = { type: 'screen.tabs', runId: 'r1', sessionKind: 'browser' as const, tabs: [{ id: 'tab-1', url: 'https://example.com', title: 'Example', active: true }] };
+  await relay.onTabs(ctx, tabs);
+  expect(owner.sent).toContainEqual(tabs);
+  expect(peer.sent).toContainEqual(tabs);
+  const late = new Sock();
+  await relay.subscribe({ orgId: 'o1', runId: 'r1', memberId: 'late', socket: late });
+  expect(late.sent).toContainEqual(tabs);
+});
+
+it('A4: nav só entra pelo controlador e screen.nav.result só volta para ele', async () => {
+  const { relay, toRunner, logs, published } = harness();
+  const owner = new Sock();
+  const peer = new Sock();
+  await relay.subscribe({ orgId: 'o1', runId: 'r1', memberId: 'owner', socket: owner });
+  await relay.subscribe({ orgId: 'o1', runId: 'r1', memberId: 'peer', socket: peer });
+  const nav = { kind: 'nav', navAction: 'goto', url: 'https://example.com' };
+  await expect(relay.input({ orgId: 'o1', runId: 'r1', sessionId: 'r1-browser', memberId: 'peer', input: nav })).rejects.toMatchObject({ code: 'no_control' });
+  await relay.take({ orgId: 'o1', runId: 'r1', sessionId: 'r1-browser', memberId: 'owner' });
+  await relay.input({ orgId: 'o1', runId: 'r1', sessionId: 'r1-browser', memberId: 'owner', input: nav });
+  expect(toRunner.at(-1)?.frame).toEqual({ type: 'screen.input', runId: 'r1', sessionKind: 'browser', ...nav });
+  const result = { type: 'screen.nav.result', runId: 'r1', ok: false, code: 'domain_not_allowed' };
+  await relay.onNavResult(ctx, result);
+  expect(owner.sent).toContainEqual(result);
+  expect(peer.sent).not.toContainEqual(result);
+
+  const secretUrl = 'https://example.com/private?token=nav-secret';
+  await relay.input({ orgId: 'o1', runId: 'r1', sessionId: 'r1-browser', memberId: 'owner', input: { ...nav, url: secretUrl, extra: 'not-allowed' } });
+  expect(logs).toHaveLength(1);
+  expect(JSON.stringify([logs, published])).not.toContain('nav-secret');
+  expect(toRunner.some((entry) => entry.frame.url === secretUrl)).toBe(true);
+});
+
 it('rev final: revalida o acesso ao entregar frames e encerra inscrição sem acesso', async () => {
   const { relay, currentRoles, advance } = harness();
   const owner = new Sock();

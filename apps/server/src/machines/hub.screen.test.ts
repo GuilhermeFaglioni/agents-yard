@@ -43,6 +43,8 @@ async function setup() {
     started: async (c: unknown, f: unknown) => void calls.push(['started', c, f]),
     ended: async (c: unknown, f: unknown) => void calls.push(['ended', c, f]),
     frame: async (c: unknown, f: unknown) => void calls.push(['frame', c, f]),
+    tabs: async (c: unknown, f: unknown) => void calls.push(['tabs', c, f]),
+    navResult: async (c: unknown, f: unknown) => void calls.push(['navResult', c, f]),
     controlAck: async (c: unknown, f: unknown) => void calls.push(['controlAck', c, f]),
     permissions: async (c: unknown, f: unknown) => void calls.push(['permissions', c, f]),
     profileDeleted: async (c: unknown, f: unknown) => void calls.push(['profileDeleted', c, f]),
@@ -124,6 +126,16 @@ it('R15: screen.frame, screen.ended, control.ack e permissions seguem para o ser
   expect(calls.filter((c) => c[0] === 'permissions')).toHaveLength(1);
   const [m] = await db.select().from(schema.machines);
   expect((m?.capabilities as { desktop: { screenRecording: string } }).desktop.screenRecording).toBe('granted');
+});
+
+it('A3/A4: o hub valida screen.tabs e screen.nav.result antes de passar ao relay', async () => {
+  const { hub, socket, calls } = await setup();
+  const tabs = { type: 'screen.tabs', runId: 'r1', sessionKind: 'browser', tabs: [{ id: 'tab-1', url: 'https://example.com', title: 'Example', active: true }] };
+  await hub.message(socket, JSON.stringify(tabs));
+  await hub.message(socket, JSON.stringify({ ...tabs, tabs: [{ ...tabs.tabs[0], title: 'x'.repeat(201) }] }));
+  await hub.message(socket, JSON.stringify({ type: 'screen.nav.result', runId: 'r1', ok: false, code: 'domain_not_allowed' }));
+  expect(calls.filter((c) => c[0] === 'tabs')).toEqual([['tabs', { orgId: 'org', machineId: 'machine' }, tabs]]);
+  expect(calls.filter((c) => c[0] === 'navResult')).toEqual([['navResult', { orgId: 'org', machineId: 'machine' }, { type: 'screen.nav.result', runId: 'r1', ok: false, code: 'domain_not_allowed' }]]);
 });
 
 it('rev final: capabilities.updated do runner atualiza a máquina e publica a nova permissão', async () => {

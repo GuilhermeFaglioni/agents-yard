@@ -188,8 +188,18 @@ func (s *fakeSession) Tabs(ctx context.Context) ([]TabInfo, error) {
 	}
 	return []TabInfo{{Index: 0, Title: s.page().Title, URL: s.cur, Active: true}}, nil
 }
-func (s *fakeSession) SwitchTab(ctx context.Context, i int) error { return nil }
-func (s *fakeSession) CloseTab(ctx context.Context, i int) error  { return nil }
+func (s *fakeSession) NewTab(ctx context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.tabs == nil {
+		s.tabs = []TabInfo{{ID: "tab-0", Index: 0, URL: s.cur, Title: s.page().Title}}
+	}
+	s.tabs = append(s.tabs, TabInfo{ID: fmt.Sprintf("tab-%d", len(s.tabs)), Index: len(s.tabs), URL: "about:blank", Active: true})
+	return nil
+}
+func (s *fakeSession) SwitchTab(ctx context.Context, i int) error               { return nil }
+func (s *fakeSession) CloseTab(ctx context.Context, i int) error                { return nil }
+func (s *fakeSession) NavigateHistory(ctx context.Context, action string) error { return nil }
 func (s *fakeSession) Input(ctx context.Context, in ScreenInput) error {
 	s.mu.Lock()
 	s.inputs = append(s.inputs, in)
