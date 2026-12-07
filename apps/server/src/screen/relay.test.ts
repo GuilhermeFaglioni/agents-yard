@@ -435,10 +435,11 @@ it('A4: nav só entra pelo controlador e screen.nav.result só volta para ele', 
   expect(peer.sent).not.toContainEqual(result);
 
   const secretUrl = 'https://example.com/private?token=nav-secret';
-  await relay.input({ orgId: 'o1', runId: 'r1', sessionId: 'r1-browser', memberId: 'owner', input: { ...nav, url: secretUrl, extra: 'not-allowed' } });
+  await relay.input({ orgId: 'o1', runId: 'r1', sessionId: 'r1-browser', memberId: 'owner', input: { ...nav, url: secretUrl } });
+  expect(toRunner.some((entry) => entry.frame.url === secretUrl)).toBe(true);
+  await expect(relay.input({ orgId: 'o1', runId: 'r1', sessionId: 'r1-browser', memberId: 'owner', input: { ...nav, url: secretUrl, extra: 'not-allowed' } })).rejects.toMatchObject({ code: 'invalid_input' });
   expect(logs).toHaveLength(1);
   expect(JSON.stringify([logs, published])).not.toContain('nav-secret');
-  expect(toRunner.some((entry) => entry.frame.url === secretUrl)).toBe(true);
 });
 
 it('rev final: revalida o acesso ao entregar frames e encerra inscrição sem acesso', async () => {
