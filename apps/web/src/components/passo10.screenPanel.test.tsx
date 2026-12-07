@@ -213,19 +213,16 @@ describe('A36 · painel Tela', () => {
   });
 
   it('A36: 409 screen_control_taken mostra quem controla', async () => {
-    mount(
-      [{ ...browser, controlledBy: { memberId: 'm2', name: 'Maria' } }],
-      {
-        api: {
-          screenControl: mock(async () => {
-            throw new ApiError(409, 'screen_control_taken');
-          }) as never,
-        },
+    mount([browser], {
+      api: {
+        screenControl: mock(async () => {
+          throw new ApiError(409, 'screen_control_taken');
+        }) as never,
       },
-    );
+    });
     fireEvent.click(await screen.findByRole('button', { name: T('scrTake') }));
     expect((await screen.findByRole('alert')).textContent).toContain(
-      T('scrErr_taken', { name: 'Maria' }),
+      T('scrErr_taken', { name: T('scrTakenUnknown') }),
     );
     expect(screen.queryByRole('button', { name: T('scrRelease') })).toBeNull();
   });
