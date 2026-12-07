@@ -32,8 +32,18 @@ const desktop: ScreenSessionDTO = {
   helpRequested: null,
 };
 const TABS: ScreenTab[] = [
-  { id: 'a', url: 'https://noticias.exemplo.com/', title: 'Notícias', active: true },
-  { id: 'b', url: 'https://exemplo.org/x', title: '<b>Oferta!</b>', active: false },
+  {
+    id: 'a',
+    url: 'https://noticias.exemplo.com/',
+    title: 'Notícias',
+    active: true,
+  },
+  {
+    id: 'b',
+    url: 'https://exemplo.org/x',
+    title: '<b>Oferta!</b>',
+    active: false,
+  },
 ];
 
 function mount(
@@ -101,7 +111,10 @@ describe('A6 · abas e barra de endereço (R7)', () => {
     sendTabs(kit);
     const list = screen.getByRole('tablist', { name: T('scrNavTabs') });
     const tabs = within(list).getAllByRole('tab');
-    expect(tabs.map((x) => x.textContent)).toEqual(['Notícias', '<b>Oferta!</b>']);
+    expect(tabs.map((x) => x.textContent)).toEqual([
+      'Notícias',
+      '<b>Oferta!</b>',
+    ]);
     expect(tabs[0]?.getAttribute('aria-selected')).toBe('true');
     expect(tabs[1]?.getAttribute('aria-selected')).toBe('false');
     expect(address().value).toBe('https://noticias.exemplo.com/');
@@ -111,7 +124,12 @@ describe('A6 · abas e barra de endereço (R7)', () => {
     const { kit } = mount([browser]);
     await screen.findByRole('status', { name: T('scrWaitingFrame') });
     sendTabs(kit, [
-      { id: 'a', url: 'https://exemplo.org/"><i>x</i>', title: '<b>Oferta!</b>', active: true },
+      {
+        id: 'a',
+        url: 'https://exemplo.org/"><i>x</i>',
+        title: '<b>Oferta!</b>',
+        active: true,
+      },
     ]);
     const group = screen.getByRole('group', {
       name: T('scrNavGroup', { name: 'Renato' }),
@@ -125,7 +143,9 @@ describe('A6 · abas e barra de endereço (R7)', () => {
     await screen.findByRole('status', { name: T('scrWaitingFrame') });
     sendTabs(kit);
     expect(screen.queryByRole('tablist', { name: T('scrNavTabs') })).toBeNull();
-    expect(screen.queryByRole('textbox', { name: T('scrNavAddress') })).toBeNull();
+    expect(
+      screen.queryByRole('textbox', { name: T('scrNavAddress') }),
+    ).toBeNull();
   });
 
   it('quem não controla vê tudo desabilitado, com "Só leitura" e "~2 fps"', async () => {
@@ -141,9 +161,12 @@ describe('A6 · abas e barra de endereço (R7)', () => {
       T('scrNavNewTab'),
       T('scrNavCloseTab', { title: 'Notícias' }),
     ])
-      expect((screen.getByRole('button', { name }) as HTMLButtonElement).disabled).toBe(true);
+      expect(
+        (screen.getByRole('button', { name }) as HTMLButtonElement).disabled,
+      ).toBe(true);
     expect(
-      (screen.getByRole('tab', { name: 'Notícias' }) as HTMLButtonElement).disabled,
+      (screen.getByRole('tab', { name: 'Notícias' }) as HTMLButtonElement)
+        .disabled,
     ).toBe(true);
     expect(screen.getByText(T('scrFpsWatch'))).toBeTruthy();
     expect(screen.getByText(T('scrWatchingBrowser'))).toBeTruthy();
@@ -157,7 +180,9 @@ describe('A6 · abas e barra de endereço (R7)', () => {
     ]);
     await screen.findByRole('status', { name: T('scrWaitingFrame') });
     sendTabs(kit);
-    expect(screen.getByText(T('scrOtherControls', { name: 'Maria' }))).toBeTruthy();
+    expect(
+      screen.getByText(T('scrOtherControls', { name: 'Maria' })),
+    ).toBeTruthy();
     expect(screen.getByText(T('scrFpsControl'))).toBeTruthy();
     expect(address().readOnly).toBe(true);
     expect(screen.queryByRole('button', { name: T('scrTake') })).toBeNull();
@@ -173,7 +198,9 @@ describe('A6 · abas e barra de endereço (R7)', () => {
     fireEvent.keyDown(address(), { key: 'e' });
     fireEvent.keyDown(address(), { key: 'ArrowLeft' });
     fireEvent.keyDown(address(), { key: 'Enter' });
-    expect(inputs(kit)).toEqual([{ kind: 'nav', navAction: 'goto', url: 'exemplo.org' }]);
+    expect(inputs(kit)).toEqual([
+      { kind: 'nav', navAction: 'goto', url: 'exemplo.org' },
+    ]);
     expect(kit.conns[0]?.inputs[0]?.sessionId).toBe('s-b');
   });
 
@@ -193,7 +220,9 @@ describe('A6 · abas e barra de endereço (R7)', () => {
     fireEvent.click(screen.getByRole('button', { name: T('scrNavReload') }));
     fireEvent.click(screen.getByRole('tab', { name: '<b>Oferta!</b>' }));
     fireEvent.click(
-      screen.getByRole('button', { name: T('scrNavCloseTab', { title: '<b>Oferta!</b>' }) }),
+      screen.getByRole('button', {
+        name: T('scrNavCloseTab', { title: '<b>Oferta!</b>' }),
+      }),
     );
     fireEvent.click(screen.getByRole('button', { name: T('scrNavNewTab') }));
     expect(inputs(kit)).toEqual([
@@ -210,7 +239,12 @@ describe('A6 · abas e barra de endereço (R7)', () => {
     const { kit } = mount([browser]);
     await takeControl(kit);
     sendTabs(kit, [
-      { id: 'a', url: 'https://noticias.exemplo.com/', title: 'Notícias', active: false },
+      {
+        id: 'a',
+        url: 'https://noticias.exemplo.com/',
+        title: 'Notícias',
+        active: false,
+      },
       { id: 'b', url: 'https://exemplo.org/x', title: 'Outra', active: true },
     ]);
     expect(address().value).toBe('https://exemplo.org/x');
@@ -246,11 +280,15 @@ describe('A6 · erros da barra', () => {
   it('o campo fica inválido e ligado ao erro; a tentativa permanece', async () => {
     const { kit } = mount([browser]);
     await takeControl(kit);
-    fireEvent.change(address(), { target: { value: 'https://site-estranho.net' } });
+    fireEvent.change(address(), {
+      target: { value: 'https://site-estranho.net' },
+    });
     fireEvent.keyDown(address(), { key: 'Enter' });
     navResult(kit, { ok: false, code: 'domain_not_allowed' });
     expect(address().getAttribute('aria-invalid')).toBe('true');
-    const err = document.getElementById(address().getAttribute('aria-describedby') ?? '');
+    const err = document.getElementById(
+      address().getAttribute('aria-describedby') ?? '',
+    );
     expect(err?.textContent).toContain(T('scrNavErr_domain_not_allowed'));
     expect(address().value).toBe('https://site-estranho.net');
   });
@@ -272,8 +310,12 @@ describe('A6 · erros da barra', () => {
   });
 
   it('i18n: pt-BR e en-US têm as mesmas chaves de navegação', () => {
-    const pt = Object.keys(passo10['pt-BR']).filter((k) => /^scrNav|^scrFps/.test(k));
-    const en = Object.keys(passo10['en-US']).filter((k) => /^scrNav|^scrFps/.test(k));
+    const pt = Object.keys(passo10['pt-BR']).filter((k) =>
+      /^scrNav|^scrFps/.test(k),
+    );
+    const en = Object.keys(passo10['en-US']).filter((k) =>
+      /^scrNav|^scrFps/.test(k),
+    );
     expect(pt.length).toBeGreaterThan(10);
     expect(en.sort()).toEqual(pt.sort());
   });
@@ -288,12 +330,24 @@ describe('A6 · tela cheia e foco', () => {
     });
     expect(dialog.getAttribute('aria-modal')).toBe('true');
     expect(within(dialog).getByText(T('scrYouControl'))).toBeTruthy();
-    expect(within(dialog).getByText(T('scrPaused', { name: 'Renato' }))).toBeTruthy();
-    expect(within(dialog).getByRole('button', { name: T('scrMinimize') })).toBeTruthy();
-    expect(within(dialog).getByRole('button', { name: T('scrRelease') })).toBeTruthy();
-    expect(within(dialog).getByRole('button', { name: T('scrStop') })).toBeTruthy();
-    expect(within(dialog).getByRole('tablist', { name: T('scrNavTabs') })).toBeTruthy();
-    expect(within(dialog).getByRole('textbox', { name: T('scrNavAddress') })).toBeTruthy();
+    expect(
+      within(dialog).getByText(T('scrPaused', { name: 'Renato' })),
+    ).toBeTruthy();
+    expect(
+      within(dialog).getByRole('button', { name: T('scrMinimize') }),
+    ).toBeTruthy();
+    expect(
+      within(dialog).getByRole('button', { name: T('scrRelease') }),
+    ).toBeTruthy();
+    expect(
+      within(dialog).getByRole('button', { name: T('scrStop') }),
+    ).toBeTruthy();
+    expect(
+      within(dialog).getByRole('tablist', { name: T('scrNavTabs') }),
+    ).toBeTruthy();
+    expect(
+      within(dialog).getByRole('textbox', { name: T('scrNavAddress') }),
+    ).toBeTruthy();
     expect(within(dialog).getByText(T('scrFpsControl'))).toBeTruthy();
     expect(within(dialog).getByText(T('scrFootBrowser'))).toBeTruthy();
   });

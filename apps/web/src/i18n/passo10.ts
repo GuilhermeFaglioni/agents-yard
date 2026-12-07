@@ -141,6 +141,36 @@ export const passo10 = {
       'O limite de 4 pessoas vendo esta tela foi atingido.',
     scrSubErr_screen_forbidden: 'Você não tem acesso a esta tela.',
     scrSubErr_other: 'Não foi possível conectar à tela ao vivo.',
+    scrFpsWatch: '~2 fps',
+    scrFpsControl: 'até 10 fps',
+    scrOtherControls: '{{name}} controla',
+    scrOtherHint:
+      '{{name}} controla a tela e navega por ela. Você só acompanha.',
+    scrPaused: '{{name}} está pausado',
+    scrFullLabel: 'Tela ampliada de {{name}}',
+    scrWatchingBrowser:
+      'Você só assiste. Para navegar ou entrar numa conta, use Assumir controle.',
+    scrNotRecordedBar:
+      'O que você digita na barra de endereço também não vai para a página.',
+    scrFootBrowser:
+      'O que você digita na barra de endereço não vai para a página. O que você digita não é gravado.',
+    scrFootDesktop:
+      'Seu mouse e teclado vão para o desktop. O que você digita não é gravado.',
+    scrNavGroup: 'Navegação do navegador de {{name}}',
+    scrNavTabs: 'Abas',
+    scrNavNewTab: 'Nova aba',
+    scrNavCloseTab: 'Fechar aba {{title}}',
+    scrNavBack: 'Voltar',
+    scrNavForward: 'Avançar',
+    scrNavReload: 'Recarregar',
+    scrNavAddress: 'Endereço',
+    scrNavReadOnly: 'Só leitura',
+    scrNavDismiss: 'Dispensar erro',
+    scrNavErr_domain_not_allowed: 'Domínio fora da lista permitida',
+    scrNavErr_invalid_url: 'Endereço inválido. Use http ou https.',
+    scrNavErr_tab_not_found: 'Aba não encontrada. Ela já foi fechada.',
+    scrNavErr_last_tab: 'Não dá para fechar a última aba',
+    scrNavErr_tab_limit: 'Limite de abas atingido. Feche uma para abrir outra.',
 
     desktopApprovalReview: 'Analisar pedido',
     desktopApprovalTitle: '{{name}} quer controlar o desktop',
@@ -315,6 +345,36 @@ export const passo10 = {
       'The limit of 4 viewers for this screen was reached.',
     scrSubErr_screen_forbidden: 'You do not have access to this screen.',
     scrSubErr_other: 'Could not connect to the live screen.',
+    scrFpsWatch: '~2 fps',
+    scrFpsControl: 'up to 10 fps',
+    scrOtherControls: '{{name}} is in control',
+    scrOtherHint:
+      '{{name}} controls the screen and browses on it. You are only watching.',
+    scrPaused: '{{name}} is paused',
+    scrFullLabel: 'Enlarged screen of {{name}}',
+    scrWatchingBrowser:
+      'You are only watching. To browse or sign in to an account, use Take control.',
+    scrNotRecordedBar:
+      'What you type in the address bar does not go to the page either.',
+    scrFootBrowser:
+      'What you type in the address bar does not go to the page. What you type is not recorded.',
+    scrFootDesktop:
+      'Your mouse and keyboard go to the desktop. What you type is not recorded.',
+    scrNavGroup: 'Browser navigation of {{name}}',
+    scrNavTabs: 'Tabs',
+    scrNavNewTab: 'New tab',
+    scrNavCloseTab: 'Close tab {{title}}',
+    scrNavBack: 'Back',
+    scrNavForward: 'Forward',
+    scrNavReload: 'Reload',
+    scrNavAddress: 'Address',
+    scrNavReadOnly: 'Read only',
+    scrNavDismiss: 'Dismiss error',
+    scrNavErr_domain_not_allowed: 'Domain is not on the allowed list',
+    scrNavErr_invalid_url: 'Invalid address. Use http or https.',
+    scrNavErr_tab_not_found: 'Tab not found. It was already closed.',
+    scrNavErr_last_tab: 'The last tab cannot be closed',
+    scrNavErr_tab_limit: 'Tab limit reached. Close one to open another.',
 
     desktopApprovalReview: 'Review request',
     desktopApprovalTitle: '{{name}} wants to control the desktop',

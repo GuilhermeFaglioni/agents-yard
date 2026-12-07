@@ -1,5 +1,4 @@
-import { mapContainPoint } from './screenCoords';
-import { useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError, type ChatApi } from '../chat/api';
 import type { Realtime } from '../chat/realtime';
@@ -11,11 +10,14 @@ import {
   type ScreenFrame,
   type ScreenInput,
   type ScreenSessionDTO,
+  type ScreenTab,
 } from '../screen/types';
 import { Button } from '../ui/Button';
 import { SegmentedControl } from '../ui/SegmentedControl';
 import { Skeleton } from '../ui/Skeleton';
 import { Tag } from '../ui/Tag';
+import { BrowserNav } from './BrowserNav';
+import { mapContainPoint } from './screenCoords';
 
 type Kind = 'browser' | 'desktop';
 type Help = { motivo: string; at: string } | null;
@@ -67,6 +69,8 @@ export function ScreenPanel({
     undefined,
   );
   const [minimized, setMinimized] = useState(false);
+  const [tabs, setTabs] = useState<ScreenTab[] | null>(null);
+  const [navError, setNavError] = useState<string | null>(null);
   const conn = useRef<ScreenConnection | null>(null);
   const mineRef = useRef<string | null>(null);
   mineRef.current = mine;
@@ -127,6 +131,10 @@ export function ScreenPanel({
             setSessions((cur) =>
               (cur ?? []).filter((s) => s.sessionId !== e.sessionId),
             );
+            if (e.type === 'browser.session.ended') {
+              setTabs(null);
+              setNavError(null);
+            }
             if (e.type === 'desktop.session.ended') setEnded(e.endReason);
             if (mineRef.current === e.sessionId) setMine(null);
           } else if (e.type === 'browser.help.requested')
@@ -173,6 +181,8 @@ export function ScreenPanel({
         } else setSubErr(r.code ?? 'other');
       },
       onFrame: (f) => setFrames((cur) => ({ ...cur, [f.sessionKind]: f })),
+      onTabs: (m) => setTabs(m.tabs),
+      onNavResult: (r) => setNavError(r.ok ? null : (r.code ?? 'failed')),
       onClose: () => {
         if (mineRef.current && !lost)
           lost = setTimeout(() => {
@@ -203,11 +213,23 @@ export function ScreenPanel({
       ? (list.find((s) => s.helpRequested)?.helpRequested ?? null)
       : help;
   const iMine = !!session && mine === session.sessionId;
+  const other = !!session && !iMine && !!session.controlledBy;
   const full = iMine && !minimized;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reabre ampliada a cada novo controle
   useEffect(() => {
-    if (!iMine) setMinimized(false);
+    if (!iMine) {
+      setMinimized(false);
+      setNavError(null);
+    }
   }, [iMine]);
+  // foco: ao ampliar vai para a barra superior; ao minimizar volta a "Ampliar tela"
+  const fullbar = useRef<HTMLDivElement>(null);
+  const expandBtn = useRef<HTMLButtonElement>(null);
+  const wasFull = useRef(false);
+  useEffect(() => {
+    if (full) fullbar.current?.focus();
+    else if (wasFull.current && iMine) expandBtn.current?.focus();
+    wasFull.current = full;
+  }, [full, iMine]);
 
   const take = async () => {
     if (!session) return;
@@ -245,6 +267,7 @@ export function ScreenPanel({
     setError(null);
     try {
       await api.screenStop(orgId, runId, { sessionId: session.sessionId });
+      setMinimized(true);
     } catch (e) {
       setError({ key: screenErrorKey(e) });
       if (e instanceof ApiError && e.status === 404) setSessions([]);
@@ -255,9 +278,6 @@ export function ScreenPanel({
     if (session && iMine) conn.current?.sendInput(session.sessionId, input);
   };
   const viewport = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (iMine) viewport.current?.focus();
-  }, [iMine]);
   const onMouseDown = (e: React.MouseEvent<HTMLImageElement>) => {
     if (!frame) return;
     const p = mapContainPoint(
@@ -267,6 +287,7 @@ export function ScreenPanel({
       e.clientY,
     );
     e.preventDefault();
+    viewport.current?.focus();
     if (!p) return;
     send({
       kind: 'mouse',
@@ -312,10 +333,44 @@ export function ScreenPanel({
   const expiring = !!session?.expiresAt && isExpiring(session.expiresAt, now());
   const label = iMine
     ? t('scrYouControl')
-    : helpNow
-      ? ''
-      : t('scrAgentControls');
-
+    : other
+      ? t('scrOtherControls', {
+          name: session?.controlledBy?.name || t('scrTakenUnknown'),
+        })
+      : helpNow
+        ? ''
+        : t('scrAgentControls');
+  const errStrip = error && (
+    <div className="ay-strip warn" role="alert">
+      {t(error.key, { name: error.name })}
+    </div>
+  );
+  const navBar =
+    kind === 'browser' ? (
+      <BrowserNav
+        agentName={agentName}
+        tabs={tabs ?? []}
+        editable={iMine}
+        error={navError}
+        onNav={send}
+        onDismiss={() => setNavError(null)}
+      />
+    ) : null;
+  const hintLines: ReactNode[] = [
+    !mayControl && t('scrWatchOnly'),
+    iMine ? (
+      <>
+        <span>{t('scrNotRecorded')}</span>
+        {kind === 'browser' && <span> {t('scrNotRecordedBar')}</span>}
+      </>
+    ) : other ? (
+      t('scrOtherHint', {
+        name: session?.controlledBy?.name || t('scrTakenUnknown'),
+      })
+    ) : (
+      t(kind === 'browser' ? 'scrWatchingBrowser' : 'scrWatching')
+    ),
+  ].filter(Boolean);
   return (
     <div className="ay-screen-wrap">
       {runFailedCode === 'help_timeout' ? (
@@ -334,7 +389,7 @@ export function ScreenPanel({
                 {t('scrUntrusted')} <span>{helpNow.motivo}</span>
               </small>
             </div>
-            {mayControl && session && !iMine && (
+            {mayControl && session && !iMine && !other && (
               <Button variant="primary" size="sm" onClick={() => void take()}>
                 {t('scrTake')}
               </Button>
@@ -360,11 +415,7 @@ export function ScreenPanel({
           </Button>
         </div>
       )}
-      {error && (
-        <div className="ay-strip warn" role="alert">
-          {t(error.key, { name: error.name })}
-        </div>
-      )}
+      {!full && errStrip}
       {notice === 'auto' && (
         <div className="ay-strip info" role="status">
           {t('scrAutoReleased', { name: agentName })}
@@ -389,42 +440,89 @@ export function ScreenPanel({
       ) : (
         <section
           className={`ay-screen${iMine ? ' mine' : ''}${full ? ' full' : ''}`}
+          {...(full
+            ? {
+                role: 'dialog',
+                'aria-modal': true,
+                'aria-label': t('scrFullLabel', { name: agentName }),
+              }
+            : {})}
         >
-          <div className="ay-screen-head">
-            <span
-              className={`ay-dot ${helpNow ? 'warn' : 'work'}`}
-              aria-hidden="true"
-            />
-            <b>{t('agentPanelScreen')}</b>
-            {kinds.length > 1 ? (
-              <SegmentedControl
-                items={kinds.map((k) => ({
-                  id: k,
-                  label: t(
-                    k === 'browser' ? 'scrKindBrowser' : 'scrKindDesktop',
-                  ),
-                }))}
-                value={kind ?? 'browser'}
-                onChange={(id) => setPicked(id as Kind)}
-                ariaLabel={t('scrKinds')}
-                idPrefix="scr"
-              />
-            ) : (
-              <Tag tone="accent">
-                {t(kind === 'browser' ? 'scrKindBrowser' : 'scrKindDesktop')}
-              </Tag>
-            )}
-            {expiring && <Tag tone="warn">{t('scrExpiring')}</Tag>}
-            {iMine && (
-              <Button
-                size="sm"
-                className="ay-screen-toggle"
-                onClick={() => setMinimized((m) => !m)}
-              >
-                {t(full ? 'scrMinimize' : 'scrExpand')}
+          {full ? (
+            <div
+              ref={fullbar}
+              className="ay-fullbar"
+              data-fullbar
+              tabIndex={-1}
+            >
+              <span className="ay-minebadge">
+                <span className="pl" aria-hidden="true" />
+                {t('scrYouControl')}
+              </span>
+              <span className="ay-fullbar-hint">
+                {t('scrPaused', { name: agentName })}
+              </span>
+              <span className="ay-sp" />
+              <Button size="sm" onClick={() => setMinimized(true)}>
+                <span aria-hidden="true">⤡</span> {t('scrMinimize')}
               </Button>
-            )}
-          </div>
+              <div className="ay-fullbar-act">
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={() => void release()}
+                >
+                  {t('scrRelease')}
+                </Button>
+                <Button variant="danger" size="sm" onClick={() => void stop()}>
+                  {t('scrStop')}
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <div className="ay-screen-head">
+              <span
+                className={`ay-dot ${helpNow ? 'warn' : 'work'}`}
+                aria-hidden="true"
+              />
+              <b>{t('agentPanelScreen')}</b>
+              {kinds.length > 1 ? (
+                <SegmentedControl
+                  items={kinds.map((k) => ({
+                    id: k,
+                    label: t(
+                      k === 'browser' ? 'scrKindBrowser' : 'scrKindDesktop',
+                    ),
+                  }))}
+                  value={kind ?? 'browser'}
+                  onChange={(id) => setPicked(id as Kind)}
+                  ariaLabel={t('scrKinds')}
+                  idPrefix="scr"
+                />
+              ) : (
+                <Tag tone="accent">
+                  {t(kind === 'browser' ? 'scrKindBrowser' : 'scrKindDesktop')}
+                </Tag>
+              )}
+              {expiring && <Tag tone="warn">{t('scrExpiring')}</Tag>}
+              <span className="ay-sp" />
+              <span className="ay-fps">
+                {t(iMine || other ? 'scrFpsControl' : 'scrFpsWatch')}
+              </span>
+              {iMine && (
+                <Button
+                  ref={expandBtn}
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setMinimized(false)}
+                >
+                  <span aria-hidden="true">⤢</span> {t('scrExpand')}
+                </Button>
+              )}
+            </div>
+          )}
+          {full && errStrip}
+          {navBar}
           {/* biome-ignore lint/a11y/noStaticElementInteractions: a área captura o teclado e o mouse só enquanto a pessoa controla */}
           <div
             ref={viewport}
@@ -458,29 +556,46 @@ export function ScreenPanel({
                 {t('scrWaitingFrame')}
               </div>
             )}
-            {label && <span className="ay-viewport-badge">{label}</span>}
+            {label && !full && (
+              <span className="ay-viewport-badge">{label}</span>
+            )}
           </div>
-          {mayControl && (
-            <div className="ay-screen-actions">
-              {iMine ? (
-                <Button variant="primary" onClick={() => void release()}>
-                  {t('scrRelease')}
-                </Button>
-              ) : (
-                <Button onClick={() => void take()}>{t('scrTake')}</Button>
-              )}
-              <Button variant="danger" onClick={() => void stop()}>
-                {t('scrStop')}
-              </Button>
+          {full ? (
+            <div className="ay-ffoot">
+              <span className="ay-fps">{t('scrFpsControl')}</span>
+              <span className="ay-sp" />
+              <span className="ay-panel-hint">
+                {t(kind === 'desktop' ? 'scrFootDesktop' : 'scrFootBrowser')}
+              </span>
             </div>
+          ) : (
+            <>
+              {mayControl && (
+                <div className="ay-screen-actions">
+                  {iMine ? (
+                    <Button variant="primary" onClick={() => void release()}>
+                      {t('scrRelease')}
+                    </Button>
+                  ) : (
+                    !other && (
+                      <Button onClick={() => void take()}>
+                        {t('scrTake')}
+                      </Button>
+                    )
+                  )}
+                  <Button variant="danger" onClick={() => void stop()}>
+                    {t('scrStop')}
+                  </Button>
+                </div>
+              )}
+              {hintLines.map((line, i) => (
+                // biome-ignore lint/suspicious/noArrayIndexKey: lista fixa de até 2 linhas
+                <p key={i} className="ay-panel-hint">
+                  {line}
+                </p>
+              ))}
+            </>
           )}
-          <p className="ay-panel-hint">
-            {!mayControl
-              ? t('scrWatchOnly')
-              : iMine
-                ? t('scrNotRecorded')
-                : t('scrWatching')}
-          </p>
         </section>
       )}
     </div>

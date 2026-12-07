@@ -140,7 +140,8 @@ describe('A36 · painel Tela', () => {
       }),
     );
     expect(await screen.findByRole('button', { name: T('scrRelease') })).toBeTruthy();
-    expect(screen.getByText(T('scrNotRecorded'))).toBeTruthy();
+    // ao assumir abre a tela cheia: o rodapé traz a dica; o painel embutido traz a completa
+    expect(screen.getByText(T('scrFootBrowser'))).toBeTruthy();
     act(() => kit.conns[0]?.frame({ sessionKind: 'browser' }));
     const img = (await live()) as HTMLImageElement;
     Object.defineProperty(img, 'getBoundingClientRect', {

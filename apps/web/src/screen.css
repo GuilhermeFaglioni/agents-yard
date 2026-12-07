@@ -309,34 +309,260 @@
   }
 }
 
-/* Tela ampliada ao assumir controle: sobreposição de viewport inteiro.
-   A imagem tem o tamanho exato do quadro (sem faixas), então o mapeamento
-   de coordenadas pelo getBoundingClientRect continua correto. */
+/* Tela ampliada de quem controla (wireframe 11): barra superior, abas/endereço, imagem ajustada
+   à janela sem cortar (letterbox) e rodapé. O mapeamento de cliques usa o retângulo da imagem. */
 .ay-screen.full {
   position: fixed;
   inset: 0;
   z-index: 1000;
-  grid-template-rows: auto minmax(0, 1fr) auto auto;
-  padding: var(--ay-space-3);
-  background: var(--ay-surface);
-  overflow: auto;
+  grid-template-rows: auto auto auto minmax(0, 1fr) auto;
+  gap: 0;
+  padding: 0;
+  background: var(--ay-bg);
+  overflow: hidden;
+}
+.ay-sp {
+  flex: 1;
+}
+.ay-fullbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 8px 14px;
+  background: var(--ay-surface-2);
+  color: var(--ay-fg);
+  border-bottom: 2px solid var(--ay-accent);
+}
+.ay-fullbar:focus-visible {
+  outline-offset: -2px;
+}
+.ay-fullbar-hint {
+  color: var(--ay-fg-subtle);
+  font-size: var(--ay-text-sm);
+}
+.ay-fullbar-act {
+  display: flex;
+  gap: var(--ay-space-2);
+}
+.ay-minebadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: var(--ay-radius-pill);
+  background: var(--ay-accent);
+  color: var(--ay-accent-fg);
+  font-size: var(--ay-text-sm);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.ay-minebadge .pl {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ay-accent-fg);
+  animation: ay-deskbar-pulse 1.4s infinite;
+}
+.ay-screen.full .ay-strip {
+  margin: var(--ay-space-2) var(--ay-space-3) 0;
 }
 .ay-screen.full .ay-viewport {
   aspect-ratio: auto;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  display: grid;
+  place-items: center;
   min-height: 0;
+  border: 0;
+  border-radius: 0;
+  background: var(--ay-surface-3);
 }
 .ay-screen.full .ay-viewport img {
   width: auto;
   height: auto;
   max-width: 100%;
   max-height: 100%;
-  object-fit: fill;
+  object-fit: contain;
 }
-.ay-screen-toggle {
-  margin-left: auto;
+.ay-ffoot {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 14px;
+  border-top: 1px solid var(--ay-line);
+  background: var(--ay-surface);
+  color: var(--ay-fg-muted);
+  font-size: var(--ay-text-sm);
+}
+.ay-fps {
+  font-family: var(--ay-font-mono);
+  font-size: var(--ay-text-sm);
+  color: var(--ay-fg-muted);
+}
+
+/* ===== Faixa de abas e barra de endereço (passo 10 · fatia 05) ===== */
+.ay-navw {
+  background: var(--ay-bg-side);
+  border-bottom: 1px solid var(--ay-line);
+  min-width: 0;
+}
+.ay-screen:not(.full) .ay-navw {
+  border: 1px solid var(--ay-line);
+  border-radius: var(--ay-radius-md);
+  overflow: hidden;
+}
+.ay-tabstrip {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  padding: 6px 8px 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.ay-btab {
+  display: flex;
+  align-items: center;
+  flex: 0 1 180px;
+  min-width: 104px;
+  max-width: 200px;
+  height: 32px;
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: 9px 9px 0 0;
+  color: var(--ay-fg-muted);
+}
+.ay-btab:hover {
+  background: var(--ay-surface-2);
+  color: var(--ay-fg);
+}
+.ay-btab.on,
+.ay-btab.on:hover {
+  background: var(--ay-surface);
+  color: var(--ay-fg);
+  border-color: var(--ay-line-strong);
+  box-shadow: inset 0 2px 0 var(--ay-accent);
+}
+.ay-btab .tl {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0 4px 0 10px;
+  text-align: left;
+  font-size: var(--ay-text-sm);
+  font-weight: 550;
+  background: none;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+}
+.ay-btab .tt {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ay-btab .x,
+.ay-navbtn {
+  display: grid;
+  place-items: center;
+  flex: none;
+  background: none;
+  border: 0;
+  border-radius: 8px;
+  color: var(--ay-fg-muted);
+  cursor: pointer;
+  font-size: 15px;
+  line-height: 1;
+}
+.ay-btab .x {
+  width: 24px;
+  height: 24px;
+  min-height: 24px;
+  margin-right: 4px;
+  font-size: 16px;
+}
+.ay-navbtn {
+  width: 32px;
+  height: 32px;
+}
+.ay-navbtn.sm {
+  width: 24px;
+  height: 24px;
+  min-height: 24px;
+}
+.ay-tabnew {
+  margin: 0 0 2px 2px;
+  font-size: 18px;
+}
+.ay-btab .x:hover,
+.ay-navbtn:hover {
+  background: var(--ay-surface-3);
+  color: var(--ay-fg);
+}
+.ay-navw button:disabled {
+  cursor: not-allowed;
+  pointer-events: none;
+}
+.ay-navw.ro .ay-btab .x,
+.ay-navw.ro .ay-tabnew,
+.ay-navw.ro .ay-addr .ay-navbtn {
+  opacity: 0.4;
+}
+.ay-navw.ro .ay-btab:not(.on):hover {
+  background: transparent;
+  color: var(--ay-fg-muted);
+}
+.ay-addr {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 8px;
+  background: var(--ay-surface);
+}
+.ay-addr-in {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  margin-left: 4px;
+  padding: 0 12px;
+  border: 1px solid var(--ay-line-strong);
+  border-radius: var(--ay-radius-pill);
+  background: var(--ay-bg);
+  color: var(--ay-fg);
+  font: 12.5px var(--ay-font-mono);
+  outline: 0;
+}
+.ay-addr-in:focus {
+  border-color: var(--ay-accent);
+  box-shadow: 0 0 0 3px var(--ay-accent-soft);
+}
+.ay-addr-in.bad {
+  border-color: var(--ay-danger);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ay-danger) 14%, transparent);
+}
+.ay-navw.ro .ay-addr-in {
+  background: var(--ay-surface-2);
+  border-color: var(--ay-line);
+  color: var(--ay-fg-muted);
+  cursor: default;
+}
+.ay-addr .ay-tag {
+  margin-left: 6px;
+}
+.ay-navErr {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 8px 8px;
+  padding: 6px 10px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--ay-danger) 9%, transparent);
+  border: 1px solid color-mix(in srgb, var(--ay-danger) 35%, transparent);
+  color: var(--ay-danger);
+  font-size: var(--ay-text-sm);
+  font-weight: 500;
+}
+.ay-navErr > span {
+  flex: 1;
 }
 
 /* ===== Mobile ===== */
@@ -364,6 +590,30 @@
   }
   .ay-deskbar {
     padding: 8px var(--ay-space-3);
+  }
+  .ay-fullbar {
+    padding: 8px 12px;
+  }
+  .ay-fullbar-hint,
+  .ay-ffoot .ay-panel-hint {
+    display: none;
+  }
+  .ay-fullbar-act {
+    flex: 1 1 100%;
+  }
+  .ay-fullbar-act .ay-btn {
+    flex: 1;
+    min-height: 36px;
+  }
+  .ay-fullbar > .ay-btn {
+    min-height: 36px;
+  }
+  .ay-navw .ay-navbtn {
+    width: 36px;
+    height: 36px;
+  }
+  .ay-navw .ay-btab {
+    min-width: 120px;
   }
   .ay-bd-add {
     flex-wrap: wrap;
