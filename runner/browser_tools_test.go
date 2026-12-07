@@ -602,7 +602,7 @@ func TestA13_HumanControl(t *testing.T) {
 	if a := h.of("ack"); len(a) != 1 || !a[0].(screenControlAck).Ok || a[0].(screenControlAck).Action != "take" {
 		t.Fatalf("ack: %+v", a)
 	}
-	h.mgr.Input("run1", ScreenInput{Kind: "text", Text: "ana"})
+	h.mgr.Input("run1", ScreenInput{Kind: "text", Text: "ana", ControlEpoch: 1})
 	if len(s.inputs) != 1 {
 		t.Fatal("com controle a entrada é aplicada")
 	}

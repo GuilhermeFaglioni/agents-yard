@@ -1326,8 +1326,17 @@ export function createMachineHub({
       }
       if (frame.type === 'screen.nav.result') {
         if (
-          !onlyKeys(frame, ['type', 'runId', 'ok'], ['code']) ||
+          !onlyKeys(
+            frame,
+            ['type', 'runId', 'controlEpoch', 'requestId', 'ok'],
+            ['code'],
+          ) ||
           typeof frame.runId !== 'string' ||
+          !Number.isSafeInteger(frame.controlEpoch) ||
+          (frame.controlEpoch as number) < 1 ||
+          typeof frame.requestId !== 'string' ||
+          frame.requestId.length < 1 ||
+          frame.requestId.length > 64 ||
           typeof frame.ok !== 'boolean' ||
           (frame.code !== undefined &&
             (typeof frame.code !== 'string' ||

@@ -133,9 +133,9 @@ it('A3/A4: o hub valida screen.tabs e screen.nav.result antes de passar ao relay
   const tabs = { type: 'screen.tabs', runId: 'r1', sessionKind: 'browser', tabs: [{ id: 'tab-1', url: 'https://example.com', title: 'Example', active: true }] };
   await hub.message(socket, JSON.stringify(tabs));
   await hub.message(socket, JSON.stringify({ ...tabs, tabs: [{ ...tabs.tabs[0], title: 'x'.repeat(201) }] }));
-  await hub.message(socket, JSON.stringify({ type: 'screen.nav.result', runId: 'r1', ok: false, code: 'domain_not_allowed' }));
+  await hub.message(socket, JSON.stringify({ type: 'screen.nav.result', runId: 'r1', controlEpoch: 1, requestId: 'nav-1', ok: false, code: 'domain_not_allowed' }));
   expect(calls.filter((c) => c[0] === 'tabs')).toEqual([['tabs', { orgId: 'org', machineId: 'machine' }, tabs]]);
-  expect(calls.filter((c) => c[0] === 'navResult')).toEqual([['navResult', { orgId: 'org', machineId: 'machine' }, { type: 'screen.nav.result', runId: 'r1', ok: false, code: 'domain_not_allowed' }]]);
+  expect(calls.filter((c) => c[0] === 'navResult')).toEqual([['navResult', { orgId: 'org', machineId: 'machine' }, { type: 'screen.nav.result', runId: 'r1', controlEpoch: 1, requestId: 'nav-1', ok: false, code: 'domain_not_allowed' }]]);
 });
 
 it('rev final: capabilities.updated do runner atualiza a máquina e publica a nova permissão', async () => {

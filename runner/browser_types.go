@@ -132,18 +132,20 @@ type TabInfo struct {
 }
 
 type ScreenInput struct {
-	Kind        string  `json:"kind"`
-	SessionKind string  `json:"sessionKind"`
-	NavAction   string  `json:"navAction,omitempty"`
-	URL         string  `json:"url,omitempty"`
-	TabID       string  `json:"tabId,omitempty"`
-	X           float64 `json:"x,omitempty"`
-	Y           float64 `json:"y,omitempty"`
-	Button      string  `json:"button,omitempty"`
-	Key         string  `json:"key,omitempty"`
-	Text        string  `json:"text,omitempty"`
-	DX          float64 `json:"dx,omitempty"`
-	DY          float64 `json:"dy,omitempty"`
+	Kind         string  `json:"kind"`
+	ControlEpoch uint64  `json:"controlEpoch,omitempty"`
+	RequestID    string  `json:"requestId,omitempty"`
+	SessionKind  string  `json:"sessionKind"`
+	NavAction    string  `json:"navAction,omitempty"`
+	URL          string  `json:"url,omitempty"`
+	TabID        string  `json:"tabId,omitempty"`
+	X            float64 `json:"x,omitempty"`
+	Y            float64 `json:"y,omitempty"`
+	Button       string  `json:"button,omitempty"`
+	Key          string  `json:"key,omitempty"`
+	Text         string  `json:"text,omitempty"`
+	DX           float64 `json:"dx,omitempty"`
+	DY           float64 `json:"dy,omitempty"`
 }
 
 type LaunchOptions struct {
@@ -245,10 +247,12 @@ type screenTabsOut struct {
 }
 
 type screenNavResult struct {
-	Type  string `json:"type"`
-	RunID string `json:"runId"`
-	OK    bool   `json:"ok"`
-	Code  string `json:"code,omitempty"`
+	Type         string `json:"type"`
+	RunID        string `json:"runId"`
+	ControlEpoch uint64 `json:"controlEpoch"`
+	RequestID    string `json:"requestId,omitempty"`
+	OK           bool   `json:"ok"`
+	Code         string `json:"code,omitempty"`
 }
 
 type profileDeletedOut struct {

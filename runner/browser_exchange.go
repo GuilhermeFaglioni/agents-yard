@@ -100,13 +100,14 @@ func handleBrowserFrame(mgr *browserManager, frameType string, data []byte) {
 		}
 	case "screen.control":
 		var f struct {
-			RunID     string `json:"runId"`
-			SessionID string `json:"sessionId"`
-			Action    string `json:"action"`
-			MemberID  string `json:"memberId"`
+			RunID        string `json:"runId"`
+			SessionID    string `json:"sessionId"`
+			Action       string `json:"action"`
+			MemberID     string `json:"memberId"`
+			ControlEpoch uint64 `json:"controlEpoch"`
 		}
 		if json.Unmarshal(data, &f) == nil {
-			mgr.Control(f.RunID, f.SessionID, f.Action, f.MemberID)
+			mgr.Control(f.RunID, f.SessionID, f.Action, f.MemberID, f.ControlEpoch)
 		}
 	case "screen.input":
 		var f struct {

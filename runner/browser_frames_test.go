@@ -114,9 +114,22 @@ func TestA1_ReleaseAndRetakeDiscardQueuedNavigation(t *testing.T) {
 	}
 }
 
+func TestA1_StaleReleaseCannotRevokeNewerControl(t *testing.T) {
+	h, _ := frameSetup(t)
+	h.mgr.Control("run1", "sess-run1", "take", "ana", 1)
+	h.mgr.Control("run1", "sess-run1", "take", "bruno", 3)
+	h.mgr.Control("run1", "sess-run1", "release", "ana", 1)
+	h.mgr.Input("run1", ScreenInput{Kind: "key", Key: "a", ControlEpoch: 3})
+	s := h.driver.last()
+	if len(s.inputs) != 1 {
+		t.Fatal("release de geração antiga não pode revogar o controle atual")
+	}
+}
+
 func TestA1_ReleaseDuringCaptureDropsSlowBrowserFrame(t *testing.T) {
 	h, _ := frameSetup(t)
 	h.mgr.Watch("run1", true)
+	h.mgr.frame(h.mgr.byRun("run1"))
 	h.mgr.Control("run1", "sess-run1", "take", "ana")
 	before := len(h.frames())
 	s := h.driver.last()
@@ -154,6 +167,34 @@ func TestA2_TabChangesAreDebouncedTo250Milliseconds(t *testing.T) {
 	h.mgr.Tick()
 	if countTabs() != 2 {
 		t.Fatalf("mudança deve ser enviada ao completar 250 ms: %d", countTabs())
+	}
+}
+
+func TestA2_InitialTabsSnapshotIsNotDuplicated(t *testing.T) {
+	h, _ := frameSetup(t)
+	s := h.driver.last()
+	entered, resume, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	s.tabsHook = func() {
+		select {
+		case <-entered:
+		default:
+			close(entered)
+		}
+		<-resume
+	}
+	go func() { h.mgr.Watch("run1", true); close(done) }()
+	<-entered
+	h.mgr.Tick()
+	close(resume)
+	<-done
+	count := 0
+	for _, event := range h.emitted {
+		if _, ok := event.(screenTabsOut); ok {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("snapshot inicial deve ser emitido uma única vez: %d", count)
 	}
 }
 

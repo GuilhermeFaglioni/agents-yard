@@ -1032,7 +1032,11 @@ func (m *desktopManager) current(s *desktopSession) bool { return m.sess == s &&
 
 func (m *desktopManager) placeholderFrame(s *desktopSession, now time.Time) {
 	m.mu.Lock()
-	if !m.current(s) || s.lastPlaceholder {
+	minInterval := frameMinInterval
+	if s.humanControl {
+		minInterval = frameControlInterval
+	}
+	if !m.current(s) || s.lastPlaceholder || (s.hasFrame && now.Sub(s.lastFrameAt) < minInterval) {
 		m.mu.Unlock()
 		return
 	}
@@ -1077,7 +1081,7 @@ func (m *desktopManager) frame(s *desktopSession) {
 		return
 	}
 	if m.sensitiveNow() { // o foco pode ter mudado durante a captura
-		m.placeholderFrame(s, now)
+		m.placeholderFrame(s, m.opts.Now())
 		return
 	}
 	hash := sha256.Sum256(raw)
@@ -1105,8 +1109,17 @@ func (m *desktopManager) frame(s *desktopSession) {
 	if data == nil {
 		return
 	}
+	now = m.opts.Now()
 	m.mu.Lock()
 	if !m.current(s) {
+		m.mu.Unlock()
+		return
+	}
+	currentMinInterval := frameMinInterval
+	if s.humanControl {
+		currentMinInterval = frameControlInterval
+	}
+	if s.hasFrame && now.Sub(s.lastFrameAt) < currentMinInterval {
 		m.mu.Unlock()
 		return
 	}

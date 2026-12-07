@@ -367,8 +367,8 @@ it('A28: screen.input só com controle e nunca registra, publica nem persiste te
   expect(
     toRunner.filter((x) => x.frame.type === 'screen.input').map((x) => x.frame),
   ).toEqual([
-    { type: 'screen.input', runId: 'r1', sessionKind: 'browser', kind: 'text', text: SECRET },
-    { type: 'screen.input', runId: 'r1', sessionKind: 'browser', kind: 'key', key: 'Enter' },
+    { type: 'screen.input', runId: 'r1', sessionKind: 'browser', controlEpoch: 1, kind: 'text', text: SECRET },
+    { type: 'screen.input', runId: 'r1', sessionKind: 'browser', controlEpoch: 1, kind: 'key', key: 'Enter' },
   ]);
   // outro membro não injeta input
   await expect(
@@ -429,8 +429,34 @@ it('A3: descarta screen.tabs quando a sessão termina durante a resolução', as
   expect(owner.sent).not.toContainEqual(tabs);
 });
 
+it('A3: uma resolução atrasada não ressuscita nem armazena abas de sessão encerrada', async () => {
+  const { currentRoles } = harness();
+  let finishLookup: ((value: { sessionId: string; machineId: string } | null) => void) | undefined;
+  let lookups = 0;
+  const delayed = createScreenRelay({
+    sendToRunner: () => {},
+    viewer: async (_org, _run, memberId) => currentRoles[memberId] ?? currentRoles.stranger!,
+    findSession: async (_org, _run, kind) => {
+      if (kind !== 'browser') return null;
+      lookups++;
+      if (lookups > 1) return null;
+      return new Promise((resolve) => { finishLookup = resolve; });
+    },
+    publish: async () => {},
+  });
+  const tabs = { type: 'screen.tabs', runId: 'r1', sessionKind: 'browser' as const, tabs: [] };
+  const pending = delayed.onTabs(ctx, tabs);
+  await Promise.resolve();
+  delayed.sessionEnded('r1', 'browser');
+  finishLookup?.({ sessionId: 'old-session', machineId: 'm1' });
+  await pending;
+  const late = new Sock();
+  await delayed.subscribe({ orgId: 'o1', runId: 'r1', memberId: 'owner', socket: late });
+  expect(late.sent).not.toContainEqual(tabs);
+});
+
 it('A4: nav só entra pelo controlador e screen.nav.result só volta para ele', async () => {
-  const { relay, toRunner, logs, published } = harness();
+  const { relay, toRunner, logs, published, currentRoles } = harness();
   const owner = new Sock();
   const peer = new Sock();
   await relay.subscribe({ orgId: 'o1', runId: 'r1', memberId: 'owner', socket: owner });
@@ -440,24 +466,27 @@ it('A4: nav só entra pelo controlador e screen.nav.result só volta para ele', 
   await relay.take({ orgId: 'o1', runId: 'r1', sessionId: 'r1-browser', memberId: 'owner' });
   await relay.input({ orgId: 'o1', runId: 'r1', sessionId: 'r1-browser', memberId: 'owner', input: nav });
   const sentNav = toRunner.at(-1)?.frame;
+  const requestId = sentNav?.requestId as string;
   expect(sentNav).toMatchObject({ type: 'screen.input', runId: 'r1', sessionKind: 'browser', ...nav, controlEpoch: 1, requestId: expect.any(String) });
-  const result = { type: 'screen.nav.result', runId: 'r1', controlEpoch: 1, requestId: sentNav?.requestId, ok: false, code: 'domain_not_allowed' };
+  const result = { type: 'screen.nav.result', runId: 'r1', controlEpoch: 1, requestId, ok: false, code: 'domain_not_allowed' };
   await relay.onNavResult(ctx, result);
   expect(owner.sent).toContainEqual({ type: 'screen.nav.result', runId: 'r1', ok: false, code: 'domain_not_allowed' });
   expect(peer.sent).not.toContainEqual(result);
 
-  await relay.release({ orgId: 'o1', runId: 'r1', sessionId: 'r1-browser', memberId: 'owner' });
-  await relay.take({ orgId: 'o1', runId: 'r1', sessionId: 'r1-browser', memberId: 'peer' });
-  const oldResultCount = peer.sent.filter((item) => item.type === 'screen.nav.result').length;
-  await relay.onNavResult(ctx, result);
-  expect(peer.sent.filter((item) => item.type === 'screen.nav.result')).toHaveLength(oldResultCount);
-
   const secretUrl = 'https://example.com/private?token=nav-secret';
   await relay.input({ orgId: 'o1', runId: 'r1', sessionId: 'r1-browser', memberId: 'owner', input: { ...nav, url: secretUrl } });
+  const staleRequestId = toRunner.at(-1)?.frame.requestId as string;
   expect(toRunner.some((entry) => entry.frame.url === secretUrl)).toBe(true);
   await expect(relay.input({ orgId: 'o1', runId: 'r1', sessionId: 'r1-browser', memberId: 'owner', input: { ...nav, url: secretUrl, extra: 'not-allowed' } })).rejects.toMatchObject({ code: 'invalid_input' });
   expect(logs).toHaveLength(1);
   expect(JSON.stringify([logs, published])).not.toContain('nav-secret');
+  currentRoles.peer = { canSee: true, isOwner: false, isStarter: true };
+  relay.invalidateViewer('o1', 'r1', 'peer');
+  await relay.release({ orgId: 'o1', runId: 'r1', sessionId: 'r1-browser', memberId: 'owner' });
+  await relay.take({ orgId: 'o1', runId: 'r1', sessionId: 'r1-browser', memberId: 'peer' });
+  const oldResultCount = peer.sent.filter((item) => item.type === 'screen.nav.result').length;
+  await relay.onNavResult(ctx, { ...result, requestId: staleRequestId });
+  expect(peer.sent.filter((item) => item.type === 'screen.nav.result')).toHaveLength(oldResultCount);
 });
 
 it('rev final: revalida o acesso ao entregar frames e encerra inscrição sem acesso', async () => {

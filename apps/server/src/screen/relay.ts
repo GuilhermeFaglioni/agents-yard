@@ -100,10 +100,17 @@ export function createScreenRelay(deps: {
     string,
     SessionRef & { orgId: string; runId: string; kind: Kind }
   >();
+  const pendingSessionLookups = new Map<string, object>();
   const controllers = new Map<
     string,
-    { memberId: string; orgId: string; runId: string }
+    { memberId: string; orgId: string; runId: string; controlEpoch: number }
   >();
+  const controlEpochs = new Map<string, number>();
+  const navRequests = new Map<
+    string,
+    { sessionId: string; memberId: string; controlEpoch: number }
+  >();
+  let nextNavRequestId = 0;
   const lossTimers = new Map<string, unknown>();
   const inputWindow = new Map<string, { start: number; count: number }>();
   const lastTabs = new Map<string, Record<string, unknown>>();
@@ -143,12 +150,19 @@ export function createScreenRelay(deps: {
   }
 
   async function resolveSession(orgId: string, runId: string, kind: Kind) {
-    const known = sessions.get(sessionKey(runId, kind));
+    const key = sessionKey(runId, kind);
+    const known = sessions.get(key);
     if (known) return known;
+    const lookup = {};
+    pendingSessionLookups.set(key, lookup);
     const found = await deps.findSession(orgId, runId, kind);
+    if (pendingSessionLookups.get(key) !== lookup) return null;
+    pendingSessionLookups.delete(key);
     if (!found) return null;
+    const current = sessions.get(key);
+    if (current) return current;
     const entry = { ...found, orgId, runId, kind };
-    sessions.set(sessionKey(runId, kind), entry);
+    sessions.set(key, entry);
     return entry;
   }
   function bySessionId(sessionId: string) {
@@ -369,7 +383,13 @@ export function createScreenRelay(deps: {
       frame.runId,
       frame.sessionKind,
     );
-    if (!session || session.machineId !== ctx.machineId) return;
+    if (
+      !session ||
+      sessions.get(sessionKey(frame.runId, frame.sessionKind))?.sessionId !==
+        session.sessionId ||
+      session.machineId !== ctx.machineId
+    )
+      return;
     for (const sub of [...subs]) {
       if (sub.runId !== frame.runId || sub.orgId !== ctx.orgId) continue;
       const viewer = await refreshAuthorization(
@@ -408,6 +428,8 @@ export function createScreenRelay(deps: {
     const session = await resolveSession(ctx.orgId, frame.runId, 'browser');
     if (
       !session ||
+      sessions.get(sessionKey(frame.runId, 'browser'))?.sessionId !==
+        session.sessionId ||
       session.machineId !== ctx.machineId ||
       frame.tabs.length > 20
     )
@@ -421,7 +443,13 @@ export function createScreenRelay(deps: {
         sub.runId,
         sub.memberId,
       );
-      if (viewer.canSee && subs.has(sub)) safeSend(sub.socket, payload);
+      if (
+        viewer.canSee &&
+        subs.has(sub) &&
+        sessions.get(sessionKey(frame.runId, 'browser'))?.sessionId ===
+          session.sessionId
+      )
+        safeSend(sub.socket, payload);
     }
   }
 
@@ -430,14 +458,35 @@ export function createScreenRelay(deps: {
     frame: { runId: string; [key: string]: unknown },
   ) {
     const session = await resolveSession(ctx.orgId, frame.runId, 'browser');
-    if (!session || session.machineId !== ctx.machineId) return;
+    if (
+      !session ||
+      sessions.get(sessionKey(frame.runId, 'browser'))?.sessionId !==
+        session.sessionId ||
+      session.machineId !== ctx.machineId
+    )
+      return;
     const controller = controllers.get(sessionKey(frame.runId, 'browser'));
+    const requestId =
+      typeof frame.requestId === 'string' ? frame.requestId : '';
+    const controlEpoch =
+      typeof frame.controlEpoch === 'number' ? frame.controlEpoch : -1;
+    const request = navRequests.get(requestId);
     if (
       !controller ||
       controller.orgId !== ctx.orgId ||
-      controller.runId !== frame.runId
+      controller.runId !== frame.runId ||
+      controller.memberId !== request?.memberId ||
+      controller.controlEpoch !== controlEpoch ||
+      request?.controlEpoch !== controlEpoch ||
+      request?.sessionId !== session.sessionId
     )
       return;
+    navRequests.delete(requestId);
+    const {
+      controlEpoch: _controlEpoch,
+      requestId: _requestId,
+      ...clientFrame
+    } = frame;
     for (const sub of [...subs]) {
       if (
         sub.runId !== frame.runId ||
@@ -455,9 +504,10 @@ export function createScreenRelay(deps: {
         viewer.canSee &&
         subs.has(sub) &&
         current?.memberId === controller.memberId &&
-        current.orgId === controller.orgId
+        current.orgId === controller.orgId &&
+        current.controlEpoch === controlEpoch
       )
-        safeSend(sub.socket, frame);
+        safeSend(sub.socket, clientFrame);
     }
   }
 
@@ -505,24 +555,32 @@ export function createScreenRelay(deps: {
     const current = controllers.get(session.sessionId);
     if (current && current.memberId !== input.memberId)
       throw new ScreenRelayError('screen_control_taken');
+    const controlEpoch = (controlEpochs.get(session.sessionId) ?? 0) + 1;
     const sent = deps.sendToRunner(session.machineId, {
       type: 'screen.control',
       runId: input.runId,
       sessionId: session.sessionId,
       action: 'take',
       memberId: input.memberId,
+      controlEpoch,
     });
     if (sent === false) throw new ScreenRelayError('screen_runner_unavailable');
+    controlEpochs.set(session.sessionId, controlEpoch);
+    for (const [requestId, request] of navRequests)
+      if (request.sessionId === session.sessionId)
+        navRequests.delete(requestId);
     controllers.set(session.sessionId, {
       memberId: input.memberId,
       orgId: input.orgId,
       runId: input.runId,
+      controlEpoch,
     });
     // O controlador do desktop passa a ter direito aos frames dele (R12).
     controllers.set(sessionKey(input.runId, session.kind), {
       memberId: input.memberId,
       orgId: input.orgId,
       runId: input.runId,
+      controlEpoch,
     });
     const timer = lossTimers.get(session.sessionId);
     if (timer !== undefined) clearTimer(timer);
@@ -563,7 +621,11 @@ export function createScreenRelay(deps: {
       sessionId: session.sessionId,
       action: 'release',
       memberId: input.memberId,
+      controlEpoch: controlEpochs.get(session.sessionId) ?? 0,
     });
+    for (const [requestId, request] of navRequests)
+      if (request.sessionId === session.sessionId)
+        navRequests.delete(requestId);
     await announce(session, null, auto);
     return { sessionId: session.sessionId };
   }
@@ -647,12 +709,24 @@ export function createScreenRelay(deps: {
       inputWindow.set(session.sessionId, { start: t, count: 1 });
     else if (++window.count > MAX_INPUT_PER_SECOND)
       throw new ScreenRelayError('rate_limited');
-    deps.sendToRunner(session.machineId, {
+    const frame: Record<string, unknown> = {
       type: 'screen.input',
       runId: args.runId,
       sessionKind: session.kind,
+      controlEpoch: controller.controlEpoch,
       ...body,
-    });
+    };
+    if (body.kind === 'nav') {
+      const requestId = `nav-${++nextNavRequestId}`;
+      const controlEpoch = controller.controlEpoch;
+      frame.requestId = requestId;
+      navRequests.set(requestId, {
+        sessionId: session.sessionId,
+        memberId: args.memberId,
+        controlEpoch,
+      });
+    }
+    deps.sendToRunner(session.machineId, frame);
   }
 
   function armLoss(
@@ -695,9 +769,13 @@ export function createScreenRelay(deps: {
   }
   /** O controle some junto com a sessão (fim, Parar, desligar). */
   function sessionEnded(runId: string, kind: Kind) {
-    const entry = sessions.get(sessionKey(runId, kind));
+    const key = sessionKey(runId, kind);
+    const entry = sessions.get(key);
     if (entry) {
       controllers.delete(entry.sessionId);
+      for (const [requestId, request] of navRequests)
+        if (request.sessionId === entry.sessionId)
+          navRequests.delete(requestId);
       const timer = lossTimers.get(entry.sessionId);
       if (timer !== undefined) clearTimer(timer);
       lossTimers.delete(entry.sessionId);
@@ -705,8 +783,10 @@ export function createScreenRelay(deps: {
     }
     controllers.delete(sessionKey(runId, kind));
     if (kind === 'browser') lastTabs.delete(sessionKey(runId, kind));
-    sessions.delete(sessionKey(runId, kind));
-    watchState.delete(sessionKey(runId, kind));
+    sessions.delete(key);
+    pendingSessionLookups.delete(key);
+    if (entry) controlEpochs.delete(entry.sessionId);
+    watchState.delete(key);
   }
   function registerSession(
     orgId: string,
@@ -715,6 +795,7 @@ export function createScreenRelay(deps: {
     ref: SessionRef,
   ) {
     const key = sessionKey(runId, kind);
+    pendingSessionLookups.delete(key);
     sessions.set(key, { ...ref, orgId, runId, kind });
     // A inscrição pode chegar antes de a sessão criada pelo mcp.call existir.
     // Reenvia quando o runner registra a sessão se ainda não recebeu o watch.

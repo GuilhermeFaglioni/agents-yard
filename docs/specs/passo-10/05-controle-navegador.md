@@ -12,7 +12,9 @@ Origem: teste real em 2026-12-04. Durante o "Assumir controle", a tela ficou len
 - **R3 · relay:** o servidor repassa `screen.tabs` aos espectadores da execução, com a mesma autorização dos frames. A mensagem não é gravada em banco, evento nem log. O último `screen.tabs` fica em memória e é enviado a quem se inscrever depois.
 - **R4 · navegação humana:** `screen.input` ganha `kind:"nav"`, com `navAction` (`goto`, `back`, `forward`, `reload`, `tab_new`, `tab_activate`, `tab_close`), `url` (para `goto` e `tab_new`) e `tabId` (para `tab_activate` e `tab_close`).
   - Só vale para quem controla a sessão (o controlador atual) e só em `sessionKind` `browser`. O servidor descarta o resto, como já faz com os outros inputs.
+  - Servidor e runner vinculam cada controle a uma geração; cada navegação também leva um `requestId`. O runner descarta entradas enfileiradas de gerações antigas, e o relay descarta resultados de uma geração ou requisição anterior. A web continua recebendo o formato atual de `screen.nav.result`.
   - O conteúdo não entra em log, evento nem banco.
+  - Risco aceito: a URL navegada fica no histórico do perfil do agente, como qualquer navegação; o servidor não registra.
 - **R5 · allowlist:** `goto` e `tab_new` com `url` passam pela mesma checagem de domínio do agente, com allowlist, IDN e sufixo público. O proxy anti-SSRF continua valendo.
   - Os erros possíveis são `domain_not_allowed`, `invalid_url`, `tab_not_found`, `last_tab` e `tab_limit`.
   - O runner responde `screen.nav.result {type, runId, ok, code?}`, e o servidor repassa a resposta só ao controlador.

@@ -2875,6 +2875,9 @@ type ScreenControl struct {
 	// Action corresponds to the JSON schema field "action".
 	Action ScreenControlAction `json:"action" yaml:"action" mapstructure:"action"`
 
+	// ControlEpoch corresponds to the JSON schema field "controlEpoch".
+	ControlEpoch int `json:"controlEpoch" yaml:"controlEpoch" mapstructure:"controlEpoch"`
+
 	// MemberId corresponds to the JSON schema field "memberId".
 	MemberId string `json:"memberId" yaml:"memberId" mapstructure:"memberId"`
 
@@ -3001,6 +3004,9 @@ func (j *ScreenControl) UnmarshalJSON(value []byte) error {
 	if _, ok := raw["action"]; raw != nil && !ok {
 		return fmt.Errorf("field action in ScreenControl: required")
 	}
+	if _, ok := raw["controlEpoch"]; raw != nil && !ok {
+		return fmt.Errorf("field controlEpoch in ScreenControl: required")
+	}
 	if _, ok := raw["memberId"]; raw != nil && !ok {
 		return fmt.Errorf("field memberId in ScreenControl: required")
 	}
@@ -3017,6 +3023,9 @@ func (j *ScreenControl) UnmarshalJSON(value []byte) error {
 	var plain Plain
 	if err := json.Unmarshal(value, &plain); err != nil {
 		return err
+	}
+	if 1 > plain.ControlEpoch {
+		return fmt.Errorf("field %s: must be >= %v", "controlEpoch", 1)
 	}
 	*j = ScreenControl(plain)
 	return nil
@@ -3249,6 +3258,9 @@ type ScreenInput struct {
 	// Button corresponds to the JSON schema field "button".
 	Button *string `json:"button,omitempty,omitzero" yaml:"button,omitempty" mapstructure:"button,omitempty"`
 
+	// ControlEpoch corresponds to the JSON schema field "controlEpoch".
+	ControlEpoch *int `json:"controlEpoch,omitempty,omitzero" yaml:"controlEpoch,omitempty" mapstructure:"controlEpoch,omitempty"`
+
 	// Dx corresponds to the JSON schema field "dx".
 	Dx *float64 `json:"dx,omitempty,omitzero" yaml:"dx,omitempty" mapstructure:"dx,omitempty"`
 
@@ -3263,6 +3275,9 @@ type ScreenInput struct {
 
 	// NavAction corresponds to the JSON schema field "navAction".
 	NavAction *ScreenInputNavAction `json:"navAction,omitempty,omitzero" yaml:"navAction,omitempty" mapstructure:"navAction,omitempty"`
+
+	// RequestId corresponds to the JSON schema field "requestId".
+	RequestId *string `json:"requestId,omitempty,omitzero" yaml:"requestId,omitempty" mapstructure:"requestId,omitempty"`
 
 	// RunId corresponds to the JSON schema field "runId".
 	RunId string `json:"runId" yaml:"runId" mapstructure:"runId"`
@@ -3418,6 +3433,15 @@ func (j *ScreenInput) UnmarshalJSON(value []byte) error {
 	if err := json.Unmarshal(value, &plain); err != nil {
 		return err
 	}
+	if plain.ControlEpoch != nil && 1 > *plain.ControlEpoch {
+		return fmt.Errorf("field %s: must be >= %v", "controlEpoch", 1)
+	}
+	if plain.RequestId != nil && utf8.RuneCountInString(string(*plain.RequestId)) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "requestId", 1)
+	}
+	if plain.RequestId != nil && utf8.RuneCountInString(string(*plain.RequestId)) > 64 {
+		return fmt.Errorf("field %s length: must be <= %d", "requestId", 64)
+	}
 	if plain.TabId != nil && utf8.RuneCountInString(string(*plain.TabId)) > 64 {
 		return fmt.Errorf("field %s length: must be <= %d", "tabId", 64)
 	}
@@ -3432,8 +3456,14 @@ type ScreenNavResult struct {
 	// Code corresponds to the JSON schema field "code".
 	Code *string `json:"code,omitempty,omitzero" yaml:"code,omitempty" mapstructure:"code,omitempty"`
 
+	// ControlEpoch corresponds to the JSON schema field "controlEpoch".
+	ControlEpoch *int `json:"controlEpoch,omitempty,omitzero" yaml:"controlEpoch,omitempty" mapstructure:"controlEpoch,omitempty"`
+
 	// Ok corresponds to the JSON schema field "ok".
 	Ok bool `json:"ok" yaml:"ok" mapstructure:"ok"`
+
+	// RequestId corresponds to the JSON schema field "requestId".
+	RequestId *string `json:"requestId,omitempty,omitzero" yaml:"requestId,omitempty" mapstructure:"requestId,omitempty"`
 
 	// RunId corresponds to the JSON schema field "runId".
 	RunId string `json:"runId" yaml:"runId" mapstructure:"runId"`
@@ -3461,6 +3491,15 @@ func (j *ScreenNavResult) UnmarshalJSON(value []byte) error {
 	var plain Plain
 	if err := json.Unmarshal(value, &plain); err != nil {
 		return err
+	}
+	if plain.ControlEpoch != nil && 1 > *plain.ControlEpoch {
+		return fmt.Errorf("field %s: must be >= %v", "controlEpoch", 1)
+	}
+	if plain.RequestId != nil && utf8.RuneCountInString(string(*plain.RequestId)) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "requestId", 1)
+	}
+	if plain.RequestId != nil && utf8.RuneCountInString(string(*plain.RequestId)) > 64 {
+		return fmt.Errorf("field %s length: must be <= %d", "requestId", 64)
 	}
 	*j = ScreenNavResult(plain)
 	return nil

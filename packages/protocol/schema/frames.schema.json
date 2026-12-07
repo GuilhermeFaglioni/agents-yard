@@ -1917,6 +1917,10 @@
         },
         "memberId": {
           "type": "string"
+        },
+        "controlEpoch": {
+          "type": "integer",
+          "minimum": 1
         }
       },
       "required": [
@@ -1924,7 +1928,8 @@
         "runId",
         "sessionId",
         "action",
-        "memberId"
+        "memberId",
+        "controlEpoch"
       ],
       "additionalProperties": false
     },
@@ -1966,6 +1971,15 @@
         },
         "runId": {
           "type": "string"
+        },
+        "controlEpoch": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
         },
         "sessionKind": {
           "enum": [
@@ -2359,6 +2373,15 @@
         },
         "runId": {
           "type": "string"
+        },
+        "controlEpoch": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
         },
         "ok": {
           "type": "boolean"

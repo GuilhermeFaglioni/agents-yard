@@ -64,6 +64,7 @@ type fakeSession struct {
 	resolveCalls  map[string]int
 	resolveHook   func(key string, n int) (ElementInfo, bool)
 	shotHook      func()
+	tabsHook      func()
 	armedDest     string
 	armedAtClick  string
 	pageURL       string // sobrescreve a URL devolvida pelo clique (ex.: chrome-error)
@@ -186,6 +187,9 @@ func (s *fakeSession) FocusSensitive(ctx context.Context) bool {
 	return s.focusSens
 }
 func (s *fakeSession) Tabs(ctx context.Context) ([]TabInfo, error) {
+	if hook := s.tabsHook; hook != nil {
+		hook()
+	}
 	if s.tabs != nil {
 		return s.tabs, nil
 	}

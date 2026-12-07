@@ -43,6 +43,8 @@ type browserState struct {
 	freeze                map[string]bool
 	freezeStart           time.Time
 	humanControl          bool
+	controlEpoch          uint64
+	navCancel             context.CancelFunc
 	frameSeq              int
 	hasFrame              bool
 	lastHash              [32]byte
@@ -52,6 +54,7 @@ type browserState struct {
 	tabsLastSent          time.Time
 	tabsPending           bool
 	tabsSent              bool
+	tabsUpdating          bool
 	ready                 chan struct{} // fechado quando o lançamento termina
 	launchErr             *toolResult
 	armedNext             string
@@ -69,13 +72,18 @@ type browserManager struct {
 	taskRoot  map[string]string // runID -> 12 primeiros caracteres da tarefa raiz
 	proxyMu   sync.Mutex
 	qmu       sync.Mutex
-	jobs      []func()
+	jobs      []browserJob
 	working   bool
 	inputHook func()
 	proxy     *ssrfProxy
 	proxyURL  string
 	closed    bool
 	stopLoop  context.CancelFunc
+}
+
+type browserJob struct {
+	fn    func()
+	input bool
 }
 
 func newBrowserManager(opts browserManagerOptions) *browserManager {
@@ -1053,12 +1061,6 @@ func capText(value string, max int) string {
 }
 
 func sanitizeTabURL(raw string) string {
-	if len(raw) > browserMaxURL {
-		raw = raw[:browserMaxURL]
-		for !utf8.ValidString(raw) {
-			raw = raw[:len(raw)-1]
-		}
-	}
 	u, err := url.Parse(raw)
 	if err != nil || (!strings.EqualFold(u.Scheme, "http") && !strings.EqualFold(u.Scheme, "https")) || u.Host == "" {
 		return "about:blank"
@@ -1076,12 +1078,18 @@ func sanitizeTabURL(raw string) string {
 
 func (m *browserManager) updateTabs(st *browserState, force bool) {
 	m.mu.Lock()
-	if !m.current(st) || !m.watching[st.runID] {
+	if !m.current(st) || !m.watching[st.runID] || st.tabsUpdating {
 		m.mu.Unlock()
 		return
 	}
+	st.tabsUpdating = true
 	sess := st.sess
 	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		st.tabsUpdating = false
+		m.mu.Unlock()
+	}()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	tabs, err := sess.Tabs(ctx)
@@ -1114,7 +1122,10 @@ func (m *browserManager) updateTabs(st *browserState, force bool) {
 		st.tabsSnapshot = string(snapshot)
 		st.tabsPending = true
 	}
-	shouldSend := force || !st.tabsSent || (st.tabsPending && now.Sub(st.tabsLastSent) >= 250*time.Millisecond)
+	shouldSend := !st.tabsSent || (st.tabsPending && now.Sub(st.tabsLastSent) >= 250*time.Millisecond)
+	if force && !st.tabsSent {
+		shouldSend = true
+	}
 	if shouldSend {
 		st.tabsSent = true
 		st.tabsPending = false
@@ -1132,7 +1143,11 @@ func (m *browserManager) current(st *browserState) bool {
 
 func (m *browserManager) placeholderFrame(st *browserState, now time.Time) {
 	m.mu.Lock()
-	if !m.current(st) || st.lastPlaceholder {
+	minInterval := frameMinInterval
+	if st.humanControl {
+		minInterval = frameControlInterval
+	}
+	if !m.current(st) || st.lastPlaceholder || (st.hasFrame && now.Sub(st.lastFrameAt) < minInterval) {
 		m.mu.Unlock()
 		return
 	}
@@ -1170,7 +1185,7 @@ func (m *browserManager) frame(st *browserState) {
 	}
 	// o foco pode ter ido para um campo sensível durante a captura
 	if st.sess.FocusSensitive(ctx) {
-		m.placeholderFrame(st, now)
+		m.placeholderFrame(st, m.opts.Now())
 		return
 	}
 	hash := sha256.Sum256(raw)
@@ -1198,8 +1213,17 @@ func (m *browserManager) frame(st *browserState) {
 	if data == nil {
 		return // não cabe: descarta
 	}
+	now = m.opts.Now()
 	m.mu.Lock()
 	if !m.current(st) {
+		m.mu.Unlock()
+		return
+	}
+	currentMinInterval := frameMinInterval
+	if st.humanControl {
+		currentMinInterval = frameControlInterval
+	}
+	if st.hasFrame && now.Sub(st.lastFrameAt) < currentMinInterval {
 		m.mu.Unlock()
 		return
 	}
@@ -1212,7 +1236,7 @@ func (m *browserManager) frame(st *browserState) {
 	m.opts.Emit(frame)
 }
 
-func (m *browserManager) Control(runID, sessionID, action, memberID string) {
+func (m *browserManager) Control(runID, sessionID, action, memberID string, epochs ...uint64) {
 	st := m.byRun(runID)
 	ack := screenControlAck{Type: "screen.control.ack", RunID: runID, Action: action}
 	if st != nil && !m.launched(st) {
@@ -1225,6 +1249,20 @@ func (m *browserManager) Control(runID, sessionID, action, memberID string) {
 	}
 	m.mu.Lock()
 	now := m.opts.Now()
+	epoch := st.controlEpoch + 1
+	if len(epochs) > 0 {
+		epoch = epochs[0]
+	}
+	if epoch < st.controlEpoch || (action == "take" && epoch == st.controlEpoch) {
+		m.mu.Unlock()
+		return
+	}
+	if st.navCancel != nil {
+		st.navCancel()
+		st.navCancel = nil
+	}
+	st.controlEpoch = epoch
+	m.clearQueuedInputsLocked()
 	if action == "take" {
 		st.humanControl = true
 		st.setFreeze("human", now)
@@ -1246,7 +1284,7 @@ func (m *browserManager) Input(runID string, in ScreenInput) {
 	}
 	m.mu.Lock()
 	sess := st.sess
-	active := st.humanControl
+	active := st.humanControl && in.ControlEpoch == st.controlEpoch
 	if active {
 		st.touch(m.opts.Now())
 	}
@@ -1254,20 +1292,35 @@ func (m *browserManager) Input(runID string, in ScreenInput) {
 	if !active {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
 	if in.Kind == "nav" {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		m.mu.Lock()
+		if !m.current(st) || !st.humanControl || st.controlEpoch != in.ControlEpoch {
+			m.mu.Unlock()
+			cancel()
+			return
+		}
+		st.navCancel = cancel
+		m.mu.Unlock()
+		defer func() {
+			cancel()
+			m.mu.Lock()
+			st.navCancel = nil
+			m.mu.Unlock()
+		}()
 		m.navigateHuman(ctx, st, sess, in)
 		return
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
 	_ = sess.Input(ctx, in)
 }
 
 func (m *browserManager) navigateHuman(ctx context.Context, st *browserState, sess BrowserSession, in ScreenInput) {
-	result := screenNavResult{Type: "screen.nav.result", RunID: st.runID}
+	result := screenNavResult{Type: "screen.nav.result", RunID: st.runID, ControlEpoch: in.ControlEpoch, RequestID: in.RequestID}
 	fail := func(code string) {
 		result.Code = code
-		m.opts.Emit(result)
+		m.emitNavResult(st, result)
 	}
 	var err error
 	switch in.NavAction {
@@ -1363,8 +1416,17 @@ func (m *browserManager) navigateHuman(ctx context.Context, st *browserState, se
 		return
 	}
 	result.OK = true
-	m.opts.Emit(result)
+	m.emitNavResult(st, result)
 	m.updateTabs(st, false)
+}
+
+func (m *browserManager) emitNavResult(st *browserState, result screenNavResult) {
+	m.mu.Lock()
+	active := m.current(st) && st.humanControl && st.controlEpoch == result.ControlEpoch
+	m.mu.Unlock()
+	if active {
+		m.opts.Emit(result)
+	}
 }
 
 var safeAgentID = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
@@ -1409,8 +1471,12 @@ func (m *browserManager) EvidenceStored(runID string, seq int, evidenceID string
 
 // enqueue roda trabalho fora da goroutine que lê o websocket, mantendo a ordem de chegada.
 func (m *browserManager) enqueue(fn func()) {
+	m.enqueueJob(browserJob{fn: fn})
+}
+
+func (m *browserManager) enqueueJob(job browserJob) {
 	m.qmu.Lock()
-	m.jobs = append(m.jobs, fn)
+	m.jobs = append(m.jobs, job)
 	start := !m.working
 	m.working = true
 	m.qmu.Unlock()
@@ -1428,7 +1494,7 @@ func (m *browserManager) enqueue(fn func()) {
 			job := m.jobs[0]
 			m.jobs = m.jobs[1:]
 			m.qmu.Unlock()
-			job()
+			job.fn()
 		}
 	}()
 }
@@ -1442,12 +1508,31 @@ func (m *browserManager) Flush() {
 
 // InputAsync enfileira `screen.input`; o conteúdo nunca é registrado.
 func (m *browserManager) InputAsync(runID string, in ScreenInput) {
-	m.enqueue(func() {
+	if in.ControlEpoch == 0 {
+		if st := m.byRun(runID); st != nil {
+			m.mu.Lock()
+			in.ControlEpoch = st.controlEpoch
+			m.mu.Unlock()
+		}
+	}
+	m.enqueueJob(browserJob{input: true, fn: func() {
 		if hook := m.inputHook; hook != nil {
 			hook()
 		}
 		m.Input(runID, in)
-	})
+	}})
+}
+
+func (m *browserManager) clearQueuedInputsLocked() {
+	m.qmu.Lock()
+	queued := m.jobs[:0]
+	for _, job := range m.jobs {
+		if !job.input {
+			queued = append(queued, job)
+		}
+	}
+	m.jobs = queued
+	m.qmu.Unlock()
 }
 
 func (m *browserManager) launched(st *browserState) bool {

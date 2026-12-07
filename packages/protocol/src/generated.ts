@@ -1789,6 +1789,8 @@ export interface ScreenTabs {
 export interface ScreenNavResult {
   type: "screen.nav.result";
   runId: string;
+  controlEpoch?: number;
+  requestId?: string;
   ok: boolean;
   code?: string;
 }
@@ -1804,6 +1806,7 @@ export interface ScreenControl {
   sessionId: string;
   action: "take" | "release";
   memberId: string;
+  controlEpoch: number;
 }
 export interface ScreenControlAck {
   type: "screen.control.ack";
@@ -1815,6 +1818,8 @@ export interface ScreenControlAck {
 export interface ScreenInput {
   type: "screen.input";
   runId: string;
+  controlEpoch?: number;
+  requestId?: string;
   sessionKind: "browser" | "desktop";
   kind: "mouse" | "key" | "scroll" | "text" | "nav";
   x?: number;

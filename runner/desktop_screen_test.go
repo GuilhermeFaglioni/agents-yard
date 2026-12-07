@@ -302,6 +302,23 @@ func TestA22_FramesRateAndChange(t *testing.T) {
 	}
 }
 
+func TestA22_ReleaseDuringCaptureUsesSlowFrameInterval(t *testing.T) {
+	h, _ := frameSetupDesktop(t)
+	h.mgr.Watch("run1", true)
+	h.mgr.Tick()
+	h.mgr.Control("run1", "sess-run1", "take", "ana")
+	h.driver.mu.Lock()
+	h.driver.shot = color.RGBA{R: 220, A: 255}
+	h.driver.captureHook = func() { h.mgr.Control("run1", "sess-run1", "release", "ana") }
+	h.driver.mu.Unlock()
+	before := len(h.frames())
+	h.clock.Advance(100 * time.Millisecond)
+	h.mgr.Tick()
+	if got := len(h.frames()); got != before {
+		t.Fatalf("captura iniciada no intervalo rápido não pode escapar após release: %d -> %d frames", before, got)
+	}
+}
+
 func TestA22_FrameSize(t *testing.T) {
 	h, _ := frameSetupDesktop(t)
 	h.driver.noisy = true

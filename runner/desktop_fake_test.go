@@ -43,6 +43,7 @@ type fakeDesktop struct {
 	clickErr     error
 	focusFn      func() FocusInfo
 	captureDelay time.Duration
+	captureHook  func()
 }
 
 type fakeClick struct {
@@ -76,8 +77,12 @@ func (d *fakeDesktop) Capture(ctx context.Context) ([]byte, error) {
 	d.mu.Lock()
 	d.captures++
 	noisy, shot, delay := d.noisy, d.shot, d.captureDelay
+	hook := d.captureHook
 	w, h := int(d.screenW)*d.captureScale, int(d.screenH)*d.captureScale
 	d.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
 	if delay > 0 {
 		time.Sleep(delay)
 	}
