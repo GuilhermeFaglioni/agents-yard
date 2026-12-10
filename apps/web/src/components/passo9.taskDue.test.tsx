@@ -33,14 +33,19 @@ const fillBasics = () => {
   type(screen.getByLabelText(T('taskCriterionN', { n: 1 })), 'Funciona');
 };
 
+const nextStep = () =>
+  fireEvent.click(screen.getByRole('button', { name: T('taskWizNext') }));
 describe('A15 · prazo e lembrete no formulário da tarefa', () => {
   it('data, hora e lembrete: envia dueAt em ISO e o offset', async () => {
     const onSubmit = mock(async (_: TaskInput) => {});
     form({ onSubmit });
     fillBasics();
+    nextStep();
+    nextStep();
     type(screen.getByLabelText(T('taskDueDate')), '2026-11-30');
     type(screen.getByLabelText(T('taskDueTime')), '18:00');
     type(screen.getByLabelText(T('taskReminder')), '120');
+    nextStep();
     fireEvent.click(screen.getByRole('button', { name: T('taskCreate') }));
     await waitFor(() => expect(onSubmit).toHaveBeenCalled());
     const input = onSubmit.mock.calls[0]?.[0] as TaskInput;
@@ -51,9 +56,12 @@ describe('A15 · prazo e lembrete no formulário da tarefa', () => {
     const onSubmit = mock(async (_: TaskInput) => {});
     form({ onSubmit });
     fillBasics();
+    nextStep();
+    nextStep();
     expect(
       (screen.getByLabelText(T('taskReminder')) as HTMLSelectElement).disabled,
     ).toBe(true);
+    nextStep();
     fireEvent.click(screen.getByRole('button', { name: T('taskCreate') }));
     await waitFor(() => expect(onSubmit).toHaveBeenCalled());
     const input = onSubmit.mock.calls[0]?.[0] as TaskInput;
@@ -62,6 +70,9 @@ describe('A15 · prazo e lembrete no formulário da tarefa', () => {
   });
   it('explica o lembrete e o escalonamento', () => {
     form();
+    fillBasics();
+    nextStep();
+    nextStep();
     expect(screen.getByText(T('taskDueHint'))).toBeTruthy();
   });
   it('edição: preenche o prazo salvo e persiste a mudança', async () => {

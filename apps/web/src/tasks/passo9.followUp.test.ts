@@ -76,7 +76,7 @@ describe('A12/A19 · acompanhamento no cliente', () => {
     expect(hiddenByFollowUp(agentMsg(), undefined)).toBe(false);
   });
 
-  it('o canal esconde send_message de tarefa em só resultado, mas não de outra tarefa', () => {
+  it('send_message de tarefa aparece no canal mesmo em só resultado (é o entregável)', () => {
     const state = {
       ...emptyChannelState,
       tasks: {
@@ -95,6 +95,6 @@ describe('A12/A19 · acompanhamento no cliente', () => {
       ],
     };
     const rows = buildRows(state, [], 'pt-BR');
-    expect(rows.map((r) => r.message.id)).toEqual(['x2']);
+    expect(rows.map((r) => r.message.id)).toEqual(['x1', 'x2']);
   });
 });

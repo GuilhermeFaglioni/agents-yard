@@ -209,7 +209,7 @@ export function SecretModal({
           </Button>
         </div>
         <p className="ay-panel-hint">{t('routineSignHelp')}</p>
-        <div className="ay-modal-actions">
+        <div className="ay-form-footer">
           <Button variant="primary" onClick={onClose}>
             {t('routineSecretDone')}
           </Button>

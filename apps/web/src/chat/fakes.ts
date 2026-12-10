@@ -245,6 +245,11 @@ export function createFakeChat(opts: { presetSeeds?: boolean } = {}) {
       if (prev) chans[i] = { ...prev, unread: 0 };
     },
     agentDms: async () => [],
+    deleteChannel: async (_o, id) => {
+      const i = chans.findIndex((c) => c.id === id);
+      if (i < 0) throw new ApiError(404);
+      chans.splice(i, 1);
+    },
     updateChannel: async (_o, id, patch) => {
       const i = chans.findIndex((c) => c.id === id);
       const prev = chans[i];

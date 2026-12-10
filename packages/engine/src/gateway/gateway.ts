@@ -5,6 +5,7 @@ import { alias } from 'drizzle-orm/pg-core';
 import { getUnreadCount } from '../channels';
 import type { JobQueue, Tx } from '../queue';
 import { nextRunHeartbeat } from '../run-transition';
+import { isRecordsTool, type RecordsToolName, runRecordsTool } from '../records';
 import {
   approveTask,
   completeTask,
@@ -1046,7 +1047,12 @@ export type ToolDef = {
     | 'update_memory'
     | 'update_team_memory'
     | 'add_rule'
-    | 'submit_review';
+    | 'submit_review'
+    | 'records_define'
+    | 'records_insert'
+    | 'records_update'
+    | 'records_delete'
+    | 'records_query';
   description: string;
   inputSchema: Record<string, unknown>;
 };
@@ -1707,7 +1713,8 @@ export function createToolGateway(deps: {
     if (run && run.reason !== 'verify') {
       tools.push({
         name: 'update_memory',
-        description: 'Atualize a memória persistente deste agente.',
+        description:
+          'Atualize a memória persistente deste agente, só com comportamento e preferências (tom, formato, o que perguntar ou não repetir). Dados que crescem ou são pessoais, financeiros, listas e históricos vão para records_*, nunca para a memória.',
         inputSchema: {
           type: 'object',
           additionalProperties: false,
@@ -1718,6 +1725,120 @@ export function createToolGateway(deps: {
           },
         },
       });
+      tools.push(
+        {
+          name: 'records_define',
+          description:
+            'Crie uma coleção de registros deste agente com campos tipados (text, number, date AAAA-MM-DD, boolean, enum com values). Use para dados que crescem: renda, contas, lançamentos, aportes, orçamento.',
+          inputSchema: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['collection', 'fields'],
+            properties: {
+              collection: { type: 'string', pattern: '^[a-z][a-z0-9_]{0,39}$' },
+              fields: {
+                type: 'array',
+                minItems: 1,
+                maxItems: 30,
+                items: {
+                  type: 'object',
+                  additionalProperties: false,
+                  required: ['name', 'type'],
+                  properties: {
+                    name: { type: 'string', pattern: '^[a-z][a-z0-9_]{0,39}$' },
+                    type: { type: 'string', enum: ['text', 'number', 'date', 'boolean', 'enum'] },
+                    required: { type: 'boolean' },
+                    values: { type: 'array', maxItems: 50, items: { type: 'string', maxLength: 80 } },
+                  },
+                },
+              },
+            },
+          },
+        },
+        {
+          name: 'records_insert',
+          description: 'Insira um registro em uma coleção deste agente.',
+          inputSchema: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['collection', 'data'],
+            properties: {
+              collection: { type: 'string' },
+              data: { type: 'object' },
+            },
+          },
+        },
+        {
+          name: 'records_update',
+          description: 'Altere campos de um registro (mesclados aos existentes).',
+          inputSchema: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['collection', 'id', 'data'],
+            properties: {
+              collection: { type: 'string' },
+              id: { type: 'string' },
+              data: { type: 'object' },
+            },
+          },
+        },
+        {
+          name: 'records_delete',
+          description: 'Apague um registro (exclusão lógica).',
+          inputSchema: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['collection', 'id'],
+            properties: {
+              collection: { type: 'string' },
+              id: { type: 'string' },
+            },
+          },
+        },
+        {
+          name: 'records_query',
+          description:
+            'Consulte registros: filters (eq, neq, gt, gte, lt, lte, contains), dateField com from/to inclusivos (AAAA-MM-DD), orderBy/dir, limit (até 500) e aggregate (count, sum, avg, min, max, com groupBy opcional). Agregue aqui, não some de cabeça.',
+          inputSchema: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['collection'],
+            properties: {
+              collection: { type: 'string' },
+              filters: {
+                type: 'array',
+                maxItems: 10,
+                items: {
+                  type: 'object',
+                  additionalProperties: false,
+                  required: ['field', 'op', 'value'],
+                  properties: {
+                    field: { type: 'string' },
+                    op: { type: 'string', enum: ['eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'contains'] },
+                    value: {},
+                  },
+                },
+              },
+              dateField: { type: 'string' },
+              from: { type: 'string' },
+              to: { type: 'string' },
+              orderBy: { type: 'string' },
+              dir: { type: 'string', enum: ['asc', 'desc'] },
+              limit: { type: 'integer', minimum: 1, maximum: 500 },
+              aggregate: {
+                type: 'object',
+                additionalProperties: false,
+                required: ['op'],
+                properties: {
+                  op: { type: 'string', enum: ['count', 'sum', 'avg', 'min', 'max'] },
+                  field: { type: 'string' },
+                  groupBy: { type: 'string' },
+                },
+              },
+            },
+          },
+        },
+      );
       const [trigger] = run.triggerMessageId
         ? await db
             .select({
@@ -1974,6 +2095,54 @@ export function createToolGateway(deps: {
       !validPermissionInput(req.tool, req.input)
     )
       return { behavior: 'deny' as const, message: 'Entrada inválida.' };
+    // Modo YOLO (só o dono liga): o agente executa tudo sem aprovação. Não vale para runs de
+    // verificação. Bloqueios de sistema do Bash (sudo, shutdown, reboot etc.) continuam valendo.
+    {
+      const [[yoloAgent], [yoloRun]] = await Promise.all([
+        db
+          .select({ yolo: schema.agents.yolo })
+          .from(schema.agents)
+          .where(
+            and(
+              eq(schema.agents.id, ctx.agentId),
+              eq(schema.agents.orgId, ctx.orgId),
+              isNull(schema.agents.deletedAt),
+            ),
+          ),
+        db
+          .select({
+            reason: schema.agentRuns.reason,
+            status: schema.agentRuns.status,
+            agentId: schema.agentRuns.agentId,
+          })
+          .from(schema.agentRuns)
+          .where(
+            and(
+              eq(schema.agentRuns.id, ctx.runId),
+              eq(schema.agentRuns.orgId, ctx.orgId),
+              eq(schema.agentRuns.turnSeq, ctx.turnSeq),
+            ),
+          ),
+      ]);
+      if (
+        yoloAgent?.yolo === true &&
+        yoloRun?.status === 'running' &&
+        yoloRun.agentId === ctx.agentId &&
+        yoloRun.reason !== 'verify'
+      ) {
+        if (req.tool === 'Bash') {
+          const hardDeny = evaluate(
+            'Bash',
+            { ...asRecord(req.input), dangerouslyDisableSandbox: true },
+            req.workdir,
+            req.home,
+          );
+          if (hardDeny.decision === 'deny')
+            return { behavior: 'deny' as const, message: hardDeny.message };
+        }
+        return { behavior: 'allow' as const, updatedInput: req.input };
+      }
+    }
     if (req.tool === 'Bash' && ctx.trustedCliCommands?.length) {
       const input = asRecord(req.input);
       const command = typeof input.command === 'string' ? input.command : '';
@@ -3319,6 +3488,34 @@ export function createToolGateway(deps: {
     };
   }
 
+  async function callRecordsTool(
+    ctx: TurnCtx,
+    name: RecordsToolName,
+    input: unknown,
+  ) {
+    const [run] = await db
+      .select({ reason: schema.agentRuns.reason })
+      .from(schema.agentRuns)
+      .where(
+        and(
+          eq(schema.agentRuns.id, ctx.runId),
+          eq(schema.agentRuns.orgId, ctx.orgId),
+          eq(schema.agentRuns.agentId, ctx.agentId),
+        ),
+      );
+    if (!run || run.reason === 'verify')
+      return {
+        content: 'A execução não permite usar registros.',
+        isError: true,
+      };
+    return runRecordsTool(
+      db,
+      { orgId: ctx.orgId, agentId: ctx.agentId, sourceRunId: ctx.runId },
+      name,
+      input,
+    );
+  }
+
   async function callMemoryTool(
     ctx: TurnCtx,
     name: 'update_memory' | 'update_team_memory',
@@ -3675,6 +3872,7 @@ export function createToolGateway(deps: {
     const name = req.name.startsWith('mcp__yard__')
       ? req.name.slice('mcp__yard__'.length)
       : req.name;
+    if (isRecordsTool(name)) return callRecordsTool(ctx, name, req.input);
     if (name === 'update_memory' || name === 'update_team_memory')
       return callMemoryTool(ctx, name, req.input);
     if (name === 'add_rule') return callAddRule(ctx, req.input);

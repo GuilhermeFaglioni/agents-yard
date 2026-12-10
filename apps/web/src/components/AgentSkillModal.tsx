@@ -88,7 +88,8 @@ export function AgentSkillModal({
       onClose={onClose}
       size="md"
     >
-      <div className="ay-modal-form ay-skill-agent">
+      <div className="ay-modal-form ay-form-dialog ay-skill-agent">
+        <p className="ay-form-lead">{t('skillAgentLead')}</p>
         <div
           className="ay-followup-modes"
           role="radiogroup"
@@ -169,7 +170,7 @@ export function AgentSkillModal({
           </label>
         )}
         {problem && (
-          <p className="ay-error" role="alert">
+          <p className="ay-form-error" role="alert">
             {problem.title}
             {problem.detail && (
               <>
@@ -179,7 +180,7 @@ export function AgentSkillModal({
             )}
           </p>
         )}
-        <div className="ay-modal-actions">
+        <div className="ay-form-footer">
           <Button variant="ghost" onClick={onClose}>
             {t('cancel')}
           </Button>

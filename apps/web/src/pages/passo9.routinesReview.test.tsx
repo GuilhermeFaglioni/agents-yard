@@ -130,12 +130,10 @@ describe('revisão 4 · formato do webhook (só informativo)', () => {
     await screen.findByText('Resumo diário do #geral');
     click(screen.getByRole('button', { name: new RegExp(T('routineNew')) }));
     const d = within(await screen.findByRole('dialog'));
+    const next = () =>
+      click(d.getByRole('button', { name: T('routineWizNext') }));
     type(d.getByLabelText(T('routineName')), 'Hook');
-    type(d.getByLabelText(T('routineTaskTitle')), 'Tratar');
-    type(d.getByLabelText(new RegExp(T('routineCriteria'))), 'Feito');
-    expect(d.getByRole('button', { name: T('routineCreate') })).toBeTruthy();
     click(d.getByRole('radio', { name: T('routineTrigger_webhook') }));
-    expect(d.queryByRole('button', { name: T('routineCreate') })).toBeNull();
     const group = d.getByRole('radiogroup', { name: T('routineHookFormat') });
     expect(
       (
@@ -152,6 +150,12 @@ describe('revisão 4 · formato do webhook (só informativo)', () => {
     );
     expect(d.getByText(T('routineHookFormatHelp_generic'))).toBeTruthy();
     expect(d.queryByText(T('routineHookFormatHelp_github'))).toBeNull();
+    next();
+    next();
+    type(d.getByLabelText(T('routineTaskTitle')), 'Tratar');
+    type(d.getByLabelText(new RegExp(T('routineCriteria'))), 'Feito');
+    next();
+    expect(d.queryByRole('button', { name: T('routineCreate') })).toBeNull();
     click(d.getByRole('button', { name: T('routineCreateHook') }));
     await waitFor(() => expect(createRoutine).toHaveBeenCalled());
     const sent = createRoutine.mock.calls[0]?.[1] as Record<string, unknown>;
@@ -204,7 +208,9 @@ describe('revisão 5 · acessibilidade', () => {
     await screen.findByText('Resumo diário do #geral');
     click(screen.getByRole('button', { name: new RegExp(T('routineNew')) }));
     const d = within(await screen.findByRole('dialog'));
-    click(d.getByRole('button', { name: T('routineCreate') }));
+    const next = () =>
+      click(d.getByRole('button', { name: T('routineWizNext') }));
+    next();
     const describedText = (el: HTMLElement) =>
       (el.getAttribute('aria-describedby') ?? '')
         .split(' ')
@@ -213,6 +219,10 @@ describe('revisão 5 · acessibilidade', () => {
     expect(describedText(d.getByLabelText(T('routineName')))).toContain(
       T('routineErrRequired'),
     );
+    type(d.getByLabelText(T('routineName')), 'Nome');
+    next();
+    next();
+    next();
     expect(describedText(d.getByLabelText(T('routineTaskTitle')))).toContain(
       T('routineErrRequired'),
     );

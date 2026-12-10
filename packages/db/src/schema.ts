@@ -110,9 +110,12 @@ export const channels = pgTable(
     agentsAlwaysReply: boolean('agents_always_reply').notNull().default(false),
     topic: text('topic').notNull().default(''),
     createdAt: createdAt(),
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
   },
   (table) => [
-    unique('channels_org_name_unique').on(table.orgId, table.name),
+    uniqueIndex('channels_org_name_active_unique')
+      .on(table.orgId, table.name)
+      .where(sql`${table.deletedAt} is null`),
     uniqueIndex('channels_org_dm_key_unique')
       .on(table.orgId, table.dmKey)
       .where(sql`${table.kind} = 'dm'`),
@@ -224,6 +227,7 @@ export const agents = pgTable(
     defaultFollowUp: text('default_follow_up').notNull().default('live'),
     defaultFollowUpInterval: integer('default_follow_up_interval').notNull().default(15),
     role: text('role').notNull().default('agent'),
+    yolo: boolean('yolo').notNull().default(false),
     deletedAt: timestamp('deleted_at', { withTimezone: true }),
     machineId: text('machine_id').references(() => machines.id),
     avatar: jsonb('avatar'),
@@ -535,6 +539,63 @@ export const skillFiles = pgTable(
     ),
   ],
 );
+/** Registros estruturados por agente (docs/specs/registros-por-agente): coleção com campos declarados. */
+export const agentCollections = pgTable(
+  'agent_collections',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    agentId: text('agent_id')
+      .notNull()
+      .references(() => agents.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    fields: jsonb('fields').notNull(),
+    sourceRunId: text('source_run_id'),
+    createdAt: createdAt(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('agent_collections_agent_name_unique').on(
+      table.agentId,
+      table.name,
+    ),
+    check(
+      'agent_collections_name_check',
+      sql`${table.name} ~ '^[a-z][a-z0-9_]{0,39}$'`,
+    ),
+  ],
+);
+export const agentRecords = pgTable(
+  'agent_records',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    agentId: text('agent_id')
+      .notNull()
+      .references(() => agents.id, { onDelete: 'cascade' }),
+    collectionId: text('collection_id')
+      .notNull()
+      .references(() => agentCollections.id, { onDelete: 'cascade' }),
+    data: jsonb('data').notNull(),
+    sourceRunId: text('source_run_id'),
+    createdAt: createdAt(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
+  },
+  (table) => [
+    index('agent_records_active_idx')
+      .on(table.agentId, table.collectionId, table.createdAt)
+      .where(sql`${table.deletedAt} is null`),
+  ],
+);
 export const agentRules = pgTable(
   'agent_rules',
   {
@@ -730,6 +791,7 @@ export const tasks = pgTable(
     status: text('status').notNull(),
     followUp: text('follow_up').notNull().default('live'),
     followUpInterval: integer('follow_up_interval').notNull().default(15),
+    channelDisplay: text('channel_display').notNull().default('hidden'),
     blocker: jsonb('blocker').$type<TaskBlocker | null>(),
     attempts: integer('attempts').notNull().default(0),
     reminders: integer('reminders').notNull().default(0),
@@ -781,6 +843,10 @@ export const tasks = pgTable(
     check(
       'tasks_follow_up_interval_check',
       sql`${table.followUpInterval} in (5, 15, 30, 60)`,
+    ),
+    check(
+      'tasks_channel_display_check',
+      sql`${table.channelDisplay} in ('running', 'done', 'message', 'hidden')`,
     ),
     index('tasks_org_status_index').on(table.orgId, table.status),
     index('tasks_origin_channel_created_at_index').on(
@@ -839,6 +905,7 @@ export const routines = pgTable('routines', {
   assigneeTeamId: text('assignee_team_id').references(() => teams.id),
   followUp: text('follow_up').notNull().default('live'),
   followUpInterval: integer('follow_up_interval').notNull().default(15),
+  channelDisplay: text('channel_display').notNull().default('hidden'),
   dailyLimit: integer('daily_limit').notNull().default(24),
   lastScheduledAt: timestamp('last_scheduled_at', { withTimezone: true }),
   nextRunAt: timestamp('next_run_at', { withTimezone: true }),
@@ -852,6 +919,7 @@ export const routines = pgTable('routines', {
   check('routines_assignee_check', sql`(${table.assigneeKind} = 'agent' and ${table.assigneeAgentId} is not null and ${table.assigneeTeamId} is null) or (${table.assigneeKind} = 'team' and ${table.assigneeAgentId} is null and ${table.assigneeTeamId} is not null)`),
   check('routines_follow_up_check', sql`${table.followUp} in ('live', 'checkups', 'result_only')`),
   check('routines_follow_up_interval_check', sql`${table.followUpInterval} in (5, 15, 30, 60)`),
+  check('routines_channel_display_check', sql`${table.channelDisplay} in ('running', 'done', 'message', 'hidden')`),
   index('routines_org_enabled_next_run_index').on(table.orgId, table.enabled, table.nextRunAt),
   index('routines_org_owner_agent_index').on(table.orgId, table.ownerAgentId),
   index('routines_org_owner_team_index').on(table.orgId, table.ownerTeamId),

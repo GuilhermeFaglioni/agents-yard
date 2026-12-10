@@ -7,7 +7,7 @@ import { avatarConfig } from '../chat/avatar';
 import type { AgentDTO, CliToolDTO, McpServerDTO } from '../chat/types';
 import { agentsKey } from '../team/teamCache';
 import { Button } from '../ui/Button';
-import { Modal } from '../ui/Modal';
+import { FormDialog } from '../ui/FormDialog';
 import { useToast } from '../ui/Toast';
 import { useRefresh } from './ConnectionsSettings';
 
@@ -101,29 +101,26 @@ export function LinkAgentsModal({
     }
   };
   return (
-    <Modal title={t('connLinkTitle', { name })} onClose={onClose}>
-      <div className="ay-stack-form">
-        <AgentPicker
-          agents={candidates}
-          value={ids}
-          onChange={setIds}
-          legend={t('connAgentsPickTitle')}
-        />
-      </div>
-      <div className="ay-modal-actions">
-        <Button variant="ghost" onClick={onClose}>
-          {t('cancel')}
-        </Button>
-        <Button
-          variant="primary"
-          loading={busy}
-          disabled={ids.length === 0}
-          onClick={() => void submit()}
-        >
-          {t('connLink')}
-        </Button>
-      </div>
-    </Modal>
+    <FormDialog
+      title={t('connLinkTitle', { name })}
+      lead={t('connLinkLead')}
+      onClose={onClose}
+      busy={busy}
+      disabled={ids.length === 0}
+      submitLabel={t('connLink')}
+      cancelLabel={t('cancel')}
+      onSubmit={(e) => {
+        e.preventDefault();
+        void submit();
+      }}
+    >
+      <AgentPicker
+        agents={candidates}
+        value={ids}
+        onChange={setIds}
+        legend={t('connAgentsPickTitle')}
+      />
+    </FormDialog>
   );
 }
 

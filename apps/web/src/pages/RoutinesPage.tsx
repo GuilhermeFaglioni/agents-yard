@@ -183,7 +183,12 @@ function NewRoutineModal({
   const qc = useQueryClient();
   const toast = useToast();
   return (
-    <Modal title={t('routineNewTitle')} onClose={onClose} size="wide">
+    <Modal
+      title={t('routineNewTitle')}
+      onClose={onClose}
+      size="wide"
+      className="ay-modal-wizard"
+    >
       <RoutineForm
         inModal
         orgTimezone={settings.data?.timezone}

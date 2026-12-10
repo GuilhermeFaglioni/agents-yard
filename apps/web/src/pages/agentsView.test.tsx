@@ -284,7 +284,9 @@ describe('R3/A5: times', () => {
       within(dlg).getByLabelText(new RegExp(T('teamLeaderField'))),
       { target: { value: 'a2' } },
     );
+    fireEvent.click(within(dlg).getByText(T('agentNext')));
     fireEvent.click(within(dlg).getByRole('checkbox', { name: /Bia/ }));
+    fireEvent.click(within(dlg).getByText(T('agentNext')));
     fireEvent.submit(within(dlg).getByRole('form', { hidden: true }));
     await waitFor(() => expect(addTeamMember).toHaveBeenCalled());
     expect(createTeam.mock.calls[0]?.[1]).toEqual({
@@ -313,6 +315,8 @@ describe('R3/A5: times', () => {
     fireEvent.change(within(dlg).getByLabelText(new RegExp(T('teamName'))), {
       target: { value: 'Time Dev' },
     });
+    fireEvent.click(within(dlg).getByText(T('agentNext')));
+    fireEvent.click(within(dlg).getByText(T('agentNext')));
     fireEvent.submit(within(dlg).getByRole('form', { hidden: true }));
     expect(await within(dlg).findByText(T('errTeamName'))).toBeTruthy();
   });

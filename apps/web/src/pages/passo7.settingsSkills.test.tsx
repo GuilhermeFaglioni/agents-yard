@@ -80,6 +80,7 @@ describe('Configurações → Skills', () => {
     );
     expect(within(dlg).queryByLabelText('@revisor')).toBeNull();
     fireEvent.click(await within(dlg).findByLabelText('Time Dev'));
+    fireEvent.click(within(dlg).getByText(T('agentNext')));
     fireEvent.change(within(dlg).getByLabelText(T('skillAttachFile')), {
       target: { files: [fileOf('a{}', 'ref.css')] },
     });
@@ -113,7 +114,7 @@ describe('Configurações → Skills', () => {
     fireEvent.click(
       within(dlg).getByRole('radio', { name: T('skillScopeAgents') }),
     );
-    fireEvent.click(within(dlg).getByText(T('skillCreate')));
+    fireEvent.click(within(dlg).getByText(T('agentNext')));
     expect(await within(dlg).findByText(T('skillErrTargets'))).toBeTruthy();
     expect(createSkill).not.toHaveBeenCalled();
   });
@@ -122,6 +123,13 @@ describe('Configurações → Skills', () => {
     view(createFakeChat().api);
     fireEvent.click(await screen.findByText(`＋ ${T('skillNew')}`));
     const dlg = await screen.findByRole('dialog');
+    fireEvent.change(within(dlg).getByLabelText(T('skillName')), {
+      target: { value: 'grande' },
+    });
+    fireEvent.change(within(dlg).getByLabelText(T('skillWhen')), {
+      target: { value: 'Sempre' },
+    });
+    fireEvent.click(within(dlg).getByText(T('agentNext')));
     fireEvent.change(within(dlg).getByLabelText(T('skillAttachFile')), {
       target: { files: [fileOf('x', 'big.bin', 10 * 1024 * 1024 + 1)] },
     });

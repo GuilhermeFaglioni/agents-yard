@@ -1,0 +1,1 @@
+ALTER TABLE "agents" ADD COLUMN "yolo" boolean DEFAULT false NOT NULL;

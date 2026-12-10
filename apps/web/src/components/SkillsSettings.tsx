@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChatApi, SkillFileRef } from '../chat/api';
 import type { SkillDTO, SkillScope } from '../chat/types';
@@ -23,6 +23,7 @@ import {
   SectionHeader,
   SetTable,
 } from './settings/parts';
+import { Wizard, type WizardStep } from './Wizard';
 
 const MAX_FILE = 10 * 1024 * 1024;
 const SCOPES: SkillScope[] = ['workspace', 'teams', 'agents'];
@@ -257,6 +258,8 @@ export function NewSkillModal({
   const [files, setFiles] = useState<File[]>([]);
   const [notes, setNotes] = useState<string[]>([]);
   const [importErr, setImportErr] = useState(false);
+  const wizStepRef = useRef<HTMLElement>(null);
+  const wizScrollRef = useRef<HTMLDivElement>(null);
   const [errors, setErrors] = useState<ReturnType<typeof validate>>({
     name: false,
     when: false,
@@ -314,78 +317,126 @@ export function NewSkillModal({
       setBusy(false);
     }
   };
+  const [wizStep, setWizStep] = useState(0);
+  const wizLast = wizStep === 1;
+  // a etapa de conteúdo só avança com nome, quando usar e alvos válidos
+  const goNext = () => {
+    const e = validate(draft);
+    setErrors(e);
+    if (!hasErrors(e)) setWizStep(1);
+  };
+  const wizSteps: WizardStep[] = [0, 1].map((i) => ({
+    name: t(`skillWizName_${i}`),
+    title: t(`skillWizTitle_${i}`),
+    help: t(`skillWizHelp_${i}`),
+  }));
   return (
-    <Modal title={t('skillNewTitle')} onClose={onClose} size="wide">
-      {preset && (
-        <p className="ay-panel-hint">
-          {t('skillPreNote', { name: preset.name })}
-        </p>
-      )}
-      <SkillFields
-        api={api}
-        orgId={orgId}
-        draft={draft}
-        onChange={setDraft}
-        errors={errors}
-      />
-      <div className="ay-k">{t('skillAttachments')}</div>
-      {files.map((f) => (
-        <div className="ay-fileline" key={f.name}>
-          <span>{f.name}</span>
-          <button
-            type="button"
-            className="ay-icon-btn sm"
-            aria-label={t('skillFileRemove', { name: f.name })}
-            onClick={() => setFiles(files.filter((x) => x !== f))}
-          >
-            ✕
-          </button>
-        </div>
-      ))}
-      {notes.map((n) => (
-        <p className="ay-error" role="alert" key={n}>
-          {n}
-        </p>
-      ))}
-      <div className="ay-form-actions">
-        <label className="ay-btn ghost sm">
-          ⭱ {t('skillAttachFile')}
-          <input
-            type="file"
-            hidden
-            multiple
-            aria-label={t('skillAttachFile')}
-            onChange={(e) => {
-              onAttach(e.target.files);
-              e.target.value = '';
-            }}
-          />
-        </label>
-        <label className="ay-btn ghost sm">
-          {t('skillImportFile')}
-          <input
-            type="file"
-            hidden
-            accept=".md,text/markdown"
-            aria-label={t('skillImportFile')}
-            onChange={(e) => void onImport(e.target.files?.[0])}
-          />
-        </label>
-      </div>
-      <p className="ay-panel-hint">{t('skillAttachHint')}</p>
-      {importErr && (
-        <p className="ay-error" role="alert">
-          {t('skillImportInvalid')}
-        </p>
-      )}
-      <div className="ay-modal-actions">
-        <Button variant="ghost" onClick={onClose}>
-          {t('cancel')}
-        </Button>
-        <Button variant="primary" loading={busy} onClick={() => void submit()}>
-          {t('skillCreate')}
-        </Button>
-      </div>
+    <Modal
+      title={t('skillNewTitle')}
+      onClose={onClose}
+      size="wide"
+      className="ay-modal-wizard"
+    >
+      <Wizard
+        label={t('skillNewTitle')}
+        steps={wizSteps}
+        step={wizStep}
+        countText={`${t('routineWizStepOf', { n: wizStep + 1, total: 2 })} · ${wizSteps[wizStep]?.name ?? ''}`}
+        progressLabel={t('skillNewTitle')}
+        gotoLabel={(n) => t('routineWizGoto', { name: n })}
+        onGoto={setWizStep}
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (wizLast) void submit();
+          else goNext();
+        }}
+        stepRef={wizStepRef}
+        scrollRef={wizScrollRef}
+        busy={busy}
+        last={wizLast}
+        labels={{
+          cancel: t('cancel'),
+          back: t('agentBack'),
+          next: t('agentNext'),
+          submit: t('skillCreate'),
+        }}
+        onCancel={onClose}
+        onBack={() => setWizStep(0)}
+        onNext={goNext}
+      >
+        {wizStep === 0 && (
+          <div className="ay-stp">
+            {preset && (
+              <p className="ay-panel-hint">
+                {t('skillPreNote', { name: preset.name })}
+              </p>
+            )}
+            <SkillFields
+              api={api}
+              orgId={orgId}
+              draft={draft}
+              onChange={setDraft}
+              errors={errors}
+            />
+            <div className="ay-form-actions">
+              <label className="ay-btn ghost sm">
+                {t('skillImportFile')}
+                <input
+                  type="file"
+                  hidden
+                  accept=".md,text/markdown"
+                  aria-label={t('skillImportFile')}
+                  onChange={(e) => void onImport(e.target.files?.[0])}
+                />
+              </label>
+            </div>
+            {importErr && (
+              <p className="ay-error" role="alert">
+                {t('skillImportInvalid')}
+              </p>
+            )}
+          </div>
+        )}
+        {wizStep === 1 && (
+          <div className="ay-stp">
+            <div className="ay-k">{t('skillAttachments')}</div>
+            {files.map((f) => (
+              <div className="ay-fileline" key={f.name}>
+                <span>{f.name}</span>
+                <button
+                  type="button"
+                  className="ay-icon-btn sm"
+                  aria-label={t('skillFileRemove', { name: f.name })}
+                  onClick={() => setFiles(files.filter((x) => x !== f))}
+                >
+                  ✕
+                </button>
+              </div>
+            ))}
+            <div className="ay-form-actions">
+              <label className="ay-btn ghost sm">
+                ⭱ {t('skillAttachFile')}
+                <input
+                  type="file"
+                  hidden
+                  multiple
+                  aria-label={t('skillAttachFile')}
+                  onChange={(e) => {
+                    onAttach(e.target.files);
+                    e.target.value = '';
+                  }}
+                />
+              </label>
+            </div>
+            <p className="ay-panel-hint">{t('skillAttachHint')}</p>
+          </div>
+        )}
+        {notes.map((n) => (
+          <p className="ay-error" role="alert" key={n}>
+            {n}
+          </p>
+        ))}
+      </Wizard>
     </Modal>
   );
 }

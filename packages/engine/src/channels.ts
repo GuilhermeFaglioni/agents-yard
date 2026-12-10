@@ -43,6 +43,7 @@ export async function listChannels(
       and(
         eq(schema.channels.orgId, orgId),
         eq(schema.channelMembers.memberId, memberId),
+        isNull(schema.channels.deletedAt),
       ),
     )
     .orderBy(schema.channels.createdAt, schema.channels.id);
@@ -70,7 +71,11 @@ export async function loadChannel(
     .select()
     .from(schema.channels)
     .where(
-      and(eq(schema.channels.orgId, orgId), eq(schema.channels.id, channelId)),
+      and(
+        eq(schema.channels.orgId, orgId),
+        eq(schema.channels.id, channelId),
+        isNull(schema.channels.deletedAt),
+      ),
     );
   if (!row) throw new TeamError(404, 'not_found', 'Channel not found');
   return toChannelDTO(row);
@@ -414,6 +419,7 @@ export async function createChannel(
       and(
         eq(schema.channels.orgId, orgId),
         eq(schema.channels.name, input.name),
+        isNull(schema.channels.deletedAt),
       ),
     );
   if (existing)
@@ -464,6 +470,7 @@ export async function updateChannel(
         and(
           eq(schema.channels.orgId, orgId),
           eq(schema.channels.id, channelId),
+          isNull(schema.channels.deletedAt),
         ),
       );
     if (!channel) throw new TeamError(404, 'not_found', 'Channel not found');
@@ -678,4 +685,42 @@ function isUniqueViolation(error: unknown): boolean {
     'code' in error &&
     (error as { code?: unknown }).code === '23505'
   );
+}
+
+/**
+ * Apaga o canal logicamente (`deleted_at`): o histórico de mensagens, tarefas e runs continua
+ * referenciando o canal. Canais apagados saem da lista e não aceitam mensagens. O canal padrão
+ * `geral` e as DMs não podem ser apagados.
+ */
+export async function deleteChannel(
+  db: Db,
+  orgId: string,
+  channelId: string,
+): Promise<void> {
+  await db.transaction(async (tx) => {
+    const [channel] = await tx
+      .select()
+      .from(schema.channels)
+      .where(
+        and(
+          eq(schema.channels.orgId, orgId),
+          eq(schema.channels.id, channelId),
+          isNull(schema.channels.deletedAt),
+        ),
+      )
+      .for('update');
+    if (!channel) throw new TeamError(404, 'not_found', 'Channel not found');
+    if (channel.kind === 'dm')
+      throw new TeamError(409, 'dm_fixed', 'DM cannot be deleted');
+    if (channel.name === 'geral')
+      throw new TeamError(
+        409,
+        'default_channel',
+        'The default channel cannot be deleted',
+      );
+    await tx
+      .update(schema.channels)
+      .set({ deletedAt: new Date() })
+      .where(eq(schema.channels.id, channelId));
+  });
 }

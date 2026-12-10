@@ -145,7 +145,7 @@ export type RoutineCreate = {
   createdByMemberId: string; scheduleKind: 'cron' | 'webhook' | 'app_event'; cronExpression?: string | null;
   destinationChannelId?: string | null; taskTitle: string; taskDescription?: string; taskCriteria: string[];
   assignee: { kind: 'agent' | 'team'; id: string }; followUp?: 'live' | 'checkups' | 'result_only';
-  followUpInterval?: 5 | 15 | 30 | 60; dailyLimit?: number;
+  followUpInterval?: 5 | 15 | 30 | 60; channelDisplay?: 'running' | 'done' | 'message' | 'hidden'; dailyLimit?: number;
   eventFilter?: RoutineEventFilter;
 };
 
@@ -193,6 +193,7 @@ async function dispatchRoutineRun(
       eventDepth: context.eventDepth ?? run.eventDepth,
       ...(context.eventContext !== undefined ? { eventContext: context.eventContext } : {}),
       followUp: routine.followUp as 'live' | 'checkups' | 'result_only', followUpInterval: routine.followUpInterval as 5 | 15 | 30 | 60,
+      channelDisplay: routine.channelDisplay as 'running' | 'done' | 'message' | 'hidden',
     })).id;
   } catch (error) {
     const [committedTask] = await deps.db.select({ id: schema.tasks.id }).from(schema.tasks).where(eq(schema.tasks.routineRunId, run.id));
@@ -260,6 +261,7 @@ export async function dispatchWebhookDelivery(
         assignee: { kind: routine.assigneeKind as 'agent' | 'team', id: routine.assigneeAgentId ?? routine.assigneeTeamId! },
         followUp: routine.followUp as 'live' | 'checkups' | 'result_only',
         followUpInterval: routine.followUpInterval as 5 | 15 | 30 | 60,
+        channelDisplay: routine.channelDisplay as 'running' | 'done' | 'message' | 'hidden',
         originKind: 'webhook', originId: delivery.id, routineRunId: run.id,
         eventDepth: run.eventDepth, eventContext: payload.eventContext,
       })).id;
@@ -329,6 +331,8 @@ export async function createRoutine(db: Db, input: RoutineCreate, now = new Date
     throw new EngineError('ValidationError', 'Daily limit must be 1–1000');
   if (input.followUpInterval !== undefined && ![5, 15, 30, 60].includes(input.followUpInterval))
     throw new EngineError('ValidationError', 'Invalid follow-up interval');
+  if (input.channelDisplay !== undefined && !['running', 'done', 'message', 'hidden'].includes(input.channelDisplay))
+    throw new EngineError('ValidationError', 'Invalid channel display');
   if (input.followUp !== undefined && !['live', 'checkups', 'result_only'].includes(input.followUp))
     throw new EngineError('ValidationError', 'Invalid follow-up mode');
   const [creator] = await db.select({ orgId: schema.members.orgId, role: schema.members.role, timezone: schema.organizations.timezone })
@@ -365,7 +369,7 @@ export async function createRoutine(db: Db, input: RoutineCreate, now = new Date
     eventFilter: input.eventFilter ?? {},
     assigneeKind: input.assignee.kind, assigneeAgentId: input.assignee.kind === 'agent' ? input.assignee.id : null,
     assigneeTeamId: input.assignee.kind === 'team' ? input.assignee.id : null, followUp: input.followUp ?? 'live',
-    followUpInterval: input.followUpInterval ?? 15, dailyLimit: input.dailyLimit ?? 24,
+    followUpInterval: input.followUpInterval ?? 15, channelDisplay: input.channelDisplay ?? 'hidden', dailyLimit: input.dailyLimit ?? 24,
     ...(input.secretCiphertext ? { secretCiphertext: input.secretCiphertext } : {}),
     nextRunAt,
   }).returning();
@@ -712,7 +716,7 @@ export async function pauseRoutine(db: Db, orgId: string, routineId: string) {
 export async function listRoutines(db: Db, orgId: string) {
   return db.select().from(schema.routines).where(and(eq(schema.routines.orgId, orgId), isNull(schema.routines.deletedAt))).orderBy(schema.routines.createdAt);
 }
-export async function updateRoutine(db: Db, orgId: string, routineId: string, patch: Partial<Pick<RoutineCreate, 'name' | 'cronExpression' | 'destinationChannelId' | 'taskTitle' | 'taskDescription' | 'taskCriteria' | 'assignee' | 'followUp' | 'followUpInterval' | 'dailyLimit' | 'eventFilter'>>, now = new Date()) {
+export async function updateRoutine(db: Db, orgId: string, routineId: string, patch: Partial<Pick<RoutineCreate, 'name' | 'cronExpression' | 'destinationChannelId' | 'taskTitle' | 'taskDescription' | 'taskCriteria' | 'assignee' | 'followUp' | 'followUpInterval' | 'channelDisplay' | 'dailyLimit' | 'eventFilter'>>, now = new Date()) {
   if (!Object.keys(patch).length) throw new EngineError('ValidationError', 'At least one routine field is required');
   return db.transaction(async (tx) => {
     const [current] = await tx.select().from(schema.routines).where(and(eq(schema.routines.id, routineId), eq(schema.routines.orgId, orgId), isNull(schema.routines.deletedAt))).for('update');
@@ -737,6 +741,7 @@ export async function updateRoutine(db: Db, orgId: string, routineId: string, pa
     if (patch.taskDescription !== undefined && patch.taskDescription.length > 20_000) throw new EngineError('ValidationError', 'Task description is too long');
     if (patch.followUpInterval !== undefined && ![5, 15, 30, 60].includes(patch.followUpInterval)) throw new EngineError('ValidationError', 'Invalid follow-up interval');
     if (patch.followUp !== undefined && !['live', 'checkups', 'result_only'].includes(patch.followUp)) throw new EngineError('ValidationError', 'Invalid follow-up mode');
+    if (patch.channelDisplay !== undefined && !['running', 'done', 'message', 'hidden'].includes(patch.channelDisplay)) throw new EngineError('ValidationError', 'Invalid channel display');
     if (assignee) {
       const rows = assignee.kind === 'agent'
         ? await tx.select({ id: schema.agents.id }).from(schema.agents).where(and(eq(schema.agents.id, assignee.id), eq(schema.agents.orgId, orgId), isNull(schema.agents.deletedAt)))
@@ -754,6 +759,7 @@ export async function updateRoutine(db: Db, orgId: string, routineId: string, pa
       ...(patch.taskCriteria ? { taskCriteria: patch.taskCriteria.map((value) => value.trim()) } : {}),
       ...(assignee ? { assigneeKind: assignee.kind, assigneeAgentId: assignee.kind === 'agent' ? assignee.id : null, assigneeTeamId: assignee.kind === 'team' ? assignee.id : null } : {}),
       ...(patch.followUp ? { followUp: patch.followUp } : {}), ...(patch.followUpInterval ? { followUpInterval: patch.followUpInterval } : {}),
+      ...(patch.channelDisplay ? { channelDisplay: patch.channelDisplay } : {}),
       ...(patch.dailyLimit !== undefined ? { dailyLimit: patch.dailyLimit } : {}), ...(patch.cronExpression !== undefined && current.scheduleKind === 'cron' ? { nextRunAt } : {}), updatedAt: now,
       ...(patch.eventFilter !== undefined ? { eventFilter: patch.eventFilter } : {}),
     }).where(and(eq(schema.routines.id, routineId), eq(schema.routines.orgId, orgId), isNull(schema.routines.deletedAt))).returning();

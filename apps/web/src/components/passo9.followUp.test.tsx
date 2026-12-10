@@ -190,10 +190,14 @@ describe('A19 · acompanhamento na tarefa', () => {
     fireEvent.change(screen.getByLabelText(T('taskCriterionN', { n: 1 })), {
       target: { value: 'ok' },
     });
+    fireEvent.click(screen.getByRole('button', { name: T('taskWizNext') }));
+    fireEvent.click(screen.getByRole('button', { name: T('taskWizNext') }));
     return onSubmit;
   };
-  const submit = () =>
+  const submit = () => {
+    fireEvent.click(screen.getByRole('button', { name: T('taskWizNext') }));
     fireEvent.click(screen.getByRole('button', { name: T('taskCreate') }));
+  };
 
   it('padrão: não envia followUp (vale o do responsável)', async () => {
     const onSubmit = mount();

@@ -172,6 +172,15 @@ const ptBR = {
   agentStepIdentity: 'Identidade',
   agentStepLook: 'Aparência',
   agentStepBrain: 'Cérebro',
+  agentWizTitle_0: 'Quem é o agente',
+  agentWizHelp_0:
+    'Nome e identificador (@handle) aparecem no chat e nas menções. Descreva o papel e as instruções de comportamento.',
+  agentWizTitle_1: 'Como ele aparece',
+  agentWizHelp_1:
+    'Monte o avatar. A prévia ao lado mostra como ele aparece no chat e na lista.',
+  agentWizTitle_2: 'Cérebro e time',
+  agentWizHelp_2:
+    'Escolha o modelo e o esforço padrão, e se ele entra em algum time.',
   agentSteps: 'Etapas',
   agentNext: 'Próximo →',
   agentBack: '← Voltar',
@@ -250,6 +259,17 @@ const ptBR = {
   teamMembersField: 'Membros',
   teamCreate: 'Criar time',
   teamNewTitle: 'Novo time',
+  teamWizName_0: 'Identidade',
+  teamWizName_1: 'Membros',
+  teamWizName_2: 'Tipo e ambiente',
+  teamWizTitle_0: 'Qual é o time',
+  teamWizHelp_0:
+    'Dê um nome e uma descrição curta. O líder coordena o trabalho e entra como membro.',
+  teamWizTitle_1: 'Quem trabalha nele',
+  teamWizHelp_1: 'Escolha os agentes do time. O líder sempre entra.',
+  teamWizTitle_2: 'Tipo e ambiente',
+  teamWizHelp_2:
+    'Time geral conversa e organiza trabalho. Time de desenvolvimento também recebe um repositório.',
   teamCreated: 'Time {{name}} criado',
   teamSaved: 'Time salvo',
   teamNeedsAgents: 'Crie um agente antes de criar um time.',
@@ -433,6 +453,15 @@ const enUS: typeof ptBR = {
   agentStepIdentity: 'Identity',
   agentStepLook: 'Look',
   agentStepBrain: 'Brain',
+  agentWizTitle_0: 'Who the agent is',
+  agentWizHelp_0:
+    'Name and handle (@handle) show up in the chat and in mentions. Describe the role and behavior instructions.',
+  agentWizTitle_1: 'How it looks',
+  agentWizHelp_1:
+    'Build the avatar. The preview beside it shows how the agent appears in chat and in the list.',
+  agentWizTitle_2: 'Brain and team',
+  agentWizHelp_2:
+    'Pick the default model and effort, and whether it joins a team.',
   agentSteps: 'Steps',
   agentNext: 'Next →',
   agentBack: '← Back',
@@ -509,6 +538,17 @@ const enUS: typeof ptBR = {
   teamMembersField: 'Members',
   teamCreate: 'Create team',
   teamNewTitle: 'New team',
+  teamWizName_0: 'Identity',
+  teamWizName_1: 'Members',
+  teamWizName_2: 'Type and setup',
+  teamWizTitle_0: 'What is the team',
+  teamWizHelp_0:
+    'Give it a name and a short description. The leader coordinates the work and joins as a member.',
+  teamWizTitle_1: 'Who works on it',
+  teamWizHelp_1: 'Pick the team agents. The leader always joins.',
+  teamWizTitle_2: 'Type and setup',
+  teamWizHelp_2:
+    'A general team talks and organizes work. A dev team also gets a repository.',
   teamCreated: 'Team {{name}} created',
   teamSaved: 'Team saved',
   teamNeedsAgents: 'Create an agent before creating a team.',

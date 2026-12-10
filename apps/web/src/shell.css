@@ -37,6 +37,12 @@ body,
   background: var(--ay-bg);
   transition: grid-template-columns var(--ay-dur-panel) var(--ay-ease-out);
 }
+/* clip não aceita scroll programático (scrollIntoView etc. não deslocam a folha) */
+@supports (overflow: clip) {
+  .ay-sheet {
+    overflow: clip;
+  }
+}
 .ay-app[data-panel="true"] .ay-sheet {
   --pw: var(--ay-panel-w);
 }
@@ -45,6 +51,7 @@ body,
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  overflow: clip;
   animation: ay-page-in var(--ay-dur-page) var(--ay-ease-out) both;
 }
 @keyframes ay-page-in {
@@ -90,7 +97,8 @@ body,
   min-height: 0;
   overflow-y: auto;
   padding: 20px 0 8px;
-  scroll-behavior: smooth;
+  /* sem rolagem suave: ela faz o fim "fugir" a cada mudança de altura */
+  scroll-behavior: auto;
 }
 .ay-scroll::-webkit-scrollbar,
 .ay-panel-body::-webkit-scrollbar,
@@ -256,7 +264,10 @@ body,
 
 /* ===== Lateral (estilo Slack) ===== */
 .ay-sb-top {
+  --ay-rail-top-h: 83px;
   height: var(--ay-header-h);
+  overflow: hidden;
+  transition: height var(--ay-dur-rail) var(--ay-ease-out);
   flex: none;
   display: flex;
   align-items: center;
@@ -327,6 +338,7 @@ body,
 }
 .ay-sec-toggle {
   flex: 1;
+  min-width: 28px;
   min-height: 28px;
   display: flex;
   align-items: center;
@@ -347,7 +359,11 @@ body,
 }
 .ay-sec .chev {
   transition: transform var(--ay-dur-slow) var(--ay-ease-out);
-  font-size: 9px;
+  font-size: 11px;
+  display: inline-grid;
+  place-items: center;
+  min-width: 14px;
+  min-height: 14px;
 }
 .ay-sec[data-open="false"] .chev {
   transform: rotate(-90deg);
@@ -579,6 +595,20 @@ body,
 .ay-app[data-rail="true"] .ay-sec .add,
 .ay-app[data-rail="true"] .ay-sb-foot .me {
   display: none;
+  opacity: 0;
+}
+/* rótulos: somem com fade e só saem do layout ao fim da animação da largura (e voltam com fade) */
+.ay-sb .lbl,
+.ay-sb .ws,
+.ay-sb .ay-sb-search kbd,
+.ay-sb .ay-sec-toggle span:not(.chev),
+.ay-sb .ay-sb-foot .me {
+  transition:
+    opacity var(--ay-dur) var(--ay-ease),
+    display var(--ay-dur-rail) allow-discrete;
+  @starting-style {
+    opacity: 0;
+  }
 }
 .ay-app[data-rail="true"] .ay-it,
 .ay-app[data-rail="true"] .ay-sb-search {
@@ -588,8 +618,7 @@ body,
 .ay-app[data-rail="true"] .ay-sb-top {
   flex-direction: column;
   justify-content: center;
-  height: auto;
-  min-height: var(--ay-header-h);
+  height: var(--ay-rail-top-h);
   padding: 8px 0;
   gap: 4px;
 }
@@ -707,24 +736,18 @@ body,
   padding: 0 11px;
   white-space: nowrap;
 }
-.ay-seg.sc .ay-seg-thumb {
-  left: 0;
-  width: var(--tw, 0);
-  transform: translateX(var(--tx, 0));
-  transition:
-    transform 280ms var(--ay-ease-out),
-    width 280ms var(--ay-ease-out);
-}
 .ay-seg-thumb {
   position: absolute;
   top: 2px;
   bottom: 2px;
-  left: 2px;
-  width: calc((100% - 4px - (var(--n) - 1) * 2px) / var(--n));
+  left: 0;
+  width: var(--tw, 0);
   background: var(--ay-surface-3);
   border-radius: 8px;
-  transform: translateX(calc(var(--i) * (100% + 2px)));
-  transition: transform 280ms var(--ay-ease-out);
+  transform: translateX(var(--tx, 0));
+  transition:
+    transform 280ms var(--ay-ease-out),
+    width 280ms var(--ay-ease-out);
 }
 .ay-k {
   color: var(--ay-fg-subtle);
@@ -1521,6 +1544,17 @@ body,
   }
   .ay-chead {
     padding: 0 12px;
+    gap: 8px;
+  }
+  .ay-chead .meta {
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .ay-chead .ay-btn {
+    white-space: nowrap;
+    flex-shrink: 0;
   }
   .ay-col {
     padding: 0 14px;
@@ -1535,6 +1569,36 @@ body,
   .ay-scrim .ay-modal.wide {
     width: 100vw;
     border-radius: 18px 18px 0 0;
+    /* ancorado na base: a sombra sobe, não desce para fora da tela */
+    box-shadow: 0 -16px 48px -16px rgba(0, 0, 0, 0.7);
+  }
+  .ay-sidepanel {
+    border-left: 0;
+  }
+  .ay-app[data-drawer="true"] .ay-sb {
+    box-shadow: 14px 0 40px -14px rgba(0, 0, 0, 0.55);
+  }
+  .ay-seg button {
+    min-height: 32px;
+  }
+  .ay-chead.ay-chead-agents h2 {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .ay-chead.ay-chead-agents .ay-seg {
+    min-width: 0;
+    flex: 0 1 auto;
+  }
+  .ay-chead.ay-chead-agents .ay-seg button {
+    padding: 0 10px;
+  }
+  .ay-chead.ay-chead-agents .ay-btn {
+    white-space: nowrap;
+    flex-shrink: 0;
   }
   .ay-activity {
     padding-left: 14px;
@@ -1680,7 +1744,7 @@ body,
 }
 .ay-activity-dd > summary::before {
   content: "▸";
-  font-size: 10px;
+  font-size: 11px;
   transition: transform var(--ay-dur) var(--ay-ease-out);
 }
 .ay-activity-dd[open] > summary::before {
@@ -1727,5 +1791,73 @@ body,
 @media (prefers-reduced-motion: reduce) {
   .ay-activity-dd > summary::before {
     transition: none;
+  }
+}
+
+/* ===== Modal de formulário simples (ui/FormDialog) ===== */
+.ay-form-dialog {
+  gap: 14px;
+}
+.ay-form-lead {
+  margin: 0;
+  color: var(--ay-fg-muted);
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+.ay-form-error {
+  padding: 10px 12px;
+  border-radius: 10px;
+  color: var(--ay-danger);
+  background: color-mix(in srgb, var(--ay-danger) 10%, transparent);
+  font-size: 0.875rem;
+}
+.ay-form-footer {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 10px;
+  margin-top: 4px;
+  padding-top: 14px;
+  border-top: 1px solid var(--ay-line);
+}
+.ay-form-footer > .ay-btn:first-child {
+  margin-right: auto;
+}
+/* Resumo da etapa "Revisar" dos modais de conexão (MCP e CLI). */
+.ay-review {
+  display: grid;
+  grid-template-columns: minmax(120px, 0.4fr) 1fr;
+  gap: 10px 16px;
+  margin: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--ay-line);
+  border-radius: 12px;
+  background: var(--ay-surface-2, transparent);
+}
+.ay-review dt {
+  color: var(--ay-muted);
+  font-size: 0.875rem;
+}
+.ay-review dd {
+  margin: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 767px) {
+  .ay-review {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+  .ay-review dt {
+    margin-top: 8px;
+  }
+}
+@media (max-width: 767px) {
+  .ay-form-footer {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+  .ay-form-footer > .ay-btn:first-child {
+    margin-right: 0;
   }
 }

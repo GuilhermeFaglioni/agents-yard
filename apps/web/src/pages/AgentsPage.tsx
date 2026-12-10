@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { getRouteApi, useNavigate } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { AgentInput, ChatApi } from '../chat/api';
+import type { AgentInput, AgentPatch, ChatApi } from '../chat/api';
 import type { Realtime } from '../chat/realtime';
 import type { AgentDTO, TeamDTO } from '../chat/types';
 import { AgentCard, TeamCard } from '../components/AgentCards';
@@ -308,7 +308,7 @@ export function AgentsView({
     select(agent.id);
   };
 
-  const saveAgent = async (input: Partial<AgentInput>) => {
+  const saveAgent = async (input: AgentPatch) => {
     if (!agent) return;
     setAgentError(null);
     try {
@@ -350,7 +350,7 @@ export function AgentsView({
 
   return (
     <>
-      <header className="ay-chead">
+      <header className="ay-chead ay-chead-agents">
         <h2>{t('agentsAndTeams')}</h2>
         <SegmentedControl
           idPrefix="agents-tab"

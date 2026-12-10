@@ -258,15 +258,19 @@ describe('adicionar MCP', () => {
     ).toBeTruthy();
     expect(within(dlg).getAllByText('🔒').length).toBeGreaterThan(0);
     fireEvent.click(within(dlg).getByLabelText(new RegExp(T('connAuthToken'))));
-    const ok = within(dlg).getByRole('button', {
-      name: T('connAddWithToken'),
-    }) as HTMLButtonElement;
-    expect(ok.disabled).toBe(true);
+    fireEvent.click(
+      within(dlg).getByRole('button', { name: T('connWizNext') }),
+    );
+    expect(within(dlg).getByText(T('connWizCredBlocked'))).toBeTruthy();
     fireEvent.change(within(dlg).getByLabelText(/GITHUB_PAT/), {
       target: { value: 'ghp_x' },
     });
-    expect(ok.disabled).toBe(false);
-    fireEvent.click(ok);
+    fireEvent.click(
+      within(dlg).getByRole('button', { name: T('connWizNext') }),
+    );
+    fireEvent.click(
+      within(dlg).getByRole('button', { name: T('connAddWithToken') }),
+    );
     await waitFor(() => expect(install).toHaveBeenCalled());
     expect(install.mock.calls[0]?.slice(1)).toEqual([
       'github-mcp',
@@ -283,6 +287,9 @@ describe('adicionar MCP', () => {
       within(await cardOf('github-mcp')).getByText(T('connActAdd')),
     );
     const dlg = await screen.findByRole('dialog');
+    fireEvent.click(
+      within(dlg).getByRole('button', { name: T('connWizNext') }),
+    );
     fireEvent.click(
       within(dlg).getByRole('button', {
         name: T('connAddOauth', { name: 'GitHub' }),
@@ -301,6 +308,9 @@ describe('adicionar MCP', () => {
     );
     const dlg = await screen.findByRole('dialog');
     expect(within(dlg).getByText(T('connOptional'))).toBeTruthy();
+    fireEvent.click(
+      within(dlg).getByRole('button', { name: T('connWizNext') }),
+    );
     fireEvent.click(within(dlg).getByRole('button', { name: T('connActAdd') }));
     await waitFor(() => expect(install).toHaveBeenCalled());
     expect(install.mock.calls[0]?.slice(1)).toEqual([
@@ -359,17 +369,26 @@ describe('adicionar CLI (3 passos)', () => {
     const dlg = await screen.findByRole('dialog');
     expect(within(dlg).queryByText(T('connGitStrip'))).toBeNull();
     fireEvent.click(
+      within(dlg).getByRole('button', { name: T('connWizNext') }),
+    );
+    fireEvent.click(
       within(dlg).getByRole('radio', { name: new RegExp(T('connCredToken')) }),
     );
-    const ok = within(dlg).getByRole('button', {
-      name: T('connAddCmd', { command: 'vercel' }),
-    }) as HTMLButtonElement;
-    expect(ok.disabled).toBe(true);
+    fireEvent.click(
+      within(dlg).getByRole('button', { name: T('connWizNext') }),
+    );
+    expect(within(dlg).getByText(T('connWizCredBlocked'))).toBeTruthy();
     fireEvent.change(within(dlg).getByLabelText(/VERCEL_TOKEN/), {
       target: { value: 'tok' },
     });
-    expect(ok.disabled).toBe(false);
-    fireEvent.click(ok);
+    fireEvent.click(
+      within(dlg).getByRole('button', { name: T('connWizNext') }),
+    );
+    fireEvent.click(
+      within(dlg).getByRole('button', {
+        name: T('connAddCmd', { command: 'vercel' }),
+      }),
+    );
     await waitFor(() => expect(install).toHaveBeenCalled());
     expect(install.mock.calls[0]?.slice(1)).toEqual([
       'vercel',
@@ -382,11 +401,17 @@ describe('adicionar CLI (3 passos)', () => {
     view(api);
     fireEvent.click(within(await cardOf('gh')).getByText(T('connActAdd')));
     const dlg = await screen.findByRole('dialog');
-    expect(within(dlg).getByText(T('connGitStrip'))).toBeTruthy();
+    fireEvent.click(
+      within(dlg).getByRole('button', { name: T('connWizNext') }),
+    );
     fireEvent.click(
       within(dlg).getByRole('radio', { name: new RegExp(T('connCredLogin')) }),
     );
     expect(within(dlg).getByText('gh auth login')).toBeTruthy();
+    fireEvent.click(
+      within(dlg).getByRole('button', { name: T('connWizNext') }),
+    );
+    expect(within(dlg).getByText(T('connGitStrip'))).toBeTruthy();
     fireEvent.click(
       within(dlg).getByRole('button', {
         name: T('connAddCmd', { command: 'gh' }),

@@ -25,8 +25,10 @@ import { SegmentedControl } from '../ui/SegmentedControl';
 import { Switch } from '../ui/Switch';
 import { Tag } from '../ui/Tag';
 import { useToast } from '../ui/Toast';
+import { ReviewRows } from './ReviewRows';
 import { draftSig, EditPanel } from './settings/parts';
 import { TrustedUnlinkedStrip } from './TrustedUnlinked';
+import { Wizard, type WizardStep } from './Wizard';
 
 let rowSeq = 0;
 export const newRow = (over: Partial<SecretRow> = {}): SecretRow => ({
@@ -577,6 +579,19 @@ export function NewMcpModal({
   const [nameTaken, setNameTaken] = useState(false);
   const [busy, setBusy] = useState(false);
   const oauth = draft.transport === 'http' && draft.auth === 'oauth';
+  const [step, setStep] = useState(0);
+  const stepRef = useRef<HTMLElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const last = step === 1;
+  /** Avançar para a revisão exige a etapa Configurar válida. */
+  const go = (to: number) => {
+    if (to > 0) {
+      const e = validateMcpDraft(draft, { editing: false, headerSet: false });
+      setErrors(e);
+      if (Object.keys(e).length) return;
+    }
+    setStep(to);
+  };
   const submit = async () => {
     const e = validateMcpDraft(draft, { editing: false, headerSet: false });
     setErrors(e);
@@ -593,31 +608,91 @@ export function NewMcpModal({
       onClose();
       if (oauth) await connect(created.id);
     } catch (err) {
-      if (err instanceof ApiError && err.code === 'name_taken')
+      if (err instanceof ApiError && err.code === 'name_taken') {
         setNameTaken(true);
-      else toast.push({ tone: 'bad', text: t('mcpSaveFailed') });
+        setStep(0);
+      } else toast.push({ tone: 'bad', text: t('mcpSaveFailed') });
       setBusy(false);
     }
   };
+  const isHttp = draft.transport === 'http';
+  const authName =
+    draft.auth === 'oauth'
+      ? t('mcpAuthOauth')
+      : draft.auth === 'header'
+        ? t('mcpAuthHeader')
+        : t('mcpAuthNone');
+  const rows: [string, string][] = [
+    [t('mcpName'), draft.name.trim() || '—'],
+    [
+      isHttp ? t('mcpUrl') : t('mcpCommand'),
+      (isHttp ? draft.url : draft.command).trim() || '—',
+    ],
+  ];
+  if (isHttp) rows.push([t('mcpAuth'), authName]);
+  const wizSteps: WizardStep[] = [
+    {
+      name: t('connWizStepConfig'),
+      title: t('mcpWizTitle_0'),
+      help: t('mcpWizHelp_0'),
+    },
+    {
+      name: t('connWizStepReview'),
+      title: t('mcpWizTitle_1'),
+      help: t('mcpWizHelp_1'),
+    },
+  ];
+  const modalTitle = title ?? t('mcpNewTitle');
   return (
-    <Modal title={title ?? t('mcpNewTitle')} onClose={onClose} size="wide">
-      {lead}
-      <McpFields
-        draft={draft}
-        onChange={setDraft}
-        errors={errors}
-        nameTaken={nameTaken}
-        editing={false}
-        original={null}
-      />
-      <div className="ay-modal-actions">
-        <Button variant="ghost" onClick={onClose}>
-          {t('cancel')}
-        </Button>
-        <Button variant="primary" loading={busy} onClick={() => void submit()}>
-          {oauth ? t('mcpCreateConnect') : t('mcpCreate')}
-        </Button>
-      </div>
+    <Modal
+      title={modalTitle}
+      onClose={onClose}
+      size="wide"
+      className="ay-modal-wizard"
+    >
+      <Wizard
+        label={modalTitle}
+        steps={wizSteps}
+        step={step}
+        countText={`${t('routineWizStepOf', { n: step + 1, total: wizSteps.length })} · ${wizSteps[step]?.name ?? ''}`}
+        progressLabel={t('connWizSteps')}
+        gotoLabel={(name) => t('routineWizGoto', { name })}
+        onGoto={go}
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (last) void submit();
+          else go(1);
+        }}
+        stepRef={stepRef}
+        scrollRef={scrollRef}
+        busy={busy}
+        last={last}
+        labels={{
+          cancel: t('cancel'),
+          back: t('connWizBack'),
+          next: t('connWizNext'),
+          submit: oauth ? t('mcpCreateConnect') : t('mcpCreate'),
+        }}
+        onCancel={onClose}
+        onBack={() => setStep(0)}
+        onNext={() => go(1)}
+      >
+        {step === 0 ? (
+          <>
+            {lead}
+            <McpFields
+              draft={draft}
+              onChange={setDraft}
+              errors={errors}
+              nameTaken={nameTaken}
+              editing={false}
+              original={null}
+            />
+          </>
+        ) : (
+          <ReviewRows rows={rows} />
+        )}
+      </Wizard>
     </Modal>
   );
 }
@@ -1035,6 +1110,19 @@ export function NewCliModal({
   const [nameTaken, setNameTaken] = useState(false);
   const [busy, setBusy] = useState(false);
   const [check] = useBinaryCheck(api, orgId, ref, draft.command, null);
+  const [step, setStep] = useState(0);
+  const stepRef = useRef<HTMLElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const last = step === 1;
+  /** Avançar para a revisão exige a etapa Configurar válida. */
+  const go = (to: number) => {
+    if (to > 0) {
+      const e = validateCliDraft(draft);
+      setErrors(e);
+      if (Object.keys(e).length) return;
+    }
+    setStep(to);
+  };
   const submit = async () => {
     const e = validateCliDraft(draft);
     setErrors(e);
@@ -1050,30 +1138,79 @@ export function NewCliModal({
       toast.push({ tone: 'ok', text: t('cliCreated', { name: created.name }) });
       onClose();
     } catch (err) {
-      if (err instanceof ApiError && err.code === 'name_taken')
+      if (err instanceof ApiError && err.code === 'name_taken') {
         setNameTaken(true);
-      else toast.push({ tone: 'bad', text: t('cliSaveFailed') });
+        setStep(0);
+      } else toast.push({ tone: 'bad', text: t('cliSaveFailed') });
       setBusy(false);
     }
   };
+  const rows: [string, string][] = [
+    [t('cliName'), draft.name.trim() || '—'],
+    [t('cliCommand'), draft.command.trim() || 'gh'],
+  ];
+  const wizSteps: WizardStep[] = [
+    {
+      name: t('connWizStepConfig'),
+      title: t('cliWizTitle_0'),
+      help: t('cliWizHelp_0'),
+    },
+    {
+      name: t('connWizStepReview'),
+      title: t('cliWizTitle_1'),
+      help: t('cliWizHelp_1'),
+    },
+  ];
+  const modalTitle = title ?? t('cliNewTitle');
   return (
-    <Modal title={title ?? t('cliNewTitle')} onClose={onClose} size="wide">
-      {lead}
-      <CliFields
-        draft={draft}
-        onChange={setDraft}
-        errors={errors}
-        nameTaken={nameTaken}
-        status={<BinaryStatus state={check} refHandle={ref?.handle} />}
-      />
-      <div className="ay-modal-actions">
-        <Button variant="ghost" onClick={onClose}>
-          {t('cancel')}
-        </Button>
-        <Button variant="primary" loading={busy} onClick={() => void submit()}>
-          {t('cliCreate')}
-        </Button>
-      </div>
+    <Modal
+      title={modalTitle}
+      onClose={onClose}
+      size="wide"
+      className="ay-modal-wizard"
+    >
+      <Wizard
+        label={modalTitle}
+        steps={wizSteps}
+        step={step}
+        countText={`${t('routineWizStepOf', { n: step + 1, total: wizSteps.length })} · ${wizSteps[step]?.name ?? ''}`}
+        progressLabel={t('connWizSteps')}
+        gotoLabel={(name) => t('routineWizGoto', { name })}
+        onGoto={go}
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (last) void submit();
+          else go(1);
+        }}
+        stepRef={stepRef}
+        scrollRef={scrollRef}
+        busy={busy}
+        last={last}
+        labels={{
+          cancel: t('cancel'),
+          back: t('connWizBack'),
+          next: t('connWizNext'),
+          submit: t('cliCreate'),
+        }}
+        onCancel={onClose}
+        onBack={() => setStep(0)}
+        onNext={() => go(1)}
+      >
+        {step === 0 ? (
+          <>
+            {lead}
+            <CliFields
+              draft={draft}
+              onChange={setDraft}
+              errors={errors}
+              nameTaken={nameTaken}
+              status={<BinaryStatus state={check} refHandle={ref?.handle} />}
+            />
+          </>
+        ) : (
+          <ReviewRows rows={rows} />
+        )}
+      </Wizard>
     </Modal>
   );
 }

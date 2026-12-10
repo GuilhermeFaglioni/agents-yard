@@ -169,6 +169,24 @@ type Engine = {
     memberId: string,
     input: { name: string; topic?: string },
   ) => Promise<ChannelDTO>;
+  deleteChannel: (orgId: string, channelId: string) => Promise<void>;
+  listAgentCollections: (
+    orgId: string,
+    agentId: string,
+  ) => Promise<
+    { id: string; name: string; fields: unknown[] }[]
+  >;
+  listAgentRecords: (
+    orgId: string,
+    agentId: string,
+    collection: string,
+    limit: number,
+  ) => Promise<unknown[]>;
+  deleteAgentRecord: (
+    orgId: string,
+    agentId: string,
+    recordId: string,
+  ) => Promise<{ id: string }>;
   updateChannel: (
     orgId: string,
     channelId: string,
@@ -214,6 +232,7 @@ type Engine = {
     reminderOffsetMinutes?: number;
     followUp?: 'live' | 'checkups' | 'result_only';
     followUpInterval?: 5 | 15 | 30 | 60;
+  channelDisplay?: 'running' | 'done' | 'message' | 'hidden';
     originKind?: 'manual' | 'routine' | 'webhook' | 'app_event' | 'agent';
     originId?: string | null;
     routineRunId?: string;
@@ -355,6 +374,7 @@ const agentPatchInput = z
     defaultFollowUpInterval: z
       .union([z.literal(5), z.literal(15), z.literal(30), z.literal(60)])
       .optional(),
+    yolo: z.boolean().optional(),
   })
   .strict()
   .refine((patch) => Object.keys(patch).length > 0);
@@ -455,6 +475,7 @@ const taskCreateInput = z
     reminderOffsetMinutes: z.number().int().min(1).max(10080).optional(),
     followUp: z.enum(['live', 'checkups', 'result_only']).optional(),
     followUpInterval: z.union([z.literal(5), z.literal(15), z.literal(30), z.literal(60)]).optional(),
+    channelDisplay: z.enum(['running', 'done', 'message', 'hidden']).optional(),
     description: z.string().optional(),
     criteria: z.array(z.string()),
     assignee: z
@@ -515,6 +536,7 @@ const taskEditInput = z
     followUpInterval: z
       .union([z.literal(5), z.literal(15), z.literal(30), z.literal(60)])
       .optional(),
+    channelDisplay: z.enum(['running', 'done', 'message', 'hidden']).optional(),
   })
   .strict()
   .refine((patch) => Object.keys(patch).length > 0);
@@ -540,6 +562,7 @@ const routineCreateInput = z.object({
   assignee: z.object({ kind: z.enum(['agent', 'team']), id: z.string().min(1) }).strict(),
   followUp: z.enum(['live', 'checkups', 'result_only']).optional(),
   followUpInterval: z.union([z.literal(5), z.literal(15), z.literal(30), z.literal(60)]).optional(),
+  channelDisplay: z.enum(['running', 'done', 'message', 'hidden']).optional(),
   dailyLimit: z.number().int().min(1).max(1000).optional(),
   eventFilter: routineEventFilterInput.optional(),
 }).strict();
@@ -944,6 +967,15 @@ export function createApp({
       const bodylessChannelMemberDelete =
         c.req.method === 'DELETE' &&
         /\/channels\/[^/]+\/members\/[^/]+\/[^/]+$/.test(c.req.path);
+      const bodylessAgentDelete =
+        c.req.method === 'DELETE' &&
+        /^\/api\/orgs\/[^/]+\/agents\/[^/]+$/.test(c.req.path);
+      const bodylessRecordDelete =
+        c.req.method === 'DELETE' &&
+        /^\/api\/orgs\/[^/]+\/agents\/[^/]+\/records\/[^/]+$/.test(c.req.path);
+      const bodylessChannelDelete =
+        c.req.method === 'DELETE' &&
+        /^\/api\/orgs\/[^/]+\/channels\/[^/]+$/.test(c.req.path);
       const bodylessFileDelete =
         c.req.method === 'DELETE' && /\/files$/.test(c.req.path);
       const bodylessMcpConnect =
@@ -969,6 +1001,9 @@ export function createApp({
         !bodylessTeamDelete &&
         !bodylessChannelMemberDelete &&
         !bodylessFileDelete &&
+        !bodylessAgentDelete &&
+        !bodylessChannelDelete &&
+        !bodylessRecordDelete &&
         !bodylessMcpConnect &&
         !bodylessSkillDelete &&
         !multipartSkillImport
@@ -1644,6 +1679,13 @@ export function createApp({
     });
     return c.json({ channel });
   });
+  app.delete('/api/orgs/:orgId/channels/:channelId', async (c) => {
+    const { orgId, channelId } = c.req.param();
+    await requireOwner(orgId, c.get('session').user.id);
+    await engine.deleteChannel(orgId, channelId);
+    await publishTeamEvent({ type: 'channel.updated', orgId, channelId });
+    return c.body(null, 204);
+  });
   app.post('/api/orgs/:orgId/channels/:channelId/members', async (c) => {
     const { orgId, channelId } = c.req.param();
     await requireChannel(orgId, channelId, c.get('session').user.id);
@@ -2056,6 +2098,7 @@ export function createApp({
       ...(body.data.reminderOffsetMinutes !== undefined ? { reminderOffsetMinutes: body.data.reminderOffsetMinutes } : {}),
       ...(body.data.followUp ? { followUp: body.data.followUp } : {}),
       ...(body.data.followUpInterval ? { followUpInterval: body.data.followUpInterval } : {}),
+      ...(body.data.channelDisplay ? { channelDisplay: body.data.channelDisplay } : {}),
       ...(body.data.originChannelId
         ? { originChannelId: body.data.originChannelId }
         : {}),
@@ -2087,6 +2130,9 @@ export function createApp({
         : {}),
       ...(body.data.followUpInterval !== undefined
         ? { followUpInterval: body.data.followUpInterval }
+        : {}),
+      ...(body.data.channelDisplay !== undefined
+        ? { channelDisplay: body.data.channelDisplay }
         : {}),
     });
     return c.json({ task }, 201);
@@ -2188,6 +2234,9 @@ export function createApp({
           : {}),
         ...(body.data.followUpInterval !== undefined
           ? { followUpInterval: body.data.followUpInterval }
+          : {}),
+        ...(body.data.channelDisplay !== undefined
+          ? { channelDisplay: body.data.channelDisplay }
           : {}),
       },
     });
@@ -2655,6 +2704,37 @@ export function createApp({
     });
     return c.json({ approval });
   });
+  // Registros estruturados (docs/specs/registros-por-agente R9): só o dono lê e apaga.
+  app.get('/api/orgs/:orgId/agents/:agentId/collections', async (c) => {
+    const { orgId, agentId } = c.req.param();
+    await requireOwner(orgId, c.get('session').user.id);
+    return c.json({
+      collections: await engine.listAgentCollections(orgId, agentId),
+    });
+  });
+  app.get(
+    '/api/orgs/:orgId/agents/:agentId/collections/:name/records',
+    async (c) => {
+      const { orgId, agentId, name } = c.req.param();
+      await requireOwner(orgId, c.get('session').user.id);
+      const requested = Number(c.req.query('limit') ?? 200);
+      const limit = Number.isInteger(requested)
+        ? Math.min(200, Math.max(1, requested))
+        : 200;
+      return c.json({
+        records: await engine.listAgentRecords(orgId, agentId, name, limit),
+      });
+    },
+  );
+  app.delete(
+    '/api/orgs/:orgId/agents/:agentId/records/:recordId',
+    async (c) => {
+      const { orgId, agentId, recordId } = c.req.param();
+      await requireOwner(orgId, c.get('session').user.id);
+      await engine.deleteAgentRecord(orgId, agentId, recordId);
+      return c.body(null, 204);
+    },
+  );
   app.get('/api/orgs/:orgId/agents/:agentId/rules', async (c) => {
     const orgId = c.req.param('orgId');
     const agentId = c.req.param('agentId');

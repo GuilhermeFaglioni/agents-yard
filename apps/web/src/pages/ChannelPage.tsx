@@ -363,6 +363,13 @@ export function ChannelView({
       toast.push({ tone: 'bad', text: t('errGeneric') });
     }
   };
+  const navigateTo = useNavigate();
+  const removeChannel = () =>
+    guard(async () => {
+      await api.deleteChannel(orgId, channelId);
+      await qc.invalidateQueries({ queryKey: ['channels', orgId] });
+      void navigateTo({ to: '/' });
+    });
   const patch = (p: ChannelPatch) =>
     guard(async () =>
       applyTeamEvent(qc, orgId, {
@@ -851,6 +858,7 @@ export function ChannelView({
               onRemoveAgent={removeAgent}
               onAddPerson={addPerson}
               onRemovePerson={removePerson}
+              onDelete={isOwner ? removeChannel : undefined}
             />
           ) : null}
         </SidePanel>

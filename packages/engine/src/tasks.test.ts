@@ -68,6 +68,36 @@ it('keeps a committed task when post-commit event publishing fails', async () =>
   }
 });
 
+it('exibição no canal: tarefa do agente no chat aparece por padrão; manual fica oculta; o modo escolhido vale', async () => {
+  const fixture = await createEngineFixture();
+  fixtures.push(fixture);
+  const fromChat = await fixture.engine.createTask({
+    orgId: fixture.orgId,
+    author: { kind: 'agent', agentId: fixture.outsiderAgentId },
+    title: 'Criada pelo agente',
+    criteria: ['Feito'],
+    assignee: { kind: 'agent', id: fixture.yardieId },
+  });
+  expect(fromChat.channelDisplay).toBe('running');
+  const manual = await fixture.engine.createTask({
+    orgId: fixture.orgId,
+    author: { kind: 'member', memberId: fixture.memberId },
+    title: 'Criada à mão',
+    criteria: ['Feito'],
+    assignee: { kind: 'agent', id: fixture.yardieId },
+  });
+  expect(manual.channelDisplay).toBe('hidden');
+  const chosen = await fixture.engine.createTask({
+    orgId: fixture.orgId,
+    author: { kind: 'member', memberId: fixture.memberId },
+    title: 'Mensagem de conclusão',
+    criteria: ['Feito'],
+    assignee: { kind: 'agent', id: fixture.yardieId },
+    channelDisplay: 'message',
+  });
+  expect(chosen.channelDisplay).toBe('message');
+});
+
 it('selects a verifier outside the assignee chain and uses human review when none exists', async () => {
   const fixture = await createEngineFixture();
   fixtures.push(fixture);
@@ -2010,6 +2040,7 @@ it('adds one root task card and notifies the human creator on done, blocked, and
   const done = await fixture.engine.createTask({
     orgId: fixture.orgId,
     originChannelId: fixture.channelId,
+    channelDisplay: 'done',
     author: { kind: 'member', memberId: fixture.memberId },
     title: 'Done root',
     criteria: ['Done criterion'],
@@ -2029,6 +2060,7 @@ it('adds one root task card and notifies the human creator on done, blocked, and
   const blocked = await fixture.engine.createTask({
     orgId: fixture.orgId,
     originChannelId: fixture.channelId,
+    channelDisplay: 'done',
     author: { kind: 'member', memberId: fixture.memberId },
     title: 'Blocked root',
     criteria: ['Blocked criterion'],
@@ -2064,6 +2096,7 @@ it('adds one root task card and notifies the human creator on done, blocked, and
   const canceled = await fixture.engine.createTask({
     orgId: fixture.orgId,
     originChannelId: fixture.channelId,
+    channelDisplay: 'done',
     author: { kind: 'member', memberId: fixture.memberId },
     title: 'Canceled root',
     criteria: ['Canceled criterion'],
@@ -2159,6 +2192,7 @@ it('publishes the approved root task card and notification after committing the 
   const task = await fixture.engine.createTask({
     orgId: fixture.orgId,
     originChannelId: fixture.channelId,
+    channelDisplay: 'done',
     author: { kind: 'member', memberId: fixture.memberId },
     title: 'Approved root',
     criteria: ['Approval is committed'],

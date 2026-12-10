@@ -9,6 +9,7 @@ import {
   topicPatch,
 } from '../team/settings';
 import { chiefOptions } from '../team/validate';
+import { Button } from '../ui/Button';
 import { Switch } from '../ui/Switch';
 
 /** Aba "Configurar" do painel do canal (§7): tópico, membros, chefe e "Agentes respondem sempre". */
@@ -23,6 +24,7 @@ export function ChannelSettings({
   onRemoveAgent,
   onAddPerson,
   onRemovePerson,
+  onDelete,
 }: {
   channel: ChannelDTO;
   people: { id: string; name: string }[];
@@ -35,6 +37,8 @@ export function ChannelSettings({
   onRemoveAgent: (agentId: string) => Promise<unknown>;
   onAddPerson?: (id: string) => Promise<unknown>;
   onRemovePerson?: (id: string) => Promise<unknown>;
+  /** Só o dono vê a exclusão; o pai confirma e navega para fora do canal. */
+  onDelete?: (() => Promise<unknown>) | undefined;
 }) {
   const { t } = useTranslation();
   // null = não editado: o campo acompanha o valor externo (troca de canal, channel.updated)
@@ -43,6 +47,9 @@ export function ChannelSettings({
   const memberIds = memberAgents.map((a) => a.id);
   const chiefs = chiefOptions(allAgents, memberIds);
   const outside = allAgents.filter((a) => !memberIds.includes(a.id));
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const deletable =
+    Boolean(onDelete) && channel.kind === 'channel' && channel.name !== 'geral';
 
   return (
     <div className="ay-settings">
@@ -151,6 +158,30 @@ export function ChannelSettings({
           </li>
         ))}
       </ul>
+      {deletable && onDelete && (
+        <div className="ay-danger-zone">
+          <b>{t('channelDeleteTitle')}</b>
+          <p>{t('channelDeleteHint')}</p>
+          {confirmingDelete ? (
+            <div className="ay-danger-confirm">
+              <p>{t('channelDeleteConfirm', { name: channel.name })}</p>
+              <Button variant="danger" onClick={() => void onDelete()}>
+                {t('channelDeleteYes')}
+              </Button>
+              <Button
+                variant="ghost"
+                onClick={() => setConfirmingDelete(false)}
+              >
+                {t('channelDeleteNo')}
+              </Button>
+            </div>
+          ) : (
+            <Button variant="danger" onClick={() => setConfirmingDelete(true)}>
+              {t('channelDelete')}
+            </Button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

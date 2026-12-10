@@ -25,15 +25,14 @@ import {
 import { presenceFromAgents, trackRuns } from '../shell/presence';
 import { Sidebar } from '../shell/Sidebar';
 import { TaskFeedContext } from '../tasks/feedContext';
-import { applyTaskNotification } from '../tasks/taskNotice';
-import { applyTaskRunsEvent } from '../tasks/taskRuns';
 import { tasksKey } from '../tasks/taskCache';
 import { type TaskFeed, trackTaskFeed } from '../tasks/taskFeed';
+import { applyTaskNotification } from '../tasks/taskNotice';
+import { applyTaskRunsEvent } from '../tasks/taskRuns';
 import { usePendingCount } from '../tasks/usePending';
 import { agentsKey, applyTeamEvent, teamsKey } from '../team/teamCache';
 import { useTeamRealtime } from '../team/useTeamRealtime';
-import { Button } from '../ui/Button';
-import { Modal } from '../ui/Modal';
+import { FormDialog } from '../ui/FormDialog';
 import { ToastProvider, useToast } from '../ui/Toast';
 
 function NewChannelModal({
@@ -48,57 +47,43 @@ function NewChannelModal({
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   return (
-    <Modal title={t('newChannelTitle')} onClose={onClose}>
-      <form
-        className="ay-modal-form"
-        aria-label={t('newChannelTitle')}
-        onSubmit={async (e) => {
-          e.preventDefault();
-          const value = name.trim();
-          if (!value) return;
-          setBusy(true);
-          setFailed(false);
-          try {
-            await onCreate(value);
-            onClose();
-          } catch {
-            setFailed(true);
-          } finally {
-            setBusy(false);
-          }
-        }}
-      >
-        <label>
-          {t('channelNameLabel')}
-          <input
-            className="ay-field"
-            // biome-ignore lint/a11y/noAutofocus: o modal abre no primeiro campo (README §5)
-            autoFocus
-            value={name}
-            placeholder={t('newChannelPlaceholder')}
-            onChange={(e) => setName(e.target.value)}
-          />
-        </label>
-        {failed && (
-          <small className="ay-error" role="alert">
-            {t('channelCreateFailed')}
-          </small>
-        )}
-        <div className="ay-taskform-actions">
-          <Button variant="ghost" onClick={onClose}>
-            {t('cancel')}
-          </Button>
-          <Button
-            type="submit"
-            variant="primary"
-            loading={busy}
-            disabled={!name.trim()}
-          >
-            {t('channelCreate')}
-          </Button>
-        </div>
-      </form>
-    </Modal>
+    <FormDialog
+      title={t('newChannelTitle')}
+      lead={t('newChannelLead')}
+      onClose={onClose}
+      submitLabel={t('channelCreate')}
+      cancelLabel={t('cancel')}
+      busy={busy}
+      disabled={!name.trim()}
+      error={failed ? t('channelCreateFailed') : undefined}
+      onSubmit={async (e) => {
+        e.preventDefault();
+        const value = name.trim();
+        if (!value) return;
+        setBusy(true);
+        setFailed(false);
+        try {
+          await onCreate(value);
+          onClose();
+        } catch {
+          setFailed(true);
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      <label className="ay-label">
+        {t('channelNameLabel')}
+        <input
+          className="ay-field"
+          // biome-ignore lint/a11y/noAutofocus: o modal abre no primeiro campo (README §5)
+          autoFocus
+          value={name}
+          placeholder={t('newChannelPlaceholder')}
+          onChange={(e) => setName(e.target.value)}
+        />
+      </label>
+    </FormDialog>
   );
 }
 
@@ -293,15 +278,30 @@ function Layout() {
               closeDrawer();
               navigate(href);
             }}
-            onOpenPalette={() => setPalette(true)}
-            onNewChannel={() => setCreating(true)}
-            onNewDm={() => setNewDm(true)}
+            onOpenPalette={() => {
+              closeDrawer();
+              setPalette(true);
+            }}
+            onNewChannel={() => {
+              closeDrawer();
+              setCreating(true);
+            }}
+            onNewDm={() => {
+              closeDrawer();
+              setNewDm(true);
+            }}
             onOpenAgentDm={(id) => {
               closeDrawer();
               void openDmSafe({ kind: 'agent', id });
             }}
-            onNewAgent={() => navigate('/agents?tab=agents&new=agent')}
-            onNewTeam={() => navigate('/agents?tab=teams&new=team')}
+            onNewAgent={() => {
+              closeDrawer();
+              navigate('/agents?tab=agents&new=agent');
+            }}
+            onNewTeam={() => {
+              closeDrawer();
+              navigate('/agents?tab=teams&new=team');
+            }}
           />
         )}
       >

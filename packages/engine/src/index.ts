@@ -8,6 +8,7 @@ import {
 import {
   addChannelMember,
   createChannel,
+  deleteChannel,
   listAgentDms,
   listChannelMembers,
   listChannels,
@@ -18,6 +19,11 @@ import {
   updateChannel,
 } from './channels';
 import { loadMessage, loadRun } from './dto';
+import {
+  deleteRecordById,
+  listCollections,
+  listRecords,
+} from './records';
 import { createRunHandlers } from './execute-run';
 import { createPostMessage } from './post-message';
 import { createRoutine, deleteRoutine, dispatchWebhookDelivery, listRoutines, maintenanceTick, pauseRoutine, processRoutineEventOutbox, processTaskDeadlines, resumeRoutine, runRoutineNow, tickRoutine, updateRoutine } from './routines';
@@ -106,6 +112,18 @@ export function createEngine(deps: EngineDeps) {
       memberId: string,
       input: Parameters<typeof createChannel>[3],
     ) => createChannel(deps.db, orgId, memberId, input),
+    listAgentCollections: (orgId: string, agentId: string) =>
+      listCollections(deps.db, orgId, agentId),
+    listAgentRecords: (
+      orgId: string,
+      agentId: string,
+      collection: string,
+      limit: number,
+    ) => listRecords(deps.db, orgId, agentId, collection, limit),
+    deleteAgentRecord: (orgId: string, agentId: string, recordId: string) =>
+      deleteRecordById(deps.db, orgId, agentId, recordId),
+    deleteChannel: (orgId: string, channelId: string) =>
+      deleteChannel(deps.db, orgId, channelId),
     updateChannel: (
       orgId: string,
       channelId: string,
@@ -185,6 +203,7 @@ export {
   markChannelRead,
   openDm,
   removeChannelMember,
+  deleteChannel,
   updateChannel,
 } from './channels';
 export { formatStepSummary } from './execute-run';

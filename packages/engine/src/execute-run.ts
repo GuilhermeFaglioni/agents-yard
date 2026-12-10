@@ -176,10 +176,27 @@ export const WORK_RULES = [
   'Regras de trabalho:',
   '- Você trabalha na sua pasta; ler, criar e editar arquivos e rodar comandos nela não precisa de permissão.',
   '- Para guardar algo na memória, use update_memory; para registrar informações compartilhadas, use update_team_memory e informe o time quando houver mais de uma opção. Nunca use arquivos para guardar memória.',
+  '- A memória (update_memory) guarda só comportamento e preferências. Dados que crescem ou são pessoais e financeiros (renda, contas, lançamentos, aportes, orçamento) vão para records_define, records_insert e records_update; somas, médias e saldos saem de records_query, não de cabeça.',
   '- Os comandos rodam num sandbox (sem rede fora dos registros de pacotes, sem escrita fora da sua pasta). Bloqueios do sandbox ("Operation not permitted", "CONNECT tunnel failed", "user denied" em acesso de rede, "sandbox_violations") NÃO são decisão da pessoa: são o sandbox. Só repita com dangerouslyDisableSandbox: true quando a tarefa exigir rede ou escrita fora da sua pasta; isso pede aprovação no chat.',
-  '- Se a aprovação for pedida, termine sua resposta dizendo o que está esperando. Não sugira /sandbox nem configurações do CLI: a pessoa usa o chat, não o terminal.',
+  '- Quando um comando Bash for bloqueado pelo sandbox (falha por permissão, "operation not permitted", acesso fora da sua pasta ou comandos como open), repita o MESMO comando com dangerouslyDisableSandbox: true para pedir autorização à pessoa pela ferramenta. Não diga apenas que é impossível e não peça para a pessoa rodar no terminal.',
+  '- Nunca afirme que o sandbox bloqueou um comando sem ter rodado esse comando e visto o erro. Para abrir um link ou app (ex.: open https://...), rode o comando com dangerouslyDisableSandbox: true desde a primeira tentativa.',
+  '- Se a aprovação for pedida, termine sua resposta dizendo o que está esperando. Não sugira /sandbox nem configurações do CLI, e não peça para a pessoa rodar comandos no terminal dela: a pessoa usa o chat, não o terminal.',
+  '- Não troque nem invente endereços, nomes ou caminhos: use exatamente o que a pessoa informou ou pergunte com ask_user. Nunca abra um site diferente do pedido.',
   '- Se faltar uma informação que só a pessoa tem, use a ferramenta ask_user.',
 ].join('\n');
+
+/** Resposta que afirma bloqueio do sandbox ou manda a pessoa rodar no terminal dela. */
+export function claimsSandboxBlock(text: string): boolean {
+  return (
+    (/\bsandbox\b/i.test(text) &&
+      /bloque|imped|não consigo|nao consigo|não posso|nao posso/i.test(text)) ||
+    (/terminal/i.test(text) && /\b(rode|rodar|execute|executar)\b/i.test(text))
+  );
+}
+
+/** Aviso enviado uma vez quando a resposta afirma bloqueio sem nenhum Bash no turno. */
+export const SANDBOX_NUDGE =
+  'Aviso do sistema: você afirmou que o sandbox bloqueou algo, mas não rodou nenhum comando Bash neste turno. Não afirme bloqueio sem tentar. Rode o comando agora com dangerouslyDisableSandbox: true para pedir autorização à pessoa, e responda com o resultado ou com o pedido de aprovação. Não peça para a pessoa rodar no terminal.';
 
 async function saveToolEvent(
   db: Db,
@@ -3057,119 +3074,139 @@ export function createRunHandlers({
     });
     const runAbortController = new AbortController();
     activeRunAbortControllers.set(runId, runAbortController);
+    let sandboxRetried = false;
     try {
-      for await (const ev of brainFor(agent).run(
-        turn,
-        runAbortController.signal,
-      )) {
-        Object.assign(ev, redactSecrets(ev, turnSecrets));
-        const tick = clock();
-        if (tick.getTime() - lastHeartbeatAt >= 15_000) {
-          await db
-            .update(schema.agentRuns)
-            .set({ heartbeatAt: tick })
-            .where(
-              and(
-                eq(schema.agentRuns.id, runId),
-                eq(schema.agentRuns.status, 'running'),
-              ),
-            );
-          lastHeartbeatAt = tick.getTime();
-        }
-        if (ev.type === 'text_delta') {
-          finalText += ev.text;
-          deltaTexts.push(ev.text);
-          continue;
-        }
-        if (ev.type === 'done') {
-          sawDone = true;
-          turnEvents.push(ev);
-          finalText = ev.text;
-          doneSessionId = ev.sessionId;
-          continue;
-        }
-        if (ev.type === 'error') {
-          turnEvents.push(ev);
-          fail = ev;
-          continue;
-        }
-        if (ev.type === 'tool_result' && ev.ok && skillReads.has(ev.toolUseId))
-          ev.output = '[Conteúdo da skill carregado]';
-        turnEvents.push(ev);
-        if (ev.type === 'tool_call' || ev.type === 'tool_result') {
-          if (
-            ev.type === 'tool_call' &&
-            ['Read', 'Grep'].includes(ev.name.split('__').at(-1) ?? '')
-          ) {
-            const input = asRecord(ev.input);
-            const filePath = String(
-              input.file_path ?? input.path ?? input.base_path ?? '',
-            ).replaceAll('\\', '/');
-            const match = filePath.match(/(?:^|\/)skills\/([^/]+)\/(.*)$/);
-            const skill = match
-              ? skills.find(({ id }) => id === match[1])
-              : undefined;
-            if (skill)
-              skillReads.set(ev.toolUseId, {
-                id: skill.id,
-                name: skill.name,
-                main: match?.[2] === 'SKILL.md',
-              });
+      for (;;) {
+        for await (const ev of brainFor(agent).run(
+          turn,
+          runAbortController.signal,
+        )) {
+          Object.assign(ev, redactSecrets(ev, turnSecrets));
+          const tick = clock();
+          if (tick.getTime() - lastHeartbeatAt >= 15_000) {
+            await db
+              .update(schema.agentRuns)
+              .set({ heartbeatAt: tick })
+              .where(
+                and(
+                  eq(schema.agentRuns.id, runId),
+                  eq(schema.agentRuns.status, 'running'),
+                ),
+              );
+            lastHeartbeatAt = tick.getTime();
           }
-          if (ev.type === 'tool_result' && ev.ok) {
-            const skill = skillReads.get(ev.toolUseId);
-            if (skill?.main && !skillReadStepsEmitted.has(skill.id)) {
-              skillReadStepsEmitted.add(skill.id);
-              const step = await saveSkillUsed(db, run, skill, clock);
-              if (step) await publish(step as unknown as EngineEvent);
-            }
+          if (ev.type === 'text_delta') {
+            finalText += ev.text;
+            deltaTexts.push(ev.text);
+            continue;
           }
-          if (
-            ev.type === 'tool_call' &&
-            ev.name === 'mcp__yard__send_message'
-          ) {
-            pendingSendMessageCalls.set(ev.toolUseId, ev);
-          } else if (
-            ev.type === 'tool_result' &&
-            pendingSendMessageCalls.has(ev.toolUseId)
-          ) {
-            const call = pendingSendMessageCalls.get(ev.toolUseId);
-            pendingSendMessageCalls.delete(ev.toolUseId);
-            if (!ev.ok && call) {
-              await publishToolStep(call);
-              await publishToolStep(ev);
-            }
-          } else {
-            const hiddenCall =
+          if (ev.type === 'done') {
+            sawDone = true;
+            turnEvents.push(ev);
+            finalText = ev.text;
+            doneSessionId = ev.sessionId;
+            continue;
+          }
+          if (ev.type === 'error') {
+            turnEvents.push(ev);
+            fail = ev;
+            continue;
+          }
+          if (ev.type === 'tool_result' && ev.ok && skillReads.has(ev.toolUseId))
+            ev.output = '[Conteúdo da skill carregado]';
+          turnEvents.push(ev);
+          if (ev.type === 'tool_call' || ev.type === 'tool_result') {
+            if (
               ev.type === 'tool_call' &&
-              [
-                'delegate',
-                'stay_silent',
-                'create_task',
-                'complete_task',
-                'report_blocker',
-                'approve_task',
-                'reject_task',
-              ].includes(ev.name.replace(/^mcp__yard__/, ''));
-            const hiddenMcpCall =
-              ev.type === 'tool_call' && ev.name.startsWith('mcp__yard__');
-            if (hiddenCall || hiddenMcpCall)
-              hiddenGatewayToolUseIds.add(ev.toolUseId);
-            const hiddenResult =
-              ev.type === 'tool_result' &&
-              hiddenGatewayToolUseIds.delete(ev.toolUseId);
-            if (!hiddenCall && !hiddenMcpCall && !hiddenResult) {
-              if (ev.type === 'tool_result' && skillReads.has(ev.toolUseId))
-                await publishToolStep({
-                  ...ev,
-                  output: '[Instruções da skill carregadas]',
+              ['Read', 'Grep'].includes(ev.name.split('__').at(-1) ?? '')
+            ) {
+              const input = asRecord(ev.input);
+              const filePath = String(
+                input.file_path ?? input.path ?? input.base_path ?? '',
+              ).replaceAll('\\', '/');
+              const match = filePath.match(/(?:^|\/)skills\/([^/]+)\/(.*)$/);
+              const skill = match
+                ? skills.find(({ id }) => id === match[1])
+                : undefined;
+              if (skill)
+                skillReads.set(ev.toolUseId, {
+                  id: skill.id,
+                  name: skill.name,
+                  main: match?.[2] === 'SKILL.md',
                 });
-              else await publishToolStep(ev);
+            }
+            if (ev.type === 'tool_result' && ev.ok) {
+              const skill = skillReads.get(ev.toolUseId);
+              if (skill?.main && !skillReadStepsEmitted.has(skill.id)) {
+                skillReadStepsEmitted.add(skill.id);
+                const step = await saveSkillUsed(db, run, skill, clock);
+                if (step) await publish(step as unknown as EngineEvent);
+              }
+            }
+            if (
+              ev.type === 'tool_call' &&
+              ev.name === 'mcp__yard__send_message'
+            ) {
+              pendingSendMessageCalls.set(ev.toolUseId, ev);
+            } else if (
+              ev.type === 'tool_result' &&
+              pendingSendMessageCalls.has(ev.toolUseId)
+            ) {
+              const call = pendingSendMessageCalls.get(ev.toolUseId);
+              pendingSendMessageCalls.delete(ev.toolUseId);
+              if (!ev.ok && call) {
+                await publishToolStep(call);
+                await publishToolStep(ev);
+              }
+            } else {
+              const hiddenCall =
+                ev.type === 'tool_call' &&
+                [
+                  'delegate',
+                  'stay_silent',
+                  'create_task',
+                  'complete_task',
+                  'report_blocker',
+                  'approve_task',
+                  'reject_task',
+                ].includes(ev.name.replace(/^mcp__yard__/, ''));
+              const hiddenMcpCall =
+                ev.type === 'tool_call' && ev.name.startsWith('mcp__yard__');
+              if (hiddenCall || hiddenMcpCall)
+                hiddenGatewayToolUseIds.add(ev.toolUseId);
+              const hiddenResult =
+                ev.type === 'tool_result' &&
+                hiddenGatewayToolUseIds.delete(ev.toolUseId);
+              if (!hiddenCall && !hiddenMcpCall && !hiddenResult) {
+                if (ev.type === 'tool_result' && skillReads.has(ev.toolUseId))
+                  await publishToolStep({
+                    ...ev,
+                    output: '[Instruções da skill carregadas]',
+                  });
+                else await publishToolStep(ev);
+              }
             }
           }
+          if (ev.type === 'session') observedSessionId = ev.sessionId;
+          if (ev.type === 'usage') usageEvents.push(ev);
         }
-        if (ev.type === 'session') observedSessionId = ev.sessionId;
-        if (ev.type === 'usage') usageEvents.push(ev);
+        if (
+          sandboxRetried ||
+          fail ||
+          !sawDone ||
+          !claimsSandboxBlock(finalText) ||
+          turnEvents.some(
+            (event) =>
+              event.type === 'tool_call' && /(^|__)Bash$/.test(event.name),
+          )
+        )
+          break;
+        sandboxRetried = true;
+        turn.prompt = `${turn.prompt}\n\n${SANDBOX_NUDGE}`;
+        finalText = '';
+        sawDone = false;
+        doneSessionId = null;
+        deltaTexts.length = 0;
       }
     } catch (e) {
       fail = {

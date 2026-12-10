@@ -22,6 +22,7 @@ import type {
   RoutineRunDTO,
   RuleDTO,
   RunDTO,
+  ChannelDisplay,
   SkillDTO,
   SkillScope,
   StepDTO,
@@ -75,6 +76,8 @@ export type AgentPatch = Partial<AgentInput> & {
   /** Passo 9 R12/R14. */
   defaultFollowUp?: FollowUpMode;
   defaultFollowUpInterval?: FollowUpInterval;
+  /** Modo YOLO (só o dono). */
+  yolo?: boolean;
 };
 export type SkillInput = {
   name: string;
@@ -170,6 +173,8 @@ export type TaskInput = {
   /** Passo 9 R12: ausente = padrão do responsável. */
   followUp?: FollowUpMode;
   followUpInterval?: FollowUpInterval;
+  /** Como a tarefa aparece no canal (ausente = padrão do servidor). */
+  channelDisplay?: ChannelDisplay;
   /** Passo 9 R9: prazo (ISO) e antecedência do lembrete (1..10080 min). */
   dueAt?: string;
   reminderOffsetMinutes?: number;
@@ -202,6 +207,8 @@ export type RoutineInput = {
   assignee: { kind: 'agent' | 'team'; id: string };
   followUp?: FollowUpMode;
   followUpInterval?: FollowUpInterval;
+  /** Como a tarefa aparece no canal (ausente = padrão do servidor). */
+  channelDisplay?: ChannelDisplay;
   dailyLimit?: number;
   eventFilter?: RoutineEventFilter;
 };
@@ -428,6 +435,8 @@ export interface ChatApi {
     channelId: string,
     patch: ChannelPatch,
   ): Promise<ChannelDTO>;
+  /** Exclusão lógica: 409 `default_channel` para o canal geral, 403 para não dono. */
+  deleteChannel(orgId: string, channelId: string): Promise<void>;
   addMember(
     orgId: string,
     channelId: string,
@@ -936,6 +945,9 @@ export const fetchApi: ChatApi = {
       ),
       'channel',
     ),
+  deleteChannel: async (orgId, channelId) => {
+    await getJson(`/api/orgs/${orgId}/channels/${channelId}`, send('DELETE'));
+  },
   addMember: async (orgId, channelId, ref) => {
     await getJson(
       `/api/orgs/${orgId}/channels/${channelId}/members`,

@@ -263,6 +263,7 @@ describe('Aba Skills do time', () => {
     fireEvent.change(within(dlg).getByLabelText(T('skillWhen')), {
       target: { value: 'Sempre' },
     });
+    fireEvent.click(within(dlg).getByText(T('agentNext')));
     fireEvent.click(within(dlg).getByText(T('skillCreate')));
     await waitFor(() => expect(createSkill).toHaveBeenCalled());
     expect(createSkill.mock.calls[0]?.[1]).toMatchObject({

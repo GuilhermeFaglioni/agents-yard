@@ -111,6 +111,7 @@ describe('Configurações → MCPs', () => {
     ) as HTMLInputElement;
     expect(value.type).toBe('password');
     fireEvent.change(value, { target: { value: 'Bearer abc' } });
+    fireEvent.click(within(dlg).getByText(T('connWizNext')));
     fireEvent.click(within(dlg).getByText(T('mcpCreate')));
     await waitFor(() => expect(createMcp).toHaveBeenCalled());
     expect(createMcp.mock.calls[0]?.[1]).toEqual({
@@ -146,6 +147,7 @@ describe('Configurações → MCPs', () => {
     });
     fireEvent.click(within(dlg).getByRole('tab', { name: T('mcpAuthOauth') }));
     expect(within(dlg).queryByText(T('mcpCreate'))).toBeNull();
+    fireEvent.click(within(dlg).getByText(T('connWizNext')));
     fireEvent.click(within(dlg).getByText(T('mcpCreateConnect')));
     await waitFor(() => expect(connect).toHaveBeenCalled());
     expect(createMcp.mock.calls[0]?.[1]).toMatchObject({ auth: 'oauth' });
@@ -178,6 +180,7 @@ describe('Configurações → MCPs', () => {
     ) as HTMLInputElement;
     expect(secret.type).toBe('password');
     fireEvent.change(secret, { target: { value: 'csec' } });
+    fireEvent.click(within(dlg).getByText(T('connWizNext')));
     fireEvent.click(within(dlg).getByText(T('mcpCreateConnect')));
     await waitFor(() => expect(createMcp).toHaveBeenCalled());
     expect(createMcp.mock.calls[0]?.[1]).toMatchObject({
@@ -196,7 +199,7 @@ describe('Configurações → MCPs', () => {
     fireEvent.change(within(dlg).getByLabelText(T('mcpName')), {
       target: { value: 'yard' },
     });
-    fireEvent.click(within(dlg).getByText(T('mcpCreate')));
+    fireEvent.click(within(dlg).getByText(T('connWizNext')));
     expect(await within(dlg).findByText(T('mcpErrName'))).toBeTruthy();
     expect(within(dlg).getByText(T('mcpErrUrl'))).toBeTruthy();
     expect(createMcp).not.toHaveBeenCalled();
@@ -206,6 +209,7 @@ describe('Configurações → MCPs', () => {
     fireEvent.change(within(dlg).getByLabelText(T('mcpUrl')), {
       target: { value: 'https://x.test/mcp' },
     });
+    fireEvent.click(within(dlg).getByText(T('connWizNext')));
     fireEvent.click(within(dlg).getByText(T('mcpCreate')));
     expect(await within(dlg).findByText(T('mcpErrNameTaken'))).toBeTruthy();
   });
@@ -233,6 +237,7 @@ describe('Configurações → MCPs', () => {
     const v = within(dlg).getByLabelText(T('secretValue')) as HTMLInputElement;
     expect(v.type).toBe('password');
     fireEvent.change(v, { target: { value: 'debug' } });
+    fireEvent.click(within(dlg).getByText(T('connWizNext')));
     fireEvent.click(within(dlg).getByText(T('mcpCreate')));
     await waitFor(() => expect(createMcp).toHaveBeenCalled());
     expect(createMcp.mock.calls[0]?.[1]).toEqual({
@@ -415,6 +420,7 @@ describe('Configurações → CLIs', () => {
       await within(dlg).findByText(T('cliMissing'), {}, { timeout: 3000 }),
     ).toBeTruthy();
     // ausente não impede salvar
+    fireEvent.click(within(dlg).getByText(T('connWizNext')));
     fireEvent.click(within(dlg).getByText(T('cliCreate')));
     await waitFor(() => expect(createCli).toHaveBeenCalled());
     expect(createCli.mock.calls[0]?.[1]).toEqual({
@@ -436,7 +442,7 @@ describe('Configurações → CLIs', () => {
     fireEvent.change(within(dlg).getByLabelText(T('cliCommand')), {
       target: { value: 'gh && ls' },
     });
-    fireEvent.click(within(dlg).getByText(T('cliCreate')));
+    fireEvent.click(within(dlg).getByText(T('connWizNext')));
     expect(await within(dlg).findByText(T('cliErrCommand'))).toBeTruthy();
     expect(createCli).not.toHaveBeenCalled();
   });
@@ -463,6 +469,7 @@ describe('Configurações → CLIs', () => {
       target: { value: 'ghp_x' },
     });
     fireEvent.click(within(dlg).getByRole('switch', { name: T('mcpTrusted') }));
+    fireEvent.click(within(dlg).getByText(T('connWizNext')));
     fireEvent.click(within(dlg).getByText(T('cliCreate')));
     await waitFor(() => expect(createCli).toHaveBeenCalled());
     expect(createCli.mock.calls[0]?.[1]).toMatchObject({

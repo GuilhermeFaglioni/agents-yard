@@ -382,3 +382,304 @@
     transition: none;
   }
 }
+
+/* ===== Assistente "Nova rotina" (etapas dentro do modal) ===== */
+.ay-modal.ay-modal-wizard {
+  width: min(640px, 94vw);
+  height: min(680px, 90vh);
+  max-height: 90vh;
+}
+.ay-modal-wizard .ay-modal-body {
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+.ay-wiz {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.ay-wiz-top {
+  padding: var(--ay-space-2) 20px var(--ay-space-3);
+  display: grid;
+  gap: var(--ay-space-2);
+}
+.ay-wiz-count {
+  margin: 0;
+  font-size: var(--ay-text-sm);
+  color: var(--ay-fg-muted);
+  font-weight: 600;
+}
+.ay-wiz-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+.ay-wiz-steps li,
+.ay-wiz-steps button {
+  display: grid;
+  gap: 4px;
+  font-size: var(--ay-text-xs);
+  color: var(--ay-fg-muted);
+  text-align: left;
+}
+.ay-wiz-steps button {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font: inherit;
+  cursor: pointer;
+  color: inherit;
+  min-height: 32px;
+}
+.ay-wiz-steps button:focus-visible {
+  outline: 2px solid var(--ay-accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.ay-wiz-steps i {
+  display: block;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--ay-line-strong);
+  transition: background var(--ay-dur-fast) var(--ay-ease);
+}
+.ay-wiz-steps .done i,
+.ay-wiz-steps .now i {
+  background: var(--ay-accent);
+}
+.ay-wiz-steps .now {
+  color: var(--ay-fg);
+  font-weight: 650;
+}
+.ay-wiz-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--ay-space-2) 20px var(--ay-space-4);
+}
+.ay-wiz-step {
+  display: grid;
+  gap: var(--ay-space-4);
+  align-content: start;
+  animation: ay-fade var(--ay-dur-slow) var(--ay-ease);
+}
+.ay-wiz-step-title {
+  margin: 0;
+  font-size: 22px;
+  line-height: 1.25;
+  color: var(--ay-fg);
+}
+.ay-wiz-step-help {
+  margin: calc(var(--ay-space-3) * -1) 0 0;
+  color: var(--ay-fg-muted);
+  font-size: var(--ay-text-sm);
+}
+.ay-rt-stepbody {
+  display: grid;
+  gap: var(--ay-space-3);
+  min-width: 0;
+}
+.ay-rt-subhead {
+  margin: var(--ay-space-2) 0 0;
+  padding-top: var(--ay-space-3);
+  border-top: 1px solid var(--ay-line);
+  font-size: 15px;
+  color: var(--ay-fg);
+}
+.ay-rt-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: var(--ay-space-2);
+}
+.ay-rt-cards.compact {
+  grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));
+}
+.ay-rt-cards.compact .ay-rt-card {
+  min-height: 48px;
+  padding: var(--ay-space-2) var(--ay-space-3);
+  align-content: center;
+}
+.ay-rt-card {
+  position: relative;
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  padding: var(--ay-space-3) var(--ay-space-4);
+  min-height: 56px;
+  border: 1px solid var(--ay-line);
+  border-radius: var(--ay-radius-md);
+  background: var(--ay-surface);
+  cursor: pointer;
+  color: var(--ay-fg);
+  transition:
+    border-color var(--ay-dur-fast) var(--ay-ease),
+    background var(--ay-dur-fast) var(--ay-ease);
+}
+.ay-rt-card:hover {
+  background: var(--ay-surface-2);
+}
+.ay-rt-card.on {
+  border-color: var(--ay-accent);
+  background: var(--ay-accent-soft);
+}
+.ay-rt-card:focus-within {
+  outline: 2px solid var(--ay-accent);
+  outline-offset: 2px;
+}
+.ay-rt-card input {
+  position: absolute;
+  opacity: 0;
+  inset: 0;
+  margin: 0;
+  cursor: pointer;
+}
+.ay-rt-card-ico {
+  font-size: 20px;
+  line-height: 1;
+}
+.ay-rt-card-title {
+  font-weight: 650;
+  font-size: var(--ay-text-sm);
+  overflow-wrap: anywhere;
+}
+.ay-rt-card-hint {
+  font-size: var(--ay-text-xs);
+  color: var(--ay-fg-muted);
+  font-weight: 400;
+}
+.ay-wiz-actions {
+  border-top: 1px solid var(--ay-line);
+  background: var(--ay-surface);
+  padding: var(--ay-space-3) 20px;
+  display: grid;
+  gap: var(--ay-space-2);
+}
+.ay-wiz-blocked {
+  margin: 0;
+  color: var(--ay-danger);
+  font-size: var(--ay-text-sm);
+  font-weight: 600;
+}
+.ay-wiz-btns {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--ay-space-2);
+}
+.ay-wiz-btns .ay-btn {
+  min-height: 40px;
+}
+.ay-rt-rev {
+  display: grid;
+  gap: var(--ay-space-2);
+  margin: 0;
+}
+.ay-rt-rev-row,
+.ay-rt-rev-name {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px var(--ay-space-3);
+  padding: var(--ay-space-3);
+  border: 1px solid var(--ay-line);
+  border-radius: var(--ay-radius-md);
+  align-items: start;
+}
+.ay-rt-rev-row dt {
+  grid-column: 1;
+  font-size: var(--ay-text-xs);
+  color: var(--ay-fg-muted);
+  font-weight: 600;
+}
+.ay-rt-rev-row dd {
+  grid-column: 1;
+  margin: 0;
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--ay-text-sm);
+}
+.ay-rt-rev-row .ay-btn,
+.ay-rt-rev-name .ay-btn {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: center;
+}
+.ay-rt-rev-name {
+  margin-bottom: var(--ay-space-2);
+}
+.ay-rt-rev-name b {
+  grid-column: 1;
+}
+.ay-rt-rev-list {
+  margin: 0;
+  padding-left: 18px;
+}
+@media (max-width: 767px) {
+  .ay-scrim .ay-modal.ay-modal-wizard {
+    width: 100vw;
+    height: 100dvh;
+    max-height: 100dvh;
+    border-radius: 0;
+  }
+  .ay-wiz-steps span {
+    display: none;
+  }
+  .ay-wiz-actions {
+    padding-bottom: calc(var(--ay-space-3) + env(safe-area-inset-bottom));
+  }
+  .ay-wiz-btns .ay-btn {
+    flex: 1;
+  }
+  .ay-rt-cards {
+    grid-template-columns: 1fr;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ay-wiz-step {
+    animation: none;
+  }
+}
+
+/* Coluna lateral opcional do assistente (ex.: prévia do agente) */
+.ay-wiz-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.ay-wiz-body.has-aside {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+}
+.ay-wiz-body.has-aside .ay-wiz-scroll {
+  min-width: 0;
+}
+.ay-wiz-aside {
+  padding: 22px 18px;
+  border-right: 1px solid var(--ay-line);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  background: color-mix(in srgb, var(--ay-bg) 55%, transparent);
+  overflow-y: auto;
+}
+@media (max-width: 767px) {
+  .ay-wiz-body.has-aside {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .ay-wiz-aside {
+    border-right: 0;
+    border-bottom: 1px solid var(--ay-line);
+    padding: 14px;
+  }
+}

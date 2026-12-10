@@ -58,10 +58,17 @@ const fillName = (dlg: HTMLElement, name = 'Time Site') =>
   fireEvent.change(within(dlg).getByLabelText(T('teamName')), {
     target: { value: name },
   });
+/** Avança pelo assistente até a etapa "Tipo e ambiente" (campo de tipo e repositório). */
+const toKindStep = (dlg: HTMLElement) => {
+  fireEvent.click(within(dlg).getByText(T('agentNext')));
+  fireEvent.click(within(dlg).getByText(T('agentNext')));
+};
 
 describe('Novo time: Geral | Dev', () => {
   it('abre em Geral, com frase explicando o ambiente e sem campos de repositório', async () => {
     const dlg = await openNewTeam(createFakeChat().api);
+    fillName(dlg);
+    toKindStep(dlg);
     const kind = within(dlg).getByRole('tablist', { name: T('teamKind') });
     expect(
       within(kind)
@@ -75,6 +82,8 @@ describe('Novo time: Geral | Dev', () => {
 
   it('Dev revela URL (obrigatória), branch base (padrão main), credencial Git e a frase do worktree', async () => {
     const dlg = await openNewTeam(createFakeChat().api);
+    fillName(dlg);
+    toKindStep(dlg);
     fireEvent.click(within(dlg).getByRole('tab', { name: T('teamKindDev') }));
     expect(within(dlg).getByText(T('teamKindDevHelp'))).toBeTruthy();
     expect(
@@ -95,6 +104,7 @@ describe('Novo time: Geral | Dev', () => {
     const createTeam = mock(api.createTeam);
     const dlg = await openNewTeam({ ...api, createTeam } as ChatApi);
     fillName(dlg);
+    toKindStep(dlg);
     fireEvent.click(within(dlg).getByRole('tab', { name: T('teamKindDev') }));
     fireEvent.click(within(dlg).getByText(T('teamCreate')));
     expect(await within(dlg).findByText(T('teamErrRepoUrl'))).toBeTruthy();
@@ -109,6 +119,7 @@ describe('Novo time: Geral | Dev', () => {
     const createTeam = mock(api.createTeam);
     const dlg = await openNewTeam({ ...api, createTeam } as ChatApi);
     fillName(dlg);
+    toKindStep(dlg);
     fireEvent.click(within(dlg).getByRole('tab', { name: T('teamKindDev') }));
     fireEvent.change(within(dlg).getByLabelText(T('teamRepoUrl')), {
       target: { value: 'https://user:tok@github.com/a/b.git' },
@@ -123,6 +134,7 @@ describe('Novo time: Geral | Dev', () => {
     const createTeam = mock(api.createTeam);
     const dlg = await openNewTeam({ ...api, createTeam } as ChatApi);
     fillName(dlg);
+    toKindStep(dlg);
     fireEvent.click(within(dlg).getByRole('tab', { name: T('teamKindDev') }));
     fireEvent.change(within(dlg).getByLabelText(T('teamRepoUrl')), {
       target: { value: 'https://github.com/acme/site.git' },
@@ -150,6 +162,7 @@ describe('Novo time: Geral | Dev', () => {
     const createTeam = mock(api.createTeam);
     const dlg = await openNewTeam({ ...api, createTeam } as ChatApi);
     fillName(dlg, 'Time Texto');
+    toKindStep(dlg);
     fireEvent.change(within(dlg).getByLabelText(T('teamEnvInstructions')), {
       target: { value: 'pasta ./textos' },
     });

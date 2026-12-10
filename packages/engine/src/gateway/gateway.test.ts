@@ -441,6 +441,11 @@ it('A5: stay_silent aparece no gateway e grava um passo por turno', async () => 
       'delegate',
       'create_task',
       'update_memory',
+      'records_define',
+      'records_insert',
+      'records_update',
+      'records_delete',
+      'records_query',
       'add_rule',
       'send_message',
     ]);
@@ -790,6 +795,11 @@ it('expõe ferramentas de tarefa somente no contexto task ou verify', async () =
       'delegate',
       'create_task',
       'update_memory',
+      'records_define',
+      'records_insert',
+      'records_update',
+      'records_delete',
+      'records_query',
       'complete_task',
       'report_blocker',
       'resume_task',
@@ -814,6 +824,11 @@ it('expõe ferramentas de tarefa somente no contexto task ou verify', async () =
       input: { summary: 'Não disponível no verificador.', evidence: [] },
     });
     expect(invalidComplete.isError).toBe(true);
+    const recordsInVerify = await gateway.call(ctx, {
+      name: 'mcp__yard__records_query',
+      input: { collection: 'lancamentos' },
+    });
+    expect(recordsInVerify.isError).toBe(true);
     expect((await f.engine.loadTask(f.orgId, task.id)).status).toBe(
       'in_progress',
     );
@@ -1605,6 +1620,11 @@ it('A1: delegate cria uma execução filha explícita e não roteia por menção
       'delegate',
       'create_task',
       'update_memory',
+      'records_define',
+      'records_insert',
+      'records_update',
+      'records_delete',
+      'records_query',
       'add_rule',
       'send_message',
     ]);
@@ -3827,5 +3847,58 @@ it('07-A3: closed CLI catalog rejects each unlisted flag and post-clone read', a
       );
       expect(result.behavior, `requires approval: ${command}`).not.toBe('allow');
     }
+  } finally { await f.close(); }
+});
+
+async function yoloGateway(yolo: boolean, reason?: string) {
+  const f = await createEngineFixture();
+  const ctx = await runningContext(f);
+  if (yolo)
+    await f.db.update(schema.agents).set({ yolo: true }).where(eq(schema.agents.id, f.yardieId));
+  if (reason)
+    await f.db.update(schema.agentRuns).set({ reason }).where(eq(schema.agentRuns.id, ctx.runId));
+  const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish() {} } });
+  const call = (tool: string, input: unknown) =>
+    gateway.permission(ctx, { tool, input, workdir: '/work/agent', home: '/home/runner' });
+  return { f, call };
+}
+
+it('without yolo, Bash outside the sandbox (open) creates an approval request instead of a hard block', async () => {
+  const { f, call } = await yoloGateway(false);
+  try {
+    const result = await call('Bash', { command: 'open https://g1.globo.com', dangerouslyDisableSandbox: true });
+    expect(result.behavior).toBe('deny');
+    expect('message' in result && result.message).toContain('Pedi aprovação');
+    const approvals = await f.db.select().from(schema.approvals);
+    expect(approvals).toHaveLength(1);
+    expect(approvals[0]?.toolName).toBe('Bash');
+  } finally { await f.close(); }
+});
+
+it('yolo allows Bash outside the sandbox, Edit and MCP tools without approval', async () => {
+  const { f, call } = await yoloGateway(true);
+  try {
+    const input = { command: 'open https://g1.globo.com', dangerouslyDisableSandbox: true };
+    expect(await call('Bash', input)).toEqual({ behavior: 'allow', updatedInput: input });
+    const edit = { file_path: '/etc/hosts', old_string: 'a', new_string: 'b' };
+    expect(await call('Edit', edit)).toEqual({ behavior: 'allow', updatedInput: edit });
+    expect((await call('mcp__github__create_issue', { title: 'x' })).behavior).toBe('allow');
+    expect(await f.db.select().from(schema.approvals)).toHaveLength(0);
+  } finally { await f.close(); }
+});
+
+it('yolo keeps the fixed system blocks (sudo) denied', async () => {
+  const { f, call } = await yoloGateway(true);
+  try {
+    for (const command of ['sudo rm -rf /tmp/x', 'shutdown -h now'])
+      expect((await call('Bash', { command, dangerouslyDisableSandbox: true })).behavior).toBe('deny');
+  } finally { await f.close(); }
+});
+
+it('yolo does not apply to verify runs', async () => {
+  const { f, call } = await yoloGateway(true, 'verify');
+  try {
+    expect((await call('Bash', { command: 'open .', dangerouslyDisableSandbox: true })).behavior).not.toBe('allow');
+    expect((await call('mcp__github__create_issue', { title: 'x' })).behavior).toBe('deny');
   } finally { await f.close(); }
 });

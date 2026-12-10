@@ -60,11 +60,26 @@ describe('F1: conflito de migração de arquivos', () => {
 });
 
 describe('F2: abas roláveis', () => {
-  it('scrollable: nowrap, aba ativa vai para a vista', () => {
+  it('scrollable: nowrap, aba ativa vai para a vista (rola só o próprio controle)', () => {
     const scrollIntoView = mock(() => {});
     (
       Element.prototype as unknown as { scrollIntoView: unknown }
     ).scrollIntoView = scrollIntoView;
+    // sem layout no teste: simula um controle de 100px com conteúdo de 300px
+    const proto = HTMLElement.prototype;
+    const defs: Record<string, number> = {
+      scrollWidth: 300,
+      clientWidth: 100,
+      offsetWidth: 100,
+    };
+    for (const [k, v] of Object.entries(defs))
+      Object.defineProperty(proto, k, { configurable: true, get: () => v });
+    Object.defineProperty(proto, 'offsetLeft', {
+      configurable: true,
+      get() {
+        return (this as HTMLElement).textContent === 'c' ? 200 : 0;
+      },
+    });
     const items = ['a', 'b', 'c'].map((id) => ({ id, label: id }));
     const { rerender } = render(
       <Harness qc={new QueryClient()}>
@@ -91,7 +106,11 @@ describe('F2: abas roláveis', () => {
         />
       </Harness>,
     );
-    expect(scrollIntoView).toHaveBeenCalled();
+    // o scroll da folha do shell não pode ser tocado (scrollIntoView rolaria ancestrais)
+    expect(scrollIntoView).not.toHaveBeenCalled();
+    expect(tl.scrollLeft).toBe(200);
+    for (const k of [...Object.keys(defs), 'offsetLeft'])
+      delete (proto as unknown as Record<string, unknown>)[k];
   });
   it('sem scrollable mantém o comportamento atual', () => {
     render(

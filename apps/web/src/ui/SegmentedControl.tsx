@@ -26,16 +26,35 @@ export function SegmentedControl({
     0,
     items.findIndex((i) => i.id === value),
   );
+  // O thumb segue a aba ativa medida (não a divisão igual): as abas têm larguras
+  // diferentes por causa do texto, e a medida mantém thumb e aba alinhados.
   useLayoutEffect(() => {
-    if (!scrollable) return;
+    const measure = () => {
+      const el = refs.current[index];
+      if (!el) return;
+      setBox((b) =>
+        b.x === el.offsetLeft && b.w === el.offsetWidth
+          ? b
+          : { x: el.offsetLeft, w: el.offsetWidth },
+      );
+    };
+    measure();
     const el = refs.current[index];
-    if (!el) return;
-    setBox((b) =>
-      b.x === el.offsetLeft && b.w === el.offsetWidth
-        ? b
-        : { x: el.offsetLeft, w: el.offsetWidth },
-    );
-    el.scrollIntoView?.({ inline: 'nearest', block: 'nearest' });
+    if (scrollable && el) {
+      // Ajusta só o scroll do próprio controle (scrollIntoView rolaria também a folha do shell).
+      const scroller = el.parentElement;
+      if (scroller && scroller.scrollWidth > scroller.clientWidth) {
+        const left = el.offsetLeft;
+        const right = left + el.offsetWidth;
+        if (left < scroller.scrollLeft) scroller.scrollLeft = left;
+        else if (right > scroller.scrollLeft + scroller.clientWidth)
+          scroller.scrollLeft = right - scroller.clientWidth;
+      }
+    }
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measure);
+    refs.current.forEach((b) => b && ro.observe(b));
+    return () => ro.disconnect();
   }, [scrollable, index, items.length]);
   const move = (e: KeyboardEvent, to: number) => {
     e.preventDefault();
@@ -53,7 +72,8 @@ export function SegmentedControl({
         {
           '--n': items.length,
           '--i': index,
-          ...(scrollable ? { '--tx': `${box.x}px`, '--tw': `${box.w}px` } : {}),
+          '--tx': `${box.x}px`,
+          '--tw': `${box.w}px`,
         } as React.CSSProperties
       }
     >

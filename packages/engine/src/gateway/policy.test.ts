@@ -71,6 +71,15 @@ describe('evaluate policy', () => {
       ).decision,
     ).toBe('deny');
   });
+  it('open fora do sandbox pede aprovação (ask), não é bloqueio fixo', () => {
+    const result = evaluate(
+      'Bash',
+      { command: 'open https://g1.globo.com', dangerouslyDisableSandbox: true },
+      workdir,
+      home,
+    );
+    expect(result.decision).toBe('ask');
+  });
   it('R1: approval detail names the exact action and excludes policy text', () => {
     const result = evaluate(
       'Bash',

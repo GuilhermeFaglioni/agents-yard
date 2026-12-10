@@ -253,6 +253,34 @@
       "when": 1795662852317,
       "tag": "0035_team_member_event_depth",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1796918038527,
+      "tag": "0036_mysterious_nuke",
+      "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1796920015372,
+      "tag": "0037_clean_the_leader",
+      "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1796925210672,
+      "tag": "0038_swift_nocturne",
+      "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1796928876091,
+      "tag": "0039_channel_display",
+      "breakpoints": true
     }
   ]
 }

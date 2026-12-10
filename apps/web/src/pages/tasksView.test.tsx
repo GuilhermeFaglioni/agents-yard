@@ -119,6 +119,8 @@ describe('R1/A1: barra de filtros e quadro', () => {
 });
 
 describe('R2/A2: modal Nova tarefa', () => {
+  const nextStep = () =>
+    fireEvent.click(screen.getByRole('button', { name: T('taskWizNext') }));
   const open = async (api: ChatApi) => {
     view(api);
     fireEvent.click(
@@ -138,14 +140,15 @@ describe('R2/A2: modal Nova tarefa', () => {
     );
     const api = { ...base(), createTask } as ChatApi;
     await open(api);
-    await within(screen.getByRole('dialog')).findByRole('option', {
-      name: 'Time Dev',
-    });
     fireEvent.change(screen.getByLabelText(T('taskTitle')), {
       target: { value: 'Migrar' },
     });
     fireEvent.change(screen.getByLabelText(T('taskCriterionN', { n: 1 })), {
       target: { value: 'ok' },
+    });
+    nextStep();
+    await within(screen.getByRole('dialog')).findByRole('option', {
+      name: 'Time Dev',
     });
     fireEvent.change(screen.getByLabelText(T('taskAssignTo')), {
       target: { value: 'team:tm1' },
@@ -158,9 +161,12 @@ describe('R2/A2: modal Nova tarefa', () => {
       screen.getByLabelText(T('taskSubtaskAssignee', { n: 1 })),
       { target: { value: 'member:m1' } },
     );
+    nextStep();
+    nextStep();
     fireEvent.submit(screen.getByRole('form', { hidden: true }));
     await waitFor(() => expect(createTask).toHaveBeenCalled());
     expect(createTask.mock.calls[0]?.[1]).toEqual({
+      channelDisplay: 'hidden',
       title: 'Migrar',
       criteria: ['ok'],
       assignee: { kind: 'team', id: 'tm1' },
@@ -173,18 +179,21 @@ describe('R2/A2: modal Nova tarefa', () => {
       throw new ApiError(403, 'forbidden');
     });
     await open({ ...base(), createTask } as ChatApi);
-    await within(screen.getByRole('dialog')).findByRole('option', {
-      name: T('assigneeMe', { name: 'Ana' }),
-    });
     fireEvent.change(screen.getByLabelText(T('taskTitle')), {
       target: { value: 'X' },
     });
     fireEvent.change(screen.getByLabelText(T('taskCriterionN', { n: 1 })), {
       target: { value: 'c' },
     });
+    nextStep();
+    await within(screen.getByRole('dialog')).findByRole('option', {
+      name: T('assigneeMe', { name: 'Ana' }),
+    });
     fireEvent.change(screen.getByLabelText(T('taskAssignTo')), {
       target: { value: 'member:m1' },
     });
+    nextStep();
+    nextStep();
     fireEvent.submit(screen.getByRole('form', { hidden: true }));
     expect(await screen.findByText(T('taskErrForbidden'))).toBeTruthy();
     expect(

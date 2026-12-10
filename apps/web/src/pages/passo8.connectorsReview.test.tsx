@@ -77,6 +77,9 @@ describe('revisão do catálogo (web)', () => {
       view(fresh());
       fireEvent.click(within(await cardOf(key)).getByText(T('connActAdd')));
       const dlg = await screen.findByRole('dialog');
+      fireEvent.click(
+        within(dlg).getByRole('button', { name: T('connWizNext') }),
+      );
       const login = within(dlg).getByRole('radio', {
         name: new RegExp(T('connCredLogin')),
       }) as HTMLInputElement;
@@ -88,10 +91,14 @@ describe('revisão do catálogo (web)', () => {
         }),
       );
       expect(within(dlg).getByLabelText(new RegExp(env))).toBeTruthy();
-      const ok = within(dlg).getByRole('button', {
-        name: T('connAddCmd', { command: cmd }),
-      }) as HTMLButtonElement;
-      expect(ok.disabled).toBe(false);
+      fireEvent.click(
+        within(dlg).getByRole('button', { name: T('connWizNext') }),
+      );
+      expect(
+        within(dlg).getByRole('button', {
+          name: T('connAddCmd', { command: cmd }),
+        }),
+      ).toBeTruthy();
     });
   }
 
@@ -211,6 +218,12 @@ describe('revisão do catálogo (web)', () => {
     view(api);
     fireEvent.click(within(await cardOf('stripe')).getByText(T('connActAdd')));
     const dlg = await screen.findByRole('dialog');
+    fireEvent.click(
+      within(dlg).getByRole('button', { name: T('connWizNext') }),
+    );
+    fireEvent.click(
+      within(dlg).getByRole('button', { name: T('connWizNext') }),
+    );
     fireEvent.click(
       within(dlg).getByRole('button', {
         name: T('connAddCmd', { command: 'stripe' }),

@@ -37,11 +37,20 @@ const openAdd = async (key: string) => {
   return screen.findByRole('dialog');
 };
 
-const submitGh = async (dlg: HTMLElement) => {
+/** Avança do passo Instalar até Opções preenchendo o GH_TOKEN obrigatório. */
+const toOptions = (dlg: HTMLElement) => {
+  fireEvent.click(within(dlg).getByRole('button', { name: T('connWizNext') }));
   fireEvent.change(within(dlg).getByLabelText(/GH_TOKEN/), {
     target: { value: 'ghp_x' },
   });
+  fireEvent.click(within(dlg).getByRole('button', { name: T('connWizNext') }));
+};
+const submitOnly = async (dlg: HTMLElement) => {
   fireEvent.click(await within(dlg).findByRole('button', { name: /gh/ }));
+};
+const submitGh = async (dlg: HTMLElement) => {
+  toOptions(dlg);
+  await submitOnly(dlg);
 };
 
 describe('CLI confiável: vínculo com agentes (web)', () => {
@@ -50,6 +59,7 @@ describe('CLI confiável: vínculo com agentes (web)', () => {
     const install = mock(base.installConnector);
     view({ ...base, installConnector: install } as ChatApi);
     const dlg = await openAdd('gh');
+    toOptions(dlg);
     const group = within(dlg).getByRole('group', {
       name: new RegExp(T('connAgentsPickTitle')),
     });
@@ -59,7 +69,7 @@ describe('CLI confiável: vínculo com agentes (web)', () => {
     expect(yardie.checked).toBe(false);
     fireEvent.click(yardie);
     expect(yardie.checked).toBe(true);
-    await submitGh(dlg);
+    await submitOnly(dlg);
     await waitFor(() => expect(install).toHaveBeenCalled());
     const input = install.mock.calls[0]?.[2] as { agentIds?: string[] };
     expect(input.agentIds).toEqual(['a1']);
@@ -70,9 +80,10 @@ describe('CLI confiável: vínculo com agentes (web)', () => {
     const install = mock(base.installConnector);
     view({ ...base, installConnector: install } as ChatApi);
     const dlg = await openAdd('gh');
+    toOptions(dlg);
     fireEvent.click(within(dlg).getByRole('switch'));
     expect(within(dlg).getByText(T('connAgentsTrustedHint'))).toBeTruthy();
-    await submitGh(dlg);
+    await submitOnly(dlg);
     await waitFor(() => expect(install).toHaveBeenCalled());
     const input = install.mock.calls[0]?.[2] as { agentIds?: string[] };
     expect(input.agentIds ?? []).toEqual([]);

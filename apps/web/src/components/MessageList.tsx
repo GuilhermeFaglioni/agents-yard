@@ -429,6 +429,24 @@ export function MessageList({
     state.tasks,
   ]);
 
+  // Conteúdo que muda de altura depois do render (imagens, blocos, painéis):
+  // enquanto o usuário estiver no fim, continua ancorado nele.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: observa só na montagem
+  useLayoutEffect(() => {
+    const el = ref.current;
+    const col = el?.firstElementChild;
+    if (!el || !col || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => {
+      if (atBottom.current) {
+        el.scrollTop = el.scrollHeight;
+        prevHeight.current = el.scrollHeight;
+      }
+    });
+    ro.observe(col);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
   const onScroll = useCallback(() => {
     const el = ref.current;
     if (!el) return;

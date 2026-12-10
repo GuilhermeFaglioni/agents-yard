@@ -1,5 +1,6 @@
 import { ApiError, type RoutineInput, type RoutinePatch } from '../chat/api';
 import type {
+  ChannelDisplay,
   FollowUpInterval,
   FollowUpMode,
   RoutineDTO,
@@ -102,6 +103,7 @@ export type RoutineFormValues = {
   assignee: string;
   dailyLimit: string;
   followUp: FollowUpValue;
+  channelDisplay: ChannelDisplay;
 };
 
 export const emptyRoutineForm = (): RoutineFormValues => ({
@@ -126,6 +128,8 @@ export const emptyRoutineForm = (): RoutineFormValues => ({
   assignee: '',
   dailyLimit: String(DEFAULT_DAILY_LIMIT),
   followUp: { mode: 'live', interval: DEFAULT_FOLLOW_UP_INTERVAL },
+  // rotina: oculta no canal até o autor escolher como mostrar
+  channelDisplay: 'hidden',
 });
 
 export const parseCriteria = (text: string): string[] =>
@@ -259,6 +263,7 @@ function commonFields(v: RoutineFormValues): RoutinePatch {
     taskCriteria: parseCriteria(v.criteria),
     assignee: parseRef(v.assignee),
     ...followUpFields(v.followUp),
+    channelDisplay: v.channelDisplay,
     dailyLimit: Number(v.dailyLimit),
     ...(filter ? { eventFilter: filter } : {}),
   };
@@ -347,6 +352,7 @@ export function routineToForm(r: RoutineDTO): RoutineFormValues {
     }`,
     dailyLimit: String(r.dailyLimit),
     followUp: { mode: r.followUp, interval: r.followUpInterval },
+    channelDisplay: r.channelDisplay ?? 'hidden',
   };
 }
 

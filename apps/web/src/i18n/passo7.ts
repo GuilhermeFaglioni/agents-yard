@@ -9,6 +9,11 @@ export const passo7 = {
     filesRootTeams: 'Times',
     filesRootAgents: 'Agentes',
     filesNewFolder: 'Nova pasta',
+    filesFolderLead:
+      'Pastas organizam os arquivos do time. Ela será criada onde você está.',
+    filesMoveLead: 'Escolha a pasta de destino. O arquivo mantém o nome.',
+    filesUploadLead:
+      'Envie arquivos para a pasta atual. Arquivos acima do limite são ignorados.',
     filesUpload: 'Subir arquivo',
     filesUploadChoose: 'Escolher no computador',
     filesUploadDrop: 'Arraste arquivos aqui',
@@ -102,6 +107,11 @@ export const passo7 = {
     filesRootTeams: 'Teams',
     filesRootAgents: 'Agents',
     filesNewFolder: 'New folder',
+    filesFolderLead:
+      'Folders organize the team files. It is created where you are now.',
+    filesMoveLead: 'Pick the destination folder. The file keeps its name.',
+    filesUploadLead:
+      'Upload files to the current folder. Files over the limit are skipped.',
     filesUpload: 'Upload file',
     filesUploadChoose: 'Choose from computer',
     filesUploadDrop: 'Drag files here',

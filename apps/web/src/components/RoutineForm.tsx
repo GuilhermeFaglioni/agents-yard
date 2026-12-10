@@ -13,6 +13,7 @@ import {
   MAX_EVENT,
   MAX_KEYWORD,
   MAX_TITLE,
+  parseCriteria,
   type Repeat,
   type RoutineFormErrors,
   type RoutineFormValues,
@@ -22,7 +23,9 @@ import {
 } from '../routines/model';
 import { weekdayName } from '../routines/summary';
 import { Button } from '../ui/Button';
+import { ChannelDisplayPicker } from './ChannelDisplayPicker';
 import { FollowUpPicker } from './FollowUpPicker';
+import { Wizard } from './Wizard';
 
 export type RoutineFormPeople = {
   agents: ChannelAgent[];
@@ -31,19 +34,66 @@ export type RoutineFormPeople = {
   channels: { id: string; name: string }[];
 };
 
-/** Grupo de opções excludentes (rádios nativos no estilo `.ay-radio`, como o acompanhamento). */
+type SegOption<T extends string> = {
+  id: T;
+  label: string;
+  hint?: string;
+  icon?: string;
+};
+
+/**
+ * Grupo de opções excludentes (rádios nativos). No estilo `.ay-radio` (como o acompanhamento) ou,
+ * no assistente, como cartões grandes (`cards`) com ícone e frase de ajuda.
+ */
 function Seg<T extends string>({
   label,
   value,
   options,
   onChange,
+  cards = false,
 }: {
   label: string;
   value: T;
-  options: { id: T; label: string }[];
+  options: SegOption<T>[];
   onChange: (v: T) => void;
+  cards?: boolean;
 }) {
   const name = useId();
+  if (cards)
+    return (
+      <div
+        className={`ay-rt-cards${options.some((o) => o.hint) ? '' : ' compact'}`}
+        role="radiogroup"
+        aria-label={label}
+      >
+        {options.map((o, i) => (
+          <label
+            key={o.id}
+            className={`ay-rt-card${value === o.id ? ' on' : ''}`}
+          >
+            <input
+              type="radio"
+              name={name}
+              checked={value === o.id}
+              aria-label={o.label}
+              {...(o.hint ? { 'aria-describedby': `${name}-h${i}` } : {})}
+              onChange={() => onChange(o.id)}
+            />
+            {o.icon && (
+              <span className="ay-rt-card-ico" aria-hidden="true">
+                {o.icon}
+              </span>
+            )}
+            <span className="ay-rt-card-title">{o.label}</span>
+            {o.hint && (
+              <span id={`${name}-h${i}`} className="ay-rt-card-hint">
+                {o.hint}
+              </span>
+            )}
+          </label>
+        ))}
+      </div>
+    );
   return (
     <div className="ay-followup-modes" role="radiogroup" aria-label={label}>
       {options.map((o) => (
@@ -60,6 +110,17 @@ function Seg<T extends string>({
     </div>
   );
 }
+
+const TRIGGER_ICON = { cron: '⏰', webhook: '🔗', app_event: '⚡' } as const;
+
+const STEPS = 4;
+/** Campos validados em cada etapa do assistente (a revisão não tem campos). */
+const STEP_FIELDS: (keyof RoutineFormErrors)[][] = [
+  ['name', 'time', 'cron', 'events', 'keyword'],
+  [],
+  ['taskTitle', 'taskDescription', 'criteria', 'assignee', 'dailyLimit'],
+  [],
+];
 
 const errKey = (
   field: keyof RoutineFormErrors,
@@ -99,6 +160,13 @@ export function RoutineForm({
 }) {
   const { t, i18n } = useTranslation();
   const editing = !!routine;
+  /** Criar no modal é um assistente de etapas; editar (painel) segue como formulário. */
+  const wizard = inModal && !editing;
+  const [step, setStep] = useState(0);
+  const [stepBlocked, setStepBlocked] = useState(false);
+  const stepRef = useRef<HTMLElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const firstRender = useRef(true);
   const [v, setV] = useState<RoutineFormValues>(() =>
     routine ? routineToForm(routine) : emptyRoutineForm(),
   );
@@ -143,11 +211,58 @@ export function RoutineForm({
   const values = { ...v, assignee };
   const fields = v.kind === 'app_event' ? filterFieldsFor(v.appEvent) : [];
 
+  const goTo = (n: number) => {
+    setErrors({});
+    setStepBlocked(false);
+    setServerError(null);
+    setStep(n);
+  };
+  // ao trocar de etapa: rola ao topo e leva o foco ao primeiro campo da nova etapa
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reage só à troca de etapa
+  useEffect(() => {
+    if (firstRender.current) {
+      firstRender.current = false;
+      return;
+    }
+    scrollRef.current?.scrollTo({ top: 0 });
+    stepRef.current
+      ?.querySelector<HTMLElement>(
+        'input[type=radio]:checked, input:not([type=radio]):not([disabled]), textarea:not([disabled]), select:not([disabled]), button:not([disabled])',
+      )
+      ?.focus();
+  }, [step]);
+  /** "Continuar" só avança com a etapa válida; os erros aparecem nos campos da etapa. */
+  const next = () => {
+    const found = validateRoutineForm(values);
+    const mine: RoutineFormErrors = {};
+    for (const f of STEP_FIELDS[step] ?? []) {
+      const code = found[f];
+      if (code) mine[f] = code;
+    }
+    if (Object.keys(mine).length > 0) {
+      setErrors(mine);
+      setStepBlocked(true);
+      return;
+    }
+    goTo(Math.min(step + 1, STEPS - 1));
+  };
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (wizard && step < STEPS - 1) {
+      next();
+      return;
+    }
     const found = validateRoutineForm(values);
     setErrors(found);
     setServerError(null);
+    if (wizard && Object.keys(found).length > 0) {
+      const at = STEP_FIELDS.findIndex((fs) => fs.some((f) => found[f]));
+      if (at >= 0) {
+        setStep(at);
+        setStepBlocked(true);
+      }
+      return;
+    }
     if (Object.keys(found).length > 0 || !assignee) return;
     setBusy(true);
     try {
@@ -189,17 +304,8 @@ export function RoutineForm({
     label: weekdayName(d, i18n.language),
   }));
 
-  return (
-    <form
-      className={
-        inModal
-          ? 'ay-taskform ay-modal-form ay-rt-form'
-          : 'ay-taskform ay-rt-form'
-      }
-      aria-label={t(editing ? 'routineEditTitle' : 'routineNewTitle')}
-      onSubmit={submit}
-      noValidate
-    >
+  const nameField = (
+    <>
       <label>
         {t('routineName')}
         <input
@@ -214,375 +320,390 @@ export function RoutineForm({
         />
       </label>
       {fieldError('name')}
+    </>
+  );
+  const triggerInner = (
+    <>
+      {editing ? (
+        <p className="ay-panel-hint">
+          {t('routineTriggerFixed', { kind: t(`routineTrigger_${v.kind}`) })}
+        </p>
+      ) : (
+        <Seg
+          cards={wizard}
+          label={t('routineTriggerLabel')}
+          value={v.kind}
+          onChange={(kind) => set('kind', kind)}
+          options={(['cron', 'webhook', 'app_event'] as const).map((k) => ({
+            id: k,
+            label: t(`routineTrigger_${k}`),
+            hint: t(`routineWizTrigHint_${k}`),
+            icon: TRIGGER_ICON[k],
+          }))}
+        />
+      )}
 
-      <fieldset className="ay-rt-sec">
-        <legend>{t('routineSecTrigger')}</legend>
-        {editing ? (
-          <p className="ay-panel-hint">
-            {t('routineTriggerFixed', { kind: t(`routineTrigger_${v.kind}`) })}
-          </p>
-        ) : (
-          <Seg
-            label={t('routineTriggerLabel')}
-            value={v.kind}
-            onChange={(kind) => set('kind', kind)}
-            options={(['cron', 'webhook', 'app_event'] as const).map((k) => ({
-              id: k,
-              label: t(`routineTrigger_${k}`),
-            }))}
+      {v.kind === 'cron' && (
+        <>
+          <Seg<Repeat>
+            cards={wizard}
+            label={t('routineRepeatLabel')}
+            value={v.repeat}
+            onChange={(r) => set('repeat', r)}
+            options={(['daily', 'weekdays', 'weekly', 'custom'] as const).map(
+              (r) => ({ id: r, label: t(`routineRepeat_${r}`) }),
+            )}
           />
-        )}
-
-        {v.kind === 'cron' && (
-          <>
-            <Seg<Repeat>
-              label={t('routineRepeatLabel')}
-              value={v.repeat}
-              onChange={(r) => set('repeat', r)}
-              options={(['daily', 'weekdays', 'weekly', 'custom'] as const).map(
-                (r) => ({ id: r, label: t(`routineRepeat_${r}`) }),
-              )}
-            />
-            {v.repeat === 'custom' ? (
-              <>
-                <label>
-                  <span>
-                    {t('routineCron')}{' '}
-                    <span className="ay-panel-hint">
-                      {t('routineCronHint')}
-                    </span>
-                  </span>
-                  <input
-                    className="ay-field ay-mono"
-                    value={v.cron}
-                    placeholder="0 9 * * 1-5"
-                    aria-invalid={!!errors.cron}
-                    {...describe('cron', 'cron')}
-                    onChange={(e) => set('cron', e.target.value)}
-                  />
-                </label>
-                <small id={`${uid}-cron`} className="ay-panel-hint">
-                  {t('routineCronHelp')}
-                </small>
-                {fieldError('cron')}
-              </>
-            ) : (
-              <div className="ay-two">
-                {v.repeat === 'weekly' && (
-                  <label>
-                    {t('routineWeekday')}
-                    <select
-                      className="ay-field"
-                      value={String(v.dayOfWeek)}
-                      onChange={(e) => set('dayOfWeek', Number(e.target.value))}
-                    >
-                      {dayOptions.map((d) => (
-                        <option key={d.id} value={String(d.id)}>
-                          {d.label}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                )}
-                <label>
-                  {t('routineTime')}
-                  <input
-                    className="ay-field"
-                    type="time"
-                    value={v.time}
-                    aria-invalid={!!errors.time}
-                    {...describe('time', 'tz')}
-                    onChange={(e) => set('time', e.target.value)}
-                  />
-                </label>
-              </div>
-            )}
-            {errors.time && fieldError('time')}
-            <small id={`${uid}-tz`} className="ay-panel-hint">
-              {routine
-                ? t('routineTimezoneIs', { tz: routine.timezone })
-                : orgTimezone
-                  ? t('routineTimezoneOrg', { tz: orgTimezone })
-                  : t('routineTimezoneFromSettings')}
-            </small>
-            <p className="ay-banner info" role="note">
-              <span aria-hidden="true">ℹ</span> {t('routineMissedNote')}
-            </p>
-          </>
-        )}
-
-        {v.kind === 'webhook' && (
-          <>
-            {routine ? (
-              <small className="ay-panel-hint">
-                {t('routineHookSecretInDetail')}
-              </small>
-            ) : (
-              <small className="ay-panel-hint">
-                {t('routineHookUrlAfterSave')}
-              </small>
-            )}
-            <Seg
-              label={t('routineHookFormat')}
-              value={hookFormat}
-              onChange={setHookFormat}
-              options={(['github', 'generic'] as const).map((f) => ({
-                id: f,
-                label: t(`routineHookFormat_${f}`),
-              }))}
-            />
-            <small className="ay-panel-hint">
-              {t(`routineHookFormatHelp_${hookFormat}`)}
-            </small>
-            <div className="ay-rt-chipsbox">
-              <span className="ay-panel-hint">
-                {t('routineEventFilter')} {t('routineEventFilterHint')}
-              </span>
-              {v.events.length > 0 && (
-                <ul
-                  className="ay-rt-chips"
-                  aria-label={t('routineEventFilter')}
-                >
-                  {v.events.map((name) => (
-                    <li key={name} className="ay-rt-chip">
-                      <span className="ay-mono">{name}</span>
-                      <button
-                        type="button"
-                        aria-label={t('routineEventRemove', { name })}
-                        onClick={() =>
-                          set(
-                            'events',
-                            v.events.filter((x) => x !== name),
-                          )
-                        }
-                      >
-                        ✕
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-              <div className="ay-rt-addrow">
+          {v.repeat === 'custom' ? (
+            <>
+              <label>
+                <span>
+                  {t('routineCron')}{' '}
+                  <span className="ay-panel-hint">{t('routineCronHint')}</span>
+                </span>
                 <input
                   className="ay-field ay-mono"
-                  aria-label={t('routineEventNew')}
-                  aria-invalid={!!errors.events}
-                  {...describe('events')}
-                  placeholder="pull_request.opened"
-                  maxLength={MAX_EVENT + 20}
-                  value={eventDraft}
-                  onChange={(e) => setEventDraft(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      addEvent();
-                    }
-                  }}
+                  value={v.cron}
+                  placeholder="0 9 * * 1-5"
+                  aria-invalid={!!errors.cron}
+                  {...describe('cron', 'cron')}
+                  onChange={(e) => set('cron', e.target.value)}
                 />
-                <Button
-                  size="sm"
-                  onClick={addEvent}
-                  disabled={!eventDraft.trim()}
-                >
-                  {t('routineEventAdd')}
-                </Button>
-              </div>
-              {fieldError('events')}
-            </div>
-            <p className="ay-banner warn" role="note">
-              <span aria-hidden="true">⚠</span> {t('routineHookUntrusted')}
-            </p>
-          </>
-        )}
-
-        {v.kind === 'app_event' && (
-          <>
-            <label>
-              {t('routineAppEvent')}
-              <select
-                className="ay-field"
-                value={v.appEvent}
-                onChange={(e) =>
-                  setV((prev) => ({
-                    ...prev,
-                    appEvent: e.target.value as AppEventKind,
-                    appEventsRest: [],
-                  }))
-                }
-              >
-                <optgroup label={t('routineEvGroupTasks')}>
-                  {APP_EVENT_KINDS.filter((k) => k.startsWith('task.')).map(
-                    (k) => (
-                      <option key={k} value={k}>
-                        {t(`routineAppEvent_${k}`)}
-                      </option>
-                    ),
-                  )}
-                </optgroup>
-                <optgroup label={t('routineEvGroupChat')}>
-                  <option value="message.created">
-                    {t('routineAppEvent_message.created')}
-                  </option>
-                </optgroup>
-                <optgroup label={t('routineEvGroupTeams')}>
-                  <option value="agent.added_to_team">
-                    {t('routineAppEvent_agent.added_to_team')}
-                  </option>
-                </optgroup>
-              </select>
-            </label>
-            {v.appEventsRest.length > 0 && (
-              <small className="ay-panel-hint">
-                {t('routineEventsKept', {
-                  events: v.appEventsRest
-                    .map((e) => t(`routineAppEvent_${e}`, { defaultValue: e }))
-                    .join(', '),
-                })}
+              </label>
+              <small id={`${uid}-cron`} className="ay-panel-hint">
+                {t('routineCronHelp')}
               </small>
-            )}
+              {fieldError('cron')}
+            </>
+          ) : (
             <div className="ay-two">
-              {fields.includes('teamId') && (
+              {v.repeat === 'weekly' && (
                 <label>
-                  <span>
-                    {t('routineFilterTeam')}{' '}
-                    <span className="ay-panel-hint">
-                      {t('routineFilterHint')}
-                    </span>
-                  </span>
+                  {t('routineWeekday')}
                   <select
                     className="ay-field"
-                    value={v.filterTeamId}
-                    onChange={(e) => set('filterTeamId', e.target.value)}
+                    value={String(v.dayOfWeek)}
+                    onChange={(e) => set('dayOfWeek', Number(e.target.value))}
                   >
-                    <option value="">{t('routineFilterAnyTeam')}</option>
-                    {people.teams.map((x) => (
-                      <option key={x.id} value={x.id}>
-                        {x.name}
+                    {dayOptions.map((d) => (
+                      <option key={d.id} value={String(d.id)}>
+                        {d.label}
                       </option>
                     ))}
                   </select>
                 </label>
               )}
-              {fields.includes('agentId') && (
-                <label>
-                  <span>
-                    {t('routineFilterAgent')}{' '}
-                    <span className="ay-panel-hint">
-                      {t('routineFilterHint')}
-                    </span>
+              <label>
+                {t('routineTime')}
+                <input
+                  className="ay-field"
+                  type="time"
+                  value={v.time}
+                  aria-invalid={!!errors.time}
+                  {...describe('time', 'tz')}
+                  onChange={(e) => set('time', e.target.value)}
+                />
+              </label>
+            </div>
+          )}
+          {errors.time && fieldError('time')}
+          <small id={`${uid}-tz`} className="ay-panel-hint">
+            {routine
+              ? t('routineTimezoneIs', { tz: routine.timezone })
+              : orgTimezone
+                ? t('routineTimezoneOrg', { tz: orgTimezone })
+                : t('routineTimezoneFromSettings')}
+          </small>
+          <p className="ay-banner info" role="note">
+            <span aria-hidden="true">ℹ</span> {t('routineMissedNote')}
+          </p>
+        </>
+      )}
+
+      {v.kind === 'webhook' && (
+        <>
+          {routine ? (
+            <small className="ay-panel-hint">
+              {t('routineHookSecretInDetail')}
+            </small>
+          ) : (
+            <small className="ay-panel-hint">
+              {t('routineHookUrlAfterSave')}
+            </small>
+          )}
+          <Seg
+            label={t('routineHookFormat')}
+            value={hookFormat}
+            onChange={setHookFormat}
+            options={(['github', 'generic'] as const).map((f) => ({
+              id: f,
+              label: t(`routineHookFormat_${f}`),
+            }))}
+          />
+          <small className="ay-panel-hint">
+            {t(`routineHookFormatHelp_${hookFormat}`)}
+          </small>
+          <div className="ay-rt-chipsbox">
+            <span className="ay-panel-hint">
+              {t('routineEventFilter')} {t('routineEventFilterHint')}
+            </span>
+            {v.events.length > 0 && (
+              <ul className="ay-rt-chips" aria-label={t('routineEventFilter')}>
+                {v.events.map((name) => (
+                  <li key={name} className="ay-rt-chip">
+                    <span className="ay-mono">{name}</span>
+                    <button
+                      type="button"
+                      aria-label={t('routineEventRemove', { name })}
+                      onClick={() =>
+                        set(
+                          'events',
+                          v.events.filter((x) => x !== name),
+                        )
+                      }
+                    >
+                      ✕
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <div className="ay-rt-addrow">
+              <input
+                className="ay-field ay-mono"
+                aria-label={t('routineEventNew')}
+                aria-invalid={!!errors.events}
+                {...describe('events')}
+                placeholder="pull_request.opened"
+                maxLength={MAX_EVENT + 20}
+                value={eventDraft}
+                onChange={(e) => setEventDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    addEvent();
+                  }
+                }}
+              />
+              <Button
+                size="sm"
+                onClick={addEvent}
+                disabled={!eventDraft.trim()}
+              >
+                {t('routineEventAdd')}
+              </Button>
+            </div>
+            {fieldError('events')}
+          </div>
+          <p className="ay-banner warn" role="note">
+            <span aria-hidden="true">⚠</span> {t('routineHookUntrusted')}
+          </p>
+        </>
+      )}
+
+      {v.kind === 'app_event' && (
+        <>
+          <label>
+            {t('routineAppEvent')}
+            <select
+              className="ay-field"
+              value={v.appEvent}
+              onChange={(e) =>
+                setV((prev) => ({
+                  ...prev,
+                  appEvent: e.target.value as AppEventKind,
+                  appEventsRest: [],
+                }))
+              }
+            >
+              <optgroup label={t('routineEvGroupTasks')}>
+                {APP_EVENT_KINDS.filter((k) => k.startsWith('task.')).map(
+                  (k) => (
+                    <option key={k} value={k}>
+                      {t(`routineAppEvent_${k}`)}
+                    </option>
+                  ),
+                )}
+              </optgroup>
+              <optgroup label={t('routineEvGroupChat')}>
+                <option value="message.created">
+                  {t('routineAppEvent_message.created')}
+                </option>
+              </optgroup>
+              <optgroup label={t('routineEvGroupTeams')}>
+                <option value="agent.added_to_team">
+                  {t('routineAppEvent_agent.added_to_team')}
+                </option>
+              </optgroup>
+            </select>
+          </label>
+          {v.appEventsRest.length > 0 && (
+            <small className="ay-panel-hint">
+              {t('routineEventsKept', {
+                events: v.appEventsRest
+                  .map((e) => t(`routineAppEvent_${e}`, { defaultValue: e }))
+                  .join(', '),
+              })}
+            </small>
+          )}
+          <div className="ay-two">
+            {fields.includes('teamId') && (
+              <label>
+                <span>
+                  {t('routineFilterTeam')}{' '}
+                  <span className="ay-panel-hint">
+                    {t('routineFilterHint')}
                   </span>
-                  <select
-                    className="ay-field"
-                    value={v.filterAgentId}
-                    onChange={(e) => set('filterAgentId', e.target.value)}
-                  >
-                    <option value="">{t('routineFilterAnyAgent')}</option>
+                </span>
+                <select
+                  className="ay-field"
+                  value={v.filterTeamId}
+                  onChange={(e) => set('filterTeamId', e.target.value)}
+                >
+                  <option value="">{t('routineFilterAnyTeam')}</option>
+                  {people.teams.map((x) => (
+                    <option key={x.id} value={x.id}>
+                      {x.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {fields.includes('agentId') && (
+              <label>
+                <span>
+                  {t('routineFilterAgent')}{' '}
+                  <span className="ay-panel-hint">
+                    {t('routineFilterHint')}
+                  </span>
+                </span>
+                <select
+                  className="ay-field"
+                  value={v.filterAgentId}
+                  onChange={(e) => set('filterAgentId', e.target.value)}
+                >
+                  <option value="">{t('routineFilterAnyAgent')}</option>
+                  {people.agents.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      @{a.handle} · {a.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {fields.includes('assigneeId') && (
+              <label>
+                <span>
+                  {t('routineFilterAssignee')}{' '}
+                  <span className="ay-panel-hint">
+                    {t('routineFilterHint')}
+                  </span>
+                </span>
+                <select
+                  className="ay-field"
+                  value={v.filterAssigneeId}
+                  onChange={(e) => set('filterAssigneeId', e.target.value)}
+                >
+                  <option value="">{t('routineFilterAnyAssignee')}</option>
+                  <optgroup label={t('tasksGroupAgents')}>
                     {people.agents.map((a) => (
                       <option key={a.id} value={a.id}>
                         @{a.handle} · {a.name}
                       </option>
                     ))}
-                  </select>
-                </label>
-              )}
-              {fields.includes('assigneeId') && (
-                <label>
-                  <span>
-                    {t('routineFilterAssignee')}{' '}
-                    <span className="ay-panel-hint">
-                      {t('routineFilterHint')}
-                    </span>
-                  </span>
-                  <select
-                    className="ay-field"
-                    value={v.filterAssigneeId}
-                    onChange={(e) => set('filterAssigneeId', e.target.value)}
-                  >
-                    <option value="">{t('routineFilterAnyAssignee')}</option>
-                    <optgroup label={t('tasksGroupAgents')}>
-                      {people.agents.map((a) => (
-                        <option key={a.id} value={a.id}>
-                          @{a.handle} · {a.name}
+                  </optgroup>
+                  {people.teams.length > 0 && (
+                    <optgroup label={t('tasksGroupTeams')}>
+                      {people.teams.map((x) => (
+                        <option key={x.id} value={x.id}>
+                          {x.name}
                         </option>
                       ))}
                     </optgroup>
-                    {people.teams.length > 0 && (
-                      <optgroup label={t('tasksGroupTeams')}>
-                        {people.teams.map((x) => (
-                          <option key={x.id} value={x.id}>
-                            {x.name}
-                          </option>
-                        ))}
-                      </optgroup>
-                    )}
-                    {people.people.length > 0 && (
-                      <optgroup label={t('tasksGroupPeople')}>
-                        {people.people.map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {p.name}
-                          </option>
-                        ))}
-                      </optgroup>
-                    )}
-                  </select>
-                </label>
-              )}
-              {fields.includes('channelId') && (
-                <label>
-                  <span>
-                    {t('routineFilterChannel')}{' '}
-                    <span className="ay-panel-hint">
-                      {t('routineFilterHint')}
-                    </span>
-                  </span>
-                  <select
-                    className="ay-field"
-                    value={v.filterChannelId}
-                    onChange={(e) => set('filterChannelId', e.target.value)}
-                  >
-                    <option value="">{t('routineFilterAnyChannel')}</option>
-                    {people.channels.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        #{c.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-              {fields.includes('keyword') && (
-                <label>
-                  <span>
-                    {t('routineFilterKeyword')}{' '}
-                    <span className="ay-panel-hint">
-                      {t('routineFilterOptional')}
-                    </span>
-                  </span>
-                  <input
-                    className="ay-field"
-                    value={v.keyword}
-                    maxLength={MAX_KEYWORD + 50}
-                    aria-invalid={!!errors.keyword}
-                    {...describe('keyword')}
-                    onChange={(e) => set('keyword', e.target.value)}
-                  />
-                </label>
-              )}
-            </div>
-            {fieldError('keyword')}
-            {v.appEvent === 'message.created' && (
-              <small className="ay-panel-hint">
-                {t('routineMessageSelfNote')}
-              </small>
+                  )}
+                  {people.people.length > 0 && (
+                    <optgroup label={t('tasksGroupPeople')}>
+                      {people.people.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                </select>
+              </label>
             )}
-            <p className="ay-banner info" role="note">
-              <span aria-hidden="true">ℹ</span> {t('routineLoopNote')}
-            </p>
-          </>
-        )}
-      </fieldset>
-
-      <fieldset className="ay-rt-sec">
-        <legend>{t('routineSecDestination')}</legend>
+            {fields.includes('channelId') && (
+              <label>
+                <span>
+                  {t('routineFilterChannel')}{' '}
+                  <span className="ay-panel-hint">
+                    {t('routineFilterHint')}
+                  </span>
+                </span>
+                <select
+                  className="ay-field"
+                  value={v.filterChannelId}
+                  onChange={(e) => set('filterChannelId', e.target.value)}
+                >
+                  <option value="">{t('routineFilterAnyChannel')}</option>
+                  {people.channels.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      #{c.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {fields.includes('keyword') && (
+              <label>
+                <span>
+                  {t('routineFilterKeyword')}{' '}
+                  <span className="ay-panel-hint">
+                    {t('routineFilterOptional')}
+                  </span>
+                </span>
+                <input
+                  className="ay-field"
+                  value={v.keyword}
+                  maxLength={MAX_KEYWORD + 50}
+                  aria-invalid={!!errors.keyword}
+                  {...describe('keyword')}
+                  onChange={(e) => set('keyword', e.target.value)}
+                />
+              </label>
+            )}
+          </div>
+          {fieldError('keyword')}
+          {v.appEvent === 'message.created' && (
+            <small className="ay-panel-hint">
+              {t('routineMessageSelfNote')}
+            </small>
+          )}
+          <p className="ay-banner info" role="note">
+            <span aria-hidden="true">ℹ</span> {t('routineLoopNote')}
+          </p>
+        </>
+      )}
+    </>
+  );
+  const destInner = (
+    <>
+      {wizard ? (
+        <Seg
+          cards
+          label={t('routineDestination')}
+          value={v.destinationChannelId}
+          onChange={(id) => set('destinationChannelId', id)}
+          options={[
+            { id: '', label: t('routineDestinationNone'), icon: '∅' },
+            ...people.channels.map((c) => ({
+              id: c.id,
+              label: `#${c.name}`,
+            })),
+          ]}
+        />
+      ) : (
         <label>
           {t('routineDestination')}
           <select
@@ -598,114 +719,370 @@ export function RoutineForm({
             ))}
           </select>
         </label>
+      )}
+    </>
+  );
+  const templateInner = (
+    <>
+      <label>
+        {t('routineTaskTitle')}
+        <input
+          className="ay-field"
+          value={v.taskTitle}
+          maxLength={MAX_TITLE + 50}
+          aria-invalid={!!errors.taskTitle}
+          {...describe('taskTitle')}
+          onChange={(e) => set('taskTitle', e.target.value)}
+        />
+      </label>
+      {fieldError('taskTitle')}
+      <label>
+        {t('routineTaskDescription')}
+        <textarea
+          className="ay-field"
+          rows={3}
+          maxLength={MAX_DESCRIPTION + 100}
+          value={v.taskDescription}
+          aria-invalid={!!errors.taskDescription}
+          {...describe('taskDescription')}
+          onChange={(e) => set('taskDescription', e.target.value)}
+        />
+      </label>
+      {fieldError('taskDescription')}
+      <label>
+        <span>
+          {t('routineCriteria')}{' '}
+          <span className="ay-panel-hint">
+            {t('routineCriteriaHint', { max: MAX_CRITERIA })}
+          </span>
+        </span>
+        <textarea
+          className="ay-field"
+          rows={3}
+          value={v.criteria}
+          aria-invalid={!!errors.criteria}
+          {...describe('criteria')}
+          onChange={(e) => set('criteria', e.target.value)}
+        />
+      </label>
+      {fieldError('criteria')}
+      <label>
+        {t('routineAssignee')}
+        <select
+          className="ay-field"
+          value={assignee}
+          aria-invalid={!!errors.assignee}
+          {...describe('assignee', 'assignee')}
+          onChange={(e) => set('assignee', e.target.value)}
+        >
+          {people.agents.length > 0 && (
+            <optgroup label={t('tasksGroupAgents')}>
+              {people.agents.map((a) => (
+                <option key={a.id} value={`agent:${a.id}`}>
+                  @{a.handle} · {a.name}
+                </option>
+              ))}
+            </optgroup>
+          )}
+          {people.teams.length > 0 && (
+            <optgroup label={t('tasksGroupTeams')}>
+              {people.teams.map((x) => (
+                <option key={x.id} value={`team:${x.id}`}>
+                  {x.name}
+                </option>
+              ))}
+            </optgroup>
+          )}
+        </select>
+      </label>
+      <small id={`${uid}-assignee`} className="ay-panel-hint">
+        {t('routineAssigneeHint')}
+      </small>
+      {fieldError('assignee')}
+    </>
+  );
+  const limitsInner = (
+    <>
+      <label>
+        {t('routineDailyLimit')}
+        <input
+          className="ay-field ay-rt-num"
+          type="number"
+          min={1}
+          max={MAX_DAILY_LIMIT}
+          value={v.dailyLimit}
+          aria-invalid={!!errors.dailyLimit}
+          {...describe('dailyLimit', 'cap')}
+          onChange={(e) => set('dailyLimit', e.target.value)}
+        />
+      </label>
+      <small id={`${uid}-cap`} className="ay-panel-hint">
+        {t('routineDailyLimitHint', { max: MAX_DAILY_LIMIT })}
+      </small>
+      {fieldError('dailyLimit')}
+      <div>
+        <span className="ay-rt-lbl">{t('routineFollowUp')}</span>
+        <FollowUpPicker
+          label={t('routineFollowUp')}
+          value={v.followUp}
+          onChange={(followUp) => set('followUp', followUp)}
+        />
+      </div>
+      <div>
+        <span className="ay-rt-lbl">{t('channelDisplayLabel')}</span>
+        <ChannelDisplayPicker
+          label={t('channelDisplayLabel')}
+          value={v.channelDisplay}
+          onChange={(channelDisplay) => set('channelDisplay', channelDisplay)}
+        />
+      </div>
+    </>
+  );
+  if (wizard) {
+    const last = step === STEPS - 1;
+    const channel = people.channels.find(
+      (c) => c.id === v.destinationChannelId,
+    );
+    const assigneeName = (() => {
+      const [kind, id] = assignee.split(':');
+      if (kind === 'team')
+        return people.teams.find((x) => x.id === id)?.name ?? assignee;
+      const a = people.agents.find((x) => x.id === id);
+      return a ? `@${a.handle} · ${a.name}` : assignee;
+    })();
+    const filterBits: string[] = [];
+    if (v.kind === 'app_event') {
+      const add = (label: string, text: string | undefined) => {
+        if (text) filterBits.push(`${t(label)}: ${text}`);
+      };
+      if (fields.includes('teamId'))
+        add(
+          'routineFilterTeam',
+          people.teams.find((x) => x.id === v.filterTeamId)?.name,
+        );
+      if (fields.includes('agentId'))
+        add(
+          'routineFilterAgent',
+          people.agents.find((a) => a.id === v.filterAgentId)?.name,
+        );
+      if (fields.includes('assigneeId'))
+        add(
+          'routineFilterAssignee',
+          [...people.agents, ...people.teams, ...people.people].find(
+            (x) => x.id === v.filterAssigneeId,
+          )?.name,
+        );
+      if (fields.includes('channelId')) {
+        const c = people.channels.find((x) => x.id === v.filterChannelId);
+        add('routineFilterChannel', c ? `#${c.name}` : undefined);
+      }
+      if (fields.includes('keyword'))
+        add('routineFilterKeyword', v.keyword.trim());
+    }
+    const triggerText =
+      v.kind === 'cron'
+        ? v.repeat === 'custom'
+          ? `${t('routineRepeat_custom')} · ${v.cron.trim()}`
+          : `${t(`routineRepeat_${v.repeat}`)}${
+              v.repeat === 'weekly'
+                ? ` · ${weekdayName(v.dayOfWeek, i18n.language)}`
+                : ''
+            } · ${v.time}`
+        : v.kind === 'webhook'
+          ? v.events.length > 0
+            ? v.events.join(', ')
+            : t('routineSummaryHookAny')
+          : [t(`routineAppEvent_${v.appEvent}`), ...filterBits].join(' · ');
+    const criteria = parseCriteria(v.criteria);
+    const followText =
+      v.followUp.mode === 'checkups'
+        ? `${t('followUp_checkups')} · ${t('followUpEvery')} ${v.followUp.interval} min`
+        : t(`followUp_${v.followUp.mode}`);
+    const rows: {
+      key: string;
+      label: string;
+      goto: number;
+      body: React.ReactNode;
+    }[] = [
+      {
+        key: 'trigger',
+        label: t('routineWizRev_trigger'),
+        goto: 0,
+        body: (
+          <>
+            <b>{t(`routineTrigger_${v.kind}`)}</b>
+            <span>{triggerText}</span>
+            {v.kind === 'cron' && (
+              <small className="ay-panel-hint">
+                {orgTimezone
+                  ? t('routineTimezoneOrg', { tz: orgTimezone })
+                  : t('routineTimezoneFromSettings')}
+              </small>
+            )}
+            {v.kind === 'webhook' && (
+              <small className="ay-panel-hint">
+                {t('routineHookUrlAfterSave')}
+              </small>
+            )}
+          </>
+        ),
+      },
+      {
+        key: 'dest',
+        label: t('routineWizRev_dest'),
+        goto: 1,
+        body: (
+          <b>{channel ? `#${channel.name}` : t('routineDestinationNone')}</b>
+        ),
+      },
+      {
+        key: 'task',
+        label: t('routineWizRev_task'),
+        goto: 2,
+        body: (
+          <>
+            <b>{v.taskTitle.trim()}</b>
+            {v.taskDescription.trim() && (
+              <span>{v.taskDescription.trim()}</span>
+            )}
+            <ul className="ay-rt-rev-list" aria-label={t('routineCriteria')}>
+              {criteria.map((c) => (
+                <li key={c}>{c}</li>
+              ))}
+            </ul>
+            <small className="ay-panel-hint">
+              {t('routineAssignee')}: {assigneeName}
+            </small>
+          </>
+        ),
+      },
+      {
+        key: 'limits',
+        label: t('routineWizRev_limits'),
+        goto: 2,
+        body: (
+          <>
+            <b>{t('routineWizDailyN', { n: v.dailyLimit })}</b>
+            <span>
+              {t('routineFollowUp')}: {followText}
+            </span>
+          </>
+        ),
+      },
+    ];
+    const bodyOf = (n: number) => {
+      if (n === 0)
+        return (
+          <>
+            {nameField}
+            <div className="ay-rt-stepbody">{triggerInner}</div>
+          </>
+        );
+      if (n === 1) return <div className="ay-rt-stepbody">{destInner}</div>;
+      if (n === 2)
+        return (
+          <div className="ay-rt-stepbody">
+            {templateInner}
+            <h4 className="ay-rt-subhead">{t('routineWizLimitsHead')}</h4>
+            {limitsInner}
+          </div>
+        );
+      return (
+        <>
+          <div className="ay-rt-rev-name">
+            <span className="ay-panel-hint">{t('routineName')}</span>
+            <b>{v.name.trim()}</b>
+            <Button size="sm" onClick={() => goTo(0)}>
+              {t('routineEdit')}
+              <span className="sr-only"> {t('routineName')}</span>
+            </Button>
+          </div>
+          <dl className="ay-rt-rev">
+            {rows.map((r) => (
+              <div key={r.key} className="ay-rt-rev-row">
+                <dt>{r.label}</dt>
+                <dd>{r.body}</dd>
+                <Button size="sm" onClick={() => goTo(r.goto)}>
+                  {t('routineEdit')}
+                  <span className="sr-only"> {r.label}</span>
+                </Button>
+              </div>
+            ))}
+          </dl>
+          {serverError && (
+            <p className="ay-error" role="alert">
+              {t(serverError)}
+            </p>
+          )}
+        </>
+      );
+    };
+    const wizSteps = ([0, 1, 2, 3] as const).map((i) => ({
+      name: t(`routineWizStepName_${i}`),
+      title: t(`routineWizTitle_${i}`),
+      help: t(`routineWizHelp_${i}`),
+    }));
+    return (
+      <Wizard
+        label={t('routineNewTitle')}
+        steps={wizSteps}
+        step={step}
+        countText={`${t('routineWizStepOf', { n: step + 1, total: STEPS })} · ${t(`routineWizStepName_${step}`)}`}
+        progressLabel={t('routineWizProgress')}
+        gotoLabel={(name) => t('routineWizGoto', { name })}
+        onGoto={goTo}
+        onSubmit={submit}
+        stepRef={stepRef}
+        scrollRef={scrollRef}
+        blockedText={stepBlocked ? t('routineWizFixErrors') : null}
+        busy={busy}
+        last={last}
+        labels={{
+          cancel: t('cancel'),
+          back: t('routineWizBack'),
+          next: t('routineWizNext'),
+          submit: t(
+            v.kind === 'webhook' ? 'routineCreateHook' : 'routineCreate',
+          ),
+        }}
+        onCancel={onClose}
+        onBack={() => goTo(step - 1)}
+        onNext={next}
+      >
+        {bodyOf(step)}
+      </Wizard>
+    );
+  }
+  return (
+    <form
+      className={
+        inModal
+          ? 'ay-taskform ay-modal-form ay-rt-form'
+          : 'ay-taskform ay-rt-form'
+      }
+      aria-label={t(editing ? 'routineEditTitle' : 'routineNewTitle')}
+      onSubmit={submit}
+      noValidate
+    >
+      {nameField}
+      <fieldset className="ay-rt-sec">
+        <legend>{t('routineSecTrigger')}</legend>
+        {triggerInner}
+      </fieldset>
+
+      <fieldset className="ay-rt-sec">
+        <legend>{t('routineSecDestination')}</legend>
+        {destInner}
       </fieldset>
 
       <fieldset className="ay-rt-sec">
         <legend>{t('routineSecTemplate')}</legend>
-        <label>
-          {t('routineTaskTitle')}
-          <input
-            className="ay-field"
-            value={v.taskTitle}
-            maxLength={MAX_TITLE + 50}
-            aria-invalid={!!errors.taskTitle}
-            {...describe('taskTitle')}
-            onChange={(e) => set('taskTitle', e.target.value)}
-          />
-        </label>
-        {fieldError('taskTitle')}
-        <label>
-          {t('routineTaskDescription')}
-          <textarea
-            className="ay-field"
-            rows={3}
-            maxLength={MAX_DESCRIPTION + 100}
-            value={v.taskDescription}
-            aria-invalid={!!errors.taskDescription}
-            {...describe('taskDescription')}
-            onChange={(e) => set('taskDescription', e.target.value)}
-          />
-        </label>
-        {fieldError('taskDescription')}
-        <label>
-          <span>
-            {t('routineCriteria')}{' '}
-            <span className="ay-panel-hint">
-              {t('routineCriteriaHint', { max: MAX_CRITERIA })}
-            </span>
-          </span>
-          <textarea
-            className="ay-field"
-            rows={3}
-            value={v.criteria}
-            aria-invalid={!!errors.criteria}
-            {...describe('criteria')}
-            onChange={(e) => set('criteria', e.target.value)}
-          />
-        </label>
-        {fieldError('criteria')}
-        <label>
-          {t('routineAssignee')}
-          <select
-            className="ay-field"
-            value={assignee}
-            aria-invalid={!!errors.assignee}
-            {...describe('assignee', 'assignee')}
-            onChange={(e) => set('assignee', e.target.value)}
-          >
-            {people.agents.length > 0 && (
-              <optgroup label={t('tasksGroupAgents')}>
-                {people.agents.map((a) => (
-                  <option key={a.id} value={`agent:${a.id}`}>
-                    @{a.handle} · {a.name}
-                  </option>
-                ))}
-              </optgroup>
-            )}
-            {people.teams.length > 0 && (
-              <optgroup label={t('tasksGroupTeams')}>
-                {people.teams.map((x) => (
-                  <option key={x.id} value={`team:${x.id}`}>
-                    {x.name}
-                  </option>
-                ))}
-              </optgroup>
-            )}
-          </select>
-        </label>
-        <small id={`${uid}-assignee`} className="ay-panel-hint">
-          {t('routineAssigneeHint')}
-        </small>
-        {fieldError('assignee')}
+        {templateInner}
       </fieldset>
 
       <fieldset className="ay-rt-sec">
         <legend>{t('routineSecLimits')}</legend>
-        <label>
-          {t('routineDailyLimit')}
-          <input
-            className="ay-field ay-rt-num"
-            type="number"
-            min={1}
-            max={MAX_DAILY_LIMIT}
-            value={v.dailyLimit}
-            aria-invalid={!!errors.dailyLimit}
-            {...describe('dailyLimit', 'cap')}
-            onChange={(e) => set('dailyLimit', e.target.value)}
-          />
-        </label>
-        <small id={`${uid}-cap`} className="ay-panel-hint">
-          {t('routineDailyLimitHint', { max: MAX_DAILY_LIMIT })}
-        </small>
-        {fieldError('dailyLimit')}
-        <div>
-          <span className="ay-rt-lbl">{t('routineFollowUp')}</span>
-          <FollowUpPicker
-            label={t('routineFollowUp')}
-            value={v.followUp}
-            onChange={(followUp) => set('followUp', followUp)}
-          />
-        </div>
+        {limitsInner}
       </fieldset>
 
       {serverError && (

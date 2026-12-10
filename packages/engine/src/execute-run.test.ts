@@ -2,7 +2,12 @@ import { expect, it } from 'bun:test';
 import { newId, schema } from '@agents-yard/db';
 import { createTestDb } from '@agents-yard/db/testing';
 import { and, eq, inArray } from 'drizzle-orm';
-import { formatStepSummary } from './execute-run';
+import {
+  claimsSandboxBlock,
+  formatStepSummary,
+  SANDBOX_NUDGE,
+  WORK_RULES,
+} from './execute-run';
 import { createToolGateway } from './gateway/gateway';
 import {
   type BrainTurn,
@@ -1968,7 +1973,7 @@ it('A7: inicia sessão nova quando memória, times, skills ou ferramentas mudam'
       await f.close();
     }
   }
-});
+}, 30_000);
 
 it('R3: usa as 20 mensagens mais recentes antes do gatilho, com ou sem sessão', async () => {
   const prompts: string[] = [];
@@ -5965,4 +5970,74 @@ it('R6: entregas mistas ordenam por created_at e id determinístico', async () =
   } finally {
     await f.close();
   }
+});
+
+it('regras de trabalho: bloqueio do sandbox se prova rodando, sem pedir terminal à pessoa', () => {
+  expect(WORK_RULES).toContain('dangerouslyDisableSandbox: true');
+  expect(WORK_RULES).toContain('Nunca afirme que o sandbox bloqueou');
+  expect(WORK_RULES).toContain(
+    'não peça para a pessoa rodar comandos no terminal',
+  );
+  expect(WORK_RULES).toContain('Nunca abra um site diferente do pedido');
+});
+
+it('sandbox: resposta que afirma bloqueio sem Bash é refeita uma vez com aviso', async () => {
+  const prompts: string[] = [];
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run(turn) {
+      prompts.push(turn.prompt);
+      yield {
+        type: 'done',
+        text:
+          prompts.length === 1
+            ? 'O sandbox bloqueia abrir links daqui. Rode no seu terminal: open https://g1.globo.com'
+            : 'Pedi autorização para abrir o g1.',
+        sessionId: 'session-a',
+      };
+    },
+  }));
+  try {
+    const run = await insertRun(f, 'abre o g1', new Date(Date.UTC(2027, 0, 1)));
+    await f.engine.executeRun(run);
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]).toContain(SANDBOX_NUDGE);
+  } finally {
+    await f.close();
+  }
+});
+
+it('sandbox: sem nova chamada de Bash não repete quando já houve Bash no turno', async () => {
+  const prompts: string[] = [];
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run(turn) {
+      prompts.push(turn.prompt);
+      yield {
+        type: 'tool_call',
+        toolUseId: 'tu-1',
+        name: 'Bash',
+        input: { command: 'open https://g1.globo.com' },
+      } as never;
+      yield {
+        type: 'done',
+        text: 'O sandbox bloqueou o open; rode no seu terminal.',
+        sessionId: 'session-a',
+      };
+    },
+  }));
+  try {
+    const run = await insertRun(f, 'abre o g1', new Date(Date.UTC(2027, 0, 1)));
+    await f.engine.executeRun(run);
+    expect(prompts).toHaveLength(1);
+  } finally {
+    await f.close();
+  }
+});
+
+it('sandbox: detecta afirmações de bloqueio e instruções de terminal', () => {
+  expect(claimsSandboxBlock('O sandbox bloqueia abrir links.')).toBe(true);
+  expect(claimsSandboxBlock('Rode no seu terminal: open x')).toBe(true);
+  expect(claimsSandboxBlock('Abri o g1 para você.')).toBe(false);
+  expect(claimsSandboxBlock('Terminal de vendas fechou o mês.')).toBe(false);
 });

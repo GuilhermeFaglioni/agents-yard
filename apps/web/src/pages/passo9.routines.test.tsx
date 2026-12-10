@@ -197,15 +197,23 @@ describe('A14/A16 · criar rotina (modal)', () => {
     click(screen.getByRole('button', { name: new RegExp(T('routineNew')) }));
     return screen.findByRole('dialog');
   };
+  // assistente em etapas: 1 Gatilho · 2 Destino · 3 Tarefa · 4 Revisão
   const fillTemplate = (dialog: HTMLElement) => {
     const d = within(dialog);
     type(d.getByLabelText(T('routineName')), 'Faxina');
+    return d;
+  };
+  const next = (d: ReturnType<typeof within>) =>
+    click(d.getByRole('button', { name: T('routineWizNext') }));
+  /** Do gatilho até a etapa da tarefa, preenchida. */
+  const toTask = (d: ReturnType<typeof within>) => {
+    next(d);
+    next(d);
     type(d.getByLabelText(T('routineTaskTitle')), 'Limpar a casa');
     type(
       d.getByLabelText(new RegExp(T('routineCriteria'))),
       'Casa limpa\nLixo fora',
     );
-    return d;
   };
   it('agenda: preset diário com horário vira cron; mostra o fuso e o aviso de disparo perdido', async () => {
     const base = fake();
@@ -214,6 +222,9 @@ describe('A14/A16 · criar rotina (modal)', () => {
     const d = fillTemplate(dialog);
     expect(d.getByText(T('routineMissedNote'))).toBeTruthy();
     type(d.getByLabelText(T('routineTime')), '07:30');
+    toTask(d);
+    next(d);
+    expect(d.getByText('Faxina')).toBeTruthy();
     click(d.getByRole('button', { name: T('routineCreate') }));
     await waitFor(() => expect(createRoutine).toHaveBeenCalled());
     expect(createRoutine.mock.calls[0]?.[1]).toMatchObject({
@@ -235,7 +246,7 @@ describe('A14/A16 · criar rotina (modal)', () => {
     const d = fillTemplate(dialog);
     click(d.getByRole('radio', { name: T('routineRepeat_custom') }));
     type(d.getByLabelText(new RegExp(T('routineCron'))), '* * *');
-    click(d.getByRole('button', { name: T('routineCreate') }));
+    next(d);
     expect(
       (await d.findAllByRole('alert')).some(
         (a) => a.textContent === T('routineErrCronFields'),
@@ -247,10 +258,15 @@ describe('A14/A16 · criar rotina (modal)', () => {
     const base = fake();
     const createRoutine = mock(base.createRoutine);
     const dialog = await open({ ...base, createRoutine });
-    click(within(dialog).getByRole('button', { name: T('routineCreate') }));
-    expect(
-      (await within(dialog).findAllByRole('alert')).length,
-    ).toBeGreaterThanOrEqual(3);
+    const d = within(dialog);
+    next(d);
+    expect((await d.findAllByRole('alert')).length).toBeGreaterThanOrEqual(1);
+    expect(d.getByText(T('routineWizFixErrors'))).toBeTruthy();
+    type(d.getByLabelText(T('routineName')), 'Faxina');
+    next(d);
+    next(d);
+    next(d);
+    expect((await d.findAllByRole('alert')).length).toBeGreaterThanOrEqual(2);
     expect(createRoutine).not.toHaveBeenCalled();
   });
   it('erro do servidor por código aparece no modal e o modal continua aberto', async () => {
@@ -262,6 +278,8 @@ describe('A14/A16 · criar rotina (modal)', () => {
       },
     });
     const d = fillTemplate(dialog);
+    toTask(d);
+    next(d);
     click(d.getByRole('button', { name: T('routineCreate') }));
     expect(await d.findByText(T('routineErrCron'))).toBeTruthy();
     expect(screen.getByRole('dialog')).toBeTruthy();
@@ -277,6 +295,8 @@ describe('A14/A16 · criar rotina (modal)', () => {
     type(d.getByLabelText(T('routineEventNew')), 'pull_request.opened');
     click(d.getByRole('button', { name: T('routineEventAdd') }));
     expect(d.getByText('pull_request.opened')).toBeTruthy();
+    toTask(d);
+    next(d);
     click(d.getByRole('button', { name: T('routineCreateHook') }));
     await waitFor(() => expect(createRoutine).toHaveBeenCalled());
     expect(createRoutine.mock.calls[0]?.[1]).toMatchObject({
@@ -305,6 +325,8 @@ describe('A14/A16 · criar rotina (modal)', () => {
     expect(d.queryByLabelText(new RegExp(T('routineFilterTeam')))).toBeNull();
     type(d.getByLabelText(new RegExp(T('routineFilterKeyword'))), 'urgente');
     expect(d.getByText(T('routineLoopNote'))).toBeTruthy();
+    toTask(d);
+    next(d);
     click(d.getByRole('button', { name: T('routineCreate') }));
     await waitFor(() => expect(createRoutine).toHaveBeenCalled());
     expect(createRoutine.mock.calls[0]?.[1]).toMatchObject({

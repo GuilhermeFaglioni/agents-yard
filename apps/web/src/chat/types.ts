@@ -133,6 +133,8 @@ export type AgentDTO = {
   /** Passo 9 R12: acompanhamento padrão das tarefas do agente (ausente em servidor anterior). */
   defaultFollowUp?: FollowUpMode;
   defaultFollowUpInterval?: FollowUpInterval;
+  /** Modo YOLO: executa sem pedir aprovação (ausente em servidor anterior). */
+  yolo?: boolean;
 };
 
 export type AgentActivity = {
@@ -348,7 +350,11 @@ export type TaskDTO = {
   overdueAt?: string | null;
   reminderOffsetMinutes?: number;
   originKind?: 'manual' | 'routine' | 'webhook' | 'app_event' | 'agent';
+  /** Como a tarefa aparece no canal (ausente em servidor anterior = enquanto executa). */
+  channelDisplay?: ChannelDisplay;
 };
+
+export type ChannelDisplay = 'running' | 'done' | 'message' | 'hidden';
 
 export type TaskEventKind =
   | 'created'
@@ -507,6 +513,7 @@ export type RoutineDTO = {
   assigneeTeamId: string | null;
   followUp: FollowUpMode;
   followUpInterval: FollowUpInterval;
+  channelDisplay?: ChannelDisplay;
   dailyLimit: number;
   lastScheduledAt: string | null;
   nextRunAt: string | null;

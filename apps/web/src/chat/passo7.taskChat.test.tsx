@@ -42,7 +42,8 @@ const stateWith = (status: 'in_progress' | 'done' | 'blocked' | 'canceled') => {
   });
   s = channelReducer(s, {
     type: 'tasksLoaded',
-    tasks: [taskFixture({ status })],
+    // modo "só ao concluir": o card aparece na conclusão (taskRef)
+    tasks: [taskFixture({ status, channelDisplay: 'done' })],
   });
   return s;
 };

@@ -274,12 +274,13 @@ describe('editar MCP: alternar transporte e autenticação', () => {
     fireEvent.change(within(dlg).getByLabelText(T('mcpHeaderValue')), {
       target: { value: 'v' },
     });
-    fireEvent.click(within(dlg).getByText(T('mcpCreate')));
+    fireEvent.click(within(dlg).getByText(T('connWizNext')));
     expect(await within(dlg).findByText(T('mcpErrHeaderName'))).toBeTruthy();
     expect(createMcp).not.toHaveBeenCalled();
     fireEvent.change(within(dlg).getByLabelText(T('mcpHeaderName')), {
       target: { value: 'X-API-Key' },
     });
+    fireEvent.click(within(dlg).getByText(T('connWizNext')));
     fireEvent.click(within(dlg).getByText(T('mcpCreate')));
     await waitFor(() => expect(createMcp).toHaveBeenCalled());
     expect(createMcp.mock.calls[0]?.[1]).toMatchObject({

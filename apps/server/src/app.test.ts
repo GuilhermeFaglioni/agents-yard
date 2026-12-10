@@ -1319,6 +1319,48 @@ describe('server API', () => {
     }
   });
 
+  it('modo YOLO do agente: só o dono altera e o campo é booleano', async () => {
+    const { db, app } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, owner.user.id, {
+      agent: true,
+    });
+    const [agent] = await db
+      .select({ id: schema.agents.id })
+      .from(schema.agents)
+      .where(eq(schema.agents.orgId, orgId));
+    if (!agent) throw new Error('agente de teste ausente');
+    const memberSession = await createTestSession(db);
+    await db.insert(schema.members).values({
+      id: newId(),
+      orgId,
+      userId: memberSession.user.id,
+      role: 'member',
+    });
+    const headers = {
+      cookie: owner.cookie,
+      origin: 'http://localhost:3000',
+      'content-type': 'application/json',
+    };
+    const url = `/api/orgs/${orgId}/agents/${agent.id}`;
+    const patch = (h: Record<string, string>, body: unknown) =>
+      app.request(url, { method: 'PATCH', headers: h, body: JSON.stringify(body) });
+    const denied = await patch({ ...headers, cookie: memberSession.cookie }, { yolo: true });
+    expect(denied.status).toBe(403);
+    expect((await patch(headers, { yolo: 'sim' })).status).toBe(400);
+    const stored = () =>
+      db
+        .select({ yolo: schema.agents.yolo })
+        .from(schema.agents)
+        .where(eq(schema.agents.id, agent.id))
+        .then((rows) => rows[0]?.yolo);
+    expect(await stored()).toBe(false);
+    const ok = await patch(headers, { yolo: true });
+    expect(ok.status).toBe(200);
+    expect(((await ok.json()) as { agent: { yolo: boolean } }).agent.yolo).toBe(true);
+    expect(await stored()).toBe(true);
+  });
+
   it('fuso da org: membro lê, só o dono altera, valida IANA e não reescreve rotinas existentes', async () => {
     const { db, app, engine } = await fixture();
     const owner = await createTestSession(db);
@@ -9093,5 +9135,144 @@ describe('server API', () => {
         .from(schema.webhookRateLimits)
         .where(eq(schema.webhookRateLimits.orgId, orgId)),
     ).toHaveLength(0);
+  });
+});
+
+describe('exclusão de agente e canal sem corpo JSON', () => {
+  it('owner apaga canal sem content-type: some da lista, responde 404 depois e libera o nome', async () => {
+    const { db, app } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId, channelId } = await addMemberChannel(db, owner.user.id);
+    const headers = { cookie: owner.cookie, origin: 'http://localhost:3000' };
+    const jsonHeaders = { ...headers, 'content-type': 'application/json' };
+    const del = app.request(`/api/orgs/${orgId}/channels/${channelId}`, {
+      method: 'DELETE',
+      headers,
+    });
+    expect((await del).status).toBe(204);
+    const list = await app.request(`/api/orgs/${orgId}/channels`, { headers });
+    expect(await list.text()).not.toContain(channelId);
+    const again = await app.request(`/api/orgs/${orgId}/channels/${channelId}`, {
+      method: 'DELETE',
+      headers,
+    });
+    expect(again.status).toBe(404);
+    const recreated = await app.request(`/api/orgs/${orgId}/channels`, {
+      method: 'POST',
+      headers: jsonHeaders,
+      body: JSON.stringify({ name: 'general' }),
+    });
+    expect(recreated.status).toBe(201);
+  });
+
+  it('recusa apagar o canal geral e canal por membro comum', async () => {
+    const { db, app } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, owner.user.id);
+    const geralId = newId();
+    await db
+      .insert(schema.channels)
+      .values({ id: geralId, orgId, name: 'geral' });
+    const headers = { cookie: owner.cookie, origin: 'http://localhost:3000' };
+    const blocked = await app.request(`/api/orgs/${orgId}/channels/${geralId}`, {
+      method: 'DELETE',
+      headers,
+    });
+    expect(blocked.status).toBe(409);
+
+    const member = await createTestSession(db);
+    const memberId = newId();
+    await db
+      .insert(schema.members)
+      .values({ id: memberId, orgId, userId: member.user.id, role: 'member' });
+    const channels = await db
+      .select()
+      .from(schema.channels)
+      .where(eq(schema.channels.orgId, orgId));
+    const target = channels.find((c) => c.name === 'general');
+    if (!target) throw new Error('fixture channel not found');
+    const asMember = await app.request(
+      `/api/orgs/${orgId}/channels/${target.id}`,
+      { method: 'DELETE', headers: { cookie: member.cookie, origin: 'http://localhost:3000' } },
+    );
+    expect(asMember.status).toBe(403);
+  });
+
+  it('DELETE de agente sem content-type chega à rota (404 para id inexistente, não 415)', async () => {
+    const { db, app } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, owner.user.id);
+    const response = await app.request(
+      `/api/orgs/${orgId}/agents/00000000-0000-0000-0000-000000000000`,
+      {
+        method: 'DELETE',
+        headers: { cookie: owner.cookie, origin: 'http://localhost:3000' },
+      },
+    );
+    expect(response.status).toBe(404);
+  });
+});
+
+describe('registros do agente: API do dono', () => {
+  it('A10: dono lista coleções e registros e apaga um registro; membro recebe 403', async () => {
+    const { db, app } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, owner.user.id, { agent: true });
+    const [agent] = await db
+      .select()
+      .from(schema.agents)
+      .where(eq(schema.agents.orgId, orgId));
+    if (!agent) throw new Error('fixture agent not found');
+    const collectionId = newId();
+    await db.insert(schema.agentCollections).values({
+      id: collectionId,
+      orgId,
+      agentId: agent.id,
+      name: 'lancamentos',
+      fields: [{ name: 'valor', type: 'number' }],
+    });
+    const recordId = newId();
+    await db.insert(schema.agentRecords).values({
+      id: recordId,
+      orgId,
+      agentId: agent.id,
+      collectionId,
+      data: { valor: 11 },
+    });
+    const ownerHeaders = { cookie: owner.cookie, origin: 'http://localhost:3000' };
+    const base = `/api/orgs/${orgId}/agents/${agent.id}`;
+    const cols = await app.request(`${base}/collections`, { headers: ownerHeaders });
+    expect(cols.status).toBe(200);
+    expect(await cols.text()).toContain('lancamentos');
+    const recs = await app.request(`${base}/collections/lancamentos/records`, {
+      headers: ownerHeaders,
+    });
+    expect(recs.status).toBe(200);
+    expect(await recs.text()).toContain(recordId);
+
+    const member = await createTestSession(db);
+    await db
+      .insert(schema.members)
+      .values({ id: newId(), orgId, userId: member.user.id, role: 'member' });
+    const memberHeaders = { cookie: member.cookie, origin: 'http://localhost:3000' };
+    for (const url of [`${base}/collections`, `${base}/collections/lancamentos/records`]) {
+      const response = await app.request(url, { headers: memberHeaders });
+      expect(response.status).toBe(403);
+    }
+    const memberDelete = await app.request(`${base}/records/${recordId}`, {
+      method: 'DELETE',
+      headers: memberHeaders,
+    });
+    expect(memberDelete.status).toBe(403);
+
+    const ownerDelete = await app.request(`${base}/records/${recordId}`, {
+      method: 'DELETE',
+      headers: ownerHeaders,
+    });
+    expect(ownerDelete.status).toBe(204);
+    const after = await app.request(`${base}/collections/lancamentos/records`, {
+      headers: ownerHeaders,
+    });
+    expect(await after.text()).not.toContain(recordId);
   });
 });

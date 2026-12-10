@@ -57,6 +57,9 @@ const isTyping = (el: EventTarget | null) =>
  * Esqueleto do app (README §4): lateral (264px / 68px recolhida) + folha com conteúdo e painel direito (360px).
  * A janela nunca rola; cada região rola sozinha. `[` alterna a lateral; ⌘K/Ctrl+K abre a busca.
  */
+const isNarrowViewport = () =>
+  typeof window !== 'undefined' && window.matchMedia(MOBILE_QUERY).matches;
+
 export function AppShell({
   userId,
   sidebar,
@@ -75,8 +78,9 @@ export function AppShell({
 }) {
   const { t } = useTranslation();
   const [rail, setRail] = useState(() => readBool(railKey(userId), false));
-  const [open, setOpenState] = useState(() =>
-    readBool(panelOpenKey(userId), true),
+  // Em tela estreita o painel não abre sozinho: ele cobriria a conversa inteira.
+  const [open, setOpenState] = useState(
+    () => readBool(panelOpenKey(userId), true) && !isNarrowViewport(),
   );
   const [hasPanel, setHasPanel] = useState(false);
   const [wide, setWide] = useState(false);
@@ -112,7 +116,8 @@ export function AppShell({
     [],
   );
   const restoreOpen = useCallback(
-    () => setOpenState(readBool(panelOpenKey(userId), true)),
+    () =>
+      setOpenState(readBool(panelOpenKey(userId), true) && !isNarrowViewport()),
     [userId],
   );
   const toggle = useCallback(() => setOpen(!open), [open, setOpen]);

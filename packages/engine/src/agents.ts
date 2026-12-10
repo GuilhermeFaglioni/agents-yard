@@ -16,6 +16,7 @@ export type AgentInput = {
   tools?: ToolName[];
   defaultFollowUp?: 'live' | 'checkups' | 'result_only';
   defaultFollowUpInterval?: 5 | 15 | 30 | 60;
+  yolo?: boolean;
 };
 
 export type AgentPatch = Partial<Omit<AgentInput, 'channelIds'>> & {
@@ -44,6 +45,7 @@ const toAgentDTO = (row: typeof schema.agents.$inferSelect): AgentDTO => ({
   defaultFollowUpInterval:
     row.defaultFollowUpInterval as AgentDTO['defaultFollowUpInterval'],
   role: row.role as AgentDTO['role'],
+  yolo: row.yolo,
   avatar: row.avatar,
   machineId: row.machineId,
   createdAt: row.createdAt.toISOString(),
@@ -313,6 +315,7 @@ export async function updateAgent(
         ...(patch.defaultFollowUpInterval === undefined
           ? {}
           : { defaultFollowUpInterval: patch.defaultFollowUpInterval }),
+        ...(patch.yolo === undefined ? {} : { yolo: patch.yolo }),
       })
       .where(
         and(eq(schema.agents.id, agentId), isNull(schema.agents.deletedAt)),

@@ -41,7 +41,8 @@ export function NewDmModal({
   };
   return (
     <Modal title={t('dmNew')} onClose={onClose}>
-      <div className="ay-modal-form">
+      <div className="ay-modal-form ay-form-dialog">
+        <p className="ay-form-lead">{t('dmNewLead')}</p>
         <input
           className="ay-field"
           type="search"
@@ -72,7 +73,7 @@ export function NewDmModal({
           <p className="ay-panel-hint">{t('dmNewHint')}</p>
         </div>
         {failed && (
-          <small className="ay-error" role="alert">
+          <small className="ay-form-error" role="alert">
             {t('dmOpenFailed')}
           </small>
         )}

@@ -76,6 +76,8 @@ export const passo9 = {
     skillErrFrontmatter:
       'O SKILL.md precisa começar com um bloco “---” com name (minúsculas e hífens) e description.',
     skillCreateAgent: 'Cadastrar e ligar',
+    skillAgentLead:
+      'Suba uma pasta ou .zip com a skill, ou escreva o SKILL.md. Ela já nasce ligada a este agente.',
     skillCreateAgentTitle: 'Nova skill para {{name}}',
     skillImporting: 'Importando…',
     skillImported: 'Skill “{{name}}” cadastrada e ligada.',
@@ -105,6 +107,13 @@ export const passo9 = {
       'Vale para as tarefas deste agente que não escolherem outro modo.',
     followUpTaskTitle: 'Acompanhamento',
     followUpTaskLabel: 'Como acompanhar esta tarefa',
+    channelDisplayLabel: 'Como mostrar no canal',
+    channelDisplay_running: 'Enquanto executa',
+    channelDisplay_done: 'Só ao concluir',
+    channelDisplay_message: 'Mensagem de conclusão',
+    channelDisplay_hidden: 'Não mostrar',
+    channelDisplayHint:
+      'Impedimentos (aprovação, pergunta, bloqueio) aparecem sempre no canal.',
     followUpSaved: 'Acompanhamento salvo',
     followUpSaveFailed: 'Não foi possível salvar o acompanhamento.',
     followUpOwnerOnly: 'Só o dono altera o acompanhamento padrão.',
@@ -185,6 +194,8 @@ export const passo9 = {
     skillErrFrontmatter:
       'SKILL.md must start with a “---” block with name (lowercase and hyphens) and description.',
     skillCreateAgent: 'Add and link',
+    skillAgentLead:
+      'Upload a folder or .zip with the skill, or write the SKILL.md. It is linked to this agent from the start.',
     skillCreateAgentTitle: 'New skill for {{name}}',
     skillImporting: 'Importing…',
     skillImported: 'Skill “{{name}}” added and linked.',
@@ -213,6 +224,13 @@ export const passo9 = {
       'Applies to this agent’s tasks that do not pick another mode.',
     followUpTaskTitle: 'Follow-up',
     followUpTaskLabel: 'How to follow this task',
+    channelDisplayLabel: 'How to show in the channel',
+    channelDisplay_running: 'While running',
+    channelDisplay_done: 'Only when done',
+    channelDisplay_message: 'Completion message',
+    channelDisplay_hidden: "Don't show",
+    channelDisplayHint:
+      'Blockers (approval, question, blocked) always appear in the channel.',
     followUpSaved: 'Follow-up saved',
     followUpSaveFailed: 'Could not save the follow-up.',
     followUpOwnerOnly: 'Only the owner changes the default follow-up.',

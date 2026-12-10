@@ -15,12 +15,15 @@ export function Modal({
   children,
   size = 'md',
   role = 'dialog',
+  className,
 }: {
   title: string;
   onClose: () => void;
   children: ReactNode;
   size?: 'sm' | 'md' | 'wide';
   role?: 'dialog' | 'alertdialog';
+  /** Classe extra na caixa (ex.: assistente em etapas). */
+  className?: string;
 }) {
   const { t } = useTranslation();
   const titleId = useId();
@@ -87,7 +90,7 @@ export function Modal({
       {/* biome-ignore lint/a11y/useAriaPropsSupportedByRole: role dinâmico (dialog/alertdialog) aceita aria-modal */}
       <div
         ref={box}
-        className={`ay-modal ${size}`}
+        className={`ay-modal ${size}${className ? ` ${className}` : ''}`}
         role={role}
         aria-modal="true"
         aria-labelledby={titleId}

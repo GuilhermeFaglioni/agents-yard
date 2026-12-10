@@ -474,6 +474,30 @@
   color: var(--ay-fg-muted);
   font-size: 13px;
 }
+.ay-danger-zone .ay-btn.danger {
+  background: color-mix(in srgb, var(--ay-danger) 14%, transparent);
+  border-color: color-mix(in srgb, var(--ay-danger) 50%, transparent);
+  color: var(--ay-danger);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.ay-danger-zone .ay-btn.danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ay-danger) 24%, transparent);
+}
+.ay-danger-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.ay-danger-confirm > p {
+  flex-basis: 100%;
+  margin: 0 0 4px;
+  color: var(--ay-fg);
+}
+.ay-danger-confirm .ay-btn {
+  white-space: nowrap;
+}
 .ay-hint-inline {
   color: var(--ay-fg-subtle);
   font-weight: 400;
@@ -1189,4 +1213,14 @@ button.ay-mbr {
 }
 .ay-dm-state.wait::before {
   color: var(--ay-warn);
+}
+
+.ay-yolo-warning {
+  margin: 6px 0 0;
+  color: var(--ay-danger);
+  font-size: 12px;
+  font-weight: 600;
+}
+.ay-yolo-zone .ay-yolo-warning {
+  margin: 0 0 8px;
 }

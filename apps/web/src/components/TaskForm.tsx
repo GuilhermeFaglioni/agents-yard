@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   ApiError,
@@ -6,6 +6,7 @@ import {
   type TaskInput,
   type TaskPatch,
 } from '../chat/api';
+import type { ChannelDisplay } from '../chat/types';
 import {
   DEFAULT_REMINDER_MINUTES,
   joinDue,
@@ -22,7 +23,10 @@ import {
   validateTaskForm,
 } from '../tasks/model';
 import { Button } from '../ui/Button';
+import { ChannelDisplayPicker } from './ChannelDisplayPicker';
 import { FollowUpPicker, type FollowUpValue } from './FollowUpPicker';
+import { ReviewRows } from './ReviewRows';
+import { Wizard, type WizardStep } from './Wizard';
 
 export type TaskFormInitial = {
   title?: string;
@@ -106,6 +110,9 @@ export function TaskForm({
     mode: 'default',
     interval: 15,
   });
+  // manual começa oculta no canal; só aparece se o autor escolher
+  const [channelDisplay, setChannelDisplay] =
+    useState<ChannelDisplay>('hidden');
   const initialDue = splitDue(initial?.dueAt);
   const [dueDate, setDueDate] = useState(initialDue.date);
   const [dueTime, setDueTime] = useState(initialDue.time);
@@ -115,6 +122,60 @@ export function TaskForm({
   const [errors, setErrors] = useState<TaskFormErrors>({});
   const [serverError, setServerError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [wizStep, setWizStep] = useState(0);
+  const wizStepRef = useRef<HTMLElement>(null);
+  const wizScrollRef = useRef<HTMLDivElement>(null);
+  /** Avançar do Básico exige título e critérios válidos; ir além exige um responsável escolhido. */
+  const goTo = (to: number) => {
+    if (to > 0) {
+      const found = validateTaskForm({
+        title,
+        description,
+        criteria: criteria.map((c) => c.text),
+      });
+      setErrors(found);
+      if (Object.keys(found).length > 0) {
+        setWizStep(0);
+        return;
+      }
+    }
+    if (to > 1 && !assignee) return;
+    setWizStep(to);
+  };
+  const pick = parseAssignee(assignee);
+  const pickedAgent =
+    pick?.kind === 'agent' ? agents.find((a) => a.id === pick.id) : undefined;
+  const pickedTeam =
+    pick?.kind === 'team' ? teams.find((x) => x.id === pick.id) : undefined;
+  const pickedPerson =
+    pick?.kind === 'member' ? people.find((p) => p.id === pick.id) : undefined;
+  const reviewAssignee = pickedAgent
+    ? `@${pickedAgent.handle} · ${pickedAgent.name}`
+    : (pickedTeam?.name ?? pickedPerson?.name ?? '—');
+  const pickedVerifier = agents.find((a) => a.id === verifier);
+  const reviewVerifier = pickedVerifier
+    ? `@${pickedVerifier.handle} · ${pickedVerifier.name}`
+    : t('taskVerifierDefault');
+  const reviewRows: [string, string][] = [
+    [t('taskTitle'), title.trim() || '—'],
+    [t('taskAssignTo'), reviewAssignee],
+    [t('taskVerifier'), reviewVerifier],
+    [t('taskCriteria'), String(criteria.filter((c) => c.text.trim()).length)],
+    [
+      t('taskSubtasksOptional'),
+      String(subtasks.filter((s) => s.title.trim()).length),
+    ],
+    [
+      t('taskDueTitle'),
+      dueDate ? [dueDate, dueTime].filter(Boolean).join(' ') : '—',
+    ],
+  ];
+  const wizSteps: WizardStep[] = [0, 1, 2, 3].map((i) => ({
+    name: t(`taskWizName_${i}`),
+    title: t(`taskWizTitle_${i}`),
+    help: t(`taskWizHelp_${i}`),
+  }));
+  const wizLast = wizStep === wizSteps.length - 1;
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -168,6 +229,7 @@ export function TaskForm({
                   : {}),
               }
             : {}),
+          channelDisplay,
           ...(originChannelId ? { originChannelId } : {}),
           ...(originChannelId && initial?.sourceMessageId
             ? { originMessageId: initial.sourceMessageId }
@@ -195,14 +257,8 @@ export function TaskForm({
     }
   };
 
-  return (
-    <form
-      className={inModal ? 'ay-taskform ay-modal-form' : 'ay-taskform'}
-      aria-label={t(editing ? 'taskEditTitle' : 'taskNew')}
-      onSubmit={submit}
-      noValidate
-    >
-      {!inModal && <h3>{t(editing ? 'taskEditTitle' : 'taskNew')}</h3>}
+  const basicFields = (
+    <>
       <label>
         {t('taskTitle')}
         <input
@@ -282,6 +338,10 @@ export function TaskForm({
           </small>
         )}
       </fieldset>
+    </>
+  );
+  const dueFields = (
+    <>
       <fieldset>
         <legend>{t('taskDueTitle')}</legend>
         <div className="ay-two">
@@ -331,136 +391,207 @@ export function TaskForm({
         </label>
         <small className="ay-panel-hint">{t('taskDueHint')}</small>
       </fieldset>
-      {!editing && (
-        <>
-          {!assignee && (
-            <p className="ay-error" role="alert">
-              {t('taskNoAgents')}
-            </p>
-          )}
-          <div className="ay-two">
-            <label>
-              {t('taskAssignTo')}
-              <select
-                className="ay-field"
-                value={assignee}
-                onChange={(e) => setAssignee(e.target.value)}
-              >
-                <AssigneeOptions
-                  agents={agents}
-                  teams={teams}
-                  people={people}
-                  selfId={selfId}
-                />
-              </select>
-            </label>
-            <label>
-              {t('taskVerifier')}
-              <select
-                className="ay-field"
-                value={verifier}
-                onChange={(e) => setVerifier(e.target.value)}
-              >
-                <option value="">{t('taskVerifierDefault')}</option>
-                {agents.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    @{a.handle} · {a.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-          <fieldset>
-            <legend>{t('followUpTaskTitle')}</legend>
-            <FollowUpPicker
-              label={t('followUpTaskLabel')}
-              value={followUp}
-              allowDefault
-              onChange={setFollowUp}
+    </>
+  );
+  const assigneeFields = (
+    <>
+      {!assignee && (
+        <p className="ay-error" role="alert">
+          {t('taskNoAgents')}
+        </p>
+      )}
+      <div className="ay-two">
+        <label>
+          {t('taskAssignTo')}
+          <select
+            className="ay-field"
+            value={assignee}
+            onChange={(e) => setAssignee(e.target.value)}
+          >
+            <AssigneeOptions
+              agents={agents}
+              teams={teams}
+              people={people}
+              selfId={selfId}
             />
-          </fieldset>
-          <fieldset>
-            <legend>{t('taskSubtasksOptional')}</legend>
-            {subtasks.map((st, i) => (
-              // biome-ignore lint/suspicious/noArrayIndexKey: lista editável posicional
-              <div className="ay-subtask-row" key={i}>
-                <input
-                  className="ay-field"
-                  aria-label={t('taskSubtaskRow', { n: i + 1 })}
-                  placeholder={t('taskSubtaskPlaceholder')}
-                  value={st.title}
-                  onChange={(e) =>
-                    setSubtasks(
-                      subtasks.map((x, j) =>
-                        j === i ? { ...x, title: e.target.value } : x,
-                      ),
-                    )
-                  }
-                />
-                <select
-                  className="ay-field"
-                  aria-label={t('taskSubtaskAssignee', { n: i + 1 })}
-                  value={st.assignee}
-                  onChange={(e) =>
-                    setSubtasks(
-                      subtasks.map((x, j) =>
-                        j === i ? { ...x, assignee: e.target.value } : x,
-                      ),
-                    )
-                  }
-                >
-                  <option value="">{t('taskSubtaskSame')}</option>
-                  <AssigneeOptions
-                    agents={agents}
-                    teams={teams}
-                    people={people}
-                    selfId={selfId}
-                  />
-                </select>
-                <button
-                  type="button"
-                  className="ay-btn ghost sm"
-                  aria-label={t('taskSubtaskRemove', { n: i + 1 })}
-                  onClick={() =>
-                    setSubtasks(subtasks.filter((_, j) => j !== i))
-                  }
-                >
-                  ×
-                </button>
-              </div>
+          </select>
+        </label>
+        <label>
+          {t('taskVerifier')}
+          <select
+            className="ay-field"
+            value={verifier}
+            onChange={(e) => setVerifier(e.target.value)}
+          >
+            <option value="">{t('taskVerifierDefault')}</option>
+            {agents.map((a) => (
+              <option key={a.id} value={a.id}>
+                @{a.handle} · {a.name}
+              </option>
             ))}
+          </select>
+        </label>
+      </div>
+      <fieldset>
+        <legend>{t('taskSubtasksOptional')}</legend>
+        {subtasks.map((st, i) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: lista editável posicional
+          <div className="ay-subtask-row" key={i}>
+            <input
+              className="ay-field"
+              aria-label={t('taskSubtaskRow', { n: i + 1 })}
+              placeholder={t('taskSubtaskPlaceholder')}
+              value={st.title}
+              onChange={(e) =>
+                setSubtasks(
+                  subtasks.map((x, j) =>
+                    j === i ? { ...x, title: e.target.value } : x,
+                  ),
+                )
+              }
+            />
+            <select
+              className="ay-field"
+              aria-label={t('taskSubtaskAssignee', { n: i + 1 })}
+              value={st.assignee}
+              onChange={(e) =>
+                setSubtasks(
+                  subtasks.map((x, j) =>
+                    j === i ? { ...x, assignee: e.target.value } : x,
+                  ),
+                )
+              }
+            >
+              <option value="">{t('taskSubtaskSame')}</option>
+              <AssigneeOptions
+                agents={agents}
+                teams={teams}
+                people={people}
+                selfId={selfId}
+              />
+            </select>
             <button
               type="button"
               className="ay-btn ghost sm"
-              disabled={subtasks.length >= 9}
-              onClick={() =>
-                setSubtasks([...subtasks, { title: '', assignee: '' }])
-              }
+              aria-label={t('taskSubtaskRemove', { n: i + 1 })}
+              onClick={() => setSubtasks(subtasks.filter((_, j) => j !== i))}
             >
-              {t('taskSubtaskAddRow')}
+              ×
             </button>
-          </fieldset>
-        </>
-      )}
-      {serverError && (
-        <p className="ay-error" role="alert">
-          {t(serverError)}
-        </p>
-      )}
-      <div className="ay-taskform-actions">
-        <Button variant="ghost" onClick={onClose}>
-          {t('cancel')}
-        </Button>
-        <Button
-          type="submit"
-          variant="primary"
-          loading={busy}
-          disabled={!editing && !assignee}
+          </div>
+        ))}
+        <button
+          type="button"
+          className="ay-btn ghost sm"
+          disabled={subtasks.length >= 9}
+          onClick={() =>
+            setSubtasks([...subtasks, { title: '', assignee: '' }])
+          }
         >
-          {t(editing ? 'taskSave' : 'taskCreate')}
-        </Button>
-      </div>
-    </form>
+          {t('taskSubtaskAddRow')}
+        </button>
+      </fieldset>
+    </>
+  );
+  const followFields = (
+    <>
+      <fieldset>
+        <legend>{t('followUpTaskTitle')}</legend>
+        <FollowUpPicker
+          label={t('followUpTaskLabel')}
+          value={followUp}
+          allowDefault
+          onChange={setFollowUp}
+        />
+      </fieldset>
+      <fieldset>
+        <legend>{t('channelDisplayLabel')}</legend>
+        <ChannelDisplayPicker
+          label={t('channelDisplayLabel')}
+          value={channelDisplay}
+          onChange={setChannelDisplay}
+        />
+      </fieldset>
+    </>
+  );
+  if (editing)
+    return (
+      <form
+        className={inModal ? 'ay-taskform ay-modal-form' : 'ay-taskform'}
+        aria-label={t(editing ? 'taskEditTitle' : 'taskNew')}
+        onSubmit={submit}
+        noValidate
+      >
+        {!inModal && <h3>{t(editing ? 'taskEditTitle' : 'taskNew')}</h3>}
+        {basicFields}
+        {dueFields}
+        {serverError && (
+          <p className="ay-error" role="alert">
+            {t(serverError)}
+          </p>
+        )}
+        <div className="ay-taskform-actions">
+          <Button variant="ghost" onClick={onClose}>
+            {t('cancel')}
+          </Button>
+          <Button
+            type="submit"
+            variant="primary"
+            loading={busy}
+            disabled={!editing && !assignee}
+          >
+            {t(editing ? 'taskSave' : 'taskCreate')}
+          </Button>
+        </div>
+      </form>
+    );
+  return (
+    <Wizard
+      label={t('taskNew')}
+      steps={wizSteps}
+      step={wizStep}
+      countText={`${t('routineWizStepOf', { n: wizStep + 1, total: wizSteps.length })} · ${wizSteps[wizStep]?.name ?? ''}`}
+      progressLabel={t('taskWizSteps')}
+      gotoLabel={(name) => t('routineWizGoto', { name })}
+      onGoto={goTo}
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (wizLast) void submit(e);
+        else goTo(wizStep + 1);
+      }}
+      stepRef={wizStepRef}
+      scrollRef={wizScrollRef}
+      busy={busy}
+      last={wizLast}
+      labels={{
+        cancel: t('cancel'),
+        back: t('taskWizBack'),
+        next: t('taskWizNext'),
+        submit: t('taskCreate'),
+      }}
+      onCancel={onClose}
+      onBack={() => goTo(wizStep - 1)}
+      onNext={() => goTo(wizStep + 1)}
+    >
+      {wizStep === 0 && <div className="ay-stack-form">{basicFields}</div>}
+      {wizStep === 1 && <div className="ay-stack-form">{assigneeFields}</div>}
+      {wizStep === 2 && (
+        <div className="ay-stack-form">
+          {dueFields}
+          {followFields}
+        </div>
+      )}
+      {wizStep === 3 && (
+        <div className="ay-stack-form">
+          <ReviewRows rows={reviewRows} />
+          {serverError && (
+            <p className="ay-error" role="alert">
+              {t(serverError)}
+            </p>
+          )}
+        </div>
+      )}
+    </Wizard>
   );
 }
 

@@ -86,7 +86,11 @@ async function insertTaskCompletionSignal(
   status: CompletionStatus,
 ): Promise<TaskCompletionSignal | null> {
   if (task.parentTaskId) return null;
-  const messageId = task.originChannelId ? newId() : null;
+  // Oculta no canal: a conclusão não vira mensagem; impedimento (bloqueio) aparece sempre.
+  const posts =
+    !!task.originChannelId &&
+    (task.channelDisplay !== 'hidden' || status === 'blocked');
+  const messageId = posts ? newId() : null;
   if (messageId && task.originChannelId) {
     const body =
       status === 'done'
@@ -157,6 +161,9 @@ export type ValidatedTaskDraft = {
   criteria: string[];
 };
 
+export const CHANNEL_DISPLAYS = ['running', 'done', 'message', 'hidden'] as const;
+export type ChannelDisplay = (typeof CHANNEL_DISPLAYS)[number];
+
 export type TaskEdit = {
   title?: string;
   description?: string;
@@ -165,6 +172,7 @@ export type TaskEdit = {
   reminderOffsetMinutes?: number;
   followUp?: 'live' | 'checkups' | 'result_only';
   followUpInterval?: 5 | 15 | 30 | 60;
+  channelDisplay?: ChannelDisplay;
 };
 
 type ValidatedTaskEdit = {
@@ -175,6 +183,7 @@ type ValidatedTaskEdit = {
   reminderOffsetMinutes?: number;
   followUp?: 'live' | 'checkups' | 'result_only';
   followUpInterval?: 5 | 15 | 30 | 60;
+  channelDisplay?: ChannelDisplay;
 };
 
 /** Validate user-controlled task fields without assigning server-owned IDs. */
@@ -225,6 +234,11 @@ export function validateTaskEdit(input: TaskEdit): ValidatedTaskEdit {
     if (![5, 15, 30, 60].includes(input.followUpInterval))
       throw new EngineError('ValidationError', 'Invalid follow-up interval');
     edit.followUpInterval = input.followUpInterval;
+  }
+  if (input.channelDisplay !== undefined) {
+    if (!(CHANNEL_DISPLAYS as readonly string[]).includes(input.channelDisplay))
+      throw new EngineError('ValidationError', 'Invalid channel display');
+    edit.channelDisplay = input.channelDisplay;
   }
   if (input.title !== undefined) {
     const title = input.title.trim();
@@ -644,6 +658,7 @@ export async function loadTask(
     status: task.status as TaskStatus,
     followUp: task.followUp as TaskDTO['followUp'],
     followUpInterval: task.followUpInterval as TaskDTO['followUpInterval'],
+    channelDisplay: task.channelDisplay as ChannelDisplay,
     assignee,
     verifier: verifier ?? null,
     createdBy,
@@ -1141,6 +1156,7 @@ export async function createTask(
     }[];
     followUp?: 'live' | 'checkups' | 'result_only';
     followUpInterval?: 5 | 15 | 30 | 60;
+    channelDisplay?: ChannelDisplay;
     dueAt?: Date | null;
     reminderOffsetMinutes?: number;
     originKind?: 'manual' | 'routine' | 'webhook' | 'app_event' | 'agent';
@@ -1156,6 +1172,14 @@ export async function createTask(
     !['live', 'checkups', 'result_only'].includes(input.followUp)
   )
     throw new EngineError('ValidationError', 'Invalid follow-up mode');
+  if (
+    input.channelDisplay !== undefined &&
+    !(CHANNEL_DISPLAYS as readonly string[]).includes(input.channelDisplay)
+  )
+    throw new EngineError('ValidationError', 'Invalid channel display');
+  // Padrão: tarefa criada pelo agente no chat aparece no canal; manual e rotina ficam ocultas até configurar.
+  const channelDisplay: ChannelDisplay =
+    input.channelDisplay ?? (input.author.kind === 'agent' ? 'running' : 'hidden');
   if (
     input.followUpInterval !== undefined &&
     ![5, 15, 30, 60].includes(input.followUpInterval)
@@ -1525,6 +1549,7 @@ export async function createTask(
           reminderOffsetMinutes: item.isRoot ? input.reminderOffsetMinutes ?? 60 : 60,
           followUp,
           followUpInterval,
+          channelDisplay,
           originKind: item.isRoot ? input.originKind ?? 'manual' : 'manual',
           originId: item.isRoot ? input.originId ?? null : null,
           routineRunId: item.isRoot ? input.routineRunId ?? null : null,
@@ -4052,7 +4077,7 @@ export async function editTask(
         ),
     );
     const followUpOnly = Object.keys(patch).every(
-      (key) => key === 'followUp' || key === 'followUpInterval',
+      (key) => key === 'followUp' || key === 'followUpInterval' || key === 'channelDisplay',
     );
     if (activeRuns.length && !followUpOnly)
       throw new TeamError(
@@ -4081,6 +4106,7 @@ export async function editTask(
         description: patch.description ?? task.description,
         followUp: patch.followUp ?? task.followUp,
         followUpInterval: patch.followUpInterval ?? task.followUpInterval,
+        channelDisplay: patch.channelDisplay ?? task.channelDisplay,
         criteria: criteria ?? task.criteria,
         ...(patch.dueAt !== undefined ? { dueAt: patch.dueAt } : {}),
         ...(patch.dueAt !== undefined || patch.reminderOffsetMinutes !== undefined ? { remindedAt: null, overdueAt: null } : {}),

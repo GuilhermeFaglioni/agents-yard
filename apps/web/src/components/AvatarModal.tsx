@@ -53,15 +53,14 @@ export function AvatarModal({
             <AvatarBuilder value={cfg} seed={agent.id} onChange={setCfg} />
           </div>
           {failed && (
-            <p className="ay-error" role="alert">
+            <p className="ay-form-error" role="alert">
               {t('errGeneric')}
             </p>
           )}
-          <div className="ay-modal-actions">
+          <div className="ay-form-footer">
             <Button variant="ghost" onClick={onClose}>
               {t('cancel')}
             </Button>
-            <span className="grow" />
             <Button type="submit" variant="primary" loading={busy}>
               {t('agentSave')}
             </Button>

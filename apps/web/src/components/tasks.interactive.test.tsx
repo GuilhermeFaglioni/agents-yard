@@ -39,6 +39,14 @@ const type = (label: string, value: string) =>
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
 const submitForm = () =>
   fireEvent.submit(screen.getByRole('form', { hidden: true }));
+const next = () =>
+  fireEvent.click(screen.getByRole('button', { name: T('taskWizNext') }));
+/** Do primeiro passo até a revisão (3 avanços). */
+const toReview = () => {
+  next();
+  next();
+  next();
+};
 
 describe('TaskForm: validação, submissão e erro', () => {
   it('vazio: mostra erros de título e critério e não envia', async () => {
@@ -53,6 +61,7 @@ describe('TaskForm: validação, submissão e erro', () => {
         />,
       ),
     );
+    toReview();
     submitForm();
     expect(
       (await screen.findAllByRole('alert')).map((a) => a.textContent),
@@ -76,6 +85,7 @@ describe('TaskForm: validação, submissão e erro', () => {
     type(T('taskTitle'), 'x');
     type(T('taskCriterionN', { n: 1 }), 'c');
     type(T('taskDescription'), 'a'.repeat(20_001));
+    toReview();
     submitForm();
     expect(
       (await screen.findAllByRole('alert')).map((a) => a.textContent),
@@ -100,9 +110,11 @@ describe('TaskForm: validação, submissão e erro', () => {
     type(T('taskCriterionN', { n: 1 }), 'passa');
     fireEvent.click(screen.getByText(T('taskCriterionAdd')));
     type(T('taskCriterionN', { n: 2 }), 'documentado');
+    toReview();
     submitForm();
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(onSubmit.mock.calls[0]?.[0]).toEqual({
+      channelDisplay: 'hidden',
       originChannelId: 'c1',
       originMessageId: 'm1',
       title: 'Ajustar login',
@@ -115,14 +127,16 @@ describe('TaskForm: validação, submissão e erro', () => {
     const onSubmit = mock(async (_: TaskInput) => {});
     const props = { originChannelId: 'c1', onSubmit, onClose: () => {} };
     const { rerender } = render(wrap(<TaskForm {...props} agents={[]} />));
-    expect(screen.getByText(T('taskNoAgents'))).toBeTruthy();
-    expect(
-      (screen.getByText(T('taskCreate')) as HTMLButtonElement).disabled,
-    ).toBe(true);
-    rerender(wrap(<TaskForm {...props} agents={agents} />));
-    expect(screen.queryByText(T('taskNoAgents'))).toBeNull();
     type(T('taskTitle'), 'x');
     type(T('taskCriterionN', { n: 1 }), 'c');
+    next();
+    expect(screen.getByText(T('taskNoAgents'))).toBeTruthy();
+    next();
+    expect(screen.queryByLabelText(T('taskDueDate'))).toBeNull();
+    rerender(wrap(<TaskForm {...props} agents={agents} />));
+    expect(screen.queryByText(T('taskNoAgents'))).toBeNull();
+    next();
+    next();
     submitForm();
     await waitFor(() => expect(onSubmit).toHaveBeenCalled());
     expect(onSubmit.mock.calls[0]?.[0].assignee).toEqual({
@@ -130,7 +144,6 @@ describe('TaskForm: validação, submissão e erro', () => {
       id: 'a1',
     });
   });
-
   it('erro do servidor aparece e o formulário continua aberto', async () => {
     const onClose = mock(() => {});
     render(
@@ -147,6 +160,7 @@ describe('TaskForm: validação, submissão e erro', () => {
     );
     type(T('taskTitle'), 'x');
     type(T('taskCriterionN', { n: 1 }), 'c');
+    toReview();
     submitForm();
     expect(await screen.findByText(T('taskErrInvalid'))).toBeTruthy();
     expect(onClose).not.toHaveBeenCalled();
@@ -456,6 +470,7 @@ describe('TaskForm: responsável padrão e mensagem', () => {
     expect(screen.queryByText(T('taskNoAgents'))).toBeNull();
     type(T('taskTitle'), 'x');
     type(T('taskCriterionN', { n: 1 }), 'c');
+    toReview();
     submitForm();
     await waitFor(() => expect(onSubmit).toHaveBeenCalled());
     expect(onSubmit.mock.calls[0]?.[0].assignee).toEqual({
@@ -476,6 +491,7 @@ describe('TaskForm: responsável padrão e mensagem', () => {
     );
     type(T('taskTitle'), 'x');
     type(T('taskCriterionN', { n: 1 }), 'c');
+    toReview();
     submitForm();
     await waitFor(() => expect(onSubmit2).toHaveBeenCalled());
     expect(onSubmit2.mock.calls[0]?.[0].assignee).toEqual({
@@ -483,14 +499,16 @@ describe('TaskForm: responsável padrão e mensagem', () => {
       id: 'm9',
     });
   });
-  it('sem nenhum responsável: mensagem de "nenhum responsável" e criar desabilitado', () => {
+  it('sem nenhum responsável: mensagem de "nenhum responsável" e avanço bloqueado', () => {
     render(
       wrap(<TaskForm originChannelId="c1" agents={[]} onClose={() => {}} />),
     );
     expect(T('taskNoAgents')).not.toMatch(/canal/);
+    type(T('taskTitle'), 'x');
+    type(T('taskCriterionN', { n: 1 }), 'c');
+    next();
     expect(screen.getByText(T('taskNoAgents'))).toBeTruthy();
-    expect(
-      (screen.getByText(T('taskCreate')) as HTMLButtonElement).disabled,
-    ).toBe(true);
+    next();
+    expect(screen.queryByLabelText(T('taskDueDate'))).toBeNull();
   });
 });

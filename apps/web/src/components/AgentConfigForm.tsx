@@ -1,7 +1,7 @@
 import { AgentAvatar } from '@agents-yard/ui';
 import { type FormEvent, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { AgentInput } from '../chat/api';
+import type { AgentPatch } from '../chat/api';
 import { avatarConfig } from '../chat/avatar';
 import type { AgentDTO, Effort } from '../chat/types';
 import { AGENT_ERROR_KEY, type AgentServerError } from '../team/agentErrors';
@@ -12,6 +12,7 @@ import {
   validateAgentForm,
 } from '../team/validate';
 import { Button } from '../ui/Button';
+import { Switch } from '../ui/Switch';
 
 /**
  * Aba "Configurar" do agente (wireframe 03): avatar, identidade, cérebro, Salvar/Descartar e zona de perigo.
@@ -26,7 +27,7 @@ export function AgentConfigForm({
 }: {
   agent: AgentDTO;
   serverError?: AgentServerError | null | undefined;
-  onSubmit: (input: Partial<AgentInput>) => Promise<void>;
+  onSubmit: (input: AgentPatch) => Promise<void>;
   onEditAvatar: () => void;
   onRequestDelete?: (() => void) | undefined;
 }) {
@@ -42,6 +43,16 @@ export function AgentConfigForm({
   const [v, setV] = useState(initial);
   const [shown, setShown] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [yoloBusy, setYoloBusy] = useState(false);
+  const yoloOn = agent.yolo === true;
+  const toggleYolo = async (next: boolean) => {
+    setYoloBusy(true);
+    try {
+      await onSubmit({ yolo: next });
+    } finally {
+      setYoloBusy(false);
+    }
+  };
   const errors = validateAgentForm(v);
   const set = (k: keyof typeof v) => (value: string) =>
     setV((prev) => ({ ...prev, [k]: value }));
@@ -189,6 +200,27 @@ export function AgentConfigForm({
           {t('agentDiscard')}
         </Button>
       </div>
+      {!isBot && (
+        <div className="ay-danger-zone ay-yolo-zone">
+          {yoloOn && (
+            <p className="ay-yolo-warning" role="status">
+              {t('yoloWarning')}
+            </p>
+          )}
+          <div className="ay-field-row">
+            <div>
+              <b id={`yolo-${agent.id}`}>{t('yoloTitle')}</b>
+              <p>{t('yoloBody')}</p>
+            </div>
+            <Switch
+              checked={yoloOn}
+              labelledBy={`yolo-${agent.id}`}
+              disabled={yoloBusy}
+              onChange={(next) => void toggleYolo(next)}
+            />
+          </div>
+        </div>
+      )}
       {!isBot && onRequestDelete && (
         <div className="ay-danger-zone">
           <b>{t('agentDangerTitle')}</b>

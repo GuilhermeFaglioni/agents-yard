@@ -43,12 +43,6 @@ import {
   useRefresh,
 } from './ConnectionsSettings';
 import {
-  AgentPicker,
-  linkedIdsOf,
-  TrustedUnlinkedStrip,
-  trustedUnlinked,
-} from './TrustedUnlinked';
-import {
   draftSig,
   EditPanel,
   ErrorBar,
@@ -60,6 +54,13 @@ import {
   SectionHeader,
   SetTable,
 } from './settings/parts';
+import {
+  AgentPicker,
+  linkedIdsOf,
+  TrustedUnlinkedStrip,
+  trustedUnlinked,
+} from './TrustedUnlinked';
+import { Wizard, type WizardStep } from './Wizard';
 
 export type ConnectorKind = 'all' | 'mcp' | 'cli';
 type Os = 'macos' | 'linux';
@@ -429,133 +430,186 @@ function AddCliModal({
     if (ok) onClose();
     else setBusy(false);
   };
+  const [step, setStep] = useState(0);
+  const stepRef = useRef<HTMLElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  /** Avançar para as opções exige as credenciais obrigatórias preenchidas. */
+  const go = (to: number) => {
+    if (to >= 2 && missingRequired) return;
+    setStep(to);
+  };
+  const wizSteps: WizardStep[] = [
+    {
+      name: t('connStep1Install'),
+      title: t('connWizCliTitle_0'),
+      help: t('connWizCliHelp_0'),
+    },
+    {
+      name: t('connStep2Cred'),
+      title: t('connWizCliTitle_1'),
+      help: t('connWizCliHelp_1'),
+    },
+    {
+      name: t('connStep3Options'),
+      title: t('connWizCliTitle_2'),
+      help: t('connWizCliHelp_2'),
+    },
+  ];
+  const last = step === wizSteps.length - 1;
+  const modalTitle = t('connTitleAddCli', { name: loc(preset.name) });
   return (
     <Modal
-      title={t('connTitleAddCli', { name: loc(preset.name) })}
+      title={modalTitle}
       onClose={onClose}
       size="wide"
+      className="ay-modal-wizard"
     >
       <ModalHead preset={preset} />
-      <div className="ay-stack-form">
-        <section className="ay-step">
-          <div className="sn">
-            <em>1</em>
-            {t('connStep1Install')}
+      <Wizard
+        label={modalTitle}
+        steps={wizSteps}
+        step={step}
+        countText={`${t('routineWizStepOf', { n: step + 1, total: wizSteps.length })} · ${wizSteps[step]?.name ?? ''}`}
+        progressLabel={t('connWizSteps')}
+        gotoLabel={(name) => t('routineWizGoto', { name })}
+        onGoto={go}
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (last) void submit();
+          else go(step + 1);
+        }}
+        stepRef={stepRef}
+        scrollRef={scrollRef}
+        blockedText={
+          step === 1 && missingRequired ? t('connWizCredBlocked') : null
+        }
+        busy={busy}
+        last={last}
+        labels={{
+          cancel: t('cancel'),
+          back: t('connWizBack'),
+          next: t('connWizNext'),
+          submit: t('connAddCmd', { command: preset.command }),
+        }}
+        onCancel={onClose}
+        onBack={() => go(step - 1)}
+        onNext={() => go(step + 1)}
+      >
+        {step === 0 && (
+          <div className="ay-stack-form">
+            <section className="ay-step">
+              <OsPicker value={os} onChange={setOs} />
+              <CodeBox text={preset.install[os]} />
+              <small className="ay-hint-inline">{t('connNeverRuns')}</small>
+              <div className="ay-vrow">
+                {ref ? (
+                  <BinaryStatus state={check} refHandle={ref.handle} />
+                ) : (
+                  <small className="ay-hint-inline">{t('cliNoMachine')}</small>
+                )}
+                {(check === 'missing' || check === 'unknown') && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => void recheck()}
+                  >
+                    {t('cliVerify')}
+                  </Button>
+                )}
+              </div>
+            </section>
           </div>
-          <OsPicker value={os} onChange={setOs} />
-          <CodeBox text={preset.install[os]} />
-          <small className="ay-hint-inline">{t('connNeverRuns')}</small>
-          <div className="ay-vrow">
-            {ref ? (
-              <BinaryStatus state={check} refHandle={ref.handle} />
-            ) : (
-              <small className="ay-hint-inline">{t('cliNoMachine')}</small>
-            )}
-            {(check === 'missing' || check === 'unknown') && (
-              <Button variant="ghost" size="sm" onClick={() => void recheck()}>
-                {t('cliVerify')}
-              </Button>
-            )}
-          </div>
-        </section>
-        <section className="ay-step">
-          <div className="sn">
-            <em>2</em>
-            {t('connStep2Cred')}
-          </div>
-          {preset.loginHint && hasFields && (
-            <div
-              className="ay-opt3"
-              role="radiogroup"
-              aria-label={t('connCredHow')}
-            >
-              <label className="ay-rd">
-                <input
-                  type="radio"
-                  name="cred-mode"
-                  checked={mode === 'token'}
-                  onChange={() => setMode('token')}
-                />
-                <span>
-                  <b>{t('connCredToken')}</b>
-                  <small>
-                    {t('connCredTokenHelp', { command: preset.command })}
+        )}
+        {step === 1 && (
+          <div className="ay-stack-form">
+            <section className="ay-step">
+              {preset.loginHint && hasFields && (
+                <div
+                  className="ay-opt3"
+                  role="radiogroup"
+                  aria-label={t('connCredHow')}
+                >
+                  <label className="ay-rd">
+                    <input
+                      type="radio"
+                      name="cred-mode"
+                      checked={mode === 'token'}
+                      onChange={() => setMode('token')}
+                    />
+                    <span>
+                      <b>{t('connCredToken')}</b>
+                      <small>
+                        {t('connCredTokenHelp', { command: preset.command })}
+                      </small>
+                    </span>
+                  </label>
+                  <label className="ay-rd">
+                    <input
+                      type="radio"
+                      name="cred-mode"
+                      checked={mode === 'login'}
+                      onChange={() => setMode('login')}
+                    />
+                    <span>
+                      <b>{t('connCredLogin')}</b>
+                      <small>{t('connCredLoginHelp')}</small>
+                    </span>
+                  </label>
+                </div>
+              )}
+              {tokenMode &&
+                preset.envFields.map((f) => (
+                  <SecretInput
+                    key={f.name}
+                    field={f}
+                    value={values[f.name] ?? ''}
+                    onChange={(v) => setValues({ ...values, [f.name]: v })}
+                  />
+                ))}
+              {!tokenMode && preset.loginHint && (
+                <>
+                  <small className="ay-hint-inline">
+                    {t('connCredLoginRun')}
                   </small>
-                </span>
-              </label>
-              <label className="ay-rd">
-                <input
-                  type="radio"
-                  name="cred-mode"
-                  checked={mode === 'login'}
-                  onChange={() => setMode('login')}
-                />
-                <span>
-                  <b>{t('connCredLogin')}</b>
-                  <small>{t('connCredLoginHelp')}</small>
-                </span>
-              </label>
-            </div>
-          )}
-          {tokenMode &&
-            preset.envFields.map((f) => (
-              <SecretInput
-                key={f.name}
-                field={f}
-                value={values[f.name] ?? ''}
-                onChange={(v) => setValues({ ...values, [f.name]: v })}
-              />
-            ))}
-          {!tokenMode && preset.loginHint && (
-            <>
-              <small className="ay-hint-inline">{t('connCredLoginRun')}</small>
-              <CodeBox text={preset.loginHint} />
-            </>
-          )}
-        </section>
-        <section className="ay-step">
-          <div className="sn">
-            <em>3</em>
-            {t('connStep3Options')}
+                  <CodeBox text={preset.loginHint} />
+                </>
+              )}
+            </section>
           </div>
-          <TrustedSwitch
-            checked={trusted}
-            onChange={setTrusted}
-            help={t('connTrustedCli', { command: preset.command })}
-          />
-          <AgentsStep
-            agents={agents}
-            value={agentIds}
-            onChange={setAgentIds}
-            trusted={trusted}
-          />
-          {preset.gitCredential && (
-            <div className="ay-strip info" role="note">
-              <span aria-hidden="true">🔑</span>{' '}
-              <span>
-                <b>{t('connGitStrip')}</b> {t('connGitStripBody')}
-              </span>
+        )}
+        {step === 2 && (
+          <div className="ay-stack-form">
+            <section className="ay-step">
+              <TrustedSwitch
+                checked={trusted}
+                onChange={setTrusted}
+                help={t('connTrustedCli', { command: preset.command })}
+              />
+              <AgentsStep
+                agents={agents}
+                value={agentIds}
+                onChange={setAgentIds}
+                trusted={trusted}
+              />
+              {preset.gitCredential && (
+                <div className="ay-strip info" role="note">
+                  <span aria-hidden="true">🔑</span>{' '}
+                  <span>
+                    <b>{t('connGitStrip')}</b> {t('connGitStripBody')}
+                  </span>
+                </div>
+              )}
+            </section>
+            <div className="ay-sect">
+              <div className="k">{t('connFixedByCatalog')}</div>
+              <FixedField
+                label={t('connFixedCommand')}
+                value={preset.command}
+              />
             </div>
-          )}
-        </section>
-        <div className="ay-sect">
-          <div className="k">{t('connFixedByCatalog')}</div>
-          <FixedField label={t('connFixedCommand')} value={preset.command} />
-        </div>
-      </div>
-      <div className="ay-modal-actions">
-        <Button variant="ghost" onClick={onClose}>
-          {t('cancel')}
-        </Button>
-        <Button
-          variant="primary"
-          loading={busy}
-          disabled={missingRequired}
-          onClick={() => void submit()}
-        >
-          {t('connAddCmd', { command: preset.command })}
-        </Button>
-      </div>
+          </div>
+        )}
+      </Wizard>
     </Modal>
   );
 }
@@ -603,99 +657,142 @@ function AddMcpModal({
     if (ok) onClose();
     else setBusy(false);
   };
+  const [step, setStep] = useState(0);
+  const stepRef = useRef<HTMLElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  /** Avançar para as opções exige as credenciais obrigatórias preenchidas. */
+  const go = (to: number) => {
+    if (to >= 1 && missingRequired) return;
+    setStep(to);
+  };
+  const wizSteps: WizardStep[] = [
+    {
+      name: t('connWizStepAccess'),
+      title: t('connWizMcpTitle_0'),
+      help: t('connWizMcpHelp_0'),
+    },
+    {
+      name: t('connStep3Options'),
+      title: t('connWizMcpTitle_1'),
+      help: t('connWizMcpHelp_1'),
+    },
+  ];
+  const last = step === wizSteps.length - 1;
+  const modalTitle = t('connTitleConnect', { name });
   return (
     <Modal
-      title={t('connTitleConnect', { name })}
+      title={modalTitle}
       onClose={onClose}
       size="wide"
+      className="ay-modal-wizard"
     >
       <ModalHead preset={preset} />
-      <div className="ay-stack-form">
-        <div className="ay-sect">
-          <div className="k">
-            {t('connWillAdd')}{' '}
-            <span className="hint">· {t('connFixedHint')}</span>
+      <Wizard
+        label={modalTitle}
+        steps={wizSteps}
+        step={step}
+        countText={`${t('routineWizStepOf', { n: step + 1, total: wizSteps.length })} · ${wizSteps[step]?.name ?? ''}`}
+        progressLabel={t('connWizSteps')}
+        gotoLabel={(name) => t('routineWizGoto', { name })}
+        onGoto={go}
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (last) void submit();
+          else go(step + 1);
+        }}
+        stepRef={stepRef}
+        scrollRef={scrollRef}
+        blockedText={
+          step === 0 && missingRequired ? t('connWizCredBlocked') : null
+        }
+        busy={busy}
+        last={last}
+        labels={{
+          cancel: t('cancel'),
+          back: t('connWizBack'),
+          next: t('connWizNext'),
+          submit: label,
+        }}
+        onCancel={onClose}
+        onBack={() => go(step - 1)}
+        onNext={() => go(step + 1)}
+      >
+        {step === 0 && (
+          <div className="ay-stack-form">
+            <div className="ay-sect">
+              <div className="k">
+                {t('connWillAdd')}{' '}
+                <span className="hint">· {t('connFixedHint')}</span>
+              </div>
+              {fixedFields(preset, t)}
+            </div>
+            {choice && (
+              <section className="ay-step">
+                <div className="sn">
+                  <em>1</em>
+                  {t('connAuthHow')}
+                </div>
+                <div
+                  className="ay-opt3"
+                  role="radiogroup"
+                  aria-label={t('connAuthHow')}
+                >
+                  <label className="ay-rd">
+                    <input
+                      type="radio"
+                      name="auth-mode"
+                      checked={auth === 'oauth'}
+                      onChange={() => setAuth('oauth')}
+                    />
+                    <span>
+                      <b>{t('connAuthOauth', { name })}</b>
+                      <small>{t('connAuthOauthHelp')}</small>
+                    </span>
+                  </label>
+                  <label className="ay-rd">
+                    <input
+                      type="radio"
+                      name="auth-mode"
+                      checked={auth === 'token'}
+                      onChange={() => setAuth('token')}
+                    />
+                    <span>
+                      <b>{t('connAuthToken')}</b>
+                      <small>{t('connAuthTokenHelp')}</small>
+                    </span>
+                  </label>
+                </div>
+              </section>
+            )}
+            {showFields &&
+              preset.secretFields.map((f) => (
+                <SecretInput
+                  key={f.name}
+                  field={f}
+                  value={values[f.name] ?? ''}
+                  onChange={(v) => setValues({ ...values, [f.name]: v })}
+                />
+              ))}
           </div>
-          {fixedFields(preset, t)}
-        </div>
-        {choice && (
-          <section className="ay-step">
-            <div className="sn">
-              <em>1</em>
-              {t('connAuthHow')}
-            </div>
-            <div
-              className="ay-opt3"
-              role="radiogroup"
-              aria-label={t('connAuthHow')}
-            >
-              <label className="ay-rd">
-                <input
-                  type="radio"
-                  name="auth-mode"
-                  checked={auth === 'oauth'}
-                  onChange={() => setAuth('oauth')}
-                />
-                <span>
-                  <b>{t('connAuthOauth', { name })}</b>
-                  <small>{t('connAuthOauthHelp')}</small>
-                </span>
-              </label>
-              <label className="ay-rd">
-                <input
-                  type="radio"
-                  name="auth-mode"
-                  checked={auth === 'token'}
-                  onChange={() => setAuth('token')}
-                />
-                <span>
-                  <b>{t('connAuthToken')}</b>
-                  <small>{t('connAuthTokenHelp')}</small>
-                </span>
-              </label>
-            </div>
-          </section>
         )}
-        {showFields &&
-          preset.secretFields.map((f) => (
-            <SecretInput
-              key={f.name}
-              field={f}
-              value={values[f.name] ?? ''}
-              onChange={(v) => setValues({ ...values, [f.name]: v })}
-            />
-          ))}
-        <section className="ay-step">
-          <div className="sn">
-            <em>{choice || showFields ? 2 : 1}</em>
-            {t('connStep3Options')}
+        {step === 1 && (
+          <div className="ay-stack-form">
+            <section className="ay-step">
+              <TrustedSwitch
+                checked={trusted}
+                onChange={setTrusted}
+                help={t('connTrustedMcp')}
+              />
+              <AgentsStep
+                agents={agents}
+                value={agentIds}
+                onChange={setAgentIds}
+                trusted={trusted}
+              />
+            </section>
           </div>
-          <TrustedSwitch
-            checked={trusted}
-            onChange={setTrusted}
-            help={t('connTrustedMcp')}
-          />
-          <AgentsStep
-            agents={agents}
-            value={agentIds}
-            onChange={setAgentIds}
-            trusted={trusted}
-          />
-        </section>
-      </div>
-      <div className="ay-modal-actions">
-        <Button variant="ghost" onClick={onClose}>
-          {t('cancel')}
-        </Button>
-        <Button
-          variant="primary"
-          loading={busy}
-          disabled={missingRequired}
-          onClick={() => void submit()}
-        >
-          {label}
-        </Button>
-      </div>
+        )}
+      </Wizard>
     </Modal>
   );
 }
@@ -1233,13 +1330,28 @@ function PresetCard({
     action = !isOwner ? (
       <span className="ay-hint-inline">{t('connOwnerAdds')}</span>
     ) : isQuick(preset) ? (
-      <Button variant="primary" size="sm" loading={busy} {...stop(onQuick)}>
+      <Button
+        variant="primary"
+        size="sm"
+        loading={busy}
+        aria-label={`${
+          preset.kind === 'mcp' && preset.auth === 'oauth'
+            ? t('connActConnect')
+            : t('connActAdd')
+        } ${loc(preset.name)}`}
+        {...stop(onQuick)}
+      >
         {preset.kind === 'mcp' && preset.auth === 'oauth'
           ? t('connActConnect')
           : t('connActAdd')}
       </Button>
     ) : (
-      <Button variant="primary" size="sm" {...stop(onAdd)}>
+      <Button
+        variant="primary"
+        size="sm"
+        aria-label={`${t('connActAdd')} ${loc(preset.name)}`}
+        {...stop(onAdd)}
+      >
         {t('connActAdd')}
       </Button>
     );
@@ -1599,7 +1711,10 @@ export function ConnectorsSection({
               <h4>{t('connNoResultsTitle')}</h4>
               <p>{t('connNoResultsBody', { q })}</p>
               {isOwner ? (
-                <Button onClick={openCustom}>
+                <Button
+                  onClick={openCustom}
+                  aria-label={`${t('connCustomModal')} — ${t('connNoResultsTitle')}`}
+                >
                   {`＋ ${t('connCustomNew')}`}
                 </Button>
               ) : (
@@ -1634,7 +1749,10 @@ export function ConnectorsSection({
           isOwner={isOwner}
           askOwner={t('connCustomEmptyOwner')}
           ownerAction={
-            <Button onClick={openCustom}>{`＋ ${t('connCustomNew')}`}</Button>
+            <Button
+              onClick={openCustom}
+              aria-label={t('connCustomModal')}
+            >{`＋ ${t('connCustomNew')}`}</Button>
           }
         />
       ) : (

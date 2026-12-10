@@ -33,6 +33,7 @@ export function createPostMessage({
           and(
             eq(schema.channels.id, input.channelId),
             eq(schema.channels.orgId, input.orgId),
+            isNull(schema.channels.deletedAt),
           ),
         );
       if (!channel) throw new EngineError('NotFound', 'Channel not found');

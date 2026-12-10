@@ -70,6 +70,14 @@ export const passo7skills = {
     settingsSkillsIntro:
       'Instruções reutilizáveis da organização. Só o nome e o “quando usar” entram no prompt; as instruções são lidas sob demanda.',
     skillNew: 'Nova skill',
+    skillWizName_0: 'Conteúdo',
+    skillWizName_1: 'Anexos',
+    skillWizTitle_0: 'O que a skill ensina',
+    skillWizHelp_0:
+      'Dê um nome claro e diga quando o agente deve usar esta skill. As instruções são o passo a passo.',
+    skillWizTitle_1: 'Arquivos de apoio',
+    skillWizHelp_1:
+      'Anexe modelos ou referências que o agente pode consultar. Pode pular esta etapa.',
     skillNewTitle: 'Nova skill',
     skillEditTitle: 'Skill',
     skillName: 'Nome',
@@ -204,6 +212,14 @@ export const passo7skills = {
     settingsSkillsIntro:
       'Reusable instructions for the organization. Only the name and “when to use” go into the prompt; instructions are read on demand.',
     skillNew: 'New skill',
+    skillWizName_0: 'Content',
+    skillWizName_1: 'Attachments',
+    skillWizTitle_0: 'What the skill teaches',
+    skillWizHelp_0:
+      'Give it a clear name and say when the agent should use it. The instructions are the step-by-step.',
+    skillWizTitle_1: 'Supporting files',
+    skillWizHelp_1:
+      'Attach templates or references the agent can read. You can skip this step.',
     skillNewTitle: 'New skill',
     skillEditTitle: 'Skill',
     skillName: 'Name',

@@ -42,6 +42,16 @@ describe('A1: configuração do agente (aba Configurar)', () => {
     );
     expect(html).not.toContain('ay-danger-zone');
   });
+  it('modo YOLO: controle de troca, texto e aviso quando ligado', () => {
+    const off = render(<AgentConfigForm {...props} />);
+    expect(off).toContain(i18n.t('yoloTitle'));
+    expect(off).toContain('role="switch"');
+    expect(off).not.toContain(i18n.t('yoloWarning'));
+    const on = render(
+      <AgentConfigForm {...props} agent={agentFixture({ yolo: true })} />,
+    );
+    expect(on).toContain(i18n.t('yoloWarning'));
+  });
   it('409 no handle mostra "handle em uso"', () => {
     const html = render(
       <AgentConfigForm {...props} serverError="handle_taken" />,

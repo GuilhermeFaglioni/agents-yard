@@ -1,4 +1,5 @@
 import type { AgentState } from '@agents-yard/ui';
+import { channelDisplayOf } from '../tasks/channelDisplay';
 import { followUpOf, hiddenByFollowUp } from '../tasks/followUp';
 import type { ChannelAgent } from './api';
 import type { ChannelState, ChatMessage, RunView } from './reducer';
@@ -169,6 +170,26 @@ function buildParts(
 }
 
 /**
+ * Como uma mensagem de tarefa aparece no canal (run sem impedimento): card, linha de texto ou nada.
+ * Âncora = criação; conclusão = mensagem com `taskRef`. Impedimento (bloqueio) sempre aparece como card.
+ */
+function taskMessageView(
+  m: ChatMessage,
+  state: ChannelState,
+): 'card' | 'text' | 'drop' {
+  if (m.author.kind !== 'system' || !m.taskId || m.metadata) return 'card';
+  const task = state.tasks[m.taskId];
+  if (!task) return 'card';
+  const mode = channelDisplayOf(task);
+  if (!m.taskRef) return mode === 'running' ? 'card' : 'drop';
+  if (m.taskRef.status === 'blocked')
+    return mode === 'running' ? 'drop' : 'card';
+  if (mode === 'done') return 'card';
+  if (mode === 'message') return 'text';
+  return 'drop';
+}
+
+/**
  * Monta as linhas da lista: cada execução é UM bloco do agente, logo abaixo da mensagem-gatilho
  * (passos → cartões → texto por trecho). As mensagens do agente da execução ficam dentro do bloco;
  * nunca há linha vazia nem duplicata, ao vivo ou após recarga (`runs` pode estar vazio).
@@ -201,10 +222,12 @@ export function buildRows(
   };
   const blocks: Block[] = [];
   // `sentByTask`: enviada via send_message numa execução de tarefa; é mensagem própria, não resposta da run.
+  // Mensagem enviada por send_message é o entregável da tarefa: aparece no canal mesmo em check-ups e só
+  // resultado. O que o modo esconde é a transcrição (passos e mensagens intermediárias) da execução.
   const plain = state.messages.filter(
     (m) =>
       (!m.runId || !!m.sentByTask) &&
-      !hiddenByFollowUp(m, state.tasks[m.sentByTask?.id ?? m.taskId ?? '']),
+      (!!m.sentByTask || !hiddenByFollowUp(m, state.tasks[m.taskId ?? ''])),
   );
   const isTerminal = (st: string | undefined) =>
     st === 'done' || st === 'failed' || st === 'canceled';
@@ -216,7 +239,11 @@ export function buildRows(
       state.tasks[
         run?.taskId ?? msgsByRun.get(runId)?.find((m) => m.taskId)?.taskId ?? ''
       ];
-    const silent = !!followUpTask && followUpOf(followUpTask).mode !== 'live';
+    // Transcrição da execução: só aparece em "enquanto executa" e com acompanhamento ao vivo.
+    const silent =
+      !!followUpTask &&
+      (followUpOf(followUpTask).mode !== 'live' ||
+        channelDisplayOf(followUpTask) !== 'running');
     const runMsgs = msgsByRun.get(runId) ?? [];
     const allMsgs = silent ? [] : runMsgs;
     const allSteps = silent ? [] : visibleSteps(state.steps[runId] ?? []);
@@ -430,7 +457,9 @@ export function buildRows(
           runStatus: run?.status,
           waitingFor,
           badge,
-          silent: silent || undefined,
+          silent:
+            (silent && channelDisplayOf(followUpTask ?? {}) !== 'hidden') ||
+            undefined,
           activity:
             active &&
             !isHead &&
@@ -507,11 +536,16 @@ export function buildRows(
   const after = (id: string | null) => anchorOf.get(id) ?? [];
 
   const rows: ListRow[] = after(null);
-  for (const m of plain)
+  for (const m of plain) {
+    const view = taskMessageView(m, state);
+    if (view === 'drop') {
+      rows.push(...after(m.id));
+      continue;
+    }
     rows.push(
       {
         key: m.clientId ?? m.id,
-        taskId: m.taskId ?? undefined,
+        taskId: view === 'card' ? (m.taskId ?? undefined) : undefined,
         taskRef: m.taskRef ?? undefined,
         live: false,
         message: m,
@@ -520,5 +554,6 @@ export function buildRows(
       },
       ...after(m.id),
     );
+  }
   return rows;
 }

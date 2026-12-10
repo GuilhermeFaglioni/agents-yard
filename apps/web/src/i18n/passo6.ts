@@ -15,6 +15,8 @@ const ptBR = {
   dmSection: 'Mensagens diretas',
   dmNew: 'Nova mensagem',
   dmStart: '＋ Conversar com alguém',
+  dmNewLead:
+    'Busque uma pessoa da organização para abrir uma conversa direta. Se já existir, você volta para ela.',
   dmNewSearch: 'Buscar pessoa',
   dmNewNone: 'Só você por aqui',
   dmNewHint: 'Para falar com um agente, clique no avatar dele em Agentes',
@@ -75,6 +77,8 @@ const enUS: typeof ptBR = {
   dmSection: 'Direct messages',
   dmNew: 'New message',
   dmStart: '＋ Talk to someone',
+  dmNewLead:
+    'Search for someone in the organization to open a direct conversation. If one already exists, you go back to it.',
   dmNewSearch: 'Search people',
   dmNewNone: 'Just you here',
   dmNewHint: 'To talk to an agent, click their avatar under Agents',

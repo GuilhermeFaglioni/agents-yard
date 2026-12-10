@@ -88,6 +88,7 @@ export type AgentDTO = {
   defaultFollowUp: 'live' | 'checkups' | 'result_only';
   defaultFollowUpInterval: 5 | 15 | 30 | 60;
   role: 'agent' | 'workspace_bot';
+  yolo: boolean;
   avatar: unknown | null;
   machineId: string | null;
   createdAt: string;
@@ -223,6 +224,7 @@ export type TaskDTO = {
   originKind: 'manual' | 'routine' | 'webhook' | 'app_event' | 'agent';
   followUp: 'live' | 'checkups' | 'result_only';
   followUpInterval: 5 | 15 | 30 | 60;
+  channelDisplay: 'running' | 'done' | 'message' | 'hidden';
   subtasks: {
     id: string;
     title: string;

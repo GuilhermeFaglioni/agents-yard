@@ -3,8 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { ApiError, type TaskSubmission } from '../chat/api';
 import type { TaskDTO } from '../chat/types';
 import { taskErrorKey } from '../tasks/model';
-import { Button } from '../ui/Button';
-import { Modal } from '../ui/Modal';
+import { FormDialog } from '../ui/FormDialog';
 
 /**
  * "Concluir" (pessoa responsável) e "Mover para Em revisão" (criador/dono): o servidor exige um resumo
@@ -55,63 +54,45 @@ export function SubmissionModal({
     }
   };
   return (
-    <Modal title={title} onClose={onClose}>
-      <form
-        className="ay-taskform ay-modal-form"
-        aria-label={title}
-        onSubmit={submit}
-        noValidate
-      >
-        <p className="ay-panel-hint">
-          {t(
-            mode === 'complete'
-              ? 'taskSubmitHintComplete'
-              : 'taskSubmitHintReview',
-          )}
-        </p>
-        <label>
-          {t('taskSubmitSummary')}
+    <FormDialog
+      title={title}
+      lead={t(
+        mode === 'complete' ? 'taskSubmitHintComplete' : 'taskSubmitHintReview',
+      )}
+      label={title}
+      onClose={onClose}
+      busy={busy}
+      submitLabel={t('taskSubmitSend')}
+      cancelLabel={t('cancel')}
+      error={
+        invalid ? t('taskSubmitErrRequired') : error ? t(error) : undefined
+      }
+      onSubmit={submit}
+    >
+      <label className="ay-label">
+        {t('taskSubmitSummary')}
+        <textarea
+          className="ay-field"
+          rows={2}
+          // biome-ignore lint/a11y/noAutofocus: o modal abre no primeiro campo (README §5)
+          autoFocus
+          value={summary}
+          onChange={(e) => setSummary(e.target.value)}
+        />
+      </label>
+      {task.criteria.map((c) => (
+        <label className="ay-label" key={c.id}>
+          {t('taskSubmitEvidenceFor', { criterion: c.text })}
           <textarea
             className="ay-field"
             rows={2}
-            // biome-ignore lint/a11y/noAutofocus: o modal abre no primeiro campo (README §5)
-            autoFocus
-            value={summary}
-            onChange={(e) => setSummary(e.target.value)}
+            value={evidence[c.id] ?? ''}
+            onChange={(e) =>
+              setEvidence({ ...evidence, [c.id]: e.target.value })
+            }
           />
         </label>
-        {task.criteria.map((c) => (
-          <label key={c.id}>
-            {t('taskSubmitEvidenceFor', { criterion: c.text })}
-            <textarea
-              className="ay-field"
-              rows={2}
-              value={evidence[c.id] ?? ''}
-              onChange={(e) =>
-                setEvidence({ ...evidence, [c.id]: e.target.value })
-              }
-            />
-          </label>
-        ))}
-        {invalid && (
-          <small className="ay-error" role="alert">
-            {t('taskSubmitErrRequired')}
-          </small>
-        )}
-        {error && (
-          <small className="ay-error" role="alert">
-            {t(error)}
-          </small>
-        )}
-        <div className="ay-taskform-actions">
-          <Button variant="ghost" onClick={onClose}>
-            {t('cancel')}
-          </Button>
-          <Button type="submit" variant="primary" loading={busy}>
-            {t('taskSubmitSend')}
-          </Button>
-        </div>
-      </form>
-    </Modal>
+      ))}
+    </FormDialog>
   );
 }

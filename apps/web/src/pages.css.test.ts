@@ -23,10 +23,9 @@ describe('pages.css: rolagem só nas regiões; tokens', () => {
 
 const read = (f: string) => readFileSync(`${import.meta.dir}/${f}`, 'utf8');
 describe('css: colisões, tokens e alvos', () => {
-  it('stepper do NewAgentModal não colide com .ay-steps do chat', () => {
+  it('assistente do NewAgentModal usa o Wizard compartilhado e não colide com .ay-steps do chat', () => {
     expect(css).not.toMatch(/\.ay-steps\b/);
-    expect(css).toMatch(/\.ay-stepper\b/);
-    expect(read('components/NewAgentModal.tsx')).toContain('ay-stepper');
+    expect(read('components/NewAgentModal.tsx')).toContain("from './Wizard'");
     expect(read('components/NewAgentModal.tsx')).not.toMatch(/ay-steps\b/);
   });
   it('chat.css sem bloco legado de taskcard, tokens inexistentes nem hex', () => {

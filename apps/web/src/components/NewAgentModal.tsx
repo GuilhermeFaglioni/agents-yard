@@ -1,5 +1,5 @@
 import { type AvatarConfig, defaultAvatarConfig } from '@agents-yard/ui';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { AgentInput } from '../chat/api';
 import type { Effort } from '../chat/types';
@@ -14,9 +14,9 @@ import {
   suggestHandle,
   validateAgentForm,
 } from '../team/validate';
-import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
 import { AvatarBuilder, AvatarPreview } from './AvatarBuilder';
+import { Wizard, type WizardStep } from './Wizard';
 
 export type NewAgentDraft = {
   input: AgentInput;
@@ -29,7 +29,8 @@ const STEPS = ['identity', 'look', 'brain'] as const;
 
 /**
  * Modal "Novo agente" em 3 etapas (README §5/§9 F4): Identidade → Aparência (builder de avatar) → Cérebro,
- * com a prévia fixa à esquerda. O avatar e o time são aplicados depois da criação (o POST não os aceita).
+ * no assistente compartilhado (`Wizard`), com a prévia fixa à esquerda. O avatar e o time são aplicados
+ * depois da criação (o POST não os aceita).
  */
 export function NewAgentModal({
   teams,
@@ -42,6 +43,8 @@ export function NewAgentModal({
 }) {
   const { t } = useTranslation();
   const [step, setStep] = useState(0);
+  const stepRef = useRef<HTMLElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
   const [v, setV] = useState({
     name: '',
     handle: '',
@@ -114,170 +117,180 @@ export function NewAgentModal({
     }
   };
 
-  return (
-    <Modal title={t('agentNewTitle')} onClose={onClose} size="wide">
-      <div className="ay-bwrap">
-        <AvatarPreview
-          config={avatar}
-          seed={v.handle || 'novo-agente'}
-          name={v.name.trim() || t('agentNewTitle')}
-          handle={v.handle || 'handle'}
-        />
-        <form
-          className="ay-bmain"
-          aria-label={t('agentNewTitle')}
-          noValidate
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (last) void create();
-            else go(step + 1);
-          }}
-        >
-          <fieldset className="ay-stepper ay-fs" aria-label={t('agentSteps')}>
-            {STEPS.map((s, i) => (
-              <button
-                type="button"
-                key={s}
-                className={i === step ? 'on' : ''}
-                aria-current={i === step ? 'step' : undefined}
-                onClick={() => go(i)}
-              >
-                <b>{i + 1}</b>
-                {t(`agentStep${s[0]?.toUpperCase()}${s.slice(1)}`)}
-              </button>
-            ))}
-          </fieldset>
-          {step === 0 && (
-            <div className="ay-stp">
-              <label className="ay-label">
-                {t('agentName')}
-                <input
-                  className="ay-field"
-                  // biome-ignore lint/a11y/noAutofocus: o modal abre no primeiro campo (README §5)
-                  autoFocus
-                  value={v.name}
-                  onChange={(e) => set('name', e.target.value)}
-                />
-                {err('name')}
-              </label>
-              <label className="ay-label">
-                {t('agentHandle')}
-                <input
-                  className="ay-field"
-                  value={v.handle}
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  onChange={(e) => {
-                    setHandleEdited(true);
-                    set('handle', e.target.value);
-                  }}
-                />
-                {err('handle')}
-                {serverError === 'handle_taken' && (
-                  <small className="ay-error" role="alert">
-                    {t('errHandleTaken')}
-                  </small>
-                )}
-              </label>
-              <label className="ay-label">
-                {t('agentDescription')}
-                <input
-                  className="ay-field"
-                  value={v.description}
-                  onChange={(e) => set('description', e.target.value)}
-                />
-                {err('description')}
-              </label>
-              <label className="ay-label">
-                {t('agentInstructions')}
-                <textarea
-                  className="ay-field"
-                  rows={4}
-                  value={v.instructions}
-                  onChange={(e) => set('instructions', e.target.value)}
-                />
-              </label>
-            </div>
-          )}
-          {step === 1 && (
-            <div className="ay-stp">
-              <AvatarBuilder
-                value={avatar}
-                seed={v.handle || 'novo-agente'}
-                onChange={setAvatar}
-              />
-            </div>
-          )}
-          {step === 2 && (
-            <div className="ay-stp">
-              <div className="ay-two">
-                <label className="ay-label">
-                  {t('agentModel')}
-                  <select
-                    className="ay-field"
-                    value={v.model}
-                    onChange={(e) => set('model', e.target.value)}
-                  >
-                    <option value="">{t('modelDefault')}</option>
-                    {MODEL_OPTIONS.map((m) => (
-                      <option key={m} value={m}>
-                        {m}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="ay-label">
-                  {t('agentEffort')}
-                  <select
-                    className="ay-field"
-                    value={v.effort}
-                    onChange={(e) => set('effort', e.target.value)}
-                  >
-                    <option value="">{t('effortDefault')}</option>
-                    {EFFORT_OPTIONS.map((x) => (
-                      <option key={x} value={x}>
-                        {x}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-              <label className="ay-label">
-                {t('agentTeamOptional')}
-                <select
-                  className="ay-field"
-                  value={v.teamId}
-                  onChange={(e) => set('teamId', e.target.value)}
-                >
-                  <option value="">{t('agentNoTeamOption')}</option>
-                  {teams.map((tm) => (
-                    <option key={tm.id} value={tm.id}>
-                      {tm.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-          )}
-          {serverError && serverError !== 'handle_taken' && (
-            <p className="ay-error" role="alert">
-              {t(AGENT_ERROR_KEY[serverError])}
-            </p>
-          )}
-          <div className="ay-modal-actions">
-            <Button variant="ghost" onClick={onClose}>
-              {t('cancel')}
-            </Button>
-            <span className="grow" />
-            {step > 0 && (
-              <Button onClick={() => go(step - 1)}>{t('agentBack')}</Button>
+  const wizSteps: WizardStep[] = STEPS.map((s, i) => {
+    const cap = `${s[0]?.toUpperCase()}${s.slice(1)}`;
+    return {
+      name: t(`agentStep${cap}`),
+      title: t(`agentWizTitle_${i}`),
+      help: t(`agentWizHelp_${i}`),
+    };
+  });
+  const bodies = (
+    <>
+      {step === 0 && (
+        <div className="ay-stp">
+          <label className="ay-label">
+            {t('agentName')}
+            <input
+              className="ay-field"
+              // biome-ignore lint/a11y/noAutofocus: o modal abre no primeiro campo (README §5)
+              autoFocus
+              value={v.name}
+              onChange={(e) => set('name', e.target.value)}
+            />
+            {err('name')}
+          </label>
+          <label className="ay-label">
+            {t('agentHandle')}
+            <input
+              className="ay-field"
+              value={v.handle}
+              autoCapitalize="none"
+              spellCheck={false}
+              onChange={(e) => {
+                setHandleEdited(true);
+                set('handle', e.target.value);
+              }}
+            />
+            {err('handle')}
+            {serverError === 'handle_taken' && (
+              <small className="ay-error" role="alert">
+                {t('errHandleTaken')}
+              </small>
             )}
-            <Button type="submit" variant="primary" loading={busy}>
-              {last ? t('agentCreate') : t('agentNext')}
-            </Button>
+          </label>
+          <label className="ay-label">
+            {t('agentDescription')}
+            <input
+              className="ay-field"
+              value={v.description}
+              onChange={(e) => set('description', e.target.value)}
+            />
+            {err('description')}
+          </label>
+          <label className="ay-label">
+            {t('agentInstructions')}
+            <textarea
+              className="ay-field"
+              rows={4}
+              value={v.instructions}
+              onChange={(e) => set('instructions', e.target.value)}
+            />
+          </label>
+        </div>
+      )}
+      {step === 1 && (
+        <div className="ay-stp">
+          <AvatarBuilder
+            value={avatar}
+            seed={v.handle || 'novo-agente'}
+            onChange={setAvatar}
+          />
+        </div>
+      )}
+      {step === 2 && (
+        <div className="ay-stp">
+          <div className="ay-two">
+            <label className="ay-label">
+              {t('agentModel')}
+              <select
+                className="ay-field"
+                value={v.model}
+                onChange={(e) => set('model', e.target.value)}
+              >
+                <option value="">{t('modelDefault')}</option>
+                {MODEL_OPTIONS.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="ay-label">
+              {t('agentEffort')}
+              <select
+                className="ay-field"
+                value={v.effort}
+                onChange={(e) => set('effort', e.target.value)}
+              >
+                <option value="">{t('effortDefault')}</option>
+                {EFFORT_OPTIONS.map((x) => (
+                  <option key={x} value={x}>
+                    {x}
+                  </option>
+                ))}
+              </select>
+            </label>
           </div>
-        </form>
-      </div>
+          <label className="ay-label">
+            {t('agentTeamOptional')}
+            <select
+              className="ay-field"
+              value={v.teamId}
+              onChange={(e) => set('teamId', e.target.value)}
+            >
+              <option value="">{t('agentNoTeamOption')}</option>
+              {teams.map((tm) => (
+                <option key={tm.id} value={tm.id}>
+                  {tm.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+      )}
+      {serverError && serverError !== 'handle_taken' && (
+        <p className="ay-error" role="alert">
+          {t(AGENT_ERROR_KEY[serverError])}
+        </p>
+      )}
+    </>
+  );
+
+  return (
+    <Modal
+      title={t('agentNewTitle')}
+      onClose={onClose}
+      size="wide"
+      className="ay-modal-wizard"
+    >
+      <Wizard
+        label={t('agentNewTitle')}
+        steps={wizSteps}
+        step={step}
+        countText={`${t('routineWizStepOf', { n: step + 1, total: STEPS.length })} · ${wizSteps[step]?.name ?? ''}`}
+        progressLabel={t('agentSteps')}
+        gotoLabel={(name) => t('routineWizGoto', { name })}
+        onGoto={go}
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (last) void create();
+          else go(step + 1);
+        }}
+        stepRef={stepRef}
+        scrollRef={scrollRef}
+        busy={busy}
+        last={last}
+        labels={{
+          cancel: t('cancel'),
+          back: t('agentBack'),
+          next: t('agentNext'),
+          submit: t('agentCreate'),
+        }}
+        onCancel={onClose}
+        onBack={() => go(step - 1)}
+        onNext={() => go(step + 1)}
+        aside={
+          <AvatarPreview
+            config={avatar}
+            seed={v.handle || 'novo-agente'}
+            name={v.name.trim() || t('agentNewTitle')}
+            handle={v.handle || 'handle'}
+          />
+        }
+      >
+        {bodies}
+      </Wizard>
     </Modal>
   );
 }

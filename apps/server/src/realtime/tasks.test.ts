@@ -63,6 +63,7 @@ it('hydrates task references and sends them only to channel members', async () =
     status: 'in_progress',
     followUp: 'live',
     followUpInterval: 15,
+    channelDisplay: 'running',
   });
   const task: TaskDTO = {
     id: taskId,
@@ -73,6 +74,7 @@ it('hydrates task references and sends them only to channel members', async () =
     status: 'in_progress',
     followUp: 'live',
     followUpInterval: 15,
+    channelDisplay: 'running',
     assignee: {
       kind: 'agent',
       id: 'agent-1',
@@ -162,6 +164,7 @@ it('hydrates task references and sends them only to channel members', async () =
           defaultFollowUp: 'live',
           defaultFollowUpInterval: 15,
           role: 'agent',
+          yolo: false,
           avatar: null,
           machineId: null,
           createdAt: new Date().toISOString(),

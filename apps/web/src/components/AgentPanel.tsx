@@ -85,13 +85,23 @@ export function AgentProfile({
             @{agent.handle}
             {agent.role === 'workspace_bot' && ` · ${t('workspaceBot')}`}
           </div>
+          {agent.yolo && (
+            <div className="ay-yolo-warning" role="status">
+              {t('yoloWarning')}
+            </div>
+          )}
+          {onMessage && (
+            <Button
+              variant="primary"
+              size="sm"
+              className="ay-pmsg"
+              onClick={() => onMessage(agent.id)}
+            >
+              <span aria-hidden="true">✉</span> {t('dmMessage')}
+            </Button>
+          )}
         </div>
       </div>
-      {onMessage && (
-        <Button variant="primary" onClick={() => onMessage(agent.id)}>
-          <span aria-hidden="true">✉</span> {t('dmMessage')}
-        </Button>
-      )}
       <AgentLive agent={agent} taskTitle={titleOf(tasks, agent)} />
       {agent.description && <p className="ay-pdesc">{agent.description}</p>}
       <div className="ay-k">{t('agentBrainTitle')}</div>
