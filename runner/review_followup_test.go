@@ -154,7 +154,8 @@ func TestRunnerStartupSweepsCrashLeftoversOnlyWhileHomeLockHeld(t *testing.T) {
 	for time.Now().Before(deadline) {
 		_, runnerErr := os.Lstat(filepath.Join(runRoot, "t-crashed-runner"))
 		_, wrapperErr := os.Lstat(filepath.Join(runRoot, "t-crashed-cli-wrapper"))
-		if os.IsNotExist(runnerErr) && os.IsNotExist(wrapperErr) {
+		_, skillsErr := os.Lstat(staleSessionSkills) // a limpeza das três pastas não é atômica: espera as três
+		if os.IsNotExist(runnerErr) && os.IsNotExist(wrapperErr) && os.IsNotExist(skillsErr) {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)

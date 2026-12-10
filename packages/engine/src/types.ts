@@ -11,7 +11,11 @@ export const enginePackage = 'agents-yard-engine';
 export type { BrainErrorCode, BrainEvent, BrainTurnWire };
 export class EngineError extends Error {
   constructor(
-    public readonly code: 'ValidationError' | 'NotFound' | 'Forbidden' | 'Conflict',
+    public readonly code:
+      | 'ValidationError'
+      | 'NotFound'
+      | 'Forbidden'
+      | 'Conflict',
     message: string,
   ) {
     super(message);
@@ -51,7 +55,9 @@ export type StepDTO = {
     | 'memory_updated'
     | 'team_memory_updated'
     | 'skill_used'
-    | 'skill_used';
+    | 'screenshot';
+  evidenceId?: string | null;
+  hidden?: boolean;
   to?: string;
   targetChannelId?: string;
   messageId?: string;
@@ -87,6 +93,9 @@ export type AgentDTO = {
   effort: Effort | null;
   defaultFollowUp: 'live' | 'checkups' | 'result_only';
   defaultFollowUpInterval: 5 | 15 | 30 | 60;
+  /** Passo 10: o dono liga navegador e desktop por agente (padrão desligado). */
+  browserEnabled?: boolean;
+  desktopEnabled?: boolean;
   role: 'agent' | 'workspace_bot';
   yolo: boolean;
   avatar: unknown | null;
@@ -281,8 +290,20 @@ export type EngineEvent =
       channelId: string | null;
       taskId: string;
     }
-  | { type: 'task.overdue'; orgId: string; channelId: string | null; taskId: string }
-  | { type: 'routine.run'; orgId: string; routineId: string; runId: string; taskId: string | null; status: 'created' | 'failed' | 'skipped' }
+  | {
+      type: 'task.overdue';
+      orgId: string;
+      channelId: string | null;
+      taskId: string;
+    }
+  | {
+      type: 'routine.run';
+      orgId: string;
+      routineId: string;
+      runId: string;
+      taskId: string | null;
+      status: 'created' | 'failed' | 'skipped';
+    }
   | {
       type: 'task.event';
       orgId: string;
@@ -316,12 +337,22 @@ export type EngineEvent =
       title: string;
     }
   | {
-      type: 'notification'; orgId: string; memberId: string;
-      kind: 'task_due' | 'task_overdue'; channelId: string | null; taskId: string; title: string;
+      type: 'notification';
+      orgId: string;
+      memberId: string;
+      kind: 'task_due' | 'task_overdue';
+      channelId: string | null;
+      taskId: string;
+      title: string;
     }
   | {
-      type: 'notification'; orgId: string; memberId: null;
-      kind: 'task_overdue'; channelId: string; taskId: string; title: string;
+      type: 'notification';
+      orgId: string;
+      memberId: null;
+      kind: 'task_overdue';
+      channelId: string;
+      taskId: string;
+      title: string;
     }
   | {
       type: 'run.updated';
@@ -375,10 +406,11 @@ export type RunDTO = {
     | 'waiting_approval'
     | 'waiting_input'
     | 'waiting_agents'
+    | 'waiting_human'
     | 'done'
     | 'failed'
     | 'canceled';
-  errorCode: BrainErrorCode | 'stale' | null;
+  errorCode: BrainErrorCode | 'stale' | 'help_timeout' | null;
   reason:
     | 'mention'
     | 'chief'
@@ -391,6 +423,7 @@ export type RunDTO = {
   taskId: string | null;
   parentRunId: string | null;
   task: string | null;
+  startedByMemberId: string | null;
   updatedAt: string;
 };
 export type TaskRunDTO = RunDTO & { steps: StepDTO[] };

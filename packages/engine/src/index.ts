@@ -26,7 +26,20 @@ import {
 } from './records';
 import { createRunHandlers } from './execute-run';
 import { createPostMessage } from './post-message';
-import { createRoutine, deleteRoutine, dispatchWebhookDelivery, listRoutines, maintenanceTick, pauseRoutine, processRoutineEventOutbox, processTaskDeadlines, resumeRoutine, runRoutineNow, tickRoutine, updateRoutine } from './routines';
+import {
+  createRoutine,
+  deleteRoutine,
+  dispatchWebhookDelivery,
+  listRoutines,
+  maintenanceTick,
+  pauseRoutine,
+  processRoutineEventOutbox,
+  processTaskDeadlines,
+  resumeRoutine,
+  runRoutineNow,
+  tickRoutine,
+  updateRoutine,
+} from './routines';
 import type { WebhookDispatchPayload } from './routines';
 import type { Tx } from './queue';
 import {
@@ -160,20 +173,38 @@ export function createEngine(deps: EngineDeps) {
       reviewTask(taskDeps, input),
     resumeTask: (input: Parameters<typeof resumeTask>[1]) =>
       resumeTask(deps, input),
-    createRoutine: (input: Parameters<typeof createRoutine>[1], now?: Date) => createRoutine(deps.db, input, now ?? deps.clock?.()),
+    createRoutine: (input: Parameters<typeof createRoutine>[1], now?: Date) =>
+      createRoutine(deps.db, input, now ?? deps.clock?.()),
     listRoutines: (orgId: string) => listRoutines(deps.db, orgId),
-    updateRoutine: (orgId: string, routineId: string, patch: Parameters<typeof updateRoutine>[3]) => updateRoutine(deps.db, orgId, routineId, patch, deps.clock?.()),
-    runRoutineNow: (orgId: string, routineId: string, now?: Date) => runRoutineNow(deps, orgId, routineId, now ?? deps.clock?.()),
-    enqueueWebhookDispatch: (tx: Tx, payload: WebhookDispatchPayload) => deps.queue.enqueue(tx, {
-      name: 'webhook.dispatch', payload, jobKey: `webhook:${payload.deliveryId}`, priority: 1, maxAttempts: 10,
-    }),
-    dispatchWebhookDelivery: (payload: WebhookDispatchPayload) => dispatchWebhookDelivery(deps, payload, deps.clock?.()),
-    tickRoutine: (routineId: string, now?: Date) => tickRoutine(deps, routineId, now ?? deps.clock?.()),
-    pauseRoutine: (orgId: string, routineId: string) => pauseRoutine(deps.db, orgId, routineId),
-    resumeRoutine: (orgId: string, routineId: string, now?: Date) => resumeRoutine(deps.db, orgId, routineId, now ?? deps.clock?.()),
-    deleteRoutine: (orgId: string, routineId: string) => deleteRoutine(deps.db, orgId, routineId),
-    processTaskDeadlines: (now?: Date) => processTaskDeadlines(deps, now ?? deps.clock?.()),
-    maintenanceTick: (now?: Date) => maintenanceTick(deps, now ?? deps.clock?.()),
+    updateRoutine: (
+      orgId: string,
+      routineId: string,
+      patch: Parameters<typeof updateRoutine>[3],
+    ) => updateRoutine(deps.db, orgId, routineId, patch, deps.clock?.()),
+    runRoutineNow: (orgId: string, routineId: string, now?: Date) =>
+      runRoutineNow(deps, orgId, routineId, now ?? deps.clock?.()),
+    enqueueWebhookDispatch: (tx: Tx, payload: WebhookDispatchPayload) =>
+      deps.queue.enqueue(tx, {
+        name: 'webhook.dispatch',
+        payload,
+        jobKey: `webhook:${payload.deliveryId}`,
+        priority: 1,
+        maxAttempts: 10,
+      }),
+    dispatchWebhookDelivery: (payload: WebhookDispatchPayload) =>
+      dispatchWebhookDelivery(deps, payload, deps.clock?.()),
+    tickRoutine: (routineId: string, now?: Date) =>
+      tickRoutine(deps, routineId, now ?? deps.clock?.()),
+    pauseRoutine: (orgId: string, routineId: string) =>
+      pauseRoutine(deps.db, orgId, routineId),
+    resumeRoutine: (orgId: string, routineId: string, now?: Date) =>
+      resumeRoutine(deps.db, orgId, routineId, now ?? deps.clock?.()),
+    deleteRoutine: (orgId: string, routineId: string) =>
+      deleteRoutine(deps.db, orgId, routineId),
+    processTaskDeadlines: (now?: Date) =>
+      processTaskDeadlines(deps, now ?? deps.clock?.()),
+    maintenanceTick: (now?: Date) =>
+      maintenanceTick(deps, now ?? deps.clock?.()),
     listTasks: (input: Parameters<typeof listTasks>[1]) =>
       listTasks(deps.db, input),
     loadTask: (orgId: string, taskId: string) =>
@@ -207,8 +238,28 @@ export {
   updateChannel,
 } from './channels';
 export { formatStepSummary } from './execute-run';
-export { createRoutine as createRoutineRecord, deleteRoutine, dispatchWebhookDelivery, listRoutines, maintenanceTick, nextCronOccurrence, pauseRoutine, presetCron, processRoutineEventOutbox, processTaskDeadlines, resumeRoutine, runRoutineNow, tickRoutine, updateRoutine } from './routines';
-export type { RoutineCreate, RoutineEventFilter, RoutinePreset, WebhookDispatchPayload } from './routines';
+export {
+  createRoutine as createRoutineRecord,
+  deleteRoutine,
+  dispatchWebhookDelivery,
+  listRoutines,
+  maintenanceTick,
+  nextCronOccurrence,
+  pauseRoutine,
+  presetCron,
+  processRoutineEventOutbox,
+  processTaskDeadlines,
+  resumeRoutine,
+  runRoutineNow,
+  tickRoutine,
+  updateRoutine,
+} from './routines';
+export type {
+  RoutineCreate,
+  RoutineEventFilter,
+  RoutinePreset,
+  WebhookDispatchPayload,
+} from './routines';
 export { publishTaskCheckup } from './tasks';
 export {
   createAuthorizationUrl,
@@ -232,6 +283,21 @@ export {
   GatewayError,
 } from './gateway/gateway';
 export { actionHash } from './gateway/hash';
+export type {
+  EndReason,
+  MachineCapabilities,
+  ScreenEvent,
+  ScreenService,
+  Validity,
+} from './screen';
+export {
+  BROWSER_PROMPT,
+  buildScreenTurn,
+  createScreenService,
+  desktopReady,
+  EVIDENCE_LIMITS,
+  ScreenError,
+} from './screen';
 export type { Decision, Evaluation } from './gateway/policy';
 export { evaluate } from './gateway/policy';
 export type { EngineJob, JobQueue, Tx } from './queue';

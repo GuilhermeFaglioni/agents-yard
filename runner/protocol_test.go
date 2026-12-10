@@ -18,7 +18,7 @@ func TestA13GoV10FramesMatchProtocolSchema(t *testing.T) {
 		value any
 		keys  []string
 	}{
-		{"hello", helloFrame{Type: "hello", Token: "secret", ProtocolVersion: protocolVersion, OS: "darwin", Arch: "arm64", RunnerVersion: "test", Executors: helloExecutors(executorInfo{Available: true, Version: stringPtr("2.1.323")})}, []string{"type", "token", "protocolVersion", "os", "arch", "runnerVersion", "executors"}},
+		{"hello", helloFrame{Type: "hello", Token: "secret", ProtocolVersion: protocolVersion, OS: "darwin", Arch: "arm64", RunnerVersion: "test", Executors: helloExecutors(executorInfo{Available: true, Version: stringPtr("2.1.323")})}, []string{"type", "token", "protocolVersion", "os", "arch", "runnerVersion", "executors", "capabilities"}},
 		{"welcome", welcomeFrame{Type: "welcome", ProtocolVersion: protocolVersion, MachineID: "machine-1"}, []string{"type", "protocolVersion", "machineId"}},
 		{"ping", pingFrame{Type: "ping", Ts: 1}, []string{"type", "ts"}},
 		{"pong", pongFrame{Type: "pong", Ts: 1}, []string{"type", "ts"}},
@@ -135,8 +135,8 @@ func TestA8TurnToolsAndAddDirsMatchV8ProtocolSchemaFields(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if schema.Title != "Agents Yard runner protocol v10" || !ok || tools.Type != "array" || tools.Items.Type != "string" || slices.Contains(schema.Defs.BrainTurnWire.Required, "tools") || !addDirsOK || addDirs.Type != "array" || addDirs.Items.Type != "string" || slices.Contains(schema.Defs.BrainTurnWire.Required, "addDirs") || !slices.Contains(schema.Defs.BrainTurnWire.Required, "orgId") || !slices.Contains(schema.Defs.BrainTurnWire.Required, "cwd") || !slices.Contains(schema.Defs.BrainTurnWire.Required, "followUp") {
-		t.Fatalf("A13: Go turn fields differ from the v10 schema: %+v", schema)
+	if schema.Title != "Agents Yard runner protocol v11" || !ok || tools.Type != "array" || tools.Items.Type != "string" || slices.Contains(schema.Defs.BrainTurnWire.Required, "tools") || !addDirsOK || addDirs.Type != "array" || addDirs.Items.Type != "string" || slices.Contains(schema.Defs.BrainTurnWire.Required, "addDirs") || !slices.Contains(schema.Defs.BrainTurnWire.Required, "orgId") || !slices.Contains(schema.Defs.BrainTurnWire.Required, "cwd") || !slices.Contains(schema.Defs.BrainTurnWire.Required, "followUp") {
+		t.Fatalf("A13: Go turn fields differ from the v11 schema: %+v", schema)
 	}
 
 	encoded, err := json.Marshal(brainTurnWire{OrgID: "org-1", CWD: "orgs/org-1/workspace", Tools: []string{"Read", "Glob", "Grep"}, AddDirs: []string{"orgs/org-1/workspace", "tasks/0193abcd1234"}})

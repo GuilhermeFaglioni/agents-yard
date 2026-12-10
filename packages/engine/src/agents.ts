@@ -44,6 +44,8 @@ const toAgentDTO = (row: typeof schema.agents.$inferSelect): AgentDTO => ({
   defaultFollowUp: row.defaultFollowUp as AgentDTO['defaultFollowUp'],
   defaultFollowUpInterval:
     row.defaultFollowUpInterval as AgentDTO['defaultFollowUpInterval'],
+  browserEnabled: row.browserEnabled,
+  desktopEnabled: row.desktopEnabled,
   role: row.role as AgentDTO['role'],
   yolo: row.yolo,
   avatar: row.avatar,
@@ -118,6 +120,7 @@ async function withActivity(
           'waiting_approval',
           'waiting_input',
           'waiting_agents',
+          'waiting_human',
         ]),
       ),
     )
@@ -131,9 +134,12 @@ async function withActivity(
     : [];
   const waiting =
     run &&
-    ['waiting_approval', 'waiting_input', 'waiting_agents'].includes(
-      run.status,
-    );
+    [
+      'waiting_approval',
+      'waiting_input',
+      'waiting_agents',
+      'waiting_human',
+    ].includes(run.status);
   const activity: AgentDTO['activity'] = run
     ? {
         state: waiting ? 'waiting' : 'working',
@@ -386,6 +392,7 @@ export async function deleteAgent(
             'waiting_approval',
             'waiting_input',
             'waiting_agents',
+            'waiting_human',
           ]),
         ),
       )

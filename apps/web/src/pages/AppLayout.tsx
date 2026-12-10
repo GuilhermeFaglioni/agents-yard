@@ -11,8 +11,10 @@ import { useTranslation } from 'react-i18next';
 import { avatarConfig } from '../chat/avatar';
 import { applyDmLive, channelEntries, dmEntries } from '../chat/dm';
 import type { RunDTO } from '../chat/types';
+import { DesktopBarHost } from '../components/DesktopBar';
 import { NewDmModal } from '../components/NewDmModal';
 import { PersonAvatar } from '../components/PersonAvatar';
+import { EvidenceProvider } from '../components/StepsList';
 import { useMigrationConflictNotice } from '../files/migrationConflict';
 import { FileLinkContext, fileHref } from '../files/WorkspaceLinks';
 import { applyTheme, readTheme, THEME_EVENT } from '../lib/theme';
@@ -255,6 +257,15 @@ function Layout() {
       <AppShell
         userId={session.user.id}
         onOpenPalette={() => setPalette(true)}
+        banner={
+          <DesktopBarHost
+            api={api}
+            realtime={router.options.context.realtime}
+            orgId={orgId}
+            isOwner={org?.role === 'owner'}
+            agents={agents.data ?? []}
+          />
+        }
         sidebar={({ rail, toggleRail, isMobile, closeDrawer }) => (
           <Sidebar
             userId={session.user.id}
@@ -307,7 +318,14 @@ function Layout() {
       >
         <FileLinkContext.Provider value={(path) => navigate(fileHref(path))}>
           <TaskFeedContext.Provider value={feed}>
-            <Outlet />
+            <EvidenceProvider
+              value={{
+                orgId,
+                canSeeDesktop: org?.role === 'owner' ? true : undefined,
+              }}
+            >
+              <Outlet />
+            </EvidenceProvider>
           </TaskFeedContext.Provider>
         </FileLinkContext.Provider>
       </AppShell>

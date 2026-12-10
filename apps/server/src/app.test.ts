@@ -2011,7 +2011,7 @@ describe('server API', () => {
       });
 
       const linkedMcp = await app.request(
-        `/api/orgs/${orgId}/connectors/catalog/playwright-mcp/install`,
+        `/api/orgs/${orgId}/connectors/catalog/linear-mcp/install`,
         {
           method: 'POST',
           headers,
@@ -2261,45 +2261,6 @@ describe('server API', () => {
         },
       );
       expect(switched.status).toBe(200);
-
-      const playwright = await app.request(
-        `/api/orgs/${orgId}/connectors/catalog/playwright-mcp/install`,
-        {
-          method: 'POST',
-          headers,
-          body: '{}',
-        },
-      );
-      expect(playwright.status).toBe(201);
-      const playwrightDto = (await playwright.json()) as { id: string };
-      expect(playwrightDto).toMatchObject({
-        presetKey: 'playwright-mcp',
-        transport: 'stdio',
-        command: 'npx',
-        args: ['-y', '@playwright/mcp@latest'],
-      });
-      const sameArgs = await app.request(
-        `/api/orgs/${orgId}/mcp-servers/${playwrightDto.id}`,
-        {
-          method: 'PATCH',
-          headers,
-          body: JSON.stringify({ args: ['-y', '@playwright/mcp@latest'] }),
-        },
-      );
-      expect(sameArgs.status).toBe(200);
-      const lockedTransport = await app.request(
-        `/api/orgs/${orgId}/mcp-servers/${playwrightDto.id}`,
-        {
-          method: 'PATCH',
-          headers,
-          body: JSON.stringify({ transport: 'http' }),
-        },
-      );
-      expect(lockedTransport.status).toBe(400);
-      expect(
-        ((await lockedTransport.json()) as { error: { code: string } }).error
-          .code,
-      ).toBe('preset_field_locked');
 
       const unsupportedHeader = await app.request(
         `/api/orgs/${orgId}/mcp-servers/${context7Dto.id}`,
@@ -6301,6 +6262,7 @@ describe('server API', () => {
       taskId: null,
       parentRunId: null,
       task: null,
+      startedByMemberId: null,
       updatedAt: new Date().toISOString(),
     };
     let messageLoads = 0;

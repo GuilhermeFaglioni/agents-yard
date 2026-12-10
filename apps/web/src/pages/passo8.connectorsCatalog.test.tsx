@@ -230,21 +230,6 @@ describe('adicionar MCP', () => {
     await waitFor(() => expect(open).toHaveBeenCalled());
   });
 
-  it('Playwright (stdio, sem auth): Adicionar direto, sem conectar', async () => {
-    const { api, install, connect } = spied();
-    view(api);
-    const card = await cardOf('playwright-mcp');
-    fireEvent.click(within(card).getByText(T('connActAdd')));
-    await waitFor(() => expect(install).toHaveBeenCalled());
-    expect(install.mock.calls[0]?.[1]).toBe('playwright-mcp');
-    expect(connect).not.toHaveBeenCalled();
-    await waitFor(async () =>
-      expect(
-        within(await cardOf('playwright-mcp')).getByText(T('connStateReady')),
-      ).toBeTruthy(),
-    );
-  });
-
   it('GitHub: escolha OAuth / token; campos fixos 🔒; token obrigatório no modo token', async () => {
     const { api, install, connect } = spied();
     stubOpen();
@@ -329,8 +314,13 @@ describe('adicionar MCP', () => {
     } as ChatApi;
     view(failing);
     fireEvent.click(
-      within(await cardOf('playwright-mcp')).getByText(T('connActAdd')),
+      within(await cardOf('context7-mcp')).getByText(T('connActAdd')),
     );
+    const dlg = await screen.findByRole('dialog');
+    fireEvent.click(
+      within(dlg).getByRole('button', { name: T('connWizNext') }),
+    );
+    fireEvent.click(within(dlg).getByRole('button', { name: T('connActAdd') }));
     expect(await screen.findByText(T('connAlreadyInstalled'))).toBeTruthy();
   });
 });

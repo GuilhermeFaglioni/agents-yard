@@ -154,11 +154,17 @@ type BrainTurnWire struct {
 	// Agent corresponds to the JSON schema field "agent".
 	Agent BrainTurnWireAgent `json:"agent" yaml:"agent" mapstructure:"agent"`
 
+	// Browser corresponds to the JSON schema field "browser".
+	Browser *BrowserTurnWire `json:"browser,omitempty,omitzero" yaml:"browser,omitempty" mapstructure:"browser,omitempty"`
+
 	// CliTools corresponds to the JSON schema field "cliTools".
 	CliTools []CliToolWire `json:"cliTools,omitempty,omitzero" yaml:"cliTools,omitempty" mapstructure:"cliTools,omitempty"`
 
 	// Cwd corresponds to the JSON schema field "cwd".
 	Cwd string `json:"cwd" yaml:"cwd" mapstructure:"cwd"`
+
+	// Desktop corresponds to the JSON schema field "desktop".
+	Desktop *DesktopTurnWire `json:"desktop,omitempty,omitzero" yaml:"desktop,omitempty" mapstructure:"desktop,omitempty"`
 
 	// Env corresponds to the JSON schema field "env".
 	Env BrainTurnWireEnv `json:"env,omitempty,omitzero" yaml:"env,omitempty" mapstructure:"env,omitempty"`
@@ -391,6 +397,207 @@ func (j *BrainTurnWire) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+type BrowserHelpResolved struct {
+	// Outcome corresponds to the JSON schema field "outcome".
+	Outcome BrowserHelpResolvedOutcome `json:"outcome" yaml:"outcome" mapstructure:"outcome"`
+
+	// RunId corresponds to the JSON schema field "runId".
+	RunId string `json:"runId" yaml:"runId" mapstructure:"runId"`
+
+	// Type corresponds to the JSON schema field "type".
+	Type interface{} `json:"type" yaml:"type" mapstructure:"type"`
+}
+
+type BrowserHelpResolvedOutcome string
+
+const BrowserHelpResolvedOutcomeCancelled BrowserHelpResolvedOutcome = "cancelled"
+const BrowserHelpResolvedOutcomeResolved BrowserHelpResolvedOutcome = "resolved"
+const BrowserHelpResolvedOutcomeTimeout BrowserHelpResolvedOutcome = "timeout"
+
+var enumValues_BrowserHelpResolvedOutcome = []interface{}{
+	"resolved",
+	"cancelled",
+	"timeout",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *BrowserHelpResolvedOutcome) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_BrowserHelpResolvedOutcome {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_BrowserHelpResolvedOutcome, v)
+	}
+	*j = BrowserHelpResolvedOutcome(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *BrowserHelpResolved) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["outcome"]; raw != nil && !ok {
+		return fmt.Errorf("field outcome in BrowserHelpResolved: required")
+	}
+	if _, ok := raw["runId"]; raw != nil && !ok {
+		return fmt.Errorf("field runId in BrowserHelpResolved: required")
+	}
+	if _, ok := raw["type"]; raw != nil && !ok {
+		return fmt.Errorf("field type in BrowserHelpResolved: required")
+	}
+	type Plain BrowserHelpResolved
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = BrowserHelpResolved(plain)
+	return nil
+}
+
+type BrowserProfileDelete struct {
+	// AgentId corresponds to the JSON schema field "agentId".
+	AgentId string `json:"agentId" yaml:"agentId" mapstructure:"agentId"`
+
+	// RequestId corresponds to the JSON schema field "requestId".
+	RequestId string `json:"requestId" yaml:"requestId" mapstructure:"requestId"`
+
+	// Type corresponds to the JSON schema field "type".
+	Type interface{} `json:"type" yaml:"type" mapstructure:"type"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *BrowserProfileDelete) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["agentId"]; raw != nil && !ok {
+		return fmt.Errorf("field agentId in BrowserProfileDelete: required")
+	}
+	if _, ok := raw["requestId"]; raw != nil && !ok {
+		return fmt.Errorf("field requestId in BrowserProfileDelete: required")
+	}
+	if _, ok := raw["type"]; raw != nil && !ok {
+		return fmt.Errorf("field type in BrowserProfileDelete: required")
+	}
+	type Plain BrowserProfileDelete
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = BrowserProfileDelete(plain)
+	return nil
+}
+
+type BrowserProfileDeleted struct {
+	// Code corresponds to the JSON schema field "code".
+	Code *string `json:"code,omitempty,omitzero" yaml:"code,omitempty" mapstructure:"code,omitempty"`
+
+	// Ok corresponds to the JSON schema field "ok".
+	Ok bool `json:"ok" yaml:"ok" mapstructure:"ok"`
+
+	// RequestId corresponds to the JSON schema field "requestId".
+	RequestId string `json:"requestId" yaml:"requestId" mapstructure:"requestId"`
+
+	// Type corresponds to the JSON schema field "type".
+	Type interface{} `json:"type" yaml:"type" mapstructure:"type"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *BrowserProfileDeleted) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["ok"]; raw != nil && !ok {
+		return fmt.Errorf("field ok in BrowserProfileDeleted: required")
+	}
+	if _, ok := raw["requestId"]; raw != nil && !ok {
+		return fmt.Errorf("field requestId in BrowserProfileDeleted: required")
+	}
+	if _, ok := raw["type"]; raw != nil && !ok {
+		return fmt.Errorf("field type in BrowserProfileDeleted: required")
+	}
+	type Plain BrowserProfileDeleted
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = BrowserProfileDeleted(plain)
+	return nil
+}
+
+type BrowserTurnWire struct {
+	// ApprovedDomains corresponds to the JSON schema field "approvedDomains".
+	ApprovedDomains []string `json:"approvedDomains,omitempty,omitzero" yaml:"approvedDomains,omitempty" mapstructure:"approvedDomains,omitempty"`
+
+	// Domains corresponds to the JSON schema field "domains".
+	Domains []BrowserTurnWireDomainsElem `json:"domains" yaml:"domains" mapstructure:"domains"`
+
+	// Enabled corresponds to the JSON schema field "enabled".
+	Enabled bool `json:"enabled" yaml:"enabled" mapstructure:"enabled"`
+}
+
+type BrowserTurnWireDomainsElem struct {
+	// Domain corresponds to the JSON schema field "domain".
+	Domain string `json:"domain" yaml:"domain" mapstructure:"domain"`
+
+	// FreeActions corresponds to the JSON schema field "freeActions".
+	FreeActions bool `json:"freeActions" yaml:"freeActions" mapstructure:"freeActions"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *BrowserTurnWireDomainsElem) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["domain"]; raw != nil && !ok {
+		return fmt.Errorf("field domain in BrowserTurnWireDomainsElem: required")
+	}
+	if _, ok := raw["freeActions"]; raw != nil && !ok {
+		return fmt.Errorf("field freeActions in BrowserTurnWireDomainsElem: required")
+	}
+	type Plain BrowserTurnWireDomainsElem
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = BrowserTurnWireDomainsElem(plain)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *BrowserTurnWire) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["domains"]; raw != nil && !ok {
+		return fmt.Errorf("field domains in BrowserTurnWire: required")
+	}
+	if _, ok := raw["enabled"]; raw != nil && !ok {
+		return fmt.Errorf("field enabled in BrowserTurnWire: required")
+	}
+	type Plain BrowserTurnWire
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = BrowserTurnWire(plain)
+	return nil
+}
+
 type Cancel struct {
 	// Id corresponds to the JSON schema field "id".
 	Id string `json:"id" yaml:"id" mapstructure:"id"`
@@ -417,6 +624,58 @@ func (j *Cancel) UnmarshalJSON(value []byte) error {
 		return err
 	}
 	*j = Cancel(plain)
+	return nil
+}
+
+type CapabilitiesRefresh struct {
+	// Type corresponds to the JSON schema field "type".
+	Type interface{} `json:"type" yaml:"type" mapstructure:"type"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *CapabilitiesRefresh) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["type"]; raw != nil && !ok {
+		return fmt.Errorf("field type in CapabilitiesRefresh: required")
+	}
+	type Plain CapabilitiesRefresh
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = CapabilitiesRefresh(plain)
+	return nil
+}
+
+type CapabilitiesUpdated struct {
+	// Capabilities corresponds to the JSON schema field "capabilities".
+	Capabilities HelloCapabilities `json:"capabilities" yaml:"capabilities" mapstructure:"capabilities"`
+
+	// Type corresponds to the JSON schema field "type".
+	Type interface{} `json:"type" yaml:"type" mapstructure:"type"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *CapabilitiesUpdated) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["capabilities"]; raw != nil && !ok {
+		return fmt.Errorf("field capabilities in CapabilitiesUpdated: required")
+	}
+	if _, ok := raw["type"]; raw != nil && !ok {
+		return fmt.Errorf("field type in CapabilitiesUpdated: required")
+	}
+	type Plain CapabilitiesUpdated
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = CapabilitiesUpdated(plain)
 	return nil
 }
 
@@ -664,6 +923,143 @@ func (j *CliToolWire) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+type DesktopTurnWire struct {
+	// Apps corresponds to the JSON schema field "apps".
+	Apps []DesktopTurnWireAppsElem `json:"apps" yaml:"apps" mapstructure:"apps"`
+
+	// Enabled corresponds to the JSON schema field "enabled".
+	Enabled bool `json:"enabled" yaml:"enabled" mapstructure:"enabled"`
+
+	// Session corresponds to the JSON schema field "session".
+	Session *DesktopTurnWireSession `json:"session,omitempty,omitzero" yaml:"session,omitempty" mapstructure:"session,omitempty"`
+}
+
+type DesktopTurnWireAppsElem struct {
+	// BundleId corresponds to the JSON schema field "bundleId".
+	BundleId string `json:"bundleId" yaml:"bundleId" mapstructure:"bundleId"`
+
+	// Name corresponds to the JSON schema field "name".
+	Name string `json:"name" yaml:"name" mapstructure:"name"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *DesktopTurnWireAppsElem) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["bundleId"]; raw != nil && !ok {
+		return fmt.Errorf("field bundleId in DesktopTurnWireAppsElem: required")
+	}
+	if _, ok := raw["name"]; raw != nil && !ok {
+		return fmt.Errorf("field name in DesktopTurnWireAppsElem: required")
+	}
+	type Plain DesktopTurnWireAppsElem
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = DesktopTurnWireAppsElem(plain)
+	return nil
+}
+
+type DesktopTurnWireSession struct {
+	// ApprovedApps corresponds to the JSON schema field "approvedApps".
+	ApprovedApps []string `json:"approvedApps" yaml:"approvedApps" mapstructure:"approvedApps"`
+
+	// ExpiresAt corresponds to the JSON schema field "expiresAt".
+	ExpiresAt *string `json:"expiresAt,omitempty,omitzero" yaml:"expiresAt,omitempty" mapstructure:"expiresAt,omitempty"`
+
+	// GrantedAt corresponds to the JSON schema field "grantedAt".
+	GrantedAt string `json:"grantedAt" yaml:"grantedAt" mapstructure:"grantedAt"`
+
+	// SessionId corresponds to the JSON schema field "sessionId".
+	SessionId string `json:"sessionId" yaml:"sessionId" mapstructure:"sessionId"`
+
+	// Validity corresponds to the JSON schema field "validity".
+	Validity DesktopTurnWireSessionValidity `json:"validity" yaml:"validity" mapstructure:"validity"`
+}
+
+type DesktopTurnWireSessionValidity string
+
+const DesktopTurnWireSessionValidityA15M DesktopTurnWireSessionValidity = "15m"
+const DesktopTurnWireSessionValidityA1H DesktopTurnWireSessionValidity = "1h"
+const DesktopTurnWireSessionValidityRun DesktopTurnWireSessionValidity = "run"
+
+var enumValues_DesktopTurnWireSessionValidity = []interface{}{
+	"15m",
+	"1h",
+	"run",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *DesktopTurnWireSessionValidity) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_DesktopTurnWireSessionValidity {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_DesktopTurnWireSessionValidity, v)
+	}
+	*j = DesktopTurnWireSessionValidity(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *DesktopTurnWireSession) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["approvedApps"]; raw != nil && !ok {
+		return fmt.Errorf("field approvedApps in DesktopTurnWireSession: required")
+	}
+	if _, ok := raw["grantedAt"]; raw != nil && !ok {
+		return fmt.Errorf("field grantedAt in DesktopTurnWireSession: required")
+	}
+	if _, ok := raw["sessionId"]; raw != nil && !ok {
+		return fmt.Errorf("field sessionId in DesktopTurnWireSession: required")
+	}
+	if _, ok := raw["validity"]; raw != nil && !ok {
+		return fmt.Errorf("field validity in DesktopTurnWireSession: required")
+	}
+	type Plain DesktopTurnWireSession
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = DesktopTurnWireSession(plain)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *DesktopTurnWire) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["apps"]; raw != nil && !ok {
+		return fmt.Errorf("field apps in DesktopTurnWire: required")
+	}
+	if _, ok := raw["enabled"]; raw != nil && !ok {
+		return fmt.Errorf("field enabled in DesktopTurnWire: required")
+	}
+	type Plain DesktopTurnWire
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = DesktopTurnWire(plain)
+	return nil
+}
+
 type DoneEvent struct {
 	// SessionId corresponds to the JSON schema field "sessionId".
 	SessionId DoneEventSessionId `json:"sessionId" yaml:"sessionId" mapstructure:"sessionId"`
@@ -774,6 +1170,175 @@ func (j *Event) UnmarshalJSON(value []byte) error {
 		return err
 	}
 	*j = Event(plain)
+	return nil
+}
+
+type EvidenceStored struct {
+	// Code corresponds to the JSON schema field "code".
+	Code *string `json:"code,omitempty,omitzero" yaml:"code,omitempty" mapstructure:"code,omitempty"`
+
+	// EvidenceId corresponds to the JSON schema field "evidenceId".
+	EvidenceId string `json:"evidenceId" yaml:"evidenceId" mapstructure:"evidenceId"`
+
+	// Kind corresponds to the JSON schema field "kind".
+	Kind EvidenceStoredKind `json:"kind" yaml:"kind" mapstructure:"kind"`
+
+	// Ok corresponds to the JSON schema field "ok".
+	Ok bool `json:"ok" yaml:"ok" mapstructure:"ok"`
+
+	// RunId corresponds to the JSON schema field "runId".
+	RunId string `json:"runId" yaml:"runId" mapstructure:"runId"`
+
+	// Seq corresponds to the JSON schema field "seq".
+	Seq int `json:"seq" yaml:"seq" mapstructure:"seq"`
+
+	// Type corresponds to the JSON schema field "type".
+	Type interface{} `json:"type" yaml:"type" mapstructure:"type"`
+}
+
+type EvidenceStoredKind string
+
+const EvidenceStoredKindBrowser EvidenceStoredKind = "browser"
+const EvidenceStoredKindDesktop EvidenceStoredKind = "desktop"
+
+var enumValues_EvidenceStoredKind = []interface{}{
+	"browser",
+	"desktop",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *EvidenceStoredKind) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_EvidenceStoredKind {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_EvidenceStoredKind, v)
+	}
+	*j = EvidenceStoredKind(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *EvidenceStored) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["evidenceId"]; raw != nil && !ok {
+		return fmt.Errorf("field evidenceId in EvidenceStored: required")
+	}
+	if _, ok := raw["kind"]; raw != nil && !ok {
+		return fmt.Errorf("field kind in EvidenceStored: required")
+	}
+	if _, ok := raw["ok"]; raw != nil && !ok {
+		return fmt.Errorf("field ok in EvidenceStored: required")
+	}
+	if _, ok := raw["runId"]; raw != nil && !ok {
+		return fmt.Errorf("field runId in EvidenceStored: required")
+	}
+	if _, ok := raw["seq"]; raw != nil && !ok {
+		return fmt.Errorf("field seq in EvidenceStored: required")
+	}
+	if _, ok := raw["type"]; raw != nil && !ok {
+		return fmt.Errorf("field type in EvidenceStored: required")
+	}
+	type Plain EvidenceStored
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = EvidenceStored(plain)
+	return nil
+}
+
+type EvidenceUpload struct {
+	// Data corresponds to the JSON schema field "data".
+	Data string `json:"data" yaml:"data" mapstructure:"data"`
+
+	// Kind corresponds to the JSON schema field "kind".
+	Kind EvidenceUploadKind `json:"kind" yaml:"kind" mapstructure:"kind"`
+
+	// Mime corresponds to the JSON schema field "mime".
+	Mime interface{} `json:"mime" yaml:"mime" mapstructure:"mime"`
+
+	// RunId corresponds to the JSON schema field "runId".
+	RunId string `json:"runId" yaml:"runId" mapstructure:"runId"`
+
+	// Seq corresponds to the JSON schema field "seq".
+	Seq int `json:"seq" yaml:"seq" mapstructure:"seq"`
+
+	// Type corresponds to the JSON schema field "type".
+	Type interface{} `json:"type" yaml:"type" mapstructure:"type"`
+}
+
+type EvidenceUploadKind string
+
+const EvidenceUploadKindBrowser EvidenceUploadKind = "browser"
+const EvidenceUploadKindDesktop EvidenceUploadKind = "desktop"
+
+var enumValues_EvidenceUploadKind = []interface{}{
+	"browser",
+	"desktop",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *EvidenceUploadKind) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_EvidenceUploadKind {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_EvidenceUploadKind, v)
+	}
+	*j = EvidenceUploadKind(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *EvidenceUpload) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["data"]; raw != nil && !ok {
+		return fmt.Errorf("field data in EvidenceUpload: required")
+	}
+	if _, ok := raw["kind"]; raw != nil && !ok {
+		return fmt.Errorf("field kind in EvidenceUpload: required")
+	}
+	if _, ok := raw["mime"]; raw != nil && !ok {
+		return fmt.Errorf("field mime in EvidenceUpload: required")
+	}
+	if _, ok := raw["runId"]; raw != nil && !ok {
+		return fmt.Errorf("field runId in EvidenceUpload: required")
+	}
+	if _, ok := raw["seq"]; raw != nil && !ok {
+		return fmt.Errorf("field seq in EvidenceUpload: required")
+	}
+	if _, ok := raw["type"]; raw != nil && !ok {
+		return fmt.Errorf("field type in EvidenceUpload: required")
+	}
+	type Plain EvidenceUpload
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = EvidenceUpload(plain)
 	return nil
 }
 
@@ -1517,6 +2082,9 @@ type Hello struct {
 	// Arch corresponds to the JSON schema field "arch".
 	Arch string `json:"arch" yaml:"arch" mapstructure:"arch"`
 
+	// Capabilities corresponds to the JSON schema field "capabilities".
+	Capabilities HelloCapabilities `json:"capabilities" yaml:"capabilities" mapstructure:"capabilities"`
+
 	// Executors corresponds to the JSON schema field "executors".
 	Executors HelloExecutors `json:"executors" yaml:"executors" mapstructure:"executors"`
 
@@ -1534,6 +2102,201 @@ type Hello struct {
 
 	// Type corresponds to the JSON schema field "type".
 	Type interface{} `json:"type" yaml:"type" mapstructure:"type"`
+}
+
+type HelloCapabilities struct {
+	// Browser corresponds to the JSON schema field "browser".
+	Browser HelloCapabilitiesBrowser `json:"browser" yaml:"browser" mapstructure:"browser"`
+
+	// Desktop corresponds to the JSON schema field "desktop".
+	Desktop HelloCapabilitiesDesktop `json:"desktop" yaml:"desktop" mapstructure:"desktop"`
+}
+
+type HelloCapabilitiesBrowser struct {
+	// Installed corresponds to the JSON schema field "installed".
+	Installed bool `json:"installed" yaml:"installed" mapstructure:"installed"`
+
+	// Version corresponds to the JSON schema field "version".
+	Version *string `json:"version,omitempty,omitzero" yaml:"version,omitempty" mapstructure:"version,omitempty"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *HelloCapabilitiesBrowser) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["installed"]; raw != nil && !ok {
+		return fmt.Errorf("field installed in HelloCapabilitiesBrowser: required")
+	}
+	type Plain HelloCapabilitiesBrowser
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = HelloCapabilitiesBrowser(plain)
+	return nil
+}
+
+type HelloCapabilitiesDesktop struct {
+	// Accessibility corresponds to the JSON schema field "accessibility".
+	Accessibility HelloCapabilitiesDesktopAccessibility `json:"accessibility" yaml:"accessibility" mapstructure:"accessibility"`
+
+	// HostApp corresponds to the JSON schema field "hostApp".
+	HostApp *string `json:"hostApp,omitempty,omitzero" yaml:"hostApp,omitempty" mapstructure:"hostApp,omitempty"`
+
+	// Platform corresponds to the JSON schema field "platform".
+	Platform HelloCapabilitiesDesktopPlatform `json:"platform" yaml:"platform" mapstructure:"platform"`
+
+	// ScreenRecording corresponds to the JSON schema field "screenRecording".
+	ScreenRecording HelloCapabilitiesDesktopScreenRecording `json:"screenRecording" yaml:"screenRecording" mapstructure:"screenRecording"`
+
+	// Supported corresponds to the JSON schema field "supported".
+	Supported bool `json:"supported" yaml:"supported" mapstructure:"supported"`
+}
+
+type HelloCapabilitiesDesktopAccessibility string
+
+const HelloCapabilitiesDesktopAccessibilityDenied HelloCapabilitiesDesktopAccessibility = "denied"
+const HelloCapabilitiesDesktopAccessibilityGranted HelloCapabilitiesDesktopAccessibility = "granted"
+const HelloCapabilitiesDesktopAccessibilityUnknown HelloCapabilitiesDesktopAccessibility = "unknown"
+
+var enumValues_HelloCapabilitiesDesktopAccessibility = []interface{}{
+	"granted",
+	"denied",
+	"unknown",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *HelloCapabilitiesDesktopAccessibility) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_HelloCapabilitiesDesktopAccessibility {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_HelloCapabilitiesDesktopAccessibility, v)
+	}
+	*j = HelloCapabilitiesDesktopAccessibility(v)
+	return nil
+}
+
+type HelloCapabilitiesDesktopPlatform string
+
+const HelloCapabilitiesDesktopPlatformDarwin HelloCapabilitiesDesktopPlatform = "darwin"
+const HelloCapabilitiesDesktopPlatformLinux HelloCapabilitiesDesktopPlatform = "linux"
+const HelloCapabilitiesDesktopPlatformWindows HelloCapabilitiesDesktopPlatform = "windows"
+
+var enumValues_HelloCapabilitiesDesktopPlatform = []interface{}{
+	"darwin",
+	"linux",
+	"windows",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *HelloCapabilitiesDesktopPlatform) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_HelloCapabilitiesDesktopPlatform {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_HelloCapabilitiesDesktopPlatform, v)
+	}
+	*j = HelloCapabilitiesDesktopPlatform(v)
+	return nil
+}
+
+type HelloCapabilitiesDesktopScreenRecording string
+
+const HelloCapabilitiesDesktopScreenRecordingDenied HelloCapabilitiesDesktopScreenRecording = "denied"
+const HelloCapabilitiesDesktopScreenRecordingGranted HelloCapabilitiesDesktopScreenRecording = "granted"
+const HelloCapabilitiesDesktopScreenRecordingUnknown HelloCapabilitiesDesktopScreenRecording = "unknown"
+
+var enumValues_HelloCapabilitiesDesktopScreenRecording = []interface{}{
+	"granted",
+	"denied",
+	"unknown",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *HelloCapabilitiesDesktopScreenRecording) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_HelloCapabilitiesDesktopScreenRecording {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_HelloCapabilitiesDesktopScreenRecording, v)
+	}
+	*j = HelloCapabilitiesDesktopScreenRecording(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *HelloCapabilitiesDesktop) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["accessibility"]; raw != nil && !ok {
+		return fmt.Errorf("field accessibility in HelloCapabilitiesDesktop: required")
+	}
+	if _, ok := raw["platform"]; raw != nil && !ok {
+		return fmt.Errorf("field platform in HelloCapabilitiesDesktop: required")
+	}
+	if _, ok := raw["screenRecording"]; raw != nil && !ok {
+		return fmt.Errorf("field screenRecording in HelloCapabilitiesDesktop: required")
+	}
+	if _, ok := raw["supported"]; raw != nil && !ok {
+		return fmt.Errorf("field supported in HelloCapabilitiesDesktop: required")
+	}
+	type Plain HelloCapabilitiesDesktop
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = HelloCapabilitiesDesktop(plain)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *HelloCapabilities) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["browser"]; raw != nil && !ok {
+		return fmt.Errorf("field browser in HelloCapabilities: required")
+	}
+	if _, ok := raw["desktop"]; raw != nil && !ok {
+		return fmt.Errorf("field desktop in HelloCapabilities: required")
+	}
+	type Plain HelloCapabilities
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = HelloCapabilities(plain)
+	return nil
 }
 
 type HelloExecutors struct {
@@ -1598,6 +2361,9 @@ func (j *Hello) UnmarshalJSON(value []byte) error {
 	}
 	if _, ok := raw["arch"]; raw != nil && !ok {
 		return fmt.Errorf("field arch in Hello: required")
+	}
+	if _, ok := raw["capabilities"]; raw != nil && !ok {
+		return fmt.Errorf("field capabilities in Hello: required")
 	}
 	if _, ok := raw["executors"]; raw != nil && !ok {
 		return fmt.Errorf("field executors in Hello: required")
@@ -1759,6 +2525,9 @@ type McpResult struct {
 	// Id corresponds to the JSON schema field "id".
 	Id string `json:"id" yaml:"id" mapstructure:"id"`
 
+	// Images corresponds to the JSON schema field "images".
+	Images []McpResultImagesElem `json:"images,omitempty,omitzero" yaml:"images,omitempty" mapstructure:"images,omitempty"`
+
 	// Ok corresponds to the JSON schema field "ok".
 	Ok bool `json:"ok" yaml:"ok" mapstructure:"ok"`
 
@@ -1832,6 +2601,35 @@ func (j *McpResultError) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+type McpResultImagesElem struct {
+	// Data corresponds to the JSON schema field "data".
+	Data string `json:"data" yaml:"data" mapstructure:"data"`
+
+	// Mime corresponds to the JSON schema field "mime".
+	Mime interface{} `json:"mime" yaml:"mime" mapstructure:"mime"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *McpResultImagesElem) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["data"]; raw != nil && !ok {
+		return fmt.Errorf("field data in McpResultImagesElem: required")
+	}
+	if _, ok := raw["mime"]; raw != nil && !ok {
+		return fmt.Errorf("field mime in McpResultImagesElem: required")
+	}
+	type Plain McpResultImagesElem
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = McpResultImagesElem(plain)
+	return nil
+}
+
 // UnmarshalJSON implements json.Unmarshaler.
 func (j *McpResult) UnmarshalJSON(value []byte) error {
 	var raw map[string]interface{}
@@ -1851,6 +2649,9 @@ func (j *McpResult) UnmarshalJSON(value []byte) error {
 	var plain Plain
 	if err := json.Unmarshal(value, &plain); err != nil {
 		return err
+	}
+	if len(plain.Images) > 2 {
+		return fmt.Errorf("field %s length: must be <= %d", "images", 2)
 	}
 	*j = McpResult(plain)
 	return nil
@@ -2067,6 +2868,1056 @@ func (j *RuleWire) UnmarshalJSON(value []byte) error {
 		return err
 	}
 	*j = RuleWire(plain)
+	return nil
+}
+
+type ScreenControl struct {
+	// Action corresponds to the JSON schema field "action".
+	Action ScreenControlAction `json:"action" yaml:"action" mapstructure:"action"`
+
+	// ControlEpoch corresponds to the JSON schema field "controlEpoch".
+	ControlEpoch int `json:"controlEpoch" yaml:"controlEpoch" mapstructure:"controlEpoch"`
+
+	// MemberId corresponds to the JSON schema field "memberId".
+	MemberId string `json:"memberId" yaml:"memberId" mapstructure:"memberId"`
+
+	// RunId corresponds to the JSON schema field "runId".
+	RunId string `json:"runId" yaml:"runId" mapstructure:"runId"`
+
+	// SessionId corresponds to the JSON schema field "sessionId".
+	SessionId string `json:"sessionId" yaml:"sessionId" mapstructure:"sessionId"`
+
+	// Type corresponds to the JSON schema field "type".
+	Type interface{} `json:"type" yaml:"type" mapstructure:"type"`
+}
+
+type ScreenControlAck struct {
+	// Action corresponds to the JSON schema field "action".
+	Action ScreenControlAckAction `json:"action" yaml:"action" mapstructure:"action"`
+
+	// Code corresponds to the JSON schema field "code".
+	Code *string `json:"code,omitempty,omitzero" yaml:"code,omitempty" mapstructure:"code,omitempty"`
+
+	// Ok corresponds to the JSON schema field "ok".
+	Ok bool `json:"ok" yaml:"ok" mapstructure:"ok"`
+
+	// RunId corresponds to the JSON schema field "runId".
+	RunId string `json:"runId" yaml:"runId" mapstructure:"runId"`
+
+	// Type corresponds to the JSON schema field "type".
+	Type interface{} `json:"type" yaml:"type" mapstructure:"type"`
+}
+
+type ScreenControlAckAction string
+
+const ScreenControlAckActionRelease ScreenControlAckAction = "release"
+const ScreenControlAckActionTake ScreenControlAckAction = "take"
+
+var enumValues_ScreenControlAckAction = []interface{}{
+	"take",
+	"release",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ScreenControlAckAction) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_ScreenControlAckAction {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_ScreenControlAckAction, v)
+	}
+	*j = ScreenControlAckAction(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ScreenControlAck) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["action"]; raw != nil && !ok {
+		return fmt.Errorf("field action in ScreenControlAck: required")
+	}
+	if _, ok := raw["ok"]; raw != nil && !ok {
+		return fmt.Errorf("field ok in ScreenControlAck: required")
+	}
+	if _, ok := raw["runId"]; raw != nil && !ok {
+		return fmt.Errorf("field runId in ScreenControlAck: required")
+	}
+	if _, ok := raw["type"]; raw != nil && !ok {
+		return fmt.Errorf("field type in ScreenControlAck: required")
+	}
+	type Plain ScreenControlAck
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = ScreenControlAck(plain)
+	return nil
+}
+
+type ScreenControlAction string
+
+const ScreenControlActionRelease ScreenControlAction = "release"
+const ScreenControlActionTake ScreenControlAction = "take"
+
+var enumValues_ScreenControlAction = []interface{}{
+	"take",
+	"release",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ScreenControlAction) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_ScreenControlAction {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_ScreenControlAction, v)
+	}
+	*j = ScreenControlAction(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ScreenControl) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["action"]; raw != nil && !ok {
+		return fmt.Errorf("field action in ScreenControl: required")
+	}
+	if _, ok := raw["controlEpoch"]; raw != nil && !ok {
+		return fmt.Errorf("field controlEpoch in ScreenControl: required")
+	}
+	if _, ok := raw["memberId"]; raw != nil && !ok {
+		return fmt.Errorf("field memberId in ScreenControl: required")
+	}
+	if _, ok := raw["runId"]; raw != nil && !ok {
+		return fmt.Errorf("field runId in ScreenControl: required")
+	}
+	if _, ok := raw["sessionId"]; raw != nil && !ok {
+		return fmt.Errorf("field sessionId in ScreenControl: required")
+	}
+	if _, ok := raw["type"]; raw != nil && !ok {
+		return fmt.Errorf("field type in ScreenControl: required")
+	}
+	type Plain ScreenControl
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if 1 > plain.ControlEpoch {
+		return fmt.Errorf("field %s: must be >= %v", "controlEpoch", 1)
+	}
+	*j = ScreenControl(plain)
+	return nil
+}
+
+type ScreenEnded struct {
+	// EndedAt corresponds to the JSON schema field "endedAt".
+	EndedAt string `json:"endedAt" yaml:"endedAt" mapstructure:"endedAt"`
+
+	// Reason corresponds to the JSON schema field "reason".
+	Reason ScreenEndedReason `json:"reason" yaml:"reason" mapstructure:"reason"`
+
+	// RunId corresponds to the JSON schema field "runId".
+	RunId string `json:"runId" yaml:"runId" mapstructure:"runId"`
+
+	// SessionKind corresponds to the JSON schema field "sessionKind".
+	SessionKind ScreenEndedSessionKind `json:"sessionKind" yaml:"sessionKind" mapstructure:"sessionKind"`
+
+	// Type corresponds to the JSON schema field "type".
+	Type interface{} `json:"type" yaml:"type" mapstructure:"type"`
+}
+
+type ScreenEndedReason string
+
+const ScreenEndedReasonClosedByAgent ScreenEndedReason = "closed_by_agent"
+const ScreenEndedReasonDisabled ScreenEndedReason = "disabled"
+const ScreenEndedReasonError ScreenEndedReason = "error"
+const ScreenEndedReasonExpired ScreenEndedReason = "expired"
+const ScreenEndedReasonIdle ScreenEndedReason = "idle"
+const ScreenEndedReasonPermissionsRevoked ScreenEndedReason = "permissions_revoked"
+const ScreenEndedReasonRunEnded ScreenEndedReason = "run_ended"
+const ScreenEndedReasonStoppedByUser ScreenEndedReason = "stopped_by_user"
+
+var enumValues_ScreenEndedReason = []interface{}{
+	"expired",
+	"run_ended",
+	"stopped_by_user",
+	"disabled",
+	"permissions_revoked",
+	"idle",
+	"closed_by_agent",
+	"error",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ScreenEndedReason) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_ScreenEndedReason {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_ScreenEndedReason, v)
+	}
+	*j = ScreenEndedReason(v)
+	return nil
+}
+
+type ScreenEndedSessionKind string
+
+const ScreenEndedSessionKindBrowser ScreenEndedSessionKind = "browser"
+const ScreenEndedSessionKindDesktop ScreenEndedSessionKind = "desktop"
+
+var enumValues_ScreenEndedSessionKind = []interface{}{
+	"browser",
+	"desktop",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ScreenEndedSessionKind) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_ScreenEndedSessionKind {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_ScreenEndedSessionKind, v)
+	}
+	*j = ScreenEndedSessionKind(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ScreenEnded) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["endedAt"]; raw != nil && !ok {
+		return fmt.Errorf("field endedAt in ScreenEnded: required")
+	}
+	if _, ok := raw["reason"]; raw != nil && !ok {
+		return fmt.Errorf("field reason in ScreenEnded: required")
+	}
+	if _, ok := raw["runId"]; raw != nil && !ok {
+		return fmt.Errorf("field runId in ScreenEnded: required")
+	}
+	if _, ok := raw["sessionKind"]; raw != nil && !ok {
+		return fmt.Errorf("field sessionKind in ScreenEnded: required")
+	}
+	if _, ok := raw["type"]; raw != nil && !ok {
+		return fmt.Errorf("field type in ScreenEnded: required")
+	}
+	type Plain ScreenEnded
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = ScreenEnded(plain)
+	return nil
+}
+
+type ScreenFrame struct {
+	// Data corresponds to the JSON schema field "data".
+	Data *string `json:"data,omitempty,omitzero" yaml:"data,omitempty" mapstructure:"data,omitempty"`
+
+	// Height corresponds to the JSON schema field "height".
+	Height int `json:"height" yaml:"height" mapstructure:"height"`
+
+	// Mime corresponds to the JSON schema field "mime".
+	Mime interface{} `json:"mime" yaml:"mime" mapstructure:"mime"`
+
+	// Placeholder corresponds to the JSON schema field "placeholder".
+	Placeholder interface{} `json:"placeholder,omitempty,omitzero" yaml:"placeholder,omitempty" mapstructure:"placeholder,omitempty"`
+
+	// RunId corresponds to the JSON schema field "runId".
+	RunId string `json:"runId" yaml:"runId" mapstructure:"runId"`
+
+	// Seq corresponds to the JSON schema field "seq".
+	Seq int `json:"seq" yaml:"seq" mapstructure:"seq"`
+
+	// SessionKind corresponds to the JSON schema field "sessionKind".
+	SessionKind ScreenFrameSessionKind `json:"sessionKind" yaml:"sessionKind" mapstructure:"sessionKind"`
+
+	// Ts corresponds to the JSON schema field "ts".
+	Ts float64 `json:"ts" yaml:"ts" mapstructure:"ts"`
+
+	// Type corresponds to the JSON schema field "type".
+	Type interface{} `json:"type" yaml:"type" mapstructure:"type"`
+
+	// Width corresponds to the JSON schema field "width".
+	Width int `json:"width" yaml:"width" mapstructure:"width"`
+}
+
+type ScreenFrameSessionKind string
+
+const ScreenFrameSessionKindBrowser ScreenFrameSessionKind = "browser"
+const ScreenFrameSessionKindDesktop ScreenFrameSessionKind = "desktop"
+
+var enumValues_ScreenFrameSessionKind = []interface{}{
+	"browser",
+	"desktop",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ScreenFrameSessionKind) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_ScreenFrameSessionKind {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_ScreenFrameSessionKind, v)
+	}
+	*j = ScreenFrameSessionKind(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ScreenFrame) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["height"]; raw != nil && !ok {
+		return fmt.Errorf("field height in ScreenFrame: required")
+	}
+	if _, ok := raw["mime"]; raw != nil && !ok {
+		return fmt.Errorf("field mime in ScreenFrame: required")
+	}
+	if _, ok := raw["runId"]; raw != nil && !ok {
+		return fmt.Errorf("field runId in ScreenFrame: required")
+	}
+	if _, ok := raw["seq"]; raw != nil && !ok {
+		return fmt.Errorf("field seq in ScreenFrame: required")
+	}
+	if _, ok := raw["sessionKind"]; raw != nil && !ok {
+		return fmt.Errorf("field sessionKind in ScreenFrame: required")
+	}
+	if _, ok := raw["ts"]; raw != nil && !ok {
+		return fmt.Errorf("field ts in ScreenFrame: required")
+	}
+	if _, ok := raw["type"]; raw != nil && !ok {
+		return fmt.Errorf("field type in ScreenFrame: required")
+	}
+	if _, ok := raw["width"]; raw != nil && !ok {
+		return fmt.Errorf("field width in ScreenFrame: required")
+	}
+	type Plain ScreenFrame
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if plain.Data != nil && utf8.RuneCountInString(string(*plain.Data)) > 273068 {
+		return fmt.Errorf("field %s length: must be <= %d", "data", 273068)
+	}
+	*j = ScreenFrame(plain)
+	return nil
+}
+
+type ScreenInput struct {
+	// Button corresponds to the JSON schema field "button".
+	Button *string `json:"button,omitempty,omitzero" yaml:"button,omitempty" mapstructure:"button,omitempty"`
+
+	// ControlEpoch corresponds to the JSON schema field "controlEpoch".
+	ControlEpoch *int `json:"controlEpoch,omitempty,omitzero" yaml:"controlEpoch,omitempty" mapstructure:"controlEpoch,omitempty"`
+
+	// Dx corresponds to the JSON schema field "dx".
+	Dx *float64 `json:"dx,omitempty,omitzero" yaml:"dx,omitempty" mapstructure:"dx,omitempty"`
+
+	// Dy corresponds to the JSON schema field "dy".
+	Dy *float64 `json:"dy,omitempty,omitzero" yaml:"dy,omitempty" mapstructure:"dy,omitempty"`
+
+	// Key corresponds to the JSON schema field "key".
+	Key *string `json:"key,omitempty,omitzero" yaml:"key,omitempty" mapstructure:"key,omitempty"`
+
+	// Kind corresponds to the JSON schema field "kind".
+	Kind ScreenInputKind `json:"kind" yaml:"kind" mapstructure:"kind"`
+
+	// NavAction corresponds to the JSON schema field "navAction".
+	NavAction *ScreenInputNavAction `json:"navAction,omitempty,omitzero" yaml:"navAction,omitempty" mapstructure:"navAction,omitempty"`
+
+	// RequestId corresponds to the JSON schema field "requestId".
+	RequestId *string `json:"requestId,omitempty,omitzero" yaml:"requestId,omitempty" mapstructure:"requestId,omitempty"`
+
+	// RunId corresponds to the JSON schema field "runId".
+	RunId string `json:"runId" yaml:"runId" mapstructure:"runId"`
+
+	// SessionKind corresponds to the JSON schema field "sessionKind".
+	SessionKind ScreenInputSessionKind `json:"sessionKind" yaml:"sessionKind" mapstructure:"sessionKind"`
+
+	// TabId corresponds to the JSON schema field "tabId".
+	TabId *string `json:"tabId,omitempty,omitzero" yaml:"tabId,omitempty" mapstructure:"tabId,omitempty"`
+
+	// Text corresponds to the JSON schema field "text".
+	Text *string `json:"text,omitempty,omitzero" yaml:"text,omitempty" mapstructure:"text,omitempty"`
+
+	// Type corresponds to the JSON schema field "type".
+	Type interface{} `json:"type" yaml:"type" mapstructure:"type"`
+
+	// Url corresponds to the JSON schema field "url".
+	Url *string `json:"url,omitempty,omitzero" yaml:"url,omitempty" mapstructure:"url,omitempty"`
+
+	// X corresponds to the JSON schema field "x".
+	X *float64 `json:"x,omitempty,omitzero" yaml:"x,omitempty" mapstructure:"x,omitempty"`
+
+	// Y corresponds to the JSON schema field "y".
+	Y *float64 `json:"y,omitempty,omitzero" yaml:"y,omitempty" mapstructure:"y,omitempty"`
+}
+
+type ScreenInputKind string
+
+const ScreenInputKindKey ScreenInputKind = "key"
+const ScreenInputKindMouse ScreenInputKind = "mouse"
+const ScreenInputKindNav ScreenInputKind = "nav"
+const ScreenInputKindScroll ScreenInputKind = "scroll"
+const ScreenInputKindText ScreenInputKind = "text"
+
+var enumValues_ScreenInputKind = []interface{}{
+	"mouse",
+	"key",
+	"scroll",
+	"text",
+	"nav",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ScreenInputKind) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_ScreenInputKind {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_ScreenInputKind, v)
+	}
+	*j = ScreenInputKind(v)
+	return nil
+}
+
+type ScreenInputNavAction string
+
+const ScreenInputNavActionBack ScreenInputNavAction = "back"
+const ScreenInputNavActionForward ScreenInputNavAction = "forward"
+const ScreenInputNavActionGoto ScreenInputNavAction = "goto"
+const ScreenInputNavActionReload ScreenInputNavAction = "reload"
+const ScreenInputNavActionTabActivate ScreenInputNavAction = "tab_activate"
+const ScreenInputNavActionTabClose ScreenInputNavAction = "tab_close"
+const ScreenInputNavActionTabNew ScreenInputNavAction = "tab_new"
+
+var enumValues_ScreenInputNavAction = []interface{}{
+	"goto",
+	"back",
+	"forward",
+	"reload",
+	"tab_new",
+	"tab_activate",
+	"tab_close",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ScreenInputNavAction) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_ScreenInputNavAction {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_ScreenInputNavAction, v)
+	}
+	*j = ScreenInputNavAction(v)
+	return nil
+}
+
+type ScreenInputSessionKind string
+
+const ScreenInputSessionKindBrowser ScreenInputSessionKind = "browser"
+const ScreenInputSessionKindDesktop ScreenInputSessionKind = "desktop"
+
+var enumValues_ScreenInputSessionKind = []interface{}{
+	"browser",
+	"desktop",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ScreenInputSessionKind) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_ScreenInputSessionKind {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_ScreenInputSessionKind, v)
+	}
+	*j = ScreenInputSessionKind(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ScreenInput) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["kind"]; raw != nil && !ok {
+		return fmt.Errorf("field kind in ScreenInput: required")
+	}
+	if _, ok := raw["runId"]; raw != nil && !ok {
+		return fmt.Errorf("field runId in ScreenInput: required")
+	}
+	if _, ok := raw["sessionKind"]; raw != nil && !ok {
+		return fmt.Errorf("field sessionKind in ScreenInput: required")
+	}
+	if _, ok := raw["type"]; raw != nil && !ok {
+		return fmt.Errorf("field type in ScreenInput: required")
+	}
+	type Plain ScreenInput
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if plain.ControlEpoch != nil && 1 > *plain.ControlEpoch {
+		return fmt.Errorf("field %s: must be >= %v", "controlEpoch", 1)
+	}
+	if plain.RequestId != nil && utf8.RuneCountInString(string(*plain.RequestId)) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "requestId", 1)
+	}
+	if plain.RequestId != nil && utf8.RuneCountInString(string(*plain.RequestId)) > 64 {
+		return fmt.Errorf("field %s length: must be <= %d", "requestId", 64)
+	}
+	if plain.TabId != nil && utf8.RuneCountInString(string(*plain.TabId)) > 64 {
+		return fmt.Errorf("field %s length: must be <= %d", "tabId", 64)
+	}
+	if plain.Url != nil && utf8.RuneCountInString(string(*plain.Url)) > 2048 {
+		return fmt.Errorf("field %s length: must be <= %d", "url", 2048)
+	}
+	*j = ScreenInput(plain)
+	return nil
+}
+
+type ScreenNavResult struct {
+	// Code corresponds to the JSON schema field "code".
+	Code *string `json:"code,omitempty,omitzero" yaml:"code,omitempty" mapstructure:"code,omitempty"`
+
+	// ControlEpoch corresponds to the JSON schema field "controlEpoch".
+	ControlEpoch *int `json:"controlEpoch,omitempty,omitzero" yaml:"controlEpoch,omitempty" mapstructure:"controlEpoch,omitempty"`
+
+	// Ok corresponds to the JSON schema field "ok".
+	Ok bool `json:"ok" yaml:"ok" mapstructure:"ok"`
+
+	// RequestId corresponds to the JSON schema field "requestId".
+	RequestId *string `json:"requestId,omitempty,omitzero" yaml:"requestId,omitempty" mapstructure:"requestId,omitempty"`
+
+	// RunId corresponds to the JSON schema field "runId".
+	RunId string `json:"runId" yaml:"runId" mapstructure:"runId"`
+
+	// Type corresponds to the JSON schema field "type".
+	Type interface{} `json:"type" yaml:"type" mapstructure:"type"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ScreenNavResult) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["ok"]; raw != nil && !ok {
+		return fmt.Errorf("field ok in ScreenNavResult: required")
+	}
+	if _, ok := raw["runId"]; raw != nil && !ok {
+		return fmt.Errorf("field runId in ScreenNavResult: required")
+	}
+	if _, ok := raw["type"]; raw != nil && !ok {
+		return fmt.Errorf("field type in ScreenNavResult: required")
+	}
+	type Plain ScreenNavResult
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if plain.ControlEpoch != nil && 1 > *plain.ControlEpoch {
+		return fmt.Errorf("field %s: must be >= %v", "controlEpoch", 1)
+	}
+	if plain.RequestId != nil && utf8.RuneCountInString(string(*plain.RequestId)) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "requestId", 1)
+	}
+	if plain.RequestId != nil && utf8.RuneCountInString(string(*plain.RequestId)) > 64 {
+		return fmt.Errorf("field %s length: must be <= %d", "requestId", 64)
+	}
+	*j = ScreenNavResult(plain)
+	return nil
+}
+
+type ScreenPermissions struct {
+	// Accessibility corresponds to the JSON schema field "accessibility".
+	Accessibility ScreenPermissionsAccessibility `json:"accessibility" yaml:"accessibility" mapstructure:"accessibility"`
+
+	// ScreenRecording corresponds to the JSON schema field "screenRecording".
+	ScreenRecording ScreenPermissionsScreenRecording `json:"screenRecording" yaml:"screenRecording" mapstructure:"screenRecording"`
+
+	// Type corresponds to the JSON schema field "type".
+	Type interface{} `json:"type" yaml:"type" mapstructure:"type"`
+}
+
+type ScreenPermissionsAccessibility string
+
+const ScreenPermissionsAccessibilityDenied ScreenPermissionsAccessibility = "denied"
+const ScreenPermissionsAccessibilityGranted ScreenPermissionsAccessibility = "granted"
+const ScreenPermissionsAccessibilityUnknown ScreenPermissionsAccessibility = "unknown"
+
+var enumValues_ScreenPermissionsAccessibility = []interface{}{
+	"granted",
+	"denied",
+	"unknown",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ScreenPermissionsAccessibility) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_ScreenPermissionsAccessibility {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_ScreenPermissionsAccessibility, v)
+	}
+	*j = ScreenPermissionsAccessibility(v)
+	return nil
+}
+
+type ScreenPermissionsScreenRecording string
+
+const ScreenPermissionsScreenRecordingDenied ScreenPermissionsScreenRecording = "denied"
+const ScreenPermissionsScreenRecordingGranted ScreenPermissionsScreenRecording = "granted"
+const ScreenPermissionsScreenRecordingUnknown ScreenPermissionsScreenRecording = "unknown"
+
+var enumValues_ScreenPermissionsScreenRecording = []interface{}{
+	"granted",
+	"denied",
+	"unknown",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ScreenPermissionsScreenRecording) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_ScreenPermissionsScreenRecording {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_ScreenPermissionsScreenRecording, v)
+	}
+	*j = ScreenPermissionsScreenRecording(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ScreenPermissions) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["accessibility"]; raw != nil && !ok {
+		return fmt.Errorf("field accessibility in ScreenPermissions: required")
+	}
+	if _, ok := raw["screenRecording"]; raw != nil && !ok {
+		return fmt.Errorf("field screenRecording in ScreenPermissions: required")
+	}
+	if _, ok := raw["type"]; raw != nil && !ok {
+		return fmt.Errorf("field type in ScreenPermissions: required")
+	}
+	type Plain ScreenPermissions
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = ScreenPermissions(plain)
+	return nil
+}
+
+type ScreenStarted struct {
+	// AgentId corresponds to the JSON schema field "agentId".
+	AgentId string `json:"agentId" yaml:"agentId" mapstructure:"agentId"`
+
+	// RunId corresponds to the JSON schema field "runId".
+	RunId string `json:"runId" yaml:"runId" mapstructure:"runId"`
+
+	// SessionKind corresponds to the JSON schema field "sessionKind".
+	SessionKind interface{} `json:"sessionKind" yaml:"sessionKind" mapstructure:"sessionKind"`
+
+	// StartedAt corresponds to the JSON schema field "startedAt".
+	StartedAt string `json:"startedAt" yaml:"startedAt" mapstructure:"startedAt"`
+
+	// Type corresponds to the JSON schema field "type".
+	Type interface{} `json:"type" yaml:"type" mapstructure:"type"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ScreenStarted) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["agentId"]; raw != nil && !ok {
+		return fmt.Errorf("field agentId in ScreenStarted: required")
+	}
+	if _, ok := raw["runId"]; raw != nil && !ok {
+		return fmt.Errorf("field runId in ScreenStarted: required")
+	}
+	if _, ok := raw["sessionKind"]; raw != nil && !ok {
+		return fmt.Errorf("field sessionKind in ScreenStarted: required")
+	}
+	if _, ok := raw["startedAt"]; raw != nil && !ok {
+		return fmt.Errorf("field startedAt in ScreenStarted: required")
+	}
+	if _, ok := raw["type"]; raw != nil && !ok {
+		return fmt.Errorf("field type in ScreenStarted: required")
+	}
+	type Plain ScreenStarted
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = ScreenStarted(plain)
+	return nil
+}
+
+type ScreenStop struct {
+	// Reason corresponds to the JSON schema field "reason".
+	Reason ScreenStopReason `json:"reason" yaml:"reason" mapstructure:"reason"`
+
+	// RunId corresponds to the JSON schema field "runId".
+	RunId string `json:"runId" yaml:"runId" mapstructure:"runId"`
+
+	// SessionKind corresponds to the JSON schema field "sessionKind".
+	SessionKind ScreenStopSessionKind `json:"sessionKind" yaml:"sessionKind" mapstructure:"sessionKind"`
+
+	// Type corresponds to the JSON schema field "type".
+	Type interface{} `json:"type" yaml:"type" mapstructure:"type"`
+}
+
+type ScreenStopReason string
+
+const ScreenStopReasonDisabled ScreenStopReason = "disabled"
+const ScreenStopReasonExpired ScreenStopReason = "expired"
+const ScreenStopReasonRunEnded ScreenStopReason = "run_ended"
+const ScreenStopReasonStoppedByUser ScreenStopReason = "stopped_by_user"
+
+var enumValues_ScreenStopReason = []interface{}{
+	"stopped_by_user",
+	"run_ended",
+	"disabled",
+	"expired",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ScreenStopReason) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_ScreenStopReason {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_ScreenStopReason, v)
+	}
+	*j = ScreenStopReason(v)
+	return nil
+}
+
+type ScreenStopSessionKind string
+
+const ScreenStopSessionKindBrowser ScreenStopSessionKind = "browser"
+const ScreenStopSessionKindDesktop ScreenStopSessionKind = "desktop"
+
+var enumValues_ScreenStopSessionKind = []interface{}{
+	"browser",
+	"desktop",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ScreenStopSessionKind) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_ScreenStopSessionKind {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_ScreenStopSessionKind, v)
+	}
+	*j = ScreenStopSessionKind(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ScreenStop) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["reason"]; raw != nil && !ok {
+		return fmt.Errorf("field reason in ScreenStop: required")
+	}
+	if _, ok := raw["runId"]; raw != nil && !ok {
+		return fmt.Errorf("field runId in ScreenStop: required")
+	}
+	if _, ok := raw["sessionKind"]; raw != nil && !ok {
+		return fmt.Errorf("field sessionKind in ScreenStop: required")
+	}
+	if _, ok := raw["type"]; raw != nil && !ok {
+		return fmt.Errorf("field type in ScreenStop: required")
+	}
+	type Plain ScreenStop
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = ScreenStop(plain)
+	return nil
+}
+
+type ScreenTabs struct {
+	// RunId corresponds to the JSON schema field "runId".
+	RunId string `json:"runId" yaml:"runId" mapstructure:"runId"`
+
+	// SessionKind corresponds to the JSON schema field "sessionKind".
+	SessionKind interface{} `json:"sessionKind" yaml:"sessionKind" mapstructure:"sessionKind"`
+
+	// Tabs corresponds to the JSON schema field "tabs".
+	Tabs []ScreenTabsTabsElem `json:"tabs" yaml:"tabs" mapstructure:"tabs"`
+
+	// Type corresponds to the JSON schema field "type".
+	Type interface{} `json:"type" yaml:"type" mapstructure:"type"`
+}
+
+type ScreenTabsTabsElem struct {
+	// Active corresponds to the JSON schema field "active".
+	Active bool `json:"active" yaml:"active" mapstructure:"active"`
+
+	// Id corresponds to the JSON schema field "id".
+	Id string `json:"id" yaml:"id" mapstructure:"id"`
+
+	// Title corresponds to the JSON schema field "title".
+	Title string `json:"title" yaml:"title" mapstructure:"title"`
+
+	// Url corresponds to the JSON schema field "url".
+	Url string `json:"url" yaml:"url" mapstructure:"url"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ScreenTabsTabsElem) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["active"]; raw != nil && !ok {
+		return fmt.Errorf("field active in ScreenTabsTabsElem: required")
+	}
+	if _, ok := raw["id"]; raw != nil && !ok {
+		return fmt.Errorf("field id in ScreenTabsTabsElem: required")
+	}
+	if _, ok := raw["title"]; raw != nil && !ok {
+		return fmt.Errorf("field title in ScreenTabsTabsElem: required")
+	}
+	if _, ok := raw["url"]; raw != nil && !ok {
+		return fmt.Errorf("field url in ScreenTabsTabsElem: required")
+	}
+	type Plain ScreenTabsTabsElem
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if utf8.RuneCountInString(string(plain.Id)) > 64 {
+		return fmt.Errorf("field %s length: must be <= %d", "id", 64)
+	}
+	if utf8.RuneCountInString(string(plain.Title)) > 200 {
+		return fmt.Errorf("field %s length: must be <= %d", "title", 200)
+	}
+	if utf8.RuneCountInString(string(plain.Url)) > 2048 {
+		return fmt.Errorf("field %s length: must be <= %d", "url", 2048)
+	}
+	*j = ScreenTabsTabsElem(plain)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ScreenTabs) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["runId"]; raw != nil && !ok {
+		return fmt.Errorf("field runId in ScreenTabs: required")
+	}
+	if _, ok := raw["sessionKind"]; raw != nil && !ok {
+		return fmt.Errorf("field sessionKind in ScreenTabs: required")
+	}
+	if _, ok := raw["tabs"]; raw != nil && !ok {
+		return fmt.Errorf("field tabs in ScreenTabs: required")
+	}
+	if _, ok := raw["type"]; raw != nil && !ok {
+		return fmt.Errorf("field type in ScreenTabs: required")
+	}
+	type Plain ScreenTabs
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if len(plain.Tabs) > 20 {
+		return fmt.Errorf("field %s length: must be <= %d", "tabs", 20)
+	}
+	*j = ScreenTabs(plain)
+	return nil
+}
+
+type ScreenWatch struct {
+	// RunId corresponds to the JSON schema field "runId".
+	RunId string `json:"runId" yaml:"runId" mapstructure:"runId"`
+
+	// SessionKind corresponds to the JSON schema field "sessionKind".
+	SessionKind ScreenWatchSessionKind `json:"sessionKind" yaml:"sessionKind" mapstructure:"sessionKind"`
+
+	// Type corresponds to the JSON schema field "type".
+	Type interface{} `json:"type" yaml:"type" mapstructure:"type"`
+
+	// Watching corresponds to the JSON schema field "watching".
+	Watching bool `json:"watching" yaml:"watching" mapstructure:"watching"`
+}
+
+type ScreenWatchSessionKind string
+
+const ScreenWatchSessionKindBrowser ScreenWatchSessionKind = "browser"
+const ScreenWatchSessionKindDesktop ScreenWatchSessionKind = "desktop"
+
+var enumValues_ScreenWatchSessionKind = []interface{}{
+	"browser",
+	"desktop",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ScreenWatchSessionKind) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_ScreenWatchSessionKind {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_ScreenWatchSessionKind, v)
+	}
+	*j = ScreenWatchSessionKind(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ScreenWatch) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["runId"]; raw != nil && !ok {
+		return fmt.Errorf("field runId in ScreenWatch: required")
+	}
+	if _, ok := raw["sessionKind"]; raw != nil && !ok {
+		return fmt.Errorf("field sessionKind in ScreenWatch: required")
+	}
+	if _, ok := raw["type"]; raw != nil && !ok {
+		return fmt.Errorf("field type in ScreenWatch: required")
+	}
+	if _, ok := raw["watching"]; raw != nil && !ok {
+		return fmt.Errorf("field watching in ScreenWatch: required")
+	}
+	type Plain ScreenWatch
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = ScreenWatch(plain)
 	return nil
 }
 

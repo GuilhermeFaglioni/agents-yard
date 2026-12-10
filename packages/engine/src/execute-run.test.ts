@@ -1973,7 +1973,7 @@ it('A7: inicia sessão nova quando memória, times, skills ou ferramentas mudam'
       await f.close();
     }
   }
-}, 30_000);
+});
 
 it('R3: usa as 20 mensagens mais recentes antes do gatilho, com ou sem sessão', async () => {
   const prompts: string[] = [];
@@ -4819,6 +4819,7 @@ it('R11: loadMessage e loadRun montam DTOs do contrato', async () => {
       taskId: null,
       parentRunId: null,
       task: null,
+      startedByMemberId: f.memberId,
       updatedAt: '2026-01-01T00:00:03.000Z',
     });
   } finally {
@@ -5967,6 +5968,44 @@ it('R6: entregas mistas ordenam por created_at e id determinístico', async () =
         'Pedido de aprovação expirou: expirado.',
       ].join('\n'),
     );
+  } finally {
+    await f.close();
+  }
+});
+
+it('rev 9: request_human_help leva a execução a waiting_human e resolved retoma com a linha do sistema', async () => {
+  const f = await createEngineFixture();
+  try {
+    await f.db.update(schema.agents).set({ browserEnabled: true }).where(eq(schema.agents.id, f.yardieId));
+    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish() {} } });
+    const prompts: string[] = [];
+    let turns = 0;
+    const engine = createEngine({
+      db: f.db,
+      queue: f.queue,
+      gateway,
+      events: { publish() {} },
+      brainFor: () => ({
+        kind: 'claude_code',
+        async *run(turn) {
+          turns++;
+          prompts.push(turn.prompt);
+          if (turns === 1) {
+            const ctx = requireTurnCtx(turn);
+            await gateway.call(ctx, { name: 'request_human_help', input: { motivo: 'captcha no login' } });
+            yield { type: 'done', text: '', sessionId: 's1' };
+          } else yield { type: 'done', text: 'pronto', sessionId: 's1' };
+        },
+      }),
+    });
+    const runId = await insertRun(f, 'Entre no site.', new Date());
+    await engine.executeRun(runId);
+    expect(await engine.loadRun(runId)).toMatchObject({ status: 'waiting_human' });
+    await gateway.resolveHelp({ orgId: f.orgId, runId, outcome: 'resolved' });
+    expect(await engine.loadRun(runId)).toMatchObject({ status: 'queued' });
+    await engine.executeRun(runId);
+    expect(await engine.loadRun(runId)).toMatchObject({ status: 'done' });
+    expect(prompts[1]).toContain('A pessoa devolveu o controle.');
   } finally {
     await f.close();
   }

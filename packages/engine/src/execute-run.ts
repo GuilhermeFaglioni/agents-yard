@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { Db } from '@agents-yard/db';
-import { newId, schema } from '@agents-yard/db';
+import { newId, resolveTimeZone, schema } from '@agents-yard/db';
 import type { BrainErrorCode } from '@agents-yard/protocol';
 import {
   and,
@@ -16,7 +16,9 @@ import {
 } from 'drizzle-orm';
 import { getUnreadCount } from './channels';
 import { discoverOAuth, refreshOAuthToken } from './mcp-oauth';
+import { approvalDeliveryLine } from './gateway/gateway';
 import { nextRunHeartbeat } from './run-transition';
+import { buildScreenTurn, formatClock } from './screen';
 import { decryptSecret, encryptSecret } from './secrets';
 import {
   blockTaskForRunFailure,
@@ -72,7 +74,7 @@ type UsageEvent = Extract<BrainEvent, { type: 'usage' }>;
 type Failure = { code: BrainErrorCode; message: string; retryable: boolean };
 type Delivery = {
   id: string;
-  kind: 'approval' | 'question';
+  kind: 'approval' | 'question' | 'help';
   createdAt: Date;
   line: string;
 };
@@ -389,6 +391,7 @@ const activeRunStatuses = [
   'waiting_approval',
   'waiting_input',
   'waiting_agents',
+  'waiting_human',
 ] as const;
 
 async function ensureTaskVerifyRun(
@@ -571,6 +574,17 @@ async function collectDeliveries(tx: Tx, runId: string): Promise<Delivery[]> {
     .from(schema.agentQuestions)
     .where(eq(schema.agentQuestions.runId, runId));
   const deliveries: Delivery[] = [];
+  let zone: string | undefined;
+  const orgTimeZone = async () => {
+    if (zone) return zone;
+    const [org] = await tx
+      .select({ timezone: schema.organizations.timezone })
+      .from(schema.organizations)
+      .innerJoin(schema.agentRuns, eq(schema.agentRuns.orgId, schema.organizations.id))
+      .where(eq(schema.agentRuns.id, runId));
+    zone = resolveTimeZone(org?.timezone);
+    return zone;
+  };
   for (const row of approvals) {
     if (row.deliveredAt || row.status === 'pending') continue;
     let person = 'Uma pessoa';
@@ -582,23 +596,37 @@ async function collectDeliveries(tx: Tx, runId: string): Promise<Delivery[]> {
         .where(eq(schema.members.id, row.decidedByMemberId));
       if (member?.name) person = member.name;
     }
-    const line =
-      row.toolName === 'add_rule'
-        ? row.status === 'approved'
-          ? `Regra aprovada por ${person}: ${row.title}. A regra foi salva.`
-          : row.status === 'denied'
-            ? `Regra rejeitada por ${person}: ${row.title}. A regra não foi salva.`
-            : `Pedido para salvar regra expirou: ${row.title}. A regra não foi salva.`
-        : row.status === 'approved'
-          ? `Aprovado por ${person}: ${row.title}. Pode executar agora.`
-          : row.status === 'denied'
-            ? `Negado por ${person}: ${row.title}. Não execute; siga sem isso ou proponha alternativa.`
-            : `Pedido de aprovação expirou: ${row.title}.`;
+    const decidedAt = row.decidedAt ?? row.createdAt;
+    const until =
+      row.validity === '15m' || row.validity === '1h'
+        ? formatClock(
+            new Date(
+              decidedAt.getTime() + (row.validity === '15m' ? 15 : 60) * 60_000,
+            ),
+            await orgTimeZone(),
+          )
+        : undefined;
+    const line = approvalDeliveryLine(row, person, {
+      ...(until ? { until } : {}),
+    });
     deliveries.push({
       id: row.id,
       kind: 'approval',
       createdAt: row.createdAt,
       line,
+    });
+  }
+  const helps = await tx
+    .select()
+    .from(schema.runHumanHelp)
+    .where(eq(schema.runHumanHelp.runId, runId));
+  for (const row of helps) {
+    if (row.deliveredAt || row.status !== 'resolved') continue;
+    deliveries.push({
+      id: row.id,
+      kind: 'help',
+      createdAt: row.requestedAt,
+      line: 'A pessoa devolveu o controle.',
     });
   }
   for (const row of questions) {
@@ -1394,7 +1422,7 @@ async function commitFailure({
   retryDelaysMs: number[];
   clock: () => Date;
   gateway: EngineDeps['gateway'];
-  deliveredItemIds: Array<{ id: string; kind: 'approval' | 'question' }>;
+  deliveredItemIds: Array<{ id: string; kind: 'approval' | 'question' | 'help' }>;
   observedSessionId: string | null;
   sessionPromptHash: string;
   events: EngineDeps['events'];
@@ -1514,6 +1542,14 @@ async function commitFailure({
           .update(schema.agentQuestions)
           .set({ deliveredAt: null })
           .where(inArray(schema.agentQuestions.id, questionIds));
+      const helpIds = deliveredItemIds
+        .filter((item) => item.kind === 'help')
+        .map((item) => item.id);
+      if (helpIds.length)
+        await tx
+          .update(schema.runHumanHelp)
+          .set({ deliveredAt: null })
+          .where(inArray(schema.runHumanHelp.id, helpIds));
     }
     const resumedParent = retry
       ? null
@@ -1624,7 +1660,18 @@ async function commitTurn({
         ),
       );
     const deliveries = await collectDeliveries(tx, runId);
-    const waiting = pendingApprovals.length + pendingQuestions.length > 0;
+    const pendingHelp = await tx
+      .select({ id: schema.runHumanHelp.id })
+      .from(schema.runHumanHelp)
+      .where(
+        and(
+          eq(schema.runHumanHelp.runId, runId),
+          eq(schema.runHumanHelp.status, 'pending'),
+        ),
+      );
+    const waiting =
+      pendingApprovals.length + pendingQuestions.length + pendingHelp.length >
+      0;
     const delegateSteps = await tx
       .select({ data: schema.agentRunSteps.data })
       .from(schema.agentRunSteps)
@@ -1703,7 +1750,9 @@ async function commitTurn({
       : waiting
         ? pendingApprovals.length
           ? 'waiting_approval'
-          : 'waiting_input'
+          : pendingQuestions.length
+            ? 'waiting_input'
+            : 'waiting_human'
         : waitingOnChildren
           ? 'waiting_agents'
           : waitingForSubtasks
@@ -2509,6 +2558,19 @@ export function createRunHandlers({
                 isNull(schema.agentQuestions.deliveredAt),
               ),
             );
+        const helpIds = deliveryIds
+          .filter((item) => item.kind === 'help')
+          .map((item) => item.id);
+        if (helpIds.length)
+          await tx
+            .update(schema.runHumanHelp)
+            .set({ deliveredAt: now })
+            .where(
+              and(
+                inArray(schema.runHumanHelp.id, helpIds),
+                isNull(schema.runHumanHelp.deliveredAt),
+              ),
+            );
       }
       return {
         rootTaskId: task ? (task.rootTaskId ?? task.id) : null,
@@ -2940,7 +3002,19 @@ export function createRunHandlers({
     const envInstructionsPrompt = instructionTeam?.envInstructions.trim()
       ? `\n\nInstruções de ambiente do time:\n${instructionTeam.envInstructions.trim()}`
       : '';
-    const turnSystemPrompt = systemPrompt + cliPrompt + envInstructionsPrompt;
+    const screenTurn =
+      run.reason === 'verify'
+        ? null
+        : await buildScreenTurn(db, {
+            orgId: run.orgId,
+            runId,
+            agentId: agent.id,
+          });
+    const turnSystemPrompt =
+      systemPrompt +
+      cliPrompt +
+      envInstructionsPrompt +
+      (screenTurn?.prompt ? `\n\n${screenTurn.prompt}` : '');
     const turn: BrainTurn = {
       orgId: run.orgId,
       runId,
@@ -3016,6 +3090,9 @@ export function createRunHandlers({
               ...(gitCredentialEnv ? { credentialEnv: gitCredentialEnv } : {}),
             },
           }
+        : {}),
+      ...(screenTurn
+        ? { browser: screenTurn.browser, desktop: screenTurn.desktop }
         : {}),
       toolToken: randomBytes(32).toString('base64url'),
       turnCtx: {
@@ -3565,6 +3642,7 @@ export function createRunHandlers({
               'waiting_approval',
               'waiting_input',
               'waiting_agents',
+              'waiting_human',
             ]),
           ),
         )

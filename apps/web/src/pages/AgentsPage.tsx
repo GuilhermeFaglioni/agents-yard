@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import type { AgentInput, AgentPatch, ChatApi } from '../chat/api';
 import type { Realtime } from '../chat/realtime';
 import type { AgentDTO, TeamDTO } from '../chat/types';
+import { AgentBrowserDesktopTab } from '../components/AgentBrowserDesktopTab';
 import { AgentCard, TeamCard } from '../components/AgentCards';
 import { AgentConfigForm } from '../components/AgentConfigForm';
 import { AgentConnectionsTab } from '../components/AgentConnectionsTab';
@@ -57,6 +58,7 @@ const AGENT_TABS = [
   'connections',
   'skills',
   'rules',
+  'browser',
   'memory',
   'conversations',
   'activity',
@@ -526,6 +528,7 @@ export function AgentsView({
             { id: 'connections', label: t('agentPanelConnections') },
             { id: 'skills', label: t('agentPanelSkills') },
             { id: 'rules', label: t('agentPanelRules') },
+            { id: 'browser', label: t('agentPanelBrowser') },
             { id: 'memory', label: t('agentPanelMemory') },
             { id: 'conversations', label: t('panelTabConversations') },
             { id: 'activity', label: t('agentPanelActivity') },
@@ -591,6 +594,15 @@ export function AgentsView({
               agent={agent}
               isOwner={isOwner}
               memberId={memberId}
+            />
+          ) : agentTab === 'browser' ? (
+            <AgentBrowserDesktopTab
+              key={agent.id}
+              api={api}
+              realtime={realtime}
+              orgId={orgId}
+              agent={agent}
+              isOwner={isOwner}
             />
           ) : agentTab === 'memory' ? (
             <AgentMemoryTab

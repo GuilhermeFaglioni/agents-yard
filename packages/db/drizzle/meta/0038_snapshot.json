@@ -1,6 +1,6 @@
 {
-  "id": "8a4ff2ca-71e5-4744-bc30-642080c59497",
-  "prevId": "b5e16a81-ba24-441c-bc93-4bfeac28b19e",
+  "id": "b5e16a81-ba24-441c-bc93-4bfeac28b19e",
+  "prevId": "b2d5190e-a072-41ee-aa83-3f99bb73f955",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -1370,13 +1370,6 @@
           "primaryKey": false,
           "notNull": true,
           "default": "'agent'"
-        },
-        "yolo": {
-          "name": "yolo",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
         },
         "deleted_at": {
           "name": "deleted_at",

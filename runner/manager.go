@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -33,11 +35,34 @@ type turnManager struct {
 	mcpSeq     atomic.Uint64
 	cliPending map[string]chan bool
 	cliSeq     atomic.Uint64
+	browser    *browserManager
+	desktop    *desktopManager
 }
 
 func newTurnManager(ctx context.Context, writer *protocolWriter) *turnManager {
 	connectionCtx, cancel := context.WithCancel(ctx)
-	return &turnManager{ctx: connectionCtx, cancelCtx: cancel, writer: writer, sessions: make(map[string]chan requestFrame), turns: make(map[string]*managedTurn), mcpPending: make(map[string]chan mcpResultFrame), cliPending: make(map[string]chan bool)}
+	manager := &turnManager{ctx: connectionCtx, cancelCtx: cancel, writer: writer, sessions: make(map[string]chan requestFrame), turns: make(map[string]*managedTurn), mcpPending: make(map[string]chan mcpResultFrame), cliPending: make(map[string]chan bool)}
+	manager.browser = newBrowserManager(browserManagerOptions{
+		Driver: newPlaywrightDriver(),
+		Home:   runnerHome(),
+		Emit: func(frame any) {
+			if writer != nil {
+				_ = writer.write(connectionCtx, frame)
+			}
+		},
+	})
+	manager.browser.Start(connectionCtx)
+	manager.desktop = newDesktopManager(desktopManagerOptions{
+		Driver: newDesktopDriver(),
+		Home:   runnerHome(),
+		Emit: func(frame any) {
+			if writer != nil {
+				_ = writer.write(connectionCtx, frame)
+			}
+		},
+	})
+	manager.desktop.Start(connectionCtx)
+	return manager
 }
 
 func (manager *turnManager) dispatch(request requestFrame) {
@@ -85,12 +110,27 @@ func (manager *turnManager) runSession(queue <-chan requestFrame) {
 				continue
 			}
 			turn.queued = false
+			if root := taskRootFromAddDirs(request.Turn.AddDirs); root != "" {
+				manager.browser.SetTaskRoot(request.Turn.RunID, root)
+				manager.desktop.SetTaskRoot(request.Turn.RunID, root)
+			}
 			turnCtx := turn.ctx
 			manager.mu.Unlock()
 			result := runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(turnCtx, request.Turn, func(event brainEvent) error {
 				return manager.writer.write(turnCtx, eventFrame{Type: "event", ID: request.ID, Event: event})
 			}, turnIdleTimeout(), func(ctx context.Context, kind, name string, input any, workdir string) (json.RawMessage, error) {
-				return manager.callMCP(ctx, request.ID, request.Turn.ToolToken, kind, name, input, workdir)
+				call := browserCall{OrgID: request.Turn.OrgID, AgentID: request.Turn.Agent.ID, RunID: request.Turn.RunID, Ctx: ctx}
+				if request.Turn.Browser != nil {
+					call.Cfg = *request.Turn.Browser
+				}
+				server := func(kind, name string, input any) (json.RawMessage, error) {
+					return manager.callMCP(ctx, request.ID, request.Turn.ToolToken, kind, name, input, workdir)
+				}
+				dcall := desktopCall{OrgID: request.Turn.OrgID, AgentID: request.Turn.Agent.ID, RunID: request.Turn.RunID, Ctx: ctx}
+				if request.Turn.Desktop != nil {
+					dcall.Cfg = *request.Turn.Desktop
+				}
+				return newDesktopExchange(manager.desktop, dcall, newBrowserExchange(manager.browser, call, server))(kind, name, input)
 			}, func(warning workspace.MigrationWarning) error {
 				base, err := filepath.Abs(runnerHome())
 				if err != nil {
@@ -258,6 +298,8 @@ func (manager *turnManager) close() {
 	}
 	manager.cancelCtx()
 	manager.mu.Unlock()
+	manager.browser.Shutdown()
+	manager.desktop.Shutdown()
 	manager.sessionWG.Wait()
 	manager.mu.Lock()
 	manager.sessions = make(map[string]chan requestFrame)
@@ -266,3 +308,17 @@ func (manager *turnManager) close() {
 }
 
 func stringPtr(value string) *string { return &value }
+
+var taskRootPattern = regexp.MustCompile(`^[A-Za-z0-9-]{12}$`)
+
+func validTaskRoot(root string) bool { return taskRootPattern.MatchString(root) }
+
+// taskRootFromAddDirs extrai a raiz da tarefa de `tasks/<id12>` em turn.addDirs.
+func taskRootFromAddDirs(dirs []string) string {
+	for _, dir := range dirs {
+		if rest, ok := strings.CutPrefix(dir, "tasks/"); ok && validTaskRoot(rest) {
+			return rest
+		}
+	}
+	return ""
+}

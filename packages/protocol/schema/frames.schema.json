@@ -1,9 +1,15 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Agents Yard runner protocol v10",
+  "title": "Agents Yard runner protocol v11",
   "oneOf": [
     {
       "$ref": "#/$defs/hello"
+    },
+    {
+      "$ref": "#/$defs/capabilitiesRefresh"
+    },
+    {
+      "$ref": "#/$defs/capabilitiesUpdated"
     },
     {
       "$ref": "#/$defs/welcome"
@@ -76,6 +82,54 @@
     },
     {
       "$ref": "#/$defs/gitWorktreeResult"
+    },
+    {
+      "$ref": "#/$defs/screenStarted"
+    },
+    {
+      "$ref": "#/$defs/screenFrame"
+    },
+    {
+      "$ref": "#/$defs/screenTabs"
+    },
+    {
+      "$ref": "#/$defs/screenNavResult"
+    },
+    {
+      "$ref": "#/$defs/screenWatch"
+    },
+    {
+      "$ref": "#/$defs/screenControl"
+    },
+    {
+      "$ref": "#/$defs/screenControlAck"
+    },
+    {
+      "$ref": "#/$defs/screenInput"
+    },
+    {
+      "$ref": "#/$defs/screenStop"
+    },
+    {
+      "$ref": "#/$defs/screenEnded"
+    },
+    {
+      "$ref": "#/$defs/screenPermissions"
+    },
+    {
+      "$ref": "#/$defs/evidenceUpload"
+    },
+    {
+      "$ref": "#/$defs/evidenceStored"
+    },
+    {
+      "$ref": "#/$defs/browserHelpResolved"
+    },
+    {
+      "$ref": "#/$defs/browserProfileDelete"
+    },
+    {
+      "$ref": "#/$defs/browserProfileDeleted"
     }
   ],
   "$defs": {
@@ -89,7 +143,7 @@
           "type": "string"
         },
         "protocolVersion": {
-          "const": 10
+          "const": 11
         },
         "os": {
           "type": "string"
@@ -127,6 +181,9 @@
             "claude"
           ],
           "additionalProperties": false
+        },
+        "capabilities": {
+          "$ref": "#/$defs/helloCapabilities"
         }
       },
       "required": [
@@ -136,7 +193,8 @@
         "os",
         "arch",
         "runnerVersion",
-        "executors"
+        "executors",
+        "capabilities"
       ],
       "additionalProperties": false
     },
@@ -147,7 +205,7 @@
           "const": "welcome"
         },
         "protocolVersion": {
-          "const": 10
+          "const": 11
         },
         "machineId": {
           "type": "string"
@@ -487,6 +545,12 @@
         },
         "followUp": {
           "$ref": "#/$defs/followUpWire"
+        },
+        "browser": {
+          "$ref": "#/$defs/browserTurnWire"
+        },
+        "desktop": {
+          "$ref": "#/$defs/desktopTurnWire"
         }
       },
       "required": [
@@ -849,6 +913,26 @@
             "message"
           ],
           "additionalProperties": false
+        },
+        "images": {
+          "type": "array",
+          "maxItems": 2,
+          "items": {
+            "type": "object",
+            "properties": {
+              "mime": {
+                "const": "image/jpeg"
+              },
+              "data": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "mime",
+              "data"
+            ],
+            "additionalProperties": false
+          }
         }
       },
       "required": [
@@ -1537,6 +1621,779 @@
       "required": [
         "mode",
         "intervalMinutes"
+      ],
+      "additionalProperties": false
+    },
+    "helloCapabilities": {
+      "type": "object",
+      "properties": {
+        "browser": {
+          "type": "object",
+          "properties": {
+            "installed": {
+              "type": "boolean"
+            },
+            "version": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "installed"
+          ],
+          "additionalProperties": false
+        },
+        "desktop": {
+          "type": "object",
+          "properties": {
+            "platform": {
+              "enum": [
+                "darwin",
+                "linux",
+                "windows"
+              ]
+            },
+            "supported": {
+              "type": "boolean"
+            },
+            "hostApp": {
+              "type": "string"
+            },
+            "accessibility": {
+              "enum": [
+                "granted",
+                "denied",
+                "unknown"
+              ]
+            },
+            "screenRecording": {
+              "enum": [
+                "granted",
+                "denied",
+                "unknown"
+              ]
+            }
+          },
+          "required": [
+            "platform",
+            "supported",
+            "accessibility",
+            "screenRecording"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "browser",
+        "desktop"
+      ],
+      "additionalProperties": false
+    },
+    "browserTurnWire": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "domains": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "domain": {
+                "type": "string"
+              },
+              "freeActions": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "domain",
+              "freeActions"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "approvedDomains": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "enabled",
+        "domains"
+      ],
+      "additionalProperties": false
+    },
+    "desktopTurnWire": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "apps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "bundleId": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "bundleId",
+              "name"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "session": {
+          "type": "object",
+          "properties": {
+            "sessionId": {
+              "type": "string"
+            },
+            "validity": {
+              "enum": [
+                "15m",
+                "1h",
+                "run"
+              ]
+            },
+            "grantedAt": {
+              "type": "string"
+            },
+            "expiresAt": {
+              "type": "string"
+            },
+            "approvedApps": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "sessionId",
+            "validity",
+            "grantedAt",
+            "approvedApps"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "enabled",
+        "apps"
+      ],
+      "additionalProperties": false
+    },
+    "screenStarted": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "screen.started"
+        },
+        "runId": {
+          "type": "string"
+        },
+        "agentId": {
+          "type": "string"
+        },
+        "sessionKind": {
+          "const": "browser"
+        },
+        "startedAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "runId",
+        "agentId",
+        "sessionKind",
+        "startedAt"
+      ],
+      "additionalProperties": false
+    },
+    "screenFrame": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "screen.frame"
+        },
+        "runId": {
+          "type": "string"
+        },
+        "sessionKind": {
+          "enum": [
+            "browser",
+            "desktop"
+          ]
+        },
+        "seq": {
+          "type": "integer"
+        },
+        "ts": {
+          "type": "number"
+        },
+        "width": {
+          "type": "integer"
+        },
+        "height": {
+          "type": "integer"
+        },
+        "mime": {
+          "const": "image/jpeg"
+        },
+        "data": {
+          "type": "string",
+          "maxLength": 273068
+        },
+        "placeholder": {
+          "const": "sensitive_focus"
+        }
+      },
+      "required": [
+        "type",
+        "runId",
+        "sessionKind",
+        "seq",
+        "ts",
+        "width",
+        "height",
+        "mime"
+      ],
+      "additionalProperties": false
+    },
+    "screenWatch": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "screen.watch"
+        },
+        "runId": {
+          "type": "string"
+        },
+        "sessionKind": {
+          "enum": [
+            "browser",
+            "desktop"
+          ]
+        },
+        "watching": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "type",
+        "runId",
+        "sessionKind",
+        "watching"
+      ],
+      "additionalProperties": false
+    },
+    "screenControl": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "screen.control"
+        },
+        "runId": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "action": {
+          "enum": [
+            "take",
+            "release"
+          ]
+        },
+        "memberId": {
+          "type": "string"
+        },
+        "controlEpoch": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "type",
+        "runId",
+        "sessionId",
+        "action",
+        "memberId",
+        "controlEpoch"
+      ],
+      "additionalProperties": false
+    },
+    "screenControlAck": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "screen.control.ack"
+        },
+        "runId": {
+          "type": "string"
+        },
+        "action": {
+          "enum": [
+            "take",
+            "release"
+          ]
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "code": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "runId",
+        "action",
+        "ok"
+      ],
+      "additionalProperties": false
+    },
+    "screenInput": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "screen.input"
+        },
+        "runId": {
+          "type": "string"
+        },
+        "controlEpoch": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "sessionKind": {
+          "enum": [
+            "browser",
+            "desktop"
+          ]
+        },
+        "kind": {
+          "enum": [
+            "mouse",
+            "key",
+            "scroll",
+            "text",
+            "nav"
+          ]
+        },
+        "x": {
+          "type": "number"
+        },
+        "y": {
+          "type": "number"
+        },
+        "button": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "dx": {
+          "type": "number"
+        },
+        "dy": {
+          "type": "number"
+        },
+        "navAction": {
+          "enum": [
+            "goto",
+            "back",
+            "forward",
+            "reload",
+            "tab_new",
+            "tab_activate",
+            "tab_close"
+          ]
+        },
+        "url": {
+          "type": "string",
+          "maxLength": 2048
+        },
+        "tabId": {
+          "type": "string",
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "type",
+        "runId",
+        "sessionKind",
+        "kind"
+      ],
+      "additionalProperties": false
+    },
+    "capabilitiesRefresh": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "capabilities.refresh"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false
+    },
+    "capabilitiesUpdated": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "capabilities.updated"
+        },
+        "capabilities": {
+          "$ref": "#/$defs/helloCapabilities"
+        }
+      },
+      "required": [
+        "type",
+        "capabilities"
+      ],
+      "additionalProperties": false
+    },
+    "screenStop": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "screen.stop"
+        },
+        "runId": {
+          "type": "string"
+        },
+        "sessionKind": {
+          "enum": [
+            "browser",
+            "desktop"
+          ]
+        },
+        "reason": {
+          "enum": [
+            "stopped_by_user",
+            "run_ended",
+            "disabled",
+            "expired"
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "runId",
+        "sessionKind",
+        "reason"
+      ],
+      "additionalProperties": false
+    },
+    "screenEnded": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "screen.ended"
+        },
+        "runId": {
+          "type": "string"
+        },
+        "sessionKind": {
+          "enum": [
+            "browser",
+            "desktop"
+          ]
+        },
+        "reason": {
+          "enum": [
+            "expired",
+            "run_ended",
+            "stopped_by_user",
+            "disabled",
+            "permissions_revoked",
+            "idle",
+            "closed_by_agent",
+            "error"
+          ]
+        },
+        "endedAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "runId",
+        "sessionKind",
+        "reason",
+        "endedAt"
+      ],
+      "additionalProperties": false
+    },
+    "screenPermissions": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "screen.permissions"
+        },
+        "accessibility": {
+          "enum": [
+            "granted",
+            "denied",
+            "unknown"
+          ]
+        },
+        "screenRecording": {
+          "enum": [
+            "granted",
+            "denied",
+            "unknown"
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "accessibility",
+        "screenRecording"
+      ],
+      "additionalProperties": false
+    },
+    "evidenceUpload": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "evidence.upload"
+        },
+        "runId": {
+          "type": "string"
+        },
+        "seq": {
+          "type": "integer"
+        },
+        "kind": {
+          "enum": [
+            "browser",
+            "desktop"
+          ]
+        },
+        "mime": {
+          "const": "image/jpeg"
+        },
+        "data": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "runId",
+        "seq",
+        "kind",
+        "mime",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    "evidenceStored": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "evidence.stored"
+        },
+        "runId": {
+          "type": "string"
+        },
+        "seq": {
+          "type": "integer"
+        },
+        "kind": {
+          "enum": [
+            "browser",
+            "desktop"
+          ]
+        },
+        "evidenceId": {
+          "type": "string"
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "code": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "runId",
+        "seq",
+        "kind",
+        "evidenceId",
+        "ok"
+      ],
+      "additionalProperties": false
+    },
+    "browserHelpResolved": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "browser.help.resolved"
+        },
+        "runId": {
+          "type": "string"
+        },
+        "outcome": {
+          "enum": [
+            "resolved",
+            "cancelled",
+            "timeout"
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "runId",
+        "outcome"
+      ],
+      "additionalProperties": false
+    },
+    "browserProfileDelete": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "browser.profile.delete"
+        },
+        "requestId": {
+          "type": "string"
+        },
+        "agentId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "requestId",
+        "agentId"
+      ],
+      "additionalProperties": false
+    },
+    "browserProfileDeleted": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "browser.profile.deleted"
+        },
+        "requestId": {
+          "type": "string"
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "code": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "requestId",
+        "ok"
+      ],
+      "additionalProperties": false
+    },
+    "screenTabs": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "screen.tabs"
+        },
+        "runId": {
+          "type": "string"
+        },
+        "sessionKind": {
+          "const": "browser"
+        },
+        "tabs": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "maxLength": 64
+              },
+              "url": {
+                "type": "string",
+                "maxLength": 2048
+              },
+              "title": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "active": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "url",
+              "title",
+              "active"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "type",
+        "runId",
+        "sessionKind",
+        "tabs"
+      ],
+      "additionalProperties": false
+    },
+    "screenNavResult": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "screen.nav.result"
+        },
+        "runId": {
+          "type": "string"
+        },
+        "controlEpoch": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "code": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "runId",
+        "ok"
       ],
       "additionalProperties": false
     }

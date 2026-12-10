@@ -32,7 +32,7 @@ const route = getRouteApi('/app/tasks');
 const TABS = ['details', 'activity'] as const;
 
 export function TasksPage() {
-  const { api, me } = route.useRouteContext();
+  const { api, me, realtime } = route.useRouteContext();
   const { task: openId } = route.useSearch();
   const navigate = useNavigate();
   const org = me.orgs[0];
@@ -42,6 +42,7 @@ export function TasksPage() {
       orgId={org?.id ?? ''}
       memberId={org?.memberId}
       isOwner={org?.role === 'owner'}
+      realtime={realtime}
       openId={openId}
       onOpen={(id) =>
         void navigate({ to: '/tasks', search: id ? { task: id } : {} })
@@ -59,6 +60,7 @@ export function TasksView({
   orgId,
   memberId,
   isOwner,
+  realtime,
   openId,
   onOpen,
   onSeeConversation,
@@ -67,6 +69,7 @@ export function TasksView({
   orgId: string;
   memberId?: string | undefined;
   isOwner?: boolean;
+  realtime?: import('../chat/realtime').Realtime | undefined;
   openId?: string | undefined;
   onOpen: (id: string | undefined) => void;
   onSeeConversation?: ((channelId: string) => void) | undefined;
@@ -275,6 +278,7 @@ export function TasksView({
             teams={teams.data ?? []}
             onOpenTask={select}
             onSeeConversation={onSeeConversation}
+            realtime={realtime}
           />
         ) : (
           <p className="ay-panel-hint">{t('taskPanelSelect')}</p>

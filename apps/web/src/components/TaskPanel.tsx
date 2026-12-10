@@ -1,13 +1,14 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import type { TFunction } from 'i18next';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { TFunction } from 'i18next';
 import {
   ApiError,
   type ChatApi,
   type TaskPatch,
   type TaskSubmission,
 } from '../chat/api';
+import type { Realtime } from '../chat/realtime';
 import type {
   AgentDTO,
   RunDTO,
@@ -15,6 +16,7 @@ import type {
   TaskEventDTO,
   TeamDTO,
 } from '../chat/types';
+import { useActiveScreenRun } from '../screen/useActiveScreenRun';
 import { useTaskFeed } from '../tasks/feedContext';
 import { followUpOf, hiddenByFollowUp, isCheckup } from '../tasks/followUp';
 import {
@@ -28,14 +30,45 @@ import {
 import { applyTaskEvent, taskDetailKey } from '../tasks/taskCache';
 import { hydrateFeed, liveRunOf, type TaskFeed } from '../tasks/taskFeed';
 import { liveRunOfTree, taskRunsKey } from '../tasks/taskRuns';
-import { TaskActivity } from './TaskActivity';
 import { Button } from '../ui/Button';
 import { Dialog } from '../ui/Dialog';
 import { Tag, type TagTone } from '../ui/Tag';
 import { AssigneeAvatar } from './Assignee';
 import { DueTag } from './DueTag';
 import { Markdown } from './Markdown';
+import { ScreenPanel } from './ScreenPanel';
 import { SentLabel } from './StepsList';
+import { TaskActivity } from './TaskActivity';
+
+/** Bloco "Tela" da execução viva da tarefa; só aparece com sessão de navegador/desktop. */
+function TaskScreen(p: {
+  api: ChatApi;
+  realtime: Realtime;
+  orgId: string;
+  runIds: string[];
+  live: boolean;
+  agentName: string;
+  memberId: string;
+  canControl: (runId: string) => boolean;
+}) {
+  const active = useActiveScreenRun(p.api, p.realtime, p.orgId, p.runIds, {
+    poll: p.live,
+  });
+  if (!active) return null;
+  return (
+    <ScreenPanel
+      key={active}
+      api={p.api}
+      realtime={p.realtime}
+      orgId={p.orgId}
+      runId={active}
+      agentName={p.agentName}
+      memberId={p.memberId}
+      canControl={p.canControl(active)}
+    />
+  );
+}
+
 import { SubmissionModal } from './SubmissionModal';
 import { TaskForm } from './TaskForm';
 
@@ -553,6 +586,8 @@ export type TaskPanelProps = {
   teams?: TeamDTO[];
   onOpenTask: (id: string) => void;
   onSeeConversation?: ((channelId: string) => void) | undefined;
+  /** Passo 10: com tempo real, o painel mostra a "Tela" da execução viva da tarefa. */
+  realtime?: Realtime | undefined;
 };
 
 /** Painel ligado à API (R1): carrega `{task, events}`; as ações devolvem a tarefa e o tempo real atualiza o resto. */
@@ -567,6 +602,7 @@ export function TaskPanel({
   teams = [],
   onOpenTask,
   onSeeConversation,
+  realtime,
 }: TaskPanelProps) {
   const { t } = useTranslation();
   const qc = useQueryClient();
@@ -685,8 +721,39 @@ export function TaskPanel({
     task.assignee.kind === 'team'
       ? (teams.find((x) => x.id === task.assignee.id)?.leader.name ?? null)
       : null;
+  const screenRunIds = [
+    ...new Set([
+      ...(liveRun ? [liveRun.id] : []),
+      ...(tree.data?.runs ?? [])
+        .filter((r) => r.taskId === task.id)
+        .map((r) => r.id)
+        .sort()
+        .reverse()
+        .slice(0, 5),
+    ]),
+  ];
+  const agentName =
+    agents.find((a) => a.id === liveRun?.agentId)?.name ??
+    (task.assignee.kind === 'agent' ? task.assignee.name : '');
   return (
     <>
+      {realtime && (
+        <TaskScreen
+          api={api}
+          realtime={realtime}
+          orgId={orgId}
+          runIds={screenRunIds}
+          live={!!liveRun}
+          agentName={agentName}
+          memberId={memberId ?? ''}
+          canControl={(id) =>
+            isOwner ||
+            (tree.data?.runs ?? []).find((r) => r.id === id)
+              ?.startedByMemberId === memberId ||
+            (liveRun?.id === id && liveRun.startedByMemberId === memberId)
+          }
+        />
+      )}
       <TaskDetailView
         task={task}
         events={events}

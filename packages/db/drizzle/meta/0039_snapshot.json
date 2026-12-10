@@ -1,6 +1,6 @@
 {
-  "id": "2c1f894e-2c52-4457-aeae-97a3f71f3409",
-  "prevId": "8a4ff2ca-71e5-4744-bc30-642080c59497",
+  "id": "8a4ff2ca-71e5-4744-bc30-642080c59497",
+  "prevId": "b5e16a81-ba24-441c-bc93-4bfeac28b19e",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -3802,13 +3802,6 @@
           "notNull": true,
           "default": 15
         },
-        "channel_display": {
-          "name": "channel_display",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'hidden'"
-        },
         "daily_limit": {
           "name": "daily_limit",
           "type": "integer",
@@ -4040,10 +4033,6 @@
         "routines_follow_up_interval_check": {
           "name": "routines_follow_up_interval_check",
           "value": "\"routines\".\"follow_up_interval\" in (5, 15, 30, 60)"
-        },
-        "routines_channel_display_check": {
-          "name": "routines_channel_display_check",
-          "value": "\"routines\".\"channel_display\" in ('running', 'done', 'message', 'hidden')"
         }
       },
       "isRLSEnabled": false
@@ -4671,13 +4660,6 @@
           "notNull": true,
           "default": 15
         },
-        "channel_display": {
-          "name": "channel_display",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'hidden'"
-        },
         "blocker": {
           "name": "blocker",
           "type": "jsonb",
@@ -5139,10 +5121,6 @@
         "tasks_follow_up_interval_check": {
           "name": "tasks_follow_up_interval_check",
           "value": "\"tasks\".\"follow_up_interval\" in (5, 15, 30, 60)"
-        },
-        "tasks_channel_display_check": {
-          "name": "tasks_channel_display_check",
-          "value": "\"tasks\".\"channel_display\" in ('running', 'done', 'message', 'hidden')"
         },
         "tasks_origin_kind_check": {
           "name": "tasks_origin_kind_check",

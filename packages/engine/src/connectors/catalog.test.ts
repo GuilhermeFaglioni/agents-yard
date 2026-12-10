@@ -17,9 +17,9 @@ describe('connector catalog', () => {
       'github-mcp',
       'linear-mcp',
       'context7-mcp',
-      'playwright-mcp',
     ])
       expect(keys).toContain(key);
+    expect(keys).not.toContain('playwright-mcp'); // passo 10 A31: o navegador do agente substitui o preset
     for (const entry of connectorCatalog) {
       expect(entry.name['pt-BR']).toBeTruthy();
       expect(entry.name['en-US']).toBeTruthy();
