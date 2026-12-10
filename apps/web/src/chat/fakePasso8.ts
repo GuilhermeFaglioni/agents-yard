@@ -284,12 +284,6 @@ export function createFakePasso8(
         }),
       ],
     }),
-    mcpPreset('playwright-mcp', 'Playwright', {
-      transport: 'stdio',
-      command: 'npx',
-      args: ['-y', '@playwright/mcp@latest'],
-      auth: 'none',
-    }),
   ];
   const notify = (e: object) => emit(e as ServerEvent);
   const names = (v?: Record<string, string>) => Object.keys(v ?? {});

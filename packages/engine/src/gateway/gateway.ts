@@ -1,8 +1,17 @@
 import { resolve } from 'node:path';
 import { type Db, newId, schema } from '@agents-yard/db';
-import { and, eq, gt, inArray, isNull, lte, or, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, isNull, lte, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { getUnreadCount } from '../channels';
+import {
+  createDesktopSessionTx,
+  desktopReady,
+  type MachineCapabilities,
+  machineForAgent,
+  ScreenError,
+  type ScreenEvent,
+  type Validity,
+} from '../screen';
 import type { JobQueue, Tx } from '../queue';
 import { nextRunHeartbeat } from '../run-transition';
 import {
@@ -27,6 +36,7 @@ const ACTIVE_RUN_STATUSES = [
   'waiting_approval',
   'waiting_input',
   'waiting_agents',
+  'waiting_human',
 ] as const;
 type ApprovalStatus = 'pending' | 'approved' | 'denied' | 'expired';
 type QuestionStatus = 'pending' | 'answered' | 'expired';
@@ -46,6 +56,9 @@ export type ApprovalDTO = {
   decidedBy: { id: string; name: string } | null;
   expiresAt: string;
   createdAt: string;
+  /** Passo 10: só o dono decide aprovações de desktop (`owner`). */
+  deciderScope?: 'channel' | 'owner';
+  validity?: string | null;
 };
 export type QuestionDTO = {
   id: string;
@@ -88,6 +101,7 @@ type GatewayEvent =
       taskId: string | null;
       question: QuestionDTO;
     }
+  | { type: 'screen.event'; orgId: string; event: ScreenEvent }
   | { type: 'run.step'; step: StepDTO };
 
 const trustedReadOnlyUtilities = new Set([
@@ -1046,7 +1060,9 @@ export type ToolDef = {
     | 'update_memory'
     | 'update_team_memory'
     | 'add_rule'
-    | 'submit_review';
+    | 'submit_review'
+    | 'request_human_help'
+    | 'desktop_request_session';
   description: string;
   inputSchema: Record<string, unknown>;
 };
@@ -1178,6 +1194,75 @@ export async function approvalToolFields(
   };
 }
 
+export const SCREEN_APPROVAL_TOOLS = [
+  'desktop_session',
+  'desktop_dangerous',
+  'browser_navigate',
+  'browser_submit',
+] as const;
+type ScreenApprovalTool = (typeof SCREEN_APPROVAL_TOOLS)[number];
+const DESKTOP_APPROVAL_TOOLS = ['desktop_session', 'desktop_dangerous'];
+const SCREEN_APPROVAL_TTL = 10 * 60_000;
+const HELP_TTL = 30 * 60_000;
+const CONTROL_OR_FORMAT = /[\p{Cc}\p{Cf}]/gu;
+const SYSTEM_REASONS: Record<string, string> = {
+  permissions_revoked: 'as permissões do macOS foram revogadas',
+  stopped_by_user: 'a pessoa parou o desktop',
+  disabled: 'o desktop foi desligado',
+  run_ended: 'a execução terminou',
+  expired: 'a sessão de desktop expirou',
+  desktop_machine_busy: 'outro agente usa o desktop dessa máquina',
+  desktop_disabled: 'o desktop foi desligado',
+  desktop_permissions_missing: 'as permissões do macOS não estão concedidas',
+};
+const VALIDITY_LABEL: Record<string, string> = { '15m': '15 min', '1h': '1 h' };
+const APPROVAL_PENDING_TEXT =
+  'approval_pending: Aguardando aprovação. Encerre o turno agora; você será retomado com a decisão.';
+
+/** Linha entregue ao agente na retomada (tabela do contrato R3). */
+export function approvalDeliveryLine(
+  row: Pick<
+    typeof schema.approvals.$inferSelect,
+    'toolName' | 'status' | 'title' | 'validity'
+  > & { systemReason?: string | null },
+  person: string,
+  opts: { until?: string; system?: string } = {},
+): string {
+  const system = opts.system ?? row.systemReason ?? undefined;
+  if (row.status === 'denied' && system) return `Cancelado: ${system}.`;
+  if (row.toolName === 'add_rule')
+    return row.status === 'approved'
+      ? `Regra aprovada por ${person}: ${row.title}. A regra foi salva.`
+      : row.status === 'denied'
+        ? `Regra rejeitada por ${person}: ${row.title}. A regra não foi salva.`
+        : `Pedido para salvar regra expirou: ${row.title}. A regra não foi salva.`;
+  if (row.status === 'approved' && row.toolName === 'desktop_session') {
+    if (row.validity === 'run')
+      return `Aprovado por ${person}: sessão de desktop até o fim da execução (sem horário limite). Use as ferramentas desktop_*.`;
+    const label = VALIDITY_LABEL[row.validity ?? ''] ?? row.validity ?? '';
+    return `Aprovado por ${person}: sessão de desktop por ${label}${opts.until ? ` (válida até ${opts.until})` : ''}. Use as ferramentas desktop_*.`;
+  }
+  return row.status === 'approved'
+    ? `Aprovado por ${person}: ${row.title}. Pode executar agora.`
+    : row.status === 'denied'
+      ? `Negado por ${person}: ${row.title}. Não execute; siga sem isso ou proponha alternativa.`
+      : `Pedido de aprovação expirou: ${row.title}.`;
+}
+
+function cleanText(value: unknown, max: number) {
+  if (typeof value !== 'string') return '';
+  return Array.from(value.replace(CONTROL_OR_FORMAT, '').trim())
+    .slice(0, max)
+    .join('');
+}
+
+/** Texto de pedido do agente: sem controle/Cf; vazio ou acima do limite vira '' (rejeitado, nunca truncado). */
+function strictText(value: unknown, max: number) {
+  if (typeof value !== 'string') return '';
+  const cleaned = value.replace(CONTROL_OR_FORMAT, '').trim();
+  return Array.from(cleaned).length > max ? '' : cleaned;
+}
+
 async function approvalDTO(
   db: Db,
   row: typeof schema.approvals.$inferSelect,
@@ -1208,6 +1293,8 @@ async function approvalDTO(
     decidedBy,
     expiresAt: row.expiresAt.toISOString(),
     createdAt: row.createdAt.toISOString(),
+    deciderScope: row.deciderScope as 'channel' | 'owner',
+    validity: row.validity,
   };
 }
 
@@ -1283,6 +1370,12 @@ export function createToolGateway(deps: {
   events: GatewayEvents;
   clock?: () => Date;
   cleanupDevWorktree?: EngineDeps['cleanupDevWorktree'];
+  /** Encerra as sessões de tela da execução quando ela termina (passo 10). */
+  endRunSessions?: (
+    orgId: string,
+    runId: string,
+    reason: 'run_ended',
+  ) => Promise<unknown>;
 }) {
   const { db, queue, events } = deps;
   const clock = deps.clock ?? (() => new Date());
@@ -1392,6 +1485,36 @@ export function createToolGateway(deps: {
     if (!run || !['waiting_approval', 'waiting_input'].includes(run.status))
       return null;
     const pendings = await remaining(tx, runId);
+    const [helpPending] = await tx
+      .select({ id: schema.runHumanHelp.id })
+      .from(schema.runHumanHelp)
+      .where(
+        and(
+          eq(schema.runHumanHelp.runId, runId),
+          eq(schema.runHumanHelp.status, 'pending'),
+        ),
+      );
+    if (helpPending && !pendings.approvals && !pendings.questions) {
+      const [updated] = await tx
+        .update(schema.agentRuns)
+        .set({ status: 'waiting_human', heartbeatAt: nextRunHeartbeat(clock) })
+        .where(
+          and(
+            eq(schema.agentRuns.id, runId),
+            inArray(schema.agentRuns.status, [
+              'waiting_approval',
+              'waiting_input',
+            ]),
+          ),
+        )
+        .returning({
+          id: schema.agentRuns.id,
+          orgId: schema.agentRuns.orgId,
+          channelId: schema.agentRuns.channelId,
+          taskId: schema.agentRuns.taskId,
+        });
+      return updated ?? null;
+    }
     if (pendings.approvals + pendings.questions) {
       if (
         run.status === 'waiting_approval' &&
@@ -1432,6 +1555,7 @@ export function createToolGateway(deps: {
             'waiting_approval',
             'waiting_input',
             'waiting_agents',
+            'waiting_human',
           ]),
         ),
       );
@@ -1783,6 +1907,48 @@ export function createToolGateway(deps: {
               mode: { type: 'string', enum: ['append', 'replace'] },
               text: { type: 'string', maxLength: 8000 },
               team: { type: 'string', minLength: 1 },
+            },
+          },
+        });
+    }
+    if (run && run.reason !== 'verify') {
+      const [flags] = await db
+        .select({
+          browserEnabled: schema.agents.browserEnabled,
+          desktopEnabled: schema.agents.desktopEnabled,
+        })
+        .from(schema.agents)
+        .where(
+          and(
+            eq(schema.agents.id, ctx.agentId),
+            eq(schema.agents.orgId, ctx.orgId),
+          ),
+        );
+      if (flags?.browserEnabled || flags?.desktopEnabled)
+        tools.push({
+          name: 'request_human_help',
+          description:
+            'Peça ajuda a uma pessoa (login, captcha). Retorna na hora; encerre o turno e aguarde.',
+          inputSchema: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['motivo'],
+            properties: {
+              motivo: { type: 'string', minLength: 1, maxLength: 500 },
+            },
+          },
+        });
+      if (flags?.desktopEnabled)
+        tools.push({
+          name: 'desktop_request_session',
+          description:
+            'Peça aprovação do dono para controlar o desktop; sem sessão aprovada as ferramentas desktop_* recusam.',
+          inputSchema: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['motivo'],
+            properties: {
+              motivo: { type: 'string', minLength: 1, maxLength: 500 },
             },
           },
         });
@@ -3678,6 +3844,11 @@ export function createToolGateway(deps: {
     if (name === 'update_memory' || name === 'update_team_memory')
       return callMemoryTool(ctx, name, req.input);
     if (name === 'add_rule') return callAddRule(ctx, req.input);
+    if (name === 'yard_request_approval')
+      return callYardRequestApproval(ctx, req.input);
+    if (name === 'desktop_request_session')
+      return callDesktopRequestSession(ctx, req.input);
+    if (name === 'request_human_help') return callRequestHumanHelp(ctx, req.input);
     if (
       name === 'create_task' ||
       name === 'complete_task' ||
@@ -4077,12 +4248,638 @@ export function createToolGateway(deps: {
     };
   }
 
+  const screenEvent = (orgId: string, event: ScreenEvent) =>
+    events.publish({ type: 'screen.event', orgId, event });
+
+  function normalizeScreenInput(
+    tool: ScreenApprovalTool,
+    raw: Record<string, unknown>,
+  ): { input: Record<string, unknown>; title: string; detail: string } | null {
+    if (tool === 'desktop_session') {
+      const requestedReason = cleanText(raw.requestedReason ?? raw.motivo, 200);
+      return {
+        input: { requestedReason },
+        title: 'Sessão de desktop',
+        detail: requestedReason,
+      };
+    }
+    if (tool === 'desktop_dangerous') {
+      const summary = cleanText(raw.summary, 300);
+      if (!summary || !['key', 'type', 'app'].includes(String(raw.action)))
+        return null;
+      const bundleId =
+        raw.action === 'app' &&
+        typeof raw.bundleId === 'string' &&
+        /^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$/.test(raw.bundleId)
+          ? raw.bundleId
+          : undefined;
+      return {
+        input: {
+          action: raw.action,
+          summary,
+          ...(bundleId ? { bundleId } : {}),
+        },
+        title: summary,
+        detail: `Ação perigosa no desktop (${String(raw.action)})${bundleId ? ` · app ${bundleId}` : ''}`,
+      };
+    }
+    // O domínio vem sempre da URL (nunca do que o agente declara) e sai em punycode minúsculo.
+    const parseHttp = (value: unknown) => {
+      try {
+        const url = new URL(String(value));
+        if (!['http:', 'https:'].includes(url.protocol)) return null;
+        return { host: url.hostname.toLowerCase(), clean: `${url.origin}${url.pathname}` };
+      } catch {
+        return null;
+      }
+    };
+    const declaredMatches = (host: string) => {
+      if (raw.domain === undefined || raw.domain === '') return true;
+      if (typeof raw.domain !== 'string' || /[\s/:?#@\\]/.test(raw.domain))
+        return false;
+      try {
+        return new URL(`http://${raw.domain}`).hostname.toLowerCase() === host;
+      } catch {
+        return false;
+      }
+    };
+    if (tool === 'browser_navigate') {
+      const target = parseHttp(raw.url);
+      if (!target?.host || !declaredMatches(target.host)) return null;
+      return {
+        input: { domain: target.host, url: target.clean },
+        title: `Abrir ${target.host}`,
+        detail: target.clean,
+      };
+    }
+    const action = parseHttp(raw.formAction);
+    const fields = Array.isArray(raw.fields)
+      ? raw.fields.slice(0, 50).map((field) => cleanText(field, 100))
+      : null;
+    if (!action?.host || !declaredMatches(action.host) || !fields) return null;
+    return {
+      input: { domain: action.host, formAction: action.clean, fields },
+      title: `Enviar formulário em ${action.host}`,
+      detail: `${action.clean}: ${fields.join(', ')}`,
+    };
+  }
+
+  async function requestScreenApproval(
+    ctx: TurnCtx,
+    tool: ScreenApprovalTool,
+    raw: Record<string, unknown>,
+  ) {
+    const normalized = normalizeScreenInput(tool, raw);
+    if (!normalized) return { status: 'invalid' as const };
+    const hash = actionHash(tool, normalized.input);
+    const deciderScope = DESKTOP_APPROVAL_TOOLS.includes(tool)
+      ? 'owner'
+      : 'channel';
+    const result = await db.transaction(async (tx) => {
+      await lockRun(tx, ctx.runId);
+      const [run] = await tx
+        .select()
+        .from(schema.agentRuns)
+        .where(
+          and(
+            eq(schema.agentRuns.id, ctx.runId),
+            eq(schema.agentRuns.orgId, ctx.orgId),
+            eq(schema.agentRuns.agentId, ctx.agentId),
+            eq(schema.agentRuns.status, 'running'),
+          ),
+        );
+      if (!run || run.turnSeq !== ctx.turnSeq)
+        return { status: 'invalid' as const };
+      if (tool === 'desktop_session') {
+        const [live] = await tx
+          .select({ id: schema.screenSessions.id })
+          .from(schema.screenSessions)
+          .where(
+            and(
+              eq(schema.screenSessions.agentId, ctx.agentId),
+              eq(schema.screenSessions.kind, 'desktop'),
+              isNull(schema.screenSessions.endedAt),
+            ),
+          );
+        if (live) return { status: 'approved' as const };
+      }
+      const rows = await tx
+        .select()
+        .from(schema.approvals)
+        .where(
+          and(
+            eq(schema.approvals.runId, ctx.runId),
+            eq(schema.approvals.actionHash, hash),
+          ),
+        )
+        .orderBy(desc(schema.approvals.createdAt), desc(schema.approvals.id));
+      const pending = rows.find((row) => row.status === 'pending');
+      if (pending)
+        return {
+          status: 'approval_pending' as const,
+          approval: pending,
+          created: false,
+        };
+      const decided = rows.find(
+        (row) => row.status !== 'pending' && !row.executedAt,
+      );
+      if (decided) {
+        const [claimed] = await tx
+          .update(schema.approvals)
+          .set({ executedAt: clock() })
+          .where(
+            and(
+              eq(schema.approvals.id, decided.id),
+              isNull(schema.approvals.executedAt),
+            ),
+          )
+          .returning({ id: schema.approvals.id });
+        if (claimed)
+          return { status: decided.status as 'approved' | 'denied' | 'expired' };
+      }
+      if ((await pendingCount(tx, ctx)) >= 3)
+        return { status: 'limit' as const };
+      const id = newId();
+      const [approval] = await tx
+        .insert(schema.approvals)
+        .values({
+          id,
+          orgId: ctx.orgId,
+          runId: ctx.runId,
+          agentId: ctx.agentId,
+          channelId: ctx.channelId,
+          toolName: tool,
+          input: normalized.input,
+          actionHash: hash,
+          title: normalized.title,
+          detail: normalized.detail,
+          deciderScope,
+          expiresAt: new Date(clock().getTime() + SCREEN_APPROVAL_TTL),
+        })
+        .returning();
+      await insertStep(tx, ctx.orgId, ctx.runId, 'approval', {
+        approvalId: id,
+        status: 'pending',
+        turnSeq: ctx.turnSeq,
+      });
+      return { status: 'approval_pending' as const, approval, created: true };
+    });
+    if ('created' in result && result.created && result.approval) {
+      const dto = await approvalDTO(db, result.approval);
+      await events.publish({
+        type: 'approval.updated',
+        orgId: ctx.orgId,
+        channelId: ctx.channelId,
+        taskId: dto.taskId,
+        approval: dto,
+      });
+    }
+    return result;
+  }
+
+  async function agentFlags(ctx: TurnCtx) {
+    const [flags] = await db
+      .select({
+        browserEnabled: schema.agents.browserEnabled,
+        desktopEnabled: schema.agents.desktopEnabled,
+        machineId: schema.agents.machineId,
+      })
+      .from(schema.agents)
+      .where(
+        and(
+          eq(schema.agents.id, ctx.agentId),
+          eq(schema.agents.orgId, ctx.orgId),
+        ),
+      );
+    return flags;
+  }
+
+  async function isVerifyRun(ctx: TurnCtx) {
+    const [run] = await db
+      .select({ reason: schema.agentRuns.reason })
+      .from(schema.agentRuns)
+      .where(
+        and(
+          eq(schema.agentRuns.id, ctx.runId),
+          eq(schema.agentRuns.orgId, ctx.orgId),
+        ),
+      );
+    return run?.reason === 'verify';
+  }
+  const VERIFY_DENIED = {
+    content: 'Execuções verify não usam navegador nem desktop.',
+    isError: true,
+  };
+
+  /** Checagens comuns do pedido de sessão de desktop (ocupada, desligado, permissões). */
+  async function desktopSessionPrecheck(ctx: TurnCtx) {
+    const flags = await agentFlags(ctx);
+    if (!flags?.desktopEnabled)
+      return { error: 'desktop_not_enabled' } as const;
+    const machine = await machineForAgent(db, ctx.orgId, flags.machineId);
+    if (!desktopReady(machine?.capabilities as MachineCapabilities | null))
+      return {
+        error:
+          'desktop_permissions_missing: o macOS precisa conceder Acessibilidade e Gravação de Tela ao runner.',
+      } as const;
+    const [own] = await db
+      .select({ id: schema.screenSessions.id })
+      .from(schema.screenSessions)
+      .where(
+        and(
+          eq(schema.screenSessions.agentId, ctx.agentId),
+          eq(schema.screenSessions.kind, 'desktop'),
+          isNull(schema.screenSessions.endedAt),
+        ),
+      );
+    if (own) return { own: true } as const;
+    const [busy] = await db
+      .select({ id: schema.screenSessions.id })
+      .from(schema.screenSessions)
+      .where(
+        and(
+          eq(schema.screenSessions.machineId, machine?.id ?? ''),
+          eq(schema.screenSessions.kind, 'desktop'),
+          isNull(schema.screenSessions.endedAt),
+        ),
+      );
+    if (busy)
+      return {
+        error:
+          'desktop_machine_busy: outro agente usa o desktop desta máquina agora. Tente de novo depois.',
+      } as const;
+    return { ok: true } as const;
+  }
+
+  async function callYardRequestApproval(ctx: TurnCtx, value: unknown) {
+    if (await isVerifyRun(ctx)) return VERIFY_DENIED;
+    const data = asRecord(value);
+    const tool = data.tool_name;
+    if (
+      typeof tool !== 'string' ||
+      !(SCREEN_APPROVAL_TOOLS as readonly string[]).includes(tool) ||
+      !data.input ||
+      typeof data.input !== 'object' ||
+      Array.isArray(data.input)
+    )
+      return {
+        content: 'Entrada inválida para yard_request_approval.',
+        isError: true,
+      };
+    const flags = await agentFlags(ctx);
+    if (tool.startsWith('browser_') && !flags?.browserEnabled)
+      return { content: 'browser_disabled', isError: true };
+    if (tool.startsWith('desktop_') && !flags?.desktopEnabled)
+      return { content: 'desktop_not_enabled', isError: true };
+    if (tool === 'desktop_session') {
+      const check = await desktopSessionPrecheck(ctx);
+      if ('error' in check) return { content: check.error, isError: true };
+    }
+    const result = await requestScreenApproval(
+      ctx,
+      tool as ScreenApprovalTool,
+      asRecord(data.input),
+    );
+    if (result.status === 'invalid')
+      return {
+        content: 'Entrada inválida ou execução inativa para este pedido.',
+        isError: true,
+      };
+    if (result.status === 'limit')
+      return {
+        content:
+          'Você já pediu 3 coisas neste turno. Termine sua resposta agora explicando o que está esperando.',
+        isError: true,
+      };
+    const approvalId =
+      'approval' in result && result.approval ? result.approval.id : undefined;
+    return {
+      content: JSON.stringify({
+        status: result.status,
+        ...(approvalId ? { approvalId } : {}),
+      }),
+      isError: false,
+    };
+  }
+
+  async function callDesktopRequestSession(ctx: TurnCtx, value: unknown) {
+    if (await isVerifyRun(ctx)) return VERIFY_DENIED;
+    const motivo = strictText(asRecord(value).motivo, 500);
+    if (!motivo)
+      return {
+        content: 'Entrada inválida: informe motivo com 1 a 500 caracteres.',
+        isError: true,
+      };
+    const check = await desktopSessionPrecheck(ctx);
+    if ('error' in check) return { content: check.error, isError: true };
+    if ('own' in check)
+      return {
+        content:
+          'Você já tem uma sessão de desktop ativa. Use as ferramentas desktop_*.',
+        isError: false,
+      };
+    const result = await requestScreenApproval(ctx, 'desktop_session', {
+      requestedReason: motivo,
+    });
+    if (result.status === 'approval_pending')
+      return { content: APPROVAL_PENDING_TEXT, isError: true };
+    if (result.status === 'approved')
+      return {
+        content: 'Sessão de desktop já aprovada. Use as ferramentas desktop_*.',
+        isError: false,
+      };
+    if (result.status === 'denied' || result.status === 'expired')
+      return {
+        content: `Pedido de sessão de desktop ${result.status === 'denied' ? 'negado' : 'expirado'}; siga sem o desktop.`,
+        isError: true,
+      };
+    return {
+      content:
+        result.status === 'limit'
+          ? 'Você já pediu 3 coisas neste turno. Termine sua resposta agora explicando o que está esperando.'
+          : 'A execução não está ativa; não tente repetir a chamada.',
+      isError: true,
+    };
+  }
+
+  async function callRequestHumanHelp(ctx: TurnCtx, value: unknown) {
+    if (await isVerifyRun(ctx)) return VERIFY_DENIED;
+    const motivo = strictText(asRecord(value).motivo, 500);
+    if (!motivo)
+      return {
+        content: 'Entrada inválida: informe motivo com 1 a 500 caracteres.',
+        isError: true,
+      };
+    const flags = await agentFlags(ctx);
+    if (!flags?.browserEnabled && !flags?.desktopEnabled)
+      return {
+        content: 'request_human_help exige navegador ou desktop ligado.',
+        isError: true,
+      };
+    const now = clock();
+    const created = await db.transaction(async (tx) => {
+      await lockRun(tx, ctx.runId);
+      const [run] = await tx
+        .select({ turnSeq: schema.agentRuns.turnSeq })
+        .from(schema.agentRuns)
+        .where(
+          and(
+            eq(schema.agentRuns.id, ctx.runId),
+            eq(schema.agentRuns.orgId, ctx.orgId),
+            eq(schema.agentRuns.agentId, ctx.agentId),
+            eq(schema.agentRuns.status, 'running'),
+          ),
+        );
+      if (!run || run.turnSeq !== ctx.turnSeq) return 'inactive' as const;
+      const rows = await tx
+        .insert(schema.runHumanHelp)
+        .values({
+          id: newId(),
+          orgId: ctx.orgId,
+          runId: ctx.runId,
+          agentId: ctx.agentId,
+          motivo,
+          requestedAt: now,
+          expiresAt: new Date(now.getTime() + HELP_TTL),
+        })
+        .onConflictDoNothing()
+        .returning({ id: schema.runHumanHelp.id });
+      return rows.length ? ('created' as const) : ('exists' as const);
+    });
+    if (created === 'inactive')
+      return {
+        content: 'A execução não está ativa; continue sem pedir ajuda.',
+        isError: true,
+      };
+    if (created === 'exists')
+      return {
+        content: 'Já existe um pedido de ajuda pendente nesta execução.',
+        isError: true,
+      };
+    await screenEvent(ctx.orgId, {
+      type: 'browser.help.requested',
+      orgId: ctx.orgId,
+      runId: ctx.runId,
+      agentId: ctx.agentId,
+      motivo,
+      at: now.toISOString(),
+    });
+    return {
+      content: JSON.stringify({ status: 'waiting_human' }),
+      isError: false,
+    };
+  }
+
+  async function denyScreenApprovals(
+    orgId: string,
+    runId: string,
+    reason: string,
+  ) {
+    const text = SYSTEM_REASONS[reason] ?? reason;
+    const result = await db.transaction(async (tx) => {
+      await lockRun(tx, runId);
+      const rows = await tx
+        .update(schema.approvals)
+        .set({ status: 'denied', systemReason: text, decidedAt: clock() })
+        .where(
+          and(
+            eq(schema.approvals.orgId, orgId),
+            eq(schema.approvals.runId, runId),
+            eq(schema.approvals.status, 'pending'),
+            inArray(schema.approvals.toolName, DESKTOP_APPROVAL_TOOLS),
+          ),
+        )
+        .returning();
+      const runChange = rows.length ? await resumeIfReady(tx, runId) : null;
+      return { rows, runChange };
+    });
+    for (const row of result.rows) {
+      const dto = await approvalDTO(db, row);
+      await events.publish({
+        type: 'approval.updated',
+        orgId,
+        channelId: dto.channelId,
+        taskId: dto.taskId,
+        approval: dto,
+      });
+    }
+    if (result.runChange)
+      await events.publish({
+        type: 'run.updated',
+        orgId: result.runChange.orgId,
+        channelId: result.runChange.channelId,
+        runId: result.runChange.id,
+        ...(result.runChange.taskId ? { taskId: result.runChange.taskId } : {}),
+      });
+    return result.rows.length;
+  }
+
+  async function resolveHelp(input: {
+    orgId: string;
+    runId: string;
+    outcome: 'resolved' | 'cancelled';
+  }) {
+    const result = await db.transaction(async (tx) => {
+      await lockRun(tx, input.runId);
+      const [help] = await tx
+        .update(schema.runHumanHelp)
+        .set({ status: input.outcome, resolvedAt: clock() })
+        .where(
+          and(
+            eq(schema.runHumanHelp.orgId, input.orgId),
+            eq(schema.runHumanHelp.runId, input.runId),
+            eq(schema.runHumanHelp.status, 'pending'),
+          ),
+        )
+        .returning();
+      if (!help) return null;
+      let runChange: {
+        id: string;
+        orgId: string;
+        channelId: string | null;
+        taskId: string | null;
+      } | null = null;
+      if (input.outcome === 'resolved') {
+        const [updated] = await tx
+          .update(schema.agentRuns)
+          .set({
+            status: 'queued',
+            heartbeatAt: nextRunHeartbeat(clock),
+            turnSeq: sql`${schema.agentRuns.turnSeq} + 1`,
+          })
+          .where(
+            and(
+              eq(schema.agentRuns.id, input.runId),
+              eq(schema.agentRuns.status, 'waiting_human'),
+            ),
+          )
+          .returning({
+            turnSeq: schema.agentRuns.turnSeq,
+            orgId: schema.agentRuns.orgId,
+            channelId: schema.agentRuns.channelId,
+            taskId: schema.agentRuns.taskId,
+          });
+        if (updated) {
+          await queue.enqueue(tx, {
+            name: 'agent_run.execute',
+            payload: { runId: input.runId },
+            jobKey: `run:${input.runId}:${updated.turnSeq}`,
+            priority: 0,
+          });
+          runChange = {
+            id: input.runId,
+            orgId: updated.orgId,
+            channelId: updated.channelId,
+            taskId: updated.taskId,
+          };
+        }
+      }
+      return { help, runChange };
+    });
+    if (!result) return null;
+    await screenEvent(input.orgId, {
+      type: 'browser.help.resolved',
+      orgId: input.orgId,
+      runId: input.runId,
+      agentId: result.help.agentId,
+      outcome: input.outcome,
+    });
+    if (result.runChange)
+      await events.publish({
+        type: 'run.updated',
+        orgId: result.runChange.orgId,
+        channelId: result.runChange.channelId,
+        runId: result.runChange.id,
+        ...(result.runChange.taskId ? { taskId: result.runChange.taskId } : {}),
+      });
+    return result;
+  }
+
+  async function expireHelps() {
+    const now = clock();
+    const due = await db
+      .select()
+      .from(schema.runHumanHelp)
+      .where(
+        and(
+          eq(schema.runHumanHelp.status, 'pending'),
+          lte(schema.runHumanHelp.expiresAt, now),
+        ),
+      );
+    let count = 0;
+    for (const candidate of due) {
+      const result = await db.transaction(async (tx) => {
+        await lockRun(tx, candidate.runId);
+        const [help] = await tx
+          .update(schema.runHumanHelp)
+          .set({ status: 'timeout', resolvedAt: now })
+          .where(
+            and(
+              eq(schema.runHumanHelp.id, candidate.id),
+              eq(schema.runHumanHelp.status, 'pending'),
+            ),
+          )
+          .returning();
+        if (!help) return null;
+        const [run] = await tx
+          .update(schema.agentRuns)
+          .set({
+            status: 'failed',
+            errorCode: 'help_timeout',
+            errorMessage: 'Human help timed out after 30 minutes',
+            finishedAt: now,
+            heartbeatAt: nextRunHeartbeat(clock),
+          })
+          .where(
+            and(
+              eq(schema.agentRuns.id, candidate.runId),
+              inArray(schema.agentRuns.status, [
+                'queued',
+                'running',
+                'waiting_approval',
+                'waiting_input',
+                'waiting_agents',
+                'waiting_human',
+              ]),
+            ),
+          )
+          .returning({
+            orgId: schema.agentRuns.orgId,
+            channelId: schema.agentRuns.channelId,
+            taskId: schema.agentRuns.taskId,
+          });
+        const publisher = run ? await closeRun(tx, candidate.runId) : null;
+        return { help, run, publisher };
+      });
+      if (!result) continue;
+      count++;
+      await screenEvent(candidate.orgId, {
+        type: 'browser.help.resolved',
+        orgId: candidate.orgId,
+        runId: candidate.runId,
+        agentId: candidate.agentId,
+        outcome: 'timeout',
+      });
+      await result.publisher?.();
+      if (result.run)
+        await events.publish({
+          type: 'run.updated',
+          orgId: result.run.orgId,
+          channelId: result.run.channelId,
+          runId: candidate.runId,
+          ...(result.run.taskId ? { taskId: result.run.taskId } : {}),
+        });
+    }
+    return count;
+  }
+
   async function decideApproval(input: {
     orgId: string;
     approvalId: string;
     memberId: string;
     decision: 'approve' | 'deny';
     rememberRule?: string;
+    validity?: Validity;
   }) {
     if (!['approve', 'deny'].includes(input.decision))
       throw new GatewayError('ValidationError', 'Invalid decision');
@@ -4148,20 +4945,28 @@ export function createToolGateway(deps: {
                 ),
               )
           : [];
+      const ownerOnly = row.deciderScope === 'owner';
       const canDecide =
         member &&
-        (row.toolName === 'add_rule'
-          ? Boolean(channelVisibility)
-          : member.role === 'owner' ||
-            trigger?.authorMemberId === member.id ||
-            Boolean(
-              run?.taskId &&
-                (await memberCanSeeTask(tx, input.orgId, member.id, run.taskId)),
-            ));
+        (ownerOnly
+          ? member.role === 'owner'
+          : row.toolName === 'add_rule'
+            ? Boolean(channelVisibility)
+            : member.role === 'owner' ||
+              trigger?.authorMemberId === member.id ||
+              Boolean(
+                run?.taskId &&
+                  (await memberCanSeeTask(
+                    tx,
+                    input.orgId,
+                    member.id,
+                    run.taskId,
+                  )),
+              ));
       if (!canDecide)
         throw new GatewayError(
           'Forbidden',
-          'Member cannot decide this approval',
+          ownerOnly ? 'not_owner' : 'Member cannot decide this approval',
         );
       if (row.status === 'expired') {
         throw new GatewayError('Conflict', 'expired');
@@ -4170,12 +4975,107 @@ export function createToolGateway(deps: {
         throw new GatewayError('Conflict', 'already_decided');
       if (row.expiresAt.getTime() <= clock().getTime())
         throw new GatewayError('Conflict', 'expired');
+      const isScreenTool = (SCREEN_APPROVAL_TOOLS as readonly string[]).includes(
+        row.toolName,
+      );
+      if (isScreenTool && input.rememberRule !== undefined)
+        throw new GatewayError(
+          'ValidationError',
+          'Desktop and browser approvals cannot save a rule',
+        );
+      const needsValidity =
+        row.toolName === 'desktop_session' && input.decision === 'approve';
+      if (
+        needsValidity
+          ? !['15m', '1h', 'run'].includes(String(input.validity))
+          : input.validity !== undefined
+      )
+        throw new GatewayError(
+          'ValidationError',
+          needsValidity
+            ? 'validity is required when approving a desktop session'
+            : 'validity only applies when approving a desktop session',
+        );
+      let desktopConflict: string | null = null;
+      let desktopSession: Awaited<
+        ReturnType<typeof createDesktopSessionTx>
+      > | null = null;
+      if (
+        input.decision === 'approve' &&
+        DESKTOP_APPROVAL_TOOLS.includes(row.toolName)
+      ) {
+        const [agent] = await tx
+          .select()
+          .from(schema.agents)
+          .where(
+            and(
+              eq(schema.agents.id, row.agentId),
+              eq(schema.agents.orgId, row.orgId),
+            ),
+          );
+        const machine = agent?.desktopEnabled
+          ? await machineForAgent(tx, row.orgId, agent.machineId)
+          : null;
+        if (!agent?.desktopEnabled || !machine)
+          desktopConflict = 'desktop_disabled';
+        else if (
+          !desktopReady(machine.capabilities as MachineCapabilities | null)
+        )
+          desktopConflict = 'desktop_permissions_missing';
+        else if (needsValidity) {
+          try {
+            desktopSession = await createDesktopSessionTx(
+              tx,
+              {
+                orgId: row.orgId,
+                runId: row.runId,
+                agentId: row.agentId,
+                machineId: machine.id,
+                approvalId: row.id,
+                validity: input.validity as Validity,
+                taskId: run?.taskId ?? null,
+              },
+              clock(),
+            );
+          } catch (error) {
+            if (!(error instanceof ScreenError)) throw error;
+            desktopConflict = error.code;
+          }
+        }
+      }
+      if (desktopConflict) {
+        const [denied] = await tx
+          .update(schema.approvals)
+          .set({
+            status: 'denied',
+            decidedByMemberId: input.memberId,
+            decidedAt: clock(),
+            systemReason: SYSTEM_REASONS[desktopConflict] ?? desktopConflict,
+          })
+          .where(
+            and(
+              eq(schema.approvals.id, row.id),
+              eq(schema.approvals.status, 'pending'),
+            ),
+          )
+          .returning();
+        const runChange = await resumeIfReady(tx, row.runId);
+        return {
+          row: denied ?? row,
+          runChange,
+          agentId: run?.agentId,
+          ruleId: undefined,
+          conflict: desktopConflict,
+          desktopSession: null,
+        };
+      }
       const [updated] = await tx
         .update(schema.approvals)
         .set({
           status: input.decision === 'approve' ? 'approved' : 'denied',
           decidedByMemberId: input.memberId,
           decidedAt: clock(),
+          ...(needsValidity ? { validity: input.validity as Validity } : {}),
         })
         .where(
           and(
@@ -4269,7 +5169,14 @@ export function createToolGateway(deps: {
         });
       }
       const runChange = await resumeIfReady(tx, row.runId);
-      return { row: updated, runChange, agentId: run?.agentId, ruleId };
+      return {
+        row: updated,
+        runChange,
+        agentId: run?.agentId,
+        ruleId,
+        conflict: null as string | null,
+        desktopSession,
+      };
     });
     const dto = await approvalDTO(db, result.row);
     await events.publish({
@@ -4294,6 +5201,18 @@ export function createToolGateway(deps: {
         runId: result.runChange.id,
         ...(result.runChange.taskId ? { taskId: result.runChange.taskId } : {}),
       });
+    if (result.desktopSession?.created)
+      await screenEvent(input.orgId, {
+        type: 'desktop.session.started',
+        orgId: input.orgId,
+        runId: result.row.runId,
+        agentId: result.row.agentId,
+        sessionId: result.desktopSession.row.id,
+        ...(result.desktopSession.row.expiresAt
+          ? { expiresAt: result.desktopSession.row.expiresAt.toISOString() }
+          : {}),
+      });
+    if (result.conflict) throw new GatewayError('Conflict', result.conflict);
     return dto;
   }
 
@@ -4519,13 +5438,39 @@ export function createToolGateway(deps: {
     if (!run || !['done', 'failed', 'canceled'].includes(run.status))
       return async () => {};
     clearCLIGrants(runId);
-    const approvals = await tx
+    const deniedDesktop = await tx
+      .update(schema.approvals)
+      .set({
+        status: 'denied',
+        systemReason: SYSTEM_REASONS.run_ended ?? null,
+        decidedAt: clock(),
+      })
+      .where(
+        and(
+          eq(schema.approvals.runId, runId),
+          eq(schema.approvals.status, 'pending'),
+          inArray(schema.approvals.toolName, DESKTOP_APPROVAL_TOOLS),
+        ),
+      )
+      .returning();
+    const expiredOthers = await tx
       .update(schema.approvals)
       .set({ status: 'expired' })
       .where(
         and(
           eq(schema.approvals.runId, runId),
           eq(schema.approvals.status, 'pending'),
+        ),
+      )
+      .returning();
+    const approvals = [...deniedDesktop, ...expiredOthers];
+    const cancelledHelp = await tx
+      .update(schema.runHumanHelp)
+      .set({ status: 'cancelled', resolvedAt: clock() })
+      .where(
+        and(
+          eq(schema.runHumanHelp.runId, runId),
+          eq(schema.runHumanHelp.status, 'pending'),
         ),
       )
       .returning();
@@ -4579,6 +5524,11 @@ export function createToolGateway(deps: {
       canceledChildren.push(child);
     }
     return async () => {
+      try {
+        await deps.endRunSessions?.(run.orgId, runId, 'run_ended');
+      } catch {
+        /* a varredura de 30 s encerra o que sobrar */
+      }
       for (const row of approvals) {
         const approval = await approvalDTO(db, row);
         await events.publish({
@@ -4599,6 +5549,14 @@ export function createToolGateway(deps: {
           question,
         });
       }
+      for (const help of cancelledHelp)
+        await screenEvent(help.orgId, {
+          type: 'browser.help.resolved',
+          orgId: help.orgId,
+          runId: help.runId,
+          agentId: help.agentId,
+          outcome: 'cancelled',
+        });
       for (const publish of childPublishers) await publish();
       for (const child of canceledChildren)
         await events.publish({
@@ -4621,5 +5579,8 @@ export function createToolGateway(deps: {
     answerQuestion,
     expirePending,
     closeRun,
+    denyScreenApprovals,
+    resolveHelp,
+    expireHelps,
   };
 }

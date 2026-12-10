@@ -46,20 +46,25 @@ type Socket = {
   close(code?: number, reason?: string): void;
 };
 type Connection = { socket: Socket; userId: string; orgId: string };
+const MAX_EARLY_SCREEN_RUN_ID_LENGTH = 256;
 
 export function createBrowserRealtime({
   db,
   auth,
   engine,
   eventBus = createMemoryEventBus(),
+  screen,
 }: {
   db: Db;
   auth: Auth;
   engine: BrowserEngine;
   eventBus?: EventBus;
+  /** Relay de tela (passo 10): liga `screen:<runId>` ao WebSocket do navegador. */
+  screen?: import('../screen/relay').ScreenRelay;
 }) {
   const sockets = new Set<Connection>();
   const pending = new Set<Socket>();
+  const earlyScreenSubscriptions = new Map<Socket, string[]>();
   const channelQueues = new Map<string, Promise<void>>();
 
   const enqueue = (channelId: string, deliver: () => Promise<void>) => {
@@ -639,6 +644,56 @@ export function createBrowserRealtime({
         );
         return;
       }
+      if (reference.type === 'screen.event') {
+        const event = reference.event;
+        const payload = JSON.stringify(event);
+        if (
+          event.type === 'desktop.session.started' ||
+          event.type === 'desktop.session.ended' ||
+          event.type === 'screen.permissions.changed' ||
+          event.type === 'browser.profile.reset'
+        ) {
+          await enqueue(`org:${reference.orgId}`, async () => {
+            for (const connection of sockets) {
+              if (connection.orgId !== reference.orgId) continue;
+              try {
+                connection.socket.send(payload);
+              } catch {
+                /* continue with peers */
+              }
+            }
+          });
+          return;
+        }
+        if ('runId' in event) {
+          const [run] = await db
+            .select({
+              channelId: schema.agentRuns.channelId,
+              taskId: schema.agentRuns.taskId,
+            })
+            .from(schema.agentRuns)
+            .where(eq(schema.agentRuns.id, event.runId));
+          if (!run) return;
+          const serialize = async () => payload;
+          if (run.taskId) {
+            const taskId = run.taskId;
+            await enqueue(`task:${taskId}`, () =>
+              sendToTaskAndChannel(
+                reference.orgId,
+                taskId,
+                run.channelId,
+                serialize,
+              ),
+            );
+          } else if (run.channelId) {
+            const channelId = run.channelId;
+            await enqueue(channelId, () =>
+              sendToChannel(reference.orgId, channelId, serialize),
+            );
+          }
+        }
+        return;
+      }
       if (reference.type === 'agent.activity') {
         await enqueue(`org:${reference.orgId}`, async () =>
           (async () => {
@@ -859,6 +914,8 @@ export function createBrowserRealtime({
         return;
       }
       if (!('channelId' in reference) || !reference.channelId) return;
+      if (reference.type === 'channel.members')
+        await screen?.invalidateOrganization(reference.orgId);
       const channelId = reference.channelId;
       await enqueue(channelId, async () => {
         await sendToChannel(reference.orgId, channelId, async () => {
@@ -1012,6 +1069,41 @@ export function createBrowserRealtime({
     sockets.add({ socket, userId: session.user.id, orgId });
   };
 
+  const subscribeScreen = async (
+    socket: Socket,
+    connection: Connection,
+    runId: string,
+  ) => {
+    if (!screen) return;
+    const [member] = await db
+      .select({ id: schema.members.id })
+      .from(schema.members)
+      .where(
+        and(
+          eq(schema.members.orgId, connection.orgId),
+          eq(schema.members.userId, connection.userId),
+        ),
+      );
+    if (!member || !sockets.has(connection)) return;
+    const result = await screen.subscribe({
+      orgId: connection.orgId,
+      runId,
+      memberId: member.id,
+      socket,
+    });
+    try {
+      socket.send(
+        JSON.stringify({
+          type: 'screen.subscribed',
+          runId,
+          ...(result.ok ? { ok: true } : { ok: false, code: result.code }),
+        }),
+      );
+    } catch {
+      /* socket fechado */
+    }
+  };
+
   return {
     eventBus,
     ready,
@@ -1019,14 +1111,102 @@ export function createBrowserRealtime({
       pending.add(socket);
       try {
         await openInner(socket, request);
+        const runIds = earlyScreenSubscriptions.get(socket);
+        earlyScreenSubscriptions.delete(socket);
+        const connection = [...sockets].find((item) => item.socket === socket);
+        if (runIds && connection)
+          for (const runId of runIds)
+            await subscribeScreen(socket, connection, runId);
       } catch {
         if (pending.has(socket)) socket.close(1011, 'internal error');
       } finally {
         pending.delete(socket);
+        earlyScreenSubscriptions.delete(socket);
       }
     },
-    message(_socket: Socket, _message: string | ArrayBuffer | Uint8Array) {},
+    async message(socket: Socket, message: string | ArrayBuffer | Uint8Array) {
+      if (!screen) return;
+      let value: Record<string, unknown>;
+      try {
+        const text =
+          typeof message === 'string'
+            ? message
+            : new TextDecoder().decode(message);
+        if (text.length > 16 * 1024) return;
+        value = JSON.parse(text) as Record<string, unknown>;
+      } catch {
+        return; // nunca registra o corpo (pode carregar teclas)
+      }
+      if (
+        !value ||
+        typeof value !== 'object' ||
+        typeof value.runId !== 'string'
+      )
+        return;
+      const connection = [...sockets].find((item) => item.socket === socket);
+      if (!connection) {
+        // Bun can deliver the first client frame before the async auth in `open` finishes.
+        // The web client subscribes immediately on open, so retain this small, non-sensitive intent.
+        if (pending.has(socket) && value.type === 'screen.subscribe') {
+          const runIds = earlyScreenSubscriptions.get(socket) ?? [];
+          if (
+            value.runId.length <= MAX_EARLY_SCREEN_RUN_ID_LENGTH &&
+            runIds.length < 8 &&
+            !runIds.includes(value.runId)
+          )
+            earlyScreenSubscriptions.set(socket, [...runIds, value.runId]);
+        }
+        return;
+      }
+      if (value.type === 'screen.subscribe') {
+        await subscribeScreen(socket, connection, value.runId);
+        return;
+      }
+      const [member] = await db
+        .select({ id: schema.members.id })
+        .from(schema.members)
+        .where(
+          and(
+            eq(schema.members.orgId, connection.orgId),
+            eq(schema.members.userId, connection.userId),
+          ),
+        );
+      if (!member) return;
+      const reply = (payload: Record<string, unknown>) => {
+        try {
+          socket.send(JSON.stringify(payload));
+        } catch {
+          /* socket fechado */
+        }
+      };
+      if (value.type === 'screen.unsubscribe') {
+        screen.unsubscribe(socket);
+      } else if (
+        value.type === 'screen.input' &&
+        typeof value.sessionId === 'string' &&
+        value.input &&
+        typeof value.input === 'object'
+      ) {
+        try {
+          await screen.input({
+            orgId: connection.orgId,
+            runId: value.runId,
+            sessionId: value.sessionId,
+            memberId: member.id,
+            input: value.input as Record<string, unknown>,
+          });
+        } catch (error) {
+          reply({
+            type: 'screen.input.rejected',
+            runId: value.runId,
+            code: (error as { code?: string }).code ?? 'invalid_input',
+          });
+        }
+      }
+    },
     close(socket: Socket) {
+      screen?.socketClosed(socket);
+      earlyScreenSubscriptions.delete(socket);
       pending.delete(socket);
       for (const connection of sockets)
         if (connection.socket === socket) sockets.delete(connection);
@@ -1086,6 +1266,7 @@ export function createBrowserRealtime({
       }
       sockets.clear();
       pending.clear();
+      earlyScreenSubscriptions.clear();
     },
   };
 }

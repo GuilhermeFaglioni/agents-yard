@@ -135,8 +135,8 @@ Detalhe: onde uma biblioteca open source madura resolve, usamos em vez de escrev
 | UI | shadcn/ui + Tailwind | avaliar |
 | PWA | `vite-plugin-pwa` | decidido |
 | Editor de mensagem | Tiptap | avaliar |
-| Navegador do agente | Playwright | avaliar |
-| Desktop do agente (ver ao vivo) | noVNC | avaliar |
+| Navegador do agente | playwright-go (driver embutido) + Chromium instalado por `runner browser-install` | decidido (passo 10) |
+| Desktop do agente (ver ao vivo) | macOS nativo: CoreGraphics/AppKit via cgo e `/usr/sbin/screencapture` para a imagem | decidido (passo 10) |
 | WebSocket no Go | `coder/websocket` | avaliar |
 
 A avaliação de cada "avaliar" vira um ADR curto quando chegarmos na peça.

@@ -154,6 +154,11 @@ export type EventReference =
       type: 'cli_tool.updated' | 'cli_tool.deleted';
       orgId: string;
       cliToolId: string;
+    }
+  | {
+      type: 'screen.event';
+      orgId: string;
+      event: import('@agents-yard/engine').ScreenEvent;
     };
 export interface EventBus {
   publish(reference: EventReference): Promise<void>;

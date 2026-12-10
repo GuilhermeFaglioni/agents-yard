@@ -81,6 +81,15 @@ it('R5: DTOs carregam o motivo da execução e a raiz da cadeia', async () => {
         hop: 0,
         sentByTaskId: 'task-dto',
       },
+      {
+        id: 'message-member-dto',
+        orgId: 'org-dto',
+        channelId: 'channel-dto',
+        authorKind: 'member',
+        authorMemberId: 'member-dto',
+        body: 'Member message',
+        hop: 0,
+      },
     ]);
     await db.insert(schema.agentRuns).values({
       id: 'parent-run-dto',
@@ -121,6 +130,37 @@ it('R5: DTOs carregam o motivo da execução e a raiz da cadeia', async () => {
       reason: 'handoff',
       parentRunId: 'parent-run-dto',
       task: 'Revise o resumo',
+      startedByMemberId: null,
+    });
+
+    await db.insert(schema.agentRuns).values({
+      id: 'member-run-dto',
+      orgId: 'org-dto',
+      agentId: 'agent-dto',
+      channelId: 'channel-dto',
+      triggerMessageId: 'message-member-dto',
+      status: 'queued',
+      hop: 0,
+      transcript: { version: 1, turns: [] },
+    });
+    expect(await loadRun(db, 'member-run-dto')).toMatchObject({
+      startedByMemberId: 'member-dto',
+    });
+
+    await db.insert(schema.agentRuns).values({
+      id: 'task-run-dto',
+      orgId: 'org-dto',
+      agentId: 'agent-dto',
+      channelId: 'channel-dto',
+      triggerMessageId: 'message-root-dto',
+      taskId: 'task-dto',
+      reason: 'task',
+      status: 'queued',
+      hop: 0,
+      transcript: { version: 1, turns: [] },
+    });
+    expect(await loadRun(db, 'task-run-dto')).toMatchObject({
+      startedByMemberId: 'member-dto',
     });
   } finally {
     await db.$client.close();

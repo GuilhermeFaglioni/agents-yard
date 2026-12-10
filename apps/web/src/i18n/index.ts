@@ -9,6 +9,7 @@ import { passo8settings } from './passo8settings';
 import { passo9 } from './passo9';
 import { passo9routines } from './passo9routines';
 import { passo9timezone } from './passo9timezone';
+import { passo10 } from './passo10';
 import { passo716 } from './passo716';
 
 void i18n.init({
@@ -29,6 +30,7 @@ void i18n.init({
         ...passo8settings['pt-BR'],
         ...passo8catalog['pt-BR'],
         ...passo9['pt-BR'],
+        ...passo10['pt-BR'],
         ...passo9routines['pt-BR'],
         ...passo9timezone['pt-BR'],
         title: 'Agents Yard',
@@ -272,6 +274,7 @@ void i18n.init({
         ...passo8settings['en-US'],
         ...passo8catalog['en-US'],
         ...passo9['en-US'],
+        ...passo10['en-US'],
         ...passo9routines['en-US'],
         ...passo9timezone['en-US'],
         title: 'Agents Yard',

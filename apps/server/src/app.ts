@@ -60,6 +60,7 @@ import { z } from 'zod';
 import type { createAuth } from './auth';
 import type { FileOperation } from './machines/hub';
 import { MachineFileError } from './machines/hub';
+import { registerScreenRoutes, type ScreenRouteDeps } from './screen-routes';
 import type { EventBus, EventReference } from './realtime/events';
 import { decryptSecret, encryptSecret, secretNames } from './secrets';
 import { importSkillDirectory, importSkillZip } from './skills/import';
@@ -702,6 +703,40 @@ const ruleTextInput = z
     message: 'Rule text must be at most 500 characters',
   });
 
+async function cleanupDeletedAgentScreens(
+  screen: ScreenRouteDeps,
+  db: Db,
+  orgId: string,
+  agentId: string,
+  machineId: string | null,
+) {
+  const { service, hub, gateway } = screen;
+  // `screen.stop` e o relay saem do `onEnded` do serviço.
+  await service.endAgentSessions(
+    orgId,
+    agentId,
+    ['browser', 'desktop'],
+    'disabled',
+  );
+  const pending = await db
+    .select({ runId: schema.approvals.runId })
+    .from(schema.approvals)
+    .where(
+      and(
+        eq(schema.approvals.orgId, orgId),
+        eq(schema.approvals.agentId, agentId),
+        eq(schema.approvals.status, 'pending'),
+        inArray(schema.approvals.toolName, ['desktop_session', 'desktop_dangerous']),
+      ),
+    );
+  for (const runId of new Set(pending.map((p) => p.runId)))
+    await gateway.denyScreenApprovals(orgId, runId, 'disabled');
+  if (!machineId) return;
+  const result = await hub.deleteBrowserProfile(machineId, agentId);
+  if (!result.ok && screen.rememberProfileDeletion)
+    await screen.rememberProfileDeletion(orgId, machineId, agentId);
+}
+
 export function createApp({
   db,
   auth,
@@ -709,8 +744,10 @@ export function createApp({
   eventBus,
   fileOperation,
   cliCheck,
+  screen,
   trustedOrigins,
 }: {
+  screen?: ScreenRouteDeps;
   db: Db;
   auth: Auth;
   engine: Engine;
@@ -1270,7 +1307,9 @@ export function createApp({
     if (error instanceof GatewayError) {
       const code =
         error.code === 'Forbidden'
-          ? 'not_allowed'
+          ? error.message === 'not_owner'
+            ? 'not_owner'
+            : 'not_allowed'
           : error.code === 'NotFound'
             ? 'not_found'
             : error.code === 'ValidationError'
@@ -1468,7 +1507,28 @@ export function createApp({
   app.delete('/api/orgs/:orgId/agents/:agentId', async (c) => {
     const orgId = c.req.param('orgId');
     await requireOwner(orgId, c.get('session').user.id);
+    const doomed = screen
+      ? (
+          await db
+            .select({ machineId: schema.agents.machineId })
+            .from(schema.agents)
+            .where(
+              and(
+                eq(schema.agents.id, c.req.param('agentId')),
+                eq(schema.agents.orgId, orgId),
+              ),
+            )
+        )[0]
+      : undefined;
     const result = await engine.deleteAgent(orgId, c.req.param('agentId'));
+    if (screen)
+      await cleanupDeletedAgentScreens(
+        screen,
+        db,
+        orgId,
+        c.req.param('agentId'),
+        doomed?.machineId ?? null,
+      );
     await publishTeamEvent({
       type: 'agent.deleted',
       orgId,
@@ -1897,6 +1957,158 @@ export function createApp({
     ]);
     return c.json({ task, events, ...activity });
   });
+  const VISIBLE_STEP_KINDS = [
+    'tool_call',
+    'tool_result',
+    'delegate',
+    'message_sent',
+    'message',
+    'memory_updated',
+    'team_memory_updated',
+    'skill_used',
+    'screenshot',
+  ] as const;
+  const VISIBLE_STEP_KIND_SET = new Set<string>(VISIBLE_STEP_KINDS);
+
+  const resolveControlledDesktopRuns = async (
+    orgId: string,
+    member: { id: string; role: string },
+    runById: Map<string, { startedByMemberId: string | null }>,
+    rows: Array<typeof schema.agentRunSteps.$inferSelect>,
+  ): Promise<Set<string>> => {
+    const controlled = new Set<string>();
+    if (member.role === 'owner' || !screen) return controlled;
+    const candidateRunIds = new Set<string>();
+    for (const row of rows) {
+      if (row.kind !== 'screenshot') continue;
+      const data =
+        row.data && typeof row.data === 'object'
+          ? (row.data as Record<string, unknown>)
+          : {};
+      if (data.kind !== 'desktop') continue;
+      if (runById.get(row.runId)?.startedByMemberId === member.id) continue;
+      candidateRunIds.add(row.runId);
+    }
+    for (const runId of candidateRunIds) {
+      const desktop = (await screen.service.listActive(orgId, runId)).find(
+        (s) => s.kind === 'desktop',
+      );
+      if (desktop && screen.relay.controllerOf(desktop.id) === member.id)
+        controlled.add(runId);
+    }
+    return controlled;
+  };
+
+  const formatVisibleStep = (
+    row: typeof schema.agentRunSteps.$inferSelect,
+    ids: { channelId: string | null; taskId?: string | null },
+    run: { startedByMemberId: string | null } | undefined,
+    member: { id: string; role: string },
+    controlledDesktopRuns: Set<string>,
+  ) => {
+    const data =
+      row.data && typeof row.data === 'object'
+        ? (row.data as Record<string, unknown>)
+        : {};
+    const isFinalMessage =
+      row.kind === 'message' && typeof data.text === 'string';
+    if (row.kind === 'message' && !isFinalMessage) return null;
+    const isMessageSent = row.kind === 'message_sent';
+    const isScreenshot = row.kind === 'screenshot';
+    const name = typeof data.name === 'string' ? data.name : null;
+    const to = typeof data.to === 'string' ? data.to : null;
+    const summary =
+      row.kind === 'memory_updated'
+        ? 'Atualizou a memória do agente'
+        : row.kind === 'team_memory_updated'
+          ? 'Atualizou a memória do time'
+          : row.kind === 'skill_used'
+            ? `Usou a skill ${String(data.name ?? '')}`
+            : row.kind === 'delegate'
+              ? `Delegou a @${String(data.agent ?? 'agente')}: ${String(data.task ?? '')}`
+              : isMessageSent
+                ? `Enviou para ${to ?? 'destino'}`
+                : isFinalMessage
+                  ? String(data.text)
+                  : isScreenshot
+                    ? data.kind === 'desktop'
+                      ? 'Captura do desktop'
+                      : 'Captura do navegador'
+                    : formatStepSummary({
+                        kind: row.kind as 'tool_call' | 'tool_result',
+                        name,
+                        input: data.input,
+                        output: data.output,
+                      });
+    const isDesktopScreenshot = isScreenshot && data.kind === 'desktop';
+    const canSeeDesktop =
+      !isDesktopScreenshot ||
+      member.role === 'owner' ||
+      run?.startedByMemberId === member.id ||
+      controlledDesktopRuns.has(row.runId);
+    const hidden = isDesktopScreenshot && !canSeeDesktop;
+    return {
+      runId: row.runId,
+      channelId: ids.channelId,
+      ...(ids.taskId !== undefined ? { taskId: ids.taskId } : {}),
+      seq: row.seq,
+      kind: isFinalMessage ? 'final' : (row.kind as StepDTO['kind']),
+      ...(['memory_updated', 'team_memory_updated', 'skill_used'].includes(
+        row.kind,
+      ) || isScreenshot
+        ? { data }
+        : {}),
+      ...(isScreenshot
+        ? {
+            evidenceId: hidden ? null : (row.evidenceId ?? null),
+            ...(hidden ? { hidden: true } : {}),
+          }
+        : {}),
+      toolUseId:
+        [
+          'delegate',
+          'memory_updated',
+          'team_memory_updated',
+          'skill_used',
+          'screenshot',
+        ].includes(row.kind) ||
+        isMessageSent ||
+        isFinalMessage
+          ? null
+          : String(data.toolUseId ?? ''),
+      name: isScreenshot
+        ? 'screenshot'
+        : isMessageSent
+          ? null
+          : isFinalMessage
+            ? 'final'
+            : name,
+      agent:
+        row.kind === 'delegate' && typeof data.agent === 'string'
+          ? data.agent
+          : null,
+      task:
+        row.kind === 'delegate' && typeof data.task === 'string'
+          ? data.task
+          : null,
+      ...(isMessageSent && to ? { to } : {}),
+      ...(isMessageSent && typeof data.channelId === 'string'
+        ? { targetChannelId: data.channelId }
+        : {}),
+      ...(isMessageSent && typeof data.messageId === 'string'
+        ? { messageId: data.messageId }
+        : {}),
+      summary,
+      ok:
+        isFinalMessage || isScreenshot
+          ? true
+          : typeof data.ok === 'boolean'
+            ? data.ok
+            : null,
+      createdAt: row.createdAt.toISOString(),
+    };
+  };
+
   app.get('/api/orgs/:orgId/tasks/:taskId/runs', async (c) => {
     const orgId = c.req.param('orgId');
     const taskId = c.req.param('taskId');
@@ -1923,97 +2135,27 @@ export function createApp({
       : [];
     const stepsByRun = new Map<string, StepDTO[]>();
     const runById = new Map(runs.map((run) => [run.id, run]));
-    const visibleStepKinds = new Set([
-      'tool_call',
-      'tool_result',
-      'delegate',
-      'message_sent',
-      'message',
-      'memory_updated',
-      'team_memory_updated',
-      'skill_used',
-    ]);
+    const controlledDesktopRuns = await resolveControlledDesktopRuns(
+      orgId,
+      member,
+      runById,
+      rows,
+    );
     for (const row of rows) {
-      if (!visibleStepKinds.has(row.kind)) continue;
+      if (!VISIBLE_STEP_KIND_SET.has(row.kind)) continue;
       const steps = stepsByRun.get(row.runId) ?? [];
       if (steps.length >= 50) continue;
       const run = runById.get(row.runId);
       if (!run) continue;
-      const data =
-        row.data && typeof row.data === 'object'
-          ? (row.data as Record<string, unknown>)
-          : {};
-      const isFinalMessage =
-        row.kind === 'message' && typeof data.text === 'string';
-      if (row.kind === 'message' && !isFinalMessage) continue;
-      const isMessageSent = row.kind === 'message_sent';
-      const name = typeof data.name === 'string' ? data.name : null;
-      const to = typeof data.to === 'string' ? data.to : null;
-      const summary =
-        row.kind === 'memory_updated'
-          ? 'Atualizou a memória do agente'
-          : row.kind === 'team_memory_updated'
-            ? 'Atualizou a memória do time'
-            : row.kind === 'skill_used'
-              ? `Usou a skill ${String(data.name ?? '')}`
-              : row.kind === 'delegate'
-                ? `Delegou a @${String(data.agent ?? 'agente')}: ${String(data.task ?? '')}`
-                : isMessageSent
-                  ? `Enviou para ${to ?? 'destino'}`
-                  : isFinalMessage
-                    ? String(data.text)
-                    : formatStepSummary({
-                        kind: row.kind as 'tool_call' | 'tool_result',
-                        name,
-                        input: data.input,
-                        output: data.output,
-                      });
-      steps.push({
-        runId: row.runId,
-        channelId: run.channelId,
-        taskId: run.taskId,
-        seq: row.seq,
-        kind: isFinalMessage ? 'final' : (row.kind as StepDTO['kind']),
-        ...(['memory_updated', 'team_memory_updated', 'skill_used'].includes(
-          row.kind,
-        )
-          ? { data }
-          : {}),
-        toolUseId:
-          [
-            'delegate',
-            'memory_updated',
-            'team_memory_updated',
-            'skill_used',
-          ].includes(row.kind) ||
-          isMessageSent ||
-          isFinalMessage
-            ? null
-            : String(data.toolUseId ?? ''),
-        name: isMessageSent ? null : isFinalMessage ? 'final' : name,
-        agent:
-          row.kind === 'delegate' && typeof data.agent === 'string'
-            ? data.agent
-            : null,
-        task:
-          row.kind === 'delegate' && typeof data.task === 'string'
-            ? data.task
-            : null,
-        ...(isMessageSent && to ? { to } : {}),
-        ...(isMessageSent && typeof data.channelId === 'string'
-          ? { targetChannelId: data.channelId }
-          : {}),
-        ...(isMessageSent && typeof data.messageId === 'string'
-          ? { messageId: data.messageId }
-          : {}),
-        summary,
-        ok: isFinalMessage
-          ? true
-          : typeof data.ok === 'boolean'
-            ? data.ok
-            : null,
-        createdAt: row.createdAt.toISOString(),
-      });
+      const step = formatVisibleStep(
+        row,
+        { channelId: run.channelId, taskId: run.taskId },
+        run,
+        member,
+        controlledDesktopRuns,
+      );
+      if (!step) continue;
+      steps.push(step as StepDTO);
       stepsByRun.set(row.runId, steps);
     }
     const response: TaskRunsDTO = {
@@ -2229,7 +2371,7 @@ export function createApp({
     const orgId = c.req.param('orgId');
     const channelId = c.req.param('channelId');
     const session = c.get('session');
-    await requireChannel(orgId, channelId, session.user.id);
+    const { member } = await requireChannel(orgId, channelId, session.user.id);
     const query = z
       .object({
         before: z.string().min(1).optional(),
@@ -2288,6 +2430,7 @@ export function createApp({
             'waiting_approval',
             'waiting_input',
             'waiting_agents',
+            'waiting_human',
           ]),
           isNotNull(schema.agentRuns.taskId),
         ),
@@ -2379,16 +2522,7 @@ export function createApp({
               .where(
                 and(
                   inArray(schema.agentRunSteps.runId, runIds),
-                  inArray(schema.agentRunSteps.kind, [
-                    'tool_call',
-                    'tool_result',
-                    'delegate',
-                    'message_sent',
-                    'message',
-                    'memory_updated',
-                    'team_memory_updated',
-                    'skill_used',
-                  ]),
+                  inArray(schema.agentRunSteps.kind, [...VISIBLE_STEP_KINDS]),
                 ),
               ),
             db
@@ -2440,94 +2574,31 @@ export function createApp({
           .where(
             and(
               inArray(schema.agentRunSteps.runId, visibleRunIds),
-              inArray(schema.agentRunSteps.kind, [
-                'tool_call',
-                'tool_result',
-                'delegate',
-                'message_sent',
-                'message',
-                'memory_updated',
-                'team_memory_updated',
-                'skill_used',
-              ]),
+              inArray(schema.agentRunSteps.kind, [...VISIBLE_STEP_KINDS]),
             ),
           )
           .orderBy(schema.agentRunSteps.runId, schema.agentRunSteps.seq)
       : [];
+    const visibleRunById = new Map(visibleRuns.map((run) => [run.id, run]));
+    const controlledDesktopRuns = await resolveControlledDesktopRuns(
+      orgId,
+      member,
+      visibleRunById,
+      stepRows,
+    );
     const steps = stepRows.reduce((acc, row) => {
       const list = acc.get(row.runId) ?? [];
       if (list.length < 50) {
-        const data = row.data as Record<string, unknown>;
-        const isFinalMessage =
-          row.kind === 'message' && typeof data.text === 'string';
-        if (row.kind === 'message' && !isFinalMessage) return acc;
-        const name = typeof data.name === 'string' ? data.name : null;
-        const isMessageSent = row.kind === 'message_sent';
-        const to = typeof data.to === 'string' ? data.to : null;
-        const summary =
-          row.kind === 'memory_updated'
-            ? 'Atualizou a memória do agente'
-            : row.kind === 'team_memory_updated'
-              ? 'Atualizou a memória do time'
-              : row.kind === 'skill_used'
-                ? `Usou a skill ${String(data.name ?? '')}`
-                : row.kind === 'delegate'
-                  ? `Delegou a @${String(data.agent ?? 'agente')}: ${String(data.task ?? '')}`
-                  : isMessageSent
-                    ? `Enviou para ${to ?? 'destino'}`
-                    : isFinalMessage
-                      ? String(data.text)
-                      : formatStepSummary({
-                          kind: row.kind as 'tool_call' | 'tool_result',
-                          name,
-                          input: data.input,
-                          output: data.output,
-                        });
-        list.push({
-          runId: row.runId,
-          channelId,
-          seq: row.seq,
-          kind: isFinalMessage ? 'final' : row.kind,
-          ...(['memory_updated', 'team_memory_updated', 'skill_used'].includes(
-            row.kind,
-          )
-            ? { data }
-            : {}),
-          toolUseId:
-            [
-              'delegate',
-              'memory_updated',
-              'team_memory_updated',
-              'skill_used',
-            ].includes(row.kind) ||
-            isMessageSent ||
-            isFinalMessage
-              ? null
-              : String(data.toolUseId ?? ''),
-          name: isMessageSent ? null : isFinalMessage ? 'final' : name,
-          agent:
-            row.kind === 'delegate' && typeof data.agent === 'string'
-              ? data.agent
-              : null,
-          task:
-            row.kind === 'delegate' && typeof data.task === 'string'
-              ? data.task
-              : null,
-          ...(isMessageSent && to ? { to } : {}),
-          ...(isMessageSent && typeof data.channelId === 'string'
-            ? { targetChannelId: data.channelId }
-            : {}),
-          ...(isMessageSent && typeof data.messageId === 'string'
-            ? { messageId: data.messageId }
-            : {}),
-          summary,
-          ok: isFinalMessage
-            ? true
-            : typeof data.ok === 'boolean'
-              ? data.ok
-              : null,
-          createdAt: row.createdAt.toISOString(),
-        });
+        const run = visibleRunById.get(row.runId);
+        const step = formatVisibleStep(
+          row,
+          { channelId },
+          run,
+          member,
+          controlledDesktopRuns,
+        );
+        if (!step) return acc;
+        list.push(step);
         acc.set(row.runId, list);
       }
       return acc;
@@ -2633,6 +2704,7 @@ export function createApp({
       .object({
         decision: z.enum(['approve', 'deny']),
         rememberRule: ruleTextInput.optional(),
+        validity: z.enum(['15m', '1h', 'run']).optional(),
       })
       .strict()
       .safeParse(await c.req.json().catch(() => null));
@@ -2652,6 +2724,7 @@ export function createApp({
       ...(body.data.rememberRule
         ? { rememberRule: body.data.rememberRule }
         : {}),
+      ...(body.data.validity ? { validity: body.data.validity } : {}),
     });
     return c.json({ approval });
   });
@@ -4881,7 +4954,7 @@ export function createApp({
     await requireOwner(orgId, c.get('session').user.id);
     const preset = connectorCatalog.find((entry) => entry.key === key);
     if (!preset)
-      throw new HttpError(404, 'not_found', 'Connector preset not found');
+      throw new HttpError(404, 'preset_not_found', 'Connector preset not found');
     const body = z
       .object({
         authMode: z.enum(['oauth', 'token']).optional(),
@@ -5492,6 +5565,12 @@ export function createApp({
     await publishTeamEvent({ type: 'agent.updated', orgId, agentId });
     return c.json({ ok: true });
   });
+  if (screen)
+    registerScreenRoutes(
+      app,
+      { db, requireOrg, requireOwner, HttpError, publishTeamEvent },
+      screen,
+    );
   return app;
 }
 

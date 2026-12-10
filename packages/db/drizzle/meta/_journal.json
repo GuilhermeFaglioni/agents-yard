@@ -253,6 +253,13 @@
       "when": 1795662852317,
       "tag": "0035_team_member_event_depth",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1796123786174,
+      "tag": "0036_passo10_navegador_desktop",
+      "breakpoints": true
     }
   ]
 }

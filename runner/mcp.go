@@ -122,8 +122,12 @@ func startLocalMCP(exchange mcpExchange, registered ...[]mcpServerWire) (*localM
 				// Contrato §6: `content` vem como string; o MCP exige lista de blocos.
 				var call map[string]any
 				_ = json.Unmarshal(raw, &call)
-				if text, ok := call["content"].(string); ok {
-					call["content"] = []any{map[string]any{"type": "text", "text": text}}
+				// Contrato R6b: `content` pode ser string ou lista de blocos text|image.
+				switch content := call["content"].(type) {
+				case string:
+					call["content"] = []any{map[string]any{"type": "text", "text": content}}
+				case []any:
+					call["content"] = sanitizeContentBlocks(content)
 				}
 				result = call
 			}
@@ -185,4 +189,27 @@ func (bridge *localMCP) close() {
 	if bridge.configPath != "" {
 		_ = os.Remove(bridge.configPath)
 	}
+}
+
+// sanitizeContentBlocks mantém só blocos text e image, com os campos esperados pelo MCP.
+func sanitizeContentBlocks(blocks []any) []any {
+	out := make([]any, 0, len(blocks))
+	for _, item := range blocks {
+		block, _ := item.(map[string]any)
+		switch block["type"] {
+		case "text":
+			text, _ := block["text"].(string)
+			out = append(out, map[string]any{"type": "text", "text": text})
+		case "image":
+			data, _ := block["data"].(string)
+			mime, _ := block["mimeType"].(string)
+			if data != "" && mime == "image/jpeg" {
+				out = append(out, map[string]any{"type": "image", "data": data, "mimeType": mime})
+			}
+		}
+	}
+	if len(out) == 0 {
+		out = append(out, map[string]any{"type": "text", "text": ""})
+	}
+	return out
 }

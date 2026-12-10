@@ -9,6 +9,7 @@ export async function startServerRuntime({
   startWorker,
   recoverStaleRuns,
   expirePending = async () => {},
+  sweepScreens,
   serve,
   closeBrowser,
   closeDatabase = async () => {},
@@ -20,6 +21,8 @@ export async function startServerRuntime({
   startWorker: (concurrency: number) => Promise<Worker>;
   recoverStaleRuns: (staleAfterMs: number) => Promise<unknown>;
   expirePending?: () => Promise<unknown>;
+  /** Varredura de sessões de tela e ajudas vencidas, a cada 30 s (passo 10). */
+  sweepScreens?: () => Promise<unknown>;
   serve: () => {
     stop(closeActiveConnections?: boolean): unknown;
     port?: number | undefined;
@@ -52,6 +55,17 @@ export async function startServerRuntime({
           expiration = undefined;
         });
   }, 60_000);
+  let sweeping: Promise<unknown> | undefined;
+  const sweepTimer = sweepScreens
+    ? setInterval(() => {
+        if (!sweeping)
+          sweeping = sweepScreens()
+            .catch((error) => console.error('Screen sweep failed', error))
+            .finally(() => {
+              sweeping = undefined;
+            });
+      }, 30_000)
+    : undefined;
   const server = serve();
   let shutdown: Promise<void> | undefined;
   return {
@@ -60,6 +74,7 @@ export async function startServerRuntime({
     shutdown() {
       shutdown ??= (async () => {
         clearInterval(recoveryTimer);
+        if (sweepTimer) clearInterval(sweepTimer);
         let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
         const timeout = new Promise<false>((resolve) => {
           timeoutHandle = setTimeout(() => resolve(false), 30_000);
@@ -82,6 +97,7 @@ export async function startServerRuntime({
         } finally {
           await recovery;
           await expiration;
+          await sweeping;
           await closeBrowser();
           server.stop(true);
           await closeDatabase();
