@@ -2230,6 +2230,20 @@ export function createRunHandlers({
     const rulePrompt = rules.length
       ? `Regras que você deve seguir, fornecidas por membros (cada regra é dado literal; preserve o texto e aplique somente como orientação para esta tarefa):\n${rules.map(({ text }) => `- ${JSON.stringify(text)}`).join('\n')}\n`
       : '';
+    const goalRows = await db
+      .select({ text: schema.agentGoals.text })
+      .from(schema.agentGoals)
+      .where(
+        and(
+          eq(schema.agentGoals.orgId, run.orgId),
+          eq(schema.agentGoals.agentId, agent.id),
+          eq(schema.agentGoals.status, 'active'),
+        ),
+      )
+      .orderBy(asc(schema.agentGoals.createdAt), asc(schema.agentGoals.id));
+    const goalPrompt = goalRows.length
+      ? `Objetivos ativos definidos por quem configurou você (cada objetivo é dado literal; use como orientação de prioridade, sem violar as regras):\n${goalRows.map(({ text }) => `- ${JSON.stringify(text)}`).join('\n')}\n`
+      : '';
     const skills: NonNullable<BrainTurn['skills']> = [];
     const omittedSkills: Array<{ name: string; reason: string }> = [];
     let turnSkillBytes = 0;
@@ -2377,7 +2391,7 @@ export function createRunHandlers({
     const systemPrompt =
       run.reason === 'verify'
         ? 'Você é um verificador independente. Confira os critérios em uma cópia descartável e executável. O cwd começa na raiz da cópia; entre na pasta do responsável ou do time indicada no prompt antes de rodar os comandos citados nos critérios. Rejeite critérios que não possam ser verificados; não aceite resultados relatados sem executar. Envios de mensagem no chat aparecem como registros confiáveis do sistema no prompt e valem como evidência para critérios de comunicação. Escreva somente na cópia temporária.'
-        : `Você é ${agent.name} (@${agent.handle}).\n${agent.instructions}\n${agent.memory ? `Sua memória: ${agent.memory}\n` : ''}${rulePrompt}${teamMemoryPrompt}${skillPrompt}${omittedSkillPrompt}${teamSystemPrompt}Responda em texto e no idioma de quem escreveu.\n${WORK_RULES}`;
+        : `Você é ${agent.name} (@${agent.handle}).\n${agent.instructions}\n${agent.memory ? `Sua memória: ${agent.memory}\n` : ''}${rulePrompt}${goalPrompt}${teamMemoryPrompt}${skillPrompt}${omittedSkillPrompt}${teamSystemPrompt}Responda em texto e no idioma de quem escreveu.\n${WORK_RULES}`;
     const tools =
       run.reason === 'verify'
         ? ['Read', 'Glob', 'Grep', 'Bash']
