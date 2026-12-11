@@ -75,3 +75,18 @@ Contagem: 52 chamadas reais (47 diretas em `apps/server/src/app.ts` + 5 via `own
 - Rotinas, 7 rotas (1870, 1895, 1906, 1913, 1920, 1927, 1941): podem ser de agente ou de time; decisão futura.
 - Atribuição de skill a agentes (PUT targets 3508, PUT agents 3552): skills são biblioteca da org.
 - Atribuição de MCP servers e CLI tools ao agente (PUT 5677, 5691): concedem acesso a máquinas; restritivo.
+
+## Desvios e pendências registradas na implementação
+
+- A1: a FK composta `(owner_member_id, org_id) -> members(id, org_id)` está na migração 0043 (SQL escrito
+  à mão, sem snapshot). `schema.ts` só ganhou a coluna; a FK não está declarada no Drizzle.
+- R4: a spec diz "owner da org ou dono atual", mas também que membro comum não se transfere. Foi
+  implementado o mais restritivo: só o owner da org reatribui o dono (`PATCH /agents/:agentId/owner`).
+- R1 (criação): `POST /agents` grava o owner criador, mas a criação continua só do owner da org e não
+  há teste que cubra o campo gravado; cobrir na próxima fatia.
+- A22 (`screen-routes.test.ts`): o código de erro de membro sem permissão passou de `not_owner` para
+  `not_agent_owner`. Escolha deliberada, registrada no commit de teste.
+- A3, A4 e A5 foram escritos juntos num único commit `test:` e A6 (web) também; os commits `feat:`
+  seguem a ordem TDD. Sem fazer squash.
+- Rotinas, times, skills, MCP e CLI continuam em `requireOwner` (classificação acima). Realtime das
+  permissões não foi tocado.
