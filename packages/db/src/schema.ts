@@ -4,6 +4,7 @@ import {
   boolean,
   check,
   customType,
+  foreignKey,
   index,
   integer,
   jsonb,
@@ -93,6 +94,7 @@ export const members = pgTable(
   },
   (table) => [
     unique('members_org_user_unique').on(table.orgId, table.userId),
+    unique('members_id_org_unique').on(table.id, table.orgId),
     check('members_role_check', sql`${table.role} in ('owner', 'member')`),
   ],
 );
@@ -244,6 +246,11 @@ export const agents = pgTable(
   },
   (table) => [
     unique('agents_org_handle_unique').on(table.orgId, table.handle),
+    foreignKey({
+      name: 'agents_owner_member_org_fk',
+      columns: [table.ownerMemberId, table.orgId],
+      foreignColumns: [members.id, members.orgId],
+    }),
     uniqueIndex('agents_org_workspace_bot_unique')
       .on(table.orgId)
       .where(sql`${table.role} = 'workspace_bot'`),
