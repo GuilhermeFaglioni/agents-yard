@@ -107,7 +107,7 @@ it('A22: config do agente: GET para membros, PATCH/PUT/reset só do dono', async
   for (const [m, p, b] of [['PATCH', base, { browserEnabled: true }], ['PUT', `${base}/browser-domains`, { domains: [] }], ['PUT', `${base}/desktop-apps`, { apps: [] }], ['POST', `${base}/browser-profile/reset`, undefined]] as const) {
     const res = await f.call(f.member, m, p, b);
     expect(res.status).toBe(403);
-    expect(((await res.json()) as { error: { code: string } }).error.code).toBe('not_owner');
+    expect(((await res.json()) as { error: { code: string } }).error.code).toBe('not_agent_owner');
   }
   const patched = await f.call(f.owner, 'PATCH', base, { browserEnabled: true, desktopEnabled: true });
   expect(patched.status).toBe(200);
