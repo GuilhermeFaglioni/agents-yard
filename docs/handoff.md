@@ -16,7 +16,7 @@ Branch de trabalho: `claude/eager-tesla-ab5qmm` (nunca a main). Atualizar a cada
 
 ## Baseline verificado
 - `bun install` e `bun run typecheck`: ok. `go test ./...` no runner: ok.
-- Suíte TS completa: roda lenta (>10 min); resultado pendente.
+- Suíte TS (container lento): db 36, server 237, engine 351 + 1 falha, web 1100 + 1 falha. As duas falhas são de tempo: engine `A7: inicia sessão nova…` estoura 5s (passa com `--timeout 30000`); web `Toast > aparece em região de status…` falha por tempo. Runner (Go): ok.
 
 ## Feito
 - `docs/fluxo-implementacao.md` cita `main`.
