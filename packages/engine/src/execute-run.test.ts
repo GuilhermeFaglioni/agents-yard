@@ -60,6 +60,32 @@ it('passo 9 03: persisted rules are injected as literal system prompt data', asy
   }
 });
 
+it('A5: o prompt lista só os objetivos ativos do agente e omite o bloco sem eles', async () => {
+  const f = await createEngineFixture();
+  try {
+    const prompts: string[] = [];
+    const engine = createEngine({
+      db: f.db,
+      queue: new MemoryJobQueue(),
+      brainFor: () => ({ kind: 'claude_code', async *run(turn) { prompts.push(turn.systemPrompt); yield { type: 'done', text: 'ok', sessionId: null }; } }),
+      events: { publish() {} },
+    });
+    await engine.executeRun(await insertRun(f, 'Oi', new Date()));
+    expect(prompts[0]).not.toContain('Objetivos ativos');
+
+    await f.db.insert(schema.agentGoals).values([
+      { id: newId(), orgId: f.orgId, agentId: f.yardieId, text: 'Publicar o relatório', status: 'active' },
+      { id: newId(), orgId: f.orgId, agentId: f.yardieId, text: 'Meta antiga', status: 'done' },
+    ]);
+    await engine.executeRun(await insertRun(f, 'Oi de novo', new Date()));
+    expect(prompts[1]).toContain('Objetivos ativos');
+    expect(prompts[1]).toContain(JSON.stringify('Publicar o relatório'));
+    expect(prompts[1]).not.toContain('Meta antiga');
+  } finally {
+    await f.close();
+  }
+});
+
 it('passo 9 03: server bounds total eligible skill bytes for each turn', async () => {
   const f = await createEngineFixture();
   try {
