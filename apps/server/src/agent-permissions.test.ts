@@ -20,6 +20,10 @@ it('A2: membro comum gerencia só o agente de que é dono', () => {
 
 it('A2: membro comum não gerencia agente sem dono, nem agente de outra org', () => {
   expect(canManageAgent(memberDono, 'o1', agentSemDono)).toBe(false);
-  expect(canManageAgent(memberDono, 'o1', { orgId: 'o2', ownerMemberId: 'md' })).toBe(false);
-  expect(canManageAgent(orgOwner, 'o1', { orgId: 'o2', ownerMemberId: null })).toBe(false);
+  expect(
+    canManageAgent(memberDono, 'o1', { orgId: 'o2', ownerMemberId: 'md' }),
+  ).toBe(false);
+  expect(
+    canManageAgent(orgOwner, 'o1', { orgId: 'o2', ownerMemberId: null }),
+  ).toBe(false);
 });
