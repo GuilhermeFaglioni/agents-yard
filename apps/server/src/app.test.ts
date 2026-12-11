@@ -1634,6 +1634,37 @@ describe('server API', () => {
       expect(response.status).toBe(403);
     }
   });
+  it('A6: objetivos do agente: membro lê, owner escreve e valida o texto', async () => {
+    const { db, app } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, owner.user.id, { agent: true });
+    const [agent] = await db.select().from(schema.agents).where(eq(schema.agents.orgId, orgId));
+    if (!agent) throw new Error('fixture agent not found');
+    const member = await createTestSession(db);
+    await db.insert(schema.members).values({ id: newId(), orgId, userId: member.user.id, role: 'member' });
+    const base = `/api/orgs/${orgId}/agents/${agent.id}/goals`;
+    const headers = (cookie: string) => ({ cookie, origin: 'http://localhost:3000', 'content-type': 'application/json' });
+
+    const created = await app.request(base, { method: 'POST', headers: headers(owner.cookie), body: JSON.stringify({ text: '  Publicar o relatório ' }) });
+    expect(created.status).toBe(201);
+    const goal = ((await created.json()) as { goal: { id: string; text: string; status: string } }).goal;
+    expect(goal).toMatchObject({ text: 'Publicar o relatório', status: 'active' });
+
+    const blank = await app.request(base, { method: 'POST', headers: headers(owner.cookie), body: JSON.stringify({ text: '   ' }) });
+    expect(blank.status).toBe(400);
+    const denied = await app.request(base, { method: 'POST', headers: headers(member.cookie), body: JSON.stringify({ text: 'Meta' }) });
+    expect(denied.status).toBe(403);
+
+    const listed = await app.request(base, { headers: headers(member.cookie) });
+    expect(listed.status).toBe(200);
+    expect(((await listed.json()) as { goals: Array<{ id: string }> }).goals.map((g) => g.id)).toEqual([goal.id]);
+
+    const done = await app.request(`${base}/${goal.id}`, { method: 'PATCH', headers: headers(owner.cookie), body: JSON.stringify({ status: 'done' }) });
+    expect(done.status).toBe(200);
+    expect(((await done.json()) as { goal: { status: string } }).goal.status).toBe('done');
+    const gone = await app.request(`${base}/${goal.id}`, { method: 'DELETE', headers: headers(owner.cookie) });
+    expect(gone.status).toBe(204);
+  });
   it('A10: member adds an attributed rule while edits are limited to owner or author', async () => {
     const { db, app } = await fixture();
     const owner = await createTestSession(db);
