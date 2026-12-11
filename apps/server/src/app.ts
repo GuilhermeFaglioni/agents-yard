@@ -349,9 +349,15 @@ const goalPatchInput = z
   .object({
     text: z.string().optional(),
     status: z.enum(['active', 'done']).optional(),
+    progress: z.number().int().min(0).max(100).optional(),
   })
   .strict()
-  .refine((value) => value.text !== undefined || value.status !== undefined);
+  .refine(
+    (value) =>
+      value.text !== undefined ||
+      value.status !== undefined ||
+      value.progress !== undefined,
+  );
 const memoryInput = z
   .object({ memory: z.string() })
   .strict()
