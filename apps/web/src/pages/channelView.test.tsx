@@ -76,7 +76,12 @@ describe('ChannelView: estados', () => {
     expect(screen.getByText(/yardie/)).toBeTruthy();
   });
 
-  const offlineRun = {
+  const offlineBarOf = async () =>
+    (await screen.findByText(/reconectar/)).closest(
+      '[role="status"]',
+    ) as HTMLElement;
+
+  const offlineRun: Partial<ChatApi> = {
     messages: async () => ({
       messages: [],
       runs: [
@@ -94,14 +99,14 @@ describe('ChannelView: estados', () => {
 
   it('fatia design A1: barra diz "computador" e não "máquina"', async () => {
     mount(offlineRun);
-    const bar = await screen.findByRole('status');
-    expect(within(bar).getByText(/computador reconectar/)).toBeTruthy();
-    expect(within(bar).queryByText(/máquina/)).toBeNull();
+    const bar = await offlineBarOf();
+    expect(bar.textContent).toMatch(/computador reconectar/);
+    expect(bar.textContent).not.toMatch(/máquina/);
   });
 
   it('fatia design A2: barra tem o botão "Ver agente"', async () => {
     mount(offlineRun);
-    const bar = await screen.findByRole('status');
+    const bar = await offlineBarOf();
     expect(
       within(bar).getByRole('button', { name: T('offlineSee') }),
     ).toBeTruthy();
