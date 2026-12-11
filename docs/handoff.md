@@ -20,6 +20,8 @@ Branch de trabalho: `claude/eager-tesla-ab5qmm` (nunca a main). Atualizar a cada
 
 ## Feito
 - `docs/fluxo-implementacao.md` cita `main`.
+- Passo 11 · fatia 1 (objetivos do agente; spec em `docs/specs/passo-11/01-objetivos-do-agente.md`): tabela `agent_goals` (migração 0041), módulo `packages/engine/src/agent-goals.ts`, bloco "Objetivos ativos" no prompt (`execute-run.ts`), rotas `/agents/:id/goals` (só owner escreve). Testes A1–A6 verdes. A aba web (A7–A10) está com subagente.
+- Nota: snapshots do drizzle estavam defasados (0039/0040 à mão); `bun run generate` inclui tabelas já existentes, então a 0041 foi reescrita à mão só com `agent_goals`.
 
 ## Pendências herdadas
 - Validar em execução real: guarda do sandbox (`execute-run.ts`) e regra anti-URL em `WORK_RULES`.
@@ -28,4 +30,7 @@ Branch de trabalho: `claude/eager-tesla-ab5qmm` (nunca a main). Atualizar a cada
 
 ## Próximos passos
 1. Ler o resultado da suíte TS.
-2. Escolher a primeira fatia (agentes/objetivos por pessoa ou término confiável), escrever a spec e implementar com TDD.
+2. Fechar a fatia 1 (aba web, suíte completa, commit).
+3. Fatia 2: progresso do objetivo + ferramenta do agente para atualizá-lo.
+4. Fatia 3: dono por pessoa (`ownerMemberId` em agents; trocar `requireOwner` por owner da org ou dono do agente — maior risco, muitos testes de permissão).
+5. Depois: término confiável (anti-URL, guarda do sandbox) e polimento de design.
