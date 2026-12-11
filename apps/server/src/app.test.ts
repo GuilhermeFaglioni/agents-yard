@@ -1665,6 +1665,28 @@ describe('server API', () => {
     const gone = await app.request(`${base}/${goal.id}`, { method: 'DELETE', headers: headers(owner.cookie) });
     expect(gone.status).toBe(204);
   });
+  it('A6 (fatia 2): PATCH de objetivo aceita progress 0 a 100 e só owner escreve', async () => {
+    const { db, app } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, owner.user.id, { agent: true });
+    const [agent] = await db.select().from(schema.agents).where(eq(schema.agents.orgId, orgId));
+    if (!agent) throw new Error('fixture agent not found');
+    const member = await createTestSession(db);
+    await db.insert(schema.members).values({ id: newId(), orgId, userId: member.user.id, role: 'member' });
+    const base = `/api/orgs/${orgId}/agents/${agent.id}/goals`;
+    const headers = (cookie: string) => ({ cookie, origin: 'http://localhost:3000', 'content-type': 'application/json' });
+    const created = await app.request(base, { method: 'POST', headers: headers(owner.cookie), body: JSON.stringify({ text: 'Publicar o relatório' }) });
+    const goal = ((await created.json()) as { goal: { id: string } }).goal;
+    const patch = (cookie: string, body: unknown) =>
+      app.request(`${base}/${goal.id}`, { method: 'PATCH', headers: headers(cookie), body: JSON.stringify(body) });
+
+    const ok = await patch(owner.cookie, { progress: 40 });
+    expect(ok.status).toBe(200);
+    expect(((await ok.json()) as { goal: { progress: number } }).goal.progress).toBe(40);
+    expect((await patch(owner.cookie, { progress: 150 })).status).toBe(400);
+    expect((await patch(owner.cookie, { progress: 12.5 })).status).toBe(400);
+    expect((await patch(member.cookie, { progress: 50 })).status).toBe(403);
+  });
   it('A10: member adds an attributed rule while edits are limited to owner or author', async () => {
     const { db, app } = await fixture();
     const owner = await createTestSession(db);
