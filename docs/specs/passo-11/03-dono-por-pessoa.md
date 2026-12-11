@@ -1,0 +1,48 @@
+# Passo 11 · Fatia 3 — Dono por pessoa
+
+## Objetivo
+Cada agente tem uma pessoa dona dentro da organização. Quem criou o agente, ou quem a org designar,
+configura o próprio agente (instruções, objetivos, regras, memória) sem depender de ser owner da org.
+Hoje quase tudo passa por `requireOwner`, o que força cada agente a ser decidido por quem administra a org.
+
+## Fora de escopo
+Times como dono, transferência em massa, convite de membros e mudança de papel na org (`members.role`
+continua como está). Realtime e UI de permissões avançadas.
+
+## Requisitos
+- R1: coluna `agents.owner_member_id` (nullable, FK para `members.id`, mesma org). Agente novo grava o
+  membro que o criou. Agente antigo fica `null` e segue decidido só pelo owner da org (compatibilidade).
+- R2: nova função de autorização `canManageAgent(member, agent)`: verdadeira para `role = 'owner'` da org
+  ou para `member.id = agent.ownerMemberId`. Falsa para os demais, inclusive membro comum de outra org.
+- R3: ações de configuração do agente (editar, objetivos, regras, memória, desativar) passam a usar
+  `canManageAgent`. Ações de org (membros, papéis, billing, configurações da org, apagar org) continuam em
+  `requireOwner`.
+- R4: só o owner da org ou o dono atual muda `owner_member_id`. Um membro comum não pode se transferir
+  nem transferir agente para outra pessoa.
+- R5: a lista de agentes marca quais o membro pode gerenciar (campo `canManage` no DTO). A UI esconde
+  ações que o servidor recusaria.
+
+## Casos de borda
+Membro removido da org perde o acesso ao agente que possuía; o agente fica com `owner_member_id`
+apontando para membro inativo, e só o owner da org pode reatribuir. Agente de outra org nunca é
+gerenciável, mesmo que o `member.id` coincida. Agente com `owner_member_id = null` só é gerenciável
+pelo owner da org.
+
+## Critérios de aceite
+- A1 (R1, db): agente criado grava `owner_member_id`; FK rejeita membro de outra org; agente antigo aceita null.
+- A2 (R2, server/auth): `canManageAgent` aceita owner da org e o dono; recusa membro comum não-dono,
+  agente sem dono para membro comum e agente de outra org.
+- A3 (R3, server): membro comum dono consegue editar objetivos e regras do próprio agente (200); o
+  mesmo membro recebe 403 ao editar agente de outro dono e ao mexer em membros da org.
+- A4 (R4, server): membro comum não consegue reatribuir o dono (403); owner da org consegue (200).
+- A5 (R5, server): listagem de agentes traz `canManage` correto para cada linha.
+- A6 (R5, web): botões de editar e de objetivos somem quando `canManage` é falso e aparecem quando é verdadeiro.
+
+## Seams
+`packages/db` (schema.test.ts), `apps/server` (testes de permissão em `app.test.ts` e rotas de agente e
+objetivos), `apps/web` (lista de agentes e aba de objetivos). Engine não muda, exceto se `requireOwner`
+estiver lá.
+
+## Ordem de trabalho (TDD)
+Um commit `test:` por critério antes do `feat:`. Migração escrita à mão, como na 0042. Antes de tocar
+nos 51 usos de `requireOwner`, classificar cada um como "da org" ou "do agente" e registrar a lista no commit de docs.
