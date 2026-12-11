@@ -1634,6 +1634,46 @@ describe('server API', () => {
       expect(response.status).toBe(403);
     }
   });
+  it('A3/A4/A5 (fatia 3): dono comum configura o próprio agente, reatribui só o owner e lista canManage', async () => {
+    const { db, app } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, owner.user.id, { agent: true });
+    const [agent] = await db.select().from(schema.agents).where(eq(schema.agents.orgId, orgId));
+    if (!agent) throw new Error('fixture agent not found');
+    const member = await createTestSession(db);
+    const memberId = newId();
+    await db.insert(schema.members).values({ id: memberId, orgId, userId: member.user.id, role: 'member' });
+    const otherAgentId = newId();
+    await db.insert(schema.agents).values({ id: otherAgentId, orgId, name: 'Outro', handle: 'outro', instructions: '', brain: 'claude_code' });
+    await db.update(schema.agents).set({ ownerMemberId: memberId }).where(eq(schema.agents.id, agent.id));
+    const headers = (cookie: string) => ({ cookie, origin: 'http://localhost:3000', 'content-type': 'application/json' });
+    const goalsOf = (id: string) => `/api/orgs/${orgId}/agents/${id}/goals`;
+
+    // A3: dono comum escreve nos objetivos do próprio agente, não nos de outro agente nem na org.
+    const own = await app.request(goalsOf(agent.id), { method: 'POST', headers: headers(member.cookie), body: JSON.stringify({ text: 'Meta' }) });
+    expect(own.status).toBe(201);
+    const foreign = await app.request(goalsOf(otherAgentId), { method: 'POST', headers: headers(member.cookie), body: JSON.stringify({ text: 'Meta' }) });
+    expect(foreign.status).toBe(403);
+    const orgAction = await app.request(`/api/orgs/${orgId}/teams`, { method: 'POST', headers: headers(member.cookie), body: JSON.stringify({ name: 'Time' }) });
+    expect(orgAction.status).toBe(403);
+
+    // A4: só o owner da org reatribui o dono; o dono comum recebe 403.
+    const ownerPath = `/api/orgs/${orgId}/agents/${agent.id}/owner`;
+    const reassignByMember = await app.request(ownerPath, { method: 'PATCH', headers: headers(member.cookie), body: JSON.stringify({ ownerMemberId: null }) });
+    expect(reassignByMember.status).toBe(403);
+    const reassignByOwner = await app.request(ownerPath, { method: 'PATCH', headers: headers(owner.cookie), body: JSON.stringify({ ownerMemberId: null }) });
+    expect(reassignByOwner.status).toBe(200);
+    const [after] = await db.select().from(schema.agents).where(eq(schema.agents.id, agent.id));
+    expect(after?.ownerMemberId).toBeNull();
+
+    // A5: a listagem marca canManage por agente para quem consulta.
+    await db.update(schema.agents).set({ ownerMemberId: memberId }).where(eq(schema.agents.id, agent.id));
+    const listed = await app.request(`/api/orgs/${orgId}/agents`, { headers: headers(member.cookie) });
+    expect(listed.status).toBe(200);
+    const rows = ((await listed.json()) as { agents: Array<{ id: string; canManage: boolean }> }).agents;
+    expect(rows.find((a) => a.id === agent.id)?.canManage).toBe(true);
+    expect(rows.find((a) => a.id === otherAgentId)?.canManage).toBe(false);
+  });
   it('A6: objetivos do agente: membro lê, owner escreve e valida o texto', async () => {
     const { db, app } = await fixture();
     const owner = await createTestSession(db);
