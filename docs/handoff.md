@@ -34,7 +34,8 @@ Branch de trabalho: `claude/eager-tesla-ab5qmm` (nunca a main). Atualizar a cada
 - `canManageAgent` vale para owner da org ou dono do agente. Reatribuição só pelo owner da org (`PATCH /agents/:agentId/owner`).
 - Verde: db 2/0, server app.test 124/0, screen-routes 15/0, permissões 3/0, web objetivos 11/0, typecheck da raiz.
 - Engine completo: 361/0 na rodada de fatia 2. Rodada de confirmação no HEAD em andamento (engine3.log).
-- Pendências desta fatia:
+- Pendências fechadas (12/12): FK composta no schema (`a75cf39`), teste do criador como dono (`0834cc4`), suítes no HEAD: engine 361/0, server 244/0, typecheck ok (`da87691`). Biome antigo em 3 arquivos segue sem reformatar.
+- Pendências originais desta fatia (históricas):
   - A FK composta só existe na SQL; `schema.ts` não a declara. Vale alinhar antes de um `drizzle generate`.
   - Criação de agente grava o criador como dono, mas nenhum teste cobre o campo.
   - Biome reclama de formatação em `schema.ts`, `screen-routes.ts` e `AgentGoalsTab.tsx` (já existia).
@@ -53,6 +54,6 @@ Branch de trabalho: `claude/eager-tesla-ab5qmm` (nunca a main). Atualizar a cada
 - Pendente: confirmar suíte completa do engine no HEAD (rodada em segundo plano); o web completo não foi rodado após a fatia 2.
 
 ## Próximos passos
-1. Fechar pendências da fatia 3 (acima), depois a fatia 4 (término confiável) e design.
-2. Término confiável: anti-URL e guarda do sandbox, ainda sem validação em execução real (pendência herdada).
+1. Término confiável (spec 04).
+2. Término confiável: anti-URL e guarda do sandbox (spec 04, em andamento).
 3. Polimento de design do chat.
