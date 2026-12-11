@@ -78,15 +78,24 @@ Contagem: 52 chamadas reais (47 diretas em `apps/server/src/app.ts` + 5 via `own
 
 ## Desvios e pendências registradas na implementação
 
-- A1: a FK composta `(owner_member_id, org_id) -> members(id, org_id)` está na migração 0043 (SQL escrito
-  à mão, sem snapshot). `schema.ts` só ganhou a coluna; a FK não está declarada no Drizzle.
+- A1 (resolvida em a75cf39): a FK composta `(owner_member_id, org_id) -> members(id, org_id)` está na
+  migração 0043 (SQL escrito à mão, sem snapshot) e agora também em `schema.ts`, com a unique `members_id_org_unique`.
 - R4: a spec diz "owner da org ou dono atual", mas também que membro comum não se transfere. Foi
   implementado o mais restritivo: só o owner da org reatribui o dono (`PATCH /agents/:agentId/owner`).
-- R1 (criação): `POST /agents` grava o owner criador, mas a criação continua só do owner da org e não
-  há teste que cubra o campo gravado; cobrir na próxima fatia.
+- R1 (criação, resolvida em 0834cc4): teste de criação grava `owner_member_id` do owner criador e
+  `canManage` true para ele. Passou no primeiro run, porque o comportamento já existia em `POST /agents`
+  (sem vermelho prévio). A criação continua só do owner da org.
 - A22 (`screen-routes.test.ts`): o código de erro de membro sem permissão passou de `not_owner` para
   `not_agent_owner`. Escolha deliberada, registrada no commit de teste.
 - A3, A4 e A5 foram escritos juntos num único commit `test:` e A6 (web) também; os commits `feat:`
   seguem a ordem TDD. Sem fazer squash.
 - Rotinas, times, skills, MCP e CLI continuam em `requireOwner` (classificação acima). Realtime das
   permissões não foi tocado.
+
+## Resultado das suítes no HEAD (12/12/2026, após 0834cc4)
+
+- Engine: 361 pass, 0 fail (20 arquivos, ~7 min).
+- Server (`apps/server`): 244 pass, 0 fail (20 arquivos).
+- `bun run typecheck` da raiz: exit 0.
+- Pendências da fatia 3 fechadas. Sobra só o biome (formatação de `schema.ts`, `screen-routes.ts`,
+  `AgentGoalsTab.tsx`), que já existia no baseline.
