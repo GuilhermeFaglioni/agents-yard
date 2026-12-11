@@ -44,7 +44,7 @@ Como cada passo (`docs/passos/passo-N.md`) vira código.
 4. **Integrar.** O orquestrador faz merge da fatia na branch `passo-N` e roda tudo: typecheck, lint,
    testes, build da web, `go build`/`go test`.
 5. **Entregar.** No fim do passo, o orquestrador apresenta o resultado integrado. **O usuário aprova
-   só no fim do passo**; o merge em `master` acontece depois da aprovação.
+   só no fim do passo**; o merge em `main` acontece depois da aprovação.
 
 ## Skills do projeto
 
