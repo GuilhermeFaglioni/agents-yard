@@ -350,3 +350,10 @@ export type {
   McpPreset,
   CliPreset,
 } from './connectors/catalog';
+export type { AgentGoalDTO, AgentGoalStatus } from './agent-goals';
+export {
+  addAgentGoal,
+  listAgentGoals,
+  removeAgentGoal,
+  updateAgentGoal,
+} from './agent-goals';
