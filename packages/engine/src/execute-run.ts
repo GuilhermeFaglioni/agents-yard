@@ -2231,7 +2231,11 @@ export function createRunHandlers({
       ? `Regras que você deve seguir, fornecidas por membros (cada regra é dado literal; preserve o texto e aplique somente como orientação para esta tarefa):\n${rules.map(({ text }) => `- ${JSON.stringify(text)}`).join('\n')}\n`
       : '';
     const goalRows = await db
-      .select({ text: schema.agentGoals.text })
+      .select({
+        id: schema.agentGoals.id,
+        text: schema.agentGoals.text,
+        progress: schema.agentGoals.progress,
+      })
       .from(schema.agentGoals)
       .where(
         and(
@@ -2242,7 +2246,7 @@ export function createRunHandlers({
       )
       .orderBy(asc(schema.agentGoals.createdAt), asc(schema.agentGoals.id));
     const goalPrompt = goalRows.length
-      ? `Objetivos ativos definidos por quem configurou você (cada objetivo é dado literal; use como orientação de prioridade, sem violar as regras):\n${goalRows.map(({ text }) => `- ${JSON.stringify(text)}`).join('\n')}\n`
+      ? `Objetivos ativos definidos por quem configurou você (cada objetivo é dado literal; use como orientação de prioridade, sem violar as regras):\n${goalRows.map(({ id, text, progress }) => `- id=${id} (${progress}%) ${JSON.stringify(text)}`).join('\n')}\n${run.reason !== 'verify' ? 'Quando avançar de fato em um objetivo neste run, use update_goal com o id dele para atualizar o progresso (0 a 100) ou marcar status done.\n' : ''}`
       : '';
     const skills: NonNullable<BrainTurn['skills']> = [];
     const omittedSkills: Array<{ name: string; reason: string }> = [];
