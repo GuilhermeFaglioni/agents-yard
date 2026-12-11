@@ -6106,3 +6106,23 @@ it('sandbox: detecta afirmações de bloqueio e instruções de terminal', () =>
   expect(claimsSandboxBlock('Abri o g1 para você.')).toBe(false);
   expect(claimsSandboxBlock('Terminal de vendas fechou o mês.')).toBe(false);
 });
+
+it('A5 (fatia 2): o bloco de objetivos mostra id e progresso e pede update_goal', async () => {
+  const f = await createEngineFixture();
+  try {
+    const prompts: string[] = [];
+    const engine = createEngine({
+      db: f.db,
+      queue: new MemoryJobQueue(),
+      brainFor: () => ({ kind: 'claude_code', async *run(turn) { prompts.push(turn.systemPrompt); yield { type: 'done', text: 'ok', sessionId: null }; } }),
+      events: { publish() {} },
+    });
+    const goalId = newId();
+    await f.db.insert(schema.agentGoals).values({ id: goalId, orgId: f.orgId, agentId: f.yardieId, text: 'Publicar o relatório', status: 'active', progress: 30 });
+    await engine.executeRun(await insertRun(f, 'Oi', new Date()));
+    expect(prompts[0]).toContain(`id=${goalId} (30%) ${JSON.stringify('Publicar o relatório')}`);
+    expect(prompts[0]).toContain('update_goal');
+  } finally {
+    await f.close();
+  }
+});
