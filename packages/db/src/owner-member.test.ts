@@ -30,9 +30,9 @@ it('A1 (fatia 3): owner_member_id de membro de outra organização é rejeitado'
   const db = await createTestDb();
   try {
     await seed(db);
-    await expect(
-      db.execute(sql`insert into agents (id, org_id, name, handle, instructions, brain, owner_member_id) values ('a3','o1','Cg','cg','','claude_code','m2')`),
-    ).rejects.toThrow();
+    const insert = async () =>
+      await db.execute(sql`insert into agents (id, org_id, name, handle, instructions, brain, owner_member_id) values ('a3','o1','Cg','cg','','claude_code','m2')`);
+    await expect(insert()).rejects.toThrow();
   } finally {
     await db.$client.close();
   }
