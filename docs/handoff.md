@@ -40,12 +40,6 @@ Branch de trabalho: `claude/eager-tesla-ab5qmm` (nunca a main). Atualizar a cada
   - Criação de agente grava o criador como dono, mas nenhum teste cobre o campo.
   - Biome reclama de formatação em `schema.ts`, `screen-routes.ts` e `AgentGoalsTab.tsx` (já existia).
 
-## Próximos passos
-1. Ler o resultado da suíte TS.
-2. Fechar a fatia 1 (aba web, suíte completa, commit).
-3. Fatia 2: progresso do objetivo + ferramenta do agente para atualizá-lo.
-4. Fatia 3: dono por pessoa (`ownerMemberId` em agents; trocar `requireOwner` por owner da org ou dono do agente — maior risco, muitos testes de permissão).
-5. Depois: término confiável (anti-URL, guarda do sandbox) e polimento de design.
 
 ## Fatia 1 e 2 concluídas (11/12/2026)
 - Fatia 1 (objetivos do agente): banco, engine, prompt, rotas e aba web (`AgentGoalsTab`, 7 testes). Suítes: server 238/0 verde; engine 350/5 na primeira rodada (falhas de gateway em estado intermediário), depois gateway 73/0 no HEAD.
@@ -54,6 +48,6 @@ Branch de trabalho: `claude/eager-tesla-ab5qmm` (nunca a main). Atualizar a cada
 - Pendente: confirmar suíte completa do engine no HEAD (rodada em segundo plano); o web completo não foi rodado após a fatia 2.
 
 ## Próximos passos
-1. Término confiável (spec 04).
-2. Término confiável (spec 04, fechada em 12/12): A1, A2 e A4 já cobertos; A3 (sem terceiro turno) ganhou teste que passou no primeiro run. Anti-URL (A5) fica sem validação por teste de comportamento: depende do modelo, só o prompt é testado. Sandbox real não validado aqui.
-3. Polimento de design do chat.
+1. Término confiável (spec 04) fechado: A1, A2 e A4 já cobertos; A3 ganhou teste que passou no primeiro run. Anti-URL (A5) sem teste de comportamento (depende do modelo). Sandbox real não validado aqui.
+2. Polimento de design do chat (próxima frente, sem spec ainda: escolher uma tela e escrever docs/design/ antes de mexer).
+3. Dívidas: biome em schema.ts, screen-routes.ts e AgentGoalsTab.tsx; realtime dos objetivos; criação de agente (dono) já coberta.
