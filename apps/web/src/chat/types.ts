@@ -92,6 +92,7 @@ export type GoalDTO = {
   agentId: string;
   text: string;
   status: GoalStatus;
+  progress: number;
   createdAt: string;
   updatedAt: string;
 };

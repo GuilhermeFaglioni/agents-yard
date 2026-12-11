@@ -362,7 +362,7 @@ export interface ChatApi {
     orgId: string,
     agentId: string,
     goalId: string,
-    patch: { text?: string; status?: GoalStatus },
+    patch: { text?: string; status?: GoalStatus; progress?: number },
   ): Promise<GoalDTO>;
   deleteGoal(orgId: string, agentId: string, goalId: string): Promise<void>;
   agentRules(orgId: string, agentId: string): Promise<RuleDTO[]>;

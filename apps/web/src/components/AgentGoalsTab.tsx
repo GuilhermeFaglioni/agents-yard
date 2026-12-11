@@ -87,6 +87,16 @@ export function AgentGoalsTab({
       fail(e);
     }
   };
+  const setProgress = async (g: GoalDTO, raw: string) => {
+    const value = Number(raw);
+    if (raw.trim() === '' || !Number.isInteger(value) || value < 0 || value > 100) return;
+    try {
+      await api.updateGoal(orgId, agent.id, g.id, { progress: value });
+      await refresh();
+    } catch (e) {
+      fail(e);
+    }
+  };
   const remove = async () => {
     if (!deleting) return;
     setRemoving(true);
@@ -117,6 +127,22 @@ export function AgentGoalsTab({
         onChange={() => void toggle(g)}
       />
       <p className="ay-rule-text">{g.text}</p>
+      {isOwner ? (
+        <input
+          type="number"
+          className="ay-goal-progress"
+          min={0}
+          max={100}
+          step={1}
+          value={g.progress}
+          aria-label={t('goalProgressAria', { text: g.text })}
+          onChange={(e) => void setProgress(g, e.target.value)}
+        />
+      ) : (
+        <span className="ay-goal-progress">
+          {t('goalProgressValue', { value: g.progress })}
+        </span>
+      )}
       {isOwner && (
         <Button
           variant="ghost"

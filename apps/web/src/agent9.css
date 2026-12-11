@@ -264,3 +264,9 @@
 .ay-goal.done .ay-rule-text {
   text-decoration: line-through;
 }
+
+.ay-goal-progress {
+  width: 4.5rem;
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
