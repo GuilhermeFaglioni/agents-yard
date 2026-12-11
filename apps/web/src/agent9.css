@@ -247,3 +247,20 @@
   color: var(--ay-muted, #6b7280);
   white-space: nowrap;
 }
+
+/* ===== Objetivos (passo 11) ===== */
+.ay-goals-sub {
+  margin: 0;
+  font-size: var(--ay-text-sm);
+  color: var(--ay-fg-muted);
+}
+.ay-goal {
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+}
+.ay-goal.done {
+  opacity: 0.6;
+}
+.ay-goal.done .ay-rule-text {
+  text-decoration: line-through;
+}

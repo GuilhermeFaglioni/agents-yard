@@ -1,0 +1,58 @@
+/** Textos do passo 11 · fatia 1: aba Objetivos do agente. */
+export const passo11 = {
+  'pt-BR': {
+    agentPanelGoals: 'Objetivos',
+    goalsTitle: 'Objetivos do agente',
+    goalsHint:
+      'Entram no prompt do agente como “Objetivos ativos”. Objetivos concluídos ficam guardados, mas o agente deixa de persegui-los.',
+    goalsLoadFailed: 'Não foi possível carregar os objetivos.',
+    goalsReadOnly: 'Só o dono do workspace adiciona ou altera objetivos.',
+    goalsEmptyTitle: 'Nenhum objetivo ainda',
+    goalsEmptyBody:
+      'Objetivos dizem ao agente o que importa agora, por exemplo “Zerar a fila de revisão de PRs”. Escreva o primeiro acima.',
+    goalsActiveTitle: 'Ativos',
+    goalsDoneTitle: 'Concluídos',
+    goalNewLabel: 'Novo objetivo',
+    goalNewPlaceholder: 'Ex.: Responder todos os chamados em até 1 dia útil',
+    goalAdd: 'Adicionar',
+    goalAdded: 'Objetivo adicionado.',
+    goalDone: 'Marcar como concluído: {{text}}',
+    goalReopen: 'Reativar: {{text}}',
+    goalRemove: 'Remover',
+    goalRemoveAria: 'Remover objetivo: {{text}}',
+    goalRemoved: 'Objetivo removido.',
+    goalRemoveTitle: 'Remover objetivo?',
+    goalRemoveBody:
+      'O agente deixa de ver este objetivo. Não dá para desfazer.',
+    goalRemoveConfirm: 'Remover',
+    goalForbidden: 'Só o dono do workspace pode alterar objetivos.',
+    goalFailed: 'Não foi possível salvar o objetivo. Tente de novo.',
+  },
+  'en-US': {
+    agentPanelGoals: 'Goals',
+    goalsTitle: 'Agent goals',
+    goalsHint:
+      'They go into the agent prompt as “Active goals”. Completed goals are kept, but the agent stops pursuing them.',
+    goalsLoadFailed: 'Could not load the goals.',
+    goalsReadOnly: 'Only the workspace owner adds or changes goals.',
+    goalsEmptyTitle: 'No goals yet',
+    goalsEmptyBody:
+      'Goals tell the agent what matters now, for example “Clear the PR review queue”. Write the first one above.',
+    goalsActiveTitle: 'Active',
+    goalsDoneTitle: 'Completed',
+    goalNewLabel: 'New goal',
+    goalNewPlaceholder: 'E.g. Answer every ticket within 1 business day',
+    goalAdd: 'Add',
+    goalAdded: 'Goal added.',
+    goalDone: 'Mark as completed: {{text}}',
+    goalReopen: 'Reactivate: {{text}}',
+    goalRemove: 'Remove',
+    goalRemoveAria: 'Remove goal: {{text}}',
+    goalRemoved: 'Goal removed.',
+    goalRemoveTitle: 'Remove goal?',
+    goalRemoveBody: 'The agent stops seeing this goal. This cannot be undone.',
+    goalRemoveConfirm: 'Remove',
+    goalForbidden: 'Only the workspace owner can change goals.',
+    goalFailed: 'Could not save the goal. Try again.',
+  },
+};

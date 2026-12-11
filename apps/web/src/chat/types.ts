@@ -85,6 +85,17 @@ export type RuleDTO = {
   updatedAt: string;
 };
 
+/** Passo 11 R1: objetivo de um agente (texto 1–500, ativo ou concluído). */
+export type GoalStatus = 'active' | 'done';
+export type GoalDTO = {
+  id: string;
+  agentId: string;
+  text: string;
+  status: GoalStatus;
+  createdAt: string;
+  updatedAt: string;
+};
+
 export type RunReason =
   | 'mention'
   | 'chief'

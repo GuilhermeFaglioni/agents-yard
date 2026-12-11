@@ -4,6 +4,7 @@ import { createFakePasso7 } from './fakePasso7';
 import { createFakePasso8 } from './fakePasso8';
 import { createFakePasso9 } from './fakePasso9';
 import { createFakePasso10 } from './fakePasso10';
+import { createFakePasso11 } from './fakePasso11';
 import { createFakeWorkspace } from './fakeWorkspace';
 import type { Realtime, RealtimeHandlers } from './realtime';
 import type {
@@ -211,6 +212,7 @@ export function createFakeChat(opts: { presetSeeds?: boolean } = {}) {
     ...createFakePasso8(ws, emit, opts).api,
     ...createFakePasso9().api,
     ...createFakePasso10().api,
+    ...createFakePasso11().api,
     ...createFakeFiles().api,
     createChannel: async (_o, input) => {
       const c = {

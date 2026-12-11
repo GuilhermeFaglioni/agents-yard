@@ -11,6 +11,7 @@ import { AgentConfigForm } from '../components/AgentConfigForm';
 import { AgentConnectionsTab } from '../components/AgentConnectionsTab';
 import { AgentConversations } from '../components/AgentConversations';
 import { AgentFollowUpSection } from '../components/AgentFollowUpSection';
+import { AgentGoalsTab } from '../components/AgentGoalsTab';
 import { AgentActivityTab, AgentProfile } from '../components/AgentPanel';
 import { AgentRulesTab } from '../components/AgentRulesTab';
 import {
@@ -58,6 +59,7 @@ const AGENT_TABS = [
   'connections',
   'skills',
   'rules',
+  'goals',
   'browser',
   'memory',
   'conversations',
@@ -528,6 +530,7 @@ export function AgentsView({
             { id: 'connections', label: t('agentPanelConnections') },
             { id: 'skills', label: t('agentPanelSkills') },
             { id: 'rules', label: t('agentPanelRules') },
+            { id: 'goals', label: t('agentPanelGoals') },
             { id: 'browser', label: t('agentPanelBrowser') },
             { id: 'memory', label: t('agentPanelMemory') },
             { id: 'conversations', label: t('panelTabConversations') },
@@ -594,6 +597,14 @@ export function AgentsView({
               agent={agent}
               isOwner={isOwner}
               memberId={memberId}
+            />
+          ) : agentTab === 'goals' ? (
+            <AgentGoalsTab
+              key={agent.id}
+              api={api}
+              orgId={orgId}
+              agent={agent}
+              isOwner={isOwner}
             />
           ) : agentTab === 'browser' ? (
             <AgentBrowserDesktopTab

@@ -3,6 +3,7 @@ import type {
   AgentDmDTO,
   AgentDTO,
   ApprovalDTO,
+  ChannelDisplay,
   ChannelDTO,
   CliAvailability,
   CliToolDTO,
@@ -13,6 +14,8 @@ import type {
   FileRoot,
   FollowUpInterval,
   FollowUpMode,
+  GoalDTO,
+  GoalStatus,
   McpAuth,
   McpServerDTO,
   MemberRef,
@@ -23,7 +26,6 @@ import type {
   RoutineRunDTO,
   RuleDTO,
   RunDTO,
-  ChannelDisplay,
   SkillDTO,
   SkillScope,
   StepDTO,
@@ -353,6 +355,16 @@ export interface ChatApi {
     agentIds: string[],
   ): Promise<SkillDTO>;
   /** Passo 9 R10/R14: regras do agente (qualquer membro lê e adiciona; dono ou autor edita/apaga). */
+  /** Passo 11: objetivos do agente (qualquer membro lê; só o dono escreve). */
+  agentGoals(orgId: string, agentId: string): Promise<GoalDTO[]>;
+  createGoal(orgId: string, agentId: string, text: string): Promise<GoalDTO>;
+  updateGoal(
+    orgId: string,
+    agentId: string,
+    goalId: string,
+    patch: { text?: string; status?: GoalStatus },
+  ): Promise<GoalDTO>;
+  deleteGoal(orgId: string, agentId: string, goalId: string): Promise<void>;
   agentRules(orgId: string, agentId: string): Promise<RuleDTO[]>;
   createRule(orgId: string, agentId: string, text: string): Promise<RuleDTO>;
   updateRule(
@@ -817,6 +829,33 @@ export const fetchApi: ChatApi = {
       method: 'POST',
       body: form,
     });
+  },
+  agentGoals: async (orgId, agentId) =>
+    unwrap<GoalDTO[]>(
+      await getJson(`/api/orgs/${orgId}/agents/${agentId}/goals`),
+      'goals',
+    ),
+  createGoal: async (orgId, agentId, text) =>
+    unwrap<GoalDTO>(
+      await getJson(
+        `/api/orgs/${orgId}/agents/${agentId}/goals`,
+        send('POST', { text }),
+      ),
+      'goal',
+    ),
+  updateGoal: async (orgId, agentId, goalId, patch) =>
+    unwrap<GoalDTO>(
+      await getJson(
+        `/api/orgs/${orgId}/agents/${agentId}/goals/${goalId}`,
+        send('PATCH', patch),
+      ),
+      'goal',
+    ),
+  deleteGoal: async (orgId, agentId, goalId) => {
+    await getJson(
+      `/api/orgs/${orgId}/agents/${agentId}/goals/${goalId}`,
+      send('DELETE'),
+    );
   },
   agentRules: async (orgId, agentId) =>
     unwrap<RuleDTO[]>(
