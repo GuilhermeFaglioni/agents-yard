@@ -1674,6 +1674,29 @@ describe('server API', () => {
     expect(rows.find((a) => a.id === agent.id)?.canManage).toBe(true);
     expect(rows.find((a) => a.id === otherAgentId)?.canManage).toBe(false);
   });
+  it('A1/A2 (fatia 3, criador): agente criado grava o membro criador como dono e canManage é true para ele', async () => {
+    const { db, app } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, owner.user.id, {});
+    const [ownerMember] = await db
+      .select({ id: schema.members.id })
+      .from(schema.members)
+      .where(and(eq(schema.members.orgId, orgId), eq(schema.members.userId, owner.user.id)));
+    if (!ownerMember) throw new Error('owner member not found');
+    const headers = { cookie: owner.cookie, origin: 'http://localhost:3000', 'content-type': 'application/json' };
+    const created = await app.request(`/api/orgs/${orgId}/agents`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ handle: 'criador', name: 'Criador', instructions: '' }),
+    });
+    expect(created.status).toBe(201);
+    const { agent } = (await created.json()) as { agent: { id: string } };
+    const [row] = await db.select().from(schema.agents).where(eq(schema.agents.id, agent.id));
+    expect(row?.ownerMemberId).toBe(ownerMember.id);
+    const listed = await app.request(`/api/orgs/${orgId}/agents`, { headers: { cookie: owner.cookie, origin: 'http://localhost:3000' } });
+    const rows = ((await listed.json()) as { agents: Array<{ id: string; canManage: boolean }> }).agents;
+    expect(rows.find((a) => a.id === agent.id)?.canManage).toBe(true);
+  });
   it('A6: objetivos do agente: membro lê, owner escreve e valida o texto', async () => {
     const { db, app } = await fixture();
     const owner = await createTestSession(db);
