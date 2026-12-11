@@ -3,6 +3,7 @@ import {
   addAgentGoal,
   listAgentGoals,
   removeAgentGoal,
+  runAgentGoalTool,
   updateAgentGoal,
 } from './agent-goals';
 import { createEngineFixture } from './test-utils';
@@ -44,4 +45,38 @@ it('A4: agente de outra org não aceita objetivo e a listagem vem vazia', async 
   expect(await listAgentGoals(f.db, f.otherOrgId, f.yardieId)).toEqual([]);
   const goal = await addAgentGoal(f.db, f.orgId, f.yardieId, 'Meta');
   await expect(removeAgentGoal(f.db, f.otherOrgId, f.yardieId, goal.id)).rejects.toMatchObject({ status: 404 });
+});
+
+it('A2 (fatia 2): progresso é gravado, done sem progresso vira 100 e valor fora de 0–100 é rejeitado', async () => {
+  const f = await setup();
+  const goal = await addAgentGoal(f.db, f.orgId, f.yardieId, 'Publicar o relatório');
+  expect(goal.progress).toBe(0);
+  const half = await updateAgentGoal(f.db, f.orgId, f.yardieId, goal.id, { progress: 50 });
+  expect(half.progress).toBe(50);
+  const done = await updateAgentGoal(f.db, f.orgId, f.yardieId, goal.id, { status: 'done' });
+  expect(done).toMatchObject({ status: 'done', progress: 100 });
+  await expect(updateAgentGoal(f.db, f.orgId, f.yardieId, goal.id, { progress: 150 })).rejects.toMatchObject({ status: 400, code: 'invalid_goal' });
+  await expect(updateAgentGoal(f.db, f.orgId, f.yardieId, goal.id, { progress: 12.5 })).rejects.toMatchObject({ status: 400, code: 'invalid_goal' });
+  expect((await listAgentGoals(f.db, f.orgId, f.yardieId))[0]?.progress).toBe(100);
+});
+
+it('A3 (fatia 2): update_goal muda progresso e status do próprio agente', async () => {
+  const f = await setup();
+  const goal = await addAgentGoal(f.db, f.orgId, f.yardieId, 'Zerar a fila');
+  const result = await runAgentGoalTool(f.db, { orgId: f.orgId, agentId: f.yardieId }, 'update_goal', { goalId: goal.id, progress: 30 });
+  expect(result.isError).toBe(false);
+  expect(JSON.parse(result.content)).toMatchObject({ id: goal.id, progress: 30, status: 'active' });
+  const finished = await runAgentGoalTool(f.db, { orgId: f.orgId, agentId: f.yardieId }, 'update_goal', { goalId: goal.id, status: 'done' });
+  expect(JSON.parse(finished.content)).toMatchObject({ status: 'done', progress: 100 });
+});
+
+it('A3 (fatia 2): update_goal de outro agente dá not_found e texto na entrada é rejeitado', async () => {
+  const f = await setup();
+  const goal = await addAgentGoal(f.db, f.orgId, f.yardieId, 'Meta do Yardie');
+  const other = await runAgentGoalTool(f.db, { orgId: f.orgId, agentId: 'agente-inexistente' }, 'update_goal', { goalId: goal.id, progress: 10 });
+  expect(other.isError).toBe(true);
+  expect(other.content).toContain('not_found');
+  const withText = await runAgentGoalTool(f.db, { orgId: f.orgId, agentId: f.yardieId }, 'update_goal', { goalId: goal.id, text: 'novo texto' });
+  expect(withText.isError).toBe(true);
+  expect((await listAgentGoals(f.db, f.orgId, f.yardieId))[0]).toMatchObject({ text: 'Meta do Yardie', progress: 0 });
 });
