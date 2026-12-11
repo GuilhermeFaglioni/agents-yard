@@ -34,3 +34,9 @@ Branch de trabalho: `claude/eager-tesla-ab5qmm` (nunca a main). Atualizar a cada
 3. Fatia 2: progresso do objetivo + ferramenta do agente para atualizá-lo.
 4. Fatia 3: dono por pessoa (`ownerMemberId` em agents; trocar `requireOwner` por owner da org ou dono do agente — maior risco, muitos testes de permissão).
 5. Depois: término confiável (anti-URL, guarda do sandbox) e polimento de design.
+
+## Estado exato da fatia 1 (11/12/2026, ~21:15 UTC)
+- Verde e no remoto: A1–A2 (db, 38 testes), A3–A4 (engine `agent-goals.test.ts`), A5 (prompt), A6 (rotas, server).
+- Em andamento (não commitado): aba web `AgentGoalsTab` (A7–A10), feita por subagente; só `apps/web/src/chat/api.ts` e `types.ts` alterados até agora. Ele não commita: ao terminar, rodar `bun run typecheck`, os testes web novos (`passo11.goals.test.tsx`) e commitar. Se a sessão nova não encontrar o componente, refazer a fatia web seguindo `AgentRulesTab.tsx` e `components/passo9.rules.test.tsx`.
+- Falta: suíte completa do engine e do server com a mudança (a do engine leva >7 min; rodar com `bun test --timeout 30000` em segundo plano). Nenhuma falha nova conhecida; falhas antigas são de tempo (engine A7 sessão nova, web Toast).
+- Próximos passos: fatias 2 e 3 (ver lista acima), depois término confiável e design.
