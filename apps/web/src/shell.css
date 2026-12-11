@@ -1383,6 +1383,15 @@ body,
   color: var(--ay-warn);
   font-size: 13px;
 }
+.ay-offsee {
+  margin-left: auto;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
 
 /* ===== Login ===== */
 .ay-login {

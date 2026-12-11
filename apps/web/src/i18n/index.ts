@@ -67,7 +67,7 @@ void i18n.init({
         channelErrorTitle: 'Não foi possível carregar o canal',
         channelErrorBody: 'Verifique sua conexão com o servidor.',
         offlineBar:
-          '@{{handle}} está offline. A mensagem ficará na fila até a máquina reconectar.',
+          '@{{handle}} está offline. A mensagem ficará na fila até o computador reconectar.',
         offlineSee: 'Ver agente',
         approvalHeading: 'Aguardando sua aprovação',
         approvalMore: 'Ver detalhes',
@@ -343,7 +343,7 @@ void i18n.init({
         channelErrorTitle: 'Could not load the channel',
         channelErrorBody: 'Check your connection to the server.',
         offlineBar:
-          '@{{handle}} is offline. The message will queue until the machine reconnects.',
+          '@{{handle}} is offline. The message will queue until the computer reconnects.',
         offlineSee: 'See agent',
         approvalHeading: 'Waiting for your approval',
         approvalMore: 'Show details',
