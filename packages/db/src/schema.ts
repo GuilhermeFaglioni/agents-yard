@@ -233,6 +233,7 @@ export const agents = pgTable(
     yolo: boolean('yolo').notNull().default(false),
     deletedAt: timestamp('deleted_at', { withTimezone: true }),
     machineId: text('machine_id').references(() => machines.id),
+    ownerMemberId: text('owner_member_id'),
     avatar: jsonb('avatar'),
     browserEnabled: boolean('browser_enabled').notNull().default(false),
     desktopEnabled: boolean('desktop_enabled').notNull().default(false),
