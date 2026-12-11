@@ -604,6 +604,39 @@ export const agentRecords = pgTable(
       .where(sql`${table.deletedAt} is null`),
   ],
 );
+export const agentGoals = pgTable(
+  'agent_goals',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    agentId: text('agent_id')
+      .notNull()
+      .references(() => agents.id, { onDelete: 'cascade' }),
+    text: text('text').notNull(),
+    status: text('status').notNull().default('active'),
+    createdAt: createdAt(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index('agent_goals_org_agent_created_idx').on(
+      table.orgId,
+      table.agentId,
+      table.createdAt,
+    ),
+    check(
+      'agent_goals_text_length_check',
+      sql`length(trim(${table.text})) between 1 and 500`,
+    ),
+    check(
+      'agent_goals_status_check',
+      sql`${table.status} in ('active', 'done')`,
+    ),
+  ],
+);
 export const agentRules = pgTable(
   'agent_rules',
   {
