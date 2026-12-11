@@ -47,6 +47,12 @@ Branch de trabalho: `claude/eager-tesla-ab5qmm` (nunca a main). Atualizar a cada
 - Realtime dos objetivos segue fora de escopo.
 - Pendente: confirmar suíte completa do engine no HEAD (rodada em segundo plano); o web completo não foi rodado após a fatia 2.
 
+## Design do chat · fatia 1 (12/12/2026, barra offline)
+- Spec `docs/specs/passo-12/01-barra-offline.md`. Lacuna real: a barra usava "máquina" (wireframe 05 diz "computador") e não tinha botão "Ver agente", embora a chave existisse.
+- Feito: texto PT-BR e EN-US igual ao wireframe; botão "Ver agente" leva ao agente offline na aba Agentes. A1–A3 verdes em `channelView.test.tsx` (10/0).
+- Conferido e já implementado, sem mudança: estado vazio e estado de erro do canal.
+- Fora desta fatia: "Tentar de novo" da falha de run e "Ver log" (exigem API de reexecução e logs; backend).
+
 ## Próximos passos
 1. Término confiável (spec 04) fechado: A1, A2 e A4 já cobertos; A3 ganhou teste que passou no primeiro run. Anti-URL (A5) sem teste de comportamento (depende do modelo). Sandbox real não validado aqui.
 2. Polimento de design do chat (próxima frente, sem spec ainda: escolher uma tela e escrever docs/design/ antes de mexer).
