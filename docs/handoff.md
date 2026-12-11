@@ -60,5 +60,5 @@ Branch de trabalho: `claude/eager-tesla-ab5qmm` (nunca a main). Atualizar a cada
 
 ## Próximos passos
 1. Término confiável (spec 04) fechado: A1, A2 e A4 já cobertos; A3 ganhou teste que passou no primeiro run. Anti-URL (A5) sem teste de comportamento (depende do modelo). Sandbox real não validado aqui.
-2. Polimento de design do chat (próxima frente, sem spec ainda: escolher uma tela e escrever docs/design/ antes de mexer).
+2. Design do chat: a auditoria do wireframe 05 (da693d0) não achou lacuna só de web. Próximo passo de design depende de decisão de protocolo: (a) botão "Tentar de novo" e "Ver log" da falha de run (API de reexecução e de logs); (b) campos "Diretório / Motivo / Risco" no ApprovalDTO (protocolo e engine). Decidir o formato de (b) antes de implementar.
 3. Dívidas: biome em schema.ts, screen-routes.ts e AgentGoalsTab.tsx; realtime dos objetivos; criação de agente (dono) já coberta.
