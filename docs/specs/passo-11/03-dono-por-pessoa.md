@@ -53,13 +53,14 @@ Contagem: 52 chamadas reais (47 diretas em `apps/server/src/app.ts` + 5 via `own
 `apps/server/src/screen-routes.ts`). As 51 ocorrências do nome no grep incluem as definições
 (`app.ts:1099`, `screen-routes.ts:60`, `:215`) e a desestruturação (`app.ts:5705`).
 
-### Do agente (vira `canManageAgent`): 12
+### Do agente (vira `canManageAgent`): 13
 - `app.ts`: PATCH `/agents/:agentId` (1495), PATCH `/memory` (1543), DELETE `/agents/:agentId` (1564),
-  GET `/collections` (2803), DELETE `/records/:recordId` (2812), POST/PATCH/DELETE `/goals` (2838, 2848, 2860).
+  GET `/collections` (2803), GET `/collections/:name/records` (2812), DELETE `/records/:recordId` (2826),
+  POST/PATCH/DELETE `/goals` (2838, 2848, 2860).
 - `screen-routes.ts`: PATCH `/browser-desktop` (225), PUT `/browser-domains` (294), PUT `/desktop-apps` (348),
   POST `/browser-profile/reset` (395).
 
-### Da org (continua `requireOwner`): 40
+### Da org (continua `requireOwner`): 39
 - Times: POST (1642), PATCH (1673), DELETE (1703).
 - Canal: DELETE (1764). Configurações da org: PATCH `/settings` (1850).
 - Skills (biblioteca da org): GET content (3208), POST (3223), import-zip (3364), import-directory (3394),
@@ -68,7 +69,7 @@ Contagem: 52 chamadas reais (47 diretas em `apps/server/src/app.ts` + 5 via `own
 - CLI tools: POST (5379), check-command (5422), check (5450), PATCH (5511), DELETE (5603).
 - Máquinas: POST `/machines/:machineId/permissions/recheck` (`screen-routes.ts:458`).
 
-### Ambíguos (escolha mais restritiva → da org): 13
+### Ambíguos (escolha mais restritiva → da org): 14 (já incluídos nas 39 da org)
 - POST `/agents` (1474): criação segue só do owner da org; o dono gravado é o criador. Abrir criação a membros é decisão futura.
 - Membros de time, adicionar/remover agente (1710, 1717): mudam estrutura da org.
 - Rotinas, 7 rotas (1870, 1895, 1906, 1913, 1920, 1927, 1941): podem ser de agente ou de time; decisão futura.
