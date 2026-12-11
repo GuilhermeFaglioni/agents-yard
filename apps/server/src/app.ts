@@ -6,6 +6,7 @@ import {
   schema,
 } from '@agents-yard/db';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { canManageAgent } from './agent-permissions';
 import { isIP } from 'node:net';
 import {
   type AgentDmDTO,
@@ -1106,6 +1107,21 @@ export function createApp({
       );
     return member;
   };
+  const requireAgentManager = async (orgId: string, userId: string, agentId: string) => {
+    const member = await requireOrg(orgId, userId);
+    const [agent] = await db
+      .select({ ownerMemberId: schema.agents.ownerMemberId })
+      .from(schema.agents)
+      .where(and(eq(schema.agents.id, agentId), eq(schema.agents.orgId, orgId)));
+    if (!agent) throw new HttpError(404, 'not_found', 'Agent not found');
+    if (!canManageAgent(member, orgId, { orgId, ownerMemberId: agent.ownerMemberId }))
+      throw new HttpError(
+        403,
+        'not_agent_owner',
+        'Only the agent owner or an organization owner can manage this agent',
+      );
+    return member;
+  };
   const requireFileMember = async (orgId: string, userId: string) => {
     const member = await memberFor(orgId, userId);
     if (!member)
@@ -1462,7 +1478,34 @@ export function createApp({
         return { ...agent, activity };
       }),
     );
-    return c.json({ agents: visibleAgents });
+    return c.json({
+      agents: visibleAgents.map((agent) => ({
+        ...agent,
+        canManage: canManageAgent(member, orgId, { orgId, ownerMemberId: agent.ownerMemberId }),
+      })),
+    });
+  });
+  app.patch('/api/orgs/:orgId/agents/:agentId/owner', async (c) => {
+    const { orgId, agentId } = c.req.param();
+    await requireOwner(orgId, c.get('session').user.id);
+    const body = (await c.req.json().catch(() => null)) as { ownerMemberId?: unknown } | null;
+    const ownerMemberId = body?.ownerMemberId;
+    if (ownerMemberId !== null && typeof ownerMemberId !== 'string')
+      throw new HttpError(400, 'invalid_body', 'ownerMemberId must be a member id or null');
+    if (typeof ownerMemberId === 'string') {
+      const [member] = await db
+        .select({ id: schema.members.id })
+        .from(schema.members)
+        .where(and(eq(schema.members.id, ownerMemberId), eq(schema.members.orgId, orgId)));
+      if (!member) throw new HttpError(400, 'invalid_owner', 'Owner must be a member of this organization');
+    }
+    const [updated] = await db
+      .update(schema.agents)
+      .set({ ownerMemberId })
+      .where(and(eq(schema.agents.id, agentId), eq(schema.agents.orgId, orgId)))
+      .returning({ id: schema.agents.id, ownerMemberId: schema.agents.ownerMemberId });
+    if (!updated) throw new HttpError(404, 'not_found', 'Agent not found');
+    return c.json({ agent: updated });
   });
   app.get('/api/orgs/:orgId/agents/:agentId/dms', async (c) => {
     const { orgId, agentId } = c.req.param();
@@ -1471,7 +1514,7 @@ export function createApp({
   });
   app.post('/api/orgs/:orgId/agents', async (c) => {
     const orgId = c.req.param('orgId');
-    await requireOwner(orgId, c.get('session').user.id);
+    const creator = await requireOwner(orgId, c.get('session').user.id);
     const input = agentCreateInput.safeParse(
       await c.req.json().catch(() => null),
     );
@@ -1488,11 +1531,12 @@ export function createApp({
     });
     for (const channelId of new Set(input.data.channelIds ?? []))
       await publishTeamEvent({ type: 'channel.members', orgId, channelId });
-    return c.json({ agent }, 201);
+    await db.update(schema.agents).set({ ownerMemberId: creator.id }).where(eq(schema.agents.id, agent.id));
+    return c.json({ agent: { ...agent, ownerMemberId: creator.id } }, 201);
   });
   app.patch('/api/orgs/:orgId/agents/:agentId', async (c) => {
-    const orgId = c.req.param('orgId');
-    await requireOwner(orgId, c.get('session').user.id);
+    const { orgId, agentId } = c.req.param();
+    await requireAgentManager(orgId, c.get('session').user.id, agentId);
     const patch = agentPatchInput.safeParse(
       await c.req.json().catch(() => null),
     );
@@ -1540,7 +1584,7 @@ export function createApp({
   });
   app.patch('/api/orgs/:orgId/agents/:agentId/memory', async (c) => {
     const { orgId, agentId } = c.req.param();
-    await requireOwner(orgId, c.get('session').user.id);
+    await requireAgentManager(orgId, c.get('session').user.id, agentId);
     const parsed = memoryInput.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success)
       throw new HttpError(400, 'invalid_body', 'Invalid memory');
@@ -1560,8 +1604,8 @@ export function createApp({
     return c.json({ agentId: agent.id, memory: agent.memory });
   });
   app.delete('/api/orgs/:orgId/agents/:agentId', async (c) => {
-    const orgId = c.req.param('orgId');
-    await requireOwner(orgId, c.get('session').user.id);
+    const { orgId, agentId } = c.req.param();
+    await requireAgentManager(orgId, c.get('session').user.id, agentId);
     const doomed = screen
       ? (
           await db
@@ -2800,7 +2844,7 @@ export function createApp({
   // Registros estruturados (docs/specs/registros-por-agente R9): só o dono lê e apaga.
   app.get('/api/orgs/:orgId/agents/:agentId/collections', async (c) => {
     const { orgId, agentId } = c.req.param();
-    await requireOwner(orgId, c.get('session').user.id);
+    await requireAgentManager(orgId, c.get('session').user.id, agentId);
     return c.json({
       collections: await engine.listAgentCollections(orgId, agentId),
     });
@@ -2809,7 +2853,7 @@ export function createApp({
     '/api/orgs/:orgId/agents/:agentId/collections/:name/records',
     async (c) => {
       const { orgId, agentId, name } = c.req.param();
-      await requireOwner(orgId, c.get('session').user.id);
+      await requireAgentManager(orgId, c.get('session').user.id, agentId);
       const requested = Number(c.req.query('limit') ?? 200);
       const limit = Number.isInteger(requested)
         ? Math.min(200, Math.max(1, requested))
@@ -2823,7 +2867,7 @@ export function createApp({
     '/api/orgs/:orgId/agents/:agentId/records/:recordId',
     async (c) => {
       const { orgId, agentId, recordId } = c.req.param();
-      await requireOwner(orgId, c.get('session').user.id);
+      await requireAgentManager(orgId, c.get('session').user.id, agentId);
       await engine.deleteAgentRecord(orgId, agentId, recordId);
       return c.body(null, 204);
     },
@@ -2835,7 +2879,7 @@ export function createApp({
   });
   app.post('/api/orgs/:orgId/agents/:agentId/goals', async (c) => {
     const { orgId, agentId } = c.req.param();
-    await requireOwner(orgId, c.get('session').user.id);
+    await requireAgentManager(orgId, c.get('session').user.id, agentId);
     const parsed = goalInput.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success)
       throw new HttpError(400, 'invalid_body', 'Invalid goal');
@@ -2845,7 +2889,7 @@ export function createApp({
   });
   app.patch('/api/orgs/:orgId/agents/:agentId/goals/:goalId', async (c) => {
     const { orgId, agentId, goalId } = c.req.param();
-    await requireOwner(orgId, c.get('session').user.id);
+    await requireAgentManager(orgId, c.get('session').user.id, agentId);
     const parsed = goalPatchInput.safeParse(
       await c.req.json().catch(() => null),
     );
@@ -2857,7 +2901,7 @@ export function createApp({
   });
   app.delete('/api/orgs/:orgId/agents/:agentId/goals/:goalId', async (c) => {
     const { orgId, agentId, goalId } = c.req.param();
-    await requireOwner(orgId, c.get('session').user.id);
+    await requireAgentManager(orgId, c.get('session').user.id, agentId);
     await removeAgentGoal(db, orgId, agentId, goalId);
     await publishTeamEvent({ type: 'agent.updated', orgId, agentId });
     return c.body(null, 204);
@@ -5702,7 +5746,7 @@ export function createApp({
   if (screen)
     registerScreenRoutes(
       app,
-      { db, requireOrg, requireOwner, HttpError, publishTeamEvent },
+      { db, requireOrg, requireOwner, requireAgentManager, HttpError, publishTeamEvent },
       screen,
     );
   return app;
