@@ -125,6 +125,8 @@ export const MEMORY_LIMIT = 8000;
 
 export type AgentDTO = {
   id: string;
+  /** Quem pode configurar este agente: owner da org ou dono do agente (fatia 3). */
+  canManage?: boolean;
   handle: string;
   name: string;
   description: string;

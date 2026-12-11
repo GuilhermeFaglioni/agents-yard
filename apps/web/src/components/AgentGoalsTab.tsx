@@ -21,12 +21,12 @@ export function AgentGoalsTab({
   api,
   orgId,
   agent,
-  isOwner,
+  canManage,
 }: {
   api: ChatApi;
   orgId: string;
   agent: AgentDTO;
-  isOwner: boolean;
+  canManage: boolean;
 }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
@@ -120,14 +120,14 @@ export function AgentGoalsTab({
       <input
         type="checkbox"
         checked={g.status === 'done'}
-        disabled={!isOwner}
+        disabled={!canManage}
         aria-label={t(g.status === 'done' ? 'goalReopen' : 'goalDone', {
           text: g.text,
         })}
         onChange={() => void toggle(g)}
       />
       <p className="ay-rule-text">{g.text}</p>
-      {isOwner ? (
+      {canManage ? (
         <input
           type="number"
           className="ay-goal-progress"
@@ -143,7 +143,7 @@ export function AgentGoalsTab({
           {t('goalProgressValue', { value: g.progress })}
         </span>
       )}
-      {isOwner && (
+      {canManage && (
         <Button
           variant="ghost"
           aria-label={t('goalRemoveAria', { text: g.text })}
@@ -161,7 +161,7 @@ export function AgentGoalsTab({
         <b>{t('goalsTitle')}</b>
       </div>
       <p className="ay-panel-hint">{t('goalsHint')}</p>
-      {isOwner ? (
+      {canManage ? (
         <form
           className="ay-rule-new"
           onSubmit={(e) => {

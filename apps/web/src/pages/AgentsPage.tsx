@@ -604,7 +604,7 @@ export function AgentsView({
               api={api}
               orgId={orgId}
               agent={agent}
-              isOwner={isOwner}
+              canManage={agent.canManage === true}
             />
           ) : agentTab === 'browser' ? (
             <AgentBrowserDesktopTab
