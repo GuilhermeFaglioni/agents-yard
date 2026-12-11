@@ -53,6 +53,11 @@ Branch de trabalho: `claude/eager-tesla-ab5qmm` (nunca a main). Atualizar a cada
 - Conferido e já implementado, sem mudança: estado vazio e estado de erro do canal.
 - Fora desta fatia: "Tentar de novo" da falha de run e "Ver log" (exigem API de reexecução e logs; backend).
 
+## Auditoria de design do chat (wireframe 05, 12/12)
+- Sem fatia nova: conferidos os estados do wireframe 05 contra o código web. Já existem: cartão de pergunta com resposta e autor (`QuestionCard`), cartão de aprovação com `detail` completo e expansão (`ApprovalCard`), estado de falha com motivo legível (`runErrorText`), estado vazio do canal (`channelEmptyTitle`), toasts de 5 s não bloqueantes, e a barra offline do canal (passo 12 · 01).
+- Lacunas que restam não são de web: "Tentar de novo" e "Ver log" (falha de run) dependem de API de reexecução e de logs; "Diretório / Motivo / Risco" do cartão de aprovação dependem de campos novos no `ApprovalDTO` (protocolo e engine).
+- Próxima frente de design precisa dessas APIs ou de uma superfície ainda não auditada.
+
 ## Próximos passos
 1. Término confiável (spec 04) fechado: A1, A2 e A4 já cobertos; A3 ganhou teste que passou no primeiro run. Anti-URL (A5) sem teste de comportamento (depende do modelo). Sandbox real não validado aqui.
 2. Polimento de design do chat (próxima frente, sem spec ainda: escolher uma tela e escrever docs/design/ antes de mexer).
