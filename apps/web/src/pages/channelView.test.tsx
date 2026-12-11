@@ -76,6 +76,44 @@ describe('ChannelView: estados', () => {
     expect(screen.getByText(/yardie/)).toBeTruthy();
   });
 
+  const offlineRun = {
+    messages: async () => ({
+      messages: [],
+      runs: [
+        {
+          id: 'r1',
+          agentId: 'a1',
+          channelId: 'c1',
+          triggerMessageId: 'x',
+          status: 'failed',
+          errorCode: 'machine_offline',
+        },
+      ],
+    }),
+  };
+
+  it('fatia design A1: barra diz "computador" e não "máquina"', async () => {
+    mount(offlineRun);
+    const bar = await screen.findByRole('status');
+    expect(within(bar).getByText(/computador reconectar/)).toBeTruthy();
+    expect(within(bar).queryByText(/máquina/)).toBeNull();
+  });
+
+  it('fatia design A2: barra tem o botão "Ver agente"', async () => {
+    mount(offlineRun);
+    const bar = await screen.findByRole('status');
+    expect(
+      within(bar).getByRole('button', { name: T('offlineSee') }),
+    ).toBeTruthy();
+  });
+
+  it('fatia design A3: sem agente offline não há barra nem "Ver agente"', async () => {
+    mount({ messages: async () => empty });
+    await screen.findByText(T('channelEmptyBody'));
+    expect(screen.queryByText(/reconectar/)).toBeNull();
+    expect(screen.queryByRole('button', { name: T('offlineSee') })).toBeNull();
+  });
+
   it('membros: a própria pessoa aparece com "(você)" usando org.memberId (não o id do usuário)', async () => {
     mount();
     await screen.findAllByRole('tab');
