@@ -36,7 +36,13 @@ import {
   TeamError,
   TOOL_NAMES,
 } from '@agents-yard/engine';
-import { approvalToolFields } from '@agents-yard/engine';
+import {
+  addAgentGoal,
+  approvalToolFields,
+  listAgentGoals,
+  removeAgentGoal,
+  updateAgentGoal,
+} from '@agents-yard/engine';
 import { parseSkillMarkdown } from '@agents-yard/protocol';
 import type { FsResult, FsRoot } from '@agents-yard/protocol';
 import { parseAvatarConfig } from '@agents-yard/ui/avatar-config';
@@ -338,6 +344,14 @@ const toolsInput = z
   .array(z.enum(TOOL_NAMES))
   .max(8)
   .refine((items) => new Set(items).size === items.length);
+const goalInput = z.object({ text: z.string() }).strict();
+const goalPatchInput = z
+  .object({
+    text: z.string().optional(),
+    status: z.enum(['active', 'done']).optional(),
+  })
+  .strict()
+  .refine((value) => value.text !== undefined || value.status !== undefined);
 const memoryInput = z
   .object({ memory: z.string() })
   .strict()
@@ -2808,6 +2822,40 @@ export function createApp({
       return c.body(null, 204);
     },
   );
+  app.get('/api/orgs/:orgId/agents/:agentId/goals', async (c) => {
+    const { orgId, agentId } = c.req.param();
+    await requireOrg(orgId, c.get('session').user.id);
+    return c.json({ goals: await listAgentGoals(db, orgId, agentId) });
+  });
+  app.post('/api/orgs/:orgId/agents/:agentId/goals', async (c) => {
+    const { orgId, agentId } = c.req.param();
+    await requireOwner(orgId, c.get('session').user.id);
+    const parsed = goalInput.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success)
+      throw new HttpError(400, 'invalid_body', 'Invalid goal');
+    const goal = await addAgentGoal(db, orgId, agentId, parsed.data.text);
+    await publishTeamEvent({ type: 'agent.updated', orgId, agentId });
+    return c.json({ goal }, 201);
+  });
+  app.patch('/api/orgs/:orgId/agents/:agentId/goals/:goalId', async (c) => {
+    const { orgId, agentId, goalId } = c.req.param();
+    await requireOwner(orgId, c.get('session').user.id);
+    const parsed = goalPatchInput.safeParse(
+      await c.req.json().catch(() => null),
+    );
+    if (!parsed.success)
+      throw new HttpError(400, 'invalid_body', 'Invalid goal');
+    const goal = await updateAgentGoal(db, orgId, agentId, goalId, parsed.data);
+    await publishTeamEvent({ type: 'agent.updated', orgId, agentId });
+    return c.json({ goal });
+  });
+  app.delete('/api/orgs/:orgId/agents/:agentId/goals/:goalId', async (c) => {
+    const { orgId, agentId, goalId } = c.req.param();
+    await requireOwner(orgId, c.get('session').user.id);
+    await removeAgentGoal(db, orgId, agentId, goalId);
+    await publishTeamEvent({ type: 'agent.updated', orgId, agentId });
+    return c.body(null, 204);
+  });
   app.get('/api/orgs/:orgId/agents/:agentId/rules', async (c) => {
     const orgId = c.req.param('orgId');
     const agentId = c.req.param('agentId');

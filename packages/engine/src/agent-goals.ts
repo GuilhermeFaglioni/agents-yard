@@ -87,7 +87,7 @@ export async function updateAgentGoal(
   orgId: string,
   agentId: string,
   goalId: string,
-  patch: { text?: string; status?: AgentGoalStatus },
+  patch: { text?: string | undefined; status?: AgentGoalStatus | undefined },
 ): Promise<AgentGoalDTO> {
   const set: Partial<typeof schema.agentGoals.$inferInsert> = { updatedAt: new Date() };
   if (patch.text !== undefined) set.text = cleanText(patch.text);
