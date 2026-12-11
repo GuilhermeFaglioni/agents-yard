@@ -6072,6 +6072,29 @@ it('sandbox: resposta que afirma bloqueio sem Bash é refeita uma vez com aviso'
   }
 });
 
+it('sandbox: A3 da spec 04, segunda afirmação de bloqueio após o aviso não gera terceiro turno', async () => {
+  const prompts: string[] = [];
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run(turn) {
+      prompts.push(turn.prompt);
+      yield {
+        type: 'done',
+        text: 'O sandbox bloqueia abrir links daqui. Rode no seu terminal: open https://g1.globo.com',
+        sessionId: 'session-a',
+      };
+    },
+  }));
+  try {
+    const run = await insertRun(f, 'abre o g1', new Date(Date.UTC(2027, 0, 1)));
+    await f.engine.executeRun(run);
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]).toContain(SANDBOX_NUDGE);
+  } finally {
+    await f.close();
+  }
+});
+
 it('sandbox: sem nova chamada de Bash não repete quando já houve Bash no turno', async () => {
   const prompts: string[] = [];
   const f = await createEngineFixture(() => ({
