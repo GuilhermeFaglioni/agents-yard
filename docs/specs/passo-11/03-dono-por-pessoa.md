@@ -46,3 +46,31 @@ estiver lá.
 ## Ordem de trabalho (TDD)
 Um commit `test:` por critério antes do `feat:`. Migração escrita à mão, como na 0042. Antes de tocar
 nos 51 usos de `requireOwner`, classificar cada um como "da org" ou "do agente" e registrar a lista no commit de docs.
+
+## Classificação dos usos de `requireOwner` (passo 0)
+
+Contagem: 52 chamadas reais (47 diretas em `apps/server/src/app.ts` + 5 via `ownerOf` em
+`apps/server/src/screen-routes.ts`). As 51 ocorrências do nome no grep incluem as definições
+(`app.ts:1099`, `screen-routes.ts:60`, `:215`) e a desestruturação (`app.ts:5705`).
+
+### Do agente (vira `canManageAgent`): 12
+- `app.ts`: PATCH `/agents/:agentId` (1495), PATCH `/memory` (1543), DELETE `/agents/:agentId` (1564),
+  GET `/collections` (2803), DELETE `/records/:recordId` (2812), POST/PATCH/DELETE `/goals` (2838, 2848, 2860).
+- `screen-routes.ts`: PATCH `/browser-desktop` (225), PUT `/browser-domains` (294), PUT `/desktop-apps` (348),
+  POST `/browser-profile/reset` (395).
+
+### Da org (continua `requireOwner`): 40
+- Times: POST (1642), PATCH (1673), DELETE (1703).
+- Canal: DELETE (1764). Configurações da org: PATCH `/settings` (1850).
+- Skills (biblioteca da org): GET content (3208), POST (3223), import-zip (3364), import-directory (3394),
+  PATCH (3445), DELETE (3585), POST files (3603), DELETE file (3836), GET file content (3864).
+- MCP servers: POST (4328), connect (4420), PATCH (4754), DELETE (4992). Conectores: install (5088).
+- CLI tools: POST (5379), check-command (5422), check (5450), PATCH (5511), DELETE (5603).
+- Máquinas: POST `/machines/:machineId/permissions/recheck` (`screen-routes.ts:458`).
+
+### Ambíguos (escolha mais restritiva → da org): 13
+- POST `/agents` (1474): criação segue só do owner da org; o dono gravado é o criador. Abrir criação a membros é decisão futura.
+- Membros de time, adicionar/remover agente (1710, 1717): mudam estrutura da org.
+- Rotinas, 7 rotas (1870, 1895, 1906, 1913, 1920, 1927, 1941): podem ser de agente ou de time; decisão futura.
+- Atribuição de skill a agentes (PUT targets 3508, PUT agents 3552): skills são biblioteca da org.
+- Atribuição de MCP servers e CLI tools ao agente (PUT 5677, 5691): concedem acesso a máquinas; restritivo.
