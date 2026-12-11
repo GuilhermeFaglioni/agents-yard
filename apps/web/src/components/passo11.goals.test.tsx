@@ -158,3 +158,26 @@ describe('A10 · estado vazio', () => {
     expect(T('goalsEmptyTitle')).toBe('Nenhum objetivo ainda');
   });
 });
+
+describe('A9 · progresso do objetivo (fatia 2)', () => {
+  it('A9: owner edita o progresso e a API recebe progress; membro só vê o percentual', async () => {
+    const base = createFakeChat().api;
+    const updateGoal = mock(base.updateGoal);
+    await setup({ updateGoal } as Partial<ChatApi>, {}, base);
+    const input = (await screen.findByLabelText(
+      T('goalProgressAria', { text: ACTIVE }),
+    )) as HTMLInputElement;
+    expect(input.type).toBe('number');
+    fireEvent.change(input, { target: { value: '60' } });
+    await waitFor(() =>
+      expect(updateGoal).toHaveBeenCalledWith('o1', 'a3', expect.any(String), { progress: 60 }),
+    );
+  });
+
+  it('A9: membro sem permissão vê o percentual como texto, sem campo editável', async () => {
+    await setup({}, { isOwner: false });
+    await screen.findByText(ACTIVE);
+    expect(screen.queryByLabelText(T('goalProgressAria', { text: ACTIVE }))).toBeNull();
+    expect(screen.getAllByText(/%$/).length).toBeGreaterThan(0);
+  });
+});
