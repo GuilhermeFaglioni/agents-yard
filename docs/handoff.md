@@ -55,5 +55,5 @@ Branch de trabalho: `claude/eager-tesla-ab5qmm` (nunca a main). Atualizar a cada
 
 ## Próximos passos
 1. Término confiável (spec 04).
-2. Término confiável: anti-URL e guarda do sandbox (spec 04, em andamento).
+2. Término confiável (spec 04, fechada em 12/12): A1, A2 e A4 já cobertos; A3 (sem terceiro turno) ganhou teste que passou no primeiro run. Anti-URL (A5) fica sem validação por teste de comportamento: depende do modelo, só o prompt é testado. Sandbox real não validado aqui.
 3. Polimento de design do chat.
