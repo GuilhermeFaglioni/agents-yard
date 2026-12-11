@@ -15,6 +15,7 @@ import {
 import type { JobQueue, Tx } from '../queue';
 import { nextRunHeartbeat } from '../run-transition';
 import { isRecordsTool, type RecordsToolName, runRecordsTool } from '../records';
+import { isGoalTool, runAgentGoalTool } from '../agent-goals';
 import {
   approveTask,
   completeTask,
@@ -1067,6 +1068,7 @@ export type ToolDef = {
     | 'records_update'
     | 'records_delete'
     | 'records_query'
+    | 'update_goal'
     | 'request_human_help'
     | 'desktop_request_session';
   description: string;
@@ -1977,6 +1979,22 @@ export function createToolGateway(deps: {
               ),
             )
         : [];
+      if (run && run.reason !== 'verify')
+        tools.push({
+          name: 'update_goal',
+          description:
+            'Atualize o progresso (0 a 100) ou marque como concluído (status done) um objetivo deste agente, quando avançar de fato neste run. Não altera o texto do objetivo.',
+          inputSchema: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['goalId'],
+            properties: {
+              goalId: { type: 'string', maxLength: 80 },
+              progress: { type: 'integer', minimum: 0, maximum: 100 },
+              status: { type: 'string', enum: ['active', 'done'] },
+            },
+          },
+        });
       const humanConversation =
         ['mention', 'dm', 'chief'].includes(run.reason) &&
         trigger?.authorKind === 'member' &&
@@ -3682,6 +3700,26 @@ export function createToolGateway(deps: {
     );
   }
 
+  async function callGoalTool(
+    ctx: TurnCtx,
+    name: 'update_goal',
+    input: unknown,
+  ) {
+    const [run] = await db
+      .select({ reason: schema.agentRuns.reason })
+      .from(schema.agentRuns)
+      .where(
+        and(
+          eq(schema.agentRuns.id, ctx.runId),
+          eq(schema.agentRuns.orgId, ctx.orgId),
+          eq(schema.agentRuns.agentId, ctx.agentId),
+        ),
+      );
+    if (!run || run.reason === 'verify')
+      return { content: 'A execução não permite atualizar objetivos.', isError: true };
+    return runAgentGoalTool(db, { orgId: ctx.orgId, agentId: ctx.agentId }, name, input);
+  }
+
   async function callMemoryTool(
     ctx: TurnCtx,
     name: 'update_memory' | 'update_team_memory',
@@ -4039,6 +4077,7 @@ export function createToolGateway(deps: {
       ? req.name.slice('mcp__yard__'.length)
       : req.name;
     if (isRecordsTool(name)) return callRecordsTool(ctx, name, req.input);
+    if (isGoalTool(name)) return callGoalTool(ctx, name, req.input);
     if (name === 'update_memory' || name === 'update_team_memory')
       return callMemoryTool(ctx, name, req.input);
     if (name === 'add_rule') return callAddRule(ctx, req.input);
