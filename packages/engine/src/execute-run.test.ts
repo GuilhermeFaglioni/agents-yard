@@ -6179,3 +6179,65 @@ it('A1: retryRun reenfileira a mesma run falha, incrementa turn_seq e limpa o er
     await f.close();
   }
 });
+
+it('A2: retryRun recusa run que não falhou ou que pertence a uma tarefa, sem alterar a linha', async () => {
+  const f = await createEngineFixture();
+  try {
+    const queue = new MemoryJobQueue();
+    const engine = createEngine({
+      db: f.db,
+      queue,
+      brainFor: () => ({ kind: 'claude_code', async *run() { yield { type: 'done', text: 'ok', sessionId: null }; } }),
+      events: { publish() {} },
+    });
+    const doneRunId = await insertRun(f, 'Already done', new Date());
+    await f.db.update(schema.agentRuns).set({ status: 'done', turnSeq: 1 }).where(eq(schema.agentRuns.id, doneRunId));
+    expect(await engine.retryRun(doneRunId)).toEqual({ ok: false, code: 'not_failed' });
+
+    await engine.createTask({
+      orgId: f.orgId,
+      channelId: f.channelId,
+      author: { kind: 'member', memberId: f.memberId },
+      title: 'Tarefa falha',
+      criteria: ['Feito'],
+      assigneeAgentId: f.yardieId,
+      verifierAgentId: f.yardieId,
+    });
+    const taskRunId = queue.jobs.at(-1)?.payload.runId as string;
+    await f.db.update(schema.agentRuns).set({ status: 'failed' }).where(eq(schema.agentRuns.id, taskRunId));
+    queue.jobs.length = 0;
+    expect(await engine.retryRun(taskRunId)).toEqual({ ok: false, code: 'task_run' });
+
+    const [row] = await f.db.select().from(schema.agentRuns).where(eq(schema.agentRuns.id, taskRunId));
+    expect(row).toMatchObject({ status: 'failed', turnSeq: 1 });
+    expect(queue.jobs).toEqual([]);
+  } finally {
+    await f.close();
+  }
+});
+
+it('A3: depois do retry, executeRun conclui a mesma run com a mesma mensagem de origem', async () => {
+  const f = await createEngineFixture();
+  try {
+    const queue = new MemoryJobQueue();
+    const engine = createEngine({
+      db: f.db,
+      queue,
+      brainFor: () => ({ kind: 'claude_code', async *run() { yield { type: 'done', text: 'segunda tentativa', sessionId: null }; } }),
+      events: { publish() {} },
+    });
+    const runId = await insertRun(f, 'Please retry', new Date());
+    await f.db.update(schema.agentRuns).set({ status: 'failed', turnSeq: 1, errorCode: 'timeout' }).where(eq(schema.agentRuns.id, runId));
+    expect(await engine.retryRun(runId)).toEqual({ ok: true });
+    const job = queue.jobs.find((j) => j.payload.runId === runId);
+    expect(job).toBeDefined();
+    await engine.executeRun(runId);
+
+    const [row] = await f.db.select().from(schema.agentRuns).where(eq(schema.agentRuns.id, runId));
+    expect(row).toMatchObject({ status: 'done' });
+    const runs = await f.db.select().from(schema.agentRuns).where(eq(schema.agentRuns.triggerMessageId, row!.triggerMessageId));
+    expect(runs.map((r) => r.id)).toEqual([runId]);
+  } finally {
+    await f.close();
+  }
+});
