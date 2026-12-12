@@ -220,6 +220,12 @@ export type RoutinePatch = Partial<
   Omit<RoutineInput, 'owner' | 'scheduleKind'>
 >;
 export type PostResult = { message: MessageDTO; runs: RunDTO[] };
+/** Passo 12 · 04: `GET /runs/:id/log` (só erro e passos de erro). */
+export type RunLogDTO = {
+  errorCode: string | null;
+  errorMessage: string | null;
+  steps: { seq: number; code: string | null; message: string | null; retryable: boolean }[];
+};
 
 /** Camada HTTP (contrato §7). Testes usam fakes desta interface. */
 export interface ChatApi {
@@ -540,6 +546,10 @@ export interface ChatApi {
   commentTask(orgId: string, taskId: string, body: string): Promise<TaskDTO>;
   /** 403 `forbidden`; 409 `task_closed`. */
   cancelTask(orgId: string, taskId: string): Promise<TaskDTO>;
+  /** Passo 12 · 04: reexecuta a run falha do canal (mesma mensagem de origem). */
+  retryRun(orgId: string, runId: string): Promise<{ run: { id: string; status: string } }>;
+  /** Passo 12 · 04: erro da run falha e os passos de erro persistidos. */
+  runLog(orgId: string, runId: string): Promise<RunLogDTO>;
   /** §7: 400 `invalid_body`; 403 `forbidden`; 409 `task_closed` | `task_active`. */
   updateTask(orgId: string, taskId: string, patch: TaskPatch): Promise<TaskDTO>;
   /** Passo 7 §5: arquivos. Erros: 503 `machine_offline`; 400 `invalid_path`; 404 `not_found`; 413 `too_large`. */
@@ -1147,6 +1157,9 @@ export const fetchApi: ChatApi = {
         postJson({}),
       )
     ).task,
+  retryRun: (orgId, runId) =>
+    getJson(`/api/orgs/${orgId}/runs/${runId}/retry`, postJson({})),
+  runLog: (orgId, runId) => getJson(`/api/orgs/${orgId}/runs/${runId}/log`),
   listFiles: async (orgId, root, path) =>
     (
       await getJson<{ entries: FileEntry[] }>(

@@ -655,6 +655,8 @@ export function ChannelView({
           }
           onSelectTask={selectTask}
           onOpenTask={onOpenTask}
+          onRetryRun={(runId) => api.retryRun(orgId, runId)}
+          onLoadRunLog={(runId) => api.runLog(orgId, runId)}
           renderTaskActivity={(id) => (
             <TaskActivity
               api={api}
