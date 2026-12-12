@@ -62,10 +62,10 @@ export type ApprovalDTO = {
   deciderScope?: 'channel' | 'owner';
   validity?: string | null;
   /** Contexto do pedido (passo 12/03): caminho absoluto da pasta de trabalho; null se relativo ou antigo. */
-  directory?: string | null;
+  directory?: string | null | undefined;
   /** Motivo curto da avaliação da política (`Evaluation.message`). */
-  reason?: string | null;
-  risk?: 'low' | 'medium' | 'high' | null;
+  reason?: string | null | undefined;
+  risk?: 'low' | 'medium' | 'high' | null | undefined;
 };
 export type QuestionDTO = {
   id: string;
