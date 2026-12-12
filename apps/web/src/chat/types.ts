@@ -279,6 +279,12 @@ export type ApprovalDTO = {
   /** Passo 10: só o dono decide aprovações de desktop; `validity` é a escolha da pessoa. */
   deciderScope?: 'channel' | 'owner' | undefined;
   validity?: '15m' | '1h' | 'run' | null | undefined;
+  /** Passo 12/03: pasta de trabalho absoluta do agente no pedido; opcional e nula em pedidos antigos. */
+  directory?: string | null | undefined;
+  /** Passo 12/03: motivo curto da política; opcional. */
+  reason?: string | null | undefined;
+  /** Passo 12/03: `high` para Bash, `medium` para as demais; opcional. */
+  risk?: 'low' | 'medium' | 'high' | null | undefined;
   status: 'pending' | 'approved' | 'denied' | 'expired';
   decidedBy: { id: string; name: string } | null;
   expiresAt: string;

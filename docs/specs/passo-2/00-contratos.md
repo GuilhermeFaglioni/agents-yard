@@ -194,13 +194,18 @@ type StepDTO = { runId: string; channelId: string; seq: number; kind: 'tool_call
   name: string | null; summary: string; ok: boolean | null; createdAt: string };
 type ApprovalDTO = { id: string; runId: string; agentId: string; channelId: string; title: string;
   detail: string; status: 'pending' | 'approved' | 'denied' | 'expired';
-  decidedBy: { id: string; name: string } | null; expiresAt: string; createdAt: string };
+  decidedBy: { id: string; name: string } | null; expiresAt: string; createdAt: string;
+  directory?: string | null; reason?: string | null; risk?: 'low' | 'medium' | 'high' | null };
 type QuestionDTO = { id: string; runId: string; agentId: string; channelId: string; question: string;
   options: string[]; status: 'pending' | 'answered' | 'expired'; answer: string | null;
   answeredBy: { id: string; name: string } | null; createdAt: string };
 ```
 `summary` usa caminhos **relativos à pasta do agente** (nunca o absoluto da máquina). `ApprovalDTO.detail` é
 o comando/caminho exato, nunca o texto da política.
+Passo 12/03: `directory` é o caminho **absoluto** da pasta de trabalho do agente no pedido (exceção à regra
+de `summary`, decidida pelo dono; `null` se o workdir não for absoluto ou o pedido for antigo). `reason` é o
+motivo curto da política (`Evaluation.message`); `risk` é `high` para `Bash` e `medium` para as demais
+ferramentas, e `low` fica reservado. Os três são nullable no banco (migração 0044).
 `summary`: `tool_call` → linha legível (`Write notas.md`, `Bash: ls -la`), ≤ 200; `tool_result` → 1ª linha
 da saída, ≤ 200.
 

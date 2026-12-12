@@ -1244,6 +1244,9 @@ export const approvals = pgTable(
     deciderScope: text('decider_scope').notNull().default('channel'),
     validity: text('validity'),
     systemReason: text('system_reason'),
+    directory: text('directory'),
+    reason: text('reason'),
+    risk: text('risk'),
     createdAt: createdAt(),
   },
   (table) => [
@@ -1258,6 +1261,10 @@ export const approvals = pgTable(
     check(
       'approvals_status_check',
       sql`${table.status} in ('pending', 'approved', 'denied', 'expired')`,
+    ),
+    check(
+      'approvals_risk_check',
+      sql`${table.risk} is null or ${table.risk} in ('low', 'medium', 'high')`,
     ),
     index('approvals_run_id_index').on(table.runId),
     index('approvals_status_expires_at_index').on(

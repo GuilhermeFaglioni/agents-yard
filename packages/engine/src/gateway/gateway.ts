@@ -1,4 +1,4 @@
-import { resolve } from 'node:path';
+import { isAbsolute, resolve } from 'node:path';
 import { type Db, newId, schema } from '@agents-yard/db';
 import { and, desc, eq, gt, inArray, isNull, lte, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
@@ -61,6 +61,11 @@ export type ApprovalDTO = {
   /** Passo 10: só o dono decide aprovações de desktop (`owner`). */
   deciderScope?: 'channel' | 'owner';
   validity?: string | null;
+  /** Contexto do pedido (passo 12/03): caminho absoluto da pasta de trabalho; null se relativo ou antigo. */
+  directory?: string | null;
+  /** Motivo curto da avaliação da política (`Evaluation.message`). */
+  reason?: string | null;
+  risk?: 'low' | 'medium' | 'high' | null;
 };
 export type QuestionDTO = {
   id: string;
@@ -1303,6 +1308,9 @@ async function approvalDTO(
     createdAt: row.createdAt.toISOString(),
     deciderScope: row.deciderScope as 'channel' | 'owner',
     validity: row.validity,
+    directory: row.directory,
+    reason: row.reason,
+    risk: row.risk as ApprovalDTO['risk'],
   };
 }
 
@@ -1711,6 +1719,9 @@ export function createToolGateway(deps: {
           actionHash: hash,
           title: evaluation.title,
           detail: evaluation.detail,
+          directory: isAbsolute(workdir) ? workdir : null,
+          reason: evaluation.message,
+          risk: tool === 'Bash' ? 'high' : 'medium',
           expiresAt: new Date(clock().getTime() + DAY),
         })
         .returning();
