@@ -9376,3 +9376,98 @@ describe('registros do agente: API do dono', () => {
     expect(await after.text()).not.toContain(recordId);
   });
 });
+
+describe('passo 12 · 04 falha de run', () => {
+  async function runFixture(status: 'failed' | 'done') {
+    const { db, app } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId, channelId, memberId } = await addMemberChannel(
+      db,
+      owner.user.id,
+      { agent: true },
+    );
+    const [agent] = await db
+      .select({ id: schema.agents.id })
+      .from(schema.agents)
+      .where(eq(schema.agents.orgId, orgId));
+    if (!agent) throw new Error('fixture agent not found');
+    const triggerMessageId = newId();
+    const runId = newId();
+    await db.insert(schema.messages).values({
+      id: triggerMessageId,
+      orgId,
+      channelId,
+      authorKind: 'member',
+      authorMemberId: memberId,
+      body: 'oi',
+      hop: 0,
+    });
+    await db.insert(schema.agentRuns).values({
+      id: runId,
+      orgId,
+      agentId: agent.id,
+      channelId,
+      triggerMessageId,
+      status,
+      hop: 0,
+      turnSeq: 1,
+      reason: 'mention',
+      errorCode: status === 'failed' ? 'timeout' : null,
+      errorMessage: status === 'failed' ? 'slow' : null,
+      transcript: { version: 1, turns: [] },
+    });
+    if (status === 'failed')
+      await db.insert(schema.agentRunSteps).values({
+        id: newId(),
+        orgId,
+        runId,
+        seq: 1,
+        kind: 'error',
+        data: { code: 'timeout', message: 'slow', retryable: true },
+      });
+    return { db, app, owner, orgId, runId };
+  }
+
+  it('A4: retry reenfileira a run falha do membro do canal e recusa run que não falhou', async () => {
+    const { db, app, owner, orgId, runId } = await runFixture('failed');
+    const headers = { cookie: owner.cookie, origin: 'http://localhost:3000' };
+    const retried = await app.request(`/api/orgs/${orgId}/runs/${runId}/retry`, {
+      method: 'POST',
+      headers,
+    });
+    expect(retried.status).toBe(200);
+    expect(await retried.json()).toMatchObject({
+      run: { id: runId, status: 'queued' },
+    });
+    await db
+      .update(schema.agentRuns)
+      .set({ status: 'done' })
+      .where(eq(schema.agentRuns.id, runId));
+    const notFailed = await app.request(
+      `/api/orgs/${orgId}/runs/${runId}/retry`,
+      { method: 'POST', headers },
+    );
+    expect(notFailed.status).toBe(409);
+    expect(await notFailed.json()).toMatchObject({
+      error: { code: 'run_not_failed' },
+    });
+  });
+
+  it('A5: log devolve código, mensagem e passos de erro; não membro do canal recebe 404', async () => {
+    const { db, app, owner, orgId, runId } = await runFixture('failed');
+    const log = await app.request(`/api/orgs/${orgId}/runs/${runId}/log`, {
+      headers: { cookie: owner.cookie },
+    });
+    expect(log.status).toBe(200);
+    expect(await log.json()).toEqual({
+      errorCode: 'timeout',
+      errorMessage: 'slow',
+      steps: [{ seq: 1, code: 'timeout', message: 'slow', retryable: true }],
+    });
+    const stranger = await createTestSession(db);
+    const denied = await app.request(`/api/orgs/${orgId}/runs/${runId}/log`, {
+      headers: { cookie: stranger.cookie },
+    });
+    expect(denied.status).toBe(404);
+  });
+});
