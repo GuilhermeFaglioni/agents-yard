@@ -57,7 +57,7 @@ log completo (transcrição, todos os passos) fica como lacuna.
 - Servidor: `apps/server/src/app.ts` (duas rotas, perto das rotas de canal) e `app.test.ts`.
 - Web: `apps/web/src/chat/api.ts` (`retryRun`, `runLog` em `ChatApi`), `apps/web/src/components/MessageList.tsx`
   (botões no cartão de falha, props `onRetryRun` e `onLoadRunLog`), `apps/web/src/pages/ChannelPage.tsx`
-  (liga as props), e o teste em `apps/web/src/components/passo12.runFailure.test.tsx`.
+  (liga as props), e o teste em `apps/web/src/pages/passo12.runFailure.test.tsx`.
 
 ## Lacunas (fora desta fatia)
 - Runs de tarefa (`reason` task/verify) e runs filhas de delegação: reexecução exige reconciliar a árvore
