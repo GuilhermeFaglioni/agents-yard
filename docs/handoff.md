@@ -60,5 +60,13 @@ Branch de trabalho: `claude/eager-tesla-ab5qmm` (nunca a main). Atualizar a cada
 
 ## Próximos passos
 1. Término confiável (spec 04) fechado: A1, A2 e A4 já cobertos; A3 ganhou teste que passou no primeiro run. Anti-URL (A5) sem teste de comportamento (depende do modelo). Sandbox real não validado aqui.
-2. Design do chat: a auditoria do wireframe 05 (da693d0) não achou lacuna só de web. Próximo passo de design depende de decisão de protocolo: (a) botão "Tentar de novo" e "Ver log" da falha de run (API de reexecução e de logs); (b) campos "Diretório / Motivo / Risco" no ApprovalDTO (protocolo e engine). Decidir o formato de (b) antes de implementar.
+2. Design do chat: a auditoria do wireframe 05 (da693d0) não achou lacuna só de web. Próximo passo de design depende de decisão de protocolo: (a) botão "Tentar de novo" e "Ver log" da falha de run (API de reexecução e de logs); (b) campos "Diretório / Motivo / Risco" no ApprovalDTO (protocolo e engine). FORMATO DECIDIDO pelo dono (12/12/2026): `ApprovalDTO` ganha três campos: `directory` (string, caminho absoluto), `reason` (texto curto livre) e `risk` (enum `low` | `medium` | `high`). Próxima sessão: implementar em TDD (spec nova docs/specs/passo-12/03-aprovacao-contexto.md, teste `test:` antes de `feat:`), começando pelo protocolo e pelo engine, depois o cartão web. Campos devem ser opcionais no banco até o engine preencher, para não quebrar aprovações antigas.
 3. Dívidas: biome em schema.ts, screen-routes.ts e AgentGoalsTab.tsx; realtime dos objetivos; criação de agente (dono) já coberta.
+
+## Estado para a próxima sessão (12/12/2026, contexto ~40%, passou do limite de 35%)
+- Branch: `claude/eager-tesla-ab5qmm`, sincronizada com o remoto, árvore limpa.
+- Concluído: fatias 1 a 3 do passo 11; término confiável (spec 04); barra offline do canal (passo 12 · 01); auditoria do wireframe 05 (da693d0).
+- Abertos, nesta ordem: (1) campos do ApprovalDTO com o formato decidido acima; (2) "Tentar de novo" e "Ver log" da falha de run (precisam de API de reexecução e de logs); (3) biome nos três arquivos antigos; (4) realtime dos objetivos.
+- Não validado: navegação real do botão "Ver agente" no navegador; anti-URL depende do modelo.
+- Processo: SDD (spec com R e A em docs/specs/passo-N/) e TDD (`test:` antes de `feat:`), commits em português, push na própria branch.
+
