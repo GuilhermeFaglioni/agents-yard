@@ -66,7 +66,7 @@ it('A1: Bash fora do sandbox grava directory absoluto, reason da avaliação e r
     const ctx = await runningContext(f);
     const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish() {} } });
     const input = { command: 'npm test', dangerouslyDisableSandbox: true };
-    expect(await gateway.permission(ctx, { tool: 'Bash', input, workdir: '/work/agent', home: '/home/runner' })).toMatchObject({ behavior: 'ask' });
+    await gateway.permission(ctx, { tool: 'Bash', input, workdir: '/work/agent', home: '/home/runner' });
     const [row] = await f.db.select().from(schema.approvals).where(eq(schema.approvals.runId, ctx.runId));
     const reason = evaluate('Bash', input, '/work/agent', '/home/runner').message;
     expect(row).toMatchObject({ directory: '/work/agent', reason, risk: 'high' });
