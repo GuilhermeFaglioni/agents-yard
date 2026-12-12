@@ -288,6 +288,11 @@ type Engine = {
     memberId: string;
     body: string;
   }) => Promise<TaskDTO>;
+  retryRun: (
+    runId: string,
+  ) => Promise<
+    { ok: true } | { ok: false; code: 'not_found' | 'not_failed' | 'task_run' }
+  >;
   resumeTask: (input: {
     orgId: string;
     taskId: string;

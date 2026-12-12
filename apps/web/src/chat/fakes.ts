@@ -207,6 +207,8 @@ export function createFakeChat(opts: { presetSeeds?: boolean } = {}) {
     ),
   ];
   const api: ChatApi = {
+    retryRun: async (_orgId, runId) => ({ run: { id: runId, status: 'queued' } }),
+    runLog: async () => ({ errorCode: null, errorMessage: null, steps: [] }),
     ...ws.api,
     ...createFakePasso7(ws).api,
     ...createFakePasso8(ws, emit, opts).api,
