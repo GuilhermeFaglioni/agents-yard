@@ -15,6 +15,9 @@ import {
   isDesktopApproval,
 } from './ScreenApproval';
 
+const capitalize = (value: string) =>
+  value.charAt(0).toUpperCase() + value.slice(1);
+
 export function ApprovalCard({
   approval,
   error,
@@ -114,6 +117,30 @@ export function ApprovalCard({
         </p>
       ) : (
         <pre className="ay-card-detail">{approval.detail}</pre>
+      )}
+      {(approval.directory || approval.reason || approval.risk) && (
+        <dl className="ay-card-context">
+          {approval.directory && (
+            <>
+              <dt>{t('approvalDirectory')}</dt>
+              <dd>
+                <code>{approval.directory}</code>
+              </dd>
+            </>
+          )}
+          {approval.reason && (
+            <>
+              <dt>{t('approvalReason')}</dt>
+              <dd>{approval.reason}</dd>
+            </>
+          )}
+          {approval.risk && (
+            <>
+              <dt>{t('approvalRisk')}</dt>
+              <dd>{t(`approvalRisk${capitalize(approval.risk)}`)}</dd>
+            </>
+          )}
+        </dl>
       )}
       {pending && error && (
         <div className="ay-msg-status failed" role="alert">
