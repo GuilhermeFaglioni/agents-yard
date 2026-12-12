@@ -3629,6 +3629,51 @@ export function createRunHandlers({
     }
     return count;
   };
+  /** Reexecuta a mesma run falha (mesma mensagem de origem): mesmo caminho de retry do próprio run. */
+  const retryRun = async (
+    runId: string,
+  ): Promise<
+    { ok: true } | { ok: false; code: 'not_found' | 'not_failed' | 'task_run' }
+  > => {
+    const [candidate] = await db
+      .select()
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.id, runId));
+    if (!candidate) return { ok: false, code: 'not_found' };
+    if (candidate.status !== 'failed') return { ok: false, code: 'not_failed' };
+    if (candidate.taskId || candidate.parentRunId)
+      return { ok: false, code: 'task_run' };
+    return db.transaction(async (tx) => {
+      await lockRunBeforeMessage(tx, candidate);
+      const [row] = await tx
+        .update(schema.agentRuns)
+        .set({
+          status: 'queued',
+          heartbeatAt: nextRunHeartbeat(clock),
+          turnSeq: sql`${schema.agentRuns.turnSeq} + 1`,
+          attempts: 0,
+          errorCode: null,
+          errorMessage: null,
+          finishedAt: null,
+        })
+        .where(
+          and(
+            eq(schema.agentRuns.id, runId),
+            eq(schema.agentRuns.status, 'failed'),
+          ),
+        )
+        .returning({ turnSeq: schema.agentRuns.turnSeq });
+      if (!row) return { ok: false as const, code: 'not_failed' as const };
+      await queue.enqueue(tx, {
+        name: 'agent_run.execute',
+        payload: { runId },
+        jobKey: `run:${runId}:${row.turnSeq}`,
+        priority: 0,
+      });
+      return { ok: true as const };
+    });
+  };
+
   const cancelRun = async (runId: string) => {
     const [candidate] = await db
       .select()
@@ -3770,5 +3815,11 @@ export function createRunHandlers({
       });
     return true;
   };
-  return { executeRun, recoverStaleRuns, cancelRun, cancelTaskRuns };
+  return {
+    executeRun,
+    recoverStaleRuns,
+    cancelRun,
+    cancelTaskRuns,
+    retryRun,
+  };
 }

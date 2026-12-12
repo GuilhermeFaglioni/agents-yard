@@ -71,7 +71,13 @@ import type { EngineDeps } from './types';
 
 export function createEngine(deps: EngineDeps) {
   const postMessage = createPostMessage(deps);
-  const { executeRun, recoverStaleRuns, cancelRun, cancelTaskRuns } =
+  const {
+    executeRun,
+    recoverStaleRuns,
+    cancelRun,
+    cancelTaskRuns,
+    retryRun,
+  } =
     createRunHandlers(deps);
   const taskDeps: EngineDeps = { ...deps, cancelTaskRuns };
   return {
@@ -156,6 +162,7 @@ export function createEngine(deps: EngineDeps) {
     ) => removeChannelMember(deps.db, channelId, kind, id),
     postMessage,
     executeRun,
+    retryRun,
     publishTaskCheckup: (taskId: string, runId: string, checkpoint?: number) =>
       publishTaskCheckup(deps, taskId, runId, checkpoint),
     recoverStaleRuns,
