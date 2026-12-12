@@ -6149,3 +6149,33 @@ it('A5 (fatia 2): o bloco de objetivos mostra id e progresso e pede update_goal'
     await f.close();
   }
 });
+
+it('A1: retryRun reenfileira a mesma run falha, incrementa turn_seq e limpa o erro', async () => {
+  const f = await createEngineFixture();
+  try {
+    const queue = new MemoryJobQueue();
+    const engine = createEngine({
+      db: f.db,
+      queue,
+      brainFor: () => ({ kind: 'claude_code', async *run() { yield { type: 'done', text: 'ok', sessionId: null }; } }),
+      events: { publish() {} },
+    });
+    const runId = await insertRun(f, 'Please retry', new Date());
+    await f.db
+      .update(schema.agentRuns)
+      .set({ status: 'failed', turnSeq: 2, errorCode: 'timeout', errorMessage: 'slow', attempts: 4, finishedAt: new Date() })
+      .where(eq(schema.agentRuns.id, runId));
+    queue.jobs.length = 0;
+
+    const result = await engine.retryRun(runId);
+
+    expect(result).toEqual({ ok: true });
+    const [row] = await f.db.select().from(schema.agentRuns).where(eq(schema.agentRuns.id, runId));
+    expect(row).toMatchObject({ status: 'queued', turnSeq: 3, attempts: 0, errorCode: null, errorMessage: null, finishedAt: null });
+    expect(queue.jobs).toEqual([
+      expect.objectContaining({ name: 'agent_run.execute', payload: { runId }, jobKey: `run:${runId}:3` }),
+    ]);
+  } finally {
+    await f.close();
+  }
+});
