@@ -854,6 +854,9 @@ export function createBrowserRealtime({
                 title: approval.title,
                 detail: approval.detail,
                 ...(await approvalToolFields(db, approval)),
+                directory: approval.directory,
+                reason: approval.reason,
+                risk: approval.risk as 'low' | 'medium' | 'high' | null,
                 status: approval.status,
                 decidedBy: approval.decidedByMemberId
                   ? {
@@ -976,6 +979,9 @@ export function createBrowserRealtime({
                 title: a.title,
                 detail: a.detail,
                 ...(await approvalToolFields(db, a)),
+                directory: a.directory,
+                reason: a.reason,
+                risk: a.risk as 'low' | 'medium' | 'high' | null,
                 status: a.status,
                 decidedBy: a.decidedByMemberId
                   ? { id: a.decidedByMemberId, name: row.memberName ?? '' }

@@ -2777,6 +2777,9 @@ export function createApp({
         title: row.title,
         detail: row.detail,
         ...(await approvalToolFields(db, row)),
+        directory: row.directory,
+        reason: row.reason,
+        risk: row.risk as 'low' | 'medium' | 'high' | null,
         status: row.status,
         decidedBy: row.decidedByMemberId
           ? { id: row.decidedByMemberId, name: memberName ?? '' }
