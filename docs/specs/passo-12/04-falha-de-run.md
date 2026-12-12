@@ -32,9 +32,9 @@ log completo (transcrição, todos os passos) fica como lacuna.
 - R1 (engine): `retryRun(runId)` reenfileira uma run `failed` de canal, sem tarefa e sem pai. Devolve
   `{ ok: true }` ou `{ ok: false, code }` com `not_found`, `not_failed` ou `task_run`.
 - R2 (servidor): `POST /api/orgs/:orgId/runs/:runId/retry` reenfileira a run. 200 com `{ run: { id, status } }`;
-  409 com `run_not_failed` ou `task_run`; 404 se a run não existe ou não é do canal do usuário.
+  409 com `run_not_failed` ou `task_run`; 404 `not_found` se a run não existe; 403 `not_member` se o usuário não é membro do canal (convenção de `requireChannel`).
 - R3 (servidor): `GET /api/orgs/:orgId/runs/:runId/log` devolve `{ errorCode, errorMessage, steps }`,
-  onde `steps` são os passos `error` da run (`seq`, `code`, `message`, `retryable`). Só membros do canal.
+  onde `steps` são os passos `error` da run (`seq`, `code`, `message`, `retryable`). Só membros do canal (403 `not_member` para os demais, como em `requireChannel`).
   Sem falha, `errorCode` e `errorMessage` vêm `null` e `steps` vazio.
 - R4 (web): o cartão de run falha mostra "Tentar de novo" (dispara R2) e "Ver log" (abre R3 e mostra o texto
   em bloco de código). Enquanto a reexecução vai, o botão fica desabilitado. Run sem falha não mostra
@@ -46,7 +46,7 @@ log completo (transcrição, todos os passos) fica como lacuna.
 - A2 (R1, engine): `retryRun` numa run `done` devolve `not_failed`; numa run com `task_id` devolve `task_run`; sem alterar a linha.
 - A3 (R1, engine): depois do retry, `executeRun` conclui a mesma run (`done`), com a mesma mensagem de origem e sem criar run nova.
 - A4 (R2, servidor): `POST .../retry` de um membro do canal numa run falha responde 200 e a run fica `queued`; numa run `done` responde 409 `run_not_failed`.
-- A5 (R3, servidor): `GET .../log` de run falha devolve `errorCode`, `errorMessage` e os passos `error`; de um não membro do canal responde 404.
+- A5 (R3, servidor): `GET .../log` de run falha devolve `errorCode`, `errorMessage` e os passos `error`; de um membro da org que não é do canal responde 403 `not_member`.
 - A6 (R4, web): run falha mostra "Tentar de novo"; clicar chama o callback com o id da run.
 - A7 (R4, web): "Ver log" chama o carregamento do log e mostra o `errorMessage` retornado.
 - A8 (R4, web): run sem falha (`done`) não mostra "Tentar de novo" nem "Ver log".

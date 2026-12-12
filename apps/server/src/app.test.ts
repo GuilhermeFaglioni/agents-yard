@@ -9430,10 +9430,15 @@ describe('passo 12 · 04 falha de run', () => {
 
   it('A4: retry reenfileira a run falha do membro do canal e recusa run que não falhou', async () => {
     const { db, app, owner, orgId, runId } = await runFixture('failed');
-    const headers = { cookie: owner.cookie, origin: 'http://localhost:3000' };
+    const headers = {
+      cookie: owner.cookie,
+      origin: 'http://localhost:3000',
+      'content-type': 'application/json',
+    };
     const retried = await app.request(`/api/orgs/${orgId}/runs/${runId}/retry`, {
       method: 'POST',
       headers,
+      body: '{}',
     });
     expect(retried.status).toBe(200);
     expect(await retried.json()).toMatchObject({
@@ -9445,7 +9450,7 @@ describe('passo 12 · 04 falha de run', () => {
       .where(eq(schema.agentRuns.id, runId));
     const notFailed = await app.request(
       `/api/orgs/${orgId}/runs/${runId}/retry`,
-      { method: 'POST', headers },
+      { method: 'POST', headers, body: '{}' },
     );
     expect(notFailed.status).toBe(409);
     expect(await notFailed.json()).toMatchObject({
@@ -9453,7 +9458,7 @@ describe('passo 12 · 04 falha de run', () => {
     });
   });
 
-  it('A5: log devolve código, mensagem e passos de erro; não membro do canal recebe 404', async () => {
+  it('A5: log devolve código, mensagem e passos de erro; não membro do canal recebe 403', async () => {
     const { db, app, owner, orgId, runId } = await runFixture('failed');
     const log = await app.request(`/api/orgs/${orgId}/runs/${runId}/log`, {
       headers: { cookie: owner.cookie },
@@ -9465,9 +9470,16 @@ describe('passo 12 · 04 falha de run', () => {
       steps: [{ seq: 1, code: 'timeout', message: 'slow', retryable: true }],
     });
     const stranger = await createTestSession(db);
+    await db.insert(schema.members).values({
+      id: newId(),
+      orgId,
+      userId: stranger.user.id,
+      role: 'member',
+    });
     const denied = await app.request(`/api/orgs/${orgId}/runs/${runId}/log`, {
       headers: { cookie: stranger.cookie },
     });
-    expect(denied.status).toBe(404);
+    expect(denied.status).toBe(403);
+    expect(await denied.json()).toMatchObject({ error: { code: 'not_member' } });
   });
 });
