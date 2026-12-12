@@ -8,6 +8,20 @@ it('defines the auth user and tenant organization tables', () => {
   expect(getTableName(organizations)).toBe('organizations');
 });
 
+it('A4: approvals tem colunas directory, reason e risk nullable (0044)', async () => {
+  const db = await createTestDb();
+  try {
+    const columns = await db.execute(sql`select column_name, is_nullable from information_schema.columns where table_schema='public' and table_name='approvals' and column_name in ('directory','reason','risk')`);
+    const rows = (columns as { rows: { column_name: string; is_nullable: string }[] }).rows;
+    expect(rows.map((r) => r.column_name).sort()).toEqual(['directory', 'reason', 'risk']);
+    expect(rows.every((r) => r.is_nullable === 'YES')).toBe(true);
+    const check = await db.execute(sql`select conname from pg_constraint where conname = 'approvals_risk_check'`);
+    expect((check as { rows: unknown[] }).rows).toHaveLength(1);
+  } finally {
+    await db.$client.close();
+  }
+});
+
 it('A10: 0027 stores organization-scoped agent rules with bounded text and source', async () => {
   const db = await createTestDb();
   try {

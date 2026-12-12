@@ -3,6 +3,7 @@ import { newId, schema } from '@agents-yard/db';
 import { and, desc, eq } from 'drizzle-orm';
 import { createEngineFixture } from '../test-utils';
 import { createToolGateway, type TurnCtx } from './gateway';
+import { evaluate } from './policy';
 import { listAgentGoals, addAgentGoal } from '../agent-goals';
 
 function must<T>(value: T | undefined): T {
@@ -56,6 +57,47 @@ it('passo 9 fix-web: approval DTO carries toolName and structured addRule from t
     const [row] = await f.db.select().from(schema.approvals).where(eq(schema.approvals.runId, ctx.runId));
     const denied = await gateway.decideApproval({ orgId: f.orgId, approvalId: must(row).id, memberId: f.memberId, decision: 'deny' });
     expect(denied).toMatchObject({ toolName: 'add_rule', addRule: { text: 'Use: colons freely.' } });
+  } finally { await f.close(); }
+});
+
+it('A1: Bash fora do sandbox grava directory absoluto, reason da avaliação e risk high', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f);
+    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish() {} } });
+    const input = { command: 'npm test', dangerouslyDisableSandbox: true };
+    expect(await gateway.permission(ctx, { tool: 'Bash', input, workdir: '/work/agent', home: '/home/runner' })).toMatchObject({ behavior: 'ask' });
+    const [row] = await f.db.select().from(schema.approvals).where(eq(schema.approvals.runId, ctx.runId));
+    const reason = evaluate('Bash', input, '/work/agent', '/home/runner').message;
+    expect(row).toMatchObject({ directory: '/work/agent', reason, risk: 'high' });
+    const denied = await gateway.decideApproval({ orgId: f.orgId, approvalId: must(row).id, memberId: f.memberId, decision: 'deny' });
+    expect(denied).toMatchObject({ directory: '/work/agent', reason, risk: 'high' });
+  } finally { await f.close(); }
+});
+
+it('A2: ferramenta não-Bash que pede aprovação grava risk medium', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f);
+    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish() {} } });
+    await gateway.permission(ctx, { tool: 'Read', input: { file_path: '/etc/hosts' }, workdir: '/work/agent', home: '/home/runner' });
+    const [row] = await f.db.select().from(schema.approvals).where(eq(schema.approvals.runId, ctx.runId));
+    expect(row).toMatchObject({ toolName: 'Read', risk: 'medium' });
+    const denied = await gateway.decideApproval({ orgId: f.orgId, approvalId: must(row).id, memberId: f.memberId, decision: 'deny' });
+    expect(denied).toMatchObject({ risk: 'medium' });
+  } finally { await f.close(); }
+});
+
+it('A3: workdir relativo resulta em directory null no banco e no DTO', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f);
+    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish() {} } });
+    await gateway.permission(ctx, { tool: 'Read', input: { file_path: '/etc/hosts' }, workdir: 'work/agent', home: '/home/runner' });
+    const [row] = await f.db.select().from(schema.approvals).where(eq(schema.approvals.runId, ctx.runId));
+    expect(row).toMatchObject({ directory: null });
+    const denied = await gateway.decideApproval({ orgId: f.orgId, approvalId: must(row).id, memberId: f.memberId, decision: 'deny' });
+    expect(denied).toMatchObject({ directory: null });
   } finally { await f.close(); }
 });
 

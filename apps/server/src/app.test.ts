@@ -5473,6 +5473,28 @@ describe('server API', () => {
     );
   });
 
+  it('A5: a lista de aprovações do canal devolve directory, reason e risk', async () => {
+    const { db, app } = await fixture();
+    const session = await createTestSession(db);
+    const { orgId, channelId, memberId } = await addMemberChannel(db, session.user.id, { agent: true });
+    const [agent] = await db.select().from(schema.agents).where(eq(schema.agents.orgId, orgId));
+    if (!agent) throw new Error('fixture agent not found');
+    const runId = newId();
+    const triggerMessageId = newId();
+    await db.insert(schema.messages).values({ id: triggerMessageId, orgId, channelId, authorKind: 'member', authorMemberId: memberId, body: 'rode os testes', hop: 0 });
+    await db.insert(schema.agentRuns).values({ id: runId, orgId, agentId: agent.id, channelId, triggerMessageId, status: 'waiting_approval', hop: 1, turnSeq: 1, transcript: { version: 1, turns: [] } });
+    const approvalId = newId();
+    await db.insert(schema.approvals).values({
+      id: approvalId, orgId, runId, agentId: agent.id, channelId, toolName: 'Bash', input: { command: 'npm test' },
+      actionHash: 'context-hash', title: 'Rodar testes', detail: 'npm test',
+      directory: '/work/agent', reason: 'Peça aprovação para esta ação.', risk: 'high',
+    });
+    const page = (await (await app.request(`/api/orgs/${orgId}/channels/${channelId}/messages`, { headers: { cookie: session.cookie } })).json()) as {
+      approvals: { id: string; directory: string | null; reason: string | null; risk: string | null }[];
+    };
+    expect(page.approvals).toContainEqual(expect.objectContaining({ id: approvalId, directory: '/work/agent', reason: 'Peça aprovação para esta ação.', risk: 'high' }));
+  });
+
   it('keeps task-tree runs out of channel activity and exposes them with steps on the task route', async () => {
     const { db, app, engine } = await fixture();
     const session = await createTestSession(db);
