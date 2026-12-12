@@ -2480,6 +2480,81 @@ export function createApp({
     });
     return c.json({ task });
   });
+  // Passo 12 · 04: a falha de run do canal pode ser reexecutada e tem log (erro e passos de erro).
+  const requireRunInChannel = async (
+    orgId: string,
+    runId: string,
+    userId: string,
+  ) => {
+    const [run] = await db
+      .select({
+        id: schema.agentRuns.id,
+        status: schema.agentRuns.status,
+        channelId: schema.agentRuns.channelId,
+      })
+      .from(schema.agentRuns)
+      .where(
+        and(eq(schema.agentRuns.orgId, orgId), eq(schema.agentRuns.id, runId)),
+      );
+    if (!run?.channelId) throw new HttpError(404, 'not_found', 'Run not found');
+    await requireChannel(orgId, run.channelId, userId);
+    return run;
+  };
+
+  app.post('/api/orgs/:orgId/runs/:runId/retry', async (c) => {
+    const orgId = c.req.param('orgId');
+    const runId = c.req.param('runId');
+    await requireRunInChannel(orgId, runId, c.get('session').user.id);
+    const result = await engine.retryRun(runId);
+    if (!result.ok) {
+      if (result.code === 'not_found')
+        throw new HttpError(404, 'not_found', 'Run not found');
+      if (result.code === 'not_failed')
+        throw new HttpError(409, 'run_not_failed', 'Run did not fail');
+      throw new HttpError(409, 'task_run', 'Task runs cannot be retried here');
+    }
+    return c.json({ run: { id: runId, status: 'queued' } });
+  });
+
+  app.get('/api/orgs/:orgId/runs/:runId/log', async (c) => {
+    const orgId = c.req.param('orgId');
+    const runId = c.req.param('runId');
+    await requireRunInChannel(orgId, runId, c.get('session').user.id);
+    const [run] = await db
+      .select({
+        errorCode: schema.agentRuns.errorCode,
+        errorMessage: schema.agentRuns.errorMessage,
+      })
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.id, runId));
+    const errorSteps = await db
+      .select({
+        seq: schema.agentRunSteps.seq,
+        data: schema.agentRunSteps.data,
+      })
+      .from(schema.agentRunSteps)
+      .where(
+        and(
+          eq(schema.agentRunSteps.runId, runId),
+          eq(schema.agentRunSteps.kind, 'error'),
+        ),
+      )
+      .orderBy(asc(schema.agentRunSteps.seq));
+    return c.json({
+      errorCode: run?.errorCode ?? null,
+      errorMessage: run?.errorMessage ?? null,
+      steps: errorSteps.map(({ seq, data }) => {
+        const failure = (data ?? {}) as Record<string, unknown>;
+        return {
+          seq,
+          code: typeof failure.code === 'string' ? failure.code : null,
+          message: typeof failure.message === 'string' ? failure.message : null,
+          retryable: failure.retryable === true,
+        };
+      }),
+    });
+  });
+
   app.get('/api/orgs/:orgId/channels/:channelId/messages', async (c) => {
     const orgId = c.req.param('orgId');
     const channelId = c.req.param('channelId');
