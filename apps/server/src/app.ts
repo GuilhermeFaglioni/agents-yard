@@ -1537,7 +1537,10 @@ export function createApp({
     for (const channelId of new Set(input.data.channelIds ?? []))
       await publishTeamEvent({ type: 'channel.members', orgId, channelId });
     await db.update(schema.agents).set({ ownerMemberId: creator.id }).where(eq(schema.agents.id, agent.id));
-    return c.json({ agent: { ...agent, ownerMemberId: creator.id } }, 201);
+    return c.json(
+      { agent: { ...agent, ownerMemberId: creator.id, canManage: true } },
+      201,
+    );
   });
   app.patch('/api/orgs/:orgId/agents/:agentId', async (c) => {
     const { orgId, agentId } = c.req.param();
