@@ -11,6 +11,11 @@ Branch de trabalho: `claude/eager-tesla-ab5qmm` (nunca a main). Atualizar a cada
 - Fora de escopo: app nativo, Drive, e-mail, importação de outros apps. PT-BR e EN-US. Só self-host.
 - `agentes-chat/` é só leitura (AGPL), nunca copiar.
 
+## Fluxo de engenharia (16/12/2026)
+- Adotado com `agent-engineering:setup-project`: entrada em `AGENTS.md` (importada por `CLAUDE.md`), guia em `docs/agent-engineering.md` com fontes, verificação, roteamento de skills e registro de adoção.
+- Este arquivo é a fonte da próxima fatia: ler ao retomar e atualizar a cada marco. A fila está em "Estado para a próxima sessão", no fim.
+- Propostos, sem decisão: glossário, ADRs e CI.
+
 ## Contexto
 - Manter o contexto da sessão abaixo de 35%; salvar estado aqui e na memória a cada marco.
 
