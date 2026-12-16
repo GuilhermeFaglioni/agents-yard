@@ -1036,6 +1036,11 @@ export function createApp({
       const bodylessRecordDelete =
         c.req.method === 'DELETE' &&
         /^\/api\/orgs\/[^/]+\/agents\/[^/]+\/records\/[^/]+$/.test(c.req.path);
+      const bodylessAgentItemDelete =
+        c.req.method === 'DELETE' &&
+        /^\/api\/orgs\/[^/]+\/agents\/[^/]+\/(?:goals|rules)\/[^/]+$/.test(
+          c.req.path,
+        );
       const bodylessChannelDelete =
         c.req.method === 'DELETE' &&
         /^\/api\/orgs\/[^/]+\/channels\/[^/]+$/.test(c.req.path);
@@ -1065,6 +1070,7 @@ export function createApp({
         !bodylessChannelMemberDelete &&
         !bodylessFileDelete &&
         !bodylessAgentDelete &&
+        !bodylessAgentItemDelete &&
         !bodylessChannelDelete &&
         !bodylessRecordDelete &&
         !bodylessMcpConnect &&
