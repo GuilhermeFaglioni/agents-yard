@@ -100,7 +100,17 @@ export function applyTeamEvent(
       qc.setQueryData<AgentDTO[]>(agentsKey(orgId), (list) => {
         if (!list) return list;
         return list.some((a) => a.id === agent.id)
-          ? list.map((a) => (a.id === agent.id ? agent : a))
+          ? // O evento é igual para todos; a permissão por pessoa vem só da listagem.
+            list.map((a) =>
+              a.id === agent.id
+                ? {
+                    ...agent,
+                    ...(a.canManage === undefined
+                      ? {}
+                      : { canManage: a.canManage }),
+                  }
+                : a,
+            )
           : [...list, agent];
       });
       qc.setQueriesData<ChannelMembers>(
