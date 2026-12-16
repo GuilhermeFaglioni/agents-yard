@@ -262,7 +262,7 @@
 }
 .ay-set-th .pv i {
   display: block;
-  background: var(--ay-bg-side);
+  background: var(--ay-surface-2);
   border-right: 1px solid var(--ay-line);
 }
 .ay-set-th .pv b {
@@ -518,7 +518,7 @@
   z-index: 6;
   display: flex;
   flex-direction: column;
-  background: var(--ay-bg-side);
+  background: var(--ay-surface-2);
   border-left: 1px solid var(--ay-line-strong);
   box-shadow: var(--ay-shadow-float);
   animation: ay-set-slide var(--ay-dur-panel) var(--ay-ease-out) both;
@@ -559,7 +559,7 @@
   gap: 8px;
   padding: 12px 16px;
   border-top: 1px solid var(--ay-line);
-  background: var(--ay-bg-side);
+  background: var(--ay-surface-2);
 }
 .ay-set-fieldset {
   border: 0;

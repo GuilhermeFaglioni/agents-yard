@@ -401,7 +401,7 @@
 
 /* ===== Faixa de abas e barra de endereço (passo 10 · fatia 05) ===== */
 .ay-navw {
-  background: var(--ay-bg-side);
+  background: var(--ay-surface-2);
   border-bottom: 1px solid var(--ay-line);
   min-width: 0;
 }

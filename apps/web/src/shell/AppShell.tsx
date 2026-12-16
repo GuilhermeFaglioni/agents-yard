@@ -1,3 +1,4 @@
+import { Menu } from 'lucide-react';
 import {
   createContext,
   type ReactNode,
@@ -211,8 +212,11 @@ export function AppShell({
                 aria-label={t('openMenu')}
                 onClick={() => setDrawer(true)}
               >
-                ☰
+                <Menu size={20} aria-hidden="true" />
               </button>
+              <span className="ay-logo" aria-hidden="true">
+                Y
+              </span>
             </div>
             {children}
           </main>
