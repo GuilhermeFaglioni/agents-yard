@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { type CSSProperties, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChatApi } from '../chat/api';
 import type { AgentDTO, GoalDTO } from '../chat/types';
@@ -89,7 +89,13 @@ export function AgentGoalsTab({
   };
   const setProgress = async (g: GoalDTO, raw: string) => {
     const value = Number(raw);
-    if (raw.trim() === '' || !Number.isInteger(value) || value < 0 || value > 100) return;
+    if (
+      raw.trim() === '' ||
+      !Number.isInteger(value) ||
+      value < 0 ||
+      value > 100
+    )
+      return;
     try {
       await api.updateGoal(orgId, agent.id, g.id, { progress: value });
       await refresh();
@@ -143,6 +149,19 @@ export function AgentGoalsTab({
           {t('goalProgressValue', { value: g.progress })}
         </span>
       )}
+      <span
+        className="ay-line"
+        data-state={g.status === 'done' ? 'done' : 'active'}
+        style={{ '--p': g.progress } as CSSProperties}
+        aria-hidden="true"
+      >
+        <i className="ay-line-fill" />
+        <i className="ay-line-stop" style={{ left: '25%' }} />
+        <i className="ay-line-stop" style={{ left: '50%' }} />
+        <i className="ay-line-stop" style={{ left: '75%' }} />
+        <i className="ay-line-end" />
+        <i className="ay-line-here" />
+      </span>
       {canManage && (
         <Button
           variant="ghost"
