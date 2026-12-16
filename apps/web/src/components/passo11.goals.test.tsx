@@ -16,7 +16,7 @@ afterEach(cleanup);
 
 const setup = async (
   over: Partial<ChatApi> = {},
-  props: { isOwner?: boolean } = {},
+  props: { canManage?: boolean } = {},
   base: ChatApi = createFakeChat().api,
 ) => {
   const api = { ...base, ...over } as ChatApi;
@@ -30,7 +30,7 @@ const setup = async (
         api={api}
         orgId="o1"
         agent={agent}
-        isOwner={props.isOwner ?? true}
+        canManage={props.canManage ?? true}
       />
     </Harness>,
   );
@@ -137,7 +137,7 @@ describe('A8 · adicionar, concluir e remover chamam a API certa', () => {
 
 describe('A9 · somente leitura para não-owner', () => {
   it('A9: sem campo de adicionar, checkbox travado e sem remover', async () => {
-    await setup({}, { isOwner: false });
+    await setup({}, { canManage: false });
     await screen.findByText(ACTIVE);
     expect(screen.queryByLabelText(T('goalNewLabel'))).toBeNull();
     expect(screen.queryByRole('button', { name: T('goalAdd') })).toBeNull();
@@ -156,5 +156,43 @@ describe('A10 · estado vazio', () => {
     expect(await screen.findByText(T('goalsEmptyTitle'))).toBeTruthy();
     expect(screen.getByText(T('goalsEmptyBody'))).toBeTruthy();
     expect(T('goalsEmptyTitle')).toBe('Nenhum objetivo ainda');
+  });
+});
+
+describe('A9 · progresso do objetivo (fatia 2)', () => {
+  it('A9: owner edita o progresso e a API recebe progress; membro só vê o percentual', async () => {
+    const base = createFakeChat().api;
+    const updateGoal = mock(base.updateGoal);
+    await setup({ updateGoal } as Partial<ChatApi>, {}, base);
+    const input = (await screen.findByLabelText(
+      T('goalProgressAria', { text: ACTIVE }),
+    )) as HTMLInputElement;
+    expect(input.type).toBe('number');
+    fireEvent.change(input, { target: { value: '60' } });
+    await waitFor(() =>
+      expect(updateGoal).toHaveBeenCalledWith('o1', 'a3', expect.any(String), { progress: 60 }),
+    );
+  });
+
+  it('A9: membro sem permissão vê o percentual como texto, sem campo editável', async () => {
+    await setup({}, { canManage: false });
+    await screen.findByText(ACTIVE);
+    expect(screen.queryByLabelText(T('goalProgressAria', { text: ACTIVE }))).toBeNull();
+    expect(screen.getAllByText(/%$/).length).toBeGreaterThan(0);
+  });
+});
+
+describe('A6 · dono por pessoa (fatia 3)', () => {
+  it('A6: quem pode gerenciar o agente edita objetivos, mesmo sem ser owner da org', async () => {
+    await setup({}, { canManage: true });
+    await screen.findByText(ACTIVE);
+    expect(screen.getByLabelText(T('goalNewLabel'))).toBeTruthy();
+    expect(screen.getByRole('button', { name: T('goalAdd') })).toBeTruthy();
+  });
+  it('A6: sem canManage, o agente fica somente leitura mesmo para owner da org', async () => {
+    await setup({}, { canManage: false });
+    await screen.findByText(ACTIVE);
+    expect(screen.queryByLabelText(T('goalNewLabel'))).toBeNull();
+    expect(screen.getByText(T('goalsReadOnly'))).toBeTruthy();
   });
 });

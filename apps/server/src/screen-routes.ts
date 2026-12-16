@@ -57,6 +57,11 @@ type Kit = {
     orgId: string,
     userId: string,
   ): Promise<{ id: string; role: string }>;
+  requireAgentManager(
+    orgId: string,
+    userId: string,
+    agentId: string,
+  ): Promise<{ id: string; role: string }>;
   requireOwner(
     orgId: string,
     userId: string,
@@ -213,6 +218,11 @@ export function registerScreenRoutes(
     c: { get(key: 'session'): { user: { id: string } } },
     orgId: string,
   ) => kit.requireOwner(orgId, c.get('session').user.id);
+  const managerOf = async (
+    c: { get(key: 'session'): { user: { id: string } } },
+    orgId: string,
+    agentId: string,
+  ) => kit.requireAgentManager(orgId, c.get('session').user.id, agentId);
 
   app.get('/api/orgs/:orgId/agents/:agentId/browser-desktop', async (c) => {
     const { orgId, agentId } = c.req.param();
@@ -222,7 +232,7 @@ export function registerScreenRoutes(
 
   app.patch('/api/orgs/:orgId/agents/:agentId/browser-desktop', async (c) => {
     const { orgId, agentId } = c.req.param();
-    await ownerOf(c, orgId);
+    await managerOf(c, orgId, c.req.param('agentId'));
     const body = z
       .object({
         browserEnabled: z.boolean().optional(),
@@ -291,7 +301,7 @@ export function registerScreenRoutes(
     '/api/orgs/:orgId/agents/:agentId/browser-desktop/browser-domains',
     async (c) => {
       const { orgId, agentId } = c.req.param();
-      await ownerOf(c, orgId);
+      await managerOf(c, orgId, c.req.param('agentId'));
       const body = z
         .object({
           domains: z
@@ -345,7 +355,7 @@ export function registerScreenRoutes(
     '/api/orgs/:orgId/agents/:agentId/browser-desktop/desktop-apps',
     async (c) => {
       const { orgId, agentId } = c.req.param();
-      await ownerOf(c, orgId);
+      await managerOf(c, orgId, c.req.param('agentId'));
       const body = z
         .object({
           apps: z
@@ -392,7 +402,7 @@ export function registerScreenRoutes(
     '/api/orgs/:orgId/agents/:agentId/browser-desktop/browser-profile/reset',
     async (c) => {
       const { orgId, agentId } = c.req.param();
-      await ownerOf(c, orgId);
+      await managerOf(c, orgId, c.req.param('agentId'));
       const agent = await agentOr404(orgId, agentId);
       const [active] = await db
         .select({ id: schema.screenSessions.id })

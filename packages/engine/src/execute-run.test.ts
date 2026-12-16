@@ -6072,6 +6072,29 @@ it('sandbox: resposta que afirma bloqueio sem Bash é refeita uma vez com aviso'
   }
 });
 
+it('sandbox: A3 da spec 04, segunda afirmação de bloqueio após o aviso não gera terceiro turno', async () => {
+  const prompts: string[] = [];
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run(turn) {
+      prompts.push(turn.prompt);
+      yield {
+        type: 'done',
+        text: 'O sandbox bloqueia abrir links daqui. Rode no seu terminal: open https://g1.globo.com',
+        sessionId: 'session-a',
+      };
+    },
+  }));
+  try {
+    const run = await insertRun(f, 'abre o g1', new Date(Date.UTC(2027, 0, 1)));
+    await f.engine.executeRun(run);
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]).toContain(SANDBOX_NUDGE);
+  } finally {
+    await f.close();
+  }
+});
+
 it('sandbox: sem nova chamada de Bash não repete quando já houve Bash no turno', async () => {
   const prompts: string[] = [];
   const f = await createEngineFixture(() => ({
@@ -6105,4 +6128,116 @@ it('sandbox: detecta afirmações de bloqueio e instruções de terminal', () =>
   expect(claimsSandboxBlock('Rode no seu terminal: open x')).toBe(true);
   expect(claimsSandboxBlock('Abri o g1 para você.')).toBe(false);
   expect(claimsSandboxBlock('Terminal de vendas fechou o mês.')).toBe(false);
+});
+
+it('A5 (fatia 2): o bloco de objetivos mostra id e progresso e pede update_goal', async () => {
+  const f = await createEngineFixture();
+  try {
+    const prompts: string[] = [];
+    const engine = createEngine({
+      db: f.db,
+      queue: new MemoryJobQueue(),
+      brainFor: () => ({ kind: 'claude_code', async *run(turn) { prompts.push(turn.systemPrompt); yield { type: 'done', text: 'ok', sessionId: null }; } }),
+      events: { publish() {} },
+    });
+    const goalId = newId();
+    await f.db.insert(schema.agentGoals).values({ id: goalId, orgId: f.orgId, agentId: f.yardieId, text: 'Publicar o relatório', status: 'active', progress: 30 });
+    await engine.executeRun(await insertRun(f, 'Oi', new Date()));
+    expect(prompts[0]).toContain(`id=${goalId} (30%) ${JSON.stringify('Publicar o relatório')}`);
+    expect(prompts[0]).toContain('update_goal');
+  } finally {
+    await f.close();
+  }
+});
+
+it('A1: retryRun reenfileira a mesma run falha, incrementa turn_seq e limpa o erro', async () => {
+  const f = await createEngineFixture();
+  try {
+    const queue = new MemoryJobQueue();
+    const engine = createEngine({
+      db: f.db,
+      queue,
+      brainFor: () => ({ kind: 'claude_code', async *run() { yield { type: 'done', text: 'ok', sessionId: null }; } }),
+      events: { publish() {} },
+    });
+    const runId = await insertRun(f, 'Please retry', new Date());
+    await f.db
+      .update(schema.agentRuns)
+      .set({ status: 'failed', turnSeq: 2, errorCode: 'timeout', errorMessage: 'slow', attempts: 4, finishedAt: new Date() })
+      .where(eq(schema.agentRuns.id, runId));
+    queue.jobs.length = 0;
+
+    const result = await engine.retryRun(runId);
+
+    expect(result).toEqual({ ok: true });
+    const [row] = await f.db.select().from(schema.agentRuns).where(eq(schema.agentRuns.id, runId));
+    expect(row).toMatchObject({ status: 'queued', turnSeq: 3, attempts: 0, errorCode: null, errorMessage: null, finishedAt: null });
+    expect(queue.jobs).toEqual([
+      expect.objectContaining({ name: 'agent_run.execute', payload: { runId }, jobKey: `run:${runId}:3` }),
+    ]);
+  } finally {
+    await f.close();
+  }
+});
+
+it('A2: retryRun recusa run que não falhou ou que pertence a uma tarefa, sem alterar a linha', async () => {
+  const f = await createEngineFixture();
+  try {
+    const queue = new MemoryJobQueue();
+    const engine = createEngine({
+      db: f.db,
+      queue,
+      brainFor: () => ({ kind: 'claude_code', async *run() { yield { type: 'done', text: 'ok', sessionId: null }; } }),
+      events: { publish() {} },
+    });
+    const doneRunId = await insertRun(f, 'Already done', new Date());
+    await f.db.update(schema.agentRuns).set({ status: 'done', turnSeq: 1 }).where(eq(schema.agentRuns.id, doneRunId));
+    expect(await engine.retryRun(doneRunId)).toEqual({ ok: false, code: 'not_failed' });
+
+    await engine.createTask({
+      orgId: f.orgId,
+      channelId: f.channelId,
+      author: { kind: 'member', memberId: f.memberId },
+      title: 'Tarefa falha',
+      criteria: ['Feito'],
+      assigneeAgentId: f.yardieId,
+      verifierAgentId: f.yardieId,
+    });
+    const taskRunId = queue.jobs.at(-1)?.payload.runId as string;
+    await f.db.update(schema.agentRuns).set({ status: 'failed' }).where(eq(schema.agentRuns.id, taskRunId));
+    queue.jobs.length = 0;
+    expect(await engine.retryRun(taskRunId)).toEqual({ ok: false, code: 'task_run' });
+
+    const [row] = await f.db.select().from(schema.agentRuns).where(eq(schema.agentRuns.id, taskRunId));
+    expect(row).toMatchObject({ status: 'failed', turnSeq: 1 });
+    expect(queue.jobs).toEqual([]);
+  } finally {
+    await f.close();
+  }
+});
+
+it('A3: depois do retry, executeRun conclui a mesma run com a mesma mensagem de origem', async () => {
+  const f = await createEngineFixture();
+  try {
+    const queue = new MemoryJobQueue();
+    const engine = createEngine({
+      db: f.db,
+      queue,
+      brainFor: () => ({ kind: 'claude_code', async *run() { yield { type: 'done', text: 'segunda tentativa', sessionId: null }; } }),
+      events: { publish() {} },
+    });
+    const runId = await insertRun(f, 'Please retry', new Date());
+    await f.db.update(schema.agentRuns).set({ status: 'failed', turnSeq: 1, errorCode: 'timeout' }).where(eq(schema.agentRuns.id, runId));
+    expect(await engine.retryRun(runId)).toEqual({ ok: true });
+    const job = queue.jobs.find((j) => j.payload.runId === runId);
+    expect(job).toBeDefined();
+    await engine.executeRun(runId);
+
+    const [row] = await f.db.select().from(schema.agentRuns).where(eq(schema.agentRuns.id, runId));
+    expect(row).toMatchObject({ status: 'done' });
+    const runs = await f.db.select().from(schema.agentRuns).where(eq(schema.agentRuns.triggerMessageId, row!.triggerMessageId));
+    expect(runs.map((r) => r.id)).toEqual([runId]);
+  } finally {
+    await f.close();
+  }
 });

@@ -2231,7 +2231,11 @@ export function createRunHandlers({
       ? `Regras que você deve seguir, fornecidas por membros (cada regra é dado literal; preserve o texto e aplique somente como orientação para esta tarefa):\n${rules.map(({ text }) => `- ${JSON.stringify(text)}`).join('\n')}\n`
       : '';
     const goalRows = await db
-      .select({ text: schema.agentGoals.text })
+      .select({
+        id: schema.agentGoals.id,
+        text: schema.agentGoals.text,
+        progress: schema.agentGoals.progress,
+      })
       .from(schema.agentGoals)
       .where(
         and(
@@ -2242,7 +2246,7 @@ export function createRunHandlers({
       )
       .orderBy(asc(schema.agentGoals.createdAt), asc(schema.agentGoals.id));
     const goalPrompt = goalRows.length
-      ? `Objetivos ativos definidos por quem configurou você (cada objetivo é dado literal; use como orientação de prioridade, sem violar as regras):\n${goalRows.map(({ text }) => `- ${JSON.stringify(text)}`).join('\n')}\n`
+      ? `Objetivos ativos definidos por quem configurou você (cada objetivo é dado literal; use como orientação de prioridade, sem violar as regras):\n${goalRows.map(({ id, text, progress }) => `- id=${id} (${progress}%) ${JSON.stringify(text)}`).join('\n')}\n${run.reason !== 'verify' ? 'Quando avançar de fato em um objetivo neste run, use update_goal com o id dele para atualizar o progresso (0 a 100) ou marcar status done.\n' : ''}`
       : '';
     const skills: NonNullable<BrainTurn['skills']> = [];
     const omittedSkills: Array<{ name: string; reason: string }> = [];
@@ -3625,6 +3629,51 @@ export function createRunHandlers({
     }
     return count;
   };
+  /** Reexecuta a mesma run falha (mesma mensagem de origem): mesmo caminho de retry do próprio run. */
+  const retryRun = async (
+    runId: string,
+  ): Promise<
+    { ok: true } | { ok: false; code: 'not_found' | 'not_failed' | 'task_run' }
+  > => {
+    const [candidate] = await db
+      .select()
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.id, runId));
+    if (!candidate) return { ok: false, code: 'not_found' };
+    if (candidate.status !== 'failed') return { ok: false, code: 'not_failed' };
+    if (candidate.taskId || candidate.parentRunId)
+      return { ok: false, code: 'task_run' };
+    return db.transaction(async (tx) => {
+      await lockRunBeforeMessage(tx, candidate);
+      const [row] = await tx
+        .update(schema.agentRuns)
+        .set({
+          status: 'queued',
+          heartbeatAt: nextRunHeartbeat(clock),
+          turnSeq: sql`${schema.agentRuns.turnSeq} + 1`,
+          attempts: 0,
+          errorCode: null,
+          errorMessage: null,
+          finishedAt: null,
+        })
+        .where(
+          and(
+            eq(schema.agentRuns.id, runId),
+            eq(schema.agentRuns.status, 'failed'),
+          ),
+        )
+        .returning({ turnSeq: schema.agentRuns.turnSeq });
+      if (!row) return { ok: false as const, code: 'not_failed' as const };
+      await queue.enqueue(tx, {
+        name: 'agent_run.execute',
+        payload: { runId },
+        jobKey: `run:${runId}:${row.turnSeq}`,
+        priority: 0,
+      });
+      return { ok: true as const };
+    });
+  };
+
   const cancelRun = async (runId: string) => {
     const [candidate] = await db
       .select()
@@ -3766,5 +3815,11 @@ export function createRunHandlers({
       });
     return true;
   };
-  return { executeRun, recoverStaleRuns, cancelRun, cancelTaskRuns };
+  return {
+    executeRun,
+    recoverStaleRuns,
+    cancelRun,
+    cancelTaskRuns,
+    retryRun,
+  };
 }

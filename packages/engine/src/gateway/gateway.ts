@@ -1,4 +1,4 @@
-import { resolve } from 'node:path';
+import { isAbsolute, resolve } from 'node:path';
 import { type Db, newId, schema } from '@agents-yard/db';
 import { and, desc, eq, gt, inArray, isNull, lte, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
@@ -15,6 +15,7 @@ import {
 import type { JobQueue, Tx } from '../queue';
 import { nextRunHeartbeat } from '../run-transition';
 import { isRecordsTool, type RecordsToolName, runRecordsTool } from '../records';
+import { isGoalTool, runAgentGoalTool } from '../agent-goals';
 import {
   approveTask,
   completeTask,
@@ -60,6 +61,11 @@ export type ApprovalDTO = {
   /** Passo 10: só o dono decide aprovações de desktop (`owner`). */
   deciderScope?: 'channel' | 'owner';
   validity?: string | null;
+  /** Contexto do pedido (passo 12/03): caminho absoluto da pasta de trabalho; null se relativo ou antigo. */
+  directory?: string | null | undefined;
+  /** Motivo curto da avaliação da política (`Evaluation.message`). */
+  reason?: string | null | undefined;
+  risk?: 'low' | 'medium' | 'high' | null | undefined;
 };
 export type QuestionDTO = {
   id: string;
@@ -1067,6 +1073,7 @@ export type ToolDef = {
     | 'records_update'
     | 'records_delete'
     | 'records_query'
+    | 'update_goal'
     | 'request_human_help'
     | 'desktop_request_session';
   description: string;
@@ -1301,6 +1308,9 @@ async function approvalDTO(
     createdAt: row.createdAt.toISOString(),
     deciderScope: row.deciderScope as 'channel' | 'owner',
     validity: row.validity,
+    directory: row.directory,
+    reason: row.reason,
+    risk: row.risk as ApprovalDTO['risk'],
   };
 }
 
@@ -1709,6 +1719,9 @@ export function createToolGateway(deps: {
           actionHash: hash,
           title: evaluation.title,
           detail: evaluation.detail,
+          directory: isAbsolute(workdir) ? workdir : null,
+          reason: evaluation.message,
+          risk: tool === 'Bash' ? 'high' : 'medium',
           expiresAt: new Date(clock().getTime() + DAY),
         })
         .returning();
@@ -1977,6 +1990,22 @@ export function createToolGateway(deps: {
               ),
             )
         : [];
+      if (run && run.reason !== 'verify')
+        tools.push({
+          name: 'update_goal',
+          description:
+            'Atualize o progresso (0 a 100) ou marque como concluído (status done) um objetivo deste agente, quando avançar de fato neste run. Não altera o texto do objetivo.',
+          inputSchema: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['goalId'],
+            properties: {
+              goalId: { type: 'string', maxLength: 80 },
+              progress: { type: 'integer', minimum: 0, maximum: 100 },
+              status: { type: 'string', enum: ['active', 'done'] },
+            },
+          },
+        });
       const humanConversation =
         ['mention', 'dm', 'chief'].includes(run.reason) &&
         trigger?.authorKind === 'member' &&
@@ -3682,6 +3711,26 @@ export function createToolGateway(deps: {
     );
   }
 
+  async function callGoalTool(
+    ctx: TurnCtx,
+    name: 'update_goal',
+    input: unknown,
+  ) {
+    const [run] = await db
+      .select({ reason: schema.agentRuns.reason })
+      .from(schema.agentRuns)
+      .where(
+        and(
+          eq(schema.agentRuns.id, ctx.runId),
+          eq(schema.agentRuns.orgId, ctx.orgId),
+          eq(schema.agentRuns.agentId, ctx.agentId),
+        ),
+      );
+    if (!run || run.reason === 'verify')
+      return { content: 'A execução não permite atualizar objetivos.', isError: true };
+    return runAgentGoalTool(db, { orgId: ctx.orgId, agentId: ctx.agentId }, name, input);
+  }
+
   async function callMemoryTool(
     ctx: TurnCtx,
     name: 'update_memory' | 'update_team_memory',
@@ -4039,6 +4088,7 @@ export function createToolGateway(deps: {
       ? req.name.slice('mcp__yard__'.length)
       : req.name;
     if (isRecordsTool(name)) return callRecordsTool(ctx, name, req.input);
+    if (isGoalTool(name)) return callGoalTool(ctx, name, req.input);
     if (name === 'update_memory' || name === 'update_team_memory')
       return callMemoryTool(ctx, name, req.input);
     if (name === 'add_rule') return callAddRule(ctx, req.input);

@@ -34,3 +34,20 @@ it('A2: apagar o agente apaga seus objetivos', async () => {
     await db.$client.close();
   }
 });
+
+it('A1 (fatia 2): progress padrão 0 e aceita só valores de 0 a 100', async () => {
+  const db = await createTestDb();
+  try {
+    await seed(db);
+    await db.execute(sql`insert into agent_goals (id, org_id, agent_id, text) values ('g2','o1','a1','Meta')`);
+    const rows = await db.execute(sql`select progress from agent_goals where id='g2'`);
+    expect((rows as unknown as { rows: { progress: number }[] }).rows[0]?.progress).toBe(0);
+    const set = async (value: number) =>
+      await db.execute(sql`update agent_goals set progress = ${value} where id='g2'`);
+    await set(100);
+    await expect(set(-1)).rejects.toThrow();
+    await expect(set(101)).rejects.toThrow();
+  } finally {
+    await db.$client.close();
+  }
+});

@@ -20,6 +20,7 @@ export function createFakePasso11() {
           agentId: 'a3',
           text: 'Zerar a fila de revisão de PRs.',
           status: 'active',
+          progress: 30,
           createdAt: day(1),
           updatedAt: day(1),
         },
@@ -28,6 +29,7 @@ export function createFakePasso11() {
           agentId: 'a3',
           text: 'Migrar o deploy para o novo pipeline.',
           status: 'done',
+          progress: 100,
           createdAt: day(2),
           updatedAt: day(5),
         },
@@ -44,6 +46,7 @@ export function createFakePasso11() {
         agentId,
         text,
         status: 'active',
+        progress: 0,
         createdAt: now,
         updatedAt: now,
       };
@@ -55,6 +58,7 @@ export function createFakePasso11() {
       if (!goal) throw new ApiError(404, 'not_found');
       if (patch.text !== undefined) goal.text = patch.text;
       if (patch.status !== undefined) goal.status = patch.status;
+      if (patch.progress !== undefined) goal.progress = patch.progress;
       goal.updatedAt = new Date().toISOString();
       return { ...goal };
     },

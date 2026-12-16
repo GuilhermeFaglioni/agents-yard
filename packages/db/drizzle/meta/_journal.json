@@ -295,6 +295,27 @@
       "when": 1797022705217,
       "tag": "0041_swift_microbe",
       "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1797100000000,
+      "tag": "0042_goal_progress",
+      "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1797200000000,
+      "tag": "0043_agent_owner_member",
+      "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1797300000000,
+      "tag": "0044_approval_context",
+      "breakpoints": true
     }
   ]
 }

@@ -84,6 +84,7 @@ export const TOOL_NAMES = [
 export type ToolName = (typeof TOOL_NAMES)[number];
 export type AgentDTO = {
   id: string;
+  ownerMemberId: string | null;
   handle: string;
   name: string;
   description: string;

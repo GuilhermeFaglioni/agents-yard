@@ -8,7 +8,7 @@ import {
   useState,
 } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { ChannelAgent } from '../chat/api';
+import type { ChannelAgent, RunLogDTO } from '../chat/api';
 import { avatarConfig } from '../chat/avatar';
 import { groupRows } from '../chat/grouping';
 import type { ChannelState, ChatMessage } from '../chat/reducer';
@@ -141,7 +141,63 @@ type Actions = {
   onOpenRules?: ((agentId: string) => void) | undefined;
   /** Aprovação de MCP: leva a Configurações → MCPs ("marcar como confiável"). */
   onOpenMcpSettings?: (() => void) | undefined;
+  /** Passo 12 · 04: reexecuta a run falha; sem ele o cartão não mostra o botão. */
+  onRetryRun?: ((runId: string) => Promise<unknown>) | undefined;
+  /** Passo 12 · 04: busca o erro e os passos de erro da run falha ("Ver log"). */
+  onLoadRunLog?: ((runId: string) => Promise<RunLogDTO>) | undefined;
 };
+
+/** Passo 12 · 04: "Tentar de novo" e "Ver log" no cartão de run falha. */
+function RunFailureActions({
+  runId,
+  onRetry,
+  onLoadLog,
+}: {
+  runId: string;
+  onRetry: (runId: string) => Promise<unknown>;
+  onLoadLog: (runId: string) => Promise<RunLogDTO>;
+}) {
+  const { t } = useTranslation();
+  const [busy, setBusy] = useState(false);
+  const [log, setLog] = useState<RunLogDTO | null>(null);
+  const retry = async () => {
+    setBusy(true);
+    try {
+      await onRetry(runId);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const showLog = async () => setLog(await onLoadLog(runId));
+  const lines = log?.steps.length
+    ? log.steps
+    : log?.errorMessage
+      ? [{ seq: 0, code: log.errorCode, message: log.errorMessage, retryable: false }]
+      : [];
+  return (
+    <div className="ay-run-failure">
+      <button type="button" disabled={busy} onClick={() => void retry()}>
+        {t('runRetry')}
+      </button>
+      <button type="button" onClick={() => void showLog()}>
+        {t('runLog')}
+      </button>
+      {log && (
+        <ul className="ay-run-log">
+          {lines.length === 0 ? (
+            <li>{t('runLogEmpty')}</li>
+          ) : (
+            lines.map((l) => (
+              <li key={l.seq}>
+                <code>{l.code ?? '—'}</code> <span>{l.message ?? ''}</span>
+              </li>
+            ))
+          )}
+        </ul>
+      )}
+    </div>
+  );
+}
 
 function Row({
   group,
@@ -342,6 +398,17 @@ function Row({
                     {row.errorText}
                   </div>
                 )}
+                {row.errorText &&
+                  row.runStatus === 'failed' &&
+                  row.runId !== undefined &&
+                  actions.onRetryRun &&
+                  actions.onLoadRunLog && (
+                    <RunFailureActions
+                      runId={row.runId}
+                      onRetry={actions.onRetryRun}
+                      onLoadLog={actions.onLoadRunLog}
+                    />
+                  )}
                 {m.status === 'sending' && (
                   <div className="ay-msg-status">{t('sending')}</div>
                 )}
@@ -382,6 +449,8 @@ export function MessageList({
   onSelectTask,
   onOpenMcpSettings,
   onOpenRules,
+  onRetryRun,
+  onLoadRunLog,
   isOwner,
   readOnly = false,
 }: {
@@ -403,6 +472,8 @@ export function MessageList({
   readOnly?: boolean;
   selectedTaskId?: Actions['selectedTaskId'];
   onSelectTask?: Actions['onSelectTask'];
+  onRetryRun?: Actions['onRetryRun'];
+  onLoadRunLog?: Actions['onLoadRunLog'];
 }) {
   const { t, i18n } = useTranslation();
   const ref = useRef<HTMLDivElement>(null);
@@ -501,6 +572,8 @@ export function MessageList({
                   renderTaskActivity,
                   onOpenMcpSettings,
                   onOpenRules,
+                  onRetryRun: readOnly ? undefined : onRetryRun,
+                  onLoadRunLog: readOnly ? undefined : onLoadRunLog,
                   isOwner,
                   agentNames: Object.fromEntries(
                     agents.map((a) => [a.id, a.name]),

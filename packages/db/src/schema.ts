@@ -4,6 +4,7 @@ import {
   boolean,
   check,
   customType,
+  foreignKey,
   index,
   integer,
   jsonb,
@@ -93,6 +94,7 @@ export const members = pgTable(
   },
   (table) => [
     unique('members_org_user_unique').on(table.orgId, table.userId),
+    unique('members_id_org_unique').on(table.id, table.orgId),
     check('members_role_check', sql`${table.role} in ('owner', 'member')`),
   ],
 );
@@ -233,6 +235,7 @@ export const agents = pgTable(
     yolo: boolean('yolo').notNull().default(false),
     deletedAt: timestamp('deleted_at', { withTimezone: true }),
     machineId: text('machine_id').references(() => machines.id),
+    ownerMemberId: text('owner_member_id'),
     avatar: jsonb('avatar'),
     browserEnabled: boolean('browser_enabled').notNull().default(false),
     desktopEnabled: boolean('desktop_enabled').notNull().default(false),
@@ -243,6 +246,11 @@ export const agents = pgTable(
   },
   (table) => [
     unique('agents_org_handle_unique').on(table.orgId, table.handle),
+    foreignKey({
+      name: 'agents_owner_member_org_fk',
+      columns: [table.ownerMemberId, table.orgId],
+      foreignColumns: [members.id, members.orgId],
+    }),
     uniqueIndex('agents_org_workspace_bot_unique')
       .on(table.orgId)
       .where(sql`${table.role} = 'workspace_bot'`),
@@ -616,6 +624,7 @@ export const agentGoals = pgTable(
       .references(() => agents.id, { onDelete: 'cascade' }),
     text: text('text').notNull(),
     status: text('status').notNull().default('active'),
+    progress: integer('progress').notNull().default(0),
     createdAt: createdAt(),
     updatedAt: timestamp('updated_at', { withTimezone: true })
       .notNull()
@@ -634,6 +643,10 @@ export const agentGoals = pgTable(
     check(
       'agent_goals_status_check',
       sql`${table.status} in ('active', 'done')`,
+    ),
+    check(
+      'agent_goals_progress_check',
+      sql`${table.progress} between 0 and 100`,
     ),
   ],
 );
@@ -1231,6 +1244,9 @@ export const approvals = pgTable(
     deciderScope: text('decider_scope').notNull().default('channel'),
     validity: text('validity'),
     systemReason: text('system_reason'),
+    directory: text('directory'),
+    reason: text('reason'),
+    risk: text('risk'),
     createdAt: createdAt(),
   },
   (table) => [
@@ -1245,6 +1261,10 @@ export const approvals = pgTable(
     check(
       'approvals_status_check',
       sql`${table.status} in ('pending', 'approved', 'denied', 'expired')`,
+    ),
+    check(
+      'approvals_risk_check',
+      sql`${table.risk} is null or ${table.risk} in ('low', 'medium', 'high')`,
     ),
     index('approvals_run_id_index').on(table.runId),
     index('approvals_status_expires_at_index').on(

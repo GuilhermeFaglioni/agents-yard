@@ -6,6 +6,7 @@ import {
   schema,
 } from '@agents-yard/db';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { canManageAgent } from './agent-permissions';
 import { isIP } from 'node:net';
 import {
   type AgentDmDTO,
@@ -287,6 +288,11 @@ type Engine = {
     memberId: string;
     body: string;
   }) => Promise<TaskDTO>;
+  retryRun: (
+    runId: string,
+  ) => Promise<
+    { ok: true } | { ok: false; code: 'not_found' | 'not_failed' | 'task_run' }
+  >;
   resumeTask: (input: {
     orgId: string;
     taskId: string;
@@ -349,9 +355,15 @@ const goalPatchInput = z
   .object({
     text: z.string().optional(),
     status: z.enum(['active', 'done']).optional(),
+    progress: z.number().int().min(0).max(100).optional(),
   })
   .strict()
-  .refine((value) => value.text !== undefined || value.status !== undefined);
+  .refine(
+    (value) =>
+      value.text !== undefined ||
+      value.status !== undefined ||
+      value.progress !== undefined,
+  );
 const memoryInput = z
   .object({ memory: z.string() })
   .strict()
@@ -1100,6 +1112,21 @@ export function createApp({
       );
     return member;
   };
+  const requireAgentManager = async (orgId: string, userId: string, agentId: string) => {
+    const member = await requireOrg(orgId, userId);
+    const [agent] = await db
+      .select({ ownerMemberId: schema.agents.ownerMemberId })
+      .from(schema.agents)
+      .where(and(eq(schema.agents.id, agentId), eq(schema.agents.orgId, orgId)));
+    if (!agent) throw new HttpError(404, 'not_found', 'Agent not found');
+    if (!canManageAgent(member, orgId, { orgId, ownerMemberId: agent.ownerMemberId }))
+      throw new HttpError(
+        403,
+        'not_agent_owner',
+        'Only the agent owner or an organization owner can manage this agent',
+      );
+    return member;
+  };
   const requireFileMember = async (orgId: string, userId: string) => {
     const member = await memberFor(orgId, userId);
     if (!member)
@@ -1456,7 +1483,34 @@ export function createApp({
         return { ...agent, activity };
       }),
     );
-    return c.json({ agents: visibleAgents });
+    return c.json({
+      agents: visibleAgents.map((agent) => ({
+        ...agent,
+        canManage: canManageAgent(member, orgId, { orgId, ownerMemberId: agent.ownerMemberId }),
+      })),
+    });
+  });
+  app.patch('/api/orgs/:orgId/agents/:agentId/owner', async (c) => {
+    const { orgId, agentId } = c.req.param();
+    await requireOwner(orgId, c.get('session').user.id);
+    const body = (await c.req.json().catch(() => null)) as { ownerMemberId?: unknown } | null;
+    const ownerMemberId = body?.ownerMemberId;
+    if (ownerMemberId !== null && typeof ownerMemberId !== 'string')
+      throw new HttpError(400, 'invalid_body', 'ownerMemberId must be a member id or null');
+    if (typeof ownerMemberId === 'string') {
+      const [member] = await db
+        .select({ id: schema.members.id })
+        .from(schema.members)
+        .where(and(eq(schema.members.id, ownerMemberId), eq(schema.members.orgId, orgId)));
+      if (!member) throw new HttpError(400, 'invalid_owner', 'Owner must be a member of this organization');
+    }
+    const [updated] = await db
+      .update(schema.agents)
+      .set({ ownerMemberId })
+      .where(and(eq(schema.agents.id, agentId), eq(schema.agents.orgId, orgId)))
+      .returning({ id: schema.agents.id, ownerMemberId: schema.agents.ownerMemberId });
+    if (!updated) throw new HttpError(404, 'not_found', 'Agent not found');
+    return c.json({ agent: updated });
   });
   app.get('/api/orgs/:orgId/agents/:agentId/dms', async (c) => {
     const { orgId, agentId } = c.req.param();
@@ -1465,7 +1519,7 @@ export function createApp({
   });
   app.post('/api/orgs/:orgId/agents', async (c) => {
     const orgId = c.req.param('orgId');
-    await requireOwner(orgId, c.get('session').user.id);
+    const creator = await requireOwner(orgId, c.get('session').user.id);
     const input = agentCreateInput.safeParse(
       await c.req.json().catch(() => null),
     );
@@ -1482,11 +1536,12 @@ export function createApp({
     });
     for (const channelId of new Set(input.data.channelIds ?? []))
       await publishTeamEvent({ type: 'channel.members', orgId, channelId });
-    return c.json({ agent }, 201);
+    await db.update(schema.agents).set({ ownerMemberId: creator.id }).where(eq(schema.agents.id, agent.id));
+    return c.json({ agent: { ...agent, ownerMemberId: creator.id } }, 201);
   });
   app.patch('/api/orgs/:orgId/agents/:agentId', async (c) => {
-    const orgId = c.req.param('orgId');
-    await requireOwner(orgId, c.get('session').user.id);
+    const { orgId, agentId } = c.req.param();
+    await requireAgentManager(orgId, c.get('session').user.id, agentId);
     const patch = agentPatchInput.safeParse(
       await c.req.json().catch(() => null),
     );
@@ -1534,7 +1589,7 @@ export function createApp({
   });
   app.patch('/api/orgs/:orgId/agents/:agentId/memory', async (c) => {
     const { orgId, agentId } = c.req.param();
-    await requireOwner(orgId, c.get('session').user.id);
+    await requireAgentManager(orgId, c.get('session').user.id, agentId);
     const parsed = memoryInput.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success)
       throw new HttpError(400, 'invalid_body', 'Invalid memory');
@@ -1554,8 +1609,8 @@ export function createApp({
     return c.json({ agentId: agent.id, memory: agent.memory });
   });
   app.delete('/api/orgs/:orgId/agents/:agentId', async (c) => {
-    const orgId = c.req.param('orgId');
-    await requireOwner(orgId, c.get('session').user.id);
+    const { orgId, agentId } = c.req.param();
+    await requireAgentManager(orgId, c.get('session').user.id, agentId);
     const doomed = screen
       ? (
           await db
@@ -2430,6 +2485,81 @@ export function createApp({
     });
     return c.json({ task });
   });
+  // Passo 12 · 04: a falha de run do canal pode ser reexecutada e tem log (erro e passos de erro).
+  const requireRunInChannel = async (
+    orgId: string,
+    runId: string,
+    userId: string,
+  ) => {
+    const [run] = await db
+      .select({
+        id: schema.agentRuns.id,
+        status: schema.agentRuns.status,
+        channelId: schema.agentRuns.channelId,
+      })
+      .from(schema.agentRuns)
+      .where(
+        and(eq(schema.agentRuns.orgId, orgId), eq(schema.agentRuns.id, runId)),
+      );
+    if (!run?.channelId) throw new HttpError(404, 'not_found', 'Run not found');
+    await requireChannel(orgId, run.channelId, userId);
+    return run;
+  };
+
+  app.post('/api/orgs/:orgId/runs/:runId/retry', async (c) => {
+    const orgId = c.req.param('orgId');
+    const runId = c.req.param('runId');
+    await requireRunInChannel(orgId, runId, c.get('session').user.id);
+    const result = await engine.retryRun(runId);
+    if (!result.ok) {
+      if (result.code === 'not_found')
+        throw new HttpError(404, 'not_found', 'Run not found');
+      if (result.code === 'not_failed')
+        throw new HttpError(409, 'run_not_failed', 'Run did not fail');
+      throw new HttpError(409, 'task_run', 'Task runs cannot be retried here');
+    }
+    return c.json({ run: { id: runId, status: 'queued' } });
+  });
+
+  app.get('/api/orgs/:orgId/runs/:runId/log', async (c) => {
+    const orgId = c.req.param('orgId');
+    const runId = c.req.param('runId');
+    await requireRunInChannel(orgId, runId, c.get('session').user.id);
+    const [run] = await db
+      .select({
+        errorCode: schema.agentRuns.errorCode,
+        errorMessage: schema.agentRuns.errorMessage,
+      })
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.id, runId));
+    const errorSteps = await db
+      .select({
+        seq: schema.agentRunSteps.seq,
+        data: schema.agentRunSteps.data,
+      })
+      .from(schema.agentRunSteps)
+      .where(
+        and(
+          eq(schema.agentRunSteps.runId, runId),
+          eq(schema.agentRunSteps.kind, 'error'),
+        ),
+      )
+      .orderBy(asc(schema.agentRunSteps.seq));
+    return c.json({
+      errorCode: run?.errorCode ?? null,
+      errorMessage: run?.errorMessage ?? null,
+      steps: errorSteps.map(({ seq, data }) => {
+        const failure = (data ?? {}) as Record<string, unknown>;
+        return {
+          seq,
+          code: typeof failure.code === 'string' ? failure.code : null,
+          message: typeof failure.message === 'string' ? failure.message : null,
+          retryable: failure.retryable === true,
+        };
+      }),
+    });
+  });
+
   app.get('/api/orgs/:orgId/channels/:channelId/messages', async (c) => {
     const orgId = c.req.param('orgId');
     const channelId = c.req.param('channelId');
@@ -2727,6 +2857,9 @@ export function createApp({
         title: row.title,
         detail: row.detail,
         ...(await approvalToolFields(db, row)),
+        directory: row.directory,
+        reason: row.reason,
+        risk: row.risk as 'low' | 'medium' | 'high' | null,
         status: row.status,
         decidedBy: row.decidedByMemberId
           ? { id: row.decidedByMemberId, name: memberName ?? '' }
@@ -2794,7 +2927,7 @@ export function createApp({
   // Registros estruturados (docs/specs/registros-por-agente R9): só o dono lê e apaga.
   app.get('/api/orgs/:orgId/agents/:agentId/collections', async (c) => {
     const { orgId, agentId } = c.req.param();
-    await requireOwner(orgId, c.get('session').user.id);
+    await requireAgentManager(orgId, c.get('session').user.id, agentId);
     return c.json({
       collections: await engine.listAgentCollections(orgId, agentId),
     });
@@ -2803,7 +2936,7 @@ export function createApp({
     '/api/orgs/:orgId/agents/:agentId/collections/:name/records',
     async (c) => {
       const { orgId, agentId, name } = c.req.param();
-      await requireOwner(orgId, c.get('session').user.id);
+      await requireAgentManager(orgId, c.get('session').user.id, agentId);
       const requested = Number(c.req.query('limit') ?? 200);
       const limit = Number.isInteger(requested)
         ? Math.min(200, Math.max(1, requested))
@@ -2817,7 +2950,7 @@ export function createApp({
     '/api/orgs/:orgId/agents/:agentId/records/:recordId',
     async (c) => {
       const { orgId, agentId, recordId } = c.req.param();
-      await requireOwner(orgId, c.get('session').user.id);
+      await requireAgentManager(orgId, c.get('session').user.id, agentId);
       await engine.deleteAgentRecord(orgId, agentId, recordId);
       return c.body(null, 204);
     },
@@ -2829,7 +2962,7 @@ export function createApp({
   });
   app.post('/api/orgs/:orgId/agents/:agentId/goals', async (c) => {
     const { orgId, agentId } = c.req.param();
-    await requireOwner(orgId, c.get('session').user.id);
+    await requireAgentManager(orgId, c.get('session').user.id, agentId);
     const parsed = goalInput.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success)
       throw new HttpError(400, 'invalid_body', 'Invalid goal');
@@ -2839,7 +2972,7 @@ export function createApp({
   });
   app.patch('/api/orgs/:orgId/agents/:agentId/goals/:goalId', async (c) => {
     const { orgId, agentId, goalId } = c.req.param();
-    await requireOwner(orgId, c.get('session').user.id);
+    await requireAgentManager(orgId, c.get('session').user.id, agentId);
     const parsed = goalPatchInput.safeParse(
       await c.req.json().catch(() => null),
     );
@@ -2851,7 +2984,7 @@ export function createApp({
   });
   app.delete('/api/orgs/:orgId/agents/:agentId/goals/:goalId', async (c) => {
     const { orgId, agentId, goalId } = c.req.param();
-    await requireOwner(orgId, c.get('session').user.id);
+    await requireAgentManager(orgId, c.get('session').user.id, agentId);
     await removeAgentGoal(db, orgId, agentId, goalId);
     await publishTeamEvent({ type: 'agent.updated', orgId, agentId });
     return c.body(null, 204);
@@ -5696,7 +5829,7 @@ export function createApp({
   if (screen)
     registerScreenRoutes(
       app,
-      { db, requireOrg, requireOwner, HttpError, publishTeamEvent },
+      { db, requireOrg, requireOwner, requireAgentManager, HttpError, publishTeamEvent },
       screen,
     );
   return app;

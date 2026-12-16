@@ -34,6 +34,7 @@ function validTools(tools: readonly string[]) {
 
 const toAgentDTO = (row: typeof schema.agents.$inferSelect): AgentDTO => ({
   id: row.id,
+  ownerMemberId: row.ownerMemberId,
   handle: row.handle,
   name: row.name,
   description: row.description,

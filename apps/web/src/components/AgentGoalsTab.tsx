@@ -21,12 +21,12 @@ export function AgentGoalsTab({
   api,
   orgId,
   agent,
-  isOwner,
+  canManage,
 }: {
   api: ChatApi;
   orgId: string;
   agent: AgentDTO;
-  isOwner: boolean;
+  canManage: boolean;
 }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
@@ -87,6 +87,16 @@ export function AgentGoalsTab({
       fail(e);
     }
   };
+  const setProgress = async (g: GoalDTO, raw: string) => {
+    const value = Number(raw);
+    if (raw.trim() === '' || !Number.isInteger(value) || value < 0 || value > 100) return;
+    try {
+      await api.updateGoal(orgId, agent.id, g.id, { progress: value });
+      await refresh();
+    } catch (e) {
+      fail(e);
+    }
+  };
   const remove = async () => {
     if (!deleting) return;
     setRemoving(true);
@@ -110,14 +120,30 @@ export function AgentGoalsTab({
       <input
         type="checkbox"
         checked={g.status === 'done'}
-        disabled={!isOwner}
+        disabled={!canManage}
         aria-label={t(g.status === 'done' ? 'goalReopen' : 'goalDone', {
           text: g.text,
         })}
         onChange={() => void toggle(g)}
       />
       <p className="ay-rule-text">{g.text}</p>
-      {isOwner && (
+      {canManage ? (
+        <input
+          type="number"
+          className="ay-goal-progress"
+          min={0}
+          max={100}
+          step={1}
+          value={g.progress}
+          aria-label={t('goalProgressAria', { text: g.text })}
+          onChange={(e) => void setProgress(g, e.target.value)}
+        />
+      ) : (
+        <span className="ay-goal-progress">
+          {t('goalProgressValue', { value: g.progress })}
+        </span>
+      )}
+      {canManage && (
         <Button
           variant="ghost"
           aria-label={t('goalRemoveAria', { text: g.text })}
@@ -135,7 +161,7 @@ export function AgentGoalsTab({
         <b>{t('goalsTitle')}</b>
       </div>
       <p className="ay-panel-hint">{t('goalsHint')}</p>
-      {isOwner ? (
+      {canManage ? (
         <form
           className="ay-rule-new"
           onSubmit={(e) => {

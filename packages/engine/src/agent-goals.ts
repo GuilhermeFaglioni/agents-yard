@@ -10,6 +10,7 @@ export type AgentGoalDTO = {
   agentId: string;
   text: string;
   status: AgentGoalStatus;
+  progress: number;
   createdAt: string;
   updatedAt: string;
 };
@@ -20,6 +21,7 @@ function toDTO(row: typeof schema.agentGoals.$inferSelect): AgentGoalDTO {
     agentId: row.agentId,
     text: row.text,
     status: row.status as AgentGoalStatus,
+    progress: row.progress,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -45,6 +47,12 @@ async function requireAgent(db: Db, orgId: string, agentId: string) {
       ),
     );
   if (!agent) throw new TeamError(404, 'not_found', 'Agent not found');
+}
+
+function cleanProgress(progress: unknown) {
+  if (typeof progress !== 'number' || !Number.isInteger(progress) || progress < 0 || progress > 100)
+    throw new TeamError(400, 'invalid_goal', 'Goal progress must be an integer from 0 to 100');
+  return progress;
 }
 
 function scope(orgId: string, agentId: string) {
@@ -87,7 +95,11 @@ export async function updateAgentGoal(
   orgId: string,
   agentId: string,
   goalId: string,
-  patch: { text?: string | undefined; status?: AgentGoalStatus | undefined },
+  patch: {
+    text?: string | undefined;
+    status?: AgentGoalStatus | undefined;
+    progress?: number | undefined;
+  },
 ): Promise<AgentGoalDTO> {
   const set: Partial<typeof schema.agentGoals.$inferInsert> = { updatedAt: new Date() };
   if (patch.text !== undefined) set.text = cleanText(patch.text);
@@ -96,7 +108,9 @@ export async function updateAgentGoal(
       throw new TeamError(400, 'invalid_goal', 'Invalid goal status');
     }
     set.status = patch.status;
+    if (patch.status === 'done' && patch.progress === undefined) set.progress = 100;
   }
+  if (patch.progress !== undefined) set.progress = cleanProgress(patch.progress);
   const [row] = await db
     .update(schema.agentGoals)
     .set(set)
@@ -117,4 +131,40 @@ export async function removeAgentGoal(
     .where(and(scope(orgId, agentId), eq(schema.agentGoals.id, goalId)))
     .returning({ id: schema.agentGoals.id });
   if (rows.length === 0) throw new TeamError(404, 'not_found', 'Goal not found');
+}
+
+export const GOAL_TOOL_NAMES = ['update_goal'] as const;
+export type GoalToolName = (typeof GOAL_TOOL_NAMES)[number];
+export const isGoalTool = (name: string): name is GoalToolName =>
+  (GOAL_TOOL_NAMES as readonly string[]).includes(name);
+
+const GOAL_TOOL_KEYS = ['goalId', 'progress', 'status'];
+
+/**
+ * Executa `update_goal`: o agente muda só progresso e status de um objetivo do próprio agente.
+ * Erros viram `isError: true`; nunca lançam para o gateway.
+ */
+export async function runAgentGoalTool(
+  db: Db,
+  actor: { orgId: string; agentId: string },
+  name: GoalToolName,
+  input: unknown,
+): Promise<{ content: string; isError: boolean }> {
+  if (name !== 'update_goal' || typeof input !== 'object' || input === null || Array.isArray(input))
+    return { content: 'Entrada inválida: envie um objeto.', isError: true };
+  const extra = Object.keys(input).find((key) => !GOAL_TOOL_KEYS.includes(key));
+  if (extra) return { content: `Campo não permitido: ${extra} (invalid_goal)`, isError: true };
+  const args = input as { goalId?: unknown; progress?: unknown; status?: unknown };
+  if (typeof args.goalId !== 'string')
+    return { content: 'goalId é obrigatório (invalid_goal)', isError: true };
+  try {
+    const goal = await updateAgentGoal(db, actor.orgId, actor.agentId, args.goalId, {
+      progress: args.progress as number | undefined,
+      status: args.status as AgentGoalStatus | undefined,
+    });
+    return { content: JSON.stringify(goal), isError: false };
+  } catch (error) {
+    if (error instanceof TeamError) return { content: `${error.message} (${error.code})`, isError: true };
+    throw error;
+  }
 }

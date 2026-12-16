@@ -425,6 +425,8 @@ export function ChannelView({
   const lang = i18n.language === 'en-US' ? 'en-US' : 'pt-BR';
   const presence = presenceFromAgents(allAgents.data ?? [], state.runs);
   const offline = offlineAgents(state, agents);
+  const offlineFirst = offline[0];
+  const navigateToAgent = useNavigate();
   const dmTabs = other?.kind === 'agent' ? DM_AGENT_TABS : DM_PERSON_TABS;
   const baseTabs = other ? dmTabs : CHANNEL_TABS;
   const screenRunId = useActiveScreenRun(
@@ -653,6 +655,8 @@ export function ChannelView({
           }
           onSelectTask={selectTask}
           onOpenTask={onOpenTask}
+          onRetryRun={(runId) => api.retryRun(orgId, runId)}
+          onLoadRunLog={(runId) => api.runLog(orgId, runId)}
           renderTaskActivity={(id) => (
             <TaskActivity
               api={api}
@@ -681,11 +685,23 @@ export function ChannelView({
           }
         />
       )}
-      {offline.length > 0 && (
+      {offlineFirst && (
         <div className="ay-offwrap">
           <div className="ay-offbar" role="status">
             <span aria-hidden="true">⚠</span>
-            {t('offlineBar', { handle: offline[0]?.handle ?? '' })}
+            <span>{t('offlineBar', { handle: offlineFirst.handle })}</span>
+            <button
+              type="button"
+              className="ay-offsee"
+              onClick={() =>
+                void navigateToAgent({
+                  to: '/agents',
+                  search: { tab: 'agents', id: offlineFirst.id },
+                })
+              }
+            >
+              {t('offlineSee')}
+            </button>
           </div>
         </div>
       )}

@@ -11,6 +11,11 @@ Branch de trabalho: `claude/eager-tesla-ab5qmm` (nunca a main). Atualizar a cada
 - Fora de escopo: app nativo, Drive, e-mail, importação de outros apps. PT-BR e EN-US. Só self-host.
 - `agentes-chat/` é só leitura (AGPL), nunca copiar.
 
+## Fluxo de engenharia (16/12/2026)
+- Adotado com `agent-engineering:setup-project`: entrada em `AGENTS.md` (importada por `CLAUDE.md`), guia em `docs/agent-engineering.md` com fontes, verificação, roteamento de skills e registro de adoção.
+- Este arquivo é a fonte da próxima fatia: ler ao retomar e atualizar a cada marco. A fila está em "Estado para a próxima sessão", no fim.
+- Propostos, sem decisão: glossário, ADRs e CI.
+
 ## Contexto
 - Manter o contexto da sessão abaixo de 35%; salvar estado aqui e na memória a cada marco.
 
@@ -28,18 +33,61 @@ Branch de trabalho: `claude/eager-tesla-ab5qmm` (nunca a main). Atualizar a cada
 - Verificar navegador interno do agente (commit 8104c9e).
 - Isolamento no Linux (usuário por agente, cgroups) não feito.
 
-## Próximos passos
-1. Ler o resultado da suíte TS.
-2. Fechar a fatia 1 (aba web, suíte completa, commit).
-3. Fatia 2: progresso do objetivo + ferramenta do agente para atualizá-lo.
-4. Fatia 3: dono por pessoa (`ownerMemberId` em agents; trocar `requireOwner` por owner da org ou dono do agente — maior risco, muitos testes de permissão).
-5. Depois: término confiável (anti-URL, guarda do sandbox) e polimento de design.
+## Fatia 3 concluída (12/12/2026, dono por pessoa)
+- Spec `docs/specs/passo-11/03-dono-por-pessoa.md` com a classificação dos 52 usos de `requireOwner`: 13 do agente (viram `canManageAgent`), 39 da org (seguem `requireOwner`).
+- Migração 0043 (`owner_member_id`, FK composta com a org) escrita à mão, sem snapshot.
+- `canManageAgent` vale para owner da org ou dono do agente. Reatribuição só pelo owner da org (`PATCH /agents/:agentId/owner`).
+- Verde: db 2/0, server app.test 124/0, screen-routes 15/0, permissões 3/0, web objetivos 11/0, typecheck da raiz.
+- Engine completo: 361/0 na rodada de fatia 2. Rodada de confirmação no HEAD em andamento (engine3.log).
+- Pendências fechadas (12/12): FK composta no schema (`a75cf39`), teste do criador como dono (`0834cc4`), suítes no HEAD: engine 361/0, server 244/0, typecheck ok (`da87691`). Biome antigo em 3 arquivos segue sem reformatar.
+- Pendências originais desta fatia (históricas):
+  - A FK composta só existe na SQL; `schema.ts` não a declara. Vale alinhar antes de um `drizzle generate`.
+  - Criação de agente grava o criador como dono, mas nenhum teste cobre o campo.
+  - Biome reclama de formatação em `schema.ts`, `screen-routes.ts` e `AgentGoalsTab.tsx` (já existia).
 
-## Estado exato da fatia 1 (11/12/2026, ~21:15 UTC)
-- Verde e no remoto: A1–A2 (db, 38 testes), A3–A4 (engine `agent-goals.test.ts`), A5 (prompt), A6 (rotas, server).
-- Concluído depois deste registro: aba web `AgentGoalsTab` (A7–A10, `passo11.goals.test.tsx`, 7 testes verdes, typecheck ok). Falta só realtime dos objetivos e as suítes completas. Texto antigo: aba web `AgentGoalsTab` (A7–A10), feita por subagente; só `apps/web/src/chat/api.ts` e `types.ts` alterados até agora. Ele não commita: ao terminar, rodar `bun run typecheck`, os testes web novos (`passo11.goals.test.tsx`) e commitar. Se a sessão nova não encontrar o componente, refazer a fatia web seguindo `AgentRulesTab.tsx` e `components/passo9.rules.test.tsx`.
-- Falta: suíte completa do engine e do server com a mudança (a do engine leva >7 min; rodar com `bun test --timeout 30000` em segundo plano). Nenhuma falha nova conhecida; falhas antigas são de tempo (engine A7 sessão nova, web Toast).
-- Próximos passos: fatias 2 e 3 (ver lista acima), depois término confiável e design.
+
+## Fatia 1 e 2 concluídas (11/12/2026)
+- Fatia 1 (objetivos do agente): banco, engine, prompt, rotas e aba web (`AgentGoalsTab`, 7 testes). Suítes: server 238/0 verde; engine 350/5 na primeira rodada (falhas de gateway em estado intermediário), depois gateway 73/0 no HEAD.
+- Fatia 2 (progresso do objetivo, spec `docs/specs/passo-11/02-progresso-do-objetivo.md`): coluna `progress` 0–100 com CHECK (migração 0042, journal à mão, sem snapshot), `update_goal` anunciada fora de `verify`, bloco de prompt com id e %, PATCH aceita `progress`, aba web edita progresso (owner). A1–A7 verdes.
+- Realtime dos objetivos segue fora de escopo.
+- Pendente: confirmar suíte completa do engine no HEAD (rodada em segundo plano); o web completo não foi rodado após a fatia 2.
+
+## Design do chat · fatia 1 (12/12/2026, barra offline)
+- Spec `docs/specs/passo-12/01-barra-offline.md`. Lacuna real: a barra usava "máquina" (wireframe 05 diz "computador") e não tinha botão "Ver agente", embora a chave existisse.
+- Feito: texto PT-BR e EN-US igual ao wireframe; botão "Ver agente" leva ao agente offline na aba Agentes. A1–A3 verdes em `channelView.test.tsx` (10/0).
+- Conferido e já implementado, sem mudança: estado vazio e estado de erro do canal.
+- Fora desta fatia: "Tentar de novo" da falha de run e "Ver log" (exigem API de reexecução e logs; backend).
+
+## Auditoria de design do chat (wireframe 05, 12/12)
+- Sem fatia nova: conferidos os estados do wireframe 05 contra o código web. Já existem: cartão de pergunta com resposta e autor (`QuestionCard`), cartão de aprovação com `detail` completo e expansão (`ApprovalCard`), estado de falha com motivo legível (`runErrorText`), estado vazio do canal (`channelEmptyTitle`), toasts de 5 s não bloqueantes, e a barra offline do canal (passo 12 · 01).
+- Lacunas que restam não são de web: "Tentar de novo" e "Ver log" (falha de run) dependem de API de reexecução e de logs; "Diretório / Motivo / Risco" do cartão de aprovação dependem de campos novos no `ApprovalDTO` (protocolo e engine).
+- Próxima frente de design precisa dessas APIs ou de uma superfície ainda não auditada.
+
+## Passo 12 · 03 concluído (contexto no cartão de aprovação)
+- Spec `docs/specs/passo-12/03-aprovacao-contexto.md`. `ApprovalDTO` ganhou `directory` (absoluto, ou `null`), `reason` (vem de `Evaluation.message`) e `risk` (`low`|`medium`|`high`; Bash = high, demais = medium). Migração 0044 com colunas nullable; journal à mão, sem snapshot.
+- Cartão web mostra "Diretório / Motivo / Risco" só quando o campo existe. Sem CSS próprio para `.ay-card-context` ainda.
+- Verde: engine 365/0, db 42/0, server 245/0, web 1117/0, typecheck da raiz.
+- Dívidas novas: biome já falhava no commit base (não reformatado); `.ay-card-context` sem estilo.
+
+## Passo 12 · 04 concluído (falha de run: "Tentar de novo" e "Ver log")
+- Spec `docs/specs/passo-12/04-falha-de-run.md`. `retryRun` no engine; rotas de reexecução e de log no servidor; botões na web (A1–A8).
+- Fora desta fatia: reexecução de runs de tarefa e de filhas de delegação (devolvem `task_run`; exigem reconciliar a árvore). "Ver log" mostra código, mensagem e passos de erro; a transcrição e os passos de ferramenta não são expostos.
+- Após "Tentar de novo" a UI só atualiza quando o worker publica o próximo evento.
+- Verde: engine 367/1 (A7 de tempo, passa com `--timeout 30000`); server 247/0; web 1119/1 (Toast de tempo, passa isolado); typecheck da raiz.
+- Não validado: sandbox real e anti-URL.
+
+## Próximos passos
+1. Término confiável (spec 04) fechado: A1, A2 e A4 já cobertos; A3 ganhou teste que passou no primeiro run. Anti-URL (A5) sem teste de comportamento (depende do modelo). Sandbox real não validado aqui.
+2. Design do chat: a auditoria do wireframe 05 (da693d0) não achou lacuna só de web. Próximo passo de design depende de decisão de protocolo: (a) botão "Tentar de novo" e "Ver log" da falha de run (API de reexecução e de logs); (b) campos "Diretório / Motivo / Risco" no ApprovalDTO (protocolo e engine). FORMATO DECIDIDO pelo dono (12/12/2026): `ApprovalDTO` ganha três campos: `directory` (string, caminho absoluto), `reason` (texto curto livre) e `risk` (enum `low` | `medium` | `high`). Próxima sessão: implementar em TDD (spec nova docs/specs/passo-12/03-aprovacao-contexto.md, teste `test:` antes de `feat:`), começando pelo protocolo e pelo engine, depois o cartão web. Campos devem ser opcionais no banco até o engine preencher, para não quebrar aprovações antigas.
+3. Dívidas: biome em schema.ts, screen-routes.ts e AgentGoalsTab.tsx; realtime dos objetivos; criação de agente (dono) já coberta.
+
+## Estado para a próxima sessão (12/12/2026, contexto ~40%, passou do limite de 35%)
+- Branch: `claude/eager-tesla-ab5qmm`, sincronizada com o remoto, árvore limpa.
+- Concluído: fatias 1 a 3 do passo 11; término confiável (spec 04); barra offline do canal (passo 12 · 01); auditoria do wireframe 05 (da693d0).
+- Abertos, nesta ordem: (1) reexecução de runs de tarefa e de filhas de delegação; (2) log completo (transcrição e passos de ferramenta); (3) biome nos três arquivos antigos; (4) realtime dos objetivos e da UI após reexecução; (5) estilo do `.ay-card-context`.
+- Feito nesta sessão: campos do ApprovalDTO (passo 12 · 03) e "Tentar de novo" e "Ver log" (passo 12 · 04). Commit atual no remoto: 85c2fbc.
+- Não validado: navegação real do botão "Ver agente" no navegador; anti-URL depende do modelo.
+- Processo: SDD (spec com R e A em docs/specs/passo-N/) e TDD (`test:` antes de `feat:`), commits em português, push na própria branch.
 
 ## Linear (fonte das tarefas desde 16/12/2026)
-As tarefas agora vivem no projeto "Agents Yard" do Linear (time GUI). Concluído: GUI-2 (objetivos do agente, com sub-issues GUI-6 a GUI-10), GUI-3, GUI-4 e GUI-5. Backlog com rótulo `claude`: GUI-11 (progresso dos objetivos), GUI-12 (dono por pessoa), GUI-13 (término confiável), GUI-14 (navegador interno), GUI-15 (isolamento Linux), GUI-16 (testes lentos), GUI-17 (design e UX). Pegar a próxima pelo Linear e atualizar o status ao concluir; este arquivo guarda só o contexto técnico.
+As tarefas vivem no projeto "Agents Yard" do Linear (time GUI). Concluído: GUI-2 (objetivos do agente, sub-issues GUI-6 a GUI-10), GUI-3, GUI-4, GUI-5, GUI-11 (progresso dos objetivos, fatia 2) e GUI-12 (dono por pessoa, fatia 3). Em aberto, rótulo `claude`: GUI-13 (término confiável: sandbox coberto, falta teste de comportamento do anti-URL), GUI-14 (navegador interno), GUI-15 (isolamento Linux), GUI-16 (testes lentos), GUI-17 (design e UX, passo 12 em andamento). Pegar a próxima pelo Linear e atualizar o status ao concluir; este arquivo guarda só o contexto técnico. Os blocos de estado acima, de 12/12, descrevem o que já foi entregue.

@@ -1634,6 +1634,69 @@ describe('server API', () => {
       expect(response.status).toBe(403);
     }
   });
+  it('A3/A4/A5 (fatia 3): dono comum configura o próprio agente, reatribui só o owner e lista canManage', async () => {
+    const { db, app } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, owner.user.id, { agent: true });
+    const [agent] = await db.select().from(schema.agents).where(eq(schema.agents.orgId, orgId));
+    if (!agent) throw new Error('fixture agent not found');
+    const member = await createTestSession(db);
+    const memberId = newId();
+    await db.insert(schema.members).values({ id: memberId, orgId, userId: member.user.id, role: 'member' });
+    const otherAgentId = newId();
+    await db.insert(schema.agents).values({ id: otherAgentId, orgId, name: 'Outro', handle: 'outro', instructions: '', brain: 'claude_code' });
+    await db.update(schema.agents).set({ ownerMemberId: memberId }).where(eq(schema.agents.id, agent.id));
+    const headers = (cookie: string) => ({ cookie, origin: 'http://localhost:3000', 'content-type': 'application/json' });
+    const goalsOf = (id: string) => `/api/orgs/${orgId}/agents/${id}/goals`;
+
+    // A3: dono comum escreve nos objetivos do próprio agente, não nos de outro agente nem na org.
+    const own = await app.request(goalsOf(agent.id), { method: 'POST', headers: headers(member.cookie), body: JSON.stringify({ text: 'Meta' }) });
+    expect(own.status).toBe(201);
+    const foreign = await app.request(goalsOf(otherAgentId), { method: 'POST', headers: headers(member.cookie), body: JSON.stringify({ text: 'Meta' }) });
+    expect(foreign.status).toBe(403);
+    const orgAction = await app.request(`/api/orgs/${orgId}/teams`, { method: 'POST', headers: headers(member.cookie), body: JSON.stringify({ name: 'Time' }) });
+    expect(orgAction.status).toBe(403);
+
+    // A4: só o owner da org reatribui o dono; o dono comum recebe 403.
+    const ownerPath = `/api/orgs/${orgId}/agents/${agent.id}/owner`;
+    const reassignByMember = await app.request(ownerPath, { method: 'PATCH', headers: headers(member.cookie), body: JSON.stringify({ ownerMemberId: null }) });
+    expect(reassignByMember.status).toBe(403);
+    const reassignByOwner = await app.request(ownerPath, { method: 'PATCH', headers: headers(owner.cookie), body: JSON.stringify({ ownerMemberId: null }) });
+    expect(reassignByOwner.status).toBe(200);
+    const [after] = await db.select().from(schema.agents).where(eq(schema.agents.id, agent.id));
+    expect(after?.ownerMemberId).toBeNull();
+
+    // A5: a listagem marca canManage por agente para quem consulta.
+    await db.update(schema.agents).set({ ownerMemberId: memberId }).where(eq(schema.agents.id, agent.id));
+    const listed = await app.request(`/api/orgs/${orgId}/agents`, { headers: headers(member.cookie) });
+    expect(listed.status).toBe(200);
+    const rows = ((await listed.json()) as { agents: Array<{ id: string; canManage: boolean }> }).agents;
+    expect(rows.find((a) => a.id === agent.id)?.canManage).toBe(true);
+    expect(rows.find((a) => a.id === otherAgentId)?.canManage).toBe(false);
+  });
+  it('A1/A2 (fatia 3, criador): agente criado grava o membro criador como dono e canManage é true para ele', async () => {
+    const { db, app } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, owner.user.id, {});
+    const [ownerMember] = await db
+      .select({ id: schema.members.id })
+      .from(schema.members)
+      .where(and(eq(schema.members.orgId, orgId), eq(schema.members.userId, owner.user.id)));
+    if (!ownerMember) throw new Error('owner member not found');
+    const headers = { cookie: owner.cookie, origin: 'http://localhost:3000', 'content-type': 'application/json' };
+    const created = await app.request(`/api/orgs/${orgId}/agents`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ handle: 'criador', name: 'Criador', instructions: '' }),
+    });
+    expect(created.status).toBe(201);
+    const { agent } = (await created.json()) as { agent: { id: string } };
+    const [row] = await db.select().from(schema.agents).where(eq(schema.agents.id, agent.id));
+    expect(row?.ownerMemberId).toBe(ownerMember.id);
+    const listed = await app.request(`/api/orgs/${orgId}/agents`, { headers: { cookie: owner.cookie, origin: 'http://localhost:3000' } });
+    const rows = ((await listed.json()) as { agents: Array<{ id: string; canManage: boolean }> }).agents;
+    expect(rows.find((a) => a.id === agent.id)?.canManage).toBe(true);
+  });
   it('A6: objetivos do agente: membro lê, owner escreve e valida o texto', async () => {
     const { db, app } = await fixture();
     const owner = await createTestSession(db);
@@ -1664,6 +1727,28 @@ describe('server API', () => {
     expect(((await done.json()) as { goal: { status: string } }).goal.status).toBe('done');
     const gone = await app.request(`${base}/${goal.id}`, { method: 'DELETE', headers: headers(owner.cookie) });
     expect(gone.status).toBe(204);
+  });
+  it('A6 (fatia 2): PATCH de objetivo aceita progress 0 a 100 e só owner escreve', async () => {
+    const { db, app } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, owner.user.id, { agent: true });
+    const [agent] = await db.select().from(schema.agents).where(eq(schema.agents.orgId, orgId));
+    if (!agent) throw new Error('fixture agent not found');
+    const member = await createTestSession(db);
+    await db.insert(schema.members).values({ id: newId(), orgId, userId: member.user.id, role: 'member' });
+    const base = `/api/orgs/${orgId}/agents/${agent.id}/goals`;
+    const headers = (cookie: string) => ({ cookie, origin: 'http://localhost:3000', 'content-type': 'application/json' });
+    const created = await app.request(base, { method: 'POST', headers: headers(owner.cookie), body: JSON.stringify({ text: 'Publicar o relatório' }) });
+    const goal = ((await created.json()) as { goal: { id: string } }).goal;
+    const patch = (cookie: string, body: unknown) =>
+      app.request(`${base}/${goal.id}`, { method: 'PATCH', headers: headers(cookie), body: JSON.stringify(body) });
+
+    const ok = await patch(owner.cookie, { progress: 40 });
+    expect(ok.status).toBe(200);
+    expect(((await ok.json()) as { goal: { progress: number } }).goal.progress).toBe(40);
+    expect((await patch(owner.cookie, { progress: 150 })).status).toBe(400);
+    expect((await patch(owner.cookie, { progress: 12.5 })).status).toBe(400);
+    expect((await patch(member.cookie, { progress: 50 })).status).toBe(403);
   });
   it('A10: member adds an attributed rule while edits are limited to owner or author', async () => {
     const { db, app } = await fixture();
@@ -5386,6 +5471,28 @@ describe('server API', () => {
     expect(((await replay.json()) as typeof payload).message.id).toBe(
       payload.message.id,
     );
+  });
+
+  it('A5: a lista de aprovações do canal devolve directory, reason e risk', async () => {
+    const { db, app } = await fixture();
+    const session = await createTestSession(db);
+    const { orgId, channelId, memberId } = await addMemberChannel(db, session.user.id, { agent: true });
+    const [agent] = await db.select().from(schema.agents).where(eq(schema.agents.orgId, orgId));
+    if (!agent) throw new Error('fixture agent not found');
+    const runId = newId();
+    const triggerMessageId = newId();
+    await db.insert(schema.messages).values({ id: triggerMessageId, orgId, channelId, authorKind: 'member', authorMemberId: memberId, body: 'rode os testes', hop: 0 });
+    await db.insert(schema.agentRuns).values({ id: runId, orgId, agentId: agent.id, channelId, triggerMessageId, status: 'waiting_approval', hop: 1, turnSeq: 1, transcript: { version: 1, turns: [] } });
+    const approvalId = newId();
+    await db.insert(schema.approvals).values({
+      id: approvalId, orgId, runId, agentId: agent.id, channelId, toolName: 'Bash', input: { command: 'npm test' },
+      actionHash: 'context-hash', title: 'Rodar testes', detail: 'npm test',
+      directory: '/work/agent', reason: 'Peça aprovação para esta ação.', risk: 'high',
+    });
+    const page = (await (await app.request(`/api/orgs/${orgId}/channels/${channelId}/messages`, { headers: { cookie: session.cookie } })).json()) as {
+      approvals: { id: string; directory: string | null; reason: string | null; risk: string | null }[];
+    };
+    expect(page.approvals).toContainEqual(expect.objectContaining({ id: approvalId, directory: '/work/agent', reason: 'Peça aprovação para esta ação.', risk: 'high' }));
   });
 
   it('keeps task-tree runs out of channel activity and exposes them with steps on the task route', async () => {
@@ -9267,5 +9374,112 @@ describe('registros do agente: API do dono', () => {
       headers: ownerHeaders,
     });
     expect(await after.text()).not.toContain(recordId);
+  });
+});
+
+describe('passo 12 · 04 falha de run', () => {
+  async function runFixture(status: 'failed' | 'done') {
+    const { db, app } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId, channelId, memberId } = await addMemberChannel(
+      db,
+      owner.user.id,
+      { agent: true },
+    );
+    const [agent] = await db
+      .select({ id: schema.agents.id })
+      .from(schema.agents)
+      .where(eq(schema.agents.orgId, orgId));
+    if (!agent) throw new Error('fixture agent not found');
+    const triggerMessageId = newId();
+    const runId = newId();
+    await db.insert(schema.messages).values({
+      id: triggerMessageId,
+      orgId,
+      channelId,
+      authorKind: 'member',
+      authorMemberId: memberId,
+      body: 'oi',
+      hop: 0,
+    });
+    await db.insert(schema.agentRuns).values({
+      id: runId,
+      orgId,
+      agentId: agent.id,
+      channelId,
+      triggerMessageId,
+      status,
+      hop: 0,
+      turnSeq: 1,
+      reason: 'mention',
+      errorCode: status === 'failed' ? 'timeout' : null,
+      errorMessage: status === 'failed' ? 'slow' : null,
+      transcript: { version: 1, turns: [] },
+    });
+    if (status === 'failed')
+      await db.insert(schema.agentRunSteps).values({
+        id: newId(),
+        orgId,
+        runId,
+        seq: 1,
+        kind: 'error',
+        data: { code: 'timeout', message: 'slow', retryable: true },
+      });
+    return { db, app, owner, orgId, runId };
+  }
+
+  it('A4: retry reenfileira a run falha do membro do canal e recusa run que não falhou', async () => {
+    const { db, app, owner, orgId, runId } = await runFixture('failed');
+    const headers = {
+      cookie: owner.cookie,
+      origin: 'http://localhost:3000',
+      'content-type': 'application/json',
+    };
+    const retried = await app.request(`/api/orgs/${orgId}/runs/${runId}/retry`, {
+      method: 'POST',
+      headers,
+      body: '{}',
+    });
+    expect(retried.status).toBe(200);
+    expect(await retried.json()).toMatchObject({
+      run: { id: runId, status: 'queued' },
+    });
+    await db
+      .update(schema.agentRuns)
+      .set({ status: 'done' })
+      .where(eq(schema.agentRuns.id, runId));
+    const notFailed = await app.request(
+      `/api/orgs/${orgId}/runs/${runId}/retry`,
+      { method: 'POST', headers, body: '{}' },
+    );
+    expect(notFailed.status).toBe(409);
+    expect(await notFailed.json()).toMatchObject({
+      error: { code: 'run_not_failed' },
+    });
+  });
+
+  it('A5: log devolve código, mensagem e passos de erro; não membro do canal recebe 403', async () => {
+    const { db, app, owner, orgId, runId } = await runFixture('failed');
+    const log = await app.request(`/api/orgs/${orgId}/runs/${runId}/log`, {
+      headers: { cookie: owner.cookie },
+    });
+    expect(log.status).toBe(200);
+    expect(await log.json()).toEqual({
+      errorCode: 'timeout',
+      errorMessage: 'slow',
+      steps: [{ seq: 1, code: 'timeout', message: 'slow', retryable: true }],
+    });
+    const stranger = await createTestSession(db);
+    await db.insert(schema.members).values({
+      id: newId(),
+      orgId,
+      userId: stranger.user.id,
+      role: 'member',
+    });
+    const denied = await app.request(`/api/orgs/${orgId}/runs/${runId}/log`, {
+      headers: { cookie: stranger.cookie },
+    });
+    expect(denied.status).toBe(403);
+    expect(await denied.json()).toMatchObject({ error: { code: 'not_member' } });
   });
 });

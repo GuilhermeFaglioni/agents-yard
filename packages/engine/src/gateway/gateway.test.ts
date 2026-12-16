@@ -3,6 +3,8 @@ import { newId, schema } from '@agents-yard/db';
 import { and, desc, eq } from 'drizzle-orm';
 import { createEngineFixture } from '../test-utils';
 import { createToolGateway, type TurnCtx } from './gateway';
+import { evaluate } from './policy';
+import { listAgentGoals, addAgentGoal } from '../agent-goals';
 
 function must<T>(value: T | undefined): T {
   if (value === undefined) throw new Error('Expected row');
@@ -55,6 +57,47 @@ it('passo 9 fix-web: approval DTO carries toolName and structured addRule from t
     const [row] = await f.db.select().from(schema.approvals).where(eq(schema.approvals.runId, ctx.runId));
     const denied = await gateway.decideApproval({ orgId: f.orgId, approvalId: must(row).id, memberId: f.memberId, decision: 'deny' });
     expect(denied).toMatchObject({ toolName: 'add_rule', addRule: { text: 'Use: colons freely.' } });
+  } finally { await f.close(); }
+});
+
+it('A1: Bash fora do sandbox grava directory absoluto, reason da avaliação e risk high', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f);
+    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish() {} } });
+    const input = { command: 'npm test', dangerouslyDisableSandbox: true };
+    await gateway.permission(ctx, { tool: 'Bash', input, workdir: '/work/agent', home: '/home/runner' });
+    const [row] = await f.db.select().from(schema.approvals).where(eq(schema.approvals.runId, ctx.runId));
+    const reason = evaluate('Bash', input, '/work/agent', '/home/runner').message;
+    expect(row).toMatchObject({ directory: '/work/agent', reason, risk: 'high' });
+    const denied = await gateway.decideApproval({ orgId: f.orgId, approvalId: must(row).id, memberId: f.memberId, decision: 'deny' });
+    expect(denied).toMatchObject({ directory: '/work/agent', reason, risk: 'high' });
+  } finally { await f.close(); }
+});
+
+it('A2: ferramenta não-Bash que pede aprovação grava risk medium', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f);
+    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish() {} } });
+    await gateway.permission(ctx, { tool: 'Read', input: { file_path: '/etc/hosts' }, workdir: '/work/agent', home: '/home/runner' });
+    const [row] = await f.db.select().from(schema.approvals).where(eq(schema.approvals.runId, ctx.runId));
+    expect(row).toMatchObject({ toolName: 'Read', risk: 'medium' });
+    const denied = await gateway.decideApproval({ orgId: f.orgId, approvalId: must(row).id, memberId: f.memberId, decision: 'deny' });
+    expect(denied).toMatchObject({ risk: 'medium' });
+  } finally { await f.close(); }
+});
+
+it('A3: workdir relativo resulta em directory null no banco e no DTO', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f);
+    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish() {} } });
+    await gateway.permission(ctx, { tool: 'Read', input: { file_path: '/etc/hosts' }, workdir: 'work/agent', home: '/home/runner' });
+    const [row] = await f.db.select().from(schema.approvals).where(eq(schema.approvals.runId, ctx.runId));
+    expect(row).toMatchObject({ directory: null });
+    const denied = await gateway.decideApproval({ orgId: f.orgId, approvalId: must(row).id, memberId: f.memberId, decision: 'deny' });
+    expect(denied).toMatchObject({ directory: null });
   } finally { await f.close(); }
 });
 
@@ -446,6 +489,7 @@ it('A5: stay_silent aparece no gateway e grava um passo por turno', async () => 
       'records_update',
       'records_delete',
       'records_query',
+      'update_goal',
       'add_rule',
       'send_message',
     ]);
@@ -800,6 +844,7 @@ it('expõe ferramentas de tarefa somente no contexto task ou verify', async () =
       'records_update',
       'records_delete',
       'records_query',
+      'update_goal',
       'complete_task',
       'report_blocker',
       'resume_task',
@@ -1625,6 +1670,7 @@ it('A1: delegate cria uma execução filha explícita e não roteia por menção
       'records_update',
       'records_delete',
       'records_query',
+      'update_goal',
       'add_rule',
       'send_message',
     ]);
@@ -3901,4 +3947,32 @@ it('yolo does not apply to verify runs', async () => {
     expect((await call('Bash', { command: 'open .', dangerouslyDisableSandbox: true })).behavior).not.toBe('allow');
     expect((await call('mcp__github__create_issue', { title: 'x' })).behavior).toBe('deny');
   } finally { await f.close(); }
+});
+
+it('A4 (fatia 2): update_goal é anunciada fora de verify e grava o progresso do objetivo', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f);
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish() {} },
+    });
+    const goal = await addAgentGoal(f.db, f.orgId, f.yardieId, 'Zerar a fila');
+    expect((await gateway.listTools(ctx)).map(({ name }) => name)).toContain('update_goal');
+    const result = await gateway.call(ctx, {
+      name: 'update_goal',
+      input: { goalId: goal.id, progress: 40 },
+    });
+    expect(result).toMatchObject({ isError: false });
+    expect((await listAgentGoals(f.db, f.orgId, f.yardieId))[0]?.progress).toBe(40);
+
+    await f.db
+      .update(schema.agentRuns)
+      .set({ reason: 'verify' })
+      .where(eq(schema.agentRuns.id, ctx.runId));
+    expect((await gateway.listTools(ctx)).map(({ name }) => name)).not.toContain('update_goal');
+  } finally {
+    await f.close();
+  }
 });
