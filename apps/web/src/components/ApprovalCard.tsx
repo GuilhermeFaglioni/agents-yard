@@ -1,4 +1,10 @@
-import { ShieldAlert } from 'lucide-react';
+import {
+  OctagonAlert,
+  Pin,
+  ShieldAlert,
+  ShieldCheck,
+  TriangleAlert,
+} from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ApprovalDTO } from '../chat/types';
@@ -137,7 +143,18 @@ export function ApprovalCard({
           {approval.risk && (
             <>
               <dt>{t('approvalRisk')}</dt>
-              <dd>{t(`approvalRisk${capitalize(approval.risk)}`)}</dd>
+              <dd>
+                <span className="ay-risk" data-risk={approval.risk}>
+                  {approval.risk === 'low' ? (
+                    <ShieldCheck size={14} aria-hidden="true" />
+                  ) : approval.risk === 'medium' ? (
+                    <TriangleAlert size={14} aria-hidden="true" />
+                  ) : (
+                    <OctagonAlert size={14} aria-hidden="true" />
+                  )}
+                  {t(`approvalRisk${capitalize(approval.risk)}`)}
+                </span>
+              </dd>
             </>
           )}
         </dl>
@@ -285,7 +302,7 @@ export function ApprovalCard({
       )}
       {approval.status === 'denied' && wantedRule && (
         <p className="ay-card-result">
-          <span aria-hidden="true">📌</span> {t('ruleRemembered')}{' '}
+          <Pin size={14} aria-hidden="true" /> {t('ruleRemembered')}{' '}
           {onOpenRules && (
             <button
               type="button"

@@ -1,6 +1,7 @@
 import { AgentAvatar } from '@agents-yard/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { getRouteApi, useNavigate } from '@tanstack/react-router';
+import { MonitorOff } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChannelPatch, ChatApi } from '../chat/api';
@@ -688,7 +689,9 @@ export function ChannelView({
       {offlineFirst && (
         <div className="ay-offwrap">
           <div className="ay-offbar" role="status">
-            <span aria-hidden="true">⚠</span>
+            <span aria-hidden="true">
+              <MonitorOff size={16} />
+            </span>
             <span>{t('offlineBar', { handle: offlineFirst.handle })}</span>
             <button
               type="button"
