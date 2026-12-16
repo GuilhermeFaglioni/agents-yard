@@ -17,3 +17,6 @@ coverage/
 .turbo/
 packages/db/drizzle/meta/_journal.json
 /runner/runner
+
+# worktrees temporários de subagentes
+.claude/worktrees/
