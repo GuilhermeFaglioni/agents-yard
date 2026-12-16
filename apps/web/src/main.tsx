@@ -14,7 +14,10 @@ import './styles.css';
 
 const fake =
   import.meta.env.VITE_FAKE === '1'
-    ? createFakeChat({ presetSeeds: true })
+    ? createFakeChat({
+        presetSeeds: true,
+        demo: import.meta.env.VITE_FAKE_DEMO === '1',
+      })
     : null;
 const router = createAppRouter({
   getSession: async () => {

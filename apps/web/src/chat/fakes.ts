@@ -62,7 +62,11 @@ const dmChannel = (id: string, dmWith: MemberRef, unread = 0): ChannelDTO => ({
   unread,
 });
 
-export function createFakeChat(opts: { presetSeeds?: boolean } = {}) {
+/** `demo`: só para `bun run dev` com VITE_FAKE_DEMO=1; mostra aprovação com contexto e agente offline. */
+export function createFakeChat(
+  opts: { presetSeeds?: boolean; demo?: boolean } = {},
+) {
+  const demoMode = opts.demo === true;
   const handlers = new Set<RealtimeHandlers>();
   const emit = (e: Parameters<RealtimeHandlers['onEvent']>[0]) => {
     for (const h of handlers) h.onEvent(e);
@@ -207,7 +211,9 @@ export function createFakeChat(opts: { presetSeeds?: boolean } = {}) {
     ),
   ];
   const api: ChatApi = {
-    retryRun: async (_orgId, runId) => ({ run: { id: runId, status: 'queued' } }),
+    retryRun: async (_orgId, runId) => ({
+      run: { id: runId, status: 'queued' },
+    }),
     runLog: async () => ({ errorCode: null, errorMessage: null, steps: [] }),
     ...ws.api,
     ...createFakePasso7(ws).api,
@@ -297,11 +303,57 @@ export function createFakeChat(opts: { presetSeeds?: boolean } = {}) {
         ? { messages: [], runs: [] }
         : {
             messages: [...seed, ...posted].map((m) => ({ ...m, channelId })),
-            runs: [...runs.values()].filter(
-              (r) => r.channelId === channelId && !doneRuns.has(r.id),
-            ),
+            runs: [
+              ...[...runs.values()].filter(
+                (r) => r.channelId === channelId && !doneRuns.has(r.id),
+              ),
+              ...(demoMode
+                ? [
+                    {
+                      id: 'run-demo',
+                      agentId: 'a1',
+                      channelId,
+                      triggerMessageId: 'msg-002',
+                      status: 'waiting_approval' as const,
+                      errorCode: null,
+                    },
+                    {
+                      id: 'run-demo-offline',
+                      agentId: 'a2',
+                      channelId,
+                      triggerMessageId: 'msg-001',
+                      status: 'failed' as const,
+                      errorCode: 'machine_offline' as const,
+                    },
+                  ]
+                : []),
+            ],
             steps,
-            approvals: [...approvals.values()],
+            approvals: [
+              ...approvals.values(),
+              ...(demoMode
+                ? [
+                    {
+                      id: 'ap-demo',
+                      runId: 'run-demo',
+                      agentId: 'a1',
+                      channelId,
+                      title: 'Publicar o ramo fix/safari-cookie',
+                      detail: 'git push origin fix/safari-cookie',
+                      directory: '~/projetos/agents-yard/apps/web',
+                      reason:
+                        'O ajuste do cookie está pronto e testado; falta publicar o ramo para abrir a revisão.',
+                      risk: 'medium' as const,
+                      status: 'pending' as const,
+                      decidedBy: null,
+                      expiresAt: new Date(
+                        Date.now() + 86_400_000,
+                      ).toISOString(),
+                      createdAt: new Date().toISOString(),
+                    },
+                  ]
+                : []),
+            ],
             questions: [...questions.values()],
           },
     decideApproval: async (_o, id, decision) => {
