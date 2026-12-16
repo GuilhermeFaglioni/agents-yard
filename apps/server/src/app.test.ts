@@ -1697,6 +1697,19 @@ describe('server API', () => {
     const rows = ((await listed.json()) as { agents: Array<{ id: string; canManage: boolean }> }).agents;
     expect(rows.find((a) => a.id === agent.id)?.canManage).toBe(true);
   });
+  it('GUI-34: a resposta de criar agente já traz canManage true para o criador', async () => {
+    const { db, app } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, owner.user.id, {});
+    const created = await app.request(`/api/orgs/${orgId}/agents`, {
+      method: 'POST',
+      headers: { cookie: owner.cookie, origin: 'http://localhost:3000', 'content-type': 'application/json' },
+      body: JSON.stringify({ handle: 'criador2', name: 'Criador 2', instructions: '' }),
+    });
+    expect(created.status).toBe(201);
+    const { agent } = (await created.json()) as { agent: { canManage?: boolean } };
+    expect(agent.canManage).toBe(true);
+  });
   it('A6: objetivos do agente: membro lê, owner escreve e valida o texto', async () => {
     const { db, app } = await fixture();
     const owner = await createTestSession(db);
