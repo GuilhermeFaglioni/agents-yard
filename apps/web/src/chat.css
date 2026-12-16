@@ -74,13 +74,13 @@ button {
 .ay-login label {
   display: grid;
   gap: 5px;
-  font-size: 12.5px;
+  font-size: var(--ay-text-xs);
   font-weight: 600;
   color: var(--ay-fg-muted);
 }
 .ay-error {
   color: var(--ay-danger);
-  font-size: 13px;
+  font-size: var(--ay-text-sm);
   margin: 0;
 }
 .ay-error.ay-page-error {
@@ -140,7 +140,7 @@ button {
 .ay-person.sm {
   width: 24px;
   height: 24px;
-  font-size: 11px;
+  font-size: var(--ay-text-xs);
 }
 .ay-bubble {
   display: block;
@@ -163,7 +163,7 @@ button {
   font-weight: 650;
 }
 .ay-msg-status {
-  font-size: 12px;
+  font-size: var(--ay-text-xs);
   color: var(--ay-fg-subtle);
   margin-top: 2px;
 }
@@ -234,7 +234,7 @@ button {
   gap: 10px;
   align-items: center;
   padding: 6px 8px;
-  border-radius: 10px;
+  border-radius: var(--ay-radius-md);
   cursor: pointer;
 }
 .ay-suggest > div[aria-selected="true"] {
@@ -284,12 +284,12 @@ button {
 .ay-steps {
   margin-top: 4px;
   max-width: 640px;
-  font-size: 13.5px;
+  font-size: var(--ay-text-sm);
   color: var(--ay-fg-muted);
 }
 .ay-steps > summary {
   cursor: pointer;
-  font-size: 12.5px;
+  font-size: var(--ay-text-xs);
   color: var(--ay-fg-subtle);
 }
 .ay-steps ul {
@@ -309,7 +309,7 @@ button {
 }
 .ay-step-text {
   font-family: var(--ay-font-mono, ui-monospace, monospace);
-  font-size: 12.5px;
+  font-size: var(--ay-text-xs);
   overflow-wrap: anywhere;
   min-width: 0;
 }
@@ -347,7 +347,7 @@ button {
 }
 .ay-card h4 {
   margin: 0;
-  font-size: 14px;
+  font-size: var(--ay-text-base);
   display: flex;
   gap: 6px;
   align-items: center;
@@ -358,10 +358,10 @@ button {
 .ay-card-detail {
   margin: 8px 0 0;
   padding: 8px 10px;
-  border-radius: 8px;
+  border-radius: var(--ay-radius-sm);
   background: var(--ay-surface);
   font-family: var(--ay-font-mono, ui-monospace, monospace);
-  font-size: 12.5px;
+  font-size: var(--ay-text-xs);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -373,7 +373,7 @@ button {
 }
 .ay-card-result {
   margin: 8px 0 0;
-  font-size: 13px;
+  font-size: var(--ay-text-sm);
   color: var(--ay-fg-muted);
 }
 .ay-card-input {
@@ -381,7 +381,7 @@ button {
   min-width: 160px;
   min-height: 36px;
   padding: 0 10px;
-  border-radius: 8px;
+  border-radius: var(--ay-radius-sm);
   border: 1px solid var(--ay-line-strong);
   background: var(--ay-surface);
   color: inherit;
@@ -421,7 +421,7 @@ button {
   margin: 0 6px 4px 0;
   padding: 1px 8px;
   border-radius: var(--ay-radius-pill);
-  font-size: 11.5px;
+  font-size: var(--ay-text-xs);
   font-weight: 600;
   color: var(--ay-accent);
   background: var(--ay-accent-soft);
@@ -467,7 +467,7 @@ button {
   flex: none;
   width: 44px;
   height: 26px;
-  border-radius: 13px;
+  border-radius: var(--ay-radius-md);
   border: 1px solid var(--ay-glass-line);
   background: var(--ay-surface-3);
 }
@@ -540,7 +540,7 @@ button {
   font-size: 0.9em;
   background: var(--ay-surface-2);
   border: 1px solid var(--ay-line);
-  border-radius: 5px;
+  border-radius: var(--ay-radius-sm);
   padding: 1px 5px;
 }
 .ay-md pre {
@@ -548,7 +548,7 @@ button {
   padding: 10px 12px;
   background: var(--ay-surface-2);
   border: 1px solid var(--ay-line);
-  border-radius: 8px;
+  border-radius: var(--ay-radius-sm);
   overflow-x: auto;
 }
 .ay-md pre code {
@@ -630,7 +630,7 @@ button {
   padding-left: 8px;
 }
 .ay-verdict {
-  font-size: 11.5px;
+  font-size: var(--ay-text-xs);
   font-weight: 700;
 }
 .ay-verdict[data-verdict="failed"] {

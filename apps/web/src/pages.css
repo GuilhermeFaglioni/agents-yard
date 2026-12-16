@@ -339,7 +339,7 @@
   border: 1.5px solid var(--ay-line-strong);
   border-radius: 6px;
   font-size: 11px;
-  transition: transform var(--ay-dur) var(--ay-ease-spring);
+  transition: transform var(--ay-dur) var(--ay-ease-out);
 }
 .ay-cb.d {
   background: var(--ay-ok);
@@ -958,7 +958,7 @@ button.ay-mbr {
   border: 2px solid transparent;
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18);
   transition:
-    transform var(--ay-dur) var(--ay-ease-spring),
+    transform var(--ay-dur) var(--ay-ease-out),
     border-color var(--ay-dur) var(--ay-ease);
 }
 .ay-swc:hover:not(:disabled) {

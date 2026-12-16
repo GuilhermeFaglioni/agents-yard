@@ -106,7 +106,7 @@ components:
 
 Modo Operate: é um app de uso diário, então o mundo entra por quatro coisas só (tipo, paleta, densidade e uma assinatura) e nunca muda a navegação nem os controles, que seguem o padrão que qualquer pessoa já conhece (lateral, abas, botões, campos).
 
-- **Lateral em esmalte azul-profundo** nos dois temas (como placa de estação); conteúdo em papel azul-gelo no claro e azul-noite no escuro. A cena física: escritório com luz do dia no desktop e celular à noite, por isso os dois temas são de primeira classe e o padrão segue o sistema.
+- **Lateral em esmalte azul-profundo** nos dois temas (como placa de estação); conteúdo em papel azul-gelo no claro e azul-noite no escuro. A cena física: escritório com luz do dia no desktop e celular à noite, por isso os dois temas são de primeira classe (o padrão salvo continua escuro; seguir o tema do sistema fica para a migração).
 - **Estratégia de cor Committed na lateral, Restrained no conteúdo.** Cobalto só para ação primária, seleção e foco. Amarelo-sinal só para "você está aqui" (canal atual, não lido, parada atual). Verde, âmbar e vermelho só para estado do trabalho, sempre com ícone ou rótulo.
 - **Assinatura: a linha de paradas** (`.ay-line`). Objetivos e progresso são paradas numa linha com marcador no ponto atual e terminal ao fim. O **sinal de risco** do cartão de aprovação (baixo, médio, alto) é a segunda aparição.
 - **Anti-referências:** Slack escuro com acento terracota, vidro e blur, gradiente, balões de chat arredondados, sombra colorida, ícones de emoji.
@@ -125,7 +125,7 @@ Modo Operate: é um app de uso diário, então o mundo entra por quatro coisas s
 
 Uma família para tudo: **Atkinson Hyperlegible Next** (variável, self-host em `apps/web/public/fonts`), escolhida pela legibilidade para quem nunca usou o produto e por vir da tradição de sinalização. **Geist Mono** só para código, caminhos de diretório, comandos e números tabulares.
 
-Escala fixa em rem, razão ~1,14: caption 12, label 13, body/mensagem 15, heading 17, title 20, display 26. Corpo de mensagem limitado a 68ch. Rótulos de seção da lateral em 12px, peso 650, sem caixa-alta espaçada e sem eyebrow.
+Escala fixa em rem, razão ~1,14: caption 12, label 13, body/mensagem 15, heading 17, title 20, display 26. Corpo de mensagem limitado a 68ch. Rótulos de seção da lateral em 12px, peso 650, sem caixa-alta espaçada e sem eyebrow. Para testar sem servidor: `VITE_FAKE=1 VITE_FAKE_DEMO=1 bunx vite` em `apps/web` (aprovação com diretório, motivo e risco; agente offline).
 
 ## Layout
 
@@ -159,7 +159,7 @@ Momento autoral único: o **marcador da linha** desliza até a parada atual quan
 - **Botão** (`.ay-btn`): primário cobalto chapado, secundário com borda, fantasma, perigo. 36px, raio 6, foco visível 2px cobalto com 2px de respiro. Estados: hover, active (escala 0,98), disabled, loading.
 - **Item de navegação** (`.ay-it`): 36px, raio 6; ativo = fundo `--ay-rail-on` + marcador amarelo-sinal na esquerda do item inteiro (ponto, não barra lateral em caixa arredondada).
 - **Mensagem** (`.ay-msg`): sem balão; avatar 40px, nome + hora, corpo em 15px. Mensagens consecutivas do mesmo autor agrupam.
-- **Barra offline do agente** (`.ay-offline`): faixa âmbar com ícone, texto "o computador do agente está desligado" e ação "Ver agente". Rótulo + ícone, não só cor.
+- **Barra offline do agente** (`.ay-offbar`): faixa âmbar com ícone, texto "o computador do agente está desligado" e ação "Ver agente". Rótulo + ícone, não só cor.
 - **Cartão de aprovação** (`.ay-appr`): borda cheia, cabeçalho com agente e ação pedida, `Diretório` em mono, `Motivo` em texto, **sinal de risco** (`.ay-risk` com `data-risk` baixo/médio/alto: ícone + rótulo + cor), ações Aprovar e Negar sempre visíveis.
 - **Linha de paradas** (`.ay-line`): lista de paradas com marcador, parada atual com amarelo-sinal, terminal Entregue ou Impedimento ao fim.
 - **Campo, aba, etiqueta, diálogo**: mesmos tokens; diálogo só quando a tarefa exige interrupção.

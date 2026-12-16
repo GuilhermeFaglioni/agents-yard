@@ -55,6 +55,7 @@
   --ay-rail-fg: #edf2f8;
   --ay-rail-muted: #b7c6d8;
   --ay-rail-subtle: #9eb0c4;
+  --ay-rail-ok: #52cd86;
   --ay-rail-hover: rgba(255, 255, 255, 0.08);
   --ay-rail-on: rgba(255, 255, 255, 0.14);
   --ay-rail-line: rgba(255, 255, 255, 0.12);
@@ -157,7 +158,6 @@
   --ay-ease: cubic-bezier(0.16, 1, 0.3, 1); /* padrão: expo-out */
   --ay-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --ay-ease-in-out: cubic-bezier(0.65, 0, 0.35, 1); /* movimento contínuo (marcador entre paradas) */
-  --ay-ease-spring: cubic-bezier(0.16, 1, 0.3, 1); /* legado: sem overshoot */
   --ay-dur-fast: 100ms; /* hover, pressionar */
   --ay-dur: 160ms; /* troca de estado */
   --ay-dur-slow: 240ms; /* marcador, cartão */
