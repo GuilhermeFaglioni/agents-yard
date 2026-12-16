@@ -1697,6 +1697,19 @@ describe('server API', () => {
     const rows = ((await listed.json()) as { agents: Array<{ id: string; canManage: boolean }> }).agents;
     expect(rows.find((a) => a.id === agent.id)?.canManage).toBe(true);
   });
+  it('GUI-34: a resposta de criar agente já traz canManage true para o criador', async () => {
+    const { db, app } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, owner.user.id, {});
+    const created = await app.request(`/api/orgs/${orgId}/agents`, {
+      method: 'POST',
+      headers: { cookie: owner.cookie, origin: 'http://localhost:3000', 'content-type': 'application/json' },
+      body: JSON.stringify({ handle: 'criador2', name: 'Criador 2', instructions: '' }),
+    });
+    expect(created.status).toBe(201);
+    const { agent } = (await created.json()) as { agent: { canManage?: boolean } };
+    expect(agent.canManage).toBe(true);
+  });
   it('A6: objetivos do agente: membro lê, owner escreve e valida o texto', async () => {
     const { db, app } = await fixture();
     const owner = await createTestSession(db);
@@ -1727,6 +1740,23 @@ describe('server API', () => {
     expect(((await done.json()) as { goal: { status: string } }).goal.status).toBe('done');
     const gone = await app.request(`${base}/${goal.id}`, { method: 'DELETE', headers: headers(owner.cookie) });
     expect(gone.status).toBe(204);
+  });
+  it('GUI-34: DELETE de objetivo e de regra do agente aceita requisição sem corpo nem content-type (como o web envia)', async () => {
+    const { db, app } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, owner.user.id, { agent: true });
+    const [agent] = await db.select().from(schema.agents).where(eq(schema.agents.orgId, orgId));
+    if (!agent) throw new Error('fixture agent not found');
+    const json = { cookie: owner.cookie, origin: 'http://localhost:3000', 'content-type': 'application/json' };
+    const bodyless = { cookie: owner.cookie, origin: 'http://localhost:3000' };
+    for (const [kind, key] of [['goals', 'goal'], ['rules', 'rule']] as const) {
+      const base = `/api/orgs/${orgId}/agents/${agent.id}/${kind}`;
+      const created = await app.request(base, { method: 'POST', headers: json, body: JSON.stringify({ text: 'Item de teste' }) });
+      expect(created.status).toBe(201);
+      const item = ((await created.json()) as Record<string, { id: string }>)[key];
+      const gone = await app.request(`${base}/${item?.id}`, { method: 'DELETE', headers: bodyless });
+      expect(gone.status).toBe(204);
+    }
   });
   it('A6 (fatia 2): PATCH de objetivo aceita progress 0 a 100 e só owner escreve', async () => {
     const { db, app } = await fixture();

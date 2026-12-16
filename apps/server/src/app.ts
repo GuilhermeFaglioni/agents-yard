@@ -1036,6 +1036,11 @@ export function createApp({
       const bodylessRecordDelete =
         c.req.method === 'DELETE' &&
         /^\/api\/orgs\/[^/]+\/agents\/[^/]+\/records\/[^/]+$/.test(c.req.path);
+      const bodylessAgentItemDelete =
+        c.req.method === 'DELETE' &&
+        /^\/api\/orgs\/[^/]+\/agents\/[^/]+\/(?:goals|rules)\/[^/]+$/.test(
+          c.req.path,
+        );
       const bodylessChannelDelete =
         c.req.method === 'DELETE' &&
         /^\/api\/orgs\/[^/]+\/channels\/[^/]+$/.test(c.req.path);
@@ -1065,6 +1070,7 @@ export function createApp({
         !bodylessChannelMemberDelete &&
         !bodylessFileDelete &&
         !bodylessAgentDelete &&
+        !bodylessAgentItemDelete &&
         !bodylessChannelDelete &&
         !bodylessRecordDelete &&
         !bodylessMcpConnect &&
@@ -1537,7 +1543,10 @@ export function createApp({
     for (const channelId of new Set(input.data.channelIds ?? []))
       await publishTeamEvent({ type: 'channel.members', orgId, channelId });
     await db.update(schema.agents).set({ ownerMemberId: creator.id }).where(eq(schema.agents.id, agent.id));
-    return c.json({ agent: { ...agent, ownerMemberId: creator.id } }, 201);
+    return c.json(
+      { agent: { ...agent, ownerMemberId: creator.id, canManage: true } },
+      201,
+    );
   });
   app.patch('/api/orgs/:orgId/agents/:agentId', async (c) => {
     const { orgId, agentId } = c.req.param();

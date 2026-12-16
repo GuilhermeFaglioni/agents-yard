@@ -91,6 +91,19 @@ describe('A3: eventos do time no cache', () => {
     expect(m?.agents[0]).toMatchObject({ name: 'Bolt 2', handle: 'bolt2' });
   });
 
+  it('GUI-34: agent.updated preserva canManage do cache (o evento não traz permissão por pessoa)', () => {
+    const qc = setup();
+    qc.setQueryData(['agents', 'o1'], [agentFixture({ canManage: true })]);
+    applyTeamEvent(qc, 'o1', {
+      type: 'agent.updated',
+      agent: agentFixture({ name: 'Bolt 2' }),
+    });
+    expect(
+      qc.getQueryData<{ canManage?: boolean }[]>(['agents', 'o1'])?.[0]
+        ?.canManage,
+    ).toBe(true);
+  });
+
   it('agent.updated invalida conectores MCP/CLI (linkedAgentIds)', () => {
     const qc = setup();
     qc.setQueryData(['mcpServers', 'o1'], []);
