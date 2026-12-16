@@ -98,3 +98,11 @@ Backlog ampliado em 16/12/2026 (meta: melhor versão do produto, 100% de autonom
 - Autorização do dono: refazer a interface do zero; `docs/design/` e `design/` são evidência e anti-referência. Usar a skill `impeccable` (contexto em `apps/web`; PRODUCT.md criado na raiz com as respostas do dono: usuário "qualquer pessoa, produto pago no futuro", diferencial "entrega que termina de verdade + agente com computador próprio", nome provisório, PT-BR e EN-US).
 - Rodando em paralelo: GUI-34 (E2E Playwright) num worktree por subagente; direção de design (DESIGN.md, tokens, motion) por subagente com a skill `impeccable`.
 - Ao retomar: checar `git log`, o Linear (GUI-34, GUI-35) e se DESIGN.md existe.
+
+## Estado em 16/12/2026 (E2E e redesign integrados)
+- GUI-34 concluído: `bun run e2e` (Playwright, Postgres real temporário na porta 54329, API :3000, web :5173; 7 testes, ~13 s) passa contra a UI redesenhada. Spec em `docs/specs/passo-13/01-suite-e2e.md` (A1–A5), guia em `e2e/README.md`. Seletores só por papel e rótulo. Ainda fora do `bun run test`, do CI e do `lint`; sem runner conectado, respostas de agente não são testadas.
+- O E2E achou 3 bugs reais, já corrigidos: DELETE de objetivo e de regra devolvia 415 (web envia sem content-type); o evento `agent.updated` apagava `canManage` no cache; `POST /agents` não devolvia `canManage`.
+- GUI-35 (redesign "A Linha"): `DESIGN.md`, tokens e as telas canal, aprovação e Objetivos aplicadas (commits `9cf1224` a `92709fd`). Falta migrar rotinas, configurações, skills, conexões, arquivos e tela do agente (`pages.css`, `settings.css`, `routines.css`, `skills.css`, `connections.css`, `files.css`, `screen.css`), tema do sistema como padrão, remover aliases legados, finish review da skill, e corrigir cortes de texto (cabeçalho do canal no celular, abas do painel direito). Aba Objetivos no celular não verificada.
+- Modo demo do web sem Postgres: `cd apps/web && VITE_FAKE=1 VITE_FAKE_DEMO=1 bunx vite`.
+- Aprendizado: worktree de subagente pode vir de base desatualizada; conferir o commit antes de começar.
+
