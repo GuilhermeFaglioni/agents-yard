@@ -186,7 +186,21 @@ Feito nesta sessão:
   web 1139/1 (Toast). Não verificado renderizado no navegador. Servidor antigo (sem `detail`) mantém os
   rótulos antigos.
 
-Próxima: GUI-25 e depois a ordem acima (GUI-26 a 28, 30 a 32, 36).
+- GUI-25 (In Review, sessão 8 de 17/12): PR #10, branch `claude/gui-25-linha-do-tempo`. Spec
+  `docs/specs/passo-12/10-linha-do-tempo-ao-vivo.md` (A1–A13). Modelo `apps/web/src/chat/timeline.ts` e
+  componente `RunTimeline.tsx` (só web; servidor e engine sem mudança). Últimos 8 passos + "Mostrar N passos
+  anteriores", altura fixa por passo e esqueleto da mesma altura (sem salto), só o passo mais novo anima
+  (160 ms), um `role="status"` anuncia o passo atual. Visibilidade pelo `followUp` da tarefa (herdado de
+  `defaultFollowUp`); conversa sem tarefa é sempre ao vivo. "Ver log" usa o mesmo componente;
+  `RunLogDTO.transcript` opcional no formato do PR #4 (a transcrição só aparece quando o PR #4 entrar).
+  Run terminada fecha em "N passos" (teste 6.05 ajustado). Medição `apps/web/scripts/measure-timeline.tsx`:
+  500 passos → 8 linhas no DOM. Web 1138/1 (Toast). Fora: `TaskActivity` segue com `StepsList`; saída
+  completa das ferramentas ao vivo (o passo só traz a primeira linha). Não verificado no navegador.
+- Conflito esperado entre PRs: #9 e #10 tocam `MessageList.tsx`/`chat.css` em pontos diferentes; #10 e #4
+  tocam o tipo do log (`transcript`).
+- Sessão 8 trabalhou com subagentes para poupar contexto (um por issue); bom padrão para as próximas.
+
+Próxima: GUI-26 (paleta de comandos) e depois a ordem acima (GUI-27, 28, 30 a 32, 36).
 GUI-36 (E2E: ligar ao CI e ao `bun run test`, cobrir mais fluxos e regressão visual) entrou em 17/12 com o
 rótulo `claude`; vai no fim da fila, depois da GUI-32.
 Lembrete: a branch de cada issue sai da `claude/eager-tesla-ab5qmm`, que não tem os PRs #1 a #6 (sem merge).
