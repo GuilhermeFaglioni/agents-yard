@@ -79,8 +79,9 @@ EN-US; nenhum template pede segredo; teste do fluxo completo.
   quem não é dono, a parada 1 explica que o dono cria os agentes e não tem botão; "Dispensar guia" esconde e
   lembra por org.
 - R9 (estados vazios): estado vazio de agentes aponta para templates; canal vazio ganha "Como funciona aqui"
-  (menção, tarefa, aprovação); quadro de tarefas sem nenhuma tarefa mostra "Nenhuma tarefa ainda" com como
-  criar e os dois finais válidos.
+  (menção, tarefa, aprovação); quadro de tarefas sem nenhuma tarefa e sem filtro ativo (prop `emptyHint` do `TaskBoard`, ligada pela
+  página quando não há filtro de responsável nem "minhas") mostra "Nenhuma tarefa ainda" com como criar e os
+  dois finais válidos.
 - R10 (i18n): textos novos em `apps/web/src/i18n/passo12onboarding.ts`, PT-BR e EN-US com as mesmas chaves.
 - R11 (design e acessibilidade): estilos em `apps/web/src/onboarding.css` só com tokens `--ay-*`, sem hex,
   com `prefers-reduced-motion: reduce`; tudo operável por teclado (botões e campos nativos), rótulos em todos
@@ -109,7 +110,8 @@ EN-US; nenhum template pede segredo; teste do fluxo completo.
 - A10 (R8): o guia aparece numa org sem tarefas com as quatro paradas; sem agentes (ou só com o bot do workspace) a parada 1 é a atual; com
   agentes a parada 1 está feita e a 2 é a atual; as ações chamam os callbacks; dispensar esconde e continua
   escondido ao montar de novo; com tarefas na org o guia não aparece.
-- A11 (R9): canal vazio mostra as três dicas; quadro de tarefas sem tarefas mostra o título e a explicação.
+- A11 (R9): canal vazio mostra as três dicas; quadro de tarefas sem tarefas e sem filtro mostra o título e a
+  explicação; carregando ou com filtro, não.
 - A12 (R10): PT-BR e EN-US de `passo12onboarding` têm as mesmas chaves e nenhum valor vazio.
 - A13 (R11): `onboarding.css` não tem hex, usa tokens `--ay-` e tem bloco `prefers-reduced-motion: reduce`.
 
@@ -120,7 +122,8 @@ EN-US; nenhum template pede segredo; teste do fluxo completo.
 - Guia: `apps/web/src/components/FirstUseGuide.tsx` (props `orgId`, `hasAgents`, `isOwner`, callbacks).
 - Página: `apps/web/src/pages/AgentsPage.tsx` (`AgentsView` ganha `newKind: 'template'`, `onOpenTasks`,
   `onOpenChannels`); rota `/agents` aceita `new=template` em `router.tsx`.
-- Estados vazios: `ChannelEmpty` em `pages/ChannelPage.tsx`, `TaskBoard` em `components/TaskBoard.tsx`.
+- Estados vazios: `ChannelEmpty` em `pages/ChannelPage.tsx`, `TaskBoard` em `components/TaskBoard.tsx` (prop
+  `emptyHint`), ligada em `pages/TasksPage.tsx`.
 - API: `AgentInput.tools?` em `chat/api.ts`; o fake de `createAgent` respeita `tools`.
 - Testes de tela em `apps/web/src/pages/passo12.onboarding.test.tsx` (fake do `createFakeChat`).
 - E2E: `e2e/tests/` só se o Playwright rodar no ambiente (ver handoff: o Chromium não baixa aqui).

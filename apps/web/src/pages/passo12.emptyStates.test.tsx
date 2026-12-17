@@ -24,13 +24,14 @@ describe('GUI-27: estados vazios que ensinam o fluxo', () => {
       expect(within(how).getByText(T(key))).toBeTruthy();
   });
 
-  it('A11: quadro sem nenhuma tarefa mostra o título e como uma tarefa termina (nas duas visões)', () => {
+  it('A11: quadro sem nenhuma tarefa (sem filtro) mostra o título e como uma tarefa termina, nas duas visões', () => {
     for (const view of ['status', 'assignee'] as const) {
       const r = render(
         <Harness shell={false}>
           <TaskBoard
             tasks={[]}
             view={view}
+            emptyHint
             selectedId={null}
             onSelect={() => {}}
             isVerifying={() => false}
@@ -47,7 +48,22 @@ describe('GUI-27: estados vazios que ensinam o fluxo', () => {
         <TaskBoard
           tasks={[]}
           view="status"
+          emptyHint
           loading
+          selectedId={null}
+          onSelect={() => {}}
+          isVerifying={() => false}
+        />
+      </Harness>,
+    );
+    expect(screen.queryByText(T('tasksEmptyTitle'))).toBeNull();
+    cleanup();
+    // com filtro ativo (sem emptyHint) a lista vazia não diz que não há tarefas
+    render(
+      <Harness shell={false}>
+        <TaskBoard
+          tasks={[]}
+          view="status"
           selectedId={null}
           onSelect={() => {}}
           isVerifying={() => false}
