@@ -29,7 +29,9 @@ import {
   TeamMembersTab,
   TeamOverview,
 } from '../components/TeamPanel';
+import { TemplatePickerModal } from '../components/TemplatePickerModal';
 import { cliToolsKey } from '../connections/cache';
+import type { TemplateDraft } from '../onboarding/templates';
 import {
   PanelToggle,
   SidePanel,
@@ -193,8 +195,8 @@ export function AgentsView({
   memberId?: string | undefined;
   tab: AgentsTab;
   selectedId?: string | undefined;
-  /** `?new=agent|team` (atalho "+" da lateral): abre o modal ao entrar. */
-  newKind?: 'agent' | 'team' | undefined;
+  /** `?new=agent|team|template` (atalho "+" da lateral, guia): abre o modal ao entrar. */
+  newKind?: 'agent' | 'team' | 'template' | undefined;
   onTab: (tab: AgentsTab) => void;
   onSelect: (id: string) => void;
   /** Tira o `id` da URL (ex.: o item selecionado foi apagado). */
@@ -220,7 +222,9 @@ export function AgentsView({
   const [agentTab, setAgentTab] = usePanelTab('agent', AGENT_TABS, 'profile');
   const [teamTab, setTeamTab] = usePanelTab('team', TEAM_TABS, 'overview');
   const [q, setQ] = useState('');
-  const [creating, setCreating] = useState<'agent' | 'team' | null>(null);
+  const [creating, setCreating] = useState<
+    'agent' | 'team' | 'template' | null
+  >(null);
   const [editingAvatar, setEditingAvatar] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [busyDelete, setBusyDelete] = useState(false);
@@ -312,6 +316,42 @@ export function AgentsView({
     select(agent.id);
   };
 
+  /** GUI-27: cria pelas rotas existentes (agente, depois regras e objetivos); só o agente rejeita. */
+  const createFromTemplate = async (draft: TemplateDraft) => {
+    const agent = await api.createAgent(orgId, {
+      name: draft.name,
+      handle: draft.handle,
+      description: draft.description,
+      instructions: draft.instructions,
+      model: null,
+      effort: null,
+      tools: draft.tools,
+    });
+    applyTeamEvent(qc, orgId, { type: 'agent.updated', agent });
+    let failed = 0;
+    for (const text of draft.rules)
+      try {
+        await api.createRule(orgId, agent.id, text);
+      } catch {
+        failed++;
+      }
+    for (const text of draft.goals)
+      try {
+        await api.createGoal(orgId, agent.id, text);
+      } catch {
+        failed++;
+      }
+    toast.push(
+      failed > 0
+        ? {
+            tone: 'bad',
+            text: t('tplPartial', { handle: agent.handle, count: failed }),
+          }
+        : { tone: 'ok', text: t('tplCreated', { handle: agent.handle }) },
+    );
+    select(agent.id);
+  };
+
   const saveAgent = async (input: AgentPatch) => {
     if (!agent) return;
     setAgentError(null);
@@ -381,6 +421,11 @@ export function AgentsView({
           value={q}
           onChange={(e) => setQ(e.target.value)}
         />
+        {isOwner && tab === 'agents' && (
+          <Button onClick={() => setCreating('template')}>
+            {t('tplOpen')}
+          </Button>
+        )}
         {isOwner && (
           <Button
             variant="primary"
@@ -422,14 +467,19 @@ export function AgentsView({
                   @
                 </div>
                 <h3>{t('agentsEmptyTitle')}</h3>
-                <p>{t('agentsEmptyBody')}</p>
+                <p>
+                  {t(isOwner ? 'agentsEmptyTemplateBody' : 'agentsEmptyBody')}
+                </p>
                 {isOwner && (
                   <div className="act">
                     <Button
                       variant="primary"
-                      onClick={() => setCreating('agent')}
+                      onClick={() => setCreating('template')}
                     >
-                      ＋ {t('agentCardNew')}
+                      {t('tplOpen')}
+                    </Button>{' '}
+                    <Button onClick={() => setCreating('agent')}>
+                      {t('tplBlank')}
                     </Button>
                   </div>
                 )}
@@ -745,6 +795,14 @@ export function AgentsView({
         <NewAgentModal
           teams={allTeams.map(({ id, name }) => ({ id, name }))}
           onSubmit={createAgent}
+          onClose={() => setCreating(null)}
+        />
+      )}
+      {isOwner && creating === 'template' && (
+        <TemplatePickerModal
+          takenHandles={allAgents.map((a) => a.handle)}
+          onSubmit={createFromTemplate}
+          onBlank={() => setCreating('agent')}
           onClose={() => setCreating(null)}
         />
       )}

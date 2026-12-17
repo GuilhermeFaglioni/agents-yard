@@ -70,6 +70,8 @@ export type AgentInput = {
   instructions: string;
   model: string | null;
   effort: Effort | null;
+  /** GUI-27: o servidor aceita no POST; ausente = ferramentas padrão. */
+  tools?: ToolName[];
   channelIds?: string[];
 };
 /** `avatar` só existe no PATCH (o servidor valida com `parseAvatarConfig`). */

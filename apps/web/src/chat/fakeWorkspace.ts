@@ -662,7 +662,7 @@ export function createFakeWorkspace(emit: (e: ServerEvent) => void) {
         model: input.model,
         effort: input.effort,
         role: 'agent',
-        tools: [...DEFAULT_TOOLS],
+        tools: input.tools ? [...input.tools] : [...DEFAULT_TOOLS],
         avatar: null,
         machineId: 'mc1',
         createdAt: new Date().toISOString(),
