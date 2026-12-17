@@ -210,12 +210,30 @@ Feito nesta sessão:
   web 1133/1 (Toast). Fora: pausar/retomar agente (não existe no produto), aprovar direto pela paleta
   (decisão: o cartão com risco continua sendo o lugar), link para uma mensagem, acento-insensível, busca
   semântica (GUI-31). Não verificado no navegador.
+- GUI-27 (In Review, sessão 9 de 17/12): PR #12, branch `claude/gui-27-onboarding-templates`. Spec
+  `docs/specs/passo-12/12-onboarding-e-templates.md` (A1–A13). Só web (servidor e engine sem mudança).
+  Catálogo bilíngue `apps/web/src/onboarding/templates.ts` (Dev, Conteúdo e redes, Atendimento, Pessoal):
+  instruções, ferramentas nativas, regras e objetivos; o conteúdo segue a língua da interface na escolha;
+  nenhum template pede segredo (teste); handle único (`dev_2`…). `TemplatePickerModal`: escolher → revisar e
+  criar (3 passos com o botão "Começar com um template"), tudo editável; "Começar do zero" abre o assistente
+  antigo (intocado); `?new=template`. Cria pelas rotas existentes (`POST /agents` com `tools`, depois uma regra
+  e um objetivo por vez); não atômico: falha parcial avisa a contagem, `handle_taken` fica na revisão.
+  `FirstUseGuide` na página Agentes (4 paradas: agente, @ no canal, tarefa, aprovação), visível enquanto a org
+  não tem tarefas, dispensável por org (`localStorage`); o bot do workspace não conta como agente criado.
+  Estados vazios: agentes (template primeiro), canal ("Como funciona aqui"), quadro de tarefas sem filtro
+  (`TaskBoard.emptyHint`; o teste antigo das 4 colunas vazias mudou). Textos em `i18n/passo12onboarding.ts`,
+  estilos em `onboarding.css`. Web 1137/1 (Toast). Fora: template de time, avatar/modelo/time no fluxo de
+  template, skills/MCPs/conectores nos templates, progresso do guia além da parada 1. E2E não escrito: o
+  Chromium não baixa aqui. Não verificado no navegador.
 - Conflito esperado entre PRs: #9 e #10 só se cruzam em `apps/web/src/i18n/index.ts` (registro de textos); #10 e #4
   tocam o tipo do log (`transcript`). #11 também põe uma linha por língua no `i18n/index.ts` e mexe em
   `AppLayout.tsx`, `TasksPage.tsx`, `router.tsx` e `chat/api.ts`/`fakes.ts` (perto do `runLog`).
+  #12 também põe uma linha por língua no `i18n/index.ts`, uma linha no `styles.css`, e mexe em `router.tsx`
+  (`new=template` na rota `/agents`), `TasksPage.tsx` (só a prop `emptyHint` do `TaskBoard`), `chat/api.ts`
+  (`AgentInput.tools`) e `ChannelPage.tsx` (`ChannelEmpty`).
 - Sessão 8 trabalhou com subagentes para poupar contexto (um por issue); bom padrão para as próximas.
 
-Próxima: GUI-27 (onboarding e templates) e depois GUI-28, 30 a 32, 36.
+Próxima: GUI-28 ("Meu dia") e depois GUI-30 a 32, 36.
 GUI-36 (E2E: ligar ao CI e ao `bun run test`, cobrir mais fluxos e regressão visual) entrou em 17/12 com o
 rótulo `claude`; vai no fim da fila, depois da GUI-32.
 Lembrete: a branch de cada issue sai da `claude/eager-tesla-ab5qmm`, que não tem os PRs #1 a #6 (sem merge).
