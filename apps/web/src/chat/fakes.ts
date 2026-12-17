@@ -214,7 +214,7 @@ export function createFakeChat(
     retryRun: async (_orgId, runId) => ({
       run: { id: runId, status: 'queued' },
     }),
-    runLog: async () => ({ errorCode: null, errorMessage: null, steps: [] }),
+    runLog: async () => ({ errorCode: null, errorMessage: null, steps: [], transcript: [] }),
     ...ws.api,
     ...createFakePasso7(ws).api,
     ...createFakePasso8(ws, emit, opts).api,

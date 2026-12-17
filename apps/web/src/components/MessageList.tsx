@@ -184,7 +184,7 @@ function RunFailureActions({
       </button>
       {log && (
         <ul className="ay-run-log">
-          {lines.length === 0 ? (
+          {lines.length === 0 && !log.transcript?.length ? (
             <li>{t('runLogEmpty')}</li>
           ) : (
             lines.map((l) => (
@@ -195,6 +195,30 @@ function RunFailureActions({
           )}
         </ul>
       )}
+      {log?.transcript?.length ? (
+        <ol className="ay-run-transcript" aria-label={t('runLogTranscript')}>
+          {log.transcript.map((turn, index) => (
+            <li key={`${turn.attempt}-${index}`}>
+              {turn.text && <p>{turn.text}</p>}
+              {turn.tools.length > 0 && (
+                <ul>
+                  {turn.tools.map((tool, toolIndex) => (
+                    <li key={`${tool.name}-${toolIndex}`}>
+                      <code>{tool.name}</code>
+                      <pre>{tool.input}</pre>
+                      {tool.output !== null && (
+                        <pre className={tool.ok === false ? 'failed' : undefined}>
+                          {tool.output}
+                        </pre>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </li>
+          ))}
+        </ol>
+      ) : null}
     </div>
   );
 }
