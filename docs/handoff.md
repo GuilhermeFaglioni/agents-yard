@@ -254,9 +254,40 @@ Feito nesta sessão:
   #12 também põe uma linha por língua no `i18n/index.ts`, uma linha no `styles.css`, e mexe em `router.tsx`
   (`new=template` na rota `/agents`), `TasksPage.tsx` (só a prop `emptyHint` do `TaskBoard`), `chat/api.ts`
   (`AgentInput.tools`) e `ChannelPage.tsx` (`ChannelEmpty`).
+- GUI-30 (In Review, sessão 9 de 17/12): PR #14, branch `claude/gui-30-custo-orcamento`. Spec
+  `docs/specs/passo-12/14-custo-e-orcamento.md` (A1–A12). Constatação: não havia orçamento nem reserva no
+  caminho do modelo (o `gateway/` é de ferramentas); a fonte única é `usage_records`, que `insertUsage`
+  (`execute-run.ts`) grava por evento `usage` (USD, sem câmbio). Engine `packages/engine/src/costs.ts`:
+  `loadCostReport` (totais, por agente, por time, por dia no fuso da org; períodos `month|last_month|7d|30d`
+  ou `from`/`to` até 366 dias), `projectMonthlySpend` (gasto do mês ÷ dia do mês × dias do mês),
+  `budgetStatus` (`over` > `warning` ≥ limiar > `projected` ≥ orçamento > `ok`; sem orçamento `none`) e
+  `setAgentBudget`. Migração **0045_agent_budget** (`agents.monthly_budget_usd` nulo, > 0 e ≤ 1.000.000;
+  `agents.budget_alert_percent` 1–100, padrão 80), journal à mão, sem snapshot. Servidor:
+  `GET /orgs/:orgId/costs?period=&from=&to=` (membro vê só agentes com `owner_member_id` dele, sem o uso sem
+  agente; owner vê tudo; 400 `invalid_range`) e `PATCH /agents/:agentId/budget` (`requireAgentManager`,
+  400 `invalid_body`/`invalid_budget`). Times somam só agentes visíveis; agente em dois times conta nos dois;
+  sem time vai em "Sem time". Web: rota `/costs` (`costs/CostsPage.tsx`, `model.ts`, `types.ts`), item
+  "Custos" na seção Trabalho com contador âmbar de alertas (`costAlerts`, consulta do mês em `AppLayout`),
+  aviso no topo da página, resumo, gráfico por dia em barras CSS com resumo em texto e "Mostrar como
+  tabela", barras por agente e por time com valor e % escritos, tabela de orçamento com medidor (projeção
+  tracejada, marca do limiar), etiqueta com ícone + rótulo e diálogo de edição. `ChatApi.costs?` e
+  `setAgentBudget?` opcionais (fakes sem mudança). Alerta só na interface, recarga a cada 60 s e no foco
+  (sem evento realtime). Textos em `i18n/passo12costs.ts`, estilos em `costs.css`. Testes novos: engine 8
+  (`costs.test.ts`, A1 pelo `executeRun` com cérebro falso), server 3 (`costs.test.ts`), web 12
+  (`costs/passo12.costs.test.tsx`). Engine 375/1 (A7 de tempo), server 251/1 (seed de tempo; ambos passam
+  com `--timeout 30000`), web 1131/1 (Toast), db 42/0, typecheck da raiz ok. Fora: bloquear o agente ao
+  estourar, orçamento por org/time, custo por modelo/canal/tarefa, datas livres na web (a API aceita),
+  realtime e notificação de alerta, item na paleta de comandos. Não verificado no navegador.
+- Conflito provável do #14: uma linha por língua no `i18n/index.ts` e uma no `styles.css` (como #9–#13),
+  `router.tsx` (rota nova, como #11–#13), `Sidebar.tsx` (prop nova perto de `pendingTasks` e item na seção
+  Trabalho, onde o #13 põe "Meu dia"), `AppLayout.tsx` (consulta de custos; o #11 também mexe),
+  `chat/api.ts` (fim da interface e do `fetchApi`), `engine/src/index.ts` (exports no fim),
+  `db/src/schema.ts` (colunas e CHECKs em `agents`) e `apps/server/src/app.ts`: as rotas novas entram logo
+  depois do `DELETE` de objetivo, cujas linhas o #5 muda (`agent.goal.updated`). Nenhum PR aberto registra
+  migração nova, então 0045 deve seguir livre.
 - Sessão 8 trabalhou com subagentes para poupar contexto (um por issue); bom padrão para as próximas.
 
-Próxima: GUI-30 (custo e orçamento) e depois GUI-31, GUI-32 e GUI-36.
+Próxima: GUI-31 (busca semântica) e depois GUI-32 e GUI-36.
 GUI-36 (E2E: ligar ao CI e ao `bun run test`, cobrir mais fluxos e regressão visual) entrou em 17/12 com o
 rótulo `claude`; vai no fim da fila, depois da GUI-32.
 Lembrete: a branch de cada issue sai da `claude/eager-tesla-ab5qmm`, que não tem os PRs #1 a #6 (sem merge).
