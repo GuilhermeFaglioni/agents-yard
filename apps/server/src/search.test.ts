@@ -305,3 +305,78 @@ describe('GET /search (GUI-26)', () => {
     expect(capped.messages).toHaveLength(4);
   });
 });
+
+describe('GET /approvals/pending (GUI-26)', () => {
+  it('A4: lista só pendentes, não expirados, de canais em que é membro e que a pessoa pode decidir', async () => {
+    const f = await fixture();
+    const bia = await f.member();
+    const geral = await f.channel('geral', [f.ownerId, bia.id]);
+    const secreto = await f.channel('secreto', [f.ownerId]);
+    const approval = async (
+      channelId: string,
+      triggerAuthor: string,
+      over: Partial<typeof schema.approvals.$inferInsert> = {},
+    ) => {
+      const triggerMessageId = await f.message(channelId, 'faça', {
+        kind: 'member',
+        id: triggerAuthor,
+      });
+      const runId = newId();
+      await f.db.insert(schema.agentRuns).values({
+        id: runId,
+        orgId: f.orgId,
+        agentId: f.agentId,
+        channelId,
+        triggerMessageId,
+        status: 'waiting_approval',
+        hop: 0,
+        turnSeq: 1,
+        reason: 'mention',
+        transcript: { version: 1, turns: [] },
+      });
+      const id = newId();
+      await f.db.insert(schema.approvals).values({
+        id,
+        orgId: f.orgId,
+        runId,
+        agentId: f.agentId,
+        channelId,
+        toolName: 'Bash',
+        input: {},
+        actionHash: id,
+        title: `Rodar ${id.slice(0, 4)}`,
+        detail: 'ls',
+        risk: 'low',
+        ...over,
+      });
+      return id;
+    };
+    const biaOwn = await approval(geral, bia.id);
+    const ownerOwn = await approval(geral, f.ownerId);
+    const ownerScope = await approval(geral, bia.id, { deciderScope: 'owner' });
+    await approval(geral, bia.id, { status: 'approved' });
+    await approval(geral, bia.id, { expiresAt: new Date(Date.now() - 60_000) });
+    const secret = await approval(secreto, f.ownerId);
+
+    const list = async (cookie: string) => {
+      const res = await f.app.request(
+        `/api/orgs/${f.orgId}/approvals/pending`,
+        { headers: { cookie } },
+      );
+      expect(res.status).toBe(200);
+      return ((await res.json()) as { approvals: { id: string }[] }).approvals;
+    };
+    const forBia = await list(bia.cookie);
+    expect(forBia.map((a) => a.id)).toEqual([biaOwn]);
+    expect(forBia[0]).toEqual({
+      id: biaOwn,
+      channelId: geral,
+      agent: { id: f.agentId, name: 'Yardie' },
+      title: expect.stringMatching(/^Rodar /),
+      risk: 'low',
+    });
+    expect((await list(f.ownerCookie)).map((a) => a.id).sort()).toEqual(
+      [biaOwn, ownerOwn, ownerScope, secret].sort(),
+    );
+  });
+});
