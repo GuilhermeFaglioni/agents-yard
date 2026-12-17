@@ -104,6 +104,9 @@ describe('rotas do service worker (spec passo-12/16)', () => {
       '/assets/app-1.js',
       '/icon-192.png',
     ]);
+    expect(
+      precacheUrls([...entries, { url: 'icon-192.png', revision: 'x' }]),
+    ).toEqual(['/index.html', '/assets/app-1.js', '/icon-192.png']);
     const name = shellCacheName(entries);
     expect(name.startsWith('ay-shell-')).toBe(true);
     expect(shellCacheName(entries)).toBe(name);

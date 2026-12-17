@@ -15,8 +15,8 @@ function fakeScope(windows: ClientLike[] = []) {
     location: { origin: ORIGIN },
     caches,
     fetch: async () => json({ ok: true }),
-    addEventListener: (type: string, fn: Listener) =>
-      void listeners.set(type, fn),
+    addEventListener: ((type: string, fn: Listener) =>
+      void listeners.set(type, fn)) as SwScope['addEventListener'],
     skipWaiting: async () => {},
     registration: {
       showNotification: async (title: string, options: unknown) =>
