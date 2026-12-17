@@ -155,7 +155,13 @@ Feito nesta sessão:
   bubblewrap do Claude Code com uid sem entrada em `/etc/passwd`. Fora: ACL padrão para edição entre
   colegas, quota de disco/rede, navegador/desktop e broker de CLIs seguem como root.
 
-Próxima: GUI-17 (design e UX, passo 12) e depois seguir a ordem acima (GUI-23 a 28, 30 a 32).
+Próxima: GUI-17 (design e UX do chat) e depois seguir a ordem acima (GUI-23 a 28, 30 a 32).
+Nota sobre a GUI-17: a issue diz que é a auditoria final depois do redesign (GUI-35, ainda In Progress).
+As telas do chat (canal, aprovação, Objetivos) já estão redesenhadas; o que falta da GUI-35 são rotinas,
+configurações, skills, conexões, arquivos e tela do agente. Decisão: fazer a GUI-17 agora só sobre as
+superfícies do chat (estados vazios e de erro, celular/PWA, WCAG AA, microcopy PT-BR e EN-US), com a skill
+`impeccable` do próprio repo (`.claude/skills/impeccable/`, audit e polish) e o modo demo do web
+(`VITE_FAKE=1 VITE_FAKE_DEMO=1`). A sessão 5 parou antes de começar para entrar com contexto limpo.
 Lembrete: a branch de cada issue sai da `claude/eager-tesla-ab5qmm`, que não tem os PRs #1 a #6 (sem merge).
 Container novo: rodar `bun install` antes dos testes. Não rodar `biome check --write` em arquivos inteiros:
 reformata milhares de linhas antigas (ruído no diff).
