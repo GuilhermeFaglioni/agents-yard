@@ -375,4 +375,28 @@ describe('Meu dia (GUI-28)', () => {
     expect(byKind.task?.blocker).toEqual({ reason: 'Falta a chave do DNS', needs: 'A chave do provedor', code: null });
     expect(byKind.run_failed).toMatchObject({ retryable: true, agent: { id: w.agentA } });
   });
+
+  it('A3: risco blocked (agente com impedimento), stalled (parado há mais de 72 h) e on_track, nessa ordem', async () => {
+    const w = await world();
+    const now = Date.now();
+    const blockedAgent = w.agentA;
+    const db = w.db;
+    const calmId = newId();
+    await db.insert(schema.agents).values({ id: calmId, orgId: w.orgId, name: 'CALMO', handle: 'calmo', instructions: 'x', brain: 'claude_code', ownerMemberId: w.a.memberId });
+    const onTrack = await w.goal(calmId, 'Em dia', { progress: 10, updatedAt: new Date(now - HOUR) });
+    const stalled = await w.goal(calmId, 'Parado', { progress: 50, updatedAt: new Date(now - 4 * DAY) });
+    const finishedOld = await w.goal(calmId, 'Completo e antigo', { progress: 100, updatedAt: new Date(now - 10 * DAY) });
+    const blockedGoal = await w.goal(blockedAgent, 'Travado', { progress: 80, updatedAt: new Date(now - HOUR) });
+    await w.task({ agentId: blockedAgent, createdByMemberId: w.a.memberId, channelId: w.channelA, status: 'blocked', title: 'Travou', blocker: { reason: 'r', needs: 'n', by: 'agent' } });
+
+    const { body } = await w.myDay(w.a.cookie);
+    const risk = Object.fromEntries(body.goals.map((g) => [g.id, g.risk]));
+    expect(risk).toEqual({
+      [blockedGoal]: 'blocked',
+      [stalled]: 'stalled',
+      [onTrack]: 'on_track',
+      [finishedOld]: 'on_track',
+    });
+    expect(body.goals.map((g) => g.id)).toEqual([blockedGoal, stalled, onTrack, finishedOld]);
+  });
 });
