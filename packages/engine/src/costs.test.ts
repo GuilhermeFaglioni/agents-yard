@@ -110,7 +110,10 @@ async function addTeam(f: Fixture, name: string, agentIds: string[]) {
   return id;
 }
 
-const owner = (f: Fixture) => ({ memberId: f.memberId, role: 'owner' as const });
+const owner = (f: Fixture) => ({
+  memberId: f.memberId,
+  role: 'owner' as const,
+});
 
 it('A1: totais por agente batem com o uso gravado pelo executeRun', async () => {
   const f = await setup();

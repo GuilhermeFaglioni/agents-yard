@@ -364,3 +364,16 @@ export {
   removeAgentGoal,
   updateAgentGoal,
 } from './agent-goals';
+export type {
+  AgentBudgetRow,
+  BudgetStatus,
+  CostPeriod,
+  CostReport,
+  CostTotals,
+  CostViewer,
+} from './costs';
+export {
+  budgetStatus,
+  loadCostReport,
+  projectMonthlySpend,
+} from './costs';
