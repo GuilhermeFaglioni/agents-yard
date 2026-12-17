@@ -18,14 +18,19 @@ if (args.includes('--version')) {
 
 const sessionId = `fake-${Date.now()}`;
 const emit = (event: Record<string, unknown>) =>
-  process.stdout.write(`${JSON.stringify({ session_id: sessionId, ...event })}\n`);
+  process.stdout.write(
+    `${JSON.stringify({ session_id: sessionId, ...event })}\n`,
+  );
 const say = (text: string) =>
   emit({
     type: 'stream_event',
     event: { type: 'content_block_delta', delta: { type: 'text_delta', text } },
   });
 const finish = (text: string) => {
-  emit({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text }] } });
+  emit({
+    type: 'assistant',
+    message: { role: 'assistant', content: [{ type: 'text', text }] },
+  });
   emit({
     type: 'result',
     subtype: 'success',
@@ -37,8 +42,10 @@ const finish = (text: string) => {
 };
 
 const configPath = args[args.indexOf('--mcp-config') + 1];
-if (!configPath || !args.includes('--mcp-config')) finish('Sem ponte MCP: nada a fazer.');
-const yard = JSON.parse(readFileSync(configPath as string, 'utf8')).mcpServers.yard as {
+if (!configPath || !args.includes('--mcp-config'))
+  finish('Sem ponte MCP: nada a fazer.');
+const yard = JSON.parse(readFileSync(configPath as string, 'utf8')).mcpServers
+  .yard as {
   url: string;
   headers: Record<string, string>;
 };
@@ -56,14 +63,20 @@ async function call(name: string, input: Record<string, unknown>) {
     }),
   });
   const body = (await res.json()) as {
-    result?: { isError?: boolean; content?: Array<{ type: string; text?: string }> };
+    result?: {
+      isError?: boolean;
+      content?: Array<{ type: string; text?: string }>;
+    };
     error?: { message?: string };
   };
   const text = (body.result?.content ?? [])
     .filter((b) => b.type === 'text')
     .map((b) => b.text ?? '')
     .join('\n');
-  return { isError: Boolean(body.result?.isError || body.error), text: text || body.error?.message || '' };
+  return {
+    isError: Boolean(body.result?.isError || body.error),
+    text: text || body.error?.message || '',
+  };
 }
 
 // Lê (e ignora) a mensagem de entrada para o runner poder fechar o stdin.
@@ -75,7 +88,9 @@ say('Abrindo a página no navegador. ');
 const opened = await call('browser_open', { url });
 if (opened.isError) {
   if (opened.text.includes('approval_pending'))
-    finish('Pedi aprovação para abrir a página; continuo quando alguém aprovar.');
+    finish(
+      'Pedi aprovação para abrir a página; continuo quando alguém aprovar.',
+    );
   finish(`Não consegui abrir a página: ${opened.text.slice(0, 300)}`);
 }
 const url2 = process.env.FAKE_CLAUDE_URL2;

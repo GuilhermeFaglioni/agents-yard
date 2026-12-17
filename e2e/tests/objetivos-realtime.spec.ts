@@ -19,7 +19,9 @@ test('GUI-29 A6: objetivo criado numa aba aparece na outra sem recarregar', asyn
   await panel.getByRole('button', { name: 'Adicionar' }).click();
 
   await expect(
-    otherPanel.getByRole('checkbox', { name: `Marcar como concluído: ${goal}` }),
+    otherPanel.getByRole('checkbox', {
+      name: `Marcar como concluído: ${goal}`,
+    }),
   ).toBeVisible();
   await other.close();
 });

@@ -96,7 +96,9 @@ try {
     FAKE_CLAUDE_URL2: `http://127.0.0.1:${PAGE_PORT}/outra`,
     FAKE_CLAUDE_HOLD_SEC: '180',
     ...(process.env.RUNNER_PLAYWRIGHT_BROWSERS_PATH
-      ? { PLAYWRIGHT_BROWSERS_PATH: process.env.RUNNER_PLAYWRIGHT_BROWSERS_PATH }
+      ? {
+          PLAYWRIGHT_BROWSERS_PATH: process.env.RUNNER_PLAYWRIGHT_BROWSERS_PATH,
+        }
       : {}),
   });
 
@@ -110,14 +112,21 @@ try {
   const page = await context.newPage();
   await page.goto('/login');
   await page.getByLabel('E-mail').fill('dev@agents.yard');
-  await page.getByLabel('Senha').fill(process.env.E2E_PASSWORD ?? 'e2e-password-123');
+  await page
+    .getByLabel('Senha')
+    .fill(process.env.E2E_PASSWORD ?? 'e2e-password-123');
   await page.getByRole('button', { name: 'Entrar' }).click();
   await page.waitForURL(/\/channels\//);
 
   const me = await (await page.request.get('/api/me')).json();
   const orgId = me.orgs[0].id as string;
-  const listed = await (await page.request.get(`/api/orgs/${orgId}/agents`)).json();
-  const agents = (listed.agents ?? listed) as Array<{ id: string; handle: string }>;
+  const listed = await (
+    await page.request.get(`/api/orgs/${orgId}/agents`)
+  ).json();
+  const agents = (listed.agents ?? listed) as Array<{
+    id: string;
+    handle: string;
+  }>;
   const yardie = agents.find((a) => a.handle === 'yardie');
   if (!yardie) throw new Error('Yardie não encontrado');
 
@@ -138,10 +147,13 @@ try {
     `/api/orgs/${orgId}/agents/${yardie.id}/browser-desktop`,
     { data: { browserEnabled: true }, headers: { origin: WEB } },
   );
-  if (!patched.ok()) throw new Error(`PATCH browser-desktop: ${patched.status()}`);
+  if (!patched.ok())
+    throw new Error(`PATCH browser-desktop: ${patched.status()}`);
 
   log('pedindo a tarefa no canal');
-  await page.getByRole('combobox', { name: 'Mensagem' }).fill('@yardie abra a página de verificação');
+  await page
+    .getByRole('combobox', { name: 'Mensagem' })
+    .fill('@yardie abra a página de verificação');
   await page.getByRole('button', { name: 'Enviar' }).click();
 
   const approve = page.getByRole('button', { name: 'Aprovar' }).last();
@@ -151,8 +163,12 @@ try {
 
   log('A2: imagem, abas e barra de endereço no painel Tela');
   const tabs = page.getByRole('tablist', { name: 'Abas' });
-  await expect(tabs.getByText('Página de verificação', { exact: false })).toBeVisible({ timeout: 60_000 });
-  await expect(tabs.getByText('Segunda aba', { exact: false })).toBeVisible({ timeout: 30_000 });
+  await expect(
+    tabs.getByText('Página de verificação', { exact: false }),
+  ).toBeVisible({ timeout: 60_000 });
+  await expect(tabs.getByText('Segunda aba', { exact: false })).toBeVisible({
+    timeout: 30_000,
+  });
   const address = page.getByRole('textbox', { name: 'Endereço' }).first();
   await expect(address).toHaveValue(/127\.0\.0\.1:\d+\/outra/);
   await expect(address).not.toBeEditable();
@@ -161,14 +177,22 @@ try {
 
   log('A3: assumir controle e tela cheia');
   await page.getByRole('button', { name: 'Assumir controle' }).click();
-  await expect(page.getByText('Você controla')).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByRole('textbox', { name: 'Endereço' }).first()).toBeEditable();
+  await expect(page.getByText('Você controla')).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(
+    page.getByRole('textbox', { name: 'Endereço' }).first(),
+  ).toBeEditable();
   await page.waitForTimeout(1500);
   await page.screenshot({ path: join(out, '03-controle.png') });
   const expand = page.getByRole('button', { name: 'Ampliar tela' });
   if (await expand.isVisible()) await expand.click();
-  await expect(page.getByRole('button', { name: 'Minimizar tela' })).toBeVisible();
-  await expect(page.getByRole('tablist', { name: 'Abas' }).last()).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'Minimizar tela' }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole('tablist', { name: 'Abas' }).last(),
+  ).toBeVisible();
   await page.waitForTimeout(1500);
   await page.screenshot({ path: join(out, '04-tela-cheia.png') });
 

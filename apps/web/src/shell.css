@@ -2186,6 +2186,7 @@ body,
   margin: 0;
   border-radius: 0;
   text-align: center;
+}
 /* GUI-24: presença viva */
 /* Forma por estado, além da cor: "!" esperando você, "✕" bloqueado, anel vazado offline. */
 .ay-st.wait,
