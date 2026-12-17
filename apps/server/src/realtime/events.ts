@@ -381,6 +381,29 @@ export function createPgEventBus(
     },
   };
 }
+/** GUI-24 R3: passos que mudam o que o agente está fazendo (abre ou fecha uma ferramenta). */
+const ACTIVITY_STEP_KINDS = new Set(['tool_call', 'tool_result']);
+
+export type RunOwnerResolver = (
+  runId: string,
+) => Promise<{ orgId: string; agentId: string } | undefined>;
+
+/** Publica `agent.activity` quando um passo abre ou fecha uma ferramenta (gateway e engine). */
+export async function publishStepActivity(
+  bus: EventBus,
+  step: { runId: string; kind: string },
+  resolveRunOwner: RunOwnerResolver,
+) {
+  if (!ACTIVITY_STEP_KINDS.has(step.kind)) return;
+  const owner = await resolveRunOwner(step.runId);
+  if (owner)
+    await bus.publish({
+      type: 'agent.activity',
+      orgId: owner.orgId,
+      agentId: owner.agentId,
+    });
+}
+
 export function createEngineEvents(
   bus: EventBus,
   publishDelta: (
@@ -393,11 +416,17 @@ export function createEngineEvents(
     orgId: string,
     runId: string,
   ) => Promise<string | undefined>,
+  resolveRunOwner?: RunOwnerResolver,
 ) {
   return {
     async publish(event: EngineEvent) {
       if (event.type === 'run.delta') return publishDelta(event);
-      if (event.type === 'run.step') return publishStep(event);
+      if (event.type === 'run.step') {
+        await publishStep(event);
+        if (resolveRunOwner)
+          await publishStepActivity(bus, event.step, resolveRunOwner);
+        return;
+      }
       if (event.type === 'run.updated') {
         await bus.publish({
           type: 'run.updated',

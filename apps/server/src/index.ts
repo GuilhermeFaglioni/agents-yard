@@ -18,7 +18,11 @@ import { env } from './env';
 import { createMachineHub } from './machines/hub';
 import { createRunnerBrain } from './machines/runner-brain';
 import { createBrowserRealtime } from './realtime/browser';
-import { createEngineEvents, createPgEventBus } from './realtime/events';
+import {
+  createEngineEvents,
+  createPgEventBus,
+  publishStepActivity,
+} from './realtime/events';
 import { createScreenRelay } from './screen/relay';
 import { createScreenSink } from './screen/sink';
 import { startServerRuntime } from './runtime';
@@ -32,6 +36,17 @@ const auth = createAuth({
   trustedOrigins,
 });
 const eventBus = createPgEventBus(pool as never);
+/** GUI-24: dono (org e agente) de uma run, para publicar `agent.activity` nos passos. */
+const resolveRunOwner = async (runId: string) => {
+  const [row] = await db
+    .select({
+      orgId: schema.agentRuns.orgId,
+      agentId: schema.agentRuns.agentId,
+    })
+    .from(schema.agentRuns)
+    .where(eq(schema.agentRuns.id, runId));
+  return row;
+};
 let realtime!: ReturnType<typeof createBrowserRealtime>;
 let hub!: ReturnType<typeof createMachineHub>;
 const queue = createGraphileQueue();
@@ -47,7 +62,11 @@ const gateway = createToolGateway({
   },
   events: {
     publish: async (event) => {
-      if (event.type === 'run.step') return realtime.publishStep(event);
+      if (event.type === 'run.step') {
+        await realtime.publishStep(event);
+        await publishStepActivity(eventBus, event.step, resolveRunOwner);
+        return;
+      }
       if (event.type === 'approval.updated')
         return eventBus.publish({
           type: event.type,
@@ -300,6 +319,7 @@ const engine = createEngine({
         .where(eq(schema.agentRuns.id, runId));
       return row?.agentId;
     },
+    resolveRunOwner,
   ),
 });
 realtime = createBrowserRealtime({

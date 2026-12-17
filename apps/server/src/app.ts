@@ -41,6 +41,7 @@ import {
   addAgentGoal,
   approvalToolFields,
   listAgentGoals,
+  redactActivity,
   removeAgentGoal,
   updateAgentGoal,
 } from '@agents-yard/engine';
@@ -1479,14 +1480,23 @@ export function createApp({
     const orgId = c.req.param('orgId');
     const member = await requireOrg(orgId, c.get('session').user.id);
     const agents = await engine.listAgents(orgId);
+    const userId = c.get('session').user.id;
     const visibleAgents = await Promise.all(
       agents.map(async (agent) => {
-        const taskId = agent.activity.taskId;
-        if (!taskId || (await canMemberSeeTask(orgId, taskId, member.id)))
-          return agent;
-        const activity = { ...agent.activity };
-        delete activity.taskId;
-        return { ...agent, activity };
+        const { taskId, channelId } = agent.activity;
+        const task =
+          !taskId || (await canMemberSeeTask(orgId, taskId, member.id));
+        const channel =
+          !channelId ||
+          (await requireChannel(orgId, channelId, userId).then(
+            () => true,
+            () => false,
+          ));
+        if (task && channel) return agent;
+        return {
+          ...agent,
+          activity: redactActivity(agent.activity, { task, channel }),
+        };
       }),
     );
     return c.json({
