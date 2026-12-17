@@ -649,3 +649,178 @@ button {
   flex-direction: column;
   gap: 4px;
 }
+
+/* GUI-25: linha do tempo ao vivo do agente. Cada passo é uma linha de altura fixa (rótulo e resultado
+   na mesma linha), então passos novos e resultados não empurram o que já está na tela. */
+.ay-tl {
+  --ay-tl-row: 28px;
+  --ay-tl-row-media: 88px;
+  margin-top: 4px;
+  max-width: 640px;
+  font-size: var(--ay-text-sm);
+  color: var(--ay-fg-muted);
+}
+.ay-tl-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.ay-tl-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: var(--ay-tl-row);
+  padding: 0 4px;
+  min-width: 0;
+}
+.ay-tl-item.media {
+  height: var(--ay-tl-row-media);
+}
+.ay-tl-item.media .ay-evidence-img {
+  height: 64px;
+  width: auto;
+  max-width: 120px;
+  object-fit: cover;
+}
+.ay-tl-item.bad {
+  color: var(--ay-danger);
+}
+.ay-tl-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ay-tl-label code {
+  font-family: var(--ay-font-mono);
+  font-size: var(--ay-text-xs);
+}
+.ay-tl-input {
+  color: var(--ay-fg-subtle);
+}
+.ay-tl-result {
+  flex: 0 1 auto;
+  max-width: 40%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: var(--ay-font-mono);
+  font-size: var(--ay-text-xs);
+  color: var(--ay-fg-subtle);
+}
+.ay-tl-status {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  color: var(--ay-ok);
+}
+.ay-tl-item.bad .ay-tl-status {
+  color: var(--ay-danger);
+}
+.ay-tl-text {
+  display: flex;
+  gap: 8px;
+  padding: 4px;
+  color: var(--ay-fg);
+}
+.ay-tl-text p {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ay-tl-text svg {
+  flex: none;
+  margin-top: 3px;
+}
+.ay-tl-more,
+.ay-tl-toggle {
+  display: flex;
+  align-items: center;
+  height: var(--ay-tl-row);
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  color: var(--ay-fg-subtle);
+  font-size: var(--ay-text-xs);
+  cursor: pointer;
+}
+.ay-tl-more:hover,
+.ay-tl-toggle:hover {
+  color: var(--ay-fg);
+}
+.ay-tl-skeleton {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: var(--ay-tl-row);
+  padding: 0 4px;
+}
+.ay-tl-skeleton span {
+  height: 10px;
+  border-radius: var(--ay-radius-sm);
+  background: var(--ay-surface-2);
+  animation: ay-tl-pulse 1.4s var(--ay-ease-in-out) infinite;
+}
+.ay-tl-skeleton span:first-child {
+  width: 14px;
+}
+.ay-tl-skeleton span:last-child {
+  width: 45%;
+}
+.ay-tl-now {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: var(--ay-tl-row);
+  margin: 0;
+  padding: 0 4px;
+  font-size: var(--ay-text-xs);
+  color: var(--ay-fg-subtle);
+}
+.ay-tl-item.entering {
+  animation: ay-tl-in var(--ay-dur) var(--ay-ease-out);
+}
+.ay-tl-text.entering {
+  animation: ay-tl-in var(--ay-dur) var(--ay-ease-out);
+}
+@keyframes ay-tl-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+@keyframes ay-tl-pulse {
+  50% {
+    opacity: 0.5;
+  }
+}
+/* texto sendo escrito: cursor discreto no fim do texto em streaming */
+.ay-caret {
+  display: inline-block;
+  width: 2px;
+  height: 1em;
+  margin-left: 2px;
+  vertical-align: text-bottom;
+  background: var(--ay-accent);
+  animation: ay-caret 1s steps(1) infinite;
+}
+@keyframes ay-caret {
+  50% {
+    opacity: 0;
+  }
+}
+/* GUI-25: movimento reduzido */
+@media (prefers-reduced-motion: reduce) {
+  .ay-tl-item.entering,
+  .ay-tl-text.entering,
+  .ay-tl-skeleton span,
+  .ay-tl-status .ay-step-spin,
+  .ay-tl-now .ay-dots i,
+  .ay-caret {
+    animation: none;
+  }
+}

@@ -21,9 +21,16 @@ const cmd = (n: number): TimelineItem => ({
 });
 const many = (n: number) => Array.from({ length: n }, (_, i) => cmd(i + 1));
 
-const view = (items: TimelineItem[], props: { live?: boolean; skeleton?: boolean } = {}) => (
+const view = (
+  items: TimelineItem[],
+  props: { live?: boolean; skeleton?: boolean } = {},
+) => (
   <Harness shell={false}>
-    <RunTimeline items={items} live={props.live ?? true} skeleton={props.skeleton} />
+    <RunTimeline
+      items={items}
+      live={props.live ?? true}
+      skeleton={props.skeleton}
+    />
   </Harness>
 );
 const rows = (c: HTMLElement) => [...c.querySelectorAll('.ay-tl-item')];
@@ -34,7 +41,9 @@ describe('GUI-25 · componente da linha do tempo', () => {
     expect(rows(container)).toHaveLength(8);
     expect(container.textContent).toContain('echo 20');
     expect(container.textContent).not.toContain('echo 12 ');
-    const more = screen.getByRole('button', { name: T('timelineShowEarlier', { count: 12 }) });
+    const more = screen.getByRole('button', {
+      name: T('timelineShowEarlier', { count: 12 }),
+    });
     expect(more.getAttribute('aria-expanded')).toBe('false');
     expect(more.getAttribute('aria-controls')).toBeTruthy();
     fireEvent.click(more);
@@ -64,7 +73,9 @@ describe('GUI-25 · componente da linha do tempo', () => {
     expect(entering).toHaveLength(1);
     expect(entering[0]?.textContent).toContain('echo 501');
     expect(
-      screen.getByRole('button', { name: T('timelineShowEarlier', { count: 493 }) }),
+      screen.getByRole('button', {
+        name: T('timelineShowEarlier', { count: 493 }),
+      }),
     ).toBeTruthy();
   });
 
@@ -79,21 +90,41 @@ describe('GUI-25 · componente da linha do tempo', () => {
     const { container, rerender } = render(view(many(3)));
     const list = container.querySelector('ol');
     expect(list?.getAttribute('aria-live')).toBe('off');
-    const status = container.querySelector('[role="status"]');
+    const status = container.querySelector('.ay-tl [role="status"]');
     expect(status?.textContent).toBe(
       T('timelineNow', { count: 3, label: '$ echo 3' }),
     );
     rerender(view(many(3), { live: false }));
-    expect(container.querySelector('[role="status"]')).toBeNull();
+    expect(container.querySelector('.ay-tl [role="status"]')).toBeNull();
   });
 
   it('A1/A11: comando, arquivo, ferramenta e erro têm rótulo e resultado na mesma linha', () => {
     const { container } = render(
       view(
         [
-          { key: 'a', kind: 'command', command: 'bun test', ok: false, result: '3 fail' },
-          { key: 'b', kind: 'file', action: 'edit', path: 'src/app.ts', ok: true, result: null },
-          { key: 'c', kind: 'tool', name: 'search_issues', input: 'bug', ok: null, result: null },
+          {
+            key: 'a',
+            kind: 'command',
+            command: 'bun test',
+            ok: false,
+            result: '3 fail',
+          },
+          {
+            key: 'b',
+            kind: 'file',
+            action: 'edit',
+            path: 'src/app.ts',
+            ok: true,
+            result: null,
+          },
+          {
+            key: 'c',
+            kind: 'tool',
+            name: 'search_issues',
+            input: 'bug',
+            ok: null,
+            result: null,
+          },
           { key: 'd', kind: 'error', code: 'timeout', message: 'demorou' },
           { key: 'e', kind: 'text', text: 'Vou rodar os testes.' },
         ],
@@ -126,7 +157,8 @@ describe('GUI-25 · componente da linha do tempo', () => {
 describe('GUI-25 · CSS da linha do tempo', () => {
   const css = readFileSync(`${import.meta.dir}/../chat.css`, 'utf8');
   const rule = (sel: string) =>
-    css.match(new RegExp(`${sel.replace(/\./g, '\\.')}\\s*{([^}]*)}`))?.[1] ?? '';
+    css.match(new RegExp(`${sel.replace(/\./g, '\\.')}\\s*{([^}]*)}`))?.[1] ??
+    '';
 
   it('A6: passo e esqueleto com altura fixa pela mesma variável e rótulo em uma linha', () => {
     expect(rule('.ay-tl-item')).toMatch(/height:\s*var\(--ay-tl-row\)/);
@@ -137,10 +169,18 @@ describe('GUI-25 · CSS da linha do tempo', () => {
   });
 
   it('A6: entrada com token de até 300 ms e movimento reduzido desliga entrada, esqueleto e spinner', () => {
-    expect(rule('.ay-tl-item.entering')).toMatch(/animation:\s*ay-tl-in var\(--ay-dur\)/);
-    const reduced = css.slice(css.lastIndexOf('/* GUI-25: movimento reduzido */'));
+    expect(rule('.ay-tl-item.entering')).toMatch(
+      /animation:\s*ay-tl-in var\(--ay-dur\)/,
+    );
+    const reduced = css.slice(
+      css.lastIndexOf('/* GUI-25: movimento reduzido */'),
+    );
     expect(reduced).toMatch(/prefers-reduced-motion:\s*reduce/);
-    for (const sel of ['.ay-tl-item.entering', '.ay-tl-skeleton', '.ay-tl-status .ay-step-spin'])
+    for (const sel of [
+      '.ay-tl-item.entering',
+      '.ay-tl-skeleton',
+      '.ay-tl-status .ay-step-spin',
+    ])
       expect(reduced).toContain(sel);
     expect(reduced).toMatch(/animation:\s*none/);
   });
