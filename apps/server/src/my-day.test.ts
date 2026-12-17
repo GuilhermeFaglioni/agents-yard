@@ -399,4 +399,31 @@ describe('Meu dia (GUI-28)', () => {
     });
     expect(body.goals.map((g) => g.id)).toEqual([blockedGoal, stalled, onTrack, finishedOld]);
   });
+
+  it('A5: aprovações pendentes só quando a pessoa pode decidir; owner no time vê as de todos', async () => {
+    const w = await world();
+    const now = Date.now();
+    const runA = await w.run({ agentId: w.agentA, channelId: w.channelA, authorMemberId: w.a.memberId, status: 'waiting_approval' });
+    const apA = await w.approval({ runId: runA, agentId: w.agentA, channelId: w.channelA, title: 'Apagar build' });
+    const runB = await w.run({ agentId: w.agentB, channelId: w.channelB, authorMemberId: w.b.memberId, status: 'waiting_approval' });
+    const apB = await w.approval({ runId: runB, agentId: w.agentB, channelId: w.channelB, title: 'Aprovação de B' });
+    const runOwnerOnly = await w.run({ agentId: w.agentA, channelId: w.channelA, authorMemberId: w.a.memberId, status: 'waiting_approval' });
+    const apOwnerOnly = await w.approval({ runId: runOwnerOnly, agentId: w.agentA, channelId: w.channelA, title: 'Desktop', deciderScope: 'owner' });
+    const runExpired = await w.run({ agentId: w.agentA, channelId: w.channelA, authorMemberId: w.a.memberId, status: 'waiting_approval' });
+    const apExpired = await w.approval({ runId: runExpired, agentId: w.agentA, channelId: w.channelA, title: 'Velha', expiresAt: new Date(now - HOUR) });
+
+    const forA = await w.myDay(w.a.cookie);
+    expect(forA.body.approvals.map((ap) => ap.id)).toEqual([apA]);
+    expect(forA.body.approvals[0]).toMatchObject({
+      status: 'pending',
+      directory: '/srv/agents/alfa',
+      risk: 'high',
+      agent: { id: w.agentA, handle: 'alfa' },
+    });
+
+    const team = await w.myDay(w.owner.cookie, '?scope=team');
+    const teamIds = team.body.approvals.map((ap) => ap.id).sort();
+    expect(teamIds).toEqual([apA, apB, apOwnerOnly].sort());
+    expect(teamIds).not.toContain(apExpired);
+  });
 });
