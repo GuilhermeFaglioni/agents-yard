@@ -1,5 +1,6 @@
 import { createFakeFiles } from '../files/fakeFiles';
 import { ApiError, type ChatApi } from './api';
+import { createFakeMyDay } from './fakeMyDay';
 import { createFakePasso7 } from './fakePasso7';
 import { createFakePasso8 } from './fakePasso8';
 import { createFakePasso9 } from './fakePasso9';
@@ -221,6 +222,7 @@ export function createFakeChat(
     ...createFakePasso9().api,
     ...createFakePasso10().api,
     ...createFakePasso11().api,
+    ...createFakeMyDay().api,
     ...createFakeFiles().api,
     createChannel: async (_o, input) => {
       const c = {

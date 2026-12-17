@@ -20,6 +20,8 @@ import type {
   McpServerDTO,
   MemberRef,
   MessageDTO,
+  MyDayDTO,
+  MyDayScope,
   QuestionDTO,
   RoutineDTO,
   RoutineEventFilter,
@@ -550,6 +552,8 @@ export interface ChatApi {
   retryRun(orgId: string, runId: string): Promise<{ run: { id: string; status: string } }>;
   /** Passo 12 · 04: erro da run falha e os passos de erro persistidos. */
   runLog(orgId: string, runId: string): Promise<RunLogDTO>;
+  /** Passo 12 · 13: o que precisa da pessoa; `team` só para owner (403 `not_owner`). */
+  myDay(orgId: string, scope?: MyDayScope): Promise<MyDayDTO>;
   /** §7: 400 `invalid_body`; 403 `forbidden`; 409 `task_closed` | `task_active`. */
   updateTask(orgId: string, taskId: string, patch: TaskPatch): Promise<TaskDTO>;
   /** Passo 7 §5: arquivos. Erros: 503 `machine_offline`; 400 `invalid_path`; 404 `not_found`; 413 `too_large`. */
@@ -1160,6 +1164,8 @@ export const fetchApi: ChatApi = {
   retryRun: (orgId, runId) =>
     getJson(`/api/orgs/${orgId}/runs/${runId}/retry`, postJson({})),
   runLog: (orgId, runId) => getJson(`/api/orgs/${orgId}/runs/${runId}/log`),
+  myDay: (orgId, scope = 'me') =>
+    getJson(`/api/orgs/${orgId}/my-day?scope=${scope}`),
   listFiles: async (orgId, root, path) =>
     (
       await getJson<{ entries: FileEntry[] }>(

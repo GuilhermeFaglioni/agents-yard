@@ -14,6 +14,7 @@ import { AppLayout } from './pages/AppLayout';
 import { ChannelPage } from './pages/ChannelPage';
 import { FilesPage } from './pages/FilesPage';
 import { LoginPage } from './pages/LoginPage';
+import { MyDayPage } from './pages/MyDayPage';
 import { RoutineDetailPage, RoutinesPage } from './pages/RoutinesPage';
 import {
   normalizeSettingsSearch,
@@ -128,6 +129,13 @@ const tasksRoute = createRoute({
   component: TasksPage,
 });
 
+/** Passo 12 · 13 (GUI-28): "Meu dia" da pessoa. */
+const myDayRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/my-day',
+  component: MyDayPage,
+});
+
 const routinesRoute = createRoute({
   getParentRoute: () => appRoute,
   path: '/routines',
@@ -160,6 +168,7 @@ export const routeTree = rootRoute.addChildren([
   loginRoute,
   appRoute.addChildren([
     indexRoute,
+    myDayRoute,
     channelRoute,
     agentsRoute,
     tasksRoute,

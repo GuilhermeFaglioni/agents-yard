@@ -11,6 +11,7 @@ import { passo9routines } from './passo9routines';
 import { passo9timezone } from './passo9timezone';
 import { passo10 } from './passo10';
 import { passo11 } from './passo11';
+import { passo12myday } from './passo12myday';
 import { passo716 } from './passo716';
 
 void i18n.init({
@@ -33,6 +34,7 @@ void i18n.init({
         ...passo9['pt-BR'],
         ...passo10['pt-BR'],
         ...passo11['pt-BR'],
+        ...passo12myday['pt-BR'],
         ...passo9routines['pt-BR'],
         ...passo9timezone['pt-BR'],
         yoloTitle: 'Modo YOLO',
@@ -319,6 +321,7 @@ void i18n.init({
         ...passo9['en-US'],
         ...passo10['en-US'],
         ...passo11['en-US'],
+        ...passo12myday['en-US'],
         ...passo9routines['en-US'],
         ...passo9timezone['en-US'],
         yoloTitle: 'YOLO mode',

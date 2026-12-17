@@ -280,6 +280,15 @@ export function Sidebar(p: SidebarProps) {
           rail={p.rail}
         >
           {item({
+            href: '/my-day',
+            label: t('myDayNav'),
+            icon: (
+              <span className="hash" aria-hidden="true">
+                ☀
+              </span>
+            ),
+          })}
+          {item({
             href: '/tasks',
             label: t('tasksNavAll'),
             tip:
