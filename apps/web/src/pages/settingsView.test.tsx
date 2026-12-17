@@ -59,6 +59,14 @@ describe('Configurações gerais', () => {
     fireEvent.click(screen.getByRole('radio', { name: T('themeLight') }));
     expect(onTheme).toHaveBeenCalledWith('light');
   });
+  it('GUI-35: "Sistema" é uma opção de tema e fica marcada quando é a preferência', () => {
+    const onTheme = mock((_: string) => {});
+    view({ onTheme, theme: 'system' });
+    const system = screen.getByRole('radio', { name: T('themeSystem') });
+    expect(system.getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(screen.getByRole('radio', { name: T('themeDark') }));
+    expect(onTheme).toHaveBeenCalledWith('dark');
+  });
   it('falha ao carregar membros mostra erro', async () => {
     const api = createFakeChat().api;
     api.orgMembers = async () => {

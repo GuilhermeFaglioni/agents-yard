@@ -31,7 +31,7 @@ export function LoginPage() {
   return (
     <main className="ay-login">
       <form
-        className="ay-glass"
+        className="ay-login-card"
         data-bad={error}
         onSubmit={submit}
         aria-label={t('login')}

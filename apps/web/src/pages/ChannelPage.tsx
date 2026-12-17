@@ -615,14 +615,19 @@ export function ChannelView({
                   />
                 ))}
               </div>
-              <span className="meta">
+              <span className="meta ay-chead-count">
                 {`${t('memberCount', { count: people.length })} · ${t('agentCount', { count: agents.length })}`}
               </span>
             </>
           )}
           <span className="grow" />
-          <Button variant="primary" onClick={() => openTaskForm({})}>
-            <span aria-hidden="true">＋</span> {t('taskNew')}
+          <Button
+            variant="primary"
+            className="ay-chead-new"
+            onClick={() => openTaskForm({})}
+          >
+            <span aria-hidden="true">＋</span>{' '}
+            <span className="ay-chead-new-label">{t('taskNew')}</span>
           </Button>
           <PanelToggle />
         </header>

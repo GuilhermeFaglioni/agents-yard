@@ -48,7 +48,7 @@ button {
   clip: rect(0 0 0 0);
   white-space: nowrap;
 }
-.ay-glass {
+.ay-login-card {
   background: var(--ay-surface);
   border: 1px solid var(--ay-line);
 }
@@ -246,7 +246,7 @@ button {
 /* celular: gaveta, superfícies opacas */
 @media (max-width: 767px) {
   .ay-comp,
-  .ay-glass {
+  .ay-login-card {
     background: var(--ay-surface);
   }
   .ay-msg {
@@ -260,16 +260,6 @@ button {
   .ay-suggest {
     left: 12px;
     right: 12px;
-  }
-}
-@media (prefers-reduced-transparency: reduce) {
-  .ay-card,
-  .ay-comp,
-  .ay-bubble,
-  .ay-glass {
-    background: var(--ay-surface);
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -468,7 +458,7 @@ button {
   width: 44px;
   height: 26px;
   border-radius: var(--ay-radius-md);
-  border: 1px solid var(--ay-glass-line);
+  border: 1px solid var(--ay-line);
   background: var(--ay-surface-3);
 }
 .ay-switch::after {

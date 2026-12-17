@@ -150,7 +150,6 @@
   --ay-radius-sm: 6px;
   --ay-radius-md: 10px;
   --ay-radius-lg: 14px;
-  --ay-radius-bubble: 10px;
   --ay-radius-agent: 28%; /* avatar de agente: quadrado arredondado */
   --ay-radius-pill: 999px;
 
@@ -165,14 +164,6 @@
   --ay-dur-page: 240ms;
   --ay-dur-panel: 280ms;
   --ay-dur-rail: 240ms;
-
-  /* Legado sem vidro: aliases mantidos até a migração terminar */
-  --ay-glass: var(--ay-surface);
-  --ay-glass-line: var(--ay-line);
-  --ay-blur: none;
-  --ay-shadow-glass: var(--ay-shadow-float);
-  --ay-glow: transparent;
-  --ay-gradient-border: linear-gradient(var(--ay-line-strong), var(--ay-line-strong));
 
   /* Avatar do agente (vetor 120x120, escala livre) */
   --ay-avatar-sm: 24px; /* listas e presença */
@@ -285,8 +276,6 @@
   --color-warn: var(--ay-warn);
   --color-danger: var(--ay-danger);
   --color-info: var(--ay-info);
-  --color-glass: var(--ay-glass);
-  --color-glass-line: var(--ay-glass-line);
 
   --font-sans: var(--ay-font-sans);
   --font-mono: var(--ay-font-mono);
@@ -296,7 +285,6 @@
   --radius-lg: var(--ay-radius-lg);
   --radius-xl: 24px;
 
-  --shadow-glass: var(--ay-shadow-float);
   --shadow-float: var(--ay-shadow-float);
   --ease-out-expo: var(--ay-ease);
 }

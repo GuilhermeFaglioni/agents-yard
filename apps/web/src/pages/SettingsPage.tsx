@@ -16,7 +16,13 @@ import {
   SettingsRow,
   useSettingsMobile,
 } from '../components/settings/parts';
-import { applyTheme, readTheme, THEME_EVENT, type Theme } from '../lib/theme';
+import {
+  applyTheme,
+  readThemePref,
+  resolveTheme,
+  THEME_EVENT,
+  type ThemePref,
+} from '../lib/theme';
 import { settingsTimezoneErrorKey, timeZoneOptions } from '../lib/timezones';
 import { Skeleton } from '../ui/Skeleton';
 import { Tag } from '../ui/Tag';
@@ -271,8 +277,8 @@ export function SettingsView({
   orgId: string;
   orgName: string;
   user: { name: string; email: string };
-  theme: Theme;
-  onTheme: (theme: Theme) => void;
+  theme: ThemePref;
+  onTheme: (theme: ThemePref) => void;
   /** Só o dono cadastra e edita skills, MCPs e CLIs. */
   isOwner?: boolean;
   /** Membro atual (marca "você" na lista). */
@@ -367,7 +373,7 @@ export function SettingsView({
                           role="radiogroup"
                           aria-label={t('settingsTheme')}
                         >
-                          {(['light', 'dark'] as const).map((th) => (
+                          {(['system', 'light', 'dark'] as const).map((th) => (
                             // biome-ignore lint/a11y/useSemanticElements: cartão de pré-visualização como radio
                             <button
                               type="button"
@@ -379,7 +385,7 @@ export function SettingsView({
                             >
                               <span
                                 className="pv"
-                                data-theme={th}
+                                data-theme={resolveTheme(th)}
                                 data-ay-scope=""
                                 aria-hidden="true"
                               >
@@ -391,7 +397,13 @@ export function SettingsView({
                                 </b>
                               </span>
                               <span className="nm">
-                                {t(th === 'light' ? 'themeLight' : 'themeDark')}
+                                {t(
+                                  th === 'system'
+                                    ? 'themeSystem'
+                                    : th === 'light'
+                                      ? 'themeLight'
+                                      : 'themeDark',
+                                )}
                               </span>
                             </button>
                           ))}
@@ -509,7 +521,7 @@ export function SettingsView({
 export function SettingsPage() {
   const { api, me, session } = route.useRouteContext();
   const org = me.orgs[0];
-  const [theme, setTheme] = useState(readTheme);
+  const [theme, setTheme] = useState(readThemePref);
   const search = route.useSearch();
   const navigate = useNavigate();
   return (

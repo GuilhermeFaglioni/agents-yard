@@ -96,6 +96,19 @@ body,
 .ay-chead h2 .hash {
   color: var(--ay-fg-subtle);
 }
+/* Nome do canal encolhe primeiro; a contagem de membros e as ações nunca são cortadas */
+.ay-chead > h2 {
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  display: block;
+}
+.ay-chead .ay-chead-count {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
 .ay-chead .meta {
   color: var(--ay-fg-subtle);
   font-size: var(--ay-text-sm);
@@ -755,10 +768,15 @@ body,
 .ay-seg.sc::-webkit-scrollbar {
   display: none;
 }
+.ay-seg.sc {
+  scroll-snap-type: x proximity;
+  scroll-padding-inline: 2px;
+}
 .ay-seg.sc button {
   flex: none;
   padding: 0 11px;
   white-space: nowrap;
+  scroll-snap-align: start;
 }
 .ay-seg-thumb {
   position: absolute;
@@ -776,9 +794,7 @@ body,
 .ay-k {
   color: var(--ay-fg-subtle);
   font-size: var(--ay-text-xs);
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  font-weight: 600;
+  font-weight: 650;
   margin: 16px 0 8px;
 }
 .ay-k:first-child {
@@ -886,18 +902,13 @@ body,
   display: block;
   height: 14px;
   border-radius: var(--ay-radius-sm);
-  background: linear-gradient(
-    90deg,
-    var(--ay-surface-2),
-    var(--ay-surface-3),
-    var(--ay-surface-2)
-  );
-  background-size: 200% 100%;
-  animation: ay-shimmer 1.3s infinite;
+  background: var(--ay-surface-2);
+  /* carregando = pulso de opacidade, sem gradiente */
+  animation: ay-skel-pulse 1.2s var(--ay-ease-in-out) infinite alternate;
 }
-@keyframes ay-shimmer {
+@keyframes ay-skel-pulse {
   to {
-    background-position: -200% 0;
+    background: var(--ay-surface-3);
   }
 }
 @keyframes ay-spin {
@@ -1450,8 +1461,6 @@ body,
   border-radius: var(--ay-radius-lg);
   padding: 10px 12px;
   box-shadow: none;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
   align-items: flex-end;
   transition:
     border-color var(--ay-dur-slow) var(--ay-ease),
@@ -1694,6 +1703,26 @@ body,
     white-space: nowrap;
     flex-shrink: 0;
   }
+  /* Celular: a pilha de avatares sai, "Nova tarefa" vira só o ícone (o nome segue no leitor de tela) */
+  .ay-chead .ay-stack {
+    display: none;
+  }
+  .ay-chead .ay-chead-count {
+    overflow: visible;
+  }
+  .ay-chead-new {
+    min-width: var(--ay-target);
+    padding: 0;
+    justify-content: center;
+  }
+  .ay-chead-new-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
   .ay-col {
     padding: 0 14px;
   }
@@ -1858,8 +1887,7 @@ body,
 .ay-settings-sub {
   margin: 6px 0 0;
   font-size: var(--ay-text-xs);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font-weight: 600;
   color: var(--ay-fg-subtle);
 }
 
@@ -1898,9 +1926,7 @@ body,
 .ay-activity-group h5 {
   margin: 8px 0 2px;
   font-size: var(--ay-text-xs);
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-weight: 650;
   color: var(--ay-fg-subtle);
 }
 .ay-activity-line {

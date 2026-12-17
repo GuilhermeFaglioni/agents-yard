@@ -8,7 +8,7 @@ import { createFakeChat } from './chat/fakes';
 import { wsRealtime } from './chat/realtime';
 import i18n from './i18n';
 import { authClient } from './lib/auth';
-import { applyTheme, readTheme } from './lib/theme';
+import { applyTheme, readThemePref, watchSystemTheme } from './lib/theme';
 import { createAppRouter } from './router';
 import './styles.css';
 
@@ -34,7 +34,8 @@ const router = createAppRouter({
   api: fake?.api ?? fetchApi,
   realtime: fake?.realtime ?? wsRealtime,
 });
-applyTheme(readTheme());
+applyTheme(readThemePref());
+watchSystemTheme();
 const queryClient = new QueryClient();
 
 const rootElement = document.getElementById('root');

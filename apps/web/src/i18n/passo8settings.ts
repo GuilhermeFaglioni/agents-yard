@@ -11,7 +11,7 @@ export const passo8settings = {
       'Seus dados, como vêm do login. Ainda não dá para editar aqui.',
     settingsGeneralIntro: 'Nome do workspace e quem faz parte dele.',
     settingsThemeNote:
-      'O botão de tema no rodapé da lateral faz a mesma troca.',
+      'Sistema segue o claro ou escuro do seu aparelho. O botão de tema no rodapé da lateral troca entre claro e escuro.',
     settingsOrgName: 'Nome da organização',
     settingsRole: 'Seu papel',
     settingsRoleHint: 'Só o dono cadastra skills, MCPs e CLIs.',
@@ -49,7 +49,7 @@ export const passo8settings = {
       'Your details, as they come from sign-in. They cannot be edited here yet.',
     settingsGeneralIntro: 'The workspace name and who belongs to it.',
     settingsThemeNote:
-      'The theme button in the sidebar footer makes the same switch.',
+      "System follows your device's light or dark setting. The theme button in the sidebar footer switches between light and dark.",
     settingsOrgName: 'Organization name',
     settingsRole: 'Your role',
     settingsRoleHint: 'Only the owner adds skills, MCPs and CLIs.',

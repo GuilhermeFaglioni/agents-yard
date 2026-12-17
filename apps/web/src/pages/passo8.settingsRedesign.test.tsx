@@ -100,7 +100,7 @@ describe('Aparência, Conta e Geral', () => {
     view({ onTheme });
     const group = screen.getByRole('radiogroup', { name: T('settingsTheme') });
     const radios = within(group).getAllByRole('radio');
-    expect(radios).toHaveLength(2);
+    expect(radios).toHaveLength(3) // GUI-35: Sistema, Claro e Escuro;
     expect(
       within(group)
         .getByRole('radio', { name: T('themeDark') })
