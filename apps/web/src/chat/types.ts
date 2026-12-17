@@ -502,6 +502,13 @@ export type FileEvent = {
   action: 'write' | 'mkdir' | 'move' | 'delete';
 };
 
+/** GUI-29: objetivos de um agente mudaram (a web revalida a lista). */
+export type GoalEvent = {
+  type: 'agent.goal.updated';
+  agentId: string;
+  goalId: string;
+};
+
 /** Passo 7 §5: cadastro de skill mudou (metadados seguros; a web revalida). */
 export type SkillEvent = {
   type: 'skill.updated' | 'skill.deleted';
@@ -727,6 +734,7 @@ export type ServerEvent =
   | FilesMigrationConflictEvent
   | SkillEvent
   | RuleEvent
+  | GoalEvent
   | RoutineEvent
   | TaskOverdueEvent
   | ConnectionEvent
@@ -737,6 +745,9 @@ export const isSkillEvent = (e: ServerEvent): e is SkillEvent =>
 
 export const isRuleEvent = (e: ServerEvent): e is RuleEvent =>
   e.type === 'agent.rule.updated';
+
+export const isGoalEvent = (e: ServerEvent): e is GoalEvent =>
+  e.type === 'agent.goal.updated';
 
 export const isRoutineEvent = (e: ServerEvent): e is RoutineEvent =>
   e.type === 'routine.updated' ||
@@ -766,6 +777,7 @@ export const isTaskEvent = (e: ServerEvent): e is TaskEvent =>
 export const isTeamEvent = (e: ServerEvent): e is TeamEvent =>
   e.type !== 'agent.files_migration_conflict' &&
   e.type !== 'agent.rule.updated' &&
+  e.type !== 'agent.goal.updated' &&
   (e.type.startsWith('channel.') ||
     e.type.startsWith('agent.') ||
     e.type.startsWith('team.'));

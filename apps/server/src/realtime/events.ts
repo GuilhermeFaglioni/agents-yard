@@ -146,6 +146,12 @@ export type EventReference =
       ruleId: string;
     }
   | {
+      type: 'agent.goal.updated';
+      orgId: string;
+      agentId: string;
+      goalId: string;
+    }
+  | {
       type: 'mcp_server.updated' | 'mcp_server.deleted';
       orgId: string;
       mcpServerId: string;
@@ -273,6 +279,7 @@ export function createPgEventBus(
               'skill.updated',
               'skill.deleted',
               'agent.rule.updated',
+              'agent.goal.updated',
               'mcp_server.updated',
               'mcp_server.deleted',
               'cli_tool.updated',

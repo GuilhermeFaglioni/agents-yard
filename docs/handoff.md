@@ -164,13 +164,243 @@ Feito nesta sessão:
   Não verificado renderizado: o Chromium não baixa neste ambiente (CDN bloqueada). Fora: telas que a GUI-35
   ainda vai migrar e os três avisos do `impeccable detect` (fontes 24/40px e raio 18px).
 
-Próxima: GUI-23 (motion) e depois a ordem acima (GUI-24 a 28, 30 a 32, 36).
-GUI-36 (E2E: ligar ao CI e ao `bun run test`, cobrir mais fluxos e regressão visual) entrou em 17/12 com o
-rótulo `claude`; vai no fim da fila, depois da GUI-32.
-Lembrete: a branch de cada issue sai da `claude/eager-tesla-ab5qmm`, que não tem os PRs #1 a #6 (sem merge).
+- GUI-23 (In Review, sessão 7 de 17/12): PR #8, branch `claude/gui-23-motion`. Sistema de motion só com
+  tokens (`--ay-dur-exit` e `--ay-ease-in` novos; `--ay-dur-enter` 320 → 240 ms), nada acima de 300 ms em
+  ações frequentes, toast com saída (`leaving`, `TOAST_EXIT_MS` = 160, total segue 5 s), barra de progresso
+  com transição, `ay-check` em caixa de seleção e opção, movimento reduzido zera transições também.
+  Listas longas: só a última mensagem anima (mesmo trecho do PR #7) e cartões a partir do 13º não animam;
+  medido com `apps/web/scripts/measure-motion.ts` (500 → 1 e 500 → 12). Doc `docs/design/motion.md`, spec
+  `docs/specs/passo-12/08-sistema-de-motion.md`. Web 1128/1 (Toast de tempo). Fora: saída animada de modais.
+
+- GUI-24 (In Review, sessão 8 de 17/12): PR #9, branch `claude/gui-24-presenca-viva`. Spec
+  `docs/specs/passo-12/09-presenca-viva.md` (A1–A16). `AgentDTO.activity` ganhou `detail`
+  (`queued|thinking|tool|approval|question|agents|blocked`), `tool` e `channelId` (opcionais; `state` igual).
+  Tarefa atribuída em `blocked` sem run aberta vira `waiting/blocked`. `redactActivity` tira `taskId`/`tool`
+  de quem não vê a tarefa e `channelId`/`tool` de quem não vê o canal (REST e WebSocket). `agent.activity`
+  sai também em `tool_call`/`tool_result` (`publishStepActivity`). Web: `chat/liveState.ts` +
+  `components/LivePresence.tsx`; lateral, cabeçalho (DM e pilha), mensagens (`waiting_human` → bloqueado),
+  perfil e cartão. Bloqueado: clique na lateral e botão "Ver pedido de ajuda" levam à tarefa ou ao canal.
+  Ponto com forma por estado; movimento reduzido desliga. A16: o barramento (`withTaskAgentActivity`)
+  publica `agent.activity` do agente atribuído quando sai `task.updated` (bloqueio e desbloqueio em tempo
+  real; na reatribuição o agente antigo não é avisado). Engine 373/1 (A7 de tempo), server 254/0,
+  web 1139/1 (Toast). Não verificado renderizado no navegador. Servidor antigo (sem `detail`) mantém os
+  rótulos antigos.
+
+- GUI-25 (In Review, sessão 8 de 17/12): PR #10, branch `claude/gui-25-linha-do-tempo`. Spec
+  `docs/specs/passo-12/10-linha-do-tempo-ao-vivo.md` (A1–A13). Modelo `apps/web/src/chat/timeline.ts` e
+  componente `RunTimeline.tsx` (só web; servidor e engine sem mudança). Últimos 8 passos + "Mostrar N passos
+  anteriores", altura fixa por passo e esqueleto da mesma altura (sem salto), só o passo mais novo anima
+  (160 ms), um `role="status"` anuncia o passo atual. Visibilidade pelo `followUp` da tarefa (herdado de
+  `defaultFollowUp`); conversa sem tarefa é sempre ao vivo. "Ver log" usa o mesmo componente;
+  `RunLogDTO.transcript` opcional no formato do PR #4 (a transcrição só aparece quando o PR #4 entrar).
+  Run terminada fecha em "N passos" (teste 6.05 ajustado). Medição `apps/web/scripts/measure-timeline.tsx`:
+  500 passos → 8 linhas no DOM. Web 1138/1 (Toast). Fora: `TaskActivity` segue com `StepsList`; saída
+  completa das ferramentas ao vivo (o passo só traz a primeira linha). Não verificado no navegador.
+- GUI-26 (In Review, sessão 9 de 17/12): PR #11, branch `claude/gui-26-paleta-de-comandos`. Spec
+  `docs/specs/passo-12/11-paleta-de-comandos.md` (A1–A11). Servidor: `apps/server/src/search.ts` +
+  `GET /orgs/:orgId/search?q=&limit=` (ILIKE com `%`/`_`/`\` escapados, mensagens só de canais/DMs em que a
+  pessoa é membro, tarefas pela regra de `listTasks`, agentes não apagados; trecho de 40/80 caracteres;
+  limite 5 por grupo, máx. 20; menos de 2 caracteres → vazio) e `GET /orgs/:orgId/approvals/pending`
+  (pendentes que a pessoa pode decidir; subconjunto da regra do gateway, sem o caminho "vê a tarefa").
+  Web: paleta com grupos (Ações, Canais, Agentes, Times, Tarefas, Páginas, Mensagens), `role="group"`,
+  `role="status"` com a contagem, `<mark>` no termo, busca do servidor com debounce de 200 ms (resposta velha
+  descartada, falha vira aviso), ações (novo agente/time só dono, nova tarefa via `/tasks?new=1`, novo canal,
+  nova DM, tema, "Revisar pedido" → canal), páginas e abas de Configurações, folha de atalhos com `?`.
+  Textos em `i18n/passo12palette.ts`. Server 252/1 (seed de tempo; passa com `--timeout 30000`),
+  web 1133/1 (Toast). Fora: pausar/retomar agente (não existe no produto), aprovar direto pela paleta
+  (decisão: o cartão com risco continua sendo o lugar), link para uma mensagem, acento-insensível, busca
+  semântica (GUI-31). Não verificado no navegador.
+- GUI-27 (In Review, sessão 9 de 17/12): PR #12, branch `claude/gui-27-onboarding-templates`. Spec
+  `docs/specs/passo-12/12-onboarding-e-templates.md` (A1–A13). Só web (servidor e engine sem mudança).
+  Catálogo bilíngue `apps/web/src/onboarding/templates.ts` (Dev, Conteúdo e redes, Atendimento, Pessoal):
+  instruções, ferramentas nativas, regras e objetivos; o conteúdo segue a língua da interface na escolha;
+  nenhum template pede segredo (teste); handle único (`dev_2`…). `TemplatePickerModal`: escolher → revisar e
+  criar (3 passos com o botão "Começar com um template"), tudo editável; "Começar do zero" abre o assistente
+  antigo (intocado); `?new=template`. Cria pelas rotas existentes (`POST /agents` com `tools`, depois uma regra
+  e um objetivo por vez); não atômico: falha parcial avisa a contagem, `handle_taken` fica na revisão.
+  `FirstUseGuide` na página Agentes (4 paradas: agente, @ no canal, tarefa, aprovação), visível enquanto a org
+  não tem tarefas, dispensável por org (`localStorage`); o bot do workspace não conta como agente criado.
+  Estados vazios: agentes (template primeiro), canal ("Como funciona aqui"), quadro de tarefas sem filtro
+  (`TaskBoard.emptyHint`; o teste antigo das 4 colunas vazias mudou). Textos em `i18n/passo12onboarding.ts`,
+  estilos em `onboarding.css`. Web 1137/1 (Toast). Fora: template de time, avatar/modelo/time no fluxo de
+  template, skills/MCPs/conectores nos templates, progresso do guia além da parada 1. E2E não escrito: o
+  Chromium não baixa aqui. Não verificado no navegador.
+- GUI-28 (In Review, sessão 9 de 17/12): PR #13, branch `claude/gui-28-meu-dia`. Spec
+  `docs/specs/passo-12/13-meu-dia.md` (A1–A11). Servidor: `apps/server/src/my-day.ts` (`loadMyDay`) +
+  `GET /orgs/:orgId/my-day?scope=me|team`. Escopo `me` = agentes com `owner_member_id` da pessoa (owner leva
+  também os sem dono); `team` = todos, só owner (membro recebe 403 `not_owner`; scope inválido 400).
+  Visibilidade vence escopo: pergunta só para quem pode responder (canal ou tarefa), aprovação só para quem
+  pode decidir (subconjunto da regra de `decideApproval`), tarefa por `canMemberSeeTask`, run falha só para
+  membro do canal. Seções: objetivos ativos com risco (`blocked` se o agente tem impedimento visível,
+  `stalled` se < 100% e parado há > 72 h, senão `on_track`), impedimentos (pergunta aberta, tarefa
+  `blocked`, run de conversa `failed` em 7 dias), aprovações pendentes não expiradas, entregas (tarefas
+  `done` em 7 dias, máx. 10). Web: `/my-day` (`MyDayPage.tsx`), item "Meu dia" no topo da seção Trabalho,
+  `ApprovalCard`/`QuestionCard` reaproveitados, "Tentar de novo" (`retryRun`), "Responder ao impedimento"
+  (`commentTask`, que já reabre a tarefa), troca Eu/Time só para owner, revalidação por `isMyDayEvent`
+  em `useTeamRealtime` (task/run/approval/question/agent.*), textos em `i18n/passo12myday.ts`, estilos em
+  `myday.css`. Server 6 testes novos (`my-day.test.ts`), web 6 (`passo12.myDay.test.tsx`).
+  Server 254/1 (seed de tempo; passa com `--timeout 30000`), web 1125/1 (Toast); engine sem mudança. Fora: virar a tela inicial (E2E depende de
+  `/` → canal; fica para a GUI-36), contador na lateral, reexecutar tarefa bloqueada por `run_failed` (PR #4).
+  Limitação: o owner no time só recebe em tempo real os eventos de canais/tarefas que ele vê (e
+  `agent.activity`, que vai à org toda). Não verificado no navegador.
+- Conflito provável do #13: uma linha por língua no `i18n/index.ts` (como #9, #10, #11, #12), `router.tsx`
+  (rota nova, como #11/#12), `Sidebar.tsx`, `chat/api.ts`/`types.ts`/`fakes.ts` (perto de `runLog`, como #11),
+  `useTeamRealtime.ts` (GUI-29/#5 também mexe na revalidação de objetivos; o #5 troca `agent.updated` por
+  `agent.goal.updated` nas rotas de objetivo: somar `agent.goal.updated` a `isMyDayEvent` no merge) e
+  `styles.css` (uma linha, como #12). O #11 tem `GET /approvals/pending` com regra parecida à de `my-day.ts`.
+- Conflito esperado entre PRs: #9 e #10 só se cruzam em `apps/web/src/i18n/index.ts` (registro de textos); #10 e #4
+  tocam o tipo do log (`transcript`). #11 também põe uma linha por língua no `i18n/index.ts` e mexe em
+  `AppLayout.tsx`, `TasksPage.tsx`, `router.tsx` e `chat/api.ts`/`fakes.ts` (perto do `runLog`).
+  #12 também põe uma linha por língua no `i18n/index.ts`, uma linha no `styles.css`, e mexe em `router.tsx`
+  (`new=template` na rota `/agents`), `TasksPage.tsx` (só a prop `emptyHint` do `TaskBoard`), `chat/api.ts`
+  (`AgentInput.tools`) e `ChannelPage.tsx` (`ChannelEmpty`).
+- GUI-30 (In Review, sessão 9 de 17/12): PR #14, branch `claude/gui-30-custo-orcamento`. Spec
+  `docs/specs/passo-12/14-custo-e-orcamento.md` (A1–A12). Constatação: não havia orçamento nem reserva no
+  caminho do modelo (o `gateway/` é de ferramentas); a fonte única é `usage_records`, que `insertUsage`
+  (`execute-run.ts`) grava por evento `usage` (USD, sem câmbio). Engine `packages/engine/src/costs.ts`:
+  `loadCostReport` (totais, por agente, por time, por dia no fuso da org; períodos `month|last_month|7d|30d`
+  ou `from`/`to` até 366 dias), `projectMonthlySpend` (gasto do mês ÷ dia do mês × dias do mês),
+  `budgetStatus` (`over` > `warning` ≥ limiar > `projected` ≥ orçamento > `ok`; sem orçamento `none`) e
+  `setAgentBudget`. Migração **0045_agent_budget** (`agents.monthly_budget_usd` nulo, > 0 e ≤ 1.000.000;
+  `agents.budget_alert_percent` 1–100, padrão 80), journal à mão, sem snapshot. Servidor:
+  `GET /orgs/:orgId/costs?period=&from=&to=` (membro vê só agentes com `owner_member_id` dele, sem o uso sem
+  agente; owner vê tudo; 400 `invalid_range`) e `PATCH /agents/:agentId/budget` (`requireAgentManager`,
+  400 `invalid_body`/`invalid_budget`). Times somam só agentes visíveis; agente em dois times conta nos dois;
+  sem time vai em "Sem time". Web: rota `/costs` (`costs/CostsPage.tsx`, `model.ts`, `types.ts`), item
+  "Custos" na seção Trabalho com contador âmbar de alertas (`costAlerts`, consulta do mês em `AppLayout`),
+  aviso no topo da página, resumo, gráfico por dia em barras CSS com resumo em texto e "Mostrar como
+  tabela", barras por agente e por time com valor e % escritos, tabela de orçamento com medidor (projeção
+  tracejada, marca do limiar), etiqueta com ícone + rótulo e diálogo de edição. `ChatApi.costs?` e
+  `setAgentBudget?` opcionais (fakes sem mudança). Alerta só na interface, recarga a cada 60 s e no foco
+  (sem evento realtime). Textos em `i18n/passo12costs.ts`, estilos em `costs.css`. Testes novos: engine 8
+  (`costs.test.ts`, A1 pelo `executeRun` com cérebro falso), server 3 (`costs.test.ts`), web 12
+  (`costs/passo12.costs.test.tsx`). Engine 375/1 (A7 de tempo), server 251/1 (seed de tempo; ambos passam
+  com `--timeout 30000`), web 1131/1 (Toast), db 42/0, typecheck da raiz ok. Fora: bloquear o agente ao
+  estourar, orçamento por org/time, custo por modelo/canal/tarefa, datas livres na web (a API aceita),
+  realtime e notificação de alerta, item na paleta de comandos. Não verificado no navegador.
+- Conflito provável do #14: uma linha por língua no `i18n/index.ts` e uma no `styles.css` (como #9–#13),
+  `router.tsx` (rota nova, como #11–#13), `Sidebar.tsx` (prop nova perto de `pendingTasks` e item na seção
+  Trabalho, onde o #13 põe "Meu dia"), `AppLayout.tsx` (consulta de custos; o #11 também mexe),
+  `chat/api.ts` (fim da interface e do `fetchApi`), `engine/src/index.ts` (exports no fim),
+  `db/src/schema.ts` (colunas e CHECKs em `agents`) e `apps/server/src/app.ts`: as rotas novas entram logo
+  depois do `DELETE` de objetivo, cujas linhas o #5 muda (`agent.goal.updated`). Nenhum PR aberto registra
+  migração nova, então 0045 deve seguir livre.
+- GUI-31 (In Review, sessão 9 de 17/12): PR #15, branch `claude/gui-31-busca-semantica`. Spec
+  `docs/specs/passo-12/15-busca-semantica.md` (A1–A10). Embeddings: interface `Embedder` em `packages/providers`
+  (`embeddings.ts`); padrão `hash-ngram-v1:256`, local e determinístico (palavras + trigramas sem acento,
+  feature hashing, L2), lexical-difuso (acento, flexão e cognatos; não traduz); opcional endpoint compatível com
+  OpenAI (`EMBEDDINGS_URL` + `EMBEDDINGS_MODEL`, `EMBEDDINGS_API_KEY` opcional; pede `dimensions: 256`, trunca e
+  renormaliza modelo Matryoshka). Custo: local ~µs de CPU por trecho; 1 KB por vetor + texto (≤ 1000) + HNSW.
+  Dependência nova `@electric-sql/pglite-pgvector@0.0.17` (oficial da Electric, peer exato do pglite 0.5.16) em
+  `packages/db`: `createTestDb` carrega o pgvector 0.8.7. Migração **0046_semantic_index** (0045 é do #14),
+  journal à mão (idx 45, `when` 1797500000000), sem snapshot: extensão `vector`, `semantic_chunks`
+  (`org_id`, `source_kind` message/run_summary/rule/agent_memory/team_memory, `source_id`, `chunk`,
+  `channel_id`/`agent_id`/`team_id`, `content`, `content_hash`, `embedder`, `embedding vector(256)`), HNSW
+  `vector_cosine_ops` + btree. Engine `semantic.ts`: `syncSemanticIndex` incremental e idempotente (imutáveis
+  por anti-join, mutáveis por hash; roda no `maintenanceTick`, lote 500, e antes de cada busca, lote 100) e
+  `semanticSearch` (`hnsw.iterative_scan = relaxed_order`, um resultado por fonte, `score ≥ 0,12`). Permissão:
+  pessoa vê regras/memórias da org e mensagens/resumos só de canais em que está; agente vê só o canal da run,
+  as próprias regras/memória e a memória dos próprios times. Ferramenta `recall` no gateway (toda run; até 8
+  itens, trecho ≤ 300, JSON ≤ 2000; nada entra no prompt). Rota `GET /orgs/:orgId/search/semantic?q=&limit=&kinds=`
+  (400 `invalid_query`, 403 fora da org, 503 `embeddings_unavailable`). Testes novos: db 2, providers 6, engine 8
+  (`semantic.test.ts`, `semantic-recall.test.ts`), server 2 (`semantic-search.test.ts`); 4 listas exatas de
+  ferramentas em `gateway.test.ts` ganharam `recall`. Db 44/0, providers 7/0, engine 375/1 (A7 de tempo),
+  server 249/2 (seed de tempo e `MachineHub > A8: offline falha…`, que estourou 5 s até isolado, código não
+  tocado e `createTestDb` com o mesmo tempo da base; os três passam com `--timeout 30000`), typecheck da raiz ok.
+  Fora: interface web (a paleta do #11 é o lugar), `agent_records`, passos de ferramenta, mensagens só de
+  tarefa, limpeza de linhas de embedder antigo, reindexação por rota. Não validado: Postgres real com a imagem
+  pgvector (só PGlite) e Ollama de verdade (só `fetch` falso).
+- Conflito provável do #15: `drizzle/meta/_journal.json` com o #14 (ao integrar, a entrada 0046 vira idx 46;
+  integrar o #14 antes, porque banco que aplicou a 0046 pularia a 0045), `db/src/schema.ts` (fim do arquivo; o
+  #14 mexe em `agents`), `engine/src/index.ts` (exports no fim), `apps/server/src/app.ts` (imports, parâmetros
+  de `createApp` e a rota antes de `POST /questions/:id/answer`; o `/search` do #11 é outro caminho),
+  `gateway.ts`/`gateway.test.ts` (união `ToolDef` e listas exatas), `routines.ts` (`maintenanceTick`),
+  `apps/server/src/index.ts`, `.env.example`, `bun.lock` e os `package.json` de db e engine.
+- GUI-32 (In Review, sessão 9 de 17/12): PR #16, branch `claude/gui-32-pwa`. Spec
+  `docs/specs/passo-12/16-pwa-completa.md` (A1–A12). Web: manifest completo (`src/pwa/manifest.ts`, `id`,
+  `scope`, cores, ícones PNG 192/512/maskable gerados por `scripts/gen-icons.py`), `checkDist` reprova o build
+  sem manifest, ícone, maskable ou handlers do SW (substitui a categoria PWA do Lighthouse, que saiu na v12).
+  Service worker próprio (`injectManifest`, `src/sw.ts` só cola, lógica em `src/sw/`): precache versionado,
+  navegação → shell, NetworkFirst em lista fechada de GETs (`ay-api-v1`, 200 entradas, nunca `/api/auth`),
+  `push` monta a notificação no idioma do payload e `notificationclick` foca/navega ou abre janela (outra origem
+  vira `/`). Sessão sem rede (`pwa/offline.ts`: usuário lembrado só em falha de rede, troca de usuário ou sessão
+  nula limpa cache e lembrado), `QueryClient` `offlineFirst` e faixa offline. Migração **0047_push_subscriptions**
+  (`push_subscriptions` por dispositivo com 4 preferências; `push_dispatches` para envio único), journal à mão
+  (idx 45, `when` 1797600000000), sem snapshot. Servidor: Web Push só com `node:crypto` (aes128gcm RFC 8291,
+  JWT VAPID RFC 8292, vetor da RFC no teste), `bun run push:vapid`, rotas `/api/push/config` e
+  `/api/orgs/:orgId/push/{subscription,test}` com lista anti-SSRF (FCM, Mozilla, WNS, Apple +
+  `PUSH_EXTRA_HOSTS`), despachante no barramento (aprovação pendente, pergunta pendente, `task_blocked` e
+  `task_done`; destinatários = subconjunto de quem pode decidir/ver, regras do gateway; preferências por
+  dispositivo; sem "Mostrar detalhes" não leva agente nem título; `push_dispatches` evita repetição; 404/410
+  apaga a inscrição). Sem as três `VAPID_*` tudo desliga limpo (config `enabled: false`, rotas 503
+  `push_disabled`, despachante não assina; config parcial só avisa no log). Configurações → Notificações (grupo
+  Pessoal, `?tab=notifications`): estados sem suporte (dica de instalar no iPhone), desligado no servidor e
+  permissão negada; ativar/desativar o dispositivo, interruptor por tipo, enviar teste e "Instalar o app" via
+  `beforeinstallprompt` (`push/install.ts`, ligado em `main.tsx`). Textos em `i18n/passo12pwa.ts`. Testes novos:
+  server 26 (`push/`), web 55 (`sw/`, `pwa/`, `push/`) + casos no `checkDist.test.ts`, db 4 (`push.test.ts`);
+  quatro testes de Configurações que fixavam cinco abas foram ajustados. Web 1192/1 (Toast), build ok
+  (`check-dist: ok`), server 274/1 (seed de tempo), db 46/0, typecheck da raiz ok. Fora: DM e prazos, horário
+  de silêncio, ações na notificação, badge, screenshots no manifest, botão "Sair", retentativa de envio,
+  `pushsubscriptionchange`, sincronizar mutações offline. Não validado: Lighthouse real e push real em
+  navegador (sem Chromium aqui).
+- Conflito provável do #16: `drizzle/meta/_journal.json` com #14 e #15 (0047 também entrou como idx 45; ao
+  integrar vira idx 47, depois do #14 e do #15), `db/src/schema.ts` (fim do arquivo), uma linha por língua no
+  `i18n/index.ts`, `apps/server/src/app.ts` (parâmetro `push` de `createApp` e registro das rotas),
+  `apps/server/src/index.ts` e `.env.example` (como #15), `SettingsPage.tsx` (aba nova no grupo Pessoal),
+  `AppLayout.tsx` (faixa offline; #11 e #14 também mexem), `main.tsx`, `settings.css`, `shell.css`,
+  `vite.config.ts` e `index.html`. "Meu dia" (#13) não está nesta base: o toque leva a canal ou tarefa.
+- Sessão 8 trabalhou com subagentes para poupar contexto (um por issue); bom padrão para as próximas.
+
+- GUI-36 (sessão 10 de 17/12): branch `claude/gui-36-e2e-ci` (a partir da `claude/eager-tesla-ab5qmm`). Spec
+  `docs/specs/passo-12/17-e2e-ci.md` (A1–A15). Portas: a config do Playwright (`e2e/lib/config.ts` +
+  `e2e/lib/ports.ts`) usa `E2E_API_PORT`/`E2E_WEB_PORT` ou pega portas livres e as passa à pilha; o Vite lê
+  `WEB_PORT` (com `strictPort`) e `API_PROXY_TARGET` (`apps/web/src/devServer.ts`); a API aceita `WEB_ORIGIN` nas
+  origens confiáveis (`trustedOriginsFor` em `apps/server/src/env.ts`; `localhost:5173` continua). Runner falso: a
+  pilha compila o runner Go e o sobe com `CLAUDE_BIN=e2e/fake-runner/fake-claude.ts`, que fala `stream-json` e
+  decide por marcadores (`[e2e:responder|aprovar|falhar-uma-vez:<id>]`; aprovação pela ferramenta `permission`
+  da ponte MCP, retomada pelo estado da sessão; falha com `result` de erro não retentável na 1ª vez);
+  `E2E_RUNNER=0` desliga. Specs novas (textos do i18n real via `e2e/i18n.ts`): tema (A9), rotinas (A10), arquivos
+  (A11), resposta do agente (A12), aprovação (A13), "Tentar de novo" (A14), regressão visual de login, canal e
+  Aparência em claro/escuro × desktop/celular (A15, projetos `visual-desktop`/`visual-celular`, só com
+  `E2E_VISUAL=1`). Config: `screenshot: only-on-failure`, `trace: retain-on-failure`, relatório HTML + `github` no
+  CI. CI novo `.github/workflows/ci.yml`: `check` (lint de `e2e/` bloqueante, `bun run lint` informativo,
+  `bun run typecheck` com `tsc -p e2e`, `bun run test`) e `e2e` (serviço `pgvector/pgvector:pg17`,
+  `bunx playwright install --with-deps chromium`, Go, `bun run e2e`; em falha sobe `e2e/playwright-report` e
+  `e2e/test-results`); visual liga sozinho quando existir `e2e/visual/__screenshots__/`, e o `workflow_dispatch`
+  com `update_snapshots` gera as referências como artefato. Raiz: `lint`/`format` incluem `e2e`, `test` roda
+  `bun test ./e2e/lib` e `bun e2e/maybe-run.ts` (Playwright só com `E2E=1`), `test:e2e` novo, `--trace off` saiu do
+  `e2e`. `THEME_STORAGE_KEY` exportada em `apps/web/src/lib/theme.ts`. Verde aqui: `e2e/lib` 25/0 (portas, config,
+  workflow, CLI falso contra ponte MCP falsa), web 1122/1 (Toast de tempo; 3/0 isolado com `--timeout 30000`),
+  server 249/1 (seed de tempo; passa isolado), engine 367/1 (A7 de tempo; passa isolado), db 42/0, ui 31/0,
+  Go ok, `bun run typecheck` ok, `bunx biome check e2e` ok, `playwright test --list` lista 13 testes (25 com
+  `E2E_VISUAL=1`), Vite smoke em `WEB_PORT=41999` com proxy seguindo `API_PROXY_TARGET`, runner compilado e
+  iniciado com o CLI falso. Nenhum pacote novo.
+- Não verificado aqui (sem Chromium, download bloqueado, e sem servidor Postgres): A9–A15 nunca rodaram; os
+  seletores vieram dos testes unitários e do código, não de tela observada. O CLI falso não rodou contra o runner e
+  a API reais (só contra a ponte MCP falsa); suposições a confirmar no 1º CI: o gateway devolve
+  `approval_pending` para `Bash` com `dangerouslyDisableSandbox` e libera a mesma chamada após "Aprovar"; a
+  retomada chega com `--resume`; `result` com `is_error` vira falha `unknown` sem retentativa e mostra
+  "Tentar de novo". Workflow do GitHub não executado (sem push). Referências visuais não geradas (esperar a GUI-35).
+- Achados: (a) `bun run lint` segue vermelho por dívida antiga (~36 arquivos de `apps/` fora do formato e a ordem
+  dos imports de `apps/server/src/index.ts`): por isso o lint completo é informativo no CI; vale issue para zerar e
+  torná-lo bloqueante. (b) As três falhas de tempo conhecidas (Toast, seed do servidor, A7 do engine) deixam o
+  job `check` vermelho em máquina lenta até o PR #1 entrar e o seed ganhar correção (ainda sem issue). (c) Com o
+  runner ligado, a tarefa do A4 vai para o primeiro agente e o CLI falso responde a ela; se a coluna mudar rápido,
+  o A4 pode oscilar. (d) Ao integrar: o PR #3 (GUI-14) traz `e2e/browser/*.ts`, que passam a entrar no lint e no
+  `tsc -p e2e` (formatar ou excluir) e conflita no `e2e/README.md`; o PR #16 toca `vite.config.ts`, `env.ts` e
+  `index.ts` perto destas mudanças; o PR #5 traz um spec E2E novo que já cabe na config.
+- Conflito provável da GUI-36: `e2e/README.md` (#3), `apps/web/vite.config.ts`, `apps/server/src/env.ts` e
+  `apps/server/src/index.ts` (#16; #5 e #15 também mexem no `index.ts`), `package.json` (scripts) e `.gitignore`.
+
+Próxima: a fila do Linear terminou (GUI-36 era a última). Próximo passo é do dono: revisar e fazer merge dos PRs
+#11 a #17 em ordem (as migrações 0045 → 0046 → 0047 exigem #14 → #15 → #16), seguindo os conflitos anotados
+acima. Candidatos a issue nova: tornar `bun run lint` bloqueante (zerar a dívida de
+formatação), seed do servidor lento (`seed cria a org…`), gerar as referências visuais depois da GUI-35 e validar
+no 1º CI o caminho do runner falso (aprovação e "Tentar de novo").
+Lembrete: a branch de cada issue sai da `claude/eager-tesla-ab5qmm`. Em 17/12/2026 o dono fez merge dos PRs #1 a #4
+nela (GUI-16, 13, 14 e 33); os PRs #5 a #17 seguem abertos.
 Container novo: rodar `bun install` antes dos testes. Não rodar `biome check --write` em arquivos inteiros:
 reformata milhares de linhas antigas (ruído no diff).
-O Toast da web segue falhando por tempo na base até o PR #1 entrar.
 
 Teste lento novo: server `seed cria a org com o fuso de SEED_TIMEZONE…` estoura 5 s neste container,
 até isolado (passa com `--timeout 30000`). Mesmo tipo de problema da GUI-16; ainda sem issue.
