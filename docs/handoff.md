@@ -121,10 +121,17 @@ Feito nesta sessão:
   (`gateway/url-guard.ts`): host não citado pela pessoa vira `risk = 'high'` com aviso no `reason`. Spec
   `docs/specs/passo-11/05-anti-url.md`. Continua aberto: validar com modelo e runner reais (sem chave aqui).
 
-Próxima: GUI-14 (verificar o navegador interno de ponta a ponta, com captura de tela). O container tem
-Docker, `psql`, Postgres 16 em `/usr/lib/postgresql/16`, Go e Chromium/Playwright. Falta conferir se
-dá para abrir uma sessão de navegador sem modelo (ex.: aprovação manual de `browser_navigate`).
-Depois seguir a ordem acima a partir de GUI-33.
+- GUI-14 (In Review): PR #3, branch `claude/gui-14-navegador-interno`. Verificado de ponta a ponta:
+  servidor, runner, Chromium real e painel Tela. Roteiro `bun e2e/browser/verify.ts` (CLI falso no lugar do
+  Claude, página em 127.0.0.1, aprovação pela web). Capturas em `docs/verificacao/gui-14/`. Spec
+  `docs/specs/passo-10/06-verificacao-ponta-a-ponta.md`. Runner ganhou `RUNNER_DEV_BROWSER_LOOPBACK=1`
+  (só dev) e o proxy anti-SSRF deixou de liberar rede privada por DNS quando o loopback está liberado.
+  Achados: (a) barra de endereço corta a URL no painel embutido (largura); (b) "Assumir controle" já abre
+  a tela cheia, e o controle continua após recarregar a página; (c) o driver fixado (playwright 1.57.0)
+  espera o Chromium 1200 e o `browser-install` baixa de CDNs bloqueadas aqui. Página pública pela
+  internet não foi testada (rede do ambiente). Go 61 s verde com `BROWSER_E2E=1`.
+
+Próxima: GUI-33 e depois seguir a ordem acima.
 
 Teste lento novo: server `seed cria a org com o fuso de SEED_TIMEZONE…` estoura 5 s neste container,
 até isolado (passa com `--timeout 30000`). Mesmo tipo de problema da GUI-16; ainda sem issue.
