@@ -210,12 +210,115 @@ Feito nesta sessão:
   web 1133/1 (Toast). Fora: pausar/retomar agente (não existe no produto), aprovar direto pela paleta
   (decisão: o cartão com risco continua sendo o lugar), link para uma mensagem, acento-insensível, busca
   semântica (GUI-31). Não verificado no navegador.
+- GUI-27 (In Review, sessão 9 de 17/12): PR #12, branch `claude/gui-27-onboarding-templates`. Spec
+  `docs/specs/passo-12/12-onboarding-e-templates.md` (A1–A13). Só web (servidor e engine sem mudança).
+  Catálogo bilíngue `apps/web/src/onboarding/templates.ts` (Dev, Conteúdo e redes, Atendimento, Pessoal):
+  instruções, ferramentas nativas, regras e objetivos; o conteúdo segue a língua da interface na escolha;
+  nenhum template pede segredo (teste); handle único (`dev_2`…). `TemplatePickerModal`: escolher → revisar e
+  criar (3 passos com o botão "Começar com um template"), tudo editável; "Começar do zero" abre o assistente
+  antigo (intocado); `?new=template`. Cria pelas rotas existentes (`POST /agents` com `tools`, depois uma regra
+  e um objetivo por vez); não atômico: falha parcial avisa a contagem, `handle_taken` fica na revisão.
+  `FirstUseGuide` na página Agentes (4 paradas: agente, @ no canal, tarefa, aprovação), visível enquanto a org
+  não tem tarefas, dispensável por org (`localStorage`); o bot do workspace não conta como agente criado.
+  Estados vazios: agentes (template primeiro), canal ("Como funciona aqui"), quadro de tarefas sem filtro
+  (`TaskBoard.emptyHint`; o teste antigo das 4 colunas vazias mudou). Textos em `i18n/passo12onboarding.ts`,
+  estilos em `onboarding.css`. Web 1137/1 (Toast). Fora: template de time, avatar/modelo/time no fluxo de
+  template, skills/MCPs/conectores nos templates, progresso do guia além da parada 1. E2E não escrito: o
+  Chromium não baixa aqui. Não verificado no navegador.
+- GUI-28 (In Review, sessão 9 de 17/12): PR #13, branch `claude/gui-28-meu-dia`. Spec
+  `docs/specs/passo-12/13-meu-dia.md` (A1–A11). Servidor: `apps/server/src/my-day.ts` (`loadMyDay`) +
+  `GET /orgs/:orgId/my-day?scope=me|team`. Escopo `me` = agentes com `owner_member_id` da pessoa (owner leva
+  também os sem dono); `team` = todos, só owner (membro recebe 403 `not_owner`; scope inválido 400).
+  Visibilidade vence escopo: pergunta só para quem pode responder (canal ou tarefa), aprovação só para quem
+  pode decidir (subconjunto da regra de `decideApproval`), tarefa por `canMemberSeeTask`, run falha só para
+  membro do canal. Seções: objetivos ativos com risco (`blocked` se o agente tem impedimento visível,
+  `stalled` se < 100% e parado há > 72 h, senão `on_track`), impedimentos (pergunta aberta, tarefa
+  `blocked`, run de conversa `failed` em 7 dias), aprovações pendentes não expiradas, entregas (tarefas
+  `done` em 7 dias, máx. 10). Web: `/my-day` (`MyDayPage.tsx`), item "Meu dia" no topo da seção Trabalho,
+  `ApprovalCard`/`QuestionCard` reaproveitados, "Tentar de novo" (`retryRun`), "Responder ao impedimento"
+  (`commentTask`, que já reabre a tarefa), troca Eu/Time só para owner, revalidação por `isMyDayEvent`
+  em `useTeamRealtime` (task/run/approval/question/agent.*), textos em `i18n/passo12myday.ts`, estilos em
+  `myday.css`. Server 6 testes novos (`my-day.test.ts`), web 6 (`passo12.myDay.test.tsx`).
+  Server 254/1 (seed de tempo; passa com `--timeout 30000`), web 1125/1 (Toast); engine sem mudança. Fora: virar a tela inicial (E2E depende de
+  `/` → canal; fica para a GUI-36), contador na lateral, reexecutar tarefa bloqueada por `run_failed` (PR #4).
+  Limitação: o owner no time só recebe em tempo real os eventos de canais/tarefas que ele vê (e
+  `agent.activity`, que vai à org toda). Não verificado no navegador.
+- Conflito provável do #13: uma linha por língua no `i18n/index.ts` (como #9, #10, #11, #12), `router.tsx`
+  (rota nova, como #11/#12), `Sidebar.tsx`, `chat/api.ts`/`types.ts`/`fakes.ts` (perto de `runLog`, como #11),
+  `useTeamRealtime.ts` (GUI-29/#5 também mexe na revalidação de objetivos; o #5 troca `agent.updated` por
+  `agent.goal.updated` nas rotas de objetivo: somar `agent.goal.updated` a `isMyDayEvent` no merge) e
+  `styles.css` (uma linha, como #12). O #11 tem `GET /approvals/pending` com regra parecida à de `my-day.ts`.
 - Conflito esperado entre PRs: #9 e #10 só se cruzam em `apps/web/src/i18n/index.ts` (registro de textos); #10 e #4
   tocam o tipo do log (`transcript`). #11 também põe uma linha por língua no `i18n/index.ts` e mexe em
   `AppLayout.tsx`, `TasksPage.tsx`, `router.tsx` e `chat/api.ts`/`fakes.ts` (perto do `runLog`).
+  #12 também põe uma linha por língua no `i18n/index.ts`, uma linha no `styles.css`, e mexe em `router.tsx`
+  (`new=template` na rota `/agents`), `TasksPage.tsx` (só a prop `emptyHint` do `TaskBoard`), `chat/api.ts`
+  (`AgentInput.tools`) e `ChannelPage.tsx` (`ChannelEmpty`).
+- GUI-30 (In Review, sessão 9 de 17/12): PR #14, branch `claude/gui-30-custo-orcamento`. Spec
+  `docs/specs/passo-12/14-custo-e-orcamento.md` (A1–A12). Constatação: não havia orçamento nem reserva no
+  caminho do modelo (o `gateway/` é de ferramentas); a fonte única é `usage_records`, que `insertUsage`
+  (`execute-run.ts`) grava por evento `usage` (USD, sem câmbio). Engine `packages/engine/src/costs.ts`:
+  `loadCostReport` (totais, por agente, por time, por dia no fuso da org; períodos `month|last_month|7d|30d`
+  ou `from`/`to` até 366 dias), `projectMonthlySpend` (gasto do mês ÷ dia do mês × dias do mês),
+  `budgetStatus` (`over` > `warning` ≥ limiar > `projected` ≥ orçamento > `ok`; sem orçamento `none`) e
+  `setAgentBudget`. Migração **0045_agent_budget** (`agents.monthly_budget_usd` nulo, > 0 e ≤ 1.000.000;
+  `agents.budget_alert_percent` 1–100, padrão 80), journal à mão, sem snapshot. Servidor:
+  `GET /orgs/:orgId/costs?period=&from=&to=` (membro vê só agentes com `owner_member_id` dele, sem o uso sem
+  agente; owner vê tudo; 400 `invalid_range`) e `PATCH /agents/:agentId/budget` (`requireAgentManager`,
+  400 `invalid_body`/`invalid_budget`). Times somam só agentes visíveis; agente em dois times conta nos dois;
+  sem time vai em "Sem time". Web: rota `/costs` (`costs/CostsPage.tsx`, `model.ts`, `types.ts`), item
+  "Custos" na seção Trabalho com contador âmbar de alertas (`costAlerts`, consulta do mês em `AppLayout`),
+  aviso no topo da página, resumo, gráfico por dia em barras CSS com resumo em texto e "Mostrar como
+  tabela", barras por agente e por time com valor e % escritos, tabela de orçamento com medidor (projeção
+  tracejada, marca do limiar), etiqueta com ícone + rótulo e diálogo de edição. `ChatApi.costs?` e
+  `setAgentBudget?` opcionais (fakes sem mudança). Alerta só na interface, recarga a cada 60 s e no foco
+  (sem evento realtime). Textos em `i18n/passo12costs.ts`, estilos em `costs.css`. Testes novos: engine 8
+  (`costs.test.ts`, A1 pelo `executeRun` com cérebro falso), server 3 (`costs.test.ts`), web 12
+  (`costs/passo12.costs.test.tsx`). Engine 375/1 (A7 de tempo), server 251/1 (seed de tempo; ambos passam
+  com `--timeout 30000`), web 1131/1 (Toast), db 42/0, typecheck da raiz ok. Fora: bloquear o agente ao
+  estourar, orçamento por org/time, custo por modelo/canal/tarefa, datas livres na web (a API aceita),
+  realtime e notificação de alerta, item na paleta de comandos. Não verificado no navegador.
+- Conflito provável do #14: uma linha por língua no `i18n/index.ts` e uma no `styles.css` (como #9–#13),
+  `router.tsx` (rota nova, como #11–#13), `Sidebar.tsx` (prop nova perto de `pendingTasks` e item na seção
+  Trabalho, onde o #13 põe "Meu dia"), `AppLayout.tsx` (consulta de custos; o #11 também mexe),
+  `chat/api.ts` (fim da interface e do `fetchApi`), `engine/src/index.ts` (exports no fim),
+  `db/src/schema.ts` (colunas e CHECKs em `agents`) e `apps/server/src/app.ts`: as rotas novas entram logo
+  depois do `DELETE` de objetivo, cujas linhas o #5 muda (`agent.goal.updated`). Nenhum PR aberto registra
+  migração nova, então 0045 deve seguir livre.
+- GUI-31 (In Review, sessão 9 de 17/12): PR #15, branch `claude/gui-31-busca-semantica`. Spec
+  `docs/specs/passo-12/15-busca-semantica.md` (A1–A10). Embeddings: interface `Embedder` em `packages/providers`
+  (`embeddings.ts`); padrão `hash-ngram-v1:256`, local e determinístico (palavras + trigramas sem acento,
+  feature hashing, L2), lexical-difuso (acento, flexão e cognatos; não traduz); opcional endpoint compatível com
+  OpenAI (`EMBEDDINGS_URL` + `EMBEDDINGS_MODEL`, `EMBEDDINGS_API_KEY` opcional; pede `dimensions: 256`, trunca e
+  renormaliza modelo Matryoshka). Custo: local ~µs de CPU por trecho; 1 KB por vetor + texto (≤ 1000) + HNSW.
+  Dependência nova `@electric-sql/pglite-pgvector@0.0.17` (oficial da Electric, peer exato do pglite 0.5.16) em
+  `packages/db`: `createTestDb` carrega o pgvector 0.8.7. Migração **0046_semantic_index** (0045 é do #14),
+  journal à mão (idx 45, `when` 1797500000000), sem snapshot: extensão `vector`, `semantic_chunks`
+  (`org_id`, `source_kind` message/run_summary/rule/agent_memory/team_memory, `source_id`, `chunk`,
+  `channel_id`/`agent_id`/`team_id`, `content`, `content_hash`, `embedder`, `embedding vector(256)`), HNSW
+  `vector_cosine_ops` + btree. Engine `semantic.ts`: `syncSemanticIndex` incremental e idempotente (imutáveis
+  por anti-join, mutáveis por hash; roda no `maintenanceTick`, lote 500, e antes de cada busca, lote 100) e
+  `semanticSearch` (`hnsw.iterative_scan = relaxed_order`, um resultado por fonte, `score ≥ 0,12`). Permissão:
+  pessoa vê regras/memórias da org e mensagens/resumos só de canais em que está; agente vê só o canal da run,
+  as próprias regras/memória e a memória dos próprios times. Ferramenta `recall` no gateway (toda run; até 8
+  itens, trecho ≤ 300, JSON ≤ 2000; nada entra no prompt). Rota `GET /orgs/:orgId/search/semantic?q=&limit=&kinds=`
+  (400 `invalid_query`, 403 fora da org, 503 `embeddings_unavailable`). Testes novos: db 2, providers 6, engine 8
+  (`semantic.test.ts`, `semantic-recall.test.ts`), server 2 (`semantic-search.test.ts`); 4 listas exatas de
+  ferramentas em `gateway.test.ts` ganharam `recall`. Db 44/0, providers 7/0, engine 375/1 (A7 de tempo),
+  server 249/2 (seed de tempo e `MachineHub > A8: offline falha…`, que estourou 5 s até isolado, código não
+  tocado e `createTestDb` com o mesmo tempo da base; os três passam com `--timeout 30000`), typecheck da raiz ok.
+  Fora: interface web (a paleta do #11 é o lugar), `agent_records`, passos de ferramenta, mensagens só de
+  tarefa, limpeza de linhas de embedder antigo, reindexação por rota. Não validado: Postgres real com a imagem
+  pgvector (só PGlite) e Ollama de verdade (só `fetch` falso).
+- Conflito provável do #15: `drizzle/meta/_journal.json` com o #14 (ao integrar, a entrada 0046 vira idx 46;
+  integrar o #14 antes, porque banco que aplicou a 0046 pularia a 0045), `db/src/schema.ts` (fim do arquivo; o
+  #14 mexe em `agents`), `engine/src/index.ts` (exports no fim), `apps/server/src/app.ts` (imports, parâmetros
+  de `createApp` e a rota antes de `POST /questions/:id/answer`; o `/search` do #11 é outro caminho),
+  `gateway.ts`/`gateway.test.ts` (união `ToolDef` e listas exatas), `routines.ts` (`maintenanceTick`),
+  `apps/server/src/index.ts`, `.env.example`, `bun.lock` e os `package.json` de db e engine.
 - Sessão 8 trabalhou com subagentes para poupar contexto (um por issue); bom padrão para as próximas.
 
-Próxima: GUI-27 (onboarding e templates) e depois GUI-28, 30 a 32, 36.
+Próxima: GUI-32 (PWA completa) e depois GUI-36.
 GUI-36 (E2E: ligar ao CI e ao `bun run test`, cobrir mais fluxos e regressão visual) entrou em 17/12 com o
 rótulo `claude`; vai no fim da fila, depois da GUI-32.
 Lembrete: a branch de cada issue sai da `claude/eager-tesla-ab5qmm`, que não tem os PRs #1 a #6 (sem merge).
