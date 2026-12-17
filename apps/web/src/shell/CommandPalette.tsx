@@ -1,5 +1,6 @@
-import { type ReactNode, useId, useMemo, useState } from 'react';
+import { type ReactNode, useEffect, useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import type { SearchResultsDTO } from '../chat/api';
 import { Modal } from '../ui/Modal';
 
 export type PaletteKind =
@@ -67,6 +68,48 @@ export function filterItems(
   );
 }
 
+/** Resultados do servidor (GUI-26, R8) como itens da paleta. */
+export function paletteItemsFromSearch(
+  results: SearchResultsDTO,
+  ctx: { channelLabel: (channelId: string) => string },
+): PaletteItem[] {
+  return [
+    ...results.agents.map(
+      (a): PaletteItem => ({
+        id: a.id,
+        kind: 'agent',
+        label: a.name,
+        hint: `@${a.handle}`,
+        href: `/agents?tab=agents&id=${a.id}`,
+        ...(a.snippet ? { snippet: a.snippet } : {}),
+      }),
+    ),
+    ...results.tasks.map(
+      (tk): PaletteItem => ({
+        id: tk.id,
+        kind: 'task',
+        label: tk.title,
+        href: `/tasks?task=${tk.id}`,
+        ...(tk.snippet ? { snippet: tk.snippet } : {}),
+      }),
+    ),
+    ...results.messages.map(
+      (m): PaletteItem => ({
+        id: m.id,
+        kind: 'message',
+        label: m.snippet,
+        hint: `${ctx.channelLabel(m.channelId)} · ${m.author.name}`,
+        href: `/channels/${m.channelId}`,
+      }),
+    ),
+  ];
+}
+
+const keyOf = (i: PaletteItem) => `${i.kind}-${i.id}`;
+
+/** Debounce da busca no servidor (spec: 200 ms). */
+export const SEARCH_DELAY_MS = 200;
+
 const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** Envolve cada ocorrência do termo em `<mark>` (sem diferenciar maiúsculas; `#`/`@` iniciais ignorados). */
@@ -116,16 +159,50 @@ export function CommandPalette({
   items,
   onGo,
   onClose,
+  onSearch,
+  searchDelayMs = SEARCH_DELAY_MS,
 }: {
   items: PaletteItem[];
   onGo: (item: PaletteItem) => void;
   onClose: () => void;
+  /** Busca global no servidor; chamada com 2+ caracteres depois do debounce. */
+  onSearch?: (q: string) => Promise<PaletteItem[]>;
+  searchDelayMs?: number;
 }) {
   const { t } = useTranslation();
   const listId = useId();
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
-  const groups = useMemo(() => groupItems(filterItems(items, query)), [items, query]);
+  const term = query.trim();
+  const [remote, setRemote] = useState<{
+    q: string;
+    items: PaletteItem[];
+    failed: boolean;
+  } | null>(null);
+  useEffect(() => {
+    if (!onSearch || term.replace(/^[#@]/, '').length < 2) return;
+    let live = true;
+    const timer = setTimeout(() => {
+      onSearch(term).then(
+        (found) => live && setRemote({ q: term, items: found, failed: false }),
+        () => live && setRemote({ q: term, items: [], failed: true }),
+      );
+    }, searchDelayMs);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [onSearch, term, searchDelayMs]);
+  // resposta de outra consulta é descartada (só vale a do termo atual)
+  const current = remote && remote.q === term ? remote : null;
+  const searching =
+    !!onSearch && term.replace(/^[#@]/, '').length >= 2 && !current;
+  const groups = useMemo(() => {
+    const local = filterItems(items, query);
+    const seen = new Set(local.map(keyOf));
+    const extra = (current?.items ?? []).filter((i) => !seen.has(keyOf(i)));
+    return groupItems([...local, ...extra]);
+  }, [items, query, current]);
   const shown = groups.flatMap((g) => g.items);
   const index = Math.min(active, Math.max(0, shown.length - 1));
   const optionId = (i: number) => `${listId}-${i}`;
@@ -173,7 +250,7 @@ export function CommandPalette({
         role="listbox"
         aria-label={t('searchTitle')}
       >
-        {shown.length === 0 && (
+        {shown.length === 0 && !searching && (
           <div className="ay-palette-empty">{t('searchEmpty')}</div>
         )}
         {groups.map((g) => (
@@ -226,6 +303,14 @@ export function CommandPalette({
           </div>
         ))}
       </div>
+      {searching && (
+        <div className="ay-palette-note">{t('paletteSearching')}</div>
+      )}
+      {current?.failed && (
+        <div className="ay-palette-note" role="alert">
+          {t('paletteSearchFailed')}
+        </div>
+      )}
     </Modal>
   );
 }

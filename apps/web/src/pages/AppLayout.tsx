@@ -6,7 +6,7 @@ import {
   useRouter,
   useRouterState,
 } from '@tanstack/react-router';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { avatarConfig } from '../chat/avatar';
 import { applyDmLive, channelEntries, dmEntries } from '../chat/dm';
@@ -23,6 +23,7 @@ import {
   CommandPalette,
   goPalette,
   type PaletteItem,
+  paletteItemsFromSearch,
 } from '../shell/CommandPalette';
 import { paletteCommands } from '../shell/paletteCommands';
 import { presenceFromAgents, trackRuns } from '../shell/presence';
@@ -251,6 +252,18 @@ function Layout() {
       href: `/tasks?task=${tk.id}`,
     })),
   ];
+  const channelList = channels.data;
+  const searchPalette = useCallback(
+    async (q: string) =>
+      paletteItemsFromSearch(await api.search(orgId, q), {
+        channelLabel: (id) => {
+          const c = channelList?.find((x) => x.id === id);
+          if (!c) return '';
+          return c.kind === 'dm' ? (c.dmWith?.name ?? '') : `#${c.name}`;
+        },
+      }),
+    [api, orgId, channelList],
+  );
   const createChannel = async (name: string) => {
     const channel = await api.createChannel(orgId, { name });
     applyTeamEvent(qc, orgId, { type: 'channel.created', channel });
@@ -348,6 +361,7 @@ function Layout() {
       {palette && (
         <CommandPalette
           items={items}
+          onSearch={searchPalette}
           onClose={() => setPalette(false)}
           onGo={(it) => {
             setPalette(false);

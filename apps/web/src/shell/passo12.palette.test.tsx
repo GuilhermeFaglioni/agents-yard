@@ -238,6 +238,8 @@ describe('busca no servidor (A8)', () => {
     expect(
       screen.getByRole('option', { name: /Ajustar rodapé/ }).textContent,
     ).toContain('antes do deploy');
+    // tarefas do servidor (t9, t1) vêm antes de Mensagens
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
     fireEvent.keyDown(input, { key: 'ArrowDown' });
     fireEvent.keyDown(input, { key: 'Enter' });
     expect(navigate).toHaveBeenLastCalledWith('/channels/c1');
