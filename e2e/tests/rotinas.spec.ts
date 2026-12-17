@@ -33,12 +33,16 @@ test('A10: o assistente cria uma rotina diária, que aparece na lista e pode ser
   const table = page.getByRole('table', { name: t('routinesTitle') });
   const row = table.getByRole('row').filter({ hasText: name });
   await expect(row).toBeVisible();
-  await expect(row.getByText(t('routineStatusActive'), { exact: true })).toBeVisible();
+  await expect(
+    row.getByText(t('routineStatusActive'), { exact: true }),
+  ).toBeVisible();
 
   await row
     .getByRole('button', { name: t('routinePauseAria', { name }) })
     .click();
-  await expect(row.getByText(t('routineStatusPaused'), { exact: true })).toBeVisible();
+  await expect(
+    row.getByText(t('routineStatusPaused'), { exact: true }),
+  ).toBeVisible();
   await expect(
     row.getByRole('button', { name: t('routineRunAria', { name }) }),
   ).toBeDisabled();
@@ -46,5 +50,7 @@ test('A10: o assistente cria uma rotina diária, que aparece na lista e pode ser
   await row
     .getByRole('button', { name: t('routineResumeAria', { name }) })
     .click();
-  await expect(row.getByText(t('routineStatusActive'), { exact: true })).toBeVisible();
+  await expect(
+    row.getByText(t('routineStatusActive'), { exact: true }),
+  ).toBeVisible();
 });

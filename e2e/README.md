@@ -35,12 +35,12 @@ um aviso, para funcionar em máquinas sem navegador nem Postgres. `bun run test:
 Fala o mesmo `stream-json` do Claude Code e decide o turno por marcadores na mensagem (contrato em
 `e2e/fake-runner/plan.ts`, que os testes importam para montar a mensagem e a resposta esperada):
 
-| Marcador                     | O que o CLI falso faz                                                                       |
-| ---------------------------- | ------------------------------------------------------------------------------------------- |
-| `[e2e:responder:<id>]`       | responde `Resposta do agente falso: <id>`                                                   |
-| `[e2e:aprovar:<id>]`         | pede permissão de `Bash` (`echo e2e-<id>` fora do sandbox) pela ponte MCP; aprovado, confirma |
-| `[e2e:falhar-uma-vez:<id>]`  | a 1ª execução termina com erro não retentável; a 2ª (após "Tentar de novo") responde        |
-| sem marcador                 | `Resposta do agente falso.`                                                                 |
+| Marcador                    | O que o CLI falso faz                                                                         |
+| --------------------------- | --------------------------------------------------------------------------------------------- |
+| `[e2e:responder:<id>]`      | responde `Resposta do agente falso: <id>`                                                     |
+| `[e2e:aprovar:<id>]`        | pede permissão de `Bash` (`echo e2e-<id>` fora do sandbox) pela ponte MCP; aprovado, confirma |
+| `[e2e:falhar-uma-vez:<id>]` | a 1ª execução termina com erro não retentável; a 2ª (após "Tentar de novo") responde          |
+| sem marcador                | `Resposta do agente falso.`                                                                   |
 
 Vale o último marcador do prompt. Na retomada (`--resume`) o marcador vem do estado da sessão em
 `e2e/.tmp/fake-claude`. Unitários em `e2e/lib/fake-claude.test.ts`.
@@ -54,15 +54,15 @@ use `docker compose up -d postgres` e aponte `E2E_DATABASE_URL`.
 
 ### Variáveis
 
-| Variável                        | Efeito                                                                                                                    |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `E2E_DATABASE_URL`              | usa este Postgres em vez do temporário. **Ele recebe migrações e dados de teste: use um banco vazio e descartável.**      |
-| `E2E_PG_PORT`                   | porta do Postgres temporário (padrão 54329)                                                                               |
-| `E2E_API_PORT` / `E2E_WEB_PORT` | portas da API e do web; sem elas, a config pega portas livres                                                             |
+| Variável                        | Efeito                                                                                                                   |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `E2E_DATABASE_URL`              | usa este Postgres em vez do temporário. **Ele recebe migrações e dados de teste: use um banco vazio e descartável.**     |
+| `E2E_PG_PORT`                   | porta do Postgres temporário (padrão 54329)                                                                              |
+| `E2E_API_PORT` / `E2E_WEB_PORT` | portas da API e do web; sem elas, a config pega portas livres                                                            |
 | `E2E_RUNNER=0`                  | não sobe o runner: o agente fica offline e os testes de resposta, aprovação, "Tentar de novo" e arquivos são pulados     |
-| `E2E_VISUAL=1`                  | inclui os projetos de regressão visual (`visual-desktop`, `visual-celular`)                                               |
-| `E2E_PASSWORD`                  | senha do usuário seed (padrão `e2e-password-123`)                                                                         |
-| `E2E_CHROMIUM_PATH`             | executável do Chromium; sem ele vale o do Playwright                                                                      |
+| `E2E_VISUAL=1`                  | inclui os projetos de regressão visual (`visual-desktop`, `visual-celular`)                                              |
+| `E2E_PASSWORD`                  | senha do usuário seed (padrão `e2e-password-123`)                                                                        |
+| `E2E_CHROMIUM_PATH`             | executável do Chromium; sem ele vale o do Playwright                                                                     |
 | `E2E_REUSE_STACK=1`             | reaproveita uma pilha já de pé (`bun e2e/stack.ts` noutro terminal); sem portas definidas, as duas pontas usam 3000/5173 |
 
 ## Falhas
