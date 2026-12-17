@@ -364,3 +364,15 @@ export {
   removeAgentGoal,
   updateAgentGoal,
 } from './agent-goals';
+export {
+  chunkMemory,
+  chunkMessage,
+  runRecallTool,
+  SEMANTIC_KINDS,
+  SEMANTIC_MIN_SCORE,
+  type SemanticResult,
+  type SemanticSourceKind,
+  type SemanticViewer,
+  semanticSearch,
+  syncSemanticIndex,
+} from './semantic';
