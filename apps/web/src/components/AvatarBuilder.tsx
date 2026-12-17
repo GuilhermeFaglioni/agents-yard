@@ -12,6 +12,7 @@ import {
   OUTFITS,
   randomAvatarConfig,
 } from '@agents-yard/ui';
+import { Dices } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../ui/Button';
@@ -87,7 +88,7 @@ export function AvatarBuilder({
     <div className="ay-builder">
       <div className="ay-qrow">
         <Button onClick={() => onChange(randomAvatarConfig(rand))}>
-          {t('avatarSurprise')}
+          <Dices size={14} aria-hidden="true" /> {t('avatarSurprise')}
         </Button>
         <Button
           variant="ghost"

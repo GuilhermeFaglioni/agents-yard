@@ -1,7 +1,7 @@
 /** Textos do passo 10 · fatia 04: navegador e desktop do agente (wireframe 11). */
 export const passo10 = {
   'pt-BR': {
-    agentPanelBrowser: 'Navegador e desktop',
+    agentPanelBrowser: 'Computador',
     bdLoadFailed:
       'Não foi possível carregar as configurações de navegador e desktop.',
     bdOwnerOnly:
@@ -206,7 +206,7 @@ export const passo10 = {
       'Captura do desktop visível só ao dono, a quem iniciou e ao controlador',
   },
   'en-US': {
-    agentPanelBrowser: 'Browser & desktop',
+    agentPanelBrowser: 'Computer',
     bdLoadFailed: 'Could not load the browser and desktop settings.',
     bdOwnerOnly:
       'Only the workspace owner turns the browser and desktop on or off.',

@@ -64,10 +64,10 @@ describe('R1/A1: quadro por status', () => {
     );
     expect(within(col('taskColDone')).getAllByRole('button')).toHaveLength(1);
   });
-  it('subtarefa mostra a trilha da mãe; mãe mostra ☰ feitas/total e "com impedimento"', () => {
+  it('subtarefa mostra a trilha da mãe; mãe mostra feitas/total das subtarefas e "com impedimento"', () => {
     render(wrap(<TaskBoard {...base} view="status" />));
     expect(screen.getByText('↳ Landing')).toBeTruthy();
-    expect(screen.getByText(/☰ 1\/3/)).toBeTruthy();
+    expect(screen.getByText(/· 1\/3/)).toBeTruthy();
     expect(screen.getByText(T('taskChildBlocked'))).toBeTruthy();
   });
   it('impedida mostra o motivo; verificando é um selo do cartão em revisão', () => {

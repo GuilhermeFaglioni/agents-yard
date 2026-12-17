@@ -173,7 +173,7 @@ export function DmEmpty({ who }: { who: MemberRef }) {
     <div className="ay-scroll">
       <div className="ay-state">
         <div className="big" aria-hidden="true">
-          <Mail size={40} />
+          <Mail size={30} aria-hidden="true" />
         </div>
         <h3>{t('dmEmptyTitle', { name: who.name })}</h3>
         <p>
@@ -192,13 +192,13 @@ export function ChannelError({ onRetry }: { onRetry: () => void }) {
     <div className="ay-scroll">
       <div className="ay-state err" role="alert">
         <div className="big" aria-hidden="true">
-          <TriangleAlert size={40} />
+          <TriangleAlert size={30} aria-hidden="true" />
         </div>
         <h3>{t('channelErrorTitle')}</h3>
         <p>{t('channelErrorBody')}</p>
         <div className="act">
           <Button onClick={onRetry}>
-            <RotateCw size={16} aria-hidden="true" /> {t('retry')}
+            <RotateCw size={14} aria-hidden="true" /> {t('retry')}
           </Button>
         </div>
       </div>
@@ -686,14 +686,19 @@ export function ChannelView({
                   );
                 })}
               </div>
-              <span className="meta ay-members">
+              <span className="meta ay-chead-count ay-members">
                 {`${t('memberCount', { count: people.length })} · ${t('agentCount', { count: agents.length })}`}
               </span>
             </>
           )}
           <span className="grow" />
-          <Button variant="primary" onClick={() => openTaskForm({})}>
-            <Plus size={16} aria-hidden="true" /> {t('taskNew')}
+          <Button
+            variant="primary"
+            className="ay-chead-new"
+            onClick={() => openTaskForm({})}
+          >
+            <Plus size={14} aria-hidden="true" />{' '}
+            <span className="ay-chead-new-label">{t('taskNew')}</span>
           </Button>
           <PanelToggle />
         </header>

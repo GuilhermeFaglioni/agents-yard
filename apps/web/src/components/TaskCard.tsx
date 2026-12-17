@@ -1,3 +1,4 @@
+import { CircleCheck } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { TaskDTO } from '../chat/types';
 import { criteriaProgress, STATUS_KEY } from '../tasks/model';
@@ -54,7 +55,7 @@ export function TaskCard({
               onSelect(task.id);
             }}
           >
-            ✓ {task.title}
+            <CircleCheck size={14} aria-hidden="true" /> {task.title}
           </button>
         ) : (
           <b className="ay-taskcard-title">{task.title}</b>

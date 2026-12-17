@@ -1,5 +1,15 @@
 import { AgentAvatar } from '@agents-yard/ui';
 import { useQuery } from '@tanstack/react-query';
+import {
+  Check as CheckIcon,
+  KeyRound,
+  LockKeyhole,
+  Plug,
+  Plus,
+  Search,
+  SquareTerminal,
+  TriangleAlert,
+} from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError, type ChatApi } from '../chat/api';
@@ -189,7 +199,13 @@ function CodeBox({ text }: { text: string }) {
           toast.push({ tone: 'ok', text: t('connCopiedToast') });
         }}
       >
-        {copied ? t('connCopied') : t('connCopy')}
+        {copied ? (
+          <>
+            {t('connCopied')} <CheckIcon size={14} aria-hidden="true" />
+          </>
+        ) : (
+          t('connCopy')
+        )}
       </Button>
     </div>
   );
@@ -229,7 +245,9 @@ function FixedField({ label, value }: { label: string; value: string }) {
       <span className="k">{label}</span>
       <div className="v">
         <code>{value}</code>
-        <i aria-hidden="true">🔒</i>
+        <i aria-hidden="true">
+          <LockKeyhole size={14} aria-hidden="true" />
+        </i>
       </div>
     </div>
   );
@@ -361,7 +379,7 @@ function AgentsStep({
       <small className="ay-hint-inline">{t('connAgentsPickHelp')}</small>
       {trusted && value.length === 0 && (
         <div className="ay-strip warn" role="note">
-          <span aria-hidden="true">⚠</span>{' '}
+          <TriangleAlert size={14} aria-hidden="true" />{' '}
           <span>{t('connAgentsTrustedHint')}</span>
         </div>
       )}
@@ -593,7 +611,7 @@ function AddCliModal({
               />
               {preset.gitCredential && (
                 <div className="ay-strip info" role="note">
-                  <span aria-hidden="true">🔑</span>{' '}
+                  <KeyRound size={14} aria-hidden="true" />{' '}
                   <span>
                     <b>{t('connGitStrip')}</b> {t('connGitStripBody')}
                   </span>
@@ -614,7 +632,7 @@ function AddCliModal({
   );
 }
 
-/** Adicionar MCP do catálogo: campos fixos 🔒, escolha OAuth/token (GitHub) ou chave opcional (Context7). */
+/** Adicionar MCP do catálogo: campos fixos (cadeado), escolha OAuth/token (GitHub) ou chave opcional (Context7). */
 function AddMcpModal({
   preset,
   agents,
@@ -878,7 +896,7 @@ function Banner({
   if (state.kind === 'notfound')
     return (
       <div className="ay-strip warn" role="note">
-        ⚠{' '}
+        <TriangleAlert size={14} aria-hidden="true" />{' '}
         {t('connBannerNotFound', {
           command: preset.kind === 'cli' ? preset.command : '',
         })}
@@ -945,7 +963,7 @@ function AgentsUsing({ agents }: { agents: AgentDTO[] }) {
 
 type Swap = { on: boolean; value: string };
 
-/** Painel do preset instalado: fixos 🔒, nome, segredos "•••• definido"/Trocar, confiável, agentes e Remover. */
+/** Painel do preset instalado: fixos (cadeado), nome, segredos "•••• definido"/Trocar, confiável, agentes e Remover. */
 function PresetPanel({
   api,
   orgId,
@@ -1224,11 +1242,12 @@ function PresetPanel({
             })
           ) : mcpRow?.auth === 'oauth' ? (
             <div className="ay-strip" role="note">
-              🔐 {t('connUsesOauth')}
+              <LockKeyhole size={14} aria-hidden="true" /> {t('connUsesOauth')}
             </div>
           ) : cliRow && preset.kind === 'cli' && preset.loginHint ? (
             <div className="ay-strip" role="note">
-              🔑 {t('connUsesLogin', { hint: preset.loginHint })}
+              <KeyRound size={14} aria-hidden="true" />{' '}
+              {t('connUsesLogin', { hint: preset.loginHint })}
             </div>
           ) : (
             <p className="ay-hint-inline">{t('connNoSecret')}</p>
@@ -1245,7 +1264,7 @@ function PresetPanel({
         />
         {preset.kind === 'cli' && preset.gitCredential && (
           <div className="ay-strip info" role="note">
-            🔑 {t('connGitBand')}
+            <KeyRound size={14} aria-hidden="true" /> {t('connGitBand')}
           </div>
         )}
         <TrustedUnlinkedStrip
@@ -1610,7 +1629,7 @@ export function ConnectorsSection({
   const customLoading = !customError && (!servers.data || !tools.data);
   const customAction = isOwner && !customError && !customLoading && (
     <Button variant="secondary" size="sm" className="own" onClick={openCustom}>
-      {`＋ ${t('connCustomNew')}`}
+      <Plus size={14} aria-hidden="true" /> {t('connCustomNew')}
     </Button>
   );
   const pickedCustom =
@@ -1706,7 +1725,7 @@ export function ConnectorsSection({
           ) : (
             <div className="ay-skills-empty" role="status">
               <div className="ay-skills-empty-ill" aria-hidden="true">
-                ⌕
+                <Search size={30} aria-hidden="true" />
               </div>
               <h4>{t('connNoResultsTitle')}</h4>
               <p>{t('connNoResultsBody', { q })}</p>
@@ -1715,7 +1734,7 @@ export function ConnectorsSection({
                   onClick={openCustom}
                   aria-label={`${t('connCustomModal')} — ${t('connNoResultsTitle')}`}
                 >
-                  {`＋ ${t('connCustomNew')}`}
+                  <Plus size={14} aria-hidden="true" /> {t('connCustomNew')}
                 </Button>
               ) : (
                 <p className="ay-panel-hint">{t('connNoResultsOwner')}</p>
@@ -1743,16 +1762,15 @@ export function ConnectorsSection({
         <ListSkeleton rows={2} />
       ) : customs.length === 0 ? (
         <ConnectionsEmpty
-          icon="＋"
+          icon={<Plus size={30} aria-hidden="true" />}
           title={t('connCustomEmptyTitle')}
           body={t('connCustomEmptyBody')}
           isOwner={isOwner}
           askOwner={t('connCustomEmptyOwner')}
           ownerAction={
-            <Button
-              onClick={openCustom}
-              aria-label={t('connCustomModal')}
-            >{`＋ ${t('connCustomNew')}`}</Button>
+            <Button onClick={openCustom} aria-label={t('connCustomModal')}>
+              <Plus size={14} aria-hidden="true" /> {t('connCustomNew')}
+            </Button>
           }
         />
       ) : (
@@ -1775,7 +1793,7 @@ export function ConnectorsSection({
             >
               {c.kind === 'mcp' ? (
                 <NameCell
-                  icon="🔌"
+                  icon={<Plug size={16} aria-hidden="true" />}
                   title={c.row.name}
                   sub={`${c.row.transport} · ${
                     c.row.transport === 'http'
@@ -1785,7 +1803,7 @@ export function ConnectorsSection({
                 />
               ) : (
                 <NameCell
-                  icon="›_"
+                  icon={<SquareTerminal size={16} aria-hidden="true" />}
                   title={
                     <>
                       {c.row.name} <code>{c.row.command}</code>

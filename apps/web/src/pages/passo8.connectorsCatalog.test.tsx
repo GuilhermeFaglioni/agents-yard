@@ -152,9 +152,7 @@ describe('galeria "Disponíveis"', () => {
       target: { value: 'zzzz' },
     });
     expect(screen.getByText(T('connNoResultsTitle'))).toBeTruthy();
-    expect(
-      screen.getAllByText(`＋ ${T('connCustomNew')}`).length,
-    ).toBeGreaterThan(0);
+    expect(screen.getAllByText(T('connCustomNew')).length).toBeGreaterThan(0);
     fireEvent.change(screen.getByLabelText(T('connSearch')), {
       target: { value: '' },
     });
@@ -231,7 +229,7 @@ describe('adicionar MCP', () => {
     await waitFor(() => expect(open).toHaveBeenCalled());
   });
 
-  it('GitHub: escolha OAuth / token; campos fixos 🔒; token obrigatório no modo token', async () => {
+  it('GitHub: escolha OAuth / token; campos fixos com cadeado; token obrigatório no modo token', async () => {
     const { api, install, connect } = spied();
     stubOpen();
     view(api);
@@ -242,7 +240,7 @@ describe('adicionar MCP', () => {
     expect(
       within(dlg).getByText('https://api.githubcopilot.com/mcp/'),
     ).toBeTruthy();
-    expect(within(dlg).getAllByText('🔒').length).toBeGreaterThan(0);
+    expect(dlg.querySelectorAll('.ay-rof .v i svg').length).toBeGreaterThan(0);
     fireEvent.click(within(dlg).getByLabelText(new RegExp(T('connAuthToken'))));
     fireEvent.click(
       within(dlg).getByRole('button', { name: T('connWizNext') }),
@@ -424,13 +422,15 @@ describe('adicionar CLI (3 passos)', () => {
 });
 
 describe('painel do preset instalado', () => {
-  it('campos fixos somente leitura 🔒, segredo •••• definido + Trocar, confiável, Remover com confirmação', async () => {
+  it('campos fixos somente leitura com cadeado, segredo •••• definido + Trocar, confiável, Remover com confirmação', async () => {
     const { api, delCli } = spied();
     view(api);
     fireEvent.click(await cardOf('glab'));
     const panel = await screen.findByTestId('edit-panel');
     expect(within(panel).getByText(T('connFixedByCatalog'))).toBeTruthy();
-    expect(within(panel).getAllByText('🔒').length).toBeGreaterThan(0);
+    expect(panel.querySelectorAll('.ay-rof .v i svg').length).toBeGreaterThan(
+      0,
+    );
     expect(within(panel).getByText(T('secretSet'))).toBeTruthy();
     expect(within(panel).getByText(T('secretSwap'))).toBeTruthy();
     expect(within(panel).getByText(T('cliVerify'))).toBeTruthy();
@@ -507,7 +507,7 @@ describe('não-dono', () => {
     fireEvent.click(glab);
     const panel = await screen.findByTestId('edit-panel');
     expect(within(panel).getByText(T('settingsReadOnly'))).toBeTruthy();
-    expect(screen.queryByText(`＋ ${T('connCustomNew')}`)).toBeNull();
+    expect(screen.queryByText(T('connCustomNew'))).toBeNull();
   });
 });
 
@@ -519,7 +519,7 @@ describe('Conectores personalizados', () => {
     expect(rows.some((r) => within(r).queryByText('Notion'))).toBe(true);
     expect(rows.some((r) => within(r).queryByText('Linear'))).toBe(false);
     expect(rows.some((r) => within(r).queryByText('GitLab CLI'))).toBe(false);
-    fireEvent.click(screen.getByText(`＋ ${T('connCustomNew')}`));
+    fireEvent.click(screen.getByText(T('connCustomNew')));
     const dlg = await screen.findByRole('dialog');
     fireEvent.click(within(dlg).getByRole('tab', { name: 'CLI' }));
     const cli = await screen.findByRole('dialog');

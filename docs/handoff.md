@@ -404,3 +404,23 @@ reformata milhares de linhas antigas (ruído no diff).
 
 Teste lento novo: server `seed cria a org com o fuso de SEED_TIMEZONE…` estoura 5 s neste container,
 até isolado (passa com `--timeout 30000`). Mesmo tipo de problema da GUI-16; ainda sem issue.
+
+## GUI-35 terminada (sessão de 17/12/2026, tarde)
+- Branch `claude/project-thread-cxo8jd` a partir da `claude/eager-tesla-ab5qmm` (5a335a0); PR em rascunho com base
+  `claude/eager-tesla-ab5qmm`. Não depende de nenhum PR aberto.
+- Feito: telas restantes no mundo Linha (`pages.css`, `settings.css`, `routines.css`, `skills.css`, `connections.css`,
+  `files.css`, `screen.css`); cabeçalho do canal sem corte (nome encolhe, contagem fica, no celular a pilha some e
+  "Nova tarefa" vira ícone com nome acessível); aba do painel "Navegador e desktop" → "Computador"/"Computer";
+  barra de endereço encolhe e mostra a URL no `title`; aba Objetivos no celular (linha na 2ª fileira, campo 16px);
+  tema do sistema como padrão (`lib/theme.ts`: `ThemePref` system|light|dark, `watchSystemTheme`, opção
+  "Sistema" em Aparência); aliases legados removidos; `TeamAvatar` com anel na cor de linha (`teamLine`);
+  `StopLine` e `RiskSignal` em `packages/ui/src/signage` + `styles/signage.css`; emoji e glifos como ícone viraram
+  lucide; DESIGN.md atualizado.
+- Verde: web 1128/1 (Toast de tempo, corrigido no PR #1), ui 36/0, typecheck da raiz, `bun run build` com
+  `check-dist: ok`, `impeccable detect` só com os 16px dos campos no celular e a animação do avatar.
+- Não verificado renderizado: o Chromium do Playwright não baixa aqui e rodar um Chromium baixado do npm foi
+  barrado pelas regras do ambiente. Sem capturas de antes e depois; E2E (GUI-34) não rodou nesta sessão.
+- Conflito provável: este PR toca muitos `.tsx` (ícones) e os CSS de todas as telas; os PRs #7 a #16 mexem nos
+  mesmos componentes do chat, tarefas, configurações e `i18n`. Integrar este por último ou resolver ícones à mão.
+- Fica para depois: `⌕` no `::before` da busca de Configurações, `●/○` de estado e "▸ Atividade" em textos do i18n;
+  referências visuais do CI (GUI-36) depois do merge deste.

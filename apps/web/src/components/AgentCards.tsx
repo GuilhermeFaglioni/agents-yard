@@ -1,4 +1,5 @@
 import { AgentAvatar } from '@agents-yard/ui';
+import { CircleCheck, Cpu, GitBranch, MessageCircle } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { avatarConfig } from '../chat/avatar';
 import { liveDot, liveStateOf } from '../chat/liveState';
@@ -116,7 +117,10 @@ export function AgentCard({
         {agent.description && <span className="desc">{agent.description}</span>}
         <AgentLive agent={agent} taskTitle={taskTitle} />
         <span className="foot">
-          <span className="chip">◇ {agent.model ?? t('modelDefault')}</span>
+          <span className="chip">
+            <Cpu size={12} aria-hidden="true" />{' '}
+            {agent.model ?? t('modelDefault')}
+          </span>
           {agent.teams.map((tm) => (
             <span className="chip" key={tm.id}>
               {leads.has(tm.id)
@@ -125,6 +129,7 @@ export function AgentCard({
             </span>
           ))}
           <span className="chip end">
+            <CircleCheck size={12} aria-hidden="true" />{' '}
             {t('agentOpenTasks', { count: agent.openTasks })}
           </span>
         </span>
@@ -138,7 +143,7 @@ export function AgentCard({
           onClick={() => onMessage(agent.id)}
         >
           <span className="ay-ac-dm-ico" aria-hidden="true">
-            💬
+            <MessageCircle size={16} aria-hidden="true" />
           </span>
         </button>
       )}
@@ -196,10 +201,12 @@ export function TeamCard({
         </span>
         {team.kind === 'dev' && team.baseBranch && (
           <span className="chip mono">
+            <GitBranch size={12} aria-hidden="true" />{' '}
             {t('teamKindDevChip', { branch: team.baseBranch })}
           </span>
         )}
         <span className="chip end">
+          <CircleCheck size={12} aria-hidden="true" />{' '}
           {t('teamActiveTasks', { count: team.activeTasks })}
         </span>
       </span>

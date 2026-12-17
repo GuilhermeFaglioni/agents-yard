@@ -1,5 +1,6 @@
+import { StopLine } from '@agents-yard/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { type CSSProperties, useState } from 'react';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChatApi } from '../chat/api';
 import type { AgentDTO, GoalDTO } from '../chat/types';
@@ -149,19 +150,7 @@ export function AgentGoalsTab({
           {t('goalProgressValue', { value: g.progress })}
         </span>
       )}
-      <span
-        className="ay-line"
-        data-state={g.status === 'done' ? 'done' : 'active'}
-        style={{ '--p': g.progress } as CSSProperties}
-        aria-hidden="true"
-      >
-        <i className="ay-line-fill" />
-        <i className="ay-line-stop" style={{ left: '25%' }} />
-        <i className="ay-line-stop" style={{ left: '50%' }} />
-        <i className="ay-line-stop" style={{ left: '75%' }} />
-        <i className="ay-line-end" />
-        <i className="ay-line-here" />
-      </span>
+      <StopLine progress={g.progress} done={g.status === 'done'} />
       {canManage && (
         <Button
           variant="ghost"

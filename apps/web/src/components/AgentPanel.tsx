@@ -1,4 +1,5 @@
 import { AgentAvatar } from '@agents-yard/ui';
+import { CircleCheck, Mail } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { avatarConfig } from '../chat/avatar';
 import { liveStateOf } from '../chat/liveState';
@@ -35,7 +36,9 @@ function TaskRows({
           className="ay-mbr"
           onClick={() => onOpenTask(task.id)}
         >
-          <span className="st-t">✓ {task.title}</span>
+          <span className="st-t">
+            <CircleCheck size={14} aria-hidden="true" /> {task.title}
+          </span>
           <Tag tone={TONE[task.status]}>{t(STATUS_KEY[task.status])}</Tag>
         </button>
       ))}
@@ -62,7 +65,7 @@ export function AgentProfile({
   onOpenTask: (id: string) => void;
   /** GUI-24: pedido de ajuda que fica no canal da run (agente bloqueado sem tarefa). */
   onOpenChannel?: ((channelId: string) => void) | undefined;
-  /** ✉ Mensagem: abre a DM com o agente. */
+  /** Mensagem: abre a DM com o agente. */
   onMessage?: ((agentId: string) => void) | undefined;
 }) {
   const { t } = useTranslation();
@@ -97,7 +100,7 @@ export function AgentProfile({
               className="ay-pmsg"
               onClick={() => onMessage(agent.id)}
             >
-              <span aria-hidden="true">✉</span> {t('dmMessage')}
+              <Mail size={14} aria-hidden="true" /> {t('dmMessage')}
             </Button>
           )}
         </div>

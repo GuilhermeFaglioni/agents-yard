@@ -145,7 +145,7 @@ export function groupByAssignee(tasks: TaskDTO[]): AssigneeColumn[] {
   return [...out.values()];
 }
 
-/** "☰ feitas/total" do cartão; nulo sem subtarefas. */
+/** "feitas/total" das subtarefas no cartão (ícone de árvore); nulo sem subtarefas. */
 export const subtaskCounter = (task: TaskDTO) =>
   task.progress.total > 0
     ? `${task.progress.done}/${task.progress.total}`

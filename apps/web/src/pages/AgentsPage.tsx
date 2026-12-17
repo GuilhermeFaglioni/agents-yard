@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { getRouteApi, useNavigate } from '@tanstack/react-router';
+import { Plus, RotateCw, TriangleAlert, Users } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { AgentInput, AgentPatch, ChatApi } from '../chat/api';
@@ -426,7 +427,7 @@ export function AgentsView({
           type="search"
           className="ay-field ay-search"
           aria-label={t('agentsSearchLabel')}
-          placeholder={`⌕ ${t('agentsSearch')}`}
+          placeholder={t('agentsSearch')}
           value={q}
           onChange={(e) => setQ(e.target.value)}
         />
@@ -440,7 +441,7 @@ export function AgentsView({
             variant="primary"
             onClick={() => setCreating(tab === 'agents' ? 'agent' : 'team')}
           >
-            <span aria-hidden="true">＋</span>{' '}
+            <Plus size={14} aria-hidden="true" />{' '}
             {t(tab === 'agents' ? 'agentCardNew' : 'teamCardNew')}
           </Button>
         )}
@@ -466,7 +467,7 @@ export function AgentsView({
           {agents.isError || teams.isError ? (
             <div className="ay-state err" role="alert">
               <div className="big" aria-hidden="true">
-                ⚠
+                <TriangleAlert size={30} aria-hidden="true" />
               </div>
               <h3>{t('agentsErrorTitle')}</h3>
               <p>{t('agentsErrorBody')}</p>
@@ -477,7 +478,7 @@ export function AgentsView({
                     void teams.refetch();
                   }}
                 >
-                  ↻ {t('retry')}
+                  <RotateCw size={14} aria-hidden="true" /> {t('retry')}
                 </Button>
               </div>
             </div>
@@ -499,7 +500,7 @@ export function AgentsView({
                       variant="primary"
                       onClick={() => setCreating('template')}
                     >
-                      {t('tplOpen')}
+                      <Plus size={14} aria-hidden="true" /> {t('tplOpen')}
                     </Button>{' '}
                     <Button onClick={() => setCreating('agent')}>
                       {t('tplBlank')}
@@ -539,7 +540,7 @@ export function AgentsView({
                       onClick={() => setCreating('agent')}
                     >
                       <span className="plus" aria-hidden="true">
-                        ＋
+                        <Plus size={20} aria-hidden="true" />
                       </span>
                       {t('agentCardNew')}
                     </button>
@@ -550,14 +551,14 @@ export function AgentsView({
           ) : allTeams.length === 0 ? (
             <div className="ay-state">
               <div className="big" aria-hidden="true">
-                ◫
+                <Users size={30} aria-hidden="true" />
               </div>
               <h3>{t('teamsEmptyTitle')}</h3>
               <p>{t('teamsEmptyBody')}</p>
               {isOwner && (
                 <div className="act">
                   <Button variant="primary" onClick={() => setCreating('team')}>
-                    ＋ {t('teamCardNew')}
+                    <Plus size={14} aria-hidden="true" /> {t('teamCardNew')}
                   </Button>
                 </div>
               )}
@@ -584,7 +585,7 @@ export function AgentsView({
                     onClick={() => setCreating('team')}
                   >
                     <span className="plus" aria-hidden="true">
-                      ＋
+                      <Plus size={20} aria-hidden="true" />
                     </span>
                     {t('teamCardNew')}
                   </button>

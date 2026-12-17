@@ -8,7 +8,7 @@ import { createFakeChat } from './chat/fakes';
 import { wsRealtime } from './chat/realtime';
 import i18n from './i18n';
 import { authClient } from './lib/auth';
-import { applyTheme, readTheme } from './lib/theme';
+import { applyTheme, readThemePref, watchSystemTheme } from './lib/theme';
 import { installPrompt } from './push/install';
 import {
   clearApiCache,
@@ -44,7 +44,8 @@ const router = createAppRouter({
   api: fake?.api ?? fetchApi,
   realtime: fake?.realtime ?? wsRealtime,
 });
-applyTheme(readTheme());
+applyTheme(readThemePref());
+watchSystemTheme();
 // A oferta de instalação chega cedo; Configurações → Notificações a mostra depois (spec passo-12/16).
 installPrompt.listen(window);
 const queryClient = createAppQueryClient();

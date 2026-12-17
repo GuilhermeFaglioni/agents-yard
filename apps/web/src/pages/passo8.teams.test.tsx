@@ -199,13 +199,21 @@ describe('painel do time: Visão geral', () => {
     expect(
       await screen.findByText('https://github.com/acme/site.git'),
     ).toBeTruthy();
-    expect(screen.getByText('main')).toBeTruthy();
+    // o chip do cartão também mostra a branch (com ícone); aqui vale a do painel
+    expect(
+      screen.getAllByText('main').filter((e) => !e.closest('.chip')),
+    ).toHaveLength(1);
     expect(screen.getByText('teams/tm1/repo')).toBeTruthy();
     expect(
       screen.getByText(T('teamWorktreesTitle', { count: 1 })),
     ).toBeTruthy();
     expect(screen.getByText('yard/a1b2c3d4e5f6')).toBeTruthy();
-    expect(screen.getByText('Deploy em produção')).toBeTruthy();
+    // o título também aparece na lista de tarefas do time; aqui vale o do worktree
+    expect(
+      screen
+        .getAllByText('Deploy em produção')
+        .filter((e) => e.closest('.ay-wt')),
+    ).toHaveLength(1);
     expect(screen.getByText(T('teamWorktreesHint'))).toBeTruthy();
   });
 

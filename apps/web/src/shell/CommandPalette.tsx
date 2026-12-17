@@ -1,3 +1,12 @@
+import {
+  ArrowUpRight,
+  AtSign,
+  ChevronRight,
+  CircleCheck,
+  Hash,
+  Quote,
+  Users,
+} from 'lucide-react';
 import { type ReactNode, useEffect, useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { SearchResultsDTO } from '../chat/api';
@@ -188,14 +197,14 @@ function ShortcutSheet() {
   );
 }
 
-const ICON: Record<PaletteKind, string> = {
-  channel: '#',
-  agent: '@',
-  team: '◫',
-  task: '✓',
-  page: '↗',
-  action: '›',
-  message: '“',
+const ICON: Record<PaletteKind, ReactNode> = {
+  channel: <Hash size={14} aria-hidden="true" />,
+  agent: <AtSign size={14} aria-hidden="true" />,
+  team: <Users size={14} aria-hidden="true" />,
+  task: <CircleCheck size={14} aria-hidden="true" />,
+  page: <ArrowUpRight size={14} aria-hidden="true" />,
+  action: <ChevronRight size={14} aria-hidden="true" />,
+  message: <Quote size={14} aria-hidden="true" />,
 };
 
 /**

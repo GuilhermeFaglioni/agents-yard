@@ -1,3 +1,4 @@
+import { RiskSignal } from '@agents-yard/ui';
 import {
   ChevronDown,
   ChevronUp,
@@ -146,16 +147,19 @@ export function ApprovalCard({
             <>
               <dt>{t('approvalRisk')}</dt>
               <dd>
-                <span className="ay-risk" data-risk={approval.risk}>
-                  {approval.risk === 'low' ? (
-                    <ShieldCheck size={14} aria-hidden="true" />
-                  ) : approval.risk === 'medium' ? (
-                    <TriangleAlert size={14} aria-hidden="true" />
-                  ) : (
-                    <OctagonAlert size={14} aria-hidden="true" />
-                  )}
-                  {t(`approvalRisk${capitalize(approval.risk)}`)}
-                </span>
+                <RiskSignal
+                  risk={approval.risk}
+                  label={t(`approvalRisk${capitalize(approval.risk)}`)}
+                  icon={
+                    approval.risk === 'low' ? (
+                      <ShieldCheck size={14} aria-hidden="true" />
+                    ) : approval.risk === 'medium' ? (
+                      <TriangleAlert size={14} aria-hidden="true" />
+                    ) : (
+                      <OctagonAlert size={14} aria-hidden="true" />
+                    )
+                  }
+                />
               </dd>
             </>
           )}
@@ -256,7 +260,7 @@ export function ApprovalCard({
               aria-expanded={more}
               onClick={() => setMore(!more)}
             >
-              {t(more ? 'approvalLess' : 'approvalMore')}
+              {t(more ? 'approvalLess' : 'approvalMore')}{' '}
               {more ? (
                 <ChevronUp size={14} aria-hidden="true" />
               ) : (

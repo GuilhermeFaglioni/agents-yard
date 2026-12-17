@@ -116,7 +116,7 @@ export const passo8catalog = {
     connStep3Options: 'Opções',
     connOsLabel: 'Sistema operacional',
     connCopy: 'Copiar',
-    connCopied: 'Copiado ✓',
+    connCopied: 'Copiado',
     connCopiedToast: 'Comando copiado',
     connNeverRuns:
       'Copie e rode no terminal do computador onde o agente roda (o runner). O Agents Yard nunca executa este comando por você.',
@@ -298,7 +298,7 @@ export const passo8catalog = {
     connStep3Options: 'Options',
     connOsLabel: 'Operating system',
     connCopy: 'Copy',
-    connCopied: 'Copied ✓',
+    connCopied: 'Copied',
     connCopiedToast: 'Command copied',
     connNeverRuns:
       'Copy and run it in the terminal of the computer where the agent runs (the runner). Agents Yard never runs this command for you.',

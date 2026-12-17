@@ -1,5 +1,14 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { TFunction } from 'i18next';
+import {
+  BellOff,
+  Check,
+  Circle,
+  Hourglass,
+  Plus,
+  TriangleAlert,
+  X,
+} from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -165,7 +174,10 @@ export function TaskDetailView(p: TaskDetailProps) {
       )}
       {blocked ? (
         <div className="ay-banner danger" role="alert">
-          <b>⚠ {t('taskBannerBlocked')}</b>
+          <b>
+            <TriangleAlert size={14} aria-hidden="true" />{' '}
+            {t('taskBannerBlocked')}
+          </b>
           {task.blocker && <p>{task.blocker.reason}</p>}
           {task.blocker?.needs && (
             <p>
@@ -175,19 +187,28 @@ export function TaskDetailView(p: TaskDetailProps) {
         </div>
       ) : p.verifying ? (
         <div className="ay-banner info" role="status">
-          <b>⏳ {t('taskBannerVerifying')}</b>
+          <b>
+            <Hourglass size={14} aria-hidden="true" />{' '}
+            {t('taskBannerVerifying')}
+          </b>
           <p>
             {t('taskBannerVerifyingBody', { handle: task.verifier.handle })}
           </p>
         </div>
       ) : p.waiting ? (
         <div className="ay-banner info" role="status">
-          <b>⏳ {t('taskBannerWaitingSubtasks')}</b>
+          <b>
+            <Hourglass size={14} aria-hidden="true" />{' '}
+            {t('taskBannerWaitingSubtasks')}
+          </b>
           <p>{t('taskBannerWaitingSubtasksBody')}</p>
         </div>
       ) : task.hasBlockedChild ? (
         <div className="ay-banner danger" role="alert">
-          <b>⚠ {t('taskBannerChildBlocked')}</b>
+          <b>
+            <TriangleAlert size={14} aria-hidden="true" />{' '}
+            {t('taskBannerChildBlocked')}
+          </b>
           <p>{t('taskBannerChildBlockedBody')}</p>
         </div>
       ) : null}
@@ -222,7 +243,7 @@ export function TaskDetailView(p: TaskDetailProps) {
       </div>
       <div className="ay-mem">
         <span className="ay-ver-dot" aria-hidden="true">
-          ✓
+          <Check size={14} aria-hidden="true" />
         </span>
         <span>
           {task.verifier.name}
@@ -275,7 +296,9 @@ export function TaskDetailView(p: TaskDetailProps) {
           onClick={() => p.onOpenTask(s.id)}
         >
           <span className={`ay-cb${s.status === 'done' ? ' d' : ''}`}>
-            {s.status === 'done' ? '✓' : ''}
+            {s.status === 'done' ? (
+              <Check size={12} aria-hidden="true" />
+            ) : null}
           </span>
           <span className="st-t">{s.title}</span>
           <Tag tone={TONE[s.status]}>{t(STATUS_KEY[s.status])}</Tag>
@@ -292,7 +315,7 @@ export function TaskDetailView(p: TaskDetailProps) {
             if ((await p.onAddSubtask(title)) !== false) setSub('');
           }}
         >
-          <span aria-hidden="true">＋</span>
+          <Plus size={14} aria-hidden="true" />
           <input
             aria-label={t('taskSubtaskAdd')}
             placeholder={t('taskSubtaskAddPlaceholder')}
@@ -313,11 +336,13 @@ export function TaskDetailView(p: TaskDetailProps) {
           <li key={c.id} data-verdict={c.verdict}>
             <div className={`ay-crit${c.verdict === 'passed' ? ' d' : ''}`}>
               <span aria-hidden="true">
-                {c.verdict === 'passed'
-                  ? '✓'
-                  : c.verdict === 'failed'
-                    ? '✗'
-                    : '○'}
+                {c.verdict === 'passed' ? (
+                  <Check size={14} aria-hidden="true" />
+                ) : c.verdict === 'failed' ? (
+                  <X size={14} aria-hidden="true" />
+                ) : (
+                  <Circle size={14} aria-hidden="true" />
+                )}
               </span>
               <span>
                 {c.text}
@@ -544,7 +569,7 @@ export function TaskActivityView({
     <div className="ay-tl">
       {followUpOf(task ?? {}).mode !== 'live' && (
         <div className="ay-strip" role="note">
-          <span aria-hidden="true">🔕</span> {t('followUpHiddenNote')}
+          <BellOff size={14} aria-hidden="true" /> {t('followUpHiddenNote')}
         </div>
       )}
       {items.length === 0 && !live && (

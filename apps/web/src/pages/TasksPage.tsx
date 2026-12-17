@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { getRouteApi, useNavigate } from '@tanstack/react-router';
+import { CircleCheck, Plus, RotateCw, TriangleAlert } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChatApi } from '../chat/api';
@@ -179,13 +180,13 @@ export function TasksView({
       <header className="ay-chead">
         <h2>
           <span className="hash" aria-hidden="true">
-            ✓
+            <CircleCheck size={16} aria-hidden="true" />
           </span>{' '}
           {t('tasksTitle')}
         </h2>
         <span className="grow" />
         <Button variant="primary" onClick={() => setCreating(true)}>
-          <span aria-hidden="true">＋</span> {t('taskNew')}
+          <Plus size={14} aria-hidden="true" /> {t('taskNew')}
         </Button>
         <PanelToggle />
       </header>
@@ -233,13 +234,13 @@ export function TasksView({
         <div className="ay-scroll">
           <div className="ay-state err" role="alert">
             <div className="big" aria-hidden="true">
-              ⚠
+              <TriangleAlert size={30} aria-hidden="true" />
             </div>
             <h3>{t('tasksErrorTitle')}</h3>
             <p>{t('tasksErrorBody')}</p>
             <div className="act">
               <Button onClick={() => void tasks.refetch()}>
-                ↻ {t('retry')}
+                <RotateCw size={14} aria-hidden="true" /> {t('retry')}
               </Button>
             </div>
           </div>

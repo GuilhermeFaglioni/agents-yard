@@ -4,13 +4,14 @@ import { avatarConfig } from '../chat/avatar';
 import type { TaskAssignee } from '../chat/types';
 import { PersonAvatar } from './PersonAvatar';
 
-function hue(seed: string) {
+/** Cor de linha do time (1 a 6, DESIGN.md: "Linhas de time"), estável pelo id. */
+export function teamLine(seed: string): number {
   let h = 0;
-  for (const c of seed) h = (h * 31 + c.charCodeAt(0)) % 360;
-  return h;
+  for (const c of seed) h = (h * 31 + c.charCodeAt(0)) % 9973;
+  return (h % 6) + 1;
 }
 
-/** Avatar de time = quadrado arredondado (README §6), com a inicial do nome. */
+/** Avatar de time = quadrado arredondado com o anel na cor de linha do time e a inicial do nome. */
 export function TeamAvatar({
   id,
   name,
@@ -25,9 +26,9 @@ export function TeamAvatar({
       className="ay-teamav"
       role="img"
       aria-label={name}
+      data-line={teamLine(id)}
       style={
         {
-          '--h': hue(id),
           '--s': `${size}px`,
         } as React.CSSProperties
       }

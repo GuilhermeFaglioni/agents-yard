@@ -1,4 +1,17 @@
 import { AgentAvatar } from '@agents-yard/ui';
+import {
+  ChevronDown,
+  CircleCheck,
+  FolderOpen,
+  Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Plus,
+  Repeat,
+  Search,
+  Settings,
+  Sun,
+} from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { avatarConfig } from '../chat/avatar';
@@ -95,7 +108,7 @@ function Section({
           onClick={toggle}
         >
           <span className="chev" aria-hidden="true">
-            ▾
+            <ChevronDown size={14} aria-hidden="true" />
           </span>
           <span>{label}</span>
         </button>
@@ -212,7 +225,11 @@ export function Sidebar(p: SidebarProps) {
           title={`${t(p.rail ? 'railExpand' : 'railCollapse')} ( [ )`}
           onClick={p.onToggleRail}
         >
-          {p.rail ? '⇥' : '⇤'}
+          {p.rail ? (
+            <PanelLeftOpen size={16} aria-hidden="true" />
+          ) : (
+            <PanelLeftClose size={16} aria-hidden="true" />
+          )}
         </button>
       </div>
       <div className="ay-sb-scroll">
@@ -224,7 +241,7 @@ export function Sidebar(p: SidebarProps) {
           onMouseEnter={(e) => showTip(e.currentTarget, t('searchOpen'))}
           onMouseLeave={() => setTip(null)}
         >
-          <span aria-hidden="true">⌕</span>
+          <Search size={14} aria-hidden="true" />
           <span className="lbl">{t('searchPlaceholder')}</span>
           <kbd>⌘K</kbd>
         </button>
@@ -267,7 +284,7 @@ export function Sidebar(p: SidebarProps) {
                 className="ay-it ay-it-empty"
                 onClick={p.onNewDm}
               >
-                {t('dmStart')}
+                <Plus size={14} aria-hidden="true" /> {t('dmStart')}
               </button>
             </li>
           )}
@@ -310,7 +327,7 @@ export function Sidebar(p: SidebarProps) {
                 : t('tasksNavAll'),
             icon: (
               <span className="hash" aria-hidden="true">
-                ✓
+                <CircleCheck size={16} aria-hidden="true" />
               </span>
             ),
             badge:
@@ -324,7 +341,7 @@ export function Sidebar(p: SidebarProps) {
             tip: t('routinesNavAll'),
             icon: (
               <span className="hash" aria-hidden="true">
-                ↻
+                <Repeat size={16} aria-hidden="true" />
               </span>
             ),
           })}
@@ -356,7 +373,7 @@ export function Sidebar(p: SidebarProps) {
             label: t('filesNavAll'),
             icon: (
               <span className="hash" aria-hidden="true">
-                🗂
+                <FolderOpen size={16} aria-hidden="true" />
               </span>
             ),
           })}
@@ -383,7 +400,7 @@ export function Sidebar(p: SidebarProps) {
               onMouseLeave={() => setTip(null)}
               onBlur={() => setTip(null)}
             >
-              ⚙
+              <Settings size={14} aria-hidden="true" />
             </button>
           }
           rail={p.rail}
@@ -474,7 +491,7 @@ export function Sidebar(p: SidebarProps) {
           onMouseLeave={() => setTip(null)}
           onBlur={() => setTip(null)}
         >
-          ⚙
+          <Settings size={16} aria-hidden="true" />
         </button>
         <button
           type="button"
@@ -482,7 +499,11 @@ export function Sidebar(p: SidebarProps) {
           aria-label={t('themeToggle')}
           onClick={p.onToggleTheme}
         >
-          {p.theme === 'dark' ? '☀' : '☾'}
+          {p.theme === 'dark' ? (
+            <Sun size={16} aria-hidden="true" />
+          ) : (
+            <Moon size={16} aria-hidden="true" />
+          )}
         </button>
       </div>
       {tip && (

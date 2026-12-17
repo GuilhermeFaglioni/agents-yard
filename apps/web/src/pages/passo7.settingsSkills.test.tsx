@@ -38,7 +38,7 @@ describe('Configurações → Skills', () => {
   it('não-dono vê a lista, mas sem “＋ Nova skill”', async () => {
     view(createFakeChat().api, false);
     expect(await screen.findAllByTestId('skill-row')).toHaveLength(4);
-    expect(screen.queryByText(`＋ ${T('skillNew')}`)).toBeNull();
+    expect(screen.queryByText(T('skillNew'))).toBeNull();
   });
 
   it('lista com nome, quando usar e selo de escopo', async () => {
@@ -62,7 +62,7 @@ describe('Configurações → Skills', () => {
     const createSkill = mock(api.createSkill);
     const addSkillFile = mock(api.addSkillFile);
     view({ ...api, createSkill, addSkillFile } as ChatApi);
-    fireEvent.click(await screen.findByText(`＋ ${T('skillNew')}`));
+    fireEvent.click(await screen.findByText(T('skillNew')));
     const dlg = await screen.findByRole('dialog');
     fireEvent.change(within(dlg).getByLabelText(T('skillName')), {
       target: { value: 'lint-css' },
@@ -103,7 +103,7 @@ describe('Configurações → Skills', () => {
     const api = createFakeChat().api;
     const createSkill = mock(api.createSkill);
     view({ ...api, createSkill } as ChatApi);
-    fireEvent.click(await screen.findByText(`＋ ${T('skillNew')}`));
+    fireEvent.click(await screen.findByText(T('skillNew')));
     const dlg = await screen.findByRole('dialog');
     fireEvent.change(within(dlg).getByLabelText(T('skillName')), {
       target: { value: 'x' },
@@ -121,7 +121,7 @@ describe('Configurações → Skills', () => {
 
   it('anexo acima de 10 MB é recusado com aviso', async () => {
     view(createFakeChat().api);
-    fireEvent.click(await screen.findByText(`＋ ${T('skillNew')}`));
+    fireEvent.click(await screen.findByText(T('skillNew')));
     const dlg = await screen.findByRole('dialog');
     fireEvent.change(within(dlg).getByLabelText(T('skillName')), {
       target: { value: 'grande' },
@@ -140,7 +140,7 @@ describe('Configurações → Skills', () => {
 
   it('Importar SKILL.md preenche nome, quando usar e instruções', async () => {
     view(createFakeChat().api);
-    fireEvent.click(await screen.findByText(`＋ ${T('skillNew')}`));
+    fireEvent.click(await screen.findByText(T('skillNew')));
     const dlg = await screen.findByRole('dialog');
     fireEvent.change(within(dlg).getByLabelText(T('skillImportFile')), {
       target: {
@@ -171,7 +171,7 @@ describe('Configurações → Skills', () => {
 
   it('SKILL.md inválido mostra erro', async () => {
     view(createFakeChat().api);
-    fireEvent.click(await screen.findByText(`＋ ${T('skillNew')}`));
+    fireEvent.click(await screen.findByText(T('skillNew')));
     const dlg = await screen.findByRole('dialog');
     fireEvent.change(within(dlg).getByLabelText(T('skillImportFile')), {
       target: { files: [fileOf('# nada', 'SKILL.md')] },
@@ -223,10 +223,18 @@ describe('fake setSkillTargets', () => {
     const [skill] = await api.skills('o1');
     if (!skill) throw new Error('sem skill de fixture');
     await expect(
-      api.setSkillTargets('o1', skill.id, { scope: 'agents', teamIds: [], agentIds: [] }),
+      api.setSkillTargets('o1', skill.id, {
+        scope: 'agents',
+        teamIds: [],
+        agentIds: [],
+      }),
     ).rejects.toMatchObject({ status: 400 });
     await expect(
-      api.setSkillTargets('o1', skill.id, { scope: 'teams', teamIds: [], agentIds: [] }),
+      api.setSkillTargets('o1', skill.id, {
+        scope: 'teams',
+        teamIds: [],
+        agentIds: [],
+      }),
     ).rejects.toMatchObject({ status: 400 });
   });
 });

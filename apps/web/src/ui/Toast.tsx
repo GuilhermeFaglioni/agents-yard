@@ -1,3 +1,4 @@
+import { X } from 'lucide-react';
 import {
   createContext,
   type ReactNode,
@@ -96,7 +97,7 @@ export function ToastProvider({
               aria-label={t('close')}
               onClick={() => dismiss(it.id)}
             >
-              ✕
+              <X size={14} aria-hidden="true" />
             </button>
           </div>
         ))}

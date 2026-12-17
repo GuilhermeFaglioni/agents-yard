@@ -1,4 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Globe, Plus, Sparkles, TriangleAlert } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChatApi } from '../chat/api';
@@ -79,7 +80,7 @@ export function AgentToolsTab({
               )}
               {NO_APPROVAL.includes(n) && (
                 <Tag tone="accent">
-                  <span aria-hidden="true">🌐</span> {t('toolNoApproval')}
+                  <Globe size={14} aria-hidden="true" /> {t('toolNoApproval')}
                 </Tag>
               )}
             </div>
@@ -214,7 +215,7 @@ function SkillRow({
   return (
     <div className="ay-trow">
       <span className="ay-ico" aria-hidden="true">
-        ✦
+        <Sparkles size={16} aria-hidden="true" />
       </span>
       <div className="ay-trow-main">
         <code>{skill.name}</code>
@@ -362,7 +363,7 @@ function SkillsList({
       <div className="ay-skbar">
         {isOwner && (
           <Button variant="primary" onClick={() => setCreating(true)}>
-            {`＋ ${t('skillNew')}`}
+            <Plus size={14} aria-hidden="true" /> {t('skillNew')}
           </Button>
         )}
         <a
@@ -381,7 +382,7 @@ function SkillsList({
       <p className="ay-panel-hint">{intro}</p>
       {warning && (
         <div className="ay-strip warn" role="note">
-          <span aria-hidden="true">⚠</span> {warning}
+          <TriangleAlert size={14} aria-hidden="true" /> {warning}
         </div>
       )}
       <div className="ay-k">

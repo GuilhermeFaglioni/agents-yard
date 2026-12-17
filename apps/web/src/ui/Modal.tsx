@@ -1,3 +1,4 @@
+import { X } from 'lucide-react';
 import { type ReactNode, useEffect, useId, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
@@ -105,7 +106,7 @@ export function Modal({
             aria-label={t('close')}
             onClick={() => close.current()}
           >
-            ✕
+            <X size={16} aria-hidden="true" />
           </button>
         </header>
         <div className="ay-modal-body">{children}</div>

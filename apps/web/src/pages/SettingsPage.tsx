@@ -1,5 +1,16 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { getRouteApi, useNavigate } from '@tanstack/react-router';
+import {
+  Bell,
+  Building2,
+  ChevronLeft,
+  ChevronRight,
+  Contrast,
+  type LucideIcon,
+  Plug,
+  Sparkles,
+  UserRound,
+} from 'lucide-react';
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChatApi } from '../chat/api';
@@ -16,7 +27,13 @@ import {
   SettingsRow,
   useSettingsMobile,
 } from '../components/settings/parts';
-import { applyTheme, readTheme, THEME_EVENT, type Theme } from '../lib/theme';
+import {
+  applyTheme,
+  readThemePref,
+  resolveTheme,
+  THEME_EVENT,
+  type ThemePref,
+} from '../lib/theme';
 import { settingsTimezoneErrorKey, timeZoneOptions } from '../lib/timezones';
 import {
   defaultNotificationsDeps,
@@ -70,28 +87,30 @@ const TAB_INTRO: Record<'appearance' | 'account' | 'workspace', string> = {
   workspace: 'settingsGeneralIntro',
 };
 /** Grupos da navegação (wireframe 08): Pessoal · Workspace · Conexões. */
-const GROUPS: { label: string; items: { id: SettingsTab; icon: string }[] }[] =
-  [
-    {
-      label: 'settingsGroupPersonal',
-      items: [
-        { id: 'appearance', icon: '◐' },
-        { id: 'account', icon: '☺' },
-        { id: 'notifications', icon: '🔔' },
-      ],
-    },
-    {
-      label: 'settingsGroupWorkspace',
-      items: [
-        { id: 'workspace', icon: '▣' },
-        { id: 'skills', icon: '✦' },
-      ],
-    },
-    {
-      label: 'settingsGroupConnections',
-      items: [{ id: 'connectors', icon: '🔌' }],
-    },
-  ];
+const GROUPS: {
+  label: string;
+  items: { id: SettingsTab; icon: LucideIcon }[];
+}[] = [
+  {
+    label: 'settingsGroupPersonal',
+    items: [
+      { id: 'appearance', icon: Contrast },
+      { id: 'account', icon: UserRound },
+      { id: 'notifications', icon: Bell },
+    ],
+  },
+  {
+    label: 'settingsGroupWorkspace',
+    items: [
+      { id: 'workspace', icon: Building2 },
+      { id: 'skills', icon: Sparkles },
+    ],
+  },
+  {
+    label: 'settingsGroupConnections',
+    items: [{ id: 'connectors', icon: Plug }],
+  },
+];
 
 /** Fuso horário da org: todos leem, só o dono altera (salva ao escolher). Rotinas já criadas não mudam. */
 function TimezoneRow({
@@ -241,11 +260,11 @@ function SettingsNav({
                 onKeyDown={onKey}
               >
                 <span className="ic" aria-hidden="true">
-                  {it.icon}
+                  <it.icon size={16} aria-hidden="true" />
                 </span>
                 <span className="lb">{t(TAB_LABEL[it.id])}</span>
                 <span className="chev" aria-hidden="true">
-                  ›
+                  <ChevronRight size={14} aria-hidden="true" />
                 </span>
               </button>
             ))}
@@ -280,8 +299,8 @@ export function SettingsView({
   orgId: string;
   orgName: string;
   user: { name: string; email: string };
-  theme: Theme;
-  onTheme: (theme: Theme) => void;
+  theme: ThemePref;
+  onTheme: (theme: ThemePref) => void;
   /** Só o dono cadastra e edita skills, MCPs e CLIs. */
   isOwner?: boolean;
   /** Membro atual (marca "você" na lista). */
@@ -340,7 +359,7 @@ export function SettingsView({
                 aria-label={t('settingsBack')}
                 onClick={back}
               >
-                ‹
+                <ChevronLeft size={16} aria-hidden="true" />
               </button>
             )}
             <h2>{title}</h2>
@@ -378,7 +397,7 @@ export function SettingsView({
                           role="radiogroup"
                           aria-label={t('settingsTheme')}
                         >
-                          {(['light', 'dark'] as const).map((th) => (
+                          {(['system', 'light', 'dark'] as const).map((th) => (
                             // biome-ignore lint/a11y/useSemanticElements: cartão de pré-visualização como radio
                             <button
                               type="button"
@@ -390,7 +409,7 @@ export function SettingsView({
                             >
                               <span
                                 className="pv"
-                                data-theme={th}
+                                data-theme={resolveTheme(th)}
                                 data-ay-scope=""
                                 aria-hidden="true"
                               >
@@ -402,7 +421,13 @@ export function SettingsView({
                                 </b>
                               </span>
                               <span className="nm">
-                                {t(th === 'light' ? 'themeLight' : 'themeDark')}
+                                {t(
+                                  th === 'system'
+                                    ? 'themeSystem'
+                                    : th === 'light'
+                                      ? 'themeLight'
+                                      : 'themeDark',
+                                )}
                               </span>
                             </button>
                           ))}
@@ -526,7 +551,7 @@ export function SettingsView({
 export function SettingsPage() {
   const { api, me, session } = route.useRouteContext();
   const org = me.orgs[0];
-  const [theme, setTheme] = useState(readTheme);
+  const [theme, setTheme] = useState(readThemePref);
   const search = route.useSearch();
   const navigate = useNavigate();
   return (
