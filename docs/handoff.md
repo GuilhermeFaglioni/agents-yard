@@ -316,9 +316,42 @@ Feito nesta sessão:
   de `createApp` e a rota antes de `POST /questions/:id/answer`; o `/search` do #11 é outro caminho),
   `gateway.ts`/`gateway.test.ts` (união `ToolDef` e listas exatas), `routines.ts` (`maintenanceTick`),
   `apps/server/src/index.ts`, `.env.example`, `bun.lock` e os `package.json` de db e engine.
+- GUI-32 (In Review, sessão 9 de 17/12): PR #16, branch `claude/gui-32-pwa`. Spec
+  `docs/specs/passo-12/16-pwa-completa.md` (A1–A12). Web: manifest completo (`src/pwa/manifest.ts`, `id`,
+  `scope`, cores, ícones PNG 192/512/maskable gerados por `scripts/gen-icons.py`), `checkDist` reprova o build
+  sem manifest, ícone, maskable ou handlers do SW (substitui a categoria PWA do Lighthouse, que saiu na v12).
+  Service worker próprio (`injectManifest`, `src/sw.ts` só cola, lógica em `src/sw/`): precache versionado,
+  navegação → shell, NetworkFirst em lista fechada de GETs (`ay-api-v1`, 200 entradas, nunca `/api/auth`),
+  `push` monta a notificação no idioma do payload e `notificationclick` foca/navega ou abre janela (outra origem
+  vira `/`). Sessão sem rede (`pwa/offline.ts`: usuário lembrado só em falha de rede, troca de usuário ou sessão
+  nula limpa cache e lembrado), `QueryClient` `offlineFirst` e faixa offline. Migração **0047_push_subscriptions**
+  (`push_subscriptions` por dispositivo com 4 preferências; `push_dispatches` para envio único), journal à mão
+  (idx 45, `when` 1797600000000), sem snapshot. Servidor: Web Push só com `node:crypto` (aes128gcm RFC 8291,
+  JWT VAPID RFC 8292, vetor da RFC no teste), `bun run push:vapid`, rotas `/api/push/config` e
+  `/api/orgs/:orgId/push/{subscription,test}` com lista anti-SSRF (FCM, Mozilla, WNS, Apple +
+  `PUSH_EXTRA_HOSTS`), despachante no barramento (aprovação pendente, pergunta pendente, `task_blocked` e
+  `task_done`; destinatários = subconjunto de quem pode decidir/ver, regras do gateway; preferências por
+  dispositivo; sem "Mostrar detalhes" não leva agente nem título; `push_dispatches` evita repetição; 404/410
+  apaga a inscrição). Sem as três `VAPID_*` tudo desliga limpo (config `enabled: false`, rotas 503
+  `push_disabled`, despachante não assina; config parcial só avisa no log). Configurações → Notificações (grupo
+  Pessoal, `?tab=notifications`): estados sem suporte (dica de instalar no iPhone), desligado no servidor e
+  permissão negada; ativar/desativar o dispositivo, interruptor por tipo, enviar teste e "Instalar o app" via
+  `beforeinstallprompt` (`push/install.ts`, ligado em `main.tsx`). Textos em `i18n/passo12pwa.ts`. Testes novos:
+  server 26 (`push/`), web 55 (`sw/`, `pwa/`, `push/`) + casos no `checkDist.test.ts`, db 4 (`push.test.ts`);
+  quatro testes de Configurações que fixavam cinco abas foram ajustados. Web 1192/1 (Toast), build ok
+  (`check-dist: ok`), server 274/1 (seed de tempo), db 46/0, typecheck da raiz ok. Fora: DM e prazos, horário
+  de silêncio, ações na notificação, badge, screenshots no manifest, botão "Sair", retentativa de envio,
+  `pushsubscriptionchange`, sincronizar mutações offline. Não validado: Lighthouse real e push real em
+  navegador (sem Chromium aqui).
+- Conflito provável do #16: `drizzle/meta/_journal.json` com #14 e #15 (0047 também entrou como idx 45; ao
+  integrar vira idx 47, depois do #14 e do #15), `db/src/schema.ts` (fim do arquivo), uma linha por língua no
+  `i18n/index.ts`, `apps/server/src/app.ts` (parâmetro `push` de `createApp` e registro das rotas),
+  `apps/server/src/index.ts` e `.env.example` (como #15), `SettingsPage.tsx` (aba nova no grupo Pessoal),
+  `AppLayout.tsx` (faixa offline; #11 e #14 também mexem), `main.tsx`, `settings.css`, `shell.css`,
+  `vite.config.ts` e `index.html`. "Meu dia" (#13) não está nesta base: o toque leva a canal ou tarefa.
 - Sessão 8 trabalhou com subagentes para poupar contexto (um por issue); bom padrão para as próximas.
 
-Próxima: GUI-32 (PWA completa) e depois GUI-36.
+Próxima: GUI-36 (E2E no CI, mais fluxos e regressão visual), a última da fila.
 GUI-36 (E2E: ligar ao CI e ao `bun run test`, cobrir mais fluxos e regressão visual) entrou em 17/12 com o
 rótulo `claude`; vai no fim da fila, depois da GUI-32.
 Lembrete: a branch de cada issue sai da `claude/eager-tesla-ab5qmm`, que não tem os PRs #1 a #6 (sem merge).
