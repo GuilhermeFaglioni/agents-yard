@@ -98,3 +98,27 @@ agente descontrolado não derruba a máquina.**
 
 O container de desenvolvimento só tem cgroup v1. A3 e A4 usam a raiz falsa; a entrada real via
 `CgroupFD` e o efeito dos limites precisam de uma máquina com cgroup v2 (roteiro manual no fim do PR).
+
+## Notas da implementação
+
+- Código: `runner/isolation.go` (config, identidades, cgroups, classificação das pastas, partida),
+  `runner/isolation_linux.go` (troca de usuário, `CgroupFD`, ajuste de pastas por descritor com
+  `openat` + `O_NOFOLLOW`, migração), `runner/isolation_other.go` (outros sistemas: erro claro).
+- Por turno só a pasta de topo (e as intermediárias de `teams/<time>/…`) é ajustada; o conteúdo antigo é
+  acertado uma vez na partida (`migrate`), antes de qualquer turno, para não percorrer árvores grandes
+  (`node_modules`) a cada turno nem competir com agentes rodando.
+- Uma pasta de outro agente no `cwd`/`addDirs` do turno faz o turno falhar (nunca vira compartilhada).
+- Falhas de isolamento no turno usam o código `unknown` (ou `protocol` para entrada inválida) com
+  mensagem "isolation unavailable: …", sem mudar o protocolo.
+- Testes: A1–A4 e a classificação em `isolation_test.go`; A5–A7 em `isolation_linux_test.go` (A5 e A6
+  trocam de uid de verdade e pulam sem root).
+
+## Roteiro manual (máquina com cgroup v2)
+
+1. Runner como root (serviço systemd com `Delegate=yes`), `RUNNER_ISOLATION=linux`, `ANTHROPIC_API_KEY`.
+2. Na partida o log mostra "isolamento Linux ligado" com os limites e a raiz do cgroup.
+3. Peça a um agente `cat` de um arquivo da pasta de outro agente: deve dar "Permission denied".
+4. Peça um laço que crie processos (`:(){ :|:& };:` num terminal descartável) ou aloque memória: o
+   agente para em `pids.max`/`memory.max` e a máquina segue respondendo; `cat
+   /sys/fs/cgroup/<raiz>/agents/a-<uid>/pids.events` mostra os eventos `max`.
+5. No fim do turno a folha `t-…` some e nenhum processo do agente fica vivo (`ps -u <uid>`).
