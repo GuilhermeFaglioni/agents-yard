@@ -41,7 +41,9 @@ import {
   addAgentGoal,
   approvalToolFields,
   listAgentGoals,
+  loadCostReport,
   removeAgentGoal,
+  setAgentBudget,
   updateAgentGoal,
 } from '@agents-yard/engine';
 import { parseSkillMarkdown } from '@agents-yard/protocol';
@@ -351,6 +353,14 @@ const toolsInput = z
   .max(8)
   .refine((items) => new Set(items).size === items.length);
 const goalInput = z.object({ text: z.string() }).strict();
+/** Passo 12 · 14: orçamento mensal do agente (`null` remove; limites validados no engine). */
+const budgetInput = z
+  .object({
+    monthlyBudgetUsd: z.number().nullable(),
+    alertPercent: z.number().optional(),
+  })
+  .strict();
+const COST_PERIODS = ['month', 'last_month', '7d', '30d'] as const;
 const goalPatchInput = z
   .object({
     text: z.string().optional(),
@@ -2997,6 +3007,42 @@ export function createApp({
     await removeAgentGoal(db, orgId, agentId, goalId);
     await publishTeamEvent({ type: 'agent.updated', orgId, agentId });
     return c.body(null, 204);
+  });
+  // Passo 12 · 14 (GUI-30): custo vem de `usage_records`; membro vê só os próprios agentes.
+  app.get('/api/orgs/:orgId/costs', async (c) => {
+    const { orgId } = c.req.param();
+    const member = await requireOrg(orgId, c.get('session').user.id);
+    const period = c.req.query('period');
+    const from = c.req.query('from');
+    const to = c.req.query('to');
+    const preset = COST_PERIODS.find((p) => p === period);
+    if (period !== undefined && !preset)
+      throw new HttpError(400, 'invalid_range', 'Invalid cost period');
+    const report = await loadCostReport(db, {
+      orgId,
+      viewer: {
+        memberId: member.id,
+        role: member.role === 'owner' ? 'owner' : 'member',
+      },
+      ...(preset ? { period: preset } : {}),
+      ...(from !== undefined ? { from } : {}),
+      ...(to !== undefined ? { to } : {}),
+    });
+    return c.json(report);
+  });
+  app.patch('/api/orgs/:orgId/agents/:agentId/budget', async (c) => {
+    const { orgId, agentId } = c.req.param();
+    await requireAgentManager(orgId, c.get('session').user.id, agentId);
+    const parsed = budgetInput.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success)
+      throw new HttpError(400, 'invalid_body', 'Invalid budget');
+    const budget = await setAgentBudget(db, orgId, agentId, {
+      monthlyBudgetUsd: parsed.data.monthlyBudgetUsd,
+      ...(parsed.data.alertPercent !== undefined
+        ? { alertPercent: parsed.data.alertPercent }
+        : {}),
+    });
+    return c.json({ budget });
   });
   app.get('/api/orgs/:orgId/agents/:agentId/rules', async (c) => {
     const orgId = c.req.param('orgId');
