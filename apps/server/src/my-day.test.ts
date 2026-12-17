@@ -345,4 +345,34 @@ describe('Meu dia (GUI-28)', () => {
     const outside = await w.myDay(w.outsider.cookie);
     expect(outside.status).toBe(403);
   });
+
+  it('A4: impedimentos trazem a pergunta, a tarefa bloqueada e a run falha do próprio agente, nunca os de B', async () => {
+    const w = await world();
+    const now = Date.now();
+    const runA = await w.run({ agentId: w.agentA, channelId: w.channelA, authorMemberId: w.a.memberId, status: 'waiting_human' });
+    const qA = await w.question({ runId: runA, agentId: w.agentA, channelId: w.channelA, askedMemberId: w.a.memberId, text: 'Qual branch?' });
+    const runOld = await w.run({ agentId: w.agentA, channelId: w.channelA, authorMemberId: w.a.memberId, status: 'waiting_human' });
+    await w.question({ runId: runOld, agentId: w.agentA, channelId: w.channelA, askedMemberId: w.a.memberId, text: 'Expirada', expiresAt: new Date(now - HOUR) });
+    const runB = await w.run({ agentId: w.agentB, channelId: w.channelB, authorMemberId: w.b.memberId, status: 'waiting_human' });
+    const qB = await w.question({ runId: runB, agentId: w.agentB, channelId: w.channelB, askedMemberId: w.b.memberId, text: 'Pergunta de B' });
+    const tA = await w.task({ agentId: w.agentA, createdByMemberId: w.a.memberId, channelId: w.channelA, status: 'blocked', title: 'Publicar o site', blocker: { reason: 'Falta a chave do DNS', needs: 'A chave do provedor', by: 'agent' } });
+    const tB = await w.task({ agentId: w.agentB, createdByMemberId: w.b.memberId, channelId: w.channelB, status: 'blocked', title: 'Tarefa de B', blocker: { reason: 'x', needs: 'y', by: 'agent' } });
+    const failedA = await w.run({ agentId: w.agentA, channelId: w.channelA, authorMemberId: w.a.memberId, status: 'failed', finishedAt: new Date(now - HOUR) });
+    const failedB = await w.run({ agentId: w.agentB, channelId: w.channelB, authorMemberId: w.b.memberId, status: 'failed', finishedAt: new Date(now - HOUR) });
+    const failedTaskRun = await w.run({ agentId: w.agentA, channelId: w.channelA, authorMemberId: w.a.memberId, status: 'failed', taskId: tA, finishedAt: new Date(now - HOUR) });
+    await w.run({ agentId: w.agentA, channelId: w.channelA, authorMemberId: w.a.memberId, status: 'failed', finishedAt: new Date(now - 8 * DAY) });
+
+    const { body } = await w.myDay(w.a.cookie);
+    const ids = body.blocked.map((item) => `${item.kind}:${item.id}`).sort();
+    expect(ids).toEqual([`question:${qA}`, `task:${tA}`, `run_failed:${failedA}`].sort());
+    expect(ids.join()).not.toContain(qB);
+    expect(ids.join()).not.toContain(tB);
+    expect(ids.join()).not.toContain(failedB);
+    expect(ids.join()).not.toContain(failedTaskRun);
+    const byKind = Object.fromEntries(body.blocked.map((item) => [item.kind, item]));
+    expect(byKind.question?.question).toMatchObject({ id: qA, question: 'Qual branch?' });
+    expect(byKind.question?.agent?.id).toBe(w.agentA);
+    expect(byKind.task?.blocker).toEqual({ reason: 'Falta a chave do DNS', needs: 'A chave do provedor', code: null });
+    expect(byKind.run_failed).toMatchObject({ retryable: true, agent: { id: w.agentA } });
+  });
 });
