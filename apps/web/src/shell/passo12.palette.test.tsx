@@ -274,3 +274,35 @@ describe('busca no servidor (A8)', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 });
+
+describe('folha de atalhos (A9)', () => {
+  const keys = () =>
+    [...document.querySelectorAll('.ay-shortcuts dt')].map((dt) =>
+      [...dt.querySelectorAll('kbd')].map((k) => k.textContent).join('+'),
+    );
+  it('A9: ? sozinho mostra os atalhos no lugar dos resultados', () => {
+    render(
+      wrap(<CommandPalette items={base} onGo={() => {}} onClose={() => {}} />),
+    );
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: '?' } });
+    expect(screen.queryAllByRole('option')).toHaveLength(0);
+    expect(screen.getByText(T('shortcutsTitle'))).toBeTruthy();
+    const list = keys();
+    expect(list[0]).toMatch(/^(⌘|Ctrl)\+K$/);
+    expect(list.slice(1)).toEqual(['[', '↑ ↓', 'Enter', 'Esc', '?']);
+    expect(screen.getByText(T('shortcutToggleRail'))).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toBe(T('shortcutsTitle'));
+  });
+  it('A9: a ação "Atalhos de teclado" abre a mesma folha sem chamar onGo', () => {
+    const onGo = mock((_: PaletteItem) => {});
+    render(wrap(<CommandPalette items={base} onGo={onGo} onClose={() => {}} />));
+    const input = screen.getByRole('combobox');
+    fireEvent.change(input, {
+      target: { value: T('paletteActionShortcuts') },
+    });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onGo).not.toHaveBeenCalled();
+    expect(keys()).toHaveLength(6);
+    expect((input as HTMLInputElement).value).toBe('?');
+  });
+});
