@@ -170,7 +170,13 @@ it('hydrates task references and sends them only to channel members', async () =
           machineId: null,
           createdAt: new Date().toISOString(),
           teams: [],
-          activity: { state: 'working', runId: 'private-run', taskId },
+          activity: {
+            state: 'working',
+            runId: 'private-run',
+            taskId,
+            detail: 'tool',
+            tool: 'Bash',
+          },
           openTasks: 1,
           mcpServerIds: [],
           cliToolIds: [],
@@ -236,6 +242,17 @@ it('hydrates task references and sends them only to channel members', async () =
   });
   expect(JSON.parse(orgFrames.at(-1) ?? 'null').activity).not.toHaveProperty(
     'taskId',
+  );
+  // A8 (GUI-24): o detalhe segue para todos; a ferramenta só para quem vê a tarefa
+  expect(JSON.parse(memberFrames.at(-1) ?? 'null').activity).toMatchObject({
+    detail: 'tool',
+    tool: 'Bash',
+  });
+  expect(JSON.parse(orgFrames.at(-1) ?? 'null').activity).toMatchObject({
+    detail: 'tool',
+  });
+  expect(JSON.parse(orgFrames.at(-1) ?? 'null').activity).not.toHaveProperty(
+    'tool',
   );
   realtime.close(memberSocket);
   realtime.close(orgSocket);

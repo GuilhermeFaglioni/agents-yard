@@ -11,7 +11,11 @@ import type {
   TaskEventDTO,
   TeamDTO,
 } from '@agents-yard/engine';
-import { approvalToolFields, TeamError } from '@agents-yard/engine';
+import {
+  approvalToolFields,
+  redactActivity,
+  TeamError,
+} from '@agents-yard/engine';
 import { and, eq } from 'drizzle-orm';
 import type { createAuth } from '../auth';
 import { createMemoryEventBus, type EventBus } from './events';
@@ -463,17 +467,17 @@ export function createBrowserRealtime({
   ) => {
     for (const connection of sockets) {
       if (!(await isOrgAuthorized(connection, orgId))) continue;
-      const taskId = agent.activity.taskId;
-      const visible = !taskId || (await canSeeTask(connection, orgId, taskId));
-      const viewerAgent = visible
-        ? agent
-        : {
-            ...agent,
-            activity: {
-              state: agent.activity.state,
-              ...(agent.activity.runId ? { runId: agent.activity.runId } : {}),
-            },
-          };
+      const { taskId, channelId } = agent.activity;
+      const task = !taskId || (await canSeeTask(connection, orgId, taskId));
+      const channel =
+        !channelId || (await isAuthorized(connection, orgId, channelId));
+      const viewerAgent =
+        task && channel
+          ? agent
+          : {
+              ...agent,
+              activity: redactActivity(agent.activity, { task, channel }),
+            };
       const payload =
         type === 'agent.activity'
           ? {
