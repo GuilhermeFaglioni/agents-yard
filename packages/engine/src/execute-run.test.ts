@@ -1,4 +1,4 @@
-import { expect, it } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 import { newId, schema } from '@agents-yard/db';
 import { createTestDb } from '@agents-yard/db/testing';
 import { and, eq, inArray } from 'drizzle-orm';
@@ -6206,7 +6206,7 @@ it('A2: retryRun recusa run que não falhou ou que pertence a uma tarefa, sem al
     const taskRunId = queue.jobs.at(-1)?.payload.runId as string;
     await f.db.update(schema.agentRuns).set({ status: 'failed' }).where(eq(schema.agentRuns.id, taskRunId));
     queue.jobs.length = 0;
-    expect(await engine.retryRun(taskRunId)).toEqual({ ok: false, code: 'task_run' });
+    expect(await engine.retryRun(taskRunId)).toEqual({ ok: false, code: 'task_not_blocked' });
 
     const [row] = await f.db.select().from(schema.agentRuns).where(eq(schema.agentRuns.id, taskRunId));
     expect(row).toMatchObject({ status: 'failed', turnSeq: 1 });
@@ -6240,4 +6240,149 @@ it('A3: depois do retry, executeRun conclui a mesma run com a mesma mensagem de 
   } finally {
     await f.close();
   }
+});
+
+describe('passo 12 · 05: reexecução de tarefa e de delegação (GUI-33)', () => {
+  const failingThenOk = () => {
+    let calls = 0;
+    return () => ({
+      kind: 'claude_code' as const,
+      async *run() {
+        calls += 1;
+        if (calls === 1) {
+          yield { type: 'error' as const, code: 'cli_not_logged_in' as const, message: 'Sessão CLI ausente.', retryable: false };
+          return;
+        }
+        yield { type: 'done' as const, text: 'segunda tentativa', sessionId: null };
+      },
+    });
+  };
+
+  const createFailedTask = async (f: Awaited<ReturnType<typeof createEngineFixture>>) => {
+    const task = await f.engine.createTask({
+      orgId: f.orgId,
+      channelId: f.channelId,
+      author: { kind: 'member', memberId: f.memberId },
+      title: 'Executar análise',
+      criteria: ['Análise concluída'],
+      assigneeAgentId: f.yardieId,
+      verifierAgentId: f.yardieId,
+    });
+    const runId = f.queue.jobs[0]?.payload.runId as string;
+    await f.db.update(schema.tasks).set({ attempts: 2 }).where(eq(schema.tasks.id, task.id));
+    await f.engine.executeRun(runId);
+    expect((await f.engine.loadRun(runId)).status).toBe('failed');
+    return { task, runId };
+  };
+
+  it('A1: run de tarefa falha volta a queued e a tarefa volta a in_progress sem blocker', async () => {
+    const f = await createEngineFixture(failingThenOk());
+    try {
+      const { task, runId } = await createFailedTask(f);
+      f.queue.jobs.length = 0;
+
+      expect(await f.engine.retryRun(runId, { memberId: f.memberId })).toEqual({ ok: true });
+
+      const [row] = await f.db.select().from(schema.agentRuns).where(eq(schema.agentRuns.id, runId));
+      expect(row).toMatchObject({ status: 'queued', attempts: 0, errorCode: null });
+      expect(f.queue.jobs).toEqual([
+        expect.objectContaining({ name: 'agent_run.execute', payload: { runId }, jobKey: `run:${runId}:${row!.turnSeq}` }),
+      ]);
+      expect(await f.engine.loadTask(f.orgId, task.id)).toMatchObject({ status: 'in_progress', blocker: null, attempts: 2 });
+      const events = await f.engine.loadTaskEvents(f.orgId, task.id);
+      expect(events.map(({ kind }) => kind)).toEqual(['created', 'started', 'blocked', 'unblocked']);
+    } finally {
+      await f.close();
+    }
+  });
+
+  it('A2: depois do retry, executeRun roda a mesma run de tarefa sem criar run nova', async () => {
+    const f = await createEngineFixture(failingThenOk());
+    try {
+      const { task, runId } = await createFailedTask(f);
+      expect(await f.engine.retryRun(runId, { memberId: f.memberId })).toEqual({ ok: true });
+      await f.engine.executeRun(runId);
+
+      expect((await f.engine.loadRun(runId)).status).not.toBe('failed');
+      const taskRuns = await f.db
+        .select({ id: schema.agentRuns.id })
+        .from(schema.agentRuns)
+        .where(and(eq(schema.agentRuns.taskId, task.id), eq(schema.agentRuns.reason, 'task')));
+      expect(taskRuns.map(({ id }) => id)).toEqual([runId]);
+    } finally {
+      await f.close();
+    }
+  });
+
+  it('A3: run de verificação falha volta a queued e a tarefa volta a in_review', async () => {
+    const f = await createEngineFixture(failingThenOk());
+    try {
+      const { task, runId } = await createFailedTask(f);
+      await f.db.update(schema.agentRuns).set({ reason: 'verify' }).where(eq(schema.agentRuns.id, runId));
+
+      expect(await f.engine.retryRun(runId, { memberId: f.memberId })).toEqual({ ok: true });
+
+      expect((await f.engine.loadRun(runId)).status).toBe('queued');
+      expect(await f.engine.loadTask(f.orgId, task.id)).toMatchObject({ status: 'in_review', blocker: null });
+    } finally {
+      await f.close();
+    }
+  });
+
+  it('A4: tarefa que já não está bloqueada por run_failed devolve task_not_blocked sem mudar nada', async () => {
+    const f = await createEngineFixture(failingThenOk());
+    try {
+      const { task, runId } = await createFailedTask(f);
+      await f.db
+        .update(schema.tasks)
+        .set({ status: 'in_progress', blocker: null })
+        .where(eq(schema.tasks.id, task.id));
+      f.queue.jobs.length = 0;
+
+      expect(await f.engine.retryRun(runId, { memberId: f.memberId })).toEqual({ ok: false, code: 'task_not_blocked' });
+
+      expect((await f.engine.loadRun(runId)).status).toBe('failed');
+      expect((await f.engine.loadTask(f.orgId, task.id)).status).toBe('in_progress');
+      expect(f.queue.jobs).toEqual([]);
+    } finally {
+      await f.close();
+    }
+  });
+
+  it('A5: filha falha volta a queued com o pai esperando; com o pai concluído devolve parent_not_waiting', async () => {
+    const f = await createEngineFixture();
+    try {
+      const parentId = await insertRun(f, 'Delegue', new Date());
+      const [parent] = await f.db.select().from(schema.agentRuns).where(eq(schema.agentRuns.id, parentId));
+      await f.db.update(schema.agentRuns).set({ status: 'waiting_agents' }).where(eq(schema.agentRuns.id, parentId));
+      const childAgentId = newId();
+      await f.db.insert(schema.agents).values({ id: childAgentId, orgId: f.orgId, name: 'Filha', handle: 'filha', instructions: '', brain: 'claude_code' });
+      const childId = newId();
+      await f.db.insert(schema.agentRuns).values({
+        id: childId,
+        orgId: f.orgId,
+        agentId: childAgentId,
+        channelId: f.channelId,
+        triggerMessageId: parent!.triggerMessageId,
+        status: 'failed',
+        turnSeq: 1,
+        hop: 1,
+        reason: 'handoff',
+        parentRunId: parentId,
+        task: 'Etapa',
+        errorCode: 'timeout',
+        transcript: { version: 1, turns: [] },
+      });
+
+      expect(await f.engine.retryRun(childId, { memberId: f.memberId })).toEqual({ ok: true });
+      expect((await f.engine.loadRun(childId)).status).toBe('queued');
+
+      await f.db.update(schema.agentRuns).set({ status: 'failed' }).where(eq(schema.agentRuns.id, childId));
+      await f.db.update(schema.agentRuns).set({ status: 'done' }).where(eq(schema.agentRuns.id, parentId));
+      expect(await f.engine.retryRun(childId, { memberId: f.memberId })).toEqual({ ok: false, code: 'parent_not_waiting' });
+      expect((await f.engine.loadRun(childId)).status).toBe('failed');
+    } finally {
+      await f.close();
+    }
+  });
 });
