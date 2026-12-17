@@ -91,7 +91,8 @@ describe('passo 12 · 04: falha de run no canal', () => {
 });
 
 describe('passo 12 · 05: log completo da run (GUI-33)', () => {
-  it('A8: "Ver log" mostra o texto do turno e o nome da ferramenta', async () => {
+  // Com a linha do tempo da GUI-25, a chamada de Bash aparece como o comando que rodou.
+  it('A8: "Ver log" mostra o texto do turno e a chamada da ferramenta', async () => {
     mount({
       messages: async () => ({ messages: [trigger], runs: [run('failed')] }),
       runLog: async () => ({
@@ -110,7 +111,7 @@ describe('passo 12 · 05: log completo da run (GUI-33)', () => {
     } as Partial<ChatApi>);
     fireEvent.click(await screen.findByRole('button', { name: T('runLog') }));
     expect(await screen.findByText('Vou listar os arquivos')).toBeTruthy();
-    expect(screen.getByText('Bash')).toBeTruthy();
+    expect(screen.getByText('$ ls')).toBeTruthy();
     expect(screen.getByText('caiu')).toBeTruthy();
   });
 });
