@@ -107,7 +107,7 @@ Backlog ampliado em 16/12/2026 (meta: melhor versão do produto, 100% de autonom
 - Aprendizado: worktree de subagente pode vir de base desatualizada; conferir o commit antes de começar.
 
 
-## Fila do Linear (sessões de 17/12/2026; a terceira parou em ~35% após a GUI-33)
+## Fila do Linear (sessões de 17/12/2026; a quarta parou em ~35% após a GUI-29)
 Pedido do dono: trabalhar as issues com rótulo `claude` nesta ordem: GUI-16, GUI-13, GUI-14, GUI-33, GUI-29,
 GUI-15, GUI-17, GUI-23, GUI-24, GUI-25, GUI-26, GUI-27, GUI-28, GUI-30, GUI-31, GUI-32. Para cada uma: ler a
 issue e os comentários, criar branch própria a partir de `claude/eager-tesla-ab5qmm`, SDD + TDD, rodar os
@@ -138,8 +138,17 @@ Feito nesta sessão:
   Spec `docs/specs/passo-12/05-reexecucao-tarefa-e-delegacao.md`. Engine 373/0, server 251/0, web 1120/1
   (Toast, corrigido na GUI-16). Ainda não existe orçamento em dinheiro (GUI-30).
 
-Próxima: GUI-29 (realtime dos objetivos) e depois seguir a ordem acima (GUI-15, 17, 23 a 28, 30 a 32).
-Lembrete: a branch de cada issue sai da `claude/eager-tesla-ab5qmm`, que não tem os PRs #1 a #4 (sem merge).
+- GUI-29 (In Review, sessão 4 de 17/12): PR #5, branch `claude/gui-29-realtime-objetivos`. Evento novo
+  `agent.goal.updated` (só ids), publicado pelas rotas de objetivo (no lugar de `agent.updated`) e por
+  `update_goal`; a web revalida só `agentGoals` do agente. `retryRun` publica `run.updated` após o commit.
+  Spec `docs/specs/passo-12/06-realtime-objetivos-e-reexecucao.md`. E2E novo com duas abas
+  (`e2e/tests/objetivos-realtime.spec.ts`, Postgres real) passa. Engine 369/1, server 251/1, web 1123/1
+  (as três falhas de tempo conhecidas). Conflito pequeno esperado com o PR #4 no `retryRun`.
+
+Próxima: GUI-15 (isolamento Linux) e depois seguir a ordem acima (GUI-17, 23 a 28, 30 a 32).
+Lembrete: a branch de cada issue sai da `claude/eager-tesla-ab5qmm`, que não tem os PRs #1 a #5 (sem merge).
+Container novo: rodar `bun install` antes dos testes. Não rodar `biome check --write` em arquivos inteiros:
+reformata milhares de linhas antigas (ruído no diff).
 O Toast da web segue falhando por tempo na base até o PR #1 entrar.
 
 Teste lento novo: server `seed cria a org com o fuso de SEED_TIMEZONE…` estoura 5 s neste container,
