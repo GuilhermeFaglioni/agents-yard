@@ -3,6 +3,7 @@
 @import "@fontsource/geist-mono/500.css";
 @import "./tokens.css";
 @import "./avatar.css";
+@import "./signage.css";
 
 @font-face {
   font-family: "Atkinson Hyperlegible Next";

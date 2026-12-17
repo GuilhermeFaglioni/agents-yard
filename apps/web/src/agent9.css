@@ -258,76 +258,10 @@
   grid-template-columns: auto 1fr auto auto;
   align-items: center;
 }
-/* Linha de paradas (assinatura): o progresso é um percurso com paradas e um terminal.
-   O marcador amarelo-sinal desliza até o ponto atual; decorativa (o valor está no campo ao lado). */
-.ay-line {
-  --track: 6px;
-  --dot: 12px;
-  position: relative;
+/* A linha de paradas vem de @agents-yard/ui (signage.css); aqui só o lugar dela na linha do objetivo */
+.ay-goal .ay-line {
   grid-column: 1 / -1;
-  height: 16px;
   margin: 2px 6px 0;
-}
-.ay-line::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: calc(50% - var(--track) / 2);
-  height: var(--track);
-  border-radius: var(--ay-radius-pill);
-  background: var(--ay-surface-3);
-}
-.ay-line-fill {
-  position: absolute;
-  left: 0;
-  top: calc(50% - var(--track) / 2);
-  height: var(--track);
-  width: calc(var(--p, 0) * 1%);
-  border-radius: var(--ay-radius-pill);
-  background: var(--ay-accent);
-  transition: width var(--ay-dur-slow) var(--ay-ease-in-out);
-}
-.ay-line-stop,
-.ay-line-end {
-  position: absolute;
-  top: calc(50% - var(--dot) / 2);
-  width: var(--dot);
-  height: var(--dot);
-  margin-left: calc(var(--dot) / -2);
-  border-radius: 50%;
-  background: var(--ay-surface);
-  border: 2px solid var(--ay-accent);
-}
-.ay-line-end {
-  left: 100%;
-  margin-left: calc(var(--dot) / -2 - 2px);
-  width: calc(var(--dot) + 4px);
-  height: calc(var(--dot) + 4px);
-  top: calc(50% - var(--dot) / 2 - 2px);
-  border-radius: var(--ay-radius-xs);
-  border-color: var(--ay-ok);
-}
-.ay-line[data-state="done"] .ay-line-end {
-  background: var(--ay-ok);
-}
-.ay-line[data-state="done"] .ay-line-fill {
-  background: var(--ay-ok);
-}
-.ay-line-here {
-  position: absolute;
-  top: calc(50% - 8px);
-  left: calc(var(--p, 0) * 1%);
-  width: 16px;
-  height: 16px;
-  margin-left: -8px;
-  border-radius: 50%;
-  background: var(--ay-signal);
-  border: 2px solid var(--ay-fg);
-  transition: left var(--ay-dur-slow) var(--ay-ease-in-out);
-}
-.ay-line[data-state="done"] .ay-line-here {
-  display: none;
 }
 .ay-goal.done {
   opacity: 0.6;

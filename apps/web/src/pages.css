@@ -232,10 +232,28 @@
   width: var(--s, 24px);
   height: var(--s, 24px);
   border-radius: var(--ay-radius-agent);
-  background: hsl(var(--h, 20) var(--ay-avatar-s) var(--ay-avatar-l));
-  color: var(--ay-avatar-fg);
+  /* cor de linha como marcador (anel), nunca como fundo: o texto fica no contraste do papel */
+  --tl: var(--ay-line-1);
+  background: var(--ay-surface-2);
+  box-shadow: inset 0 0 0 max(2px, calc(var(--s, 24px) * 0.09)) var(--tl);
+  color: var(--ay-fg);
   font-weight: 700;
   font-size: calc(var(--s, 24px) * 0.42);
+}
+.ay-teamav[data-line="2"] {
+  --tl: var(--ay-line-2);
+}
+.ay-teamav[data-line="3"] {
+  --tl: var(--ay-line-3);
+}
+.ay-teamav[data-line="4"] {
+  --tl: var(--ay-line-4);
+}
+.ay-teamav[data-line="5"] {
+  --tl: var(--ay-line-5);
+}
+.ay-teamav[data-line="6"] {
+  --tl: var(--ay-line-6);
 }
 
 /* ===== Painel da tarefa ===== */
