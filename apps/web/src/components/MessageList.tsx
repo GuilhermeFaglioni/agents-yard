@@ -1,8 +1,10 @@
 import { AgentAvatar } from '@agents-yard/ui';
+import { BellOff, Ellipsis } from 'lucide-react';
 import {
   Fragment,
   type ReactNode,
   useCallback,
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -12,7 +14,9 @@ import type { ChannelAgent, RunLogDTO } from '../chat/api';
 import { avatarConfig } from '../chat/avatar';
 import { groupRows } from '../chat/grouping';
 import type { ChannelState, ChatMessage } from '../chat/reducer';
-import { buildRows, type ListRow } from '../chat/rows';
+import { buildRows, type ListRow, type RowPart } from '../chat/rows';
+import { timelineFromLog, timelineFromSteps } from '../chat/timeline';
+import type { StepDTO } from '../chat/types';
 import { followUpOf, isCheckup } from '../tasks/followUp';
 import { Tag, type TagTone } from '../ui/Tag';
 import { ApprovalCard } from './ApprovalCard';
@@ -20,7 +24,7 @@ import { CheckupCard } from './CheckupCard';
 import { Markdown, Mentions } from './Markdown';
 import { PersonAvatar } from './PersonAvatar';
 import { QuestionCard } from './QuestionCard';
-import { StepsList } from './StepsList';
+import { RunTimeline } from './RunTimeline';
 import { TaskCard } from './TaskCard';
 
 const time = (iso: string) =>
@@ -65,19 +69,38 @@ function Avatar({ row, size = 40 }: { row: ListRow; size?: number }) {
   );
 }
 
-/** Menu "⋯" da mensagem (hover/foco da linha; acessível por teclado). Só mensagens reais. */
+/**
+ * Menu de ações da mensagem (hover/foco da linha; acessível por teclado). Só mensagens reais.
+ * Passo 12 · 07 (A6): abre com foco no primeiro item; Escape devolve o foco ao botão; clicar fora fecha.
+ */
 function MessageMenu({ onMakeTask }: { onMakeTask: () => void }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
+  const wrap = useRef<HTMLSpanElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const first = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    first.current?.focus();
+    const outside = (e: MouseEvent) => {
+      if (!wrap.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener('mousedown', outside);
+    return () => document.removeEventListener('mousedown', outside);
+  }, [open]);
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: Escape fecha o menu aberto
     <span
+      ref={wrap}
       className="ay-msg-menu"
       onKeyDown={(e) => {
-        if (e.key === 'Escape') setOpen(false);
+        if (e.key !== 'Escape' || !open) return;
+        setOpen(false);
+        trigger.current?.focus();
       }}
     >
       <button
+        ref={trigger}
         type="button"
         className="ay-btn ghost sm ay-msg-action"
         aria-label={t('messageActions')}
@@ -85,11 +108,12 @@ function MessageMenu({ onMakeTask }: { onMakeTask: () => void }) {
         aria-expanded={open}
         onClick={() => setOpen(!open)}
       >
-        ⋯
+        <Ellipsis size={16} aria-hidden="true" />
       </button>
       {open && (
         <div role="menu" aria-label={t('messageActions')}>
           <button
+            ref={first}
             type="button"
             role="menuitem"
             className="ay-btn ghost sm"
@@ -143,57 +167,89 @@ type Actions = {
   onOpenMcpSettings?: (() => void) | undefined;
   /** Passo 12 · 04: reexecuta a run falha; sem ele o cartão não mostra o botão. */
   onRetryRun?: ((runId: string) => Promise<unknown>) | undefined;
-  /** Passo 12 · 04: busca o erro e os passos de erro da run falha ("Ver log"). */
+  /** Passo 12 · 04: busca o erro e os passos de erro da run falha ("Ver o que aconteceu"). */
   onLoadRunLog?: ((runId: string) => Promise<RunLogDTO>) | undefined;
 };
 
-/** Passo 12 · 04: "Tentar de novo" e "Ver log" no cartão de run falha. */
+/**
+ * Passo 12 · 04: "Tentar de novo" e "Ver o que aconteceu" no cartão de run falha.
+ * Passo 12 · 07 (A4, A5): falhas viram alerta; os detalhes abrem e fecham (`aria-expanded`).
+ * O log usa a mesma linha do tempo da run ao vivo (GUI-25): passos da run já no canal (ou a
+ * transcrição, quando o servidor a manda) e erros.
+ */
 function RunFailureActions({
   runId,
+  steps,
   onRetry,
   onLoadLog,
 }: {
   runId: string;
+  steps: StepDTO[];
   onRetry: (runId: string) => Promise<unknown>;
   onLoadLog: (runId: string) => Promise<RunLogDTO>;
 }) {
   const { t } = useTranslation();
   const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(false);
   const [log, setLog] = useState<RunLogDTO | null>(null);
+  const [failed, setFailed] = useState<'retry' | 'log' | null>(null);
   const retry = async () => {
     setBusy(true);
+    setFailed(null);
     try {
       await onRetry(runId);
+    } catch {
+      setFailed('retry');
     } finally {
       setBusy(false);
     }
   };
-  const showLog = async () => setLog(await onLoadLog(runId));
-  const lines = log?.steps.length
-    ? log.steps
-    : log?.errorMessage
-      ? [{ seq: 0, code: log.errorCode, message: log.errorMessage, retryable: false }]
-      : [];
+  const toggleLog = async () => {
+    if (log) {
+      setLog(null);
+      return;
+    }
+    setLoading(true);
+    setFailed(null);
+    try {
+      setLog(await onLoadLog(runId));
+    } catch {
+      setFailed('log');
+    } finally {
+      setLoading(false);
+    }
+  };
+  const items = log ? timelineFromLog(log, steps) : [];
   return (
     <div className="ay-run-failure">
       <button type="button" disabled={busy} onClick={() => void retry()}>
         {t('runRetry')}
       </button>
-      <button type="button" onClick={() => void showLog()}>
-        {t('runLog')}
+      <button
+        type="button"
+        disabled={loading}
+        aria-expanded={!!log}
+        onClick={() => void toggleLog()}
+      >
+        {t(log ? 'runLogHide' : 'runLog')}
       </button>
+      {failed && (
+        <p className="ay-run-failed" role="alert">
+          {t(failed === 'retry' ? 'runRetryFailed' : 'runLogFailed')}
+        </p>
+      )}
       {log && (
-        <ul className="ay-run-log">
-          {lines.length === 0 ? (
-            <li>{t('runLogEmpty')}</li>
+        <div className="ay-run-log">
+          {items.length === 0 ? (
+            <p>{t('runLogEmpty')}</p>
           ) : (
-            lines.map((l) => (
-              <li key={l.seq}>
-                <code>{l.code ?? '—'}</code> <span>{l.message ?? ''}</span>
-              </li>
-            ))
+            <RunTimeline
+              items={items}
+              live={false}
+              label={t('runLogTimeline')}
+            />
           )}
-        </ul>
+        </div>
       )}
     </div>
   );
@@ -247,32 +303,22 @@ function Row({
         }
         const silentLine = row.silent && (
           <div className="ay-strip ay-silent" role="note">
-            <span aria-hidden="true">🔕</span> {t('followUpSilentLine')}
+            <BellOff size={14} aria-hidden="true" /> {t('followUpSilentLine')}
           </div>
         );
-        if (row.activity)
-          return (
-            <Fragment key={row.key}>
-              <div className="ay-activity" role="status">
-                <Avatar row={row} size={20} />
-                <span className="ay-dots" aria-hidden="true">
-                  <i />
-                  <i />
-                  <i />
-                </span>
-                <span>
-                  {t('agentWorking', { name: m.author.name })}
-                  {row.badge?.kind === 'requested' && (
-                    <span className="ay-activity-by">
-                      {' · '}
-                      {t('badgeRequestedBy', { handle: row.badge.by })}
-                    </span>
-                  )}
-                </span>
-              </div>
-              {silentLine}
-            </Fragment>
-          );
+        // Run começando sem nada visível: o mesmo bloco da run, com a linha do tempo em esqueleto (GUI-25)
+        const parts: RowPart[] = row.activity
+          ? [{ kind: 'steps', steps: [] }]
+          : row.parts;
+        const runLive =
+          row.runStatus !== undefined &&
+          row.runStatus !== 'done' &&
+          row.runStatus !== 'failed' &&
+          row.runStatus !== 'canceled';
+        const lastSteps = parts.map((p) => p.kind).lastIndexOf('steps');
+        const runSteps = row.parts.flatMap((p) =>
+          p.kind === 'steps' ? p.steps : [],
+        );
         return (
           <Fragment key={row.key}>
             <article className={i === 0 ? 'ay-msg first' : 'ay-msg'}>
@@ -323,12 +369,23 @@ function Row({
                   </p>
                 )}
                 {row.runId !== undefined ? (
-                  row.parts.map((p, pi) =>
+                  parts.map((p, pi) =>
                     p.kind === 'steps' ? (
-                      <StepsList
+                      <RunTimeline
                         // biome-ignore lint/suspicious/noArrayIndexKey: trechos são posicionais e estáveis
                         key={`s${pi}`}
-                        steps={p.steps}
+                        items={timelineFromSteps(p.steps)}
+                        live={runLive}
+                        edge={pi === lastSteps}
+                        skeleton={row.activity}
+                        collapseWhenDone
+                        status={
+                          row.activity
+                            ? t('agentWorking', { name })
+                            : row.statusKey
+                              ? t(row.statusKey)
+                              : undefined
+                        }
                         onOpenChannel={
                           actions.onOpenChannel
                             ? (cid) =>
@@ -339,10 +396,6 @@ function Row({
                                     : undefined,
                                 )
                             : undefined
-                        }
-                        active={
-                          row.runStatus === 'running' ||
-                          row.runStatus === 'queued'
                         }
                       />
                     ) : p.kind === 'approval' ? (
@@ -369,9 +422,13 @@ function Row({
                       <div
                         key={p.id}
                         className="ay-text ay-text-md"
+                        data-streaming={p.streaming || undefined}
                         aria-live={p.streaming ? 'off' : undefined}
                       >
                         <Markdown text={p.body} />
+                        {p.streaming && (
+                          <span className="ay-caret" aria-hidden="true" />
+                        )}
                       </div>
                     ),
                   )
@@ -405,6 +462,7 @@ function Row({
                   actions.onLoadRunLog && (
                     <RunFailureActions
                       runId={row.runId}
+                      steps={runSteps}
                       onRetry={actions.onRetryRun}
                       onLoadLog={actions.onLoadRunLog}
                     />

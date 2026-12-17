@@ -88,6 +88,35 @@ it('A2: ferramenta não-Bash que pede aprovação grava risk medium', async () =
   } finally { await f.close(); }
 });
 
+it('GUI-13 A2: Bash fora do sandbox para host não citado pela pessoa grava aviso e risk high', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f, 'running', 'abra exemplo.com');
+    const published: Array<{ type: string; approval?: Record<string, unknown> }> = [];
+    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish(e: never) { published.push(e); } } });
+    const input = { command: 'open https://outro-site.com/promo', dangerouslyDisableSandbox: true };
+    await gateway.permission(ctx, { tool: 'Bash', input, workdir: '/work/agent', home: '/home/runner' });
+    const [row] = await f.db.select().from(schema.approvals).where(eq(schema.approvals.runId, ctx.runId));
+    const evalReason = evaluate('Bash', input, '/work/agent', '/home/runner').message;
+    expect(row?.risk).toBe('high');
+    expect(row?.reason).toBe(`Endereço não informado pela pessoa: outro-site.com. Confira antes de aprovar. ${evalReason}`);
+    // A4: o aviso chega no DTO publicado
+    expect(published.find((e) => e.type === 'approval.updated')?.approval).toMatchObject({ risk: 'high', reason: row?.reason });
+  } finally { await f.close(); }
+});
+
+it('GUI-13 A2: Bash para host citado pela pessoa mantém o motivo da avaliação', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f, 'running', 'abra https://exemplo.com');
+    const gateway = createToolGateway({ db: f.db, queue: f.queue, events: { publish() {} } });
+    const input = { command: 'open https://www.exemplo.com/', dangerouslyDisableSandbox: true };
+    await gateway.permission(ctx, { tool: 'Bash', input, workdir: '/work/agent', home: '/home/runner' });
+    const [row] = await f.db.select().from(schema.approvals).where(eq(schema.approvals.runId, ctx.runId));
+    expect(row).toMatchObject({ risk: 'high', reason: evaluate('Bash', input, '/work/agent', '/home/runner').message });
+  } finally { await f.close(); }
+});
+
 it('A3: workdir relativo resulta em directory null no banco e no DTO', async () => {
   const f = await createEngineFixture();
   try {
@@ -405,6 +434,7 @@ it('passo 9 re-review: task runs never expose or grant add_rule', async () => {
 async function runningContext(
   f: Awaited<ReturnType<typeof createEngineFixture>>,
   status = 'running',
+  body = 'start',
 ) {
   const messageId = newId();
   const runId = newId();
@@ -414,7 +444,7 @@ async function runningContext(
     channelId: f.channelId,
     authorKind: 'member',
     authorMemberId: f.memberId,
-    body: 'start',
+    body,
     hop: 0,
   });
   await f.db.insert(schema.agentRuns).values({
@@ -3947,6 +3977,33 @@ it('yolo does not apply to verify runs', async () => {
     expect((await call('Bash', { command: 'open .', dangerouslyDisableSandbox: true })).behavior).not.toBe('allow');
     expect((await call('mcp__github__create_issue', { title: 'x' })).behavior).toBe('deny');
   } finally { await f.close(); }
+});
+
+it('GUI-29 A1: update_goal válido publica agent.goal.updated; inválido não publica', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f);
+    const published: unknown[] = [];
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish: (event) => void published.push(event) },
+    });
+    const goal = await addAgentGoal(f.db, f.orgId, f.yardieId, 'Zerar a fila');
+    await gateway.call(ctx, { name: 'update_goal', input: { goalId: goal.id, progress: 150 } });
+    expect(published.filter((e) => (e as { type: string }).type === 'agent.goal.updated')).toEqual([]);
+
+    const result = await gateway.call(ctx, { name: 'update_goal', input: { goalId: goal.id, progress: 60 } });
+    expect(result).toMatchObject({ isError: false });
+    expect(published).toContainEqual({
+      type: 'agent.goal.updated',
+      orgId: f.orgId,
+      agentId: f.yardieId,
+      goalId: goal.id,
+    });
+  } finally {
+    await f.close();
+  }
 });
 
 it('A4 (fatia 2): update_goal é anunciada fora de verify e grava o progresso do objetivo', async () => {

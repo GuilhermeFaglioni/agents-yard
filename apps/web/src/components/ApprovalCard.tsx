@@ -1,4 +1,6 @@
 import {
+  ChevronDown,
+  ChevronUp,
   OctagonAlert,
   Pin,
   ShieldAlert,
@@ -254,7 +256,12 @@ export function ApprovalCard({
               aria-expanded={more}
               onClick={() => setMore(!more)}
             >
-              {t(more ? 'approvalLess' : 'approvalMore')} {more ? '▴' : '▾'}
+              {t(more ? 'approvalLess' : 'approvalMore')}
+              {more ? (
+                <ChevronUp size={14} aria-hidden="true" />
+              ) : (
+                <ChevronDown size={14} aria-hidden="true" />
+              )}
             </Button>
           </div>
           {more && mcp && (

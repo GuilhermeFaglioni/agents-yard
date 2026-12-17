@@ -20,7 +20,11 @@ import {
   SettingsPage,
   type SettingsSearch,
 } from './pages/SettingsPage';
-import { TasksPage } from './pages/TasksPage';
+import {
+  normalizeTasksSearch,
+  TasksPage,
+  type TasksSearch,
+} from './pages/TasksPage';
 
 export type SessionInfo = { user: { id: string; name: string; email: string } };
 
@@ -125,8 +129,8 @@ const settingsRoute = createRoute({
 const tasksRoute = createRoute({
   getParentRoute: () => appRoute,
   path: '/tasks',
-  validateSearch: (search: Record<string, unknown>): { task?: string } =>
-    typeof search.task === 'string' && search.task ? { task: search.task } : {},
+  validateSearch: (search: Record<string, unknown>): TasksSearch =>
+    normalizeTasksSearch(search),
   component: TasksPage,
 });
 
