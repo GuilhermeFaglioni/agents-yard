@@ -2,7 +2,12 @@ import { describe, expect, it } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import i18n from './i18n';
 
-const read = (f: string) => readFileSync(`${import.meta.dir}/${f}`, 'utf8');
+/** Lê o CSS sem comentários (eles grudariam no seletor seguinte). */
+const read = (f: string) =>
+  readFileSync(`${import.meta.dir}/${f}`, 'utf8').replace(
+    /\/\*[\s\S]*?\*\//g,
+    '',
+  );
 const chat = read('chat.css');
 const shell = read('shell.css');
 const both = `${chat}\n${shell}`;
@@ -10,9 +15,9 @@ const both = `${chat}\n${shell}`;
 /** Corpo de cada regra `sel { … }` (seletor exato, sem combinadores extras). */
 const rules = (css: string, sel: string) => {
   const esc = sel.replace(/[.*+?^${}()|[\]\\>]/g, '\\$&');
-  return [...css.matchAll(new RegExp(`(?:^|[}\\s,])${esc}\\s*\\{([^}]*)\\}`, 'g'))].map(
-    (m) => m[1] ?? '',
-  );
+  return [
+    ...css.matchAll(new RegExp(`(?:^|[}\\s,])${esc}\\s*\\{([^}]*)\\}`, 'g')),
+  ].map((m) => m[1] ?? '');
 };
 /** Blocos `@media (max-width: 767px) { … }` (chaves balanceadas). */
 const mobileBlocks = (css: string) => {
@@ -44,11 +49,14 @@ describe('passo 12 · 07: CSS e textos da auditoria do chat', () => {
     expect(h2).toMatch(/min-width:\s*0/);
     expect(h2).toMatch(/text-overflow:\s*ellipsis/);
     expect(ruleWith(mobile, '.ay-chead .ay-stack')).toMatch(/display:\s*none/);
-    expect(ruleWith(mobile, '.ay-chead .ay-members')).toMatch(/display:\s*none/);
+    expect(ruleWith(mobile, '.ay-chead .ay-members')).toMatch(
+      /display:\s*none/,
+    );
   });
 
   it('A7: sem animação de carga; só a última mensagem anima com --ay-dur-enter', () => {
-    for (const body of rules(shell, '.ay-main')) expect(body).not.toMatch(/animation/);
+    for (const body of rules(shell, '.ay-main'))
+      expect(body).not.toMatch(/animation/);
     for (const body of [...rules(chat, '.ay-msg'), ...rules(shell, '.ay-msg')])
       expect(body).not.toMatch(/animation/);
     const last = ruleWith(both, '.ay-col > .ay-msg:last-of-type');
@@ -70,8 +78,17 @@ describe('passo 12 · 07: CSS e textos da auditoria do chat', () => {
 
   it('A9: textos novos nas duas línguas, sem "servidor/server" nem "log"', () => {
     for (const lang of ['pt-BR', 'en-US'] as const) {
-      const tr = i18n.getResourceBundle(lang, 'translation') as Record<string, string>;
-      for (const k of ['channelErrorBody', 'runLog', 'runLogHide', 'runRetryFailed', 'runLogFailed']) {
+      const tr = i18n.getResourceBundle(lang, 'translation') as Record<
+        string,
+        string
+      >;
+      for (const k of [
+        'channelErrorBody',
+        'runLog',
+        'runLogHide',
+        'runRetryFailed',
+        'runLogFailed',
+      ]) {
         expect(tr[k]?.trim().length ?? 0).toBeGreaterThan(0);
         expect(tr[k]).not.toMatch(/servidor|server|\blog\b/i);
       }

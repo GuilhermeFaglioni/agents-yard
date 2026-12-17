@@ -6,7 +6,12 @@ import { createFakeChat } from '../chat/fakes';
 import type { ApprovalDTO } from '../chat/types';
 import { ApprovalCard } from '../components/ApprovalCard';
 import { Harness, T } from '../testShell';
-import { ChannelEmpty, ChannelError, ChannelView, DmEmpty } from './ChannelPage';
+import {
+  ChannelEmpty,
+  ChannelError,
+  ChannelView,
+  DmEmpty,
+} from './ChannelPage';
 
 const { cleanup, fireEvent, render, waitFor, within } = await import(
   '@testing-library/react'
@@ -38,7 +43,13 @@ const trigger = {
   hop: 0,
   createdAt: '2026-01-01T10:00:00.000Z',
   clientId: null,
-  author: { kind: 'member', id: 'm1', name: 'Ana', handle: 'ana', avatar: null },
+  author: {
+    kind: 'member',
+    id: 'm1',
+    name: 'Ana',
+    handle: 'ana',
+    avatar: null,
+  },
   runId: null,
 };
 const failedRun = {
@@ -62,13 +73,15 @@ const approval: ApprovalDTO = {
   status: 'pending',
   createdAt: '2026-01-01T10:00:00.000Z',
   expiresAt: '2026-01-01T11:00:00.000Z',
-} as ApprovalDTO;
+} as unknown as ApprovalDTO;
 
 const GLYPHS = /[▾▴↻＋🔕⋯✉⚠]/u;
 
 describe('passo 12 · 07: auditoria de design do chat', () => {
   it('A1: o título do canal guarda o nome inteiro no title (para as reticências do celular)', async () => {
-    mount({ messages: async () => ({ messages: [trigger], runs: [] }) } as Partial<ChatApi>);
+    mount({
+      messages: async () => ({ messages: [trigger], runs: [] }),
+    } as Partial<ChatApi>);
     const h2 = await screen.findByRole('heading', { level: 2 });
     const name = (h2.textContent ?? '').replace('#', '').trim();
     expect(name.length).toBeGreaterThan(0);
@@ -84,7 +97,9 @@ describe('passo 12 · 07: auditoria de design do chat', () => {
     const more = screen.getByRole('button', { name: T('approvalMore') });
     expect(more.textContent ?? '').not.toMatch(GLYPHS);
     fireEvent.click(more);
-    expect(screen.getByRole('button', { name: T('approvalLess') })).toBeTruthy();
+    expect(
+      screen.getByRole('button', { name: T('approvalLess') }),
+    ).toBeTruthy();
     cleanup();
 
     render(
@@ -95,7 +110,9 @@ describe('passo 12 · 07: auditoria de design do chat', () => {
     expect(screen.getByRole('button', { name: T('retry') })).toBeTruthy();
     cleanup();
 
-    mount({ messages: async () => ({ messages: [trigger], runs: [] }) } as Partial<ChatApi>);
+    mount({
+      messages: async () => ({ messages: [trigger], runs: [] }),
+    } as Partial<ChatApi>);
     const btn = await screen.findByRole('button', { name: T('taskNew') });
     expect(btn.textContent ?? '').not.toMatch(GLYPHS);
   });
@@ -103,7 +120,10 @@ describe('passo 12 · 07: auditoria de design do chat', () => {
   it('A3: estados vazio e de erro e a linha silenciosa sem emoji nem glifo; ícone svg oculto', () => {
     const views = [
       <ChannelEmpty key="e" name="geral" onNewTask={() => {}} />,
-      <DmEmpty key="d" who={{ kind: 'agent', id: 'a1', name: 'Yardie' } as never} />,
+      <DmEmpty
+        key="d"
+        who={{ kind: 'agent', id: 'a1', name: 'Yardie' } as never}
+      />,
       <ChannelError key="x" onRetry={() => {}} />,
     ];
     for (const v of views) {
@@ -114,7 +134,10 @@ describe('passo 12 · 07: auditoria de design do chat', () => {
       expect(big?.getAttribute('aria-hidden')).toBe('true');
       cleanup();
     }
-    const src = readFileSync(`${import.meta.dir}/../components/MessageList.tsx`, 'utf8');
+    const src = readFileSync(
+      `${import.meta.dir}/../components/MessageList.tsx`,
+      'utf8',
+    );
     expect(src).not.toMatch(/🔕|⋯/u);
   });
 
@@ -129,9 +152,13 @@ describe('passo 12 · 07: auditoria de design do chat', () => {
       },
     } as Partial<ChatApi>);
     fireEvent.click(await screen.findByRole('button', { name: T('runRetry') }));
-    await waitFor(() => expect(screen.getByText(T('runRetryFailed'))).toBeTruthy());
+    await waitFor(() =>
+      expect(screen.getByText(T('runRetryFailed'))).toBeTruthy(),
+    );
     fireEvent.click(screen.getByRole('button', { name: T('runLog') }));
-    await waitFor(() => expect(screen.getByText(T('runLogFailed'))).toBeTruthy());
+    await waitFor(() =>
+      expect(screen.getByText(T('runLogFailed'))).toBeTruthy(),
+    );
     const alerts = screen.getAllByRole('alert').map((a) => a.textContent ?? '');
     expect(alerts.some((a) => a.includes(T('runLogFailed')))).toBe(true);
   });
@@ -148,18 +175,28 @@ describe('passo 12 · 07: auditoria de design do chat', () => {
     const btn = await screen.findByRole('button', { name: T('runLog') });
     expect(btn.getAttribute('aria-expanded')).toBe('false');
     fireEvent.click(btn);
-    await waitFor(() => expect(screen.getByText('O modelo demorou demais')).toBeTruthy());
+    await waitFor(() =>
+      expect(screen.getByText('O modelo demorou demais')).toBeTruthy(),
+    );
     const hide = screen.getByRole('button', { name: T('runLogHide') });
     expect(hide.getAttribute('aria-expanded')).toBe('true');
     fireEvent.click(hide);
-    await waitFor(() => expect(screen.queryByText('O modelo demorou demais')).toBeNull());
+    await waitFor(() =>
+      expect(screen.queryByText('O modelo demorou demais')).toBeNull(),
+    );
   });
 
   it('A6: menu da mensagem move o foco, devolve no Escape e fecha ao clicar fora', async () => {
-    mount({ messages: async () => ({ messages: [trigger], runs: [] }) } as Partial<ChatApi>);
-    const btn = await screen.findByRole('button', { name: T('messageActions') });
+    mount({
+      messages: async () => ({ messages: [trigger], runs: [] }),
+    } as Partial<ChatApi>);
+    const btn = await screen.findByRole('button', {
+      name: T('messageActions'),
+    });
     fireEvent.click(btn);
-    const item = await screen.findByRole('menuitem', { name: T('taskFromMessage') });
+    const item = await screen.findByRole('menuitem', {
+      name: T('taskFromMessage'),
+    });
     await waitFor(() => expect(document.activeElement).toBe(item));
     fireEvent.keyDown(item, { key: 'Escape' });
     expect(screen.queryByRole('menuitem')).toBeNull();
