@@ -274,4 +274,34 @@ describe('GET /search (GUI-26)', () => {
       { id: f.agentId, name: 'Yardie', handle: 'yardie', snippet: null },
     ]);
   });
+
+  it('A3: consulta curta devolve vazio; % e _ são literais; limit corta cada grupo do mais recente', async () => {
+    const f = await fixture();
+    const geral = await f.channel('geral', [f.ownerId]);
+    await f.message(geral, 'subiu 500 vezes');
+    const percent = await f.message(geral, 'subiu 50% hoje');
+    await f.message(geral, 'axb');
+    const underscore = await f.message(geral, 'a_b');
+    for (const q of ['', ' ', 'x', ' 5 '])
+      expect(await (await f.search(f.ownerCookie, q)).json()).toEqual({
+        messages: [],
+        tasks: [],
+        agents: [],
+      });
+    const pct = (await (await f.search(f.ownerCookie, '50%')).json()) as SearchBody;
+    expect(pct.messages.map((m) => m.id)).toEqual([percent]);
+    const und = (await (await f.search(f.ownerCookie, 'a_b')).json()) as SearchBody;
+    expect(und.messages.map((m) => m.id)).toEqual([underscore]);
+
+    const ids: string[] = [];
+    for (let i = 0; i < 4; i += 1) ids.push(await f.message(geral, `relatório ${i}`));
+    for (let i = 0; i < 3; i += 1) await f.task({ title: `relatório ${i}` });
+    const limited = (await (await f.search(f.ownerCookie, 'relatório', 2)).json()) as SearchBody;
+    expect(limited.messages.map((m) => m.id)).toEqual([ids[3], ids[2]]);
+    expect(limited.tasks.map((t) => t.title)).toEqual(['relatório 2', 'relatório 1']);
+    const byDefault = (await (await f.search(f.ownerCookie, 'relatório')).json()) as SearchBody;
+    expect(byDefault.messages).toHaveLength(4);
+    const capped = (await (await f.search(f.ownerCookie, 'relatório', 500)).json()) as SearchBody;
+    expect(capped.messages).toHaveLength(4);
+  });
 });
