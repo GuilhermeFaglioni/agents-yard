@@ -274,6 +274,7 @@ export function TemplatePickerModal({
               spellCheck={false}
               onChange={(e) => {
                 setHandleEdited(true);
+                setServerError(null);
                 patch({ handle: e.target.value });
               }}
             />
