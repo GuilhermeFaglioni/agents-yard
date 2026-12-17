@@ -139,6 +139,7 @@ export function BrowserNav({
           readOnly={off}
           aria-readonly={off || undefined}
           value={value}
+          title={value || undefined}
           spellCheck={false}
           autoComplete="off"
           onChange={(e) => setDraft(e.target.value)}
