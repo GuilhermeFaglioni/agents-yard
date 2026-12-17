@@ -95,7 +95,7 @@ describe('A10: lateral com presença viva', () => {
     expect(screen.getByRole('img', { name: 'offline' }).className).toContain(
       'off',
     );
-    const states = [...document.querySelectorAll('.ay-sb .ay-avatar')].map(
+    const states = [...document.querySelectorAll('.ay-av-wrap .ay-avatar')].map(
       (el) => el.getAttribute('data-state'),
     );
     expect(states).toEqual(['running', 'blocked', 'paused']);
@@ -236,7 +236,9 @@ describe('A11: cabeçalho do canal', () => {
 
   it('A14: na DM, "Ver pedido de ajuda" de agente bloqueado abre a tarefa', async () => {
     const { opened } = mount(blockedTask);
-    const button = await screen.findByRole('button', {
+    await screen.findByText('Yardie', { selector: '.ay-chead h2' });
+    const head = document.querySelector('.ay-chead') as HTMLElement;
+    const button = await within(head).findByRole('button', {
       name: 'Ver pedido de ajuda',
     });
     fireEvent.click(button);

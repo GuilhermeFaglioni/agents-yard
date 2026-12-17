@@ -7,7 +7,7 @@ import type { AgentActivity, MessageDTO, RunDTO } from './types';
 
 // Spec: docs/specs/passo-12/09-presenca-viva.md (GUI-24)
 
-const t = (k: string, o?: Record<string, unknown>) => i18n.t(k, o) as string;
+const t = (k: string, o: Record<string, string>) => i18n.t(k, o) as string;
 const of = (activity: AgentActivity, typing = false) =>
   liveStateOf(activity, { typing });
 

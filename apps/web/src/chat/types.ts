@@ -158,10 +158,25 @@ export type AgentDTO = {
   desktopEnabled?: boolean;
 };
 
+/** GUI-24: detalhe do que o agente faz agora (ausente em servidor anterior). */
+export type AgentActivityDetail =
+  | 'queued'
+  | 'thinking'
+  | 'tool'
+  | 'approval'
+  | 'question'
+  | 'agents'
+  | 'blocked';
+
 export type AgentActivity = {
   state: 'idle' | 'working' | 'waiting' | 'offline';
   runId?: string;
   taskId?: string;
+  detail?: AgentActivityDetail;
+  /** Ferramenta aberta (só com `detail: 'tool'`). */
+  tool?: string;
+  /** Canal da run que pede ajuda (só com `detail: 'blocked'`). */
+  channelId?: string;
 };
 
 export type TeamKind = 'general' | 'dev';
