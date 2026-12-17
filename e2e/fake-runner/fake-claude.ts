@@ -10,7 +10,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { findMarker, type Marker, replies } from './plan';
+import { approvalCommand, findMarker, type Marker, replies } from './plan';
 
 const args = process.argv.slice(2);
 if (args.includes('--version')) {
@@ -84,6 +84,59 @@ function remembered(): Marker | null {
   }
 }
 
+/** Chama uma ferramenta da ponte MCP `yard` do runner (o caminho do `--permission-prompt-tool` do Claude Code). */
+async function callYard(name: string, input: Record<string, unknown>) {
+  const configPath = argValue('--mcp-config');
+  if (!configPath) return null;
+  const yard = (
+    JSON.parse(readFileSync(configPath, 'utf8')) as {
+      mcpServers: { yard: { url: string; headers?: Record<string, string> } };
+    }
+  ).mcpServers.yard;
+  const res = await fetch(yard.url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...yard.headers },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: { name, arguments: input },
+    }),
+  });
+  const body = (await res.json()) as {
+    result?: { content?: Array<{ type: string; text?: string }> };
+    error?: { message?: string };
+  };
+  return (
+    (body.result?.content ?? [])
+      .filter((block) => block.type === 'text')
+      .map((block) => block.text ?? '')
+      .join('\n') ||
+    body.error?.message ||
+    ''
+  );
+}
+
+/** Pede permissão de Bash fora do sandbox, como o Claude Code faria; o gateway responde allow ou deny. */
+async function askApproval(id: string): Promise<never> {
+  const text = await callYard('permission', {
+    tool_name: 'Bash',
+    input: { command: approvalCommand(id), dangerouslyDisableSandbox: true },
+    tool_use_id: `toolu_${safe(id)}`,
+  });
+  if (text === null) finish('Sem ponte MCP: nada a fazer.');
+  let decision: { behavior?: string; message?: string } = {};
+  try {
+    decision = JSON.parse(text as string);
+  } catch {
+    decision = { message: text as string };
+  }
+  if (decision.behavior === 'allow') finish(replies.approved(id));
+  if (decision.message?.includes('approval_pending'))
+    finish(replies.pending(id));
+  return finish(replies.denied(id));
+}
+
 const prompt = await readPrompt();
 // Na retomada (`--resume`), o prompt pode não repetir a mensagem: o marcador vem do estado da sessão.
 const current = findMarker(prompt) ?? remembered();
@@ -92,5 +145,5 @@ emit({ type: 'system', subtype: 'init', model: 'fake-claude' });
 
 if (!current) finish(replies.none);
 const { kind, id } = current as Marker;
-if (kind === 'responder') finish(replies.echo(id));
+if (kind === 'aprovar') await askApproval(id);
 finish(replies.echo(id));
