@@ -12,9 +12,14 @@ it('A1: extractHosts normaliza maiúsculas e www., sem repetição', () => {
 
 it('A1: unmentionedHosts considera host citado sem URL e ignora maiúsculas', () => {
   expect(
-    unmentionedHosts(['exemplo.com', 'outro-site.com'], ['Abra EXEMPLO.com por favor']),
+    unmentionedHosts(
+      ['exemplo.com', 'outro-site.com'],
+      ['Abra EXEMPLO.com por favor'],
+    ),
   ).toEqual(['outro-site.com']);
-  expect(unmentionedHosts(['exemplo.com'], ['veja www.exemplo.com'])).toEqual([]);
+  expect(unmentionedHosts(['exemplo.com'], ['veja www.exemplo.com'])).toEqual(
+    [],
+  );
   expect(unmentionedHosts([], ['qualquer'])).toEqual([]);
   expect(unmentionedHosts(['a.com'], [])).toEqual(['a.com']);
 });
