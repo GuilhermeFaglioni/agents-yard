@@ -52,7 +52,9 @@ permissão de execução, não substitui as fontes que aponta e não prova que t
 - Branches: o [fluxo](fluxo-implementacao.md#ciclo-de-um-passo) prevê `passo-N` e `passo-N-<fatia>`, com merge
   na `main` só após aprovação do dono. Na sessão autônoma, o trabalho fica na branch indicada no handoff e
   nunca na `main`.
-- Sem CI configurado (não há `.github/`); a verificação é local.
+- CI em [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) (GUI-36): `check` (lint de `e2e/` bloqueante, lint
+  completo informativo até zerar a dívida de formatação, typecheck, test) e `e2e` (Playwright com Postgres e o
+  runner com CLI falso; artefatos de falha). Ver [`e2e/README.md`](../e2e/README.md).
 
 ## Roteamento de skills (padrão para tarefas de desenvolvimento)
 
@@ -90,7 +92,7 @@ Ambas decididas em 16/12/2026 pelo agente da sessão, com autonomia total delega
 | Roteamento padrão pelas skills do agent-engineering | Accepted | Esta adoção | Fases continuam sob o fluxo SDD + TDD |
 | Glossário do domínio (`docs/GLOSSARY.md`) | Proposed | Sem decisão | Os conceitos vivem em [Produto §5](produto.md#5-conceitos-do-produto); criar com `domain-modeling` quando um termo gerar dúvida |
 | ADRs em `docs/adr/` | Proposed | Sem decisão | Decisões hoje ficam em [Arquitetura §7](arquitetura.md#7-decisões-de-plataforma) e no handoff; registrar a próxima troca significativa (ex.: snapshots do drizzle) |
-| CI com typecheck, lint e testes | Proposed | Sem decisão | Mudança de infraestrutura; não bloqueia fatias |
+| CI com typecheck, lint e testes | Accepted | Issue GUI-36 (dono) | `.github/workflows/ci.yml`; lint completo ainda informativo |
 | Papéis por modelo no fluxo (Luna, Sonnet, Hydrogen) | Established | [Fluxo](fluxo-implementacao.md#papéis) | Vale como está; a disponibilidade de cada modelo varia por sessão e a falta deve ser relatada |
 
 ## Lacunas conhecidas

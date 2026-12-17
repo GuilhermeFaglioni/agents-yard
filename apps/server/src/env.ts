@@ -28,3 +28,23 @@ export const parseEnv = (input: Record<string, unknown>) => {
   };
 };
 export const env = parseEnv(Bun.env);
+
+/**
+ * Origens que a API aceita (Better Auth e checagem de `Origin`). `http://localhost:5173` continua por
+ * compatibilidade com o `bun run dev`; `WEB_ORIGIN` acrescenta o web em outra porta ou domínio (E2E, self-host).
+ */
+export function trustedOriginsFor(input: {
+  BETTER_AUTH_URL: string;
+  WEB_ORIGIN?: string | undefined;
+}) {
+  const origins = [input.BETTER_AUTH_URL, 'http://localhost:5173'];
+  const web = input.WEB_ORIGIN?.trim();
+  if (web) {
+    try {
+      origins.push(new URL(web).origin);
+    } catch {
+      console.warn(`WEB_ORIGIN inválida, ignorada: ${web}`);
+    }
+  }
+  return [...new Set(origins)];
+}

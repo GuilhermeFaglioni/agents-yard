@@ -67,9 +67,7 @@ async function call(name: string, input: Record<string, unknown>) {
 }
 
 // Lê (e ignora) a mensagem de entrada para o runner poder fechar o stdin.
-for await (const _ of Bun.stdin.stream()) {
-  /* só drena */
-}
+await new Response(Bun.stdin.stream()).text();
 
 emit({ type: 'system', subtype: 'init', model: 'fake-claude' });
 const url = process.env.FAKE_CLAUDE_URL ?? 'http://127.0.0.1:8787/';

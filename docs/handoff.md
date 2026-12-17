@@ -397,8 +397,8 @@ Próxima: a fila do Linear terminou (GUI-36 era a última). Próximo passo é do
 acima. Candidatos a issue nova: tornar `bun run lint` bloqueante (zerar a dívida de
 formatação), seed do servidor lento (`seed cria a org…`), gerar as referências visuais depois da GUI-35 e validar
 no 1º CI o caminho do runner falso (aprovação e "Tentar de novo").
-Lembrete: a branch de cada issue sai da `claude/eager-tesla-ab5qmm`. Em 17/12/2026 o dono fez merge dos PRs #1 a #4
-nela (GUI-16, 13, 14 e 33); os PRs #5 a #17 seguem abertos.
+Lembrete: a branch de cada issue sai da `claude/eager-tesla-ab5qmm`. Em 17/12/2026 os PRs #1 a #17 entraram nela
+(merge); o estado da integração está em "Integração dos PRs #1 a #18", no fim.
 Container novo: rodar `bun install` antes dos testes. Não rodar `biome check --write` em arquivos inteiros:
 reformata milhares de linhas antigas (ruído no diff).
 

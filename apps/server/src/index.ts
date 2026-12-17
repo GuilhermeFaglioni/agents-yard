@@ -15,7 +15,7 @@ import { and, eq, isNull } from 'drizzle-orm';
 import { run, runMigrations } from 'graphile-worker';
 import { createApp } from './app';
 import { createAuth } from './auth';
-import { env } from './env';
+import { env, trustedOriginsFor } from './env';
 import { createMachineHub } from './machines/hub';
 import { createRunnerBrain } from './machines/runner-brain';
 import { createPushDispatcher } from './push/dispatcher';
@@ -33,7 +33,10 @@ import { createScreenRelay } from './screen/relay';
 import { createScreenSink } from './screen/sink';
 import { createServer } from './server';
 
-const trustedOrigins = [env.BETTER_AUTH_URL, 'http://localhost:5173'];
+const trustedOrigins = trustedOriginsFor({
+  BETTER_AUTH_URL: env.BETTER_AUTH_URL,
+  WEB_ORIGIN: Bun.env.WEB_ORIGIN,
+});
 const auth = createAuth({
   db,
   secret: env.BETTER_AUTH_SECRET,
