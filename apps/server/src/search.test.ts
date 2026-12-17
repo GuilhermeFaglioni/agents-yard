@@ -206,4 +206,72 @@ describe('GET /search (GUI-26)', () => {
       error: { code: 'not_member' },
     });
   });
+
+  it('A2: tarefas por título ou descrição respeitam a visibilidade; agentes por nome, handle ou descrição, sem apagados', async () => {
+    const f = await fixture();
+    const bia = await f.member();
+    const geral = await f.channel('geral', [f.ownerId, bia.id]);
+    const secreto = await f.channel('secreto', [f.ownerId]);
+    const byTitle = await f.task({ title: 'Landing nova do site' });
+    const byDesc = await f.task({
+      title: 'Ajustar rodapé',
+      description: 'Trocar o texto da landing antiga pelo novo',
+      originChannelId: geral,
+    });
+    await f.task({ title: 'Landing secreta', originChannelId: secreto });
+    const mineInSecret = await f.task({
+      title: 'Landing da Bia',
+      originChannelId: secreto,
+      createdByMemberId: bia.id,
+    });
+
+    const res = await f.search(bia.cookie, 'landing', 20);
+    const body = (await res.json()) as SearchBody;
+    expect(body.tasks.map((t) => t.id).sort()).toEqual(
+      [byTitle, byDesc, mineInSecret].sort(),
+    );
+    expect(body.tasks.find((t) => t.id === byTitle)).toEqual({
+      id: byTitle,
+      title: 'Landing nova do site',
+      status: 'open',
+      snippet: null,
+    });
+    expect(body.tasks.find((t) => t.id === byDesc)?.snippet).toBe(
+      'Trocar o texto da landing antiga pelo novo',
+    );
+
+    await f.db.insert(schema.agents).values([
+      {
+        id: newId(),
+        orgId: f.orgId,
+        name: 'Revisora',
+        handle: 'revisora',
+        description: 'Revisa a landing e o blog',
+        instructions: 'x',
+        brain: 'claude_code',
+      },
+      {
+        id: newId(),
+        orgId: f.orgId,
+        name: 'Landing Bot',
+        handle: 'lbot',
+        instructions: 'x',
+        brain: 'claude_code',
+        deletedAt: new Date(),
+      },
+    ]);
+    const agents = (await (await f.search(bia.cookie, 'landing')).json()) as SearchBody;
+    expect(agents.agents).toEqual([
+      {
+        id: expect.any(String),
+        name: 'Revisora',
+        handle: 'revisora',
+        snippet: 'Revisa a landing e o blog',
+      },
+    ]);
+    const byHandle = (await (await f.search(bia.cookie, 'yard')).json()) as SearchBody;
+    expect(byHandle.agents).toEqual([
+      { id: f.agentId, name: 'Yardie', handle: 'yardie', snippet: null },
+    ]);
+  });
 });
