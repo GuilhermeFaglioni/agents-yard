@@ -1741,6 +1741,29 @@ describe('server API', () => {
     const gone = await app.request(`${base}/${goal.id}`, { method: 'DELETE', headers: headers(owner.cookie) });
     expect(gone.status).toBe(204);
   });
+  it('GUI-29 A5: criar, editar e apagar objetivo publicam agent.goal.updated com o goalId', async () => {
+    const { db, app, eventBus } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, owner.user.id, { agent: true });
+    const [agent] = await db.select().from(schema.agents).where(eq(schema.agents.orgId, orgId));
+    if (!agent) throw new Error('fixture agent not found');
+    const published: Array<Record<string, unknown>> = [];
+    await eventBus.subscribe((event) => {
+      published.push(event as Record<string, unknown>);
+    });
+    const base = `/api/orgs/${orgId}/agents/${agent.id}/goals`;
+    const headers = { cookie: owner.cookie, origin: 'http://localhost:3000', 'content-type': 'application/json' };
+    const created = await app.request(base, { method: 'POST', headers, body: JSON.stringify({ text: 'Meta' }) });
+    const goal = ((await created.json()) as { goal: { id: string } }).goal;
+    await app.request(`${base}/${goal.id}`, { method: 'PATCH', headers, body: JSON.stringify({ progress: 30 }) });
+    await app.request(`${base}/${goal.id}`, { method: 'DELETE', headers: { cookie: owner.cookie, origin: 'http://localhost:3000' } });
+    const goalEvents = published.filter((e) => e.type === 'agent.goal.updated');
+    expect(goalEvents).toEqual([
+      { type: 'agent.goal.updated', orgId, agentId: agent.id, goalId: goal.id },
+      { type: 'agent.goal.updated', orgId, agentId: agent.id, goalId: goal.id },
+      { type: 'agent.goal.updated', orgId, agentId: agent.id, goalId: goal.id },
+    ]);
+  });
   it('GUI-34: DELETE de objetivo e de regra do agente aceita requisição sem corpo nem content-type (como o web envia)', async () => {
     const { db, app } = await fixture();
     const owner = await createTestSession(db);
@@ -9575,6 +9598,7 @@ describe('passo 12 · 04 falha de run', () => {
       errorCode: 'timeout',
       errorMessage: 'slow',
       steps: [{ seq: 1, code: 'timeout', message: 'slow', retryable: true }],
+      transcript: [],
     });
     const stranger = await createTestSession(db);
     await db.insert(schema.members).values({
@@ -9588,5 +9612,105 @@ describe('passo 12 · 04 falha de run', () => {
     });
     expect(denied.status).toBe(403);
     expect(await denied.json()).toMatchObject({ error: { code: 'not_member' } });
+  });
+});
+
+describe('passo 12 · 05 reexecução de tarefa e log completo (GUI-33)', () => {
+  const jsonHeaders = (cookie: string) => ({
+    cookie,
+    origin: 'http://localhost:3000',
+    'content-type': 'application/json',
+  });
+
+  it('A6: retry de run de tarefa bloqueada por run_failed responde 200; com a tarefa já retomada, 409 task_not_blocked', async () => {
+    const { db, app } = await fixture();
+    const session = await createTestSession(db);
+    const { orgId, channelId } = await addMemberChannel(db, session.user.id, { agent: true });
+    const [agent] = await db.select().from(schema.agents).where(eq(schema.agents.orgId, orgId));
+    if (!agent) throw new Error('Task agent was not seeded');
+    await db.update(schema.agents).set({ role: 'workspace_bot' }).where(eq(schema.agents.id, agent.id));
+    const created = await app.request(`/api/orgs/${orgId}/tasks`, {
+      method: 'POST',
+      headers: jsonHeaders(session.cookie),
+      body: JSON.stringify({
+        originChannelId: channelId,
+        title: 'Tarefa que falhou',
+        criteria: ['Feito'],
+        assignee: { kind: 'agent', id: agent.id },
+        verifierAgentId: agent.id,
+      }),
+    });
+    expect(created.status).toBe(201);
+    const { task } = (await created.json()) as { task: { id: string } };
+    const [run] = await db.select().from(schema.agentRuns).where(eq(schema.agentRuns.taskId, task.id));
+    if (!run) throw new Error('Task run was not created');
+    await db.update(schema.agentRuns).set({ status: 'failed', errorCode: 'timeout' }).where(eq(schema.agentRuns.id, run.id));
+    await db
+      .update(schema.tasks)
+      .set({ status: 'blocked', blocker: { by: 'system', code: 'run_failed', reason: 'timeout', needs: '' } })
+      .where(eq(schema.tasks.id, task.id));
+
+    const path = `/api/orgs/${orgId}/runs/${run.id}/retry`;
+    const retried = await app.request(path, { method: 'POST', headers: jsonHeaders(session.cookie), body: '{}' });
+    expect(retried.status).toBe(200);
+    const [reopened] = await db.select().from(schema.tasks).where(eq(schema.tasks.id, task.id));
+    expect(reopened?.status).toBe('in_progress');
+
+    await db.update(schema.agentRuns).set({ status: 'failed' }).where(eq(schema.agentRuns.id, run.id));
+    const again = await app.request(path, { method: 'POST', headers: jsonHeaders(session.cookie), body: '{}' });
+    expect(again.status).toBe(409);
+    expect(await again.json()).toMatchObject({ error: { code: 'task_not_blocked' } });
+  });
+
+  it('A7: log devolve a transcrição com texto e ferramentas, sem o prompt', async () => {
+    const { db, app } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId, channelId, memberId } = await addMemberChannel(db, owner.user.id, { agent: true });
+    const [agent] = await db.select({ id: schema.agents.id }).from(schema.agents).where(eq(schema.agents.orgId, orgId));
+    if (!agent) throw new Error('fixture agent not found');
+    const triggerMessageId = newId();
+    const runId = newId();
+    await db.insert(schema.messages).values({ id: triggerMessageId, orgId, channelId, authorKind: 'member', authorMemberId: memberId, body: 'oi', hop: 0 });
+    await db.insert(schema.agentRuns).values({
+      id: runId,
+      orgId,
+      agentId: agent.id,
+      channelId,
+      triggerMessageId,
+      status: 'failed',
+      hop: 0,
+      turnSeq: 1,
+      reason: 'mention',
+      errorCode: 'crashed',
+      errorMessage: 'caiu',
+      transcript: {
+        version: 1,
+        turns: [
+          {
+            attempt: 1,
+            prompt: 'PROMPT-SECRETO',
+            endedAt: '2026-12-17T00:00:00.000Z',
+            events: [
+              { type: 'text_delta', text: 'Olá ' },
+              { type: 'tool_call', toolUseId: 't1', name: 'Bash', input: { command: 'ls' }, origin: 'cli' },
+              { type: 'tool_result', toolUseId: 't1', ok: true, output: 'a.txt' },
+              { type: 'text_delta', text: 'mundo' },
+            ],
+          },
+        ],
+      },
+    });
+    const log = await app.request(`/api/orgs/${orgId}/runs/${runId}/log`, { headers: { cookie: owner.cookie } });
+    expect(log.status).toBe(200);
+    const text = await log.text();
+    expect(text).not.toContain('PROMPT-SECRETO');
+    expect(JSON.parse(text).transcript).toEqual([
+      {
+        attempt: 1,
+        endedAt: '2026-12-17T00:00:00.000Z',
+        text: 'Olá mundo',
+        tools: [{ name: 'Bash', input: '{"command":"ls"}', ok: true, output: 'a.txt' }],
+      },
+    ]);
   });
 });

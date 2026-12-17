@@ -287,6 +287,12 @@ export type EngineEvent =
       agentId: string;
       ruleId: string;
     }
+  | {
+      type: 'agent.goal.updated';
+      orgId: string;
+      agentId: string;
+      goalId: string;
+    }
   | { type: 'mcp_oauth.updated'; orgId: string; mcpServerId: string }
   | {
       type: 'channel.created';

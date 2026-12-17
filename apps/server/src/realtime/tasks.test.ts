@@ -722,3 +722,48 @@ it('passo 9 fix-web: forwards agent.rule.updated (ids only) to every browser of 
   realtime.close(socket);
   await realtime.closeAll();
 }, 20_000);
+
+it('GUI-29 A4: forwards agent.goal.updated (ids only) to every browser of the org', async () => {
+  const db = await createTestDb();
+  databases.push(db);
+  const session = await createTestSession(db);
+  const orgId = newId();
+  await db
+    .insert(schema.organizations)
+    .values({ id: orgId, name: 'Org', slug: orgId });
+  await db.insert(schema.members).values({
+    id: newId(),
+    orgId,
+    userId: session.user.id,
+    role: 'member',
+  });
+  const eventBus = createMemoryEventBus();
+  const auth = createAuth({
+    db,
+    secret: 'test-secret-that-is-at-least-32-characters-long',
+    baseURL: 'http://localhost:3000',
+    trustedOrigins: ['http://localhost:3000'],
+    rateLimit: false,
+  });
+  const realtime = createBrowserRealtime({ db, auth, eventBus, engine: {} as never });
+  await realtime.ready;
+  const frames: string[] = [];
+  const socket = { send: (frame: string) => frames.push(frame), close() {} };
+  await realtime.open(
+    socket,
+    new Request(`http://localhost/api/ws?orgId=${orgId}`, {
+      headers: { cookie: session.cookie },
+    }),
+  );
+  await eventBus.publish({
+    type: 'agent.goal.updated',
+    orgId,
+    agentId: 'agent-1',
+    goalId: 'goal-1',
+  });
+  expect(frames.map((f) => JSON.parse(f))).toEqual([
+    { type: 'agent.goal.updated', agentId: 'agent-1', goalId: 'goal-1' },
+  ]);
+  realtime.close(socket);
+  await realtime.closeAll();
+}, 20_000);

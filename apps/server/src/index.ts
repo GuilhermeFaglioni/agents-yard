@@ -124,6 +124,7 @@ const gateway = createToolGateway({
       }
       if (event.type === 'mcp_oauth.updated') return eventBus.publish(event);
       if (event.type === 'agent.rule.updated') return eventBus.publish(event);
+      if (event.type === 'agent.goal.updated') return eventBus.publish(event);
       await eventBus.publish({
         type: 'run.updated',
         orgId: event.orgId,
