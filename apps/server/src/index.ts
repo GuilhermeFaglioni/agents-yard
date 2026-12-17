@@ -17,11 +17,14 @@ import { createAuth } from './auth';
 import { env } from './env';
 import { createMachineHub } from './machines/hub';
 import { createRunnerBrain } from './machines/runner-brain';
+import { createPushDispatcher } from './push/dispatcher';
+import type { PushRouteDeps } from './push/routes';
+import { parseVapidConfig, sendPush } from './push/webpush';
 import { createBrowserRealtime } from './realtime/browser';
 import { createEngineEvents, createPgEventBus } from './realtime/events';
+import { startServerRuntime } from './runtime';
 import { createScreenRelay } from './screen/relay';
 import { createScreenSink } from './screen/sink';
-import { startServerRuntime } from './runtime';
 import { createServer } from './server';
 
 const trustedOrigins = [env.BETTER_AUTH_URL, 'http://localhost:5173'];
@@ -309,6 +312,21 @@ realtime = createBrowserRealtime({
   eventBus,
   screen: screenRelay,
 });
+const vapid = parseVapidConfig(env);
+if (!vapid.enabled && vapid.reason !== 'missing')
+  console.warn(
+    `Push notifications disabled: VAPID configuration is ${vapid.reason} (generate keys with bun run push:vapid).`,
+  );
+const pushSend: PushRouteDeps['send'] = async (target, payload, options) =>
+  vapid.enabled
+    ? sendPush(target, payload, { keys: vapid.keys, ...options })
+    : { result: 'error' };
+if (vapid.enabled) {
+  const dispatcher = createPushDispatcher({ db, send: pushSend });
+  void eventBus
+    .subscribe((reference) => dispatcher.handle(reference))
+    .catch((error) => console.error('push dispatcher subscribe failed', error));
+}
 const app = createApp({
   db,
   auth,
@@ -328,6 +346,14 @@ const app = createApp({
         .insert(schema.profileDeletions)
         .values({ id: newId(), orgId, machineId, agentId });
     },
+  },
+  push: {
+    config: vapid,
+    extraHosts: (env.PUSH_EXTRA_HOSTS ?? '')
+      .split(',')
+      .map((host) => host.trim())
+      .filter(Boolean),
+    send: pushSend,
   },
   trustedOrigins,
 });
