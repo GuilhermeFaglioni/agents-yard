@@ -137,6 +137,25 @@ async function askApproval(id: string): Promise<never> {
   return finish(replies.denied(id));
 }
 
+/**
+ * Falha não retentável (o runner classifica `result` de erro sem padrão conhecido como `unknown`, sem retentar),
+ * só na primeira vez de cada id: o "Tentar de novo" da web reexecuta e então dá certo.
+ */
+function failOnce(id: string) {
+  const flag = join(stateDir, `failed-${safe(id)}`);
+  if (existsSync(flag)) finish(replies.recovered(id));
+  writeFileSync(flag, new Date().toISOString());
+  const text = replies.failure(id);
+  emit({
+    type: 'result',
+    subtype: 'error_during_execution',
+    is_error: true,
+    result: text,
+    usage: { input_tokens: 0, output_tokens: 0 },
+  });
+  process.exit(1);
+}
+
 const prompt = await readPrompt();
 // Na retomada (`--resume`), o prompt pode não repetir a mensagem: o marcador vem do estado da sessão.
 const current = findMarker(prompt) ?? remembered();
@@ -146,4 +165,5 @@ emit({ type: 'system', subtype: 'init', model: 'fake-claude' });
 if (!current) finish(replies.none);
 const { kind, id } = current as Marker;
 if (kind === 'aprovar') await askApproval(id);
+if (kind === 'falhar-uma-vez') failOnce(id);
 finish(replies.echo(id));
