@@ -3643,7 +3643,7 @@ export function createRunHandlers({
     if (candidate.status !== 'failed') return { ok: false, code: 'not_failed' };
     if (candidate.taskId || candidate.parentRunId)
       return { ok: false, code: 'task_run' };
-    return db.transaction(async (tx) => {
+    const result = await db.transaction(async (tx) => {
       await lockRunBeforeMessage(tx, candidate);
       const [row] = await tx
         .update(schema.agentRuns)
@@ -3672,6 +3672,16 @@ export function createRunHandlers({
       });
       return { ok: true as const };
     });
+    // GUI-29: a interface sai do estado de falha sem esperar o worker.
+    if (result.ok)
+      await events.publish({
+        type: 'run.updated',
+        orgId: candidate.orgId,
+        channelId: candidate.channelId,
+        runId,
+        agentId: candidate.agentId,
+      });
+    return result;
   };
 
   const cancelRun = async (runId: string) => {

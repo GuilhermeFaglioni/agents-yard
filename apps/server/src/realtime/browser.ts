@@ -625,6 +625,19 @@ export function createBrowserRealtime({
         );
         return;
       }
+      if (reference.type === 'agent.goal.updated') {
+        // GUI-29: só ids; a web revalida os objetivos do agente
+        await enqueue(`org:${reference.orgId}`, async () =>
+          sendToOrg(reference.orgId, async () =>
+            JSON.stringify({
+              type: reference.type,
+              agentId: reference.agentId,
+              goalId: reference.goalId,
+            }),
+          ),
+        );
+        return;
+      }
       if (
         reference.type === 'team.updated' ||
         reference.type === 'team.deleted'

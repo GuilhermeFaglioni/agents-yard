@@ -2976,7 +2976,7 @@ export function createApp({
     if (!parsed.success)
       throw new HttpError(400, 'invalid_body', 'Invalid goal');
     const goal = await addAgentGoal(db, orgId, agentId, parsed.data.text);
-    await publishTeamEvent({ type: 'agent.updated', orgId, agentId });
+    await publishTeamEvent({ type: 'agent.goal.updated', orgId, agentId, goalId: goal.id });
     return c.json({ goal }, 201);
   });
   app.patch('/api/orgs/:orgId/agents/:agentId/goals/:goalId', async (c) => {
@@ -2988,14 +2988,14 @@ export function createApp({
     if (!parsed.success)
       throw new HttpError(400, 'invalid_body', 'Invalid goal');
     const goal = await updateAgentGoal(db, orgId, agentId, goalId, parsed.data);
-    await publishTeamEvent({ type: 'agent.updated', orgId, agentId });
+    await publishTeamEvent({ type: 'agent.goal.updated', orgId, agentId, goalId });
     return c.json({ goal });
   });
   app.delete('/api/orgs/:orgId/agents/:agentId/goals/:goalId', async (c) => {
     const { orgId, agentId, goalId } = c.req.param();
     await requireAgentManager(orgId, c.get('session').user.id, agentId);
     await removeAgentGoal(db, orgId, agentId, goalId);
-    await publishTeamEvent({ type: 'agent.updated', orgId, agentId });
+    await publishTeamEvent({ type: 'agent.goal.updated', orgId, agentId, goalId });
     return c.body(null, 204);
   });
   app.get('/api/orgs/:orgId/agents/:agentId/rules', async (c) => {

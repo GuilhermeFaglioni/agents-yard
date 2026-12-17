@@ -15,7 +15,7 @@ const screen = within(document.body);
 afterEach(cleanup);
 
 const goalEvent = (agentId: string, goalId: string) =>
-  ({ type: 'agent.goal.updated', agentId, goalId }) as ServerEvent;
+  ({ type: 'agent.goal.updated', agentId, goalId }) satisfies ServerEvent;
 
 describe('GUI-29 · agent.goal.updated em tempo real', () => {
   it('A6: revalida só os objetivos do agente citado', () => {
