@@ -2183,6 +2183,11 @@ body,
   }
 }
 
+/* Faixa "sem conexão" (spec passo-12/16): fica no topo do conteúdo, acima das outras faixas. */
+.ay-offline-bar {
+  margin: 0;
+  border-radius: 0;
+  text-align: center;
 /* GUI-24: presença viva */
 /* Forma por estado, além da cor: "!" esperando você, "✕" bloqueado, anel vazado offline. */
 .ay-st.wait,

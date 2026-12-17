@@ -11,6 +11,7 @@ import { passo9routines } from './passo9routines';
 import { passo9timezone } from './passo9timezone';
 import { passo10 } from './passo10';
 import { passo11 } from './passo11';
+import { passo12pwa } from './passo12pwa';
 import { passo12costs } from './passo12costs';
 import { passo12myday } from './passo12myday';
 import { passo12onboarding } from './passo12onboarding';
@@ -46,6 +47,7 @@ void i18n.init({
         ...passo12presenca['pt-BR'],
         ...passo9routines['pt-BR'],
         ...passo9timezone['pt-BR'],
+        ...passo12pwa['pt-BR'],
         ...passo12onboarding['pt-BR'],
         yoloTitle: 'Modo YOLO',
         yoloBody:
@@ -343,6 +345,7 @@ void i18n.init({
         ...passo12presenca['en-US'],
         ...passo9routines['en-US'],
         ...passo9timezone['en-US'],
+        ...passo12pwa['en-US'],
         ...passo12onboarding['en-US'],
         yoloTitle: 'YOLO mode',
         yoloBody:
