@@ -1,6 +1,16 @@
 import type { Db } from '@agents-yard/db';
 import { schema } from '@agents-yard/db';
-import { and, desc, eq, ilike, inArray, isNull } from 'drizzle-orm';
+import {
+  and,
+  desc,
+  eq,
+  ilike,
+  inArray,
+  isNotNull,
+  isNull,
+  or,
+  type SQL,
+} from 'drizzle-orm';
 
 // Busca global por palavra-chave da paleta ⌘K (docs/specs/passo-12/11-paleta-de-comandos.md).
 
@@ -138,5 +148,77 @@ export async function searchOrg(
       },
     ];
   });
+
+  const taskVisibility = or(
+    isNull(schema.tasks.originChannelId),
+    eq(schema.tasks.createdByMemberId, input.memberId),
+    eq(schema.tasks.assigneeMemberId, input.memberId),
+    isNotNull(schema.channelMembers.id),
+  ) as SQL;
+  const taskRows = await db
+    .selectDistinct({
+      id: schema.tasks.id,
+      title: schema.tasks.title,
+      description: schema.tasks.description,
+      status: schema.tasks.status,
+      updatedAt: schema.tasks.updatedAt,
+    })
+    .from(schema.tasks)
+    .leftJoin(
+      schema.channelMembers,
+      and(
+        eq(schema.channelMembers.channelId, schema.tasks.originChannelId),
+        eq(schema.channelMembers.memberId, input.memberId),
+      ),
+    )
+    .where(
+      and(
+        eq(schema.tasks.orgId, input.orgId),
+        or(
+          ilike(schema.tasks.title, pattern),
+          ilike(schema.tasks.description, pattern),
+        ),
+        taskVisibility,
+      ),
+    )
+    .orderBy(desc(schema.tasks.updatedAt), desc(schema.tasks.id))
+    .limit(input.limit);
+  result.tasks = taskRows.map((t) => ({
+    id: t.id,
+    title: t.title,
+    status: t.status,
+    snippet:
+      snippetAround(t.title, term) === null
+        ? snippetAround(t.description, term)
+        : null,
+  }));
+
+  const agentRows = await db
+    .select({
+      id: schema.agents.id,
+      name: schema.agents.name,
+      handle: schema.agents.handle,
+      description: schema.agents.description,
+    })
+    .from(schema.agents)
+    .where(
+      and(
+        eq(schema.agents.orgId, input.orgId),
+        isNull(schema.agents.deletedAt),
+        or(
+          ilike(schema.agents.name, pattern),
+          ilike(schema.agents.handle, pattern),
+          ilike(schema.agents.description, pattern),
+        ),
+      ),
+    )
+    .orderBy(desc(schema.agents.createdAt), desc(schema.agents.id))
+    .limit(input.limit);
+  result.agents = agentRows.map((a) => ({
+    id: a.id,
+    name: a.name,
+    handle: a.handle,
+    snippet: snippetAround(a.description, term),
+  }));
   return result;
 }
