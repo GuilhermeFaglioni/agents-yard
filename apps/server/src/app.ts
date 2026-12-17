@@ -41,6 +41,7 @@ import {
   addAgentGoal,
   approvalToolFields,
   listAgentGoals,
+  redactActivity,
   removeAgentGoal,
   updateAgentGoal,
 } from '@agents-yard/engine';
@@ -296,8 +297,18 @@ type Engine = {
   }) => Promise<TaskDTO>;
   retryRun: (
     runId: string,
+    actor?: { memberId: string | null },
   ) => Promise<
-    { ok: true } | { ok: false; code: 'not_found' | 'not_failed' | 'task_run' }
+    | { ok: true }
+    | {
+        ok: false;
+        code:
+          | 'not_found'
+          | 'not_failed'
+          | 'task_run'
+          | 'task_not_blocked'
+          | 'parent_not_waiting';
+      }
   >;
   resumeTask: (input: {
     orgId: string;
@@ -790,6 +801,43 @@ async function cleanupDeletedAgentScreens(
   const result = await hub.deleteBrowserProfile(machineId, agentId);
   if (!result.ok && screen.rememberProfileDeletion)
     await screen.rememberProfileDeletion(orgId, machineId, agentId);
+}
+
+/** Passo 12 · 05: turnos da run para "Ver log", sem o prompt (instruções e memória do agente). */
+const RUN_LOG_MAX = 2000;
+const cutLog = (value: string) =>
+  value.length > RUN_LOG_MAX ? `${value.slice(0, RUN_LOG_MAX)}…` : value;
+function runLogTranscript(raw: unknown) {
+  const turns = (raw as { turns?: unknown } | null)?.turns;
+  if (!Array.isArray(turns)) return [];
+  return turns.map((turn: Record<string, unknown>) => {
+    const events = Array.isArray(turn.events)
+      ? (turn.events as Record<string, unknown>[])
+      : [];
+    const results = new Map<string, Record<string, unknown>>();
+    for (const event of events)
+      if (event.type === 'tool_result' && typeof event.toolUseId === 'string')
+        results.set(event.toolUseId, event);
+    return {
+      attempt: typeof turn.attempt === 'number' ? turn.attempt : 0,
+      endedAt: typeof turn.endedAt === 'string' ? turn.endedAt : null,
+      text: events
+        .filter((event) => event.type === 'text_delta')
+        .map((event) => String(event.text ?? ''))
+        .join(''),
+      tools: events
+        .filter((event) => event.type === 'tool_call')
+        .map((event) => {
+          const result = results.get(String(event.toolUseId));
+          return {
+            name: String(event.name ?? ''),
+            input: cutLog(JSON.stringify(event.input ?? null)),
+            ok: result ? result.ok === true : null,
+            output: result ? cutLog(String(result.output ?? '')) : null,
+          };
+        }),
+    };
+  });
 }
 
 export function createApp({
@@ -1502,14 +1550,23 @@ export function createApp({
     const orgId = c.req.param('orgId');
     const member = await requireOrg(orgId, c.get('session').user.id);
     const agents = await engine.listAgents(orgId);
+    const userId = c.get('session').user.id;
     const visibleAgents = await Promise.all(
       agents.map(async (agent) => {
-        const taskId = agent.activity.taskId;
-        if (!taskId || (await canMemberSeeTask(orgId, taskId, member.id)))
-          return agent;
-        const activity = { ...agent.activity };
-        delete activity.taskId;
-        return { ...agent, activity };
+        const { taskId, channelId } = agent.activity;
+        const task =
+          !taskId || (await canMemberSeeTask(orgId, taskId, member.id));
+        const channel =
+          !channelId ||
+          (await requireChannel(orgId, channelId, userId).then(
+            () => true,
+            () => false,
+          ));
+        if (task && channel) return agent;
+        return {
+          ...agent,
+          activity: redactActivity(agent.activity, { task, channel }),
+        };
       }),
     );
     return c.json({
@@ -2534,20 +2591,36 @@ export function createApp({
         and(eq(schema.agentRuns.orgId, orgId), eq(schema.agentRuns.id, runId)),
       );
     if (!run?.channelId) throw new HttpError(404, 'not_found', 'Run not found');
-    await requireChannel(orgId, run.channelId, userId);
-    return run;
+    const { member } = await requireChannel(orgId, run.channelId, userId);
+    return { run, member };
   };
 
   app.post('/api/orgs/:orgId/runs/:runId/retry', async (c) => {
     const orgId = c.req.param('orgId');
     const runId = c.req.param('runId');
-    await requireRunInChannel(orgId, runId, c.get('session').user.id);
-    const result = await engine.retryRun(runId);
+    const { member } = await requireRunInChannel(
+      orgId,
+      runId,
+      c.get('session').user.id,
+    );
+    const result = await engine.retryRun(runId, { memberId: member.id });
     if (!result.ok) {
       if (result.code === 'not_found')
         throw new HttpError(404, 'not_found', 'Run not found');
       if (result.code === 'not_failed')
         throw new HttpError(409, 'run_not_failed', 'Run did not fail');
+      if (result.code === 'task_not_blocked')
+        throw new HttpError(
+          409,
+          'task_not_blocked',
+          'The task is no longer blocked by this run',
+        );
+      if (result.code === 'parent_not_waiting')
+        throw new HttpError(
+          409,
+          'parent_not_waiting',
+          'The parent run is no longer waiting for this delegation',
+        );
       throw new HttpError(409, 'task_run', 'Task runs cannot be retried here');
     }
     return c.json({ run: { id: runId, status: 'queued' } });
@@ -2561,6 +2634,7 @@ export function createApp({
       .select({
         errorCode: schema.agentRuns.errorCode,
         errorMessage: schema.agentRuns.errorMessage,
+        transcript: schema.agentRuns.transcript,
       })
       .from(schema.agentRuns)
       .where(eq(schema.agentRuns.id, runId));
@@ -2589,6 +2663,7 @@ export function createApp({
           retryable: failure.retryable === true,
         };
       }),
+      transcript: runLogTranscript(run?.transcript),
     });
   });
 
@@ -3005,7 +3080,7 @@ export function createApp({
     if (!parsed.success)
       throw new HttpError(400, 'invalid_body', 'Invalid goal');
     const goal = await addAgentGoal(db, orgId, agentId, parsed.data.text);
-    await publishTeamEvent({ type: 'agent.updated', orgId, agentId });
+    await publishTeamEvent({ type: 'agent.goal.updated', orgId, agentId, goalId: goal.id });
     return c.json({ goal }, 201);
   });
   app.patch('/api/orgs/:orgId/agents/:agentId/goals/:goalId', async (c) => {
@@ -3017,14 +3092,14 @@ export function createApp({
     if (!parsed.success)
       throw new HttpError(400, 'invalid_body', 'Invalid goal');
     const goal = await updateAgentGoal(db, orgId, agentId, goalId, parsed.data);
-    await publishTeamEvent({ type: 'agent.updated', orgId, agentId });
+    await publishTeamEvent({ type: 'agent.goal.updated', orgId, agentId, goalId });
     return c.json({ goal });
   });
   app.delete('/api/orgs/:orgId/agents/:agentId/goals/:goalId', async (c) => {
     const { orgId, agentId, goalId } = c.req.param();
     await requireAgentManager(orgId, c.get('session').user.id, agentId);
     await removeAgentGoal(db, orgId, agentId, goalId);
-    await publishTeamEvent({ type: 'agent.updated', orgId, agentId });
+    await publishTeamEvent({ type: 'agent.goal.updated', orgId, agentId, goalId });
     return c.body(null, 204);
   });
   app.get('/api/orgs/:orgId/agents/:agentId/rules', async (c) => {

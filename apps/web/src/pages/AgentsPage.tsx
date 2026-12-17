@@ -553,6 +553,7 @@ export function AgentsView({
                     x.assignee.kind === 'agent' && x.assignee.id === agent.id,
                 )}
                 onOpenTask={onOpenTask}
+                onOpenChannel={onOpenChannel}
                 onMessage={onMessage}
               />
               <AgentFollowUpSection

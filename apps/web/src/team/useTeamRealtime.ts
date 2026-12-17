@@ -4,6 +4,7 @@ import type { Realtime } from '../chat/realtime';
 import {
   isConnectionEvent,
   isFileEvent,
+  isGoalEvent,
   isRoutineEvent,
   isRuleEvent,
   isSkillEvent,
@@ -13,6 +14,7 @@ import {
   type ServerEvent,
 } from '../chat/types';
 import { applyConnectionEvent } from '../connections/cache';
+import { applyGoalEvent } from '../goals/cache';
 import { applyRoutineEvent } from '../routines/cache';
 import { applyRuleEvent } from '../rules/cache';
 import { applySkillEvent } from '../skills/cache';
@@ -39,6 +41,7 @@ export function useTeamRealtime(
           void qc.invalidateQueries({ queryKey: ['files', orgId] });
         else if (isSkillEvent(event)) applySkillEvent(qc, orgId, event);
         else if (isRuleEvent(event)) applyRuleEvent(qc, orgId, event);
+        else if (isGoalEvent(event)) applyGoalEvent(qc, orgId, event);
         else if (isRoutineEvent(event)) applyRoutineEvent(qc, orgId, event);
         else if (isTaskOverdueEvent(event)) {
           // o servidor marcou a tarefa como atrasada: lista e painel revalidam
@@ -71,6 +74,7 @@ export function useTeamRealtime(
           'teamSkills',
           'agentMemory',
           'agentRules',
+          'agentGoals',
           'routines',
           'routine',
           'routineRuns',
