@@ -426,4 +426,19 @@ describe('Meu dia (GUI-28)', () => {
     expect(teamIds).toEqual([apA, apB, apOwnerOnly].sort());
     expect(teamIds).not.toContain(apExpired);
   });
+
+  it('A6: entregas são tarefas concluídas nos últimos 7 dias, mais novas primeiro, no máximo 10', async () => {
+    const w = await world();
+    const now = Date.now();
+    const recent: string[] = [];
+    for (let i = 0; i < 11; i++)
+      recent.push(await w.task({ agentId: w.agentA, createdByMemberId: w.a.memberId, channelId: w.channelA, status: 'done', title: `Entrega ${i}`, completedAt: new Date(now - (i + 1) * HOUR) }));
+    await w.task({ agentId: w.agentA, createdByMemberId: w.a.memberId, channelId: w.channelA, status: 'done', title: 'Antiga', completedAt: new Date(now - 8 * DAY) });
+    const fromB = await w.task({ agentId: w.agentB, createdByMemberId: w.b.memberId, channelId: w.channelB, status: 'done', title: 'Entrega de B', completedAt: new Date(now - HOUR) });
+
+    const { body } = await w.myDay(w.a.cookie);
+    expect(body.deliveries.map((d) => d.id)).toEqual(recent.slice(0, 10));
+    expect(body.deliveries[0]).toMatchObject({ title: 'Entrega 0', agent: { id: w.agentA } });
+    expect(body.deliveries.map((d) => d.id)).not.toContain(fromB);
+  });
 });
