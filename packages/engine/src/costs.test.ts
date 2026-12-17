@@ -1,7 +1,12 @@
 import { afterEach, expect, it } from 'bun:test';
 import { newId, schema } from '@agents-yard/db';
-import { eq } from 'drizzle-orm';
-import { loadCostReport } from './costs';
+import { eq, sql } from 'drizzle-orm';
+import {
+  budgetStatus,
+  loadCostReport,
+  projectMonthlySpend,
+  setAgentBudget,
+} from './costs';
 import { type BrainEvent, createEngine } from './index';
 import { createEngineFixture } from './test-utils';
 
@@ -311,4 +316,153 @@ it('A3: membro comum vê só os próprios agentes; owner vê tudo', async () => 
   expect(all.budget.agents.map((a) => a.agentId).sort()).toEqual(
     [f.yardieId, f.outsiderAgentId].sort(),
   );
+});
+
+it('A4: projeção pela fórmula linear do mês, inclusive no dia 1', () => {
+  expect(projectMonthlySpend(3, 10, 31)).toBeCloseTo(9.3, 6);
+  expect(projectMonthlySpend(5, 1, 30)).toBe(150);
+  expect(projectMonthlySpend(0, 15, 30)).toBe(0);
+});
+
+it('A4: estados do orçamento na ordem over, warning, projected, ok', () => {
+  const s = (
+    spentUsd: number,
+    projectedUsd: number,
+    budgetUsd: number | null = 10,
+  ) => budgetStatus({ budgetUsd, alertPercent: 80, spentUsd, projectedUsd });
+  expect(s(50, 50, null)).toBe('none');
+  expect(s(10, 30)).toBe('over');
+  expect(s(8, 30)).toBe('warning');
+  expect(s(7.99, 10)).toBe('projected');
+  expect(s(7.99, 9.99)).toBe('ok');
+  expect(
+    budgetStatus({
+      budgetUsd: 10,
+      alertPercent: 50,
+      spentUsd: 5,
+      projectedUsd: 5,
+    }),
+  ).toBe('warning');
+});
+
+it('A4: bloco de orçamento usa o mês atual no fuso da org e conta os alertas', async () => {
+  const f = await setup();
+  await f.db
+    .update(schema.organizations)
+    .set({ timezone: 'America/Sao_Paulo' })
+    .where(eq(schema.organizations.id, f.orgId));
+  const soloId = await addAgent(f, 'solo');
+  const overId = await addAgent(f, 'gastao');
+  const budget = (agentId: string, usd: number, percent = 80) =>
+    f.db.execute(
+      sql`update agents set monthly_budget_usd = ${String(usd)}, budget_alert_percent = ${percent} where id = ${agentId}`,
+    );
+  await budget(f.yardieId, 20);
+  await budget(f.outsiderAgentId, 5);
+  await budget(soloId, 40);
+  await budget(overId, 1, 90);
+  await recordUsage(f, f.yardieId, 3, new Date('2026-03-05T12:00:00Z'));
+  await recordUsage(f, f.outsiderAgentId, 4, new Date('2026-03-05T12:00:00Z'));
+  await recordUsage(f, soloId, 16, new Date('2026-03-03T12:00:00Z'));
+  await recordUsage(f, overId, 2, new Date('2026-03-09T12:00:00Z'));
+  // Fora do mês atual no fuso da org (28/02 22:00 em São Paulo): não conta no orçamento.
+  await recordUsage(f, f.yardieId, 100, new Date('2026-03-01T01:00:00Z'));
+
+  const report = await loadCostReport(f.db, {
+    orgId: f.orgId,
+    viewer: owner(f),
+    period: '7d',
+    now: new Date('2026-03-10T15:00:00Z'),
+  });
+  expect(report.budget).toMatchObject({
+    month: '2026-03',
+    dayOfMonth: 10,
+    daysInMonth: 31,
+  });
+  const row = (id: string) =>
+    report.budget.agents.find((a) => a.agentId === id);
+  expect(row(f.yardieId)).toMatchObject({
+    monthlyBudgetUsd: 20,
+    alertPercent: 80,
+    spentUsd: 3,
+    remainingUsd: 17,
+    usedPercent: 15,
+    status: 'ok',
+  });
+  expect(row(f.yardieId)?.projectedUsd).toBeCloseTo(9.3, 6);
+  expect(row(f.outsiderAgentId)).toMatchObject({
+    status: 'warning',
+    usedPercent: 80,
+  });
+  expect(row(soloId)).toMatchObject({
+    status: 'projected',
+    projectedUsd: 49.6,
+  });
+  expect(row(overId)).toMatchObject({
+    status: 'over',
+    remainingUsd: -1,
+    alertPercent: 90,
+  });
+  expect(report.alerts).toBe(3);
+  expect(report.budget.totals.budgetUsd).toBe(66);
+  expect(report.budget.totals.spentUsd).toBe(25);
+  expect(report.budget.totals.remainingUsd).toBe(41);
+  expect(report.budget.totals.projectedUsd).toBeCloseTo(
+    9.3 + 12.4 + 49.6 + 6.2,
+    6,
+  );
+});
+
+it('A5: grava e remove orçamento e limiar, com validação', async () => {
+  const f = await setup();
+  expect(
+    await setAgentBudget(f.db, f.orgId, f.yardieId, {
+      monthlyBudgetUsd: 12.5,
+      alertPercent: 70,
+    }),
+  ).toEqual({ agentId: f.yardieId, monthlyBudgetUsd: 12.5, alertPercent: 70 });
+  const now = new Date();
+  let report = await loadCostReport(f.db, {
+    orgId: f.orgId,
+    viewer: owner(f),
+    now,
+  });
+  expect(
+    report.budget.agents.find((a) => a.agentId === f.yardieId),
+  ).toMatchObject({
+    monthlyBudgetUsd: 12.5,
+    alertPercent: 70,
+    status: 'ok',
+  });
+  // Sem alertPercent: mantém o limiar atual.
+  expect(
+    await setAgentBudget(f.db, f.orgId, f.yardieId, { monthlyBudgetUsd: null }),
+  ).toEqual({ agentId: f.yardieId, monthlyBudgetUsd: null, alertPercent: 70 });
+  report = await loadCostReport(f.db, {
+    orgId: f.orgId,
+    viewer: owner(f),
+    now,
+  });
+  expect(
+    report.budget.agents.find((a) => a.agentId === f.yardieId)?.status,
+  ).toBe('none');
+
+  for (const bad of [
+    { monthlyBudgetUsd: 0 },
+    { monthlyBudgetUsd: -1 },
+    { monthlyBudgetUsd: 1_000_001 },
+    { monthlyBudgetUsd: Number.NaN },
+    { monthlyBudgetUsd: 10, alertPercent: 0 },
+    { monthlyBudgetUsd: 10, alertPercent: 101 },
+    { monthlyBudgetUsd: 10, alertPercent: 50.5 },
+  ])
+    await expect(
+      setAgentBudget(f.db, f.orgId, f.yardieId, bad),
+    ).rejects.toMatchObject({
+      status: 400,
+      code: 'invalid_budget',
+    });
+  await expect(
+    setAgentBudget(f.db, f.otherOrgId, f.yardieId, { monthlyBudgetUsd: 10 }),
+  ).rejects.toMatchObject({ status: 404 });
 });
