@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from 'react';
+import { type ReactNode, useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Modal } from '../ui/Modal';
 
@@ -18,6 +18,24 @@ export function filterItems(
   if (!q) return items;
   return items.filter((i) =>
     `${i.label} ${i.hint ?? ''}`.toLowerCase().includes(q),
+  );
+}
+
+const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** Envolve cada ocorrência do termo em `<mark>` (sem diferenciar maiúsculas; `#`/`@` iniciais ignorados). */
+export function highlight(text: string, query: string): ReactNode {
+  const q = query.trim().replace(/^[#@]/, '');
+  if (!q) return text;
+  const parts = text.split(new RegExp(`(${escapeRegex(q)})`, 'gi'));
+  const lower = q.toLowerCase();
+  return parts.map((part, i) =>
+    part.toLowerCase() === lower ? (
+      // biome-ignore lint/suspicious/noArrayIndexKey: partes fixas do mesmo texto
+      <mark key={i}>{part}</mark>
+    ) : (
+      part
+    ),
   );
 }
 
