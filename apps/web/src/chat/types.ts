@@ -319,6 +319,66 @@ export type QuestionDTO = {
   createdAt: string;
 };
 
+/** Passo 12 · 13 (GUI-28): "Meu dia" (`GET /orgs/:orgId/my-day?scope=me|team`). */
+export type MyDayScope = 'me' | 'team';
+export type MyDayRisk = 'blocked' | 'stalled' | 'on_track';
+export type MyDayAgent = { id: string; name: string; handle: string };
+export type MyDayGoal = {
+  id: string;
+  agent: MyDayAgent;
+  text: string;
+  progress: number;
+  updatedAt: string;
+  risk: MyDayRisk;
+};
+export type MyDayBlocked =
+  | {
+      kind: 'question';
+      id: string;
+      agent: MyDayAgent;
+      channelId: string | null;
+      taskId: string | null;
+      question: QuestionDTO;
+      createdAt: string;
+    }
+  | {
+      kind: 'task';
+      id: string;
+      agent: MyDayAgent | null;
+      title: string;
+      channelId: string | null;
+      blocker: { reason: string; needs: string; code: string | null } | null;
+      createdAt: string;
+    }
+  | {
+      kind: 'run_failed';
+      id: string;
+      agent: MyDayAgent;
+      channelId: string;
+      errorCode: string | null;
+      errorMessage: string | null;
+      retryable: boolean;
+      createdAt: string;
+    };
+export type MyDayApproval = ApprovalDTO & {
+  taskId: string | null;
+  agent: MyDayAgent;
+};
+export type MyDayDelivery = {
+  id: string;
+  title: string;
+  agent: MyDayAgent | null;
+  channelId: string | null;
+  completedAt: string;
+};
+export type MyDayDTO = {
+  scope: MyDayScope;
+  goals: MyDayGoal[];
+  blocked: MyDayBlocked[];
+  approvals: MyDayApproval[];
+  deliveries: MyDayDelivery[];
+};
+
 export type TaskStatus =
   | 'open'
   | 'in_progress'

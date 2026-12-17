@@ -20,6 +20,8 @@ import type {
   McpServerDTO,
   MemberRef,
   MessageDTO,
+  MyDayDTO,
+  MyDayScope,
   QuestionDTO,
   RoutineDTO,
   RoutineEventFilter,
@@ -590,6 +592,8 @@ export interface ChatApi {
   retryRun(orgId: string, runId: string): Promise<{ run: { id: string; status: string } }>;
   /** Passo 12 · 04: erro da run falha e os passos de erro persistidos. */
   runLog(orgId: string, runId: string): Promise<RunLogDTO>;
+  /** Passo 12 · 13: o que precisa da pessoa; `team` só para owner (403 `not_owner`). */
+  myDay(orgId: string, scope?: MyDayScope): Promise<MyDayDTO>;
   /** GUI-26: busca global por palavra-chave (mensagens, tarefas e agentes visíveis). */
   search(orgId: string, q: string, limit?: number): Promise<SearchResultsDTO>;
   /** GUI-26: pedidos de aprovação pendentes que a pessoa pode decidir. */
@@ -1204,6 +1208,8 @@ export const fetchApi: ChatApi = {
   retryRun: (orgId, runId) =>
     getJson(`/api/orgs/${orgId}/runs/${runId}/retry`, postJson({})),
   runLog: (orgId, runId) => getJson(`/api/orgs/${orgId}/runs/${runId}/log`),
+  myDay: (orgId, scope = 'me') =>
+    getJson(`/api/orgs/${orgId}/my-day?scope=${scope}`),
   search: (orgId, q, limit) =>
     getJson(
       `/api/orgs/${orgId}/search?${new URLSearchParams({

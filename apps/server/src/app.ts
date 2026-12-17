@@ -68,6 +68,7 @@ import { z } from 'zod';
 import type { createAuth } from './auth';
 import type { FileOperation } from './machines/hub';
 import { MachineFileError } from './machines/hub';
+import { loadMyDay } from './my-day';
 import { registerScreenRoutes, type ScreenRouteDeps } from './screen-routes';
 import {
   SEARCH_DEFAULT_LIMIT,
@@ -3068,6 +3069,17 @@ export function createApp({
       return c.body(null, 204);
     },
   );
+  // Passo 12 · 13 (GUI-28): "Meu dia". Membro vê o que é dele; só o owner da org pede o time.
+  app.get('/api/orgs/:orgId/my-day', async (c) => {
+    const orgId = c.req.param('orgId');
+    const member = await requireOrg(orgId, c.get('session').user.id);
+    const scope = c.req.query('scope') ?? 'me';
+    if (scope !== 'me' && scope !== 'team')
+      throw new HttpError(400, 'invalid_query', 'Invalid my-day scope');
+    if (scope === 'team' && member.role !== 'owner')
+      throw new HttpError(403, 'not_owner', 'Only organization owners can see the team');
+    return c.json(await loadMyDay(db, { orgId, member, scope }));
+  });
   app.get('/api/orgs/:orgId/agents/:agentId/goals', async (c) => {
     const { orgId, agentId } = c.req.param();
     await requireOrg(orgId, c.get('session').user.id);
