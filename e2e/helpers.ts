@@ -1,4 +1,4 @@
-import { expect, type Page, test as base } from '@playwright/test';
+import { test as base, expect, type Page } from '@playwright/test';
 
 export const EMAIL = 'dev@agents.yard';
 export const PASSWORD = process.env.E2E_PASSWORD ?? 'e2e-password-123';

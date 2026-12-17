@@ -1,0 +1,105 @@
+# CI do Agents Yard (spec docs/specs/passo-12/17-e2e-ci.md, R6).
+# check: lint, typecheck e testes unitários (TS, Go e os do próprio E2E).
+# e2e: a suíte Playwright contra Postgres real, com o runner Go e o CLI falso; em falha anexa relatório,
+# traces e capturas. A regressão visual liga sozinha quando existirem referências em e2e/visual/__screenshots__;
+# para gerá-las, rode este workflow à mão com update_snapshots e faça commit das imagens do artefato.
+name: CI
+
+on:
+  push:
+    branches: [main, 'claude/**']
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      update_snapshots:
+        description: Gerar (ou regerar) as capturas de referência da regressão visual
+        type: boolean
+        default: false
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: runner/go.mod
+          cache-dependency-path: runner/go.sum
+      - run: bun install --frozen-lockfile
+      - name: Lint do E2E e do CI (bloqueante)
+        run: bunx biome check e2e
+      - name: Lint completo (informativo até zerar a dívida de formatação antiga)
+        run: bun run lint
+        continue-on-error: true
+      - run: bun run typecheck
+      - run: bun run test
+
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: ay_e2e
+          POSTGRES_PASSWORD: ay_e2e
+          POSTGRES_DB: ay_e2e
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ay_e2e -d ay_e2e"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      CI: 'true'
+      E2E_DATABASE_URL: postgres://ay_e2e:ay_e2e@localhost:5432/ay_e2e
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: runner/go.mod
+          cache-dependency-path: runner/go.sum
+      - run: bun install --frozen-lockfile
+      - name: Chromium do Playwright
+        run: bunx playwright install --with-deps chromium
+      - name: Liga a regressão visual quando há referências
+        if: hashFiles('e2e/visual/__screenshots__/**') != ''
+        run: echo "E2E_VISUAL=1" >> "$GITHUB_ENV"
+      - name: E2E
+        if: ${{ !inputs.update_snapshots }}
+        run: bun run e2e
+      - name: Gerar referências da regressão visual
+        if: ${{ inputs.update_snapshots }}
+        env:
+          E2E_VISUAL: '1'
+        run: bun run e2e --project=setup --project=visual-desktop --project=visual-celular --update-snapshots
+      - name: Relatório, traces e capturas da falha
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-falhas
+          path: |
+            e2e/playwright-report
+            e2e/test-results
+          retention-days: 14
+      - name: Capturas de referência geradas
+        if: ${{ success() && inputs.update_snapshots }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: capturas-de-referencia
+          path: e2e/visual/__screenshots__

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { buildConfig } from './config';
 
 const ports = { api: 41000, web: 41001 };
+type Reporters = Array<readonly [string, Record<string, unknown>?]>;
 const names = (config: ReturnType<typeof buildConfig>) =>
   (config.projects ?? []).map((p) => p.name);
 
@@ -32,17 +33,15 @@ describe('config do Playwright', () => {
   });
 
   it('A7: no CI publica relatório HTML e anotações do GitHub; fora do CI, lista e HTML sem abrir', () => {
-    const ci = buildConfig({ env: { CI: 'true' }, ports }).reporter as Array<
-      [string, Record<string, unknown>?]
-    >;
+    const ci = buildConfig({ env: { CI: 'true' }, ports })
+      .reporter as unknown as Reporters;
     expect(ci.map(([name]) => name)).toEqual(['github', 'list', 'html']);
     expect(ci[2]?.[1]).toMatchObject({
       open: 'never',
       outputFolder: './playwright-report',
     });
-    const local = buildConfig({ env: {}, ports }).reporter as Array<
-      [string, Record<string, unknown>?]
-    >;
+    const local = buildConfig({ env: {}, ports })
+      .reporter as unknown as Reporters;
     expect(local.map(([name]) => name)).toEqual(['list', 'html']);
     expect(local[1]?.[1]).toMatchObject({ open: 'never' });
   });

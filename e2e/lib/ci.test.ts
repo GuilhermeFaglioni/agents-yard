@@ -66,7 +66,7 @@ describe('workflow do CI', () => {
 
   it('A8: e2e sobe Postgres, instala o Chromium e anexa relatório, traces e capturas em falha', () => {
     const e2e = workflow.jobs.e2e as Job;
-    expect(e2e.services?.postgres?.image).toMatch(/postgres/);
+    expect(e2e.services?.postgres?.image).toMatch(/postgres|pg\d+/);
     expect(e2e.env?.E2E_DATABASE_URL).toMatch(/^postgres:\/\//);
     const text = runs(e2e);
     expect(text).toContain('bunx playwright install --with-deps chromium');
