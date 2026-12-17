@@ -48,7 +48,7 @@ type dialFunc func(ctx context.Context, network, addr string) (net.Conn, error)
 type ssrfProxy struct {
 	lookup        lookupFunc
 	dial          dialFunc
-	allowLoopback bool // só para testes com Chromium real em 127.0.0.1
+	allowLoopback bool // testes com Chromium real e RUNNER_DEV_BROWSER_LOOPBACK=1: libera só loopback
 	server        *http.Server
 	listener      net.Listener
 	transport     *http.Transport
@@ -97,7 +97,7 @@ func (p *ssrfProxy) resolve(ctx context.Context, host string) (net.IP, error) {
 			return nil, fmt.Errorf("dns: %v", err)
 		}
 		for _, candidate := range ips {
-			if isBlockedIP(candidate) && !p.allowLoopback {
+			if isBlockedIP(candidate) && !(p.allowLoopback && candidate.IsLoopback()) {
 				return nil, errBlockedHost
 			}
 		}

@@ -10,6 +10,7 @@ import {
   GatewayError,
   graphileTaskList,
 } from '@agents-yard/engine';
+import { embedderFromEnv } from '@agents-yard/providers';
 import { and, eq, isNull } from 'drizzle-orm';
 import { run, runMigrations } from 'graphile-worker';
 import { createApp } from './app';
@@ -21,7 +22,12 @@ import { createPushDispatcher } from './push/dispatcher';
 import type { PushRouteDeps } from './push/routes';
 import { parseVapidConfig, sendPush } from './push/webpush';
 import { createBrowserRealtime } from './realtime/browser';
-import { createEngineEvents, createPgEventBus } from './realtime/events';
+import {
+  createEngineEvents,
+  createPgEventBus,
+  publishStepActivity,
+  withTaskAgentActivity,
+} from './realtime/events';
 import { startServerRuntime } from './runtime';
 import { createScreenRelay } from './screen/relay';
 import { createScreenSink } from './screen/sink';
@@ -34,13 +40,38 @@ const auth = createAuth({
   baseURL: env.BETTER_AUTH_URL,
   trustedOrigins,
 });
-const eventBus = createPgEventBus(pool as never);
+/** GUI-24 R3b: agente atribuído a uma tarefa, para publicar `agent.activity` em `task.updated`. */
+const resolveTaskAgent = async (orgId: string, taskId: string) => {
+  const [row] = await db
+    .select({ agentId: schema.tasks.assigneeAgentId })
+    .from(schema.tasks)
+    .where(and(eq(schema.tasks.orgId, orgId), eq(schema.tasks.id, taskId)));
+  return row?.agentId ?? undefined;
+};
+const eventBus = withTaskAgentActivity(
+  createPgEventBus(pool as never),
+  resolveTaskAgent,
+);
+/** GUI-24: dono (org e agente) de uma run, para publicar `agent.activity` nos passos. */
+const resolveRunOwner = async (runId: string) => {
+  const [row] = await db
+    .select({
+      orgId: schema.agentRuns.orgId,
+      agentId: schema.agentRuns.agentId,
+    })
+    .from(schema.agentRuns)
+    .where(eq(schema.agentRuns.id, runId));
+  return row;
+};
 let realtime!: ReturnType<typeof createBrowserRealtime>;
 let hub!: ReturnType<typeof createMachineHub>;
 const queue = createGraphileQueue();
+// Busca semântica (GUI-31): hash local por padrão; EMBEDDINGS_URL + EMBEDDINGS_MODEL ligam o endpoint HTTP.
+const embedder = embedderFromEnv(Bun.env);
 const gateway = createToolGateway({
   db,
   queue,
+  embedder,
   endRunSessions: (orgId, runId, reason) =>
     screenService.endRunSessions(orgId, runId, reason),
   cleanupDevWorktree: async (orgId, teamId, rootTaskId) => {
@@ -50,7 +81,11 @@ const gateway = createToolGateway({
   },
   events: {
     publish: async (event) => {
-      if (event.type === 'run.step') return realtime.publishStep(event);
+      if (event.type === 'run.step') {
+        await realtime.publishStep(event);
+        await publishStepActivity(eventBus, event.step, resolveRunOwner);
+        return;
+      }
       if (event.type === 'approval.updated')
         return eventBus.publish({
           type: event.type,
@@ -96,6 +131,7 @@ const gateway = createToolGateway({
       }
       if (event.type === 'mcp_oauth.updated') return eventBus.publish(event);
       if (event.type === 'agent.rule.updated') return eventBus.publish(event);
+      if (event.type === 'agent.goal.updated') return eventBus.publish(event);
       await eventBus.publish({
         type: 'run.updated',
         orgId: event.orgId,
@@ -286,6 +322,7 @@ const engine = createEngine({
   db,
   queue,
   gateway,
+  embedder,
   cleanupDevWorktree: async (orgId, teamId, rootTaskId) => {
     const result = await hub.gitWorktreeRemove(orgId, { teamId, rootTaskId });
     if (!result.ok)
@@ -303,6 +340,7 @@ const engine = createEngine({
         .where(eq(schema.agentRuns.id, runId));
       return row?.agentId;
     },
+    resolveRunOwner,
   ),
 });
 realtime = createBrowserRealtime({
@@ -331,6 +369,7 @@ const app = createApp({
   db,
   auth,
   engine: { ...engine, gateway },
+  embedder,
   eventBus,
   fileOperation: hub.fileOperation,
   cliCheck: hub.cliCheck,

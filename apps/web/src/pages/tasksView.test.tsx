@@ -112,9 +112,8 @@ describe('R1/A1: barra de filtros e quadro', () => {
     const retry = await screen.findByText(new RegExp(T('retry')));
     fail = false;
     fireEvent.click(retry);
-    await waitFor(() =>
-      expect(screen.getAllByText(T('taskColEmpty'))).toHaveLength(4),
-    );
+    // GUI-27 A11: sem tarefas e sem filtro, o quadro explica o que é uma tarefa
+    expect(await screen.findByText(T('tasksEmptyTitle'))).toBeTruthy();
   });
 });
 

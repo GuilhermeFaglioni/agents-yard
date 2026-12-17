@@ -146,6 +146,12 @@ export type EventReference =
       ruleId: string;
     }
   | {
+      type: 'agent.goal.updated';
+      orgId: string;
+      agentId: string;
+      goalId: string;
+    }
+  | {
       type: 'mcp_server.updated' | 'mcp_server.deleted';
       orgId: string;
       mcpServerId: string;
@@ -273,6 +279,7 @@ export function createPgEventBus(
               'skill.updated',
               'skill.deleted',
               'agent.rule.updated',
+              'agent.goal.updated',
               'mcp_server.updated',
               'mcp_server.deleted',
               'cli_tool.updated',
@@ -381,6 +388,59 @@ export function createPgEventBus(
     },
   };
 }
+/** GUI-24 R3: passos que mudam o que o agente está fazendo (abre ou fecha uma ferramenta). */
+const ACTIVITY_STEP_KINDS = new Set(['tool_call', 'tool_result']);
+
+export type RunOwnerResolver = (
+  runId: string,
+) => Promise<{ orgId: string; agentId: string } | undefined>;
+
+/** Publica `agent.activity` quando um passo abre ou fecha uma ferramenta (gateway e engine). */
+export async function publishStepActivity(
+  bus: EventBus,
+  step: { runId: string; kind: string },
+  resolveRunOwner: RunOwnerResolver,
+) {
+  if (!ACTIVITY_STEP_KINDS.has(step.kind)) return;
+  const owner = await resolveRunOwner(step.runId);
+  if (owner)
+    await bus.publish({
+      type: 'agent.activity',
+      orgId: owner.orgId,
+      agentId: owner.agentId,
+    });
+}
+
+export type TaskAgentResolver = (
+  orgId: string,
+  taskId: string,
+) => Promise<string | undefined>;
+
+/**
+ * GUI-24 R3b: depois de `task.updated` de uma tarefa atribuída a um agente, publica também
+ * `agent.activity` desse agente (o "bloqueado" depende do status da tarefa). Fica no barramento
+ * para cobrir engine, gateway e rotas num ponto só.
+ */
+export function withTaskAgentActivity<T extends EventBus>(
+  bus: T,
+  resolveTaskAgent: TaskAgentResolver,
+): T {
+  return {
+    ...bus,
+    async publish(reference: EventReference) {
+      await bus.publish(reference);
+      if (reference.type !== 'task.updated') return;
+      const agentId = await resolveTaskAgent(reference.orgId, reference.taskId);
+      if (agentId)
+        await bus.publish({
+          type: 'agent.activity',
+          orgId: reference.orgId,
+          agentId,
+        });
+    },
+  };
+}
+
 export function createEngineEvents(
   bus: EventBus,
   publishDelta: (
@@ -393,11 +453,17 @@ export function createEngineEvents(
     orgId: string,
     runId: string,
   ) => Promise<string | undefined>,
+  resolveRunOwner?: RunOwnerResolver,
 ) {
   return {
     async publish(event: EngineEvent) {
       if (event.type === 'run.delta') return publishDelta(event);
-      if (event.type === 'run.step') return publishStep(event);
+      if (event.type === 'run.step') {
+        await publishStep(event);
+        if (resolveRunOwner)
+          await publishStepActivity(bus, event.step, resolveRunOwner);
+        return;
+      }
       if (event.type === 'run.updated') {
         await bus.publish({
           type: 'run.updated',

@@ -72,7 +72,7 @@
   width: 3px;
   border-radius: 0 3px 3px 0;
   background: var(--ay-accent);
-  animation: ay-set-grow 250ms var(--ay-ease-out);
+  animation: ay-set-grow var(--ay-dur-slow) var(--ay-ease-out);
 }
 @keyframes ay-set-grow {
   from {
@@ -956,6 +956,9 @@
 .ay-rd input {
   margin-top: 3px;
   accent-color: var(--ay-accent);
+}
+.ay-rd input:checked {
+  animation: ay-check var(--ay-dur) var(--ay-ease-out);
 }
 .ay-rd span {
   display: grid;

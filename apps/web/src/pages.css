@@ -150,7 +150,11 @@
     transform var(--ay-dur-slow) var(--ay-ease-out),
     border-color var(--ay-dur) var(--ay-ease),
     box-shadow var(--ay-dur-slow) var(--ay-ease);
-  animation: ay-msg-in 350ms var(--ay-ease-out) both;
+  animation: ay-msg-in var(--ay-dur-enter) var(--ay-ease-out) both;
+}
+/* lista longa: só os 12 primeiros cartões entram com movimento (GUI-23, medição em docs/design/motion.md) */
+.ay-tk:nth-child(n + 13) {
+  animation: none;
 }
 .ay-tk:hover {
   transform: translateY(-2px);
@@ -527,6 +531,9 @@
 .ay-chk input {
   accent-color: var(--ay-accent);
 }
+.ay-chk input:checked {
+  animation: ay-check var(--ay-dur) var(--ay-ease-out);
+}
 
 /* ===== Agentes e times ===== */
 .ay-search {
@@ -576,7 +583,10 @@
     transform var(--ay-dur-slow) var(--ay-ease-out),
     border-color var(--ay-dur) var(--ay-ease),
     box-shadow var(--ay-dur-slow) var(--ay-ease);
-  animation: ay-msg-in 400ms var(--ay-ease-out) both;
+  animation: ay-msg-in var(--ay-dur-enter) var(--ay-ease-out) both;
+}
+.ay-ac-wrap:nth-child(n + 13) .ay-ac {
+  animation: none;
 }
 /* Cartão de agente: a foto é um botão à parte (abre a DM); o resto abre o painel */
 .ay-ac-wrap {
@@ -896,7 +906,7 @@ button.ay-mbr {
   height: 2px;
   border-radius: 2px;
   background: var(--ay-accent);
-  animation: ay-grow 250ms var(--ay-ease-out);
+  animation: ay-grow var(--ay-dur-slow) var(--ay-ease-out);
 }
 .ay-stepper button b {
   display: inline-grid;
@@ -920,7 +930,7 @@ button.ay-mbr {
   overflow-y: auto;
   max-height: 52vh;
   min-height: 0;
-  animation: ay-msg-in 250ms var(--ay-ease-out);
+  animation: ay-msg-in var(--ay-dur-slow) var(--ay-ease-out);
 }
 .ay-bmain > .ay-modal-actions {
   padding: 14px 20px;

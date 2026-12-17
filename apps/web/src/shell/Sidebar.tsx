@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { avatarConfig } from '../chat/avatar';
 import type { DmEntry } from '../chat/dm';
+import { helpHref, liveDot, liveLabel, liveStateOf } from '../chat/liveState';
 import type { AgentDTO, TeamDTO } from '../chat/types';
 import { TeamAvatar } from '../components/Assignee';
 import { PersonAvatar } from '../components/PersonAvatar';
@@ -20,6 +21,8 @@ export type SidebarProps = {
   teams: TeamDTO[];
   presence: Record<string, Presence>;
   pendingTasks: number;
+  /** Passo 12 · 14: agentes com orçamento em alerta (contador âmbar no item Custos). */
+  costAlerts?: number;
   pathname: string;
   /** `location.searchStr` (ex.: `?tab=agents&id=a1`) — o item ativo compara pathname+search. */
   search: string;
@@ -173,7 +176,17 @@ export function Sidebar(p: SidebarProps) {
       </li>
     );
   };
+  /** GUI-24: estado vivo; servidor antigo (ou execução ao vivo ainda sem activity) usa o ponto antigo. */
+  const liveOf = (a: AgentDTO) => {
+    const live = liveStateOf(a.activity);
+    const pr = p.presence[a.id];
+    const legacy =
+      live.legacy || (live.state === 'idle' && !!pr && pr.dot !== 'idle');
+    return { live, legacy };
+  };
   const stateLabel = (a: AgentDTO) => {
+    const { live, legacy } = liveOf(a);
+    if (!legacy) return liveLabel(t, live);
     const pr = p.presence[a.id];
     return pr?.dot === 'wait'
       ? t('presenceWaiting')
@@ -280,6 +293,15 @@ export function Sidebar(p: SidebarProps) {
           rail={p.rail}
         >
           {item({
+            href: '/my-day',
+            label: t('myDayNav'),
+            icon: (
+              <span className="hash" aria-hidden="true">
+                ☀
+              </span>
+            ),
+          })}
+          {item({
             href: '/tasks',
             label: t('tasksNavAll'),
             tip:
@@ -305,6 +327,21 @@ export function Sidebar(p: SidebarProps) {
                 ↻
               </span>
             ),
+          })}
+          {item({
+            href: '/costs',
+            label: t('costsNav'),
+            tip: p.costAlerts
+              ? t('costsNavAlerts', { count: p.costAlerts })
+              : t('costsNav'),
+            icon: (
+              <span className="hash" aria-hidden="true">
+                ¤
+              </span>
+            ),
+            badge: p.costAlerts
+              ? { n: p.costAlerts, tone: 'warn' }
+              : undefined,
           })}
         </Section>
 
@@ -363,24 +400,32 @@ export function Sidebar(p: SidebarProps) {
               waiting > 0 ? t('sbApproval', { count: waiting }) : '',
             ].filter(Boolean);
             const text = [a.name, stateLabel(a), ...notes].join(' · ');
+            const { live, legacy } = liveOf(a);
+            const dot = legacy ? (pr?.dot ?? 'idle') : liveDot(live);
+            // GUI-24 R7: bloqueado leva direto ao pedido de ajuda
+            const help = helpHref(live.help);
             return item({
-              href: dm ? `/channels/${dm.id}` : `/agents?tab=agents&id=${a.id}`,
+              href:
+                help ??
+                (dm ? `/channels/${dm.id}` : `/agents?tab=agents&id=${a.id}`),
               label: a.name,
               tip: `${text} · ${t('dmSend')}`,
               title: `${text} · ${t('dmSend')}`,
               active: !!dm && p.pathname === `/channels/${dm.id}`,
-              onPick: () => p.onOpenAgentDm(a.id),
+              onPick: help
+                ? () => p.onNavigate(help)
+                : () => p.onOpenAgentDm(a.id),
               icon: (
                 <span className="ay-av-wrap">
                   <AgentAvatar
                     config={avatarConfig(a.avatar)}
                     seed={a.id}
-                    state="idle"
+                    state={live.avatar}
                     size={26}
                     label={a.name}
                   />
                   <i
-                    className={`ay-st ${pr?.dot ?? 'idle'}`}
+                    className={`ay-st ${dot}`}
                     role="img"
                     aria-label={stateLabel(a)}
                   />
