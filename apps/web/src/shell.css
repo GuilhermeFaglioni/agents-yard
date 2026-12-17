@@ -1351,6 +1351,44 @@ body,
 .ay-run-log code {
   font-family: var(--ay-font-mono);
 }
+.ay-run-transcript {
+  flex-basis: 100%;
+  margin: 0;
+  padding: var(--ay-space-2) var(--ay-space-3);
+  display: grid;
+  gap: var(--ay-space-2);
+  list-style: none;
+  border-radius: var(--ay-radius-sm);
+  background: var(--ay-surface-2);
+  font-size: var(--ay-text-sm);
+  max-height: 320px;
+  overflow: auto;
+}
+.ay-run-transcript p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+.ay-run-transcript ul {
+  margin: var(--ay-space-1) 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: var(--ay-space-1);
+}
+.ay-run-transcript code,
+.ay-run-transcript pre {
+  font-family: var(--ay-font-mono);
+}
+.ay-run-transcript pre {
+  margin: 2px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--ay-fg-muted);
+}
+.ay-run-transcript pre.failed {
+  color: var(--ay-fg);
+  background: var(--ay-danger-soft);
+}
 
 /* cartão de tarefa na conversa */
 .ay-taskcard {

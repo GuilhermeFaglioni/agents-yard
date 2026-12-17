@@ -89,3 +89,28 @@ describe('passo 12 · 04: falha de run no canal', () => {
     expect(screen.queryByRole('button', { name: T('runLog') })).toBeNull();
   });
 });
+
+describe('passo 12 · 05: log completo da run (GUI-33)', () => {
+  it('A8: "Ver log" mostra o texto do turno e o nome da ferramenta', async () => {
+    mount({
+      messages: async () => ({ messages: [trigger], runs: [run('failed')] }),
+      runLog: async () => ({
+        errorCode: 'crashed',
+        errorMessage: 'caiu',
+        steps: [],
+        transcript: [
+          {
+            attempt: 1,
+            endedAt: '2026-12-17T00:00:00.000Z',
+            text: 'Vou listar os arquivos',
+            tools: [{ name: 'Bash', input: '{"command":"ls"}', ok: true, output: 'a.txt' }],
+          },
+        ],
+      }),
+    } as Partial<ChatApi>);
+    fireEvent.click(await screen.findByRole('button', { name: T('runLog') }));
+    expect(await screen.findByText('Vou listar os arquivos')).toBeTruthy();
+    expect(screen.getByText('Bash')).toBeTruthy();
+    expect(screen.getByText('caiu')).toBeTruthy();
+  });
+});

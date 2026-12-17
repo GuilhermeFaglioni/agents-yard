@@ -220,11 +220,18 @@ export type RoutinePatch = Partial<
   Omit<RoutineInput, 'owner' | 'scheduleKind'>
 >;
 export type PostResult = { message: MessageDTO; runs: RunDTO[] };
-/** Passo 12 · 04: `GET /runs/:id/log` (só erro e passos de erro). */
+/** Passo 12 · 04 e 05: `GET /runs/:id/log` (erro, passos de erro e transcrição sem prompt). */
+export type RunLogTurnDTO = {
+  attempt: number;
+  endedAt: string | null;
+  text: string;
+  tools: { name: string; input: string; ok: boolean | null; output: string | null }[];
+};
 export type RunLogDTO = {
   errorCode: string | null;
   errorMessage: string | null;
   steps: { seq: number; code: string | null; message: string | null; retryable: boolean }[];
+  transcript?: RunLogTurnDTO[];
 };
 
 /** Camada HTTP (contrato §7). Testes usam fakes desta interface. */
