@@ -4,6 +4,7 @@ import { approvalToolFields } from '@agents-yard/engine';
 import {
   and,
   asc,
+  desc,
   eq,
   gt,
   gte,
@@ -91,12 +92,19 @@ export type MyDayApproval = {
   expiresAt: string;
   createdAt: string;
 };
+export type MyDayDelivery = {
+  id: string;
+  title: string;
+  agent: MyDayAgent | null;
+  channelId: string | null;
+  completedAt: string;
+};
 export type MyDayDTO = {
   scope: MyDayScope;
   goals: MyDayGoal[];
   blocked: MyDayBlocked[];
   approvals: MyDayApproval[];
-  deliveries: unknown[];
+  deliveries: MyDayDelivery[];
 };
 
 type Viewer = { id: string; role: string };
@@ -104,7 +112,11 @@ type Viewer = { id: string; role: string };
 const WEEK_MS = 7 * 24 * 3_600_000;
 /** Objetivo sem atualização há mais que isso, e abaixo de 100%, está parado. */
 export const STALLED_GOAL_MS = 72 * 3_600_000;
-const RISK_ORDER: Record<MyDayRisk, number> = { blocked: 0, stalled: 1, on_track: 2 };
+const RISK_ORDER: Record<MyDayRisk, number> = {
+  blocked: 0,
+  stalled: 1,
+  on_track: 2,
+};
 
 /** Regra de risco (spec R2): impedimento do agente > parado há mais de 72 h > em dia. */
 export function goalRisk(
@@ -113,11 +125,15 @@ export function goalRisk(
   now: Date,
 ): MyDayRisk {
   if (blockedAgents.has(goal.agentId)) return 'blocked';
-  if (goal.progress < 100 && now.getTime() - goal.updatedAt.getTime() > STALLED_GOAL_MS)
+  if (
+    goal.progress < 100 &&
+    now.getTime() - goal.updatedAt.getTime() > STALLED_GOAL_MS
+  )
     return 'stalled';
   return 'on_track';
 }
 export const MY_DAY_LIST_LIMIT = 50;
+export const MY_DAY_DELIVERY_LIMIT = 10;
 
 type TaskVisibility = {
   originChannelId: string | null;
@@ -159,7 +175,9 @@ async function tasksById(db: Db, orgId: string, ids: string[]) {
       assigneeMemberId: schema.tasks.assigneeMemberId,
     })
     .from(schema.tasks)
-    .where(and(eq(schema.tasks.orgId, orgId), inArray(schema.tasks.id, unique)));
+    .where(
+      and(eq(schema.tasks.orgId, orgId), inArray(schema.tasks.id, unique)),
+    );
   return new Map(rows.map((row) => [row.id, row]));
 }
 
@@ -187,7 +205,9 @@ async function scopeAgents(
       ownerMemberId: schema.agents.ownerMemberId,
     })
     .from(schema.agents)
-    .where(and(eq(schema.agents.orgId, orgId), isNull(schema.agents.deletedAt)));
+    .where(
+      and(eq(schema.agents.orgId, orgId), isNull(schema.agents.deletedAt)),
+    );
   const all = new Map<string, MyDayAgent>(
     rows.map(({ id, name, handle }) => [id, { id, name, handle }]),
   );
@@ -252,7 +272,8 @@ export async function loadMyDay(
     ];
   });
   goals.sort(
-    (x, y) => RISK_ORDER[x.risk] - RISK_ORDER[y.risk] || x.progress - y.progress,
+    (x, y) =>
+      RISK_ORDER[x.risk] - RISK_ORDER[y.risk] || x.progress - y.progress,
   );
   const approvals = await loadApprovals(db, {
     orgId,
@@ -263,7 +284,16 @@ export async function loadMyDay(
     agentIds,
     viewer,
   });
-  return { scope, goals, blocked, approvals, deliveries: [] };
+  const deliveries = await loadDeliveries(db, {
+    orgId,
+    member,
+    scope,
+    now,
+    all,
+    agentIds,
+    viewer,
+  });
+  return { scope, goals, blocked, approvals, deliveries };
 }
 
 async function loadBlocked(
@@ -399,7 +429,9 @@ async function loadBlocked(
   }
   for (const task of taskRows) {
     if (!viewer.seesTask(task)) continue;
-    const agent = task.assigneeAgentId ? all.get(task.assigneeAgentId) : undefined;
+    const agent = task.assigneeAgentId
+      ? all.get(task.assigneeAgentId)
+      : undefined;
     if (task.assigneeKind === 'agent' && !agent) continue;
     items.push({
       kind: 'task',
@@ -467,7 +499,10 @@ async function loadApprovals(
       authorMemberId: schema.messages.authorMemberId,
     })
     .from(schema.approvals)
-    .innerJoin(schema.agentRuns, eq(schema.approvals.runId, schema.agentRuns.id))
+    .innerJoin(
+      schema.agentRuns,
+      eq(schema.approvals.runId, schema.agentRuns.id),
+    )
     .innerJoin(
       schema.messages,
       eq(schema.agentRuns.triggerMessageId, schema.messages.id),
@@ -522,6 +557,64 @@ async function loadApprovals(
       createdAt: row.createdAt.toISOString(),
     });
     if (result.length >= MY_DAY_LIST_LIMIT) break;
+  }
+  return result;
+}
+
+/** Entregas: tarefas `done` nos últimos 7 dias, visíveis à pessoa, mais novas primeiro (máx. 10). */
+async function loadDeliveries(
+  db: Db,
+  ctx: {
+    orgId: string;
+    member: Viewer;
+    scope: MyDayScope;
+    now: Date;
+    all: Map<string, MyDayAgent>;
+    agentIds: string[];
+    viewer: Awaited<ReturnType<typeof viewerContext>>;
+  },
+): Promise<MyDayDelivery[]> {
+  const { orgId, member, scope, now, all, agentIds, viewer } = ctx;
+  const mine = scope === 'me';
+  const taskScope = anyOf(
+    agentIds.length
+      ? and(
+          eq(schema.tasks.assigneeKind, 'agent'),
+          inArray(schema.tasks.assigneeAgentId, agentIds),
+        )
+      : undefined,
+    mine ? eq(schema.tasks.createdByMemberId, member.id) : undefined,
+    mine ? eq(schema.tasks.assigneeMemberId, member.id) : undefined,
+  );
+  if (!taskScope) return [];
+  const rows = await db
+    .select()
+    .from(schema.tasks)
+    .where(
+      and(
+        eq(schema.tasks.orgId, orgId),
+        eq(schema.tasks.status, 'done'),
+        gte(schema.tasks.completedAt, new Date(now.getTime() - WEEK_MS)),
+        taskScope,
+      ),
+    )
+    .orderBy(desc(schema.tasks.completedAt))
+    .limit(MY_DAY_DELIVERY_LIMIT * 3);
+  const result: MyDayDelivery[] = [];
+  for (const task of rows) {
+    if (!task.completedAt || !viewer.seesTask(task)) continue;
+    const agent = task.assigneeAgentId
+      ? all.get(task.assigneeAgentId)
+      : undefined;
+    if (task.assigneeKind === 'agent' && !agent) continue;
+    result.push({
+      id: task.id,
+      title: task.title,
+      agent: agent ?? null,
+      channelId: task.originChannelId,
+      completedAt: task.completedAt.toISOString(),
+    });
+    if (result.length >= MY_DAY_DELIVERY_LIMIT) break;
   }
   return result;
 }

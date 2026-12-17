@@ -90,7 +90,11 @@ async function world() {
   const agentB = await agent('beta', b.memberId);
   const agentLegacy = await agent('legado', null);
 
-  const channel = async (name: string, memberIds: string[], agentIds: string[]) => {
+  const channel = async (
+    name: string,
+    memberIds: string[],
+    agentIds: string[],
+  ) => {
     const id = newId();
     await db.insert(schema.channels).values({ id, orgId, name });
     for (const memberId of memberIds)
@@ -109,7 +113,11 @@ async function world() {
   const goal = async (
     agentId: string,
     text: string,
-    opts: { status?: 'active' | 'done'; progress?: number; updatedAt?: Date } = {},
+    opts: {
+      status?: 'active' | 'done';
+      progress?: number;
+      updatedAt?: Date;
+    } = {},
   ) => {
     const id = newId();
     await db.insert(schema.agentGoals).values({
@@ -167,7 +175,12 @@ async function world() {
     channelId: string;
     status: string;
     title: string;
-    blocker?: { reason: string; needs: string; by: 'agent' | 'system'; code?: string };
+    blocker?: {
+      reason: string;
+      needs: string;
+      by: 'agent' | 'system';
+      code?: string;
+    };
     completedAt?: Date;
   }) => {
     const id = newId();
@@ -297,7 +310,12 @@ type MyDayBody = {
     risk: string | null;
     status: string;
   }>;
-  deliveries: Array<{ id: string; title: string; agent: Agent | null; completedAt: string }>;
+  deliveries: Array<{
+    id: string;
+    title: string;
+    agent: Agent | null;
+    completedAt: string;
+  }>;
   error?: { code: string };
 };
 
@@ -305,7 +323,10 @@ describe('Meu dia (GUI-28)', () => {
   it('A1: membro vê só os objetivos ativos dos próprios agentes; owner leva também o agente sem dono', async () => {
     const w = await world();
     const gA = await w.goal(w.agentA, 'Meta de A', { progress: 40 });
-    await w.goal(w.agentA, 'Meta concluída de A', { status: 'done', progress: 100 });
+    await w.goal(w.agentA, 'Meta concluída de A', {
+      status: 'done',
+      progress: 100,
+    });
     const gB = await w.goal(w.agentB, 'Meta de B');
     const gL = await w.goal(w.agentLegacy, 'Meta legada');
 
@@ -349,31 +370,122 @@ describe('Meu dia (GUI-28)', () => {
   it('A4: impedimentos trazem a pergunta, a tarefa bloqueada e a run falha do próprio agente, nunca os de B', async () => {
     const w = await world();
     const now = Date.now();
-    const runA = await w.run({ agentId: w.agentA, channelId: w.channelA, authorMemberId: w.a.memberId, status: 'waiting_human' });
-    const qA = await w.question({ runId: runA, agentId: w.agentA, channelId: w.channelA, askedMemberId: w.a.memberId, text: 'Qual branch?' });
-    const runOld = await w.run({ agentId: w.agentA, channelId: w.channelA, authorMemberId: w.a.memberId, status: 'waiting_human' });
-    await w.question({ runId: runOld, agentId: w.agentA, channelId: w.channelA, askedMemberId: w.a.memberId, text: 'Expirada', expiresAt: new Date(now - HOUR) });
-    const runB = await w.run({ agentId: w.agentB, channelId: w.channelB, authorMemberId: w.b.memberId, status: 'waiting_human' });
-    const qB = await w.question({ runId: runB, agentId: w.agentB, channelId: w.channelB, askedMemberId: w.b.memberId, text: 'Pergunta de B' });
-    const tA = await w.task({ agentId: w.agentA, createdByMemberId: w.a.memberId, channelId: w.channelA, status: 'blocked', title: 'Publicar o site', blocker: { reason: 'Falta a chave do DNS', needs: 'A chave do provedor', by: 'agent' } });
-    const tB = await w.task({ agentId: w.agentB, createdByMemberId: w.b.memberId, channelId: w.channelB, status: 'blocked', title: 'Tarefa de B', blocker: { reason: 'x', needs: 'y', by: 'agent' } });
-    const failedA = await w.run({ agentId: w.agentA, channelId: w.channelA, authorMemberId: w.a.memberId, status: 'failed', finishedAt: new Date(now - HOUR) });
-    const failedB = await w.run({ agentId: w.agentB, channelId: w.channelB, authorMemberId: w.b.memberId, status: 'failed', finishedAt: new Date(now - HOUR) });
-    const failedTaskRun = await w.run({ agentId: w.agentA, channelId: w.channelA, authorMemberId: w.a.memberId, status: 'failed', taskId: tA, finishedAt: new Date(now - HOUR) });
-    await w.run({ agentId: w.agentA, channelId: w.channelA, authorMemberId: w.a.memberId, status: 'failed', finishedAt: new Date(now - 8 * DAY) });
+    const runA = await w.run({
+      agentId: w.agentA,
+      channelId: w.channelA,
+      authorMemberId: w.a.memberId,
+      status: 'waiting_human',
+    });
+    const qA = await w.question({
+      runId: runA,
+      agentId: w.agentA,
+      channelId: w.channelA,
+      askedMemberId: w.a.memberId,
+      text: 'Qual branch?',
+    });
+    const runOld = await w.run({
+      agentId: w.agentA,
+      channelId: w.channelA,
+      authorMemberId: w.a.memberId,
+      status: 'waiting_human',
+    });
+    await w.question({
+      runId: runOld,
+      agentId: w.agentA,
+      channelId: w.channelA,
+      askedMemberId: w.a.memberId,
+      text: 'Expirada',
+      expiresAt: new Date(now - HOUR),
+    });
+    const runB = await w.run({
+      agentId: w.agentB,
+      channelId: w.channelB,
+      authorMemberId: w.b.memberId,
+      status: 'waiting_human',
+    });
+    const qB = await w.question({
+      runId: runB,
+      agentId: w.agentB,
+      channelId: w.channelB,
+      askedMemberId: w.b.memberId,
+      text: 'Pergunta de B',
+    });
+    const tA = await w.task({
+      agentId: w.agentA,
+      createdByMemberId: w.a.memberId,
+      channelId: w.channelA,
+      status: 'blocked',
+      title: 'Publicar o site',
+      blocker: {
+        reason: 'Falta a chave do DNS',
+        needs: 'A chave do provedor',
+        by: 'agent',
+      },
+    });
+    const tB = await w.task({
+      agentId: w.agentB,
+      createdByMemberId: w.b.memberId,
+      channelId: w.channelB,
+      status: 'blocked',
+      title: 'Tarefa de B',
+      blocker: { reason: 'x', needs: 'y', by: 'agent' },
+    });
+    const failedA = await w.run({
+      agentId: w.agentA,
+      channelId: w.channelA,
+      authorMemberId: w.a.memberId,
+      status: 'failed',
+      finishedAt: new Date(now - HOUR),
+    });
+    const failedB = await w.run({
+      agentId: w.agentB,
+      channelId: w.channelB,
+      authorMemberId: w.b.memberId,
+      status: 'failed',
+      finishedAt: new Date(now - HOUR),
+    });
+    const failedTaskRun = await w.run({
+      agentId: w.agentA,
+      channelId: w.channelA,
+      authorMemberId: w.a.memberId,
+      status: 'failed',
+      taskId: tA,
+      finishedAt: new Date(now - HOUR),
+    });
+    await w.run({
+      agentId: w.agentA,
+      channelId: w.channelA,
+      authorMemberId: w.a.memberId,
+      status: 'failed',
+      finishedAt: new Date(now - 8 * DAY),
+    });
 
     const { body } = await w.myDay(w.a.cookie);
     const ids = body.blocked.map((item) => `${item.kind}:${item.id}`).sort();
-    expect(ids).toEqual([`question:${qA}`, `task:${tA}`, `run_failed:${failedA}`].sort());
+    expect(ids).toEqual(
+      [`question:${qA}`, `task:${tA}`, `run_failed:${failedA}`].sort(),
+    );
     expect(ids.join()).not.toContain(qB);
     expect(ids.join()).not.toContain(tB);
     expect(ids.join()).not.toContain(failedB);
     expect(ids.join()).not.toContain(failedTaskRun);
-    const byKind = Object.fromEntries(body.blocked.map((item) => [item.kind, item]));
-    expect(byKind.question?.question).toMatchObject({ id: qA, question: 'Qual branch?' });
+    const byKind = Object.fromEntries(
+      body.blocked.map((item) => [item.kind, item]),
+    );
+    expect(byKind.question?.question).toMatchObject({
+      id: qA,
+      question: 'Qual branch?',
+    });
     expect(byKind.question?.agent?.id).toBe(w.agentA);
-    expect(byKind.task?.blocker).toEqual({ reason: 'Falta a chave do DNS', needs: 'A chave do provedor', code: null });
-    expect(byKind.run_failed).toMatchObject({ retryable: true, agent: { id: w.agentA } });
+    expect(byKind.task?.blocker).toEqual({
+      reason: 'Falta a chave do DNS',
+      needs: 'A chave do provedor',
+      code: null,
+    });
+    expect(byKind.run_failed).toMatchObject({
+      retryable: true,
+      agent: { id: w.agentA },
+    });
   });
 
   it('A3: risco blocked (agente com impedimento), stalled (parado há mais de 72 h) e on_track, nessa ordem', async () => {
@@ -382,12 +494,41 @@ describe('Meu dia (GUI-28)', () => {
     const blockedAgent = w.agentA;
     const db = w.db;
     const calmId = newId();
-    await db.insert(schema.agents).values({ id: calmId, orgId: w.orgId, name: 'CALMO', handle: 'calmo', instructions: 'x', brain: 'claude_code', ownerMemberId: w.a.memberId });
-    const onTrack = await w.goal(calmId, 'Em dia', { progress: 10, updatedAt: new Date(now - HOUR) });
-    const stalled = await w.goal(calmId, 'Parado', { progress: 50, updatedAt: new Date(now - 4 * DAY) });
-    const finishedOld = await w.goal(calmId, 'Completo e antigo', { progress: 100, updatedAt: new Date(now - 10 * DAY) });
-    const blockedGoal = await w.goal(blockedAgent, 'Travado', { progress: 80, updatedAt: new Date(now - HOUR) });
-    await w.task({ agentId: blockedAgent, createdByMemberId: w.a.memberId, channelId: w.channelA, status: 'blocked', title: 'Travou', blocker: { reason: 'r', needs: 'n', by: 'agent' } });
+    await db
+      .insert(schema.agents)
+      .values({
+        id: calmId,
+        orgId: w.orgId,
+        name: 'CALMO',
+        handle: 'calmo',
+        instructions: 'x',
+        brain: 'claude_code',
+        ownerMemberId: w.a.memberId,
+      });
+    const onTrack = await w.goal(calmId, 'Em dia', {
+      progress: 10,
+      updatedAt: new Date(now - HOUR),
+    });
+    const stalled = await w.goal(calmId, 'Parado', {
+      progress: 50,
+      updatedAt: new Date(now - 4 * DAY),
+    });
+    const finishedOld = await w.goal(calmId, 'Completo e antigo', {
+      progress: 100,
+      updatedAt: new Date(now - 10 * DAY),
+    });
+    const blockedGoal = await w.goal(blockedAgent, 'Travado', {
+      progress: 80,
+      updatedAt: new Date(now - HOUR),
+    });
+    await w.task({
+      agentId: blockedAgent,
+      createdByMemberId: w.a.memberId,
+      channelId: w.channelA,
+      status: 'blocked',
+      title: 'Travou',
+      blocker: { reason: 'r', needs: 'n', by: 'agent' },
+    });
 
     const { body } = await w.myDay(w.a.cookie);
     const risk = Object.fromEntries(body.goals.map((g) => [g.id, g.risk]));
@@ -397,20 +538,67 @@ describe('Meu dia (GUI-28)', () => {
       [onTrack]: 'on_track',
       [finishedOld]: 'on_track',
     });
-    expect(body.goals.map((g) => g.id)).toEqual([blockedGoal, stalled, onTrack, finishedOld]);
+    expect(body.goals.map((g) => g.id)).toEqual([
+      blockedGoal,
+      stalled,
+      onTrack,
+      finishedOld,
+    ]);
   });
 
   it('A5: aprovações pendentes só quando a pessoa pode decidir; owner no time vê as de todos', async () => {
     const w = await world();
     const now = Date.now();
-    const runA = await w.run({ agentId: w.agentA, channelId: w.channelA, authorMemberId: w.a.memberId, status: 'waiting_approval' });
-    const apA = await w.approval({ runId: runA, agentId: w.agentA, channelId: w.channelA, title: 'Apagar build' });
-    const runB = await w.run({ agentId: w.agentB, channelId: w.channelB, authorMemberId: w.b.memberId, status: 'waiting_approval' });
-    const apB = await w.approval({ runId: runB, agentId: w.agentB, channelId: w.channelB, title: 'Aprovação de B' });
-    const runOwnerOnly = await w.run({ agentId: w.agentA, channelId: w.channelA, authorMemberId: w.a.memberId, status: 'waiting_approval' });
-    const apOwnerOnly = await w.approval({ runId: runOwnerOnly, agentId: w.agentA, channelId: w.channelA, title: 'Desktop', deciderScope: 'owner' });
-    const runExpired = await w.run({ agentId: w.agentA, channelId: w.channelA, authorMemberId: w.a.memberId, status: 'waiting_approval' });
-    const apExpired = await w.approval({ runId: runExpired, agentId: w.agentA, channelId: w.channelA, title: 'Velha', expiresAt: new Date(now - HOUR) });
+    const runA = await w.run({
+      agentId: w.agentA,
+      channelId: w.channelA,
+      authorMemberId: w.a.memberId,
+      status: 'waiting_approval',
+    });
+    const apA = await w.approval({
+      runId: runA,
+      agentId: w.agentA,
+      channelId: w.channelA,
+      title: 'Apagar build',
+    });
+    const runB = await w.run({
+      agentId: w.agentB,
+      channelId: w.channelB,
+      authorMemberId: w.b.memberId,
+      status: 'waiting_approval',
+    });
+    const apB = await w.approval({
+      runId: runB,
+      agentId: w.agentB,
+      channelId: w.channelB,
+      title: 'Aprovação de B',
+    });
+    const runOwnerOnly = await w.run({
+      agentId: w.agentA,
+      channelId: w.channelA,
+      authorMemberId: w.a.memberId,
+      status: 'waiting_approval',
+    });
+    const apOwnerOnly = await w.approval({
+      runId: runOwnerOnly,
+      agentId: w.agentA,
+      channelId: w.channelA,
+      title: 'Desktop',
+      deciderScope: 'owner',
+    });
+    const runExpired = await w.run({
+      agentId: w.agentA,
+      channelId: w.channelA,
+      authorMemberId: w.a.memberId,
+      status: 'waiting_approval',
+    });
+    const apExpired = await w.approval({
+      runId: runExpired,
+      agentId: w.agentA,
+      channelId: w.channelA,
+      title: 'Velha',
+      expiresAt: new Date(now - HOUR),
+    });
 
     const forA = await w.myDay(w.a.cookie);
     expect(forA.body.approvals.map((ap) => ap.id)).toEqual([apA]);
@@ -432,13 +620,39 @@ describe('Meu dia (GUI-28)', () => {
     const now = Date.now();
     const recent: string[] = [];
     for (let i = 0; i < 11; i++)
-      recent.push(await w.task({ agentId: w.agentA, createdByMemberId: w.a.memberId, channelId: w.channelA, status: 'done', title: `Entrega ${i}`, completedAt: new Date(now - (i + 1) * HOUR) }));
-    await w.task({ agentId: w.agentA, createdByMemberId: w.a.memberId, channelId: w.channelA, status: 'done', title: 'Antiga', completedAt: new Date(now - 8 * DAY) });
-    const fromB = await w.task({ agentId: w.agentB, createdByMemberId: w.b.memberId, channelId: w.channelB, status: 'done', title: 'Entrega de B', completedAt: new Date(now - HOUR) });
+      recent.push(
+        await w.task({
+          agentId: w.agentA,
+          createdByMemberId: w.a.memberId,
+          channelId: w.channelA,
+          status: 'done',
+          title: `Entrega ${i}`,
+          completedAt: new Date(now - (i + 1) * HOUR),
+        }),
+      );
+    await w.task({
+      agentId: w.agentA,
+      createdByMemberId: w.a.memberId,
+      channelId: w.channelA,
+      status: 'done',
+      title: 'Antiga',
+      completedAt: new Date(now - 8 * DAY),
+    });
+    const fromB = await w.task({
+      agentId: w.agentB,
+      createdByMemberId: w.b.memberId,
+      channelId: w.channelB,
+      status: 'done',
+      title: 'Entrega de B',
+      completedAt: new Date(now - HOUR),
+    });
 
     const { body } = await w.myDay(w.a.cookie);
     expect(body.deliveries.map((d) => d.id)).toEqual(recent.slice(0, 10));
-    expect(body.deliveries[0]).toMatchObject({ title: 'Entrega 0', agent: { id: w.agentA } });
+    expect(body.deliveries[0]).toMatchObject({
+      title: 'Entrega 0',
+      agent: { id: w.agentA },
+    });
     expect(body.deliveries.map((d) => d.id)).not.toContain(fromB);
   });
 });
