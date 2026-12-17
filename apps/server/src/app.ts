@@ -70,6 +70,7 @@ import { MachineFileError } from './machines/hub';
 import { registerScreenRoutes, type ScreenRouteDeps } from './screen-routes';
 import {
   SEARCH_DEFAULT_LIMIT,
+  pendingApprovalsFor,
   SEARCH_MAX_LIMIT,
   searchOrg,
 } from './search';
@@ -2921,6 +2922,12 @@ export function createApp({
       approvals,
       questions,
     });
+  });
+  // Pedidos pendentes para a paleta ⌘K (docs/specs/passo-12/11-paleta-de-comandos.md, R4).
+  app.get('/api/orgs/:orgId/approvals/pending', async (c) => {
+    const orgId = c.req.param('orgId');
+    const member = await requireOrg(orgId, c.get('session').user.id);
+    return c.json({ approvals: await pendingApprovalsFor(db, { orgId, member }) });
   });
   app.post('/api/orgs/:orgId/approvals/:approvalId/decision', async (c) => {
     if (!engine.gateway)

@@ -4,10 +4,12 @@ import {
   and,
   desc,
   eq,
+  gt,
   ilike,
   inArray,
   isNotNull,
   isNull,
+  ne,
   or,
   type SQL,
 } from 'drizzle-orm';
@@ -28,7 +30,12 @@ export type SearchResults = {
     status: string;
     snippet: string | null;
   }[];
-  agents: { id: string; name: string; handle: string; snippet: string | null }[];
+  agents: {
+    id: string;
+    name: string;
+    handle: string;
+    snippet: string | null;
+  }[];
 };
 
 export const SEARCH_MIN_LENGTH = 2;
@@ -221,4 +228,86 @@ export async function searchOrg(
     snippet: snippetAround(a.description, term),
   }));
   return result;
+}
+
+export type PendingApproval = {
+  id: string;
+  channelId: string;
+  agent: { id: string; name: string };
+  title: string;
+  risk: string | null;
+};
+
+/**
+ * Pedidos pendentes e não expirados, em canais de que a pessoa é membro, que ela pode decidir:
+ * dona da org; ou escopo `channel` e (`add_rule` ou ela escreveu a mensagem que disparou a run).
+ * Subconjunto da regra do gateway (sem o caminho "vê a tarefa da run").
+ */
+export async function pendingApprovalsFor(
+  db: Db,
+  input: { orgId: string; member: { id: string; role: string } },
+): Promise<PendingApproval[]> {
+  const isOwner = input.member.role === 'owner';
+  const rows = await db
+    .select({
+      id: schema.approvals.id,
+      channelId: schema.approvals.channelId,
+      agentId: schema.agents.id,
+      agentName: schema.agents.name,
+      title: schema.approvals.title,
+      risk: schema.approvals.risk,
+    })
+    .from(schema.approvals)
+    .innerJoin(schema.agents, eq(schema.agents.id, schema.approvals.agentId))
+    .innerJoin(
+      schema.channels,
+      eq(schema.channels.id, schema.approvals.channelId),
+    )
+    .innerJoin(
+      schema.channelMembers,
+      and(
+        eq(schema.channelMembers.channelId, schema.approvals.channelId),
+        eq(schema.channelMembers.memberId, input.member.id),
+      ),
+    )
+    .innerJoin(
+      schema.agentRuns,
+      eq(schema.agentRuns.id, schema.approvals.runId),
+    )
+    .leftJoin(
+      schema.messages,
+      eq(schema.messages.id, schema.agentRuns.triggerMessageId),
+    )
+    .where(
+      and(
+        eq(schema.approvals.orgId, input.orgId),
+        eq(schema.approvals.status, 'pending'),
+        gt(schema.approvals.expiresAt, new Date()),
+        isNull(schema.channels.deletedAt),
+        isOwner
+          ? undefined
+          : and(
+              ne(schema.approvals.deciderScope, 'owner'),
+              or(
+                eq(schema.approvals.toolName, 'add_rule'),
+                eq(schema.messages.authorMemberId, input.member.id),
+              ),
+            ),
+      ),
+    )
+    .orderBy(desc(schema.approvals.createdAt), desc(schema.approvals.id))
+    .limit(20);
+  return rows.flatMap((r) =>
+    r.channelId
+      ? [
+          {
+            id: r.id,
+            channelId: r.channelId,
+            agent: { id: r.agentId, name: r.agentName },
+            title: r.title,
+            risk: r.risk,
+          },
+        ]
+      : [],
+  );
 }

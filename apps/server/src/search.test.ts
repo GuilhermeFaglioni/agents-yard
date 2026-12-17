@@ -153,8 +153,18 @@ type SearchBody = {
     createdAt: string;
     snippet: string;
   }[];
-  tasks: { id: string; title: string; status: string; snippet: string | null }[];
-  agents: { id: string; name: string; handle: string; snippet: string | null }[];
+  tasks: {
+    id: string;
+    title: string;
+    status: string;
+    snippet: string | null;
+  }[];
+  agents: {
+    id: string;
+    name: string;
+    handle: string;
+    snippet: string | null;
+  }[];
 };
 
 describe('GET /search (GUI-26)', () => {
@@ -197,10 +207,9 @@ describe('GET /search (GUI-26)', () => {
     expect(fromAgent?.snippet).toBe('Deploy feito pelo agente');
 
     const stranger = await createTestSession(f.db);
-    const denied = await f.app.request(
-      `/api/orgs/${f.orgId}/search?q=deploy`,
-      { headers: { cookie: stranger.cookie } },
-    );
+    const denied = await f.app.request(`/api/orgs/${f.orgId}/search?q=deploy`, {
+      headers: { cookie: stranger.cookie },
+    });
     expect(denied.status).toBe(403);
     expect(await denied.json()).toMatchObject({
       error: { code: 'not_member' },
@@ -260,7 +269,9 @@ describe('GET /search (GUI-26)', () => {
         deletedAt: new Date(),
       },
     ]);
-    const agents = (await (await f.search(bia.cookie, 'landing')).json()) as SearchBody;
+    const agents = (await (
+      await f.search(bia.cookie, 'landing')
+    ).json()) as SearchBody;
     expect(agents.agents).toEqual([
       {
         id: expect.any(String),
@@ -269,7 +280,9 @@ describe('GET /search (GUI-26)', () => {
         snippet: 'Revisa a landing e o blog',
       },
     ]);
-    const byHandle = (await (await f.search(bia.cookie, 'yard')).json()) as SearchBody;
+    const byHandle = (await (
+      await f.search(bia.cookie, 'yard')
+    ).json()) as SearchBody;
     expect(byHandle.agents).toEqual([
       { id: f.agentId, name: 'Yardie', handle: 'yardie', snippet: null },
     ]);
@@ -288,20 +301,34 @@ describe('GET /search (GUI-26)', () => {
         tasks: [],
         agents: [],
       });
-    const pct = (await (await f.search(f.ownerCookie, '50%')).json()) as SearchBody;
+    const pct = (await (
+      await f.search(f.ownerCookie, '50%')
+    ).json()) as SearchBody;
     expect(pct.messages.map((m) => m.id)).toEqual([percent]);
-    const und = (await (await f.search(f.ownerCookie, 'a_b')).json()) as SearchBody;
+    const und = (await (
+      await f.search(f.ownerCookie, 'a_b')
+    ).json()) as SearchBody;
     expect(und.messages.map((m) => m.id)).toEqual([underscore]);
 
     const ids: string[] = [];
-    for (let i = 0; i < 4; i += 1) ids.push(await f.message(geral, `relatório ${i}`));
+    for (let i = 0; i < 4; i += 1)
+      ids.push(await f.message(geral, `relatório ${i}`));
     for (let i = 0; i < 3; i += 1) await f.task({ title: `relatório ${i}` });
-    const limited = (await (await f.search(f.ownerCookie, 'relatório', 2)).json()) as SearchBody;
-    expect(limited.messages.map((m) => m.id)).toEqual([ids[3], ids[2]]);
-    expect(limited.tasks.map((t) => t.title)).toEqual(['relatório 2', 'relatório 1']);
-    const byDefault = (await (await f.search(f.ownerCookie, 'relatório')).json()) as SearchBody;
+    const limited = (await (
+      await f.search(f.ownerCookie, 'relatório', 2)
+    ).json()) as SearchBody;
+    expect(limited.messages.map((m) => m.id)).toEqual(ids.slice(2).reverse());
+    expect(limited.tasks.map((t) => t.title)).toEqual([
+      'relatório 2',
+      'relatório 1',
+    ]);
+    const byDefault = (await (
+      await f.search(f.ownerCookie, 'relatório')
+    ).json()) as SearchBody;
     expect(byDefault.messages).toHaveLength(4);
-    const capped = (await (await f.search(f.ownerCookie, 'relatório', 500)).json()) as SearchBody;
+    const capped = (await (
+      await f.search(f.ownerCookie, 'relatório', 500)
+    ).json()) as SearchBody;
     expect(capped.messages).toHaveLength(4);
   });
 });
@@ -368,7 +395,7 @@ describe('GET /approvals/pending (GUI-26)', () => {
     };
     const forBia = await list(bia.cookie);
     expect(forBia.map((a) => a.id)).toEqual([biaOwn]);
-    expect(forBia[0]).toEqual({
+    expect(forBia[0] as unknown).toEqual({
       id: biaOwn,
       channelId: geral,
       agent: { id: f.agentId, name: 'Yardie' },
