@@ -366,6 +366,19 @@ export {
   removeAgentGoal,
   updateAgentGoal,
 } from './agent-goals';
+export {
+  chunkMemory,
+  chunkMessage,
+  runRecallTool,
+  SEMANTIC_KINDS,
+  SEMANTIC_MIN_SCORE,
+  SemanticEmbedderError,
+  type SemanticResult,
+  type SemanticSourceKind,
+  type SemanticViewer,
+  semanticSearch,
+  syncSemanticIndex,
+} from './semantic';
 export type {
   AgentBudgetRow,
   AgentBudgetSettings,

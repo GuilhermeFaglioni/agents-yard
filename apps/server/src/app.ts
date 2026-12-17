@@ -47,6 +47,13 @@ import {
   setAgentBudget,
   updateAgentGoal,
 } from '@agents-yard/engine';
+import {
+  SEMANTIC_KINDS,
+  SemanticEmbedderError,
+  type SemanticSourceKind,
+  semanticSearch,
+} from '@agents-yard/engine';
+import { createHashEmbedder, type Embedder } from '@agents-yard/providers';
 import { parseSkillMarkdown } from '@agents-yard/protocol';
 import type { FsResult, FsRoot } from '@agents-yard/protocol';
 import { parseAvatarConfig } from '@agents-yard/ui/avatar-config';
@@ -860,6 +867,7 @@ export function createApp({
   cliCheck,
   screen,
   trustedOrigins,
+  embedder,
 }: {
   screen?: ScreenRouteDeps;
   db: Db;
@@ -875,7 +883,10 @@ export function createApp({
     command: string,
   ) => Promise<'installed' | 'missing' | null>;
   trustedOrigins: string[];
+  /** Embedder da busca semântica (GUI-31); padrão: hash local. */
+  embedder?: Embedder;
 }) {
+  const semanticEmbedder = embedder ?? createHashEmbedder();
   const app = new Hono<{ Bindings: { requestIP?: string }; Variables: { session: Session } }>();
   const publishTeamEvent = async (event: EventReference) => {
     try {
@@ -3316,6 +3327,59 @@ export function createApp({
       ruleId,
     });
     return c.body(null, 204);
+  });
+  app.get('/api/orgs/:orgId/search/semantic', async (c) => {
+    const orgId = c.req.param('orgId');
+    const member = await requireOrg(orgId, c.get('session').user.id);
+    const query = z
+      .object({
+        q: z.string().trim().min(2).max(500),
+        limit: z.coerce.number().int().min(1).max(20).default(10),
+        kinds: z
+          .string()
+          .optional()
+          .transform((value) =>
+            value
+              ? value
+                  .split(',')
+                  .map((kind) => kind.trim())
+                  .filter(Boolean)
+              : [],
+          )
+          .pipe(
+            z.array(
+              z.enum(
+                SEMANTIC_KINDS as [SemanticSourceKind, ...SemanticSourceKind[]],
+              ),
+            ),
+          ),
+      })
+      .safeParse(c.req.query());
+    if (!query.success)
+      throw new HttpError(400, 'invalid_query', 'Invalid query');
+    try {
+      const results = await semanticSearch(db, semanticEmbedder, {
+        orgId,
+        viewer: { kind: 'member', memberId: member.id },
+        query: query.data.q,
+        limit: query.data.limit,
+        kinds: query.data.kinds,
+      });
+      return c.json({ embedder: semanticEmbedder.id, results });
+    } catch (error) {
+      if (error instanceof SemanticEmbedderError) {
+        console.error('semantic search embedder failed', {
+          orgId,
+          error: error.causeError,
+        });
+        throw new HttpError(
+          503,
+          'embeddings_unavailable',
+          'Embeddings provider is unavailable',
+        );
+      }
+      throw error;
+    }
   });
   app.post('/api/orgs/:orgId/questions/:questionId/answer', async (c) => {
     if (!engine.gateway)

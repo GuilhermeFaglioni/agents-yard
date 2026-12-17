@@ -472,4 +472,6 @@ export type EngineDeps = {
     teamId: string,
     rootTaskId: string,
   ) => Promise<void>;
+  /** Embedder da busca semântica (GUI-31); padrão: hash local. */
+  embedder?: import('@agents-yard/providers').Embedder;
 };

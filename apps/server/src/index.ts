@@ -10,6 +10,7 @@ import {
   GatewayError,
   graphileTaskList,
 } from '@agents-yard/engine';
+import { embedderFromEnv } from '@agents-yard/providers';
 import { and, eq, isNull } from 'drizzle-orm';
 import { run, runMigrations } from 'graphile-worker';
 import { createApp } from './app';
@@ -62,9 +63,12 @@ const resolveRunOwner = async (runId: string) => {
 let realtime!: ReturnType<typeof createBrowserRealtime>;
 let hub!: ReturnType<typeof createMachineHub>;
 const queue = createGraphileQueue();
+// Busca semântica (GUI-31): hash local por padrão; EMBEDDINGS_URL + EMBEDDINGS_MODEL ligam o endpoint HTTP.
+const embedder = embedderFromEnv(Bun.env);
 const gateway = createToolGateway({
   db,
   queue,
+  embedder,
   endRunSessions: (orgId, runId, reason) =>
     screenService.endRunSessions(orgId, runId, reason),
   cleanupDevWorktree: async (orgId, teamId, rootTaskId) => {
@@ -315,6 +319,7 @@ const engine = createEngine({
   db,
   queue,
   gateway,
+  embedder,
   cleanupDevWorktree: async (orgId, teamId, rootTaskId) => {
     const result = await hub.gitWorktreeRemove(orgId, { teamId, rootTaskId });
     if (!result.ok)
@@ -346,6 +351,7 @@ const app = createApp({
   db,
   auth,
   engine: { ...engine, gateway },
+  embedder,
   eventBus,
   fileOperation: hub.fileOperation,
   cliCheck: hub.cliCheck,

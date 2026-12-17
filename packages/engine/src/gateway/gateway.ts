@@ -1,5 +1,6 @@
 import { isAbsolute, resolve } from 'node:path';
 import { type Db, newId, schema } from '@agents-yard/db';
+import { createHashEmbedder, type Embedder } from '@agents-yard/providers';
 import { and, desc, eq, gt, inArray, isNull, lte, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { getUnreadCount } from '../channels';
@@ -16,6 +17,7 @@ import type { JobQueue, Tx } from '../queue';
 import { nextRunHeartbeat } from '../run-transition';
 import { isRecordsTool, type RecordsToolName, runRecordsTool } from '../records';
 import { isGoalTool, runAgentGoalTool } from '../agent-goals';
+import { RECALL_TOOL_NAME, runRecallTool } from '../semantic';
 import {
   extractHosts,
   textField,
@@ -1080,6 +1082,7 @@ export type ToolDef = {
     | 'records_delete'
     | 'records_query'
     | 'update_goal'
+    | 'recall'
     | 'request_human_help'
     | 'desktop_request_session';
   description: string;
@@ -1398,8 +1401,11 @@ export function createToolGateway(deps: {
     runId: string,
     reason: 'run_ended',
   ) => Promise<unknown>;
+  /** Embedder da ferramenta `recall` (GUI-31); padrão: hash local. */
+  embedder?: Embedder;
 }) {
   const { db, queue, events } = deps;
+  const embedder = deps.embedder ?? createHashEmbedder();
   const clock = deps.clock ?? (() => new Date());
   const cliProxyGrants = new Map<string, number>();
   const cliProxyGrantKey = (
@@ -1908,6 +1914,20 @@ export function createToolGateway(deps: {
         },
       },
     ];
+    tools.push({
+      name: 'recall',
+      description:
+        'Busque por significado no histórico deste canal, nas suas regras e memória e na memória dos seus times. Use quando precisar de algo dito antes que não está no contexto; devolve poucos trechos curtos.',
+      inputSchema: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['query'],
+        properties: {
+          query: { type: 'string', minLength: 2, maxLength: 500 },
+          limit: { type: 'integer', minimum: 1, maximum: 8 },
+        },
+      },
+    });
     if (run && run.reason !== 'verify') {
       tools.push({
         name: 'update_memory',
@@ -3797,6 +3817,27 @@ export function createToolGateway(deps: {
     return result;
   }
 
+  async function callRecall(ctx: TurnCtx, input: unknown) {
+    const [run] = await db
+      .select({ channelId: schema.agentRuns.channelId })
+      .from(schema.agentRuns)
+      .where(
+        and(
+          eq(schema.agentRuns.id, ctx.runId),
+          eq(schema.agentRuns.orgId, ctx.orgId),
+          eq(schema.agentRuns.agentId, ctx.agentId),
+        ),
+      );
+    if (!run)
+      return { content: 'A execução não permite buscar.', isError: true };
+    return runRecallTool(
+      db,
+      embedder,
+      { orgId: ctx.orgId, agentId: ctx.agentId, channelId: run.channelId },
+      input,
+    );
+  }
+
   async function callMemoryTool(
     ctx: TurnCtx,
     name: 'update_memory' | 'update_team_memory',
@@ -4155,6 +4196,7 @@ export function createToolGateway(deps: {
       : req.name;
     if (isRecordsTool(name)) return callRecordsTool(ctx, name, req.input);
     if (isGoalTool(name)) return callGoalTool(ctx, name, req.input);
+    if (name === RECALL_TOOL_NAME) return callRecall(ctx, req.input);
     if (name === 'update_memory' || name === 'update_team_memory')
       return callMemoryTool(ctx, name, req.input);
     if (name === 'add_rule') return callAddRule(ctx, req.input);
