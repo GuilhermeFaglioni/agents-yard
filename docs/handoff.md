@@ -196,11 +196,26 @@ Feito nesta sessão:
   Run terminada fecha em "N passos" (teste 6.05 ajustado). Medição `apps/web/scripts/measure-timeline.tsx`:
   500 passos → 8 linhas no DOM. Web 1138/1 (Toast). Fora: `TaskActivity` segue com `StepsList`; saída
   completa das ferramentas ao vivo (o passo só traz a primeira linha). Não verificado no navegador.
+- GUI-26 (In Review, sessão 9 de 17/12): PR #11, branch `claude/gui-26-paleta-de-comandos`. Spec
+  `docs/specs/passo-12/11-paleta-de-comandos.md` (A1–A11). Servidor: `apps/server/src/search.ts` +
+  `GET /orgs/:orgId/search?q=&limit=` (ILIKE com `%`/`_`/`\` escapados, mensagens só de canais/DMs em que a
+  pessoa é membro, tarefas pela regra de `listTasks`, agentes não apagados; trecho de 40/80 caracteres;
+  limite 5 por grupo, máx. 20; menos de 2 caracteres → vazio) e `GET /orgs/:orgId/approvals/pending`
+  (pendentes que a pessoa pode decidir; subconjunto da regra do gateway, sem o caminho "vê a tarefa").
+  Web: paleta com grupos (Ações, Canais, Agentes, Times, Tarefas, Páginas, Mensagens), `role="group"`,
+  `role="status"` com a contagem, `<mark>` no termo, busca do servidor com debounce de 200 ms (resposta velha
+  descartada, falha vira aviso), ações (novo agente/time só dono, nova tarefa via `/tasks?new=1`, novo canal,
+  nova DM, tema, "Revisar pedido" → canal), páginas e abas de Configurações, folha de atalhos com `?`.
+  Textos em `i18n/passo12palette.ts`. Server 252/1 (seed de tempo; passa com `--timeout 30000`),
+  web 1133/1 (Toast). Fora: pausar/retomar agente (não existe no produto), aprovar direto pela paleta
+  (decisão: o cartão com risco continua sendo o lugar), link para uma mensagem, acento-insensível, busca
+  semântica (GUI-31). Não verificado no navegador.
 - Conflito esperado entre PRs: #9 e #10 só se cruzam em `apps/web/src/i18n/index.ts` (registro de textos); #10 e #4
-  tocam o tipo do log (`transcript`).
+  tocam o tipo do log (`transcript`). #11 também põe uma linha por língua no `i18n/index.ts` e mexe em
+  `AppLayout.tsx`, `TasksPage.tsx`, `router.tsx` e `chat/api.ts`/`fakes.ts` (perto do `runLog`).
 - Sessão 8 trabalhou com subagentes para poupar contexto (um por issue); bom padrão para as próximas.
 
-Próxima: GUI-26 (paleta de comandos) e depois a ordem acima (GUI-27, 28, 30 a 32, 36).
+Próxima: GUI-27 (onboarding e templates) e depois GUI-28, 30 a 32, 36.
 GUI-36 (E2E: ligar ao CI e ao `bun run test`, cobrir mais fluxos e regressão visual) entrou em 17/12 com o
 rótulo `claude`; vai no fim da fila, depois da GUI-32.
 Lembrete: a branch de cada issue sai da `claude/eager-tesla-ab5qmm`, que não tem os PRs #1 a #6 (sem merge).
