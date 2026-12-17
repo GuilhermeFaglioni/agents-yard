@@ -366,6 +366,7 @@ export {
 } from './agent-goals';
 export type {
   AgentBudgetRow,
+  AgentBudgetSettings,
   BudgetStatus,
   CostPeriod,
   CostReport,
@@ -376,4 +377,5 @@ export {
   budgetStatus,
   loadCostReport,
   projectMonthlySpend,
+  setAgentBudget,
 } from './costs';

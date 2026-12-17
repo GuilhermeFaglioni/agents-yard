@@ -362,6 +362,8 @@ async function loadBudget(
       agentId: schema.agents.id,
       name: schema.agents.name,
       handle: schema.agents.handle,
+      monthlyBudgetUsd: schema.agents.monthlyBudgetUsd,
+      alertPercent: schema.agents.budgetAlertPercent,
     })
     .from(schema.agents)
     .where(
@@ -395,31 +397,112 @@ async function loadBudget(
     remainingUsd: 0,
   };
   const rows: AgentBudgetRow[] = agents.map((agent) => {
-    const monthlyBudgetUsd: number | null = null;
-    const alertPercent = DEFAULT_ALERT_PERCENT;
+    const monthlyBudgetUsd =
+      agent.monthlyBudgetUsd === null ? null : Number(agent.monthlyBudgetUsd);
+    const { alertPercent } = agent;
     const spentUsd = spent.get(agent.agentId) ?? 0;
     const projectedUsd = projectMonthlySpend(spentUsd, dayOfMonth, daysInMonth);
+    const status = budgetStatus({
+      budgetUsd: monthlyBudgetUsd,
+      alertPercent,
+      spentUsd,
+      projectedUsd,
+    });
+    if (monthlyBudgetUsd !== null) {
+      totals.budgetUsd = roundUsd(totals.budgetUsd + monthlyBudgetUsd);
+      totals.spentUsd = roundUsd(totals.spentUsd + spentUsd);
+      totals.projectedUsd = roundUsd(totals.projectedUsd + projectedUsd);
+    }
     return {
-      ...agent,
+      agentId: agent.agentId,
+      name: agent.name,
+      handle: agent.handle,
       monthlyBudgetUsd,
       alertPercent,
       spentUsd,
       projectedUsd,
-      remainingUsd: null,
-      usedPercent: null,
-      status: budgetStatus({
-        budgetUsd: monthlyBudgetUsd,
-        alertPercent,
-        spentUsd,
-        projectedUsd,
-      }),
+      remainingUsd:
+        monthlyBudgetUsd === null
+          ? null
+          : roundUsd(monthlyBudgetUsd - spentUsd),
+      usedPercent:
+        monthlyBudgetUsd === null
+          ? null
+          : Math.round((spentUsd / monthlyBudgetUsd) * 1000) / 10,
+      status,
     };
   });
+  totals.remainingUsd = roundUsd(totals.budgetUsd - totals.spentUsd);
   return {
     month: today.slice(0, 7),
     dayOfMonth,
     daysInMonth,
     totals,
     agents: rows,
+  };
+}
+
+export const MAX_MONTHLY_BUDGET_USD = 1_000_000;
+export type AgentBudgetSettings = {
+  agentId: string;
+  monthlyBudgetUsd: number | null;
+  alertPercent: number;
+};
+
+function invalidBudget(): never {
+  throw new TeamError(
+    400,
+    'invalid_budget',
+    `Budget must be greater than 0 and at most ${MAX_MONTHLY_BUDGET_USD}; alert percent an integer from 1 to 100`,
+  );
+}
+
+/** Orçamento mensal do agente (`null` remove). Sem `alertPercent`, mantém o limiar atual. */
+export async function setAgentBudget(
+  db: Db,
+  orgId: string,
+  agentId: string,
+  input: { monthlyBudgetUsd: number | null; alertPercent?: number },
+): Promise<AgentBudgetSettings> {
+  const { monthlyBudgetUsd, alertPercent } = input;
+  if (
+    monthlyBudgetUsd !== null &&
+    (typeof monthlyBudgetUsd !== 'number' ||
+      !Number.isFinite(monthlyBudgetUsd) ||
+      monthlyBudgetUsd <= 0 ||
+      monthlyBudgetUsd > MAX_MONTHLY_BUDGET_USD)
+  )
+    invalidBudget();
+  if (
+    alertPercent !== undefined &&
+    (!Number.isInteger(alertPercent) || alertPercent < 1 || alertPercent > 100)
+  )
+    invalidBudget();
+  const [row] = await db
+    .update(schema.agents)
+    .set({
+      monthlyBudgetUsd:
+        monthlyBudgetUsd === null ? null : String(roundUsd(monthlyBudgetUsd)),
+      ...(alertPercent !== undefined
+        ? { budgetAlertPercent: alertPercent }
+        : {}),
+    })
+    .where(
+      and(
+        eq(schema.agents.id, agentId),
+        eq(schema.agents.orgId, orgId),
+        isNull(schema.agents.deletedAt),
+      ),
+    )
+    .returning({
+      monthlyBudgetUsd: schema.agents.monthlyBudgetUsd,
+      alertPercent: schema.agents.budgetAlertPercent,
+    });
+  if (!row) throw new TeamError(404, 'not_found', 'Agent not found');
+  return {
+    agentId,
+    monthlyBudgetUsd:
+      row.monthlyBudgetUsd === null ? null : Number(row.monthlyBudgetUsd),
+    alertPercent: row.alertPercent,
   };
 }
