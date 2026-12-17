@@ -260,8 +260,29 @@
 }
 /* A linha de paradas vem de @agents-yard/ui (signage.css); aqui só o lugar dela na linha do objetivo */
 .ay-goal .ay-line {
+  /* linha fixa na 2ª fileira: o botão Remover continua na 1ª, ao lado do progresso */
+  grid-row: 2;
   grid-column: 1 / -1;
   margin: 2px 6px 0;
+}
+.ay-goal .ay-rule-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* Celular (painel em tela cheia): campo de progresso legível sem zoom e alvos de toque */
+@media (max-width: 767px) {
+  .ay-goal {
+    column-gap: 8px;
+  }
+  .ay-goal-progress {
+    width: 4.75rem;
+    min-height: 40px;
+    font-size: 16px;
+  }
+  .ay-goal > input[type="checkbox"] {
+    width: 22px;
+    height: 22px;
+  }
 }
 .ay-goal.done {
   opacity: 0.6;
