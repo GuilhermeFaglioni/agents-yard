@@ -51,7 +51,8 @@ describe('catálogo de templates', () => {
   });
 
   it('A2: nenhum template pede segredo e as ferramentas são nativas', () => {
-    const SECRET_KEY = /secret|token|password|senha|chave|key|credential|env|connector/i;
+    const SECRET_KEY =
+      /secret|token|password|senha|chave|key|credential|env|connector/i;
     const ASKS_SECRET =
       /\b(informe|informar|cole|colar|digite|digitar|forneça|fornecer|envie|enviar|paste|enter|provide|type|send|share)\b[^.]{0,40}\b(senha|token|chave|api key|segredo|password|secret|credencial|credential)/i;
     for (const t of AGENT_TEMPLATES) {
