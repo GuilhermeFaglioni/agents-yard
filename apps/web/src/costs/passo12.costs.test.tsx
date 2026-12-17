@@ -15,6 +15,8 @@ const { cleanup, fireEvent, render, waitFor, within } = await import(
 );
 const screen = within(document.body);
 afterEach(cleanup);
+// O Testing Library normaliza espaços do DOM (o espaço fixo da moeda vira espaço comum), não do texto buscado.
+const n = (text: string) => text.replace(/\s+/g, ' ');
 
 const totals = (costUsd: number, over: Partial<CostTotalsDTO> = {}) => ({
   costUsd,
@@ -154,12 +156,12 @@ describe('passo 12 · 14: modelo do painel de custo', () => {
 describe('passo 12 · 14: página de custos', () => {
   it('A9: mostra os números do relatório por agente, por time e o gráfico com tabela alternativa', async () => {
     mount({ costs: async () => report() });
-    expect(await screen.findByText(formatUsd(12.5, 'pt-BR'))).toBeTruthy();
+    expect(await screen.findByText(n(formatUsd(12.5, 'pt-BR')))).toBeTruthy();
     const agents = screen.getByRole('list', { name: T('costsByAgent') });
     const yardie = within(agents)
       .getByText('Yardie')
       .closest('li') as HTMLElement;
-    expect(within(yardie).getByText(formatUsd(10, 'pt-BR'))).toBeTruthy();
+    expect(within(yardie).getByText(n(formatUsd(10, 'pt-BR')))).toBeTruthy();
     expect(
       within(yardie).getByText(T('costsShare', { percent: '80%' })),
     ).toBeTruthy();
@@ -169,16 +171,18 @@ describe('passo 12 · 14: página de custos', () => {
     const chart = screen.getByRole('figure', { name: T('costsDaily') });
     expect(
       within(chart).getByText(
-        T('costsDailySummary', {
-          total: formatUsd(12.5, 'pt-BR'),
-          days: 3,
-          value: formatUsd(10, 'pt-BR'),
-          day: new Date('2026-03-03T12:00:00Z').toLocaleDateString('pt-BR', {
-            day: 'numeric',
-            month: 'short',
-            timeZone: 'UTC',
+        n(
+          T('costsDailySummary', {
+            total: formatUsd(12.5, 'pt-BR'),
+            days: 3,
+            value: formatUsd(10, 'pt-BR'),
+            day: new Date('2026-03-03T12:00:00Z').toLocaleDateString('pt-BR', {
+              day: 'numeric',
+              month: 'short',
+              timeZone: 'UTC',
+            }),
           }),
-        }),
+        ),
       ),
     ).toBeTruthy();
     const toggle = within(chart).getByRole('button', {
@@ -198,7 +202,7 @@ describe('passo 12 · 14: página de custos', () => {
         return report({ period: period as CostReportDTO['period'] });
       },
     } as Partial<ChatApi>);
-    await screen.findByText(formatUsd(12.5, 'pt-BR'));
+    await screen.findByText(n(formatUsd(12.5, 'pt-BR')));
     fireEvent.click(screen.getByRole('tab', { name: T('costsPeriod7d') }));
     await waitFor(() => expect(asked).toEqual(['month', '7d']));
     expect(
@@ -410,6 +414,6 @@ describe('passo 12 · 14: página de custos', () => {
     });
     expect(await screen.findByText(T('costsLoadFailed'))).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: T('retry') }));
-    expect(await screen.findByText(formatUsd(12.5, 'pt-BR'))).toBeTruthy();
+    expect(await screen.findByText(n(formatUsd(12.5, 'pt-BR')))).toBeTruthy();
   });
 });
