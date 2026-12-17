@@ -106,3 +106,25 @@ Backlog ampliado em 16/12/2026 (meta: melhor versão do produto, 100% de autonom
 - Modo demo do web sem Postgres: `cd apps/web && VITE_FAKE=1 VITE_FAKE_DEMO=1 bunx vite`.
 - Aprendizado: worktree de subagente pode vir de base desatualizada; conferir o commit antes de começar.
 
+
+## Fila do Linear (sessão de 17/12/2026, contexto chegou a ~35%)
+Pedido do dono: trabalhar as issues com rótulo `claude` nesta ordem: GUI-16, GUI-13, GUI-14, GUI-33, GUI-29,
+GUI-15, GUI-17, GUI-23, GUI-24, GUI-25, GUI-26, GUI-27, GUI-28, GUI-30, GUI-31, GUI-32. Para cada uma: ler a
+issue e os comentários, criar branch própria a partir de `claude/eager-tesla-ab5qmm`, SDD + TDD, rodar os
+testes, abrir PR em rascunho com base `claude/eager-tesla-ab5qmm`, comentar o link na issue, mover para
+In Progress ao começar e In Review ao abrir o PR. Não fazer merge.
+
+Feito nesta sessão:
+- GUI-16 (In Review): PR #1, branch `claude/gui-16-testes-lentos`. A7 do engine virou `it.each` por cenário;
+  o Toast usa relógio falso. Spec `docs/specs/estabilidade/01-testes-lentos.md`. Engine 372/0, web 1119/0.
+- GUI-13 (In Review): PR #2, branch `claude/gui-13-termino-confiavel`. Guarda contra URL inventada no gateway
+  (`gateway/url-guard.ts`): host não citado pela pessoa vira `risk = 'high'` com aviso no `reason`. Spec
+  `docs/specs/passo-11/05-anti-url.md`. Continua aberto: validar com modelo e runner reais (sem chave aqui).
+
+Próxima: GUI-14 (verificar o navegador interno de ponta a ponta, com captura de tela). O container tem
+Docker, `psql`, Postgres 16 em `/usr/lib/postgresql/16`, Go e Chromium/Playwright. Falta conferir se
+dá para abrir uma sessão de navegador sem modelo (ex.: aprovação manual de `browser_navigate`).
+Depois seguir a ordem acima a partir de GUI-33.
+
+Teste lento novo: server `seed cria a org com o fuso de SEED_TIMEZONE…` estoura 5 s neste container,
+até isolado (passa com `--timeout 30000`). Mesmo tipo de problema da GUI-16; ainda sem issue.
