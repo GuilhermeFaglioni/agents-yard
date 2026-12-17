@@ -43,8 +43,9 @@ func newTurnManager(ctx context.Context, writer *protocolWriter) *turnManager {
 	connectionCtx, cancel := context.WithCancel(ctx)
 	manager := &turnManager{ctx: connectionCtx, cancelCtx: cancel, writer: writer, sessions: make(map[string]chan requestFrame), turns: make(map[string]*managedTurn), mcpPending: make(map[string]chan mcpResultFrame), cliPending: make(map[string]chan bool)}
 	manager.browser = newBrowserManager(browserManagerOptions{
-		Driver: newPlaywrightDriver(),
-		Home:   runnerHome(),
+		Driver:        newPlaywrightDriver(),
+		Home:          runnerHome(),
+		AllowLoopback: browserLoopbackFromEnv(),
 		Emit: func(frame any) {
 			if writer != nil {
 				_ = writer.write(connectionCtx, frame)
