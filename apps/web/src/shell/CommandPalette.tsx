@@ -1,4 +1,12 @@
-import { AtSign, CircleCheck, Hash, Users } from 'lucide-react';
+import {
+  ArrowUpRight,
+  AtSign,
+  ChevronRight,
+  CircleCheck,
+  Hash,
+  Quote,
+  Users,
+} from 'lucide-react';
 import { type ReactNode, useEffect, useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { SearchResultsDTO } from '../chat/api';
@@ -142,12 +150,6 @@ export function goPalette(
   else if (item.href) go.navigate(item.href);
 }
 
-const ICON = {
-  channel: <Hash size={14} aria-hidden="true" />,
-  agent: <AtSign size={14} aria-hidden="true" />,
-  team: <Users size={14} aria-hidden="true" />,
-  task: <CircleCheck size={14} aria-hidden="true" />,
-};
 const SHORTCUTS_ID = '__shortcuts';
 
 /** Rótulo da tecla de comando conforme a plataforma (⌘ no Mac, Ctrl nos outros). */
@@ -195,14 +197,14 @@ function ShortcutSheet() {
   );
 }
 
-const ICON: Record<PaletteKind, string> = {
-  channel: '#',
-  agent: '@',
-  team: '◫',
-  task: '✓',
-  page: '↗',
-  action: '›',
-  message: '“',
+const ICON: Record<PaletteKind, ReactNode> = {
+  channel: <Hash size={14} aria-hidden="true" />,
+  agent: <AtSign size={14} aria-hidden="true" />,
+  team: <Users size={14} aria-hidden="true" />,
+  task: <CircleCheck size={14} aria-hidden="true" />,
+  page: <ArrowUpRight size={14} aria-hidden="true" />,
+  action: <ChevronRight size={14} aria-hidden="true" />,
+  message: <Quote size={14} aria-hidden="true" />,
 };
 
 /**
