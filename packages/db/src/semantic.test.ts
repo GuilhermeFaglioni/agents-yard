@@ -40,7 +40,7 @@ it('A1: a CHECK de source_kind recusa tipo desconhecido e a distância de cossen
       db.execute(sql`insert into semantic_chunks (id, org_id, source_kind, source_id, chunk, content, content_hash, embedder, embedding, source_created_at)
         values (${newId()}, ${orgId}, ${kind}, ${newId()}, 0, 'texto', 'h', 'test', ${embedding}::vector, now())`);
     await insert('rule', vec(1));
-    await expect(insert('task', vec(1))).rejects.toThrow();
+    await expect(Promise.resolve(insert('task', vec(1)))).rejects.toThrow();
     const distance = (await db.execute(
       sql`select embedding <=> ${vec(1)}::vector as d from semantic_chunks`,
     )) as Rows<{ d: number }>;

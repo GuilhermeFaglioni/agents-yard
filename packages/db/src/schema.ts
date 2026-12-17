@@ -15,6 +15,7 @@ import {
   timestamp,
   unique,
   uniqueIndex,
+  vector,
 } from 'drizzle-orm/pg-core';
 
 const createdAt = () =>
@@ -1515,6 +1516,72 @@ export const runHumanHelp = pgTable(
     check(
       'run_human_help_status_check',
       sql`${table.status} in ('pending', 'resolved', 'cancelled', 'timeout')`,
+    ),
+  ],
+);
+
+/** Dimensão dos vetores da busca semântica (GUI-31, migração 0046). */
+export const SEMANTIC_DIMENSIONS = 256;
+export const SEMANTIC_SOURCE_KINDS = [
+  'message',
+  'run_summary',
+  'rule',
+  'agent_memory',
+  'team_memory',
+] as const;
+export type SemanticSourceKind = (typeof SEMANTIC_SOURCE_KINDS)[number];
+/** Trechos indexados por significado (docs/specs/passo-12/15-busca-semantica.md). */
+export const semanticChunks = pgTable(
+  'semantic_chunks',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    sourceKind: text('source_kind').$type<SemanticSourceKind>().notNull(),
+    sourceId: text('source_id').notNull(),
+    chunk: integer('chunk').notNull().default(0),
+    channelId: text('channel_id').references(() => channels.id, {
+      onDelete: 'cascade',
+    }),
+    agentId: text('agent_id').references(() => agents.id, {
+      onDelete: 'cascade',
+    }),
+    teamId: text('team_id').references(() => teams.id, {
+      onDelete: 'cascade',
+    }),
+    content: text('content').notNull(),
+    contentHash: text('content_hash').notNull(),
+    embedder: text('embedder').notNull(),
+    embedding: vector('embedding', {
+      dimensions: SEMANTIC_DIMENSIONS,
+    }).notNull(),
+    sourceCreatedAt: timestamp('source_created_at', {
+      withTimezone: true,
+    }).notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    unique('semantic_chunks_source_unique').on(
+      table.embedder,
+      table.sourceKind,
+      table.sourceId,
+      table.chunk,
+    ),
+    index('semantic_chunks_embedding_hnsw').using(
+      'hnsw',
+      table.embedding.op('vector_cosine_ops'),
+    ),
+    index('semantic_chunks_org_kind_idx').on(table.orgId, table.sourceKind),
+    index('semantic_chunks_channel_idx').on(table.channelId),
+    check(
+      'semantic_chunks_kind_check',
+      sql`${table.sourceKind} in ('message', 'run_summary', 'rule', 'agent_memory', 'team_memory')`,
+    ),
+    check('semantic_chunks_chunk_check', sql`${table.chunk} >= 0`),
+    check(
+      'semantic_chunks_content_length_check',
+      sql`char_length(${table.content}) between 1 and 1000`,
     ),
   ],
 );
