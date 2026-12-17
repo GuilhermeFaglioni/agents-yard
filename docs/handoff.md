@@ -285,9 +285,40 @@ Feito nesta sessão:
   `db/src/schema.ts` (colunas e CHECKs em `agents`) e `apps/server/src/app.ts`: as rotas novas entram logo
   depois do `DELETE` de objetivo, cujas linhas o #5 muda (`agent.goal.updated`). Nenhum PR aberto registra
   migração nova, então 0045 deve seguir livre.
+- GUI-31 (In Review, sessão 9 de 17/12): PR #15, branch `claude/gui-31-busca-semantica`. Spec
+  `docs/specs/passo-12/15-busca-semantica.md` (A1–A10). Embeddings: interface `Embedder` em `packages/providers`
+  (`embeddings.ts`); padrão `hash-ngram-v1:256`, local e determinístico (palavras + trigramas sem acento,
+  feature hashing, L2), lexical-difuso (acento, flexão e cognatos; não traduz); opcional endpoint compatível com
+  OpenAI (`EMBEDDINGS_URL` + `EMBEDDINGS_MODEL`, `EMBEDDINGS_API_KEY` opcional; pede `dimensions: 256`, trunca e
+  renormaliza modelo Matryoshka). Custo: local ~µs de CPU por trecho; 1 KB por vetor + texto (≤ 1000) + HNSW.
+  Dependência nova `@electric-sql/pglite-pgvector@0.0.17` (oficial da Electric, peer exato do pglite 0.5.16) em
+  `packages/db`: `createTestDb` carrega o pgvector 0.8.7. Migração **0046_semantic_index** (0045 é do #14),
+  journal à mão (idx 45, `when` 1797500000000), sem snapshot: extensão `vector`, `semantic_chunks`
+  (`org_id`, `source_kind` message/run_summary/rule/agent_memory/team_memory, `source_id`, `chunk`,
+  `channel_id`/`agent_id`/`team_id`, `content`, `content_hash`, `embedder`, `embedding vector(256)`), HNSW
+  `vector_cosine_ops` + btree. Engine `semantic.ts`: `syncSemanticIndex` incremental e idempotente (imutáveis
+  por anti-join, mutáveis por hash; roda no `maintenanceTick`, lote 500, e antes de cada busca, lote 100) e
+  `semanticSearch` (`hnsw.iterative_scan = relaxed_order`, um resultado por fonte, `score ≥ 0,12`). Permissão:
+  pessoa vê regras/memórias da org e mensagens/resumos só de canais em que está; agente vê só o canal da run,
+  as próprias regras/memória e a memória dos próprios times. Ferramenta `recall` no gateway (toda run; até 8
+  itens, trecho ≤ 300, JSON ≤ 2000; nada entra no prompt). Rota `GET /orgs/:orgId/search/semantic?q=&limit=&kinds=`
+  (400 `invalid_query`, 403 fora da org, 503 `embeddings_unavailable`). Testes novos: db 2, providers 6, engine 8
+  (`semantic.test.ts`, `semantic-recall.test.ts`), server 2 (`semantic-search.test.ts`); 4 listas exatas de
+  ferramentas em `gateway.test.ts` ganharam `recall`. Db 44/0, providers 7/0, engine 375/1 (A7 de tempo),
+  server 249/2 (seed de tempo e `MachineHub > A8: offline falha…`, que estourou 5 s até isolado, código não
+  tocado e `createTestDb` com o mesmo tempo da base; os três passam com `--timeout 30000`), typecheck da raiz ok.
+  Fora: interface web (a paleta do #11 é o lugar), `agent_records`, passos de ferramenta, mensagens só de
+  tarefa, limpeza de linhas de embedder antigo, reindexação por rota. Não validado: Postgres real com a imagem
+  pgvector (só PGlite) e Ollama de verdade (só `fetch` falso).
+- Conflito provável do #15: `drizzle/meta/_journal.json` com o #14 (ao integrar, a entrada 0046 vira idx 46;
+  integrar o #14 antes, porque banco que aplicou a 0046 pularia a 0045), `db/src/schema.ts` (fim do arquivo; o
+  #14 mexe em `agents`), `engine/src/index.ts` (exports no fim), `apps/server/src/app.ts` (imports, parâmetros
+  de `createApp` e a rota antes de `POST /questions/:id/answer`; o `/search` do #11 é outro caminho),
+  `gateway.ts`/`gateway.test.ts` (união `ToolDef` e listas exatas), `routines.ts` (`maintenanceTick`),
+  `apps/server/src/index.ts`, `.env.example`, `bun.lock` e os `package.json` de db e engine.
 - Sessão 8 trabalhou com subagentes para poupar contexto (um por issue); bom padrão para as próximas.
 
-Próxima: GUI-31 (busca semântica) e depois GUI-32 e GUI-36.
+Próxima: GUI-32 (PWA completa) e depois GUI-36.
 GUI-36 (E2E: ligar ao CI e ao `bun run test`, cobrir mais fluxos e regressão visual) entrou em 17/12 com o
 rótulo `claude`; vai no fim da fila, depois da GUI-32.
 Lembrete: a branch de cada issue sai da `claude/eager-tesla-ab5qmm`, que não tem os PRs #1 a #6 (sem merge).
