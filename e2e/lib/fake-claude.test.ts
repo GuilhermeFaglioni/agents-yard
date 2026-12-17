@@ -177,3 +177,26 @@ describe('CLI falso: aprovação', () => {
     expect(result?.result).toBe(replies.denied('ap3'));
   });
 });
+
+describe('CLI falso: falha de run', () => {
+  it('A6: falhar-uma-vez termina com result de erro na primeira vez e responde na segunda', async () => {
+    const prompt = `@yardie ${marker('falhar-uma-vez', 'fx1')}`;
+    const first = await runFake(prompt);
+    expect(first.code).not.toBe(0);
+    expect(first.result).toMatchObject({
+      is_error: true,
+      result: replies.failure('fx1'),
+    });
+    const second = await runFake(prompt);
+    expect(second.code).toBe(0);
+    expect(second.result).toMatchObject({
+      is_error: false,
+      result: replies.recovered('fx1'),
+    });
+  });
+
+  it('A6: cada id falha uma vez, independente dos outros', async () => {
+    const other = await runFake(marker('falhar-uma-vez', 'fx2'));
+    expect(other.result?.is_error).toBe(true);
+  });
+});
