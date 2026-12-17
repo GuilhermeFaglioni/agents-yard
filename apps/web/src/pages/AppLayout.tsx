@@ -24,6 +24,7 @@ import {
   goPalette,
   type PaletteItem,
 } from '../shell/CommandPalette';
+import { paletteCommands } from '../shell/paletteCommands';
 import { presenceFromAgents, trackRuns } from '../shell/presence';
 import { Sidebar } from '../shell/Sidebar';
 import { TaskFeedContext } from '../tasks/feedContext';
@@ -131,6 +132,11 @@ function Layout() {
     queryFn: () => api.tasks(orgId, {}),
     enabled: !!org && palette,
   });
+  const approvals = useQuery({
+    queryKey: ['pendingApprovals', orgId],
+    queryFn: () => api.pendingApprovals(orgId),
+    enabled: !!org && palette,
+  });
   const pendingN = usePendingCount(api, orgId);
   const migrationNotice = useMigrationConflictNotice(
     (id) => agents.data?.find((a) => a.id === id)?.name,
@@ -209,6 +215,16 @@ function Layout() {
     enabled: !!org && newDm,
   });
   const items: PaletteItem[] = [
+    ...paletteCommands({
+      t,
+      isOwner: org?.role === 'owner',
+      approvals: approvals.data ?? [],
+      actions: {
+        newChannel: () => setCreating(true),
+        newDm: () => setNewDm(true),
+        toggleTheme,
+      },
+    }),
     ...channelEntries(channels.data ?? []).map((c) => ({
       id: c.id,
       kind: 'channel' as const,
