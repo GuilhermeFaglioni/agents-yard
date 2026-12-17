@@ -98,7 +98,7 @@ const channelRoute = createRoute({
 export type AgentsSearch = {
   tab?: 'agents' | 'teams';
   id?: string;
-  new?: 'agent' | 'team';
+  new?: 'agent' | 'team' | 'template';
 };
 
 const agentsRoute = createRoute({
@@ -109,7 +109,9 @@ const agentsRoute = createRoute({
       ? { tab: search.tab }
       : {}),
     ...(typeof search.id === 'string' && search.id ? { id: search.id } : {}),
-    ...(search.new === 'agent' || search.new === 'team'
+    ...(search.new === 'agent' ||
+    search.new === 'team' ||
+    search.new === 'template'
       ? { new: search.new }
       : {}),
   }),
