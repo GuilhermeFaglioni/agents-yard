@@ -107,7 +107,7 @@ Backlog ampliado em 16/12/2026 (meta: melhor versão do produto, 100% de autonom
 - Aprendizado: worktree de subagente pode vir de base desatualizada; conferir o commit antes de começar.
 
 
-## Fila do Linear (sessão de 17/12/2026, contexto chegou a ~35%)
+## Fila do Linear (sessões de 17/12/2026; a terceira parou em ~35% após a GUI-33)
 Pedido do dono: trabalhar as issues com rótulo `claude` nesta ordem: GUI-16, GUI-13, GUI-14, GUI-33, GUI-29,
 GUI-15, GUI-17, GUI-23, GUI-24, GUI-25, GUI-26, GUI-27, GUI-28, GUI-30, GUI-31, GUI-32. Para cada uma: ler a
 issue e os comentários, criar branch própria a partir de `claude/eager-tesla-ab5qmm`, SDD + TDD, rodar os
@@ -131,7 +131,16 @@ Feito nesta sessão:
   espera o Chromium 1200 e o `browser-install` baixa de CDNs bloqueadas aqui. Página pública pela
   internet não foi testada (rede do ambiente). Go 61 s verde com `BROWSER_E2E=1`.
 
-Próxima: GUI-33 e depois seguir a ordem acima.
+- GUI-33 (In Review): PR #4, branch `claude/gui-33-reexecucao-tarefa`. `retryRun` reexecuta a mesma run
+  de tarefa ou de verificação (reabre a tarefa bloqueada por `run_failed`, evento `unblocked`) e filhas de
+  delegação com o pai em `waiting_agents`. Códigos novos: `task_not_blocked`, `parent_not_waiting` (409).
+  `GET /runs/:id/log` ganhou `transcript` (texto e ferramentas, sem o prompt), e "Ver log" na web mostra isso.
+  Spec `docs/specs/passo-12/05-reexecucao-tarefa-e-delegacao.md`. Engine 373/0, server 251/0, web 1120/1
+  (Toast, corrigido na GUI-16). Ainda não existe orçamento em dinheiro (GUI-30).
+
+Próxima: GUI-29 (realtime dos objetivos) e depois seguir a ordem acima (GUI-15, 17, 23 a 28, 30 a 32).
+Lembrete: a branch de cada issue sai da `claude/eager-tesla-ab5qmm`, que não tem os PRs #1 a #4 (sem merge).
+O Toast da web segue falhando por tempo na base até o PR #1 entrar.
 
 Teste lento novo: server `seed cria a org com o fuso de SEED_TIMEZONE…` estoura 5 s neste container,
 até isolado (passa com `--timeout 30000`). Mesmo tipo de problema da GUI-16; ainda sem issue.
