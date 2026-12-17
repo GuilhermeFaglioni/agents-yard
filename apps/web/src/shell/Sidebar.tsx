@@ -21,6 +21,8 @@ export type SidebarProps = {
   teams: TeamDTO[];
   presence: Record<string, Presence>;
   pendingTasks: number;
+  /** Passo 12 · 14: agentes com orçamento em alerta (contador âmbar no item Custos). */
+  costAlerts?: number;
   pathname: string;
   /** `location.searchStr` (ex.: `?tab=agents&id=a1`) — o item ativo compara pathname+search. */
   search: string;
@@ -325,6 +327,21 @@ export function Sidebar(p: SidebarProps) {
                 ↻
               </span>
             ),
+          })}
+          {item({
+            href: '/costs',
+            label: t('costsNav'),
+            tip: p.costAlerts
+              ? t('costsNavAlerts', { count: p.costAlerts })
+              : t('costsNav'),
+            icon: (
+              <span className="hash" aria-hidden="true">
+                ¤
+              </span>
+            ),
+            badge: p.costAlerts
+              ? { n: p.costAlerts, tone: 'warn' }
+              : undefined,
           })}
         </Section>
 

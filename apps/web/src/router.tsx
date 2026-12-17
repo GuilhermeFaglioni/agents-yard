@@ -9,6 +9,7 @@ import {
 import { useTranslation } from 'react-i18next';
 import type { ChatApi } from './chat/api';
 import type { Realtime } from './chat/realtime';
+import { CostsPage } from './costs/CostsPage';
 import { AgentsPage } from './pages/AgentsPage';
 import { AppLayout } from './pages/AppLayout';
 import { ChannelPage } from './pages/ChannelPage';
@@ -154,6 +155,12 @@ const routineDetailRoute = createRoute({
   component: RoutineDetailPage,
 });
 
+const costsRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/costs',
+  component: CostsPage,
+});
+
 export type FilesRouteSearch = { root?: string; file?: string };
 
 const filesRoute = createRoute({
@@ -181,6 +188,7 @@ export const routeTree = rootRoute.addChildren([
     routinesRoute,
     routineDetailRoute,
     filesRoute,
+    costsRoute,
     settingsRoute,
   ]),
 ]);

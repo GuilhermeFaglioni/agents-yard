@@ -12,6 +12,7 @@ import { avatarConfig } from '../chat/avatar';
 import { applyDmLive, channelEntries, dmEntries } from '../chat/dm';
 import type { RunDTO } from '../chat/types';
 import { DesktopBarHost } from '../components/DesktopBar';
+import { COSTS_REFRESH_MS, costsKey } from '../costs/model';
 import { NewDmModal } from '../components/NewDmModal';
 import { PersonAvatar } from '../components/PersonAvatar';
 import { EvidenceProvider } from '../components/StepsList';
@@ -117,6 +118,15 @@ function Layout() {
     queryKey: ['channels', orgId],
     queryFn: () => api.channels(orgId),
     enabled: !!org,
+  });
+  // Passo 12 · 14: contador de alertas de orçamento na lateral (mesmo cache da página de custos).
+  const costs = useQuery({
+    queryKey: costsKey(orgId, 'month'),
+    queryFn: () =>
+      (api.costs as NonNullable<typeof api.costs>)(orgId, 'month'),
+    enabled: !!org && !!api.costs,
+    refetchInterval: COSTS_REFRESH_MS,
+    staleTime: 30_000,
   });
   const agents = useQuery({
     queryKey: agentsKey(orgId),
@@ -306,6 +316,7 @@ function Layout() {
             teams={teams.data ?? []}
             presence={presence}
             pendingTasks={pendingN}
+            costAlerts={costs.data?.alerts ?? 0}
             pathname={pathname}
             search={search}
             isOwner={org?.role === 'owner'}
