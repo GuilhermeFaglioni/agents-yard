@@ -219,6 +219,7 @@ export function TasksView({
         <TaskBoard
           tasks={(tasks.data ?? []).filter((x) => !mine || isActive(x.status))}
           view={view}
+          emptyHint={!mine && !ref}
           loading={tasks.isLoading}
           selectedId={openId ?? null}
           onSelect={select}

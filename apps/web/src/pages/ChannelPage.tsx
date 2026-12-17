@@ -1,8 +1,8 @@
 import { AgentAvatar } from '@agents-yard/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { getRouteApi, useNavigate } from '@tanstack/react-router';
-import { MonitorOff } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { AtSign, ListChecks, MonitorOff, ShieldCheck } from 'lucide-react';
+import { useEffect, useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChannelPatch, ChatApi } from '../chat/api';
 import { avatarConfig } from '../chat/avatar';
@@ -114,6 +114,7 @@ export function ChannelEmpty({
   onNewTask: () => void;
 }) {
   const { t } = useTranslation();
+  const howId = useId();
   return (
     <div className="ay-scroll">
       <div className="ay-state">
@@ -127,6 +128,23 @@ export function ChannelEmpty({
             {t('taskNew')}
           </Button>
         </div>
+        <h4 className="ay-how-title" id={howId}>
+          {t('channelHowTitle')}
+        </h4>
+        <ul className="ay-how" aria-labelledby={howId}>
+          <li>
+            <AtSign aria-hidden="true" size={16} />
+            {t('channelHowMention')}
+          </li>
+          <li>
+            <ListChecks aria-hidden="true" size={16} />
+            {t('channelHowTask')}
+          </li>
+          <li>
+            <ShieldCheck aria-hidden="true" size={16} />
+            {t('channelHowApproval')}
+          </li>
+        </ul>
       </div>
     </div>
   );
