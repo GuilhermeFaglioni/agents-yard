@@ -2003,3 +2003,10 @@ body,
     margin-right: 0;
   }
 }
+
+/* Faixa "sem conexão" (spec passo-12/16): fica no topo do conteúdo, acima das outras faixas. */
+.ay-offline-bar {
+  margin: 0;
+  border-radius: 0;
+  text-align: center;
+}

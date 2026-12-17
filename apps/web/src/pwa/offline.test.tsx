@@ -1,13 +1,13 @@
 import '../testDom';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { Harness, T } from '../testShell';
+import { OfflineBanner } from './OfflineBanner';
 import {
   createAppQueryClient,
   listenSwNavigation,
   loadSession,
   OFFLINE_USER_KEY,
 } from './offline';
-import { OfflineBanner } from './OfflineBanner';
 
 const { act, cleanup, render, within } = await import('@testing-library/react');
 const screen = within(document.body);
@@ -53,7 +53,8 @@ describe('sessão e dados sem rede (spec passo-12/16)', () => {
     );
     expect(got).toEqual({ user: ana });
     expect(JSON.parse(x.storage.getItem(OFFLINE_USER_KEY) ?? '')).toEqual(ana);
-    expect(x.cleared()).toBe(0);
+    // cache sem dono conhecido (nada lembrado) também é apagado
+    expect(x.cleared()).toBe(1);
   });
   it('A5: falha de rede usa o último usuário lembrado', async () => {
     const storage = memoryStorage({ [OFFLINE_USER_KEY]: JSON.stringify(ana) });
@@ -166,8 +167,8 @@ describe('faixa offline (spec passo-12/16)', () => {
       setOnline(false);
       window.dispatchEvent(new Event('offline'));
     });
-    const bar = screen.getByRole('status');
-    expect(bar.textContent).toContain(T('offlineDataBar'));
+    const bar = screen.getByText(T('offlineDataBar'));
+    expect(bar.getAttribute('role')).toBe('status');
     await act(async () => {
       setOnline(true);
       window.dispatchEvent(new Event('online'));

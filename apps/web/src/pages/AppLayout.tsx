@@ -18,6 +18,7 @@ import { EvidenceProvider } from '../components/StepsList';
 import { useMigrationConflictNotice } from '../files/migrationConflict';
 import { FileLinkContext, fileHref } from '../files/WorkspaceLinks';
 import { applyTheme, readTheme, THEME_EVENT } from '../lib/theme';
+import { OfflineBanner } from '../pwa/OfflineBanner';
 import { AppShell } from '../shell/AppShell';
 import {
   CommandPalette,
@@ -258,13 +259,16 @@ function Layout() {
         userId={session.user.id}
         onOpenPalette={() => setPalette(true)}
         banner={
-          <DesktopBarHost
-            api={api}
-            realtime={router.options.context.realtime}
-            orgId={orgId}
-            isOwner={org?.role === 'owner'}
-            agents={agents.data ?? []}
-          />
+          <>
+            <OfflineBanner />
+            <DesktopBarHost
+              api={api}
+              realtime={router.options.context.realtime}
+              orgId={orgId}
+              isOwner={org?.role === 'owner'}
+              agents={agents.data ?? []}
+            />
+          </>
         }
         sidebar={({ rail, toggleRail, isMobile, closeDrawer }) => (
           <Sidebar

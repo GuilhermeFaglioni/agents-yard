@@ -11,6 +11,7 @@ import { passo9routines } from './passo9routines';
 import { passo9timezone } from './passo9timezone';
 import { passo10 } from './passo10';
 import { passo11 } from './passo11';
+import { passo12pwa } from './passo12pwa';
 import { passo716 } from './passo716';
 
 void i18n.init({
@@ -35,6 +36,7 @@ void i18n.init({
         ...passo11['pt-BR'],
         ...passo9routines['pt-BR'],
         ...passo9timezone['pt-BR'],
+        ...passo12pwa['pt-BR'],
         yoloTitle: 'Modo YOLO',
         yoloBody:
           'O agente executa tudo sem pedir aprovação, inclusive comandos fora do sandbox. Só o dono pode ligar.',
@@ -321,6 +323,7 @@ void i18n.init({
         ...passo11['en-US'],
         ...passo9routines['en-US'],
         ...passo9timezone['en-US'],
+        ...passo12pwa['en-US'],
         yoloTitle: 'YOLO mode',
         yoloBody:
           'The agent runs everything without asking for approval, including commands outside the sandbox. Only the owner can turn it on.',
