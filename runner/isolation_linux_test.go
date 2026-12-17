@@ -3,9 +3,11 @@
 package main
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -124,5 +126,82 @@ func TestA7IsolationFailsClosedWithoutRootOrCgroupV2(t *testing.T) {
 	}
 	if want := filepath.Join(fakeFS, "system.slice", "runner.service"); iso.cgroups == nil || iso.cgroups.root != want {
 		t.Fatalf("A7: raiz do cgroup deveria ser o cgroup do runner %s", want)
+	}
+}
+
+func TestA6ExecutorRunsClaudeAsTheAgentUser(t *testing.T) {
+	requireRoot(t)
+	fixture, err := os.ReadFile(filepath.Join("testdata", "claude-2.1.323-success.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := t.TempDir()
+	openTraversal(t, base)
+	reportDir := filepath.Join(base, "report")
+	if err := os.Mkdir(reportDir, 0777); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Chmod(reportDir, 0777)
+	report := filepath.Join(reportDir, "out")
+	fake := filepath.Join(base, "claude")
+	script := "#!/bin/sh\nsettings=''; system=''\nwhile [ $# -gt 0 ]; do case \"$1\" in --settings) settings=\"$2\";; --append-system-prompt-file) system=\"$2\";; esac; shift; done\n" +
+		"{ echo \"uid=$(id -u)\"; echo \"groups=$(id -G)\"; echo \"home=$HOME\"; echo \"tmp=$TMPDIR\"; cat \"$system\" >/dev/null && echo system=ok; cat \"$settings\" >/dev/null && echo settings=ok; touch ./escrito && echo write=ok; } > " + report + " 2>&1\n" +
+		"cat >/dev/null\nprintf '%s' '" + strings.ReplaceAll(string(fixture), "'", "'\\''") + "'\n"
+	if err := os.WriteFile(fake, []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	home := filepath.Join(base, "home")
+	t.Setenv("CLAUDE_BIN", fake)
+	t.Setenv("RUNNER_HOME", home)
+	t.Setenv("RUNNER_ISOLATION", "linux")
+	t.Setenv("RUNNER_ISOLATION_CGROUPS", "off")
+	t.Setenv("RUNNER_ISOLATION_ID_BASE", "320000")
+	result := runTurn(context.Background(), brainTurnWire{OrgID: "org-1", RunID: "run-a6", Agent: brainAgentWire{ID: "agent-12345678", Handle: "helper"}, CWD: "orgs/org-1/agents/agent-12345678", SystemPrompt: "system", Prompt: "hello", Tools: []string{"Read", "Write"}}, func(brainEvent) error { return nil })
+	if !result.OK {
+		t.Fatalf("A6: turno falhou: %+v", result.Error)
+	}
+	out := readFileString(t, report)
+	store, err := openIdentityStore(filepath.Join(home, "isolation", "ids.json"), 320000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uid, _ := store.agentUID("org-1", "agent-12345678")
+	gid, _ := store.orgGID("org-1")
+	for _, want := range []string{
+		"uid=" + strconv.Itoa(uid) + "\n",
+		strconv.Itoa(gid),
+		"home=" + filepath.Join(home, "isolation", "homes", strconv.Itoa(uid)) + "\n",
+		"tmp=" + filepath.Join(home, "isolation", "homes", strconv.Itoa(uid), "tmp") + "\n",
+		"system=ok", "settings=ok", "write=ok",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("A6: relatório sem %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestA7ExecutorFailsClosedWithoutStartingClaude(t *testing.T) {
+	base := t.TempDir()
+	marker := filepath.Join(base, "rodou")
+	fake := filepath.Join(base, "claude")
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\ntouch "+marker+"\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CLAUDE_BIN", fake)
+	t.Setenv("RUNNER_HOME", filepath.Join(base, "home"))
+	t.Setenv("RUNNER_ISOLATION", "linux")
+	t.Setenv("RUNNER_ISOLATION_CGROUPS", "off")
+	t.Setenv("RUNNER_ISOLATION_ID_BASE", "330000")
+	result := runTurn(context.Background(), brainTurnWire{RunID: "run-a7", Agent: brainAgentWire{ID: "agent-12345678", Handle: "helper"}, Prompt: "hello"}, func(brainEvent) error { return nil })
+	if result.OK || result.Error == nil {
+		t.Fatalf("A7: turno sem organização deveria falhar com isolamento ligado")
+	}
+	t.Setenv("RUNNER_ISOLATION", "invalido")
+	result = runTurn(context.Background(), brainTurnWire{OrgID: "org-1", RunID: "run-a7b", Agent: brainAgentWire{ID: "agent-12345678", Handle: "helper"}, CWD: "orgs/org-1/agents/agent-12345678", Prompt: "hello"}, func(brainEvent) error { return nil })
+	if result.OK || result.Error == nil {
+		t.Fatalf("A7: config inválida deveria falhar o turno")
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatalf("A7: o Claude iniciou mesmo com o isolamento falhando")
 	}
 }
