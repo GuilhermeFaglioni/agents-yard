@@ -131,6 +131,32 @@ describe('Postgres event bus', () => {
     await unsubscribe();
   });
 
+  it('GUI-29 A3: aceita agent.goal.updated vindo do NOTIFY para chegar aos navegadores', async () => {
+    const listenerClient = fakeClient();
+    const bus = createPgEventBus({
+      async connect() {
+        return listenerClient;
+      },
+    });
+    const received: unknown[] = [];
+    const unsubscribe = await bus.subscribe((reference) => {
+      received.push(reference);
+    });
+    const reference = {
+      type: 'agent.goal.updated',
+      orgId: 'org-1',
+      agentId: 'agent-1',
+      goalId: 'goal-1',
+    };
+    listenerClient.emit('notification', {
+      channel: 'agents_yard_events',
+      payload: JSON.stringify(reference),
+    } as never);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(received).toEqual([reference]);
+    await unsubscribe();
+  });
+
   it('passo 9 05: aceita agent.rule.updated vindo do NOTIFY para chegar aos navegadores', async () => {
     const listenerClient = fakeClient();
     const bus = createPgEventBus({

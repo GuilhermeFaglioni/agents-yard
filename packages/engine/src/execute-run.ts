@@ -3717,6 +3717,14 @@ export function createRunHandlers({
       throw error;
     });
     if (!result.ok) return result;
+    // GUI-29: a interface sai do estado de falha sem esperar o worker.
+    await events.publish({
+      type: 'run.updated',
+      orgId: candidate.orgId,
+      channelId: candidate.channelId,
+      runId,
+      agentId: candidate.agentId,
+    });
     if (result.reopened) await publishReopenedTask(events, result.reopened, runId);
     return { ok: true };
   };

@@ -6180,6 +6180,33 @@ it('A1: retryRun reenfileira a mesma run falha, incrementa turn_seq e limpa o er
   }
 });
 
+it('GUI-29 A2: retryRun publica run.updated da run reenfileirada', async () => {
+  const f = await createEngineFixture();
+  try {
+    const published: Array<Record<string, unknown>> = [];
+    const engine = createEngine({
+      db: f.db,
+      queue: new MemoryJobQueue(),
+      brainFor: () => ({ kind: 'claude_code', async *run() { yield { type: 'done', text: 'ok', sessionId: null }; } }),
+      events: { publish: (event) => void published.push(event as Record<string, unknown>) },
+    });
+    const runId = await insertRun(f, 'Please retry', new Date());
+    await f.db
+      .update(schema.agentRuns)
+      .set({ status: 'failed', errorCode: 'timeout', finishedAt: new Date() })
+      .where(eq(schema.agentRuns.id, runId));
+    const [run] = await f.db.select().from(schema.agentRuns).where(eq(schema.agentRuns.id, runId));
+
+    expect(await engine.retryRun(runId)).toEqual({ ok: true });
+
+    expect(published).toContainEqual(
+      expect.objectContaining({ type: 'run.updated', orgId: f.orgId, channelId: run?.channelId, runId }),
+    );
+  } finally {
+    await f.close();
+  }
+});
+
 it('A2: retryRun recusa run que não falhou ou que pertence a uma tarefa, sem alterar a linha', async () => {
   const f = await createEngineFixture();
   try {

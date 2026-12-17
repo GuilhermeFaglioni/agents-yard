@@ -3789,7 +3789,12 @@ export function createToolGateway(deps: {
       );
     if (!run || run.reason === 'verify')
       return { content: 'A execução não permite atualizar objetivos.', isError: true };
-    return runAgentGoalTool(db, { orgId: ctx.orgId, agentId: ctx.agentId }, name, input);
+    const result = await runAgentGoalTool(db, { orgId: ctx.orgId, agentId: ctx.agentId }, name, input);
+    if (!result.isError) {
+      const goalId = (input as { goalId: string }).goalId;
+      await events.publish({ type: 'agent.goal.updated', orgId: ctx.orgId, agentId: ctx.agentId, goalId });
+    }
+    return result;
   }
 
   async function callMemoryTool(
