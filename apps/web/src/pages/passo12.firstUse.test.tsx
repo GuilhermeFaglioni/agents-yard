@@ -68,6 +68,19 @@ describe('GUI-27: guia de primeiro uso', () => {
     ).toBeTruthy();
   });
 
+  it('A10: só o bot do workspace (seed) não conta como agente criado: a parada 1 segue atual', async () => {
+    const api = createFakeChat().api;
+    const all = await api.agents('o1');
+    mount({
+      ...api,
+      tasks: async () => [],
+      agents: async () => all.filter((a) => a.role === 'workspace_bot'),
+    } as ChatApi);
+    const g = await guide();
+    await screen.findAllByTestId('agent-card');
+    expect(stops(g)[0]?.getAttribute('aria-current')).toBe('step');
+  });
+
   it('A10: com agentes, a parada 1 está feita e a 2 é a atual; as ações levam a canal e tarefas', async () => {
     const onOpenChannels = mock(() => {});
     const onOpenTasks = mock(() => {});

@@ -48,8 +48,8 @@ EN-US; nenhum template pede segredo; teste do fluxo completo.
 - **Guia de primeiro uso** na página Agentes: cartão "Primeiros passos" com quatro paradas na linha (a
   assinatura do design): criar agente, chamar no canal com @, dar uma tarefa, aprovar quando pedir. Aparece
   enquanto a org não tem tarefas e o guia não foi dispensado. Dispensar grava
-  `ay.onboarding.dismissed.<orgId>` no `localStorage`. A parada 1 fica feita quando há agentes; a parada
-  atual é a primeira não feita.
+  `ay.onboarding.dismissed.<orgId>` no `localStorage`. A parada 1 fica feita quando há um agente comum
+  (`role = 'agent'`; o bot do workspace criado pelo seed não conta); a parada atual é a primeira não feita.
 
 ## Requisitos
 - R1 (catálogo): `apps/web/src/onboarding/templates.ts` exporta `AGENT_TEMPLATES` com os ids `dev`,
@@ -106,7 +106,7 @@ EN-US; nenhum template pede segredo; teste do fluxo completo.
   cria o agente e mostra o aviso de itens não salvos; regra com mais de 500 caracteres bloqueia com erro.
 - A9 (R5, R7): "Começar do zero" abre o assistente atual; `?new=template` abre o seletor para o dono e não para
   quem não é dono; o estado vazio de agentes oferece os dois caminhos.
-- A10 (R8): o guia aparece numa org sem tarefas com as quatro paradas; sem agentes a parada 1 é a atual; com
+- A10 (R8): o guia aparece numa org sem tarefas com as quatro paradas; sem agentes (ou só com o bot do workspace) a parada 1 é a atual; com
   agentes a parada 1 está feita e a 2 é a atual; as ações chamam os callbacks; dispensar esconde e continua
   escondido ao montar de novo; com tarefas na org o guia não aparece.
 - A11 (R9): canal vazio mostra as três dicas; quadro de tarefas sem tarefas mostra o título e a explicação.
