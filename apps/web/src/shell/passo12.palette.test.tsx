@@ -286,7 +286,9 @@ describe('folha de atalhos (A9)', () => {
     );
     fireEvent.change(screen.getByRole('combobox'), { target: { value: '?' } });
     expect(screen.queryAllByRole('option')).toHaveLength(0);
-    expect(screen.getByText(T('shortcutsTitle'))).toBeTruthy();
+    expect(
+      screen.getByRole('heading', { name: T('shortcutsTitle') }),
+    ).toBeTruthy();
     const list = keys();
     expect(list[0]).toMatch(/^(⌘|Ctrl)\+K$/);
     expect(list.slice(1)).toEqual(['[', '↑ ↓', 'Enter', 'Esc', '?']);

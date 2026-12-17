@@ -141,6 +141,51 @@ export function goPalette(
   else if (item.href) go.navigate(item.href);
 }
 
+const SHORTCUTS_ID = '__shortcuts';
+
+/** Rótulo da tecla de comando conforme a plataforma (⌘ no Mac, Ctrl nos outros). */
+export function modKeyLabel(): string {
+  const platform =
+    typeof navigator === 'undefined'
+      ? ''
+      : `${navigator.platform ?? ''} ${navigator.userAgent ?? ''}`;
+  return /Mac|iPhone|iPad/.test(platform) ? '⌘' : 'Ctrl';
+}
+
+/** Folha de atalhos (R9): os atalhos que existem hoje no app. */
+function ShortcutSheet() {
+  const { t } = useTranslation();
+  const titleId = useId();
+  const rows: [string[], string][] = [
+    [[modKeyLabel(), 'K'], 'shortcutOpenPalette'],
+    [['['], 'shortcutToggleRail'],
+    [[t('shortcutKeyUpDown')], 'shortcutMove'],
+    [[t('shortcutKeyEnter')], 'shortcutRun'],
+    [[t('shortcutKeyEsc')], 'shortcutClose'],
+    [['?'], 'shortcutHelp'],
+  ];
+  return (
+    <section aria-labelledby={titleId}>
+      <h4 className="ay-palette-label" id={titleId}>
+        {t('shortcutsTitle')}
+      </h4>
+      <dl className="ay-shortcuts">
+        {rows.map(([keys, label]) => (
+          <div key={label} className="ay-shortcut-row">
+            <dt>
+              {keys.map((k) => (
+                <kbd key={k}>{k}</kbd>
+              ))}
+            </dt>
+            <dd>{t(label)}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className="ay-palette-hint">{t('shortcutsBack')}</p>
+    </section>
+  );
+}
+
 const ICON: Record<PaletteKind, string> = {
   channel: '#',
   agent: '@',
@@ -197,12 +242,30 @@ export function CommandPalette({
   const current = remote && remote.q === term ? remote : null;
   const searching =
     !!onSearch && term.replace(/^[#@]/, '').length >= 2 && !current;
+  const showShortcuts = term === '?';
   const groups = useMemo(() => {
-    const local = filterItems(items, query);
+    if (term === '?') return [];
+    // "Atalhos de teclado" só aparece ao digitar (vazio: a dica abaixo do campo já aponta o `?`)
+    const shortcuts: PaletteItem = {
+      id: SHORTCUTS_ID,
+      kind: 'action',
+      label: t('paletteActionShortcuts'),
+      keywords: 'atalhos teclado shortcuts keyboard ajuda help',
+    };
+    const local = [
+      ...filterItems([shortcuts], query).filter(() => term !== ''),
+      ...filterItems(items, query),
+    ];
     const seen = new Set(local.map(keyOf));
     const extra = (current?.items ?? []).filter((i) => !seen.has(keyOf(i)));
     return groupItems([...local, ...extra]);
-  }, [items, query, current]);
+  }, [items, query, term, current, t]);
+  const go = (it: PaletteItem) => {
+    if (it.id === SHORTCUTS_ID && it.kind === 'action') {
+      setQuery('?');
+      setActive(0);
+    } else onGo(it);
+  };
   const shown = groups.flatMap((g) => g.items);
   const index = Math.min(active, Math.max(0, shown.length - 1));
   const optionId = (i: number) => `${listId}-${i}`;
@@ -234,7 +297,7 @@ export function CommandPalette({
           } else if (e.key === 'Enter') {
             e.preventDefault();
             const it = shown[index];
-            if (it) onGo(it);
+            if (it) go(it);
           }
         }}
       />
@@ -242,15 +305,18 @@ export function CommandPalette({
         {t('paletteHint')}
       </p>
       <div className="sr-only" role="status" aria-live="polite">
-        {t('paletteCount', { count: shown.length })}
+        {showShortcuts
+          ? t('shortcutsTitle')
+          : t('paletteCount', { count: shown.length })}
       </div>
+      {showShortcuts && <ShortcutSheet />}
       <div
         className="ay-palette"
         id={listId}
         role="listbox"
         aria-label={t('searchTitle')}
       >
-        {shown.length === 0 && !searching && (
+        {shown.length === 0 && !searching && !showShortcuts && (
           <div className="ay-palette-empty">{t('searchEmpty')}</div>
         )}
         {groups.map((g) => (
@@ -282,8 +348,8 @@ export function CommandPalette({
                   tabIndex={-1}
                   className="ay-palette-item"
                   onMouseEnter={() => setActive(i)}
-                  onClick={() => onGo(it)}
-                  onKeyDown={(e) => e.key === 'Enter' && onGo(it)}
+                  onClick={() => go(it)}
+                  onKeyDown={(e) => e.key === 'Enter' && go(it)}
                 >
                   <span className="hash" aria-hidden="true">
                     {ICON[it.kind]}

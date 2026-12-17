@@ -1133,6 +1133,9 @@ body,
   margin: 4px 2px 12px;
   align-items: center;
 }
+.ay-shortcut-row {
+  display: contents;
+}
 .ay-shortcuts dt {
   display: flex;
   gap: 4px;
