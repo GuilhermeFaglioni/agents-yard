@@ -53,7 +53,9 @@ describe('embedder local', () => {
 describe('embedder compatível com OpenAI', () => {
   it('A3: sem EMBEDDINGS_URL usa o embedder local', () => {
     expect(embedderFromEnv({}).id).toBe('hash-ngram-v1:256');
-    expect(embedderFromEnv({ EMBEDDINGS_MODEL: 'nomic-embed-text' }).local).toBe(true);
+    expect(
+      embedderFromEnv({ EMBEDDINGS_MODEL: 'nomic-embed-text' }).local,
+    ).toBe(true);
   });
 
   it('A3: chama POST {url}/embeddings com model, input, dimensions e chave; trunca e renormaliza', async () => {
@@ -79,7 +81,9 @@ describe('embedder compatível com OpenAI', () => {
     const [vector] = await embedder.embed(['olá']);
     expect(calls[0]?.url).toBe('http://localhost:11434/v1/embeddings');
     expect(calls[0]?.init.method).toBe('POST');
-    expect(new Headers(calls[0]?.init.headers).get('authorization')).toBe('Bearer segredo');
+    expect(new Headers(calls[0]?.init.headers).get('authorization')).toBe(
+      'Bearer segredo',
+    );
     expect(JSON.parse(String(calls[0]?.init.body))).toEqual({
       model: 'nomic-embed-text',
       input: ['olá'],
@@ -95,13 +99,16 @@ describe('embedder compatível com OpenAI', () => {
       url: 'http://ollama:11434/v1',
       model: 'mini',
       fetch: (async () =>
-        new Response(JSON.stringify({ data: [{ index: 0, embedding: [1, 2, 3] }] }))) as unknown as typeof fetch,
+        new Response(
+          JSON.stringify({ data: [{ index: 0, embedding: [1, 2, 3] }] }),
+        )) as unknown as typeof fetch,
     });
     await expect(short.embed(['a'])).rejects.toThrow('embedding_dimensions');
     const down = createOpenAICompatibleEmbedder({
       url: 'http://ollama:11434/v1',
       model: 'mini',
-      fetch: (async () => new Response('boom', { status: 500 })) as unknown as typeof fetch,
+      fetch: (async () =>
+        new Response('boom', { status: 500 })) as unknown as typeof fetch,
     });
     await expect(down.embed(['a'])).rejects.toThrow('embedding_http_500');
   });
