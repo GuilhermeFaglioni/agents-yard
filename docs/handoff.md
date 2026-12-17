@@ -107,7 +107,7 @@ Backlog ampliado em 16/12/2026 (meta: melhor versão do produto, 100% de autonom
 - Aprendizado: worktree de subagente pode vir de base desatualizada; conferir o commit antes de começar.
 
 
-## Fila do Linear (sessões de 17/12/2026; a quarta parou em ~35% após a GUI-29)
+## Fila do Linear (sessões de 17/12/2026; a quinta entregou a GUI-15)
 Pedido do dono: trabalhar as issues com rótulo `claude` nesta ordem: GUI-16, GUI-13, GUI-14, GUI-33, GUI-29,
 GUI-15, GUI-17, GUI-23, GUI-24, GUI-25, GUI-26, GUI-27, GUI-28, GUI-30, GUI-31, GUI-32. Para cada uma: ler a
 issue e os comentários, criar branch própria a partir de `claude/eager-tesla-ab5qmm`, SDD + TDD, rodar os
@@ -145,8 +145,18 @@ Feito nesta sessão:
   (`e2e/tests/objetivos-realtime.spec.ts`, Postgres real) passa. Engine 369/1, server 251/1, web 1123/1
   (as três falhas de tempo conhecidas). Conflito pequeno esperado com o PR #4 no `retryRun`.
 
-Próxima: GUI-15 (isolamento Linux) e depois seguir a ordem acima (GUI-17, 23 a 28, 30 a 32).
-Lembrete: a branch de cada issue sai da `claude/eager-tesla-ab5qmm`, que não tem os PRs #1 a #5 (sem merge).
+- GUI-15 (In Review, sessão 5 de 17/12): PR #6, branch `claude/gui-15-isolamento-linux`. Modo opcional
+  `RUNNER_ISOLATION=linux`: uid por agente e gid por organização (sem `/etc/passwd`, ids em
+  `<RUNNER_HOME>/isolation/ids.json`), cgroup v2 `agents/a-<uid>/t-<n>` com memória, processos e CPU,
+  `CgroupFD` no início e `cgroup.kill` no fim, `HOME`/`TMPDIR` próprios, pastas ajustadas por descritor
+  (`openat` + `O_NOFOLLOW`) e migração na partida. Falha fechada (exige root e cgroup v2; escape
+  `RUNNER_ISOLATION_CGROUPS=off`). Spec `docs/specs/passo-14/01-isolamento-linux.md`. Go verde; troca de
+  uid testada de verdade como root. Não validado: limites reais (container só tem cgroup v1) e o
+  bubblewrap do Claude Code com uid sem entrada em `/etc/passwd`. Fora: ACL padrão para edição entre
+  colegas, quota de disco/rede, navegador/desktop e broker de CLIs seguem como root.
+
+Próxima: GUI-17 (design e UX, passo 12) e depois seguir a ordem acima (GUI-23 a 28, 30 a 32).
+Lembrete: a branch de cada issue sai da `claude/eager-tesla-ab5qmm`, que não tem os PRs #1 a #6 (sem merge).
 Container novo: rodar `bun install` antes dos testes. Não rodar `biome check --write` em arquivos inteiros:
 reformata milhares de linhas antigas (ruído no diff).
 O Toast da web segue falhando por tempo na base até o PR #1 entrar.
