@@ -173,6 +173,23 @@ Feito nesta sessão:
   `docs/specs/passo-12/08-sistema-de-motion.md`. Web 1128/1 (Toast de tempo). Fora: saída animada de modais.
 
 Próxima: GUI-24 (presença viva dos agentes) e depois a ordem acima (GUI-25 a 28, 30 a 32, 36).
+A sessão 7 parou perto de 35% de contexto antes de codar a GUI-24 (voltou para Backlog). Plano já levantado:
+- Hoje: `AgentDTO.activity` = `{ state: idle|working|waiting|offline, runId?, taskId? }`, calculado em
+  `packages/engine/src/agents.ts` (`withActivity`, última run aberta + máquina online) e enviado pelo evento
+  `agent.activity` (servidor publica em `run.updated`; `apps/server/src/realtime/browser.ts`
+  `sendAgentToOrg` remonta a activity sem `taskId` quando a pessoa não vê a tarefa). O avatar
+  (`packages/ui/src/avatar`) já anima os estados idle, running, waiting, typing, done, blocked e paused.
+  Lateral (`shell/Sidebar.tsx`) e cabeçalho do canal (`pages/ChannelPage.tsx`) desenham o avatar sempre
+  `state="idle"` e só um ponto (`shell/presence.ts`); `AgentPanel.tsx` já mapeia `activity.state`.
+- Proposta: `activity.detail` no engine (`thinking` = rodando sem ferramenta aberta, `tool` + nome = último
+  passo `tool_call` em `agent_run_steps`, `queued`, `approval` = waiting_approval, `question` =
+  waiting_input, `agents` = waiting_agents, `blocked` = waiting_human ou tarefa atribuída em `blocked`, com
+  `channelId`/`taskId` para abrir o pedido de ajuda). Manter `detail` ao remontar a activity em
+  `sendAgentToOrg`. Publicar `agent.activity` também em passos `tool_call`/`tool_result` (helper em
+  `realtime/events.ts` chamado dos dois caminhos de `run.step` em `apps/server/src/index.ts`: gateway e
+  `createEngineEvents`). Web: `liveStateOf(activity)` → estado do avatar + rótulo PT-BR/EN-US; usar na
+  lateral, no cabeçalho do canal e na ficha; bloqueado leva à tarefa (painel com o `blocker.needs`) ou ao
+  canal da run. "Digitando" só existe por canal (deltas), então fora do canal aparece como "pensando".
 GUI-36 (E2E: ligar ao CI e ao `bun run test`, cobrir mais fluxos e regressão visual) entrou em 17/12 com o
 rótulo `claude`; vai no fim da fila, depois da GUI-32.
 Lembrete: a branch de cada issue sai da `claude/eager-tesla-ab5qmm`, que não tem os PRs #1 a #6 (sem merge).
