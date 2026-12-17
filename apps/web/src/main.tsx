@@ -9,6 +9,7 @@ import { wsRealtime } from './chat/realtime';
 import i18n from './i18n';
 import { authClient } from './lib/auth';
 import { applyTheme, readTheme } from './lib/theme';
+import { installPrompt } from './push/install';
 import {
   clearApiCache,
   createAppQueryClient,
@@ -44,6 +45,8 @@ const router = createAppRouter({
   realtime: fake?.realtime ?? wsRealtime,
 });
 applyTheme(readTheme());
+// A oferta de instalação chega cedo; Configurações → Notificações a mostra depois (spec passo-12/16).
+installPrompt.listen(window);
 const queryClient = createAppQueryClient();
 if ('serviceWorker' in navigator)
   listenSwNavigation(

@@ -18,6 +18,11 @@ import {
 } from '../components/settings/parts';
 import { applyTheme, readTheme, THEME_EVENT, type Theme } from '../lib/theme';
 import { settingsTimezoneErrorKey, timeZoneOptions } from '../lib/timezones';
+import {
+  defaultNotificationsDeps,
+  type NotificationsDeps,
+  NotificationsSection,
+} from '../push/NotificationsSection';
 import { Skeleton } from '../ui/Skeleton';
 import { Tag } from '../ui/Tag';
 import { useToast } from '../ui/Toast';
@@ -27,6 +32,7 @@ const route = getRouteApi('/app/settings');
 export const SETTINGS_TABS = [
   'appearance',
   'account',
+  'notifications',
   'workspace',
   'skills',
   'connectors',
@@ -53,6 +59,7 @@ export function normalizeSettingsSearch(
 const TAB_LABEL: Record<SettingsTab, string> = {
   appearance: 'settingsAppearance',
   account: 'settingsAccount',
+  notifications: 'settingsNotifications',
   workspace: 'settingsGeneral',
   skills: 'settingsSkills',
   connectors: 'settingsConnectors',
@@ -70,6 +77,7 @@ const GROUPS: { label: string; items: { id: SettingsTab; icon: string }[] }[] =
       items: [
         { id: 'appearance', icon: '◐' },
         { id: 'account', icon: '☺' },
+        { id: 'notifications', icon: '🔔' },
       ],
     },
     {
@@ -266,6 +274,7 @@ export function SettingsView({
   onTab,
   onKind,
   onBack,
+  push,
 }: {
   api: ChatApi;
   orgId: string;
@@ -285,6 +294,8 @@ export function SettingsView({
   onKind?: (kind: 'all' | ConnectorsKind) => void;
   /** Mobile: voltar da seção para a lista (limpa `?tab=`). */
   onBack?: () => void;
+  /** Notificações: API, navegador e oferta de instalação (padrão: os reais). */
+  push?: NotificationsDeps;
 }) {
   const { t } = useTranslation();
   const mobile = useSettingsMobile();
@@ -422,6 +433,12 @@ export function SettingsView({
                         </SettingsRow>
                       </SettingsGroup>
                     </>
+                  )}
+                  {active === 'notifications' && (
+                    <NotificationsSection
+                      orgId={orgId}
+                      deps={push ?? defaultNotificationsDeps()}
+                    />
                   )}
                   {active === 'workspace' && (
                     <>
