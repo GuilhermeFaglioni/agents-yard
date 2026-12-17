@@ -4,6 +4,7 @@ import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 import { devServerOptions } from './src/devServer';
+import { pwaManifest } from './src/pwa/manifest';
 
 export default defineConfig({
   resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
@@ -11,23 +12,17 @@ export default defineConfig({
     react(),
     tailwindcss(),
     VitePWA({
+      // SW próprio (push, toque e cache de dados recentes); a lógica vive em src/sw/ (spec passo-12/16).
+      strategies: 'injectManifest',
+      srcDir: 'src',
+      filename: 'sw.ts',
       registerType: 'autoUpdate',
-      manifest: {
-        name: 'Agents Yard',
-        short_name: 'Agents Yard',
-        description: 'Espaço de trabalho para pessoas e agentes',
-        theme_color: '#111827',
-        background_color: '#ffffff',
-        display: 'standalone',
-        start_url: '/',
-        icons: [
-          {
-            src: '/icon.svg',
-            sizes: 'any',
-            type: 'image/svg+xml',
-            purpose: 'any maskable',
-          },
-        ],
+      injectRegister: 'auto',
+      manifest: pwaManifest,
+      injectManifest: {
+        rollupFormat: 'iife',
+        globPatterns: ['**/*.{js,css,html,svg,png,woff2,webmanifest}'],
+        maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
       },
     }),
   ],

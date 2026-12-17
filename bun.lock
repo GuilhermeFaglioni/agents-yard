@@ -69,6 +69,7 @@
       "name": "@agents-yard/db",
       "dependencies": {
         "@electric-sql/pglite": "^0.5.16",
+        "@electric-sql/pglite-pgvector": "0.0.17",
         "drizzle-orm": "^0.44.7",
         "pg": "^8.16.3",
       },
@@ -83,6 +84,7 @@
       "dependencies": {
         "@agents-yard/db": "workspace:*",
         "@agents-yard/protocol": "workspace:*",
+        "@agents-yard/providers": "workspace:*",
         "drizzle-orm": "^0.44.7",
         "graphile-worker": "^0.18.0",
         "shell-quote": "^1.12.0",
@@ -365,6 +367,8 @@
     "@drizzle-team/brocli": ["@drizzle-team/brocli@0.10.2", "", {}, "sha512-z33Il7l5dKjUgGULTqBsQBQwckHh5AbIuxhdsIxDDiZAzBOrZO6q9ogcWC65kU382AfynTfgNumVcNIjuIua6w=="],
 
     "@electric-sql/pglite": ["@electric-sql/pglite@0.5.16", "", {}, "sha512-Nj8KcIsJL748W408U2N8q4+9IlONdpRIU8MJypIAAINMJ5nqKyqpX7Mgg/5XKkXiAib3AoZGR6hnJFlrlLBrcg=="],
+
+    "@electric-sql/pglite-pgvector": ["@electric-sql/pglite-pgvector@0.0.17", "", { "peerDependencies": { "@electric-sql/pglite": "0.5.16" } }, "sha512-tOFBigmwl+6qqZ5y2wOUeDngKeO22lLslSQjmaZri5WAh7V3bDUQaxxlT9MJLSPmdwPjR0NRHqk2V5yFtgLUYQ=="],
 
     "@esbuild-kit/core-utils": ["@esbuild-kit/core-utils@3.3.2", "", { "dependencies": { "esbuild": "~0.18.20", "source-map-support": "^0.5.21" } }, "sha512-sPRAnw9CdSsRmEtnsl2WXWdyquogVpB3yZ3dgwJfe8zrOzTsV7cJvmwrKVa+0ma5BoiGJ+BoqkMvawbayKUsqQ=="],
 

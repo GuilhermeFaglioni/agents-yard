@@ -107,3 +107,17 @@ em `e2e/playwright-report/` (`bunx playwright show-report e2e/playwright-report`
 
 - Respostas de agente vêm do CLI falso, não de um modelo: cobrem o caminho runner ↔ API ↔ web, não o prompt.
 - A tarefa criada em A4 é atribuída ao primeiro agente; com o runner ligado, o CLI falso responde a ela também.
+
+## Navegador do agente de ponta a ponta (GUI-14)
+
+`bun e2e/browser/verify.ts` sobe esta pilha, uma página em `127.0.0.1:8787`, o runner com um CLI falso no
+lugar do Claude Code (`e2e/browser/fake-claude.ts`, sem modelo) e `RUNNER_DEV_BROWSER_LOOPBACK=1`. Ele liga
+o navegador do Yardie, pede a tarefa no canal, aprova a navegação e salva capturas em
+`docs/verificacao/gui-14/`. Spec: `docs/specs/passo-10/06-verificacao-ponta-a-ponta.md`.
+
+Antes: `cd runner && RUNNER_HOME=<dir> go run . browser-install` (o driver vem do npm). Se o Chromium da
+máquina não tiver a revisão que o driver espera (1.57.0 espera a 1200), crie uma pasta com links
+`chromium-1200` e `chromium_headless_shell-1200` para o Chromium disponível e passe
+`RUNNER_PLAYWRIGHT_BROWSERS_PATH=<pasta>`. Use o mesmo `RUNNER_HOME`. `VERIFY_RUNNER_BIN` evita recompilar.
+
+`RUNNER_DEV_BROWSER_LOOPBACK=1` é só para desenvolvimento: libera apenas IPs de loopback no proxy anti-SSRF.

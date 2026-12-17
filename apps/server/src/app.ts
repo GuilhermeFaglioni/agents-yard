@@ -41,9 +41,19 @@ import {
   addAgentGoal,
   approvalToolFields,
   listAgentGoals,
+  loadCostReport,
+  redactActivity,
   removeAgentGoal,
+  setAgentBudget,
   updateAgentGoal,
 } from '@agents-yard/engine';
+import {
+  SEMANTIC_KINDS,
+  SemanticEmbedderError,
+  type SemanticSourceKind,
+  semanticSearch,
+} from '@agents-yard/engine';
+import { createHashEmbedder, type Embedder } from '@agents-yard/providers';
 import { parseSkillMarkdown } from '@agents-yard/protocol';
 import type { FsResult, FsRoot } from '@agents-yard/protocol';
 import { parseAvatarConfig } from '@agents-yard/ui/avatar-config';
@@ -67,7 +77,15 @@ import { z } from 'zod';
 import type { createAuth } from './auth';
 import type { FileOperation } from './machines/hub';
 import { MachineFileError } from './machines/hub';
+import { type PushRouteDeps, registerPushRoutes } from './push/routes';
+import { loadMyDay } from './my-day';
 import { registerScreenRoutes, type ScreenRouteDeps } from './screen-routes';
+import {
+  SEARCH_DEFAULT_LIMIT,
+  pendingApprovalsFor,
+  SEARCH_MAX_LIMIT,
+  searchOrg,
+} from './search';
 import type { EventBus, EventReference } from './realtime/events';
 import { decryptSecret, encryptSecret, secretNames } from './secrets';
 import { importSkillDirectory, importSkillZip } from './skills/import';
@@ -290,8 +308,18 @@ type Engine = {
   }) => Promise<TaskDTO>;
   retryRun: (
     runId: string,
+    actor?: { memberId: string | null },
   ) => Promise<
-    { ok: true } | { ok: false; code: 'not_found' | 'not_failed' | 'task_run' }
+    | { ok: true }
+    | {
+        ok: false;
+        code:
+          | 'not_found'
+          | 'not_failed'
+          | 'task_run'
+          | 'task_not_blocked'
+          | 'parent_not_waiting';
+      }
   >;
   resumeTask: (input: {
     orgId: string;
@@ -351,6 +379,14 @@ const toolsInput = z
   .max(8)
   .refine((items) => new Set(items).size === items.length);
 const goalInput = z.object({ text: z.string() }).strict();
+/** Passo 12 · 14: orçamento mensal do agente (`null` remove; limites validados no engine). */
+const budgetInput = z
+  .object({
+    monthlyBudgetUsd: z.number().nullable(),
+    alertPercent: z.number().optional(),
+  })
+  .strict();
+const COST_PERIODS = ['month', 'last_month', '7d', '30d'] as const;
 const goalPatchInput = z
   .object({
     text: z.string().optional(),
@@ -786,6 +822,43 @@ async function cleanupDeletedAgentScreens(
     await screen.rememberProfileDeletion(orgId, machineId, agentId);
 }
 
+/** Passo 12 · 05: turnos da run para "Ver log", sem o prompt (instruções e memória do agente). */
+const RUN_LOG_MAX = 2000;
+const cutLog = (value: string) =>
+  value.length > RUN_LOG_MAX ? `${value.slice(0, RUN_LOG_MAX)}…` : value;
+function runLogTranscript(raw: unknown) {
+  const turns = (raw as { turns?: unknown } | null)?.turns;
+  if (!Array.isArray(turns)) return [];
+  return turns.map((turn: Record<string, unknown>) => {
+    const events = Array.isArray(turn.events)
+      ? (turn.events as Record<string, unknown>[])
+      : [];
+    const results = new Map<string, Record<string, unknown>>();
+    for (const event of events)
+      if (event.type === 'tool_result' && typeof event.toolUseId === 'string')
+        results.set(event.toolUseId, event);
+    return {
+      attempt: typeof turn.attempt === 'number' ? turn.attempt : 0,
+      endedAt: typeof turn.endedAt === 'string' ? turn.endedAt : null,
+      text: events
+        .filter((event) => event.type === 'text_delta')
+        .map((event) => String(event.text ?? ''))
+        .join(''),
+      tools: events
+        .filter((event) => event.type === 'tool_call')
+        .map((event) => {
+          const result = results.get(String(event.toolUseId));
+          return {
+            name: String(event.name ?? ''),
+            input: cutLog(JSON.stringify(event.input ?? null)),
+            ok: result ? result.ok === true : null,
+            output: result ? cutLog(String(result.output ?? '')) : null,
+          };
+        }),
+    };
+  });
+}
+
 export function createApp({
   db,
   auth,
@@ -794,9 +867,13 @@ export function createApp({
   fileOperation,
   cliCheck,
   screen,
+  push,
   trustedOrigins,
+  embedder,
 }: {
   screen?: ScreenRouteDeps;
+  /** Notificações push (spec passo-12/16); sem isso as rotas não existem. */
+  push?: PushRouteDeps;
   db: Db;
   auth: Auth;
   engine: Engine;
@@ -810,7 +887,10 @@ export function createApp({
     command: string,
   ) => Promise<'installed' | 'missing' | null>;
   trustedOrigins: string[];
+  /** Embedder da busca semântica (GUI-31); padrão: hash local. */
+  embedder?: Embedder;
 }) {
+  const semanticEmbedder = embedder ?? createHashEmbedder();
   const app = new Hono<{ Bindings: { requestIP?: string }; Variables: { session: Session } }>();
   const publishTeamEvent = async (event: EventReference) => {
     try {
@@ -1461,6 +1541,23 @@ export function createApp({
     const channels = await engine.listChannels(orgId, member.id);
     return c.json({ channels });
   });
+  // Busca global da paleta ⌘K (docs/specs/passo-12/11-paleta-de-comandos.md, R1–R3).
+  app.get('/api/orgs/:orgId/search', async (c) => {
+    const orgId = c.req.param('orgId');
+    const member = await requireOrg(orgId, c.get('session').user.id);
+    const requested = Number(c.req.query('limit') ?? SEARCH_DEFAULT_LIMIT);
+    const limit = Number.isInteger(requested)
+      ? Math.min(SEARCH_MAX_LIMIT, Math.max(1, requested))
+      : SEARCH_DEFAULT_LIMIT;
+    return c.json(
+      await searchOrg(db, {
+        orgId,
+        memberId: member.id,
+        query: c.req.query('q') ?? '',
+        limit,
+      }),
+    );
+  });
   app.post('/api/orgs/:orgId/dms', async (c) => {
     const orgId = c.req.param('orgId');
     const member = await requireOrg(orgId, c.get('session').user.id);
@@ -1479,14 +1576,23 @@ export function createApp({
     const orgId = c.req.param('orgId');
     const member = await requireOrg(orgId, c.get('session').user.id);
     const agents = await engine.listAgents(orgId);
+    const userId = c.get('session').user.id;
     const visibleAgents = await Promise.all(
       agents.map(async (agent) => {
-        const taskId = agent.activity.taskId;
-        if (!taskId || (await canMemberSeeTask(orgId, taskId, member.id)))
-          return agent;
-        const activity = { ...agent.activity };
-        delete activity.taskId;
-        return { ...agent, activity };
+        const { taskId, channelId } = agent.activity;
+        const task =
+          !taskId || (await canMemberSeeTask(orgId, taskId, member.id));
+        const channel =
+          !channelId ||
+          (await requireChannel(orgId, channelId, userId).then(
+            () => true,
+            () => false,
+          ));
+        if (task && channel) return agent;
+        return {
+          ...agent,
+          activity: redactActivity(agent.activity, { task, channel }),
+        };
       }),
     );
     return c.json({
@@ -2511,20 +2617,36 @@ export function createApp({
         and(eq(schema.agentRuns.orgId, orgId), eq(schema.agentRuns.id, runId)),
       );
     if (!run?.channelId) throw new HttpError(404, 'not_found', 'Run not found');
-    await requireChannel(orgId, run.channelId, userId);
-    return run;
+    const { member } = await requireChannel(orgId, run.channelId, userId);
+    return { run, member };
   };
 
   app.post('/api/orgs/:orgId/runs/:runId/retry', async (c) => {
     const orgId = c.req.param('orgId');
     const runId = c.req.param('runId');
-    await requireRunInChannel(orgId, runId, c.get('session').user.id);
-    const result = await engine.retryRun(runId);
+    const { member } = await requireRunInChannel(
+      orgId,
+      runId,
+      c.get('session').user.id,
+    );
+    const result = await engine.retryRun(runId, { memberId: member.id });
     if (!result.ok) {
       if (result.code === 'not_found')
         throw new HttpError(404, 'not_found', 'Run not found');
       if (result.code === 'not_failed')
         throw new HttpError(409, 'run_not_failed', 'Run did not fail');
+      if (result.code === 'task_not_blocked')
+        throw new HttpError(
+          409,
+          'task_not_blocked',
+          'The task is no longer blocked by this run',
+        );
+      if (result.code === 'parent_not_waiting')
+        throw new HttpError(
+          409,
+          'parent_not_waiting',
+          'The parent run is no longer waiting for this delegation',
+        );
       throw new HttpError(409, 'task_run', 'Task runs cannot be retried here');
     }
     return c.json({ run: { id: runId, status: 'queued' } });
@@ -2538,6 +2660,7 @@ export function createApp({
       .select({
         errorCode: schema.agentRuns.errorCode,
         errorMessage: schema.agentRuns.errorMessage,
+        transcript: schema.agentRuns.transcript,
       })
       .from(schema.agentRuns)
       .where(eq(schema.agentRuns.id, runId));
@@ -2566,6 +2689,7 @@ export function createApp({
           retryable: failure.retryable === true,
         };
       }),
+      transcript: runLogTranscript(run?.transcript),
     });
   });
 
@@ -2900,6 +3024,12 @@ export function createApp({
       questions,
     });
   });
+  // Pedidos pendentes para a paleta ⌘K (docs/specs/passo-12/11-paleta-de-comandos.md, R4).
+  app.get('/api/orgs/:orgId/approvals/pending', async (c) => {
+    const orgId = c.req.param('orgId');
+    const member = await requireOrg(orgId, c.get('session').user.id);
+    return c.json({ approvals: await pendingApprovalsFor(db, { orgId, member }) });
+  });
   app.post('/api/orgs/:orgId/approvals/:approvalId/decision', async (c) => {
     if (!engine.gateway)
       throw new HttpError(500, 'internal_error', 'Gateway unavailable');
@@ -2964,6 +3094,17 @@ export function createApp({
       return c.body(null, 204);
     },
   );
+  // Passo 12 · 13 (GUI-28): "Meu dia". Membro vê o que é dele; só o owner da org pede o time.
+  app.get('/api/orgs/:orgId/my-day', async (c) => {
+    const orgId = c.req.param('orgId');
+    const member = await requireOrg(orgId, c.get('session').user.id);
+    const scope = c.req.query('scope') ?? 'me';
+    if (scope !== 'me' && scope !== 'team')
+      throw new HttpError(400, 'invalid_query', 'Invalid my-day scope');
+    if (scope === 'team' && member.role !== 'owner')
+      throw new HttpError(403, 'not_owner', 'Only organization owners can see the team');
+    return c.json(await loadMyDay(db, { orgId, member, scope }));
+  });
   app.get('/api/orgs/:orgId/agents/:agentId/goals', async (c) => {
     const { orgId, agentId } = c.req.param();
     await requireOrg(orgId, c.get('session').user.id);
@@ -2976,7 +3117,7 @@ export function createApp({
     if (!parsed.success)
       throw new HttpError(400, 'invalid_body', 'Invalid goal');
     const goal = await addAgentGoal(db, orgId, agentId, parsed.data.text);
-    await publishTeamEvent({ type: 'agent.updated', orgId, agentId });
+    await publishTeamEvent({ type: 'agent.goal.updated', orgId, agentId, goalId: goal.id });
     return c.json({ goal }, 201);
   });
   app.patch('/api/orgs/:orgId/agents/:agentId/goals/:goalId', async (c) => {
@@ -2988,15 +3129,51 @@ export function createApp({
     if (!parsed.success)
       throw new HttpError(400, 'invalid_body', 'Invalid goal');
     const goal = await updateAgentGoal(db, orgId, agentId, goalId, parsed.data);
-    await publishTeamEvent({ type: 'agent.updated', orgId, agentId });
+    await publishTeamEvent({ type: 'agent.goal.updated', orgId, agentId, goalId });
     return c.json({ goal });
   });
   app.delete('/api/orgs/:orgId/agents/:agentId/goals/:goalId', async (c) => {
     const { orgId, agentId, goalId } = c.req.param();
     await requireAgentManager(orgId, c.get('session').user.id, agentId);
     await removeAgentGoal(db, orgId, agentId, goalId);
-    await publishTeamEvent({ type: 'agent.updated', orgId, agentId });
+    await publishTeamEvent({ type: 'agent.goal.updated', orgId, agentId, goalId });
     return c.body(null, 204);
+  });
+  // Passo 12 · 14 (GUI-30): custo vem de `usage_records`; membro vê só os próprios agentes.
+  app.get('/api/orgs/:orgId/costs', async (c) => {
+    const { orgId } = c.req.param();
+    const member = await requireOrg(orgId, c.get('session').user.id);
+    const period = c.req.query('period');
+    const from = c.req.query('from');
+    const to = c.req.query('to');
+    const preset = COST_PERIODS.find((p) => p === period);
+    if (period !== undefined && !preset)
+      throw new HttpError(400, 'invalid_range', 'Invalid cost period');
+    const report = await loadCostReport(db, {
+      orgId,
+      viewer: {
+        memberId: member.id,
+        role: member.role === 'owner' ? 'owner' : 'member',
+      },
+      ...(preset ? { period: preset } : {}),
+      ...(from !== undefined ? { from } : {}),
+      ...(to !== undefined ? { to } : {}),
+    });
+    return c.json(report);
+  });
+  app.patch('/api/orgs/:orgId/agents/:agentId/budget', async (c) => {
+    const { orgId, agentId } = c.req.param();
+    await requireAgentManager(orgId, c.get('session').user.id, agentId);
+    const parsed = budgetInput.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success)
+      throw new HttpError(400, 'invalid_body', 'Invalid budget');
+    const budget = await setAgentBudget(db, orgId, agentId, {
+      monthlyBudgetUsd: parsed.data.monthlyBudgetUsd,
+      ...(parsed.data.alertPercent !== undefined
+        ? { alertPercent: parsed.data.alertPercent }
+        : {}),
+    });
+    return c.json({ budget });
   });
   app.get('/api/orgs/:orgId/agents/:agentId/rules', async (c) => {
     const orgId = c.req.param('orgId');
@@ -3154,6 +3331,59 @@ export function createApp({
       ruleId,
     });
     return c.body(null, 204);
+  });
+  app.get('/api/orgs/:orgId/search/semantic', async (c) => {
+    const orgId = c.req.param('orgId');
+    const member = await requireOrg(orgId, c.get('session').user.id);
+    const query = z
+      .object({
+        q: z.string().trim().min(2).max(500),
+        limit: z.coerce.number().int().min(1).max(20).default(10),
+        kinds: z
+          .string()
+          .optional()
+          .transform((value) =>
+            value
+              ? value
+                  .split(',')
+                  .map((kind) => kind.trim())
+                  .filter(Boolean)
+              : [],
+          )
+          .pipe(
+            z.array(
+              z.enum(
+                SEMANTIC_KINDS as [SemanticSourceKind, ...SemanticSourceKind[]],
+              ),
+            ),
+          ),
+      })
+      .safeParse(c.req.query());
+    if (!query.success)
+      throw new HttpError(400, 'invalid_query', 'Invalid query');
+    try {
+      const results = await semanticSearch(db, semanticEmbedder, {
+        orgId,
+        viewer: { kind: 'member', memberId: member.id },
+        query: query.data.q,
+        limit: query.data.limit,
+        kinds: query.data.kinds,
+      });
+      return c.json({ embedder: semanticEmbedder.id, results });
+    } catch (error) {
+      if (error instanceof SemanticEmbedderError) {
+        console.error('semantic search embedder failed', {
+          orgId,
+          error: error.causeError,
+        });
+        throw new HttpError(
+          503,
+          'embeddings_unavailable',
+          'Embeddings provider is unavailable',
+        );
+      }
+      throw error;
+    }
   });
   app.post('/api/orgs/:orgId/questions/:questionId/answer', async (c) => {
     if (!engine.gateway)
@@ -5841,6 +6071,8 @@ export function createApp({
       { db, requireOrg, requireOwner, requireAgentManager, HttpError, publishTeamEvent },
       screen,
     );
+  if (push)
+    registerPushRoutes(app as never, { db, requireOrg, HttpError }, push);
   return app;
 }
 

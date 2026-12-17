@@ -1,6 +1,8 @@
 import { newId, schema } from '@agents-yard/db';
 import type { Db } from '@agents-yard/db';
+import { createHashEmbedder } from '@agents-yard/providers';
 import { and, asc, eq, inArray, isNotNull, isNull, lt, lte, or, sql } from 'drizzle-orm';
+import { syncSemanticIndex } from './semantic';
 import { createTask, insertTaskEvent } from './tasks';
 import type { EngineDeps } from './types';
 import { EngineError } from './types';
@@ -679,6 +681,8 @@ export async function maintenanceTick(deps: EngineDeps, now = new Date()) {
   await deps.db.transaction((tx) => deps.queue.enqueue(tx, {
     name: 'maintenance.tick', payload: {}, jobKey: `maintenance:${next.toISOString()}`, priority: 2, runAt: next,
   }));
+  try { await syncSemanticIndex(deps.db, deps.embedder ?? createHashEmbedder(), { batch: 500 }); }
+  catch (error) { console.error('maintenance semantic index sync failed', { error }); }
   const due = await deps.db.select({ id: schema.routines.id }).from(schema.routines).where(and(
     eq(schema.routines.enabled, true), isNull(schema.routines.deletedAt),
     eq(schema.routines.scheduleKind, 'cron'), sql`${schema.routines.nextRunAt} <= ${now}`,

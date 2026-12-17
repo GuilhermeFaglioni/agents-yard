@@ -13,6 +13,11 @@ const envSchema = z.object({
   SEED_PASSWORD: z.string().min(1).optional(),
   DATA_DIR: z.string().min(1).default('./data'),
   EVIDENCE_DIR: z.string().min(1).optional(),
+  // Notificações push (spec passo-12/16): sem as três, o push fica desligado.
+  VAPID_PUBLIC_KEY: z.string().optional(),
+  VAPID_PRIVATE_KEY: z.string().optional(),
+  VAPID_SUBJECT: z.string().optional(),
+  PUSH_EXTRA_HOSTS: z.string().optional(),
 });
 
 export const parseEnv = (input: Record<string, unknown>) => {
