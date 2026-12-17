@@ -22,6 +22,7 @@ import {
   TeamSkillsTab,
 } from '../components/AgentTabs7';
 import { AvatarModal } from '../components/AvatarModal';
+import { FirstUseGuide } from '../components/FirstUseGuide';
 import { NewAgentModal } from '../components/NewAgentModal';
 import { NewTeamModal } from '../components/NewTeamModal';
 import {
@@ -125,6 +126,8 @@ export function AgentsPage() {
         })
       }
       onOpenTask={(task) => void navigate({ to: '/tasks', search: { task } })}
+      onOpenTasks={() => void navigate({ to: '/tasks' })}
+      onOpenChannels={() => void navigate({ to: '/' })}
       onManageSkills={() =>
         void navigate({ to: '/settings', search: { tab: 'skills' } })
       }
@@ -180,6 +183,8 @@ export function AgentsView({
   onClearSelection,
   onNewHandled,
   onOpenTask,
+  onOpenTasks,
+  onOpenChannels,
   onManageSkills,
   onManageConnections,
   onOpenTeamFiles,
@@ -208,6 +213,10 @@ export function AgentsView({
   onMessage?: ((agentId: string) => void) | undefined;
   onOpenChannel?: ((channelId: string) => void) | undefined;
   onOpenTask: (id: string) => void;
+  /** Guia de primeiro uso (GUI-27): "Ver tarefas". */
+  onOpenTasks?: (() => void) | undefined;
+  /** Guia de primeiro uso (GUI-27): "Abrir um canal" (a raiz leva ao primeiro canal). */
+  onOpenChannels?: (() => void) | undefined;
   /** "Gerenciar skills" nas abas Skills: leva a `/settings?tab=skills`. */
   onManageSkills?: (() => void) | undefined;
   /** Leva a Configurações → MCPs/CLIs (conexões do agente). */
@@ -440,6 +449,20 @@ export function AgentsView({
 
       <div className="ay-scroll">
         <div className="ay-pagein" key={tab}>
+          {tab === 'agents' &&
+            agents.isSuccess &&
+            tasks.isSuccess &&
+            allTasks.length === 0 && (
+              <FirstUseGuide
+                key={orgId}
+                orgId={orgId}
+                hasAgents={allAgents.some((a) => a.role === 'agent')}
+                isOwner={isOwner}
+                onChooseTemplate={() => setCreating('template')}
+                onOpenChannels={onOpenChannels}
+                onOpenTasks={onOpenTasks}
+              />
+            )}
           {agents.isError || teams.isError ? (
             <div className="ay-state err" role="alert">
               <div className="big" aria-hidden="true">
