@@ -1,7 +1,9 @@
 import '../testDom';
 import { afterEach, describe, expect, it, mock } from 'bun:test';
 import { I18nextProvider } from 'react-i18next';
+import { readFileSync } from 'node:fs';
 import i18n from '../i18n';
+import { passo12palette } from '../i18n/passo12palette';
 import {
   CommandPalette,
   goPalette,
@@ -306,5 +308,33 @@ describe('folha de atalhos (A9)', () => {
     expect(onGo).not.toHaveBeenCalled();
     expect(keys()).toHaveLength(6);
     expect((input as HTMLInputElement).value).toBe('?');
+  });
+});
+
+describe('idiomas e tokens (A11)', () => {
+  it('A11: PT-BR e EN-US têm as mesmas chaves, sem valor vazio', () => {
+    const pt = Object.keys(passo12palette['pt-BR']).sort();
+    const en = Object.keys(passo12palette['en-US']).sort();
+    expect(en).toEqual(pt);
+    for (const lang of ['pt-BR', 'en-US'] as const)
+      for (const [k, v] of Object.entries(passo12palette[lang]))
+        expect([k, typeof v === 'string' && v.length > 0]).toEqual([k, true]);
+  });
+  it('A11: em EN-US os grupos e o status aparecem em inglês', async () => {
+    await i18n.changeLanguage('en-US');
+    render(
+      wrap(<CommandPalette items={base} onGo={() => {}} onClose={() => {}} />),
+    );
+    expect(groupNames()).toEqual(['Channels', 'Agents', 'Tasks']);
+    expect(screen.getByRole('status').textContent).toBe('4 results');
+  });
+  it('A11: o CSS novo da paleta não tem cor solta', () => {
+    const css = readFileSync(new URL('../shell.css', import.meta.url), 'utf8');
+    const start = css.indexOf('/* Paleta de comandos (GUI-26)');
+    const end = css.indexOf('/* ===== Estados de tela', start);
+    expect(start).toBeGreaterThan(-1);
+    const block = css.slice(start, end);
+    expect(block).toContain('.ay-palette mark');
+    expect(block).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i);
   });
 });
