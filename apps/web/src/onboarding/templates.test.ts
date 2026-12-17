@@ -45,8 +45,12 @@ describe('catálogo de templates', () => {
       expect(en.description).not.toBe(pt.description);
       expect(en.rules.length).toBe(pt.rules.length);
       expect(en.goals.length).toBe(pt.goals.length);
-      en.rules.forEach((r, i) => expect(r).not.toBe(pt.rules[i]));
-      en.goals.forEach((g, i) => expect(g).not.toBe(pt.goals[i]));
+      en.rules.forEach((r, i) => {
+        expect(r).not.toBe(pt.rules[i]);
+      });
+      en.goals.forEach((g, i) => {
+        expect(g).not.toBe(pt.goals[i]);
+      });
     }
   });
 
