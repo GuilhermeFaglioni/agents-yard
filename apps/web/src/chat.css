@@ -480,7 +480,7 @@ button {
   height: 20px;
   border-radius: 50%;
   background: var(--ay-fg);
-  transition: transform 0.15s;
+  transition: transform var(--ay-dur) var(--ay-ease-out);
 }
 .ay-switch[aria-checked="true"] {
   background: var(--ay-accent);

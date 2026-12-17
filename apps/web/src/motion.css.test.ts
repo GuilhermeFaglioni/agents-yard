@@ -23,7 +23,10 @@ type Decl = { file: string; prop: string; value: string };
 const decls = (prop: RegExp): Decl[] =>
   files.flatMap((file) => {
     const out: Decl[] = [];
-    const re = new RegExp(`(^|[\\s;{])(${prop.source})\\s*:\\s*([^;{}]+);`, 'g');
+    const re = new RegExp(
+      `(^|[\\s;{])(${prop.source})\\s*:\\s*([^;{}]+);`,
+      'g',
+    );
     for (const m of read(file).matchAll(re)) {
       out.push({
         file: file.split('/').pop() ?? file,
@@ -38,19 +41,37 @@ const hasLiteral = (v: string) =>
   [...v.matchAll(/(?:^|[\s,(])(\d*\.?\d+)(ms|s)\b/g)].some(
     (m) => Number.parseFloat(m[1] ?? '0') * (m[2] === 's' ? 1000 : 1) > 0.01,
   );
-const ms = (v: string) => (v.endsWith('ms') ? Number.parseFloat(v) : Number.parseFloat(v) * 1000);
+const ms = (v: string) =>
+  v.endsWith('ms') ? Number.parseFloat(v) : Number.parseFloat(v) * 1000;
 const rootBlock = tokens.match(/:root\s*{([\s\S]*?)\n}/)?.[1] ?? '';
-const reduced = tokens.match(/@media \(prefers-reduced-motion: reduce\)\s*{([\s\S]*?)\n}/)?.[1] ?? '';
+const reduced =
+  tokens.match(
+    /@media \(prefers-reduced-motion: reduce\)\s*{([\s\S]*?)\n}/,
+  )?.[1] ?? '';
 
 describe('passo 12 · 08: sistema de motion', () => {
   it('A1: tokens de duração ≤ 300 ms e curvas definidas', () => {
-    for (const name of ['fast', '', 'slow', 'enter', 'exit', 'page', 'panel', 'rail']) {
+    for (const name of [
+      'fast',
+      '',
+      'slow',
+      'enter',
+      'exit',
+      'page',
+      'panel',
+      'rail',
+    ]) {
       const tok = `--ay-dur${name ? `-${name}` : ''}`;
       const v = rootBlock.match(new RegExp(`${tok}:\\s*([^;]+);`))?.[1]?.trim();
       expect(v, tok).toBeDefined();
       expect(ms(v ?? '999s'), tok).toBeLessThanOrEqual(300);
     }
-    for (const ease of ['--ay-ease', '--ay-ease-out', '--ay-ease-in', '--ay-ease-in-out']) {
+    for (const ease of [
+      '--ay-ease',
+      '--ay-ease-out',
+      '--ay-ease-in',
+      '--ay-ease-in-out',
+    ]) {
       expect(rootBlock).toMatch(new RegExp(`${ease}:\\s*cubic-bezier`));
     }
   });
@@ -58,13 +79,17 @@ describe('passo 12 · 08: sistema de motion', () => {
   it('A2: transições e animações finitas só com tokens de duração', () => {
     const bad = [
       ...decls(/transition(-duration)?/),
-      ...decls(/animation(-duration)?/).filter((d) => !/\binfinite\b/.test(d.value)),
+      ...decls(/animation(-duration)?/).filter(
+        (d) => !/\binfinite\b/.test(d.value),
+      ),
     ].filter((d) => hasLiteral(d.value));
     expect(bad).toEqual([]);
   });
 
   it('A3: nenhuma transition: all', () => {
-    const all = decls(/transition(-property)?/).filter((d) => /(^|[\s,])all\b/.test(d.value));
+    const all = decls(/transition(-property)?/).filter((d) =>
+      /(^|[\s,])all\b/.test(d.value),
+    );
     expect(all).toEqual([]);
   });
 
@@ -77,11 +102,17 @@ describe('passo 12 · 08: sistema de motion', () => {
   });
 
   it('A5: lista longa: só a última mensagem anima; cartões a partir do 13º não animam', () => {
-    expect(shell).toMatch(/\.ay-col > \.ay-msg:last-of-type\s*{[^}]*animation:\s*ay-msg-in/);
+    expect(shell).toMatch(
+      /\.ay-col > \.ay-msg:last-of-type\s*{[^}]*animation:\s*ay-msg-in/,
+    );
     const msg = shell.match(/\n\.ay-msg\s*{([^}]*)}/)?.[1] ?? '';
     expect(msg).not.toMatch(/animation/);
-    expect(pages).toMatch(/\.ay-tk:nth-child\(n \+ 13\)\s*{[^}]*animation:\s*none/);
-    expect(pages).toMatch(/\.ay-ac-wrap:nth-child\(n \+ 13\) \.ay-ac\s*{[^}]*animation:\s*none/);
+    expect(pages).toMatch(
+      /\.ay-tk:nth-child\(n \+ 13\)\s*{[^}]*animation:\s*none/,
+    );
+    expect(pages).toMatch(
+      /\.ay-ac-wrap:nth-child\(n \+ 13\) \.ay-ac\s*{[^}]*animation:\s*none/,
+    );
   });
 
   it('A7: a barra de progresso acompanha a mudança de valor', () => {
@@ -91,10 +122,16 @@ describe('passo 12 · 08: sistema de motion', () => {
   });
 
   it('A8: caixa de seleção e opção confirmam a marcação; interruptor com token', () => {
-    expect(pages).toMatch(/\.ay-chk input:checked\s*{[^}]*animation:\s*ay-check var\(--ay-dur\)/);
-    expect(settings).toMatch(/\.ay-rd input:checked\s*{[^}]*animation:\s*ay-check var\(--ay-dur\)/);
+    expect(pages).toMatch(
+      /\.ay-chk input:checked\s*{[^}]*animation:\s*ay-check var\(--ay-dur\)/,
+    );
+    expect(settings).toMatch(
+      /\.ay-rd input:checked\s*{[^}]*animation:\s*ay-check var\(--ay-dur\)/,
+    );
     expect(shell).toMatch(/@keyframes ay-check/);
-    const sw = [...shell.matchAll(/\.ay-switch::after\s*{([^}]*)}/g)].map((m) => m[1]).join('');
+    const sw = [...shell.matchAll(/\.ay-switch::after\s*{([^}]*)}/g)]
+      .map((m) => m[1])
+      .join('');
     expect(sw).toMatch(/transition:[^;]*var\(--ay-dur/);
   });
 
@@ -102,7 +139,13 @@ describe('passo 12 · 08: sistema de motion', () => {
     const doc = `${import.meta.dir}/../../../docs/design/motion.md`;
     expect(existsSync(doc)).toBe(true);
     const text = readFileSync(doc, 'utf8');
-    for (const part of ['--ay-dur-exit', 'prefers-reduced-motion', '## Exceções', '## Medição', '## Divergências']) {
+    for (const part of [
+      '--ay-dur-exit',
+      'prefers-reduced-motion',
+      '## Exceções',
+      '## Medição',
+      '## Divergências',
+    ]) {
       expect(text).toContain(part);
     }
   });

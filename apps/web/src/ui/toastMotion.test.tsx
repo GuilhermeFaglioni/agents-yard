@@ -5,7 +5,9 @@ import { I18nextProvider } from 'react-i18next';
 import i18n from '../i18n';
 import { TOAST_EXIT_MS, ToastProvider, useToast } from './Toast';
 
-const { act, cleanup, fireEvent, render, within } = await import('@testing-library/react');
+const { act, cleanup, fireEvent, render, within } = await import(
+  '@testing-library/react'
+);
 const screen = within(document.body);
 afterEach(async () => {
   cleanup();
@@ -15,7 +17,10 @@ afterEach(async () => {
 function Pusher() {
   const toast = useToast();
   return (
-    <button type="button" onClick={() => toast.push({ tone: 'ok', text: 'Salvo' })}>
+    <button
+      type="button"
+      onClick={() => toast.push({ tone: 'ok', text: 'Salvo' })}
+    >
       push
     </button>
   );
