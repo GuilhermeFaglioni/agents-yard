@@ -798,7 +798,11 @@ button {
     opacity: 0.5;
   }
 }
-/* texto sendo escrito: cursor discreto no fim do texto em streaming */
+/* texto sendo escrito: cursor discreto no fim do texto em streaming (na linha do último parágrafo) */
+.ay-text-md[data-streaming] > .ay-md,
+.ay-text-md[data-streaming] > .ay-md > p:last-child {
+  display: inline;
+}
 .ay-caret {
   display: inline-block;
   width: 2px;
@@ -812,6 +816,14 @@ button {
   50% {
     opacity: 0;
   }
+}
+/* log da falha: a linha do tempo ocupa a largura do bloco */
+.ay-run-log .ay-tl {
+  margin-top: 0;
+  max-width: none;
+}
+.ay-run-log > p {
+  margin: 0;
 }
 /* GUI-25: movimento reduzido */
 @media (prefers-reduced-motion: reduce) {

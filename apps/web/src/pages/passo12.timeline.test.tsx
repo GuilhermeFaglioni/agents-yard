@@ -23,7 +23,13 @@ const trigger: MessageDTO = {
   hop: 0,
   createdAt: at(0),
   clientId: null,
-  author: { kind: 'member', id: 'm1', name: 'Ana', handle: 'ana', avatar: null },
+  author: {
+    kind: 'member',
+    id: 'm1',
+    name: 'Ana',
+    handle: 'ana',
+    avatar: null,
+  },
   runId: null,
 };
 const run = (status: RunDTO['status'], over: Partial<RunDTO> = {}): RunDTO => ({
@@ -47,7 +53,12 @@ const call = (seq: number, summary = 'Bash: bun test'): StepDTO => ({
   ok: null,
   createdAt: at(seq),
 });
-const result = (seq: number, of: number, summary: string, ok = true): StepDTO => ({
+const result = (
+  seq: number,
+  of: number,
+  summary: string,
+  ok = true,
+): StepDTO => ({
   ...call(seq),
   kind: 'tool_result',
   toolUseId: `tu${of}`,
@@ -79,8 +90,12 @@ describe('GUI-25 · linha do tempo ao vivo no canal', () => {
     const { container } = mount({
       messages: async () => ({ messages: [trigger], runs: [run('running')] }),
     } as Partial<ChatApi>);
-    await waitFor(() => expect(container.querySelector('.ay-tl-skeleton')).toBeTruthy());
-    const article = container.querySelector('.ay-tl-skeleton')?.closest('article');
+    await waitFor(() =>
+      expect(container.querySelector('.ay-tl-skeleton')).toBeTruthy(),
+    );
+    const article = container
+      .querySelector('.ay-tl-skeleton')
+      ?.closest('article');
     expect(article?.textContent).toContain('Yardie');
   });
 
@@ -88,8 +103,12 @@ describe('GUI-25 · linha do tempo ao vivo no canal', () => {
     const { container, emit } = mount({
       messages: async () => ({ messages: [trigger], runs: [run('running')] }),
     } as Partial<ChatApi>);
-    await waitFor(() => expect(container.querySelector('.ay-tl-skeleton')).toBeTruthy());
-    const article = container.querySelector('.ay-tl-skeleton')?.closest('article');
+    await waitFor(() =>
+      expect(container.querySelector('.ay-tl-skeleton')).toBeTruthy(),
+    );
+    const article = container
+      .querySelector('.ay-tl-skeleton')
+      ?.closest('article');
 
     act(() => emit({ type: 'run.step', step: call(1) }));
     const item = await waitFor(() => {
@@ -117,12 +136,21 @@ describe('GUI-25 · linha do tempo ao vivo no canal', () => {
     const { container, emit } = mount({
       messages: async () => ({ messages: [trigger], runs: [run('running')] }),
     } as Partial<ChatApi>);
-    await waitFor(() => expect(container.querySelector('.ay-tl-skeleton')).toBeTruthy());
+    await waitFor(() =>
+      expect(container.querySelector('.ay-tl-skeleton')).toBeTruthy(),
+    );
     act(() =>
-      emit({ type: 'run.delta', runId: 'r1', channelId: 'c1', text: 'Rodando' }),
+      emit({
+        type: 'run.delta',
+        runId: 'r1',
+        channelId: 'c1',
+        text: 'Rodando',
+      }),
     );
     await waitFor(() => expect(container.textContent).toContain('Rodando'));
-    expect(container.querySelector('.ay-caret')?.getAttribute('aria-hidden')).toBe('true');
+    expect(
+      container.querySelector('.ay-caret')?.getAttribute('aria-hidden'),
+    ).toBe('true');
     act(() =>
       emit({
         type: 'message.created',
@@ -132,7 +160,13 @@ describe('GUI-25 · linha do tempo ao vivo no canal', () => {
           body: 'Pronto',
           createdAt: at(8),
           runId: 'r1',
-          author: { kind: 'agent', id: 'a1', name: 'Yardie', handle: 'yardie', avatar: null },
+          author: {
+            kind: 'agent',
+            id: 'a1',
+            name: 'Yardie',
+            handle: 'yardie',
+            avatar: null,
+          },
         },
       }),
     );
@@ -147,7 +181,9 @@ describe('GUI-25 · linha do tempo ao vivo no canal', () => {
     const log: RunLogDTO = {
       errorCode: 'timeout',
       errorMessage: 'demorou demais',
-      steps: [{ seq: 3, code: 'timeout', message: 'demorou demais', retryable: true }],
+      steps: [
+        { seq: 3, code: 'timeout', message: 'demorou demais', retryable: true },
+      ],
     };
     const { container } = mount({
       messages: async () => ({
@@ -185,7 +221,14 @@ describe('GUI-25 · linha do tempo ao vivo no canal', () => {
             attempt: 1,
             endedAt: null,
             text: 'Vou rodar os testes.',
-            tools: [{ name: 'Read', input: '{"file_path":"src/app.ts"}', ok: true, output: 'ok' }],
+            tools: [
+              {
+                name: 'Read',
+                input: '{"file_path":"src/app.ts"}',
+                ok: true,
+                output: 'ok',
+              },
+            ],
           },
         ],
       }),
@@ -221,7 +264,9 @@ describe('GUI-25 · visibilidade configurada', () => {
       <Harness shell={false}>
         <MessageList
           state={stateFor(mode)}
-          agents={[{ id: 'a1', name: 'Yardie', handle: 'yardie', avatar: null }]}
+          agents={[
+            { id: 'a1', name: 'Yardie', handle: 'yardie', avatar: null },
+          ]}
           lang="pt-BR"
           onRetry={() => {}}
           onNearTop={async () => false}
@@ -236,6 +281,8 @@ describe('GUI-25 · visibilidade configurada', () => {
     expect(checkups.container.querySelector('.ay-tl-item')).toBeNull();
     checkups.unmount();
     const live = mountList('live');
-    expect(live.container.querySelector('.ay-tl-item')?.textContent).toContain('$ bun test');
+    expect(live.container.querySelector('.ay-tl-item')?.textContent).toContain(
+      '$ bun test',
+    );
   });
 });
