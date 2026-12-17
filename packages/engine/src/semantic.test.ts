@@ -2,6 +2,7 @@ import { expect, it } from 'bun:test';
 import { newId, schema } from '@agents-yard/db';
 import { createHashEmbedder } from '@agents-yard/providers';
 import { and, eq } from 'drizzle-orm';
+import { createEngine, MemoryJobQueue } from './index';
 import { semanticSearch, syncSemanticIndex } from './semantic';
 import { createEngineFixture } from './test-utils';
 
@@ -84,14 +85,12 @@ async function privateChannel(f: Fixture, { withYardie = false } = {}) {
     .insert(schema.channels)
     .values({ id, orgId: f.orgId, name: `privado-${id.slice(-6)}` });
   if (withYardie)
-    await f.db
-      .insert(schema.channelMembers)
-      .values({
-        id: newId(),
-        orgId: f.orgId,
-        channelId: id,
-        agentId: f.yardieId,
-      });
+    await f.db.insert(schema.channelMembers).values({
+      id: newId(),
+      orgId: f.orgId,
+      channelId: id,
+      agentId: f.yardieId,
+    });
   return id;
 }
 
@@ -321,14 +320,12 @@ it('A6: pessoa só vê a própria org, só mensagens de canais em que está; can
     expect(outsider).toContain(ruleId);
     expect(outsider).not.toContain(geral);
 
-    await f.db
-      .insert(schema.channelMembers)
-      .values({
-        id: newId(),
-        orgId: f.orgId,
-        channelId: secret,
-        memberId: f.memberId,
-      });
+    await f.db.insert(schema.channelMembers).values({
+      id: newId(),
+      orgId: f.orgId,
+      channelId: secret,
+      memberId: f.memberId,
+    });
     expect((await search(f.memberId)).map((row) => row.sourceId)).toContain(
       hidden,
     );
@@ -413,6 +410,43 @@ it('A7: agente só vê mensagens do canal da run, as próprias regras e memória
         ),
       );
     expect(stored?.channelId).toBe(elsewhere);
+  } finally {
+    await f.close();
+  }
+});
+
+it('A10: maintenanceTick indexa o pendente e, com embedder que falha, termina e reagenda', async () => {
+  const f = await createEngineFixture();
+  try {
+    const id = await message(f, 'Lembrete: renovar o domínio em março');
+    await f.engine.maintenanceTick(new Date(Date.UTC(2026, 11, 17, 12, 0, 0)));
+    expect((await chunks(f, 'message')).map((row) => row.sourceId)).toContain(
+      id,
+    );
+
+    const queue = new MemoryJobQueue();
+    const broken = createEngine({
+      db: f.db,
+      queue,
+      brainFor: () => {
+        throw new Error('unused');
+      },
+      events: { publish() {} },
+      embedder: {
+        id: 'quebrado:256',
+        dimensions: 256,
+        local: false,
+        async embed() {
+          throw new Error('embedding_http_503');
+        },
+      },
+    });
+    await message(f, 'Outra mensagem para indexar');
+    await broken.maintenanceTick(new Date(Date.UTC(2026, 11, 17, 12, 1, 0)));
+    expect(queue.jobs.map((job) => job.name)).toContain('maintenance.tick');
+    expect(
+      (await chunks(f)).some((row) => row.embedder === 'quebrado:256'),
+    ).toBe(false);
   } finally {
     await f.close();
   }
