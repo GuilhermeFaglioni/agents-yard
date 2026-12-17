@@ -404,6 +404,36 @@ export async function publishStepActivity(
     });
 }
 
+export type TaskAgentResolver = (
+  orgId: string,
+  taskId: string,
+) => Promise<string | undefined>;
+
+/**
+ * GUI-24 R3b: depois de `task.updated` de uma tarefa atribuída a um agente, publica também
+ * `agent.activity` desse agente (o "bloqueado" depende do status da tarefa). Fica no barramento
+ * para cobrir engine, gateway e rotas num ponto só.
+ */
+export function withTaskAgentActivity<T extends EventBus>(
+  bus: T,
+  resolveTaskAgent: TaskAgentResolver,
+): T {
+  return {
+    ...bus,
+    async publish(reference: EventReference) {
+      await bus.publish(reference);
+      if (reference.type !== 'task.updated') return;
+      const agentId = await resolveTaskAgent(reference.orgId, reference.taskId);
+      if (agentId)
+        await bus.publish({
+          type: 'agent.activity',
+          orgId: reference.orgId,
+          agentId,
+        });
+    },
+  };
+}
+
 export function createEngineEvents(
   bus: EventBus,
   publishDelta: (

@@ -22,6 +22,7 @@ import {
   createEngineEvents,
   createPgEventBus,
   publishStepActivity,
+  withTaskAgentActivity,
 } from './realtime/events';
 import { createScreenRelay } from './screen/relay';
 import { createScreenSink } from './screen/sink';
@@ -35,7 +36,18 @@ const auth = createAuth({
   baseURL: env.BETTER_AUTH_URL,
   trustedOrigins,
 });
-const eventBus = createPgEventBus(pool as never);
+/** GUI-24 R3b: agente atribuído a uma tarefa, para publicar `agent.activity` em `task.updated`. */
+const resolveTaskAgent = async (orgId: string, taskId: string) => {
+  const [row] = await db
+    .select({ agentId: schema.tasks.assigneeAgentId })
+    .from(schema.tasks)
+    .where(and(eq(schema.tasks.orgId, orgId), eq(schema.tasks.id, taskId)));
+  return row?.agentId ?? undefined;
+};
+const eventBus = withTaskAgentActivity(
+  createPgEventBus(pool as never),
+  resolveTaskAgent,
+);
 /** GUI-24: dono (org e agente) de uma run, para publicar `agent.activity` nos passos. */
 const resolveRunOwner = async (runId: string) => {
   const [row] = await db

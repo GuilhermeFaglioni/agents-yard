@@ -420,7 +420,12 @@ describe('A16: agent.activity quando a tarefa atribuída muda', () => {
     });
 
     expect(received).toEqual([
-      { type: 'task.updated', orgId: 'org-1', channelId: null, taskId: 'task-1' },
+      {
+        type: 'task.updated',
+        orgId: 'org-1',
+        channelId: null,
+        taskId: 'task-1',
+      },
       { type: 'agent.activity', orgId: 'org-1', agentId: 'agent-1' },
       {
         type: 'task.updated',
@@ -446,7 +451,11 @@ describe('A16: agent.activity quando a tarefa atribuída muda', () => {
     await bus.subscribe((reference) => {
       received.push(reference);
     });
-    await inner.publish({ type: 'agent.activity', orgId: 'org-1', agentId: 'agent-1' });
+    await inner.publish({
+      type: 'agent.activity',
+      orgId: 'org-1',
+      agentId: 'agent-1',
+    });
     expect(received).toEqual([
       { type: 'agent.activity', orgId: 'org-1', agentId: 'agent-1' },
     ]);
