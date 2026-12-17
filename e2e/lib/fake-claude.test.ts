@@ -1,8 +1,8 @@
 import { afterAll, describe, expect, it } from 'bun:test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { marker, replies } from '../fake-runner/plan';
+import { approvalCommand, marker, replies } from '../fake-runner/plan';
 
 const bin = resolve(import.meta.dir, '../fake-runner/fake-claude.ts');
 const stateDir = mkdtempSync(join(tmpdir(), 'ay-fake-claude-test-'));
@@ -67,5 +67,113 @@ describe('CLI falso do runner', () => {
     const { code, result } = await runFake('oi @yardie tudo bem?');
     expect(code).toBe(0);
     expect(String(result?.result).trim()).not.toBe('');
+  });
+});
+
+/** Ponte MCP falsa no formato da do runner (`runner/mcp.go`): `permission` devolve o JSON do gateway em texto. */
+function fakeBridge() {
+  const calls: Array<{ name: string; arguments: Record<string, unknown> }> = [];
+  let answer: Record<string, unknown> = { behavior: 'allow' };
+  const server = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    async fetch(req) {
+      const body = (await req.json()) as {
+        id: number;
+        method: string;
+        params: { name: string; arguments: Record<string, unknown> };
+      };
+      if (req.headers.get('authorization') !== 'Bearer segredo')
+        return new Response('sem token', { status: 401 });
+      calls.push(body.params);
+      return Response.json({
+        jsonrpc: '2.0',
+        id: body.id,
+        result: {
+          content: [{ type: 'text', text: JSON.stringify(answer) }],
+          isError: false,
+        },
+      });
+    },
+  });
+  const config = join(stateDir, `mcp-${server.port}.json`);
+  writeFileSync(
+    config,
+    JSON.stringify({
+      mcpServers: {
+        yard: {
+          type: 'http',
+          url: `http://127.0.0.1:${server.port}/mcp`,
+          headers: { Authorization: 'Bearer segredo' },
+        },
+      },
+    }),
+  );
+  return {
+    calls,
+    args: ['--mcp-config', config],
+    answer: (next: Record<string, unknown>) => {
+      answer = next;
+    },
+    stop: () => server.stop(true),
+  };
+}
+
+describe('CLI falso: aprovação', () => {
+  it('A5: pede permissão de Bash pela ponte; pendente encerra o turno avisando', async () => {
+    const bridge = fakeBridge();
+    bridge.answer({
+      behavior: 'deny',
+      message: 'approval_pending: Aguardando aprovação.',
+    });
+    const { code, result } = await runFake(
+      `@yardie ${marker('aprovar', 'ap1')}`,
+      bridge.args,
+    );
+    bridge.stop();
+    expect(code).toBe(0);
+    expect(result?.result).toBe(replies.pending('ap1'));
+    expect(bridge.calls).toHaveLength(1);
+    expect(bridge.calls[0]).toMatchObject({
+      name: 'permission',
+      arguments: {
+        tool_name: 'Bash',
+        input: {
+          command: approvalCommand('ap1'),
+          dangerouslyDisableSandbox: true,
+        },
+      },
+    });
+  });
+
+  it('A5: na retomada lembra o marcador pela sessão e termina com a confirmação quando permitido', async () => {
+    const bridge = fakeBridge();
+    bridge.answer({
+      behavior: 'deny',
+      message: 'approval_pending: Aguardando aprovação.',
+    });
+    const first = await runFake(
+      `@yardie ${marker('aprovar', 'ap2')}`,
+      bridge.args,
+    );
+    const sessionId = String(first.result?.session_id);
+    bridge.answer({ behavior: 'allow', updatedInput: {} });
+    const resumed = await runFake('A pessoa decidiu o pedido de aprovação.', [
+      ...bridge.args,
+      '--resume',
+      sessionId,
+    ]);
+    bridge.stop();
+    expect(resumed.result?.session_id).toBe(sessionId);
+    expect(resumed.result?.result).toBe(replies.approved('ap2'));
+    expect(bridge.calls).toHaveLength(2);
+  });
+
+  it('A5: negado termina dizendo que foi negado', async () => {
+    const bridge = fakeBridge();
+    bridge.answer({ behavior: 'deny', message: 'Negado pela pessoa.' });
+    const { result } = await runFake(marker('aprovar', 'ap3'), bridge.args);
+    bridge.stop();
+    expect(result?.result).toBe(replies.denied('ap3'));
   });
 });
