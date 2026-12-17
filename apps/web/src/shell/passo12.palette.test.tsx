@@ -7,6 +7,7 @@ import {
   goPalette,
   highlight,
   type PaletteItem,
+  paletteItemsFromSearch,
 } from './CommandPalette';
 import { paletteCommands } from './paletteCommands';
 
@@ -174,5 +175,100 @@ describe('ações e páginas (A7)', () => {
     expect(review.closest('[role="group"]')?.getAttribute('aria-labelledby')).toBeTruthy();
     s.run('npm publish');
     expect(s.navigate).toHaveBeenLastCalledWith('/channels/c9');
+  });
+});
+
+describe('busca no servidor (A8)', () => {
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const results = paletteItemsFromSearch(
+    {
+      messages: [
+        {
+          id: 'm1',
+          channelId: 'c1',
+          author: { kind: 'agent', id: 'a1', name: 'Yardie' },
+          createdAt: '2026-12-17T10:00:00.000Z',
+          snippet: '…precisamos revisar o deploy de sexta…',
+        },
+      ],
+      tasks: [
+        {
+          id: 't9',
+          title: 'Ajustar rodapé',
+          status: 'open',
+          snippet: 'antes do deploy',
+        },
+        { id: 't1', title: 'Landing do site', status: 'open', snippet: null },
+      ],
+      agents: [],
+    },
+    { channelLabel: (id) => (id === 'c1' ? '#geral' : id) },
+  );
+  it('A8: 2+ caracteres chamam a busca uma vez depois do debounce; mensagem com mark leva ao canal; tarefa do servidor aparece', async () => {
+    const onSearch = mock(async (_q: string) => results);
+    const navigate = mock((_: string) => {});
+    render(
+      wrap(
+        <CommandPalette
+          items={base}
+          onGo={(it) => goPalette(it, { navigate, openDm: () => {} })}
+          onClose={() => {}}
+          onSearch={onSearch}
+          searchDelayMs={10}
+        />,
+      ),
+    );
+    const input = screen.getByRole('combobox');
+    fireEvent.change(input, { target: { value: 'd' } });
+    await wait(30);
+    expect(onSearch).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: 'de' } });
+    fireEvent.change(input, { target: { value: 'deploy' } });
+    await screen.findByRole('option', { name: /revisar o deploy/ });
+    expect(onSearch.mock.calls).toEqual([['deploy']]);
+    expect(groupNames()).toEqual([
+      T('paletteGroup_tasks'),
+      T('paletteGroup_messages'),
+    ]);
+    const msg = screen.getByRole('option', { name: /revisar o deploy/ });
+    expect([...msg.querySelectorAll('mark')].map((m) => m.textContent)).toEqual(
+      ['deploy'],
+    );
+    expect(msg.textContent).toContain('#geral');
+    expect(
+      screen.getByRole('option', { name: /Ajustar rodapé/ }).textContent,
+    ).toContain('antes do deploy');
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(navigate).toHaveBeenLastCalledWith('/channels/c1');
+  });
+  it('A8: falha da busca mostra aviso e mantém os resultados locais; tarefa repetida não duplica', async () => {
+    let fail = true;
+    const onSearch = mock(async (_q: string) => {
+      if (fail) throw new Error('offline');
+      return results;
+    });
+    render(
+      wrap(
+        <CommandPalette
+          items={base}
+          onGo={() => {}}
+          onClose={() => {}}
+          onSearch={onSearch}
+          searchDelayMs={10}
+        />,
+      ),
+    );
+    const input = screen.getByRole('combobox');
+    fireEvent.change(input, { target: { value: 'landing' } });
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      T('paletteSearchFailed'),
+    );
+    expect(screen.getByRole('option', { name: /Landing do site/ })).toBeTruthy();
+    fail = false;
+    fireEvent.change(input, { target: { value: 'Landing' } });
+    await screen.findByRole('option', { name: /Ajustar rodapé/ });
+    expect(screen.getAllByRole('option', { name: /Landing do site/ })).toHaveLength(1);
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 });
