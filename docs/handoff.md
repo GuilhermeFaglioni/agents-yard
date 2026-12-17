@@ -424,3 +424,33 @@ até isolado (passa com `--timeout 30000`). Mesmo tipo de problema da GUI-16; ai
   mesmos componentes do chat, tarefas, configurações e `i18n`. Integrar este por último ou resolver ícones à mão.
 - Fica para depois: `⌕` no `::before` da busca de Configurações, `●/○` de estado e "▸ Atividade" em textos do i18n;
   referências visuais do CI (GUI-36) depois do merge deste.
+
+## Integração dos PRs #1 a #18 (sessão de 17/12/2026, noite)
+- Os 18 PRs entraram na `claude/eager-tesla-ab5qmm` por merge commit, na ordem #1 → #18 (#14 → #15 → #16 seguidos;
+  migrações 0045 `agent_budget`, 0046 `semantic_index`, 0047 `push_subscriptions`). Nenhum PR mirava a `main` e
+  nenhuma base mudou. As 18 issues do Linear (GUI-13 a 17, 23 a 33, 35 e 36) estão em Done.
+- Conflitos resolvidos mantendo os dois lados. Decisões que mudam comportamento:
+  - `execute-run.ts` (#4 × #5): fica o `retryRun` com reabertura da tarefa do #4 e, depois da transação, o
+    `run.updated` da GUI-29.
+  - Falha de run (#4 × #10): o "Ver log" mostra só a linha do tempo da GUI-25 (`RunTimeline`), sem a lista de
+    transcrição duplicada; o teste A8 de `passo12.runFailure.test.tsx` agora procura `$ ls`.
+  - Redesign (#18): ícones lucide, tema "Sistema" e transições do redesign; ficam o PWA do #16, os estados vazios
+    com modelo, a aba Notificações em Configurações e a contagem do cabeçalho escondida no celular (comportamento
+    testado da GUI-17). A paleta de comandos usa um só mapa de ícones lucide.
+- Consertos feitos direto na base: c904bc2 (um symlink `node_modules` entrou no merge do #5; `.gitignore` agora
+  ignora `node_modules` também como link) e 93ae874 (chave perdida em `.ay-offline-bar` no `shell.css`, que
+  quebrava o Vite no E2E; formatação do `e2e/` para o lint bloqueante).
+- Verificação: localmente db 48/0, protocol 2/0, providers 7/0, ui 36/0, engine 407/0, web 1318/0 e typecheck da
+  raiz limpos (server 301/0, web 1318/0). No CI (93ae874) o E2E passou; o job `check` caiu só no Go do runner.
+  Dois testes Go de antes da integração (22d1e20, 20/11) falham às vezes: `TestA12TurnScheduler…` (sobreposição
+  por tempo; caiu no CI, passa 5 de 5 aqui) e `TestA6BridgeCloseRemovesConfigAndClosesPort` (a porta liberada
+  volta a ser usada por outro teste; 1 falha em 5 rodadas). Candidatos a issue. `bun run lint` completo segue
+  vermelho pela dívida antiga de formatação (informativo).
+- Prints das telas: `e2e/visual/prints.spec.ts` na branch `claude/project-thread-cst3mt` gera login, canal, paleta,
+  Meu dia, agentes, tarefas, rotinas, custos, arquivos e configurações, claro e escuro, desktop e celular, no
+  workflow manual com `update_snapshots` (o artefato não baixa no container; o mesmo workflow imprime as imagens
+  em base64 no log). As referências da regressão visual ainda não foram commitadas. Nos prints, Custos ainda usa o
+  glifo `¤` como ícone (no menu e no estado vazio), fora do padrão lucide do redesign.
+
+Próxima: abrir issues para o teste Go instável e para zerar o lint; commitar as referências visuais depois de olhar
+os prints; decidir com o dono quando a `claude/eager-tesla-ab5qmm` vai para a `main`.
