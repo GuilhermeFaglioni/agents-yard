@@ -40,7 +40,12 @@ async function rule(f: Fixture, text: string, agentId = f.yardieId) {
   return id;
 }
 
-async function team(f: Fixture, name: string, memory: string, leaderAgentId: string) {
+async function team(
+  f: Fixture,
+  name: string,
+  memory: string,
+  leaderAgentId: string,
+) {
   const id = newId();
   await f.db
     .insert(schema.teams)
@@ -75,11 +80,18 @@ async function runSummary(f: Fixture, text: string) {
 
 async function privateChannel(f: Fixture, { withYardie = false } = {}) {
   const id = newId();
-  await f.db.insert(schema.channels).values({ id, orgId: f.orgId, name: `privado-${id.slice(-6)}` });
+  await f.db
+    .insert(schema.channels)
+    .values({ id, orgId: f.orgId, name: `privado-${id.slice(-6)}` });
   if (withYardie)
     await f.db
       .insert(schema.channelMembers)
-      .values({ id: newId(), orgId: f.orgId, channelId: id, agentId: f.yardieId });
+      .values({
+        id: newId(),
+        orgId: f.orgId,
+        channelId: id,
+        agentId: f.yardieId,
+      });
   return id;
 }
 
@@ -88,38 +100,66 @@ async function chunks(f: Fixture, kind?: string) {
   return kind ? rows.filter((row) => row.sourceKind === kind) : rows;
 }
 
-const member = (f: Fixture, memberId = f.memberId) => ({ kind: 'member' as const, memberId });
+const member = (f: Fixture, memberId = f.memberId) => ({
+  kind: 'member' as const,
+  memberId,
+});
 
 it('A4: indexa mensagem de pessoa e de agente (não de sistema), resumo de run, regra e memórias', async () => {
   const f = await createEngineFixture();
   try {
-    const fromMember = await message(f, 'Precisamos revisar o contrato do fornecedor');
-    const fromAgent = await message(f, 'Revisei o contrato e marquei as cláusulas', { author: 'agent' });
-    const fromSystem = await message(f, 'Tarefa concluída', { author: 'system' });
-    const summary = await runSummary(f, 'Resumo: atualizei a planilha de custos');
+    const fromMember = await message(
+      f,
+      'Precisamos revisar o contrato do fornecedor',
+    );
+    const fromAgent = await message(
+      f,
+      'Revisei o contrato e marquei as cláusulas',
+      { author: 'agent' },
+    );
+    const fromSystem = await message(f, 'Tarefa concluída', {
+      author: 'system',
+    });
+    const summary = await runSummary(
+      f,
+      'Resumo: atualizei a planilha de custos',
+    );
     const ruleId = await rule(f, 'Sempre cite a fonte dos números');
     await f.db
       .update(schema.agents)
       .set({ memory: 'Prefere respostas curtas.\nUsa o fuso de São Paulo.' })
       .where(eq(schema.agents.id, f.yardieId));
-    const teamId = await team(f, 'Financeiro', 'O fechamento do mês é no dia 5.', f.yardieId);
+    const teamId = await team(
+      f,
+      'Financeiro',
+      'O fechamento do mês é no dia 5.',
+      f.yardieId,
+    );
 
     const first = await syncSemanticIndex(f.db, embedder, { orgId: f.orgId });
 
     const messageIds = (await chunks(f, 'message')).map((row) => row.sourceId);
     expect(messageIds).toEqual(expect.arrayContaining([fromMember, fromAgent]));
     expect(messageIds).not.toContain(fromSystem);
-    expect((await chunks(f, 'run_summary')).map((row) => row.sourceId)).toContain(summary);
-    expect((await chunks(f, 'rule')).map((row) => row.sourceId)).toEqual([ruleId]);
+    expect(
+      (await chunks(f, 'run_summary')).map((row) => row.sourceId),
+    ).toContain(summary);
+    expect((await chunks(f, 'rule')).map((row) => row.sourceId)).toEqual([
+      ruleId,
+    ]);
     const memory = await chunks(f, 'agent_memory');
     expect(memory.map((row) => row.content).sort()).toEqual([
       'Prefere respostas curtas.',
       'Usa o fuso de São Paulo.',
     ]);
     expect(memory.every((row) => row.agentId === f.yardieId)).toBe(true);
-    expect((await chunks(f, 'team_memory')).map((row) => row.teamId)).toEqual([teamId]);
+    expect((await chunks(f, 'team_memory')).map((row) => row.teamId)).toEqual([
+      teamId,
+    ]);
     expect(first.inserted).toBe((await chunks(f)).length);
-    expect((await chunks(f)).every((row) => row.embedder === embedder.id)).toBe(true);
+    expect((await chunks(f)).every((row) => row.embedder === embedder.id)).toBe(
+      true,
+    );
 
     const second = await syncSemanticIndex(f.db, embedder, { orgId: f.orgId });
     expect(second).toEqual({ inserted: 0, deleted: 0 });
@@ -132,15 +172,28 @@ it('A4: regra editada troca o trecho, regra apagada e memória esvaziada somem',
   const f = await createEngineFixture();
   try {
     const ruleId = await rule(f, 'Responda em inglês');
-    await f.db.update(schema.agents).set({ memory: 'Gosta de tabelas.' }).where(eq(schema.agents.id, f.yardieId));
+    await f.db
+      .update(schema.agents)
+      .set({ memory: 'Gosta de tabelas.' })
+      .where(eq(schema.agents.id, f.yardieId));
     await syncSemanticIndex(f.db, embedder, { orgId: f.orgId });
 
-    await f.db.update(schema.agentRules).set({ text: 'Responda em português' }).where(eq(schema.agentRules.id, ruleId));
+    await f.db
+      .update(schema.agentRules)
+      .set({ text: 'Responda em português' })
+      .where(eq(schema.agentRules.id, ruleId));
     await syncSemanticIndex(f.db, embedder, { orgId: f.orgId });
-    expect((await chunks(f, 'rule')).map((row) => row.content)).toEqual(['Responda em português']);
+    expect((await chunks(f, 'rule')).map((row) => row.content)).toEqual([
+      'Responda em português',
+    ]);
 
-    await f.db.delete(schema.agentRules).where(eq(schema.agentRules.id, ruleId));
-    await f.db.update(schema.agents).set({ memory: '' }).where(eq(schema.agents.id, f.yardieId));
+    await f.db
+      .delete(schema.agentRules)
+      .where(eq(schema.agentRules.id, ruleId));
+    await f.db
+      .update(schema.agents)
+      .set({ memory: '' })
+      .where(eq(schema.agents.id, f.yardieId));
     const result = await syncSemanticIndex(f.db, embedder, { orgId: f.orgId });
     expect(result.deleted).toBe(2);
     expect(await chunks(f, 'rule')).toEqual([]);
@@ -153,14 +206,35 @@ it('A4: regra editada troca o trecho, regra apagada e memória esvaziada somem',
 it('A5: com dados em PT-BR e EN-US, cada consulta traz primeiro o conteúdo relevante do seu idioma', async () => {
   const f = await createEngineFixture();
   try {
-    const deploy = await message(f, 'O deploy do servidor de produção falhou por falta de memória na madrugada');
-    const meeting = await message(f, 'Reunião de planejamento do trimestre fica para sexta-feira');
-    const cake = await message(f, 'Receita de bolo de cenoura com cobertura de chocolate');
-    const invoice = await message(f, 'The March invoice payment is overdue and the customer was notified');
-    const onboarding = await message(f, 'Customer asked to reschedule the onboarding call to next week');
-    const gym = await message(f, 'Weekly gym schedule: legs on Monday, arms on Thursday');
+    const deploy = await message(
+      f,
+      'O deploy do servidor de produção falhou por falta de memória na madrugada',
+    );
+    const meeting = await message(
+      f,
+      'Reunião de planejamento do trimestre fica para sexta-feira',
+    );
+    const cake = await message(
+      f,
+      'Receita de bolo de cenoura com cobertura de chocolate',
+    );
+    const invoice = await message(
+      f,
+      'The March invoice payment is overdue and the customer was notified',
+    );
+    const onboarding = await message(
+      f,
+      'Customer asked to reschedule the onboarding call to next week',
+    );
+    const gym = await message(
+      f,
+      'Weekly gym schedule: legs on Monday, arms on Thursday',
+    );
     const formal = await rule(f, 'Sempre responder em português formal');
-    const totals = await rule(f, 'Never share invoice totals with customers by email');
+    const totals = await rule(
+      f,
+      'Never share invoice totals with customers by email',
+    );
 
     const pt = await semanticSearch(f.db, embedder, {
       orgId: f.orgId,
@@ -174,7 +248,8 @@ it('A5: com dados em PT-BR e EN-US, cada consulta traz primeiro o conteúdo rele
       const index = pt.findIndex((row) => row.sourceId === id);
       return index === -1 ? Number.POSITIVE_INFINITY : index;
     };
-    for (const unrelated of [cake, gym, onboarding]) expect(rankPt(unrelated)).toBeGreaterThan(rankPt(deploy));
+    for (const unrelated of [cake, gym, onboarding])
+      expect(rankPt(unrelated)).toBeGreaterThan(rankPt(deploy));
 
     const en = await semanticSearch(f.db, embedder, {
       orgId: f.orgId,
@@ -187,7 +262,8 @@ it('A5: com dados em PT-BR e EN-US, cada consulta traz primeiro o conteúdo rele
       const index = en.findIndex((row) => row.sourceId === id);
       return index === -1 ? Number.POSITIVE_INFINITY : index;
     };
-    for (const unrelated of [cake, gym, meeting]) expect(rankEn(unrelated)).toBeGreaterThan(rankEn(invoice));
+    for (const unrelated of [cake, gym, meeting])
+      expect(rankEn(unrelated)).toBeGreaterThan(rankEn(invoice));
 
     const rulePt = await semanticSearch(f.db, embedder, {
       orgId: f.orgId,
@@ -207,14 +283,25 @@ it('A5: com dados em PT-BR e EN-US, cada consulta traz primeiro o conteúdo rele
 it('A6: pessoa só vê a própria org, só mensagens de canais em que está; canal e agente apagados somem', async () => {
   const f = await createEngineFixture();
   try {
-    const geral = await message(f, 'Planilha de orçamento do marketing atualizada');
+    const geral = await message(
+      f,
+      'Planilha de orçamento do marketing atualizada',
+    );
     const secret = await privateChannel(f);
-    const hidden = await message(f, 'Planilha de orçamento confidencial da diretoria', { channelId: secret });
+    const hidden = await message(
+      f,
+      'Planilha de orçamento confidencial da diretoria',
+      { channelId: secret },
+    );
     const foreign = await message(f, 'Planilha de orçamento da outra empresa', {
       orgId: f.otherOrgId,
       channelId: f.otherChannelId,
     });
-    const ruleId = await rule(f, 'Planilha de orçamento sempre em reais', f.outsiderAgentId);
+    const ruleId = await rule(
+      f,
+      'Planilha de orçamento sempre em reais',
+      f.outsiderAgentId,
+    );
     const search = (memberId: string) =>
       semanticSearch(f.db, embedder, {
         orgId: f.orgId,
@@ -228,15 +315,32 @@ it('A6: pessoa só vê a própria org, só mensagens de canais em que está; can
     expect(owner).not.toContain(foreign);
 
     // Membro da org fora do canal geral: vê regras da org, não as mensagens.
-    const outsider = (await search(f.outsiderMemberId)).map((row) => row.sourceId);
+    const outsider = (await search(f.outsiderMemberId)).map(
+      (row) => row.sourceId,
+    );
     expect(outsider).toContain(ruleId);
     expect(outsider).not.toContain(geral);
 
-    await f.db.insert(schema.channelMembers).values({ id: newId(), orgId: f.orgId, channelId: secret, memberId: f.memberId });
-    expect((await search(f.memberId)).map((row) => row.sourceId)).toContain(hidden);
+    await f.db
+      .insert(schema.channelMembers)
+      .values({
+        id: newId(),
+        orgId: f.orgId,
+        channelId: secret,
+        memberId: f.memberId,
+      });
+    expect((await search(f.memberId)).map((row) => row.sourceId)).toContain(
+      hidden,
+    );
 
-    await f.db.update(schema.channels).set({ deletedAt: new Date() }).where(eq(schema.channels.id, secret));
-    await f.db.update(schema.agents).set({ deletedAt: new Date() }).where(eq(schema.agents.id, f.outsiderAgentId));
+    await f.db
+      .update(schema.channels)
+      .set({ deletedAt: new Date() })
+      .where(eq(schema.channels.id, secret));
+    await f.db
+      .update(schema.agents)
+      .set({ deletedAt: new Date() })
+      .where(eq(schema.agents.id, f.outsiderAgentId));
     const after = (await search(f.memberId)).map((row) => row.sourceId);
     expect(after).not.toContain(hidden);
     expect(after).not.toContain(ruleId);
@@ -249,15 +353,39 @@ it('A6: pessoa só vê a própria org, só mensagens de canais em que está; can
 it('A7: agente só vê mensagens do canal da run, as próprias regras e memória e a memória dos próprios times', async () => {
   const f = await createEngineFixture();
   try {
-    const here = await message(f, 'Combinamos lançar a campanha de inverno em junho');
+    const here = await message(
+      f,
+      'Combinamos lançar a campanha de inverno em junho',
+    );
     const elsewhere = await privateChannel(f, { withYardie: true });
-    const other = await message(f, 'Campanha de inverno: orçamento sigiloso', { channelId: elsewhere });
+    const other = await message(f, 'Campanha de inverno: orçamento sigiloso', {
+      channelId: elsewhere,
+    });
     const own = await rule(f, 'Campanha de inverno usa a paleta azul');
-    const foreignRule = await rule(f, 'Campanha de inverno é prioridade', f.outsiderAgentId);
-    await f.db.update(schema.agents).set({ memory: 'Campanha de inverno: falar com a Ana' }).where(eq(schema.agents.id, f.outsiderAgentId));
-    const ownTeam = await team(f, 'Marketing', 'Campanha de inverno aprovada pela diretoria', f.outsiderAgentId);
-    await f.db.insert(schema.teamMembers).values({ teamId: ownTeam, agentId: f.yardieId });
-    const foreignTeam = await team(f, 'Vendas', 'Campanha de inverno com desconto', f.outsiderAgentId);
+    const foreignRule = await rule(
+      f,
+      'Campanha de inverno é prioridade',
+      f.outsiderAgentId,
+    );
+    await f.db
+      .update(schema.agents)
+      .set({ memory: 'Campanha de inverno: falar com a Ana' })
+      .where(eq(schema.agents.id, f.outsiderAgentId));
+    const ownTeam = await team(
+      f,
+      'Marketing',
+      'Campanha de inverno aprovada pela diretoria',
+      f.outsiderAgentId,
+    );
+    await f.db
+      .insert(schema.teamMembers)
+      .values({ teamId: ownTeam, agentId: f.yardieId });
+    const foreignTeam = await team(
+      f,
+      'Vendas',
+      'Campanha de inverno com desconto',
+      f.outsiderAgentId,
+    );
 
     const results = await semanticSearch(f.db, embedder, {
       orgId: f.orgId,
@@ -266,7 +394,8 @@ it('A7: agente só vê mensagens do canal da run, as próprias regras e memória
     });
     const ids = results.map((row) => row.sourceId);
     expect(ids).toEqual(expect.arrayContaining([here, own, ownTeam]));
-    for (const hidden of [other, foreignRule, f.outsiderAgentId, foreignTeam]) expect(ids).not.toContain(hidden);
+    for (const hidden of [other, foreignRule, f.outsiderAgentId, foreignTeam])
+      expect(ids).not.toContain(hidden);
 
     const noChannel = await semanticSearch(f.db, embedder, {
       orgId: f.orgId,
@@ -277,7 +406,12 @@ it('A7: agente só vê mensagens do canal da run, as próprias regras e memória
     const [stored] = await f.db
       .select()
       .from(schema.semanticChunks)
-      .where(and(eq(schema.semanticChunks.sourceKind, 'message'), eq(schema.semanticChunks.sourceId, other)));
+      .where(
+        and(
+          eq(schema.semanticChunks.sourceKind, 'message'),
+          eq(schema.semanticChunks.sourceId, other),
+        ),
+      );
     expect(stored?.channelId).toBe(elsewhere);
   } finally {
     await f.close();
