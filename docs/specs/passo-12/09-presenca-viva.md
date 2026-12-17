@@ -40,6 +40,10 @@ canal, nas mensagens e na ficha do agente. O estado vem do servidor em tempo rea
   visível e `channelId`/`tool` quando o canal não é visível.
 - R3 (servidor): `agent.activity` também é publicado nos passos `tool_call` e `tool_result`, nos dois
   caminhos de `run.step` (gateway e `createEngineEvents`).
+- R3b (servidor): quando sai `task.updated` de uma tarefa atribuída diretamente a um agente (bloqueia,
+  desbloqueia ou outra mudança), o servidor publica também `agent.activity` desse agente na org do evento,
+  para o "bloqueado" não ficar velho até a próxima run. O gancho fica no barramento de eventos
+  (`withTaskAgentActivity`), que cobre engine, gateway e rotas. Tarefa sem agente atribuído não publica.
 - R4 (servidor): `GET /agents` e o envio por WebSocket (`sendAgentToOrg`) aplicam `redactActivity` por
   pessoa, mantendo `detail`.
 - R5 (web): `liveStateOf(activity, { typing })` devolve o estado vivo, o estado do avatar, a chave do
@@ -77,6 +81,8 @@ waiting; blocked → blocked; offline → paused.
 - A6 (R2): `redactActivity` tira `taskId`/`tool` sem tarefa visível e `channelId`/`tool` sem canal visível.
 - A7 (R3): `createEngineEvents` publica `agent.activity` em `tool_call` e `tool_result` (e não em outros
   passos).
+- A16 (R3b): `withTaskAgentActivity` publica `agent.activity` do agente atribuído depois de `task.updated`;
+  tarefa sem agente atribuído não publica; outros eventos passam sem consulta.
 - A8 (R4): `GET /agents` para quem não vê a tarefa mantém `detail` e tira `taskId` e `tool`.
 - A9 (R5): `liveStateOf` cobre cada estado (rótulo e estado do avatar), `typing`, ferramenta e servidor
   antigo.

@@ -4,6 +4,7 @@ import {
   createMemoryEventBus,
   createPgEventBus,
   publishStepActivity,
+  withTaskAgentActivity,
 } from './events';
 
 it('publishes activity references after run state changes', async () => {
@@ -382,5 +383,72 @@ describe('Postgres event bus', () => {
     await new Promise((resolve) => setTimeout(resolve, 5));
     expect(connects).toBe(1);
     expect(first.releases).toBe(1);
+  });
+});
+
+describe('A16: agent.activity quando a tarefa atribuída muda', () => {
+  it('A16: publica agent.activity do agente atribuído depois de task.updated', async () => {
+    const inner = createMemoryEventBus();
+    const received: unknown[] = [];
+    await inner.subscribe((reference) => {
+      received.push(reference);
+    });
+    const lookups: string[] = [];
+    const bus = withTaskAgentActivity(inner, async (orgId, taskId) => {
+      lookups.push(`${orgId}/${taskId}`);
+      return taskId === 'task-1' ? 'agent-1' : undefined;
+    });
+
+    await bus.publish({
+      type: 'task.updated',
+      orgId: 'org-1',
+      channelId: null,
+      taskId: 'task-1',
+    });
+    await bus.publish({
+      type: 'task.updated',
+      orgId: 'org-1',
+      channelId: 'channel-1',
+      taskId: 'task-sem-agente',
+    });
+    await bus.publish({
+      type: 'task.event',
+      orgId: 'org-1',
+      channelId: null,
+      taskId: 'task-1',
+      eventId: 'event-1',
+    });
+
+    expect(received).toEqual([
+      { type: 'task.updated', orgId: 'org-1', channelId: null, taskId: 'task-1' },
+      { type: 'agent.activity', orgId: 'org-1', agentId: 'agent-1' },
+      {
+        type: 'task.updated',
+        orgId: 'org-1',
+        channelId: 'channel-1',
+        taskId: 'task-sem-agente',
+      },
+      {
+        type: 'task.event',
+        orgId: 'org-1',
+        channelId: null,
+        taskId: 'task-1',
+        eventId: 'event-1',
+      },
+    ]);
+    expect(lookups).toEqual(['org-1/task-1', 'org-1/task-sem-agente']);
+  });
+
+  it('A16: subscribe continua sendo o do barramento de dentro', async () => {
+    const inner = createMemoryEventBus();
+    const bus = withTaskAgentActivity(inner, async () => 'agent-1');
+    const received: unknown[] = [];
+    await bus.subscribe((reference) => {
+      received.push(reference);
+    });
+    await inner.publish({ type: 'agent.activity', orgId: 'org-1', agentId: 'agent-1' });
+    expect(received).toEqual([
+      { type: 'agent.activity', orgId: 'org-1', agentId: 'agent-1' },
+    ]);
   });
 });
