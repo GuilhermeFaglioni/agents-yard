@@ -1,5 +1,6 @@
 import { isAbsolute, resolve } from 'node:path';
 import { type Db, newId, schema } from '@agents-yard/db';
+import { createHashEmbedder, type Embedder } from '@agents-yard/providers';
 import { and, desc, eq, gt, inArray, isNull, lte, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { getUnreadCount } from '../channels';
@@ -16,6 +17,13 @@ import type { JobQueue, Tx } from '../queue';
 import { nextRunHeartbeat } from '../run-transition';
 import { isRecordsTool, type RecordsToolName, runRecordsTool } from '../records';
 import { isGoalTool, runAgentGoalTool } from '../agent-goals';
+import { RECALL_TOOL_NAME, runRecallTool } from '../semantic';
+import {
+  extractHosts,
+  textField,
+  unmentionedHosts,
+  unmentionedWarning,
+} from './url-guard';
 import {
   approveTask,
   completeTask,
@@ -1074,6 +1082,7 @@ export type ToolDef = {
     | 'records_delete'
     | 'records_query'
     | 'update_goal'
+    | 'recall'
     | 'request_human_help'
     | 'desktop_request_session';
   description: string;
@@ -1392,8 +1401,11 @@ export function createToolGateway(deps: {
     runId: string,
     reason: 'run_ended',
   ) => Promise<unknown>;
+  /** Embedder da ferramenta `recall` (GUI-31); padrão: hash local. */
+  embedder?: Embedder;
 }) {
   const { db, queue, events } = deps;
+  const embedder = deps.embedder ?? createHashEmbedder();
   const clock = deps.clock ?? (() => new Date());
   const cliProxyGrants = new Map<string, number>();
   const cliProxyGrantKey = (
@@ -1440,6 +1452,50 @@ export function createToolGateway(deps: {
           expiresAt,
         );
     }
+  }
+
+  /** Fontes do texto da pessoa para a guarda de URL (passo 11 · 05, R2). */
+  async function personTexts(
+    tx: Tx,
+    run: {
+      triggerMessageId: string | null;
+      taskId: string | null;
+      channelId: string | null;
+    },
+  ): Promise<string[]> {
+    const texts: string[] = [];
+    if (run.triggerMessageId) {
+      const [trigger] = await tx
+        .select({ body: schema.messages.body })
+        .from(schema.messages)
+        .where(eq(schema.messages.id, run.triggerMessageId));
+      if (trigger) texts.push(trigger.body);
+    }
+    if (run.taskId) {
+      const [task] = await tx
+        .select({
+          title: schema.tasks.title,
+          description: schema.tasks.description,
+        })
+        .from(schema.tasks)
+        .where(eq(schema.tasks.id, run.taskId));
+      if (task) texts.push(task.title, task.description);
+    }
+    if (run.channelId) {
+      const recent = await tx
+        .select({ body: schema.messages.body })
+        .from(schema.messages)
+        .where(
+          and(
+            eq(schema.messages.channelId, run.channelId),
+            eq(schema.messages.authorKind, 'member'),
+          ),
+        )
+        .orderBy(desc(schema.messages.createdAt))
+        .limit(20);
+      texts.push(...recent.map((m) => m.body));
+    }
+    return texts;
   }
 
   async function pendingCount(tx: Tx, ctx: TurnCtx) {
@@ -1705,6 +1761,15 @@ export function createToolGateway(deps: {
         };
       if ((await pendingCount(tx, ctx)) >= 3)
         return { status: 'limit' as const };
+      const urlWarning =
+        tool === 'Bash'
+          ? unmentionedWarning(
+              unmentionedHosts(
+                extractHosts(textField(input, 'command')),
+                await personTexts(tx, run),
+              ),
+            )
+          : null;
       const id = newId();
       const [approval] = await tx
         .insert(schema.approvals)
@@ -1720,8 +1785,10 @@ export function createToolGateway(deps: {
           title: evaluation.title,
           detail: evaluation.detail,
           directory: isAbsolute(workdir) ? workdir : null,
-          reason: evaluation.message,
-          risk: tool === 'Bash' ? 'high' : 'medium',
+          reason: urlWarning
+            ? `${urlWarning} ${evaluation.message}`
+            : evaluation.message,
+          risk: tool === 'Bash' || urlWarning ? 'high' : 'medium',
           expiresAt: new Date(clock().getTime() + DAY),
         })
         .returning();
@@ -1847,6 +1914,20 @@ export function createToolGateway(deps: {
         },
       },
     ];
+    tools.push({
+      name: 'recall',
+      description:
+        'Busque por significado no histórico deste canal, nas suas regras e memória e na memória dos seus times. Use quando precisar de algo dito antes que não está no contexto; devolve poucos trechos curtos.',
+      inputSchema: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['query'],
+        properties: {
+          query: { type: 'string', minLength: 2, maxLength: 500 },
+          limit: { type: 'integer', minimum: 1, maximum: 8 },
+        },
+      },
+    });
     if (run && run.reason !== 'verify') {
       tools.push({
         name: 'update_memory',
@@ -3728,7 +3809,33 @@ export function createToolGateway(deps: {
       );
     if (!run || run.reason === 'verify')
       return { content: 'A execução não permite atualizar objetivos.', isError: true };
-    return runAgentGoalTool(db, { orgId: ctx.orgId, agentId: ctx.agentId }, name, input);
+    const result = await runAgentGoalTool(db, { orgId: ctx.orgId, agentId: ctx.agentId }, name, input);
+    if (!result.isError) {
+      const goalId = (input as { goalId: string }).goalId;
+      await events.publish({ type: 'agent.goal.updated', orgId: ctx.orgId, agentId: ctx.agentId, goalId });
+    }
+    return result;
+  }
+
+  async function callRecall(ctx: TurnCtx, input: unknown) {
+    const [run] = await db
+      .select({ channelId: schema.agentRuns.channelId })
+      .from(schema.agentRuns)
+      .where(
+        and(
+          eq(schema.agentRuns.id, ctx.runId),
+          eq(schema.agentRuns.orgId, ctx.orgId),
+          eq(schema.agentRuns.agentId, ctx.agentId),
+        ),
+      );
+    if (!run)
+      return { content: 'A execução não permite buscar.', isError: true };
+    return runRecallTool(
+      db,
+      embedder,
+      { orgId: ctx.orgId, agentId: ctx.agentId, channelId: run.channelId },
+      input,
+    );
   }
 
   async function callMemoryTool(
@@ -4089,6 +4196,7 @@ export function createToolGateway(deps: {
       : req.name;
     if (isRecordsTool(name)) return callRecordsTool(ctx, name, req.input);
     if (isGoalTool(name)) return callGoalTool(ctx, name, req.input);
+    if (name === RECALL_TOOL_NAME) return callRecall(ctx, req.input);
     if (name === 'update_memory' || name === 'update_team_memory')
       return callMemoryTool(ctx, name, req.input);
     if (name === 'add_rule') return callAddRule(ctx, req.input);
@@ -4647,6 +4755,15 @@ export function createToolGateway(deps: {
       }
       if ((await pendingCount(tx, ctx)) >= 3)
         return { status: 'limit' as const };
+      const navWarning =
+        tool === 'browser_navigate'
+          ? unmentionedWarning(
+              unmentionedHosts(
+                [textField(normalized.input, 'domain')].filter(Boolean),
+                await personTexts(tx, run),
+              ),
+            )
+          : null;
       const id = newId();
       const [approval] = await tx
         .insert(schema.approvals)
@@ -4656,6 +4773,7 @@ export function createToolGateway(deps: {
           runId: ctx.runId,
           agentId: ctx.agentId,
           channelId: ctx.channelId,
+          ...(navWarning ? { reason: navWarning, risk: 'high' } : {}),
           toolName: tool,
           input: normalized.input,
           actionHash: hash,

@@ -2,7 +2,9 @@
 export type Theme = 'dark' | 'light';
 /** Escolha da pessoa: um tema fixo ou seguir o sistema (padrão). */
 export type ThemePref = Theme | 'system';
-const KEY = 'ay-theme';
+/** Chave do tema no localStorage; exportada para o E2E fixar o tema antes de a página carregar. */
+export const THEME_STORAGE_KEY = 'ay-theme';
+const KEY = THEME_STORAGE_KEY;
 const DARK_QUERY = '(prefers-color-scheme: dark)';
 /** Disparado quando o tema aplicado muda (Configurações, botão do rodapé ou o sistema). */
 export const THEME_EVENT = 'ay-theme-change';

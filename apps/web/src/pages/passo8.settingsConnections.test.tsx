@@ -56,6 +56,7 @@ describe('Configurações: abas', () => {
     expect(SETTINGS_TABS).toEqual([
       'appearance',
       'account',
+      'notifications',
       'workspace',
       'skills',
       'connectors',

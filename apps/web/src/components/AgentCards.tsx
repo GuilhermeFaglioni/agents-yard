@@ -2,8 +2,10 @@ import { AgentAvatar } from '@agents-yard/ui';
 import { CircleCheck, Cpu, GitBranch, MessageCircle } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { avatarConfig } from '../chat/avatar';
+import { liveDot, liveStateOf } from '../chat/liveState';
 import type { AgentDTO, TeamDTO } from '../chat/types';
 import { TeamAvatar } from './Assignee';
+import { LiveLabel } from './LivePresence';
 
 const DOT = {
   working: 'work',
@@ -22,6 +24,22 @@ export function AgentLive({
 }) {
   const { t } = useTranslation();
   const s = agent.activity.state;
+  const live = liveStateOf(agent.activity);
+  // GUI-24: com o detalhe do servidor, o rótulo diz o que o agente faz agora (ícone + texto)
+  if (!live.legacy && s !== 'idle' && s !== 'offline')
+    return (
+      <div
+        className={`ay-live ${s}${live.state === 'blocked' ? ' blocked' : ''}`}
+        data-state={s}
+        data-live={live.state}
+      >
+        <span className="ay-av-wrap ay-live-dot">
+          <i className={`ay-st ${liveDot(live)}`} aria-hidden="true" />
+        </span>
+        <LiveLabel live={live} />
+        {taskTitle && <span className="ay-live-task">“{taskTitle}”</span>}
+      </div>
+    );
   return (
     <div className={`ay-live ${s}`} data-state={s}>
       <span className="ay-av-wrap ay-live-dot">
@@ -67,12 +85,7 @@ export function AgentCard({
   onMessage?: ((agentId: string) => void) | undefined;
 }) {
   const { t } = useTranslation();
-  const avState =
-    agent.activity.state === 'working'
-      ? 'running'
-      : agent.activity.state === 'waiting'
-        ? 'waiting'
-        : 'idle';
+  const avState = liveStateOf(agent.activity).avatar;
   const leads = new Set(
     teams.filter((x) => x.leader.id === agent.id).map((x) => x.id),
   );

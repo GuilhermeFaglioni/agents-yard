@@ -18,7 +18,7 @@ export type ToastInput = {
   lead?: ReactNode;
   action?: { label: string; onClick: () => void };
 };
-type ToastItem = ToastInput & { id: number };
+type ToastItem = ToastInput & { id: number; leaving?: boolean };
 type ToastApi = { push: (t: ToastInput) => void };
 
 const noop: ToastApi = { push: () => {} };
@@ -26,6 +26,8 @@ const Ctx = createContext<ToastApi>(noop);
 export const useToast = () => useContext(Ctx);
 
 export const TOAST_MS = 5000;
+/** Saída animada: começa este tanto antes do fim (igual a --ay-dur-exit); o total visível segue TOAST_MS. */
+export const TOAST_EXIT_MS = 160;
 
 /** Toasts no canto inferior direito: somem em 5 s, não bloqueiam (README §5/§7). */
 export function ToastProvider({
@@ -38,10 +40,9 @@ export function ToastProvider({
   const { t } = useTranslation();
   const [items, setItems] = useState<ToastItem[]>([]);
   const next = useRef(0);
-  const timers = useRef(new Map<number, ReturnType<typeof setTimeout>>());
+  const timers = useRef(new Map<number, ReturnType<typeof setTimeout>[]>());
   const dismiss = useCallback((id: number) => {
-    const tm = timers.current.get(id);
-    if (tm) clearTimeout(tm);
+    for (const tm of timers.current.get(id) ?? []) clearTimeout(tm);
     timers.current.delete(id);
     setItems((cur) => cur.filter((x) => x.id !== id));
   }, []);
@@ -49,17 +50,21 @@ export function ToastProvider({
     (input: ToastInput) => {
       const id = ++next.current;
       setItems((cur) => [...cur, { ...input, id }]);
-      timers.current.set(
-        id,
+      const leave = () =>
+        setItems((cur) =>
+          cur.map((x) => (x.id === id ? { ...x, leaving: true } : x)),
+        );
+      timers.current.set(id, [
+        setTimeout(leave, Math.max(0, duration - TOAST_EXIT_MS)),
         setTimeout(() => dismiss(id), duration),
-      );
+      ]);
     },
     [duration, dismiss],
   );
   useEffect(() => {
     const all = timers.current;
     return () => {
-      for (const tm of all.values()) clearTimeout(tm);
+      for (const list of all.values()) for (const tm of list) clearTimeout(tm);
     };
   }, []);
   const api = useMemo(() => ({ push }), [push]);
@@ -68,7 +73,10 @@ export function ToastProvider({
       {children}
       <div className="ay-toasts" role="status" aria-live="polite">
         {items.map((it) => (
-          <div key={it.id} className={`ay-toast ${it.tone ?? 'neutral'}`}>
+          <div
+            key={it.id}
+            className={`ay-toast ${it.tone ?? 'neutral'}${it.leaving ? ' leaving' : ''}`}
+          >
             {it.lead}
             <span>{it.text}</span>
             {it.action && (

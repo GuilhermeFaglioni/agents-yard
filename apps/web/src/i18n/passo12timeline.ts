@@ -1,0 +1,33 @@
+/** Textos do passo 12 · fatia 10 (GUI-25): linha do tempo ao vivo do agente. */
+export const passo12timeline = {
+  'pt-BR': {
+    timelineLabel: 'Linha do tempo do agente',
+    timelineStarting: 'Começando…',
+    timelineShowEarlier_one: 'Mostrar {{count}} passo anterior',
+    timelineShowEarlier_other: 'Mostrar {{count}} passos anteriores',
+    timelineHideEarlier: 'Ocultar passos anteriores',
+    timelineNow: 'Passo {{count}}: {{label}}',
+    tlFile_read: 'Leu',
+    tlFile_write: 'Escreveu',
+    tlFile_edit: 'Editou',
+    tlFile_search: 'Buscou',
+    tlResult: 'Resultado',
+    tlError: 'Erro',
+    runLogTimeline: 'Log da execução',
+  },
+  'en-US': {
+    timelineLabel: 'Agent timeline',
+    timelineStarting: 'Starting…',
+    timelineShowEarlier_one: 'Show {{count}} earlier step',
+    timelineShowEarlier_other: 'Show {{count}} earlier steps',
+    timelineHideEarlier: 'Hide earlier steps',
+    timelineNow: 'Step {{count}}: {{label}}',
+    tlFile_read: 'Read',
+    tlFile_write: 'Wrote',
+    tlFile_edit: 'Edited',
+    tlFile_search: 'Searched',
+    tlResult: 'Result',
+    tlError: 'Error',
+    runLogTimeline: 'Run log',
+  },
+} as const;

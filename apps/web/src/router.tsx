@@ -9,18 +9,24 @@ import {
 import { useTranslation } from 'react-i18next';
 import type { ChatApi } from './chat/api';
 import type { Realtime } from './chat/realtime';
+import { CostsPage } from './costs/CostsPage';
 import { AgentsPage } from './pages/AgentsPage';
 import { AppLayout } from './pages/AppLayout';
 import { ChannelPage } from './pages/ChannelPage';
 import { FilesPage } from './pages/FilesPage';
 import { LoginPage } from './pages/LoginPage';
+import { MyDayPage } from './pages/MyDayPage';
 import { RoutineDetailPage, RoutinesPage } from './pages/RoutinesPage';
 import {
   normalizeSettingsSearch,
   SettingsPage,
   type SettingsSearch,
 } from './pages/SettingsPage';
-import { TasksPage } from './pages/TasksPage';
+import {
+  normalizeTasksSearch,
+  TasksPage,
+  type TasksSearch,
+} from './pages/TasksPage';
 
 export type SessionInfo = { user: { id: string; name: string; email: string } };
 
@@ -94,7 +100,7 @@ const channelRoute = createRoute({
 export type AgentsSearch = {
   tab?: 'agents' | 'teams';
   id?: string;
-  new?: 'agent' | 'team';
+  new?: 'agent' | 'team' | 'template';
 };
 
 const agentsRoute = createRoute({
@@ -105,7 +111,9 @@ const agentsRoute = createRoute({
       ? { tab: search.tab }
       : {}),
     ...(typeof search.id === 'string' && search.id ? { id: search.id } : {}),
-    ...(search.new === 'agent' || search.new === 'team'
+    ...(search.new === 'agent' ||
+    search.new === 'team' ||
+    search.new === 'template'
       ? { new: search.new }
       : {}),
   }),
@@ -123,9 +131,16 @@ const settingsRoute = createRoute({
 const tasksRoute = createRoute({
   getParentRoute: () => appRoute,
   path: '/tasks',
-  validateSearch: (search: Record<string, unknown>): { task?: string } =>
-    typeof search.task === 'string' && search.task ? { task: search.task } : {},
+  validateSearch: (search: Record<string, unknown>): TasksSearch =>
+    normalizeTasksSearch(search),
   component: TasksPage,
+});
+
+/** Passo 12 · 13 (GUI-28): "Meu dia" da pessoa. */
+const myDayRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/my-day',
+  component: MyDayPage,
 });
 
 const routinesRoute = createRoute({
@@ -138,6 +153,12 @@ const routineDetailRoute = createRoute({
   getParentRoute: () => appRoute,
   path: '/routines/$routineId',
   component: RoutineDetailPage,
+});
+
+const costsRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/costs',
+  component: CostsPage,
 });
 
 export type FilesRouteSearch = { root?: string; file?: string };
@@ -160,12 +181,14 @@ export const routeTree = rootRoute.addChildren([
   loginRoute,
   appRoute.addChildren([
     indexRoute,
+    myDayRoute,
     channelRoute,
     agentsRoute,
     tasksRoute,
     routinesRoute,
     routineDetailRoute,
     filesRoute,
+    costsRoute,
     settingsRoute,
   ]),
 ]);

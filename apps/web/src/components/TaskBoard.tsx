@@ -148,6 +148,7 @@ export function TaskBoard({
   isVerifying,
   isWaiting,
   loading = false,
+  emptyHint = false,
 }: {
   tasks: TaskDTO[];
   view: BoardView;
@@ -156,8 +157,23 @@ export function TaskBoard({
   isVerifying: (task: TaskDTO) => boolean;
   isWaiting?: (task: TaskDTO) => boolean;
   loading?: boolean;
+  /** GUI-27: sem filtro ativo; com a lista vazia, explica o que é uma tarefa em vez das colunas vazias. */
+  emptyHint?: boolean;
 }) {
   const { t } = useTranslation();
+  if (emptyHint && !loading && tasks.length === 0)
+    return (
+      <div className="ay-scroll">
+        <div className="ay-state">
+          <div className="big" aria-hidden="true">
+            ✓
+          </div>
+          <h3>{t('tasksEmptyTitle')}</h3>
+          <p>{t('tasksEmptyBody')}</p>
+          <p className="ay-state-how">{t('tasksEmptyHow')}</p>
+        </div>
+      </div>
+    );
   const titles = new Map(tasks.map((x) => [x.id, x.title]));
   const card = (task: TaskDTO) => (
     <BoardCard

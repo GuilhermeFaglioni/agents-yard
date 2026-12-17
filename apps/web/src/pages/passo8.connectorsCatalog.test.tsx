@@ -76,6 +76,7 @@ describe('rotas e abas', () => {
     expect(SETTINGS_TABS).toEqual([
       'appearance',
       'account',
+      'notifications',
       'workspace',
       'skills',
       'connectors',

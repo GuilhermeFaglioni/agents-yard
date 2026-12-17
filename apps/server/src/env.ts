@@ -13,6 +13,11 @@ const envSchema = z.object({
   SEED_PASSWORD: z.string().min(1).optional(),
   DATA_DIR: z.string().min(1).default('./data'),
   EVIDENCE_DIR: z.string().min(1).optional(),
+  // Notificações push (spec passo-12/16): sem as três, o push fica desligado.
+  VAPID_PUBLIC_KEY: z.string().optional(),
+  VAPID_PRIVATE_KEY: z.string().optional(),
+  VAPID_SUBJECT: z.string().optional(),
+  PUSH_EXTRA_HOSTS: z.string().optional(),
 });
 
 export const parseEnv = (input: Record<string, unknown>) => {
@@ -23,3 +28,23 @@ export const parseEnv = (input: Record<string, unknown>) => {
   };
 };
 export const env = parseEnv(Bun.env);
+
+/**
+ * Origens que a API aceita (Better Auth e checagem de `Origin`). `http://localhost:5173` continua por
+ * compatibilidade com o `bun run dev`; `WEB_ORIGIN` acrescenta o web em outra porta ou domínio (E2E, self-host).
+ */
+export function trustedOriginsFor(input: {
+  BETTER_AUTH_URL: string;
+  WEB_ORIGIN?: string | undefined;
+}) {
+  const origins = [input.BETTER_AUTH_URL, 'http://localhost:5173'];
+  const web = input.WEB_ORIGIN?.trim();
+  if (web) {
+    try {
+      origins.push(new URL(web).origin);
+    } catch {
+      console.warn(`WEB_ORIGIN inválida, ignorada: ${web}`);
+    }
+  }
+  return [...new Set(origins)];
+}

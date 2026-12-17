@@ -1,11 +1,27 @@
 import { AgentAvatar } from '@agents-yard/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { getRouteApi, useNavigate } from '@tanstack/react-router';
-import { Mail, MonitorOff, Plus, RotateCw, TriangleAlert } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import {
+  AtSign,
+  Hash,
+  ListChecks,
+  Mail,
+  MonitorOff,
+  Plus,
+  RotateCw,
+  ShieldCheck,
+  TriangleAlert,
+} from 'lucide-react';
+import { useEffect, useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChannelPatch, ChatApi } from '../chat/api';
 import { avatarConfig } from '../chat/avatar';
+import {
+  type HelpTarget,
+  liveDot,
+  liveLabel,
+  liveStateOf,
+} from '../chat/liveState';
 import { offlineAgents } from '../chat/offline';
 import type { Realtime } from '../chat/realtime';
 import type { ChannelDTO, MemberRef } from '../chat/types';
@@ -25,6 +41,7 @@ import {
 import { MembersTab, TaskTab } from '../components/ChannelPanel';
 import { ChannelSettings } from '../components/ChannelSettings';
 import { Composer } from '../components/Composer';
+import { LiveHelpButton, LiveLabel } from '../components/LivePresence';
 import { MessageList } from '../components/MessageList';
 import { PersonAvatar } from '../components/PersonAvatar';
 import { ScreenPanel } from '../components/ScreenPanel';
@@ -114,11 +131,12 @@ export function ChannelEmpty({
   onNewTask: () => void;
 }) {
   const { t } = useTranslation();
+  const howId = useId();
   return (
     <div className="ay-scroll">
       <div className="ay-state">
         <div className="big" aria-hidden="true">
-          #
+          <Hash size={40} />
         </div>
         <h3>{t('channelEmptyTitle', { name })}</h3>
         <p>{t('channelEmptyBody')}</p>
@@ -127,6 +145,23 @@ export function ChannelEmpty({
             {t('taskNew')}
           </Button>
         </div>
+        <h4 className="ay-how-title" id={howId}>
+          {t('channelHowTitle')}
+        </h4>
+        <ul className="ay-how" aria-labelledby={howId}>
+          <li>
+            <AtSign aria-hidden="true" size={16} />
+            {t('channelHowMention')}
+          </li>
+          <li>
+            <ListChecks aria-hidden="true" size={16} />
+            {t('channelHowTask')}
+          </li>
+          <li>
+            <ShieldCheck aria-hidden="true" size={16} />
+            {t('channelHowApproval')}
+          </li>
+        </ul>
       </div>
     </div>
   );
@@ -530,6 +565,24 @@ export function ChannelView({
           ? t('presenceOffline')
           : t('presenceIdle');
   };
+  /** GUI-24: estado vivo do agente; "digitando" só existe aqui, pelos deltas deste canal. */
+  const liveOfAgent = (id: string) => {
+    const activity = (allAgents.data ?? []).find((a) => a.id === id)?.activity;
+    const typing = Object.values(state.runs).some(
+      (r) => r.agentId === id && r.status === 'running' && r.delta.length > 0,
+    );
+    return liveStateOf(activity ?? { state: 'idle' }, { typing });
+  };
+  const openHelp = (help: HelpTarget) => {
+    if (help.kind === 'task') return onOpenTask(help.id);
+    if (help.id === channelId && screenRunId) return openPanelTab('tela');
+    return openChannel(help.id);
+  };
+  const otherLive = other?.kind === 'agent' ? liveOfAgent(other.id) : null;
+  const otherLegacy =
+    !otherLive ||
+    otherLive.legacy ||
+    (otherLive.state === 'idle' && presence[other?.id ?? '']?.dot !== 'idle');
   const openTaskForm = (initial: TaskFormInitial) => setTaskForm(initial);
   const empty =
     state.messages.length === 0 && Object.keys(state.runs).length === 0;
@@ -547,14 +600,22 @@ export function ChannelView({
               <AgentAvatar
                 config={avatarConfig(dmAgent?.avatar ?? null)}
                 seed={other.id}
-                state="idle"
+                state={otherLive?.avatar ?? 'idle'}
                 size={34}
                 label={other.name}
               />
               <i
-                className={`ay-st ${presence[other.id]?.dot ?? 'idle'}`}
+                className={`ay-st ${
+                  otherLegacy || !otherLive
+                    ? (presence[other.id]?.dot ?? 'idle')
+                    : liveDot(otherLive)
+                }`}
                 role="img"
-                aria-label={stateText(other.id)}
+                aria-label={
+                  otherLegacy || !otherLive
+                    ? stateText(other.id)
+                    : liveLabel(t, otherLive)
+                }
               />
             </span>
           ) : (
@@ -565,11 +626,15 @@ export function ChannelView({
             <span className="meta">
               {other.kind === 'agent' ? (
                 <>
-                  <span
-                    className={`ay-dm-state ${presence[other.id]?.dot ?? 'idle'}`}
-                  >
-                    {stateText(other.id)}
-                  </span>
+                  {otherLegacy || !otherLive ? (
+                    <span
+                      className={`ay-dm-state ${presence[other.id]?.dot ?? 'idle'}`}
+                    >
+                      {stateText(other.id)}
+                    </span>
+                  ) : (
+                    <LiveLabel live={otherLive} />
+                  )}
                   {` · ${
                     other.role === 'workspace_bot'
                       ? t('workspaceBot')
@@ -582,6 +647,7 @@ export function ChannelView({
             </span>
           </div>
           <span className="grow" />
+          {otherLive && <LiveHelpButton live={otherLive} onOpen={openHelp} />}
           {other.kind === 'agent' && (
             <Button variant="ghost" onClick={() => openPanelTab('agente')}>
               {t('dmProfile')}
@@ -591,7 +657,7 @@ export function ChannelView({
         </header>
       ) : (
         <header className="ay-chead">
-          <h2>
+          <h2 title={name}>
             <span className="hash" aria-hidden="true">
               #
             </span>{' '}
@@ -606,18 +672,21 @@ export function ChannelView({
                 {people.slice(0, 3).map((p) => (
                   <PersonAvatar key={p.id} id={p.id} name={p.name} small />
                 ))}
-                {agents.slice(0, 4).map((a) => (
-                  <AgentAvatar
-                    key={a.id}
-                    config={avatarConfig(a.avatar)}
-                    seed={a.id}
-                    state="idle"
-                    size={24}
-                    label={a.name}
-                  />
-                ))}
+                {agents.slice(0, 4).map((a) => {
+                  const live = liveOfAgent(a.id);
+                  return (
+                    <AgentAvatar
+                      key={a.id}
+                      config={avatarConfig(a.avatar)}
+                      seed={a.id}
+                      state={live.avatar}
+                      size={24}
+                      label={`${a.name} · ${liveLabel(t, live)}`}
+                    />
+                  );
+                })}
               </div>
-              <span className="meta ay-chead-count">
+              <span className="meta ay-chead-count ay-members">
                 {`${t('memberCount', { count: people.length })} · ${t('agentCount', { count: agents.length })}`}
               </span>
             </>
@@ -893,6 +962,7 @@ export function ChannelView({
               agent={dmAgent}
               tasks={dmTasks.data ?? []}
               onOpenTask={selectTask}
+              onOpenChannel={(id) => openHelp({ kind: 'channel', id })}
             />
           ) : shownTab === 'conversas' && convAgent ? (
             <AgentConversations

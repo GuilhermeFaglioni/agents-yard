@@ -155,6 +155,11 @@
   transition:
     transform var(--ay-dur-fast) var(--ay-ease),
     border-color var(--ay-dur) var(--ay-ease);
+  animation: ay-msg-in var(--ay-dur-enter) var(--ay-ease-out) both;
+}
+/* lista longa: só os 12 primeiros cartões entram com movimento (GUI-23, medição em docs/design/motion.md) */
+.ay-tk:nth-child(n + 13) {
+  animation: none;
 }
 .ay-tk:hover {
   border-color: var(--ay-line-strong);
@@ -558,6 +563,9 @@
 .ay-chk input {
   accent-color: var(--ay-accent);
 }
+.ay-chk input:checked {
+  animation: ay-check var(--ay-dur) var(--ay-ease-out);
+}
 
 /* ===== Agentes e times ===== */
 /* Busca da página de agentes (o input); o .ay-search de Configurações é um wrapper e mora em settings.css */
@@ -613,6 +621,10 @@
   transition:
     transform var(--ay-dur-fast) var(--ay-ease),
     border-color var(--ay-dur) var(--ay-ease);
+  animation: ay-msg-in var(--ay-dur-enter) var(--ay-ease-out) both;
+}
+.ay-ac-wrap:nth-child(n + 13) .ay-ac {
+  animation: none;
 }
 /* Cartão de agente: a foto é um botão à parte (abre a DM); o resto abre o painel */
 .ay-ac-wrap {
@@ -942,6 +954,7 @@ button.ay-mbr {
   height: 2px;
   border-radius: var(--ay-radius-xs);
   background: var(--ay-accent);
+  animation: ay-grow var(--ay-dur-slow) var(--ay-ease-out);
 }
 .ay-stepper button b {
   display: inline-grid;

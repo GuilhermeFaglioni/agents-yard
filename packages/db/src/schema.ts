@@ -15,6 +15,7 @@ import {
   timestamp,
   unique,
   uniqueIndex,
+  vector,
 } from 'drizzle-orm/pg-core';
 
 const createdAt = () =>
@@ -242,6 +243,8 @@ export const agents = pgTable(
     browserProfileResetAt: timestamp('browser_profile_reset_at', {
       withTimezone: true,
     }),
+    monthlyBudgetUsd: numeric('monthly_budget_usd'),
+    budgetAlertPercent: integer('budget_alert_percent').notNull().default(80),
     createdAt: createdAt(),
   },
   (table) => [
@@ -255,6 +258,14 @@ export const agents = pgTable(
       .on(table.orgId)
       .where(sql`${table.role} = 'workspace_bot'`),
     check('agents_handle_check', sql`${table.handle} ~ '^[a-z0-9_]{2,32}$'`),
+    check(
+      'agents_monthly_budget_check',
+      sql`${table.monthlyBudgetUsd} is null or (${table.monthlyBudgetUsd} > 0 and ${table.monthlyBudgetUsd} <= 1000000)`,
+    ),
+    check(
+      'agents_budget_alert_percent_check',
+      sql`${table.budgetAlertPercent} between 1 and 100`,
+    ),
     check(
       'agents_name_check',
       sql`char_length(${table.name}) between 1 and 80`,
@@ -1517,4 +1528,115 @@ export const runHumanHelp = pgTable(
       sql`${table.status} in ('pending', 'resolved', 'cancelled', 'timeout')`,
     ),
   ],
+);
+
+/** Dimensão dos vetores da busca semântica (GUI-31, migração 0046). */
+export const SEMANTIC_DIMENSIONS = 256;
+export const SEMANTIC_SOURCE_KINDS = [
+  'message',
+  'run_summary',
+  'rule',
+  'agent_memory',
+  'team_memory',
+] as const;
+export type SemanticSourceKind = (typeof SEMANTIC_SOURCE_KINDS)[number];
+/** Trechos indexados por significado (docs/specs/passo-12/15-busca-semantica.md). */
+export const semanticChunks = pgTable(
+  'semantic_chunks',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    sourceKind: text('source_kind').$type<SemanticSourceKind>().notNull(),
+    sourceId: text('source_id').notNull(),
+    chunk: integer('chunk').notNull().default(0),
+    channelId: text('channel_id').references(() => channels.id, {
+      onDelete: 'cascade',
+    }),
+    agentId: text('agent_id').references(() => agents.id, {
+      onDelete: 'cascade',
+    }),
+    teamId: text('team_id').references(() => teams.id, {
+      onDelete: 'cascade',
+    }),
+    content: text('content').notNull(),
+    contentHash: text('content_hash').notNull(),
+    embedder: text('embedder').notNull(),
+    embedding: vector('embedding', {
+      dimensions: SEMANTIC_DIMENSIONS,
+    }).notNull(),
+    sourceCreatedAt: timestamp('source_created_at', {
+      withTimezone: true,
+    }).notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    unique('semantic_chunks_source_unique').on(
+      table.embedder,
+      table.sourceKind,
+      table.sourceId,
+      table.chunk,
+    ),
+    index('semantic_chunks_embedding_hnsw').using(
+      'hnsw',
+      table.embedding.op('vector_cosine_ops'),
+    ),
+    index('semantic_chunks_org_kind_idx').on(table.orgId, table.sourceKind),
+    index('semantic_chunks_channel_idx').on(table.channelId),
+    check(
+      'semantic_chunks_kind_check',
+      sql`${table.sourceKind} in ('message', 'run_summary', 'rule', 'agent_memory', 'team_memory')`,
+    ),
+    check('semantic_chunks_chunk_check', sql`${table.chunk} >= 0`),
+    check(
+      'semantic_chunks_content_length_check',
+      sql`char_length(${table.content}) between 1 and 1000`,
+    ),
+  ],
+);
+/** Passo 12 · fatia 16: inscrição de Web Push por dispositivo, com as escolhas do que notificar. */
+export const pushSubscriptions = pgTable(
+  'push_subscriptions',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id),
+    memberId: text('member_id').notNull(),
+    endpoint: text('endpoint').notNull(),
+    p256dh: text('p256dh').notNull(),
+    auth: text('auth').notNull(),
+    locale: text('locale').notNull().default('pt-BR'),
+    notifyApproval: boolean('notify_approval').notNull().default(true),
+    notifyBlocked: boolean('notify_blocked').notNull().default(true),
+    notifyDone: boolean('notify_done').notNull().default(true),
+    showPreview: boolean('show_preview').notNull().default(true),
+    createdAt: createdAt(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    unique('push_subscriptions_endpoint_unique').on(table.endpoint),
+    foreignKey({
+      name: 'push_subscriptions_member_org_fk',
+      columns: [table.memberId, table.orgId],
+      foreignColumns: [members.id, members.orgId],
+    }).onDelete('cascade'),
+    index('push_subscriptions_member_index').on(table.memberId),
+    check(
+      'push_subscriptions_locale_check',
+      sql`${table.locale} in ('pt-BR', 'en-US')`,
+    ),
+  ],
+);
+/** Uma linha por item já notificado (aprovação, pergunta…): evita repetir o push. */
+export const pushDispatches = pgTable(
+  'push_dispatches',
+  {
+    key: text('key').primaryKey(),
+    createdAt: createdAt(),
+  },
+  (table) => [index('push_dispatches_created_at_index').on(table.createdAt)],
 );

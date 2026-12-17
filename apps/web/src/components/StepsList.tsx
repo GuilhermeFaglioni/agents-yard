@@ -19,7 +19,7 @@ import { type StepLine, stepLines } from '../chat/steps';
 import type { StepDTO } from '../chat/types';
 import { Tag } from '../ui/Tag';
 
-const iconFor = (name: string | null) => {
+export const iconFor = (name: string | null) => {
   switch (name) {
     case 'message_sent':
       return Mail;
@@ -111,24 +111,7 @@ export function StepsList({
             <li key={l.seq} className={l.ok === false ? 'bad' : undefined}>
               <Icon size={14} aria-hidden="true" />
               <span className="ay-step-text">
-                {l.kind === 'delegate' && l.agent ? (
-                  t('stepDelegated', { handle: l.agent, task: l.task ?? '' })
-                ) : l.kind === 'message_sent' && l.to ? (
-                  <SentLabel
-                    to={l.to}
-                    channelId={l.targetChannelId ?? null}
-                    onOpen={onOpenChannel}
-                  />
-                ) : l.kind === 'memory_updated' ||
-                  l.kind === 'team_memory_updated' ? (
-                  <MemoryLabel line={l} />
-                ) : l.kind === 'screenshot' ? (
-                  <EvidenceLabel line={l} />
-                ) : l.kind === 'skill_used' ? (
-                  <SkillLabel line={l} />
-                ) : (
-                  l.summary
-                )}
+                <StepLabel line={l} onOpenChannel={onOpenChannel} />
               </span>
               <span className="ay-step-ok">
                 {l.ok === true ? (
@@ -149,6 +132,32 @@ export function StepsList({
       </ul>
     </details>
   );
+}
+
+/** Rótulo de um passo (delegação, envio, memória, captura, skill ou o resumo); usado também na linha do tempo. */
+export function StepLabel({
+  line: l,
+  onOpenChannel,
+}: {
+  line: StepLine;
+  onOpenChannel?: ((channelId: string) => void) | undefined;
+}) {
+  const { t } = useTranslation();
+  if (l.kind === 'delegate' && l.agent)
+    return <>{t('stepDelegated', { handle: l.agent, task: l.task ?? '' })}</>;
+  if (l.kind === 'message_sent' && l.to)
+    return (
+      <SentLabel
+        to={l.to}
+        channelId={l.targetChannelId ?? null}
+        onOpen={onOpenChannel}
+      />
+    );
+  if (l.kind === 'memory_updated' || l.kind === 'team_memory_updated')
+    return <MemoryLabel line={l} />;
+  if (l.kind === 'screenshot') return <EvidenceLabel line={l} />;
+  if (l.kind === 'skill_used') return <SkillLabel line={l} />;
+  return <>{l.summary}</>;
 }
 
 const strOf = (v: unknown) => (typeof v === 'string' ? v : '');

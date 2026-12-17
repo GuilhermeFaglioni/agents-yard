@@ -957,6 +957,9 @@
   margin-top: 3px;
   accent-color: var(--ay-accent);
 }
+.ay-rd input:checked {
+  animation: ay-check var(--ay-dur) var(--ay-ease-out);
+}
 .ay-rd span {
   display: grid;
   gap: 2px;
@@ -1078,4 +1081,36 @@
   .ay-rd {
     transition: none;
   }
+}
+
+/* ----- Notificações (passo-12/16): oferta de instalação, estados e teste. Só tokens --ay-*. ----- */
+.ay-set-pushinstall {
+  margin-bottom: var(--ay-space-4);
+}
+.ay-set-pushp {
+  margin: 0;
+}
+.ay-set-pushp + .ay-set-pushp {
+  margin-top: var(--ay-space-2);
+}
+.ay-set-pushsub {
+  color: var(--ay-fg-muted);
+}
+.ay-set-pushtest {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ay-space-3);
+  margin-top: var(--ay-space-4);
+}
+.ay-set-pushmsg {
+  margin: 0;
+  color: var(--ay-fg-subtle);
+  font-size: var(--ay-text-sm);
+}
+.ay-set-pushmsg.bad {
+  color: var(--ay-danger);
+}
+p.ay-set-pushmsg[role="alert"] {
+  margin-top: var(--ay-space-3);
 }

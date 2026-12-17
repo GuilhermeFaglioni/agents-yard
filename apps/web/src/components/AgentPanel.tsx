@@ -2,11 +2,13 @@ import { AgentAvatar } from '@agents-yard/ui';
 import { CircleCheck, Mail } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { avatarConfig } from '../chat/avatar';
+import { liveStateOf } from '../chat/liveState';
 import type { AgentDTO, TaskDTO } from '../chat/types';
 import { isActive, STATUS_KEY } from '../tasks/model';
 import { Button } from '../ui/Button';
 import { Tag, type TagTone } from '../ui/Tag';
 import { AgentLive } from './AgentCards';
+import { LiveHelpButton } from './LivePresence';
 
 const TONE: Record<TaskDTO['status'], TagTone> = {
   open: 'info',
@@ -54,16 +56,20 @@ export function AgentProfile({
   agent,
   tasks,
   onOpenTask,
+  onOpenChannel,
   onMessage,
 }: {
   agent: AgentDTO;
   /** Tarefas atribuídas ao agente (qualquer estado). */
   tasks: TaskDTO[];
   onOpenTask: (id: string) => void;
+  /** GUI-24: pedido de ajuda que fica no canal da run (agente bloqueado sem tarefa). */
+  onOpenChannel?: ((channelId: string) => void) | undefined;
   /** Mensagem: abre a DM com o agente. */
   onMessage?: ((agentId: string) => void) | undefined;
 }) {
   const { t } = useTranslation();
+  const live = liveStateOf(agent.activity);
   const active = tasks.filter((x) => isActive(x.status));
   const connected = agent.machineId && agent.activity.state !== 'offline';
   return (
@@ -72,13 +78,7 @@ export function AgentProfile({
         <AgentAvatar
           config={avatarConfig(agent.avatar)}
           seed={agent.id}
-          state={
-            agent.activity.state === 'working'
-              ? 'running'
-              : agent.activity.state === 'waiting'
-                ? 'waiting'
-                : 'idle'
-          }
+          state={live.avatar}
           size={68}
           label={agent.name}
         />
@@ -106,6 +106,13 @@ export function AgentProfile({
         </div>
       </div>
       <AgentLive agent={agent} taskTitle={titleOf(tasks, agent)} />
+      <LiveHelpButton
+        live={live}
+        className="ay-live-help"
+        onOpen={(help) =>
+          help.kind === 'task' ? onOpenTask(help.id) : onOpenChannel?.(help.id)
+        }
+      />
       {agent.description && <p className="ay-pdesc">{agent.description}</p>}
       <div className="ay-k">{t('agentBrainTitle')}</div>
       <div className="ay-field-row">

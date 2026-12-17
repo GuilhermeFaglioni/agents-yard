@@ -1,0 +1,235 @@
+/* Passo 12 · 13 (GUI-28): "Meu dia". Só tokens --ay-*; estado sempre com ícone e rótulo. */
+.ay-myday {
+  max-width: 880px;
+  margin: 0 auto;
+  padding: var(--ay-space-4) clamp(16px, 4vw, 32px) var(--ay-space-8);
+  display: grid;
+  gap: var(--ay-space-6);
+  align-content: start;
+}
+.ay-myday-sun {
+  color: var(--ay-fg-subtle);
+}
+.ay-myday-scope {
+  display: flex;
+  gap: var(--ay-space-1);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.ay-myday-lead {
+  margin: 0;
+  max-width: var(--ay-measure);
+  color: var(--ay-fg-muted);
+}
+.ay-myday-sec {
+  display: grid;
+  gap: var(--ay-space-3);
+}
+.ay-myday-hrow {
+  display: flex;
+  align-items: baseline;
+  gap: var(--ay-space-2);
+}
+.ay-myday-h {
+  margin: 0;
+  font-size: var(--ay-text-md);
+  font-weight: 650;
+}
+.ay-myday-count {
+  padding: 0 var(--ay-space-2);
+  border-radius: var(--ay-radius-pill);
+  background: var(--ay-signal);
+  color: var(--ay-signal-fg);
+  font-size: var(--ay-text-xs);
+  font-weight: 650;
+}
+.ay-myday-list,
+.ay-myday-goals,
+.ay-myday-deliv {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--ay-space-3);
+}
+.ay-myday-item {
+  display: grid;
+  gap: var(--ay-space-2);
+}
+.ay-myday-meta {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ay-space-1);
+  color: var(--ay-fg-muted);
+  font-size: var(--ay-text-sm);
+  font-weight: 600;
+}
+.ay-myday-sub {
+  color: var(--ay-fg-subtle);
+  font-size: var(--ay-text-xs);
+  font-weight: 500;
+}
+.ay-myday-card {
+  display: grid;
+  gap: var(--ay-space-2);
+  padding: var(--ay-space-4);
+  border: 1px solid var(--ay-line);
+  border-radius: var(--ay-radius-lg);
+  background: var(--ay-surface);
+}
+.ay-myday-card[data-tone="danger"] .ay-myday-meta {
+  color: var(--ay-danger);
+}
+.ay-myday-title {
+  margin: 0;
+  font-weight: 650;
+}
+.ay-myday-body {
+  margin: 0;
+  max-width: var(--ay-measure);
+}
+.ay-myday-answer {
+  display: grid;
+  gap: var(--ay-space-2);
+}
+.ay-myday-answer .ay-field {
+  font-size: max(16px, var(--ay-text-base));
+  resize: vertical;
+}
+.ay-myday-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ay-space-2);
+}
+.ay-myday-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ay-space-1);
+  min-height: var(--ay-target);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ay-accent-text);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+.ay-myday-link.sm {
+  font-size: var(--ay-text-sm);
+}
+.ay-myday-link:hover {
+  text-decoration: underline;
+}
+.ay-myday-link:focus-visible,
+.ay-myday-scope .ay-btn:focus-visible {
+  outline: 2px solid var(--ay-accent);
+  outline-offset: 2px;
+  border-radius: var(--ay-radius-xs);
+}
+.ay-myday-empty {
+  display: flex;
+  gap: var(--ay-space-3);
+  align-items: flex-start;
+  padding: var(--ay-space-4);
+  border: 1px solid var(--ay-line);
+  border-radius: var(--ay-radius-lg);
+  background: var(--ay-ok-soft);
+  color: var(--ay-fg);
+}
+.ay-myday-empty > svg {
+  flex: none;
+  color: var(--ay-ok);
+}
+.ay-myday-empty p,
+.ay-myday-quiet p {
+  margin: 0;
+}
+.ay-myday-note {
+  color: var(--ay-fg-muted);
+}
+.ay-myday-empty-t {
+  font-weight: 650;
+}
+.ay-myday-quiet {
+  margin: 0;
+  padding: var(--ay-space-3) 0;
+  color: var(--ay-fg-muted);
+}
+.ay-myday-goal {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: var(--ay-space-2) var(--ay-space-3);
+  padding: var(--ay-space-3) var(--ay-space-4);
+  border: 1px solid var(--ay-line);
+  border-radius: var(--ay-radius-md);
+  background: var(--ay-surface);
+}
+.ay-myday-goal-t {
+  margin: 0;
+  font-weight: 600;
+}
+.ay-myday-risk {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ay-space-1);
+}
+.ay-myday-pct {
+  font-family: var(--ay-font-mono);
+  font-size: var(--ay-text-sm);
+  font-variant-numeric: tabular-nums;
+  color: var(--ay-fg-muted);
+}
+.ay-myday-goal .ay-myday-link {
+  grid-column: 1 / -1;
+  justify-self: start;
+}
+.ay-myday-deliv li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ay-space-2);
+}
+.ay-myday-deliv li > svg {
+  color: var(--ay-ok);
+}
+.ay-myday-error {
+  display: grid;
+  gap: var(--ay-space-2);
+  justify-items: start;
+  padding: var(--ay-space-4);
+  border: 1px solid var(--ay-line);
+  border-radius: var(--ay-radius-lg);
+  background: var(--ay-danger-soft);
+}
+.ay-myday-error p {
+  margin: 0;
+}
+.ay-myday-skel {
+  display: grid;
+  gap: var(--ay-space-3);
+}
+.ay-myday-skel span {
+  height: 72px;
+  border-radius: var(--ay-radius-lg);
+  background: var(--ay-surface-2);
+}
+@media (max-width: 767px) {
+  .ay-myday-goal {
+    grid-template-columns: 1fr auto;
+  }
+  .ay-myday-pct {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ay-myday .ay-line-fill,
+  .ay-myday .ay-line-here {
+    transition: none;
+  }
+}

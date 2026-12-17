@@ -123,7 +123,7 @@
   animation: ay-vbob 3.2s ease-in-out infinite;
 }
 .ay-vbob.ay-slow {
-  animation-duration: 6s;
+  animation: ay-vbob 6s ease-in-out infinite;
 }
 .ay-vblink {
   transform-box: fill-box;

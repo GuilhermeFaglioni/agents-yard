@@ -23,6 +23,7 @@ import {
   TeamSkillsTab,
 } from '../components/AgentTabs7';
 import { AvatarModal } from '../components/AvatarModal';
+import { FirstUseGuide } from '../components/FirstUseGuide';
 import { NewAgentModal } from '../components/NewAgentModal';
 import { NewTeamModal } from '../components/NewTeamModal';
 import {
@@ -30,7 +31,9 @@ import {
   TeamMembersTab,
   TeamOverview,
 } from '../components/TeamPanel';
+import { TemplatePickerModal } from '../components/TemplatePickerModal';
 import { cliToolsKey } from '../connections/cache';
+import type { TemplateDraft } from '../onboarding/templates';
 import {
   PanelToggle,
   SidePanel,
@@ -124,6 +127,8 @@ export function AgentsPage() {
         })
       }
       onOpenTask={(task) => void navigate({ to: '/tasks', search: { task } })}
+      onOpenTasks={() => void navigate({ to: '/tasks' })}
+      onOpenChannels={() => void navigate({ to: '/' })}
       onManageSkills={() =>
         void navigate({ to: '/settings', search: { tab: 'skills' } })
       }
@@ -179,6 +184,8 @@ export function AgentsView({
   onClearSelection,
   onNewHandled,
   onOpenTask,
+  onOpenTasks,
+  onOpenChannels,
   onManageSkills,
   onManageConnections,
   onOpenTeamFiles,
@@ -194,8 +201,8 @@ export function AgentsView({
   memberId?: string | undefined;
   tab: AgentsTab;
   selectedId?: string | undefined;
-  /** `?new=agent|team` (atalho "+" da lateral): abre o modal ao entrar. */
-  newKind?: 'agent' | 'team' | undefined;
+  /** `?new=agent|team|template` (atalho "+" da lateral, guia): abre o modal ao entrar. */
+  newKind?: 'agent' | 'team' | 'template' | undefined;
   onTab: (tab: AgentsTab) => void;
   onSelect: (id: string) => void;
   /** Tira o `id` da URL (ex.: o item selecionado foi apagado). */
@@ -207,6 +214,10 @@ export function AgentsView({
   onMessage?: ((agentId: string) => void) | undefined;
   onOpenChannel?: ((channelId: string) => void) | undefined;
   onOpenTask: (id: string) => void;
+  /** Guia de primeiro uso (GUI-27): "Ver tarefas". */
+  onOpenTasks?: (() => void) | undefined;
+  /** Guia de primeiro uso (GUI-27): "Abrir um canal" (a raiz leva ao primeiro canal). */
+  onOpenChannels?: (() => void) | undefined;
   /** "Gerenciar skills" nas abas Skills: leva a `/settings?tab=skills`. */
   onManageSkills?: (() => void) | undefined;
   /** Leva a Configurações → MCPs/CLIs (conexões do agente). */
@@ -221,7 +232,9 @@ export function AgentsView({
   const [agentTab, setAgentTab] = usePanelTab('agent', AGENT_TABS, 'profile');
   const [teamTab, setTeamTab] = usePanelTab('team', TEAM_TABS, 'overview');
   const [q, setQ] = useState('');
-  const [creating, setCreating] = useState<'agent' | 'team' | null>(null);
+  const [creating, setCreating] = useState<
+    'agent' | 'team' | 'template' | null
+  >(null);
   const [editingAvatar, setEditingAvatar] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [busyDelete, setBusyDelete] = useState(false);
@@ -313,6 +326,42 @@ export function AgentsView({
     select(agent.id);
   };
 
+  /** GUI-27: cria pelas rotas existentes (agente, depois regras e objetivos); só o agente rejeita. */
+  const createFromTemplate = async (draft: TemplateDraft) => {
+    const agent = await api.createAgent(orgId, {
+      name: draft.name,
+      handle: draft.handle,
+      description: draft.description,
+      instructions: draft.instructions,
+      model: null,
+      effort: null,
+      tools: draft.tools,
+    });
+    applyTeamEvent(qc, orgId, { type: 'agent.updated', agent });
+    let failed = 0;
+    for (const text of draft.rules)
+      try {
+        await api.createRule(orgId, agent.id, text);
+      } catch {
+        failed++;
+      }
+    for (const text of draft.goals)
+      try {
+        await api.createGoal(orgId, agent.id, text);
+      } catch {
+        failed++;
+      }
+    toast.push(
+      failed > 0
+        ? {
+            tone: 'bad',
+            text: t('tplPartial', { handle: agent.handle, count: failed }),
+          }
+        : { tone: 'ok', text: t('tplCreated', { handle: agent.handle }) },
+    );
+    select(agent.id);
+  };
+
   const saveAgent = async (input: AgentPatch) => {
     if (!agent) return;
     setAgentError(null);
@@ -382,6 +431,11 @@ export function AgentsView({
           value={q}
           onChange={(e) => setQ(e.target.value)}
         />
+        {isOwner && tab === 'agents' && (
+          <Button onClick={() => setCreating('template')}>
+            {t('tplOpen')}
+          </Button>
+        )}
         {isOwner && (
           <Button
             variant="primary"
@@ -396,6 +450,20 @@ export function AgentsView({
 
       <div className="ay-scroll">
         <div className="ay-pagein" key={tab}>
+          {tab === 'agents' &&
+            agents.isSuccess &&
+            tasks.isSuccess &&
+            allTasks.length === 0 && (
+              <FirstUseGuide
+                key={orgId}
+                orgId={orgId}
+                hasAgents={allAgents.some((a) => a.role === 'agent')}
+                isOwner={isOwner}
+                onChooseTemplate={() => setCreating('template')}
+                onOpenChannels={onOpenChannels}
+                onOpenTasks={onOpenTasks}
+              />
+            )}
           {agents.isError || teams.isError ? (
             <div className="ay-state err" role="alert">
               <div className="big" aria-hidden="true">
@@ -423,14 +491,19 @@ export function AgentsView({
                   @
                 </div>
                 <h3>{t('agentsEmptyTitle')}</h3>
-                <p>{t('agentsEmptyBody')}</p>
+                <p>
+                  {t(isOwner ? 'agentsEmptyTemplateBody' : 'agentsEmptyBody')}
+                </p>
                 {isOwner && (
                   <div className="act">
                     <Button
                       variant="primary"
-                      onClick={() => setCreating('agent')}
+                      onClick={() => setCreating('template')}
                     >
-                      <Plus size={14} aria-hidden="true" /> {t('agentCardNew')}
+                      <Plus size={14} aria-hidden="true" /> {t('tplOpen')}
+                    </Button>{' '}
+                    <Button onClick={() => setCreating('agent')}>
+                      {t('tplBlank')}
                     </Button>
                   </div>
                 )}
@@ -554,6 +627,7 @@ export function AgentsView({
                     x.assignee.kind === 'agent' && x.assignee.id === agent.id,
                 )}
                 onOpenTask={onOpenTask}
+                onOpenChannel={onOpenChannel}
                 onMessage={onMessage}
               />
               <AgentFollowUpSection
@@ -746,6 +820,14 @@ export function AgentsView({
         <NewAgentModal
           teams={allTeams.map(({ id, name }) => ({ id, name }))}
           onSubmit={createAgent}
+          onClose={() => setCreating(null)}
+        />
+      )}
+      {isOwner && creating === 'template' && (
+        <TemplatePickerModal
+          takenHandles={allAgents.map((a) => a.handle)}
+          onSubmit={createFromTemplate}
+          onBlank={() => setCreating('agent')}
           onClose={() => setCreating(null)}
         />
       )}
