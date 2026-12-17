@@ -1,7 +1,14 @@
 import { AgentAvatar } from '@agents-yard/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { getRouteApi, useNavigate } from '@tanstack/react-router';
-import { MonitorOff } from 'lucide-react';
+import {
+  Hash,
+  Mail,
+  MonitorOff,
+  Plus,
+  RotateCw,
+  TriangleAlert,
+} from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChannelPatch, ChatApi } from '../chat/api';
@@ -118,7 +125,7 @@ export function ChannelEmpty({
     <div className="ay-scroll">
       <div className="ay-state">
         <div className="big" aria-hidden="true">
-          #
+          <Hash size={40} />
         </div>
         <h3>{t('channelEmptyTitle', { name })}</h3>
         <p>{t('channelEmptyBody')}</p>
@@ -138,7 +145,7 @@ export function DmEmpty({ who }: { who: MemberRef }) {
     <div className="ay-scroll">
       <div className="ay-state">
         <div className="big" aria-hidden="true">
-          ✉
+          <Mail size={40} />
         </div>
         <h3>{t('dmEmptyTitle', { name: who.name })}</h3>
         <p>
@@ -157,12 +164,14 @@ export function ChannelError({ onRetry }: { onRetry: () => void }) {
     <div className="ay-scroll">
       <div className="ay-state err" role="alert">
         <div className="big" aria-hidden="true">
-          ⚠
+          <TriangleAlert size={40} />
         </div>
         <h3>{t('channelErrorTitle')}</h3>
         <p>{t('channelErrorBody')}</p>
         <div className="act">
-          <Button onClick={onRetry}>↻ {t('retry')}</Button>
+          <Button onClick={onRetry}>
+            <RotateCw size={16} aria-hidden="true" /> {t('retry')}
+          </Button>
         </div>
       </div>
     </div>
@@ -589,7 +598,7 @@ export function ChannelView({
         </header>
       ) : (
         <header className="ay-chead">
-          <h2>
+          <h2 title={name}>
             <span className="hash" aria-hidden="true">
               #
             </span>{' '}
@@ -615,14 +624,14 @@ export function ChannelView({
                   />
                 ))}
               </div>
-              <span className="meta">
+              <span className="meta ay-members">
                 {`${t('memberCount', { count: people.length })} · ${t('agentCount', { count: agents.length })}`}
               </span>
             </>
           )}
           <span className="grow" />
           <Button variant="primary" onClick={() => openTaskForm({})}>
-            <span aria-hidden="true">＋</span> {t('taskNew')}
+            <Plus size={16} aria-hidden="true" /> {t('taskNew')}
           </Button>
           <PanelToggle />
         </header>

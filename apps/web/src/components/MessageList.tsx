@@ -1,8 +1,10 @@
 import { AgentAvatar } from '@agents-yard/ui';
+import { BellOff, Ellipsis } from 'lucide-react';
 import {
   Fragment,
   type ReactNode,
   useCallback,
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -65,19 +67,38 @@ function Avatar({ row, size = 40 }: { row: ListRow; size?: number }) {
   );
 }
 
-/** Menu "⋯" da mensagem (hover/foco da linha; acessível por teclado). Só mensagens reais. */
+/**
+ * Menu de ações da mensagem (hover/foco da linha; acessível por teclado). Só mensagens reais.
+ * Passo 12 · 07 (A6): abre com foco no primeiro item; Escape devolve o foco ao botão; clicar fora fecha.
+ */
 function MessageMenu({ onMakeTask }: { onMakeTask: () => void }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
+  const wrap = useRef<HTMLSpanElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const first = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    first.current?.focus();
+    const outside = (e: MouseEvent) => {
+      if (!wrap.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener('mousedown', outside);
+    return () => document.removeEventListener('mousedown', outside);
+  }, [open]);
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: Escape fecha o menu aberto
     <span
+      ref={wrap}
       className="ay-msg-menu"
       onKeyDown={(e) => {
-        if (e.key === 'Escape') setOpen(false);
+        if (e.key !== 'Escape' || !open) return;
+        setOpen(false);
+        trigger.current?.focus();
       }}
     >
       <button
+        ref={trigger}
         type="button"
         className="ay-btn ghost sm ay-msg-action"
         aria-label={t('messageActions')}
@@ -85,11 +106,12 @@ function MessageMenu({ onMakeTask }: { onMakeTask: () => void }) {
         aria-expanded={open}
         onClick={() => setOpen(!open)}
       >
-        ⋯
+        <Ellipsis size={16} aria-hidden="true" />
       </button>
       {open && (
         <div role="menu" aria-label={t('messageActions')}>
           <button
+            ref={first}
             type="button"
             role="menuitem"
             className="ay-btn ghost sm"
@@ -143,11 +165,14 @@ type Actions = {
   onOpenMcpSettings?: (() => void) | undefined;
   /** Passo 12 · 04: reexecuta a run falha; sem ele o cartão não mostra o botão. */
   onRetryRun?: ((runId: string) => Promise<unknown>) | undefined;
-  /** Passo 12 · 04: busca o erro e os passos de erro da run falha ("Ver log"). */
+  /** Passo 12 · 04: busca o erro e os passos de erro da run falha ("Ver o que aconteceu"). */
   onLoadRunLog?: ((runId: string) => Promise<RunLogDTO>) | undefined;
 };
 
-/** Passo 12 · 04: "Tentar de novo" e "Ver log" no cartão de run falha. */
+/**
+ * Passo 12 · 04: "Tentar de novo" e "Ver o que aconteceu" no cartão de run falha.
+ * Passo 12 · 07 (A4, A5): falhas viram alerta; os detalhes abrem e fecham (`aria-expanded`).
+ */
 function RunFailureActions({
   runId,
   onRetry,
@@ -159,16 +184,35 @@ function RunFailureActions({
 }) {
   const { t } = useTranslation();
   const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(false);
   const [log, setLog] = useState<RunLogDTO | null>(null);
+  const [failed, setFailed] = useState<'retry' | 'log' | null>(null);
   const retry = async () => {
     setBusy(true);
+    setFailed(null);
     try {
       await onRetry(runId);
+    } catch {
+      setFailed('retry');
     } finally {
       setBusy(false);
     }
   };
-  const showLog = async () => setLog(await onLoadLog(runId));
+  const toggleLog = async () => {
+    if (log) {
+      setLog(null);
+      return;
+    }
+    setLoading(true);
+    setFailed(null);
+    try {
+      setLog(await onLoadLog(runId));
+    } catch {
+      setFailed('log');
+    } finally {
+      setLoading(false);
+    }
+  };
   const lines = log?.steps.length
     ? log.steps
     : log?.errorMessage
@@ -179,9 +223,19 @@ function RunFailureActions({
       <button type="button" disabled={busy} onClick={() => void retry()}>
         {t('runRetry')}
       </button>
-      <button type="button" onClick={() => void showLog()}>
-        {t('runLog')}
+      <button
+        type="button"
+        disabled={loading}
+        aria-expanded={!!log}
+        onClick={() => void toggleLog()}
+      >
+        {t(log ? 'runLogHide' : 'runLog')}
       </button>
+      {failed && (
+        <p className="ay-run-failed" role="alert">
+          {t(failed === 'retry' ? 'runRetryFailed' : 'runLogFailed')}
+        </p>
+      )}
       {log && (
         <ul className="ay-run-log">
           {lines.length === 0 && !log.transcript?.length ? (
@@ -271,7 +325,7 @@ function Row({
         }
         const silentLine = row.silent && (
           <div className="ay-strip ay-silent" role="note">
-            <span aria-hidden="true">🔕</span> {t('followUpSilentLine')}
+            <BellOff size={14} aria-hidden="true" /> {t('followUpSilentLine')}
           </div>
         );
         if (row.activity)
