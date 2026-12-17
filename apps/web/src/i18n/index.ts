@@ -11,6 +11,7 @@ import { passo9routines } from './passo9routines';
 import { passo9timezone } from './passo9timezone';
 import { passo10 } from './passo10';
 import { passo11 } from './passo11';
+import { passo12palette } from './passo12palette';
 import { passo12timeline } from './passo12timeline';
 import { passo12presenca } from './passo12presenca';
 import { passo716 } from './passo716';
@@ -35,6 +36,7 @@ void i18n.init({
         ...passo9['pt-BR'],
         ...passo10['pt-BR'],
         ...passo11['pt-BR'],
+        ...passo12palette['pt-BR'],
         ...passo12timeline['pt-BR'],
         ...passo12presenca['pt-BR'],
         ...passo9routines['pt-BR'],
@@ -328,6 +330,7 @@ void i18n.init({
         ...passo9['en-US'],
         ...passo10['en-US'],
         ...passo11['en-US'],
+        ...passo12palette['en-US'],
         ...passo12timeline['en-US'],
         ...passo12presenca['en-US'],
         ...passo9routines['en-US'],

@@ -69,6 +69,12 @@ import type { createAuth } from './auth';
 import type { FileOperation } from './machines/hub';
 import { MachineFileError } from './machines/hub';
 import { registerScreenRoutes, type ScreenRouteDeps } from './screen-routes';
+import {
+  SEARCH_DEFAULT_LIMIT,
+  pendingApprovalsFor,
+  SEARCH_MAX_LIMIT,
+  searchOrg,
+} from './search';
 import type { EventBus, EventReference } from './realtime/events';
 import { decryptSecret, encryptSecret, secretNames } from './secrets';
 import { importSkillDirectory, importSkillZip } from './skills/import';
@@ -1508,6 +1514,23 @@ export function createApp({
     const member = await requireOrg(orgId, session.user.id);
     const channels = await engine.listChannels(orgId, member.id);
     return c.json({ channels });
+  });
+  // Busca global da paleta ⌘K (docs/specs/passo-12/11-paleta-de-comandos.md, R1–R3).
+  app.get('/api/orgs/:orgId/search', async (c) => {
+    const orgId = c.req.param('orgId');
+    const member = await requireOrg(orgId, c.get('session').user.id);
+    const requested = Number(c.req.query('limit') ?? SEARCH_DEFAULT_LIMIT);
+    const limit = Number.isInteger(requested)
+      ? Math.min(SEARCH_MAX_LIMIT, Math.max(1, requested))
+      : SEARCH_DEFAULT_LIMIT;
+    return c.json(
+      await searchOrg(db, {
+        orgId,
+        memberId: member.id,
+        query: c.req.query('q') ?? '',
+        limit,
+      }),
+    );
   });
   app.post('/api/orgs/:orgId/dms', async (c) => {
     const orgId = c.req.param('orgId');
@@ -2974,6 +2997,12 @@ export function createApp({
       approvals,
       questions,
     });
+  });
+  // Pedidos pendentes para a paleta ⌘K (docs/specs/passo-12/11-paleta-de-comandos.md, R4).
+  app.get('/api/orgs/:orgId/approvals/pending', async (c) => {
+    const orgId = c.req.param('orgId');
+    const member = await requireOrg(orgId, c.get('session').user.id);
+    return c.json({ approvals: await pendingApprovalsFor(db, { orgId, member }) });
   });
   app.post('/api/orgs/:orgId/approvals/:approvalId/decision', async (c) => {
     if (!engine.gateway)
