@@ -150,9 +150,10 @@ Movimento informa estado e nunca decora. Sem sequência de entrada de página.
 | `--ay-dur-fast` | 100ms | hover, pressionar |
 | `--ay-dur` | 160ms | troca de estado (cor, borda) |
 | `--ay-dur-slow` | 240ms | marcador, cartão, lateral recolhendo |
-| `--ay-dur-enter` | 320ms | mensagem nova |
+| `--ay-dur-enter` | 240ms | mensagem nova, cartão novo |
+| `--ay-dur-exit` | 160ms | saída (toast); curva `--ay-ease-in` |
 
-Momento autoral único: o **marcador da linha** desliza até a parada atual quando o progresso muda e o sinal de risco "acende" uma vez ao aparecer. Sem overshoot nem quique. `prefers-reduced-motion: reduce` zera todas as durações e as animações (o estado continua legível pelo ícone e pelo rótulo).
+Momento autoral único: o **marcador da linha** desliza até a parada atual quando o progresso muda e o sinal de risco "acende" uma vez ao aparecer. Sem overshoot nem quique. `prefers-reduced-motion: reduce` zera todas as durações e as animações (o estado continua legível pelo ícone e pelo rótulo). Sistema completo, medição e exceções em `docs/design/motion.md`.
 
 ## Components
 

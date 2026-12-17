@@ -1,5 +1,6 @@
 import { createFakeFiles } from '../files/fakeFiles';
 import { ApiError, type ChatApi } from './api';
+import { createFakeMyDay } from './fakeMyDay';
 import { createFakePasso7 } from './fakePasso7';
 import { createFakePasso8 } from './fakePasso8';
 import { createFakePasso9 } from './fakePasso9';
@@ -214,13 +215,16 @@ export function createFakeChat(
     retryRun: async (_orgId, runId) => ({
       run: { id: runId, status: 'queued' },
     }),
-    runLog: async () => ({ errorCode: null, errorMessage: null, steps: [] }),
+    runLog: async () => ({ errorCode: null, errorMessage: null, steps: [], transcript: [] }),
+    search: async () => ({ messages: [], tasks: [], agents: [] }),
+    pendingApprovals: async () => [],
     ...ws.api,
     ...createFakePasso7(ws).api,
     ...createFakePasso8(ws, emit, opts).api,
     ...createFakePasso9().api,
     ...createFakePasso10().api,
     ...createFakePasso11().api,
+    ...createFakeMyDay().api,
     ...createFakeFiles().api,
     createChannel: async (_o, input) => {
       const c = {

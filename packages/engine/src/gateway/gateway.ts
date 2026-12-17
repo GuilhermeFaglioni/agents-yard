@@ -19,6 +19,12 @@ import { isRecordsTool, type RecordsToolName, runRecordsTool } from '../records'
 import { isGoalTool, runAgentGoalTool } from '../agent-goals';
 import { RECALL_TOOL_NAME, runRecallTool } from '../semantic';
 import {
+  extractHosts,
+  textField,
+  unmentionedHosts,
+  unmentionedWarning,
+} from './url-guard';
+import {
   approveTask,
   completeTask,
   createTask,
@@ -1448,6 +1454,50 @@ export function createToolGateway(deps: {
     }
   }
 
+  /** Fontes do texto da pessoa para a guarda de URL (passo 11 · 05, R2). */
+  async function personTexts(
+    tx: Tx,
+    run: {
+      triggerMessageId: string | null;
+      taskId: string | null;
+      channelId: string | null;
+    },
+  ): Promise<string[]> {
+    const texts: string[] = [];
+    if (run.triggerMessageId) {
+      const [trigger] = await tx
+        .select({ body: schema.messages.body })
+        .from(schema.messages)
+        .where(eq(schema.messages.id, run.triggerMessageId));
+      if (trigger) texts.push(trigger.body);
+    }
+    if (run.taskId) {
+      const [task] = await tx
+        .select({
+          title: schema.tasks.title,
+          description: schema.tasks.description,
+        })
+        .from(schema.tasks)
+        .where(eq(schema.tasks.id, run.taskId));
+      if (task) texts.push(task.title, task.description);
+    }
+    if (run.channelId) {
+      const recent = await tx
+        .select({ body: schema.messages.body })
+        .from(schema.messages)
+        .where(
+          and(
+            eq(schema.messages.channelId, run.channelId),
+            eq(schema.messages.authorKind, 'member'),
+          ),
+        )
+        .orderBy(desc(schema.messages.createdAt))
+        .limit(20);
+      texts.push(...recent.map((m) => m.body));
+    }
+    return texts;
+  }
+
   async function pendingCount(tx: Tx, ctx: TurnCtx) {
     const steps = await tx
       .select({
@@ -1711,6 +1761,15 @@ export function createToolGateway(deps: {
         };
       if ((await pendingCount(tx, ctx)) >= 3)
         return { status: 'limit' as const };
+      const urlWarning =
+        tool === 'Bash'
+          ? unmentionedWarning(
+              unmentionedHosts(
+                extractHosts(textField(input, 'command')),
+                await personTexts(tx, run),
+              ),
+            )
+          : null;
       const id = newId();
       const [approval] = await tx
         .insert(schema.approvals)
@@ -1726,8 +1785,10 @@ export function createToolGateway(deps: {
           title: evaluation.title,
           detail: evaluation.detail,
           directory: isAbsolute(workdir) ? workdir : null,
-          reason: evaluation.message,
-          risk: tool === 'Bash' ? 'high' : 'medium',
+          reason: urlWarning
+            ? `${urlWarning} ${evaluation.message}`
+            : evaluation.message,
+          risk: tool === 'Bash' || urlWarning ? 'high' : 'medium',
           expiresAt: new Date(clock().getTime() + DAY),
         })
         .returning();
@@ -3748,7 +3809,12 @@ export function createToolGateway(deps: {
       );
     if (!run || run.reason === 'verify')
       return { content: 'A execução não permite atualizar objetivos.', isError: true };
-    return runAgentGoalTool(db, { orgId: ctx.orgId, agentId: ctx.agentId }, name, input);
+    const result = await runAgentGoalTool(db, { orgId: ctx.orgId, agentId: ctx.agentId }, name, input);
+    if (!result.isError) {
+      const goalId = (input as { goalId: string }).goalId;
+      await events.publish({ type: 'agent.goal.updated', orgId: ctx.orgId, agentId: ctx.agentId, goalId });
+    }
+    return result;
   }
 
   async function callRecall(ctx: TurnCtx, input: unknown) {
@@ -4689,6 +4755,15 @@ export function createToolGateway(deps: {
       }
       if ((await pendingCount(tx, ctx)) >= 3)
         return { status: 'limit' as const };
+      const navWarning =
+        tool === 'browser_navigate'
+          ? unmentionedWarning(
+              unmentionedHosts(
+                [textField(normalized.input, 'domain')].filter(Boolean),
+                await personTexts(tx, run),
+              ),
+            )
+          : null;
       const id = newId();
       const [approval] = await tx
         .insert(schema.approvals)
@@ -4698,6 +4773,7 @@ export function createToolGateway(deps: {
           runId: ctx.runId,
           agentId: ctx.agentId,
           channelId: ctx.channelId,
+          ...(navWarning ? { reason: navWarning, risk: 'high' } : {}),
           toolName: tool,
           input: normalized.input,
           actionHash: hash,

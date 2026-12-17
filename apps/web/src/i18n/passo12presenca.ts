@@ -1,0 +1,33 @@
+/** Textos do passo 12 · fatia 9 (GUI-24): presença viva dos agentes. */
+export const passo12presenca = {
+  'pt-BR': {
+    live_idle: 'disponível',
+    live_queued: 'na fila',
+    live_thinking: 'pensando…',
+    live_typing: 'digitando…',
+    live_tool: 'usando {{tool}}',
+    live_toolAny: 'usando uma ferramenta',
+    live_approval: 'esperando sua aprovação',
+    live_question: 'esperando sua resposta',
+    live_agents: 'esperando outros agentes',
+    live_blocked: 'bloqueado · precisa de ajuda',
+    live_offline: 'offline',
+    liveOpenHelp: 'Ver pedido de ajuda',
+    liveOpenHelpOf: 'Ver o pedido de ajuda de {{name}}',
+  },
+  'en-US': {
+    live_idle: 'available',
+    live_queued: 'queued',
+    live_thinking: 'thinking…',
+    live_typing: 'typing…',
+    live_tool: 'using {{tool}}',
+    live_toolAny: 'using a tool',
+    live_approval: 'waiting for your approval',
+    live_question: 'waiting for your answer',
+    live_agents: 'waiting for other agents',
+    live_blocked: 'blocked · needs help',
+    live_offline: 'offline',
+    liveOpenHelp: 'See help request',
+    liveOpenHelpOf: "See {{name}}'s help request",
+  },
+};

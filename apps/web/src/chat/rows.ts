@@ -410,7 +410,13 @@ export function buildRows(
         ? agentStateFor(run.status, run.delta.length > 0, state.flash[runId])
         : { state: 'idle' as AgentState, queued: false };
       // bloco anterior à retomada: estático (a mãe já não anima ali; quem trabalha é a continuação)
-      const avatarState: AgentState = isHead ? 'idle' : liveState;
+      // GUI-24: pedido de ajuda (waiting_human) aparece como bloqueado na mensagem
+      const helpNeeded = !isHead && run?.status === 'waiting_human';
+      const avatarState: AgentState = isHead
+        ? 'idle'
+        : helpNeeded
+          ? 'blocked'
+          : liveState;
       const queued = isHead ? false : liveQueued;
       const errorText = isHead
         ? undefined
@@ -450,7 +456,11 @@ export function buildRows(
           key: seg.cont ? `run:${runId}:cont` : `run:${runId}`,
           message,
           avatarState,
-          statusKey: queued ? 'queued' : statusKeyFor(avatarState),
+          statusKey: queued
+            ? 'queued'
+            : helpNeeded
+              ? 'live_blocked'
+              : statusKeyFor(avatarState),
           errorText,
           live: active && !isHead,
           runId,

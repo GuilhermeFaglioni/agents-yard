@@ -243,6 +243,8 @@ export const agents = pgTable(
     browserProfileResetAt: timestamp('browser_profile_reset_at', {
       withTimezone: true,
     }),
+    monthlyBudgetUsd: numeric('monthly_budget_usd'),
+    budgetAlertPercent: integer('budget_alert_percent').notNull().default(80),
     createdAt: createdAt(),
   },
   (table) => [
@@ -256,6 +258,14 @@ export const agents = pgTable(
       .on(table.orgId)
       .where(sql`${table.role} = 'workspace_bot'`),
     check('agents_handle_check', sql`${table.handle} ~ '^[a-z0-9_]{2,32}$'`),
+    check(
+      'agents_monthly_budget_check',
+      sql`${table.monthlyBudgetUsd} is null or (${table.monthlyBudgetUsd} > 0 and ${table.monthlyBudgetUsd} <= 1000000)`,
+    ),
+    check(
+      'agents_budget_alert_percent_check',
+      sql`${table.budgetAlertPercent} between 1 and 100`,
+    ),
     check(
       'agents_name_check',
       sql`char_length(${table.name}) between 1 and 80`,

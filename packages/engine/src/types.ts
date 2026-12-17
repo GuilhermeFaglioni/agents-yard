@@ -82,6 +82,25 @@ export const TOOL_NAMES = [
   'WebSearch',
 ] as const;
 export type ToolName = (typeof TOOL_NAMES)[number];
+/** GUI-24: o que o agente está fazendo agora (detalhe opcional para clientes antigos). */
+export type AgentActivityDetail =
+  | 'queued'
+  | 'thinking'
+  | 'tool'
+  | 'approval'
+  | 'question'
+  | 'agents'
+  | 'blocked';
+export type AgentActivity = {
+  state: 'idle' | 'working' | 'waiting' | 'offline';
+  runId?: string;
+  taskId?: string;
+  detail?: AgentActivityDetail;
+  /** Nome da ferramenta aberta (só com `detail: 'tool'`). */
+  tool?: string;
+  /** Canal da run que pede ajuda (só com `detail: 'blocked'`). */
+  channelId?: string;
+};
 export type AgentDTO = {
   id: string;
   ownerMemberId: string | null;
@@ -103,11 +122,7 @@ export type AgentDTO = {
   machineId: string | null;
   createdAt: string;
   teams: { id: string; name: string }[];
-  activity: {
-    state: 'idle' | 'working' | 'waiting' | 'offline';
-    runId?: string;
-    taskId?: string;
-  };
+  activity: AgentActivity;
   openTasks: number;
   /** Passo 8: ids dos MCPs e CLIs vinculados (somente ids, nunca segredos). */
   mcpServerIds: string[];
@@ -271,6 +286,12 @@ export type EngineEvent =
       orgId: string;
       agentId: string;
       ruleId: string;
+    }
+  | {
+      type: 'agent.goal.updated';
+      orgId: string;
+      agentId: string;
+      goalId: string;
     }
   | { type: 'mcp_oauth.updated'; orgId: string; mcpServerId: string }
   | {
