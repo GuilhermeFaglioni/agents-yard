@@ -35,6 +35,13 @@ const EMBED_BATCH = 64;
 export const SEMANTIC_MIN_SCORE = 0.12;
 const SNIPPET_MAX = 240;
 
+/** O embedder não conseguiu gerar o vetor da consulta (provedor fora do ar, resposta inválida). */
+export class SemanticEmbedderError extends Error {
+  constructor(readonly causeError: unknown) {
+    super('embeddings_unavailable');
+  }
+}
+
 export type SemanticViewer =
   | { kind: 'member'; memberId: string }
   | { kind: 'agent'; agentId: string; channelId: string | null };
@@ -500,7 +507,12 @@ export async function semanticSearch(
       });
     }
   }
-  const [vector] = await embedder.embed([input.query]);
+  let vector: number[] | undefined;
+  try {
+    [vector] = await embedder.embed([input.query]);
+  } catch (error) {
+    throw new SemanticEmbedderError(error);
+  }
   if (!vector) return [];
   const literal = `[${vector.join(',')}]`;
   const kinds = input.kinds?.length

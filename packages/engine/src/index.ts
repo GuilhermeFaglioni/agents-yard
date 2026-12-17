@@ -370,6 +370,7 @@ export {
   runRecallTool,
   SEMANTIC_KINDS,
   SEMANTIC_MIN_SCORE,
+  SemanticEmbedderError,
   type SemanticResult,
   type SemanticSourceKind,
   type SemanticViewer,
