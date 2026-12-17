@@ -1,3 +1,9 @@
+import type {
+  BudgetInput,
+  BudgetSettingsDTO,
+  CostPeriod,
+  CostReportDTO,
+} from '../costs/types';
 import type { BrowserDesktopDTO, ScreenSessionDTO } from '../screen/types';
 import type {
   AgentDmDTO,
@@ -573,6 +579,14 @@ export interface ChatApi {
     to: string,
   ): Promise<void>;
   deleteFile(orgId: string, root: FileRoot, path: string): Promise<void>;
+  /** Passo 12 · 14: custo dos agentes visíveis (opcional até o servidor entregar). 400 `invalid_range`. */
+  costs?(orgId: string, period: CostPeriod): Promise<CostReportDTO>;
+  /** Passo 12 · 14: orçamento mensal do agente; 403 `not_agent_owner`, 400 `invalid_budget`. */
+  setAgentBudget?(
+    orgId: string,
+    agentId: string,
+    input: BudgetInput,
+  ): Promise<BudgetSettingsDTO>;
 }
 
 const rootQuery = (r: FileRoot) =>
@@ -1191,5 +1205,14 @@ export const fetchApi: ChatApi = {
       `/api/orgs/${orgId}/files?${filesQuery(root, path)}`,
       send('DELETE'),
     );
-  },
+  },  costs: (orgId, period) =>
+    getJson(`/api/orgs/${orgId}/costs?period=${encodeURIComponent(period)}`),
+  setAgentBudget: async (orgId, agentId, input) =>
+    unwrap<BudgetSettingsDTO>(
+      await getJson(
+        `/api/orgs/${orgId}/agents/${agentId}/budget`,
+        send('PATCH', input),
+      ),
+      'budget',
+    ),
 };
