@@ -30,15 +30,61 @@ describe('GUI-25 · modelo da linha do tempo', () => {
         summary: 'mcp__github__search_issues bug',
       }),
       // fora de ordem: o resultado de b chega antes do de a
-      s({ seq: 6, kind: 'tool_result', toolUseId: 'b', ok: true, summary: '120 linhas' }),
-      s({ seq: 7, kind: 'tool_result', toolUseId: 'a', ok: false, summary: '3 fail' }),
+      s({
+        seq: 6,
+        kind: 'tool_result',
+        toolUseId: 'b',
+        ok: true,
+        summary: '120 linhas',
+      }),
+      s({
+        seq: 7,
+        kind: 'tool_result',
+        toolUseId: 'a',
+        ok: false,
+        summary: '3 fail',
+      }),
     ]);
     expect(items).toEqual([
-      { key: 'step:1', kind: 'command', command: 'bun test', ok: false, result: '3 fail' },
-      { key: 'step:2', kind: 'file', action: 'read', path: 'src/app.ts', ok: true, result: '120 linhas' },
-      { key: 'step:3', kind: 'file', action: 'edit', path: 'src/app.ts', ok: null, result: null },
-      { key: 'step:4', kind: 'file', action: 'search', path: 'TODO', ok: null, result: null },
-      { key: 'step:5', kind: 'tool', name: 'search_issues', input: 'bug', ok: null, result: null },
+      {
+        key: 'step:1',
+        kind: 'command',
+        command: 'bun test',
+        ok: false,
+        result: '3 fail',
+      },
+      {
+        key: 'step:2',
+        kind: 'file',
+        action: 'read',
+        path: 'src/app.ts',
+        ok: true,
+        result: '120 linhas',
+      },
+      {
+        key: 'step:3',
+        kind: 'file',
+        action: 'edit',
+        path: 'src/app.ts',
+        ok: null,
+        result: null,
+      },
+      {
+        key: 'step:4',
+        kind: 'file',
+        action: 'search',
+        path: 'TODO',
+        ok: null,
+        result: null,
+      },
+      {
+        key: 'step:5',
+        kind: 'tool',
+        name: 'search_issues',
+        input: 'bug',
+        ok: null,
+        result: null,
+      },
     ]);
   });
 
@@ -46,7 +92,14 @@ describe('GUI-25 · modelo da linha do tempo', () => {
     const items = timelineFromSteps([
       s({ seq: 1, name: 'Write', summary: 'Write notas.md' }),
       s({ seq: 2, kind: 'tool_result', ok: true, summary: 'ok' }),
-      s({ seq: 3, kind: 'delegate', name: null, summary: 'Delegou a @ana: revisar', agent: 'ana', task: 'revisar' }),
+      s({
+        seq: 3,
+        kind: 'delegate',
+        name: null,
+        summary: 'Delegou a @ana: revisar',
+        agent: 'ana',
+        task: 'revisar',
+      }),
       s({ seq: 4, kind: 'final', name: null, summary: 'Pronto', ok: true }),
     ]);
     expect(items[0]).toEqual({
@@ -65,7 +118,9 @@ describe('GUI-25 · modelo da linha do tempo', () => {
   const failed: RunLogDTO = {
     errorCode: 'timeout',
     errorMessage: 'demorou demais',
-    steps: [{ seq: 9, code: 'timeout', message: 'demorou demais', retryable: true }],
+    steps: [
+      { seq: 9, code: 'timeout', message: 'demorou demais', retryable: true },
+    ],
   };
 
   it('A2: com transcript, o log vira texto e ferramentas do turno seguidos dos erros', () => {
@@ -91,21 +146,47 @@ describe('GUI-25 · modelo da linha do tempo', () => {
       [s({ seq: 1, toolUseId: 'a', name: 'Read', summary: 'Read x' })],
     );
     expect(items.map((i) => i.kind)).toEqual(['text', 'command', 'error']);
-    expect(items[0]).toMatchObject({ kind: 'text', text: 'Vou rodar os testes.' });
-    expect(items[1]).toMatchObject({ command: 'bun test', ok: false, result: '3 fail' });
-    expect(items[2]).toMatchObject({ code: 'timeout', message: 'demorou demais' });
+    expect(items[0]).toMatchObject({
+      kind: 'text',
+      text: 'Vou rodar os testes.',
+    });
+    expect(items[1]).toMatchObject({
+      command: 'bun test',
+      ok: false,
+      result: '3 fail',
+    });
+    expect(items[2]).toMatchObject({
+      code: 'timeout',
+      message: 'demorou demais',
+    });
   });
 
   it('A2: sem transcript usa os passos do canal; sem passos de erro, um erro com a mensagem da run', () => {
     const steps = [
       s({ seq: 1, toolUseId: 'a', name: 'Bash', summary: 'Bash: ls' }),
-      s({ seq: 2, kind: 'tool_result', toolUseId: 'a', ok: true, summary: 'README.md' }),
+      s({
+        seq: 2,
+        kind: 'tool_result',
+        toolUseId: 'a',
+        ok: true,
+        summary: 'README.md',
+      }),
     ];
-    expect(timelineFromLog(failed, steps).map((i) => i.kind)).toEqual(['command', 'error']);
+    expect(timelineFromLog(failed, steps).map((i) => i.kind)).toEqual([
+      'command',
+      'error',
+    ]);
     const only = timelineFromLog({ ...failed, steps: [] }, []);
     expect(only).toEqual([
-      { key: 'error:run', kind: 'error', code: 'timeout', message: 'demorou demais' },
+      {
+        key: 'error:run',
+        kind: 'error',
+        code: 'timeout',
+        message: 'demorou demais',
+      },
     ]);
-    expect(timelineFromLog({ errorCode: null, errorMessage: null, steps: [] }, [])).toEqual([]);
+    expect(
+      timelineFromLog({ errorCode: null, errorMessage: null, steps: [] }, []),
+    ).toEqual([]);
   });
 });
