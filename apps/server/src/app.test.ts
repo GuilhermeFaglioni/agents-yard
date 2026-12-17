@@ -1741,6 +1741,29 @@ describe('server API', () => {
     const gone = await app.request(`${base}/${goal.id}`, { method: 'DELETE', headers: headers(owner.cookie) });
     expect(gone.status).toBe(204);
   });
+  it('GUI-29 A5: criar, editar e apagar objetivo publicam agent.goal.updated com o goalId', async () => {
+    const { db, app, eventBus } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, owner.user.id, { agent: true });
+    const [agent] = await db.select().from(schema.agents).where(eq(schema.agents.orgId, orgId));
+    if (!agent) throw new Error('fixture agent not found');
+    const published: Array<Record<string, unknown>> = [];
+    await eventBus.subscribe((event) => {
+      published.push(event as Record<string, unknown>);
+    });
+    const base = `/api/orgs/${orgId}/agents/${agent.id}/goals`;
+    const headers = { cookie: owner.cookie, origin: 'http://localhost:3000', 'content-type': 'application/json' };
+    const created = await app.request(base, { method: 'POST', headers, body: JSON.stringify({ text: 'Meta' }) });
+    const goal = ((await created.json()) as { goal: { id: string } }).goal;
+    await app.request(`${base}/${goal.id}`, { method: 'PATCH', headers, body: JSON.stringify({ progress: 30 }) });
+    await app.request(`${base}/${goal.id}`, { method: 'DELETE', headers: { cookie: owner.cookie, origin: 'http://localhost:3000' } });
+    const goalEvents = published.filter((e) => e.type === 'agent.goal.updated');
+    expect(goalEvents).toEqual([
+      { type: 'agent.goal.updated', orgId, agentId: agent.id, goalId: goal.id },
+      { type: 'agent.goal.updated', orgId, agentId: agent.id, goalId: goal.id },
+      { type: 'agent.goal.updated', orgId, agentId: agent.id, goalId: goal.id },
+    ]);
+  });
   it('GUI-34: DELETE de objetivo e de regra do agente aceita requisição sem corpo nem content-type (como o web envia)', async () => {
     const { db, app } = await fixture();
     const owner = await createTestSession(db);

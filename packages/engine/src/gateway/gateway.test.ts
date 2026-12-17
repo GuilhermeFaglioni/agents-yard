@@ -3949,6 +3949,33 @@ it('yolo does not apply to verify runs', async () => {
   } finally { await f.close(); }
 });
 
+it('GUI-29 A1: update_goal válido publica agent.goal.updated; inválido não publica', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f);
+    const published: unknown[] = [];
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish: (event) => void published.push(event) },
+    });
+    const goal = await addAgentGoal(f.db, f.orgId, f.yardieId, 'Zerar a fila');
+    await gateway.call(ctx, { name: 'update_goal', input: { goalId: goal.id, progress: 150 } });
+    expect(published.filter((e) => (e as { type: string }).type === 'agent.goal.updated')).toEqual([]);
+
+    const result = await gateway.call(ctx, { name: 'update_goal', input: { goalId: goal.id, progress: 60 } });
+    expect(result).toMatchObject({ isError: false });
+    expect(published).toContainEqual({
+      type: 'agent.goal.updated',
+      orgId: f.orgId,
+      agentId: f.yardieId,
+      goalId: goal.id,
+    });
+  } finally {
+    await f.close();
+  }
+});
+
 it('A4 (fatia 2): update_goal é anunciada fora de verify e grava o progresso do objetivo', async () => {
   const f = await createEngineFixture();
   try {
