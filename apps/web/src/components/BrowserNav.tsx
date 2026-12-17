@@ -1,3 +1,4 @@
+import { ArrowLeft, ArrowRight, RotateCw } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ScreenInput, ScreenTab } from '../screen/types';
@@ -111,7 +112,7 @@ export function BrowserNav({
           disabled={off}
           onClick={() => nav('back')}
         >
-          ←
+          <ArrowLeft size={16} aria-hidden="true" />
         </button>
         <button
           type="button"
@@ -120,7 +121,7 @@ export function BrowserNav({
           disabled={off}
           onClick={() => nav('forward')}
         >
-          →
+          <ArrowRight size={16} aria-hidden="true" />
         </button>
         <button
           type="button"
@@ -129,7 +130,7 @@ export function BrowserNav({
           disabled={off}
           onClick={() => nav('reload')}
         >
-          ↻
+          <RotateCw size={16} aria-hidden="true" />
         </button>
         <input
           className={`ay-addr-in${bad ? ' bad' : ''}`}

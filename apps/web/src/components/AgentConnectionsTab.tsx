@@ -1,4 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Plug, SquareTerminal, TriangleAlert } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChatApi } from '../chat/api';
@@ -23,7 +24,7 @@ function ConnRow({
   tags,
   onToggle,
 }: {
-  icon: string;
+  icon: React.ReactNode;
   name: string;
   on: boolean;
   locked: boolean;
@@ -144,7 +145,7 @@ export function AgentConnectionsTab({
     return (
       <div className="ay-skills-empty" data-testid="connections-empty">
         <div className="ay-skills-empty-ill" aria-hidden="true">
-          🔌
+          <Plug size={30} aria-hidden="true" />
         </div>
         <h4>{t('connEmptyTitle')}</h4>
         <p>{t('connEmptyBody')}</p>
@@ -181,7 +182,8 @@ export function AgentConnectionsTab({
       )}
       {bashOff && (
         <div className="ay-strip warn" role="note">
-          <span aria-hidden="true">⚠</span> <span>{t('connBashOff')}</span>{' '}
+          <TriangleAlert size={14} aria-hidden="true" />{' '}
+          <span>{t('connBashOff')}</span>{' '}
           <button
             type="button"
             className="ay-lnk"
@@ -205,7 +207,7 @@ export function AgentConnectionsTab({
         return (
           <ConnRow
             key={m.id}
-            icon="🔌"
+            icon={<Plug size={16} aria-hidden="true" />}
             name={m.name}
             on={linked}
             locked={locked}
@@ -270,7 +272,7 @@ export function AgentConnectionsTab({
         return (
           <ConnRow
             key={c.id}
-            icon="›_"
+            icon={<SquareTerminal size={16} aria-hidden="true" />}
             name={c.name}
             on={linked}
             locked={locked}

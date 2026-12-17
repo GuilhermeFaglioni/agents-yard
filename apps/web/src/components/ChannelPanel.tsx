@@ -1,5 +1,6 @@
 import { AgentAvatar } from '@agents-yard/ui';
 import { useQuery } from '@tanstack/react-query';
+import { Check, Circle, Mail, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { ChannelAgent, ChatApi } from '../chat/api';
 import { avatarConfig } from '../chat/avatar';
@@ -68,7 +69,7 @@ export function TaskTab({
       </div>
       <div className="ay-mem">
         <span className="ay-ver-dot" aria-hidden="true">
-          ✓
+          <Check size={14} aria-hidden="true" />
         </span>
         <span>
           {current.verifier.name}
@@ -82,11 +83,13 @@ export function TaskTab({
         <div className="ay-crit-row" key={c.id} data-verdict={c.verdict}>
           <div className={`ay-crit${c.verdict === 'passed' ? ' d' : ''}`}>
             <span aria-hidden="true">
-              {c.verdict === 'passed'
-                ? '✓'
-                : c.verdict === 'failed'
-                  ? '✗'
-                  : '○'}
+              {c.verdict === 'passed' ? (
+                <Check size={14} aria-hidden="true" />
+              ) : c.verdict === 'failed' ? (
+                <X size={14} aria-hidden="true" />
+              ) : (
+                <Circle size={14} aria-hidden="true" />
+              )}
             </span>
             {c.text}
           </div>
@@ -190,7 +193,7 @@ export function MembersTab({
   );
 }
 
-/** Botão secundário "✉ Mensagem" das listas de membros (alvo ≥ 28px). */
+/** Botão secundário "Mensagem" (ícone de envelope) das listas de membros (alvo ≥ 28px). */
 function MessageButton({
   name,
   onClick,
@@ -201,7 +204,7 @@ function MessageButton({
   const { t } = useTranslation();
   return (
     <Button size="sm" aria-label={t('dmMessageTo', { name })} onClick={onClick}>
-      <span aria-hidden="true">✉</span> {t('dmMessage')}
+      <Mail size={14} aria-hidden="true" /> {t('dmMessage')}
     </Button>
   );
 }

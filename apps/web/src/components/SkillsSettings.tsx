@@ -1,4 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Plus, Sparkles, Upload, X } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChatApi, SkillFileRef } from '../chat/api';
@@ -409,13 +410,13 @@ export function NewSkillModal({
                   aria-label={t('skillFileRemove', { name: f.name })}
                   onClick={() => setFiles(files.filter((x) => x !== f))}
                 >
-                  ✕
+                  <X size={14} aria-hidden="true" />
                 </button>
               </div>
             ))}
             <div className="ay-form-actions">
               <label className="ay-btn ghost sm">
-                ⭱ {t('skillAttachFile')}
+                <Upload size={14} aria-hidden="true" /> {t('skillAttachFile')}
                 <input
                   type="file"
                   hidden
@@ -601,7 +602,7 @@ function SkillEditor({
                   )
               }
             >
-              ✕
+              <X size={14} aria-hidden="true" />
             </button>
           )}
         </div>
@@ -613,7 +614,7 @@ function SkillEditor({
       ))}
       {!readOnly && (
         <label className="ay-btn ghost sm">
-          ⭱ {t('skillAttachFile')}
+          <Upload size={14} aria-hidden="true" /> {t('skillAttachFile')}
           <input
             type="file"
             hidden
@@ -664,13 +665,13 @@ export function SkillsEmpty({
   return (
     <div className="ay-skills-empty" data-testid="skills-empty">
       <div className="ay-skills-empty-ill" aria-hidden="true">
-        ✦
+        <Sparkles size={30} aria-hidden="true" />
       </div>
       <h4>{t('skillsEmptyTitle')}</h4>
       <p>{t('skillsEmptyBody')}</p>
       {isOwner ? (
         <Button variant="primary" onClick={onCreate}>
-          {`＋ ${t('skillsCreateFirst')}`}
+          <Plus size={14} aria-hidden="true" /> {t('skillsCreateFirst')}
         </Button>
       ) : (
         <p className="ay-panel-hint">{t('skillsEmptyAskOwner')}</p>
@@ -679,7 +680,7 @@ export function SkillsEmpty({
   );
 }
 
-/** Configurações → Skills: tabela com escopo, "＋ Nova skill" em modal e edição em painel sobreposto. */
+/** Configurações → Skills: tabela com escopo, "Nova skill" em modal e edição em painel sobreposto. */
 export function SkillsSection({
   api,
   orgId,
@@ -722,7 +723,7 @@ export function SkillsSection({
         action={
           showAction && (
             <Button variant="primary" onClick={() => setCreating(true)}>
-              {`＋ ${t('skillNew')}`}
+              <Plus size={14} aria-hidden="true" /> {t('skillNew')}
             </Button>
           )
         }
@@ -757,7 +758,7 @@ export function SkillsSection({
                 onOpen={() => setPicked(s.id)}
               >
                 <NameCell
-                  icon="✦"
+                  icon={<Sparkles size={16} aria-hidden="true" />}
                   title={<code>{s.name}</code>}
                   sub={s.whenToUse}
                 />

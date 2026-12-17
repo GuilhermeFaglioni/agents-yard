@@ -1,5 +1,14 @@
 import { AgentAvatar } from '@agents-yard/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  FileText,
+  FolderOpen,
+  Plus,
+  PowerOff,
+  RotateCw,
+  TriangleAlert,
+  Upload,
+} from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError, type ChatApi } from '../chat/api';
@@ -267,7 +276,7 @@ export function FilesView({
       <header className="ay-chead">
         <h2>
           <span className="hash" aria-hidden="true">
-            🗂
+            <FolderOpen size={16} aria-hidden="true" />
           </span>{' '}
           {t('filesTitle')}
         </h2>
@@ -279,14 +288,14 @@ export function FilesView({
         </span>
         <span className="grow" />
         <Button disabled={disabled} onClick={() => setModal('folder')}>
-          <span aria-hidden="true">＋</span> {t('filesNewFolder')}
+          <Plus size={14} aria-hidden="true" /> {t('filesNewFolder')}
         </Button>
         <Button
           variant="primary"
           disabled={disabled}
           onClick={() => setModal('upload')}
         >
-          <span aria-hidden="true">⭱</span> {t('filesUpload')}
+          <Upload size={14} aria-hidden="true" /> {t('filesUpload')}
         </Button>
         <PanelToggle />
       </header>
@@ -340,7 +349,7 @@ export function FilesView({
         <div className="ay-scroll">
           <div className="ay-state">
             <div className="big" aria-hidden="true">
-              🗂
+              <FolderOpen size={30} aria-hidden="true" />
             </div>
             <h3>{t('filesEmptyTitle')}</h3>
             <p>{t('filesNoScope')}</p>
@@ -350,13 +359,13 @@ export function FilesView({
         <div className="ay-scroll">
           <div className="ay-state">
             <div className="big" aria-hidden="true">
-              ⏻
+              <PowerOff size={30} aria-hidden="true" />
             </div>
             <h3>{t('filesOfflineTitle')}</h3>
             <p>{t('filesOfflineBody')}</p>
             <div className="act">
               <Button onClick={() => void rootDir.refetch()}>
-                ↻ {t('retry')}
+                <RotateCw size={14} aria-hidden="true" /> {t('retry')}
               </Button>
             </div>
           </div>
@@ -365,13 +374,13 @@ export function FilesView({
         <div className="ay-scroll">
           <div className="ay-state err" role="alert">
             <div className="big" aria-hidden="true">
-              ⚠
+              <TriangleAlert size={30} aria-hidden="true" />
             </div>
             <h3>{t('filesErrorTitle')}</h3>
             <p>{t('filesErrorBody')}</p>
             <div className="act">
               <Button onClick={() => void rootDir.refetch()}>
-                ↻ {t('retry')}
+                <RotateCw size={14} aria-hidden="true" /> {t('retry')}
               </Button>
             </div>
           </div>
@@ -389,16 +398,16 @@ export function FilesView({
         <div className="ay-scroll">
           <div className="ay-state">
             <div className="big" aria-hidden="true">
-              🗂
+              <FolderOpen size={30} aria-hidden="true" />
             </div>
             <h3>{t('filesEmptyTitle')}</h3>
             <p>{t('filesEmptyBody')}</p>
             <div className="act">
               <Button onClick={() => setModal('upload')}>
-                ⭱ {t('filesUpload')}
+                <Upload size={14} aria-hidden="true" /> {t('filesUpload')}
               </Button>
               <Button variant="ghost" onClick={() => setModal('folder')}>
-                ＋ {t('filesNewFolder')}
+                <Plus size={14} aria-hidden="true" /> {t('filesNewFolder')}
               </Button>
             </div>
           </div>
@@ -452,7 +461,7 @@ export function FilesView({
         ) : (
           <div className="ay-state ay-fs-pick">
             <div className="big" aria-hidden="true">
-              📄
+              <FileText size={30} aria-hidden="true" />
             </div>
             <h3>{t('filesPickFile')}</h3>
             <p>{t('filesPickFileBody')}</p>

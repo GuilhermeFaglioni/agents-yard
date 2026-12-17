@@ -230,7 +230,7 @@ export const passo8 = {
     teamDevOwnerOnly:
       'Só o dono do workspace altera o repositório e as instruções. Você vê, mas não altera.',
     teamOpenFiles: 'Ver arquivos do time',
-    teamKindDevChip: '⎇ {{branch}}',
+    teamKindDevChip: '{{branch}}',
     teamCardEnvShared: 'ambiente compartilhado',
     teamCardWorktrees_one: '{{count}} worktree',
     teamCardWorktrees_other: '{{count}} worktrees',
@@ -461,7 +461,7 @@ export const passo8 = {
     teamDevOwnerOnly:
       'Only the workspace owner changes the repository and instructions. You can see them but not change them.',
     teamOpenFiles: 'See team files',
-    teamKindDevChip: '⎇ {{branch}}',
+    teamKindDevChip: '{{branch}}',
     teamCardEnvShared: 'shared environment',
     teamCardWorktrees_one: '{{count}} worktree',
     teamCardWorktrees_other: '{{count}} worktrees',

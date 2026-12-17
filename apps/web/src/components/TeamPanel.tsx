@@ -1,4 +1,13 @@
 import { AgentAvatar } from '@agents-yard/ui';
+import {
+  CircleCheck,
+  FolderOpen,
+  GitBranch,
+  Plus,
+  Puzzle,
+  TriangleAlert,
+  X,
+} from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { avatarConfig } from '../chat/avatar';
@@ -96,7 +105,7 @@ export function TeamOverview({
           {worktrees.length > 0 ? (
             worktrees.map((w) => (
               <div className="ay-wt" key={w.taskId}>
-                <span aria-hidden="true">⎇</span>
+                <GitBranch size={14} aria-hidden="true" />
                 <div>
                   <b className="mono">{w.branch}</b>
                   <small>{w.title}</small>
@@ -112,7 +121,8 @@ export function TeamOverview({
         <>
           <div className="ay-k">{t('teamEnvironmentTitle')}</div>
           <div className="ay-strip">
-            <span aria-hidden="true">🧩</span> <span>{t('teamEnvShared')}</span>
+            <Puzzle size={14} aria-hidden="true" />{' '}
+            <span>{t('teamEnvShared')}</span>
           </div>
         </>
       )}
@@ -133,7 +143,9 @@ export function TeamOverview({
             className="ay-mbr"
             onClick={() => onOpenTask(task.id)}
           >
-            <span className="st-t">✓ {task.title}</span>
+            <span className="st-t">
+              <CircleCheck size={14} aria-hidden="true" /> {task.title}
+            </span>
             <Tag tone={task.status === 'blocked' ? 'danger' : 'info'}>
               {t(STATUS_KEY[task.status])}
             </Tag>
@@ -145,7 +157,7 @@ export function TeamOverview({
       {onOpenFiles && (
         <p>
           <Button variant="secondary" onClick={() => onOpenFiles(team.id)}>
-            🗂 {t('teamOpenFiles')}
+            <FolderOpen size={14} aria-hidden="true" /> {t('teamOpenFiles')}
           </Button>
         </p>
       )}
@@ -202,7 +214,7 @@ export function TeamMembersTab({
               disabled={lead}
               onClick={() => void onRemove(m.id)}
             >
-              ✕
+              <X size={14} aria-hidden="true" />
             </button>
           </div>
         );
@@ -233,7 +245,7 @@ export function TeamMembersTab({
               }
             }}
           >
-            {t('teamMemberAdd')}
+            <Plus size={14} aria-hidden="true" /> {t('teamMemberAdd')}
           </Button>
         </div>
       ) : (
@@ -404,7 +416,7 @@ export function TeamConfigTab({
             <small className="ay-hint-inline">{t('teamRepoHint')}</small>
             {repoChanged && (
               <div className="ay-strip warn" role="note">
-                <span aria-hidden="true">⚠</span>{' '}
+                <TriangleAlert size={14} aria-hidden="true" />{' '}
                 <span>{t('teamRepoChangeWarn')}</span>
               </div>
             )}

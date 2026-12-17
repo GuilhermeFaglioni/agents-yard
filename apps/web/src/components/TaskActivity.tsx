@@ -1,5 +1,6 @@
 import { AgentAvatar } from '@agents-yard/ui';
 import { useQuery } from '@tanstack/react-query';
+import { Hourglass } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { ChannelAgent, ChatApi } from '../chat/api';
 import { avatarConfig } from '../chat/avatar';
@@ -83,6 +84,11 @@ export function TaskActivity({
                       className={`ay-activity-role ${r.status === 'failed' ? 'bad' : ''}`}
                       data-role={roleOfRun(r)}
                     >
+                      {roleOfRun(r) === 'verifying' && (
+                        <>
+                          <Hourglass size={12} aria-hidden="true" />{' '}
+                        </>
+                      )}
                       {t(`taskRole_${roleOfRun(r)}`)}
                     </span>
                     <time dateTime={r.updatedAt}>{hhmm(r.updatedAt)}</time>

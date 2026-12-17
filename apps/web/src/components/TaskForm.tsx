@@ -1,3 +1,4 @@
+import { Plus } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -488,7 +489,7 @@ export function TaskForm({
             setSubtasks([...subtasks, { title: '', assignee: '' }])
           }
         >
-          {t('taskSubtaskAddRow')}
+          <Plus size={14} aria-hidden="true" /> {t('taskSubtaskAddRow')}
         </button>
       </fieldset>
     </>

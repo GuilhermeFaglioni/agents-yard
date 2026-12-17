@@ -1,4 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { ChevronDown, ChevronRight, LockKeyhole, Plus, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError, type ChatApi } from '../chat/api';
@@ -155,7 +156,7 @@ function SecretRows({
             }
             onClick={() => onChange(rows.filter((x) => x.id !== r.id))}
           >
-            ✕
+            <X size={14} aria-hidden="true" />
           </button>
         </div>
       ))}
@@ -164,7 +165,9 @@ function SecretRows({
           variant="ghost"
           size="sm"
           onClick={() => onChange([...rows, newRow()])}
-        >{`＋ ${t('secretAdd')}`}</Button>
+        >
+          <Plus size={14} aria-hidden="true" /> {t('secretAdd')}
+        </Button>
       </div>
       {invalid && (
         <small className="ay-error" role="alert">
@@ -255,7 +258,11 @@ function McpAdvanced({
         aria-expanded={advanced}
         onClick={() => setAdvanced(!advanced)}
       >
-        <span aria-hidden="true">{advanced ? '▾' : '▸'}</span>{' '}
+        {advanced ? (
+          <ChevronDown size={14} aria-hidden="true" />
+        ) : (
+          <ChevronRight size={14} aria-hidden="true" />
+        )}{' '}
         {t('mcpAdvanced')}
       </button>
       {advanced && (
@@ -446,7 +453,7 @@ function McpFields({
           {draft.auth === 'oauth' && (
             <div className="ay-stack-form">
               <div className="ay-strip info" role="note">
-                🔐 {t('mcpOauthInfo')}
+                <LockKeyhole size={14} aria-hidden="true" /> {t('mcpOauthInfo')}
               </div>
               {!advancedOutside && (
                 <McpAdvanced draft={draft} onChange={onChange} />
@@ -882,7 +889,7 @@ export function ConnectionsEmpty({
   askOwner,
   isOwner,
 }: {
-  icon: string;
+  icon: React.ReactNode;
   title: string;
   body: string;
   ownerAction: React.ReactNode;

@@ -1,3 +1,13 @@
+import {
+  ArrowLeftRight,
+  Download,
+  FileText,
+  Folder,
+  LockKeyhole,
+  Maximize2,
+  Pencil,
+  Trash2,
+} from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChatApi } from '../chat/api';
@@ -132,7 +142,13 @@ export function FileViewer({
   return (
     <div className="ay-fs-viewer">
       <div className="ay-fs-vhead">
-        <span aria-hidden="true">{isDir ? '📁' : '📄'}</span>
+        <span aria-hidden="true">
+          {isDir ? (
+            <Folder size={16} aria-hidden="true" />
+          ) : (
+            <FileText size={16} aria-hidden="true" />
+          )}
+        </span>
         <b className="nm" title={name}>
           {name}
         </b>
@@ -144,23 +160,23 @@ export function FileViewer({
           title={t('filesExpandPanel')}
           onClick={onWide}
         >
-          ⤢
+          <Maximize2 size={14} aria-hidden="true" />
         </button>
       </div>
       <div className="ay-fs-vact">
         {!isDir && (
           <Button size="sm" onClick={onDownload}>
-            <span aria-hidden="true">⭳</span> {t('filesDownload')}
+            <Download size={14} aria-hidden="true" /> {t('filesDownload')}
           </Button>
         )}
         <Button size="sm" disabled={ro} onClick={() => onRenaming(true)}>
-          <span aria-hidden="true">✎</span> {t('filesRename')}
+          <Pencil size={14} aria-hidden="true" /> {t('filesRename')}
         </Button>
         <Button size="sm" disabled={ro} onClick={onMove}>
-          <span aria-hidden="true">⇄</span> {t('filesMove')}
+          <ArrowLeftRight size={14} aria-hidden="true" /> {t('filesMove')}
         </Button>
         <Button size="sm" variant="danger" disabled={ro} onClick={onDelete}>
-          <span aria-hidden="true">🗑</span> {t('filesDelete')}
+          <Trash2 size={14} aria-hidden="true" /> {t('filesDelete')}
         </Button>
       </div>
       {renaming && !ro && (
@@ -199,7 +215,7 @@ export function FileViewer({
       )}
       {ro && (
         <p className="ay-fs-strip">
-          <span aria-hidden="true">🔒</span> {t('filesReadOnlyNote')}
+          <LockKeyhole size={14} aria-hidden="true" /> {t('filesReadOnlyNote')}
         </p>
       )}
       <dl className="ay-fs-meta">

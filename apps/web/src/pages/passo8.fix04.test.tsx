@@ -118,7 +118,7 @@ describe('editar MCP/CLI: draft sincroniza com o DTO salvo', () => {
     fireEvent.change(within(panel).getByLabelText(T('secretValue')), {
       target: { value: 'debug' },
     });
-    fireEvent.click(within(panel).getByText(`＋ ${T('secretAdd')}`));
+    fireEvent.click(within(panel).getByText(T('secretAdd')));
     fireEvent.change(within(panel).getByLabelText(T('secretName')), {
       target: { value: 'NEW_VAR' },
     });
@@ -154,7 +154,7 @@ describe('editar MCP/CLI: draft sincroniza com o DTO salvo', () => {
     fireEvent.change(within(panel).getByLabelText(T('secretValue')), {
       target: { value: 'tok' },
     });
-    fireEvent.click(within(panel).getByText(`＋ ${T('secretAdd')}`));
+    fireEvent.click(within(panel).getByText(T('secretAdd')));
     fireEvent.change(within(panel).getByLabelText(T('secretName')), {
       target: { value: 'NEW_VAR' },
     });
@@ -259,7 +259,7 @@ describe('editar MCP: alternar transporte e autenticação', () => {
     const api = createFakeChat().api;
     const createMcp = mock(api.createMcpServer);
     view({ ...api, createMcpServer: createMcp } as ChatApi, 'mcps');
-    fireEvent.click(await screen.findByText(`＋ ${T('connCustomNew')}`));
+    fireEvent.click(await screen.findByText(T('connCustomNew')));
     const dlg = await screen.findByRole('dialog');
     fireEvent.change(within(dlg).getByLabelText(T('mcpName')), {
       target: { value: 'Linear' },

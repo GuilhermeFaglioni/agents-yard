@@ -1,4 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { X } from 'lucide-react';
 import { Fragment, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError, type ChatApi } from '../chat/api';
@@ -315,7 +316,7 @@ export function AgentBrowserDesktopTab({
                       )
                     }
                   >
-                    ✕
+                    <X size={14} aria-hidden="true" />
                   </button>
                 </li>
               ))}
@@ -420,7 +421,7 @@ export function AgentBrowserDesktopTab({
                       )
                     }
                   >
-                    ✕
+                    <X size={14} aria-hidden="true" />
                   </button>
                 </li>
               ))}

@@ -1,3 +1,4 @@
+import { Maximize2, Minimize2 } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError, type ChatApi } from '../chat/api';
@@ -190,7 +191,9 @@ export function ScreenPanel({
       onInputRejected: (code) => {
         if (!navPending.current) return;
         navPending.current = false;
-        setNavError(code === 'invalid_input' ? 'invalid_url' : code || 'failed');
+        setNavError(
+          code === 'invalid_input' ? 'invalid_url' : code || 'failed',
+        );
       },
       onClose: () => {
         if (mineRef.current && !lost)
@@ -475,7 +478,7 @@ export function ScreenPanel({
               </span>
               <span className="ay-sp" />
               <Button size="sm" onClick={() => setMinimized(true)}>
-                <span aria-hidden="true">⤡</span> {t('scrMinimize')}
+                <Minimize2 size={14} aria-hidden="true" /> {t('scrMinimize')}
               </Button>
               <div className="ay-fullbar-act">
                 <Button
@@ -527,7 +530,7 @@ export function ScreenPanel({
                   variant="ghost"
                   onClick={() => setMinimized(false)}
                 >
-                  <span aria-hidden="true">⤢</span> {t('scrExpand')}
+                  <Maximize2 size={14} aria-hidden="true" /> {t('scrExpand')}
                 </Button>
               )}
             </div>

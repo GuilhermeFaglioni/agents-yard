@@ -1,4 +1,5 @@
 import { AgentAvatar } from '@agents-yard/ui';
+import { BellOff, Ellipsis } from 'lucide-react';
 import {
   Fragment,
   type ReactNode,
@@ -85,7 +86,7 @@ function MessageMenu({ onMakeTask }: { onMakeTask: () => void }) {
         aria-expanded={open}
         onClick={() => setOpen(!open)}
       >
-        ⋯
+        <Ellipsis size={16} aria-hidden="true" />
       </button>
       {open && (
         <div role="menu" aria-label={t('messageActions')}>
@@ -172,7 +173,14 @@ function RunFailureActions({
   const lines = log?.steps.length
     ? log.steps
     : log?.errorMessage
-      ? [{ seq: 0, code: log.errorCode, message: log.errorMessage, retryable: false }]
+      ? [
+          {
+            seq: 0,
+            code: log.errorCode,
+            message: log.errorMessage,
+            retryable: false,
+          },
+        ]
       : [];
   return (
     <div className="ay-run-failure">
@@ -247,7 +255,7 @@ function Row({
         }
         const silentLine = row.silent && (
           <div className="ay-strip ay-silent" role="note">
-            <span aria-hidden="true">🔕</span> {t('followUpSilentLine')}
+            <BellOff size={14} aria-hidden="true" /> {t('followUpSilentLine')}
           </div>
         );
         if (row.activity)

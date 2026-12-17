@@ -1,5 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { getRouteApi, useNavigate } from '@tanstack/react-router';
+import {
+  Building2,
+  ChevronLeft,
+  ChevronRight,
+  Contrast,
+  type LucideIcon,
+  Plug,
+  Sparkles,
+  UserRound,
+} from 'lucide-react';
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChatApi } from '../chat/api';
@@ -69,27 +79,29 @@ const TAB_INTRO: Record<'appearance' | 'account' | 'workspace', string> = {
   workspace: 'settingsGeneralIntro',
 };
 /** Grupos da navegação (wireframe 08): Pessoal · Workspace · Conexões. */
-const GROUPS: { label: string; items: { id: SettingsTab; icon: string }[] }[] =
-  [
-    {
-      label: 'settingsGroupPersonal',
-      items: [
-        { id: 'appearance', icon: '◐' },
-        { id: 'account', icon: '☺' },
-      ],
-    },
-    {
-      label: 'settingsGroupWorkspace',
-      items: [
-        { id: 'workspace', icon: '▣' },
-        { id: 'skills', icon: '✦' },
-      ],
-    },
-    {
-      label: 'settingsGroupConnections',
-      items: [{ id: 'connectors', icon: '🔌' }],
-    },
-  ];
+const GROUPS: {
+  label: string;
+  items: { id: SettingsTab; icon: LucideIcon }[];
+}[] = [
+  {
+    label: 'settingsGroupPersonal',
+    items: [
+      { id: 'appearance', icon: Contrast },
+      { id: 'account', icon: UserRound },
+    ],
+  },
+  {
+    label: 'settingsGroupWorkspace',
+    items: [
+      { id: 'workspace', icon: Building2 },
+      { id: 'skills', icon: Sparkles },
+    ],
+  },
+  {
+    label: 'settingsGroupConnections',
+    items: [{ id: 'connectors', icon: Plug }],
+  },
+];
 
 /** Fuso horário da org: todos leem, só o dono altera (salva ao escolher). Rotinas já criadas não mudam. */
 function TimezoneRow({
@@ -239,11 +251,11 @@ function SettingsNav({
                 onKeyDown={onKey}
               >
                 <span className="ic" aria-hidden="true">
-                  {it.icon}
+                  <it.icon size={16} aria-hidden="true" />
                 </span>
                 <span className="lb">{t(TAB_LABEL[it.id])}</span>
                 <span className="chev" aria-hidden="true">
-                  ›
+                  <ChevronRight size={14} aria-hidden="true" />
                 </span>
               </button>
             ))}
@@ -335,7 +347,7 @@ export function SettingsView({
                 aria-label={t('settingsBack')}
                 onClick={back}
               >
-                ‹
+                <ChevronLeft size={16} aria-hidden="true" />
               </button>
             )}
             <h2>{title}</h2>

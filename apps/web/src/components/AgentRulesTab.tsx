@@ -1,4 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { TriangleAlert } from 'lucide-react';
 import { Fragment, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChatApi } from '../chat/api';
@@ -161,7 +162,7 @@ export function AgentRulesTab({
       <p className="ay-panel-hint">{t('rulesHint')}</p>
       {full && (
         <div className="ay-strip warn" role="note">
-          <span aria-hidden="true">⚠</span> {t('rulesFull')}
+          <TriangleAlert size={14} aria-hidden="true" /> {t('rulesFull')}
         </div>
       )}
       <form

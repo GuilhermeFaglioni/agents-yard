@@ -39,7 +39,7 @@ const rowOf = async (name: string) =>
 const openRow = async (name: string) => fireEvent.click(await rowOf(name));
 /** ＋ Personalizado: o modal abre em MCP; "CLI" troca o formulário (remonta o modal). */
 const openNew = async (kind: 'mcp' | 'cli') => {
-  fireEvent.click(await screen.findByText(`＋ ${T('connCustomNew')}`));
+  fireEvent.click(await screen.findByText(T('connCustomNew')));
   const dlg = await screen.findByRole('dialog');
   if (kind === 'mcp') return dlg;
   fireEvent.click(within(dlg).getByRole('tab', { name: 'CLI' }));
@@ -78,14 +78,14 @@ describe('Configurações → MCPs', () => {
     expect(within(local).getByText(T('mcpTrustedYes'))).toBeTruthy();
     // o selo de status só existe em OAuth
     expect(within(local).queryByText(T('mcpStatusConnected'))).toBeNull();
-    expect(screen.getByText(`＋ ${T('connCustomNew')}`)).toBeTruthy();
+    expect(screen.getByText(T('connCustomNew'))).toBeTruthy();
   });
 
   it('não-dono vê a lista e a faixa, sem criar; o painel abre só para leitura', async () => {
     view(createFakeChat().api, 'mcps', false);
     expect(await screen.findAllByTestId('connection-row')).toHaveLength(4);
     expect(screen.getByText(T('connOwnerOnly'))).toBeTruthy();
-    expect(screen.queryByText(`＋ ${T('connCustomNew')}`)).toBeNull();
+    expect(screen.queryByText(T('connCustomNew'))).toBeNull();
     expect(screen.queryByText(T('mcpReconnect'))).toBeNull();
     await openRow('GitHub');
     const panel = await screen.findByTestId('edit-panel');
@@ -230,7 +230,7 @@ describe('Configurações → MCPs', () => {
     fireEvent.change(within(dlg).getByLabelText(T('mcpArgs')), {
       target: { value: '-y @mcp/fs ./ws' },
     });
-    fireEvent.click(within(dlg).getByText(`＋ ${T('secretAdd')}`));
+    fireEvent.click(within(dlg).getByText(T('secretAdd')));
     fireEvent.change(within(dlg).getByLabelText(T('secretName')), {
       target: { value: 'LOG_LEVEL' },
     });
@@ -461,7 +461,7 @@ describe('Configurações → CLIs', () => {
     fireEvent.change(within(dlg).getByLabelText(T('cliCommand')), {
       target: { value: 'gh' },
     });
-    fireEvent.click(within(dlg).getByText(`＋ ${T('secretAdd')}`));
+    fireEvent.click(within(dlg).getByText(T('secretAdd')));
     fireEvent.change(within(dlg).getByLabelText(T('secretName')), {
       target: { value: 'GH_TOKEN' },
     });
@@ -511,7 +511,7 @@ describe('Configurações → CLIs', () => {
     view(createFakeChat().api, 'clis', false);
     expect(await screen.findAllByTestId('connection-row')).toHaveLength(3);
     expect(screen.getByText(T('connOwnerOnly'))).toBeTruthy();
-    expect(screen.queryByText(`＋ ${T('connCustomNew')}`)).toBeNull();
+    expect(screen.queryByText(T('connCustomNew'))).toBeNull();
   });
 
   it('exclui com confirmação', async () => {

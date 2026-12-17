@@ -1,3 +1,4 @@
+import { AtSign, CircleCheck, Hash, Users } from 'lucide-react';
 import { useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Modal } from '../ui/Modal';
@@ -33,7 +34,12 @@ export function goPalette(
   else go.navigate(item.href);
 }
 
-const ICON = { channel: '#', agent: '@', team: '◫', task: '✓' } as const;
+const ICON = {
+  channel: <Hash size={14} aria-hidden="true" />,
+  agent: <AtSign size={14} aria-hidden="true" />,
+  team: <Users size={14} aria-hidden="true" />,
+  task: <CircleCheck size={14} aria-hidden="true" />,
+};
 
 /** ⌘K (README §4): ir a canal, agente ou tarefa. Setas navegam, Enter vai, Esc fecha. */
 export function CommandPalette({

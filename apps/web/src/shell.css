@@ -1094,7 +1094,8 @@ body,
   color: var(--ay-fg-muted);
 }
 .ay-state .big {
-  font-size: 40px;
+  font-size: var(--ay-text-xl);
+  line-height: 1;
 }
 .ay-state.err .big {
   color: var(--ay-danger);
@@ -1706,7 +1707,7 @@ body,
   .ay-modal,
   .ay-scrim .ay-modal.wide {
     width: 100vw;
-    border-radius: 18px 18px 0 0;
+    border-radius: var(--ay-radius-lg) var(--ay-radius-lg) 0 0;
     /* ancorado na base: a sombra sobe, não desce para fora da tela */
     box-shadow: var(--ay-shadow-modal);
   }

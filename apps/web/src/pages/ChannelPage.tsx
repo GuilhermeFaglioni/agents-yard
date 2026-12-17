@@ -1,7 +1,7 @@
 import { AgentAvatar } from '@agents-yard/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { getRouteApi, useNavigate } from '@tanstack/react-router';
-import { MonitorOff } from 'lucide-react';
+import { Mail, MonitorOff, Plus, RotateCw, TriangleAlert } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChannelPatch, ChatApi } from '../chat/api';
@@ -138,7 +138,7 @@ export function DmEmpty({ who }: { who: MemberRef }) {
     <div className="ay-scroll">
       <div className="ay-state">
         <div className="big" aria-hidden="true">
-          ✉
+          <Mail size={30} aria-hidden="true" />
         </div>
         <h3>{t('dmEmptyTitle', { name: who.name })}</h3>
         <p>
@@ -157,12 +157,14 @@ export function ChannelError({ onRetry }: { onRetry: () => void }) {
     <div className="ay-scroll">
       <div className="ay-state err" role="alert">
         <div className="big" aria-hidden="true">
-          ⚠
+          <TriangleAlert size={30} aria-hidden="true" />
         </div>
         <h3>{t('channelErrorTitle')}</h3>
         <p>{t('channelErrorBody')}</p>
         <div className="act">
-          <Button onClick={onRetry}>↻ {t('retry')}</Button>
+          <Button onClick={onRetry}>
+            <RotateCw size={14} aria-hidden="true" /> {t('retry')}
+          </Button>
         </div>
       </div>
     </div>
@@ -626,7 +628,7 @@ export function ChannelView({
             className="ay-chead-new"
             onClick={() => openTaskForm({})}
           >
-            <span aria-hidden="true">＋</span>{' '}
+            <Plus size={14} aria-hidden="true" />{' '}
             <span className="ay-chead-new-label">{t('taskNew')}</span>
           </Button>
           <PanelToggle />

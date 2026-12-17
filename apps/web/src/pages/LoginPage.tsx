@@ -1,4 +1,5 @@
 import { useRouter } from '@tanstack/react-router';
+import { TriangleAlert } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { attemptSignIn } from '../lib/login';
@@ -63,7 +64,7 @@ export function LoginPage() {
         </label>
         {error && (
           <p className="ay-login-err" role="alert">
-            <span aria-hidden="true">⚠</span> {t('loginError')}
+            <TriangleAlert size={14} aria-hidden="true" /> {t('loginError')}
           </p>
         )}
         <Button type="submit" variant="primary" loading={busy}>

@@ -1,4 +1,4 @@
-import { Menu } from 'lucide-react';
+import { Menu, PanelRight, X } from 'lucide-react';
 import {
   createContext,
   type ReactNode,
@@ -245,7 +245,7 @@ export function PanelToggle() {
       title={t(open ? 'panelHide' : 'panelShow')}
       onClick={toggle}
     >
-      ▥
+      <PanelRight size={16} aria-hidden="true" />
     </button>
   );
 }
@@ -320,7 +320,7 @@ export function SidePanel<T extends string>({
           aria-label={t('panelHide')}
           onClick={() => setOpen(false)}
         >
-          ✕
+          <X size={16} aria-hidden="true" />
         </button>
       </div>
       <div

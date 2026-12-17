@@ -1,3 +1,4 @@
+import { AlarmClock, TriangleAlert } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { TaskDTO } from '../chat/types';
 import { dueSpan, dueState } from '../tasks/due';
@@ -9,7 +10,7 @@ type DueTask = Pick<TaskDTO, 'status'> & {
 };
 
 /**
- * Selo de prazo (wireframe 10): `⏰ vence em 1 h` (âmbar, até 24 h antes) e `⚠ atrasada` (perigo).
+ * Selo de prazo (wireframe 10): `vence em 1 h` (relógio) (âmbar, até 24 h antes) e `atrasada` (alerta) (perigo).
  * `compact` usa só "atrasada" nos cartões; o painel mostra "atrasada há 3 h". Sem prazo ou tarefa encerrada: nada.
  */
 export function DueTag({
@@ -30,12 +31,12 @@ export function DueTag({
   if (state === 'soon')
     return (
       <Tag tone="warn" data-due="soon">
-        <span aria-hidden="true">⏰</span> {t('dueSoon', params)}
+        <AlarmClock size={14} aria-hidden="true" /> {t('dueSoon', params)}
       </Tag>
     );
   return (
     <Tag tone="danger" data-due="overdue">
-      <span aria-hidden="true">⚠</span>{' '}
+      <TriangleAlert size={14} aria-hidden="true" />{' '}
       {compact ? t('dueLate') : t('dueOverdue', params)}
     </Tag>
   );

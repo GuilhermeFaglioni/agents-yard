@@ -1,5 +1,6 @@
 import { AgentAvatar } from '@agents-yard/ui';
 import { useQuery } from '@tanstack/react-query';
+import { TriangleAlert } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChatApi } from '../chat/api';
@@ -176,7 +177,7 @@ export function TrustedUnlinkedStrip({
           role="note"
           data-testid="trusted-unlinked"
         >
-          <span aria-hidden="true">⚠</span>{' '}
+          <TriangleAlert size={14} aria-hidden="true" />{' '}
           <span>{t('connTrustedUnlinked')}</span>
           {!readOnly && (
             <Button
