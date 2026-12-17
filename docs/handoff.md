@@ -107,9 +107,9 @@ Backlog ampliado em 16/12/2026 (meta: melhor versão do produto, 100% de autonom
 - Aprendizado: worktree de subagente pode vir de base desatualizada; conferir o commit antes de começar.
 
 
-## Fila do Linear (sessões de 17/12/2026; a quinta entregou a GUI-15)
+## Fila do Linear (sessões de 17/12/2026; a sexta entregou a GUI-17)
 Pedido do dono: trabalhar as issues com rótulo `claude` nesta ordem: GUI-16, GUI-13, GUI-14, GUI-33, GUI-29,
-GUI-15, GUI-17, GUI-23, GUI-24, GUI-25, GUI-26, GUI-27, GUI-28, GUI-30, GUI-31, GUI-32. Para cada uma: ler a
+GUI-15, GUI-17, GUI-23, GUI-24, GUI-25, GUI-26, GUI-27, GUI-28, GUI-30, GUI-31, GUI-32, GUI-36. Para cada uma: ler a
 issue e os comentários, criar branch própria a partir de `claude/eager-tesla-ab5qmm`, SDD + TDD, rodar os
 testes, abrir PR em rascunho com base `claude/eager-tesla-ab5qmm`, comentar o link na issue, mover para
 In Progress ao começar e In Review ao abrir o PR. Não fazer merge.
@@ -155,13 +155,18 @@ Feito nesta sessão:
   bubblewrap do Claude Code com uid sem entrada em `/etc/passwd`. Fora: ACL padrão para edição entre
   colegas, quota de disco/rede, navegador/desktop e broker de CLIs seguem como root.
 
-Próxima: GUI-17 (design e UX do chat) e depois seguir a ordem acima (GUI-23 a 28, 30 a 32).
-Nota sobre a GUI-17: a issue diz que é a auditoria final depois do redesign (GUI-35, ainda In Progress).
-As telas do chat (canal, aprovação, Objetivos) já estão redesenhadas; o que falta da GUI-35 são rotinas,
-configurações, skills, conexões, arquivos e tela do agente. Decisão: fazer a GUI-17 agora só sobre as
-superfícies do chat (estados vazios e de erro, celular/PWA, WCAG AA, microcopy PT-BR e EN-US), com a skill
-`impeccable` do próprio repo (`.claude/skills/impeccable/`, audit e polish) e o modo demo do web
-(`VITE_FAKE=1 VITE_FAKE_DEMO=1`). A sessão 5 parou antes de começar para entrar com contexto limpo.
+- GUI-17 (In Review, sessão 6 de 17/12): PR #7, branch `claude/gui-17-design-chat`. Feita só sobre as
+  superfícies do chat (decisão anterior, GUI-35 ainda aberta). Relatório `docs/design/auditoria-chat-gui-17.md`
+  (impeccable, 14/20, esperado 17/20), spec `docs/specs/passo-12/07-auditoria-design-chat.md` (A1–A10).
+  Corrigido: título do canal corta com reticências no celular, campos com 16px (sem zoom no iOS), alvos de
+  44px, alerta quando "Tentar de novo" ou o log falham, botão "Ver o que aconteceu" com `aria-expanded`,
+  foco no menu da mensagem, ícones lucide no lugar de glifos, só a última mensagem anima. Web 1130/1 (Toast).
+  Não verificado renderizado: o Chromium não baixa neste ambiente (CDN bloqueada). Fora: telas que a GUI-35
+  ainda vai migrar e os três avisos do `impeccable detect` (fontes 24/40px e raio 18px).
+
+Próxima: GUI-23 (motion) e depois a ordem acima (GUI-24 a 28, 30 a 32, 36).
+GUI-36 (E2E: ligar ao CI e ao `bun run test`, cobrir mais fluxos e regressão visual) entrou em 17/12 com o
+rótulo `claude`; vai no fim da fila, depois da GUI-32.
 Lembrete: a branch de cada issue sai da `claude/eager-tesla-ab5qmm`, que não tem os PRs #1 a #6 (sem merge).
 Container novo: rodar `bun install` antes dos testes. Não rodar `biome check --write` em arquivos inteiros:
 reformata milhares de linhas antigas (ruído no diff).
