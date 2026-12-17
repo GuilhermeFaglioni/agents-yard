@@ -29,7 +29,7 @@ async function setup(
   return { gateway, now };
 }
 
-async function runCtx(f: Fixture, opts: { agentId?: string; starterMemberId?: string; status?: string } = {}) {
+async function runCtx(f: Fixture, opts: { agentId?: string; starterMemberId?: string; status?: string; body?: string } = {}) {
   const messageId = newId();
   const runId = newId();
   const starter = opts.starterMemberId ?? f.memberId;
@@ -39,7 +39,7 @@ async function runCtx(f: Fixture, opts: { agentId?: string; starterMemberId?: st
     channelId: f.channelId,
     authorKind: 'member',
     authorMemberId: starter,
-    body: 'abra o app',
+    body: opts.body ?? 'abra o app',
     hop: 0,
   });
   await f.db.insert(schema.agentRuns).values({
@@ -385,5 +385,31 @@ it('N4: o detalhe da aprovação de app mostra o bundleId', async () => {
     await gateway.call(ctx, { name: 'yard_request_approval', input: { tool_name: 'desktop_dangerous', input: { action: 'app', summary: 'Abrir Notas', bundleId: 'com.apple.Notes' } } });
     const row = await one(f.db.select().from(schema.approvals).where(eq(schema.approvals.runId, ctx.runId)));
     expect(row.detail).toContain('com.apple.Notes');
+  } finally { await f.close(); }
+});
+
+it('GUI-13 A3: browser_navigate para host não citado grava aviso e risk high', async () => {
+  const f = await createEngineFixture();
+  try {
+    const { gateway } = await setup(f, { browser: true });
+    const ctx = await runCtx(f, { body: 'abra o site exemplo.com' });
+    await gateway.call(ctx, { name: 'yard_request_approval', input: { tool_name: 'browser_navigate', input: { url: 'https://outro-site.com/' } } });
+    const row = await one(f.db.select().from(schema.approvals).where(eq(schema.approvals.runId, ctx.runId)));
+    expect(row).toMatchObject({ risk: 'high', reason: 'Endereço não informado pela pessoa: outro-site.com. Confira antes de aprovar.' });
+  } finally { await f.close(); }
+});
+
+it('GUI-13 A3: browser_navigate para host citado antes pela pessoa no canal não gera aviso', async () => {
+  const f = await createEngineFixture();
+  try {
+    const { gateway } = await setup(f, { browser: true });
+    await f.db.insert(schema.messages).values({
+      id: newId(), orgId: f.orgId, channelId: f.channelId, authorKind: 'member',
+      authorMemberId: f.memberId, body: 'o site é https://Exemplo.com', hop: 0,
+    });
+    const ctx = await runCtx(f, { body: 'pode abrir agora' });
+    await gateway.call(ctx, { name: 'yard_request_approval', input: { tool_name: 'browser_navigate', input: { url: 'https://exemplo.com/a' } } });
+    const row = await one(f.db.select().from(schema.approvals).where(eq(schema.approvals.runId, ctx.runId)));
+    expect(row).toMatchObject({ toolName: 'browser_navigate', risk: null, reason: null });
   } finally { await f.close(); }
 });

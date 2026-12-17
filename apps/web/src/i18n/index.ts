@@ -12,6 +12,7 @@ import { passo9timezone } from './passo9timezone';
 import { passo10 } from './passo10';
 import { passo11 } from './passo11';
 import { passo12timeline } from './passo12timeline';
+import { passo12presenca } from './passo12presenca';
 import { passo716 } from './passo716';
 
 void i18n.init({
@@ -35,6 +36,7 @@ void i18n.init({
         ...passo10['pt-BR'],
         ...passo11['pt-BR'],
         ...passo12timeline['pt-BR'],
+        ...passo12presenca['pt-BR'],
         ...passo9routines['pt-BR'],
         ...passo9timezone['pt-BR'],
         yoloTitle: 'Modo YOLO',
@@ -67,7 +69,7 @@ void i18n.init({
         channelEmptyBody:
           'Escreva uma mensagem ou crie uma tarefa para o time.',
         channelErrorTitle: 'Não foi possível carregar o canal',
-        channelErrorBody: 'Verifique sua conexão com o servidor.',
+        channelErrorBody: 'Confira sua internet e tente de novo.',
         offlineBar:
           '@{{handle}} está offline. A mensagem ficará na fila até o computador reconectar.',
         offlineSee: 'Ver agente',
@@ -109,8 +111,13 @@ void i18n.init({
         sending: 'Enviando…',
         retry: 'Tentar de novo',
         runRetry: 'Tentar de novo',
-        runLog: 'Ver log',
+        runLog: 'Ver o que aconteceu',
+        runLogHide: 'Ocultar o que aconteceu',
+        runRetryFailed:
+          'Não deu para tentar de novo agora. Tente em instantes.',
+        runLogFailed: 'Não deu para carregar o que aconteceu.',
         runLogEmpty: 'Sem detalhes registrados.',
+        runLogTranscript: 'Transcrição da execução',
         sendFailed: 'Não foi possível enviar.',
         mentions: 'Agentes do canal',
         queued: 'na fila',
@@ -322,6 +329,7 @@ void i18n.init({
         ...passo10['en-US'],
         ...passo11['en-US'],
         ...passo12timeline['en-US'],
+        ...passo12presenca['en-US'],
         ...passo9routines['en-US'],
         ...passo9timezone['en-US'],
         yoloTitle: 'YOLO mode',
@@ -353,7 +361,7 @@ void i18n.init({
         channelEmptyTitle: 'This is the start of #{{name}}',
         channelEmptyBody: 'Write a message or create a task for the team.',
         channelErrorTitle: 'Could not load the channel',
-        channelErrorBody: 'Check your connection to the server.',
+        channelErrorBody: 'Check your internet connection and try again.',
         offlineBar:
           '@{{handle}} is offline. The message will queue until the computer reconnects.',
         offlineSee: 'See agent',
@@ -393,8 +401,12 @@ void i18n.init({
         sending: 'Sending…',
         retry: 'Try again',
         runRetry: 'Try again',
-        runLog: 'View log',
+        runLog: 'See what happened',
+        runLogHide: 'Hide what happened',
+        runRetryFailed: "Couldn't try again right now. Try in a moment.",
+        runLogFailed: "Couldn't load what happened.",
         runLogEmpty: 'No details recorded.',
+        runLogTranscript: 'Run transcript',
         sendFailed: 'Could not send.',
         mentions: 'Channel agents',
         queued: 'queued',

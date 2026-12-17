@@ -229,7 +229,7 @@ export function createEngine(deps: EngineDeps) {
   };
 }
 export type { AgentInput, AgentPatch } from './agents';
-export { listAgents, loadAgent } from './agents';
+export { listAgents, loadAgent, redactActivity } from './agents';
 export type { ChannelInput, ChannelPatch } from './channels';
 export {
   addChannelMember,
@@ -324,6 +324,8 @@ export {
   updateTeam,
 } from './teams';
 export type {
+  AgentActivity,
+  AgentActivityDetail,
   AgentDmDTO,
   AgentDTO,
   Brain,

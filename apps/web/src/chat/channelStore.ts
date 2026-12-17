@@ -11,6 +11,7 @@ import { DONE_VISIBLE_MS } from './runState';
 import {
   type ChannelEvent,
   isConnectionEvent,
+  isGoalEvent,
   isMigrationConflict,
   isRoutineEvent,
   isRuleEvent,
@@ -195,6 +196,7 @@ export function createChannelStore({
             event.type === 'file.changed' ||
             isSkillEvent(event) ||
             isRuleEvent(event) ||
+            isGoalEvent(event) ||
             isRoutineEvent(event) ||
             isTaskOverdueEvent(event) ||
             isConnectionEvent(event) ||

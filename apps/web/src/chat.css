@@ -359,7 +359,7 @@ button {
   margin: 8px 0 0;
   padding: 8px 10px;
   border-radius: var(--ay-radius-sm);
-  background: var(--ay-surface);
+  background: var(--ay-surface-2);
   font-family: var(--ay-font-mono, ui-monospace, monospace);
   font-size: var(--ay-text-xs);
   white-space: pre-wrap;
@@ -426,10 +426,6 @@ button {
   color: var(--ay-accent);
   background: var(--ay-accent-soft);
 }
-.ay-error {
-  color: var(--ay-danger);
-  font-size: var(--ay-text-sm);
-}
 .ay-label {
   display: grid;
   gap: 4px;
@@ -480,7 +476,7 @@ button {
   height: 20px;
   border-radius: 50%;
   background: var(--ay-fg);
-  transition: transform 0.15s;
+  transition: transform var(--ay-dur) var(--ay-ease-out);
 }
 .ay-switch[aria-checked="true"] {
   background: var(--ay-accent);

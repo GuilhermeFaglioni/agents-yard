@@ -220,14 +220,13 @@ export type RoutinePatch = Partial<
   Omit<RoutineInput, 'owner' | 'scheduleKind'>
 >;
 export type PostResult = { message: MessageDTO; runs: RunDTO[] };
-/** Turno da transcrição da run (`GET /runs/:id/log`), no formato do PR #4 (GUI-33). */
+/** Passo 12 · 04 e 05: `GET /runs/:id/log` (erro, passos de erro e transcrição sem prompt). */
 export type RunLogTurnDTO = {
   attempt: number;
   endedAt: string | null;
   text: string;
   tools: { name: string; input: string; ok: boolean | null; output: string | null }[];
 };
-/** Passo 12 · 04: `GET /runs/:id/log` (erro e passos de erro); `transcript` chega com o PR #4. */
 export type RunLogDTO = {
   errorCode: string | null;
   errorMessage: string | null;
