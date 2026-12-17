@@ -51,11 +51,11 @@ const view = (
   );
 
 describe('navegação lateral agrupada', () => {
-  it('tablist vertical com 5 abas em 3 grupos e sem controle segmentado', () => {
+  it('tablist vertical com 6 abas em 3 grupos (Notificações entrou no Pessoal, passo-12/16) e sem controle segmentado', () => {
     const { container } = view();
     const list = screen.getByRole('tablist');
     expect(list.getAttribute('aria-orientation')).toBe('vertical');
-    expect(within(list).getAllByRole('tab')).toHaveLength(5);
+    expect(within(list).getAllByRole('tab')).toHaveLength(6);
     for (const g of [
       'settingsGroupPersonal',
       'settingsGroupWorkspace',
