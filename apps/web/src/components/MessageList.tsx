@@ -328,7 +328,7 @@ function Row({
                         collapseWhenDone
                         status={
                           row.activity
-                            ? t('agentWorking', { name: m.author.name })
+                            ? t('agentWorking', { name })
                             : row.statusKey
                               ? t(row.statusKey)
                               : undefined

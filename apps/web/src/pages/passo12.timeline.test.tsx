@@ -27,8 +27,6 @@ const trigger: MessageDTO = {
     kind: 'member',
     id: 'm1',
     name: 'Ana',
-    handle: 'ana',
-    avatar: null,
   },
   runId: null,
 };
@@ -116,7 +114,7 @@ describe('GUI-25 · linha do tempo ao vivo no canal', () => {
       expect(el?.textContent).toContain('$ bun test');
       return el as HTMLElement;
     });
-    expect(item.closest('article')).toBe(article as Element);
+    expect(item.closest('article') === article).toBe(true);
     expect(container.querySelector('.ay-tl-skeleton')).toBeNull();
 
     act(() => emit({ type: 'run.step', step: result(2, 1, '42 pass') }));
