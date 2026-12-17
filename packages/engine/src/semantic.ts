@@ -550,3 +550,81 @@ export async function semanticSearch(
   }
   return out;
 }
+
+export const RECALL_TOOL_NAME = 'recall';
+const RECALL_SNIPPET_MAX = 300;
+const RECALL_BUDGET = 2000;
+const RECALL_KEYS = ['query', 'limit'];
+
+/**
+ * Executa `recall`: busca por significado no que o agente pode ver nesta run (canal da run, as próprias
+ * regras e memória e a memória dos próprios times). Saída com orçamento: até `limit` itens (padrão 5,
+ * máximo 8), trecho de até 300 caracteres e JSON de até 2000 caracteres. Erros viram `isError: true`.
+ */
+export async function runRecallTool(
+  db: Db,
+  embedder: Embedder,
+  actor: { orgId: string; agentId: string; channelId: string | null },
+  input: unknown,
+): Promise<{ content: string; isError: boolean }> {
+  if (typeof input !== 'object' || input === null || Array.isArray(input))
+    return { content: 'Entrada inválida: envie um objeto.', isError: true };
+  const extra = Object.keys(input).find((key) => !RECALL_KEYS.includes(key));
+  if (extra)
+    return { content: `Campo não permitido: ${extra}.`, isError: true };
+  const args = input as { query?: unknown; limit?: unknown };
+  const query = typeof args.query === 'string' ? args.query.trim() : '';
+  if (query.length < 2 || query.length > 500)
+    return {
+      content: 'query precisa ter de 2 a 500 caracteres.',
+      isError: true,
+    };
+  const limit = args.limit ?? 5;
+  if (
+    typeof limit !== 'number' ||
+    !Number.isInteger(limit) ||
+    limit < 1 ||
+    limit > 8
+  )
+    return { content: 'limit precisa ser inteiro de 1 a 8.', isError: true };
+  let found: SemanticResult[];
+  try {
+    found = await semanticSearch(db, embedder, {
+      orgId: actor.orgId,
+      viewer: {
+        kind: 'agent',
+        agentId: actor.agentId,
+        channelId: actor.channelId,
+      },
+      query,
+      limit,
+      snippetMax: RECALL_SNIPPET_MAX,
+    });
+  } catch (error) {
+    console.error('recall failed', { agentId: actor.agentId, error });
+    return {
+      content: 'A busca por significado está indisponível agora.',
+      isError: true,
+    };
+  }
+  const results: {
+    kind: string;
+    snippet: string;
+    score: number;
+    createdAt: string;
+  }[] = [];
+  for (const row of found) {
+    const next = [
+      ...results,
+      {
+        kind: row.kind,
+        snippet: row.snippet,
+        score: row.score,
+        createdAt: row.createdAt,
+      },
+    ];
+    if (JSON.stringify({ results: next }).length > RECALL_BUDGET) break;
+    results.push(next[next.length - 1] as (typeof results)[number]);
+  }
+  return { content: JSON.stringify({ results }), isError: false };
+}
