@@ -2,7 +2,13 @@ import '../testDom';
 import { afterEach, describe, expect, it, mock } from 'bun:test';
 import { I18nextProvider } from 'react-i18next';
 import i18n from '../i18n';
-import { CommandPalette, highlight, type PaletteItem } from './CommandPalette';
+import {
+  CommandPalette,
+  goPalette,
+  highlight,
+  type PaletteItem,
+} from './CommandPalette';
+import { paletteCommands } from './paletteCommands';
 
 // docs/specs/passo-12/11-paleta-de-comandos.md (GUI-26)
 
@@ -100,5 +106,73 @@ describe('CommandPalette com grupos (A6)', () => {
     fireEvent.keyDown(input, { key: 'ArrowUp' });
     fireEvent.keyDown(input, { key: 'Enter' });
     expect(onGo).toHaveBeenCalledWith(base[2] as PaletteItem);
+  });
+});
+
+describe('ações e páginas (A7)', () => {
+  const setup = (isOwner: boolean) => {
+    const navigate = mock((_: string) => {});
+    const newChannel = mock(() => {});
+    const newDm = mock(() => {});
+    const toggleTheme = mock(() => {});
+    const items = paletteCommands({
+      t: i18n.t.bind(i18n),
+      isOwner,
+      approvals: [
+        {
+          id: 'ap1',
+          channelId: 'c9',
+          agent: { id: 'a1', name: 'Yardie' },
+          title: 'Rodar npm publish',
+          risk: 'high',
+        },
+      ],
+      actions: { newChannel, newDm, toggleTheme },
+    });
+    render(
+      wrap(
+        <CommandPalette
+          items={items}
+          onGo={(it) => goPalette(it, { navigate, openDm: () => {} })}
+          onClose={() => {}}
+        />,
+      ),
+    );
+    const input = screen.getByRole('combobox');
+    const run = (q: string) => {
+      fireEvent.change(input, { target: { value: q } });
+      fireEvent.keyDown(input, { key: 'Enter' });
+    };
+    return { items, navigate, newChannel, newDm, toggleTheme, run };
+  };
+  it('A7: ação com run executa e página navega', () => {
+    const s = setup(true);
+    s.run(T('paletteActionNewChannel'));
+    expect(s.newChannel).toHaveBeenCalledTimes(1);
+    s.run(T('paletteActionTheme'));
+    expect(s.toggleTheme).toHaveBeenCalledTimes(1);
+    s.run(T('paletteActionNewTask'));
+    expect(s.navigate).toHaveBeenLastCalledWith('/tasks?new=1');
+    s.run(T('paletteActionNewAgent'));
+    expect(s.navigate).toHaveBeenLastCalledWith('/agents?tab=agents&new=agent');
+    s.run(T('palettePageRoutines'));
+    expect(s.navigate).toHaveBeenLastCalledWith('/routines');
+    s.run(T('settingsSkills'));
+    expect(s.navigate).toHaveBeenLastCalledWith('/settings?tab=skills');
+  });
+  it('A7: novo agente e novo time só para dono; pedido pendente vira "Revisar pedido" que leva ao canal', () => {
+    const s = setup(false);
+    const labels = s.items.map((i) => i.label);
+    expect(labels).not.toContain(T('paletteActionNewAgent'));
+    expect(labels).not.toContain(T('paletteActionNewTeam'));
+    expect(labels).toContain(T('paletteActionNewTask'));
+    const review = screen.getByRole('option', {
+      name: new RegExp(
+        T('paletteActionReview', { title: 'Rodar npm publish' }),
+      ),
+    });
+    expect(review.closest('[role="group"]')?.getAttribute('aria-labelledby')).toBeTruthy();
+    s.run('npm publish');
+    expect(s.navigate).toHaveBeenLastCalledWith('/channels/c9');
   });
 });
