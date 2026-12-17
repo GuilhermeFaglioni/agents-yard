@@ -133,6 +133,19 @@ const empty = (): MyDayDTO => ({
 const apiWith = (over: Partial<ChatApi> = {}) =>
   ({ ...createFakeChat().api, ...over }) as ChatApi;
 
+function Live({
+  api,
+  realtime,
+}: {
+  api: ChatApi;
+  realtime: ReturnType<typeof createFakeChat>['realtime'];
+}) {
+  useTeamRealtime(realtime, 'o1');
+  return (
+    <MyDayView api={api} orgId="o1" isOwner={false} onNavigate={() => {}} />
+  );
+}
+
 const view = (
   api: ChatApi,
   over: Partial<Parameters<typeof MyDayView>[0]> = {},
@@ -151,12 +164,14 @@ const view = (
 
 describe('Meu dia (GUI-28)', () => {
   it('A7: mostra as seções com os dados e o objetivo com progresso e risco rotulado', async () => {
-    const myDay = mock(async () => full());
+    const myDay = mock(async (_o: string, _s?: string) => full());
     view(apiWith({ myDay }));
     expect(
       await screen.findByRole('region', { name: T('myDayNeedsTitle') }),
     ).toBeTruthy();
-    expect(screen.getByRole('region', { name: T('myDayGoalsTitle') })).toBeTruthy();
+    expect(
+      screen.getByRole('region', { name: T('myDayGoalsTitle') }),
+    ).toBeTruthy();
     expect(
       screen.getByRole('region', { name: T('myDayDeliveriesTitle') }),
     ).toBeTruthy();
@@ -166,7 +181,9 @@ describe('Meu dia (GUI-28)', () => {
     expect(screen.getByText('O modelo caiu')).toBeTruthy();
     expect(screen.getByText('/srv/agents/alfa')).toBeTruthy();
     expect(screen.getByText('Landing publicada')).toBeTruthy();
-    const bar = screen.getByRole('progressbar', { name: 'Publicar o site novo' });
+    const bar = screen.getByRole('progressbar', {
+      name: 'Publicar o site novo',
+    });
     expect(bar.getAttribute('aria-valuenow')).toBe('60');
     expect(screen.getByText(T('myDayRiskBlocked'))).toBeTruthy();
     expect(screen.getByText(T('myDayRiskStalled'))).toBeTruthy();
@@ -182,16 +199,29 @@ describe('Meu dia (GUI-28)', () => {
   });
 
   it('A8: aprovar, responder a pergunta, tentar de novo e responder ao impedimento usam as APIs existentes', async () => {
-    const myDay = mock(async () => full());
-    const decideApproval = mock(async () => ({
-      ...full().approvals[0],
-      status: 'approved',
+    const myDay = mock(async (_o: string, _s?: string) => full());
+    const decideApproval = mock(
+      async (_o: string, _id: string, _d: string) => ({
+        ...full().approvals[0],
+        status: 'approved',
+      }),
+    );
+    const answerQuestion = mock(
+      async (_o: string, _id: string, _a: string) => ({
+        ...(
+          full().blocked[0] as Extract<
+            MyDayDTO['blocked'][0],
+            { kind: 'question' }
+          >
+        ).question,
+      }),
+    );
+    const retryRun = mock(async (_o: string, _id: string) => ({
+      run: { id: 'r9', status: 'queued' },
     }));
-    const answerQuestion = mock(async () => ({
-      ...(full().blocked[0] as { question: MyDayDTO['blocked'][0] }).question,
-    }));
-    const retryRun = mock(async () => ({ run: { id: 'r9', status: 'queued' } }));
-    const commentTask = mock(async () => ({}));
+    const commentTask = mock(
+      async (_o: string, _id: string, _b: string) => ({}),
+    );
     view(
       apiWith({
         myDay,
@@ -232,17 +262,11 @@ describe('Meu dia (GUI-28)', () => {
 
   it('A9: eventos de tarefa, run, aprovação, pergunta e agente revalidam sem polling; outros não', async () => {
     const fake = createFakeChat();
-    const myDay = mock(async () => full());
+    const myDay = mock(async (_o: string, _s?: string) => full());
     const api = { ...fake.api, myDay } as ChatApi;
-    function Live() {
-      useTeamRealtime(fake.realtime, 'o1');
-      return (
-        <MyDayView api={api} orgId="o1" isOwner={false} onNavigate={() => {}} />
-      );
-    }
     render(
       <Harness>
-        <Live />
+        <Live api={api} realtime={fake.realtime} />
       </Harness>,
     );
     await screen.findByText('Qual branch eu uso?');
@@ -263,9 +287,15 @@ describe('Meu dia (GUI-28)', () => {
       'agent.activity',
     ];
     for (const type of relevant)
-      expect([type, isMyDayEvent({ type } as ServerEvent)]).toEqual([type, true]);
+      expect([type, isMyDayEvent({ type } as ServerEvent)]).toEqual([
+        type,
+        true,
+      ]);
     for (const type of ['file.changed', 'run.delta', 'skill.updated'])
-      expect([type, isMyDayEvent({ type } as ServerEvent)]).toEqual([type, false]);
+      expect([type, isMyDayEvent({ type } as ServerEvent)]).toEqual([
+        type,
+        false,
+      ]);
   });
 
   it('A10: owner vê "Eu / Time" e trocar busca scope=team; membro não vê a troca', async () => {
@@ -280,13 +310,17 @@ describe('Meu dia (GUI-28)', () => {
     const team = screen.getByRole('button', { name: T('myDayScopeTeam') });
     expect(team.getAttribute('aria-pressed')).toBe('false');
     fireEvent.click(team);
-    await waitFor(() => expect(myDay.mock.calls.at(-1)).toEqual(['o1', 'team']));
+    await waitFor(() =>
+      expect(myDay.mock.calls.at(-1)).toEqual(['o1', 'team']),
+    );
     expect(team.getAttribute('aria-pressed')).toBe('true');
     unmount();
 
     view(apiWith({ myDay } as Partial<ChatApi>), { isOwner: false });
     await screen.findAllByText('Qual branch eu uso?');
-    expect(screen.queryByRole('button', { name: T('myDayScopeTeam') })).toBeNull();
+    expect(
+      screen.queryByRole('button', { name: T('myDayScopeTeam') }),
+    ).toBeNull();
   });
 
   it('A11: a lateral tem "Meu dia" que leva a /my-day, a rota existe e os textos têm as duas línguas', () => {
