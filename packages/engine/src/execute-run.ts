@@ -25,10 +25,12 @@ import {
   formatUntrustedExternalContent,
   insertTaskEvent,
   lockTaskTreeForRun,
+  publishReopenedTask,
   publishRelatedTaskChanges,
   publishTaskChanges,
   publishTaskCompletionSignal,
   remindOrBlockTaskRun,
+  reopenTaskForRunRetry,
   resumeRejectedTaskRun,
 } from './tasks';
 import type {
@@ -383,6 +385,13 @@ async function lockRunBeforeMessage(tx: Tx, run: RunRow) {
   await tx.execute(
     sql`select id from agent_runs where id = ${run.id} for update`,
   );
+}
+
+/** Aborta a transação de `retryRun` quando a run mudou de estado (desfaz a tarefa reaberta). */
+class RetryAborted extends Error {
+  constructor(readonly code: 'not_failed' | 'parent_not_waiting') {
+    super(code);
+  }
 }
 
 const activeRunStatuses = [
@@ -3629,11 +3638,24 @@ export function createRunHandlers({
     }
     return count;
   };
-  /** Reexecuta a mesma run falha (mesma mensagem de origem): mesmo caminho de retry do próprio run. */
+  /**
+   * Reexecuta a mesma run falha (mesma mensagem de origem). Passo 12 · 05: runs de tarefa e de
+   * verificação reabrem a tarefa bloqueada por `run_failed`; filhas de delegação só com o pai esperando.
+   */
   const retryRun = async (
     runId: string,
+    actor: { memberId: string | null } = { memberId: null },
   ): Promise<
-    { ok: true } | { ok: false; code: 'not_found' | 'not_failed' | 'task_run' }
+    | { ok: true }
+    | {
+        ok: false;
+        code:
+          | 'not_found'
+          | 'not_failed'
+          | 'task_run'
+          | 'task_not_blocked'
+          | 'parent_not_waiting';
+      }
   > => {
     const [candidate] = await db
       .select()
@@ -3641,10 +3663,28 @@ export function createRunHandlers({
       .where(eq(schema.agentRuns.id, runId));
     if (!candidate) return { ok: false, code: 'not_found' };
     if (candidate.status !== 'failed') return { ok: false, code: 'not_failed' };
-    if (candidate.taskId || candidate.parentRunId)
+    if (
+      candidate.taskId &&
+      candidate.reason !== 'task' &&
+      candidate.reason !== 'verify'
+    )
       return { ok: false, code: 'task_run' };
-    return db.transaction(async (tx) => {
+    const result = await db.transaction(async (tx) => {
+      let reopened: Awaited<ReturnType<typeof reopenTaskForRunRetry>> = null;
+      if (candidate.taskId) {
+        reopened = await reopenTaskForRunRetry(tx, candidate, actor.memberId);
+        if (!reopened)
+          return { ok: false as const, code: 'task_not_blocked' as const };
+      }
       await lockRunBeforeMessage(tx, candidate);
+      if (candidate.parentRunId) {
+        const [parent] = await tx
+          .select({ status: schema.agentRuns.status })
+          .from(schema.agentRuns)
+          .where(eq(schema.agentRuns.id, candidate.parentRunId));
+        if (parent?.status !== 'waiting_agents')
+          throw new RetryAborted('parent_not_waiting');
+      }
       const [row] = await tx
         .update(schema.agentRuns)
         .set({
@@ -3663,15 +3703,30 @@ export function createRunHandlers({
           ),
         )
         .returning({ turnSeq: schema.agentRuns.turnSeq });
-      if (!row) return { ok: false as const, code: 'not_failed' as const };
+      if (!row) throw new RetryAborted('not_failed');
       await queue.enqueue(tx, {
         name: 'agent_run.execute',
         payload: { runId },
         jobKey: `run:${runId}:${row.turnSeq}`,
         priority: 0,
       });
-      return { ok: true as const };
+      return { ok: true as const, reopened };
+    }).catch((error: unknown) => {
+      if (error instanceof RetryAborted)
+        return { ok: false as const, code: error.code };
+      throw error;
     });
+    if (!result.ok) return result;
+    // GUI-29: a interface sai do estado de falha sem esperar o worker.
+    await events.publish({
+      type: 'run.updated',
+      orgId: candidate.orgId,
+      channelId: candidate.channelId,
+      runId,
+      agentId: candidate.agentId,
+    });
+    if (result.reopened) await publishReopenedTask(events, result.reopened, runId);
+    return { ok: true };
   };
 
   const cancelRun = async (runId: string) => {

@@ -32,6 +32,9 @@ func main() {
 		log.Fatal("could not start runner: ", err)
 	}
 	defer unlockRunnerHome()
+	if err := startIsolation(); err != nil {
+		log.Fatal("could not start runner: ", err)
+	}
 	bin := os.Getenv("CLAUDE_BIN")
 	claude := detectClaude(bin)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

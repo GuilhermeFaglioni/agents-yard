@@ -158,10 +158,25 @@ export type AgentDTO = {
   desktopEnabled?: boolean;
 };
 
+/** GUI-24: detalhe do que o agente faz agora (ausente em servidor anterior). */
+export type AgentActivityDetail =
+  | 'queued'
+  | 'thinking'
+  | 'tool'
+  | 'approval'
+  | 'question'
+  | 'agents'
+  | 'blocked';
+
 export type AgentActivity = {
   state: 'idle' | 'working' | 'waiting' | 'offline';
   runId?: string;
   taskId?: string;
+  detail?: AgentActivityDetail;
+  /** Ferramenta aberta (só com `detail: 'tool'`). */
+  tool?: string;
+  /** Canal da run que pede ajuda (só com `detail: 'blocked'`). */
+  channelId?: string;
 };
 
 export type TeamKind = 'general' | 'dev';
@@ -302,6 +317,66 @@ export type QuestionDTO = {
   answer: string | null;
   answeredBy: { id: string; name: string } | null;
   createdAt: string;
+};
+
+/** Passo 12 · 13 (GUI-28): "Meu dia" (`GET /orgs/:orgId/my-day?scope=me|team`). */
+export type MyDayScope = 'me' | 'team';
+export type MyDayRisk = 'blocked' | 'stalled' | 'on_track';
+export type MyDayAgent = { id: string; name: string; handle: string };
+export type MyDayGoal = {
+  id: string;
+  agent: MyDayAgent;
+  text: string;
+  progress: number;
+  updatedAt: string;
+  risk: MyDayRisk;
+};
+export type MyDayBlocked =
+  | {
+      kind: 'question';
+      id: string;
+      agent: MyDayAgent;
+      channelId: string | null;
+      taskId: string | null;
+      question: QuestionDTO;
+      createdAt: string;
+    }
+  | {
+      kind: 'task';
+      id: string;
+      agent: MyDayAgent | null;
+      title: string;
+      channelId: string | null;
+      blocker: { reason: string; needs: string; code: string | null } | null;
+      createdAt: string;
+    }
+  | {
+      kind: 'run_failed';
+      id: string;
+      agent: MyDayAgent;
+      channelId: string;
+      errorCode: string | null;
+      errorMessage: string | null;
+      retryable: boolean;
+      createdAt: string;
+    };
+export type MyDayApproval = ApprovalDTO & {
+  taskId: string | null;
+  agent: MyDayAgent;
+};
+export type MyDayDelivery = {
+  id: string;
+  title: string;
+  agent: MyDayAgent | null;
+  channelId: string | null;
+  completedAt: string;
+};
+export type MyDayDTO = {
+  scope: MyDayScope;
+  goals: MyDayGoal[];
+  blocked: MyDayBlocked[];
+  approvals: MyDayApproval[];
+  deliveries: MyDayDelivery[];
 };
 
 export type TaskStatus =
@@ -500,6 +575,13 @@ export type FileEvent = {
   root: FileRoot;
   path: string;
   action: 'write' | 'mkdir' | 'move' | 'delete';
+};
+
+/** GUI-29: objetivos de um agente mudaram (a web revalida a lista). */
+export type GoalEvent = {
+  type: 'agent.goal.updated';
+  agentId: string;
+  goalId: string;
 };
 
 /** Passo 7 §5: cadastro de skill mudou (metadados seguros; a web revalida). */
@@ -727,6 +809,7 @@ export type ServerEvent =
   | FilesMigrationConflictEvent
   | SkillEvent
   | RuleEvent
+  | GoalEvent
   | RoutineEvent
   | TaskOverdueEvent
   | ConnectionEvent
@@ -737,6 +820,9 @@ export const isSkillEvent = (e: ServerEvent): e is SkillEvent =>
 
 export const isRuleEvent = (e: ServerEvent): e is RuleEvent =>
   e.type === 'agent.rule.updated';
+
+export const isGoalEvent = (e: ServerEvent): e is GoalEvent =>
+  e.type === 'agent.goal.updated';
 
 export const isRoutineEvent = (e: ServerEvent): e is RoutineEvent =>
   e.type === 'routine.updated' ||
@@ -766,6 +852,7 @@ export const isTaskEvent = (e: ServerEvent): e is TaskEvent =>
 export const isTeamEvent = (e: ServerEvent): e is TeamEvent =>
   e.type !== 'agent.files_migration_conflict' &&
   e.type !== 'agent.rule.updated' &&
+  e.type !== 'agent.goal.updated' &&
   (e.type.startsWith('channel.') ||
     e.type.startsWith('agent.') ||
     e.type.startsWith('team.'));
