@@ -1878,15 +1878,15 @@ it('A7: retoma a sessão com mensagens novas e systemPrompt estável', async () 
   }
 });
 
-it('A7: inicia sessão nova quando memória, times, skills ou ferramentas mudam', async () => {
-  const scenarios = [
-    'memory',
-    'team memory',
-    'skill target',
-    'team skill target',
-    'tools',
-  ] as const;
-  for (const scenario of scenarios) {
+it.each([
+  'memory',
+  'team memory',
+  'skill target',
+  'team skill target',
+  'tools',
+] as const)(
+  'A7: inicia sessão nova quando memória, times, skills ou ferramentas mudam (%s)',
+  async (scenario) => {
     const turns: Array<{ resumeSessionId: string | null; prompt: string }> = [];
     const f = await createEngineFixture(() => ({
       kind: 'claude_code',
@@ -1998,8 +1998,8 @@ it('A7: inicia sessão nova quando memória, times, skills ou ferramentas mudam'
     } finally {
       await f.close();
     }
-  }
-});
+  },
+);
 
 it('R3: usa as 20 mensagens mais recentes antes do gatilho, com ou sem sessão', async () => {
   const prompts: string[] = [];
