@@ -23,15 +23,13 @@ async function fixture(result: SendResult = { result: 'ok', status: 201 }) {
   await db
     .insert(schema.organizations)
     .values({ id: ORG, name: 'Org', slug: 'org' });
-  await db
-    .insert(schema.user)
-    .values(
-      ['owner', 'ana', 'bia', 'caio'].map((n) => ({
-        id: `u-${n}`,
-        name: n,
-        email: `${n}@x.io`,
-      })),
-    );
+  await db.insert(schema.user).values(
+    ['owner', 'ana', 'bia', 'caio'].map((n) => ({
+      id: `u-${n}`,
+      name: n,
+      email: `${n}@x.io`,
+    })),
+  );
   await db.insert(schema.members).values([
     { id: 'owner', orgId: ORG, userId: 'u-owner', role: 'owner' },
     { id: 'ana', orgId: ORG, userId: 'u-ana', role: 'member' },
@@ -45,16 +43,14 @@ async function fixture(result: SendResult = { result: 'ok', status: 201 }) {
     { id: 'cm1', orgId: ORG, channelId: 'c1', memberId: 'ana' },
     { id: 'cm2', orgId: ORG, channelId: 'c1', memberId: 'bia' },
   ]);
-  await db
-    .insert(schema.agents)
-    .values({
-      id: 'a1',
-      orgId: ORG,
-      name: 'Yardie',
-      handle: 'yardie',
-      instructions: 'x',
-      brain: 'claude_code',
-    });
+  await db.insert(schema.agents).values({
+    id: 'a1',
+    orgId: ORG,
+    name: 'Yardie',
+    handle: 'yardie',
+    instructions: 'x',
+    brain: 'claude_code',
+  });
   await db.insert(schema.messages).values([
     {
       id: 'msg-ana',
