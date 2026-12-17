@@ -9,6 +9,7 @@ import (
 
 type isolator struct {
 	cfg     isolationConfig
+	home    string
 	cgroups *cgroupManager
 }
 

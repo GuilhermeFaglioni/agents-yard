@@ -6,6 +6,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -300,4 +301,112 @@ func (m *cgroupManager) finishTurn(leaf string) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	_ = m.rmdir(leaf)
+}
+
+var isolatorCache struct {
+	mu  sync.Mutex
+	key string
+	iso *isolator
+}
+
+// isolatorForEnv lê RUNNER_ISOLATION a cada turno e reaproveita o isolador enquanto a config e o
+// RUNNER_HOME não mudam. Desligado devolve (nil, nil).
+func isolatorForEnv() (*isolator, error) {
+	cfg, err := loadIsolationConfig(os.Getenv)
+	if err != nil || !cfg.Enabled {
+		return nil, err
+	}
+	home, err := filepath.Abs(runnerHome())
+	if err != nil {
+		return nil, err
+	}
+	key := fmt.Sprintf("%+v|%s", cfg, home)
+	isolatorCache.mu.Lock()
+	defer isolatorCache.mu.Unlock()
+	if isolatorCache.iso != nil && isolatorCache.key == key {
+		return isolatorCache.iso, nil
+	}
+	iso, err := newIsolator(cfg, home)
+	if err != nil {
+		return nil, err
+	}
+	isolatorCache.key, isolatorCache.iso = key, iso
+	return iso, nil
+}
+
+// classifyIsolationDirs separa as pastas do turno: a do próprio agente (e a cópia do verify) é
+// privada; o resto dentro da organização ou de tasks/ é compartilhado com o grupo da organização,
+// junto com as pastas intermediárias (por exemplo teams/<time>/worktrees). A pasta de outro agente
+// nunca vira compartilhada: o turno falha.
+func classifyIsolationDirs(home, orgID, agentID, workDir string, addDirs []string, privateSkillsRoot string, verify bool) (private, shared []string, err error) {
+	if verify {
+		return []string{workDir}, nil, nil
+	}
+	orgRoot := filepath.Join(home, "orgs", orgID)
+	agentsRoot := filepath.Join(orgRoot, "agents")
+	own := filepath.Join(agentsRoot, agentID)
+	inside := func(root, dir string) (string, bool) {
+		rel, err := filepath.Rel(root, dir)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, "../") || filepath.IsAbs(rel) {
+			return "", false
+		}
+		return rel, true
+	}
+	seen := map[string]bool{}
+	addShared := func(dir string) {
+		if !seen[dir] {
+			seen[dir] = true
+			shared = append(shared, dir)
+		}
+	}
+	for _, dir := range append([]string{workDir}, addDirs...) {
+		if dir == "" || dir == privateSkillsRoot || seen[dir] {
+			continue
+		}
+		if _, ok := inside(own, dir); ok {
+			if len(private) == 0 || private[0] != own {
+				private = append([]string{own}, private...)
+			}
+			if dir != own && !seen[dir] {
+				private = append(private, dir)
+			}
+			seen[dir] = true
+			continue
+		}
+		if rel, ok := inside(agentsRoot, dir); ok && rel != "." {
+			return nil, nil, fmt.Errorf("pasta de outro agente no turno: %s", dir)
+		}
+		if rel, ok := inside(orgRoot, dir); ok && rel != "." {
+			parts := strings.Split(filepath.ToSlash(rel), "/")
+			start := 1
+			if parts[0] == "teams" {
+				start = 2
+			}
+			for end := start; end < len(parts); end++ {
+				addShared(filepath.Join(orgRoot, filepath.Join(parts[:end]...)))
+			}
+		}
+		addShared(dir)
+	}
+	return private, shared, nil
+}
+
+// startIsolation valida o modo na partida (antes de qualquer turno) e acerta as pastas existentes.
+func startIsolation() error {
+	iso, err := isolatorForEnv()
+	if err != nil || iso == nil {
+		return err
+	}
+	if err := iso.migrate(); err != nil {
+		return fmt.Errorf("isolamento: ajustar pastas existentes: %w", err)
+	}
+	limits := "desligados (RUNNER_ISOLATION_CGROUPS=off)"
+	if iso.cgroups != nil {
+		limits = fmt.Sprintf("memória %s, processos %s, CPU %q em %s", iso.cfg.MemoryMax, iso.cfg.PidsMax, iso.cfg.CPUMax, iso.cgroups.root)
+	}
+	log.Printf("isolamento Linux ligado: usuário por agente a partir do id %d; limites por agente: %s", iso.cfg.IDBase, limits)
+	if os.Getenv("ANTHROPIC_API_KEY") == "" && os.Getenv("CLAUDE_CODE_OAUTH_TOKEN") == "" {
+		log.Printf("isolamento Linux: sem ANTHROPIC_API_KEY nem CLAUDE_CODE_OAUTH_TOKEN; cada agente roda com HOME próprio e não enxerga o login do runner")
+	}
+	return nil
 }

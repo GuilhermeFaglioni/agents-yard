@@ -167,3 +167,22 @@ func TestA4CgroupFinishKillsOnlyItsLeaf(t *testing.T) {
 		t.Fatalf("A4: folha de outro turno do mesmo agente sumiu: %v", err)
 	}
 }
+
+func TestA6ClassifiesPrivateAndSharedTurnFolders(t *testing.T) {
+	home := "/h"
+	own := "/h/orgs/o1/agents/ag1"
+	private, shared, err := classifyIsolationDirs(home, "o1", "ag1", own+"/sub", []string{"/h/orgs/o1/teams/t1/worktrees/w1", "/h/tasks/abc", "/h/orgs/o1/workspace", "/tmp/skills"}, "/tmp/skills", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(private, ",") != own+","+own+"/sub" {
+		t.Fatalf("A6: privadas erradas: %v", private)
+	}
+	want := "/h/orgs/o1/teams/t1,/h/orgs/o1/teams/t1/worktrees,/h/orgs/o1/teams/t1/worktrees/w1,/h/tasks/abc,/h/orgs/o1/workspace"
+	if strings.Join(shared, ",") != want {
+		t.Fatalf("A6: compartilhadas erradas:\n%v\nwant %v", shared, want)
+	}
+	if _, _, err := classifyIsolationDirs(home, "o1", "ag1", own, []string{"/h/orgs/o1/agents/ag2"}, "", false); err == nil {
+		t.Fatalf("A6: pasta de outro agente não pode virar compartilhada")
+	}
+}
