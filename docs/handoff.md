@@ -164,7 +164,15 @@ Feito nesta sessão:
   Não verificado renderizado: o Chromium não baixa neste ambiente (CDN bloqueada). Fora: telas que a GUI-35
   ainda vai migrar e os três avisos do `impeccable detect` (fontes 24/40px e raio 18px).
 
-Próxima: GUI-23 (motion) e depois a ordem acima (GUI-24 a 28, 30 a 32, 36).
+- GUI-23 (In Review, sessão 7 de 17/12): PR #8, branch `claude/gui-23-motion`. Sistema de motion só com
+  tokens (`--ay-dur-exit` e `--ay-ease-in` novos; `--ay-dur-enter` 320 → 240 ms), nada acima de 300 ms em
+  ações frequentes, toast com saída (`leaving`, `TOAST_EXIT_MS` = 160, total segue 5 s), barra de progresso
+  com transição, `ay-check` em caixa de seleção e opção, movimento reduzido zera transições também.
+  Listas longas: só a última mensagem anima (mesmo trecho do PR #7) e cartões a partir do 13º não animam;
+  medido com `apps/web/scripts/measure-motion.ts` (500 → 1 e 500 → 12). Doc `docs/design/motion.md`, spec
+  `docs/specs/passo-12/08-sistema-de-motion.md`. Web 1128/1 (Toast de tempo). Fora: saída animada de modais.
+
+Próxima: GUI-24 (presença viva dos agentes) e depois a ordem acima (GUI-25 a 28, 30 a 32, 36).
 GUI-36 (E2E: ligar ao CI e ao `bun run test`, cobrir mais fluxos e regressão visual) entrou em 17/12 com o
 rótulo `claude`; vai no fim da fila, depois da GUI-32.
 Lembrete: a branch de cada issue sai da `claude/eager-tesla-ab5qmm`, que não tem os PRs #1 a #6 (sem merge).
