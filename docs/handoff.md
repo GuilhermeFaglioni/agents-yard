@@ -351,9 +351,52 @@ Feito nesta sessão:
   `vite.config.ts` e `index.html`. "Meu dia" (#13) não está nesta base: o toque leva a canal ou tarefa.
 - Sessão 8 trabalhou com subagentes para poupar contexto (um por issue); bom padrão para as próximas.
 
-Próxima: GUI-36 (E2E no CI, mais fluxos e regressão visual), a última da fila.
-GUI-36 (E2E: ligar ao CI e ao `bun run test`, cobrir mais fluxos e regressão visual) entrou em 17/12 com o
-rótulo `claude`; vai no fim da fila, depois da GUI-32.
+- GUI-36 (sessão 10 de 17/12): branch `claude/gui-36-e2e-ci` (a partir da `claude/eager-tesla-ab5qmm`). Spec
+  `docs/specs/passo-12/17-e2e-ci.md` (A1–A15). Portas: a config do Playwright (`e2e/lib/config.ts` +
+  `e2e/lib/ports.ts`) usa `E2E_API_PORT`/`E2E_WEB_PORT` ou pega portas livres e as passa à pilha; o Vite lê
+  `WEB_PORT` (com `strictPort`) e `API_PROXY_TARGET` (`apps/web/src/devServer.ts`); a API aceita `WEB_ORIGIN` nas
+  origens confiáveis (`trustedOriginsFor` em `apps/server/src/env.ts`; `localhost:5173` continua). Runner falso: a
+  pilha compila o runner Go e o sobe com `CLAUDE_BIN=e2e/fake-runner/fake-claude.ts`, que fala `stream-json` e
+  decide por marcadores (`[e2e:responder|aprovar|falhar-uma-vez:<id>]`; aprovação pela ferramenta `permission`
+  da ponte MCP, retomada pelo estado da sessão; falha com `result` de erro não retentável na 1ª vez);
+  `E2E_RUNNER=0` desliga. Specs novas (textos do i18n real via `e2e/i18n.ts`): tema (A9), rotinas (A10), arquivos
+  (A11), resposta do agente (A12), aprovação (A13), "Tentar de novo" (A14), regressão visual de login, canal e
+  Aparência em claro/escuro × desktop/celular (A15, projetos `visual-desktop`/`visual-celular`, só com
+  `E2E_VISUAL=1`). Config: `screenshot: only-on-failure`, `trace: retain-on-failure`, relatório HTML + `github` no
+  CI. CI novo `.github/workflows/ci.yml`: `check` (lint de `e2e/` bloqueante, `bun run lint` informativo,
+  `bun run typecheck` com `tsc -p e2e`, `bun run test`) e `e2e` (serviço `pgvector/pgvector:pg17`,
+  `bunx playwright install --with-deps chromium`, Go, `bun run e2e`; em falha sobe `e2e/playwright-report` e
+  `e2e/test-results`); visual liga sozinho quando existir `e2e/visual/__screenshots__/`, e o `workflow_dispatch`
+  com `update_snapshots` gera as referências como artefato. Raiz: `lint`/`format` incluem `e2e`, `test` roda
+  `bun test ./e2e/lib` e `bun e2e/maybe-run.ts` (Playwright só com `E2E=1`), `test:e2e` novo, `--trace off` saiu do
+  `e2e`. `THEME_STORAGE_KEY` exportada em `apps/web/src/lib/theme.ts`. Verde aqui: `e2e/lib` 25/0 (portas, config,
+  workflow, CLI falso contra ponte MCP falsa), web 1122/1 (Toast de tempo; 3/0 isolado com `--timeout 30000`),
+  server 249/1 (seed de tempo; passa isolado), engine 367/1 (A7 de tempo; passa isolado), db 42/0, ui 31/0,
+  Go ok, `bun run typecheck` ok, `bunx biome check e2e` ok, `playwright test --list` lista 13 testes (25 com
+  `E2E_VISUAL=1`), Vite smoke em `WEB_PORT=41999` com proxy seguindo `API_PROXY_TARGET`, runner compilado e
+  iniciado com o CLI falso. Nenhum pacote novo.
+- Não verificado aqui (sem Chromium, download bloqueado, e sem servidor Postgres): A9–A15 nunca rodaram; os
+  seletores vieram dos testes unitários e do código, não de tela observada. O CLI falso não rodou contra o runner e
+  a API reais (só contra a ponte MCP falsa); suposições a confirmar no 1º CI: o gateway devolve
+  `approval_pending` para `Bash` com `dangerouslyDisableSandbox` e libera a mesma chamada após "Aprovar"; a
+  retomada chega com `--resume`; `result` com `is_error` vira falha `unknown` sem retentativa e mostra
+  "Tentar de novo". Workflow do GitHub não executado (sem push). Referências visuais não geradas (esperar a GUI-35).
+- Achados: (a) `bun run lint` segue vermelho por dívida antiga (~36 arquivos de `apps/` fora do formato e a ordem
+  dos imports de `apps/server/src/index.ts`): por isso o lint completo é informativo no CI; vale issue para zerar e
+  torná-lo bloqueante. (b) As três falhas de tempo conhecidas (Toast, seed do servidor, A7 do engine) deixam o
+  job `check` vermelho em máquina lenta até o PR #1 entrar e o seed ganhar correção (ainda sem issue). (c) Com o
+  runner ligado, a tarefa do A4 vai para o primeiro agente e o CLI falso responde a ela; se a coluna mudar rápido,
+  o A4 pode oscilar. (d) Ao integrar: o PR #3 (GUI-14) traz `e2e/browser/*.ts`, que passam a entrar no lint e no
+  `tsc -p e2e` (formatar ou excluir) e conflita no `e2e/README.md`; o PR #16 toca `vite.config.ts`, `env.ts` e
+  `index.ts` perto destas mudanças; o PR #5 traz um spec E2E novo que já cabe na config.
+- Conflito provável da GUI-36: `e2e/README.md` (#3), `apps/web/vite.config.ts`, `apps/server/src/env.ts` e
+  `apps/server/src/index.ts` (#16; #5 e #15 também mexem no `index.ts`), `package.json` (scripts) e `.gitignore`.
+
+Próxima: a fila do Linear terminou (GUI-36 era a última). Próximo passo é do dono: revisar e fazer merge dos PRs
+#11 a #17 em ordem (as migrações 0045 → 0046 → 0047 exigem #14 → #15 → #16), seguindo os conflitos anotados
+acima. Candidatos a issue nova: tornar `bun run lint` bloqueante (zerar a dívida de
+formatação), seed do servidor lento (`seed cria a org…`), gerar as referências visuais depois da GUI-35 e validar
+no 1º CI o caminho do runner falso (aprovação e "Tentar de novo").
 Lembrete: a branch de cada issue sai da `claude/eager-tesla-ab5qmm`, que não tem os PRs #1 a #6 (sem merge).
 Container novo: rodar `bun install` antes dos testes. Não rodar `biome check --write` em arquivos inteiros:
 reformata milhares de linhas antigas (ruído no diff).
