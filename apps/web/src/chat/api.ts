@@ -236,7 +236,12 @@ export type SearchResultsDTO = {
     createdAt: string;
     snippet: string;
   }[];
-  tasks: { id: string; title: string; status: string; snippet: string | null }[];
+  tasks: {
+    id: string;
+    title: string;
+    status: string;
+    snippet: string | null;
+  }[];
   agents: {
     id: string;
     name: string;

@@ -1102,17 +1102,17 @@ body,
   min-width: 0;
   flex: 1;
 }
-.ay-palette-item .lbl,
-.ay-palette-item .snip {
+.ay-palette-lbl,
+.ay-palette-snip {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.ay-palette-item .snip {
+.ay-palette-snip {
   font-size: var(--ay-text-xs);
   color: var(--ay-fg-subtle);
 }
-.ay-palette-item:has(.snip) {
+.ay-palette-item:has(.ay-palette-snip) {
   padding-block: 4px;
 }
 .ay-palette mark {
@@ -1144,7 +1144,7 @@ body,
   margin: 0;
   color: var(--ay-fg-muted);
 }
-.ay-shortcuts kbd {
+.ay-kbd {
   min-width: 22px;
   padding: 1px 6px;
   border: 1px solid var(--ay-line);

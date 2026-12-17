@@ -45,14 +45,10 @@ export function paletteCommands({
     }) satisfies PaletteItem;
   return [
     ...approvals.map((a) =>
-      action(
-        `review-${a.id}`,
-        t('paletteActionReview', { title: a.title }),
-        {
-          hint: t('paletteReviewHint', { agent: a.agent.name }),
-          href: `/channels/${a.channelId}`,
-        },
-      ),
+      action(`review-${a.id}`, t('paletteActionReview', { title: a.title }), {
+        hint: t('paletteReviewHint', { agent: a.agent.name }),
+        href: `/channels/${a.channelId}`,
+      }),
     ),
     ...(isOwner
       ? [

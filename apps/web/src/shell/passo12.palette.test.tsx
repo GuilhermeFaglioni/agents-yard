@@ -1,7 +1,7 @@
 import '../testDom';
 import { afterEach, describe, expect, it, mock } from 'bun:test';
-import { I18nextProvider } from 'react-i18next';
 import { readFileSync } from 'node:fs';
+import { I18nextProvider } from 'react-i18next';
 import i18n from '../i18n';
 import { passo12palette } from '../i18n/passo12palette';
 import {
@@ -60,7 +60,13 @@ describe('highlight (A5)', () => {
 const base: PaletteItem[] = [
   { id: 'c1', kind: 'channel', label: 'geral', href: '/channels/c1' },
   { id: 'c2', kind: 'channel', label: 'dev', href: '/channels/c2' },
-  { id: 'a1', kind: 'agent', label: 'Yardie', hint: '@yardie', href: '/agents' },
+  {
+    id: 'a1',
+    kind: 'agent',
+    label: 'Yardie',
+    hint: '@yardie',
+    href: '/agents',
+  },
   { id: 't1', kind: 'task', label: 'Landing do site', href: '/tasks?task=t1' },
 ];
 const groupNames = () =>
@@ -93,12 +99,13 @@ describe('CommandPalette com grupos (A6)', () => {
   });
   it('A6: ↓ atravessa de um grupo para o próximo, aria-activedescendant segue e Enter executa', () => {
     const onGo = mock((_: PaletteItem) => {});
-    render(wrap(<CommandPalette items={base} onGo={onGo} onClose={() => {}} />));
+    render(
+      wrap(<CommandPalette items={base} onGo={onGo} onClose={() => {}} />),
+    );
     const input = screen.getByRole('combobox');
     const active = () =>
-      document.getElementById(
-        input.getAttribute('aria-activedescendant') ?? '',
-      )?.textContent;
+      document.getElementById(input.getAttribute('aria-activedescendant') ?? '')
+        ?.textContent;
     expect(active()).toContain('geral');
     fireEvent.keyDown(input, { key: 'ArrowDown' });
     fireEvent.keyDown(input, { key: 'ArrowDown' });
@@ -174,7 +181,9 @@ describe('ações e páginas (A7)', () => {
         T('paletteActionReview', { title: 'Rodar npm publish' }),
       ),
     });
-    expect(review.closest('[role="group"]')?.getAttribute('aria-labelledby')).toBeTruthy();
+    expect(
+      review.closest('[role="group"]')?.getAttribute('aria-labelledby'),
+    ).toBeTruthy();
     s.run('npm publish');
     expect(s.navigate).toHaveBeenLastCalledWith('/channels/c9');
   });
@@ -268,11 +277,15 @@ describe('busca no servidor (A8)', () => {
     expect((await screen.findByRole('alert')).textContent).toBe(
       T('paletteSearchFailed'),
     );
-    expect(screen.getByRole('option', { name: /Landing do site/ })).toBeTruthy();
+    expect(
+      screen.getByRole('option', { name: /Landing do site/ }),
+    ).toBeTruthy();
     fail = false;
     fireEvent.change(input, { target: { value: 'Landing' } });
     await screen.findByRole('option', { name: /Ajustar rodapé/ });
-    expect(screen.getAllByRole('option', { name: /Landing do site/ })).toHaveLength(1);
+    expect(
+      screen.getAllByRole('option', { name: /Landing do site/ }),
+    ).toHaveLength(1);
     expect(screen.queryByRole('alert')).toBeNull();
   });
 });
@@ -299,7 +312,9 @@ describe('folha de atalhos (A9)', () => {
   });
   it('A9: a ação "Atalhos de teclado" abre a mesma folha sem chamar onGo', () => {
     const onGo = mock((_: PaletteItem) => {});
-    render(wrap(<CommandPalette items={base} onGo={onGo} onClose={() => {}} />));
+    render(
+      wrap(<CommandPalette items={base} onGo={onGo} onClose={() => {}} />),
+    );
     const input = screen.getByRole('combobox');
     fireEvent.change(input, {
       target: { value: T('paletteActionShortcuts') },

@@ -174,7 +174,9 @@ function ShortcutSheet() {
           <div key={label} className="ay-shortcut-row">
             <dt>
               {keys.map((k) => (
-                <kbd key={k}>{k}</kbd>
+                <kbd key={k} className="ay-kbd">
+                  {k}
+                </kbd>
               ))}
             </dt>
             <dd>{t(label)}</dd>
@@ -320,6 +322,7 @@ export function CommandPalette({
           <div className="ay-palette-empty">{t('searchEmpty')}</div>
         )}
         {groups.map((g) => (
+          // biome-ignore lint/a11y/useSemanticElements: grupo de opções dentro de listbox (padrão ARIA); fieldset não cabe aqui
           <div
             key={g.group}
             role="group"
@@ -355,9 +358,11 @@ export function CommandPalette({
                     {ICON[it.kind]}
                   </span>
                   <span className="txt">
-                    <span className="lbl">{highlight(it.label, query)}</span>
+                    <span className="lbl ay-palette-lbl">
+                      {highlight(it.label, query)}
+                    </span>
                     {it.snippet && (
-                      <span className="snip">
+                      <span className="ay-palette-snip">
                         {highlight(it.snippet, query)}
                       </span>
                     )}
