@@ -3,6 +3,7 @@ import { type CSSProperties, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChatApi } from '../chat/api';
 import type { AgentDTO, GoalDTO } from '../chat/types';
+import { agentGoalsKey } from '../goals/cache';
 import { ruleProblem } from '../rules/text';
 import { Button } from '../ui/Button';
 import { Dialog } from '../ui/Dialog';
@@ -10,8 +11,7 @@ import { Skeleton } from '../ui/Skeleton';
 import { useToast } from '../ui/Toast';
 import { RuleField } from './RuleField';
 
-export const agentGoalsKey = (orgId: string, agentId: string) =>
-  ['agentGoals', orgId, agentId] as const;
+export { agentGoalsKey };
 
 /**
  * Aba "Objetivos" do agente (passo 11): qualquer membro lê; só o dono adiciona, conclui/reativa e remove.

@@ -308,6 +308,13 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 	if _, err := exec.LookPath(bin); err != nil {
 		return failTurn("cli_missing", "Claude Code executable not found", false)
 	}
+	iso, isoErr := isolatorForEnv()
+	if isoErr != nil {
+		return failTurn("unknown", "isolation unavailable: "+isoErr.Error(), false)
+	}
+	if iso != nil && turn.OrgID == "" {
+		return failTurn("protocol", "isolation requires an organization workspace", false)
+	}
 	var workDir string
 	var err error
 	var addDirs []string
@@ -411,6 +418,26 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 		}
 		taskDirs = addDirs
 	}
+	var isolated *turnIsolation
+	if iso != nil {
+		private, shared, classifyErr := classifyIsolationDirs(iso.home, turn.OrgID, turn.Agent.ID, workDir, addDirs, privateSkillsRoot, turn.Verify)
+		if classifyErr != nil {
+			return failTurn("protocol", "isolation: "+classifyErr.Error(), false)
+		}
+		isolated, err = iso.prepareTurn(turn.OrgID, turn.Agent.ID, private, shared)
+		if err != nil {
+			return failTurn("unknown", "isolation unavailable: "+err.Error(), false)
+		}
+		defer isolated.finish()
+		if turn.Verify {
+			err = isolated.grantTree(workDir)
+		} else if privateSkillsRoot != "" {
+			err = isolated.grantTree(privateSkillsRoot)
+		}
+		if err != nil {
+			return failTurn("unknown", "isolation unavailable: "+err.Error(), false)
+		}
+	}
 	systemFile, err := os.CreateTemp("", "agents-yard-system-*.txt")
 	if err != nil {
 		return failTurn("unknown", "could not create system prompt file", false)
@@ -461,6 +488,19 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 		return failTurn("unknown", "could not create sandbox settings file", false)
 	}
 	defer os.Remove(sandboxSettingsPath)
+	if isolated != nil {
+		if err := isolated.grant(systemPath, sandboxSettingsPath); err != nil {
+			return failTurn("unknown", "isolation unavailable: "+err.Error(), false)
+		}
+		if wrapper != nil {
+			if err := isolated.grantTree(wrapper.dir); err != nil {
+				return failTurn("unknown", "isolation unavailable: "+err.Error(), false)
+			}
+			if err := isolated.grant(wrapper.path); err != nil {
+				return failTurn("unknown", "isolation unavailable: "+err.Error(), false)
+			}
+		}
+	}
 	var bridge *localMCP
 	if exchange != nil {
 		bridge, err = startLocalMCP(func(kind, name string, input any) (json.RawMessage, error) {
@@ -470,6 +510,11 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 			return failTurn("unknown", "could not start MCP bridge", false)
 		}
 		defer bridge.close()
+		if isolated != nil {
+			if err := isolated.grant(bridge.configPath); err != nil {
+				return failTurn("unknown", "isolation unavailable: "+err.Error(), false)
+			}
+		}
 	}
 	nativeTools := "Read,Edit,Write,Glob,Grep,Bash"
 	if turn.Tools != nil {
@@ -533,10 +578,17 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 			"CLAUDE_ENV_FILE="+wrapper.envFile,
 		)
 	}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if isolated != nil {
+		release, err := isolated.apply(cmd)
+		if err != nil {
+			return failTurn("unknown", "isolation unavailable: "+err.Error(), false)
+		}
+		defer release()
+	}
 	if turn.Verify {
 		cmd.Env = append(cmd.Env, "TMPDIR="+filepath.Join(workDir, ".tmp"))
 	}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return failTurn("unknown", "could not open Claude stdin", false)

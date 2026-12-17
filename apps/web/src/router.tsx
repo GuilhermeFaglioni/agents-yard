@@ -21,7 +21,11 @@ import {
   SettingsPage,
   type SettingsSearch,
 } from './pages/SettingsPage';
-import { TasksPage } from './pages/TasksPage';
+import {
+  normalizeTasksSearch,
+  TasksPage,
+  type TasksSearch,
+} from './pages/TasksPage';
 
 export type SessionInfo = { user: { id: string; name: string; email: string } };
 
@@ -95,7 +99,7 @@ const channelRoute = createRoute({
 export type AgentsSearch = {
   tab?: 'agents' | 'teams';
   id?: string;
-  new?: 'agent' | 'team';
+  new?: 'agent' | 'team' | 'template';
 };
 
 const agentsRoute = createRoute({
@@ -106,7 +110,9 @@ const agentsRoute = createRoute({
       ? { tab: search.tab }
       : {}),
     ...(typeof search.id === 'string' && search.id ? { id: search.id } : {}),
-    ...(search.new === 'agent' || search.new === 'team'
+    ...(search.new === 'agent' ||
+    search.new === 'team' ||
+    search.new === 'template'
       ? { new: search.new }
       : {}),
   }),
@@ -124,8 +130,8 @@ const settingsRoute = createRoute({
 const tasksRoute = createRoute({
   getParentRoute: () => appRoute,
   path: '/tasks',
-  validateSearch: (search: Record<string, unknown>): { task?: string } =>
-    typeof search.task === 'string' && search.task ? { task: search.task } : {},
+  validateSearch: (search: Record<string, unknown>): TasksSearch =>
+    normalizeTasksSearch(search),
   component: TasksPage,
 });
 

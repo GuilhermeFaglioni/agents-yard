@@ -566,6 +566,80 @@ export async function blockTaskForRunFailure(
   };
 }
 
+/**
+ * Passo 12 · 05: desfaz o bloqueio `run_failed` para reexecutar a mesma run de tarefa ou de
+ * verificação. Devolve `null` se a tarefa já seguiu (não está bloqueada por esta run).
+ */
+export async function reopenTaskForRunRetry(
+  tx: Parameters<Parameters<Db['transaction']>[0]>[0],
+  run: typeof schema.agentRuns.$inferSelect,
+  memberId: string | null,
+) {
+  if (!run.taskId || (run.reason !== 'task' && run.reason !== 'verify'))
+    return null;
+  const { taskTree, taskRuns } = await lockTaskTreeForRun(
+    tx,
+    run.orgId,
+    run.taskId,
+  );
+  const task = taskTree.find(({ id }) => id === run.taskId);
+  if (task?.status !== 'blocked' || task.blocker?.code !== 'run_failed')
+    return null;
+  const newer = taskRuns.some(
+    (other) =>
+      other.id !== run.id &&
+      other.taskId === run.taskId &&
+      other.reason === run.reason &&
+      other.createdAt > run.createdAt,
+  );
+  if (newer) return null;
+  const status = run.reason === 'task' ? 'in_progress' : 'in_review';
+  const [updated] = await tx
+    .update(schema.tasks)
+    .set({ status, blocker: null, reminders: 0, updatedAt: new Date() })
+    .where(and(eq(schema.tasks.id, task.id), eq(schema.tasks.status, 'blocked')))
+    .returning();
+  if (!updated) return null;
+  const eventId = await insertTaskEvent(tx, {
+    taskId: task.id,
+    orgId: task.orgId,
+    kind: 'unblocked',
+    actor: memberId ? { kind: 'member', id: memberId } : { kind: 'system' },
+    data: { runId: run.id, reason: 'run_retry' },
+  });
+  const flagChanges = await refreshBlockedFlags(
+    tx,
+    taskTree,
+    new Map([[task.id, { status, blocker: null }]]),
+  );
+  return { task: updated, eventId, flagChanges };
+}
+
+/** Publica as mudanças de `reopenTaskForRunRetry` depois do commit. */
+export async function publishReopenedTask(
+  events: TaskEventPublisher,
+  reopened: NonNullable<Awaited<ReturnType<typeof reopenTaskForRunRetry>>>,
+  runId: string,
+) {
+  await publishTaskChanges(
+    events,
+    {
+      id: reopened.task.id,
+      orgId: reopened.task.orgId,
+      channelId: reopened.task.originChannelId,
+    },
+    [reopened.eventId],
+    { runIds: [runId] },
+  );
+  for (const task of reopened.flagChanges)
+    await publishTaskEvent(events, {
+      type: 'task.updated',
+      orgId: task.orgId,
+      channelId: task.originChannelId,
+      taskId: task.id,
+    });
+}
+
 async function findTask(db: Db, orgId: string, taskId: string) {
   const [task] = await db
     .select()

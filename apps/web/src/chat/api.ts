@@ -72,6 +72,8 @@ export type AgentInput = {
   instructions: string;
   model: string | null;
   effort: Effort | null;
+  /** GUI-27: o servidor aceita no POST; ausente = ferramentas padrão. */
+  tools?: ToolName[];
   channelIds?: string[];
 };
 /** `avatar` só existe no PATCH (o servidor valida com `parseAvatarConfig`). */
@@ -222,11 +224,49 @@ export type RoutinePatch = Partial<
   Omit<RoutineInput, 'owner' | 'scheduleKind'>
 >;
 export type PostResult = { message: MessageDTO; runs: RunDTO[] };
-/** Passo 12 · 04: `GET /runs/:id/log` (só erro e passos de erro). */
+/** Passo 12 · 04 e 05: `GET /runs/:id/log` (erro, passos de erro e transcrição sem prompt). */
+export type RunLogTurnDTO = {
+  attempt: number;
+  endedAt: string | null;
+  text: string;
+  tools: { name: string; input: string; ok: boolean | null; output: string | null }[];
+};
 export type RunLogDTO = {
   errorCode: string | null;
   errorMessage: string | null;
   steps: { seq: number; code: string | null; message: string | null; retryable: boolean }[];
+  transcript?: RunLogTurnDTO[];
+};
+
+/** GUI-26: `GET /search` (busca global por palavra-chave da paleta ⌘K). */
+export type SearchResultsDTO = {
+  messages: {
+    id: string;
+    channelId: string;
+    author: { kind: 'member' | 'agent'; id: string; name: string };
+    createdAt: string;
+    snippet: string;
+  }[];
+  tasks: {
+    id: string;
+    title: string;
+    status: string;
+    snippet: string | null;
+  }[];
+  agents: {
+    id: string;
+    name: string;
+    handle: string;
+    snippet: string | null;
+  }[];
+};
+/** GUI-26: `GET /approvals/pending` (pedidos que a pessoa pode decidir). */
+export type PendingApprovalDTO = {
+  id: string;
+  channelId: string;
+  agent: { id: string; name: string };
+  title: string;
+  risk: 'low' | 'medium' | 'high' | null;
 };
 
 /** Camada HTTP (contrato §7). Testes usam fakes desta interface. */
@@ -554,6 +594,10 @@ export interface ChatApi {
   runLog(orgId: string, runId: string): Promise<RunLogDTO>;
   /** Passo 12 · 13: o que precisa da pessoa; `team` só para owner (403 `not_owner`). */
   myDay(orgId: string, scope?: MyDayScope): Promise<MyDayDTO>;
+  /** GUI-26: busca global por palavra-chave (mensagens, tarefas e agentes visíveis). */
+  search(orgId: string, q: string, limit?: number): Promise<SearchResultsDTO>;
+  /** GUI-26: pedidos de aprovação pendentes que a pessoa pode decidir. */
+  pendingApprovals(orgId: string): Promise<PendingApprovalDTO[]>;
   /** §7: 400 `invalid_body`; 403 `forbidden`; 409 `task_closed` | `task_active`. */
   updateTask(orgId: string, taskId: string, patch: TaskPatch): Promise<TaskDTO>;
   /** Passo 7 §5: arquivos. Erros: 503 `machine_offline`; 400 `invalid_path`; 404 `not_found`; 413 `too_large`. */
@@ -1166,6 +1210,19 @@ export const fetchApi: ChatApi = {
   runLog: (orgId, runId) => getJson(`/api/orgs/${orgId}/runs/${runId}/log`),
   myDay: (orgId, scope = 'me') =>
     getJson(`/api/orgs/${orgId}/my-day?scope=${scope}`),
+  search: (orgId, q, limit) =>
+    getJson(
+      `/api/orgs/${orgId}/search?${new URLSearchParams({
+        q,
+        ...(limit ? { limit: String(limit) } : {}),
+      })}`,
+    ),
+  pendingApprovals: async (orgId) =>
+    (
+      await getJson<{ approvals: PendingApprovalDTO[] }>(
+        `/api/orgs/${orgId}/approvals/pending`,
+      )
+    ).approvals,
   listFiles: async (orgId, root, path) =>
     (
       await getJson<{ entries: FileEntry[] }>(
