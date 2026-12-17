@@ -1,5 +1,5 @@
 import '../testDom';
-import { afterEach, describe, expect, it, mock } from 'bun:test';
+import { afterEach, describe, expect, it, jest, mock } from 'bun:test';
 import { useState } from 'react';
 import { I18nextProvider } from 'react-i18next';
 import i18n from '../i18n';
@@ -12,7 +12,7 @@ import { Switch } from './Switch';
 import { Tag } from './Tag';
 import { ToastProvider, useToast } from './Toast';
 
-const { cleanup, fireEvent, render, waitFor, within } = await import(
+const { act, cleanup, fireEvent, render, within } = await import(
   '@testing-library/react'
 );
 const screen = within(document.body);
@@ -166,19 +166,32 @@ describe('Dialog (confirmar)', () => {
 });
 
 describe('Toast', () => {
-  it('aparece em região de status (não bloqueia) e some sozinho', async () => {
-    render(
-      wrap(
-        <ToastProvider duration={30}>
-          <Pusher />
-        </ToastProvider>,
-      ),
-    );
-    fireEvent.click(screen.getByText('push'));
-    const region = screen.getByRole('status');
-    expect(within(region).getByText('Tarefa criada')).toBeTruthy();
-    expect(region.getAttribute('aria-live')).toBe('polite');
-    await waitFor(() => expect(screen.queryByText('Tarefa criada')).toBeNull());
+  it('aparece em região de status (não bloqueia) e some sozinho', () => {
+    // GUI-16 A2: relógio falso; não depende de tempo real sob carga.
+    jest.useFakeTimers();
+    try {
+      render(
+        wrap(
+          <ToastProvider duration={30}>
+            <Pusher />
+          </ToastProvider>,
+        ),
+      );
+      fireEvent.click(screen.getByText('push'));
+      const region = screen.getByRole('status');
+      expect(within(region).getByText('Tarefa criada')).toBeTruthy();
+      expect(region.getAttribute('aria-live')).toBe('polite');
+      act(() => {
+        jest.advanceTimersByTime(29);
+      });
+      expect(screen.queryByText('Tarefa criada')).toBeTruthy();
+      act(() => {
+        jest.advanceTimersByTime(1);
+      });
+      expect(screen.queryByText('Tarefa criada')).toBeNull();
+    } finally {
+      jest.useRealTimers();
+    }
   });
   it('pode ser dispensado manualmente', () => {
     render(
