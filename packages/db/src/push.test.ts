@@ -18,8 +18,13 @@ async function seed(db: Db) {
     sql`insert into members (id, org_id, user_id, role) values ('m1','o1','u1','owner'), ('m2','o1','u2','member')`,
   );
 }
-const insertSub = (db: Db, id: string, member: string, endpoint: string) =>
-  db.execute(
+const insertSub = async (
+  db: Db,
+  id: string,
+  member: string,
+  endpoint: string,
+) =>
+  await db.execute(
     sql`insert into push_subscriptions (id, org_id, member_id, endpoint, p256dh, auth) values (${id}, 'o1', ${member}, ${endpoint}, 'k', 'a')`,
   );
 
@@ -55,9 +60,10 @@ it('A6: endpoint é único e idioma fora de pt-BR/en-US é rejeitado', async () 
     await insertSub(db, 's1', 'm1', 'https://e/1');
     await expect(insertSub(db, 's2', 'm2', 'https://e/1')).rejects.toThrow();
     await expect(
-      db.execute(
-        sql`insert into push_subscriptions (id, org_id, member_id, endpoint, p256dh, auth, locale) values ('s3','o1','m1','https://e/3','k','a','fr-FR')`,
-      ),
+      (async () =>
+        await db.execute(
+          sql`insert into push_subscriptions (id, org_id, member_id, endpoint, p256dh, auth, locale) values ('s3','o1','m1','https://e/3','k','a','fr-FR')`,
+        ))(),
     ).rejects.toThrow();
   } finally {
     await db.$client.close();

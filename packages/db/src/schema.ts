@@ -1518,3 +1518,48 @@ export const runHumanHelp = pgTable(
     ),
   ],
 );
+/** Passo 12 · fatia 16: inscrição de Web Push por dispositivo, com as escolhas do que notificar. */
+export const pushSubscriptions = pgTable(
+  'push_subscriptions',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id),
+    memberId: text('member_id').notNull(),
+    endpoint: text('endpoint').notNull(),
+    p256dh: text('p256dh').notNull(),
+    auth: text('auth').notNull(),
+    locale: text('locale').notNull().default('pt-BR'),
+    notifyApproval: boolean('notify_approval').notNull().default(true),
+    notifyBlocked: boolean('notify_blocked').notNull().default(true),
+    notifyDone: boolean('notify_done').notNull().default(true),
+    showPreview: boolean('show_preview').notNull().default(true),
+    createdAt: createdAt(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    unique('push_subscriptions_endpoint_unique').on(table.endpoint),
+    foreignKey({
+      name: 'push_subscriptions_member_org_fk',
+      columns: [table.memberId, table.orgId],
+      foreignColumns: [members.id, members.orgId],
+    }).onDelete('cascade'),
+    index('push_subscriptions_member_index').on(table.memberId),
+    check(
+      'push_subscriptions_locale_check',
+      sql`${table.locale} in ('pt-BR', 'en-US')`,
+    ),
+  ],
+);
+/** Uma linha por item já notificado (aprovação, pergunta…): evita repetir o push. */
+export const pushDispatches = pgTable(
+  'push_dispatches',
+  {
+    key: text('key').primaryKey(),
+    createdAt: createdAt(),
+  },
+  (table) => [index('push_dispatches_created_at_index').on(table.createdAt)],
+);
