@@ -4422,6 +4422,83 @@ describe('server API', () => {
     );
   });
 
+  it('A8: GUI-24 mantém o detail e tira taskId e tool de quem não vê a tarefa', async () => {
+    const { db, app, engine } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId, memberId } = await addMemberChannel(db, owner.user.id, {
+      agent: true,
+    });
+    const outsider = await createTestSession(db);
+    await db.insert(schema.members).values({
+      id: newId(),
+      orgId,
+      userId: outsider.user.id,
+      role: 'member',
+    });
+    const [agent] = await db
+      .select()
+      .from(schema.agents)
+      .where(eq(schema.agents.orgId, orgId));
+    if (!agent) throw new Error('Activity agent was not seeded');
+    const privateChannelId = newId();
+    await db.insert(schema.channels).values({
+      id: privateChannelId,
+      orgId,
+      name: 'private-live',
+    });
+    await db.insert(schema.channelMembers).values({
+      id: newId(),
+      orgId,
+      channelId: privateChannelId,
+      memberId,
+    });
+    const task = await engine.createTask({
+      orgId,
+      originChannelId: privateChannelId,
+      author: { kind: 'member', memberId },
+      title: 'Private live task',
+      criteria: ['Review is complete'],
+      assignee: { kind: 'agent', id: agent.id },
+      verifierAgentId: agent.id,
+    });
+    const [run] = await db
+      .select()
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.taskId, task.id));
+    if (!run) throw new Error('Task run was not created');
+    await db
+      .update(schema.agentRuns)
+      .set({ status: 'running' })
+      .where(eq(schema.agentRuns.id, run.id));
+    await db.insert(schema.agentRunSteps).values({
+      id: newId(),
+      orgId,
+      runId: run.id,
+      seq: 1,
+      kind: 'tool_call',
+      data: { toolUseId: 'u1', name: 'Bash', input: {} },
+    });
+
+    const readActivity = async (cookie: string) => {
+      const response = await app.request(`/api/orgs/${orgId}/agents`, {
+        headers: { cookie },
+      });
+      expect(response.status).toBe(200);
+      return ((await response.json()).agents as { activity: unknown }[])[0]
+        ?.activity;
+    };
+    expect(await readActivity(owner.cookie)).toMatchObject({
+      state: 'working',
+      detail: 'tool',
+      tool: 'Bash',
+      taskId: task.id,
+    });
+    const hidden = await readActivity(outsider.cookie);
+    expect(hidden).toMatchObject({ state: 'working', detail: 'tool' });
+    expect(hidden).not.toHaveProperty('taskId');
+    expect(hidden).not.toHaveProperty('tool');
+  });
+
   it('creates an agent, applies the unique organization machine, and adds requested channels', async () => {
     const { db, app } = await fixture();
     const session = await createTestSession(db);
