@@ -225,6 +225,29 @@ Feito nesta sessão:
   estilos em `onboarding.css`. Web 1137/1 (Toast). Fora: template de time, avatar/modelo/time no fluxo de
   template, skills/MCPs/conectores nos templates, progresso do guia além da parada 1. E2E não escrito: o
   Chromium não baixa aqui. Não verificado no navegador.
+- GUI-28 (In Review, sessão 9 de 17/12): PR #13, branch `claude/gui-28-meu-dia`. Spec
+  `docs/specs/passo-12/13-meu-dia.md` (A1–A11). Servidor: `apps/server/src/my-day.ts` (`loadMyDay`) +
+  `GET /orgs/:orgId/my-day?scope=me|team`. Escopo `me` = agentes com `owner_member_id` da pessoa (owner leva
+  também os sem dono); `team` = todos, só owner (membro recebe 403 `not_owner`; scope inválido 400).
+  Visibilidade vence escopo: pergunta só para quem pode responder (canal ou tarefa), aprovação só para quem
+  pode decidir (subconjunto da regra de `decideApproval`), tarefa por `canMemberSeeTask`, run falha só para
+  membro do canal. Seções: objetivos ativos com risco (`blocked` se o agente tem impedimento visível,
+  `stalled` se < 100% e parado há > 72 h, senão `on_track`), impedimentos (pergunta aberta, tarefa
+  `blocked`, run de conversa `failed` em 7 dias), aprovações pendentes não expiradas, entregas (tarefas
+  `done` em 7 dias, máx. 10). Web: `/my-day` (`MyDayPage.tsx`), item "Meu dia" no topo da seção Trabalho,
+  `ApprovalCard`/`QuestionCard` reaproveitados, "Tentar de novo" (`retryRun`), "Responder ao impedimento"
+  (`commentTask`, que já reabre a tarefa), troca Eu/Time só para owner, revalidação por `isMyDayEvent`
+  em `useTeamRealtime` (task/run/approval/question/agent.*), textos em `i18n/passo12myday.ts`, estilos em
+  `myday.css`. Server 6 testes novos (`my-day.test.ts`), web 6 (`passo12.myDay.test.tsx`).
+  Server 254/1 (seed de tempo; passa com `--timeout 30000`), web 1125/1 (Toast); engine sem mudança. Fora: virar a tela inicial (E2E depende de
+  `/` → canal; fica para a GUI-36), contador na lateral, reexecutar tarefa bloqueada por `run_failed` (PR #4).
+  Limitação: o owner no time só recebe em tempo real os eventos de canais/tarefas que ele vê (e
+  `agent.activity`, que vai à org toda). Não verificado no navegador.
+- Conflito provável do #13: uma linha por língua no `i18n/index.ts` (como #9, #10, #11, #12), `router.tsx`
+  (rota nova, como #11/#12), `Sidebar.tsx`, `chat/api.ts`/`types.ts`/`fakes.ts` (perto de `runLog`, como #11),
+  `useTeamRealtime.ts` (GUI-29/#5 também mexe na revalidação de objetivos; o #5 troca `agent.updated` por
+  `agent.goal.updated` nas rotas de objetivo: somar `agent.goal.updated` a `isMyDayEvent` no merge) e
+  `styles.css` (uma linha, como #12). O #11 tem `GET /approvals/pending` com regra parecida à de `my-day.ts`.
 - Conflito esperado entre PRs: #9 e #10 só se cruzam em `apps/web/src/i18n/index.ts` (registro de textos); #10 e #4
   tocam o tipo do log (`transcript`). #11 também põe uma linha por língua no `i18n/index.ts` e mexe em
   `AppLayout.tsx`, `TasksPage.tsx`, `router.tsx` e `chat/api.ts`/`fakes.ts` (perto do `runLog`).
@@ -233,7 +256,7 @@ Feito nesta sessão:
   (`AgentInput.tools`) e `ChannelPage.tsx` (`ChannelEmpty`).
 - Sessão 8 trabalhou com subagentes para poupar contexto (um por issue); bom padrão para as próximas.
 
-Próxima: GUI-28 ("Meu dia") e depois GUI-30 a 32, 36.
+Próxima: GUI-30 (custo e orçamento) e depois GUI-31, GUI-32 e GUI-36.
 GUI-36 (E2E: ligar ao CI e ao `bun run test`, cobrir mais fluxos e regressão visual) entrou em 17/12 com o
 rótulo `claude`; vai no fim da fila, depois da GUI-32.
 Lembrete: a branch de cada issue sai da `claude/eager-tesla-ab5qmm`, que não tem os PRs #1 a #6 (sem merge).
