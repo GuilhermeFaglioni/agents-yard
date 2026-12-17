@@ -1,4 +1,11 @@
 import { defineConfig } from '@playwright/test';
+import { resolvePorts } from './lib/ports';
+
+// Resolve uma vez e grava no ambiente: os workers (processos filhos) e a pilha leem as mesmas portas.
+const ports = resolvePorts(process.env);
+process.env.E2E_API_PORT = String(ports.api);
+process.env.E2E_WEB_PORT = String(ports.web);
+const webURL = `http://localhost:${ports.web}`;
 
 /** Suíte E2E: ver e2e/README.md. Um worker só, porque todos os testes compartilham o mesmo banco. */
 export default defineConfig({
@@ -26,7 +33,7 @@ export default defineConfig({
     },
   ],
   use: {
-    baseURL: 'http://localhost:5173',
+    baseURL: webURL,
     locale: 'pt-BR',
     trace: 'off',
     screenshot: 'only-on-failure',
@@ -38,7 +45,8 @@ export default defineConfig({
   webServer: {
     command: 'bun e2e/stack.ts',
     cwd: '..',
-    url: 'http://localhost:5173/login',
+    url: `${webURL}/login`,
+    env: { E2E_API_PORT: String(ports.api), E2E_WEB_PORT: String(ports.web) },
     timeout: 180_000,
     // Por padrão nunca reaproveita (um servidor antigo apontaria para outro banco); E2E_REUSE_STACK=1 é para iterar com a pilha já de pé.
     reuseExistingServer: process.env.E2E_REUSE_STACK === '1',

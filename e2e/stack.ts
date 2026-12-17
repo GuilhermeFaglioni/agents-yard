@@ -1,16 +1,24 @@
 /**
  * Sobe a pilha descartável do E2E e fica rodando até receber SIGTERM/SIGINT:
- * Postgres temporário (ou o de `E2E_DATABASE_URL`) → migrações → seed → API (:3000) → web Vite (:5173).
+ * Postgres temporário (ou o de `E2E_DATABASE_URL`) → migrações → seed → API → web Vite.
  * O Playwright usa este script como `webServer`; a URL do web só responde com tudo de pé.
+ * Portas: `E2E_API_PORT` e `E2E_WEB_PORT` (a config do Playwright escolhe livres); sozinho, 3000 e 5173.
  */
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { DEFAULT_PORTS, parsePort } from './lib/ports';
 
 const root = resolve(import.meta.dir, '..');
 const PG_PORT = Number(process.env.E2E_PG_PORT ?? 54329);
 const E2E_PASSWORD = process.env.E2E_PASSWORD ?? 'e2e-password-123';
+const API_PORT =
+  parsePort('E2E_API_PORT', process.env.E2E_API_PORT) ?? DEFAULT_PORTS.api;
+const WEB_PORT =
+  parsePort('E2E_WEB_PORT', process.env.E2E_WEB_PORT) ?? DEFAULT_PORTS.web;
+const API_URL = `http://localhost:${API_PORT}`;
+const WEB_URL = `http://localhost:${WEB_PORT}`;
 
 const children: ChildProcess[] = [];
 let cleanups: Array<() => void> = [];
@@ -138,23 +146,26 @@ try {
     NODE_ENV: 'development',
     DATABASE_URL: databaseUrl,
     BETTER_AUTH_SECRET: 'e2e-secret-e2e-secret-e2e-secret-123',
-    BETTER_AUTH_URL: 'http://localhost:3000',
+    BETTER_AUTH_URL: API_URL,
+    WEB_ORIGIN: WEB_URL,
     RUNNER_TOKEN: 'e2e-runner-token',
     SEED_PASSWORD: E2E_PASSWORD,
     SEED_TIMEZONE: 'America/Sao_Paulo',
     DATA_DIR: dataDir,
-    PORT: '3000',
+    PORT: String(API_PORT),
+    WEB_PORT: String(WEB_PORT),
+    API_PROXY_TARGET: API_URL,
   };
   log('migrando o banco');
   runOnce(['bunx', 'drizzle-kit', 'migrate'], join(root, 'packages/db'), env);
   log('semeando usuário, organização e canal');
   runOnce(['bun', 'src/seed-cli.ts'], join(root, 'apps/server'), env);
-  log('subindo a API (:3000)');
+  log(`subindo a API (${API_URL})`);
   spawnLong('server', ['bun', 'src/index.ts'], join(root, 'apps/server'), env);
-  await waitFor('http://localhost:3000/api/auth/get-session', 60_000);
-  log('subindo o web (:5173)');
+  await waitFor(`${API_URL}/api/auth/get-session`, 60_000);
+  log(`subindo o web (${WEB_URL})`);
   spawnLong('web', ['bun', 'run', 'dev'], join(root, 'apps/web'), env);
-  await waitFor('http://localhost:5173/login', 60_000);
+  await waitFor(`${WEB_URL}/login`, 60_000);
   log('pronto');
   await new Promise(() => {});
 } catch (error) {
