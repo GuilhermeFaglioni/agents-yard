@@ -1,5 +1,6 @@
 import type { Db } from '@agents-yard/db';
 import { schema } from '@agents-yard/db';
+import { approvalToolFields } from '@agents-yard/engine';
 import {
   and,
   asc,
@@ -68,11 +69,33 @@ export type MyDayBlocked =
       retryable: boolean;
       createdAt: string;
     };
+/** Mesmo formato do `ApprovalDTO` do canal, com a tarefa da run e o agente. */
+export type MyDayApproval = {
+  id: string;
+  runId: string;
+  agentId: string;
+  channelId: string | null;
+  taskId: string | null;
+  agent: MyDayAgent;
+  title: string;
+  detail: string;
+  toolName?: string;
+  addRule?: { agentId: string; agentName: string; text: string };
+  deciderScope: 'channel' | 'owner';
+  validity: string | null;
+  directory: string | null;
+  reason: string | null;
+  risk: 'low' | 'medium' | 'high' | null;
+  status: 'pending';
+  decidedBy: null;
+  expiresAt: string;
+  createdAt: string;
+};
 export type MyDayDTO = {
   scope: MyDayScope;
   goals: MyDayGoal[];
   blocked: MyDayBlocked[];
-  approvals: unknown[];
+  approvals: MyDayApproval[];
   deliveries: unknown[];
 };
 
@@ -231,7 +254,16 @@ export async function loadMyDay(
   goals.sort(
     (x, y) => RISK_ORDER[x.risk] - RISK_ORDER[y.risk] || x.progress - y.progress,
   );
-  return { scope, goals, blocked, approvals: [], deliveries: [] };
+  const approvals = await loadApprovals(db, {
+    orgId,
+    member,
+    scope,
+    now,
+    all,
+    agentIds,
+    viewer,
+  });
+  return { scope, goals, blocked, approvals, deliveries: [] };
 }
 
 async function loadBlocked(
@@ -403,4 +435,93 @@ async function loadBlocked(
   return items
     .sort((x, y) => x.createdAt.localeCompare(y.createdAt))
     .slice(0, MY_DAY_LIST_LIMIT);
+}
+
+/**
+ * Aprovações pendentes que a pessoa pode decidir, pelo mesmo critério de `decideApproval` no gateway:
+ * `decider_scope = owner` só owner; `add_rule` só membro do canal; demais: owner, autor da mensagem que
+ * disparou a run ou quem vê a tarefa da run.
+ */
+async function loadApprovals(
+  db: Db,
+  ctx: {
+    orgId: string;
+    member: Viewer;
+    scope: MyDayScope;
+    now: Date;
+    all: Map<string, MyDayAgent>;
+    agentIds: string[];
+    viewer: Awaited<ReturnType<typeof viewerContext>>;
+  },
+): Promise<MyDayApproval[]> {
+  const { orgId, member, scope, now, all, agentIds, viewer } = ctx;
+  const approvalScope = anyOf(
+    agentIn(schema.approvals.agentId, agentIds),
+    scope === 'me' ? eq(schema.messages.authorMemberId, member.id) : undefined,
+  );
+  if (!approvalScope) return [];
+  const rows = await db
+    .select({
+      row: schema.approvals,
+      taskId: schema.agentRuns.taskId,
+      authorMemberId: schema.messages.authorMemberId,
+    })
+    .from(schema.approvals)
+    .innerJoin(schema.agentRuns, eq(schema.approvals.runId, schema.agentRuns.id))
+    .innerJoin(
+      schema.messages,
+      eq(schema.agentRuns.triggerMessageId, schema.messages.id),
+    )
+    .where(
+      and(
+        eq(schema.approvals.orgId, orgId),
+        eq(schema.approvals.status, 'pending'),
+        gt(schema.approvals.expiresAt, now),
+        approvalScope,
+      ),
+    )
+    .orderBy(asc(schema.approvals.createdAt))
+    .limit(MY_DAY_LIST_LIMIT * 2);
+  const tasks = await tasksById(
+    db,
+    orgId,
+    rows.flatMap(({ taskId }) => (taskId ? [taskId] : [])),
+  );
+  const isOwner = member.role === 'owner';
+  const result: MyDayApproval[] = [];
+  for (const { row, taskId, authorMemberId } of rows) {
+    const agent = all.get(row.agentId);
+    if (!agent) continue;
+    const canDecide =
+      row.deciderScope === 'owner'
+        ? isOwner
+        : row.toolName === 'add_rule'
+          ? row.channelId !== null && viewer.channels.has(row.channelId)
+          : isOwner ||
+            authorMemberId === member.id ||
+            (taskId !== null && viewer.seesTask(tasks.get(taskId)));
+    if (!canDecide) continue;
+    result.push({
+      id: row.id,
+      runId: row.runId,
+      agentId: row.agentId,
+      channelId: row.channelId,
+      taskId,
+      agent,
+      title: row.title,
+      detail: row.detail,
+      ...(await approvalToolFields(db, row)),
+      deciderScope: row.deciderScope as 'channel' | 'owner',
+      validity: row.validity,
+      directory: row.directory,
+      reason: row.reason,
+      risk: row.risk as MyDayApproval['risk'],
+      status: 'pending',
+      decidedBy: null,
+      expiresAt: row.expiresAt.toISOString(),
+      createdAt: row.createdAt.toISOString(),
+    });
+    if (result.length >= MY_DAY_LIST_LIMIT) break;
+  }
+  return result;
 }
