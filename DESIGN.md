@@ -106,7 +106,7 @@ components:
 
 Modo Operate: é um app de uso diário, então o mundo entra por quatro coisas só (tipo, paleta, densidade e uma assinatura) e nunca muda a navegação nem os controles, que seguem o padrão que qualquer pessoa já conhece (lateral, abas, botões, campos).
 
-- **Lateral em esmalte azul-profundo** nos dois temas (como placa de estação); conteúdo em papel azul-gelo no claro e azul-noite no escuro. A cena física: escritório com luz do dia no desktop e celular à noite, por isso os dois temas são de primeira classe (o padrão salvo continua escuro; seguir o tema do sistema fica para a migração).
+- **Lateral em esmalte azul-profundo** nos dois temas (como placa de estação); conteúdo em papel azul-gelo no claro e azul-noite no escuro. A cena física: escritório com luz do dia no desktop e celular à noite, por isso os dois temas são de primeira classe. O padrão é seguir o tema do sistema; em Configurações → Aparência a pessoa escolhe Sistema, Claro ou Escuro, e o botão do rodapé da lateral fixa claro ou escuro.
 - **Estratégia de cor Committed na lateral, Restrained no conteúdo.** Cobalto só para ação primária, seleção e foco. Amarelo-sinal só para "você está aqui" (canal atual, não lido, parada atual). Verde, âmbar e vermelho só para estado do trabalho, sempre com ícone ou rótulo.
 - **Assinatura: a linha de paradas** (`.ay-line`). Objetivos e progresso são paradas numa linha com marcador no ponto atual e terminal ao fim. O **sinal de risco** do cartão de aprovação (baixo, médio, alto) é a segunda aparição.
 - **Anti-referências:** Slack escuro com acento terracota, vidro e blur, gradiente, balões de chat arredondados, sombra colorida, ícones de emoji.
@@ -125,7 +125,7 @@ Modo Operate: é um app de uso diário, então o mundo entra por quatro coisas s
 
 Uma família para tudo: **Atkinson Hyperlegible Next** (variável, self-host em `apps/web/public/fonts`), escolhida pela legibilidade para quem nunca usou o produto e por vir da tradição de sinalização. **Geist Mono** só para código, caminhos de diretório, comandos e números tabulares.
 
-Escala fixa em rem, razão ~1,14: caption 12, label 13, body/mensagem 15, heading 17, title 20, display 26. Corpo de mensagem limitado a 68ch. Rótulos de seção da lateral em 12px, peso 650, sem caixa-alta espaçada e sem eyebrow. Para testar sem servidor: `VITE_FAKE=1 VITE_FAKE_DEMO=1 bunx vite` em `apps/web` (aprovação com diretório, motivo e risco; agente offline).
+Escala fixa em rem, razão ~1,14: caption 12, label 13, body/mensagem 15, heading 17, title 20, display 26. Corpo de mensagem limitado a 68ch. Exceção única à escala: campos de texto no celular usam 16px, porque abaixo disso o iOS dá zoom ao focar. Rótulos de seção da lateral em 12px, peso 650, sem caixa-alta espaçada e sem eyebrow. Para testar sem servidor: `VITE_FAKE=1 VITE_FAKE_DEMO=1 bunx vite` em `apps/web` (aprovação com diretório, motivo e risco; agente offline).
 
 ## Layout
 
@@ -161,7 +161,9 @@ Momento autoral único: o **marcador da linha** desliza até a parada atual quan
 - **Mensagem** (`.ay-msg`): sem balão; avatar 40px, nome + hora, corpo em 15px. Mensagens consecutivas do mesmo autor agrupam.
 - **Barra offline do agente** (`.ay-offbar`): faixa âmbar com ícone, texto "o computador do agente está desligado" e ação "Ver agente". Rótulo + ícone, não só cor.
 - **Cartão de aprovação** (`.ay-appr`): borda cheia, cabeçalho com agente e ação pedida, `Diretório` em mono, `Motivo` em texto, **sinal de risco** (`.ay-risk` com `data-risk` baixo/médio/alto: ícone + rótulo + cor), ações Aprovar e Negar sempre visíveis.
-- **Linha de paradas** (`.ay-line`): lista de paradas com marcador, parada atual com amarelo-sinal, terminal Entregue ou Impedimento ao fim.
+- **Linha de paradas** (`StopLine` em `@agents-yard/ui`, classe `.ay-line`, estilos em `packages/ui/src/styles/signage.css`): trilho com paradas, marcador amarelo-sinal no ponto atual e terminal Entregue ao fim. O sinal de risco é `RiskSignal` no mesmo lugar; o ícone vem de quem usa.
+- **Avatar de time** (`.ay-teamav`): quadrado arredondado no papel, inicial no contraste do texto e anel na cor de linha do time (`data-line` 1 a 6, estável pelo id). A cor marca, nunca vira fundo.
+- **Ícones**: lucide, com `aria-hidden` ao lado do rótulo; nunca emoji nem glifo Unicode como ícone.
 - **Campo, aba, etiqueta, diálogo**: mesmos tokens; diálogo só quando a tarefa exige interrupção.
 
 ## Do's and Don'ts
@@ -169,11 +171,6 @@ Momento autoral único: o **marcador da linha** desliza até a parada atual quan
 **Faça**: uma ação primária por tela; estado sempre com ícone ou rótulo; PT-BR e EN-US em todo texto novo; foco visível; tokens `--ay-*` em vez de valores soltos.
 **Não faça**: vidro, blur, gradiente (texto ou fundo), barra colorida só num lado de caixa arredondada, cartão dentro de cartão, balão de chat, caixa-alta com espaçamento largo como rótulo, vermelho/verde sem rótulo, animação de carga de página, mono como fantasia "técnica".
 
-## Plano de migração das classes `.ay-*`
+## Migração das classes `.ay-*` (concluída na GUI-35, 17/12/2026)
 
-Mantemos o prefixo e os nomes `.ay-*` (testes e componentes dependem deles); o que muda é o conteúdo dos tokens e das regras. Ordem:
-
-1. **Feito nesta rodada (GUI-35):** tokens novos (`packages/ui/src/styles/tokens.css`) com aliases legados sem vidro (`--ay-glass`, `--ay-blur`, `--ay-gradient-border`, `--ay-shadow-glass`, `--ay-glow` neutralizados); fonte; casca (`shell.css`: `.ay-app`, `.ay-sb`, `.ay-it`, `.ay-sec`, `.ay-chead`, `.ay-btn`, `.ay-sidepanel`); canal (`chat.css`: mensagens, compositor, barra offline); cartão de aprovação; aba Objetivos (`agent9.css`).
-2. **Próximo:** `pages.css` (tarefas, times, agentes), `settings.css`, `routines.css`, `skills.css`, `connections.css`, `files.css`, `screen.css` (tela do agente): trocar valores soltos (`border-radius`, `box-shadow`, `backdrop-filter`, gradientes) por tokens e remover vidro. Conferir com `impeccable detect --json --changed`.
-3. **Depois:** renomear os blocos legados (`.ay-glass*`, `.ay-gradient-border`) e remover os aliases legados quando `grep` não achar mais uso.
-4. **Fim:** consolidar `.ay-line` e `.ay-risk` como componentes compartilhados em `apps/web/src/ui` (hoje vivem no CSS de objetivos e aprovação).
+Prefixo e nomes `.ay-*` mantidos (testes e componentes dependem deles). Feito: tokens novos e fonte; casca, canal, cartão de aprovação e Objetivos; depois tarefas, times, agentes, configurações, rotinas, skills, conexões, arquivos e tela do agente. Aliases legados (`--ay-glass*`, `--ay-blur`, `--ay-shadow-glass`, `--ay-glow`, `--ay-gradient-border`, `--ay-radius-bubble`) removidos; `.ay-glass` do login virou `.ay-login-card`. Linha de paradas e sinal de risco moram em `packages/ui`. Conferência: `impeccable detect --json apps/web/src packages/ui/src` só aponta os 16px dos campos no celular (exceção acima) e a animação do avatar.
