@@ -196,7 +196,7 @@ Feito nesta sessão:
   Run terminada fecha em "N passos" (teste 6.05 ajustado). Medição `apps/web/scripts/measure-timeline.tsx`:
   500 passos → 8 linhas no DOM. Web 1138/1 (Toast). Fora: `TaskActivity` segue com `StepsList`; saída
   completa das ferramentas ao vivo (o passo só traz a primeira linha). Não verificado no navegador.
-- Conflito esperado entre PRs: #9 e #10 tocam `MessageList.tsx`/`chat.css` em pontos diferentes; #10 e #4
+- Conflito esperado entre PRs: #9 e #10 só se cruzam em `apps/web/src/i18n/index.ts` (registro de textos); #10 e #4
   tocam o tipo do log (`transcript`).
 - Sessão 8 trabalhou com subagentes para poupar contexto (um por issue); bom padrão para as próximas.
 
