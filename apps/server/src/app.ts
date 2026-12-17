@@ -67,6 +67,7 @@ import { z } from 'zod';
 import type { createAuth } from './auth';
 import type { FileOperation } from './machines/hub';
 import { MachineFileError } from './machines/hub';
+import { type PushRouteDeps, registerPushRoutes } from './push/routes';
 import { registerScreenRoutes, type ScreenRouteDeps } from './screen-routes';
 import type { EventBus, EventReference } from './realtime/events';
 import { decryptSecret, encryptSecret, secretNames } from './secrets';
@@ -794,9 +795,12 @@ export function createApp({
   fileOperation,
   cliCheck,
   screen,
+  push,
   trustedOrigins,
 }: {
   screen?: ScreenRouteDeps;
+  /** Notificações push (spec passo-12/16); sem isso as rotas não existem. */
+  push?: PushRouteDeps;
   db: Db;
   auth: Auth;
   engine: Engine;
@@ -5841,6 +5845,8 @@ export function createApp({
       { db, requireOrg, requireOwner, requireAgentManager, HttpError, publishTeamEvent },
       screen,
     );
+  if (push)
+    registerPushRoutes(app as never, { db, requireOrg, HttpError }, push);
   return app;
 }
 

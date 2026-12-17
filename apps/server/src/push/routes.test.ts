@@ -134,6 +134,9 @@ describe('rotas de push (spec passo-12/16)', () => {
     expect(
       await (await on.call(on.ana, 'GET', '/api/push/config')).json(),
     ).toEqual({ enabled: true, publicKey: keys.publicKey });
+  });
+
+  it('A8: sem VAPID, config diz desligado e a inscrição responde 503 push_disabled', async () => {
     const off = await fixture({ enabled: false });
     expect(
       await (await off.call(off.ana, 'GET', '/api/push/config')).json(),
