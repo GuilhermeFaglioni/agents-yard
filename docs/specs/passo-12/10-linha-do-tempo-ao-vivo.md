@@ -147,3 +147,15 @@ export type RunLogDTO = { …; transcript?: RunLogTurnDTO[] };
 
 ## Ordem de trabalho (TDD)
 Para cada grupo de critérios: commit `test:` com os testes em vermelho, depois `feat:` que os torna verdes.
+
+## Resultado (17/12/2026)
+- Medição (`bun scripts/measure-timeline.tsx 500`, happy-dom): 500 passos → 8 linhas no DOM e nenhuma
+  animando na montagem; depois de mais 50 passos, um por vez, seguem 8 linhas e só 1 animando; render
+  de cada passo novo com mediana ~3 ms (p95 ~8 ms) neste container.
+- Mudança de comportamento: run terminada fecha a linha do tempo e o conteúdo sai do DOM (antes ficava
+  num `<details>` fechado, ainda acessível). O teste 6.05 (`passo6.fixweb.test.tsx`) passou a abrir
+  "1 passo" antes de seguir o link da DM.
+- `.ay-activity` (linha compacta "X está trabalhando…") deixou de ser usada no canal: a run começando
+  usa o bloco da run com esqueleto. O CSS antigo ficou (ainda referenciado por `TaskActivity`).
+- Não verificado renderizado em navegador real (Chromium não baixa neste ambiente); a altura fixa e o
+  colapso foram verificados por teste de CSS e de DOM, não por medição de layout.
