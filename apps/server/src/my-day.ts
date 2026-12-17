@@ -79,6 +79,21 @@ export type MyDayDTO = {
 type Viewer = { id: string; role: string };
 
 const WEEK_MS = 7 * 24 * 3_600_000;
+/** Objetivo sem atualização há mais que isso, e abaixo de 100%, está parado. */
+export const STALLED_GOAL_MS = 72 * 3_600_000;
+const RISK_ORDER: Record<MyDayRisk, number> = { blocked: 0, stalled: 1, on_track: 2 };
+
+/** Regra de risco (spec R2): impedimento do agente > parado há mais de 72 h > em dia. */
+export function goalRisk(
+  goal: { agentId: string; progress: number; updatedAt: Date },
+  blockedAgents: ReadonlySet<string>,
+  now: Date,
+): MyDayRisk {
+  if (blockedAgents.has(goal.agentId)) return 'blocked';
+  if (goal.progress < 100 && now.getTime() - goal.updatedAt.getTime() > STALLED_GOAL_MS)
+    return 'stalled';
+  return 'on_track';
+}
 export const MY_DAY_LIST_LIMIT = 50;
 
 type TaskVisibility = {
@@ -196,6 +211,9 @@ export async function loadMyDay(
         )
         .orderBy(asc(schema.agentGoals.createdAt))
     : [];
+  const blockedAgents = new Set(
+    blocked.flatMap((item) => (item.agent ? [item.agent.id] : [])),
+  );
   const goals: MyDayGoal[] = goalRows.flatMap((row) => {
     const agent = agents.get(row.agentId);
     if (!agent) return [];
@@ -206,10 +224,13 @@ export async function loadMyDay(
         text: row.text,
         progress: row.progress,
         updatedAt: row.updatedAt.toISOString(),
-        risk: 'on_track' as const,
+        risk: goalRisk(row, blockedAgents, now),
       },
     ];
   });
+  goals.sort(
+    (x, y) => RISK_ORDER[x.risk] - RISK_ORDER[y.risk] || x.progress - y.progress,
+  );
   return { scope, goals, blocked, approvals: [], deliveries: [] };
 }
 
