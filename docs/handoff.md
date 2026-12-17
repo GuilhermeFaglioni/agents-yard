@@ -397,10 +397,10 @@ Próxima: a fila do Linear terminou (GUI-36 era a última). Próximo passo é do
 acima. Candidatos a issue nova: tornar `bun run lint` bloqueante (zerar a dívida de
 formatação), seed do servidor lento (`seed cria a org…`), gerar as referências visuais depois da GUI-35 e validar
 no 1º CI o caminho do runner falso (aprovação e "Tentar de novo").
-Lembrete: a branch de cada issue sai da `claude/eager-tesla-ab5qmm`, que não tem os PRs #1 a #6 (sem merge).
+Lembrete: a branch de cada issue sai da `claude/eager-tesla-ab5qmm`. Em 17/12/2026 o dono fez merge dos PRs #1 a #4
+nela (GUI-16, 13, 14 e 33); os PRs #5 a #17 seguem abertos.
 Container novo: rodar `bun install` antes dos testes. Não rodar `biome check --write` em arquivos inteiros:
 reformata milhares de linhas antigas (ruído no diff).
-O Toast da web segue falhando por tempo na base até o PR #1 entrar.
 
 Teste lento novo: server `seed cria a org com o fuso de SEED_TIMEZONE…` estoura 5 s neste container,
 até isolado (passa com `--timeout 30000`). Mesmo tipo de problema da GUI-16; ainda sem issue.
