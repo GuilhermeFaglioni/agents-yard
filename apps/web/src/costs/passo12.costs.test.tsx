@@ -69,7 +69,8 @@ const report = (over: Partial<CostReportDTO> = {}): CostReportDTO => ({
       deleted: false,
     },
   ],
-  byTeam: [{ ...totals(12.5), teamId: 't1', name: 'Produto' }],
+  // O time soma só a Yardie: o total (12,50) aparece uma vez na página.
+  byTeam: [{ ...totals(10), teamId: 't1', name: 'Produto' }],
   byDay: [
     { day: '2026-03-01', costUsd: 2.5 },
     { day: '2026-03-02', costUsd: 0 },
