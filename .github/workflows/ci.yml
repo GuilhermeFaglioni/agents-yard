@@ -88,13 +88,6 @@ jobs:
         env:
           E2E_VISUAL: '1'
         run: bun run e2e --project=setup --project=visual-desktop --project=visual-celular --update-snapshots
-      - name: Capturas no log (prints das telas)
-        if: ${{ success() && inputs.update_snapshots }}
-        run: |
-          cd e2e/visual/__screenshots__
-          echo "PRINTS-BEGIN"
-          tar czf - prints | base64 -w 76
-          echo "PRINTS-END"
       - name: Relatório, traces e capturas da falha
         if: failure()
         uses: actions/upload-artifact@v4
