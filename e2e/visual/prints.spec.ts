@@ -26,7 +26,7 @@ async function buildWorkflow(page: Page) {
   await page.getByLabel('Nome').fill('Cotação de notebook');
   await page.getByRole('button', { name: '+ Agente' }).click();
   const first = page.getByRole('listitem', { name: 'Agente agent-1' });
-  await first.getByLabel('Agente', { exact: true }).selectOption({ index: 1 });
+  await first.locator('select').first().selectOption({ index: 1 });
   await first
     .getByLabel('Título da tarefa')
     .fill('Pesquisar 3 preços do notebook');
@@ -39,7 +39,7 @@ async function buildWorkflow(page: Page) {
   const yes = cond.locator('.ay-wf-branch.yes');
   await yes.getByRole('button', { name: '+ Agente' }).click();
   const second = page.getByRole('listitem', { name: 'Agente agent-2' });
-  await second.getByLabel('Agente', { exact: true }).selectOption({ index: 1 });
+  await second.locator('select').first().selectOption({ index: 1 });
   await second.getByLabel('Título da tarefa').fill('Resumir e recomendar');
   await second
     .getByLabel(/Critérios de aceite/)
