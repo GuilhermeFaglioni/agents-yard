@@ -1198,4 +1198,8 @@ p.ay-set-pushmsg[role="alert"] {
   .ay-cat-filter button {
     min-height: var(--ay-target);
   }
+  /* Em coluna, o flex-basis de 200px virava altura e deixava um vão abaixo da busca */
+  .ay-cat-tools .ay-search {
+    flex: 0 0 auto;
+  }
 }
