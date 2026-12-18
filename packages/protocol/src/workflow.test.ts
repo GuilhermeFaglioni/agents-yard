@@ -122,6 +122,78 @@ describe('workflow layout (GUI-60)', () => {
   });
 });
 
+describe('advanced nodes (GUI-52)', () => {
+  const advanced: WorkflowDefinition = {
+    version: 1,
+    trigger: { kind: 'manual' },
+    start: 'cada',
+    errorWorkflowId: 'wf-erros',
+    nodes: [
+      {
+        id: 'cada',
+        type: 'forEach',
+        items: 'input.lista',
+        workflowId: 'wf-item',
+        concurrency: 3,
+        retry: { max: 2, delaySeconds: 60 },
+        onError: 'continue',
+      },
+      { id: 'sub', type: 'subworkflow', workflowId: 'wf-sub', input: 'input' },
+      { id: 'junta', type: 'join', mode: 'first' },
+      { id: 'trata', type: 'condition', expression: 'input.errorCode != null' },
+    ],
+    edges: [
+      { from: 'cada', to: 'sub' },
+      { from: 'cada', to: 'junta' },
+      { from: 'sub', to: 'junta' },
+      { from: 'cada', to: 'trata', branch: 'error' },
+    ],
+  };
+
+  it('A1: accepts forEach, subworkflow, join, retry, onError and an error edge', () => {
+    expect(validateWorkflowDefinition(advanced)).toEqual({
+      ok: true,
+      value: advanced,
+    });
+  });
+
+  it('A1: rejects bad concurrency, retry, error edges and join modes', () => {
+    const errorsOf = (patch: (d: WorkflowDefinition) => void) => {
+      const copy = structuredClone(advanced);
+      patch(copy);
+      const result = validateWorkflowDefinition(copy);
+      return result.ok ? [] : result.errors;
+    };
+    expect(
+      errorsOf((d) => {
+        (d.nodes[0] as { concurrency: number }).concurrency = 21;
+      }),
+    ).toEqual(['forEach cada needs a concurrency between 1 and 20']);
+    expect(
+      errorsOf((d) => {
+        (d.nodes[0] as { retry: { max: number } }).retry.max = 6;
+      }),
+    ).toEqual([
+      'retry in cada needs max between 1 and 5 and delaySeconds between 1 and 86400',
+    ]);
+    expect(
+      errorsOf((d) => {
+        delete (d.nodes[0] as { onError?: string }).onError;
+      }),
+    ).toEqual(['error edges need onError continue on cada']);
+    expect(
+      errorsOf((d) => {
+        (d.nodes[2] as { mode: string }).mode = 'some';
+      }),
+    ).toEqual(['join junta has an unknown mode']);
+    expect(
+      errorsOf((d) => {
+        (d.nodes[1] as { workflowId: string }).workflowId = '';
+      }),
+    ).toEqual(['subworkflow sub needs a workflowId']);
+  });
+});
+
 describe('workflow expressions', () => {
   const data = {
     input: { total: 12, nome: 'Ana', itens: [{ ok: true }] },
