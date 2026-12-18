@@ -2,6 +2,7 @@ import { AgentAvatar } from '@agents-yard/ui';
 import {
   ChevronDown,
   CircleCheck,
+  Coins,
   FolderOpen,
   Moon,
   PanelLeftClose,
@@ -353,7 +354,7 @@ export function Sidebar(p: SidebarProps) {
               : t('costsNav'),
             icon: (
               <span className="hash" aria-hidden="true">
-                ¤
+                <Coins size={16} aria-hidden="true" />
               </span>
             ),
             badge: p.costAlerts

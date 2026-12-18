@@ -4,6 +4,7 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import { getRouteApi } from '@tanstack/react-router';
+import { Coins } from 'lucide-react';
 import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChatApi } from '../chat/api';
@@ -69,7 +70,7 @@ export function CostsView({ api, orgId }: { api: ChatApi; orgId: string }) {
       <header className="ay-chead">
         <h2>
           <span className="hash" aria-hidden="true">
-            ¤
+            <Coins size={16} aria-hidden="true" />
           </span>{' '}
           {t('costsTitle')}
         </h2>
@@ -169,7 +170,7 @@ function CostsReport({
       {empty ? (
         <div className="ay-state">
           <div className="big" aria-hidden="true">
-            ¤
+            <Coins size={30} aria-hidden="true" />
           </div>
           <h3>{t('costsEmptyTitle')}</h3>
           <p>{t('costsEmptyBody')}</p>
