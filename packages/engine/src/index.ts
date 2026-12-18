@@ -395,6 +395,21 @@ export type {
   CostTotals,
   CostViewer,
 } from './costs';
+export type { BudgetMode, BudgetScope, BudgetSnapshot } from './budget';
+export {
+  BUDGET_MODES,
+  budgetReservationAmount,
+  checkRunBudget,
+  DEFAULT_TURN_RESERVE_USD,
+  exceededBudgetScope,
+  loadBudgetSnapshot,
+  pauseAgentForBudget,
+  pausedInMonth,
+  RESERVATION_TTL_MS,
+  reserveRunBudget,
+  resumeAgentBudget,
+  settleRunBudget,
+} from './budget';
 export {
   budgetStatus,
   loadCostReport,
