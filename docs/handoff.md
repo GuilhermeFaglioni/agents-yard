@@ -454,3 +454,23 @@ até isolado (passa com `--timeout 30000`). Mesmo tipo de problema da GUI-16; ai
 
 Próxima: abrir issues para o teste Go instável e para zerar o lint; commitar as referências visuais depois de olhar
 os prints; decidir com o dono quando a `claude/eager-tesla-ab5qmm` vai para a `main`.
+
+## GUI-37 e GUI-38 (sessão de 18/12/2026, madrugada)
+- Branch única `claude/project-thread-u2w4j3` a partir da `claude/eager-tesla-ab5qmm` (66f2895), PR em rascunho
+  contra a `claude/eager-tesla-ab5qmm` cobrindo as duas issues (esta sessão só podia publicar nesta branch).
+- GUI-37 (spec `docs/specs/passo-12/19-icone-custos.md`; a fatia 18 é a dos conectores do PR #19): o `¤` virou o
+  ícone `Coins` do lucide no cabeçalho de Custos (16 px), no estado vazio (30 px) e no item Custos da lateral
+  (16 px). Cor por `currentColor`, sem CSS novo. Testes A1–A3 no fim de `passo12.costs.test.tsx`; costs + shell
+  60/0, typecheck da web ok. Prints de depois gerados pelo workflow manual (commit temporário com o
+  `prints.spec.ts` da `claude/project-thread-cst3mt`, revertido em seguida); ficam em
+  `/mnt/project-files/agents-yard-telas/custos/`.
+- GUI-38 (spec `docs/specs/estabilidade/02-testes-go-do-runner.md`): `TestA12TurnScheduler…` prova o paralelismo
+  com um encontro entre os dois processos do CLI falso (arquivo de fase + pasta de barreira), não com
+  `sleep 0.25`; `TestA6BridgeClose…` checa o próprio listener (`Accept` → `net.ErrClosed`, com prazo "agora"
+  para não travar), sem discar a porta antiga. 20/20 com `-count=20`, com `-cpu 1` e sob `-race`; pacote inteiro
+  3/3. Conferido que o A6 falha se `close()` não fechar o listener.
+- Glifos de texto que ainda sobram como ícone (fora da GUI-37): `☀` de Meu dia na lateral, `✓` no estado vazio de
+  Tarefas, `⌕` da busca de Configurações. Candidatos a issue.
+
+Próxima: o dono revisa o PR em rascunho das duas issues e os PRs #19 (conectores) e este; depois, issues para
+zerar o lint, os glifos restantes e o seed lento do servidor.
