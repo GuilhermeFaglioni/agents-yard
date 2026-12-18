@@ -6,9 +6,7 @@ export type ParsedSkillMarkdown = {
 
 /** Parses the supported SKILL.md front matter shared by import and editor flows. */
 export function parseSkillMarkdown(text: string): ParsedSkillMarkdown | null {
-  const match = /^---\s*\r?\n([\s\S]*?)\r?\n---\s*(?:\r?\n|$)([\s\S]*)$/.exec(
-    text,
-  );
+  const match = /^---\s*\r?\n([\s\S]*?)\r?\n---\s*(?:\r?\n|$)([\s\S]*)$/.exec(text);
   if (!match) return null;
   const fields = new Map<string, string>();
   for (const line of (match[1] ?? '').split(/\r?\n/)) {
@@ -26,7 +24,7 @@ export function parseSkillMarkdown(text: string): ParsedSkillMarkdown | null {
       (value.startsWith("'") && value.endsWith("'"))
     )
       value = value.slice(1, -1);
-    if (!value || /[[\]{}&*!|>@`]/.test(value)) return null;
+    if (!value || /[\[\]{}&*!|>@`]/.test(value)) return null;
     fields.set(normalizedKey, value);
   }
   const name = fields.get('name');
