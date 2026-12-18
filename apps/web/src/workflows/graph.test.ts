@@ -38,9 +38,17 @@ function exampleGraph() {
   ({ graph: g, id: c } = addNode(g, 'condition'));
   ({ graph: g, id: yes } = addNode(g, 'agent'));
   ({ graph: g, id: no } = addNode(g, 'wait'));
-  g = updateNode(g, a, { agentId: 'ag1', title: 'Pesquisar', criteria: ['ok'] });
+  g = updateNode(g, a, {
+    agentId: 'ag1',
+    title: 'Pesquisar',
+    criteria: ['ok'],
+  });
   g = updateNode(g, c, { expression: 'output.ok == true' });
-  g = updateNode(g, yes, { agentId: 'ag1', title: 'Publicar', criteria: ['ok'] });
+  g = updateNode(g, yes, {
+    agentId: 'ag1',
+    title: 'Publicar',
+    criteria: ['ok'],
+  });
   g = must(connect(g, { from: a, to: c }));
   g = must(connect(g, { from: c, to: yes, branch: 'true' }));
   g = must(connect(g, { from: c, to: no, branch: 'false' }));
@@ -102,14 +110,17 @@ describe('grafo do canvas', () => {
     expect(next.layout[a]).toEqual({ x: 40, y: 400 });
     expect(next.layout[c]).toEqual(moved.layout[c] as { x: number; y: number });
     const placed = next.layout[extra.id];
-    expect(placed && Number.isFinite(placed.x) && Number.isFinite(placed.y)).toBe(
-      true,
-    );
+    expect(
+      placed && Number.isFinite(placed.x) && Number.isFinite(placed.y),
+    ).toBe(true);
   });
 
   it('A3: recusa laço, aresta repetida, ciclo e Condição sem ramo; apagar o início apaga as arestas', () => {
     const { g, a, c, yes } = exampleGraph();
-    expect(connect(g, { from: a, to: a })).toEqual({ ok: false, reason: 'self' });
+    expect(connect(g, { from: a, to: a })).toEqual({
+      ok: false,
+      reason: 'self',
+    });
     expect(connect(g, { from: a, to: c })).toEqual({
       ok: false,
       reason: 'duplicate',
@@ -143,8 +154,11 @@ describe('grafo do canvas', () => {
   });
 
   it('A5: o estado do nó vem do passo de maior seq daquele nó', () => {
-    const step = (nodeId: string, seq: number, status: WorkflowStepDTO['status']) =>
-      ({ id: `s${seq}`, nodeId, seq, status }) as WorkflowStepDTO;
+    const step = (
+      nodeId: string,
+      seq: number,
+      status: WorkflowStepDTO['status'],
+    ) => ({ id: `s${seq}`, nodeId, seq, status }) as WorkflowStepDTO;
     expect(
       nodeStatuses([
         step('a', 1, 'failed'),
