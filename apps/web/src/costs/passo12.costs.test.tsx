@@ -417,3 +417,69 @@ describe('passo 12 · 14: página de custos', () => {
     expect(await screen.findByText(n(formatUsd(12.5, 'pt-BR')))).toBeTruthy();
   });
 });
+
+describe('GUI-37: ícone da tela de Custos no padrão do redesign', () => {
+  const emptyReport = () =>
+    report({
+      totals: totals(0, { runs: 0 }),
+      byAgent: [],
+      byTeam: [],
+      alerts: 0,
+    });
+
+  it('A1: o cabeçalho mostra um ícone lucide antes do título, sem ¤', async () => {
+    mount({ costs: async () => emptyReport() });
+    await screen.findByText(T('costsEmptyTitle'));
+    const title = screen.getByRole('heading', { level: 2 });
+    expect(title.textContent).toContain(T('costsTitle'));
+    expect(title.textContent).not.toContain('¤');
+    expect(title.querySelector('svg.lucide')).not.toBeNull();
+  });
+
+  it('A2: o estado vazio mostra um ícone lucide, sem ¤', async () => {
+    mount({ costs: async () => emptyReport() });
+    const heading = await screen.findByText(T('costsEmptyTitle'));
+    const state = heading.closest('.ay-state');
+    expect(state).not.toBeNull();
+    expect(state?.textContent).not.toContain('¤');
+    expect(state?.querySelector('.big svg.lucide')).not.toBeNull();
+  });
+
+  it('A3: o item Custos da lateral mostra um ícone lucide, sem ¤, e mantém o nome', () => {
+    const noop = () => {};
+    render(
+      <I18nextProvider i18n={i18n}>
+        <Sidebar
+          userId="u1"
+          userName="Ana"
+          orgName="Yard"
+          channels={[]}
+          dms={[]}
+          agents={[]}
+          teams={[]}
+          presence={{}}
+          pendingTasks={0}
+          costAlerts={0}
+          pathname="/costs"
+          search=""
+          isOwner
+          rail={false}
+          isMobile={false}
+          theme="dark"
+          onToggleRail={noop}
+          onToggleTheme={noop}
+          onNavigate={noop}
+          onOpenPalette={noop}
+          onNewChannel={noop}
+          onNewDm={noop}
+          onOpenAgentDm={noop}
+          onNewAgent={noop}
+          onNewTeam={noop}
+        />
+      </I18nextProvider>,
+    );
+    const link = screen.getByRole('link', { name: T('costsNav') });
+    expect(link.textContent).not.toContain('¤');
+    expect(link.querySelector('svg.lucide')).not.toBeNull();
+  });
+});
