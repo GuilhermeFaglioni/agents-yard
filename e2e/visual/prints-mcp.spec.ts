@@ -35,7 +35,10 @@ for (const theme of ['light', 'dark'] as const) {
       await page.waitForTimeout(600);
       await shot(page, `mcp-token-criado-${theme}`);
       await page.getByRole('button', { name: t('mcpDismiss') }).click();
-      await page.getByText(`Claude Code ${theme}`).first().scrollIntoViewIfNeeded();
+      await page
+        .getByText(`Claude Code ${theme}`)
+        .first()
+        .scrollIntoViewIfNeeded();
       await page.waitForTimeout(400);
       await shot(page, `mcp-lista-${theme}`);
     });
