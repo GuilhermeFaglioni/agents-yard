@@ -14,6 +14,7 @@ type DataDir = File | Blob;
 
 let migratedDataDir: Promise<DataDir> | undefined;
 let blankDataDir: Promise<DataDir> | undefined;
+let migratedReady = false;
 
 /** Memoiza a montagem de um modelo; se ela falhar, a próxima chamada tenta de novo. */
 function memo(
@@ -52,7 +53,9 @@ function migratedTemplate(): Promise<DataDir> {
           new URL('../drizzle/', import.meta.url),
         ),
       });
-      return dumpAndClose(client);
+      const dataDir = await dumpAndClose(client);
+      migratedReady = true;
+      return dataDir;
     },
   );
 }
@@ -97,8 +100,6 @@ export async function createBlankPGlite(): Promise<PGlite> {
 export async function warmTestDb(): Promise<void> {
   await migratedTemplate();
 }
-
-const migratedReady = false;
 
 /** Se o modelo migrado já terminou de montar neste processo. */
 export function testDbTemplateReady(): boolean {
