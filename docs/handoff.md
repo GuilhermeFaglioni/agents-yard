@@ -508,3 +508,11 @@ os prints; decidir com o dono quando a `claude/eager-tesla-ab5qmm` vai para a `m
 
 Próxima: issues para zerar o lint, para os glifos restantes (`☀`, `✓`, `⌕`) e para os testes de banco que
 estouram 5 s no CI; decidir com o dono quando a `claude/eager-tesla-ab5qmm` vai para a `main`.
+
+## GUI-41 lint verde (18/12/2026, noite)
+
+- Branch `claude/gui-41-lint-verde`. Commits separados: `organizeImports` do Biome, `bun run format` (rodado até
+  estabilizar; o formatador não é idempotente em cadeias de chamadas), 6 correções manuais sem mudança de
+  comportamento e o CI com o lint completo bloqueante.
+- `bun run lint` passa (restam 122 avisos, que não reprovam). Formatação em massa: entrar antes dos outros PRs
+  abertos ou reaplicar `bun run format` por último.
