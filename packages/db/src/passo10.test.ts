@@ -1,5 +1,5 @@
 import { expect, it } from 'bun:test';
-import { mkdirSync, readFileSync, writeFileSync, copyFileSync, mkdtempSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';

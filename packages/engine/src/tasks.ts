@@ -15,6 +15,7 @@ import {
 } from 'drizzle-orm';
 import { loadMessage, loadRun } from './dto';
 import { nextRunHeartbeat } from './run-transition';
+import { chooseTaskVerifier, reviewCycleStatus } from './task-policy';
 import { TeamError } from './team-error';
 import type {
   EngineDeps,
@@ -27,7 +28,6 @@ import type {
   TaskStatus,
 } from './types';
 import { EngineError } from './types';
-import { chooseTaskVerifier, reviewCycleStatus } from './task-policy';
 
 type TaskPublishEvent = Extract<
   EngineEvent,

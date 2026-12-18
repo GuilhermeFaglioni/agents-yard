@@ -2,8 +2,8 @@ import '../testDom';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { agentStateFor } from '../chat/runState';
 import type { RunDTO, StepDTO } from '../chat/types';
-import { Harness, T } from '../testShell';
 import { liveRunOf } from '../tasks/taskFeed';
+import { Harness, T } from '../testShell';
 import { EvidenceProvider, StepsList } from './StepsList';
 
 const { cleanup, fireEvent, render, within } = await import('@testing-library/react');

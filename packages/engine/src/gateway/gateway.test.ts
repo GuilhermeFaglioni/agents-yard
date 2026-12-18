@@ -1,10 +1,10 @@
 import { expect, it } from 'bun:test';
 import { newId, schema } from '@agents-yard/db';
 import { and, desc, eq } from 'drizzle-orm';
+import { addAgentGoal, listAgentGoals } from '../agent-goals';
 import { createEngineFixture } from '../test-utils';
 import { createToolGateway, type TurnCtx } from './gateway';
 import { evaluate } from './policy';
-import { listAgentGoals, addAgentGoal } from '../agent-goals';
 
 function must<T>(value: T | undefined): T {
   if (value === undefined) throw new Error('Expected row');

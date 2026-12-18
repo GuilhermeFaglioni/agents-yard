@@ -1,5 +1,5 @@
-import { newId, schema } from '@agents-yard/db';
 import type { Db } from '@agents-yard/db';
+import { newId, schema } from '@agents-yard/db';
 import { createHashEmbedder } from '@agents-yard/providers';
 import { and, asc, eq, inArray, isNotNull, isNull, lt, lte, or, sql } from 'drizzle-orm';
 import { syncSemanticIndex } from './semantic';

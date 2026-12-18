@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { newId, schema, type Db } from '@agents-yard/db';
+import { type Db, newId, schema } from '@agents-yard/db';
 import { createTestDb } from '@agents-yard/db/testing';
 import { createBrowserRealtime } from './browser';
 import { createMemoryEventBus } from './events';

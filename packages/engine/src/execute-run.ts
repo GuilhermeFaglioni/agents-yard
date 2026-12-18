@@ -15,8 +15,8 @@ import {
   sql,
 } from 'drizzle-orm';
 import { getUnreadCount } from './channels';
-import { discoverOAuth, refreshOAuthToken } from './mcp-oauth';
 import { approvalDeliveryLine } from './gateway/gateway';
+import { discoverOAuth, refreshOAuthToken } from './mcp-oauth';
 import { nextRunHeartbeat } from './run-transition';
 import { buildScreenTurn, formatClock } from './screen';
 import { decryptSecret, encryptSecret } from './secrets';
@@ -25,8 +25,8 @@ import {
   formatUntrustedExternalContent,
   insertTaskEvent,
   lockTaskTreeForRun,
-  publishReopenedTask,
   publishRelatedTaskChanges,
+  publishReopenedTask,
   publishTaskChanges,
   publishTaskCompletionSignal,
   remindOrBlockTaskRun,

@@ -2,13 +2,13 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { QueryClient } from '@tanstack/react-query';
 import { fetchApi } from '../chat/api';
 import type { TaskRunDTO } from '../chat/types';
+import { applyTaskNotification } from './taskNotice';
 import {
   applyTaskRunsEvent,
   groupRuns,
   roleOfRun,
   taskRunsKey,
 } from './taskRuns';
-import { applyTaskNotification } from './taskNotice';
 
 const originalFetch = globalThis.fetch;
 afterEach(() => {

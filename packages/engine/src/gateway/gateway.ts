@@ -3,7 +3,11 @@ import { type Db, newId, schema } from '@agents-yard/db';
 import { createHashEmbedder, type Embedder } from '@agents-yard/providers';
 import { and, desc, eq, gt, inArray, isNull, lte, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
+import { isGoalTool, runAgentGoalTool } from '../agent-goals';
 import { getUnreadCount } from '../channels';
+import type { JobQueue, Tx } from '../queue';
+import { isRecordsTool, type RecordsToolName, runRecordsTool } from '../records';
+import { nextRunHeartbeat } from '../run-transition';
 import {
   createDesktopSessionTx,
   desktopReady,
@@ -13,17 +17,7 @@ import {
   type ScreenEvent,
   type Validity,
 } from '../screen';
-import type { JobQueue, Tx } from '../queue';
-import { nextRunHeartbeat } from '../run-transition';
-import { isRecordsTool, type RecordsToolName, runRecordsTool } from '../records';
-import { isGoalTool, runAgentGoalTool } from '../agent-goals';
 import { RECALL_TOOL_NAME, runRecallTool } from '../semantic';
-import {
-  extractHosts,
-  textField,
-  unmentionedHosts,
-  unmentionedWarning,
-} from './url-guard';
 import {
   approveTask,
   completeTask,
@@ -38,6 +32,12 @@ import {
 import type { EngineDeps, EngineEvent, StepDTO } from '../types';
 import { actionHash } from './hash';
 import { evaluate, resolvePhysicalPath } from './policy';
+import {
+  extractHosts,
+  textField,
+  unmentionedHosts,
+  unmentionedWarning,
+} from './url-guard';
 
 const DAY = 24 * 60 * 60 * 1000;
 const ACTIVE_RUN_STATUSES = [

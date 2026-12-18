@@ -14,8 +14,8 @@ import { createApp } from './app';
 import { createAuth } from './auth';
 import { createBrowserRealtime } from './realtime/browser';
 import { createEngineEvents, createMemoryEventBus } from './realtime/events';
-import { createTestSession } from './test-auth';
 import { decryptSecret } from './secrets';
+import { createTestSession } from './test-auth';
 
 const databases: Awaited<ReturnType<typeof createTestDb>>[] = [];
 function at<T>(items: T[], index: number): T {

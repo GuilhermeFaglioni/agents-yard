@@ -6,10 +6,10 @@ import {
   blockTaskForRunFailure,
   completeTask,
   createTask,
-  rejectTask,
-  submitTaskReview,
-  reportTaskBlocker,
   formatUntrustedExternalContent,
+  rejectTask,
+  reportTaskBlocker,
+  submitTaskReview,
   validateTaskDraft,
 } from './tasks';
 import { createEngineFixture } from './test-utils';
