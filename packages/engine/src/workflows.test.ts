@@ -576,4 +576,64 @@ describe('workflow engine', () => {
       ),
     ).rejects.toThrow('Unknown agent');
   });
+
+  it('GUI-51 A4: passos gravam a entrada (execução no primeiro, saída anterior nos demais)', async () => {
+    const workflow = await setup();
+    const run = await fx.engine.startWorkflowRun(
+      { orgId: fx.orgId, workflowId: workflow.id, input: { urgente: true } },
+      T0,
+    );
+    await drain(fx.engine, fx.queue, T0);
+    const [task] = await workflowTasks(fx);
+    await finishTask(fx, task!.id, 'done', 'Três preços');
+    await fx.engine.processWorkflowTimers(later(60_000));
+    await drain(fx.engine, fx.queue, later(60_000));
+    const rows = await steps(fx, run.id);
+    expect(rows[0]!.input).toEqual({ urgente: true });
+    expect(rows[1]!.input).toEqual(rows[0]!.output);
+    expect(rows[2]!.input).toEqual({ result: true });
+  });
+
+  it('GUI-51 A5: reexecutar um passo de execução que falhou roda o nó de novo com a mesma entrada', async () => {
+    const workflow = await setup();
+    const run = await fx.engine.startWorkflowRun(
+      { orgId: fx.orgId, workflowId: workflow.id, input: { urgente: false } },
+      T0,
+    );
+    await drain(fx.engine, fx.queue, T0);
+    const [task] = await workflowTasks(fx);
+    const failedStep = (await steps(fx, run.id))[0]!;
+    await expect(
+      fx.engine.retryWorkflowStep(fx.orgId, run.id, failedStep.id, T0),
+    ).rejects.toMatchObject({ code: 'Conflict' });
+    await finishTask(fx, task!.id, 'canceled');
+    await fx.engine.processWorkflowTimers(later(60_000));
+    await drain(fx.engine, fx.queue, later(60_000));
+    expect((await runRow(fx, run.id)).status).toBe('failed');
+
+    const reopened = await fx.engine.retryWorkflowStep(
+      fx.orgId,
+      run.id,
+      failedStep.id,
+      later(120_000),
+    );
+    expect(reopened).toMatchObject({ status: 'running', errorCode: null });
+    await drain(fx.engine, fx.queue, later(120_000));
+    const retried = (await steps(fx, run.id)).at(-1)!;
+    expect(retried).toMatchObject({
+      nodeId: 'pesquisa',
+      status: 'waiting',
+      input: { urgente: false },
+    });
+    const fresh = (await workflowTasks(fx)).find((t) => t.id !== task!.id)!;
+    expect(fresh.workflowStepId).toBe(retried.id);
+    await finishTask(fx, fresh.id, 'done');
+    await fx.engine.processWorkflowTimers(later(180_000));
+    await drain(fx.engine, fx.queue, later(180_000));
+    const after = await steps(fx, run.id);
+    expect(after.at(-1)).toMatchObject({ nodeId: 'espera', status: 'waiting' });
+    await fx.engine.processWorkflowTimers(later(3 * DAY));
+    await drain(fx.engine, fx.queue, later(3 * DAY));
+    expect((await runRow(fx, run.id)).status).toBe('succeeded');
+  });
 });
