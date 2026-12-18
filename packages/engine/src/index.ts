@@ -353,9 +353,16 @@ export type {
   ToolName,
 } from './types';
 export { EngineError, enginePackage, TOOL_NAMES } from './types';
-export { connectorCatalog } from './connectors/catalog';
+export {
+  connectorCatalog,
+  connectorCategories,
+  presetSetup,
+} from './connectors/catalog';
 export type {
   ConnectorPreset,
+  ConnectorCategory,
+  ConnectorSetup,
+  ConnectorSource,
   McpPreset,
   CliPreset,
 } from './connectors/catalog';
