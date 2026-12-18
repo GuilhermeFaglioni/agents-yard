@@ -88,6 +88,9 @@ jobs:
         env:
           E2E_VISUAL: '1'
         run: bun run e2e --project=setup --project=visual-desktop --project=visual-celular --update-snapshots
+      - name: Prints em base64 (temporário)
+        if: ${{ always() && inputs.update_snapshots }}
+        run: for f in e2e/visual/__screenshots__/prints/*.png; do echo "PRINT $(basename "$f") $(base64 -w0 "$f")"; done
       - name: Relatório, traces e capturas da falha
         if: failure()
         uses: actions/upload-artifact@v4
