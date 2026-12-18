@@ -1,4 +1,4 @@
-# Passo 12 · Fatia 18 — Ícone da tela de Custos no padrão do redesign (GUI-37)
+# Passo 12 · Fatia 19 — Ícone da tela de Custos no padrão do redesign (GUI-37)
 
 ## Objetivo
 A tela de Custos ainda usa o glifo de texto `¤` como ícone em três lugares, fora do conjunto lucide adotado
