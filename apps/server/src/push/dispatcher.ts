@@ -6,7 +6,12 @@
 import { type Db, schema } from '@agents-yard/db';
 import { and, eq, inArray, lt } from 'drizzle-orm';
 import type { EventReference } from '../realtime/events';
-import { clip, type PushKind, type PushPayload } from './payload';
+import {
+  clip,
+  type PushKind,
+  type PushLocale,
+  type PushPayload,
+} from './payload';
 import type { PushTarget, SendResult } from './webpush';
 
 type Send = (
@@ -24,6 +29,8 @@ type Plan = {
   members: string[];
   agent?: string | undefined;
   title?: string | undefined;
+  /** Texto pronto por idioma do dispositivo (vence `title`). */
+  titleByLocale?: Record<PushLocale, string>;
   ttl?: number;
 };
 
@@ -289,7 +296,48 @@ export function createPushDispatcher(deps: {
     };
   };
 
+  /**
+   * Passo 12 · 20 (R7): o motor pausou o agente por orçamento. Vai aos donos da org e ao dono do agente
+   * (`notify_blocked`); uma vez por pausa (`budget_paused_at`). Se a pausa já saiu, não avisa.
+   */
+  const planBudgetPaused = async (
+    orgId: string,
+    agentId: string,
+  ): Promise<Plan | null> => {
+    const [agent] = await db
+      .select({
+        handle: schema.agents.handle,
+        ownerMemberId: schema.agents.ownerMemberId,
+        pausedAt: schema.agents.budgetPausedAt,
+      })
+      .from(schema.agents)
+      .where(
+        and(eq(schema.agents.id, agentId), eq(schema.agents.orgId, orgId)),
+      );
+    if (!agent?.pausedAt) return null;
+    const members = [
+      ...new Set([
+        ...(await owners(orgId)),
+        ...(agent.ownerMemberId ? [agent.ownerMemberId] : []),
+      ]),
+    ];
+    return {
+      orgId,
+      key: `budget:${agentId}:${agent.pausedAt.toISOString()}`,
+      kind: 'blocked',
+      tag: `budget:${agentId}`,
+      url: '/costs',
+      members,
+      titleByLocale: {
+        'pt-BR': `@${agent.handle} estourou o orçamento e foi pausado.`,
+        'en-US': `@${agent.handle} went over budget and was paused.`,
+      },
+    };
+  };
+
   const planFor = async (ref: EventReference): Promise<Plan | null> => {
+    if (ref.type === 'agent.budget_paused')
+      return planBudgetPaused(ref.orgId, ref.agentId);
     if (ref.type === 'approval.updated')
       return planApproval(ref.orgId, ref.approvalId);
     if (ref.type === 'question.updated')
@@ -343,18 +391,18 @@ export function createPushDispatcher(deps: {
       );
     await Promise.all(
       subscriptions.map(async (sub) => {
+        const locale: PushLocale = sub.locale === 'en-US' ? 'en-US' : 'pt-BR';
+        const title = plan.titleByLocale?.[locale] ?? plan.title;
         const payload: PushPayload = {
           v: 1,
           kind: plan.kind,
           tag: plan.tag,
           url: plan.url,
-          locale: sub.locale === 'en-US' ? 'en-US' : 'pt-BR',
+          locale,
           ...(sub.showPreview && plan.agent
             ? { agent: clip(plan.agent, 40) }
             : {}),
-          ...(sub.showPreview && plan.title
-            ? { title: clip(plan.title, 80) }
-            : {}),
+          ...(sub.showPreview && title ? { title: clip(title, 80) } : {}),
         };
         const result = await deps.send(sub, payload, {
           topic: plan.tag,
