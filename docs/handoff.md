@@ -508,3 +508,12 @@ os prints; decidir com o dono quando a `claude/eager-tesla-ab5qmm` vai para a `m
 
 Próxima: issues para zerar o lint, para os glifos restantes (`☀`, `✓`, `⌕`) e para os testes de banco que
 estouram 5 s no CI; decidir com o dono quando a `claude/eager-tesla-ab5qmm` vai para a `main`.
+
+## GUI-42 ícones que ainda eram texto (18/12/2026, noite)
+
+- Branch `claude/gui-42-icones-redesign`, spec `docs/specs/passo-12/20-icones-em-texto.md`.
+- Lucide no lugar de `☀` (Meu dia, lateral), `✓` (estado vazio de Tarefas), `⌕` (busca de conectores; o `::before`
+  virou `.ay-search-ico` em JSX) e dos estados de orçamento em Custos (`⚠ – ✓ ↗ ! ✕`).
+- Ficaram de propósito: as marcas de 8 px do selo do avatar e da presença (`!`, `✓`, `✕`, `z`) e o `▸` do
+  resumo de atividade. Candidatos a issue se o dono quiser.
+- Prints de antes e depois em `agents-yard-telas/icones/` nos arquivos do projeto (spec temporário revertido).
