@@ -11,7 +11,8 @@ export type RunErrorCode =
   | 'empty_reply'
   | 'unknown'
   | 'stale'
-  | 'help_timeout';
+  | 'help_timeout'
+  | 'budget_exceeded';
 
 import type { ScreenServerEvent } from '../screen/types';
 
