@@ -530,3 +530,15 @@ GUI-49 (motor durável), branch `claude/project-thread-9sdp29`:
 - Fora desta fatia: editor (GUI-51), gatilhos webhook e app_event (GUI-51), nós avançados e workflow de
   erro (GUI-52), realtime.
 - Próxima: GUI-51 (editor em lista e rotinas migradas), depois GUI-60 (canvas) e GUI-52.
+
+GUI-51 (editor em lista), branch `claude/gui-51-workflows-editor` (empilhada sobre a da GUI-49, PR #24):
+- Spec `docs/specs/workflows/02-editor-em-lista.md` (A1–A8). Decisão: rotinas continuam com tela e motor
+  próprios (disparam igual por construção); a tela de workflows lista cada rotina como workflow de um passo.
+- Modelo lista ↔ definição em `apps/web/src/workflows/model.ts` (Condição sempre no fim da sua lista; grafo com
+  junção abre só leitura). Tela em `apps/web/src/workflows/WorkflowsPage.tsx`, rotas `/workflows` e
+  `/workflows/$workflowId` (`new` cria), item na barra lateral, textos em `i18n/workflows.ts`, CSS `workflows.css`.
+- Motor: coluna `workflow_run_steps.input` (migração `0049`), `retryWorkflowStep` e rota
+  `POST /workflow-runs/:runId/steps/:stepId/retry` (409 `run_active`).
+- Prints: workflow manual com `update_snapshots` e um `prints.spec.ts` temporário (revertido logo depois);
+  PNGs em `/mnt/project-files/agents-yard-telas/workflows/`.
+- Próxima: GUI-60 (canvas) sobre esta branch, depois GUI-52.
