@@ -98,6 +98,30 @@ describe('workflow definition', () => {
   });
 });
 
+describe('workflow layout (GUI-60)', () => {
+  it('A4: accepts a layout with finite numbers for existing nodes', () => {
+    const layout = { pesquisa: { x: 0, y: 0 }, checa: { x: 260, y: -12.5 } };
+    expect(
+      validateWorkflowDefinition({ ...exampleDefinition, layout }).ok,
+    ).toBe(true);
+  });
+
+  it('A4: rejects non numeric coordinates and unknown node ids', () => {
+    const bad = (layout: unknown) =>
+      validateWorkflowDefinition({ ...exampleDefinition, layout });
+    expect(bad({ pesquisa: { x: '1', y: 0 } })).toEqual({
+      ok: false,
+      errors: ['invalid layout for pesquisa'],
+    });
+    expect(bad({ pesquisa: { x: Number.NaN, y: 0 } }).ok).toBe(false);
+    expect(bad({ fantasma: { x: 1, y: 2 } })).toEqual({
+      ok: false,
+      errors: ['invalid layout for fantasma'],
+    });
+    expect(bad([]).ok).toBe(false);
+  });
+});
+
 describe('workflow expressions', () => {
   const data = {
     input: { total: 12, nome: 'Ana', itens: [{ ok: true }] },
