@@ -1,6 +1,7 @@
 /**
  * Tela de workflows (GUI-51): lista, editor em lista, versão ativa e linha do tempo por nó.
- * Spec: docs/specs/workflows/02-editor-em-lista.md.
+ * Editor em canvas no desktop (GUI-60), sobre o mesmo grafo.
+ * Specs: docs/specs/workflows/02-editor-em-lista.md e 03-editor-em-canvas.md.
  */
 import {
   validateWorkflowDefinition,
@@ -12,24 +13,28 @@ import {
   ArrowDown,
   ArrowUp,
   Bot,
-  GitBranch,
-  Hourglass,
   Trash2,
   Workflow as WorkflowIcon,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChatApi } from '../chat/api';
 import type { AgentDTO, RoutineDTO } from '../chat/types';
 import { Button } from '../ui/Button';
-import { Tag, type TagTone } from '../ui/Tag';
+import { Tag } from '../ui/Tag';
 import { useToast } from '../ui/Toast';
+import {
+  emptyGraph,
+  graphFromDefinition,
+  graphFromList,
+  graphToDefinition,
+  graphToList,
+  type WorkflowGraph,
+} from './graph';
 import {
   addStep,
   type BranchRef,
-  definitionToList,
   type ListStep,
-  listToDefinition,
   moveStep,
   newStep,
   removeStep,
@@ -37,12 +42,27 @@ import {
   updateStep,
   type WorkflowList,
 } from './model';
+import { json, NodeFields, STEP_ICON, TONE } from './parts';
 import type {
   WorkflowApi,
   WorkflowRunDTO,
   WorkflowStepDTO,
   WorkflowStepStatus,
 } from './types';
+import { WorkflowCanvas } from './WorkflowCanvas';
+
+const WIDE_QUERY = '(min-width: 900px)';
+function useWide() {
+  return useSyncExternalStore(
+    (notify) => {
+      const mq = window.matchMedia(WIDE_QUERY);
+      mq.addEventListener('change', notify);
+      return () => mq.removeEventListener('change', notify);
+    },
+    () => window.matchMedia(WIDE_QUERY).matches,
+    () => false,
+  );
+}
 
 const listRoute = getRouteApi('/app/workflows');
 const detailRoute = getRouteApi('/app/workflows/$workflowId');
@@ -93,17 +113,6 @@ export function WorkflowDetailPage() {
 }
 
 const wfKey = (orgId: string) => ['workflows', orgId] as const;
-const STEP_ICON = { agent: Bot, wait: Hourglass, condition: GitBranch };
-const TONE: Record<WorkflowRunDTO['status'] | WorkflowStepStatus, TagTone> = {
-  running: 'info',
-  pending: 'info',
-  waiting: 'warn',
-  succeeded: 'ok',
-  failed: 'danger',
-  skipped: 'accent',
-  canceled: 'accent',
-};
-
 function Header({ title }: { title: string }) {
   return (
     <header className="ay-chead">
@@ -228,11 +237,6 @@ export function WorkflowsView({
   );
 }
 
-const emptyList = (): WorkflowList => ({
-  trigger: { kind: 'manual' },
-  steps: [],
-});
-
 /** Editor em lista (R1–R3) e execuções com linha do tempo (R4–R5). */
 export function WorkflowEditorView({
   api,
@@ -264,19 +268,36 @@ export function WorkflowEditorView({
     enabled: !!orgId,
   });
   const [name, setName] = useState('');
-  const [list, setList] = useState<WorkflowList>(emptyList);
-  const [readOnly, setReadOnly] = useState(false);
+  const [graph, setGraph] = useState<WorkflowGraph>(emptyGraph);
+  const wide = useWide();
+  const [mode, setMode] = useState<'canvas' | 'list'>('canvas');
+  const canvas = wide && mode === 'canvas';
+  // A lista é derivada do grafo; null quando ele não cabe na lista (junção, duas saídas).
+  const list = useMemo(() => graphToList(graph), [graph]);
+  const readOnly = !list;
+  const setList = (next: WorkflowList) =>
+    setGraph((g) => graphFromList(next, g.layout));
+  const setTrigger = (next: WorkflowList) =>
+    setGraph((g) => ({
+      ...g,
+      trigger: next.trigger,
+      ...(next.limits ? { limits: next.limits } : {}),
+    }));
   const [error, setError] = useState<string | null>(null);
+  const [pickedRun, setPickedRun] = useState<string | null>(null);
   const loaded = detail.data;
   useEffect(() => {
     if (!loaded) return;
     setName(loaded.workflow.name);
-    const fromVersion = loaded.version
-      ? definitionToList(loaded.version.definition)
-      : null;
-    setReadOnly(!!loaded.version && !fromVersion);
-    if (fromVersion) setList(fromVersion);
+    if (loaded.version)
+      setGraph(graphFromDefinition(loaded.version.definition));
   }, [loaded]);
+  const runState = useRunState(
+    wf,
+    orgId,
+    workflowId && loaded?.version ? workflowId : null,
+    pickedRun,
+  );
 
   const save = useMutation({
     mutationFn: async (definition: WorkflowDefinition) => {
@@ -302,7 +323,7 @@ export function WorkflowEditorView({
 
   const publish = () => {
     setError(null);
-    const definition = listToDefinition(list);
+    const definition = graphToDefinition(graph);
     if (!definition) return setError(t('wfNeedStep'));
     const checked = validateWorkflowDefinition(definition);
     if (!checked.ok)
@@ -310,12 +331,16 @@ export function WorkflowEditorView({
     save.mutate(checked.value);
   };
 
-  const editable = isOwner && !readOnly;
+  const editable = isOwner && (canvas || !readOnly);
+  const triggerList: WorkflowList = list ?? {
+    trigger: graph.trigger,
+    steps: [],
+  };
   return (
     <>
       <Header title={loaded?.workflow.name || t('wfNew')} />
       <div className="ay-scroll">
-        <div className="ay-wf-page">
+        <div className={canvas ? 'ay-wf-page canvas' : 'ay-wf-page'}>
           <Button variant="ghost" size="sm" onClick={onBack}>
             {t('wfBack')}
           </Button>
@@ -337,8 +362,8 @@ export function WorkflowEditorView({
                   />
                 </label>
                 <TriggerFields
-                  list={list}
-                  setList={setList}
+                  list={triggerList}
+                  setList={setTrigger}
                   disabled={!editable}
                 />
                 <p className="muted">
@@ -347,12 +372,37 @@ export function WorkflowEditorView({
                     : t('wfNoVersion')}
                 </p>
               </div>
-              {readOnly && (
+              {wide && (
+                <fieldset className="ay-wf-mode">
+                  <legend className="sr-only">{t('wfModeLabel')}</legend>
+                  {(['canvas', 'list'] as const).map((m) => (
+                    <label key={m} className={mode === m ? 'on' : ''}>
+                      <input
+                        type="radio"
+                        name="wf-mode"
+                        checked={mode === m}
+                        onChange={() => setMode(m)}
+                      />
+                      {m === 'canvas' ? t('wfModeCanvas') : t('wfModeList')}
+                    </label>
+                  ))}
+                </fieldset>
+              )}
+              {canvas && (
+                <WorkflowCanvas
+                  graph={graph}
+                  setGraph={setGraph}
+                  agents={agents.data ?? []}
+                  disabled={!isOwner}
+                  steps={runState.run.data?.steps ?? []}
+                />
+              )}
+              {!canvas && readOnly && (
                 <div className="ay-banner warn" role="note">
                   {t('wfReadOnly')}
                 </div>
               )}
-              {!readOnly && (
+              {!canvas && list && (
                 <section
                   aria-label={t('wfStepsLabel')}
                   className="ay-wf-editor"
@@ -391,7 +441,9 @@ export function WorkflowEditorView({
                   orgId={orgId}
                   workflowId={workflowId}
                   isOwner={isOwner}
-                  list={list}
+                  graph={graph}
+                  state={runState}
+                  onPick={setPickedRun}
                 />
               )}
             </>
@@ -585,76 +637,12 @@ function StepCard({
           </>
         )}
       </div>
-      <div className="ay-stack-form">
-        {step.type === 'agent' && (
-          <>
-            <label className="ay-label">
-              {t('wfAgent')}
-              <select
-                className="ay-field"
-                value={step.agentId}
-                disabled={disabled}
-                onChange={(e) => patch({ agentId: e.target.value })}
-              >
-                <option value="">{t('wfAgentPick')}</option>
-                {agents.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="ay-label">
-              {t('wfTaskTitle')}
-              <input
-                className="ay-field"
-                value={step.title}
-                disabled={disabled}
-                onChange={(e) => patch({ title: e.target.value })}
-              />
-            </label>
-            <label className="ay-label">
-              {t('wfCriteria')}
-              <textarea
-                className="ay-field"
-                rows={2}
-                value={step.criteria.join('\n')}
-                disabled={disabled}
-                onChange={(e) =>
-                  patch({ criteria: e.target.value.split('\n') })
-                }
-              />
-            </label>
-          </>
-        )}
-        {step.type === 'wait' && step.mode === 'duration' && (
-          <label className="ay-label">
-            {t('wfWaitHours')}
-            <input
-              className="ay-field"
-              type="number"
-              min={0.01}
-              step="any"
-              value={step.seconds / 3600}
-              disabled={disabled}
-              onChange={(e) =>
-                patch({ seconds: Math.round(Number(e.target.value) * 3600) })
-              }
-            />
-          </label>
-        )}
-        {step.type === 'condition' && (
-          <label className="ay-label">
-            {t('wfExpression')}
-            <input
-              className="ay-field"
-              value={step.expression}
-              disabled={disabled}
-              onChange={(e) => patch({ expression: e.target.value })}
-            />
-          </label>
-        )}
-      </div>
+      <NodeFields
+        node={step}
+        patch={patch}
+        agents={agents}
+        disabled={disabled}
+      />
       {step.type === 'condition' &&
         (['yes', 'no'] as const).map((branch) => (
           <div key={branch} className={`ay-wf-branch ${branch}`}>
@@ -676,30 +664,18 @@ function StepCard({
   );
 }
 
-function json(value: unknown) {
-  return JSON.stringify(value ?? null, null, 2);
-}
-
-function Runs({
-  wf,
-  orgId,
-  workflowId,
-  isOwner,
-  list,
-}: {
-  wf: WorkflowApi;
-  orgId: string;
-  workflowId: string;
-  isOwner: boolean;
-  list: WorkflowList;
-}) {
-  const { t, i18n } = useTranslation();
-  const toast = useToast();
-  const qc = useQueryClient();
-  const [picked, setPicked] = useState<string | null>(null);
+/** Execuções do workflow e a escolhida (a mais recente por padrão); recarrega enquanto roda. */
+function useRunState(
+  wf: WorkflowApi | undefined,
+  orgId: string,
+  workflowId: string | null,
+  picked: string | null,
+) {
   const runs = useQuery({
     queryKey: ['workflow-runs', orgId, workflowId],
-    queryFn: () => wf.workflowRuns(orgId, workflowId),
+    queryFn: () =>
+      (wf as WorkflowApi).workflowRuns(orgId, workflowId as string),
+    enabled: !!wf && !!workflowId,
     refetchInterval: (q) =>
       q.state.data?.some((r: WorkflowRunDTO) => r.status === 'running')
         ? 5000
@@ -708,11 +684,37 @@ function Runs({
   const runId = picked ?? runs.data?.[0]?.id ?? null;
   const run = useQuery({
     queryKey: ['workflow-run', orgId, runId],
-    queryFn: () => wf.workflowRun(orgId, runId as string),
-    enabled: !!runId,
+    queryFn: () => (wf as WorkflowApi).workflowRun(orgId, runId as string),
+    enabled: !!wf && !!runId,
     refetchInterval: (q) =>
       q.state.data?.run.status === 'running' ? 5000 : false,
   });
+  return { runs, runId, run };
+}
+type RunState = ReturnType<typeof useRunState>;
+
+function Runs({
+  wf,
+  orgId,
+  workflowId,
+  isOwner,
+  graph,
+  state,
+  onPick,
+}: {
+  wf: WorkflowApi;
+  orgId: string;
+  workflowId: string;
+  isOwner: boolean;
+  graph: WorkflowGraph;
+  state: RunState;
+  onPick: (id: string) => void;
+}) {
+  const { t, i18n } = useTranslation();
+  const toast = useToast();
+  const qc = useQueryClient();
+  const { runs, runId, run } = state;
+  const setPicked = onPick;
   const refresh = () => {
     void qc.invalidateQueries({
       queryKey: ['workflow-runs', orgId, workflowId],
@@ -741,18 +743,8 @@ function Runs({
       timeStyle: 'short',
     });
   const titleOf = (nodeId: string) => {
-    let found = '';
-    const visit = (steps: ListStep[]) => {
-      for (const s of steps) {
-        if (s.id === nodeId && s.type === 'agent') found = s.title;
-        if (s.type === 'condition') {
-          visit(s.yes);
-          visit(s.no);
-        }
-      }
-    };
-    visit(list.steps);
-    return found;
+    const node = graph.nodes.find((n) => n.id === nodeId);
+    return node?.type === 'agent' ? node.title : '';
   };
   const finished = run.data && run.data.run.status !== 'running';
   return (
