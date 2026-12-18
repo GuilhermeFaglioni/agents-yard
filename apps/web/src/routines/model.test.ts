@@ -258,7 +258,15 @@ describe('validação espelha o servidor', () => {
       'task.overdue',
       'message.created',
       'agent.added_to_team',
+      'whatsapp.message.received',
     ]);
+    // WhatsApp R7 (GUI-50): mensagem do WhatsApp casa só por palavra-chave.
+    expect(filterFieldsFor('whatsapp.message.received')).toEqual(['keyword']);
+    expect(
+      validateRoutineForm(
+        base({ kind: 'app_event', appEvent: 'whatsapp.message.received', keyword: 'x'.repeat(201) }),
+      ).keyword,
+    ).toBe('long');
     expect(filterFieldsFor('task.overdue')).toEqual([
       'teamId',
       'agentId',

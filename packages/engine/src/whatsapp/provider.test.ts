@@ -1,9 +1,19 @@
 import { describe, expect, it } from 'bun:test';
 import { createFakeWhatsappProvider } from './provider-fake';
-import { createWhatsmiauProvider, WHATSAPP_WEBHOOK_EVENTS } from './provider-whatsmiau';
+import {
+  createWhatsmiauProvider,
+  WHATSAPP_WEBHOOK_EVENTS,
+} from './provider-whatsmiau';
 
-type Call = { url: string; method: string; headers: Record<string, string>; body: unknown };
-function recorder(responses: Record<string, { status?: number; body: unknown }>) {
+type Call = {
+  url: string;
+  method: string;
+  headers: Record<string, string>;
+  body: unknown;
+};
+function recorder(
+  responses: Record<string, { status?: number; body: unknown }>,
+) {
   const calls: Call[] = [];
   const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
@@ -15,17 +25,32 @@ function recorder(responses: Record<string, { status?: number; body: unknown }>)
       body: init?.body ? JSON.parse(String(init.body)) : undefined,
     });
     const key = `${method} ${new URL(url).pathname}`;
-    const res = responses[key] ?? { status: 404, body: { message: 'not found' } };
-    return new Response(JSON.stringify(res.body), { status: res.status ?? 200, headers: { 'content-type': 'application/json' } });
+    const res = responses[key] ?? {
+      status: 404,
+      body: { message: 'not found' },
+    };
+    return new Response(JSON.stringify(res.body), {
+      status: res.status ?? 200,
+      headers: { 'content-type': 'application/json' },
+    });
   }) as typeof globalThis.fetch;
   return { calls, fetch };
 }
 
 describe('whatsmiau provider', () => {
   it('A4: cria a instância com apikey, webhook e opções desligadas', async () => {
-    const { calls, fetch } = recorder({ 'POST /v1/instance/create': { body: { id: 'ay-o1' } } });
-    const provider = createWhatsmiauProvider({ baseUrl: 'http://whatsmiau:8081/', apiKey: 'k1', fetch });
-    await provider.createInstance({ instanceName: 'ay-o1', webhookUrl: 'http://server:3000/whatsapp/webhook/i1/tok' });
+    const { calls, fetch } = recorder({
+      'POST /v1/instance/create': { body: { id: 'ay-o1' } },
+    });
+    const provider = createWhatsmiauProvider({
+      baseUrl: 'http://whatsmiau:8081/',
+      apiKey: 'k1',
+      fetch,
+    });
+    await provider.createInstance({
+      instanceName: 'ay-o1',
+      webhookUrl: 'http://server:3000/whatsapp/webhook/i1/tok',
+    });
     expect(calls).toHaveLength(1);
     expect(calls[0]?.url).toBe('http://whatsmiau:8081/v1/instance/create');
     expect(calls[0]?.headers.apikey).toBe('k1');
@@ -36,40 +61,102 @@ describe('whatsmiau provider', () => {
       rejectCall: false,
       groupsIgnore: false,
       syncFullHistory: false,
-      webhook: { enabled: true, url: 'http://server:3000/whatsapp/webhook/i1/tok', base64: false, events: [...WHATSAPP_WEBHOOK_EVENTS] },
+      webhook: {
+        enabled: true,
+        url: 'http://server:3000/whatsapp/webhook/i1/tok',
+        base64: false,
+        events: [...WHATSAPP_WEBHOOK_EVENTS],
+      },
     });
     expect(WHATSAPP_WEBHOOK_EVENTS).toEqual([
-      'MESSAGES_UPSERT', 'MESSAGES_SET', 'MESSAGES_UPDATE', 'MESSAGES_EDITED', 'MESSAGES_DELETE', 'CONTACTS_UPSERT', 'CONNECTION_UPDATE',
+      'MESSAGES_UPSERT',
+      'MESSAGES_SET',
+      'MESSAGES_UPDATE',
+      'MESSAGES_EDITED',
+      'MESSAGES_DELETE',
+      'CONTACTS_UPSERT',
+      'CONNECTION_UPDATE',
     ]);
   });
 
   it('A4: traduz QR, estado e logout', async () => {
     const { calls, fetch } = recorder({
-      'GET /v1/instance/connect/ay-o1': { body: { connected: false, base64: 'data:image/png;base64,AAA', pairingCode: 'ABCD-1234', message: 'scan' } },
-      'GET /v1/instance/connectionState/ay-o1': { body: { id: 'ay-o1', state: 'qr-code' } },
+      'GET /v1/instance/connect/ay-o1': {
+        body: {
+          connected: false,
+          base64: 'data:image/png;base64,AAA',
+          pairingCode: 'ABCD-1234',
+          message: 'scan',
+        },
+      },
+      'GET /v1/instance/connectionState/ay-o1': {
+        body: { id: 'ay-o1', state: 'qr-code' },
+      },
       'DELETE /v1/instance/logout/ay-o1': { body: { message: 'ok' } },
     });
-    const provider = createWhatsmiauProvider({ baseUrl: 'http://whatsmiau:8081', apiKey: 'k1', fetch });
-    expect(await provider.connect('ay-o1')).toEqual({ connected: false, qr: 'data:image/png;base64,AAA', pairingCode: 'ABCD-1234' });
+    const provider = createWhatsmiauProvider({
+      baseUrl: 'http://whatsmiau:8081',
+      apiKey: 'k1',
+      fetch,
+    });
+    expect(await provider.connect('ay-o1')).toEqual({
+      connected: false,
+      qr: 'data:image/png;base64,AAA',
+      pairingCode: 'ABCD-1234',
+    });
     expect(await provider.status('ay-o1')).toBe('connecting');
     await provider.logout('ay-o1');
     expect(calls.map((c) => `${c.method} ${new URL(c.url).pathname}`)).toEqual([
-      'GET /v1/instance/connect/ay-o1', 'GET /v1/instance/connectionState/ay-o1', 'DELETE /v1/instance/logout/ay-o1',
+      'GET /v1/instance/connect/ay-o1',
+      'GET /v1/instance/connectionState/ay-o1',
+      'DELETE /v1/instance/logout/ay-o1',
     ]);
   });
 
   it('A4: estados do whatsmiau viram os do domínio', async () => {
-    for (const [state, expected] of [['open', 'connected'], ['connecting', 'connecting'], ['qr-code', 'connecting'], ['closed', 'disconnected'], ['???', 'disconnected']] as const) {
-      const { fetch } = recorder({ 'GET /v1/instance/connectionState/x': { body: { state } } });
-      expect(await createWhatsmiauProvider({ baseUrl: 'http://w', apiKey: 'k', fetch }).status('x')).toBe(expected);
+    for (const [state, expected] of [
+      ['open', 'connected'],
+      ['connecting', 'connecting'],
+      ['qr-code', 'connecting'],
+      ['closed', 'disconnected'],
+      ['???', 'disconnected'],
+    ] as const) {
+      const { fetch } = recorder({
+        'GET /v1/instance/connectionState/x': { body: { state } },
+      });
+      expect(
+        await createWhatsmiauProvider({
+          baseUrl: 'http://w',
+          apiKey: 'k',
+          fetch,
+        }).status('x'),
+      ).toBe(expected);
     }
-    const { fetch } = recorder({ 'GET /v1/instance/connect/x': { body: { connected: true, message: 'instance already connected' } } });
-    expect(await createWhatsmiauProvider({ baseUrl: 'http://w', apiKey: 'k', fetch }).connect('x')).toEqual({ connected: true });
+    const { fetch } = recorder({
+      'GET /v1/instance/connect/x': {
+        body: { connected: true, message: 'instance already connected' },
+      },
+    });
+    expect(
+      await createWhatsmiauProvider({
+        baseUrl: 'http://w',
+        apiKey: 'k',
+        fetch,
+      }).connect('x'),
+    ).toEqual({ connected: true });
   });
 
   it('A4: erro HTTP vira WhatsappProviderError sem vazar a chave', async () => {
-    const { fetch } = recorder({ 'GET /v1/instance/connect/x': { status: 500, body: { message: 'boom' } } });
-    const error = await createWhatsmiauProvider({ baseUrl: 'http://w', apiKey: 'segredo', fetch }).connect('x').catch((e: unknown) => e as Error);
+    const { fetch } = recorder({
+      'GET /v1/instance/connect/x': { status: 500, body: { message: 'boom' } },
+    });
+    const error = await createWhatsmiauProvider({
+      baseUrl: 'http://w',
+      apiKey: 'segredo',
+      fetch,
+    })
+      .connect('x')
+      .catch((e: unknown) => e as Error);
     expect(error).toBeInstanceOf(Error);
     expect((error as Error).name).toBe('WhatsappProviderError');
     expect((error as Error).message).not.toContain('segredo');
@@ -79,10 +166,18 @@ describe('whatsmiau provider', () => {
 describe('fake provider', () => {
   it('A4: segue o mesmo contrato e conecta quando o teste manda', async () => {
     const fake = createFakeWhatsappProvider();
-    await fake.createInstance({ instanceName: 'ay-o1', webhookUrl: 'http://x/whatsapp/webhook/i1/t' });
-    expect(fake.instances.get('ay-o1')?.webhookUrl).toBe('http://x/whatsapp/webhook/i1/t');
+    await fake.createInstance({
+      instanceName: 'ay-o1',
+      webhookUrl: 'http://x/whatsapp/webhook/i1/t',
+    });
+    expect(fake.instances.get('ay-o1')?.webhookUrl).toBe(
+      'http://x/whatsapp/webhook/i1/t',
+    );
     expect(await fake.status('ay-o1')).toBe('connecting');
-    expect(await fake.connect('ay-o1')).toMatchObject({ connected: false, pairingCode: expect.any(String) });
+    expect(await fake.connect('ay-o1')).toMatchObject({
+      connected: false,
+      pairingCode: expect.any(String),
+    });
     fake.setState('ay-o1', 'connected');
     expect(await fake.connect('ay-o1')).toEqual({ connected: true });
     await fake.logout('ay-o1');
