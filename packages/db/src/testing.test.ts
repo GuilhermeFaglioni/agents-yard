@@ -1,13 +1,21 @@
-import { expect, it } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
+import { readFileSync } from 'node:fs';
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { drizzle } from 'drizzle-orm/pglite';
 import { migrate } from 'drizzle-orm/pglite/migrator';
-import { createBlankPGlite, createTestDb } from './testing';
+import {
+  createBlankPGlite,
+  createTestDb,
+  testDbTemplateReady,
+} from './testing';
 
 // Spec docs/specs/estabilidade/02-banco-de-teste-rapido.md.
+
+// Capturado ao carregar o arquivo, antes de qualquer teste chamar createTestDb(): só o preload monta o modelo.
+const templateReadyAtLoad = testDbTemplateReady();
 
 const migrationsDir = fileURLToPath(new URL('../drizzle/', import.meta.url));
 const journal = JSON.parse(
@@ -98,4 +106,21 @@ it('A3: createBlankPGlite devolve um banco vazio que aceita só as primeiras mig
     await client.close();
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+describe('A6: preload do banco de teste', () => {
+  it('o modelo migrado já está pronto quando os testes começam', () => {
+    expect(templateReadyAtLoad).toBe(true);
+  });
+
+  it('db, engine e servidor carregam o preload no bunfig.toml', () => {
+    for (const pkg of ['packages/db', 'packages/engine', 'apps/server']) {
+      const bunfig = readFileSync(
+        fileURLToPath(new URL(`../../../${pkg}/bunfig.toml`, import.meta.url)),
+        'utf8',
+      );
+      expect(bunfig).toContain('preload');
+      expect(bunfig).toContain('test-preload.ts');
+    }
+  });
 });

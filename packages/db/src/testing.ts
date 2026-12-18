@@ -92,3 +92,15 @@ export async function createBlankPGlite(): Promise<PGlite> {
   await client.waitReady;
   return client;
 }
+
+/** Monta o modelo migrado agora, para que nenhum teste pague a montagem. Chamado pelo preload do `bun test`. */
+export async function warmTestDb(): Promise<void> {
+  await migratedTemplate();
+}
+
+const migratedReady = false;
+
+/** Se o modelo migrado já terminou de montar neste processo. */
+export function testDbTemplateReady(): boolean {
+  return migratedReady;
+}
