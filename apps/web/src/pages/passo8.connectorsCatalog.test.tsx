@@ -105,10 +105,15 @@ describe('rotas e abas', () => {
 });
 
 describe('galeria "Disponíveis"', () => {
-  it('agrupa em MCPs e CLIs, só com o que a API devolve (sem Notion/Sentry)', async () => {
+  // GUI-39: os grupos passaram a ser por categoria (spec passo-12/18).
+  it('agrupa por categoria, só com o que a API devolve (sem Notion/Sentry)', async () => {
     view(createFakeChat({ presetSeeds: true }).api);
-    expect(await screen.findByText(T('connGroupMcp'))).toBeTruthy();
-    expect(screen.getByText(T('connGroupCli'))).toBeTruthy();
+    expect(
+      await screen.findByRole('list', { name: T('connCat_development') }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole('list', { name: T('connCat_productivity') }),
+    ).toBeTruthy();
     const keys = (await screen.findAllByTestId('preset-card')).map((c) =>
       c.getAttribute('data-key'),
     );

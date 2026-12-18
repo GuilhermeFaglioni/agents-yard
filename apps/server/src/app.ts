@@ -13,6 +13,7 @@ import {
   type AgentDTO,
   type ChannelDTO,
   connectorCatalog,
+  presetSetup,
   createAuthorizationUrl,
   discoverOAuth,
   EngineError,
@@ -4827,12 +4828,18 @@ export function createApp({
               : {}),
           }
         : undefined;
+      const presetForScopes = server.presetKey
+        ? connectorCatalog.find((entry) => entry.key === server.presetKey)
+        : undefined;
       const client = await createAuthorizationUrl(
         metadata,
         redirectUri,
         state,
         verifier,
         fallback,
+        presetForScopes?.kind === 'mcp'
+          ? presetForScopes.oauthScopes
+          : undefined,
       );
       const attemptId = newId();
       await db
@@ -5420,6 +5427,7 @@ export function createApp({
             : clis.find((row) => row.presetKey === preset.key);
         return {
           ...preset,
+          setup: presetSetup(preset),
           installed: installed ? { id: installed.id } : null,
           ...(installed && preset.kind === 'mcp'
             ? {
@@ -5462,6 +5470,13 @@ export function createApp({
         trusted: z.boolean().optional(),
         name: z.string().trim().min(1).max(100).optional(),
         agentIds: z.array(z.string().min(1).max(100)).max(100).optional(),
+        oauthClient: z
+          .object({
+            clientId: z.string().trim().min(1).max(512),
+            clientSecret: z.string().min(1).max(4096).optional(),
+          })
+          .strict()
+          .optional(),
       })
       .strict()
       .safeParse(await c.req.json().catch(() => null));
@@ -5472,6 +5487,20 @@ export function createApp({
         'Invalid connector installation',
       );
     const input = body.data;
+    // Passo 12 · 18: só presets sem registro dinâmico aceitam (e exigem) um app OAuth próprio.
+    const needsOauthApp = preset.kind === 'mcp' && !!preset.oauthApp;
+    if (input.oauthClient && !needsOauthApp)
+      throw new HttpError(
+        400,
+        'invalid_body',
+        'This preset does not take an OAuth client',
+      );
+    if (needsOauthApp && !input.oauthClient)
+      throw new HttpError(
+        400,
+        'oauth_client_required',
+        'This preset needs the client ID of your own OAuth app',
+      );
     const agentIds = input.agentIds ?? [];
     if (
       new Set(agentIds).size !== agentIds.length ||
@@ -5620,6 +5649,25 @@ export function createApp({
             url: preset.url ?? null,
             command: preset.command ?? null,
             args: preset.args ?? [],
+            ...(input.oauthClient
+              ? {
+                  oauthClientId: input.oauthClient.clientId,
+                  ...(input.oauthClient.clientSecret
+                    ? {
+                        oauthClientSecretCiphertext: encryptSecret(
+                          input.oauthClient.clientSecret,
+                          process.env.SECRETS_KEY,
+                          {
+                            orgId,
+                            table: 'mcp_servers',
+                            recordId: id,
+                            field: 'oauth_client_secret_ciphertext',
+                          },
+                        ),
+                      }
+                    : {}),
+                }
+              : {}),
             headersCiphertext: encryptFor(
               headers,
               orgId,

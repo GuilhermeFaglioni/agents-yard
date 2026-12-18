@@ -479,3 +479,24 @@ os prints; decidir com o dono quando a `claude/eager-tesla-ab5qmm` vai para a `m
 
 Próxima: o dono revisa o PR em rascunho das duas issues e os PRs #19 (conectores) e este; depois, issues para
 zerar o lint, os glifos restantes e o seed lento do servidor.
+
+## GUI-39 conectores por categoria (sessão de 18/12/2026)
+
+- Branch `claude/agents-yard-conectores-n8qqkd` a partir da `claude/eager-tesla-ab5qmm`. Spec
+  `docs/specs/passo-12/18-conectores-por-categoria.md` (R1–R9, A1–A12).
+- Engine: catálogo com 61 conectores em 9 categorias (produtividade, desenvolvimento, agenda, saúde e academia,
+  comunicação, design, pesquisa, finanças, arquivos). Cada preset tem `category`, `source` (oficial ou comunidade)
+  e `setupNote`; `presetSetup()` calcula `ready`, `credentials`, `oauth-app`, `local-login` ou `restricted`.
+  Endereços MCP conferidos nas páginas oficiais; os que não se confirmaram ficaram de fora (Canva, Semgrep,
+  WhatsApp Business, Vercel MCP).
+- Servidor: a rota do catálogo devolve `setup`; instalar preset `oauthApp` exige `oauthClient` (client ID e
+  secret cifrado em `oauthClientSecretCiphertext`); a autorização manda os escopos do preset.
+- Web: filtro por categoria com contagem, galeria agrupada por categoria, selos "Comunidade" e "Precisa de
+  configuração", formulário de app OAuth próprio e comando de login local no assistente, e um interruptor por agente
+  no painel do conector instalado (só o dono). CSS em `settings.css`; no celular o filtro rola na horizontal.
+- Suítes: web 1327 verdes, db 48, servidor e typecheck verdes. Prints (claro e escuro, desktop e celular) gerados
+  pelo workflow manual com um spec temporário, já removido; estão em `agents-yard-telas/conectores/` nos arquivos
+  do projeto. Os prints mostraram um vão abaixo da busca no celular (flex-basis em coluna), corrigido.
+- Atenção: disparar o workflow manual logo depois de um push o faz ser cancelado pelo grupo de concorrência.
+
+Próxima: revisão do dono no PR #19 (rascunho) da GUI-39.
