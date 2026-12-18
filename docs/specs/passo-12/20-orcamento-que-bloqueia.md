@@ -64,3 +64,17 @@ de Custos, mas só avisa. Esta fatia faz o motor parar antes de gastar, como a a
   gancho; quando o workflow existir, a soma das runs dele usa a mesma checagem.
 - Cérebros de assinatura sem custo no fluxo: limitar por tempo de turno fica para depois (hoje o CLI informa
   `costUsd`).
+
+## Notas de implementação (R1–R8)
+
+- `budget_exceeded` não entra no protocolo do runner (o runner nunca o emite): o motor usa
+  `RunFailureCode = BrainErrorCode | 'budget_exceeded'` (`packages/engine/src/types.ts`).
+- Eventos `usage` são incrementais (cada um vira uma linha em `usage_records`); no modo `pause` o motor soma o
+  `costUsd` do turno ao gasto lido antes do turno (uso do mês + reservas ativas de outras runs).
+- Agente já pausado no mês: a run falha com `budget_exceeded` sem nova pausa e sem novos eventos. Pausa de mês
+  anterior é limpa no próximo turno (publica `agent.updated`).
+- Push: o texto sai do service worker por tipo; enquanto não houver tipo próprio, a pausa vai como `blocked`, com
+  `title` "@handle estourou o orçamento e foi pausado." / "@handle went over budget and was paused." e destino
+  `/costs`. Uma vez por pausa (chave `budget:<agente>:<budget_paused_at>`).
+- API: `PATCH /agents/:id/budget` segue exigindo `monthlyBudgetUsd`; `mode`, `fallbackModel` e `runBudgetUsd`
+  omitidos mantêm o valor gravado. Erros de valor respondem `invalid_budget`. `POST …/budget/resume` responde 204.
