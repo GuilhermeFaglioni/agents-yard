@@ -1,7 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { Db } from '@agents-yard/db';
 import { newId, resolveTimeZone, schema } from '@agents-yard/db';
-import type { BrainErrorCode } from '@agents-yard/protocol';
 import {
   and,
   asc,
@@ -14,7 +13,20 @@ import {
   or,
   sql,
 } from 'drizzle-orm';
+import {
+  type BudgetMode,
+  type BudgetScope,
+  type BudgetSnapshot,
+  checkRunBudget,
+  exceededBudgetScope,
+  pauseAgentForBudget,
+  pausedInMonth,
+  reserveRunBudget,
+  resumeAgentBudget,
+  settleRunBudget,
+} from './budget';
 import { getUnreadCount } from './channels';
+import { roundUsd } from './costs';
 import { discoverOAuth, refreshOAuthToken } from './mcp-oauth';
 import { approvalDeliveryLine } from './gateway/gateway';
 import { nextRunHeartbeat } from './run-transition';
@@ -38,6 +50,7 @@ import type {
   BrainTurn,
   EngineDeps,
   EngineEvent,
+  RunFailureCode,
   RunStepEvent,
 } from './types';
 
@@ -73,7 +86,14 @@ type Transcript = {
   }>;
 };
 type UsageEvent = Extract<BrainEvent, { type: 'usage' }>;
-type Failure = { code: BrainErrorCode; message: string; retryable: boolean };
+type Failure = { code: RunFailureCode; message: string; retryable: boolean };
+const budgetFailure = (scope: BudgetScope | null): Failure => ({
+  code: 'budget_exceeded',
+  message: scope
+    ? `Budget exceeded (${scope}); agent paused`
+    : 'Agent is paused by budget',
+  retryable: false,
+});
 type Delivery = {
   id: string;
   kind: 'approval' | 'question' | 'help';
@@ -357,6 +377,8 @@ async function insertUsage(
   agent: AgentRow,
   usageEvents: UsageEvent[],
 ) {
+  // Passo 12 · 20 (R6): acerto da reserva na mesma transação que grava o uso real.
+  await settleRunBudget(tx, run.id);
   if (!usageEvents.length) return;
   await tx.insert(schema.usageRecords).values(
     usageEvents.map((usage) => ({
@@ -3163,6 +3185,44 @@ export function createRunHandlers({
     let fail: Failure | undefined;
     let lastHeartbeatAt = now.getTime();
     const publish = async (ev: EngineEvent) => events.publish(ev);
+    // Passo 12 · 20 (R1–R5): reserva da run e checagem dos limites antes do turno.
+    const budgetMode = agent.budgetMode as BudgetMode;
+    await reserveRunBudget(db, {
+      orgId: run.orgId,
+      agentId: agent.id,
+      runId,
+      now: clock(),
+    });
+    const budgetCheck = await checkRunBudget(db, {
+      orgId: run.orgId,
+      agentId: agent.id,
+      runId,
+      now: clock(),
+    });
+    let budgetSnapshot: BudgetSnapshot | null = null;
+    let budgetScope: BudgetScope | null = null;
+    let budgetTurnUsd = 0;
+    if (
+      agent.budgetPausedAt &&
+      !pausedInMonth(agent.budgetPausedAt, budgetCheck.snapshot.timezone, clock())
+    ) {
+      // Pausa de um mês anterior não vale mais (A7): limpa para o painel e o DTO.
+      await resumeAgentBudget(db, run.orgId, agent.id);
+      await publish({ type: 'agent.updated', orgId: run.orgId, agentId: agent.id });
+    } else if (agent.budgetPausedAt && budgetMode === 'pause')
+      fail = budgetFailure(null);
+    if (!fail && budgetMode === 'pause') {
+      if (budgetCheck.exceeded) {
+        budgetScope = budgetCheck.exceeded;
+        fail = budgetFailure(budgetScope);
+      } else budgetSnapshot = budgetCheck.snapshot;
+    }
+    if (
+      budgetMode === 'switch_model' &&
+      budgetCheck.exceeded &&
+      agent.budgetFallbackModel
+    )
+      turn.agent.model = agent.budgetFallbackModel;
     const publishToolStep = async (
       toolEvent: Extract<BrainEvent, { type: 'tool_call' | 'tool_result' }>,
     ) => {
@@ -3180,7 +3240,7 @@ export function createRunHandlers({
     activeRunAbortControllers.set(runId, runAbortController);
     let sandboxRetried = false;
     try {
-      for (;;) {
+      while (!fail) {
         for await (const ev of brainFor(agent).run(
           turn,
           runAbortController.signal,
@@ -3292,7 +3352,20 @@ export function createRunHandlers({
             }
           }
           if (ev.type === 'session') observedSessionId = ev.sessionId;
-          if (ev.type === 'usage') usageEvents.push(ev);
+          if (ev.type === 'usage') {
+            usageEvents.push(ev);
+            if (budgetSnapshot) {
+              // Eventos `usage` são incrementais (cada um vira uma linha de uso).
+              budgetTurnUsd = roundUsd(budgetTurnUsd + ev.costUsd);
+              const scope = exceededBudgetScope(budgetSnapshot, budgetTurnUsd);
+              if (scope) {
+                budgetScope = scope;
+                fail = budgetFailure(scope);
+                runAbortController.abort();
+                break;
+              }
+            }
+          }
         }
         if (
           sandboxRetried ||
@@ -3336,6 +3409,14 @@ export function createRunHandlers({
       { attempt, prompt, events: turnEvents, endedAt },
     ];
     let transitionCommitted = false;
+    const budgetPausedNow = budgetScope
+      ? await pauseAgentForBudget(db, {
+          orgId: run.orgId,
+          agentId: agent.id,
+          scope: budgetScope,
+          now: clock(),
+        })
+      : false;
     if (fail) {
       const failureResult = await commitFailure({
         db,
@@ -3485,6 +3566,17 @@ export function createRunHandlers({
               : {}),
           });
       }
+    }
+    // Acerto também quando a run já tinha mudado de estado e nenhum commit rodou.
+    await settleRunBudget(db, runId);
+    if (budgetPausedNow && budgetScope) {
+      await publish({ type: 'agent.updated', orgId: run.orgId, agentId: agent.id });
+      await publish({
+        type: 'agent.budget_paused',
+        orgId: run.orgId,
+        agentId: agent.id,
+        scope: budgetScope,
+      });
     }
     if (transitionCommitted)
       await publish({

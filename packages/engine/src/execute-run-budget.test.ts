@@ -124,7 +124,7 @@ const runUsage = async (f: Fixture, runId: string) =>
     .from(schema.usageRecords)
     .where(eq(schema.usageRecords.runId, runId));
 const budgetEvents = (f: Fixture) =>
-  (f.events as Array<{ type: string }>).filter(
+  (f.events as Array<Record<string, unknown>>).filter(
     (e) => e.type === 'agent.updated' || e.type === 'agent.budget_paused',
   );
 

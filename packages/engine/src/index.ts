@@ -340,6 +340,7 @@ export type {
   MemberRef,
   MessageDTO,
   RunDTO,
+  RunFailureCode,
   RunStepEvent,
   StepDTO,
   TaskDTO,
