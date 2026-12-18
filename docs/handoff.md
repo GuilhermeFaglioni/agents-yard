@@ -542,3 +542,9 @@ GUI-51 (editor em lista), branch `claude/gui-51-workflows-editor` (empilhada sob
 - Prints: workflow manual com `update_snapshots` e um `prints.spec.ts` temporário (revertido logo depois);
   PNGs em `/mnt/project-files/agents-yard-telas/workflows/`.
 - Próxima: GUI-60 (canvas) sobre esta branch, depois GUI-52.
+- Estado em 18/12/2026 23:30 UTC: PR #24 (GUI-49) e PR #27 (GUI-51) em rascunho, Linear em In Review. Sessão parou
+  pelo limite de contexto antes da GUI-60. Próxima sessão: branch nova a partir de `claude/gui-51-workflows-editor`,
+  ler a GUI-60 (canvas no desktop com `@xyflow/react`; a lista continua no celular; o canvas grava a mesma
+  definição e pode criar junções, que o editor em lista abre só para leitura), depois GUI-52.
+- CI das branches: o `lint` completo está vermelho na base (formatação antiga, GUI-41) e o teste Go
+  `TestA12TurnScheduler…` falha por tempo às vezes (GUI-38); os pacotes TS passam.
