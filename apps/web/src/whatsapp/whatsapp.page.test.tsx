@@ -1,0 +1,111 @@
+import '../testDom';
+import { afterEach, describe, expect, it, mock } from 'bun:test';
+import { Harness, T } from '../testShell';
+import { previewLabel } from './model';
+import type { WhatsappApi, WhatsappConversationDTO, WhatsappMessageDTO } from './types';
+import { WhatsappView } from './WhatsappPage';
+
+const { cleanup, fireEvent, render, waitFor, within } = await import('@testing-library/react');
+const screen = within(document.body);
+afterEach(cleanup);
+
+const conversation = (over: Partial<WhatsappConversationDTO> = {}): WhatsappConversationDTO => ({
+  id: 'c1',
+  jid: '5531999990000@s.whatsapp.net',
+  title: 'Ana Souza',
+  isGroup: false,
+  unreadCount: 2,
+  lastMessageAt: '2026-12-18T15:00:00.000Z',
+  lastMessagePreview: 'Pode mandar o orçamento?',
+  ...over,
+});
+const message = (id: string, over: Partial<WhatsappMessageDTO> = {}): WhatsappMessageDTO => ({
+  id,
+  conversationId: 'c1',
+  providerMessageId: id,
+  fromMe: false,
+  senderJid: '5531999990000@s.whatsapp.net',
+  senderName: 'Ana',
+  kind: 'text',
+  body: `texto ${id}`,
+  status: null,
+  sentAt: '2026-12-18T15:00:00.000Z',
+  editedAt: null,
+  deletedAt: null,
+  ...over,
+});
+function api(over: Partial<WhatsappApi> = {}): WhatsappApi {
+  return {
+    status: async () => ({ state: 'connected', phoneJid: '5531900001111@s.whatsapp.net', profileName: 'Guilherme' }),
+    connect: async () => ({ connected: false, qr: 'data:image/png;base64,AAAA', pairingCode: 'ABCD-1234' }),
+    logout: async () => {},
+    conversations: async () => [conversation(), conversation({ id: 'c2', title: null, jid: '1203630@g.us', isGroup: true, unreadCount: 0, lastMessagePreview: '[image]' })],
+    messages: async () => ({
+      conversation: conversation(),
+      messages: [
+        message('m1', { fromMe: true, senderName: null, status: 'read', body: 'Oi Ana' }),
+        message('m2', { editedAt: '2026-12-18T15:01:00.000Z', body: 'corrigida' }),
+        message('m3', { deletedAt: '2026-12-18T15:02:00.000Z', body: '' }),
+        message('m4', { kind: 'audio', body: '' }),
+      ],
+    }),
+    markRead: async () => {},
+    ...over,
+  };
+}
+const mount = (value: WhatsappApi | undefined) =>
+  render(
+    <Harness>
+      <WhatsappView api={value} orgId="o1" />
+    </Harness>,
+  );
+
+describe('WhatsApp · fatia 1 · tela', () => {
+  it('A9: servidor sem WhatsApp mostra como ligar', async () => {
+    mount(api({ status: async () => ({ state: 'unconfigured', phoneJid: null, profileName: null }) }));
+    expect(await screen.findByText(T('whatsappUnconfiguredTitle'))).toBeTruthy();
+    cleanup();
+    mount(undefined);
+    expect(await screen.findByText(T('whatsappUnconfiguredTitle'))).toBeTruthy();
+  });
+
+  it('A9: sem instância, conectar mostra o QR code e o código de pareamento', async () => {
+    const connect = mock(async () => ({ connected: false as const, qr: 'data:image/png;base64,AAAA', pairingCode: 'ABCD-1234' }));
+    mount(api({ status: async () => ({ state: 'none', phoneJid: null, profileName: null }), connect }));
+    fireEvent.click(await screen.findByRole('button', { name: T('whatsappConnect') }));
+    const qr = (await screen.findByRole('img', { name: T('whatsappQrAlt') })) as HTMLImageElement;
+    expect(qr.getAttribute('src')).toBe('data:image/png;base64,AAAA');
+    expect(screen.getByText('ABCD-1234')).toBeTruthy();
+    expect(connect).toHaveBeenCalledTimes(1);
+  });
+
+  it('A9: conectado lista conversas com não lidas e abre o histórico com status, edição e exclusão', async () => {
+    const markRead = mock(async () => {});
+    const { container } = mount(api({ markRead }));
+    expect(await screen.findByText(T('whatsappConnectedAs', { name: 'Guilherme' }))).toBeTruthy();
+    const list = await screen.findByRole('list', { name: T('whatsappConversations') });
+    expect(within(list).getByText('Ana Souza')).toBeTruthy();
+    expect(within(list).getByText('Pode mandar o orçamento?')).toBeTruthy();
+    expect(within(list).getByLabelText(T('whatsappUnread', { count: 2 }))).toBeTruthy();
+    expect(within(list).getByText(T('whatsappKind_image'))).toBeTruthy();
+    expect(within(list).getByText(T('whatsappGroup'))).toBeTruthy();
+
+    fireEvent.click(within(list).getByRole('button', { name: /Ana Souza/ }));
+    expect(await screen.findByText('Oi Ana')).toBeTruthy();
+    expect(screen.getByLabelText(T('whatsappStatus_read'))).toBeTruthy();
+    expect(screen.getByText(T('whatsappEdited'))).toBeTruthy();
+    expect(screen.getByText(T('whatsappDeleted'))).toBeTruthy();
+    expect(screen.getByText(T('whatsappKind_audio'))).toBeTruthy();
+    await waitFor(() => expect(markRead).toHaveBeenCalledWith('o1', 'c1'));
+    // No celular lista e conversa são telas separadas: o voltar fecha a conversa.
+    expect(container.querySelector('.wa-layout')?.getAttribute('data-view')).toBe('thread');
+    fireEvent.click(screen.getByRole('button', { name: T('whatsappBack') }));
+    expect(container.querySelector('.wa-layout')?.getAttribute('data-view')).toBe('list');
+  });
+
+  it('A9: prévia de mídia vira rótulo traduzido', () => {
+    expect(previewLabel('[image]', T)).toBe(T('whatsappKind_image'));
+    expect(previewLabel('Olá', T)).toBe('Olá');
+    expect(previewLabel(null, T)).toBe('');
+  });
+});
