@@ -41,6 +41,20 @@ import {
   updateRoutine,
 } from './routines';
 import type { WebhookDispatchPayload } from './routines';
+import {
+  createWorkflow,
+  executeWorkflowStep,
+  getWorkflow,
+  getWorkflowRun,
+  listWorkflowRuns,
+  listWorkflows,
+  processWorkflowTimers,
+  publishWorkflowVersion,
+  signalWorkflowEvent,
+  startWorkflowRun,
+  type WorkflowCreate,
+  type WorkflowRunStart,
+} from './workflows';
 import type { Tx } from './queue';
 import {
   cancelTask,
@@ -212,6 +226,22 @@ export function createEngine(deps: EngineDeps) {
       processTaskDeadlines(deps, now ?? deps.clock?.()),
     maintenanceTick: (now?: Date) =>
       maintenanceTick(deps, now ?? deps.clock?.()),
+    createWorkflow: (input: WorkflowCreate, now?: Date) =>
+      createWorkflow(deps, input, now ?? deps.clock?.()),
+    publishWorkflowVersion: (orgId: string, workflowId: string, definition: unknown, now?: Date) =>
+      publishWorkflowVersion(deps, orgId, workflowId, definition, now ?? deps.clock?.()),
+    listWorkflows: (orgId: string) => listWorkflows(deps.db, orgId),
+    getWorkflow: (orgId: string, workflowId: string) => getWorkflow(deps.db, orgId, workflowId),
+    listWorkflowRuns: (orgId: string, workflowId: string) => listWorkflowRuns(deps.db, orgId, workflowId),
+    getWorkflowRun: (orgId: string, runId: string) => getWorkflowRun(deps.db, orgId, runId),
+    startWorkflowRun: (input: WorkflowRunStart, now?: Date) =>
+      startWorkflowRun(deps, input, now ?? deps.clock?.()),
+    executeWorkflowStep: (stepId: string, now?: Date) =>
+      executeWorkflowStep(deps, stepId, now ?? deps.clock?.()),
+    signalWorkflowEvent: (input: Parameters<typeof signalWorkflowEvent>[1], now?: Date) =>
+      signalWorkflowEvent(deps, input, now ?? deps.clock?.()),
+    processWorkflowTimers: (now?: Date) =>
+      processWorkflowTimers(deps, now ?? deps.clock?.()),
     listTasks: (input: Parameters<typeof listTasks>[1]) =>
       listTasks(deps.db, input),
     loadTask: (orgId: string, taskId: string) =>
@@ -268,6 +298,7 @@ export type {
   WebhookDispatchPayload,
 } from './routines';
 export { publishTaskCheckup } from './tasks';
+export type { WorkflowCreate, WorkflowRunStart } from './workflows';
 export {
   createAuthorizationUrl,
   discoverOAuth,

@@ -12,13 +12,30 @@ export type WorkflowAgentNode = {
   description?: string;
   criteria: string[];
 };
-export type WorkflowConditionNode = { id: string; type: 'condition'; expression: string };
+export type WorkflowConditionNode = {
+  id: string;
+  type: 'condition';
+  expression: string;
+};
 export type WorkflowWaitNode =
   | { id: string; type: 'wait'; mode: 'duration'; seconds: number }
   | { id: string; type: 'wait'; mode: 'until'; at: string }
-  | { id: string; type: 'wait'; mode: 'event'; event: string; timeoutSeconds?: number };
-export type WorkflowNode = WorkflowAgentNode | WorkflowConditionNode | WorkflowWaitNode;
-export type WorkflowEdge = { from: string; to: string; branch?: 'true' | 'false' };
+  | {
+      id: string;
+      type: 'wait';
+      mode: 'event';
+      event: string;
+      timeoutSeconds?: number;
+    };
+export type WorkflowNode =
+  | WorkflowAgentNode
+  | WorkflowConditionNode
+  | WorkflowWaitNode;
+export type WorkflowEdge = {
+  from: string;
+  to: string;
+  branch?: 'true' | 'false';
+};
 export type WorkflowLimits = { maxSteps?: number; dailyRuns?: number };
 export type WorkflowDefinition = {
   version: 1;
@@ -45,16 +62,24 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
 const isText = (value: unknown, max = 2000): value is string =>
   typeof value === 'string' && value.trim().length > 0 && value.length <= max;
 const isInt = (value: unknown, min: number, max: number): value is number =>
-  typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max;
+  typeof value === 'number' &&
+  Number.isInteger(value) &&
+  value >= min &&
+  value <= max;
 
 function validateTrigger(trigger: unknown, errors: string[]) {
   if (!isObject(trigger)) return void errors.push('trigger is required');
   if (trigger.kind === 'manual') return;
   if (trigger.kind === 'cron') {
-    const fields = typeof trigger.cron === 'string' ? trigger.cron.trim().split(/\s+/) : [];
-    if (fields.length !== 5 || fields.some((field) => !/^[0-9*,/-]+$/.test(field)))
+    const fields =
+      typeof trigger.cron === 'string' ? trigger.cron.trim().split(/\s+/) : [];
+    if (
+      fields.length !== 5 ||
+      fields.some((field) => !/^[0-9*,/-]+$/.test(field))
+    )
       errors.push('invalid cron trigger');
-    if (!isText(trigger.timezone, 80)) errors.push('cron trigger needs a timezone');
+    if (!isText(trigger.timezone, 80))
+      errors.push('cron trigger needs a timezone');
     return;
   }
   errors.push('unknown trigger kind');
@@ -75,7 +100,11 @@ function validateNode(node: unknown, errors: string[]): string | null {
     if (!isText(node.title, 200)) errors.push(`agent ${id} needs a title`);
     if (node.description !== undefined && typeof node.description !== 'string')
       errors.push(`agent ${id} has an invalid description`);
-    if (!Array.isArray(node.criteria) || node.criteria.length === 0 || !node.criteria.every((item) => isText(item, 500)))
+    if (
+      !Array.isArray(node.criteria) ||
+      node.criteria.length === 0 ||
+      !node.criteria.every((item) => isText(item, 500))
+    )
       errors.push(`agent ${id} needs at least one acceptance criterion`);
   } else if (node.type === 'condition') {
     try {
@@ -85,12 +114,18 @@ function validateNode(node: unknown, errors: string[]): string | null {
     }
   } else if (node.type === 'wait') {
     if (node.mode === 'duration') {
-      if (!isInt(node.seconds, 1, MAX_WAIT_SECONDS)) errors.push(`wait ${id} must last between 1 second and 365 days`);
+      if (!isInt(node.seconds, 1, MAX_WAIT_SECONDS))
+        errors.push(`wait ${id} must last between 1 second and 365 days`);
     } else if (node.mode === 'until') {
-      if (typeof node.at !== 'string' || Number.isNaN(Date.parse(node.at))) errors.push(`wait ${id} needs a valid date`);
+      if (typeof node.at !== 'string' || Number.isNaN(Date.parse(node.at)))
+        errors.push(`wait ${id} needs a valid date`);
     } else if (node.mode === 'event') {
-      if (!isText(node.event, 120)) errors.push(`wait ${id} needs an event name`);
-      if (node.timeoutSeconds !== undefined && !isInt(node.timeoutSeconds, 1, MAX_WAIT_SECONDS))
+      if (!isText(node.event, 120))
+        errors.push(`wait ${id} needs an event name`);
+      if (
+        node.timeoutSeconds !== undefined &&
+        !isInt(node.timeoutSeconds, 1, MAX_WAIT_SECONDS)
+      )
         errors.push(`wait ${id} must last between 1 second and 365 days`);
     } else errors.push(`wait ${id} has an unknown mode`);
   } else errors.push(`node ${id} has an unknown type`);
@@ -99,7 +134,11 @@ function validateNode(node: unknown, errors: string[]): string | null {
 
 export function validateWorkflowDefinition(input: unknown): WorkflowValidation {
   const errors: string[] = [];
-  if (!isObject(input) || input.version !== 1) return { ok: false, errors: ['definition must be an object with version 1'] };
+  if (!isObject(input) || input.version !== 1)
+    return {
+      ok: false,
+      errors: ['definition must be an object with version 1'],
+    };
   validateTrigger(input.trigger, errors);
   const nodes = Array.isArray(input.nodes) ? input.nodes : [];
   if (!nodes.length) errors.push('definition needs at least one node');
@@ -111,30 +150,50 @@ export function validateWorkflowDefinition(input: unknown): WorkflowValidation {
     if (types.has(id)) errors.push(`duplicated node id: ${id}`);
     types.set(id, (node as Record<string, unknown>).type);
   }
-  if (typeof input.start !== 'string' || !types.has(input.start)) errors.push(`start node not found: ${String(input.start)}`);
+  if (typeof input.start !== 'string' || !types.has(input.start))
+    errors.push(`start node not found: ${String(input.start)}`);
   const edges = Array.isArray(input.edges) ? input.edges : [];
   if (!Array.isArray(input.edges)) errors.push('edges must be a list');
   for (const edge of edges) {
-    if (!isObject(edge) || typeof edge.from !== 'string' || typeof edge.to !== 'string') {
+    if (
+      !isObject(edge) ||
+      typeof edge.from !== 'string' ||
+      typeof edge.to !== 'string'
+    ) {
       errors.push('edge needs from and to');
       continue;
     }
-    for (const end of [edge.from, edge.to]) if (!types.has(end)) errors.push(`edge points to unknown node: ${end}`);
+    for (const end of [edge.from, edge.to])
+      if (!types.has(end)) errors.push(`edge points to unknown node: ${end}`);
     const fromCondition = types.get(edge.from) === 'condition';
-    if (fromCondition && edge.branch !== 'true' && edge.branch !== 'false') errors.push('condition edges need a branch');
-    if (!fromCondition && edge.branch !== undefined) errors.push('only condition edges have a branch');
+    if (fromCondition && edge.branch !== 'true' && edge.branch !== 'false')
+      errors.push('condition edges need a branch');
+    if (!fromCondition && edge.branch !== undefined)
+      errors.push('only condition edges have a branch');
   }
   if (input.limits !== undefined) {
     const limits = input.limits;
     if (!isObject(limits)) errors.push('limits must be an object');
     else {
-      if (limits.maxSteps !== undefined && !isInt(limits.maxSteps, 1, WORKFLOW_MAX_STEPS_CEILING))
-        errors.push(`maxSteps must be between 1 and ${WORKFLOW_MAX_STEPS_CEILING}`);
-      if (limits.dailyRuns !== undefined && !isInt(limits.dailyRuns, 1, WORKFLOW_DAILY_RUNS_CEILING))
-        errors.push(`dailyRuns must be between 1 and ${WORKFLOW_DAILY_RUNS_CEILING}`);
+      if (
+        limits.maxSteps !== undefined &&
+        !isInt(limits.maxSteps, 1, WORKFLOW_MAX_STEPS_CEILING)
+      )
+        errors.push(
+          `maxSteps must be between 1 and ${WORKFLOW_MAX_STEPS_CEILING}`,
+        );
+      if (
+        limits.dailyRuns !== undefined &&
+        !isInt(limits.dailyRuns, 1, WORKFLOW_DAILY_RUNS_CEILING)
+      )
+        errors.push(
+          `dailyRuns must be between 1 and ${WORKFLOW_DAILY_RUNS_CEILING}`,
+        );
     }
   }
-  return errors.length ? { ok: false, errors } : { ok: true, value: input as WorkflowDefinition };
+  return errors.length
+    ? { ok: false, errors }
+    : { ok: true, value: input as WorkflowDefinition };
 }
 
 // ---------------------------------------------------------------- expressões
@@ -149,16 +208,39 @@ export type WorkflowExpression =
   | { kind: 'lit'; value: unknown }
   | { kind: 'path'; parts: (string | number)[] }
   | { kind: 'not'; value: WorkflowExpression }
-  | { kind: 'bin'; op: string; left: WorkflowExpression; right: WorkflowExpression };
+  | {
+      kind: 'bin';
+      op: string;
+      left: WorkflowExpression;
+      right: WorkflowExpression;
+    };
 
-const OPERATORS = ['&&', '||', '==', '!=', '>=', '<=', '>', '<', '!', '(', ')', '.', '[', ']'];
+const OPERATORS = [
+  '&&',
+  '||',
+  '==',
+  '!=',
+  '>=',
+  '<=',
+  '>',
+  '<',
+  '!',
+  '(',
+  ')',
+  '.',
+  '[',
+  ']',
+];
 
 function tokenize(source: string): Token[] {
   const tokens: Token[] = [];
   let index = 0;
   while (index < source.length) {
     const char = source[index]!;
-    if (/\s/.test(char)) { index++; continue; }
+    if (/\s/.test(char)) {
+      index++;
+      continue;
+    }
     if (/[0-9]/.test(char)) {
       const match = /^\d+(\.\d+)?/.exec(source.slice(index))!;
       tokens.push({ kind: 'num', value: Number(match[0]) });
@@ -184,7 +266,9 @@ function tokenize(source: string): Token[] {
       index += match[0].length;
       continue;
     }
-    const op = OPERATORS.find((candidate) => source.startsWith(candidate, index));
+    const op = OPERATORS.find((candidate) =>
+      source.startsWith(candidate, index),
+    );
     if (!op) throw new Error(`Unexpected character: ${char}`);
     tokens.push({ kind: 'op', value: op });
     index += op.length;
@@ -216,7 +300,8 @@ export function compileWorkflowExpression(source: string): WorkflowExpression {
       return inner;
     }
     position++;
-    if (token.kind === 'num' || token.kind === 'str') return { kind: 'lit', value: token.value };
+    if (token.kind === 'num' || token.kind === 'str')
+      return { kind: 'lit', value: token.value };
     if (token.kind === 'id') {
       if (token.value === 'true') return { kind: 'lit', value: true };
       if (token.value === 'false') return { kind: 'lit', value: false };
@@ -226,13 +311,15 @@ export function compileWorkflowExpression(source: string): WorkflowExpression {
         if (isOp('.')) {
           position++;
           const next = peek();
-          if (next?.kind !== 'id') throw new Error('Expected a name after the dot');
+          if (next?.kind !== 'id')
+            throw new Error('Expected a name after the dot');
           position++;
           parts.push(next.value);
         } else if (isOp('[')) {
           position++;
           const next = peek();
-          if (next?.kind !== 'num' && next?.kind !== 'str') throw new Error('Expected an index');
+          if (next?.kind !== 'num' && next?.kind !== 'str')
+            throw new Error('Expected an index');
           position++;
           parts.push(next.value);
           expect(']');
@@ -253,7 +340,10 @@ export function compileWorkflowExpression(source: string): WorkflowExpression {
   const comparison = (): WorkflowExpression => {
     const left = unary();
     const token = peek();
-    if (token?.kind === 'op' && ['==', '!=', '>', '>=', '<', '<='].includes(token.value)) {
+    if (
+      token?.kind === 'op' &&
+      ['==', '!=', '>', '>=', '<', '<='].includes(token.value)
+    ) {
       position++;
       return { kind: 'bin', op: token.value, left, right: unary() };
     }
@@ -293,22 +383,43 @@ function readPath(data: unknown, parts: (string | number)[]): unknown {
 }
 
 function truthy(value: unknown) {
-  return value !== null && value !== undefined && value !== false && value !== 0 && value !== '';
+  return (
+    value !== null &&
+    value !== undefined &&
+    value !== false &&
+    value !== 0 &&
+    value !== ''
+  );
 }
 
 function run(expression: WorkflowExpression, data: unknown): unknown {
   switch (expression.kind) {
-    case 'lit': return expression.value;
-    case 'path': return readPath(data, expression.parts);
-    case 'not': return !truthy(run(expression.value, data));
+    case 'lit':
+      return expression.value;
+    case 'path':
+      return readPath(data, expression.parts);
+    case 'not':
+      return !truthy(run(expression.value, data));
     case 'bin': {
-      if (expression.op === '&&') return truthy(run(expression.left, data)) && truthy(run(expression.right, data));
-      if (expression.op === '||') return truthy(run(expression.left, data)) || truthy(run(expression.right, data));
+      if (expression.op === '&&')
+        return (
+          truthy(run(expression.left, data)) &&
+          truthy(run(expression.right, data))
+        );
+      if (expression.op === '||')
+        return (
+          truthy(run(expression.left, data)) ||
+          truthy(run(expression.right, data))
+        );
       const left = run(expression.left, data);
       const right = run(expression.right, data);
-      if (expression.op === '==') return JSON.stringify(left) === JSON.stringify(right);
-      if (expression.op === '!=') return JSON.stringify(left) !== JSON.stringify(right);
-      const comparable = (typeof left === 'number' && typeof right === 'number') || (typeof left === 'string' && typeof right === 'string');
+      if (expression.op === '==')
+        return JSON.stringify(left) === JSON.stringify(right);
+      if (expression.op === '!=')
+        return JSON.stringify(left) !== JSON.stringify(right);
+      const comparable =
+        (typeof left === 'number' && typeof right === 'number') ||
+        (typeof left === 'string' && typeof right === 'string');
       if (!comparable) return false;
       const a = left as number | string;
       const b = right as number | string;
@@ -320,6 +431,12 @@ function run(expression: WorkflowExpression, data: unknown): unknown {
   }
 }
 
-export function evaluateWorkflowExpression(source: string | WorkflowExpression, data: unknown): unknown {
-  return run(typeof source === 'string' ? compileWorkflowExpression(source) : source, data);
+export function evaluateWorkflowExpression(
+  source: string | WorkflowExpression,
+  data: unknown,
+): unknown {
+  return run(
+    typeof source === 'string' ? compileWorkflowExpression(source) : source,
+    data,
+  );
 }

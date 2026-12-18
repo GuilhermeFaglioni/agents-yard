@@ -4,6 +4,7 @@ import { createHashEmbedder } from '@agents-yard/providers';
 import { and, asc, eq, inArray, isNotNull, isNull, lt, lte, or, sql } from 'drizzle-orm';
 import { syncSemanticIndex } from './semantic';
 import { createTask, insertTaskEvent } from './tasks';
+import { processWorkflowTimers } from './workflows';
 import type { EngineDeps } from './types';
 import { EngineError } from './types';
 
@@ -708,6 +709,8 @@ export async function maintenanceTick(deps: EngineDeps, now = new Date()) {
     } catch (error) { console.error('maintenance routine run failed', { runId: run.id, routineId: run.routineId, error }); }
   }
   await processRoutineEventOutbox(deps, now);
+  try { await processWorkflowTimers(deps, now); }
+  catch (error) { console.error('maintenance workflow timers failed', { error }); }
   try { return await processTaskDeadlines(deps, now); }
   catch (error) { console.error('maintenance task deadlines failed', { error }); throw error; }
 }

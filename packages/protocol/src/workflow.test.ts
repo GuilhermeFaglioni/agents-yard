@@ -11,9 +11,25 @@ const exampleDefinition: WorkflowDefinition = {
   trigger: { kind: 'manual' },
   start: 'pesquisa',
   nodes: [
-    { id: 'pesquisa', type: 'agent', agentId: 'agent-1', title: 'Pesquisar', criteria: ['Lista pronta'] },
-    { id: 'checa', type: 'condition', expression: "steps.pesquisa.output.status == 'done'" },
-    { id: 'resumo', type: 'agent', agentId: 'agent-1', title: 'Resumir', criteria: ['Resumo pronto'] },
+    {
+      id: 'pesquisa',
+      type: 'agent',
+      agentId: 'agent-1',
+      title: 'Pesquisar',
+      criteria: ['Lista pronta'],
+    },
+    {
+      id: 'checa',
+      type: 'condition',
+      expression: "steps.pesquisa.output.status == 'done'",
+    },
+    {
+      id: 'resumo',
+      type: 'agent',
+      agentId: 'agent-1',
+      title: 'Resumir',
+      criteria: ['Resumo pronto'],
+    },
     { id: 'espera', type: 'wait', mode: 'duration', seconds: 172_800 },
   ],
   edges: [
@@ -34,16 +50,25 @@ describe('workflow definition', () => {
       nodes: { id: string; expression?: string }[];
       edges: { from: string; to: string; branch?: string }[];
     };
-    broken.nodes.push({ id: 'pesquisa', type: 'wait', mode: 'duration', seconds: 5 } as never);
+    broken.nodes.push({
+      id: 'pesquisa',
+      type: 'wait',
+      mode: 'duration',
+      seconds: 5,
+    } as never);
     broken.edges.push({ from: 'resumo', to: 'nada' });
     broken.edges.push({ from: 'pesquisa', to: 'resumo', branch: 'true' });
-    broken.nodes[1]!.expression = "steps.x ==";
+    broken.nodes[1]!.expression = 'steps.x ==';
     const result = validateWorkflowDefinition(broken);
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.errors.join('\n')).toContain('duplicated node id: pesquisa');
-    expect(result.errors.join('\n')).toContain('edge points to unknown node: nada');
-    expect(result.errors.join('\n')).toContain('only condition edges have a branch');
+    expect(result.errors.join('\n')).toContain(
+      'edge points to unknown node: nada',
+    );
+    expect(result.errors.join('\n')).toContain(
+      'only condition edges have a branch',
+    );
     expect(result.errors.join('\n')).toContain('invalid expression in checa');
   });
 
@@ -80,16 +105,33 @@ describe('workflow expressions', () => {
   };
 
   it('A2: evaluates comparisons, logic and paths', () => {
-    expect(evaluateWorkflowExpression('input.total > 10 && input.nome == "Ana"', data)).toBe(true);
-    expect(evaluateWorkflowExpression('input.total <= 10 || !steps.checa.output.result', data)).toBe(true);
+    expect(
+      evaluateWorkflowExpression(
+        'input.total > 10 && input.nome == "Ana"',
+        data,
+      ),
+    ).toBe(true);
+    expect(
+      evaluateWorkflowExpression(
+        'input.total <= 10 || !steps.checa.output.result',
+        data,
+      ),
+    ).toBe(true);
     expect(evaluateWorkflowExpression('input.itens[0].ok', data)).toBe(true);
-    expect(evaluateWorkflowExpression("(input.total != 12) || input.nome == 'Bia'", data)).toBe(false);
+    expect(
+      evaluateWorkflowExpression(
+        "(input.total != 12) || input.nome == 'Bia'",
+        data,
+      ),
+    ).toBe(false);
     expect(evaluateWorkflowExpression('input.total >= 12.5', data)).toBe(false);
   });
 
   it('A2: missing paths are null', () => {
     expect(evaluateWorkflowExpression('input.nada', data)).toBe(null);
-    expect(evaluateWorkflowExpression('input.nada.mais == null', data)).toBe(true);
+    expect(evaluateWorkflowExpression('input.nada.mais == null', data)).toBe(
+      true,
+    );
     expect(evaluateWorkflowExpression('steps.outro.output.x', data)).toBe(null);
   });
 

@@ -878,6 +878,7 @@ export const tasks = pgTable(
     originKind: text('origin_kind').notNull().default('manual'),
     originId: text('origin_id'),
     routineRunId: text('routine_run_id'),
+    workflowStepId: text('workflow_step_id'),
     eventDepth: integer('event_depth').notNull().default(0),
     eventContext: text('event_context'),
   },
@@ -946,9 +947,12 @@ export const tasks = pgTable(
     uniqueIndex('tasks_routine_run_unique')
       .on(table.routineRunId)
       .where(sql`${table.routineRunId} is not null`),
+    uniqueIndex('tasks_workflow_step_unique')
+      .on(table.workflowStepId)
+      .where(sql`${table.workflowStepId} is not null`),
     check(
       'tasks_origin_kind_check',
-      sql`${table.originKind} in ('manual', 'routine', 'webhook', 'app_event', 'agent')`,
+      sql`${table.originKind} in ('manual', 'routine', 'webhook', 'app_event', 'agent', 'workflow')`,
     ),
     check('tasks_event_depth_check', sql`${table.eventDepth} between 0 and 3`),
     check(
@@ -1639,4 +1643,144 @@ export const pushDispatches = pgTable(
     createdAt: createdAt(),
   },
   (table) => [index('push_dispatches_created_at_index').on(table.createdAt)],
+);
+
+// Workflows (GUI-49): versões imutáveis, execuções e passos duráveis.
+export const workflows = pgTable(
+  'workflows',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id),
+    name: text('name').notNull(),
+    createdByMemberId: text('created_by_member_id')
+      .notNull()
+      .references(() => members.id),
+    publishedVersionId: text('published_version_id'),
+    triggerKind: text('trigger_kind').notNull().default('manual'),
+    cronExpression: text('cron_expression'),
+    timezone: text('timezone').notNull().default('UTC'),
+    nextRunAt: timestamp('next_run_at', { withTimezone: true }),
+    enabled: boolean('enabled').notNull().default(true),
+    createdAt: createdAt(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
+  },
+  (table) => [
+    index('workflows_org_index').on(table.orgId),
+    index('workflows_next_run_index')
+      .on(table.nextRunAt)
+      .where(sql`${table.nextRunAt} is not null`),
+    check(
+      'workflows_trigger_kind_check',
+      sql`${table.triggerKind} in ('manual', 'cron')`,
+    ),
+    check(
+      'workflows_name_length_check',
+      sql`char_length(${table.name}) between 1 and 120`,
+    ),
+  ],
+);
+
+export const workflowVersions = pgTable(
+  'workflow_versions',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id),
+    workflowId: text('workflow_id')
+      .notNull()
+      .references(() => workflows.id),
+    version: integer('version').notNull(),
+    definition: jsonb('definition').notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    uniqueIndex('workflow_versions_workflow_version_unique').on(
+      table.workflowId,
+      table.version,
+    ),
+  ],
+);
+
+export const workflowRuns = pgTable(
+  'workflow_runs',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id),
+    workflowId: text('workflow_id')
+      .notNull()
+      .references(() => workflows.id),
+    versionId: text('version_id')
+      .notNull()
+      .references(() => workflowVersions.id),
+    status: text('status').notNull(),
+    triggerKind: text('trigger_kind').notNull(),
+    triggerKey: text('trigger_key'),
+    input: jsonb('input').notNull().default({}),
+    stepCount: integer('step_count').notNull().default(0),
+    errorCode: text('error_code'),
+    createdAt: createdAt(),
+    finishedAt: timestamp('finished_at', { withTimezone: true }),
+  },
+  (table) => [
+    uniqueIndex('workflow_runs_trigger_key_unique')
+      .on(table.workflowId, table.triggerKey)
+      .where(sql`${table.triggerKey} is not null`),
+    index('workflow_runs_org_workflow_created_index').on(
+      table.orgId,
+      table.workflowId,
+      table.createdAt.desc(),
+    ),
+    check(
+      'workflow_runs_status_check',
+      sql`${table.status} in ('running', 'succeeded', 'failed', 'skipped', 'canceled')`,
+    ),
+    check(
+      'workflow_runs_trigger_kind_check',
+      sql`${table.triggerKind} in ('manual', 'schedule')`,
+    ),
+  ],
+);
+
+export const workflowRunSteps = pgTable(
+  'workflow_run_steps',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id),
+    runId: text('run_id')
+      .notNull()
+      .references(() => workflowRuns.id),
+    nodeId: text('node_id').notNull(),
+    seq: integer('seq').notNull(),
+    status: text('status').notNull().default('pending'),
+    dedupeKey: text('dedupe_key').notNull(),
+    taskId: text('task_id').references(() => tasks.id),
+    waitUntil: timestamp('wait_until', { withTimezone: true }),
+    waitEvent: text('wait_event'),
+    output: jsonb('output'),
+    errorCode: text('error_code'),
+    createdAt: createdAt(),
+    startedAt: timestamp('started_at', { withTimezone: true }),
+    finishedAt: timestamp('finished_at', { withTimezone: true }),
+  },
+  (table) => [
+    uniqueIndex('workflow_run_steps_dedupe_unique').on(table.dedupeKey),
+    uniqueIndex('workflow_run_steps_run_seq_unique').on(table.runId, table.seq),
+    index('workflow_run_steps_open_index')
+      .on(table.status, table.waitUntil)
+      .where(sql`${table.status} in ('pending', 'waiting')`),
+    check(
+      'workflow_run_steps_status_check',
+      sql`${table.status} in ('pending', 'waiting', 'succeeded', 'failed', 'skipped')`,
+    ),
+  ],
 );
