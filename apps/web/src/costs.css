@@ -305,15 +305,97 @@
   margin-left: -1px;
   background: var(--ay-fg);
 }
-.ay-cost-budget tr[data-status="over"] .fill {
+.ay-cost-budget tr[data-status="over"] .fill,
+section.ay-cost-org[data-status="over"] .fill {
   background: var(--ay-danger);
 }
 .ay-cost-budget tr[data-status="warning"] .fill,
-.ay-cost-budget tr[data-status="projected"] .fill {
+.ay-cost-budget tr[data-status="projected"] .fill,
+section.ay-cost-org[data-status="warning"] .fill,
+section.ay-cost-org[data-status="projected"] .fill {
   background: var(--ay-warn);
 }
 .ay-cost-none {
   color: var(--ay-fg-muted);
+}
+
+/* Passo 12 · 20 (GUI-45): orçamento da org no topo, modo ao estourar, selo de pausa e "Retomar". */
+.ay-cost-org {
+  display: grid;
+  gap: var(--ay-space-2);
+  padding: var(--ay-space-4);
+  border: 1px solid var(--ay-line);
+  border-radius: var(--ay-radius-lg);
+  background: var(--ay-surface);
+}
+.ay-cost-org[data-status="over"] {
+  border-color: var(--ay-danger);
+}
+.ay-cost-org .head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ay-space-2) var(--ay-space-3);
+}
+.ay-cost-org .body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ay-space-2) var(--ay-space-4);
+}
+.ay-cost-org .ay-cost-meter {
+  flex: 1 1 240px;
+  max-width: 520px;
+}
+.ay-cost-statuscell,
+.ay-cost-paused,
+.ay-cost-mode {
+  display: grid;
+  gap: var(--ay-space-1);
+  justify-items: start;
+}
+.ay-cost-mode .label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ay-space-1);
+  white-space: nowrap;
+}
+.ay-cost-mode .label svg {
+  flex: none;
+  color: var(--ay-fg-muted);
+}
+.ay-cost-mode[data-mode="pause"] .label svg {
+  color: var(--ay-danger);
+}
+.ay-cost-mode .model {
+  font-family: var(--ay-font-mono);
+  font-size: var(--ay-text-xs);
+  color: var(--ay-fg-muted);
+  overflow-wrap: anywhere;
+}
+.ay-cost-mode .sub,
+.ay-cost-paused .sub {
+  color: var(--ay-fg-muted);
+  font-size: var(--ay-text-xs);
+}
+.ay-cost-paused .ay-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ay-space-1);
+  white-space: nowrap;
+}
+.ay-cost-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ay-space-2);
+}
+.ay-cost-actions .ay-btn {
+  white-space: nowrap;
+}
+.ay-cost-modefield {
+  display: grid;
+  gap: var(--ay-space-1);
 }
 
 @media (prefers-reduced-motion: reduce) {

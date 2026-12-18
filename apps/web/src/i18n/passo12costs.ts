@@ -49,7 +49,7 @@ export const passo12costs = {
     costsShare: '{{percent}} do total',
     costsBudgetTitle: 'Orçamento mensal · {{month}}',
     costsBudgetHint:
-      'O orçamento não bloqueia o agente. Ele avisa quando o gasto do mês passa do limiar ou quando a projeção estoura o valor.',
+      'O painel avisa quando o gasto do mês passa do limiar ou quando a projeção estoura o valor. Ao estourar, cada agente segue o próprio modo.',
     costsColAgent: 'Agente',
     costsColSpent: 'Gasto no mês',
     costsColBudget: 'Orçamento',
@@ -82,6 +82,42 @@ export const passo12costs = {
       '{{name}} passou de {{percent}}% do orçamento: {{spent}} de {{budget}}.',
     costsAlertProjected:
       '{{name}} deve estourar o orçamento: projeção de {{projected}} para {{budget}}.',
+    // Passo 12 · 20 (GUI-45): orçamento que bloqueia
+    costsColMode: 'Ao estourar',
+    costsModeWarn: 'Só avisar',
+    costsModePause: 'Pausar ao estourar',
+    costsModeSwitch: 'Trocar de modelo',
+    costsRunLimit: 'até {{value}} por execução',
+    costsPaused: 'Pausado',
+    costsPausedScopeAgent: 'Pelo limite mensal do agente',
+    costsPausedScopeRun: 'Pelo limite por execução',
+    costsPausedScopeOrg: 'Pelo orçamento do workspace',
+    costsResume: 'Retomar',
+    costsResumeAria: 'Retomar {{name}}',
+    costsResumed: 'Agente retomado.',
+    costsResumeFailed: 'Não foi possível retomar o agente. Tente de novo.',
+    costsModeField: 'Ao estourar o orçamento',
+    costsModeWarnHint: 'O agente continua rodando; o painel avisa.',
+    costsModePauseHint:
+      'O agente para antes de gastar mais e os donos recebem um aviso. Volta ao retomar ou na virada do mês.',
+    costsModeSwitchHint:
+      'O agente continua com o modelo de reserva, em geral mais barato.',
+    costsFallbackField: 'Modelo de reserva',
+    costsFallbackRequired: 'Informe o modelo de reserva para trocar de modelo.',
+    costsRunBudgetField: 'Limite por execução (US$, opcional)',
+    costsBudgetRejected:
+      'O servidor recusou os valores. Confira o modo, o modelo de reserva e os limites.',
+    costsOrgBudgetTitle: 'Orçamento do workspace · {{month}}',
+    costsOrgBudgetHint:
+      'Soma o gasto de todos os agentes no mês. Ao estourar, cada agente segue o próprio modo.',
+    costsOrgBudgetNone: 'Sem orçamento do workspace',
+    costsOrgBudgetSpent: '{{spent}} gastos no mês',
+    costsOrgBudgetEdit: 'Editar orçamento do workspace',
+    costsOrgBudgetDialogTitle: 'Orçamento do workspace',
+    costsOrgBudgetDialogLead:
+      'Valor máximo por mês para todos os agentes, em dólar. Deixe vazio para ficar sem orçamento.',
+    costsOrgBudgetSaved: 'Orçamento do workspace salvo.',
+    costsOrgBudgetInvalid: 'Use um valor maior que 0 e até 1.000.000.',
   },
   'en-US': {
     costsNav: 'Costs',
@@ -132,7 +168,7 @@ export const passo12costs = {
     costsShare: '{{percent}} of total',
     costsBudgetTitle: 'Monthly budget · {{month}}',
     costsBudgetHint:
-      'The budget does not block the agent. It warns when the month spend passes the threshold or when the projection exceeds the amount.',
+      'The panel warns when the month spend passes the threshold or when the projection exceeds the amount. When over, each agent follows its own mode.',
     costsColAgent: 'Agent',
     costsColSpent: 'Spent this month',
     costsColBudget: 'Budget',
@@ -165,5 +201,41 @@ export const passo12costs = {
       '{{name}} passed {{percent}}% of the budget: {{spent}} of {{budget}}.',
     costsAlertProjected:
       '{{name}} is on track to go over budget: {{projected}} projected for {{budget}}.',
+    // Passo 12 · 20 (GUI-45): blocking budget
+    costsColMode: 'When over',
+    costsModeWarn: 'Warn only',
+    costsModePause: 'Pause when over',
+    costsModeSwitch: 'Switch model',
+    costsRunLimit: 'up to {{value}} per run',
+    costsPaused: 'Paused',
+    costsPausedScopeAgent: 'By the agent monthly limit',
+    costsPausedScopeRun: 'By the per-run limit',
+    costsPausedScopeOrg: 'By the workspace budget',
+    costsResume: 'Resume',
+    costsResumeAria: 'Resume {{name}}',
+    costsResumed: 'Agent resumed.',
+    costsResumeFailed: 'Could not resume the agent. Try again.',
+    costsModeField: 'When over budget',
+    costsModeWarnHint: 'The agent keeps running; the panel warns.',
+    costsModePauseHint:
+      'The agent stops before spending more and the owners get a notice. It runs again when resumed or when the month turns.',
+    costsModeSwitchHint:
+      'The agent keeps going on the fallback model, usually a cheaper one.',
+    costsFallbackField: 'Fallback model',
+    costsFallbackRequired: 'Enter the fallback model to switch models.',
+    costsRunBudgetField: 'Per-run limit (US$, optional)',
+    costsBudgetRejected:
+      'The server rejected the values. Check the mode, the fallback model and the limits.',
+    costsOrgBudgetTitle: 'Workspace budget · {{month}}',
+    costsOrgBudgetHint:
+      'Adds up what every agent spent this month. When over, each agent follows its own mode.',
+    costsOrgBudgetNone: 'No workspace budget',
+    costsOrgBudgetSpent: '{{spent}} spent this month',
+    costsOrgBudgetEdit: 'Edit workspace budget',
+    costsOrgBudgetDialogTitle: 'Workspace budget',
+    costsOrgBudgetDialogLead:
+      'Maximum amount per month for all agents, in dollars. Leave empty for no budget.',
+    costsOrgBudgetSaved: 'Workspace budget saved.',
+    costsOrgBudgetInvalid: 'Use an amount above 0 and up to 1,000,000.',
   },
 } as const;

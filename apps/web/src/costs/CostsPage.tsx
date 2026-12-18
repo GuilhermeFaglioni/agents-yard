@@ -4,10 +4,18 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import { getRouteApi } from '@tanstack/react-router';
-import { Coins } from 'lucide-react';
+import {
+  ArrowLeftRight,
+  Bell,
+  CirclePause,
+  Coins,
+  type LucideIcon,
+  Play,
+} from 'lucide-react';
 import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { ChatApi } from '../chat/api';
+import { ApiError, type ChatApi } from '../chat/api';
+import { MODEL_OPTIONS } from '../team/validate';
 import { Button } from '../ui/Button';
 import { FormDialog } from '../ui/FormDialog';
 import { SegmentedControl } from '../ui/SegmentedControl';
@@ -30,16 +38,26 @@ import {
 } from './model';
 import type {
   AgentBudgetDTO,
+  BudgetMode,
+  BudgetPauseScope,
   BudgetStatus,
   CostPeriod,
   CostReportDTO,
+  OrgBudgetDTO,
 } from './types';
 
 const route = getRouteApi('/app/costs');
 
 export function CostsPage() {
   const { api, me } = route.useRouteContext();
-  return <CostsView api={api} orgId={me.orgs[0]?.id ?? ''} />;
+  const org = me.orgs[0];
+  return (
+    <CostsView
+      api={api}
+      orgId={org?.id ?? ''}
+      isOwner={org?.role === 'owner'}
+    />
+  );
 }
 
 const PERIOD_LABEL: Record<CostPeriod, string> = {
@@ -49,8 +67,19 @@ const PERIOD_LABEL: Record<CostPeriod, string> = {
   '30d': 'costsPeriod30d',
 };
 
-/** Passo 12 · 14 (GUI-30): gasto por agente, time e dia; orçamento do mês e alertas. */
-export function CostsView({ api, orgId }: { api: ChatApi; orgId: string }) {
+/**
+ * Passo 12 · 14 (GUI-30): gasto por agente, time e dia; orçamento do mês e alertas.
+ * Passo 12 · 20 (GUI-45): modo ao estourar, pausa com "Retomar" e orçamento da org (só owner edita).
+ */
+export function CostsView({
+  api,
+  orgId,
+  isOwner = false,
+}: {
+  api: ChatApi;
+  orgId: string;
+  isOwner?: boolean;
+}) {
   const { t, i18n } = useTranslation();
   const lang = i18n.language;
   const [period, setPeriod] = useState<CostPeriod>('month');
@@ -139,7 +168,12 @@ export function CostsView({ api, orgId }: { api: ChatApi; orgId: string }) {
                     ))}
                   </div>
                 ) : (
-                  <CostsReport api={api} orgId={orgId} report={report} />
+                  <CostsReport
+                    api={api}
+                    orgId={orgId}
+                    report={report}
+                    isOwner={isOwner}
+                  />
                 )}
               </div>
             </>
@@ -154,10 +188,12 @@ function CostsReport({
   api,
   orgId,
   report,
+  isOwner,
 }: {
   api: ChatApi;
   orgId: string;
   report: CostReportDTO;
+  isOwner: boolean;
 }) {
   const { t, i18n } = useTranslation();
   const lang = i18n.language;
@@ -166,6 +202,13 @@ function CostsReport({
   const { budget } = report;
   return (
     <>
+      <OrgBudget
+        api={api}
+        orgId={orgId}
+        month={budget.month}
+        org={budget.org}
+        canEdit={isOwner && !!api.setOrgBudget}
+      />
       <AlertsBanner report={report} />
       {empty ? (
         <div className="ay-state">
@@ -449,36 +492,139 @@ function CostBars({
   );
 }
 
-function StatusTag({ row }: { row: AgentBudgetDTO }) {
+function StatusTag({
+  status,
+  alertPercent,
+}: {
+  status: BudgetStatus;
+  alertPercent: number;
+}) {
   const { t } = useTranslation();
   const label =
-    row.status === 'warning'
-      ? t('costsStatusWarning', { percent: row.alertPercent })
+    status === 'warning'
+      ? t('costsStatusWarning', { percent: alertPercent })
       : t(
           {
             none: 'costsStatusNone',
             ok: 'costsStatusOk',
             projected: 'costsStatusProjected',
             over: 'costsStatusOver',
-          }[row.status],
+          }[status],
         );
   const icon = (
     <span className="ico" aria-hidden="true">
-      {STATUS_ICON[row.status]}
+      {STATUS_ICON[status]}
     </span>
   );
-  if (row.status === 'none')
+  if (status === 'none')
     return (
       <span className="ay-cost-none">
         {icon} <span>{label}</span>
       </span>
     );
-  const tone =
-    row.status === 'ok' ? 'ok' : row.status === 'over' ? 'danger' : 'warn';
+  const tone = status === 'ok' ? 'ok' : status === 'over' ? 'danger' : 'warn';
   return (
-    <Tag tone={tone} data-status={row.status}>
+    <Tag tone={tone} data-status={status}>
       {icon} <span>{label}</span>
     </Tag>
+  );
+}
+
+/** Passo 12 · 20: o modo ao estourar em palavras simples, com ícone ao lado. */
+const MODE_LABEL: Record<BudgetMode, string> = {
+  warn: 'costsModeWarn',
+  pause: 'costsModePause',
+  switch_model: 'costsModeSwitch',
+};
+const MODE_HINT: Record<BudgetMode, string> = {
+  warn: 'costsModeWarnHint',
+  pause: 'costsModePauseHint',
+  switch_model: 'costsModeSwitchHint',
+};
+const MODE_ICON: Record<BudgetMode, LucideIcon> = {
+  warn: Bell,
+  pause: CirclePause,
+  switch_model: ArrowLeftRight,
+};
+const BUDGET_MODES: readonly BudgetMode[] = ['warn', 'pause', 'switch_model'];
+const SCOPE_LABEL: Record<BudgetPauseScope, string> = {
+  agent: 'costsPausedScopeAgent',
+  run: 'costsPausedScopeRun',
+  org: 'costsPausedScopeOrg',
+};
+
+function ModeCell({ row }: { row: AgentBudgetDTO }) {
+  const { t, i18n } = useTranslation();
+  const mode = row.mode ?? 'warn';
+  const Icon = MODE_ICON[mode];
+  return (
+    <div className="ay-cost-mode" data-mode={mode}>
+      <span className="label">
+        <Icon size={14} aria-hidden="true" />
+        <span>{t(MODE_LABEL[mode])}</span>
+      </span>
+      {mode === 'switch_model' && row.fallbackModel && (
+        <span className="model">{row.fallbackModel}</span>
+      )}
+      {row.runBudgetUsd !== null && row.runBudgetUsd !== undefined && (
+        <span className="sub">
+          {t('costsRunLimit', {
+            value: formatUsd(row.runBudgetUsd, i18n.language),
+          })}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function PausedTag({ scope }: { scope: BudgetPauseScope | null }) {
+  const { t } = useTranslation();
+  return (
+    <span className="ay-cost-paused">
+      <Tag tone="danger" data-paused="true">
+        <CirclePause size={14} aria-hidden="true" />{' '}
+        <span>{t('costsPaused')}</span>
+      </Tag>
+      {scope && <span className="sub">{t(SCOPE_LABEL[scope])}</span>}
+    </span>
+  );
+}
+
+function ResumeButton({
+  api,
+  orgId,
+  row,
+}: {
+  api: ChatApi;
+  orgId: string;
+  row: AgentBudgetDTO;
+}) {
+  const { t } = useTranslation();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  return (
+    <Button
+      size="sm"
+      variant="primary"
+      loading={busy}
+      aria-label={t('costsResumeAria', { name: row.name })}
+      onClick={async () => {
+        if (!api.resumeAgentBudget) return;
+        setBusy(true);
+        try {
+          await api.resumeAgentBudget(orgId, row.agentId);
+          await qc.invalidateQueries({ queryKey: ['costs', orgId] });
+          toast.push({ tone: 'ok', text: t('costsResumed') });
+        } catch {
+          toast.push({ tone: 'bad', text: t('costsResumeFailed') });
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      <Play size={14} aria-hidden="true" /> {t('costsResume')}
+    </Button>
   );
 }
 
@@ -496,8 +642,12 @@ function BudgetTable({
   const usd = (v: number) => formatUsd(v, lang);
   const id = useId();
   const [editing, setEditing] = useState<AgentBudgetDTO | null>(null);
+  // O relatório só traz agentes que a pessoa vê; a API recusa (403) quem não gerencia.
   const canEdit = !!api.setAgentBudget;
+  const canResume = !!api.resumeAgentBudget;
   const rows = report.budget.agents;
+  const withActions =
+    canEdit || (canResume && rows.some((row) => !!row.pausedAt));
   return (
     <>
       <h3 id={id}>
@@ -515,12 +665,17 @@ function BudgetTable({
               <th scope="col">{t('costsColBudget')}</th>
               <th scope="col">{t('costsColProjection')}</th>
               <th scope="col">{t('costsColStatus')}</th>
-              {canEdit && <th scope="col">{t('costsColActions')}</th>}
+              <th scope="col">{t('costsColMode')}</th>
+              {withActions && <th scope="col">{t('costsColActions')}</th>}
             </tr>
           </thead>
           <tbody>
             {rows.map((row) => (
-              <tr key={row.agentId} data-status={row.status}>
+              <tr
+                key={row.agentId}
+                data-status={row.status}
+                data-paused={row.pausedAt ? 'true' : undefined}
+              >
                 <th scope="row">
                   <span className="name">{row.name}</span>
                   <span className="handle">@{row.handle}</span>
@@ -539,17 +694,37 @@ function BudgetTable({
                 </td>
                 <td className="num">{usd(row.projectedUsd)}</td>
                 <td>
-                  <StatusTag row={row} />
+                  <div className="ay-cost-statuscell">
+                    <StatusTag
+                      status={row.status}
+                      alertPercent={row.alertPercent}
+                    />
+                    {row.pausedAt && (
+                      <PausedTag scope={row.pausedScope ?? null} />
+                    )}
+                  </div>
                 </td>
-                {canEdit && (
+                <td>
+                  <ModeCell row={row} />
+                </td>
+                {withActions && (
                   <td>
-                    <Button
-                      size="sm"
-                      aria-label={t('costsEditBudgetAria', { name: row.name })}
-                      onClick={() => setEditing(row)}
-                    >
-                      {t('costsEditBudget')}
-                    </Button>
+                    <div className="ay-cost-actions">
+                      {canResume && row.pausedAt && (
+                        <ResumeButton api={api} orgId={orgId} row={row} />
+                      )}
+                      {canEdit && (
+                        <Button
+                          size="sm"
+                          aria-label={t('costsEditBudgetAria', {
+                            name: row.name,
+                          })}
+                          onClick={() => setEditing(row)}
+                        >
+                          {t('costsEditBudget')}
+                        </Button>
+                      )}
+                    </div>
                   </td>
                 )}
               </tr>
@@ -570,31 +745,189 @@ function BudgetTable({
 }
 
 /** Medidor: parte gasta cheia, parte projetada tracejada, marca do limiar; o texto ao lado diz tudo. */
-function BudgetMeter({ row }: { row: AgentBudgetDTO }) {
+function Meter({
+  spentUsd,
+  projectedUsd,
+  budgetUsd,
+  alertPercent,
+}: {
+  spentUsd: number;
+  projectedUsd?: number;
+  budgetUsd: number;
+  alertPercent?: number;
+}) {
   const { t, i18n } = useTranslation();
   const lang = i18n.language;
-  const budget = row.monthlyBudgetUsd ?? 0;
   return (
     <div className="ay-cost-meter">
       <span className="track" aria-hidden="true">
-        <span
-          className="proj"
-          style={{ width: `${barPercent(row.projectedUsd, budget)}%` }}
-        />
+        {projectedUsd !== undefined && (
+          <span
+            className="proj"
+            style={{ width: `${barPercent(projectedUsd, budgetUsd)}%` }}
+          />
+        )}
         <span
           className="fill"
-          style={{ width: `${barPercent(row.spentUsd, budget)}%` }}
+          style={{ width: `${barPercent(spentUsd, budgetUsd)}%` }}
         />
-        <span className="mark" style={{ left: `${row.alertPercent}%` }} />
+        {alertPercent !== undefined && (
+          <span className="mark" style={{ left: `${alertPercent}%` }} />
+        )}
       </span>
       <span className="num">
         {t('costsMeterLabel', {
-          spent: formatUsd(row.spentUsd, lang),
-          budget: formatUsd(budget, lang),
-          percent: formatPercent((row.usedPercent ?? 0) / 100, lang),
+          spent: formatUsd(spentUsd, lang),
+          budget: formatUsd(budgetUsd, lang),
+          percent: formatPercent(
+            budgetUsd > 0 ? spentUsd / budgetUsd : 0,
+            lang,
+          ),
         })}
       </span>
     </div>
+  );
+}
+
+function BudgetMeter({ row }: { row: AgentBudgetDTO }) {
+  return (
+    <Meter
+      spentUsd={row.spentUsd}
+      projectedUsd={row.projectedUsd}
+      budgetUsd={row.monthlyBudgetUsd ?? 0}
+      alertPercent={row.alertPercent}
+    />
+  );
+}
+
+/** Passo 12 · 20 (R9): orçamento mensal da org no topo; só o owner edita. */
+function OrgBudget({
+  api,
+  orgId,
+  month,
+  org,
+  canEdit,
+}: {
+  api: ChatApi;
+  orgId: string;
+  month: string;
+  org: OrgBudgetDTO;
+  canEdit: boolean;
+}) {
+  const { t, i18n } = useTranslation();
+  const lang = i18n.language;
+  const id = useId();
+  const [editing, setEditing] = useState(false);
+  const budget = org.monthlyBudgetUsd;
+  return (
+    <section
+      className="ay-cost-org"
+      aria-labelledby={id}
+      data-status={org.status}
+    >
+      <div className="head">
+        <h3 id={id}>
+          {t('costsOrgBudgetTitle', { month: formatMonth(month, lang) })}
+        </h3>
+        {canEdit && (
+          <Button size="sm" onClick={() => setEditing(true)}>
+            {t('costsOrgBudgetEdit')}
+          </Button>
+        )}
+      </div>
+      <p className="ay-cost-hint">{t('costsOrgBudgetHint')}</p>
+      {budget !== null ? (
+        <div className="body">
+          <Meter spentUsd={org.spentUsd} budgetUsd={budget} />
+          <StatusTag status={org.status} alertPercent={80} />
+        </div>
+      ) : (
+        <div className="body">
+          <span className="ay-cost-none">{t('costsOrgBudgetNone')}</span>
+          <span className="num">
+            {t('costsOrgBudgetSpent', { spent: formatUsd(org.spentUsd, lang) })}
+          </span>
+        </div>
+      )}
+      {editing && (
+        <OrgBudgetDialog
+          api={api}
+          orgId={orgId}
+          org={org}
+          onClose={() => setEditing(false)}
+        />
+      )}
+    </section>
+  );
+}
+
+function OrgBudgetDialog({
+  api,
+  orgId,
+  org,
+  onClose,
+}: {
+  api: ChatApi;
+  orgId: string;
+  org: OrgBudgetDTO;
+  onClose: () => void;
+}) {
+  const { t } = useTranslation();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [budget, setBudget] = useState(
+    org.monthlyBudgetUsd === null ? '' : String(org.monthlyBudgetUsd),
+  );
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <FormDialog
+      title={t('costsOrgBudgetDialogTitle')}
+      lead={t('costsOrgBudgetDialogLead')}
+      onClose={onClose}
+      submitLabel={t('costsBudgetSave')}
+      cancelLabel={t('cancel')}
+      busy={busy}
+      error={error ?? undefined}
+      onSubmit={async (e) => {
+        e.preventDefault();
+        const monthlyBudgetUsd = parseBudgetField(budget);
+        if (monthlyBudgetUsd === 'invalid') {
+          setError(t('costsOrgBudgetInvalid'));
+          return;
+        }
+        if (!api.setOrgBudget) return;
+        setBusy(true);
+        setError(null);
+        try {
+          await api.setOrgBudget(orgId, monthlyBudgetUsd);
+          await qc.invalidateQueries({ queryKey: ['costs', orgId] });
+          toast.push({ tone: 'ok', text: t('costsOrgBudgetSaved') });
+          onClose();
+        } catch (err) {
+          setError(
+            t(
+              err instanceof ApiError && err.status === 400
+                ? 'costsOrgBudgetInvalid'
+                : 'costsBudgetFailed',
+            ),
+          );
+          setBusy(false);
+        }
+      }}
+    >
+      <label className="ay-label">
+        {t('costsBudgetField')}
+        <input
+          className="ay-field"
+          inputMode="decimal"
+          // biome-ignore lint/a11y/noAutofocus: o diálogo abre no primeiro campo (README §5)
+          autoFocus
+          value={budget}
+          onChange={(e) => setBudget(e.target.value)}
+        />
+      </label>
+    </FormDialog>
   );
 }
 
@@ -612,10 +945,18 @@ function BudgetDialog({
   const { t } = useTranslation();
   const qc = useQueryClient();
   const toast = useToast();
+  const id = useId();
   const [budget, setBudget] = useState(
     row.monthlyBudgetUsd === null ? '' : String(row.monthlyBudgetUsd),
   );
   const [alert, setAlert] = useState(String(row.alertPercent));
+  const [mode, setMode] = useState<BudgetMode>(row.mode ?? 'warn');
+  const [fallback, setFallback] = useState(row.fallbackModel ?? '');
+  const [runBudget, setRunBudget] = useState(
+    row.runBudgetUsd === null || row.runBudgetUsd === undefined
+      ? ''
+      : String(row.runBudgetUsd),
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   return (
@@ -631,8 +972,18 @@ function BudgetDialog({
         e.preventDefault();
         const monthlyBudgetUsd = parseBudgetField(budget);
         const alertPercent = parseAlertField(alert);
-        if (monthlyBudgetUsd === 'invalid' || alertPercent === 'invalid') {
+        const runBudgetUsd = parseBudgetField(runBudget);
+        if (
+          monthlyBudgetUsd === 'invalid' ||
+          alertPercent === 'invalid' ||
+          runBudgetUsd === 'invalid'
+        ) {
           setError(t('costsBudgetInvalid'));
+          return;
+        }
+        const fallbackModel = fallback.trim();
+        if (mode === 'switch_model' && !fallbackModel) {
+          setError(t('costsFallbackRequired'));
           return;
         }
         if (!api.setAgentBudget) return;
@@ -642,12 +993,22 @@ function BudgetDialog({
           await api.setAgentBudget(orgId, row.agentId, {
             monthlyBudgetUsd,
             alertPercent,
+            mode,
+            // fora de "Trocar de modelo" o modelo gravado fica como está
+            ...(mode === 'switch_model' ? { fallbackModel } : {}),
+            runBudgetUsd,
           });
           await qc.invalidateQueries({ queryKey: ['costs', orgId] });
           toast.push({ tone: 'ok', text: t('costsBudgetSaved') });
           onClose();
-        } catch {
-          setError(t('costsBudgetFailed'));
+        } catch (err) {
+          setError(
+            t(
+              err instanceof ApiError && err.status === 400
+                ? 'costsBudgetRejected'
+                : 'costsBudgetFailed',
+            ),
+          );
           setBusy(false);
         }
       }}
@@ -674,6 +1035,55 @@ function BudgetDialog({
           step={1}
           value={alert}
           onChange={(e) => setAlert(e.target.value)}
+        />
+      </label>
+      <div className="ay-cost-modefield">
+        <label className="ay-label">
+          {t('costsModeField')}
+          <select
+            className="ay-field"
+            value={mode}
+            aria-describedby={`${id}-mode-hint`}
+            onChange={(e) => setMode(e.target.value as BudgetMode)}
+          >
+            {BUDGET_MODES.map((m) => (
+              <option key={m} value={m}>
+                {t(MODE_LABEL[m])}
+              </option>
+            ))}
+          </select>
+        </label>
+        <p id={`${id}-mode-hint`} className="ay-cost-hint">
+          {t(MODE_HINT[mode])}
+        </p>
+      </div>
+      {mode === 'switch_model' && (
+        <label className="ay-label">
+          {t('costsFallbackField')}
+          <input
+            className="ay-field"
+            required
+            aria-required="true"
+            list={`${id}-models`}
+            autoComplete="off"
+            spellCheck={false}
+            value={fallback}
+            onChange={(e) => setFallback(e.target.value)}
+          />
+          <datalist id={`${id}-models`}>
+            {MODEL_OPTIONS.map((m) => (
+              <option key={m} value={m} />
+            ))}
+          </datalist>
+        </label>
+      )}
+      <label className="ay-label">
+        {t('costsRunBudgetField')}
+        <input
+          className="ay-field"
+          inputMode="decimal"
+          value={runBudget}
+          onChange={(e) => setRunBudget(e.target.value)}
         />
       </label>
     </FormDialog>

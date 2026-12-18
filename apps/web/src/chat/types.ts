@@ -157,6 +157,8 @@ export type AgentDTO = {
   /** Passo 10 R1. */
   browserEnabled?: boolean;
   desktopEnabled?: boolean;
+  /** Passo 12 · 20: pausado pelo orçamento no mês corrente. */
+  budgetPaused?: boolean;
 };
 
 /** GUI-24: detalhe do que o agente faz agora (ausente em servidor anterior). */
@@ -511,6 +513,12 @@ export type TeamEvent =
   | { type: 'agent.updated'; agent: AgentDTO }
   | { type: 'agent.deleted'; agentId: string }
   | { type: 'agent.activity'; agentId: string; activity: AgentActivity }
+  /** Passo 12 · 20: o motor pausou o agente por orçamento. */
+  | {
+      type: 'agent.budget_paused';
+      agentId: string;
+      scope: 'agent' | 'run' | 'org';
+    }
   | { type: 'team.updated'; team: TeamDTO }
   | { type: 'team.deleted'; teamId: string };
 

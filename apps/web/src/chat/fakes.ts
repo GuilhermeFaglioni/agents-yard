@@ -1,5 +1,6 @@
 import { createFakeFiles } from '../files/fakeFiles';
 import { ApiError, type ChatApi } from './api';
+import { createFakeCosts } from './fakeCosts';
 import { createFakeMyDay } from './fakeMyDay';
 import { createFakePasso7 } from './fakePasso7';
 import { createFakePasso8 } from './fakePasso8';
@@ -215,7 +216,12 @@ export function createFakeChat(
     retryRun: async (_orgId, runId) => ({
       run: { id: runId, status: 'queued' },
     }),
-    runLog: async () => ({ errorCode: null, errorMessage: null, steps: [], transcript: [] }),
+    runLog: async () => ({
+      errorCode: null,
+      errorMessage: null,
+      steps: [],
+      transcript: [],
+    }),
     search: async () => ({ messages: [], tasks: [], agents: [] }),
     pendingApprovals: async () => [],
     ...ws.api,
@@ -226,6 +232,8 @@ export function createFakeChat(
     ...createFakePasso11().api,
     ...createFakeMyDay().api,
     ...createFakeFiles().api,
+    // Custos só na demonstração: os testes de tela contam com o painel ausente
+    ...(demoMode ? createFakeCosts().api : {}),
     createChannel: async (_o, input) => {
       const c = {
         ...fakeChannel(`c${++counter}`, input.name),
