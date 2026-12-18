@@ -508,3 +508,11 @@ os prints; decidir com o dono quando a `claude/eager-tesla-ab5qmm` vai para a `m
 
 Próxima: issues para zerar o lint, para os glifos restantes (`☀`, `✓`, `⌕`) e para os testes de banco que
 estouram 5 s no CI; decidir com o dono quando a `claude/eager-tesla-ab5qmm` vai para a `main`.
+
+## GUI-40 banco de teste rápido (18/12/2026, noite)
+
+- Branch `claude/gui-40-testes-banco-rapidos`, spec `docs/specs/estabilidade/02-banco-de-teste-rapido.md`.
+- `createTestDb()` migra um banco modelo uma vez por processo e entrega cópias (`dumpDataDir`/`loadDataDir`
+  do PGlite): ~0,25 s por banco em vez de ~1,7 s. `createBlankPGlite()` serve os testes de migração parcial,
+  que ganharam limite próprio de 15 s (o resto segue em 5 s).
+- Medido no container: db 61 s → 17 s; teste do seed com fuso 5,5 s → 1,4 s. Engine 411/0, servidor 305/0.
