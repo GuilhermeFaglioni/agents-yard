@@ -460,7 +460,9 @@ os prints; decidir com o dono quando a `claude/eager-tesla-ab5qmm` vai para a `m
   contra a `claude/eager-tesla-ab5qmm` cobrindo as duas issues (esta sessão só podia publicar nesta branch).
 - GUI-37 (spec `docs/specs/passo-12/19-icone-custos.md`; a fatia 18 é a dos conectores do PR #19): o `¤` virou o
   ícone `Coins` do lucide no cabeçalho de Custos (16 px), no estado vazio (30 px) e no item Custos da lateral
-  (16 px). Cor por `currentColor`, sem CSS novo. Testes A1–A3 no fim de `passo12.costs.test.tsx`; costs + shell
+  (16 px). Cor por `currentColor`. Os prints mostraram que o preflight do Tailwind deixa `svg` em bloco: o ícone
+  caía numa linha própria no cabeçalho e à esquerda no estado vazio (Arquivos tinha o mesmo defeito); duas regras
+  em `shell.css` corrigem as duas telas. Testes A1–A3 no fim de `passo12.costs.test.tsx`; costs + shell
   60/0, typecheck da web ok. Prints de depois gerados pelo workflow manual (commit temporário com o
   `prints.spec.ts` da `claude/project-thread-cst3mt`, revertido em seguida); ficam em
   `/mnt/project-files/agents-yard-telas/custos/`.
