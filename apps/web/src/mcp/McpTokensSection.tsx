@@ -23,6 +23,9 @@ const OFFERED_SCOPES = ['read', 'tasks:create', 'approvals:decide'] as const;
 type OfferedScope = (typeof OFFERED_SCOPES)[number];
 const DEFAULT_SCOPES: OfferedScope[] = ['read', 'tasks:create'];
 
+/** i18next usa ":" como separador de namespace, então a chave troca ":" por "_". */
+const scopeKey = (scope: string) => `mcpScope_${scope.replace(':', '_')}`;
+
 export const mcpEndpoint = () => `${window.location.origin}/mcp`;
 export const claudeCommand = (token: string) =>
   `claude mcp add --transport http agents-yard ${mcpEndpoint()} --header "Authorization: Bearer ${token}"`;
@@ -186,7 +189,7 @@ export function McpTokensSection({
                       key={scope}
                       tone={scope === 'approvals:decide' ? 'warn' : 'info'}
                     >
-                      {t(`mcpScope_${scope}`)}
+                      {t(scopeKey(scope))}
                     </Tag>
                   ))}
                 </span>
@@ -239,7 +242,7 @@ export function McpTokensSection({
                   onChange={() => toggle(scope)}
                 />
                 <span>
-                  <label htmlFor={inputId}>{t(`mcpScope_${scope}`)}</label>
+                  <label htmlFor={inputId}>{t(scopeKey(scope))}</label>
                   {hint && <small id={`${inputId}-hint`}>{hint}</small>}
                 </span>
               </div>
