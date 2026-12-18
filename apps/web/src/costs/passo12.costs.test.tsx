@@ -483,3 +483,52 @@ describe('GUI-37: ícone da tela de Custos no padrão do redesign', () => {
     expect(link.querySelector('svg.lucide')).not.toBeNull();
   });
 });
+
+describe('GUI-42: estados de orçamento com ícones lucide', () => {
+  it('A4: o aviso e o estado de cada agente usam ícones lucide, sem ⚠ ✓ ↗ ✕', async () => {
+    mount({
+      costs: async () =>
+        report({
+          budget: {
+            ...report().budget,
+            agents: [
+              budgetRow('a1', 'Yardie', {
+                monthlyBudgetUsd: 20,
+                spentUsd: 17,
+                projectedUsd: 30,
+                remainingUsd: 3,
+                usedPercent: 85,
+                status: 'warning',
+              }),
+              budgetRow('a2', 'Bolt', {
+                monthlyBudgetUsd: 5,
+                spentUsd: 6,
+                projectedUsd: 60,
+                remainingUsd: -1,
+                usedPercent: 120,
+                status: 'over',
+              }),
+              budgetRow('a3', 'Nina', {
+                monthlyBudgetUsd: 50,
+                spentUsd: 1,
+                projectedUsd: 2,
+                remainingUsd: 49,
+                usedPercent: 2,
+                status: 'ok',
+              }),
+            ],
+          },
+          alerts: 2,
+        }),
+    });
+    const banner = await screen.findByRole('region', {
+      name: T('costsAlertsTitle', { count: 2 }),
+    });
+    const icons = [...document.querySelectorAll('.ay-cost-alerts h3, .ico')];
+    expect(icons.length).toBeGreaterThan(3);
+    for (const el of icons) expect(el.querySelector('svg.lucide')).not.toBeNull();
+    for (const glyph of ['⚠', '✓', '↗', '✕'])
+      expect(document.body.textContent).not.toContain(glyph);
+    expect(banner).toBeTruthy();
+  });
+});
