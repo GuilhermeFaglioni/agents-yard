@@ -469,7 +469,9 @@ os prints; decidir com o dono quando a `claude/eager-tesla-ab5qmm` vai para a `m
 - Web: filtro por categoria com contagem, galeria agrupada por categoria, selos "Comunidade" e "Precisa de
   configuração", formulário de app OAuth próprio e comando de login local no assistente, e um interruptor por agente
   no painel do conector instalado (só o dono). CSS em `settings.css`; no celular o filtro rola na horizontal.
-- Suítes: web 1327 verdes, db 48, servidor e typecheck verdes. Não verificado renderizado (sem Chromium aqui); os
-  prints dependem do workflow de prints do E2E.
+- Suítes: web 1327 verdes, db 48, servidor e typecheck verdes. Prints (claro e escuro, desktop e celular) gerados
+  pelo workflow manual com um spec temporário, já removido; estão em `agents-yard-telas/conectores/` nos arquivos
+  do projeto. Os prints mostraram um vão abaixo da busca no celular (flex-basis em coluna), corrigido.
+- Atenção: disparar o workflow manual logo depois de um push o faz ser cancelado pelo grupo de concorrência.
 
-Próxima: gerar os prints da tela de conectores pelo workflow visual e revisar o PR em rascunho da GUI-39.
+Próxima: revisão do dono no PR #19 (rascunho) da GUI-39.
