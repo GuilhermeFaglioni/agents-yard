@@ -18,14 +18,34 @@ const { cleanup, fireEvent, render, waitFor, within } = await import(
 );
 const screen = within(document.body);
 afterEach(cleanup);
-// O editor em lista é o do celular; no desktop a tela abre no canvas (GUI-60).
-beforeEach(() =>
+const realMatchMedia = window.matchMedia;
+afterEach(() => {
+  window.matchMedia = realMatchMedia;
+});
+/** Largura da tela e um matchMedia que a respeita (outros testes trocam o matchMedia global). */
+const viewport = (width: number) => {
   (
     window as unknown as {
       happyDOM: { setViewport(v: { width: number; height: number }): void };
     }
-  ).happyDOM.setViewport({ width: 375, height: 800 }),
-);
+  ).happyDOM.setViewport({ width, height: 800 });
+  window.matchMedia = ((query: string) => {
+    const min = /min-width:\s*(\d+)px/.exec(query);
+    const max = /max-width:\s*(\d+)px/.exec(query);
+    const matches =
+      (!min || width >= Number(min[1])) && (!max || width <= Number(max[1]));
+    return {
+      matches,
+      media: query,
+      addEventListener() {},
+      removeEventListener() {},
+      addListener() {},
+      removeListener() {},
+    };
+  }) as unknown as typeof window.matchMedia;
+};
+// O editor em lista é o do celular; no desktop a tela abre no canvas (GUI-60).
+beforeEach(() => viewport(375));
 
 const agent = { id: 'ag1', name: 'Yardie', handle: 'yardie' } as AgentDTO;
 const ISO = '2026-12-18T12:00:00.000Z';

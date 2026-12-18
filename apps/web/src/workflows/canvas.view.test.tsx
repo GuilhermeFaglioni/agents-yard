@@ -17,12 +17,32 @@ const { cleanup, fireEvent, render, waitFor, within } = await import(
 const screen = within(document.body);
 afterEach(cleanup);
 
-const viewport = (width: number) =>
+const realMatchMedia = window.matchMedia;
+afterEach(() => {
+  window.matchMedia = realMatchMedia;
+});
+/** Largura da tela e um matchMedia que a respeita (outros testes trocam o matchMedia global). */
+const viewport = (width: number) => {
   (
     window as unknown as {
       happyDOM: { setViewport(v: { width: number; height: number }): void };
     }
   ).happyDOM.setViewport({ width, height: 800 });
+  window.matchMedia = ((query: string) => {
+    const min = /min-width:\s*(\d+)px/.exec(query);
+    const max = /max-width:\s*(\d+)px/.exec(query);
+    const matches =
+      (!min || width >= Number(min[1])) && (!max || width <= Number(max[1]));
+    return {
+      matches,
+      media: query,
+      addEventListener() {},
+      removeEventListener() {},
+      addListener() {},
+      removeListener() {},
+    };
+  }) as unknown as typeof window.matchMedia;
+};
 
 const agent = { id: 'ag1', name: 'Yardie', handle: 'yardie' } as AgentDTO;
 const ISO = '2026-12-18T12:00:00.000Z';
@@ -154,7 +174,7 @@ describe('editor em canvas', () => {
     });
     fireEvent.click(
       within(condPanel).getByRole('button', {
-        name: T('wfAddAgent') + ' · ' + T('wfBranchYes'),
+        name: `${T('wfAddAgent')} · ${T('wfBranchYes')}`,
       }),
     );
     const agentPanel = await screen.findByRole('complementary', {
@@ -295,14 +315,18 @@ describe('editor em canvas', () => {
     });
     expect(node.getAttribute('tabindex')).toBe('0');
     fireEvent.click(node);
-    fireEvent.keyDown(node, { key: 'Delete' });
-    await waitFor(() =>
-      expect(
-        within(canvas).queryByRole('group', {
-          name: nodeLabel(T('wfStepAgent'), 'Resumir'),
-        }),
-      ).toBeNull(),
-    );
+    fireEvent.keyDown(node, { key: 'Delete', code: 'Delete' });
+    // A remoção do React Flow passa por uma promessa; espera o canvas redesenhar.
+    for (let i = 0; i < 20; i++) {
+      if (!canvas.querySelector('.react-flow__node[data-id="agent-2"]')) break;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    expect(
+      canvas.querySelector('.react-flow__node[data-id="agent-2"]'),
+    ).toBeNull();
+    expect(
+      canvas.querySelector('.react-flow__node[data-id="agent-1"]'),
+    ).not.toBeNull();
   });
 
   it('A9: em 375 px não há alternância e aparece a lista', () => {

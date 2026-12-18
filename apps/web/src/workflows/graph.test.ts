@@ -29,15 +29,12 @@ function must(result: ReturnType<typeof connect>): WorkflowGraph {
 
 /** Agente → Condição; sim: Agente; não: Esperar, montado no grafo. */
 function exampleGraph() {
-  let g = emptyGraph();
-  let a: string;
-  let c: string;
-  let yes: string;
-  let no: string;
-  ({ graph: g, id: a } = addNode(g, 'agent'));
-  ({ graph: g, id: c } = addNode(g, 'condition'));
-  ({ graph: g, id: yes } = addNode(g, 'agent'));
-  ({ graph: g, id: no } = addNode(g, 'wait'));
+  const s1 = addNode(emptyGraph(), 'agent');
+  const s2 = addNode(s1.graph, 'condition');
+  const s3 = addNode(s2.graph, 'agent');
+  const s4 = addNode(s3.graph, 'wait');
+  const [a, c, yes, no] = [s1.id, s2.id, s3.id, s4.id];
+  let g = s4.graph;
   g = updateNode(g, a, {
     agentId: 'ag1',
     title: 'Pesquisar',
