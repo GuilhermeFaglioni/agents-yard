@@ -11,3 +11,4 @@ export type BrainEvent =
 export const PROTOCOL_VERSION = 11;
 export { parseSkillMarkdown } from './skill-markdown';
 export type { ParsedSkillMarkdown } from './skill-markdown';
+export * from './workflow';
