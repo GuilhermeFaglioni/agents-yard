@@ -37,6 +37,10 @@ function walk(steps: ListStep[], visit: (step: ListStep) => void) {
 }
 
 /** Passo novo com id livre no formato `<tipo>-<n>`. */
+export function newStep(list: WorkflowList, kind: 'agent'): WorkflowAgentNode;
+export function newStep(list: WorkflowList, kind: 'wait'): WorkflowWaitNode;
+export function newStep(list: WorkflowList, kind: 'condition'): ListCondition;
+export function newStep(list: WorkflowList, kind: StepKind): ListStep;
 export function newStep(list: WorkflowList, kind: StepKind): ListStep {
   const ids = new Set<string>();
   walk(list.steps, (step) => ids.add(step.id));
