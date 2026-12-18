@@ -629,6 +629,18 @@ export function createBrowserRealtime({
         );
         return;
       }
+      if (reference.type === 'whatsapp.updated') {
+        // WhatsApp é o número pessoal do dono: o aviso vai só para donos e leva só ids.
+        await enqueue(`org:${reference.orgId}`, async () =>
+          sendToOwners(reference.orgId, async () =>
+            JSON.stringify({
+              type: reference.type,
+              conversationId: reference.conversationId,
+            }),
+          ),
+        );
+        return;
+      }
       if (reference.type === 'agent.goal.updated') {
         // GUI-29: só ids; a web revalida os objetivos do agente
         await enqueue(`org:${reference.orgId}`, async () =>

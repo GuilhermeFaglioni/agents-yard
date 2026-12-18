@@ -32,6 +32,7 @@ import { startServerRuntime } from './runtime';
 import { createScreenRelay } from './screen/relay';
 import { createScreenSink } from './screen/sink';
 import { createServer } from './server';
+import { whatsappDepsFromEnv } from './whatsapp/config';
 
 const trustedOrigins = trustedOriginsFor({
   BETTER_AUTH_URL: env.BETTER_AUTH_URL,
@@ -368,6 +369,8 @@ if (vapid.enabled) {
     .subscribe((reference) => dispatcher.handle(reference))
     .catch((error) => console.error('push dispatcher subscribe failed', error));
 }
+const whatsappConfig = whatsappDepsFromEnv(env);
+if (whatsappConfig.warning) console.warn(whatsappConfig.warning);
 const app = createApp({
   db,
   auth,
@@ -397,6 +400,7 @@ const app = createApp({
       .filter(Boolean),
     send: pushSend,
   },
+  ...(whatsappConfig.deps ? { whatsapp: whatsappConfig.deps } : {}),
   trustedOrigins,
 });
 if (env.NODE_ENV === 'production' && !process.env.TRUSTED_PROXY?.trim())

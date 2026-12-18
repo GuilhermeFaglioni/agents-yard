@@ -79,6 +79,7 @@ import type { createAuth } from './auth';
 import type { FileOperation } from './machines/hub';
 import { MachineFileError } from './machines/hub';
 import { type PushRouteDeps, registerPushRoutes } from './push/routes';
+import { registerWhatsappRoutes, type WhatsappRouteDeps } from './whatsapp/routes';
 import { loadMyDay } from './my-day';
 import { registerScreenRoutes, type ScreenRouteDeps } from './screen-routes';
 import {
@@ -869,12 +870,15 @@ export function createApp({
   cliCheck,
   screen,
   push,
+  whatsapp,
   trustedOrigins,
   embedder,
 }: {
   screen?: ScreenRouteDeps;
   /** Notificações push (spec passo-12/16); sem isso as rotas não existem. */
   push?: PushRouteDeps;
+  /** WhatsApp local (GUI-50); sem isso as rotas respondem `unconfigured`. */
+  whatsapp?: WhatsappRouteDeps;
   db: Db;
   auth: Auth;
   engine: Engine;
@@ -6121,6 +6125,11 @@ export function createApp({
     );
   if (push)
     registerPushRoutes(app as never, { db, requireOrg, HttpError }, push);
+  registerWhatsappRoutes(
+    app as never,
+    { db, requireOwner, HttpError, publish: publishTeamEvent },
+    whatsapp,
+  );
   return app;
 }
 
