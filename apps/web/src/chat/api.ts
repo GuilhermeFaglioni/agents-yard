@@ -235,12 +235,22 @@ export type RunLogTurnDTO = {
   attempt: number;
   endedAt: string | null;
   text: string;
-  tools: { name: string; input: string; ok: boolean | null; output: string | null }[];
+  tools: {
+    name: string;
+    input: string;
+    ok: boolean | null;
+    output: string | null;
+  }[];
 };
 export type RunLogDTO = {
   errorCode: string | null;
   errorMessage: string | null;
-  steps: { seq: number; code: string | null; message: string | null; retryable: boolean }[];
+  steps: {
+    seq: number;
+    code: string | null;
+    message: string | null;
+    retryable: boolean;
+  }[];
   transcript?: RunLogTurnDTO[];
 };
 
@@ -595,7 +605,10 @@ export interface ChatApi {
   /** 403 `forbidden`; 409 `task_closed`. */
   cancelTask(orgId: string, taskId: string): Promise<TaskDTO>;
   /** Passo 12 · 04: reexecuta a run falha do canal (mesma mensagem de origem). */
-  retryRun(orgId: string, runId: string): Promise<{ run: { id: string; status: string } }>;
+  retryRun(
+    orgId: string,
+    runId: string,
+  ): Promise<{ run: { id: string; status: string } }>;
   /** Passo 12 · 04: erro da run falha e os passos de erro persistidos. */
   runLog(orgId: string, runId: string): Promise<RunLogDTO>;
   /** Passo 12 · 13: o que precisa da pessoa; `team` só para owner (403 `not_owner`). */
@@ -627,6 +640,8 @@ export interface ChatApi {
     to: string,
   ): Promise<void>;
   deleteFile(orgId: string, root: FileRoot, path: string): Promise<void>;
+  /** GUI-51: workflows (motor da GUI-49). Opcional para fakes antigos. */
+  workflowsApi?: import('../workflows/types').WorkflowApi;
   /** Passo 12 · 14: custo dos agentes visíveis (opcional até o servidor entregar). 400 `invalid_range`. */
   costs?(orgId: string, period: CostPeriod): Promise<CostReportDTO>;
   /** Passo 12 · 14: orçamento mensal do agente; 403 `not_agent_owner`, 400 `invalid_budget`. */
@@ -1268,7 +1283,45 @@ export const fetchApi: ChatApi = {
       `/api/orgs/${orgId}/files?${filesQuery(root, path)}`,
       send('DELETE'),
     );
-  },  costs: (orgId, period) =>
+  },
+  workflowsApi: {
+    workflows: async (orgId) =>
+      (await getJson<{ workflows: never[] }>(`/api/orgs/${orgId}/workflows`))
+        .workflows,
+    workflow: (orgId, id) => getJson(`/api/orgs/${orgId}/workflows/${id}`),
+    createWorkflow: (orgId, input) =>
+      getJson(`/api/orgs/${orgId}/workflows`, postJson(input)),
+    publishWorkflow: async (orgId, id, definition) =>
+      (
+        await getJson<{ version: never }>(
+          `/api/orgs/${orgId}/workflows/${id}/versions`,
+          postJson({ definition }),
+        )
+      ).version,
+    startWorkflowRun: async (orgId, id, input) =>
+      (
+        await getJson<{ run: never }>(
+          `/api/orgs/${orgId}/workflows/${id}/runs`,
+          postJson(input ? { input } : {}),
+        )
+      ).run,
+    workflowRuns: async (orgId, id) =>
+      (
+        await getJson<{ runs: never[] }>(
+          `/api/orgs/${orgId}/workflows/${id}/runs`,
+        )
+      ).runs,
+    workflowRun: (orgId, runId) =>
+      getJson(`/api/orgs/${orgId}/workflow-runs/${runId}`),
+    retryWorkflowStep: async (orgId, runId, stepId) =>
+      (
+        await getJson<{ run: never }>(
+          `/api/orgs/${orgId}/workflow-runs/${runId}/steps/${stepId}/retry`,
+          postJson({}),
+        )
+      ).run,
+  },
+  costs: (orgId, period) =>
     getJson(`/api/orgs/${orgId}/costs?period=${encodeURIComponent(period)}`),
   setAgentBudget: async (orgId, agentId, input) =>
     unwrap<BudgetSettingsDTO>(

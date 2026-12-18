@@ -12,6 +12,7 @@ import {
   Search,
   Settings,
   Sun,
+  Workflow,
 } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -347,6 +348,16 @@ export function Sidebar(p: SidebarProps) {
             ),
           })}
           {item({
+            href: '/workflows',
+            label: t('wfNav'),
+            tip: t('wfNav'),
+            icon: (
+              <span className="hash" aria-hidden="true">
+                <Workflow size={16} aria-hidden="true" />
+              </span>
+            ),
+          })}
+          {item({
             href: '/costs',
             label: t('costsNav'),
             tip: p.costAlerts
@@ -357,9 +368,7 @@ export function Sidebar(p: SidebarProps) {
                 <Coins size={16} aria-hidden="true" />
               </span>
             ),
-            badge: p.costAlerts
-              ? { n: p.costAlerts, tone: 'warn' }
-              : undefined,
+            badge: p.costAlerts ? { n: p.costAlerts, tone: 'warn' } : undefined,
           })}
         </Section>
 
