@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"github.com/coder/websocket"
 	"net"
 	"net/http"
@@ -81,13 +82,21 @@ func TestA6BridgeCloseRemovesConfigAndClosesPort(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := bridge.configPath
-	addr := bridge.listener.Addr().String()
 	bridge.close()
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatalf("A6: config file remains: %v", err)
 	}
-	if _, err := net.Dial("tcp", addr); err == nil {
-		t.Fatal("A6: bridge port still accepts connections")
+	// GUI-38: discar o endereço antigo oscilava, porque outro teste pode reabrir a mesma porta efêmera.
+	// O listener da própria ponte fechado basta: Accept volta na hora com net.ErrClosed. O prazo "agora"
+	// só evita travar se close() deixasse o listener aberto (aí Accept volta com timeout e o teste falha).
+	if tcp, ok := bridge.listener.(*net.TCPListener); ok {
+		_ = tcp.SetDeadline(time.Now())
+	}
+	if conn, err := bridge.listener.Accept(); !errors.Is(err, net.ErrClosed) {
+		if conn != nil {
+			conn.Close()
+		}
+		t.Fatalf("A6: bridge listener still open: %v", err)
 	}
 }
 

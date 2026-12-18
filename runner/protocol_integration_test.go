@@ -273,7 +273,20 @@ func TestA12TurnSchedulerSerializesOneSessionAndRunsDifferentSessionsInParallel(
 	fake := filepath.Join(base, "claude")
 	active := filepath.Join(base, "active")
 	overlaps := filepath.Join(base, "overlaps")
-	script := "#!/bin/sh\ncat >/dev/null\nif ! mkdir \"$ACTIVE_DIR\" 2>/dev/null; then echo overlap >> \"$OVERLAP_LOG\"; fi\nsleep 0.25\nrmdir \"$ACTIVE_DIR\" 2>/dev/null\nprintf '%s' '" + strings.ReplaceAll(string(fixture), "'", "'\\''") + "'\n"
+	barrier := filepath.Join(base, "barrier")
+	phase := filepath.Join(base, "phase")
+	// GUI-38: na fase "parallel" cada processo marca que começou e só termina quando vê a marca do outro
+	// (encontro). Se o agendador serializasse sessões diferentes, o primeiro esperaria para sempre e o
+	// collectResults cairia no tempo-limite; nada depende de os processos se cruzarem num sleep curto.
+	// O laço tem teto (~60 s) só para não deixar processo órfão se o teste falhar.
+	script := "#!/bin/sh\ncat >/dev/null\n" +
+		"if ! mkdir \"$ACTIVE_DIR\" 2>/dev/null; then echo overlap >> \"$OVERLAP_LOG\"; fi\n" +
+		"if [ \"$(cat \"$PHASE_FILE\" 2>/dev/null)\" = parallel ]; then\n" +
+		"  mkdir -p \"$BARRIER_DIR\"; : > \"$BARRIER_DIR/$$\"; i=0\n" +
+		"  while [ \"$(ls \"$BARRIER_DIR\" | wc -l)\" -lt 2 ] && [ $i -lt 6000 ]; do sleep 0.01; i=$((i+1)); done\n" +
+		"else\n  sleep 0.25\nfi\n" +
+		"rmdir \"$ACTIVE_DIR\" 2>/dev/null\n" +
+		"printf '%s' '" + strings.ReplaceAll(string(fixture), "'", "'\\''") + "'\n"
 	if err := os.WriteFile(fake, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -281,6 +294,8 @@ func TestA12TurnSchedulerSerializesOneSessionAndRunsDifferentSessionsInParallel(
 	t.Setenv("RUNNER_HOME", filepath.Join(base, "home"))
 	t.Setenv("ACTIVE_DIR", active)
 	t.Setenv("OVERLAP_LOG", overlaps)
+	t.Setenv("BARRIER_DIR", barrier)
+	t.Setenv("PHASE_FILE", phase)
 	conn := openTestRunner(t)
 	writeRequest(t, conn, "same-1", "same-key")
 	writeRequest(t, conn, "same-2", "same-key")
@@ -288,11 +303,17 @@ func TestA12TurnSchedulerSerializesOneSessionAndRunsDifferentSessionsInParallel(
 	if _, err := os.Stat(overlaps); !os.IsNotExist(err) {
 		t.Fatalf("A12: same session overlapped, stat=%v", err)
 	}
+	if err := os.WriteFile(phase, []byte("parallel"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	writeRequest(t, conn, "parallel-1", "key-1")
 	writeRequest(t, conn, "parallel-2", "key-2")
 	collectResults(t, conn, "parallel-1", "parallel-2")
 	if _, err := os.Stat(overlaps); err != nil {
 		t.Fatalf("A12: different sessions should overlap: %v", err)
+	}
+	if entries, err := os.ReadDir(barrier); err != nil || len(entries) != 2 {
+		t.Fatalf("A12: both parallel turns should meet at the barrier: entries=%d err=%v", len(entries), err)
 	}
 }
 
