@@ -420,7 +420,11 @@ it('A5: grava e remove orçamento e limiar, com validação', async () => {
       monthlyBudgetUsd: 12.5,
       alertPercent: 70,
     }),
-  ).toEqual({ agentId: f.yardieId, monthlyBudgetUsd: 12.5, alertPercent: 70 });
+  ).toMatchObject({
+    agentId: f.yardieId,
+    monthlyBudgetUsd: 12.5,
+    alertPercent: 70,
+  });
   const now = new Date();
   let report = await loadCostReport(f.db, {
     orgId: f.orgId,
@@ -437,7 +441,11 @@ it('A5: grava e remove orçamento e limiar, com validação', async () => {
   // Sem alertPercent: mantém o limiar atual.
   expect(
     await setAgentBudget(f.db, f.orgId, f.yardieId, { monthlyBudgetUsd: null }),
-  ).toEqual({ agentId: f.yardieId, monthlyBudgetUsd: null, alertPercent: 70 });
+  ).toMatchObject({
+    agentId: f.yardieId,
+    monthlyBudgetUsd: null,
+    alertPercent: 70,
+  });
   report = await loadCostReport(f.db, {
     orgId: f.orgId,
     viewer: owner(f),

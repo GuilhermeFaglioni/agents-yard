@@ -45,7 +45,9 @@ import {
   loadCostReport,
   redactActivity,
   removeAgentGoal,
+  resumeAgentBudget,
   setAgentBudget,
+  setOrgBudget,
   updateAgentGoal,
 } from '@agents-yard/engine';
 import {
@@ -385,7 +387,14 @@ const budgetInput = z
   .object({
     monthlyBudgetUsd: z.number().nullable(),
     alertPercent: z.number().optional(),
+    // Passo 12 · 20: modo, modelo de reserva e limite por execução (validados no engine → invalid_budget).
+    mode: z.string().optional(),
+    fallbackModel: z.string().nullable().optional(),
+    runBudgetUsd: z.number().nullable().optional(),
   })
+  .strict();
+const orgBudgetInput = z
+  .object({ monthlyBudgetUsd: z.number().nullable() })
   .strict();
 const COST_PERIODS = ['month', 'last_month', '7d', '30d'] as const;
 const goalPatchInput = z
@@ -3168,12 +3177,34 @@ export function createApp({
     const parsed = budgetInput.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success)
       throw new HttpError(400, 'invalid_body', 'Invalid budget');
+    const { monthlyBudgetUsd, alertPercent, mode, fallbackModel, runBudgetUsd } = parsed.data;
     const budget = await setAgentBudget(db, orgId, agentId, {
-      monthlyBudgetUsd: parsed.data.monthlyBudgetUsd,
-      ...(parsed.data.alertPercent !== undefined
-        ? { alertPercent: parsed.data.alertPercent }
-        : {}),
+      monthlyBudgetUsd,
+      ...(alertPercent !== undefined ? { alertPercent } : {}),
+      ...(mode !== undefined ? { mode } : {}),
+      ...(fallbackModel !== undefined ? { fallbackModel } : {}),
+      ...(runBudgetUsd !== undefined ? { runBudgetUsd } : {}),
     });
+    await publishTeamEvent({ type: 'agent.updated', orgId, agentId });
+    return c.json({ budget });
+  });
+  // Passo 12 · 20 (R8): tira a pausa do orçamento; quem gerencia o agente.
+  app.post('/api/orgs/:orgId/agents/:agentId/budget/resume', async (c) => {
+    const { orgId, agentId } = c.req.param();
+    await requireAgentManager(orgId, c.get('session').user.id, agentId);
+    if (!(await resumeAgentBudget(db, orgId, agentId)))
+      throw new HttpError(404, 'not_found', 'Agent not found');
+    await publishTeamEvent({ type: 'agent.updated', orgId, agentId });
+    return c.body(null, 204);
+  });
+  // Passo 12 · 20 (R8): orçamento mensal da org; só owner.
+  app.patch('/api/orgs/:orgId/budget', async (c) => {
+    const { orgId } = c.req.param();
+    await requireOwner(orgId, c.get('session').user.id);
+    const parsed = orgBudgetInput.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success)
+      throw new HttpError(400, 'invalid_body', 'Invalid budget');
+    const budget = await setOrgBudget(db, orgId, parsed.data.monthlyBudgetUsd);
     return c.json({ budget });
   });
   app.get('/api/orgs/:orgId/agents/:agentId/rules', async (c) => {
