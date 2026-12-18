@@ -508,3 +508,31 @@ os prints; decidir com o dono quando a `claude/eager-tesla-ab5qmm` vai para a `m
 
 Próxima: issues para zerar o lint, para os glifos restantes (`☀`, `✓`, `⌕`) e para os testes de banco que
 estouram 5 s no CI; decidir com o dono quando a `claude/eager-tesla-ab5qmm` vai para a `main`.
+
+## GUI-46 Agents Yard como servidor MCP (sessão de 18/12/2026, noite)
+
+- Branch `claude/project-thread-g847mn` a partir da `claude/eager-tesla-ab5qmm` (3e3de4b); PR em rascunho contra
+  ela. Specs `docs/specs/mcp/01-servidor-mcp.md` (R1–R9, A1–A10) e `02-tela-de-tokens.md` (R1–R5, A1–A5).
+- **Migração 0053** (`mcp_access_tokens`, `when` 1798300000000). Número escolhido de propósito: as frentes abertas já
+  usam 0048 (workflows, WhatsApp e orçamento, cada uma a sua) e 0049 (workflows). Ao integrar, o journal conflita
+  só por posição; manter a 0053 por último (o `when` dela é maior que o das outras).
+- Servidor: `apps/server/src/mcp-server.ts`. `POST /mcp` é MCP "Streamable HTTP" sem estado (JSON-RPC escrito à
+  mão, como o `runner/mcp.go`; sem SDK novo). Token pessoal `ay_pat_…` (só o SHA-256 no banco), escopos `read`,
+  `tasks:create`, `workflows:run`, `approvals:decide`; padrão `read` + `tasks:create`. Ferramentas: `list_agents`,
+  `list_tasks`, `get_task`, `create_task`, `my_day`, `list_pending_approvals`, `decide_approval`. Cada uma chama a
+  rota REST por dentro (`app.fetch` com um principal num `WeakSet`, que ninguém de fora forja); o middleware de
+  `/api/*` aceita esse principal como sessão, limita à org do token e pula só a checagem de `Origin`.
+  Rotas de token (`/api/orgs/:orgId/mcp-tokens`) só com sessão do navegador; cada membro vê e revoga os seus.
+- Web: aba "Servidor MCP" (`?tab=mcp`) em Conexões, `apps/web/src/mcp/`. Mostra o endereço, lista e revoga tokens,
+  cria com escopos e mostra o token uma vez com o comando `claude mcp add --transport http …`. Textos em
+  `i18n/mcpServer.ts`. Testes antigos que fixavam 6 abas passaram a 7.
+- Verde: server 315/0 (inclui `mcp-server.test.ts` 10/0), web das pastas pages/push/mcp 436/0, db 48/0, typecheck
+  da raiz. Conferido de ponta a ponta com o cliente oficial `@modelcontextprotocol/sdk` (instalado fora do repo):
+  conecta, lista as 7 ferramentas, cria tarefa, lê concluída e recebe o erro de escopo.
+- Fora: ferramenta `run_workflow` (o escopo existe; falta o motor da GUI-49 entrar na base); OAuth do MCP;
+  Claude Code real não foi rodado contra um servidor no ar (só o SDK).
+- Prints (claro e escuro, desktop e celular) em `agents-yard-telas/mcp/` nos arquivos do projeto, gerados pelo
+  workflow manual com um spec temporário já removido. Os primeiros mostraram as etiquetas de escopo como "create" e
+  "decide": chave com ":" vira namespace no i18next; as chaves agora usam "_" (teste cobre).
+- Conflito provável ao integrar: `app.ts` (3 trechos no middleware e uma linha `registerMcpRoutes`), fim do
+  `schema.ts`, `_journal.json`, `i18n/index.ts`, `settings.css` (bloco no fim) e `SettingsPage.tsx`.
