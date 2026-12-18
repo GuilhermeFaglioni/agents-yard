@@ -136,7 +136,7 @@ describe('rotinas', () => {
     const outbox = await f.db.select().from(schema.routineEventOutbox).where(eq(schema.routineEventOutbox.eventType, 'whatsapp.message.received'));
     expect(outbox).toHaveLength(2);
     expect(outbox[0]?.eventData).toMatchObject({ jid: ana, senderName: 'Ana', isGroup: false, conversationId: expect.any(String), messageId: expect.any(String) });
-    await processRoutineEventOutbox({ db: f.db, queue: f.queue, events: f.events as never });
+    await processRoutineEventOutbox({ db: f.db, queue: f.queue, events: { publish: () => {} } });
     const runs = await f.db.select().from(schema.routineRuns);
     expect(runs.filter((r) => r.routineId === listening.id)).toHaveLength(1);
     expect(runs.filter((r) => r.routineId === anything.id)).toHaveLength(0);

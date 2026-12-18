@@ -1,0 +1,92 @@
+import {
+  type WhatsappConnectionState,
+  type WhatsappConnectResult,
+  type WhatsappProvider,
+  WhatsappProviderError,
+} from './types';
+
+/** Eventos que a instância manda para o webhook (R5). */
+export const WHATSAPP_WEBHOOK_EVENTS = [
+  'MESSAGES_UPSERT',
+  'MESSAGES_SET',
+  'MESSAGES_UPDATE',
+  'MESSAGES_EDITED',
+  'MESSAGES_DELETE',
+  'CONTACTS_UPSERT',
+  'CONNECTION_UPDATE',
+] as const;
+
+export type WhatsmiauOptions = {
+  baseUrl: string;
+  apiKey: string;
+  fetch?: typeof globalThis.fetch;
+  /** Tempo máximo de cada chamada, em ms. */
+  timeoutMs?: number;
+};
+
+/**
+ * R1: adaptador HTTP do whatsmiau (Elastic License 2.0). Só fala com a imagem oficial pela
+ * API; nenhum código dele entra no Agents Yard.
+ */
+export function createWhatsmiauProvider(options: WhatsmiauOptions): WhatsappProvider {
+  const base = options.baseUrl.replace(/\/+$/, '');
+  const doFetch = options.fetch ?? globalThis.fetch;
+  const timeoutMs = options.timeoutMs ?? 15_000;
+
+  async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+    let response: Response;
+    try {
+      response = await doFetch(`${base}${path}`, {
+        method,
+        headers: { apikey: options.apiKey, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+        body: body === undefined ? null : JSON.stringify(body),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    } catch {
+      throw new WhatsappProviderError('WhatsApp provider is unreachable');
+    }
+    const text = await response.text();
+    if (!response.ok) throw new WhatsappProviderError(`WhatsApp provider answered ${response.status}`, response.status);
+    if (!text) return {} as T;
+    try {
+      return JSON.parse(text) as T;
+    } catch {
+      throw new WhatsappProviderError('WhatsApp provider sent an invalid answer', response.status);
+    }
+  }
+  const id = (instanceName: string) => encodeURIComponent(instanceName);
+
+  return {
+    name: 'whatsmiau',
+    async createInstance({ instanceName, webhookUrl }) {
+      await call('POST', '/v1/instance/create', {
+        instanceName,
+        readMessages: false,
+        alwaysOnline: false,
+        rejectCall: false,
+        groupsIgnore: false,
+        syncFullHistory: false,
+        webhook: { enabled: true, url: webhookUrl, base64: false, events: [...WHATSAPP_WEBHOOK_EVENTS] },
+      });
+    },
+    async connect(instanceName): Promise<WhatsappConnectResult> {
+      const res = await call<{ connected?: boolean; base64?: string; pairingCode?: string }>('GET', `/v1/instance/connect/${id(instanceName)}`);
+      if (res.connected) return { connected: true };
+      const qr = typeof res.base64 === 'string' && res.base64.startsWith('data:image/png;base64,') ? res.base64 : null;
+      return { connected: false, qr, pairingCode: typeof res.pairingCode === 'string' && res.pairingCode ? res.pairingCode : null };
+    },
+    async status(instanceName): Promise<WhatsappConnectionState> {
+      const res = await call<{ state?: string; instance?: { state?: string } }>('GET', `/v1/instance/connectionState/${id(instanceName)}`);
+      const state = res.state ?? res.instance?.state;
+      if (state === 'open') return 'connected';
+      if (state === 'connecting' || state === 'qr-code') return 'connecting';
+      return 'disconnected';
+    },
+    async logout(instanceName) {
+      await call('DELETE', `/v1/instance/logout/${id(instanceName)}`);
+    },
+    async remove(instanceName) {
+      await call('DELETE', `/v1/instance/delete/${id(instanceName)}`);
+    },
+  };
+}

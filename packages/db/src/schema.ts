@@ -1640,3 +1640,132 @@ export const pushDispatches = pgTable(
   },
   (table) => [index('push_dispatches_created_at_index').on(table.createdAt)],
 );
+/** WhatsApp · fatia 1 (GUI-50): uma instância do provedor (whatsmiau) por org. */
+export const whatsappInstances = pgTable(
+  'whatsapp_instances',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    provider: text('provider').notNull(),
+    instanceName: text('instance_name').notNull(),
+    /** Token do webhook, cifrado com `encryptSecret`. */
+    webhookSecret: text('webhook_secret').notNull(),
+    status: text('status').notNull().default('disconnected'),
+    phoneJid: text('phone_jid'),
+    profileName: text('profile_name'),
+    connectedAt: timestamp('connected_at', { withTimezone: true }),
+    createdAt: createdAt(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    unique('whatsapp_instances_org_unique').on(table.orgId),
+    unique('whatsapp_instances_name_unique').on(table.instanceName),
+    check(
+      'whatsapp_instances_provider_check',
+      sql`${table.provider} in ('whatsmiau', 'fake')`,
+    ),
+    check(
+      'whatsapp_instances_status_check',
+      sql`${table.status} in ('disconnected', 'connecting', 'connected')`,
+    ),
+  ],
+);
+export const whatsappContacts = pgTable(
+  'whatsapp_contacts',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    jid: text('jid').notNull(),
+    name: text('name'),
+    pushName: text('push_name'),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    unique('whatsapp_contacts_org_jid_unique').on(table.orgId, table.jid),
+  ],
+);
+export const whatsappConversations = pgTable(
+  'whatsapp_conversations',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    jid: text('jid').notNull(),
+    title: text('title'),
+    isGroup: boolean('is_group').notNull().default(false),
+    unreadCount: integer('unread_count').notNull().default(0),
+    lastMessageAt: timestamp('last_message_at', { withTimezone: true }),
+    lastMessagePreview: text('last_message_preview'),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    unique('whatsapp_conversations_org_jid_unique').on(table.orgId, table.jid),
+    index('whatsapp_conversations_recent_index').on(
+      table.orgId,
+      table.lastMessageAt,
+    ),
+    check(
+      'whatsapp_conversations_unread_check',
+      sql`${table.unreadCount} >= 0`,
+    ),
+    check(
+      'whatsapp_conversations_preview_check',
+      sql`char_length(${table.lastMessagePreview}) <= 200`,
+    ),
+  ],
+);
+export const whatsappMessages = pgTable(
+  'whatsapp_messages',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    conversationId: text('conversation_id')
+      .notNull()
+      .references(() => whatsappConversations.id, { onDelete: 'cascade' }),
+    providerMessageId: text('provider_message_id').notNull(),
+    fromMe: boolean('from_me').notNull(),
+    senderJid: text('sender_jid'),
+    senderName: text('sender_name'),
+    kind: text('kind').notNull(),
+    body: text('body').notNull().default(''),
+    status: text('status'),
+    sentAt: timestamp('sent_at', { withTimezone: true }).notNull(),
+    editedAt: timestamp('edited_at', { withTimezone: true }),
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    unique('whatsapp_messages_provider_unique').on(
+      table.orgId,
+      table.conversationId,
+      table.providerMessageId,
+    ),
+    index('whatsapp_messages_conversation_sent_index').on(
+      table.conversationId,
+      table.sentAt,
+    ),
+    check(
+      'whatsapp_messages_kind_check',
+      sql`${table.kind} in ('text', 'image', 'video', 'audio', 'document', 'sticker', 'location', 'contact', 'poll', 'reaction', 'other')`,
+    ),
+    check(
+      'whatsapp_messages_status_check',
+      sql`${table.status} is null or ${table.status} in ('pending', 'sent', 'delivered', 'read', 'failed')`,
+    ),
+    check(
+      'whatsapp_messages_body_check',
+      sql`char_length(${table.body}) <= 8000`,
+    ),
+  ],
+);
