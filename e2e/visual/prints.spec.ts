@@ -2,6 +2,7 @@
  * Temporário (GUI-51): prints da tela de workflows em claro/escuro, desktop/celular.
  * Salva PNGs em `e2e/visual/__screenshots__/prints/`; nunca falha.
  */
+import { join } from 'node:path';
 import { type Page, test } from '@playwright/test';
 import { THEME_STORAGE_KEY } from '../../apps/web/src/lib/theme';
 
@@ -10,61 +11,47 @@ const themes = ['light', 'dark'] as const;
 const shot = async (page: Page, name: string, fullPage = false) => {
   const project = test.info().project.name.replace('visual-', '');
   await page.screenshot({
-    path: `e2e/visual/__screenshots__/prints/${project}-${name}.png`,
+    path: join(
+      test.info().project.testDir,
+      '__screenshots__/prints',
+      `${project}-${name}.png`,
+    ),
     fullPage,
   });
 };
 
-async function seedWorkflow(page: Page) {
-  const me = await (await page.request.get('/api/me')).json();
-  const orgId = me.orgs[0].id as string;
-  const agentsJson = await (
-    await page.request.get(`/api/orgs/${orgId}/agents`)
-  ).json();
-  const agents = (agentsJson.agents ?? agentsJson) as { id: string }[];
-  const agentId = agents[0]?.id ?? '';
-  const definition = {
-    version: 1,
-    trigger: { kind: 'manual' },
-    start: 'agent-1',
-    nodes: [
-      {
-        id: 'agent-1',
-        type: 'agent',
-        agentId,
-        title: 'Pesquisar 3 preços do notebook',
-        criteria: ['Lista com 3 preços e links'],
-      },
-      {
-        id: 'condition-1',
-        type: 'condition',
-        expression: 'input.urgente == true',
-      },
-      {
-        id: 'agent-2',
-        type: 'agent',
-        agentId,
-        title: 'Resumir e recomendar',
-        criteria: ['Recomendação em 3 linhas'],
-      },
-      { id: 'wait-1', type: 'wait', mode: 'duration', seconds: 86400 },
-    ],
-    edges: [
-      { from: 'agent-1', to: 'condition-1' },
-      { from: 'condition-1', to: 'agent-2', branch: 'true' },
-      { from: 'condition-1', to: 'wait-1', branch: 'false' },
-    ],
-  };
-  const created = await (
-    await page.request.post(`/api/orgs/${orgId}/workflows`, {
-      data: { name: 'Cotação de notebook', definition },
-    })
-  ).json();
-  const id = created.workflow.id as string;
-  await page.request.post(`/api/orgs/${orgId}/workflows/${id}/runs`, {
-    data: { input: { urgente: true } },
-  });
-  return id;
+/** Monta pela tela o workflow de exemplo (Agente → Condição → sim: Agente; não: Esperar), publica e dispara. */
+async function buildWorkflow(page: Page) {
+  await page.goto('/workflows/new');
+  await page.getByLabel('Nome').fill('Cotação de notebook');
+  await page.getByRole('button', { name: '+ Agente' }).click();
+  const first = page.getByRole('listitem', { name: 'Agente agent-1' });
+  await first.getByLabel('Agente', { exact: true }).selectOption({ index: 1 });
+  await first
+    .getByLabel('Título da tarefa')
+    .fill('Pesquisar 3 preços do notebook');
+  await first
+    .getByLabel(/Critérios de aceite/)
+    .fill('Lista com 3 preços e links');
+  await page.getByRole('button', { name: '+ Condição' }).click();
+  const cond = page.getByRole('listitem', { name: 'Condição condition-1' });
+  await cond.getByLabel(/Condição \(ex/).fill('input.urgente == true');
+  const yes = cond.locator('.ay-wf-branch.yes');
+  await yes.getByRole('button', { name: '+ Agente' }).click();
+  const second = page.getByRole('listitem', { name: 'Agente agent-2' });
+  await second.getByLabel('Agente', { exact: true }).selectOption({ index: 1 });
+  await second.getByLabel('Título da tarefa').fill('Resumir e recomendar');
+  await second
+    .getByLabel(/Critérios de aceite/)
+    .fill('Recomendação em 3 linhas');
+  await cond
+    .locator('.ay-wf-branch.no')
+    .getByRole('button', { name: '+ Esperar' })
+    .click();
+  await page.getByRole('button', { name: 'Criar e publicar' }).click();
+  await page.waitForURL(/\/workflows\/(?!new)/);
+  await page.getByRole('button', { name: 'Executar agora' }).click();
+  await page.waitForTimeout(2500);
 }
 
 for (const theme of themes) {
@@ -78,20 +65,19 @@ for (const theme of themes) {
     });
     test(`prints: workflows (${theme})`, async ({ page }) => {
       try {
-        const id = await seedWorkflow(page);
+        await buildWorkflow(page);
+        const editor = page.url();
+        await shot(page, `workflows-editor-${theme}`);
+        await shot(page, `workflows-editor-inteiro-${theme}`, true);
         await page.goto('/workflows');
         await page.waitForTimeout(2000);
         await shot(page, `workflows-lista-${theme}`);
-        await page.goto(`/workflows/${id}`);
-        await page.waitForTimeout(3000);
-        await shot(page, `workflows-editor-${theme}`);
-        await shot(page, `workflows-editor-inteiro-${theme}`, true);
-        await page.goto('/workflows/new');
-        await page.waitForTimeout(1500);
-        await page.getByRole('button', { name: '+ Agente' }).click();
-        await page.getByRole('button', { name: '+ Condição' }).click();
-        await page.waitForTimeout(500);
-        await shot(page, `workflows-novo-${theme}`);
+        await page.goto(editor);
+        await page.waitForTimeout(2000);
+        await page
+          .getByRole('list', { name: 'Passos da execução' })
+          .scrollIntoViewIfNeeded();
+        await shot(page, `workflows-linha-do-tempo-${theme}`);
       } catch (error) {
         console.log(`print workflows ${theme}:`, error);
       }
