@@ -4,7 +4,16 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import { getRouteApi } from '@tanstack/react-router';
-import { Coins } from 'lucide-react';
+import {
+  Check,
+  CircleAlert,
+  Coins,
+  type LucideIcon,
+  Minus,
+  TrendingUp,
+  TriangleAlert,
+  X,
+} from 'lucide-react';
 import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChatApi } from '../chat/api';
@@ -273,13 +282,18 @@ function CostsReport({
   );
 }
 
-const STATUS_ICON: Record<BudgetStatus, string> = {
-  none: '–',
-  ok: '✓',
-  projected: '↗',
-  warning: '!',
-  over: '✕',
+const STATUS_ICON: Record<BudgetStatus, LucideIcon> = {
+  none: Minus,
+  ok: Check,
+  projected: TrendingUp,
+  warning: CircleAlert,
+  over: X,
 };
+
+function StatusIcon({ status }: { status: BudgetStatus }) {
+  const Icon = STATUS_ICON[status];
+  return <Icon size={14} aria-hidden="true" />;
+}
 
 function AlertsBanner({ report }: { report: CostReportDTO }) {
   const { t, i18n } = useTranslation();
@@ -311,14 +325,14 @@ function AlertsBanner({ report }: { report: CostReportDTO }) {
   return (
     <section className="ay-cost-alerts" aria-labelledby={id}>
       <h3 id={id}>
-        <span aria-hidden="true">⚠</span>{' '}
+        <TriangleAlert size={16} aria-hidden="true" />{' '}
         {t('costsAlertsTitle', { count: alerts.length })}
       </h3>
       <ul>
         {alerts.map((a) => (
           <li key={a.agentId} data-status={a.status}>
             <span className="ico" aria-hidden="true">
-              {STATUS_ICON[a.status]}
+              <StatusIcon status={a.status} />
             </span>
             <span>{text(a)}</span>
           </li>
@@ -464,7 +478,7 @@ function StatusTag({ row }: { row: AgentBudgetDTO }) {
         );
   const icon = (
     <span className="ico" aria-hidden="true">
-      {STATUS_ICON[row.status]}
+      <StatusIcon status={row.status} />
     </span>
   );
   if (row.status === 'none')

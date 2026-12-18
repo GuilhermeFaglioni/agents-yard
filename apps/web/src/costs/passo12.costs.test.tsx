@@ -526,7 +526,8 @@ describe('GUI-42: estados de orçamento com ícones lucide', () => {
     });
     const icons = [...document.querySelectorAll('.ay-cost-alerts h3, .ico')];
     expect(icons.length).toBeGreaterThan(3);
-    for (const el of icons) expect(el.querySelector('svg.lucide')).not.toBeNull();
+    for (const el of icons)
+      expect(el.querySelector('svg.lucide')).not.toBeNull();
     for (const glyph of ['⚠', '✓', '↗', '✕'])
       expect(document.body.textContent).not.toContain(glyph);
     expect(banner).toBeTruthy();
