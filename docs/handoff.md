@@ -508,3 +508,21 @@ os prints; decidir com o dono quando a `claude/eager-tesla-ab5qmm` vai para a `m
 
 Próxima: issues para zerar o lint, para os glifos restantes (`☀`, `✓`, `⌕`) e para os testes de banco que
 estouram 5 s no CI; decidir com o dono quando a `claude/eager-tesla-ab5qmm` vai para a `main`.
+
+## WhatsApp local com whatsmiau, fatia 1 (GUI-50, 18/12/2026, noite)
+
+- Série GUI-44 num só PR em rascunho, #23 (`claude/project-thread-b7448t` → `claude/eager-tesla-ab5qmm`), commits
+  por fatia. GUI-50 entrou e está In Review; GUI-44 In Progress. Spec em `docs/specs/whatsapp/01-pareamento-recebimento.md`.
+- Número a parear: o pessoal do dono. Padrões rígidos: nenhum agente responde conversa até o dono ligar uma por uma;
+  toda resposta de agente passa por aprovação; sem envio em massa; limites baixos por minuto e por dia. Pareamento e
+  envio reais ficam para o dono; tudo é testado com mocks do webhook e da API.
+- Licença do whatsmiau: Elastic License 2.0 (uso próprio ok; serviço hospedado para terceiros não). Imagem fixada por
+  digest (v1.9.0, só amd64); provedor atrás de `WhatsappProvider` (whatsmiau e fake) em `packages/engine/src/whatsapp`.
+- Migração `0048_whatsapp` com `when` 1797700000000: conferir a ordem do journal ao integrar com outras threads.
+- Compose: perfil `whatsapp`, `whatsmiau` e `redis` sem portas, rede `whatsapp` interna; liga com `WHATSMIAU_API_KEY`.
+- Falta da fatia 1: prints da tela `/whatsapp` (claro/escuro, desktop/celular) em
+  `agents-yard-telas/whatsapp/`. O e2e não tem WhatsApp configurado; para mostrar QR e conversas, o spec temporário
+  precisa de um servidor com o provedor fake (ou interceptar `/api/orgs/*/whatsapp*` no Playwright).
+
+Próxima: prints da fatia 1, depois GUI-54 (envio e resposta do agente com aprovação, liga por conversa, limites), GUI-55
+(resumos e alertas) e GUI-56 (mídia, áudio transcrito e busca), no mesmo branch e PR.
