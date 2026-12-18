@@ -471,6 +471,9 @@ os prints; decidir com o dono quando a `claude/eager-tesla-ab5qmm` vai para a `m
   `sleep 0.25`; `TestA6BridgeClose…` checa o próprio listener (`Accept` → `net.ErrClosed`, com prazo "agora"
   para não travar), sem discar a porta antiga. 20/20 com `-count=20`, com `-cpu 1` e sob `-race`; pacote inteiro
   3/3. Conferido que o A6 falha se `close()` não fechar o listener.
+  O 1º CI do PR #20 mostrou duas coisas que o container não pegava: um processo de fora entrava no encontro do
+  A12 (agora só turnos com a marca `A12-SAME`/`A12-PARALLEL` no prompt participam) e `localMCP.close()` não
+  fechava a porta se a goroutine do `Serve` ainda não tivesse rodado (bug real em `mcp.go`, corrigido).
 - Glifos de texto que ainda sobram como ícone (fora da GUI-37): `☀` de Meu dia na lateral, `✓` no estado vazio de
   Tarefas, `⌕` da busca de Configurações. Candidatos a issue.
 
