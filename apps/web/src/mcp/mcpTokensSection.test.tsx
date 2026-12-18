@@ -79,8 +79,11 @@ describe('Configurações > Servidor MCP (GUI-46)', () => {
     expect(await screen.findByText('Notebook')).toBeTruthy();
     expect(screen.getByText(/ay_pat_abcd1234/)).toBeTruthy();
     expect(
-      screen.getAllByText(T('mcpScope_tasks:create')).length,
+      screen.getAllByText(T('mcpScope_tasks_create')).length,
     ).toBeGreaterThan(0);
+    // A chave com ":" virava namespace no i18next e a etiqueta mostrava só "create".
+    expect(T('mcpScope_tasks_create')).toBe('Criar tarefas');
+    expect(screen.queryByText('create')).toBeNull();
   });
 
   it('A2: criar com os padrões envia read e tasks:create e mostra o token com o comando', async () => {
@@ -110,7 +113,7 @@ describe('Configurações > Servidor MCP (GUI-46)', () => {
       target: { value: 'Com aprovações' },
     });
     const approvals = screen.getByRole('checkbox', {
-      name: T('mcpScope_approvals:decide'),
+      name: T('mcpScope_approvals_decide'),
     });
     expect((approvals as HTMLInputElement).checked).toBe(false);
     expect(
