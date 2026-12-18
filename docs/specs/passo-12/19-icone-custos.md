@@ -21,6 +21,10 @@ no redesign (GUI-35). Trocar pelo mesmo ícone lucide nos três, sem mudar texto
 - A2: O estado vazio de Custos mostra um ícone SVG (lucide), sem o texto `¤`.
 - A3: O item Custos da lateral mostra um ícone SVG (lucide), sem o texto `¤`, e o link mantém o nome
   acessível "Custos".
+- A4 (visual, conferido pelos prints do workflow manual): o ícone fica na mesma linha do título e centralizado
+  no estado vazio. O preflight do Tailwind deixa todo `svg` em bloco, o que jogava o ícone para uma linha
+  própria no cabeçalho e para a esquerda no estado vazio; a correção em `shell.css` vale também para Arquivos,
+  que tinha o mesmo defeito.
 
 ## Fora de escopo
 - Outros glifos de texto que sobraram do redesign (`☀` em Meu dia na lateral, `✓` no estado vazio de

@@ -95,6 +95,11 @@ body,
 .ay-chead h2 .hash {
   color: var(--ay-fg-subtle);
 }
+/* GUI-37: o preflight do Tailwind deixa svg em bloco; o ícone lucide fica na linha do título */
+.ay-chead h2 .hash svg {
+  display: inline-block;
+  vertical-align: -0.125em;
+}
 /* Nome do canal encolhe primeiro; a contagem de membros e as ações nunca são cortadas */
 .ay-chead > h2 {
   min-width: 0;
@@ -1192,6 +1197,10 @@ body,
 .ay-state .big {
   font-size: var(--ay-text-xl);
   line-height: 1;
+}
+/* GUI-37: ícone lucide centralizado como o glifo de texto que ele substitui */
+.ay-state .big svg {
+  display: inline-block;
 }
 .ay-state.err .big {
   color: var(--ay-danger);
