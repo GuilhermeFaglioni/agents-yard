@@ -47,26 +47,41 @@ export function registerWhatsappRoutes(
 ) {
   const { db, requireOwner, HttpError } = kit;
   const secretsKey = () => process.env.SECRETS_KEY;
-  const owner = async (c: { req: { param(name: string): string }; get(key: 'session'): { user: { id: string } } }) => {
+  const owner = async (c: {
+    req: { param(name: string): string };
+    get(key: 'session'): { user: { id: string } };
+  }) => {
     const orgId = c.req.param('orgId');
     await requireOwner(orgId, c.get('session').user.id);
     return orgId;
   };
   const configured = () => {
-    if (!deps) throw new HttpError(503, 'whatsapp_unconfigured', 'WhatsApp is not configured on this server');
+    if (!deps)
+      throw new HttpError(
+        503,
+        'whatsapp_unconfigured',
+        'WhatsApp is not configured on this server',
+      );
     return deps;
   };
   const providerCall = async <T>(run: () => Promise<T>) => {
     try {
       return await run();
     } catch (error) {
-      if (error instanceof WhatsappProviderError) throw new HttpError(502, 'whatsapp_provider_error', error.message);
+      if (error instanceof WhatsappProviderError)
+        throw new HttpError(502, 'whatsapp_provider_error', error.message);
       throw error;
     }
   };
-  const announce = async (orgId: string, conversationIds: string[], connectionChanged: boolean) => {
+  const announce = async (
+    orgId: string,
+    conversationIds: string[],
+    connectionChanged: boolean,
+  ) => {
     const refs: (string | null)[] =
-      conversationIds.length > MAX_CONVERSATION_EVENTS ? [null] : [...conversationIds, ...(connectionChanged ? [null] : [])];
+      conversationIds.length > MAX_CONVERSATION_EVENTS
+        ? [null]
+        : [...conversationIds, ...(connectionChanged ? [null] : [])];
     for (const conversationId of refs) {
       try {
         await kit.publish({ type: 'whatsapp.updated', orgId, conversationId });
@@ -82,28 +97,76 @@ export function registerWhatsappRoutes(
     '/whatsapp/webhook/:instanceId/:token',
     bodyLimit({
       maxSize: WHATSAPP_WEBHOOK_MAX_BYTES,
-      onError: (c) => c.json({ error: { code: 'payload_too_large', message: 'Webhook body is too large' } }, 413),
+      onError: (c) =>
+        c.json(
+          {
+            error: {
+              code: 'payload_too_large',
+              message: 'Webhook body is too large',
+            },
+          },
+          413,
+        ),
     }),
     async (c) => {
-      const notFound = () => c.json({ error: { code: 'not_found', message: 'Webhook not found' } }, 404);
+      const notFound = () =>
+        c.json(
+          { error: { code: 'not_found', message: 'Webhook not found' } },
+          404,
+        );
       if (!deps) return notFound();
-      const instance = await findWhatsappInstanceByWebhook(db, c.req.param('instanceId'), c.req.param('token'), secretsKey());
+      const instance = await findWhatsappInstanceByWebhook(
+        db,
+        c.req.param('instanceId'),
+        c.req.param('token'),
+        secretsKey(),
+      );
       if (!instance) return notFound();
       const now = Date.now();
       const slot = hits.get(instance.id);
-      if (!slot || now - slot.windowStart >= 60_000) hits.set(instance.id, { windowStart: now, count: 1 });
+      if (!slot || now - slot.windowStart >= 60_000)
+        hits.set(instance.id, { windowStart: now, count: 1 });
       else if (++slot.count > WEBHOOK_PER_MINUTE) {
-        c.header('Retry-After', String(Math.max(1, Math.ceil((slot.windowStart + 60_000 - now) / 1000))));
-        return c.json({ error: { code: 'rate_limited', message: 'Webhook request limit exceeded' } }, 429);
+        c.header(
+          'Retry-After',
+          String(
+            Math.max(1, Math.ceil((slot.windowStart + 60_000 - now) / 1000)),
+          ),
+        );
+        return c.json(
+          {
+            error: {
+              code: 'rate_limited',
+              message: 'Webhook request limit exceeded',
+            },
+          },
+          429,
+        );
       }
       let payload: unknown;
       try {
         payload = await c.req.json();
       } catch {
-        return c.json({ error: { code: 'invalid_json', message: 'Webhook body must be JSON' } }, 400);
+        return c.json(
+          {
+            error: {
+              code: 'invalid_json',
+              message: 'Webhook body must be JSON',
+            },
+          },
+          400,
+        );
       }
-      const result = await applyWhatsappEvents(db, instance.orgId, normalizeWhatsappWebhook(payload));
-      await announce(instance.orgId, result.conversationIds, result.connectionChanged);
+      const result = await applyWhatsappEvents(
+        db,
+        instance.orgId,
+        normalizeWhatsappWebhook(payload),
+      );
+      await announce(
+        instance.orgId,
+        result.conversationIds,
+        result.connectionChanged,
+      );
       return c.json({ ok: true });
     },
   );
@@ -116,21 +179,38 @@ export function registerWhatsappRoutes(
     if (!instance) return c.json({ state: 'none', ...empty });
     if (instance.status === 'connecting') {
       // O webhook de conexão pode se perder; enquanto pareia, confere no provedor.
-      const live = await deps.provider.status(instance.instanceName).catch(() => null);
+      const live = await deps.provider
+        .status(instance.instanceName)
+        .catch(() => null);
       if (live && live !== 'connecting') {
         await setWhatsappInstanceStatus(db, orgId, live);
         instance = (await getWhatsappInstance(db, orgId)) ?? instance;
       }
     }
-    return c.json({ state: instance.status, phoneJid: instance.phoneJid, profileName: instance.profileName });
+    return c.json({
+      state: instance.status,
+      phoneJid: instance.phoneJid,
+      profileName: instance.profileName,
+    });
   });
 
   app.post('/api/orgs/:orgId/whatsapp/connect', async (c) => {
     const orgId = await owner(c);
     const { provider, webhookBaseUrl } = configured();
-    const ensured = await ensureWhatsappInstance(db, { orgId, provider: provider.name, secretsKey: secretsKey(), webhookBaseUrl });
+    const ensured = await ensureWhatsappInstance(db, {
+      orgId,
+      provider: provider.name,
+      secretsKey: secretsKey(),
+      webhookBaseUrl,
+    });
     const name = ensured.instance.instanceName;
-    const create = () => providerCall(() => provider.createInstance({ instanceName: name, webhookUrl: ensured.webhookUrl }));
+    const create = () =>
+      providerCall(() =>
+        provider.createInstance({
+          instanceName: name,
+          webhookUrl: ensured.webhookUrl,
+        }),
+      );
     if (ensured.created) {
       try {
         await create();
@@ -145,11 +225,16 @@ export function registerWhatsappRoutes(
     } catch (error) {
       // O provedor perdeu a instância (volume apagado): recria com o mesmo webhook.
       if (!(error instanceof WhatsappProviderError)) throw error;
-      if (error.status !== 404) throw new HttpError(502, 'whatsapp_provider_error', error.message);
+      if (error.status !== 404)
+        throw new HttpError(502, 'whatsapp_provider_error', error.message);
       await create();
       result = await providerCall(() => provider.connect(name));
     }
-    await setWhatsappInstanceStatus(db, orgId, result.connected ? 'connected' : 'connecting');
+    await setWhatsappInstanceStatus(
+      db,
+      orgId,
+      result.connected ? 'connected' : 'connecting',
+    );
     await announce(orgId, [], true);
     return c.json(result);
   });
@@ -158,7 +243,8 @@ export function registerWhatsappRoutes(
     const orgId = await owner(c);
     const { provider } = configured();
     const instance = await getWhatsappInstance(db, orgId);
-    if (!instance) throw new HttpError(404, 'not_found', 'WhatsApp is not connected');
+    if (!instance)
+      throw new HttpError(404, 'not_found', 'WhatsApp is not connected');
     try {
       await provider.logout(instance.instanceName);
     } catch (error) {
@@ -172,24 +258,47 @@ export function registerWhatsappRoutes(
 
   app.get('/api/orgs/:orgId/whatsapp/conversations', async (c) => {
     const orgId = await owner(c);
-    return c.json({ conversations: await listWhatsappConversations(db, orgId) });
+    return c.json({
+      conversations: await listWhatsappConversations(db, orgId),
+    });
   });
 
-  app.get('/api/orgs/:orgId/whatsapp/conversations/:conversationId/messages', async (c) => {
-    const orgId = await owner(c);
-    const conversation = await getWhatsappConversation(db, orgId, c.req.param('conversationId'));
-    if (!conversation) throw new HttpError(404, 'not_found', 'Conversation not found');
-    const beforeRaw = c.req.query('before');
-    const before = beforeRaw ? new Date(beforeRaw) : undefined;
-    if (before && Number.isNaN(before.getTime())) throw new HttpError(400, 'invalid_before', 'Invalid before cursor');
-    return c.json({ conversation, messages: await listWhatsappMessages(db, orgId, conversation.id, before ? { before } : {}) });
-  });
+  app.get(
+    '/api/orgs/:orgId/whatsapp/conversations/:conversationId/messages',
+    async (c) => {
+      const orgId = await owner(c);
+      const conversation = await getWhatsappConversation(
+        db,
+        orgId,
+        c.req.param('conversationId'),
+      );
+      if (!conversation)
+        throw new HttpError(404, 'not_found', 'Conversation not found');
+      const beforeRaw = c.req.query('before');
+      const before = beforeRaw ? new Date(beforeRaw) : undefined;
+      if (before && Number.isNaN(before.getTime()))
+        throw new HttpError(400, 'invalid_before', 'Invalid before cursor');
+      return c.json({
+        conversation,
+        messages: await listWhatsappMessages(
+          db,
+          orgId,
+          conversation.id,
+          before ? { before } : {},
+        ),
+      });
+    },
+  );
 
-  app.post('/api/orgs/:orgId/whatsapp/conversations/:conversationId/read', async (c) => {
-    const orgId = await owner(c);
-    const conversationId = c.req.param('conversationId');
-    if (!(await markWhatsappConversationRead(db, orgId, conversationId))) throw new HttpError(404, 'not_found', 'Conversation not found');
-    await announce(orgId, [conversationId], false);
-    return c.json({ ok: true });
-  });
+  app.post(
+    '/api/orgs/:orgId/whatsapp/conversations/:conversationId/read',
+    async (c) => {
+      const orgId = await owner(c);
+      const conversationId = c.req.param('conversationId');
+      if (!(await markWhatsappConversationRead(db, orgId, conversationId)))
+        throw new HttpError(404, 'not_found', 'Conversation not found');
+      await announce(orgId, [conversationId], false);
+      return c.json({ ok: true });
+    },
+  );
 }

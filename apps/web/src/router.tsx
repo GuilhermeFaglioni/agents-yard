@@ -27,6 +27,7 @@ import {
   TasksPage,
   type TasksSearch,
 } from './pages/TasksPage';
+import { WhatsappPage } from './whatsapp/WhatsappPage';
 
 export type SessionInfo = { user: { id: string; name: string; email: string } };
 
@@ -161,6 +162,12 @@ const costsRoute = createRoute({
   component: CostsPage,
 });
 
+const whatsappRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/whatsapp',
+  component: WhatsappPage,
+});
+
 export type FilesRouteSearch = { root?: string; file?: string };
 
 const filesRoute = createRoute({
@@ -189,6 +196,7 @@ export const routeTree = rootRoute.addChildren([
     routineDetailRoute,
     filesRoute,
     costsRoute,
+    whatsappRoute,
     settingsRoute,
   ]),
 ]);

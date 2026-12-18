@@ -13,10 +13,17 @@ export function whatsappDepsFromEnv(input: {
 }): { deps: WhatsappRouteDeps | undefined; warning: string | null } {
   if (!input.WHATSMIAU_URL) return { deps: undefined, warning: null };
   if (!input.WHATSMIAU_API_KEY)
-    return { deps: undefined, warning: 'WhatsApp disabled: WHATSMIAU_URL is set but WHATSMIAU_API_KEY is missing.' };
+    return {
+      deps: undefined,
+      warning:
+        'WhatsApp disabled: WHATSMIAU_URL is set but WHATSMIAU_API_KEY is missing.',
+    };
   return {
     deps: {
-      provider: createWhatsmiauProvider({ baseUrl: input.WHATSMIAU_URL, apiKey: input.WHATSMIAU_API_KEY }),
+      provider: createWhatsmiauProvider({
+        baseUrl: input.WHATSMIAU_URL,
+        apiKey: input.WHATSMIAU_API_KEY,
+      }),
       webhookBaseUrl: input.WHATSAPP_WEBHOOK_BASE_URL ?? input.BETTER_AUTH_URL,
     },
     warning: null,

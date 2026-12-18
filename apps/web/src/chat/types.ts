@@ -1,3 +1,4 @@
+import type { WhatsappServerEvent } from '../whatsapp/types';
 export type RunErrorCode =
   | 'machine_offline'
   | 'cli_missing'
@@ -844,13 +845,17 @@ export type ServerEvent =
   | RoutineEvent
   | TaskOverdueEvent
   | ConnectionEvent
-  | ScreenServerEvent;
+  | ScreenServerEvent
+  | WhatsappServerEvent;
 
 export const isSkillEvent = (e: ServerEvent): e is SkillEvent =>
   e.type.startsWith('skill.');
 
 export const isRuleEvent = (e: ServerEvent): e is RuleEvent =>
   e.type === 'agent.rule.updated';
+
+export const isWhatsappEvent = (e: ServerEvent): e is WhatsappServerEvent =>
+  e.type === 'whatsapp.updated';
 
 export const isGoalEvent = (e: ServerEvent): e is GoalEvent =>
   e.type === 'agent.goal.updated';

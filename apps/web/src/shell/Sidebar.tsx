@@ -4,6 +4,7 @@ import {
   CircleCheck,
   Coins,
   FolderOpen,
+  MessageCircle,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
@@ -361,6 +362,17 @@ export function Sidebar(p: SidebarProps) {
               ? { n: p.costAlerts, tone: 'warn' }
               : undefined,
           })}
+          {p.isOwner &&
+            item({
+              href: '/whatsapp',
+              label: t('whatsappNav'),
+              tip: t('whatsappNav'),
+              icon: (
+                <span className="hash" aria-hidden="true">
+                  <MessageCircle size={16} aria-hidden="true" />
+                </span>
+              ),
+            })}
         </Section>
 
         <Section

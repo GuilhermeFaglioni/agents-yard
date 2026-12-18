@@ -28,17 +28,26 @@ export type WhatsmiauOptions = {
  * R1: adaptador HTTP do whatsmiau (Elastic License 2.0). Só fala com a imagem oficial pela
  * API; nenhum código dele entra no Agents Yard.
  */
-export function createWhatsmiauProvider(options: WhatsmiauOptions): WhatsappProvider {
+export function createWhatsmiauProvider(
+  options: WhatsmiauOptions,
+): WhatsappProvider {
   const base = options.baseUrl.replace(/\/+$/, '');
   const doFetch = options.fetch ?? globalThis.fetch;
   const timeoutMs = options.timeoutMs ?? 15_000;
 
-  async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  async function call<T>(
+    method: string,
+    path: string,
+    body?: unknown,
+  ): Promise<T> {
     let response: Response;
     try {
       response = await doFetch(`${base}${path}`, {
         method,
-        headers: { apikey: options.apiKey, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+        headers: {
+          apikey: options.apiKey,
+          ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+        },
         body: body === undefined ? null : JSON.stringify(body),
         signal: AbortSignal.timeout(timeoutMs),
       });
@@ -46,12 +55,19 @@ export function createWhatsmiauProvider(options: WhatsmiauOptions): WhatsappProv
       throw new WhatsappProviderError('WhatsApp provider is unreachable');
     }
     const text = await response.text();
-    if (!response.ok) throw new WhatsappProviderError(`WhatsApp provider answered ${response.status}`, response.status);
+    if (!response.ok)
+      throw new WhatsappProviderError(
+        `WhatsApp provider answered ${response.status}`,
+        response.status,
+      );
     if (!text) return {} as T;
     try {
       return JSON.parse(text) as T;
     } catch {
-      throw new WhatsappProviderError('WhatsApp provider sent an invalid answer', response.status);
+      throw new WhatsappProviderError(
+        'WhatsApp provider sent an invalid answer',
+        response.status,
+      );
     }
   }
   const id = (instanceName: string) => encodeURIComponent(instanceName);
@@ -66,17 +82,40 @@ export function createWhatsmiauProvider(options: WhatsmiauOptions): WhatsappProv
         rejectCall: false,
         groupsIgnore: false,
         syncFullHistory: false,
-        webhook: { enabled: true, url: webhookUrl, base64: false, events: [...WHATSAPP_WEBHOOK_EVENTS] },
+        webhook: {
+          enabled: true,
+          url: webhookUrl,
+          base64: false,
+          events: [...WHATSAPP_WEBHOOK_EVENTS],
+        },
       });
     },
     async connect(instanceName): Promise<WhatsappConnectResult> {
-      const res = await call<{ connected?: boolean; base64?: string; pairingCode?: string }>('GET', `/v1/instance/connect/${id(instanceName)}`);
+      const res = await call<{
+        connected?: boolean;
+        base64?: string;
+        pairingCode?: string;
+      }>('GET', `/v1/instance/connect/${id(instanceName)}`);
       if (res.connected) return { connected: true };
-      const qr = typeof res.base64 === 'string' && res.base64.startsWith('data:image/png;base64,') ? res.base64 : null;
-      return { connected: false, qr, pairingCode: typeof res.pairingCode === 'string' && res.pairingCode ? res.pairingCode : null };
+      const qr =
+        typeof res.base64 === 'string' &&
+        res.base64.startsWith('data:image/png;base64,')
+          ? res.base64
+          : null;
+      return {
+        connected: false,
+        qr,
+        pairingCode:
+          typeof res.pairingCode === 'string' && res.pairingCode
+            ? res.pairingCode
+            : null,
+      };
     },
     async status(instanceName): Promise<WhatsappConnectionState> {
-      const res = await call<{ state?: string; instance?: { state?: string } }>('GET', `/v1/instance/connectionState/${id(instanceName)}`);
+      const res = await call<{ state?: string; instance?: { state?: string } }>(
+        'GET',
+        `/v1/instance/connectionState/${id(instanceName)}`,
+      );
       const state = res.state ?? res.instance?.state;
       if (state === 'open') return 'connected';
       if (state === 'connecting' || state === 'qr-code') return 'connecting';

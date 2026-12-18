@@ -2,7 +2,10 @@ import type { WhatsappConnectionState, WhatsappProvider } from './types';
 
 /** Provedor em memória para testes e para o modo demo. Nunca toca a rede. */
 export function createFakeWhatsappProvider() {
-  const instances = new Map<string, { webhookUrl: string; state: WhatsappConnectionState }>();
+  const instances = new Map<
+    string,
+    { webhookUrl: string; state: WhatsappConnectionState }
+  >();
   const require = (name: string) => {
     const instance = instances.get(name);
     if (!instance) throw new Error(`Unknown fake instance ${name}`);

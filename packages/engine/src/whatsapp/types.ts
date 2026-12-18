@@ -1,9 +1,26 @@
 /** WhatsApp · fatia 1 (GUI-50): tipos do domínio, independentes do provedor. */
 export type WhatsappMessageKind =
-  | 'text' | 'image' | 'video' | 'audio' | 'document' | 'sticker'
-  | 'location' | 'contact' | 'poll' | 'reaction' | 'other';
-export type WhatsappMessageStatus = 'pending' | 'sent' | 'delivered' | 'read' | 'failed';
-export type WhatsappConnectionState = 'disconnected' | 'connecting' | 'connected';
+  | 'text'
+  | 'image'
+  | 'video'
+  | 'audio'
+  | 'document'
+  | 'sticker'
+  | 'location'
+  | 'contact'
+  | 'poll'
+  | 'reaction'
+  | 'other';
+export type WhatsappMessageStatus =
+  | 'pending'
+  | 'sent'
+  | 'delivered'
+  | 'read'
+  | 'failed';
+export type WhatsappConnectionState =
+  | 'disconnected'
+  | 'connecting'
+  | 'connected';
 
 export type WhatsappIncomingMessage = {
   /** JID da conversa (contato ou grupo). */
@@ -26,7 +43,12 @@ export type WhatsappEvent =
   | { type: 'edit'; jid: string; id: string; body: string; editedAt: Date }
   | { type: 'delete'; jid: string; id: string }
   | { type: 'contact'; jid: string; name: string }
-  | { type: 'connection'; state: WhatsappConnectionState; phoneJid: string | null; profileName: string | null };
+  | {
+      type: 'connection';
+      state: WhatsappConnectionState;
+      phoneJid: string | null;
+      profileName: string | null;
+    };
 
 export type WhatsappConnectResult =
   | { connected: true }
@@ -37,7 +59,10 @@ export type WhatsappProviderName = 'whatsmiau' | 'fake';
 /** R1: o servidor só fala com o transporte por esta interface. */
 export interface WhatsappProvider {
   readonly name: WhatsappProviderName;
-  createInstance(input: { instanceName: string; webhookUrl: string }): Promise<void>;
+  createInstance(input: {
+    instanceName: string;
+    webhookUrl: string;
+  }): Promise<void>;
   connect(instanceName: string): Promise<WhatsappConnectResult>;
   status(instanceName: string): Promise<WhatsappConnectionState>;
   logout(instanceName: string): Promise<void>;
@@ -46,7 +71,10 @@ export interface WhatsappProvider {
 
 export class WhatsappProviderError extends Error {
   override name = 'WhatsappProviderError';
-  constructor(message: string, readonly status: number | null = null) {
+  constructor(
+    message: string,
+    readonly status: number | null = null,
+  ) {
     super(message);
   }
 }

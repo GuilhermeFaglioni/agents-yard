@@ -1,0 +1,121 @@
+/** Textos do WhatsApp local (GUI-44 · fatia 1, GUI-50): pareamento e conversas. */
+export const whatsapp = {
+  'pt-BR': {
+    whatsappNav: 'WhatsApp',
+    whatsappTitle: 'WhatsApp',
+    whatsappLoadFailed: 'Não foi possível carregar o WhatsApp.',
+    whatsappUnconfiguredTitle:
+      'O WhatsApp ainda não está ligado neste servidor',
+    whatsappUnconfiguredBody:
+      'Defina WHATSMIAU_API_KEY no .env e suba o perfil whatsapp do Docker Compose. Depois volte aqui para parear o número.',
+    whatsappLogout: 'Desconectar',
+    whatsappPairTitle: 'Parear o seu número',
+    whatsappPairLead:
+      'O Agents Yard lê as mensagens pelo WhatsApp Web, como um aparelho conectado ao seu celular.',
+    whatsappSafeNoReply:
+      'Nenhum agente responde conversas até você ligar uma por uma.',
+    whatsappSafeApproval: 'Todo envio de agente passa pela sua aprovação.',
+    whatsappSafeLocal:
+      'Tudo fica no seu servidor; nada vai para um serviço de terceiros.',
+    whatsappConnect: 'Conectar WhatsApp',
+    whatsappConnectFailed:
+      'Não foi possível falar com o serviço do WhatsApp. Tente de novo em instantes.',
+    whatsappQrAlt: 'QR code para parear o WhatsApp',
+    whatsappStep1:
+      'No celular, abra o WhatsApp e toque em Aparelhos conectados.',
+    whatsappStep2: 'Toque em Conectar um aparelho.',
+    whatsappStep3: 'Aponte a câmera para este QR code.',
+    whatsappPairingCode: 'Ou use o código:',
+    whatsappNewQr: 'Gerar outro QR code',
+    whatsappConnectedAs: 'Conectado como {{name}}',
+    whatsappConversations: 'Conversas do WhatsApp',
+    whatsappEmptyTitle: 'Nenhuma conversa ainda',
+    whatsappEmptyBody:
+      'As conversas aparecem aqui assim que chegar a primeira mensagem.',
+    whatsappPick: 'Escolha uma conversa para ler.',
+    whatsappGroup: 'Grupo',
+    whatsappUnread: '{{count}} não lidas',
+    whatsappBack: 'Voltar para as conversas',
+    whatsappHistory: 'Histórico da conversa',
+    whatsappReadOnly:
+      'Por enquanto só leitura. O envio chega na próxima fatia, sempre com a sua aprovação.',
+    whatsappDeleted: 'Mensagem apagada',
+    whatsappEdited: 'editada',
+    whatsappKind_text: 'Mensagem',
+    whatsappKind_image: 'Foto',
+    whatsappKind_video: 'Vídeo',
+    whatsappKind_audio: 'Áudio',
+    whatsappKind_document: 'Documento',
+    whatsappKind_sticker: 'Figurinha',
+    whatsappKind_location: 'Localização',
+    whatsappKind_contact: 'Contato',
+    whatsappKind_poll: 'Enquete',
+    whatsappKind_reaction: 'Reação',
+    whatsappKind_other: 'Mensagem não suportada',
+    whatsappStatus_pending: 'Enviando',
+    whatsappStatus_sent: 'Enviada',
+    whatsappStatus_delivered: 'Entregue',
+    whatsappStatus_read: 'Lida',
+    whatsappStatus_failed: 'Falhou',
+    'routineAppEvent_whatsapp.message.received':
+      'Mensagem recebida no WhatsApp',
+  },
+  'en-US': {
+    whatsappNav: 'WhatsApp',
+    whatsappTitle: 'WhatsApp',
+    whatsappLoadFailed: 'Could not load WhatsApp.',
+    whatsappUnconfiguredTitle: 'WhatsApp is not set up on this server yet',
+    whatsappUnconfiguredBody:
+      'Set WHATSMIAU_API_KEY in .env and start the whatsapp Docker Compose profile. Then come back here to pair your number.',
+    whatsappLogout: 'Disconnect',
+    whatsappPairTitle: 'Pair your number',
+    whatsappPairLead:
+      'Agents Yard reads messages through WhatsApp Web, like a device linked to your phone.',
+    whatsappSafeNoReply:
+      'No agent replies to any chat until you turn it on, one chat at a time.',
+    whatsappSafeApproval:
+      'Every message an agent sends waits for your approval.',
+    whatsappSafeLocal:
+      'Everything stays on your server; nothing goes to a third-party service.',
+    whatsappConnect: 'Connect WhatsApp',
+    whatsappConnectFailed:
+      'Could not reach the WhatsApp service. Try again in a moment.',
+    whatsappQrAlt: 'QR code to pair WhatsApp',
+    whatsappStep1: 'On your phone, open WhatsApp and tap Linked devices.',
+    whatsappStep2: 'Tap Link a device.',
+    whatsappStep3: 'Point the camera at this QR code.',
+    whatsappPairingCode: 'Or use the code:',
+    whatsappNewQr: 'Get a new QR code',
+    whatsappConnectedAs: 'Connected as {{name}}',
+    whatsappConversations: 'WhatsApp chats',
+    whatsappEmptyTitle: 'No chats yet',
+    whatsappEmptyBody:
+      'Chats show up here as soon as the first message arrives.',
+    whatsappPick: 'Pick a chat to read.',
+    whatsappGroup: 'Group',
+    whatsappUnread: '{{count}} unread',
+    whatsappBack: 'Back to chats',
+    whatsappHistory: 'Chat history',
+    whatsappReadOnly:
+      'Read-only for now. Sending comes in the next slice, always with your approval.',
+    whatsappDeleted: 'Message deleted',
+    whatsappEdited: 'edited',
+    whatsappKind_text: 'Message',
+    whatsappKind_image: 'Photo',
+    whatsappKind_video: 'Video',
+    whatsappKind_audio: 'Audio',
+    whatsappKind_document: 'Document',
+    whatsappKind_sticker: 'Sticker',
+    whatsappKind_location: 'Location',
+    whatsappKind_contact: 'Contact',
+    whatsappKind_poll: 'Poll',
+    whatsappKind_reaction: 'Reaction',
+    whatsappKind_other: 'Unsupported message',
+    whatsappStatus_pending: 'Sending',
+    whatsappStatus_sent: 'Sent',
+    whatsappStatus_delivered: 'Delivered',
+    whatsappStatus_read: 'Read',
+    whatsappStatus_failed: 'Failed',
+    'routineAppEvent_whatsapp.message.received': 'Message received on WhatsApp',
+  },
+} as const;

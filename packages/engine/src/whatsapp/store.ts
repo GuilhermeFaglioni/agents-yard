@@ -15,7 +15,10 @@ import type {
 /** Evento de rotina gravado a cada mensagem recebida ao vivo (R8). */
 export const WHATSAPP_MESSAGE_EVENT = 'whatsapp.message.received';
 const PREVIEW_MAX = 200;
-const SECRET_FIELD = { table: 'whatsapp_instances', field: 'webhook_secret' } as const;
+const SECRET_FIELD = {
+  table: 'whatsapp_instances',
+  field: 'webhook_secret',
+} as const;
 
 export type WhatsappInstanceDTO = {
   id: string;
@@ -51,7 +54,9 @@ export type WhatsappMessageDTO = {
 };
 
 const iso = (date: Date | null) => (date ? date.toISOString() : null);
-function instanceDTO(row: typeof schema.whatsappInstances.$inferSelect): WhatsappInstanceDTO {
+function instanceDTO(
+  row: typeof schema.whatsappInstances.$inferSelect,
+): WhatsappInstanceDTO {
   return {
     id: row.id,
     provider: row.provider as WhatsappProviderName,
@@ -62,7 +67,9 @@ function instanceDTO(row: typeof schema.whatsappInstances.$inferSelect): Whatsap
     connectedAt: iso(row.connectedAt),
   };
 }
-function conversationDTO(row: typeof schema.whatsappConversations.$inferSelect): WhatsappConversationDTO {
+function conversationDTO(
+  row: typeof schema.whatsappConversations.$inferSelect,
+): WhatsappConversationDTO {
   return {
     id: row.id,
     jid: row.jid,
@@ -73,7 +80,9 @@ function conversationDTO(row: typeof schema.whatsappConversations.$inferSelect):
     lastMessagePreview: row.lastMessagePreview,
   };
 }
-function messageDTO(row: typeof schema.whatsappMessages.$inferSelect): WhatsappMessageDTO {
+function messageDTO(
+  row: typeof schema.whatsappMessages.$inferSelect,
+): WhatsappMessageDTO {
   return {
     id: row.id,
     conversationId: row.conversationId,
@@ -93,42 +102,93 @@ function messageDTO(row: typeof schema.whatsappMessages.$inferSelect): WhatsappM
 function webhookUrl(base: string, instanceId: string, token: string) {
   return `${base.replace(/\/+$/, '')}/whatsapp/webhook/${instanceId}/${token}`;
 }
-function readToken(row: typeof schema.whatsappInstances.$inferSelect, secretsKey: string | undefined) {
-  return decryptSecret<{ token: string }>(row.webhookSecret, secretsKey, { orgId: row.orgId, recordId: row.id, ...SECRET_FIELD }).token;
+function readToken(
+  row: typeof schema.whatsappInstances.$inferSelect,
+  secretsKey: string | undefined,
+) {
+  return decryptSecret<{ token: string }>(row.webhookSecret, secretsKey, {
+    orgId: row.orgId,
+    recordId: row.id,
+    ...SECRET_FIELD,
+  }).token;
 }
 
 export async function getWhatsappInstance(db: Db, orgId: string) {
-  const [row] = await db.select().from(schema.whatsappInstances).where(eq(schema.whatsappInstances.orgId, orgId));
+  const [row] = await db
+    .select()
+    .from(schema.whatsappInstances)
+    .where(eq(schema.whatsappInstances.orgId, orgId));
   return row ? instanceDTO(row) : null;
 }
 
 /** R9: uma instância por org, com o token do webhook cifrado. Idempotente. */
 export async function ensureWhatsappInstance(
   db: Db,
-  input: { orgId: string; provider: WhatsappProviderName; secretsKey: string | undefined; webhookBaseUrl: string },
+  input: {
+    orgId: string;
+    provider: WhatsappProviderName;
+    secretsKey: string | undefined;
+    webhookBaseUrl: string;
+  },
 ) {
-  const [existing] = await db.select().from(schema.whatsappInstances).where(eq(schema.whatsappInstances.orgId, input.orgId));
+  const [existing] = await db
+    .select()
+    .from(schema.whatsappInstances)
+    .where(eq(schema.whatsappInstances.orgId, input.orgId));
   if (existing)
-    return { instance: instanceDTO(existing), created: false, webhookUrl: webhookUrl(input.webhookBaseUrl, existing.id, readToken(existing, input.secretsKey)) };
+    return {
+      instance: instanceDTO(existing),
+      created: false,
+      webhookUrl: webhookUrl(
+        input.webhookBaseUrl,
+        existing.id,
+        readToken(existing, input.secretsKey),
+      ),
+    };
   const id = newId();
   const token = randomBytes(32).toString('base64url');
-  const secret = encryptSecret({ token }, input.secretsKey, { orgId: input.orgId, recordId: id, ...SECRET_FIELD });
+  const secret = encryptSecret({ token }, input.secretsKey, {
+    orgId: input.orgId,
+    recordId: id,
+    ...SECRET_FIELD,
+  });
   const [row] = await db
     .insert(schema.whatsappInstances)
-    .values({ id, orgId: input.orgId, provider: input.provider, instanceName: `ay-${id}`, webhookSecret: secret, status: 'connecting' })
+    .values({
+      id,
+      orgId: input.orgId,
+      provider: input.provider,
+      instanceName: `ay-${id}`,
+      webhookSecret: secret,
+      status: 'connecting',
+    })
     .onConflictDoNothing()
     .returning();
   if (!row) return ensureWhatsappInstance(db, input);
-  return { instance: instanceDTO(row), created: true, webhookUrl: webhookUrl(input.webhookBaseUrl, id, token) };
+  return {
+    instance: instanceDTO(row),
+    created: true,
+    webhookUrl: webhookUrl(input.webhookBaseUrl, id, token),
+  };
 }
 
 export async function deleteWhatsappInstance(db: Db, orgId: string) {
-  await db.delete(schema.whatsappInstances).where(eq(schema.whatsappInstances.orgId, orgId));
+  await db
+    .delete(schema.whatsappInstances)
+    .where(eq(schema.whatsappInstances.orgId, orgId));
 }
 
 /** R6: acha a instância do webhook comparando o token em tempo constante; erro vira `null`. */
-export async function findWhatsappInstanceByWebhook(db: Db, instanceId: string, token: string, secretsKey: string | undefined) {
-  const [row] = await db.select().from(schema.whatsappInstances).where(eq(schema.whatsappInstances.id, instanceId));
+export async function findWhatsappInstanceByWebhook(
+  db: Db,
+  instanceId: string,
+  token: string,
+  secretsKey: string | undefined,
+) {
+  const [row] = await db
+    .select()
+    .from(schema.whatsappInstances)
+    .where(eq(schema.whatsappInstances.id, instanceId));
   const digest = (value: string) => createHash('sha256').update(value).digest();
   let expected = '';
   try {
@@ -137,14 +197,27 @@ export async function findWhatsappInstanceByWebhook(db: Db, instanceId: string, 
     expected = '';
   }
   // Compara sempre, mesmo sem instância, para não revelar pelo tempo qual id existe.
-  const same = timingSafeEqual(digest(expected || randomBytes(32).toString('hex')), digest(token));
-  return row && expected && same ? { ...instanceDTO(row), orgId: row.orgId } : null;
+  const same = timingSafeEqual(
+    digest(expected || randomBytes(32).toString('hex')),
+    digest(token),
+  );
+  return row && expected && same
+    ? { ...instanceDTO(row), orgId: row.orgId }
+    : null;
 }
 
-export async function setWhatsappInstanceStatus(db: Db, orgId: string, status: WhatsappConnectionState) {
+export async function setWhatsappInstanceStatus(
+  db: Db,
+  orgId: string,
+  status: WhatsappConnectionState,
+) {
   await db
     .update(schema.whatsappInstances)
-    .set({ status, updatedAt: new Date(), ...(status === 'disconnected' ? { connectedAt: null } : {}) })
+    .set({
+      status,
+      updatedAt: new Date(),
+      ...(status === 'disconnected' ? { connectedAt: null } : {}),
+    })
     .where(eq(schema.whatsappInstances.orgId, orgId));
 }
 
@@ -158,20 +231,42 @@ const statusRank = (column: unknown) =>
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 
-async function conversationFor(tx: Tx, orgId: string, message: WhatsappIncomingMessage) {
+async function conversationFor(
+  tx: Tx,
+  orgId: string,
+  message: WhatsappIncomingMessage,
+) {
   const [contact] = message.isGroup
     ? []
     : await tx
         .select({ name: schema.whatsappContacts.name })
         .from(schema.whatsappContacts)
-        .where(and(eq(schema.whatsappContacts.orgId, orgId), eq(schema.whatsappContacts.jid, message.jid)));
-  const title = message.isGroup ? null : (contact?.name ?? (message.fromMe ? null : message.senderName));
+        .where(
+          and(
+            eq(schema.whatsappContacts.orgId, orgId),
+            eq(schema.whatsappContacts.jid, message.jid),
+          ),
+        );
+  const title = message.isGroup
+    ? null
+    : (contact?.name ?? (message.fromMe ? null : message.senderName));
   const [row] = await tx
     .insert(schema.whatsappConversations)
-    .values({ id: newId(), orgId, jid: message.jid, title, isGroup: message.isGroup })
+    .values({
+      id: newId(),
+      orgId,
+      jid: message.jid,
+      title,
+      isGroup: message.isGroup,
+    })
     .onConflictDoUpdate({
-      target: [schema.whatsappConversations.orgId, schema.whatsappConversations.jid],
-      set: { title: sql`coalesce(${schema.whatsappConversations.title}, excluded.title)` },
+      target: [
+        schema.whatsappConversations.orgId,
+        schema.whatsappConversations.jid,
+      ],
+      set: {
+        title: sql`coalesce(${schema.whatsappConversations.title}, excluded.title)`,
+      },
     })
     .returning();
   return row!;
@@ -181,7 +276,12 @@ async function messageScope(tx: Tx, orgId: string, jid: string, id: string) {
   const [conversation] = await tx
     .select({ id: schema.whatsappConversations.id })
     .from(schema.whatsappConversations)
-    .where(and(eq(schema.whatsappConversations.orgId, orgId), eq(schema.whatsappConversations.jid, jid)));
+    .where(
+      and(
+        eq(schema.whatsappConversations.orgId, orgId),
+        eq(schema.whatsappConversations.jid, jid),
+      ),
+    );
   if (!conversation) return null;
   return {
     conversationId: conversation.id,
@@ -206,7 +306,11 @@ async function someRoutineListens(tx: Tx, orgId: string) {
  * R7/R8: aplica os eventos do webhook numa transação. Repetir o mesmo webhook não duplica nada.
  * Devolve as conversas tocadas e se o estado da conexão mudou, para o aviso em tempo real.
  */
-export async function applyWhatsappEvents(db: Db, orgId: string, events: WhatsappEvent[]) {
+export async function applyWhatsappEvents(
+  db: Db,
+  orgId: string,
+  events: WhatsappEvent[],
+) {
   const conversationIds = new Set<string>();
   let connectionChanged = false;
   if (!events.length) return { conversationIds: [], connectionChanged };
@@ -220,9 +324,17 @@ export async function applyWhatsappEvents(db: Db, orgId: string, events: Whatsap
         if (!message.isGroup && !message.fromMe && message.senderName)
           await tx
             .insert(schema.whatsappContacts)
-            .values({ id: newId(), orgId, jid: message.jid, pushName: message.senderName })
+            .values({
+              id: newId(),
+              orgId,
+              jid: message.jid,
+              pushName: message.senderName,
+            })
             .onConflictDoUpdate({
-              target: [schema.whatsappContacts.orgId, schema.whatsappContacts.jid],
+              target: [
+                schema.whatsappContacts.orgId,
+                schema.whatsappContacts.jid,
+              ],
               set: { pushName: message.senderName, updatedAt: new Date() },
             });
         const [inserted] = await tx
@@ -274,7 +386,11 @@ export async function applyWhatsappEvents(db: Db, orgId: string, events: Whatsap
               },
             });
         }
-      } else if (event.type === 'status' || event.type === 'edit' || event.type === 'delete') {
+      } else if (
+        event.type === 'status' ||
+        event.type === 'edit' ||
+        event.type === 'delete'
+      ) {
         const scope = await messageScope(tx, orgId, event.jid, event.id);
         if (!scope) continue;
         const m = schema.whatsappMessages;
@@ -283,7 +399,12 @@ export async function applyWhatsappEvents(db: Db, orgId: string, events: Whatsap
           updated = await tx
             .update(m)
             .set({ status: event.status })
-            .where(and(scope.where, sql`${statusRank(m.status)} < ${statusRank(sql`${event.status}::text`)}`))
+            .where(
+              and(
+                scope.where,
+                sql`${statusRank(m.status)} < ${statusRank(sql`${event.status}::text`)}`,
+              ),
+            )
             .returning({ id: m.id });
         else if (event.type === 'edit')
           updated = await tx
@@ -291,14 +412,22 @@ export async function applyWhatsappEvents(db: Db, orgId: string, events: Whatsap
             .set({ body: event.body, editedAt: event.editedAt })
             .where(and(scope.where, sql`${m.deletedAt} is null`))
             .returning({ id: m.id });
-        else updated = await tx.update(m).set({ body: '', deletedAt: new Date() }).where(scope.where).returning({ id: m.id });
+        else
+          updated = await tx
+            .update(m)
+            .set({ body: '', deletedAt: new Date() })
+            .where(scope.where)
+            .returning({ id: m.id });
         if (updated.length) conversationIds.add(scope.conversationId);
       } else if (event.type === 'contact') {
         await tx
           .insert(schema.whatsappContacts)
           .values({ id: newId(), orgId, jid: event.jid, name: event.name })
           .onConflictDoUpdate({
-            target: [schema.whatsappContacts.orgId, schema.whatsappContacts.jid],
+            target: [
+              schema.whatsappContacts.orgId,
+              schema.whatsappContacts.jid,
+            ],
             set: { name: event.name, updatedAt: new Date() },
           });
         const changed = await tx
@@ -321,7 +450,11 @@ export async function applyWhatsappEvents(db: Db, orgId: string, events: Whatsap
             status: event.state,
             updatedAt: now,
             ...(event.state === 'connected'
-              ? { phoneJid: event.phoneJid, profileName: event.profileName, connectedAt: now }
+              ? {
+                  phoneJid: event.phoneJid,
+                  profileName: event.profileName,
+                  connectedAt: now,
+                }
               : event.state === 'disconnected'
                 ? { connectedAt: null }
                 : {}),
@@ -335,7 +468,11 @@ export async function applyWhatsappEvents(db: Db, orgId: string, events: Whatsap
   return { conversationIds: [...conversationIds], connectionChanged };
 }
 
-export async function listWhatsappConversations(db: Db, orgId: string, limit = 200) {
+export async function listWhatsappConversations(
+  db: Db,
+  orgId: string,
+  limit = 200,
+) {
   const c = schema.whatsappConversations;
   const rows = await db
     .select()
@@ -346,9 +483,16 @@ export async function listWhatsappConversations(db: Db, orgId: string, limit = 2
   return rows.map(conversationDTO);
 }
 
-export async function getWhatsappConversation(db: Db, orgId: string, conversationId: string) {
+export async function getWhatsappConversation(
+  db: Db,
+  orgId: string,
+  conversationId: string,
+) {
   const c = schema.whatsappConversations;
-  const [row] = await db.select().from(c).where(and(eq(c.orgId, orgId), eq(c.id, conversationId)));
+  const [row] = await db
+    .select()
+    .from(c)
+    .where(and(eq(c.orgId, orgId), eq(c.id, conversationId)));
   return row ? conversationDTO(row) : null;
 }
 
@@ -364,14 +508,24 @@ export async function listWhatsappMessages(
   const rows = await db
     .select()
     .from(m)
-    .where(and(eq(m.orgId, orgId), eq(m.conversationId, conversationId), options.before ? lt(m.sentAt, options.before) : undefined))
+    .where(
+      and(
+        eq(m.orgId, orgId),
+        eq(m.conversationId, conversationId),
+        options.before ? lt(m.sentAt, options.before) : undefined,
+      ),
+    )
     .orderBy(desc(m.sentAt), desc(m.createdAt))
     .limit(limit);
   return rows.reverse().map(messageDTO);
 }
 
 /** R9: zera as não lidas só aqui; nenhuma confirmação de leitura vai para o WhatsApp. */
-export async function markWhatsappConversationRead(db: Db, orgId: string, conversationId: string) {
+export async function markWhatsappConversationRead(
+  db: Db,
+  orgId: string,
+  conversationId: string,
+) {
   const c = schema.whatsappConversations;
   const rows = await db
     .update(c)
@@ -380,4 +534,3 @@ export async function markWhatsappConversationRead(db: Db, orgId: string, conver
     .returning({ id: c.id });
   return rows.length > 0;
 }
-

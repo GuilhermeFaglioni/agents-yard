@@ -4,6 +4,8 @@ import type {
   CostPeriod,
   CostReportDTO,
 } from '../costs/types';
+import { fetchWhatsappApi } from '../whatsapp/api';
+import type { WhatsappApi } from '../whatsapp/types';
 import type { BrowserDesktopDTO, ScreenSessionDTO } from '../screen/types';
 import type {
   AgentDmDTO,
@@ -629,6 +631,8 @@ export interface ChatApi {
   deleteFile(orgId: string, root: FileRoot, path: string): Promise<void>;
   /** Passo 12 · 14: custo dos agentes visíveis (opcional até o servidor entregar). 400 `invalid_range`. */
   costs?(orgId: string, period: CostPeriod): Promise<CostReportDTO>;
+  /** WhatsApp local (GUI-50): pareamento e conversas; só o dono do workspace. */
+  whatsapp?: WhatsappApi;
   /** Passo 12 · 14: orçamento mensal do agente; 403 `not_agent_owner`, 400 `invalid_budget`. */
   setAgentBudget?(
     orgId: string,
@@ -1268,7 +1272,9 @@ export const fetchApi: ChatApi = {
       `/api/orgs/${orgId}/files?${filesQuery(root, path)}`,
       send('DELETE'),
     );
-  },  costs: (orgId, period) =>
+  },
+  whatsapp: fetchWhatsappApi,
+  costs: (orgId, period) =>
     getJson(`/api/orgs/${orgId}/costs?period=${encodeURIComponent(period)}`),
   setAgentBudget: async (orgId, agentId, input) =>
     unwrap<BudgetSettingsDTO>(
