@@ -18,6 +18,7 @@ import { passo12myday } from './passo12myday';
 import { passo12onboarding } from './passo12onboarding';
 import { passo12palette } from './passo12palette';
 import { passo12timeline } from './passo12timeline';
+import { mcpServer } from './mcpServer';
 import { passo12presenca } from './passo12presenca';
 import { passo716 } from './passo716';
 
@@ -46,6 +47,7 @@ void i18n.init({
         ...passo12myday['pt-BR'],
         ...passo12palette['pt-BR'],
         ...passo12timeline['pt-BR'],
+        ...mcpServer['pt-BR'],
         ...passo12presenca['pt-BR'],
         ...passo9routines['pt-BR'],
         ...passo9timezone['pt-BR'],
@@ -345,6 +347,7 @@ void i18n.init({
         ...passo12myday['en-US'],
         ...passo12palette['en-US'],
         ...passo12timeline['en-US'],
+        ...mcpServer['en-US'],
         ...passo12presenca['en-US'],
         ...passo9routines['en-US'],
         ...passo9timezone['en-US'],
