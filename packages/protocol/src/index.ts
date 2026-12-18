@@ -9,6 +9,6 @@ export type BrainEvent =
       retryable: boolean;
     };
 export const PROTOCOL_VERSION = 11;
-export { parseSkillMarkdown } from './skill-markdown';
 export type { ParsedSkillMarkdown } from './skill-markdown';
+export { parseSkillMarkdown } from './skill-markdown';
 export * from './workflow';
