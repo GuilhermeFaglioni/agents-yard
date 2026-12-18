@@ -135,7 +135,9 @@ async function world() {
 describe('servidor MCP (GUI-46)', () => {
   it('A1: o token volta uma vez em claro e a listagem mostra só prefixo, nome e escopos', async () => {
     const w = await world();
-    const created = await w.createToken(w.owner.cookie, { name: 'Claude Code' });
+    const created = await w.createToken(w.owner.cookie, {
+      name: 'Claude Code',
+    });
     expect(created.token).toMatch(/^ay_pat_[A-Za-z0-9_-]{32,}$/);
     expect(created.accessToken.scopes).toEqual(['read', 'tasks:create']);
     expect(created.token.startsWith(created.accessToken.prefix)).toBe(true);
@@ -174,7 +176,9 @@ describe('servidor MCP (GUI-46)', () => {
     const revoked = await w.mcp(created.token, 'tools/list');
     expect(revoked.status).toBe(401);
     expect(revoked.headers.get('www-authenticate')).toContain('Bearer');
-    expect(((await revoked.json()) as { error: { message: string } }).error.message).toMatch(/revog|invál/i);
+    expect(
+      ((await revoked.json()) as { error: { message: string } }).error.message,
+    ).toMatch(/revog|invál/i);
   });
 
   it('A3: initialize e tools/list respondem com as sete ferramentas', async () => {
@@ -187,15 +191,25 @@ describe('servidor MCP (GUI-46)', () => {
     });
     expect(init.status).toBe(200);
     const initBody = (await init.json()) as {
-      result: { protocolVersion: string; capabilities: { tools?: object }; serverInfo: { name: string } };
+      result: {
+        protocolVersion: string;
+        capabilities: { tools?: object };
+        serverInfo: { name: string };
+      };
     };
     expect(initBody.result.protocolVersion).toBe('2025-06-18');
     expect(initBody.result.capabilities.tools).toBeDefined();
     expect(initBody.result.serverInfo.name).toBe('agents-yard');
     const notified = await w.app.request('/mcp', {
       method: 'POST',
-      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
+      headers: {
+        authorization: `Bearer ${token}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        method: 'notifications/initialized',
+      }),
     });
     expect(notified.status).toBe(202);
     const ping = await w.mcp(token, 'ping');
@@ -213,7 +227,8 @@ describe('servidor MCP (GUI-46)', () => {
       'list_tasks',
       'my_day',
     ]);
-    for (const tool of result.tools) expect(tool.inputSchema.type).toBe('object');
+    for (const tool of result.tools)
+      expect(tool.inputSchema.type).toBe('object');
   });
 
   it('A4: create_task cria a tarefa para um agente e get_task a mostra concluída', async () => {
@@ -228,14 +243,26 @@ describe('servidor MCP (GUI-46)', () => {
       agent: 'alfa',
     });
     expect(created.isError).toBeFalsy();
-    const task = (created.structuredContent as { task: { id: string; assigneeKind?: string } }).task;
-    const [row] = await w.db.select().from(schema.tasks).where(eq(schema.tasks.id, task.id));
+    const task = (
+      created.structuredContent as {
+        task: { id: string; assigneeKind?: string };
+      }
+    ).task;
+    const [row] = await w.db
+      .select()
+      .from(schema.tasks)
+      .where(eq(schema.tasks.id, task.id));
     expect(row?.title).toBe('Revisar o README');
     expect(row?.assigneeAgentId).toBe(w.agentId);
-    await w.db.update(schema.tasks).set({ status: 'done' }).where(eq(schema.tasks.id, task.id));
+    await w.db
+      .update(schema.tasks)
+      .set({ status: 'done' })
+      .where(eq(schema.tasks.id, task.id));
     const read = await w.call(token, 'get_task', { taskId: task.id });
     expect(read.isError).toBeFalsy();
-    expect((read.structuredContent as { task: { status: string } }).task.status).toBe('done');
+    expect(
+      (read.structuredContent as { task: { status: string } }).task.status,
+    ).toBe('done');
     const listed = await w.call(token, 'list_tasks', { status: 'done' });
     expect(listed.content[0]?.text).toContain('Revisar o README');
     const [used] = await w.db.select().from(schema.mcpAccessTokens);
@@ -244,7 +271,10 @@ describe('servidor MCP (GUI-46)', () => {
 
   it('A5: token só com read chamando create_task recebe o erro de escopo e nada é criado', async () => {
     const w = await world();
-    const { token } = await w.createToken(w.owner.cookie, { name: 'leitura', scopes: ['read'] });
+    const { token } = await w.createToken(w.owner.cookie, {
+      name: 'leitura',
+      scopes: ['read'],
+    });
     const result = await w.call(token, 'create_task', {
       title: 'Não deve existir',
       criteria: [],
@@ -260,7 +290,15 @@ describe('servidor MCP (GUI-46)', () => {
   it('A6: decide_approval exige approvals:decide e segue a regra da REST', async () => {
     const w = await world();
     const channelId = newId();
-    await w.db.insert(schema.channels).values({ id: channelId, orgId: w.orgId, name: 'geral' });
+    await w.db
+      .insert(schema.channels)
+      .values({ id: channelId, orgId: w.orgId, name: 'geral' });
+    await w.db.insert(schema.channelMembers).values({
+      id: newId(),
+      orgId: w.orgId,
+      channelId,
+      memberId: w.owner.memberId,
+    });
     const messageId = newId();
     await w.db.insert(schema.messages).values({
       id: messageId,
@@ -297,7 +335,10 @@ describe('servidor MCP (GUI-46)', () => {
       detail: 'Precisa de aprovação',
     });
     const plain = await w.createToken(w.owner.cookie, { name: 'padrão' });
-    const denied = await w.call(plain.token, 'decide_approval', { approvalId, decision: 'deny' });
+    const denied = await w.call(plain.token, 'decide_approval', {
+      approvalId,
+      decision: 'deny',
+    });
     expect(denied.isError).toBe(true);
     expect(denied.content[0]?.text).toContain('escopo "approvals:decide"');
 
@@ -305,7 +346,10 @@ describe('servidor MCP (GUI-46)', () => {
       name: 'membro',
       scopes: ['read', 'approvals:decide'],
     });
-    const forbidden = await w.call(memberToken.token, 'decide_approval', { approvalId, decision: 'deny' });
+    const forbidden = await w.call(memberToken.token, 'decide_approval', {
+      approvalId,
+      decision: 'deny',
+    });
     expect(forbidden.isError).toBe(true);
     expect(forbidden.content[0]?.text).toMatch(/403|404/);
 
@@ -315,9 +359,15 @@ describe('servidor MCP (GUI-46)', () => {
     });
     const pending = await w.call(ownerToken.token, 'list_pending_approvals');
     expect(pending.content[0]?.text).toContain('Ler um arquivo');
-    const decided = await w.call(ownerToken.token, 'decide_approval', { approvalId, decision: 'deny' });
+    const decided = await w.call(ownerToken.token, 'decide_approval', {
+      approvalId,
+      decision: 'deny',
+    });
     expect(decided.isError).toBeFalsy();
-    const [approval] = await w.db.select().from(schema.approvals).where(eq(schema.approvals.id, approvalId));
+    const [approval] = await w.db
+      .select()
+      .from(schema.approvals)
+      .where(eq(schema.approvals.id, approvalId));
     expect(approval?.status).toBe('denied');
   });
 
@@ -336,10 +386,15 @@ describe('servidor MCP (GUI-46)', () => {
     const list = await w.app.request(`/api/orgs/${w.orgId}/mcp-tokens`, {
       headers: { cookie: w.member.cookie },
     });
-    expect(((await list.json()) as { tokens: unknown[] }).tokens).toHaveLength(0);
+    expect(((await list.json()) as { tokens: unknown[] }).tokens).toHaveLength(
+      0,
+    );
     const revoke = await w.app.request(
       `/api/orgs/${w.orgId}/mcp-tokens/${created.accessToken.id}`,
-      { method: 'DELETE', headers: { cookie: w.member.cookie, origin: ORIGIN } },
+      {
+        method: 'DELETE',
+        headers: { cookie: w.member.cookie, origin: ORIGIN },
+      },
     );
     expect(revoke.status).toBe(404);
     const still = await w.mcp(created.token, 'ping');
@@ -349,7 +404,9 @@ describe('servidor MCP (GUI-46)', () => {
   it('A9: Origin não confiável no /mcp devolve 403', async () => {
     const w = await world();
     const { token } = await w.createToken(w.owner.cookie, { name: 'cli' });
-    const response = await w.mcp(token, 'ping', undefined, { origin: 'https://evil.example' });
+    const response = await w.mcp(token, 'ping', undefined, {
+      origin: 'https://evil.example',
+    });
     expect(response.status).toBe(403);
     const trusted = await w.mcp(token, 'ping', undefined, { origin: ORIGIN });
     expect(trusted.status).toBe(200);
@@ -359,7 +416,9 @@ describe('servidor MCP (GUI-46)', () => {
     const w = await world();
     const { token } = await w.createToken(w.member.cookie, { name: 'membro' });
     expect((await w.mcp(token, 'ping')).status).toBe(200);
-    await w.db.delete(schema.members).where(eq(schema.members.id, w.member.memberId));
+    await w.db
+      .delete(schema.members)
+      .where(eq(schema.members.id, w.member.memberId));
     expect((await w.mcp(token, 'ping')).status).toBe(401);
   });
 });
