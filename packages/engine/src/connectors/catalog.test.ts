@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'bun:test';
-import { connectorCatalog } from './catalog';
+import {
+  type ConnectorCategory,
+  connectorCatalog,
+  connectorCategories,
+  presetSetup,
+} from './catalog';
 
 describe('connector catalog', () => {
   it('provides typed localized public presets with stable unique keys', () => {
@@ -59,5 +64,76 @@ describe('connector catalog', () => {
         fly.envFields.find((field) => field.name === 'FLY_API_TOKEN')?.optional,
       ).toBe(true);
     }
+  });
+});
+
+describe('connector catalog by category (passo 12 · 18)', () => {
+  const byCategory = (category: ConnectorCategory) =>
+    connectorCatalog.filter((entry) => entry.category === category);
+
+  it('A1: every preset has a known category and source', () => {
+    for (const entry of connectorCatalog) {
+      expect(connectorCategories).toContain(entry.category);
+      expect(['official', 'community']).toContain(entry.source);
+      expect(entry.description['pt-BR']).toBeTruthy();
+      expect(entry.description['en-US']).toBeTruthy();
+    }
+  });
+
+  it('A2: covers every category, with at least 3 in the ones the owner asked for', () => {
+    for (const category of connectorCategories)
+      expect(byCategory(category).length).toBeGreaterThan(0);
+    for (const category of [
+      'productivity',
+      'development',
+      'calendar',
+      'health',
+      'communication',
+    ] as const)
+      expect(byCategory(category).length).toBeGreaterThanOrEqual(3);
+    expect(connectorCatalog.length).toBeGreaterThanOrEqual(45);
+  });
+
+  it('A3: endpoints are https without secrets in the query, stdio uses npx/uvx', () => {
+    for (const entry of connectorCatalog) {
+      if (entry.kind !== 'mcp') continue;
+      if (entry.transport === 'http') {
+        expect(entry.url?.startsWith('https://')).toBe(true);
+        expect(entry.url).not.toMatch(/[?&](key|token|api_?key)/i);
+      } else {
+        expect(['npx', 'uvx']).toContain(entry.command ?? '');
+        for (const arg of entry.args ?? [])
+          for (const field of entry.secretFields)
+            expect(arg).not.toContain(field.name);
+      }
+      if (entry.source === 'community') expect(entry.oauthApp).toBeFalsy();
+    }
+  });
+
+  it('A4: presetSetup tells what each preset still needs', () => {
+    const setup = (key: string) => {
+      const entry = connectorCatalog.find((item) => item.key === key);
+      if (!entry) throw new Error(`missing ${key}`);
+      return presetSetup(entry);
+    };
+    expect(setup('linear-mcp')).toBe('ready'); // OAuth com registro dinâmico
+    expect(setup('deepwiki-mcp')).toBe('ready'); // sem autenticação
+    expect(setup('context7-mcp')).toBe('ready'); // chave opcional
+    expect(setup('hevy-mcp')).toBe('credentials');
+    expect(setup('brave-search-mcp')).toBe('credentials');
+    expect(setup('google-calendar-mcp')).toBe('oauth-app');
+    expect(setup('slack-mcp')).toBe('oauth-app');
+    expect(setup('garmin-mcp')).toBe('local-login');
+    expect(setup('figma-mcp')).toBe('restricted');
+    expect(setup('gh')).toBe('ready'); // login na máquina
+    expect(setup('supabase')).toBe('credentials');
+    for (const entry of connectorCatalog)
+      if (presetSetup(entry) !== 'ready')
+        expect(entry.setupNote?.['pt-BR'] ?? 'campos').toBeTruthy();
+    const google = connectorCatalog.find(
+      (entry) => entry.key === 'google-calendar-mcp',
+    );
+    if (google?.kind === 'mcp')
+      expect(google.oauthScopes?.length).toBeGreaterThan(0);
   });
 });
