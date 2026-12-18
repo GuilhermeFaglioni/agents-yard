@@ -54,16 +54,14 @@ async function fixture() {
     { id: newId(), orgId, userId: owner.user.id, role: 'owner' },
     { id: newId(), orgId, userId: member.user.id, role: 'member' },
   ]);
-  await db
-    .insert(schema.agents)
-    .values({
-      id: agentId,
-      orgId,
-      name: 'Yardie',
-      handle: 'yardie',
-      instructions: 'help',
-      brain: 'claude_code',
-    });
+  await db.insert(schema.agents).values({
+    id: agentId,
+    orgId,
+    name: 'Yardie',
+    handle: 'yardie',
+    instructions: 'help',
+    brain: 'claude_code',
+  });
   const call = (
     who: 'owner' | 'member',
     method: string,

@@ -508,3 +508,25 @@ os prints; decidir com o dono quando a `claude/eager-tesla-ab5qmm` vai para a `m
 
 Próxima: issues para zerar o lint, para os glifos restantes (`☀`, `✓`, `⌕`) e para os testes de banco que
 estouram 5 s no CI; decidir com o dono quando a `claude/eager-tesla-ab5qmm` vai para a `main`.
+
+## Frente de workflows (GUI-43: GUI-49 → GUI-51 → GUI-60 → GUI-52), iniciada 18/12/2026
+Pedido do dono: implementar as issues do Linear do roteiro (doc do roteiro ligado na GUI-43). Cada issue com
+branch, testes, PR em rascunho contra `claude/eager-tesla-ab5qmm`, link no Linear, In Progress/In Review, sem merge.
+Outras frentes em paralelo na mesma base: WhatsApp (GUI-50+), orçamento (GUI-45), CI/lint/ícones (GUI-40/41/42).
+
+GUI-49 (motor durável), branch `claude/project-thread-9sdp29`:
+- Spec `docs/specs/workflows/01-motor-duravel.md` (A1–A12).
+- Definição e linguagem de expressões fechada (sem eval) em `packages/protocol/src/workflow.ts`.
+- Tabelas `workflows`, `workflow_versions`, `workflow_runs`, `workflow_run_steps` e coluna
+  `tasks.workflow_step_id` na migração `0048_workflows.sql` (escrita à mão, sem snapshot). Risco: outra frente
+  pode criar outra 0048; quem integrar por último renumera.
+- Motor em `packages/engine/src/workflows.ts`: passos por compare-and-set com `dedupe_key` único; job
+  `workflow.step` só acorda o passo; o tick de manutenção (`processWorkflowTimers`, chamado em
+  `maintenanceTick`) reenfileira passos parados, acorda esperas vencidas, fecha passos de agente cuja tarefa
+  terminou e dispara gatilhos de horário. O nó de agente cria tarefa com `originKind 'workflow'` e
+  `workflowStepId` único (não duplica tarefa após queda).
+- Rotas em `apps/server/src/workflow-routes.ts` (registradas no fim de `createApp`): leitura para membros,
+  escrita só owner. Erro de definição devolve 400 `invalid_workflow` com `details`.
+- Fora desta fatia: editor (GUI-51), gatilhos webhook e app_event (GUI-51), nós avançados e workflow de
+  erro (GUI-52), realtime.
+- Próxima: GUI-51 (editor em lista e rotinas migradas), depois GUI-60 (canvas) e GUI-52.
