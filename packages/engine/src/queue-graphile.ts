@@ -35,9 +35,12 @@ export function graphileTaskList(engine: EngineTaskHandler): TaskList {
       const runId = (payload as { runId: string }).runId;
       await engine.executeRun(runId);
     },
-    'maintenance.tick': async () => { await engine.maintenanceTick?.(); },
+    'maintenance.tick': async () => {
+      await engine.maintenanceTick?.();
+    },
     'webhook.dispatch': async (payload) => {
-      if (!engine.dispatchWebhookDelivery) throw new Error('Webhook dispatcher is unavailable');
+      if (!engine.dispatchWebhookDelivery)
+        throw new Error('Webhook dispatcher is unavailable');
       await engine.dispatchWebhookDelivery(payload as WebhookDispatchPayload);
     },
     'task.follow_up.checkup': async (payload) => {

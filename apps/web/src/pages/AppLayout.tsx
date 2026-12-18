@@ -123,8 +123,7 @@ function Layout() {
   // Passo 12 · 14: contador de alertas de orçamento na lateral (mesmo cache da página de custos).
   const costs = useQuery({
     queryKey: costsKey(orgId, 'month'),
-    queryFn: () =>
-      (api.costs as NonNullable<typeof api.costs>)(orgId, 'month'),
+    queryFn: () => (api.costs as NonNullable<typeof api.costs>)(orgId, 'month'),
     enabled: !!org && !!api.costs,
     refetchInterval: COSTS_REFRESH_MS,
     staleTime: 30_000,

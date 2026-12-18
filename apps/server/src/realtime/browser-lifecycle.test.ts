@@ -78,7 +78,9 @@ describe('ciclo de vida do socket do navegador', () => {
     });
     const orgId = newId();
     const memberId = newId();
-    await db.insert(schema.organizations).values({ id: orgId, name: 'Org', slug: orgId });
+    await db
+      .insert(schema.organizations)
+      .values({ id: orgId, name: 'Org', slug: orgId });
     await db.insert(schema.members).values({
       id: memberId,
       orgId,
@@ -88,8 +90,12 @@ describe('ciclo de vida do socket do navegador', () => {
 
     let authStarted!: () => void;
     let releaseAuth!: () => void;
-    const started = new Promise<void>((resolve) => { authStarted = resolve; });
-    const gate = new Promise<void>((resolve) => { releaseAuth = resolve; });
+    const started = new Promise<void>((resolve) => {
+      authStarted = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      releaseAuth = resolve;
+    });
     const subscribed: Array<{ runId: string; memberId: string }> = [];
     const socket = fakeSocket();
     const rt = createBrowserRealtime({
@@ -119,8 +125,14 @@ describe('ciclo de vida do socket do navegador', () => {
       new Request(`http://localhost/api/ws?orgId=${orgId}`),
     );
     await started;
-    await rt.message(socket, JSON.stringify({ type: 'screen.subscribe', runId: 'r1' }));
-    await rt.message(socket, JSON.stringify({ type: 'screen.subscribe', runId: 'x'.repeat(257) }));
+    await rt.message(
+      socket,
+      JSON.stringify({ type: 'screen.subscribe', runId: 'r1' }),
+    );
+    await rt.message(
+      socket,
+      JSON.stringify({ type: 'screen.subscribe', runId: 'x'.repeat(257) }),
+    );
     releaseAuth();
     await opening;
 
@@ -140,11 +152,17 @@ describe('ciclo de vida do socket do navegador', () => {
       engine: {} as never,
       eventBus,
       screen: {
-        invalidateOrganization: async (orgId: string) => { invalidated.push(orgId); },
+        invalidateOrganization: async (orgId: string) => {
+          invalidated.push(orgId);
+        },
       } as never,
     });
     await rt.ready;
-    await eventBus.publish({ type: 'channel.members', orgId: 'o1', channelId: 'c1' });
+    await eventBus.publish({
+      type: 'channel.members',
+      orgId: 'o1',
+      channelId: 'c1',
+    });
     expect(invalidated).toEqual(['o1']);
     await rt.closeAll();
   });

@@ -97,14 +97,12 @@ it('A8: recall aparece nas ferramentas e devolve só o canal da run, sem histór
     await f.db
       .insert(schema.channels)
       .values({ id: elsewhere, orgId: f.orgId, name: 'diretoria' });
-    await f.db
-      .insert(schema.channelMembers)
-      .values({
-        id: newId(),
-        orgId: f.orgId,
-        channelId: elsewhere,
-        agentId: f.yardieId,
-      });
+    await f.db.insert(schema.channelMembers).values({
+      id: newId(),
+      orgId: f.orgId,
+      channelId: elsewhere,
+      agentId: f.yardieId,
+    });
     await message(
       f,
       'Campanha de inverno: orçamento sigiloso de 2 milhões',

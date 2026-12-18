@@ -494,17 +494,15 @@ describe('Meu dia (GUI-28)', () => {
     const blockedAgent = w.agentA;
     const db = w.db;
     const calmId = newId();
-    await db
-      .insert(schema.agents)
-      .values({
-        id: calmId,
-        orgId: w.orgId,
-        name: 'CALMO',
-        handle: 'calmo',
-        instructions: 'x',
-        brain: 'claude_code',
-        ownerMemberId: w.a.memberId,
-      });
+    await db.insert(schema.agents).values({
+      id: calmId,
+      orgId: w.orgId,
+      name: 'CALMO',
+      handle: 'calmo',
+      instructions: 'x',
+      brain: 'claude_code',
+      ownerMemberId: w.a.memberId,
+    });
     const onTrack = await w.goal(calmId, 'Em dia', {
       progress: 10,
       updatedAt: new Date(now - HOUR),

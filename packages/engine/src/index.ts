@@ -22,11 +22,7 @@ import { loadMessage, loadRun } from './dto';
 import { createRunHandlers } from './execute-run';
 import { createPostMessage } from './post-message';
 import type { Tx } from './queue';
-import {
-  deleteRecordById,
-  listCollections,
-  listRecords,
-} from './records';
+import { deleteRecordById, listCollections, listRecords } from './records';
 import type { WebhookDispatchPayload } from './routines';
 import {
   createRoutine,
@@ -71,13 +67,7 @@ import type { EngineDeps } from './types';
 
 export function createEngine(deps: EngineDeps) {
   const postMessage = createPostMessage(deps);
-  const {
-    executeRun,
-    recoverStaleRuns,
-    cancelRun,
-    cancelTaskRuns,
-    retryRun,
-  } =
+  const { executeRun, recoverStaleRuns, cancelRun, cancelTaskRuns, retryRun } =
     createRunHandlers(deps);
   const taskDeps: EngineDeps = { ...deps, cancelTaskRuns };
   return {

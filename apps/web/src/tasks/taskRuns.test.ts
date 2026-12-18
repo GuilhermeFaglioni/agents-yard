@@ -101,7 +101,13 @@ describe('notification de tarefa', () => {
   const notify = (n: unknown) => seen.push(n);
   it('notificações de tarefa viram aviso; dm é ignorada', () => {
     seen.length = 0;
-    for (const kind of ['task_done', 'task_blocked', 'task_cancelled', 'task_due', 'task_overdue'] as const)
+    for (const kind of [
+      'task_done',
+      'task_blocked',
+      'task_cancelled',
+      'task_due',
+      'task_overdue',
+    ] as const)
       expect(
         applyTaskNotification({
           event: {

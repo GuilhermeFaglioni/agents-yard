@@ -22,9 +22,17 @@ describe('GUI-29 · agent.goal.updated em tempo real', () => {
     const qc = new QueryClient();
     qc.setQueryData(agentGoalsKey('o1', 'a3'), []);
     qc.setQueryData(agentGoalsKey('o1', 'a4'), []);
-    applyGoalEvent(qc, 'o1', { type: 'agent.goal.updated', agentId: 'a3', goalId: 'g1' });
-    expect(qc.getQueryState(agentGoalsKey('o1', 'a3'))?.isInvalidated).toBe(true);
-    expect(qc.getQueryState(agentGoalsKey('o1', 'a4'))?.isInvalidated).toBe(false);
+    applyGoalEvent(qc, 'o1', {
+      type: 'agent.goal.updated',
+      agentId: 'a3',
+      goalId: 'g1',
+    });
+    expect(qc.getQueryState(agentGoalsKey('o1', 'a3'))?.isInvalidated).toBe(
+      true,
+    );
+    expect(qc.getQueryState(agentGoalsKey('o1', 'a4'))?.isInvalidated).toBe(
+      false,
+    );
   });
 
   it('A7: o evento de objetivo não é evento de time', () => {
@@ -40,8 +48,12 @@ describe('GUI-29 · agent.goal.updated em tempo real', () => {
       },
     };
     const api = createFakeChat().api as ChatApi;
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const agent = (await api.agents('o1')).find((a) => a.id === 'a3') as AgentDTO;
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const agent = (await api.agents('o1')).find(
+      (a) => a.id === 'a3',
+    ) as AgentDTO;
     // biome-ignore lint/correctness/noComponentHookFactories: componente de teste com o hook de realtime
     const Live = () => {
       useTeamRealtime(realtime, 'o1');
@@ -53,9 +65,15 @@ describe('GUI-29 · agent.goal.updated em tempo real', () => {
       </Harness>,
     );
     await screen.findByText('Zerar a fila de revisão de PRs.');
-    const goal = await api.createGoal('o1', 'a3', 'Objetivo vindo de outra aba.');
+    const goal = await api.createGoal(
+      'o1',
+      'a3',
+      'Objetivo vindo de outra aba.',
+    );
     expect(screen.queryByText('Objetivo vindo de outra aba.')).toBeNull();
     act(() => handlers?.onEvent(goalEvent('a3', goal.id)));
-    expect(await screen.findByText('Objetivo vindo de outra aba.')).toBeTruthy();
+    expect(
+      await screen.findByText('Objetivo vindo de outra aba.'),
+    ).toBeTruthy();
   });
 });

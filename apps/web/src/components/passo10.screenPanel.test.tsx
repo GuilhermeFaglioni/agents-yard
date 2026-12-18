@@ -1,5 +1,13 @@
 import '../testDom';
-import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  mock,
+  spyOn,
+} from 'bun:test';
 import { ApiError, type ChatApi } from '../chat/api';
 import { createFakeChat } from '../chat/fakes';
 import { createFakeScreenRealtime } from '../screen/fakeScreen';
@@ -70,7 +78,9 @@ const live = () => screen.findByAltText(T('scrLiveAlt', { name: 'Renato' }));
 describe('A36 · painel Tela', () => {
   it('A36: carrega as sessões e liga o canal screen:<runId>; sem quadro mostra "carregando"', async () => {
     const { kit, api } = mount([browser]);
-    expect(await screen.findByRole('status', { name: T('scrWaitingFrame') })).toBeTruthy();
+    expect(
+      await screen.findByRole('status', { name: T('scrWaitingFrame') }),
+    ).toBeTruthy();
     expect(api.runScreen).toHaveBeenCalledWith('o1', 'r1');
     expect(kit.conns.length).toBe(1);
     expect(kit.conns[0]?.runId).toBe('r1');
@@ -87,18 +97,27 @@ describe('A36 · painel Tela', () => {
   it('A36: segmentado Navegador|Desktop só com as duas sessões; trocar mostra o outro quadro', async () => {
     const { kit } = mount([browser, desktop]);
     const tabs = await screen.findByRole('tablist', { name: T('scrKinds') });
-    expect(within(tabs).getAllByRole('tab').map((x) => x.textContent)).toEqual([
-      T('scrKindBrowser'),
-      T('scrKindDesktop'),
-    ]);
+    expect(
+      within(tabs)
+        .getAllByRole('tab')
+        .map((x) => x.textContent),
+    ).toEqual([T('scrKindBrowser'), T('scrKindDesktop')]);
     act(() => {
       kit.conns[0]?.frame({ sessionKind: 'browser', data: 'QUJD' });
       kit.conns[0]?.frame({ sessionKind: 'desktop', data: 'REVT' });
     });
     expect(((await live()) as HTMLImageElement).src).toContain('QUJD');
-    fireEvent.click(within(tabs).getByRole('tab', { name: T('scrKindDesktop') }));
+    fireEvent.click(
+      within(tabs).getByRole('tab', { name: T('scrKindDesktop') }),
+    );
     await waitFor(() =>
-      expect(((screen.getByAltText(T('scrLiveAlt', { name: 'Renato' })) as HTMLImageElement).src)).toContain('REVT'),
+      expect(
+        (
+          screen.getByAltText(
+            T('scrLiveAlt', { name: 'Renato' }),
+          ) as HTMLImageElement
+        ).src,
+      ).toContain('REVT'),
     );
   });
 
@@ -121,7 +140,10 @@ describe('A36 · painel Tela', () => {
     mount([browser], {
       canControl: true,
       api: {
-        runScreen: mock(async () => ({ canControl: false, sessions: [browser] })),
+        runScreen: mock(async () => ({
+          canControl: false,
+          sessions: [browser],
+        })),
       },
     });
     await screen.findByRole('status', { name: T('scrWaitingFrame') });
@@ -139,7 +161,9 @@ describe('A36 · painel Tela', () => {
         action: 'take',
       }),
     );
-    expect(await screen.findByRole('button', { name: T('scrRelease') })).toBeTruthy();
+    expect(
+      await screen.findByRole('button', { name: T('scrRelease') }),
+    ).toBeTruthy();
     // ao assumir abre a tela cheia: o rodapé traz a dica; o painel embutido traz a completa
     expect(screen.getByText(T('scrFootBrowser'))).toBeTruthy();
     act(() => kit.conns[0]?.frame({ sessionKind: 'browser' }));
@@ -156,7 +180,12 @@ describe('A36 · painel Tela', () => {
     fireEvent.wheel(viewport, { deltaX: 0, deltaY: 120 });
     const sent = kit.conns[0]?.inputs ?? [];
     expect(sent.every((x) => x.sessionId === 's-b')).toBe(true);
-    expect(sent.map((x) => x.input.kind)).toEqual(['mouse', 'text', 'key', 'scroll']);
+    expect(sent.map((x) => x.input.kind)).toEqual([
+      'mouse',
+      'text',
+      'key',
+      'scroll',
+    ]);
     expect(sent[0]?.input).toMatchObject({ x: 512, y: 320, button: 'left' });
     expect(sent[1]?.input).toMatchObject({ text: 'a' });
     expect(sent[2]?.input).toMatchObject({ key: 'enter' });
@@ -174,8 +203,11 @@ describe('A36 · painel Tela', () => {
     fireEvent.click(await screen.findByRole('button', { name: T('scrTake') }));
     await screen.findByRole('button', { name: T('scrRelease') });
     act(() => kit.conns[0]?.frame({ sessionKind: 'browser' }));
-    const viewport = (await live()).closest('[data-control="mine"]') as HTMLElement;
-    for (const ch of 'senha-secreta-123') fireEvent.keyDown(viewport, { key: ch });
+    const viewport = (await live()).closest(
+      '[data-control="mine"]',
+    ) as HTMLElement;
+    for (const ch of 'senha-secreta-123')
+      fireEvent.keyDown(viewport, { key: ch });
     expect(document.body.textContent).not.toContain('senha-secreta');
     for (const spy of logs)
       expect(JSON.stringify(spy.mock.calls)).not.toContain('senha');
@@ -185,7 +217,9 @@ describe('A36 · painel Tela', () => {
   it('A36: ao assumir, a tela abre ampliada com Devolver e Parar; minimizar não devolve o controle', async () => {
     const { kit, api } = mount([browser]);
     fireEvent.click(await screen.findByRole('button', { name: T('scrTake') }));
-    const release = await screen.findByRole('button', { name: T('scrRelease') });
+    const release = await screen.findByRole('button', {
+      name: T('scrRelease'),
+    });
     const section = release.closest('section') as HTMLElement;
     expect(section.classList.contains('full')).toBe(true);
     expect(screen.getByRole('button', { name: T('scrStop') })).toBeTruthy();
@@ -203,14 +237,18 @@ describe('A36 · painel Tela', () => {
   it('A36: Devolver ao agente libera e volta o botão Assumir', async () => {
     const { api } = mount([browser]);
     fireEvent.click(await screen.findByRole('button', { name: T('scrTake') }));
-    fireEvent.click(await screen.findByRole('button', { name: T('scrRelease') }));
+    fireEvent.click(
+      await screen.findByRole('button', { name: T('scrRelease') }),
+    );
     await waitFor(() =>
       expect(api.screenControl).toHaveBeenLastCalledWith('o1', 'r1', {
         sessionId: 's-b',
         action: 'release',
       }),
     );
-    expect(await screen.findByRole('button', { name: T('scrTake') })).toBeTruthy();
+    expect(
+      await screen.findByRole('button', { name: T('scrTake') }),
+    ).toBeTruthy();
   });
 
   it('A36: 409 screen_control_taken mostra quem controla', async () => {
@@ -237,7 +275,9 @@ describe('A36 · painel Tela', () => {
       },
     });
     fireEvent.click(await screen.findByRole('button', { name: T('scrTake') }));
-    expect((await screen.findByRole('alert')).textContent).toContain(T('scrErr_forbidden'));
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      T('scrErr_forbidden'),
+    );
   });
 
   it('A36: perder o WS por mais que o prazo devolve o controle automaticamente', async () => {
@@ -248,7 +288,9 @@ describe('A36 · painel Tela', () => {
     expect(
       await screen.findByText(T('scrAutoReleased', { name: 'Renato' })),
     ).toBeTruthy();
-    expect(await screen.findByRole('button', { name: T('scrTake') })).toBeTruthy();
+    expect(
+      await screen.findByRole('button', { name: T('scrTake') }),
+    ).toBeTruthy();
   });
 
   it('A36: o evento control.changed com auto:true também devolve', async () => {
@@ -264,7 +306,9 @@ describe('A36 · painel Tela', () => {
         auto: true,
       } as never),
     );
-    expect(await screen.findByText(T('scrAutoReleased', { name: 'Renato' }))).toBeTruthy();
+    expect(
+      await screen.findByText(T('scrAutoReleased', { name: 'Renato' })),
+    ).toBeTruthy();
   });
 
   it('A36: Parar chama a API e usa o estilo de perigo', async () => {
@@ -273,7 +317,9 @@ describe('A36 · painel Tela', () => {
     expect(stop.className).toContain('danger');
     fireEvent.click(stop);
     await waitFor(() =>
-      expect(api.screenStop).toHaveBeenCalledWith('o1', 'r1', { sessionId: 's-b' }),
+      expect(api.screenStop).toHaveBeenCalledWith('o1', 'r1', {
+        sessionId: 's-b',
+      }),
     );
   });
 
@@ -307,7 +353,10 @@ describe('A36 · falha ao ligar o canal da tela', () => {
 describe('A37 · pedido de ajuda', () => {
   const help = {
     ...browser,
-    helpRequested: { motivo: 'Preciso que você entre na conta.', at: '2026-12-01T11:59:00.000Z' },
+    helpRequested: {
+      motivo: 'Preciso que você entre na conta.',
+      at: '2026-12-01T11:59:00.000Z',
+    },
   };
 
   it('A37: banner com o nome do agente, motivo rotulado e Assumir controle', async () => {
@@ -316,11 +365,21 @@ describe('A37 · pedido de ajuda', () => {
     expect(alert.textContent).toContain(T('scrHelpTitle', { name: 'Renato' }));
     expect(alert.textContent).toContain(T('scrUntrusted'));
     expect(alert.textContent).toContain('Preciso que você entre na conta.');
-    expect(within(alert).getByRole('button', { name: T('scrTake') })).toBeTruthy();
+    expect(
+      within(alert).getByRole('button', { name: T('scrTake') }),
+    ).toBeTruthy();
   });
 
   it('A37: motivo é texto puro (sem HTML interpretado)', async () => {
-    mount([{ ...help, helpRequested: { motivo: '<img src=x onerror=alert(1)>', at: help.helpRequested.at } }]);
+    mount([
+      {
+        ...help,
+        helpRequested: {
+          motivo: '<img src=x onerror=alert(1)>',
+          at: help.helpRequested.at,
+        },
+      },
+    ]);
     const alert = await screen.findByRole('alert');
     expect(alert.querySelector('img')).toBeNull();
     expect(alert.textContent).toContain('<img src=x');
@@ -345,7 +404,9 @@ describe('A37 · pedido de ajuda', () => {
         at: '2026-12-01T12:00:00.000Z',
       } as never),
     );
-    expect((await screen.findByRole('alert')).textContent).toContain('Resolva o captcha');
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      'Resolva o captcha',
+    );
     act(() =>
       kit.emit({
         type: 'browser.help.resolved',
@@ -360,14 +421,18 @@ describe('A37 · pedido de ajuda', () => {
   it('A37/A40: execução falhada com help_timeout mostra "pedido expirou"', async () => {
     mount([browser], { runFailedCode: 'help_timeout' });
     const alert = await screen.findByRole('alert');
-    expect(alert.textContent).toContain(T('scrHelpTimeoutTitle', { name: 'Renato' }));
+    expect(alert.textContent).toContain(
+      T('scrHelpTimeoutTitle', { name: 'Renato' }),
+    );
     expect(alert.textContent).toContain('help_timeout');
   });
 
   it('A37: assumir pelo banner chama a mesma API de controle', async () => {
     const { api } = mount([help]);
     fireEvent.click(
-      within(await screen.findByRole('alert')).getByRole('button', { name: T('scrTake') }),
+      within(await screen.findByRole('alert')).getByRole('button', {
+        name: T('scrTake'),
+      }),
     );
     await waitFor(() => expect(api.screenControl).toHaveBeenCalled());
   });
@@ -395,7 +460,9 @@ describe('A40 · estados do painel', () => {
       }),
     );
     expect(await screen.findByText(T('scrSensitive'))).toBeTruthy();
-    expect(screen.queryByAltText(T('scrLiveAlt', { name: 'Renato' }))).toBeNull();
+    expect(
+      screen.queryByAltText(T('scrLiveAlt', { name: 'Renato' })),
+    ).toBeNull();
   });
 
   it('A40: sessão de desktop com ≤ 60 s mostra "expirando"', async () => {
@@ -415,7 +482,9 @@ describe('A40 · estados do painel', () => {
         endReason: 'expired',
       } as never),
     );
-    expect(await screen.findByText(T('scrExpired', { name: 'Renato' }))).toBeTruthy();
+    expect(
+      await screen.findByText(T('scrExpired', { name: 'Renato' })),
+    ).toBeTruthy();
   });
 
   it('A40: permissions_revoked mostra alerta com "Como conceder"', async () => {
@@ -430,7 +499,9 @@ describe('A40 · estados do painel', () => {
         endReason: 'permissions_revoked',
       } as never),
     );
-    expect((await screen.findByRole('alert')).textContent).toContain(T('scrPermRevoked'));
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      T('scrPermRevoked'),
+    );
   });
 
   it('A40: sessão que termina some e volta ao estado "sem sessão"', async () => {
@@ -459,7 +530,9 @@ describe('A40 · estados do painel', () => {
         sessionId: 's-b',
       } as never),
     );
-    expect(await screen.findByRole('status', { name: T('scrWaitingFrame') })).toBeTruthy();
+    expect(
+      await screen.findByRole('status', { name: T('scrWaitingFrame') }),
+    ).toBeTruthy();
   });
 
   it('A40: evento de outra execução é ignorado', async () => {
@@ -473,6 +546,8 @@ describe('A40 · estados do painel', () => {
         sessionId: 'x',
       } as never),
     );
-    expect(screen.queryByRole('status', { name: T('scrWaitingFrame') })).toBeNull();
+    expect(
+      screen.queryByRole('status', { name: T('scrWaitingFrame') }),
+    ).toBeNull();
   });
 });

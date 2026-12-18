@@ -235,12 +235,22 @@ export type RunLogTurnDTO = {
   attempt: number;
   endedAt: string | null;
   text: string;
-  tools: { name: string; input: string; ok: boolean | null; output: string | null }[];
+  tools: {
+    name: string;
+    input: string;
+    ok: boolean | null;
+    output: string | null;
+  }[];
 };
 export type RunLogDTO = {
   errorCode: string | null;
   errorMessage: string | null;
-  steps: { seq: number; code: string | null; message: string | null; retryable: boolean }[];
+  steps: {
+    seq: number;
+    code: string | null;
+    message: string | null;
+    retryable: boolean;
+  }[];
   transcript?: RunLogTurnDTO[];
 };
 
@@ -595,7 +605,10 @@ export interface ChatApi {
   /** 403 `forbidden`; 409 `task_closed`. */
   cancelTask(orgId: string, taskId: string): Promise<TaskDTO>;
   /** Passo 12 · 04: reexecuta a run falha do canal (mesma mensagem de origem). */
-  retryRun(orgId: string, runId: string): Promise<{ run: { id: string; status: string } }>;
+  retryRun(
+    orgId: string,
+    runId: string,
+  ): Promise<{ run: { id: string; status: string } }>;
   /** Passo 12 · 04: erro da run falha e os passos de erro persistidos. */
   runLog(orgId: string, runId: string): Promise<RunLogDTO>;
   /** Passo 12 · 13: o que precisa da pessoa; `team` só para owner (403 `not_owner`). */
@@ -1268,7 +1281,8 @@ export const fetchApi: ChatApi = {
       `/api/orgs/${orgId}/files?${filesQuery(root, path)}`,
       send('DELETE'),
     );
-  },  costs: (orgId, period) =>
+  },
+  costs: (orgId, period) =>
     getJson(`/api/orgs/${orgId}/costs?period=${encodeURIComponent(period)}`),
   setAgentBudget: async (orgId, agentId, input) =>
     unwrap<BudgetSettingsDTO>(

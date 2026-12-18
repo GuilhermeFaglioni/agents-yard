@@ -583,9 +583,9 @@ export function registerScreenRoutes(
             ? 409
             : error.code === 'screen_runner_unavailable'
               ? 503
-            : error.code === 'screen_not_found'
-              ? 404
-              : 400;
+              : error.code === 'screen_not_found'
+                ? 404
+                : 400;
       throw new HttpError(status, error.code, error.code);
     }
     throw error;

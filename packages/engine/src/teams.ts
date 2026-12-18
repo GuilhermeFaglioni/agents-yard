@@ -37,19 +37,38 @@ function validate(input: TeamInput | TeamPatch, creating = false) {
       'invalid_body',
       'Team description must be at most 280 characters',
     );
-  if (creating && 'kind' in input && input.kind !== undefined && !['general', 'dev'].includes(input.kind))
+  if (
+    creating &&
+    'kind' in input &&
+    input.kind !== undefined &&
+    !['general', 'dev'].includes(input.kind)
+  )
     throw new TeamError(400, 'invalid_body', 'Invalid team kind');
   if (!creating && 'kind' in input)
     throw new TeamError(400, 'invalid_body', 'Team kind is immutable');
-  if (input.envInstructions !== undefined && input.envInstructions.length > 8000)
-    throw new TeamError(400, 'invalid_body', 'Environment instructions are too long');
+  if (
+    input.envInstructions !== undefined &&
+    input.envInstructions.length > 8000
+  )
+    throw new TeamError(
+      400,
+      'invalid_body',
+      'Environment instructions are too long',
+    );
   if (input.repoUrl !== undefined && input.repoUrl !== null) {
     try {
       const parsed = new URL(input.repoUrl);
-      const sshUserAllowed = parsed.protocol === 'ssh:' && parsed.username === 'git';
-      if (!['http:', 'https:', 'ssh:', 'git:'].includes(parsed.protocol) || parsed.password || (parsed.username && !sshUserAllowed)) throw new Error();
+      const sshUserAllowed =
+        parsed.protocol === 'ssh:' && parsed.username === 'git';
+      if (
+        !['http:', 'https:', 'ssh:', 'git:'].includes(parsed.protocol) ||
+        parsed.password ||
+        (parsed.username && !sshUserAllowed)
+      )
+        throw new Error();
+    } catch {
+      throw new TeamError(400, 'invalid_body', 'Invalid repository URL');
     }
-    catch { throw new TeamError(400, 'invalid_body', 'Invalid repository URL'); }
   }
   if (creating && !input.leaderAgentId)
     throw new TeamError(400, 'invalid_body', 'A leader is required');
@@ -68,11 +87,17 @@ function validate(input: TeamInput | TeamPatch, creating = false) {
     ...(input.leaderAgentId !== undefined
       ? { leaderAgentId: input.leaderAgentId }
       : {}),
-    ...('kind' in input && input.kind !== undefined ? { kind: input.kind } : {}),
-    ...(input.envInstructions !== undefined ? { envInstructions: input.envInstructions } : {}),
+    ...('kind' in input && input.kind !== undefined
+      ? { kind: input.kind }
+      : {}),
+    ...(input.envInstructions !== undefined
+      ? { envInstructions: input.envInstructions }
+      : {}),
     ...(input.repoUrl !== undefined ? { repoUrl: input.repoUrl } : {}),
     ...(input.baseBranch !== undefined ? { baseBranch: input.baseBranch } : {}),
-    ...(input.gitCredentialCliId !== undefined ? { gitCredentialCliId: input.gitCredentialCliId } : {}),
+    ...(input.gitCredentialCliId !== undefined
+      ? { gitCredentialCliId: input.gitCredentialCliId }
+      : {}),
   };
 }
 
@@ -109,9 +134,15 @@ async function validGitCredential(
   const [cli] = await tx
     .select({ id: schema.cliTools.id })
     .from(schema.cliTools)
-    .where(and(eq(schema.cliTools.id, cliToolId), eq(schema.cliTools.orgId, orgId)));
+    .where(
+      and(eq(schema.cliTools.id, cliToolId), eq(schema.cliTools.orgId, orgId)),
+    );
   if (!cli)
-    throw new TeamError(400, 'invalid_body', 'Git credential CLI must belong to the organization');
+    throw new TeamError(
+      400,
+      'invalid_body',
+      'Git credential CLI must belong to the organization',
+    );
 }
 
 export async function loadTeam(
