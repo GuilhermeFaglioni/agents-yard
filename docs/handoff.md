@@ -508,3 +508,17 @@ os prints; decidir com o dono quando a `claude/eager-tesla-ab5qmm` vai para a `m
 
 Próxima: issues para zerar o lint, para os glifos restantes (`☀`, `✓`, `⌕`) e para os testes de banco que
 estouram 5 s no CI; decidir com o dono quando a `claude/eager-tesla-ab5qmm` vai para a `main`.
+
+## GUI-45 orçamento que bloqueia (18/12/2026, PR #22 em rascunho, branch `claude/project-thread-zaa8gt`)
+- Spec `docs/specs/passo-12/20-orcamento-que-bloqueia.md` (R1–R9, A1–A10, notas de implementação no fim). Padrão ao
+  estourar segue `warn` (pergunta do roadmap aberta). Migração 0048 à mão; outras frentes podem ter criado outra 0048:
+  renumerar no merge se colidir.
+- Feito: motor (`budget.ts`, reserva/acerto/aborto em `execute-run.ts`), API (modo, retomar, orçamento da org), push
+  ao pausar, tela de Custos (modo, selo "Pausado" com "Retomar", orçamento da org). Suítes: db 51/0, engine 429/0,
+  server 312/0, web costs 26/0, typecheck ok.
+- CI do PR: `check` vermelho só pelo teste lento do seed (>5 s), que também falha na base; é a GUI-40.
+- Falta: prints de Custos pelo workflow (rascunho de `e2e/visual/prints.spec.ts` em
+  `/mnt/project-files/.task-notes/cmsg_01VZRJsLH9A5nRF34HDyTTpzUPDiQKV9rTxFefeEE83aYn/`; commit temporário + revert,
+  como na GUI-37) em `/mnt/project-files/agents-yard-telas/orcamento/`; push com título próprio exige um tipo novo em
+  `apps/web/src/sw/notification.ts` (hoje sai como `blocked`); limite por tempo de turno para cérebros sem custo;
+  orçamento por execução de workflow quando a GUI-49 existir.
