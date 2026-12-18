@@ -477,9 +477,6 @@ os prints; decidir com o dono quando a `claude/eager-tesla-ab5qmm` vai para a `m
 - Glifos de texto que ainda sobram como ícone (fora da GUI-37): `☀` de Meu dia na lateral, `✓` no estado vazio de
   Tarefas, `⌕` da busca de Configurações. Candidatos a issue.
 
-Próxima: o dono revisa o PR em rascunho das duas issues e os PRs #19 (conectores) e este; depois, issues para
-zerar o lint, os glifos restantes e o seed lento do servidor.
-
 ## GUI-39 conectores por categoria (sessão de 18/12/2026)
 
 - Branch `claude/agents-yard-conectores-n8qqkd` a partir da `claude/eager-tesla-ab5qmm`. Spec
@@ -499,4 +496,15 @@ zerar o lint, os glifos restantes e o seed lento do servidor.
   do projeto. Os prints mostraram um vão abaixo da busca no celular (flex-basis em coluna), corrigido.
 - Atenção: disparar o workflow manual logo depois de um push o faz ser cancelado pelo grupo de concorrência.
 
-Próxima: revisão do dono no PR #19 (rascunho) da GUI-39.
+## Integração dos PRs #19 e #20 (18/12/2026, tarde)
+
+- A pedido do dono, os PRs #20 (GUI-37 e GUI-38) e #19 (GUI-39) entraram na `claude/eager-tesla-ab5qmm`, nessa
+  ordem. A `main` não foi tocada. Único conflito: este arquivo (as duas seções foram mantidas).
+- Suítes na base depois do merge: typecheck ok; ui 36, protocol 2, providers 7, web 1329, db 48, engine 411,
+  servidor 305, runner Go ok. Tudo verde no container.
+- No CI, o job `check` dos dois PRs (e da base) ficou vermelho só por testes de banco que estouram 5 s sob carga
+  (`seed cria a org com o fuso…` no servidor; às vezes A1 e a migração 0003–0014 no db). Passam isolados e no
+  container; o lint completo segue informativo. GUI-37, GUI-38 e GUI-39 movidas para Done no Linear.
+
+Próxima: issues para zerar o lint, para os glifos restantes (`☀`, `✓`, `⌕`) e para os testes de banco que
+estouram 5 s no CI; decidir com o dono quando a `claude/eager-tesla-ab5qmm` vai para a `main`.
