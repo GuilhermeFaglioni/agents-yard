@@ -28,7 +28,7 @@ for (const theme of ['light', 'dark'] as const) {
       await shot(page, `mcp-vazio-${theme}`);
       await name.fill(`Claude Code ${theme}`);
       await page
-        .getByRole('checkbox', { name: t('mcpScope_approvals:decide') })
+        .getByRole('checkbox', { name: t('mcpScope_approvals_decide') })
         .check();
       await page.getByRole('button', { name: t('mcpCreate') }).click();
       await expect(page.getByText(t('mcpTokenOnce'))).toBeVisible();
