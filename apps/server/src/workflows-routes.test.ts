@@ -202,9 +202,10 @@ it('A12: owner cria, publica, dispara, sinaliza e lê os passos; membro só lê'
   expect((await call('owner', 'GET', '/workflows/nada')).status).toBe(404);
 
   // GUI-51 A5: reexecutar um passo; execução ainda ativa responde 409 run_active.
-  const first = (runDetail as { steps: { id: string; input: unknown }[] })
-    .steps[0];
-  expect(first?.input).toEqual({});
+  const first = (
+    runDetail as unknown as { steps: { id: string; input: unknown }[] }
+  ).steps[0];
+  expect(first?.input).toEqual({ a: 1 });
   const retryPath = `/workflow-runs/${run.id}/steps/${first?.id}/retry`;
   expect((await call('member', 'POST', retryPath, {})).status).toBe(403);
   const active = await call('owner', 'POST', retryPath, {});
