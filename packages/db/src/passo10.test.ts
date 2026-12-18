@@ -3,10 +3,13 @@ import { mkdirSync, readFileSync, writeFileSync, copyFileSync, mkdtempSync } fro
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import { migrate } from 'drizzle-orm/pglite/migrator';
-import { createTestDb } from './testing';
+import { createBlankPGlite, createTestDb } from './testing';
+
+// Aplica as migrações até o passo 9 e a do passo 10 sobre dados populados; o custo é do próprio teste (spec
+// docs/specs/estabilidade/02-banco-de-teste-rapido.md, R3). O limite global segue em 5 s para o resto.
+const MIGRATION_TEST_TIMEOUT_MS = 15_000;
 
 const drizzleDir = fileURLToPath(new URL('../drizzle/', import.meta.url));
 const journal = JSON.parse(readFileSync(join(drizzleDir, 'meta/_journal.json'), 'utf8')) as {
@@ -38,7 +41,7 @@ it('A32/A31: aplicada sobre uma base do passo 9, preserva dados e zera o preset 
   for (const e of before) copyFileSync(join(drizzleDir, `${e.tag}.sql`), join(dir, `${e.tag}.sql`));
   const fullJournal = JSON.parse(readFileSync(join(drizzleDir, 'meta/_journal.json'), 'utf8'));
   writeFileSync(join(dir, 'meta/_journal.json'), JSON.stringify({ ...fullJournal, entries: before }));
-  const client = new PGlite();
+  const client = await createBlankPGlite();
   const db = drizzle(client);
   await migrate(db, { migrationsFolder: dir });
   await client.exec(`insert into organizations (id, name, slug) values ('o1','Org','o1');
@@ -52,7 +55,7 @@ it('A32/A31: aplicada sobre uma base do passo 9, preserva dados e zera o preset 
   const mcp = await client.query<{ preset_key: string | null }>(`select preset_key from mcp_servers where id = 's1'`);
   expect(mcp.rows[0]?.preset_key).toBeNull();
   await client.close();
-});
+}, MIGRATION_TEST_TIMEOUT_MS);
 
 it('A32: índices únicos e checks do passo 10', async () => {
   const db = await createTestDb();
