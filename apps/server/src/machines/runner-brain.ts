@@ -45,7 +45,9 @@ export function createRunnerBrain(
           };
           return;
         }
-        let result;
+        let result: Awaited<
+          ReturnType<NonNullable<typeof hub.gitWorktreeCreate>>
+        >;
         try {
           result = await hub.gitWorktreeCreate(
             turn.orgId,

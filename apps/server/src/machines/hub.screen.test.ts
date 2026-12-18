@@ -288,8 +288,8 @@ it('R15: screen.frame, screen.ended, control.ack e permissions seguem para o ser
   expect(calls.filter((c) => c[0] === 'permissions')).toHaveLength(1);
   const [m] = await db.select().from(schema.machines);
   expect(
-    (m?.capabilities as { desktop: { screenRecording: string } }).desktop
-      .screenRecording,
+    (m?.capabilities as { desktop: { screenRecording: string } } | undefined)
+      ?.desktop.screenRecording,
   ).toBe('granted');
 });
 
