@@ -162,6 +162,7 @@ export async function createAuthorizationUrl(
   state: string,
   verifier: string,
   fallback?: { clientId: string; clientSecret?: string },
+  scopes?: readonly string[],
 ) {
   let clientId = fallback?.clientId;
   let clientSecret = fallback?.clientSecret;
@@ -191,6 +192,7 @@ export async function createAuthorizationUrl(
   url.searchParams.set('state', state);
   url.searchParams.set('code_challenge', challenge);
   url.searchParams.set('code_challenge_method', 'S256');
+  if (scopes?.length) url.searchParams.set('scope', scopes.join(' '));
   if (metadata.resource) url.searchParams.set('resource', metadata.resource);
   return {
     url: url.toString(),
