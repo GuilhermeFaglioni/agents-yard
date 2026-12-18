@@ -745,6 +745,26 @@ export type PresetSecretField = {
   header?: string;
   prefix?: string;
 };
+/** Passo 12 · 18: categorias fixas do catálogo, na ordem da tela. */
+export const CONNECTOR_CATEGORIES = [
+  'productivity',
+  'development',
+  'calendar',
+  'health',
+  'communication',
+  'design',
+  'research',
+  'finance',
+  'storage',
+] as const;
+export type ConnectorCategory = (typeof CONNECTOR_CATEGORIES)[number];
+/** O que falta para o preset funcionar: `ready` conecta num clique. */
+export type ConnectorSetup =
+  | 'ready'
+  | 'credentials'
+  | 'oauth-app'
+  | 'local-login'
+  | 'restricted';
 type PresetBase = {
   key: string;
   name: LocalizedText;
@@ -752,6 +772,10 @@ type PresetBase = {
   iconKey: string;
   homepage: string;
   docsUrl: string;
+  category: ConnectorCategory;
+  source: 'official' | 'community';
+  setup: ConnectorSetup;
+  setupNote?: LocalizedText;
   trustedDefault: false;
   /** Registro da org quando já instalado (uma vez por org). */
   installed: { id: string } | null;
@@ -766,6 +790,11 @@ export type McpPresetDTO = PresetBase & {
   authOptions?: Array<'oauth' | 'token'>;
   secretFields: PresetSecretField[];
   oauthStatus?: McpOauthStatus;
+  /** Sem registro dinâmico: a instalação pede o client ID de um app OAuth próprio. */
+  oauthApp?: boolean;
+  restricted?: boolean;
+  /** Comando de login único no computador do agente. */
+  localLogin?: string;
 };
 export type CliPresetDTO = PresetBase & {
   kind: 'cli';
@@ -784,6 +813,8 @@ export type ConnectorInstallInput = {
   name?: string;
   /** Agentes que já saem vinculados (400 `invalid_agent_ids` se algum não existir). */
   agentIds?: string[];
+  /** Só presets `oauthApp` (400 `oauth_client_required` sem ele). */
+  oauthClient?: { clientId: string; clientSecret?: string };
 };
 
 export type SkillScope = 'workspace' | 'teams' | 'agents';

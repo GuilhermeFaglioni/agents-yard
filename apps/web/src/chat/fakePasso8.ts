@@ -181,6 +181,12 @@ export function createFakePasso8(
     iconKey: key,
     homepage: `https://exemplo.dev/${key}`,
     docsUrl: `https://exemplo.dev/${key}`,
+    category: 'development',
+    source: 'official',
+    setup:
+      !loginHint && envFields.some((f) => !f.optional)
+        ? 'credentials'
+        : 'ready',
     command,
     install: { macos: install, linux: install },
     envFields,
@@ -204,6 +210,9 @@ export function createFakePasso8(
     iconKey: key,
     homepage: `https://exemplo.dev/${key}`,
     docsUrl: `https://exemplo.dev/${key}`,
+    category: 'development',
+    source: 'official',
+    setup: 'ready',
     transport: 'http',
     auth: 'oauth',
     secretFields: [],
@@ -272,7 +281,10 @@ export function createFakePasso8(
         }),
       ],
     }),
-    mcpPreset('linear-mcp', 'Linear', { url: 'https://mcp.linear.app/mcp' }),
+    mcpPreset('linear-mcp', 'Linear', {
+      url: 'https://mcp.linear.app/mcp',
+      category: 'productivity',
+    }),
     mcpPreset('context7-mcp', 'Context7', {
       url: 'https://mcp.context7.com/mcp',
       auth: 'header',
@@ -283,6 +295,114 @@ export function createFakePasso8(
           prefix: 'Bearer ',
         }),
       ],
+    }),
+    // Passo 12 · 18: um pouco de cada categoria (o catálogo real tem mais).
+    mcpPreset('deepwiki-mcp', 'DeepWiki', {
+      url: 'https://mcp.deepwiki.com/mcp',
+      auth: 'none',
+      description: l(
+        'Perguntas sobre repositórios públicos',
+        'Ask about public repositories',
+      ),
+    }),
+    mcpPreset('google-calendar-mcp', 'Google Agenda', {
+      url: 'https://calendarmcp.googleapis.com/mcp/v1',
+      category: 'calendar',
+      setup: 'oauth-app',
+      oauthApp: true,
+      setupNote: l(
+        'Crie um cliente OAuth no Google Cloud e informe o client ID e o secret.',
+        'Create an OAuth client in Google Cloud and enter its client ID and secret.',
+      ),
+      description: l(
+        'Eventos e disponibilidade da agenda',
+        'Calendar events and availability',
+      ),
+    }),
+    mcpPreset('calcom-mcp', 'Cal.com', {
+      url: 'https://mcp.cal.com/mcp',
+      category: 'calendar',
+      description: l('Agendamentos e horários', 'Bookings and availability'),
+    }),
+    mcpPreset('hevy-mcp', 'Hevy', {
+      transport: 'stdio',
+      command: 'npx',
+      args: ['-y', 'hevy-mcp'],
+      auth: 'none',
+      category: 'health',
+      source: 'community',
+      setup: 'credentials',
+      setupNote: l(
+        'Servidor da comunidade. A chave exige o plano Pro.',
+        'Community server. The key requires Hevy Pro.',
+      ),
+      secretFields: [field('HEVY_API_KEY', 'Chave de API do Hevy')],
+      description: l(
+        'Treinos de academia e rotinas',
+        'Gym workouts and routines',
+      ),
+    }),
+    mcpPreset('strava-mcp', 'Strava', {
+      transport: 'stdio',
+      command: 'npx',
+      args: ['-y', '@r-huijts/strava-mcp-server'],
+      auth: 'none',
+      category: 'health',
+      source: 'community',
+      setup: 'credentials',
+      secretFields: [field('STRAVA_CLIENT_ID', 'Client ID do Strava')],
+      description: l(
+        'Corridas, pedais e estatísticas',
+        'Runs, rides and stats',
+      ),
+    }),
+    mcpPreset('slack-mcp', 'Slack', {
+      url: 'https://mcp.slack.com/mcp',
+      category: 'communication',
+      setup: 'oauth-app',
+      oauthApp: true,
+      setupNote: l(
+        'Crie um app no Slack e informe o client ID e o secret.',
+        'Create a Slack app and enter its client ID and secret.',
+      ),
+      description: l('Mensagens e canais', 'Messages and channels'),
+    }),
+    mcpPreset('discord-mcp', 'Discord', {
+      transport: 'stdio',
+      command: 'npx',
+      args: ['-y', 'mcp-discord'],
+      auth: 'none',
+      category: 'communication',
+      source: 'community',
+      setup: 'credentials',
+      secretFields: [field('DISCORD_TOKEN', 'Token do bot')],
+      description: l(
+        'Mensagens de um servidor, via bot',
+        'Server messages, via bot',
+      ),
+    }),
+    mcpPreset('figma-mcp', 'Figma', {
+      url: 'https://mcp.figma.com/mcp',
+      category: 'design',
+      setup: 'restricted',
+      restricted: true,
+      setupNote: l(
+        'O Figma só libera clientes aprovados no catálogo dele.',
+        'Figma only allows clients approved in its catalog.',
+      ),
+      description: l('Arquivos e frames de design', 'Design files and frames'),
+    }),
+    mcpPreset('exa-mcp', 'Exa', {
+      url: 'https://mcp.exa.ai/mcp',
+      auth: 'header',
+      category: 'research',
+      secretFields: [
+        field('EXA_API_KEY', 'Chave de API da Exa', {
+          optional: true,
+          header: 'x-api-key',
+        }),
+      ],
+      description: l('Busca na web para agentes', 'Web search for agents'),
     }),
   ];
   const notify = (e: object) => emit(e as ServerEvent);
@@ -472,6 +592,11 @@ export function createFakePasso8(
           ? mcps.some((m) => m.presetKey === key)
           : clis.some((c) => c.presetKey === key);
       if (taken) throw new ApiError(409, 'preset_already_installed');
+      const oauthApp = preset.kind === 'mcp' && !!preset.oauthApp;
+      if (input.oauthClient && !oauthApp)
+        throw new ApiError(400, 'invalid_body');
+      if (oauthApp && !input.oauthClient?.clientId)
+        throw new ApiError(400, 'oauth_client_required');
       const agentIds = input.agentIds ?? [];
       if (
         new Set(agentIds).size !== agentIds.length ||
