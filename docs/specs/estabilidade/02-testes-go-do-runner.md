@@ -17,6 +17,11 @@ Mudar o agendador de turnos, a ponte MCP ou o tempo-limite global do `go test`.
   serializasse sessões diferentes, o primeiro processo nunca veria o segundo e o teste falharia pelo
   tempo-limite de leitura (teto, não medida).
 - R2: A12 continua provando que a mesma sessão não se sobrepõe, como hoje.
+- R4: só os turnos do A12 entram na trava e no encontro, reconhecidos por uma marca no prompt. No 1º CI do
+  PR um processo de fora (que herda `CLAUDE_BIN` do ambiente) entrou no encontro e liberou o primeiro turno
+  cedo demais; a marca fecha essa porta.
+- R5: `close()` da ponte fecha o listener ao voltar. `http.Server.Close` só fecha listeners que o `Serve` já
+  registrou; se a goroutine do `Serve` ainda não rodou, a porta ficava aberta (o 1º CI do PR pegou isso).
 - R3: A6 prova que a porta fechou olhando o próprio listener da ponte (`Accept` devolve `net.ErrClosed`),
   sem discar um número de porta que o sistema pode reaproveitar.
 

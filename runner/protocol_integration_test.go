@@ -38,7 +38,12 @@ func openTestRunner(t *testing.T) *websocket.Conn {
 
 func writeRequest(t *testing.T, conn *websocket.Conn, id, sessionKey string) {
 	t.Helper()
-	request := requestFrame{Type: "request", ID: id, Op: "brain.turn", Turn: brainTurnWire{RunID: id, Agent: brainAgentWire{ID: "agent-12345678", Handle: "helper", Name: "Helper"}, SessionKey: sessionKey, SystemPrompt: "Stable system", Prompt: "diga oi"}}
+	writeRequestWithPrompt(t, conn, id, sessionKey, "diga oi")
+}
+
+func writeRequestWithPrompt(t *testing.T, conn *websocket.Conn, id, sessionKey, prompt string) {
+	t.Helper()
+	request := requestFrame{Type: "request", ID: id, Op: "brain.turn", Turn: brainTurnWire{RunID: id, Agent: brainAgentWire{ID: "agent-12345678", Handle: "helper", Name: "Helper"}, SessionKey: sessionKey, SystemPrompt: "Stable system", Prompt: prompt}}
 	data, err := json.Marshal(request)
 	if err != nil {
 		t.Fatal(err)
@@ -274,18 +279,23 @@ func TestA12TurnSchedulerSerializesOneSessionAndRunsDifferentSessionsInParallel(
 	active := filepath.Join(base, "active")
 	overlaps := filepath.Join(base, "overlaps")
 	barrier := filepath.Join(base, "barrier")
-	phase := filepath.Join(base, "phase")
-	// GUI-38: na fase "parallel" cada processo marca que começou e só termina quando vê a marca do outro
-	// (encontro). Se o agendador serializasse sessões diferentes, o primeiro esperaria para sempre e o
-	// collectResults cairia no tempo-limite; nada depende de os processos se cruzarem num sleep curto.
-	// O laço tem teto (~60 s) só para não deixar processo órfão se o teste falhar.
-	script := "#!/bin/sh\ncat >/dev/null\n" +
-		"if ! mkdir \"$ACTIVE_DIR\" 2>/dev/null; then echo overlap >> \"$OVERLAP_LOG\"; fi\n" +
-		"if [ \"$(cat \"$PHASE_FILE\" 2>/dev/null)\" = parallel ]; then\n" +
+	// GUI-38: só os turnos deste teste participam, reconhecidos pela marca no prompt (o CLI lê o prompt
+	// pela entrada padrão). Processos de outros testes que ainda estejam vivos e herdem CLAUDE_BIN não
+	// tocam na trava nem no encontro. Nos turnos "PARALLEL" cada processo marca que começou e só termina
+	// quando vê a marca do outro (encontro): se o agendador serializasse sessões diferentes, o primeiro
+	// esperaria para sempre e o collectResults cairia no tempo-limite; nada depende de os processos se
+	// cruzarem num sleep curto. O laço tem teto (~60 s) só para não deixar processo órfão se o teste falhar.
+	script := "#!/bin/sh\ninput=$(cat)\n" +
+		"case \"$input\" in\n" +
+		"*A12-SAME*)\n" +
+		"  if ! mkdir \"$ACTIVE_DIR\" 2>/dev/null; then echo overlap >> \"$OVERLAP_LOG\"; fi\n" +
+		"  sleep 0.25\n  rmdir \"$ACTIVE_DIR\" 2>/dev/null ;;\n" +
+		"*A12-PARALLEL*)\n" +
+		"  if ! mkdir \"$ACTIVE_DIR\" 2>/dev/null; then echo overlap >> \"$OVERLAP_LOG\"; fi\n" +
 		"  mkdir -p \"$BARRIER_DIR\"; : > \"$BARRIER_DIR/$$\"; i=0\n" +
 		"  while [ \"$(ls \"$BARRIER_DIR\" | wc -l)\" -lt 2 ] && [ $i -lt 6000 ]; do sleep 0.01; i=$((i+1)); done\n" +
-		"else\n  sleep 0.25\nfi\n" +
-		"rmdir \"$ACTIVE_DIR\" 2>/dev/null\n" +
+		"  rmdir \"$ACTIVE_DIR\" 2>/dev/null ;;\n" +
+		"esac\n" +
 		"printf '%s' '" + strings.ReplaceAll(string(fixture), "'", "'\\''") + "'\n"
 	if err := os.WriteFile(fake, []byte(script), 0700); err != nil {
 		t.Fatal(err)
@@ -295,19 +305,15 @@ func TestA12TurnSchedulerSerializesOneSessionAndRunsDifferentSessionsInParallel(
 	t.Setenv("ACTIVE_DIR", active)
 	t.Setenv("OVERLAP_LOG", overlaps)
 	t.Setenv("BARRIER_DIR", barrier)
-	t.Setenv("PHASE_FILE", phase)
 	conn := openTestRunner(t)
-	writeRequest(t, conn, "same-1", "same-key")
-	writeRequest(t, conn, "same-2", "same-key")
+	writeRequestWithPrompt(t, conn, "same-1", "same-key", "A12-SAME 1")
+	writeRequestWithPrompt(t, conn, "same-2", "same-key", "A12-SAME 2")
 	collectResults(t, conn, "same-1", "same-2")
 	if _, err := os.Stat(overlaps); !os.IsNotExist(err) {
 		t.Fatalf("A12: same session overlapped, stat=%v", err)
 	}
-	if err := os.WriteFile(phase, []byte("parallel"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	writeRequest(t, conn, "parallel-1", "key-1")
-	writeRequest(t, conn, "parallel-2", "key-2")
+	writeRequestWithPrompt(t, conn, "parallel-1", "key-1", "A12-PARALLEL 1")
+	writeRequestWithPrompt(t, conn, "parallel-2", "key-2", "A12-PARALLEL 2")
 	collectResults(t, conn, "parallel-1", "parallel-2")
 	if _, err := os.Stat(overlaps); err != nil {
 		t.Fatalf("A12: different sessions should overlap: %v", err)
