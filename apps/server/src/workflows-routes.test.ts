@@ -1,7 +1,11 @@
 import { afterEach, expect, it } from 'bun:test';
 import { newId, schema } from '@agents-yard/db';
 import { createTestDb } from '@agents-yard/db/testing';
-import { createEngine, createToolGateway, MemoryJobQueue } from '@agents-yard/engine';
+import {
+  createEngine,
+  createToolGateway,
+  MemoryJobQueue,
+} from '@agents-yard/engine';
 import { createApp } from './app';
 import { createAuth } from './auth';
 import { createEngineEvents, createMemoryEventBus } from './realtime/events';
@@ -32,18 +36,40 @@ async function fixture() {
     events: createEngineEvents(eventBus, () => {}),
   });
   const gateway = createToolGateway({ db, queue, events: { publish() {} } });
-  const app = createApp({ db, auth, engine: { ...engine, gateway }, eventBus, trustedOrigins: ['http://localhost:3000'] });
+  const app = createApp({
+    db,
+    auth,
+    engine: { ...engine, gateway },
+    eventBus,
+    trustedOrigins: ['http://localhost:3000'],
+  });
   const owner = await createTestSession(db);
   const member = await createTestSession(db);
   const orgId = newId();
   const agentId = newId();
-  await db.insert(schema.organizations).values({ id: orgId, name: 'Org', slug: orgId });
+  await db
+    .insert(schema.organizations)
+    .values({ id: orgId, name: 'Org', slug: orgId });
   await db.insert(schema.members).values([
     { id: newId(), orgId, userId: owner.user.id, role: 'owner' },
     { id: newId(), orgId, userId: member.user.id, role: 'member' },
   ]);
-  await db.insert(schema.agents).values({ id: agentId, orgId, name: 'Yardie', handle: 'yardie', instructions: 'help', brain: 'claude_code' });
-  const call = (who: 'owner' | 'member', method: string, path: string, body?: unknown) =>
+  await db
+    .insert(schema.agents)
+    .values({
+      id: agentId,
+      orgId,
+      name: 'Yardie',
+      handle: 'yardie',
+      instructions: 'help',
+      brain: 'claude_code',
+    });
+  const call = (
+    who: 'owner' | 'member',
+    method: string,
+    path: string,
+    body?: unknown,
+  ) =>
     app.request(`/api/orgs/${orgId}${path}`, {
       method,
       headers: {
@@ -69,51 +95,111 @@ const definition = (agentId: string, title = 'Pesquisar') => ({
 
 it('A12: owner cria, publica, dispara, sinaliza e lê os passos; membro só lê', async () => {
   const { call, agentId, engine, queue } = await fixture();
-  const invalid = await call('owner', 'POST', '/workflows', { name: 'X', definition: { version: 1, nodes: [] } });
+  const invalid = await call('owner', 'POST', '/workflows', {
+    name: 'X',
+    definition: { version: 1, nodes: [] },
+  });
   expect(invalid.status).toBe(400);
-  const invalidBody = (await invalid.json()) as { error: { code: string; details: string[] } };
+  const invalidBody = (await invalid.json()) as {
+    error: { code: string; details: string[] };
+  };
   expect(invalidBody.error.code).toBe('invalid_workflow');
   expect(invalidBody.error.details.length).toBeGreaterThan(0);
 
-  expect((await call('member', 'POST', '/workflows', { name: 'X', definition: definition(agentId) })).status).toBe(403);
-  const created = await call('owner', 'POST', '/workflows', { name: 'Cotação', definition: definition(agentId) });
+  expect(
+    (
+      await call('member', 'POST', '/workflows', {
+        name: 'X',
+        definition: definition(agentId),
+      })
+    ).status,
+  ).toBe(403);
+  const created = await call('owner', 'POST', '/workflows', {
+    name: 'Cotação',
+    definition: definition(agentId),
+  });
   expect(created.status).toBe(201);
   const { workflow } = (await created.json()) as { workflow: { id: string } };
 
-  const listed = (await (await call('member', 'GET', '/workflows')).json()) as { workflows: { id: string }[] };
+  const listed = (await (await call('member', 'GET', '/workflows')).json()) as {
+    workflows: { id: string }[];
+  };
   expect(listed.workflows.map(({ id }) => id)).toEqual([workflow.id]);
 
-  expect((await call('member', 'POST', `/workflows/${workflow.id}/versions`, { definition: definition(agentId) })).status).toBe(403);
-  const published = await call('owner', 'POST', `/workflows/${workflow.id}/versions`, { definition: definition(agentId, 'v2') });
+  expect(
+    (
+      await call('member', 'POST', `/workflows/${workflow.id}/versions`, {
+        definition: definition(agentId),
+      })
+    ).status,
+  ).toBe(403);
+  const published = await call(
+    'owner',
+    'POST',
+    `/workflows/${workflow.id}/versions`,
+    { definition: definition(agentId, 'v2') },
+  );
   expect(published.status).toBe(201);
-  const detail = (await (await call('member', 'GET', `/workflows/${workflow.id}`)).json()) as {
+  const detail = (await (
+    await call('member', 'GET', `/workflows/${workflow.id}`)
+  ).json()) as {
     version: { version: number; definition: { nodes: { title?: string }[] } };
   };
   expect(detail.version.version).toBe(2);
   expect(detail.version.definition.nodes[1]?.title).toBe('v2');
 
-  expect((await call('member', 'POST', `/workflows/${workflow.id}/runs`, {})).status).toBe(403);
-  const started = await call('owner', 'POST', `/workflows/${workflow.id}/runs`, { input: { a: 1 } });
+  expect(
+    (await call('member', 'POST', `/workflows/${workflow.id}/runs`, {})).status,
+  ).toBe(403);
+  const started = await call(
+    'owner',
+    'POST',
+    `/workflows/${workflow.id}/runs`,
+    { input: { a: 1 } },
+  );
   expect(started.status).toBe(202);
-  const { run } = (await started.json()) as { run: { id: string; status: string } };
+  const { run } = (await started.json()) as {
+    run: { id: string; status: string };
+  };
   expect(run.status).toBe('running');
-  for (const job of queue.jobs.filter((item) => item.name === 'workflow.step')) await engine.executeWorkflowStep(job.payload.stepId);
+  for (const job of queue.jobs.filter((item) => item.name === 'workflow.step'))
+    await engine.executeWorkflowStep(job.payload.stepId);
 
-  expect((await call('member', 'POST', `/workflow-runs/${run.id}/events`, { event: 'aprovado' })).status).toBe(403);
-  const signaled = await call('owner', 'POST', `/workflow-runs/${run.id}/events`, { event: 'aprovado', payload: { ok: true } });
+  expect(
+    (
+      await call('member', 'POST', `/workflow-runs/${run.id}/events`, {
+        event: 'aprovado',
+      })
+    ).status,
+  ).toBe(403);
+  const signaled = await call(
+    'owner',
+    'POST',
+    `/workflow-runs/${run.id}/events`,
+    { event: 'aprovado', payload: { ok: true } },
+  );
   expect(signaled.status).toBe(200);
   expect(await signaled.json()).toEqual({ resumed: 1 });
 
-  const runs = (await (await call('member', 'GET', `/workflows/${workflow.id}/runs`)).json()) as { runs: { id: string }[] };
+  const runs = (await (
+    await call('member', 'GET', `/workflows/${workflow.id}/runs`)
+  ).json()) as { runs: { id: string }[] };
   expect(runs.runs.map(({ id }) => id)).toEqual([run.id]);
-  const runDetail = (await (await call('member', 'GET', `/workflow-runs/${run.id}`)).json()) as {
+  const runDetail = (await (
+    await call('member', 'GET', `/workflow-runs/${run.id}`)
+  ).json()) as {
     steps: { nodeId: string; status: string; output: unknown }[];
   };
-  expect(runDetail.steps.map(({ nodeId, status }) => [nodeId, status])).toEqual([
-    ['aprovacao', 'succeeded'],
-    ['pesquisa', 'pending'],
-  ]);
-  expect(runDetail.steps[0]?.output).toEqual({ event: 'aprovado', payload: { ok: true } });
+  expect(runDetail.steps.map(({ nodeId, status }) => [nodeId, status])).toEqual(
+    [
+      ['aprovacao', 'succeeded'],
+      ['pesquisa', 'pending'],
+    ],
+  );
+  expect(runDetail.steps[0]?.output).toEqual({
+    event: 'aprovado',
+    payload: { ok: true },
+  });
   expect((await call('owner', 'GET', '/workflow-runs/nada')).status).toBe(404);
   expect((await call('owner', 'GET', '/workflows/nada')).status).toBe(404);
 });
