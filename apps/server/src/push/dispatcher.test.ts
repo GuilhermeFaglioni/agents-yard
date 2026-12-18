@@ -385,6 +385,84 @@ describe('despachante de push (spec passo-12/16)', () => {
     expect(left.map((r) => r.m).sort()).toEqual(['bia', 'caio', 'owner']);
   });
 
+  // Passo 12 · 20 (GUI-45), R7: pausa por orçamento vira push para os donos da org e o dono do agente.
+  it('A8: pausa por orçamento avisa dono da org e dono do agente, no idioma do dispositivo', async () => {
+    const f = await fixture();
+    const pausedAt = new Date('2026-12-18T12:00:00Z');
+    await f.db
+      .update(schema.agents)
+      .set({
+        ownerMemberId: 'bia',
+        budgetPausedAt: pausedAt,
+        budgetPausedScope: 'agent',
+      })
+      .where(eq(schema.agents.id, 'a1'));
+    const ref: EventReference = {
+      type: 'agent.budget_paused',
+      orgId: ORG,
+      agentId: 'a1',
+      scope: 'agent',
+    };
+    await f.dispatcher.handle(ref);
+    expect(f.who()).toEqual(['bia', 'owner']);
+    const byMember = Object.fromEntries(
+      f.sent.map((s) => [s.endpoint.split('/').at(-1), s]),
+    );
+    expect(byMember.owner).toEqual({
+      endpoint: endpointOf('owner'),
+      payload: {
+        v: 1,
+        kind: 'blocked',
+        tag: 'budget:a1',
+        url: '/costs',
+        locale: 'pt-BR',
+        title: '@yardie estourou o orçamento e foi pausado.',
+      },
+      topic: 'budget:a1',
+      urgency: 'high',
+    });
+    expect(byMember.bia?.payload).toMatchObject({
+      locale: 'en-US',
+      title: '@yardie went over budget and was paused.',
+    });
+    // O mesmo evento (mesma pausa) não sai duas vezes.
+    await f.dispatcher.handle(ref);
+    expect(f.sent).toHaveLength(2);
+  });
+
+  it('A8: respeita notify_blocked e não avisa se a pausa já foi tirada', async () => {
+    const f = await fixture();
+    await f.db
+      .update(schema.pushSubscriptions)
+      .set({ notifyBlocked: false })
+      .where(eq(schema.pushSubscriptions.memberId, 'owner'));
+    const ref: EventReference = {
+      type: 'agent.budget_paused',
+      orgId: ORG,
+      agentId: 'a1',
+      scope: 'org',
+    };
+    await f.dispatcher.handle(ref);
+    expect(f.sent).toEqual([]);
+    await f.db
+      .update(schema.agents)
+      .set({ budgetPausedAt: new Date(), budgetPausedScope: 'org' })
+      .where(eq(schema.agents.id, 'a1'));
+    await f.dispatcher.handle(ref);
+    expect(f.sent).toEqual([]);
+    await f.db
+      .update(schema.pushSubscriptions)
+      .set({ notifyBlocked: true })
+      .where(eq(schema.pushSubscriptions.memberId, 'owner'));
+    // Nova pausa (outro instante) é outro aviso.
+    await f.db
+      .update(schema.agents)
+      .set({ budgetPausedAt: new Date(Date.now() + 60_000) })
+      .where(eq(schema.agents.id, 'a1'));
+    await f.dispatcher.handle(ref);
+    expect(f.who()).toEqual(['owner']);
+  });
+
   it('A9: eventos que não interessam não tocam no banco nem enviam', async () => {
     const f = await fixture();
     await f.dispatcher.handle({
