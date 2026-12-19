@@ -966,55 +966,95 @@ export const tasks = pgTable(
   ],
 );
 
-export const routines = pgTable('routines', {
-  id: text('id').primaryKey(),
-  orgId: text('org_id').notNull().references(() => organizations.id),
-  name: text('name').notNull(),
-  ownerKind: text('owner_kind').notNull(),
-  ownerAgentId: text('owner_agent_id').references(() => agents.id),
-  ownerTeamId: text('owner_team_id').references(() => teams.id),
-  createdByMemberId: text('created_by_member_id').notNull().references(() => members.id),
-  enabled: boolean('enabled').notNull().default(true),
-  timezone: text('timezone').notNull(),
-  scheduleKind: text('schedule_kind').notNull(),
-  cronExpression: text('cron_expression'),
-  destinationChannelId: text('destination_channel_id').references(() => channels.id),
-  taskTitle: text('task_title').notNull(),
-  taskDescription: text('task_description').notNull().default(''),
-  taskCriteria: jsonb('task_criteria').$type<string[]>().notNull(),
-  secretCiphertext: text('secret_ciphertext'),
-  eventFilter: jsonb('event_filter').$type<{
-    events?: string[];
-    teamId?: string;
-    agentId?: string;
-    assigneeId?: string;
-    channelId?: string;
-    keyword?: string;
-  }>().notNull().default({}),
-  assigneeKind: text('assignee_kind').notNull(),
-  assigneeAgentId: text('assignee_agent_id').references(() => agents.id),
-  assigneeTeamId: text('assignee_team_id').references(() => teams.id),
-  followUp: text('follow_up').notNull().default('live'),
-  followUpInterval: integer('follow_up_interval').notNull().default(15),
-  channelDisplay: text('channel_display').notNull().default('hidden'),
-  dailyLimit: integer('daily_limit').notNull().default(24),
-  lastScheduledAt: timestamp('last_scheduled_at', { withTimezone: true }),
-  nextRunAt: timestamp('next_run_at', { withTimezone: true }),
-  deletedAt: timestamp('deleted_at', { withTimezone: true }),
-  createdAt: createdAt(),
-  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
-}, (table) => [
-  check('routines_owner_check', sql`(${table.ownerKind} = 'agent' and ${table.ownerAgentId} is not null and ${table.ownerTeamId} is null) or (${table.ownerKind} = 'team' and ${table.ownerAgentId} is null and ${table.ownerTeamId} is not null)`),
-  check('routines_schedule_check', sql`(${table.scheduleKind} = 'cron' and ${table.cronExpression} is not null) or (${table.scheduleKind} in ('webhook', 'app_event') and ${table.cronExpression} is null)`),
-  check('routines_daily_limit_check', sql`${table.dailyLimit} between 1 and 1000`),
-  check('routines_assignee_check', sql`(${table.assigneeKind} = 'agent' and ${table.assigneeAgentId} is not null and ${table.assigneeTeamId} is null) or (${table.assigneeKind} = 'team' and ${table.assigneeAgentId} is null and ${table.assigneeTeamId} is not null)`),
-  check('routines_follow_up_check', sql`${table.followUp} in ('live', 'checkups', 'result_only')`),
-  check('routines_follow_up_interval_check', sql`${table.followUpInterval} in (5, 15, 30, 60)`),
-  check('routines_channel_display_check', sql`${table.channelDisplay} in ('running', 'done', 'message', 'hidden')`),
-  index('routines_org_enabled_next_run_index').on(table.orgId, table.enabled, table.nextRunAt),
-  index('routines_org_owner_agent_index').on(table.orgId, table.ownerAgentId),
-  index('routines_org_owner_team_index').on(table.orgId, table.ownerTeamId),
-]);
+export const routines = pgTable(
+  'routines',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id),
+    name: text('name').notNull(),
+    ownerKind: text('owner_kind').notNull(),
+    ownerAgentId: text('owner_agent_id').references(() => agents.id),
+    ownerTeamId: text('owner_team_id').references(() => teams.id),
+    createdByMemberId: text('created_by_member_id')
+      .notNull()
+      .references(() => members.id),
+    enabled: boolean('enabled').notNull().default(true),
+    timezone: text('timezone').notNull(),
+    scheduleKind: text('schedule_kind').notNull(),
+    cronExpression: text('cron_expression'),
+    destinationChannelId: text('destination_channel_id').references(
+      () => channels.id,
+    ),
+    taskTitle: text('task_title').notNull(),
+    taskDescription: text('task_description').notNull().default(''),
+    taskCriteria: jsonb('task_criteria').$type<string[]>().notNull(),
+    secretCiphertext: text('secret_ciphertext'),
+    eventFilter: jsonb('event_filter')
+      .$type<{
+        events?: string[];
+        teamId?: string;
+        agentId?: string;
+        assigneeId?: string;
+        channelId?: string;
+        keyword?: string;
+      }>()
+      .notNull()
+      .default({}),
+    assigneeKind: text('assignee_kind').notNull(),
+    assigneeAgentId: text('assignee_agent_id').references(() => agents.id),
+    assigneeTeamId: text('assignee_team_id').references(() => teams.id),
+    followUp: text('follow_up').notNull().default('live'),
+    followUpInterval: integer('follow_up_interval').notNull().default(15),
+    channelDisplay: text('channel_display').notNull().default('hidden'),
+    dailyLimit: integer('daily_limit').notNull().default(24),
+    lastScheduledAt: timestamp('last_scheduled_at', { withTimezone: true }),
+    nextRunAt: timestamp('next_run_at', { withTimezone: true }),
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
+    createdAt: createdAt(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    check(
+      'routines_owner_check',
+      sql`(${table.ownerKind} = 'agent' and ${table.ownerAgentId} is not null and ${table.ownerTeamId} is null) or (${table.ownerKind} = 'team' and ${table.ownerAgentId} is null and ${table.ownerTeamId} is not null)`,
+    ),
+    check(
+      'routines_schedule_check',
+      sql`(${table.scheduleKind} = 'cron' and ${table.cronExpression} is not null) or (${table.scheduleKind} in ('webhook', 'app_event') and ${table.cronExpression} is null)`,
+    ),
+    check(
+      'routines_daily_limit_check',
+      sql`${table.dailyLimit} between 1 and 1000`,
+    ),
+    check(
+      'routines_assignee_check',
+      sql`(${table.assigneeKind} = 'agent' and ${table.assigneeAgentId} is not null and ${table.assigneeTeamId} is null) or (${table.assigneeKind} = 'team' and ${table.assigneeAgentId} is null and ${table.assigneeTeamId} is not null)`,
+    ),
+    check(
+      'routines_follow_up_check',
+      sql`${table.followUp} in ('live', 'checkups', 'result_only')`,
+    ),
+    check(
+      'routines_follow_up_interval_check',
+      sql`${table.followUpInterval} in (5, 15, 30, 60)`,
+    ),
+    check(
+      'routines_channel_display_check',
+      sql`${table.channelDisplay} in ('running', 'done', 'message', 'hidden')`,
+    ),
+    index('routines_org_enabled_next_run_index').on(
+      table.orgId,
+      table.enabled,
+      table.nextRunAt,
+    ),
+    index('routines_org_owner_agent_index').on(table.orgId, table.ownerAgentId),
+    index('routines_org_owner_team_index').on(table.orgId, table.ownerTeamId),
+  ],
+);
 
 export const routineRuns = pgTable(
   'routine_runs',
@@ -1726,10 +1766,17 @@ export const workflowRuns = pgTable(
     input: jsonb('input').notNull().default({}),
     stepCount: integer('step_count').notNull().default(0),
     errorCode: text('error_code'),
+    // GUI-52: execução filha de um passo Subworkflow ou Para cada.
+    parentStepId: text('parent_step_id'),
+    depth: integer('depth').notNull().default(0),
+    itemIndex: integer('item_index'),
     createdAt: createdAt(),
     finishedAt: timestamp('finished_at', { withTimezone: true }),
   },
   (table) => [
+    uniqueIndex('workflow_runs_parent_item_unique')
+      .on(table.parentStepId, table.itemIndex)
+      .where(sql`${table.parentStepId} is not null`),
     uniqueIndex('workflow_runs_trigger_key_unique')
       .on(table.workflowId, table.triggerKey)
       .where(sql`${table.triggerKey} is not null`),
@@ -1744,7 +1791,7 @@ export const workflowRuns = pgTable(
     ),
     check(
       'workflow_runs_trigger_kind_check',
-      sql`${table.triggerKind} in ('manual', 'schedule')`,
+      sql`${table.triggerKind} in ('manual', 'schedule', 'subworkflow', 'error')`,
     ),
   ],
 );
@@ -1769,6 +1816,7 @@ export const workflowRunSteps = pgTable(
     input: jsonb('input'),
     output: jsonb('output'),
     errorCode: text('error_code'),
+    attempt: integer('attempt').notNull().default(1),
     createdAt: createdAt(),
     startedAt: timestamp('started_at', { withTimezone: true }),
     finishedAt: timestamp('finished_at', { withTimezone: true }),
