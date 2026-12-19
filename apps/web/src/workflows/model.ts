@@ -7,8 +7,11 @@ import type {
   WorkflowConditionNode,
   WorkflowDefinition,
   WorkflowEdge,
+  WorkflowForEachNode,
+  WorkflowJoinNode,
   WorkflowLimits,
   WorkflowNode,
+  WorkflowSubworkflowNode,
   WorkflowTrigger,
   WorkflowWaitNode,
 } from '@agents-yard/protocol';
@@ -17,7 +20,13 @@ export type ListCondition = WorkflowConditionNode & {
   yes: ListStep[];
   no: ListStep[];
 };
-export type ListStep = WorkflowAgentNode | WorkflowWaitNode | ListCondition;
+export type ListStep =
+  | WorkflowAgentNode
+  | WorkflowWaitNode
+  | WorkflowForEachNode
+  | WorkflowSubworkflowNode
+  | WorkflowJoinNode
+  | ListCondition;
 export type WorkflowList = {
   trigger: WorkflowTrigger;
   limits?: WorkflowLimits;
@@ -131,7 +140,7 @@ export function moveStep(
 export function updateStep(
   list: WorkflowList,
   id: string,
-  patch: Partial<Omit<ListStep, 'id' | 'type'>>,
+  patch: Record<string, unknown>,
 ): WorkflowList {
   return withSteps(
     list,
@@ -202,6 +211,8 @@ export function definitionToList(
       if (!node || seen.has(current)) return null;
       seen.add(current);
       const out = definition.edges.filter((e) => e.from === current);
+      // Porta de erro (GUI-52) não cabe na lista.
+      if (out.some((e) => e.branch === 'error')) return null;
       if (node.type === 'condition') {
         if (out.some((e) => !e.branch)) return null;
         const yes = chain(out.find((e) => e.branch === 'true')?.to);
