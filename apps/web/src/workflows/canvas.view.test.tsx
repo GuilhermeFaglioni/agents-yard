@@ -60,6 +60,7 @@ function fakeWorkflowApi(over: Partial<WorkflowApi> = {}): WorkflowApi {
     workflowRuns: async () => [],
     workflowRun: fail,
     retryWorkflowStep: fail,
+    decideApproval: fail,
     ...over,
   };
 }
