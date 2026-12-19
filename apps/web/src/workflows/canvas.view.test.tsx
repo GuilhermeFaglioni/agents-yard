@@ -329,6 +329,90 @@ describe('editor em canvas', () => {
     ).not.toBeNull();
   });
 
+  it('GUI-52 A8: o canvas adiciona Para cada, Juntar e Subworkflow e configura tentativa e falha', async () => {
+    viewport(1280);
+    let sent: WorkflowDefinition | null = null;
+    const wf = fakeWorkflowApi({
+      workflows: async () => [{ id: 'wf-item', name: 'Por item' }] as never,
+      createWorkflow: async (_org, input) => {
+        sent = input.definition;
+        return { workflow: { id: 'w9' } as never };
+      },
+    });
+    editor(wf, null);
+    fireEvent.change(screen.getByLabelText(T('wfName')), {
+      target: { value: 'Lote' },
+    });
+    const canvas = screen.getByRole('region', { name: T('wfCanvasLabel') });
+    fireEvent.click(
+      within(canvas).getByRole('button', { name: `+ ${T('wfAddForEach')}` }),
+    );
+    const each = await screen.findByRole('complementary', {
+      name: `${T('wfStepForEach')} forEach-1`,
+    });
+    await waitFor(() =>
+      expect(
+        within(each).getByRole('option', { name: 'Por item' }),
+      ).toBeTruthy(),
+    );
+    fireEvent.change(within(each).getByLabelText(T('wfSubworkflow')), {
+      target: { value: 'wf-item' },
+    });
+    fireEvent.change(within(each).getByLabelText(T('wfConcurrency')), {
+      target: { value: '4' },
+    });
+    fireEvent.change(within(each).getByLabelText(T('wfRetryMax')), {
+      target: { value: '2' },
+    });
+    fireEvent.click(within(each).getByLabelText(T('wfContinueOnError')));
+    fireEvent.click(within(each).getByRole('button', { name: T('wfAddJoin') }));
+    const join = await screen.findByRole('complementary', {
+      name: `${T('wfStepJoin')} join-1`,
+    });
+    fireEvent.change(within(join).getByLabelText(T('wfJoinMode')), {
+      target: { value: 'first' },
+    });
+    fireEvent.click(
+      within(canvas).getByRole('group', {
+        name: [T('wfStepForEach'), 'input.lista', T('wfStartBadge')].join(
+          ' · ',
+        ),
+      }),
+    );
+    const again = await screen.findByRole('complementary', {
+      name: `${T('wfStepForEach')} forEach-1`,
+    });
+    fireEvent.click(
+      within(again).getByRole('button', {
+        name: `${T('wfAddSubworkflow')} · ${T('wfBranchError')}`,
+      }),
+    );
+    const sub = await screen.findByRole('complementary', {
+      name: `${T('wfStepSubworkflow')} subworkflow-1`,
+    });
+    fireEvent.change(within(sub).getByLabelText(T('wfSubworkflow')), {
+      target: { value: 'wf-item' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: T('wfPublishFirst') }));
+    await waitFor(() => expect(sent).not.toBeNull());
+    const definition = sent as unknown as WorkflowDefinition;
+    expect(validateWorkflowDefinition(definition).ok).toBe(true);
+    expect(definition.nodes.find((n) => n.id === 'forEach-1')).toMatchObject({
+      type: 'forEach',
+      workflowId: 'wf-item',
+      concurrency: 4,
+      retry: { max: 2, delaySeconds: 60 },
+      onError: 'continue',
+    });
+    expect(definition.nodes.find((n) => n.id === 'join-1')).toMatchObject({
+      mode: 'first',
+    });
+    expect(definition.edges).toEqual([
+      { from: 'forEach-1', to: 'join-1' },
+      { from: 'forEach-1', to: 'subworkflow-1', branch: 'error' },
+    ]);
+  });
+
   it('A9: em 375 px não há alternância e aparece a lista', () => {
     viewport(375);
     editor(fakeWorkflowApi(), null);
