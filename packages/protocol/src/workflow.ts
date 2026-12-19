@@ -178,9 +178,11 @@ function expressionField(value: unknown, id: string, errors: string[]) {
 }
 
 function templateField(value: unknown, id: string, errors: string[]) {
-  if (!isText(value, 4000)) return void errors.push(`invalid template in ${id}`);
+  if (!isText(value, 4000))
+    return void errors.push(`invalid template in ${id}`);
   try {
-    for (const source of templateParts(value)) compileWorkflowExpression(source);
+    for (const source of templateParts(value))
+      compileWorkflowExpression(source);
   } catch {
     errors.push(`invalid template in ${id}`);
   }

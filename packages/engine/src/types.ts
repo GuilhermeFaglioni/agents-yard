@@ -246,7 +246,13 @@ export type TaskDTO = {
   dueAt: string | null;
   overdueAt: string | null;
   reminderOffsetMinutes: number;
-  originKind: 'manual' | 'routine' | 'webhook' | 'app_event' | 'agent' | 'workflow';
+  originKind:
+    | 'manual'
+    | 'routine'
+    | 'webhook'
+    | 'app_event'
+    | 'agent'
+    | 'workflow';
   followUp: 'live' | 'checkups' | 'result_only';
   followUpInterval: 5 | 15 | 30 | 60;
   channelDisplay: 'running' | 'done' | 'message' | 'hidden';
@@ -450,6 +456,17 @@ export type RunDTO = {
 };
 export type TaskRunDTO = RunDTO & { steps: StepDTO[] };
 export type TaskRunsDTO = { rootTaskId: string; runs: TaskRunDTO[] };
+/** Porta de envio externo do nó Mensagem (GUI-68). Quem liga o WhatsApp de verdade é a GUI-54. */
+export type WorkflowMessageSender = {
+  /** `dedupeKey` é o id do passo: a porta não pode enviar duas vezes a mesma chave. */
+  send(message: {
+    orgId: string;
+    channel: 'whatsapp';
+    to: string;
+    text: string;
+    dedupeKey: string;
+  }): Promise<{ status: 'sent'; externalId: string } | { status: 'blocked' }>;
+};
 export type EngineDeps = {
   db: Db;
   queue: JobQueue;
@@ -472,6 +489,8 @@ export type EngineDeps = {
     teamId: string,
     rootTaskId: string,
   ) => Promise<void>;
+  /** Envio externo do nó Mensagem (GUI-68); sem ele o passo falha com `channel_unavailable`. */
+  messaging?: WorkflowMessageSender;
   /** Embedder da busca semântica (GUI-31); padrão: hash local. */
   embedder?: import('@agents-yard/providers').Embedder;
 };

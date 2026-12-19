@@ -191,7 +191,9 @@ describe('Decidir com IA e Ferramenta (GUI-68)', () => {
     const [task] = await workflowTasks();
     expect(task?.title).toBe('Usar a ferramenta github');
     expect(task?.description).toContain('Liste as issues abertas');
-    expect(task?.description).toContain('{"owner":"ana","name":"loja"}');
+    // jsonb guarda as chaves em outra ordem: confere cada uma.
+    expect(task?.description).toContain('"owner":"ana"');
+    expect(task?.description).toContain('"name":"loja"');
     expect(task?.assigneeAgentId).toBe(fx.yardieId);
 
     await finishTask(task!.id, '3 issues abertas');
@@ -447,9 +449,12 @@ describe('Mensagem (GUI-68)', () => {
       errorCode: 'conversation_not_enabled',
     });
     await fx.close();
-    ({ run } = await start(messageFlow('whatsapp', () => '5531999990000'), {
-      nome: 'Ana',
-    }));
+    ({ run } = await start(
+      messageFlow('whatsapp', () => '5531999990000'),
+      {
+        nome: 'Ana',
+      },
+    ));
     expect((await steps(run.id))[0]).toMatchObject({
       status: 'failed',
       errorCode: 'channel_unavailable',
