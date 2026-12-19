@@ -279,10 +279,13 @@ export type SearchResultsDTO = {
 /** GUI-26: `GET /approvals/pending` (pedidos que a pessoa pode decidir). */
 export type PendingApprovalDTO = {
   id: string;
-  channelId: string;
-  agent: { id: string; name: string };
+  /** GUI-68: Aprovação humana de workflow (sem canal nem agente). */
+  kind?: 'workflow';
+  channelId: string | null;
+  agent: { id: string; name: string } | null;
   title: string;
   risk: 'low' | 'medium' | 'high' | null;
+  workflow?: { id: string; name: string; runId: string };
 };
 
 /** Camada HTTP (contrato §7). Testes usam fakes desta interface. */
@@ -1320,6 +1323,12 @@ export const fetchApi: ChatApi = {
           postJson({}),
         )
       ).run,
+    decideApproval: async (orgId, approvalId, decision) => {
+      await getJson(
+        `/api/orgs/${orgId}/approvals/${approvalId}/decision`,
+        postJson({ decision }),
+      );
+    },
   },
   costs: (orgId, period) =>
     getJson(`/api/orgs/${orgId}/costs?period=${encodeURIComponent(period)}`),

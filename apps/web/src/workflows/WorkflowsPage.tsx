@@ -42,7 +42,7 @@ import {
   updateStep,
   type WorkflowList,
 } from './model';
-import { json, NodeFields, STEP_ICON, TONE } from './parts';
+import { json, NodeFields, STEP_ICON, STEP_LABEL, TONE } from './parts';
 import type {
   WorkflowApi,
   WorkflowRunDTO,
@@ -621,12 +621,7 @@ function StepCard({
 }) {
   const { t } = useTranslation();
   const Icon = STEP_ICON[step.type];
-  const label =
-    step.type === 'agent'
-      ? t('wfStepAgent')
-      : step.type === 'wait'
-        ? t('wfStepWait')
-        : t('wfStepCondition');
+  const label = t(STEP_LABEL[step.type]);
   const patch = (p: Record<string, unknown>) =>
     setList(updateStep(list, step.id, p as never));
   return (
@@ -775,10 +770,32 @@ function Runs({
       dateStyle: 'short',
       timeStyle: 'short',
     });
+  const decide = useMutation({
+    mutationFn: (input: {
+      step: WorkflowStepDTO;
+      decision: 'approve' | 'deny';
+    }) => wf.decideApproval(orgId, input.step.id, input.decision),
+    onSuccess: () => {
+      toast.push({ tone: 'ok', text: t('wfDecided') });
+      refresh();
+    },
+  });
   const titleOf = (nodeId: string) => {
     const node = graph.nodes.find((n) => n.id === nodeId);
-    return node?.type === 'agent' ? node.title : '';
+    if (node?.type === 'agent' || node?.type === 'approval') return node.title;
+    if (node?.type === 'decide') return node.question;
+    if (node?.type === 'tool') return node.tool;
+    return '';
   };
+  /** Pedido de aprovação aberto no passo (GUI-68), guardado na saída enquanto espera. */
+  const approvalOf = (s: WorkflowStepDTO) =>
+    s.status === 'waiting'
+      ? ((
+          s.output as {
+            approval?: { detail: string | null; expiresAt: string };
+          } | null
+        )?.approval ?? null)
+      : null;
   const finished = run.data && run.data.run.status !== 'running';
   return (
     <section className="ay-wf-runs" aria-label={t('wfRunsLabel')}>
@@ -826,6 +843,49 @@ function Runs({
                     {t('wfError', { code: s.errorCode })}
                   </p>
                 )}
+                {(() => {
+                  const approval = approvalOf(s);
+                  if (!approval) return null;
+                  return (
+                    <div className="ay-wf-approval">
+                      {approval.detail && <p>{approval.detail}</p>}
+                      <p className="muted">
+                        {t('wfApprovalWaiting', {
+                          when: when(approval.expiresAt),
+                        })}
+                      </p>
+                      {isOwner && (
+                        <div className="ay-wf-approval-actions">
+                          <Button
+                            size="sm"
+                            loading={
+                              decide.isPending &&
+                              decide.variables?.decision === 'approve'
+                            }
+                            onClick={() =>
+                              decide.mutate({ step: s, decision: 'approve' })
+                            }
+                          >
+                            {t('wfApprove')}
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            loading={
+                              decide.isPending &&
+                              decide.variables?.decision === 'deny'
+                            }
+                            onClick={() =>
+                              decide.mutate({ step: s, decision: 'deny' })
+                            }
+                          >
+                            {t('wfDeny')}
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
                 <details>
                   <summary>{t('wfInput')}</summary>
                   <pre>{json(s.input)}</pre>

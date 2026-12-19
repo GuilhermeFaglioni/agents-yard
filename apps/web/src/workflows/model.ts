@@ -10,8 +10,10 @@ import type {
   WorkflowForEachNode,
   WorkflowJoinNode,
   WorkflowLimits,
+  WorkflowMessageNode,
   WorkflowNode,
   WorkflowSubworkflowNode,
+  WorkflowToolNode,
   WorkflowTrigger,
   WorkflowWaitNode,
 } from '@agents-yard/protocol';
@@ -26,6 +28,8 @@ export type ListStep =
   | WorkflowForEachNode
   | WorkflowSubworkflowNode
   | WorkflowJoinNode
+  | WorkflowToolNode
+  | WorkflowMessageNode
   | ListCondition;
 export type WorkflowList = {
   trigger: WorkflowTrigger;
@@ -213,6 +217,8 @@ export function definitionToList(
       const out = definition.edges.filter((e) => e.from === current);
       // Porta de erro (GUI-52) não cabe na lista.
       if (out.some((e) => e.branch === 'error')) return null;
+      // Saídas com nome além de Sim/Não (Decidir com IA, Aprovação) só cabem no canvas.
+      if (node.type === 'decide' || node.type === 'approval') return null;
       if (node.type === 'condition') {
         if (out.some((e) => !e.branch)) return null;
         const yes = chain(out.find((e) => e.branch === 'true')?.to);

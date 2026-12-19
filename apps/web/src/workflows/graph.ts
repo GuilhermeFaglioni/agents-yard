@@ -19,7 +19,15 @@ import {
 import type { WorkflowStepDTO, WorkflowStepStatus } from './types';
 
 export type Point = { x: number; y: number };
-export type NodeKind = StepKind | 'forEach' | 'subworkflow' | 'join';
+export type NodeKind =
+  | StepKind
+  | 'forEach'
+  | 'subworkflow'
+  | 'join'
+  | 'decide'
+  | 'tool'
+  | 'approval'
+  | 'message';
 export type WorkflowGraph = {
   trigger: WorkflowTrigger;
   limits?: WorkflowLimits;
@@ -163,6 +171,10 @@ const ID_PREFIX: Record<NodeKind, string> = {
   forEach: 'each',
   subworkflow: 'sub',
   join: 'join',
+  decide: 'decide',
+  tool: 'tool',
+  approval: 'approval',
+  message: 'message',
 };
 
 function freeId(graph: WorkflowGraph, kind: NodeKind) {
@@ -185,6 +197,21 @@ function blankNode(id: string, kind: NodeKind): WorkflowNode {
   if (kind === 'subworkflow')
     return { id, type: 'subworkflow', workflowId: '' };
   if (kind === 'join') return { id, type: 'join', mode: 'all' };
+  if (kind === 'decide')
+    return {
+      id,
+      type: 'decide',
+      agentId: '',
+      question: '',
+      options: [
+        { id: 'sim', label: 'Sim' },
+        { id: 'nao', label: 'Não' },
+      ],
+    };
+  if (kind === 'tool') return { id, type: 'tool', agentId: '', tool: '' };
+  if (kind === 'approval') return { id, type: 'approval', title: '' };
+  if (kind === 'message')
+    return { id, type: 'message', channel: 'app', to: '', text: '' };
   if (kind === 'agent')
     return { id, type: 'agent', agentId: '', title: '', criteria: [''] };
   if (kind === 'wait')
@@ -219,17 +246,69 @@ export function addNode(
   };
 }
 
+/** Saídas com nome do nó (Condição, Decidir com IA, Aprovação); null quando tem uma saída só. */
+export function nodeBranches(node: WorkflowNode | undefined): string[] | null {
+  if (node?.type === 'condition') return ['true', 'false'];
+  if (node?.type === 'decide') return node.options.map((o) => o.id);
+  if (node?.type === 'approval') return ['approved', 'denied'];
+  return null;
+}
+
+/** Id da opção a partir do rótulo: minúsculas sem acento, dígitos e hífen. */
+export function optionId(label: string, taken: Set<string>) {
+  const base =
+    label
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 36) || 'opcao';
+  let id = base === 'error' ? 'erro' : base;
+  for (let n = 2; taken.has(id); n++) id = `${base}-${n}`;
+  taken.add(id);
+  return id;
+}
+
+/** Muda o nó; setas de saídas com nome que deixaram de existir caem junto. */
 export function updateNode(
   graph: WorkflowGraph,
   id: string,
   patch: Record<string, unknown>,
 ): WorkflowGraph {
-  return {
-    ...graph,
-    nodes: graph.nodes.map((n) =>
-      n.id === id ? ({ ...n, ...patch } as WorkflowNode) : n,
-    ),
-  };
+  const before = graph.nodes.find((n) => n.id === id);
+  const nodes = graph.nodes.map((n) =>
+    n.id === id ? ({ ...n, ...patch } as WorkflowNode) : n,
+  );
+  const after = nodes.find((n) => n.id === id);
+  // Renomear uma saída do Decidir (mesma posição) leva a seta junto.
+  const renamed = new Map<string, string>();
+  if (
+    before?.type === 'decide' &&
+    after?.type === 'decide' &&
+    before.options.length === after.options.length
+  )
+    before.options.forEach((o, i) => {
+      const next = after.options[i]?.id;
+      if (next && next !== o.id) renamed.set(o.id, next);
+    });
+  const moved = renamed.size
+    ? graph.edges.map((e) =>
+        e.from === id && e.branch && renamed.has(e.branch)
+          ? { ...e, branch: renamed.get(e.branch) as string }
+          : e,
+      )
+    : graph.edges;
+  const branches = nodeBranches(after);
+  const edges = branches
+    ? moved.filter(
+        (e) =>
+          e.from !== id ||
+          e.branch === 'error' ||
+          (e.branch !== undefined && branches.includes(e.branch)),
+      )
+    : moved;
+  return { ...graph, nodes, edges };
 }
 
 export function moveNode(
@@ -270,7 +349,7 @@ function reaches(edges: WorkflowEdge[], from: string, target: string) {
   return false;
 }
 
-/** Liga dois nós. Condição exige ramo e aceita uma aresta por ramo; os outros não têm ramo. */
+/** Liga dois nós. Nós com saídas com nome exigem uma delas e aceitam uma aresta por saída; os outros não têm ramo. */
 export function connect(
   graph: WorkflowGraph,
   edge: WorkflowEdge,
@@ -278,8 +357,15 @@ export function connect(
   if (edge.from === edge.to) return { ok: false, reason: 'self' };
   const source = graph.nodes.find((n) => n.id === edge.from);
   const isError = edge.branch === 'error';
-  const isCondition = source?.type === 'condition' && !isError;
-  if (isError ? source?.onError !== 'continue' : isCondition !== !!edge.branch)
+  const named = isError ? null : nodeBranches(source);
+  const isCondition = !!named;
+  if (
+    isError
+      ? source?.onError !== 'continue'
+      : named
+        ? !edge.branch || !named.includes(edge.branch)
+        : !!edge.branch
+  )
     return { ok: false, reason: 'branch' };
   if (
     graph.edges.some(

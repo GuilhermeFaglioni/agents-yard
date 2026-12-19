@@ -35,6 +35,7 @@ import {
   edgeKey,
   moveNode,
   type NodeKind,
+  nodeBranches,
   nodeStatuses,
   removeNode,
   setStart,
@@ -59,11 +60,12 @@ type NodeData = {
   statusLabel: string | undefined;
   isStart: boolean;
   startLabel: string;
-  yesLabel: string;
-  noLabel: string;
+  /** Saídas com nome (Condição, Decidir com IA, Aprovação); null = uma saída só. */
+  outputs: Output[] | null;
   errorLabel: string;
 };
-type Branch = 'true' | 'false' | 'error' | undefined;
+type Output = { id: string; label: string; tone: 'yes' | 'no' | 'opt' };
+type Branch = string | undefined;
 type FlowNode = Node<NodeData, 'wf'>;
 
 const DELETE_KEYS = ['Delete', 'Backspace'];
@@ -76,6 +78,10 @@ const KINDS: NodeKind[] = [
   'forEach',
   'subworkflow',
   'join',
+  'decide',
+  'tool',
+  'approval',
+  'message',
 ];
 const ADD_LABEL = {
   agent: 'wfAddAgent',
@@ -84,6 +90,10 @@ const ADD_LABEL = {
   forEach: 'wfAddForEach',
   subworkflow: 'wfAddSubworkflow',
   join: 'wfAddJoin',
+  decide: 'wfAddDecide',
+  tool: 'wfAddTool',
+  approval: 'wfAddApproval',
+  message: 'wfAddMessage',
 } as const;
 
 function WfNode({ data, selected }: NodeProps<FlowNode>) {
@@ -102,29 +112,28 @@ function WfNode({ data, selected }: NodeProps<FlowNode>) {
       {data.status && data.statusLabel && (
         <Tag tone={TONE[data.status]}>{data.statusLabel}</Tag>
       )}
-      {data.node.type === 'condition' ? (
-        <>
-          <Handle
-            type="source"
-            position={Position.Right}
-            id="true"
-            className="ay-wf-handle yes"
-            style={{ top: '32%' }}
-          />
-          <span className="ay-wf-handle-label yes" aria-hidden="true">
-            {data.yesLabel}
-          </span>
-          <Handle
-            type="source"
-            position={Position.Right}
-            id="false"
-            className="ay-wf-handle no"
-            style={{ top: '72%' }}
-          />
-          <span className="ay-wf-handle-label no" aria-hidden="true">
-            {data.noLabel}
-          </span>
-        </>
+      {data.outputs ? (
+        data.outputs.map((o, i, all) => {
+          const top = `${Math.round(((i + 1) / (all.length + 1)) * 100)}%`;
+          return (
+            <span key={o.id}>
+              <Handle
+                type="source"
+                position={Position.Right}
+                id={o.id}
+                className={`ay-wf-handle ${o.tone}`}
+                style={{ top }}
+              />
+              <span
+                className={`ay-wf-handle-label ${o.tone}`}
+                style={{ top }}
+                aria-hidden="true"
+              >
+                {o.label}
+              </span>
+            </span>
+          );
+        })
       ) : (
         <Handle type="source" position={Position.Right} id="out" />
       )}
@@ -145,6 +154,40 @@ function WfNode({ data, selected }: NodeProps<FlowNode>) {
   );
 }
 const nodeTypes = { wf: WfNode };
+
+/** Cor da seta: Sim/Aprovado, Não/Recusado, erro ou uma opção do Decidir. */
+const edgeTone = (branch: string) =>
+  branch === 'true' || branch === 'approved'
+    ? 'true'
+    : branch === 'false' || branch === 'denied'
+      ? 'false'
+      : branch === 'error'
+        ? 'error'
+        : 'opt';
+
+/** Rótulo e cor de cada saída com nome do nó. */
+function outputsOf(
+  node: WorkflowNode,
+  t: (key: string) => string,
+): Output[] | null {
+  if (node.type === 'condition')
+    return [
+      { id: 'true', label: t('wfBranchYes'), tone: 'yes' },
+      { id: 'false', label: t('wfBranchNo'), tone: 'no' },
+    ];
+  if (node.type === 'approval')
+    return [
+      { id: 'approved', label: t('wfBranchApproved'), tone: 'yes' },
+      { id: 'denied', label: t('wfBranchDenied'), tone: 'no' },
+    ];
+  if (node.type === 'decide')
+    return node.options.map((o) => ({
+      id: o.id,
+      label: o.label || o.id,
+      tone: 'opt',
+    }));
+  return null;
+}
 
 export function WorkflowCanvas(props: {
   graph: WorkflowGraph;
@@ -200,6 +243,10 @@ function CanvasInner({
       return workflows.find((w) => w.id === node.workflowId)?.name ?? node.id;
     if (node.type === 'join')
       return node.mode === 'first' ? t('wfJoinFirst') : t('wfJoinAll');
+    if (node.type === 'decide') return node.question.trim() || node.id;
+    if (node.type === 'tool') return node.tool.trim() || node.id;
+    if (node.type === 'approval') return node.title.trim() || node.id;
+    if (node.type === 'message') return node.text.trim() || node.id;
     if (node.mode === 'duration')
       return t('wfWaitTitle', { hours: +(node.seconds / 3600).toFixed(2) });
     return node.mode === 'until' ? node.at : node.event;
@@ -237,8 +284,7 @@ function CanvasInner({
         statusLabel,
         isStart,
         startLabel: t('wfStartBadge'),
-        yesLabel: t('wfBranchYes'),
-        noLabel: t('wfBranchNo'),
+        outputs: outputsOf(node, t),
         errorLabel: t('wfBranchError'),
       },
     };
@@ -251,7 +297,7 @@ function CanvasInner({
     targetHandle: 'in',
     selected: selectedEdges.has(edgeKey(e)),
     deletable: !disabled,
-    className: e.branch ? `ay-wf-edge ${e.branch}` : 'ay-wf-edge',
+    className: e.branch ? `ay-wf-edge ${edgeTone(e.branch)}` : 'ay-wf-edge',
     animated: statuses[e.from] === 'succeeded' && statuses[e.to] === 'pending',
     ariaLabel: t('wfEdgeLabel', { from: e.from, to: e.to }),
   }));
@@ -295,11 +341,7 @@ function CanvasInner({
   };
   const onConnect = (c: Connection) => {
     const branch =
-      c.sourceHandle === 'true' ||
-      c.sourceHandle === 'false' ||
-      c.sourceHandle === 'error'
-        ? c.sourceHandle
-        : undefined;
+      c.sourceHandle && c.sourceHandle !== 'out' ? c.sourceHandle : undefined;
     link({ from: c.source, to: c.target, ...(branch ? { branch } : {}) });
   };
 
@@ -308,11 +350,14 @@ function CanvasInner({
     after?: { from: string; branch?: Exclude<Branch, undefined> },
   ) => {
     const origin = after ? graph.layout[after.from] : undefined;
+    const source = after && graph.nodes.find((n) => n.id === after.from);
+    const named = nodeBranches(source) ?? [];
+    const index = after?.branch ? named.indexOf(after.branch) : -1;
     const shift =
-      after?.branch === 'false' || after?.branch === 'error'
+      after?.branch === 'error'
         ? 140
-        : after?.branch
-          ? -40
+        : index >= 0
+          ? (index - (named.length - 1) / 2) * 180
           : 0;
     const at = origin
       ? { x: origin.x + COLUMN, y: origin.y + shift }
@@ -433,18 +478,15 @@ function NodePanel({
   const label = t(STEP_LABEL[node.type]);
   const outs = graph.edges.filter((e) => e.from === node.id);
   const others = graph.nodes.filter((n) => n.id !== node.id);
+  const named = outputsOf(node, t);
   const branches: Branch[] = [
-    ...(node.type === 'condition' ? (['true', 'false'] as const) : [undefined]),
-    ...(node.onError === 'continue' ? (['error'] as const) : []),
+    ...(named ? named.map((o) => o.id) : [undefined]),
+    ...(node.onError === 'continue' ? ['error'] : []),
   ];
   const branchName = (b: Branch) =>
-    b === 'true'
-      ? t('wfBranchYes')
-      : b === 'false'
-        ? t('wfBranchNo')
-        : b === 'error'
-          ? t('wfBranchError')
-          : '';
+    b === 'error'
+      ? t('wfBranchError')
+      : (named?.find((o) => o.id === b)?.label ?? b ?? '');
   const suffix = (b: Branch) => (b ? ` · ${branchName(b)}` : '');
   return (
     <aside className="ay-wf-panel" aria-label={`${label} ${node.id}`}>

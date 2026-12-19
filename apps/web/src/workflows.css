@@ -425,3 +425,46 @@
   stroke: var(--ay-danger);
   stroke-dasharray: 4 3;
 }
+
+/* GUI-68: Decidir com IA, Ferramenta, Aprovação humana e Mensagem. */
+.ay-wf-node.decide {
+  border-left-color: var(--ay-accent);
+}
+.ay-wf-node.tool {
+  border-left-color: var(--ay-info, var(--ay-accent));
+}
+.ay-wf-node.approval {
+  border-left-color: var(--ay-warn, var(--ay-accent));
+}
+.ay-wf-node.message {
+  border-left-color: var(--ay-ok);
+}
+.ay-wf-handle.opt {
+  background: var(--ay-accent);
+}
+.ay-wf-handle-label.opt {
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ay-wf-edge.opt .react-flow__edge-path {
+  stroke: var(--ay-accent);
+}
+.ay-wf-approval {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--ay-surface-2, transparent);
+  border: 1px solid var(--ay-border);
+}
+.ay-wf-approval p {
+  margin: 0;
+}
+.ay-wf-approval-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}

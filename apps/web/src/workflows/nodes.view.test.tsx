@@ -107,7 +107,9 @@ describe('nós Decidir com IA, Ferramenta, Aprovação humana e Mensagem', () =>
       name: `${T('wfStepDecide')} decide-1`,
     });
     await waitFor(() =>
-      expect(within(decide).getByRole('option', { name: 'Yardie' })).toBeTruthy(),
+      expect(
+        within(decide).getByRole('option', { name: 'Yardie' }),
+      ).toBeTruthy(),
     );
     fireEvent.change(within(decide).getByLabelText(T('wfAgent')), {
       target: { value: 'ag1' },
@@ -222,7 +224,11 @@ describe('nós Decidir com IA, Ferramenta, Aprovação humana e Mensagem', () =>
     };
     const wf = fakeWorkflowApi({
       workflow: async () => ({
-        workflow: { id: 'w1', name: 'Proposta', triggerKind: 'manual' } as never,
+        workflow: {
+          id: 'w1',
+          name: 'Proposta',
+          triggerKind: 'manual',
+        } as never,
         version: { id: 'v1', version: 1, definition, createdAt: ISO },
       }),
       workflowRuns: async () => [run],
@@ -236,7 +242,9 @@ describe('nós Decidir com IA, Ferramenta, Aprovação humana e Mensagem', () =>
       name: T('wfTimelineLabel'),
     });
     const [row] = within(timeline).getAllByRole('listitem');
-    expect(within(row as HTMLElement).getByText('Enviar proposta?')).toBeTruthy();
+    expect(
+      within(row as HTMLElement).getByText('Enviar proposta?'),
+    ).toBeTruthy();
     expect(within(row as HTMLElement).getByText('Cliente Ana')).toBeTruthy();
     expect(
       within(row as HTMLElement).getByRole('button', { name: T('wfDeny') }),
