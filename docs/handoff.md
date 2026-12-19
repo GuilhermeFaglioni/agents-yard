@@ -569,3 +569,19 @@ GUI-52 (nós avançados), branch `claude/gui-52-workflows-nos-avancados`, PR #30
 - Fora: Decidir com IA, Ferramenta, Aprovação humana e Mensagem (pedem issue própria; perguntar ao dono antes de criar).
 - Estado em 19/12/2026 00:10 UTC: frente de workflows da GUI-43 com as 4 fatias em PR (#24 → #27 → #28 → #30), Linear em
   In Review. Merge é do dono, na ordem da pilha. Conflito previsto: migração 0048 do orçamento (#22) vs. 0048–0050 daqui.
+
+GUI-68 (Decidir com IA, Ferramenta, Aprovação humana, Mensagem), branch `claude/project-thread-v3x27f`, PR #31 (rascunho, base a branch da GUI-52):
+- Spec `docs/specs/workflows/05-nos-ia-ferramenta-aprovacao-mensagem.md` (A1–A9). **Sem migração nova** (nada de 0051+).
+- Decisão: ferramentas e conectores só rodam dentro de agentes (máquina do agente, gateway, aprovações). Decidir com IA e
+  Ferramenta criam tarefa para o agente indicado como o nó Agente (`taskSpec` em `workflows.ts`). Decidir lê a última linha
+  `DECISAO: <id>` do resumo (`parseWorkflowDecision`); opção inválida falha com `invalid_decision`.
+- Aprovação humana: passo `waiting`, `waitUntil` = prazo (padrão 24 h, até 7 dias), pedido guardado em `output.approval` até
+  decidirem. Aparece em `GET /approvals/pending` (`kind: 'workflow'`, `channelId`/`agent` nulos) e é decidida por
+  `POST /approvals/:id/decision` (id = passo; só `decision`, sem `validity`/`rememberRule`). Quem decide: owner ou criador do
+  workflow. Vencido segue por `denied` com `decision: 'expired'`. A tabela `approvals` não foi tocada (exige run de agente).
+- Mensagem: `app` grava mensagem de sistema no canal da org (real, interna); `whatsapp` chama a porta `EngineDeps.messaging`
+  (`WorkflowMessageSender`), que o servidor **ainda não liga**: sem ela o passo falha `channel_unavailable`. A GUI-54 liga a
+  porta e aplica "liberar conversa por conversa" (`blocked` → `conversation_not_enabled`). Chave de deduplicação = id do passo.
+- Setas: `WorkflowEdge.branch` virou `string`; Decidir usa o id da opção, Aprovação `approved`/`denied`. O editor em lista abre
+  só leitura quando há Decidir ou Aprovação; no canvas, saídas com nome por nó (`outputsOf`) e renomear uma saída leva a seta.
+- Fora: Meu dia e push para aprovação de workflow; envio real por WhatsApp; e-mail.
