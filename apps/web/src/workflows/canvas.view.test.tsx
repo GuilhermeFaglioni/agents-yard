@@ -348,7 +348,7 @@ describe('editor em canvas', () => {
       within(canvas).getByRole('button', { name: `+ ${T('wfAddForEach')}` }),
     );
     const each = await screen.findByRole('complementary', {
-      name: `${T('wfStepForEach')} forEach-1`,
+      name: `${T('wfStepForEach')} each-1`,
     });
     await waitFor(() =>
       expect(
@@ -380,7 +380,7 @@ describe('editor em canvas', () => {
       }),
     );
     const again = await screen.findByRole('complementary', {
-      name: `${T('wfStepForEach')} forEach-1`,
+      name: `${T('wfStepForEach')} each-1`,
     });
     fireEvent.click(
       within(again).getByRole('button', {
@@ -388,7 +388,7 @@ describe('editor em canvas', () => {
       }),
     );
     const sub = await screen.findByRole('complementary', {
-      name: `${T('wfStepSubworkflow')} subworkflow-1`,
+      name: `${T('wfStepSubworkflow')} sub-1`,
     });
     fireEvent.change(within(sub).getByLabelText(T('wfSubworkflow')), {
       target: { value: 'wf-item' },
@@ -397,7 +397,7 @@ describe('editor em canvas', () => {
     await waitFor(() => expect(sent).not.toBeNull());
     const definition = sent as unknown as WorkflowDefinition;
     expect(validateWorkflowDefinition(definition).ok).toBe(true);
-    expect(definition.nodes.find((n) => n.id === 'forEach-1')).toMatchObject({
+    expect(definition.nodes.find((n) => n.id === 'each-1')).toMatchObject({
       type: 'forEach',
       workflowId: 'wf-item',
       concurrency: 4,
@@ -408,8 +408,8 @@ describe('editor em canvas', () => {
       mode: 'first',
     });
     expect(definition.edges).toEqual([
-      { from: 'forEach-1', to: 'join-1' },
-      { from: 'forEach-1', to: 'subworkflow-1', branch: 'error' },
+      { from: 'each-1', to: 'join-1' },
+      { from: 'each-1', to: 'sub-1', branch: 'error' },
     ]);
   });
 
