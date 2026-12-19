@@ -987,10 +987,14 @@ export async function executeWorkflowStep(
     return;
   }
   if (node.type === 'wait') return runWaitStep(deps, step, node, now);
-  if (node.type === 'join')
-    return runJoinStep(deps, run, step, node, definition, now);
-  if (node.type === 'subworkflow' || node.type === 'forEach')
-    return runChildrenStep(deps, run, step, node, now);
+  if (node.type === 'join') {
+    await runJoinStep(deps, run, step, node, definition, now);
+    return;
+  }
+  if (node.type === 'subworkflow' || node.type === 'forEach') {
+    await runChildrenStep(deps, run, step, node, now);
+    return;
+  }
   let current: StepRow | null = step;
   if (step.status === 'pending') {
     const [workflow] = await deps.db
