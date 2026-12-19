@@ -16,10 +16,11 @@ import {
   Position,
   ReactFlow,
   ReactFlowProvider,
+  useReactFlow,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { LayoutGrid, Trash2 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { AgentDTO } from '../chat/types';
 import { Button } from '../ui/Button';
@@ -66,7 +67,7 @@ type Branch = 'true' | 'false' | 'error' | undefined;
 type FlowNode = Node<NodeData, 'wf'>;
 
 const DELETE_KEYS = ['Delete', 'Backspace'];
-const FIT_VIEW = { maxZoom: 1 };
+const FIT_VIEW = { maxZoom: 1, padding: 0.2 };
 const PRO = { hideAttribution: true };
 const KINDS: NodeKind[] = [
   'agent',
@@ -180,6 +181,14 @@ function CanvasInner({
   const [selectedEdges, setSelectedEdges] = useState<Set<string>>(new Set());
   const [notice, setNotice] = useState('');
   const statuses = useMemo(() => nodeStatuses(steps), [steps]);
+  const { fitView } = useReactFlow();
+  const count = graph.nodes.length;
+  // Enquadra de novo quando nós entram ou saem (carregar, adicionar, apagar).
+  useEffect(() => {
+    if (!count) return;
+    const frame = requestAnimationFrame(() => void fitView(FIT_VIEW));
+    return () => cancelAnimationFrame(frame);
+  }, [count, fitView]);
   const lastStep = (nodeId: string) =>
     steps.filter((s) => s.nodeId === nodeId).sort((a, b) => b.seq - a.seq)[0];
 
@@ -242,13 +251,6 @@ function CanvasInner({
     targetHandle: 'in',
     selected: selectedEdges.has(edgeKey(e)),
     deletable: !disabled,
-    label: e.branch
-      ? e.branch === 'true'
-        ? t('wfBranchYes')
-        : e.branch === 'false'
-          ? t('wfBranchNo')
-          : t('wfBranchError')
-      : undefined,
     className: e.branch ? `ay-wf-edge ${e.branch}` : 'ay-wf-edge',
     animated: statuses[e.from] === 'succeeded' && statuses[e.to] === 'pending',
     ariaLabel: t('wfEdgeLabel', { from: e.from, to: e.to }),
@@ -340,7 +342,10 @@ function CanvasInner({
             <Button
               size="sm"
               variant="ghost"
-              onClick={() => setGraph((g) => autoLayout(g, true))}
+              onClick={() => {
+                setGraph((g) => autoLayout(g, true));
+                requestAnimationFrame(() => void fitView(FIT_VIEW));
+              }}
             >
               <LayoutGrid size={14} aria-hidden="true" /> {t('wfArrange')}
             </Button>

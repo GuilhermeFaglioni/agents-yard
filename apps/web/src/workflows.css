@@ -226,17 +226,17 @@
   border-radius: var(--ay-radius-md);
   background: var(--ay-bg);
   overflow: hidden;
-  --xy-background-pattern-dots-color-default: var(--ay-line);
-  --xy-edge-stroke-default: var(--ay-fg-subtle);
-  --xy-edge-stroke-selected-default: var(--ay-accent);
-  --xy-edge-label-background-color-default: var(--ay-surface);
-  --xy-edge-label-color-default: var(--ay-fg-muted);
-  --xy-controls-button-background-color-default: var(--ay-surface);
-  --xy-controls-button-color-default: var(--ay-fg);
-  --xy-controls-button-border-color-default: var(--ay-line);
-  --xy-controls-button-background-color-hover-default: var(--ay-surface-2);
-  --xy-handle-background-color-default: var(--ay-fg-subtle);
-  --xy-handle-border-color-default: var(--ay-surface);
+  --xy-background-pattern-dots-color: var(--ay-line);
+  --xy-edge-stroke: var(--ay-fg-subtle);
+  --xy-edge-stroke-selected: var(--ay-accent);
+  --xy-edge-label-background-color: var(--ay-surface);
+  --xy-edge-label-color: var(--ay-fg-muted);
+  --xy-controls-button-background-color: var(--ay-surface);
+  --xy-controls-button-color: var(--ay-fg);
+  --xy-controls-button-border-color: var(--ay-line);
+  --xy-controls-button-background-color-hover: var(--ay-surface-2);
+  --xy-handle-background-color: var(--ay-fg-subtle);
+  --xy-handle-border-color: var(--ay-surface);
 }
 .ay-wf-canvas-empty {
   position: absolute;
