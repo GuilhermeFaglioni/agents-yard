@@ -55,8 +55,46 @@ export type WorkflowJoinNode = WorkflowNodeErrorHandling & {
   type: 'join';
   mode: 'all' | 'first';
 };
+/** Um agente escolhe por qual saída o workflow segue (GUI-68). */
+export type WorkflowDecideNode = WorkflowNodeErrorHandling & {
+  id: string;
+  type: 'decide';
+  agentId: string;
+  question: string;
+  options: { id: string; label: string }[];
+  input?: string;
+};
+/** Um agente usa uma ferramenta ou conector como passo (GUI-68). */
+export type WorkflowToolNode = WorkflowNodeErrorHandling & {
+  id: string;
+  type: 'tool';
+  agentId: string;
+  tool: string;
+  input?: string;
+  instructions?: string;
+};
+/** Pausa até alguém aprovar ou recusar, pelo fluxo de aprovações (GUI-68). */
+export type WorkflowApprovalNode = WorkflowNodeErrorHandling & {
+  id: string;
+  type: 'approval';
+  title: string;
+  detail?: string;
+  timeoutSeconds?: number;
+};
+/** Envia uma mensagem por um canal; `text` aceita `{{ expressão }}` (GUI-68). */
+export type WorkflowMessageNode = WorkflowNodeErrorHandling & {
+  id: string;
+  type: 'message';
+  channel: 'app' | 'whatsapp';
+  to: string;
+  text: string;
+};
 export type WorkflowNode =
   | WorkflowAgentNode
+  | WorkflowDecideNode
+  | WorkflowToolNode
+  | WorkflowApprovalNode
+  | WorkflowMessageNode
   | WorkflowConditionNode
   | WorkflowWaitNode
   | WorkflowForEachNode
@@ -65,7 +103,8 @@ export type WorkflowNode =
 export type WorkflowEdge = {
   from: string;
   to: string;
-  branch?: 'true' | 'false' | 'error';
+  /** Condição: `true`/`false`; Decidir: id da opção; Aprovação: `approved`/`denied`; porta de erro: `error`. */
+  branch?: string;
 };
 export type WorkflowLimits = { maxSteps?: number; dailyRuns?: number };
 /** Posição de cada nó no canvas (GUI-60). O motor ignora. */
@@ -85,6 +124,10 @@ export type WorkflowDefinition = {
 export const WORKFLOW_MAX_DEPTH = 5;
 export const WORKFLOW_FOREACH_MAX_ITEMS = 200;
 export const WORKFLOW_FOREACH_MAX_CONCURRENCY = 20;
+
+export const WORKFLOW_APPROVAL_DEFAULT_SECONDS = 24 * 60 * 60;
+export const WORKFLOW_APPROVAL_MAX_SECONDS = 7 * 24 * 60 * 60;
+export const WORKFLOW_DECIDE_MAX_OPTIONS = 6;
 
 export const WORKFLOW_DEFAULT_MAX_STEPS = 50;
 export const WORKFLOW_MAX_STEPS_CEILING = 500;
@@ -123,6 +166,37 @@ function validateTrigger(trigger: unknown, errors: string[]) {
     return;
   }
   errors.push('unknown trigger kind');
+}
+
+function expressionField(value: unknown, id: string, errors: string[]) {
+  if (value === undefined) return;
+  try {
+    compileWorkflowExpression(String(value));
+  } catch {
+    errors.push(`invalid expression in ${id}`);
+  }
+}
+
+function templateField(value: unknown, id: string, errors: string[]) {
+  if (!isText(value, 4000)) return void errors.push(`invalid template in ${id}`);
+  try {
+    for (const source of templateParts(value)) compileWorkflowExpression(source);
+  } catch {
+    errors.push(`invalid template in ${id}`);
+  }
+}
+
+const TEMPLATE_PATTERN = /\{\{([^}]*)\}\}/g;
+const templateParts = (text: string) =>
+  Array.from(text.matchAll(TEMPLATE_PATTERN), (match) => match[1] ?? '');
+
+/** Troca cada `{{ expressão }}` pelo valor dela: objeto vira JSON, nulo vira vazio (GUI-68). */
+export function renderWorkflowTemplate(text: string, data: unknown): string {
+  return text.replace(TEMPLATE_PATTERN, (_, source: string) => {
+    const value = evaluateWorkflowExpression(source, data);
+    if (value === null || value === undefined) return '';
+    return typeof value === 'object' ? JSON.stringify(value) : String(value);
+  });
 }
 
 function validateNode(node: unknown, errors: string[]): string | null {
@@ -192,6 +266,51 @@ function validateNode(node: unknown, errors: string[]): string | null {
   } else if (node.type === 'join') {
     if (node.mode !== 'all' && node.mode !== 'first')
       errors.push(`join ${id} has an unknown mode`);
+  } else if (node.type === 'decide') {
+    if (!isText(node.agentId, 200))
+      errors.push(`decide ${id} needs an agentId`);
+    if (!isText(node.question, 2000))
+      errors.push(`decide ${id} needs a question`);
+    const options = Array.isArray(node.options) ? node.options : [];
+    if (options.length < 2 || options.length > WORKFLOW_DECIDE_MAX_OPTIONS)
+      errors.push(
+        `decide ${id} needs between 2 and ${WORKFLOW_DECIDE_MAX_OPTIONS} options`,
+      );
+    const seen = new Set<string>();
+    for (const option of options) {
+      if (
+        !isObject(option) ||
+        typeof option.id !== 'string' ||
+        !ID_PATTERN.test(option.id) ||
+        option.id === 'error' ||
+        seen.has(option.id) ||
+        !isText(option.label, 200)
+      ) {
+        errors.push(`decide ${id} has an invalid option`);
+        break;
+      }
+      seen.add(option.id);
+    }
+    expressionField(node.input, id, errors);
+  } else if (node.type === 'tool') {
+    if (!isText(node.agentId, 200)) errors.push(`tool ${id} needs an agentId`);
+    if (!isText(node.tool, 200)) errors.push(`tool ${id} needs a tool name`);
+    if (node.instructions !== undefined && !isText(node.instructions, 2000))
+      errors.push(`tool ${id} has invalid instructions`);
+    expressionField(node.input, id, errors);
+  } else if (node.type === 'approval') {
+    if (!isText(node.title, 200)) errors.push(`approval ${id} needs a title`);
+    if (node.detail !== undefined) templateField(node.detail, id, errors);
+    if (
+      node.timeoutSeconds !== undefined &&
+      !isInt(node.timeoutSeconds, 60, WORKFLOW_APPROVAL_MAX_SECONDS)
+    )
+      errors.push(`approval ${id} must expire between 60 seconds and 7 days`);
+  } else if (node.type === 'message') {
+    if (node.channel !== 'app' && node.channel !== 'whatsapp')
+      errors.push(`message ${id} has an unknown channel`);
+    if (!isText(node.to, 200)) errors.push(`message ${id} needs a recipient`);
+    templateField(node.text, id, errors);
   } else errors.push(`node ${id} has an unknown type`);
   if (node.retry !== undefined) {
     const retry = node.retry;
@@ -226,11 +345,18 @@ export function validateWorkflowDefinition(input: unknown): WorkflowValidation {
   if (nodes.length > 200) errors.push('definition has more than 200 nodes');
   const types = new Map<string, unknown>();
   const continues = new Set<string>();
+  const decideOptions = new Map<string, Set<string>>();
   for (const node of nodes) {
     const id = validateNode(node, errors);
     if (!id) continue;
     if (types.has(id)) errors.push(`duplicated node id: ${id}`);
     types.set(id, (node as Record<string, unknown>).type);
+    const options = (node as Record<string, unknown>).options;
+    if (Array.isArray(options))
+      decideOptions.set(
+        id,
+        new Set(options.map((option) => (option as { id?: string })?.id ?? '')),
+      );
     if ((node as Record<string, unknown>).onError === 'continue')
       continues.add(id);
   }
@@ -259,11 +385,23 @@ export function validateWorkflowDefinition(input: unknown): WorkflowValidation {
         errors.push(`error edges need onError continue on ${edge.from}`);
       continue;
     }
-    const fromCondition = types.get(edge.from) === 'condition';
-    if (fromCondition && edge.branch !== 'true' && edge.branch !== 'false')
-      errors.push('condition edges need a branch');
-    if (!fromCondition && edge.branch !== undefined)
-      errors.push('only condition edges have a branch');
+    const fromType = types.get(edge.from);
+    if (fromType === 'condition') {
+      if (edge.branch !== 'true' && edge.branch !== 'false')
+        errors.push('condition edges need a branch');
+    } else if (fromType === 'decide') {
+      if (
+        typeof edge.branch !== 'string' ||
+        !decideOptions.get(edge.from)?.has(edge.branch)
+      )
+        errors.push(
+          `edges from ${edge.from} need the id of one of its options`,
+        );
+    } else if (fromType === 'approval') {
+      if (edge.branch !== 'approved' && edge.branch !== 'denied')
+        errors.push('approval edges need branch approved or denied');
+    } else if (edge.branch !== undefined)
+      errors.push('only condition, decide and approval edges have a branch');
   }
   if (input.layout !== undefined) {
     const layout = input.layout;

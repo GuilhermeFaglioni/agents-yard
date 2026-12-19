@@ -68,7 +68,7 @@ describe('workflow definition', () => {
       'edge points to unknown node: nada',
     );
     expect(result.errors.join('\n')).toContain(
-      'only condition edges have a branch',
+      'only condition, decide and approval edges have a branch',
     );
     expect(result.errors.join('\n')).toContain('invalid expression in checa');
   });
