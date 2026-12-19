@@ -210,11 +210,6 @@ function CanvasInner({
     targetHandle: 'in',
     selected: selectedEdges.has(edgeKey(e)),
     deletable: !disabled,
-    label: e.branch
-      ? e.branch === 'true'
-        ? t('wfBranchYes')
-        : t('wfBranchNo')
-      : undefined,
     className: e.branch ? `ay-wf-edge ${e.branch}` : 'ay-wf-edge',
     animated: statuses[e.from] === 'succeeded' && statuses[e.to] === 'pending',
     ariaLabel: t('wfEdgeLabel', { from: e.from, to: e.to }),
