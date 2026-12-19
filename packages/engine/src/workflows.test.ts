@@ -833,7 +833,7 @@ describe('workflow advanced nodes (GUI-52)', () => {
         {
           id: 'trata',
           type: 'condition',
-          expression: "input.errorCode == 'agent_task_canceled'",
+          expression: "step.input.errorCode == 'agent_task_canceled'",
         },
       ],
       edges: node.onError
