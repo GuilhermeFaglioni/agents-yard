@@ -446,7 +446,6 @@ export type {
   Effort,
   EngineDeps,
   EngineEvent,
-  WorkflowMessageSender,
   MemberRef,
   MessageDTO,
   RunDTO,
@@ -461,6 +460,7 @@ export type {
   TaskStatus,
   TeamDTO,
   ToolName,
+  WorkflowMessageSender,
 } from './types';
 export { EngineError, enginePackage, TOOL_NAMES } from './types';
 export type {

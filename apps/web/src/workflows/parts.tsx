@@ -495,11 +495,11 @@ function OptionsField({
               .slice(0, 6)
               .map((label) => {
                 const kept = options.find((o) => o.label === label.trim());
-                const id =
-                  kept && !taken.has(kept.id)
-                    ? (taken.add(kept.id), kept.id)
-                    : optionId(label, taken);
-                return { id, label: label.trim() };
+                if (kept && !taken.has(kept.id)) {
+                  taken.add(kept.id);
+                  return { id: kept.id, label: label.trim() };
+                }
+                return { id: optionId(label, taken), label: label.trim() };
               })
               .filter((o, i, all) => o.label || i === all.length - 1),
           );
