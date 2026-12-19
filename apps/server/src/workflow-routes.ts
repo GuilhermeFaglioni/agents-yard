@@ -18,6 +18,9 @@ export type WorkflowEngine = Pick<
   | 'startWorkflowRun'
   | 'signalWorkflowEvent'
   | 'retryWorkflowStep'
+  | 'listPendingWorkflowApprovals'
+  | 'isWorkflowApproval'
+  | 'decideWorkflowApproval'
 >;
 type Kit = {
   engine: WorkflowEngine;

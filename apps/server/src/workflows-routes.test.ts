@@ -242,7 +242,12 @@ it('GUI-68 A8: aprovação de workflow aparece nos pendentes e é decidida pela 
   });
   expect(created.status).toBe(201);
   const { workflow } = (await created.json()) as { workflow: { id: string } };
-  const started = await call('owner', 'POST', `/workflows/${workflow.id}/runs`, {});
+  const started = await call(
+    'owner',
+    'POST',
+    `/workflows/${workflow.id}/runs`,
+    {},
+  );
   const { run } = (await started.json()) as { run: { id: string } };
   for (const job of queue.jobs.filter((item) => item.name === 'workflow.step'))
     await engine.executeWorkflowStep(job.payload.stepId);
