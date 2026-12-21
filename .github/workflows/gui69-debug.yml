@@ -14,5 +14,5 @@ jobs:
           go-version-file: runner/go.mod
           cache-dependency-path: runner/go.sum
       - run: cat /etc/os-release; ls -l /bin/sh /usr/bin/ls /usr/bin/mkdir; ls --version | head -2; nproc
-      - run: cd runner && go test -run 'TestA12TurnScheduler' -count=5 -v . 2>&1 | tail -80
-      - run: cd runner && go test ./... 2>&1 | tail -60
+      - run: cd runner && go test -run 'TestA12TurnScheduler' -count=50 -race . && go test -run 'TestA12TurnScheduler' -count=20 -cpu 1 .
+      - run: cd runner && go test -count=3 ./...
