@@ -113,7 +113,10 @@ linhas de `conversations`, `conversation_turns`, `conversation_edges` e `agent_r
 
 ## Fatias seguintes
 
-2. Pacote de contexto por turno e saída estruturada (`fala`, `próximo`, `encerrar`).
-3. `InferenceProvider` (Jev, LLMs com saída estruturada, regras) com limites de confiança.
-4. UI da conversa no canal e encerramento por falha/UI.
-5. Atualizar specs antigas (passos 3 e 6) e `docs/handoff.md`.
+Todas concluídas (2026-12-21):
+
+1. Contratos, schema e orquestrador (esta spec).
+2. Pacote de contexto por turno e saída estruturada: [21](21-conversas-contexto-e-controle.md).
+3. `InferenceProvider` com limites de confiança: [22](22-camada-de-inferencia.md) e [23](23-inferencia-no-orquestrador.md).
+4. API, encerramento por falha/membro e bloco no canal: [24](24-conversas-api-e-encerramento.md).
+5. UI da conversa: [25](25-conversas-ui.md); specs antigas (passos 3 e 6) com notas de atualização e `docs/handoff.md`.

@@ -36,6 +36,9 @@ Mensagem de **agente** postada por `send_message` (§3):
 - em DM agente↔agente → uma execução `reason:'message'` do destinatário;
 - anti-loop: mesma cadeia `root_message_id`, hop+1 ≤ 4, agente não aciona a si mesmo, nem agente que já
   rodou na cadeia. Ao estourar: posta mesmo assim, sem acionar, e o resultado da ferramenta avisa.
+
+> **Atualização (2026-12-21, passo 12 · 20–25, conversas entre agentes):** O teto de cadeia agora é `CONVERSATION_MAX_HOPS = 10` (era 4). O bloqueio "agente que já participou da cadeia" foi removido: um agente pode ser delegado de novo na mesma cadeia; só se recusa duplicata para a mesma mensagem-gatilho. Vale também para `send_message` com menção (hop+1 ≤ 10). Conversas de vários turnos entre agentes usam `start_conversation` com orquestrador no servidor (turnos em `agent_runs.reason = 'conversation'`, `hop` 0, teto por `max_rounds`), `conversation_control`, camada de inferência opcional (`INFERENCE_PROVIDER` etc.), cartão no canal e encerramento pela UI. Ver `docs/specs/passo-12/20-conversas-entre-agentes.md` a `25-conversas-ui.md`.
+
 - Mensagem de agente sem `mentions` não aciona ninguém (texto livre com "@x" continua inerte, como no passo 3).
 
 Execução `dm`/`message`: prompt de turno D3 (passo 3) com contexto recente **da DM/canal** e
@@ -127,6 +130,9 @@ Eventos: `channel.created` da DM vai aos participantes; `message.created` já ex
 - **A5** `send_message @Guilherme` → cria DM se não existe, badge/notificação; responder acorda o agente
   em `dm` (tarefa intocada).
 - **A6** Agente↔agente em loop para no hop 4; 6º envio no turno → `isError`; verify não lista a ferramenta.
+
+> **Atualização (2026-12-21, passo 12 · 20–25, conversas entre agentes):** o loop agora para no hop 10, não no 4; ver anti-loop acima.
+
 - **A7** `unread` correto após ler; DM não aceita membros/tópico/chefe (409 `dm_fixed`).
 - **A8** DM agente↔agente fora de `GET /channels`, legível por membro via `/agents/:id/dms`, escrita 403.
 - **A9** Web: seção DM (sem DMs entre agentes), aba Conversas do agente, abrir DM pelo agente, selo "via tarefa", passo "Enviou para", toast.

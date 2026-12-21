@@ -28,6 +28,9 @@ contratos §2/§3/§4 — este arquivo vence onde divergir (atualizar 00-contrat
 - Menções no texto de **agente** não acionam mais ninguém (remove o roteamento por menção de agente).
   Menções de **pessoa** continuam (§2.1–2.3 inalterados).
 
+> **Atualização (2026-12-21, passo 12 · 20–25, conversas entre agentes):** O teto de cadeia agora é `CONVERSATION_MAX_HOPS = 10` (era 4). O bloqueio "agente que já participou da cadeia" foi removido: um agente pode ser delegado de novo na mesma cadeia; só se recusa duplicata para a mesma mensagem-gatilho. Fora de conversa, @menção no texto final de agente continua inerte. Ver `docs/specs/passo-12/20-conversas-entre-agentes.md`.
+
+
 ### D2 Estado `waiting_agents` e retorno
 - Dados: `agent_runs.parent_run_id text null references agent_runs(id)`, `agent_runs.task text null`;
   status ganha `waiting_agents`.
@@ -76,6 +79,9 @@ mensagem atual; não comente suas respostas ou silêncios anteriores. Para pedir
   "@revisor" sem `delegate` → nenhuma execução.
 - **A2** Delegar a si mesmo, a não membro, a apagado, a agente já na cadeia, hop > 4, 4ª delegação no
   turno → `isError` sem criar execução.
+
+> **Atualização (2026-12-21, passo 12 · 20–25, conversas entre agentes):** em A2, "agente já na cadeia" e "hop > 4" foram substituídos: O teto de cadeia agora é `CONVERSATION_MAX_HOPS = 10` (era 4). O bloqueio "agente que já participou da cadeia" foi removido: um agente pode ser delegado de novo na mesma cadeia; só se recusa duplicata para a mesma mensagem-gatilho. 
+
 - **A3** Mãe delega a 2 → `waiting_agents`; 1ª filha termina → mãe segue esperando; 2ª termina → mãe
   retoma uma única vez (inclusive com as duas terminando ao mesmo tempo) com os dois resultados no prompt.
 - **A4** Filha falha/fica em silêncio → mãe retoma com "falhou: …"/"ficou em silêncio".

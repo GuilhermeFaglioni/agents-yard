@@ -779,3 +779,30 @@ transcrição local com whisper.cpp atrás de uma interface `Transcriber` (perfi
 
 Próxima: fase "Próximo" (GUI-53, 61, 62) e o resto do backlog que dependia dos workflows e do WhatsApp. As notas
 "Próxima" das seções acima já foram cumpridas.
+
+## Conversas entre agentes (passo 12 · 20–25, 21/12/2026)
+- Ramo `claude/conversas-entre-agentes` (não enviado ao remoto), sobre a base `claude/eager-tesla-ab5qmm`. Commits:
+  `cd39b58f` (merge da base, migração de conversas renumerada para 0057), `01fb9d01` (fatias 2–3), `ba730df6` (fatia 4).
+- Specs `docs/specs/passo-12/20` a `25` (contratos, contexto e controle, camada de inferência, inferência no
+  orquestrador, API e encerramento, UI). Todas as fatias da 20 marcadas como concluídas.
+- Entregue: `start_conversation` com orquestrador no servidor (turnos em `agent_runs.reason = 'conversation'`, `hop` 0,
+  teto por `max_rounds`), `conversation_control` (`fala`, `próximo`, `encerrar`), pacote de contexto por turno,
+  camada de inferência opcional (`InferenceProvider`, com limite de confiança), API de conversas, encerramento por
+  falha de run, por saída de membro e pela UI, cartão da conversa no canal com botão de parar.
+- Regras de agente→agente que mudaram: `CONVERSATION_MAX_HOPS = 10` (era 4); removido o bloqueio "já participou da
+  cadeia" (só se recusa duplicata para a mesma mensagem-gatilho); @menção no texto final de agente não aciona ninguém
+  fora de conversa. Notas de atualização datadas em `docs/specs/passo-3/00-contratos.md`, `02-motor.md`,
+  `07-delegacao.md` e `docs/specs/passo-6/00-contratos.md`.
+- Migrações 0057, 0058 e 0059. Próxima livre: 0060.
+- Variáveis novas: `INFERENCE_PROVIDER`, `TYPESAFE_API_KEY`, `ANTHROPIC_API_KEY`, `INFERENCE_BASE_URL`,
+  `INFERENCE_API_KEY`, `INFERENCE_MODEL`, `INFERENCE_MIN_CONFIDENCE`, `INFERENCE_TIMEOUT_MS`.
+- Correções anteriores no mesmo ramo: descoberta OAuth do Google via OIDC e issuer com barra final em `mcp-oauth.ts`;
+  nome de runtime do MCP em slug (ex.: "Google-Agenda"); DELETE do servidor MCP sem corpo; botão Conectar no banner
+  pendente; aba do OAuth aberta no clique, com alternativa se o pop-up for bloqueado.
+- Verificação: engine 573 pass/0 fail, server 351/0, db 59/0, web 1399 pass/1 fail (canvas A8 estoura tempo só na
+  suíte completa; passa isolado).
+- Em aberto: (1) não há wireframe em `docs/design/` para o cartão da conversa; precisa de revisão do responsável pelo
+  design (divergência bloqueante pela regra de design); (2) sem chave configurada a inferência roda só com regras;
+  (3) turno com `stay_silent` descarta uma inferência já calculada; (4) ramo não enviado, sem PR.
+- Próxima fatia sugerida: validar com o dono o cartão da conversa (criar o wireframe e ajustar a UI), configurar uma
+  chave de inferência e testar uma conversa real de ponta a ponta; depois, GUI-53, 61 e 62 ("Próximo").

@@ -8,6 +8,9 @@
 - **R2** Ao concluir execução com mensagem final, aplica §2 para mensagem de agente na mesma transação
   (`handoff`, anti-loop por hop e por cadeia, mensagem `system` única ao barrar por hop, prioridade 1).
   Grava `root_message_id`. Publica `message.created`/`run.updated` após o commit (padrão existente).
+
+> **Atualização (2026-12-21, passo 12 · 20–25, conversas entre agentes):** O teto de cadeia agora é `CONVERSATION_MAX_HOPS = 10` (era 4). O bloqueio "agente que já participou da cadeia" foi removido: um agente pode ser delegado de novo na mesma cadeia; só se recusa duplicata para a mesma mensagem-gatilho. Conversas de vários turnos entre agentes usam `start_conversation` com orquestrador no servidor (turnos em `agent_runs.reason = 'conversation'`, `hop` 0, teto por `max_rounds`), `conversation_control`, camada de inferência opcional (`INFERENCE_PROVIDER` etc.), cartão no canal e encerramento pela UI. Ver `docs/specs/passo-12/20-conversas-entre-agentes.md` a `25-conversas-ui.md`.
+
 - **R3** Prompt (§3): elenco e regra do papel no prompt do turno; system prompt estável inalterado.
 - **R4** `stay_silent` (§4) no gateway, passo `silent`, conclusão `done` sem mensagem e sem `empty_reply`.
 - **R5** Concorrência: duas execuções terminando ao mesmo tempo mencionando o mesmo agente na mesma

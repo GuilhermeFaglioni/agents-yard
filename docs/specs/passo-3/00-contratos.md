@@ -35,6 +35,9 @@ Para a **mensagem de pessoa** M no canal C:
 3. Senão, ninguém.
 
 Corpos de **mensagens de agente** nunca roteiam por menção. Para delegar, o agente chama a ferramenta
+
+> **Atualização (2026-12-21, passo 12 · 20–25, conversas entre agentes):** Fora de conversa, @menção no texto final de agente continua inerte. Conversas de vários turnos entre agentes usam `start_conversation` com orquestrador no servidor (turnos em `agent_runs.reason = 'conversation'`, `hop` 0, teto por `max_rounds`), `conversation_control`, camada de inferência opcional (`INFERENCE_PROVIDER` etc.), cartão no canal e encerramento pela UI. Ver `docs/specs/passo-12/20-conversas-entre-agentes.md` a `25-conversas-ui.md`.
+
 `delegate`; D1/D2 em `07-delegacao.md` definem validação, execução filha e retorno ao delegante.
 
 `root_message_id` das mensagens de agente = raiz da mensagem-gatilho (ou a própria, se for raiz).
