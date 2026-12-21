@@ -84,7 +84,7 @@ jobs:
         if: ${{ inputs.update_snapshots }}
         env:
           E2E_VISUAL: '1'
-        run: bun run e2e --project=setup --project=visual-desktop --project=visual-celular --update-snapshots prints
+        run: bun run e2e --project=setup --project=visual-desktop --project=visual-celular --update-snapshots
       - name: Relatório, traces e capturas da falha
         if: failure()
         uses: actions/upload-artifact@v4
@@ -94,15 +94,6 @@ jobs:
             e2e/playwright-report
             e2e/test-results
           retention-days: 14
-      - name: Prints em base64 no log (temporário)
-        if: ${{ always() && inputs.update_snapshots }}
-        run: |
-          for f in e2e/visual/__screenshots__/prints/*.png; do
-            echo "PRINT_BEGIN $(basename "$f")"
-            base64 -w0 "$f"
-            echo
-            echo "PRINT_END"
-          done
       - name: Capturas de referência geradas
         if: ${{ success() && inputs.update_snapshots }}
         uses: actions/upload-artifact@v4
