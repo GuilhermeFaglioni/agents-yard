@@ -1112,6 +1112,7 @@ export type ToolDef = {
     | 'request_human_help'
     | 'desktop_request_session'
     | WhatsappToolName
+    | WorkflowDraftToolName
     | 'start_conversation'
     | 'conversation_control';
   description: string;
