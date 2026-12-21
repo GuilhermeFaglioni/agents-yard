@@ -572,7 +572,7 @@ describe('resumos e avisos', () => {
     const set = await f.call(f.owner, 'PATCH', '/whatsapp/settings', {
       digestHour: 0,
     });
-    expect(await set.json()).toEqual({ digestHour: 0 });
+    expect(await set.json()).toEqual({ digestHour: 0, responseSlaMinutes: 30 });
     const today = (await (
       await f.call(f.owner, 'GET', '/whatsapp/digest')
     ).json()) as {

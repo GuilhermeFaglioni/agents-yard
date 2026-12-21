@@ -577,3 +577,34 @@ describe('whatsapp.attention', () => {
     expect(f.sent).toEqual([]);
   });
 });
+
+describe('whatsapp.inbox_overdue (GUI-62)', () => {
+  it('A5: prazo vencido avisa só quem foi indicado, uma vez por prazo, e abre a caixa de atendimento', async () => {
+    const f = await fixture();
+    const due = new Date(Date.now() - 60_000);
+    await f.db.insert(schema.whatsappConversations).values({
+      id: 'wc1',
+      orgId: ORG,
+      jid: '5531@s.whatsapp.net',
+      title: 'Ana Souza',
+      inboxStatus: 'open',
+      responseDueAt: due,
+      assigneeMemberId: 'ana',
+    });
+    const ref: EventReference = {
+      type: 'whatsapp.inbox_overdue',
+      orgId: ORG,
+      conversationId: 'wc1',
+      memberIds: ['ana'],
+    };
+    await f.dispatcher.handle(ref);
+    expect(f.sent.map((s) => s.endpoint)).toEqual([endpointOf('ana')]);
+    expect(f.sent[0]!.payload).toMatchObject({
+      kind: 'whatsapp',
+      url: '/atendimento?c=wc1',
+    });
+    expect(String(f.sent[0]!.payload.title)).toContain('Ana Souza');
+    await f.dispatcher.handle(ref);
+    expect(f.sent).toHaveLength(1);
+  });
+});
