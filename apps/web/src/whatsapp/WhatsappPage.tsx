@@ -875,9 +875,16 @@ function MessageBubble({
     message.media?.status === 'stored' && mediaUrl && !message.deletedAt;
   const showsItself =
     stored && ['image', 'video', 'audio', 'document'].includes(message.kind);
+  // O webhook põe o nome do documento no corpo; o cartão do arquivo já mostra.
+  const caption =
+    message.kind === 'document' &&
+    showsItself &&
+    message.body === message.media?.fileName
+      ? ''
+      : message.body;
   const body = message.deletedAt
     ? null
-    : message.body ||
+    : caption ||
       (message.kind !== 'text' && !showsItself
         ? t(`whatsappKind_${message.kind}`)
         : '');
@@ -897,7 +904,7 @@ function MessageBubble({
         <em className="wa-deleted">{t('whatsappDeleted')}</em>
       ) : (
         body && (
-          <span className={message.body ? 'wa-body' : 'wa-body wa-kind'}>
+          <span className={caption ? 'wa-body' : 'wa-body wa-kind'}>
             {body}
           </span>
         )
