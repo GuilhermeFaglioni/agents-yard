@@ -365,6 +365,13 @@
       "when": 1797700300000,
       "tag": "0051_budget_enforcement",
       "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "7",
+      "when": 1797700400000,
+      "tag": "0052_mcp_access_tokens",
+      "breakpoints": true
     }
   ]
 }

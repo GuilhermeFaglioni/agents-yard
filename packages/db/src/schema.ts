@@ -72,20 +72,24 @@ export const verification = pgTable('verification', {
   createdAt: timestamp('created_at').notNull().defaultNow(),
   updatedAt: timestamp('updated_at').notNull().defaultNow(),
 });
-export const organizations = pgTable('organizations', {
-  id: text('id').primaryKey(),
-  name: text('name').notNull(),
-  slug: text('slug').notNull().unique(),
-  timezone: text('timezone').notNull().default('UTC'),
-  /** Passo 12 · 20: orçamento mensal da org (USD, mês no fuso da org); `null` = sem limite. */
-  monthlyBudgetUsd: numeric('monthly_budget_usd'),
-  createdAt: timestamp('created_at').notNull().defaultNow(),
-}, (table) => [
-  check(
-    'organizations_monthly_budget_check',
-    sql`${table.monthlyBudgetUsd} is null or (${table.monthlyBudgetUsd} > 0 and ${table.monthlyBudgetUsd} <= 1000000)`,
-  ),
-]);
+export const organizations = pgTable(
+  'organizations',
+  {
+    id: text('id').primaryKey(),
+    name: text('name').notNull(),
+    slug: text('slug').notNull().unique(),
+    timezone: text('timezone').notNull().default('UTC'),
+    /** Passo 12 · 20: orçamento mensal da org (USD, mês no fuso da org); `null` = sem limite. */
+    monthlyBudgetUsd: numeric('monthly_budget_usd'),
+    createdAt: timestamp('created_at').notNull().defaultNow(),
+  },
+  (table) => [
+    check(
+      'organizations_monthly_budget_check',
+      sql`${table.monthlyBudgetUsd} is null or (${table.monthlyBudgetUsd} > 0 and ${table.monthlyBudgetUsd} <= 1000000)`,
+    ),
+  ],
+);
 
 export const members = pgTable(
   'members',
@@ -1452,10 +1456,7 @@ export const budgetReservations = pgTable(
       table.orgId,
       table.createdAt,
     ),
-    check(
-      'budget_reservations_amount_check',
-      sql`${table.amountUsd} >= 0`,
-    ),
+    check('budget_reservations_amount_check', sql`${table.amountUsd} >= 0`),
   ],
 );
 
@@ -1886,5 +1887,32 @@ export const workflowRunSteps = pgTable(
       'workflow_run_steps_status_check',
       sql`${table.status} in ('pending', 'waiting', 'succeeded', 'failed', 'skipped')`,
     ),
+  ],
+);
+/** GUI-46 (spec mcp/01): token pessoal do servidor MCP, por membro, com escopos. Guarda só o hash. */
+export const mcpAccessTokens = pgTable(
+  'mcp_access_tokens',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id),
+    memberId: text('member_id').notNull(),
+    name: text('name').notNull(),
+    prefix: text('prefix').notNull(),
+    tokenHash: text('token_hash').notNull(),
+    scopes: text('scopes').array().notNull(),
+    createdAt: createdAt(),
+    lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  },
+  (table) => [
+    unique('mcp_access_tokens_hash_unique').on(table.tokenHash),
+    foreignKey({
+      name: 'mcp_access_tokens_member_org_fk',
+      columns: [table.memberId, table.orgId],
+      foreignColumns: [members.id, members.orgId],
+    }).onDelete('cascade'),
+    index('mcp_access_tokens_member_index').on(table.memberId),
   ],
 );

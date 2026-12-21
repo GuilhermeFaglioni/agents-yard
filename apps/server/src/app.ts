@@ -81,6 +81,11 @@ import { canManageAgent } from './agent-permissions';
 import type { createAuth } from './auth';
 import type { FileOperation } from './machines/hub';
 import { MachineFileError } from './machines/hub';
+import {
+  mcpPrincipalFrom,
+  mcpSessionFor,
+  registerMcpRoutes,
+} from './mcp-server';
 import { loadMyDay } from './my-day';
 import { type PushRouteDeps, registerPushRoutes } from './push/routes';
 import type { EventBus, EventReference } from './realtime/events';
@@ -1512,7 +1517,23 @@ export function createApp({
       c.req.path.startsWith('/api/auth/')
     )
       return next();
-    const session = await auth.api.getSession({ headers: c.req.raw.headers });
+    const mcpPrincipal = mcpPrincipalFrom(c.env);
+    if (
+      mcpPrincipal &&
+      !c.req.path.startsWith(`/api/orgs/${mcpPrincipal.orgId}/`)
+    )
+      return c.json(
+        {
+          error: {
+            code: 'forbidden',
+            message: 'Token is limited to its organization',
+          },
+        },
+        403,
+      );
+    const session = mcpPrincipal
+      ? ((await mcpSessionFor(db, mcpPrincipal)) as unknown as Session | null)
+      : await auth.api.getSession({ headers: c.req.raw.headers });
     if (!session)
       return c.json(
         { error: { code: 'unauthorized', message: 'Authentication required' } },
@@ -1520,6 +1541,7 @@ export function createApp({
       );
     c.set('session', session);
     if (
+      !mcpPrincipal &&
       c.req.path.startsWith('/api/orgs/') &&
       ['POST', 'PUT', 'PATCH', 'DELETE'].includes(c.req.method)
     ) {
@@ -1573,6 +1595,9 @@ export function createApp({
       const bodylessMcpConnect =
         c.req.method === 'POST' &&
         /\/mcp-servers\/[^/]+\/connect$/.test(c.req.path);
+      const bodylessMcpTokenDelete =
+        c.req.method === 'DELETE' &&
+        /^\/api\/orgs\/[^/]+\/mcp-tokens\/[^/]+$/.test(c.req.path);
       const bodylessSkillDelete =
         c.req.method === 'DELETE' &&
         /^\/api\/orgs\/[^/]+\/skills\/[^/]+(?:\/files\/[^/]+)?$/.test(
@@ -1599,6 +1624,7 @@ export function createApp({
         !bodylessRecordDelete &&
         !bodylessMcpConnect &&
         !bodylessSkillDelete &&
+        !bodylessMcpTokenDelete &&
         !multipartSkillImport
       )
         return c.json(
@@ -1613,6 +1639,7 @@ export function createApp({
     }
     return next();
   });
+  registerMcpRoutes(app, { db, trustedOrigins });
   const memberFor = async (orgId: string, userId: string) => {
     const [member] = await db
       .select()
