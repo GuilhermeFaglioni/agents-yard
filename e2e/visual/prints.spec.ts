@@ -264,7 +264,11 @@ for (const theme of themes) {
         .getByRole('button', { name: /Ana Souza/ })
         .first()
         .click();
-      await expect(page.getByText('É para entregar até sexta.')).toBeVisible();
+      await expect(
+        page
+          .getByRole('list', { name: t('whatsappHistory') })
+          .getByText('É para entregar até sexta.'),
+      ).toBeVisible();
       await expect(
         page.getByText('posso dar 5%', { exact: false }),
       ).toBeAttached();
@@ -293,7 +297,11 @@ for (const theme of themes) {
       await page.goto('/atendimento');
       await expect(page.getByText(t('inboxMemberHint'))).toBeVisible();
       await page.getByRole('button', { name: /Dra. Paula/ }).click();
-      await expect(page.getByText('É para entregar até sexta.')).toBeVisible();
+      await expect(
+        page
+          .getByRole('list', { name: t('whatsappHistory') })
+          .getByText('É para entregar até sexta.'),
+      ).toBeVisible();
       await shot(page, `atendimento-membro-${theme}`);
     });
   });
