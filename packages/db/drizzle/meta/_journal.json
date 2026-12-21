@@ -351,6 +351,13 @@
       "when": 1797700100000,
       "tag": "0049_workflow_step_input",
       "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "7",
+      "when": 1797700200000,
+      "tag": "0050_workflow_advanced_nodes",
+      "breakpoints": true
     }
   ]
 }

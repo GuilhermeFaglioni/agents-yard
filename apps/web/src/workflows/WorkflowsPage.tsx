@@ -276,7 +276,10 @@ export function WorkflowEditorView({
   const list = useMemo(() => graphToList(graph), [graph]);
   const readOnly = !list;
   const setList = (next: WorkflowList) =>
-    setGraph((g) => graphFromList(next, g.layout));
+    setGraph((g) => ({
+      ...graphFromList(next, g.layout),
+      ...(g.errorWorkflowId ? { errorWorkflowId: g.errorWorkflowId } : {}),
+    }));
   const setTrigger = (next: WorkflowList) =>
     setGraph((g) => ({
       ...g,
@@ -292,6 +295,14 @@ export function WorkflowEditorView({
     if (loaded.version)
       setGraph(graphFromDefinition(loaded.version.definition));
   }, [loaded]);
+  const others = useQuery({
+    queryKey: wfKey(orgId),
+    queryFn: () => (wf as WorkflowApi).workflows(orgId),
+    enabled: !!orgId && !!wf,
+  });
+  const workflowOptions = (others.data ?? [])
+    .filter((w) => w.id !== workflowId)
+    .map((w) => ({ id: w.id, name: w.name }));
   const runState = useRunState(
     wf,
     orgId,
@@ -366,6 +377,27 @@ export function WorkflowEditorView({
                   setList={setTrigger}
                   disabled={!editable}
                 />
+                <label className="ay-label">
+                  {t('wfErrorWorkflow')}
+                  <select
+                    className="ay-field"
+                    value={graph.errorWorkflowId ?? ''}
+                    disabled={!editable}
+                    onChange={(e) => {
+                      const id = e.target.value;
+                      setGraph(({ errorWorkflowId: _old, ...g }) =>
+                        id ? { ...g, errorWorkflowId: id } : g,
+                      );
+                    }}
+                  >
+                    <option value="">{t('wfErrorWorkflowNone')}</option>
+                    {workflowOptions.map((w) => (
+                      <option key={w.id} value={w.id}>
+                        {w.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
                 <p className="muted">
                   {loaded?.version
                     ? t('wfActiveVersion', { version: loaded.version.version })
@@ -395,6 +427,7 @@ export function WorkflowEditorView({
                   agents={agents.data ?? []}
                   disabled={!isOwner}
                   steps={runState.run.data?.steps ?? []}
+                  workflows={workflowOptions}
                 />
               )}
               {!canvas && readOnly && (

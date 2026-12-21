@@ -4,7 +4,12 @@ export type WorkflowTrigger =
   | { kind: 'manual' }
   | { kind: 'cron'; cron: string; timezone: string };
 
-export type WorkflowAgentNode = {
+/** Tratamento de erro por nó (GUI-52): tentar de novo e continuar em falha pela porta de erro. */
+export type WorkflowNodeErrorHandling = {
+  retry?: { max: number; delaySeconds: number };
+  onError?: 'stop' | 'continue';
+};
+export type WorkflowAgentNode = WorkflowNodeErrorHandling & {
   id: string;
   type: 'agent';
   agentId: string;
@@ -12,29 +17,55 @@ export type WorkflowAgentNode = {
   description?: string;
   criteria: string[];
 };
-export type WorkflowConditionNode = {
+export type WorkflowConditionNode = WorkflowNodeErrorHandling & {
   id: string;
   type: 'condition';
   expression: string;
 };
-export type WorkflowWaitNode =
-  | { id: string; type: 'wait'; mode: 'duration'; seconds: number }
-  | { id: string; type: 'wait'; mode: 'until'; at: string }
-  | {
-      id: string;
-      type: 'wait';
-      mode: 'event';
-      event: string;
-      timeoutSeconds?: number;
-    };
+export type WorkflowWaitNode = WorkflowNodeErrorHandling &
+  (
+    | { id: string; type: 'wait'; mode: 'duration'; seconds: number }
+    | { id: string; type: 'wait'; mode: 'until'; at: string }
+    | {
+        id: string;
+        type: 'wait';
+        mode: 'event';
+        event: string;
+        timeoutSeconds?: number;
+      }
+  );
+/** Roda outro workflow para cada item de uma lista, com concorrência máxima (GUI-52). */
+export type WorkflowForEachNode = WorkflowNodeErrorHandling & {
+  id: string;
+  type: 'forEach';
+  items: string;
+  workflowId: string;
+  concurrency: number;
+};
+/** Chama outro workflow e espera a saída dele (GUI-52). */
+export type WorkflowSubworkflowNode = WorkflowNodeErrorHandling & {
+  id: string;
+  type: 'subworkflow';
+  workflowId: string;
+  input?: string;
+};
+/** Junta ramos: espera todos ou segue com o primeiro e cancela os outros (GUI-52). */
+export type WorkflowJoinNode = WorkflowNodeErrorHandling & {
+  id: string;
+  type: 'join';
+  mode: 'all' | 'first';
+};
 export type WorkflowNode =
   | WorkflowAgentNode
   | WorkflowConditionNode
-  | WorkflowWaitNode;
+  | WorkflowWaitNode
+  | WorkflowForEachNode
+  | WorkflowSubworkflowNode
+  | WorkflowJoinNode;
 export type WorkflowEdge = {
   from: string;
   to: string;
-  branch?: 'true' | 'false';
+  branch?: 'true' | 'false' | 'error';
 };
 export type WorkflowLimits = { maxSteps?: number; dailyRuns?: number };
 /** Posição de cada nó no canvas (GUI-60). O motor ignora. */
@@ -47,7 +78,13 @@ export type WorkflowDefinition = {
   edges: WorkflowEdge[];
   limits?: WorkflowLimits;
   layout?: WorkflowLayout;
+  /** Workflow iniciado quando uma execução de topo falha (GUI-52). */
+  errorWorkflowId?: string;
 };
+
+export const WORKFLOW_MAX_DEPTH = 5;
+export const WORKFLOW_FOREACH_MAX_ITEMS = 200;
+export const WORKFLOW_FOREACH_MAX_CONCURRENCY = 20;
 
 export const WORKFLOW_DEFAULT_MAX_STEPS = 50;
 export const WORKFLOW_MAX_STEPS_CEILING = 500;
@@ -131,7 +168,48 @@ function validateNode(node: unknown, errors: string[]): string | null {
       )
         errors.push(`wait ${id} must last between 1 second and 365 days`);
     } else errors.push(`wait ${id} has an unknown mode`);
+  } else if (node.type === 'forEach') {
+    try {
+      compileWorkflowExpression(String(node.items ?? ''));
+    } catch {
+      errors.push(`invalid expression in ${id}`);
+    }
+    if (!isText(node.workflowId, 200))
+      errors.push(`forEach ${id} needs a workflowId`);
+    if (!isInt(node.concurrency, 1, WORKFLOW_FOREACH_MAX_CONCURRENCY))
+      errors.push(
+        `forEach ${id} needs a concurrency between 1 and ${WORKFLOW_FOREACH_MAX_CONCURRENCY}`,
+      );
+  } else if (node.type === 'subworkflow') {
+    if (!isText(node.workflowId, 200))
+      errors.push(`subworkflow ${id} needs a workflowId`);
+    if (node.input !== undefined)
+      try {
+        compileWorkflowExpression(String(node.input));
+      } catch {
+        errors.push(`invalid expression in ${id}`);
+      }
+  } else if (node.type === 'join') {
+    if (node.mode !== 'all' && node.mode !== 'first')
+      errors.push(`join ${id} has an unknown mode`);
   } else errors.push(`node ${id} has an unknown type`);
+  if (node.retry !== undefined) {
+    const retry = node.retry;
+    if (
+      !isObject(retry) ||
+      !isInt(retry.max, 1, 5) ||
+      !isInt(retry.delaySeconds, 1, 86400)
+    )
+      errors.push(
+        `retry in ${id} needs max between 1 and 5 and delaySeconds between 1 and 86400`,
+      );
+  }
+  if (
+    node.onError !== undefined &&
+    node.onError !== 'stop' &&
+    node.onError !== 'continue'
+  )
+    errors.push(`onError in ${id} must be stop or continue`);
   return id;
 }
 
@@ -147,12 +225,20 @@ export function validateWorkflowDefinition(input: unknown): WorkflowValidation {
   if (!nodes.length) errors.push('definition needs at least one node');
   if (nodes.length > 200) errors.push('definition has more than 200 nodes');
   const types = new Map<string, unknown>();
+  const continues = new Set<string>();
   for (const node of nodes) {
     const id = validateNode(node, errors);
     if (!id) continue;
     if (types.has(id)) errors.push(`duplicated node id: ${id}`);
     types.set(id, (node as Record<string, unknown>).type);
+    if ((node as Record<string, unknown>).onError === 'continue')
+      continues.add(id);
   }
+  if (
+    input.errorWorkflowId !== undefined &&
+    !isText(input.errorWorkflowId, 200)
+  )
+    errors.push('errorWorkflowId must be a workflow id');
   if (typeof input.start !== 'string' || !types.has(input.start))
     errors.push(`start node not found: ${String(input.start)}`);
   const edges = Array.isArray(input.edges) ? input.edges : [];
@@ -168,6 +254,11 @@ export function validateWorkflowDefinition(input: unknown): WorkflowValidation {
     }
     for (const end of [edge.from, edge.to])
       if (!types.has(end)) errors.push(`edge points to unknown node: ${end}`);
+    if (edge.branch === 'error') {
+      if (!continues.has(edge.from))
+        errors.push(`error edges need onError continue on ${edge.from}`);
+      continue;
+    }
     const fromCondition = types.get(edge.from) === 'condition';
     if (fromCondition && edge.branch !== 'true' && edge.branch !== 'false')
       errors.push('condition edges need a branch');

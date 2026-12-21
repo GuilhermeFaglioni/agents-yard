@@ -380,3 +380,48 @@
 .ay-wf-panel > .ay-btn:last-child {
   align-self: flex-start;
 }
+.ay-wf-errors {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--ay-line);
+  border-radius: var(--ay-radius-md);
+}
+.ay-wf-errors legend {
+  font-size: 12px;
+  color: var(--ay-fg-muted);
+  padding: 0 4px;
+}
+.ay-wf-errors .ay-check {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 13px;
+}
+.ay-wf-node.forEach {
+  border-left-color: var(--ay-ok);
+}
+.ay-wf-node.subworkflow {
+  border-left-color: var(--ay-accent);
+  border-left-style: double;
+}
+.ay-wf-node.join {
+  border-left-color: var(--ay-fg-muted);
+}
+.ay-wf-handle.error {
+  background: var(--ay-danger);
+}
+.ay-wf-handle-label.error {
+  top: auto;
+  bottom: -18px;
+  left: 50%;
+  right: auto;
+  transform: translateX(8px);
+  padding-left: 0;
+}
+.ay-wf-edge.error .react-flow__edge-path {
+  stroke: var(--ay-danger);
+  stroke-dasharray: 4 3;
+}

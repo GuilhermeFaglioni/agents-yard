@@ -637,3 +637,359 @@ describe('workflow engine', () => {
     expect((await runRow(fx, run.id)).status).toBe('succeeded');
   });
 });
+
+// ---------------------------------------------------------------- GUI-52
+// Spec: docs/specs/workflows/04-nos-avancados.md (A2–A7).
+
+const manual = { kind: 'manual' } as const;
+
+async function create(name: string, def: WorkflowDefinition) {
+  const { workflow } = await fx.engine.createWorkflow(
+    { orgId: fx.orgId, name, createdByMemberId: fx.memberId, definition: def },
+    T0,
+  );
+  return workflow;
+}
+
+/** Avança o relógio em passos, rodando o tick e a fila, até a execução terminar. */
+async function runUntilDone(
+  runId: string,
+  stepMs: number,
+  onTick?: () => Promise<void>,
+  maxTicks = 60,
+) {
+  let now = T0;
+  await drain(fx.engine, fx.queue, now);
+  for (let i = 0; i < maxTicks; i++) {
+    await onTick?.();
+    if ((await runRow(fx, runId)).status !== 'running') return now;
+    now = new Date(now.getTime() + stepMs);
+    await fx.engine.processWorkflowTimers(now);
+    await drain(fx.engine, fx.queue, now);
+  }
+  throw new Error('run did not finish');
+}
+
+async function childRuns(parentStepId?: string) {
+  const rows = await fx.db.select().from(schema.workflowRuns);
+  return rows.filter((r) =>
+    parentStepId ? r.parentStepId === parentStepId : r.parentStepId !== null,
+  );
+}
+
+describe('workflow advanced nodes (GUI-52)', () => {
+  it('GUI-52 A2: Para cada sobre 20 itens respeita a concorrência 3 e junta os resultados na ordem', async () => {
+    fx = await createEngineFixture();
+    const body = await create('Item', {
+      version: 1,
+      trigger: manual,
+      start: 'espera',
+      limits: { dailyRuns: 1000 },
+      nodes: [
+        { id: 'espera', type: 'wait', mode: 'duration', seconds: 60 },
+        { id: 'grande', type: 'condition', expression: 'input.item > 10' },
+      ],
+      edges: [{ from: 'espera', to: 'grande' }],
+    });
+    const parent = await create('Lote', {
+      version: 1,
+      trigger: manual,
+      start: 'cada',
+      nodes: [
+        {
+          id: 'cada',
+          type: 'forEach',
+          items: 'input.lista',
+          workflowId: body.id,
+          concurrency: 3,
+        },
+      ],
+      edges: [],
+    });
+    const lista = Array.from({ length: 20 }, (_, i) => i + 1);
+    const run = await fx.engine.startWorkflowRun(
+      { orgId: fx.orgId, workflowId: parent.id, input: { lista } },
+      T0,
+    );
+    let maxRunning = 0;
+    await runUntilDone(run.id, 61_000, async () => {
+      const running = (await childRuns()).filter((r) => r.status === 'running');
+      maxRunning = Math.max(maxRunning, running.length);
+    });
+    expect(maxRunning).toBe(3);
+    expect((await runRow(fx, run.id)).status).toBe('succeeded');
+    const [cada] = await steps(fx, run.id);
+    expect(cada!.status).toBe('succeeded');
+    expect(cada!.output).toEqual({
+      results: lista.map((n) => ({ result: n > 10 })),
+    });
+    const children = await childRuns(cada!.id);
+    expect(children.length).toBe(20);
+    expect(children.every((c) => c.depth === 1)).toBe(true);
+  });
+
+  const fork = (mode: 'all' | 'first', longSeconds: number) =>
+    ({
+      version: 1,
+      trigger: manual,
+      start: 'abre',
+      nodes: [
+        { id: 'abre', type: 'wait', mode: 'duration', seconds: 1 },
+        { id: 'curto', type: 'wait', mode: 'duration', seconds: 60 },
+        { id: 'longo', type: 'wait', mode: 'duration', seconds: longSeconds },
+        { id: 'junta', type: 'join', mode },
+      ],
+      edges: [
+        { from: 'abre', to: 'curto' },
+        { from: 'abre', to: 'longo' },
+        { from: 'curto', to: 'junta' },
+        { from: 'longo', to: 'junta' },
+      ],
+    }) satisfies WorkflowDefinition;
+
+  it('GUI-52 A3: Juntar "o primeiro" segue com o ramo mais rápido e cancela o outro', async () => {
+    fx = await createEngineFixture();
+    const wf = await create('Corrida', fork('first', DAY / 1000));
+    const run = await fx.engine.startWorkflowRun(
+      { orgId: fx.orgId, workflowId: wf.id },
+      T0,
+    );
+    await runUntilDone(run.id, 61_000, undefined, 5);
+    expect((await runRow(fx, run.id)).status).toBe('succeeded');
+    const rows = await steps(fx, run.id);
+    const by = Object.fromEntries(rows.map((r) => [r.nodeId, r]));
+    expect(by.longo!.status).toBe('skipped');
+    expect(by.junta!.status).toBe('succeeded');
+    expect(by.junta!.output).toMatchObject({ from: 'curto' });
+    expect(rows.filter((r) => r.nodeId === 'junta').length).toBe(1);
+  });
+
+  it('GUI-52 A4: Juntar "todos" espera os dois ramos', async () => {
+    fx = await createEngineFixture();
+    const wf = await create('Ambos', fork('all', 120));
+    const run = await fx.engine.startWorkflowRun(
+      { orgId: fx.orgId, workflowId: wf.id },
+      T0,
+    );
+    await runUntilDone(run.id, 61_000, undefined, 6);
+    const rows = await steps(fx, run.id);
+    const junta = rows.filter((r) => r.nodeId === 'junta');
+    expect(junta.length).toBe(1);
+    expect(junta[0]!.status).toBe('succeeded');
+    expect(
+      Object.keys(
+        (junta[0]!.output as { arrivals: Record<string, unknown> }).arrivals,
+      ).sort(),
+    ).toEqual(['curto', 'longo']);
+  });
+
+  it('GUI-52 A4: Juntar "todos" com um ramo cortado por Condição segue quando nada mais está aberto', async () => {
+    fx = await createEngineFixture();
+    const wf = await create('Cortado', {
+      version: 1,
+      trigger: manual,
+      start: 'c',
+      nodes: [
+        { id: 'c', type: 'condition', expression: 'input.x == 1' },
+        { id: 'a', type: 'wait', mode: 'duration', seconds: 60 },
+        { id: 'b', type: 'wait', mode: 'duration', seconds: 60 },
+        { id: 'junta', type: 'join', mode: 'all' },
+      ],
+      edges: [
+        { from: 'c', to: 'a', branch: 'true' },
+        { from: 'c', to: 'b', branch: 'false' },
+        { from: 'a', to: 'junta' },
+        { from: 'b', to: 'junta' },
+      ],
+    });
+    const run = await fx.engine.startWorkflowRun(
+      { orgId: fx.orgId, workflowId: wf.id, input: { x: 1 } },
+      T0,
+    );
+    await runUntilDone(run.id, 61_000, undefined, 4);
+    expect((await runRow(fx, run.id)).status).toBe('succeeded');
+    const junta = (await steps(fx, run.id)).find((r) => r.nodeId === 'junta');
+    expect(junta?.output).toEqual({ arrivals: { a: expect.anything() } });
+  });
+
+  const failing = (
+    agentId: string,
+    extra: Partial<WorkflowDefinition> = {},
+    node: Record<string, unknown> = {},
+  ) =>
+    ({
+      version: 1,
+      trigger: manual,
+      start: 'pesquisa',
+      nodes: [
+        {
+          id: 'pesquisa',
+          type: 'agent',
+          agentId,
+          title: 'Pesquisar',
+          criteria: ['ok'],
+          ...node,
+        } as WorkflowDefinition['nodes'][number],
+        {
+          id: 'trata',
+          type: 'condition',
+          expression: "step.input.errorCode == 'agent_task_canceled'",
+        },
+      ],
+      edges: node.onError
+        ? [{ from: 'pesquisa', to: 'trata', branch: 'error' }]
+        : [],
+      ...extra,
+    }) as WorkflowDefinition;
+
+  /** Cancela toda tarefa de workflow aberta (o agente "falha"). */
+  async function cancelOpenTasks() {
+    for (const task of await workflowTasks(fx))
+      if (task.status !== 'canceled') await finishTask(fx, task.id, 'canceled');
+  }
+
+  it('GUI-52 A5: tenta de novo duas vezes e, esgotado, segue pela porta de erro', async () => {
+    fx = await createEngineFixture();
+    const wf = await create(
+      'Teimoso',
+      failing(
+        fx.yardieId,
+        {},
+        {
+          retry: { max: 2, delaySeconds: 60 },
+          onError: 'continue',
+        },
+      ),
+    );
+    const run = await fx.engine.startWorkflowRun(
+      { orgId: fx.orgId, workflowId: wf.id },
+      T0,
+    );
+    await runUntilDone(run.id, 61_000, cancelOpenTasks, 10);
+    expect((await runRow(fx, run.id)).status).toBe('succeeded');
+    const rows = await steps(fx, run.id);
+    const tries = rows.filter((r) => r.nodeId === 'pesquisa');
+    expect(tries.map((r) => [r.attempt, r.status])).toEqual([
+      [1, 'failed'],
+      [2, 'failed'],
+      [3, 'failed'],
+    ]);
+    expect(tries[1]!.input).toEqual(tries[0]!.input);
+    const trata = rows.find((r) => r.nodeId === 'trata');
+    expect(trata?.status).toBe('succeeded');
+    expect(trata?.output).toEqual({ result: true });
+    expect((await workflowTasks(fx)).length).toBe(3);
+  });
+
+  it('GUI-52 A6: sem continuar em falha, a execução falha e inicia o workflow de erro', async () => {
+    fx = await createEngineFixture();
+    const errors = await create('Erros', {
+      version: 1,
+      trigger: manual,
+      start: 'avisa',
+      nodes: [
+        {
+          id: 'avisa',
+          type: 'condition',
+          expression: "input.errorCode == 'agent_task_canceled'",
+        },
+      ],
+      edges: [],
+    });
+    const wf = await create(
+      'Frágil',
+      failing(fx.yardieId, { errorWorkflowId: errors.id }),
+    );
+    const run = await fx.engine.startWorkflowRun(
+      { orgId: fx.orgId, workflowId: wf.id },
+      T0,
+    );
+    await runUntilDone(run.id, 61_000, cancelOpenTasks, 4);
+    expect((await runRow(fx, run.id)).status).toBe('failed');
+    const all = await fx.db.select().from(schema.workflowRuns);
+    const errorRun = all.find((r) => r.workflowId === errors.id);
+    expect(errorRun).toMatchObject({
+      triggerKind: 'error',
+      input: {
+        workflowId: wf.id,
+        runId: run.id,
+        nodeId: 'pesquisa',
+        errorCode: 'agent_task_canceled',
+      },
+    });
+    await drain(fx.engine, fx.queue, later(10 * 60_000));
+    expect((await runRow(fx, errorRun!.id)).status).toBe('succeeded');
+  });
+
+  it('GUI-52 A7: Subworkflow devolve a saída da filha; recursão falha com max_depth no sexto nível', async () => {
+    fx = await createEngineFixture();
+    const child = await create('Filha', {
+      version: 1,
+      trigger: manual,
+      start: 'confere',
+      nodes: [{ id: 'confere', type: 'condition', expression: 'input.n == 2' }],
+      edges: [],
+    });
+    const parent = await create('Mãe', {
+      version: 1,
+      trigger: manual,
+      start: 'sub',
+      nodes: [
+        {
+          id: 'sub',
+          type: 'subworkflow',
+          workflowId: child.id,
+          input: 'input',
+        },
+      ],
+      edges: [],
+    });
+    const run = await fx.engine.startWorkflowRun(
+      { orgId: fx.orgId, workflowId: parent.id, input: { n: 2 } },
+      T0,
+    );
+    await runUntilDone(run.id, 61_000, undefined, 3);
+    expect((await runRow(fx, run.id)).status).toBe('succeeded');
+    const [sub] = await steps(fx, run.id);
+    expect(sub!.output).toEqual({ result: true });
+
+    const self = await create('Espelho', {
+      version: 1,
+      trigger: manual,
+      start: 'x',
+      limits: { dailyRuns: 1000 },
+      nodes: [{ id: 'x', type: 'condition', expression: 'true' }],
+      edges: [],
+    });
+    await fx.engine.publishWorkflowVersion(
+      fx.orgId,
+      self.id,
+      {
+        version: 1,
+        trigger: manual,
+        start: 'x',
+        limits: { dailyRuns: 1000 },
+        nodes: [{ id: 'x', type: 'subworkflow', workflowId: self.id }],
+        edges: [],
+      },
+      T0,
+    );
+    const deep = await fx.engine.startWorkflowRun(
+      { orgId: fx.orgId, workflowId: self.id },
+      T0,
+    );
+    await runUntilDone(deep.id, 61_000, undefined, 5);
+    const top = await runRow(fx, deep.id);
+    expect(top).toMatchObject({
+      status: 'failed',
+      errorCode: 'subworkflow_failed',
+    });
+    const allSteps = await fx.db.select().from(schema.workflowRunSteps);
+    const limit = allSteps.find((s) => s.errorCode === 'max_depth');
+    expect(limit?.output).toEqual({
+      message: 'Subworkflow passou do limite de profundidade (5 níveis).',
+      depth: 6,
+    });
+    expect(Math.max(...(await childRuns()).map((r) => r.depth))).toBe(5);
+  });
+});

@@ -12,7 +12,6 @@ import type {
 } from '@agents-yard/protocol';
 import {
   definitionToList,
-  type ListStep,
   listToDefinition,
   type StepKind,
   type WorkflowList,
@@ -20,9 +19,11 @@ import {
 import type { WorkflowStepDTO, WorkflowStepStatus } from './types';
 
 export type Point = { x: number; y: number };
+export type NodeKind = StepKind | 'forEach' | 'subworkflow' | 'join';
 export type WorkflowGraph = {
   trigger: WorkflowTrigger;
   limits?: WorkflowLimits;
+  errorWorkflowId?: string;
   start: string | null;
   nodes: WorkflowNode[];
   edges: WorkflowEdge[];
@@ -89,6 +90,9 @@ export function graphFromDefinition(
   return autoLayout({
     trigger: definition.trigger,
     ...(definition.limits ? { limits: definition.limits } : {}),
+    ...(definition.errorWorkflowId
+      ? { errorWorkflowId: definition.errorWorkflowId }
+      : {}),
     start: definition.start,
     nodes: definition.nodes,
     edges: definition.edges,
@@ -114,6 +118,9 @@ export function graphToDefinition(
     nodes: graph.nodes,
     edges: graph.edges,
     ...(graph.limits ? { limits: graph.limits } : {}),
+    ...(graph.errorWorkflowId
+      ? { errorWorkflowId: graph.errorWorkflowId }
+      : {}),
     layout,
   };
 }
@@ -148,14 +155,36 @@ export function graphFromList(
   return graphFromDefinition({ ...definition, layout });
 }
 
-function freeId(graph: WorkflowGraph, kind: StepKind) {
+/** Prefixo do id (ids só aceitam minúsculas, dígitos, _ e -). */
+const ID_PREFIX: Record<NodeKind, string> = {
+  agent: 'agent',
+  wait: 'wait',
+  condition: 'condition',
+  forEach: 'each',
+  subworkflow: 'sub',
+  join: 'join',
+};
+
+function freeId(graph: WorkflowGraph, kind: NodeKind) {
   const ids = new Set(graph.nodes.map((n) => n.id));
+  const prefix = ID_PREFIX[kind];
   let n = 1;
-  while (ids.has(`${kind}-${n}`)) n++;
-  return `${kind}-${n}`;
+  while (ids.has(`${prefix}-${n}`)) n++;
+  return `${prefix}-${n}`;
 }
 
-function blankNode(id: string, kind: StepKind): WorkflowNode {
+function blankNode(id: string, kind: NodeKind): WorkflowNode {
+  if (kind === 'forEach')
+    return {
+      id,
+      type: 'forEach',
+      items: 'input.lista',
+      workflowId: '',
+      concurrency: 3,
+    };
+  if (kind === 'subworkflow')
+    return { id, type: 'subworkflow', workflowId: '' };
+  if (kind === 'join') return { id, type: 'join', mode: 'all' };
   if (kind === 'agent')
     return { id, type: 'agent', agentId: '', title: '', criteria: [''] };
   if (kind === 'wait')
@@ -166,7 +195,7 @@ function blankNode(id: string, kind: StepKind): WorkflowNode {
 /** Nó novo; sem posição, entra à direita do último. O primeiro nó vira o início. */
 export function addNode(
   graph: WorkflowGraph,
-  kind: StepKind,
+  kind: NodeKind,
   at?: Point,
 ): { graph: WorkflowGraph; id: string } {
   const id = freeId(graph, kind);
@@ -193,7 +222,7 @@ export function addNode(
 export function updateNode(
   graph: WorkflowGraph,
   id: string,
-  patch: Partial<Omit<ListStep, 'id' | 'type' | 'yes' | 'no'>>,
+  patch: Record<string, unknown>,
 ): WorkflowGraph {
   return {
     ...graph,
@@ -248,13 +277,16 @@ export function connect(
 ): ConnectResult {
   if (edge.from === edge.to) return { ok: false, reason: 'self' };
   const source = graph.nodes.find((n) => n.id === edge.from);
-  const isCondition = source?.type === 'condition';
-  if (isCondition !== !!edge.branch) return { ok: false, reason: 'branch' };
+  const isError = edge.branch === 'error';
+  const isCondition = source?.type === 'condition' && !isError;
+  if (isError ? source?.onError !== 'continue' : isCondition !== !!edge.branch)
+    return { ok: false, reason: 'branch' };
   if (
     graph.edges.some(
       (e) =>
         e.from === edge.from &&
-        (e.to === edge.to || (isCondition && e.branch === edge.branch)),
+        (e.to === edge.to ||
+          ((isCondition || isError) && e.branch === edge.branch)),
     )
   )
     return { ok: false, reason: 'duplicate' };

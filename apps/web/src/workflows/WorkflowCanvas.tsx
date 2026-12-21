@@ -34,14 +34,21 @@ import {
   disconnect,
   edgeKey,
   moveNode,
+  type NodeKind,
   nodeStatuses,
   removeNode,
   setStart,
   updateNode,
   type WorkflowGraph,
 } from './graph';
-import type { StepKind } from './model';
-import { json, NodeFields, STEP_ICON, STEP_LABEL, TONE } from './parts';
+import {
+  json,
+  NodeFields,
+  STEP_ICON,
+  STEP_LABEL,
+  TONE,
+  type WorkflowOption,
+} from './parts';
 import type { WorkflowStepDTO, WorkflowStepStatus } from './types';
 
 type NodeData = {
@@ -54,17 +61,29 @@ type NodeData = {
   startLabel: string;
   yesLabel: string;
   noLabel: string;
+  errorLabel: string;
 };
+type Branch = 'true' | 'false' | 'error' | undefined;
 type FlowNode = Node<NodeData, 'wf'>;
 
 const DELETE_KEYS = ['Delete', 'Backspace'];
 const FIT_VIEW = { maxZoom: 1, padding: 0.2 };
 const PRO = { hideAttribution: true };
-const KINDS: StepKind[] = ['agent', 'wait', 'condition'];
+const KINDS: NodeKind[] = [
+  'agent',
+  'wait',
+  'condition',
+  'forEach',
+  'subworkflow',
+  'join',
+];
 const ADD_LABEL = {
   agent: 'wfAddAgent',
   wait: 'wfAddWait',
   condition: 'wfAddCondition',
+  forEach: 'wfAddForEach',
+  subworkflow: 'wfAddSubworkflow',
+  join: 'wfAddJoin',
 } as const;
 
 function WfNode({ data, selected }: NodeProps<FlowNode>) {
@@ -109,6 +128,19 @@ function WfNode({ data, selected }: NodeProps<FlowNode>) {
       ) : (
         <Handle type="source" position={Position.Right} id="out" />
       )}
+      {data.node.onError === 'continue' && (
+        <>
+          <Handle
+            type="source"
+            position={Position.Bottom}
+            id="error"
+            className="ay-wf-handle error"
+          />
+          <span className="ay-wf-handle-label error" aria-hidden="true">
+            {data.errorLabel}
+          </span>
+        </>
+      )}
     </div>
   );
 }
@@ -120,6 +152,7 @@ export function WorkflowCanvas(props: {
   agents: AgentDTO[];
   disabled: boolean;
   steps: WorkflowStepDTO[];
+  workflows?: WorkflowOption[];
 }) {
   return (
     <ReactFlowProvider>
@@ -134,12 +167,14 @@ function CanvasInner({
   agents,
   disabled,
   steps,
+  workflows = [],
 }: {
   graph: WorkflowGraph;
   setGraph: (update: (g: WorkflowGraph) => WorkflowGraph) => void;
   agents: AgentDTO[];
   disabled: boolean;
   steps: WorkflowStepDTO[];
+  workflows?: WorkflowOption[];
 }) {
   const { t } = useTranslation();
   const [selected, setSelected] = useState<string | null>(null);
@@ -160,6 +195,11 @@ function CanvasInner({
   const titleOf = (node: WorkflowNode) => {
     if (node.type === 'agent') return node.title.trim() || node.id;
     if (node.type === 'condition') return node.expression;
+    if (node.type === 'forEach') return node.items;
+    if (node.type === 'subworkflow')
+      return workflows.find((w) => w.id === node.workflowId)?.name ?? node.id;
+    if (node.type === 'join')
+      return node.mode === 'first' ? t('wfJoinFirst') : t('wfJoinAll');
     if (node.mode === 'duration')
       return t('wfWaitTitle', { hours: +(node.seconds / 3600).toFixed(2) });
     return node.mode === 'until' ? node.at : node.event;
@@ -199,6 +239,7 @@ function CanvasInner({
         startLabel: t('wfStartBadge'),
         yesLabel: t('wfBranchYes'),
         noLabel: t('wfBranchNo'),
+        errorLabel: t('wfBranchError'),
       },
     };
   });
@@ -254,18 +295,25 @@ function CanvasInner({
   };
   const onConnect = (c: Connection) => {
     const branch =
-      c.sourceHandle === 'true' || c.sourceHandle === 'false'
+      c.sourceHandle === 'true' ||
+      c.sourceHandle === 'false' ||
+      c.sourceHandle === 'error'
         ? c.sourceHandle
         : undefined;
     link({ from: c.source, to: c.target, ...(branch ? { branch } : {}) });
   };
 
   const add = (
-    kind: StepKind,
-    after?: { from: string; branch?: 'true' | 'false' },
+    kind: NodeKind,
+    after?: { from: string; branch?: Exclude<Branch, undefined> },
   ) => {
     const origin = after ? graph.layout[after.from] : undefined;
-    const shift = after?.branch === 'false' ? 120 : after?.branch ? -40 : 0;
+    const shift =
+      after?.branch === 'false' || after?.branch === 'error'
+        ? 140
+        : after?.branch
+          ? -40
+          : 0;
     const at = origin
       ? { x: origin.x + COLUMN, y: origin.y + shift }
       : undefined;
@@ -340,6 +388,7 @@ function CanvasInner({
           graph={graph}
           setGraph={setGraph}
           agents={agents}
+          workflows={workflows}
           disabled={disabled}
           last={lastStep(node.id)}
           onAdd={add}
@@ -359,6 +408,7 @@ function NodePanel({
   graph,
   setGraph,
   agents,
+  workflows,
   disabled,
   last,
   onAdd,
@@ -369,11 +419,12 @@ function NodePanel({
   graph: WorkflowGraph;
   setGraph: (update: (g: WorkflowGraph) => WorkflowGraph) => void;
   agents: AgentDTO[];
+  workflows: WorkflowOption[];
   disabled: boolean;
   last: WorkflowStepDTO | undefined;
   onAdd: (
-    kind: StepKind,
-    after: { from: string; branch?: 'true' | 'false' },
+    kind: NodeKind,
+    after: { from: string; branch?: Exclude<Branch, undefined> },
   ) => void;
   onLink: (edge: WorkflowEdge) => void;
   onRemove: () => void;
@@ -382,12 +433,19 @@ function NodePanel({
   const label = t(STEP_LABEL[node.type]);
   const outs = graph.edges.filter((e) => e.from === node.id);
   const others = graph.nodes.filter((n) => n.id !== node.id);
-  const branches: ('true' | 'false' | undefined)[] =
-    node.type === 'condition' ? ['true', 'false'] : [undefined];
-  const branchName = (b: 'true' | 'false' | undefined) =>
-    b === 'true' ? t('wfBranchYes') : b === 'false' ? t('wfBranchNo') : '';
-  const suffix = (b: 'true' | 'false' | undefined) =>
-    b ? ` · ${branchName(b)}` : '';
+  const branches: Branch[] = [
+    ...(node.type === 'condition' ? (['true', 'false'] as const) : [undefined]),
+    ...(node.onError === 'continue' ? (['error'] as const) : []),
+  ];
+  const branchName = (b: Branch) =>
+    b === 'true'
+      ? t('wfBranchYes')
+      : b === 'false'
+        ? t('wfBranchNo')
+        : b === 'error'
+          ? t('wfBranchError')
+          : '';
+  const suffix = (b: Branch) => (b ? ` · ${branchName(b)}` : '');
   return (
     <aside className="ay-wf-panel" aria-label={`${label} ${node.id}`}>
       <div className="ay-wf-step-head">
@@ -410,8 +468,9 @@ function NodePanel({
       </div>
       <NodeFields
         node={node}
-        patch={(p) => setGraph((g) => updateNode(g, node.id, p as never))}
+        patch={(p) => setGraph((g) => updateNode(g, node.id, p))}
         agents={agents}
+        workflows={workflows}
         disabled={disabled}
       />
       <h4>{t('wfLinks')}</h4>

@@ -1766,10 +1766,17 @@ export const workflowRuns = pgTable(
     input: jsonb('input').notNull().default({}),
     stepCount: integer('step_count').notNull().default(0),
     errorCode: text('error_code'),
+    // GUI-52: execução filha de um passo Subworkflow ou Para cada.
+    parentStepId: text('parent_step_id'),
+    depth: integer('depth').notNull().default(0),
+    itemIndex: integer('item_index'),
     createdAt: createdAt(),
     finishedAt: timestamp('finished_at', { withTimezone: true }),
   },
   (table) => [
+    uniqueIndex('workflow_runs_parent_item_unique')
+      .on(table.parentStepId, table.itemIndex)
+      .where(sql`${table.parentStepId} is not null`),
     uniqueIndex('workflow_runs_trigger_key_unique')
       .on(table.workflowId, table.triggerKey)
       .where(sql`${table.triggerKey} is not null`),
@@ -1784,7 +1791,7 @@ export const workflowRuns = pgTable(
     ),
     check(
       'workflow_runs_trigger_kind_check',
-      sql`${table.triggerKind} in ('manual', 'schedule')`,
+      sql`${table.triggerKind} in ('manual', 'schedule', 'subworkflow', 'error')`,
     ),
   ],
 );
@@ -1809,6 +1816,7 @@ export const workflowRunSteps = pgTable(
     input: jsonb('input'),
     output: jsonb('output'),
     errorCode: text('error_code'),
+    attempt: integer('attempt').notNull().default(1),
     createdAt: createdAt(),
     startedAt: timestamp('started_at', { withTimezone: true }),
     finishedAt: timestamp('finished_at', { withTimezone: true }),

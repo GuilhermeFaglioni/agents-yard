@@ -572,3 +572,24 @@ GUI-51 (editor em lista), branch `claude/gui-51-workflows-editor` (empilhada sob
   definição e pode criar junções, que o editor em lista abre só para leitura), depois GUI-52.
 - CI das branches: o `lint` completo está vermelho na base (formatação antiga, GUI-41) e o teste Go
   `TestA12TurnScheduler…` falha por tempo às vezes (GUI-38); os pacotes TS passam.
+
+GUI-60 (canvas no desktop), branch `claude/gui-60-workflows-canvas`, PR #28 (rascunho, base `claude/gui-51-workflows-editor`):
+- Spec `docs/specs/workflows/03-editor-em-canvas.md` (A1–A9). `@xyflow/react` 12 adicionado em `apps/web`.
+- Estado único do editor = grafo (`apps/web/src/workflows/graph.ts`); a lista é derivada (`graphToList`) e fica só
+  leitura quando o grafo não cabe nela. Posições no campo opcional `layout` da definição (protocolo valida).
+- Canvas em `WorkflowCanvas.tsx` (paleta, painel do nó com "Ligar a" e "Adicionar depois" para teclado, estado do
+  passo mais recente por nó, enquadra ao carregar). Abaixo de 900 px só a lista (`useWide`). Campos do nó em `parts.tsx`.
+- Testes de tela: `happyDOM.setViewport` + matchMedia falso por largura (outro teste troca o matchMedia global).
+- Prints em `/mnt/project-files/agents-yard-telas/workflows/` (`desktop-workflows-canvas-*`, `celular-workflows-editor-*`),
+  gerados pelo mesmo truque do `prints.spec.ts` temporário + revert.
+
+GUI-52 (nós avançados), branch `claude/gui-52-workflows-nos-avancados`, PR #30 (rascunho, base a branch da GUI-60):
+- Spec `docs/specs/workflows/04-nos-avancados.md` (A1–A8). Migração `0050_workflow_advanced_nodes.sql`.
+- Motor: `forEach` e `subworkflow` abrem execuções filhas (`startRunTx`, `parent_step_id`, `depth`, `item_index` único);
+  `join` tem um passo por execução (`<run>:join:<nó>`) e acumula `input.arrivals`; `retry` cria passo novo com
+  `attempt + 1` e `wait_until`; `onError: 'continue'` segue pelas arestas `branch: 'error'`; `errorWorkflowId` inicia
+  execução `trigger_kind = 'error'` quando uma execução de topo falha. Condição lê também `step.input`.
+- Ids de nó só aceitam minúsculas: o canvas usa os prefixos `each-`, `sub-`, `join-`.
+- Fora: Decidir com IA, Ferramenta, Aprovação humana e Mensagem (pedem issue própria; perguntar ao dono antes de criar).
+- Estado em 19/12/2026 00:10 UTC: frente de workflows da GUI-43 com as 4 fatias em PR (#24 → #27 → #28 → #30), Linear em
+  In Review. Merge é do dono, na ordem da pilha. Conflito previsto: migração 0048 do orçamento (#22) vs. 0048–0050 daqui.
