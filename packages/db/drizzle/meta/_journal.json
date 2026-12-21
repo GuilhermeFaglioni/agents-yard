@@ -428,6 +428,13 @@
       "when": 1797800700000,
       "tag": "0060_whatsapp_drop_empty",
       "breakpoints": true
+    },
+    {
+      "idx": 65,
+      "version": "7",
+      "when": 1797801200000,
+      "tag": "0065_workflow_drafts",
+      "breakpoints": true
     }
   ]
 }
