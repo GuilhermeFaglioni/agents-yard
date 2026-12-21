@@ -38,8 +38,7 @@
   gap: var(--ay-space-1);
   padding: var(--ay-space-2) var(--ay-space-3);
   border-bottom: 1px solid var(--ay-line);
-  overflow-x: auto;
-  scrollbar-width: none;
+  flex-wrap: wrap;
 }
 .ib-filter {
   display: inline-flex;
@@ -374,6 +373,12 @@ textarea.ib-input {
     display: inline-flex;
   }
   .ib-head .ib-due {
+    display: none;
+  }
+  .ib-head {
+    flex-wrap: nowrap;
+  }
+  .ib-sla > span {
     display: none;
   }
 }
