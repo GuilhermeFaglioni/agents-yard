@@ -2265,10 +2265,7 @@ export const conversations = pgTable(
       .defaultNow(),
   },
   (table) => [
-    index('conversations_channel_status_idx').on(
-      table.channelId,
-      table.status,
-    ),
+    index('conversations_channel_status_idx').on(table.channelId, table.status),
     check(
       'conversations_status_check',
       sql`${table.status} in ('active', 'done', 'stopped')`,

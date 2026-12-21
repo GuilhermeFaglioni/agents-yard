@@ -18,6 +18,11 @@ import {
   removeChannelMember,
   updateChannel,
 } from './channels';
+import {
+  listConversations,
+  loadConversation,
+  stopConversation,
+} from './conversations';
 import { loadMessage, loadRun } from './dto';
 import { createRunHandlers } from './execute-run';
 import { createPostMessage } from './post-message';
@@ -63,12 +68,16 @@ import {
   removeTeamMember,
   updateTeam,
 } from './teams';
-import {
-  listConversations,
-  loadConversation,
-  stopConversation,
-} from './conversations';
 import type { EngineDeps } from './types';
+import {
+  createWorkflowDraft,
+  discardWorkflowDraft,
+  getWorkflowDraft,
+  listWorkflowDrafts,
+  publishWorkflowDraft,
+  type WorkflowDraftCreate,
+  workflowContext,
+} from './workflow-drafts';
 import {
   createWorkflow,
   decideWorkflowApproval,
@@ -248,6 +257,39 @@ export function createEngine(deps: EngineDeps) {
         now ?? deps.clock?.(),
       ),
     listWorkflows: (orgId: string) => listWorkflows(deps.db, orgId),
+    createWorkflowDraft: (input: WorkflowDraftCreate, now?: Date) =>
+      createWorkflowDraft(deps, input, now ?? deps.clock?.()),
+    listWorkflowDrafts: (orgId: string) => listWorkflowDrafts(deps.db, orgId),
+    getWorkflowDraft: (orgId: string, draftId: string) =>
+      getWorkflowDraft(deps.db, orgId, draftId),
+    publishWorkflowDraft: (
+      orgId: string,
+      draftId: string,
+      memberId: string,
+      now?: Date,
+    ) =>
+      publishWorkflowDraft(
+        deps,
+        orgId,
+        draftId,
+        memberId,
+        now ?? deps.clock?.(),
+      ),
+    discardWorkflowDraft: (
+      orgId: string,
+      draftId: string,
+      memberId: string,
+      now?: Date,
+    ) =>
+      discardWorkflowDraft(
+        deps,
+        orgId,
+        draftId,
+        memberId,
+        now ?? deps.clock?.(),
+      ),
+    workflowContext: (orgId: string, workflowId?: string) =>
+      workflowContext(deps.db, orgId, workflowId),
     getWorkflow: (orgId: string, workflowId: string) =>
       getWorkflow(deps.db, orgId, workflowId),
     listWorkflowRuns: (orgId: string, workflowId: string) =>
@@ -352,6 +394,8 @@ export {
   connectorCategories,
   presetSetup,
 } from './connectors/catalog';
+export type { ConversationDTO } from './conversations';
+export { loadConversation } from './conversations';
 export type {
   AgentBudgetRow,
   AgentBudgetSettings,
@@ -384,6 +428,7 @@ export {
 export { actionHash } from './gateway/hash';
 export type { Decision, Evaluation } from './gateway/policy';
 export { evaluate } from './gateway/policy';
+export * from './inference';
 export {
   createAuthorizationUrl,
   discoverOAuth,
@@ -491,13 +536,11 @@ export type {
   WorkflowMessageSender,
 } from './types';
 export { EngineError, enginePackage, TOOL_NAMES } from './types';
-export * from './inference';
 export * from './whatsapp';
+export type { WorkflowDraftCreate, WorkflowDraftRow } from './workflow-drafts';
 export type {
   PendingWorkflowApproval,
   WorkflowApprovalDecision,
   WorkflowCreate,
   WorkflowRunStart,
 } from './workflows';
-export { loadConversation } from './conversations';
-export type { ConversationDTO } from './conversations';

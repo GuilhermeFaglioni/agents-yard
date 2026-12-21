@@ -75,7 +75,7 @@ type RunStartTx = Omit<WorkflowRunStart, 'triggerKind'> & {
   itemIndex?: number;
 };
 
-function assertDefinition(input: unknown): WorkflowDefinition {
+export function assertDefinition(input: unknown): WorkflowDefinition {
   const result = validateWorkflowDefinition(input);
   if (!result.ok)
     throw new EngineError(
@@ -85,7 +85,7 @@ function assertDefinition(input: unknown): WorkflowDefinition {
   return result.value;
 }
 
-async function assertAgents(
+export async function assertAgents(
   db: Db | Tx,
   orgId: string,
   definition: WorkflowDefinition,
