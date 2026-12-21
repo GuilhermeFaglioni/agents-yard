@@ -649,3 +649,23 @@ GUI-68 (Decidir com IA, Ferramenta, Aprovação humana, Mensagem), branch `claud
   "decide": chave com ":" vira namespace no i18next; as chaves agora usam "_" (teste cobre).
 - Conflito provável ao integrar: `app.ts` (3 trechos no middleware e uma linha `registerMcpRoutes`), fim do
   `schema.ts`, `_journal.json`, `i18n/index.ts`, `settings.css` (bloco no fim) e `SettingsPage.tsx`.
+
+## Integração dos PRs #21 a #31 (21/12/2026)
+- Entraram na `claude/eager-tesla-ab5qmm` (main intocada), nesta ordem: #26 (lint), #21 (banco de teste rápido),
+  #25 (ícones), workflows #24 → #27 → #28 → #30 → #31, #22 (orçamento) e #29 (servidor MCP). O #23 (WhatsApp)
+  ficou de fora: a sessão dele rebaseia sobre a base nova.
+- Migrações renumeradas: workflows ficam com 0048–0050; `0048_budget_enforcement` virou **0051** (idx 51,
+  `when` 1797700300000); `0053_mcp_access_tokens` virou **0052** (idx 52, `when` 1797700400000). O WhatsApp
+  (#23) deve usar 0053 em diante ao rebasear. Notas antigas acima que citam 0048 (orçamento) ou 0053 (MCP)
+  estão desatualizadas.
+- Conflitos: formatação do #26 contra o resto (resolvido formatando os dois lados e fazendo o merge de 3
+  vias); imports/exports do orçamento junto dos workflows em `engine/src/index.ts`, `server/src/app.ts` e
+  `execute-run.ts`; ícones lucide (#25) e estados de bloqueio (#22) no `CostsPage.tsx` (o `StatusIcon` recebe o
+  `status` calculado pelo #22); tabelas de workflows, orçamento e MCP somadas no fim do `schema.ts`.
+- Verde no HEAD: typecheck da raiz, `bun run lint` (0 erros, só avisos), protocol 16, providers 7, ui 36,
+  db 56, web 1372, engine 462, server 324, `e2e/lib` 25, Go ok (o A12 instável não apareceu). Nenhuma falha de
+  tempo desta vez.
+- Pendente opcional: a ferramenta "disparar workflow" do servidor MCP (adiada no #29 até o #24 entrar).
+
+Próxima: WhatsApp (GUI-54/55/56 sobre o #23 rebaseado), depois a fase "Próximo" (GUI-53, 61, 62) e o resto
+do backlog que dependia dos workflows.
