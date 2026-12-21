@@ -71,8 +71,11 @@ async function setup(role: 'workspace_bot' | 'agent', reason?: 'verify') {
 }
 const names = async (s: Awaited<ReturnType<typeof setup>>) =>
   (await s.gateway.listTools(s.ctx)).map((t) => t.name);
-const call = (s: Awaited<ReturnType<typeof setup>>, name: string, input: unknown) =>
-  s.gateway.call(s.ctx, { name, input });
+const call = (
+  s: Awaited<ReturnType<typeof setup>>,
+  name: string,
+  input: unknown,
+) => s.gateway.call(s.ctx, { name, input });
 
 describe('ferramentas de workflow do bot (GUI-61)', () => {
   it('A4: aparecem só para o bot do workspace e nunca em verify', async () => {
