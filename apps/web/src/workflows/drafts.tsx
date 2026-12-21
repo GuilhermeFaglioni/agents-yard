@@ -213,7 +213,9 @@ function DiffList({
         text: t('wfDraftChangedNode', {
           label: node ? label(node) : c.type,
           id: c.id,
-          fields: c.fields.join(', '),
+          fields: c.fields
+            .map((f) => t(`wfDraftFields.${f}`, { defaultValue: f }))
+            .join(', '),
         }),
       };
     }),

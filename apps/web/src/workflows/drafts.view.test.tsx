@@ -141,7 +141,9 @@ describe('rascunhos do bot (GUI-61)', () => {
     const proposal = {
       ...current,
       nodes: [
-        ...current.nodes,
+        ...current.nodes.map((n) =>
+          n.id === 'esperar' ? { ...n, seconds: 3 * 86400 } : n,
+        ),
         {
           id: 'avisar',
           type: 'message' as const,
@@ -189,6 +191,10 @@ describe('rascunhos do bot (GUI-61)', () => {
       ),
     ).toBeTruthy();
     expect(within(diff).getByText(/responder → avisar/)).toBeTruthy();
+    // O campo alterado aparece com nome legível, não o nome interno.
+    expect(
+      within(diff).getByText(new RegExp(T('wfDraftFields.seconds'))),
+    ).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: T('wfDraftDiscard') }));
     await waitFor(() => expect(discarded).toEqual(['d1']));
     view.unmount();
