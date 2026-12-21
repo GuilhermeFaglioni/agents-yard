@@ -42,6 +42,9 @@ const withMentions = (children: ReactNode): ReactNode =>
     children
   );
 
+const isAppLink = (href: string | undefined) =>
+  !!href && href.startsWith('/') && !href.startsWith('//');
+
 /** Corpo de mensagem de agente: markdown (GFM), sem HTML bruto, links em nova aba. */
 export function Markdown({ text }: { text: string }) {
   return (
@@ -50,11 +53,15 @@ export function Markdown({ text }: { text: string }) {
         remarkPlugins={[remarkGfm]}
         skipHtml
         components={{
-          a: ({ node: _node, children, ...props }) => (
-            <a {...props} target="_blank" rel="noopener noreferrer">
-              {children}
-            </a>
-          ),
+          // Link do próprio app (ex.: rascunho de workflow, GUI-61) abre na mesma aba.
+          a: ({ node: _node, children, ...props }) =>
+            isAppLink(props.href) ? (
+              <a {...props}>{children}</a>
+            ) : (
+              <a {...props} target="_blank" rel="noopener noreferrer">
+                {children}
+              </a>
+            ),
           code: ({ node: _node, className, children, ...props }) => (
             <code className={className} {...props}>
               {!className && typeof children === 'string'

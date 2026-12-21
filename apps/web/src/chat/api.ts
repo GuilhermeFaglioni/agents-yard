@@ -1,3 +1,4 @@
+import type { ConversationDTO } from '../conversations/types';
 import type {
   BudgetInput,
   BudgetSettingsDTO,
@@ -47,7 +48,6 @@ import type {
   ToolName,
   WebhookDeliveryDTO,
 } from './types';
-import type { ConversationDTO } from '../conversations/types';
 
 /** Erro HTTP com o status e, quando o corpo traz `{error:{code}}`, o código (a UI distingue 403/409). */
 export class ApiError extends Error {
@@ -613,7 +613,10 @@ export interface ChatApi {
   /** Passo 12 · 25: conversas do canal, mais novas primeiro. */
   conversations?(orgId: string, channelId: string): Promise<ConversationDTO[]>;
   /** Passo 12 · 25: encerra a conversa ativa; 409 se não está ativa. */
-  stopConversation?(orgId: string, conversationId: string): Promise<ConversationDTO>;
+  stopConversation?(
+    orgId: string,
+    conversationId: string,
+  ): Promise<ConversationDTO>;
   /** Passo 12 · 04: reexecuta a run falha do canal (mesma mensagem de origem). */
   retryRun(
     orgId: string,
@@ -1357,6 +1360,22 @@ export const fetchApi: ChatApi = {
       await getJson(
         `/api/orgs/${orgId}/approvals/${approvalId}/decision`,
         postJson({ decision }),
+      );
+    },
+    workflowDrafts: async (orgId) =>
+      (await getJson<{ drafts: never[] }>(`/api/orgs/${orgId}/workflow-drafts`))
+        .drafts,
+    workflowDraft: (orgId, draftId) =>
+      getJson(`/api/orgs/${orgId}/workflow-drafts/${draftId}`),
+    publishWorkflowDraft: (orgId, draftId) =>
+      getJson(
+        `/api/orgs/${orgId}/workflow-drafts/${draftId}/publish`,
+        postJson({}),
+      ),
+    discardWorkflowDraft: async (orgId, draftId) => {
+      await getJson(
+        `/api/orgs/${orgId}/workflow-drafts/${draftId}/discard`,
+        postJson({}),
       );
     },
   },

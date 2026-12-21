@@ -94,7 +94,9 @@ describe('rascunhos do bot (GUI-61)', () => {
       </Harness>,
     );
     const list = await screen.findByRole('list', { name: T('wfDraftsLabel') });
-    fireEvent.click(within(list).getByRole('button', { name: /Leads do WhatsApp/ }));
+    fireEvent.click(
+      within(list).getByRole('button', { name: /Leads do WhatsApp/ }),
+    );
     expect(opened).toEqual(['d1']);
   });
 
@@ -151,7 +153,12 @@ describe('rascunhos do bot (GUI-61)', () => {
       edges: [...current.edges, { from: 'responder', to: 'avisar' }],
     };
     const change: WorkflowDraftDetailDTO = {
-      draft: { ...draft, workflowId: 'w1', baseVersionId: 'v1', definition: proposal },
+      draft: {
+        ...draft,
+        workflowId: 'w1',
+        baseVersionId: 'v1',
+        definition: proposal,
+      },
       current,
       diff: diffWorkflowDefinitions(current, proposal),
       stale: false,
@@ -175,9 +182,12 @@ describe('rascunhos do bot (GUI-61)', () => {
       </Harness>,
     );
     const diff = await screen.findByRole('list', { name: T('wfDraftDiff') });
-    expect(within(diff).getByText(/avisar/, { selector: 'li' }).textContent).toContain(
-      T('wfStepMessage'),
-    );
+    expect(
+      within(diff).getByText(
+        T('wfDraftAddedNode', { label: T('wfStepMessage'), id: 'avisar' }),
+        { exact: false },
+      ),
+    ).toBeTruthy();
     expect(within(diff).getByText(/responder → avisar/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: T('wfDraftDiscard') }));
     await waitFor(() => expect(discarded).toEqual(['d1']));
@@ -196,6 +206,8 @@ describe('rascunhos do bot (GUI-61)', () => {
       </Harness>,
     );
     expect(await screen.findByText(T('wfDraftOwnerOnly'))).toBeTruthy();
-    expect(screen.queryByRole('button', { name: T('wfDraftPublish') })).toBeNull();
+    expect(
+      screen.queryByRole('button', { name: T('wfDraftPublish') }),
+    ).toBeNull();
   });
 });

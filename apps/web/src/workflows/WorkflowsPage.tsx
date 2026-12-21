@@ -23,6 +23,7 @@ import type { AgentDTO, RoutineDTO } from '../chat/types';
 import { Button } from '../ui/Button';
 import { Tag } from '../ui/Tag';
 import { useToast } from '../ui/Toast';
+import { DraftsSection } from './drafts';
 import {
   emptyGraph,
   graphFromDefinition,
@@ -52,7 +53,7 @@ import type {
 import { WorkflowCanvas } from './WorkflowCanvas';
 
 const WIDE_QUERY = '(min-width: 900px)';
-function useWide() {
+export function useWide() {
   return useSyncExternalStore(
     (notify) => {
       const mq = window.matchMedia(WIDE_QUERY);
@@ -84,6 +85,12 @@ export function WorkflowsPage() {
       }
       onOpenRoutine={(id) =>
         void navigate({ to: '/routines/$routineId', params: { routineId: id } })
+      }
+      onOpenDraft={(id) =>
+        void navigate({
+          to: '/workflows/drafts/$draftId',
+          params: { draftId: id },
+        })
       }
     />
   );
@@ -139,12 +146,14 @@ export function WorkflowsView({
   isOwner,
   onOpen,
   onOpenRoutine,
+  onOpenDraft = () => {},
 }: {
   api: ChatApi;
   orgId: string;
   isOwner: boolean;
   onOpen: (id: string) => void;
   onOpenRoutine: (id: string) => void;
+  onOpenDraft?: (id: string) => void;
 }) {
   const { t } = useTranslation();
   const wf = api.workflowsApi;
@@ -177,6 +186,11 @@ export function WorkflowsView({
                   </Button>
                 </div>
               )}
+              <DraftsSection
+                api={api}
+                orgId={orgId}
+                onOpenDraft={onOpenDraft}
+              />
               {workflows.isError && (
                 <div className="ay-banner warn" role="alert">
                   {t('wfLoadFailed')}
