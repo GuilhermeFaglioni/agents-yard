@@ -142,212 +142,216 @@ it('A1: todas as tabelas do passo aceitam uma linha válida', async () => {
   }
 });
 
-it('migrations 0003–0014 preserve populated agents, messages, runs, and legacy tasks', async () => {
-  const client = await createBlankPGlite();
-  const db = drizzle(client, { schema: dbSchema });
-  const migrationsDir = fileURLToPath(new URL('../drizzle/', import.meta.url));
-  const temporaryDir = await mkdtemp(join(tmpdir(), 'agents-yard-passo3-'));
-  try {
-    const baselineDir = join(temporaryDir, 'baseline');
-    const metadataDir = join(baselineDir, 'meta');
-    await mkdir(metadataDir, { recursive: true });
-    for (const name of [
-      '0000_foamy_blockbuster.sql',
-      '0001_passo1_esquema.sql',
-      '0002_closed_talisman.sql',
-    ]) {
-      await cp(join(migrationsDir, name), join(baselineDir, name));
-    }
-    const journal = JSON.parse(
-      await readFile(join(migrationsDir, 'meta/_journal.json'), 'utf8'),
-    ) as { entries: unknown[]; [key: string]: unknown };
-    await writeFile(
-      join(metadataDir, '_journal.json'),
-      JSON.stringify({ ...journal, entries: journal.entries.slice(0, 3) }),
+it(
+  'migrations 0003–0014 preserve populated agents, messages, runs, and legacy tasks',
+  async () => {
+    const client = await createBlankPGlite();
+    const db = drizzle(client, { schema: dbSchema });
+    const migrationsDir = fileURLToPath(
+      new URL('../drizzle/', import.meta.url),
     );
-    await migrate(db, { migrationsFolder: baselineDir });
-    await client.query(`
+    const temporaryDir = await mkdtemp(join(tmpdir(), 'agents-yard-passo3-'));
+    try {
+      const baselineDir = join(temporaryDir, 'baseline');
+      const metadataDir = join(baselineDir, 'meta');
+      await mkdir(metadataDir, { recursive: true });
+      for (const name of [
+        '0000_foamy_blockbuster.sql',
+        '0001_passo1_esquema.sql',
+        '0002_closed_talisman.sql',
+      ]) {
+        await cp(join(migrationsDir, name), join(baselineDir, name));
+      }
+      const journal = JSON.parse(
+        await readFile(join(migrationsDir, 'meta/_journal.json'), 'utf8'),
+      ) as { entries: unknown[]; [key: string]: unknown };
+      await writeFile(
+        join(metadataDir, '_journal.json'),
+        JSON.stringify({ ...journal, entries: journal.entries.slice(0, 3) }),
+      );
+      await migrate(db, { migrationsFolder: baselineDir });
+      await client.query(`
       insert into organizations (id, name, slug) values
         ('org-single', 'Single', 'single'),
         ('org-many', 'Many', 'many')
     `);
-    await client.query(`
+      await client.query(`
       insert into agents (id, org_id, name, handle, instructions, brain, created_at) values
         ('agent-single', 'org-single', 'Single', 'single', 'x', 'claude_code', '2026-01-01T00:00:00Z'),
         ('agent-old', 'org-many', 'Old', 'old', 'x', 'claude_code', '2026-01-01T00:00:00Z'),
         ('agent-new', 'org-many', 'New', 'new', 'x', 'claude_code', '2026-01-02T00:00:00Z')
     `);
-    await client.query(`
+      await client.query(`
       insert into "user" (id, name, email) values
         ('pop-user', 'Populated user', 'populated@example.test')
     `);
-    await client.query(`
+      await client.query(`
       insert into members (id, org_id, user_id, role) values
         ('pop-member', 'org-single', 'pop-user', 'owner')
     `);
-    await client.query(`
+      await client.query(`
       insert into machines (id, org_id, name, token_hash) values
         ('pop-machine', 'org-single', 'local', 'pop-token')
     `);
-    await client.query(`
+      await client.query(`
       insert into channels (id, org_id, name) values
         ('pop-channel', 'org-single', 'general')
     `);
-    await client.query(`
+      await client.query(`
       insert into channel_members (id, org_id, channel_id, member_id, agent_id) values
         ('pop-member-link', 'org-single', 'pop-channel', 'pop-member', null),
         ('pop-agent-link', 'org-single', 'pop-channel', null, 'agent-single')
     `);
-    await client.query(`
+      await client.query(`
       insert into messages (id, org_id, channel_id, author_kind, author_member_id, body, hop) values
         ('pop-message', 'org-single', 'pop-channel', 'member', 'pop-member', 'Existing message', 0)
     `);
-    await client.query(`
+      await client.query(`
       insert into agent_runs (id, org_id, agent_id, channel_id, trigger_message_id, status, hop, transcript) values
         ('pop-run', 'org-single', 'agent-single', 'pop-channel', 'pop-message', 'done', 0, '{"version":1,"turns":[]}')
     `);
-    await client.query(`
+      await client.query(`
       insert into agent_run_steps (id, org_id, run_id, seq, kind, data) values
         ('pop-step', 'org-single', 'pop-run', 1, 'message', '{"messageId":"pop-message"}')
     `);
 
-    await cp(
-      join(migrationsDir, '0003_passo3_time.sql'),
-      join(baselineDir, '0003_passo3_time.sql'),
-    );
-    await cp(
-      join(migrationsDir, '0004_foamy_doctor_strange.sql'),
-      join(baselineDir, '0004_foamy_doctor_strange.sql'),
-    );
-    await cp(
-      join(migrationsDir, '0005_thankful_tiger_shark.sql'),
-      join(baselineDir, '0005_thankful_tiger_shark.sql'),
-    );
-    await cp(
-      join(migrationsDir, '0006_brief_hulk.sql'),
-      join(baselineDir, '0006_brief_hulk.sql'),
-    );
-    await cp(
-      join(migrationsDir, '0007_passo4_tarefas.sql'),
-      join(baselineDir, '0007_passo4_tarefas.sql'),
-    );
-    await cp(
-      join(migrationsDir, '0008_colossal_forge.sql'),
-      join(baselineDir, '0008_colossal_forge.sql'),
-    );
-    await cp(
-      join(migrationsDir, '0009_bouncy_lyja.sql'),
-      join(baselineDir, '0009_bouncy_lyja.sql'),
-    );
-    await cp(
-      join(migrationsDir, '0010_passo5_times.sql'),
-      join(baselineDir, '0010_passo5_times.sql'),
-    );
-    await cp(
-      join(migrationsDir, '0011_curly_killer_shrike.sql'),
-      join(baselineDir, '0011_curly_killer_shrike.sql'),
-    );
-    await cp(
-      join(migrationsDir, '0012_dry_ronan.sql'),
-      join(baselineDir, '0012_dry_ronan.sql'),
-    );
-    await cp(
-      join(migrationsDir, '0013_passo6_dm.sql'),
-      join(baselineDir, '0013_passo6_dm.sql'),
-    );
-    await cp(
-      join(migrationsDir, '0014_bouncy_bastion.sql'),
-      join(baselineDir, '0014_bouncy_bastion.sql'),
-    );
-    await cp(
-      join(migrationsDir, '0015_clean_nuke.sql'),
-      join(baselineDir, '0015_clean_nuke.sql'),
-    );
-    await cp(
-      join(migrationsDir, '0016_skill_catalog.sql'),
-      join(baselineDir, '0016_skill_catalog.sql'),
-    );
-    await cp(
-      join(migrationsDir, '0017_loose_wrecker.sql'),
-      join(baselineDir, '0017_loose_wrecker.sql'),
-    );
-    await cp(
-      join(migrationsDir, '0018_perpetual_ben_parker.sql'),
-      join(baselineDir, '0018_perpetual_ben_parker.sql'),
-    );
-    await cp(
-      join(migrationsDir, '0019_sparkling_sabretooth.sql'),
-      join(baselineDir, '0019_sparkling_sabretooth.sql'),
-    );
-    await cp(
-      join(migrationsDir, '0020_yielding_kronos.sql'),
-      join(baselineDir, '0020_yielding_kronos.sql'),
-    );
-    await cp(
-      join(migrationsDir, '0021_mcp_cli_secrets.sql'),
-      join(baselineDir, '0021_mcp_cli_secrets.sql'),
-    );
-    await cp(
-      join(migrationsDir, '0022_dev_teams.sql'),
-      join(baselineDir, '0022_dev_teams.sql'),
-    );
-    await cp(
-      join(migrationsDir, '0023_mcp_oauth_expiry.sql'),
-      join(baselineDir, '0023_mcp_oauth_expiry.sql'),
-    );
-    await writeFile(
-      join(metadataDir, '_journal.json'),
-      JSON.stringify({ ...journal, entries: journal.entries.slice(0, 10) }),
-    );
-    await migrate(db, { migrationsFolder: baselineDir });
+      await cp(
+        join(migrationsDir, '0003_passo3_time.sql'),
+        join(baselineDir, '0003_passo3_time.sql'),
+      );
+      await cp(
+        join(migrationsDir, '0004_foamy_doctor_strange.sql'),
+        join(baselineDir, '0004_foamy_doctor_strange.sql'),
+      );
+      await cp(
+        join(migrationsDir, '0005_thankful_tiger_shark.sql'),
+        join(baselineDir, '0005_thankful_tiger_shark.sql'),
+      );
+      await cp(
+        join(migrationsDir, '0006_brief_hulk.sql'),
+        join(baselineDir, '0006_brief_hulk.sql'),
+      );
+      await cp(
+        join(migrationsDir, '0007_passo4_tarefas.sql'),
+        join(baselineDir, '0007_passo4_tarefas.sql'),
+      );
+      await cp(
+        join(migrationsDir, '0008_colossal_forge.sql'),
+        join(baselineDir, '0008_colossal_forge.sql'),
+      );
+      await cp(
+        join(migrationsDir, '0009_bouncy_lyja.sql'),
+        join(baselineDir, '0009_bouncy_lyja.sql'),
+      );
+      await cp(
+        join(migrationsDir, '0010_passo5_times.sql'),
+        join(baselineDir, '0010_passo5_times.sql'),
+      );
+      await cp(
+        join(migrationsDir, '0011_curly_killer_shrike.sql'),
+        join(baselineDir, '0011_curly_killer_shrike.sql'),
+      );
+      await cp(
+        join(migrationsDir, '0012_dry_ronan.sql'),
+        join(baselineDir, '0012_dry_ronan.sql'),
+      );
+      await cp(
+        join(migrationsDir, '0013_passo6_dm.sql'),
+        join(baselineDir, '0013_passo6_dm.sql'),
+      );
+      await cp(
+        join(migrationsDir, '0014_bouncy_bastion.sql'),
+        join(baselineDir, '0014_bouncy_bastion.sql'),
+      );
+      await cp(
+        join(migrationsDir, '0015_clean_nuke.sql'),
+        join(baselineDir, '0015_clean_nuke.sql'),
+      );
+      await cp(
+        join(migrationsDir, '0016_skill_catalog.sql'),
+        join(baselineDir, '0016_skill_catalog.sql'),
+      );
+      await cp(
+        join(migrationsDir, '0017_loose_wrecker.sql'),
+        join(baselineDir, '0017_loose_wrecker.sql'),
+      );
+      await cp(
+        join(migrationsDir, '0018_perpetual_ben_parker.sql'),
+        join(baselineDir, '0018_perpetual_ben_parker.sql'),
+      );
+      await cp(
+        join(migrationsDir, '0019_sparkling_sabretooth.sql'),
+        join(baselineDir, '0019_sparkling_sabretooth.sql'),
+      );
+      await cp(
+        join(migrationsDir, '0020_yielding_kronos.sql'),
+        join(baselineDir, '0020_yielding_kronos.sql'),
+      );
+      await cp(
+        join(migrationsDir, '0021_mcp_cli_secrets.sql'),
+        join(baselineDir, '0021_mcp_cli_secrets.sql'),
+      );
+      await cp(
+        join(migrationsDir, '0022_dev_teams.sql'),
+        join(baselineDir, '0022_dev_teams.sql'),
+      );
+      await cp(
+        join(migrationsDir, '0023_mcp_oauth_expiry.sql'),
+        join(baselineDir, '0023_mcp_oauth_expiry.sql'),
+      );
+      await writeFile(
+        join(metadataDir, '_journal.json'),
+        JSON.stringify({ ...journal, entries: journal.entries.slice(0, 10) }),
+      );
+      await migrate(db, { migrationsFolder: baselineDir });
 
-    await client.query(`
+      await client.query(`
       insert into tasks (id, org_id, channel_id, title, description, criteria,
         assignee_agent_id, verifier_agent_id, created_by_member_id, status)
       values ('legacy-task', 'org-single', 'pop-channel', 'Legacy task', '',
         '[{"id":"legacy-c1","text":"still valid"}]', 'agent-single', 'agent-single',
         'pop-member', 'in_progress')
     `);
-    await client.query(`
+      await client.query(`
       insert into task_events (id, task_id, org_id, seq, kind, data)
       values ('legacy-event', 'legacy-task', 'org-single', 1, 'created', '{"title":"Legacy task"}')
     `);
-    await client.query(`
+      await client.query(`
       update tasks set source_message_id = 'pop-message' where id = 'legacy-task'
     `);
-    await client.query(`
+      await client.query(`
       update messages set task_id = 'legacy-task' where id = 'pop-message'
     `);
-    await client.query(`
+      await client.query(`
       update agent_runs set task_id = 'legacy-task', reason = 'task' where id = 'pop-run'
     `);
-    await writeFile(
-      join(metadataDir, '_journal.json'),
-      JSON.stringify({ ...journal, entries: journal.entries.slice(0, 15) }),
-    );
-    await migrate(db, { migrationsFolder: baselineDir });
+      await writeFile(
+        join(metadataDir, '_journal.json'),
+        JSON.stringify({ ...journal, entries: journal.entries.slice(0, 15) }),
+      );
+      await migrate(db, { migrationsFolder: baselineDir });
 
-    const rows = await db.execute(sql`
+      const rows = await db.execute(sql`
       select id, role, description from agents order by id
     `);
-    expect(rows.rows).toEqual([
-      { id: 'agent-new', role: 'agent', description: '' },
-      {
-        id: 'agent-old',
-        role: 'workspace_bot',
-        description:
-          'Bot do workspace: conhece o Agents Yard, responde quando ninguém foi chamado e repassa ao agente certo',
-      },
-      {
-        id: 'agent-single',
-        role: 'workspace_bot',
-        description:
-          'Bot do workspace: conhece o Agents Yard, responde quando ninguém foi chamado e repassa ao agente certo',
-      },
-    ]);
-    expect(
-      (
-        await db.execute(sql`
+      expect(rows.rows).toEqual([
+        { id: 'agent-new', role: 'agent', description: '' },
+        {
+          id: 'agent-old',
+          role: 'workspace_bot',
+          description:
+            'Bot do workspace: conhece o Agents Yard, responde quando ninguém foi chamado e repassa ao agente certo',
+        },
+        {
+          id: 'agent-single',
+          role: 'workspace_bot',
+          description:
+            'Bot do workspace: conhece o Agents Yard, responde quando ninguém foi chamado e repassa ao agente certo',
+        },
+      ]);
+      expect(
+        (
+          await db.execute(sql`
           select messages.id as message_id, messages.task_id, agent_runs.id as run_id,
             agent_runs.reason, agent_runs.task_id as run_task_id,
             agent_run_steps.id as step_id, agent_run_steps.kind as step_kind
@@ -356,68 +360,70 @@ it('migrations 0003–0014 preserve populated agents, messages, runs, and legacy
           inner join agent_run_steps on agent_run_steps.run_id = agent_runs.id
           where messages.id = 'pop-message'
         `)
-      ).rows,
-    ).toEqual([
-      {
-        message_id: 'pop-message',
-        task_id: 'legacy-task',
-        run_id: 'pop-run',
-        reason: 'task',
-        run_task_id: 'legacy-task',
-        step_id: 'pop-step',
-        step_kind: 'message',
-      },
-    ]);
-    expect(
-      (
-        await db.execute(sql`
+        ).rows,
+      ).toEqual([
+        {
+          message_id: 'pop-message',
+          task_id: 'legacy-task',
+          run_id: 'pop-run',
+          reason: 'task',
+          run_task_id: 'legacy-task',
+          step_id: 'pop-step',
+          step_kind: 'message',
+        },
+      ]);
+      expect(
+        (
+          await db.execute(sql`
           select id, channel_id, origin_channel_id, origin_message_id,
             assignee_kind, assignee_agent_id, has_blocked_child
           from tasks where id = 'legacy-task'
         `)
-      ).rows,
-    ).toEqual([
-      {
-        id: 'legacy-task',
-        channel_id: null,
-        origin_channel_id: 'pop-channel',
-        origin_message_id: 'pop-message',
-        assignee_kind: 'agent',
-        assignee_agent_id: 'agent-single',
-        has_blocked_child: false,
-      },
-    ]);
-    expect(
-      (
-        await db.execute(sql`
+        ).rows,
+      ).toEqual([
+        {
+          id: 'legacy-task',
+          channel_id: null,
+          origin_channel_id: 'pop-channel',
+          origin_message_id: 'pop-message',
+          assignee_kind: 'agent',
+          assignee_agent_id: 'agent-single',
+          has_blocked_child: false,
+        },
+      ]);
+      expect(
+        (
+          await db.execute(sql`
           select messages.id as message_id, messages.channel_id,
             messages.task_id, agent_runs.channel_id as run_channel_id,
             agent_runs.task_id as run_task_id, agent_runs.reason
           from messages join agent_runs on agent_runs.trigger_message_id = messages.id
           where messages.id = 'pop-message'
         `)
-      ).rows,
-    ).toEqual([
-      {
-        message_id: 'pop-message',
-        channel_id: 'pop-channel',
-        task_id: 'legacy-task',
-        run_channel_id: 'pop-channel',
-        run_task_id: 'legacy-task',
-        reason: 'task',
-      },
-    ]);
-    await expect(
-      client.query(`
+        ).rows,
+      ).toEqual([
+        {
+          message_id: 'pop-message',
+          channel_id: 'pop-channel',
+          task_id: 'legacy-task',
+          run_channel_id: 'pop-channel',
+          run_task_id: 'legacy-task',
+          reason: 'task',
+        },
+      ]);
+      await expect(
+        client.query(`
         insert into agents (id, org_id, name, handle, instructions, brain, role)
         values ('second-bot', 'org-single', 'Second', 'second', 'x', 'claude_code', 'workspace_bot')
       `),
-    ).rejects.toThrow();
-  } finally {
-    await client.close();
-    await rm(temporaryDir, { recursive: true, force: true });
-  }
-}, MIGRATION_TEST_TIMEOUT_MS);
+      ).rejects.toThrow();
+    } finally {
+      await client.close();
+      await rm(temporaryDir, { recursive: true, force: true });
+    }
+  },
+  MIGRATION_TEST_TIMEOUT_MS,
+);
 
 it('A2: valida esforço, papel, motivo e limites de texto do passo 3', async () => {
   const db = await createTestDb();

@@ -1,12 +1,12 @@
 import { afterEach, expect, it } from 'bun:test';
 import { newId, schema } from '@agents-yard/db';
 import { createTestDb } from '@agents-yard/db/testing';
-import { eq } from 'drizzle-orm';
 import {
   createEngine,
   createToolGateway,
   MemoryJobQueue,
 } from '@agents-yard/engine';
+import { eq } from 'drizzle-orm';
 import { createApp } from './app';
 import { createAuth } from './auth';
 import { createEngineEvents, createMemoryEventBus } from './realtime/events';

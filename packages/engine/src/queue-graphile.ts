@@ -45,7 +45,8 @@ export function graphileTaskList(engine: EngineTaskHandler): TaskList {
       await engine.dispatchWebhookDelivery(payload as WebhookDispatchPayload);
     },
     'workflow.step': async (payload) => {
-      if (!engine.executeWorkflowStep) throw new Error('Workflow engine is unavailable');
+      if (!engine.executeWorkflowStep)
+        throw new Error('Workflow engine is unavailable');
       await engine.executeWorkflowStep((payload as { stepId: string }).stepId);
     },
     'task.follow_up.checkup': async (payload) => {

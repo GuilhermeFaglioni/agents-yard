@@ -416,7 +416,7 @@ function trustedCommandSegments(
       nextOperator = char;
       continue;
     }
-    if (/[&><(){}*?\[\]~]/.test(char)) return null;
+    if (/[&><(){}*?[\]~]/.test(char)) return null;
     if (char === '\\') {
       const next = command[++i];
       if (next === undefined) return null;
