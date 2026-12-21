@@ -765,3 +765,17 @@ transcrição local com whisper.cpp atrás de uma interface `Transcriber` (perfi
   web 1385, todas verdes; typecheck da raiz ok.
 - Prints: `prints.spec.ts` temporário + passo de base64 no log do workflow manual (revertidos); PNGs em
   `agents-yard-telas/whatsapp/` nos arquivos do projeto.
+
+## Integração dos PRs #32, #33 e #34 (21/12/2026)
+- Entraram na `claude/eager-tesla-ab5qmm` (main intocada), nesta ordem, sem conflitos: #32 (WhatsApp GUI-54/55, já com
+  o #23), #33 (WhatsApp GUI-56, empilhado no #32) e #34 (A12 do runner estável no CI, GUI-69).
+- Migrações do WhatsApp: 0053_whatsapp, 0054_whatsapp_agents, 0055_whatsapp_digest, 0056_whatsapp_media, depois da
+  0052 do MCP. Próxima livre: 0057.
+- Verde no HEAD local: `bun run lint` (0 erros, só avisos), typecheck da raiz, protocol 16, ui 36, db 59, web 1384,
+  engine 530, server 343, `e2e/lib` 25, Go ok (A12 incluso).
+- PRs #23, #32, #33 e #34 fechados com o link do merge; Linear GUI-44/50/54/55/56/69 em Done.
+- Antes de usar o WhatsApp de verdade (fora desta integração): testar o formato do envio de mídia numa instância real do
+  whatsmiau (seguimos a Evolution API v2) e pôr whisper.cpp + ffmpeg na imagem do servidor. O pareamento é do dono.
+
+Próxima: fase "Próximo" (GUI-53, 61, 62) e o resto do backlog que dependia dos workflows e do WhatsApp. As notas
+"Próxima" das seções acima já foram cumpridas.
