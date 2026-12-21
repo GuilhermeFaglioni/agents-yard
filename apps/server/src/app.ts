@@ -98,6 +98,10 @@ import {
 } from './search';
 import { decryptSecret, encryptSecret, secretNames } from './secrets';
 import { importSkillDirectory, importSkillZip } from './skills/import';
+import {
+  registerWhatsappRoutes,
+  type WhatsappRouteDeps,
+} from './whatsapp/routes';
 import { registerWorkflowRoutes, type WorkflowEngine } from './workflow-routes';
 
 type Auth = ReturnType<typeof createAuth>;
@@ -1009,12 +1013,15 @@ export function createApp({
   cliCheck,
   screen,
   push,
+  whatsapp,
   trustedOrigins,
   embedder,
 }: {
   screen?: ScreenRouteDeps;
   /** Notificações push (spec passo-12/16); sem isso as rotas não existem. */
   push?: PushRouteDeps;
+  /** WhatsApp local (GUI-50); sem isso as rotas respondem `unconfigured`. */
+  whatsapp?: WhatsappRouteDeps;
   db: Db;
   auth: Auth;
   engine: Engine;
@@ -6833,6 +6840,11 @@ export function createApp({
     );
   if (push)
     registerPushRoutes(app as never, { db, requireOrg, HttpError }, push);
+  registerWhatsappRoutes(
+    app as never,
+    { db, requireOwner, HttpError, publish: publishTeamEvent },
+    whatsapp,
+  );
   registerWorkflowRoutes(app, { engine, requireOrg, requireOwner, HttpError });
   return app;
 }

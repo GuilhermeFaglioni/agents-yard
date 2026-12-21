@@ -6,6 +6,8 @@ export type PushPrefs = {
   approval: boolean;
   blocked: boolean;
   done: boolean;
+  /** GUI-55: mensagens do WhatsApp que precisam de você (servidores antigos não mandam). */
+  whatsapp?: boolean;
   preview: boolean;
 };
 export type PushLocale = 'pt-BR' | 'en-US';

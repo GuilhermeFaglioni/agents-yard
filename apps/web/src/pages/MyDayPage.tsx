@@ -28,6 +28,7 @@ import { panelTabKey, writeString } from '../shell/prefs';
 import { Button } from '../ui/Button';
 import { Tag } from '../ui/Tag';
 import { useToast } from '../ui/Toast';
+import { WhatsappDigestCard } from '../whatsapp/DigestCard';
 
 // Passo 12 · 13 (GUI-28): "Meu dia". Spec: docs/specs/passo-12/13-meu-dia.md.
 
@@ -289,6 +290,13 @@ export function MyDayView({
                   </ul>
                 )}
               </section>
+              {isOwner && api.whatsapp && (
+                <WhatsappDigestCard
+                  api={api.whatsapp}
+                  orgId={orgId}
+                  onNavigate={onNavigate}
+                />
+              )}
             </>
           )}
         </div>

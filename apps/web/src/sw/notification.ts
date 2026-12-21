@@ -5,7 +5,13 @@
  */
 import { passo12pwa } from '../i18n/passo12pwa';
 
-export const PUSH_KINDS = ['approval', 'blocked', 'done', 'test'] as const;
+export const PUSH_KINDS = [
+  'approval',
+  'blocked',
+  'done',
+  'whatsapp',
+  'test',
+] as const;
 export type PushKind = (typeof PUSH_KINDS)[number];
 export type PushLocale = keyof typeof passo12pwa;
 export type PushPayload = {
@@ -80,6 +86,12 @@ const KEYS: Record<
     'pushDoneBody',
     'pushDoneBodyTitle',
     'pushDoneBodyPlain',
+  ],
+  whatsapp: [
+    'pushWhatsappTitle',
+    'pushWhatsappBody',
+    'pushWhatsappBodyTitle',
+    'pushWhatsappBodyPlain',
   ],
 };
 

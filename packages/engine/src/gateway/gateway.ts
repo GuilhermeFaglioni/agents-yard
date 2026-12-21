@@ -34,6 +34,17 @@ import {
   submitTaskReview,
 } from '../tasks';
 import type { EngineDeps, EngineEvent, StepDTO } from '../types';
+import {
+  isWhatsappTool,
+  orgHasWhatsappAgentAccess,
+  orgHasWhatsappConversations,
+  runWhatsappTool,
+  WHATSAPP_APPROVAL_REASONS,
+  WHATSAPP_TOOL_DEFS,
+  type WhatsappApprovalRequest,
+  type WhatsappToolName,
+} from '../whatsapp/agent-tools';
+import type { WhatsappSendLimits } from '../whatsapp/policy';
 import { actionHash } from './hash';
 import { evaluate, resolvePhysicalPath } from './policy';
 import {
@@ -1088,7 +1099,8 @@ export type ToolDef = {
     | 'update_goal'
     | 'recall'
     | 'request_human_help'
-    | 'desktop_request_session';
+    | 'desktop_request_session'
+    | WhatsappToolName;
   description: string;
   inputSchema: Record<string, unknown>;
 };
@@ -1407,6 +1419,8 @@ export function createToolGateway(deps: {
   ) => Promise<unknown>;
   /** Embedder da ferramenta `recall` (GUI-31); padrão: hash local. */
   embedder?: Embedder;
+  /** Limites de envio do WhatsApp (GUI-54, R3). */
+  whatsappLimits?: WhatsappSendLimits;
 }) {
   const { db, queue, events } = deps;
   const embedder = deps.embedder ?? createHashEmbedder();
@@ -1932,6 +1946,21 @@ export function createToolGateway(deps: {
         },
       },
     });
+    // WhatsApp (GUI-54, R9): só com alguma conversa liberada pelo dono. Leitura também quando o
+    // próprio dono pediu (GUI-55, R3).
+    if (run && run.reason !== 'verify') {
+      if (await orgHasWhatsappAgentAccess(db, ctx.orgId))
+        tools.push(...WHATSAPP_TOOL_DEFS);
+      else if (
+        (await ownerAskedRun(ctx)) &&
+        (await orgHasWhatsappConversations(db, ctx.orgId))
+      )
+        tools.push(
+          ...WHATSAPP_TOOL_DEFS.filter(
+            (tool) => tool.name === 'whatsapp_read_conversation',
+          ),
+        );
+    }
     if (run && run.reason !== 'verify') {
       tools.push({
         name: 'update_memory',
@@ -3854,6 +3883,156 @@ export function createToolGateway(deps: {
     return result;
   }
 
+  /** GUI-55 (R3): a execução nasceu de uma mensagem do próprio dono da org. */
+  async function ownerAskedRun(ctx: TurnCtx) {
+    const [row] = await db
+      .select({ role: schema.members.role, reason: schema.agentRuns.reason })
+      .from(schema.agentRuns)
+      .innerJoin(
+        schema.messages,
+        eq(schema.messages.id, schema.agentRuns.triggerMessageId),
+      )
+      .innerJoin(
+        schema.members,
+        eq(schema.members.id, schema.messages.authorMemberId),
+      )
+      .where(
+        and(
+          eq(schema.agentRuns.id, ctx.runId),
+          eq(schema.agentRuns.orgId, ctx.orgId),
+          eq(schema.messages.authorKind, 'member'),
+        ),
+      );
+    return (
+      row?.role === 'owner' && ['mention', 'dm', 'chief'].includes(row.reason)
+    );
+  }
+
+  /** WhatsApp (GUI-54, R9 e R10): a política decide; a aprovação usa o cartão de sempre. */
+  async function callWhatsappTool(
+    ctx: TurnCtx,
+    name: WhatsappToolName,
+    input: unknown,
+  ) {
+    const [run] = await db
+      .select({
+        reason: schema.agentRuns.reason,
+        status: schema.agentRuns.status,
+      })
+      .from(schema.agentRuns)
+      .where(
+        and(
+          eq(schema.agentRuns.id, ctx.runId),
+          eq(schema.agentRuns.orgId, ctx.orgId),
+          eq(schema.agentRuns.agentId, ctx.agentId),
+        ),
+      );
+    if (!run || run.reason === 'verify' || run.status !== 'running')
+      return {
+        content: 'A execução não permite usar o WhatsApp.',
+        isError: true,
+      };
+    return runWhatsappTool(db, ctx, name, input, {
+      ownerAsked: await ownerAskedRun(ctx),
+      ...(deps.whatsappLimits ? { limits: deps.whatsappLimits } : {}),
+      now: clock(),
+      requestApproval: (request) => createWhatsappApproval(ctx, request),
+    });
+  }
+
+  async function createWhatsappApproval(
+    ctx: TurnCtx,
+    request: WhatsappApprovalRequest,
+  ): Promise<{ approvalId: string } | { content: string; isError: boolean }> {
+    const title =
+      `Enviar WhatsApp para ${request.conversation.title ?? request.conversation.jid.split('@')[0]}`.slice(
+        0,
+        200,
+      );
+    const input = {
+      conversationId: request.conversation.id,
+      text: request.text,
+    };
+    const hash = actionHash('whatsapp_send_text', input);
+    const outcome = await db.transaction(async (tx) => {
+      await lockRun(tx, ctx.runId);
+      const [run] = await tx
+        .select()
+        .from(schema.agentRuns)
+        .where(
+          and(
+            eq(schema.agentRuns.id, ctx.runId),
+            eq(schema.agentRuns.status, 'running'),
+          ),
+        );
+      if (!run || run.turnSeq !== ctx.turnSeq)
+        return { kind: 'invalid' as const };
+      const [existing] = await tx
+        .select()
+        .from(schema.approvals)
+        .where(
+          and(
+            eq(schema.approvals.runId, ctx.runId),
+            eq(schema.approvals.actionHash, hash),
+            eq(schema.approvals.status, 'pending'),
+          ),
+        );
+      if (existing) return { kind: 'existing' as const, approval: existing };
+      if ((await pendingCount(tx, ctx)) >= 3) return { kind: 'limit' as const };
+      const id = newId();
+      const [approval] = await tx
+        .insert(schema.approvals)
+        .values({
+          id,
+          orgId: ctx.orgId,
+          runId: ctx.runId,
+          agentId: ctx.agentId,
+          channelId: ctx.channelId,
+          toolName: 'whatsapp_send_text',
+          input,
+          actionHash: hash,
+          title,
+          detail: request.text,
+          deciderScope: 'owner',
+          reason: WHATSAPP_APPROVAL_REASONS[request.code],
+          risk: request.risk,
+          expiresAt: new Date(clock().getTime() + DAY),
+        })
+        .returning();
+      if (!approval) return { kind: 'invalid' as const };
+      await insertStep(tx, ctx.orgId, ctx.runId, 'approval', {
+        approvalId: id,
+        status: 'pending',
+        turnSeq: ctx.turnSeq,
+      });
+      return { kind: 'created' as const, approval };
+    });
+    if (outcome.kind === 'invalid')
+      return {
+        content: 'A execução não está ativa; não tente repetir a chamada.',
+        isError: true,
+      };
+    if (outcome.kind === 'limit')
+      return {
+        content: 'O limite de pedidos pendentes neste turno foi atingido.',
+        isError: true,
+      };
+    if (outcome.kind === 'existing')
+      return {
+        content: `Já existe uma aprovação pendente para esta mensagem. Não tente de novo; aguarde o dono.`,
+        isError: true,
+      };
+    const approval = await approvalDTO(db, outcome.approval);
+    await events.publish({
+      type: 'approval.updated',
+      orgId: ctx.orgId,
+      channelId: ctx.channelId,
+      taskId: approval.taskId,
+      approval,
+    });
+    return { approvalId: outcome.approval.id };
+  }
+
   async function callRecall(ctx: TurnCtx, input: unknown) {
     const [run] = await db
       .select({ channelId: schema.agentRuns.channelId })
@@ -4234,6 +4413,7 @@ export function createToolGateway(deps: {
     if (isRecordsTool(name)) return callRecordsTool(ctx, name, req.input);
     if (isGoalTool(name)) return callGoalTool(ctx, name, req.input);
     if (name === RECALL_TOOL_NAME) return callRecall(ctx, req.input);
+    if (isWhatsappTool(name)) return callWhatsappTool(ctx, name, req.input);
     if (name === 'update_memory' || name === 'update_team_memory')
       return callMemoryTool(ctx, name, req.input);
     if (name === 'add_rule') return callAddRule(ctx, req.input);

@@ -41,3 +41,16 @@ it('A3: WEB_ORIGIN entra nas origens confiáveis, sem repetir, com BETTER_AUTH_U
     trustedOriginsFor({ BETTER_AUTH_URL: 'http://localhost:3000' }),
   ).toEqual(['http://localhost:3000', 'http://localhost:5173']);
 });
+
+it('WhatsApp R3: vazio vindo do compose vale como ausente e não derruba o boot', () => {
+  const parsed = parseEnv({
+    DATABASE_URL: 'postgres://u:p@localhost:5432/db',
+    BETTER_AUTH_SECRET: 'x'.repeat(32),
+    WHATSMIAU_URL: '',
+    WHATSMIAU_API_KEY: '',
+    WHATSAPP_WEBHOOK_BASE_URL: 'http://server:3000',
+  });
+  expect(parsed.WHATSMIAU_URL).toBeUndefined();
+  expect(parsed.WHATSMIAU_API_KEY).toBeUndefined();
+  expect(parsed.WHATSAPP_WEBHOOK_BASE_URL).toBe('http://server:3000');
+});

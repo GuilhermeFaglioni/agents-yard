@@ -19,6 +19,7 @@ import {
   isTaskEvent,
   isTaskOverdueEvent,
   isTeamEvent,
+  isWhatsappEvent,
   type MessageAuthor,
 } from './types';
 
@@ -200,7 +201,8 @@ export function createChannelStore({
             isRoutineEvent(event) ||
             isTaskOverdueEvent(event) ||
             isConnectionEvent(event) ||
-            isScreenEvent(event)
+            isScreenEvent(event) ||
+            isWhatsappEvent(event)
           )
             return; // toast: vive na lateral; arquivos: tela Arquivos
           const evChannel = eventChannelId(event);

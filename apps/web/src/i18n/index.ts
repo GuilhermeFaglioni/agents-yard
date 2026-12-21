@@ -21,6 +21,7 @@ import { passo12presenca } from './passo12presenca';
 import { passo12pwa } from './passo12pwa';
 import { passo12timeline } from './passo12timeline';
 import { passo716 } from './passo716';
+import { whatsapp } from './whatsapp';
 import { workflowsText } from './workflows';
 
 void i18n.init({
@@ -44,6 +45,7 @@ void i18n.init({
         ...passo10['pt-BR'],
         ...passo11['pt-BR'],
         ...passo12costs['pt-BR'],
+        ...whatsapp['pt-BR'],
         ...workflowsText['pt-BR'],
         ...passo12connectors['pt-BR'],
         ...passo12myday['pt-BR'],
@@ -345,6 +347,7 @@ void i18n.init({
         ...passo10['en-US'],
         ...passo11['en-US'],
         ...passo12costs['en-US'],
+        ...whatsapp['en-US'],
         ...workflowsText['en-US'],
         ...passo12connectors['en-US'],
         ...passo12myday['en-US'],

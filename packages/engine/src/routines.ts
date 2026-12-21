@@ -603,7 +603,7 @@ export async function dispatchWebhookDelivery(
 }
 
 const eventFilterFieldSupport: Record<string, ReadonlySet<string>> = {
-  keyword: new Set(['message.created']),
+  keyword: new Set(['message.created', 'whatsapp.message.received']),
   channelId: new Set([
     'task.created',
     'task.completed',
@@ -647,7 +647,9 @@ function assertEventFilterMatchable(
     return;
   }
   if (scheduleKind !== 'app_event') return;
-  const selected = filter.events?.length ? filter.events : [...appEventKinds];
+  const selected = filter.events?.length
+    ? filter.events
+    : [...appEventKinds].filter((kind) => !explicitOnlyEventKinds.has(kind));
   for (const [field, supported] of Object.entries(eventFilterFieldSupport)) {
     if (!keys.includes(field)) continue;
     const canMatch = selected.some(
@@ -1140,7 +1142,10 @@ const appEventKinds = new Set([
   'message.created',
   'member.added_to_team',
   'agent.added_to_team',
+  'whatsapp.message.received',
 ]);
+/** Eventos do número pessoal (WhatsApp): só casam com rotina que os lista de forma explícita. */
+const explicitOnlyEventKinds = new Set(['whatsapp.message.received']);
 function eventMatchesRoutine(
   routine: typeof schema.routines.$inferSelect,
   event: typeof schema.routineEventOutbox.$inferSelect,
@@ -1149,6 +1154,11 @@ function eventMatchesRoutine(
   if (!appEventKinds.has(event.eventType)) return false;
   const data = event.eventData;
   const filter = routine.eventFilter ?? {};
+  if (
+    explicitOnlyEventKinds.has(event.eventType) &&
+    !filter.events?.includes(event.eventType)
+  )
+    return false;
   if (
     filter.events?.length &&
     !filter.events.some(

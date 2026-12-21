@@ -172,6 +172,15 @@ export type EventReference =
       type: 'screen.event';
       orgId: string;
       event: import('@agents-yard/engine').ScreenEvent;
+    }
+  /** WhatsApp · fatia 1 (R10): algo mudou nas conversas ou na conexão; só ids, só para donos. */
+  | { type: 'whatsapp.updated'; orgId: string; conversationId: string | null }
+  /** GUI-55 (R5): mensagem que precisa do dono; só ids, para o push. */
+  | {
+      type: 'whatsapp.attention';
+      orgId: string;
+      conversationId: string;
+      messageId: string;
     };
 export interface EventBus {
   publish(reference: EventReference): Promise<void>;
@@ -293,6 +302,8 @@ export function createPgEventBus(
               'cli_tool.deleted',
               'file.changed',
               'agent.files_migration_conflict',
+              'whatsapp.updated',
+              'whatsapp.attention',
             ].includes(data.type)
           )
             void Promise.resolve()

@@ -372,6 +372,27 @@
       "when": 1797700400000,
       "tag": "0052_mcp_access_tokens",
       "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "7",
+      "when": 1797800000000,
+      "tag": "0053_whatsapp",
+      "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "7",
+      "when": 1797800100000,
+      "tag": "0054_whatsapp_agents",
+      "breakpoints": true
+    },
+    {
+      "idx": 55,
+      "version": "7",
+      "when": 1797800200000,
+      "tag": "0055_whatsapp_digest",
+      "breakpoints": true
     }
   ]
 }

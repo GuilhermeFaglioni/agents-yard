@@ -541,6 +541,11 @@ export function RoutineForm({
                   {t('routineAppEvent_agent.added_to_team')}
                 </option>
               </optgroup>
+              <optgroup label={t('whatsappNav')}>
+                <option value="whatsapp.message.received">
+                  {t('routineAppEvent_whatsapp.message.received')}
+                </option>
+              </optgroup>
             </select>
           </label>
           {v.appEventsRest.length > 0 && (

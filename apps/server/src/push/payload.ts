@@ -2,7 +2,7 @@
  * Payload cifrado enviado ao navegador (spec passo-12/16, R10). Mesmo contrato de
  * `apps/web/src/sw/notification.ts`: o texto da notificação é montado no service worker.
  */
-export type PushKind = 'approval' | 'blocked' | 'done' | 'test';
+export type PushKind = 'approval' | 'blocked' | 'done' | 'whatsapp' | 'test';
 export type PushLocale = 'pt-BR' | 'en-US';
 export type PushPayload = {
   v: 1;

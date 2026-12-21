@@ -32,6 +32,8 @@ import { startServerRuntime } from './runtime';
 import { createScreenRelay } from './screen/relay';
 import { createScreenSink } from './screen/sink';
 import { createServer } from './server';
+import { whatsappDepsFromEnv, whatsappLimitsFromEnv } from './whatsapp/config';
+import { startWhatsappWorker } from './whatsapp/worker';
 
 const trustedOrigins = trustedOriginsFor({
   BETTER_AUTH_URL: env.BETTER_AUTH_URL,
@@ -75,6 +77,7 @@ const gateway = createToolGateway({
   db,
   queue,
   embedder,
+  whatsappLimits: whatsappLimitsFromEnv(env),
   endRunSessions: (orgId, runId, reason) =>
     screenService.endRunSessions(orgId, runId, reason),
   cleanupDevWorktree: async (orgId, teamId, rootTaskId) => {
@@ -326,6 +329,19 @@ hub = createMachineHub({
     }
   },
 });
+const engineEvents = createEngineEvents(
+  eventBus,
+  (event) => realtime.publishDelta(event),
+  (event) => realtime.publishStep(event),
+  async (_orgId, runId) => {
+    const [row] = await db
+      .select({ agentId: schema.agentRuns.agentId })
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.id, runId));
+    return row?.agentId;
+  },
+  resolveRunOwner,
+);
 const engine = createEngine({
   db,
   queue,
@@ -337,19 +353,7 @@ const engine = createEngine({
       throw new Error(result.error?.message ?? 'Git worktree cleanup failed');
   },
   brainFor: (agent) => createRunnerBrain(hub, agent.machineId),
-  events: createEngineEvents(
-    eventBus,
-    (event) => realtime.publishDelta(event),
-    (event) => realtime.publishStep(event),
-    async (_orgId, runId) => {
-      const [row] = await db
-        .select({ agentId: schema.agentRuns.agentId })
-        .from(schema.agentRuns)
-        .where(eq(schema.agentRuns.id, runId));
-      return row?.agentId;
-    },
-    resolveRunOwner,
-  ),
+  events: engineEvents,
 });
 realtime = createBrowserRealtime({
   db,
@@ -373,6 +377,23 @@ if (vapid.enabled) {
     .subscribe((reference) => dispatcher.handle(reference))
     .catch((error) => console.error('push dispatcher subscribe failed', error));
 }
+const whatsappConfig = whatsappDepsFromEnv(env);
+if (whatsappConfig.warning) console.warn(whatsappConfig.warning);
+// GUI-54 (R5, R8): fila de envio e respostas de agente a cada 3 s.
+const whatsappWorker = whatsappConfig.deps
+  ? startWhatsappWorker({
+      db,
+      provider: whatsappConfig.deps.provider,
+      ...(whatsappConfig.deps.limits
+        ? { limits: whatsappConfig.deps.limits }
+        : {}),
+      queue,
+      events: engineEvents,
+      publish: (event) => eventBus.publish(event),
+    })
+  : undefined;
+if (whatsappConfig.deps && whatsappWorker)
+  whatsappConfig.deps.kick = whatsappWorker.kick;
 const app = createApp({
   db,
   auth,
@@ -402,6 +423,7 @@ const app = createApp({
       .filter(Boolean),
     send: pushSend,
   },
+  ...(whatsappConfig.deps ? { whatsapp: whatsappConfig.deps } : {}),
   trustedOrigins,
 });
 if (env.NODE_ENV === 'production' && !process.env.TRUSTED_PROXY?.trim())
@@ -457,5 +479,11 @@ const runtime = await startServerRuntime({
   closeDatabase: () => pool.end(),
 });
 console.log(`Agents Yard server listening on :${runtime.server.port}`);
-process.once('SIGTERM', () => void runtime.shutdown());
-process.once('SIGINT', () => void runtime.shutdown());
+process.once('SIGTERM', () => {
+  void whatsappWorker?.stop();
+  void runtime.shutdown();
+});
+process.once('SIGINT', () => {
+  void whatsappWorker?.stop();
+  void runtime.shutdown();
+});

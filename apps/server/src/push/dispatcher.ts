@@ -39,6 +39,7 @@ const PREF_COLUMN = {
   approval: schema.pushSubscriptions.notifyApproval,
   blocked: schema.pushSubscriptions.notifyBlocked,
   done: schema.pushSubscriptions.notifyDone,
+  whatsapp: schema.pushSubscriptions.notifyWhatsapp,
 } as const;
 
 const taskUrl = (taskId: string) => `/tasks?task=${encodeURIComponent(taskId)}`;
@@ -335,7 +336,51 @@ export function createPushDispatcher(deps: {
     };
   };
 
+  /** GUI-55 (R5): mensagem de WhatsApp que precisa do dono; um aviso por conversa a cada 5 min. */
+  const planWhatsapp = async (
+    orgId: string,
+    conversationId: string,
+    messageId: string,
+  ): Promise<Plan | null> => {
+    const [row] = await db
+      .select({
+        title: schema.whatsappConversations.title,
+        jid: schema.whatsappConversations.jid,
+        isPrivate: schema.whatsappConversations.isPrivate,
+        body: schema.whatsappMessages.body,
+      })
+      .from(schema.whatsappMessages)
+      .innerJoin(
+        schema.whatsappConversations,
+        eq(
+          schema.whatsappConversations.id,
+          schema.whatsappMessages.conversationId,
+        ),
+      )
+      .where(
+        and(
+          eq(schema.whatsappMessages.id, messageId),
+          eq(schema.whatsappMessages.orgId, orgId),
+          eq(schema.whatsappConversations.id, conversationId),
+        ),
+      );
+    if (!row || row.isPrivate) return null;
+    const window = Math.floor(now().getTime() / 300_000);
+    return {
+      orgId,
+      key: `whatsapp:${conversationId}:${window}`,
+      kind: 'whatsapp',
+      tag: `whatsapp:${conversationId}`,
+      url: `/whatsapp?c=${encodeURIComponent(conversationId)}`,
+      members: await owners(orgId),
+      agent: row.title ?? row.jid.split('@')[0] ?? undefined,
+      title: row.body || undefined,
+    };
+  };
+
   const planFor = async (ref: EventReference): Promise<Plan | null> => {
+    if (ref.type === 'whatsapp.attention')
+      return planWhatsapp(ref.orgId, ref.conversationId, ref.messageId);
     if (ref.type === 'agent.budget_paused')
       return planBudgetPaused(ref.orgId, ref.agentId);
     if (ref.type === 'approval.updated')

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+const emptyToUndefined = (value: unknown) => (value === '' ? undefined : value);
 const envSchema = z.object({
   NODE_ENV: z
     .enum(['development', 'test', 'production'])
@@ -18,6 +19,20 @@ const envSchema = z.object({
   VAPID_PRIVATE_KEY: z.string().optional(),
   VAPID_SUBJECT: z.string().optional(),
   PUSH_EXTRA_HOSTS: z.string().optional(),
+  // WhatsApp local (GUI-50): sem WHATSMIAU_URL as rotas respondem `unconfigured`.
+  // O compose passa vazio quando o WhatsApp está desligado; vazio vale como ausente.
+  WHATSMIAU_URL: z.preprocess(emptyToUndefined, z.string().url().optional()),
+  WHATSMIAU_API_KEY: z.preprocess(emptyToUndefined, z.string().optional()),
+  WHATSAPP_WEBHOOK_BASE_URL: z.preprocess(
+    emptyToUndefined,
+    z.string().url().optional(),
+  ),
+  // GUI-54: limites de envio (por minuto e por dia).
+  WHATSAPP_SEND_PER_MINUTE: z.preprocess(
+    emptyToUndefined,
+    z.string().optional(),
+  ),
+  WHATSAPP_SEND_PER_DAY: z.preprocess(emptyToUndefined, z.string().optional()),
 });
 
 export const parseEnv = (input: Record<string, unknown>) => {

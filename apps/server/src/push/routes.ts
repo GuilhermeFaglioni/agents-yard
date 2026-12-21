@@ -69,6 +69,7 @@ const prefsInput = z
     approval: z.boolean(),
     blocked: z.boolean(),
     done: z.boolean(),
+    whatsapp: z.boolean(),
     preview: z.boolean(),
   })
   .partial()
@@ -96,6 +97,7 @@ const dto = (row: Row) => ({
       approval: row.notifyApproval,
       blocked: row.notifyBlocked,
       done: row.notifyDone,
+      whatsapp: row.notifyWhatsapp,
       preview: row.showPreview,
     },
   },
@@ -104,12 +106,14 @@ const prefColumns = (prefs: z.infer<typeof prefsInput> | undefined) => ({
   ...(prefs?.approval !== undefined ? { notifyApproval: prefs.approval } : {}),
   ...(prefs?.blocked !== undefined ? { notifyBlocked: prefs.blocked } : {}),
   ...(prefs?.done !== undefined ? { notifyDone: prefs.done } : {}),
+  ...(prefs?.whatsapp !== undefined ? { notifyWhatsapp: prefs.whatsapp } : {}),
   ...(prefs?.preview !== undefined ? { showPreview: prefs.preview } : {}),
 });
 const DEFAULT_PREFS = {
   notifyApproval: true,
   notifyBlocked: true,
   notifyDone: true,
+  notifyWhatsapp: true,
   showPreview: true,
 };
 const keyBytes = (s: string) => Buffer.from(s, 'base64url');

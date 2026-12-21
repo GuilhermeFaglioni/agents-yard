@@ -1711,6 +1711,8 @@ export const pushSubscriptions = pgTable(
     notifyApproval: boolean('notify_approval').notNull().default(true),
     notifyBlocked: boolean('notify_blocked').notNull().default(true),
     notifyDone: boolean('notify_done').notNull().default(true),
+    /** GUI-55 (R5): avisos de mensagens do WhatsApp que precisam do dono. */
+    notifyWhatsapp: boolean('notify_whatsapp').notNull().default(true),
     showPreview: boolean('show_preview').notNull().default(true),
     createdAt: createdAt(),
     updatedAt: timestamp('updated_at', { withTimezone: true })
@@ -1914,5 +1916,222 @@ export const mcpAccessTokens = pgTable(
       foreignColumns: [members.id, members.orgId],
     }).onDelete('cascade'),
     index('mcp_access_tokens_member_index').on(table.memberId),
+  ],
+);
+
+/** WhatsApp · fatia 1 (GUI-50): uma instância do provedor (whatsmiau) por org. */
+export const whatsappInstances = pgTable(
+  'whatsapp_instances',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    provider: text('provider').notNull(),
+    instanceName: text('instance_name').notNull(),
+    /** Token do webhook, cifrado com `encryptSecret`. */
+    webhookSecret: text('webhook_secret').notNull(),
+    status: text('status').notNull().default('disconnected'),
+    phoneJid: text('phone_jid'),
+    profileName: text('profile_name'),
+    /** GUI-55 (R6): hora do resumo diário, no fuso da org. */
+    digestHour: integer('digest_hour').notNull().default(20),
+    connectedAt: timestamp('connected_at', { withTimezone: true }),
+    createdAt: createdAt(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    unique('whatsapp_instances_org_unique').on(table.orgId),
+    unique('whatsapp_instances_name_unique').on(table.instanceName),
+    check(
+      'whatsapp_instances_digest_hour_check',
+      sql`${table.digestHour} between 0 and 23`,
+    ),
+    check(
+      'whatsapp_instances_provider_check',
+      sql`${table.provider} in ('whatsmiau', 'fake')`,
+    ),
+    check(
+      'whatsapp_instances_status_check',
+      sql`${table.status} in ('disconnected', 'connecting', 'connected')`,
+    ),
+  ],
+);
+export const whatsappContacts = pgTable(
+  'whatsapp_contacts',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    jid: text('jid').notNull(),
+    name: text('name'),
+    pushName: text('push_name'),
+    /** Memória do contato (GUI-54), editada pelo dono e lida pelo agente. */
+    notes: text('notes'),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    unique('whatsapp_contacts_org_jid_unique').on(table.orgId, table.jid),
+    check(
+      'whatsapp_contacts_notes_check',
+      sql`${table.notes} is null or char_length(${table.notes}) <= 2000`,
+    ),
+  ],
+);
+export const whatsappConversations = pgTable(
+  'whatsapp_conversations',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    jid: text('jid').notNull(),
+    title: text('title'),
+    isGroup: boolean('is_group').notNull().default(false),
+    unreadCount: integer('unread_count').notNull().default(0),
+    lastMessageAt: timestamp('last_message_at', { withTimezone: true }),
+    lastMessagePreview: text('last_message_preview'),
+    /** GUI-54: quem responde a conversa e até onde os agentes chegam. */
+    ownerKind: text('owner_kind').notNull().default('none'),
+    ownerAgentId: text('owner_agent_id').references(() => agents.id, {
+      onDelete: 'set null',
+    }),
+    agentAccess: text('agent_access').notNull().default('none'),
+    replyDueAt: timestamp('reply_due_at', { withTimezone: true }),
+    /** GUI-55 (R2): conversa privada nunca vai ao modelo. */
+    isPrivate: boolean('is_private').notNull().default(false),
+    repliedThrough: timestamp('replied_through', { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    unique('whatsapp_conversations_org_jid_unique').on(table.orgId, table.jid),
+    check(
+      'whatsapp_conversations_owner_check',
+      sql`${table.ownerKind} in ('none', 'me', 'agent') and (${table.ownerKind} = 'agent') = (${table.ownerAgentId} is not null)`,
+    ),
+    check(
+      'whatsapp_conversations_access_check',
+      sql`${table.agentAccess} in ('none', 'approval', 'auto')`,
+    ),
+    index('whatsapp_conversations_reply_due_index').on(table.replyDueAt),
+    index('whatsapp_conversations_recent_index').on(
+      table.orgId,
+      table.lastMessageAt,
+    ),
+    check(
+      'whatsapp_conversations_unread_check',
+      sql`${table.unreadCount} >= 0`,
+    ),
+    check(
+      'whatsapp_conversations_preview_check',
+      sql`char_length(${table.lastMessagePreview}) <= 200`,
+    ),
+  ],
+);
+export const whatsappMessages = pgTable(
+  'whatsapp_messages',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    conversationId: text('conversation_id')
+      .notNull()
+      .references(() => whatsappConversations.id, { onDelete: 'cascade' }),
+    providerMessageId: text('provider_message_id').notNull(),
+    fromMe: boolean('from_me').notNull(),
+    senderJid: text('sender_jid'),
+    senderName: text('sender_name'),
+    kind: text('kind').notNull(),
+    body: text('body').notNull().default(''),
+    status: text('status'),
+    /** GUI-55 (R4): motivos do classificador (`question`, `complaint`, `deadline`, `quote`). */
+    attention: jsonb('attention').$type<string[]>().notNull().default([]),
+    sentAt: timestamp('sent_at', { withTimezone: true }).notNull(),
+    editedAt: timestamp('edited_at', { withTimezone: true }),
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    unique('whatsapp_messages_provider_unique').on(
+      table.orgId,
+      table.conversationId,
+      table.providerMessageId,
+    ),
+    index('whatsapp_messages_conversation_sent_index').on(
+      table.conversationId,
+      table.sentAt,
+    ),
+    check(
+      'whatsapp_messages_kind_check',
+      sql`${table.kind} in ('text', 'image', 'video', 'audio', 'document', 'sticker', 'location', 'contact', 'poll', 'reaction', 'other')`,
+    ),
+    check(
+      'whatsapp_messages_status_check',
+      sql`${table.status} is null or ${table.status} in ('pending', 'sent', 'delivered', 'read', 'failed')`,
+    ),
+    check(
+      'whatsapp_messages_body_check',
+      sql`char_length(${table.body}) <= 8000`,
+    ),
+  ],
+);
+
+/** GUI-54: fila de envios do WhatsApp (dono e agentes), com aprovação e agendamento. */
+export const whatsappOutbox = pgTable(
+  'whatsapp_outbox',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    conversationId: text('conversation_id')
+      .notNull()
+      .references(() => whatsappConversations.id, { onDelete: 'cascade' }),
+    kind: text('kind').notNull().default('text'),
+    body: text('body').notNull().default(''),
+    status: text('status').notNull(),
+    origin: text('origin').notNull(),
+    memberId: text('member_id').references(() => members.id, {
+      onDelete: 'set null',
+    }),
+    agentId: text('agent_id').references(() => agents.id, {
+      onDelete: 'set null',
+    }),
+    runId: text('run_id').references(() => agentRuns.id, {
+      onDelete: 'set null',
+    }),
+    approvalId: text('approval_id').references(() => approvals.id, {
+      onDelete: 'set null',
+    }),
+    scheduledAt: timestamp('scheduled_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    sentAt: timestamp('sent_at', { withTimezone: true }),
+    providerMessageId: text('provider_message_id'),
+    errorCode: text('error_code'),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    index('whatsapp_outbox_due_index').on(table.status, table.scheduledAt),
+    index('whatsapp_outbox_sent_index').on(table.orgId, table.sentAt),
+    check('whatsapp_outbox_kind_check', sql`${table.kind} in ('text', 'read')`),
+    check(
+      'whatsapp_outbox_status_check',
+      sql`${table.status} in ('pending_approval', 'scheduled', 'sending', 'sent', 'failed', 'canceled')`,
+    ),
+    check(
+      'whatsapp_outbox_origin_check',
+      sql`${table.origin} in ('member', 'agent')`,
+    ),
+    check(
+      'whatsapp_outbox_body_check',
+      sql`char_length(${table.body}) <= 4096`,
+    ),
   ],
 );
